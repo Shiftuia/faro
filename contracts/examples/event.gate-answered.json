@@ -1,0 +1,19 @@
+{
+  "schema": "faro/event.v1",
+  "valid": true,
+  "instance": {
+    "schema": "faro.event.v1",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-00000000042e",
+    "seq": 70,
+    "ts": "2026-11-26T10:00:00Z",
+    "kind": "gate.answered",
+    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "stage_run_id": null,
+    "actor": {"kind": "randy", "id": "randy"},
+    "causation_id": null,
+    "causation_kind": null,
+    "causation_attempt": null,
+    "idempotency_key": "randy:gate-retry-1",
+    "payload": {"gate_id": "0193a1b2-c3d4-7e5f-8a9b-000000000004", "option": "retry", "reason": null, "extend_budget_s": null}
+  }
+}

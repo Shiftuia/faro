@@ -1,0 +1,26 @@
+{
+  "schema": "faro/gate.v1",
+  "valid": true,
+  "instance": {
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000004",
+    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+    "kind": "decision",
+    "state": "open",
+    "question": "Should the note cover faro as well?",
+    "options": [
+      {"id": "scope_hostres_only", "label": "Only hostres", "effect": "resume", "resume_stage": "execute", "outcome": null},
+      {"id": "include_faro", "label": "Include faro", "effect": "resume", "resume_stage": "execute", "outcome": null},
+      {"id": "cancel", "label": "Cancel", "effect": "cancel", "resume_stage": null, "outcome": null}
+    ],
+    "default_option": "scope_hostres_only",
+    "deadline": "2026-11-27T10:00:00Z",
+    "timeout_policy": "remind",
+    "allowed_actors": ["dima", "randy"],
+    "opened_by_event": "0193a1b2-c3d4-7e5f-8a9b-00000000044c",
+    "opened_at": "2026-11-26T10:00:00Z",
+    "answer": null,
+    "closed_at": null,
+    "context": {"source": "agent_blocked", "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002"}
+  }
+}

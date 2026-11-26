@@ -1,0 +1,54 @@
+{
+  "schema": "faro.work-type.v1",
+  "name": "research",
+  "version": 1,
+  "phase": "F3",
+  "summary": "Read-only research over 0, 1 or several repos (by repo count) or the web → vault (F-6).",
+  "intake": {
+    "acceptance_min": 1,
+    "options_allowed": ["web"],
+    "aliases": [
+      {"name": "research.repo", "repos": "one"},
+      {"name": "research.multi", "repos": "many"},
+      {"name": "research.web", "repos": "zero", "implies_options": ["web"]}
+    ]
+  },
+  "workspace": {"zero": "dir", "one": "ro-main", "many": "ro-main-set", "path_limit": []},
+  "has_gates": true,
+  "gate_kinds": ["decision", "failure", "dependency_failed"],
+  "decision_auto_default": false,
+  "stages": [
+    {
+      "id": "execute",
+      "kind": "execute",
+      "condition": "always",
+      "permissions": ["ro"],
+      "task_may_add": ["web"],
+      "role": "dev",
+      "role_override": true,
+      "resource_profile": "agent",
+      "output_contract": "faro/result.research.v1",
+      "params": {}
+    },
+    {
+      "id": "deliver",
+      "kind": "deliver",
+      "condition": "always",
+      "permissions": [],
+      "task_may_add": [],
+      "role": null,
+      "role_override": false,
+      "resource_profile": "light",
+      "output_contract": "faro/delivery.v1",
+      "params": {"deliver_target": "vault"}
+    }
+  ],
+  "entry": "execute",
+  "edges": [
+    {"from": "execute", "on": "done", "to": {"stage": "deliver"}},
+    {"from": "execute", "on": "blocked", "to": {"gate": "decision"}},
+    {"from": "deliver", "on": "delivered", "to": {"end": "done", "outcome": "delivered"}},
+    {"from": "deliver", "on": "rejected", "to": {"gate": "failure"}}
+  ],
+  "terminal_outcomes": ["delivered"]
+}

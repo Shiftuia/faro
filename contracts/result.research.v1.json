@@ -1,9 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/result.research.v1",
-  "title": "Stage result: execute (research.repo, research.multi, research.web, host.inspect)",
-  "description": "Routing key: status (done | blocked). done → deliver; the vault lane writes `document_md` with faro-generated front-matter. Agent-facing profile.",
-  "x-faro-agent-facing": true,
+  "title": "Stage result: execute (research)",
+  "description": "Routing key: status (done | blocked). done → deliver; the vault lane writes `document_md` with faro-generated front-matter. Agent-facing profile (contracts/README.md): the codegen wire copy (contracts/wire/, Ф3 codegen step) is what the CLI receives.",
   "type": "object",
   "additionalProperties": false,
   "required": ["status", "title", "summary", "document_md", "sources", "findings", "open_questions", "question"],
@@ -12,27 +11,59 @@
     "title": {"type": "string"},
     "summary": {"type": "string", "description": "Two to five sentences; used in notifications."},
     "document_md": {"type": "string", "description": "The full document body in markdown, without front-matter."},
-    "sources": {"type": "array", "items": {
-      "type": "object", "additionalProperties": false, "required": ["kind", "ref", "note"],
-      "properties": {"kind": {"type": "string", "enum": ["url", "repo_path", "command", "vault_note", "api"]},
-                     "ref": {"type": "string"}, "note": {"type": "string"}}}},
-    "findings": {"type": "array", "items": {
-      "type": "object", "additionalProperties": false, "required": ["finding", "evidence", "confidence"],
-      "properties": {"finding": {"type": "string"}, "evidence": {"type": "string"},
-                     "confidence": {"type": "string", "enum": ["high", "medium", "low"]}}}},
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "ref", "note"],
+        "properties": {
+          "kind": {"type": "string", "enum": ["url", "repo_path", "command", "vault_note", "api"]},
+          "ref": {"type": "string"},
+          "note": {"type": "string"}
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["finding", "evidence", "confidence"],
+        "properties": {
+          "finding": {"type": "string"},
+          "evidence": {"type": "string"},
+          "confidence": {"type": "string", "enum": ["high", "medium", "low"]}
+        }
+      }
+    },
     "open_questions": {"type": "array", "items": {"type": "string"}},
-    "question": {"anyOf": [{"$ref": "#/$defs/question"}, {"type": "null"}], "description": "Required when status=blocked, else null."}
+    "question": {
+      "anyOf": [{"$ref": "#/$defs/question"}, {"type": "null"}],
+      "description": "Required when status=blocked, else null (semantic rule)."
+    }
   },
   "$defs": {
     "question": {
-      "type": "object", "additionalProperties": false, "required": ["text", "options", "default_option"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "options", "default_option"],
       "properties": {
         "text": {"type": "string"},
-        "options": {"type": "array", "minItems": 1, "items": {
-          "type": "object", "additionalProperties": false, "required": ["id", "label"],
-          "properties": {"id": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "label": {"type": "string"}}}},
-        "default_option": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label"],
+            "properties": {"id": {"type": "string", "description": "Opaque option id; unique (semantic rule)."}, "label": {"type": "string"}}
+          },
+          "minItems": 1
+        },
+        "default_option": {"type": "string", "description": "One of options[].id (semantic rule)."}
       }
     }
-  }
+  },
+  "x-faro-agent-facing": true,
+  "x-faro-semantic-rules": ["question is non-null iff status = blocked", "question option ids are unique and default_option is one of them"]
 }

@@ -1,0 +1,12 @@
+{
+  "schema": "faro/review.v1",
+  "valid": true,
+  "phase": "F4",
+  "instance": {
+    "verdict": "pass",
+    "summary": "All criteria met.",
+    "acceptance": [{"n": 1, "status": "met", "evidence": "go test ./... ok"}],
+    "findings": [],
+    "escalation": null
+  }
+}

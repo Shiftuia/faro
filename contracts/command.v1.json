@@ -1,515 +1,98 @@
 {
- "$schema": "https://json-schema.org/draft/2020-12/schema",
- "$id": "faro/command.v1",
- "title": "Outbox command",
- "description": "ADR-0001 §3. Inserted by the engine in the same transaction as the event that caused it; executed by dispatch with idempotency key = command id; the result event carries causation_id = command id.",
- "type": "object",
- "additionalProperties": false,
- "required": [
-  "schema",
-  "id",
-  "kind",
-  "created_at",
-  "task_id",
-  "stage_run_id",
-  "caused_by_event",
-  "payload"
- ],
- "properties": {
-  "schema": {
-   "const": "faro.command.v1"
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/command.v1",
+  "title": "Outbox command",
+  "description": "ADR-0001 §3. Inserted by the engine in the transaction of the event that caused it; executed by dispatch with idempotency key = command id; the result is an input event with causation = command id and its dispatch attempt. Commands of a stage run dispatch serially; a pending start_job is marked cancelled when core emits stop_job for the same run (F-13).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "id", "seq", "kind", "created_at", "task_id", "stage_run_id", "caused_by_event", "payload"],
+  "properties": {
+    "schema": {"const": "faro.command.v1"},
+    "id": {"$ref": "common.v1.json#/$defs/uuid"},
+    "seq": {
+      "$ref": "common.v1.json#/$defs/seq",
+      "description": "Writer seq of the outbox row; dispatch is serial per stage_run_id in seq order (F-13)."
+    },
+    "kind": {"$ref": "#/$defs/kind"},
+    "created_at": {"$ref": "common.v1.json#/$defs/timestamp"},
+    "task_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/task_id"}, {"type": "null"}]},
+    "stage_run_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/stage_run_id"}, {"type": "null"}]},
+    "caused_by_event": {"$ref": "common.v1.json#/$defs/uuid"},
+    "payload": {"type": "object"}
   },
-  "id": {
-   "$ref": "common.v1.json#/$defs/ulid"
-  },
-  "kind": {
-   "$ref": "#/$defs/kind"
-  },
-  "created_at": {
-   "$ref": "common.v1.json#/$defs/timestamp"
-  },
-  "task_id": {
-   "anyOf": [
+  "allOf": [
     {
-     "$ref": "common.v1.json#/$defs/task_id"
+      "if": {"properties": {"kind": {"const": "start_job"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/start_job"}}}
     },
     {
-     "type": "null"
-    }
-   ]
-  },
-  "stage_run_id": {
-   "anyOf": [
-    {
-     "$ref": "common.v1.json#/$defs/ulid"
+      "if": {"properties": {"kind": {"const": "stop_job"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/stop_job"}}}
     },
     {
-     "type": "null"
+      "if": {"properties": {"kind": {"const": "remove_workspace"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/remove_workspace"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "run_maintenance"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/run_maintenance"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "send_notification"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/send_notification"}}}
     }
-   ]
-  },
-  "caused_by_event": {
-   "$ref": "common.v1.json#/$defs/ulid"
-  },
-  "payload": {
-   "type": "object"
+  ],
+  "$defs": {
+    "kind": {"enum": ["start_job", "stop_job", "remove_workspace", "run_maintenance", "send_notification"]},
+    "payload": {
+      "start_job": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["job"],
+        "properties": {"job": {"$ref": "job.v1.json"}},
+        "description": "Run one stage run through the Worker. Idempotent by stage-run id (unit name)."
+      },
+      "stop_job": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["stage_run_id", "cause", "grace_s"],
+        "properties": {
+          "stage_run_id": {"$ref": "common.v1.json#/$defs/uuid"},
+          "cause": {"$ref": "common.v1.json#/$defs/stop_cause"},
+          "grace_s": {"type": "integer", "minimum": 1}
+        }
+      },
+      "remove_workspace": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["workspace_id"],
+        "properties": {"workspace_id": {"$ref": "common.v1.json#/$defs/uuid"}}
+      },
+      "run_maintenance": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "trigger"],
+        "properties": {
+          "kind": {"$ref": "common.v1.json#/$defs/maintenance_kind"},
+          "trigger": {"enum": ["schedule", "pre_migration", "operator"]}
+        },
+        "description": "GC (FR-83) or online backup (FR-82); one command kind (F-4)."
+      },
+      "send_notification": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["notification_id", "adapter", "target", "template", "about_event_id", "gate_id", "alert_id"],
+        "properties": {
+          "notification_id": {"$ref": "common.v1.json#/$defs/uuid"},
+          "adapter": {"enum": ["discord"]},
+          "target": {"type": "string", "minLength": 1, "maxLength": 128},
+          "template": {"$ref": "common.v1.json#/$defs/notification_template"},
+          "about_event_id": {"$ref": "common.v1.json#/$defs/uuid"},
+          "gate_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/uuid"}, {"type": "null"}]},
+          "alert_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/uuid"}, {"type": "null"}]}
+        },
+        "description": "Built by the pure notify.For(event) after Apply (F-20). At-least-once: Discord may show a duplicate (F-13)."
+      }
+    }
   }
- },
- "allOf": [
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "start_job"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/start_job"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "stop_job"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/stop_job"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "acquire_lease"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/acquire_lease"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "release_lease"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/release_lease"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "deliver_steer"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/deliver_steer"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "send_notification"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/send_notification"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "post_callback"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/post_callback"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "fetch_usage_snapshot"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/fetch_usage_snapshot"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "run_gc"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/run_gc"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "run_backup"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/run_backup"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "self_deploy"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/self_deploy"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "remove_workspace"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/remove_workspace"
-     }
-    }
-   }
-  }
- ],
- "$defs": {
-  "kind": {
-   "enum": [
-    "start_job",
-    "stop_job",
-    "acquire_lease",
-    "release_lease",
-    "deliver_steer",
-    "send_notification",
-    "post_callback",
-    "fetch_usage_snapshot",
-    "run_gc",
-    "run_backup",
-    "self_deploy",
-    "remove_workspace"
-   ]
-  },
-  "payload": {
-   "start_job": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "job"
-    ],
-    "properties": {
-     "job": {
-      "$ref": "job.v1.json"
-     }
-    },
-    "description": "Run one stage run through the Worker (ADR-0001 §12). Idempotent by stage-run id (unit name)."
-   },
-   "stop_job": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "stage_run_id",
-     "cause",
-     "grace_s"
-    ],
-    "properties": {
-     "stage_run_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "cause": {
-      "$ref": "common.v1.json#/$defs/stop_cause"
-     },
-     "grace_s": {
-      "type": "integer",
-      "minimum": 1
-     }
-    }
-   },
-   "acquire_lease": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "stage_run_id",
-     "client_request_id",
-     "request"
-    ],
-    "properties": {
-     "stage_run_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "client_request_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "request": {
-      "$ref": "common.v1.json#/$defs/resource_request"
-     }
-    },
-    "description": "hostres acquire with client_request_id as idempotency id."
-   },
-   "release_lease": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "stage_run_id",
-     "lease_id"
-    ],
-    "properties": {
-     "stage_run_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "lease_id": {
-      "type": "string",
-      "minLength": 1
-     }
-    }
-   },
-   "deliver_steer": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "comment_id",
-     "stage_run_id"
-    ],
-    "properties": {
-     "comment_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "stage_run_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     }
-    }
-   },
-   "send_notification": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "notification_id",
-     "adapter",
-     "target",
-     "about_event_id",
-     "template"
-    ],
-    "properties": {
-     "notification_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "adapter": {
-      "enum": [
-       "discord"
-      ]
-     },
-     "target": {
-      "type": "string"
-     },
-     "about_event_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "template": {
-      "enum": [
-       "gate_opened",
-       "gate_reminder",
-       "alert",
-       "task_closed"
-      ]
-     }
-    }
-   },
-   "post_callback": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "url",
-     "body"
-    ],
-    "properties": {
-     "url": {
-      "type": "string"
-     },
-     "body": {
-      "$ref": "micro-callback.v1.json"
-     }
-    }
-   },
-   "fetch_usage_snapshot": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [],
-    "properties": {}
-   },
-   "run_gc": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "retention_days"
-    ],
-    "properties": {
-     "retention_days": {
-      "type": "integer",
-      "minimum": 1
-     }
-    }
-   },
-   "run_backup": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "trigger"
-    ],
-    "properties": {
-     "trigger": {
-      "enum": [
-       "daily",
-       "pre_migration",
-       "self_deploy"
-      ]
-     }
-    }
-   },
-   "self_deploy": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "sha",
-     "phase"
-    ],
-    "properties": {
-     "sha": {
-      "$ref": "common.v1.json#/$defs/git_sha"
-     },
-     "phase": {
-      "enum": [
-       "backup",
-       "install",
-       "swap_restart"
-      ]
-     }
-    },
-    "description": "Daemon-run procedure (ADR-0001 §11)."
-   },
-   "remove_workspace": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "workspace_id"
-    ],
-    "properties": {
-     "workspace_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     }
-    }
-   }
-  }
- }
 }

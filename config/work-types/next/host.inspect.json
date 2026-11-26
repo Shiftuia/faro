@@ -1,0 +1,47 @@
+{
+  "schema": "faro.work-type.v1",
+  "name": "host.inspect",
+  "version": 1,
+  "phase": "F5",
+  "summary": "Read-only host investigation through read-only shims → vault or answer only.",
+  "intake": {"acceptance_min": 1, "options_allowed": [], "aliases": [], "fields_required": ["deliver"]},
+  "workspace": {"zero": "host-ro", "one": null, "many": null, "path_limit": []},
+  "has_gates": true,
+  "gate_kinds": ["decision", "failure", "dependency_failed"],
+  "decision_auto_default": false,
+  "stages": [
+    {
+      "id": "execute",
+      "kind": "execute",
+      "condition": "always",
+      "permissions": ["ro", "shims"],
+      "task_may_add": [],
+      "role": "dev",
+      "role_override": true,
+      "resource_profile": "agent",
+      "output_contract": "faro/result.research.v1",
+      "params": {}
+    },
+    {
+      "id": "deliver",
+      "kind": "deliver",
+      "condition": "always",
+      "permissions": [],
+      "task_may_add": [],
+      "role": null,
+      "role_override": false,
+      "resource_profile": "light",
+      "output_contract": "faro/delivery.v1",
+      "params": {"deliver_target": "from_task"}
+    }
+  ],
+  "entry": "execute",
+  "edges": [
+    {"from": "execute", "on": "done", "to": {"stage": "deliver"}},
+    {"from": "execute", "on": "blocked", "to": {"gate": "decision"}},
+    {"from": "deliver", "on": "delivered", "to": {"end": "done", "outcome": "delivered"}},
+    {"from": "deliver", "on": "rejected", "to": {"gate": "failure"}},
+    {"from": "deliver", "on": "skipped", "to": {"end": "done", "outcome": "answered"}}
+  ],
+  "terminal_outcomes": ["delivered", "answered"]
+}

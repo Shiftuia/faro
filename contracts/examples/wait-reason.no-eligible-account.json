@@ -1,26 +1,15 @@
 {
- "schema": "faro/wait-reason.v1",
- "valid": true,
- "instance": {
-  "kind": "no_eligible_account",
-  "details": {
-   "candidates": [
-    {
-     "candidate": {
-      "cli": "claude",
-      "model": "opus-5.5",
-      "effort": "high"
-     },
-     "accounts": [
-      {
-       "account_id": "claude-main",
-       "reason": "cooldown",
-       "until": "2026-11-26T15:00:00Z",
-       "pool_id": "anthropic:max:a1:5h"
-      }
-     ]
+  "schema": "faro/wait-reason.v1",
+  "valid": true,
+  "instance": {
+    "kind": "no_eligible_account",
+    "details": {
+      "candidates": [
+        {
+          "candidate": {"cli": "claude", "model": "claude-opus-5-5", "effort": "high"},
+          "accounts": [{"account_id": "claude-max", "reason": "max_concurrent", "until": null, "pool_id": null}]
+        }
+      ]
     }
-   ]
   }
- }
 }

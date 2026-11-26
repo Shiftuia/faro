@@ -1,0 +1,25 @@
+{
+  "schema": "faro/integration.v1",
+  "valid": true,
+  "why": "F-7: branch head already on origin/main",
+  "phase": "F4",
+  "instance": {
+    "mode": "full",
+    "repos": [
+      {
+        "repo_id": "faro",
+        "status": "landed",
+        "fencing_token": 5120,
+        "main_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "merged_sha": null,
+        "pushed_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "push_flag": "up_to_date",
+        "conflict_files": [],
+        "red_steps": [],
+        "red_attribution": null,
+        "failing_tests": [],
+        "steps": []
+      }
+    ]
+  }
+}

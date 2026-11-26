@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/manual-action.v1",
+  "x-faro-phase": "F5",
+  "title": "Manual action (host.change apply)",
+  "description": "FR-69. A typed action a human performs; carried by the `host_action` gate. Agent-facing: it is inlined into result.dev.v1 for host.change, so it stays inside the CLI-compatible profile.",
+  "x-faro-agent-facing": true,
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["command", "host", "expected_effect", "verify_probe"],
+  "properties": {
+    "command": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "string"},
+      "description": "argv the human runs, e.g. ansible-playbook … --tags …"
+    },
+    "host": {"type": "string", "format": "hostname"},
+    "expected_effect": {"type": "string", "description": "Display text for the human."},
+    "verify_probe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["argv", "expect_exit_code", "expect_stdout_json"],
+      "description": "Read-only probe faro runs through `shims` after the human answers `applied`. Pass = exit code matches and, if set, stdout parses as JSON equal to expect_stdout_json.",
+      "properties": {
+        "argv": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "expect_exit_code": {"type": "integer"},
+        "expect_stdout_json": {"type": ["string", "null"], "description": "Canonical JSON text, or null to check the exit code only."}
+      }
+    }
+  }
+}

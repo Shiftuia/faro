@@ -1,63 +1,34 @@
 {
- "schema": "faro/event.v1",
- "valid": true,
- "instance": {
-  "schema": "faro.event.v1",
-  "id": "01JDX5Z8Q4M3V7K2N9P6R1T020",
-  "ts": "2026-11-26T10:00:00Z",
-  "kind": "task.submitted",
-  "task_id": "f_0000001a",
-  "stage_run_id": null,
-  "actor": {
-   "kind": "randy",
-   "id": "randy"
-  },
-  "causation_id": null,
-  "correlation_id": "f_0000001a",
-  "idempotency_key": null,
-  "payload": {
-   "spec": {
-    "schema": "faro.task-spec.v1",
-    "idempotency_key": "randy:2026-11-26:hq-panel",
-    "title": "HQ: read-only tasks panel on /v1",
-    "brief_md": "Add a tasks panel to HQ that reads faro's /v1 API.",
-    "work_type": "dev.repo",
-    "acceptance": [
-     {
-      "id": "AC-1",
-      "text": "Panel lists queued tasks with wait reasons."
-     }
-    ],
-    "repos": [
-     {
-      "repo_id": "hq",
-      "kind": "primary"
-     }
-    ],
-    "priority_class": "p2",
-    "tier": "M",
-    "release": true,
-    "grants": {
-     "deploy": [
-      "hq"
-     ]
-    },
-    "pins": {
-     "cli": "claude"
-    },
-    "options": {
-     "plan": true
+  "schema": "faro/event.v1",
+  "valid": true,
+  "instance": {
+    "schema": "faro.event.v1",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000412",
+    "seq": 42,
+    "ts": "2026-11-26T10:00:00Z",
+    "kind": "task.submitted",
+    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "stage_run_id": null,
+    "actor": {"kind": "randy", "id": "randy"},
+    "causation_id": null,
+    "causation_kind": null,
+    "causation_attempt": null,
+    "idempotency_key": "randy:2026-11-26:faro-hostres-read",
+    "payload": {
+      "spec": {
+        "schema": "faro.task-spec.v1",
+        "idempotency_key": "randy:2026-11-26:faro-hostres-read",
+        "title": "How does hostres reclaim leases after a restart?",
+        "brief_md": "Read hostres ADR-0001 §8 and the DDL; explain reclaim for faro operators.",
+        "work_type": "research",
+        "acceptance": [{"n": 1, "text": "The note names every reclaim step with its table."}],
+        "repos": [{"repo_id": "hostres", "kind": "primary"}],
+        "priority_class": "p2",
+        "tier": "S",
+        "release": true
+      },
+      "work_type": {"name": "research", "version": 1, "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+      "payload_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     }
-   },
-   "work_type": {
-    "name": "dev.repo",
-    "version": 1,
-    "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
-   },
-   "payload_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
-   "state": "queued",
-   "legacy_ref": null,
-   "needs_rewrite": false
   }
- }
 }

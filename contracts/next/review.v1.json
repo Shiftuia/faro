@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/review.v1",
+  "x-faro-phase": "F4",
+  "title": "Stage result: review",
+  "description": "Read-only reviewer (FR-57). Routing key: verdict (pass | fix | escalate). One `acceptance` entry per task AC-n with evidence; faro rejects a result that misses or invents an AC id (invalid_output). fix → execute with `findings` as input (max 2 loops, then `loop_exhausted`); escalate → `decision` gate from `escalation`. Agent-facing profile.",
+  "x-faro-agent-facing": true,
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "summary", "acceptance", "findings", "escalation"],
+  "properties": {
+    "verdict": {"type": "string", "enum": ["pass", "fix", "escalate"]},
+    "summary": {"type": "string"},
+    "acceptance": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["n", "status", "evidence"],
+        "properties": {
+          "n": {"type": "integer", "description": "AC number n of the task."},
+          "status": {"type": "string", "enum": ["met", "not_met", "unverifiable"]},
+          "evidence": {"type": "string", "description": "Test name and result, command output, or file:line you checked."}
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "file", "line", "ac", "title", "detail"],
+        "properties": {
+          "severity": {"type": "string", "enum": ["blocker", "major", "minor", "nit"]},
+          "file": {"type": ["string", "null"]},
+          "line": {"type": ["integer", "null"]},
+          "ac": {"type": ["integer", "null"], "description": "AC number n, or null."},
+          "title": {"type": "string"},
+          "detail": {"type": "string"}
+        }
+      }
+    },
+    "escalation": {"anyOf": [{"$ref": "#/$defs/question"}, {"type": "null"}], "description": "Required when verdict=escalate, else null."}
+  },
+  "$defs": {
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "options", "default_option"],
+      "properties": {
+        "text": {"type": "string"},
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label"],
+            "properties": {"id": {"type": "string", "description": "Opaque option id; unique (semantic rule)."}, "label": {"type": "string"}}
+          }
+        },
+        "default_option": {"type": "string", "description": "One of options[].id (semantic rule)."}
+      }
+    }
+  },
+  "x-faro-semantic-rules": [
+    "verdict=pass requires every acceptance[].status=met and no finding with severity blocker",
+    "verdict=fix requires at least one finding with severity blocker or major, or one acceptance not_met",
+    "acceptance numbers n equal the task's AC numbers exactly (set equality)"
+  ]
+}

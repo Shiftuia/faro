@@ -1,0 +1,37 @@
+{
+  "schema": "faro/gate.v1",
+  "valid": true,
+  "instance": {
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000004",
+    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+    "kind": "failure",
+    "state": "open",
+    "question": "execute failed twice with the same signature (invalid_output). What now?",
+    "options": [
+      {"id": "cancel", "label": "Cancel the task", "effect": "cancel", "resume_stage": null, "outcome": null},
+      {"id": "retry", "label": "Retry the stage", "effect": "resume", "resume_stage": "execute", "outcome": null},
+      {
+        "id": "extend_budget",
+        "label": "Retry with more wall time",
+        "effect": "resume",
+        "resume_stage": "execute",
+        "outcome": null
+      }
+    ],
+    "default_option": "cancel",
+    "deadline": "2026-11-27T10:00:00Z",
+    "timeout_policy": "remind",
+    "allowed_actors": ["dima", "randy"],
+    "opened_by_event": "0193a1b2-c3d4-7e5f-8a9b-00000000044c",
+    "opened_at": "2026-11-26T10:00:00Z",
+    "answer": null,
+    "closed_at": null,
+    "context": {
+      "source": "retry_ladder",
+      "failure_class": "invalid_output",
+      "failure_signature": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002"
+    }
+  }
+}

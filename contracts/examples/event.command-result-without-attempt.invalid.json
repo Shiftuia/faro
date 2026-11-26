@@ -1,0 +1,26 @@
+{
+  "schema": "faro/event.v1",
+  "valid": false,
+  "why": "command results carry the dispatch attempt (F-13 dedupe key)",
+  "instance": {
+    "schema": "faro.event.v1",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000446",
+    "seq": 94,
+    "ts": "2026-11-26T10:00:00Z",
+    "kind": "command.failed",
+    "task_id": null,
+    "stage_run_id": null,
+    "actor": {"kind": "system", "id": "dispatch"},
+    "causation_id": "0193a1b2-c3d4-7e5f-8a9b-000000000005",
+    "causation_kind": "command",
+    "causation_attempt": null,
+    "idempotency_key": null,
+    "payload": {
+      "command_id": "0193a1b2-c3d4-7e5f-8a9b-000000000005",
+      "kind": "send_notification",
+      "error_code": "timeout",
+      "retryable": true,
+      "detail": null
+    }
+  }
+}

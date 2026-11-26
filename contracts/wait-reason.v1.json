@@ -2,82 +2,162 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/wait-reason.v1",
   "title": "Wait reason",
-  "description": "Why a queued task or a waiting stage run does not start (FR-26). Computed from the live snapshot at read time by core/queue; never stored. One kind enum, typed details per kind.",
+  "description": "Why a queued task or a waiting/starting stage run does not proceed (FR-26). Computed from the live snapshot at read time by core/queue; never stored. Listed in precedence order; the first is primary and wait time is attributed to it.",
   "type": "object",
   "additionalProperties": false,
   "required": ["kind", "details"],
-  "properties": {
-    "kind": {"$ref": "#/$defs/kind"},
-    "details": {"type": "object"}
-  },
+  "properties": {"kind": {"$ref": "#/$defs/kind"}, "details": {"type": "object"}},
   "allOf": [
-    {"if": {"properties": {"kind": {"const": "dependency"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/dependency"}}}},
-    {"if": {"properties": {"kind": {"const": "paused"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/switch_ref"}}}},
-    {"if": {"properties": {"kind": {"const": "draining"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/switch_ref"}}}},
+    {
+      "if": {"properties": {"kind": {"const": "dependency"}}},
+      "then": {"properties": {"details": {"$ref": "#/$defs/dependency"}}}
+    },
+    {"if": {"properties": {"kind": {"const": "paused"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/paused"}}}},
     {"if": {"properties": {"kind": {"const": "priority"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/priority"}}}},
-    {"if": {"properties": {"kind": {"const": "global_slots"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/slots"}}}},
-    {"if": {"properties": {"kind": {"const": "repo_slots"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/repo_slots"}}}},
-    {"if": {"properties": {"kind": {"const": "repo_exclusive"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/repo_exclusive"}}}},
-    {"if": {"properties": {"kind": {"const": "repo_integration_lease"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/repo_lease"}}}},
-    {"if": {"properties": {"kind": {"const": "no_eligible_account"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/no_eligible_account"}}}},
-    {"if": {"properties": {"kind": {"const": "pin_unavailable"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/no_eligible_account"}}}},
-    {"if": {"properties": {"kind": {"const": "hostres_unavailable"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/hostres_unavailable"}}}},
-    {"if": {"properties": {"kind": {"const": "hostres_queued"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/hostres_queued"}}}},
-    {"if": {"properties": {"kind": {"const": "previous_run_stopping"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/run_ref"}}}},
-    {"if": {"properties": {"kind": {"const": "main_not_moved"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/main_not_moved"}}}},
-    {"if": {"properties": {"kind": {"const": "retry_backoff"}}}, "then": {"properties": {"details": {"$ref": "#/$defs/retry_backoff"}}}}
+    {
+      "if": {"properties": {"kind": {"const": "agent_slots"}}},
+      "then": {"properties": {"details": {"$ref": "#/$defs/agent_slots"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "no_eligible_account"}}},
+      "then": {"properties": {"details": {"$ref": "#/$defs/no_eligible_account"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "hostres_unavailable"}}},
+      "then": {"properties": {"details": {"$ref": "#/$defs/hostres_unavailable"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "hostres_queued"}}},
+      "then": {"properties": {"details": {"$ref": "#/$defs/hostres_queued"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "retry_backoff"}}},
+      "then": {"properties": {"details": {"$ref": "#/$defs/retry_backoff"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "repo_integration_lease"}}},
+      "then": {"properties": {"details": {"$ref": "#/$defs/repo_integration_lease"}}}
+    }
   ],
   "$defs": {
-    "kind": {"enum": ["dependency", "paused", "draining", "priority", "global_slots", "repo_slots", "repo_exclusive", "repo_integration_lease",
-                      "no_eligible_account", "pin_unavailable", "hostres_unavailable", "hostres_queued", "previous_run_stopping",
-                      "main_not_moved", "retry_backoff"]},
-    "dependency": {"type": "object", "additionalProperties": false, "required": ["parents"],
-      "properties": {"parents": {"type": "array", "minItems": 1, "items": {"$ref": "task.v1.json#/$defs/dep"}}}},
-    "switch_ref": {"type": "object", "additionalProperties": false, "required": ["switch_id", "scope_kind", "scope_value", "actor", "expires_at"],
-      "properties": {"switch_id": {"$ref": "common.v1.json#/$defs/ulid"}, "scope_kind": {"$ref": "common.v1.json#/$defs/scope_kind"},
-                     "scope_value": {"type": ["string", "null"]}, "actor": {"$ref": "common.v1.json#/$defs/actor"},
-                     "expires_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]}}},
-    "priority": {"type": "object", "additionalProperties": false, "required": ["position", "ahead"],
-      "description": "Startable but behind others in class/FIFO order.",
-      "properties": {"position": {"type": "integer", "minimum": 1}, "ahead": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/task_id"}}}},
-    "slots": {"type": "object", "additionalProperties": false, "required": ["limit", "holders"],
-      "properties": {"limit": {"type": "integer", "minimum": 0}, "holders": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/task_id"}}}},
-    "repo_slots": {"type": "object", "additionalProperties": false, "required": ["repo_id", "limit", "holders"],
-      "properties": {"repo_id": {"$ref": "common.v1.json#/$defs/repo_id"}, "limit": {"type": "integer", "minimum": 0},
-                     "holders": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/task_id"}}}},
-    "repo_exclusive": {"type": "object", "additionalProperties": false, "required": ["repo_id", "holder", "holder_is_exclusive"],
-      "properties": {"repo_id": {"$ref": "common.v1.json#/$defs/repo_id"}, "holder": {"$ref": "common.v1.json#/$defs/task_id"}, "holder_is_exclusive": {"type": "boolean"}}},
-    "repo_lease": {"type": "object", "additionalProperties": false, "required": ["repo_id", "holder_stage_run", "holder_task", "position"],
-      "properties": {"repo_id": {"$ref": "common.v1.json#/$defs/repo_id"}, "holder_stage_run": {"$ref": "common.v1.json#/$defs/ulid"},
-                     "holder_task": {"$ref": "common.v1.json#/$defs/task_id"}, "position": {"type": "integer", "minimum": 1}}},
-    "no_eligible_account": {"type": "object", "additionalProperties": false, "required": ["candidates"],
-      "description": "One entry per candidate in order (ADR-0001 §7), each with per-account reasons.",
-      "properties": {"candidates": {"type": "array", "minItems": 1, "items": {
-        "type": "object", "additionalProperties": false, "required": ["candidate", "accounts"],
-        "properties": {
-          "candidate": {"$ref": "common.v1.json#/$defs/candidate"},
-          "accounts": {"type": "array", "items": {
-            "type": "object", "additionalProperties": false, "required": ["account_id", "reason", "until", "pool_id"],
+    "kind": {
+      "enum": [
+        "dependency",
+        "paused",
+        "priority",
+        "agent_slots",
+        "no_eligible_account",
+        "hostres_unavailable",
+        "hostres_queued",
+        "retry_backoff",
+        "repo_integration_lease"
+      ]
+    },
+    "account_reason": {"enum": ["disabled", "max_concurrent"]},
+    "dependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["parents"],
+      "properties": {"parents": {"type": "array", "items": {"$ref": "task.v1.json#/$defs/dep"}, "minItems": 1}}
+    },
+    "paused": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["switch_id", "actor", "expires_at"],
+      "properties": {
+        "switch_id": {"$ref": "common.v1.json#/$defs/uuid"},
+        "actor": {"$ref": "common.v1.json#/$defs/actor"},
+        "expires_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]}
+      }
+    },
+    "priority": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["position", "ahead"],
+      "properties": {
+        "position": {"type": "integer", "minimum": 1},
+        "ahead": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/task_id"}}
+      },
+      "description": "Startable but behind others in (class, enqueue seq) order."
+    },
+    "agent_slots": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["limit", "holders"],
+      "properties": {
+        "limit": {"type": "integer", "minimum": 0},
+        "holders": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/stage_run_id"}}
+      }
+    },
+    "no_eligible_account": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["candidates"],
+      "properties": {
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["candidate", "accounts"],
             "properties": {
-              "account_id": {"$ref": "common.v1.json#/$defs/account_id"},
-              "reason": {"$ref": "#/$defs/account_reason"},
-              "until": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
-              "pool_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/pool_id"}, {"type": "null"}]}
-            }}}
-        }}}}},
-    "account_reason": {"enum": ["disabled", "cli_disabled", "cooldown", "auth_failed", "max_concurrent", "snapshot_stale", "snapshot_missing", "pool_missing", "below_reserve"]},
-    "hostres_unavailable": {"type": "object", "additionalProperties": false, "required": ["since", "last_error"],
-      "properties": {"since": {"$ref": "common.v1.json#/$defs/timestamp"}, "last_error": {"enum": ["connect", "timeout", "version_mismatch", "protocol"]}}},
-    "hostres_queued": {"type": "object", "additionalProperties": false, "required": ["client_request_id", "hostres_reason", "position"],
-      "description": "hostres's own typed wait status (contract hostres-v1) passed through, not re-modelled.",
-      "properties": {"client_request_id": {"$ref": "common.v1.json#/$defs/ulid"},
-                     "hostres_reason": {"type": "string", "pattern": "^[a-z_]+$", "description": "Value of the hostres-v1 wait-reason enum."},
-                     "position": {"type": ["integer", "null"], "minimum": 1}}},
-    "run_ref": {"type": "object", "additionalProperties": false, "required": ["stage_run_id"],
-      "properties": {"stage_run_id": {"$ref": "common.v1.json#/$defs/ulid"}}},
-    "main_not_moved": {"type": "object", "additionalProperties": false, "required": ["repo_id", "main_sha"],
-      "properties": {"repo_id": {"$ref": "common.v1.json#/$defs/repo_id"}, "main_sha": {"$ref": "common.v1.json#/$defs/git_sha"}}},
-    "retry_backoff": {"type": "object", "additionalProperties": false, "required": ["until", "failure_class"],
-      "properties": {"until": {"$ref": "common.v1.json#/$defs/timestamp"}, "failure_class": {"$ref": "common.v1.json#/$defs/failure_class"}}}
+              "candidate": {"$ref": "common.v1.json#/$defs/candidate"},
+              "accounts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["account_id", "reason", "until", "pool_id"],
+                  "properties": {
+                    "account_id": {"$ref": "common.v1.json#/$defs/account_id"},
+                    "reason": {"$ref": "#/$defs/account_reason"},
+                    "until": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
+                    "pool_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/pool_id"}, {"type": "null"}]}
+                  }
+                }
+              }
+            }
+          },
+          "minItems": 1
+        }
+      },
+      "description": "One entry per candidate in order (ADR-0001 §7)."
+    },
+    "hostres_unavailable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["since", "last_error"],
+      "properties": {
+        "since": {"$ref": "common.v1.json#/$defs/timestamp"},
+        "last_error": {"enum": ["connect", "timeout", "recovering", "version_mismatch", "protocol"]}
+      }
+    },
+    "hostres_queued": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lease_id", "seq", "wait"],
+      "properties": {
+        "lease_id": {"$ref": "common.v1.json#/$defs/uuid"},
+        "seq": {"$ref": "common.v1.json#/$defs/seq"},
+        "wait": {"$ref": "common.v1.json#/$defs/hostres_wait"}
+      },
+      "description": "The worker's live hostres lease status while the run is `starting` (F-2)."
+    },
+    "retry_backoff": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["until", "failure_class"],
+      "properties": {"until": {"$ref": "common.v1.json#/$defs/timestamp"}, "failure_class": {"$ref": "common.v1.json#/$defs/failure_class"}}
+    },
+    "repo_integration_lease": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repo_id", "holder_stage_run", "position"],
+      "properties": {
+        "repo_id": {"$ref": "common.v1.json#/$defs/repo_id"},
+        "holder_stage_run": {"$ref": "common.v1.json#/$defs/stage_run_id"},
+        "position": {"type": "integer", "minimum": 1}
+      }
+    }
   }
 }

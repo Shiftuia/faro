@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/task-spec.v1",
   "title": "Task intake request (POST /v1/tasks, `faro task create`)",
-  "description": "ADR-0002 §2 and §7. Unknown fields are rejected (FR-1). The source actor comes from the authenticated client, never from the body. `(source, idempotency_key)` is unique; a repeat with the same payload sha256 returns the existing task, a different payload is 409 (FR-3). The payload hash is sha256 over the RFC 8785 canonical JSON of this document.",
+  "description": "ADR-0002 §2, §7. Shape only (F-21): per-type rules (allowed repo counts, minimum acceptance, allowed options, aliases) live in the work-type declaration's `intake` and `workspace` blocks and are checked after schema validation. Unknown fields are rejected (FR-1). The source actor comes from the authenticated client. `(source, idempotency_key)` is unique; the payload hash is sha256 over the RFC 8785 canonical JSON (FR-3). Later phases add optional fields (contracts/next/vocabulary.json).",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "idempotency_key", "title", "brief_md", "work_type", "acceptance", "repos", "priority_class", "tier", "release"],
@@ -10,79 +10,51 @@
     "schema": {"const": "faro.task-spec.v1"},
     "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"},
     "title": {"type": "string", "minLength": 1, "maxLength": 200},
-    "brief_md": {"type": "string", "minLength": 1, "maxLength": 65536, "description": "Prose for the agent only. No faro decision reads it."},
-    "work_type": {"$ref": "common.v1.json#/$defs/work_type_name", "description": "Name only; intake pins the loaded declaration's version and sha256 (FR-12)."},
-    "acceptance": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/acceptance_item"}, "description": "May be empty only for `micro` (enforced below)."},
-    "repos": {"type": "array", "uniqueItems": true, "items": {"$ref": "common.v1.json#/$defs/task_repo"},
-              "description": "Array order is the push/compatibility order for dev.multi (expand → contract). Exactly one `primary` when non-empty."},
+    "brief_md": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 65536,
+      "description": "Prose for the agent only. No faro decision reads it."
+    },
+    "work_type": {
+      "$ref": "common.v1.json#/$defs/work_type_name",
+      "description": "A declaration name or one of its intake aliases; intake pins name, version and sha256 (FR-12)."
+    },
+    "acceptance": {
+      "type": "array",
+      "items": {"$ref": "common.v1.json#/$defs/acceptance_item"},
+      "uniqueItems": true,
+      "description": "n values unique and 1..k in order (semantic rule); the declaration sets the minimum count."
+    },
+    "repos": {
+      "type": "array",
+      "items": {"$ref": "common.v1.json#/$defs/task_repo"},
+      "uniqueItems": true,
+      "description": "Exactly one primary when non-empty (semantic rule). The declaration's workspace table decides which counts are allowed."
+    },
     "priority_class": {"$ref": "common.v1.json#/$defs/priority_class"},
     "tier": {"$ref": "common.v1.json#/$defs/tier"},
-    "role": {"$ref": "common.v1.json#/$defs/role_id", "description": "Role for the `execute` stage; must list this work type (ADR-0001 §8)."},
-    "pins": {"$ref": "common.v1.json#/$defs/pins"},
-    "grants": {"$ref": "common.v1.json#/$defs/grants"},
-    "exclusive": {"type": "boolean", "default": false},
-    "commit_policy": {"$ref": "common.v1.json#/$defs/commit_policy", "default": "required"},
-    "notify": {"$ref": "common.v1.json#/$defs/notify_target"},
+    "role": {
+      "$ref": "common.v1.json#/$defs/role_id",
+      "description": "Role for the execute stage; must list this work type (ADR-0001 §8)."
+    },
     "release": {"type": "boolean", "description": "false → draft; true → queued."},
-    "reject_if_paused": {"type": "boolean", "default": false, "description": "Q7: refuse with 409 `paused` instead of queueing while a matching pause switch is active."},
-    "parents": {"type": "array", "uniqueItems": true, "items": {"$ref": "common.v1.json#/$defs/task_id"}, "description": "Dependencies; cycle → rejected (FR-4)."},
+    "reject_if_paused": {
+      "type": "boolean",
+      "default": false,
+      "description": "Q7: 409 `paused` instead of queueing while a matching pause is active."
+    },
+    "parents": {
+      "type": "array",
+      "items": {"$ref": "common.v1.json#/$defs/task_id"},
+      "uniqueItems": true,
+      "description": "Dependencies; a cycle is rejected (FR-4)."
+    },
     "options": {
-      "type": "object", "additionalProperties": false,
-      "properties": {
-        "plan": {"type": "boolean", "description": "dev.*: ask for the plan stage below tier M."},
-        "web": {"type": "boolean", "description": "research.repo|multi, report: add `web` to execute."}
-      }
-    },
-    "workspace": {"enum": ["ro-main", "ro-main-set", "dir"], "description": "report only: the declared workspace kind."},
-    "deliver": {"$ref": "common.v1.json#/$defs/deliver_target", "description": "host.inspect only: vault or none."},
-    "target_sha": {"$ref": "common.v1.json#/$defs/git_sha", "description": "ops.deploy only: the revision to deploy; must be on origin/main."},
-    "deadline": {"$ref": "common.v1.json#/$defs/timestamp", "description": "micro only."},
-    "callback": {
-      "type": "object", "additionalProperties": false, "required": ["url"],
-      "description": "micro only. POSTed a micro-result.v1 wrapper on terminal state.",
-      "properties": {"url": {"type": "string", "format": "uri", "pattern": "^https?://", "maxLength": 512}}
-    },
-    "micro": {
-      "type": "object", "additionalProperties": false, "required": ["contract", "input"],
-      "description": "micro only. `contract` names the caller's registered output schema; `input` is validated by its registered input schema.",
-      "properties": {
-        "contract": {"type": "string", "pattern": "^micro\\.[a-z0-9-]+\\.[a-z0-9_-]+\\.v[1-9][0-9]*$"},
-        "input": {"type": "object"}
-      }
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {"web": {"type": "boolean", "description": "Add `web` to the execute stage if the declaration lists it in task_may_add."}}
     }
-  },
-  "allOf": [
-    {
-      "if": {"properties": {"work_type": {"const": "micro"}}, "required": ["work_type"]},
-      "then": {"required": ["deadline", "micro"], "properties": {"repos": {"maxItems": 0}}},
-      "else": {"properties": {"deadline": false, "callback": false, "micro": false, "acceptance": {"minItems": 1}}}
-    },
-    {
-      "if": {"properties": {"work_type": {"const": "report"}}, "required": ["work_type"]},
-      "then": {"required": ["workspace"]},
-      "else": {"properties": {"workspace": false}}
-    },
-    {
-      "if": {"properties": {"work_type": {"const": "host.inspect"}}, "required": ["work_type"]},
-      "then": {"required": ["deliver"]},
-      "else": {"properties": {"deliver": false}}
-    },
-    {
-      "if": {"properties": {"work_type": {"const": "ops.deploy"}}, "required": ["work_type"]},
-      "then": {"required": ["target_sha"]},
-      "else": {"properties": {"target_sha": false}}
-    },
-    {
-      "if": {"properties": {"work_type": {"enum": ["research.web", "micro", "host.inspect"]}}, "required": ["work_type"]},
-      "then": {"properties": {"repos": {"maxItems": 0}}}
-    },
-    {
-      "if": {"properties": {"work_type": {"enum": ["dev.repo", "research.repo", "adr", "host.change", "ops.deploy"]}}, "required": ["work_type"]},
-      "then": {"properties": {"repos": {"minItems": 1, "maxItems": 1}}}
-    },
-    {
-      "if": {"properties": {"work_type": {"enum": ["dev.multi", "research.multi"]}}, "required": ["work_type"]},
-      "then": {"properties": {"repos": {"minItems": 2}}}
-    }
-  ]
+  }
 }

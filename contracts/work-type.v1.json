@@ -2,136 +2,183 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/work-type.v1",
   "title": "Work-type declaration",
-  "description": "docs/work-types.md. One file per type in config/work-types/. The schema checks shape; the loader (and scripts/validate_contracts.py today) also checks the graph rules listed in `x-faro-loader-rules`. Any failure stops startup (FR-11).",
+  "description": "docs/work-types.md. One file per type: config/work-types/ (Ф3), config/work-types/next/ (later phases). The schema checks shape; the loader (and scripts/validate_contracts.py today) also checks `x-faro-loader-rules`. Any failure stops startup (FR-11).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "name", "version", "phase", "summary", "workspace", "has_gates", "gate_kinds", "decision_auto_default", "loop_limits", "stages", "entry", "edges", "goal_gates", "terminal_outcomes"],
+  "required": [
+    "schema",
+    "name",
+    "version",
+    "phase",
+    "summary",
+    "intake",
+    "workspace",
+    "has_gates",
+    "gate_kinds",
+    "decision_auto_default",
+    "stages",
+    "entry",
+    "edges",
+    "terminal_outcomes"
+  ],
   "properties": {
     "schema": {"const": "faro.work-type.v1"},
     "name": {"$ref": "common.v1.json#/$defs/work_type_name"},
     "version": {"type": "integer", "minimum": 1},
-    "phase": {"enum": ["F3", "F4", "F5", "F6"], "description": "Plan §9 phase (Ф3–Ф6) that delivers it."},
+    "phase": {"enum": ["F3", "F4", "F5", "F6"], "description": "Plan §9 phase that delivers it."},
     "summary": {"type": "string", "minLength": 1, "maxLength": 300},
-    "workspace": {
-      "type": "object", "additionalProperties": false, "required": ["kinds", "path_limit"],
+    "intake": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["acceptance_min", "options_allowed", "aliases"],
       "properties": {
-        "kinds": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "common.v1.json#/$defs/workspace_kind"},
-                  "description": "One kind, or the set a task may choose from (report)."},
-        "path_limit": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/glob"}, "description": "If non-empty, faro rejects a diff outside these globs (permission_violation)."}
-      }
+        "acceptance_min": {"type": "integer", "minimum": 0, "maximum": 50},
+        "options_allowed": {"type": "array", "items": {"$ref": "#/$defs/option_allowed"}, "uniqueItems": true},
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "repos"],
+            "properties": {
+              "name": {"$ref": "common.v1.json#/$defs/work_type_name"},
+              "repos": {"enum": ["zero", "one", "many"]},
+              "implies_options": {"type": "array", "items": {"$ref": "#/$defs/option_allowed"}, "uniqueItems": true}
+            }
+          },
+          "description": "Intake names that map to this declaration with a fixed repo count (F-6: research.repo/multi/web → research)."
+        }
+      },
+      "description": "Per-type intake rules checked after task-spec.v1 validation (F-21)."
     },
+    "workspace": {"$ref": "#/$defs/workspace"},
     "has_gates": {"type": "boolean", "description": "false (micro): every failure is terminal."},
-    "gate_kinds": {"type": "array", "uniqueItems": true, "items": {"$ref": "common.v1.json#/$defs/gate_kind"}},
-    "decision_auto_default": {"type": "boolean", "description": "May a `decision` gate apply its default on timeout (ADR-0002 §4)."},
-    "loop_limits": {
-      "type": "object", "additionalProperties": false, "required": ["review_fix", "red_in_diff", "conflict"],
-      "description": "Max loops back to execute; the next one opens `loop_exhausted` (work-types §1.5).",
-      "properties": {
-        "review_fix": {"type": "integer", "minimum": 0, "maximum": 5},
-        "red_in_diff": {"type": "integer", "minimum": 0, "maximum": 5},
-        "conflict": {"type": "integer", "minimum": 0, "maximum": 5}
-      }
-    },
-    "stages": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/stage"}},
+    "gate_kinds": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/gate_kind"}, "uniqueItems": true},
+    "decision_auto_default": {"type": "boolean", "description": "May a decision gate apply its default on timeout (Q3)."},
+    "stages": {"type": "array", "items": {"$ref": "#/$defs/stage"}, "minItems": 1},
     "entry": {"$ref": "common.v1.json#/$defs/stage_id"},
-    "edges": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/edge"}},
-    "goal_gates": {"type": "array", "items": {"$ref": "#/$defs/goal_gate"}},
-    "terminal_outcomes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "common.v1.json#/$defs/outcome_code"}}
+    "edges": {"type": "array", "items": {"$ref": "#/$defs/edge"}, "minItems": 1},
+    "terminal_outcomes": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/outcome_code"}, "minItems": 1, "uniqueItems": true}
   },
   "$defs": {
     "stage": {
-      "type": "object", "additionalProperties": false,
-      "required": ["id", "kind", "condition", "permissions", "task_may_add", "role", "role_override", "resource_profile", "output_contract", "params"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "condition",
+        "permissions",
+        "task_may_add",
+        "role",
+        "role_override",
+        "resource_profile",
+        "output_contract",
+        "params"
+      ],
       "properties": {
         "id": {"$ref": "common.v1.json#/$defs/stage_id"},
         "kind": {"$ref": "common.v1.json#/$defs/stage_kind"},
-        "condition": {"enum": ["always", "plan_requested", "deploy_allowed"],
-                      "description": "plan_requested: tier ≥ M or options.plan. deploy_allowed: repo policy auto, or on-grant with a task grant (FR-62). False → the stage is not run and its `skipped` edge is taken."},
-        "permissions": {"type": "array", "uniqueItems": true, "items": {"$ref": "common.v1.json#/$defs/permission"}, "description": "Agent stages only; faro stages use []. Effective = this ∩ role ceiling (FR-20)."},
-        "task_may_add": {"type": "array", "uniqueItems": true, "items": {"enum": ["web"]}, "description": "Permissions a task option may add (options.web)."},
-        "role": {"anyOf": [{"$ref": "common.v1.json#/$defs/role_id"}, {"type": "null"}], "description": "Default role; null for faro stages and micro."},
-        "role_override": {"type": "boolean", "description": "May task.role replace it. true only on execute."},
+        "condition": {"$ref": "#/$defs/condition"},
+        "permissions": {
+          "type": "array",
+          "items": {"$ref": "common.v1.json#/$defs/permission"},
+          "uniqueItems": true,
+          "description": "Agent stages only; faro stages []. Effective = this ∩ role ceiling (FR-20)."
+        },
+        "task_may_add": {"type": "array", "items": {"$ref": "#/$defs/option_allowed"}, "uniqueItems": true},
+        "role": {"anyOf": [{"$ref": "common.v1.json#/$defs/role_id"}, {"type": "null"}]},
+        "role_override": {"type": "boolean", "description": "May task.role replace it; execute only."},
         "resource_profile": {"$ref": "common.v1.json#/$defs/resource_class"},
-        "output_contract": {"type": "string", "pattern": "^(faro/[a-z.-]+\\.v[0-9]+|caller)$", "description": "$id of the stage result schema; `caller` = micro's registered schema wrapped in faro/micro-result.v1."},
+        "output_contract": {"$ref": "common.v1.json#/$defs/output_contract"},
         "params": {"$ref": "#/$defs/params"}
       }
     },
     "params": {
-      "type": "object", "additionalProperties": false,
-      "description": "Kind-specific settings; the loader rejects a key that does not belong to the stage kind.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
       "properties": {
-        "integrate_mode": {"enum": ["full", "docs_only_if_covered", "check_only"], "description": "integrate only."},
-        "repo_scope": {"enum": ["all", "each"], "description": "integrate/deploy/verify: all repos in one run, or one run per repo in push order (dev.multi)."},
-        "deliver_target": {"enum": ["vault", "callback", "none", "from_task"], "description": "deliver only. from_task: task.options.deliver."},
-        "gate_kind": {"$ref": "common.v1.json#/$defs/gate_kind", "description": "gate only."},
-        "paths_filter": {"type": "boolean", "description": "deploy only: skip when the landed diff touches none of the contract's deploy `paths` (false for ops.deploy)."},
-        "verify_mode": {"enum": ["revision_proof", "manual_action_probe"], "description": "verify only."},
-        "read_api": {"type": "boolean", "description": "execute only (report): read access to faro's own read API."}
-      }
+        "deliver_target": {"$ref": "#/$defs/deliver_param", "description": "deliver only."},
+        "read_api": {"type": "boolean", "description": "execute only (report): read access to faro's read API."}
+      },
+      "description": "Kind-specific settings; the loader rejects a key that does not belong to the stage kind."
     },
     "edge": {
-      "type": "object", "additionalProperties": false, "required": ["from", "on", "to", "loop"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "on", "to"],
       "properties": {
         "from": {"$ref": "common.v1.json#/$defs/stage_id"},
         "on": {"$ref": "common.v1.json#/$defs/stage_outcome"},
-        "to": {"$ref": "#/$defs/target"},
-        "loop": {"enum": ["review_fix", "red_in_diff", "conflict", null], "description": "Counts against loop_limits when taken."}
+        "to": {"$ref": "#/$defs/target"}
       }
     },
-    "target": {
-      "oneOf": [
-        {"type": "object", "additionalProperties": false, "required": ["stage"], "properties": {"stage": {"$ref": "common.v1.json#/$defs/stage_id"}}},
-        {"type": "object", "additionalProperties": false, "required": ["gate"], "properties": {"gate": {"$ref": "common.v1.json#/$defs/gate_kind"}}},
-        {"type": "object", "additionalProperties": false, "required": ["end", "outcome"],
-         "properties": {"end": {"enum": ["done", "failed"]}, "outcome": {"$ref": "common.v1.json#/$defs/outcome_code"}}}
-      ]
+    "target": {"oneOf": [{"$ref": "#/$defs/stage_target"}, {"$ref": "#/$defs/gate_target"}, {"$ref": "#/$defs/end_target"}]},
+    "stage_target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stage"],
+      "properties": {"stage": {"$ref": "common.v1.json#/$defs/stage_id"}}
     },
-    "goal_gate": {
-      "type": "object", "additionalProperties": false, "required": ["before", "require", "same_tree"],
-      "description": "Cannot be routed around: entering `before` needs the latest run of each required stage to have the given outcome.",
+    "gate_target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gate"],
+      "properties": {"gate": {"$ref": "common.v1.json#/$defs/gate_kind"}}
+    },
+    "end_target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["end", "outcome"],
+      "properties": {"end": {"$ref": "#/$defs/end"}, "outcome": {"$ref": "common.v1.json#/$defs/outcome_code"}}
+    },
+    "deliver_param": {"enum": ["vault"]},
+    "condition": {"enum": ["always"]},
+    "end": {"enum": ["done"]},
+    "option_allowed": {"enum": ["web"]},
+    "workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["zero", "one", "many", "path_limit"],
       "properties": {
-        "before": {"$ref": "common.v1.json#/$defs/stage_id"},
-        "require": {"type": "array", "minItems": 1, "items": {
-          "type": "object", "additionalProperties": false, "required": ["stage", "on"],
-          "properties": {"stage": {"$ref": "common.v1.json#/$defs/stage_id"}, "on": {"$ref": "common.v1.json#/$defs/stage_outcome"}}}},
-        "same_tree": {"type": "boolean", "description": "All required results are on the tree SHA being integrated."}
-      }
+        "zero": {"anyOf": [{"$ref": "common.v1.json#/$defs/workspace_kind"}, {"type": "null"}]},
+        "one": {"anyOf": [{"$ref": "common.v1.json#/$defs/workspace_kind"}, {"type": "null"}]},
+        "many": {"anyOf": [{"$ref": "common.v1.json#/$defs/workspace_kind"}, {"type": "null"}]},
+        "path_limit": {
+          "type": "array",
+          "items": {"$ref": "common.v1.json#/$defs/glob"},
+          "description": "If non-empty, a diff outside these globs is permission_violation."
+        }
+      },
+      "description": "Workspace kind by the task's repo count (0, 1, ≥2); null = that count is rejected at intake (F-6, F-21)."
     }
   },
   "x-faro-outcomes": {
-    "description": "Routing keys a stage can produce, by output contract (and mode). Every one needs an edge; `skipped` is added when condition != always. multi: integrate with more than one repo also produces `partial`.",
-    "faro/plan.v1": ["ready", "blocked"],
-    "faro/result.dev.v1": ["done", "blocked", "no_change"],
+    "description": "Routing keys a stage can produce, by output contract. Every one needs an edge; `skipped` is added when condition != always.",
     "faro/result.research.v1": ["done", "blocked"],
     "faro/result.report.v1": ["done", "blocked"],
-    "faro/result.adr.v1": ["done", "blocked"],
-    "caller": ["answered", "declined"],
-    "faro/checks.v1": ["green", "red_in_diff", "red_outside_diff", "red_unattributed", "overrun", "infra"],
-    "faro/review.v1": ["pass", "fix", "escalate"],
-    "faro/gate.v1#approval": ["approve", "reject"],
-    "faro/gate.v1#host_action": ["applied", "not_applied"],
-    "faro/integration.v1#full": ["landed", "conflict", "red_in_diff", "red_outside_diff", "red_unattributed", "push_rejected", "infra"],
-    "faro/integration.v1#docs_only_if_covered": ["landed", "conflict", "red_in_diff", "red_outside_diff", "red_unattributed", "push_rejected", "infra"],
-    "faro/integration.v1#check_only": ["on_main", "not_on_main", "infra"],
-    "faro/deploy.v1": ["ok", "failed", "skipped"],
-    "faro/verify.v1": ["proven", "mismatch", "probe_failed"],
-    "faro/delivery.v1": ["delivered", "rejected", "skipped"]
+    "faro/delivery.v1#vault": ["delivered", "rejected"]
   },
-  "x-faro-output-contract-by-kind": {
-    "plan": ["faro/plan.v1"],
-    "execute": ["faro/result.dev.v1", "faro/result.research.v1", "faro/result.report.v1", "faro/result.adr.v1", "caller"],
-    "checks": ["faro/checks.v1"], "review": ["faro/review.v1"], "gate": ["faro/gate.v1"],
-    "integrate": ["faro/integration.v1"], "deploy": ["faro/deploy.v1"], "verify": ["faro/verify.v1"], "deliver": ["faro/delivery.v1"]
+  "x-faro-output-contract-by-kind": {"execute": ["faro/result.research.v1", "faro/result.report.v1"], "deliver": ["faro/delivery.v1"]},
+  "x-faro-params-by-kind": {"execute": ["read_api"], "deliver": ["deliver_target"]},
+  "x-faro-interruptible": {
+    "description": "Hold or cancel stops an interruptible run at once; on a non-interruptible one it is recorded as tasks.pending_intent and applied at the stage boundary (F-9).",
+    "execute": true,
+    "deliver": false
   },
   "x-faro-loader-rules": [
-    "stage ids are unique; entry, edge from/to stage and goal-gate stages exist",
-    "every stage is reachable from entry; every non-terminal path ends in an end target or a gate",
-    "edge `on` is in x-faro-outcomes for the from-stage contract; (from, on) is unique",
-    "every outcome the stage can produce has an edge (no implicit route); `skipped` only when condition != always",
-    "output_contract is allowed for the stage kind; params keys belong to the stage kind",
-    "agent stages (plan, execute, review) have a role unless the type is micro; faro stages have permissions [] and role null",
-    "gate targets and gate stages use kinds listed in gate_kinds; has_gates=false → no gate targets and gate_kinds []",
-    "terminal_outcomes equals the set of end outcomes reachable in the graph",
-    "no path from an integrate `landed` edge reaches a plan, execute or review stage (FR-61)"
+    "stage ids are unique; entry and every edge from/to stage exist",
+    "every stage is reachable from entry; every path ends in an end target or a gate",
+    "edge `on` is producible by the from-stage (x-faro-outcomes, plus `skipped` when condition != always); (from, on) is unique",
+    "every outcome a stage can produce has an edge (no implicit route)",
+    "output_contract and params keys are allowed for the stage kind",
+    "agent stages have a role (except micro) and non-empty permissions; faro stages have permissions [] and role null",
+    "gate targets use kinds listed in gate_kinds; has_gates=false → no gate targets and gate_kinds []",
+    "a gate target lists in `then` exactly the options of its kind whose resume is `declared` (gate.v1 x-faro-gate-kinds)",
+    "terminal_outcomes equals the set of end outcomes in the graph",
+    "intake aliases name repo-count slots that are non-null in `workspace`; alias names are unique across declarations",
+    "no path from an integrate `landed` edge reaches a plan, execute or review stage (FR-61)",
+    "the declaration's phase is not later than the running faro supports; every enum value it uses exists at that phase"
   ]
 }

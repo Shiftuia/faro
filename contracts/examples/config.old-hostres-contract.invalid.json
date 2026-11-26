@@ -1,0 +1,101 @@
+{
+  "schema": "faro/config.v1",
+  "valid": false,
+  "why": "contract id is hostres.v1 (H-29)",
+  "instance": {
+    "config_version": 1,
+    "server": {
+      "data_dir": "/home/shiftuia/.local/share/faro",
+      "state_dir": "/home/shiftuia/.local/state/faro",
+      "run_root": "/home/shiftuia/faro-runs",
+      "temp_root": "/home/shiftuia/ft",
+      "unix_socket": "/run/user/1000/faro/faro.sock",
+      "http_listen": null,
+      "lock_file": "/home/shiftuia/.local/state/faro/faro.lock"
+    },
+    "hostres": {
+      "endpoint": "unix:///run/user/1000/hostres/hostres.sock",
+      "contract": "hostres-v1",
+      "tenant_token_file": "/home/shiftuia/.local/state/hostres/tokens/faro",
+      "session_file": "/home/shiftuia/.local/state/faro/hostres-session",
+      "session_ttl_s": 300,
+      "timeout_s": 5,
+      "alert_after_s": 120
+    },
+    "limits": {
+      "agent_slots": 3,
+      "aging_s": 3600,
+      "stall_s": 900,
+      "exit_grace_s": 30,
+      "stop_grace_s": 60,
+      "resume_min_s": 60,
+      "wall_budget_s": {"S": 3600, "M": 7200, "L": 14400}
+    },
+    "timeouts": {"git_s": 60, "git_fetch_s": 300, "http_s": 10, "systemd_s": 30, "sqlite_busy_ms": 5000},
+    "retry": {"transient_backoff_s": [60, 300], "resume_attempts": 2, "invalid_output_repairs": 1},
+    "repos": [
+      {
+        "id": "hostres",
+        "path": "/home/shiftuia/faro-repos/hostres",
+        "remote": "git@github.com:Shiftuia/hostres.git",
+        "main_branch": "main",
+        "live_path": null
+      },
+      {
+        "id": "second-brain",
+        "path": "/home/shiftuia/faro-repos/second-brain",
+        "remote": "git@github.com:Shiftuia/second-brain.git",
+        "main_branch": "main",
+        "live_path": "/home/shiftuia/second-brain"
+      }
+    ],
+    "agent_skills": {"path": "/home/shiftuia/dev/agent-skills", "ref": "main"},
+    "work_types_dir": "/home/shiftuia/.config/faro/work-types",
+    "roles": {
+      "dev": {"permission_ceiling": ["ro", "web"], "default_model": null, "work_types": ["research", "report"], "stages": ["execute"]}
+    },
+    "routing": {
+      "usage_source": null,
+      "account_order": "weekly_headroom_desc_then_config",
+      "models": [{"cli": "claude", "model": "claude-opus-5-5", "family": "claude-opus", "efforts": ["high", "max"]}],
+      "accounts": [
+        {
+          "id": "claude-max",
+          "cli": "claude",
+          "credential_home": "/home/shiftuia/.claude-max",
+          "max_concurrent": 3,
+          "enabled": true
+        }
+      ],
+      "pools": [],
+      "table": [
+        {
+          "work_type": "*",
+          "stage": "*",
+          "tier": "*",
+          "candidates": [{"cli": "claude", "model": "claude-opus-5-5", "effort": "high"}]
+        }
+      ]
+    },
+    "clients": [
+      {
+        "name": "faro-cli",
+        "token_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "actor": {"kind": "randy", "id": "randy"},
+        "may": ["read", "submit", "comment", "answer_gates", "control"]
+      }
+    ],
+    "notify": {
+      "discord": {"webhook_url_file": "/home/shiftuia/.config/faro/discord-webhook", "default_target": "faro-gates"},
+      "hostres_min_severity": "warning",
+      "per_kind_min_interval_s": 600
+    },
+    "gates": {
+      "deadline_s": {"decision": 86400, "failure": 86400, "dependency_failed": 86400},
+      "timeout_policy": {"decision": "remind", "failure": "remind", "dependency_failed": "apply_default"}
+    },
+    "gc": {"every_s": 3600, "worktree_retention_days": 3, "run_dir_retention_days": 30, "cli_log_retention_days": 30},
+    "backup": {"dir": "/home/shiftuia/backups/faro", "daily_at": {"hour": 0, "minute": 40}, "keep": 14},
+    "observability": {"log_level": "info", "engine_lag_alert_ms": 5000, "outbox_stuck_alert_s": 600, "disk_min_free_mib": 10240}
+  }
+}

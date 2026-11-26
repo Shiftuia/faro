@@ -1,0 +1,18 @@
+{
+  "schema": "faro/task-spec.v1",
+  "valid": true,
+  "phase": "F5",
+  "instance": {
+    "schema": "faro.task-spec.v1",
+    "idempotency_key": "randy:deploy-1",
+    "title": "How does hostres reclaim leases after a restart?",
+    "brief_md": "Read hostres ADR-0001 §8 and the DDL; explain reclaim for faro operators.",
+    "work_type": "ops.deploy",
+    "acceptance": [{"n": 1, "text": "The note names every reclaim step with its table."}],
+    "repos": [{"repo_id": "hq", "kind": "primary"}],
+    "priority_class": "p2",
+    "tier": "S",
+    "release": true,
+    "target_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+}

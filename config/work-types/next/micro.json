@@ -1,0 +1,47 @@
+{
+  "schema": "faro.work-type.v1",
+  "name": "micro",
+  "version": 1,
+  "phase": "F6",
+  "summary": "Small JSON jobs from other systems: no gates, caller deadline, callback or GET.",
+  "intake": {"acceptance_min": 0, "options_allowed": [], "aliases": [], "fields_required": ["deadline", "micro"]},
+  "workspace": {"zero": "none", "one": null, "many": null, "path_limit": []},
+  "has_gates": false,
+  "gate_kinds": [],
+  "decision_auto_default": false,
+  "stages": [
+    {
+      "id": "execute",
+      "kind": "execute",
+      "condition": "always",
+      "permissions": ["none"],
+      "task_may_add": [],
+      "role": null,
+      "role_override": false,
+      "resource_profile": "micro",
+      "output_contract": "faro/micro-result.v1",
+      "params": {}
+    },
+    {
+      "id": "deliver",
+      "kind": "deliver",
+      "condition": "always",
+      "permissions": [],
+      "task_may_add": [],
+      "role": null,
+      "role_override": false,
+      "resource_profile": "light",
+      "output_contract": "faro/delivery.v1",
+      "params": {"deliver_target": "from_task"}
+    }
+  ],
+  "entry": "execute",
+  "edges": [
+    {"from": "execute", "on": "answered", "to": {"stage": "deliver"}},
+    {"from": "execute", "on": "declined", "to": {"end": "failed", "outcome": "invalid_output"}},
+    {"from": "deliver", "on": "delivered", "to": {"end": "done", "outcome": "answered"}},
+    {"from": "deliver", "on": "skipped", "to": {"end": "done", "outcome": "answered"}},
+    {"from": "deliver", "on": "rejected", "to": {"end": "done", "outcome": "answered"}}
+  ],
+  "terminal_outcomes": ["answered", "invalid_output"]
+}

@@ -1,0 +1,85 @@
+{
+  "schema": "faro/routing.v1",
+  "valid": true,
+  "why": "Ф4: agy Gemini Pro and the other models have separate pools",
+  "phase": "F4",
+  "instance": {
+    "usage_source": {"url": "http://127.0.0.1:8765/usage", "poll_s": 300, "timeout_s": 10},
+    "account_order": "weekly_headroom_desc_then_config",
+    "models": [
+      {"cli": "claude", "model": "claude-opus-5-5", "family": "claude-opus", "efforts": ["high", "max"]},
+      {"cli": "claude", "model": "claude-fable-5-2", "family": "claude-fable", "efforts": ["high", "max"]},
+      {"cli": "agy", "model": "gemini-3-pro", "family": "gemini-pro", "efforts": ["high"]},
+      {"cli": "agy", "model": "gemini-3-flash", "family": "gemini-flash", "efforts": ["high"]}
+    ],
+    "accounts": [
+      {
+        "id": "claude-max",
+        "cli": "claude",
+        "credential_home": "/home/shiftuia/.claude-max",
+        "max_concurrent": 3,
+        "enabled": true
+      },
+      {"id": "agy-main", "cli": "agy", "credential_home": "/home/shiftuia/.gemini", "max_concurrent": 1, "enabled": true}
+    ],
+    "pools": [
+      {
+        "id": "claude-max:session",
+        "account_id": "claude-max",
+        "window": "session",
+        "applies_to": null,
+        "reserve_pct": 5,
+        "max_age_s": 900
+      },
+      {
+        "id": "claude-max:weekly-all",
+        "account_id": "claude-max",
+        "window": "weekly",
+        "applies_to": null,
+        "reserve_pct": 10,
+        "max_age_s": 900
+      },
+      {
+        "id": "claude-max:weekly-fable",
+        "account_id": "claude-max",
+        "window": "weekly",
+        "applies_to": {"families": ["claude-fable"], "models": []},
+        "reserve_pct": 10,
+        "max_age_s": 900
+      },
+      {
+        "id": "agy-main:pro",
+        "account_id": "agy-main",
+        "window": "weekly",
+        "applies_to": {"families": ["gemini-pro"], "models": []},
+        "reserve_pct": 10,
+        "max_age_s": 900
+      },
+      {
+        "id": "agy-main:other",
+        "account_id": "agy-main",
+        "window": "weekly",
+        "applies_to": {"families": ["gemini-flash"], "models": []},
+        "reserve_pct": 10,
+        "max_age_s": 900
+      }
+    ],
+    "table": [
+      {
+        "work_type": "research",
+        "stage": "execute",
+        "tier": "*",
+        "candidates": [
+          {"cli": "claude", "model": "claude-fable-5-2", "effort": "high"},
+          {"cli": "claude", "model": "claude-opus-5-5", "effort": "high"}
+        ]
+      },
+      {
+        "work_type": "*",
+        "stage": "*",
+        "tier": "*",
+        "candidates": [{"cli": "claude", "model": "claude-opus-5-5", "effort": "high"}]
+      }
+    ]
+  }
+}

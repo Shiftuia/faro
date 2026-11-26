@@ -1,115 +1,104 @@
 # contracts
 
 The single source of every faro data shape (NFR-2): JSON Schema draft 2020-12. Go types, HQ TypeScript types, the
-agent CLIs' `--json-schema` / `--output-schema` files, the DDL enums and the OpenAPI file all derive from these.
-Check everything with `python3 -I scripts/validate_contracts.py` (needs `jsonschema` ≥ 4.18 and PyYAML).
-Decision record: [ADR-0003](../docs/adr/0003-contracts-and-codegen.md).
+wire copies handed to agent CLIs, the DDL enum CHECKs and the OpenAPI file all derive from these.
+Check everything with `python3 -I scripts/validate_contracts.py` (needs `jsonschema` ≥ 4.18 and PyYAML; uses no regex).
+Decision record: [ADR-0003](../docs/adr/0003-contracts-and-codegen.md). Phase cut: [phase-3-slice](../docs/phase-3-slice.md).
 
-## Files
+## Layout
+| path | what |
+|---|---|
+| `*.v1.json` | the **live** contracts: exactly the Ф3 vocabulary (21 files) |
+| `api.v1.yaml` | OpenAPI 3.1 for the Ф3 `/v1` paths; `x-faro-next-paths` names later ones |
+| `examples/*.json` | `{schema, valid, why?, instance}` documents validated against the live contracts; `*.invalid.json` must be rejected |
+| `next/*.v1.json` | schemas of later phases (11), each with `x-faro-phase`; not codegen'd until their phase (F-32) |
+| `next/vocabulary.json` | what Ф4, Ф5, Ф6 add to the live files: `append` (enum values, rules), `merge` (new `$defs`, optional fields, annotations), `schemas` |
+| `next/examples/*.json` | examples with a `phase`; validated against the live files with every phase up to it applied |
+
+Applying `next/vocabulary.json` phase by phase is how the validator checks later examples, the declarations in
+`config/work-types/next/` and each phase migration's CHECKs. When a phase starts, its additions move into the live
+files in one commit with the generated types and every `exhaustive` switch, and its migration ships.
+
+## Live files (Ф3)
 | schema | what | source in docs |
 |---|---|---|
-| `common.v1` | ids, every shared enum, small value objects | all |
-| `task-spec.v1` | intake request (POST /v1/tasks, `faro task create`), idempotency key | ADR-0002 §2, §7 |
+| `common.v1` | ids, every shared Ф3 enum, value objects (usage, invocation, transcript pointer, hostres mirror types) | all |
+| `task-spec.v1` | intake request (shape only; per-type rules are in the declaration, F-21) | ADR-0002 §2, §7 |
 | `task.v1` | task record (read model); `$defs`: summary, dep, comment, artifact | ADR-0002 §2, §6 |
-| `stage-run.v1` | stage-run record | ADR-0001 §5 |
-| `work-type.v1` | work-type declaration; instances in `config/work-types/*.json` | work-types.md |
-| `role-bridge.v1` | `[roles.<id>]` entry (Q8) | ADR-0001 §8 |
-| `routing.v1` | accounts, pools, models, candidate table | ADR-0001 §7 |
-| `config.v1` | daemon config (embeds routing and roles) | FR-75, NFR-15 |
-| `event.v1` | envelope, one `kind` enum, `$defs/payload/<kind>` per kind | ADR-0001 §4 |
-| `command.v1` | outbox command envelope, `$defs/payload/<kind>` per kind | ADR-0001 §3 |
-| `job.v1` | worker seam: one stage run | ADR-0001 §12 |
-| `gate.v1` | gate record, per-kind options and defaults, `answer_request` | ADR-0002 §4 |
-| `wait-reason.v1` | wait kind enum + typed details | FR-26 |
-| `switch.v1` | switches, `set_request` | ADR-0001 §10, FR-84 |
-| `manual-action.v1` | host.change manual action | FR-69 |
-| `repo-contract.v1` | per-repo steps, deploy, docs-only and vault rules | FR-49–FR-65 |
-| `plan.v1`, `result.dev.v1`, `result.research.v1`, `result.report.v1`, `result.adr.v1`, `review.v1`, `micro-result.v1` | agent stage results | work-types §1.1, §2 |
-| `checks.v1`, `integration.v1`, `deploy.v1`, `verify.v1`, `delivery.v1` | faro stage results | work-types §1.1 |
-| `micro-callback.v1` | callback body to `micro` callers | work-types: micro |
-| `api-read.v1`, `api-write.v1`, `api.v1.yaml` | /v1 responses, write requests, OpenAPI 3.1 | ADR-0002 §8 |
-| `examples/*.json` | `{schema, valid, instance}` documents; negatives prove fail-closed | — |
+| `stage-run.v1` | stage-run record incl. invocations, usage, transcript pointer, lease receipt | ADR-0001 §5, §6b |
+| `run-manifest.v1` | `runs/<stage_run hex>/manifest.json`, ~1 KB, no message text | ADR-0001 §6b |
+| `work-type.v1` | declaration; instances in `config/work-types/` | work-types.md |
+| `role-bridge.v1`, `routing.v1`, `config.v1` | config: roles, models/accounts/pools/table, daemon | ADR-0001 §7–§8, FR-75 |
+| `event.v1` | envelope + one payload per kind; `x-faro-origin` input/derived | ADR-0001 §2, §4 |
+| `command.v1` | outbox command envelope + payloads | ADR-0001 §3 |
+| `job.v1` | start_job payload, worker seam | ADR-0001 §12, F-18 |
+| `gate.v1` | gate record; `x-faro-gate-kinds` is the single source of option semantics (F-19) | ADR-0002 §4 |
+| `wait-reason.v1` | wait kinds and typed details | FR-26 |
+| `switch.v1` | switches and the set request | ADR-0001 §10 |
+| `repo-contract.v1` | `faro-contract.toml` (Ф3: env, temp root, docs-only, vault rules) | FR-65, NFR-16 |
+| `result.research.v1`, `result.report.v1` | agent stage results | work-types §2 |
+| `delivery.v1` | deliver stage result (faro-produced) | FR-65 |
+| `api-read.v1`, `api-write.v1` | `/v1` responses and write requests | ADR-0002 §8 |
 
-## Naming and references
-- `$id` is `faro/<name>.v1`; the file is `<name>.v1.json`. A document's own `schema` field is `faro.<name>.v1`
-  (API responses: `faro.api.v1.<name>`, as ADR-0002 §8 says).
-- Cross-file `$ref`s use the file name (`common.v1.json#/$defs/task_id`), so file-based tools (OpenAPI, codegen)
-  resolve them; validators register each schema under its `$id` and its file name.
-- `x-faro-*` keywords are annotations for the loader, docs and the validator script; validators ignore them.
+## Naming, ids and references
+- `$id` is `faro/<name>.v1`; the file is `<name>.v1.json` (also under `next/`). A document's own `schema` field is
+  `faro.<name>.v1` (API responses: `faro.api.v1.<name>`).
+- Cross-file `$ref`s use the file name (`common.v1.json#/$defs/uuid`); `next/` schemas refer to live files the same way.
+- Identity ids are UUIDv7 (`format: uuid`), generated by the engine outside the pure core. Order, cursors and fencing
+  are the writer-assigned integer `seq`. Unit names use the 32 hex digits of a UUID, never a dashed UUID.
+- **No regex.** No schema uses a regex keyword; the validator fails on one. Strings are enums, structure
+  (`{hour, minute}`, `{system, name, version}`, integer AC numbers) or opaque length-bounded values compared whole.
+  Remaining syntactic rules (hex SHAs, UTC `Z`, absolute paths) are Go semantic checks by decoding or byte loops,
+  listed in `x-faro-semantic-rules` (NFR-19).
+- `x-faro-*` keywords are annotations for the loader, docs and the validator; validators ignore them.
 
 ## Versioning and compatibility
-- A schema's major version is in its name. Within `v1`, only additive changes: a new optional field in a request,
-  a new field in a response, a new `$def`. Readers ignore nothing: an unknown field in an input is an error (fail
-  closed), so a new *input* field ships in the reader before any writer sends it.
-- Adding an enum value is a breaking change for readers (the `exhaustive` lint must force every switch), so it
-  lands in one commit with the generated types, the DDL migration of the `CHECK`, and every switch.
-- Removing or retyping a field, or tightening a constraint, is a new major (`<name>.v2`), served next to `v1`
-  until every consumer moves (ADR-0002 §8). Stored JSON (`events.payload_json`, `stage_runs.result_json`) keeps
-  its original schema forever; readers dispatch on the stored schema id.
-- A stage-result schema change changes `output_schema_sha256` on new stage runs; a resume keeps the schema of
-  its first attempt.
-- `hostres-v1` is owned by `~/dev/hostres` and only referenced here (`config.v1` `hostres.contract`,
-  `common.v1` `hostres_lease_ref`, `wait-reason.v1` `hostres_queued`). faro models only its client-side ids.
+- Within `v1` only additive changes: a new optional input field (shipped in the reader before any writer sends it),
+  a new response field, a new `$def`. An unknown field in an input is an error (fail closed).
+- Adding an enum value is breaking for readers (`exhaustive`), so it lands in one commit with the generated types,
+  the migration that widens the CHECK, and every switch. Phase additions are planned in `next/vocabulary.json`.
+- Removing or retyping a field, or tightening a constraint, is a new major (`<name>.v2`) served next to `v1`.
+  Stored JSON keeps its original schema; readers dispatch on the stored schema id.
+- `hostres.v1` is owned by `~/dev/hostres`. faro mirrors only its client side (`common.v1` `hostres_*`), and the
+  validator pins the mirror against `~/dev/hostres/contracts/v1` when that checkout exists.
 
-## Agent-facing profile (stage results)
-Schemas marked `"x-faro-agent-facing": true` are passed to `claude -p --json-schema` and `codex exec --output-schema`
-as is. They use only the intersection both documents accept; `validate_contracts.py` enforces it:
+## Agent-facing profile (agent stage results)
+Only agent outputs carry `"x-faro-agent-facing": true` (Ф3: `result.research`, `result.report`; later `plan`,
+`result.dev`, `result.adr`, `review`, `micro-result`, `manual-action`). faro-produced results (`delivery`, `checks`,
+`integration`, `deploy`, `verify`) are never output schemas (F-25). Codegen writes a wire copy per agent-facing
+schema to `contracts/wire/<name>.json`, stripped to an allowlist of keywords (no `$schema`, `$id`, `title`, `x-…`):
+claude gets it inline (`--json-schema`), codex as a path (`--output-schema`), agy as `--json-schema` when its
+fixtures pass, else file mode (ADR-0001 §6). Every result is re-validated with the full schema anyway (FR-29).
 
 | rule | Claude source | OpenAI/Codex source |
 |---|---|---|
-| root is `type: object`, never `anyOf` | — | Structured Outputs, *Supported schemas*: "the root level object of a schema must be an object, and not use `anyOf`" |
-| every object: `additionalProperties: false`, every property in `required`; optional = `["T","null"]` | Structured outputs, *JSON Schema limitations*: `additionalProperties` "must be set to `false` for objects" | "all fields … must be specified as `required`"; "emulate an optional parameter by using a union type with `null`" |
-| no `allOf`, `oneOf`, `not`, `if/then/else`, `dependent*`, `patternProperties` | `oneOf`, `not` not supported | "`allOf`, `not`, `dependentRequired`, `dependentSchemas`, `if`, `then`, `else`" not supported |
-| no `minLength/maxLength`, `minimum/maximum`, `multipleOf`, `maxItems`; `minItems` only 0 or 1 | "Numerical constraints", "String constraints", "Array constraints beyond `minItems` of 0 or 1" not supported | — |
-| `anyOf` never next to `type`/`properties`; branches valid in the subset | "`anyOf` in the same schema object as keywords such as `type` or `properties`" not supported | "nested schemas must each be a valid JSON Schema per this subset" |
-| local `$ref` to `#/$defs/…` only; no recursion | "External `$ref`" and "Recursive schemas" not supported | definitions supported |
-| `enum` of scalars only; no `const`, no `default` | "`enum` and `const` (strings, numbers, booleans, or nulls only)" | `const`/`default` not listed → avoided |
+| root is `type: object`, never `anyOf` | — | Structured Outputs, *Supported schemas*: root "must be an object, and not use `anyOf`" |
+| every object: `additionalProperties: false`, every property required; optional = `["T","null"]` | Structured outputs, *JSON Schema limitations* | "all fields … must be specified as `required`"; "emulate an optional parameter … union type with `null`" |
+| no `allOf`, `oneOf`, `not`, `if/then/else`, `dependent*`, no regex keywords | `oneOf`, `not` not supported | "`allOf`, `not`, `dependentRequired`, `dependentSchemas`, `if`, `then`, `else`" not supported |
+| no length or numeric bounds, no `maxItems`; `minItems` only 0 or 1 | numerical, string and array constraints beyond `minItems` 0/1 not supported | — |
+| `anyOf` never next to `type`/`properties`; branches valid in the subset | stated limitation | "nested schemas must each be a valid JSON Schema per this subset" |
+| local `$ref` to `#/$defs/…` only; no recursion | external and recursive `$ref` not supported | definitions supported |
+| `enum` of scalars only; no `const`, no `default` | "`enum` and `const` (strings, numbers, booleans, or nulls only)" | not listed → avoided |
 | `format` ∈ date-time, time, date, duration, email, hostname, ipv4, ipv6, uuid | list includes these (+ `uri`) | same list without `uri` |
-| `pattern` without lookaround, backreferences, `\b` | those are unsupported | `pattern` supported |
-| ≤ 16 union-typed fields, 0 optional fields, nesting ≤ 10 | limits: 16 union parameters, 24 optional parameters per request | "up to 5000 object properties total, with up to 10 levels of nesting" |
+| ≤ 16 union-typed fields, nesting ≤ 10 | 16 union parameters per request | "up to 5000 object properties … 10 levels of nesting" |
 
-Sources: <https://platform.claude.com/docs/en/build-with-claude/structured-outputs>,
-<https://code.claude.com/docs/en/headless> and `/cli-reference` (`--json-schema`; result in `structured_output`),
-<https://developers.openai.com/api/docs/guides/structured-outputs> (*Supported schemas*),
-<https://developers.openai.com/codex/noninteractive> (`--output-schema`). Read 2026-11-26.
+Sources (read 2026-11-26): <https://platform.claude.com/docs/en/build-with-claude/structured-outputs>,
+<https://code.claude.com/docs/en/headless> and `/cli-reference`, <https://developers.openai.com/api/docs/guides/structured-outputs>,
+<https://learn.chatgpt.com/docs/non-interactive-mode> (Codex non-interactive; the old developers.openai.com/codex URL redirects there).
 
-**Exceptions and assumptions** (each is pinned by a CLI fixture in Ф3/Ф4, NFR-18):
-1. Codex's page does not say that `--output-schema` uses the Structured Outputs strict subset. We assume it does and stay inside it.
-2. Claude Code treats `format` as an annotation and does not enforce it; Claude's size limits are stated for the API per request. faro re-validates every result with the full schema anyway (FR-29).
-3. `null` inside an `enum` (e.g. `checks.v1` `attribution`) is documented for Claude, not explicitly for OpenAI. It is used only in faro-produced results (checks, integration, deploy, delivery), which are never sent to a CLI as an output schema.
-4. Rules the profile cannot express are semantic checks after schema validation, failing as `invalid_output`: AC-id set equality and verdict consistency (`review.v1` `x-faro-semantic-rules`), `question` required iff `blocked`, `manual_action` required for host.change, commit SHAs exist on the task branch.
-5. `micro` callers' registered output schemas must pass the same profile check; `micro-result.v1` inlines them into `$defs/output`.
-6. Stage-result schemas repeat small `$defs` (question, manual action) instead of referencing `common.v1`; the validator checks the copies stay equal.
+Assumptions, each pinned by a CLI fixture in the Ф3 spike (claude) or Ф4 (codex, agy): Codex `--output-schema` uses
+the strict subset; Claude Code does not enforce `format`; a claude run without valid output has no
+`structured_output` and is `invalid_output` (F-24). Rules the profile cannot express are semantic checks after
+schema validation, failing as `invalid_output` (`x-faro-semantic-rules` per schema).
 
-## Stage routing keys and gate option effects
-The graph routes on a *routing key* derived from the typed result (`work-type.v1` `x-faro-outcomes`): an agent
-result's `status`/`verdict`; checks/integrate `red` split by attribution into `red_in_diff | red_outside_diff | red_unattributed`;
-`skipped` when a stage's condition is false. Gate options map to a coarse task transition (`common.v1` `gate_effect`):
-
-| option | effect | option | effect |
-|---|---|---|---|
-| approve, applied | resume (next stage of the gate stage) | reject, not_applied | fail (`rejected`, `not_applied`) |
-| retry, retry_once, retry_other_candidate, extend_budget | resume (same stage) | cancel | cancel |
-| wait_for_main | resume at checks, waits `main_not_moved` | allow_rerun | resume + `checks.rerun_allowed` (audited) |
-| fix_task | resume after a new fix task (dependency) | continue_without | resume, failed parent unlinked |
-| continue | resume at integrate (remaining repos) | wait (dependency_failed) | park (→ draft) |
-| accept (loop_exhausted, review only) | resume at integrate, reason required | accept_landed, accept_partial | accept (`landed`, `partially_landed`) |
-| rollback | resume at deploy in rollback mode | agent option ids (decision) | resume at the asking stage with the answer |
-
-## Code generation plan
-| target | tool | why |
+## Code generation plan (ADR-0003)
+| target | tool | note |
 |---|---|---|
-| Go types (`contract` package) | [`github.com/atombender/go-jsonschema`](https://github.com/omissis/go-jsonschema) (omissis fork, v0.24.x, Aug 2026) | maintained (releases Mar–Aug 2026); generates structs plus `UnmarshalJSON` that checks the schema's rules; enums become named string types with constants, which the `exhaustive` linter can check (to confirm in the first Ф3 codegen step); cross-file refs, one Go package per schema |
-| Go runtime validation | [`github.com/santhosh-tekuri/jsonschema/v6`](https://github.com/santhosh-tekuri/jsonschema) (v6.0.x) | full draft 2020-12 incl. `if/then`, `$defs`, formats; the generated types are not trusted alone — every input is validated by schema first (fail closed) |
-| HQ TypeScript | [`json-schema-to-typescript`](https://github.com/bcherny/json-schema-to-typescript) 16.x | the standard tool; string-literal unions for enums, `$defs`, local file refs; HQ already builds with Node |
+| Go types (`contract` package) | `go-jsonschema` (omissis fork, v0.24.x) | payload defs are snake_case and job `spec` is a tagged object, so no dotted names and no `oneOf` reach it (F-27). Ф3 spike accepts it if generated types for `common`, `event`, `job` and `task-spec` round-trip all examples; fallback: a small in-repo generator for this restricted profile |
+| Go runtime validation | `santhosh-tekuri/jsonschema/v6` | full 2020-12 incl. `if/then`; every input is validated before decoding |
+| HQ TypeScript | `json-schema-to-typescript` 16.x | string-literal unions for enums |
+| wire copies | in-repo step of `make contracts` | allowlist strip of agent-facing schemas (F-25) |
 
-- Generation runs from one script (`make contracts`) into committed files; CI regenerates and fails on any diff (NFR-2).
-- Conditionals (`if/then` per event/command/wait kind) are ignored by both generators. The envelope is generated
-  with a raw payload, each `$defs/payload/<kind>` as its own type, and one generated table maps kind → type;
-  the `exhaustive` lint then covers every switch over `kind`.
-- Risk: go-jsonschema does not state draft 2020-12 conformance. The keywords we use (`$defs`, `enum`, `const`,
-  `anyOf`, `type` arrays) are all in its feature list. If a cross-file `$ref` or an `$id`/file-name mismatch trips
-  it, the first Ф3 step adds a bundling pass before codegen; the schemas do not change.
-- Not chosen: quicktype (one tool for both languages, but it is built around inferring types from samples and
-  generates no validating unmarshal; not evaluated further), `google/jsonschema-go` (a validator and schema
-  builder, not a code generator), `json-schema-to-ts` (type-level inference inside TypeScript only).
+Generated code is committed; CI regenerates and fails on any diff (NFR-2). Conditionals are ignored by the
+generators: the envelope has a raw payload, each payload def is its own type, and a generated kind → type table lets
+`exhaustive` cover every switch.

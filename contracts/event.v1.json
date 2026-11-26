@@ -1,3249 +1,918 @@
 {
- "$schema": "https://json-schema.org/draft/2020-12/schema",
- "$id": "faro/event.v1",
- "title": "Event envelope and payloads",
- "description": "ADR-0001 §4. Append-only log; each state transition writes exactly one event (FR-70). `kind` is one enum; `payload` is validated by `$defs/payload/<kind>` through the conditionals below. Codegen emits the envelope with a raw payload plus one type per payload def; the `contract` package maps kind → payload type with an exhaustive switch.",
- "type": "object",
- "additionalProperties": false,
- "required": [
-  "schema",
-  "id",
-  "ts",
-  "kind",
-  "task_id",
-  "stage_run_id",
-  "actor",
-  "causation_id",
-  "correlation_id",
-  "idempotency_key",
-  "payload"
- ],
- "properties": {
-  "schema": {
-   "const": "faro.event.v1"
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/event.v1",
+  "title": "Event envelope and payloads",
+  "description": "ADR-0001 §2, §4. Append-only log. Each input appends itself and its derived events in one transaction (FR-70). `kind` is one enum; `x-faro-origin` says whether a kind is an input (from outside the core) or derived (written by core Apply). Payloads are `$defs/payload/<kind with dots as underscores>` (F-27). Later-phase kinds: contracts/next/vocabulary.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "id",
+    "seq",
+    "ts",
+    "kind",
+    "task_id",
+    "stage_run_id",
+    "actor",
+    "causation_id",
+    "causation_kind",
+    "causation_attempt",
+    "idempotency_key",
+    "payload"
+  ],
+  "properties": {
+    "schema": {"const": "faro.event.v1"},
+    "id": {"$ref": "common.v1.json#/$defs/uuid"},
+    "seq": {"$ref": "common.v1.json#/$defs/seq", "description": "Assigned by the writer at append; SSE `id:` and the `since=` cursor."},
+    "ts": {"$ref": "common.v1.json#/$defs/timestamp"},
+    "kind": {"$ref": "#/$defs/kind"},
+    "task_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/task_id"}, {"type": "null"}]},
+    "stage_run_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/stage_run_id"}, {"type": "null"}]},
+    "actor": {"$ref": "common.v1.json#/$defs/actor"},
+    "causation_id": {
+      "anyOf": [{"$ref": "common.v1.json#/$defs/uuid"}, {"type": "null"}],
+      "description": "Input: the command it reports (adapter results) or null (human, external, timer, scheduler pass trigger is recorded as the previous event). Derived: the input event."
+    },
+    "causation_kind": {"anyOf": [{"enum": ["event", "command"]}, {"type": "null"}]},
+    "causation_attempt": {
+      "anyOf": [{"type": "integer", "minimum": 1}, {"type": "null"}],
+      "description": "Dispatch attempt of the command it reports; dedupe key (causation_id, kind, attempt) (F-13)."
+    },
+    "idempotency_key": {"anyOf": [{"$ref": "common.v1.json#/$defs/idempotency_key"}, {"type": "null"}]},
+    "payload": {"type": "object"}
   },
-  "id": {
-   "$ref": "common.v1.json#/$defs/ulid"
-  },
-  "ts": {
-   "$ref": "common.v1.json#/$defs/timestamp"
-  },
-  "kind": {
-   "$ref": "#/$defs/kind"
-  },
-  "task_id": {
-   "anyOf": [
+  "allOf": [
     {
-     "$ref": "common.v1.json#/$defs/task_id"
-    },
-    {
-     "type": "null"
-    }
-   ]
-  },
-  "stage_run_id": {
-   "anyOf": [
-    {
-     "$ref": "common.v1.json#/$defs/ulid"
-    },
-    {
-     "type": "null"
-    }
-   ]
-  },
-  "actor": {
-   "$ref": "common.v1.json#/$defs/actor"
-  },
-  "causation_id": {
-   "anyOf": [
-    {
-     "$ref": "common.v1.json#/$defs/ulid"
-    },
-    {
-     "type": "null"
-    }
-   ]
-  },
-  "correlation_id": {
-   "type": [
-    "string",
-    "null"
-   ],
-   "maxLength": 128,
-   "description": "Task id or intake request id."
-  },
-  "idempotency_key": {
-   "anyOf": [
-    {
-     "$ref": "common.v1.json#/$defs/idempotency_key"
-    },
-    {
-     "type": "null"
-    }
-   ]
-  },
-  "payload": {
-   "type": "object"
-  }
- },
- "allOf": [
-  {
-   "if": {
-    "properties": {
-     "actor": {
-      "properties": {
-       "kind": {
-        "enum": [
-         "agent",
-         "system"
-        ]
-       }
-      }
-     }
-    }
-   },
-   "then": {
-    "properties": {
-     "causation_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     }
-    }
-   },
-   "description": "causation_id is required except for human and external inputs."
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "task.submitted"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/task.submitted"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "task.edited"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/task.edited"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "task.released"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/task.released"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "task.parked"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/task.parked"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "task.claimed"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/task.claimed"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "task.held"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/task.held"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "task.cancelled"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/task.cancelled"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "task.closed"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/task.closed"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "task.blocked"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/task.blocked"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "task.requeued"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/task.requeued"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "dep.linked"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/dep.linked"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "dep.unlinked"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/dep.unlinked"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "dep.failed"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/dep.failed"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "comment.added"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/comment.added"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "steer.delivered"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/steer.delivered"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "stage_run.created"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/stage_run.created"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "stage_run.admitted"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/stage_run.admitted"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "runner.started"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/runner.started"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "runner.session"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/runner.session"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "stage_run.stop_requested"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/stage_run.stop_requested"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "stage_run.succeeded"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/stage_run.succeeded"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "stage_run.failed"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/stage_run.failed"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "stage_run.stopped"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/stage_run.stopped"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "stage_run.lost"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/stage_run.lost"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "quota.snapshot"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/quota.snapshot"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "cooldown.started"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/cooldown.started"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "cooldown.cleared"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/cooldown.cleared"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "account.auth_failed"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/account.auth_failed"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "account.auth_restored"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/account.auth_restored"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "repo_lease.acquired"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/repo_lease.acquired"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "repo_lease.released"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/repo_lease.released"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "hostres_lease.requested"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/hostres_lease.requested"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "hostres_lease.granted"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/hostres_lease.granted"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "hostres_lease.released"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/hostres_lease.released"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "hostres_lease.lost"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/hostres_lease.lost"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "hostres_lease.yield_requested"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/hostres_lease.yield_requested"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "gate.opened"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/gate.opened"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "gate.reminded"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/gate.reminded"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "gate.resolved"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/gate.resolved"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "gate.cancelled"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/gate.cancelled"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "checks.rerun_allowed"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/checks.rerun_allowed"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "integration.landed"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/integration.landed"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "integration.partial"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/integration.partial"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "workspace.created"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/workspace.created"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "workspace.removed"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/workspace.removed"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "artifact.recorded"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/artifact.recorded"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "timer.fired"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/timer.fired"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "switch.set"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/switch.set"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "switch.cleared"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/switch.cleared"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "switch.expired"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/switch.expired"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "config.applied"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/config.applied"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "alert.raised"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/alert.raised"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "alert.cleared"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/alert.cleared"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "notification.sent"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/notification.sent"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "notification.failed"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/notification.failed"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "gc.completed"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/gc.completed"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "gc.failed"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/gc.failed"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "backup.completed"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/backup.completed"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "backup.failed"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/backup.failed"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "self_deploy.requested"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/self_deploy.requested"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "self_deploy.started"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/self_deploy.started"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "self_deploy.verified"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/self_deploy.verified"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "self_deploy.rolled_back"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/self_deploy.rolled_back"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "command.dispatched"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/command.dispatched"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "command.failed"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/command.failed"
-     }
-    }
-   }
-  },
-  {
-   "if": {
-    "properties": {
-     "kind": {
-      "const": "event.rejected"
-     }
-    },
-    "required": [
-     "kind"
-    ]
-   },
-   "then": {
-    "properties": {
-     "payload": {
-      "$ref": "#/$defs/payload/event.rejected"
-     }
-    }
-   }
-  }
- ],
- "$defs": {
-  "kind": {
-   "enum": [
-    "task.submitted",
-    "task.edited",
-    "task.released",
-    "task.parked",
-    "task.claimed",
-    "task.held",
-    "task.cancelled",
-    "task.closed",
-    "task.blocked",
-    "task.requeued",
-    "dep.linked",
-    "dep.unlinked",
-    "dep.failed",
-    "comment.added",
-    "steer.delivered",
-    "stage_run.created",
-    "stage_run.admitted",
-    "runner.started",
-    "runner.session",
-    "stage_run.stop_requested",
-    "stage_run.succeeded",
-    "stage_run.failed",
-    "stage_run.stopped",
-    "stage_run.lost",
-    "quota.snapshot",
-    "cooldown.started",
-    "cooldown.cleared",
-    "account.auth_failed",
-    "account.auth_restored",
-    "repo_lease.acquired",
-    "repo_lease.released",
-    "hostres_lease.requested",
-    "hostres_lease.granted",
-    "hostres_lease.released",
-    "hostres_lease.lost",
-    "hostres_lease.yield_requested",
-    "gate.opened",
-    "gate.reminded",
-    "gate.resolved",
-    "gate.cancelled",
-    "checks.rerun_allowed",
-    "integration.landed",
-    "integration.partial",
-    "workspace.created",
-    "workspace.removed",
-    "artifact.recorded",
-    "timer.fired",
-    "switch.set",
-    "switch.cleared",
-    "switch.expired",
-    "config.applied",
-    "alert.raised",
-    "alert.cleared",
-    "notification.sent",
-    "notification.failed",
-    "gc.completed",
-    "gc.failed",
-    "backup.completed",
-    "backup.failed",
-    "self_deploy.requested",
-    "self_deploy.started",
-    "self_deploy.verified",
-    "self_deploy.rolled_back",
-    "command.dispatched",
-    "command.failed",
-    "event.rejected"
-   ]
-  },
-  "timer_kind": {
-   "enum": [
-    "task_deadline",
-    "gate_deadline",
-    "retry_backoff",
-    "stall_check",
-    "lease_heartbeat",
-    "switch_expiry",
-    "usage_fetch",
-    "gc",
-    "backup",
-    "workspace_gc"
-   ]
-  },
-  "payload": {
-   "task.submitted": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "spec",
-     "work_type",
-     "payload_sha256",
-     "state",
-     "legacy_ref",
-     "needs_rewrite"
-    ],
-    "properties": {
-     "spec": {
-      "$ref": "task-spec.v1.json"
-     },
-     "work_type": {
-      "$ref": "common.v1.json#/$defs/work_type_ref"
-     },
-     "payload_sha256": {
-      "$ref": "common.v1.json#/$defs/sha256"
-     },
-     "state": {
-      "enum": [
-       "draft",
-       "queued"
-      ]
-     },
-     "legacy_ref": {
-      "anyOf": [
-       {
-        "$ref": "common.v1.json#/$defs/legacy_ref"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "needs_rewrite": {
-      "type": "boolean"
-     }
-    },
-    "description": "A new task; state is draft or queued by spec.release. Import uses actor system with legacy_ref."
-   },
-   "task.edited": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "spec",
-     "payload_sha256"
-    ],
-    "properties": {
-     "spec": {
-      "$ref": "task-spec.v1.json"
-     },
-     "payload_sha256": {
-      "$ref": "common.v1.json#/$defs/sha256"
-     }
-    }
-   },
-   "task.released": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [],
-    "properties": {}
-   },
-   "task.parked": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "reason"
-    ],
-    "properties": {
-     "reason": {
-      "type": "string",
-      "maxLength": 2000
-     }
-    }
-   },
-   "task.claimed": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "stage",
-     "stage_run_id",
-     "waited_s",
-     "last_wait_kinds"
-    ],
-    "properties": {
-     "stage": {
-      "$ref": "common.v1.json#/$defs/stage_id"
-     },
-     "stage_run_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "waited_s": {
-      "type": "integer",
-      "minimum": 0,
-      "description": "Seconds since enqueued_at (task) or created (stage run)."
-     },
-     "last_wait_kinds": {
-      "type": "array",
-      "uniqueItems": true,
-      "items": {
-       "$ref": "wait-reason.v1.json#/$defs/kind"
+      "description": "causation_id and causation_kind come together; a command result carries its attempt.",
+      "if": {"properties": {"causation_kind": {"const": "command"}}, "required": ["causation_kind"]},
+      "then": {
+        "properties": {"causation_id": {"$ref": "common.v1.json#/$defs/uuid"}, "causation_attempt": {"type": "integer", "minimum": 1}}
       },
-      "description": "Wait kinds of the last snapshot that blocked it; the wait_time insight attributes waited_s to them (FR-73). Typed, never text."
-     }
+      "else": {"properties": {"causation_attempt": {"type": "null"}}}
     },
-    "description": "queued → running: core/queue found no wait reason; first or current stage run is created in the same transaction."
-   },
-   "task.held": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "reason"
-    ],
-    "properties": {
-     "reason": {
-      "type": "string",
-      "maxLength": 2000
-     }
+    {
+      "description": "Derived events always name the input that caused them.",
+      "if": {"properties": {"kind": {"$ref": "#/$defs/derived_kind"}}, "required": ["kind"]},
+      "then": {
+        "properties": {
+          "causation_id": {"$ref": "common.v1.json#/$defs/uuid"},
+          "causation_kind": {"const": "event"},
+          "actor": {"properties": {"kind": {"const": "system"}}}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"kind": {"const": "task.submitted"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/task_submitted"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "task.edited"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/task_edited"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "task.released"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/task_released"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "task.parked"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/task_parked"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "task.cancelled"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/task_cancelled"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "task.claimed"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/task_claimed"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "dep.linked"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/dep_linked"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "dep.unlinked"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/dep_unlinked"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "dep.failed"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/dep_failed"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "comment.added"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/comment_added"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "gate.answered"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/gate_answered"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "switch.set"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/switch_set"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "switch.cleared"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/switch_cleared"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "stage_run.admitted"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/stage_run_admitted"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "stage_run.started"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/stage_run_started"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "stage_run.succeeded"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/stage_run_succeeded"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "stage_run.failed"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/stage_run_failed"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "stage_run.stopped"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/stage_run_stopped"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "command.completed"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/command_completed"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "command.failed"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/command_failed"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "timer.fired"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/timer_fired"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "config.applied"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/config_applied"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "alert.raised"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/alert_raised"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "alert.cleared"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/alert_cleared"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "task.state_changed"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/task_state_changed"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "stage_run.created"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/stage_run_created"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "stage_run.stop_requested"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/stage_run_stop_requested"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "gate.opened"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/gate_opened"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "gate.reminded"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/gate_reminded"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "gate.resolved"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/gate_resolved"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "gate.cancelled"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/gate_cancelled"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "switch.expired"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/switch_expired"}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "event.rejected"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/event_rejected"}}}
     }
-   },
-   "task.cancelled": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "reason",
-     "outcome"
-    ],
-    "properties": {
-     "reason": {
-      "anyOf": [
-       {
-        "type": "string",
-        "maxLength": 2000
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "outcome": {
-      "$ref": "common.v1.json#/$defs/outcome"
-     }
-    }
-   },
-   "task.closed": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "state",
-     "outcome"
-    ],
-    "properties": {
-     "state": {
+  ],
+  "$defs": {
+    "kind": {
       "enum": [
-       "done",
-       "failed"
+        "task.submitted",
+        "task.edited",
+        "task.released",
+        "task.parked",
+        "task.cancelled",
+        "task.claimed",
+        "dep.linked",
+        "dep.unlinked",
+        "dep.failed",
+        "comment.added",
+        "gate.answered",
+        "switch.set",
+        "switch.cleared",
+        "stage_run.admitted",
+        "stage_run.started",
+        "stage_run.succeeded",
+        "stage_run.failed",
+        "stage_run.stopped",
+        "command.completed",
+        "command.failed",
+        "timer.fired",
+        "config.applied",
+        "alert.raised",
+        "alert.cleared",
+        "task.state_changed",
+        "stage_run.created",
+        "stage_run.stop_requested",
+        "gate.opened",
+        "gate.reminded",
+        "gate.resolved",
+        "gate.cancelled",
+        "switch.expired",
+        "event.rejected"
       ]
-     },
-     "outcome": {
-      "$ref": "common.v1.json#/$defs/outcome"
-     }
     },
-    "description": "running|blocked|partially_landed → done|failed by the stage graph or a gate option."
-   },
-   "task.blocked": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "gate_id"
-    ],
-    "properties": {
-     "gate_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     }
-    },
-    "description": "running → blocked; emitted with the gate.opened that caused it."
-   },
-   "task.requeued": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "gate_id",
-     "resume_stage"
-    ],
-    "properties": {
-     "gate_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "resume_stage": {
-      "$ref": "common.v1.json#/$defs/stage_id"
-     }
-    },
-    "description": "blocked|partially_landed → queued by a gate option with effect resume."
-   },
-   "dep.linked": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "parent",
-     "child"
-    ],
-    "properties": {
-     "parent": {
-      "$ref": "common.v1.json#/$defs/task_id"
-     },
-     "child": {
-      "$ref": "common.v1.json#/$defs/task_id"
-     }
-    }
-   },
-   "dep.unlinked": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "parent",
-     "child"
-    ],
-    "properties": {
-     "parent": {
-      "$ref": "common.v1.json#/$defs/task_id"
-     },
-     "child": {
-      "$ref": "common.v1.json#/$defs/task_id"
-     }
-    }
-   },
-   "dep.failed": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "parent",
-     "parent_state"
-    ],
-    "properties": {
-     "parent": {
-      "$ref": "common.v1.json#/$defs/task_id"
-     },
-     "parent_state": {
+    "derived_kind": {
       "enum": [
-       "failed",
-       "cancelled"
+        "task.state_changed",
+        "stage_run.created",
+        "stage_run.stop_requested",
+        "gate.opened",
+        "gate.reminded",
+        "gate.resolved",
+        "gate.cancelled",
+        "switch.expired",
+        "event.rejected"
+      ],
+      "description": "Written only by core Apply, never fed back as input (F-17)."
+    },
+    "reject_reason": {
+      "enum": [
+        "schema_invalid",
+        "invalid_transition",
+        "unknown_entity",
+        "not_allowed_actor",
+        "gate_closed",
+        "unknown_option",
+        "stale_run",
+        "dependency_cycle",
+        "paused"
       ]
-     }
     },
-    "description": "Parent ended failed or cancelled; queued child → blocked + dependency_failed gate (FR-5)."
-   },
-   "comment.added": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "comment_id",
-     "kind",
-     "body"
-    ],
-    "properties": {
-     "comment_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "kind": {
-      "$ref": "common.v1.json#/$defs/comment_kind"
-     },
-     "body": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 16384
-     }
-    },
-    "description": "Author = envelope actor (FR-6)."
-   },
-   "steer.delivered": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "comment_id",
-     "stage_run_id"
-    ],
-    "properties": {
-     "comment_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "stage_run_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     }
-    },
-    "description": "Delivered once at the agent's next turn boundary (FR-7)."
-   },
-   "stage_run.created": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "stage",
-     "kind",
-     "attempt",
-     "resumed_from",
-     "enqueued_at"
-    ],
-    "properties": {
-     "stage": {
-      "$ref": "common.v1.json#/$defs/stage_id"
-     },
-     "kind": {
-      "$ref": "common.v1.json#/$defs/stage_kind"
-     },
-     "attempt": {
-      "type": "integer",
-      "minimum": 1
-     },
-     "resumed_from": {
-      "anyOf": [
-       {
-        "$ref": "common.v1.json#/$defs/ulid"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "enqueued_at": {
-      "$ref": "common.v1.json#/$defs/timestamp"
-     }
-    }
-   },
-   "stage_run.admitted": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "resolved",
-     "role",
-     "prompt_sha256",
-     "agent_skills_commit",
-     "workspace_id",
-     "repo_lease_fencing_token",
-     "waited_s",
-     "last_wait_kinds",
-     "rerun_grants"
-    ],
-    "properties": {
-     "resolved": {
-      "anyOf": [
-       {
+    "command_error": {"enum": ["timeout", "unavailable", "rejected", "not_found", "internal"]},
+    "payload": {
+      "task_submitted": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["spec", "work_type", "payload_sha256"],
+        "properties": {
+          "spec": {"$ref": "task-spec.v1.json"},
+          "work_type": {"$ref": "common.v1.json#/$defs/work_type_ref"},
+          "payload_sha256": {"$ref": "common.v1.json#/$defs/sha256"}
+        },
+        "description": "Creates the task. Its seq becomes tasks.seq (the human-facing number)."
+      },
+      "task_edited": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["spec", "payload_sha256"],
+        "properties": {"spec": {"$ref": "task-spec.v1.json"}, "payload_sha256": {"$ref": "common.v1.json#/$defs/sha256"}},
+        "description": "Draft only."
+      },
+      "task_released": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["reason"],
+        "properties": {"reason": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 2000}, {"type": "null"}]}}
+      },
+      "task_parked": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["reason"],
+        "properties": {"reason": {"type": "string", "minLength": 1, "maxLength": 2000}}
+      },
+      "task_cancelled": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["reason"],
+        "properties": {"reason": {"type": "string", "minLength": 1, "maxLength": 2000}}
+      },
+      "task_claimed": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["stage", "waited_s", "wait_s_by_reason", "unattributed_wait_s"],
+        "properties": {
+          "stage": {"$ref": "common.v1.json#/$defs/stage_id"},
+          "waited_s": {"type": "integer", "minimum": 0},
+          "wait_s_by_reason": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "dependency": {"type": "integer", "minimum": 0},
+              "paused": {"type": "integer", "minimum": 0},
+              "priority": {"type": "integer", "minimum": 0},
+              "agent_slots": {"type": "integer", "minimum": 0},
+              "no_eligible_account": {"type": "integer", "minimum": 0},
+              "hostres_unavailable": {"type": "integer", "minimum": 0},
+              "hostres_queued": {"type": "integer", "minimum": 0},
+              "retry_backoff": {"type": "integer", "minimum": 0},
+              "repo_integration_lease": {"type": "integer", "minimum": 0}
+            },
+            "description": "Seconds of wait attributed to each primary wait reason (first in precedence order) while the waiter was seen by Schedule passes; absent = 0."
+          },
+          "unattributed_wait_s": {"type": "integer", "minimum": 0, "description": "Wait not seen by a pass since the last faro start."}
+        },
+        "description": "Scheduler decision `claim` (ADR-0001 §2)."
+      },
+      "dep_linked": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["parent", "child"],
+        "properties": {"parent": {"$ref": "common.v1.json#/$defs/task_id"}, "child": {"$ref": "common.v1.json#/$defs/task_id"}}
+      },
+      "dep_unlinked": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["parent", "child"],
+        "properties": {"parent": {"$ref": "common.v1.json#/$defs/task_id"}, "child": {"$ref": "common.v1.json#/$defs/task_id"}}
+      },
+      "dep_failed": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["parent", "parent_state"],
+        "properties": {
+          "parent": {"$ref": "common.v1.json#/$defs/task_id"},
+          "parent_state": {"$ref": "common.v1.json#/$defs/terminal_task_state"}
+        },
+        "description": "Scheduler decision `dep_failed`: level-triggered for every queued child of a failed or cancelled parent with no open gate (F-10)."
+      },
+      "comment_added": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["comment_id", "kind", "body"],
+        "properties": {
+          "comment_id": {"$ref": "common.v1.json#/$defs/uuid"},
+          "kind": {"$ref": "common.v1.json#/$defs/comment_kind"},
+          "body": {"type": "string", "minLength": 1, "maxLength": 16384}
+        }
+      },
+      "gate_answered": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["gate_id", "option", "reason", "extend_budget_s"],
+        "properties": {
+          "gate_id": {"$ref": "common.v1.json#/$defs/uuid"},
+          "option": {"$ref": "common.v1.json#/$defs/option_id"},
+          "reason": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 2000}, {"type": "null"}]},
+          "extend_budget_s": {"anyOf": [{"type": "integer", "minimum": 60, "maximum": 86400}, {"type": "null"}]}
+        },
+        "description": "A human answer (gate.v1#/$defs/answer_request). core/task validates actor and option, then derives gate.resolved."
+      },
+      "switch_set": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["switch"],
+        "properties": {"switch": {"$ref": "switch.v1.json"}}
+      },
+      "switch_cleared": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["switch_id", "reason"],
+        "properties": {"switch_id": {"$ref": "common.v1.json#/$defs/uuid"}, "reason": {"type": "string", "minLength": 1, "maxLength": 2000}}
+      },
+      "stage_run_admitted": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["resolved", "repo_lease", "waited_s", "wait_s_by_reason", "unattributed_wait_s"],
+        "properties": {
+          "resolved": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["cli", "model", "effort", "account_id", "source"],
+                "properties": {
+                  "cli": {"$ref": "common.v1.json#/$defs/cli"},
+                  "model": {"$ref": "common.v1.json#/$defs/model_id"},
+                  "effort": {"$ref": "common.v1.json#/$defs/effort"},
+                  "account_id": {"$ref": "common.v1.json#/$defs/account_id"},
+                  "source": {"$ref": "common.v1.json#/$defs/route_source"}
+                }
+              },
+              {"type": "null"}
+            ]
+          },
+          "repo_lease": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["repo_id", "fencing_token"],
+                "properties": {
+                  "repo_id": {"$ref": "common.v1.json#/$defs/repo_id"},
+                  "fencing_token": {"$ref": "common.v1.json#/$defs/seq", "description": "= this event's seq."}
+                }
+              },
+              {"type": "null"}
+            ]
+          },
+          "waited_s": {"type": "integer", "minimum": 0},
+          "wait_s_by_reason": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "dependency": {"type": "integer", "minimum": 0},
+              "paused": {"type": "integer", "minimum": 0},
+              "priority": {"type": "integer", "minimum": 0},
+              "agent_slots": {"type": "integer", "minimum": 0},
+              "no_eligible_account": {"type": "integer", "minimum": 0},
+              "hostres_unavailable": {"type": "integer", "minimum": 0},
+              "hostres_queued": {"type": "integer", "minimum": 0},
+              "retry_backoff": {"type": "integer", "minimum": 0},
+              "repo_integration_lease": {"type": "integer", "minimum": 0}
+            },
+            "description": "Seconds of wait attributed to each primary wait reason (first in precedence order) while the waiter was seen by Schedule passes; absent = 0."
+          },
+          "unattributed_wait_s": {"type": "integer", "minimum": 0}
+        },
+        "description": "Scheduler decision `admit`: the routing choice only (F-18). Emits start_job."
+      },
+      "stage_run_started": {
         "type": "object",
         "additionalProperties": false,
         "required": [
-         "cli",
-         "model",
-         "effort",
-         "account_id",
-         "source"
+          "unit",
+          "run_dir",
+          "pid",
+          "pid_start_time",
+          "boot_id",
+          "workspace",
+          "lease",
+          "lease_waited_ms",
+          "cli_version",
+          "cli_version_untested",
+          "session_id",
+          "prompt_sha256",
+          "agent_skills_commit",
+          "artifacts"
         ],
         "properties": {
-         "cli": {
-          "$ref": "common.v1.json#/$defs/cli"
-         },
-         "model": {
-          "$ref": "common.v1.json#/$defs/model_id"
-         },
-         "effort": {
-          "$ref": "common.v1.json#/$defs/effort"
-         },
-         "account_id": {
-          "$ref": "common.v1.json#/$defs/account_id"
-         },
-         "source": {
-          "enum": [
-           "task_pin",
-           "role_default",
-           "routing_table",
-           "resume"
-          ]
-         }
+          "unit": {"type": "string", "minLength": 1, "maxLength": 255, "description": "`faro-R<32 hex of stage_run_id>.service`."},
+          "run_dir": {"$ref": "common.v1.json#/$defs/rel_path"},
+          "pid": {"type": "integer", "minimum": 1},
+          "pid_start_time": {"type": "integer", "minimum": 0},
+          "boot_id": {"type": "string", "format": "uuid"},
+          "workspace": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["workspace_id", "kind", "repo_ids", "path", "base_sha", "branch", "reused"],
+                "properties": {
+                  "workspace_id": {"$ref": "common.v1.json#/$defs/uuid"},
+                  "kind": {"$ref": "common.v1.json#/$defs/workspace_kind"},
+                  "repo_ids": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/repo_id"}},
+                  "path": {"$ref": "common.v1.json#/$defs/abs_path"},
+                  "base_sha": {"anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}]},
+                  "branch": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 255}, {"type": "null"}]},
+                  "reused": {"type": "boolean"}
+                }
+              },
+              {"type": "null"}
+            ]
+          },
+          "lease": {"anyOf": [{"$ref": "common.v1.json#/$defs/hostres_lease_ref"}, {"type": "null"}]},
+          "lease_waited_ms": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+          "cli_version": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 64}, {"type": "null"}]},
+          "cli_version_untested": {"type": "boolean"},
+          "session_id": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 128}, {"type": "null"}]},
+          "prompt_sha256": {"anyOf": [{"$ref": "common.v1.json#/$defs/sha256"}, {"type": "null"}]},
+          "agent_skills_commit": {"anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}]},
+          "artifacts": {"type": "array", "items": {"$ref": "task.v1.json#/$defs/artifact_new"}}
+        },
+        "description": "Worker report after Prepare (workspace, prompt, hostres lease, unit) and spawn. Result of start_job (causation = command id)."
+      },
+      "stage_run_succeeded": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "result_schema",
+          "result",
+          "routing_key",
+          "tree_sha",
+          "running_s",
+          "usage",
+          "invocations",
+          "artifacts",
+          "transcript",
+          "lease_receipt"
+        ],
+        "properties": {
+          "result_schema": {"$ref": "common.v1.json#/$defs/output_contract"},
+          "result": {"type": "object"},
+          "routing_key": {"$ref": "common.v1.json#/$defs/stage_outcome"},
+          "tree_sha": {"anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}]},
+          "running_s": {"type": "integer", "minimum": 0, "description": "Time in `running` only (FR-38)."},
+          "usage": {
+            "anyOf": [{"$ref": "common.v1.json#/$defs/usage"}, {"type": "null"}],
+            "description": "Sum over invocations; null for faro stages."
+          },
+          "invocations": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/invocation"}},
+          "artifacts": {"type": "array", "items": {"$ref": "task.v1.json#/$defs/artifact_new"}},
+          "transcript": {"anyOf": [{"$ref": "common.v1.json#/$defs/transcript_ref"}, {"type": "null"}]},
+          "lease_receipt": {"anyOf": [{"$ref": "common.v1.json#/$defs/hostres_receipt"}, {"type": "null"}]}
+        },
+        "description": "A valid typed result (ADR-0001 §5). Accepted from `running` or `stopping` (F-8)."
+      },
+      "stage_run_failed": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "failure_class",
+          "signature",
+          "details",
+          "running_s",
+          "usage",
+          "invocations",
+          "artifacts",
+          "transcript",
+          "lease_receipt"
+        ],
+        "properties": {
+          "failure_class": {"$ref": "common.v1.json#/$defs/failure_class"},
+          "signature": {"$ref": "common.v1.json#/$defs/sha256"},
+          "details": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["error_code", "http_status", "resets_at", "exit_code", "stop_cause", "validator_errors"],
+            "properties": {
+              "error_code": {
+                "anyOf": [{"type": "string", "minLength": 1, "maxLength": 64}, {"type": "null"}],
+                "description": "CLI error type/code from the terminal event; compared whole."
+              },
+              "http_status": {"anyOf": [{"type": "integer", "minimum": 100, "maximum": 599}, {"type": "null"}]},
+              "resets_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
+              "exit_code": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+              "stop_cause": {"anyOf": [{"$ref": "common.v1.json#/$defs/stop_cause"}, {"type": "null"}]},
+              "validator_errors": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["path", "keyword"],
+                  "properties": {
+                    "path": {"type": "string", "minLength": 0, "maxLength": 512},
+                    "keyword": {"type": "string", "minLength": 1, "maxLength": 64}
+                  }
+                }
+              }
+            }
+          },
+          "running_s": {"type": "integer", "minimum": 0, "description": "Time in `running` only (FR-38)."},
+          "usage": {
+            "anyOf": [{"$ref": "common.v1.json#/$defs/usage"}, {"type": "null"}],
+            "description": "Sum over invocations; null for faro stages."
+          },
+          "invocations": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/invocation"}},
+          "artifacts": {"type": "array", "items": {"$ref": "task.v1.json#/$defs/artifact_new"}},
+          "transcript": {"anyOf": [{"$ref": "common.v1.json#/$defs/transcript_ref"}, {"type": "null"}]},
+          "lease_receipt": {"anyOf": [{"$ref": "common.v1.json#/$defs/hostres_receipt"}, {"type": "null"}]}
+        },
+        "description": "No valid result; failure_class from typed terminal-event fields or a faro watchdog (FR-30). `lost` = unit inactive, no terminal event, no exit.json (F-14)."
+      },
+      "stage_run_stopped": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["stop_reason", "running_s", "usage", "invocations", "artifacts", "transcript", "lease_receipt"],
+        "properties": {
+          "stop_reason": {"$ref": "common.v1.json#/$defs/stop_reason"},
+          "running_s": {"type": "integer", "minimum": 0, "description": "Time in `running` only (FR-38)."},
+          "usage": {
+            "anyOf": [{"$ref": "common.v1.json#/$defs/usage"}, {"type": "null"}],
+            "description": "Sum over invocations; null for faro stages."
+          },
+          "invocations": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/invocation"}},
+          "artifacts": {"type": "array", "items": {"$ref": "task.v1.json#/$defs/artifact_new"}},
+          "transcript": {"anyOf": [{"$ref": "common.v1.json#/$defs/transcript_ref"}, {"type": "null"}]},
+          "lease_receipt": {"anyOf": [{"$ref": "common.v1.json#/$defs/hostres_receipt"}, {"type": "null"}]}
         }
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "role": {
-      "anyOf": [
-       {
-        "$ref": "common.v1.json#/$defs/role_id"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "prompt_sha256": {
-      "anyOf": [
-       {
-        "$ref": "common.v1.json#/$defs/sha256"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "agent_skills_commit": {
-      "anyOf": [
-       {
-        "$ref": "common.v1.json#/$defs/git_sha"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "workspace_id": {
-      "anyOf": [
-       {
-        "$ref": "common.v1.json#/$defs/ulid"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "repo_lease_fencing_token": {
-      "anyOf": [
-       {
-        "type": "integer",
-        "minimum": 1
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "waited_s": {
-      "type": "integer",
-      "minimum": 0,
-      "description": "Seconds since enqueued_at (task) or created (stage run)."
-     },
-     "last_wait_kinds": {
-      "type": "array",
-      "uniqueItems": true,
-      "items": {
-       "$ref": "wait-reason.v1.json#/$defs/kind"
       },
-      "description": "Wait kinds of the last snapshot that blocked it; the wait_time insight attributes waited_s to them (FR-73). Typed, never text."
-     },
-     "rerun_grants": {
-      "type": "array",
-      "items": {
-       "$ref": "common.v1.json#/$defs/ulid"
+      "command_completed": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command_id", "kind", "result"],
+        "properties": {
+          "command_id": {"$ref": "common.v1.json#/$defs/uuid"},
+          "kind": {"$ref": "command.v1.json#/$defs/kind"},
+          "result": {"type": "object"}
+        },
+        "description": "Result of a command other than start_job; `result` per kind below.",
+        "allOf": [
+          {
+            "if": {"properties": {"kind": {"const": "stop_job"}}},
+            "then": {"properties": {"result": {"$ref": "#/$defs/command_result/stop_job"}}}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "remove_workspace"}}},
+            "then": {"properties": {"result": {"$ref": "#/$defs/command_result/remove_workspace"}}}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "run_maintenance"}}},
+            "then": {"properties": {"result": {"$ref": "#/$defs/command_result/run_maintenance"}}}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "send_notification"}}},
+            "then": {"properties": {"result": {"$ref": "#/$defs/command_result/send_notification"}}}
+          }
+        ]
       },
-      "description": "checks.rerun_allowed event ids this checks run consumes (FR-52)."
-     }
-    },
-    "description": "waiting → starting: slot, account, repo lease and hostres lease all granted; start_job is in the outbox."
-   },
-   "runner.started": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "unit",
-     "pid",
-     "pid_start_time",
-     "boot_id",
-     "cli_version",
-     "cli_version_untested"
-    ],
-    "properties": {
-     "unit": {
-      "type": "string",
-      "pattern": "^faro-[0-9A-HJKMNP-TV-Z]{26}(-[a-z0-9]+)?\\.(service|scope)$"
-     },
-     "pid": {
-      "type": "integer",
-      "minimum": 1
-     },
-     "pid_start_time": {
-      "type": "integer",
-      "minimum": 0
-     },
-     "boot_id": {
-      "type": "string",
-      "pattern": "^[0-9a-f]{32}$"
-     },
-     "cli_version": {
-      "anyOf": [
-       {
-        "type": "string",
-        "maxLength": 64
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "cli_version_untested": {
-      "type": "boolean"
-     }
-    },
-    "description": "starting → running."
-   },
-   "runner.session": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "session_id"
-    ],
-    "properties": {
-     "session_id": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 128
-     }
-    },
-    "description": "CLI session id at first sight (FR-36)."
-   },
-   "stage_run.stop_requested": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "cause"
-    ],
-    "properties": {
-     "cause": {
-      "$ref": "common.v1.json#/$defs/stop_cause"
-     }
-    },
-    "description": "running → stopping."
-   },
-   "stage_run.succeeded": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "result_schema",
-     "result",
-     "routing_key",
-     "usage",
-     "running_s",
-     "tree_sha"
-    ],
-    "properties": {
-     "result_schema": {
-      "type": "string"
-     },
-     "result": {
-      "type": "object"
-     },
-     "routing_key": {
-      "$ref": "common.v1.json#/$defs/stage_outcome"
-     },
-     "usage": {
-      "anyOf": [
-       {
-        "$ref": "common.v1.json#/$defs/usage"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "running_s": {
-      "type": "integer",
-      "minimum": 0
-     },
-     "tree_sha": {
-      "anyOf": [
-       {
-        "$ref": "common.v1.json#/$defs/git_sha"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     }
-    },
-    "description": "Valid typed result stored once; the graph routes on routing_key."
-   },
-   "stage_run.failed": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "failure_class",
-     "signature",
-     "details",
-     "usage",
-     "running_s"
-    ],
-    "properties": {
-     "failure_class": {
-      "$ref": "common.v1.json#/$defs/failure_class"
-     },
-     "signature": {
-      "$ref": "common.v1.json#/$defs/sha256"
-     },
-     "details": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-       "error_code",
-       "reset_at",
-       "exit_code",
-       "validator_errors"
-      ],
-      "properties": {
-       "error_code": {
-        "anyOf": [
-         {
-          "type": "string",
-          "maxLength": 128
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "reset_at": {
-        "anyOf": [
-         {
-          "$ref": "common.v1.json#/$defs/timestamp"
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "exit_code": {
-        "anyOf": [
-         {
-          "type": "integer"
-         },
-         {
-          "type": "null"
-         }
-        ]
-       },
-       "validator_errors": {
-        "type": "array",
-        "items": {
-         "type": "string",
-         "maxLength": 2000
+      "command_failed": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command_id", "kind", "error_code", "retryable", "detail"],
+        "properties": {
+          "command_id": {"$ref": "common.v1.json#/$defs/uuid"},
+          "kind": {"$ref": "command.v1.json#/$defs/kind"},
+          "error_code": {"$ref": "#/$defs/command_error"},
+          "retryable": {"type": "boolean"},
+          "detail": {"anyOf": [{"$ref": "common.v1.json#/$defs/label"}, {"type": "null"}]}
         }
-       }
-      }
-     },
-     "usage": {
-      "anyOf": [
-       {
-        "$ref": "common.v1.json#/$defs/usage"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "running_s": {
-      "type": "integer",
-      "minimum": 0
-     }
-    },
-    "description": "No valid result; goes through the retry ladder (ADR-0001 §6)."
-   },
-   "stage_run.stopped": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "stop_reason",
-     "checkpoint_artifact",
-     "running_s"
-    ],
-    "properties": {
-     "stop_reason": {
-      "$ref": "common.v1.json#/$defs/stop_reason"
-     },
-     "checkpoint_artifact": {
-      "anyOf": [
-       {
-        "$ref": "common.v1.json#/$defs/ulid"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "running_s": {
-      "type": "integer",
-      "minimum": 0
-     }
-    }
-   },
-   "stage_run.lost": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "cause",
-     "last_seen_at"
-    ],
-    "properties": {
-     "cause": {
-      "enum": [
-       "unit_gone",
-       "heartbeat_missed"
-      ]
-     },
-     "last_seen_at": {
-      "$ref": "common.v1.json#/$defs/timestamp"
-     }
-    }
-   },
-   "quota.snapshot": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "snapshot_id",
-     "collected_at",
-     "pools",
-     "missing_pool_ids"
-    ],
-    "properties": {
-     "snapshot_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "collected_at": {
-      "$ref": "common.v1.json#/$defs/timestamp"
-     },
-     "pools": {
-      "type": "array",
-      "items": {
-       "type": "object",
-       "additionalProperties": false,
-       "required": [
-        "pool_id",
-        "session_remaining_pct",
-        "weekly_remaining_pct",
-        "session_resets_at",
-        "weekly_resets_at"
-       ],
-       "properties": {
-        "pool_id": {
-         "$ref": "common.v1.json#/$defs/pool_id"
-        },
-        "session_remaining_pct": {
-         "anyOf": [
-          {
-           "type": "number",
-           "minimum": 0,
-           "maximum": 100
-          },
-          {
-           "type": "null"
-          }
-         ]
-        },
-        "weekly_remaining_pct": {
-         "anyOf": [
-          {
-           "type": "number",
-           "minimum": 0,
-           "maximum": 100
-          },
-          {
-           "type": "null"
-          }
-         ]
-        },
-        "session_resets_at": {
-         "anyOf": [
-          {
-           "$ref": "common.v1.json#/$defs/timestamp"
-          },
-          {
-           "type": "null"
-          }
-         ]
-        },
-        "weekly_resets_at": {
-         "anyOf": [
-          {
-           "$ref": "common.v1.json#/$defs/timestamp"
-          },
-          {
-           "type": "null"
-          }
-         ]
+      },
+      "timer_fired": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["timer_id", "kind", "gate_id", "switch_id", "stage_run_id", "workspace_id"],
+        "properties": {
+          "timer_id": {"$ref": "common.v1.json#/$defs/uuid"},
+          "kind": {"$ref": "common.v1.json#/$defs/timer_kind"},
+          "gate_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/uuid"}, {"type": "null"}]},
+          "switch_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/uuid"}, {"type": "null"}]},
+          "stage_run_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/uuid"}, {"type": "null"}]},
+          "workspace_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/uuid"}, {"type": "null"}]}
         }
-       }
-      }
-     },
-     "missing_pool_ids": {
-      "type": "array",
-      "items": {
-       "$ref": "common.v1.json#/$defs/pool_id"
-      }
-     }
-    },
-    "description": "Normalised usage snapshot from the automation collector; pools matched by id only."
-   },
-   "cooldown.started": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "account_id",
-     "pool_id",
-     "until",
-     "source_event_id"
-    ],
-    "properties": {
-     "account_id": {
-      "$ref": "common.v1.json#/$defs/account_id"
-     },
-     "pool_id": {
-      "$ref": "common.v1.json#/$defs/pool_id"
-     },
-     "until": {
-      "$ref": "common.v1.json#/$defs/timestamp"
-     },
-     "source_event_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     }
-    }
-   },
-   "cooldown.cleared": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "account_id",
-     "pool_id",
-     "cause",
-     "snapshot_id"
-    ],
-    "properties": {
-     "account_id": {
-      "$ref": "common.v1.json#/$defs/account_id"
-     },
-     "pool_id": {
-      "$ref": "common.v1.json#/$defs/pool_id"
-     },
-     "cause": {
-      "enum": [
-       "reset_passed",
-       "fresh_snapshot"
-      ]
-     },
-     "snapshot_id": {
-      "anyOf": [
-       {
-        "$ref": "common.v1.json#/$defs/ulid"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     }
-    }
-   },
-   "account.auth_failed": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "account_id",
-     "credential_sha256",
-     "source_event_id"
-    ],
-    "properties": {
-     "account_id": {
-      "$ref": "common.v1.json#/$defs/account_id"
-     },
-     "credential_sha256": {
-      "$ref": "common.v1.json#/$defs/sha256"
-     },
-     "source_event_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     }
-    }
-   },
-   "account.auth_restored": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "account_id",
-     "credential_sha256"
-    ],
-    "properties": {
-     "account_id": {
-      "$ref": "common.v1.json#/$defs/account_id"
-     },
-     "credential_sha256": {
-      "$ref": "common.v1.json#/$defs/sha256"
-     }
-    },
-    "description": "Credential content hash changed."
-   },
-   "repo_lease.acquired": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "repo_id",
-     "stage_run_id",
-     "fencing_token"
-    ],
-    "properties": {
-     "repo_id": {
-      "$ref": "common.v1.json#/$defs/repo_id"
-     },
-     "stage_run_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "fencing_token": {
-      "type": "integer",
-      "minimum": 1
-     }
-    }
-   },
-   "repo_lease.released": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "repo_id",
-     "stage_run_id",
-     "fencing_token"
-    ],
-    "properties": {
-     "repo_id": {
-      "$ref": "common.v1.json#/$defs/repo_id"
-     },
-     "stage_run_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "fencing_token": {
-      "type": "integer",
-      "minimum": 1
-     }
-    }
-   },
-   "hostres_lease.requested": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "stage_run_id",
-     "client_request_id",
-     "request"
-    ],
-    "properties": {
-     "stage_run_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "client_request_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "request": {
-      "$ref": "common.v1.json#/$defs/resource_request"
-     }
-    }
-   },
-   "hostres_lease.granted": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "stage_run_id",
-     "lease"
-    ],
-    "properties": {
-     "stage_run_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "lease": {
-      "$ref": "common.v1.json#/$defs/hostres_lease_ref"
-     }
-    }
-   },
-   "hostres_lease.released": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "stage_run_id",
-     "lease_id"
-    ],
-    "properties": {
-     "stage_run_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "lease_id": {
-      "type": "string",
-      "minLength": 1
-     }
-    }
-   },
-   "hostres_lease.lost": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "stage_run_id",
-     "lease_id",
-     "hostres_state"
-    ],
-    "properties": {
-     "stage_run_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "lease_id": {
-      "type": "string",
-      "minLength": 1
-     },
-     "hostres_state": {
-      "enum": [
-       "expired",
-       "zombie"
-      ]
-     }
-    }
-   },
-   "hostres_lease.yield_requested": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "stage_run_id",
-     "lease_id"
-    ],
-    "properties": {
-     "stage_run_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "lease_id": {
-      "type": "string",
-      "minLength": 1
-     }
-    }
-   },
-   "gate.opened": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "gate_id",
-     "kind",
-     "question",
-     "options",
-     "default_option",
-     "deadline",
-     "timeout_policy",
-     "allowed_actors",
-     "context"
-    ],
-    "properties": {
-     "gate_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "kind": {
-      "$ref": "common.v1.json#/$defs/gate_kind"
-     },
-     "question": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 4000
-     },
-     "options": {
-      "type": "array",
-      "items": {
-       "$ref": "gate.v1.json#/$defs/option"
       },
-      "minItems": 1
-     },
-     "default_option": {
-      "$ref": "common.v1.json#/$defs/option_id"
-     },
-     "deadline": {
-      "anyOf": [
-       {
-        "$ref": "common.v1.json#/$defs/timestamp"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "timeout_policy": {
-      "$ref": "common.v1.json#/$defs/timeout_policy"
-     },
-     "allowed_actors": {
-      "type": "array",
-      "items": {
-       "enum": [
-        "dima",
-        "randy"
-       ]
+      "config_applied": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["config_sha256", "faro_revision", "work_types", "accounts", "repos", "roles", "agent_skills_commit"],
+        "properties": {
+          "config_sha256": {"$ref": "common.v1.json#/$defs/sha256"},
+          "faro_revision": {"$ref": "common.v1.json#/$defs/git_sha"},
+          "work_types": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/work_type_ref"}},
+          "accounts": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/account_id"}},
+          "repos": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/repo_id"}},
+          "roles": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/role_id"}},
+          "agent_skills_commit": {"$ref": "common.v1.json#/$defs/git_sha"}
+        },
+        "description": "Config is held in memory (F-1); this event records what was loaded."
       },
-      "minItems": 1
-     },
-     "context": {
-      "$ref": "gate.v1.json#/$defs/context"
-     }
-    }
-   },
-   "gate.reminded": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "gate_id",
-     "new_deadline"
-    ],
-    "properties": {
-     "gate_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "new_deadline": {
-      "$ref": "common.v1.json#/$defs/timestamp"
-     }
-    }
-   },
-   "gate.resolved": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "gate_id",
-     "option",
-     "reason",
-     "by_timeout",
-     "extend_budget_s"
-    ],
-    "properties": {
-     "gate_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "option": {
-      "$ref": "common.v1.json#/$defs/option_id"
-     },
-     "reason": {
-      "anyOf": [
-       {
-        "type": "string",
-        "maxLength": 2000
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "by_timeout": {
-      "type": "boolean"
-     },
-     "extend_budget_s": {
-      "anyOf": [
-       {
-        "type": "integer",
-        "minimum": 60
-       },
-       {
-        "type": "null"
-       }
-      ]
-     }
-    },
-    "description": "Answer by an allowed actor (envelope actor) or by timeout (actor system)."
-   },
-   "gate.cancelled": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "gate_id"
-    ],
-    "properties": {
-     "gate_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     }
-    }
-   },
-   "checks.rerun_allowed": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "repo_id",
-     "tree_sha",
-     "step",
-     "reason"
-    ],
-    "properties": {
-     "repo_id": {
-      "$ref": "common.v1.json#/$defs/repo_id"
-     },
-     "tree_sha": {
-      "$ref": "common.v1.json#/$defs/git_sha"
-     },
-     "step": {
-      "type": "string",
-      "minLength": 1
-     },
-     "reason": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 2000
-     }
-    },
-    "description": "Audited operator grant, the only red-tree override (FR-52)."
-   },
-   "integration.landed": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "repo_id",
-     "stage_run_id",
-     "pushed_sha",
-     "fencing_token"
-    ],
-    "properties": {
-     "repo_id": {
-      "$ref": "common.v1.json#/$defs/repo_id"
-     },
-     "stage_run_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "pushed_sha": {
-      "$ref": "common.v1.json#/$defs/git_sha"
-     },
-     "fencing_token": {
-      "type": "integer",
-      "minimum": 1
-     }
-    },
-    "description": "Pushed SHA recorded; no edge back to an agent stage for this repo (FR-61)."
-   },
-   "integration.partial": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "landed",
-     "pending"
-    ],
-    "properties": {
-     "landed": {
-      "type": "array",
-      "items": {
-       "$ref": "common.v1.json#/$defs/landed_repo"
+      "alert_raised": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["alert_id", "kind", "subject", "severity", "hostres_event"],
+        "properties": {
+          "alert_id": {"$ref": "common.v1.json#/$defs/uuid"},
+          "kind": {"$ref": "common.v1.json#/$defs/alert_kind"},
+          "subject": {"type": "string", "minLength": 1, "maxLength": 256},
+          "severity": {"enum": ["warning", "alert"]},
+          "hostres_event": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["seq", "kind", "severity"],
+                "properties": {
+                  "seq": {"$ref": "common.v1.json#/$defs/seq"},
+                  "kind": {"type": "string", "minLength": 1, "maxLength": 64, "description": "hostres event kind, passed through."},
+                  "severity": {"enum": ["warning", "alert"]}
+                }
+              },
+              {"type": "null"}
+            ]
+          }
+        },
+        "description": "From the engine health checker or the hostres /v1/events subscriber (warning and alert severities)."
       },
-      "minItems": 1
-     },
-     "pending": {
-      "type": "array",
-      "items": {
-       "$ref": "common.v1.json#/$defs/repo_id"
+      "alert_cleared": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["alert_id"],
+        "properties": {"alert_id": {"$ref": "common.v1.json#/$defs/uuid"}}
       },
-      "minItems": 1
-     }
-    },
-    "description": "dev.multi: ≥1 repo landed, ≥1 not → task partially_landed + partial_land gate."
-   },
-   "workspace.created": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "workspace_id",
-     "kind",
-     "repo_id",
-     "path",
-     "base_sha",
-     "branch"
-    ],
-    "properties": {
-     "workspace_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "kind": {
-      "$ref": "common.v1.json#/$defs/workspace_kind"
-     },
-     "repo_id": {
-      "anyOf": [
-       {
-        "$ref": "common.v1.json#/$defs/repo_id"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "path": {
-      "type": "string",
-      "minLength": 1
-     },
-     "base_sha": {
-      "anyOf": [
-       {
-        "$ref": "common.v1.json#/$defs/git_sha"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "branch": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     }
-    }
-   },
-   "workspace.removed": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "workspace_id"
-    ],
-    "properties": {
-     "workspace_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     }
-    }
-   },
-   "artifact.recorded": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "artifact"
-    ],
-    "properties": {
-     "artifact": {
-      "$ref": "task.v1.json#/$defs/artifact"
-     }
-    }
-   },
-   "timer.fired": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "timer_id",
-     "kind",
-     "gate_id"
-    ],
-    "properties": {
-     "timer_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "kind": {
-      "$ref": "#/$defs/timer_kind"
-     },
-     "gate_id": {
-      "anyOf": [
-       {
-        "$ref": "common.v1.json#/$defs/ulid"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     }
-    }
-   },
-   "switch.set": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "switch"
-    ],
-    "properties": {
-     "switch": {
-      "$ref": "switch.v1.json"
-     }
-    }
-   },
-   "switch.cleared": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "switch_id",
-     "reason"
-    ],
-    "properties": {
-     "switch_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "reason": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 2000
-     }
-    }
-   },
-   "switch.expired": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "switch_id"
-    ],
-    "properties": {
-     "switch_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     }
-    }
-   },
-   "config.applied": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "config_sha256",
-     "work_types",
-     "repos",
-     "accounts",
-     "pools",
-     "roles"
-    ],
-    "properties": {
-     "config_sha256": {
-      "$ref": "common.v1.json#/$defs/sha256"
-     },
-     "work_types": {
-      "type": "array",
-      "items": {
-       "$ref": "common.v1.json#/$defs/work_type_ref"
+      "task_state_changed": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["from", "to", "cause", "outcome", "gate_id"],
+        "properties": {
+          "from": {"anyOf": [{"$ref": "common.v1.json#/$defs/task_state"}, {"type": "null"}]},
+          "to": {"$ref": "common.v1.json#/$defs/task_state"},
+          "cause": {"$ref": "common.v1.json#/$defs/state_cause"},
+          "outcome": {"anyOf": [{"$ref": "common.v1.json#/$defs/outcome"}, {"type": "null"}]},
+          "gate_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/uuid"}, {"type": "null"}]}
+        },
+        "description": "The only event that changes tasks.state (FR-70, FR-71). from=null at creation."
+      },
+      "stage_run_created": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["stage", "kind", "attempt", "resumed_from", "inputs"],
+        "properties": {
+          "stage": {"$ref": "common.v1.json#/$defs/stage_id"},
+          "kind": {"$ref": "common.v1.json#/$defs/stage_kind"},
+          "attempt": {"type": "integer", "minimum": 1},
+          "resumed_from": {"anyOf": [{"$ref": "common.v1.json#/$defs/uuid"}, {"type": "null"}]},
+          "inputs": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["gate_answer", "extend_budget_s", "previous_failure"],
+            "properties": {
+              "gate_answer": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["gate_id", "option", "reason"],
+                    "properties": {
+                      "gate_id": {"$ref": "common.v1.json#/$defs/uuid"},
+                      "option": {"$ref": "common.v1.json#/$defs/option_id"},
+                      "reason": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 2000}, {"type": "null"}]}
+                    }
+                  },
+                  {"type": "null"}
+                ]
+              },
+              "extend_budget_s": {"anyOf": [{"type": "integer", "minimum": 60, "maximum": 86400}, {"type": "null"}]},
+              "previous_failure": {"anyOf": [{"$ref": "common.v1.json#/$defs/failure_class"}, {"type": "null"}]}
+            }
+          }
+        }
+      },
+      "stage_run_stop_requested": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["cause"],
+        "properties": {"cause": {"$ref": "common.v1.json#/$defs/stop_cause"}}
+      },
+      "gate_opened": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["gate_id", "kind", "question", "options", "default_option", "deadline", "timeout_policy", "allowed_actors", "context"],
+        "properties": {
+          "gate_id": {"$ref": "common.v1.json#/$defs/uuid"},
+          "kind": {"$ref": "common.v1.json#/$defs/gate_kind"},
+          "question": {"type": "string", "minLength": 1, "maxLength": 4000},
+          "options": {"type": "array", "items": {"$ref": "gate.v1.json#/$defs/option"}, "minItems": 1},
+          "default_option": {"$ref": "common.v1.json#/$defs/option_id"},
+          "deadline": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
+          "timeout_policy": {"$ref": "common.v1.json#/$defs/timeout_policy"},
+          "allowed_actors": {"type": "array", "items": {"enum": ["dima", "randy"]}, "minItems": 1},
+          "context": {"$ref": "gate.v1.json#/$defs/context"}
+        }
+      },
+      "gate_reminded": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["gate_id", "new_deadline"],
+        "properties": {"gate_id": {"$ref": "common.v1.json#/$defs/uuid"}, "new_deadline": {"$ref": "common.v1.json#/$defs/timestamp"}}
+      },
+      "gate_resolved": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["gate_id", "option", "by_timeout", "answer_event_id"],
+        "properties": {
+          "gate_id": {"$ref": "common.v1.json#/$defs/uuid"},
+          "option": {"$ref": "common.v1.json#/$defs/option_id"},
+          "by_timeout": {"type": "boolean"},
+          "answer_event_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/uuid"}, {"type": "null"}]}
+        }
+      },
+      "gate_cancelled": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["gate_id"],
+        "properties": {"gate_id": {"$ref": "common.v1.json#/$defs/uuid"}}
+      },
+      "switch_expired": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["switch_id"],
+        "properties": {"switch_id": {"$ref": "common.v1.json#/$defs/uuid"}}
+      },
+      "event_rejected": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["rejected_kind", "reason_code", "detail"],
+        "properties": {
+          "rejected_kind": {"$ref": "#/$defs/kind"},
+          "reason_code": {"$ref": "#/$defs/reject_reason"},
+          "detail": {"anyOf": [{"$ref": "common.v1.json#/$defs/label"}, {"type": "null"}]}
+        },
+        "description": "An input that Apply refused; nothing else changed (fail closed). causation = the refused input as received (not stored)."
       }
-     },
-     "repos": {
-      "type": "array",
-      "items": {
-       "$ref": "common.v1.json#/$defs/repo_id"
-      }
-     },
-     "accounts": {
-      "type": "array",
-      "items": {
-       "$ref": "common.v1.json#/$defs/account_id"
-      }
-     },
-     "pools": {
-      "type": "array",
-      "items": {
-       "$ref": "common.v1.json#/$defs/pool_id"
-      }
-     },
-     "roles": {
-      "type": "array",
-      "items": {
-       "$ref": "common.v1.json#/$defs/role_id"
-      }
-     }
     },
-    "description": "Startup or reload: writes work_types, repos, accounts, pools, account_pools, roles rows."
-   },
-   "alert.raised": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "alert_id",
-     "kind",
-     "subject"
-    ],
-    "properties": {
-     "alert_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "kind": {
-      "$ref": "common.v1.json#/$defs/alert_kind"
-     },
-     "subject": {
-      "type": "string",
-      "maxLength": 256
-     }
+    "command_result": {
+      "stop_job": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["stage_run_id", "signalled"],
+        "properties": {
+          "stage_run_id": {"$ref": "common.v1.json#/$defs/uuid"},
+          "signalled": {"type": "boolean", "description": "false when the unit was already inactive."}
+        }
+      },
+      "remove_workspace": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["workspace_id"],
+        "properties": {"workspace_id": {"$ref": "common.v1.json#/$defs/uuid"}}
+      },
+      "run_maintenance": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "gc", "backup"],
+        "properties": {
+          "kind": {"$ref": "common.v1.json#/$defs/maintenance_kind"},
+          "gc": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["cli_logs_removed", "run_dirs_trimmed", "worktrees_removed", "temp_dirs_removed", "bytes_freed"],
+                "properties": {
+                  "cli_logs_removed": {"type": "integer", "minimum": 0},
+                  "run_dirs_trimmed": {"type": "integer", "minimum": 0},
+                  "worktrees_removed": {"type": "integer", "minimum": 0},
+                  "temp_dirs_removed": {"type": "integer", "minimum": 0},
+                  "bytes_freed": {"type": "integer", "minimum": 0}
+                }
+              },
+              {"type": "null"}
+            ]
+          },
+          "backup": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["path", "bytes", "event_count", "integrity_ok"],
+                "properties": {
+                  "path": {"$ref": "common.v1.json#/$defs/abs_path"},
+                  "bytes": {"type": "integer", "minimum": 0},
+                  "event_count": {"type": "integer", "minimum": 0},
+                  "integrity_ok": {"type": "boolean"}
+                }
+              },
+              {"type": "null"}
+            ]
+          }
+        }
+      },
+      "send_notification": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["adapter", "message_ref"],
+        "properties": {
+          "adapter": {"enum": ["discord"]},
+          "message_ref": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 128}, {"type": "null"}]}
+        }
+      }
     }
-   },
-   "alert.cleared": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "alert_id"
-    ],
-    "properties": {
-     "alert_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     }
-    }
-   },
-   "notification.sent": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "notification_id",
-     "adapter",
-     "target",
-     "about_event_id"
-    ],
-    "properties": {
-     "notification_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "adapter": {
-      "enum": [
-       "discord"
-      ]
-     },
-     "target": {
-      "type": "string"
-     },
-     "about_event_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     }
-    }
-   },
-   "notification.failed": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "notification_id",
-     "adapter",
-     "target",
-     "about_event_id",
-     "error_code"
-    ],
-    "properties": {
-     "notification_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "adapter": {
-      "enum": [
-       "discord"
-      ]
-     },
-     "target": {
-      "type": "string"
-     },
-     "about_event_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "error_code": {
-      "type": "string",
-      "maxLength": 64
-     }
-    }
-   },
-   "gc.completed": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "removed_logs",
-     "removed_run_dirs",
-     "removed_temp_roots",
-     "removed_worktrees",
-     "bytes_freed"
-    ],
-    "properties": {
-     "removed_logs": {
-      "type": "integer",
-      "minimum": 0
-     },
-     "removed_run_dirs": {
-      "type": "integer",
-      "minimum": 0
-     },
-     "removed_temp_roots": {
-      "type": "integer",
-      "minimum": 0
-     },
-     "removed_worktrees": {
-      "type": "integer",
-      "minimum": 0
-     },
-     "bytes_freed": {
-      "type": "integer",
-      "minimum": 0
-     }
-    }
-   },
-   "gc.failed": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "error_code",
-     "root"
-    ],
-    "properties": {
-     "error_code": {
-      "type": "string",
-      "maxLength": 64
-     },
-     "root": {
-      "enum": [
-       "logs",
-       "run_dirs",
-       "temp_roots",
-       "worktrees"
-      ]
-     }
-    }
-   },
-   "backup.completed": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "path",
-     "bytes",
-     "event_count",
-     "integrity_ok",
-     "trigger"
-    ],
-    "properties": {
-     "path": {
-      "type": "string"
-     },
-     "bytes": {
-      "type": "integer",
-      "minimum": 0
-     },
-     "event_count": {
-      "type": "integer",
-      "minimum": 0
-     },
-     "integrity_ok": {
-      "type": "boolean"
-     },
-     "trigger": {
-      "enum": [
-       "daily",
-       "pre_migration",
-       "self_deploy"
-      ]
-     }
-    }
-   },
-   "backup.failed": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "error_code",
-     "trigger"
-    ],
-    "properties": {
-     "error_code": {
-      "type": "string",
-      "maxLength": 64
-     },
-     "trigger": {
-      "enum": [
-       "daily",
-       "pre_migration",
-       "self_deploy"
-      ]
-     }
-    }
-   },
-   "self_deploy.requested": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "sha",
-     "stage_run_id"
-    ],
-    "properties": {
-     "sha": {
-      "$ref": "common.v1.json#/$defs/git_sha"
-     },
-     "stage_run_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     }
-    }
-   },
-   "self_deploy.started": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "sha",
-     "backup_event_id"
-    ],
-    "properties": {
-     "sha": {
-      "$ref": "common.v1.json#/$defs/git_sha"
-     },
-     "backup_event_id": {
-      "anyOf": [
-       {
-        "$ref": "common.v1.json#/$defs/ulid"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     }
-    },
-    "description": "drain is set and zero other stage runs are active (Q6)."
-   },
-   "self_deploy.verified": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "sha"
-    ],
-    "properties": {
-     "sha": {
-      "$ref": "common.v1.json#/$defs/git_sha"
-     }
-    }
-   },
-   "self_deploy.rolled_back": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "sha",
-     "restored_backup",
-     "cause"
-    ],
-    "properties": {
-     "sha": {
-      "$ref": "common.v1.json#/$defs/git_sha"
-     },
-     "restored_backup": {
-      "type": "boolean"
-     },
-     "cause": {
-      "enum": [
-       "health_failed",
-       "revision_mismatch",
-       "migration_failed",
-       "start_failed"
-      ]
-     }
-    }
-   },
-   "command.dispatched": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "command_id",
-     "kind"
-    ],
-    "properties": {
-     "command_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "kind": {
-      "$ref": "command.v1.json#/$defs/kind"
-     }
-    }
-   },
-   "command.failed": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "command_id",
-     "kind",
-     "error_code",
-     "retryable"
-    ],
-    "properties": {
-     "command_id": {
-      "$ref": "common.v1.json#/$defs/ulid"
-     },
-     "kind": {
-      "$ref": "command.v1.json#/$defs/kind"
-     },
-     "error_code": {
-      "type": "string",
-      "maxLength": 64
-     },
-     "retryable": {
-      "type": "boolean"
-     }
-    },
-    "description": "Adapter could not execute the command; typed code only."
-   },
-   "event.rejected": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "rejected_kind",
-     "reason_code",
-     "input_ref"
-    ],
-    "properties": {
-     "rejected_kind": {
-      "type": "string"
-     },
-     "reason_code": {
-      "enum": [
-       "invalid_transition",
-       "unknown_kind",
-       "schema_invalid",
-       "stale_fencing_token",
-       "duplicate",
-       "not_allowed_actor",
-       "terminal_task"
-      ]
-     },
-     "input_ref": {
-      "anyOf": [
-       {
-        "type": "string",
-        "maxLength": 128
-       },
-       {
-        "type": "null"
-       }
-      ]
-     }
-    },
-    "description": "Input invalid in the current state; nothing changed (ADR-0001 §2)."
-   }
+  },
+  "x-faro-origin": {
+    "task.submitted": "input",
+    "task.edited": "input",
+    "task.released": "input",
+    "task.parked": "input",
+    "task.cancelled": "input",
+    "task.claimed": "input",
+    "dep.linked": "input",
+    "dep.unlinked": "input",
+    "dep.failed": "input",
+    "comment.added": "input",
+    "gate.answered": "input",
+    "switch.set": "input",
+    "switch.cleared": "input",
+    "stage_run.admitted": "input",
+    "stage_run.started": "input",
+    "stage_run.succeeded": "input",
+    "stage_run.failed": "input",
+    "stage_run.stopped": "input",
+    "command.completed": "input",
+    "command.failed": "input",
+    "timer.fired": "input",
+    "config.applied": "input",
+    "alert.raised": "input",
+    "alert.cleared": "input",
+    "task.state_changed": "derived",
+    "stage_run.created": "derived",
+    "stage_run.stop_requested": "derived",
+    "gate.opened": "derived",
+    "gate.reminded": "derived",
+    "gate.resolved": "derived",
+    "gate.cancelled": "derived",
+    "switch.expired": "derived",
+    "event.rejected": "derived"
   }
- }
 }

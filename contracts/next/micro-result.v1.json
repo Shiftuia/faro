@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/micro-result.v1",
+  "x-faro-phase": "F6",
+  "title": "Stage result wrapper: execute (micro)",
+  "description": "Template. At job build time faro replaces `$defs.output` with the caller's registered schema (system, name, version) (inlined, since CLIs take no external $ref) and hands the result to the CLI. The caller's schema must itself satisfy the agent-facing profile; registration rejects it otherwise. Routing key: status (answered → deliver; declined → task failed(invalid_output)). micro has no gates.",
+  "x-faro-agent-facing": true,
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "decline_reason", "output"],
+  "properties": {
+    "status": {"type": "string", "enum": ["answered", "declined"]},
+    "decline_reason": {"type": ["string", "null"], "description": "Display only; set iff declined."},
+    "output": {"anyOf": [{"$ref": "#/$defs/output"}, {"type": "null"}], "description": "null iff declined."}
+  },
+  "$defs": {
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {},
+      "description": "Placeholder replaced by the caller's schema."
+    }
+  }
+}

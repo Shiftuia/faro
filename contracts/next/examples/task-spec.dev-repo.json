@@ -1,0 +1,21 @@
+{
+  "schema": "faro/task-spec.v1",
+  "valid": true,
+  "phase": "F4",
+  "instance": {
+    "schema": "faro.task-spec.v1",
+    "idempotency_key": "randy:dev-1",
+    "title": "Add --json flag",
+    "brief_md": "Read hostres ADR-0001 §8 and the DDL; explain reclaim for faro operators.",
+    "work_type": "dev.repo",
+    "acceptance": [{"n": 1, "text": "The note names every reclaim step with its table."}],
+    "repos": [{"repo_id": "faro", "kind": "primary"}],
+    "priority_class": "p2",
+    "tier": "S",
+    "release": true,
+    "pins": {"cli": "claude"},
+    "grants": {"deploy": []},
+    "commit_policy": "required",
+    "options": {"plan": true}
+  }
+}

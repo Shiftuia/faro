@@ -1,78 +1,38 @@
 {
- "schema": "faro/task.v1",
- "valid": true,
- "instance": {
-  "id": "f_0000001a",
-  "source": {
-   "kind": "randy",
-   "id": "randy"
-  },
-  "idempotency_key": "randy:2026-11-26:hq-panel",
-  "payload_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
-  "title": "HQ: read-only tasks panel",
-  "brief_md": "...",
-  "work_type": {
-   "name": "dev.repo",
-   "version": 1,
-   "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
-  },
-  "acceptance": [
-   {
-    "id": "AC-1",
-    "text": "Panel lists queued tasks."
-   }
-  ],
-  "repos": [
-   {
-    "repo_id": "hq",
-    "kind": "primary"
-   }
-  ],
-  "priority_class": "p2",
-  "tier": "M",
-  "role": null,
-  "pins": {
-   "cli": "claude"
-  },
-  "grants": {
-   "deploy": [
-    "hq"
-   ]
-  },
-  "exclusive": false,
-  "commit_policy": "required",
-  "notify": null,
-  "options": {
-   "plan": true,
-   "web": false,
-   "workspace": null,
-   "deliver": null,
-   "target_sha": null,
-   "reject_if_paused": false
-  },
-  "state": "done",
-  "outcome": {
-   "code": "deployed",
-   "landed": [
-    {
-     "repo_id": "hq",
-     "sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-    }
-   ],
-   "deployed": [
-    {
-     "repo_id": "hq",
-     "sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-    }
-   ]
-  },
-  "current_stage": null,
-  "enqueued_at": "2026-11-26T10:00:00Z",
-  "created_at": "2026-11-26T10:00:00Z",
-  "updated_at": "2026-11-26T10:00:00Z",
-  "closed_at": "2026-11-26T10:00:00Z",
-  "legacy_ref": null,
-  "needs_rewrite": false,
-  "parents": []
- }
+  "schema": "faro/task.v1",
+  "valid": true,
+  "instance": {
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "seq": 42,
+    "source": {"kind": "randy", "id": "randy"},
+    "idempotency_key": "randy:2026-11-26:faro-hostres-read",
+    "payload_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "spec": {
+      "schema": "faro.task-spec.v1",
+      "idempotency_key": "randy:2026-11-26:faro-hostres-read",
+      "title": "How does hostres reclaim leases after a restart?",
+      "brief_md": "Read hostres ADR-0001 §8 and the DDL; explain reclaim for faro operators.",
+      "work_type": "research",
+      "acceptance": [{"n": 1, "text": "The note names every reclaim step with its table."}],
+      "repos": [{"repo_id": "hostres", "kind": "primary"}],
+      "priority_class": "p2",
+      "tier": "S",
+      "release": true
+    },
+    "work_type": {"name": "research", "version": 1, "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+    "state": "done",
+    "effective_priority_class": "p2",
+    "pending_intent": null,
+    "outcome": {
+      "code": "delivered",
+      "delivery_ref": "research/2026-11-26-hostres-reclaim.md@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "gate_id": null
+    },
+    "current_stage": null,
+    "enqueued_at": "2026-11-26T10:00:00Z",
+    "created_at": "2026-11-26T10:00:00Z",
+    "updated_at": "2026-11-26T10:43:00Z",
+    "closed_at": "2026-11-26T10:43:00Z",
+    "parents": []
+  }
 }

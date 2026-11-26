@@ -1,0 +1,1070 @@
+{
+  "schema": "faro.vocabulary.v1",
+  "description": "Vocabulary that later phases add to the live (Ф3) contracts (F-32). Per phase: `append` adds items to the array at a JSON pointer (enum values, allOf rules, anyOf branches); `merge` adds keys to the object at a pointer (new $defs, optional properties, annotations); `schemas` are contracts/next/*.json files that become live in that phase. Pointers use the live file names. Applying phases F4..Fn in order to the live files gives the vocabulary of phase Fn; scripts/validate_contracts.py does exactly that to check next/ examples, next/ work types and each phase migration. Not codegen'd until its phase.",
+  "phases": {
+    "F4": {
+      "append": {
+        "common.v1.json#/$defs/task_state/enum": ["held", "failed"],
+        "common.v1.json#/$defs/terminal_task_state/enum": ["failed"],
+        "common.v1.json#/$defs/outcome_code/enum": ["landed", "deployed", "no_change", "rolled_back", "rejected"],
+        "common.v1.json#/$defs/cli/enum": ["codex", "agy"],
+        "common.v1.json#/$defs/effort/enum": ["minimal"],
+        "common.v1.json#/$defs/comment_kind/enum": ["steer"],
+        "common.v1.json#/$defs/stage_kind/enum": ["plan", "checks", "review", "integrate", "deploy", "verify"],
+        "common.v1.json#/$defs/agent_stage_kind/enum": ["plan", "review"],
+        "common.v1.json#/$defs/stop_cause/enum": ["hold", "steer"],
+        "common.v1.json#/$defs/stop_reason/enum": ["hold", "steer"],
+        "common.v1.json#/$defs/pending_intent/enum": ["hold"],
+        "common.v1.json#/$defs/permission/enum": ["rw"],
+        "common.v1.json#/$defs/resource_class/enum": ["steps", "land", "deploy"],
+        "common.v1.json#/$defs/stage_outcome/enum": [
+          "ready",
+          "no_change",
+          "green",
+          "red_in_diff",
+          "red_outside_diff",
+          "red_unattributed",
+          "overrun",
+          "infra",
+          "pass",
+          "fix",
+          "escalate",
+          "landed",
+          "conflict",
+          "push_raced",
+          "push_refused",
+          "ok",
+          "failed",
+          "skipped",
+          "proven",
+          "mismatch",
+          "probe_failed"
+        ],
+        "common.v1.json#/$defs/gate_kind/enum": ["approval", "red_outside_diff", "loop_exhausted", "deploy_failed"],
+        "common.v1.json#/$defs/gate_option/enum": [
+          "retry_other_candidate",
+          "reject",
+          "approve",
+          "wait_for_main",
+          "allow_rerun",
+          "fix_task",
+          "retry_once",
+          "accept",
+          "rollback",
+          "accept_landed"
+        ],
+        "common.v1.json#/$defs/gate_effect/enum": ["accept", "fail"],
+        "common.v1.json#/$defs/gate_resume/enum": ["declared"],
+        "common.v1.json#/$defs/switch_kind/enum": ["drain", "repo_slots", "account_enabled", "cli_enabled", "route_overlay"],
+        "common.v1.json#/$defs/scope_kind/enum": ["repo", "work_type", "account", "cli"],
+        "common.v1.json#/$defs/alert_kind/enum": ["snapshot_stale", "pool_missing", "self_deploy_failed"],
+        "common.v1.json#/$defs/invocation_kind/enum": ["steer"],
+        "common.v1.json#/$defs/route_source/enum": ["task_pin", "gate_retry_other"],
+        "common.v1.json#/$defs/timer_kind/enum": ["quota_fetch"],
+        "common.v1.json#/$defs/artifact_kind/enum": ["step_log", "junit", "diff", "checkpoint"],
+        "common.v1.json#/$defs/notification_template/enum": ["task_event"],
+        "common.v1.json#/$defs/hostres_class/enum": ["prod"],
+        "common.v1.json#/$defs/hostres_gpu/enum": ["exclusive"],
+        "common.v1.json#/$defs/state_cause/enum": ["held"],
+        "common.v1.json#/$defs/auto_default_option/enum": ["reject", "wait_for_main"],
+        "wait-reason.v1.json#/$defs/kind/enum": ["draining", "repo_slots", "repo_exclusive", "pin_unavailable", "previous_run_stopping", "main_not_moved"],
+        "wait-reason.v1.json#/$defs/account_reason/enum": ["cli_disabled", "cooldown", "auth_failed", "snapshot_stale", "snapshot_missing", "below_reserve"],
+        "event.v1.json#/$defs/kind/enum": [
+          "task.held",
+          "stage_run.session",
+          "checks.rerun_allowed",
+          "quota.reading",
+          "self_deploy.verified",
+          "self_deploy.rolled_back",
+          "account_block.set",
+          "account_block.cleared"
+        ],
+        "command.v1.json#/$defs/kind/enum": ["fetch_quota", "self_deploy"],
+        "common.v1.json#/$defs/output_contract/enum": [
+          "faro/plan.v1",
+          "faro/result.dev.v1",
+          "faro/result.adr.v1",
+          "faro/review.v1",
+          "faro/checks.v1",
+          "faro/integration.v1",
+          "faro/deploy.v1",
+          "faro/verify.v1"
+        ],
+        "event.v1.json#/$defs/reject_reason/enum": ["landed_is_final", "steer_limit"],
+        "work-type.v1.json#/$defs/condition/enum": ["plan_requested", "deploy_allowed"],
+        "work-type.v1.json#/$defs/end/enum": ["failed"],
+        "work-type.v1.json#/$defs/option_allowed/enum": ["plan"],
+        "switch.v1.json#/$defs/pause_scope/enum": ["repo", "work_type"],
+        "job.v1.json#/$defs/spec_type/enum": ["steps", "integrate", "deploy", "verify"],
+        "api-read.v1.json#/$defs/insight_name/enum": ["quota_by_pool"],
+        "api-write.v1.json#/$defs/task_action_kind/enum": ["hold"],
+        "api-write.v1.json#/$defs/error_code/enum": ["pin_invalid", "grant_invalid"],
+        "event.v1.json#/allOf": [
+          {
+            "if": {"properties": {"kind": {"const": "task.held"}}, "required": ["kind"]},
+            "then": {"properties": {"payload": {"$ref": "#/$defs/payload/task_held"}}}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "stage_run.session"}}, "required": ["kind"]},
+            "then": {"properties": {"payload": {"$ref": "#/$defs/payload/stage_run_session"}}}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "checks.rerun_allowed"}}, "required": ["kind"]},
+            "then": {"properties": {"payload": {"$ref": "#/$defs/payload/checks_rerun_allowed"}}}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "quota.reading"}}, "required": ["kind"]},
+            "then": {"properties": {"payload": {"$ref": "#/$defs/payload/quota_reading"}}}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "self_deploy.verified"}}, "required": ["kind"]},
+            "then": {"properties": {"payload": {"$ref": "#/$defs/payload/self_deploy_verified"}}}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "self_deploy.rolled_back"}}, "required": ["kind"]},
+            "then": {"properties": {"payload": {"$ref": "#/$defs/payload/self_deploy_rolled_back"}}}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "account_block.set"}}, "required": ["kind"]},
+            "then": {"properties": {"payload": {"$ref": "#/$defs/payload/account_block_set"}}}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "account_block.cleared"}}, "required": ["kind"]},
+            "then": {"properties": {"payload": {"$ref": "#/$defs/payload/account_block_cleared"}}}
+          }
+        ],
+        "command.v1.json#/allOf": [
+          {
+            "if": {"properties": {"kind": {"const": "fetch_quota"}}, "required": ["kind"]},
+            "then": {"properties": {"payload": {"$ref": "#/$defs/payload/fetch_quota"}}}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "self_deploy"}}, "required": ["kind"]},
+            "then": {"properties": {"payload": {"$ref": "#/$defs/payload/self_deploy"}}}
+          }
+        ],
+        "gate.v1.json#/allOf": [
+          {
+            "if": {"properties": {"kind": {"const": "approval"}}},
+            "then": {
+              "properties": {
+                "options": {"items": {"properties": {"id": {"$ref": "#/$defs/options_approval"}}}},
+                "default_option": {"const": "reject"},
+                "allowed_actors": {"const": ["dima"]}
+              }
+            }
+          },
+          {
+            "if": {"properties": {"kind": {"const": "red_outside_diff"}}},
+            "then": {
+              "properties": {
+                "options": {"items": {"properties": {"id": {"$ref": "#/$defs/options_red_outside_diff"}}}},
+                "default_option": {"const": "wait_for_main"},
+                "timeout_policy": {"const": "remind"}
+              }
+            }
+          },
+          {
+            "if": {"properties": {"kind": {"const": "loop_exhausted"}}},
+            "then": {
+              "properties": {
+                "options": {"items": {"properties": {"id": {"$ref": "#/$defs/options_loop_exhausted"}}}},
+                "default_option": {"const": "cancel"}
+              }
+            }
+          },
+          {
+            "if": {"properties": {"kind": {"const": "deploy_failed"}}},
+            "then": {
+              "properties": {
+                "options": {"items": {"properties": {"id": {"$ref": "#/$defs/options_deploy_failed"}}}},
+                "default_option": {"const": "rollback"},
+                "timeout_policy": {"const": "remind"}
+              }
+            }
+          }
+        ],
+        "gate.v1.json#/$defs/options_failure/enum": ["retry_other_candidate"],
+        "gate.v1.json#/$defs/context/properties/source/enum": ["approval_stage", "checks", "loop_limit", "deploy"],
+        "wait-reason.v1.json#/allOf": [
+          {
+            "if": {"properties": {"kind": {"const": "draining"}}},
+            "then": {"properties": {"details": {"$ref": "#/$defs/draining"}}}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "repo_slots"}}},
+            "then": {"properties": {"details": {"$ref": "#/$defs/repo_slots"}}}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "repo_exclusive"}}},
+            "then": {"properties": {"details": {"$ref": "#/$defs/repo_exclusive"}}}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "pin_unavailable"}}},
+            "then": {"properties": {"details": {"$ref": "#/$defs/pin_unavailable"}}}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "previous_run_stopping"}}},
+            "then": {"properties": {"details": {"$ref": "#/$defs/previous_run_stopping"}}}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "main_not_moved"}}},
+            "then": {"properties": {"details": {"$ref": "#/$defs/main_not_moved"}}}
+          }
+        ],
+        "switch.v1.json#/$defs/kind_rules/allOf": [
+          {
+            "if": {"properties": {"kind": {"const": "drain"}}},
+            "then": {"properties": {"scope_kind": {"const": "global"}, "value": {"required": ["draining"], "maxProperties": 1}}}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "repo_slots"}}},
+            "then": {"properties": {"scope_kind": {"const": "repo"}, "value": {"required": ["slots"], "maxProperties": 1}}}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "account_enabled"}}},
+            "then": {"properties": {"scope_kind": {"const": "account"}, "value": {"required": ["enabled"], "maxProperties": 1}}}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "cli_enabled"}}},
+            "then": {"properties": {"scope_kind": {"const": "cli"}, "value": {"required": ["enabled"], "maxProperties": 1}}}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "route_overlay"}}},
+            "then": {"properties": {"scope_kind": {"const": "global"}, "value": {"required": ["overlay"], "maxProperties": 1}}}
+          }
+        ],
+        "event.v1.json#/$defs/payload/command_completed/allOf": [
+          {
+            "if": {"properties": {"kind": {"const": "self_deploy"}}},
+            "then": {"properties": {"result": {"$ref": "#/$defs/command_result/self_deploy"}}}
+          }
+        ],
+        "api-read.v1.json#/$defs/insight/properties/rows/items/anyOf": [{"$ref": "#/$defs/insight_quota"}]
+      },
+      "merge": {
+        "event.v1.json#/$defs/payload": {
+          "task_held": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["reason"],
+            "properties": {"reason": {"type": "string", "minLength": 1, "maxLength": 2000}}
+          },
+          "stage_run_session": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["session_id"],
+            "properties": {"session_id": {"type": "string", "minLength": 1, "maxLength": 128}},
+            "description": "codex: thread id from thread.started (claude gets --session-id before launch)."
+          },
+          "checks_rerun_allowed": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["check_id", "why"],
+            "properties": {"check_id": {"$ref": "common.v1.json#/$defs/uuid"}, "why": {"type": "string", "minLength": 1, "maxLength": 2000}},
+            "description": "FR-52; the grant points at the red checks row it overrides (F-28)."
+          },
+          "quota_reading": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["collected_at", "pools", "missing_pool_ids"],
+            "properties": {
+              "collected_at": {"$ref": "common.v1.json#/$defs/timestamp"},
+              "pools": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["pool_id", "remaining_pct", "resets_at"],
+                  "properties": {
+                    "pool_id": {"$ref": "common.v1.json#/$defs/pool_id"},
+                    "remaining_pct": {"type": "number", "minimum": 0, "maximum": 100},
+                    "resets_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]}
+                  }
+                }
+              },
+              "missing_pool_ids": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/pool_id"}}
+            },
+            "description": "Result of fetch_quota; one row per pool goes to quota_readings."
+          },
+          "self_deploy_verified": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sha"],
+            "properties": {"sha": {"$ref": "common.v1.json#/$defs/git_sha"}}
+          },
+          "self_deploy_rolled_back": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sha", "cause", "restored_backup"],
+            "properties": {
+              "sha": {"$ref": "common.v1.json#/$defs/git_sha"},
+              "cause": {"enum": ["health_failed", "revision_mismatch", "migration_failed", "start_failed"]},
+              "restored_backup": {"type": "boolean"}
+            },
+            "description": "Written by the restored old binary from rollback.json on start (F-22)."
+          },
+          "account_block_set": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["block_id", "account_id", "pool_id", "kind", "until", "credential_sha256", "source_event_id"],
+            "properties": {
+              "block_id": {"$ref": "common.v1.json#/$defs/uuid"},
+              "account_id": {"$ref": "common.v1.json#/$defs/account_id"},
+              "pool_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/pool_id"}, {"type": "null"}]},
+              "kind": {"enum": ["cooldown", "auth_failed"]},
+              "until": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
+              "credential_sha256": {"anyOf": [{"$ref": "common.v1.json#/$defs/sha256"}, {"type": "null"}]},
+              "source_event_id": {"$ref": "common.v1.json#/$defs/uuid"}
+            },
+            "description": "cooldown: (account, pool) until the provider reset; blocks only the models the pool applies to. auth_failed: pool null, whole account."
+          },
+          "account_block_cleared": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["block_id", "cause", "reading_event_id"],
+            "properties": {
+              "block_id": {"$ref": "common.v1.json#/$defs/uuid"},
+              "cause": {"enum": ["reset_passed", "fresh_reading", "credential_changed"]},
+              "reading_event_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/uuid"}, {"type": "null"}]}
+            }
+          }
+        },
+        "event.v1.json#/x-faro-origin": {
+          "task.held": "input",
+          "stage_run.session": "input",
+          "checks.rerun_allowed": "input",
+          "quota.reading": "input",
+          "self_deploy.verified": "input",
+          "self_deploy.rolled_back": "input",
+          "account_block.set": "derived",
+          "account_block.cleared": "derived"
+        },
+        "command.v1.json#/$defs/payload": {
+          "fetch_quota": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {},
+            "description": "Fetch the usage collector; result is a quota.reading input."
+          },
+          "self_deploy": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sha", "phase"],
+            "properties": {"sha": {"$ref": "common.v1.json#/$defs/git_sha"}, "phase": {"enum": ["backup", "install", "swap_restart"]}}
+          }
+        },
+        "common.v1.json#/$defs": {
+          "pins": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {"cli": {"$ref": "#/$defs/cli"}, "model": {"$ref": "#/$defs/model_id"}, "effort": {"$ref": "#/$defs/effort"}},
+            "minProperties": 1,
+            "description": "Task pins; never overridden (FR-35); validated against config at intake."
+          },
+          "grants": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["deploy"],
+            "properties": {"deploy": {"type": "array", "items": {"$ref": "#/$defs/repo_id"}, "uniqueItems": true}},
+            "description": "Typed grants only; there are no prose grants."
+          },
+          "notify_target": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["adapter", "target"],
+            "properties": {"adapter": {"enum": ["discord"]}, "target": {"type": "string", "minLength": 1, "maxLength": 128}}
+          },
+          "commit_policy": {"enum": ["required", "optional"]},
+          "landed_repo": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["repo_id", "sha"],
+            "properties": {"repo_id": {"$ref": "#/$defs/repo_id"}, "sha": {"$ref": "#/$defs/git_sha"}}
+          },
+          "checkpoint_ref": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ref", "sha"],
+            "properties": {
+              "ref": {"type": "string", "minLength": 1, "maxLength": 255, "description": "refs/faro/checkpoints/<stage_run hex>"},
+              "sha": {"$ref": "#/$defs/git_sha"}
+            },
+            "description": "Worktree snapshot commit built from a temporary index; HEAD, index and origin untouched (ADR-0001 §6a)."
+          }
+        },
+        "common.v1.json#/$defs/outcome/properties": {
+          "landed": {"type": "array", "items": {"$ref": "#/$defs/landed_repo"}},
+          "deployed": {"type": "array", "items": {"$ref": "#/$defs/landed_repo"}}
+        },
+        "common.v1.json#/$defs/invocation/properties": {
+          "quota_reports": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["pool_id", "used_pct"],
+              "properties": {"pool_id": {"$ref": "#/$defs/pool_id"}, "used_pct": {"type": "number", "minimum": 0, "maximum": 100}}
+            },
+            "description": "Only when an adapter fixture proves a typed per-run quota field."
+          }
+        },
+        "task-spec.v1.json#/properties": {
+          "pins": {"$ref": "common.v1.json#/$defs/pins"},
+          "grants": {"$ref": "common.v1.json#/$defs/grants"},
+          "exclusive": {"type": "boolean", "default": false},
+          "commit_policy": {"$ref": "common.v1.json#/$defs/commit_policy", "default": "required"},
+          "notify": {"$ref": "common.v1.json#/$defs/notify_target"}
+        },
+        "task-spec.v1.json#/properties/options/properties": {"plan": {"type": "boolean", "description": "dev.*: ask for the plan stage below tier M."}},
+        "work-type.v1.json#/properties": {
+          "loop_limits": {"$ref": "#/$defs/loop_limits"},
+          "goal_gates": {"type": "array", "items": {"$ref": "#/$defs/goal_gate"}}
+        },
+        "work-type.v1.json#/$defs": {
+          "loop_limits": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["review_fix", "red_in_diff", "conflict", "push_race"],
+            "properties": {
+              "review_fix": {"type": "integer", "minimum": 0, "maximum": 5},
+              "red_in_diff": {"type": "integer", "minimum": 0, "maximum": 5},
+              "conflict": {"type": "integer", "minimum": 0, "maximum": 5},
+              "push_race": {"type": "integer", "minimum": 0, "maximum": 5}
+            },
+            "description": "Max loops; the next one opens loop_exhausted (push_race: push_raced → integrate)."
+          },
+          "goal_gate": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["before", "require", "same_tree"],
+            "properties": {
+              "before": {"$ref": "common.v1.json#/$defs/stage_id"},
+              "require": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["stage", "on"],
+                  "properties": {"stage": {"$ref": "common.v1.json#/$defs/stage_id"}, "on": {"$ref": "common.v1.json#/$defs/stage_outcome"}}
+                },
+                "minItems": 1
+              },
+              "same_tree": {"type": "boolean"}
+            }
+          },
+          "loop_kind": {"enum": ["review_fix", "red_in_diff", "conflict", "push_race"]}
+        },
+        "work-type.v1.json#/$defs/edge/properties": {"loop": {"$ref": "#/$defs/loop_kind", "description": "Counts against loop_limits when taken."}},
+        "work-type.v1.json#/$defs/gate_target/properties": {
+          "then": {
+            "type": "object",
+            "propertyNames": {"$ref": "common.v1.json#/$defs/option_id"},
+            "additionalProperties": {"oneOf": [{"$ref": "#/$defs/stage_target"}, {"$ref": "#/$defs/end_target"}]},
+            "description": "Continuation for the gate kind's options whose resume is `declared` (F-3)."
+          }
+        },
+        "work-type.v1.json#/$defs/params/properties": {
+          "integrate_mode": {"enum": ["full", "docs_only_if_covered", "check_only"]},
+          "repo_scope": {"enum": ["all", "each"]},
+          "paths_filter": {"type": "boolean"},
+          "verify_mode": {"enum": ["revision_proof", "manual_action_probe"]},
+          "deploy_mode": {"enum": ["deploy", "rollback"]}
+        },
+        "work-type.v1.json#/x-faro-outcomes": {
+          "faro/plan.v1": ["ready", "blocked"],
+          "faro/result.dev.v1": ["done", "blocked", "no_change"],
+          "faro/result.adr.v1": ["done", "blocked"],
+          "faro/checks.v1": ["green", "red_in_diff", "red_outside_diff", "red_unattributed", "overrun", "infra"],
+          "faro/review.v1": ["pass", "fix", "escalate"],
+          "faro/integration.v1#full": ["landed", "conflict", "red_in_diff", "red_outside_diff", "red_unattributed", "push_raced", "push_refused", "infra"],
+          "faro/integration.v1#docs_only_if_covered": ["landed", "conflict", "red_in_diff", "red_outside_diff", "red_unattributed", "push_raced", "push_refused", "infra"],
+          "faro/deploy.v1": ["ok", "failed"],
+          "faro/verify.v1": ["proven", "mismatch", "probe_failed"]
+        },
+        "work-type.v1.json#/x-faro-output-contract-by-kind": {
+          "plan": ["faro/plan.v1"],
+          "execute": ["faro/result.research.v1", "faro/result.report.v1", "faro/result.dev.v1", "faro/result.adr.v1"],
+          "checks": ["faro/checks.v1"],
+          "review": ["faro/review.v1"],
+          "integrate": ["faro/integration.v1"],
+          "deploy": ["faro/deploy.v1"],
+          "verify": ["faro/verify.v1"]
+        },
+        "work-type.v1.json#/x-faro-params-by-kind": {
+          "integrate": ["integrate_mode", "repo_scope"],
+          "deploy": ["repo_scope", "paths_filter", "deploy_mode"],
+          "verify": ["repo_scope", "verify_mode"]
+        },
+        "work-type.v1.json#/x-faro-interruptible": {"plan": true, "checks": true, "review": true, "integrate": false, "deploy": false, "verify": false},
+        "gate.v1.json#/x-faro-gate-kinds": {
+          "failure": {
+            "actors": ["dima", "randy"],
+            "default": "cancel",
+            "auto_default": true,
+            "options": {
+              "cancel": {"effect": "cancel"},
+              "retry": {"effect": "resume", "resume": "same_stage"},
+              "retry_other_candidate": {"effect": "resume", "resume": "same_stage", "note": "routing skips the failed candidate"},
+              "extend_budget": {"effect": "resume", "resume": "same_stage", "note": "needs extend_budget_s"}
+            }
+          },
+          "approval": {
+            "actors": ["dima"],
+            "default": "reject",
+            "auto_default": true,
+            "options": {"reject": {"effect": "fail", "outcome": "rejected"}, "approve": {"effect": "resume", "resume": "declared"}}
+          },
+          "red_outside_diff": {
+            "actors": ["dima", "randy"],
+            "default": "wait_for_main",
+            "auto_default": false,
+            "options": {
+              "wait_for_main": {"effect": "resume", "resume": "same_stage", "note": "waits main_not_moved"},
+              "allow_rerun": {"effect": "resume", "resume": "same_stage", "note": "records checks.rerun_allowed; reason required"},
+              "fix_task": {"effect": "resume", "resume": "same_stage", "note": "needs fix_task_id; the fix task becomes a parent (F-31)"},
+              "cancel": {"effect": "cancel"}
+            }
+          },
+          "loop_exhausted": {
+            "actors": ["dima", "randy"],
+            "default": "cancel",
+            "auto_default": true,
+            "options": {
+              "cancel": {"effect": "cancel"},
+              "retry_once": {"effect": "resume", "resume": "same_stage"},
+              "accept": {"effect": "resume", "resume": "declared", "note": "review loop only; reason required"}
+            }
+          },
+          "deploy_failed": {
+            "actors": ["dima", "randy"],
+            "default": "rollback",
+            "auto_default": false,
+            "options": {
+              "rollback": {"effect": "resume", "resume": "declared"},
+              "retry": {"effect": "resume", "resume": "same_stage"},
+              "accept_landed": {"effect": "accept", "outcome": "landed"}
+            }
+          }
+        },
+        "gate.v1.json#/$defs": {
+          "options_approval": {"enum": ["reject", "approve"]},
+          "options_red_outside_diff": {"enum": ["wait_for_main", "allow_rerun", "fix_task", "cancel"]},
+          "options_loop_exhausted": {"enum": ["cancel", "retry_once", "accept"]},
+          "options_deploy_failed": {"enum": ["rollback", "retry", "accept_landed"]}
+        },
+        "gate.v1.json#/$defs/context/properties": {
+          "loop": {"$ref": "work-type.v1.json#/$defs/loop_kind"},
+          "repo_id": {"$ref": "common.v1.json#/$defs/repo_id"},
+          "tree_sha": {"$ref": "common.v1.json#/$defs/git_sha"},
+          "check_ids": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/uuid"}},
+          "landed": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/landed_repo"}},
+          "overrun_step": {"$ref": "common.v1.json#/$defs/key"}
+        },
+        "gate.v1.json#/$defs/answer_request/properties": {
+          "fix_task_id": {
+            "$ref": "common.v1.json#/$defs/task_id",
+            "description": "fix_task only: an existing task created through intake (F-31)."
+          }
+        },
+        "wait-reason.v1.json#/$defs": {
+          "draining": {"$ref": "wait-reason.v1.json#/$defs/paused"},
+          "repo_slots": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["repo_id", "limit", "holders"],
+            "properties": {
+              "repo_id": {"$ref": "common.v1.json#/$defs/repo_id"},
+              "limit": {"type": "integer", "minimum": 0},
+              "holders": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/task_id"}}
+            }
+          },
+          "repo_exclusive": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["repo_id", "holder", "holder_is_exclusive"],
+            "properties": {
+              "repo_id": {"$ref": "common.v1.json#/$defs/repo_id"},
+              "holder": {"$ref": "common.v1.json#/$defs/task_id"},
+              "holder_is_exclusive": {"type": "boolean"}
+            }
+          },
+          "pin_unavailable": {"$ref": "wait-reason.v1.json#/$defs/no_eligible_account"},
+          "previous_run_stopping": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["stage_run_id"],
+            "properties": {"stage_run_id": {"$ref": "common.v1.json#/$defs/stage_run_id"}}
+          },
+          "main_not_moved": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["repo_id", "main_sha"],
+            "properties": {"repo_id": {"$ref": "common.v1.json#/$defs/repo_id"}, "main_sha": {"$ref": "common.v1.json#/$defs/git_sha"}}
+          }
+        },
+        "switch.v1.json#/$defs/value/properties": {
+          "draining": {"const": true},
+          "enabled": {"type": "boolean"},
+          "overlay": {"$ref": "routing.v1.json#/properties/table/items", "description": "HQ stage switch: replaces one routing-table row."}
+        },
+        "repo-contract.v1.json#/properties": {
+          "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}},
+          "deploy": {"anyOf": [{"$ref": "#/$defs/deploy"}, {"type": "null"}]}
+        },
+        "repo-contract.v1.json#/$defs": {
+          "step": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "when",
+              "argv",
+              "cwd",
+              "cpu_tokens",
+              "mem_mib",
+              "gpu",
+              "timeout_s",
+              "max_hold_s",
+              "junit",
+              "goal",
+              "skip_if_only",
+              "paths"
+            ],
+            "properties": {
+              "name": {"$ref": "common.v1.json#/$defs/key"},
+              "when": {"enum": ["card", "land", "live"]},
+              "argv": {"$ref": "common.v1.json#/$defs/argv"},
+              "cwd": {"$ref": "common.v1.json#/$defs/rel_path"},
+              "cpu_tokens": {"type": "integer", "minimum": 0, "maximum": 64, "description": "hostres CPU tokens."},
+              "mem_mib": {"type": "integer", "minimum": 0},
+              "gpu": {"$ref": "common.v1.json#/$defs/hostres_gpu"},
+              "timeout_s": {"type": "integer", "minimum": 1, "description": "Exceeded → overrun, which opens a gate (FR-56)."},
+              "max_hold_s": {"anyOf": [{"type": "integer", "minimum": 1}, {"type": "null"}]},
+              "junit": {
+                "type": "array",
+                "items": {"$ref": "common.v1.json#/$defs/rel_path"},
+                "description": "Empty → pass/fail by exit code only (FR-50)."
+              },
+              "goal": {"type": "boolean", "description": "Skipped tests count as red (FR-55)."},
+              "skip_if_only": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/glob"}},
+              "paths": {
+                "type": "array",
+                "items": {"$ref": "common.v1.json#/$defs/glob"},
+                "description": "Run only if the diff touches these; empty = always."
+              }
+            },
+            "description": "Successor of v1 [[step]]; `preemptible` is gone (no yield in hostres v1)."
+          },
+          "deploy": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "policy",
+              "entrypoint",
+              "rollback",
+              "timeout_s",
+              "cpu_tokens",
+              "mem_mib",
+              "gpu",
+              "paths",
+              "health_probes",
+              "revision_probe",
+              "live"
+            ],
+            "properties": {
+              "policy": {"enum": ["auto", "on-grant", "never"]},
+              "entrypoint": {"$ref": "common.v1.json#/$defs/argv", "description": "Receives FARO_REVISION in env."},
+              "rollback": {"anyOf": [{"$ref": "common.v1.json#/$defs/argv"}, {"type": "null"}]},
+              "timeout_s": {"type": "integer", "minimum": 1},
+              "cpu_tokens": {"type": "integer", "minimum": 0, "maximum": 64},
+              "mem_mib": {"type": "integer", "minimum": 0},
+              "gpu": {"$ref": "common.v1.json#/$defs/hostres_gpu"},
+              "paths": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/glob"}},
+              "health_probes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["name", "argv", "timeout_s"],
+                  "properties": {
+                    "name": {"$ref": "common.v1.json#/$defs/key"},
+                    "argv": {"$ref": "common.v1.json#/$defs/argv"},
+                    "timeout_s": {"type": "integer", "minimum": 1}
+                  }
+                }
+              },
+              "revision_probe": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["argv", "timeout_s"],
+                "properties": {"argv": {"$ref": "common.v1.json#/$defs/argv"}, "timeout_s": {"type": "integer", "minimum": 1}},
+                "description": "Prints the running revision SHA on stdout (FR-63)."
+              },
+              "live": {"enum": ["pull", "deploy"]}
+            }
+          }
+        },
+        "job.v1.json#/properties/spec/properties": {
+          "steps": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["repo_id", "tree_sha", "merge_main_first", "steps", "rerun_check_ids"],
+                "properties": {
+                  "repo_id": {"$ref": "common.v1.json#/$defs/repo_id"},
+                  "tree_sha": {"$ref": "common.v1.json#/$defs/git_sha"},
+                  "merge_main_first": {"type": "boolean"},
+                  "steps": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["name", "argv", "cwd", "timeout_s", "junit"],
+                      "properties": {
+                        "name": {"$ref": "common.v1.json#/$defs/key"},
+                        "argv": {"$ref": "common.v1.json#/$defs/argv"},
+                        "cwd": {"$ref": "common.v1.json#/$defs/rel_path"},
+                        "timeout_s": {"type": "integer", "minimum": 1},
+                        "junit": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/rel_path"}}
+                      }
+                    }
+                  },
+                  "rerun_check_ids": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/uuid"}}
+                }
+              },
+              {"type": "null"}
+            ]
+          },
+          "integrate": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["mode", "repos"],
+                "properties": {
+                  "mode": {"enum": ["full", "docs_only", "check_only"]},
+                  "repos": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["repo_id", "head_sha", "target_sha", "land_steps", "docs_globs"],
+                      "properties": {
+                        "repo_id": {"$ref": "common.v1.json#/$defs/repo_id"},
+                        "head_sha": {"anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}]},
+                        "target_sha": {"anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}]},
+                        "land_steps": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["name", "argv", "cwd", "timeout_s", "junit"],
+                            "properties": {
+                              "name": {"$ref": "common.v1.json#/$defs/key"},
+                              "argv": {"$ref": "common.v1.json#/$defs/argv"},
+                              "cwd": {"$ref": "common.v1.json#/$defs/rel_path"},
+                              "timeout_s": {"type": "integer", "minimum": 1},
+                              "junit": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/rel_path"}}
+                            }
+                          }
+                        },
+                        "docs_globs": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/glob"}}
+                      }
+                    },
+                    "minItems": 1
+                  }
+                }
+              },
+              {"type": "null"}
+            ]
+          },
+          "deploy": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["repo_id", "mode", "target_revision", "entrypoint", "timeout_s"],
+                "properties": {
+                  "repo_id": {"$ref": "common.v1.json#/$defs/repo_id"},
+                  "mode": {"enum": ["deploy", "rollback"]},
+                  "target_revision": {"$ref": "common.v1.json#/$defs/git_sha"},
+                  "entrypoint": {"$ref": "common.v1.json#/$defs/argv"},
+                  "timeout_s": {"type": "integer", "minimum": 1}
+                }
+              },
+              {"type": "null"}
+            ]
+          },
+          "verify": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["mode", "repo_id", "expected_revision", "probes"],
+                "properties": {
+                  "mode": {"enum": ["revision_proof", "manual_action_probe"]},
+                  "repo_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/repo_id"}, {"type": "null"}]},
+                  "expected_revision": {"anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}]},
+                  "probes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["name", "argv", "timeout_s", "reports_revision"],
+                      "properties": {
+                        "name": {"$ref": "common.v1.json#/$defs/key"},
+                        "argv": {"$ref": "common.v1.json#/$defs/argv"},
+                        "timeout_s": {"type": "integer", "minimum": 1},
+                        "reports_revision": {"type": "boolean"}
+                      }
+                    },
+                    "minItems": 1
+                  }
+                }
+              },
+              {"type": "null"}
+            ]
+          }
+        },
+        "job.v1.json#/$defs/agent_spec/properties": {
+          "steer_texts": {
+            "type": "array",
+            "items": {"type": "string", "minLength": 1, "maxLength": 16384},
+            "description": "Steer comments delivered as the next user turn of a resume (F-35)."
+          }
+        },
+        "event.v1.json#/$defs/payload/stage_run_stopped/properties": {"checkpoint": {"anyOf": [{"$ref": "common.v1.json#/$defs/checkpoint_ref"}, {"type": "null"}]}},
+        "event.v1.json#/$defs/payload/stage_run_started/properties": {"steer_comment_ids": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/uuid"}}},
+        "event.v1.json#/$defs/command_result": {
+          "self_deploy": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sha", "phase"],
+            "properties": {"sha": {"$ref": "common.v1.json#/$defs/git_sha"}, "phase": {"enum": ["backup", "install", "swap_restart"]}}
+          }
+        },
+        "api-read.v1.json#/$defs": {
+          "insight_quota": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["pool_id", "account_id", "at", "remaining_pct"],
+            "properties": {
+              "pool_id": {"$ref": "common.v1.json#/$defs/pool_id"},
+              "account_id": {"$ref": "common.v1.json#/$defs/account_id"},
+              "at": {"$ref": "common.v1.json#/$defs/timestamp"},
+              "remaining_pct": {"type": "number"}
+            },
+            "description": "One reading per row (quota_readings), oldest first."
+          }
+        },
+        "api-write.v1.json#/$defs": {
+          "checks_allow_rerun": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["schema", "check_id", "why", "idempotency_key"],
+            "properties": {
+              "schema": {"const": "faro.checks-allow-rerun.v1"},
+              "check_id": {"$ref": "common.v1.json#/$defs/uuid"},
+              "why": {"type": "string", "minLength": 1, "maxLength": 2000},
+              "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"}
+            },
+            "description": "POST /v1/checks/allow-rerun (FR-52): names the red checks row it overrides (F-28)."
+          }
+        }
+      },
+      "schemas": [
+        "next/plan.v1.json",
+        "next/result.dev.v1.json",
+        "next/result.adr.v1.json",
+        "next/review.v1.json",
+        "next/checks.v1.json",
+        "next/integration.v1.json",
+        "next/deploy.v1.json",
+        "next/verify.v1.json"
+      ]
+    },
+    "F5": {
+      "append": {
+        "common.v1.json#/$defs/outcome_code/enum": ["answered", "applied", "not_applied"],
+        "common.v1.json#/$defs/permission/enum": ["shims"],
+        "common.v1.json#/$defs/workspace_kind/enum": ["host-ro", "none"],
+        "common.v1.json#/$defs/stage_outcome/enum": ["on_main", "not_on_main"],
+        "common.v1.json#/$defs/gate_kind/enum": ["host_action"],
+        "common.v1.json#/$defs/gate_option/enum": ["applied", "not_applied"],
+        "common.v1.json#/$defs/deliver_target/enum": ["none"],
+        "common.v1.json#/$defs/auto_default_option/enum": ["not_applied"],
+        "work-type.v1.json#/$defs/deliver_param/enum": ["none", "from_task"],
+        "delivery.v1.json#/$defs/status/enum": ["skipped"],
+        "gate.v1.json#/allOf": [
+          {
+            "if": {"properties": {"kind": {"const": "host_action"}}},
+            "then": {
+              "properties": {
+                "options": {"items": {"properties": {"id": {"$ref": "#/$defs/options_host_action"}}}},
+                "default_option": {"const": "not_applied"},
+                "allowed_actors": {"const": ["dima"]}
+              }
+            }
+          }
+        ],
+        "gate.v1.json#/$defs/context/properties/source/enum": ["manual_action"]
+      },
+      "merge": {
+        "task-spec.v1.json#/properties": {
+          "deliver": {"$ref": "common.v1.json#/$defs/deliver_target", "description": "host.inspect: vault or none."},
+          "target_sha": {"$ref": "common.v1.json#/$defs/git_sha", "description": "ops.deploy: must be on origin/main."}
+        },
+        "work-type.v1.json#/$defs": {"intake_field": {"enum": ["deliver", "target_sha"]}},
+        "work-type.v1.json#/properties/intake/properties": {"fields_required": {"type": "array", "items": {"$ref": "#/$defs/intake_field"}, "uniqueItems": true}},
+        "work-type.v1.json#/x-faro-outcomes": {
+          "faro/integration.v1#check_only": ["on_main", "not_on_main", "infra"],
+          "faro/delivery.v1#none": ["skipped"],
+          "faro/delivery.v1#from_task": ["delivered", "rejected", "skipped"]
+        },
+        "gate.v1.json#/x-faro-gate-kinds": {
+          "host_action": {
+            "actors": ["dima"],
+            "default": "not_applied",
+            "auto_default": true,
+            "options": {"not_applied": {"effect": "fail", "outcome": "not_applied"}, "applied": {"effect": "resume", "resume": "declared"}}
+          }
+        },
+        "gate.v1.json#/$defs": {"options_host_action": {"enum": ["not_applied", "applied"]}},
+        "gate.v1.json#/$defs/context/properties": {"manual_action": {"$ref": "manual-action.v1.json"}},
+        "task.v1.json#/properties": {
+          "legacy_ref": {
+            "anyOf": [{"type": "string", "minLength": 1, "maxLength": 32}, {"type": "null"}],
+            "description": "Imported Hermes card id (FR-85)."
+          },
+          "needs_rewrite": {"type": "boolean"}
+        }
+      },
+      "schemas": ["next/manual-action.v1.json"]
+    },
+    "F6": {
+      "append": {
+        "common.v1.json#/$defs/outcome_code/enum": ["partially_landed", "deadline_exceeded", "invalid_output", "limit", "retry_exhausted"],
+        "common.v1.json#/$defs/stop_cause/enum": ["deadline"],
+        "common.v1.json#/$defs/stop_reason/enum": ["deadline"],
+        "common.v1.json#/$defs/permission/enum": ["none"],
+        "common.v1.json#/$defs/workspace_kind/enum": ["worktree-set"],
+        "common.v1.json#/$defs/resource_class/enum": ["micro"],
+        "common.v1.json#/$defs/stage_outcome/enum": ["partial", "answered", "declined"],
+        "common.v1.json#/$defs/gate_kind/enum": ["partial_land"],
+        "common.v1.json#/$defs/gate_option/enum": ["continue", "accept_partial"],
+        "common.v1.json#/$defs/deliver_target/enum": ["callback"],
+        "common.v1.json#/$defs/timer_kind/enum": ["task_deadline"],
+        "command.v1.json#/$defs/kind/enum": ["post_callback"],
+        "common.v1.json#/$defs/output_contract/enum": ["faro/micro-result.v1"],
+        "work-type.v1.json#/$defs/deliver_param/enum": ["callback"],
+        "delivery.v1.json#/$defs/rejection/enum": ["callback_http_error", "callback_timeout"],
+        "command.v1.json#/allOf": [
+          {
+            "if": {"properties": {"kind": {"const": "post_callback"}}, "required": ["kind"]},
+            "then": {"properties": {"payload": {"$ref": "#/$defs/payload/post_callback"}}}
+          }
+        ],
+        "work-type.v1.json#/$defs/intake_field/enum": ["deadline", "micro", "callback"],
+        "gate.v1.json#/allOf": [
+          {
+            "if": {"properties": {"kind": {"const": "partial_land"}}},
+            "then": {
+              "properties": {
+                "options": {"items": {"properties": {"id": {"$ref": "#/$defs/options_partial_land"}}}},
+                "default_option": {"const": "continue"},
+                "timeout_policy": {"const": "remind"}
+              }
+            }
+          }
+        ],
+        "gate.v1.json#/$defs/context/properties/source/enum": ["partial_push"],
+        "event.v1.json#/$defs/payload/command_completed/allOf": [
+          {
+            "if": {"properties": {"kind": {"const": "post_callback"}}},
+            "then": {"properties": {"result": {"$ref": "#/$defs/command_result/post_callback"}}}
+          }
+        ]
+      },
+      "merge": {
+        "command.v1.json#/$defs/payload": {
+          "post_callback": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["url", "body"],
+            "properties": {"url": {"type": "string", "format": "uri", "maxLength": 512}, "body": {"$ref": "micro-callback.v1.json"}},
+            "description": "Sent with header Idempotency-Key: <command id> (F-13)."
+          }
+        },
+        "task-spec.v1.json#/properties": {
+          "deadline": {"$ref": "common.v1.json#/$defs/timestamp", "description": "micro only."},
+          "callback": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["url"],
+            "properties": {"url": {"type": "string", "format": "uri", "maxLength": 512}},
+            "description": "micro only; https URL (semantic rule)."
+          },
+          "micro": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["contract", "input"],
+            "properties": {"contract": {"$ref": "#/$defs/micro_contract"}, "input": {"type": "object"}}
+          }
+        },
+        "task-spec.v1.json#/$defs": {
+          "micro_contract": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["system", "name", "version"],
+            "properties": {
+              "system": {"$ref": "common.v1.json#/$defs/key"},
+              "name": {"$ref": "common.v1.json#/$defs/key"},
+              "version": {"type": "integer", "minimum": 1}
+            },
+            "description": "The caller's registered output schema (structure, not a dotted string)."
+          }
+        },
+        "work-type.v1.json#/x-faro-outcomes": {
+          "faro/micro-result.v1": ["answered", "declined"],
+          "faro/delivery.v1#callback": ["delivered", "rejected"],
+          "faro/integration.v1#full+multi": ["partial"]
+        },
+        "work-type.v1.json#/x-faro-output-contract-by-kind": {
+          "execute": [
+            "faro/result.research.v1",
+            "faro/result.report.v1",
+            "faro/result.dev.v1",
+            "faro/result.adr.v1",
+            "faro/micro-result.v1"
+          ]
+        },
+        "gate.v1.json#/x-faro-gate-kinds": {
+          "partial_land": {
+            "actors": ["dima", "randy"],
+            "default": "continue",
+            "auto_default": false,
+            "options": {
+              "continue": {"effect": "resume", "resume": "same_stage"},
+              "accept_partial": {"effect": "accept", "outcome": "partially_landed"}
+            }
+          }
+        },
+        "gate.v1.json#/$defs": {"options_partial_land": {"enum": ["continue", "accept_partial"]}},
+        "job.v1.json#/$defs/deliver_spec/properties": {"callback_url": {"anyOf": [{"type": "string", "format": "uri", "maxLength": 512}, {"type": "null"}]}},
+        "event.v1.json#/$defs/command_result": {
+          "post_callback": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["http_status"],
+            "properties": {"http_status": {"type": "integer", "minimum": 100, "maximum": 599}}
+          }
+        }
+      },
+      "schemas": ["next/micro-result.v1.json", "next/micro-callback.v1.json"]
+    }
+  }
+}

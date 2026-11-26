@@ -1,0 +1,20 @@
+{
+  "schema": "faro/event.v1",
+  "valid": false,
+  "why": "derived events name their input (F-17)",
+  "instance": {
+    "schema": "faro.event.v1",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000445",
+    "seq": 93,
+    "ts": "2026-11-26T10:00:00Z",
+    "kind": "task.state_changed",
+    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "stage_run_id": null,
+    "actor": {"kind": "system", "id": "core/task"},
+    "causation_id": null,
+    "causation_kind": null,
+    "causation_attempt": null,
+    "idempotency_key": null,
+    "payload": {"from": "queued", "to": "running", "cause": "claimed", "outcome": null, "gate_id": null}
+  }
+}

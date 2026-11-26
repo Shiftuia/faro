@@ -1,0 +1,14 @@
+{
+  "schema": "faro/micro-callback.v1",
+  "valid": true,
+  "phase": "F6",
+  "instance": {
+    "schema": "faro.micro-callback.v1",
+    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "idempotency_key": "studio:clip-77",
+    "state": "done",
+    "outcome_code": "answered",
+    "contract": {"system": "studio", "name": "clip-title", "version": 1},
+    "output": {"title": "x"}
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "schema": "faro.work-type.v1",
+  "name": "adr",
+  "version": 1,
+  "phase": "F4",
+  "summary": "One ADR file under docs/adr/ → approval gate (Dima) → docs-only integrate.",
+  "intake": {"acceptance_min": 1, "options_allowed": [], "aliases": []},
+  "workspace": {"zero": null, "one": "worktree", "many": null, "path_limit": ["docs/adr/**"]},
+  "has_gates": true,
+  "gate_kinds": ["decision", "failure", "dependency_failed", "approval", "red_outside_diff"],
+  "decision_auto_default": false,
+  "stages": [
+    {
+      "id": "execute",
+      "kind": "execute",
+      "condition": "always",
+      "permissions": ["rw"],
+      "task_may_add": [],
+      "role": "dev",
+      "role_override": false,
+      "resource_profile": "agent",
+      "output_contract": "faro/result.adr.v1",
+      "params": {}
+    },
+    {
+      "id": "integrate",
+      "kind": "integrate",
+      "condition": "always",
+      "permissions": [],
+      "task_may_add": [],
+      "role": null,
+      "role_override": false,
+      "resource_profile": "land",
+      "output_contract": "faro/integration.v1",
+      "params": {"integrate_mode": "docs_only_if_covered", "repo_scope": "all"}
+    }
+  ],
+  "entry": "execute",
+  "edges": [
+    {"from": "execute", "on": "done", "to": {"gate": "approval", "then": {"approve": {"stage": "integrate"}}}},
+    {"from": "execute", "on": "blocked", "to": {"gate": "decision"}},
+    {"from": "integrate", "on": "landed", "to": {"end": "done", "outcome": "landed"}},
+    {"from": "integrate", "on": "conflict", "to": {"gate": "failure"}},
+    {"from": "integrate", "on": "red_in_diff", "to": {"gate": "failure"}},
+    {"from": "integrate", "on": "red_unattributed", "to": {"gate": "failure"}},
+    {"from": "integrate", "on": "red_outside_diff", "to": {"gate": "red_outside_diff"}},
+    {"from": "integrate", "on": "push_raced", "to": {"stage": "integrate"}, "loop": "push_race"},
+    {"from": "integrate", "on": "push_refused", "to": {"gate": "failure"}},
+    {"from": "integrate", "on": "infra", "to": {"gate": "failure"}}
+  ],
+  "terminal_outcomes": ["landed", "rejected"],
+  "loop_limits": {"review_fix": 0, "red_in_diff": 0, "conflict": 0, "push_race": 3}
+}

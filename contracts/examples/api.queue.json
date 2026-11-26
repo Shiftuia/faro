@@ -1,60 +1,40 @@
 {
- "schema": "faro/api-read.v1#/$defs/queue",
- "valid": true,
- "instance": {
-  "schema": "faro.api.v1.queue",
-  "computed_at": "2026-11-26T10:00:00Z",
-  "tasks": [
-   {
-    "task": {
-     "id": "f_0000001a",
-     "title": "HQ: read-only tasks panel",
-     "work_type": "dev.repo",
-     "state": "queued",
-     "priority_class": "p2",
-     "tier": "M",
-     "primary_repo": "hq",
-     "current_stage": null,
-     "outcome_code": null,
-     "enqueued_at": "2026-11-26T10:00:00Z",
-     "updated_at": "2026-11-26T10:00:00Z",
-     "open_gate_kind": null
-    },
-    "position": 1,
-    "waits": [
-     {
-      "kind": "no_eligible_account",
-      "details": {
-       "candidates": [
-        {
-         "candidate": {
-          "cli": "claude",
-          "model": "opus-5.5",
-          "effort": "high"
-         },
-         "accounts": [
+  "schema": "faro/api-read.v1#/$defs/queue",
+  "valid": true,
+  "instance": {
+    "schema": "faro.api.v1.queue",
+    "computed_at": "2026-11-26T10:00:00Z",
+    "tasks": [],
+    "stage_runs": [
+      {
+        "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+        "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+        "stage": "execute",
+        "state": "starting",
+        "since": "2026-11-26T10:00:00Z",
+        "waits": [
           {
-           "account_id": "claude-main",
-           "reason": "cooldown",
-           "until": "2026-11-26T15:00:00Z",
-           "pool_id": "anthropic:max:a1:5h"
+            "kind": "hostres_queued",
+            "details": {
+              "lease_id": "0193a1b2-c3d4-7e5f-8a9b-000000000006",
+              "seq": 4211,
+              "wait": {
+                "position": 2,
+                "class_position": 1,
+                "reasons": [
+                  {
+                    "reason": "cpu_capacity",
+                    "resource": "cpu",
+                    "short_by": 1,
+                    "blocked_by": ["0193a1b2-c3d4-7e5f-8a9b-00000000004d"],
+                    "eta_at": "2026-11-26T10:05:00Z"
+                  }
+                ]
+              }
+            }
           }
-         ]
-        }
-       ]
+        ]
       }
-     },
-     {
-      "kind": "hostres_queued",
-      "details": {
-       "client_request_id": "01JDX5Z8Q4M3V7K2N9P6R1T031",
-       "hostres_reason": "cpu_tokens",
-       "position": 2
-      }
-     }
     ]
-   }
-  ],
-  "stage_runs": []
- }
+  }
 }

@@ -1,0 +1,35 @@
+{
+  "schema": "faro/api-read.v1#/$defs/health",
+  "valid": true,
+  "instance": {
+    "schema": "faro.api.v1.health",
+    "status": "yellow",
+    "checked_at": "2026-11-26T10:00:00Z",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "db": {"ok": true, "schema_version": 1, "event_count": 18233, "last_seq": 18233},
+    "engine": {"lag_ms": 12, "outbox_pending": 1, "outbox_oldest_s": 3, "timers_overdue": 0},
+    "hostres": {
+      "reachable": true,
+      "contract": {"major": 1, "minor": 0, "patch": 0},
+      "contract_ok": true,
+      "health": "ok",
+      "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000007",
+      "session_expires_at": "2026-11-26T10:04:30Z",
+      "since": "2026-11-25T08:00:00Z"
+    },
+    "runners": [{"cli": "claude", "version": "2.1.322", "fixture_tested": true}],
+    "disk": {"run_root_free_mib": 80000},
+    "maintenance": {"last_gc_at": "2026-11-26T09:00:00Z", "last_backup_at": "2026-11-26T00:40:05Z"},
+    "quota": {"oldest_reading_age_s": null},
+    "switches": {"paused": false, "agent_slots": 3},
+    "open_alerts": [
+      {
+        "id": "0193a1b2-c3d4-7e5f-8a9b-00000000001e",
+        "kind": "hostres_event",
+        "subject": "hostres lease_wait_long seq 99120",
+        "severity": "warning",
+        "raised_at": "2026-11-26T10:00:00Z"
+      }
+    ]
+  }
+}

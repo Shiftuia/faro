@@ -1,0 +1,78 @@
+{
+  "schema": "faro/api-read.v1#/$defs/routing_status",
+  "valid": true,
+  "why": "AC-5: Opus eligible, Fable not (weekly-fable below reserve)",
+  "phase": "F4",
+  "instance": {
+    "schema": "faro.api.v1.routing_status",
+    "computed_at": "2026-11-26T10:00:00Z",
+    "table_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "switches": [],
+    "accounts": [
+      {
+        "id": "claude-max",
+        "cli": "claude",
+        "enabled": true,
+        "active_runs": 1,
+        "max_concurrent": 3,
+        "auth_blocked_since": null,
+        "pools": [
+          {
+            "pool_id": "claude-max:session",
+            "window": "session",
+            "applies_to": null,
+            "applies_to_models": ["claude-opus-5-5", "claude-fable-5-2"],
+            "reserve_pct": 5,
+            "remaining_pct": 62.0,
+            "resets_at": "2026-11-26T13:00:00Z",
+            "collected_at": "2026-11-26T09:58:00Z",
+            "age_s": 120,
+            "fresh": true,
+            "below_reserve": false,
+            "cooldown_until": null,
+            "spent": []
+          },
+          {
+            "pool_id": "claude-max:weekly-all",
+            "window": "weekly",
+            "applies_to": null,
+            "applies_to_models": ["claude-opus-5-5", "claude-fable-5-2"],
+            "reserve_pct": 10,
+            "remaining_pct": 41.0,
+            "resets_at": "2026-11-30T00:00:00Z",
+            "collected_at": "2026-11-26T09:58:00Z",
+            "age_s": 120,
+            "fresh": true,
+            "below_reserve": false,
+            "cooldown_until": null,
+            "spent": []
+          },
+          {
+            "pool_id": "claude-max:weekly-fable",
+            "window": "weekly",
+            "applies_to": {"families": ["claude-fable"], "models": []},
+            "applies_to_models": ["claude-fable-5-2"],
+            "reserve_pct": 10,
+            "remaining_pct": 4.0,
+            "resets_at": "2026-11-30T00:00:00Z",
+            "collected_at": "2026-11-26T09:58:00Z",
+            "age_s": 120,
+            "fresh": true,
+            "below_reserve": true,
+            "cooldown_until": null,
+            "spent": []
+          }
+        ],
+        "models": [
+          {"model": "claude-opus-5-5", "family": "claude-opus", "eligible": true, "reasons": []},
+          {
+            "model": "claude-fable-5-2",
+            "family": "claude-fable",
+            "eligible": false,
+            "reasons": [{"reason": "below_reserve", "pool_id": "claude-max:weekly-fable", "until": "2026-11-30T00:00:00Z"}]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "faro/repo-contract.v1",
+  "valid": true,
+  "instance": {
+    "contract": "faro.repo-contract.v1",
+    "repo_id": "second-brain",
+    "env": [],
+    "temp_root": null,
+    "docs_only": ["**"],
+    "vault": {
+      "notes_dir": "inbox/faro",
+      "required_front_matter": ["type", "status", "review", "created"],
+      "status_values": ["draft", "active"]
+    }
+  }
+}

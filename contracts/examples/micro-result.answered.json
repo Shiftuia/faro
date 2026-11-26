@@ -1,9 +1,0 @@
-{
- "schema": "faro/micro-result.v1",
- "valid": true,
- "instance": {
-  "status": "answered",
-  "decline_reason": null,
-  "output": {}
- }
-}

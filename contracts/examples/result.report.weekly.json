@@ -1,38 +1,16 @@
 {
- "schema": "faro/result.report.v1",
- "valid": true,
- "instance": {
-  "status": "done",
-  "title": "hostres prior art",
-  "summary": "No drop-in.",
-  "document_md": "# Findings\n...",
-  "sources": [
-   {
-    "kind": "url",
-    "ref": "https://example.org/x",
-    "note": "docs"
-   }
-  ],
-  "findings": [
-   {
-    "finding": "No candidate lends tokens",
-    "evidence": "table 1",
-    "confidence": "high"
-   }
-  ],
-  "open_questions": [],
-  "question": null,
-  "period": {
-   "from": "2026-11-16",
-   "to": "2026-11-22"
-  },
-  "metrics": [
-   {
-    "name": "tasks.done",
-    "value": 12,
-    "unit": "count",
-    "source": "GET /v1/insights/failure_rate"
-   }
-  ]
- }
+  "schema": "faro/result.report.v1",
+  "valid": true,
+  "instance": {
+    "status": "done",
+    "title": "hostres reclaim after restart",
+    "summary": "Reclaim runs in five steps. Leases survive a daemon restart.",
+    "document_md": "# Reclaim\n\n1. Take the DB lock ...",
+    "sources": [{"kind": "repo_path", "ref": "docs/adr/0001-hostres-architecture.md", "note": "§8"}],
+    "findings": [{"finding": "No grant before recovery commits.", "evidence": "§8 step 5", "confidence": "high"}],
+    "open_questions": [],
+    "question": null,
+    "period": {"from": "2026-11-19", "to": "2026-11-25"},
+    "metrics": [{"name": "faro.tasks.done", "value": 31, "unit": "tasks", "source": "GET /v1/insights/cost"}]
+  }
 }

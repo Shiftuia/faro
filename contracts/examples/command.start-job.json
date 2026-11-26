@@ -1,74 +1,65 @@
 {
- "schema": "faro/command.v1",
- "valid": true,
- "instance": {
-  "schema": "faro.command.v1",
-  "id": "01JDX5Z8Q4M3V7K2N9P6R1T040",
-  "kind": "start_job",
-  "created_at": "2026-11-26T10:00:00Z",
-  "task_id": "f_0000001a",
-  "stage_run_id": "01JDX5Z8Q4M3V7K2N9P6R1T011",
-  "caused_by_event": "01JDX5Z8Q4M3V7K2N9P6R1T020",
-  "payload": {
-   "job": {
-    "schema": "faro.job.v1",
-    "job_id": "01JDX5Z8Q4M3V7K2N9P6R1T011",
-    "task_id": "f_0000001a",
-    "stage": "execute",
-    "kind": "execute",
-    "attempt": 1,
-    "fencing_token": null,
-    "workspace": {
-     "id": "01JDX5Z8Q4M3V7K2N9P6R1T030",
-     "kind": "worktree",
-     "repos": [
-      {
-       "repo_id": "hq",
-       "base_ref": "refs/faro/base/f_0000001a",
-       "base_sha": "dddddddddddddddddddddddddddddddddddddddd",
-       "branch": "faro/f_0000001a"
+  "schema": "faro/command.v1",
+  "valid": true,
+  "instance": {
+    "schema": "faro.command.v1",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000005",
+    "seq": 49,
+    "kind": "start_job",
+    "created_at": "2026-11-26T10:00:00Z",
+    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+    "caused_by_event": "0193a1b2-c3d4-7e5f-8a9b-000000000418",
+    "payload": {
+      "job": {
+        "schema": "faro.job.v1",
+        "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+        "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+        "stage": "execute",
+        "kind": "execute",
+        "attempt": 1,
+        "interruptible": true,
+        "fencing_token": null,
+        "workspace": {
+          "kind": "ro-main",
+          "repos": [{"repo_id": "hostres", "base": "origin_main"}],
+          "reuse_workspace_id": null,
+          "path_limit": []
+        },
+        "lease_request": {
+          "class": "work",
+          "cpu_tokens": 1,
+          "mem_mib": 3072,
+          "gpu": "none",
+          "profile_key": "faro:hostres:execute",
+          "max_hold_s": 3600,
+          "wait_timeout_s": null,
+          "holder_label": "faro task 42 execute"
+        },
+        "timeouts": {"wall_s": 3600, "stall_s": 900, "exit_grace_s": 30, "stop_grace_s": 60, "resume_min_s": 60},
+        "spec": {
+          "type": "agent",
+          "deliver": null,
+          "agent": {
+            "cli": "claude",
+            "model": "claude-opus-5-5",
+            "effort": "high",
+            "account_id": "claude-max",
+            "session": {"mode": "new", "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000009"},
+            "output_contract": "faro/result.research.v1",
+            "output_mode": "native",
+            "permissions": ["ro"],
+            "role": "dev",
+            "work_type": {"name": "research", "version": 1, "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+            "task": {
+              "title": "How does hostres reclaim leases after a restart?",
+              "brief_md": "Read §8.",
+              "acceptance": [{"n": 1, "text": "Names every reclaim step."}]
+            },
+            "inputs": {"gate_answer": null, "previous_failure": null}
+          }
+        }
       }
-     ],
-     "path_limit": []
-    },
-    "lease": {
-     "client_request_id": "01JDX5Z8Q4M3V7K2N9P6R1T031",
-     "lease_id": "L-17",
-     "slice": "hostres-L17.slice",
-     "fencing_token": 17
-    },
-    "timeouts": {
-     "wall_s": 3600,
-     "stall_s": 600,
-     "exit_grace_s": 30,
-     "stop_grace_s": 60
-    },
-    "env": [
-     {
-      "name": "HOSTRES_SLICE",
-      "value": "hostres-L17.slice"
-     }
-    ],
-    "spec": {
-     "type": "agent",
-     "cli": "claude",
-     "model": "opus-5.5",
-     "effort": "high",
-     "account_id": "claude-main",
-     "resume_session_id": null,
-     "output_mode": "native",
-     "output_schema": "faro/result.dev.v1",
-     "output_schema_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
-     "prompt_artifact": "01JDX5Z8Q4M3V7K2N9P6R1T032",
-     "prompt_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
-     "permissions": [
-      "rw"
-     ],
-     "role": "dev",
-     "agent_skills_commit": "9999999999999999999999999999999999999999",
-     "steer_comment_ids": []
     }
-   }
   }
- }
 }
