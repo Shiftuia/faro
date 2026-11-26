@@ -1,6 +1,6 @@
 # Open questions for Dima
 
-Status: step 06. Only decisions that remain. Each has a default that the ADRs, contracts and DDL already apply, so another answer is a small amendment.
+Status: step 07 (the last design step). Only decisions that remain. Each has a default that the ADRs, contracts and DDL already apply, so another answer is a small amendment.
 
 | # | question | default (applied) | alternative and cost |
 |---|---|---|---|
@@ -10,7 +10,8 @@ Status: step 06. Only decisions that remain. Each has a default that the ADRs, c
 | Q12 | **Ф4: outcome after a verified rollback.** | `done(rolled_back)`: the code landed, so dependent children proceed. | `failed(rolled_back)`: honest for deploy statistics, but children are blocked. |
 | Q13 | **Quota-aware routing in Ф3.** Ф3 runs one claude account with Opus only. | No pools in Ф3; a `limit` waits until the reset time (`retry_after`). Pools, readings and cooldowns arrive in Ф4 with codex. | Pools in Ф3: two tables, a usage collector and `/v1/routing`; needed only if Ф3 should also use Fable. |
 | Q15 | **Cuts beyond the brief's list (step 06).** Also cut to Ф4: drafts and edits, dependencies and the `dependency_failed` gate, gate reminders, the SSE stream, `/v1/routing`, `/v1/gates`; and folded into columns: `artifacts`, `repo_leases`, `task_repos`. | Cut: the 10 exit tasks are independent, queued at once, and watched by a polling HQ panel. | Keep drafts and deps in Ф3: two tables, five event kinds, a gate kind and about half a run. |
-| Q16 | **Faro Ф3 is 13 runs, not 8.** Each step is now one run with its tests (phase-3-slice.md). | 13 implementation runs plus 13 acceptance runs; steps 1/2, 9/10 and 11 can run in parallel. | Merge steps back to 8–10: each merged run risks the 1.5–2.5× overrun review 0003 measured. |
+| Q16 | **Faro Ф3 is 14 runs, not 8** (step 07: 13 → 14, the old step 9 split into runner/capture and permissions/real-process; V-15, V-16). Each step is one run with its tests and its hostres gate (phase-3-slice.md). | 14 implementation runs plus 14 acceptance runs; steps 7 and 8 are the largest and are split only if one overruns (then 15–16); 1/2 and 11/12 run in parallel. | Split 7 (leases: sessions and resolve vs. watcher and history reset) and 8 now: 16 runs planned, fewer overrun surprises. Merging back to 8–10 risks the 1.5–2.5× overrun review 0003 measured. |
+| Q18 | **A recorded cancel beats a result that arrives in grace (V-11).** A research result that lands during the stop grace after a cancel is stored on the stage run but not delivered. | The task ends `cancelled`; the result stays readable in `GET /v1/stage-runs/{id}`. A cancel means "stop this task", even if the agent just finished. | A result in grace still advances the task (deliver runs): no finished work is lost, but a cancel no longer means "nothing more happens", and the cancel–result race decides the outcome. |
 | Q17 | **Wait attribution granularity (decision 5).** A decision's wait split is computed from durable rows only (G-14): `paused`, `retry_backoff`, and the rest as `contention` (slots, priority, account, repo lease); hostres keeps its own per-reason split. | Three buckets in Ф3. | Per-reason contention: a persisted fold per waiter, updated in every transaction that changes its primary reason (a column per waiter and a write per pass). |
 
 No place was found that still needs a regex. Ids are `format: uuid`, order and fences are integers, AC ids are integers, and hex SHAs, UTC `Z`, absolute paths and env var names are checked by decoding or byte loops.

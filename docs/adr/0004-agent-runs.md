@@ -1,6 +1,6 @@
 # ADR-0004: agent runs — execution, capture, sandbox
 
-- Status: proposed (step 04; step 05: X-1, X-3, X-5, X-7, X-18, X-19; step 06: G-1, G-2, G-6, G-9, G-16)
+- Status: proposed (step 04; step 05: X-1, X-3, X-5, X-7, X-18, X-19; step 06: G-1, G-2, G-6, G-9, G-16; step 07: V-3, V-4, V-9, V-14)
 - Date: 2026-11-26
 - Inputs: review 0001 F-14, F-24, F-33, F-34, F-35, F-36; reviews 0002 and 0003; decisions 6 and 8 of `plan/04-fix.md`; session-archive analysis `~/second-brain-data/self-hosted-services/shuffler-reset-2026-11/F-session-archive.md`; hostres `client-integration.md` §0 (exit codes); v1 `card_tmp.py`, `docker_guard.py` (read only)
 - Related: [ADR-0001](0001-faro-architecture.md) §5, §6, §9, §13; `contracts/job.v1.json`, `run-manifest.v1.json`, `stage-run.v1.json`
@@ -12,7 +12,7 @@ ADR-0001 fixes what a stage run is; this ADR fixes how the worker runs the agent
 
 ### 1. The worker owns the process and the run dir
 - Paths are deterministic from the stage-run id: run dir `run_root/runs/<32 hex>/` (0700), workspace `workspace_root/<32 hex>/`, both given in `job.v1` `paths`, so a later attempt or the stop handler finds them.
-- `Recover` (every start_job attempt after the first, and every stop_job) reads the run dir, the unit by name and the lease before anything is launched. It skips `stage_run.started` when dispatch says the run already has `started_at` (G-1).
+- `Recover` (every start_job attempt after the first, and every stop_job) reads the run dir, the unit by name and the lease before anything is launched. It skips `stage_run.started` when dispatch says the run already has `started_at` (G-1). Before it sends `started` it resolves a `lease.json` that has no lease id (ADR-0001 §9: replay in the same live session, lookup by request in an ended one) and writes the id there (V-3). A start_job whose lookup finds L terminal reports `started(recovered)` with L, then `ended(failed: lease_lost)`; one that gets `404` submits again in the current session after rewriting `lease.json` (V-4).
 - `Prepare` (IO, outside the engine transaction): create or reuse the workspace and the temp dir (§6), write `job.json`, assemble the prompt at the job's agent-skills commit, write `lease.json {session_id, request_id}`, submit the stored lease request, add `{lease_id, seq}` to `lease.json`, and only then start the unit (G-2). It reports all of it in `stage_run.started`.
 - The transient unit `faro-R<hex>.service` (slice = lease slice) runs `hostres exec -- faro worker exec <run dir>`. `worker exec` starts the CLI, owns it and runs the watchdogs (stall, exit grace, wall budget), so they outlive a faro restart. Every stage kind, deliver included, runs this way.
 
@@ -22,7 +22,7 @@ ADR-0001 fixes what a stage run is; this ADR fixes how the worker runs the agent
 | `lease.json` | Prepare | before the submit, then with the lease id before the unit starts; read by Recover and stop |
 | `prompt.md` | Prepare | prompt bytes; `prompt_sha256` on the run |
 | `exec.json` | `worker exec` | pid and start time, written before the first CLI starts: "the payload began" |
-| `intent.json` | the deliver stage, before its push | ADR-0001 §13; fsync'd; read by Recover |
+| `intent.json` | the deliver stage, before its push | in the job's `delivery_dir` (one per task, not per run), so every deliver attempt reuses the first resolved path (V-14); ADR-0001 §13; fsync'd; read before any push |
 | `inv-<n>.stdout`, `inv-<n>.stderr` | the CLI, via pipes owned by `worker exec` | byte for byte, before any decoding (FR-95); the NFR-18 replay corpus; sha256 and size on the invocation row |
 | `result.json` | `worker exec` | the validated stage result (temp + rename) |
 | `exit.json` | `worker exec` | per invocation: exit code, terminal event seen, timestamps, watchdog cause (`stall`, `exit_grace`, `wall`) |
@@ -43,7 +43,7 @@ ADR-0001 fixes what a stage run is; this ADR fixes how the worker runs the agent
 `-p --output-format stream-json --verbose --json-schema <inline wire schema> --session-id <uuid>`; resume `--resume <id>`; exact flags live in the adapter and its fixtures. Session id assigned by faro before launch; `CLAUDE_CONFIG_DIR` = the job's `account_home`. The prompt goes on stdin. Role files go in project-level dirs inside the workspace (`.claude/skills`), never in the account home. No per-run home: the native transcript must outlive the run dir, and resume needs it.
 
 ### 3. Structured output (F-24, decision 8)
-- **Spike (Ф3 step 1, fixtures committed):** `stream-json` + `--json-schema`; `--resume` + `--json-schema`; a run that ends without valid output; the `rate_limit_event` and rate-limited terminal shapes, **harvested from v1's recorded logs** under `~/dev/shuffler/data/logs` (read only) rather than provoked on Dima's live quota.
+- **Spike (Ф3 step 2, fixtures committed):** `stream-json` + `--json-schema`; `--resume` + `--json-schema`; a run that ends without valid output; the `rate_limit_event` and rate-limited terminal shapes, **harvested from v1's recorded logs** under `~/dev/shuffler/data/logs` (read only) rather than provoked on Dima's live quota.
 - **Pass:** the result is `structured_output` of the terminal `result` event. **Fallback (recorded now):** `--output-format json` per invocation, stdout still saved raw; the stall watchdog then uses process liveness and output growth.
 - A missing or invalid `structured_output` gets one repair turn by resume with the validator's typed errors (an invocation of kind `repair`), then `failed(invalid_output)` (FR-29). An unknown shape is `protocol_error`.
 
@@ -60,7 +60,7 @@ ADR-0001 fixes what a stage run is; this ADR fixes how the worker runs the agent
 - **Deferred:** a normaliser into a unified session format, transcript analytics, conversation-archive ingestion of faro runs by manifest (Ф4, automation).
 
 ### 6. Temp dirs and GC (F-36, X-18, G-9)
-`TMPDIR=<temp_root>/t<8 hex>`, where `temp_root` is a short on-disk path (not tmpfs; unix sockets ≤ 108 bytes) or the repo contract's. The 8 hex are of `sha256(stage_run id ‖ n)`. Prepare first **reuses** a dir under `temp_root` whose `.faro-owner` names this stage run (a crash before `job.json` left one); otherwise it creates one with an exclusive `mkdir`, retrying with n + 1 on a collision, and writes `.faro-owner` (the full id, 0600). Under inode pressure it falls back to `run dir/tmp`. GC (`run_maintenance(gc)`) deletes a dir under `temp_root` or `workspace_root` whose owner names a **terminal** stage run (checked by `stage_runs.state`, not by the recorded path), so a dir from a crashed Prepare is reclaimed too. It removes worktrees with `git worktree remove --force` then prunes, runs `chmod -R u+w` first, and acts only inside faro's roots (NFR-14).
+`TMPDIR=<temp_root>/t<8 hex>`, where `temp_root` is a short on-disk path (not tmpfs; unix sockets ≤ 108 bytes) or the repo contract's. The 8 hex are of `sha256(stage_run id ‖ n)`. Prepare first **reuses** a dir under `temp_root` whose `.faro-owner` names this stage run (a crash before `job.json` left one); otherwise it creates one with an exclusive `mkdir`, retrying with n + 1 on a collision, and writes `.faro-owner` (the full id, 0600). Under inode pressure it falls back to `run dir/tmp`. GC (`run_maintenance(gc)`) deletes a dir under `temp_root` or `workspace_root` whose owner names a **terminal** stage run (checked by `stage_runs.state`, not by the recorded path), so a dir from a crashed Prepare is reclaimed too; a `deliveries/<hex>` dir only once its **task** is terminal. A deliver never reads another run's dir: its job carries the execute result from `stage_runs.result_json` (V-9), so run-dir retention needs no delivery rule. It removes worktrees with `git worktree remove --force` then prunes, runs `chmod -R u+w` first, and acts only inside faro's roots (NFR-14).
 
 ### 7. Permissions enforcement (F-34)
 | token | CLI tool allowlist | unit sandbox |
@@ -70,7 +70,7 @@ ADR-0001 fixes what a stage run is; this ADR fixes how the worker runs the agent
 | always | no push, deploy, sudo or docker mutation | `InaccessiblePaths=/run/docker.sock`, hostres `admin.sock` and its token dir; a faro `docker` PATH shim that refuses mutations |
 
 - A read-only stage is checked afterwards: tree and status unchanged, and the live checkouts' HEAD and status unchanged → else `permission_violation` (FR-58).
-- **Spike (Ф3 step 1, read-only):** which of these properties a user-manager unit accepts. If they are missing, the fallback is the allowlist plus the docker shim plus the post-run checks, and `/health` shows `sandbox: degraded`.
+- **Spike (Ф3 step 2, read-only):** which of these properties a user-manager unit accepts. If they are missing, the fallback is the allowlist plus the docker shim plus the post-run checks, and `/health` shows `sandbox: degraded`.
 
 ## Later
 - **Ф4:** codex (`exec --json --output-schema <file>`, session from `thread.started`, `CODEX_HOME`, reasoning tokens) and agy (native `--json-schema` if its fixtures pass, else file mode); `rw` permission; checkpoints for writable worktrees (`refs/faro/checkpoints/<hex>` from a temporary index, 20 MiB per-file cap, fresh-session brief when a resume ends within `resume_min_s`); steer by stop and resume (≤ 3 per run; the spike also tries `--input-format stream-json`); `workspaces` rows for reuse; per-run quota reports when a fixture proves a typed field.

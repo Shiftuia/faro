@@ -1,6 +1,6 @@
 # ADR-0002: own task store
 
-- Status: proposed (step 06: Ф3 cut to its exit gate; review 0003 G-5 applied)
+- Status: proposed (step 06: Ф3 cut to its exit gate; review 0003 G-5 applied; step 07: V-11)
 - Date: 2026-11-26
 - Inputs: plan §3 and §7, decision log 2 and 7, research `2026-11-shuffler-reset-task-tracker.md`, `E-board.md`, reviews 0001–0003
 - Related: [ADR-0001](0001-faro-architecture.md) (engine, events, stage runs), [PROJECT_SPEC](../PROJECT_SPEC.md) FR-1–FR-10, FR-66–FR-69, FR-85, FR-86
@@ -35,14 +35,14 @@ States: `queued`, `running`, `blocked`, `done`, `cancelled`. Every change is the
 | — | `task.submitted` | spec and intake rules valid | `queued` | `enqueue_seq` = input seq |
 | `queued` | `task.claimed` (decision) | no pause, agent slot free | `running` | `stage_run.created` at `current_stage` (entry for a new task) |
 | `queued` | `task.cancelled` | — | `cancelled` | — |
+| `running` | `stage_run.ended` (any state) | **a recorded cancel**: the run's `stop_cause = cancel`, or `pending_intent = cancel` | `cancelled` | the run's actual state and result or failure are stored first (F-8); **no** successor, retry or gate (V-11). Checked before every row below |
 | `running` | `stage_run.ended(succeeded)` | edge → stage | `running` | `stage_run.created` |
 | `running` | `stage_run.ended(succeeded)` | edge → end | `done` | outcome |
 | `running` | `stage_run.ended(succeeded)` | edge → gate | `blocked` | `gate.opened` |
 | `running` | `stage_run.ended(failed)` | ladder retries | `running` | `stage_run.created` (attempt + 1, `retry_after` if it must wait) in the same transaction |
 | `running` | `stage_run.ended(failed)` | ladder exhausted or breaker | `blocked` | `gate.opened(failure)` |
-| `running` | `stage_run.ended` | `pending_intent = cancel` | `cancelled` | a valid result is recorded first (F-8) |
 | `running` | `task.cancelled` | current run `waiting` (any kind) | `cancelled` | run → `stopped(cancel)` in this transaction; no command (G-5) |
-| `running` | `task.cancelled` | current run `starting`, or `running`/`stopping` and interruptible | `running` | run → `stopping(cancel)` + `stop_job`; on `ended(stopped)`: `cancelled` |
+| `running` | `task.cancelled` | current run `starting`, or `running`/`stopping` and interruptible | `running` | run → `stopping(cancel)` + `stop_job`; on its `ended`, whatever its state: `cancelled` (first row) |
 | `running` | `task.cancelled` | current run `running`/`stopping` and not interruptible (deliver) | `running` | `pending_intent = cancel`; applied when the run ends (F-9) |
 | `blocked` | `gate.answered` (human, or the default at the deadline) | option effect **resume** | `queued` | `gate.closed(resolved)`; `current_stage` = the stage whose run opened the gate |
 | `blocked` | as above | effect **cancel** | `cancelled` | `gate.closed(resolved)` |

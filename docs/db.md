@@ -13,7 +13,7 @@ Not tables: config (repos, accounts, roles) is held in memory and recorded by `c
 |---|---|---|---|
 | `events` | all | engine (append; `seq` assigned here) | every input and derived event |
 | `outbox` | row insert | the aggregate whose `Apply` returned the command, or `notify.For` | the causing input |
-| `outbox` | `state`, `attempts`, `dispatched_at`, `done_at`, `result_event_id`, `cancelled_by_event` | engine | each attempt claimed before IO (`ClaimCommandAttempt`); `command.finished`; `stage_run.ended` closes every open row of its run (`CloseRunCommands`, G-1) |
+| `outbox` | `state`, `attempts`, `dispatched_at`, `done_at`, `result_event_id`, `cancelled_by_event` | engine | each attempt claimed before IO (`ClaimCommandAttempt`; a start_job only while its run is starting or running and has no stop_job, V-10); `command.finished`; `stage_run.ended` closes every open row of its run (`CloseRunCommands`, G-1) |
 | `work_types` | all | engine on config load | `config.applied` |
 | `tasks` | identity, `submit_sha256`, `spec_json`, `title`, class, tier, role, `primary_repo`, `created_at` | core/task | `task.submitted` |
 | `tasks` | `state`, `pending_intent`, `outcome_*`, `current_stage`, `enqueued_at`, `enqueue_seq`, `updated_at`, `closed_at` | core/task | `task.claimed/cancelled`, `stage_run.ended`, `gate.answered` (→ `task.state_changed`) |
@@ -21,12 +21,12 @@ Not tables: config (repos, accounts, roles) is held in memory and recorded by `c
 | `stage_runs` | routing (`resolved_*`, `account_id`, `route_source`, `role`, `repo_lease_*`) | core/task (applying the admit decision) | `stage_run.admitted`; fencing token = its envelope seq (G-8) |
 | `stage_runs` | preparation (`unit`, `run_dir`, `workspace_path`, `temp_dir`, `pid`, `boot_id`, `session_id`, `cli_version*`, `prompt_sha256`, `agent_skills_commit`, `hostres_*`, `started_at`) | core/task | `stage_run.started` from start_job or stop_job (G-1) |
 | `stage_runs` | end (`state`, `failure_*`, `stop_cause`, `ended_at`, `running_s`, `transcript_*`, `result_*`, `routing_key`, `tree_sha`) | core/task | `stage_run.ended`; stops from `task.cancelled` and `stage_run.lease_observed`; a waiting run is stopped by `task.cancelled` directly |
-| `stage_runs` | `lease_json`, `lease_rev` | core/task | `stage_run.lease_observed`, only with a higher rev, in any state (`SettleLease`, G-10) |
+| `stage_runs` | `lease_json`, `lease_gen`, `lease_rev` | core/task | `stage_run.lease_observed`, only with a higher `(history_gen, rev)`, in any state (`SettleLease`, G-10, V-5) |
 | `invocations` | all | core/task | `stage_run.ended` (`invocations[]`) |
 | `gates` | all | core/task | `gate.opened` from a result or the ladder; `gate.answered` (human or the deadline decision) and `task.cancelled` (→ `gate.closed`) |
-| `switches` | all | core/ops | `switch.set` (operator, or the expiry decision): new row, the previous active row gets `superseded_at` |
+| `switches` | all | core/ops | `switch.set` (operator, or the expiry decision): new row, the previous active row gets `superseded_at`; an expiry applies only if the row it names (`expires_set_seq`) is still active and due (V-7) |
 | `alerts` | all | core/ops | `alert.raised`, `alert.cleared` (health checker only, G-13) |
-| `hostres_cursor` | all | engine (log mechanics) | each `hostres.event_imported`, and info events without an input; reset on `410 cursor_unknown` (G-13) |
+| `hostres_cursor` | all | engine (log mechanics) | each `hostres.event_imported`, and info events without an input; on a detected history loss `ResetHostresHistory` sets `seq = 0` and raises `history_gen` (G-13, V-5) |
 
 Events without a state table: `event.rejected`, `command.finished` (also on `outbox`), `hostres.event_imported` (only the cursor).
 

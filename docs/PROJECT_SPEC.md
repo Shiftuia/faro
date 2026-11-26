@@ -38,7 +38,7 @@ Terms: *task*, *work type*, *role*, *stage run*, *invocation*, *lease*, *event* 
 - **FR-25** [Ф3] At most one stage run per repo holds the repo lease (Ф3: vault deliver); its fencing token is the writer seq of the admitting event, taken from the envelope in the same transaction (G-8); a result for a run that does not hold the lease, or an older attempt, is rejected.
 - **FR-26** [Ф3] Every queued task and active stage run exposes a typed wait-reason list computed from live state at read time, including hostres's own wait status passed through.
 - **FR-27** [Ф3] The scheduler is deterministic: the same snapshot yields the same decisions; every id created while applying an input is derived from the input's id with one cursor shared by all aggregates and `notify.For`, so a replay reproduces the same bytes.
-- **FR-105** [Ф3] Deadlines live on their owners (gate deadline, switch expiry, retry-after, maintenance not-before); the writer wakes at the earliest one, and a missed wake-up only delays a level-triggered decision. There is no timer table.
+- **FR-105** [Ф3] Deadlines live on their owners (gate deadline, switch expiry, retry-after, maintenance not-before); the writer processes due work with one `now`, then wakes at the earliest deadline after that `now` (V-6), and a missed wake-up only delays a level-triggered decision. There is no timer table.
 
 ### Agent execution and routing
 - **FR-28** [Ф3] Agents run only through the official CLIs on subscription credentials, with the account's home: `claude` in Ф3, `codex` in Ф4, `agy` from Ф4 in native mode if its fixtures pass, else file mode.
@@ -59,11 +59,11 @@ Terms: *task*, *work type*, *role*, *stage run*, *invocation*, *lease*, *event* 
 - **FR-40** [Ф3] Every stage run holds a hostres lease taken by the worker in Prepare, with the whole need declared up front; its unit starts through `hostres exec`, so the payload runs only while the lease is confirmed `granted`, and its process tree runs in the lease slice.
 - **FR-41** [Ф3] While hostres is unreachable, no new stage run starts (`hostres_unavailable`), running ones continue, and the same session resumes afterwards.
 - **FR-99** [Ф3] A later dispatch attempt of a start recovers before it relaunches: it attaches to a live unit, reports a run that ended while faro was down from its run dir, and starts a payload only when hostres shows none was confirmed; an uncertain start ends in exactly one execution or a `failure` gate.
-- **FR-100** [Ф3] Cancelling a `starting` run ends its lease and the run `stopped(cancel)` even if no unit ever existed; no payload starts after the cancel; the run's prepared metadata (unit, run dir, temp dir, lease) is recorded before its terminal event (G-1).
+- **FR-100** [Ф3] Cancelling a `starting` run ends its lease and the run `stopped(cancel)` even if no unit ever existed; no payload starts after the cancel, because a start claim re-checks the run state and the absence of a stop in the same statement (V-10); the run's prepared metadata (unit, run dir, temp dir, the resolved lease) is recorded before its terminal event (G-1, V-3). Once a cancel is recorded, the run's end cancels the task whatever the run reports: its result is stored, and no successor, retry or gate follows (V-11).
 - **FR-101** [Ф3] A lease lost while its run is active stops the run through a typed observation; no new attempt starts until the old unit is inactive.
 - **FR-104** [Ф3] Every request faro sends is valid against the vendored, pinned hostres schema, and everything it stores from hostres is an explicit projection that keeps unknown values as `unknown`; the validator checks both against the hostres fixtures.
 - **FR-107** [Ф3] The terminal report of a stage run closes every open outbox command of that run in the same transaction (G-1).
-- **FR-108** [Ф3] faro keeps every hostres session whose leases are not all terminal (sessions file `{current, retiring[]}`), records a lease id in the run dir before its unit starts, and never replays a request id in a session newer than the one that submitted it; a cancel or reconcile works across any faro downtime (G-2).
+- **FR-108** [Ф3] faro keeps every hostres session whose leases are not all terminal or whose durable submit intents are not all resolved (sessions file `{current, retiring[]}`; a lost submit reply is resolved by the lookup by request, V-4), records a lease id in the run dir before its unit starts, and never replays a request id in a session newer than the one that submitted it; a cancel or reconcile works across any faro downtime (G-2).
 - **FR-109** [Ф3] `hostres exec` exit codes map by hostres CI §0: 77 `lease_lost`, 69 and 2 `spawn_error` (never `lost`), with the lease released `abandoned` (G-6).
 - **FR-42** [Ф2, owner: hostres] Leases queue by class, then FIFO by lease seq; the wait reason is computed at read time.
 - **FR-43** [Ф2, owner: hostres] CPU is shared by `cpu.weight` (idle CPU is burst).
@@ -78,7 +78,7 @@ Terms: *task*, *work type*, *role*, *stage run*, *invocation*, *lease*, *event* 
 - **FR-58** [Ф3] After a read-only stage, the workspace tree and status and the live checkouts' HEAD and status are unchanged, else `permission_violation`.
 - **FR-59**–**FR-64**, **FR-103** [Ф4] Integrate (already-landed check, porcelain push classes, conflict back to execute, landed is final for agents), deploy only by policy, deploy and rollback with probes, `superseded`, and intents before effects (see ADR-0001 §Later, G-7).
 - **FR-65** [Ф3] The vault lane delivers to `second-brain` under its repo lease and validates note front-matter before push.
-- **FR-102** [Ф3] A vault push records its intent (ref, expected tip, commit, path, blob) before pushing; after any ambiguous outcome the next attempt fetches and, if the commit or the blob is on `origin/main`, reports the original path and SHA without pushing again. The path and bytes are pure functions of the job's inputs (task seq, title, `created` = task creation time) and `notes_dir` (G-14).
+- **FR-102** [Ф3] A vault push records its intent (ref, expected tip, commit, path, blob) before pushing; after any ambiguous outcome the next attempt fetches and, if the commit or the blob is on `origin/main`, reports the original path and SHA without pushing again. The path and bytes are pure functions of the job's inputs (the execute result carried in the job, V-9; task seq, title, `created` = task creation time) and `notes_dir` (G-14); the intent lives in one dir per logical delivery, and every later attempt reuses its first path (V-14).
 
 ### Human in the loop
 - **FR-66** [Ф3] A gate has kind, question, options, default option and an optional deadline, and opens only from a typed input; option semantics come from `gate.v1` `x-faro-gate-kinds` only; only a cancel default applies at a deadline (Q3).
@@ -95,7 +95,7 @@ Terms: *task*, *work type*, *role*, *stage run*, *invocation*, *lease*, *event* 
 - **FR-90** [Ф3] Logs are one JSON object per line on stderr (journald) with `ts`, `level`, a fixed `msg` code, and the applicable `seq`, `task_id`, `stage_run_id`, `command_id`, `lease_id`.
 - **FR-91** [Ф3] The claim and admit decisions record the wait split (paused, retry backoff, contention) computed at decision time from durable rows only; hostres queue time per reason comes from the lease's terminal view (G-14).
 - **FR-92** [Ф4] Quota readings per pool are kept as a time series and served per pool over time.
-- **FR-93** [Ф3] Each stage run stores the highest-rev projection of its hostres lease view; the lease is watched until terminal, so final usage and waits are recorded on every ending (G-10); `/health` shows hostres health.
+- **FR-93** [Ф3] Each stage run stores the highest `(history_gen, rev)` projection of its hostres lease view; the lease is watched until terminal, so final usage and waits are recorded on every ending (G-10); a hostres lease event only triggers a GET of the view (V-2); after a hostres history loss every affected lease is re-read and forms a new baseline (V-5); `/health` shows hostres health.
 - **FR-94** [Ф4] `GET /v1/routing` shows per account × pool remaining, reset, reserve, reading age, applicable models and spend, and per account × model eligibility with reasons.
 
 ### Agent session capture
@@ -111,10 +111,10 @@ Terms: *task*, *work type*, *role*, *stage run*, *invocation*, *lease*, *event* 
 - **FR-78** [Ф4] Drain stops new stage runs and reports the remaining active ones until zero.
 - **FR-79** [Ф4] Self-deploy runs from a maintenance unit at a stage boundary with faro stopped, keeps the previous binary, and is recorded by the new binary before dispatch reopens (ADR-0001 §Later, G-7).
 - **FR-80** [Ф3] `/health` reports DB, engine lag, due outbox rows, the next deadline, hostres (reachability, contract, sessions, health), runner CLI versions, disk, last GC and backup, and open alerts.
-- **FR-81** [Ф3] Health degradations raise and clear typed alerts through notify. A hostres warning/alert event is imported once, keyed by `(host_id, event_id)`, notified, and never left open; the subscriber cursor `(instance_id, seq)` commits with each import, and a hostres restore (`410 cursor_unknown`) triggers a resync from the start (G-13).
+- **FR-81** [Ф3] Health degradations raise and clear typed alerts through notify. A hostres warning/alert event is imported once, keyed by `(host_id, event_id)`, notified, and never left open; the subscriber cursor `(instance_id, seq)` commits with each import, and a hostres restore (`410 cursor_unknown`) triggers a resync from the start and a new lease-revision baseline (G-13, V-5).
 - **FR-82** [Ф3] An online backup runs every `backup_every_s` (default daily) and before each migration; the restore check verifies integrity and the event count.
-- **FR-83** [Ф3] GC runs inside faro every `gc_every_s`: raw CLI logs after `cli_log_retention_days` (≥ 30), run dirs and workspaces after their retention, and any temp or workspace dir whose owner names a terminal run; manifests are never deleted; each run is a command result event.
-- **FR-84** [Ф3] Every switch stores actor, reason and optional `expires_at`; an expired switch reverts to its default and is notified.
+- **FR-83** [Ф3] GC runs inside faro every `gc_every_s`: raw CLI logs after `cli_log_retention_days` (≥ 30), run dirs and workspaces after their retention, and any temp or workspace dir whose owner names a terminal run; a delivery dir only once its task is terminal (V-14); manifests are never deleted; each run is a command result event.
+- **FR-84** [Ф3] Every switch stores actor, reason and optional `expires_at`; an expired switch reverts to its default and is notified; the expiry names the row it expires and never clears a newer one (V-7).
 - **FR-85** [Ф5] Open Hermes cards of a repo are imported into typed tasks when the repo moves.
 - **FR-86** [Ф5] Every `kanban.db` consumer in ADR-0002 §Later reads faro's API or the frozen archive.
 
