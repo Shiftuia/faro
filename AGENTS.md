@@ -16,7 +16,9 @@ Faro is shuffler v2. It is a deterministic executor of AI-agent work with its ow
   - Go types generated from the JSON Schemas in `contracts/`, which are the single source.
   - The `exhaustive` linter, plus import rules enforced by a linter.
   - The core is pure: `(state, typed event) -> (state, commands)`. No IO, clock, or filesystem in `core/`.
-- **No decision from free text.** Every LLM output is schema-validated JSON. Every CLI signal comes from structured or terminal events. A regex over prose never decides anything.
+- **No decision from free text.** Every LLM output is schema-validated JSON. Every CLI signal comes from structured or terminal events. Tool output is parsed only from machine formats (JSON, `--porcelain`, `-z`, JUnit XML).
+- **No regex anywhere (Dima's rule, NFR-19).** No `regexp` import in the Go module, tests included (forbidigo/depguard), and no `pattern` or `patternProperties` in any JSON Schema (the validator fails). Use `format`, `enum`, structure, integers, decoding or byte loops instead. Anything that still seems to need a regex goes to `docs/open-questions.md` for Dima; do not add it.
+- **Ids and order.** Identity ids are UUIDv7, generated outside the pure core. Order, cursors and fencing use the writer's integer seq. Unit names never contain a dashed UUID.
 - **Fail closed** on unknown input, unknown config keys, and unknown states.
 - **v1 (`~/dev/shuffler`) is read-only reference.** Never modify it, never run its services or CLI mutations, and never write to `~/.hermes/kanban.db`. The v1 tests describe its implementation, not the required behaviour.
 - **Host:** read-only inspection only. No installs, no sudo, no systemctl mutations, no docker mutations. Host dependencies such as the Go toolchain are declared in the automation repo's Ansible by a separate step.
@@ -29,8 +31,10 @@ Faro is shuffler v2. It is a deterministic executor of AI-agent work with its ow
 - `docs/PROJECT_SPEC.md`: numbered requirements.
 - `docs/work-types.md`: catalog of work types.
 - `docs/v1-findings-map.md`: maps v1 findings to requirements.
-- `contracts/`: JSON Schemas.
-- `db/migrations/`: SQL schema.
+- `docs/phase-3-slice.md`: the exact Ф3 vocabulary and the ordered Ф3 steps.
+- `contracts/`: JSON Schemas of the current phase; `contracts/next/`: later phases (`vocabulary.json`).
+- `config/work-types/`: declarations (`next/` for later phases).
+- `db/migrations/`: SQL schema, one migration per phase.
 - `specs/NNNN-*.md`: spec-lite per increment.
 - `acceptance/`: acceptance tests.
 - `plan/NN-*.md`: step briefs.

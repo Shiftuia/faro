@@ -1,26 +1,27 @@
 # Open questions for Dima
 
-Status: step 01 asked; step 02 records the decisions (Randy, 2026-11-26, plan decision log). Each question had a recommended default, and the documents applied it.
+Status: step 04. Only decisions that remain. Each has a default that the ADRs, contracts and DDL already apply, so another answer is a small amendment.
 
-| # | question | recommended default (applied) | why it matters |
+| # | question | default (applied) | alternative and cost |
 |---|---|---|---|
-| Q1 | v1 keeps running until each repo moves (decision log 1), but v1's CPU tokens are invisible to hostres. How do we stop the two executors from oversubscribing the host? | hostres gets a capacity switch `reserved_external = <v1 cpu_tokens>` (actor and reason recorded) until v1 is off. This needs no change in v1. Lower it repo by repo as v1 stops. | Otherwise hostres admits as if the host were idle while v1 runs suites. |
-| Q2 | When one routing candidate (e.g. claude/opus) has several eligible accounts, which account runs first? | Highest remaining weekly headroom in %, ties broken by config order. This is deterministic, and it spreads load across subscriptions without weighted random. | The alternative (strict config order) drains one subscription before touching the next. |
-| Q3 | Which gates may apply their default by themselves when the deadline passes? | Only defaults that stop or wait (`reject`, `cancel`, `wait`, `not_applied`). Approvals never auto-approve. Every other gate only reminds. | This decides whether unattended nights end in cancelled tasks or in waiting ones. |
-| Q4 | Should Dima answer gates from HQ (a write API), or only through Randy, the CLI and the Discord adapter? | The v1 API is read-only for HQ. Gate answers go through the CLI (Randy) and the Discord adapter (Ф5). A HQ write endpoint comes later as `/v1` additive. | A HQ write path needs auth and an actor mapping in HQ. |
-| Q5 | agy (Gemini) has no native schema flag. Is it in Ф4 routing, or later? | Ф4 ships claude and codex only. agy joins in file mode once its fixture suite passes; it is already out of card routing since 24.11. | Keeps Ф4 scope tight; nothing is lost now. |
-| Q6 | Self-deploy: wait until no stage run is active, or re-attach running units across a restart? | Wait for zero active runs (drain stops new starts). Add re-attach only if drains regularly wait longer than 1 h; measure it in Ф4. | Re-attach is more code on the most delicate path. |
-| Q7 | While dispatch is paused, should external intake (`micro`, video-studio) be accepted and queued, or refused? | Accept and queue (tasks are stored, `paused` is a wait reason). A caller can set `reject_if_paused` per request. | Deadlines of `micro` callers. |
-| Q8 | Where do role permission ceilings, default model and compatible work types live? Do we add a `researcher` role? | A faro config bridge `[roles.<id>]` now. A later agent-skills step adds these fields to `role.yaml`. `research.*` use `dev` until a `researcher` role is written. | Roles are first-class (decision log), but `role.yaml` v1 has none of these fields. |
+| Q9 | **Scope of "no `regexp` import".** The lint can check only faro's own packages. Dependencies may import `regexp` internally: the JSON Schema validator (`santhosh-tekuri/jsonschema`, for `pattern` support), possibly the SQLite driver and `go-systemd`. | The lint covers every package of the faro module, tests included; third-party code is not checked. None of our schemas uses `pattern`, so no regex is ever evaluated. Same answer as hostres open question 2. | Also forbid dependencies that import `regexp` (`go list -deps` in CI). That rules out the common validators and probably `go-systemd`: we would write our own schema checks and D-Bus calls (several hundred lines). |
+| Q10 | **A hostres lease is lost while its run is running** (faro down longer than the 300 s session TTL, or an operator revoke). | Stop the run (`lease_lost`) and resume it under a new lease, as hostres `client-integration.md` §1 says. The work since the last checkpoint is lost, but the host never runs unaccounted work. | Let the run finish and accept its result (review F-23): no lost work, but the unit runs outside any granted lease (`draining`, then unleased) until it ends. |
+| Q11 | **Ф3 scope.** Two things the review placed in Ф4 are in Ф3: Discord notifications for gates and alerts (`send_notification`), and the wall budget (FR-38). | Both in Ф3. The 10 real research tasks need someone to see gates without polling, and a looping agent is caught by no other watchdog. Cost: about half a run. | Keep both in Ф4: Ф3 gates are seen only through the CLI and the HQ panel, and a runaway agent ends only by stall or by hand. |
+| Q12 | **Outcome after a verified rollback.** The change is landed on main, but production runs the previous revision. | `done(rolled_back)`: the task's code landed, so children that depend on the code proceed; `outcome.deployed` is empty. | `failed(rolled_back)`: honest for deploy statistics, but children of the task are blocked by `dependency_failed`. |
+| Q13 | **Quota-aware routing in Ф3.** Ф3 runs one claude account and only Opus in the table. | No usage source and no pools in Ф3. A `limit` waits until the reset time from the CLI's terminal event. Pools, readings and cooldowns arrive in Ф4 with codex. | Add pools in Ф3 (the `quota_readings` and `account_blocks` tables and the usage collector). Needed only if Ф3 should also use Fable. |
 
-## Decided (step 02)
-- **Q1 — Decided: not needed.** v1 runs no work while faro is built; all other work is paused. `reserved_external` is dropped. A repo's v1 work stays parked until that repo moves to faro.
-- **Q2 — Decided: default.** `routing.v1` `account_order = weekly_headroom_desc_then_config`.
-- **Q3 — Decided: default.** `gate.v1` rejects `timeout_policy = apply_default` unless the default is `reject`, `cancel`, `wait`, `wait_for_main` or `not_applied`; the DDL repeats the rule as a `CHECK`.
-- **Q4 — Decided: default for Ф3–Ф4 (CLI and Discord adapter).** HQ answers gates later through `/v1` write endpoints. The shape is reserved now: `POST /v1/gates/{id}/answer` with an actor (`gate.v1#/$defs/answer_request`, `contracts/api.v1.yaml`). The CLI uses it first; HQ needs only a client token later.
-- **Q5 — Decided: default.** Ф4 ships claude and codex; agy joins in file mode once its fixtures pass.
-- **Q6 — Decided: default.** Wait for zero active runs.
-- **Q7 — Decided: default.** Accept and queue with the `paused` wait reason; `task-spec.v1` carries `reject_if_paused` (409 `paused`).
-- **Q8 — Decided: default.** `[roles.<id>]` bridge (`role-bridge.v1`). An agent-skills step before Ф4 adds the fields to `role.yaml` and a `researcher` role.
-- **Report 01 item 5 — Decided.** A minimal read-only HQ tasks panel is an adjacent HQ step in Ф3; `api-read.v1` covers tasks, task detail, queue with wait reasons, running and gates for it.
-- **Report 01 item 4 — Decided.** Stable pool ids come from the automation usage collector (adjacent step, Ф4); `pool_id` is an opaque string.
+No place was found that still needs a regex. Ids are `format: uuid`, and order and fences are integers. AC ids are integers, times are `{hour, minute}`, and micro contracts are `{system, name, version}`. Hex SHAs, UTC `Z`, absolute paths and env var names are checked by decoding or byte loops.
+
+## Decided
+- **Step 02 (Randy, 26.11; Dima confirmed Q1, Q4 and the HQ panel).**
+  - Q1: v1 runs no work while faro is built.
+  - Q2: accounts are ordered by weekly headroom, then config order. With pools per model, this is the lowest headroom over the weekly pools that apply to the model.
+  - Q3: a gate default applies by itself only if it stops or waits.
+  - Q4: gate answers come from the CLI and Discord; HQ answers later.
+  - Q5: Ф4 ships claude and codex; agy follows its fixtures (decision 8: native `--json-schema` if they pass, else file mode).
+  - Q6: self-deploy waits for zero active runs.
+  - Q7: intake is accepted and queued while paused; `reject_if_paused` is the opt-out.
+  - Q8: role facts live in the `[roles.<id>]` bridge.
+  - Minimal HQ tasks panel in Ф3. Stable pool ids come from the automation collector in Ф4.
+- **Step 04 (brief decisions 1–8):** apply the review with its defaults for F-2, F-6, F-32, F-34 and F-24 (plan/04-fix-log.md); UUIDv7 ids with integer seq; no regex; per-model quota pools (`applies_to`); observability first-class; agent session capture hooks in Ф3; hostres alignment with no yield and no borrow.
+- **hostres defaults accepted (addendum):** faro session TTL 300 s; hostres alerts reach faro through `/v1/events` from Ф3; queue order inside a class is FIFO by lease seq.

@@ -1,200 +1,82 @@
 # Work types
 
-Status: proposed (step 01). Source: plan §5.4 and §5.8. Stage-run states and the retry ladder: [ADR-0001](adr/0001-faro-architecture.md) §5–§6. Task states and gate kinds: [ADR-0002](adr/0002-task-store.md) §3–§4. Step 02 turns this catalog into `contracts/work-type.v1.json` plus one declaration file per type.
+Status: proposed (step 04: review 0001 applied). Declarations: `config/work-types/*.json` (Ф3, live) and `config/work-types/next/*.json` (later phases), valid against `contracts/work-type.v1.json` with the phase's vocabulary applied. Stage-run states and the retry ladder: [ADR-0001](adr/0001-faro-architecture.md) §5–§6. Task states and gates: [ADR-0002](adr/0002-task-store.md) §3–§4.
 
 ## 1. Shared vocabulary
 
 ### 1.1 Stage kinds (closed enum; a new kind needs code, §3)
-| kind | runs | result |
-|---|---|---|
-| `plan` | agent, read-only, refines the brief | `plan.v1`: plan, files, tests, risks, acceptance, proposed tier, questions |
-| `execute` | agent with the stage permission | per type (below) |
-| `checks` | faro runs repo-contract `card` steps | `checks.v1`: per step `green \| red \| overrun \| infra`, JUnit summary, attribution `in_diff \| outside_diff \| unattributed` |
-| `review` | agent, read-only | `review.v1`: `pass \| fix \| escalate`, findings, one answer per `AC-n` with evidence |
-| `gate` | a human | the chosen option (ADR-0002 §4) |
-| `integrate` | faro: repo lease, fresh merge, `land` steps, `push --porcelain` | `integration.v1`: `landed \| conflict \| red \| push_rejected \| infra`, pushed SHA |
-| `deploy` | faro: repo-contract deploy entrypoint | `deploy.v1`: `ok \| failed`, deployed revision |
-| `verify` | faro: health probe + revision proof, or a declared probe | `verify.v1`: `proven \| mismatch \| probe_failed` |
-| `deliver` | faro: vault lane, callback or none | `delivery.v1`: `delivered \| rejected`, target ref |
+| kind | phase | runs | result | interruptible |
+|---|---|---|---|---|
+| `execute` | Ф3 | agent with the stage permission | per type | yes |
+| `deliver` | Ф3 | faro: vault lane (Ф5 none, Ф6 callback) | `delivery.v1`: `delivered \| rejected` (Ф5 `skipped`) | no |
+| `plan` | Ф4 | agent, read-only | `plan.v1`: `ready \| blocked` | yes |
+| `checks` | Ф4 | faro runs repo-contract `card` steps | `checks.v1`: `green \| red_in_diff \| red_outside_diff \| red_unattributed \| overrun \| infra` | yes |
+| `review` | Ф4 | agent, read-only | `review.v1`: `pass \| fix \| escalate`, one answer per AC number | yes |
+| `integrate` | Ф4 | faro: repo lease, already-on-main check, fresh merge, land steps, `push --porcelain` | `integration.v1`: `landed \| conflict \| red_* \| push_raced \| push_refused \| infra` (Ф5 check-only: `on_main \| not_on_main`; Ф6 multi: `partial`) | no |
+| `deploy` | Ф4 | faro: repo-contract entrypoint, mode `deploy` or `rollback` | `deploy.v1`: `ok \| failed` (+ `skipped` when conditional) | no |
+| `verify` | Ф4 | faro: revision proof or manual-action probe | `verify.v1`: `proven \| mismatch \| probe_failed` | no |
 
-### 1.2 Workspace kinds
-`worktree` (one repo, branch `faro/<task>` from `origin/main`) · `worktree-set` (several repos, same branch name) · `ro-main` (read-only worktree at a pinned `origin/main` SHA) · `ro-main-set` · `dir` (empty run dir) · `host-ro` (run dir plus read-only host shims) · `none`.
+There is no `gate` stage kind: a human step is a gate target on an edge, and options whose resume is `declared` take their continuation from the edge's `then` (F-3). Interruptible: hold or cancel stops the run at once; otherwise it is recorded as a pending intent and applied at the stage boundary (F-9).
+
+### 1.2 Workspace kinds, chosen by repo count
+A declaration's `workspace` maps the task's repo count (0, 1, ≥ 2) to a kind; `null` means that count is rejected at intake (F-6, F-21). Kinds: Ф3 `dir` (empty run dir), `ro-main` (read-only worktree at a pinned `origin/main`), `ro-main-set`, `worktree` (branch from `origin/main`; Ф3 only for the vault lane); Ф5 `host-ro`, `none`; Ф6 `worktree-set`.
 
 ### 1.3 Permissions (per stage; effective = stage ∩ role ceiling)
-| token | allows |
-|---|---|
-| `rw` | write and commit in the task's worktree(s) |
-| `ro` | read the workspace; faro verifies tree and status unchanged afterwards (FR-58) |
-| `web` | the CLI's web search and fetch tools |
-| `shims` | read-only host shims: `sql-ro`, `journalctl`, `systemctl show`, `docker ps/inspect` |
-| `none` | no file tools (JSON in, JSON out) |
-
-No agent stage ever gets push, deploy, docker mutations, sudo or writes to a live checkout. Those are faro stages or human actions.
-
-### 1.4 Resource profile classes (hostres lease per stage run)
-| class | hostres class | cpu / mem / gpu | preemptible |
+| token | phase | allows | enforcement (ADR-0004 §7) |
 |---|---|---|---|
-| `agent` | `work` | 1 token / 3 GiB / none | no |
-| `steps` | `work` | from each repo-contract step (`cpu`, `mem`, `gpu`) | as the step declares |
-| `land` | `work` | from the repo-contract `land` steps | no |
-| `deploy` | `prod` | from the repo-contract deploy entry | no |
-| `light` | `work` | 1 token / 512 MiB / none | no |
-| `micro` | `prod` or `work` (caller's priority) | 1 token / 1 GiB / none | no |
-| `none` | no lease | — | — |
+| `ro` | Ф3 | read the workspace; tree, status and live checkouts unchanged afterwards (FR-58) | read-only tool allowlist; `ReadOnlyPaths=` |
+| `web` | Ф3 | the CLI's web search and fetch tools | tool allowlist |
+| `rw` | Ф4 | write and commit in the task's worktree(s) | `ReadWritePaths=` the worktree |
+| `shims` | Ф5 | read-only host shims: `sql-ro`, `journalctl`, `systemctl show`, `docker ps/inspect` | shims on PATH |
+| `none` | Ф6 | no file tools (JSON in, JSON out) | empty allowlist |
+
+No agent stage ever gets push, deploy, docker mutations, sudo or writes to a live checkout: `InaccessiblePaths=/run/docker.sock`, a refusing `docker` shim, and the post-run checks.
+
+### 1.4 Resource profiles (hostres lease per stage run, taken in Worker.Prepare)
+| profile | phase | hostres class | cpu tokens / mem / gpu |
+|---|---|---|---|
+| `agent` | Ф3 | `work` | 1 / 3072 MiB / none |
+| `light` | Ф3 | `work` | 1 / 512 MiB / none |
+| `steps` | Ф4 | `work` | from each repo-contract step |
+| `land` | Ф4 | `work` | from the repo-contract `land` steps |
+| `deploy` | Ф4 | `prod` | from the repo-contract deploy entry |
+| `micro` | Ф6 | caller's `prod` or `work` | 1 / 1024 MiB / none |
+
+`profile_key = faro:<repo|none>:<stage>[:<step>]`; `max_hold_s` from the wall budget or the step timeout. faro never asks for `interactive` and has no preemptible steps (GPU yield is deferred in hostres v1).
 
 ### 1.5 Common rules
-- Loop limits: review `fix` → `execute` at most 2 times; red-in-diff → `execute` at most 2 times; integrate `conflict` → `execute` at most 2 times. The next one opens `loop_exhausted`.
-- Goal gates, which cannot be routed around: before `integrate`, the latest `checks` must be green **and** the latest `review` must be `pass` on the same tree SHA that is being integrated.
-- After `integrate` returns `landed` for a repo, no edge leads back to `plan`, `execute` or `review` for it (FR-61). The loader rejects a declaration that breaks this.
-- An `execute` result of `blocked` (typed question) opens a `decision` gate. A result of `no_change` is accepted only when `commit_policy = optional`; otherwise it opens `failure`.
-- `checks` with `red_outside_diff` opens a `red_outside_diff` gate; `unattributed` goes back to `execute` with the log. Before any re-run, fresh `origin/main` is merged in (FR-53).
-- **Vault lane** (`deliver(vault)`): faro writes the agent's document into a `second-brain` worktree, validates note front-matter (`type`, `status`, `review: unreviewed`, dates), commits, integrates docs-only under the `second-brain` repo lease (no test suite), and pushes (FR-65).
+- Loop limits (Ф4): review `fix` → execute ≤ 2; red in diff → execute ≤ 2; integrate `conflict` → execute ≤ 2; `push_raced` → integrate ≤ 3. The next one opens `loop_exhausted`. `push_refused` (server refusal) opens `failure` at once (F-11).
+- Goal gates (Ф4): before `integrate`, the latest `checks` is green and the latest `review` is `pass`, on the tree being integrated.
+- After `landed` no path leads to `plan`, `execute` or `review` for that repo: the loader rejects such a graph, and core refuses such a stage run at runtime (FR-61, F-7).
+- An `execute` result `blocked` opens a `decision` gate; `no_change` is accepted only with `commit_policy = optional`.
+- **Vault lane** (`deliver(vault)`, Ф3): under the `second-brain` repo lease, faro writes the agent's `document_md` with generated front-matter into a `second-brain` worktree, validates it against the repo contract's `vault` rules, commits and pushes (`--porcelain`); a non-fast-forward is retried 3 times inside the stage, then `rejected(push_raced)` (FR-65).
 
 ## 2. Catalog
+| type | phase | stages (→ edges in the declaration) | workspace by repo count (0 / 1 / ≥2) | gates | terminal outcomes |
+|---|---|---|---|---|---|
+| `research` | Ф3 | execute(`ro`, +`web`) → deliver(vault) | dir / ro-main / ro-main-set | decision, failure, dependency_failed | `done(delivered)` |
+| `report` | Ф3 | execute(`ro`, +`web`, read API) → deliver(vault) | dir / ro-main / ro-main-set | as research | `done(delivered)` |
+| `dev.repo` | Ф4 | plan? → execute → checks → review → integrate → deploy? → verify; rollback → verify_rollback on demand | — / worktree / — | + red_outside_diff, loop_exhausted, deploy_failed | `done(no_change \| landed \| deployed \| rolled_back)` |
+| `adr` | Ф4 | execute (`docs/adr/**` only) → approval gate → integrate (docs-only if covered) | — / worktree / — | + approval, red_outside_diff | `done(landed)`, `failed(rejected)` |
+| `host.inspect` | Ф5 | execute(`ro`+`shims`) → deliver(from task: vault or none) | host-ro / — / — | as research | `done(delivered \| answered)` |
+| `host.change` | Ф5 | dev.repo in the IaC repo up to integrate → host_action gate (Dima applies `manual-action.v1`) → verify probe | — / worktree / — | + host_action | `done(applied)`, `failed(not_applied)` |
+| `ops.deploy` | Ф5 | integrate (check-only: target SHA on `origin/main`) → deploy → verify; rollback on demand | — / none / — | failure, dependency_failed, deploy_failed | `done(deployed \| landed \| rolled_back)`, `failed(rejected)` |
+| `dev.multi` | Ф6 | as dev.repo over all repos; integrate takes all repo leases in canonical order and pushes in the task's order; partial landing opens partial_land | — / — / worktree-set | + partial_land | `done(landed \| deployed \| rolled_back \| partially_landed)` |
+| `micro` | Ф6 | execute(`none`, caller schema) → deliver(callback or none) | none / — / — | none: every failure is terminal | `done(answered)`, `failed(invalid_output)` |
 
-### dev.repo (development in one repo) · Ф4
-```mermaid
-flowchart LR
-  P[plan?] --> E[execute] --> C[checks]
-  C -- green --> R[review]
-  C -- red_in_diff / unattributed --> E
-  C -- red_outside_diff --> G1{{gate}}
-  R -- pass --> I[integrate]
-  R -- fix --> E
-  R -- escalate --> G2{{gate}}
-  I -- landed --> D[deploy?] --> V[verify?] --> X((done))
-  I -- conflict / red_in_diff --> E
-  I -- push_rejected --> I
-  D -- failed --> G3{{deploy_failed}}
-```
-| field | value |
-|---|---|
-| stages | `plan` if tier ≥ M or the task asks for it; `deploy` + `verify` if repo policy is `auto`, or `on-grant` with a grant |
-| gates | goal gates (§1.5); `decision`, `red_outside_diff`, `loop_exhausted`, `failure`, `deploy_failed` |
-| workspace | `worktree` |
-| permissions | plan `ro`; execute `rw`; review `ro`; faro stages n/a |
-| default role | execute `dev`; plan `dev`; review `architect-review` |
-| resource profile | plan/execute/review `agent`; checks `steps`; integrate `land`; deploy `deploy`; verify `light` |
-| output contract | `result.dev.v1`: `done \| blocked \| no_change`, summary, commits, evidence per `AC-n`, question+options+default when blocked |
-| terminal outcomes | `done(landed \| deployed \| no_change)`, `failed`, `cancelled` |
+Intake aliases: `research.repo` (one repo), `research.multi` (≥ 2), `research.web` (none, implies `web`) map to `research` (F-6). Required intake fields: `ops.deploy` needs `target_sha`, `host.inspect` needs `deliver`, `micro` needs `deadline` and `micro`.
 
-### dev.multi (development across several repos) · Ф6
-| field | value |
-|---|---|
-| stages | as `dev.repo` on every repo; one `review` over all diffs; `integrate` takes **all** repo leases in canonical order (sorted `repo_id`), runs `land` steps for every repo, then pushes in the task's declared compatibility order (expand → contract); `deploy?`/`verify?` per repo in the same order |
-| gates | as `dev.repo`, plus `partial_land` when a later push fails after an earlier one landed |
-| workspace | `worktree-set` |
-| permissions | plan `ro`; execute `rw` (all repos of the task); review `ro` |
-| default role | as `dev.repo` |
-| resource profile | as `dev.repo`; `land` per repo |
-| output contract | `result.dev.v1` with `commits` per repo |
-| terminal outcomes | `done(landed \| deployed)`, `done(partially_landed)` after `accept_partial`, `failed`, `cancelled`; non-terminal task state `partially_landed` while the gate is open |
-
-### research.repo / research.multi (read-only research in repos) · Ф3
-| field | value |
-|---|---|
-| stages | `execute` → `deliver(vault)` |
-| gates | `decision`, `failure` |
-| workspace | `ro-main` / `ro-main-set` |
-| permissions | execute `ro` (+ `web` if the task asks) |
-| default role | `dev` |
-| resource profile | execute `agent`; deliver `light` |
-| output contract | `result.research.v1`: document (markdown), title, sources, findings, open questions |
-| terminal outcomes | `done(delivered)`, `failed`, `cancelled` |
-
-### research.web (no repo) · Ф3
-| field | value |
-|---|---|
-| stages | `execute` → `deliver(vault)` |
-| gates | `decision`, `failure` |
-| workspace | `dir` |
-| permissions | execute `web` |
-| default role | `dev` until a research role exists (open question Q8) |
-| resource profile | execute `agent`; deliver `light` |
-| output contract | `result.research.v1` |
-| terminal outcomes | `done(delivered)`, `failed`, `cancelled` |
-
-### report · Ф3
-| field | value |
-|---|---|
-| stages | `execute` → `deliver(vault)` |
-| gates | `decision`, `failure` |
-| workspace | `ro-main`, `ro-main-set` or `dir`, as the spec declares; plus read access to faro's own read API |
-| permissions | execute `ro` (+ `web` if asked) |
-| default role | `dev` |
-| resource profile | execute `agent`; deliver `light` |
-| output contract | `result.report.v1`: `result.research.v1` plus a typed `period` and `metrics[]` |
-| terminal outcomes | `done(delivered)`, `failed`, `cancelled` |
-
-### host.inspect (read-only host investigation) · Ф5
-| field | value |
-|---|---|
-| stages | `execute` → `deliver(vault \| none)` |
-| gates | `decision`, `failure` |
-| workspace | `host-ro` |
-| permissions | execute `ro` + `shims` |
-| default role | `dev` |
-| resource profile | execute `agent`; deliver `light` |
-| output contract | `result.research.v1` |
-| terminal outcomes | `done(delivered \| answered)`, `failed`, `cancelled` |
-
-### host.change (host configuration through IaC) · Ф5
-| field | value |
-|---|---|
-| stages | `dev.repo` in the IaC repo (automation) up to `integrate` → `gate(host_action)` → `verify` |
-| gates | everything in `dev.repo`, plus `host_action` (actor `dima`) carrying `manual-action.v1`: command (e.g. `ansible-playbook … --tags …`), host, expected effect, verify probe |
-| workspace | `worktree` (IaC repo) |
-| permissions | as `dev.repo`; `verify` runs the declared probe through `shims` |
-| default role | execute `dev`; review `architect-review` |
-| resource profile | as `dev.repo`; verify `light` |
-| output contract | `result.dev.v1` with a required `manual_action` (`manual-action.v1`) |
-| terminal outcomes | `done(applied)`; `host_action = not_applied` → `failed(not_applied)`; probe mismatch → `failure` gate; `cancelled` |
-
-### adr · Ф4
-| field | value |
-|---|---|
-| stages | `execute` (writes one file under `docs/adr/`) → `gate(approval)` → `integrate` (docs-only if the repo contract's docs globs cover the diff, else full `land` steps) |
-| gates | `approval` (actor `dima`; default `reject`); `failure` |
-| workspace | `worktree`; diff limited to `docs/adr/**`, checked by faro |
-| permissions | execute `rw` (path-limited) |
-| default role | `dev` |
-| resource profile | execute `agent`; integrate `land` or `light` |
-| output contract | `result.adr.v1`: path, title, status, decision summary |
-| terminal outcomes | `done(landed)`, `failed(rejected)`, `cancelled` |
-
-### micro (small JSON jobs from other systems) · Ф6
-| field | value |
-|---|---|
-| stages | `execute` → `deliver(callback \| none)`; the result is also readable by `GET /v1/tasks/{id}` |
-| gates | none: the caller cannot answer gates, so every failure is terminal |
-| workspace | `none` |
-| permissions | execute `none` |
-| default role | none, or the caller's registered role |
-| resource profile | `micro` |
-| output contract | the caller's registered schema `micro.<system>.<name>.vN` (validated like any contract) |
-| terminal outcomes | `done(answered)`, `failed(deadline_exceeded \| invalid_output \| limit)`, `cancelled`; caller-supplied `deadline`, priority class and idempotency key |
-
-### ops.deploy (deploy or redeploy only) · Ф5
-| field | value |
-|---|---|
-| stages | `integrate` in check-only mode (target SHA must be on `origin/main`; no merge, no push) → `deploy` → `verify` |
-| gates | `deploy_failed` (options rollback, retry, accept_landed), `failure` |
-| workspace | `none` (faro uses the repo's live checkout through the contract entrypoint) |
-| permissions | no agent stage |
-| default role | none |
-| resource profile | integrate `light`; deploy `deploy`; verify `light` |
-| output contract | `deploy.v1` + `verify.v1` |
-| terminal outcomes | `done(deployed)`, `failed`, `cancelled` |
+Rollback (F-12): a `deploy_failed` gate's `rollback` option resumes at the declared `rollback` stage (kind deploy, mode rollback), then `verify_rollback` checks the previous revision. Proven → `done(rolled_back)` with `outcome.deployed = []`; mismatch → `failure`.
 
 ## 3. Adding a work type
-1. **Declaration only**, when existing stage kinds suffice: add `worktypes/<name>.json`, valid against `work-type.v1`, with name, version, stages (`kind`, permission, role, resource profile, output contract, loop limits), edges (`from`, `on` = a typed outcome value, `to` = stage or terminal outcome), goal gates and gate kinds. The loader rejects unknown keys, unreachable stages, edges on outcomes the contract does not define, missing terminal outcomes, and any path from a `landed` state back to an agent stage. A new output contract also needs its JSON Schema in `contracts/` (FR-11–FR-13).
-2. **Adapter**, when a new stage kind is needed: add the kind to the stage-kind enum (`exhaustive` lint then points at every switch to update) and implement:
+1. **Declaration only**, when existing stage kinds suffice: add `<name>.json` valid against `work-type.v1` with intake rules, workspace table, stages, edges (gate targets with `then` for declared options), loop limits and goal gates (Ф4), and terminal outcomes. The loader rejects unknown keys, unreachable stages, edges on outcomes the contract does not produce, missing edges, terminal outcomes that differ from the graph, a `landed` path to an agent stage, and duplicate alias names (FR-11–FR-13). A new output contract also needs its JSON Schema.
+2. **Adapter**, when a new stage kind is needed: add the kind to the enum (`exhaustive` points at every switch) and implement:
    ```go
    type StageAdapter interface {
        Kind() contract.StageKind
-       ValidateDecl(contract.StageDecl) error                  // load time, fail closed
-       BuildJob(contract.StageRunInput) (contract.Job, error)  // pure: inputs → job.v1
-       Collect(contract.JobOutput) (contract.StageResult, error) // typed result or typed failure
+       ValidateDecl(contract.StageDecl) error                             // load time, fail closed
+       Prepare(ctx context.Context, j contract.Job) (Prepared, error)     // worker: workspace, run dir, prompt, lease (IO)
+       Collect(ctx context.Context, p Prepared) (contract.StageResult, error) // typed result or typed failure
    }
    ```
    The adapter runs inside `worker`; it never touches the store or core (ADR-0001 §1, FR-14).

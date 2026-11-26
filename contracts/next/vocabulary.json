@@ -656,7 +656,7 @@
                 "description": "Run only if the diff touches these; empty = always."
               }
             },
-            "description": "Successor of v1 [[step]]; `preemptible` is gone (no yield in hostres v1)."
+            "description": "Successor of v1 [[step]]; no per-step preemption flag (hostres v1 has no voluntary-stop protocol)."
           },
           "deploy": {
             "type": "object",

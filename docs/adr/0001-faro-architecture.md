@@ -1,181 +1,185 @@
 # ADR-0001: faro architecture
 
-- Status: proposed (step 01)
+- Status: proposed (step 04: review 0001 and decisions applied; for Dima's review together with hostres)
 - Date: 2026-11-26
-- Inputs: plan of record (`shuffler-v2-plan.md`, decision log accepted), research notes of 2026-11-26, v1 at `0efaa33` as reference
-- Requirements: [PROJECT_SPEC](../PROJECT_SPEC.md). Task store and lifecycle: [ADR-0002](0002-task-store.md). Work types: [work-types.md](../work-types.md)
+- Inputs: plan of record and decision log; review `docs/reviews/0001-design-review.md` (F-n); hostres ADR-0001 and `docs/client-integration.md` §1 (hostres.v1). Fix log: `plan/04-fix-log.md`.
+- Related: [ADR-0002](0002-task-store.md) task store, [ADR-0003](0003-contracts-and-codegen.md) contracts, [ADR-0004](0004-agent-runs.md) agent runs, [PROJECT_SPEC](../PROJECT_SPEC.md), [phase-3-slice](../phase-3-slice.md)
 
 ## Context
-v1 (25k lines) makes decisions from prose (~40 regexes), keeps facts in several stores (catch-all `state` KV, two wait tables, flock JSON), and has a 38-module import cycle. Its admission does not own the heaviest repo's CPU. Dima's decisions (plan decision log): go straight to v2 in Go, own task store, `hostres` as a separate mandatory service, GPU exclusive, no preempt, v1 untouched, multi-CLI/multi-subscription routing kept but simplified, roles first-class. This ADR fixes the component structure and the runtime contracts that step 02 encodes as JSON Schema and DDL.
+v1 (25k lines) decides from prose (~40 regexes), keeps facts in several stores and has a 38-module import cycle. Dima's decisions: v2 in Go, own task store, `hostres` as a separate mandatory service, no preempt, roles first-class, multi-CLI and multi-subscription routing kept but simple, no regex anywhere. The review found three blockers (core API, IO inside the write transaction, hostres client side); this version answers them and cuts Ф3 to its own vocabulary.
 
 ## Decision
 
 ### 1. Components and allowed dependencies
-One Go module, one binary `faro` (subcommands: `serve`, `task`, `worker`, `checks`, `admin`). Ports and adapters; the core is pure.
+One Go module, one static binary `faro` (`serve`, `task`, `worker`, `checks`, `admin`). Ports and adapters; the core is pure.
 
 | package | owns | may import (besides stdlib) |
 |---|---|---|
 | `contract` | Go types generated from `contracts/*.json` | nothing |
-| `core/task`, `core/graph`, `core/queue`, `core/route` | task and stage-run transitions, stage-graph evaluation, queue policy, candidate choice | `contract`, lower `core/*` |
-| `engine` | the single write loop: load aggregate → core → persist | `core/*`, `store`, `contract`, `clock` |
-| `store` | DDL, sqlc queries, outbox, owner table of facts | `contract`, `core/*` (types only) |
-| `dispatch` | executes outbox commands through adapters, reports result events | `contract`, `store` (outbox API), adapters below |
-| `tracker` | intake validation, task/dep/comment queries, CLI verbs | `contract`, `engine` (submit), `store` (read) |
-| `api` | HTTP `/v1`, SSE, intake endpoints | `contract`, `engine`, `store` (read), `tracker` |
-| `runner` | claude/codex/agy adapters, CLI stream → typed `RunEvent` | `contract`, `clock`, `sysexec` |
-| `routing` | accounts, pools, usage-snapshot fetch | `contract`, `clock` |
-| `roles` | role manifests, prompt assembly, per-CLI run dir | `contract` |
-| `workspace` | worktrees, dirs, guards, checkpoints | `contract`, `gitx`, `clock` |
-| `verify` | repo-contract steps, JUnit parsing | `contract`, `gitx`, `sysexec` |
-| `integrate` | merge, push, deploy, revision proof | `contract`, `gitx`, `sysexec` |
-| `leases` | hostres client | `contract`, `clock` |
-| `worker` | runs one `job.v1` (local now, remote later) | `runner`, `verify`, `integrate`, `workspace`, `leases`, `roles`, `contract` |
-| `notify` | event subscribers: Discord, alerts | `contract`, `store` (read) |
-| `gitx`, `sysexec`, `clock` | git, subprocess and time primitives, each call with a timeout | stdlib only |
-| `cmd/faro` | wiring | everything |
+| `core/task`, `core/route`, `core/ops`, `core/queue`, `core/graph` | `Apply` per aggregate (task, routing facts, switches/alerts); `Schedule`; stage-graph evaluation | `contract`, lower `core/*` |
+| `engine` | the single write loop; `IDSource`, clock | `core/*`, `store`, `notify`, `contract`, `clock` |
+| `store` | DDL, sqlc queries, outbox | `contract` |
+| `dispatch` | executes outbox commands, submits result inputs | `contract`, `store` (outbox API), `worker`, `notifyout` |
+| `tracker`, `api` | intake, CLI verbs, HTTP `/v1`, SSE | `contract`, `engine` (submit), `store` (read) |
+| `notify` | pure `For(event) []Command` (F-20) | `contract` |
+| `worker` | runs one `job.v1`: Prepare (workspace, run dir, prompt, hostres lease), Run, Attach, Stop, Collect, GC | `runner`, `workspace`, `roles`, `leases`, `vault`, `contract` |
+| `runner` | claude/codex/agy adapters: argv, stream decode, terminal-event classification | `contract`, `clock`, `sysexec` |
+| `roles` | role manifests → prompt bytes (no files written) | `contract` |
+| `workspace`, `vault` | worktrees, checkpoints (Ф4); vault lane | `contract`, `gitx`, `clock` |
+| `leases` | hostres.v1 client (session, leases) | `contract`, `clock` |
+| `health`, `notifyout` | health checks, hostres event subscriber; Discord adapter | `contract`, `store` (read), `leases` |
+| `gitx`, `sysexec`, `clock` | primitives, each call with a timeout | stdlib only |
 
-Rules: nothing imports `cmd/faro`; adapters never import `core`, `engine` or each other (only `worker` composes them); only `engine` writes through `store`. `go-arch-lint` enforces the table; `depguard` + `forbidigo` forbid `os`, `os/exec`, `net`, `io/fs`, `database/*`, `time.Now` and `regexp` in `core/*` (NFR-1, NFR-6).
+Rules: nothing imports `cmd/faro`; adapters never import `core`, `engine` or each other except through `worker`; only `engine` writes through `store`. `go-arch-lint` enforces the table. `forbidigo`/`depguard` forbid `regexp` in the whole module, tests included (NFR-19), and `os`, `os/exec`, `net`, `io/fs`, `database/*`, `time.Now`, `math/rand`, `crypto/rand` in `core/*` (NFR-6).
 
-### 2. Pure core
+### 2. Pure core: inputs, derived events, decisions (F-17, F-29, F-30)
 ```go
-// package core/task
-func Apply(s State, e contract.Event) (State, []contract.Command, error)
-// package core/queue
-func Schedule(snap Snapshot) (cmds []contract.Command, waits map[TaskID][]contract.WaitReason)
+func Apply(s State, in contract.Event, ids IDSource) (State, []contract.Event, []contract.Command, error) // per aggregate
+func Schedule(snap Snapshot) []Decision // claim | admit | dep_failed; proposals only; snap.Now from the engine clock
 ```
-- `State` is one task aggregate: task row, pinned work-type declaration, stage runs, open gates, per-repo integration records, parent states.
-- Time enters only as `e.TS` (stamped by `engine` from the injected clock). Deadlines are `due_at` rows; a scanner emits `timer.fired` events.
-- `Apply` returns an error for an event that is invalid in the current state; the engine records it as `event.rejected` and changes nothing (fail closed).
-- `Snapshot` holds live inputs: task states, slot and repo-lease holders, routing eligibility, hostres status, switches. Wait reasons are computed from it at read time and never stored as text.
-- Tests are tables: (state, event) → (state, commands); queue invariants are property tests (FR-23, FR-27).
+- **Inputs** come from outside the core: human/API writes, worker and dispatch results, `timer.fired`, `config.applied`, health and hostres alerts, and scheduler decisions (`task.claimed`, `stage_run.admitted`, `dep.failed`). **Derived** events are written only by `Apply` and never fed back: `task.state_changed`, `stage_run.created`, `stage_run.stop_requested`, `gate.*`, `switch.expired`, `event.rejected`. `event.v1` marks each kind in `x-faro-origin`.
+- One input = one `BEGIN IMMEDIATE` transaction: append the input, `Apply`, write state rows, append the derived events, add `notify.For(derived)` and `Apply`'s commands to the outbox, commit (FR-70). An invalid input appends only `event.rejected` (fail closed).
+- After each commit the engine runs `Schedule` on a fresh snapshot and submits each decision as an input to the owning aggregate, until no decision is left.
+- Every column group has one owner: `core/task`, `core/route` (Ф4), `core/ops` or the engine itself ([db.md](../db.md)). `core/queue` only proposes. A static table routes each input kind to the aggregates that apply it, in a fixed order; each writes only its own rows (e.g. `stage_run.failed(limit)`: core/task runs the ladder, core/route sets the cooldown).
+- **Ids and order.** Identity ids are UUIDv7 from the engine's `IDSource` (a counter in tests), so `Apply` is deterministic. The writer assigns integer `seq` to events, outbox rows and tasks; order, FIFO ties (`enqueue_seq`), cursors (`since=`) and fencing tokens use seq only. Unit names carry 32 hex digits, never a dashed UUID.
+- Time enters only as the input's `ts` and `Snapshot.Now` (aging, freshness, backoff). Table tests: (state, input) → (state, derived, commands); FR-23 and FR-27 are property tests.
 
-### 3. Single writer and transactional outbox
-- SQLite in WAL mode. The `serve` process takes an exclusive lock file at start; a second writer fails (NFR-9). CLI and HQ write only through the API.
-- `engine` owns the only write connection and handles inputs one at a time (API submissions, adapter results, timer fires). Each input is one `BEGIN IMMEDIATE` transaction: load aggregate → `Apply` → write state rows → append event(s) → insert commands into `outbox` → `COMMIT`.
-- `dispatch` reads `outbox` rows in `pending`, executes each with idempotency key = command id, and submits the result event with `causation_id` = command id. A duplicate result (same `causation_id` and kind) is ignored.
-- After a crash, `pending` and `dispatched` commands are dispatched again. Adapters are idempotent by command id: unit names contain the stage-run id, hostres `acquire` carries a client request id, `git push` compares remote SHA first (NFR-11).
+### 3. Single writer and transactional outbox (F-13)
+- SQLite WAL; `serve` takes an exclusive lock file (NFR-9). CLI and HQ write only through the API.
+- `dispatch` runs `pending` commands of one stage run serially in seq order; others in parallel. Each executes with idempotency key = command id; its result is an input with `causation = command id` and the dispatch attempt. Dedupe key: `(causation_id, kind, attempt)`.
+- When core emits `stop_job` for a run whose `start_job` is still `pending`, the engine sets that row `cancelled` in the same transaction.
+- After a crash, `pending` and `dispatched` rows run again. Adapters are idempotent: the unit name is derived from the stage-run id, the hostres `request_id` is the start_job id, `post_callback` sends `Idempotency-Key: <command id>`. Discord may show a duplicate message (at-least-once, accepted).
 
 ### 4. Event envelope (`event.v1`)
-| field | type | rule |
-|---|---|---|
-| `id` | ULID | unique; global order within the log |
-| `ts` | RFC 3339 UTC | from the injected clock |
-| `kind` | enum, dot-named (`task.claimed`, `stage_run.succeeded`, `gate.opened`, …) | unknown kind is rejected |
-| `task_id`, `stage_run_id` | ids, nullable | |
-| `actor` | `{kind: dima\|randy\|agent\|system\|external, id}` | required |
-| `causation_id` | id of the command or event that caused it | required except for human/external inputs |
-| `correlation_id` | task id or intake request id | |
-| `idempotency_key` | string, nullable | unique per `(actor, key)` |
-| `payload` | object validated by the schema for `kind` | |
-| `schema` | `faro.event.v1` | |
-
-Events are append-only. HQ, notify and reports read only events and the read API (FR-70, FR-74).
+`id` (UUIDv7), `seq`, `ts` (UTC), `kind`, `task_id`, `stage_run_id`, `actor {kind: dima|randy|agent|system|external, id}`, `causation_id` + `causation_kind` (event|command) + `causation_attempt`, `idempotency_key` (unique per actor), `payload` (schema per kind). Append-only; HQ, notify and reports read only events and the read API (FR-74).
 
 ### 5. Stage runs
-A stage run is one attempt of one stage. Its result is stored once and never replayed; a retry is a new stage run (`attempt` + 1).
+A stage run is one attempt of one stage; its result is stored once; a retry is a new stage run.
 
-| state | meaning | exits (trigger → next state) |
+| state | meaning | exits |
 |---|---|---|
-| `waiting` | created; needs slot, account, repo lease, hostres lease | all granted → `starting`; task held or cancelled → `stopped` |
-| `starting` | spawn command in the outbox (unit `faro-<stage_run>`) | `runner.started` (pid, start time, unit) → `running`; spawn error → `failed(spawn_error)`; hold or cancel → `stopped` |
-| `running` | process alive, events streaming | valid terminal result → `succeeded`; classified terminal failure → `failed(class)`; hold, cancel, yield, stall, budget or lease loss → `stopping`; unit gone without terminal event, or worker heartbeat missed → `lost` |
-| `stopping` | SIGTERM sent, checkpoint being taken | exit within grace, or SIGKILL after grace → `stopped` (hold, cancel, yield) or `failed` (stall, budget, lease loss) |
-| `succeeded` | typed result stored | terminal |
-| `failed` | no valid result; `failure_class` set | terminal |
-| `stopped` | ended on purpose; `stop_reason` set | terminal |
-| `lost` | process vanished without terminal event | terminal |
+| `waiting` | created; needs an agent slot (agent kinds), an eligible account, a repo lease (integrate, vault deliver) | `stage_run.admitted` → `starting`; cancel → `stopped(cancel)` |
+| `starting` | `start_job` in the outbox; the worker prepares (workspace, prompt, hostres lease, which may queue for hours) and spawns the unit | `stage_run.started` → `running`; `failed(spawn_error)`; cancel → `stopping` (a pending start_job is cancelled, F-13) |
+| `running` | unit `faro-R<hex>.service` alive | valid result → `succeeded`; classified failure → `failed(class)`; stop request (cancel, stall, budget, lease loss; Ф4 hold, steer) → `stopping` |
+| `stopping` | SIGTERM; checkpoint (Ф4); `stop_grace_s` | valid result → `succeeded` and the task applies the pending cancel/hold after routing it (F-8); classified failure → `failed(class)`; exit after cancel/hold/steer → `stopped(reason)`; after stall, budget or lease loss → `failed(stalled\|budget_exhausted\|lease_lost)` |
+| `succeeded`, `failed`, `stopped` | terminal | — |
 
-`succeeded` means a valid typed result, including results such as red checks or a `fix` verdict; the stage graph routes on that result. `failed` routes through the retry ladder (§6). Liveness is unit state from systemd plus pidfd or `(pid, start time, boot_id)`; a query error keeps the run alive and raises an alert, it never prunes it.
+- `lost` is a failure class, not a state: the unit is inactive and its run dir has no terminal event in `inv-N.stdout` and no `exit.json` (F-14, [ADR-0004](0004-agent-runs.md) §1). Liveness comes from systemd unit state plus `(pid, start time, boot_id)`; a query error keeps the run alive and raises an alert.
+- **Interruptible kinds** (F-9, `work-type.v1` `x-faro-interruptible`): plan, execute, review, checks stop at once. On deliver, integrate, deploy and verify a cancel (Ф4: hold) is stored as `tasks.pending_intent` and applied at the stage boundary. A cancel after `landed` ends `cancelled` with the landed SHAs in the outcome.
+- A worker result for a run that is not active, or for an older attempt, is `event.rejected(stale_run)`: this fences faro's acceptance of results.
 
-### 6. Running agent CLIs
-- **Launch.** The prompt goes on stdin. The process runs in a transient systemd unit inside the stage run's hostres lease slice, with a faro-owned `TMPDIR` under the run dir. Exact flags per CLI version live in the adapter and its fixtures: claude `-p --output-format stream-json --json-schema …`, codex `exec --json --output-schema …`.
-- **Structured output.** Mode `native` uses claude `structured_output` or codex's schema-checked final message. Mode `file` is for CLIs without a schema flag (agy): the agent writes `$FARO_OUT/result.json`. faro validates the result against the stage contract either way. If it is invalid, faro resumes the session once with the validator's typed errors, then records `failed(invalid_output)` (FR-29).
-- **Terminal-event classification.** The adapter decodes only the CLI's terminal event (claude `result`, codex `turn.completed`/`turn.failed`, agy `result`) into typed fields: success flag, error type or code, reset time, usage, cost, session id. It maps them through a table to a `failure_class`. Prose fields (`result` text, messages) and stderr are evidence only. A missing terminal event, or a shape the decoder does not know, is `protocol_error` (FR-30). Each CLI version in use has a recorded fixture; an untested version is allowed but flagged on the run and in `/health`.
-- **Watchdogs.** No event for `stall_s` → `stopping(stall)`. A process still alive `exit_grace_s` after its terminal event is killed. The wall budget counts only `running` time (FR-37, FR-38).
-- **Retry ladder** (one table, the only retry policy):
+### 6. Running agent CLIs (details: ADR-0004)
+- The unit runs `faro worker exec <run dir>`, which owns the CLI process. stdout and stderr go byte for byte to the run dir, so a faro restart never kills an agent (F-14). The CLI runs with the **account home** (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), never a per-run home.
+- Structured output: claude `--json-schema` with `--output-format stream-json`, if the first Ф3 spike's fixtures pass. Otherwise `--output-format json` per invocation, with raw stdout still captured. codex `--output-schema <file>`. agy native `--json-schema` if its fixtures pass, else file mode (`$FARO_OUT/result.json`). The worker validates the result, gives one repair turn by resume, then `failed(invalid_output)` (FR-29).
+- Classification reads only the typed fields of the terminal event; an unknown shape is `protocol_error` (FR-30). Watchdogs: `stall_s` without an event, `exit_grace_s` after the terminal event, and a wall budget over `running` time (FR-37, FR-38).
 
-| `failure_class` | source | action |
+**Retry ladder** (the only retry policy):
+
+| `failure_class` | Ф3 action | from Ф4 |
 |---|---|---|
-| `limit` | terminal event rate-limit fields | cooldown `(account, pool)` until provider reset; next attempt on the next eligible candidate, briefed from the checkpoint |
-| `auth` | terminal event auth error | account `auth_failed` until its credential content hash changes; next candidate |
-| `transient` | terminal event transient/overload code | same candidate after 1 min, then 5 min; then gate |
-| `stalled`, `lost`, `spawn_error`, `lease_lost` | faro | resume the session (up to 2 attempts); then gate |
-| `budget_exhausted`, `invalid_output`, `protocol_error`, `permission_violation` | faro | gate (options typed per kind, ADR-0002 §4) |
+| `limit` | `retry_backoff` timer until the terminal event's reset time, same candidate | `account_block` cooldown on (account, pool); next eligible candidate |
+| `auth` | `failure` gate (a human logs in again) | `account_block` auth_failed until the credential hash changes; next candidate |
+| `transient` | same candidate after 60 s, then 300 s; then `failure` gate | same |
+| `stalled`, `lost`, `spawn_error`, `lease_lost` | agent stage: resume the session up to 2 times, then a fresh session briefed from the last typed result (Ф4: checkpoint); faro stage: a new attempt; then `failure` gate | same |
+| `budget_exhausted`, `invalid_output`, `protocol_error`, `permission_violation` | `failure` gate | same |
 
-The same `(stage, failure_class, signature)` twice in a row opens a gate at once. The signature hashes the typed details, such as failing test ids or the error code (FR-39).
+The same `(stage, failure_class, signature)` twice in a row opens the gate at once; `limit` and `auth` are exempt, because they are account states (F-15). The signature hashes typed details only.
 
-### 7. Routing
-- **Entities.** An *account* has a CLI, a credential home, pool ids, `max_concurrent` and an on/off switch. A *pool* is a quota window set from the automation usage API, matched by stable **pool id**, never by label, with per-window reserves (`session_min_pct`, `weekly_min_pct`). A *candidate* is `(cli, model, effort)`.
-- **Table.** `(work_type × stage × tier) → ordered candidates`, written in config with `*` wildcards. The most specific row wins (exact > type wildcard > stage wildcard). Two rows of equal specificity, or an unknown model, fail config load.
-- **Eligibility** (pure, `core/route`). An account is eligible when it is enabled, not in cooldown, not `auth_failed`, below `max_concurrent`, and each of its pools has a snapshot no older than `max_age` by `collected_at` with remaining ≥ reserve. Unknown quota means ineligible (fail closed).
-- **Choice.** Take the first candidate in order that has an eligible account. Within a candidate, accounts are ordered by policy (open question Q2). If none is eligible, the stage run waits with one typed reason per candidate. No weighted random, stealth or free lanes.
-- **Pins and persistence.** A task pin (`cli`, `model`, `effort`) is never overridden (FR-35). The resolved `(cli, model, effort, account)` is stored on the stage run and reused by its resumes (FR-34). An HQ stage switch is a config overlay through the switches API, with actor and reason.
+### 7. Routing (decision 4)
+- **Entities** (`routing.v1`). A *model* has a CLI and a family (`claude-fable`, `gemini-pro`). An *account* has a CLI, a credential home, `max_concurrent` and an enabled flag. A *pool* is one quota window (`session`, `weekly`) of one account, matched by stable pool id, with `reserve_pct`, `max_age_s` and `applies_to {families, models}`. A pool without `applies_to` limits every model of its account; matching is by equality, never a glob.
+- **Eligibility** (pure, `core/route`) of a candidate `(cli, model, effort)` on an account: enabled, below `max_concurrent`, no auth block, and **every pool that applies to the model** has a reading fresh by `collected_at`, remaining ≥ reserve, and no cooldown. A cooldown on (account, pool) blocks only the models the pool applies to. Unknown quota is ineligible (fail closed).
+- **Choice.** Table `(work_type × stage × tier) → ordered candidates`, most specific row wins (FR-31). Take the first candidate with an eligible account. Accounts are ordered by the lowest (remaining − reserve) over the applicable weekly pools, highest first, ties by config order (Q2). If none is eligible, the run waits with one typed reason per candidate × account.
+- **Pins and persistence.** A task pin (Ф4) is never overridden (FR-35); the resolved route is stored on the stage run and reused by its resumes (FR-34).
+- **Ф3** runs one claude account with `usage_source: null` and no pools: no quota tracking, `limit` handled by the ladder. Quota readings, cooldowns and auth blocks arrive in Ф4 (`quota_readings`, `account_blocks`).
+
+**Worked example (AC-5).** Account `claude-max` has pools `claude-max:session` and `claude-max:weekly-all` (no `applies_to`: all models) and `claude-max:weekly-fable` (`applies_to: {families: [claude-fable]}`), each with reserve 10 % (session 5 %). The table row for `research/execute` lists `claude-fable-5-2`, then `claude-opus-5-5`. Fresh readings: session 62 %, weekly-all 41 %, weekly-fable 4 %.
+
+| candidate | pools that apply | check | result |
+|---|---|---|---|
+| claude/claude-fable-5-2 | session, weekly-all, weekly-fable | weekly-fable 4 < 10 | not eligible: `below_reserve` (`claude-max:weekly-fable`) |
+| claude/claude-opus-5-5 | session, weekly-all | 62 ≥ 5, 41 ≥ 10 | eligible → chosen (second candidate) |
+
+`GET /v1/routing` (`api-read.v1#/$defs/routing_status`, full example in `contracts/next/examples/api.routing-status.ac5.json`):
+```json
+{"schema": "faro.api.v1.routing_status", "accounts": [{"id": "claude-max", "cli": "claude", "active_runs": 1, "max_concurrent": 3,
+  "pools": [
+    {"pool_id": "claude-max:weekly-all", "window": "weekly", "applies_to": null, "applies_to_models": ["claude-opus-5-5", "claude-fable-5-2"],
+     "reserve_pct": 10, "remaining_pct": 41.0, "resets_at": "2026-11-30T00:00:00Z", "age_s": 120, "fresh": true, "below_reserve": false, "spent": []},
+    {"pool_id": "claude-max:weekly-fable", "window": "weekly", "applies_to": {"families": ["claude-fable"], "models": []},
+     "applies_to_models": ["claude-fable-5-2"], "reserve_pct": 10, "remaining_pct": 4.0, "resets_at": "2026-11-30T00:00:00Z",
+     "age_s": 120, "fresh": true, "below_reserve": true, "spent": []}],
+  "models": [{"model": "claude-opus-5-5", "eligible": true, "reasons": []},
+             {"model": "claude-fable-5-2", "eligible": false,
+              "reasons": [{"reason": "below_reserve", "pool_id": "claude-max:weekly-fable", "until": "2026-11-30T00:00:00Z"}]}]}]}
+```
+(The session pool row and a few fields are omitted here.) The agy case is the same mechanism: pools `agy-main:pro` (`gemini-pro`) and `agy-main:other` (`gemini-flash`), in `contracts/next/examples/routing.agy-pro-vs-other.json`.
 
 ### 8. Roles and profiles
-- A role is the agent-skills manifest `roles/<id>/role.yaml` v1 (id, version, status, instructions, skills), read at the pinned agent-skills commit. faro needs three more per-role facts: permission ceiling, default model, compatible work types. Until `role.yaml` carries them, they come from faro config `[roles.<id>]`. A role with no entry there cannot be used (fail closed).
-- Composition with a work type. The work type owns the stage graph, the stage permissions, the output contract and a default role per agent stage. A task may set `role` for its `execute` stage when the role lists that work type. `plan` and `review` use the work type's role unless the declaration allows an override. Effective permission = stage permission ∩ role ceiling, so a role never widens access (FR-20).
-- The role's default model is a soft pin: its `(cli, model)` is tried first if eligible, then the routing table. A task pin overrides it.
-- Prompt order is fixed, and its sha256 and the agent-skills commit are stored on the stage run: (1) faro stage preamble generated from the contract, output mode and permissions; (2) role instructions materialised as the CLI's instruction file, with skills in the CLI's skill dir (`.claude/skills`, `.codex/skills`, `.agents/skills`); (3) work-type stage instructions; (4) task brief and `AC-n` list; (5) typed stage inputs (plan, review findings, red digest, conflict info). The repo's own `AGENTS.md` is read by the CLI from the workspace.
+A role is the agent-skills manifest `roles/<id>/role.yaml` read at the pinned commit. faro needs a permission ceiling, a default model and compatible work types; until `role.yaml` has them they come from `[roles.<id>]` (`role-bridge.v1`); a role without an entry cannot be used. Effective permission = stage permission ∩ role ceiling (FR-20). Prompt order is fixed: stage preamble from the contract, role instructions, stage instructions, task brief and `AC-n` list, typed stage inputs. Its sha256 and the agent-skills commit are reported in `stage_run.started` (FR-21).
 
-### 9. hostres dependency
-- hostres is a separate repo and service (contract `hostres-v1`, version pinned). faro is one of its three equal clients. There is no "off" mode: config without a hostres endpoint fails load.
-- Each stage run that uses host resources requests a lease from its resource profile ([work-types.md](../work-types.md) §1.4): class, cpu, mem, gpu, preemptible, ttl, wait timeout. faro starts the unit with `Slice=` set to the lease slice (D-Bus, go-systemd) and heartbeats every ttl/3. Repo scripts that create their own scopes must use `$HOSTRES_SLICE`.
-- faro's own leases are agent slots (global, per repo), the repo integration lease (with fencing token) and account concurrency. They live in faro's DB, not in hostres.
+### 9. hostres dependency (hostres.v1; F-2, F-23, decision 7)
+faro is a `work`/`prod` client of hostres (contract `hostres.v1`, client side exactly as hostres `client-integration.md` §1). There is no off mode: config without an endpoint fails load.
 
-| hostres condition | faro behaviour |
+| aspect | faro behaviour |
 |---|---|
-| unreachable at acquire | the stage run stays `waiting` (`hostres_unavailable`); retry with backoff; alert after `hostres_alert_s` |
-| unreachable while a run holds a lease | the run continues; heartbeats retry; on recovery faro re-claims with lease id and secret |
-| lease reported `expired` or `zombie` | `stopping(lease_lost)` → retry ladder |
-| `yield_requested` (preemptible GPU step) | stop at the safe point → `stopped(yield)` → new attempt keeps the original `enqueued_at` (FR-47) |
-| contract version mismatch | `/health` red; no new leases |
+| session | one per faro: tenant `faro`, holder `faro`, `bind_peer=false`, `ttl_s=300`; `session_id` and secret in a 0600 file (`hostres.session_file`); heartbeat every ttl/3. After a restart or self-deploy faro first heartbeats with the stored pair: same session, same leases, units untouched. On `session_ended` it opens a new session; old leases end on their own |
+| acquire | in `Worker.Prepare`, per stage run with a resource profile: `request_id` = start_job command id, `class` work (Ф4 deploy: prod; never interactive), `cpu_tokens`/`mem_mib`/`gpu` from the profile or step, `profile_key = faro:<repo\|none>:<stage>[:<step>]`, `max_hold_s` from the wall budget, `wait_timeout_s = null`. `lease_id` (UUID) is known from the enqueue reply; lease `seq` is the fencing token |
+| wait | the run stays `starting`; `/v1/queue` shows `hostres_queued` with hostres's typed wait status passed through (unknown reason → `unknown`) |
+| hold | `StartTransientUnit` with `Slice=<grant.slice>` and the grant env; the slice is opaque, never parsed |
+| release | when the unit ends: outcome `success` or `failure` from the result, `abandoned` on stop; the receipt is the run's `lease_receipt` |
+| lost | `session_ended` or a lease tombstone while running → `stop_requested(lease_lost)` → ladder (resume) |
+| down | unreachable (3 failed connects in 5 s; `503 daemon_recovering` is not down) → new runs wait `hostres_unavailable`, running units continue, heartbeats retry, the same session resumes; alert after `alert_after_s` |
+| version | a major faro does not pin → `/health` red, no new leases |
+| alerts | faro subscribes to hostres `/v1/events` from Ф3 and records `warning`/`alert` events as `alert.raised(hostres_event)`; it reads `/v1/metrics` and `/v1/health` for its own `/health` and HQ |
 
-No preempt: priority class, hostres borrowing and hold replace it (decision log 5).
+hostres queue order inside a class is FIFO by lease seq. Interactive borrowing and GPU yield are deferred in hostres v1, so faro has no yield path: no yield event, stop cause, preemptible step or GPU bound. faro's own leases are agent slots, the repo lease (fencing token = seq of the admitting event) and account concurrency, all in faro's DB.
 
 ### 10. Pause, drain, hold
-| control | scope | effect | stored as |
-|---|---|---|---|
-| `pause` | global, repo or work type | no task leaves `queued`; running tasks continue; intake still records tasks | switch row: actor, reason, `expires_at` |
-| `drain` | global | no new stage run starts, even in running tasks; status lists active runs until zero | switch row |
-| `hold` | one task | current run → `stopping(hold)` with checkpoint; task `held`; `release` → `queued`, next attempt resumes the session | task state + events |
-| hostres `pause(classes)` | host | no new grants for those classes; shown next to faro's pause in HQ | hostres |
+| control | phase | scope | effect | stored as |
+|---|---|---|---|---|
+| `pause` | Ф3 global; Ф4 repo, work type | switch | no task is claimed; running ones continue; intake still records | switch row: actor, reason, `expires_at` |
+| `agent_slots` | Ф3 | global | capacity override | switch row |
+| `drain` | Ф4 | global | no new stage run is admitted; status lists active runs | switch row |
+| `hold` | Ф4 | one task | interruptible run → `stopping(hold)` with checkpoint; non-interruptible → pending intent; `release` resumes | task state + events |
+| hostres `pause(classes)` | — | host | no grants for those classes; shown next to faro's pause in HQ | hostres |
 
-### 11. Self-deploy
-faro is a `dev.repo` target from Ф4. Its deploy stage emits `self_deploy.requested(sha)`, and the daemon runs the procedure itself:
-1. set `drain`; wait until no other stage run is active (open question Q6);
-2. online DB backup; install `faro-<sha>` next to the running binary;
-3. swap the symlink; restart the unit; the new binary runs goose migrations, then `/health`;
-4. `/health` revision = sha → `self_deploy.verified`, clear `drain`;
-5. failure → the unit's `OnFailure` script swaps the symlink back and restores the backup if a migration ran; event `self_deploy.rolled_back`.
+### 11. Self-deploy (Ф4)
+faro is a `dev.repo` target. Its deploy stage asks the daemon: set `drain`, wait for zero active runs (Q6), online backup, install `faro-<sha>`, swap the symlink, restart; the new binary runs goose migrations, then `/health`; revision = sha → `self_deploy.verified`. On failure the unit's `OnFailure` script swaps the symlink back, restores the backup if a migration ran, and writes only `rollback.json` (temp + rename). The restored binary records `self_deploy.rolled_back` from that marker on start (F-22). The hostres session survives the restart (§9).
 
-### 12. Remote-worker seams (design only; build in Ф6)
-- Every stage run is a `job.v1` (stage-run id, fencing token, base refs, command or agent spec, env, lease request, timeouts), executed through `Worker`: `Prepare`, `Run` (streams `RunEvent`), `Attach`, `Stop`, `Collect`, `GC(keep)`. The local worker implements it in-process from Ф3 (FR-87).
-- Remote transport: the host starts everything over SSH with a pinned host key, into a forced command `faro worker serve`. The worker holds no credential for the host and none for GitHub.
-- Git: a bare mirror per repo on the worker. The host pushes `refs/faro/base/<task>`; the worker builds the worktree from that SHA only. The host fetches results fast-forward only, keyed by stage-run id, so a fenced run's commits are never fetched.
-- Each worker runs its own hostres (slots mode on macOS). Placement is faro's decision.
-- Scope at first (Dima's review of the remote-worker note): command stages only (`checks` card steps). `integrate`, `deploy` and land evidence always run on the host. Remote agent stages need per-host CLI credentials (`claude setup-token`) and are a later decision.
-- A missed heartbeat TTL makes the run `lost` (FR-89); `GC` on reconnect removes units and worktrees the host does not list.
+### 12. Remote-worker seams (design only; Ф6)
+Every stage run is a `job.v1` executed through `Worker`. A remote worker's `Prepare` takes its lease from its own host's hostres (slots mode on macOS), which is why acquisition is a worker concern (F-2). Transport is SSH with a pinned host key into `faro worker serve`; a bare mirror per repo; results fetched fast-forward only, keyed by stage-run id. First scope: command stages only. A worker that misses its heartbeat makes its run `failed(lost)` (FR-89).
 
 ### 13. Stack
-Go (static binary, `CGO_ENABLED=0`); SQLite WAL through `modernc.org/sqlite`; sqlc; goose (forward-only migrations, backup before each); Go types generated from JSON Schema (generator chosen in step 02) plus runtime validation with a JSON Schema validator; HQ TypeScript types generated from the same schemas; golangci-lint with `exhaustive`, `depguard`, `forbidigo`, `funlen`; `go-arch-lint`; go-systemd D-Bus for transient units; `testing/synctest` and an injected clock.
+Go (static, `CGO_ENABLED=0`); SQLite WAL via `modernc.org/sqlite`; sqlc; goose (migrations split by phase, a backup before each; widening a CHECK uses the SQLite table-rebuild procedure); Go types generated from JSON Schema plus runtime validation ([ADR-0003](0003-contracts-and-codegen.md)); golangci-lint with `exhaustive`, `depguard`, `forbidigo`, `funlen`; `go-arch-lint`; go-systemd D-Bus; `log/slog`; `testing/synctest` with an injected clock.
+
+### 14. Observability (decision 5)
+Built on the event log and read queries; no metrics stack.
+
+| signal | recorded as | read through |
+|---|---|---|
+| structured logs | `log/slog` JSON on stderr → journald: `ts`, `level`, `msg` (a fixed code, never parsed), and the ids that apply: `seq`, `task_id`, `stage_run_id`, `command_id`, `lease_id` | `journalctl -u faro`; retention is journald's, the DB is the durable record |
+| per-task stage timeline | `task.state_changed`, `stage_run.*`, `gate.*` events | `GET /v1/tasks/{id}` `timeline` (FR-71) |
+| run time vs wait time per reason | `running_s` per run (FR-38); `wait_s_by_reason` in `task.claimed`/`stage_run.admitted`, attributed by `Schedule` to the primary wait reason, plus `unattributed_wait_s` after a faro restart; hostres queue time from the lease receipt | timeline, insight `time` |
+| tokens and cost | `invocations` rows (per CLI process) summed per stage run, stage and task; `partial` when there was no terminal event | stage run, task `totals`, insight `cost` |
+| quota per pool over time | `quota_readings` (Ф4) | `/v1/routing`, insight `quota_by_pool` |
+| hostres usage per lease | release receipt (waited, held, cpu, memory peak) on the stage run; hostres `/v1/metrics` for aggregates | stage run, `/v1/health` |
+| `/health` | DB, engine lag, outbox backlog, overdue timers, hostres reachability, contract and session, runner versions, disk, last GC and backup, open alerts | `GET /v1/health` (FR-80) |
+| alerts | `alert.raised`/`alert.cleared` with a typed kind; delivered by `send_notification` | Discord, `/v1/health` |
+
+Retention: events, stage runs, invocations and run manifests forever (backed up); raw CLI logs ≥ 30 days (`cli_log_retention_days`); worktrees and run dirs by `gc` settings; journald by host policy.
 
 ## Alternatives
-- Refactor v1 in Python: kept only as the plan's fallback; no static binary for workers, weaker exhaustiveness.
-- TypeScript: best unions, but a runtime to ship to workers.
-- Rust: strongest types, highest agent iteration cost; nothing here needs its speed.
-- Postgres: only pays with two or more writers; the single writer is a decision.
-- Temporal, Restate, Inngest, Windmill, Hatchet: an extra server, a licence problem or a replay model for steps that cannot be replayed.
-- DBOS, go-workflows: in-process, but replay semantics and a schema we do not own.
-- Fork Fabro, Symphony or another orchestrator: none covers subscriptions through official CLIs, host resources, merge queue and deploy (plan §4).
-- `mattn/go-sqlite3`: needs cgo and breaks the static build.
-- gorm or ent: hide the SQL that sqlc keeps explicit.
-- An event-sourced core with no state tables: replay cost and complexity; state rows plus an append-only event log are enough.
-- Weighted-random routing (v1): not reproducible; an ordered list is explainable.
+- Refactor v1 in Python; TypeScript; Rust: rejected in step 01 (static binary, exhaustiveness, agent iteration cost).
+- Postgres, Temporal/Restate/DBOS: a second writer or a replay model the steps cannot satisfy.
+- Lease acquisition as outbox commands in core (step 01): a hostres wait can last hours and breaks per-host hostres in Ф6 (F-2).
+- Pid-bound hostres session: every faro restart would drop its leases (hostres H-7).
+- Lookup tables for high-churn enums (F-32 item 3): rejected for CHECKs on the column, as the brief requires; a phase migration rebuilds the table, which takes seconds at faro's size.
+- Prometheus/Grafana: more to run than read queries over data we already store.
+- Weighted-random routing (v1): not reproducible.
 
 ## Consequences
-- Every decision is a pure function of typed inputs, so it can be tested from tables and replayed from fixtures.
-- New states or kinds fail lint until every switch handles them. Adding a work type built from existing stage kinds needs no code.
-- One write loop caps throughput at what one SQLite writer sustains. That is far above about 30 tasks/day; Postgres only if a second writer appears.
-- faro cannot run work without hostres. That is accepted: unaccounted host load is the failure being fixed.
-- `role.yaml` needs three more fields in agent-skills; faro config bridges until then.
-- CLI flag or format changes break only one adapter and its fixtures, never core.
+- Every decision is a pure function of typed inputs, and the same inputs give byte-equal outputs, so table tests and replay work.
+- Ф3 compiles only its own vocabulary; each phase adds values through `contracts/next/vocabulary.json` and one migration.
+- An account slot is held while hostres queues a run; at about 30 tasks a day this is acceptable (F-2).
+- faro cannot run work without hostres; that is the point.
+- A CLI format change breaks one adapter and its fixtures, never core.
