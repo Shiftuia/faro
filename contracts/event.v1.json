@@ -97,7 +97,7 @@
         "additionalProperties": false,
         "required": ["reason"],
         "properties": {"reason": {"$ref": "common.v1.json#/$defs/reason_text"}},
-        "description": "queued → cancelled. running: a waiting run is stopped(cancel) at once whatever its kind (G-5); a starting or interruptible running run gets stop_job; a non-interruptible running run gets pending_intent. blocked: the gate closes cancelled."
+        "description": "queued → cancelled. running: a waiting run is stopped(cancel) at once whatever its kind (G-5); a starting or interruptible running run gets stopping(cancel) and stop_job; a non-interruptible running run gets pending_intent. The recorded cancel wins at the run's end: whatever that run reports, the task is cancelled (V-11). blocked: the gate closes cancelled."
       },
       "gate_answered": {
         "type": "object",
@@ -114,16 +114,21 @@
       "switch_set": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["switch_id", "kind", "value", "reason", "expires_at", "cause"],
+        "required": ["switch_id", "kind", "value", "reason", "expires_at", "cause", "expires_set_seq"],
         "properties": {
           "switch_id": {"$ref": "common.v1.json#/$defs/uuid"},
           "kind": {"$ref": "common.v1.json#/$defs/switch_kind"},
           "value": {"anyOf": [{"type": "integer", "minimum": 0, "maximum": 64}, {"type": "null"}], "description": "pause: 1 on, 0 off; agent_slots: the override, null = config."},
           "reason": {"$ref": "common.v1.json#/$defs/reason_text"},
           "expires_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
-          "cause": {"enum": ["operator", "expired"], "description": "expired: a Schedule decision (actor system) restoring the default at expires_at; notified (FR-84)."}
+          "cause": {"enum": ["operator", "expired"], "description": "expired: a Schedule decision (actor system) restoring the default at expires_at; notified (FR-84)."},
+          "expires_set_seq": {"anyOf": [{"$ref": "common.v1.json#/$defs/seq"}, {"type": "null"}], "description": "expired only: the writer seq of the switch.set that made the row being expired (V-7). Apply accepts the expiry only while that row is still the active one and its expires_at <= this input's ts; otherwise event.rejected(invalid_transition) and the newer row stays."}
         },
-        "description": "Writes a new switch row and supersedes the active one of that kind."
+        "allOf": [
+          {"if": {"properties": {"cause": {"const": "expired"}}}, "then": {"properties": {"expires_set_seq": {"type": "integer"}}}},
+          {"if": {"properties": {"cause": {"const": "operator"}}}, "then": {"properties": {"expires_set_seq": {"type": "null"}}}}
+        ],
+        "description": "Writes a new switch row and supersedes the active one of that kind; an expiry supersedes only the row it names (V-7)."
       },
       "task_claimed": {
         "type": "object",
@@ -183,7 +188,7 @@
           "prompt_sha256": {"anyOf": [{"$ref": "common.v1.json#/$defs/sha256"}, {"type": "null"}]},
           "agent_skills_commit": {"anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}]}
         },
-        "description": "What Prepare made, read back from the run dir. Accepted once per run, in `starting` or `stopping`; causation = the start_job attempt, or the stop_job that found a prepared run with started_at null (G-1), so no metadata stays NULL. Recover never sends it for a run that already has started_at (G-1)."
+        "description": "What Prepare made, read back from the run dir. Accepted once per run, in `starting` or `stopping`; causation = the start_job attempt, or the stop_job that found a prepared run with started_at null (G-1), so no metadata stays NULL. Recover never sends it for a run that already has started_at (G-1). hostres_lease is the resolved ref: the sender learns the lease id (from lease.json, a replay in the same live session, or the lookup by request in an ended one) and writes it to lease.json before it sends this event; null only when hostres answered that the request never landed (V-3, V-4)."
       },
       "stage_run_ended": {
         "type": "object",
@@ -243,14 +248,17 @@
           {"if": {"properties": {"state": {"const": "failed"}}}, "then": {"properties": {"result": {"type": "null"}, "failure": {"type": "object"}}}},
           {"if": {"properties": {"state": {"const": "stopped"}}}, "then": {"properties": {"result": {"type": "null"}, "failure": {"type": "null"}}}}
         ],
-        "description": "The one terminal report, sent only once the unit is inactive (X-3). Accepted from starting, running or stopping. In its transaction every other open outbox row of the run closes: the reporting command `done`, the rest `cancelled` by this event (G-1); the repo lease frees. A failure ladder retry derives the next stage_run.created at once, with retry_after for limit and transient (G-5). Lease usage is not here: it arrives by stage_run.lease_observed (G-10)."
+        "description": "The one terminal report, sent only once the unit is inactive (X-3). Accepted from starting, running or stopping. In its transaction every other open outbox row of the run closes: the reporting command `done`, the rest `cancelled` by this event (G-1); the repo lease frees. A failure ladder retry derives the next stage_run.created at once, with retry_after for limit and transient (G-5). A recorded cancel (stop_cause = cancel, or the task's pending_intent = cancel) takes precedence: the run's actual state, result or failure is stored, the task becomes cancelled, and no successor, retry or gate is derived (V-11). Lease usage is not here: it arrives by stage_run.lease_observed (G-10)."
       },
       "stage_run_lease_observed": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["lease"],
-        "properties": {"lease": {"$ref": "common.v1.json#/$defs/hostres_lease"}},
-        "description": "From the leases component: a submit reply, a long-poll change, or the terminal view after any ending; idempotency key `lease:<lease_id>:<rev>`. Accepted in every run state for the run's own lease: the projection is stored if its rev is higher (G-10). In starting or running, a lease that left `granted` other than by faro's own release (or `unknown`) also moves the run to stopping(lease_lost) with a stop_job (X-3). The watcher keeps polling every recorded lease until its view is terminal, across restarts (OpenLeases)."
+        "required": ["lease", "history_gen"],
+        "properties": {
+          "lease": {"$ref": "common.v1.json#/$defs/hostres_lease"},
+          "history_gen": {"type": "integer", "minimum": 0, "description": "hostres_cursor.history_gen when the view was read; raised by one on each detected hostres history loss (V-5)."}
+        },
+        "description": "From the leases component: a submit reply, a long-poll change, or a GET of the lease view, never a hostres event payload (an event only triggers the GET, V-2); idempotency key `lease:<history_gen>:<lease_id>:<rev>`. Accepted in every run state for the run's own lease: the projection is stored if (history_gen, rev) is higher than the stored pair, so after a restore the first re-read view is the new baseline even with a lower rev (G-10, V-5). In starting or running, a lease that left `granted` other than by faro's own release (or `unknown`) also moves the run to stopping(lease_lost) with a stop_job (X-3). The watcher keeps polling every recorded lease until its view is terminal, across restarts (OpenLeases)."
       },
       "command_finished": {
         "type": "object",

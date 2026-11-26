@@ -43,7 +43,18 @@
         "target": "vault",
         "vault": {
           "repo_id": "second-brain",
-          "source_run_dir": "/home/shiftuia/faro-runs/runs/0193a1b2c3d47e5f8a9b000000000002",
+          "source_stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+          "research": {
+            "status": "done",
+            "title": "hostres reclaim after restart",
+            "summary": "Reclaim runs in two phases. Leases survive a daemon restart.",
+            "document_md": "# Reclaim\n\n1. Phase A ...",
+            "sources": [{"kind": "repo_path", "ref": "docs/adr/0001-hostres-architecture.md", "note": "§8"}],
+            "findings": [{"finding": "No grant before phase B commits.", "evidence": "§8", "confidence": "high"}],
+            "open_questions": [],
+            "question": null
+          },
+          "delivery_dir": "/home/shiftuia/faro-runs/deliveries/0193a1b2c3d47e5f8a9b000000000001",
           "task_seq": 42,
           "title": "How does hostres reclaim leases after a restart?",
           "created": "2026-11-26T10:00:00Z"

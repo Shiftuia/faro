@@ -132,15 +132,17 @@
         "vault": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["repo_id", "source_run_dir", "task_seq", "title", "created"],
+          "required": ["repo_id", "source_stage_run_id", "research", "delivery_dir", "task_seq", "title", "created"],
           "properties": {
             "repo_id": {"$ref": "common.v1.json#/$defs/repo_id"},
-            "source_run_dir": {"$ref": "common.v1.json#/$defs/abs_path", "description": "Run dir of the execute run whose result.json is delivered."},
+            "source_stage_run_id": {"$ref": "common.v1.json#/$defs/stage_run_id", "description": "The succeeded execute run whose result is delivered."},
+            "research": {"$ref": "result.research.v1.json", "description": "That run's validated result, copied by core from stage_runs.result_json (kept forever), so GC of the execute run dir cannot remove a pending delivery's input (V-9)."},
+            "delivery_dir": {"$ref": "common.v1.json#/$defs/abs_path", "description": "<run_root>/deliveries/<32 hex of task id>: one dir per logical delivery, shared by every deliver stage run of the task. Holds intent.json; the first resolved path in it is reused by every later attempt (V-14). GC removes it only once the task is terminal."},
             "task_seq": {"$ref": "common.v1.json#/$defs/seq"},
             "title": {"type": "string", "minLength": 1, "maxLength": 200},
             "created": {"$ref": "common.v1.json#/$defs/timestamp", "description": "= task created_at (ts of task.submitted): front-matter `created` and the file date, the same on every attempt (G-14)."}
           },
-          "description": "Inputs only; core computes no path (G-14). The worker builds the note path `<notes_dir>/<created date>-<slug(title)>-<task_seq>.md` with notes_dir from origin/main's faro-contract.toml, records it in intent.json before the push, and reports it as delivery.v1 `ref`."
+          "description": "Inputs only; core computes no path (G-14). If delivery_dir/intent.json exists, the worker takes the path from it and never re-reads notes_dir (V-14). Otherwise it builds `<notes_dir>/<created date>-<slug(title)>-<task_seq>.md` with notes_dir from origin/main's faro-contract.toml and records it in intent.json before the first push. It reports the path as delivery.v1 `ref`."
         }
       }
     }

@@ -43,7 +43,7 @@
           "cause": {"$ref": "common.v1.json#/$defs/stop_cause"},
           "grace_s": {"type": "integer", "minimum": 1, "description": "TimeoutStopSec: SIGKILL after it."}
         },
-        "description": "Dispatchable while the run's start_job is in flight. Aborts Prepare, reports `stage_run.started {recovered}` first if a prepared run dir exists and the run has no started_at (G-1), ends the lease without ever replaying in a newer session (G-2), stops the unit, then reports stage_run.ended."
+        "description": "Dispatchable while the run's start_job is in flight. Aborts Prepare. If a prepared run dir exists and the run has no started_at, it first resolves the lease and writes its id to lease.json (lease id there; else replay in the same live session; else, the session ended, the lookup by request with its secret), and only then reports `stage_run.started {recovered}` with that ref (G-1, V-3, V-4). It ends the lease without ever replaying in a newer session (G-2), stops the unit, then reports stage_run.ended."
       },
       "run_maintenance": {
         "type": "object",

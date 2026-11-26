@@ -1,0 +1,7 @@
+{
+  "schema": "faro/job.v1",
+  "valid": false,
+  "why": "the deliver job carries the research result itself; it never reads the execute run dir, which GC may have removed (V-9)",
+  "base": "job.deliver-vault.json",
+  "patch": {"spec": {"deliver": {"vault": {"source_run_dir": "/home/shiftuia/faro-runs/runs/0193a1b2c3d47e5f8a9b000000000002"}}}}
+}

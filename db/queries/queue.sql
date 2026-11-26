@@ -17,8 +17,9 @@ WHERE s.state IN ('waiting', 'starting', 'running', 'stopping') -- enum: common.
 ORDER BY t.priority_class, t.enqueue_seq, s.created_seq;
 
 -- name: SwitchRows :many
--- Active switches (expiry → a switch.set decision) and the pause history since the oldest waiter (paused share, G-14).
-SELECT s.id, s.kind, s.value_int, s.created_at, s.expires_at, s.superseded_at FROM switches s JOIN events e ON e.id = s.set_event_id
+-- Active switches (expiry → a switch.set decision naming set_seq, V-7) and the pause history since the oldest waiter
+-- (paused share, G-14).
+SELECT s.id, s.kind, s.value_int, s.created_at, s.expires_at, s.superseded_at, e.seq AS set_seq FROM switches s JOIN events e ON e.id = s.set_event_id
 WHERE s.superseded_at IS NULL OR (s.kind = 'pause' AND s.value_int = 1 AND s.superseded_at > sqlc.arg(since))
 ORDER BY e.seq;
 
@@ -30,12 +31,15 @@ WHERE g.state = 'open' AND g.deadline IS NOT NULL
 ORDER BY e.seq;
 
 -- name: NextDeadline :one
--- The writer's next wake-up besides commits: the earliest deadline on any owner (no timer rows).
+-- The writer's next wake-up besides commits: the earliest **future** deadline on any owner (no timer rows). The engine
+-- first runs Schedule to a fixed point with Snapshot.Now = now, then calls this with the same now (V-6). A passed
+-- deadline whose work still waits (a retry behind a busy account) is level-triggered by the next commit, never a
+-- wake-up; retry_after is never rewritten, so the wait split still attributes the backoff to it.
 SELECT min(d) AS next_at FROM (
-  SELECT min(deadline) AS d FROM gates WHERE state = 'open' AND deadline IS NOT NULL
-  UNION ALL SELECT min(expires_at) FROM switches WHERE superseded_at IS NULL AND expires_at IS NOT NULL
-  UNION ALL SELECT min(retry_after) FROM stage_runs WHERE state = 'waiting' AND retry_after IS NOT NULL
-  UNION ALL SELECT min(not_before) FROM outbox WHERE state = 'pending' AND not_before IS NOT NULL
+  SELECT min(deadline) AS d FROM gates WHERE state = 'open' AND deadline > sqlc.arg(now)
+  UNION ALL SELECT min(expires_at) FROM switches WHERE superseded_at IS NULL AND expires_at > sqlc.arg(now)
+  UNION ALL SELECT min(retry_after) FROM stage_runs WHERE state = 'waiting' AND retry_after > sqlc.arg(now)
+  UNION ALL SELECT min(not_before) FROM outbox WHERE state = 'pending' AND not_before > sqlc.arg(now)
 );
 
 -- name: DispatchableCommands :many
@@ -53,9 +57,14 @@ ORDER BY o.seq
 LIMIT sqlc.arg(max_rows);
 
 -- name: ClaimCommandAttempt :execrows
--- X-1: every attempt is claimed through the writer before any IO.
+-- X-1: every attempt is claimed through the writer before any IO. V-10: a start_job claim re-checks, in the same
+-- statement, that its run is still starting or running and has no stop_job, so a selection made before a cancel
+-- committed claims 0 rows and does no IO.
 UPDATE outbox SET state = 'dispatched', attempts = attempts + 1, dispatched_at = sqlc.arg(now)
-WHERE id = sqlc.arg(id) AND state IN ('pending', 'dispatched') AND attempts = sqlc.arg(seen_attempts); -- enum: local
+WHERE id = sqlc.arg(id) AND state IN ('pending', 'dispatched') AND attempts = sqlc.arg(seen_attempts) -- enum: local
+  AND (kind <> 'start_job' OR (
+        EXISTS (SELECT 1 FROM stage_runs s WHERE s.id = outbox.stage_run_id AND s.state IN ('starting', 'running')) -- enum: local
+    AND NOT EXISTS (SELECT 1 FROM outbox x WHERE x.stage_run_id = outbox.stage_run_id AND x.kind = 'stop_job')));
 
 -- name: CloseRunCommands :execrows
 -- G-1: in the transaction of stage_run.ended every open row of the run closes, so no stop_job outlives its run.
@@ -72,28 +81,35 @@ SELECT id, json_extract(payload_json, '$.kind') AS kind, not_before FROM outbox
 WHERE kind = 'run_maintenance' AND state IN ('pending', 'dispatched') ORDER BY seq; -- enum: local
 
 -- name: SettleLease :execrows
--- G-10: a lease projection replaces the stored one only with a higher rev, in any run state.
-UPDATE stage_runs SET lease_json = sqlc.arg(lease_json), lease_rev = sqlc.arg(rev)
-WHERE id = sqlc.arg(id) AND hostres_lease_id = sqlc.arg(lease_id) AND (lease_rev IS NULL OR lease_rev < sqlc.arg(rev));
+-- G-10, V-5: a lease projection replaces the stored one only with a higher (history_gen, rev), in any run state; after
+-- a detected history loss the first re-read view (higher gen, any rev) is the new baseline.
+UPDATE stage_runs SET lease_json = sqlc.arg(lease_json), lease_gen = sqlc.arg(gen), lease_rev = sqlc.arg(rev)
+WHERE id = sqlc.arg(id) AND hostres_lease_id = sqlc.arg(lease_id)
+  AND (lease_rev IS NULL OR lease_gen < sqlc.arg(gen) OR (lease_gen = sqlc.arg(gen) AND lease_rev < sqlc.arg(rev)));
 
 -- name: OpenLeases :many
--- G-10: the leases watcher long-polls every recorded lease until its stored view is terminal, across restarts.
-SELECT id, state, hostres_session_id, hostres_lease_id, lease_rev FROM stage_runs
+-- G-10: the leases watcher long-polls every recorded lease until its stored view is terminal, across restarts. After a
+-- history reset (V-5) it re-reads each of these unconditionally, plus every lease of faro's sessions that
+-- GET /v1/status lists, before it resumes long polls.
+SELECT id, state, hostres_session_id, hostres_lease_id, lease_gen, lease_rev FROM stage_runs
 WHERE hostres_lease_id IS NOT NULL
   AND (lease_json IS NULL OR json_extract(lease_json, '$.state') IN ('queued', 'granted', 'draining', 'unknown')) -- enum: local
 ORDER BY created_seq;
 
 -- name: HostresCursor :one
-SELECT instance_id, seq FROM hostres_cursor WHERE host_id = sqlc.arg(host_id);
+SELECT instance_id, seq, history_gen FROM hostres_cursor WHERE host_id = sqlc.arg(host_id);
 
 -- name: AdvanceHostresCursor :exec
 -- G-13: committed with each import, and for info events alone; a lower seq is accepted only after a reset.
 INSERT INTO hostres_cursor (host_id, instance_id, seq, updated_at) VALUES (sqlc.arg(host_id), sqlc.arg(instance_id), sqlc.arg(seq), sqlc.arg(now))
 ON CONFLICT (host_id) DO UPDATE SET instance_id = excluded.instance_id, seq = excluded.seq, updated_at = excluded.updated_at;
 
--- name: ResetHostresCursor :exec
--- G-13: 410 cursor_unknown (hostres DB restored): re-read from since=0; the idempotency key drops what was imported.
-DELETE FROM hostres_cursor WHERE host_id = sqlc.arg(host_id);
+-- name: ResetHostresHistory :exec
+-- G-13, V-5: a detected history loss (410 cursor_unknown, a lower rev for a stored lease, 404 for a recorded one):
+-- events re-read from since=0 (the import key drops what was imported) and a new history_gen, so lease views get a
+-- new baseline and a new dedupe namespace (`lease:<gen>:<id>:<rev>`). instance_id = the restored daemon's.
+INSERT INTO hostres_cursor (host_id, instance_id, seq, history_gen, updated_at) VALUES (sqlc.arg(host_id), sqlc.arg(instance_id), 0, 1, sqlc.arg(now))
+ON CONFLICT (host_id) DO UPDATE SET instance_id = excluded.instance_id, seq = 0, history_gen = hostres_cursor.history_gen + 1, updated_at = excluded.updated_at;
 
 -- name: TaskByIdempotencyKey :one
 -- FR-3, X-13: intake replay compares the hash of the original submission.

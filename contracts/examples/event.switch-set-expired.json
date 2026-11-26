@@ -14,6 +14,6 @@
     "causation_kind": null,
     "causation_attempt": null,
     "idempotency_key": null,
-    "payload": {"switch_id": "0193a1b2-c3d4-7e5f-8a9b-000000000041", "kind": "pause", "value": 0, "reason": "expired", "expires_at": null, "cause": "expired"}
+    "payload": {"switch_id": "0193a1b2-c3d4-7e5f-8a9b-000000000041", "kind": "pause", "value": 0, "reason": "expired", "expires_at": null, "cause": "expired", "expires_set_seq": 512}
   }
 }

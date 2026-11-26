@@ -287,7 +287,7 @@
         "wait_ms_by_reason": {"$ref": "#/$defs/hostres_wait_ms_by_reason"},
         "usage": {"$ref": "#/$defs/hostres_usage", "description": "Present once a granted lease is terminal, whatever ended it."}
       },
-      "description": "The one stored projection of a hostres lease view (GET /v1/leases/{id}, a submit reply, or a terminal transition event). Replaces the receipt and observation projections: release receipts are acted on but not stored, and final usage and waits come from the terminal view on every ending (hostres 06 G-10)."
+      "description": "The one stored projection of a hostres lease view (GET /v1/leases/{id}, the lookup by request, or a submit reply). A hostres lease event is only a trigger for that GET: it carries no rev or confirmed_at (hostres V-2).Replaces the receipt and observation projections: release receipts are acted on but not stored, and final usage and waits come from the terminal view on every ending (hostres 06 G-10)."
     },
     "hostres_event_ref": {
       "type": "object",

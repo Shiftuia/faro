@@ -141,6 +141,7 @@ CREATE TABLE stage_runs (
   hostres_lease_id TEXT UNIQUE CHECK (length(hostres_lease_id) = 36),
   hostres_lease_seq INTEGER CHECK (hostres_lease_seq >= 1),
   hostres_slice    TEXT,
+  lease_gen        INTEGER CHECK (lease_gen >= 0), -- hostres history generation of the stored view (V-5)
   lease_rev        INTEGER CHECK (lease_rev >= 0),
   lease_json       TEXT CHECK (json_valid(lease_json)), -- schema: faro/common.v1#/$defs/hostres_lease
   repo_lease_repo_id TEXT,
@@ -168,7 +169,8 @@ CREATE TABLE stage_runs (
   CHECK ((resolved_cli IS NULL) = (account_id IS NULL)),
   CHECK ((repo_lease_repo_id IS NULL) = (repo_lease_fencing_token IS NULL)),
   CHECK ((hostres_lease_id IS NULL) = (hostres_lease_seq IS NULL)),
-  CHECK ((lease_json IS NULL) = (lease_rev IS NULL))
+  CHECK ((lease_json IS NULL) = (lease_rev IS NULL)),
+  CHECK ((lease_json IS NULL) = (lease_gen IS NULL))
 ) STRICT;
 CREATE INDEX stage_runs_task ON stage_runs (task_id, created_seq);
 CREATE INDEX stage_runs_active ON stage_runs (state, created_seq) WHERE state IN ('waiting', 'starting', 'running', 'stopping'); -- enum: common.v1.json#/$defs/active_stage_run_state
@@ -263,11 +265,14 @@ CREATE TABLE alerts (
 CREATE UNIQUE INDEX alerts_open ON alerts (kind, subject) WHERE cleared_event_id IS NULL;
 
 -- hostres_cursor: the hostres event subscriber's resume point (G-13), owned by the engine; set in the transaction of
--- each import (hostres.event_imported) and by info events without one. 410 cursor_unknown → row reset to since=0.
+-- each import (hostres.event_imported) and by info events without one. A detected hostres history loss (410
+-- cursor_unknown, a lower rev for a stored lease, or 404 for a recorded one) sets seq = 0 and raises history_gen
+-- in one transaction; lease projections then compare (history_gen, rev), so re-read views form a new baseline (V-5).
 CREATE TABLE hostres_cursor (
   host_id          TEXT PRIMARY KEY CHECK (length(host_id) BETWEEN 1 AND 63),
   instance_id      TEXT NOT NULL CHECK (length(instance_id) = 36),
   seq              INTEGER NOT NULL CHECK (seq >= 0),
+  history_gen      INTEGER NOT NULL DEFAULT 0 CHECK (history_gen >= 0),
   updated_at       TEXT NOT NULL CHECK (substr(updated_at, -1) = 'Z')
 ) STRICT;
 

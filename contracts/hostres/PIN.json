@@ -1,18 +1,18 @@
 {
   "contract": "hostres.v1",
   "source": "~/dev/hostres contracts/v1",
-  "commit": "9a66d0970b482189ba47f5b3717e47482aac7d4d",
+  "commit": "a7876d2f7e8010b30d3e4544a0d4e61e387a1353",
   "description": "Vendored hostres.v1 schemas, byte for byte; faro never edits them (ADR-0003 §11). Re-vendor = copy the files and update this pin in one commit. scripts/validate_contracts.py checks every sha256 and, when ~/dev/hostres exists, that its contracts/v1 still equals the pin.",
   "files": {
     "common.schema.json": "07b873f03d48e69893b417f9b5b677f3696b7cc9bf5fa11bd26e4da803c32165",
     "error.schema.json": "4f30cd301f17079866f9c7fd005b095e4074bc676b3108a0eb2d07d9c636292c",
-    "event.schema.json": "996b681acd3620d0de20118a30f6754eccb11eed6d5a911ea0a6eab1a4b6f0bf",
+    "event.schema.json": "e0dab485c78780ec291de8af6ab036328be4210663c966e48cccb23e29b4fc0a",
     "grant.schema.json": "1951101bc95b6189ddfb4fe23f6b70a9ad2dc457c494f67a08b316b94b0b44d3",
     "health.schema.json": "2ad8fdf9b982fba7ec5b63058b29d3c118c0cd7598b93df00083e95174092b92",
     "heartbeat-request.schema.json": "1c67a30ade788c49af7389c787ca415c05287481287f846cf0ec581d493d5712",
     "heartbeat-response.schema.json": "64543d19e109baadfcd875d2184b5c8c5f76de650cd00bdae42a82d1780abaf0",
-    "lease-request.schema.json": "a721dc9b3acff657f11e8cb4763bf34728983ee1691323f7de35cde5594036ab",
-    "lease.schema.json": "864cb3d93a84fbcf663148c0502ff023b3ac4d7d6ac8cabed01f642f09d26590",
+    "lease-request.schema.json": "f9e9f3393473ade30564c67c6baad7dd965d5061e17855ecaf73fa3bf487b3c5",
+    "lease.schema.json": "0c818f70b28ca7d5603e23e80867955535adb7be13c022196c361758b9bf91b4",
     "metrics.schema.json": "ad65693c145580ea51200dd4217e32ca3c07194c696f08eeed531f267153e63f",
     "release-receipt.schema.json": "abcd07cdefc5c7a2c29949de1f2ffe4bc7b43456a2603d83eabbdee40d58e69e",
     "release-request.schema.json": "ecb4c3e95d5de7b30fd9352489bb37cfa906a67ef7ae91c1fcb67f451c319179",
@@ -23,7 +23,7 @@
     "status.schema.json": "63bd4a0f6457f72b156c29ca8af3cf37914f47033a715d717bfa63be35a4ba43",
     "switch-record.schema.json": "cdc3d78c5d8905bf2ab9813d869340a3f3f660d11d25794f5329275a2126a9d5",
     "switch-set.schema.json": "47c442d58d8b0787a8bcb5780c3919620ec71ff823ff7ccc5efc5c7fbaa94df7",
-    "usage-summary.schema.json": "d22a3d275ee69ac1794a28ab9944dc7b49b617720f379ec9183e20c271c6d98d",
+    "usage-summary.schema.json": "3c77770aa138d59e5a90e41f2cf71e47e6c9c8ef564d7f89a2001a93c7df1c0f",
     "wait-status.schema.json": "cbeae14665239b05c91cc5539b09366a5a843ad4efb861fe603e7b27861afec8"
   }
 }
