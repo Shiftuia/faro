@@ -51,27 +51,39 @@ ORDER BY kind, scope_kind, scope_value;
 SELECT id, stage_run_id, task_id, due_at FROM timers WHERE kind = 'retry_backoff' AND state = 'pending' ORDER BY due_at;
 
 -- name: DueTimers :many
-SELECT id, kind, due_at, task_id, stage_run_id, gate_id, switch_id, workspace_id
+-- X-17: equal deadlines fire in creation order (seq of the creating event, then the ordinal within it), never by id.
+SELECT id, kind, due_at, task_id, stage_run_id, gate_id, switch_id, workspace_id, created_seq, ordinal
 FROM timers WHERE state = 'pending' AND due_at <= sqlc.arg(now)
-ORDER BY due_at, id;
+ORDER BY due_at, created_seq, ordinal;
 
 -- name: DispatchableCommands :many
--- F-13: commands of one stage run dispatch serially in seq order; after a crash pending and dispatched rows run again.
+-- F-13: commands of one stage run dispatch serially in seq order; after a crash pending and dispatched rows run again
+-- (each run is a new attempt claimed through the writer, X-1). X-2: a stop_job is never queued behind its run's
+-- in-flight start_job, and a start_job is never (re)dispatched once its run has a stop_job.
 SELECT o.seq, o.id, o.kind, o.task_id, o.stage_run_id, o.caused_by_event, o.payload_json, o.state, o.attempts
 FROM outbox o
 WHERE o.state IN ('pending', 'dispatched')
-  AND (o.stage_run_id IS NULL OR NOT EXISTS (
+  AND (o.stage_run_id IS NULL OR o.kind = 'stop_job' OR NOT EXISTS (
         SELECT 1 FROM outbox p WHERE p.stage_run_id = o.stage_run_id AND p.state IN ('pending', 'dispatched') AND p.seq < o.seq))
+  AND NOT (o.kind = 'start_job' AND EXISTS (SELECT 1 FROM outbox s WHERE s.stage_run_id = o.stage_run_id AND s.kind = 'stop_job'))
 ORDER BY o.seq
 LIMIT sqlc.arg(max_rows);
 
--- name: PendingStartJob :one
--- F-13: core emits stop_job for a run whose start_job never dispatched → the engine marks that row cancelled in the same transaction.
-SELECT id FROM outbox WHERE stage_run_id = sqlc.arg(stage_run_id) AND kind = 'start_job' AND state = 'pending';
+-- name: ClaimCommandAttempt :execrows
+-- X-1: every dispatch attempt is claimed through the writer before any IO; results carry this attempt, and a result
+-- with an older attempt is event.rejected(stale_attempt).
+UPDATE outbox SET state = 'dispatched', attempts = attempts + 1, dispatched_at = sqlc.arg(now)
+WHERE id = sqlc.arg(id) AND state IN ('pending', 'dispatched') AND attempts = sqlc.arg(seen_attempts);
+
+-- name: OpenStartJob :one
+-- F-13, X-2: core emits stop_job for a run whose start_job is pending (never dispatched: the engine marks it cancelled in
+-- the same transaction) or dispatched (the stop handler aborts it; the row is closed by the run's terminal event).
+SELECT id, state, attempts, payload_json FROM outbox
+WHERE stage_run_id = sqlc.arg(stage_run_id) AND kind = 'start_job' AND state IN ('pending', 'dispatched');
 
 -- name: TaskByIdempotencyKey :one
--- FR-3: intake replay check.
-SELECT id, seq, payload_sha256, state
+-- FR-3, X-13: intake replay compares the immutable hash of the original submission, never the current draft.
+SELECT id, seq, submit_sha256, state
 FROM tasks WHERE source_kind = sqlc.arg(source_kind) AND source_id = sqlc.arg(source_id) AND idempotency_key = sqlc.arg(idempotency_key);
 
 -- name: DependencyPathExists :one

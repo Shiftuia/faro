@@ -17,9 +17,9 @@
     "payload": {
       "unit": "faro-R0193a1b2c3d47e5f8a9b000000000002.service",
       "run_dir": "runs/0193a1b2c3d47e5f8a9b000000000002",
-      "pid": 81234,
-      "pid_start_time": 99887766,
-      "boot_id": "6a1f4d2e-1c3b-4a5d-9e8f-0a1b2c3d4e5f",
+      "recovered": false,
+      "process": {"pid": 81234, "pid_start_time": 99887766, "boot_id": "6a1f4d2e-1c3b-4a5d-9e8f-0a1b2c3d4e5f"},
+      "temp_dir": "/var/tmp/faro/t3f9c0a1e",
       "workspace": {
         "workspace_id": "0193a1b2-c3d4-7e5f-8a9b-000000000008",
         "kind": "ro-main",

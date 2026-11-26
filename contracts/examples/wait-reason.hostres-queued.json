@@ -9,6 +9,9 @@
       "wait": {
         "position": 2,
         "class_position": 1,
+        "eligible_wait_ms": 41000,
+        "wait_deadline_at": null,
+        "wait_ms_by_reason": {"cpu_capacity": 41000},
         "reasons": [
           {
             "reason": "cpu_capacity",

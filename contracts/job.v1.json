@@ -50,7 +50,7 @@
         "path_limit": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/glob"}}
       }
     },
-    "lease_request": {"anyOf": [{"$ref": "common.v1.json#/$defs/hostres_lease_request"}, {"type": "null"}]},
+    "lease_request": {"$ref": "common.v1.json#/$defs/hostres_lease_request", "description": "Every stage run executes as a unit under a hostres lease (agent or light profile), started by `hostres exec` (X-5). Built by core and stored here before the first submit; every retry and the cancel replay these bytes (X-2, X-12)."},
     "timeouts": {
       "type": "object",
       "additionalProperties": false,
@@ -169,13 +169,13 @@
             {
               "type": "object",
               "additionalProperties": false,
-              "required": ["repo_id", "source_stage_run_id", "notes_subdir"],
+              "required": ["repo_id", "source_stage_run_id", "note_path"],
               "properties": {
                 "repo_id": {"$ref": "common.v1.json#/$defs/repo_id"},
                 "source_stage_run_id": {"$ref": "common.v1.json#/$defs/uuid"},
-                "notes_subdir": {"type": "string", "minLength": 1, "maxLength": 128}
+                "note_path": {"$ref": "common.v1.json#/$defs/rel_path", "description": "Stable repo-relative note path computed by core from the task (notes dir, title slug by byte loop, task seq), so every attempt targets the same path (X-7)."}
               },
-              "description": "The deliver worker reads the source run's stored result (document_md) from its run dir."
+              "description": "The deliver worker reads the source run's stored result (document_md) from its run dir; the note bytes, hence the blob id, are a pure function of that result and the task."
             },
             {"type": "null"}
           ]

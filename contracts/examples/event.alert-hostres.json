@@ -9,17 +9,27 @@
     "kind": "alert.raised",
     "task_id": null,
     "stage_run_id": null,
-    "actor": {"kind": "system", "id": "hostres-subscriber"},
+    "actor": {
+      "kind": "system",
+      "id": "hostres-subscriber"
+    },
     "causation_id": null,
     "causation_kind": null,
     "causation_attempt": null,
-    "idempotency_key": null,
+    "idempotency_key": "hostres:homeserver:0193a6f3-aaaa-7bbb-8ccc-dddddd099120",
     "payload": {
       "alert_id": "0193a1b2-c3d4-7e5f-8a9b-00000000001e",
       "kind": "hostres_event",
       "subject": "hostres lease_wait_long seq 99120",
       "severity": "warning",
-      "hostres_event": {"seq": 99120, "kind": "lease_wait_long", "severity": "warning"}
+      "hostres_event": {
+        "host_id": "homeserver",
+        "event_id": "0193a6f3-aaaa-7bbb-8ccc-dddddd099120",
+        "seq": 99120,
+        "kind": "lease_wait_long",
+        "severity": "warning",
+        "lease_id": "0193a1b2-c3d4-7e5f-8a9b-000000000006"
+      }
     }
   }
 }

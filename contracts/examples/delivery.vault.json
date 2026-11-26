@@ -6,6 +6,8 @@
     "status": "delivered",
     "ref": "research/2026-11-26-hostres-reclaim.md",
     "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "blob": "cccccccccccccccccccccccccccccccccccccccc",
+    "recovered": false,
     "rejection": null,
     "front_matter_errors": []
   }

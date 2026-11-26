@@ -18,7 +18,8 @@
         "red_steps": [],
         "red_attribution": null,
         "failing_tests": [],
-        "steps": []
+        "steps": [],
+        "recovered": false
       }
     ]
   }

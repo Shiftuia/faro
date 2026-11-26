@@ -15,7 +15,7 @@ CREATE TABLE events (
   kind             TEXT NOT NULL CHECK (kind IN ('task.submitted', 'task.edited', 'task.released', 'task.parked', 'task.cancelled', 'task.claimed',
                      'dep.linked', 'dep.unlinked', 'dep.failed', 'comment.added', 'gate.answered', 'switch.set',
                      'switch.cleared', 'stage_run.admitted', 'stage_run.started', 'stage_run.succeeded',
-                     'stage_run.failed', 'stage_run.stopped', 'command.completed', 'command.failed', 'timer.fired',
+                     'stage_run.failed', 'stage_run.stopped', 'stage_run.lease_observed', 'command.completed', 'command.failed', 'timer.fired',
                      'config.applied', 'alert.raised', 'alert.cleared', 'task.state_changed', 'stage_run.created',
                      'stage_run.stop_requested', 'gate.opened', 'gate.reminded', 'gate.resolved', 'gate.cancelled',
                      'switch.expired', 'event.rejected')), -- enum: event.v1.json#/$defs/kind
@@ -38,7 +38,7 @@ CREATE INDEX events_task ON events (task_id, seq) WHERE task_id IS NOT NULL;
 CREATE INDEX events_stage_run ON events (stage_run_id, seq) WHERE stage_run_id IS NOT NULL;
 CREATE INDEX events_kind ON events (kind, seq);
 
--- outbox: Dispatch is serial per stage_run_id in seq order; a pending start_job is set cancelled when core emits stop_job for its run (F-13).
+-- outbox: Dispatch is serial per stage_run_id in seq order, except stop_job (X-2); each attempt is claimed through the writer (attempts + 1) before IO, and older attempts' results are rejected (X-1). A pending start_job is set cancelled when core emits stop_job for its run (F-13).
 CREATE TABLE outbox (
   seq              INTEGER PRIMARY KEY AUTOINCREMENT,
   id               TEXT NOT NULL UNIQUE CHECK (length(id) = 36),
@@ -71,14 +71,14 @@ CREATE TABLE work_types (
   UNIQUE (name, version, sha256)
 ) STRICT;
 
--- tasks: The immutable spec is spec_json (F-5); typed columns only for what queries decide on.
+-- tasks: The spec is spec_json (F-5; edited only while draft); submit_sha256 is the hash of the original submission, never changed, so an intake replay compares it (X-13). Typed columns only for what queries decide on.
 CREATE TABLE tasks (
   id               TEXT PRIMARY KEY CHECK (length(id) = 36),
   seq              INTEGER NOT NULL UNIQUE CHECK (seq >= 1),
   source_kind      TEXT NOT NULL CHECK (source_kind IN ('dima', 'randy', 'agent', 'system', 'external')), -- enum: common.v1.json#/$defs/actor_kind
   source_id        TEXT NOT NULL,
   idempotency_key  TEXT NOT NULL,
-  payload_sha256   TEXT NOT NULL CHECK (length(payload_sha256) = 64),
+  submit_sha256   TEXT NOT NULL CHECK (length(submit_sha256) = 64),
   spec_json        TEXT NOT NULL CHECK (json_valid(spec_json)), -- schema: faro/task-spec.v1
   title            TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 200),
   work_type_sha256 TEXT NOT NULL REFERENCES work_types (sha256),
@@ -156,7 +156,7 @@ CREATE TABLE workspaces (
 CREATE INDEX workspaces_task ON workspaces (task_id);
 CREATE INDEX workspaces_live ON workspaces (state) WHERE state <> 'removed';
 
--- stage_runs: One attempt of one stage. Columns are the stage-run.v1 read model; usage is the sum over invocations.
+-- stage_runs: One attempt of one stage. Columns are the stage-run.v1 read model. Agent usage lives only in invocations (X-19); the hostres receipt is one projected document (X-10).
 CREATE TABLE stage_runs (
   id               TEXT PRIMARY KEY CHECK (length(id) = 36),
   task_id          TEXT NOT NULL REFERENCES tasks (id),
@@ -166,9 +166,9 @@ CREATE TABLE stage_runs (
   state            TEXT NOT NULL CHECK (state IN ('waiting', 'starting', 'running', 'stopping', 'succeeded', 'failed', 'stopped')), -- enum: common.v1.json#/$defs/stage_run_state
   created_seq      INTEGER NOT NULL UNIQUE CHECK (created_seq >= 1),
   failure_class    TEXT CHECK (failure_class IN ('limit', 'auth', 'transient', 'stalled', 'lost', 'spawn_error', 'lease_lost', 'budget_exhausted',
-                     'invalid_output', 'protocol_error', 'permission_violation')), -- enum: common.v1.json#/$defs/failure_class
+                     'invalid_output', 'protocol_error', 'permission_violation', 'unreconciled')), -- enum: common.v1.json#/$defs/failure_class
   failure_signature TEXT CHECK (length(failure_signature) = 64),
-  stop_cause       TEXT CHECK (stop_cause IN ('cancel', 'stall', 'budget', 'lease_lost')), -- enum: common.v1.json#/$defs/stop_cause
+  stop_cause       TEXT CHECK (stop_cause IN ('cancel', 'lease_lost')), -- enum: common.v1.json#/$defs/stop_cause
   stop_reason      TEXT CHECK (stop_reason IN ('cancel')), -- enum: common.v1.json#/$defs/stop_reason
   resolved_cli     TEXT CHECK (resolved_cli IN ('claude')), -- enum: common.v1.json#/$defs/cli
   resolved_model   TEXT,
@@ -183,6 +183,7 @@ CREATE TABLE stage_runs (
   cli_version_untested INTEGER NOT NULL DEFAULT 0 CHECK (cli_version_untested IN (0, 1)),
   unit             TEXT UNIQUE,
   run_dir          TEXT UNIQUE,
+  temp_dir         TEXT UNIQUE CHECK (substr(temp_dir, 1, 1) = '/'),
   pid              INTEGER CHECK (pid > 0),
   pid_start_time   INTEGER CHECK (pid_start_time >= 0),
   boot_id          TEXT CHECK (length(boot_id) = 36),
@@ -199,21 +200,11 @@ CREATE TABLE stage_runs (
   started_at       TEXT,
   ended_at         TEXT,
   running_s        INTEGER NOT NULL DEFAULT 0 CHECK (running_s >= 0),
-  input_tokens     INTEGER CHECK (input_tokens >= 0),
-  output_tokens    INTEGER CHECK (output_tokens >= 0),
-  cache_read_tokens INTEGER CHECK (cache_read_tokens >= 0),
-  cache_write_tokens INTEGER CHECK (cache_write_tokens >= 0),
-  reasoning_tokens INTEGER CHECK (reasoning_tokens >= 0),
-  cost_usd         REAL CHECK (cost_usd >= 0),
-  usage_partial    INTEGER CHECK (usage_partial IN (0, 1)),
   transcript_path  TEXT CHECK (substr(transcript_path, 1, 1) = '/'),
   transcript_sha256 TEXT CHECK (length(transcript_sha256) = 64),
   transcript_offset_start INTEGER CHECK (transcript_offset_start >= 0),
   transcript_offset_end INTEGER CHECK (transcript_offset_end >= transcript_offset_start),
-  lease_waited_ms  INTEGER CHECK (lease_waited_ms >= 0),
-  lease_held_ms    INTEGER CHECK (lease_held_ms >= 0),
-  lease_cpu_usec   INTEGER CHECK (lease_cpu_usec >= 0),
-  lease_mem_peak_bytes INTEGER CHECK (lease_mem_peak_bytes >= 0),
+  lease_receipt_json TEXT CHECK (json_valid(lease_receipt_json)), -- schema: faro/common.v1#/$defs/hostres_receipt
   result_schema    TEXT CHECK (result_schema IN ('faro/result.research.v1', 'faro/result.report.v1', 'faro/delivery.v1')), -- enum: common.v1.json#/$defs/output_contract
   result_json      TEXT CHECK (json_valid(result_json)), -- schema: the $id in result_schema
   routing_key      TEXT CHECK (routing_key IN ('done', 'blocked', 'delivered', 'rejected')), -- enum: common.v1.json#/$defs/stage_outcome
@@ -328,9 +319,12 @@ CREATE TABLE timers (
   workspace_id     TEXT REFERENCES workspaces (id),
   state            TEXT NOT NULL CHECK (state IN ('pending', 'fired', 'cancelled')), -- enum: local
   fired_event_id   TEXT REFERENCES events (id) DEFERRABLE INITIALLY DEFERRED,
+  created_seq      INTEGER NOT NULL CHECK (created_seq >= 1),
+  ordinal          INTEGER NOT NULL CHECK (ordinal >= 0),
+  UNIQUE (created_seq, ordinal),
   CHECK ((state = 'fired') = (fired_event_id IS NOT NULL))
 ) STRICT;
-CREATE INDEX timers_due ON timers (due_at) WHERE state = 'pending';
+CREATE INDEX timers_due ON timers (due_at, created_seq, ordinal) WHERE state = 'pending';
 
 CREATE TABLE alerts (
   id               TEXT PRIMARY KEY CHECK (length(id) = 36),

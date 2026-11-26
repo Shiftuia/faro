@@ -1,0 +1,63 @@
+{
+  "schema": "faro/event.v1",
+  "valid": true,
+  "instance": {
+    "schema": "faro.event.v1",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000431",
+    "seq": 51,
+    "ts": "2026-11-26T10:00:00Z",
+    "kind": "stage_run.started",
+    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+    "actor": {
+      "kind": "system",
+      "id": "worker"
+    },
+    "causation_id": "0193a1b2-c3d4-7e5f-8a9b-000000000005",
+    "causation_kind": "command",
+    "causation_attempt": 2,
+    "idempotency_key": null,
+    "payload": {
+      "unit": "faro-R0193a1b2c3d47e5f8a9b000000000002.service",
+      "run_dir": "runs/0193a1b2c3d47e5f8a9b000000000002",
+      "recovered": true,
+      "process": null,
+      "temp_dir": "/var/tmp/faro/t3f9c0a1e",
+      "workspace": {
+        "workspace_id": "0193a1b2-c3d4-7e5f-8a9b-000000000008",
+        "kind": "ro-main",
+        "repo_ids": [
+          "hostres"
+        ],
+        "path": "/home/shiftuia/faro-runs/ws/0193a1b2c3d47e5f8a9b000000000008",
+        "base_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "branch": null,
+        "reused": false
+      },
+      "lease": {
+        "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000007",
+        "request_id": "0193a1b2-c3d4-7e5f-8a9b-000000000005",
+        "lease_id": "0193a1b2-c3d4-7e5f-8a9b-000000000006",
+        "seq": 4211,
+        "slice": "res-work-L0193a1b2c3d47e5f8a9b000000000006.slice"
+      },
+      "lease_waited_ms": 2300,
+      "cli_version": "2.1.322",
+      "cli_version_untested": false,
+      "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000009",
+      "prompt_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "agent_skills_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "artifacts": [
+        {
+          "id": "0193a1b2-c3d4-7e5f-8a9b-000000000028",
+          "kind": "prompt",
+          "invocation": null,
+          "path": "runs/0193a1b2c3d47e5f8a9b000000000002/prompt.md",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bytes": 9000
+        }
+      ]
+    }
+  },
+  "why": "X-1: attempt 2 of the start_job finds the unit of attempt 1 already exited; the terminal result follows from the run dir"
+}

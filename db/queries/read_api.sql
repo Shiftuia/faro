@@ -60,11 +60,37 @@ WHERE task_id = sqlc.arg(task_id)
 ORDER BY seq;
 
 -- name: TaskTotals :one
-SELECT coalesce(sum(running_s), 0) AS running_s, coalesce(sum(input_tokens), 0) AS input_tokens,
-       coalesce(sum(output_tokens), 0) AS output_tokens, coalesce(sum(cache_read_tokens), 0) AS cache_read_tokens,
-       coalesce(sum(cache_write_tokens), 0) AS cache_write_tokens, coalesce(sum(reasoning_tokens), 0) AS reasoning_tokens,
-       sum(cost_usd) AS cost_usd, coalesce(max(usage_partial), 0) AS any_partial
-FROM stage_runs WHERE task_id = sqlc.arg(task_id);
+-- X-19: invocations are the only usage source; run and task totals are sums over them.
+SELECT (SELECT coalesce(sum(s.running_s), 0) FROM stage_runs s WHERE s.task_id = sqlc.arg(task_id)) AS running_s,
+       coalesce(sum(i.input_tokens), 0) AS input_tokens, coalesce(sum(i.output_tokens), 0) AS output_tokens,
+       coalesce(sum(i.cache_read_tokens), 0) AS cache_read_tokens, coalesce(sum(i.cache_write_tokens), 0) AS cache_write_tokens,
+       coalesce(sum(i.reasoning_tokens), 0) AS reasoning_tokens, sum(i.cost_usd) AS cost_usd,
+       coalesce(max(i.usage_partial), 0) AS any_partial, count(i.n) AS invocations,
+       count(i.n) - count(i.cost_usd) AS cost_unknown_invocations
+FROM invocations i JOIN stage_runs s ON s.id = i.stage_run_id
+WHERE s.task_id = sqlc.arg(task_id);
+
+-- name: StageRunUsage :many
+-- X-19: per-run usage for the stage-run read model, summed from invocations.
+SELECT i.stage_run_id, coalesce(sum(i.input_tokens), 0) AS input_tokens, coalesce(sum(i.output_tokens), 0) AS output_tokens,
+       coalesce(sum(i.cache_read_tokens), 0) AS cache_read_tokens, coalesce(sum(i.cache_write_tokens), 0) AS cache_write_tokens,
+       sum(i.reasoning_tokens) AS reasoning_tokens, sum(i.cost_usd) AS cost_usd, max(i.usage_partial) AS partial
+FROM invocations i JOIN stage_runs s ON s.id = i.stage_run_id
+WHERE s.task_id = sqlc.arg(task_id)
+GROUP BY i.stage_run_id
+ORDER BY min(s.created_seq);
+
+-- name: DrainingReceipts :many
+-- X-10: ended runs whose lease receipt is still draining; the leases component long-polls these leases until terminal
+-- and reports stage_run.lease_observed, which settles state, end_reason and usage.
+SELECT s.id, s.hostres_session_id, s.hostres_lease_id FROM stage_runs s
+WHERE s.ended_at IS NOT NULL AND json_extract(s.lease_receipt_json, '$.state') = 'draining'
+ORDER BY s.created_seq;
+
+-- name: HostresEventCursor :one
+-- X-14: the subscriber resumes after the last imported hostres event of this host; it is committed with the import.
+SELECT max(json_extract(payload_json, '$.hostres_event.seq')) AS last_seq FROM events
+WHERE kind = 'alert.raised' AND json_extract(payload_json, '$.hostres_event.host_id') = sqlc.arg(host_id);
 
 -- name: ListGates :many
 SELECT g.* FROM gates g JOIN events e ON e.id = g.opened_event_id
@@ -129,7 +155,7 @@ ORDER BY w.name, s.stage;
 
 -- name: InsightRunTimes :many
 -- Run time per stage run (running state only, FR-38) and hostres queue time from the lease receipt.
-SELECT w.name AS work_type, s.stage, s.running_s, coalesce(s.lease_waited_ms, 0) AS lease_waited_ms
+SELECT w.name AS work_type, s.stage, s.running_s, coalesce(json_extract(s.lease_receipt_json, '$.waited_ms'), 0) AS lease_waited_ms
 FROM stage_runs s JOIN tasks t ON t.id = s.task_id JOIN work_types w ON w.sha256 = t.work_type_sha256
 WHERE s.ended_at BETWEEN sqlc.arg(from_ts) AND sqlc.arg(to_ts)
 ORDER BY w.name, s.stage, s.running_s;

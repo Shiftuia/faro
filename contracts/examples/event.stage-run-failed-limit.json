@@ -9,7 +9,10 @@
     "kind": "stage_run.failed",
     "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
     "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
-    "actor": {"kind": "system", "id": "worker"},
+    "actor": {
+      "kind": "system",
+      "id": "worker"
+    },
     "causation_id": "0193a1b2-c3d4-7e5f-8a9b-000000000005",
     "causation_kind": "command",
     "causation_attempt": 1,
@@ -26,15 +29,6 @@
         "validator_errors": []
       },
       "running_s": 610,
-      "usage": {
-        "input_tokens": 12000,
-        "output_tokens": 3400,
-        "cache_read_tokens": 80000,
-        "cache_write_tokens": 9000,
-        "reasoning_tokens": null,
-        "cost_usd": 0.2,
-        "partial": false
-      },
       "invocations": [
         {
           "n": 1,
@@ -78,13 +72,26 @@
       "lease_receipt": {
         "lease_id": "0193a1b2-c3d4-7e5f-8a9b-000000000006",
         "seq": 4211,
+        "state": "released",
+        "end_reason": "client_release",
         "waited_ms": 2300,
-        "wait_ms_by_reason": {"cpu_capacity": 2300},
+        "wait_ms_by_reason": {
+          "cpu_capacity": 2300
+        },
         "held_ms": 2226000,
-        "sampled": true,
-        "cpu_usec": 410000000,
-        "mem_peak_bytes": 1900000000,
-        "mem_high_events": 0
+        "usage": {
+          "sampled": true,
+          "samples": 222,
+          "wall_ms": 2226000,
+          "cpu_usec": 410000000,
+          "cpu_cores_p90_milli": 410,
+          "mem_peak_bytes": 1900000000,
+          "cpu_pressure_some_usec": 1200000,
+          "mem_pressure_some_usec": 0,
+          "mem_high_events": 0,
+          "mem_max_events": 0,
+          "mem_oom_kills": 0
+        }
       }
     }
   }

@@ -1,8 +1,9 @@
 {
   "schema": "faro/common.v1#/$defs/hostres_lease_request",
   "valid": false,
-  "why": "per-lease ttl_s and preemptible are gone (H-29)",
+  "why": "per-lease ttl_s and preemptible are gone (H-29); the pinned hostres schema refuses unknown fields",
   "instance": {
+    "request_id": "0193a1b2-c3d4-7e5f-8a9b-000000000005",
     "class": "work",
     "cpu_tokens": 1,
     "mem_mib": 3072,

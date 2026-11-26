@@ -2,12 +2,20 @@
 -- their phase. sqlc (engine: sqlite).
 
 -- name: RedTree :one
--- FR-51 (Ф4): a (repo, tree, step) is red iff a red checks row exists with no rerun grant pointing at it (F-28).
+-- FR-51 (Ф4): for the run being admitted, a (repo, tree, step) is red iff a red checks row exists with no rerun grant
+-- that is unused or already claimed by this same run (F-28, X-16). A grant authorises one run: the admit decision
+-- claims it (ClaimRerunGrant) in its transaction; a redispatch of that run reuses the claim, any new run sees it consumed.
 SELECT EXISTS (
   SELECT 1 FROM checks c
   WHERE c.repo_id = sqlc.arg(repo_id) AND c.tree_sha = sqlc.arg(tree_sha) AND c.step = sqlc.arg(step) AND c.status = 'red'
-    AND NOT EXISTS (SELECT 1 FROM rerun_grants g WHERE g.check_id = c.id)
+    AND NOT EXISTS (SELECT 1 FROM rerun_grants g WHERE g.check_id = c.id
+                    AND (g.consumed_by IS NULL OR g.consumed_by = sqlc.arg(stage_run_id)))
 ) AS red;
+
+-- name: ClaimRerunGrant :execrows
+-- X-16: atomic claim inside stage_run.admitted; 0 rows = no unused grant, so the run is not admitted.
+UPDATE rerun_grants SET consumed_by = sqlc.arg(stage_run_id)
+WHERE check_id = sqlc.arg(check_id) AND consumed_by IS NULL;
 
 -- name: LandedRepos :many
 -- F-7 (Ф4): core/task refuses an agent stage run for a (task, repo) with a landed integration.

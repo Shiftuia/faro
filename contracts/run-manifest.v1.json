@@ -92,7 +92,7 @@
     "result_schema": {"anyOf": [{"$ref": "common.v1.json#/$defs/output_contract"}, {"type": "null"}]},
     "routing_key": {"anyOf": [{"$ref": "common.v1.json#/$defs/stage_outcome"}, {"type": "null"}]},
     "tree_sha": {"anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}]},
-    "usage": {"anyOf": [{"$ref": "common.v1.json#/$defs/usage"}, {"type": "null"}]},
+    "usage": {"anyOf": [{"$ref": "common.v1.json#/$defs/usage"}, {"type": "null"}], "description": "Derived: the sum over this run's invocations (the only usage source, X-19); null for a run without invocations."},
     "invocations": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/invocation"}},
     "transcript": {"anyOf": [{"$ref": "common.v1.json#/$defs/transcript_ref"}, {"type": "null"}]},
     "lease": {"anyOf": [{"$ref": "common.v1.json#/$defs/hostres_lease_ref"}, {"type": "null"}]},

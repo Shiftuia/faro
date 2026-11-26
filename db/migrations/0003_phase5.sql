@@ -19,7 +19,7 @@ CREATE TABLE tasks__new (
   source_kind      TEXT NOT NULL CHECK (source_kind IN ('dima', 'randy', 'agent', 'system', 'external')), -- enum: common.v1.json#/$defs/actor_kind
   source_id        TEXT NOT NULL,
   idempotency_key  TEXT NOT NULL,
-  payload_sha256   TEXT NOT NULL CHECK (length(payload_sha256) = 64),
+  submit_sha256   TEXT NOT NULL CHECK (length(submit_sha256) = 64),
   spec_json        TEXT NOT NULL CHECK (json_valid(spec_json)), -- schema: faro/task-spec.v1
   title            TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 200),
   work_type_sha256 TEXT NOT NULL REFERENCES work_types (sha256),
@@ -51,7 +51,7 @@ CREATE TABLE tasks__new (
   CHECK (state IN ('draft', 'cancelled') OR enqueue_seq IS NOT NULL), -- enum: local
   CHECK (pin_model IS NULL OR pin_cli IS NOT NULL)
 ) STRICT;
-INSERT INTO tasks__new (id, seq, source_kind, source_id, idempotency_key, payload_sha256, spec_json, title, work_type_sha256, priority_class, tier, role, exclusive, pin_cli, pin_model, pin_effort, state, pending_intent, outcome_code, outcome_json, current_stage, enqueued_at, enqueue_seq, created_at, updated_at, closed_at) SELECT id, seq, source_kind, source_id, idempotency_key, payload_sha256, spec_json, title, work_type_sha256, priority_class, tier, role, exclusive, pin_cli, pin_model, pin_effort, state, pending_intent, outcome_code, outcome_json, current_stage, enqueued_at, enqueue_seq, created_at, updated_at, closed_at FROM tasks;
+INSERT INTO tasks__new (id, seq, source_kind, source_id, idempotency_key, submit_sha256, spec_json, title, work_type_sha256, priority_class, tier, role, exclusive, pin_cli, pin_model, pin_effort, state, pending_intent, outcome_code, outcome_json, current_stage, enqueued_at, enqueue_seq, created_at, updated_at, closed_at) SELECT id, seq, source_kind, source_id, idempotency_key, submit_sha256, spec_json, title, work_type_sha256, priority_class, tier, role, exclusive, pin_cli, pin_model, pin_effort, state, pending_intent, outcome_code, outcome_json, current_stage, enqueued_at, enqueue_seq, created_at, updated_at, closed_at FROM tasks;
 DROP TABLE tasks;
 ALTER TABLE tasks__new RENAME TO tasks;
 CREATE INDEX tasks_queue ON tasks (priority_class, enqueue_seq) WHERE state = 'queued';
@@ -89,9 +89,9 @@ CREATE TABLE stage_runs__new (
   state            TEXT NOT NULL CHECK (state IN ('waiting', 'starting', 'running', 'stopping', 'succeeded', 'failed', 'stopped')), -- enum: common.v1.json#/$defs/stage_run_state
   created_seq      INTEGER NOT NULL UNIQUE CHECK (created_seq >= 1),
   failure_class    TEXT CHECK (failure_class IN ('limit', 'auth', 'transient', 'stalled', 'lost', 'spawn_error', 'lease_lost', 'budget_exhausted',
-                     'invalid_output', 'protocol_error', 'permission_violation')), -- enum: common.v1.json#/$defs/failure_class
+                     'invalid_output', 'protocol_error', 'permission_violation', 'unreconciled')), -- enum: common.v1.json#/$defs/failure_class
   failure_signature TEXT CHECK (length(failure_signature) = 64),
-  stop_cause       TEXT CHECK (stop_cause IN ('cancel', 'stall', 'budget', 'lease_lost', 'hold', 'steer')), -- enum: common.v1.json#/$defs/stop_cause
+  stop_cause       TEXT CHECK (stop_cause IN ('cancel', 'lease_lost', 'hold', 'steer')), -- enum: common.v1.json#/$defs/stop_cause
   stop_reason      TEXT CHECK (stop_reason IN ('cancel', 'hold', 'steer')), -- enum: common.v1.json#/$defs/stop_reason
   resolved_cli     TEXT CHECK (resolved_cli IN ('claude', 'codex', 'agy')), -- enum: common.v1.json#/$defs/cli
   resolved_model   TEXT,
@@ -106,6 +106,7 @@ CREATE TABLE stage_runs__new (
   cli_version_untested INTEGER NOT NULL DEFAULT 0 CHECK (cli_version_untested IN (0, 1)),
   unit             TEXT UNIQUE,
   run_dir          TEXT UNIQUE,
+  temp_dir         TEXT UNIQUE CHECK (substr(temp_dir, 1, 1) = '/'),
   pid              INTEGER CHECK (pid > 0),
   pid_start_time   INTEGER CHECK (pid_start_time >= 0),
   boot_id          TEXT CHECK (length(boot_id) = 36),
@@ -122,21 +123,11 @@ CREATE TABLE stage_runs__new (
   started_at       TEXT,
   ended_at         TEXT,
   running_s        INTEGER NOT NULL DEFAULT 0 CHECK (running_s >= 0),
-  input_tokens     INTEGER CHECK (input_tokens >= 0),
-  output_tokens    INTEGER CHECK (output_tokens >= 0),
-  cache_read_tokens INTEGER CHECK (cache_read_tokens >= 0),
-  cache_write_tokens INTEGER CHECK (cache_write_tokens >= 0),
-  reasoning_tokens INTEGER CHECK (reasoning_tokens >= 0),
-  cost_usd         REAL CHECK (cost_usd >= 0),
-  usage_partial    INTEGER CHECK (usage_partial IN (0, 1)),
   transcript_path  TEXT CHECK (substr(transcript_path, 1, 1) = '/'),
   transcript_sha256 TEXT CHECK (length(transcript_sha256) = 64),
   transcript_offset_start INTEGER CHECK (transcript_offset_start >= 0),
   transcript_offset_end INTEGER CHECK (transcript_offset_end >= transcript_offset_start),
-  lease_waited_ms  INTEGER CHECK (lease_waited_ms >= 0),
-  lease_held_ms    INTEGER CHECK (lease_held_ms >= 0),
-  lease_cpu_usec   INTEGER CHECK (lease_cpu_usec >= 0),
-  lease_mem_peak_bytes INTEGER CHECK (lease_mem_peak_bytes >= 0),
+  lease_receipt_json TEXT CHECK (json_valid(lease_receipt_json)), -- schema: faro/common.v1#/$defs/hostres_receipt
   result_schema    TEXT CHECK (result_schema IN ('faro/result.research.v1', 'faro/result.report.v1', 'faro/delivery.v1', 'faro/plan.v1',
                      'faro/result.dev.v1', 'faro/result.adr.v1', 'faro/review.v1', 'faro/checks.v1',
                      'faro/integration.v1', 'faro/deploy.v1', 'faro/verify.v1')), -- enum: common.v1.json#/$defs/output_contract
@@ -159,7 +150,7 @@ CREATE TABLE stage_runs__new (
   CHECK ((hostres_lease_id IS NULL) = (hostres_lease_seq IS NULL)),
   CHECK ((checkpoint_ref IS NULL) = (checkpoint_sha IS NULL))
 ) STRICT;
-INSERT INTO stage_runs__new (id, task_id, stage, kind, attempt, state, created_seq, failure_class, failure_signature, stop_cause, stop_reason, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, pid, pid_start_time, boot_id, hostres_session_id, hostres_request_id, hostres_lease_id, hostres_lease_seq, hostres_slice, repo_lease_repo_id, repo_lease_fencing_token, workspace_id, resumed_from, created_at, started_at, ended_at, running_s, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cost_usd, usage_partial, transcript_path, transcript_sha256, transcript_offset_start, transcript_offset_end, lease_waited_ms, lease_held_ms, lease_cpu_usec, lease_mem_peak_bytes, result_schema, result_json, routing_key, tree_sha, checkpoint_ref, checkpoint_sha) SELECT id, task_id, stage, kind, attempt, state, created_seq, failure_class, failure_signature, stop_cause, stop_reason, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, pid, pid_start_time, boot_id, hostres_session_id, hostres_request_id, hostres_lease_id, hostres_lease_seq, hostres_slice, repo_lease_repo_id, repo_lease_fencing_token, workspace_id, resumed_from, created_at, started_at, ended_at, running_s, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cost_usd, usage_partial, transcript_path, transcript_sha256, transcript_offset_start, transcript_offset_end, lease_waited_ms, lease_held_ms, lease_cpu_usec, lease_mem_peak_bytes, result_schema, result_json, routing_key, tree_sha, checkpoint_ref, checkpoint_sha FROM stage_runs;
+INSERT INTO stage_runs__new (id, task_id, stage, kind, attempt, state, created_seq, failure_class, failure_signature, stop_cause, stop_reason, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, temp_dir, pid, pid_start_time, boot_id, hostres_session_id, hostres_request_id, hostres_lease_id, hostres_lease_seq, hostres_slice, repo_lease_repo_id, repo_lease_fencing_token, workspace_id, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_offset_start, transcript_offset_end, lease_receipt_json, result_schema, result_json, routing_key, tree_sha, checkpoint_ref, checkpoint_sha) SELECT id, task_id, stage, kind, attempt, state, created_seq, failure_class, failure_signature, stop_cause, stop_reason, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, temp_dir, pid, pid_start_time, boot_id, hostres_session_id, hostres_request_id, hostres_lease_id, hostres_lease_seq, hostres_slice, repo_lease_repo_id, repo_lease_fencing_token, workspace_id, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_offset_start, transcript_offset_end, lease_receipt_json, result_schema, result_json, routing_key, tree_sha, checkpoint_ref, checkpoint_sha FROM stage_runs;
 DROP TABLE stage_runs;
 ALTER TABLE stage_runs__new RENAME TO stage_runs;
 CREATE INDEX stage_runs_task ON stage_runs (task_id, created_seq);

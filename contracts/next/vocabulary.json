@@ -64,7 +64,6 @@
         "common.v1.json#/$defs/artifact_kind/enum": ["step_log", "junit", "diff", "checkpoint"],
         "common.v1.json#/$defs/notification_template/enum": ["task_event"],
         "common.v1.json#/$defs/hostres_class/enum": ["prod"],
-        "common.v1.json#/$defs/hostres_gpu/enum": ["exclusive"],
         "common.v1.json#/$defs/state_cause/enum": ["held"],
         "common.v1.json#/$defs/auto_default_option/enum": ["reject", "wait_for_main"],
         "wait-reason.v1.json#/$defs/kind/enum": ["draining", "repo_slots", "repo_exclusive", "pin_unavailable", "previous_run_stopping", "main_not_moved"],
@@ -290,14 +289,16 @@
           "self_deploy_verified": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["sha"],
-            "properties": {"sha": {"$ref": "common.v1.json#/$defs/git_sha"}}
+            "required": ["op_id", "sha"],
+            "properties": {"op_id": {"$ref": "common.v1.json#/$defs/uuid"}, "sha": {"$ref": "common.v1.json#/$defs/git_sha"}},
+            "description": "Idempotency key self_deploy:<op_id>, from the marker file (X-9)."
           },
           "self_deploy_rolled_back": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["sha", "cause", "restored_backup"],
+            "required": ["op_id", "sha", "cause", "restored_backup"],
             "properties": {
+              "op_id": {"$ref": "common.v1.json#/$defs/uuid"},
               "sha": {"$ref": "common.v1.json#/$defs/git_sha"},
               "cause": {"enum": ["health_failed", "revision_mismatch", "migration_failed", "start_failed"]},
               "restored_backup": {"type": "boolean"}
@@ -351,8 +352,12 @@
           "self_deploy": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["sha", "phase"],
-            "properties": {"sha": {"$ref": "common.v1.json#/$defs/git_sha"}, "phase": {"enum": ["backup", "install", "swap_restart"]}}
+            "required": ["op_id", "sha"],
+            "properties": {
+              "op_id": {"$ref": "common.v1.json#/$defs/uuid", "description": "= the deploy stage run id; names the marker file and keys the result events."},
+              "sha": {"$ref": "common.v1.json#/$defs/git_sha"}
+            },
+            "description": "X-9: emitted at the deploy stage boundary (no requesting unit runs). Started as the transient unit faro-maint-<op hex>.service outside faro.service: wait for zero active units, stop faro (no write is accepted from here on), offline backup, install, swap, start the new binary (goose, /health, revision); on failure restore the backup and swap back. Writes only self-deploy-<op hex>.json (temp + rename); the binary that starts records self_deploy.verified or .rolled_back from it before it reopens dispatch."
           }
         },
         "common.v1.json#/$defs": {
@@ -787,11 +792,15 @@
               {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["repo_id", "mode", "target_revision", "entrypoint", "timeout_s"],
+                "required": ["repo_id", "mode", "target_revision", "expected_live", "entrypoint", "timeout_s"],
                 "properties": {
                   "repo_id": {"$ref": "common.v1.json#/$defs/repo_id"},
                   "mode": {"enum": ["deploy", "rollback"]},
                   "target_revision": {"$ref": "common.v1.json#/$defs/git_sha"},
+                  "expected_live": {
+                    "anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}],
+                    "description": "X-8. rollback: the revision this task's deploy installed; the rollback runs only if the target still runs it. deploy: null (the predecessor is probed and written to intent.json before the entrypoint)."
+                  },
                   "entrypoint": {"$ref": "common.v1.json#/$defs/argv"},
                   "timeout_s": {"type": "integer", "minimum": 1}
                 }
@@ -843,8 +852,12 @@
           "self_deploy": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["sha", "phase"],
-            "properties": {"sha": {"$ref": "common.v1.json#/$defs/git_sha"}, "phase": {"enum": ["backup", "install", "swap_restart"]}}
+            "required": ["op_id", "sha", "result"],
+            "properties": {
+              "op_id": {"$ref": "common.v1.json#/$defs/uuid"},
+              "sha": {"$ref": "common.v1.json#/$defs/git_sha"},
+              "result": {"enum": ["verified", "rolled_back"]}
+            }
           }
         },
         "api-read.v1.json#/$defs": {
@@ -990,6 +1003,21 @@
         ]
       },
       "merge": {
+        "job.v1.json#/properties": {
+          "repo_leases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["repo_id", "fencing_token"],
+              "properties": {"repo_id": {"$ref": "common.v1.json#/$defs/repo_id"}, "fencing_token": {"$ref": "common.v1.json#/$defs/seq"}}
+            },
+            "description": "X-15: dev.multi integrate holds every target repo lease, acquired in one writer transaction in canonical order; each result is checked against its repo's token. Replaces fencing_token for multi-repo runs."
+          }
+        },
+        "event.v1.json#/$defs/payload/stage_run_admitted/properties": {
+          "repo_leases": {"type": "array", "items": {"$ref": "job.v1.json#/properties/repo_leases/items"}, "description": "X-15: the whole set, each token = this event's seq."}
+        },
         "command.v1.json#/$defs/payload": {
           "post_callback": {
             "type": "object",

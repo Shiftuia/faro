@@ -20,7 +20,10 @@ Checks:
      `-- enum:` marker, and each marked list equals the schema enum at the migration's phase; JSON columns name a schema;
   8. db/queries/*.sql compile against the Ф3 schema, db/queries/next/*.sql against the final one;
   9. contracts/api.v1.yaml: every $ref points at an existing schema location;
- 10. hostres pin: faro's hostres mirror types agree with ~/dev/hostres/contracts/v1 (when that checkout exists).
+ 10. hostres pin (X-10): contracts/hostres/v1 equals PIN.json (and ~/dev/hostres/contracts/v1 when present); every
+     hostres fixture is strict against it; outbound, every faro lease request is a valid pinned lease-request and faro's
+     narrowed request rejects every invalid hostres request; inbound, every hostres fixture projected by ADR-0001 §9
+     validates against faro's projection schemas, unknown values included.
 """
 import copy
 import datetime
@@ -116,6 +119,9 @@ def load_dir(d):
 
 live = load_dir(CONTRACTS)
 nxt = load_dir(CONTRACTS / "next")
+HR_DIR = CONTRACTS / "hostres"
+HV1 = HR_DIR / "v1"
+HOSTRES_DOCS = {p.name: json.loads(p.read_text()) for p in sorted(HV1.glob("*.schema.json"))}
 for where, docs in (("", live), ("next/", nxt)):
     for name, doc in docs.items():
         try:
@@ -198,6 +204,7 @@ def registry_for(docs):
     for name, doc in docs.items():
         r = Resource.from_contents(doc, default_specification=DRAFT202012)
         res += [(doc["$id"], r), ("faro/" + name, r)]
+    res += [(d["$id"], Resource.from_contents(d, default_specification=DRAFT202012)) for d in HOSTRES_DOCS.values()]
     return Registry().with_resources(res)
 
 
@@ -673,40 +680,199 @@ for path, k, v in walk(api):
             fail(f"api.v1.yaml{path}: {v} does not resolve ({e})")
 ok(f"api.v1.yaml: {len(api['paths'])} paths, {n_api} schema refs resolve")
 
-# ---------------------------------------------------------------- 10. hostres pin
-HOSTRES = pathlib.Path(os.environ.get("HOSTRES_CONTRACTS", str(pathlib.Path.home() / "dev/hostres/contracts/v1")))
-if (HOSTRES / "common.schema.json").exists():
-    hc = json.loads((HOSTRES / "common.schema.json").read_text())["$defs"]
-    fc = live["common.v1.json"]["$defs"]
-    pins = [("hostres_wait_reason", "wait_reason", "eq_minus_unknown"), ("hostres_resource", "resource", "eq"),
-            ("hostres_class", "class", "subset"), ("hostres_gpu", "gpu", "subset")]
-    for mine, theirs, rule in pins:
-        a, b = set(fc[mine]["enum"]), set(hc[theirs]["enum"])
-        good = {"eq": a == b, "eq_minus_unknown": a - {"unknown"} == b, "subset": a <= b}[rule]
-        if not good or (theirs == "class" and "interactive" in a):
-            fail(f"hostres pin: common.v1 {mine} {sorted(a)} vs hostres {theirs} {sorted(b)} ({rule})")
-    hres = []
-    for f in HOSTRES.glob("*.schema.json"):
-        d = json.loads(f.read_text())
-        r = Resource.from_contents(d, default_specification=DRAFT202012)
-        hres.append((d["$id"], r))
-    hreg = Registry().with_resources(hres)
-    lr = json.loads((HOSTRES / "lease-request.schema.json").read_text())
-    hv = Draft202012Validator(lr, registry=hreg, format_checker=FORMATS)
-    for p in sorted((CONTRACTS / "examples").glob("hostres.lease-request.*.json")):
-        ex = json.loads(p.read_text())
-        if not ex["valid"]:
-            continue
-        req = {k: v for k, v in ex["instance"].items() if not (k == "wait_timeout_s" and v is None)}
-        req["request_id"] = "0193a1b2-c3d4-7e5f-8a9b-000000000005"
-        errs = list(hv.iter_errors(req))
-        if errs:
-            fail(f"hostres pin: {p.name} + request_id is not a valid hostres lease-request: {errs[0].message[:160]}")
-    for e in hc["end_reason"]["enum"]:
-        pass  # pass-through only; faro maps tombstones to lease_lost (ADR-0001 §9)
-    ok(f"hostres pin: mirror enums and lease requests agree with {HOSTRES}")
+# ---------------------------------------------------------------- 10. hostres pin, both directions (X-10)
+# The vendored contracts/hostres/v1 files are the pin. faro sends requests valid against the pinned lease-request
+# (outbound), and stores what it receives only as explicit projections (inbound): every hostres fixture is projected
+# by the rules below (= ADR-0001 §9) and must validate against faro's projection schema.
+import hashlib  # noqa: E402
+
+pin = json.loads((HR_DIR / "PIN.json").read_text())
+vend = {p.name for p in HV1.glob("*.json")}
+if vend != set(pin["files"]):
+    fail(f"hostres pin: vendored files {sorted(vend ^ set(pin['files']))} differ from PIN.json")
+for name, sha in pin["files"].items():
+    if (HV1 / name).exists() and hashlib.sha256((HV1 / name).read_bytes()).hexdigest() != sha:
+        fail(f"hostres pin: contracts/hostres/v1/{name} was edited (sha256 differs from PIN.json)")
+HR_ROOT = pathlib.Path(os.environ.get("HOSTRES_ROOT", str(pathlib.Path.home() / "dev/hostres")))
+HR_EX = HR_ROOT / "contracts" / "examples"
+if (HR_ROOT / "contracts" / "v1").is_dir():
+    theirs = {p.name: p.read_bytes() for p in (HR_ROOT / "contracts" / "v1").glob("*.schema.json")}
+    drift = sorted(n for n in set(theirs) | vend if n not in theirs or n not in vend or theirs[n] != (HV1 / n).read_bytes())
+    if drift:
+        fail(f"hostres pin: {HR_ROOT}/contracts/v1 moved past pin {pin['commit'][:7]} ({drift}): re-vendor (ADR-0003 §11)")
+    else:
+        ok(f"hostres pin: {len(vend)} vendored schemas equal {HR_ROOT}/contracts/v1 (pin {pin['commit'][:7]})")
 else:
-    print(f"skip hostres pin: {HOSTRES} not found")
+    print(f"skip hostres checkout compare: {HR_ROOT} not found; vendored pin {pin['commit'][:7]} used")
+
+hc = HOSTRES_DOCS["common.schema.json"]["$defs"]
+fc = live["common.v1.json"]["$defs"]
+enum_pins = [("hostres_wait_reason", "wait_reason"), ("hostres_lease_state", "lease_state"), ("hostres_end_reason", "end_reason")]
+for mine, theirs_ in enum_pins:
+    if set(fc[mine]["enum"]) - {"unknown"} != set(hc[theirs_]["enum"]) or "unknown" not in fc[mine]["enum"]:
+        fail(f"hostres pin: common.v1 {mine} must be hostres {theirs_} + unknown")
+if set(fc["hostres_resource"]["enum"]) != set(hc["resource"]["enum"]):
+    fail("hostres pin: common.v1 hostres_resource != hostres resource")
+if set(fc["hostres_wait_ms_by_reason"]["properties"]) - {"unknown"} != set(hc["wait_ms_by_reason"]["properties"]):
+    fail("hostres pin: hostres_wait_ms_by_reason keys must be hostres wait_ms_by_reason keys + unknown")
+for ph in PHASES:
+    pc = PHASE_DOCS[ph]["common.v1.json"]["$defs"]
+    if not set(pc["hostres_class"]["enum"]) <= set(hc["class"]["enum"]) or "interactive" in pc["hostres_class"]["enum"]:
+        fail(f"hostres pin [{ph}]: hostres_class {pc['hostres_class']['enum']} must be a subset of hostres class without interactive")
+    if not set(pc["hostres_gpu"]["enum"]) <= set(hc["gpu"]["enum"]):
+        fail(f"hostres pin [{ph}]: hostres_gpu not a subset of hostres gpu")
+
+HREG = Registry().with_resources([(d["$id"], Resource.from_contents(d, default_specification=DRAFT202012)) for d in HOSTRES_DOCS.values()])
+
+
+def hostres_validator(name):
+    return Draft202012Validator(HOSTRES_DOCS[name], registry=HREG, format_checker=FORMATS)
+
+
+# outbound 1: every lease request in a faro example is a valid pinned hostres lease-request
+lr_v = hostres_validator("lease-request.schema.json")
+n_out = 0
+for d in (CONTRACTS / "examples", CONTRACTS / "next" / "examples"):
+    for p in sorted(d.glob("*.json")):
+        ex = json.loads(p.read_text())
+        reqs = [v for _, k, v in walk(ex["instance"]) if k == "lease_request" and isinstance(v, dict)]
+        if ex["schema"].endswith("/hostres_lease_request"):
+            reqs.append(ex["instance"])
+        for r in reqs:
+            n_out += 1
+            errs = list(lr_v.iter_errors(r))
+            if ex["valid"] and errs:
+                fail(f"hostres pin (outbound): {p.name}: lease request rejected by pinned hostres lease-request: {errs[0].message[:120]}")
+
+# inbound projections (the runtime rule: unknown fields dropped, unknown daemon-sent enum values → unknown)
+WAIT_KEYS = set(hc["wait_ms_by_reason"]["properties"])
+USAGE_KEYS = set(HOSTRES_DOCS["usage-summary.schema.json"]["properties"])
+KNOWN = {k: set(fc[k]["enum"]) for k in ("hostres_wait_reason", "hostres_lease_state", "hostres_end_reason", "hostres_resource")}
+
+
+def p_enum(v, k):
+    return v if v in KNOWN[k] else "unknown"
+
+
+def p_ms(m):
+    out = {}
+    for k, v in m.items():
+        kk = k if k in WAIT_KEYS else "unknown"
+        out[kk] = out.get(kk, 0) + v
+    return out
+
+
+def p_usage(u):
+    return None if u is None else {k: v for k, v in u.items() if k in USAGE_KEYS}
+
+
+def p_wait(w):
+    return {"position": w["position"], "class_position": w["class_position"], "eligible_wait_ms": w["eligible_wait_ms"],
+            "wait_deadline_at": w["wait_deadline_at"], "wait_ms_by_reason": p_ms(w["wait_ms_by_reason"]),
+            "reasons": [{"reason": p_enum(r["reason"], "hostres_wait_reason"),
+                         "resource": r["resource"] if r["resource"] in KNOWN["hostres_resource"] else None,
+                         "short_by": r["short_by"], "blocked_by": r["blocked_by"], "eta_at": r["eta_at"]} for r in w["reasons"]]}
+
+
+def p_receipt(r):
+    return {"lease_id": r["lease_id"], "seq": r["seq"], "state": p_enum(r["state"], "hostres_lease_state"),
+            "end_reason": p_enum(r["end_reason"], "hostres_end_reason"), "waited_ms": r["waited_ms"],
+            "wait_ms_by_reason": p_ms(r["wait_ms_by_reason"]), "held_ms": r["held_ms"], "usage": p_usage(r["usage"])}
+
+
+def p_observation(lv):
+    er = lv.get("end_reason")
+    return {"lease_id": lv["lease_id"], "session_id": lv["session_id"], "state": p_enum(lv["state"], "hostres_lease_state"),
+            "end_reason": None if er is None else p_enum(er, "hostres_end_reason"), "confirmed": "confirmed_at" in lv,
+            "usage": p_usage(lv.get("usage"))}
+
+
+def p_event(e):
+    return {"host_id": e["host_id"], "event_id": e["event_id"], "seq": e["seq"], "kind": e["kind"], "severity": e["severity"],
+            "lease_id": e.get("lease_id")}
+
+
+def settle(receipt, obs):
+    return dict(receipt, state=obs["state"], end_reason=obs["end_reason"] or receipt["end_reason"], usage=obs["usage"])
+
+
+FARO = {k: validator_for(f"faro/common.v1#/$defs/{k}") for k in ("hostres_wait", "hostres_receipt", "hostres_lease_observation", "hostres_event_ref")}
+counts = {"strict": 0, "hostres_wait": 0, "hostres_receipt": 0, "hostres_lease_observation": 0, "hostres_event_ref": 0}
+
+
+def check_projection(kind, obj, where):
+    counts[kind] += 1
+    errs = list(FARO[kind].iter_errors(obj))
+    if errs:
+        fail(f"hostres pin (inbound): {where} → {kind}: {list(errs[0].path)} {errs[0].message[:120]}")
+
+
+if HR_EX.is_dir():
+    fixtures = {}
+    for sd in sorted(x for x in HR_EX.iterdir() if x.is_dir()):
+        schema = sd.name + ".schema.json"
+        if schema not in HOSTRES_DOCS:
+            fail(f"hostres pin: fixture dir {sd.name} has no vendored schema")
+            continue
+        v = hostres_validator(schema)
+        for p in sorted(sd.glob("*.json")):
+            inst = json.loads(p.read_text())
+            bad = list(v.iter_errors(inst))
+            counts["strict"] += 1
+            if p.name.startswith("invalid-") != bool(bad):
+                fail(f"hostres pin (strict): {sd.name}/{p.name} {'accepted' if not bad else 'rejected: ' + bad[0].message[:100]} by the vendored schema")
+            if not p.name.startswith("invalid-"):
+                fixtures.setdefault(sd.name, []).append((p.name, inst))
+    # outbound 2: faro's narrowed request accepts the faro fixtures and rejects every invalid hostres request
+    for ph in ("F3", "F4"):
+        fv = validator_for("faro/common.v1#/$defs/hostres_lease_request", ph)
+        for p in sorted((HR_EX / "lease-request").glob("*.json")):
+            inst = json.loads(p.read_text())
+            acc = not list(fv.iter_errors(inst))
+            if p.name.startswith("invalid-") and acc:
+                fail(f"hostres pin (outbound) [{ph}]: faro accepts lease-request/{p.name}, which hostres rejects")
+            if p.name.startswith("faro-") and inst["class"] in PHASE_DOCS[ph]["common.v1.json"]["$defs"]["hostres_class"]["enum"] and not acc:
+                fail(f"hostres pin (outbound) [{ph}]: faro rejects hostres fixture lease-request/{p.name}")
+            if inst["class"] == "interactive" and acc:
+                fail(f"hostres pin (outbound) [{ph}]: faro accepts an interactive request ({p.name})")
+    for n, w in fixtures.get("wait-status", []):
+        check_projection("hostres_wait", p_wait(w), f"wait-status/{n}")
+    for n, lv in fixtures.get("lease", []):
+        if "wait" in lv:
+            check_projection("hostres_wait", p_wait(lv["wait"]), f"lease/{n}.wait")
+        check_projection("hostres_lease_observation", p_observation(lv), f"lease/{n}")
+    receipts = []
+    for n, r in fixtures.get("release-receipt", []):
+        check_projection("hostres_receipt", p_receipt(r), f"release-receipt/{n}")
+        receipts.append((n, p_receipt(r)))
+    for n, r in receipts:
+        if r["state"] == "draining":
+            for ln, lv in fixtures.get("lease", []):
+                if lv["state"] in ("released", "expired", "revoked") and "usage" in lv:
+                    check_projection("hostres_receipt", settle(r, p_observation(lv)), f"release-receipt/{n} settled by lease/{ln}")
+    for n, e in fixtures.get("event", []):
+        if e["severity"] in ("warning", "alert"):
+            check_projection("hostres_event_ref", p_event(e), f"event/{n}")
+    # unknown values: the pin rejects them strictly, the projection keeps them as `unknown`
+    if fixtures.get("wait-status") and fixtures.get("lease"):
+        w = copy.deepcopy(fixtures["wait-status"][0][1])
+        w["reasons"][0]["reason"] = "reason_from_a_later_minor"
+        w["wait_ms_by_reason"]["reason_from_a_later_minor"] = 5
+        if not list(hostres_validator("wait-status.schema.json").iter_errors(w)):
+            fail("hostres pin: an unknown wait reason passes the vendored schema (expected a strict rejection)")
+        pw = p_wait(w)
+        if pw["reasons"][0]["reason"] != "unknown" or pw["wait_ms_by_reason"].get("unknown", 0) < 5:
+            fail("hostres pin: projection did not map an unknown wait reason to unknown")
+        check_projection("hostres_wait", pw, "wait-status with an unknown reason")
+        lv = copy.deepcopy(fixtures["lease"][0][1])
+        lv["state"], lv["future_field"] = "state_from_a_later_minor", 1
+        check_projection("hostres_lease_observation", p_observation(lv), "lease view with an unknown state and field")
+    ok(f"hostres pin: {counts['strict']} hostres fixtures strict against the pin; outbound {n_out} faro lease requests checked, "
+       f"hostres lease-request fixtures accepted/rejected by faro as hostres does; inbound projections "
+       f"{counts['hostres_wait']} wait, {counts['hostres_receipt']} receipt, {counts['hostres_lease_observation']} lease view, "
+       f"{counts['hostres_event_ref']} event")
+else:
+    print(f"skip hostres fixtures: {HR_EX} not found (outbound check against the vendored pin ran: {n_out} requests)")
 
 print()
 if FAILS:

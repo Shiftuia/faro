@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hostres.invalid/contracts/v1/grant.schema.json",
+  "title": "Grant record (part of a lease in granted or draining)",
+  "description": "Typed values come first; env is the same data rendered as strings for exec. Cross-field invariants (env.HOSTRES_SLICE = slice, thread variables = decimal of threads, HOSTRES_CPU = decimal of the request's cpu_tokens, mem limits present iff cgroup mode and mem_mib > 0) are checked by Go tests, not by this schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["mode", "slice", "cpu_weight", "mem_high_mib", "mem_max_mib", "threads", "env"],
+  "properties": {
+    "mode": { "$ref": "common.schema.json#/$defs/mode" },
+    "slice": { "description": "Lease slice, e.g. res-prod-L<32 hex of lease_id>.slice (ADR-0001 §4). null in slots mode.", "oneOf": [ { "$ref": "common.schema.json#/$defs/unit_name" }, { "type": "null" } ] },
+    "cpu_weight": { "type": ["integer", "null"], "minimum": 1, "maximum": 10000 },
+    "mem_high_mib": { "type": ["integer", "null"], "minimum": 1 },
+    "mem_max_mib": { "type": ["integer", "null"], "minimum": 1 },
+    "threads": { "description": "max(cpu_tokens, 1); the value of the thread variables in env.", "type": "integer", "minimum": 1, "maximum": 256 },
+    "env": {
+      "description": "Environment the holder passes to its processes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["HOSTRES_LEASE", "HOSTRES_CPU", "HOSTRES_GPU", "HOSTRES_ENDPOINT", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_MAX_THREADS"],
+      "properties": {
+        "HOSTRES_LEASE": { "$ref": "common.schema.json#/$defs/lease_id" },
+        "HOSTRES_SLICE": { "$ref": "common.schema.json#/$defs/unit_name" },
+        "HOSTRES_CPU": { "type": "string", "minLength": 1, "maxLength": 3 },
+        "HOSTRES_GPU": { "$ref": "common.schema.json#/$defs/gpu" },
+        "HOSTRES_ENDPOINT": { "$ref": "common.schema.json#/$defs/endpoint" },
+        "OMP_NUM_THREADS": { "type": "string", "minLength": 1, "maxLength": 3 },
+        "OPENBLAS_NUM_THREADS": { "type": "string", "minLength": 1, "maxLength": 3 },
+        "MKL_NUM_THREADS": { "type": "string", "minLength": 1, "maxLength": 3 },
+        "NUMEXPR_MAX_THREADS": { "type": "string", "minLength": 1, "maxLength": 3 }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "mode": { "const": "slots" } } },
+      "then": {
+        "properties": {
+          "slice": { "type": "null" },
+          "cpu_weight": { "type": "null" },
+          "mem_high_mib": { "type": "null" },
+          "mem_max_mib": { "type": "null" },
+          "env": { "not": { "required": ["HOSTRES_SLICE"] } }
+        }
+      },
+      "else": {
+        "properties": {
+          "slice": { "type": "string" },
+          "cpu_weight": { "type": "integer" },
+          "env": { "required": ["HOSTRES_SLICE"] }
+        }
+      }
+    }
+  ]
+}

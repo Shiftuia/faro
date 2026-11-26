@@ -134,6 +134,10 @@
       "then": {"properties": {"payload": {"$ref": "#/$defs/payload/stage_run_stopped"}}}
     },
     {
+      "if": {"properties": {"kind": {"const": "stage_run.lease_observed"}}, "required": ["kind"]},
+      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/stage_run_lease_observed"}}}
+    },
+    {
       "if": {"properties": {"kind": {"const": "command.completed"}}, "required": ["kind"]},
       "then": {"properties": {"payload": {"$ref": "#/$defs/payload/command_completed"}}}
     },
@@ -215,6 +219,7 @@
         "stage_run.succeeded",
         "stage_run.failed",
         "stage_run.stopped",
+        "stage_run.lease_observed",
         "command.completed",
         "command.failed",
         "timer.fired",
@@ -256,8 +261,10 @@
         "unknown_option",
         "stale_run",
         "dependency_cycle",
-        "paused"
-      ]
+        "paused",
+        "stale_attempt"
+      ],
+      "description": "stale_run: the run is not active or not this attempt. stale_attempt: a result from a dispatch attempt older than the outbox row's current attempt (X-1)."
     },
     "command_error": {"enum": ["timeout", "unavailable", "rejected", "not_found", "internal"]},
     "payload": {
@@ -445,9 +452,9 @@
         "required": [
           "unit",
           "run_dir",
-          "pid",
-          "pid_start_time",
-          "boot_id",
+          "recovered",
+          "process",
+          "temp_dir",
           "workspace",
           "lease",
           "lease_waited_ms",
@@ -461,9 +468,24 @@
         "properties": {
           "unit": {"type": "string", "minLength": 1, "maxLength": 255, "description": "`faro-R<32 hex of stage_run_id>.service`."},
           "run_dir": {"$ref": "common.v1.json#/$defs/rel_path"},
-          "pid": {"type": "integer", "minimum": 1},
-          "pid_start_time": {"type": "integer", "minimum": 0},
-          "boot_id": {"type": "string", "format": "uuid"},
+          "recovered": {"type": "boolean", "description": "true when a later dispatch attempt found the unit or its run dir from an earlier attempt (X-1): attach, or report a run that already ended."},
+          "process": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["pid", "pid_start_time", "boot_id"],
+                "properties": {
+                  "pid": {"type": "integer", "minimum": 1},
+                  "pid_start_time": {"type": "integer", "minimum": 0},
+                  "boot_id": {"type": "string", "format": "uuid"}
+                }
+              },
+              {"type": "null"}
+            ],
+            "description": "Main process of the unit; null only when recovered and the unit had already exited (its terminal result follows)."
+          },
+          "temp_dir": {"$ref": "common.v1.json#/$defs/abs_path", "description": "TMPDIR created exclusively for this run, with its owner file (ADR-0004 §9, X-18)."},
           "workspace": {
             "anyOf": [
               {
@@ -492,7 +514,7 @@
           "agent_skills_commit": {"anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}]},
           "artifacts": {"type": "array", "items": {"$ref": "task.v1.json#/$defs/artifact_new"}}
         },
-        "description": "Worker report after Prepare (workspace, prompt, hostres lease, unit) and spawn. Result of start_job (causation = command id)."
+        "description": "Worker report after Prepare (workspace, prompt, hostres lease, unit) and spawn, or after attaching to the unit of an earlier attempt. Result of start_job (causation = command id and attempt). Accepted in `starting`, and in `stopping` (it records the unit; the stop goes on)."
       },
       "stage_run_succeeded": {
         "type": "object",
@@ -503,7 +525,6 @@
           "routing_key",
           "tree_sha",
           "running_s",
-          "usage",
           "invocations",
           "artifacts",
           "transcript",
@@ -515,11 +536,7 @@
           "routing_key": {"$ref": "common.v1.json#/$defs/stage_outcome"},
           "tree_sha": {"anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}]},
           "running_s": {"type": "integer", "minimum": 0, "description": "Time in `running` only (FR-38)."},
-          "usage": {
-            "anyOf": [{"$ref": "common.v1.json#/$defs/usage"}, {"type": "null"}],
-            "description": "Sum over invocations; null for faro stages."
-          },
-          "invocations": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/invocation"}},
+          "invocations": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/invocation"}, "description": "The only source of agent usage: run, stage and task totals are sums over invocation rows (X-19). Each invocation's stdout/stderr refs become its cli_stdout/cli_stderr artifact rows; `artifacts` lists only the other files."},
           "artifacts": {"type": "array", "items": {"$ref": "task.v1.json#/$defs/artifact_new"}},
           "transcript": {"anyOf": [{"$ref": "common.v1.json#/$defs/transcript_ref"}, {"type": "null"}]},
           "lease_receipt": {"anyOf": [{"$ref": "common.v1.json#/$defs/hostres_receipt"}, {"type": "null"}]}
@@ -534,7 +551,6 @@
           "signature",
           "details",
           "running_s",
-          "usage",
           "invocations",
           "artifacts",
           "transcript",
@@ -571,11 +587,7 @@
             }
           },
           "running_s": {"type": "integer", "minimum": 0, "description": "Time in `running` only (FR-38)."},
-          "usage": {
-            "anyOf": [{"$ref": "common.v1.json#/$defs/usage"}, {"type": "null"}],
-            "description": "Sum over invocations; null for faro stages."
-          },
-          "invocations": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/invocation"}},
+          "invocations": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/invocation"}, "description": "The only source of agent usage: run, stage and task totals are sums over invocation rows (X-19). Each invocation's stdout/stderr refs become its cli_stdout/cli_stderr artifact rows; `artifacts` lists only the other files."},
           "artifacts": {"type": "array", "items": {"$ref": "task.v1.json#/$defs/artifact_new"}},
           "transcript": {"anyOf": [{"$ref": "common.v1.json#/$defs/transcript_ref"}, {"type": "null"}]},
           "lease_receipt": {"anyOf": [{"$ref": "common.v1.json#/$defs/hostres_receipt"}, {"type": "null"}]}
@@ -585,19 +597,22 @@
       "stage_run_stopped": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["stop_reason", "running_s", "usage", "invocations", "artifacts", "transcript", "lease_receipt"],
+        "required": ["stop_reason", "running_s", "invocations", "artifacts", "transcript", "lease_receipt"],
         "properties": {
           "stop_reason": {"$ref": "common.v1.json#/$defs/stop_reason"},
           "running_s": {"type": "integer", "minimum": 0, "description": "Time in `running` only (FR-38)."},
-          "usage": {
-            "anyOf": [{"$ref": "common.v1.json#/$defs/usage"}, {"type": "null"}],
-            "description": "Sum over invocations; null for faro stages."
-          },
-          "invocations": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/invocation"}},
+          "invocations": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/invocation"}, "description": "The only source of agent usage: run, stage and task totals are sums over invocation rows (X-19). Each invocation's stdout/stderr refs become its cli_stdout/cli_stderr artifact rows; `artifacts` lists only the other files."},
           "artifacts": {"type": "array", "items": {"$ref": "task.v1.json#/$defs/artifact_new"}},
           "transcript": {"anyOf": [{"$ref": "common.v1.json#/$defs/transcript_ref"}, {"type": "null"}]},
           "lease_receipt": {"anyOf": [{"$ref": "common.v1.json#/$defs/hostres_receipt"}, {"type": "null"}]}
         }
+      },
+      "stage_run_lease_observed": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["lease"],
+        "properties": {"lease": {"$ref": "common.v1.json#/$defs/hostres_lease_observation"}},
+        "description": "From the leases component (lease long-poll, tombstone, session_ended reconcile) for the run's lease; idempotency key `lease:<lease_id>:<state>`. core/task: an active run whose lease left `granted` for a reason that is not faro's own release (or `unknown`) → stage_run.stop_requested(lease_lost) + stop_job in this transaction (X-3); a terminal run whose receipt is `draining` → the receipt's state, end_reason and usage are settled (X-10); anything else → event.rejected(stale_run)."
       },
       "command_completed": {
         "type": "object",
@@ -608,12 +623,8 @@
           "kind": {"$ref": "command.v1.json#/$defs/kind"},
           "result": {"type": "object"}
         },
-        "description": "Result of a command other than start_job; `result` per kind below.",
+        "description": "Result of remove_workspace, run_maintenance or send_notification. start_job and stop_job report stage_run.* events instead (ADR-0001 §3).",
         "allOf": [
-          {
-            "if": {"properties": {"kind": {"const": "stop_job"}}},
-            "then": {"properties": {"result": {"$ref": "#/$defs/command_result/stop_job"}}}
-          },
           {
             "if": {"properties": {"kind": {"const": "remove_workspace"}}},
             "then": {"properties": {"result": {"$ref": "#/$defs/command_result/remove_workspace"}}}
@@ -656,9 +667,10 @@
       "config_applied": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["config_sha256", "faro_revision", "work_types", "accounts", "repos", "roles", "agent_skills_commit"],
+        "required": ["config_sha256", "config", "faro_revision", "work_types", "accounts", "repos", "roles", "agent_skills_commit"],
         "properties": {
           "config_sha256": {"$ref": "common.v1.json#/$defs/sha256"},
+          "config": {"$ref": "config.v1.json", "description": "The whole validated config (secrets are files, never values), so a replay applies the exact snapshot (X-17)."},
           "faro_revision": {"$ref": "common.v1.json#/$defs/git_sha"},
           "work_types": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/work_type_ref"}},
           "accounts": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/account_id"}},
@@ -677,23 +689,9 @@
           "kind": {"$ref": "common.v1.json#/$defs/alert_kind"},
           "subject": {"type": "string", "minLength": 1, "maxLength": 256},
           "severity": {"enum": ["warning", "alert"]},
-          "hostres_event": {
-            "anyOf": [
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["seq", "kind", "severity"],
-                "properties": {
-                  "seq": {"$ref": "common.v1.json#/$defs/seq"},
-                  "kind": {"type": "string", "minLength": 1, "maxLength": 64, "description": "hostres event kind, passed through."},
-                  "severity": {"enum": ["warning", "alert"]}
-                }
-              },
-              {"type": "null"}
-            ]
-          }
+          "hostres_event": {"anyOf": [{"$ref": "common.v1.json#/$defs/hostres_event_ref"}, {"type": "null"}]}
         },
-        "description": "From the engine health checker or the hostres /v1/events subscriber (warning and alert severities)."
+        "description": "From the engine health checker, or from the hostres /v1/events subscriber for warning and alert severities with idempotency key `hostres:<host_id>:<event_id>`; the subscriber cursor is max(hostres_event.seq) of these events, so it commits with the ingestion (X-14)."
       },
       "alert_cleared": {
         "type": "object",
@@ -813,15 +811,6 @@
       }
     },
     "command_result": {
-      "stop_job": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["stage_run_id", "signalled"],
-        "properties": {
-          "stage_run_id": {"$ref": "common.v1.json#/$defs/uuid"},
-          "signalled": {"type": "boolean", "description": "false when the unit was already inactive."}
-        }
-      },
       "remove_workspace": {
         "type": "object",
         "additionalProperties": false,
@@ -899,6 +888,7 @@
     "stage_run.succeeded": "input",
     "stage_run.failed": "input",
     "stage_run.stopped": "input",
+    "stage_run.lease_observed": "input",
     "command.completed": "input",
     "command.failed": "input",
     "timer.fired": "input",

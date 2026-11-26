@@ -111,10 +111,12 @@
         "budget_exhausted",
         "invalid_output",
         "protocol_error",
-        "permission_violation"
-      ]
+        "permission_violation",
+        "unreconciled"
+      ],
+      "description": "unreconciled: a side effect may have happened and its probe cannot decide (ADR-0001 §15); always a failure gate."
     },
-    "stop_cause": {"enum": ["cancel", "stall", "budget", "lease_lost"]},
+    "stop_cause": {"enum": ["cancel", "lease_lost"], "description": "Stops that faro requests. Stall, wall budget and exit grace are enforced inside the unit by `faro worker exec` (ADR-0004 §1) and end as failure classes."},
     "stop_reason": {"enum": ["cancel"]},
     "pending_intent": {"enum": ["cancel"]},
     "permission": {"enum": ["ro", "web"]},
@@ -155,7 +157,7 @@
     "artifact_kind": {"enum": ["cli_stdout", "cli_stderr", "prompt", "result", "document", "manifest"]},
     "notification_template": {"enum": ["gate_opened", "gate_reminder", "alert"]},
     "hostres_class": {"enum": ["work"]},
-    "hostres_gpu": {"enum": ["none"]},
+    "hostres_gpu": {"enum": ["none", "exclusive"], "description": "A stage or repo-contract step that may use the GPU declares exclusive up front; there are no child leases (hostres X-4)."},
     "hostres_wait_reason": {
       "enum": [
         "daemon_recovering",
@@ -308,32 +310,21 @@
       "description": "One CLI process of a stage run: initial, the one repair turn after invalid output, or a resume (ADR-0001 §6)."
     },
     "hostres_lease_request": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["class", "cpu_tokens", "mem_mib", "gpu", "profile_key", "wait_timeout_s"],
+      "allOf": [{"$ref": "https://hostres.invalid/contracts/v1/lease-request.schema.json"}],
+      "required": ["wait_timeout_s"],
       "properties": {
         "class": {"$ref": "#/$defs/hostres_class"},
-        "cpu_tokens": {"type": "integer", "minimum": 0, "maximum": 256},
-        "mem_mib": {"type": "integer", "minimum": 0, "maximum": 1048576},
         "gpu": {"$ref": "#/$defs/hostres_gpu"},
-        "profile_key": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200,
-          "description": "`faro:<repo|none>:<stage>[:<step>]`; opaque to hostres."
-        },
-        "max_hold_s": {"type": "integer", "minimum": 1, "maximum": 604800, "description": "ETA and hold_overdue alert only; never enforced."},
-        "wait_timeout_s": {"type": "null", "description": "faro always waits without bound (hostres client-integration §1)."},
-        "holder_label": {"$ref": "#/$defs/label"}
+        "wait_timeout_s": {"type": "null", "description": "faro always waits without bound and cancels by request (hostres client-integration §0–§1)."}
       },
-      "description": "Mirror of hostres.v1 lease-request without request_id (the worker adds request_id = start_job command id). scripts/validate_contracts.py checks it against ~/dev/hostres/contracts/v1 when present."
+      "description": "The pinned hostres.v1 lease-request (contracts/hostres/v1, PIN.json) narrowed by faro's rules: class work (Ф4 prod, never interactive), gpu none|exclusive, wait_timeout_s explicitly null. Built once by core with request_id = the start_job command id, stored in the start_job payload before the first submit, and replayed byte for byte (X-10, X-12). No faro mirror of the hostres fields exists."
     },
     "hostres_lease_ref": {
       "type": "object",
       "additionalProperties": false,
       "required": ["session_id", "request_id", "lease_id", "seq", "slice"],
       "properties": {
-        "session_id": {"$ref": "#/$defs/uuid"},
+        "session_id": {"$ref": "#/$defs/uuid", "description": "The hostres session that submitted the request; a request_id means nothing in another session."},
         "request_id": {
           "type": "string",
           "minLength": 1,
@@ -349,56 +340,74 @@
       },
       "description": "faro's client-side record of a hostres.v1 lease."
     },
+    "hostres_lease_state": {
+      "enum": ["queued", "granted", "draining", "released", "expired", "cancelled", "timed_out", "rejected", "revoked", "unknown"],
+      "description": "Projection of hostres lease_state; a value the pin does not know decodes as `unknown` (hostres contracts README, unknown values)."
+    },
+    "hostres_end_reason": {
+      "enum": [
+        "client_release",
+        "client_cancel",
+        "session_closed",
+        "session_expired",
+        "wait_timeout",
+        "host_reboot",
+        "operator_revoke",
+        "infeasible",
+        "class_not_allowed",
+        "unknown"
+      ],
+      "description": "Projection of hostres end_reason; unknown → `unknown`, and faro acts on the state."
+    },
+    "hostres_wait_ms_by_reason": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "daemon_recovering": {"type": "integer", "minimum": 0},
+        "enforcement_unavailable": {"type": "integer", "minimum": 0},
+        "class_paused": {"type": "integer", "minimum": 0},
+        "interactive_tenant_limit": {"type": "integer", "minimum": 0},
+        "reserved_for_earlier": {"type": "integer", "minimum": 0},
+        "gpu_held": {"type": "integer", "minimum": 0},
+        "gpu_lock_delay": {"type": "integer", "minimum": 0},
+        "cpu_capacity": {"type": "integer", "minimum": 0},
+        "mem_capacity": {"type": "integer", "minimum": 0},
+        "mem_live_floor": {"type": "integer", "minimum": 0},
+        "unknown": {"type": "integer", "minimum": 0, "description": "Sum of the keys the pin does not know."}
+      },
+      "description": "Projection of hostres wait_ms_by_reason. Absent key = 0."
+    },
+    "hostres_usage": {
+      "anyOf": [{"$ref": "https://hostres.invalid/contracts/v1/usage-summary.schema.json"}, {"type": "null"}],
+      "description": "hostres usage-summary as pinned (it has no daemon-sent enum, so the projection only drops unknown fields); null while unknown."
+    },
     "hostres_receipt": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "lease_id",
-        "seq",
-        "waited_ms",
-        "wait_ms_by_reason",
-        "held_ms",
-        "sampled",
-        "cpu_usec",
-        "mem_peak_bytes",
-        "mem_high_events"
-      ],
+      "required": ["lease_id", "seq", "state", "end_reason", "waited_ms", "wait_ms_by_reason", "held_ms", "usage"],
       "properties": {
         "lease_id": {"$ref": "#/$defs/uuid"},
         "seq": {"$ref": "#/$defs/seq"},
+        "state": {"$ref": "#/$defs/hostres_lease_state", "description": "released, cancelled or draining from the release reply; released, expired or revoked once a draining receipt settles."},
+        "end_reason": {"$ref": "#/$defs/hostres_end_reason"},
         "waited_ms": {"type": "integer", "minimum": 0},
-        "wait_ms_by_reason": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [],
-          "properties": {
-            "daemon_recovering": {"type": "integer", "minimum": 0},
-            "enforcement_unavailable": {"type": "integer", "minimum": 0},
-            "class_paused": {"type": "integer", "minimum": 0},
-            "interactive_tenant_limit": {"type": "integer", "minimum": 0},
-            "reserved_for_earlier": {"type": "integer", "minimum": 0},
-            "gpu_held": {"type": "integer", "minimum": 0},
-            "gpu_lock_delay": {"type": "integer", "minimum": 0},
-            "cpu_capacity": {"type": "integer", "minimum": 0},
-            "mem_capacity": {"type": "integer", "minimum": 0},
-            "mem_live_floor": {"type": "integer", "minimum": 0}
-          }
-        },
+        "wait_ms_by_reason": {"$ref": "#/$defs/hostres_wait_ms_by_reason"},
         "held_ms": {"type": ["integer", "null"], "minimum": 0},
-        "sampled": {"type": "boolean"},
-        "cpu_usec": {"type": ["integer", "null"], "minimum": 0},
-        "mem_peak_bytes": {"type": ["integer", "null"], "minimum": 0},
-        "mem_high_events": {"type": ["integer", "null"], "minimum": 0}
+        "usage": {"$ref": "#/$defs/hostres_usage"}
       },
-      "description": "Subset of the hostres release-receipt and usage-summary (hostres ADR-0001 §14). Usage is null while the slice was still draining at release."
+      "description": "Projection of the hostres release-receipt (outcome and replay dropped). A `draining` receipt has usage null; the final usage arrives by stage_run.lease_observed when the lease ends, and only state, end_reason and usage change (X-10)."
     },
     "hostres_wait": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["position", "class_position", "reasons"],
+      "required": ["position", "class_position", "eligible_wait_ms", "wait_deadline_at", "wait_ms_by_reason", "reasons"],
       "properties": {
-        "position": {"type": ["integer", "null"], "minimum": 1},
-        "class_position": {"type": ["integer", "null"], "minimum": 1},
+        "position": {"type": "integer", "minimum": 1},
+        "class_position": {"type": "integer", "minimum": 1},
+        "eligible_wait_ms": {"type": "integer", "minimum": 0},
+        "wait_deadline_at": {"anyOf": [{"$ref": "#/$defs/timestamp"}, {"type": "null"}]},
+        "wait_ms_by_reason": {"$ref": "#/$defs/hostres_wait_ms_by_reason"},
         "reasons": {
           "type": "array",
           "items": {
@@ -410,13 +419,41 @@
               "resource": {"anyOf": [{"$ref": "#/$defs/hostres_resource"}, {"type": "null"}]},
               "short_by": {"type": ["integer", "null"], "minimum": 1},
               "blocked_by": {"type": "array", "items": {"$ref": "#/$defs/uuid"}},
-              "eta_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]}
+              "eta_at": {"anyOf": [{"$ref": "#/$defs/timestamp"}, {"type": "null"}]}
             }
           },
           "minItems": 1
         }
       },
-      "description": "hostres wait status passed through, not re-modelled; an enum value faro does not know decodes as `unknown` (hostres minor versions may add reasons)."
+      "description": "Projection of hostres wait-status: every field kept; an unknown reason → `unknown` (keep waiting), unknown wait_ms_by_reason keys summed into `unknown`, unknown fields dropped. Checked against every hostres wait fixture by scripts/validate_contracts.py §10."
+    },
+    "hostres_lease_observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lease_id", "session_id", "state", "end_reason", "confirmed", "usage"],
+      "properties": {
+        "lease_id": {"$ref": "#/$defs/uuid"},
+        "session_id": {"$ref": "#/$defs/uuid"},
+        "state": {"$ref": "#/$defs/hostres_lease_state"},
+        "end_reason": {"anyOf": [{"$ref": "#/$defs/hostres_end_reason"}, {"type": "null"}]},
+        "confirmed": {"type": "boolean", "description": "The lease view has confirmed_at: a payload was started under it (hostres exec)."},
+        "usage": {"$ref": "#/$defs/hostres_usage"}
+      },
+      "description": "Projection of a hostres lease view (GET /v1/leases/{id}, a replay, or a tombstone), as reported by the leases component."
+    },
+    "hostres_event_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host_id", "event_id", "seq", "kind", "severity", "lease_id"],
+      "properties": {
+        "host_id": {"type": "string", "format": "hostname", "minLength": 1, "maxLength": 63},
+        "event_id": {"$ref": "#/$defs/uuid"},
+        "seq": {"$ref": "#/$defs/seq", "description": "hostres event seq: the subscriber cursor only (a hostres restore re-issues seq)."},
+        "kind": {"type": "string", "minLength": 1, "maxLength": 64, "description": "hostres event kind, passed through; an unknown kind with warning/alert severity is still forwarded."},
+        "severity": {"enum": ["warning", "alert"]},
+        "lease_id": {"anyOf": [{"$ref": "#/$defs/uuid"}, {"type": "null"}]}
+      },
+      "description": "Projection of a hostres event. (host_id, event_id) is its identity: the importing input's idempotency key is `hostres:<host_id>:<event_id>` (X-14)."
     }
   },
   "x-faro-semantic-rules": [

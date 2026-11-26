@@ -22,7 +22,7 @@ files in one commit with the generated types and every `exhaustive` switch, and 
 ## Live files (Ф3)
 | schema | what | source in docs |
 |---|---|---|
-| `common.v1` | ids, every shared Ф3 enum, value objects (usage, invocation, transcript pointer, hostres mirror types) | all |
+| `common.v1` | ids, every shared Ф3 enum, value objects (usage, invocation, transcript pointer); the faro-narrowed hostres request and the hostres projections | all |
 | `task-spec.v1` | intake request (shape only; per-type rules are in the declaration, F-21) | ADR-0002 §2, §7 |
 | `task.v1` | task record (read model); `$defs`: summary, dep, comment, artifact | ADR-0002 §2, §6 |
 | `stage-run.v1` | stage-run record incl. invocations, usage, transcript pointer, lease receipt | ADR-0001 §5, §6b |
@@ -59,8 +59,16 @@ files in one commit with the generated types and every `exhaustive` switch, and 
   the migration that widens the CHECK, and every switch. Phase additions are planned in `next/vocabulary.json`.
 - Removing or retyping a field, or tightening a constraint, is a new major (`<name>.v2`) served next to `v1`.
   Stored JSON keeps its original schema; readers dispatch on the stored schema id.
-- `hostres.v1` is owned by `~/dev/hostres`. faro mirrors only its client side (`common.v1` `hostres_*`), and the
-  validator pins the mirror against `~/dev/hostres/contracts/v1` when that checkout exists.
+- `hostres.v1` is owned by `~/dev/hostres` and vendored byte for byte in `hostres/v1/` at the commit in
+  `hostres/PIN.json` (never edited here; re-vendor = copy + new pin in one commit). faro has no mirror of it:
+  - **sent:** `common.v1` `hostres_lease_request` is the pinned `lease-request.schema.json` (`$ref` by its `$id`)
+    narrowed by faro's rules (class, gpu, `wait_timeout_s: null`);
+  - **received:** faro stores only explicit projections (`hostres_wait`, `hostres_receipt`, `hostres_lease_observation`,
+    `hostres_event_ref`): unknown fields dropped, an unknown daemon-sent enum value → `unknown`, unknown
+    `wait_ms_by_reason` keys summed into `unknown` (ADR-0001 §9);
+  - the validator (§10) checks the pin's sha256 values, that `~/dev/hostres/contracts/v1` still equals the pin, every
+    hostres fixture strictly, every faro lease request against the pin, every invalid hostres request against faro's
+    narrowed schema, and every hostres fixture projected against faro's projections (X-10).
 
 ## Agent-facing profile (agent stage results)
 Only agent outputs carry `"x-faro-agent-facing": true` (Ф3: `result.research`, `result.report`; later `plan`,
