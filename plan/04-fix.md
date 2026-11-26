@@ -64,3 +64,7 @@
 - AC-4: there are no yield or borrow artefacts in faro. Show the grep.
 - AC-5: a worked routing example in ADR-0001 §7. One Claude account has pools `weekly-all` (applies to all) and `weekly-fable` (applies to `claude-fable-*`), and `weekly-fable` is below its reserve. Show that Opus is eligible and Fable is not, and what `/v1/routing` returns.
 - AC-6: there is no Go code; everything is committed and pushed; nothing outside the repo was changed.
+
+## Addendum (Randy, after hostres step 04 landed at 899e1f7)
+- hostres is fixed: read `~/dev/hostres/docs/adr/0001-hostres-architecture.md`, `contracts/`, and **`docs/client-integration.md` §1**. That section lists exactly what faro must change on its side (H-29): lease_id is a UUID known at enqueue, fencing_token = lease seq, no slice pattern, no per-lease ttl_s/preemptible, add profile_key and max_hold_s, contract id `hostres.v1`, endpoint `format: uri`. Apply all of it.
+- Accepted hostres defaults: faro session TTL 300 s; hostres alerts reach faro via `/v1/events` from Ф3; queue order inside a class is FIFO by lease seq (no aging score).
