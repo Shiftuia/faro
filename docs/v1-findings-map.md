@@ -1,6 +1,6 @@
 # v1 findings → faro
 
-Status: proposed (step 01; references updated in step 04, every row still mapped). Every finding about v1 (`~/dev/shuffler` at `0efaa33`) maps either to what prevents it in faro, or to `dropped` with a reason.
+Status: proposed (step 01; references updated in steps 04 and 06, every row still mapped; rows that point at FR-4–FR-8, FR-24, FR-32–FR-35 and FR-49–FR-64 are now delivered by Ф4 or later). Every finding about v1 (`~/dev/shuffler` at `0efaa33`) maps either to what prevents it in faro, or to `dropped` with a reason.
 
 Sources:
 - B1–B19 and R1–R14: architecture review, plus their status in the current-state note §5.
@@ -25,7 +25,7 @@ FR/NFR numbers refer to [PROJECT_SPEC](PROJECT_SPEC.md). A1 means [ADR-0001](adr
 | B10 | card steps silently skipped on OSError | FR-49 + NFR-4: a step error is a typed `infra` result, never a skip |
 | B11 | systemctl failure prunes a live marker | A1 §5: liveness from unit state + (pid, start time, boot id); a query error keeps the run and alerts; `lost` only when the run dir has no terminal event and no exit.json (A4 §1) |
 | B12 | `git fetch` without timeout | NFR-15: every subprocess has a timeout (`gitx`, `sysexec`) |
-| B13 | `holds_permit` trusts stale ticket JSON | the repo lease is a DB row fenced by a writer seq (FR-25); host leases belong to a heartbeated hostres session and are fenced by lease seq (FR-45, A1 §9); NFR-13 |
+| B13 | `holds_permit` trusts stale ticket JSON | the repo lease is two `stage_runs` columns under a partial unique index, fenced by a writer seq (FR-25); host leases belong to a heartbeated hostres session and are fenced by lease seq (FR-45, A1 §9); NFR-13 |
 | B14 | cooldown cleared from stale usage data | FR-33: cleared only by provider reset or a snapshot collected after the cooldown |
 | B15 | docker grant forgeable through env | FR-62: deploy is a faro stage driven by a typed grant; agents get no docker or deploy access, enforced by tool allowlists, `InaccessiblePaths=/run/docker.sock` and a refusing docker shim (WT §1.3, A4 §7) |
 | B16 | `steer:` from any author | FR-7: steer only from `dima`/`randy`, typed comment kind |
@@ -63,10 +63,10 @@ FR/NFR numbers refer to [PROJECT_SPEC](PROJECT_SPEC.md). A1 means [ADR-0001](adr
 | N7 | PID-keyed wait files leak; scope files and locks never pruned | no PID-keyed files; FR-83 GC covers all faro roots |
 | N8 | `suite_runs.repo` unreliable; `stage_events.repo` NULL | A2 §2: `repo_id` from a registry, foreign keys (NFR-3) |
 | N9 | timeline shows `queued` for un-assigned cards | the timeline is computed from the one event log (FR-71); no external board to drift |
-| N10 | log lines without timestamps; noisy `recovered` rows; 3.7 MB export rewritten every minute | FR-90 (JSON logs with ts and ids), NFR-12; health is computed, not appended; API + SSE instead of a rewritten file (FR-74) |
+| N10 | log lines without timestamps; noisy `recovered` rows; 3.7 MB export rewritten every minute | FR-90 (JSON logs with ts and ids), NFR-12; health is computed, not appended; an API read by seq instead of a rewritten file (FR-74) |
 | N11 | orphan temp files in export dir | FR-83 GC sweeps faro temp files; no export files (FR-74) |
 | N12 | dead tables and duplicated columns | NFR-3: goose migrations; tables only with a named owner |
-| N13 | temporary `cpu_tokens=12` with no expiry | FR-84: switches carry `expires_at` and alert on expiry |
+| N13 | temporary `cpu_tokens=12` with no expiry | FR-84: switches carry `expires_at` and notify on expiry |
 
 ## Chat issues 1–18
 | # | issue | prevented by |
@@ -74,13 +74,13 @@ FR/NFR numbers refer to [PROJECT_SPEC](PROJECT_SPEC.md). A1 means [ADR-0001](adr
 | 1 | landed card re-dispatched after deploy | FR-61; WT §1.5 (loader rejects edges back to agent stages); runtime guard in core/task and the already-on-main check in integrate (F-7, FR-59) |
 | 2 | red-tree guard + unparsed red = stuck card | FR-51, FR-52 (audited `allow-rerun`), FR-50 (JUnit) |
 | 3 | no hold for a running card | FR-77; A2 §3 `held` |
-| 4 | per-card TMPDIR breakage | faro-owned `TMPDIR` per run on a short on-disk root, inode fallback, `chmod -R u+w` before GC (A4 §9); per-repo temp root from the repo contract (NFR-16); GC (FR-83) |
+| 4 | per-card TMPDIR breakage | faro-owned `TMPDIR` per run on a short on-disk root, inode fallback, `chmod -R u+w` before GC (A4 §6); per-repo temp root from the repo contract (NFR-16); GC (FR-83) |
 | 5 | manual complete keeps the wake subscription | dropped: there are no subscriptions; notify reacts to events (FR-68) |
 | 6 | flakes (shuffler, HQ, Studio) | faro's own tests: NFR-8. Other repos' flakes: dropped as faro scope (repo work); faro keeps no-retry plus the signature breaker (FR-39) and no-skip (FR-55) |
 | 7 | Studio suite > 3 × `expected_seconds` | FR-56: declared `timeout_s` per step; `overrun` opens a gate instead of livelocking |
 | 8 | Studio tests escape admission | FR-40 |
 | 9 | S wall cap counts e2e time | FR-38 |
-| 10 | host crash lost sessions | FR-36 (session id assigned before launch); agents survive a faro restart and are collected from the run dir (A4 §1); checkpoint refs (A4 §6); `lost` → resume (A1 §6) |
+| 10 | host crash lost sessions | FR-36 (session id assigned before launch); agents survive a faro restart and are collected from the run dir (A4 §1); checkpoint refs (A4 §Later, Ф4); `lost` → resume (A1 §6) |
 | 11 | spend accounting | FR-72 (per invocation, partial when no terminal event), FR-73, FR-98 |
 | 12 | priority inversion / 10-of-8 running | FR-22, FR-23, FR-27: one deterministic scheduler and one slot counter |
 | 13 | bottleneck card owning a shared fix | dropped: planning practice, not executor behaviour; typed deps (FR-4) make the wait visible |
@@ -95,7 +95,7 @@ FR/NFR numbers refer to [PROJECT_SPEC](PROJECT_SPEC.md). A1 means [ADR-0001](adr
 |---|---|---|
 | E1 | 19 open cards without front-matter or `## Do` | FR-1 (schema at intake); FR-85 (imported as `needs_rewrite` drafts) |
 | E2 | 6 cards carry prose `docker-allow:` grants | A2 §2 typed `grants`; FR-62 |
-| E3 | 32 `ready` cards unassigned, ideas mixed with work | FR-8 `draft` never scheduled; ideas live in the vault (A2 §1) |
+| E3 | 32 `ready` cards unassigned, ideas mixed with work | FR-8 `draft` never scheduled (Ф4); ideas live in the vault (A2 §1) |
 | E4 | missing chain links (Grandma June, Warpgate, test.sh editors) | dropped as a planning gap; FR-4 typed deps and FR-85 import of links are the tools |
 | E5 | duplicate cards (t_94244731≈t_ae830e66, t_728bbaef≈t_23d05bfd, …) | dropped: planning hygiene. FR-3 only stops machine duplicates |
 | E6 | contradicting requirements (feature freeze vs t_40cf3c34 and others) | dropped: process; resolved by plan §7 |
@@ -107,7 +107,7 @@ FR/NFR numbers refer to [PROJECT_SPEC](PROJECT_SPEC.md). A1 means [ADR-0001](adr
 | E12 | t_c386b469 suite capacity raised, then reverted (timing reds) | capacity is a hostres switch with actor and reason (FR-84, FR-45); dropped as a code defect |
 | E13 | t_e0e79c10 worktree guard broke deploys and multi-repo | deploy is a faro stage (FR-62); multi-repo is a declared workspace kind (WT `worktree-set`) |
 | E14 | t_346ffa07 live-checkout detector false positives | agents never write live checkouts: read-only unit paths (A4 §7) and a post-run HEAD/status compare (FR-58); NFR-5 (no time-window attribution) |
-| E15 | t_7e14adf1 TMPDIR move broke ~13 Studio cards | NFR-16: temp root from the repo contract; faro-owned run temp dir (A4 §9) |
+| E15 | t_7e14adf1 TMPDIR move broke ~13 Studio cards | NFR-16: temp root from the repo contract; faro-owned run temp dir (A4 §6) |
 | E16 | t_d3b427ba / t_72e2cbb9 lane choices reversed | dropped: routing decisions, not defects; routing as data (FR-31) |
 | E17 | t_357c2799 / t_890b8bce stuck same-tree reds, manual DB edit | FR-51–FR-53 |
 | E18 | t_a63587cb introduced its own flaky test | NFR-8 |
