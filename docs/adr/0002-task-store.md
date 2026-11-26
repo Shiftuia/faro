@@ -124,10 +124,10 @@ Intake validates against `task-spec.v1` and rejects unknown fields (FR-1). `idem
 | `GET /v1/insights/{name}` | saved queries: failure rate, waits, cost (FR-73) |
 | `GET /v1/health` | FR-80 |
 
-Each response carries `schema: faro.api.v1.<name>`. Within `v1`, changes are additive only; a breaking change is `/v2` served next to `/v1` until HQ moves. HQ TypeScript types are generated from the same schemas. The API is read-only for HQ in v1 (open question Q4).
+Each response carries `schema: faro.api.v1.<name>`. Within `v1`, changes are additive only; a breaking change is `/v2` served next to `/v1` until HQ moves. HQ TypeScript types are generated from the same schemas. The API is read-only for HQ in v1 (Q4, decided); the gate-answer write endpoint `POST /v1/gates/{id}/answer` is fixed now for the CLI and the Discord adapter, and HQ uses it later. Schemas: `contracts/api-read.v1.json`, `api-write.v1.json`, `api.v1.yaml`.
 
 ### 9. Migration from Hermes Kanban
-- faro holds its own tasks from day one; v1 keeps working on Hermes Kanban until each repo moves.
+- faro holds its own tasks from day one. v1 runs no work while faro is built (Q1, decided); a repo's v1 cards stay parked on Hermes Kanban until that repo moves.
 - When a repo moves to faro (Ф5), the importer reads `kanban.db` with `mode=ro` and maps that repo's open cards to `task-spec.v1`. The strict front-matter becomes typed fields; comments keep their author as `actor_kind=external, id=hermes:<author>`; links become deps when both ends are imported. A card without front-matter, or with a prose grant, becomes a `draft` with `needs_rewrite`. Heartbeats and runs are not imported.
 - After the last repo moves, `kanban.db` is frozen: a read-only archive file kept in backup. Nothing writes it.
 

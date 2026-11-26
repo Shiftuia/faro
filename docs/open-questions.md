@@ -1,6 +1,6 @@
 # Open questions for Dima
 
-Status: step 01. Each question has a recommended default. The documents already apply the default, so a "yes" needs no change.
+Status: step 01 asked; step 02 records the decisions (Randy, 2026-11-26, plan decision log). Each question had a recommended default, and the documents applied it.
 
 | # | question | recommended default (applied) | why it matters |
 |---|---|---|---|
@@ -12,3 +12,15 @@ Status: step 01. Each question has a recommended default. The documents already 
 | Q6 | Self-deploy: wait until no stage run is active, or re-attach running units across a restart? | Wait for zero active runs (drain stops new starts). Add re-attach only if drains regularly wait longer than 1 h; measure it in Ф4. | Re-attach is more code on the most delicate path. |
 | Q7 | While dispatch is paused, should external intake (`micro`, video-studio) be accepted and queued, or refused? | Accept and queue (tasks are stored, `paused` is a wait reason). A caller can set `reject_if_paused` per request. | Deadlines of `micro` callers. |
 | Q8 | Where do role permission ceilings, default model and compatible work types live? Do we add a `researcher` role? | A faro config bridge `[roles.<id>]` now. A later agent-skills step adds these fields to `role.yaml`. `research.*` use `dev` until a `researcher` role is written. | Roles are first-class (decision log), but `role.yaml` v1 has none of these fields. |
+
+## Decided (step 02)
+- **Q1 — Decided: not needed.** v1 runs no work while faro is built; all other work is paused. `reserved_external` is dropped. A repo's v1 work stays parked until that repo moves to faro.
+- **Q2 — Decided: default.** `routing.v1` `account_order = weekly_headroom_desc_then_config`.
+- **Q3 — Decided: default.** `gate.v1` rejects `timeout_policy = apply_default` unless the default is `reject`, `cancel`, `wait`, `wait_for_main` or `not_applied`; the DDL repeats the rule as a `CHECK`.
+- **Q4 — Decided: default for Ф3–Ф4 (CLI and Discord adapter).** HQ answers gates later through `/v1` write endpoints. The shape is reserved now: `POST /v1/gates/{id}/answer` with an actor (`gate.v1#/$defs/answer_request`, `contracts/api.v1.yaml`). The CLI uses it first; HQ needs only a client token later.
+- **Q5 — Decided: default.** Ф4 ships claude and codex; agy joins in file mode once its fixtures pass.
+- **Q6 — Decided: default.** Wait for zero active runs.
+- **Q7 — Decided: default.** Accept and queue with the `paused` wait reason; `task-spec.v1` carries `reject_if_paused` (409 `paused`).
+- **Q8 — Decided: default.** `[roles.<id>]` bridge (`role-bridge.v1`). An agent-skills step before Ф4 adds the fields to `role.yaml` and a `researcher` role.
+- **Report 01 item 5 — Decided.** A minimal read-only HQ tasks panel is an adjacent HQ step in Ф3; `api-read.v1` covers tasks, task detail, queue with wait reasons, running and gates for it.
+- **Report 01 item 4 — Decided.** Stable pool ids come from the automation usage collector (adjacent step, Ф4); `pool_id` is an opaque string.
