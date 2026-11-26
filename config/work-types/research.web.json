@@ -1,0 +1,94 @@
+{
+  "schema": "faro.work-type.v1",
+  "name": "research.web",
+  "version": 1,
+  "phase": "F3",
+  "summary": "Web research without a repo → vault.",
+  "workspace": {
+    "kinds": [
+      "dir"
+    ],
+    "path_limit": []
+  },
+  "has_gates": true,
+  "gate_kinds": [
+    "decision",
+    "failure"
+  ],
+  "decision_auto_default": false,
+  "loop_limits": {
+    "review_fix": 0,
+    "red_in_diff": 0,
+    "conflict": 0
+  },
+  "stages": [
+    {
+      "id": "execute",
+      "kind": "execute",
+      "condition": "always",
+      "permissions": [
+        "web"
+      ],
+      "task_may_add": [],
+      "role": "dev",
+      "role_override": true,
+      "resource_profile": "agent",
+      "output_contract": "faro/result.research.v1",
+      "params": {}
+    },
+    {
+      "id": "deliver",
+      "kind": "deliver",
+      "condition": "always",
+      "permissions": [],
+      "task_may_add": [],
+      "role": null,
+      "role_override": false,
+      "resource_profile": "light",
+      "output_contract": "faro/delivery.v1",
+      "params": {
+        "deliver_target": "vault"
+      }
+    }
+  ],
+  "entry": "execute",
+  "edges": [
+    {
+      "from": "execute",
+      "on": "done",
+      "to": {
+        "stage": "deliver"
+      },
+      "loop": null
+    },
+    {
+      "from": "execute",
+      "on": "blocked",
+      "to": {
+        "gate": "decision"
+      },
+      "loop": null
+    },
+    {
+      "from": "deliver",
+      "on": "delivered",
+      "to": {
+        "end": "done",
+        "outcome": "delivered"
+      },
+      "loop": null
+    },
+    {
+      "from": "deliver",
+      "on": "rejected",
+      "to": {
+        "gate": "failure"
+      },
+      "loop": null
+    }
+  ],
+  "goal_gates": [],
+  "terminal_outcomes": [
+    "delivered"
+  ]
+}

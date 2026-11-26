@@ -1,0 +1,17 @@
+{
+ "schema": "faro/switch.v1#/$defs/set_request",
+ "valid": false,
+ "instance": {
+  "schema": "faro.switch-set.v1",
+  "kind": "drain",
+  "scope_kind": "repo",
+  "scope_value": "hq",
+  "value": {
+   "draining": true
+  },
+  "reason": "x",
+  "expires_at": null,
+  "idempotency_key": "cli:2"
+ },
+ "why": "drain is global only"
+}

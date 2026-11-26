@@ -1,0 +1,38 @@
+{
+ "schema": "faro/result.report.v1",
+ "valid": true,
+ "instance": {
+  "status": "done",
+  "title": "hostres prior art",
+  "summary": "No drop-in.",
+  "document_md": "# Findings\n...",
+  "sources": [
+   {
+    "kind": "url",
+    "ref": "https://example.org/x",
+    "note": "docs"
+   }
+  ],
+  "findings": [
+   {
+    "finding": "No candidate lends tokens",
+    "evidence": "table 1",
+    "confidence": "high"
+   }
+  ],
+  "open_questions": [],
+  "question": null,
+  "period": {
+   "from": "2026-11-16",
+   "to": "2026-11-22"
+  },
+  "metrics": [
+   {
+    "name": "tasks.done",
+    "value": 12,
+    "unit": "count",
+    "source": "GET /v1/insights/failure_rate"
+   }
+  ]
+ }
+}

@@ -1,0 +1,14 @@
+{
+ "schema": "faro/result.dev.v1",
+ "valid": false,
+ "instance": {
+  "status": "maybe",
+  "summary": "",
+  "commits": [],
+  "evidence": [],
+  "red_attribution": [],
+  "question": null,
+  "manual_action": null
+ },
+ "why": "status is a closed enum"
+}

@@ -1,0 +1,60 @@
+{
+ "schema": "faro/api-read.v1#/$defs/queue",
+ "valid": true,
+ "instance": {
+  "schema": "faro.api.v1.queue",
+  "computed_at": "2026-11-26T10:00:00Z",
+  "tasks": [
+   {
+    "task": {
+     "id": "f_0000001a",
+     "title": "HQ: read-only tasks panel",
+     "work_type": "dev.repo",
+     "state": "queued",
+     "priority_class": "p2",
+     "tier": "M",
+     "primary_repo": "hq",
+     "current_stage": null,
+     "outcome_code": null,
+     "enqueued_at": "2026-11-26T10:00:00Z",
+     "updated_at": "2026-11-26T10:00:00Z",
+     "open_gate_kind": null
+    },
+    "position": 1,
+    "waits": [
+     {
+      "kind": "no_eligible_account",
+      "details": {
+       "candidates": [
+        {
+         "candidate": {
+          "cli": "claude",
+          "model": "opus-5.5",
+          "effort": "high"
+         },
+         "accounts": [
+          {
+           "account_id": "claude-main",
+           "reason": "cooldown",
+           "until": "2026-11-26T15:00:00Z",
+           "pool_id": "anthropic:max:a1:5h"
+          }
+         ]
+        }
+       ]
+      }
+     },
+     {
+      "kind": "hostres_queued",
+      "details": {
+       "client_request_id": "01JDX5Z8Q4M3V7K2N9P6R1T031",
+       "hostres_reason": "cpu_tokens",
+       "position": 2
+      }
+     }
+    ]
+   }
+  ],
+  "stage_runs": []
+ }
+}

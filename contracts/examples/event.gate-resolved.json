@@ -1,0 +1,26 @@
+{
+ "schema": "faro/event.v1",
+ "valid": true,
+ "instance": {
+  "schema": "faro.event.v1",
+  "id": "01JDX5Z8Q4M3V7K2N9P6R1T020",
+  "ts": "2026-11-26T10:00:00Z",
+  "kind": "gate.resolved",
+  "task_id": "f_0000001a",
+  "stage_run_id": null,
+  "actor": {
+   "kind": "dima",
+   "id": "dima"
+  },
+  "causation_id": null,
+  "correlation_id": "f_0000001a",
+  "idempotency_key": "discord:msg:991",
+  "payload": {
+   "gate_id": "01JDX5Z8Q4M3V7K2N9P6R1T010",
+   "option": "approve",
+   "reason": null,
+   "by_timeout": false,
+   "extend_budget_s": null
+  }
+ }
+}

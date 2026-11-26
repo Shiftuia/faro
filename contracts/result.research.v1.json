@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/result.research.v1",
+  "title": "Stage result: execute (research.repo, research.multi, research.web, host.inspect)",
+  "description": "Routing key: status (done | blocked). done → deliver; the vault lane writes `document_md` with faro-generated front-matter. Agent-facing profile.",
+  "x-faro-agent-facing": true,
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "title", "summary", "document_md", "sources", "findings", "open_questions", "question"],
+  "properties": {
+    "status": {"type": "string", "enum": ["done", "blocked"]},
+    "title": {"type": "string"},
+    "summary": {"type": "string", "description": "Two to five sentences; used in notifications."},
+    "document_md": {"type": "string", "description": "The full document body in markdown, without front-matter."},
+    "sources": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "ref", "note"],
+      "properties": {"kind": {"type": "string", "enum": ["url", "repo_path", "command", "vault_note", "api"]},
+                     "ref": {"type": "string"}, "note": {"type": "string"}}}},
+    "findings": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["finding", "evidence", "confidence"],
+      "properties": {"finding": {"type": "string"}, "evidence": {"type": "string"},
+                     "confidence": {"type": "string", "enum": ["high", "medium", "low"]}}}},
+    "open_questions": {"type": "array", "items": {"type": "string"}},
+    "question": {"anyOf": [{"$ref": "#/$defs/question"}, {"type": "null"}], "description": "Required when status=blocked, else null."}
+  },
+  "$defs": {
+    "question": {
+      "type": "object", "additionalProperties": false, "required": ["text", "options", "default_option"],
+      "properties": {
+        "text": {"type": "string"},
+        "options": {"type": "array", "minItems": 1, "items": {
+          "type": "object", "additionalProperties": false, "required": ["id", "label"],
+          "properties": {"id": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "label": {"type": "string"}}}},
+        "default_option": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}
+      }
+    }
+  }
+}

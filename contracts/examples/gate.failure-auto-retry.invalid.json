@@ -1,0 +1,44 @@
+{
+ "schema": "faro/gate.v1",
+ "valid": false,
+ "instance": {
+  "id": "01JDX5Z8Q4M3V7K2N9P6R1T010",
+  "task_id": "f_0000001a",
+  "stage_run_id": "01JDX5Z8Q4M3V7K2N9P6R1T011",
+  "kind": "failure",
+  "state": "open",
+  "question": "Approve ADR-0004?",
+  "options": [
+   {
+    "id": "cancel",
+    "label": "cancel",
+    "effect": "cancel",
+    "resume_stage": null,
+    "outcome": null
+   },
+   {
+    "id": "retry",
+    "label": "retry",
+    "effect": "resume",
+    "resume_stage": "execute",
+    "outcome": null
+   }
+  ],
+  "default_option": "retry",
+  "deadline": "2026-11-27T10:00:00Z",
+  "timeout_policy": "apply_default",
+  "allowed_actors": [
+   "dima",
+   "randy"
+  ],
+  "opened_by_event": "01JDX5Z8Q4M3V7K2N9P6R1T012",
+  "opened_at": "2026-11-26T10:00:00Z",
+  "answer": null,
+  "closed_at": null,
+  "context": {
+   "source": "retry_ladder",
+   "failure_class": "protocol_error"
+  }
+ },
+ "why": "Q3: only stop/wait defaults may apply by timeout"
+}

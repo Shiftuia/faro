@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/task.v1",
+  "title": "Task record (read model)",
+  "description": "A stored task as the read API returns it (ADR-0002 §2). The root is the full record; $defs hold the summary row, comment, dependency and artifact shapes used by api-read.v1. Spec fields are the intake values; `state`, `outcome`, `current_stage`, `enqueued_at` and timestamps are engine-owned.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "source", "idempotency_key", "payload_sha256", "title", "brief_md", "work_type", "acceptance", "repos",
+               "priority_class", "tier", "role", "pins", "grants", "exclusive", "commit_policy", "notify", "options",
+               "state", "outcome", "current_stage", "enqueued_at", "created_at", "updated_at", "closed_at",
+               "legacy_ref", "needs_rewrite", "parents"],
+  "properties": {
+    "id": {"$ref": "common.v1.json#/$defs/task_id"},
+    "source": {"$ref": "common.v1.json#/$defs/actor"},
+    "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"},
+    "payload_sha256": {"$ref": "common.v1.json#/$defs/sha256"},
+    "title": {"type": "string"},
+    "brief_md": {"type": "string"},
+    "work_type": {"$ref": "common.v1.json#/$defs/work_type_ref"},
+    "acceptance": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/acceptance_item"}},
+    "repos": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/task_repo"}},
+    "priority_class": {"$ref": "common.v1.json#/$defs/priority_class"},
+    "effective_priority_class": {"$ref": "common.v1.json#/$defs/priority_class", "description": "After aging; computed at read time."},
+    "tier": {"$ref": "common.v1.json#/$defs/tier"},
+    "role": {"anyOf": [{"$ref": "common.v1.json#/$defs/role_id"}, {"type": "null"}]},
+    "pins": {"anyOf": [{"$ref": "common.v1.json#/$defs/pins"}, {"type": "null"}]},
+    "grants": {"$ref": "common.v1.json#/$defs/grants"},
+    "exclusive": {"type": "boolean"},
+    "commit_policy": {"$ref": "common.v1.json#/$defs/commit_policy"},
+    "notify": {"anyOf": [{"$ref": "common.v1.json#/$defs/notify_target"}, {"type": "null"}]},
+    "options": {
+      "type": "object", "additionalProperties": false, "required": ["plan", "web", "workspace", "deliver", "target_sha", "reject_if_paused"],
+      "properties": {
+        "plan": {"type": "boolean"}, "web": {"type": "boolean"},
+        "workspace": {"anyOf": [{"$ref": "common.v1.json#/$defs/workspace_kind"}, {"type": "null"}]},
+        "deliver": {"anyOf": [{"$ref": "common.v1.json#/$defs/deliver_target"}, {"type": "null"}]},
+        "target_sha": {"anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}]},
+        "reject_if_paused": {"type": "boolean"}
+      }
+    },
+    "micro": {
+      "type": "object", "additionalProperties": false, "required": ["contract", "deadline", "callback_url"],
+      "properties": {
+        "contract": {"type": "string"},
+        "deadline": {"$ref": "common.v1.json#/$defs/timestamp"},
+        "callback_url": {"type": ["string", "null"]}
+      }
+    },
+    "state": {"$ref": "common.v1.json#/$defs/task_state"},
+    "outcome": {"anyOf": [{"$ref": "common.v1.json#/$defs/outcome"}, {"type": "null"}]},
+    "current_stage": {"anyOf": [{"$ref": "common.v1.json#/$defs/stage_id"}, {"type": "null"}]},
+    "enqueued_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}], "description": "Set on first release; kept across hold/release and yield (FR-47)."},
+    "created_at": {"$ref": "common.v1.json#/$defs/timestamp"},
+    "updated_at": {"$ref": "common.v1.json#/$defs/timestamp"},
+    "closed_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
+    "legacy_ref": {"anyOf": [{"$ref": "common.v1.json#/$defs/legacy_ref"}, {"type": "null"}]},
+    "needs_rewrite": {"type": "boolean", "description": "Imported card without front-matter or with a prose grant (FR-85)."},
+    "parents": {"type": "array", "items": {"$ref": "#/$defs/dep"}}
+  },
+  "$defs": {
+    "summary": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "title", "work_type", "state", "priority_class", "tier", "primary_repo", "current_stage", "outcome_code", "enqueued_at", "updated_at", "open_gate_kind"],
+      "properties": {
+        "id": {"$ref": "common.v1.json#/$defs/task_id"},
+        "title": {"type": "string"},
+        "work_type": {"$ref": "common.v1.json#/$defs/work_type_name"},
+        "state": {"$ref": "common.v1.json#/$defs/task_state"},
+        "priority_class": {"$ref": "common.v1.json#/$defs/priority_class"},
+        "tier": {"$ref": "common.v1.json#/$defs/tier"},
+        "primary_repo": {"anyOf": [{"$ref": "common.v1.json#/$defs/repo_id"}, {"type": "null"}]},
+        "current_stage": {"anyOf": [{"$ref": "common.v1.json#/$defs/stage_id"}, {"type": "null"}]},
+        "outcome_code": {"anyOf": [{"$ref": "common.v1.json#/$defs/outcome_code"}, {"type": "null"}]},
+        "enqueued_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
+        "updated_at": {"$ref": "common.v1.json#/$defs/timestamp"},
+        "open_gate_kind": {"anyOf": [{"$ref": "common.v1.json#/$defs/gate_kind"}, {"type": "null"}]}
+      }
+    },
+    "dep": {
+      "type": "object", "additionalProperties": false, "required": ["task_id", "state"],
+      "properties": {"task_id": {"$ref": "common.v1.json#/$defs/task_id"}, "state": {"$ref": "common.v1.json#/$defs/task_state"}}
+    },
+    "comment": {
+      "type": "object", "additionalProperties": false, "required": ["id", "task_id", "author", "kind", "body", "created_at", "delivered_event_id"],
+      "description": "ADR-0002 §6. Comments never change state.",
+      "properties": {
+        "id": {"$ref": "common.v1.json#/$defs/ulid"},
+        "task_id": {"$ref": "common.v1.json#/$defs/task_id"},
+        "author": {"$ref": "common.v1.json#/$defs/actor"},
+        "kind": {"$ref": "common.v1.json#/$defs/comment_kind"},
+        "body": {"type": "string", "minLength": 1, "maxLength": 16384},
+        "created_at": {"$ref": "common.v1.json#/$defs/timestamp"},
+        "delivered_event_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/ulid"}, {"type": "null"}], "description": "steer only: the `steer.delivered` event (FR-7)."}
+      }
+    },
+    "artifact": {
+      "type": "object", "additionalProperties": false, "required": ["id", "task_id", "stage_run_id", "kind", "path", "sha256", "bytes", "created_at"],
+      "properties": {
+        "id": {"$ref": "common.v1.json#/$defs/ulid"},
+        "task_id": {"$ref": "common.v1.json#/$defs/task_id"},
+        "stage_run_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/ulid"}, {"type": "null"}]},
+        "kind": {"$ref": "#/$defs/artifact_kind"},
+        "path": {"type": "string", "description": "Relative to faro's artifact root."},
+        "sha256": {"$ref": "common.v1.json#/$defs/sha256"},
+        "bytes": {"type": "integer", "minimum": 0},
+        "created_at": {"$ref": "common.v1.json#/$defs/timestamp"}
+      }
+    },
+    "artifact_kind": {"enum": ["cli_log", "step_log", "junit", "result", "prompt", "document", "diff", "checkpoint"]}
+  }
+}

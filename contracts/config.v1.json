@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/config.v1",
+  "title": "faro daemon config (decoded ~/.config/faro/config.toml)",
+  "description": "Unknown keys or type errors fail load and the process does not start (FR-75). Every subprocess and network call takes its timeout from here (NFR-15). No hostres endpoint → load fails (ADR-0001 §9, no off mode).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["config_version", "server", "hostres", "limits", "timeouts", "retry", "repos", "agent_skills", "work_types_dir", "roles", "routing", "clients", "notify", "gates", "gc", "backup"],
+  "properties": {
+    "config_version": {"const": 1},
+    "server": {
+      "type": "object", "additionalProperties": false, "required": ["data_dir", "unix_socket", "http_listen", "lock_file"],
+      "properties": {
+        "data_dir": {"type": "string", "pattern": "^/"},
+        "unix_socket": {"type": "string", "pattern": "^/"},
+        "http_listen": {"type": ["string", "null"], "pattern": "^[0-9.]+:[0-9]+$|^\\[[0-9a-f:]+\\]:[0-9]+$"},
+        "lock_file": {"type": "string", "pattern": "^/", "description": "Exclusive lock; a second writer fails to start (NFR-9)."}
+      }
+    },
+    "hostres": {
+      "type": "object", "additionalProperties": false, "required": ["endpoint", "contract", "timeout_s", "alert_after_s"],
+      "properties": {
+        "endpoint": {"type": "string", "pattern": "^(unix|https?)://"},
+        "contract": {"const": "hostres-v1", "description": "Pinned hostres contract version; a mismatch reported by hostres turns /health red."},
+        "timeout_s": {"type": "integer", "minimum": 1, "maximum": 60},
+        "alert_after_s": {"type": "integer", "minimum": 10}
+      }
+    },
+    "limits": {
+      "type": "object", "additionalProperties": false, "required": ["agent_slots", "repo_slots", "aging_s", "stall_s", "exit_grace_s", "stop_grace_s", "wall_budget_s"],
+      "properties": {
+        "agent_slots": {"type": "integer", "minimum": 1, "maximum": 64},
+        "repo_slots": {"type": "integer", "minimum": 1, "maximum": 16},
+        "aging_s": {"type": "integer", "minimum": 60, "description": "A waiter rises one class per aging_s, never into p1 (FR-22)."},
+        "stall_s": {"type": "integer", "minimum": 30},
+        "exit_grace_s": {"type": "integer", "minimum": 1},
+        "stop_grace_s": {"type": "integer", "minimum": 1},
+        "wall_budget_s": {
+          "type": "object", "additionalProperties": false, "required": ["S", "M", "L"],
+          "properties": {"S": {"type": "integer", "minimum": 60}, "M": {"type": "integer", "minimum": 60}, "L": {"type": "integer", "minimum": 60}}
+        }
+      }
+    },
+    "timeouts": {
+      "type": "object", "additionalProperties": false, "required": ["git_s", "git_fetch_s", "http_s", "systemd_s", "sqlite_busy_ms"],
+      "properties": {
+        "git_s": {"type": "integer", "minimum": 1}, "git_fetch_s": {"type": "integer", "minimum": 1},
+        "http_s": {"type": "integer", "minimum": 1}, "systemd_s": {"type": "integer", "minimum": 1},
+        "sqlite_busy_ms": {"type": "integer", "minimum": 0}
+      }
+    },
+    "retry": {
+      "type": "object", "additionalProperties": false, "required": ["transient_backoff_s", "resume_attempts", "invalid_output_repairs"],
+      "description": "Parameters of the one retry ladder (ADR-0001 §6).",
+      "properties": {
+        "transient_backoff_s": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 1}, "description": "Default [60, 300]."},
+        "resume_attempts": {"type": "integer", "minimum": 0, "maximum": 5, "description": "stalled|lost|spawn_error|lease_lost; default 2."},
+        "invalid_output_repairs": {"const": 1}
+      }
+    },
+    "repos": {"type": "array", "minItems": 1, "description": "The repo registry: the only source of repo_id → path.", "items": {
+      "type": "object", "additionalProperties": false, "required": ["id", "path", "remote", "main_branch", "live_path"],
+      "properties": {
+        "id": {"$ref": "common.v1.json#/$defs/repo_id"},
+        "path": {"type": "string", "pattern": "^/", "description": "faro's own clone (worktrees are made from it)."},
+        "remote": {"type": "string"},
+        "main_branch": {"type": "string", "default": "main"},
+        "live_path": {"type": ["string", "null"], "pattern": "^/", "description": "Live checkout used by deploy/live steps; null if none."}
+      }}},
+    "agent_skills": {
+      "type": "object", "additionalProperties": false, "required": ["path", "ref"],
+      "properties": {"path": {"type": "string", "pattern": "^/"}, "ref": {"type": "string", "description": "Ref resolved to a commit at config apply; stored per stage run."}}
+    },
+    "work_types_dir": {"type": "string"},
+    "roles": {"type": "object", "minProperties": 1, "propertyNames": {"$ref": "common.v1.json#/$defs/role_id"},
+              "additionalProperties": {"$ref": "role-bridge.v1.json"}},
+    "routing": {"$ref": "routing.v1.json"},
+    "clients": {"type": "array", "description": "API tokens → actor (FR-9). The unix socket maps the local user instead.", "items": {
+      "type": "object", "additionalProperties": false, "required": ["name", "token_sha256", "actor", "may"],
+      "properties": {
+        "name": {"type": "string"},
+        "token_sha256": {"$ref": "common.v1.json#/$defs/sha256"},
+        "actor": {"$ref": "common.v1.json#/$defs/actor"},
+        "may": {"type": "array", "uniqueItems": true, "items": {"enum": ["read", "submit", "comment", "answer_gates", "control"]}}
+      }}},
+    "notify": {
+      "type": "object", "additionalProperties": false, "required": ["discord"],
+      "properties": {
+        "discord": {"anyOf": [{"type": "object", "additionalProperties": false, "required": ["webhook_url_file", "default_target"],
+                               "properties": {"webhook_url_file": {"type": "string", "pattern": "^/"}, "default_target": {"type": "string"}}},
+                              {"type": "null"}]}
+      }
+    },
+    "gates": {
+      "type": "object", "additionalProperties": false, "required": ["deadline_s", "timeout_policy"],
+      "properties": {
+        "deadline_s": {"type": "object", "propertyNames": {"$ref": "common.v1.json#/$defs/gate_kind"}, "additionalProperties": {"type": "integer", "minimum": 300}},
+        "timeout_policy": {"type": "object", "propertyNames": {"$ref": "common.v1.json#/$defs/gate_kind"}, "additionalProperties": {"$ref": "common.v1.json#/$defs/timeout_policy"},
+                           "description": "Q3: apply_default only for kinds whose default stops or waits; gate.v1 enforces it per gate."}
+      }
+    },
+    "gc": {
+      "type": "object", "additionalProperties": false, "required": ["every_s", "retention_days"],
+      "properties": {"every_s": {"type": "integer", "minimum": 600}, "retention_days": {"type": "integer", "minimum": 1}}
+    },
+    "backup": {
+      "type": "object", "additionalProperties": false, "required": ["dir", "daily_at_utc", "keep"],
+      "properties": {"dir": {"type": "string", "pattern": "^/"}, "daily_at_utc": {"type": "string", "pattern": "^[0-2][0-9]:[0-5][0-9]$"}, "keep": {"type": "integer", "minimum": 1}}
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+ "schema": "faro/micro-callback.v1",
+ "valid": true,
+ "instance": {
+  "schema": "faro.micro-callback.v1",
+  "task_id": "f_0000002a",
+  "idempotency_key": "vs:render:42",
+  "state": "done",
+  "outcome_code": "answered",
+  "contract": "micro.video-studio.caption-style.v1",
+  "output": {
+   "style": "bold"
+  }
+ }
+}

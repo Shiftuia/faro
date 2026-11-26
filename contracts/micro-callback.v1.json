@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/micro-callback.v1",
+  "title": "micro callback body",
+  "description": "POSTed to a micro task's callback URL on terminal state, and the `micro` block of GET /v1/tasks/{id}. Idempotent by task_id; a caller must accept repeats.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "task_id", "idempotency_key", "state", "outcome_code", "contract", "output"],
+  "properties": {
+    "schema": {"const": "faro.micro-callback.v1"},
+    "task_id": {"$ref": "common.v1.json#/$defs/task_id"},
+    "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"},
+    "state": {"$ref": "common.v1.json#/$defs/terminal_task_state"},
+    "outcome_code": {"enum": ["answered", "deadline_exceeded", "invalid_output", "limit", "cancelled"]},
+    "contract": {"type": "string", "pattern": "^micro\\."},
+    "output": {"type": ["object", "null"], "description": "Valid against `contract` when outcome_code=answered, else null."}
+  }
+}

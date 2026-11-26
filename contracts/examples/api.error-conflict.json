@@ -1,0 +1,10 @@
+{
+ "schema": "faro/api-write.v1#/$defs/error",
+ "valid": true,
+ "instance": {
+  "schema": "faro.api.v1.error",
+  "code": "idempotency_conflict",
+  "message": "key reused with another payload",
+  "details": []
+ }
+}

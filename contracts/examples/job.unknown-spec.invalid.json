@@ -1,0 +1,64 @@
+{
+ "schema": "faro/job.v1",
+ "valid": false,
+ "instance": {
+  "schema": "faro.job.v1",
+  "job_id": "01JDX5Z8Q4M3V7K2N9P6R1T011",
+  "task_id": "f_0000001a",
+  "stage": "execute",
+  "kind": "execute",
+  "attempt": 1,
+  "fencing_token": null,
+  "workspace": {
+   "id": "01JDX5Z8Q4M3V7K2N9P6R1T030",
+   "kind": "worktree",
+   "repos": [
+    {
+     "repo_id": "hq",
+     "base_ref": "refs/faro/base/f_0000001a",
+     "base_sha": "dddddddddddddddddddddddddddddddddddddddd",
+     "branch": "faro/f_0000001a"
+    }
+   ],
+   "path_limit": []
+  },
+  "lease": {
+   "client_request_id": "01JDX5Z8Q4M3V7K2N9P6R1T031",
+   "lease_id": "L-17",
+   "slice": "hostres-L17.slice",
+   "fencing_token": 17
+  },
+  "timeouts": {
+   "wall_s": 3600,
+   "stall_s": 600,
+   "exit_grace_s": 30,
+   "stop_grace_s": 60
+  },
+  "env": [
+   {
+    "name": "HOSTRES_SLICE",
+    "value": "hostres-L17.slice"
+   }
+  ],
+  "spec": {
+   "type": "shell",
+   "cli": "claude",
+   "model": "opus-5.5",
+   "effort": "high",
+   "account_id": "claude-main",
+   "resume_session_id": null,
+   "output_mode": "native",
+   "output_schema": "faro/result.dev.v1",
+   "output_schema_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+   "prompt_artifact": "01JDX5Z8Q4M3V7K2N9P6R1T032",
+   "prompt_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+   "permissions": [
+    "rw"
+   ],
+   "role": "dev",
+   "agent_skills_commit": "9999999999999999999999999999999999999999",
+   "steer_comment_ids": []
+  }
+ },
+ "why": "spec type is closed"
+}

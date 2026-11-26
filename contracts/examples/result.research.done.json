@@ -1,0 +1,26 @@
+{
+ "schema": "faro/result.research.v1",
+ "valid": true,
+ "instance": {
+  "status": "done",
+  "title": "hostres prior art",
+  "summary": "No drop-in.",
+  "document_md": "# Findings\n...",
+  "sources": [
+   {
+    "kind": "url",
+    "ref": "https://example.org/x",
+    "note": "docs"
+   }
+  ],
+  "findings": [
+   {
+    "finding": "No candidate lends tokens",
+    "evidence": "table 1",
+    "confidence": "high"
+   }
+  ],
+  "open_questions": [],
+  "question": null
+ }
+}

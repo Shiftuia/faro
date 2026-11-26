@@ -1,0 +1,48 @@
+{
+ "schema": "faro/plan.v1",
+ "valid": true,
+ "instance": {
+  "status": "blocked",
+  "intent_summary": "Panel on /v1.",
+  "plan": [
+   "Add route",
+   "Add view"
+  ],
+  "files": [
+   {
+    "path": "web/src/tasks.tsx",
+    "why": "new view"
+   }
+  ],
+  "tests": [
+   {
+    "name": "test_tasks_panel",
+    "action": "new",
+    "why": "AC-1"
+   }
+  ],
+  "risks": [],
+  "acceptance": [
+   {
+    "id": "AC-1",
+    "criterion": "lists queued",
+    "check": "test_tasks_panel"
+   }
+  ],
+  "proposed_tier": "M",
+  "question": {
+   "text": "Poll or SSE?",
+   "options": [
+    {
+     "id": "poll",
+     "label": "Poll /v1/queue"
+    },
+    {
+     "id": "sse",
+     "label": "SSE"
+    }
+   ],
+   "default_option": "poll"
+  }
+ }
+}

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/deploy.v1",
+  "title": "Stage result: deploy",
+  "description": "faro runs the repo-contract deploy entrypoint (FR-62), only with policy auto or on-grant plus a typed grant. Routing key: ok | failed | skipped (policy never, no grant, or diff outside `paths`). Rollback (FR-64) is the same stage with mode=rollback. Produced by faro.",
+  "x-faro-agent-facing": true,
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["repo_id", "mode", "status", "skip_reason", "target_revision", "previous_revision", "exit_code", "failure", "duration_s", "log_artifact"],
+  "properties": {
+    "repo_id": {"type": "string"},
+    "mode": {"type": "string", "enum": ["deploy", "rollback"]},
+    "status": {"type": "string", "enum": ["ok", "failed", "skipped"]},
+    "skip_reason": {"type": ["string", "null"], "enum": ["policy_never", "no_grant", "paths_not_touched", null]},
+    "target_revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "previous_revision": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}$", "description": "Revision running before; the rollback target."},
+    "exit_code": {"type": ["integer", "null"]},
+    "failure": {"type": ["string", "null"], "enum": ["exit_code", "timeout", "infra", null]},
+    "duration_s": {"type": "number"},
+    "log_artifact": {"type": ["string", "null"]}
+  }
+}

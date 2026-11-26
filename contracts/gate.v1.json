@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/gate.v1",
+  "title": "Gate (human in the loop)",
+  "description": "ADR-0002 §4. Root = the gate record. $defs.answer_request is the body of POST /v1/gates/{id}/answer (Q4: shape reserved now; the CLI and the Discord adapter use it first, HQ later). Per-kind option sets, defaults and allowed actors are enforced below and listed in `x-faro-gate-kinds` for the loader and docs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "task_id", "stage_run_id", "kind", "state", "question", "options", "default_option", "deadline", "timeout_policy",
+               "allowed_actors", "opened_by_event", "opened_at", "answer", "closed_at", "context"],
+  "properties": {
+    "id": {"$ref": "common.v1.json#/$defs/ulid"},
+    "task_id": {"$ref": "common.v1.json#/$defs/task_id"},
+    "stage_run_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/ulid"}, {"type": "null"}]},
+    "kind": {"$ref": "common.v1.json#/$defs/gate_kind"},
+    "state": {"$ref": "common.v1.json#/$defs/gate_state"},
+    "question": {"type": "string", "minLength": 1, "maxLength": 4000, "description": "Display text. For non-decision kinds it is generated from the typed context."},
+    "options": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/option"}},
+    "default_option": {"$ref": "common.v1.json#/$defs/option_id"},
+    "deadline": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
+    "timeout_policy": {"$ref": "common.v1.json#/$defs/timeout_policy"},
+    "allowed_actors": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["dima", "randy"]}},
+    "opened_by_event": {"$ref": "common.v1.json#/$defs/ulid"},
+    "opened_at": {"$ref": "common.v1.json#/$defs/timestamp"},
+    "answer": {"anyOf": [{"$ref": "#/$defs/answer"}, {"type": "null"}]},
+    "closed_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
+    "context": {"$ref": "#/$defs/context"}
+  },
+  "allOf": [
+    {"if": {"properties": {"kind": {"const": "approval"}}},
+     "then": {"properties": {"allowed_actors": {"const": ["dima"]}, "default_option": {"const": "reject"},
+                             "options": {"items": {"properties": {"id": {"enum": ["reject", "approve"]}}}}}}},
+    {"if": {"properties": {"kind": {"const": "host_action"}}},
+     "then": {"properties": {"allowed_actors": {"const": ["dima"]}, "default_option": {"const": "not_applied"},
+                             "options": {"items": {"properties": {"id": {"enum": ["not_applied", "applied"]}}}}}}},
+    {"if": {"properties": {"kind": {"const": "dependency_failed"}}},
+     "then": {"properties": {"default_option": {"const": "wait"}, "options": {"items": {"properties": {"id": {"enum": ["wait", "cancel", "continue_without"]}}}}}}},
+    {"if": {"properties": {"kind": {"const": "red_outside_diff"}}},
+     "then": {"properties": {"default_option": {"const": "wait_for_main"}, "timeout_policy": {"const": "remind"},
+                             "options": {"items": {"properties": {"id": {"enum": ["wait_for_main", "allow_rerun", "fix_task", "cancel"]}}}}}}},
+    {"if": {"properties": {"kind": {"const": "loop_exhausted"}}},
+     "then": {"properties": {"default_option": {"const": "cancel"}, "options": {"items": {"properties": {"id": {"enum": ["cancel", "retry_once", "accept"]}}}}}}},
+    {"if": {"properties": {"kind": {"const": "failure"}}},
+     "then": {"properties": {"default_option": {"const": "cancel"}, "options": {"items": {"properties": {"id": {"enum": ["cancel", "retry", "retry_other_candidate", "extend_budget"]}}}}}}},
+    {"if": {"properties": {"kind": {"const": "deploy_failed"}}},
+     "then": {"properties": {"default_option": {"const": "rollback"}, "timeout_policy": {"const": "remind"},
+                             "options": {"items": {"properties": {"id": {"enum": ["rollback", "retry", "accept_landed"]}}}}}}},
+    {"if": {"properties": {"kind": {"const": "partial_land"}}},
+     "then": {"properties": {"default_option": {"const": "continue"}, "timeout_policy": {"const": "remind"},
+                             "options": {"items": {"properties": {"id": {"enum": ["continue", "accept_partial"]}}}}}}},
+    {"if": {"properties": {"timeout_policy": {"const": "apply_default"}}},
+     "then": {"properties": {"default_option": {"enum": ["reject", "cancel", "wait", "wait_for_main", "not_applied"]}}},
+     "description": "Q3: only stop or wait defaults may apply by themselves; approval never auto-approves (FR-67)."}
+  ],
+  "x-faro-gate-kinds": {
+    "approval":          {"actors": ["dima"],          "options": ["reject", "approve"],                                   "default": "reject",        "auto_default": true},
+    "decision":          {"actors": ["dima", "randy"], "options": ["<agent option ids>", "cancel"],                        "default": "<agent default>", "auto_default": "only if the work type allows and the default's effect is cancel or park"},
+    "dependency_failed": {"actors": ["dima", "randy"], "options": ["wait", "cancel", "continue_without"],                  "default": "wait",          "auto_default": true},
+    "red_outside_diff":  {"actors": ["dima", "randy"], "options": ["wait_for_main", "allow_rerun", "fix_task", "cancel"],  "default": "wait_for_main", "auto_default": false},
+    "loop_exhausted":    {"actors": ["dima", "randy"], "options": ["cancel", "retry_once", "accept"],                      "default": "cancel",        "auto_default": true},
+    "failure":           {"actors": ["dima", "randy"], "options": ["cancel", "retry", "retry_other_candidate", "extend_budget"], "default": "cancel",  "auto_default": true},
+    "deploy_failed":     {"actors": ["dima", "randy"], "options": ["rollback", "retry", "accept_landed"],                  "default": "rollback",      "auto_default": false},
+    "host_action":       {"actors": ["dima"],          "options": ["not_applied", "applied"],                              "default": "not_applied",   "auto_default": true},
+    "partial_land":      {"actors": ["dima", "randy"], "options": ["continue", "accept_partial"],                          "default": "continue",      "auto_default": false}
+  },
+  "$defs": {
+    "option": {
+      "type": "object", "additionalProperties": false, "required": ["id", "label", "effect", "resume_stage", "outcome"],
+      "properties": {
+        "id": {"$ref": "common.v1.json#/$defs/option_id"},
+        "label": {"type": "string", "minLength": 1, "maxLength": 200},
+        "effect": {"$ref": "common.v1.json#/$defs/gate_effect"},
+        "resume_stage": {"anyOf": [{"$ref": "common.v1.json#/$defs/stage_id"}, {"type": "null"}], "description": "effect=resume only."},
+        "outcome": {"anyOf": [{"$ref": "common.v1.json#/$defs/outcome_code"}, {"type": "null"}], "description": "effect=accept|fail only."}
+      }
+    },
+    "answer": {
+      "type": "object", "additionalProperties": false, "required": ["option", "actor", "reason", "answered_at", "event_id"],
+      "properties": {
+        "option": {"$ref": "common.v1.json#/$defs/option_id"},
+        "actor": {"$ref": "common.v1.json#/$defs/actor"},
+        "reason": {"type": ["string", "null"], "maxLength": 2000},
+        "answered_at": {"$ref": "common.v1.json#/$defs/timestamp"},
+        "event_id": {"$ref": "common.v1.json#/$defs/ulid"}
+      }
+    },
+    "answer_request": {
+      "type": "object", "additionalProperties": false, "required": ["schema", "option", "actor", "idempotency_key"],
+      "description": "POST /v1/gates/{id}/answer. `actor` must equal the authenticated client's mapped actor and be in the gate's allowed_actors; `reason` is required for `accept` on loop_exhausted and for `allow_rerun`.",
+      "properties": {
+        "schema": {"const": "faro.gate-answer.v1"},
+        "option": {"$ref": "common.v1.json#/$defs/option_id"},
+        "actor": {"$ref": "common.v1.json#/$defs/actor"},
+        "reason": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "extend_budget_s": {"type": "integer", "minimum": 60, "maximum": 86400, "description": "option extend_budget only."},
+        "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"}
+      }
+    },
+    "context": {
+      "type": "object", "additionalProperties": false, "required": ["source"],
+      "description": "Typed facts that opened the gate; the question text is display only.",
+      "properties": {
+        "source": {"enum": ["approval_stage", "agent_blocked", "dependency", "checks", "loop_limit", "retry_ladder", "deploy", "manual_action", "partial_push"]},
+        "failure_class": {"$ref": "common.v1.json#/$defs/failure_class"},
+        "failure_signature": {"$ref": "common.v1.json#/$defs/sha256"},
+        "loop": {"enum": ["review_fix", "red_in_diff", "conflict"]},
+        "failed_parent": {"$ref": "common.v1.json#/$defs/task_id"},
+        "repo_id": {"$ref": "common.v1.json#/$defs/repo_id"},
+        "tree_sha": {"$ref": "common.v1.json#/$defs/git_sha"},
+        "steps": {"type": "array", "items": {"type": "string"}},
+        "landed": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/landed_repo"}},
+        "manual_action": {"$ref": "manual-action.v1.json"},
+        "overrun_step": {"type": "string"}
+      }
+    }
+  }
+}

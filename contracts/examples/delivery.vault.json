@@ -1,0 +1,12 @@
+{
+ "schema": "faro/delivery.v1",
+ "valid": true,
+ "instance": {
+  "target": "vault",
+  "status": "delivered",
+  "ref": "areas/research/2026-11-26-hostres.md",
+  "commit": "ffffffffffffffffffffffffffffffffffffffff",
+  "rejection": null,
+  "front_matter_errors": []
+ }
+}

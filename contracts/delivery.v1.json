@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/delivery.v1",
+  "title": "Stage result: deliver",
+  "description": "Vault lane (FR-65), callback (micro) or none. Routing key: delivered | rejected | skipped (target none → task outcome `answered`). Produced by faro.",
+  "x-faro-agent-facing": true,
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["target", "status", "ref", "commit", "rejection", "front_matter_errors"],
+  "properties": {
+    "target": {"type": "string", "enum": ["vault", "callback", "none"]},
+    "status": {"type": "string", "enum": ["delivered", "rejected", "skipped"]},
+    "ref": {"type": ["string", "null"], "description": "vault: repo-relative note path; callback: HTTP status line id."},
+    "commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}$", "description": "vault: pushed second-brain commit."},
+    "rejection": {"type": ["string", "null"], "enum": ["front_matter_invalid", "path_exists", "push_rejected", "callback_http_error", "callback_timeout", null]},
+    "front_matter_errors": {"type": "array", "items": {"type": "string"}}
+  }
+}

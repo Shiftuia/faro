@@ -1,0 +1,95 @@
+{
+ "schema": "faro/repo-contract.v1",
+ "valid": true,
+ "instance": {
+  "contract": "faro.repo-contract.v1",
+  "repo_id": "faro",
+  "env": [],
+  "temp_root": null,
+  "steps": [
+   {
+    "name": "unit",
+    "when": "card",
+    "argv": [
+     "go",
+     "test",
+     "./..."
+    ],
+    "cwd": ".",
+    "cpu": 2,
+    "mem_mib": 2048,
+    "gpu": false,
+    "preemptible": false,
+    "timeout_s": 600,
+    "junit": [
+     "out/junit.xml"
+    ],
+    "goal": true,
+    "skip_if_only": [
+     "docs/**",
+     "**/*.md"
+    ],
+    "paths": []
+   },
+   {
+    "name": "full",
+    "when": "land",
+    "argv": [
+     "scripts/test.sh"
+    ],
+    "cwd": ".",
+    "cpu": 4,
+    "mem_mib": 4096,
+    "gpu": false,
+    "preemptible": false,
+    "timeout_s": 1200,
+    "junit": [
+     "out/junit.xml"
+    ],
+    "goal": true,
+    "skip_if_only": [
+     "docs/**",
+     "**/*.md"
+    ],
+    "paths": []
+   }
+  ],
+  "docs_only": [
+   "docs/**",
+   "**/*.md"
+  ],
+  "deploy": {
+   "policy": "auto",
+   "entrypoint": [
+    "scripts/deploy.sh"
+   ],
+   "rollback": null,
+   "timeout_s": 900,
+   "cpu": 1,
+   "mem_mib": 512,
+   "gpu": false,
+   "paths": [
+    "cmd/**",
+    "internal/**",
+    "db/**"
+   ],
+   "health_probes": [
+    {
+     "name": "health",
+     "argv": [
+      "scripts/health.sh"
+     ],
+     "timeout_s": 10
+    }
+   ],
+   "revision_probe": {
+    "argv": [
+     "scripts/revision.sh"
+    ],
+    "timeout_s": 10
+   },
+   "live": "deploy"
+  },
+  "vault": null
+ }
+}

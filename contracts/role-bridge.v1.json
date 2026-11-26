@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/role-bridge.v1",
+  "title": "Role bridge entry (`[roles.<id>]` in faro config)",
+  "description": "Q8: the three per-role facts faro needs that agent-skills role.yaml v1 lacks (ADR-0001 §8). A role with no entry cannot be used (fail closed). When an agent-skills step adds these fields to role.yaml, this entry is dropped and the same schema validates the role.yaml subset.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["permission_ceiling", "default_model", "work_types", "stages"],
+  "properties": {
+    "permission_ceiling": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "common.v1.json#/$defs/permission"},
+                           "description": "Effective stage permission = stage ∩ this (FR-20)."},
+    "default_model": {"anyOf": [{"$ref": "common.v1.json#/$defs/candidate"}, {"type": "null"}], "description": "Soft pin, tried first if eligible; a task pin overrides it."},
+    "work_types": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "common.v1.json#/$defs/work_type_name"},
+                   "description": "Compatible work types; task.role is accepted only for these (FR-19)."},
+    "stages": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "common.v1.json#/$defs/agent_stage_kind"},
+               "description": "Agent stage kinds this role may serve."}
+  }
+}

@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/common.v1",
+  "title": "faro shared vocabulary",
+  "description": "Ids, enums and small value objects shared by every faro contract. Every enum here has a matching CHECK in db/migrations/0001_init.sql (scripts/validate_contracts.py compares them). Agent-facing stage results do not $ref this file; they inline what they need (contracts/README.md, agent-facing profile).",
+  "$defs": {
+    "ulid": {"type": "string", "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$", "description": "ULID; ids of events, commands, stage runs, gates, comments, switches, alerts, workspaces, artifacts, timers."},
+    "task_id": {"type": "string", "pattern": "^f_[0-9a-f]{8}$"},
+    "legacy_ref": {"type": "string", "pattern": "^t_[0-9a-f]{8}$", "description": "Imported Hermes card id."},
+    "repo_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$", "description": "Id from the repo registry (config `repos`), never a path."},
+    "git_sha": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "timestamp": {"type": "string", "format": "date-time", "pattern": "Z$", "description": "RFC 3339, UTC only."},
+    "ac_id": {"type": "string", "pattern": "^AC-[1-9][0-9]*$"},
+    "work_type_name": {"type": "string", "pattern": "^[a-z]+(\\.[a-z]+)?$"},
+    "stage_id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$", "description": "Stage id inside a work-type declaration."},
+    "role_id": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$"},
+    "account_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"},
+    "pool_id": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Opaque stable pool id from the automation usage collector. Never a label."},
+    "model_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._:-]{0,63}$"},
+    "option_id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"},
+    "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:-]+$"},
+    "glob": {"type": "string", "minLength": 1, "maxLength": 256},
+    "argv": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "argv, never a shell string."},
+
+    "actor_kind": {"enum": ["dima", "randy", "agent", "system", "external"]},
+    "actor": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "id"],
+      "properties": {
+        "kind": {"$ref": "#/$defs/actor_kind"},
+        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._:-]{0,127}$", "description": "dima|randy: the user; agent: stage-run id; system: component name; external: `<system>`."}
+      }
+    },
+
+    "task_state": {"enum": ["draft", "queued", "running", "held", "blocked", "partially_landed", "done", "failed", "cancelled"]},
+    "terminal_task_state": {"enum": ["done", "failed", "cancelled"]},
+    "outcome_code": {
+      "description": "Typed task outcome (ADR-0002 §3). done: landed..partially_landed; failed: rejected..gate_failed; cancelled: cancelled.",
+      "enum": ["landed", "deployed", "delivered", "answered", "applied", "no_change", "partially_landed",
+               "rejected", "not_applied", "deadline_exceeded", "invalid_output", "limit", "retry_exhausted", "gate_failed",
+               "cancelled"]
+    },
+    "priority_class": {"enum": ["p1", "p2", "p3"]},
+    "tier": {"enum": ["S", "M", "L"]},
+    "cli": {"enum": ["claude", "codex", "agy"]},
+    "effort": {"enum": ["minimal", "low", "medium", "high", "xhigh", "max"], "description": "Union over CLIs; routing config validates the per-CLI subset."},
+    "repo_kind": {"enum": ["primary", "extra"]},
+    "commit_policy": {"enum": ["required", "optional"]},
+    "comment_kind": {"enum": ["note", "steer", "answer"]},
+
+    "stage_kind": {"enum": ["plan", "execute", "checks", "review", "gate", "integrate", "deploy", "verify", "deliver"]},
+    "agent_stage_kind": {"enum": ["plan", "execute", "review"]},
+    "stage_run_state": {"enum": ["waiting", "starting", "running", "stopping", "succeeded", "failed", "stopped", "lost"]},
+    "failure_class": {"enum": ["limit", "auth", "transient", "stalled", "lost", "spawn_error", "lease_lost",
+                               "budget_exhausted", "invalid_output", "protocol_error", "permission_violation"]},
+    "stop_cause": {"description": "Why a run entered `stopping` (ADR-0001 §5). hold|cancel|yield|deadline end `stopped`; stall|budget|lease_lost end `failed`.",
+                   "enum": ["hold", "cancel", "yield", "deadline", "stall", "budget", "lease_lost"]},
+    "stop_reason": {"enum": ["hold", "cancel", "yield", "deadline"]},
+    "permission": {"enum": ["rw", "ro", "web", "shims", "none"]},
+    "workspace_kind": {"enum": ["worktree", "worktree-set", "ro-main", "ro-main-set", "dir", "host-ro", "none"]},
+    "workspace_state": {"enum": ["creating", "ready", "removed"]},
+    "resource_class": {"enum": ["agent", "steps", "land", "deploy", "light", "micro", "none"]},
+    "output_mode": {"enum": ["native", "file"]},
+    "stage_outcome": {
+      "description": "Routing key an edge matches (`on`). Derived by faro from the typed stage result; the per-kind subset is in work-type.v1 `x-faro-outcomes-by-kind`.",
+      "enum": ["ready", "blocked", "done", "no_change",
+               "green", "red_in_diff", "red_outside_diff", "red_unattributed", "overrun", "infra",
+               "pass", "fix", "escalate",
+               "landed", "partial", "conflict", "push_rejected", "on_main", "not_on_main", "answered", "declined",
+               "ok", "failed", "proven", "mismatch", "probe_failed",
+               "delivered", "rejected", "skipped",
+               "approve", "reject", "applied", "not_applied"]
+    },
+
+    "gate_kind": {"enum": ["approval", "decision", "dependency_failed", "red_outside_diff", "loop_exhausted", "failure", "deploy_failed", "host_action", "partial_land"]},
+    "gate_state": {"enum": ["open", "resolved", "cancelled"]},
+    "gate_option": {
+      "description": "Closed option ids of all non-decision gate kinds (ADR-0002 §4). `decision` gates use agent option ids plus `cancel`.",
+      "enum": ["reject", "approve", "wait", "cancel", "continue_without", "wait_for_main", "allow_rerun", "fix_task",
+               "retry_once", "accept", "retry", "retry_other_candidate", "extend_budget", "rollback", "accept_landed",
+               "not_applied", "applied", "continue", "accept_partial"]
+    },
+    "gate_effect": {
+      "description": "Coarse task transition of an option (ADR-0002 §3). resume: blocked→queued at `resume_stage`; accept: →done; fail: →failed; cancel: →cancelled; park: →draft (a human edits deps or brief).",
+      "enum": ["resume", "accept", "fail", "cancel", "park"]
+    },
+    "timeout_policy": {"enum": ["apply_default", "remind"]},
+
+    "switch_kind": {"enum": ["pause", "drain", "agent_slots", "repo_slots", "account_enabled", "cli_enabled", "route_overlay"]},
+    "scope_kind": {"enum": ["global", "repo", "work_type", "account", "cli"]},
+    "deploy_policy": {"enum": ["auto", "on-grant", "never"]},
+    "deliver_target": {"enum": ["vault", "callback", "none"]},
+    "alert_kind": {"enum": ["snapshot_stale", "pool_missing", "hostres_down", "hostres_version", "gc_failed", "backup_failed",
+                            "notification_failed", "switch_expired", "liveness_query_failed", "cli_untested_version", "engine_lag"]},
+
+    "work_type_ref": {
+      "type": "object", "additionalProperties": false, "required": ["name", "version", "sha256"],
+      "properties": {
+        "name": {"$ref": "#/$defs/work_type_name"},
+        "version": {"type": "integer", "minimum": 1},
+        "sha256": {"$ref": "#/$defs/sha256", "description": "sha256 of the canonical declaration JSON."}
+      }
+    },
+    "candidate": {
+      "type": "object", "additionalProperties": false, "required": ["cli", "model", "effort"],
+      "properties": {"cli": {"$ref": "#/$defs/cli"}, "model": {"$ref": "#/$defs/model_id"}, "effort": {"$ref": "#/$defs/effort"}}
+    },
+    "pins": {
+      "type": "object", "additionalProperties": false, "minProperties": 1,
+      "description": "Task pins; never overridden (FR-35). Validated against config at intake.",
+      "properties": {"cli": {"$ref": "#/$defs/cli"}, "model": {"$ref": "#/$defs/model_id"}, "effort": {"$ref": "#/$defs/effort"}}
+    },
+    "acceptance_item": {
+      "type": "object", "additionalProperties": false, "required": ["id", "text"],
+      "properties": {"id": {"$ref": "#/$defs/ac_id"}, "text": {"type": "string", "minLength": 1, "maxLength": 2000}}
+    },
+    "task_repo": {
+      "type": "object", "additionalProperties": false, "required": ["repo_id", "kind"],
+      "properties": {"repo_id": {"$ref": "#/$defs/repo_id"}, "kind": {"$ref": "#/$defs/repo_kind"}}
+    },
+    "grants": {
+      "type": "object", "additionalProperties": false, "required": ["deploy"],
+      "description": "Typed grants only; there are no prose grants.",
+      "properties": {"deploy": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/repo_id"}}}
+    },
+    "notify_target": {
+      "type": "object", "additionalProperties": false, "required": ["adapter", "target"],
+      "properties": {"adapter": {"enum": ["discord"]}, "target": {"type": "string", "minLength": 1, "maxLength": 128}}
+    },
+    "landed_repo": {
+      "type": "object", "additionalProperties": false, "required": ["repo_id", "sha"],
+      "properties": {"repo_id": {"$ref": "#/$defs/repo_id"}, "sha": {"$ref": "#/$defs/git_sha"}}
+    },
+    "outcome": {
+      "type": "object", "additionalProperties": false, "required": ["code", "landed", "deployed"],
+      "description": "Typed detail of a terminal task.",
+      "properties": {
+        "code": {"$ref": "#/$defs/outcome_code"},
+        "landed": {"type": "array", "items": {"$ref": "#/$defs/landed_repo"}},
+        "deployed": {"type": "array", "items": {"$ref": "#/$defs/landed_repo"}},
+        "delivery_ref": {"type": "string", "maxLength": 512, "description": "Vault path@sha or callback request id."},
+        "failure_class": {"$ref": "#/$defs/failure_class"},
+        "gate_id": {"$ref": "#/$defs/ulid", "description": "Gate whose option ended the task, if any."}
+      }
+    },
+    "usage": {
+      "type": "object", "additionalProperties": false,
+      "required": ["input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_usd"],
+      "description": "From the CLI terminal event only (FR-72). cost_usd is null when the CLI does not report it.",
+      "properties": {
+        "input_tokens": {"type": "integer", "minimum": 0},
+        "output_tokens": {"type": "integer", "minimum": 0},
+        "cache_read_tokens": {"type": "integer", "minimum": 0},
+        "cache_write_tokens": {"type": "integer", "minimum": 0},
+        "cost_usd": {"type": ["number", "null"], "minimum": 0}
+      }
+    },
+    "hostres_lease_ref": {
+      "type": "object", "additionalProperties": false, "required": ["client_request_id", "lease_id", "slice", "fencing_token"],
+      "description": "faro's client-side view of a hostres lease (contract `hostres-v1`, owned by ~/dev/hostres). faro stores only these ids; the request/grant shapes are hostres's.",
+      "properties": {
+        "client_request_id": {"$ref": "#/$defs/ulid", "description": "Idempotency id faro sends on acquire."},
+        "lease_id": {"type": ["string", "null"], "minLength": 1, "maxLength": 128, "description": "hostres lease id; null until granted."},
+        "slice": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9_.@-]+\\.slice$"},
+        "fencing_token": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "resource_request": {
+      "type": "object", "additionalProperties": false, "required": ["class", "cpu_tokens", "mem_mib", "gpu", "preemptible", "ttl_s", "wait_timeout_s"],
+      "description": "Lease request parameters faro derives from a resource profile; translated to a hostres-v1 request by the leases adapter.",
+      "properties": {
+        "class": {"enum": ["interactive", "prod", "work", "bg"]},
+        "cpu_tokens": {"type": "integer", "minimum": 1, "maximum": 64},
+        "mem_mib": {"type": "integer", "minimum": 64},
+        "gpu": {"type": "boolean"},
+        "preemptible": {"type": "boolean"},
+        "ttl_s": {"type": "integer", "minimum": 10},
+        "wait_timeout_s": {"type": ["integer", "null"], "minimum": 1}
+      }
+    }
+  }
+}

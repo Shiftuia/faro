@@ -1,0 +1,11 @@
+{
+ "schema": "faro/wait-reason.v1",
+ "valid": false,
+ "instance": {
+  "kind": "dependency",
+  "details": {
+   "repo_id": "hq"
+  }
+ },
+ "why": "details typed per kind"
+}

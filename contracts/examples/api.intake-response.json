@@ -1,0 +1,16 @@
+{
+ "schema": "faro/api-write.v1#/$defs/intake_response",
+ "valid": true,
+ "instance": {
+  "schema": "faro.api.v1.intake_response",
+  "task_id": "f_0000001a",
+  "state": "queued",
+  "created": true,
+  "payload_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+  "work_type": {
+   "name": "dev.repo",
+   "version": 1,
+   "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+  }
+ }
+}

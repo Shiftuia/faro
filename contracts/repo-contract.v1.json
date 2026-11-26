@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/repo-contract.v1",
+  "title": "Repo contract (`faro-contract.toml` at a repo root)",
+  "description": "Per-repo declaration of steps, deploy and docs-only rules (FR-49–FR-65, NFR-16). Successor of v1 repo-contract.toml contract_version 2 (`[[step]]` with when=card|land|live|deploy); faro reads a new file name so v1 keeps working on its own file until the repo moves. Commands come from the tree under test; gates (deploy policy, paths, docs globs, skip_if_only) come from origin/main's copy, so a task cannot loosen its own gates. Unknown keys are an error.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract", "repo_id", "env", "temp_root", "steps", "docs_only", "deploy", "vault"],
+  "properties": {
+    "contract": {"const": "faro.repo-contract.v1"},
+    "repo_id": {"$ref": "common.v1.json#/$defs/repo_id", "description": "Must equal the registry id of the repo it is read from."},
+    "env": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["name", "value"],
+      "properties": {"name": {"type": "string", "pattern": "^[A-Z_][A-Z0-9_]*$"}, "value": {"type": "string"}}},
+      "description": "Extra env for steps (replaces v1's hardcoded per-repo env, N6)."},
+    "temp_root": {"type": ["string", "null"], "description": "Repo-relative or null; faro makes a per-run TMPDIR under it (E15)."},
+    "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}},
+    "docs_only": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/glob"},
+                  "description": "A diff only inside these globs integrates docs-only, without land steps (adr, vault lane)."},
+    "deploy": {"anyOf": [{"$ref": "#/$defs/deploy"}, {"type": "null"}]},
+    "vault": {"anyOf": [{"$ref": "#/$defs/vault"}, {"type": "null"}], "description": "Only for the vault repo (second-brain): front-matter rules of the vault lane (FR-65)."}
+  },
+  "$defs": {
+    "step": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "when", "argv", "cwd", "cpu", "mem_mib", "gpu", "preemptible", "timeout_s", "junit", "goal", "skip_if_only", "paths"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z][a-z0-9._-]{0,63}$"},
+        "when": {"enum": ["card", "land", "live"], "description": "card: checks stage; land: integrate under the repo lease; live: in the live checkout after a pull."},
+        "argv": {"$ref": "common.v1.json#/$defs/argv"},
+        "cwd": {"type": "string", "default": "."},
+        "cpu": {"type": "integer", "minimum": 1, "maximum": 64, "description": "hostres CPU tokens (resource class steps/land)."},
+        "mem_mib": {"type": "integer", "minimum": 64},
+        "gpu": {"type": "boolean"},
+        "preemptible": {"type": "boolean", "description": "GPU steps that stop at a safe point on yield (FR-47)."},
+        "timeout_s": {"type": "integer", "minimum": 1, "description": "Exceeded → `overrun`, which opens a gate (FR-56)."},
+        "junit": {"type": "array", "items": {"type": "string"}, "description": "Repo-relative JUnit XML paths; empty → pass/fail by exit code only (FR-50)."},
+        "goal": {"type": "boolean", "description": "A goal step's skipped tests count as red (FR-55)."},
+        "skip_if_only": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/glob"}},
+        "paths": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/glob"}, "description": "Run only if the diff touches these; empty = always."}
+      }
+    },
+    "deploy": {
+      "type": "object", "additionalProperties": false,
+      "required": ["policy", "entrypoint", "rollback", "timeout_s", "cpu", "mem_mib", "gpu", "paths", "health_probes", "revision_probe", "live"],
+      "properties": {
+        "policy": {"$ref": "common.v1.json#/$defs/deploy_policy"},
+        "entrypoint": {"$ref": "common.v1.json#/$defs/argv", "description": "Receives FARO_REVISION in env."},
+        "rollback": {"anyOf": [{"$ref": "common.v1.json#/$defs/argv"}, {"type": "null"}], "description": "Redeploys FARO_REVISION=previous (FR-64); null → entrypoint with the previous revision."},
+        "timeout_s": {"type": "integer", "minimum": 1},
+        "cpu": {"type": "integer", "minimum": 1, "maximum": 64},
+        "mem_mib": {"type": "integer", "minimum": 64},
+        "gpu": {"type": "boolean"},
+        "paths": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/glob"}, "description": "Deploy only if the landed diff touches these; empty = always."},
+        "health_probes": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false, "required": ["name", "argv", "timeout_s"],
+          "properties": {"name": {"type": "string"}, "argv": {"$ref": "common.v1.json#/$defs/argv"}, "timeout_s": {"type": "integer", "minimum": 1}}}},
+        "revision_probe": {
+          "type": "object", "additionalProperties": false, "required": ["argv", "timeout_s"],
+          "description": "Prints the running revision SHA on stdout (FR-63).",
+          "properties": {"argv": {"$ref": "common.v1.json#/$defs/argv"}, "timeout_s": {"type": "integer", "minimum": 1}}
+        },
+        "live": {"enum": ["pull", "deploy"], "description": "pull: faro ff-pulls the live checkout after each landing, then runs `live` steps; deploy: the live checkout moves only through the entrypoint."}
+      }
+    },
+    "vault": {
+      "type": "object", "additionalProperties": false, "required": ["notes_dir", "required_front_matter", "status_values"],
+      "properties": {
+        "notes_dir": {"type": "string", "description": "Repo-relative dir where delivered notes go (per work type subdir chosen by faro)."},
+        "required_front_matter": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[a-z_]+$"}},
+        "status_values": {"type": "array", "minItems": 1, "items": {"type": "string"}}
+      }
+    }
+  }
+}

@@ -1,0 +1,171 @@
+{
+  "schema": "faro.work-type.v1",
+  "name": "adr",
+  "version": 1,
+  "phase": "F4",
+  "summary": "Write one ADR under docs/adr/ → Dima's approval → docs-only integrate when the repo contract's docs globs cover the diff.",
+  "workspace": {
+    "kinds": [
+      "worktree"
+    ],
+    "path_limit": [
+      "docs/adr/**"
+    ]
+  },
+  "has_gates": true,
+  "gate_kinds": [
+    "approval",
+    "decision",
+    "failure",
+    "red_outside_diff"
+  ],
+  "decision_auto_default": false,
+  "loop_limits": {
+    "review_fix": 0,
+    "red_in_diff": 0,
+    "conflict": 0
+  },
+  "stages": [
+    {
+      "id": "execute",
+      "kind": "execute",
+      "condition": "always",
+      "permissions": [
+        "rw"
+      ],
+      "task_may_add": [],
+      "role": "dev",
+      "role_override": true,
+      "resource_profile": "agent",
+      "output_contract": "faro/result.adr.v1",
+      "params": {}
+    },
+    {
+      "id": "approval",
+      "kind": "gate",
+      "condition": "always",
+      "permissions": [],
+      "task_may_add": [],
+      "role": null,
+      "role_override": false,
+      "resource_profile": "none",
+      "output_contract": "faro/gate.v1",
+      "params": {
+        "gate_kind": "approval"
+      }
+    },
+    {
+      "id": "integrate",
+      "kind": "integrate",
+      "condition": "always",
+      "permissions": [],
+      "task_may_add": [],
+      "role": null,
+      "role_override": false,
+      "resource_profile": "land",
+      "output_contract": "faro/integration.v1",
+      "params": {
+        "integrate_mode": "docs_only_if_covered",
+        "repo_scope": "all"
+      }
+    }
+  ],
+  "entry": "execute",
+  "edges": [
+    {
+      "from": "execute",
+      "on": "done",
+      "to": {
+        "stage": "approval"
+      },
+      "loop": null
+    },
+    {
+      "from": "execute",
+      "on": "blocked",
+      "to": {
+        "gate": "decision"
+      },
+      "loop": null
+    },
+    {
+      "from": "approval",
+      "on": "approve",
+      "to": {
+        "stage": "integrate"
+      },
+      "loop": null
+    },
+    {
+      "from": "approval",
+      "on": "reject",
+      "to": {
+        "end": "failed",
+        "outcome": "rejected"
+      },
+      "loop": null
+    },
+    {
+      "from": "integrate",
+      "on": "landed",
+      "to": {
+        "end": "done",
+        "outcome": "landed"
+      },
+      "loop": null
+    },
+    {
+      "from": "integrate",
+      "on": "conflict",
+      "to": {
+        "gate": "failure"
+      },
+      "loop": null
+    },
+    {
+      "from": "integrate",
+      "on": "red_in_diff",
+      "to": {
+        "gate": "failure"
+      },
+      "loop": null
+    },
+    {
+      "from": "integrate",
+      "on": "red_unattributed",
+      "to": {
+        "gate": "failure"
+      },
+      "loop": null
+    },
+    {
+      "from": "integrate",
+      "on": "red_outside_diff",
+      "to": {
+        "gate": "red_outside_diff"
+      },
+      "loop": null
+    },
+    {
+      "from": "integrate",
+      "on": "push_rejected",
+      "to": {
+        "stage": "integrate"
+      },
+      "loop": null
+    },
+    {
+      "from": "integrate",
+      "on": "infra",
+      "to": {
+        "gate": "failure"
+      },
+      "loop": null
+    }
+  ],
+  "goal_gates": [],
+  "terminal_outcomes": [
+    "rejected",
+    "landed"
+  ]
+}

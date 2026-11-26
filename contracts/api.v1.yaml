@@ -1,0 +1,202 @@
+openapi: 3.1.0
+info:
+  title: faro API
+  version: v1
+  description: |
+    ADR-0002 §7–§8. Bodies are the JSON Schemas in this directory (single source). Reads are for HQ, Randy and
+    notify; writes are for the CLI (unix socket, local user → actor), the Discord adapter and external systems
+    (bearer token → actor, config `clients`). Every write carries an idempotency key and returns the event the
+    engine appended. `x-faro-phase` is the phase that builds the endpoint; `x-faro-status: reserved` means the
+    shape is fixed now and not built yet (Q4). Errors are api-write.v1 `error` with the status in its
+    `x-faro-http-status` table.
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+servers:
+  - url: unix:///run/faro/faro.sock
+  - url: http://127.0.0.1:8740
+security:
+  - token: []
+  - unixPeer: []
+components:
+  securitySchemes:
+    token: {type: http, scheme: bearer}
+    unixPeer: {type: apiKey, in: header, name: X-Faro-Unix-Peer, description: Set by the server from SO_PEERCRED; never read from clients.}
+  parameters:
+    taskId: {name: id, in: path, required: true, schema: {$ref: './common.v1.json#/$defs/task_id'}}
+    ulidId: {name: id, in: path, required: true, schema: {$ref: './common.v1.json#/$defs/ulid'}}
+    cursor: {name: cursor, in: query, schema: {type: string}}
+    limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 100}}
+  responses:
+    Error:
+      description: Typed error.
+      content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/error'}}}
+    Accepted:
+      description: The engine appended (or already had) the event.
+      content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/accepted'}}}
+paths:
+  /v1/tasks:
+    get:
+      operationId: listTasks
+      x-faro-phase: F3
+      parameters:
+        - {name: state, in: query, schema: {$ref: './common.v1.json#/$defs/task_state'}}
+        - {name: repo, in: query, schema: {$ref: './common.v1.json#/$defs/repo_id'}}
+        - {name: work_type, in: query, schema: {$ref: './common.v1.json#/$defs/work_type_name'}}
+        - {name: q, in: query, description: FTS5 query over title, brief and comments, schema: {type: string, maxLength: 200}}
+        - {name: closed_after, in: query, schema: {$ref: './common.v1.json#/$defs/timestamp'}}
+        - $ref: '#/components/parameters/cursor'
+        - $ref: '#/components/parameters/limit'
+      responses:
+        '200': {description: Task summaries, newest update first., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/task_list'}}}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createTask
+      x-faro-phase: F3
+      description: Same validation for CLI and HTTP (FR-1, FR-2). 409 idempotency_conflict for a reused key with another payload; 409 paused when reject_if_paused and a pause matches.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: './task-spec.v1.json'}}}}
+      responses:
+        '201': {description: Created., content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/intake_response'}}}}
+        '200': {description: Idempotent repeat., content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/intake_response'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/tasks/{id}:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    get:
+      operationId: getTask
+      x-faro-phase: F3
+      responses:
+        '200': {description: Task, timeline, stage runs, gates, comments, artifacts, live waits., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/task_detail'}}}}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      operationId: editTask
+      x-faro-phase: F3
+      requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/task_edit'}}}}
+      responses:
+        '200': {$ref: '#/components/responses/Accepted'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/tasks/{id}/actions:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    post:
+      operationId: taskAction
+      x-faro-phase: F3
+      description: release, park, hold (F4), cancel.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/task_action'}}}}
+      responses:
+        '200': {$ref: '#/components/responses/Accepted'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/tasks/{id}/comments:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    post:
+      operationId: addComment
+      x-faro-phase: F3
+      requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/comment_create'}}}}
+      responses:
+        '200': {$ref: '#/components/responses/Accepted'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/tasks/{id}/deps:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    post:
+      operationId: changeDep
+      x-faro-phase: F3
+      requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/dep_change'}}}}
+      responses:
+        '200': {$ref: '#/components/responses/Accepted'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/queue:
+    get:
+      operationId: getQueue
+      x-faro-phase: F3
+      responses:
+        '200': {description: Queued tasks and waiting stage runs with live wait reasons., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/queue'}}}}
+  /v1/running:
+    get:
+      operationId: getRunning
+      x-faro-phase: F3
+      responses:
+        '200': {description: Active stage runs., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/running'}}}}
+  /v1/gates:
+    get:
+      operationId: listGates
+      x-faro-phase: F3
+      parameters:
+        - {name: state, in: query, schema: {$ref: './common.v1.json#/$defs/gate_state'}}
+        - {name: task, in: query, schema: {$ref: './common.v1.json#/$defs/task_id'}}
+      responses:
+        '200': {description: Gates., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/gates_list'}}}}
+  /v1/gates/{id}/answer:
+    parameters: [{$ref: '#/components/parameters/ulidId'}]
+    post:
+      operationId: answerGate
+      x-faro-phase: F3
+      x-faro-status: reserved-for-hq
+      description: CLI and Discord adapter (Ф3–Ф4) use it now; HQ gets a client token later without a shape change (Q4). The body actor must equal the authenticated actor and be allowed for the gate kind.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: './gate.v1.json#/$defs/answer_request'}}}}
+      responses:
+        '200': {$ref: '#/components/responses/Accepted'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/events:
+    get:
+      operationId: listEvents
+      x-faro-phase: F3
+      parameters:
+        - {name: after, in: query, schema: {$ref: './common.v1.json#/$defs/ulid'}}
+        - {name: task, in: query, schema: {$ref: './common.v1.json#/$defs/task_id'}}
+        - {name: kind, in: query, schema: {$ref: './event.v1.json#/$defs/kind'}}
+        - $ref: '#/components/parameters/limit'
+      responses:
+        '200': {description: Events in id order., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/events_page'}}}}
+  /v1/events/stream:
+    get:
+      operationId: streamEvents
+      x-faro-phase: F3
+      description: SSE; `id:` = event id, `data:` = one event.v1; resumes after Last-Event-ID.
+      parameters:
+        - {name: Last-Event-ID, in: header, schema: {$ref: './common.v1.json#/$defs/ulid'}}
+      responses:
+        '200': {description: Event stream., content: {text/event-stream: {schema: {$ref: './event.v1.json'}}}}
+  /v1/routing:
+    get:
+      operationId: getRouting
+      x-faro-phase: F4
+      responses:
+        '200': {description: Accounts, pools, snapshot ages, cooldowns, switches., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/routing_status'}}}}
+  /v1/switches:
+    post:
+      operationId: setSwitch
+      x-faro-phase: F4
+      requestBody: {required: true, content: {application/json: {schema: {$ref: './switch.v1.json#/$defs/set_request'}}}}
+      responses:
+        '200': {$ref: '#/components/responses/Accepted'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/switches/{id}/clear:
+    parameters: [{$ref: '#/components/parameters/ulidId'}]
+    post:
+      operationId: clearSwitch
+      x-faro-phase: F4
+      requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/switch_clear'}}}}
+      responses:
+        '200': {$ref: '#/components/responses/Accepted'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/checks/allow-rerun:
+    post:
+      operationId: allowRerun
+      x-faro-phase: F4
+      requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/checks_allow_rerun'}}}}
+      responses:
+        '200': {$ref: '#/components/responses/Accepted'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/insights/{name}:
+    get:
+      operationId: getInsight
+      x-faro-phase: F4
+      parameters:
+        - {name: name, in: path, required: true, schema: {$ref: './api-read.v1.json#/$defs/insight/properties/name'}}
+        - {name: from, in: query, required: true, schema: {$ref: './common.v1.json#/$defs/timestamp'}}
+        - {name: to, in: query, required: true, schema: {$ref: './common.v1.json#/$defs/timestamp'}}
+      responses:
+        '200': {description: Saved query result., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/insight'}}}}
+  /v1/health:
+    get:
+      operationId: getHealth
+      x-faro-phase: F3
+      security: []
+      responses:
+        '200': {description: Health (FR-80)., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/health'}}}}

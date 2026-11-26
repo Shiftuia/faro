@@ -1,0 +1,257 @@
+{
+ "schema": "faro/config.v1",
+ "valid": true,
+ "instance": {
+  "config_version": 1,
+  "server": {
+   "data_dir": "/home/faro/.local/share/faro",
+   "unix_socket": "/run/user/1000/faro.sock",
+   "http_listen": "127.0.0.1:8740",
+   "lock_file": "/home/faro/.local/share/faro/faro.lock"
+  },
+  "hostres": {
+   "endpoint": "unix:///run/user/1000/hostres.sock",
+   "contract": "hostres-v1",
+   "timeout_s": 5,
+   "alert_after_s": 300
+  },
+  "limits": {
+   "agent_slots": 4,
+   "repo_slots": 2,
+   "aging_s": 3600,
+   "stall_s": 900,
+   "exit_grace_s": 60,
+   "stop_grace_s": 60,
+   "wall_budget_s": {
+    "S": 1800,
+    "M": 5400,
+    "L": 14400
+   }
+  },
+  "timeouts": {
+   "git_s": 60,
+   "git_fetch_s": 180,
+   "http_s": 10,
+   "systemd_s": 10,
+   "sqlite_busy_ms": 5000
+  },
+  "retry": {
+   "transient_backoff_s": [
+    60,
+    300
+   ],
+   "resume_attempts": 2,
+   "invalid_output_repairs": 1
+  },
+  "repos": [
+   {
+    "id": "faro",
+    "path": "/home/faro/repos/faro",
+    "remote": "git@github.com:owner/faro.git",
+    "main_branch": "main",
+    "live_path": null
+   },
+   {
+    "id": "second-brain",
+    "path": "/home/faro/repos/second-brain",
+    "remote": "git@github.com:owner/second-brain.git",
+    "main_branch": "main",
+    "live_path": null
+   }
+  ],
+  "agent_skills": {
+   "path": "/home/faro/repos/agent-skills",
+   "ref": "main"
+  },
+  "work_types_dir": "config/work-types",
+  "roles": {
+   "dev": {
+    "permission_ceiling": [
+     "rw",
+     "ro",
+     "web"
+    ],
+    "default_model": {
+     "cli": "claude",
+     "model": "opus-5.5",
+     "effort": "high"
+    },
+    "work_types": [
+     "dev.repo",
+     "dev.multi",
+     "research.repo",
+     "research.multi",
+     "research.web",
+     "report",
+     "host.inspect",
+     "host.change",
+     "adr"
+    ],
+    "stages": [
+     "plan",
+     "execute"
+    ]
+   },
+   "architect-review": {
+    "permission_ceiling": [
+     "ro"
+    ],
+    "default_model": null,
+    "work_types": [
+     "dev.repo",
+     "dev.multi",
+     "host.change"
+    ],
+    "stages": [
+     "review"
+    ]
+   }
+  },
+  "routing": {
+   "usage_source": {
+    "url": "http://127.0.0.1:8090/usage.json",
+    "poll_s": 300,
+    "timeout_s": 10
+   },
+   "account_order": "weekly_headroom_desc_then_config",
+   "accounts": [
+    {
+     "id": "claude-main",
+     "cli": "claude",
+     "credential_home": "/home/faro/.claude-main",
+     "pool_ids": [
+      "anthropic:max:a1:5h",
+      "anthropic:max:a1:7d"
+     ],
+     "max_concurrent": 3,
+     "enabled": true
+    },
+    {
+     "id": "codex-main",
+     "cli": "codex",
+     "credential_home": "/home/faro/.codex-main",
+     "pool_ids": [
+      "openai:pro:b1:7d"
+     ],
+     "max_concurrent": 2,
+     "enabled": true
+    }
+   ],
+   "pools": [
+    {
+     "id": "anthropic:max:a1:5h",
+     "session_min_pct": 10,
+     "weekly_min_pct": 0,
+     "max_age_s": 900
+    },
+    {
+     "id": "anthropic:max:a1:7d",
+     "session_min_pct": 0,
+     "weekly_min_pct": 5,
+     "max_age_s": 900
+    },
+    {
+     "id": "openai:pro:b1:7d",
+     "session_min_pct": 0,
+     "weekly_min_pct": 5,
+     "max_age_s": 900
+    }
+   ],
+   "models": [
+    {
+     "cli": "claude",
+     "model": "opus-5.5",
+     "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ]
+    },
+    {
+     "cli": "codex",
+     "model": "gpt-5.5-codex",
+     "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+     ]
+    }
+   ],
+   "table": [
+    {
+     "work_type": "*",
+     "stage": "*",
+     "tier": "*",
+     "candidates": [
+      {
+       "cli": "claude",
+       "model": "opus-5.5",
+       "effort": "high"
+      }
+     ]
+    },
+    {
+     "work_type": "dev.repo",
+     "stage": "review",
+     "tier": "*",
+     "candidates": [
+      {
+       "cli": "codex",
+       "model": "gpt-5.5-codex",
+       "effort": "high"
+      },
+      {
+       "cli": "claude",
+       "model": "opus-5.5",
+       "effort": "high"
+      }
+     ]
+    }
+   ]
+  },
+  "clients": [
+   {
+    "name": "discord-adapter",
+    "token_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+    "actor": {
+     "kind": "system",
+     "id": "discord-adapter"
+    },
+    "may": [
+     "read",
+     "submit",
+     "comment",
+     "answer_gates"
+    ]
+   }
+  ],
+  "notify": {
+   "discord": {
+    "webhook_url_file": "/home/faro/.config/faro/discord-webhook",
+    "default_target": "faro-gates"
+   }
+  },
+  "gates": {
+   "deadline_s": {
+    "approval": 86400,
+    "failure": 43200
+   },
+   "timeout_policy": {
+    "approval": "apply_default",
+    "failure": "remind"
+   }
+  },
+  "gc": {
+   "every_s": 3600,
+   "retention_days": 14
+  },
+  "backup": {
+   "dir": "/home/faro/backups/faro",
+   "daily_at_utc": "03:30",
+   "keep": 14
+  }
+ }
+}

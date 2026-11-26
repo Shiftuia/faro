@@ -1,0 +1,103 @@
+{
+  "schema": "faro.work-type.v1",
+  "name": "micro",
+  "version": 1,
+  "phase": "F6",
+  "summary": "Small JSON job from another system: caller's schema in and out, deadline, no gates; result by GET or callback.",
+  "workspace": {
+    "kinds": [
+      "none"
+    ],
+    "path_limit": []
+  },
+  "has_gates": false,
+  "gate_kinds": [],
+  "decision_auto_default": false,
+  "loop_limits": {
+    "review_fix": 0,
+    "red_in_diff": 0,
+    "conflict": 0
+  },
+  "stages": [
+    {
+      "id": "execute",
+      "kind": "execute",
+      "condition": "always",
+      "permissions": [
+        "none"
+      ],
+      "task_may_add": [],
+      "role": null,
+      "role_override": false,
+      "resource_profile": "micro",
+      "output_contract": "caller",
+      "params": {}
+    },
+    {
+      "id": "deliver",
+      "kind": "deliver",
+      "condition": "always",
+      "permissions": [],
+      "task_may_add": [],
+      "role": null,
+      "role_override": false,
+      "resource_profile": "light",
+      "output_contract": "faro/delivery.v1",
+      "params": {
+        "deliver_target": "from_task"
+      }
+    }
+  ],
+  "entry": "execute",
+  "edges": [
+    {
+      "from": "execute",
+      "on": "answered",
+      "to": {
+        "stage": "deliver"
+      },
+      "loop": null
+    },
+    {
+      "from": "execute",
+      "on": "declined",
+      "to": {
+        "end": "failed",
+        "outcome": "invalid_output"
+      },
+      "loop": null
+    },
+    {
+      "from": "deliver",
+      "on": "delivered",
+      "to": {
+        "end": "done",
+        "outcome": "answered"
+      },
+      "loop": null
+    },
+    {
+      "from": "deliver",
+      "on": "skipped",
+      "to": {
+        "end": "done",
+        "outcome": "answered"
+      },
+      "loop": null
+    },
+    {
+      "from": "deliver",
+      "on": "rejected",
+      "to": {
+        "end": "done",
+        "outcome": "answered"
+      },
+      "loop": null
+    }
+  ],
+  "goal_gates": [],
+  "terminal_outcomes": [
+    "invalid_output",
+    "answered"
+  ]
+}

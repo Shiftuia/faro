@@ -1,0 +1,21 @@
+{
+ "schema": "faro/event.v1",
+ "valid": false,
+ "instance": {
+  "schema": "faro.event.v1",
+  "id": "01JDX5Z8Q4M3V7K2N9P6R1T020",
+  "ts": "2026-11-26T10:00:00Z",
+  "kind": "task.triaged",
+  "task_id": "f_0000001a",
+  "stage_run_id": null,
+  "actor": {
+   "kind": "system",
+   "id": "engine"
+  },
+  "causation_id": "01JDX5Z8Q4M3V7K2N9P6R1T019",
+  "correlation_id": "f_0000001a",
+  "idempotency_key": null,
+  "payload": {}
+ },
+ "why": "unknown kind is rejected"
+}
