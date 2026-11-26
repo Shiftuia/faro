@@ -1,0 +1,19 @@
+{
+  "schema": "faro/event.v1",
+  "valid": true,
+  "instance": {
+    "schema": "faro.event.v1",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000470",
+    "seq": 570,
+    "ts": "2026-11-26T10:00:00Z",
+    "kind": "switch.set",
+    "task_id": null,
+    "stage_run_id": null,
+    "actor": {"kind": "system", "id": "core/queue"},
+    "causation_id": null,
+    "causation_kind": null,
+    "causation_attempt": null,
+    "idempotency_key": null,
+    "payload": {"switch_id": "0193a1b2-c3d4-7e5f-8a9b-000000000041", "kind": "pause", "value": 0, "reason": "expired", "expires_at": null, "cause": "expired"}
+  }
+}

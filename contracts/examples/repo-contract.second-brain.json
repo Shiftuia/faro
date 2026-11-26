@@ -6,11 +6,6 @@
     "repo_id": "second-brain",
     "env": [],
     "temp_root": null,
-    "docs_only": ["**"],
-    "vault": {
-      "notes_dir": "inbox/faro",
-      "required_front_matter": ["type", "status", "review", "created"],
-      "status_values": ["draft", "active"]
-    }
+    "vault": {"notes_dir": "notes", "required_front_matter": ["title", "created", "status", "source"], "status_values": ["draft", "final"]}
   }
 }

@@ -3,8 +3,8 @@
   "valid": true,
   "instance": {
     "schema": "faro.event.v1",
-    "id": "0193a1b2-c3d4-7e5f-8a9b-00000000041a",
-    "seq": 50,
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000420",
+    "seq": 520,
     "ts": "2026-11-26T10:00:00Z",
     "kind": "stage_run.started",
     "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
@@ -18,40 +18,21 @@
       "unit": "faro-R0193a1b2c3d47e5f8a9b000000000002.service",
       "run_dir": "runs/0193a1b2c3d47e5f8a9b000000000002",
       "recovered": false,
-      "process": {"pid": 81234, "pid_start_time": 99887766, "boot_id": "6a1f4d2e-1c3b-4a5d-9e8f-0a1b2c3d4e5f"},
+      "process": {"pid": 81234, "pid_start_time": 99887766, "boot_id": "0193a1b2-c3d4-7e5f-8a9b-000000000099"},
+      "workspace_path": "/home/shiftuia/faro-ws/0193a1b2c3d47e5f8a9b000000000002",
       "temp_dir": "/var/tmp/faro/t3f9c0a1e",
-      "workspace": {
-        "workspace_id": "0193a1b2-c3d4-7e5f-8a9b-000000000008",
-        "kind": "ro-main",
-        "repo_ids": ["hostres"],
-        "path": "/home/shiftuia/faro-runs/ws/0193a1b2c3d47e5f8a9b000000000008",
-        "base_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "branch": null,
-        "reused": false
-      },
-      "lease": {
+      "hostres_lease": {
         "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000007",
         "request_id": "0193a1b2-c3d4-7e5f-8a9b-000000000005",
         "lease_id": "0193a1b2-c3d4-7e5f-8a9b-000000000006",
         "seq": 4211,
         "slice": "res-work-L0193a1b2c3d47e5f8a9b000000000006.slice"
       },
-      "lease_waited_ms": 2300,
       "cli_version": "2.1.322",
       "cli_version_untested": false,
       "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000009",
       "prompt_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      "agent_skills_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "artifacts": [
-        {
-          "id": "0193a1b2-c3d4-7e5f-8a9b-000000000028",
-          "kind": "prompt",
-          "invocation": null,
-          "path": "runs/0193a1b2c3d47e5f8a9b000000000002/prompt.md",
-          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-          "bytes": 9000
-        }
-      ]
+      "agent_skills_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     }
   }
 }

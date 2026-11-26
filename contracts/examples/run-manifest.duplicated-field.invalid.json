@@ -1,0 +1,7 @@
+{
+  "schema": "faro/run-manifest.v1",
+  "valid": false,
+  "why": "the manifest embeds stage-run.v1 and adds only three fields (G-16)",
+  "base": "run-manifest.research.json",
+  "patch": {"task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001"}
+}

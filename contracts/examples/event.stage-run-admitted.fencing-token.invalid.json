@@ -1,0 +1,7 @@
+{
+  "schema": "faro/event.v1",
+  "valid": false,
+  "why": "the fencing token is the envelope seq, set by Apply; the payload cannot know it (G-8)",
+  "base": "event.stage-run-admitted-deliver.json",
+  "patch": {"payload": {"repo_lease": {"fencing_token": 531}}}
+}

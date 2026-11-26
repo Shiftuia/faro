@@ -1,0 +1,7 @@
+{
+  "schema": "faro/gate.v1",
+  "valid": false,
+  "why": "only a cancel default may apply at a deadline (Q3)",
+  "base": "gate.decision.json",
+  "patch": {"deadline": "2026-11-27T10:00:00Z"}
+}

@@ -1,0 +1,19 @@
+{
+  "schema": "faro/event.v1",
+  "valid": false,
+  "why": "a succeeded run carries no failure",
+  "base": "event.stage-run-ended-succeeded.json",
+  "patch": {
+    "payload": {
+      "failure": {
+        "class": "limit",
+        "signature": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "error_code": "rate_limit_error",
+        "http_status": 429,
+        "resets_at": "2026-11-26T15:00:00Z",
+        "exit_code": 1,
+        "validator_errors": []
+      }
+    }
+  }
+}

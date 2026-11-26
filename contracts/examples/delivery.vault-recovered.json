@@ -1,15 +1,1 @@
-{
-  "schema": "faro/delivery.v1",
-  "valid": true,
-  "instance": {
-    "target": "vault",
-    "status": "delivered",
-    "ref": "research/2026-11-26-hostres-reclaim.md",
-    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "blob": "cccccccccccccccccccccccccccccccccccccccc",
-    "recovered": true,
-    "rejection": null,
-    "front_matter_errors": []
-  },
-  "why": "X-7: the worker died after the push; the next attempt finds the intent commit reachable from origin/main and reports the original SHA without pushing"
-}
+{"schema": "faro/delivery.v1", "valid": true, "base": "delivery.vault.json", "patch": {"recovered": true}}

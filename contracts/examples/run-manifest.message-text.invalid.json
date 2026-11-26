@@ -1,113 +1,42 @@
 {
   "schema": "faro/run-manifest.v1",
   "valid": false,
-  "why": "a manifest holds no message text (unknown field)",
-  "instance": {
-    "schema": "faro.run-manifest.v1",
-    "faro_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "written_at": "2026-11-26T10:42:10Z",
-    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
-    "task_seq": 42,
-    "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
-    "stage": "execute",
-    "kind": "execute",
-    "attempt": 1,
-    "resumed_from": null,
-    "work_type": {"name": "research", "version": 1, "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
-    "role": "dev",
-    "prompt_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    "agent_skills_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "route": {
-      "cli": "claude",
-      "model": "claude-opus-5-5",
-      "effort": "high",
-      "account_id": "claude-max",
-      "source": "routing_table",
-      "cli_home": "/home/shiftuia/.claude-max",
-      "cli_version": "2.1.322",
-      "cli_version_untested": false
-    },
-    "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000009",
-    "model_reported": "claude-opus-5-5",
-    "created_at": "2026-11-26T10:00:00Z",
-    "started_at": "2026-11-26T10:05:00Z",
-    "ended_at": "2026-11-26T10:42:10Z",
-    "running_s": 2230,
-    "waited_s": 300,
-    "state": "succeeded",
-    "failure_class": null,
-    "failure_signature": null,
-    "stop_cause": null,
-    "stop_reason": null,
-    "result_schema": "faro/result.research.v1",
-    "routing_key": "done",
-    "tree_sha": null,
-    "usage": {
-      "input_tokens": 12000,
-      "output_tokens": 3400,
-      "cache_read_tokens": 80000,
-      "cache_write_tokens": 9000,
-      "reasoning_tokens": null,
-      "cost_usd": 0.91,
-      "partial": false
-    },
-    "invocations": [
-      {
-        "n": 1,
-        "kind": "initial",
-        "started_at": "2026-11-26T10:05:00Z",
-        "ended_at": "2026-11-26T10:42:10Z",
-        "exit_code": 0,
-        "terminal_event": true,
-        "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000009",
-        "model_reported": "claude-opus-5-5",
-        "usage": {
-          "input_tokens": 12000,
-          "output_tokens": 3400,
-          "cache_read_tokens": 80000,
-          "cache_write_tokens": 9000,
-          "reasoning_tokens": null,
-          "cost_usd": 0.91,
-          "partial": false
-        },
-        "stdout": {
-          "path": "runs/0193a1b2c3d47e5f8a9b000000000002/inv-1.stdout",
-          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-          "bytes": 1048576
-        },
-        "stderr": {
-          "path": "runs/0193a1b2c3d47e5f8a9b000000000002/inv-1.stderr",
-          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-          "bytes": 120
+  "why": "manifests hold no message text",
+  "base": "run-manifest.research.json",
+  "patch": {
+    "stage_run": {
+      "invocations": [
+        {
+          "n": 1,
+          "kind": "initial",
+          "started_at": "2026-11-26T10:05:00Z",
+          "ended_at": "2026-11-26T10:42:10Z",
+          "exit_code": 0,
+          "terminal_event": true,
+          "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000009",
+          "model_reported": "claude-opus-5-5",
+          "usage": {
+            "input_tokens": 12000,
+            "output_tokens": 3400,
+            "cache_read_tokens": 80000,
+            "cache_write_tokens": 9000,
+            "reasoning_tokens": null,
+            "cost_usd": 0.91,
+            "partial": false
+          },
+          "stdout": {
+            "path": "runs/0193a1b2c3d47e5f8a9b000000000002/inv-1.stdout",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "bytes": 1048576
+          },
+          "stderr": {
+            "path": "runs/0193a1b2c3d47e5f8a9b000000000002/inv-1.stderr",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "bytes": 120
+          },
+          "text": "the assistant said ..."
         }
-      }
-    ],
-    "transcript": {
-      "path": "/home/shiftuia/.claude-max/projects/-home-shiftuia-faro-runs-x/0193a1b2-c3d4-7e5f-8a9b-000000000009.jsonl",
-      "cli_home": "/home/shiftuia/.claude-max",
-      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      "bytes": 1650000,
-      "offset_start": 0,
-      "offset_end": 1650000
-    },
-    "lease": {
-      "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000007",
-      "request_id": "0193a1b2-c3d4-7e5f-8a9b-000000000005",
-      "lease_id": "0193a1b2-c3d4-7e5f-8a9b-000000000006",
-      "seq": 4211,
-      "slice": "res-work-L0193a1b2c3d47e5f8a9b000000000006.slice"
-    },
-    "lease_receipt": {
-      "lease_id": "0193a1b2-c3d4-7e5f-8a9b-000000000006",
-      "seq": 4211,
-      "waited_ms": 2300,
-      "wait_ms_by_reason": {"cpu_capacity": 2300},
-      "held_ms": 2226000,
-      "sampled": true,
-      "cpu_usec": 410000000,
-      "mem_peak_bytes": 1900000000,
-      "mem_high_events": 0
-    },
-    "document_md": "# Reclaim"
+      ]
+    }
   }
 }

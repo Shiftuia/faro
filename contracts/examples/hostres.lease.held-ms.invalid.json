@@ -1,0 +1,7 @@
+{
+  "schema": "faro/common.v1#/$defs/hostres_lease",
+  "valid": false,
+  "why": "held_ms is gone: it is usage.wall_ms (hostres 06)",
+  "base": "hostres.lease.session-expired.json",
+  "patch": {"rev": 7, "state": "released", "end_reason": "client_release", "usage": {"wall_ms": 2226000}, "held_ms": 1}
+}

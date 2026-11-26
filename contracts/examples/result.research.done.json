@@ -4,10 +4,10 @@
   "instance": {
     "status": "done",
     "title": "hostres reclaim after restart",
-    "summary": "Reclaim runs in five steps. Leases survive a daemon restart.",
-    "document_md": "# Reclaim\n\n1. Take the DB lock ...",
+    "summary": "Reclaim runs in two phases. Leases survive a daemon restart.",
+    "document_md": "# Reclaim\n\n1. Phase A ...",
     "sources": [{"kind": "repo_path", "ref": "docs/adr/0001-hostres-architecture.md", "note": "§8"}],
-    "findings": [{"finding": "No grant before recovery commits.", "evidence": "§8 step 5", "confidence": "high"}],
+    "findings": [{"finding": "No grant before phase B commits.", "evidence": "§8", "confidence": "high"}],
     "open_questions": [],
     "question": null
   }

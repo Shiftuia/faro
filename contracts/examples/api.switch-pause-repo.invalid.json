@@ -1,0 +1,7 @@
+{
+  "schema": "faro/api-write.v1#/$defs/switch_request",
+  "valid": false,
+  "why": "Ф3 switches are global",
+  "base": "api.switch-pause.json",
+  "patch": {"scope_kind": "repo"}
+}

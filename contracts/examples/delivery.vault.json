@@ -4,7 +4,7 @@
   "instance": {
     "target": "vault",
     "status": "delivered",
-    "ref": "research/2026-11-26-hostres-reclaim.md",
+    "ref": "notes/2026-11-26-how-does-hostres-reclaim-42.md",
     "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "blob": "cccccccccccccccccccccccccccccccccccccccc",
     "recovered": false,

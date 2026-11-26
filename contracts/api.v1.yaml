@@ -3,12 +3,12 @@ info:
   title: faro API
   version: v1
   description: |
-    ADR-0002 §7–§8, ADR-0001 §14. Bodies are the JSON Schemas in this directory (single source). Reads are for HQ, Randy
-    and notify; writes are for the CLI (unix socket, local user → actor), the Discord adapter and external systems
-    (bearer token → actor, config `clients`). Every write carries an idempotency key and returns the input event the
-    engine appended. Ids are UUIDv7; cursors are the writer seq (`since=`). Errors are api-write.v1 `error` with the
-    status in its `x-faro-http-status` table. Transcripts and raw CLI logs are never served (ADR-0001 §6b).
-    This file lists the Ф3 paths; `x-faro-next-paths` names the paths later phases add (contracts/next).
+    ADR-0002 §7–§8. Bodies are the JSON Schemas in this directory (single source). Reads serve the CLI and the
+    read-only HQ tasks panel; writes serve the CLI (unix socket, local user → actor) and the Discord adapter (bearer
+    token → actor, config `clients`). Every write carries an idempotency key and returns the input event the engine
+    appended. Ids are UUIDv7; cursors are writer seqs. Errors are api-write.v1 `error` with the status in its
+    `x-faro-http-status` table. Transcripts and raw CLI logs are never served. Ф3 has 11 operations; later phases add
+    their own (ADR-0002 §Later).
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 servers:
   - url: unix:///run/user/1000/faro/faro.sock
@@ -16,9 +16,6 @@ servers:
 security:
   - token: []
   - unixPeer: []
-x-faro-next-paths:
-  F4: ['POST /v1/checks/allow-rerun (api-write.v1#/$defs/checks_allow_rerun)', 'GET /v1/insights/quota_by_pool']
-  F5: ['GET /v1/tasks?q= (FTS5 search)']
 components:
   securitySchemes:
     token: {type: http, scheme: bearer}
@@ -26,7 +23,6 @@ components:
   parameters:
     taskId: {name: id, in: path, required: true, schema: {$ref: './common.v1.json#/$defs/task_id'}}
     uuidId: {name: id, in: path, required: true, schema: {$ref: './common.v1.json#/$defs/uuid'}}
-    since: {name: since, in: query, description: Return rows with seq greater than this., schema: {$ref: './common.v1.json#/$defs/seq'}}
     limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 100}}
   responses:
     Error:
@@ -41,17 +37,14 @@ paths:
       operationId: listTasks
       parameters:
         - {name: state, in: query, schema: {$ref: './common.v1.json#/$defs/task_state'}}
-        - {name: repo, in: query, schema: {$ref: './common.v1.json#/$defs/repo_id'}}
-        - {name: work_type, in: query, schema: {$ref: './common.v1.json#/$defs/work_type_name'}}
-        - {name: closed_after, in: query, schema: {$ref: './common.v1.json#/$defs/timestamp'}}
         - {name: before_seq, in: query, description: Keyset cursor (tasks.seq, newest first)., schema: {$ref: './common.v1.json#/$defs/seq'}}
         - $ref: '#/components/parameters/limit'
       responses:
-        '200': {description: Task summaries, newest first., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/task_list'}}}}
+        '200': {description: Task summaries with their open gate, newest first., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/task_list'}}}}
         default: {$ref: '#/components/responses/Error'}
     post:
       operationId: createTask
-      description: Same validation for CLI and HTTP (FR-1, FR-2), then the declaration's intake rules (F-21). 409 idempotency_conflict for a reused key with another payload; 409 paused when reject_if_paused and a pause matches.
+      description: Same validation for CLI and HTTP (FR-1, FR-2), then the declaration's intake rules (F-21). 409 idempotency_conflict for a reused key with another payload; 409 paused when reject_if_paused and paused.
       requestBody: {required: true, content: {application/json: {schema: {$ref: './task-spec.v1.json'}}}}
       responses:
         '201': {description: Created., content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/intake_response'}}}}
@@ -62,36 +55,13 @@ paths:
     get:
       operationId: getTask
       responses:
-        '200': {description: Task, stage timeline with run and wait time, stage runs with usage, gates, comments, artifacts, live waits., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/task_detail'}}}}
+        '200': {description: Task, stage timeline with run and wait time, stage runs with usage and lease, gates, live waits, totals., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/task_detail'}}}}
         default: {$ref: '#/components/responses/Error'}
-    put:
-      operationId: editTask
-      requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/task_edit'}}}}
-      responses:
-        '200': {$ref: '#/components/responses/Accepted'}
-        default: {$ref: '#/components/responses/Error'}
-  /v1/tasks/{id}/actions:
+  /v1/tasks/{id}/cancel:
     parameters: [{$ref: '#/components/parameters/taskId'}]
     post:
-      operationId: taskAction
-      description: release, park, cancel (Ф4 adds hold).
-      requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/task_action'}}}}
-      responses:
-        '200': {$ref: '#/components/responses/Accepted'}
-        default: {$ref: '#/components/responses/Error'}
-  /v1/tasks/{id}/comments:
-    parameters: [{$ref: '#/components/parameters/taskId'}]
-    post:
-      operationId: addComment
-      requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/comment_create'}}}}
-      responses:
-        '200': {$ref: '#/components/responses/Accepted'}
-        default: {$ref: '#/components/responses/Error'}
-  /v1/tasks/{id}/deps:
-    parameters: [{$ref: '#/components/parameters/taskId'}]
-    post:
-      operationId: changeDep
-      requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/dep_change'}}}}
+      operationId: cancelTask
+      requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/cancel_request'}}}}
       responses:
         '200': {$ref: '#/components/responses/Accepted'}
         default: {$ref: '#/components/responses/Error'}
@@ -99,7 +69,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/uuidId'}]
     get:
       operationId: getStageRun
-      description: The stage run with its invocations, usage, transcript pointer (path only) and lease receipt; the same fields as its run manifest.
+      description: The stage run with invocations, usage, transcript pointer (path only) and lease projection; the same document as its run manifest's `stage_run`.
       responses:
         '200': {description: Stage run., content: {application/json: {schema: {$ref: './stage-run.v1.json'}}}}
         default: {$ref: '#/components/responses/Error'}
@@ -107,26 +77,12 @@ paths:
     get:
       operationId: getQueue
       responses:
-        '200': {description: Queued tasks and waiting/starting stage runs with live wait reasons., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/queue'}}}}
-  /v1/running:
-    get:
-      operationId: getRunning
-      responses:
-        '200': {description: Active stage runs with usage so far., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/running'}}}}
-  /v1/gates:
-    get:
-      operationId: listGates
-      parameters:
-        - {name: state, in: query, schema: {$ref: './common.v1.json#/$defs/gate_state'}}
-        - {name: task, in: query, schema: {$ref: './common.v1.json#/$defs/task_id'}}
-      responses:
-        '200': {description: Gates., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/gates_list'}}}}
+        '200': {description: Queued tasks and every active stage run with live wait reasons and usage so far., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/queue'}}}}
   /v1/gates/{id}/answer:
     parameters: [{$ref: '#/components/parameters/uuidId'}]
     post:
       operationId: answerGate
-      x-faro-status: reserved-for-hq
-      description: CLI and Discord adapter use it now; HQ gets a client token later without a shape change (Q4). The body actor must equal the authenticated actor and be allowed for the gate kind.
+      description: CLI and Discord adapter (Q4). The authenticated actor must be allowed for the gate.
       requestBody: {required: true, content: {application/json: {schema: {$ref: './gate.v1.json#/$defs/answer_request'}}}}
       responses:
         '200': {$ref: '#/components/responses/Accepted'}
@@ -135,47 +91,24 @@ paths:
     get:
       operationId: listEvents
       parameters:
-        - $ref: '#/components/parameters/since'
+        - {name: since, in: query, description: Return events with seq greater than this., schema: {type: integer, minimum: 0}}
         - {name: task, in: query, schema: {$ref: './common.v1.json#/$defs/task_id'}}
-        - {name: kind, in: query, schema: {$ref: './event.v1.json#/$defs/kind'}}
         - $ref: '#/components/parameters/limit'
       responses:
         '200': {description: Events in seq order., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/events_page'}}}}
-  /v1/events/stream:
-    get:
-      operationId: streamEvents
-      description: SSE; `id:` = event seq, `data:` = one event.v1; resumes after Last-Event-ID.
-      parameters:
-        - {name: Last-Event-ID, in: header, schema: {$ref: './common.v1.json#/$defs/seq'}}
-      responses:
-        '200': {description: Event stream., content: {text/event-stream: {schema: {$ref: './event.v1.json'}}}}
-  /v1/routing:
-    get:
-      operationId: getRouting
-      description: Per account × pool the remaining %, reset time, reserve, reading age, models it applies to and recent spend; per account × model the eligibility (decision 4). In Ф3 the pool lists are empty (no usage source).
-      responses:
-        '200': {description: Routing status., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/routing_status'}}}}
   /v1/switches:
     post:
       operationId: setSwitch
-      requestBody: {required: true, content: {application/json: {schema: {$ref: './switch.v1.json#/$defs/set_request'}}}}
-      responses:
-        '200': {$ref: '#/components/responses/Accepted'}
-        default: {$ref: '#/components/responses/Error'}
-  /v1/switches/{id}/clear:
-    parameters: [{$ref: '#/components/parameters/uuidId'}]
-    post:
-      operationId: clearSwitch
-      requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/switch_clear'}}}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/switch_request'}}}}
       responses:
         '200': {$ref: '#/components/responses/Accepted'}
         default: {$ref: '#/components/responses/Error'}
   /v1/insights/{name}:
     get:
       operationId: getInsight
-      description: Saved read queries over events and stage_runs (FR-73, ADR-0001 §14).
+      description: Saved read queries over events, stage runs and invocations (FR-73).
       parameters:
-        - {name: name, in: path, required: true, schema: {$ref: './api-read.v1.json#/$defs/insight_name'}}
+        - {name: name, in: path, required: true, schema: {enum: [cost, time, failure_rate]}}
         - {name: from, in: query, required: true, schema: {$ref: './common.v1.json#/$defs/timestamp'}}
         - {name: to, in: query, required: true, schema: {$ref: './common.v1.json#/$defs/timestamp'}}
       responses:

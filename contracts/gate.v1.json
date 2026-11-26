@@ -2,45 +2,21 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/gate.v1",
   "title": "Gate (human in the loop)",
-  "description": "ADR-0002 §4. `x-faro-gate-kinds` is the single source of option semantics (F-19): per kind the actors, default, whether the default may apply on timeout, and per option its effect and resume target. The Go table and the docs table are generated from it. Root = the gate record; $defs.answer_request = body of POST /v1/gates/{id}/answer.",
+  "description": "ADR-0002 §4. `x-faro-gate-kinds` is the single source of option semantics (F-19). A gate has a deadline only when its default may apply by itself (Q3); at the deadline a Schedule decision answers it with the default (gate.answered, actor system). Root = the gate record; $defs.answer_request = body of POST /v1/gates/{id}/answer.",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "id",
-    "task_id",
-    "stage_run_id",
-    "kind",
-    "state",
-    "question",
-    "options",
-    "default_option",
-    "deadline",
-    "timeout_policy",
-    "allowed_actors",
-    "opened_by_event",
-    "opened_at",
-    "answer",
-    "closed_at",
-    "context"
-  ],
+  "required": ["id", "task_id", "stage_run_id", "kind", "state", "question", "options", "default_option", "deadline", "allowed_actors", "opened_at", "answer", "closed_at", "context"],
   "properties": {
     "id": {"$ref": "common.v1.json#/$defs/uuid"},
     "task_id": {"$ref": "common.v1.json#/$defs/task_id"},
     "stage_run_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/stage_run_id"}, {"type": "null"}]},
     "kind": {"$ref": "common.v1.json#/$defs/gate_kind"},
     "state": {"$ref": "common.v1.json#/$defs/gate_state"},
-    "question": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 4000,
-      "description": "Display text; generated from the typed context except for decision gates."
-    },
+    "question": {"type": "string", "minLength": 1, "maxLength": 4000, "description": "Display text; generated from the typed context except for decision gates."},
     "options": {"type": "array", "items": {"$ref": "#/$defs/option"}, "minItems": 1},
     "default_option": {"$ref": "common.v1.json#/$defs/option_id"},
     "deadline": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
-    "timeout_policy": {"$ref": "common.v1.json#/$defs/timeout_policy"},
     "allowed_actors": {"type": "array", "items": {"enum": ["dima", "randy"]}, "minItems": 1, "uniqueItems": true},
-    "opened_by_event": {"$ref": "common.v1.json#/$defs/uuid"},
     "opened_at": {"$ref": "common.v1.json#/$defs/timestamp"},
     "answer": {"anyOf": [{"$ref": "#/$defs/answer"}, {"type": "null"}]},
     "closed_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
@@ -49,41 +25,25 @@
   "allOf": [
     {
       "if": {"properties": {"kind": {"const": "failure"}}},
-      "then": {
-        "properties": {
-          "options": {"items": {"properties": {"id": {"$ref": "#/$defs/options_failure"}}}},
-          "default_option": {"const": "cancel"}
-        }
-      }
+      "then": {"properties": {"options": {"items": {"properties": {"id": {"$ref": "#/$defs/options_failure"}}}}, "default_option": {"const": "cancel"}}}
     },
     {
-      "if": {"properties": {"kind": {"const": "dependency_failed"}}},
-      "then": {
-        "properties": {
-          "options": {"items": {"properties": {"id": {"$ref": "#/$defs/options_dependency_failed"}}}},
-          "default_option": {"const": "wait"}
-        }
-      }
-    },
-    {
-      "if": {"properties": {"timeout_policy": {"const": "apply_default"}}},
+      "if": {"properties": {"deadline": {"type": "string"}}, "required": ["deadline"]},
       "then": {"properties": {"default_option": {"$ref": "common.v1.json#/$defs/auto_default_option"}}},
-      "description": "Q3: only stop or wait defaults apply by themselves; approval never auto-approves (FR-67)."
+      "description": "Q3: only a stopping default applies by itself."
     }
   ],
   "$defs": {
     "option": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "label", "effect", "resume_stage", "outcome"],
+      "required": ["id", "label", "effect"],
       "properties": {
         "id": {"$ref": "common.v1.json#/$defs/option_id"},
         "label": {"$ref": "common.v1.json#/$defs/label"},
-        "effect": {"$ref": "common.v1.json#/$defs/gate_effect"},
-        "resume_stage": {"anyOf": [{"$ref": "common.v1.json#/$defs/stage_id"}, {"type": "null"}]},
-        "outcome": {"anyOf": [{"$ref": "common.v1.json#/$defs/outcome_code"}, {"type": "null"}]}
+        "effect": {"$ref": "common.v1.json#/$defs/gate_effect"}
       },
-      "description": "Built by core/task from x-faro-gate-kinds (and the edge `then` for declared resumes)."
+      "description": "Built by core/task from x-faro-gate-kinds. resume always targets the stage whose run opened the gate."
     },
     "answer": {
       "type": "object",
@@ -92,7 +52,7 @@
       "properties": {
         "option": {"$ref": "common.v1.json#/$defs/option_id"},
         "actor": {"$ref": "common.v1.json#/$defs/actor"},
-        "reason": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 2000}, {"type": "null"}]},
+        "reason": {"anyOf": [{"$ref": "common.v1.json#/$defs/reason_text"}, {"type": "null"}]},
         "answered_at": {"$ref": "common.v1.json#/$defs/timestamp"},
         "event_id": {"$ref": "common.v1.json#/$defs/uuid"}
       }
@@ -100,62 +60,49 @@
     "answer_request": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema", "option", "actor", "idempotency_key"],
+      "required": ["schema", "option", "idempotency_key"],
       "properties": {
         "schema": {"const": "faro.gate-answer.v1"},
         "option": {"$ref": "common.v1.json#/$defs/option_id"},
-        "actor": {"$ref": "common.v1.json#/$defs/actor"},
-        "reason": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "reason": {"$ref": "common.v1.json#/$defs/reason_text"},
         "extend_budget_s": {"type": "integer", "minimum": 60, "maximum": 86400, "description": "extend_budget only."},
         "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"}
       },
-      "description": "POST /v1/gates/{id}/answer. actor must equal the authenticated client's actor and be allowed by the gate."
+      "description": "The actor is the authenticated client's; it must be allowed by the gate."
     },
     "context": {
       "type": "object",
       "additionalProperties": false,
       "required": ["source"],
       "properties": {
-        "source": {"enum": ["agent_blocked", "dependency", "retry_ladder", "deliver"]},
+        "source": {"enum": ["agent_blocked", "retry_ladder", "deliver"]},
         "failure_class": {"$ref": "common.v1.json#/$defs/failure_class"},
         "failure_signature": {"$ref": "common.v1.json#/$defs/sha256"},
-        "failed_parent": {"$ref": "common.v1.json#/$defs/task_id"},
         "stage_run_id": {"$ref": "common.v1.json#/$defs/uuid"},
         "delivery_rejection": {"$ref": "delivery.v1.json#/$defs/rejection"}
       },
-      "description": "Typed facts that opened the gate; the question text is display only. Later phases add fields."
+      "description": "Typed facts that opened the gate; the question is display only."
     },
-    "options_failure": {"enum": ["cancel", "retry", "extend_budget"]},
-    "options_dependency_failed": {"enum": ["wait", "cancel", "continue_without"]}
+    "options_failure": {"enum": ["cancel", "retry", "extend_budget"]}
   },
   "x-faro-gate-kinds": {
     "decision": {
       "actors": ["dima", "randy"],
       "default": "<agent default>",
-      "auto_default": "only if the declaration sets decision_auto_default and the default is cancel",
+      "deadline": "only if the declaration sets decision_auto_default and the default is cancel",
       "options": {
-        "<agent option ids>": {"effect": "resume", "resume": "same_stage", "note": "the asking stage runs again with the answer as input"},
+        "<agent option ids>": {"effect": "resume", "note": "the asking stage runs again with the answer as input"},
         "cancel": {"effect": "cancel"}
       }
     },
     "failure": {
       "actors": ["dima", "randy"],
       "default": "cancel",
-      "auto_default": true,
+      "deadline": "config gates.deadline_s.failure",
       "options": {
         "cancel": {"effect": "cancel"},
-        "retry": {"effect": "resume", "resume": "same_stage"},
-        "extend_budget": {"effect": "resume", "resume": "same_stage", "note": "needs extend_budget_s"}
-      }
-    },
-    "dependency_failed": {
-      "actors": ["dima", "randy"],
-      "default": "wait",
-      "auto_default": true,
-      "options": {
-        "wait": {"effect": "park", "note": "task → draft; a human relinks or edits it"},
-        "cancel": {"effect": "cancel"},
-        "continue_without": {"effect": "resume", "resume": "same_stage", "note": "the failed parent is unlinked"}
+        "retry": {"effect": "resume"},
+        "extend_budget": {"effect": "resume", "note": "needs extend_budget_s"}
       }
     }
   }

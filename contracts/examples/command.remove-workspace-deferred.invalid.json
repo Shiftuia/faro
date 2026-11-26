@@ -1,0 +1,7 @@
+{
+  "schema": "faro/command.v1",
+  "valid": false,
+  "why": "remove_workspace is deferred to Ф4; GC removes workspaces",
+  "base": "command.start-job.json",
+  "patch": {"kind": "remove_workspace"}
+}

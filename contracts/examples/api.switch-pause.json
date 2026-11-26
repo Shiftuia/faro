@@ -1,0 +1,12 @@
+{
+  "schema": "faro/api-write.v1#/$defs/switch_request",
+  "valid": true,
+  "instance": {
+    "schema": "faro.switch-set.v1",
+    "kind": "pause",
+    "value": 1,
+    "reason": "hostres maintenance",
+    "expires_at": "2026-11-26T12:00:00Z",
+    "idempotency_key": "dima:pause:1"
+  }
+}

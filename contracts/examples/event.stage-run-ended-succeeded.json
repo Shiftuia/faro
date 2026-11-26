@@ -1,0 +1,76 @@
+{
+  "schema": "faro/event.v1",
+  "valid": true,
+  "instance": {
+    "schema": "faro.event.v1",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000430",
+    "seq": 530,
+    "ts": "2026-11-26T10:00:00Z",
+    "kind": "stage_run.ended",
+    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+    "actor": {"kind": "system", "id": "worker"},
+    "causation_id": "0193a1b2-c3d4-7e5f-8a9b-000000000005",
+    "causation_kind": "command",
+    "causation_attempt": 1,
+    "idempotency_key": null,
+    "payload": {
+      "state": "succeeded",
+      "result": {
+        "schema": "faro/result.research.v1",
+        "body": {
+          "status": "done",
+          "title": "hostres reclaim after restart",
+          "summary": "Reclaim runs in two phases. Leases survive a daemon restart.",
+          "document_md": "# Reclaim\n\n1. Phase A ...",
+          "sources": [{"kind": "repo_path", "ref": "docs/adr/0001-hostres-architecture.md", "note": "§8"}],
+          "findings": [{"finding": "No grant before phase B commits.", "evidence": "§8", "confidence": "high"}],
+          "open_questions": [],
+          "question": null
+        },
+        "routing_key": "done",
+        "tree_sha": null
+      },
+      "failure": null,
+      "running_s": 300,
+      "invocations": [
+        {
+          "n": 1,
+          "kind": "initial",
+          "started_at": "2026-11-26T10:05:00Z",
+          "ended_at": "2026-11-26T10:10:00Z",
+          "exit_code": 1,
+          "terminal_event": true,
+          "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000009",
+          "model_reported": "claude-opus-5-5",
+          "usage": {
+            "input_tokens": 12000,
+            "output_tokens": 3400,
+            "cache_read_tokens": 80000,
+            "cache_write_tokens": 9000,
+            "reasoning_tokens": null,
+            "cost_usd": 0.91,
+            "partial": false
+          },
+          "stdout": {
+            "path": "runs/0193a1b2c3d47e5f8a9b000000000002/inv-1.stdout",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "bytes": 1048576
+          },
+          "stderr": {
+            "path": "runs/0193a1b2c3d47e5f8a9b000000000002/inv-1.stderr",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "bytes": 120
+          }
+        }
+      ],
+      "transcript": {
+        "path": "/home/shiftuia/.claude-max/projects/-home-shiftuia-faro-ws-0193a1b2c3d47e5f8a9b000000000002/0193a1b2-c3d4-7e5f-8a9b-000000000009.jsonl",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "bytes": 1650000,
+        "offset_start": 0,
+        "offset_end": 1650000
+      }
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "schema": "faro/event.v1",
+  "valid": false,
+  "why": "a failed command carries an error, not a result",
+  "base": "event.command-finished-gc.json",
+  "patch": {"payload": {"ok": false}}
+}

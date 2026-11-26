@@ -1,0 +1,7 @@
+{
+  "schema": "faro/config.v1",
+  "valid": false,
+  "why": "quota pools are Ф4 (Q13); unknown keys fail load",
+  "base": "config.example.json",
+  "patch": {"routing": {"pools": []}}
+}

@@ -1,0 +1,54 @@
+{
+  "schema": "faro/job.v1",
+  "valid": true,
+  "instance": {
+    "schema": "faro.job.v1",
+    "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000003",
+    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "stage": "deliver",
+    "kind": "deliver",
+    "attempt": 1,
+    "interruptible": false,
+    "fencing_token": 531,
+    "paths": {
+      "run_dir": "/home/shiftuia/faro-runs/runs/0193a1b2c3d47e5f8a9b000000000003",
+      "workspace": "/home/shiftuia/faro-ws/0193a1b2c3d47e5f8a9b000000000003",
+      "temp_root": "/var/tmp/faro"
+    },
+    "repos": [
+      {
+        "repo_id": "second-brain",
+        "kind": "primary",
+        "clone_path": "/home/shiftuia/faro-repos/second-brain",
+        "main_branch": "main",
+        "live_path": "/home/shiftuia/second-brain"
+      }
+    ],
+    "workspace_kind": "worktree",
+    "lease_request": {
+      "request_id": "0193a1b2-c3d4-7e5f-8a9b-000000000015",
+      "class": "work",
+      "cpu_tokens": 1,
+      "mem_mib": 512,
+      "gpu": "none",
+      "max_hold_s": 3600,
+      "wait_timeout_s": null,
+      "holder_label": "faro task 42 deliver"
+    },
+    "timeouts": {"wall_s": 3600, "stall_s": 900, "exit_grace_s": 30, "stop_grace_s": 60, "resume_min_s": 60},
+    "spec": {
+      "type": "deliver",
+      "agent": null,
+      "deliver": {
+        "target": "vault",
+        "vault": {
+          "repo_id": "second-brain",
+          "source_run_dir": "/home/shiftuia/faro-runs/runs/0193a1b2c3d47e5f8a9b000000000002",
+          "task_seq": 42,
+          "title": "How does hostres reclaim leases after a restart?",
+          "created": "2026-11-26T10:00:00Z"
+        }
+      }
+    }
+  }
+}

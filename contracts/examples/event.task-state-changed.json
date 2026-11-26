@@ -3,17 +3,27 @@
   "valid": true,
   "instance": {
     "schema": "faro.event.v1",
-    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000413",
-    "seq": 43,
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000440",
+    "seq": 540,
     "ts": "2026-11-26T10:00:00Z",
     "kind": "task.state_changed",
     "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
-    "stage_run_id": null,
-    "actor": {"kind": "system", "id": "core/task"},
-    "causation_id": "0193a1b2-c3d4-7e5f-8a9b-000000000412",
+    "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+    "actor": {"kind": "system", "id": "worker"},
+    "causation_id": "0193a1b2-c3d4-7e5f-8a9b-000000000439",
     "causation_kind": "event",
     "causation_attempt": null,
     "idempotency_key": null,
-    "payload": {"from": null, "to": "queued", "cause": "submitted", "outcome": null, "gate_id": null}
+    "payload": {
+      "from": "running",
+      "to": "done",
+      "cause": "graph_end",
+      "outcome": {
+        "code": "delivered",
+        "delivery_ref": "notes/2026-11-26-how-does-hostres-reclaim-42.md@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "gate_id": null
+      },
+      "gate_id": null
+    }
   }
 }

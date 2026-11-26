@@ -1,15 +1,7 @@
 {
   "schema": "faro/result.research.v1",
   "valid": false,
-  "why": "status outside the enum",
-  "instance": {
-    "status": "partial",
-    "title": "hostres reclaim after restart",
-    "summary": "Reclaim runs in five steps. Leases survive a daemon restart.",
-    "document_md": "# Reclaim\n\n1. Take the DB lock ...",
-    "sources": [{"kind": "repo_path", "ref": "docs/adr/0001-hostres-architecture.md", "note": "§8"}],
-    "findings": [{"finding": "No grant before recovery commits.", "evidence": "§8 step 5", "confidence": "high"}],
-    "open_questions": [],
-    "question": null
-  }
+  "why": "research results are done or blocked",
+  "base": "result.research.done.json",
+  "patch": {"status": "landed"}
 }

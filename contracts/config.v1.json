@@ -2,42 +2,22 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/config.v1",
   "title": "faro daemon config (decoded ~/.config/faro/config.toml)",
-  "description": "Unknown keys or type errors fail load and the process does not start (FR-75). Every subprocess and network call takes its timeout from here (NFR-15). No hostres endpoint → load fails (no off mode). Config is held in memory and recorded by config.applied (F-1).",
+  "description": "Unknown keys or type errors fail load and the process does not start (FR-75). Every subprocess and network call takes its timeout from here (NFR-15). No hostres endpoint → load fails. Held in memory and recorded whole by config.applied. Ф3 routing: one claude account, no quota pools (Q13).",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "config_version",
-    "server",
-    "hostres",
-    "limits",
-    "timeouts",
-    "retry",
-    "repos",
-    "agent_skills",
-    "work_types_dir",
-    "roles",
-    "routing",
-    "clients",
-    "notify",
-    "gates",
-    "gc",
-    "backup",
-    "observability"
-  ],
+  "required": ["config_version", "server", "hostres", "limits", "timeouts", "retry", "repos", "agent_skills", "work_types_dir", "roles", "routing", "clients", "notify", "gates", "maintenance", "observability"],
   "properties": {
     "config_version": {"const": 1},
     "server": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["data_dir", "state_dir", "run_root", "temp_root", "unix_socket", "http_listen", "lock_file"],
+      "required": ["data_dir", "state_dir", "run_root", "workspace_root", "temp_root", "unix_socket", "http_listen", "lock_file"],
       "properties": {
         "data_dir": {"$ref": "common.v1.json#/$defs/abs_path"},
-        "state_dir": {"$ref": "common.v1.json#/$defs/abs_path", "description": "0700: hostres session file, rollback marker."},
-        "run_root": {"$ref": "common.v1.json#/$defs/abs_path", "description": "Run dirs runs/<stage_run hex>/ (worker-owned layout, 0700)."},
-        "temp_root": {
-          "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "Short on-disk path (not tmpfs; unix sockets ≤ 108 bytes); TMPDIR=<temp_root>/<8 hex> per run (F-36)."
-        },
+        "state_dir": {"$ref": "common.v1.json#/$defs/abs_path", "description": "0700: the hostres sessions file."},
+        "run_root": {"$ref": "common.v1.json#/$defs/abs_path", "description": "runs/<stage_run hex>/ (0700)."},
+        "workspace_root": {"$ref": "common.v1.json#/$defs/abs_path", "description": "<32 hex of stage_run>/ per run; GC removes those of terminal runs."},
+        "temp_root": {"$ref": "common.v1.json#/$defs/abs_path", "description": "Short on-disk path; TMPDIR=<temp_root>/t<8 hex> (ADR-0004 §9)."},
         "unix_socket": {"$ref": "common.v1.json#/$defs/abs_path"},
         "http_listen": {
           "anyOf": [
@@ -45,10 +25,7 @@
               "type": "object",
               "additionalProperties": false,
               "required": ["host", "port"],
-              "properties": {
-                "host": {"type": "string", "minLength": 1, "maxLength": 255},
-                "port": {"type": "integer", "minimum": 1, "maximum": 65535}
-              }
+              "properties": {"host": {"type": "string", "minLength": 1, "maxLength": 255}, "port": {"type": "integer", "minimum": 1, "maximum": 65535}}
             },
             {"type": "null"}
           ]
@@ -59,22 +36,13 @@
     "hostres": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["endpoint", "contract", "tenant_token_file", "session_file", "session_ttl_s", "timeout_s", "alert_after_s"],
+      "required": ["endpoint", "contract", "tenant_token_file", "sessions_file", "session_ttl_s", "timeout_s", "alert_after_s"],
       "properties": {
         "endpoint": {"$ref": "common.v1.json#/$defs/endpoint"},
         "contract": {"const": "hostres.v1"},
         "tenant_token_file": {"$ref": "common.v1.json#/$defs/abs_path"},
-        "session_file": {
-          "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "0600: session_id + secret; resumed by heartbeat after a restart."
-        },
-        "session_ttl_s": {
-          "type": "integer",
-          "minimum": 10,
-          "maximum": 600,
-          "default": 300,
-          "description": "Longer than a faro restart or self-deploy."
-        },
+        "sessions_file": {"$ref": "common.v1.json#/$defs/abs_path", "description": "0600, temp + rename + fsync: {current, retiring[]} sessions with secrets (G-2, ADR-0001 §9)."},
+        "session_ttl_s": {"type": "integer", "minimum": 10, "maximum": 600, "default": 300},
         "timeout_s": {"type": "integer", "minimum": 1, "maximum": 60},
         "alert_after_s": {"type": "integer", "minimum": 10}
       }
@@ -84,25 +52,17 @@
       "additionalProperties": false,
       "required": ["agent_slots", "aging_s", "stall_s", "exit_grace_s", "stop_grace_s", "resume_min_s", "wall_budget_s"],
       "properties": {
-        "agent_slots": {"type": "integer", "minimum": 1, "maximum": 64, "description": "Active agent stage runs (F-16, FR-23)."},
-        "aging_s": {"type": "integer", "minimum": 60, "description": "A waiter rises one class per aging_s, never into p1 (FR-22)."},
+        "agent_slots": {"type": "integer", "minimum": 1, "maximum": 64},
+        "aging_s": {"type": "integer", "minimum": 60},
         "stall_s": {"type": "integer", "minimum": 30},
         "exit_grace_s": {"type": "integer", "minimum": 1},
         "stop_grace_s": {"type": "integer", "minimum": 1},
-        "resume_min_s": {
-          "type": "integer",
-          "minimum": 10,
-          "description": "A resume that ends sooner with no terminal event is retried once as a fresh session."
-        },
+        "resume_min_s": {"type": "integer", "minimum": 10},
         "wall_budget_s": {
           "type": "object",
           "additionalProperties": false,
           "required": ["S", "M", "L"],
-          "properties": {
-            "S": {"type": "integer", "minimum": 60},
-            "M": {"type": "integer", "minimum": 60},
-            "L": {"type": "integer", "minimum": 60}
-          }
+          "properties": {"S": {"type": "integer", "minimum": 60}, "M": {"type": "integer", "minimum": 60}, "L": {"type": "integer", "minimum": 60}}
         }
       }
     },
@@ -121,15 +81,15 @@
     "retry": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["transient_backoff_s", "resume_attempts", "invalid_output_repairs"],
+      "required": ["transient_backoff_s", "resume_attempts"],
       "properties": {
         "transient_backoff_s": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1, "description": "Default [60, 300]."},
-        "resume_attempts": {"type": "integer", "minimum": 0, "maximum": 5, "description": "stalled|lost|spawn_error|lease_lost; default 2."},
-        "invalid_output_repairs": {"const": 1}
+        "resume_attempts": {"type": "integer", "minimum": 0, "maximum": 5, "description": "stalled|lost|spawn_error|lease_lost; default 2."}
       }
     },
     "repos": {
       "type": "array",
+      "minItems": 1,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -139,32 +99,48 @@
           "path": {"$ref": "common.v1.json#/$defs/abs_path", "description": "faro's own clone."},
           "remote": {"type": "string", "minLength": 1, "maxLength": 512},
           "main_branch": {"$ref": "common.v1.json#/$defs/key"},
-          "live_path": {
-            "anyOf": [{"$ref": "common.v1.json#/$defs/abs_path"}, {"type": "null"}],
-            "description": "Live checkout; agents get it read-only at most."
-          }
+          "live_path": {"anyOf": [{"$ref": "common.v1.json#/$defs/abs_path"}, {"type": "null"}], "description": "Live checkout; agents get it read-only at most."}
         }
       },
-      "minItems": 1,
-      "description": "Repo registry: the only source of repo_id → path. Held in memory (F-1)."
+      "description": "The only source of repo_id → path."
     },
     "agent_skills": {
       "type": "object",
       "additionalProperties": false,
       "required": ["path", "ref"],
-      "properties": {
-        "path": {"$ref": "common.v1.json#/$defs/abs_path"},
-        "ref": {"$ref": "common.v1.json#/$defs/key", "description": "Resolved to a commit at config apply."}
-      }
+      "properties": {"path": {"$ref": "common.v1.json#/$defs/abs_path"}, "ref": {"$ref": "common.v1.json#/$defs/key", "description": "Resolved to a commit at config apply."}}
     },
     "work_types_dir": {"$ref": "common.v1.json#/$defs/abs_path"},
     "roles": {
       "type": "object",
       "minProperties": 1,
       "propertyNames": {"minLength": 1, "maxLength": 64},
-      "additionalProperties": {"$ref": "role-bridge.v1.json"}
+      "additionalProperties": {"$ref": "#/$defs/role_bridge"}
     },
-    "routing": {"$ref": "routing.v1.json"},
+    "routing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accounts", "table"],
+      "properties": {
+        "accounts": {"type": "array", "items": {"$ref": "#/$defs/account"}, "minItems": 1},
+        "table": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["work_type", "stage", "tier", "candidates"],
+            "properties": {
+              "work_type": {"anyOf": [{"const": "*"}, {"$ref": "common.v1.json#/$defs/work_type_name"}]},
+              "stage": {"anyOf": [{"const": "*"}, {"$ref": "common.v1.json#/$defs/stage_id"}]},
+              "tier": {"anyOf": [{"const": "*"}, {"$ref": "common.v1.json#/$defs/tier"}]},
+              "candidates": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/candidate"}, "minItems": 1}
+            }
+          },
+          "description": "Most specific row wins; the */*/* row must exist (FR-31)."
+        }
+      }
+    },
     "clients": {
       "type": "array",
       "items": {
@@ -175,14 +151,14 @@
           "name": {"$ref": "common.v1.json#/$defs/key"},
           "token_sha256": {"$ref": "common.v1.json#/$defs/sha256"},
           "actor": {"$ref": "common.v1.json#/$defs/actor"},
-          "may": {"type": "array", "items": {"enum": ["read", "submit", "comment", "answer_gates", "control"]}, "uniqueItems": true}
+          "may": {"type": "array", "items": {"enum": ["read", "submit", "answer_gates", "control"]}, "uniqueItems": true}
         }
       }
     },
     "notify": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["discord", "hostres_min_severity", "per_kind_min_interval_s"],
+      "required": ["discord", "per_kind_min_interval_s"],
       "properties": {
         "discord": {
           "anyOf": [
@@ -190,65 +166,42 @@
               "type": "object",
               "additionalProperties": false,
               "required": ["webhook_url_file", "default_target"],
-              "properties": {
-                "webhook_url_file": {"$ref": "common.v1.json#/$defs/abs_path"},
-                "default_target": {"type": "string", "minLength": 1, "maxLength": 128}
-              }
+              "properties": {"webhook_url_file": {"$ref": "common.v1.json#/$defs/abs_path"}, "default_target": {"type": "string", "minLength": 1, "maxLength": 128}}
             },
             {"type": "null"}
           ]
         },
-        "hostres_min_severity": {"enum": ["warning", "alert"], "description": "hostres events forwarded as alerts (hostres open question 4)."},
         "per_kind_min_interval_s": {"type": "integer", "minimum": 0}
       }
     },
     "gates": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["deadline_s", "timeout_policy"],
+      "required": ["deadline_s"],
       "properties": {
         "deadline_s": {
           "type": "object",
-          "propertyNames": {"$ref": "common.v1.json#/$defs/gate_kind"},
-          "additionalProperties": {"type": "integer", "minimum": 300}
-        },
-        "timeout_policy": {
-          "type": "object",
-          "propertyNames": {"$ref": "common.v1.json#/$defs/gate_kind"},
-          "additionalProperties": {"$ref": "common.v1.json#/$defs/timeout_policy"}
-        }
-      }
-    },
-    "gc": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["every_s", "worktree_retention_days", "run_dir_retention_days", "cli_log_retention_days"],
-      "properties": {
-        "every_s": {"type": "integer", "minimum": 600},
-        "worktree_retention_days": {"type": "integer", "minimum": 1},
-        "run_dir_retention_days": {"type": "integer", "minimum": 1},
-        "cli_log_retention_days": {
-          "type": "integer",
-          "minimum": 30,
-          "description": "Raw stdout/stderr per invocation; ≥ 30 (archive cadence + alarm window). Manifests are never deleted."
-        }
-      }
-    },
-    "backup": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["dir", "daily_at", "keep"],
-      "properties": {
-        "dir": {"$ref": "common.v1.json#/$defs/abs_path"},
-        "daily_at": {
-          "type": "object",
           "additionalProperties": false,
-          "required": ["hour", "minute"],
-          "properties": {"hour": {"type": "integer", "minimum": 0, "maximum": 23}, "minute": {"type": "integer", "minimum": 0, "maximum": 59}},
-          "description": "UTC."
-        },
-        "keep": {"type": "integer", "minimum": 1}
+          "required": ["decision", "failure"],
+          "properties": {"decision": {"type": "integer", "minimum": 300}, "failure": {"type": "integer", "minimum": 300}},
+          "description": "Deadline of a gate whose default may apply by itself (gates.deadline); other gates have none."
+        }
       }
+    },
+    "maintenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gc_every_s", "backup_every_s", "backup_dir", "backup_keep", "run_dir_retention_days", "workspace_retention_days", "cli_log_retention_days"],
+      "properties": {
+        "gc_every_s": {"type": "integer", "minimum": 600},
+        "backup_every_s": {"type": "integer", "minimum": 3600, "description": "Default 86400 (FR-82)."},
+        "backup_dir": {"$ref": "common.v1.json#/$defs/abs_path"},
+        "backup_keep": {"type": "integer", "minimum": 1},
+        "run_dir_retention_days": {"type": "integer", "minimum": 1},
+        "workspace_retention_days": {"type": "integer", "minimum": 1},
+        "cli_log_retention_days": {"type": "integer", "minimum": 30, "description": "Raw stdout/stderr; manifests are never deleted."}
+      },
+      "description": "The next gc or backup is due `*_every_s` after the previous run_maintenance of that kind was created (ADR-0001 §3); no timer rows."
     },
     "observability": {
       "type": "object",
@@ -261,5 +214,34 @@
         "disk_min_free_mib": {"type": "integer", "minimum": 0}
       }
     }
-  }
+  },
+  "$defs": {
+    "account": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "cli", "credential_home", "max_concurrent", "enabled"],
+      "properties": {
+        "id": {"$ref": "common.v1.json#/$defs/account_id"},
+        "cli": {"$ref": "common.v1.json#/$defs/cli"},
+        "credential_home": {"$ref": "common.v1.json#/$defs/abs_path", "description": "The account home the CLI runs with (CLAUDE_CONFIG_DIR); never a per-run dir."},
+        "max_concurrent": {"type": "integer", "minimum": 1, "maximum": 16},
+        "enabled": {"type": "boolean"}
+      }
+    },
+    "role_bridge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["permission_ceiling", "default_model", "work_types"],
+      "properties": {
+        "permission_ceiling": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/permission"}, "minItems": 1, "uniqueItems": true},
+        "default_model": {"anyOf": [{"$ref": "common.v1.json#/$defs/candidate"}, {"type": "null"}]},
+        "work_types": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/work_type_name"}, "minItems": 1, "uniqueItems": true}
+      },
+      "description": "`[roles.<id>]` (Q8): facts agent-skills role.yaml lacks (ADR-0001 §8). A role without an entry cannot be used."
+    }
+  },
+  "x-faro-loader-rules": [
+    "every account cli has a table candidate; candidates name a cli that has an enabled account",
+    "no two table rows share (work_type, stage, tier); the */*/* row exists"
+  ]
 }

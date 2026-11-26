@@ -2,45 +2,62 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/api-write.v1",
   "title": "/v1 write API: requests and responses",
-  "description": "Every write the CLI, the Discord adapter and external systems make goes through these (FR-2). The actor is the authenticated client's mapped actor. Each request carries an idempotency key unique per actor (NFR-5). Task create = task-spec.v1; gate answer = gate.v1#/$defs/answer_request; switch set = switch.v1#/$defs/set_request.",
+  "description": "Every write of the CLI, the Discord adapter and external systems (FR-2). The actor is the authenticated client's. Each request carries an idempotency key unique per actor (NFR-5). Task create = task-spec.v1; gate answer = gate.v1#/$defs/answer_request.",
   "$defs": {
     "intake_response": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema", "task_id", "seq", "state", "created", "payload_sha256", "work_type"],
+      "required": ["schema", "task_id", "seq", "state", "created", "submit_sha256", "work_type"],
       "properties": {
         "schema": {"const": "faro.api.v1.intake_response"},
         "task_id": {"$ref": "common.v1.json#/$defs/task_id"},
         "seq": {"$ref": "common.v1.json#/$defs/seq"},
         "state": {"$ref": "common.v1.json#/$defs/task_state"},
         "created": {"type": "boolean"},
-        "payload_sha256": {"$ref": "common.v1.json#/$defs/sha256"},
+        "submit_sha256": {"$ref": "common.v1.json#/$defs/sha256"},
         "work_type": {"$ref": "common.v1.json#/$defs/work_type_ref"}
       },
       "description": "201 when created; 200 with created=false for an idempotent repeat (FR-3)."
     },
+    "cancel_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "reason", "idempotency_key"],
+      "properties": {
+        "schema": {"const": "faro.task-cancel.v1"},
+        "reason": {"$ref": "common.v1.json#/$defs/reason_text"},
+        "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"}
+      },
+      "description": "POST /v1/tasks/{id}/cancel."
+    },
+    "switch_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "kind", "value", "reason", "expires_at", "idempotency_key"],
+      "properties": {
+        "schema": {"const": "faro.switch-set.v1"},
+        "kind": {"$ref": "common.v1.json#/$defs/switch_kind"},
+        "value": {"anyOf": [{"type": "integer", "minimum": 0, "maximum": 64}, {"type": "null"}], "description": "pause: 1 on, 0 off; agent_slots: override, null = config."},
+        "reason": {"$ref": "common.v1.json#/$defs/reason_text"},
+        "expires_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
+        "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"}
+      },
+      "description": "POST /v1/switches; clearing is setting the default (FR-76, FR-84)."
+    },
+    "accepted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "event_id", "seq", "replayed"],
+      "properties": {
+        "schema": {"const": "faro.api.v1.accepted"},
+        "event_id": {"$ref": "common.v1.json#/$defs/uuid"},
+        "seq": {"$ref": "common.v1.json#/$defs/seq"},
+        "replayed": {"type": "boolean"}
+      },
+      "description": "Every write other than intake: the input event the engine appended (or the earlier one for a repeat)."
+    },
     "error_code": {
-      "enum": [
-        "schema_invalid",
-        "unknown_work_type",
-        "unknown_role",
-        "role_incompatible",
-        "unknown_repo",
-        "repo_count",
-        "option_not_allowed",
-        "dependency_cycle",
-        "unknown_task",
-        "idempotency_conflict",
-        "paused",
-        "invalid_transition",
-        "not_allowed_actor",
-        "gate_closed",
-        "unknown_option",
-        "unauthenticated",
-        "forbidden",
-        "not_found",
-        "internal"
-      ]
+      "enum": ["schema_invalid", "unknown_work_type", "unknown_role", "role_incompatible", "unknown_repo", "repo_count", "option_not_allowed", "unknown_task", "idempotency_conflict", "paused", "invalid_transition", "not_allowed_actor", "gate_closed", "unknown_option", "unauthenticated", "forbidden", "not_found", "internal"]
     },
     "error": {
       "type": "object",
@@ -65,98 +82,10 @@
         }
       },
       "x-faro-http-status": {
-        "schema_invalid": 422,
-        "unknown_work_type": 422,
-        "unknown_role": 422,
-        "role_incompatible": 422,
-        "unknown_repo": 422,
-        "repo_count": 422,
-        "option_not_allowed": 422,
-        "dependency_cycle": 422,
-        "unknown_task": 404,
-        "idempotency_conflict": 409,
-        "paused": 409,
-        "invalid_transition": 409,
-        "not_allowed_actor": 403,
-        "gate_closed": 409,
-        "unknown_option": 422,
-        "unauthenticated": 401,
-        "forbidden": 403,
-        "not_found": 404,
-        "internal": 500,
-        "pin_invalid": 422,
-        "grant_invalid": 422
+        "schema_invalid": 422, "unknown_work_type": 422, "unknown_role": 422, "role_incompatible": 422, "unknown_repo": 422, "repo_count": 422,
+        "option_not_allowed": 422, "unknown_task": 404, "idempotency_conflict": 409, "paused": 409, "invalid_transition": 409,
+        "not_allowed_actor": 403, "gate_closed": 409, "unknown_option": 422, "unauthenticated": 401, "forbidden": 403, "not_found": 404, "internal": 500
       }
-    },
-    "task_edit": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["schema", "spec", "idempotency_key"],
-      "properties": {
-        "schema": {"const": "faro.task-edit.v1"},
-        "spec": {"$ref": "task-spec.v1.json"},
-        "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"}
-      },
-      "description": "PUT /v1/tasks/{id}: replaces the spec while draft (task.edited)."
-    },
-    "task_action_kind": {"enum": ["release", "park", "cancel"]},
-    "task_action": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["schema", "action", "reason", "idempotency_key"],
-      "properties": {
-        "schema": {"const": "faro.task-action.v1"},
-        "action": {"$ref": "#/$defs/task_action_kind"},
-        "reason": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 2000}, {"type": "null"}]},
-        "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"}
-      },
-      "description": "POST /v1/tasks/{id}/actions. release: draft → queued; park: queued → draft; cancel."
-    },
-    "comment_create": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["schema", "kind", "body", "idempotency_key"],
-      "properties": {
-        "schema": {"const": "faro.comment-create.v1"},
-        "kind": {"$ref": "common.v1.json#/$defs/comment_kind"},
-        "body": {"type": "string", "minLength": 1, "maxLength": 16384},
-        "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"}
-      },
-      "description": "POST /v1/tasks/{id}/comments; answer is display only, never a gate answer."
-    },
-    "dep_change": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["schema", "op", "parent", "idempotency_key"],
-      "properties": {
-        "schema": {"const": "faro.dep-change.v1"},
-        "op": {"enum": ["link", "unlink"]},
-        "parent": {"$ref": "common.v1.json#/$defs/task_id"},
-        "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"}
-      },
-      "description": "POST /v1/tasks/{id}/deps; {id} is the child, which must be draft or queued."
-    },
-    "switch_clear": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["schema", "reason", "idempotency_key"],
-      "properties": {
-        "schema": {"const": "faro.switch-clear.v1"},
-        "reason": {"type": "string", "minLength": 1, "maxLength": 2000},
-        "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"}
-      }
-    },
-    "accepted": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["schema", "event_id", "seq", "replayed"],
-      "properties": {
-        "schema": {"const": "faro.api.v1.accepted"},
-        "event_id": {"$ref": "common.v1.json#/$defs/uuid"},
-        "seq": {"$ref": "common.v1.json#/$defs/seq"},
-        "replayed": {"type": "boolean"}
-      },
-      "description": "Response of every write other than intake: the input event the engine appended (or the earlier one for a repeat)."
     }
   }
 }

@@ -1,0 +1,19 @@
+{
+  "schema": "faro/event.v1",
+  "valid": true,
+  "instance": {
+    "schema": "faro.event.v1",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000400",
+    "seq": 600,
+    "ts": "2026-11-26T10:00:00Z",
+    "kind": "event.rejected",
+    "task_id": null,
+    "stage_run_id": null,
+    "actor": {"kind": "system", "id": "worker"},
+    "causation_id": "0193a1b2-c3d4-7e5f-8a9b-000000000499",
+    "causation_kind": "event",
+    "causation_attempt": null,
+    "idempotency_key": null,
+    "payload": {"rejected_kind": "integration.landed", "reason_code": "schema_invalid", "detail": null}
+  }
+}

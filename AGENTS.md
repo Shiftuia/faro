@@ -33,9 +33,9 @@ Faro is shuffler v2. It is a deterministic executor of AI-agent work with its ow
 - `docs/v1-findings-map.md`: maps v1 findings to requirements.
 - `docs/phase-3-slice.md`: the exact Ф3 vocabulary and the ordered Ф3 steps.
 - `docs/acceptance-scenarios.md`: step-by-step recovery and release-gate cases for the acceptance runs.
-- `contracts/`: JSON Schemas of the current phase; `contracts/next/`: later phases (`vocabulary.json`); `contracts/hostres/`: hostres.v1 vendored at a pinned commit (never edited).
-- `config/work-types/`: declarations (`next/` for later phases).
-- `db/migrations/`: SQL schema, one migration per phase.
+- `contracts/`: JSON Schemas of the current phase only (no `next/`: a later phase designs its own when it starts); `contracts/hostres/`: hostres.v1 vendored at a pinned commit (never edited).
+- `config/work-types/`: declarations of the current phase.
+- `db/migrations/`: SQL schema, one migration per phase, written when that phase starts.
 - `specs/NNNN-*.md`: spec-lite per increment.
 - `acceptance/`: acceptance tests.
 - `plan/NN-*.md`: step briefs.

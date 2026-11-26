@@ -1,0 +1,16 @@
+{
+  "schema": "faro/command.v1",
+  "valid": true,
+  "instance": {
+    "schema": "faro.command.v1",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000020",
+    "seq": 52,
+    "kind": "stop_job",
+    "created_at": "2026-11-26T10:00:00Z",
+    "not_before": null,
+    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+    "caused_by_event": "0193a1b2-c3d4-7e5f-8a9b-000000000419",
+    "payload": {"stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002", "cause": "cancel", "grace_s": 60}
+  }
+}

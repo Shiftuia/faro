@@ -7,7 +7,6 @@
     "cpu_tokens": 1,
     "mem_mib": 3072,
     "gpu": "none",
-    "profile_key": "faro:hostres:execute",
     "max_hold_s": 3600,
     "wait_timeout_s": null,
     "holder_label": "faro task 42 execute"

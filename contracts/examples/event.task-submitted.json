@@ -3,8 +3,8 @@
   "valid": true,
   "instance": {
     "schema": "faro.event.v1",
-    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000412",
-    "seq": 42,
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000410",
+    "seq": 410,
     "ts": "2026-11-26T10:00:00Z",
     "kind": "task.submitted",
     "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
@@ -13,22 +13,21 @@
     "causation_id": null,
     "causation_kind": null,
     "causation_attempt": null,
-    "idempotency_key": "randy:2026-11-26:faro-hostres-read",
+    "idempotency_key": "randy:2026-11-26:hostres-reclaim",
     "payload": {
       "spec": {
         "schema": "faro.task-spec.v1",
-        "idempotency_key": "randy:2026-11-26:faro-hostres-read",
+        "idempotency_key": "randy:2026-11-26:hostres-reclaim",
         "title": "How does hostres reclaim leases after a restart?",
         "brief_md": "Read hostres ADR-0001 §8 and the DDL; explain reclaim for faro operators.",
         "work_type": "research",
         "acceptance": [{"n": 1, "text": "The note names every reclaim step with its table."}],
         "repos": [{"repo_id": "hostres", "kind": "primary"}],
         "priority_class": "p2",
-        "tier": "S",
-        "release": true
+        "tier": "S"
       },
       "work_type": {"name": "research", "version": 1, "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
-      "payload_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      "submit_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     }
   }
 }

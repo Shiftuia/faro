@@ -2,10 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/repo-contract.v1",
   "title": "Repo contract (`faro-contract.toml` at a repo root)",
-  "description": "Per-repo declaration (NFR-16). Ф3 uses env, temp_root, docs_only and vault; steps and deploy arrive in Ф4 (contracts/next). Gates (docs globs, vault rules) are read from origin/main's copy, so a task cannot loosen its own gates. Unknown keys are an error.",
+  "description": "Per-repo declaration (NFR-16), read from origin/main's copy so a task cannot loosen its own rules. Ф3 uses env, temp_root and vault; checks, land and deploy steps are designed in Ф4. Unknown keys are an error.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["contract", "repo_id", "env", "temp_root", "docs_only", "vault"],
+  "required": ["contract", "repo_id", "env", "temp_root", "vault"],
   "properties": {
     "contract": {"const": "faro.repo-contract.v1"},
     "repo_id": {"$ref": "common.v1.json#/$defs/repo_id", "description": "Must equal the registry id of the repo it is read from."},
@@ -16,25 +16,12 @@
         "additionalProperties": false,
         "required": ["name", "value"],
         "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128,
-            "description": "Env var name: ASCII upper case, digits, underscore, not starting with a digit (byte loop)."
-          },
+          "name": {"type": "string", "minLength": 1, "maxLength": 128, "description": "ASCII upper case, digits, underscore, not starting with a digit (byte loop)."},
           "value": {"type": "string", "minLength": 0, "maxLength": 4096}
         }
       }
     },
-    "temp_root": {
-      "anyOf": [{"$ref": "common.v1.json#/$defs/rel_path"}, {"type": "null"}],
-      "description": "Repo-relative; per-run TMPDIR under it when set, else under config server.temp_root (E15, F-36)."
-    },
-    "docs_only": {
-      "type": "array",
-      "items": {"$ref": "common.v1.json#/$defs/glob"},
-      "description": "A diff only inside these globs integrates docs-only (vault lane; adr in Ф4)."
-    },
+    "temp_root": {"anyOf": [{"$ref": "common.v1.json#/$defs/rel_path"}, {"type": "null"}], "description": "Per-run TMPDIR under it when set (F-36)."},
     "vault": {
       "anyOf": [
         {
@@ -42,7 +29,7 @@
           "additionalProperties": false,
           "required": ["notes_dir", "required_front_matter", "status_values"],
           "properties": {
-            "notes_dir": {"$ref": "common.v1.json#/$defs/rel_path"},
+            "notes_dir": {"$ref": "common.v1.json#/$defs/rel_path", "description": "Read by the deliver worker, never by core (G-14)."},
             "required_front_matter": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/key"}, "minItems": 1},
             "status_values": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 64}, "minItems": 1}
           }

@@ -2,55 +2,37 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/command.v1",
   "title": "Outbox command",
-  "description": "ADR-0001 §3. Inserted by the engine in the transaction of the event that caused it; executed by dispatch with idempotency key = command id; the result is an input event with causation = command id and its dispatch attempt. Every dispatch attempt is claimed through the writer first, and a result from an older attempt is rejected (stale_attempt, X-1). Commands of a stage run dispatch serially, except that stop_job never waits behind its run's start_job; a pending start_job is marked cancelled when core emits stop_job for the same run, and a dispatched one is aborted by the stop (F-13, X-2).",
+  "description": "ADR-0001 §3. Inserted in the transaction of the event that caused it; executed by dispatch with idempotency key = command id; every attempt is claimed through the writer first, and its result is an input with causation = command id and attempt (stale_attempt otherwise, X-1). Commands of one run dispatch serially, except that stop_job never waits behind its start_job (X-2). A run's terminal stage_run.ended closes every open row of that run (G-1).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "id", "seq", "kind", "created_at", "task_id", "stage_run_id", "caused_by_event", "payload"],
+  "required": ["schema", "id", "seq", "kind", "created_at", "not_before", "task_id", "stage_run_id", "caused_by_event", "payload"],
   "properties": {
     "schema": {"const": "faro.command.v1"},
     "id": {"$ref": "common.v1.json#/$defs/uuid"},
-    "seq": {
-      "$ref": "common.v1.json#/$defs/seq",
-      "description": "Writer seq of the outbox row; dispatch is serial per stage_run_id in seq order (F-13)."
-    },
+    "seq": {"$ref": "common.v1.json#/$defs/seq"},
     "kind": {"$ref": "#/$defs/kind"},
     "created_at": {"$ref": "common.v1.json#/$defs/timestamp"},
+    "not_before": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}], "description": "run_maintenance only: not dispatched before this (the gc/backup interval lives on the command, no timer rows)."},
     "task_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/task_id"}, {"type": "null"}]},
     "stage_run_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/stage_run_id"}, {"type": "null"}]},
     "caused_by_event": {"$ref": "common.v1.json#/$defs/uuid"},
     "payload": {"type": "object"}
   },
   "allOf": [
-    {
-      "if": {"properties": {"kind": {"const": "start_job"}}, "required": ["kind"]},
-      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/start_job"}}}
-    },
-    {
-      "if": {"properties": {"kind": {"const": "stop_job"}}, "required": ["kind"]},
-      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/stop_job"}}}
-    },
-    {
-      "if": {"properties": {"kind": {"const": "remove_workspace"}}, "required": ["kind"]},
-      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/remove_workspace"}}}
-    },
-    {
-      "if": {"properties": {"kind": {"const": "run_maintenance"}}, "required": ["kind"]},
-      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/run_maintenance"}}}
-    },
-    {
-      "if": {"properties": {"kind": {"const": "send_notification"}}, "required": ["kind"]},
-      "then": {"properties": {"payload": {"$ref": "#/$defs/payload/send_notification"}}}
-    }
+    {"if": {"properties": {"kind": {"const": "start_job"}}, "required": ["kind"]}, "then": {"properties": {"payload": {"$ref": "#/$defs/payload/start_job"}}}},
+    {"if": {"properties": {"kind": {"const": "stop_job"}}, "required": ["kind"]}, "then": {"properties": {"payload": {"$ref": "#/$defs/payload/stop_job"}}}},
+    {"if": {"properties": {"kind": {"const": "run_maintenance"}}, "required": ["kind"]}, "then": {"properties": {"payload": {"$ref": "#/$defs/payload/run_maintenance"}}}},
+    {"if": {"properties": {"kind": {"const": "send_notification"}}, "required": ["kind"]}, "then": {"properties": {"payload": {"$ref": "#/$defs/payload/send_notification"}}}}
   ],
   "$defs": {
-    "kind": {"enum": ["start_job", "stop_job", "remove_workspace", "run_maintenance", "send_notification"]},
+    "kind": {"enum": ["start_job", "stop_job", "run_maintenance", "send_notification"]},
     "payload": {
       "start_job": {
         "type": "object",
         "additionalProperties": false,
         "required": ["job"],
         "properties": {"job": {"$ref": "job.v1.json"}},
-        "description": "Run one stage run through the Worker. Every attempt is claimed through the writer first (attempts + 1); a later attempt recovers before it relaunches: attach to a live unit, report a run that already ended, or start only if hostres shows no confirmed payload (ADR-0001 §15, X-1)."
+        "description": "Run one stage run through the Worker. A later attempt recovers before it relaunches (ADR-0001 §13)."
       },
       "stop_job": {
         "type": "object",
@@ -59,40 +41,29 @@
         "properties": {
           "stage_run_id": {"$ref": "common.v1.json#/$defs/uuid"},
           "cause": {"$ref": "common.v1.json#/$defs/stop_cause"},
-          "grace_s": {"type": "integer", "minimum": 1, "description": "Unit TimeoutStopSec: systemd sends SIGKILL after it."}
+          "grace_s": {"type": "integer", "minimum": 1, "description": "TimeoutStopSec: SIGKILL after it."}
         },
-        "description": "Dispatchable while the run's start_job is in flight (not serialised behind it). Aborts an in-flight Prepare, cancels the lease by request (replay the stored request, release abandoned), stops the unit, and reports the run's terminal stage_run.* event, also when no unit ever existed (X-2)."
-      },
-      "remove_workspace": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["workspace_id"],
-        "properties": {"workspace_id": {"$ref": "common.v1.json#/$defs/uuid"}}
+        "description": "Dispatchable while the run's start_job is in flight. Aborts Prepare, reports `stage_run.started {recovered}` first if a prepared run dir exists and the run has no started_at (G-1), ends the lease without ever replaying in a newer session (G-2), stops the unit, then reports stage_run.ended."
       },
       "run_maintenance": {
         "type": "object",
         "additionalProperties": false,
         "required": ["kind", "trigger"],
-        "properties": {
-          "kind": {"$ref": "common.v1.json#/$defs/maintenance_kind"},
-          "trigger": {"enum": ["schedule", "pre_migration", "operator"]}
-        },
-        "description": "GC (FR-83) or online backup (FR-82); one command kind (F-4)."
+        "properties": {"kind": {"$ref": "common.v1.json#/$defs/maintenance_kind"}, "trigger": {"enum": ["schedule", "pre_migration", "operator"]}},
+        "description": "GC (FR-83: CLI logs, run dirs, workspaces, temp dirs) or online backup (FR-82)."
       },
       "send_notification": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["notification_id", "adapter", "target", "template", "about_event_id", "gate_id", "alert_id"],
+        "required": ["notification_id", "adapter", "target", "template", "about_event_id"],
         "properties": {
           "notification_id": {"$ref": "common.v1.json#/$defs/uuid"},
           "adapter": {"enum": ["discord"]},
           "target": {"type": "string", "minLength": 1, "maxLength": 128},
           "template": {"$ref": "common.v1.json#/$defs/notification_template"},
-          "about_event_id": {"$ref": "common.v1.json#/$defs/uuid"},
-          "gate_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/uuid"}, {"type": "null"}]},
-          "alert_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/uuid"}, {"type": "null"}]}
+          "about_event_id": {"$ref": "common.v1.json#/$defs/uuid", "description": "The event rendered; gate and alert ids are read from it."}
         },
-        "description": "Built by the pure notify.For(event) after Apply (F-20). At-least-once: Discord may show a duplicate (F-13)."
+        "description": "Built by the pure notify.For(input, derived). At-least-once."
       }
     }
   }

@@ -1,16 +1,7 @@
 {
   "schema": "faro/common.v1#/$defs/hostres_lease_request",
   "valid": false,
-  "instance": {
-    "request_id": "0193a1b2-c3d4-7e5f-8a9b-000000000005",
-    "class": "interactive",
-    "cpu_tokens": 1,
-    "mem_mib": 3072,
-    "gpu": "none",
-    "profile_key": "faro:hostres:execute",
-    "max_hold_s": 3600,
-    "wait_timeout_s": null,
-    "holder_label": "faro task 42 execute"
-  },
-  "why": "faro never asks for interactive (hostres client-integration §1); hostres alone would accept the shape"
+  "why": "faro never asks for interactive",
+  "base": "hostres.lease-request.agent.json",
+  "patch": {"class": "interactive"}
 }

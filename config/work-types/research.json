@@ -2,7 +2,6 @@
   "schema": "faro.work-type.v1",
   "name": "research",
   "version": 1,
-  "phase": "F3",
   "summary": "Read-only research over 0, 1 or several repos (by repo count) or the web → vault (F-6).",
   "intake": {
     "acceptance_min": 1,
@@ -13,15 +12,13 @@
       {"name": "research.web", "repos": "zero", "implies_options": ["web"]}
     ]
   },
-  "workspace": {"zero": "dir", "one": "ro-main", "many": "ro-main-set", "path_limit": []},
-  "has_gates": true,
-  "gate_kinds": ["decision", "failure", "dependency_failed"],
+  "workspace": {"zero": "dir", "one": "ro-main", "many": "ro-main-set"},
+  "gate_kinds": ["decision", "failure"],
   "decision_auto_default": false,
   "stages": [
     {
       "id": "execute",
       "kind": "execute",
-      "condition": "always",
       "permissions": ["ro"],
       "task_may_add": ["web"],
       "role": "dev",
@@ -33,7 +30,6 @@
     {
       "id": "deliver",
       "kind": "deliver",
-      "condition": "always",
       "permissions": [],
       "task_may_add": [],
       "role": null,
@@ -45,10 +41,10 @@
   ],
   "entry": "execute",
   "edges": [
-    {"from": "execute", "on": "done", "to": {"stage": "deliver"}},
-    {"from": "execute", "on": "blocked", "to": {"gate": "decision"}},
-    {"from": "deliver", "on": "delivered", "to": {"end": "done", "outcome": "delivered"}},
-    {"from": "deliver", "on": "rejected", "to": {"gate": "failure"}}
+    {"from": "execute", "on": "done", "to": {"stage": "deliver", "gate": null, "end": null}},
+    {"from": "execute", "on": "blocked", "to": {"stage": null, "gate": "decision", "end": null}},
+    {"from": "deliver", "on": "delivered", "to": {"stage": null, "gate": null, "end": "delivered"}},
+    {"from": "deliver", "on": "rejected", "to": {"stage": null, "gate": "failure", "end": null}}
   ],
   "terminal_outcomes": ["delivered"]
 }

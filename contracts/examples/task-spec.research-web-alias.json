@@ -1,16 +1,6 @@
 {
   "schema": "faro/task-spec.v1",
   "valid": true,
-  "instance": {
-    "schema": "faro.task-spec.v1",
-    "idempotency_key": "randy:web-1",
-    "title": "Claude --json-schema with stream-json?",
-    "brief_md": "Read hostres ADR-0001 §8 and the DDL; explain reclaim for faro operators.",
-    "work_type": "research.web",
-    "acceptance": [{"n": 1, "text": "The note names every reclaim step with its table."}],
-    "repos": [],
-    "priority_class": "p2",
-    "tier": "S",
-    "release": true
-  }
+  "base": "task-spec.research.json",
+  "patch": {"idempotency_key": "randy:2026-11-26:web", "work_type": "research.web", "repos": [], "options": {"web": true}}
 }

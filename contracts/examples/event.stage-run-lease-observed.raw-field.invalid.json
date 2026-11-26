@@ -1,33 +1,7 @@
 {
   "schema": "faro/event.v1",
   "valid": false,
-  "why": "an observation carries the projected lease view only; a raw hostres field (confirmed_at) is refused",
-  "instance": {
-    "schema": "faro.event.v1",
-    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000450",
-    "seq": 75,
-    "ts": "2026-11-26T11:20:00Z",
-    "kind": "stage_run.lease_observed",
-    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
-    "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
-    "actor": {
-      "kind": "system",
-      "id": "leases"
-    },
-    "causation_id": null,
-    "causation_kind": null,
-    "causation_attempt": null,
-    "idempotency_key": "lease:0193a1b2-c3d4-7e5f-8a9b-000000000006:draining",
-    "payload": {
-      "lease": {
-        "lease_id": "0193a1b2-c3d4-7e5f-8a9b-000000000006",
-        "session_id": "0193a5d0-0001-7000-8000-00000000fa20",
-        "state": "draining",
-        "end_reason": "session_expired",
-        "confirmed": true,
-        "usage": null,
-        "confirmed_at": "2026-11-26T10:05:00Z"
-      }
-    }
-  }
+  "why": "only the projection is stored",
+  "base": "event.stage-run-lease-observed.json",
+  "patch": {"payload": {"lease": {"grant": {"slice": "x"}}}}
 }

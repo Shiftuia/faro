@@ -1,0 +1,7 @@
+{
+  "schema": "faro/event.v1",
+  "valid": false,
+  "why": "repos, accounts and roles live in config only (G-15)",
+  "base": "event.config-applied.json",
+  "patch": {"payload": {"work_types": [], "repos": ["second-brain"]}}
+}

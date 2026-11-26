@@ -1,17 +1,7 @@
 {
   "schema": "faro/task-spec.v1",
   "valid": false,
-  "why": "AC ids are integers, not strings to parse",
-  "instance": {
-    "schema": "faro.task-spec.v1",
-    "idempotency_key": "randy:2026-11-26:faro-hostres-read",
-    "title": "How does hostres reclaim leases after a restart?",
-    "brief_md": "Read hostres ADR-0001 §8 and the DDL; explain reclaim for faro operators.",
-    "work_type": "research",
-    "acceptance": [{"n": "AC-1", "text": "x"}],
-    "repos": [{"repo_id": "hostres", "kind": "primary"}],
-    "priority_class": "p2",
-    "tier": "S",
-    "release": true
-  }
+  "why": "AC ids are integers (no regex)",
+  "base": "task-spec.research.json",
+  "patch": {"acceptance": [{"n": "AC-1", "text": "x"}]}
 }

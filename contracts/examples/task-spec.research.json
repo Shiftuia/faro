@@ -3,14 +3,13 @@
   "valid": true,
   "instance": {
     "schema": "faro.task-spec.v1",
-    "idempotency_key": "randy:2026-11-26:faro-hostres-read",
+    "idempotency_key": "randy:2026-11-26:hostres-reclaim",
     "title": "How does hostres reclaim leases after a restart?",
     "brief_md": "Read hostres ADR-0001 §8 and the DDL; explain reclaim for faro operators.",
     "work_type": "research",
     "acceptance": [{"n": 1, "text": "The note names every reclaim step with its table."}],
     "repos": [{"repo_id": "hostres", "kind": "primary"}],
     "priority_class": "p2",
-    "tier": "S",
-    "release": true
+    "tier": "S"
   }
 }

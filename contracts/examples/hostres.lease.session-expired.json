@@ -1,0 +1,25 @@
+{
+  "schema": "faro/common.v1#/$defs/hostres_lease",
+  "valid": true,
+  "instance": {
+    "lease_id": "0193a1b2-c3d4-7e5f-8a9b-000000000006",
+    "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000007",
+    "rev": 9,
+    "state": "expired",
+    "end_reason": "session_expired",
+    "confirmed": true,
+    "waited_ms": 2300,
+    "wait_ms_by_reason": {"cpu_capacity": 2300},
+    "usage": {
+      "measured": true,
+      "wall_ms": 2160000,
+      "cpu_usec": 410000000,
+      "mem_peak_bytes": 1900000000,
+      "cpu_pressure_some_usec": 1200000,
+      "mem_pressure_some_usec": 0,
+      "mem_high_events": 0,
+      "mem_max_events": 0,
+      "mem_oom_kills": 0
+    }
+  }
+}

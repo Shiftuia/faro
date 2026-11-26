@@ -7,6 +7,7 @@
     "seq": 49,
     "kind": "start_job",
     "created_at": "2026-11-26T10:00:00Z",
+    "not_before": null,
     "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
     "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
     "caused_by_event": "0193a1b2-c3d4-7e5f-8a9b-000000000418",
@@ -20,19 +21,19 @@
         "attempt": 1,
         "interruptible": true,
         "fencing_token": null,
-        "workspace": {
-          "kind": "ro-main",
-          "repos": [{"repo_id": "hostres", "base": "origin_main"}],
-          "reuse_workspace_id": null,
-          "path_limit": []
+        "paths": {
+          "run_dir": "/home/shiftuia/faro-runs/runs/0193a1b2c3d47e5f8a9b000000000002",
+          "workspace": "/home/shiftuia/faro-ws/0193a1b2c3d47e5f8a9b000000000002",
+          "temp_root": "/var/tmp/faro"
         },
+        "repos": [{"repo_id": "hostres", "kind": "primary", "clone_path": "/home/shiftuia/faro-repos/hostres", "main_branch": "main", "live_path": null}],
+        "workspace_kind": "ro-main",
         "lease_request": {
           "request_id": "0193a1b2-c3d4-7e5f-8a9b-000000000005",
           "class": "work",
           "cpu_tokens": 1,
           "mem_mib": 3072,
           "gpu": "none",
-          "profile_key": "faro:hostres:execute",
           "max_hold_s": 3600,
           "wait_timeout_s": null,
           "holder_label": "faro task 42 execute"
@@ -42,22 +43,22 @@
           "type": "agent",
           "deliver": null,
           "agent": {
-            "cli": "claude",
-            "model": "claude-opus-5-5",
-            "effort": "high",
-            "account_id": "claude-max",
+            "route": {"cli": "claude", "model": "claude-opus-5-5", "effort": "high", "account_id": "claude-max", "source": "routing_table"},
+            "account_home": "/home/shiftuia/.claude-max",
             "session": {"mode": "new", "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000009"},
             "output_contract": "faro/result.research.v1",
             "output_mode": "native",
             "permissions": ["ro"],
             "role": "dev",
+            "agent_skills_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "work_type": {"name": "research", "version": 1, "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
             "task": {
+              "seq": 42,
               "title": "How does hostres reclaim leases after a restart?",
               "brief_md": "Read §8.",
-              "acceptance": [{"n": 1, "text": "Names every reclaim step."}]
+              "acceptance": [{"n": 1, "text": "The note names every reclaim step with its table."}]
             },
-            "inputs": {"gate_answer": null, "previous_failure": null}
+            "inputs": {"gate_answer": null, "extend_budget_s": null, "previous_failure": null}
           }
         }
       }

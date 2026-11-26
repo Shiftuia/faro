@@ -1,0 +1,29 @@
+{
+  "schema": "faro/event.v1",
+  "valid": true,
+  "instance": {
+    "schema": "faro.event.v1",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000480",
+    "seq": 580,
+    "ts": "2026-11-26T10:00:00Z",
+    "kind": "command.finished",
+    "task_id": null,
+    "stage_run_id": null,
+    "actor": {"kind": "system", "id": "worker"},
+    "causation_id": "0193a1b2-c3d4-7e5f-8a9b-000000000021",
+    "causation_kind": "command",
+    "causation_attempt": 1,
+    "idempotency_key": null,
+    "payload": {
+      "command_id": "0193a1b2-c3d4-7e5f-8a9b-000000000021",
+      "kind": "run_maintenance",
+      "ok": true,
+      "error": null,
+      "result": {
+        "kind": "gc",
+        "backup": null,
+        "gc": {"cli_logs_removed": 4, "run_dirs_trimmed": 0, "workspaces_removed": 3, "temp_dirs_removed": 2, "bytes_freed": 73400320}
+      }
+    }
+  }
+}

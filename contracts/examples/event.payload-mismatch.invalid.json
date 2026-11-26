@@ -1,20 +1,20 @@
 {
   "schema": "faro/event.v1",
   "valid": false,
-  "why": "payload misses option for gate.answered",
+  "why": "payload is bound to its kind",
   "instance": {
     "schema": "faro.event.v1",
-    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000444",
-    "seq": 92,
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000402",
+    "seq": 602,
     "ts": "2026-11-26T10:00:00Z",
-    "kind": "gate.answered",
+    "kind": "task.cancelled",
     "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
     "stage_run_id": null,
-    "actor": {"kind": "randy", "id": "randy"},
+    "actor": {"kind": "dima", "id": "dima"},
     "causation_id": null,
     "causation_kind": null,
     "causation_attempt": null,
     "idempotency_key": null,
-    "payload": {"gate_id": "0193a1b2-c3d4-7e5f-8a9b-000000000004"}
+    "payload": {"switch_id": "0193a1b2-c3d4-7e5f-8a9b-000000000041"}
   }
 }

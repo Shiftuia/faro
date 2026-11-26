@@ -1,31 +1,40 @@
 {
   "schema": "faro/event.v1",
   "valid": true,
-  "why": "X-3: faro was down longer than the session TTL; the lease drains with session_expired while the unit runs → stop_requested(lease_lost) + stop_job",
   "instance": {
     "schema": "faro.event.v1",
-    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000450",
-    "seq": 75,
-    "ts": "2026-11-26T11:20:00Z",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000433",
+    "seq": 533,
+    "ts": "2026-11-26T10:00:00Z",
     "kind": "stage_run.lease_observed",
     "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
     "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
-    "actor": {
-      "kind": "system",
-      "id": "leases"
-    },
+    "actor": {"kind": "system", "id": "leases"},
     "causation_id": null,
     "causation_kind": null,
     "causation_attempt": null,
-    "idempotency_key": "lease:0193a1b2-c3d4-7e5f-8a9b-000000000006:draining",
+    "idempotency_key": "lease:0193a1b2-c3d4-7e5f-8a9b-000000000006:9",
     "payload": {
       "lease": {
         "lease_id": "0193a1b2-c3d4-7e5f-8a9b-000000000006",
-        "session_id": "0193a5d0-0001-7000-8000-00000000fa20",
-        "state": "draining",
+        "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000007",
+        "rev": 9,
+        "state": "expired",
         "end_reason": "session_expired",
         "confirmed": true,
-        "usage": null
+        "waited_ms": 2300,
+        "wait_ms_by_reason": {"cpu_capacity": 2300},
+        "usage": {
+          "measured": true,
+          "wall_ms": 2160000,
+          "cpu_usec": 410000000,
+          "mem_peak_bytes": 1900000000,
+          "cpu_pressure_some_usec": 1200000,
+          "mem_pressure_some_usec": 0,
+          "mem_high_events": 0,
+          "mem_max_events": 0,
+          "mem_oom_kills": 0
+        }
       }
     }
   }
