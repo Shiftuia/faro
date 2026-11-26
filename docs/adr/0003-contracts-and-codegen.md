@@ -1,6 +1,6 @@
 # ADR-0003: contracts layout, phases, agent-facing profile, code generation
 
-- Status: proposed (step 02; revised in step 04: review F-25, F-27, F-32; decisions 2 and 3)
+- Status: proposed (step 02; revised in step 04: review F-25, F-27, F-32; decisions 2 and 3; step 05: X-10)
 - Date: 2026-11-26
 - Related: [ADR-0001](0001-faro-architecture.md) §2, §4, §13; NFR-2, NFR-19, FR-29; [contracts/README.md](../../contracts/README.md)
 
@@ -25,6 +25,7 @@ JSON Schema in `contracts/` is the single source for Go types, HQ TypeScript typ
 8. **Codegen spike (Ф3, first step).** Accepted if generated Go types for `common`, `event`, `job` and `task-spec` round-trip every example in `contracts/examples/` (unmarshal, validate, marshal, byte-compare after canonicalisation). Fallback: a small in-repo generator for this restricted profile; no regex is left to support.
 9. **Work-type graph rules** live in the loader; `validate_contracts.py` runs the same rules over `config/work-types/` (Ф3) and `config/work-types/next/` (their phase). It is temporary design-time tooling, replaced by Go tests in Ф3.
 10. **DDL mirrors.** Every enum column has a `CHECK (col IN (…))` with an `-- enum:` marker naming its schema enum. The validator compares each marker with the enum at the migration's `-- phase:`. Widening a CHECK in a later phase rebuilds the table (the SQLite 12-step procedure, foreign keys off, one transaction, backup first).
+11. **Other services' contracts are vendored, never mirrored (X-10).** `contracts/hostres/v1/` holds hostres's schemas byte for byte at the commit in `PIN.json`. faro `$ref`s them by their `$id` (the sent `lease-request`, the enum-free `usage-summary`) and defines its own projection for anything with a daemon-sent enum, so stored data stays valid when hostres adds a value. Codegen maps those `$id`s to the hostres Go client's `contractv1` types (checked by the codegen spike). Re-vendoring is one commit with the new pin; the validator fails when `~/dev/hostres` moves past the pin.
 
 ## Alternatives
 - One profile for everything (the agent subset): loses per-kind payload validation and per-kind option sets, so fail-closed is weaker.

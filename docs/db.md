@@ -18,9 +18,10 @@ Config (repos, accounts, pools, models, roles) is held in memory, validated at l
 |---|---|---|---|
 | `events` | all | engine (append; `seq` assigned here) | every input and derived event |
 | `outbox` | row insert | the aggregate whose `Apply` returned the command, or `notify.For` | the causing input |
-| `outbox` | `state`, `attempts`, `dispatched_at`, `done_at`, `result_event_id`, `cancelled_by_event` | engine | dispatch start; `command.completed/failed` and other results (causation = command); `cancelled` when core emits `stop_job` for a pending `start_job` (F-13) |
+| `outbox` | `state`, `attempts`, `dispatched_at`, `done_at`, `result_event_id`, `cancelled_by_event` | engine | each dispatch attempt is claimed here before IO (`ClaimCommandAttempt`, X-1); `command.completed/failed` and other results (causation = command, same attempt); `cancelled` when core emits `stop_job` for a pending `start_job`, or by the run's terminal event for a dispatched one (F-13, X-2) |
 | `work_types` | all | engine on config load | `config.applied` |
-| `tasks` | identity, `spec_json`, `title`, class, tier, role, `payload_sha256` | core/task | `task.submitted`, `task.edited` |
+| `tasks` | identity, `submit_sha256` | core/task | `task.submitted` only: the hash of the original submission, compared on intake replay (X-13) |
+| `tasks` | `spec_json`, `title`, class, tier, role | core/task | `task.submitted`, `task.edited` |
 | `tasks` | `state`, `pending_intent`, `outcome_*`, `current_stage`, `enqueued_at`, `enqueue_seq`, `updated_at`, `closed_at` | core/task | `task.released/parked/cancelled/claimed`, `dep.failed`, `stage_run.succeeded/failed/stopped`, `gate.answered`, `timer.fired` (→ `task.state_changed`) |
 | `task_repos` | all | core/task | `task.submitted`, `task.edited` |
 | `task_deps` | all | core/task (cycle check) | `task.submitted`, `dep.linked`, `dep.unlinked`, `gate.answered` (continue_without, fix_task) |
@@ -28,19 +29,20 @@ Config (repos, accounts, pools, models, roles) is held in memory, validated at l
 | `workspaces` | row, `state` | core/task | `stage_run.started` (created by the worker in Prepare); `command.completed(remove_workspace)` |
 | `stage_runs` | identity (`task_id`, `stage`, `kind`, `attempt`, `created_seq`, `resumed_from`) | core/task | inputs that derive `stage_run.created` |
 | `stage_runs` | routing (`resolved_*`, `account_id`, `route_source`, `role`, `repo_lease_*`) | core/task (applying the admit decision) | `stage_run.admitted` |
-| `stage_runs` | process and preparation (`unit`, `run_dir`, `pid`, `boot_id`, `session_id`, `cli_version*`, `prompt_sha256`, `agent_skills_commit`, `workspace_id`, `hostres_*`, `started_at`) | core/task | `stage_run.started` |
-| `stage_runs` | end (`state`, `failure_*`, `stop_*`, `ended_at`, `running_s`, usage sums, `transcript_*`, `lease_*`, `result_*`, `routing_key`, `tree_sha`) | core/task (ladder, result routing) | `stage_run.succeeded/failed/stopped`, stop requests (→ `stage_run.stop_requested`) |
+| `stage_runs` | process and preparation (`unit`, `run_dir`, `temp_dir`, `pid`, `boot_id`, `session_id`, `cli_version*`, `prompt_sha256`, `agent_skills_commit`, `workspace_id`, `hostres_*`, `started_at`) | core/task | `stage_run.started` (also `recovered`, X-1) |
+| `stage_runs` | end (`state`, `failure_*`, `stop_*`, `ended_at`, `running_s`, `transcript_*`, `result_*`, `routing_key`, `tree_sha`) | core/task (ladder, result routing) | `stage_run.succeeded/failed/stopped`; stop requests from `task.cancelled` and `stage_run.lease_observed` (→ `stage_run.stop_requested`, X-3). No usage columns: usage is only in `invocations` (X-19) |
+| `stage_runs` | `lease_receipt_json` | core/task | the terminal result; a `draining` receipt is settled (state, end reason, usage) by `stage_run.lease_observed` (X-10) |
 | `invocations` | all | core/task | `stage_run.succeeded/failed/stopped` (`invocations[]`) |
 | `artifacts` | row | core/task | `stage_run.started`, `stage_run.succeeded/failed/stopped` (`artifacts[]`) |
 | `artifacts` | `retained` | core/ops | `command.completed(run_maintenance gc)` |
-| `repo_leases` | holder, `fencing_token`, `acquired_event_id` | core/task | `stage_run.admitted` (acquire; token = its seq); the holder's end once the unit is confirmed inactive (F-7) |
+| `repo_leases` | holder, `fencing_token`, `acquired_event_id` | core/task | `stage_run.admitted` (acquire; token = its seq; Ф6: a dev.multi integrate holds several rows, all acquired in that one transaction, X-15); the holder's end once the unit is confirmed inactive (F-7) |
 | `gates` | all | core/task | `gate.opened` from a result, ladder or `dep.failed`; `gate.answered`, `timer.fired` (→ `gate.resolved`, `gate.reminded`); `task.cancelled` (→ `gate.cancelled`) |
-| `timers` | rows | the aggregate that set the deadline (core/task: gate, retry, workspace GC; core/ops: switch expiry, maintenance) | the input of that transition |
+| `timers` | rows | the aggregate that set the deadline (core/task: gate, retry, workspace GC; core/ops: switch expiry, maintenance) | the input of that transition; `created_seq` = its seq, `ordinal` = position among the timers it creates (equal deadlines fire in that order, X-17) |
 | `timers` | `state`, `fired_event_id` | engine (timer scanner) | `timer.fired` |
 | `switches` | all | core/ops | `switch.set`, `switch.cleared`, `timer.fired` (→ `switch.expired`) |
 | `alerts` | all | core/ops | `alert.raised`, `alert.cleared` (from the health checker and the hostres event subscriber) |
 | `checks` (Ф4) | all | core/task | `stage_run.succeeded` (checks, integrate land steps with `phase=land`, F-26) |
-| `rerun_grants` (Ф4) | row; `consumed_by` | core/task | `checks.rerun_allowed`; the checks run that uses it |
+| `rerun_grants` (Ф4) | row; `consumed_by` | core/task | `checks.rerun_allowed`; `consumed_by` is claimed by the `stage_run.admitted` of the one run it authorises; a redispatch of that run reuses it, a new run needs a new grant (X-16) |
 | `integrations` (Ф4) | all | core/task | `stage_run.succeeded` (integrate; deploy and verify columns) |
 | `quota_readings` (Ф4) | all | core/route | `quota.reading` |
 | `account_blocks` (Ф4) | all | core/route | `stage_run.failed(limit\|auth)` (→ `account_block.set`), `quota.reading`, `timer.fired`, `config.applied` (→ `account_block.cleared`) |
@@ -52,6 +54,7 @@ Events without a state table: `event.rejected`, `command.failed` (also on `outbo
 | column | schema |
 |---|---|
 | `events.payload_json` | `faro/event.v1#/$defs/payload/<kind with dots as underscores>` |
+| `stage_runs.lease_receipt_json` | `faro/common.v1#/$defs/hostres_receipt` (projection, ADR-0001 §9) |
 | `outbox.payload_json` | `faro/command.v1#/$defs/payload/<kind>` |
 | `work_types.declaration_json` | `faro/work-type.v1` |
 | `tasks.spec_json`, `tasks.outcome_json` | `faro/task-spec.v1`, `faro/common.v1#/$defs/outcome` |

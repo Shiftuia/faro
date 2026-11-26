@@ -681,7 +681,7 @@
             ],
             "properties": {
               "policy": {"enum": ["auto", "on-grant", "never"]},
-              "entrypoint": {"$ref": "common.v1.json#/$defs/argv", "description": "Receives FARO_REVISION in env."},
+              "entrypoint": {"$ref": "common.v1.json#/$defs/argv", "description": "Receives FARO_REVISION in env. Must be idempotent for one revision: faro re-runs it only after probing that the predecessor is still live (X-8)."},
               "rollback": {"anyOf": [{"$ref": "common.v1.json#/$defs/argv"}, {"type": "null"}]},
               "timeout_s": {"type": "integer", "minimum": 1},
               "cpu_tokens": {"type": "integer", "minimum": 0, "maximum": 64},

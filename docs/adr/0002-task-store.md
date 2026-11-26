@@ -1,6 +1,6 @@
 # ADR-0002: own task store
 
-- Status: proposed (step 04: review 0001 applied)
+- Status: proposed (step 04: review 0001 applied; step 05: review 0002 X-13)
 - Date: 2026-11-26
 - Inputs: plan §3 and §7, decision log 2 and 7, research `2026-11-shuffler-reset-task-tracker.md`, `E-board.md`, review 0001 (F-n)
 - Related: [ADR-0001](0001-faro-architecture.md) (engine, events, stage runs), [PROJECT_SPEC](../PROJECT_SPEC.md) FR-1–FR-10, FR-66–FR-69, FR-85, FR-86
@@ -91,7 +91,7 @@ Gate states: `open` → `resolved` (answer, or `apply_default` at the deadline) 
 | Discord adapter (Ф5) | mapped user → `dima` or `randy` | HTTP API |
 | external systems (`micro`, Ф6) | token → `external:<system>` | HTTP API |
 
-Intake validates `task-spec.v1` (unknown fields rejected, FR-1), resolves aliases (`research.repo|multi|web` → `research` with a fixed repo count and implied options, F-6), then applies the declaration's intake rules. `idempotency_key` is unique per source; the same payload hash returns the existing task, another payload returns `409` (FR-3). Every other write carries its own key, unique per actor.
+Intake validates `task-spec.v1` (unknown fields rejected, FR-1), resolves aliases (`research.repo|multi|web` → `research` with a fixed repo count and implied options, F-6), then applies the declaration's intake rules. `idempotency_key` is unique per source; a replay is compared with `tasks.submit_sha256`, the hash of the original submission, which a draft edit never changes: the same hash returns the existing task, another returns `409` (FR-3, X-13). Every other write carries its own key, unique per actor.
 
 ### 8. HQ read API (`/v1`, versioned)
 | endpoint | returns |

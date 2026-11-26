@@ -1,6 +1,6 @@
 # ADR-0004: agent runs — execution, capture, checkpoint, sandbox
 
-- Status: proposed (step 04)
+- Status: proposed (step 04; step 05: review 0002 X-1, X-3, X-5, X-7, X-18, X-19)
 - Date: 2026-11-26
 - Inputs: review 0001 F-14, F-24, F-33, F-34, F-35, F-36; decisions 6 and 8 of `plan/04-fix.md`; session-archive analysis `~/second-brain-data/self-hosted-services/shuffler-reset-2026-11/F-session-archive.md`; v1 `checkpoint.py`, `steering.py`, `card_tmp.py`, `docker_guard.py` (read only)
 - Related: [ADR-0001](0001-faro-architecture.md) §5–§6, `contracts/job.v1.json`, `run-manifest.v1.json`, `stage-run.v1.json`
@@ -11,19 +11,22 @@ ADR-0001 fixes what a stage run is; this ADR fixes how the worker runs an agent 
 ## Decision
 
 ### 1. The worker owns the process and the run dir (F-14, F-18)
-- `Prepare` (IO, outside the engine transaction): create or reuse the workspace, create `run_root/runs/<stage_run hex>/` (0700), assemble the prompt from `roles` bytes at the agent-skills commit, take the hostres lease (ADR-0001 §9), write `job.json`. It reports all of it in `stage_run.started`.
-- The transient unit `faro-R<hex>.service` (slice = lease slice) runs `faro worker exec <run dir>`, which starts the CLI and owns it. Layout:
+- `Recover` (every start_job attempt after the first, ADR-0001 §15) reads the run dir, the unit by name and the replayed lease before anything is launched.
+- `Prepare` (IO, outside the engine transaction): create or reuse the workspace, create `run_root/runs/<stage_run hex>/` (0700) and the temp dir (§9), assemble the prompt from `roles` bytes at the agent-skills commit, take the hostres lease (ADR-0001 §9), write `job.json`. It reports all of it in `stage_run.started`.
+- The transient unit `faro-R<hex>.service` (slice = lease slice) runs `hostres exec -- faro worker exec <run dir>`: the payload starts only after hostres confirms the lease from inside the slice (exit 77 otherwise). `worker exec` starts the CLI, owns it and runs the watchdogs (stall, exit grace, wall budget), so they outlive a faro restart. Every stage kind, deliver included, runs this way. Layout:
 
 | file | written by | rule |
 |---|---|---|
 | `job.json` | Prepare | the start_job payload plus resolved paths |
 | `prompt.md` | Prepare | artifact `prompt` |
+| `exec.json` | `worker exec` | pid and start time, written before the first CLI starts: "the payload began" |
+| `intent.json` | the stage, before its side effect | ADR-0001 §15 (vault push, Ф4 integrate push, deploy); fsync'd; read by Recover |
 | `inv-<n>.stdout`, `inv-<n>.stderr` | the CLI, via `StandardOutput=append:` / pipes owned by `worker exec` | byte for byte, before any decoding; artifacts `cli_stdout`, `cli_stderr`; these files are the NFR-18 replay corpus |
 | `result.json` | `worker exec` | the validated stage result (temp + rename, NFR-13) |
-| `exit.json` | `worker exec` | per invocation: exit code, terminal-event seen, timestamps |
+| `exit.json` | `worker exec` | per invocation: exit code, terminal-event seen, timestamps, watchdog cause (`stall`, `exit_grace`, `wall`) |
 | `manifest.json` | `Collect` | `faro.run-manifest.v1`, rewritten at the terminal state; never deleted |
 
-- `Collect` reads the run dir first, so a run that ended while faro was down is recognised. `lost` = unit inactive, and no terminal event in the last `inv-<n>.stdout`, and no `exit.json` entry for it.
+- `Collect` runs only once the unit is inactive and reads the run dir first, so a run that ended while faro was down is recognised. `lost` = unit inactive, and no terminal event in the last `inv-<n>.stdout`, and no `exit.json` entry for it. Unit `ExecMainStatus=77` with no `exec.json` = confirm denied → `lease_lost`; `Result=timeout` (the `RuntimeMaxSec` backstop) → `budget_exhausted`.
 
 ### 2. CLI launch
 | CLI | argv core (exact flags live in the adapter and its fixtures) | session id | home |
@@ -43,7 +46,7 @@ The prompt goes on stdin. Role files go in project-level dirs inside the workspa
 
 ### 4. Classification and usage
 - Only the terminal event's typed fields decide (error type or code, HTTP status, reset time, `is_error`); `result` text, messages and stderr are evidence (FR-30). One table maps them to `failure_class`.
-- Usage per invocation: input, output, cache read/write tokens, `reasoning_tokens` (codex), `cost_usd` (null when not reported), and `model_reported` (claude `modelUsage` key, codex `turn_context.model`, agy `init.model`). Without a terminal event the worker sums typed per-message usage from the stream and marks `partial: true`. The stage run's usage is the sum over its invocations.
+- Usage per invocation: input, output, cache read/write tokens, `reasoning_tokens` (codex), `cost_usd` (null when not reported), and `model_reported` (claude `modelUsage` key, codex `turn_context.model`, agy `init.model`). Without a terminal event the worker sums typed per-message usage from the stream and marks `partial: true`. Invocations are the only usage record: the stage run, stage and task totals are sums over them, and each invocation's stdout/stderr refs are its `cli_stdout`/`cli_stderr` artifact rows (X-19).
 - Quota spent per run is stored only when an adapter fixture proves a typed per-run quota field (`invocation.quota_reports`, Ф4); otherwise pool consumption comes from `quota_readings`.
 
 ### 5. Session capture (decision 6)
@@ -75,7 +78,7 @@ The prompt goes on stdin. Role files go in project-level dirs inside the workspa
 A steer is `stop_job(cause=steer)` at a checkpoint, then a resume whose next user turn is the steer text (`job.v1` `steer_texts`). At most 3 per stage run; the next is rejected with `steer_limit`. The F-24 spike also tries `--input-format stream-json`; if it works, steer can become a live turn later without a contract change.
 
 ### 9. Temp dirs (F-36)
-`TMPDIR=<temp_root>/<8 hex of the stage run>`, where `temp_root` is a short on-disk path (not tmpfs, and short enough for 108-byte unix socket paths), or the repo contract's `temp_root`. Under inode pressure the worker falls back to `run dir/tmp`. GC runs `chmod -R u+w` before removing a tree, only inside faro's roots (NFR-14).
+`TMPDIR=<temp_root>/t<8 hex>`, where `temp_root` is a short on-disk path (not tmpfs, short enough for 108-byte unix socket paths), or the repo contract's `temp_root`. The 8 hex are of `sha256(stage_run id ‖ n)`, never the UUIDv7's leading (time) digits; Prepare creates the dir with an exclusive `mkdir` and on a collision retries with n + 1, writes `.faro-owner` (the full stage-run id, 0600) and reports the actual path as `temp_dir` (X-18). Under inode pressure the worker falls back to `run dir/tmp`. GC removes a temp dir only if its `.faro-owner` names a terminal run whose `temp_dir` is that path; it runs `chmod -R u+w` first, only inside faro's roots (NFR-14).
 
 ## Alternatives
 - stdout as a pipe to the faro daemon: a restart kills the agent (F-14).

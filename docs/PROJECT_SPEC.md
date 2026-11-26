@@ -1,6 +1,6 @@
 # faro: project spec
 
-Status: proposed (step 04: review 0001 and decisions applied). Source: plan of record §1, §5, §9 and its decision log. Each line is one testable statement. Tags: the phase that delivers it (plan §9: Ф2 hostres pilot, Ф3 walking skeleton, Ф4 `dev.repo` on faro itself, Ф5 repo moves, Ф6 extensions). `owner: hostres` requirements are delivered in the hostres repo and consumed through `hostres.v1`. Numbers are stable; a removed requirement keeps its number with the reason.
+Status: proposed (step 04: review 0001 and decisions applied; step 05: cross-model review 0002 applied, `plan/05-fix-log.md`). Source: plan of record §1, §5, §9 and its decision log. Each line is one testable statement. Tags: the phase that delivers it (plan §9: Ф2 hostres pilot, Ф3 walking skeleton, Ф4 `dev.repo` on faro itself, Ф5 repo moves, Ф6 extensions). `owner: hostres` requirements are delivered in the hostres repo and consumed through `hostres.v1`. Numbers are stable; a removed requirement keeps its number with the reason.
 
 Terms: *task*, *work type*, *role*, *stage run*, *invocation*, *workspace*, *lease*, *artifact*, *event* (input or derived), *gate* as in [ADR-0001](adr/0001-faro-architecture.md), [ADR-0002](adr/0002-task-store.md), [ADR-0004](adr/0004-agent-runs.md). Ф3 scope: [phase-3-slice](phase-3-slice.md).
 
@@ -9,7 +9,7 @@ Terms: *task*, *work type*, *role*, *stage run*, *invocation*, *workspace*, *lea
 ### Intake and task store
 - **FR-1** [Ф3] `faro task create` accepts a `task-spec.v1` JSON; a spec that fails the schema or the declaration's intake rules is rejected with typed errors and nothing is stored.
 - **FR-2** [Ф3] The HTTP intake `POST /v1/tasks` runs the same validation as the CLI; the CLI writes only through this API.
-- **FR-3** [Ф3] A repeated `(source, idempotency_key)` with the same payload hash returns the existing task; with a different hash it returns `409` and stores nothing.
+- **FR-3** [Ф3] A repeated `(source, idempotency_key)` with the same hash as the original submission returns the existing task, also after the draft was edited; with a different hash it returns `409` and stores nothing.
 - **FR-4** [Ф3] Dependencies form a DAG: a link that would create a cycle is rejected; a task is not claimed while any parent is not `done`.
 - **FR-5** [Ф3] Every `Schedule` pass moves each `queued` child of a `failed` or `cancelled` parent that has no open gate to `blocked` with a `dependency_failed` gate (level-triggered).
 - **FR-6** [Ф3] Every comment carries a typed author (`dima | randy | agent | system | external`) plus an id; a comment without a known author is rejected.
@@ -35,9 +35,9 @@ Terms: *task*, *work type*, *role*, *stage run*, *invocation*, *workspace*, *lea
 - **FR-22** [Ф3] Order is priority class, then FIFO by `enqueue_seq`; aging raises a waiter one class per `aging_s`, never into the top class.
 - **FR-23** [Ф3] The agent-slot limit (active agent stage runs) holds at every instant (property test over random input sequences).
 - **FR-24** [Ф4] A per-repo running-task limit holds; an `exclusive` task runs alone among tasks of its repo.
-- **FR-25** [Ф3] At most one stage run per repo holds the repo lease (vault deliver in Ф3, integrate in Ф4); its fencing token is the writer seq of the admitting event; a result for a run that does not hold the lease, or an older attempt, is rejected.
+- **FR-25** [Ф3] At most one stage run per repo holds the repo lease (vault deliver in Ф3; integrate, deploy, rollback and verify of that repo's target in Ф4; Ф6 one dev.multi integrate holds the set of its repos); its fencing token is the writer seq of the admitting event; a result for a run that does not hold the lease, or an older attempt, is rejected.
 - **FR-26** [Ф3] Every queued task and waiting or starting stage run exposes a typed wait-reason list computed from live state at read time, including hostres's own wait status passed through.
-- **FR-27** [Ф3] The scheduler is deterministic: the same snapshot yields the same decisions; ids come from an injected `IDSource`.
+- **FR-27** [Ф3] The scheduler is deterministic: the same snapshot yields the same decisions; every id `Apply` creates is derived from the input's id, so replaying a stored input reproduces the same bytes.
 
 ### Agent execution and routing
 - **FR-28** [Ф3] Agents run only through the official CLIs on subscription credentials, with the account's home: `claude` in Ф3, `codex` in Ф4, `agy` from Ф4 in native mode if its fixtures pass, else file mode.
@@ -49,13 +49,17 @@ Terms: *task*, *work type*, *role*, *stage run*, *invocation*, *workspace*, *lea
 - **FR-34** [Ф3] The resolved `(cli, model, effort, account)` is stored on the stage run; a resume uses the same values.
 - **FR-35** [Ф4] A task pin on cli or model is never overridden; an unavailable pin is a wait reason, not a fallback.
 - **FR-36** [Ф3] The CLI session id is assigned before launch (claude) or stored at first sight (codex); an interrupted stage run resumes that session (Ф4: from its checkpoint).
-- **FR-37** [Ф3] The stall watchdog stops a run with no CLI event for `stall_s` (`failure_class=stalled`); a process that outlives its terminal event by `exit_grace_s` is killed.
+- **FR-37** [Ф3] The stall watchdog, inside the unit, stops a run with no CLI event for `stall_s` (`failure_class=stalled`); a process that outlives its terminal event by `exit_grace_s` is killed; both keep working while faro is down.
 - **FR-38** [Ф3] The wall budget counts only the agent's `running` time, never lease waits or faro-run steps, and is set per tier. (Moved from Ф4: a looping research agent is caught by no other watchdog.)
 - **FR-39** [Ф3] Retries follow the retry ladder (ADR-0001 §6); the same `(stage, class, signature)` twice in a row opens a gate, except `limit` and `auth`.
 
 ### Resources (hostres)
-- **FR-40** [Ф3] A stage run with a resource profile holds a hostres lease taken by the worker in Prepare; its whole process tree runs in the lease slice.
+- **FR-40** [Ф3] Every stage run holds a hostres lease taken by the worker in Prepare, with the whole need declared up front (no child leases); its unit starts through `hostres exec`, so the payload runs only while the lease is confirmed `granted`, and its whole process tree runs in the lease slice.
 - **FR-41** [Ф3] While hostres is unreachable, no new stage run starts (`hostres_unavailable`), running ones continue, and the same session resumes afterwards.
+- **FR-99** [Ф3] A later dispatch attempt of a start recovers before it relaunches: it attaches to a live unit, reports a run that ended while faro was down from its run dir, and starts a payload only when hostres shows none was confirmed; an uncertain start ends in exactly one execution or a `failure` gate.
+- **FR-100** [Ф3] Cancelling a `starting` run cancels its lease by request, whether queued or just granted, and ends the run `stopped(cancel)` even if no unit ever existed; no payload starts after the cancel.
+- **FR-101** [Ф3] A lease lost while its run is active stops the run through a typed observation; no new attempt starts until the old unit is inactive.
+- **FR-104** [Ф3] Every request faro sends is valid against the vendored, pinned hostres schema, and everything it stores from hostres is an explicit projection that keeps unknown values as `unknown`; the validator checks both against the hostres fixtures.
 - **FR-42** [Ф2, owner: hostres] Leases queue by class, then FIFO by lease seq; the wait reason is computed at read time.
 - **FR-43** [Ф2, owner: hostres] CPU is shared by `cpu.weight` (idle CPU is burst). (Interactive borrowing is deferred in hostres v1.)
 - **FR-44** [Ф2, owner: hostres] The GPU is an exclusive lease; an `interactive` waiter goes first; no holder is asked to yield, frozen or preempted.
@@ -81,9 +85,11 @@ Terms: *task*, *work type*, *role*, *stage run*, *invocation*, *workspace*, *lea
 - **FR-60** [Ф4] A merge conflict aborts the merge, leaves the workspace clean, and routes to `execute` with a typed conflict input.
 - **FR-61** [Ф4] An accepted push records the pushed SHA as `landed`; no graph edge and no runtime transition leads that repo back to an agent stage.
 - **FR-62** [Ф4] Deploy runs only through the repo-contract entrypoint, only when the repo policy is `auto`, or `on-grant` with a typed task grant.
-- **FR-63** [Ф4] After deploy, faro probes health and requires running revision = pushed SHA; otherwise a `deploy_failed` gate opens.
+- **FR-63** [Ф4] After deploy, faro probes health and requires running revision = pushed SHA; otherwise a `deploy_failed` gate opens. A retry probes first and never re-runs a deploy that is live; a target running a third revision is `superseded` and is neither deployed over nor rolled back.
 - **FR-64** [Ф4] Rollback is its own stage (deploy in rollback mode) followed by a verify against the previous revision; a verified rollback ends `done(rolled_back)`, a failed one opens `failure`.
 - **FR-65** [Ф3] The vault lane integrates `second-brain` docs-only under its repo lease and validates note front-matter before push.
+- **FR-102** [Ф3] A vault push records its intent (ref, expected tip, commit, path, blob) before pushing; after any ambiguous outcome the next attempt fetches and, if the commit or the blob is on `origin/main`, reports the original path and SHA without pushing again.
+- **FR-103** [Ф4] An integrate push and a deploy record their intent before the effect and probe after an ambiguous outcome; integrate reports the exact merge commit it pushed; an undecidable probe opens a gate.
 
 ### Human in the loop
 - **FR-66** [Ф3] A gate has kind, question, options, default option, deadline and timeout policy, and opens only from a typed input; option semantics come from `gate.v1` `x-faro-gate-kinds` only.
@@ -94,13 +100,13 @@ Terms: *task*, *work type*, *role*, *stage run*, *invocation*, *workspace*, *lea
 ### Observability
 - **FR-70** [Ф3] All state changes are events in the `event.v1` envelope; each input appends itself and its derived events in one transaction.
 - **FR-71** [Ф3] The per-task stage timeline (states, run time and wait time per stage run) is computed from events.
-- **FR-72** [Ф3] Tokens and cost are stored per invocation and summed per stage run, stage and task; usage without a terminal event is summed from typed stream events and marked partial.
+- **FR-72** [Ф3] Tokens and cost are stored per invocation only and summed from those rows per stage run, stage and task; usage without a terminal event is summed from typed stream events and marked partial.
 - **FR-73** [Ф3] Saved queries (cost, run and wait time per reason, failure rate; Ф4 quota per pool) are served by `/v1/insights`.
 - **FR-74** [Ф3] The read API is versioned (`/v1`), schema-pinned, and offers an SSE event stream resumable by seq.
 - **FR-90** [Ф3] Logs are one JSON object per line on stderr (journald) with `ts`, `level`, a fixed `msg` code, and the applicable `seq`, `task_id`, `stage_run_id`, `command_id`, `lease_id`.
 - **FR-91** [Ф3] Wait time is attributed to the primary wait reason of each scheduler pass and recorded with the claim or admit decision; hostres queue time per reason comes from the lease receipt.
 - **FR-92** [Ф4] Quota readings per pool are kept as a time series and served per pool over time.
-- **FR-93** [Ф3] Each stage run with a hostres lease stores the release receipt (waited, held, CPU, memory peak); `/health` shows hostres health and metrics.
+- **FR-93** [Ф3] Each stage run stores the projected release receipt (waited, held, usage); a `draining` receipt is completed when the lease ends; `/health` shows hostres health and metrics.
 - **FR-94** [Ф3] `GET /v1/routing` shows per account × pool: remaining, reset time, reserve, reading age, applicable models, and quota spent per stage run when the CLI reports it; and per account × model: eligibility with reasons.
 
 ### Agent session capture
@@ -114,11 +120,11 @@ Terms: *task*, *work type*, *role*, *stage run*, *invocation*, *workspace*, *lea
 - **FR-76** [Ф3] Pause stops claims (Ф3 global; Ф4 per repo and work type) with actor and reason; queued tasks show `paused`.
 - **FR-77** [Ф4] Hold stops an interruptible run with a checkpoint (a non-interruptible one at its boundary) with no restart until release; release resumes the session.
 - **FR-78** [Ф4] Drain stops new stage runs and reports the remaining active ones until zero.
-- **FR-79** [Ф4] Self-deploy runs drain → backup → swap → migrate → start → verify, keeps the previous binary, rolls back by a marker file, and is recorded as events.
+- **FR-79** [Ф4] Self-deploy runs from a maintenance unit at a stage boundary: drain → zero units → stop faro → backup → swap → migrate → start → verify; it keeps the previous binary, rolls back by a marker file keyed by operation id, and is recorded as one event before dispatch reopens.
 - **FR-80** [Ф3] `/health` reports DB, engine lag, outbox backlog, overdue timers, hostres (reachability, contract, session, health), runner CLI versions, disk, last GC and backup, quota reading age, and open alerts.
-- **FR-81** [Ф3] Health degradations and hostres `warning`/`alert` events raise typed alerts through notify; Ф4 adds stale or missing quota readings.
+- **FR-81** [Ф3] Health degradations and hostres `warning`/`alert` events raise typed alerts through notify; a hostres event is imported once, keyed by `(host_id, event_id)`, with its cursor committed in the same transaction; Ф4 adds stale or missing quota readings.
 - **FR-82** [Ф3] An online backup runs daily and before each migration; the restore check verifies integrity and the event count.
-- **FR-83** [Ф3] GC runs on a schedule inside faro: raw CLI logs after `cli_log_retention_days` (≥ 30), run dirs and worktrees after their retention, temp dirs of ended runs; manifests are never deleted; each run is a command result event.
+- **FR-83** [Ф3] GC runs on a schedule inside faro: raw CLI logs after `cli_log_retention_days` (≥ 30), run dirs and worktrees after their retention, temp dirs of ended runs whose owner file names that run; manifests are never deleted; each run is a command result event.
 - **FR-84** [Ф3] Every switch stores actor, reason and optional `expires_at`; an expired switch reverts and alerts.
 - **FR-85** [Ф5] Open Hermes cards of a repo are imported into typed tasks when the repo moves; a card without front-matter becomes a `draft` marked `needs_rewrite`.
 - **FR-86** [Ф5] Every `kanban.db` consumer in ADR-0002 §10 reads faro's API or the frozen archive.
@@ -139,7 +145,7 @@ Terms: *task*, *work type*, *role*, *stage run*, *invocation*, *workspace*, *lea
 - **NFR-8** [Ф3] Tests are deterministic: fake clock, fake IDSource, fake CLI, fake hostres, fake git remote; real processes only in tests tagged `realproc`.
 - **NFR-9** [Ф3] Only the faro daemon writes the DB; a second writer fails to start (exclusive lock).
 - **NFR-10** [Ф3] Size budget: ≤ 2,000 lines per package and ≤ 80 lines per function (lint); each feature's spec-lite names its kill metric and date.
-- **NFR-11** [Ф3] Kill -9 of faro at any point never duplicates a side effect and never kills a running agent (outbox replay test).
+- **NFR-11** [Ф3] Kill -9 of faro at any point never duplicates a side effect and never kills a running agent: every side effect has a durable intent, a probe after an ambiguous outcome and one resulting event (ADR-0001 §15; `docs/acceptance-scenarios.md`).
 - **NFR-12** [Ф3] All timestamps are UTC from the injected clock; order comes from writer seq, never from timestamps or ids.
 - **NFR-13** [Ф3] Every file faro writes that another process reads is written via temp file + rename.
 - **NFR-14** [Ф3] faro deletes files only inside its own roots (run dirs, temp roots, worktrees it created), never paths read from tool output, and never touches CLI account homes.

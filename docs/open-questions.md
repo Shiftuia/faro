@@ -1,6 +1,6 @@
 # Open questions for Dima
 
-Status: step 04. Only decisions that remain. Each has a default that the ADRs, contracts and DDL already apply, so another answer is a small amendment.
+Status: step 05. Only decisions that remain. Each has a default that the ADRs, contracts and DDL already apply, so another answer is a small amendment.
 
 | # | question | default (applied) | alternative and cost |
 |---|---|---|---|
@@ -9,6 +9,7 @@ Status: step 04. Only decisions that remain. Each has a default that the ADRs, c
 | Q11 | **Ф3 scope.** Two things the review placed in Ф4 are in Ф3: Discord notifications for gates and alerts (`send_notification`), and the wall budget (FR-38). | Both in Ф3. The 10 real research tasks need someone to see gates without polling, and a looping agent is caught by no other watchdog. Cost: about half a run. | Keep both in Ф4: Ф3 gates are seen only through the CLI and the HQ panel, and a runaway agent ends only by stall or by hand. |
 | Q12 | **Outcome after a verified rollback.** The change is landed on main, but production runs the previous revision. | `done(rolled_back)`: the task's code landed, so children that depend on the code proceed; `outcome.deployed` is empty. | `failed(rolled_back)`: honest for deploy statistics, but children of the task are blocked by `dependency_failed`. |
 | Q13 | **Quota-aware routing in Ф3.** Ф3 runs one claude account and only Opus in the table. | No usage source and no pools in Ф3. A `limit` waits until the reset time from the CLI's terminal event. Pools, readings and cooldowns arrive in Ф4 with codex. | Add pools in Ф3 (the `quota_readings` and `account_blocks` tables and the usage collector). Needed only if Ф3 should also use Fable. |
+| Q14 | **Self-deploy window (Ф4, X-9).** The maintenance unit stops faro before the backup and starts the new binary after the swap, so the API is closed for that window (about a minute once the units are drained). | Stop the daemon: nothing can be acknowledged between backup and verification, so a restore never loses a write and HQ's cursor never rewinds. Clients retry with their idempotency keys. | Online quiesce: the API stays up read-only, but every write path, timer and dispatch result needs a closed mode and its own test. |
 
 No place was found that still needs a regex. Ids are `format: uuid`, and order and fences are integers. AC ids are integers, times are `{hour, minute}`, and micro contracts are `{system, name, version}`. Hex SHAs, UTC `Z`, absolute paths and env var names are checked by decoding or byte loops.
 
