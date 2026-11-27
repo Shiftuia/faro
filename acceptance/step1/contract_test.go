@@ -6,6 +6,7 @@ package acceptance_test
 // (and the schema half of check 4) of scripts/validate_contracts.py.
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -41,7 +42,7 @@ func requiredKeys(t *testing.T) map[string]string {
 	}
 	for _, r := range openAPIRefs(t) {
 		if r.body {
-			out[r.key] = "api.v1.yaml line " + r.line
+			out[r.key] = fmt.Sprintf("api.v1.yaml line %d", r.line)
 		}
 	}
 	for _, file := range []string{"event.v1.json", "command.v1.json"} {

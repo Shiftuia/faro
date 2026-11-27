@@ -132,6 +132,7 @@ func TestCheckScriptRunsStepsInOrder(t *testing.T) {
 		{"go test", "go test", []string{"./..."}},
 	}
 	line, col := 0, 0
+	at := map[string]int{} // step name -> line index
 	for _, step := range steps {
 		found := false
 		for ; line < len(lines); line, col = line+1, 0 {
@@ -146,6 +147,7 @@ func TestCheckScriptRunsStepsInOrder(t *testing.T) {
 			}
 			if ok {
 				found = true
+				at[step.name] = line
 				col += i + len(step.key)
 				break
 			}
@@ -154,6 +156,18 @@ func TestCheckScriptRunsStepsInOrder(t *testing.T) {
 			t.Errorf("%s: step %q (%s %v) missing or out of order", rel, step.name, step.key, step.also)
 			return
 		}
+	}
+	// Untracked outputs (review 0005 R1-7): `git diff --exit-code` ignores a regenerated file that was never
+	// committed, so between generation and go vet the script also lists untracked files: `git status --porcelain`
+	// or `git ls-files --others`.
+	untracked := false
+	for _, l := range lines[at["generate"]+1 : at["go vet"]] {
+		if strings.Contains(l, "git") && (strings.Contains(l, "--porcelain") || strings.Contains(l, "--others")) {
+			untracked = true
+		}
+	}
+	if !untracked {
+		t.Errorf("%s: no untracked-output check (git status --porcelain or git ls-files --others) between make contracts and go vet", rel)
 	}
 }
 
@@ -181,6 +195,9 @@ func TestLintConfig(t *testing.T) {
 	}
 	if strings.Contains(strings.ReplaceAll(text, " ", ""), "tests:false") {
 		t.Errorf("%s excludes test files (tests: false)", name)
+	}
+	if strings.Contains(strings.ReplaceAll(text, " ", ""), "default-signifies-exhaustive:true") {
+		t.Errorf("%s sets default-signifies-exhaustive: true; a default must not hide a missing enum value (review 0005 R1-5)", name)
 	}
 }
 
@@ -253,10 +270,15 @@ func TestContractPackageHasGeneratedCode(t *testing.T) {
 // generatedDirs are the outputs of `make contracts` that must be committed and current.
 var generatedDirs = []string{"contract/", "contracts/wire/"}
 
-// TestGeneratedCodeIsCurrent copies the work tree (tracked and untracked, not ignored; no .git) into a temporary
-// directory, runs `make -s contracts` there offline, and requires no output at all (zero generator warnings) and
-// contract/ and contracts/wire/ byte-identical: no file changed, added or removed. Skipped with -short.
-// Spec: NFR-2 ("CI fails on stale generated code"); brief f3-01a ("zero generator warnings").
+// requiredOutputs must be tracked in git: the generated types and the wire copy (review 0005 R1-7).
+var requiredOutputs = []string{"contract/types_gen.go", "contracts/wire/result.research.v1.json"}
+
+// TestGeneratedCodeIsCurrent simulates a clean checkout. It requires that contract/types_gen.go and the wire copy are
+// tracked and that contract/ and contracts/wire/ hold no untracked (or ignored) file. It then copies the tracked files
+// only (work-tree contents; no .git) into a temporary directory, runs `make -s contracts` there offline, and requires
+// no output at all (zero generator warnings) and contract/ and contracts/wire/ byte-identical to the tracked files:
+// no file changed, created or removed. Skipped with -short.
+// Spec: NFR-2 ("CI fails on stale generated code"); brief f3-01a ("zero generator warnings"); review 0005 R1-7.
 func TestGeneratedCodeIsCurrent(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs make contracts in a copy of the tree; skipped with -short")
@@ -270,11 +292,33 @@ func TestGeneratedCodeIsCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ls := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	// Only tracked files form the baseline (review 0005 R1-7): an output that exists in the work tree but was never
+	// committed must count as missing, exactly as on a clean checkout.
+	ls := exec.Command("git", "ls-files", "-z", "--cached")
 	ls.Dir = root
 	listing, err := ls.Output()
 	if err != nil {
 		t.Fatalf("git ls-files: %v", err)
+	}
+	tracked := map[string]bool{}
+	for _, rel := range strings.Split(string(listing), "\x00") {
+		tracked[rel] = true
+	}
+	for _, rel := range requiredOutputs {
+		if !tracked[rel] {
+			t.Errorf("%s is not tracked; a clean checkout would lack it (commit the generated output)", rel)
+		}
+	}
+	others := exec.Command("git", "ls-files", "-z", "--others", "--", "contract", "contracts/wire")
+	others.Dir = root
+	if out, err := others.Output(); err != nil {
+		t.Fatalf("git ls-files --others: %v", err)
+	} else {
+		for _, rel := range strings.Split(string(out), "\x00") {
+			if rel != "" && !strings.HasSuffix(rel, "_test.go") {
+				t.Errorf("%s is an untracked (or ignored) generated output; commit it or stop generating it", rel)
+			}
+		}
 	}
 	copyDir := t.TempDir()
 	want := map[string][]byte{}
@@ -356,7 +400,7 @@ func TestGeneratedCodeIsCurrent(t *testing.T) {
 		old, ok := want[rel]
 		switch {
 		case !ok:
-			t.Errorf("make contracts added %s, which is not committed", rel)
+			t.Errorf("make contracts created %s, which is not tracked: a clean checkout lacks it", rel)
 		case !bytes.Equal(old, data):
 			t.Errorf("make contracts changed %s: the committed generated code is stale", rel)
 		}

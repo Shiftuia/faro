@@ -43,7 +43,44 @@ Briefs: `plan/f3-01a-acceptance.md`, then the amendment `plan/f3-01a2-repin-leaf
   - `TestPinFile` and `TestVendoredEqualsPinnedModule` fail until the re-pin, as intended.
 - `TestGeneratedCodeIsCurrent` and the tests that run `go list` themselves need an on-disk `go.mod`, so they were not run in scratch.
 
+## Amendment 1c: code review 0005
+Brief `plan/f3-01c-acceptance-amend.md`. Only `acceptance/step1/` changed. The suite now has 67 tests; 12 are new, and `TestOpenAPIRefsResolve` moved to `openapi_test.go`.
+
+**Findings about the tests themselves:**
+- **R1-7.** `TestGeneratedCodeIsCurrent` now:
+  - baselines **tracked** files only;
+  - requires `contract/types_gen.go` and the wire copy to be tracked;
+  - fails on any untracked or ignored file in `contract/` or `contracts/wire/`;
+  - reports a file the generator creates that is not tracked.
+
+  `TestCheckScriptRunsStepsInOrder` requires an untracked-output check (`git status --porcelain` or `git ls-files --others`) between `make contracts` and `go vet`.
+- **R1-8.** `api.v1.yaml` is parsed with `gopkg.in/yaml.v3`, rejecting duplicate keys and multiple documents. Mapping nodes are walked for operations, bodies and `$ref`. The new test covers an unclosed `[` under `info`, a duplicate key, a second document and a quoted `"$ref"`.
+- **R1-12.** `TestHostresCheckoutDrift` runs against `$HOSTRES_CHECKOUT` or `~/dev/hostres` with `git show`. A difference at the pinned commit fails; drift at HEAD is a skip with a message.
+- **R1-13.** The regex scan walks `contracts/` (examples included) and `config/` recursively, and the YAML keys of `api.v1.yaml`.
+- **R1-14.** Year `0000` is rejected, `0001` and `9999` accepted. There is a nonzero default test (`hostres.session_ttl_s` → 300), and a schema rule that no required property carries a default.
+
+**Tests for implementation findings:**
+- R1-1: exact `cost_usd` 2^53+1, and `1e400` preserved.
+- R1-2: `exit_code` at ±int64 bounds.
+- R1-3: `wait_timeout_s` explicit null and `required`.
+- R1-4: endpoint forms.
+- R1-5: a golangci-lint fixture with a control case, plus the config check.
+- R1-6: the kind enum = payload defs = registry keys, distinct payload types, and a generated kind table.
+- R1-9: a `time` symbol allowlist for the core, with negative cases.
+
+**Measured against implementation `3c5e7e5`,** with a scratch `go.mod` overlay that adds `gopkg.in/yaml.v3`: 56 tests pass and 11 fail. The 11 are listed in README "Expected to fail…": `TestNumbersRoundTripExactly`, `TestExitCodeSignedRange`, `TestLeaseRequestKeepsExplicitNull`, `TestEndpointForms`, `TestExhaustiveIgnoresDefault`, `TestLintConfig`, `TestPayloadRegistryEqualsSchemaKinds`, `TestCheckScriptRunsStepsInOrder`, `TestDateTimeYearBounds`, `TestNoDefaultOnARequiredProperty` and `TestDefaultAppliedToOmittedOptional`. Without the `go.mod` require, the package does not compile.
+
+**Verified:**
+- the R1-5 fixture's control case passes with the repository's golangci-lint config;
+- every new rejected value is outside the schema, or its expected schema change is stated in the test;
+- every accepted value is schema-valid.
+
 ## Open points (also in the step result)
+0. **1c:**
+   - **Defaults.** No optional faro property had a nonzero default (`session_ttl_s` is required, so its default is dead). The tests therefore expect it to become optional.
+   - **1e400.** The choice is "preserved exactly", not "rejected".
+   - **Re-pin.** Re-pinning after hostres step 3k needs a one-line `hostresPin` amendment.
+   - **yaml.v3.** The import breaks compilation until `go.mod` requires `gopkg.in/yaml.v3`.
 1. **Pure core: resolved by 1a2.** The conflict raised in 1a (`contractv1`'s closure holds `os`, `net/url`, `regexp`, `math/rand` and `jsonschema/v6`) goes away by mapping to `contractv1/types`.
 2. **No `fmt` or `encoding/json`, in `contract` or in the core.** The closure bans exclude them, because `fmt` and `encoding/json` pull in `os`, `io/fs` and `reflect`. So the generated types cannot use `json.RawMessage` for event payloads; a raw payload is `any` or a typed union. go-jsonschema with `--only-models` already emits zero imports, as in hostres.
 3. The registry lives in `contract/decode`, not `contract`.

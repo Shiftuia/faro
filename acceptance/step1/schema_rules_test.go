@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"gopkg.in/yaml.v3"
 )
 
 const testIDBase = "https://faro.invalid/" // absolute base the tests give faro's relative $ids when compiling
@@ -141,57 +142,49 @@ func vendoredRef(ref string) string {
 	return strings.TrimPrefix(ref, hostresIDBase)
 }
 
-// schemaLikeFiles lists every JSON file that is a schema or a declaration: contracts/*.json, contracts/hostres/v1,
-// contracts/wire and config/**.
-func schemaLikeFiles(t *testing.T) []string {
+// jsonFilesUnder lists every .json file below a repo directory, recursively (examples, vendored and wire copies
+// included).
+func jsonFilesUnder(t *testing.T, rel string) []string {
 	t.Helper()
 	var out []string
-	for _, dir := range []string{contractsDir, vendoredDir, wireDir} {
-		entries, err := os.ReadDir(dir)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, e := range entries {
-			if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
-				out = append(out, filepath.Join(dir, e.Name()))
-			}
-		}
-	}
-	err := filepath.WalkDir(filepath.Join(repoRoot, "config"), func(p string, d os.DirEntry, err error) error {
+	err := filepath.WalkDir(filepath.Join(repoRoot, filepath.FromSlash(rel)), func(p string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".json") {
 			out = append(out, p)
 		}
 		return err
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
 	return out
 }
 
-// TestNoRegexKeyword: no schema, vendored schema, wire copy or declaration uses `pattern` or `patternProperties`
-// (a property that happens to be named so is fine), and contracts/api.v1.yaml has no `pattern:` either.
-// Spec: NFR-19; AGENTS.md (no regex anywhere); validate_contracts.py check 1.
+// TestNoRegexKeyword: no JSON file anywhere under contracts/ (recursively: schemas, vendored hostres, wire copies and
+// examples) or config/ uses `pattern` or `patternProperties` (a property that happens to be named so is fine), and
+// no mapping of contracts/api.v1.yaml has such a key. Spec: NFR-19; AGENTS.md (no regex anywhere);
+// validate_contracts.py check 1 (recursive over contracts/); review 0005 R1-13.
 func TestNoRegexKeyword(t *testing.T) {
-	files := schemaLikeFiles(t)
-	if len(files) < 37 {
-		t.Fatalf("found only %d schema files; the walk is broken", len(files))
-	}
+	files := append(jsonFilesUnder(t, "contracts"), jsonFilesUnder(t, "config")...)
+	examples := 0
 	for _, p := range files {
+		if strings.Contains(filepath.ToSlash(p), "/contracts/examples/") {
+			examples++
+		}
 		walkSchema(mustReadJSONFile(t, p), "", func(ptr, key string, _ any) {
 			if (key == "pattern" || key == "patternProperties") && !isPropertyName(ptr) {
 				t.Errorf("%s%s: regex keyword %s", p, ptr, key)
 			}
 		})
 	}
-	for i, line := range strings.Split(string(readRepoFile(t, "contracts/api.v1.yaml")), "\n") {
-		if s := strings.TrimSpace(line); !strings.HasPrefix(s, "#") && (strings.Contains(s, "pattern:") || strings.Contains(s, "patternProperties:")) {
-			t.Errorf("contracts/api.v1.yaml:%d: regex keyword: %s", i+1, s)
-		}
+	if len(files) < 110 || examples < 70 {
+		t.Fatalf("found only %d JSON files (%d examples); the recursive walk is broken", len(files), examples)
 	}
+	doc := mustParseOpenAPI(t)
+	walkYAML(doc, "", func(path string, key, _ *yaml.Node) {
+		if (key.Value == "pattern" || key.Value == "patternProperties") && !strings.HasSuffix(path, "/properties") {
+			t.Errorf("contracts/api.v1.yaml:%d: regex keyword %s at %s", key.Line, key.Value, path)
+		}
+	})
 }
 
 // knownFormats are the formats the decoders assert, each checked by structure without regex (hostres ADR-0003 §2).
@@ -315,99 +308,7 @@ func TestNoFuturePhaseMachinery(t *testing.T) {
 	}
 }
 
-// openAPIRef is one external $ref of contracts/api.v1.yaml.
-type openAPIRef struct {
-	key  string // registry key form, e.g. "faro/api-read.v1#/$defs/task_list"
-	raw  string
-	line string
-	body bool // the ref is a request or response body (its line holds application/json)
-}
-
-// openAPIRefs scans api.v1.yaml line by line (no YAML library, no regex) for `$ref:` values that point into a
-// schema file.
-func openAPIRefs(t *testing.T) []openAPIRef {
-	t.Helper()
-	var out []openAPIRef
-	for i, line := range strings.Split(string(readRepoFile(t, "contracts/api.v1.yaml")), "\n") {
-		rest := line
-		for {
-			_, after, found := strings.Cut(rest, "$ref:")
-			if !found {
-				break
-			}
-			v := strings.TrimSpace(after)
-			end := len(v)
-			if len(v) > 0 && (v[0] == '\'' || v[0] == '"') {
-				if j := strings.IndexByte(v[1:], v[0]); j >= 0 {
-					end = j + 2
-				}
-			} else if j := strings.IndexAny(v, ",} "); j >= 0 {
-				end = j
-			}
-			raw := strings.Trim(v[:end], `'"`)
-			rest = v[end:]
-			if strings.HasPrefix(raw, "#") {
-				continue
-			}
-			file, frag, _ := strings.Cut(strings.TrimPrefix(raw, "./"), "#")
-			key := faroIDPrefix + strings.TrimSuffix(file, ".json")
-			if frag != "" {
-				key += "#" + frag
-			}
-			out = append(out, openAPIRef{key, raw, fmt.Sprint(i + 1), strings.Contains(line, "application/json")})
-		}
-	}
-	return out
-}
-
-// phase3Operations are the 11 API operations of docs/phase-3-slice.md.
-var phase3Operations = []string{
-	"GET /v1/events", "GET /v1/health", "GET /v1/insights/{name}", "GET /v1/queue", "GET /v1/stage-runs/{id}",
-	"GET /v1/tasks", "GET /v1/tasks/{id}", "POST /v1/gates/{id}/answer", "POST /v1/switches", "POST /v1/tasks",
-	"POST /v1/tasks/{id}/cancel",
-}
-
-// TestOpenAPIRefsResolve: every external $ref of contracts/api.v1.yaml resolves to a node of a faro schema, there are
-// body refs, and the paths hold exactly the 11 Ф3 operations. Spec: validate_contracts.py check 8; ADR-0002 §6;
-// docs/phase-3-slice.md (API operations).
-func TestOpenAPIRefsResolve(t *testing.T) {
-	schemas := loadSchemas(t)
-	refs := openAPIRefs(t)
-	bodies := 0
-	for _, r := range refs {
-		if _, err := resolveKey(schemas, r.key); err != nil {
-			t.Errorf("api.v1.yaml:%s: $ref %s does not resolve: %v", r.line, r.raw, err)
-		}
-		if r.body {
-			bodies++
-		}
-	}
-	if len(refs) < 20 || bodies < 10 {
-		t.Errorf("found %d refs (%d bodies); the scan is broken", len(refs), bodies)
-	}
-	var ops []string
-	inPaths, path := false, ""
-	for _, line := range strings.Split(string(readRepoFile(t, "contracts/api.v1.yaml")), "\n") {
-		indent := len(line) - len(strings.TrimLeft(line, " "))
-		s := strings.TrimSpace(line)
-		switch {
-		case indent == 0 && s != "":
-			inPaths = s == "paths:"
-		case inPaths && indent == 2 && strings.HasPrefix(s, "/") && strings.HasSuffix(s, ":"):
-			path = strings.TrimSuffix(s, ":")
-		case inPaths && indent == 4 && path != "":
-			for _, m := range []string{"get", "post", "put", "patch", "delete"} {
-				if s == m+":" || strings.HasPrefix(s, m+": ") {
-					ops = append(ops, strings.ToUpper(m)+" "+path)
-				}
-			}
-		}
-	}
-	slices.Sort(ops)
-	if !slices.Equal(ops, phase3Operations) {
-		t.Errorf("api.v1.yaml operations\n got %v\nwant %v", ops, phase3Operations)
-	}
-}
+// The OpenAPI checks (validate_contracts.py check 8) are in openapi_test.go.
 
 // ---------------------------------------------------------------- agent-facing profile and wire copy
 

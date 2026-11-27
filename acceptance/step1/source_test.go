@@ -320,8 +320,75 @@ func TestDecoderIsASchemaValidatorThatRefusesRegex(t *testing.T) {
 	}
 }
 
-// clockCalls are the time functions that read or wait on the wall clock; the core gets time only as an input.
-var clockCalls = []string{"Now", "Since", "Until", "Sleep", "After", "AfterFunc", "Tick", "NewTimer", "NewTicker"}
+// coreTimeSymbols are the only package-level symbols of package time the core may use (review 0005 R1-9): types,
+// units, constants and pure constructors and parsers. Everything else is refused, in particular the clock and timers
+// (Now, Since, Until, Sleep, After, Tick, NewTimer ...) and the zone database (LoadLocation, Local), which reads
+// the filesystem. A method call named Local (t.Local()) is refused too: it converts with the host zone.
+var coreTimeSymbols = []string{
+	"Time", "Duration", "Month", "Weekday", "Location",
+	"Nanosecond", "Microsecond", "Millisecond", "Second", "Minute", "Hour",
+	"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+	"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+	"UTC", "Unix", "UnixMilli", "UnixMicro", "Date", "Parse", "ParseDuration", "FixedZone",
+	"RFC3339", "RFC3339Nano", "DateTime", "DateOnly", "TimeOnly",
+}
+
+// timeViolations returns the forbidden uses of package time in one parsed file: a selector on the file's local name
+// for "time" (an alias included) outside coreTimeSymbols, a dot import of time, and any `.Local()` call.
+func timeViolations(f *ast.File) []string {
+	var out []string
+	timeName := ""
+	for _, imp := range f.Imports {
+		if p, _ := strconv.Unquote(imp.Path.Value); p == "time" {
+			timeName = "time"
+			if imp.Name != nil {
+				timeName = imp.Name.Name
+			}
+		}
+	}
+	if timeName == "." {
+		return []string{"a dot import of time"}
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.SelectorExpr:
+			if id, ok := x.X.(*ast.Ident); ok && timeName != "" && id.Name == timeName && !slices.Contains(coreTimeSymbols, x.Sel.Name) {
+				out = append(out, "time."+x.Sel.Name)
+			}
+		case *ast.CallExpr:
+			if sel, ok := x.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Local" && len(x.Args) == 0 {
+				out = append(out, "a .Local() call")
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// timeCheckCases are sources the core's time check must flag (true) or accept (false).
+var timeCheckCases = map[string]bool{
+	"package core\nimport tm \"time\"\nvar _, _ = tm.LoadLocation(\"Europe/Berlin\")\n":   true,
+	"package core\nimport \"time\"\nvar _ = time.Now()\n":                                 true,
+	"package core\nimport \"time\"\nvar _ = time.Local\n":                                 true,
+	"package core\nimport \"time\"\nfunc f(x time.Time) time.Time { return x.Local() }\n": true,
+	"package core\nimport . \"time\"\nvar _ = Second\n":                                   true,
+	"package core\nimport \"time\"\nvar _ = time.Unix(0, 0).UTC().Add(time.Second)\n":     false,
+	"package core\nimport \"time\"\nvar _, _ = time.Parse(time.RFC3339, \"x\")\n":         false,
+}
+
+// TestTimeCheckCatchesForbiddenUses: the core's time check refuses LoadLocation under an alias, Now, Local and a dot
+// import, and accepts pure uses. Spec: review 0005 R1-9 (a negative case for LoadLocation); NFR-6; NFR-12.
+func TestTimeCheckCatchesForbiddenUses(t *testing.T) {
+	for src, flagged := range timeCheckCases {
+		f, err := parser.ParseFile(token.NewFileSet(), "x.go", src, 0)
+		if err != nil {
+			t.Fatalf("parse %q: %v", src, err)
+		}
+		if got := timeViolations(f); (len(got) > 0) != flagged {
+			t.Errorf("timeViolations(%q) = %v, want flagged=%v", src, got, flagged)
+		}
+	}
+}
 
 // listedPkg is one line of `go list -deps -f '{{.Standard}} {{.ImportPath}}'`.
 type listedPkg struct {
@@ -388,7 +455,7 @@ func isTypesPackage(p string) bool {
 //   - The core: at least one package exists under core/ (step 1 creates the root; steps 3–4 fill it). Its closure
 //     (`go list -deps ./core/...`) is limited to what ADR-0001 §1 allows core: the standard library without os,
 //     io/fs, net, database, math/rand, crypto/rand and regexp; faro core/* packages; and contract with its closure
-//     above. Its non-test files import no impure package directly and call no wall-clock function of package time.
+//     above. Its non-test files import no impure package directly and use only coreTimeSymbols of package time.
 //
 // Spec: NFR-6; ADR-0001 §1 (dependency table), §2 (pure core); AGENTS.md ("No IO, clock, or filesystem in core/");
 // brief f3-01a ("core import bans tested with go list -deps"); brief f3-01a2 (TestCoreIsPure bites in step 1);
@@ -422,29 +489,13 @@ func TestCoreIsPure(t *testing.T) {
 		t.Fatal("no package under core/ (go list -deps ./core/... listed none); step 1 creates the core root")
 	}
 	for rel, f := range goFiles(t, "core", false) {
-		timeName := ""
 		for _, imp := range f.Imports {
-			p, _ := strconv.Unquote(imp.Path.Value)
-			if isImpure(p) {
+			if p, _ := strconv.Unquote(imp.Path.Value); isImpure(p) {
 				t.Errorf("%s imports %s (NFR-6)", rel, p)
 			}
-			if p == "time" {
-				timeName = "time"
-				if imp.Name != nil {
-					timeName = imp.Name.Name
-				}
-			}
 		}
-		if timeName == "" {
-			continue
+		for _, v := range timeViolations(f) {
+			t.Errorf("%s uses %s; the core may use only the pure symbols of package time (coreTimeSymbols; NFR-6, NFR-12)", rel, v)
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			if sel, ok := n.(*ast.SelectorExpr); ok {
-				if id, ok := sel.X.(*ast.Ident); ok && id.Name == timeName && slices.Contains(clockCalls, sel.Sel.Name) {
-					t.Errorf("%s calls time.%s; the core takes time only as an input (NFR-6, NFR-12)", rel, sel.Sel.Name)
-				}
-			}
-			return true
-		})
 	}
 }
