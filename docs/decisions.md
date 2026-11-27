@@ -6,6 +6,14 @@ Rule: every new decision gets a D-NNN entry here in the same commit (AGENTS.md).
 
 ## Ф3 implementation (2026-11-27)
 
+### D-106 Model roles until the Claude weekly reset (Thu 2026-12-03): spare Claude, spend Codex
+- Date: 2026-11-27 · Decided by: Dima + orchestrator
+- Decision: for this repo, until the reset: acceptance tests by Codex (gpt-6.2-astra, account sasha); spec-and-tests gate (D-096) by Gemini 4 Neon (agy); implementation by Gemini 4 Neon (agy, account auto); code review and fix verification by Codex (account sasha). Every pair stays cross-family (test author vs implementer, reviewer vs implementer, gate vs test author). Claude Opus is kept for the chat and for a final verification only where no other family qualifies.
+- Why: Dima, 27.11: Claude has under half its weekly limit left and the chat must stay alive; a second Codex account (sasha) has two weekly resets that expire on 11/30 and 12/1 and should be used up. This also gives a first data point on other implementers and test authors (runs ledger).
+- Source: chat with Dima, 2026-11-27; D-054, D-055, D-096
+- Status: active until 2026-12-03, then revert to D-055 unless the ledger shows otherwise
+
+
 ### D-105 Loader diagnostics report the smallest error in `(instance path, keyword)` order
 - Date: 2026-11-27 · Decided by: claude-opus-5-5 (accepted by orchestrator)
 - Decision: when schema validation produces multiple leaf errors, `contract/decode` (and therefore `worktype.Load`) reports the lexicographically smallest `(instance path, keyword)` by plain string order of the JSON Pointer, independent of Go map iteration order.
