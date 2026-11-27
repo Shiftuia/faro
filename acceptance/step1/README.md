@@ -15,16 +15,16 @@ The tests read `contracts/`, `config/work-types/`, `db/` and the tooling files t
 ### Module, packages, tooling
 | item | requirement |
 |---|---|
-| `go.mod` | `module github.com/Shiftuia/faro`, `go 1.27` or `1.27.x`; `require github.com/Shiftuia/hostres` at commit `e575bf7ddd7cb922130939acd884d293efa64134` (a pseudo-version ending `-e575bf7ddd7c` is fine), **no `replace`** for hostres; go-jsonschema as a `tool` directive |
-| `contract` (`github.com/Shiftuia/faro/contract`) | the generated types, committed, with at least one `// Code generated ... DO NOT EDIT.` file; typed string enums (below). Its non-test files import no validator (`*jsonschema*`), `regexp`, `os`, `io/fs`, `net`, `database`, `math/rand`, `crypto/rand`, `syscall`, `path/filepath`, `log`, `embed`, `unsafe`, and not `contract/decode`. It may import `encoding/json`, `time` and `github.com/Shiftuia/hostres/contractv1` (the mapped hostres `$id`s) |
-| `contract/decode` | the strict decoder registry (below). It imports `github.com/santhosh-tekuri/jsonschema/v6` and calls `UseRegexpEngine` on its compiler with an engine that refuses every regex |
+| `go.mod` | `module github.com/Shiftuia/faro`, `go 1.27` or `1.27.x`; `require github.com/Shiftuia/hostres` at commit `5c7331f6c826f1c7c051654764a9cc05256aba92` (hostres main with the types leaf; a pseudo-version ending `-5c7331f6c826` is fine), **no `replace`** for hostres; go-jsonschema as a `tool` directive |
+| `contract` (`github.com/Shiftuia/faro/contract`) | the generated types, committed, with at least one `// Code generated ... DO NOT EDIT.` file; typed string enums (below). Its non-test files import no validator (`*jsonschema*`), `regexp`, `os`, `io/fs`, `net`, `database`, `math/rand`, `crypto/rand`, `syscall`, `path/filepath`, `log`, `embed`, `unsafe`, `reflect`, not `contract/decode` and not hostres `contractv1`. Its whole closure is pure (see "Hostres leaf mapping" and "Pure core"), so no `encoding/json` or `fmt` either. It may import `time` and the hostres leaves `contractv1/types` and `contractv1/enum` |
+| `contract/decode` | the strict decoder registry (below). It imports `github.com/santhosh-tekuri/jsonschema/v6` and calls `UseRegexpEngine` on its compiler with an engine that refuses every regex. It may import hostres `contractv1` (for its schemas, formats or decoders) |
 | `core` | at least one package under `core/` (a `core/doc.go` root is enough in step 1). See "Pure core" |
 | `contracts/wire/result.research.v1.json` | the wire copy (below); `contracts/wire/` holds exactly one file per `x-faro-agent-facing` schema |
 | `Makefile` | targets `contracts` (generates `contract/` and `contracts/wire/`) and `check` (runs `scripts/check.sh`). `make -s contracts` works offline in a copy of the tree without `.git`, prints **nothing** (zero generator warnings) and reproduces `contract/` and `contracts/wire/` byte for byte |
 | `scripts/check.sh` | executable, `set -e` in any form; outside comments, in this order: `make … contracts`, `git diff --exit-code …`, `go vet ./...`, `golangci-lint run`, `go-arch-lint check`, `go test ./...`; never `validate_contracts` |
 | `.golangci.yml` (or `.yaml`) | depguard or forbidigo with `regexp` denied, `exhaustive` enabled, a core rule naming `os/exec`, `database/sql`, `math/rand`, `crypto/rand`, `net`; no `tests: false` |
 | `.go-arch-lint.yml` (or `.yaml`) | `version:`, `components:`, `deps:` with `mayDependOn`, naming `core` and `contract` (the ADR-0001 §1 table) |
-| contracts | `common.v1#/$defs/uuid` is `format: uuidv7` (only the kernel `boot_id` stays `uuid`); **every** integer, faro's and vendored, has an integer `maximum` ≤ 2^63−1; vendored hostres = hostres `contracts/v1` at `e575bf7`, `PIN.json` updated (commit and sha256s) |
+| contracts | `common.v1#/$defs/uuid` is `format: uuidv7` (only the kernel `boot_id` stays `uuid`); **every** integer, faro's and vendored, has an integer `maximum` ≤ 2^63−1; vendored hostres = hostres `contracts/v1` at `5c7331f`, `PIN.json` updated (commit and sha256s) |
 | retired | `scripts/validate_contracts.py` deleted; `README.md`, `contracts/README.md` and `AGENTS.md` no longer name it |
 
 ### The registry
@@ -48,8 +48,8 @@ func DecodeWithLimit(schema string, data []byte, maxBytes int) (any, error)
   5. `faro/common.v1#/$defs/` + `hostres_lease_request`, `hostres_lease_ref`, `hostres_lease`, `hostres_wait`, `hostres_event_ref`.
 
   Every key, required or extra, must name an existing schema node.
-- **Success value:** non-nil, a named type (or pointer to one) of package `contract`, or of hostres `contractv1` where the def is a hostres `$id`. Two schemas never share a type. `json.Marshal` of it is semantically equal to the input (`jsonDiff`: member order, whitespace and number spelling do not matter; an absent member equals `null`, or the schema `default` of that property name; `0`, `false`, `""`, `[]` are not absent) and the decoder accepts its own output.
-- **hostres `$id`s** (`lease-request`, `usage-summary`) decode into the `contractv1` type of that schema, reachable from the faro type; no faro struct has the same JSON members (no mirror, X-10).
+- **Success value:** non-nil, a named type (or pointer to one) of package `contract`, or of the hostres leaf `contractv1/types` where the def is a hostres `$id`. Two schemas never share a type. `json.Marshal` of it is semantically equal to the input (`jsonDiff`: member order, whitespace and number spelling do not matter; an absent member equals `null`, or the schema `default` of that property name; `0`, `false`, `""`, `[]` are not absent) and the decoder accepts its own output.
+- **hostres `$id`s** (`lease-request`, `usage-summary`) decode into the leaf type of that schema; see "Hostres leaf mapping".
 - **Strict:** the decoder rejects, with an error message of **at most 256 bytes**:
   - every `*.invalid.json` example; none is exempt;
   - an unknown member in any object at any depth; a member name in another case;
@@ -64,10 +64,25 @@ func DecodeWithLimit(schema string, data []byte, maxBytes int) (any, error)
   The only objects exempt from the unknown-member and case rows are stage result bodies (`openObjects`: the schema is the `$id` the record names, validated by FR-29); the role map keys of config (`mapObjects`) are data, so case renaming skips them.
 
 ### Typed enums
-For every string enum a registry message can carry outside `allOf`/`if`/`then`/`else`/`not`/`dependent*` (68 today, `reachableStringEnums`), package `contract` (or a subpackage other than `decode`) declares a named type whose string constants (`const X T = "v"` or `const X = T("v")`) are exactly the enum's values. Any type name. Hostres enums are typed in `contractv1`.
+For every string enum a registry message can carry outside `allOf`/`if`/`then`/`else`/`not`/`dependent*` (68 today, `reachableStringEnums`), package `contract` (or a subpackage other than `decode`) declares a named type whose string constants (`const X T = "v"` or `const X = T("v")`) are exactly the enum's values. Any type name. Hostres enums are typed in `contractv1/enum` and `contractv1/types`.
+
+### Hostres leaf mapping
+Every hostres `$id` a faro schema references (`https://hostres.invalid/contracts/v1/lease-request.schema.json`, `…/usage-summary.schema.json`) maps in the generated faro types to the hostres validator-free models leaf **`github.com/Shiftuia/hostres/contractv1/types`**, not to `contractv1`. That leaf's `go list -deps` closure is exactly `contractv1/enum` and `contractv1/types`, with no standard packages (hostres ADR-0003 §1). `contractv1` aliases every leaf type (`type X = types.X`), so reflection reports the leaf path either way.
+- `TestHostresIDsMapToTypesLeaf`:
+  - the type hostres `contractv1.Decoders` yields for each referenced schema lives in `contractv1/types`;
+  - that type is reachable from a type a faro decoder returns;
+  - no faro struct has the same JSON members (no mirror, X-10);
+  - no reachable type lives in `contractv1` itself.
+- Validation is not the leaf's job. faro's `contract/decode` validates faro messages, and it may import `contractv1`.
 
 ### Pure core
-`go list -deps ./core/...` lists at least one `core` package, and its closure has no `os/exec`, `os/signal`, `net` (and below), `database`, `math/rand`, `crypto/rand`, `regexp`, `plugin`, `*jsonschema*`, `modernc.org/*`, `contract/decode`, or faro package outside `core/` and `contract`. Core non-test files import none of the `contract` bans above directly and call no `time.Now`, `Since`, `Until`, `Sleep`, `After`, `AfterFunc`, `Tick`, `NewTimer`, `NewTicker`. `os` and `io` are not banned in the closure, because `fmt` and `encoding/json` pull them in; the direct-import ban and depguard cover them.
+`TestCoreIsPure` bites from step 1 on:
+- **Types.** `go list -deps ./contract` holds no `os`, `io/fs`, `net` (and below), `regexp`, `math/rand`, `reflect` or `*jsonschema*` package. Its only non-standard packages are faro's `contract` packages (`decode` excluded), `contractv1/types` and `contractv1/enum`, and it must contain `contractv1/types`.
+- **Core.** `go list -deps ./core/...` lists at least one `core` package. Its closure is limited to the ADR-0001 §1 allowlist for core:
+  - faro `core/*`;
+  - `contract`, with the closure above;
+  - the standard library without `os` (and below), `io/fs`, `net` (and below), `database`, `math/rand`, `crypto/rand` and `regexp`. So no `fmt` and no `encoding/json`, which pull in `os`.
+- **Core files.** Non-test core files import none of the `contract` bans above directly, and call no `time.Now`, `Since`, `Until`, `Sleep`, `After`, `AfterFunc`, `Tick`, `NewTimer` or `NewTicker`.
 
 ## Tests and the spec each pins
 | test | file | spec |
@@ -77,7 +92,7 @@ For every string enum a registry message can carry outside `allOf`/`if`/`then`/`
 | `TestValidDocumentsDecodeAndRoundTrip` | contract_test.go | ADR-0003 §8; NFR-2; NFR-4; brief (round trip) |
 | `TestInvalidExamplesRejected` | contract_test.go | ADR-0003 §8; NFR-4; check 3 |
 | `TestPayloadsDecodeByKind` | contract_test.go | ADR-0003 §5; F-27; 0001_init.sql `-- schema:` |
-| `TestHostresIDsMapToContractv1` | contract_test.go | brief (hostres `$id`s → contractv1); ADR-0003 §11; X-10 |
+| `TestHostresIDsMapToTypesLeaf` | contract_test.go | brief f3-01a2 (hostres `$id`s → `contractv1/types`); ADR-0003 §11; X-10; NFR-6 |
 | `TestUnknownMembersRejectedAtEveryDepth` | strict_test.go | NFR-4; contracts/README.md (unknown field = error) |
 | `TestMemberNamesAreCaseSensitive` | strict_test.go | NFR-4; hostres review 0005 |
 | `TestUnknownEnumValuesRejected` | strict_test.go | NFR-4; NFR-7 |
@@ -105,7 +120,7 @@ For every string enum a registry message can carry outside `allOf`/`if`/`then`/`
 | `TestMigrationLoadsAndMatchesTheContract` | ddl_test.go | check 6; ADR-0003 §10; brief (DDL markers) |
 | `TestMigrationDownDropsEverything` | ddl_test.go | check 6 |
 | `TestQueriesCompile` | ddl_test.go | check 7 |
-| `TestPinFile` | pin_test.go | ADR-0003 §11; brief (re-pin to `e575bf7`); check 9 |
+| `TestPinFile` | pin_test.go | ADR-0003 §11; brief f3-01a2 (re-pin to `5c7331f`); check 9 |
 | `TestHostresModuleIsPinned` | pin_test.go | brief (go.mod require pinned) |
 | `TestVendoredEqualsPinnedModule` | pin_test.go | brief (pin both ways, byte for byte); check 9 |
 | `TestHostresFixturesStrictAgainstThePin` | pin_test.go | check 9 |
@@ -116,7 +131,7 @@ For every string enum a registry message can carry outside `allOf`/`if`/`then`/`
 | `TestSchemaEnumsAreTypedConstants` | source_test.go | NFR-7; ADR-0003 §5 |
 | `TestContractTypesCarryNoValidator` | source_test.go | ADR-0001 §1; NFR-6 |
 | `TestDecoderIsASchemaValidatorThatRefusesRegex` | source_test.go | brief (schema validator, refusing engine); ADR-0003 §7 |
-| `TestCoreIsPure` | source_test.go | NFR-6; ADR-0001 §1–§2; brief (`go list -deps`) |
+| `TestCoreIsPure` | source_test.go | NFR-6; ADR-0001 §1–§2; brief f3-01a (`go list -deps`); brief f3-01a2 (bites in step 1) |
 | `TestGoModule`, `TestMakeTargets`, `TestGeneratorIsPinned` | tooling_test.go | brief (module, `make contracts`); ADR-0003 §7 |
 | `TestCheckScriptRunsStepsInOrder` | tooling_test.go | NFR-2; NFR-7 |
 | `TestLintConfig`, `TestArchLintConfig` | tooling_test.go | ADR-0001 §1; NFR-6; NFR-19 |
@@ -138,10 +153,17 @@ For every string enum a registry message can carry outside `allOf`/`if`/`then`/`
 
 Two differences from the script, both stricter: the hostres comparison no longer skips when `~/dev/hostres` is absent (it reads the pinned module from the module cache, so it always runs), and it compares against the **pinned commit**, not whatever `~/dev/hostres` has checked out.
 
-Every mutation row (enum, format and bound, unknown member, case, integer, uuidv7, timestamp) was checked against the schemas before commit with draft 2020-12, the script's structural formats plus `uuidv7`, `maximum` added to every integer, and hostres at `e575bf7`. So no row asks for more than the contract says once step 1 lands.
+Every mutation row (enum, format and bound, unknown member, case, integer, uuidv7, timestamp) was checked against the schemas before commit with draft 2020-12, the script's structural formats plus `uuidv7`, `maximum` added to every integer, and hostres at `e575bf7`, whose `contracts/` are byte-identical to `5c7331f` (`git diff e575bf7 5c7331f -- contracts/` is empty). So no row asks for more than the contract says once step 1 lands.
 
 ## State at commit
 On the current tree, with a scratch module that only stubs the packages, these already pass: `TestSchemasCompile`, `TestEveryRefResolves`, `TestNoRegexKeyword`, `TestSchemaFormatsAreKnown`, `TestNoFuturePhaseMachinery`, `TestOpenAPIRefsResolve`, `TestAgentFacingProfile`, `TestExamplesAreWellFormed`, the work-type, migration and query tests, and `TestProjectionEnumsFollowThePin`. The rest fail until step 1 is implemented: `TestPinFile` and `TestVendoredEqualsPinnedModule` until the re-pin, `TestIdentitiesAreUUIDv7InTheSchema` and `TestEveryIntegerHasMaximum` until the contract changes, and everything that needs the module, the registry or the tooling.
+
+## Amendments
+- **1a2, hostres types leaf (brief `plan/f3-01a2-repin-leaf.md`).** This resolves the conflict raised in 1a: with hostres `$id`s mapped to `contractv1`, the core's closure would hold `jsonschema/v6`, `os`, `regexp` and `math/rand`. hostres main `5c7331f` adds the validator-free leaf `contractv1/types`. Changes:
+  - the pin moves to `5c7331f`;
+  - `TestHostresIDsMapToContractv1` becomes `TestHostresIDsMapToTypesLeaf`, and decoded hostres types must live in `contractv1/types`;
+  - `contract` may not import `contractv1` or `reflect`;
+  - `TestCoreIsPure` now also checks the closure of `./contract`, so it bites in step 1, and limits the core's closure to the ADR-0001 allowlist.
 
 ## Not covered here
 - The `x-faro-semantic-rules` (hex SHAs, absolute paths, question iff blocked, …): Go semantic checks of the steps that own those values; the script did not check them either.

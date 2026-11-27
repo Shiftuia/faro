@@ -29,9 +29,15 @@ const (
 	contractPkg   = modulePath + "/contract"        // generated types and typed enums
 	decodePkg     = modulePath + "/contract/decode" // the strict decoder registry
 	hostresModule = "github.com/Shiftuia/hostres"
-	hostresTypes  = hostresModule + "/contractv1"
-	// hostresPin is the hostres commit faro step 1 re-pins to (brief f3-01a: hostres Ф2 steps 1–3 done at e575bf7).
-	hostresPin    = "e575bf7ddd7cb922130939acd884d293efa64134"
+	// hostresValidator is hostres's decoding package (jsonschema/v6, os, regexp ...); faro's contract/decode may use
+	// it, the faro types and the core may not.
+	hostresValidator = hostresModule + "/contractv1"
+	// hostresTypes is the validator-free models leaf (closure: contractv1/enum and itself, no std); faro's hostres
+	// $ids map here (brief f3-01a2). contractv1 aliases every type of it, so reflect reports this package path.
+	hostresTypes = hostresModule + "/contractv1/types"
+	hostresEnum  = hostresModule + "/contractv1/enum"
+	// hostresPin is the hostres commit faro step 1 pins: main 5c7331f, which adds contractv1/types (brief f3-01a2).
+	hostresPin    = "5c7331f6c826f1c7c051654764a9cc05256aba92"
 	hostresIDBase = "https://hostres.invalid/contracts/v1/"
 	faroIDPrefix  = "faro/"
 	maxErrorBytes = 256 // every decoder error message is at most this long (hostres ADR-0003 §3; review 0006)

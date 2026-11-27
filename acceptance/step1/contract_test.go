@@ -200,12 +200,14 @@ func TestPayloadsDecodeByKind(t *testing.T) {
 	}
 }
 
-// TestHostresIDsMapToContractv1: every hostres $id that a faro schema references decodes into the hostres
-// contractv1 type of that schema, not a faro copy (X-10: vendored, never mirrored). For each referenced hostres
-// schema, the type contractv1.Decoders returns for it is reachable from a type some faro decoder returns, and no
-// struct type of the faro contract packages has exactly its JSON member names. Spec: brief f3-01a ("hostres $ids
-// map to github.com/Shiftuia/hostres/contractv1"); ADR-0003 §8, §11.
-func TestHostresIDsMapToContractv1(t *testing.T) {
+// TestHostresIDsMapToTypesLeaf: every hostres $id that a faro schema references decodes into the hostres model of
+// that schema in the validator-free leaf contractv1/types, not a faro copy (X-10: vendored, never mirrored). For each
+// referenced hostres schema, the type contractv1.Decoders returns for it (an alias of the leaf type, so its package
+// is contractv1/types) is reachable from a type some faro decoder returns; no struct type of the faro contract
+// packages has exactly its JSON member names; and no reachable type lives in the validator package contractv1
+// itself. Spec: brief f3-01a2 ("faro's hostres $ids map to contractv1/types"); hostres ADR-0003 §1 (models leaf);
+// ADR-0003 §8, §11; NFR-6.
+func TestHostresIDsMapToTypesLeaf(t *testing.T) {
 	refs := map[string]bool{} // hostres schema file names faro references
 	for _, doc := range loadSchemas(t) {
 		walkSchema(doc, "", func(_, key string, value any) {
@@ -224,6 +226,11 @@ func TestHostresIDsMapToContractv1(t *testing.T) {
 			reachableTypes(reflect.TypeOf(v), reach)
 		}
 	}
+	for rt := range reach {
+		if rt.PkgPath() == hostresValidator {
+			t.Errorf("faro decodes into %s from the validator package %s; map hostres $ids to %s", rt, hostresValidator, hostresTypes)
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(refs)) {
 		hdec, ok := contractv1.Decoders[name]
 		if !ok {
@@ -238,23 +245,26 @@ func TestHostresIDsMapToContractv1(t *testing.T) {
 			}
 		}
 		if want == nil {
-			t.Errorf("no hostres fixture of %s decodes; cannot find its contractv1 type", name)
+			t.Errorf("no hostres fixture of %s decodes; cannot find its model type", name)
 			continue
 		}
+		if want.PkgPath() != hostresTypes {
+			t.Errorf("hostres decodes %s into %s (package %s), not into the leaf %s; the pin lacks the types leaf", name, want, want.PkgPath(), hostresTypes)
+		}
 		if !reach[want] {
-			t.Errorf("hostres %s is $ref'd by faro, but no faro decoder yields its contractv1 type %s", name, want)
+			t.Errorf("hostres %s is $ref'd by faro, but no faro decoder yields its leaf type %s", name, want)
 		}
 		fields := jsonFieldNames(want)
 		for rt := range reach {
 			if strings.HasPrefix(rt.PkgPath(), contractPkg) && rt.Kind() == reflect.Struct && slices.Equal(jsonFieldNames(rt), fields) {
-				t.Errorf("faro type %s mirrors hostres %s (same members %v); map the $id to contractv1 instead", rt, want, fields)
+				t.Errorf("faro type %s mirrors hostres %s (same members %v); map the $id to %s instead", rt, want, fields, hostresTypes)
 			}
 		}
 	}
 }
 
 // checkGeneratedType asserts that a decoded value is a non-nil value of a named type declared in the faro contract
-// package (or, for a hostres $id, in hostres contractv1); a pointer to one is fine. It returns that type.
+// package (or, for a hostres $id, in the hostres leaf contractv1/types); a pointer to one is fine. It returns that type.
 func checkGeneratedType(t *testing.T, v any) reflect.Type {
 	t.Helper()
 	if v == nil {

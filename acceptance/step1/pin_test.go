@@ -76,7 +76,7 @@ func hostresModuleDir(t *testing.T) string {
 
 // TestPinFile: PIN.json is hostres.v1 at the re-pinned commit, and its sha256 map covers exactly the vendored files
 // and matches their bytes (faro never edits them). Spec: ADR-0003 §11; contracts/README.md (hostres.v1); brief
-// f3-01a ("step 1 re-pins to hostres e575bf7"); validate_contracts.py check 9.
+// f3-01a2 (pin hostres main 5c7331f, which adds contractv1/types); validate_contracts.py check 9.
 func TestPinFile(t *testing.T) {
 	var pin struct {
 		Contract string            `json:"contract"`
@@ -90,7 +90,7 @@ func TestPinFile(t *testing.T) {
 		t.Errorf("PIN.json contract = %q, want hostres.v1", pin.Contract)
 	}
 	if pin.Commit != hostresPin {
-		t.Errorf("PIN.json commit = %q, want %s (re-pin to hostres e575bf7)", pin.Commit, hostresPin)
+		t.Errorf("PIN.json commit = %q, want %s (re-pin to hostres 5c7331f)", pin.Commit, hostresPin)
 	}
 	vend := slices.Sorted(maps.Keys(loadVendored(t)))
 	if got := slices.Sorted(maps.Keys(pin.Files)); !slices.Equal(got, vend) {

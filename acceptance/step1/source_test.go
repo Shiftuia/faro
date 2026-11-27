@@ -271,9 +271,10 @@ func isImpure(p string) bool {
 }
 
 // TestContractTypesCarryNoValidator: the non-test files of package contract (the generated types the core may
-// import) import no validator, regexp, IO, filesystem, network, database or randomness package, and not the decoder
-// registry; validation lives in contract/decode. So the core can import the types without the validator.
-// Spec: ADR-0001 §1 (`contract`: may import nothing); NFR-6; hostres review 0007 (enum leaf free of the validator).
+// import) import no validator, regexp, IO, filesystem, network, database, randomness or reflect package, not the
+// decoder registry, and not hostres contractv1 (only its leaves contractv1/types and contractv1/enum); validation
+// lives in contract/decode. So the core can import the types without the validator.
+// Spec: ADR-0001 §1 (`contract`: may import nothing); NFR-6; brief f3-01a2 (hostres $ids map to contractv1/types).
 func TestContractTypesCarryNoValidator(t *testing.T) {
 	n := 0
 	for rel, f := range goFiles(t, "contract", false) {
@@ -282,7 +283,7 @@ func TestContractTypesCarryNoValidator(t *testing.T) {
 		}
 		n++
 		for _, p := range importsOf(f) {
-			if isImpure(p) || hasPathPrefix(p, decodePkg) {
+			if isImpure(p) || p == "reflect" || hasPathPrefix(p, decodePkg) || p == hostresValidator {
 				t.Errorf("%s imports %s; the generated types must stay free of validators and IO", rel, p)
 			}
 		}
@@ -322,47 +323,103 @@ func TestDecoderIsASchemaValidatorThatRefusesRegex(t *testing.T) {
 // clockCalls are the time functions that read or wait on the wall clock; the core gets time only as an input.
 var clockCalls = []string{"Now", "Since", "Until", "Sleep", "After", "AfterFunc", "Tick", "NewTimer", "NewTicker"}
 
-// TestCoreIsPure: at least one package exists under core/ (step 1 creates the root; steps 3–4 fill it). Its
-// transitive dependencies (`go list -deps ./core/...`) hold no exec, signal, network, database, randomness or regexp
-// package, no schema validator or SQLite driver, and no faro package outside core/ and contract/ (decode excluded);
-// its non-test files import no impure package directly and call no wall-clock function of package time.
-// Spec: NFR-6; ADR-0001 §1 (dependency table), §2 (pure core); AGENTS.md ("No IO, clock, or filesystem in core/");
-// brief f3-01a ("core import bans tested with go list -deps, as hostres does for policy").
-func TestCoreIsPure(t *testing.T) {
+// listedPkg is one line of `go list -deps -f '{{.Standard}} {{.ImportPath}}'`.
+type listedPkg struct {
+	path     string
+	standard bool
+}
+
+// goListDeps returns the transitive dependencies of a package pattern (the matched packages included), offline.
+func goListDeps(t *testing.T, pattern string) []listedPkg {
+	t.Helper()
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skipf("go not on PATH: %v", err)
 	}
-	cmd := exec.Command("go", "list", "-deps", "./core/...")
+	cmd := exec.Command("go", "list", "-deps", "-f", "{{.Standard}} {{.ImportPath}}", pattern)
 	cmd.Dir = repoRoot
 	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOWORK=off", "GOTOOLCHAIN=local")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("go list -deps ./core/...: %v\n%s", err, stderr.String())
+		t.Fatalf("go list -deps %s: %v\n%s", pattern, err, stderr.String())
 	}
-	deps := strings.Fields(string(out))
+	var pkgs []listedPkg
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		std, path, ok := strings.Cut(line, " ")
+		if ok {
+			pkgs = append(pkgs, listedPkg{path, std == "true"})
+		}
+	}
+	return pkgs
+}
+
+// contractClosureBans are the standard packages (and everything below them) that must not appear in the closure of
+// the generated types: IO, filesystem, network, regex, randomness and reflection (brief f3-01a2). A name containing
+// "jsonschema" is banned too.
+var contractClosureBans = []string{"os", "io/fs", "net", "regexp", "math/rand", "reflect"}
+
+// coreClosureBans are the standard packages ADR-0001 §1 forbids in core/* (os, os/exec, net, io/fs, database/*,
+// math/rand, crypto/rand), plus regexp (NFR-19), applied to the whole closure.
+var coreClosureBans = []string{"os", "io/fs", "net", "database", "math/rand", "crypto/rand", "regexp"}
+
+func banned(p string, bans []string) bool {
+	if strings.Contains(p, "jsonschema") {
+		return true
+	}
+	for _, b := range bans {
+		if hasPathPrefix(p, b) {
+			return true
+		}
+	}
+	return false
+}
+
+// isTypesPackage reports whether a non-standard package may sit in the closure of the generated types: faro's
+// contract package or a subpackage of it other than decode, or a validator-free hostres leaf.
+func isTypesPackage(p string) bool {
+	return (hasPathPrefix(p, contractPkg) && !hasPathPrefix(p, decodePkg)) || p == hostresTypes || p == hostresEnum
+}
+
+// TestCoreIsPure bites from step 1 on, in two parts.
+//   - The generated types: `go list -deps ./contract` holds no os, io/fs, net/..., regexp, math/rand, reflect or
+//     jsonschema package; its only non-standard packages are faro's contract packages (decode excluded) and the
+//     hostres leaves contractv1/types and contractv1/enum, and it does hold contractv1/types (the hostres $ids).
+//   - The core: at least one package exists under core/ (step 1 creates the root; steps 3–4 fill it). Its closure
+//     (`go list -deps ./core/...`) is limited to what ADR-0001 §1 allows core: the standard library without os,
+//     io/fs, net, database, math/rand, crypto/rand and regexp; faro core/* packages; and contract with its closure
+//     above. Its non-test files import no impure package directly and call no wall-clock function of package time.
+//
+// Spec: NFR-6; ADR-0001 §1 (dependency table), §2 (pure core); AGENTS.md ("No IO, clock, or filesystem in core/");
+// brief f3-01a ("core import bans tested with go list -deps"); brief f3-01a2 (TestCoreIsPure bites in step 1);
+// hostres ADR-0003 §1 (models leaf).
+func TestCoreIsPure(t *testing.T) {
+	leaf := false
+	for _, p := range goListDeps(t, "./contract") {
+		if p.path == hostresTypes {
+			leaf = true
+		}
+		if p.standard && banned(p.path, contractClosureBans) || !p.standard && (banned(p.path, nil) || !isTypesPackage(p.path)) {
+			t.Errorf("the generated types (./contract) depend on %s; their closure must stay free of IO, regex, "+
+				"randomness, reflection and validators (map hostres $ids to %s)", p.path, hostresTypes)
+		}
+	}
+	if !leaf {
+		t.Errorf("./contract does not depend on %s; faro's hostres $ids map to the hostres models leaf", hostresTypes)
+	}
 	core := 0
-	for _, p := range deps {
-		if hasPathPrefix(p, modulePath+"/core") {
+	for _, p := range goListDeps(t, "./core/...") {
+		if hasPathPrefix(p.path, modulePath+"/core") {
 			core++
+			continue
 		}
-		bad := strings.Contains(p, "jsonschema") || hasPathPrefix(p, "modernc.org")
-		for _, b := range []string{"os/exec", "os/signal", "net", "database", "math/rand", "crypto/rand", "regexp", "plugin"} {
-			bad = bad || hasPathPrefix(p, b)
-		}
-		if hasPathPrefix(p, modulePath) && !hasPathPrefix(p, modulePath+"/core") && !hasPathPrefix(p, contractPkg) {
-			bad = true
-		}
-		if hasPathPrefix(p, decodePkg) {
-			bad = true
-		}
-		if bad {
-			t.Errorf("the core depends on %s (NFR-6: no exec, network, database, randomness, regexp or validator)", p)
+		if p.standard && banned(p.path, coreClosureBans) || !p.standard && (banned(p.path, nil) || !isTypesPackage(p.path)) {
+			t.Errorf("the core depends on %s; ADR-0001 §1 allows only core/*, contract and the standard library "+
+				"without os, io/fs, net, database, math/rand, crypto/rand and regexp", p.path)
 		}
 	}
 	if core == 0 {
-		t.Fatalf("no package under core/ (go list -deps ./core/... listed none); step 1 creates the core root\n%s", stderr.String())
+		t.Fatal("no package under core/ (go list -deps ./core/... listed none); step 1 creates the core root")
 	}
 	for rel, f := range goFiles(t, "core", false) {
 		timeName := ""
