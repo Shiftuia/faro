@@ -6,6 +6,13 @@ Rule: every new decision gets a D-NNN entry here in the same commit (AGENTS.md).
 
 ## Ф3 implementation (2026-11-27)
 
+### D-093 Test git repos are isolated from the host's global git config and hooks
+- Date: 2026-11-27 · Decided by: Dima
+- Decision: every test that creates a git repo or commits runs git with `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1` and `core.hooksPath` set to an empty temp dir, using one shared test helper; an acceptance test proves that no fixture commit invokes a global hook.
+- Why: in shuffler v1 the host's global gitleaks pre-commit/pre-push hook (`core.hooksPath=~/.git-hooks-global`) ran on every fixture commit and made the suite slow. Today the tests only read git (`ls-files`, `ls-tree`, `show`), but the worktree and merge-queue steps (step 11 vault lane `worktree`, Ф4 `dev.repo`) will commit. Rejected: unsetting the global hook on the host, which would weaken real commits.
+- Source: chat with Dima, 2026-11-27
+- Status: pending implementation (the first step whose tests create repos or commit; its acceptance brief must pin the helper and the hook test)
+
 ### D-092 Decision log and status page
 - Date: 2026-11-27 · Decided by: orchestrator
 - Decision: decisions go in `docs/decisions.md` (D-NNN, in the same commit); `docs/status.md` is updated on every merge to main.
