@@ -107,7 +107,7 @@ func validateApplyArgs(s State, in Input, env Env, ids IDSource) (time.Time, err
 	if err != nil {
 		return time.Time{}, err
 	}
-	if err := validateState(s); err != nil {
+	if err := validateState(s, env); err != nil {
 		return time.Time{}, err
 	}
 	if s.Task != nil && *in.Event.TaskID != s.Task.Record.ID {
@@ -471,7 +471,27 @@ func requiredRetryRoute(s State, rIdx int) (pinned bool, route *contract.Route, 
 		}
 		return true, predRoute, nil
 	}
-	if cur.Kind != contract.StageKindExecute || rIdx <= 0 {
+	if cur.Kind != contract.StageKindExecute {
+		return false, nil, nil
+	}
+	// Step 3j (R5-3 residual): a waiting execute run carrying retry_after with no resumed_from
+	// is a backoff retry and requires its failed predecessor run and route to be present.
+	if cur.RetryAfter != nil {
+		if rIdx <= 0 {
+			return true, nil, errors.New("task: backoff retry is missing its predecessor run")
+		}
+		prev := s.Runs[rIdx-1].Record
+		if prev.Stage != cur.Stage || prev.State != contract.StageRunStateFailed || prev.FailureClass == nil ||
+			hasGateForRun(s.Gates, prev.ID) ||
+			(*prev.FailureClass != contract.FailureClassLimit && *prev.FailureClass != contract.FailureClassTransient) {
+			return true, nil, errors.New("task: backoff retry predecessor is missing or inconsistent")
+		}
+		if prev.Route == nil {
+			return true, nil, errors.New("task: route-pinned retry predecessor has nil route")
+		}
+		return true, prev.Route, nil
+	}
+	if rIdx <= 0 {
 		return false, nil, nil
 	}
 	prev := s.Runs[rIdx-1].Record
@@ -766,7 +786,7 @@ func actorAllowedForGate(actor contract.Actor, g *contract.GateRecord, opt contr
 		}
 		return false, nil
 	case contract.ActorKindSystem:
-		if g.Deadline == nil || opt != g.DefaultOption {
+		if g.Deadline == nil || opt != g.DefaultOption || !isAutoApplicableDefault(g.Kind, g.Options, opt) {
 			return false, nil
 		}
 		dl, err := parseUTC(*g.Deadline)

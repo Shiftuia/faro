@@ -3,7 +3,6 @@ package task
 import (
 	"errors"
 	"slices"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -53,10 +52,11 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 		(s.Task.Record.PendingIntent != nil && *s.Task.Record.PendingIntent == contract.PendingIntentCancel)
 	closeRun := buildCloseRun(in, r.Record.ID)
 
-	// Rule 6 (R5-6): malformed terminal metadata settles as failed(protocol_error) with persistable
-	// metadata and CloseRun; a recorded cancel still controls the task outcome.
-	if !persistableTerminalMetadata(p.Invocations, p.Transcript) {
-		recordRunProtocolError(&r.Record, in.Event.Ts, p.RunningS)
+	// Rule 6 / step 3j (R5-6, review 0012): validate each metadata component independently so a bad
+	// transcript or malformed invocation row never destroys independently valid accounting or metadata.
+	keptInvs, keptTranscript, metaOK := sanitizeTerminalMetadata(p.Invocations, p.Transcript)
+	if !metaOK {
+		recordRunProtocolError(&r.Record, in.Event.Ts, p.RunningS, keptInvs, keptTranscript)
 		if recordedCancel {
 			ev := cancelTask(&s, in, contract.StateCauseCancelled, nil, ids)
 			return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}, nil
@@ -126,14 +126,6 @@ func validateEndedPayload(p contract.EventPayloadStageRunEnded) error {
 		if !validInvocationKind(inv.Kind) {
 			return errors.New("task: unknown invocation kind " + string(inv.Kind))
 		}
-		if _, err := parseUTC(inv.StartedAt); err != nil {
-			return err
-		}
-		if inv.EndedAt != nil {
-			if _, err := parseUTC(*inv.EndedAt); err != nil {
-				return err
-			}
-		}
 	}
 	switch p.State {
 	case contract.TerminalStageRunStateSucceeded:
@@ -176,7 +168,8 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 	if !ok {
 		return false
 	}
-	if err := validateResultBody(res.Schema, map[string]any(res.Body)); err != nil {
+	allowFixedAutoDefault := env.Graph.DecisionAutoDefault()
+	if err := validateResultBody(res.Schema, map[string]any(res.Body), allowFixedAutoDefault); err != nil {
 		return false
 	}
 	statusStr, ok := res.Body["status"].(string)
@@ -186,7 +179,7 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 	if to.Gate != nil {
 		switch *to.Gate {
 		case contract.GateKindDecision:
-			_, _, _, ok := parseDecisionQuestion(res.Body)
+			_, _, _, ok := parseDecisionQuestion(res.Body, allowFixedAutoDefault)
 			return ok
 		case contract.GateKindFailure:
 			rejStr, ok := res.Body["rejection"].(string)
@@ -239,11 +232,17 @@ func recordRunInvalidOutput(rec *contract.StageRunRecord, ts contract.Timestamp,
 	rec.TreeSHA = nil
 }
 
-func recordRunProtocolError(rec *contract.StageRunRecord, ts contract.Timestamp, runningS int) {
+func recordRunProtocolError(
+	rec *contract.StageRunRecord,
+	ts contract.Timestamp,
+	runningS int,
+	invocations []contract.Invocation,
+	transcript *contract.TranscriptRef,
+) {
 	rec.EndedAt = ptr(ts)
 	rec.RunningS = runningS
-	rec.Invocations = []contract.Invocation{}
-	rec.Transcript = nil
+	rec.Invocations = invocations
+	rec.Transcript = transcript
 	rec.State = contract.StageRunStateFailed
 	rec.FailureClass = ptr(contract.FailureClassProtocolError)
 	rec.FailureSignature = nil
@@ -326,7 +325,7 @@ func deliveryRefFromResult(res contract.EventPayloadStageRunEndedResult) *string
 		return nil
 	}
 	v := ref + "@" + commit
-	if !utf8.ValidString(v) || utf8.RuneCountInString(v) > 512 || strings.IndexByte(v, 0) >= 0 {
+	if utf8.RuneCountInString(v) > 512 {
 		return nil
 	}
 	return &v
@@ -364,7 +363,35 @@ func openGateFromResult(
 	}
 }
 
-func parseDecisionQuestion(body contract.EventPayloadStageRunEndedResultBody) (string, []contract.Option, contract.Key, bool) {
+func isDecisionFixedAutoDefault(id contract.Key) bool {
+	if id != contract.Key(contract.AutoDefaultOptionCancel) {
+		return false
+	}
+	spec, ok := contract.GateKindTable(contract.GateKindDecision)
+	if !ok {
+		return false
+	}
+	for _, fo := range spec.FixedOptions {
+		if fo.ID == id {
+			return fo.Effect == contract.GateEffectCancel && !fo.NeedsExtendBudgetS
+		}
+	}
+	return false
+}
+
+func isAutoApplicableDefault(kind contract.GateKind, opts []contract.Option, defOpt contract.Key) bool {
+	if defOpt != contract.Key(contract.AutoDefaultOptionCancel) {
+		return false
+	}
+	opt, ok := findGateOption(opts, defOpt)
+	if !ok || opt.Effect != contract.GateEffectCancel {
+		return false
+	}
+	needsExt, err := gateOptionNeedsExtendBudget(kind, defOpt)
+	return err == nil && !needsExt
+}
+
+func parseDecisionQuestion(body contract.EventPayloadStageRunEndedResultBody, allowFixedAutoDefault bool) (string, []contract.Option, contract.Key, bool) {
 	spec, ok := contract.GateKindTable(contract.GateKindDecision)
 	if !ok {
 		return "", nil, "", false
@@ -374,11 +401,11 @@ func parseDecisionQuestion(body contract.EventPayloadStageRunEndedResultBody) (s
 		return "", nil, "", false
 	}
 	qText, ok := qMap["text"].(string)
-	if !ok || !utf8.ValidString(qText) || !runeLenInRange(qText, 1, gateQuestionMaxRunes) || strings.IndexByte(qText, 0) >= 0 {
+	if !ok || !validAgentText(qText, true) || !runeLenInRange(qText, 1, gateQuestionMaxRunes) {
 		return "", nil, "", false
 	}
 	defStr, ok := qMap["default_option"].(string)
-	if !ok {
+	if !ok || !validAgentText(defStr, false) {
 		return "", nil, "", false
 	}
 	rawOpts, ok := extractObjectSlice(qMap["options"])
@@ -403,7 +430,7 @@ func parseDecisionQuestion(body contract.EventPayloadStageRunEndedResultBody) (s
 		seenAgent[id] = true
 		if spec.AgentDefault {
 			if !validKey(id) || fixedIDs[contract.Key(id)] ||
-				!utf8.ValidString(label) || !runeLenInRange(label, 1, gateLabelMaxRunes) || strings.IndexByte(label, 0) >= 0 {
+				!validAgentText(label, false) || !runeLenInRange(label, 1, gateLabelMaxRunes) {
 				return "", nil, "", false
 			}
 			agentOpts = append(agentOpts, contract.Option{
@@ -413,8 +440,10 @@ func parseDecisionQuestion(body contract.EventPayloadStageRunEndedResultBody) (s
 			})
 		}
 	}
-	// Rule 8 (R5-5): the agent's default_option must always name one of the agent's own options.
-	if !seenAgent[defStr] {
+	// Rule 8 / step 3j (R5-5, 0011 R5-4): the agent's default_option must name one of the agent's own
+	// options, or—when decision_auto_default is enabled—the generated fixed stopping auto-default.
+	allowedDefault := seenAgent[defStr] || (allowFixedAutoDefault && isDecisionFixedAutoDefault(contract.Key(defStr)))
+	if !allowedDefault {
 		return "", nil, "", false
 	}
 	if !spec.AgentDefault {
@@ -474,12 +503,13 @@ func openDecisionGate(
 	ids IDSource,
 	closeRun *CloseRun,
 ) (Output, error) {
-	qText, opts, defOpt, ok := parseDecisionQuestion(body)
+	allowFixedAutoDefault := env.Graph.DecisionAutoDefault()
+	qText, opts, defOpt, ok := parseDecisionQuestion(body, allowFixedAutoDefault)
 	if !ok {
 		return Output{}, errors.New("task: invalid decision question")
 	}
 	var deadline *contract.Timestamp
-	if env.Graph.DecisionAutoDefault() && defOpt == contract.Key(contract.AutoDefaultOptionCancel) {
+	if allowFixedAutoDefault && isAutoApplicableDefault(contract.GateKindDecision, opts, defOpt) {
 		dl, err := addSecondsChecked(inTS, env.Config.Gates.DeadlineS.Decision)
 		if err != nil {
 			return Output{}, err
@@ -515,6 +545,9 @@ func openFailureGate(
 			Label:  fo.Label,
 			Effect: fo.Effect,
 		})
+	}
+	if !isAutoApplicableDefault(contract.GateKindFailure, opts, spec.DefaultOption) {
+		return Output{}, errors.New("task: failure gate default is not a stopping auto-default")
 	}
 	dl, err := addSecondsChecked(inTS, env.Config.Gates.DeadlineS.Failure)
 	if err != nil {

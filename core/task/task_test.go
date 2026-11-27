@@ -256,6 +256,283 @@ func TestDecisionAutoDefaultSetsDeadlineOnlyForCancelDefault(t *testing.T) {
 	if g.Kind != contract.GateKindDecision || g.DefaultOption != "go" || g.Deadline != nil {
 		t.Fatalf("decision gate = %+v, want untimed decision gate with agent default go", g)
 	}
+
+	// Step 3j (0011 R5-4): with decision_auto_default=true, agent may select the generated fixed
+	// stopping cancel default without placing cancel in its own options; system resolves at deadline.
+	out2 := apply(State{}, 1, "2026-11-26T10:00:00Z", contract.EventKindTaskSubmitted, nil, dima, contract.EventPayloadTaskSubmitted{
+		Spec: contract.TaskSpec{
+			Schema:         "faro.task-spec.v1",
+			Title:          "t2",
+			BriefMD:        "b2",
+			PriorityClass:  contract.PriorityClassP2,
+			Tier:           contract.TierM,
+			WorkType:       "research",
+			IdempotencyKey: "k2-cancel",
+		},
+		WorkType:     contract.WorkTypeRef{Name: "research", Version: 1, SHA256: contract.SHA256(strings.Repeat("b", 64))},
+		SubmitSHA256: contract.SHA256(strings.Repeat("c", 64)),
+	})
+	out2 = apply(out2.State, 2, "2026-11-26T10:00:01Z", contract.EventKindTaskClaimed, nil, sys, contract.EventPayloadTaskClaimed{Stage: "execute"})
+	r2 := out2.State.Runs[0].Record.ID
+	out2 = apply(out2.State, 3, "2026-11-26T10:00:02Z", contract.EventKindStageRunAdmitted, &r2, sys, contract.EventPayloadStageRunAdmitted{Route: execRoute})
+	out2 = apply(out2.State, 4, "2026-11-26T10:01:00Z", contract.EventKindStageRunEnded, &r2, sys, contract.EventPayloadStageRunEnded{
+		State:       contract.TerminalStageRunStateSucceeded,
+		Invocations: []contract.Invocation{},
+		Result: &contract.EventPayloadStageRunEndedResult{
+			Schema:     contract.OutputContractFaroResultResearchV1,
+			RoutingKey: contract.StageOutcomeBlocked,
+			Body: contract.EventPayloadStageRunEndedResultBody{
+				"status":         "blocked",
+				"title":          "t",
+				"summary":        "s",
+				"document_md":    "# d",
+				"sources":        []any{},
+				"findings":       []any{},
+				"open_questions": []any{},
+				"question": map[string]any{
+					"text":           "Proceed?",
+					"default_option": "cancel",
+					"options":        []any{map[string]any{"id": "go", "label": "Go"}},
+				},
+			},
+		},
+	})
+	g2 := out2.State.Gates[0]
+	if g2.Kind != contract.GateKindDecision || g2.DefaultOption != "cancel" || g2.Deadline == nil || *g2.Deadline != "2026-11-26T11:01:00Z" {
+		t.Fatalf("decision gate = %+v, want timed decision gate with cancel default at 2026-11-26T11:01:00Z", g2)
+	}
+	early := apply(out2.State, 5, "2026-11-26T11:00:59.999999999Z", contract.EventKindGateAnswered, nil, sys, contract.EventPayloadGateAnswered{
+		GateID: g2.ID,
+		Option: "cancel",
+	})
+	if len(early.Derived) != 1 || early.Derived[0].Event.Kind != contract.EventKindEventRejected {
+		t.Fatalf("expected early system timeout rejection, got %+v", early.Derived)
+	}
+	at := apply(out2.State, 6, "2026-11-26T11:01:00Z", contract.EventKindGateAnswered, nil, sys, contract.EventPayloadGateAnswered{
+		GateID: g2.ID,
+		Option: "cancel",
+	})
+	if at.State.Task.Record.State != contract.TaskStateCancelled {
+		t.Fatalf("task state at deadline = %s, want cancelled", at.State.Task.Record.State)
+	}
+}
+
+func TestStep3jPrinciplesUnit(t *testing.T) {
+	env := testEnv(t, false)
+	dima := contract.Actor{Kind: contract.ActorKindDima, ID: "dima"}
+	sys := contract.Actor{Kind: contract.ActorKindSystem, ID: "faro"}
+	sha := contract.SHA256(strings.Repeat("b", 64))
+	execRoute := &contract.Route{
+		CLI:       contract.CLIClaude,
+		Model:     "claude-opus-5-5",
+		Effort:    contract.EffortHigh,
+		AccountID: "claude-max",
+		Source:    contract.RouteSourceRoutingTable,
+	}
+	makeInv := func(n, inTok int) contract.Invocation {
+		cost := contract.Decimal("0.91")
+		return contract.Invocation{
+			N:         n,
+			Kind:      contract.InvocationKindInitial,
+			StartedAt: "2026-11-26T10:00:05Z",
+			Usage: contract.Usage{
+				InputTokens:  inTok,
+				OutputTokens: 3400,
+				CostUSD:      &cost,
+			},
+			Stdout: contract.FileRef{Path: "runs/r1/inv-1.stdout", SHA256: sha, Bytes: 100},
+			Stderr: contract.FileRef{Path: "runs/r1/inv-1.stderr", SHA256: sha, Bytes: 0},
+		}
+	}
+	validDocBody := func() contract.EventPayloadStageRunEndedResultBody {
+		return contract.EventPayloadStageRunEndedResultBody{
+			"status":         "done",
+			"title":          "t",
+			"summary":        "s",
+			"document_md":    "# d",
+			"sources":        []any{},
+			"findings":       []any{},
+			"open_questions": []any{},
+			"question":       nil,
+		}
+	}
+
+	setupRunning := func(t *testing.T) (State, contract.UUID, contract.UUID, *seqIDs) {
+		t.Helper()
+		ids := &seqIDs{}
+		taskID := contract.UUID("0193a1b2-7a5c-7000-8000-000000000010")
+		runStep := func(s State, seq contract.Seq, ts contract.Timestamp, kind contract.EventKind, runID *contract.UUID, actor contract.Actor, payload any) State {
+			out, err := Apply(s, Input{
+				Event: contract.EventRecord{
+					Schema: "faro.event.v1", ID: ids.Next(), Seq: seq, Ts: ts, Kind: kind,
+					TaskID: &taskID, StageRunID: runID, Actor: actor,
+				},
+				Payload: payload,
+			}, env, ids)
+			if err != nil {
+				t.Fatalf("%s: %v", kind, err)
+			}
+			return out.State
+		}
+		s := runStep(State{}, 1, "2026-11-26T10:00:00Z", contract.EventKindTaskSubmitted, nil, dima, contract.EventPayloadTaskSubmitted{
+			Spec: contract.TaskSpec{
+				Schema: "faro.task-spec.v1", Title: "t", BriefMD: "b",
+				PriorityClass: contract.PriorityClassP2, Tier: contract.TierM, WorkType: "research", IdempotencyKey: "k-3j",
+			},
+			WorkType:     contract.WorkTypeRef{Name: "research", Version: 1, SHA256: sha},
+			SubmitSHA256: sha,
+		})
+		s = runStep(s, 2, "2026-11-26T10:00:01Z", contract.EventKindTaskClaimed, nil, sys, contract.EventPayloadTaskClaimed{Stage: "execute"})
+		runID := s.Runs[0].Record.ID
+		s = runStep(s, 3, "2026-11-26T10:00:02Z", contract.EventKindStageRunAdmitted, &runID, sys, contract.EventPayloadStageRunAdmitted{Route: execRoute})
+		return s, taskID, runID, ids
+	}
+
+	t.Run("bad transcript preserves valid invocations", func(t *testing.T) {
+		s, taskID, runID, ids := setupRunning(t)
+		inv1 := makeInv(1, 12000)
+		out, err := Apply(s, Input{
+			Event: contract.EventRecord{
+				Schema: "faro.event.v1", ID: ids.Next(), Seq: 4, Ts: "2026-11-26T10:01:00Z",
+				Kind: contract.EventKindStageRunEnded, TaskID: &taskID, StageRunID: &runID, Actor: sys,
+			},
+			Payload: contract.EventPayloadStageRunEnded{
+				State:       contract.TerminalStageRunStateSucceeded,
+				Invocations: []contract.Invocation{inv1},
+				Transcript:  &contract.TranscriptRef{Path: "transcript.jsonl", SHA256: sha, Bytes: 10, OffsetStart: 0, OffsetEnd: 10},
+				Result: &contract.EventPayloadStageRunEndedResult{
+					Schema: contract.OutputContractFaroResultResearchV1, RoutingKey: contract.StageOutcomeDone, Body: validDocBody(),
+				},
+			},
+		}, env, ids)
+		if err != nil {
+			t.Fatalf("Apply: %v", err)
+		}
+		rec := out.State.Runs[0].Record
+		if rec.State != contract.StageRunStateFailed || rec.FailureClass == nil || *rec.FailureClass != contract.FailureClassProtocolError {
+			t.Fatalf("want failed(protocol_error), got %+v", rec)
+		}
+		if rec.Transcript != nil || len(rec.Invocations) != 1 || rec.Invocations[0].Usage.InputTokens != 12000 {
+			t.Fatalf("want nil transcript and preserved invocation accounting, got tr=%v invs=%+v", rec.Transcript, rec.Invocations)
+		}
+	})
+
+	t.Run("duplicate invocation drops ambiguous N and preserves unique row and transcript", func(t *testing.T) {
+		s, taskID, runID, ids := setupRunning(t)
+		inv1 := makeInv(1, 12000)
+		inv2 := makeInv(2, 90)
+		tr := &contract.TranscriptRef{Path: "/var/log/faro/t.jsonl", SHA256: sha, Bytes: 10, OffsetStart: 0, OffsetEnd: 10}
+		out, err := Apply(s, Input{
+			Event: contract.EventRecord{
+				Schema: "faro.event.v1", ID: ids.Next(), Seq: 4, Ts: "2026-11-26T10:01:00Z",
+				Kind: contract.EventKindStageRunEnded, TaskID: &taskID, StageRunID: &runID, Actor: sys,
+			},
+			Payload: contract.EventPayloadStageRunEnded{
+				State:       contract.TerminalStageRunStateSucceeded,
+				Invocations: []contract.Invocation{inv1, inv2, inv1},
+				Transcript:  tr,
+				Result: &contract.EventPayloadStageRunEndedResult{
+					Schema: contract.OutputContractFaroResultResearchV1, RoutingKey: contract.StageOutcomeDone, Body: validDocBody(),
+				},
+			},
+		}, env, ids)
+		if err != nil {
+			t.Fatalf("Apply: %v", err)
+		}
+		rec := out.State.Runs[0].Record
+		if rec.State != contract.StageRunStateFailed || rec.Transcript == nil || rec.Transcript.Path != tr.Path {
+			t.Fatalf("want failed(protocol_error) with preserved transcript, got %+v", rec)
+		}
+		if len(rec.Invocations) != 1 || rec.Invocations[0].N != 2 || rec.Invocations[0].Usage.InputTokens != 90 {
+			t.Fatalf("want only unique invocation 2 preserved, got %+v", rec.Invocations)
+		}
+	})
+
+	t.Run("stored invalid UTF-8 fails closed deterministically", func(t *testing.T) {
+		s, taskID, runID, ids := setupRunning(t)
+		out, err := Apply(s, Input{
+			Event: contract.EventRecord{
+				Schema: "faro.event.v1", ID: ids.Next(), Seq: 4, Ts: "2026-11-26T10:01:00Z",
+				Kind: contract.EventKindStageRunEnded, TaskID: &taskID, StageRunID: &runID, Actor: sys,
+			},
+			Payload: contract.EventPayloadStageRunEnded{
+				State:       contract.TerminalStageRunStateSucceeded,
+				Invocations: []contract.Invocation{},
+				Result: &contract.EventPayloadStageRunEndedResult{
+					Schema: contract.OutputContractFaroResultResearchV1, RoutingKey: contract.StageOutcomeDone, Body: validDocBody(),
+				},
+			},
+		}, env, ids)
+		if err != nil {
+			t.Fatalf("Apply: %v", err)
+		}
+		(*out.State.Runs[0].Record.Result)["document_md"] = "Before \xff after"
+		delivID := out.State.Runs[1].Record.ID
+		badOut, badErr := Apply(out.State, Input{
+			Event: contract.EventRecord{
+				Schema: "faro.event.v1", ID: ids.Next(), Seq: 5, Ts: "2026-11-26T10:01:05Z",
+				Kind: contract.EventKindStageRunAdmitted, TaskID: &taskID, StageRunID: &delivID, Actor: sys,
+			},
+			Payload: contract.EventPayloadStageRunAdmitted{
+				RepoLease: &contract.EventPayloadStageRunAdmittedRepoLease{RepoID: "second-brain"},
+			},
+		}, env, ids)
+		if badErr == nil || len(badOut.Derived) != 0 || badOut.State.Task != nil {
+			t.Fatalf("want fail-closed error and zero Output on stored invalid UTF-8, got err=%v out=%+v", badErr, badOut)
+		}
+	})
+
+	t.Run("submitted title with NUL fails closed", func(t *testing.T) {
+		ids := &seqIDs{}
+		taskID := contract.UUID("0193a1b2-7a5c-7000-8000-000000000011")
+		out, err := Apply(State{}, Input{
+			Event: contract.EventRecord{
+				Schema: "faro.event.v1", ID: ids.Next(), Seq: 1, Ts: "2026-11-26T10:00:00Z",
+				Kind: contract.EventKindTaskSubmitted, TaskID: &taskID, Actor: dima,
+			},
+			Payload: contract.EventPayloadTaskSubmitted{
+				Spec: contract.TaskSpec{
+					Schema: "faro.task-spec.v1", Title: "\x00Proceed", BriefMD: "b",
+					PriorityClass: contract.PriorityClassP2, Tier: contract.TierM, WorkType: "research", IdempotencyKey: "k-nul",
+				},
+				WorkType:     contract.WorkTypeRef{Name: "research", Version: 1, SHA256: sha},
+				SubmitSHA256: sha,
+			},
+		}, env, ids)
+		if err == nil || out.State.Task != nil {
+			t.Fatalf("want fail-closed error on NUL task title, got err=%v out=%+v", err, out)
+		}
+	})
+
+	t.Run("backoff retry without predecessor fails closed", func(t *testing.T) {
+		s, taskID, runID, ids := setupRunning(t)
+		out, err := Apply(s, Input{
+			Event: contract.EventRecord{
+				Schema: "faro.event.v1", ID: ids.Next(), Seq: 4, Ts: "2026-11-26T10:01:00Z",
+				Kind: contract.EventKindStageRunEnded, TaskID: &taskID, StageRunID: &runID, Actor: sys,
+			},
+			Payload: contract.EventPayloadStageRunEnded{
+				State:       contract.TerminalStageRunStateFailed,
+				Invocations: []contract.Invocation{},
+				Failure:     &contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassTransient, Signature: sha},
+			},
+		}, env, ids)
+		if err != nil {
+			t.Fatalf("Apply: %v", err)
+		}
+		out.State.Runs = out.State.Runs[1:]
+		retryID := out.State.Runs[0].Record.ID
+		badOut, badErr := Apply(out.State, Input{
+			Event: contract.EventRecord{
+				Schema: "faro.event.v1", ID: ids.Next(), Seq: 5, Ts: "2026-11-26T10:02:00Z",
+				Kind: contract.EventKindStageRunAdmitted, TaskID: &taskID, StageRunID: &retryID, Actor: sys,
+			},
+			Payload: contract.EventPayloadStageRunAdmitted{Route: execRoute},
+		}, env, ids)
+		if badErr == nil || badOut.State.Task != nil {
+			t.Fatalf("want fail-closed error on missing backoff predecessor, got err=%v out=%+v", badErr, badOut)
+		}
+	})
 }
 
 func TestStageRunEndedValidatesPayloadEnumsBeforeRejections(t *testing.T) {

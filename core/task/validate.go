@@ -2,20 +2,20 @@ package task
 
 import (
 	"errors"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
 )
 
-func validateState(s State) error {
+func validateState(s State, env Env) error {
 	if s.Task != nil {
 		if err := validateTaskRecord(s.Task.Record); err != nil {
 			return err
 		}
 	}
+	allowFixedAutoDefault := env.Graph != nil && env.Graph.DecisionAutoDefault()
 	for _, r := range s.Runs {
-		if err := validateStageRunRecord(r.Record); err != nil {
+		if err := validateStageRunRecord(r.Record, allowFixedAutoDefault); err != nil {
 			return err
 		}
 	}
@@ -69,10 +69,21 @@ func validateTaskSpecEnums(spec contract.TaskSpec) error {
 			return errors.New("task: unknown repo kind " + string(repo.Kind))
 		}
 	}
+	if !validAgentText(spec.Title, false) || !runeLenInRange(spec.Title, 1, 200) {
+		return errors.New("task: invalid task title")
+	}
+	if !validAgentText(spec.BriefMD, true) || !runeLenInRange(spec.BriefMD, 1, 65536) {
+		return errors.New("task: invalid task brief_md")
+	}
+	for _, ac := range spec.Acceptance {
+		if !validAgentText(ac.Text, true) || !runeLenInRange(ac.Text, 1, 2000) {
+			return errors.New("task: invalid task acceptance text")
+		}
+	}
 	return nil
 }
 
-func validateStageRunRecord(rec contract.StageRunRecord) error {
+func validateStageRunRecord(rec contract.StageRunRecord, allowFixedAutoDefault bool) error {
 	if !validRunState(rec.State) {
 		return errors.New("task: unknown run state " + string(rec.State))
 	}
@@ -105,7 +116,7 @@ func validateStageRunRecord(rec contract.StageRunRecord) error {
 		return errors.New("task: result and result_schema must both be set or both nil")
 	}
 	if rec.Result != nil {
-		if err := validateResultBody(*rec.ResultSchema, map[string]any(*rec.Result)); err != nil {
+		if err := validateResultBody(*rec.ResultSchema, map[string]any(*rec.Result), allowFixedAutoDefault); err != nil {
 			return err
 		}
 		if rec.RoutingKey != nil {
@@ -138,6 +149,7 @@ func validateStageRunRecord(rec contract.StageRunRecord) error {
 			return err
 		}
 	}
+	seenInv := make(map[int]bool, len(rec.Invocations))
 	for _, inv := range rec.Invocations {
 		if !validInvocationKind(inv.Kind) {
 			return errors.New("task: unknown invocation kind " + string(inv.Kind))
@@ -150,9 +162,13 @@ func validateStageRunRecord(rec contract.StageRunRecord) error {
 				return err
 			}
 		}
+		if !validInvocation(inv) || seenInv[inv.N] {
+			return errors.New("task: stored invocation metadata is not persistable")
+		}
+		seenInv[inv.N] = true
 	}
-	if !persistableTerminalMetadata(rec.Invocations, rec.Transcript) {
-		return errors.New("task: stored terminal metadata is not persistable")
+	if rec.Transcript != nil && !validTranscriptRef(rec.Transcript) {
+		return errors.New("task: stored transcript metadata is not persistable")
 	}
 	return nil
 }
@@ -227,8 +243,13 @@ func validateGateRecord(g contract.GateRecord) error {
 			return err
 		}
 	}
-	if strings.IndexByte(g.Question, 0) >= 0 {
-		return errors.New("task: stored gate question contains NUL")
+	if !validAgentText(g.Question, true) {
+		return errors.New("task: stored gate question contains invalid UTF-8 or disallowed control characters")
+	}
+	for _, o := range g.Options {
+		if !validAgentText(string(o.Label), false) {
+			return errors.New("task: stored gate option label contains invalid UTF-8 or disallowed control characters")
+		}
 	}
 	return nil
 }
@@ -644,31 +665,175 @@ func extractStringSlice(v any) ([]string, bool) {
 	}
 }
 
-func persistableTerminalMetadata(invocations []contract.Invocation, transcript *contract.TranscriptRef) bool {
-	seen := make(map[int]bool, len(invocations))
-	for _, inv := range invocations {
-		if inv.N < 1 || seen[inv.N] {
+// validAgentText is the single boundary validator for every agent-supplied text string:
+// valid UTF-8 with no NUL or disallowed control characters (C0 except \t/\n/\r when
+// allowLineBreaks is true, DEL 0x7F, and C1 U+0080..U+009F).
+func validAgentText(s string, allowLineBreaks bool) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if r == 0x7f || (r >= 0x80 && r <= 0x9f) {
 			return false
 		}
-		seen[inv.N] = true
-	}
-	if transcript != nil {
-		if transcript.Bytes < 0 || transcript.OffsetStart < 0 || transcript.OffsetEnd < transcript.OffsetStart {
+		if r < 0x20 {
+			if allowLineBreaks && (r == '\t' || r == '\n' || r == '\r') {
+				continue
+			}
 			return false
 		}
 	}
 	return true
 }
 
+func validNonNegativeDecimal(d contract.Decimal) bool {
+	s := string(d)
+	if len(s) == 0 || s[0] == '-' {
+		return false
+	}
+	i := 0
+	if s[i] == '0' {
+		i++
+	} else {
+		if s[i] < '1' || s[i] > '9' {
+			return false
+		}
+		i++
+		for i < len(s) && isASCIIDigit(s[i]) {
+			i++
+		}
+	}
+	if i < len(s) && s[i] == '.' {
+		i++
+		start := i
+		for i < len(s) && isASCIIDigit(s[i]) {
+			i++
+		}
+		if i == start {
+			return false
+		}
+	}
+	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+		i++
+		if i < len(s) && (s[i] == '+' || s[i] == '-') {
+			i++
+		}
+		start := i
+		for i < len(s) && isASCIIDigit(s[i]) {
+			i++
+		}
+		if i == start {
+			return false
+		}
+	}
+	return i == len(s)
+}
+
+func validRelPath(p contract.RelPath) bool {
+	s := string(p)
+	if !validAgentText(s, false) || !runeLenInRange(s, 1, 1024) || s[0] == '/' {
+		return false
+	}
+	return true
+}
+
+func validFileRef(fr contract.FileRef) bool {
+	return validRelPath(fr.Path) && isLowerHexString(string(fr.SHA256), 64) && fr.Bytes >= 0
+}
+
+func validTranscriptRef(tr *contract.TranscriptRef) bool {
+	if tr == nil {
+		return false
+	}
+	p := string(tr.Path)
+	if len(p) == 0 || p[0] != '/' || !validAgentText(p, false) || !runeLenInRange(p, 1, 4096) {
+		return false
+	}
+	return isLowerHexString(string(tr.SHA256), 64) &&
+		tr.Bytes >= 0 && tr.OffsetStart >= 0 && tr.OffsetEnd >= tr.OffsetStart
+}
+
+func validInvocation(inv contract.Invocation) bool {
+	if inv.N < 1 || !validInvocationKind(inv.Kind) {
+		return false
+	}
+	if _, err := parseUTC(inv.StartedAt); err != nil {
+		return false
+	}
+	if inv.EndedAt != nil {
+		if _, err := parseUTC(*inv.EndedAt); err != nil {
+			return false
+		}
+	}
+	if inv.SessionID != nil && (!validAgentText(*inv.SessionID, false) || !runeLenInRange(*inv.SessionID, 1, 128)) {
+		return false
+	}
+	if inv.ModelReported != nil && !validKey(string(*inv.ModelReported)) {
+		return false
+	}
+	u := inv.Usage
+	if u.InputTokens < 0 || u.OutputTokens < 0 || u.CacheReadTokens < 0 || u.CacheWriteTokens < 0 {
+		return false
+	}
+	if u.ReasoningTokens != nil && *u.ReasoningTokens < 0 {
+		return false
+	}
+	if u.CostUSD != nil && !validNonNegativeDecimal(*u.CostUSD) {
+		return false
+	}
+	return validFileRef(inv.Stdout) && validFileRef(inv.Stderr)
+}
+
+// sanitizeTerminalMetadata validates invocation rows and transcript independently so a malformed
+// component never destroys an independently valid one (step 3j, review 0012). Valid unambiguous
+// invocation rows and a valid transcript are preserved; allValid is false whenever any row or
+// transcript is invalid or an invocation number is duplicated.
+func sanitizeTerminalMetadata(
+	invocations []contract.Invocation,
+	transcript *contract.TranscriptRef,
+) (keptInvs []contract.Invocation, keptTranscript *contract.TranscriptRef, allValid bool) {
+	allValid = true
+	validFlags := make([]bool, len(invocations))
+	validCounts := make(map[int]int, len(invocations))
+	for i, inv := range invocations {
+		if validInvocation(inv) {
+			validFlags[i] = true
+			validCounts[inv.N]++
+		} else {
+			allValid = false
+		}
+	}
+	kept := make([]contract.Invocation, 0, len(invocations))
+	for i, inv := range invocations {
+		if !validFlags[i] {
+			continue
+		}
+		if validCounts[inv.N] > 1 {
+			allValid = false
+			continue
+		}
+		kept = append(kept, inv)
+	}
+	keptInvs = cloneInvocations(kept)
+	if transcript != nil {
+		if validTranscriptRef(transcript) {
+			keptTranscript = copyPtr(transcript)
+		} else {
+			allValid = false
+		}
+	}
+	return keptInvs, keptTranscript, allValid
+}
+
 // validateResultBody enforces the declared output contract schema and semantic rules
-// inside the pure core without encoding/json or reflect (review 0010 R5-1, review 0011 R5-1).
-func validateResultBody(schema contract.OutputContract, body map[string]any) error {
+// inside the pure core without encoding/json or reflect (review 0010 R5-1, review 0011 R5-1, review 0012).
+func validateResultBody(schema contract.OutputContract, body map[string]any, allowFixedAutoDefault bool) error {
 	if body == nil {
 		return errors.New("task: nil result body")
 	}
 	switch schema {
 	case contract.OutputContractFaroResultResearchV1:
-		return validateResearchResultBody(body)
+		return validateResearchResultBody(body, allowFixedAutoDefault)
 	case contract.OutputContractFaroDeliveryV1:
 		return validateDeliveryResultBody(body)
 	default:
@@ -676,7 +841,7 @@ func validateResultBody(schema contract.OutputContract, body map[string]any) err
 	}
 }
 
-func validateResearchResultBody(body map[string]any) error {
+func validateResearchResultBody(body map[string]any, allowFixedAutoDefault bool) error {
 	if len(body) != 8 {
 		return errors.New("task: result.research.v1 requires exactly 8 properties")
 	}
@@ -684,8 +849,13 @@ func validateResearchResultBody(body map[string]any) error {
 	if !ok || !validResearchStatus(contract.ResultResearchStatus(statusStr)) {
 		return errors.New("task: invalid result.research.v1 status")
 	}
-	for _, key := range []string{"title", "summary", "document_md"} {
-		if _, ok := body[key].(string); !ok {
+	titleStr, ok := body["title"].(string)
+	if !ok || !validAgentText(titleStr, false) {
+		return errors.New("task: invalid result.research.v1 title")
+	}
+	for _, key := range []string{"summary", "document_md"} {
+		val, ok := body[key].(string)
+		if !ok || !validAgentText(val, true) {
 			return errors.New("task: invalid result.research.v1 " + key)
 		}
 	}
@@ -698,9 +868,11 @@ func validateResearchResultBody(body map[string]any) error {
 			return errors.New("task: invalid result.research.v1 source object")
 		}
 		kindStr, ok1 := src["kind"].(string)
-		_, ok2 := src["ref"].(string)
-		_, ok3 := src["note"].(string)
-		if !ok1 || !ok2 || !ok3 || !validResearchSourceKind(contract.ResultResearchSourcesElemKind(kindStr)) {
+		refStr, ok2 := src["ref"].(string)
+		noteStr, ok3 := src["note"].(string)
+		if !ok1 || !ok2 || !ok3 ||
+			!validResearchSourceKind(contract.ResultResearchSourcesElemKind(kindStr)) ||
+			!validAgentText(refStr, true) || !validAgentText(noteStr, true) {
 			return errors.New("task: invalid result.research.v1 source entry")
 		}
 	}
@@ -712,15 +884,23 @@ func validateResearchResultBody(body map[string]any) error {
 		if len(f) != 3 {
 			return errors.New("task: invalid result.research.v1 finding object")
 		}
-		_, ok1 := f["finding"].(string)
-		_, ok2 := f["evidence"].(string)
+		findingStr, ok1 := f["finding"].(string)
+		evidenceStr, ok2 := f["evidence"].(string)
 		confStr, ok3 := f["confidence"].(string)
-		if !ok1 || !ok2 || !ok3 || !validResearchConfidence(contract.ResultResearchFindingsElemConfidence(confStr)) {
+		if !ok1 || !ok2 || !ok3 ||
+			!validAgentText(findingStr, true) || !validAgentText(evidenceStr, true) ||
+			!validResearchConfidence(contract.ResultResearchFindingsElemConfidence(confStr)) {
 			return errors.New("task: invalid result.research.v1 finding entry")
 		}
 	}
-	if _, ok := extractStringSlice(body["open_questions"]); !ok {
+	openQs, ok := extractStringSlice(body["open_questions"])
+	if !ok {
 		return errors.New("task: invalid result.research.v1 open_questions")
+	}
+	for _, oq := range openQs {
+		if !validAgentText(oq, true) {
+			return errors.New("task: invalid result.research.v1 open_questions entry")
+		}
 	}
 	qVal, hasQuestion := body["question"]
 	if !hasQuestion {
@@ -736,11 +916,12 @@ func validateResearchResultBody(body map[string]any) error {
 		if !ok || qMap == nil || len(qMap) != 3 {
 			return errors.New("task: result.research.v1 question required when status=blocked")
 		}
-		if _, ok := qMap["text"].(string); !ok {
+		qText, ok := qMap["text"].(string)
+		if !ok || !validAgentText(qText, true) {
 			return errors.New("task: invalid result.research.v1 question.text")
 		}
 		defOpt, ok := qMap["default_option"].(string)
-		if !ok {
+		if !ok || !validAgentText(defOpt, false) {
 			return errors.New("task: invalid result.research.v1 question.default_option")
 		}
 		opts, ok := extractObjectSlice(qMap["options"])
@@ -753,13 +934,14 @@ func validateResearchResultBody(body map[string]any) error {
 				return errors.New("task: invalid result.research.v1 question option object")
 			}
 			id, ok1 := om["id"].(string)
-			_, ok2 := om["label"].(string)
-			if !ok1 || !ok2 || seen[id] {
+			label, ok2 := om["label"].(string)
+			if !ok1 || !ok2 || seen[id] || !validAgentText(id, false) || !validAgentText(label, false) {
 				return errors.New("task: invalid or duplicate result.research.v1 question option")
 			}
 			seen[id] = true
 		}
-		if !seen[defOpt] {
+		allowedDefault := seen[defOpt] || (allowFixedAutoDefault && isDecisionFixedAutoDefault(contract.Key(defOpt)))
+		if !allowedDefault {
 			return errors.New("task: result.research.v1 default_option not in options")
 		}
 	}
@@ -784,7 +966,7 @@ func validateDeliveryResultBody(body map[string]any) error {
 	}
 	if refVal != nil {
 		refStr, ok := refVal.(string)
-		if !ok || !utf8.ValidString(refStr) || !runeLenInRange(refStr, 1, 512) {
+		if !ok || !validAgentText(refStr, false) || !runeLenInRange(refStr, 1, 512) {
 			return errors.New("task: invalid delivery.v1 ref")
 		}
 	}

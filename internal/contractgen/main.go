@@ -975,6 +975,7 @@ type gateKindOptionSpec struct {
 	Label              string
 	Effect             string
 	NeedsExtendBudgetS bool
+	Requires           []string
 }
 
 type gateKindSpec struct {
@@ -1015,6 +1016,10 @@ func collectGateKindSpecs(schemas map[string]map[string]any, gateRaw []byte) ([]
 		return nil, fmt.Errorf("common.v1.json: %w", err)
 	}
 	actorKindsEnum, err := stringEnumSet(commonDefs, "actor_kind")
+	if err != nil {
+		return nil, fmt.Errorf("common.v1.json: %w", err)
+	}
+	autoDefaultOptions, err := stringEnumSet(commonDefs, "auto_default_option")
 	if err != nil {
 		return nil, fmt.Errorf("common.v1.json: %w", err)
 	}
@@ -1186,6 +1191,7 @@ func collectGateKindSpecs(schemas map[string]map[string]any, gateRaw []byte) ([]
 				return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s.label must be 1..200 characters", kind, optID)
 			}
 			needsExtendBudget := false
+			var requires []string
 			if reqRaw, hasReq := optObj["requires"]; hasReq {
 				reqList, ok := reqRaw.([]any)
 				if !ok {
@@ -1201,9 +1207,20 @@ func collectGateKindSpecs(schemas map[string]map[string]any, gateRaw []byte) ([]
 						return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s.requires duplicates %q", kind, optID, field)
 					}
 					seenReq[field] = true
+					requires = append(requires, field)
 					if field == "extend_budget_s" {
 						needsExtendBudget = true
 					}
+				}
+			}
+			// Step 3j (review 0012): any option eligible as a timed auto-default must stop
+			// (effect "cancel") and must not require any human-supplied answer value.
+			if autoDefaultOptions[optID] {
+				if eff != "cancel" {
+					return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s is a timed auto-default option and must have effect %q, got %q", kind, optID, "cancel", eff)
+				}
+				if len(requires) > 0 {
+					return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s is a timed auto-default option and cannot require human answer values %v", kind, optID, requires)
 				}
 			}
 			spec.FixedOptions = append(spec.FixedOptions, gateKindOptionSpec{
@@ -1211,18 +1228,27 @@ func collectGateKindSpecs(schemas map[string]map[string]any, gateRaw []byte) ([]
 				Label:              label,
 				Effect:             eff,
 				NeedsExtendBudgetS: needsExtendBudget,
+				Requires:           requires,
 			})
 		}
 		if !spec.AgentDefault {
-			found := false
-			for _, fo := range spec.FixedOptions {
-				if fo.ID == spec.DefaultOption {
-					found = true
+			var defOpt *gateKindOptionSpec
+			for i := range spec.FixedOptions {
+				if spec.FixedOptions[i].ID == spec.DefaultOption {
+					defOpt = &spec.FixedOptions[i]
 					break
 				}
 			}
-			if !found {
+			if defOpt == nil {
 				return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s default %q is not a fixed option", kind, spec.DefaultOption)
+			}
+			if kind == "failure" && !autoDefaultOptions[defOpt.ID] {
+				return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s default %q must be an auto_default_option", kind, defOpt.ID)
+			}
+			if autoDefaultOptions[defOpt.ID] {
+				if defOpt.Effect != "cancel" || len(defOpt.Requires) > 0 {
+					return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s timed default %q must stop with no required values", kind, defOpt.ID)
+				}
 			}
 		}
 		specs = append(specs, spec)

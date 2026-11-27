@@ -237,4 +237,33 @@ func TestCollectAndGenerateGateKindsTable(t *testing.T) {
 			t.Errorf("%s: parseStrictJSONObject accepted duplicate JSON member", name)
 		}
 	}
+
+	// Step 3j (review 0012): timed auto-defaults must stop (effect "cancel") and require no human answer values.
+	fixedDecision := func(effect string, requires []any) map[string]map[string]any {
+		sc := cloneSchemas()
+		dec := sc["gate.v1.json"]["x-faro-gate-kinds"].(map[string]any)["decision"].(map[string]any)
+		dec["agent_default"] = false
+		dec["default"] = "cancel"
+		delete(dec, "agent_options")
+		cancelOpt := dec["options"].(map[string]any)["cancel"].(map[string]any)
+		cancelOpt["effect"] = effect
+		if requires != nil {
+			cancelOpt["requires"] = requires
+		}
+		return sc
+	}
+	if _, err := collectGateKindSpecs(fixedDecision("cancel", nil), nil); err != nil {
+		t.Errorf("collectGateKindSpecs rejected safe fixed stopping default: %v", err)
+	}
+	if _, err := collectGateKindSpecs(fixedDecision("resume", nil), nil); err == nil {
+		t.Error("collectGateKindSpecs accepted timed default with resume effect")
+	}
+	if _, err := collectGateKindSpecs(fixedDecision("cancel", []any{"extend_budget_s"}), nil); err == nil {
+		t.Error("collectGateKindSpecs accepted timed default requiring extend_budget_s")
+	}
+	badFailDefault := cloneSchemas()
+	badFailDefault["gate.v1.json"]["x-faro-gate-kinds"].(map[string]any)["failure"].(map[string]any)["default"] = "retry"
+	if _, err := collectGateKindSpecs(badFailDefault, nil); err == nil {
+		t.Error("collectGateKindSpecs accepted failure gate default outside auto_default_option")
+	}
 }
