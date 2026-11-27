@@ -149,7 +149,11 @@ func TestExtendBudgetIsBoundedInTheContract(t *testing.T) {
 	w.accept(w.endedFail(r, contract.FailureClassBudgetExhausted, w.sig(), nil))
 	g := *w.openGate()
 	w.advance(time.Minute)
-	w.accept(w.answered(g.ID, "extend_budget", randy))
+	in := w.answered(g.ID, "extend_budget", randy)
+	p := in.Payload.(contract.EventPayloadGateAnswered)
+	p.ExtendBudgetS = ptr(600) // extend_budget needs its amount (README rule 1, review 0007 R3-9)
+	in.Payload = p
+	w.accept(in)
 	rec := w.lastGate()
 	if rec.Answer == nil {
 		t.Fatal("no answer on the resolved gate")

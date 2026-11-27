@@ -56,3 +56,28 @@ A one-line scratch file `/home/shiftuia/dev/faro-wt/step3-scratch-ignore` was cr
 | streak reset | `TestFailureStreakResetsAcrossAResolvedGate` covers transient, execute session loss and deliver. A control case shows the reset comes from the gate. |
 | extend budget | `TestExtendBudgetReachesTheResumedRun` checks that the value is stored with the answer, reaches `inputs.extend_budget_s` at the claim, and is not carried by later ladder retries. `TestExtendBudgetIsBoundedInTheContract` checks the bounds 60..86400 and that the field stays optional. |
 | checks | `go clean -testcache`, then three `make check` runs (two more of them after a fresh `go clean -testcache`): all green, 0 lint issues. |
+
+## Amendment 3e (review 0007)
+Brief `plan/f3-03e-acceptance-amend.md`. The 15 majors are pinned as five numbered README rules, not one at a time. The tests are in `review0007_test.go`, and the oracle carries rules 3–5 into every other test.
+
+| rule | how it is tested |
+|---|---|
+| 1. everything core emits satisfies its contract | Mismatched result builders: schema, routing key and body status disagreeing, for execute and deliver, and under a recorded cancel. Decision-gate boundaries: 200/201 labels, 64/65 ids, 4000/4001 questions, empty values, a default not among the options, duplicate ids. A limit without `resets_at`. `MaxInt64`, `MaxInt64/2`, and the last valid second ±1 (9999-12-31T23:59:59Z) for gate deadlines and backoffs. Every option/value pairing of a gate answer. The oracle checks `start_job` timeouts. |
+| 2. identity fixed once observed | An unfenced deliver admit is refused and the fenced one pinned (and the `table_test.go:238` row fixed). `started` with a foreign or null ref after an early observation, on the start path and on the stop path. Retries admitted with another account, model or effort, or no route, after `limit`, `transient` and `lost`. |
+| 3. intents and own actions settle | `pending_intent` is cleared on both endings, and the oracle exemption is removed. `released`/`draining(client_release)` and `granted` do not stop the run; `expired`, `draining(session_expired)`, `revoked` and `unknown` do. |
+| 4. full validation, no aliasing | 20 nested-enum mutations across task, runs and gates, each under two inputs. A post-`Apply` scribble over a third `Apply`'s output, made from deep copies, runs in the oracle on every transition. An explicit usage-counter test. An error must return exactly `task.Output{}`. |
+| 5. spec is data | Decision options derived from `x-faro-gate-kinds`. A generated table with no hand-spelled option or effect literals. Gate edges paired with their context. JCS known answers: research.json `acedd0cf…`, and version 1000000 in four spellings `a60432df…`, computed independently. Stable diagnostics over 50 loads. The oracle computes the settle result. |
+
+**Checked how.** Every new failure on `9d8dae8` was traced to its intended cause (see the README's expected-failure list). No unintended mismatches remained after one test fix: a deliver case called `toRunning` twice. A cross-check: the JCS known answer for research.json already equals the implementation's hash, and only the non-integer spellings differ. `golangci-lint run ./acceptance/...` reports 0 issues.
+
+**`make check`** after `go clean -testcache` fails only in `go test`, on the tests listed in the README as expected to fail. Generation, diff, vet, lint and arch-lint pass.
+
+### Decisions taken here (questions with defaults)
+1. A result that does not fit its stage takes the invalid_output path (run `failed(invalid_output)`, then a failure gate), not a rejection. A rejection would strand the run, because the worker sends one terminal report.
+2. A limit without `resets_at` is stored as `protocol_error`, and the gate context says `protocol_error`.
+3. Timestamp overflow or out-of-range is a Go error with `task.Output{}`, not a rejection: the config is inconsistent with the contract (NFR-4).
+4. A mispaired gate answer is refused with `schema_invalid`.
+5. A foreign or null lease ref in `started` is refused with `invalid_transition`; a retry admitted with another route is refused with `invalid_transition`. `route.source` may change (for example to `resume`). The route rule covers ladder retries of `limit` and `transient`, and runs with `resumed_from`; fresh session-loss retries and runs after a gate resume are not pinned.
+6. Faro's own release is identified only by `end_reason = client_release`. `client_cancel` (an abandoned release, which happens while stopping) is not treated as own in `starting`/`running`.
+7. "Generated table" is checked as a `// Code generated` Go file under `contract/` or `core/` that mentions `x-faro-gate-kinds`, plus no hand-written core string literal equal to a gate option id or effect.
+8. Loader diagnostics pick the smallest `(instance path, keyword)` by plain string order of the JSON Pointer.

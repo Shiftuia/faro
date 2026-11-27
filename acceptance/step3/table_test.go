@@ -144,7 +144,12 @@ func variants() []variant {
 				return w.answered(g.ID, "retry", randy)
 			}
 		}},
-		{"admitted", contract.EventKindStageRunAdmitted, func(w *world, r contract.UUID) task.Input { return w.admitted(r, false) }},
+		// admitted is the admit a decision would propose: a deliver takes its repo lease (README rule 2, R3-1);
+		// admitted-unfenced omits it.
+		{"admitted", contract.EventKindStageRunAdmitted, func(w *world, r contract.UUID) task.Input {
+			return w.admitted(r, w.kindOf(r) == contract.StageKindDeliver)
+		}},
+		{"admitted-unfenced", contract.EventKindStageRunAdmitted, func(w *world, r contract.UUID) task.Input { return w.admitted(r, false) }},
 		{"started", contract.EventKindStageRunStarted, func(w *world, r contract.UUID) task.Input { return w.started(r, w.newLeaseRef(r)) }},
 		{"ended-ok", contract.EventKindStageRunEnded, func(w *world, r contract.UUID) task.Input { return w.endedOK(r, w.okKey(r)) }},
 		{"ended-failed", contract.EventKindStageRunEnded, func(w *world, r contract.UUID) task.Input {
@@ -207,8 +212,24 @@ const (
 	stopped   = contract.StageRunStateStopped
 )
 
+// unfencedDiffers lists the fixtures where an admit without a repo lease is classified differently from the proposed
+// admit: only a waiting deliver, which must take the vault repo lease (README rule 2, review 0007 R3-1). Everywhere
+// else the row of "admitted-unfenced" is the row of "admitted".
+var unfencedDiffers = map[string]exp{"deliver-waiting": X}
+
+func withUnfenced(t map[string]map[string]exp) map[string]map[string]exp {
+	for name, rows := range t {
+		if e, ok := unfencedDiffers[name]; ok {
+			rows["admitted-unfenced"] = e
+		} else if e, ok := rows["admitted"]; ok {
+			rows["admitted-unfenced"] = e
+		}
+	}
+	return t
+}
+
 // table classifies every (fixture, variant) pair. Rows follow ADR-0002 §3 and ADR-0001 §5 as pinned in the README.
-var table = map[string]map[string]exp{
+var table = withUnfenced(map[string]map[string]exp{
 	"absent": {"submitted": ok(queued, "", ev(tsc)), "cancelled": U, "claimed": U, "answered": U, "admitted": U,
 		"started": U, "ended-ok": U, "ended-failed": U, "ended-stopped": U, "lease-draining": U},
 	"queued": {"submitted": X, "cancelled": ok(cancelled, "", ev(tsc)), "claimed": ok(running, "", ev(tsc, src)),
@@ -261,7 +282,7 @@ var table = map[string]map[string]exp{
 		"ended-ok": U, "ended-failed": U, "ended-stopped": U, "lease-draining": U},
 	"cancelled-stopped": {"submitted": X, "cancelled": X, "claimed": X, "answered": X, "admitted": X, "started": X,
 		"ended-ok": X, "ended-failed": X, "ended-stopped": X, "lease-draining": S},
-}
+})
 
 // TestEveryPairIsClassified: every input kind of event.v1 is routed (task, ops or derived), every task-kind has a
 // variant, every task state (plus "no task") and every run state is reached by a fixture, and every (fixture,

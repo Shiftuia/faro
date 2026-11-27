@@ -70,6 +70,9 @@ func (w *world) randomInput(r *rand.Rand, sigs []contract.SHA256) task.Input {
 	}
 	run := w.target(r)
 	roll := r.IntN(100)
+	if w.openGate() != nil && r.IntN(3) == 0 {
+		roll = 13 // a blocked task meets every kind of answer, not only the valid ones progress sends
+	}
 	if cur := currentRun(w.state); cur != nil && cur.Record.Kind == contract.StageKindDeliver &&
 		cur.Record.State == contract.StageRunStateRunning && r.IntN(8) == 0 {
 		roll = 0 // a cancel while a deliver runs (pending intent)
@@ -97,9 +100,20 @@ func (w *world) randomInput(r *rand.Rand, sigs []contract.SHA256) task.Input {
 			}
 		}
 		option := pick(r, []contract.Key{"cancel", "retry", "extend_budget", "ours", "theirs", "approve"})
-		return w.answered(gate, option, pick(r, actors))
+		var ext *int
+		if r.IntN(3) == 0 {
+			ext = ptr(900) // right for extend_budget, stray for the others (README rule 1)
+		}
+		return w.answeredExt(gate, option, pick(r, actors), ext)
 	case roll < 37:
-		return w.admitted(run, r.IntN(2) == 0)
+		in := w.admitted(run, r.IntN(2) == 0)
+		if p := in.Payload.(contract.EventPayloadStageRunAdmitted); p.Route != nil && r.IntN(6) == 0 {
+			route := *p.Route
+			route.AccountID = "claude-team" // a retry must keep its route (README rule 2)
+			p.Route = &route
+			in.Payload = p
+		}
+		return in
 	case roll < 53:
 		var lease *contract.HostresLeaseRef
 		if r.IntN(5) != 0 {
@@ -123,7 +137,7 @@ func (w *world) randomInput(r *rand.Rand, sigs []contract.SHA256) task.Input {
 		default:
 			var reset *time.Time
 			class := pick(r, allFailureClasses)
-			if class == contract.FailureClassLimit {
+			if class == contract.FailureClassLimit && r.IntN(4) != 0 { // sometimes without resets_at (README rule 1)
 				reset = ptr(w.now.Add(time.Duration(r.IntN(3)+1) * time.Hour))
 			}
 			return w.endedFail(run, class, pick(r, sigs), reset)
@@ -166,7 +180,11 @@ func (w *world) progress(r *rand.Rand) (task.Input, bool) {
 			return task.Input{}, false
 		}
 		opt := g.Options[r.IntN(len(g.Options))].ID
-		return w.answered(g.ID, opt, pick(r, []contract.Actor{randy, dima})), true
+		var ext *int
+		if opt == "extend_budget" {
+			ext = ptr(900) // the option needs its amount (README rule 1)
+		}
+		return w.answeredExt(g.ID, opt, pick(r, []contract.Actor{randy, dima}), ext), true
 	case contract.TaskStateRunning:
 		cur := currentRun(w.state)
 		if cur == nil {
@@ -267,7 +285,7 @@ func TestRandomSequences(t *testing.T) {
 	for _, want := range []string{"task:queued", "task:running", "task:blocked", "task:done", "task:cancelled",
 		"run:waiting", "run:starting", "run:running", "run:stopping", "run:succeeded", "run:failed", "run:stopped",
 		"cause:cancel", "cause:lease_lost", "pending_intent", "reject:invalid_transition", "reject:stale_run",
-		"reject:unknown_entity", "reject:gate_closed", "reject:unknown_option", "reject:not_allowed_actor"} {
+		"reject:unknown_entity", "reject:gate_closed", "reject:unknown_option", "reject:not_allowed_actor", "reject:schema_invalid"} {
 		if !reached[want] {
 			t.Errorf("no seed reached %s; the generator is too weak", want)
 		}

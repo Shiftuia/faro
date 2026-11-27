@@ -93,10 +93,10 @@ type Output struct {
 
 func Apply(s State, in Input, env Env, ids IDSource) (Output, error)
 ```
-- **Kinds.** `core/task` applies `task.submitted`, `task.cancelled`, `task.claimed`, `gate.answered`, `stage_run.admitted`, `stage_run.started`, `stage_run.ended`, `stage_run.lease_observed`. Any other kind (the core/ops and engine inputs, a derived kind, an unknown string), a payload whose Go type is not the kind's, a nil `task_id`, a `task_id` other than `s.Task`'s, or an unknown enum value in `s` returns a non-nil **error** and a zero `Output`.
+- **Kinds.** `core/task` applies `task.submitted`, `task.cancelled`, `task.claimed`, `gate.answered`, `stage_run.admitted`, `stage_run.started`, `stage_run.ended`, `stage_run.lease_observed`. Any other kind (the core/ops and engine inputs, a derived kind, an unknown string), a payload whose Go type is not the kind's, a nil `task_id`, a `task_id` other than `s.Task`'s, or an unknown value of any enum anywhere in `s` (rule 4) returns a non-nil **error** and exactly `task.Output{}`.
 - **Rejection.** A refused input returns `State` deep-equal to `s`, exactly one derived `event.rejected {rejected_kind: the input kind, reason_code, detail}`, no commands, `CloseRun` nil.
 - **Ignored.** A lease view that is not newer (below) returns `s` unchanged with no derived event and no command.
-- **Pure and deterministic.** `Apply` does not modify `s`; equal arguments (and a fresh equal `IDSource`) give byte-equal `json.Marshal` output; map iteration order never reaches the output.
+- **Pure and deterministic.** `Apply` does not modify `s`, and nothing it returns shares memory with `s` or `in` (rule 4); equal arguments (and a fresh equal `IDSource`) give byte-equal `json.Marshal` output; map iteration order never reaches the output.
 - **Records stay valid.** Every `Run.Record` validates against `faro/stage-run.v1` and every gate against `faro/gate.v1` after every transition (non-nil slices, e.g. `invocations: []`). Every derived payload and every `stop_job` payload validates against its `event.v1`/`command.v1` payload def.
 
 ### Envelopes
@@ -111,6 +111,36 @@ func Apply(s State, in Input, env Env, ids IDSource) (Output, error)
 | causation | `causation_id` = input id, `causation_kind` = `event`, attempt null | `caused_by_event` = input id, `not_before` null |
 Every new run id and gate id also comes from `ids.Next()`. All ids handed out in one `Apply` are distinct.
 
+## Rules (amendment 3e, review 0007)
+Five principles. The review's findings are examples of each, not its whole extent; where a row below conflicts with a rule, the rule wins.
+
+1. **Everything core emits satisfies its contract** (R3-4, R3-5, R3-9, R3-10, R3-14).
+   - Runs, gates, derived payloads, `stop_job`, and the parts of `start_job` step 3 builds (identity, `timeouts` = config limits, each ≥ 1) are valid against their schemas after every transition.
+   - Core checks a report before it accepts it. A `succeeded` report whose `result.schema` is not the stage's `output_contract`, whose `routing_key` the stage cannot produce, whose body `status` (a typed field) differs from the `routing_key`, or whose decision question cannot become a valid gate.v1 record takes the **invalid_output path**:
+     - the run ends `failed(invalid_output)` with no stored result, and `CloseRun` is set;
+     - the ladder then opens a `failure` gate at once, unless a recorded cancel wins.
+     - The gate bounds are: label 1..200, option id 1..64, question 1..4000, default among the options, ids unique.
+     - The worker sends one terminal report, so a rejection would strand the run.
+   - A `limit` failure without `resets_at` counts as `protocol_error`: it is stored so, a `failure` gate opens, and there is no retry.
+   - Every computed timestamp (gate deadline, `retry_after`) uses checked arithmetic. A result outside the contract's range (`0001-01-01T00:00:00Z`..`9999-12-31T23:59:59Z`), or an overflow, is an **error** with `task.Output{}` (NFR-4). It is never wrapped, clamped or stored.
+   - A gate answer pairs option and value as `x-faro-gate-kinds` says: `extend_budget` needs `extend_budget_s`, and any other option must not carry it. Otherwise `schema_invalid`, and the gate stays open.
+2. **A run's identity is fixed once observed** (R3-1, R3-2, R3-6).
+   - A `deliver` (vault) is admitted only with `repo_lease`, fenced by the admitting seq. Otherwise `invalid_transition`.
+   - Once a run has a stored lease view or a recorded ref, `stage_run.started` must name that lease. A different `lease_id` or `null` is `invalid_transition`.
+   - A ladder retry of `limit` or `transient`, and any run with `resumed_from`, is admitted only with its predecessor's `(cli, model, effort, account_id)` (ADR-0001 §6, FR-34). Another route, or none, is `invalid_transition`; `route.source` may differ.
+3. **Intents and own actions settle** (R3-3, R3-7).
+   - The `stage_run.ended` that applies `pending_intent = cancel` clears it, so no terminal task keeps one.
+   - **Lease loss** (replaces "neither queued nor granted"; ADR-0001 §9, event.v1): a view stored while the run is `starting` or `running` stops it (`stopping(lease_lost)` + one `stop_job`) iff its state is `unknown`, or it is neither `queued` nor `granted` and its `end_reason` is not `client_release`, which is faro's own release. Faro's own release settles the projection and nothing else.
+4. **Inputs are fully validated and outputs never alias them** (R3-8, R3-12).
+   - Every enum value anywhere in `s` is checked before anything else: nested ones such as `failure_class`, gate option effects, actors and context, tier, priority, repo kind, route, routing key, result schema, lease state and end reason, and outcome. An unknown value is an error with exactly `task.Output{}`.
+   - After `Apply` returns, changing any value reachable from its output (nullable usage counters included) changes neither `s` nor `in`. Rejections included.
+5. **Spec is data, and the oracle derives its expectations** (R3-11, R3-13, R3-15, R3-16).
+   - Gate option effects, defaults and actors come from `x-faro-gate-kinds` through a **generated** Go table (ADR-0002 §4). A hand-written core file holds no string literal equal to a gate option id or effect.
+   - The loader (and `graph.New`) accepts a gate edge only from an outcome that carries its kind's context: `decision` ⇐ (`result.research.v1`, `blocked`), the agent's question; `failure` ⇐ (`delivery.v1`, `rejected`), the rejection. Ladder failure gates need no edge.
+   - `Ref.SHA256` is SHA-256 over RFC 8785 JCS. Known answers are in `TestRule5ContentHashIsJCS`; `1000000`, `1000000.0` and `1e6` hash alike.
+   - Loader diagnostics name the first error in `(instance path, keyword)` order, the same on every load.
+   - The oracle computes the settle result (view, generation, lease-loss stop) from the before-state and the input, and compares it whole.
+
 ## Semantics the tests pin
 Sources: ADR-0001 §5, §6, §9, §13; ADR-0002 §3, §4; event.v1 payload descriptions; work-type.v1 and gate.v1 `x-faro-*` tables.
 
@@ -121,10 +151,10 @@ Sources: ADR-0001 §5, §6, §9, §13; ADR-0002 §3, §4; event.v1 payload descr
 | `task.submitted` | no task | task `queued` from the payload: id = envelope `task_id`, `seq` = `EnqueueSeq` = input seq, `created_at` = ts, `source` = actor |
 | `task.claimed` | task `queued` and `stage` = `current_stage` (the entry when unset); else `invalid_transition` | `running`; `stage_run.created` in `waiting`. After a gate resume its `inputs.gate_answer` = the answer's option and reason, and `inputs.extend_budget_s` = the answer's `extend_budget_s` (amendment 3c) |
 | `task.cancelled` | see ADR-0002 §3; a task already cancelling (`stop_cause = cancel` or `pending_intent = cancel`) → `invalid_transition` | `queued` → `cancelled`. Current run `waiting` → run `stopped(cancel)`, task `cancelled`, no command. `starting`, or interruptible `running` → `stopping(cancel)` + one `stop_job {cause cancel, grace_s = limits.stop_grace_s}`. Interruptible `stopping(lease_lost)` → `stop_cause = cancel`, no second `stop_job`. Non-interruptible `running`/`stopping` → `pending_intent = cancel`. `blocked` → `cancelled` + `gate.closed(cancelled)` |
-| `gate.answered` | gate of the task (`unknown_entity`), open (`gate_closed`), option offered (`unknown_option`), actor in `allowed_actors`, or `system` with option = default at or after the deadline (`not_allowed_actor`) | `gate.closed {resolved, option, by_timeout = actor is system, answer_event_id = input id}`; effect `resume` → `queued`, `current_stage` = the stage of the gate's run; `cancel` → `cancelled` with outcome `gate_id`. Cause `gate_resolved` |
-| `stage_run.admitted` | run `waiting` and `ts ≥ retry_after`; else `invalid_transition` | `starting`, `route` stored, `repo_lease_fencing_token` = input seq iff `repo_lease`; one `start_job` |
-| `stage_run.started` | run `starting` or `stopping` with `started_at` null; else `stale_run` | `starting` → `running` (`stopping` stays); `started_at` = ts, `unit`, `run_dir`, `hostres_lease` … stored |
-| `stage_run.ended` | run `starting`, `running` or `stopping` (`stale_run`); `stopped` only with `stop_cause = cancel` (`invalid_transition`) | run terminal with `ended_at` = ts; `result` = body, `result_schema`, `routing_key`; or `failure_class`, `failure_signature`; `CloseRun`. Then the task, recorded cancel first (below) |
+| `gate.answered` | gate of the task (`unknown_entity`), open (`gate_closed`), option offered (`unknown_option`), `extend_budget_s` paired with its option (`schema_invalid`, rule 1), actor in `allowed_actors`, or `system` with option = default at or after the deadline (`not_allowed_actor`) | `gate.closed {resolved, option, by_timeout = actor is system, answer_event_id = input id}`; effect `resume` → `queued`, `current_stage` = the stage of the gate's run; `cancel` → `cancelled` with outcome `gate_id`. Cause `gate_resolved` |
+| `stage_run.admitted` | run `waiting`, `ts ≥ retry_after`, a deliver with `repo_lease`, a retry with its predecessor's route (rule 2); else `invalid_transition` | `starting`, `route` stored, `repo_lease_fencing_token` = input seq iff `repo_lease`; one `start_job` |
+| `stage_run.started` | run `starting` or `stopping` with `started_at` null, else `stale_run`; the ref names the run's observed lease, else `invalid_transition` (rule 2) | `starting` → `running` (`stopping` stays); `started_at` = ts, `unit`, `run_dir`, `hostres_lease` … stored |
+| `stage_run.ended` | run `starting`, `running` or `stopping` (`stale_run`); `stopped` only with `stop_cause = cancel` (`invalid_transition`); a result that does not fit its stage takes the invalid_output path (rule 1) | run terminal with `ended_at` = ts; `result` = body, `result_schema`, `routing_key`; or `failure_class`, `failure_signature`; `CloseRun`. Then the task, recorded cancel first (below) |
 | `stage_run.lease_observed` | the run's lease: `lease_id` = `hostres_lease.lease_id`, else the stored `lease.lease_id`; a run with neither must be `starting` or `stopping`; else `stale_run` | settle rule (below) |
 
 **Task at `stage_run.ended`** (ADR-0002 §3, V-11). A recorded cancel (`stop_cause = cancel` or `pending_intent = cancel`) → task `cancelled` (outcome `cancelled`), and **no** `stage_run.created` and no `gate.opened`, whatever the run reports. Otherwise `succeeded` follows the edge `(stage, routing_key)`: to a stage → `stage_run.created` (task stays `running`); to an end → `done` (outcome `delivered`, cause `graph_end`); to a gate → `blocked` + `gate.opened`. `failed` follows the ladder.
@@ -132,7 +162,7 @@ Sources: ADR-0001 §5, §6, §9, §13; ADR-0002 §3, §4; event.v1 payload descr
 **Retry ladder** (ADR-0001 §6; `retry` config). Counting is over the consecutive failed runs of the same stage ending with this one; a run that opened a gate ends the streak, so a resolved failure gate resets it (amendment 3c). Every retry is `stage_run.created` in this transaction, attempt + 1, `inputs.previous_failure` = the class.
 | class | effect |
 |---|---|
-| `limit` | retry, `retry_after` = `resets_at`, `resumed_from` = this run |
+| `limit` | retry, `retry_after` = `resets_at`, `resumed_from` = this run; without `resets_at`: `protocol_error`, gate (rule 1) |
 | `transient` | n-th consecutive transient: retry with `retry_after` = ts + `transient_backoff_s[n-1]`; beyond the list → `failure` gate |
 | `stalled`, `lost`, `spawn_error`, `lease_lost` | execute: the first `resume_attempts` resume (`resumed_from` = this run), the next is fresh (`resumed_from` null), the one after → gate. deliver: one new attempt, then gate. No `retry_after` |
 | `auth`, `budget_exhausted`, `invalid_output`, `protocol_error`, `permission_violation`, `unreconciled` | `failure` gate at once |
@@ -140,9 +170,9 @@ Breaker: the same `(stage, class, signature)` as the previous failure in the str
 
 **Gates** (gate.v1 `x-faro-gate-kinds`, Q3). `failure`: options exactly `cancel→cancel`, `retry→resume`, `extend_budget→resume`, default `cancel`, deadline = ts + `gates.deadline_s.failure`, actors `dima`, `randy`; context `retry_ladder` (with class and signature) or `deliver` (with the rejection), plus `stage_run_id`. `decision` (an agent result `blocked`): the agent's options in order, each `resume`, plus `cancel→cancel`; default = the agent's; deadline only with `decision_auto_default` and a `cancel` default; question = the agent's text; context `agent_blocked`. The gate record is appended `open`; the task becomes `blocked` (cause `gate_opened`, `gate_id`).
 
-**Lease settle rule** (G-10, V-5, R-9). The stored view is replaced iff there is none or `(history_gen, rev)` is lexicographically higher than `(LeaseGen, Lease.rev)`, except that a terminal run whose stored view is terminal (`released`, `expired`, `revoked`, `cancelled`, `rejected`, `timed_out`) keeps it. Otherwise ignored. A view that is stored while the run is `starting` or `running` and is neither `queued` nor `granted` → `stopping(lease_lost)` + one `stop_job {cause lease_lost}`. `stage_run.ended` never touches the stored view.
+**Lease settle rule** (G-10, V-5, R-9). The stored view is replaced iff there is none or `(history_gen, rev)` is lexicographically higher than `(LeaseGen, Lease.rev)`, except that a terminal run whose stored view is terminal (`released`, `expired`, `revoked`, `cancelled`, `rejected`, `timed_out`) keeps it. Otherwise ignored. A view that is stored while the run is `starting` or `running` and is lost by rule 3 (`unknown`, or neither `queued` nor `granted` and not ended by faro's own `client_release`) → `stopping(lease_lost)` + one `stop_job {cause lease_lost}`. `stage_run.ended` never touches the stored view.
 
-**Step 3 pins of `start_job`.** The `Job` built at admit is completed in step 4 (route, paths, lease request need the resource profiles). Step 3 checks only `job.schema`, `stage_run_id`, `task_id`, `stage`, `kind`, `attempt`, `interruptible`, `fencing_token` and the record's ids.
+**Step 3 pins of `start_job`.** The `Job` built at admit is completed in step 4 (route, paths, lease request need the resource profiles). Step 3 checks only `job.schema`, `stage_run_id`, `task_id`, `stage`, `kind`, `attempt`, `interruptible`, `fencing_token`, `timeouts` (rule 1) and the record's ids.
 
 **Not here.** `stale_attempt` (the engine knows attempts, step 6); job contents (step 4).
 
@@ -169,11 +199,45 @@ Breaker: the same `(stage, class, signature)` as the previous failure in the str
 | `TestPackagesArePure` | source_test.go | NFR-6; brief (no IO in the loader) |
 | `TestFailureStreakResetsAcrossAResolvedGate` | amend_test.go | amendment 3c; ADR-0001 §6 |
 | `TestExtendBudgetReachesTheResumedRun`, `TestExtendBudgetIsBoundedInTheContract` | amend_test.go | amendment 3c; gate.v1 `answer.extend_budget_s` (60..86400); ADR-0002 §4 |
+| `TestRule1ResultMatchesStageContractAndRoutingKey`, `TestRule1DecisionGateFitsTheContract` | review0007_test.go | rule 1; R3-4, R3-10; FR-29 |
+| `TestRule1LimitWithoutResetIsAProtocolFailure`, `TestRule1TimestampArithmeticFailsClosed`, `TestRule1GateAnswerPairsOptionAndValue` | review0007_test.go | rule 1; R3-5, R3-14, R3-9; NFR-4 |
+| `TestRule2DeliverTakesItsRepoLease`, `TestRule2LeaseIdentityIsFixed`, `TestRule2RetryKeepsItsRoute` | review0007_test.go | rule 2; R3-1, R3-2, R3-6; G-8; FR-34 |
+| `TestRule3ConsumedIntentIsCleared`, `TestRule3OwnReleaseDoesNotStop` | review0007_test.go | rule 3; R3-7, R3-3; ADR-0001 §9 |
+| `TestRule4NestedEnumsFailClosed`, `TestRule4ReturnedValuesDoNotAliasInputs` | review0007_test.go | rule 4; R3-12, R3-8; NFR-4 |
+| `TestRule5DecisionGateFromGateKinds`, `TestRule5GateKindTableIsGenerated`, `TestRule5GateEdgeNeedsItsContext` | review0007_test.go | rule 5; R3-11; ADR-0002 §4 |
+| `TestRule5ContentHashIsJCS`, `TestRule5LoaderDiagnosticsAreStable`, `TestRule5SettleRuleCases` | review0007_test.go | rule 5; R3-13, R3-16, R3-15; FR-12 |
 
-The oracle (`oracle_test.go`) runs after **every** transition of every test: rejection changes nothing; terminal task and terminal run are absorbing (except the lease view); one `task.state_changed` per state change; `running` ⇔ exactly one non-terminal run, the last; at most one open gate, `blocked` ⇔ one; new runs and gates match their derived events; allowed run-state edges; `stopped` ⇒ `stop_cause = cancel`; `stop_job` ⇔ a run entered `stopping` from `starting`/`running`; `start_job` ⇔ `waiting` → `starting`; the recorded cancel wins at `ended`; `(LeaseGen, rev)` never decreases; attempts per stage are 1..n; `pending_intent` only on a non-interruptible current run; ids fresh and distinct; payloads and records schema-valid; `Apply` is deterministic and leaves `s` alone.
+The oracle (`oracle_test.go`) runs after **every** transition of every test: rejection changes nothing; terminal task and terminal run are absorbing (except the lease view); one `task.state_changed` per state change; `running` ⇔ exactly one non-terminal run, the last; at most one open gate, `blocked` ⇔ one; new runs and gates match their derived events; allowed run-state edges; `stopped` ⇒ `stop_cause = cancel`; `stop_job` ⇔ a run entered `stopping` from `starting`/`running`; `start_job` ⇔ `waiting` → `starting`; the recorded cancel wins at `ended`; the stored view and generation equal the settle rule computed from the before-state and the input (and so does the lease-loss stop); attempts per stage are 1..n; `pending_intent` only on a non-interruptible current run, never on a terminal task; `start_job` timeouts from config; ids fresh and distinct; payloads and records schema-valid; `Apply` is deterministic and leaves `s` alone; a third `Apply` on deep copies, whose output is overwritten after it returns, must leave both copies unchanged (no aliasing); an error comes with exactly `task.Output{}`.
 
 ## Amendments
 - **3c (after implementation 5b1b3ba).**
   - Pinned two behaviours the implementation chose and the orchestrator accepted: a failure streak resets across a resolved failure gate, and gate.v1 `answer.extend_budget_s` (optional, 60..86400) reaches the resumed `stage_run.created` `inputs.extend_budget_s` (`amend_test.go`).
   - `isLowerHex` and the import check in `TestPackagesArePure` were rewritten so staticcheck QF1001 no longer fires, which lets the global `-QF1001` in `.golangci.yml` go.
   - Step 1's `TestExhaustiveIgnoresDefault` now writes its fixture into its own package `core/zzexhaustivefixture`, instead of taking a package name from a random core file.
+- **3e (review 0007, brief `plan/f3-03e-acceptance-amend.md`).**
+  - The five numbered rules above, with tests in `review0007_test.go`.
+  - The oracle now:
+    - checks aliasing after `Apply` returns;
+    - requires exactly `task.Output{}` on an error;
+    - computes the settle result instead of only checking monotonicity;
+    - drops the cancelled-task exemption for `pending_intent`;
+    - checks `start_job` timeouts.
+  - Table changes:
+    - `admitted` is now the proposed admit, so a deliver takes its repo lease;
+    - the new variant `admitted-unfenced` is refused for a waiting deliver (R3-1);
+    - `table_test.go:238` is fixed by this.
+  - `amend_test.go`: `extend_budget` always comes with its amount.
+  - The generator now produces limits without `resets_at`, changed routes at admit, and stray or missing `extend_budget_s`.
+
+## Expected to fail until the implementation follows review 0007
+Measured at `7e150ef` (implementation as of `9d8dae8`) with `go test ./acceptance/step3/`:
+
+| test | why |
+|---|---|
+| 17 of the 18 `TestRule*` (review0007_test.go; `TestRule5DecisionGateFromGateKinds` already passes) | rules 1–5 (R3-1 … R3-16); `TestRule5SettleRuleCases` fails only on aliasing |
+| `TestTransitionTable` | the row `deliver-waiting/admitted-unfenced` (R3-1), and the oracle's aliasing check (R3-8) |
+| `TestEveryPairIsClassified`, `TestNonTaskInputsFailClosed`, `TestScenarioL6LeaseViewWhileStopping`, `TestScenarioR9SettleRule`, `TestDeterminism` | the oracle's aliasing check (R3-8: shared usage counters) while building states |
+| `TestScenarioL3bRecordedCancelWins` | `pending_intent` left on the cancelled task (R3-7), and aliasing |
+| `TestRandomSequences` | aliasing and `pending_intent`; also no seed meets a `schema_invalid` answer refusal until R3-9 is fixed |
+
+Every other test passes on `9d8dae8`.

@@ -8,6 +8,7 @@ package step3_test
 import (
 	"bytes"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -27,13 +28,26 @@ func checkedApply(t *testing.T, s task.State, in task.Input, env task.Env, ids *
 	if !bytes.Equal(mustJSON(t, s), before) {
 		t.Errorf("%s: Apply modified its input state", in.Event.Kind)
 	}
+	idsThird := &fakeIDs{ns: idsCopy.ns, n: idsCopy.n}
 	out2, err2 := task.Apply(cloneState(t, s), in, env, idsCopy)
 	if (err == nil) != (err2 == nil) || !bytes.Equal(mustJSON(t, out), mustJSON(t, out2)) {
 		t.Errorf("%s: Apply is not deterministic (same state, input and ids gave different output)", in.Event.Kind)
 	}
+	// Rule 4: no returned value aliases an input. A third Apply runs on deep copies of the state and the input; every
+	// value reachable from its output is overwritten after Apply returned, and neither copy may change.
+	s3, in3 := cloneState(t, s), deepCopy(in)
+	s3Before, in3Before := mustJSON(t, s3), mustJSON(t, in3)
+	out3, _ := task.Apply(s3, in3, env, idsThird)
+	scribble(reflect.ValueOf(&out3).Elem(), 0)
+	if after := mustJSON(t, s3); !bytes.Equal(after, s3Before) {
+		t.Errorf("%s: a value returned by Apply aliases its input state (README rule 4): %s", in.Event.Kind, firstDiff(s3Before, after))
+	}
+	if after := mustJSON(t, in3); !bytes.Equal(after, in3Before) {
+		t.Errorf("%s: a value returned by Apply aliases its input (README rule 4): %s", in.Event.Kind, firstDiff(in3Before, after))
+	}
 	if err != nil {
-		if out.State.Task != nil || len(out.State.Runs) > 0 || len(out.Derived) > 0 || len(out.Commands) > 0 || out.CloseRun != nil {
-			t.Errorf("%s: an error must come with a zero Output", in.Event.Kind)
+		if !reflect.DeepEqual(out, task.Output{}) {
+			t.Errorf("%s: an error must come with exactly task.Output{} (README rule 4)", in.Event.Kind)
 		}
 		return out, err
 	}
@@ -232,7 +246,7 @@ func (o *oracle) checkTask() {
 	} else if len(changes) != 0 {
 		o.errorf("task.state_changed without a state change")
 	}
-	if a.Record.PendingIntent != nil && a.Record.State != contract.TaskStateCancelled {
+	if a.Record.PendingIntent != nil { // rule 3: a consumed intent is cleared, so no terminal task keeps one
 		cur := currentRun(o.out.State)
 		if a.Record.State != contract.TaskStateRunning || cur == nil || graph.Interruptible(cur.Record.Kind) ||
 			(cur.Record.State != contract.StageRunStateRunning && cur.Record.State != contract.StageRunStateStopping) {
@@ -499,6 +513,7 @@ func (o *oracle) checkCommands() {
 				!sameSeq(j.FencingToken, run.RepoLeaseFencingToken) {
 				o.errorf("start_job job identity (schema, run, task, stage, kind, attempt, interruptible, fencing_token) does not match the run")
 			}
+			o.checkJobTimeouts(j.Timeouts)
 		case contract.CommandKindRunMaintenance, contract.CommandKindSendNotification:
 			o.errorf("core/task emitted %s", r.Kind)
 		}
@@ -517,6 +532,19 @@ func (o *oracle) checkCommands() {
 			o.errorf("run %s#%d: %d stop_job and %d start_job; want %d and %d (stop_job ⇔ entered stopping from starting/running; start_job ⇔ admitted)",
 				ar.Record.Stage, ar.Record.Attempt, stops[ar.Record.ID], starts[ar.Record.ID], wantStop, wantStart)
 		}
+	}
+}
+
+// checkJobTimeouts is README rule 1 for the part of the job step 3 builds: job.v1 timeouts are the config limits (the
+// wall budget by the task's tier), each within the schema's 1..2^63-1.
+func (o *oracle) checkJobTimeouts(got contract.JobTimeouts) {
+	o.t.Helper()
+	l := o.env.Config.Limits
+	wall := map[contract.Tier]int{contract.TierS: l.WallBudgetS.S, contract.TierM: l.WallBudgetS.M, contract.TierL: l.WallBudgetS.L}
+	want := contract.JobTimeouts{WallS: wall[o.out.State.Task.Record.Spec.Tier], StallS: l.StallS, ExitGraceS: l.ExitGraceS,
+		StopGraceS: l.StopGraceS, ResumeMinS: l.ResumeMinS}
+	if got != want || got.WallS < 1 || got.StallS < 1 || got.ExitGraceS < 1 || got.StopGraceS < 1 || got.ResumeMinS < 1 {
+		o.errorf("start_job timeouts %+v; want %+v from config.limits, each >= 1 (job.v1)", got, want)
 	}
 }
 
@@ -551,37 +579,225 @@ func (o *oracle) checkCancelWins() {
 	}
 }
 
-// checkLeases: the stored (history_gen, rev) of a run never decreases, and only lease_observed for that run moves it.
+// checkLeases is the settle rule computed from the before-state and the input (README rule 5; G-10, V-5, R-9). For an
+// accepted lease_observed the expected stored view and generation are derived here and compared whole, and so is the
+// lease-loss stop (rule 3). Every other run, and every run under any other input, keeps its view and generation.
 func (o *oracle) checkLeases() {
 	o.t.Helper()
+	p, observed := o.in.Payload.(contract.EventPayloadStageRunLeaseObserved)
 	for _, br := range o.before.Runs {
 		ar := o.runAfter(br.Record.ID)
 		if ar == nil {
 			continue
 		}
-		bl, al := br.Record.Lease, ar.Record.Lease
-		if bl == nil && al == nil {
+		target := observed && o.in.Event.StageRunID != nil && *o.in.Event.StageRunID == br.Record.ID
+		wantLease, wantGen := br.Record.Lease, br.LeaseGen
+		wantState, wantCause := br.Record.State, br.Record.StopCause
+		if target && settles(br, p) {
+			wantLease, wantGen = &p.Lease, p.HistoryGen
+			if leaseLost(br.Record.State, p.Lease) {
+				wantState, wantCause = contract.StageRunStateStopping, ptr(contract.StopCauseLeaseLost)
+			}
+		}
+		if !jsonEqual(o.t, ar.Record.Lease, wantLease) || ar.LeaseGen != wantGen {
+			o.errorf("run %s#%d stored lease %s gen %d; the settle rule gives %s gen %d", br.Record.Stage, br.Record.Attempt,
+				mustJSON(o.t, ar.Record.Lease), ar.LeaseGen, mustJSON(o.t, wantLease), wantGen)
+		}
+		if !target {
 			continue
 		}
-		if al == nil {
-			o.errorf("run %s#%d lost its stored lease view", br.Record.Stage, br.Record.Attempt)
-			continue
+		if ar.Record.State != wantState || !sameCause(ar.Record.StopCause, wantCause) {
+			o.errorf("run %s#%d after lease_observed is %s (%v); the lease-loss rule gives %s (%v)", br.Record.Stage,
+				br.Record.Attempt, ar.Record.State, ar.Record.StopCause, wantState, wantCause)
 		}
-		if bytes.Equal(mustJSON(o.t, bl), mustJSON(o.t, al)) && br.LeaseGen == ar.LeaseGen {
-			continue
+		b, a := br, *ar
+		b.Record.State, b.Record.StopCause, a.Record.State, a.Record.StopCause = "", nil, "", nil
+		if !bytes.Equal(withoutLease(o.t, b), withoutLease(o.t, a)) {
+			o.errorf("lease_observed changed run %s#%d beyond its view and the lease-loss stop", br.Record.Stage, br.Record.Attempt)
 		}
-		p, ok := o.in.Payload.(contract.EventPayloadStageRunLeaseObserved)
-		if !ok || o.in.Event.StageRunID == nil || *o.in.Event.StageRunID != br.Record.ID {
-			o.errorf("run %s#%d lease view changed by %s (only its lease_observed may, G-10)", br.Record.Stage, br.Record.Attempt, o.in.Event.Kind)
-			continue
+	}
+	if observed && o.before.Task != nil && o.out.State.Task != nil {
+		bt, at := *o.before.Task, *o.out.State.Task
+		bt.Record.UpdatedAt, at.Record.UpdatedAt = "", ""
+		if !jsonEqual(o.t, at, bt) {
+			o.errorf("lease_observed changed the task (beyond updated_at)")
 		}
-		if bl != nil && (ar.LeaseGen < br.LeaseGen || ar.LeaseGen == br.LeaseGen && al.Rev <= bl.Rev) {
-			o.errorf("run %s#%d lease (gen, rev) went (%d, %d) → (%d, %d); it must increase", br.Record.Stage, br.Record.Attempt,
-				br.LeaseGen, bl.Rev, ar.LeaseGen, al.Rev)
+	}
+}
+
+// settles is the settle rule: store iff there is no view or (history_gen, rev) is higher, unless the run is terminal
+// and its stored view is terminal.
+func settles(r task.Run, p contract.EventPayloadStageRunLeaseObserved) bool {
+	l := r.Record.Lease
+	if l == nil {
+		return true
+	}
+	if isTerminalRun(r.Record.State) && terminalLeaseStates[l.State] {
+		return false
+	}
+	return p.HistoryGen > r.LeaseGen || p.HistoryGen == r.LeaseGen && p.Lease.Rev > l.Rev
+}
+
+// leaseLost is README rule 3: in starting or running, a stored view that is unknown, or that left granted other than
+// by faro's own release (end_reason client_release), stops the run.
+func leaseLost(state contract.StageRunState, v contract.HostresLease) bool {
+	if state != contract.StageRunStateStarting && state != contract.StageRunStateRunning {
+		return false
+	}
+	switch v.State {
+	case contract.HostresLeaseStateUnknown:
+		return true
+	case contract.HostresLeaseStateQueued, contract.HostresLeaseStateGranted:
+		return false
+	case contract.HostresLeaseStateDraining, contract.HostresLeaseStateReleased, contract.HostresLeaseStateExpired,
+		contract.HostresLeaseStateRevoked, contract.HostresLeaseStateCancelled, contract.HostresLeaseStateRejected,
+		contract.HostresLeaseStateTimedOut:
+	}
+	return v.EndReason == nil || *v.EndReason != contract.HostresEndReasonClientRelease
+}
+
+// scribble overwrites every value reachable from v (strings, numbers, booleans, map entries, slice elements, pointer
+// targets, interface contents), so any memory the output shares with an input shows up as a changed input.
+func scribble(v reflect.Value, depth int) {
+	if depth > 40 || !v.IsValid() {
+		return
+	}
+	switch v.Kind() {
+	case reflect.Pointer:
+		if !v.IsNil() {
+			scribble(v.Elem(), depth+1)
 		}
-		if ar.LeaseGen != p.HistoryGen || !bytes.Equal(mustJSON(o.t, *al), mustJSON(o.t, p.Lease)) {
-			o.errorf("run %s#%d stored a lease view other than the observed one", br.Record.Stage, br.Record.Attempt)
+	case reflect.Interface:
+		if !v.IsNil() {
+			e := v.Elem()
+			c := reflect.New(e.Type()).Elem()
+			c.Set(e)
+			scribble(c, depth+1)
+			if v.CanSet() {
+				v.Set(c)
+			}
 		}
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			if f := v.Field(i); f.CanSet() {
+				scribble(f, depth+1)
+			}
+		}
+	case reflect.Slice:
+		for i := 0; i < v.Len(); i++ {
+			scribble(v.Index(i), depth+1)
+		}
+	case reflect.Array:
+		for i := 0; i < v.Len(); i++ {
+			scribble(v.Index(i), depth+1)
+		}
+	case reflect.Map:
+		scribbleMap(v, depth)
+	case reflect.String:
+		if v.CanSet() && v.Type().Name() == "Decimal" { // keep a valid number literal, so JSON still encodes
+			v.SetString("71")
+		} else if v.CanSet() {
+			v.SetString(v.String() + "~")
+		}
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		if v.CanSet() {
+			v.SetInt(v.Int() ^ 1)
+		}
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		if v.CanSet() {
+			v.SetUint(v.Uint() ^ 1)
+		}
+	case reflect.Bool:
+		if v.CanSet() {
+			v.SetBool(!v.Bool())
+		}
+	case reflect.Float32, reflect.Float64:
+		if v.CanSet() {
+			v.SetFloat(v.Float() + 1)
+		}
+	case reflect.Invalid, reflect.Complex64, reflect.Complex128, reflect.Chan, reflect.Func, reflect.UnsafePointer:
+	}
+}
+
+// deepCopy copies a value with no shared pointers, maps, slices or interface contents.
+func deepCopy[T any](v T) T {
+	var out T
+	copyValue(reflect.ValueOf(&out).Elem(), reflect.ValueOf(&v).Elem())
+	return out
+}
+
+func copyValue(dst, src reflect.Value) {
+	switch src.Kind() {
+	case reflect.Pointer:
+		if !src.IsNil() {
+			p := reflect.New(src.Type().Elem())
+			copyValue(p.Elem(), src.Elem())
+			dst.Set(p)
+		}
+	case reflect.Interface:
+		if !src.IsNil() {
+			c := reflect.New(src.Elem().Type()).Elem()
+			copyValue(c, src.Elem())
+			dst.Set(c)
+		}
+	case reflect.Struct:
+		for i := 0; i < src.NumField(); i++ {
+			if dst.Field(i).CanSet() {
+				copyValue(dst.Field(i), src.Field(i))
+			}
+		}
+	case reflect.Slice:
+		if !src.IsNil() {
+			s := reflect.MakeSlice(src.Type(), src.Len(), src.Len())
+			for i := 0; i < src.Len(); i++ {
+				copyValue(s.Index(i), src.Index(i))
+			}
+			dst.Set(s)
+		}
+	case reflect.Map:
+		if !src.IsNil() {
+			m := reflect.MakeMapWithSize(src.Type(), src.Len())
+			for _, k := range src.MapKeys() {
+				c := reflect.New(src.Type().Elem()).Elem()
+				copyValue(c, src.MapIndex(k))
+				m.SetMapIndex(k, c)
+			}
+			dst.Set(m)
+		}
+	case reflect.Array:
+		for i := 0; i < src.Len(); i++ {
+			copyValue(dst.Index(i), src.Index(i))
+		}
+	case reflect.Invalid, reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr, reflect.Float32,
+		reflect.Float64, reflect.Complex64, reflect.Complex128, reflect.Chan, reflect.Func, reflect.String,
+		reflect.UnsafePointer:
+		dst.Set(src)
+	}
+}
+
+// firstDiff shows where two JSON encodings start to differ.
+func firstDiff(a, b []byte) string {
+	i := 0
+	for i < len(a) && i < len(b) && a[i] == b[i] {
+		i++
+	}
+	lo := max(i-80, 0)
+	return fmt.Sprintf("…%s… became …%s…", a[lo:min(i+40, len(a))], b[lo:min(i+40, len(b))])
+}
+
+func scribbleMap(v reflect.Value, depth int) {
+	if v.IsNil() {
+		return
+	}
+	for _, k := range v.MapKeys() {
+		c := reflect.New(v.Type().Elem()).Elem()
+		c.Set(v.MapIndex(k))
+		scribble(c, depth+1)
+		v.SetMapIndex(k, c)
+	}
+	if v.Type().Key().Kind() == reflect.String {
+		v.SetMapIndex(reflect.ValueOf("zz_scribble").Convert(v.Type().Key()), reflect.Zero(v.Type().Elem()))
 	}
 }
 
