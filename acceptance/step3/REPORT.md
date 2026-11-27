@@ -149,3 +149,16 @@ The following tests fail with the amendment applied to `94c7354`.
 | `TestBackoffRetryWithMissingPredecessorFailsClosed` | At the deadline, account B admits a waiting execute attempt 2 whose predecessor row is missing. The same route is rejected with intact history. |
 | `TestShippedDecisionPolicyCanTimeOut` | With `decision_auto_default` enabled, the checked-in policy rejects a blocked report whose default names the generated fixed `cancel` while its agent option list offers `go`. The test answers as system one nanosecond before and exactly at the deadline. |
 | `TestGeneratorRejectsUnsafeTimedDefaults` | The fixed default `cancel` generates with a `resume` effect or an `extend_budget_s` requirement. The stopping default with no required value generates and the regenerated-policy timeout passes. |
+
+## Amendment 3k (review 0013)
+
+With the 3k acceptance changes applied to `7bd6fe2`, `go test ./acceptance/step3 -count=1` reports these failures.
+
+| Criterion | Failing test and cases | Baseline behavior |
+|---|---|---|
+| AC-1 | `TestInvocationCostDecodesAndPreservesUsage` (`-0`, `-0.000e+2`) | The decoder retains signed zero, and Apply drops the valid invocation and all its token usage. The unsigned zero, positive cost, and rejected negative cost controls pass. |
+| AC-2 | `TestDeliveryOutcomeReferenceUsesCharacterBound` (`over_bound`, `over_bound_with_null_commit`) | The delivery schema allows 472 characters and Apply records success. The 471-character path with a commit preserves the full joined reference in both outcomes. |
+| AC-3 | `TestAttemptSequenceGapFailsClosed` (`older_attempt_on_the_proposed_account`, `historical_gap_on_cancellation`) | With attempts 2 and 3 missing, the retry starts on attempt 1's account. With only attempt 1 missing, Apply processes cancellation. Both inputs require an aggregate error. |
+| AC-4 | `TestShippedDecisionPolicyCanTimeOut` | The shipped wire description only allows a default from the agent's listed options. The blocked result fits the wire shape and the timeout works in core. |
+
+All other executed cases pass. AC-2 supersedes the 3i default for oversized references.

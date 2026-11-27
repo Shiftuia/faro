@@ -5,11 +5,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/task"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 func TestAgentDefaultMustNameAnAgentOption(t *testing.T) {
@@ -166,10 +169,23 @@ func TestShippedDecisionPolicyCanTimeOut(t *testing.T) {
 	run := w.toRunning()
 	const question = "Continue the research?"
 	body := blockedBody(question, "cancel", [2]string{"go", "Go"})
+	wire := schemaJSON(t, filepath.Join("wire", "result.research.v1.json"))
+	const wireID = "https://faro.invalid/wire/result.research.v1.json"
+	compiler := jsonschema.NewCompiler()
+	if err := compiler.AddResource(wireID, wire); err != nil {
+		t.Fatal(err)
+	}
+	wireSchema, err := compiler.Compile(wireID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wireSchema.Validate(body); err != nil {
+		t.Fatalf("blocked result fixture does not fit the generated wire schema: %v", err)
+	}
 	in := w.endedWith(run, contract.OutputContractFaroResultResearchV1, contract.StageOutcomeBlocked, body)
 	expectValidEnvelope(t, in)
 	if err := validate("faro/result.research.v1", body); err != nil {
-		t.Fatalf("blocked result fixture does not fit its wire contract: %v", err)
+		t.Fatalf("blocked result fixture does not fit the full research schema: %v", err)
 	}
 	res := w.accept(in)
 	w.mustTask(contract.TaskStateBlocked)
@@ -183,6 +199,22 @@ func TestShippedDecisionPolicyCanTimeOut(t *testing.T) {
 			ts(deadline), gate, describe(in, res.out))
 	}
 	checkDecisionTimeout(t, w, *gate, deadline)
+
+	// The wire profile carries cross-field and work-type rules in descriptions.
+	defaultRule, _ := dig(wire, "$defs", "question", "properties", "default_option", "description").(string)
+	idRule, _ := dig(wire, "$defs", "question", "properties", "options", "items", "properties", "id", "description").(string)
+	rule := strings.ToLower(defaultRule)
+	optionRule := rule + " " + strings.ToLower(idRule)
+	conditional := slices.ContainsFunc([]string{"if ", "when ", "enabled", "true"}, func(s string) bool {
+		return strings.Contains(rule, s)
+	})
+	outsideOptions := slices.ContainsFunc([]string{"outside", "without", "omit", "unoffered", "not include", "not in", "not be listed", "reserved"}, func(s string) bool {
+		return strings.Contains(optionRule, s)
+	})
+	if !strings.Contains(rule, "decision_auto_default") || !strings.Contains(rule, "cancel") || !conditional || !outsideOptions {
+		t.Errorf("generated wire contract must describe the conditional fixed cancel default outside the agent options; default_option: %q, options[].id: %q",
+			defaultRule, idRule)
+	}
 }
 
 func TestGeneratorRejectsUnsafeTimedDefaults(t *testing.T) {

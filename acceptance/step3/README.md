@@ -270,6 +270,13 @@ The oracle (`oracle_test.go`) runs after **every** transition of every test: rej
 - **AC-4** A waiting execute retry with a backoff and missing predecessor fails closed at admission. With the shipped policy, enabling `decision_auto_default` allows the generated fixed `cancel` as the default of a blocked report offering `go`. The system can apply it exactly at the deadline.
 - **AC-5** Compare transcript and invocation data independently in the oracle. Apply the real SQLite migration and verify the terminal row from the report with `transcript.path = "transcript.jsonl"` can be committed after dropping the transcript.
 
+### 3k acceptance criteria (review 0013)
+
+- **AC-1** The terminal report decoder accepts signed zero wherever the cost schema accepts zero and decodes it as `0`. The accepted invocation and all of its usage survive a successful run. A truly negative cost still fails schema validation.
+- **AC-2** A 471-character delivery path and a 40-character commit produce the full 512-character reference in both outcomes. The delivery schema rejects a 472-character path, and a terminal report containing it settles as `invalid_output` without a delivery outcome. Null components still produce a null reference for otherwise valid deliveries.
+- **AC-3** A gap in the loaded attempt sequence makes Apply return an error with empty output. An older failed attempt cannot pin a retry to the wrong account. Detect a historical gap even when the waiting retry's immediate predecessor is present.
+- **AC-4** The generated research wire contract communicates that `decision_auto_default` permits the fixed `cancel` default outside the agent's offered options. A result matching the wire contract exercises the stopping timeout through core. With the policy disabled, the same unoffered default is invalid.
+
 ## Expected to fail until step 3h
 Measured at `23ef903` (implementation `1dd44e3`) with `go test ./acceptance/step3/`:
 

@@ -219,7 +219,11 @@ func TestDeliveryOutcomeReferenceUsesCharacterBound(t *testing.T) {
 	commit := deliveryBody("")["commit"].(string)
 	one, two := strings.Repeat("д", 120), strings.Repeat("я", 120)
 	prefix := one + "/" + two + "/"
-	maxPath := prefix + strings.Repeat("文", bound-utf8.RuneCountInString(prefix+"@"+commit))
+	const pathLimit = 471
+	maxPath := prefix + strings.Repeat("文", pathLimit-utf8.RuneCountInString(prefix))
+	if utf8.RuneCountInString(maxPath+"@"+commit) != bound {
+		t.Fatal("fixture does not hit the outcome schema boundary")
+	}
 	for _, tc := range []struct {
 		name        string
 		ref, commit any
@@ -227,7 +231,6 @@ func TestDeliveryOutcomeReferenceUsesCharacterBound(t *testing.T) {
 	}{
 		{"within bound", one + "/" + two, commit, ptr(one + "/" + two + "@" + commit)},
 		{"exact bound", maxPath, commit, ptr(maxPath + "@" + commit)},
-		{"over bound", maxPath + "z", commit, nil},
 		{"null path", nil, commit, nil},
 		{"null commit", one, nil, nil},
 	} {
@@ -247,8 +250,34 @@ func TestDeliveryOutcomeReferenceUsesCharacterBound(t *testing.T) {
 				t.Fatalf("task and derived outcomes must both contain %s, got task %s and changes %s",
 					mustJSON(t, want), mustJSON(t, w.task().Outcome), mustJSON(t, changes))
 			}
-			if tc.name == "exact bound" && utf8.RuneCountInString(*tc.want) != bound {
-				t.Fatal("fixture does not hit the schema boundary")
+		})
+	}
+	for _, tc := range []struct {
+		name   string
+		commit any
+	}{
+		{"over bound", commit},
+		{"over bound with null commit", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t)
+			_, run := w.toDeliverRunning()
+			body := deliveryBody("")
+			body["ref"], body["commit"] = maxPath+"z", tc.commit
+			if err := validate("faro/delivery.v1", body); err == nil {
+				t.Error("delivery.v1 accepted a 472-character path")
+			}
+			in := w.endedWith(run, contract.OutputContractFaroDeliveryV1, contract.StageOutcomeDelivered, body)
+			expectValidEnvelope(t, in)
+			res := w.accept(in)
+			mustInvalidOutputPath(t, w, res, run)
+			if w.task().Outcome != nil {
+				t.Errorf("invalid delivery recorded a task outcome: %+v", w.task().Outcome)
+			}
+			for _, change := range derivedOf[contract.EventPayloadTaskStateChanged](res.out) {
+				if change.Outcome != nil {
+					t.Errorf("invalid delivery emitted a task outcome: %+v", change.Outcome)
+				}
 			}
 		})
 	}
