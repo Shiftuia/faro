@@ -1,7 +1,7 @@
 {
   "contract": "hostres.v1",
   "source": "github.com/Shiftuia/hostres contracts/v1",
-  "commit": "5c7331f6c826f1c7c051654764a9cc05256aba92",
+  "commit": "9b0b43db72c2b6e896b37ca4d0a9b3bd39f87d40",
   "description": "Vendored hostres.v1 schemas, byte for byte; faro never edits them (ADR-0003 \u00a711). Re-vendor = copy the files and update this pin in one commit. Go tests verify every sha256 and compare byte for byte against the pinned hostres module.",
   "files": {
     "common.schema.json": "d8f70c1e78f5d6e6c4e1f43264625a4cbca5ff8659b56a603ecb7d4caec816c9",

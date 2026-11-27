@@ -13,9 +13,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contracts"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
+
+var decimalType = reflect.TypeFor[contract.Decimal]()
 
 // DefaultMaxMessageBytes is the default (and maximum) byte budget enforced before parsing any message (1 MiB).
 const DefaultMaxMessageBytes = 1 << 20
@@ -98,6 +101,17 @@ func compileEmbeddedSchemas(keys []string) (map[string]*jsonschema.Schema, error
 		}
 		absURL := faroBaseURL + faroIDPrefix + e.Name()
 		m["$id"] = absURL
+		if e.Name() == "common.v1.json" {
+			defs, ok := m["$defs"].(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("%s: missing $defs", e.Name())
+			}
+			ep, ok := defs["endpoint"].(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("%s: missing $defs/endpoint", e.Name())
+			}
+			ep["format"] = "faro-endpoint"
+		}
 		if err := c.AddResource(absURL, m); err != nil {
 			return nil, fmt.Errorf("%s: %w", e.Name(), err)
 		}
@@ -152,8 +166,20 @@ func truncateBytes(s string, maxLen int) string {
 	return s[:n] + ellipsis
 }
 
-func truncateValue(s string) string {
-	return truncateBytes(s, maxErrorValueBytes)
+// escapeErrorSegment escapes control characters and non-printable bytes in an input-derived
+// segment first, then caps the escaped segment at maxErrorValueBytes (64 bytes, review 0005 R1-11).
+func escapeErrorSegment(s string) string {
+	quoted := strconv.Quote(s)
+	escaped := quoted[1 : len(quoted)-1]
+	return truncateBytes(escaped, maxErrorValueBytes)
+}
+
+// quoteErrorSegment escapes an input-derived segment first, caps it so the entire quoted
+// token stays within maxErrorValueBytes (64 bytes), and wraps it in double quotes.
+func quoteErrorSegment(s string) string {
+	quoted := strconv.Quote(s)
+	escaped := quoted[1 : len(quoted)-1]
+	return `"` + truncateBytes(escaped, maxErrorValueBytes-2) + `"`
 }
 
 type boundedError struct {
@@ -288,7 +314,7 @@ func validateJSONLexical(data []byte) error {
 			for i < len(data) && isJSONNumberByte(data[i]) {
 				i++
 				if i-start > maxNumberBytes {
-					return fmt.Errorf("number literal exceeds %d bytes: %q", maxNumberBytes, truncateValue(string(data[start:i])))
+					return fmt.Errorf("number literal exceeds %d bytes: %s", maxNumberBytes, quoteErrorSegment(string(data[start:i])))
 				}
 			}
 			continue
@@ -357,7 +383,7 @@ func parseValue(dec *json.Decoder, depth int) (any, error) {
 					return nil, errors.New("expected string object key")
 				}
 				if _, dup := obj[key]; dup {
-					return nil, fmt.Errorf("duplicate member name %q", truncateValue(key))
+					return nil, fmt.Errorf("duplicate member name %s", quoteErrorSegment(key))
 				}
 				if obj[key], err = parseValue(dec, depth+1); err != nil {
 					return nil, err
@@ -385,11 +411,11 @@ func parseValue(dec *json.Decoder, depth int) (any, error) {
 		return arr, nil
 	case json.Number:
 		if len(v) > maxNumberBytes {
-			return nil, fmt.Errorf("number literal exceeds %d bytes: %q", maxNumberBytes, truncateValue(string(v)))
+			return nil, fmt.Errorf("number literal exceeds %d bytes: %s", maxNumberBytes, quoteErrorSegment(string(v)))
 		}
 		if idx := strings.IndexAny(string(v), "eE"); idx >= 0 {
 			if exp, err := strconv.Atoi(string(v)[idx+1:]); err != nil || exp > maxNumberExponent || exp < -maxNumberExponent {
-				return nil, fmt.Errorf("number exponent out of bounds in %q", truncateValue(string(v)))
+				return nil, fmt.Errorf("number exponent out of bounds in %s", quoteErrorSegment(string(v)))
 			}
 		}
 		return v, nil
@@ -495,7 +521,7 @@ func parseExactInt64(n json.Number) (int64, error) {
 	if idx := strings.IndexAny(mantissa, "eE"); idx >= 0 {
 		var err error
 		if exp, err = strconv.Atoi(mantissa[idx+1:]); err != nil {
-			return 0, fmt.Errorf("invalid exponent in %q", truncateValue(s))
+			return 0, fmt.Errorf("invalid exponent in %s", quoteErrorSegment(s))
 		}
 		mantissa = mantissa[:idx]
 	}
@@ -507,12 +533,12 @@ func parseExactInt64(n json.Number) (int64, error) {
 	}
 	if exp < 0 {
 		if -exp > len(digits) || strings.TrimRight(digits[len(digits)+exp:], "0") != "" {
-			return 0, fmt.Errorf("%q is not an integer", truncateValue(s))
+			return 0, fmt.Errorf("%s is not an integer", quoteErrorSegment(s))
 		}
 		digits, exp = digits[:len(digits)+exp], 0
 	}
 	if len(digits)+exp > 19 {
-		return 0, fmt.Errorf("integer %q overflows int64", truncateValue(s))
+		return 0, fmt.Errorf("integer %s overflows int64", quoteErrorSegment(s))
 	}
 	var b strings.Builder
 	if neg {
@@ -526,6 +552,14 @@ func parseExactInt64(n json.Number) (int64, error) {
 func populateValue(dst reflect.Value, src any) error {
 	if src == nil {
 		dst.SetZero()
+		return nil
+	}
+	if dst.Type() == decimalType {
+		n, ok := src.(json.Number)
+		if !ok {
+			return fmt.Errorf("unexpected %T for %s", src, dst.Type())
+		}
+		dst.SetString(string(n))
 		return nil
 	}
 	switch dst.Kind() {
@@ -559,7 +593,7 @@ func populateValue(dst reflect.Value, src any) error {
 		for k, v := range m {
 			ev := reflect.New(dst.Type().Elem()).Elem()
 			if err := populateValue(ev, v); err != nil {
-				return fmt.Errorf("%s: %w", truncateValue(k), err)
+				return fmt.Errorf("%s: %w", escapeErrorSegment(k), err)
 			}
 			out.SetMapIndex(reflect.ValueOf(k), ev)
 		}
@@ -594,7 +628,7 @@ func populateValue(dst reflect.Value, src any) error {
 			return fmt.Errorf("unexpected %T for %s", src, dst.Type())
 		}
 		if v, err := parseExactInt64(n); err != nil || dst.OverflowInt(v) {
-			return fmt.Errorf("invalid integer %q for %s", truncateValue(string(n)), dst.Type())
+			return fmt.Errorf("invalid integer %s for %s", quoteErrorSegment(string(n)), dst.Type())
 		} else {
 			dst.SetInt(v)
 		}
@@ -604,11 +638,13 @@ func populateValue(dst reflect.Value, src any) error {
 			return fmt.Errorf("unexpected %T for %s", src, dst.Type())
 		}
 		if v, err := strconv.ParseFloat(string(n), dst.Type().Bits()); err != nil {
-			return fmt.Errorf("invalid float %q for %s", truncateValue(string(n)), dst.Type())
+			return fmt.Errorf("invalid float %s for %s", quoteErrorSegment(string(n)), dst.Type())
 		} else {
 			dst.SetFloat(v)
 		}
-	default:
+	case reflect.Invalid, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Uintptr, reflect.Complex64, reflect.Complex128, reflect.Array, reflect.Chan,
+		reflect.Func, reflect.UnsafePointer:
 		return fmt.Errorf("unsupported target type %s", dst.Type())
 	}
 	return nil
@@ -631,7 +667,7 @@ func formatInstanceLocation(loc []string) string {
 		b.WriteByte('/')
 		seg = strings.ReplaceAll(seg, "~", "~0")
 		seg = strings.ReplaceAll(seg, "/", "~1")
-		b.WriteString(truncateValue(seg))
+		b.WriteString(escapeErrorSegment(seg))
 	}
 	return b.String()
 }

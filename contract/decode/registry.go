@@ -21,7 +21,7 @@ func makeBoundedDecoder[T any](schemaKey string) boundedDecoder {
 	return func(data []byte, maxBytes int) (any, error) {
 		sch, ok := compiledSchemas[schemaKey]
 		if !ok {
-			return nil, boundError(fmt.Errorf("unknown schema %q", truncateValue(schemaKey)))
+			return nil, boundError(fmt.Errorf("unknown schema %s", quoteErrorSegment(schemaKey)))
 		}
 		v, err := decodeWithSchema[T](sch, data, maxBytes)
 		if err != nil {
@@ -31,7 +31,7 @@ func makeBoundedDecoder[T any](schemaKey string) boundedDecoder {
 	}
 }
 
-var boundedDecoders = map[string]boundedDecoder{
+var staticDecoders = map[string]boundedDecoder{
 	// Root object schemas (12)
 	"faro/command.v1":         makeBoundedDecoder[contract.CommandRecord]("faro/command.v1"),
 	"faro/config.v1":          makeBoundedDecoder[contract.Config]("faro/config.v1"),
@@ -70,34 +70,21 @@ var boundedDecoders = map[string]boundedDecoder{
 	"faro/common.v1#/$defs/hostres_lease_ref":     makeBoundedDecoder[contract.HostresLeaseRef]("faro/common.v1#/$defs/hostres_lease_ref"),
 	"faro/common.v1#/$defs/hostres_lease_request": makeBoundedDecoder[contract.HostresLeaseRequest]("faro/common.v1#/$defs/hostres_lease_request"),
 	"faro/common.v1#/$defs/hostres_wait":          makeBoundedDecoder[contract.HostresWait]("faro/common.v1#/$defs/hostres_wait"),
-
-	// event.v1 payloads (19)
-	"faro/event.v1#/$defs/payload/alert_cleared":            makeBoundedDecoder[contract.EventPayloadAlertCleared]("faro/event.v1#/$defs/payload/alert_cleared"),
-	"faro/event.v1#/$defs/payload/alert_raised":             makeBoundedDecoder[contract.EventPayloadAlertRaised]("faro/event.v1#/$defs/payload/alert_raised"),
-	"faro/event.v1#/$defs/payload/command_finished":         makeBoundedDecoder[contract.EventPayloadCommandFinished]("faro/event.v1#/$defs/payload/command_finished"),
-	"faro/event.v1#/$defs/payload/config_applied":           makeBoundedDecoder[contract.EventPayloadConfigApplied]("faro/event.v1#/$defs/payload/config_applied"),
-	"faro/event.v1#/$defs/payload/event_rejected":           makeBoundedDecoder[contract.EventPayloadEventRejected]("faro/event.v1#/$defs/payload/event_rejected"),
-	"faro/event.v1#/$defs/payload/gate_answered":            makeBoundedDecoder[contract.EventPayloadGateAnswered]("faro/event.v1#/$defs/payload/gate_answered"),
-	"faro/event.v1#/$defs/payload/gate_closed":              makeBoundedDecoder[contract.EventPayloadGateClosed]("faro/event.v1#/$defs/payload/gate_closed"),
-	"faro/event.v1#/$defs/payload/gate_opened":              makeBoundedDecoder[contract.EventPayloadGateOpened]("faro/event.v1#/$defs/payload/gate_opened"),
-	"faro/event.v1#/$defs/payload/hostres_event_imported":   makeBoundedDecoder[contract.EventPayloadHostresEventImported]("faro/event.v1#/$defs/payload/hostres_event_imported"),
-	"faro/event.v1#/$defs/payload/stage_run_admitted":       makeBoundedDecoder[contract.EventPayloadStageRunAdmitted]("faro/event.v1#/$defs/payload/stage_run_admitted"),
-	"faro/event.v1#/$defs/payload/stage_run_created":        makeBoundedDecoder[contract.EventPayloadStageRunCreated]("faro/event.v1#/$defs/payload/stage_run_created"),
-	"faro/event.v1#/$defs/payload/stage_run_ended":          makeBoundedDecoder[contract.EventPayloadStageRunEnded]("faro/event.v1#/$defs/payload/stage_run_ended"),
-	"faro/event.v1#/$defs/payload/stage_run_lease_observed": makeBoundedDecoder[contract.EventPayloadStageRunLeaseObserved]("faro/event.v1#/$defs/payload/stage_run_lease_observed"),
-	"faro/event.v1#/$defs/payload/stage_run_started":        makeBoundedDecoder[contract.EventPayloadStageRunStarted]("faro/event.v1#/$defs/payload/stage_run_started"),
-	"faro/event.v1#/$defs/payload/switch_set":               makeBoundedDecoder[contract.EventPayloadSwitchSet]("faro/event.v1#/$defs/payload/switch_set"),
-	"faro/event.v1#/$defs/payload/task_cancelled":           makeBoundedDecoder[contract.EventPayloadTaskCancelled]("faro/event.v1#/$defs/payload/task_cancelled"),
-	"faro/event.v1#/$defs/payload/task_claimed":             makeBoundedDecoder[contract.EventPayloadTaskClaimed]("faro/event.v1#/$defs/payload/task_claimed"),
-	"faro/event.v1#/$defs/payload/task_state_changed":       makeBoundedDecoder[contract.EventPayloadTaskStateChanged]("faro/event.v1#/$defs/payload/task_state_changed"),
-	"faro/event.v1#/$defs/payload/task_submitted":           makeBoundedDecoder[contract.EventPayloadTaskSubmitted]("faro/event.v1#/$defs/payload/task_submitted"),
-
-	// command.v1 payloads (4)
-	"faro/command.v1#/$defs/payload/run_maintenance":   makeBoundedDecoder[contract.CommandPayloadRunMaintenance]("faro/command.v1#/$defs/payload/run_maintenance"),
-	"faro/command.v1#/$defs/payload/send_notification": makeBoundedDecoder[contract.CommandPayloadSendNotification]("faro/command.v1#/$defs/payload/send_notification"),
-	"faro/command.v1#/$defs/payload/start_job":         makeBoundedDecoder[contract.CommandPayloadStartJob]("faro/command.v1#/$defs/payload/start_job"),
-	"faro/command.v1#/$defs/payload/stop_job":          makeBoundedDecoder[contract.CommandPayloadStopJob]("faro/command.v1#/$defs/payload/stop_job"),
 }
+
+func buildBoundedDecoders() map[string]boundedDecoder {
+	out := make(map[string]boundedDecoder, len(staticDecoders)+len(generatedPayloadDecoders))
+	maps.Copy(out, staticDecoders)
+	for k, v := range generatedPayloadDecoders {
+		if _, dup := out[k]; dup {
+			panic(fmt.Sprintf("contract/decode: duplicate schema key %q", k))
+		}
+		out[k] = v
+	}
+	return out
+}
+
+var boundedDecoders = buildBoundedDecoders()
 
 func registeredKeys() []string {
 	return slices.Sorted(maps.Keys(boundedDecoders))
@@ -123,7 +110,7 @@ func DecodeWithLimit(schema string, data []byte, maxBytes int) (any, error) {
 	if dec, ok := boundedDecoders[schema]; ok {
 		return dec(data, maxBytes)
 	}
-	return nil, boundError(fmt.Errorf("unknown schema %q", truncateValue(schema)))
+	return nil, boundError(fmt.Errorf("unknown schema %s", quoteErrorSegment(schema)))
 }
 
 // DecodeReader strictly validates and decodes one faro message from r using DefaultMaxMessageBytes
@@ -137,7 +124,7 @@ func DecodeReader(schema string, r io.Reader) (any, error) {
 func DecodeReaderWithLimit(schema string, r io.Reader, maxBytes int) (any, error) {
 	dec, ok := boundedDecoders[schema]
 	if !ok {
-		return nil, boundError(fmt.Errorf("unknown schema %q", truncateValue(schema)))
+		return nil, boundError(fmt.Errorf("unknown schema %s", quoteErrorSegment(schema)))
 	}
 	data, err := readBounded(r, clampMaxBytes(maxBytes))
 	if err != nil {

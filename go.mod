@@ -5,8 +5,9 @@ go 1.27.4
 tool github.com/atombender/go-jsonschema
 
 require (
-	github.com/Shiftuia/hostres v0.0.0-20261127043534-5c7331f6c826
+	github.com/Shiftuia/hostres v0.0.0-20261127055506-9b0b43db72c2
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
+	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.62.0
 )
 

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -51,15 +53,19 @@ func TestFormats(t *testing.T) {
 
 	t.Run("date-time", func(t *testing.T) {
 		for _, ok := range []string{
+			"0001-01-01T00:00:00Z",
 			"2026-11-26T10:00:00Z",
 			"2026-11-26T10:00:00.123Z",
 			"2026-11-26T10:00:00.1234567890Z",
+			"9999-12-31T23:59:59Z",
 		} {
 			if !isDateTime(ok) {
 				t.Errorf("isDateTime(%q) = false, want true", ok)
 			}
 		}
 		for _, bad := range []string{
+			"0000-01-01T00:00:00Z",
+			"0000-12-31T23:59:59Z",
 			"2026-11-26T10:00:00+00:00",
 			"2026-11-26T10:00:00-05:00",
 			"2026-11-26t10:00:00Z",
@@ -117,6 +123,39 @@ func TestFormats(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("faro-endpoint", func(t *testing.T) {
+		for _, ok := range []string{
+			"unix:///run/user/1000/hostres/hostres.sock",
+			"http://127.0.0.1:8740",
+			"http://localhost:8740",
+			"http://[::1]:8740",
+		} {
+			if !isFaroEndpoint(ok) {
+				t.Errorf("isFaroEndpoint(%q) = false, want true", ok)
+			}
+		}
+		for _, bad := range []string{
+			"",
+			"ftp://host/path",
+			"unix:relative",
+			"unix:///",
+			"unix://host/path",
+			"unix:///run/sock?x=1",
+			"relative/path",
+			"https://127.0.0.1:8740",
+			"http://127.0.0.1",
+			"http://127.0.0.1:0",
+			"http://127.0.0.1:65536",
+			"http://127.0.0.1:8740/v1",
+			"http://user@127.0.0.1:8740",
+			"http://:8740",
+		} {
+			if isFaroEndpoint(bad) {
+				t.Errorf("isFaroEndpoint(%q) = true, want false", bad)
+			}
+		}
+	})
 }
 
 func TestExactInt64AndIntegralSpellings(t *testing.T) {
@@ -155,6 +194,25 @@ func TestExactInt64AndIntegralSpellings(t *testing.T) {
 	}
 }
 
+func TestExactDecimalModel(t *testing.T) {
+	for _, lit := range []string{"0", "0.1", "9007199254740993", "1e400", "1.25e-10"} {
+		d := contract.Decimal(lit)
+		raw, err := json.Marshal(d)
+		if err != nil {
+			t.Errorf("Marshal(%q) failed: %v", lit, err)
+			continue
+		}
+		if string(raw) != lit {
+			t.Errorf("Marshal(%q) = %s, want %s", lit, raw, lit)
+		}
+	}
+	for _, bad := range []string{"", "abc", "01", "1.", ".5", "1e", "1e+", "-"} {
+		if _, err := json.Marshal(contract.Decimal(bad)); err == nil {
+			t.Errorf("Marshal(%q) succeeded, want error", bad)
+		}
+	}
+}
+
 func TestReaderCapAndTrailingControlByte(t *testing.T) {
 	in := []byte(`{"schema":"faro.api.v1.accepted","event_id":"0193a1b2-c3d4-7e5f-8a9b-000000000400","seq":1,"replayed":false}`)
 	if _, err := DecodeReader("faro/api-write.v1#/$defs/accepted", bytes.NewReader(in)); err != nil {
@@ -172,16 +230,93 @@ func TestReaderCapAndTrailingControlByte(t *testing.T) {
 	}
 }
 
+func loadConfigExample(t *testing.T) map[string]any {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "contracts", "examples", "config.example.json"))
+	if err != nil {
+		t.Fatalf("read config.example.json: %v", err)
+	}
+	var wrap struct {
+		Instance map[string]any `json:"instance"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&wrap); err != nil {
+		t.Fatalf("parse config.example.json: %v", err)
+	}
+	return wrap.Instance
+}
+
 func TestErrorBoundsAndUnwrap(t *testing.T) {
-	// R3-11: duplicate key of 64 escaped NUL bytes must stay <= 256 bytes after quoting.
+	// R1-11 segment bound: duplicate key of 64 escaped NUL bytes must escape first and cap
+	// the displayed quoted segment at 64 bytes, while keeping total error <= 256 bytes.
 	nulKey := strings.Repeat(`\u0000`, 64)
 	dup := `{"` + nulKey + `":1,"` + nulKey + `":2}`
 	_, err := Decode("faro/api-write.v1#/$defs/accepted", []byte(dup))
 	if err == nil {
 		t.Fatal("accepted duplicate escaped NUL key")
 	}
-	if len(err.Error()) > maxErrorTotalBytes {
-		t.Errorf("duplicate key error len = %d > %d: %s", len(err.Error()), maxErrorTotalBytes, err.Error())
+	msg := err.Error()
+	if strings.ContainsAny(msg, "\x00\n\r") {
+		t.Errorf("duplicate key error contains unescaped control byte: %q", msg)
+	}
+	const dupPrefix = "duplicate member name "
+	if !strings.HasPrefix(msg, dupPrefix) {
+		t.Fatalf("unexpected duplicate key error format: %q", msg)
+	}
+	seg := strings.TrimPrefix(msg, dupPrefix)
+	if len(seg) > maxErrorValueBytes {
+		t.Errorf("displayed duplicate key segment len = %d > %d: %s", len(seg), maxErrorValueBytes, seg)
+	}
+	if len(msg) > maxErrorTotalBytes {
+		t.Errorf("duplicate key error len = %d > %d: %s", len(msg), maxErrorTotalBytes, msg)
+	}
+
+	// R1-11 validation path bound: a config role name with literal newlines and >64 bytes
+	// must be escaped first (no raw newline), capped at 64 bytes per segment, and total <= 256 bytes.
+	cfg := loadConfigExample(t)
+	roles := cfg["roles"].(map[string]any)
+	badRole := "bad\nrole\r" + strings.Repeat("x", 50)
+	roles[badRole] = map[string]any{} // invalid role_bridge to trigger validation error under /roles/<badRole>
+	cfgBytes, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Decode("faro/config.v1", cfgBytes)
+	if err == nil {
+		t.Fatal("accepted invalid config role")
+	}
+	vmsg := err.Error()
+	if strings.ContainsAny(vmsg, "\n\r") {
+		t.Errorf("validation error contains literal newline: %q", vmsg)
+	}
+	if len(vmsg) > maxErrorTotalBytes {
+		t.Errorf("validation error len = %d > %d", len(vmsg), maxErrorTotalBytes)
+	}
+	if _, rest, ok := strings.Cut(vmsg, "/roles/"); ok {
+		roleSeg, _, _ := strings.Cut(rest, " ")
+		roleSeg, _, _ = strings.Cut(roleSeg, "/")
+		if len(roleSeg) > maxErrorValueBytes {
+			t.Errorf("validation path segment len = %d > %d: %q", len(roleSeg), maxErrorValueBytes, roleSeg)
+		}
+	} else {
+		t.Errorf("expected /roles/ in validation error, got %q", vmsg)
+	}
+
+	// Total error cap tested separately via a multi-segment path > 256 bytes.
+	longLoc := []string{
+		strings.Repeat("a", 80),
+		strings.Repeat("b", 80),
+		strings.Repeat("c", 80),
+		strings.Repeat("d", 80),
+		strings.Repeat("e", 80),
+	}
+	if ptr := formatInstanceLocation(longLoc); len(ptr) <= maxErrorTotalBytes {
+		t.Fatalf("test setup: expected multi-segment pointer > %d bytes, got %d", maxErrorTotalBytes, len(ptr))
+	}
+	capped := boundError(errors.New("prefix: " + formatInstanceLocation(longLoc)))
+	if len(capped.Error()) > maxErrorTotalBytes {
+		t.Errorf("boundError len = %d > %d", len(capped.Error()), maxErrorTotalBytes)
 	}
 
 	// Schema validation errors wrap *jsonschema.ValidationError.
@@ -228,26 +363,57 @@ func TestDefaultsAndLimitsAndHostresLeaseRequest(t *testing.T) {
 		t.Errorf("RejectIfPaused = true, want default false")
 	}
 
-	// Hostres lease request: null or absent wait_timeout_s accepted; integer rejected.
-	for _, body := range []string{
-		`{"request_id":"req-1","class":"work","cpu_tokens":1,"mem_mib":1024,"gpu":"none","wait_timeout_s":null}`,
-		`{"request_id":"req-1","class":"work","cpu_tokens":1,"mem_mib":1024,"gpu":"none"}`,
-	} {
-		lr, err := Decode("faro/common.v1#/$defs/hostres_lease_request", []byte(body))
-		if err != nil {
-			t.Errorf("hostres_lease_request rejected valid %s: %v", body, err)
-			continue
-		}
-		out, err := json.Marshal(lr)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Decode("faro/common.v1#/$defs/hostres_lease_request", out); err != nil {
-			t.Errorf("hostres_lease_request rejected its own marshaled output %s: %v", out, err)
+	// Nonzero schema default (R1-14): config.v1 hostres.session_ttl_s defaults to 300 when omitted.
+	cfgMap := loadConfigExample(t)
+	hostresMap := cfgMap["hostres"].(map[string]any)
+	delete(hostresMap, "session_ttl_s")
+	cfgData, err := json.Marshal(cfgMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgVal, err := Decode("faro/config.v1", cfgData)
+	if err != nil {
+		t.Fatalf("Decode config without session_ttl_s: %v", err)
+	}
+	cfg := cfgVal.(*contract.Config)
+	if cfg.Hostres.SessionTtlS != 300 {
+		t.Errorf("Hostres.SessionTtlS = %d, want default 300", cfg.Hostres.SessionTtlS)
+	}
+
+	// Faro endpoint forms through config decoder (R1-4).
+	for _, badEndpoint := range []string{"ftp://host/path", "unix:relative"} {
+		badCfg := loadConfigExample(t)
+		badCfg["hostres"].(map[string]any)["endpoint"] = badEndpoint
+		raw, _ := json.Marshal(badCfg)
+		if _, err := Decode("faro/config.v1", raw); err == nil {
+			t.Errorf("config decoder accepted invalid endpoint %q", badEndpoint)
 		}
 	}
-	if _, err := Decode("faro/common.v1#/$defs/hostres_lease_request", []byte(`{"request_id":"req-1","class":"work","cpu_tokens":1,"mem_mib":1024,"gpu":"none","wait_timeout_s":0}`)); err == nil {
-		t.Error("hostres_lease_request accepted integer wait_timeout_s")
+
+	// Hostres lease request (R1-3): explicit wait_timeout_s: null required, marshaled explicitly,
+	// and omission or integer rejected.
+	const explicitNullBody = `{"request_id":"req-1","class":"work","cpu_tokens":1,"mem_mib":1024,"gpu":"none","wait_timeout_s":null}`
+	lr, err := Decode("faro/common.v1#/$defs/hostres_lease_request", []byte(explicitNullBody))
+	if err != nil {
+		t.Fatalf("hostres_lease_request rejected valid %s: %v", explicitNullBody, err)
+	}
+	out, err := json.Marshal(lr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), `"wait_timeout_s":null`) {
+		t.Errorf("marshaled hostres_lease_request omitted explicit null wait_timeout_s: %s", out)
+	}
+	if _, err := Decode("faro/common.v1#/$defs/hostres_lease_request", out); err != nil {
+		t.Errorf("hostres_lease_request rejected its own marshaled output %s: %v", out, err)
+	}
+	for _, bad := range []string{
+		`{"request_id":"req-1","class":"work","cpu_tokens":1,"mem_mib":1024,"gpu":"none"}`,
+		`{"request_id":"req-1","class":"work","cpu_tokens":1,"mem_mib":1024,"gpu":"none","wait_timeout_s":0}`,
+	} {
+		if _, err := Decode("faro/common.v1#/$defs/hostres_lease_request", []byte(bad)); err == nil {
+			t.Errorf("hostres_lease_request accepted invalid %s", bad)
+		}
 	}
 
 	// Deep nesting rejected.
@@ -268,4 +434,3 @@ func TestDefaultsAndLimitsAndHostresLeaseRequest(t *testing.T) {
 		t.Errorf("want (nil, err), got (%T, %v)", got, err)
 	}
 }
-

@@ -24,6 +24,12 @@
       "maximum": 9223372036854775807,
       "description": "Assigned by the single writer, strictly increasing. Orders events, FIFO ties, cursors and fencing tokens."
     },
+    "int64": {
+      "type": "integer",
+      "minimum": -9223372036854775808,
+      "maximum": 9223372036854775807,
+      "description": "Signed 64-bit integer."
+    },
     "key": {
       "type": "string",
       "minLength": 1,
@@ -679,11 +685,17 @@
           ]
         },
         "exit_code": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "maximum": 9223372036854775807
+          "anyOf": [
+            {
+              "$ref": "#/$defs/int64",
+              "type": "integer",
+              "minimum": -9223372036854775808,
+              "maximum": 9223372036854775807
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "terminal_event": {
           "type": "boolean"
@@ -739,6 +751,9 @@
           "$ref": "https://hostres.invalid/contracts/v1/lease-request.schema.json"
         }
       ],
+      "required": [
+        "wait_timeout_s"
+      ],
       "properties": {
         "class": {
           "$ref": "#/$defs/hostres_class"
@@ -750,7 +765,7 @@
           "type": "null"
         }
       },
-      "description": "The pinned hostres lease-request narrowed by faro: class work, gpu none|exclusive, wait_timeout_s null or absent (wait without bound). Built once by core with request_id = start_job command id, stored before the first submit, replayed byte for byte (X-12)."
+      "description": "The pinned hostres lease-request narrowed by faro: class work, gpu none|exclusive, wait_timeout_s explicit null (wait without bound). Built once by core with request_id = start_job command id, stored before the first submit, replayed byte for byte (X-12)."
     },
     "hostres_lease_ref": {
       "type": "object",

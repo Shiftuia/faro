@@ -8,6 +8,12 @@ if [[ -n "$gen_out" ]]; then
   exit 1
 fi
 git diff --exit-code contract/ contracts/wire/
+untracked="$(git ls-files --others -- contract/ contracts/wire/)"
+if [[ -n "$untracked" ]]; then
+  printf '%s\n' "$untracked" >&2
+  echo "FAIL: make contracts produced untracked outputs" >&2
+  exit 1
+fi
 
 go vet ./...
 golangci-lint run

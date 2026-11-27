@@ -104,7 +104,6 @@
         "contract",
         "tenant_token_file",
         "sessions_file",
-        "session_ttl_s",
         "timeout_s",
         "alert_after_s"
       ],

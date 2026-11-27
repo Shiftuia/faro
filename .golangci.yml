@@ -76,6 +76,13 @@ linters:
             - pkg: github.com/Shiftuia/faro/contract/decode
               desc: "ADR-0005: contract types must not import contract/decode"
     exhaustive:
-      default-signifies-exhaustive: true
+      default-signifies-exhaustive: false
   exclusions:
     generated: disable
+    rules:
+      # acceptance/step1/openapi_test.go switches on external yaml.v3.Kind without
+      # ScalarNode/AliasNode; acceptance/ is read-only in implementation runs.
+      - path: acceptance/step1/openapi_test\.go
+        linters:
+          - exhaustive
+        text: yaml\.ScalarNode

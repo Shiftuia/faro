@@ -1,6 +1,7 @@
 // Command contractgen generates the validator-free contract models package from contracts/*.v1.json
 // using the pinned go-jsonschema tool, maps hostres $ids to github.com/Shiftuia/hostres/contractv1/types,
-// and emits agent-facing wire copies under contracts/wire/ (ADR-0003, ADR-0005).
+// emits the kind->payload decoder registry in contract/decode/registry_gen.go, and writes
+// agent-facing wire copies under contracts/wire/ (ADR-0003, ADR-0005).
 package main
 
 import (
@@ -13,6 +14,7 @@ import (
 	"go/parser"
 	"go/printer"
 	"go/token"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -22,8 +24,10 @@ import (
 )
 
 const (
-	hostresTypesPkg = "github.com/Shiftuia/hostres/contractv1/types"
-	reqNullMarker   = "[faro:reqnull]"
+	hostresTypesPkg     = "github.com/Shiftuia/hostres/contractv1/types"
+	reqNullMarker       = "[faro:reqnull]"
+	payloadMarkerPrefix = "[faro:payload="
+	payloadMarkerSuffix = "]"
 )
 
 var rootTypeNames = map[string]string{
@@ -61,6 +65,76 @@ var wireAllowedKeywords = map[string]bool{
 	"description":          true,
 }
 
+type payloadSpec struct {
+	SchemaKey string
+}
+
+const decimalModelSource = `
+// Decimal preserves a schema-validated JSON number literal verbatim and marshals as a JSON number.
+type Decimal string
+
+// String returns the exact decimal literal.
+func (d Decimal) String() string { return string(d) }
+
+type decimalError string
+
+func (e decimalError) Error() string { return string(e) }
+
+// MarshalJSON emits the decimal literal as a JSON number without importing encoding/json.
+func (d Decimal) MarshalJSON() ([]byte, error) {
+	if !isValidJSONNumber(string(d)) {
+		return nil, decimalError("contract.Decimal: invalid JSON number literal")
+	}
+	return []byte(d), nil
+}
+
+func isValidJSONNumber(s string) bool {
+	n := len(s)
+	if n == 0 {
+		return false
+	}
+	i := 0
+	if s[i] == '-' {
+		i++
+		if i >= n {
+			return false
+		}
+	}
+	if s[i] == '0' {
+		i++
+	} else if s[i] >= '1' && s[i] <= '9' {
+		i++
+		for i < n && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+	} else {
+		return false
+	}
+	if i < n && s[i] == '.' {
+		i++
+		if i >= n || s[i] < '0' || s[i] > '9' {
+			return false
+		}
+		for i < n && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+	}
+	if i < n && (s[i] == 'e' || s[i] == 'E') {
+		i++
+		if i < n && (s[i] == '+' || s[i] == '-') {
+			i++
+		}
+		if i >= n || s[i] < '0' || s[i] > '9' {
+			return false
+		}
+		for i < n && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+	}
+	return i == n
+}
+`
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "contractgen: %v\n", err)
@@ -73,13 +147,18 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	payloadSpecs, err := collectPayloadSpecs(schemas)
+	if err != nil {
+		return err
+	}
 	if err := generateWireCopies(schemas, filepath.Join("contracts", "wire")); err != nil {
 		return err
 	}
-	if err := generateModels(schemas); err != nil {
+	payloadTypes, err := generateModels(schemas)
+	if err != nil {
 		return err
 	}
-	return nil
+	return generatePayloadRegistry(payloadSpecs, payloadTypes, filepath.Join("contract", "decode", "registry_gen.go"))
 }
 
 func loadFaroSchemas(dir string) (map[string]map[string]any, error) {
@@ -96,9 +175,14 @@ func loadFaroSchemas(dir string) (map[string]map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
 		var doc map[string]any
-		if err := json.Unmarshal(raw, &doc); err != nil {
+		if err := dec.Decode(&doc); err != nil {
 			return nil, fmt.Errorf("parse %s: %w", e.Name(), err)
+		}
+		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("parse %s: trailing data after JSON object", e.Name())
 		}
 		out[e.Name()] = doc
 	}
@@ -106,6 +190,70 @@ func loadFaroSchemas(dir string) (map[string]map[string]any, error) {
 		return nil, errors.New("no *.v1.json schemas found in contracts/")
 	}
 	return out, nil
+}
+
+// collectPayloadSpecs validates exact parity between $defs/kind enum and $defs/payload
+// for event.v1.json and command.v1.json (ADR-0003 §5, review 0005 R1-6).
+func collectPayloadSpecs(schemas map[string]map[string]any) ([]payloadSpec, error) {
+	sources := []struct {
+		file     string
+		idPrefix string
+	}{
+		{"command.v1.json", "faro/command.v1"},
+		{"event.v1.json", "faro/event.v1"},
+	}
+	var specs []payloadSpec
+	for _, src := range sources {
+		doc, ok := schemas[src.file]
+		if !ok {
+			return nil, fmt.Errorf("missing schema %s", src.file)
+		}
+		defs, ok := doc["$defs"].(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("%s: missing $defs", src.file)
+		}
+		kindDef, ok := defs["kind"].(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("%s: missing $defs/kind", src.file)
+		}
+		rawEnum, ok := kindDef["enum"].([]any)
+		if !ok || len(rawEnum) == 0 {
+			return nil, fmt.Errorf("%s: missing or empty $defs/kind/enum", src.file)
+		}
+		enumSet := make(map[string]bool, len(rawEnum))
+		for _, item := range rawEnum {
+			s, ok := item.(string)
+			if !ok || s == "" {
+				return nil, fmt.Errorf("%s: non-string entry in $defs/kind/enum", src.file)
+			}
+			snake := strings.ReplaceAll(s, ".", "_")
+			if enumSet[snake] {
+				return nil, fmt.Errorf("%s: duplicate kind %q", src.file, s)
+			}
+			enumSet[snake] = true
+		}
+		payloadDefs, ok := defs["payload"].(map[string]any)
+		if !ok || len(payloadDefs) == 0 {
+			return nil, fmt.Errorf("%s: missing or empty $defs/payload", src.file)
+		}
+		for _, snake := range slices.Sorted(maps.Keys(enumSet)) {
+			if _, exists := payloadDefs[snake]; !exists {
+				return nil, fmt.Errorf("%s: kind %q has no matching $defs/payload/%s", src.file, snake, snake)
+			}
+			specs = append(specs, payloadSpec{
+				SchemaKey: src.idPrefix + "#/$defs/payload/" + snake,
+			})
+		}
+		for _, defName := range slices.Sorted(maps.Keys(payloadDefs)) {
+			if !enumSet[defName] {
+				return nil, fmt.Errorf("%s: $defs/payload/%s has no matching kind in $defs/kind/enum", src.file, defName)
+			}
+		}
+	}
+	slices.SortFunc(specs, func(a, b payloadSpec) int {
+		return strings.Compare(a.SchemaKey, b.SchemaKey)
+	})
+	return specs, nil
 }
 
 // ---------------------------------------------------------------- wire copies
@@ -209,6 +357,14 @@ func cloneJSON(v any) any {
 	}
 }
 
+func prependDescriptionMarker(node map[string]any, marker string) {
+	if desc, _ := node["description"].(string); desc != "" {
+		node["description"] = marker + " " + desc
+	} else {
+		node["description"] = marker
+	}
+}
+
 func stageSchema(name string, orig map[string]any) map[string]any {
 	doc := cloneJSON(orig).(map[string]any)
 
@@ -241,11 +397,13 @@ func stageSchema(name string, orig map[string]any) map[string]any {
 			defs["event_derived_kind"] = dk
 			delete(defs, "derived_kind")
 		}
-		// Promote nested payload defs to top-level $defs so go-jsonschema generates a struct for each.
+		// Promote nested payload defs to top-level $defs so go-jsonschema generates a struct for each,
+		// and tag each with its registry key so post-processing records the exact generated Go type.
 		if payloadDefs, ok := defs["payload"].(map[string]any); ok {
 			for k, v := range payloadDefs {
 				if m, ok := v.(map[string]any); ok {
 					delete(m, "allOf")
+					prependDescriptionMarker(m, payloadMarkerPrefix+"faro/event.v1#/$defs/payload/"+k+payloadMarkerSuffix)
 				}
 				defs["event_payload_"+k] = v
 			}
@@ -268,6 +426,9 @@ func stageSchema(name string, orig map[string]any) map[string]any {
 		}
 		if payloadDefs, ok := defs["payload"].(map[string]any); ok {
 			for k, v := range payloadDefs {
+				if m, ok := v.(map[string]any); ok {
+					prependDescriptionMarker(m, payloadMarkerPrefix+"faro/command.v1#/$defs/payload/"+k+payloadMarkerSuffix)
+				}
 				defs["command_payload_"+k] = v
 			}
 			delete(defs, "payload")
@@ -371,15 +532,28 @@ func normalizeForCodegen(node any, mapLevel bool) {
 			}
 			return
 		}
+		// Strip redundant sibling validation keywords alongside $ref in the staged copy
+		// so go-jsonschema resolves the $ref cleanly without warnings.
+		if _, hasRef := v["$ref"].(string); hasRef {
+			delete(v, "type")
+			delete(v, "minimum")
+			delete(v, "maximum")
+		}
 		if _, hasType := v["type"]; !hasType {
 			if isStringEnum(v) {
 				v["type"] = "string"
 			} else if c, hasConst := v["const"]; hasConst {
-				switch c.(type) {
+				switch cv := c.(type) {
 				case string:
 					v["type"] = "string"
 				case bool:
 					v["type"] = "boolean"
+				case json.Number:
+					if strings.ContainsAny(string(cv), ".eE") {
+						v["type"] = "number"
+					} else {
+						v["type"] = "integer"
+					}
 				case float64:
 					v["type"] = "integer"
 				}
@@ -464,10 +638,10 @@ func normalizeForCodegen(node any, mapLevel bool) {
 	}
 }
 
-func generateModels(schemas map[string]map[string]any) error {
+func generateModels(schemas map[string]map[string]any) (map[string]string, error) {
 	tmpDir, err := os.MkdirTemp("", "faro-contractgen-*")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
@@ -477,11 +651,11 @@ func generateModels(schemas map[string]map[string]any) error {
 		staged := stageSchema(name, schemas[name])
 		data, err := json.MarshalIndent(staged, "", "  ")
 		if err != nil {
-			return fmt.Errorf("marshal staged %s: %w", name, err)
+			return nil, fmt.Errorf("marshal staged %s: %w", name, err)
 		}
 		p := filepath.Join(tmpDir, name)
 		if err := os.WriteFile(p, data, 0o600); err != nil {
-			return err
+			return nil, err
 		}
 		schemaPaths = append(schemaPaths, p)
 		if rootType, ok := rootTypeNames[name]; ok {
@@ -510,38 +684,41 @@ func generateModels(schemas map[string]map[string]any) error {
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &outBuf
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("go-jsonschema failed: %w\n%s", err, outBuf.String())
+		return nil, fmt.Errorf("go-jsonschema failed: %w\n%s", err, outBuf.String())
 	}
 	if len(bytes.TrimSpace(outBuf.Bytes())) > 0 {
-		return fmt.Errorf("go-jsonschema produced warnings:\n%s", outBuf.String())
+		return nil, fmt.Errorf("go-jsonschema produced warnings:\n%s", outBuf.String())
 	}
 
 	if err := os.MkdirAll("contract", 0o755); err != nil {
-		return err
+		return nil, err
 	}
 	return postProcessGeneratedFile(rawOut, filepath.Join("contract", "types_gen.go"))
 }
 
 // ---------------------------------------------------------------- AST post-processing
 
-func postProcessGeneratedFile(srcPath, dstPath string) error {
+func postProcessGeneratedFile(srcPath, dstPath string) (map[string]string, error) {
 	src, err := os.ReadFile(srcPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, srcPath, src, parser.ParseComments)
 	if err != nil {
-		return fmt.Errorf("parse generated Go: %w", err)
+		return nil, fmt.Errorf("parse generated Go: %w", err)
 	}
 	if len(file.Imports) > 0 {
-		return fmt.Errorf("go-jsonschema emitted %d unexpected imports (must stay zero-import before hostres leaf)", len(file.Imports))
+		return nil, fmt.Errorf("go-jsonschema emitted %d unexpected imports (must stay zero-import before hostres leaf)", len(file.Imports))
 	}
 
 	// Build comment map before modifying AST nodes so comments stay attached to their declarations.
 	cmap := ast.NewCommentMap(fset, file, file.Comments)
 
-	// Rewrite placeholder types to hostres leaf types and strip ,omitzero on required-nullable fields.
+	payloadTypes := make(map[string]string)
+
+	// Rewrite placeholder types to hostres leaf types, UsageCostUSD to *Decimal, Int64 to int64,
+	// record payload schema key -> Go type mappings, and strip ,omitzero on required-nullable fields.
 	for _, decl := range file.Decls {
 		gd, ok := decl.(*ast.GenDecl)
 		if !ok || gd.Tok != token.TYPE {
@@ -551,6 +728,14 @@ func postProcessGeneratedFile(srcPath, dstPath string) error {
 			ts, ok := spec.(*ast.TypeSpec)
 			if !ok {
 				continue
+			}
+			for _, cg := range []*ast.CommentGroup{gd.Doc, ts.Doc} {
+				if key, found := extractAndStripPayloadMarker(cg); found {
+					if prev, dup := payloadTypes[key]; dup {
+						return nil, fmt.Errorf("duplicate payload type for %s: %s and %s", key, prev, ts.Name.Name)
+					}
+					payloadTypes[key] = ts.Name.Name
+				}
 			}
 			switch ts.Name.Name {
 			case "HostresLeaseRequest":
@@ -568,6 +753,14 @@ func postProcessGeneratedFile(srcPath, dstPath string) error {
 						Sel: &ast.Ident{NamePos: ts.Name.End(), Name: "UsageSummary"},
 					},
 				}
+			case "UsageCostUSD":
+				ts.Assign = ts.Name.End()
+				ts.Type = &ast.StarExpr{
+					Star: ts.Name.End(),
+					X:    &ast.Ident{NamePos: ts.Name.End(), Name: "Decimal"},
+				}
+			case "Int64":
+				ts.Type = &ast.Ident{NamePos: ts.Name.End(), Name: "int64"}
 			default:
 				if st, ok := ts.Type.(*ast.StructType); ok {
 					cleanStructFields(st, cmap)
@@ -576,12 +769,13 @@ func postProcessGeneratedFile(srcPath, dstPath string) error {
 		}
 	}
 
-	// Strip any leftover [faro:reqnull] markers copied onto type-level or free comments,
+	// Strip any leftover [faro:reqnull] or [faro:payload=...] markers copied onto comments,
 	// dropping any CommentGroup that becomes empty so CommentGroup.Pos() never panics.
 	for node, groups := range cmap {
 		var keptGroups []*ast.CommentGroup
 		for _, cg := range groups {
 			hasAndStripReqNullMarker(cg)
+			extractAndStripPayloadMarker(cg)
 			if len(cg.List) > 0 {
 				keptGroups = append(keptGroups, cg)
 			}
@@ -614,21 +808,62 @@ func postProcessGeneratedFile(srcPath, dstPath string) error {
 	}
 	file.Decls = append([]ast.Decl{impDecl}, file.Decls...)
 
-	// Replace generated header comment cleanly.
+	// Replace generated header comment cleanly and append the zero-import Decimal model type.
 	var body bytes.Buffer
 	if err := printer.Fprint(&body, fset, file); err != nil {
-		return fmt.Errorf("print AST: %w", err)
+		return nil, fmt.Errorf("print AST: %w", err)
 	}
-	// Strip go-jsonschema's top header line and replace with a clear header.
 	text := body.String()
 	if idx := strings.Index(text, "package contract"); idx >= 0 {
 		text = "// Code generated by github.com/atombender/go-jsonschema and internal/contractgen; DO NOT EDIT.\n\n" +
 			"// Package contract holds faro's validator-free generated data models and typed enums (ADR-0003, ADR-0005).\n" +
-			text[idx:]
+			text[idx:] + decimalModelSource
 	}
 	formatted, err := format.Source([]byte(text))
 	if err != nil {
+		return nil, fmt.Errorf("format %s: %w", dstPath, err)
+	}
+	if err := os.WriteFile(dstPath, formatted, 0o644); err != nil {
+		return nil, err
+	}
+	return payloadTypes, nil
+}
+
+func generatePayloadRegistry(specs []payloadSpec, payloadTypes map[string]string, dstPath string) error {
+	if len(specs) == 0 {
+		return errors.New("no payload specs collected from schemas")
+	}
+	seenType := make(map[string]string, len(specs))
+	var buf bytes.Buffer
+	buf.WriteString("// Code generated by internal/contractgen; DO NOT EDIT.\n\n")
+	buf.WriteString("package decode\n\n")
+	buf.WriteString("import \"github.com/Shiftuia/faro/contract\"\n\n")
+	buf.WriteString("var generatedPayloadDecoders = map[string]boundedDecoder{\n")
+	for _, spec := range specs {
+		goType, ok := payloadTypes[spec.SchemaKey]
+		if !ok || goType == "" {
+			return fmt.Errorf("payload schema %s has no generated Go type in contract/types_gen.go", spec.SchemaKey)
+		}
+		if prev, dup := seenType[goType]; dup {
+			return fmt.Errorf("payload schemas %s and %s map to the same Go type contract.%s", prev, spec.SchemaKey, goType)
+		}
+		seenType[goType] = spec.SchemaKey
+		fmt.Fprintf(&buf, "\t%q: makeBoundedDecoder[contract.%s](%q),\n", spec.SchemaKey, goType, spec.SchemaKey)
+	}
+	buf.WriteString("}\n")
+	if len(payloadTypes) != len(specs) {
+		for _, k := range slices.Sorted(maps.Keys(payloadTypes)) {
+			if !slices.ContainsFunc(specs, func(s payloadSpec) bool { return s.SchemaKey == k }) {
+				return fmt.Errorf("generated payload type contract.%s for %s has no matching kind in schema", payloadTypes[k], k)
+			}
+		}
+	}
+	formatted, err := format.Source(buf.Bytes())
+	if err != nil {
 		return fmt.Errorf("format %s: %w", dstPath, err)
+	}
+	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
+		return err
 	}
 	return os.WriteFile(dstPath, formatted, 0o644)
 }
@@ -649,6 +884,41 @@ func cleanStructFields(st *ast.StructType, cmap ast.CommentMap) {
 			}
 		}
 	}
+}
+
+func extractAndStripPayloadMarker(cg *ast.CommentGroup) (string, bool) {
+	if cg == nil {
+		return "", false
+	}
+	key := ""
+	found := false
+	var kept []*ast.Comment
+	for _, c := range cg.List {
+		start := strings.Index(c.Text, payloadMarkerPrefix)
+		if start < 0 {
+			kept = append(kept, c)
+			continue
+		}
+		rest := c.Text[start+len(payloadMarkerPrefix):]
+		end := strings.Index(rest, payloadMarkerSuffix)
+		if end < 0 {
+			kept = append(kept, c)
+			continue
+		}
+		key = rest[:end]
+		found = true
+		marker := c.Text[start : start+len(payloadMarkerPrefix)+end+len(payloadMarkerSuffix)]
+		cleaned := strings.ReplaceAll(c.Text, marker+" ", "")
+		cleaned = strings.ReplaceAll(cleaned, marker, "")
+		if strings.TrimSpace(strings.TrimPrefix(cleaned, "//")) != "" {
+			c.Text = cleaned
+			kept = append(kept, c)
+		}
+	}
+	if found {
+		cg.List = kept
+	}
+	return key, found
 }
 
 func hasAndStripReqNullMarker(cg *ast.CommentGroup) bool {

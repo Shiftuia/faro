@@ -3,6 +3,7 @@ package decode
 import (
 	"errors"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,6 +52,9 @@ func isDateTime(s string) bool {
 		if !isDigit(s[i]) {
 			return false
 		}
+	}
+	if s[0] == '0' && s[1] == '0' && s[2] == '0' && s[3] == '0' {
+		return false
 	}
 	fracEnd := len(s) - 1
 	if fracEnd > 19 {
@@ -200,13 +204,59 @@ func isURI(s string) bool {
 	return len(hier) > 0 && !strings.ContainsAny(hier, "[]")
 }
 
+func isValidPort(port string) bool {
+	if len(port) == 0 || len(port) > 5 || !isAllDigits(port) {
+		return false
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n >= 1 && n <= 65535
+}
+
+func isValidHostPort(hp string) bool {
+	if strings.HasPrefix(hp, "[") {
+		closeIdx := strings.IndexByte(hp, ']')
+		if closeIdx <= 1 || !isIPLiteral(hp[1:closeIdx]) {
+			return false
+		}
+		rest := hp[closeIdx+1:]
+		return len(rest) > 1 && rest[0] == ':' && isValidPort(rest[1:])
+	}
+	host, port, ok := strings.Cut(hp, ":")
+	if !ok || host == "" || strings.Contains(port, ":") || !isValidPort(port) {
+		return false
+	}
+	if addr, err := netip.ParseAddr(host); err == nil && addr.Is4() {
+		return true
+	}
+	return isHostname(host)
+}
+
+// isFaroEndpoint checks faro's config.hostres.endpoint forms: `unix:///abs/path`
+// or `http://host:port`, without regex (common.v1#/$defs/endpoint, review 0005 R1-4).
+func isFaroEndpoint(s string) bool {
+	if !isURI(s) || strings.ContainsAny(s, "?#") {
+		return false
+	}
+	if after, ok := strings.CutPrefix(s, "unix:///"); ok {
+		return len(after) > 0
+	}
+	if after, ok := strings.CutPrefix(s, "http://"); ok {
+		if len(after) == 0 || strings.ContainsAny(after, "/@") {
+			return false
+		}
+		return isValidHostPort(after)
+	}
+	return false
+}
+
 func registerProjectFormats(c *jsonschema.Compiler) {
 	for name, check := range map[string]func(string) bool{
-		"uuid":      isUUID,
-		"uuidv7":    isUUIDv7,
-		"date-time": isDateTime,
-		"hostname":  isHostname,
-		"uri":       isURI,
+		"uuid":          isUUID,
+		"uuidv7":        isUUIDv7,
+		"date-time":     isDateTime,
+		"hostname":      isHostname,
+		"uri":           isURI,
+		"faro-endpoint": isFaroEndpoint,
 	} {
 		fn := check
 		errInvalid := errors.New("invalid " + name)

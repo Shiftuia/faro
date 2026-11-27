@@ -237,7 +237,8 @@ const CommandKindSendNotification CommandKind = "send_notification"
 const CommandKindStartJob CommandKind = "start_job"
 const CommandKindStopJob CommandKind = "stop_job"
 
-// GC (FR-83: CLI logs, run dirs, workspaces, temp dirs) or online backup (FR-82).
+// GC (FR-83: CLI
+// logs, run dirs, workspaces, temp dirs) or online backup (FR-82).
 type CommandPayloadRunMaintenance struct {
 	// Kind corresponds to the JSON schema field "kind".
 	Kind MaintenanceKind `json:"kind"`
@@ -252,7 +253,8 @@ const CommandPayloadRunMaintenanceTriggerOperator CommandPayloadRunMaintenanceTr
 const CommandPayloadRunMaintenanceTriggerPreMigration CommandPayloadRunMaintenanceTrigger = "pre_migration"
 const CommandPayloadRunMaintenanceTriggerSchedule CommandPayloadRunMaintenanceTrigger = "schedule"
 
-// Built by the pure notify.For(input, derived). At-least-once.
+// Built by the
+// pure notify.For(input, derived). At-least-once.
 type CommandPayloadSendNotification struct {
 	// The event rendered; gate and alert ids are read from it.
 	AboutEventID UUID `json:"about_event_id"`
@@ -274,20 +276,22 @@ type CommandPayloadSendNotificationAdapter string
 
 const CommandPayloadSendNotificationAdapterDiscord CommandPayloadSendNotificationAdapter = "discord"
 
-// Run one stage run through the Worker. A later attempt recovers before it
-// relaunches (ADR-0001 §13).
+// Run one stage run
+// through the Worker. A later attempt recovers before it relaunches (ADR-0001
+// §13).
 type CommandPayloadStartJob struct {
 	// Job corresponds to the JSON schema field "job".
 	Job Job `json:"job"`
 }
 
-// Dispatchable while the run's start_job is in flight. Aborts Prepare. If a
-// prepared run dir exists and the run has no started_at, it first resolves the
-// lease and writes its id to lease.json (lease id there; else replay in the same
-// live session; else, the session ended, the lookup by request with its secret),
-// and only then reports `stage_run.started {recovered}` with that ref (G-1, V-3,
-// V-4). It ends the lease without ever replaying in a newer session (G-2), stops
-// the unit, then reports stage_run.ended.
+// Dispatchable while the
+// run's start_job is in flight. Aborts Prepare. If a prepared run dir exists and
+// the run has no started_at, it first resolves the lease and writes its id to
+// lease.json (lease id there; else replay in the same live session; else, the
+// session ended, the lookup by request with its secret), and only then reports
+// `stage_run.started {recovered}` with that ref (G-1, V-3, V-4). It ends the lease
+// without ever replaying in a newer session (G-2), stops the unit, then reports
+// stage_run.ended.
 type CommandPayloadStopJob struct {
 	// Cause corresponds to the JSON schema field "cause".
 	Cause StopCause `json:"cause"`
@@ -449,7 +453,7 @@ type ConfigHostres struct {
 	Endpoint Endpoint `json:"endpoint"`
 
 	// SessionTtlS corresponds to the JSON schema field "session_ttl_s".
-	SessionTtlS int `json:"session_ttl_s"`
+	SessionTtlS int `json:"session_ttl_s,omitzero"`
 
 	// 0600, temp + rename + fsync: {current, retiring[]} sessions with secrets (G-2,
 	// ADR-0001 §9).
@@ -909,8 +913,8 @@ type EventPayloadAlertCleared struct {
 	AlertID UUID `json:"alert_id"`
 }
 
-// From the health checker for a stateful condition; it raises alert.cleared when
-// the condition ends.
+// From the health checker
+// for a stateful condition; it raises alert.cleared when the condition ends.
 type EventPayloadAlertRaised struct {
 	// AlertID corresponds to the JSON schema field "alert_id".
 	AlertID UUID `json:"alert_id"`
@@ -930,7 +934,8 @@ type EventPayloadAlertRaisedSeverity string
 const EventPayloadAlertRaisedSeverityAlert EventPayloadAlertRaisedSeverity = "alert"
 const EventPayloadAlertRaisedSeverityWarning EventPayloadAlertRaisedSeverity = "warning"
 
-// Result of run_maintenance or send_notification. core/ops then emits the next
+// Result of
+// run_maintenance or send_notification. core/ops then emits the next
 // run_maintenance of that kind with not_before = ts + interval.
 type EventPayloadCommandFinished struct {
 	// CommandID corresponds to the JSON schema field "command_id".
@@ -988,7 +993,8 @@ type EventPayloadConfigApplied struct {
 	WorkTypes []WorkTypeRef `json:"work_types"`
 }
 
-// An input that Apply refused; nothing else changed (fail closed).
+// An input that Apply
+// refused; nothing else changed (fail closed).
 type EventPayloadEventRejected struct {
 	Detail *Label `json:"detail"`
 
@@ -999,8 +1005,9 @@ type EventPayloadEventRejected struct {
 	RejectedKind string `json:"rejected_kind"`
 }
 
-// A human answer, or a Schedule decision (actor system) applying the default of a
-// gate whose deadline passed (no timer rows).
+// A human answer, or a
+// Schedule decision (actor system) applying the default of a gate whose deadline
+// passed (no timer rows).
 type EventPayloadGateAnswered struct {
 	ExtendBudgetS *int `json:"extend_budget_s"`
 
@@ -1064,8 +1071,9 @@ type EventPayloadGateOpenedAllowedActorsElem string
 const EventPayloadGateOpenedAllowedActorsElemDima EventPayloadGateOpenedAllowedActorsElem = "dima"
 const EventPayloadGateOpenedAllowedActorsElemRandy EventPayloadGateOpenedAllowedActorsElem = "randy"
 
-// One hostres warning/alert event, notified once and never an open alert (G-13).
-// Key `hostres:<host_id>:<event_id>`. The engine sets the hostres_cursor row to
+// One hostres
+// warning/alert event, notified once and never an open alert (G-13). Key
+// `hostres:<host_id>:<event_id>`. The engine sets the hostres_cursor row to
 // (instance_id, seq) in the same transaction; info events advance that row without
 // an event.
 type EventPayloadHostresEventImported struct {
@@ -1073,8 +1081,8 @@ type EventPayloadHostresEventImported struct {
 	Event HostresEventRef `json:"event"`
 }
 
-// Schedule decision `admit`: waiting → starting + start_job (with the lease
-// request built here).
+// Schedule decision
+// `admit`: waiting → starting + start_job (with the lease request built here).
 type EventPayloadStageRunAdmitted struct {
 	// The repo lease this run takes; its fencing token is this event's
 	// envelope seq, set by Apply, not carried here (G-8).
@@ -1131,15 +1139,16 @@ type EventPayloadStageRunCreatedInputsGateAnswer struct {
 	Reason *ReasonText `json:"reason"`
 }
 
-// The one terminal report, sent only once the unit is inactive (X-3). Accepted
-// from starting, running or stopping. In its transaction every other open outbox
-// row of the run closes: the reporting command `done`, the rest `cancelled` by
-// this event (G-1); the repo lease frees. A failure ladder retry derives the next
-// stage_run.created at once, with retry_after for limit and transient (G-5). A
-// recorded cancel (stop_cause = cancel, or the task's pending_intent = cancel)
-// takes precedence: the run's actual state, result or failure is stored, the task
-// becomes cancelled, and no successor, retry or gate is derived (V-11). Lease
-// usage is not here: it arrives by stage_run.lease_observed (G-10).
+// The one terminal
+// report, sent only once the unit is inactive (X-3). Accepted from starting,
+// running or stopping. In its transaction every other open outbox row of the run
+// closes: the reporting command `done`, the rest `cancelled` by this event (G-1);
+// the repo lease frees. A failure ladder retry derives the next stage_run.created
+// at once, with retry_after for limit and transient (G-5). A recorded cancel
+// (stop_cause = cancel, or the task's pending_intent = cancel) takes precedence:
+// the run's actual state, result or failure is stored, the task becomes cancelled,
+// and no successor, retry or gate is derived (V-11). Lease usage is not here: it
+// arrives by stage_run.lease_observed (G-10).
 type EventPayloadStageRunEnded struct {
 	Failure *EventPayloadStageRunEndedFailure `json:"failure"`
 
@@ -1166,7 +1175,7 @@ type EventPayloadStageRunEndedFailure struct {
 
 	// Unit ExecMainStatus; 69/77/2 from hostres exec are mapped by
 	// ADR-0004 §1 (G-6).
-	ExitCode *int `json:"exit_code"`
+	ExitCode *Int64 `json:"exit_code"`
 
 	HTTPStatus *int `json:"http_status"`
 
@@ -1203,8 +1212,9 @@ type EventPayloadStageRunEndedResult struct {
 
 type EventPayloadStageRunEndedResultBody map[string]interface{}
 
-// From the leases component: a submit reply, a long-poll change, or a GET of the
-// lease view, never a hostres event payload (an event only triggers the GET, V-2);
+// From the
+// leases component: a submit reply, a long-poll change, or a GET of the lease
+// view, never a hostres event payload (an event only triggers the GET, V-2);
 // idempotency key `lease:<history_gen>:<lease_id>:<rev>`. Accepted in every run
 // state for the run's own lease: the projection is stored if (history_gen, rev) is
 // higher than the stored pair, so after a restore the first re-read view is the
@@ -1221,14 +1231,15 @@ type EventPayloadStageRunLeaseObserved struct {
 	Lease HostresLease `json:"lease"`
 }
 
-// What Prepare made, read back from the run dir. Accepted once per run, in
-// `starting` or `stopping`; causation = the start_job attempt, or the stop_job
-// that found a prepared run with started_at null (G-1), so no metadata stays NULL.
-// Recover never sends it for a run that already has started_at (G-1).
-// hostres_lease is the resolved ref: the sender learns the lease id (from
-// lease.json, a replay in the same live session, or the lookup by request in an
-// ended one) and writes it to lease.json before it sends this event; null only
-// when hostres answered that the request never landed (V-3, V-4).
+// What Prepare made,
+// read back from the run dir. Accepted once per run, in `starting` or `stopping`;
+// causation = the start_job attempt, or the stop_job that found a prepared run
+// with started_at null (G-1), so no metadata stays NULL. Recover never sends it
+// for a run that already has started_at (G-1). hostres_lease is the resolved ref:
+// the sender learns the lease id (from lease.json, a replay in the same live
+// session, or the lookup by request in an ended one) and writes it to lease.json
+// before it sends this event; null only when hostres answered that the request
+// never landed (V-3, V-4).
 type EventPayloadStageRunStarted struct {
 	AgentSkillsCommit *GitSHA `json:"agent_skills_commit"`
 
@@ -1276,8 +1287,9 @@ type EventPayloadStageRunStartedProcess struct {
 	PidStartTime int `json:"pid_start_time"`
 }
 
-// Writes a new switch row and supersedes the active one of that kind; an expiry
-// supersedes only the row it names (V-7).
+// Writes a new switch row
+// and supersedes the active one of that kind; an expiry supersedes only the row it
+// names (V-7).
 type EventPayloadSwitchSet struct {
 	// expired: a Schedule decision (actor system) restoring the default at
 	// expires_at; notified (FR-84).
@@ -1309,17 +1321,19 @@ type EventPayloadSwitchSetCause string
 const EventPayloadSwitchSetCauseExpired EventPayloadSwitchSetCause = "expired"
 const EventPayloadSwitchSetCauseOperator EventPayloadSwitchSetCause = "operator"
 
-// queued → cancelled. running: a waiting run is stopped(cancel) at once whatever
-// its kind (G-5); a starting or interruptible running run gets stopping(cancel)
-// and stop_job; a non-interruptible running run gets pending_intent. The recorded
-// cancel wins at the run's end: whatever that run reports, the task is cancelled
-// (V-11). blocked: the gate closes cancelled.
+// queued → cancelled.
+// running: a waiting run is stopped(cancel) at once whatever its kind (G-5); a
+// starting or interruptible running run gets stopping(cancel) and stop_job; a
+// non-interruptible running run gets pending_intent. The recorded cancel wins at
+// the run's end: whatever that run reports, the task is cancelled (V-11). blocked:
+// the gate closes cancelled.
 type EventPayloadTaskCancelled struct {
 	// Reason corresponds to the JSON schema field "reason".
 	Reason ReasonText `json:"reason"`
 }
 
-// Schedule decision `claim`: queued → running + stage_run.created.
+// Schedule decision
+// `claim`: queued → running + stage_run.created.
 type EventPayloadTaskClaimed struct {
 	// Stage corresponds to the JSON schema field "stage".
 	Stage Key `json:"stage"`
@@ -1331,7 +1345,8 @@ type EventPayloadTaskClaimed struct {
 	WaitedS int `json:"waited_s"`
 }
 
-// The only event that changes tasks.state (FR-70, FR-71).
+// The only event
+// that changes tasks.state (FR-70, FR-71).
 type EventPayloadTaskStateChanged struct {
 	// Cause corresponds to the JSON schema field "cause".
 	Cause StateCause `json:"cause"`
@@ -1346,8 +1361,9 @@ type EventPayloadTaskStateChanged struct {
 	To TaskState `json:"to"`
 }
 
-// Creates a queued task. Its seq becomes tasks.seq and enqueue_seq; its ts becomes
-// created_at (the note date, G-14).
+// Creates a queued
+// task. Its seq becomes tasks.seq and enqueue_seq; its ts becomes created_at (the
+// note date, G-14).
 type EventPayloadTaskSubmitted struct {
 	// Spec corresponds to the JSON schema field "spec".
 	Spec TaskSpec `json:"spec"`
@@ -1977,6 +1993,9 @@ type InsightRowRunningSP90 *int
 
 type InsightRowWaitedS *int
 
+// Signed 64-bit integer.
+type Int64 int64
+
 // 201 when created; 200 with created=false for an idempotent repeat (FR-3).
 type IntakeResponse struct {
 	// Created corresponds to the JSON schema field "created".
@@ -2006,8 +2025,7 @@ type IntakeResponse struct {
 type Invocation struct {
 	EndedAt *Timestamp `json:"ended_at"`
 
-	// ExitCode corresponds to the JSON schema field "exit_code".
-	ExitCode InvocationExitCode `json:"exit_code"`
+	ExitCode *Int64 `json:"exit_code"`
 
 	// Kind corresponds to the JSON schema field "kind".
 	Kind InvocationKind `json:"kind"`
@@ -2034,8 +2052,6 @@ type Invocation struct {
 	// Usage corresponds to the JSON schema field "usage".
 	Usage Usage `json:"usage"`
 }
-
-type InvocationExitCode *int
 
 type InvocationKind string
 
@@ -3037,7 +3053,7 @@ type Usage struct {
 	ReasoningTokens UsageReasoningTokens `json:"reasoning_tokens"`
 }
 
-type UsageCostUSD *float64
+type UsageCostUSD = *Decimal
 
 type UsageReasoningTokens *int
 
@@ -3218,3 +3234,67 @@ const WorkspaceKindDir WorkspaceKind = "dir"
 const WorkspaceKindRoMain WorkspaceKind = "ro-main"
 const WorkspaceKindRoMainSet WorkspaceKind = "ro-main-set"
 const WorkspaceKindWorktree WorkspaceKind = "worktree"
+
+// Decimal preserves a schema-validated JSON number literal verbatim and marshals as a JSON number.
+type Decimal string
+
+// String returns the exact decimal literal.
+func (d Decimal) String() string { return string(d) }
+
+type decimalError string
+
+func (e decimalError) Error() string { return string(e) }
+
+// MarshalJSON emits the decimal literal as a JSON number without importing encoding/json.
+func (d Decimal) MarshalJSON() ([]byte, error) {
+	if !isValidJSONNumber(string(d)) {
+		return nil, decimalError("contract.Decimal: invalid JSON number literal")
+	}
+	return []byte(d), nil
+}
+
+func isValidJSONNumber(s string) bool {
+	n := len(s)
+	if n == 0 {
+		return false
+	}
+	i := 0
+	if s[i] == '-' {
+		i++
+		if i >= n {
+			return false
+		}
+	}
+	if s[i] == '0' {
+		i++
+	} else if s[i] >= '1' && s[i] <= '9' {
+		i++
+		for i < n && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+	} else {
+		return false
+	}
+	if i < n && s[i] == '.' {
+		i++
+		if i >= n || s[i] < '0' || s[i] > '9' {
+			return false
+		}
+		for i < n && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+	}
+	if i < n && (s[i] == 'e' || s[i] == 'E') {
+		i++
+		if i < n && (s[i] == '+' || s[i] == '-') {
+			i++
+		}
+		if i >= n || s[i] < '0' || s[i] > '9' {
+			return false
+		}
+		for i < n && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+	}
+	return i == n
+}
