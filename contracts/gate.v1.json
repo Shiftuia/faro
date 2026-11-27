@@ -89,21 +89,25 @@
   "x-faro-gate-kinds": {
     "decision": {
       "actors": ["dima", "randy"],
-      "default": "<agent default>",
+      "agent_default": true,
       "deadline": "only if the declaration sets decision_auto_default and the default is cancel",
+      "agent_options": {
+        "effect": "resume",
+        "note": "the asking stage runs again with the answer as input"
+      },
       "options": {
-        "<agent option ids>": {"effect": "resume", "note": "the asking stage runs again with the answer as input"},
-        "cancel": {"effect": "cancel"}
+        "cancel": {"effect": "cancel", "label": "Cancel"}
       }
     },
     "failure": {
       "actors": ["dima", "randy"],
+      "agent_default": false,
       "default": "cancel",
       "deadline": "config gates.deadline_s.failure",
       "options": {
-        "cancel": {"effect": "cancel"},
-        "retry": {"effect": "resume"},
-        "extend_budget": {"effect": "resume", "note": "needs extend_budget_s"}
+        "cancel": {"effect": "cancel", "label": "Cancel"},
+        "retry": {"effect": "resume", "label": "Retry"},
+        "extend_budget": {"effect": "resume", "label": "Extend budget", "requires": ["extend_budget_s"]}
       }
     }
   }

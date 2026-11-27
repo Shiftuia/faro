@@ -150,19 +150,37 @@ func TestNumberSchemaFieldsMapToDecimalWithoutNameMatching(t *testing.T) {
 }
 
 func TestCollectAndGenerateGateKindsTable(t *testing.T) {
-	schemas, err := loadFaroSchemas(filepath.Join("..", "..", "contracts"))
+	contractsDir := filepath.Join("..", "..", "contracts")
+	schemas, err := loadFaroSchemas(contractsDir)
 	if err != nil {
 		t.Fatalf("loadFaroSchemas: %v", err)
 	}
-	specs, err := collectGateKindSpecs(schemas)
+	gateRaw, err := os.ReadFile(filepath.Join(contractsDir, "gate.v1.json"))
+	if err != nil {
+		t.Fatalf("read gate.v1.json: %v", err)
+	}
+	specs, err := collectGateKindSpecs(schemas, gateRaw)
 	if err != nil {
 		t.Fatalf("collectGateKindSpecs: %v", err)
 	}
 	if len(specs) != 2 {
 		t.Fatalf("got %d gate kind specs, want 2 (decision, failure)", len(specs))
 	}
+	// R4-6: failure options follow contract order (cancel, retry, extend_budget).
+	var failIDs []string
+	for _, sp := range specs {
+		if sp.Kind == "failure" {
+			for _, fo := range sp.FixedOptions {
+				failIDs = append(failIDs, fo.ID)
+			}
+		}
+	}
+	if strings.Join(failIDs, ",") != "cancel,retry,extend_budget" {
+		t.Fatalf("failure fixed options order = %v, want [cancel retry extend_budget]", failIDs)
+	}
+
 	dst := filepath.Join(t.TempDir(), "gate_kinds_gen.go")
-	if err := generateGateKindsTable(schemas, dst); err != nil {
+	if err := generateGateKindsTable(schemas, gateRaw, dst); err != nil {
 		t.Fatalf("generateGateKindsTable: %v", err)
 	}
 	raw, err := os.ReadFile(dst)
@@ -181,23 +199,32 @@ func TestCollectAndGenerateGateKindsTable(t *testing.T) {
 		}
 	}
 
-	// Missing gate kind entry must fail.
-	missing := map[string]map[string]any{
-		"common.v1.json": cloneJSON(schemas["common.v1.json"]).(map[string]any),
-		"gate.v1.json":   cloneJSON(schemas["gate.v1.json"]).(map[string]any),
+	cloneSchemas := func() map[string]map[string]any {
+		return map[string]map[string]any{
+			"common.v1.json": cloneJSON(schemas["common.v1.json"]).(map[string]any),
+			"gate.v1.json":   cloneJSON(schemas["gate.v1.json"]).(map[string]any),
+			"event.v1.json":  cloneJSON(schemas["event.v1.json"]).(map[string]any),
+		}
 	}
+
+	// Missing gate kind entry must fail.
+	missing := cloneSchemas()
 	delete(missing["gate.v1.json"]["x-faro-gate-kinds"].(map[string]any), "decision")
-	if _, err := collectGateKindSpecs(missing); err == nil {
+	if _, err := collectGateKindSpecs(missing, nil); err == nil {
 		t.Error("collectGateKindSpecs accepted missing gate kind")
 	}
 
 	// Unknown effect must fail.
-	badEff := map[string]map[string]any{
-		"common.v1.json": cloneJSON(schemas["common.v1.json"]).(map[string]any),
-		"gate.v1.json":   cloneJSON(schemas["gate.v1.json"]).(map[string]any),
-	}
+	badEff := cloneSchemas()
 	badEff["gate.v1.json"]["x-faro-gate-kinds"].(map[string]any)["failure"].(map[string]any)["options"].(map[string]any)["retry"].(map[string]any)["effect"] = "explode"
-	if _, err := collectGateKindSpecs(badEff); err == nil {
+	if _, err := collectGateKindSpecs(badEff, nil); err == nil {
 		t.Error("collectGateKindSpecs accepted unknown gate option effect")
+	}
+
+	// R4-1: unknown member must fail closed.
+	badMember := cloneSchemas()
+	badMember["gate.v1.json"]["x-faro-gate-kinds"].(map[string]any)["failure"].(map[string]any)["options"].(map[string]any)["retry"].(map[string]any)["needs"] = []any{"extend_budget_s"}
+	if _, err := collectGateKindSpecs(badMember, nil); err == nil {
+		t.Error("collectGateKindSpecs accepted unknown option member")
 	}
 }

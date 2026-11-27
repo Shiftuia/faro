@@ -237,3 +237,31 @@ func TestDecisionAutoDefaultSetsDeadlineOnlyForCancelDefault(t *testing.T) {
 		t.Fatalf("decision gate deadline = %v, want 2026-11-26T11:01:00Z", g.Deadline)
 	}
 }
+
+func TestStageRunEndedValidatesPayloadEnumsBeforeRejections(t *testing.T) {
+	env := testEnv(t, false)
+	ids := &seqIDs{}
+	taskID := contract.UUID("0193a1b2-7a5c-7000-8000-000000000003")
+	runID := contract.UUID("0193a1b2-7a5c-7000-8000-000000000004")
+	sys := contract.Actor{Kind: contract.ActorKindSystem, ID: "faro"}
+
+	out, err := Apply(State{}, Input{
+		Event: contract.EventRecord{
+			Schema:     "faro.event.v1",
+			ID:         ids.Next(),
+			Seq:        1,
+			Ts:         "2026-11-26T10:00:00Z",
+			Kind:       contract.EventKindStageRunEnded,
+			TaskID:     &taskID,
+			StageRunID: &runID,
+			Actor:      sys,
+		},
+		Payload: contract.EventPayloadStageRunEnded{
+			State:       contract.TerminalStageRunState("bogus"),
+			Invocations: []contract.Invocation{},
+		},
+	}, env, ids)
+	if err == nil {
+		t.Fatalf("expected error on unknown terminal state with absent task, got output %+v", out)
+	}
+}

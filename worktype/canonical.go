@@ -12,6 +12,11 @@ import (
 	"unicode/utf16"
 )
 
+// maxSafeDeclarationInt is IEEE 754's exact consecutive integer bound (2^53 - 1).
+// Rejecting declaration numbers beyond this bound guarantees RFC 8785 JCS never folds
+// two distinct integer values onto the same hash (FR-12, verification 0008 R4-8).
+const maxSafeDeclarationInt = 1<<53 - 1
+
 // canonicalJSON serializes a validated JSON document into RFC 8785 (JCS) canonical form.
 func canonicalJSON(raw []byte) ([]byte, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -43,6 +48,9 @@ func writeCanonicalValue(buf *bytes.Buffer, v any) error {
 	case string:
 		writeCanonicalString(buf, x)
 	case json.Number:
+		if err := checkSafeDeclarationNumber(x); err != nil {
+			return err
+		}
 		return writeCanonicalNumber(buf, x)
 	case []any:
 		buf.WriteByte('[')
@@ -110,6 +118,17 @@ func writeCanonicalString(buf *bytes.Buffer, s string) {
 		}
 	}
 	buf.WriteByte('"')
+}
+
+func checkSafeDeclarationNumber(n json.Number) error {
+	f, err := strconv.ParseFloat(string(n), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return errors.New("worktype: invalid JSON number")
+	}
+	if math.Abs(f) > maxSafeDeclarationInt {
+		return errors.New("worktype: number exceeds 2^53-1 safe JCS integer bound")
+	}
+	return nil
 }
 
 // writeCanonicalNumber serializes a JSON number using one RFC 8785 §3.2.2.3 (ES6 Number::toString) serializer.

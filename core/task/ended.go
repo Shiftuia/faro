@@ -16,6 +16,9 @@ const (
 )
 
 func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageRunEnded, env Env, ids IDSource) (Output, error) {
+	if err := validateEndedPayload(p); err != nil {
+		return Output{}, err
+	}
 	if s.Task == nil || in.Event.StageRunID == nil {
 		return reject(s, in, ids, contract.RejectReasonUnknownEntity, "unknown task or run"), nil
 	}
@@ -25,9 +28,6 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 	}
 	if isTerminalTask(s.Task.Record.State) {
 		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "task is terminal"), nil
-	}
-	if err := validateEndedPayload(p); err != nil {
-		return Output{}, err
 	}
 	r := &s.Runs[rIdx]
 	switch r.Record.State {
@@ -73,9 +73,20 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 	case contract.TerminalStageRunStateFailed:
 		class := p.Failure.Class
 		resetsAt := copyPtr(p.Failure.ResetsAt)
-		// Rule 1 (R3-5): a limit failure without resets_at counts as protocol_error.
-		if class == contract.FailureClassLimit && resetsAt == nil {
-			class = contract.FailureClassProtocolError
+		// Rule 1 (R3-5, R4-4): a limit failure counts as protocol_error unless resets_at > ts.
+		if class == contract.FailureClassLimit {
+			if resetsAt == nil {
+				class = contract.FailureClassProtocolError
+			} else {
+				ra, err := parseUTC(*resetsAt)
+				if err != nil {
+					return Output{}, err
+				}
+				if !ra.After(inTS) {
+					class = contract.FailureClassProtocolError
+					resetsAt = nil
+				}
+			}
 		}
 		sig := ptr(p.Failure.Signature)
 		recordRunFailed(&r.Record, in.Event.Ts, p, class, sig)
@@ -324,7 +335,7 @@ func parseDecisionQuestion(body contract.EventPayloadStageRunEndedResultBody) (s
 		return "", nil, "", false
 	}
 	defStr, ok := qMap["default_option"].(string)
-	if !ok || !runeLenInRange(defStr, 1, gateOptionIDMaxRunes) {
+	if !ok || !validKey(defStr) {
 		return "", nil, "", false
 	}
 	rawOpts, ok := qMap["options"].([]any)
@@ -344,16 +355,13 @@ func parseDecisionQuestion(body contract.EventPayloadStageRunEndedResultBody) (s
 		}
 		id, ok1 := om["id"].(string)
 		label, ok2 := om["label"].(string)
-		if !ok1 || !ok2 || !runeLenInRange(id, 1, gateOptionIDMaxRunes) || !runeLenInRange(label, 1, gateLabelMaxRunes) {
+		if !ok1 || !ok2 || !validKey(id) || !runeLenInRange(label, 1, gateLabelMaxRunes) {
 			return "", nil, "", false
 		}
-		if seenAgent[id] {
+		if seenAgent[id] || fixedIDs[contract.Key(id)] {
 			return "", nil, "", false
 		}
 		seenAgent[id] = true
-		if fixedIDs[contract.Key(id)] {
-			continue
-		}
 		opts = append(opts, contract.Option{
 			ID:     contract.Key(id),
 			Label:  contract.Label(label),
@@ -377,6 +385,21 @@ func parseDecisionQuestion(body contract.EventPayloadStageRunEndedResultBody) (s
 func runeLenInRange(s string, minRunes, maxRunes int) bool {
 	n := utf8.RuneCountInString(s)
 	return n >= minRunes && n <= maxRunes
+}
+
+// validKey enforces common.v1 $defs/key: 1..64 valid UTF-8 runes with no ASCII whitespace
+// or control bytes (0x00..0x1F, 0x20, 0x7F) checked byte by byte (R4-2).
+func validKey(s string) bool {
+	if !utf8.ValidString(s) || !runeLenInRange(s, 1, gateOptionIDMaxRunes) {
+		return false
+	}
+	for i := range len(s) {
+		b := s[i]
+		if b <= 0x20 || b == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func openDecisionGate(

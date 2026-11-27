@@ -41,3 +41,17 @@ func TestWriteCanonicalNumberRFC8785(t *testing.T) {
 		}
 	}
 }
+
+func TestCanonicalJSONCapsIntegersAtSafeIEEE754Bound(t *testing.T) {
+	if _, err := canonicalJSON([]byte(`{"version":9007199254740991}`)); err != nil {
+		t.Fatalf("2^53-1 should be accepted: %v", err)
+	}
+	for _, raw := range []string{
+		`{"version":9007199254740992}`,
+		`{"version":9007199254740993}`,
+	} {
+		if _, err := canonicalJSON([]byte(raw)); err == nil {
+			t.Errorf("canonicalJSON(%s) accepted integer above 2^53-1", raw)
+		}
+	}
+}

@@ -397,11 +397,13 @@ func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadSta
 	if r.Record.Kind == contract.StageKindDeliver && p.RepoLease == nil {
 		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "deliver requires repo_lease"), nil
 	}
-	// Rule 2 (R3-6): ladder retries of limit/transient and runs with resumed_from keep their predecessor route.
-	if reqRoute := requiredRetryRoute(s, rIdx); reqRoute != nil {
-		if !sameRouteIdentity(p.Route, reqRoute) {
-			return reject(s, in, ids, contract.RejectReasonInvalidTransition, "retry admission must keep predecessor route"), nil
-		}
+	// Rule 2 (R3-6, R4-5): ladder retries of limit/transient and runs with resumed_from keep their predecessor route.
+	reqRoute, err := requiredRetryRoute(s, rIdx)
+	if err != nil {
+		return Output{}, err
+	}
+	if reqRoute != nil && !sameRouteIdentity(p.Route, reqRoute) {
+		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "retry admission must keep predecessor route"), nil
 	}
 
 	var fencingToken *contract.Seq
@@ -420,28 +422,29 @@ func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadSta
 	return Output{State: s, Commands: []Command{cmd}}, nil
 }
 
-func requiredRetryRoute(s State, rIdx int) *contract.Route {
+func requiredRetryRoute(s State, rIdx int) (*contract.Route, error) {
 	cur := s.Runs[rIdx].Record
 	if cur.ResumedFrom != nil {
-		if predIdx := findRunIndex(s.Runs, *cur.ResumedFrom); predIdx >= 0 {
-			return s.Runs[predIdx].Record.Route
+		predIdx := findRunIndex(s.Runs, *cur.ResumedFrom)
+		if predIdx < 0 {
+			return nil, errors.New("task: resumed_from names unknown run " + string(*cur.ResumedFrom))
 		}
-		return nil
+		return s.Runs[predIdx].Record.Route, nil
 	}
 	if rIdx <= 0 {
-		return nil
+		return nil, nil
 	}
 	prev := s.Runs[rIdx-1].Record
 	if prev.Stage != cur.Stage || prev.State != contract.StageRunStateFailed || prev.FailureClass == nil {
-		return nil
+		return nil, nil
 	}
 	if hasGateForRun(s.Gates, prev.ID) {
-		return nil
+		return nil, nil
 	}
 	if *prev.FailureClass == contract.FailureClassLimit || *prev.FailureClass == contract.FailureClassTransient {
-		return prev.Route
+		return prev.Route, nil
 	}
-	return nil
+	return nil, nil
 }
 
 func sameRouteIdentity(got, want *contract.Route) bool {

@@ -40,8 +40,8 @@ func GateKindTable(kind GateKind) (GateKindSpec, bool) {
 			DefaultOption: Key("cancel"),
 			FixedOptions: []GateKindOptionSpec{
 				{ID: Key("cancel"), Label: Label("Cancel"), Effect: GateEffectCancel, NeedsExtendBudgetS: false},
-				{ID: Key("extend_budget"), Label: Label("Extend budget"), Effect: GateEffectResume, NeedsExtendBudgetS: true},
 				{ID: Key("retry"), Label: Label("Retry"), Effect: GateEffectResume, NeedsExtendBudgetS: false},
+				{ID: Key("extend_budget"), Label: Label("Extend budget"), Effect: GateEffectResume, NeedsExtendBudgetS: true},
 			},
 		}, true
 	default:
