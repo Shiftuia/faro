@@ -80,6 +80,5 @@ linters:
     staticcheck:
       checks:
         - all
-        - -QF1001
   exclusions:
     generated: disable
