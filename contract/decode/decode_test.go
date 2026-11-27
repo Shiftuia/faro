@@ -553,3 +553,25 @@ func TestDefaultsAndLimitsAndHostresLeaseRequest(t *testing.T) {
 		t.Errorf("want (nil, err), got (%T, %v)", got, err)
 	}
 }
+
+func TestValidationErrorOrderIsDeterministic(t *testing.T) {
+	// R3-16: multiple independent errors must always report the lexicographically smallest (instance path, keyword).
+	bad := []byte(`{"schema":"faro.api.v1.accepted","event_id":"not-a-uuid","seq":0,"replayed":"nope"}`)
+	var first string
+	for i := range 50 {
+		_, err := Decode("faro/api-write.v1#/$defs/accepted", bad)
+		if err == nil {
+			t.Fatal("accepted invalid accepted payload")
+		}
+		if i == 0 {
+			first = err.Error()
+			continue
+		}
+		if err.Error() != first {
+			t.Fatalf("attempt %d: got %q, want %q", i, err.Error(), first)
+		}
+	}
+	if !strings.Contains(first, "/event_id") {
+		t.Errorf("expected smallest pointer /event_id, got %q", first)
+	}
+}

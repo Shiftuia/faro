@@ -148,3 +148,56 @@ func TestNumberSchemaFieldsMapToDecimalWithoutNameMatching(t *testing.T) {
 		}
 	}
 }
+
+func TestCollectAndGenerateGateKindsTable(t *testing.T) {
+	schemas, err := loadFaroSchemas(filepath.Join("..", "..", "contracts"))
+	if err != nil {
+		t.Fatalf("loadFaroSchemas: %v", err)
+	}
+	specs, err := collectGateKindSpecs(schemas)
+	if err != nil {
+		t.Fatalf("collectGateKindSpecs: %v", err)
+	}
+	if len(specs) != 2 {
+		t.Fatalf("got %d gate kind specs, want 2 (decision, failure)", len(specs))
+	}
+	dst := filepath.Join(t.TempDir(), "gate_kinds_gen.go")
+	if err := generateGateKindsTable(schemas, dst); err != nil {
+		t.Fatalf("generateGateKindsTable: %v", err)
+	}
+	raw, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatalf("read generated gate kinds: %v", err)
+	}
+	text := string(raw)
+	for _, want := range []string{
+		"// Code generated",
+		"x-faro-gate-kinds",
+		"func GateKindTable",
+		"NeedsExtendBudgetS: true",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("generated gate_kinds_gen.go missing %q:\n%s", want, text)
+		}
+	}
+
+	// Missing gate kind entry must fail.
+	missing := map[string]map[string]any{
+		"common.v1.json": cloneJSON(schemas["common.v1.json"]).(map[string]any),
+		"gate.v1.json":   cloneJSON(schemas["gate.v1.json"]).(map[string]any),
+	}
+	delete(missing["gate.v1.json"]["x-faro-gate-kinds"].(map[string]any), "decision")
+	if _, err := collectGateKindSpecs(missing); err == nil {
+		t.Error("collectGateKindSpecs accepted missing gate kind")
+	}
+
+	// Unknown effect must fail.
+	badEff := map[string]map[string]any{
+		"common.v1.json": cloneJSON(schemas["common.v1.json"]).(map[string]any),
+		"gate.v1.json":   cloneJSON(schemas["gate.v1.json"]).(map[string]any),
+	}
+	badEff["gate.v1.json"]["x-faro-gate-kinds"].(map[string]any)["failure"].(map[string]any)["options"].(map[string]any)["retry"].(map[string]any)["effect"] = "explode"
+	if _, err := collectGateKindSpecs(badEff); err == nil {
+		t.Error("collectGateKindSpecs accepted unknown gate option effect")
+	}
+}

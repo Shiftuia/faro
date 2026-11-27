@@ -81,6 +81,14 @@ func copyPtr[T any](p *T) *T {
 	return &v
 }
 
+func copyIntPtr[P ~*int](p P) P {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return P(&v)
+}
+
 func cloneState(s State) State {
 	out := State{}
 	if s.Task != nil {
@@ -224,15 +232,24 @@ func cloneHostresLease(l *contract.HostresLease) *contract.HostresLease {
 	}
 	out := *l
 	out.EndReason = copyPtr(l.EndReason)
-	if l.WaitedMs != nil {
-		w := *l.WaitedMs
-		out.WaitedMs = &w
-	}
+	out.WaitedMs = copyIntPtr(l.WaitedMs)
 	out.WaitMsByReason = cloneWaitMsByReason(l.WaitMsByReason)
-	if l.Usage != nil {
-		u := *l.Usage
-		out.Usage = &u
+	out.Usage = cloneHostresUsage(l.Usage)
+	return &out
+}
+
+func cloneHostresUsage(u contract.HostresUsage) contract.HostresUsage {
+	if u == nil {
+		return nil
 	}
+	out := *u
+	out.CPUPressureSomeUsec = copyIntPtr(u.CPUPressureSomeUsec)
+	out.CPUUsec = copyIntPtr(u.CPUUsec)
+	out.MemHighEvents = copyIntPtr(u.MemHighEvents)
+	out.MemMaxEvents = copyIntPtr(u.MemMaxEvents)
+	out.MemOomKills = copyIntPtr(u.MemOomKills)
+	out.MemPeakBytes = copyIntPtr(u.MemPeakBytes)
+	out.MemPressureSomeUsec = copyIntPtr(u.MemPressureSomeUsec)
 	return &out
 }
 

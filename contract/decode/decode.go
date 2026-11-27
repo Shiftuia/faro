@@ -740,6 +740,41 @@ func formatInstanceLocation(loc []string) string {
 	return b.String()
 }
 
+func validationErrorKeyword(ve *jsonschema.ValidationError) string {
+	if ve != nil && ve.ErrorKind != nil {
+		if kp := ve.ErrorKind.KeywordPath(); len(kp) > 0 {
+			return strings.Join(kp, "/")
+		}
+	}
+	return "schema"
+}
+
+func selectFirstLeaf(ve *jsonschema.ValidationError) (ptr, kw string) {
+	hasBest := false
+	var walk func(n *jsonschema.ValidationError)
+	walk = func(n *jsonschema.ValidationError) {
+		if n == nil {
+			return
+		}
+		if len(n.Causes) == 0 {
+			p := formatInstanceLocation(n.InstanceLocation)
+			k := validationErrorKeyword(n)
+			if !hasBest || p < ptr || (p == ptr && k < kw) {
+				ptr, kw, hasBest = p, k, true
+			}
+			return
+		}
+		for _, c := range n.Causes {
+			walk(c)
+		}
+	}
+	walk(ve)
+	if !hasBest {
+		return formatInstanceLocation(ve.InstanceLocation), validationErrorKeyword(ve)
+	}
+	return ptr, kw
+}
+
 func wrapValidationError(err error) error {
 	if err == nil {
 		return nil
@@ -748,17 +783,7 @@ func wrapValidationError(err error) error {
 	if !errors.As(err, &ve) {
 		return errors.New(truncateBytes(err.Error(), maxErrorTotalBytes))
 	}
-	leaf := ve
-	for len(leaf.Causes) > 0 {
-		leaf = leaf.Causes[0]
-	}
-	ptr := formatInstanceLocation(leaf.InstanceLocation)
-	kw := "schema"
-	if leaf.ErrorKind != nil {
-		if kp := leaf.ErrorKind.KeywordPath(); len(kp) > 0 {
-			kw = strings.Join(kp, "/")
-		}
-	}
+	ptr, kw := selectFirstLeaf(ve)
 	msg := fmt.Sprintf("validation failed at %s (%s)", ptr, kw)
 	if len(msg) > maxErrorTotalBytes {
 		msg = truncateBytes(msg, maxErrorTotalBytes)

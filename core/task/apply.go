@@ -9,7 +9,17 @@ import (
 	"github.com/Shiftuia/faro/core/graph"
 )
 
-var systemActor = contract.Actor{Kind: contract.ActorKindSystem, ID: "faro"}
+const (
+	extendBudgetMinS = 60
+	extendBudgetMaxS = 86400
+	maxDurationStepS = 1_000_000_000 // 1e9 s = 1e18 ns, strictly below math.MaxInt64 ns
+)
+
+var (
+	systemActor   = contract.Actor{Kind: contract.ActorKindSystem, ID: "faro"}
+	minContractTS = time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC)
+	maxContractTS = time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC)
+)
 
 // Apply applies one task-aggregate input event purely and deterministically.
 func Apply(s State, in Input, env Env, ids IDSource) (Output, error) {
@@ -90,6 +100,9 @@ func validateApplyArgs(s State, in Input, env Env, ids IDSource) (time.Time, err
 	if !validActorKind(in.Event.Actor.Kind) {
 		return time.Time{}, errors.New("task: unknown actor kind " + string(in.Event.Actor.Kind))
 	}
+	if in.Event.CausationKind != nil && !validCausationKind(*in.Event.CausationKind) {
+		return time.Time{}, errors.New("task: unknown causation kind " + string(*in.Event.CausationKind))
+	}
 	inTS, err := parseUTC(in.Event.Ts)
 	if err != nil {
 		return time.Time{}, err
@@ -104,6 +117,9 @@ func validateApplyArgs(s State, in Input, env Env, ids IDSource) (time.Time, err
 }
 
 func applySubmitted(s State, in Input, p contract.EventPayloadTaskSubmitted, ids IDSource) (Output, error) {
+	if err := validateTaskSpecEnums(p.Spec); err != nil {
+		return Output{}, err
+	}
 	if s.Task != nil {
 		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "task already exists"), nil
 	}
@@ -217,17 +233,23 @@ func cancelRunningTask(s State, in Input, env Env, ids IDSource) (Output, error)
 		ev := cancelTask(&s, in, contract.StateCauseCancelled, nil, ids)
 		return Output{State: s, Derived: []Derived{ev}}, nil
 	case contract.StageRunStateStarting:
+		cmd, err := makeStopJobCommand(in, cur.Record.ID, contract.StopCauseCancel, env.Config.Limits.StopGraceS, ids)
+		if err != nil {
+			return Output{}, err
+		}
 		cur.Record.State = contract.StageRunStateStopping
 		cur.Record.StopCause = ptr(contract.StopCauseCancel)
 		s.Task.Record.UpdatedAt = in.Event.Ts
-		cmd := makeStopJobCommand(in, cur.Record.ID, contract.StopCauseCancel, env.Config.Limits.StopGraceS, ids)
 		return Output{State: s, Commands: []Command{cmd}}, nil
 	case contract.StageRunStateRunning:
 		if graph.Interruptible(cur.Record.Kind) {
+			cmd, err := makeStopJobCommand(in, cur.Record.ID, contract.StopCauseCancel, env.Config.Limits.StopGraceS, ids)
+			if err != nil {
+				return Output{}, err
+			}
 			cur.Record.State = contract.StageRunStateStopping
 			cur.Record.StopCause = ptr(contract.StopCauseCancel)
 			s.Task.Record.UpdatedAt = in.Event.Ts
-			cmd := makeStopJobCommand(in, cur.Record.ID, contract.StopCauseCancel, env.Config.Limits.StopGraceS, ids)
 			return Output{State: s, Commands: []Command{cmd}}, nil
 		}
 		s.Task.Record.PendingIntent = ptr(contract.PendingIntentCancel)
@@ -266,6 +288,17 @@ func applyGateAnswered(s State, in Input, inTS time.Time, p contract.EventPayloa
 	opt, found := findGateOption(g.Options, p.Option)
 	if !found {
 		return reject(s, in, ids, contract.RejectReasonUnknownOption, "option not offered by gate"), nil
+	}
+	needsExt, err := gateOptionNeedsExtendBudget(g.Kind, p.Option)
+	if err != nil {
+		return Output{}, err
+	}
+	hasExt := p.ExtendBudgetS != nil
+	if needsExt != hasExt {
+		return reject(s, in, ids, contract.RejectReasonSchemaInvalid, "extend_budget_s pairing mismatch for gate option"), nil
+	}
+	if hasExt && (*p.ExtendBudgetS < extendBudgetMinS || *p.ExtendBudgetS > extendBudgetMaxS) {
+		return reject(s, in, ids, contract.RejectReasonSchemaInvalid, "extend_budget_s out of range"), nil
 	}
 	allowed, err := actorAllowedForGate(in.Event.Actor, g, p.Option, inTS)
 	if err != nil {
@@ -318,7 +351,25 @@ func applyGateAnswered(s State, in Input, inTS time.Time, p contract.EventPayloa
 	}
 }
 
+func gateOptionNeedsExtendBudget(kind contract.GateKind, optionID contract.Key) (bool, error) {
+	spec, ok := contract.GateKindTable(kind)
+	if !ok {
+		return false, errors.New("task: unknown gate kind " + string(kind))
+	}
+	for _, fo := range spec.FixedOptions {
+		if fo.ID == optionID {
+			return fo.NeedsExtendBudgetS, nil
+		}
+	}
+	return false, nil
+}
+
 func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadStageRunAdmitted, env Env, ids IDSource) (Output, error) {
+	if p.Route != nil {
+		if err := validateRouteEnums(*p.Route); err != nil {
+			return Output{}, err
+		}
+	}
 	if s.Task == nil || in.Event.StageRunID == nil {
 		return reject(s, in, ids, contract.RejectReasonUnknownEntity, "unknown task or run"), nil
 	}
@@ -342,18 +393,65 @@ func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadSta
 			return reject(s, in, ids, contract.RejectReasonInvalidTransition, "retry_after not yet reached"), nil
 		}
 	}
+	// Rule 2 (R3-1): a vault deliver requires its repo lease, fenced by the admitting seq.
+	if r.Record.Kind == contract.StageKindDeliver && p.RepoLease == nil {
+		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "deliver requires repo_lease"), nil
+	}
+	// Rule 2 (R3-6): ladder retries of limit/transient and runs with resumed_from keep their predecessor route.
+	if reqRoute := requiredRetryRoute(s, rIdx); reqRoute != nil {
+		if !sameRouteIdentity(p.Route, reqRoute) {
+			return reject(s, in, ids, contract.RejectReasonInvalidTransition, "retry admission must keep predecessor route"), nil
+		}
+	}
 
+	var fencingToken *contract.Seq
+	if p.RepoLease != nil {
+		fencingToken = ptr(in.Event.Seq)
+	}
 	r.Record.State = contract.StageRunStateStarting
 	r.Record.Route = copyPtr(p.Route)
-	if p.RepoLease != nil {
-		r.Record.RepoLeaseFencingToken = ptr(in.Event.Seq)
-	} else {
-		r.Record.RepoLeaseFencingToken = nil
-	}
+	r.Record.RepoLeaseFencingToken = fencingToken
 	s.Task.Record.UpdatedAt = in.Event.Ts
 
-	cmd := makeStartJobCommand(in, s.Task.Record, r.Record, env, ids)
+	cmd, err := makeStartJobCommand(in, s.Task.Record, r.Record, env, ids)
+	if err != nil {
+		return Output{}, err
+	}
 	return Output{State: s, Commands: []Command{cmd}}, nil
+}
+
+func requiredRetryRoute(s State, rIdx int) *contract.Route {
+	cur := s.Runs[rIdx].Record
+	if cur.ResumedFrom != nil {
+		if predIdx := findRunIndex(s.Runs, *cur.ResumedFrom); predIdx >= 0 {
+			return s.Runs[predIdx].Record.Route
+		}
+		return nil
+	}
+	if rIdx <= 0 {
+		return nil
+	}
+	prev := s.Runs[rIdx-1].Record
+	if prev.Stage != cur.Stage || prev.State != contract.StageRunStateFailed || prev.FailureClass == nil {
+		return nil
+	}
+	if hasGateForRun(s.Gates, prev.ID) {
+		return nil
+	}
+	if *prev.FailureClass == contract.FailureClassLimit || *prev.FailureClass == contract.FailureClassTransient {
+		return prev.Route
+	}
+	return nil
+}
+
+func sameRouteIdentity(got, want *contract.Route) bool {
+	if got == nil || want == nil {
+		return false
+	}
+	return got.CLI == want.CLI &&
+		got.Model == want.Model &&
+		got.Effort == want.Effort &&
+		got.AccountID == want.AccountID
 }
 
 func applyStarted(s State, in Input, p contract.EventPayloadStageRunStarted, ids IDSource) (Output, error) {
@@ -372,6 +470,12 @@ func applyStarted(s State, in Input, p contract.EventPayloadStageRunStarted, ids
 	if !validState || r.Record.StartedAt != nil {
 		return reject(s, in, ids, contract.RejectReasonStaleRun, "run does not accept stage_run.started"), nil
 	}
+	// Rule 2 (R3-2): once a run has an observed view or recorded ref, stage_run.started must name that lease.
+	if knownLease, hasKnown := knownRunLeaseID(r.Record); hasKnown {
+		if p.HostresLease == nil || p.HostresLease.LeaseID != knownLease {
+			return reject(s, in, ids, contract.RejectReasonInvalidTransition, "started lease does not match observed lease"), nil
+		}
+	}
 
 	if r.Record.State == contract.StageRunStateStarting {
 		r.Record.State = contract.StageRunStateRunning
@@ -389,6 +493,16 @@ func applyStarted(s State, in Input, p contract.EventPayloadStageRunStarted, ids
 	r.Record.AgentSkillsCommit = copyPtr(p.AgentSkillsCommit)
 	s.Task.Record.UpdatedAt = in.Event.Ts
 	return Output{State: s}, nil
+}
+
+func knownRunLeaseID(rec contract.StageRunRecord) (contract.UUID, bool) {
+	if rec.HostresLease != nil {
+		return rec.HostresLease.LeaseID, true
+	}
+	if rec.Lease != nil {
+		return rec.Lease.LeaseID, true
+	}
+	return "", false
 }
 
 func reject(s State, in Input, ids IDSource, reason contract.RejectReason, detail string) Output {
@@ -418,7 +532,10 @@ func makeDerived(in Input, ids IDSource, kind contract.EventKind, runID *contrac
 	}
 }
 
-func makeStopJobCommand(in Input, runID contract.UUID, cause contract.StopCause, graceS int, ids IDSource) Command {
+func makeStopJobCommand(in Input, runID contract.UUID, cause contract.StopCause, graceS int, ids IDSource) (Command, error) {
+	if graceS < 1 {
+		return Command{}, errors.New("task: stop_grace_s must be >= 1")
+	}
 	return Command{
 		Record: contract.CommandRecord{
 			Schema:        "faro.command.v1",
@@ -435,12 +552,25 @@ func makeStopJobCommand(in Input, runID contract.UUID, cause contract.StopCause,
 			Cause:      cause,
 			GraceS:     graceS,
 		},
-	}
+	}, nil
 }
 
-func makeStartJobCommand(in Input, taskRec contract.TaskRecord, run contract.StageRunRecord, env Env, ids IDSource) Command {
+func makeStartJobCommand(in Input, taskRec contract.TaskRecord, run contract.StageRunRecord, env Env, ids IDSource) (Command, error) {
+	wallS, err := wallBudgetForTier(env.Config.Limits.WallBudgetS, taskRec.Spec.Tier)
+	if err != nil {
+		return Command{}, err
+	}
+	timeouts := contract.JobTimeouts{
+		WallS:      wallS,
+		StallS:     env.Config.Limits.StallS,
+		ExitGraceS: env.Config.Limits.ExitGraceS,
+		StopGraceS: env.Config.Limits.StopGraceS,
+		ResumeMinS: env.Config.Limits.ResumeMinS,
+	}
+	if timeouts.WallS < 1 || timeouts.StallS < 1 || timeouts.ExitGraceS < 1 || timeouts.StopGraceS < 1 || timeouts.ResumeMinS < 1 {
+		return Command{}, errors.New("task: start_job timeouts must all be >= 1")
+	}
 	cmdID := ids.Next()
-	wallS := wallBudgetForTier(env.Config.Limits.WallBudgetS, taskRec.Spec.Tier)
 	job := contract.Job{
 		Schema:        "faro.job.v1",
 		StageRunID:    run.ID,
@@ -451,13 +581,7 @@ func makeStartJobCommand(in Input, taskRec contract.TaskRecord, run contract.Sta
 		Interruptible: graph.Interruptible(run.Kind),
 		FencingToken:  copyPtr(run.RepoLeaseFencingToken),
 		Repos:         []contract.JobReposElem{},
-		Timeouts: contract.JobTimeouts{
-			WallS:      wallS,
-			StallS:     env.Config.Limits.StallS,
-			ExitGraceS: env.Config.Limits.ExitGraceS,
-			StopGraceS: env.Config.Limits.StopGraceS,
-			ResumeMinS: env.Config.Limits.ResumeMinS,
-		},
+		Timeouts:      timeouts,
 	}
 	return Command{
 		Record: contract.CommandRecord{
@@ -471,19 +595,19 @@ func makeStartJobCommand(in Input, taskRec contract.TaskRecord, run contract.Sta
 			CausedByEvent: in.Event.ID,
 		},
 		Payload: contract.CommandPayloadStartJob{Job: job},
-	}
+	}, nil
 }
 
-func wallBudgetForTier(b contract.ConfigLimitsWallBudgetS, tier contract.Tier) int {
+func wallBudgetForTier(b contract.ConfigLimitsWallBudgetS, tier contract.Tier) (int, error) {
 	switch tier {
 	case contract.TierS:
-		return b.S
+		return b.S, nil
 	case contract.TierM:
-		return b.M
+		return b.M, nil
 	case contract.TierL:
-		return b.L
+		return b.L, nil
 	default:
-		return b.M
+		return 0, errors.New("task: unknown tier " + string(tier))
 	}
 }
 
@@ -542,6 +666,7 @@ func cancelTask(s *State, in Input, cause contract.StateCause, gateID *contract.
 		GateID: copyPtr(gateID),
 	}
 	s.Task.Record.State = contract.TaskStateCancelled
+	s.Task.Record.PendingIntent = nil
 	s.Task.Record.Outcome = outcome
 	s.Task.Record.ClosedAt = ptr(in.Event.Ts)
 	s.Task.Record.UpdatedAt = in.Event.Ts
@@ -618,7 +743,37 @@ func parseUTC(ts contract.Timestamp) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, errors.New("task: invalid timestamp " + s)
 	}
+	if t.Year() < 1 || t.Year() > 9999 {
+		return time.Time{}, errors.New("task: timestamp out of contract range " + s)
+	}
 	return t, nil
+}
+
+// addSecondsChecked adds non-negative secs to base using checked int64-second bounds
+// and bounded time.Duration steps so arithmetic never overflows or leaves 0001..9999 (R3-14).
+func addSecondsChecked(base time.Time, secs int) (contract.Timestamp, error) {
+	if secs < 0 {
+		return "", errors.New("task: negative duration seconds")
+	}
+	if base.Before(minContractTS) || base.After(maxContractTS) {
+		return "", errors.New("task: base timestamp outside contract range")
+	}
+	maxDelta := maxContractTS.Unix() - base.Unix()
+	delta := int64(secs)
+	if delta > maxDelta || (delta == maxDelta && base.Nanosecond() > 0) {
+		return "", errors.New("task: computed timestamp exceeds contract range")
+	}
+	out := base
+	rem := delta
+	for rem > maxDurationStepS {
+		out = out.Add(time.Duration(maxDurationStepS) * time.Second)
+		rem -= maxDurationStepS
+	}
+	out = out.Add(time.Duration(rem) * time.Second)
+	if out.Before(minContractTS) || out.After(maxContractTS) {
+		return "", errors.New("task: computed timestamp outside contract range")
+	}
+	return formatUTC(out), nil
 }
 
 func formatUTC(t time.Time) contract.Timestamp {

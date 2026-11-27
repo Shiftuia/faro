@@ -112,15 +112,9 @@ func writeCanonicalString(buf *bytes.Buffer, s string) {
 	buf.WriteByte('"')
 }
 
+// writeCanonicalNumber serializes a JSON number using one RFC 8785 §3.2.2.3 (ES6 Number::toString) serializer.
 func writeCanonicalNumber(buf *bytes.Buffer, n json.Number) error {
-	s := string(n)
-	if !strings.ContainsAny(s, ".eE") {
-		if iv, err := strconv.ParseInt(s, 10, 64); err == nil {
-			buf.WriteString(strconv.FormatInt(iv, 10))
-			return nil
-		}
-	}
-	f, err := strconv.ParseFloat(s, 64)
+	f, err := strconv.ParseFloat(string(n), 64)
 	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 		return errors.New("worktype: invalid JSON number")
 	}
@@ -128,7 +122,58 @@ func writeCanonicalNumber(buf *bytes.Buffer, n json.Number) error {
 		buf.WriteByte('0')
 		return nil
 	}
-	buf.WriteString(strconv.FormatFloat(f, 'g', -1, 64))
+	if f < 0 {
+		buf.WriteByte('-')
+		f = -f
+	}
+	// Go's FormatFloat with 'e' and prec -1 computes the shortest round-trip decimal
+	// digits with round-to-even (Ryu), matching ECMAScript Number::toString.
+	sci := strconv.FormatFloat(f, 'e', -1, 64)
+	mant, expStr, ok := strings.Cut(sci, "e")
+	if !ok {
+		return errors.New("worktype: unexpected float format")
+	}
+	exp, err := strconv.Atoi(expStr)
+	if err != nil {
+		return errors.New("worktype: invalid float exponent")
+	}
+	digits := strings.ReplaceAll(mant, ".", "")
+	k := len(digits)
+	point := exp + 1
+
+	switch {
+	case k <= point && point <= 21:
+		buf.WriteString(digits)
+		for range point - k {
+			buf.WriteByte('0')
+		}
+	case 0 < point && point <= 21:
+		buf.WriteString(digits[:point])
+		buf.WriteByte('.')
+		buf.WriteString(digits[point:])
+	case -6 < point && point <= 0:
+		buf.WriteString("0.")
+		for range -point {
+			buf.WriteByte('0')
+		}
+		buf.WriteString(digits)
+	default:
+		if k == 1 {
+			buf.WriteString(digits)
+		} else {
+			buf.WriteByte(digits[0])
+			buf.WriteByte('.')
+			buf.WriteString(digits[1:])
+		}
+		buf.WriteByte('e')
+		if exp >= 0 {
+			buf.WriteByte('+')
+			buf.WriteString(strconv.Itoa(exp))
+		} else {
+			buf.WriteByte('-')
+			buf.WriteString(strconv.Itoa(-exp))
+		}
+	}
 	return nil
 }
 

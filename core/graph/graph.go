@@ -199,6 +199,9 @@ func buildEdges(
 			if !gateKinds[*e.To.Gate] {
 				return nil, nil, nil, errors.New("graph: edge to unlisted gate kind " + string(*e.To.Gate))
 			}
+			if !gateEdgeHasContext(*e.To.Gate, src.OutputContract, e.On) {
+				return nil, nil, nil, errors.New("graph: edge " + string(e.From) + "/" + string(e.On) + " does not provide context for gate kind " + string(*e.To.Gate))
+			}
 		}
 		if e.To.End != nil {
 			if !validOutcomeCode(*e.To.End) {
@@ -344,6 +347,17 @@ func validGateKind(k contract.GateKind) bool {
 	switch k {
 	case contract.GateKindDecision, contract.GateKindFailure:
 		return true
+	default:
+		return false
+	}
+}
+
+func gateEdgeHasContext(kind contract.GateKind, out contract.OutputContract, on contract.StageOutcome) bool {
+	switch kind {
+	case contract.GateKindDecision:
+		return out == contract.OutputContractFaroResultResearchV1 && on == contract.StageOutcomeBlocked
+	case contract.GateKindFailure:
+		return out == contract.OutputContractFaroDeliveryV1 && on == contract.StageOutcomeRejected
 	default:
 		return false
 	}
