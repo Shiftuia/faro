@@ -68,7 +68,7 @@ Brief `plan/f3-01c-acceptance-amend.md`. Only `acceptance/step1/` changed. The s
 - R1-6: the kind enum = payload defs = registry keys, distinct payload types, and a generated kind table.
 - R1-9: a `time` symbol allowlist for the core, with negative cases.
 
-**Measured against implementation `3c5e7e5`,** with a scratch `go.mod` overlay that adds `gopkg.in/yaml.v3`: 56 tests pass and 11 fail. The 11 are listed in README "Expected to fail…": `TestNumbersRoundTripExactly`, `TestExitCodeSignedRange`, `TestLeaseRequestKeepsExplicitNull`, `TestEndpointForms`, `TestExhaustiveIgnoresDefault`, `TestLintConfig`, `TestPayloadRegistryEqualsSchemaKinds`, `TestCheckScriptRunsStepsInOrder`, `TestDateTimeYearBounds`, `TestNoDefaultOnARequiredProperty` and `TestDefaultAppliedToOmittedOptional`. Without the `go.mod` require, the package does not compile.
+**Measured against implementation `3c5e7e5`,** with a scratch `go.mod` overlay that adds `gopkg.in/yaml.v3`: 54 tests pass and 13 fail. The 13 are listed in README "Expected to fail…": `TestNumbersRoundTripExactly`, `TestExitCodeSignedRange`, `TestLeaseRequestKeepsExplicitNull`, `TestEndpointForms`, `TestExhaustiveIgnoresDefault`, `TestLintConfig`, `TestPayloadRegistryEqualsSchemaKinds`, `TestCheckScriptRunsStepsInOrder`, `TestDateTimeYearBounds`, `TestNoDefaultOnARequiredProperty`, `TestDefaultAppliedToOmittedOptional`, and, after the move to `9b0b43d`, `TestPinFile` and `TestHostresModuleIsPinned`. Without the `go.mod` require, the package does not compile.
 
 **Verified:**
 - the R1-5 fixture's control case passes with the repository's golangci-lint config;
@@ -79,7 +79,7 @@ Brief `plan/f3-01c-acceptance-amend.md`. Only `acceptance/step1/` changed. The s
 0. **1c:**
    - **Defaults.** No optional faro property had a nonzero default (`session_ttl_s` is required, so its default is dead). The tests therefore expect it to become optional.
    - **1e400.** The choice is "preserved exactly", not "rejected".
-   - **Re-pin.** Re-pinning after hostres step 3k needs a one-line `hostresPin` amendment.
+   - **Re-pin (addendum c0e0bd3).** hostres step 3k landed as `9b0b43db72c2b6e896b37ca4d0a9b3bd39f87d40`, so `hostresPin` moved there. `git diff 5c7331f 9b0b43d` touches only `contractv1/types/types_gen.go` (3 lines), so the vendored files and sha256s are unchanged. The leaf closure is still `{contractv1/enum, contractv1/types}`.
    - **yaml.v3.** The import breaks compilation until `go.mod` requires `gopkg.in/yaml.v3`.
 1. **Pure core: resolved by 1a2.** The conflict raised in 1a (`contractv1`'s closure holds `os`, `net/url`, `regexp`, `math/rand` and `jsonschema/v6`) goes away by mapping to `contractv1/types`.
 2. **No `fmt` or `encoding/json`, in `contract` or in the core.** The closure bans exclude them, because `fmt` and `encoding/json` pull in `os`, `io/fs` and `reflect`. So the generated types cannot use `json.RawMessage` for event payloads; a raw payload is `any` or a typed union. go-jsonschema with `--only-models` already emits zero imports, as in hostres.
