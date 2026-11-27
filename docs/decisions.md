@@ -6,6 +6,14 @@ Rule: every new decision gets a D-NNN entry here in the same commit (AGENTS.md).
 
 ## Ф3 implementation (2026-11-27)
 
+### D-097 dev.repo pipeline: hard role invariants plus tier presets for model choice
+- Date: 2026-11-27 · Decided by: Dima + orchestrator
+- Decision: (1) Invariants enforced in faro code, not configurable: the acceptance-test author and the implementer are of different model families; every reviewer is of a different family from the implementer (D-054); the implementer never changes `acceptance/`; the spec-and-tests review gate (D-096) runs before implementation for `standard` and `critical`. (2) Models per role come from a small set of tier presets chosen per step, not free per-task picks: `mechanical` (docs, renames, lint: Sonnet or Neon medium, no cross-family review), `standard` (tests Opus, code Neon high, review Opus through agy), `critical` (core, concurrency, host interaction: adds the pre-implementation gate, a Codex first review and the three-run gate). Preset contents live in config; tiers and invariants live in code. (3) faro records rounds and review findings per role and model so presets are tuned from data.
+- Why: in Ф2/Ф3 the quality came from the roles (cross-family review found blockers same-family review missed; Opus-authored tests kept Neon honest) rather than from which model implemented; mechanical runs (3d lint fix, decision logs) were fine on cheap models, while critical steps needed the full chain. Free per-task model choice would make results incomparable. Rejected: only the implementer's model being configurable (the leverage is in the reviewer and test-author roles); a fully free role-to-model matrix per task.
+- Source: chat with Dima, 2026-11-27; D-009, D-054, D-055, D-096; reviews 0005–0007, hostres 0008–0011
+- Status: accepted design for Ф4 (`dev.repo`); pending implementation. The preset contents are an initial guess to be tuned by the recorded data.
+
+
 ### D-096 Spec-and-tests review gate before implementation; negative-input checklist for test briefs
 - Date: 2026-11-27 · Decided by: Dima + orchestrator
 - Decision: after the test author's run and before the implementation run, a model of a different family from the test author (Codex with a review bundle; Neon when Codex is rate-limited) reviews only the spec, ADR excerpts and acceptance tests for behaviour that is unpinned or pinned wrong and for spec ambiguities; ambiguities are decided before code. Every acceptance brief carries a checklist: a deliberately inconsistent variant for every input builder, a null case for every nullable field, boundary values taken from the schema, an oracle that derives the expected result from before-state and input, and a no-aliasing check after the call.
