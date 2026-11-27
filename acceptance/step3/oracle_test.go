@@ -21,12 +21,15 @@ import (
 
 func checkedApply(t *testing.T, s task.State, in task.Input, env task.Env, ids *fakeIDs, log []string) (task.Output, error) {
 	t.Helper()
-	before := mustJSON(t, s)
+	before, inputBefore := mustJSON(t, s), mustJSON(t, in)
 	idsCopy := &fakeIDs{ns: ids.ns, n: ids.n, issued: slices.Clone(ids.issued)}
 	mark := len(ids.issued)
 	out, err := task.Apply(s, in, env, ids)
 	if !bytes.Equal(mustJSON(t, s), before) {
 		t.Errorf("%s: Apply modified its input state", in.Event.Kind)
+	}
+	if !bytes.Equal(mustJSON(t, in), inputBefore) {
+		t.Errorf("%s: Apply modified its input", in.Event.Kind)
 	}
 	idsThird := &fakeIDs{ns: idsCopy.ns, n: idsCopy.n}
 	out2, err2 := task.Apply(cloneState(t, s), in, env, idsCopy)
@@ -35,7 +38,7 @@ func checkedApply(t *testing.T, s task.State, in task.Input, env task.Env, ids *
 	}
 	// Rule 4: no returned value aliases an input. A third Apply runs on deep copies of the state and the input; every
 	// value reachable from its output is overwritten after Apply returned, and neither copy may change.
-	s3, in3 := cloneState(t, s), deepCopy(in)
+	s3, in3 := deepCopy(s), deepCopy(in)
 	s3Before, in3Before := mustJSON(t, s3), mustJSON(t, in3)
 	out3, _ := task.Apply(s3, in3, env, idsThird)
 	scribble(reflect.ValueOf(&out3).Elem(), 0)
@@ -362,6 +365,27 @@ func (o *oracle) checkRunFields(r contract.StageRunRecord) {
 	if (r.State == contract.StageRunStateSucceeded) != (r.Result != nil && r.RoutingKey != nil) {
 		o.errorf("run %s#%d %s: succeeded ⇔ result and routing_key", r.Stage, r.Attempt, r.State)
 	}
+	if r.Result != nil {
+		if r.ResultSchema == nil {
+			o.errorf("run %s#%d stored a result without its schema", r.Stage, r.Attempt)
+		} else if err := validate(string(*r.ResultSchema), *r.Result); err != nil {
+			o.errorf("run %s#%d: stored result violates %s: %v", r.Stage, r.Attempt, *r.ResultSchema, err)
+		}
+	}
+	if !persistableTerminalMetadata(r.Invocations, r.Transcript) {
+		o.errorf("run %s#%d has duplicate invocation numbers or reversed transcript offsets", r.Stage, r.Attempt)
+	}
+}
+
+func persistableTerminalMetadata(invocations []contract.Invocation, transcript *contract.TranscriptRef) bool {
+	numbers := make(map[int]bool, len(invocations))
+	for _, inv := range invocations {
+		if numbers[inv.N] {
+			return false
+		}
+		numbers[inv.N] = true
+	}
+	return transcript == nil || transcript.OffsetEnd >= transcript.OffsetStart
 }
 
 func sameTS(a, b *contract.Timestamp) bool {
@@ -398,6 +422,9 @@ func (o *oracle) checkGates() {
 		}
 		if err := validate("faro/gate.v1", g); err != nil {
 			o.errorf("gate %d is not a valid gate.v1 record: %v", i, err)
+		}
+		if strings.ContainsRune(g.Question, 0) {
+			o.errorf("gate %d contains NUL in its question", i)
 		}
 		if i < len(b) && b[i].State != contract.GateStateOpen && !bytes.Equal(mustJSON(o.t, b[i]), mustJSON(o.t, g)) {
 			o.errorf("a closed gate changed")
@@ -821,6 +848,12 @@ func (o *oracle) checkCloseRun() {
 	}
 	if !sameID(c.ReportingCommandID, want) {
 		o.errorf("CloseRun.ReportingCommandID = %v, want the reporting command %v", c.ReportingCommandID, want)
+	}
+	p := o.in.Payload.(contract.EventPayloadStageRunEnded)
+	r := o.runAfter(c.StageRunID)
+	if r != nil && persistableTerminalMetadata(p.Invocations, p.Transcript) &&
+		(!jsonEqual(o.t, r.Record.Invocations, p.Invocations) || !jsonEqual(o.t, r.Record.Transcript, p.Transcript)) {
+		o.errorf("terminal metadata for run %s differs from the accepted report", c.StageRunID)
 	}
 }
 

@@ -107,3 +107,31 @@ Brief `plan/f3-03g-amend-and-fix.md`, part 3g only; 3h is the implementer's.
 3. The key rule's "whitespace" means ASCII whitespace. Non-ASCII spaces such as U+00A0 are not pinned.
 4. R4-5 is pinned at admission only, where the predecessor's route is read.
 5. With R4-3, a decision gate can never get a default of `cancel`, so the decision-deadline path is unreachable. I added no test for it. If the orchestrator wants an agent's default to be allowed to name the fixed `cancel`, that rule needs its own decision.
+
+## Amendment 3i (reviews 0010 and 0011)
+
+The README's rules 6–10 are the acceptance criteria for this amendment. The oracle now validates stored bodies against their declared result schema, checks terminal storage constraints, compares valid report metadata field for field, and exercises aliasing with the original typed shapes intact.
+
+### Expected failures on `af2fc43`
+
+| Rule | Failing tests | Baseline behavior |
+|---|---|---|
+| 6 | `TestPersistableResultBodies`, `TestMalformedStoredResultFailsClosed` | Incomplete, unknown, null, and inconsistent body members bypass the selected result contract. A stored unknown enum or a question on a done result survives reloading. |
+| 6 | `TestTerminalMetadataIsPersistable`, `TestDecisionQuestionMustBePersistable` | Duplicate invocation numbers, reversed transcript offsets, and NUL questions reach the returned records. Valid metadata, empty transcript ranges, null metadata, and line breaks are controls. |
+| 6 | `TestDeliveryOutcomeReferenceUsesCharacterBound` | A multibyte reference within or exactly at the character limit is lost from both outcomes. The oversized and nullable references are controls. |
+| 7 | `TestAdmitChecksDeliveryRepoAndStageRoute`, `TestPinnedRetryWithNullPredecessorRouteFailsClosed` | A foreign repo lease and an invalid route for the stage can admit a run. A null predecessor route removes the retry pin. The previous unknown-predecessor test remains in place. |
+| 7 | `TestHostresIdentityIncludesSession`, `TestResolvedNullHostresRefRulesOutFirstObservation` | A matching lease ID can change sessions. A stopped lookup resolved with a null ref still permits a first observation. |
+| 8 | `TestAgentDefaultMustNameAnAgentOption`, `TestDecisionUsesRegeneratedFixedPolicy`, `TestGeneratorRejectsDuplicateSchemaMembers` | An unoffered fixed cancel passes. In the regenerated table, an agent default still wins and agent options receive empty effects. Duplicate option and root JSON members pass schema ingestion. |
+| 9 | `TestGateResumeReentersQueueInWriterOrder`, `TestTimestampPrecisionAtRetryBoundary`, `TestTypedResultBodiesHaveValueSemantics` | Resume retains the old queue sequence. The wire and typed boundaries accept overprecision. Typed result slices alias inputs. Nanosecond admission and whole-second backoff are controls. |
+| 10 | `TestWorkTypeStageKeysUseCommonRule` | Consistently renamed declarations accept keys containing spaces and control bytes. The length bounds and valid multibyte and punctuation keys are controls. |
+
+`go clean -testcache` followed by `GOLANGCI_LINT_CACHE=/tmp/faro-3i-golangci-cache make check` reaches the Go test phase. Contract generation, drift checking, vet, lint (`0 issues.`), and architecture checks pass. Only the tests above fail. The isolated fixed-policy test reaches gate creation, and the duplicate-member test's single-member control generates successfully.
+
+### Open questions and pinned defaults
+
+1. **Malformed terminal metadata.** Settle it as `failed(protocol_error)` with persistable metadata and `CloseRun`. A recorded cancel still controls the task outcome.
+2. **Delivery reference overflow.** Keep delivery successful with a null outcome reference when the combined value exceeds the outcome bound or a component is null. Keep the full value at the character limit.
+3. **Decision defaults.** Keep the research rule that an agent can default only to an option it offered. Support the generated fixed-default mode. It supplies its own options, default, and stopping timeout when enabled. A different agent-facing rule for fixed cancel needs a contract decision.
+4. **Timestamp precision.** Accept at most nine fractional digits at the strict decoder and typed boundaries, including retry timestamps. Preserve accepted precision through comparisons and whole-second addition.
+5. **Queue entry time and typed data.** The resume event sets enqueue sequence and the queued transition's `updated_at`, which gives the writer the new `enqueued_at`. Preserve supported typed JSON slices by value.
+6. **Guard outcomes.** An invalid proposed repo or route is `invalid_transition`. A stored null route on a pinned predecessor is an aggregate error. A conflicting observation, including one after a resolved null lookup, is `stale_run`.

@@ -156,6 +156,14 @@ Five principles. The review's findings are examples of each, not its whole exten
    - Loader diagnostics name the first error in `(instance path, keyword)` order, the same on every load.
    - The oracle computes the settle result (view, generation, lease-loss stop) from the before-state and the input, and compares it whole.
 
+## Rules (amendment 3i, reviews 0010 and 0011)
+
+6. **Persistable output (AC-6).** Validate a successful body against its declared result schema and semantic rules before following the edge. Bad incoming bodies take `invalid_output` with `CloseRun`. A malformed stored body makes `Apply` return an error and zero output. Decision questions containing U+0000 take `invalid_output`. Invocation numbers are unique per run, and transcript end offsets are at least their start offsets. Malformed terminal metadata settles as `failed(protocol_error)` with `CloseRun` and a failure gate unless a recorded cancel wins. Valid terminal metadata is recorded field for field. Keep the exact delivery `path@sha` in both outcomes through the contract's character limit. For an oversized join or a null path or commit, retain delivery success with a null outcome reference.
+7. **Guards check identity (AC-7).** A vault admit requires the `second-brain` repo lease and a null route. An execute admit needs a route. A pinned retry with a missing predecessor or null predecessor route fails closed. A run's hostres lease and session are fixed by its first ref or observation. An observation with a conflicting identity is stale. A recorded null ref resolves the lookup and closes the window for a first observation.
+8. **Generated gate policy (AC-8).** Validate the agent's default against the agent's own options. For a decision with `agent_default: true`, the table supplies their effect and the fixed options. With `agent_default: false`, the table supplies the entire option list and its fixed default. A fixed stopping default can time out when enabled by the declaration. Reject duplicate JSON members during schema ingestion.
+9. **Exact order, time and copying (AC-9).** A gate resume sets the task's enqueue sequence and queue transition time from the answer's envelope and preserves the original seq and creation time. The core exposes that transition time through `updated_at`. The UTC timestamp boundary accepts up to nine fractional digits and rejects longer fractions on both the wire and the typed core boundary. Within that range, comparison and whole-second addition preserve nanosecond precision. Supported typed JSON arrays such as `[]string` and `[]map[string]any` are preserved by value without sharing memory with inputs.
+10. **Shared declaration keys (AC-10).** Every stage id, entry and edge endpoint obeys the `common.v1` key rule. Invalid keys fail even when every reference in the graph is consistent. Null remains valid for a non-stage edge target.
+
 ## Semantics the tests pin
 Sources: ADR-0001 §5, §6, §9, §13; ADR-0002 §3, §4; event.v1 payload descriptions; work-type.v1 and gate.v1 `x-faro-*` tables.
 
@@ -251,6 +259,8 @@ The oracle (`oracle_test.go`) runs after **every** transition of every test: rej
   - The `x-faro-gate-kinds` shape is now pinned (rule 5), and one reader of it, `gateKinds`, replaces every substring and `<…>` heuristic. This covers `extendOptions`, `gateKindsFromSchema`, and the two rule-5 tests.
   - New tests in `review0008_test.go` for R4-1 … R4-6: the table's shape; the generator in a copy of the tree (a reworded note changes nothing, dropping `requires` does, and unknown or ill-typed members fail); agent ids against the key rule; Cyrillic character-count boundaries; reserved fixed ids; `resets_at` at, before and one second after ts; unknown `resumed_from`; failure options in contract order with contract labels.
   - Review 0007's expected failures were all closed by `1dd44e3`.
+
+- **3i (reviews 0010 and 0011).** Rules 6–10 apply the reviews' examples across result, terminal metadata, admission, hostres identity, gate policy, time, copying, and work-type declarations. The [3i report](REPORT.md#amendment-3i-reviews-0010-and-0011) lists the expected baseline failures and the defaults for implementation.
 
 ## Expected to fail until step 3h
 Measured at `23ef903` (implementation `1dd44e3`) with `go test ./acceptance/step3/`:
