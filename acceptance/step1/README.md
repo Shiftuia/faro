@@ -20,17 +20,19 @@ The tests read `contracts/`, `config/work-types/`, `db/` and the tooling files t
 |---|---|
 | `go.mod` | `module github.com/Shiftuia/faro`, `go 1.27` or `1.27.x`; `require github.com/Shiftuia/hostres` at commit `9b0b43db72c2b6e896b37ca4d0a9b3bd39f87d40` (hostres main after step 3k: the types leaf and explicit null members; a pseudo-version ending `-9b0b43db72c2` is fine), **no `replace`** for hostres; go-jsonschema as a `tool` directive; `require gopkg.in/yaml.v3` (the tests parse `api.v1.yaml` with it, review 0005 R1-8; already in `go.sum` at v3.0.1) |
 | `contract` (`github.com/Shiftuia/faro/contract`) | the generated types, committed, with at least one `// Code generated ... DO NOT EDIT.` file; typed string enums (below). Its non-test files import no validator (`*jsonschema*`), `regexp`, `os`, `io/fs`, `net`, `database`, `math/rand`, `crypto/rand`, `syscall`, `path/filepath`, `log`, `embed`, `unsafe`, `reflect`, not `contract/decode` and not hostres `contractv1`. Its whole closure is pure (see "Hostres leaf mapping" and "Pure core"), so no `encoding/json` or `fmt` either. It may import `time` and the hostres leaves `contractv1/types` and `contractv1/enum` |
-| `contract/decode` | the strict decoder registry (below). It imports `github.com/santhosh-tekuri/jsonschema/v6` and calls `UseRegexpEngine` on its compiler with an engine that refuses every regex. It may import hostres `contractv1` (for its schemas, formats or decoders). Every file of it that names a payload kind (the literal `stage_run_ended`) is generated (R1-6) |
+| `contract/decode` | the strict decoder registry (below). It imports `github.com/santhosh-tekuri/jsonschema/v6` and calls `UseRegexpEngine` on its compiler with an engine that refuses every regex. It may import hostres `contractv1` (for its schemas, formats or decoders). Every file of it that names a payload kind (the literal `stage_run_ended`) is generated (R1-6). It compiles the schemas exactly as on disk: `func SchemaDocuments() map[string]any` returns the document value handed to the compiler for every faro file (`common.v1.json` …) and vendored file (`hostres/v1/<name>`). Each equals the file on disk, and only the root `$id` of a faro file may be absolutised. No literal-key map write other than `"$id"` is allowed (R2-1) |
 | `core` | at least one package under `core/` (a `core/doc.go` root is enough in step 1). See "Pure core" |
 | `contracts/wire/result.research.v1.json` | the wire copy (below); `contracts/wire/` holds exactly one file per `x-faro-agent-facing` schema |
 | `Makefile` | targets `contracts` (generates `contract/` and `contracts/wire/`) and `check` (runs `scripts/check.sh`). `make -s contracts` works offline in a copy of the tree without `.git`, prints **nothing** (zero generator warnings) and reproduces `contract/` and `contracts/wire/` byte for byte from the **tracked** files alone. `contract/types_gen.go` and `contracts/wire/result.research.v1.json` are tracked, and neither directory holds an untracked or ignored file (R1-7) |
-| `scripts/check.sh` | executable, `set -e` in any form; outside comments, in this order: `make … contracts`, `git diff --exit-code …`, `go vet ./...`, `golangci-lint run`, `go-arch-lint check`, `go test ./...`; between `make contracts` and `go vet`, an untracked-output check (`git status --porcelain …` or `git ls-files --others …`) besides `git diff --exit-code` (R1-7); never `validate_contracts` |
-| `.golangci.yml` (or `.yaml`) | depguard or forbidigo with `regexp` denied, `exhaustive` enabled, a core rule naming `os/exec`, `database/sql`, `math/rand`, `crypto/rand`, `net`; no `tests: false`; **not** `default-signifies-exhaustive: true`. A core switch over a faro enum that misses a value fails `exhaustive` even with a `default` (R1-5) |
+| `scripts/check.sh` | executable, `set -e` in any form; outside comments, in this order: `make … contracts`, `git diff --exit-code …`, `go vet ./...`, `golangci-lint run`, `go-arch-lint check`, `go test ./...`; between `make contracts` and `go vet`, an untracked-output check (`git status --porcelain …` or `git ls-files --others …`) besides `git diff --exit-code` (R1-7). That check exempts untracked `_test.go` files, as `TestGeneratedCodeIsCurrent` does: untracked generated outputs fail, untracked tests do not (R2-11). Never `validate_contracts` |
+| `.golangci.yml` (or `.yaml`) | depguard or forbidigo with `regexp` denied, `exhaustive` enabled, a core rule naming `os/exec`, `database/sql`, `math/rand`, `crypto/rand`, `net`; no `tests: false`; **not** `default-signifies-exhaustive: true`. A core switch over a faro enum that misses a value fails `exhaustive` even with a `default` (R1-5). No exclusion rule with a regex value: no `path`, `path-except`, `paths`, `paths-except`, `text` or `source` under `exclusions` or `issues`, and no `exclude`/`exclude-rules` (R2-2, NFR-19) |
 | `.go-arch-lint.yml` (or `.yaml`) | `version:`, `components:`, `deps:` with `mayDependOn`, naming `core` and `contract` (the ADR-0001 §1 table) |
 | contracts | `common.v1#/$defs/uuid` is `format: uuidv7` (only the kernel `boot_id` stays `uuid`); **every** integer, faro's and vendored, has an integer `maximum` ≤ 2^63−1; vendored hostres = hostres `contracts/v1` at `9b0b43d` (byte-identical to `5c7331f`), `PIN.json` updated (commit; the sha256s are unchanged). Since 1c:
   - both `exit_code`s declare `minimum` −2^63 (R1-2);
   - `hostres_lease_request` has `required: ["wait_timeout_s"]` again (R1-3);
-  - `config.v1` `hostres.session_ttl_s` is optional with its default 300, because no required property may carry a default (R1-14) |
+  - `config.v1` `hostres.session_ttl_s` is optional with its default 300, because no required property may carry a default (R1-14);
+  - since 1e, `common.v1#/$defs/endpoint` carries `"format": "faro-endpoint"` on disk (R2-1);
+  - every `type: number` node decodes into `contract.Decimal`. This is computed from the schemas: `TestNumberFieldsAreDecimal` pairs schema nodes with decoded Go types, and every number node must be reached by an example (R2-4) |
 | retired | `scripts/validate_contracts.py` deleted; `README.md`, `contracts/README.md` and `AGENTS.md` no longer name it |
 
 ### The registry
@@ -61,7 +63,7 @@ func DecodeWithLimit(schema string, data []byte, maxBytes int) (any, error)
   - an unknown member in any object at any depth; a member name in another case;
   - an enum value outside its enum; a wrong JSON type; a `const` mismatch;
   - for every integer member: `2^63` and `1.5`;
-  - formats, by structure without regex: `uuidv7` (version nibble 7, variant 8/9/a/b, lowercase) on every faro and hostres identity (UUIDv4, variant c and upper case are rejected; the listed CLI session ids, hostres request ids and `boot_id` accept a UUIDv4); `date-time` as UTC with `Z` (fractional seconds allowed; `+00:00`, `z`, `t` or a space rejected); `hostname`; `uri` (a scheme is required);
+  - formats, by structure without regex: `uuidv7` (version nibble 7, variant 8/9/a/b, lowercase) on every faro and hostres identity (UUIDv4, variant c and upper case are rejected; the listed CLI session ids, hostres request ids and `boot_id` accept a UUIDv4); `date-time` as UTC with `Z` (fractional seconds allowed; `+00:00`, `z`, `t` or a space rejected); `hostname`; `uri` (a scheme is required); `faro-endpoint` (`unix:///abs/path` or `http://host:port`);
   - input that is not exactly one JSON object (empty, scalar, array, truncated, trailing bytes; surrounding whitespace is fine);
   - a duplicate member in any object; invalid UTF-8; an unpaired UTF-16 surrogate escape;
   - a number literal longer than 32 bytes, even when its value is valid;
@@ -98,9 +100,12 @@ Every hostres `$id` a faro schema references (`https://hostres.invalid/contracts
   - faro `core/*`;
   - `contract`, with the closure above;
   - the standard library without `os` (and below), `io/fs`, `net` (and below), `database`, `math/rand`, `crypto/rand` and `regexp`. So no `fmt` and no `encoding/json`, which pull in `os`.
-- **Core files.** Non-test core files import none of the `contract` bans above directly. They use package `time` only through the symbol allowlist `coreTimeSymbols` (R1-9):
-  - allowed: types, units, month and weekday constants, `UTC`, `Unix*`, `Date`, `Parse`, `ParseDuration`, `FixedZone`, the layout constants;
-  - refused: `Now`, `LoadLocation`, `Local`, timers, a `.Local()` call, and a dot import. The check resolves aliases, and `TestTimeCheckCatchesForbiddenUses` holds its negative cases.
+- **Core files.** Non-test core files import none of the `contract` bans above directly. They use package `time` only through the symbol allowlist `coreTimeSymbols` (R1-9, tightened by R2-3):
+  - allowed: types, units, month and weekday constants, the layout constants, `UTC`, `FixedZone` and `ParseDuration`;
+  - allowed only with an explicit `time.UTC` as the location argument: `time.Date(…, time.UTC)` and `time.ParseInLocation(layout, s, time.UTC)`;
+  - refused: `Now`, timers, `LoadLocation`, `Local`, `Unix`, `UnixMilli`, `UnixMicro`, `Parse`, any selector named `Local` (the call `t.Local()` and the method value `t.Local`), and a dot import. The reason: `Unix*` return Local-zone times, and `Parse` uses Local when the offset matches it. Initialising Local reads `$TZ` and `/etc/localtime`, which is filesystem access (NFR-6) and makes output host-dependent (NFR-8, NFR-12).
+
+  The check resolves aliases. `TestTimeCheckCatchesForbiddenUses` holds the negative and positive cases.
 
 ## Tests and the spec each pins
 | test | file | spec |
@@ -159,7 +164,10 @@ Every hostres `$id` a faro schema references (`https://hostres.invalid/contracts
 | `TestExhaustiveIgnoresDefault` | lint_fixture_test.go | review 0005 R1-5; NFR-7; FR-14 |
 | `TestPayloadRegistryEqualsSchemaKinds` | payload_registry_test.go | review 0005 R1-6; ADR-0003 §5 |
 | `TestHostresCheckoutDrift` | drift_test.go | review 0005 R1-12; ADR-0003 §11; check 9 |
-| `TestTimeCheckCatchesForbiddenUses` | source_test.go | review 0005 R1-9; NFR-6 |
+| `TestTimeCheckCatchesForbiddenUses` | source_test.go | review 0005 R1-9; review 0006 R2-3; NFR-6; NFR-8 |
+| `TestEndpointFormatOnDisk`, `TestDecoderCompilesTheSchemasOnDisk` | review0006_test.go | review 0006 R2-1; NFR-2 |
+| `TestLintConfigHasNoRegexExclusions` | review0006_test.go | review 0006 R2-2; NFR-19 |
+| `TestNumberFieldsAreDecimal` | review0006_test.go | review 0006 R2-4; review 0005 R1-1 |
 | `TestNumbersRoundTripExactly` | review0005_test.go | review 0005 R1-1, R1-2 |
 | `TestExitCodeSignedRange` | review0005_test.go | review 0005 R1-2 |
 | `TestEndpointForms` | review0005_test.go | review 0005 R1-4; check 3 (uri) |
@@ -192,8 +200,22 @@ Every mutation row (enum, format and bound, unknown member, case, integer, uuidv
 ## State at the 1a commit (historical)
 On the 1a tree, with a scratch module that only stubs the packages, these already passed: `TestSchemasCompile`, `TestEveryRefResolves`, `TestNoRegexKeyword`, `TestSchemaFormatsAreKnown`, `TestNoFuturePhaseMachinery`, `TestOpenAPIRefsResolve`, `TestAgentFacingProfile`, `TestExamplesAreWellFormed`, the work-type, migration and query tests, and `TestProjectionEnumsFollowThePin`. The rest fail until step 1 is implemented: `TestPinFile` and `TestVendoredEqualsPinnedModule` until the re-pin, `TestIdentitiesAreUUIDv7InTheSchema` and `TestEveryIntegerHasMaximum` until the contract changes, and everything that needs the module, the registry or the tooling.
 
-## Expected to fail until the implementation follows review 0005 (amendment 1c)
-At this commit, against implementation `3c5e7e5`:
+## Expected to fail until the implementation follows verification 0006 (amendment 1e)
+At this commit, against implementation `89ccfae`:
+- **Compile first.** The package does not compile until `contract/decode` exports `SchemaDocuments() map[string]any` (R2-1). Until then, every test fails.
+- **After that**, measured with a scratch overlay that stubs `SchemaDocuments` to return nil, 67 of 71 tests pass and these 4 fail:
+
+| test | finding | what must change |
+|---|---|---|
+| `TestEndpointFormatOnDisk` | R2-1 | `"format": "faro-endpoint"` in `contracts/common.v1.json#/$defs/endpoint` |
+| `TestDecoderCompilesTheSchemasOnDisk` | R2-1 | delete the in-memory `format` rewrite, and export `SchemaDocuments` |
+| `TestLintConfigHasNoRegexExclusions` | R2-2 | remove the `exclusions.rules` block from `.golangci.yml`. `walkYAML` is exhaustive now, so no exclusion is needed |
+| `TestCheckScriptRunsStepsInOrder` | R2-11 | exempt untracked `_test.go` in the `check.sh` untracked check |
+
+`TestTimeCheckCatchesForbiddenUses` and `TestNumberFieldsAreDecimal` already pass on `89ccfae`: today's core is a root package, and `cost_usd` is already `Decimal`.
+
+## History: expected failures of amendment 1c (review 0005)
+At the 1c commit, against implementation `3c5e7e5`:
 - **Compile first.** The package does not compile until `go.mod` requires `gopkg.in/yaml.v3` (R1-8). Until then, every test fails.
 - **After that** (measured with a scratch `go.mod` overlay that adds the require), 54 of 67 tests pass and these 13 fail:
 
@@ -228,6 +250,13 @@ hostres step 3k landed as `9b0b43d` (it drops `omitzero` on nullable pointer fie
   - R1-14: year bounds and a nonzero default.
 
   Tests for implementation findings: R1-1, R1-2, R1-3, R1-4, R1-5 (a lint fixture), R1-6 and R1-9 (a `time` allowlist). No existing test was weakened. `TestOpenAPIRefsResolve` moved to `openapi_test.go`.
+- **1e, verification 0006 (brief `plan/f3-01e-acceptance-amend.md`):**
+  - R2-1: `faro-endpoint` joins `knownFormats`; the format must be on disk; the decoder compiles the schemas as they are on disk (`SchemaDocuments`, plus an AST guard);
+  - R2-2: the `walkYAML` switch covers `ScalarNode` and `AliasNode`, and `.golangci.yml` may have no regex exclusions;
+  - R2-3: the core `time` allowlist drops everything that resolves Local, and `Date` and `ParseInLocation` need `time.UTC`;
+  - R2-4: every `type: number` node maps to `contract.Decimal`, computed from the schemas;
+  - R2-11: `check.sh` exempts untracked tests, like the regeneration test;
+  - R2-8 nit: the YAML regex scan's property-name suffix is ` > properties`.
 
 ## Not covered here
 - The `x-faro-semantic-rules` (hex SHAs, absolute paths, question iff blocked, …): Go semantic checks of the steps that own those values; the script did not check them either.

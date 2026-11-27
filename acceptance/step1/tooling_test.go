@@ -160,14 +160,22 @@ func TestCheckScriptRunsStepsInOrder(t *testing.T) {
 	// Untracked outputs (review 0005 R1-7): `git diff --exit-code` ignores a regenerated file that was never
 	// committed, so between generation and go vet the script also lists untracked files: `git status --porcelain`
 	// or `git ls-files --others`.
-	untracked := false
+	untracked, exempt := false, false
 	for _, l := range lines[at["generate"]+1 : at["go vet"]] {
 		if strings.Contains(l, "git") && (strings.Contains(l, "--porcelain") || strings.Contains(l, "--others")) {
 			untracked = true
 		}
+		// Untracked tests are exempt, as in TestGeneratedCodeIsCurrent (review 0006 R2-11): the untracked check
+		// filters `_test.go` (a pathspec such as ':!*_test.go', or a filter on the listing).
+		if strings.Contains(l, "_test.go") {
+			exempt = true
+		}
 	}
 	if !untracked {
 		t.Errorf("%s: no untracked-output check (git status --porcelain or git ls-files --others) between make contracts and go vet", rel)
+	}
+	if !exempt {
+		t.Errorf("%s: the untracked-output check does not exempt untracked _test.go files (review 0006 R2-11)", rel)
 	}
 }
 

@@ -320,21 +320,32 @@ func TestDecoderIsASchemaValidatorThatRefusesRegex(t *testing.T) {
 	}
 }
 
-// coreTimeSymbols are the only package-level symbols of package time the core may use (review 0005 R1-9): types,
-// units, constants and pure constructors and parsers. Everything else is refused, in particular the clock and timers
-// (Now, Since, Until, Sleep, After, Tick, NewTimer ...) and the zone database (LoadLocation, Local), which reads
-// the filesystem. A method call named Local (t.Local()) is refused too: it converts with the host zone.
+// coreTimeSymbols are the only package-level symbols of package time the core may use freely (review 0005 R1-9,
+// tightened by review 0006 R2-3): types, units, month and weekday constants, layout constants, UTC, FixedZone and
+// ParseDuration. Two constructors are allowed only with an explicit `time.UTC` location argument (utcOnlyCalls).
+// Everything else is refused:
+//   - the clock and timers (Now, Since, Until, Sleep, After, Tick, NewTimer ...): time enters the core only as input;
+//   - anything that resolves the Local zone: LoadLocation, Local, Unix, UnixMilli, UnixMicro (they return Local
+//     times) and Parse (it uses Local when the input's offset matches it). Initialising Local reads $TZ and
+//     /etc/localtime, so the core would touch the filesystem (NFR-6) and its output would depend on the host zone
+//     (NFR-8 determinism, NFR-12 UTC only);
+//   - a selector named Local on any value (t.Local() and the method value t.Local);
+//   - a dot import of time.
 var coreTimeSymbols = []string{
 	"Time", "Duration", "Month", "Weekday", "Location",
 	"Nanosecond", "Microsecond", "Millisecond", "Second", "Minute", "Hour",
 	"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
 	"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
-	"UTC", "Unix", "UnixMilli", "UnixMicro", "Date", "Parse", "ParseDuration", "FixedZone",
+	"UTC", "ParseDuration", "FixedZone",
 	"RFC3339", "RFC3339Nano", "DateTime", "DateOnly", "TimeOnly",
 }
 
-// timeViolations returns the forbidden uses of package time in one parsed file: a selector on the file's local name
-// for "time" (an alias included) outside coreTimeSymbols, a dot import of time, and any `.Local()` call.
+// utcOnlyCalls are allowed only as direct calls whose location argument (the last one) is `time.UTC`:
+// time.Date(y, mo, d, h, mi, s, ns, time.UTC) and time.ParseInLocation(layout, value, time.UTC).
+var utcOnlyCalls = []string{"Date", "ParseInLocation"}
+
+// timeViolations returns the forbidden uses of package time in one parsed file (see coreTimeSymbols). The local
+// name of the time import is resolved, so an alias does not hide a call.
 func timeViolations(f *ast.File) []string {
 	var out []string
 	timeName := ""
@@ -349,16 +360,43 @@ func timeViolations(f *ast.File) []string {
 	if timeName == "." {
 		return []string{"a dot import of time"}
 	}
+	isTime := func(e ast.Expr, sym string) bool {
+		sel, ok := e.(*ast.SelectorExpr)
+		if !ok || timeName == "" {
+			return false
+		}
+		id, ok := sel.X.(*ast.Ident)
+		return ok && id.Name == timeName && (sym == "" || sel.Sel.Name == sym)
+	}
+	allowed := map[ast.Node]bool{} // time.Date / time.ParseInLocation selectors of a UTC call
 	ast.Inspect(f, func(n ast.Node) bool {
-		switch x := n.(type) {
-		case *ast.SelectorExpr:
-			if id, ok := x.X.(*ast.Ident); ok && timeName != "" && id.Name == timeName && !slices.Contains(coreTimeSymbols, x.Sel.Name) {
-				out = append(out, "time."+x.Sel.Name)
+		if c, ok := n.(*ast.CallExpr); ok && len(c.Args) > 0 && isTime(c.Args[len(c.Args)-1], "UTC") {
+			for _, sym := range utcOnlyCalls {
+				if isTime(c.Fun, sym) {
+					allowed[c.Fun] = true
+				}
 			}
-		case *ast.CallExpr:
-			if sel, ok := x.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Local" && len(x.Args) == 0 {
-				out = append(out, "a .Local() call")
+		}
+		return true
+	})
+	ast.Inspect(f, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		switch {
+		case isTime(sel, ""):
+			name := sel.Sel.Name
+			if slices.Contains(coreTimeSymbols, name) || allowed[sel] {
+				return true
 			}
+			if slices.Contains(utcOnlyCalls, name) {
+				out = append(out, "time."+name+" without an explicit time.UTC location")
+			} else {
+				out = append(out, "time."+name)
+			}
+		case sel.Sel.Name == "Local":
+			out = append(out, "a .Local selector (host zone)")
 		}
 		return true
 	})
@@ -367,17 +405,28 @@ func timeViolations(f *ast.File) []string {
 
 // timeCheckCases are sources the core's time check must flag (true) or accept (false).
 var timeCheckCases = map[string]bool{
-	"package core\nimport tm \"time\"\nvar _, _ = tm.LoadLocation(\"Europe/Berlin\")\n":   true,
-	"package core\nimport \"time\"\nvar _ = time.Now()\n":                                 true,
-	"package core\nimport \"time\"\nvar _ = time.Local\n":                                 true,
-	"package core\nimport \"time\"\nfunc f(x time.Time) time.Time { return x.Local() }\n": true,
-	"package core\nimport . \"time\"\nvar _ = Second\n":                                   true,
-	"package core\nimport \"time\"\nvar _ = time.Unix(0, 0).UTC().Add(time.Second)\n":     false,
-	"package core\nimport \"time\"\nvar _, _ = time.Parse(time.RFC3339, \"x\")\n":         false,
+	"package core\nimport tm \"time\"\nvar _, _ = tm.LoadLocation(\"Europe/Berlin\")\n":                                    true,
+	"package core\nimport \"time\"\nvar _ = time.Now()\n":                                                                  true,
+	"package core\nimport \"time\"\nvar _ = time.Local\n":                                                                  true,
+	"package core\nimport \"time\"\nfunc f(x time.Time) time.Time { return x.Local() }\n":                                  true,
+	"package core\nimport \"time\"\nfunc f(x time.Time) func() time.Time { return x.Local }\n":                             true,
+	"package core\nimport . \"time\"\nvar _ = Second\n":                                                                    true,
+	"package core\nimport \"time\"\nvar _ = time.Unix(0, 0).UTC()\n":                                                       true,
+	"package core\nimport \"time\"\nvar _ = time.UnixMilli(0).UTC()\n":                                                     true,
+	"package core\nimport \"time\"\nvar _ = time.UnixMicro(0)\n":                                                           true,
+	"package core\nimport \"time\"\nvar _, _ = time.Parse(time.RFC3339, \"x\")\n":                                          true,
+	"package core\nimport \"time\"\nvar _ = time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local)\n":                               true,
+	"package core\nimport \"time\"\nfunc f(l *time.Location) time.Time { return time.Date(1, 1, 1, 0, 0, 0, 0, l) }\n":     true,
+	"package core\nimport \"time\"\nvar _ = time.Date\n":                                                                   true,
+	"package core\nimport \"time\"\nvar _ = time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC).Add(5 * time.Second)\n": false,
+	"package core\nimport tm \"time\"\nvar _, _ = tm.ParseInLocation(tm.RFC3339Nano, \"x\", tm.UTC)\n":                     false,
+	"package core\nimport \"time\"\nfunc f(x time.Time) int64 { return x.UTC().UnixMilli() }\n":                            false,
+	"package core\nimport \"time\"\nvar _, _ = time.ParseDuration(\"5s\")\n":                                               false,
 }
 
-// TestTimeCheckCatchesForbiddenUses: the core's time check refuses LoadLocation under an alias, Now, Local and a dot
-// import, and accepts pure uses. Spec: review 0005 R1-9 (a negative case for LoadLocation); NFR-6; NFR-12.
+// TestTimeCheckCatchesForbiddenUses: the core's time check refuses the clock, the Local zone in every form (Unix*,
+// Parse, Local, a Date or ParseInLocation without time.UTC, the method value x.Local) and a dot import, and accepts
+// pure UTC uses. Spec: review 0005 R1-9 (a negative case for LoadLocation); review 0006 R2-3; NFR-6; NFR-8; NFR-12.
 func TestTimeCheckCatchesForbiddenUses(t *testing.T) {
 	for src, flagged := range timeCheckCases {
 		f, err := parser.ParseFile(token.NewFileSet(), "x.go", src, 0)

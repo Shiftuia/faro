@@ -75,7 +75,29 @@ Brief `plan/f3-01c-acceptance-amend.md`. Only `acceptance/step1/` changed. The s
 - every new rejected value is outside the schema, or its expected schema change is stated in the test;
 - every accepted value is schema-valid.
 
+## Amendment 1e: verification 0006
+Brief `plan/f3-01e-acceptance-amend.md`. Only `acceptance/step1/` changed. The suite now has 71 tests; 5 are new, in `review0006_test.go`.
+
+**Changes:**
+- **R2-1.**
+  - `faro-endpoint` joins `knownFormats`.
+  - `TestEndpointFormatOnDisk` requires the format in `common.v1.json` on disk.
+  - `TestDecoderCompilesTheSchemasOnDisk` compares `decode.SchemaDocuments()` (new API: the documents the compiler received) with the files on disk. Only the root `$id` of a faro file may differ. An AST guard forbids literal-key map writes other than `"$id"` in `contract/decode`.
+- **R2-2.**
+  - `walkYAML` lists `yaml.ScalarNode, yaml.AliasNode`, so its switch is exhaustive and needs no lint exclusion.
+  - `TestLintConfigHasNoRegexExclusions` parses `.golangci.yml` and rejects regex-valued exclusion keys.
+- **R2-3.** The core `time` allowlist drops `Unix`, `UnixMilli`, `UnixMicro` and `Parse`. `Date` and `ParseInLocation` are allowed only with a `time.UTC` argument. Any `Local` selector is refused, the method value included. There are 17 cases (13 negative, 4 positive). Reason: these calls resolve the Local zone, which reads `$TZ` and `/etc/localtime` (NFR-6) and makes output host-dependent (NFR-8, NFR-12).
+- **R2-4.** `TestNumberFieldsAreDecimal` walks schema nodes together with the decoded Go types (registry keys and payload kinds), from the schemas rather than Go names. Every `type: number` node must decode into `contract.Decimal` and must be reached by an example.
+- **R2-11.** `TestCheckScriptRunsStepsInOrder` requires the `check.sh` untracked check to exempt `_test.go`, as the regeneration test does.
+- **R2-8 nit.** The YAML regex scan checks the property-name suffix ` > properties`.
+
+**Measured against `89ccfae`,** with a scratch overlay that stubs `decode.SchemaDocuments` (nil): 67 pass and 4 fail. The 4 are `TestEndpointFormatOnDisk`, `TestDecoderCompilesTheSchemasOnDisk`, `TestLintConfigHasNoRegexExclusions` and `TestCheckScriptRunsStepsInOrder`. Without `SchemaDocuments`, the package does not compile.
+
 ## Open points (also in the step result)
+00. **1e:**
+   - `SchemaDocuments` is a new exported API, added because an in-memory rewrite cannot be observed from outside otherwise.
+   - The `time` allowlist may be too narrow for steps 3–4, which would then raise an amendment.
+   - Not taken up here, implementation-side minors of 0006: R2-5 (drift as a skip, as briefed in 1c), R2-6, R2-7, R2-9 and R2-10.
 0. **1c:**
    - **Defaults.** No optional faro property had a nonzero default (`session_ttl_s` is required, so its default is dead). The tests therefore expect it to become optional.
    - **1e400.** The choice is "preserved exactly", not "rejected".

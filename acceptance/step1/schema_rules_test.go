@@ -181,14 +181,16 @@ func TestNoRegexKeyword(t *testing.T) {
 	}
 	doc := mustParseOpenAPI(t)
 	walkYAML(doc, "", func(path string, key, _ *yaml.Node) {
-		if (key.Value == "pattern" || key.Value == "patternProperties") && !strings.HasSuffix(path, "/properties") {
+		if (key.Value == "pattern" || key.Value == "patternProperties") && !strings.HasSuffix(path, " > properties") {
 			t.Errorf("contracts/api.v1.yaml:%d: regex keyword %s at %s", key.Line, key.Value, path)
 		}
 	})
 }
 
 // knownFormats are the formats the decoders assert, each checked by structure without regex (hostres ADR-0003 §2).
-var knownFormats = map[string]bool{"date-time": true, "uuid": true, "uuidv7": true, "hostname": true, "uri": true}
+// faro-endpoint is faro's own: `unix:///abs/path` or `http://host:port` (common.v1 $defs/endpoint; review 0005 R1-4,
+// review 0006 R2-1: declared in the schema on disk, never patched in at runtime).
+var knownFormats = map[string]bool{"date-time": true, "uuid": true, "uuidv7": true, "hostname": true, "uri": true, "faro-endpoint": true}
 
 // TestSchemaFormatsAreKnown: every `format` in faro's and the vendored schemas is a known structural format.
 // Spec: contracts/README.md; validate_contracts.py check 3 (formats checked structurally); NFR-19.

@@ -107,6 +107,8 @@ func walkYAML(node *yaml.Node, path string, visit func(path string, key, value *
 		for i, c := range node.Content {
 			walkYAML(c, fmt.Sprintf("%s > %d", path, i), visit)
 		}
+	case yaml.ScalarNode, yaml.AliasNode:
+		// leaves: nothing below them to walk (listed so the switch is exhaustive, review 0006 R2-2)
 	}
 }
 
