@@ -126,6 +126,8 @@ func TestTerminalMetadataIsPersistable(t *testing.T) {
 			inv.Usage.ReasoningTokens, inv.Usage.CostUSD = nil, nil
 		}, false, false},
 		{"duplicate invocation number", succeeded, duplicate, true, false},
+		{"nonpositive invocation number", succeeded, func(p *contract.EventPayloadStageRunEnded) { p.Invocations[0].N = 0 }, true, false},
+		{"negative invocation usage", succeeded, func(p *contract.EventPayloadStageRunEnded) { p.Invocations[0].Usage.InputTokens = -1 }, true, false},
 		{"reversed offsets", succeeded, reversed, true, false},
 		{"reversed offsets on failed", failed, reversed, true, false},
 		{"duplicate on stopped under cancel", stopped, duplicate, true, true},
@@ -150,6 +152,7 @@ func TestTerminalMetadataIsPersistable(t *testing.T) {
 			first := example.Invocations[0]
 			second := deepCopy(first)
 			second.N, second.Kind, second.Stdout.Bytes = first.N+1, contract.InvocationKindRepair, 17
+			second.Usage.InputTokens, second.Usage.OutputTokens, second.Usage.CostUSD = 90, 29, ptr(contract.Decimal("0.02"))
 			p.Invocations, p.Transcript = []contract.Invocation{first, second}, example.Transcript
 			if tc.edit != nil {
 				tc.edit(&p)
@@ -164,7 +167,7 @@ func TestTerminalMetadataIsPersistable(t *testing.T) {
 				if rec := w.run(run); rec.State != contract.StageRunState(tc.state) {
 					t.Fatalf("run ended as %s, want %s", rec.State, tc.state)
 				}
-				return // the oracle compares both metadata fields to the input
+				return
 			}
 			rec := w.run(run)
 			if rec.State != contract.StageRunStateFailed || rec.FailureClass == nil ||

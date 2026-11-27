@@ -372,20 +372,21 @@ func (o *oracle) checkRunFields(r contract.StageRunRecord) {
 			o.errorf("run %s#%d: stored result violates %s: %v", r.Stage, r.Attempt, *r.ResultSchema, err)
 		}
 	}
-	if !persistableTerminalMetadata(r.Invocations, r.Transcript) {
-		o.errorf("run %s#%d has duplicate invocation numbers or reversed transcript offsets", r.Stage, r.Attempt)
-	}
-}
-
-func persistableTerminalMetadata(invocations []contract.Invocation, transcript *contract.TranscriptRef) bool {
-	numbers := make(map[int]bool, len(invocations))
-	for _, inv := range invocations {
+	numbers := make(map[int]bool, len(r.Invocations))
+	for _, inv := range r.Invocations {
 		if numbers[inv.N] {
-			return false
+			o.errorf("run %s#%d has duplicate invocation number %d", r.Stage, r.Attempt, inv.N)
 		}
 		numbers[inv.N] = true
 	}
-	return transcript == nil || transcript.OffsetEnd >= transcript.OffsetStart
+	if r.Transcript != nil && !persistableTranscript(r.Transcript) {
+		o.errorf("run %s#%d has an unpersistable transcript", r.Stage, r.Attempt)
+	}
+}
+
+func persistableTranscript(transcript *contract.TranscriptRef) bool {
+	return strings.HasPrefix(string(transcript.Path), "/") &&
+		transcript.Bytes >= 0 && transcript.OffsetStart >= 0 && transcript.OffsetEnd >= transcript.OffsetStart
 }
 
 func sameTS(a, b *contract.Timestamp) bool {
@@ -851,9 +852,51 @@ func (o *oracle) checkCloseRun() {
 	}
 	p := o.in.Payload.(contract.EventPayloadStageRunEnded)
 	r := o.runAfter(c.StageRunID)
-	if r != nil && persistableTerminalMetadata(p.Invocations, p.Transcript) &&
-		(!jsonEqual(o.t, r.Record.Invocations, p.Invocations) || !jsonEqual(o.t, r.Record.Transcript, p.Transcript)) {
-		o.errorf("terminal metadata for run %s differs from the accepted report", c.StageRunID)
+	if r == nil {
+		return
+	}
+	o.checkTerminalInvocations(r.Record, p.Invocations)
+	wantTranscript := p.Transcript
+	if wantTranscript != nil && !persistableTranscript(wantTranscript) {
+		wantTranscript = nil
+	}
+	if !jsonEqual(o.t, r.Record.Transcript, wantTranscript) {
+		o.errorf("transcript for run %s = %+v, want %+v", c.StageRunID, r.Record.Transcript, wantTranscript)
+	}
+}
+
+func (o *oracle) checkTerminalInvocations(run contract.StageRunRecord, reported []contract.Invocation) {
+	o.t.Helper()
+	const endedSchema = "faro/event.v1#/$defs/payload/stage_run_ended"
+	byNumber := make(map[int][]contract.Invocation, len(reported))
+	for _, inv := range reported {
+		envelope := contract.EventPayloadStageRunEnded{
+			State:       contract.TerminalStageRunStateStopped,
+			Invocations: []contract.Invocation{inv},
+		}
+		if validate(endedSchema, envelope) == nil {
+			byNumber[inv.N] = append(byNumber[inv.N], inv)
+		}
+	}
+	if len(byNumber) == len(reported) {
+		if !jsonEqual(o.t, run.Invocations, reported) {
+			o.errorf("invocations for run %s differ from the report: got %d rows, want %d with the reported fields and usage",
+				run.ID, len(run.Invocations), len(reported))
+		}
+		return
+	}
+	for _, got := range run.Invocations {
+		options := byNumber[got.N]
+		if !slices.ContainsFunc(options, func(in contract.Invocation) bool { return jsonEqual(o.t, got, in) }) {
+			o.errorf("invocation %d for run %s does not match any valid reported row", got.N, run.ID)
+		}
+		delete(byNumber, got.N)
+	}
+	// A duplicate makes that number ambiguous. Every other valid row is still required.
+	for n, rows := range byNumber {
+		if len(rows) == 1 {
+			o.errorf("valid invocation %d and its usage were lost for run %s", n, run.ID)
+		}
 	}
 }
 

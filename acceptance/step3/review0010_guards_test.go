@@ -90,6 +90,33 @@ func TestPinnedRetryWithNullPredecessorRouteFailsClosed(t *testing.T) {
 	}
 }
 
+func TestBackoffRetryWithMissingPredecessorFailsClosed(t *testing.T) {
+	w := newWorld(t)
+	first := w.toRunning()
+	w.accept(w.endedFail(first, contract.FailureClassTransient, w.sig(), nil))
+	retry := w.last()
+	rec := w.run(retry)
+	if rec.Kind != contract.StageKindExecute || rec.State != contract.StageRunStateWaiting ||
+		rec.Attempt != 2 || rec.RetryAfter == nil || rec.ResumedFrom != nil || len(w.state.Runs) != 2 {
+		t.Fatalf("wanted a waiting execute attempt 2 with backoff and no resumed_from, got %+v", rec)
+	}
+	w.now = parseTS(t, *rec.RetryAfter)
+	admit := w.admitted(retry, false)
+	p := admit.Payload.(contract.EventPayloadStageRunAdmitted)
+	p.Route.AccountID = "claude-team"
+	admit.Payload = p
+	expectValidEnvelope(t, admit)
+	w.reject(admit, contract.RejectReasonInvalidTransition)
+
+	// Reload the same waiting row after losing its failed predecessor.
+	w.state.Runs = w.state.Runs[1:]
+	admit = w.admitted(retry, false)
+	admit.Payload = p
+	if res := w.try(admit); res.err == nil {
+		t.Fatalf("missing backoff predecessor must produce an error and zero output, got %s", describe(admit, res.out))
+	}
+}
+
 func startPending(w *world) contract.UUID {
 	w.accept(w.submitted())
 	w.accept(w.claimed("execute"))

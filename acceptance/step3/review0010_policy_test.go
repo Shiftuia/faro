@@ -9,24 +9,26 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/task"
 )
 
 func TestAgentDefaultMustNameAnAgentOption(t *testing.T) {
-	graph, err := declarationWith(t, func(d map[string]any) { d["decision_auto_default"] = true })
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, tc := range []struct {
 		name string
 		def  string
+		auto bool
 	}{
-		{"fixed option is not offered by agent", "cancel"},
-		{"unknown option", "future"},
-		{"agent option", "continue"},
+		{"unoffered fixed option with auto-default disabled", "cancel", false},
+		{"unknown option", "future", true},
+		{"agent option", "continue", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newEnv(t)
-			env.Graph = graph
+			g, err := declarationWith(t, func(d map[string]any) { d["decision_auto_default"] = tc.auto })
+			if err != nil {
+				t.Fatal(err)
+			}
+			env.Graph = g
 			w := newWorldEnv(t, env)
 			run := w.toRunning()
 			body := blockedBody("Which?", tc.def, [2]string{"continue", "Continue"})
@@ -56,19 +58,7 @@ func TestDecisionUsesRegeneratedFixedPolicy(t *testing.T) {
 	if testing.Short() {
 		t.Skip("regenerates and exercises a modified gate policy in a temporary tree")
 	}
-	src := readFile(t, filepath.Join(contractsDir, "gate.v1.json"))
-	spec := rawMembers(t, src, "gate.v1")
-	kinds := rawMembers(t, spec["x-faro-gate-kinds"], "x-faro-gate-kinds")
-	decision := rawMembers(t, kinds["decision"], "decision")
-	decision["agent_default"] = []byte("false")
-	decision["default"] = mustJSON(t, "cancel")
-	delete(decision, "agent_options")
-	opts := rawMembers(t, decision["options"], "decision options")
-	cancel := rawMembers(t, opts["cancel"], "cancel")
-	cancel["label"] = mustJSON(t, "Stop this task")
-	opts["cancel"] = mustJSON(t, cancel)
-	decision["options"] = mustJSON(t, opts)
-	gate := replacePolicyObject(t, src, kinds["decision"], mustJSON(t, decision))
+	gate := fixedDecisionPolicyFixture(t, "cancel", false)
 
 	dir := copyTree(t)
 	if err := os.WriteFile(filepath.Join(dir, "contracts", "gate.v1.json"), gate, 0o644); err != nil {
@@ -89,6 +79,27 @@ func TestDecisionUsesRegeneratedFixedPolicy(t *testing.T) {
 			t.Fatalf("%v in the fixed-decision fixture: %v\n%s", cmd.Args, err, out)
 		}
 	}
+}
+
+func fixedDecisionPolicyFixture(t *testing.T, effect string, requiresValue bool) []byte {
+	t.Helper()
+	src := readFile(t, filepath.Join(contractsDir, "gate.v1.json"))
+	spec := rawMembers(t, src, "gate.v1")
+	kinds := rawMembers(t, spec["x-faro-gate-kinds"], "x-faro-gate-kinds")
+	decision := rawMembers(t, kinds["decision"], "decision")
+	decision["agent_default"] = []byte("false")
+	decision["default"] = mustJSON(t, "cancel")
+	delete(decision, "agent_options")
+	opts := rawMembers(t, decision["options"], "decision options")
+	cancel := rawMembers(t, opts["cancel"], "cancel")
+	cancel["label"] = mustJSON(t, "Stop this task")
+	cancel["effect"] = mustJSON(t, effect)
+	if requiresValue {
+		cancel["requires"] = mustJSON(t, []string{"extend_budget_s"})
+	}
+	opts["cancel"] = mustJSON(t, cancel)
+	decision["options"] = mustJSON(t, opts)
+	return replacePolicyObject(t, src, kinds["decision"], mustJSON(t, decision))
 }
 
 func checkRegeneratedFixedDecision(t *testing.T) {
@@ -119,19 +130,76 @@ func checkRegeneratedFixedDecision(t *testing.T) {
 		t.Fatalf("want fixed options %v, default %q and deadline %s, got %+v", options, spec.deflt, ts(deadline), gate)
 	}
 
-	w.now = deadline.Add(-time.Second)
-	w.reject(w.answered(gate.ID, gate.DefaultOption, system), contract.RejectReasonNotAllowedActor)
+	checkDecisionTimeout(t, w, *gate, deadline)
+}
+
+func checkDecisionTimeout(t *testing.T, w *world, gate contract.GateRecord, deadline time.Time) {
+	t.Helper()
+	timeout := func() task.Input {
+		in := w.answered(gate.ID, gate.DefaultOption, system)
+		p := in.Payload.(contract.EventPayloadGateAnswered)
+		p.Reason = nil
+		in.Payload = p
+		expectValidEnvelope(t, in)
+		return in
+	}
+	w.now = deadline.Add(-time.Nanosecond)
+	w.reject(timeout(), contract.RejectReasonNotAllowedActor)
 	w.now = deadline
-	in := w.answered(gate.ID, gate.DefaultOption, system)
-	p := in.Payload.(contract.EventPayloadGateAnswered)
-	p.Reason = nil
-	in.Payload = p
-	res := w.accept(in)
+	res := w.accept(timeout())
 	closed := derivedOf[contract.EventPayloadGateClosed](res.out)
 	if len(closed) != 1 || !closed[0].ByTimeout {
 		t.Fatalf("expected one gate.closed by timeout, got %v", closed)
 	}
 	w.mustTask(contract.TaskStateCancelled)
+	noSuccessor(t, res.out)
+}
+
+func TestShippedDecisionPolicyCanTimeOut(t *testing.T) {
+	env := newEnv(t)
+	g, err := declarationWith(t, func(d map[string]any) { d["decision_auto_default"] = true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.Graph = g
+	w := newWorldEnv(t, env)
+	run := w.toRunning()
+	const question = "Continue the research?"
+	body := blockedBody(question, "cancel", [2]string{"go", "Go"})
+	in := w.endedWith(run, contract.OutputContractFaroResultResearchV1, contract.StageOutcomeBlocked, body)
+	expectValidEnvelope(t, in)
+	if err := validate("faro/result.research.v1", body); err != nil {
+		t.Fatalf("blocked result fixture does not fit its wire contract: %v", err)
+	}
+	res := w.accept(in)
+	w.mustTask(contract.TaskStateBlocked)
+	gate := w.openGate()
+	deadline := parseTS(t, in.Event.Ts).Add(time.Duration(env.Config.Gates.DeadlineS.Decision) * time.Second)
+	if w.run(run).State != contract.StageRunStateSucceeded || gate == nil ||
+		gate.Kind != contract.GateKindDecision || gate.DefaultOption != "cancel" || gate.Question != question ||
+		!sameTS(gate.Deadline, ptr(ts(deadline))) ||
+		!jsonEqual(t, optionMap(gate.Options), map[string]string{"go": "resume", "cancel": "cancel"}) {
+		t.Fatalf("shipped policy must open a decision gate with a stopping default at %s, got %+v after %s",
+			ts(deadline), gate, describe(in, res.out))
+	}
+	checkDecisionTimeout(t, w, *gate, deadline)
+}
+
+func TestGeneratorRejectsUnsafeTimedDefaults(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs make contracts against modified gate policies in temporary trees")
+	}
+	generatedCode(t, fixedDecisionPolicyFixture(t, "cancel", false), true)
+	t.Run("resumes with the cancel ID", func(t *testing.T) {
+		if generatedCode(t, fixedDecisionPolicyFixture(t, "resume", false), false) != nil {
+			t.Error("generator accepted a timed default with a resume effect")
+		}
+	})
+	t.Run("requires a human answer value", func(t *testing.T) {
+		if generatedCode(t, fixedDecisionPolicyFixture(t, "cancel", true), false) != nil {
+			t.Error("generator accepted a timed default that requires extend_budget_s")
+		}
+	})
 }
 
 func TestGeneratorRejectsDuplicateSchemaMembers(t *testing.T) {

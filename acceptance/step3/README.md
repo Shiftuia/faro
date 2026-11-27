@@ -262,6 +262,14 @@ The oracle (`oracle_test.go`) runs after **every** transition of every test: rej
 
 - **3i (reviews 0010 and 0011).** Rules 6–10 apply the reviews' examples across result, terminal metadata, admission, hostres identity, gate policy, time, copying, and work-type declarations. The [3i report](REPORT.md#amendment-3i-reviews-0010-and-0011) lists the expected baseline failures and the defaults for implementation.
 
+### 3j acceptance criteria (review 0012)
+
+- **AC-1** A malformed metadata component settles the terminal report as `protocol_error` with `CloseRun`. Preserve the valid transcript and unambiguous invocation rows independently, including each row's usage. A recorded cancel governs the task outcome.
+- **AC-2** Reject invalid UTF-8 and disallowed control characters across agent result strings, including nested values and delivery references, via `invalid_output` before success. Preserve ordinary Unicode and Markdown line breaks. Validate stored result strings on reload.
+- **AC-3** The generator rejects a timed default with a non-cancelling effect or a required answer value. A stopping default that needs no value generates successfully.
+- **AC-4** A waiting execute retry with a backoff and missing predecessor fails closed at admission. With the shipped policy, enabling `decision_auto_default` allows the generated fixed `cancel` as the default of a blocked report offering `go`. The system can apply it exactly at the deadline.
+- **AC-5** Compare transcript and invocation data independently in the oracle. Apply the real SQLite migration and verify the terminal row from the report with `transcript.path = "transcript.jsonl"` can be committed after dropping the transcript.
+
 ## Expected to fail until step 3h
 Measured at `23ef903` (implementation `1dd44e3`) with `go test ./acceptance/step3/`:
 

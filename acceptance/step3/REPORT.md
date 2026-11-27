@@ -135,3 +135,17 @@ The README's rules 6–10 are the acceptance criteria for this amendment. The or
 4. **Timestamp precision.** Accept at most nine fractional digits at the strict decoder and typed boundaries, including retry timestamps. Preserve accepted precision through comparisons and whole-second addition.
 5. **Queue entry time and typed data.** The resume event sets enqueue sequence and the queued transition's `updated_at`, which gives the writer the new `enqueued_at`. Preserve supported typed JSON slices by value.
 6. **Guard outcomes.** An invalid proposed repo or route is `invalid_transition`. A stored null route on a pinned predecessor is an aggregate error. A conflicting observation, including one after a resolved null lookup, is `stale_run`.
+
+## Amendment 3j (review 0012)
+
+The following tests fail with the amendment applied to `94c7354`.
+
+| Test | Failing cases |
+|---|---|
+| `TestTerminalMetadataIsPersistable` | Duplicate invocation number, nonpositive invocation number, negative invocation usage, reversed offsets on success and failure, and duplicate invocation number in a stopped report under cancel. The oracle checks both fields and compares surviving rows with their reported usage. |
+| `TestTerminalTranscriptPathFitsMigration` | Relative path. The terminal projection reaches SQLite with `transcript_path = 'transcript.jsonl'` and fails the migration's absolute-path check. The absolute-path control commits. |
+| `TestAgentResultStringsAreValidated` | Invalid UTF-8 in typed Markdown, DEL in the summary, NUL in a source note and a typed open question, escape in finding evidence and a decision option label, bell in decision question text, and NUL or escape in a delivery ref. Unicode Markdown with line breaks and the rejection of a NUL in the commit component pass. |
+| `TestStoredResultWithInvalidTextFailsClosed` | Invalid UTF-8 and embedded NUL in stored Markdown survive aggregate validation. |
+| `TestBackoffRetryWithMissingPredecessorFailsClosed` | At the deadline, account B admits a waiting execute attempt 2 whose predecessor row is missing. The same route is rejected with intact history. |
+| `TestShippedDecisionPolicyCanTimeOut` | With `decision_auto_default` enabled, the checked-in policy rejects a blocked report whose default names the generated fixed `cancel` while its agent option list offers `go`. The test answers as system one nanosecond before and exactly at the deadline. |
+| `TestGeneratorRejectsUnsafeTimedDefaults` | The fixed default `cancel` generates with a `resume` effect or an `extend_budget_s` requirement. The stopping default with no required value generates and the regenerated-policy timeout passes. |
