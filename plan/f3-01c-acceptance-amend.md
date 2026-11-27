@@ -23,3 +23,6 @@ Acceptance:
 - **AC-1:** only `acceptance/step1/` has changed.
 - **AC-2:** a list of the tests that are expected to fail.
 - **AC-3:** pushed on `f3-step1`. If the push is rejected, run `git pull --rebase` first.
+
+## Update (orchestrator, after hostres 3k merged)
+The hostres fix landed: main **`9b0b43db72c2b6e896b37ca4d0a9b3bd39f87d40`**. Move the acceptance pin (`hostresPin`) and its README and REPORT references to this commit.
