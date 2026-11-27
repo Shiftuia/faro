@@ -6,6 +6,14 @@ Rule: every new decision gets a D-NNN entry here in the same commit (AGENTS.md).
 
 ## Ф3 implementation (2026-11-27)
 
+### D-094 One check level; test-time budget is a warning; split only past 3 minutes
+- Date: 2026-11-27 · Decided by: Dima
+- Decision: `make check` runs everything (no fast/slow tiers for now). `scripts/check.sh` prints a WARNING (does not fail) when one package's tests exceed 60 s or the whole `make check` exceeds 3 min. `docs/status.md` records the `make check` wall time at every merge to main. When the total passes 3 min, revisit: long fuzzing, `realproc`/systemd/kill-matrix, `-race` and `-count=1` move to the pre-merge gate only, the regular run keeps fixed seeds; the merge gate always runs everything.
+- Why: two tiers now would risk coverage drifting between them while the suite is fast (hostres 38 s, faro 5 s on 2026-11-27). Rejected: a failing time budget (a slow test is a signal, not a defect) and splitting into several Go modules (packages already give parallelism and per-package test caching; modules add versioning and pin churn).
+- Source: chat with Dima, 2026-11-27
+- Status: pending implementation (the warning lands in the next step of this repo; the 3-minute split is a trigger, not scheduled)
+
+
 ### D-093 Test git repos are isolated from the host's global git config and hooks
 - Date: 2026-11-27 · Decided by: Dima
 - Decision: every test that creates a git repo or commits runs git with `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1` and `core.hooksPath` set to an empty temp dir, using one shared test helper; an acceptance test proves that no fixture commit invokes a global hook.
