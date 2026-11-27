@@ -81,3 +81,29 @@ Brief `plan/f3-03e-acceptance-amend.md`. The 15 majors are pinned as five number
 6. Faro's own release is identified only by `end_reason = client_release`. `client_cancel` (an abandoned release, which happens while stopping) is not treated as own in `starting`/`running`.
 7. "Generated table" is checked as a `// Code generated` Go file under `contract/` or `core/` that mentions `x-faro-gate-kinds`, plus no hand-written core string literal equal to a gate option id or effect.
 8. Loader diagnostics pick the smallest `(instance path, keyword)` by plain string order of the JSON Pointer.
+
+## Amendment 3g (verification 0008)
+Brief `plan/f3-03g-amend-and-fix.md`, part 3g only; 3h is the implementer's.
+
+| finding | tests |
+|---|---|
+| R4-1 | The README pins the `x-faro-gate-kinds` shape (`agent_default`, `default`, `agent_options`, ordered `options` with `label` and `requires`). `gateKinds` reads only those members, and replaces the substring helper `extendOptions` and every `<…>` check. `TestR41GateKindsAreStructured` checks the shape and that no member is unknown. `TestR41GeneratorReadsStructureNotProse` runs `make contracts` in copies of the tree: rewording the notes leaves the generated code (comments aside) unchanged; dropping `requires` changes it; six unknown or ill-typed members each make it fail. |
+| R4-2 | Ids with a space (inside, leading, trailing), tab, LF, CR, VT, FF, BEL, NUL or DEL, and one bad id next to a good one, take the invalid_output path. Cyrillic and punctuation ids are accepted. Cyrillic boundaries for label (200/201), id (64/65) and question (4000/4001) count characters, not bytes. |
+| R4-3 | Every fixed decision option id, as an agent option and as the agent's default, takes the invalid_output path. |
+| R4-4 | `resets_at` = ts, ts − 1 s and ts − 5 h give `protocol_error` and a gate; ts + 1 s retries with `retry_after` = ts + 1 s. |
+| R4-5 | Admitting a run whose `resumed_from` names no run is an error (with `task.Output{}`, checked by the oracle), with the same route, another route, or none. |
+| R4-6 | The failure gate's options equal the contract's in order, with labels and effects, for both the ladder and the delivery rejection. The decision gate's fixed options carry contract labels. |
+
+`go clean -testcache && make check`: generation, diff, vet, lint and arch-lint pass. `go test` fails only on the tests listed in the README under "Expected to fail until step 3h"; the README says why for each.
+
+### Decisions taken here (questions with defaults)
+1. The table shape is as in the README:
+   - `agent_default` is required on every kind;
+   - `default` exists iff it is false;
+   - agent options are the member `agent_options {effect}`;
+   - fixed options keep object form, in contract order, each with `effect`, `label` and optional `requires`.
+   - The order matches `$defs/options_failure`.
+2. Contract order means document member order. The test reads it with a token decoder, and the generator must keep it.
+3. The key rule's "whitespace" means ASCII whitespace. Non-ASCII spaces such as U+00A0 are not pinned.
+4. R4-5 is pinned at admission only, where the predecessor's route is read.
+5. With R4-3, a decision gate can never get a default of `cancel`, so the decision-deadline path is unreachable. I added no test for it. If the orchestrator wants an agent's default to be allowed to name the fixed `cancel`, that rule needs its own decision.

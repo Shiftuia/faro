@@ -119,15 +119,18 @@ Five principles. The review's findings are examples of each, not its whole exten
    - Core checks a report before it accepts it. A `succeeded` report whose `result.schema` is not the stage's `output_contract`, whose `routing_key` the stage cannot produce, whose body `status` (a typed field) differs from the `routing_key`, or whose decision question cannot become a valid gate.v1 record takes the **invalid_output path**:
      - the run ends `failed(invalid_output)` with no stored result, and `CloseRun` is set;
      - the ladder then opens a `failure` gate at once, unless a recorded cancel wins.
-     - The gate bounds are: label 1..200, option id 1..64, question 1..4000, default among the options, ids unique.
+     - The gate bounds are: label 1..200, option id 1..64, question 1..4000, default among the options, ids unique. Lengths count characters, not bytes.
+     - An agent option id must also pass the common.v1 key rule (3g, R4-2): no ASCII whitespace and no control characters (0x00–0x1F, 0x7F), checked byte by byte.
+     - An agent option id must not equal a fixed option id of its kind, such as `cancel` (3g, R4-3).
      - The worker sends one terminal report, so a rejection would strand the run.
-   - A `limit` failure without `resets_at` counts as `protocol_error`: it is stored so, a `failure` gate opens, and there is no retry.
+   - A `limit` failure counts as `protocol_error` unless `resets_at > ts` (3g, R4-4; a missing, equal or past reset). It is stored so, a `failure` gate opens, and there is no retry.
+   - Gate options are the contract's: the failure gate lists exactly `x-faro-gate-kinds.failure.options` in contract order, with their labels and effects. The decision gate's fixed options follow the agent's options, also with contract labels. Nothing is invented (3g, R4-6).
    - Every computed timestamp (gate deadline, `retry_after`) uses checked arithmetic. A result outside the contract's range (`0001-01-01T00:00:00Z`..`9999-12-31T23:59:59Z`), or an overflow, is an **error** with `task.Output{}` (NFR-4). It is never wrapped, clamped or stored.
    - A gate answer pairs option and value as `x-faro-gate-kinds` says: `extend_budget` needs `extend_budget_s`, and any other option must not carry it. Otherwise `schema_invalid`, and the gate stays open.
 2. **A run's identity is fixed once observed** (R3-1, R3-2, R3-6).
    - A `deliver` (vault) is admitted only with `repo_lease`, fenced by the admitting seq. Otherwise `invalid_transition`.
    - Once a run has a stored lease view or a recorded ref, `stage_run.started` must name that lease. A different `lease_id` or `null` is `invalid_transition`.
-   - A ladder retry of `limit` or `transient`, and any run with `resumed_from`, is admitted only with its predecessor's `(cli, model, effort, account_id)` (ADR-0001 §6, FR-34). Another route, or none, is `invalid_transition`; `route.source` may differ.
+   - A ladder retry of `limit` or `transient`, and any run with `resumed_from`, is admitted only with its predecessor's `(cli, model, effort, account_id)` (ADR-0001 §6, FR-34). Another route, or none, is `invalid_transition`; `route.source` may differ. A `resumed_from` that names no run of the task is an **error** with `task.Output{}` at admission, whatever the route (3g, R4-5).
 3. **Intents and own actions settle** (R3-3, R3-7).
    - The `stage_run.ended` that applies `pending_intent = cancel` clears it, so no terminal task keeps one.
    - **Lease loss** (replaces "neither queued nor granted"; ADR-0001 §9, event.v1): a view stored while the run is `starting` or `running` stops it (`stopping(lease_lost)` + one `stop_job`) iff its state is `unknown`, or it is neither `queued` nor `granted` and its `end_reason` is not `client_release`, which is faro's own release. Faro's own release settles the projection and nothing else.
@@ -136,6 +139,18 @@ Five principles. The review's findings are examples of each, not its whole exten
    - After `Apply` returns, changing any value reachable from its output (nullable usage counters included) changes neither `s` nor `in`. Rejections included.
 5. **Spec is data, and the oracle derives its expectations** (R3-11, R3-13, R3-15, R3-16).
    - Gate option effects, defaults and actors come from `x-faro-gate-kinds` through a **generated** Go table (ADR-0002 §4). A hand-written core file holds no string literal equal to a gate option id or effect.
+   - **`x-faro-gate-kinds` shape** (amendment 3g, R4-1). Nothing is read from `note` text, and no member or value is a `<…>` sentinel. The generator fails on any unknown member and on any ill-typed value.
+
+     | member | kind level | meaning |
+     |---|---|---|
+     | `actors` | required, array | allowed actors |
+     | `agent_default` | required, boolean | true: the gate's default is the agent's `default_option` |
+     | `default` | present iff `agent_default` is false | a fixed option id |
+     | `agent_options` | present iff `agent_default` is true | `{effect, note?}`: the effect of every agent option |
+     | `deadline` | prose | not read |
+     | `options` | required, object | the fixed options, **in contract order** (document member order). Each is `{effect, label, requires?, note?}`, where `label` is 1..200 characters and `requires` lists the `gate.answered` members that option needs (`["extend_budget_s"]` for `failure.extend_budget`) |
+
+     The failure options appear in the order of `$defs/options_failure`.
    - The loader (and `graph.New`) accepts a gate edge only from an outcome that carries its kind's context: `decision` ⇐ (`result.research.v1`, `blocked`), the agent's question; `failure` ⇐ (`delivery.v1`, `rejected`), the rejection. Ladder failure gates need no edge.
    - `Ref.SHA256` is SHA-256 over RFC 8785 JCS. Known answers are in `TestRule5ContentHashIsJCS`; `1000000`, `1000000.0` and `1e6` hash alike.
    - Loader diagnostics name the first error in `(instance path, keyword)` order, the same on every load.
@@ -206,6 +221,9 @@ Breaker: the same `(stage, class, signature)` as the previous failure in the str
 | `TestRule4NestedEnumsFailClosed`, `TestRule4ReturnedValuesDoNotAliasInputs` | review0007_test.go | rule 4; R3-12, R3-8; NFR-4 |
 | `TestRule5DecisionGateFromGateKinds`, `TestRule5GateKindTableIsGenerated`, `TestRule5GateEdgeNeedsItsContext` | review0007_test.go | rule 5; R3-11; ADR-0002 §4 |
 | `TestRule5ContentHashIsJCS`, `TestRule5LoaderDiagnosticsAreStable`, `TestRule5SettleRuleCases` | review0007_test.go | rule 5; R3-13, R3-16, R3-15; FR-12 |
+| `TestR41GateKindsAreStructured`, `TestR41GeneratorReadsStructureNotProse` | review0008_test.go | rule 5 (table shape); R4-1; NFR-1 |
+| `TestR42AgentOptionIDsAreKeys`, `TestR43AgentOptionCannotTakeAFixedID` | review0008_test.go | rule 1; R4-2, R4-3; common.v1 key |
+| `TestR44LimitNeedsAFutureReset`, `TestR45UnknownResumedFromFailsClosed`, `TestR46FailureOptionsFollowTheContract` | review0008_test.go | rules 1, 2; R4-4, R4-5, R4-6 |
 
 The oracle (`oracle_test.go`) runs after **every** transition of every test: rejection changes nothing; terminal task and terminal run are absorbing (except the lease view); one `task.state_changed` per state change; `running` ⇔ exactly one non-terminal run, the last; at most one open gate, `blocked` ⇔ one; new runs and gates match their derived events; allowed run-state edges; `stopped` ⇒ `stop_cause = cancel`; `stop_job` ⇔ a run entered `stopping` from `starting`/`running`; `start_job` ⇔ `waiting` → `starting`; the recorded cancel wins at `ended`; the stored view and generation equal the settle rule computed from the before-state and the input (and so does the lease-loss stop); attempts per stage are 1..n; `pending_intent` only on a non-interruptible current run, never on a terminal task; `start_job` timeouts from config; ids fresh and distinct; payloads and records schema-valid; `Apply` is deterministic and leaves `s` alone; a third `Apply` on deep copies, whose output is overwritten after it returns, must leave both copies unchanged (no aliasing); an error comes with exactly `task.Output{}`.
 
@@ -229,15 +247,19 @@ The oracle (`oracle_test.go`) runs after **every** transition of every test: rej
   - `amend_test.go`: `extend_budget` always comes with its amount.
   - The generator now produces limits without `resets_at`, changed routes at admit, and stray or missing `extend_budget_s`.
 
-## Expected to fail until the implementation follows review 0007
-Measured at `7e150ef` (implementation as of `9d8dae8`) with `go test ./acceptance/step3/`:
+- **3g (verification 0008, brief `plan/f3-03g-amend-and-fix.md`).**
+  - The `x-faro-gate-kinds` shape is now pinned (rule 5), and one reader of it, `gateKinds`, replaces every substring and `<…>` heuristic. This covers `extendOptions`, `gateKindsFromSchema`, and the two rule-5 tests.
+  - New tests in `review0008_test.go` for R4-1 … R4-6: the table's shape; the generator in a copy of the tree (a reworded note changes nothing, dropping `requires` does, and unknown or ill-typed members fail); agent ids against the key rule; Cyrillic character-count boundaries; reserved fixed ids; `resets_at` at, before and one second after ts; unknown `resumed_from`; failure options in contract order with contract labels.
+  - Review 0007's expected failures were all closed by `1dd44e3`.
+
+## Expected to fail until step 3h
+Measured at `23ef903` (implementation `1dd44e3`) with `go test ./acceptance/step3/`:
 
 | test | why |
 |---|---|
-| 17 of the 18 `TestRule*` (review0007_test.go; `TestRule5DecisionGateFromGateKinds` already passes) | rules 1–5 (R3-1 … R3-16); `TestRule5SettleRuleCases` fails only on aliasing |
-| `TestTransitionTable` | the row `deliver-waiting/admitted-unfenced` (R3-1), and the oracle's aliasing check (R3-8) |
-| `TestEveryPairIsClassified`, `TestNonTaskInputsFailClosed`, `TestScenarioL6LeaseViewWhileStopping`, `TestScenarioR9SettleRule`, `TestDeterminism` | the oracle's aliasing check (R3-8: shared usage counters) while building states |
-| `TestScenarioL3bRecordedCancelWins` | `pending_intent` left on the cancelled task (R3-7), and aliasing |
-| `TestRandomSequences` | aliasing and `pending_intent`; also no seed meets a `schema_invalid` answer refusal until R3-9 is fixed |
+| `TestR41GateKindsAreStructured`, `TestR41GeneratorReadsStructureNotProse`, `TestR43AgentOptionCannotTakeAFixedID`, `TestR46FailureOptionsFollowTheContract`, `TestGatesFollowGateKinds`, `TestRule1GateAnswerPairsOptionAndValue`, `TestRule5DecisionGateFromGateKinds`, `TestRule5GateKindTableIsGenerated` | gate.v1 has no `agent_default`, `agent_options`, `label` or `requires` members yet (R4-1); `gateKinds` stops at the first missing member |
+| `TestR42AgentOptionIDsAreKeys` (the whitespace and control subtests only; the Cyrillic boundaries pass) | R4-2 |
+| `TestR44LimitNeedsAFutureReset` | R4-4 |
+| `TestR45UnknownResumedFromFailsClosed` | R4-5 |
 
-Every other test passes on `9d8dae8`.
+Every other test passes on `1dd44e3`.

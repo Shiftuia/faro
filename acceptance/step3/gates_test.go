@@ -19,21 +19,14 @@ type gateKindSpec struct {
 	options map[string]string
 }
 
+// gateKindsFromSchema reads the structured table through gateKinds (review0008_test.go; amendment 3g, R4-1).
 func gateKindsFromSchema(t *testing.T) map[string]gateKindSpec {
 	t.Helper()
-	kinds, _ := schemaJSON(t, "gate.v1.json")["x-faro-gate-kinds"].(map[string]any)
 	out := map[string]gateKindSpec{}
-	for kind, v := range kinds {
-		spec := gateKindSpec{options: map[string]string{}}
-		for _, a := range dig(v, "actors").([]any) {
-			spec.actors = append(spec.actors, a.(string))
-		}
-		slices.Sort(spec.actors)
-		spec.deflt, _ = dig(v, "default").(string)
-		for id, o := range dig(v, "options").(map[string]any) {
-			if !strings.HasPrefix(id, "<") { // "<agent option ids>" is a placeholder, not an id
-				spec.options[id], _ = dig(o, "effect").(string)
-			}
+	for kind, s := range gateKinds(t) {
+		spec := gateKindSpec{actors: s.actors, deflt: s.deflt, options: map[string]string{}}
+		for _, o := range s.options {
+			spec.options[o.id] = o.effect
 		}
 		out[kind] = spec
 	}

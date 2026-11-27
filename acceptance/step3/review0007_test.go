@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -250,14 +251,14 @@ func TestRule1TimestampArithmeticFailsClosed(t *testing.T) {
 	}
 }
 
-// extendOptions are the failure-gate options whose x-faro-gate-kinds entry needs extend_budget_s.
+// extendOptions are the failure-gate options whose structured `requires` member names extend_budget_s (amendment
+// 3g, R4-1: never read from note text).
 func extendOptions(t *testing.T) map[string]bool {
 	t.Helper()
-	opts, _ := dig(schemaJSON(t, "gate.v1.json"), "x-faro-gate-kinds", "failure", "options").(map[string]any)
 	out := map[string]bool{}
-	for id, o := range opts {
-		if note, _ := dig(o, "note").(string); strings.Contains(note, "extend_budget_s") {
-			out[id] = true
+	for _, o := range gateKinds(t)["failure"].options {
+		if slices.Contains(o.requires, "extend_budget_s") {
+			out[o.id] = true
 		}
 	}
 	if len(out) == 0 {
@@ -560,17 +561,11 @@ func scribbleUsage(t *testing.T, p any) {
 // TestRule5DecisionGateFromGateKinds — R3-11 (second half): a decision gate's agent options take the effect of the
 // "<agent option ids>" entry, its fixed options and actors and default come from x-faro-gate-kinds.decision.
 func TestRule5DecisionGateFromGateKinds(t *testing.T) {
-	spec, _ := dig(schemaJSON(t, "gate.v1.json"), "x-faro-gate-kinds", "decision").(map[string]any)
-	opts, _ := spec["options"].(map[string]any)
-	agentEffect := ""
+	spec := gateKinds(t)["decision"] // the structured table (amendment 3g, R4-1)
+	agentEffect := spec.agentEffect
 	fixed := map[string]string{}
-	for id, o := range opts {
-		eff, _ := dig(o, "effect").(string)
-		if strings.HasPrefix(id, "<") {
-			agentEffect = eff
-		} else {
-			fixed[id] = eff
-		}
+	for _, o := range spec.options {
+		fixed[o.id] = o.effect
 	}
 	w := newWorld(t)
 	run := w.toRunning()
@@ -591,24 +586,21 @@ func TestRule5DecisionGateFromGateKinds(t *testing.T) {
 	if !jsonEqual(t, gotFixed, fixed) || strings.Join(agentIDs, ",") != "ours,theirs" {
 		t.Errorf("fixed options %v (want %v), agent options %v (want ours,theirs in order)", gotFixed, fixed, agentIDs)
 	}
-	if spec["default"] != "<agent default>" || g.DefaultOption != "theirs" {
-		t.Errorf("default %s; x-faro-gate-kinds says %v", g.DefaultOption, spec["default"])
+	if !spec.agentDefault || g.DefaultOption != "theirs" {
+		t.Errorf("default %s with agent_default %v; want the agent's default (theirs)", g.DefaultOption, spec.agentDefault)
 	}
 }
 
 // TestRule5GateKindTableIsGenerated — R3-11, ADR-0002 §4 ("generated into the Go table"): a generated Go file holds
 // the x-faro-gate-kinds table, and no hand-written core file spells a gate option id or effect as a string literal.
 func TestRule5GateKindTableIsGenerated(t *testing.T) {
-	kinds, _ := schemaJSON(t, "gate.v1.json")["x-faro-gate-kinds"].(map[string]any)
 	words := map[string]bool{}
-	for _, k := range kinds {
-		for id, o := range dig(k, "options").(map[string]any) {
-			if !strings.HasPrefix(id, "<") {
-				words[id] = true
-			}
-			if e, _ := dig(o, "effect").(string); e != "" {
-				words[e] = true
-			}
+	for _, k := range gateKinds(t) { // the structured table (amendment 3g, R4-1)
+		for _, o := range k.options {
+			words[o.id], words[o.effect] = true, true
+		}
+		if k.agentEffect != "" {
+			words[k.agentEffect] = true
 		}
 	}
 	generated := false
