@@ -13,3 +13,10 @@ Input: `docs/reviews/0010-f3-step3-postmerge-review.md` (your family's review: R
 
 ## Finish
 `go clean -testcache`, then `make check`. The new tests must fail only where the implementation does not follow yet; list them in the REPORT amendment section. Commit with the message `acceptance(step3): 3i amendment for review 0010`. Do not push. Your final message lists the open questions with your defaults.
+
+## Part 2: implementer run (Gemini 4 Neon). Codex: ignore this part.
+If you are the agy/Gemini run, do only this part.
+- Implement the principles 6–10 that the acceptance amendment above pins. Do not edit `acceptance/`.
+- Follow D-107: odd inputs are rejected at the boundary by general validation, not with case-by-case recovery.
+- Add one row per finding (R5-n of reviews 0010 and 0011) to `plan/f3-03i-fix-log.md`. Add any new exotic case to `docs/exotic-failures.md`.
+- Run `go clean -testcache`, then `make check` three times in a row. Commit and push `f3-step3-fix`.
