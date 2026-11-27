@@ -6,61 +6,61 @@ Rule: every new decision gets a D-NNN entry here in the same commit (AGENTS.md).
 
 ## Ф3 implementation (2026-11-27)
 
-### D-104 Loader diagnostics report the smallest error in `(instance path, keyword)` order
+### D-105 Loader diagnostics report the smallest error in `(instance path, keyword)` order
 - Date: 2026-11-27 · Decided by: claude-opus-5-5 (accepted by orchestrator)
 - Decision: when schema validation produces multiple leaf errors, `contract/decode` (and therefore `worktype.Load`) reports the lexicographically smallest `(instance path, keyword)` by plain string order of the JSON Pointer, independent of Go map iteration order.
 - Why: deterministic diagnostics across repeated loads of one invalid file (review 0007 R3-16). Rejected: taking the validator's first cause, which inherits randomized map order.
 - Source: `acceptance/step3/REPORT.md` (amendment 3e, decision 8), `plan/f3-03f-fix.md`, `docs/reviews/0007-f3-step3-code-review.md` (R3-16)
-- Status: pending implementation (on f3-step3)
+- Status: active (merged with Ф3 step 3, 27.11)
 
-### D-103 Gate-kind table is generated from `x-faro-gate-kinds` with no hand-written option literals in core
+### D-104 Gate-kind table is generated from `x-faro-gate-kinds` with no hand-written option literals in core
 - Date: 2026-11-27 · Decided by: claude-opus-5-5 (accepted by orchestrator)
 - Decision: `internal/contractgen` generates a `// Code generated` Go table (`contract/gate_kinds_gen.go`) directly from `contracts/gate.v1.json` `x-faro-gate-kinds`, and no hand-written file under `core/` holds a string literal equal to a gate option id or effect.
 - Why: single source of truth from the contract (ADR-0002 §4, review 0007 R3-11). Rejected: duplicating option ids, effects, defaults, and actors by hand in `core/task`.
 - Source: `acceptance/step3/REPORT.md` (amendment 3e, decision 7), `plan/f3-03f-fix.md`, `docs/reviews/0007-f3-step3-code-review.md` (R3-11)
-- Status: pending implementation (on f3-step3)
+- Status: active (merged with Ф3 step 3, 27.11)
 
-### D-102 Only `end_reason = client_release` counts as faro's own release
+### D-103 Only `end_reason = client_release` counts as faro's own release
 - Date: 2026-11-27 · Decided by: claude-opus-5-5 (accepted by orchestrator)
 - Decision: while a run is `starting` or `running`, a stored lease view stops the run (`stopping(lease_lost)` + `stop_job`) iff its state is `unknown`, or it is neither `queued` nor `granted` and its `end_reason` is not `client_release`. Faro's own `client_release` settles the projection without issuing `stop_job`; `client_cancel` is not treated as own in `starting`/`running`.
 - Why: matches ADR-0001 §9 and `event.v1` own-release exception while ensuring abandoned/cancelled leases still stop an active run (review 0007 R3-3). Rejected: stopping on every non-`queued`/non-`granted` state.
 - Source: `acceptance/step3/REPORT.md` (amendment 3e, decision 6), `plan/f3-03f-fix.md`, `docs/reviews/0007-f3-step3-code-review.md` (R3-3)
-- Status: pending implementation (on f3-step3)
+- Status: active (merged with Ф3 step 3, 27.11)
 
-### D-101 Route identity is pinned for ladder retries (`limit`, `transient`) and `resumed_from` runs
+### D-102 Route identity is pinned for ladder retries (`limit`, `transient`) and `resumed_from` runs
 - Date: 2026-11-27 · Decided by: claude-opus-5-5 (accepted by orchestrator)
 - Decision: a ladder retry of `limit` or `transient`, and any run with `resumed_from`, is admitted only with its predecessor's `(cli, model, effort, account_id)` (`route.source` may differ). Fresh session-loss retries and runs after a gate resume are not route-pinned.
 - Why: preserves ADR-0001 §6 and FR-34 route affinity without blocking fresh retries or human-resumed runs (review 0007 R3-6). Rejected: allowing silent route switches on retry or pinning fresh retries.
 - Source: `acceptance/step3/REPORT.md` (amendment 3e, decision 5), `plan/f3-03f-fix.md`, `docs/reviews/0007-f3-step3-code-review.md` (R3-6)
-- Status: pending implementation (on f3-step3)
+- Status: active (merged with Ф3 step 3, 27.11)
 
-### D-100 Reject reasons: `schema_invalid` for mispaired gate answers, `invalid_transition` for ref or route mismatches
+### D-101 Reject reasons: `schema_invalid` for mispaired gate answers, `invalid_transition` for ref or route mismatches
 - Date: 2026-11-27 · Decided by: claude-opus-5-5 (accepted by orchestrator)
 - Decision: a `gate.answered` whose `extend_budget_s` presence/absence does not match `x-faro-gate-kinds` is rejected with `schema_invalid` (gate stays open). A foreign or `null` `hostres_lease` in `stage_run.started` after a lease was already observed, an unfenced deliver admit, or a retry admitted with another route is rejected with `invalid_transition`.
 - Why: cleanly separates payload pairing errors from state/identity transition guards (review 0007 R3-1, R3-2, R3-6, R3-9). Rejected: using `stale_run` for identity mismatches or silently ignoring stray `extend_budget_s`.
 - Source: `acceptance/step3/REPORT.md` (amendment 3e, decisions 4–5), `plan/f3-03f-fix.md`, `docs/reviews/0007-f3-step3-code-review.md` (R3-1, R3-2, R3-6, R3-9)
-- Status: pending implementation (on f3-step3)
+- Status: active (merged with Ф3 step 3, 27.11)
 
-### D-099 Timestamp overflow or out-of-range returns a Go error with `task.Output{}`
+### D-100 Timestamp overflow or out-of-range returns a Go error with `task.Output{}`
 - Date: 2026-11-27 · Decided by: claude-opus-5-5 (accepted by orchestrator)
 - Decision: every computed timestamp in `core/task` (gate deadlines, `retry_after`) uses checked arithmetic; any overflow or result outside the contract range `0001-01-01T00:00:00Z`..`9999-12-31T23:59:59Z` returns a Go error with exactly `task.Output{}` (never wrapped, clamped, or stored).
 - Why: a duration that overflows the contract range means the config is inconsistent with the contract (NFR-4, review 0007 R3-14). Rejected: wrapping `time.Duration` into the past or rejecting the event.
 - Source: `acceptance/step3/REPORT.md` (amendment 3e, decision 3), `plan/f3-03f-fix.md`, `docs/reviews/0007-f3-step3-code-review.md` (R3-14)
-- Status: pending implementation (on f3-step3)
+- Status: active (merged with Ф3 step 3, 27.11)
 
-### D-098 A `limit` failure without `resets_at` counts as `protocol_error`
+### D-099 A `limit` failure without `resets_at` counts as `protocol_error`
 - Date: 2026-11-27 · Decided by: claude-opus-5-5 (accepted by orchestrator)
 - Decision: a `stage_run.ended(failed, limit)` with `resets_at = null` is stored on the stage run as `protocol_error` and opens a `failure` gate at once with `context.failure_class = protocol_error` and no retry.
 - Why: `limit` is exempt from the breaker, so retrying immediately without a reset timestamp could spin on an exhausted account (review 0007 R3-5). Rejected: scheduling an immediate waiting retry.
 - Source: `acceptance/step3/REPORT.md` (amendment 3e, decision 2), `plan/f3-03f-fix.md`, `docs/reviews/0007-f3-step3-code-review.md` (R3-5)
-- Status: pending implementation (on f3-step3)
+- Status: active (merged with Ф3 step 3, 27.11)
 
-### D-097 Invalid `stage_run.ended(succeeded)` reports take the `invalid_output` failure path
+### D-098 Invalid `stage_run.ended(succeeded)` reports take the `invalid_output` failure path
 - Date: 2026-11-27 · Decided by: claude-opus-5-5 (accepted by orchestrator)
 - Decision: a `succeeded` report whose `result.schema` disagrees with the stage's `output_contract`, whose `routing_key` the stage cannot produce, whose typed body `status` disagrees with `routing_key`, or whose decision question cannot produce a valid `gate.v1` record ends the run `failed(invalid_output)` with no stored result, sets `CloseRun`, and opens a `failure` gate at once (unless a recorded cancel wins).
 - Why: the worker sends one terminal report, so rejecting it would strand the run (review 0007 R3-4, R3-10). Rejected: emitting `event.rejected` and leaving the run active.
 - Source: `acceptance/step3/REPORT.md` (amendment 3e, decision 1), `plan/f3-03f-fix.md`, `docs/reviews/0007-f3-step3-code-review.md` (R3-4, R3-10)
-- Status: pending implementation (on f3-step3)
+- Status: active (merged with Ф3 step 3, 27.11)
 
 ### D-097 dev.repo pipeline: hard role invariants plus tier presets for model choice
 - Date: 2026-11-27 · Decided by: Dima + orchestrator

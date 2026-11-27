@@ -23,6 +23,7 @@ Faro is shuffler v2. It is a deterministic executor of AI-agent work with its ow
 - **v1 (`~/dev/shuffler`) is read-only reference.** Never modify it, never run its services or CLI mutations, and never write to `~/.hermes/kanban.db`. The v1 tests describe its implementation, not the required behaviour.
 - **Host:** read-only inspection only. No installs, no sudo, no systemctl mutations, no docker mutations. Host dependencies such as the Go toolchain are declared in the automation repo's Ansible by a separate step.
 - **Language:** English in the repo. Dima reads Russian, and the step summary is read by Randy, so English is fine there.
+- Every new decision gets a D-NNN entry in docs/decisions.md in the same commit; docs/status.md is updated on every merge to main.
 - **Git:** commit with clear messages and push to `origin main` after every commit. Never force-push.
 - **Size:** keep documents tight. An ADR is ≤ ~250 lines, and a spec-lite is ≤ 1 page. Prefer tables and lists to prose.
 
