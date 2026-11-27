@@ -5,63 +5,249 @@
   "description": "ADR-0001 §3. Inserted in the transaction of the event that caused it; executed by dispatch with idempotency key = command id; every attempt is claimed through the writer first, and its result is an input with causation = command id and attempt (stale_attempt otherwise, X-1). Commands of one run dispatch serially, except that stop_job never waits behind its start_job (X-2). A run's terminal stage_run.ended closes every open row of that run (G-1).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "id", "seq", "kind", "created_at", "not_before", "task_id", "stage_run_id", "caused_by_event", "payload"],
+  "required": [
+    "schema",
+    "id",
+    "seq",
+    "kind",
+    "created_at",
+    "not_before",
+    "task_id",
+    "stage_run_id",
+    "caused_by_event",
+    "payload"
+  ],
   "properties": {
-    "schema": {"const": "faro.command.v1"},
-    "id": {"$ref": "common.v1.json#/$defs/uuid"},
-    "seq": {"$ref": "common.v1.json#/$defs/seq"},
-    "kind": {"$ref": "#/$defs/kind"},
-    "created_at": {"$ref": "common.v1.json#/$defs/timestamp"},
-    "not_before": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}], "description": "run_maintenance only: not dispatched before this (the gc/backup interval lives on the command, no timer rows)."},
-    "task_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/task_id"}, {"type": "null"}]},
-    "stage_run_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/stage_run_id"}, {"type": "null"}]},
-    "caused_by_event": {"$ref": "common.v1.json#/$defs/uuid"},
-    "payload": {"type": "object"}
+    "schema": {
+      "const": "faro.command.v1"
+    },
+    "id": {
+      "$ref": "common.v1.json#/$defs/uuid"
+    },
+    "seq": {
+      "$ref": "common.v1.json#/$defs/seq"
+    },
+    "kind": {
+      "$ref": "#/$defs/kind"
+    },
+    "created_at": {
+      "$ref": "common.v1.json#/$defs/timestamp"
+    },
+    "not_before": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/timestamp"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "run_maintenance only: not dispatched before this (the gc/backup interval lives on the command, no timer rows)."
+    },
+    "task_id": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/task_id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "stage_run_id": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/stage_run_id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "caused_by_event": {
+      "$ref": "common.v1.json#/$defs/uuid"
+    },
+    "payload": {
+      "type": "object"
+    }
   },
   "allOf": [
-    {"if": {"properties": {"kind": {"const": "start_job"}}, "required": ["kind"]}, "then": {"properties": {"payload": {"$ref": "#/$defs/payload/start_job"}}}},
-    {"if": {"properties": {"kind": {"const": "stop_job"}}, "required": ["kind"]}, "then": {"properties": {"payload": {"$ref": "#/$defs/payload/stop_job"}}}},
-    {"if": {"properties": {"kind": {"const": "run_maintenance"}}, "required": ["kind"]}, "then": {"properties": {"payload": {"$ref": "#/$defs/payload/run_maintenance"}}}},
-    {"if": {"properties": {"kind": {"const": "send_notification"}}, "required": ["kind"]}, "then": {"properties": {"payload": {"$ref": "#/$defs/payload/send_notification"}}}}
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "start_job"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payload/start_job"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "stop_job"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payload/stop_job"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "run_maintenance"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payload/run_maintenance"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "send_notification"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payload/send_notification"
+          }
+        }
+      }
+    }
   ],
   "$defs": {
-    "kind": {"enum": ["start_job", "stop_job", "run_maintenance", "send_notification"]},
+    "kind": {
+      "enum": [
+        "start_job",
+        "stop_job",
+        "run_maintenance",
+        "send_notification"
+      ]
+    },
     "payload": {
       "start_job": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["job"],
-        "properties": {"job": {"$ref": "job.v1.json"}},
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "$ref": "job.v1.json"
+          }
+        },
         "description": "Run one stage run through the Worker. A later attempt recovers before it relaunches (ADR-0001 §13)."
       },
       "stop_job": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["stage_run_id", "cause", "grace_s"],
+        "required": [
+          "stage_run_id",
+          "cause",
+          "grace_s"
+        ],
         "properties": {
-          "stage_run_id": {"$ref": "common.v1.json#/$defs/uuid"},
-          "cause": {"$ref": "common.v1.json#/$defs/stop_cause"},
-          "grace_s": {"type": "integer", "minimum": 1, "description": "TimeoutStopSec: SIGKILL after it."}
+          "stage_run_id": {
+            "$ref": "common.v1.json#/$defs/uuid"
+          },
+          "cause": {
+            "$ref": "common.v1.json#/$defs/stop_cause"
+          },
+          "grace_s": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807,
+            "description": "TimeoutStopSec: SIGKILL after it."
+          }
         },
         "description": "Dispatchable while the run's start_job is in flight. Aborts Prepare. If a prepared run dir exists and the run has no started_at, it first resolves the lease and writes its id to lease.json (lease id there; else replay in the same live session; else, the session ended, the lookup by request with its secret), and only then reports `stage_run.started {recovered}` with that ref (G-1, V-3, V-4). It ends the lease without ever replaying in a newer session (G-2), stops the unit, then reports stage_run.ended."
       },
       "run_maintenance": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["kind", "trigger"],
-        "properties": {"kind": {"$ref": "common.v1.json#/$defs/maintenance_kind"}, "trigger": {"enum": ["schedule", "pre_migration", "operator"]}},
+        "required": [
+          "kind",
+          "trigger"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "common.v1.json#/$defs/maintenance_kind"
+          },
+          "trigger": {
+            "enum": [
+              "schedule",
+              "pre_migration",
+              "operator"
+            ]
+          }
+        },
         "description": "GC (FR-83: CLI logs, run dirs, workspaces, temp dirs) or online backup (FR-82)."
       },
       "send_notification": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["notification_id", "adapter", "target", "template", "about_event_id"],
+        "required": [
+          "notification_id",
+          "adapter",
+          "target",
+          "template",
+          "about_event_id"
+        ],
         "properties": {
-          "notification_id": {"$ref": "common.v1.json#/$defs/uuid"},
-          "adapter": {"enum": ["discord"]},
-          "target": {"type": "string", "minLength": 1, "maxLength": 128},
-          "template": {"$ref": "common.v1.json#/$defs/notification_template"},
-          "about_event_id": {"$ref": "common.v1.json#/$defs/uuid", "description": "The event rendered; gate and alert ids are read from it."}
+          "notification_id": {
+            "$ref": "common.v1.json#/$defs/uuid"
+          },
+          "adapter": {
+            "enum": [
+              "discord"
+            ]
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "template": {
+            "$ref": "common.v1.json#/$defs/notification_template"
+          },
+          "about_event_id": {
+            "$ref": "common.v1.json#/$defs/uuid",
+            "description": "The event rendered; gate and alert ids are read from it."
+          }
         },
         "description": "Built by the pure notify.For(input, derived). At-least-once."
       }

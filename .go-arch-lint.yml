@@ -1,0 +1,39 @@
+version: 3
+workdir: .
+
+exclude:
+  - acceptance
+
+vendors:
+  hostresTypes:
+    in: github.com/Shiftuia/hostres/contractv1/types
+  jsonschema:
+    in: github.com/santhosh-tekuri/jsonschema/v6
+
+components:
+  contract:
+    in: contract
+  contractDecode:
+    in: contract/decode
+  contracts:
+    in: contracts
+  core:
+    in:
+      - core
+      - core/**
+  contractgen:
+    in: internal/contractgen
+
+deps:
+  contract:
+    canUse:
+      - hostresTypes
+  contractDecode:
+    mayDependOn:
+      - contract
+      - contracts
+    canUse:
+      - jsonschema
+  core:
+    mayDependOn:
+      - contract

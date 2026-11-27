@@ -5,24 +5,78 @@
   "description": "One stage run with every input the worker needs resolved by core from the task, the declaration and config.applied (F-18, G-15): the worker reads no config and no DB. It does all IO: Recover, Prepare (workspace, run dir, prompt at the agent-skills commit, hostres lease), Run, Attach, Stop, Collect (FR-87). Carries no credential: account_home is a path.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "stage_run_id", "task_id", "stage", "kind", "attempt", "interruptible", "fencing_token", "paths", "repos", "workspace_kind", "lease_request", "timeouts", "spec"],
+  "required": [
+    "schema",
+    "stage_run_id",
+    "task_id",
+    "stage",
+    "kind",
+    "attempt",
+    "interruptible",
+    "fencing_token",
+    "paths",
+    "repos",
+    "workspace_kind",
+    "lease_request",
+    "timeouts",
+    "spec"
+  ],
   "properties": {
-    "schema": {"const": "faro.job.v1"},
-    "stage_run_id": {"$ref": "common.v1.json#/$defs/stage_run_id"},
-    "task_id": {"$ref": "common.v1.json#/$defs/task_id"},
-    "stage": {"$ref": "common.v1.json#/$defs/stage_id"},
-    "kind": {"$ref": "common.v1.json#/$defs/stage_kind"},
-    "attempt": {"type": "integer", "minimum": 1},
-    "interruptible": {"type": "boolean"},
-    "fencing_token": {"anyOf": [{"$ref": "common.v1.json#/$defs/seq"}, {"type": "null"}], "description": "Repo lease token = seq of the admitting event (G-8); guards faro's acceptance of results, not git push (F-7)."},
+    "schema": {
+      "const": "faro.job.v1"
+    },
+    "stage_run_id": {
+      "$ref": "common.v1.json#/$defs/stage_run_id"
+    },
+    "task_id": {
+      "$ref": "common.v1.json#/$defs/task_id"
+    },
+    "stage": {
+      "$ref": "common.v1.json#/$defs/stage_id"
+    },
+    "kind": {
+      "$ref": "common.v1.json#/$defs/stage_kind"
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9223372036854775807
+    },
+    "interruptible": {
+      "type": "boolean"
+    },
+    "fencing_token": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/seq"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Repo lease token = seq of the admitting event (G-8); guards faro's acceptance of results, not git push (F-7)."
+    },
     "paths": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["run_dir", "workspace", "temp_root"],
+      "required": [
+        "run_dir",
+        "workspace",
+        "temp_root"
+      ],
       "properties": {
-        "run_dir": {"$ref": "common.v1.json#/$defs/abs_path", "description": "<run_root>/runs/<32 hex>."},
-        "workspace": {"$ref": "common.v1.json#/$defs/abs_path", "description": "<workspace_root>/<32 hex>; deterministic, so Recover reuses it."},
-        "temp_root": {"$ref": "common.v1.json#/$defs/abs_path", "description": "Config temp_root, or the repo contract's."}
+        "run_dir": {
+          "$ref": "common.v1.json#/$defs/abs_path",
+          "description": "<run_root>/runs/<32 hex>."
+        },
+        "workspace": {
+          "$ref": "common.v1.json#/$defs/abs_path",
+          "description": "<workspace_root>/<32 hex>; deterministic, so Recover reuses it."
+        },
+        "temp_root": {
+          "$ref": "common.v1.json#/$defs/abs_path",
+          "description": "Config temp_root, or the repo contract's."
+        }
       }
     },
     "repos": {
@@ -30,39 +84,120 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["repo_id", "kind", "clone_path", "main_branch", "live_path"],
+        "required": [
+          "repo_id",
+          "kind",
+          "clone_path",
+          "main_branch",
+          "live_path"
+        ],
         "properties": {
-          "repo_id": {"$ref": "common.v1.json#/$defs/repo_id"},
-          "kind": {"$ref": "common.v1.json#/$defs/repo_kind"},
-          "clone_path": {"$ref": "common.v1.json#/$defs/abs_path"},
-          "main_branch": {"$ref": "common.v1.json#/$defs/key"},
-          "live_path": {"anyOf": [{"$ref": "common.v1.json#/$defs/abs_path"}, {"type": "null"}]}
+          "repo_id": {
+            "$ref": "common.v1.json#/$defs/repo_id"
+          },
+          "kind": {
+            "$ref": "common.v1.json#/$defs/repo_kind"
+          },
+          "clone_path": {
+            "$ref": "common.v1.json#/$defs/abs_path"
+          },
+          "main_branch": {
+            "$ref": "common.v1.json#/$defs/key"
+          },
+          "live_path": {
+            "anyOf": [
+              {
+                "$ref": "common.v1.json#/$defs/abs_path"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
         }
       },
       "description": "The task's repos (execute) or the vault repo (deliver), from the registry."
     },
-    "workspace_kind": {"$ref": "common.v1.json#/$defs/workspace_kind"},
-    "lease_request": {"$ref": "common.v1.json#/$defs/hostres_lease_request", "description": "Built by core, stored here before the first submit; every retry and the cancel replay these bytes (X-12)."},
+    "workspace_kind": {
+      "$ref": "common.v1.json#/$defs/workspace_kind"
+    },
+    "lease_request": {
+      "$ref": "common.v1.json#/$defs/hostres_lease_request",
+      "description": "Built by core, stored here before the first submit; every retry and the cancel replay these bytes (X-12)."
+    },
     "timeouts": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["wall_s", "stall_s", "exit_grace_s", "stop_grace_s", "resume_min_s"],
+      "required": [
+        "wall_s",
+        "stall_s",
+        "exit_grace_s",
+        "stop_grace_s",
+        "resume_min_s"
+      ],
       "properties": {
-        "wall_s": {"type": "integer", "minimum": 1},
-        "stall_s": {"type": "integer", "minimum": 1},
-        "exit_grace_s": {"type": "integer", "minimum": 1},
-        "stop_grace_s": {"type": "integer", "minimum": 1},
-        "resume_min_s": {"type": "integer", "minimum": 1}
+        "wall_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "stall_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "exit_grace_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "stop_grace_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "resume_min_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        }
       }
     },
     "spec": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["type", "agent", "deliver"],
+      "required": [
+        "type",
+        "agent",
+        "deliver"
+      ],
       "properties": {
-        "type": {"enum": ["agent", "deliver"]},
-        "agent": {"anyOf": [{"$ref": "#/$defs/agent_spec"}, {"type": "null"}]},
-        "deliver": {"anyOf": [{"$ref": "#/$defs/deliver_spec"}, {"type": "null"}]}
+        "type": {
+          "enum": [
+            "agent",
+            "deliver"
+          ]
+        },
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/agent_spec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deliver": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/deliver_spec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
       },
       "description": "Tagged object (F-27): exactly the field named by type is non-null (semantic rule)."
     }
@@ -71,54 +206,165 @@
     "agent_spec": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["route", "account_home", "session", "output_contract", "output_mode", "permissions", "role", "agent_skills_commit", "work_type", "task", "inputs"],
+      "required": [
+        "route",
+        "account_home",
+        "session",
+        "output_contract",
+        "output_mode",
+        "permissions",
+        "role",
+        "agent_skills_commit",
+        "work_type",
+        "task",
+        "inputs"
+      ],
       "properties": {
-        "route": {"$ref": "common.v1.json#/$defs/route"},
-        "account_home": {"$ref": "common.v1.json#/$defs/abs_path", "description": "CLAUDE_CONFIG_DIR; never a per-run home."},
+        "route": {
+          "$ref": "common.v1.json#/$defs/route"
+        },
+        "account_home": {
+          "$ref": "common.v1.json#/$defs/abs_path",
+          "description": "CLAUDE_CONFIG_DIR; never a per-run home."
+        },
         "session": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["mode", "session_id"],
+          "required": [
+            "mode",
+            "session_id"
+          ],
           "properties": {
-            "mode": {"enum": ["new", "resume"]},
-            "session_id": {"type": "string", "minLength": 1, "maxLength": 128, "description": "new: faro-assigned uuid (--session-id); resume: the stored id."}
+            "mode": {
+              "enum": [
+                "new",
+                "resume"
+              ]
+            },
+            "session_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "description": "new: faro-assigned uuid (--session-id); resume: the stored id."
+            }
           }
         },
-        "output_contract": {"$ref": "common.v1.json#/$defs/output_contract"},
-        "output_mode": {"$ref": "common.v1.json#/$defs/output_mode"},
-        "permissions": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/permission"}, "uniqueItems": true, "description": "Effective: stage ∩ role ceiling."},
-        "role": {"$ref": "common.v1.json#/$defs/role_id"},
-        "agent_skills_commit": {"$ref": "common.v1.json#/$defs/git_sha", "description": "From config.applied; the prompt is assembled at this commit."},
-        "work_type": {"$ref": "common.v1.json#/$defs/work_type_ref"},
+        "output_contract": {
+          "$ref": "common.v1.json#/$defs/output_contract"
+        },
+        "output_mode": {
+          "$ref": "common.v1.json#/$defs/output_mode"
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/permission"
+          },
+          "uniqueItems": true,
+          "description": "Effective: stage ∩ role ceiling."
+        },
+        "role": {
+          "$ref": "common.v1.json#/$defs/role_id"
+        },
+        "agent_skills_commit": {
+          "$ref": "common.v1.json#/$defs/git_sha",
+          "description": "From config.applied; the prompt is assembled at this commit."
+        },
+        "work_type": {
+          "$ref": "common.v1.json#/$defs/work_type_ref"
+        },
         "task": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["seq", "title", "brief_md", "acceptance"],
+          "required": [
+            "seq",
+            "title",
+            "brief_md",
+            "acceptance"
+          ],
           "properties": {
-            "seq": {"$ref": "common.v1.json#/$defs/seq"},
-            "title": {"type": "string", "minLength": 1, "maxLength": 200},
-            "brief_md": {"type": "string", "minLength": 1, "maxLength": 65536},
-            "acceptance": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/acceptance_item"}}
+            "seq": {
+              "$ref": "common.v1.json#/$defs/seq"
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "brief_md": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 65536
+            },
+            "acceptance": {
+              "type": "array",
+              "items": {
+                "$ref": "common.v1.json#/$defs/acceptance_item"
+              }
+            }
           }
         },
         "inputs": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["gate_answer", "extend_budget_s", "previous_failure"],
+          "required": [
+            "gate_answer",
+            "extend_budget_s",
+            "previous_failure"
+          ],
           "properties": {
             "gate_answer": {
               "anyOf": [
                 {
                   "type": "object",
                   "additionalProperties": false,
-                  "required": ["option", "reason"],
-                  "properties": {"option": {"$ref": "common.v1.json#/$defs/option_id"}, "reason": {"anyOf": [{"$ref": "common.v1.json#/$defs/reason_text"}, {"type": "null"}]}}
+                  "required": [
+                    "option",
+                    "reason"
+                  ],
+                  "properties": {
+                    "option": {
+                      "$ref": "common.v1.json#/$defs/option_id"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "$ref": "common.v1.json#/$defs/reason_text"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
                 },
-                {"type": "null"}
+                {
+                  "type": "null"
+                }
               ]
             },
-            "extend_budget_s": {"anyOf": [{"type": "integer", "minimum": 60, "maximum": 86400}, {"type": "null"}]},
-            "previous_failure": {"anyOf": [{"$ref": "common.v1.json#/$defs/failure_class"}, {"type": "null"}]}
+            "extend_budget_s": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 60,
+                  "maximum": 86400
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "previous_failure": {
+              "anyOf": [
+                {
+                  "$ref": "common.v1.json#/$defs/failure_class"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
           }
         }
       }
@@ -126,21 +372,54 @@
     "deliver_spec": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["target", "vault"],
+      "required": [
+        "target",
+        "vault"
+      ],
       "properties": {
-        "target": {"$ref": "common.v1.json#/$defs/deliver_target"},
+        "target": {
+          "$ref": "common.v1.json#/$defs/deliver_target"
+        },
         "vault": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["repo_id", "source_stage_run_id", "research", "delivery_dir", "task_seq", "title", "created"],
+          "required": [
+            "repo_id",
+            "source_stage_run_id",
+            "research",
+            "delivery_dir",
+            "task_seq",
+            "title",
+            "created"
+          ],
           "properties": {
-            "repo_id": {"$ref": "common.v1.json#/$defs/repo_id"},
-            "source_stage_run_id": {"$ref": "common.v1.json#/$defs/stage_run_id", "description": "The succeeded execute run whose result is delivered."},
-            "research": {"$ref": "result.research.v1.json", "description": "That run's validated result, copied by core from stage_runs.result_json (kept forever), so GC of the execute run dir cannot remove a pending delivery's input (V-9)."},
-            "delivery_dir": {"$ref": "common.v1.json#/$defs/abs_path", "description": "<run_root>/deliveries/<32 hex of task id>: one dir per logical delivery, shared by every deliver stage run of the task. Holds intent.json; the first resolved path in it is reused by every later attempt (V-14). GC removes it only once the task is terminal."},
-            "task_seq": {"$ref": "common.v1.json#/$defs/seq"},
-            "title": {"type": "string", "minLength": 1, "maxLength": 200},
-            "created": {"$ref": "common.v1.json#/$defs/timestamp", "description": "= task created_at (ts of task.submitted): front-matter `created` and the file date, the same on every attempt (G-14)."}
+            "repo_id": {
+              "$ref": "common.v1.json#/$defs/repo_id"
+            },
+            "source_stage_run_id": {
+              "$ref": "common.v1.json#/$defs/stage_run_id",
+              "description": "The succeeded execute run whose result is delivered."
+            },
+            "research": {
+              "$ref": "result.research.v1.json",
+              "description": "That run's validated result, copied by core from stage_runs.result_json (kept forever), so GC of the execute run dir cannot remove a pending delivery's input (V-9)."
+            },
+            "delivery_dir": {
+              "$ref": "common.v1.json#/$defs/abs_path",
+              "description": "<run_root>/deliveries/<32 hex of task id>: one dir per logical delivery, shared by every deliver stage run of the task. Holds intent.json; the first resolved path in it is reused by every later attempt (V-14). GC removes it only once the task is terminal."
+            },
+            "task_seq": {
+              "$ref": "common.v1.json#/$defs/seq"
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "created": {
+              "$ref": "common.v1.json#/$defs/timestamp",
+              "description": "= task created_at (ts of task.submitted): front-matter `created` and the file date, the same on every attempt (G-14)."
+            }
           },
           "description": "Inputs only; core computes no path (G-14). If delivery_dir/intent.json exists, the worker takes the path from it and never re-reads notes_dir (V-14). Otherwise it builds `<notes_dir>/<created date>-<slug(title)>-<task_seq>.md` with notes_dir from origin/main's faro-contract.toml and records it in intent.json before the first push. It reports the path as delivery.v1 `ref`."
         }

@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://hostres.invalid/contracts/v1/common.schema.json",
   "title": "hostres.v1 shared definitions",
-  "description": "Enums and scalar types shared by every hostres.v1 message. ADR-0001 is the source of meaning; the DDL CHECK constraints use the same values. No regex keyword is used anywhere (NFR-17): identity is `format: uuid`, ordering is an integer seq, opaque keys are length-bounded strings that are compared whole and never parsed.",
+  "description": "Enums and scalar types shared by every hostres.v1 message. ADR-0001 is the source of meaning; the DDL CHECK constraints use the same values. No regex keyword is used anywhere (NFR-17): broker identity is `format: uuidv7` (`boot_id` is `format: uuid`), ordering is an integer seq, opaque keys are length-bounded strings that are compared whole and never parsed.",
   "$defs": {
     "uuid": {
       "description": "UUIDv7 identity in canonical lowercase 8-4-4-4-12 form. Identity only: nothing orders by it.",
       "type": "string",
-      "format": "uuid",
+      "format": "uuidv7",
       "minLength": 36,
       "maxLength": 36
     },
@@ -17,10 +17,12 @@
     "lease_seq": {
       "description": "Integer assigned by the single writer at enqueue; strictly increasing per host and never reused. It orders the queue inside a class and is the lease's fencing token (there is no separate fence field).",
       "type": "integer",
-      "minimum": 1
+      "minimum": 1,
+      "maximum": 9223372036854775807,
+      "goJSONSchema": { "type": "int64" }
     },
-    "event_seq": { "description": "Integer assigned by the single writer; strictly increasing. SSE `id:`; with instance_id it forms the resume cursor.", "type": "integer", "minimum": 1 },
-    "switch_seq": { "description": "Integer assigned by the single writer to each switch row; the current value of a key is its row with the highest seq.", "type": "integer", "minimum": 1 },
+    "event_seq": { "description": "Integer assigned by the single writer; strictly increasing. SSE `id:`; with instance_id it forms the resume cursor.", "type": "integer", "minimum": 1, "maximum": 9223372036854775807, "goJSONSchema": { "type": "int64" } },
+    "switch_seq": { "description": "Integer assigned by the single writer to each switch row; the current value of a key is its row with the highest seq.", "type": "integer", "minimum": 1, "maximum": 9223372036854775807, "goJSONSchema": { "type": "int64" } },
     "instance_id": { "description": "UUIDv7 of one daemon start (daemon_starts.instance_id), new on every start. Every event carries the instance that wrote it. A DB restored from backup lacks the newer starts, so it answers cursor_unknown to a cursor from them.", "$ref": "#/$defs/uuid" },
     "secret": {
       "description": "Opaque bearer secret (session secret or tenant token). 128 random bits, sent back verbatim; the daemon compares SHA-256 digests and never parses it.",
@@ -30,7 +32,7 @@
     },
     "host_id": { "type": "string", "format": "hostname", "minLength": 1, "maxLength": 63 },
     "boot_id": { "description": "/proc/sys/kernel/random/boot_id.", "type": "string", "format": "uuid" },
-    "timestamp": { "description": "RFC 3339 UTC with milliseconds. Display and restart only; deadlines run on the monotonic clock (ADR-0001 §2).", "type": "string", "format": "date-time" },
+    "timestamp": { "description": "RFC 3339 date-time with explicit offset (Z or ±HH:MM) and optional fractional seconds; daemon-created timestamps use UTC milliseconds, and wire text is preserved verbatim. Display and restart only; deadlines run on the monotonic clock (ADR-0001 §2).", "type": "string", "format": "date-time", "goJSONSchema": { "type": "string" } },
     "request_id": { "description": "Client idempotency key, unique per session. The same request_id in another session is a new, unrelated request; the daemon never links the two. Opaque: compared whole, never parsed, never used in a unit name or path.", "type": "string", "minLength": 1, "maxLength": 128 },
     "label": { "description": "Display label. Never parsed, never used in a decision.", "type": "string", "minLength": 1, "maxLength": 200 },
     "note": { "description": "Display-only operator note. Never parsed, never used in a decision.", "type": "string", "maxLength": 500 },
@@ -42,8 +44,8 @@
       "required": ["major", "minor", "patch"],
       "properties": {
         "major": { "const": 1 },
-        "minor": { "type": "integer", "minimum": 0 },
-        "patch": { "type": "integer", "minimum": 0 }
+        "minor": { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 },
+        "patch": { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 }
       }
     },
     "tenant": { "type": "string", "enum": ["faro", "video-studio", "variants", "adhoc"] },
@@ -89,17 +91,17 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "daemon_recovering": { "type": "integer", "minimum": 0 },
-        "enforcement_unavailable": { "type": "integer", "minimum": 0 },
-        "class_paused": { "type": "integer", "minimum": 0 },
-        "interactive_tenant_limit": { "type": "integer", "minimum": 0 },
-        "reserved_for_earlier": { "type": "integer", "minimum": 0 },
-        "gpu_held": { "type": "integer", "minimum": 0 },
-        "gpu_lock_delay": { "type": "integer", "minimum": 0 },
-        "cpu_capacity": { "type": "integer", "minimum": 0 },
-        "mem_capacity": { "type": "integer", "minimum": 0 },
-        "mem_live_floor": { "type": "integer", "minimum": 0 },
-        "grant_preparing": { "type": "integer", "minimum": 0 }
+        "daemon_recovering": { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 },
+        "enforcement_unavailable": { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 },
+        "class_paused": { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 },
+        "interactive_tenant_limit": { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 },
+        "reserved_for_earlier": { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 },
+        "gpu_held": { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 },
+        "gpu_lock_delay": { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 },
+        "cpu_capacity": { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 },
+        "mem_capacity": { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 },
+        "mem_live_floor": { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 },
+        "grant_preparing": { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 }
       }
     },
     "actor": { "type": "string", "enum": ["dima", "randy", "faro", "hq", "cli", "system"] },
@@ -127,7 +129,7 @@
         "lease_id": { "$ref": "#/$defs/lease_id" },
         "seq": { "$ref": "#/$defs/lease_seq" },
         "state": { "$ref": "#/$defs/lease_state" },
-        "rev": { "type": "integer", "minimum": 0 }
+        "rev": { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 }
       }
     },
     "unleased_gpu_holder": {
@@ -135,13 +137,13 @@
       "additionalProperties": false,
       "required": ["pid", "comm", "cgroup", "active", "first_seen"],
       "properties": {
-        "pid": { "type": "integer", "minimum": 1 },
+        "pid": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807 },
         "comm": { "description": "Evidence only.", "type": "string", "maxLength": 64 },
         "cgroup": { "description": "Evidence only.", "type": "string", "maxLength": 1024 },
         "active": { "description": "Engine time grew since the previous scan.", "type": "boolean" },
         "first_seen": { "$ref": "#/$defs/timestamp" },
-        "engine_ns": { "type": ["integer", "null"], "minimum": 0 },
-        "vram_bytes": { "type": ["integer", "null"], "minimum": 0 }
+        "engine_ns": { "type": ["integer", "null"], "minimum": 0, "maximum": 9223372036854775807 },
+        "vram_bytes": { "type": ["integer", "null"], "minimum": 0, "maximum": 9223372036854775807 }
       }
     },
     "unleased_slice": {

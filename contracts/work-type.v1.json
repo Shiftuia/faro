@@ -2,32 +2,88 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/work-type.v1",
   "title": "Work-type declaration",
-  "description": "docs/work-types.md. One file per type in config/work-types/. The schema checks shape; the loader (and scripts/validate_contracts.py today) also checks `x-faro-loader-rules`. Any failure stops startup (FR-11).",
+  "description": "docs/work-types.md. One file per type in config/work-types/. The schema checks shape; the loader (and Go contract tests) also checks `x-faro-loader-rules`. Any failure stops startup (FR-11).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "name", "version", "summary", "intake", "workspace", "gate_kinds", "decision_auto_default", "stages", "entry", "edges", "terminal_outcomes"],
+  "required": [
+    "schema",
+    "name",
+    "version",
+    "summary",
+    "intake",
+    "workspace",
+    "gate_kinds",
+    "decision_auto_default",
+    "stages",
+    "entry",
+    "edges",
+    "terminal_outcomes"
+  ],
   "properties": {
-    "schema": {"const": "faro.work-type.v1"},
-    "name": {"$ref": "common.v1.json#/$defs/work_type_name"},
-    "version": {"type": "integer", "minimum": 1},
-    "summary": {"type": "string", "minLength": 1, "maxLength": 300},
+    "schema": {
+      "const": "faro.work-type.v1"
+    },
+    "name": {
+      "$ref": "common.v1.json#/$defs/work_type_name"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9223372036854775807
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
     "intake": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["acceptance_min", "options_allowed", "aliases"],
+      "required": [
+        "acceptance_min",
+        "options_allowed",
+        "aliases"
+      ],
       "properties": {
-        "acceptance_min": {"type": "integer", "minimum": 0, "maximum": 50},
-        "options_allowed": {"type": "array", "items": {"$ref": "#/$defs/option_allowed"}, "uniqueItems": true},
+        "acceptance_min": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 50
+        },
+        "options_allowed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/option_allowed"
+          },
+          "uniqueItems": true
+        },
         "aliases": {
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["name", "repos"],
+            "required": [
+              "name",
+              "repos"
+            ],
             "properties": {
-              "name": {"$ref": "common.v1.json#/$defs/work_type_name"},
-              "repos": {"enum": ["zero", "one", "many"]},
-              "implies_options": {"type": "array", "items": {"$ref": "#/$defs/option_allowed"}, "uniqueItems": true}
+              "name": {
+                "$ref": "common.v1.json#/$defs/work_type_name"
+              },
+              "repos": {
+                "enum": [
+                  "zero",
+                  "one",
+                  "many"
+                ]
+              },
+              "implies_options": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/option_allowed"
+                },
+                "uniqueItems": true
+              }
             }
           },
           "description": "Intake names with a fixed repo count (F-6: research.repo/multi/web → research)."
@@ -37,72 +93,242 @@
     "workspace": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["zero", "one", "many"],
+      "required": [
+        "zero",
+        "one",
+        "many"
+      ],
       "properties": {
-        "zero": {"anyOf": [{"$ref": "common.v1.json#/$defs/workspace_kind"}, {"type": "null"}]},
-        "one": {"anyOf": [{"$ref": "common.v1.json#/$defs/workspace_kind"}, {"type": "null"}]},
-        "many": {"anyOf": [{"$ref": "common.v1.json#/$defs/workspace_kind"}, {"type": "null"}]}
+        "zero": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/workspace_kind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "one": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/workspace_kind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "many": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/workspace_kind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
       },
       "description": "Agent workspace kind by repo count (0, 1, ≥2); null = rejected at intake."
     },
-    "gate_kinds": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/gate_kind"}, "uniqueItems": true},
-    "decision_auto_default": {"type": "boolean", "description": "May a decision gate apply its default (cancel) at its deadline (Q3)."},
-    "stages": {"type": "array", "items": {"$ref": "#/$defs/stage"}, "minItems": 1},
-    "entry": {"$ref": "common.v1.json#/$defs/stage_id"},
-    "edges": {"type": "array", "items": {"$ref": "#/$defs/edge"}, "minItems": 1},
-    "terminal_outcomes": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/outcome_code"}, "minItems": 1, "uniqueItems": true}
+    "gate_kinds": {
+      "type": "array",
+      "items": {
+        "$ref": "common.v1.json#/$defs/gate_kind"
+      },
+      "uniqueItems": true
+    },
+    "decision_auto_default": {
+      "type": "boolean",
+      "description": "May a decision gate apply its default (cancel) at its deadline (Q3)."
+    },
+    "stages": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/stage"
+      },
+      "minItems": 1
+    },
+    "entry": {
+      "$ref": "common.v1.json#/$defs/stage_id"
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/edge"
+      },
+      "minItems": 1
+    },
+    "terminal_outcomes": {
+      "type": "array",
+      "items": {
+        "$ref": "common.v1.json#/$defs/outcome_code"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    }
   },
   "$defs": {
     "stage": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "kind", "permissions", "task_may_add", "role", "role_override", "resource_profile", "output_contract", "params"],
+      "required": [
+        "id",
+        "kind",
+        "permissions",
+        "task_may_add",
+        "role",
+        "role_override",
+        "resource_profile",
+        "output_contract",
+        "params"
+      ],
       "properties": {
-        "id": {"$ref": "common.v1.json#/$defs/stage_id"},
-        "kind": {"$ref": "common.v1.json#/$defs/stage_kind"},
-        "permissions": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/permission"}, "uniqueItems": true, "description": "Agent stages only; effective = this ∩ role ceiling (FR-20)."},
-        "task_may_add": {"type": "array", "items": {"$ref": "#/$defs/option_allowed"}, "uniqueItems": true},
-        "role": {"anyOf": [{"$ref": "common.v1.json#/$defs/role_id"}, {"type": "null"}]},
-        "role_override": {"type": "boolean", "description": "May task.role replace it; execute only."},
-        "resource_profile": {"$ref": "common.v1.json#/$defs/resource_class"},
-        "output_contract": {"$ref": "common.v1.json#/$defs/output_contract"},
+        "id": {
+          "$ref": "common.v1.json#/$defs/stage_id"
+        },
+        "kind": {
+          "$ref": "common.v1.json#/$defs/stage_kind"
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/permission"
+          },
+          "uniqueItems": true,
+          "description": "Agent stages only; effective = this ∩ role ceiling (FR-20)."
+        },
+        "task_may_add": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/option_allowed"
+          },
+          "uniqueItems": true
+        },
+        "role": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/role_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "role_override": {
+          "type": "boolean",
+          "description": "May task.role replace it; execute only."
+        },
+        "resource_profile": {
+          "$ref": "common.v1.json#/$defs/resource_class"
+        },
+        "output_contract": {
+          "$ref": "common.v1.json#/$defs/output_contract"
+        },
         "params": {
           "type": "object",
           "additionalProperties": false,
           "required": [],
-          "properties": {"deliver_target": {"$ref": "common.v1.json#/$defs/deliver_target", "description": "deliver only."}}
+          "properties": {
+            "deliver_target": {
+              "$ref": "common.v1.json#/$defs/deliver_target",
+              "description": "deliver only."
+            }
+          }
         }
       }
     },
     "edge": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["from", "on", "to"],
+      "required": [
+        "from",
+        "on",
+        "to"
+      ],
       "properties": {
-        "from": {"$ref": "common.v1.json#/$defs/stage_id"},
-        "on": {"$ref": "common.v1.json#/$defs/stage_outcome"},
+        "from": {
+          "$ref": "common.v1.json#/$defs/stage_id"
+        },
+        "on": {
+          "$ref": "common.v1.json#/$defs/stage_outcome"
+        },
         "to": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["stage", "gate", "end"],
+          "required": [
+            "stage",
+            "gate",
+            "end"
+          ],
           "properties": {
-            "stage": {"anyOf": [{"$ref": "common.v1.json#/$defs/stage_id"}, {"type": "null"}]},
-            "gate": {"anyOf": [{"$ref": "common.v1.json#/$defs/gate_kind"}, {"type": "null"}]},
-            "end": {"anyOf": [{"$ref": "common.v1.json#/$defs/outcome_code"}, {"type": "null"}]}
+            "stage": {
+              "anyOf": [
+                {
+                  "$ref": "common.v1.json#/$defs/stage_id"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "gate": {
+              "anyOf": [
+                {
+                  "$ref": "common.v1.json#/$defs/gate_kind"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "end": {
+              "anyOf": [
+                {
+                  "$ref": "common.v1.json#/$defs/outcome_code"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
           },
           "description": "Tagged object (ADR-0003 §6): exactly one of stage, gate, end is non-null (semantic rule)."
         }
       }
     },
-    "option_allowed": {"enum": ["web"]}
+    "option_allowed": {
+      "enum": [
+        "web"
+      ]
+    }
   },
   "x-faro-outcomes": {
     "description": "Routing keys a stage can produce, by output contract. Every one needs an edge.",
-    "faro/result.research.v1": ["done", "blocked"],
-    "faro/delivery.v1": ["delivered", "rejected"]
+    "faro/result.research.v1": [
+      "done",
+      "blocked"
+    ],
+    "faro/delivery.v1": [
+      "delivered",
+      "rejected"
+    ]
   },
-  "x-faro-output-contract-by-kind": {"execute": ["faro/result.research.v1"], "deliver": ["faro/delivery.v1"]},
-  "x-faro-params-by-kind": {"execute": [], "deliver": ["deliver_target"]},
+  "x-faro-output-contract-by-kind": {
+    "execute": [
+      "faro/result.research.v1"
+    ],
+    "deliver": [
+      "faro/delivery.v1"
+    ]
+  },
+  "x-faro-params-by-kind": {
+    "execute": [],
+    "deliver": [
+      "deliver_target"
+    ]
+  },
   "x-faro-interruptible": {
     "description": "A cancel stops an interruptible run at once; on a non-interruptible running one it is recorded as tasks.pending_intent and applied at the stage boundary (F-9). A waiting run of any kind is cancelled at once (G-5).",
     "execute": true,

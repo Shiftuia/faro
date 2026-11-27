@@ -1,0 +1,81 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - depguard
+    - errcheck
+    - exhaustive
+    - govet
+    - staticcheck
+  settings:
+    depguard:
+      rules:
+        no-regexp:
+          list-mode: lax
+          deny:
+            - pkg: regexp
+              desc: "NFR-19: regular expressions are forbidden in this module"
+        core-pure:
+          list-mode: lax
+          files:
+            - "**/core/**"
+            - "!**/*_test.go"
+          deny:
+            - pkg: os
+              desc: "NFR-6: core must not perform OS or IO operations"
+            - pkg: os/exec
+              desc: "NFR-6: core must not execute subprocesses"
+            - pkg: io/fs
+              desc: "NFR-6: core must not touch the filesystem"
+            - pkg: net
+              desc: "NFR-6: core must not perform network IO"
+            - pkg: database/sql
+              desc: "NFR-6: core must not touch SQL"
+            - pkg: math/rand
+              desc: "NFR-6: core must not use randomness"
+            - pkg: math/rand/v2
+              desc: "NFR-6: core must not use randomness"
+            - pkg: crypto/rand
+              desc: "NFR-6: core must not use randomness"
+            - pkg: syscall
+              desc: "NFR-6: core must not make syscalls"
+            - pkg: path/filepath
+              desc: "NFR-6: core must not touch the filesystem"
+            - pkg: log
+              desc: "NFR-6: core must not log"
+            - pkg: embed
+              desc: "NFR-6: core must not embed assets"
+            - pkg: unsafe
+              desc: "NFR-6: core must not use unsafe"
+        contract-pure:
+          list-mode: lax
+          files:
+            - "**/contract/*.go"
+            - "!**/*_test.go"
+          allow:
+            - github.com/Shiftuia/hostres/contractv1/types
+            - github.com/Shiftuia/hostres/contractv1/enum
+          deny:
+            - pkg: os
+              desc: "NFR-6: contract types must stay validator- and IO-free"
+            - pkg: io/fs
+              desc: "NFR-6: contract types must stay validator- and IO-free"
+            - pkg: net
+              desc: "NFR-6: contract types must stay validator- and IO-free"
+            - pkg: database/sql
+              desc: "NFR-6: contract types must stay validator- and IO-free"
+            - pkg: math/rand
+              desc: "NFR-6: contract types must stay validator- and IO-free"
+            - pkg: crypto/rand
+              desc: "NFR-6: contract types must stay validator- and IO-free"
+            - pkg: reflect
+              desc: "NFR-6: contract types must stay free of reflect"
+            - pkg: github.com/Shiftuia/hostres/contractv1
+              desc: "ADR-0005: map hostres $ids to contractv1/types, not contractv1"
+            - pkg: github.com/Shiftuia/faro/contract/decode
+              desc: "ADR-0005: contract types must not import contract/decode"
+    exhaustive:
+      default-signifies-exhaustive: true
+  exclusions:
+    generated: disable

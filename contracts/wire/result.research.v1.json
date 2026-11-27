@@ -1,0 +1,151 @@
+{
+  "$defs": {
+    "question": {
+      "additionalProperties": false,
+      "properties": {
+        "default_option": {
+          "description": "One of options[].id (semantic rule).",
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "description": "Opaque option id; unique (semantic rule).",
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ],
+            "type": "object"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "options",
+        "default_option"
+      ],
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Routing key: status (done | blocked). done → deliver; the vault lane writes `document_md` with faro-generated front-matter. Agent-facing profile (contracts/README.md): the codegen wire copy (contracts/wire/, Ф3 codegen step) is what the CLI receives.",
+  "properties": {
+    "document_md": {
+      "description": "The full document body in markdown, without front-matter.",
+      "type": "string"
+    },
+    "findings": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "confidence": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "finding": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "finding",
+          "evidence",
+          "confidence"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "open_questions": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "question": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/question"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Required when status=blocked, else null (semantic rule)."
+    },
+    "sources": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "url",
+              "repo_path",
+              "command",
+              "vault_note",
+              "api"
+            ],
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "ref",
+          "note"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "status": {
+      "enum": [
+        "done",
+        "blocked"
+      ],
+      "type": "string"
+    },
+    "summary": {
+      "description": "Two to five sentences; used in notifications.",
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "status",
+    "title",
+    "summary",
+    "document_md",
+    "sources",
+    "findings",
+    "open_questions",
+    "question"
+  ],
+  "type": "object"
+}

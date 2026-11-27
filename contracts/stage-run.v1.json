@@ -6,47 +6,348 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "id", "task_id", "stage", "kind", "attempt", "state", "failure_class", "failure_signature", "stop_cause", "route", "role",
-    "session_id", "prompt_sha256", "agent_skills_commit", "cli_version", "cli_version_untested", "unit", "run_dir", "workspace_path",
-    "temp_dir", "hostres_lease", "lease", "repo_lease_fencing_token", "retry_after", "created_at", "started_at", "ended_at",
-    "running_s", "usage", "invocations", "transcript", "result_schema", "result", "routing_key", "tree_sha", "resumed_from"
+    "id",
+    "task_id",
+    "stage",
+    "kind",
+    "attempt",
+    "state",
+    "failure_class",
+    "failure_signature",
+    "stop_cause",
+    "route",
+    "role",
+    "session_id",
+    "prompt_sha256",
+    "agent_skills_commit",
+    "cli_version",
+    "cli_version_untested",
+    "unit",
+    "run_dir",
+    "workspace_path",
+    "temp_dir",
+    "hostres_lease",
+    "lease",
+    "repo_lease_fencing_token",
+    "retry_after",
+    "created_at",
+    "started_at",
+    "ended_at",
+    "running_s",
+    "usage",
+    "invocations",
+    "transcript",
+    "result_schema",
+    "result",
+    "routing_key",
+    "tree_sha",
+    "resumed_from"
   ],
   "properties": {
-    "id": {"$ref": "common.v1.json#/$defs/stage_run_id"},
-    "task_id": {"$ref": "common.v1.json#/$defs/task_id"},
-    "stage": {"$ref": "common.v1.json#/$defs/stage_id"},
-    "kind": {"$ref": "common.v1.json#/$defs/stage_kind"},
-    "attempt": {"type": "integer", "minimum": 1},
-    "state": {"$ref": "common.v1.json#/$defs/stage_run_state"},
-    "failure_class": {"anyOf": [{"$ref": "common.v1.json#/$defs/failure_class"}, {"type": "null"}]},
-    "failure_signature": {"anyOf": [{"$ref": "common.v1.json#/$defs/sha256"}, {"type": "null"}]},
-    "stop_cause": {"anyOf": [{"$ref": "common.v1.json#/$defs/stop_cause"}, {"type": "null"}]},
-    "route": {"anyOf": [{"$ref": "common.v1.json#/$defs/route"}, {"type": "null"}], "description": "Agent stages only."},
-    "role": {"anyOf": [{"$ref": "common.v1.json#/$defs/role_id"}, {"type": "null"}]},
-    "session_id": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 128}, {"type": "null"}]},
-    "prompt_sha256": {"anyOf": [{"$ref": "common.v1.json#/$defs/sha256"}, {"type": "null"}]},
-    "agent_skills_commit": {"anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}]},
-    "cli_version": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 64}, {"type": "null"}]},
-    "cli_version_untested": {"type": "boolean"},
-    "unit": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 255}, {"type": "null"}]},
-    "run_dir": {"anyOf": [{"$ref": "common.v1.json#/$defs/rel_path"}, {"type": "null"}]},
-    "workspace_path": {"anyOf": [{"$ref": "common.v1.json#/$defs/abs_path"}, {"type": "null"}], "description": "`<workspace_root>/<32 hex>`; removed by run_maintenance(gc)."},
-    "temp_dir": {"anyOf": [{"$ref": "common.v1.json#/$defs/abs_path"}, {"type": "null"}]},
-    "hostres_lease": {"anyOf": [{"$ref": "common.v1.json#/$defs/hostres_lease_ref"}, {"type": "null"}]},
-    "lease": {"anyOf": [{"$ref": "common.v1.json#/$defs/hostres_lease"}, {"type": "null"}], "description": "Latest projected lease view by rev; terminal once settled (G-10)."},
-    "repo_lease_fencing_token": {"anyOf": [{"$ref": "common.v1.json#/$defs/seq"}, {"type": "null"}], "description": "= seq of the admitting stage_run.admitted (G-8)."},
-    "retry_after": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}], "description": "A waiting retry is not admitted before this (G-5)."},
-    "created_at": {"$ref": "common.v1.json#/$defs/timestamp"},
-    "started_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
-    "ended_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
-    "running_s": {"type": "integer", "minimum": 0},
-    "usage": {"anyOf": [{"$ref": "common.v1.json#/$defs/usage"}, {"type": "null"}], "description": "Derived: sum over invocations (X-19)."},
-    "invocations": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/invocation"}},
-    "transcript": {"anyOf": [{"$ref": "common.v1.json#/$defs/transcript_ref"}, {"type": "null"}]},
-    "result_schema": {"anyOf": [{"$ref": "common.v1.json#/$defs/output_contract"}, {"type": "null"}]},
-    "result": {"type": ["object", "null"]},
-    "routing_key": {"anyOf": [{"$ref": "common.v1.json#/$defs/stage_outcome"}, {"type": "null"}]},
-    "tree_sha": {"anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}]},
-    "resumed_from": {"anyOf": [{"$ref": "common.v1.json#/$defs/uuid"}, {"type": "null"}]}
+    "id": {
+      "$ref": "common.v1.json#/$defs/stage_run_id"
+    },
+    "task_id": {
+      "$ref": "common.v1.json#/$defs/task_id"
+    },
+    "stage": {
+      "$ref": "common.v1.json#/$defs/stage_id"
+    },
+    "kind": {
+      "$ref": "common.v1.json#/$defs/stage_kind"
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9223372036854775807
+    },
+    "state": {
+      "$ref": "common.v1.json#/$defs/stage_run_state"
+    },
+    "failure_class": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/failure_class"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "failure_signature": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/sha256"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "stop_cause": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/stop_cause"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "route": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/route"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Agent stages only."
+    },
+    "role": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/role_id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "session_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "prompt_sha256": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/sha256"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "agent_skills_commit": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/git_sha"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cli_version": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cli_version_untested": {
+      "type": "boolean"
+    },
+    "unit": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "run_dir": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/rel_path"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "workspace_path": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/abs_path"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`<workspace_root>/<32 hex>`; removed by run_maintenance(gc)."
+    },
+    "temp_dir": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/abs_path"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "hostres_lease": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/hostres_lease_ref"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "lease": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/hostres_lease"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Latest projected lease view by rev; terminal once settled (G-10)."
+    },
+    "repo_lease_fencing_token": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/seq"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "= seq of the admitting stage_run.admitted (G-8)."
+    },
+    "retry_after": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/timestamp"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "A waiting retry is not admitted before this (G-5)."
+    },
+    "created_at": {
+      "$ref": "common.v1.json#/$defs/timestamp"
+    },
+    "started_at": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/timestamp"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ended_at": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/timestamp"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "running_s": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807
+    },
+    "usage": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/usage"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Derived: sum over invocations (X-19)."
+    },
+    "invocations": {
+      "type": "array",
+      "items": {
+        "$ref": "common.v1.json#/$defs/invocation"
+      }
+    },
+    "transcript": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/transcript_ref"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "result_schema": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/output_contract"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "result": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "routing_key": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/stage_outcome"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "tree_sha": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/git_sha"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "resumed_from": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
   }
 }

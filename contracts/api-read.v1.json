@@ -7,24 +7,102 @@
     "task_summary": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "seq", "title", "work_type", "state", "priority_class", "tier", "primary_repo", "current_stage", "outcome_code", "created_at", "updated_at", "open_gate"],
+      "required": [
+        "id",
+        "seq",
+        "title",
+        "work_type",
+        "state",
+        "priority_class",
+        "tier",
+        "primary_repo",
+        "current_stage",
+        "outcome_code",
+        "created_at",
+        "updated_at",
+        "open_gate"
+      ],
       "properties": {
-        "id": {"$ref": "common.v1.json#/$defs/task_id"},
-        "seq": {"$ref": "common.v1.json#/$defs/seq"},
-        "title": {"type": "string", "minLength": 1, "maxLength": 200},
-        "work_type": {"$ref": "common.v1.json#/$defs/work_type_name"},
-        "state": {"$ref": "common.v1.json#/$defs/task_state"},
-        "priority_class": {"$ref": "common.v1.json#/$defs/priority_class"},
-        "tier": {"$ref": "common.v1.json#/$defs/tier"},
-        "primary_repo": {"anyOf": [{"$ref": "common.v1.json#/$defs/repo_id"}, {"type": "null"}]},
-        "current_stage": {"anyOf": [{"$ref": "common.v1.json#/$defs/stage_id"}, {"type": "null"}]},
-        "outcome_code": {"anyOf": [{"$ref": "common.v1.json#/$defs/outcome_code"}, {"type": "null"}]},
-        "created_at": {"$ref": "common.v1.json#/$defs/timestamp"},
-        "updated_at": {"$ref": "common.v1.json#/$defs/timestamp"},
+        "id": {
+          "$ref": "common.v1.json#/$defs/task_id"
+        },
+        "seq": {
+          "$ref": "common.v1.json#/$defs/seq"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "work_type": {
+          "$ref": "common.v1.json#/$defs/work_type_name"
+        },
+        "state": {
+          "$ref": "common.v1.json#/$defs/task_state"
+        },
+        "priority_class": {
+          "$ref": "common.v1.json#/$defs/priority_class"
+        },
+        "tier": {
+          "$ref": "common.v1.json#/$defs/tier"
+        },
+        "primary_repo": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/repo_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "current_stage": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/stage_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outcome_code": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/outcome_code"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "common.v1.json#/$defs/timestamp"
+        },
+        "updated_at": {
+          "$ref": "common.v1.json#/$defs/timestamp"
+        },
         "open_gate": {
           "anyOf": [
-            {"type": "object", "additionalProperties": false, "required": ["id", "kind"], "properties": {"id": {"$ref": "common.v1.json#/$defs/uuid"}, "kind": {"$ref": "common.v1.json#/$defs/gate_kind"}}},
-            {"type": "null"}
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "kind"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "common.v1.json#/$defs/uuid"
+                },
+                "kind": {
+                  "$ref": "common.v1.json#/$defs/gate_kind"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The open gate, so `faro gate answer` needs no gate list endpoint."
         }
@@ -33,89 +111,349 @@
     "task": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "seq", "source", "submit_sha256", "spec", "work_type", "state", "effective_priority_class", "pending_intent", "outcome", "current_stage", "created_at", "updated_at", "closed_at"],
+      "required": [
+        "id",
+        "seq",
+        "source",
+        "submit_sha256",
+        "spec",
+        "work_type",
+        "state",
+        "effective_priority_class",
+        "pending_intent",
+        "outcome",
+        "current_stage",
+        "created_at",
+        "updated_at",
+        "closed_at"
+      ],
       "properties": {
-        "id": {"$ref": "common.v1.json#/$defs/task_id"},
-        "seq": {"$ref": "common.v1.json#/$defs/seq"},
-        "source": {"$ref": "common.v1.json#/$defs/actor"},
-        "submit_sha256": {"$ref": "common.v1.json#/$defs/sha256"},
-        "spec": {"$ref": "task-spec.v1.json"},
-        "work_type": {"$ref": "common.v1.json#/$defs/work_type_ref"},
-        "state": {"$ref": "common.v1.json#/$defs/task_state"},
-        "effective_priority_class": {"$ref": "common.v1.json#/$defs/priority_class", "description": "After aging; computed at read time."},
-        "pending_intent": {"anyOf": [{"$ref": "common.v1.json#/$defs/pending_intent"}, {"type": "null"}]},
-        "outcome": {"anyOf": [{"$ref": "common.v1.json#/$defs/outcome"}, {"type": "null"}]},
-        "current_stage": {"anyOf": [{"$ref": "common.v1.json#/$defs/stage_id"}, {"type": "null"}]},
-        "created_at": {"$ref": "common.v1.json#/$defs/timestamp"},
-        "updated_at": {"$ref": "common.v1.json#/$defs/timestamp"},
-        "closed_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]}
+        "id": {
+          "$ref": "common.v1.json#/$defs/task_id"
+        },
+        "seq": {
+          "$ref": "common.v1.json#/$defs/seq"
+        },
+        "source": {
+          "$ref": "common.v1.json#/$defs/actor"
+        },
+        "submit_sha256": {
+          "$ref": "common.v1.json#/$defs/sha256"
+        },
+        "spec": {
+          "$ref": "task-spec.v1.json"
+        },
+        "work_type": {
+          "$ref": "common.v1.json#/$defs/work_type_ref"
+        },
+        "state": {
+          "$ref": "common.v1.json#/$defs/task_state"
+        },
+        "effective_priority_class": {
+          "$ref": "common.v1.json#/$defs/priority_class",
+          "description": "After aging; computed at read time."
+        },
+        "pending_intent": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/pending_intent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/outcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "current_stage": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/stage_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "common.v1.json#/$defs/timestamp"
+        },
+        "updated_at": {
+          "$ref": "common.v1.json#/$defs/timestamp"
+        },
+        "closed_at": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
       },
       "description": "ADR-0002 §2: the immutable spec plus engine-owned state."
     },
     "task_list": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema", "items", "next_before_seq"],
+      "required": [
+        "schema",
+        "items",
+        "next_before_seq"
+      ],
       "properties": {
-        "schema": {"const": "faro.api.v1.task_list"},
-        "items": {"type": "array", "items": {"$ref": "#/$defs/task_summary"}},
-        "next_before_seq": {"anyOf": [{"$ref": "common.v1.json#/$defs/seq"}, {"type": "null"}], "description": "Keyset cursor, newest first; no OFFSET."}
+        "schema": {
+          "const": "faro.api.v1.task_list"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/task_summary"
+          }
+        },
+        "next_before_seq": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/seq"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Keyset cursor, newest first; no OFFSET."
+        }
       }
     },
     "timeline_row": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["stage", "stage_run_id", "attempt", "state", "created_at", "started_at", "ended_at", "waited_s", "wait", "running_s", "routing_key", "failure_class", "usage"],
+      "required": [
+        "stage",
+        "stage_run_id",
+        "attempt",
+        "state",
+        "created_at",
+        "started_at",
+        "ended_at",
+        "waited_s",
+        "wait",
+        "running_s",
+        "routing_key",
+        "failure_class",
+        "usage"
+      ],
       "properties": {
-        "stage": {"$ref": "common.v1.json#/$defs/stage_id"},
-        "stage_run_id": {"$ref": "common.v1.json#/$defs/stage_run_id"},
-        "attempt": {"type": "integer", "minimum": 1},
-        "state": {"$ref": "common.v1.json#/$defs/stage_run_state"},
-        "created_at": {"$ref": "common.v1.json#/$defs/timestamp"},
-        "started_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
-        "ended_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
-        "waited_s": {"type": "integer", "minimum": 0},
-        "wait": {"anyOf": [{"$ref": "event.v1.json#/$defs/wait_split"}, {"type": "null"}], "description": "From the admit decision; null before admission."},
-        "running_s": {"type": "integer", "minimum": 0},
-        "routing_key": {"anyOf": [{"$ref": "common.v1.json#/$defs/stage_outcome"}, {"type": "null"}]},
-        "failure_class": {"anyOf": [{"$ref": "common.v1.json#/$defs/failure_class"}, {"type": "null"}]},
-        "usage": {"anyOf": [{"$ref": "common.v1.json#/$defs/usage"}, {"type": "null"}]}
+        "stage": {
+          "$ref": "common.v1.json#/$defs/stage_id"
+        },
+        "stage_run_id": {
+          "$ref": "common.v1.json#/$defs/stage_run_id"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "state": {
+          "$ref": "common.v1.json#/$defs/stage_run_state"
+        },
+        "created_at": {
+          "$ref": "common.v1.json#/$defs/timestamp"
+        },
+        "started_at": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "waited_s": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "wait": {
+          "anyOf": [
+            {
+              "$ref": "event.v1.json#/$defs/wait_split"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "From the admit decision; null before admission."
+        },
+        "running_s": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "routing_key": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/stage_outcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "failure_class": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/failure_class"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/usage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
       },
       "description": "One row per stage run, computed from events (FR-71): run time vs wait time per reason; hostres wait per reason is in the run's lease projection."
     },
     "task_detail": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema", "task", "stage_runs", "gates", "waits", "timeline", "totals"],
+      "required": [
+        "schema",
+        "task",
+        "stage_runs",
+        "gates",
+        "waits",
+        "timeline",
+        "totals"
+      ],
       "properties": {
-        "schema": {"const": "faro.api.v1.task_detail"},
-        "task": {"$ref": "#/$defs/task"},
-        "stage_runs": {"type": "array", "items": {"$ref": "stage-run.v1.json"}},
-        "gates": {"type": "array", "items": {"$ref": "gate.v1.json"}},
-        "waits": {"type": "array", "items": {"$ref": "#/$defs/wait"}},
-        "timeline": {"type": "array", "items": {"$ref": "#/$defs/timeline_row"}},
+        "schema": {
+          "const": "faro.api.v1.task_detail"
+        },
+        "task": {
+          "$ref": "#/$defs/task"
+        },
+        "stage_runs": {
+          "type": "array",
+          "items": {
+            "$ref": "stage-run.v1.json"
+          }
+        },
+        "gates": {
+          "type": "array",
+          "items": {
+            "$ref": "gate.v1.json"
+          }
+        },
+        "waits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/wait"
+          }
+        },
+        "timeline": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/timeline_row"
+          }
+        },
         "totals": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["running_s", "waited_s", "usage"],
-          "properties": {"running_s": {"type": "integer", "minimum": 0}, "waited_s": {"type": "integer", "minimum": 0}, "usage": {"$ref": "common.v1.json#/$defs/usage"}}
+          "required": [
+            "running_s",
+            "waited_s",
+            "usage"
+          ],
+          "properties": {
+            "running_s": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            },
+            "waited_s": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            },
+            "usage": {
+              "$ref": "common.v1.json#/$defs/usage"
+            }
+          }
         }
       }
     },
     "queue": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema", "computed_at", "tasks", "stage_runs"],
+      "required": [
+        "schema",
+        "computed_at",
+        "tasks",
+        "stage_runs"
+      ],
       "properties": {
-        "schema": {"const": "faro.api.v1.queue"},
-        "computed_at": {"$ref": "common.v1.json#/$defs/timestamp"},
+        "schema": {
+          "const": "faro.api.v1.queue"
+        },
+        "computed_at": {
+          "$ref": "common.v1.json#/$defs/timestamp"
+        },
         "tasks": {
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["task", "position", "waits"],
-            "properties": {"task": {"$ref": "#/$defs/task_summary"}, "position": {"type": "integer", "minimum": 1}, "waits": {"type": "array", "items": {"$ref": "#/$defs/wait"}}}
+            "required": [
+              "task",
+              "position",
+              "waits"
+            ],
+            "properties": {
+              "task": {
+                "$ref": "#/$defs/task_summary"
+              },
+              "position": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "waits": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/wait"
+                }
+              }
+            }
           }
         },
         "stage_runs": {
@@ -123,20 +461,86 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["stage_run_id", "task_id", "title", "stage", "kind", "state", "since", "running_s", "route", "hostres_lease", "usage_so_far", "waits"],
+            "required": [
+              "stage_run_id",
+              "task_id",
+              "title",
+              "stage",
+              "kind",
+              "state",
+              "since",
+              "running_s",
+              "route",
+              "hostres_lease",
+              "usage_so_far",
+              "waits"
+            ],
             "properties": {
-              "stage_run_id": {"$ref": "common.v1.json#/$defs/stage_run_id"},
-              "task_id": {"$ref": "common.v1.json#/$defs/task_id"},
-              "title": {"type": "string", "minLength": 1, "maxLength": 200},
-              "stage": {"$ref": "common.v1.json#/$defs/stage_id"},
-              "kind": {"$ref": "common.v1.json#/$defs/stage_kind"},
-              "state": {"$ref": "common.v1.json#/$defs/active_stage_run_state"},
-              "since": {"$ref": "common.v1.json#/$defs/timestamp"},
-              "running_s": {"type": "integer", "minimum": 0},
-              "route": {"anyOf": [{"$ref": "common.v1.json#/$defs/route"}, {"type": "null"}]},
-              "hostres_lease": {"anyOf": [{"$ref": "common.v1.json#/$defs/hostres_lease_ref"}, {"type": "null"}]},
-              "usage_so_far": {"anyOf": [{"$ref": "common.v1.json#/$defs/usage"}, {"type": "null"}]},
-              "waits": {"type": "array", "items": {"$ref": "#/$defs/wait"}, "description": "Non-empty for waiting and starting runs, empty otherwise."}
+              "stage_run_id": {
+                "$ref": "common.v1.json#/$defs/stage_run_id"
+              },
+              "task_id": {
+                "$ref": "common.v1.json#/$defs/task_id"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "stage": {
+                "$ref": "common.v1.json#/$defs/stage_id"
+              },
+              "kind": {
+                "$ref": "common.v1.json#/$defs/stage_kind"
+              },
+              "state": {
+                "$ref": "common.v1.json#/$defs/active_stage_run_state"
+              },
+              "since": {
+                "$ref": "common.v1.json#/$defs/timestamp"
+              },
+              "running_s": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9223372036854775807
+              },
+              "route": {
+                "anyOf": [
+                  {
+                    "$ref": "common.v1.json#/$defs/route"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "hostres_lease": {
+                "anyOf": [
+                  {
+                    "$ref": "common.v1.json#/$defs/hostres_lease_ref"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "usage_so_far": {
+                "anyOf": [
+                  {
+                    "$ref": "common.v1.json#/$defs/usage"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "waits": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/wait"
+                },
+                "description": "Non-empty for waiting and starting runs, empty otherwise."
+              }
             }
           },
           "description": "Every active stage run (waiting, starting, running, stopping), so a task in retry backoff is visible (G-5)."
@@ -146,109 +550,470 @@
     "events_page": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema", "items", "last_seq"],
+      "required": [
+        "schema",
+        "items",
+        "last_seq"
+      ],
       "properties": {
-        "schema": {"const": "faro.api.v1.events_page"},
-        "items": {"type": "array", "items": {"$ref": "event.v1.json"}},
-        "last_seq": {"anyOf": [{"$ref": "common.v1.json#/$defs/seq"}, {"type": "null"}]}
+        "schema": {
+          "const": "faro.api.v1.events_page"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "event.v1.json"
+          }
+        },
+        "last_seq": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/seq"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
       },
       "description": "GET /v1/events?since=<seq>: a reader polls with the last seq it has (FR-74)."
     },
     "insight": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema", "name", "from", "to", "rows"],
+      "required": [
+        "schema",
+        "name",
+        "from",
+        "to",
+        "rows"
+      ],
       "properties": {
-        "schema": {"const": "faro.api.v1.insight"},
-        "name": {"enum": ["cost", "time", "failure_rate"]},
-        "from": {"$ref": "common.v1.json#/$defs/timestamp"},
-        "to": {"$ref": "common.v1.json#/$defs/timestamp"},
-        "rows": {"type": "array", "items": {"$ref": "#/$defs/insight_row"}}
+        "schema": {
+          "const": "faro.api.v1.insight"
+        },
+        "name": {
+          "enum": [
+            "cost",
+            "time",
+            "failure_rate"
+          ]
+        },
+        "from": {
+          "$ref": "common.v1.json#/$defs/timestamp"
+        },
+        "to": {
+          "$ref": "common.v1.json#/$defs/timestamp"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/insight_row"
+          }
+        }
       },
       "description": "Saved read queries (FR-73): cost and time per work type × stage, failure rate per stage kind × class."
     },
     "insight_row": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["work_type", "stage", "failure_class", "runs", "failed", "usage", "running_s_p50", "running_s_p90", "waited_s", "wait", "hostres_waited_ms"],
+      "required": [
+        "work_type",
+        "stage",
+        "failure_class",
+        "runs",
+        "failed",
+        "usage",
+        "running_s_p50",
+        "running_s_p90",
+        "waited_s",
+        "wait",
+        "hostres_waited_ms"
+      ],
       "properties": {
-        "work_type": {"anyOf": [{"$ref": "common.v1.json#/$defs/work_type_name"}, {"type": "null"}]},
-        "stage": {"anyOf": [{"$ref": "common.v1.json#/$defs/stage_id"}, {"type": "null"}], "description": "failure_rate: the stage kind."},
-        "failure_class": {"anyOf": [{"$ref": "common.v1.json#/$defs/failure_class"}, {"type": "null"}]},
-        "runs": {"type": "integer", "minimum": 0},
-        "failed": {"type": "integer", "minimum": 0},
-        "usage": {"anyOf": [{"$ref": "common.v1.json#/$defs/usage"}, {"type": "null"}], "description": "cost: summed over invocations."},
-        "running_s_p50": {"type": ["integer", "null"], "minimum": 0},
-        "running_s_p90": {"type": ["integer", "null"], "minimum": 0},
-        "waited_s": {"type": ["integer", "null"], "minimum": 0},
-        "wait": {"anyOf": [{"$ref": "event.v1.json#/$defs/wait_split"}, {"type": "null"}], "description": "time: summed once per claim/admit decision (G-14)."},
-        "hostres_waited_ms": {"type": ["integer", "null"], "minimum": 0, "description": "time: from the terminal lease projections."}
+        "work_type": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/work_type_name"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/stage_id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "failure_rate: the stage kind."
+        },
+        "failure_class": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/failure_class"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/usage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "cost: summed over invocations."
+        },
+        "running_s_p50": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "running_s_p90": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "waited_s": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "wait": {
+          "anyOf": [
+            {
+              "$ref": "event.v1.json#/$defs/wait_split"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "time: summed once per claim/admit decision (G-14)."
+        },
+        "hostres_waited_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 9223372036854775807,
+          "description": "time: from the terminal lease projections."
+        }
       },
       "description": "One row shape for the three insights; the fields an insight does not compute are null."
     },
     "wait": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "until", "switch_id", "holders", "position", "hostres"],
+      "required": [
+        "kind",
+        "until",
+        "switch_id",
+        "holders",
+        "position",
+        "hostres"
+      ],
       "properties": {
-        "kind": {"$ref": "#/$defs/wait_kind"},
-        "until": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}], "description": "paused: expires_at; retry_backoff: retry_after."},
-        "switch_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/uuid"}, {"type": "null"}], "description": "paused."},
-        "holders": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/stage_run_id"}, "description": "agent_slots, account_busy, repo_lease: the runs holding the capacity."},
-        "position": {"anyOf": [{"type": "integer", "minimum": 1}, {"type": "null"}], "description": "priority: place in (class, enqueue_seq) order."},
-        "hostres": {"anyOf": [{"$ref": "common.v1.json#/$defs/hostres_wait"}, {"type": "null"}], "description": "hostres_queued: the live hostres wait status, passed through."}
+        "kind": {
+          "$ref": "#/$defs/wait_kind"
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "paused: expires_at; retry_backoff: retry_after."
+        },
+        "switch_id": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "paused."
+        },
+        "holders": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/stage_run_id"
+          },
+          "description": "agent_slots, account_busy, repo_lease: the runs holding the capacity."
+        },
+        "position": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "priority: place in (class, enqueue_seq) order."
+        },
+        "hostres": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/hostres_wait"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "hostres_queued: the live hostres wait status, passed through."
+        }
       },
       "description": "Why a queued task or a waiting/starting run does not proceed (FR-26), computed from the live snapshot at read time, never stored, in precedence order. A flat record: the fields that do not apply to the kind are null or empty (semantic rule)."
     },
-    "wait_kind": {"enum": ["paused", "priority", "agent_slots", "account_busy", "retry_backoff", "repo_lease", "hostres_unavailable", "hostres_queued"]},
+    "wait_kind": {
+      "enum": [
+        "paused",
+        "priority",
+        "agent_slots",
+        "account_busy",
+        "retry_backoff",
+        "repo_lease",
+        "hostres_unavailable",
+        "hostres_queued"
+      ]
+    },
     "health": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema", "status", "checked_at", "revision", "db", "engine", "hostres", "runners", "disk", "maintenance", "switches", "open_alerts", "hostres_warnings_24h"],
+      "required": [
+        "schema",
+        "status",
+        "checked_at",
+        "revision",
+        "db",
+        "engine",
+        "hostres",
+        "runners",
+        "disk",
+        "maintenance",
+        "switches",
+        "open_alerts",
+        "hostres_warnings_24h"
+      ],
       "properties": {
-        "schema": {"const": "faro.api.v1.health"},
-        "status": {"enum": ["green", "yellow", "red"]},
-        "checked_at": {"$ref": "common.v1.json#/$defs/timestamp"},
-        "revision": {"$ref": "common.v1.json#/$defs/git_sha"},
+        "schema": {
+          "const": "faro.api.v1.health"
+        },
+        "status": {
+          "enum": [
+            "green",
+            "yellow",
+            "red"
+          ]
+        },
+        "checked_at": {
+          "$ref": "common.v1.json#/$defs/timestamp"
+        },
+        "revision": {
+          "$ref": "common.v1.json#/$defs/git_sha"
+        },
         "db": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["ok", "schema_version", "event_count", "last_seq"],
+          "required": [
+            "ok",
+            "schema_version",
+            "event_count",
+            "last_seq"
+          ],
           "properties": {
-            "ok": {"type": "boolean"},
-            "schema_version": {"type": "integer", "minimum": 0},
-            "event_count": {"type": "integer", "minimum": 0},
-            "last_seq": {"anyOf": [{"$ref": "common.v1.json#/$defs/seq"}, {"type": "null"}]}
+            "ok": {
+              "type": "boolean"
+            },
+            "schema_version": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            },
+            "event_count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            },
+            "last_seq": {
+              "anyOf": [
+                {
+                  "$ref": "common.v1.json#/$defs/seq"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
           }
         },
         "engine": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["lag_ms", "outbox_due", "outbox_oldest_due_s", "next_deadline_at"],
+          "required": [
+            "lag_ms",
+            "outbox_due",
+            "outbox_oldest_due_s",
+            "next_deadline_at"
+          ],
           "properties": {
-            "lag_ms": {"type": "integer", "minimum": 0},
-            "outbox_due": {"type": "integer", "minimum": 0, "description": "Open rows whose not_before has passed."},
-            "outbox_oldest_due_s": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
-            "next_deadline_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}], "description": "Earliest gate deadline, switch expiry, retry_after or not_before: the writer's next wake-up."}
+            "lag_ms": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            },
+            "outbox_due": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807,
+              "description": "Open rows whose not_before has passed."
+            },
+            "outbox_oldest_due_s": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9223372036854775807
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "next_deadline_at": {
+              "anyOf": [
+                {
+                  "$ref": "common.v1.json#/$defs/timestamp"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Earliest gate deadline, switch expiry, retry_after or not_before: the writer's next wake-up."
+            }
           }
         },
         "hostres": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["reachable", "contract", "contract_ok", "health", "session_id", "retiring_sessions", "since"],
+          "required": [
+            "reachable",
+            "contract",
+            "contract_ok",
+            "health",
+            "session_id",
+            "retiring_sessions",
+            "since"
+          ],
           "properties": {
-            "reachable": {"type": "boolean"},
+            "reachable": {
+              "type": "boolean"
+            },
             "contract": {
               "anyOf": [
-                {"type": "object", "additionalProperties": false, "required": ["major", "minor", "patch"], "properties": {"major": {"type": "integer", "minimum": 1}, "minor": {"type": "integer", "minimum": 0}, "patch": {"type": "integer", "minimum": 0}}},
-                {"type": "null"}
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "major",
+                    "minor",
+                    "patch"
+                  ],
+                  "properties": {
+                    "major": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9223372036854775807
+                    },
+                    "minor": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9223372036854775807
+                    },
+                    "patch": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9223372036854775807
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
-            "contract_ok": {"type": "boolean"},
-            "health": {"anyOf": [{"enum": ["ok", "degraded", "failing"]}, {"type": "null"}]},
-            "session_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/uuid"}, {"type": "null"}]},
-            "retiring_sessions": {"type": "integer", "minimum": 0, "description": "Ended sessions whose leases are not all terminal yet (G-2)."},
-            "since": {"$ref": "common.v1.json#/$defs/timestamp"}
+            "contract_ok": {
+              "type": "boolean"
+            },
+            "health": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "ok",
+                    "degraded",
+                    "failing"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "session_id": {
+              "anyOf": [
+                {
+                  "$ref": "common.v1.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "retiring_sessions": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807,
+              "description": "Ended sessions whose leases are not all terminal yet (G-2)."
+            },
+            "since": {
+              "$ref": "common.v1.json#/$defs/timestamp"
+            }
           }
         },
         "runners": {
@@ -256,42 +1021,137 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["cli", "version", "fixture_tested"],
-            "properties": {"cli": {"$ref": "common.v1.json#/$defs/cli"}, "version": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 64}, {"type": "null"}]}, "fixture_tested": {"type": "boolean"}}
+            "required": [
+              "cli",
+              "version",
+              "fixture_tested"
+            ],
+            "properties": {
+              "cli": {
+                "$ref": "common.v1.json#/$defs/cli"
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "fixture_tested": {
+                "type": "boolean"
+              }
+            }
           }
         },
-        "disk": {"type": "object", "additionalProperties": false, "required": ["run_root_free_mib"], "properties": {"run_root_free_mib": {"type": "integer", "minimum": 0}}},
+        "disk": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "run_root_free_mib"
+          ],
+          "properties": {
+            "run_root_free_mib": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            }
+          }
+        },
         "maintenance": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["last_gc_at", "last_backup_at"],
+          "required": [
+            "last_gc_at",
+            "last_backup_at"
+          ],
           "properties": {
-            "last_gc_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
-            "last_backup_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]}
+            "last_gc_at": {
+              "anyOf": [
+                {
+                  "$ref": "common.v1.json#/$defs/timestamp"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "last_backup_at": {
+              "anyOf": [
+                {
+                  "$ref": "common.v1.json#/$defs/timestamp"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
           }
         },
         "switches": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["paused", "agent_slots"],
-          "properties": {"paused": {"type": "boolean"}, "agent_slots": {"type": "integer", "minimum": 0}}
+          "required": [
+            "paused",
+            "agent_slots"
+          ],
+          "properties": {
+            "paused": {
+              "type": "boolean"
+            },
+            "agent_slots": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            }
+          }
         },
         "open_alerts": {
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["id", "kind", "subject", "severity", "raised_at"],
+            "required": [
+              "id",
+              "kind",
+              "subject",
+              "severity",
+              "raised_at"
+            ],
             "properties": {
-              "id": {"$ref": "common.v1.json#/$defs/uuid"},
-              "kind": {"$ref": "common.v1.json#/$defs/alert_kind"},
-              "subject": {"type": "string", "minLength": 1, "maxLength": 256},
-              "severity": {"enum": ["warning", "alert"]},
-              "raised_at": {"$ref": "common.v1.json#/$defs/timestamp"}
+              "id": {
+                "$ref": "common.v1.json#/$defs/uuid"
+              },
+              "kind": {
+                "$ref": "common.v1.json#/$defs/alert_kind"
+              },
+              "subject": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "severity": {
+                "enum": [
+                  "warning",
+                  "alert"
+                ]
+              },
+              "raised_at": {
+                "$ref": "common.v1.json#/$defs/timestamp"
+              }
             }
           }
         },
-        "hostres_warnings_24h": {"type": "integer", "minimum": 0, "description": "Imported one-shot hostres warnings/alerts in the last 24 h; informational, never yellow by itself (G-13)."}
+        "hostres_warnings_24h": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807,
+          "description": "Imported one-shot hostres warnings/alerts in the last 24 h; informational, never yellow by itself (G-13)."
+        }
       },
       "description": "FR-80. red: DB check failed, hostres unreachable past alert_after_s, or contract mismatch; yellow: any open alert (stateful conditions only)."
     }
