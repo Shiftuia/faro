@@ -53,6 +53,7 @@
         "option": {"$ref": "common.v1.json#/$defs/option_id"},
         "actor": {"$ref": "common.v1.json#/$defs/actor"},
         "reason": {"anyOf": [{"$ref": "common.v1.json#/$defs/reason_text"}, {"type": "null"}]},
+        "extend_budget_s": {"type": "integer", "minimum": 60, "maximum": 86400, "description": "extend_budget only."},
         "answered_at": {"$ref": "common.v1.json#/$defs/timestamp"},
         "event_id": {"$ref": "common.v1.json#/$defs/uuid"}
       }

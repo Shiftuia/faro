@@ -17,10 +17,12 @@ components:
     in: contract/decode
   contracts:
     in: contracts
-  core:
-    in:
-      - core
-      - core/**
+  coreGraph:
+    in: core/graph
+  coreTask:
+    in: core/task
+  worktype:
+    in: worktype
   contractgen:
     in: internal/contractgen
 
@@ -34,6 +36,15 @@ deps:
       - contracts
     canUse:
       - jsonschema
-  core:
+  coreGraph:
     mayDependOn:
       - contract
+  coreTask:
+    mayDependOn:
+      - contract
+      - coreGraph
+  worktype:
+    mayDependOn:
+      - contract
+      - contractDecode
+      - coreGraph

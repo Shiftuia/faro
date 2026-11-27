@@ -1,0 +1,626 @@
+package task
+
+import (
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/graph"
+)
+
+var systemActor = contract.Actor{Kind: contract.ActorKindSystem, ID: "faro"}
+
+// Apply applies one task-aggregate input event purely and deterministically.
+func Apply(s State, in Input, env Env, ids IDSource) (Output, error) {
+	inTS, err := validateApplyArgs(s, in, env, ids)
+	if err != nil {
+		return Output{}, err
+	}
+	next := cloneState(s)
+	switch in.Event.Kind {
+	case contract.EventKindTaskSubmitted:
+		p, ok := in.Payload.(contract.EventPayloadTaskSubmitted)
+		if !ok {
+			return Output{}, errors.New("task: payload type mismatch for task.submitted")
+		}
+		return applySubmitted(next, in, p, ids)
+	case contract.EventKindTaskCancelled:
+		p, ok := in.Payload.(contract.EventPayloadTaskCancelled)
+		if !ok {
+			return Output{}, errors.New("task: payload type mismatch for task.cancelled")
+		}
+		return applyCancelled(next, in, p, env, ids)
+	case contract.EventKindTaskClaimed:
+		p, ok := in.Payload.(contract.EventPayloadTaskClaimed)
+		if !ok {
+			return Output{}, errors.New("task: payload type mismatch for task.claimed")
+		}
+		return applyClaimed(next, in, p, env, ids)
+	case contract.EventKindGateAnswered:
+		p, ok := in.Payload.(contract.EventPayloadGateAnswered)
+		if !ok {
+			return Output{}, errors.New("task: payload type mismatch for gate.answered")
+		}
+		return applyGateAnswered(next, in, inTS, p, env, ids)
+	case contract.EventKindStageRunAdmitted:
+		p, ok := in.Payload.(contract.EventPayloadStageRunAdmitted)
+		if !ok {
+			return Output{}, errors.New("task: payload type mismatch for stage_run.admitted")
+		}
+		return applyAdmitted(next, in, inTS, p, env, ids)
+	case contract.EventKindStageRunStarted:
+		p, ok := in.Payload.(contract.EventPayloadStageRunStarted)
+		if !ok {
+			return Output{}, errors.New("task: payload type mismatch for stage_run.started")
+		}
+		return applyStarted(next, in, p, ids)
+	case contract.EventKindStageRunEnded:
+		p, ok := in.Payload.(contract.EventPayloadStageRunEnded)
+		if !ok {
+			return Output{}, errors.New("task: payload type mismatch for stage_run.ended")
+		}
+		return applyEnded(next, in, inTS, p, env, ids)
+	case contract.EventKindStageRunLeaseObserved:
+		p, ok := in.Payload.(contract.EventPayloadStageRunLeaseObserved)
+		if !ok {
+			return Output{}, errors.New("task: payload type mismatch for stage_run.lease_observed")
+		}
+		return applyLeaseObserved(next, in, p, env, ids)
+	case contract.EventKindSwitchSet, contract.EventKindCommandFinished, contract.EventKindConfigApplied,
+		contract.EventKindAlertRaised, contract.EventKindAlertCleared, contract.EventKindHostresEventImported,
+		contract.EventKindTaskStateChanged, contract.EventKindStageRunCreated, contract.EventKindGateOpened,
+		contract.EventKindGateClosed, contract.EventKindEventRejected:
+		return Output{}, errors.New("task: event kind " + string(in.Event.Kind) + " is not a core/task input")
+	default:
+		return Output{}, errors.New("task: unknown event kind " + string(in.Event.Kind))
+	}
+}
+
+func validateApplyArgs(s State, in Input, env Env, ids IDSource) (time.Time, error) {
+	if env.Graph == nil {
+		return time.Time{}, errors.New("task: nil graph")
+	}
+	if ids == nil {
+		return time.Time{}, errors.New("task: nil IDSource")
+	}
+	if in.Event.TaskID == nil || *in.Event.TaskID == "" {
+		return time.Time{}, errors.New("task: missing task_id")
+	}
+	if !validActorKind(in.Event.Actor.Kind) {
+		return time.Time{}, errors.New("task: unknown actor kind " + string(in.Event.Actor.Kind))
+	}
+	inTS, err := parseUTC(in.Event.Ts)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if err := validateState(s); err != nil {
+		return time.Time{}, err
+	}
+	if s.Task != nil && *in.Event.TaskID != s.Task.Record.ID {
+		return time.Time{}, errors.New("task: input task_id does not match state task")
+	}
+	return inTS, nil
+}
+
+func applySubmitted(s State, in Input, p contract.EventPayloadTaskSubmitted, ids IDSource) (Output, error) {
+	if s.Task != nil {
+		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "task already exists"), nil
+	}
+	taskID := *in.Event.TaskID
+	s.Task = &Task{
+		EnqueueSeq: in.Event.Seq,
+		Record: contract.TaskRecord{
+			ID:                     taskID,
+			Seq:                    in.Event.Seq,
+			Spec:                   cloneTaskSpec(p.Spec),
+			WorkType:               p.WorkType,
+			SubmitSHA256:           p.SubmitSHA256,
+			Source:                 in.Event.Actor,
+			State:                  contract.TaskStateQueued,
+			EffectivePriorityClass: p.Spec.PriorityClass,
+			CreatedAt:              in.Event.Ts,
+			UpdatedAt:              in.Event.Ts,
+		},
+	}
+	ev := makeDerived(in, ids, contract.EventKindTaskStateChanged, nil, contract.EventPayloadTaskStateChanged{
+		From:  nil,
+		To:    contract.TaskStateQueued,
+		Cause: contract.StateCauseSubmitted,
+	})
+	return Output{State: s, Derived: []Derived{ev}}, nil
+}
+
+func applyClaimed(s State, in Input, p contract.EventPayloadTaskClaimed, env Env, ids IDSource) (Output, error) {
+	if s.Task == nil {
+		return reject(s, in, ids, contract.RejectReasonUnknownEntity, "task does not exist"), nil
+	}
+	if s.Task.Record.State != contract.TaskStateQueued {
+		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "task is not queued"), nil
+	}
+	expectedStage := env.Graph.Entry()
+	if s.Task.Record.CurrentStage != nil {
+		expectedStage = *s.Task.Record.CurrentStage
+	}
+	if p.Stage != expectedStage {
+		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "claim stage does not match current_stage"), nil
+	}
+	stageDef, ok := env.Graph.Stage(p.Stage)
+	if !ok {
+		return Output{}, errors.New("task: stage " + string(p.Stage) + " not in graph")
+	}
+
+	inputs := gateResumeInputs(s)
+	from := s.Task.Record.State
+	s.Task.Record.State = contract.TaskStateRunning
+	s.Task.Record.CurrentStage = ptr(p.Stage)
+	s.Task.Record.UpdatedAt = in.Event.Ts
+
+	run, createdEv := newStageRun(&s, in, stageDef, inputs, nil, nil, ids)
+	s.Runs = append(s.Runs, run)
+
+	stateEv := makeDerived(in, ids, contract.EventKindTaskStateChanged, nil, contract.EventPayloadTaskStateChanged{
+		From:  &from,
+		To:    contract.TaskStateRunning,
+		Cause: contract.StateCauseClaimed,
+	})
+	return Output{State: s, Derived: []Derived{stateEv, createdEv}}, nil
+}
+
+func applyCancelled(s State, in Input, _ contract.EventPayloadTaskCancelled, env Env, ids IDSource) (Output, error) {
+	if s.Task == nil {
+		return reject(s, in, ids, contract.RejectReasonUnknownEntity, "task does not exist"), nil
+	}
+	switch s.Task.Record.State {
+	case contract.TaskStateDone, contract.TaskStateCancelled:
+		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "task is already terminal"), nil
+	case contract.TaskStateQueued:
+		ev := cancelTask(&s, in, contract.StateCauseCancelled, nil, ids)
+		return Output{State: s, Derived: []Derived{ev}}, nil
+	case contract.TaskStateBlocked:
+		idx := findOpenGateIndex(s.Gates)
+		if idx < 0 {
+			return Output{}, errors.New("task: blocked task has no open gate")
+		}
+		g := &s.Gates[idx]
+		g.State = contract.GateStateCancelled
+		g.ClosedAt = ptr(in.Event.Ts)
+		gateEv := makeDerived(in, ids, contract.EventKindGateClosed, nil, contract.EventPayloadGateClosed{
+			GateID: g.ID,
+			State:  contract.EventPayloadGateClosedStateCancelled,
+		})
+		taskEv := cancelTask(&s, in, contract.StateCauseCancelled, nil, ids)
+		return Output{State: s, Derived: []Derived{gateEv, taskEv}}, nil
+	case contract.TaskStateRunning:
+		return cancelRunningTask(s, in, env, ids)
+	default:
+		return Output{}, errors.New("task: unknown task state " + string(s.Task.Record.State))
+	}
+}
+
+func cancelRunningTask(s State, in Input, env Env, ids IDSource) (Output, error) {
+	idx := findActiveRunIndex(s.Runs)
+	if idx < 0 {
+		return Output{}, errors.New("task: running task has no active run")
+	}
+	cur := &s.Runs[idx]
+	alreadyCancelling := (cur.Record.StopCause != nil && *cur.Record.StopCause == contract.StopCauseCancel) ||
+		(s.Task.Record.PendingIntent != nil && *s.Task.Record.PendingIntent == contract.PendingIntentCancel)
+	if alreadyCancelling {
+		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "task is already cancelling"), nil
+	}
+	switch cur.Record.State {
+	case contract.StageRunStateWaiting:
+		cur.Record.State = contract.StageRunStateStopped
+		cur.Record.StopCause = ptr(contract.StopCauseCancel)
+		cur.Record.EndedAt = ptr(in.Event.Ts)
+		ev := cancelTask(&s, in, contract.StateCauseCancelled, nil, ids)
+		return Output{State: s, Derived: []Derived{ev}}, nil
+	case contract.StageRunStateStarting:
+		cur.Record.State = contract.StageRunStateStopping
+		cur.Record.StopCause = ptr(contract.StopCauseCancel)
+		s.Task.Record.UpdatedAt = in.Event.Ts
+		cmd := makeStopJobCommand(in, cur.Record.ID, contract.StopCauseCancel, env.Config.Limits.StopGraceS, ids)
+		return Output{State: s, Commands: []Command{cmd}}, nil
+	case contract.StageRunStateRunning:
+		if graph.Interruptible(cur.Record.Kind) {
+			cur.Record.State = contract.StageRunStateStopping
+			cur.Record.StopCause = ptr(contract.StopCauseCancel)
+			s.Task.Record.UpdatedAt = in.Event.Ts
+			cmd := makeStopJobCommand(in, cur.Record.ID, contract.StopCauseCancel, env.Config.Limits.StopGraceS, ids)
+			return Output{State: s, Commands: []Command{cmd}}, nil
+		}
+		s.Task.Record.PendingIntent = ptr(contract.PendingIntentCancel)
+		s.Task.Record.UpdatedAt = in.Event.Ts
+		return Output{State: s}, nil
+	case contract.StageRunStateStopping:
+		if graph.Interruptible(cur.Record.Kind) {
+			cur.Record.StopCause = ptr(contract.StopCauseCancel)
+		} else {
+			s.Task.Record.PendingIntent = ptr(contract.PendingIntentCancel)
+		}
+		s.Task.Record.UpdatedAt = in.Event.Ts
+		return Output{State: s}, nil
+	case contract.StageRunStateSucceeded, contract.StageRunStateFailed, contract.StageRunStateStopped:
+		return Output{}, errors.New("task: active run is terminal")
+	default:
+		return Output{}, errors.New("task: unknown run state " + string(cur.Record.State))
+	}
+}
+
+func applyGateAnswered(s State, in Input, inTS time.Time, p contract.EventPayloadGateAnswered, env Env, ids IDSource) (Output, error) {
+	if s.Task == nil {
+		return reject(s, in, ids, contract.RejectReasonUnknownEntity, "task does not exist"), nil
+	}
+	if isTerminalTask(s.Task.Record.State) {
+		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "task is terminal"), nil
+	}
+	gIdx := findGateIndex(s.Gates, p.GateID)
+	if gIdx < 0 {
+		return reject(s, in, ids, contract.RejectReasonUnknownEntity, "unknown gate"), nil
+	}
+	g := &s.Gates[gIdx]
+	if g.State != contract.GateStateOpen {
+		return reject(s, in, ids, contract.RejectReasonGateClosed, "gate is closed"), nil
+	}
+	opt, found := findGateOption(g.Options, p.Option)
+	if !found {
+		return reject(s, in, ids, contract.RejectReasonUnknownOption, "option not offered by gate"), nil
+	}
+	allowed, err := actorAllowedForGate(in.Event.Actor, g, p.Option, inTS)
+	if err != nil {
+		return Output{}, err
+	}
+	if !allowed {
+		return reject(s, in, ids, contract.RejectReasonNotAllowedActor, "actor not allowed for gate"), nil
+	}
+	if s.Task.Record.State != contract.TaskStateBlocked {
+		return Output{}, errors.New("task: open gate exists on non-blocked task")
+	}
+
+	g.State = contract.GateStateResolved
+	g.ClosedAt = ptr(in.Event.Ts)
+	g.Answer = &contract.Answer{
+		Option:        p.Option,
+		Actor:         in.Event.Actor,
+		Reason:        copyPtr(p.Reason),
+		ExtendBudgetS: copyPtr(p.ExtendBudgetS),
+		AnsweredAt:    in.Event.Ts,
+		EventID:       in.Event.ID,
+	}
+	gateEv := makeDerived(in, ids, contract.EventKindGateClosed, nil, contract.EventPayloadGateClosed{
+		GateID:        g.ID,
+		State:         contract.EventPayloadGateClosedStateResolved,
+		Option:        ptr(p.Option),
+		ByTimeout:     in.Event.Actor.Kind == contract.ActorKindSystem,
+		AnswerEventID: ptr(in.Event.ID),
+	})
+
+	switch opt.Effect {
+	case contract.GateEffectResume:
+		stage := gateResumeStage(s, *g, env)
+		from := s.Task.Record.State
+		s.Task.Record.State = contract.TaskStateQueued
+		s.Task.Record.CurrentStage = ptr(stage)
+		s.Task.Record.UpdatedAt = in.Event.Ts
+		taskEv := makeDerived(in, ids, contract.EventKindTaskStateChanged, nil, contract.EventPayloadTaskStateChanged{
+			From:   &from,
+			To:     contract.TaskStateQueued,
+			Cause:  contract.StateCauseGateResolved,
+			GateID: ptr(g.ID),
+		})
+		return Output{State: s, Derived: []Derived{gateEv, taskEv}}, nil
+	case contract.GateEffectCancel:
+		taskEv := cancelTask(&s, in, contract.StateCauseGateResolved, ptr(g.ID), ids)
+		return Output{State: s, Derived: []Derived{gateEv, taskEv}}, nil
+	default:
+		return Output{}, errors.New("task: unknown gate effect " + string(opt.Effect))
+	}
+}
+
+func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadStageRunAdmitted, env Env, ids IDSource) (Output, error) {
+	if s.Task == nil || in.Event.StageRunID == nil {
+		return reject(s, in, ids, contract.RejectReasonUnknownEntity, "unknown task or run"), nil
+	}
+	rIdx := findRunIndex(s.Runs, *in.Event.StageRunID)
+	if rIdx < 0 {
+		return reject(s, in, ids, contract.RejectReasonUnknownEntity, "unknown run"), nil
+	}
+	if isTerminalTask(s.Task.Record.State) {
+		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "task is terminal"), nil
+	}
+	r := &s.Runs[rIdx]
+	if r.Record.State != contract.StageRunStateWaiting {
+		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "run is not waiting"), nil
+	}
+	if r.Record.RetryAfter != nil {
+		ra, err := parseUTC(*r.Record.RetryAfter)
+		if err != nil {
+			return Output{}, err
+		}
+		if inTS.Before(ra) {
+			return reject(s, in, ids, contract.RejectReasonInvalidTransition, "retry_after not yet reached"), nil
+		}
+	}
+
+	r.Record.State = contract.StageRunStateStarting
+	r.Record.Route = copyPtr(p.Route)
+	if p.RepoLease != nil {
+		r.Record.RepoLeaseFencingToken = ptr(in.Event.Seq)
+	} else {
+		r.Record.RepoLeaseFencingToken = nil
+	}
+	s.Task.Record.UpdatedAt = in.Event.Ts
+
+	cmd := makeStartJobCommand(in, s.Task.Record, r.Record, env, ids)
+	return Output{State: s, Commands: []Command{cmd}}, nil
+}
+
+func applyStarted(s State, in Input, p contract.EventPayloadStageRunStarted, ids IDSource) (Output, error) {
+	if s.Task == nil || in.Event.StageRunID == nil {
+		return reject(s, in, ids, contract.RejectReasonUnknownEntity, "unknown task or run"), nil
+	}
+	rIdx := findRunIndex(s.Runs, *in.Event.StageRunID)
+	if rIdx < 0 {
+		return reject(s, in, ids, contract.RejectReasonUnknownEntity, "unknown run"), nil
+	}
+	if isTerminalTask(s.Task.Record.State) {
+		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "task is terminal"), nil
+	}
+	r := &s.Runs[rIdx]
+	validState := r.Record.State == contract.StageRunStateStarting || r.Record.State == contract.StageRunStateStopping
+	if !validState || r.Record.StartedAt != nil {
+		return reject(s, in, ids, contract.RejectReasonStaleRun, "run does not accept stage_run.started"), nil
+	}
+
+	if r.Record.State == contract.StageRunStateStarting {
+		r.Record.State = contract.StageRunStateRunning
+	}
+	r.Record.StartedAt = ptr(in.Event.Ts)
+	r.Record.Unit = ptr(p.Unit)
+	r.Record.RunDir = ptr(p.RunDir)
+	r.Record.WorkspacePath = copyPtr(p.WorkspacePath)
+	r.Record.TempDir = copyPtr(p.TempDir)
+	r.Record.HostresLease = cloneHostresLeaseRef(p.HostresLease)
+	r.Record.SessionID = copyPtr(p.SessionID)
+	r.Record.CLIVersion = copyPtr(p.CLIVersion)
+	r.Record.CLIVersionUntested = p.CLIVersionUntested
+	r.Record.PromptSHA256 = copyPtr(p.PromptSHA256)
+	r.Record.AgentSkillsCommit = copyPtr(p.AgentSkillsCommit)
+	s.Task.Record.UpdatedAt = in.Event.Ts
+	return Output{State: s}, nil
+}
+
+func reject(s State, in Input, ids IDSource, reason contract.RejectReason, detail string) Output {
+	ev := makeDerived(in, ids, contract.EventKindEventRejected, nil, contract.EventPayloadEventRejected{
+		RejectedKind: string(in.Event.Kind),
+		ReasonCode:   reason,
+		Detail:       ptr(contract.Label(detail)),
+	})
+	return Output{State: s, Derived: []Derived{ev}}
+}
+
+func makeDerived(in Input, ids IDSource, kind contract.EventKind, runID *contract.UUID, payload any) Derived {
+	return Derived{
+		Event: contract.EventRecord{
+			Schema:        "faro.event.v1",
+			ID:            ids.Next(),
+			Seq:           0,
+			Ts:            in.Event.Ts,
+			Kind:          kind,
+			TaskID:        copyPtr(in.Event.TaskID),
+			StageRunID:    copyPtr(runID),
+			Actor:         systemActor,
+			CausationID:   ptr(in.Event.ID),
+			CausationKind: ptr(contract.EventRecordCausationKindEvent),
+		},
+		Payload: payload,
+	}
+}
+
+func makeStopJobCommand(in Input, runID contract.UUID, cause contract.StopCause, graceS int, ids IDSource) Command {
+	return Command{
+		Record: contract.CommandRecord{
+			Schema:        "faro.command.v1",
+			ID:            ids.Next(),
+			Seq:           0,
+			Kind:          contract.CommandKindStopJob,
+			CreatedAt:     in.Event.Ts,
+			TaskID:        copyPtr(in.Event.TaskID),
+			StageRunID:    ptr(runID),
+			CausedByEvent: in.Event.ID,
+		},
+		Payload: contract.CommandPayloadStopJob{
+			StageRunID: runID,
+			Cause:      cause,
+			GraceS:     graceS,
+		},
+	}
+}
+
+func makeStartJobCommand(in Input, taskRec contract.TaskRecord, run contract.StageRunRecord, env Env, ids IDSource) Command {
+	cmdID := ids.Next()
+	wallS := wallBudgetForTier(env.Config.Limits.WallBudgetS, taskRec.Spec.Tier)
+	job := contract.Job{
+		Schema:        "faro.job.v1",
+		StageRunID:    run.ID,
+		TaskID:        run.TaskID,
+		Stage:         run.Stage,
+		Kind:          run.Kind,
+		Attempt:       run.Attempt,
+		Interruptible: graph.Interruptible(run.Kind),
+		FencingToken:  copyPtr(run.RepoLeaseFencingToken),
+		Repos:         []contract.JobReposElem{},
+		Timeouts: contract.JobTimeouts{
+			WallS:      wallS,
+			StallS:     env.Config.Limits.StallS,
+			ExitGraceS: env.Config.Limits.ExitGraceS,
+			StopGraceS: env.Config.Limits.StopGraceS,
+			ResumeMinS: env.Config.Limits.ResumeMinS,
+		},
+	}
+	return Command{
+		Record: contract.CommandRecord{
+			Schema:        "faro.command.v1",
+			ID:            cmdID,
+			Seq:           0,
+			Kind:          contract.CommandKindStartJob,
+			CreatedAt:     in.Event.Ts,
+			TaskID:        copyPtr(in.Event.TaskID),
+			StageRunID:    ptr(run.ID),
+			CausedByEvent: in.Event.ID,
+		},
+		Payload: contract.CommandPayloadStartJob{Job: job},
+	}
+}
+
+func wallBudgetForTier(b contract.ConfigLimitsWallBudgetS, tier contract.Tier) int {
+	switch tier {
+	case contract.TierS:
+		return b.S
+	case contract.TierM:
+		return b.M
+	case contract.TierL:
+		return b.L
+	default:
+		return b.M
+	}
+}
+
+func newStageRun(
+	s *State,
+	in Input,
+	stageDef contract.WorkTypeStage,
+	inputs contract.EventPayloadStageRunCreatedInputs,
+	retryAfter *contract.Timestamp,
+	resumedFrom *contract.UUID,
+	ids IDSource,
+) (Run, Derived) {
+	runID := ids.Next()
+	attempt := nextAttempt(s.Runs, stageDef.ID)
+	role := resolveStageRole(stageDef, s.Task.Record.Spec.Role)
+	run := Run{
+		Record: contract.StageRunRecord{
+			ID:          runID,
+			TaskID:      s.Task.Record.ID,
+			Stage:       stageDef.ID,
+			Kind:        stageDef.Kind,
+			Attempt:     attempt,
+			State:       contract.StageRunStateWaiting,
+			Role:        role,
+			RetryAfter:  copyPtr(retryAfter),
+			ResumedFrom: copyPtr(resumedFrom),
+			CreatedAt:   in.Event.Ts,
+			Invocations: []contract.Invocation{},
+		},
+	}
+	ev := makeDerived(in, ids, contract.EventKindStageRunCreated, &runID, contract.EventPayloadStageRunCreated{
+		Stage:       stageDef.ID,
+		Kind:        stageDef.Kind,
+		Attempt:     attempt,
+		Inputs:      inputs,
+		RetryAfter:  copyPtr(retryAfter),
+		ResumedFrom: copyPtr(resumedFrom),
+	})
+	return run, ev
+}
+
+func resolveStageRole(stageDef contract.WorkTypeStage, taskRole *contract.Key) *contract.Key {
+	if stageDef.Kind != contract.StageKindExecute {
+		return nil
+	}
+	if stageDef.RoleOverride && taskRole != nil {
+		return copyPtr(taskRole)
+	}
+	return copyPtr(stageDef.Role)
+}
+
+func cancelTask(s *State, in Input, cause contract.StateCause, gateID *contract.UUID, ids IDSource) Derived {
+	from := s.Task.Record.State
+	outcome := &contract.Outcome{
+		Code:   contract.OutcomeCodeCancelled,
+		GateID: copyPtr(gateID),
+	}
+	s.Task.Record.State = contract.TaskStateCancelled
+	s.Task.Record.Outcome = outcome
+	s.Task.Record.ClosedAt = ptr(in.Event.Ts)
+	s.Task.Record.UpdatedAt = in.Event.Ts
+	return makeDerived(in, ids, contract.EventKindTaskStateChanged, nil, contract.EventPayloadTaskStateChanged{
+		From:    &from,
+		To:      contract.TaskStateCancelled,
+		Cause:   cause,
+		GateID:  copyPtr(gateID),
+		Outcome: cloneOutcome(outcome),
+	})
+}
+
+func gateResumeInputs(s State) contract.EventPayloadStageRunCreatedInputs {
+	if len(s.Gates) == 0 || len(s.Runs) == 0 {
+		return contract.EventPayloadStageRunCreatedInputs{}
+	}
+	g := s.Gates[len(s.Gates)-1]
+	lastRun := s.Runs[len(s.Runs)-1]
+	if g.State != contract.GateStateResolved || g.Answer == nil || g.StageRunID == nil || *g.StageRunID != lastRun.Record.ID {
+		return contract.EventPayloadStageRunCreatedInputs{}
+	}
+	return contract.EventPayloadStageRunCreatedInputs{
+		GateAnswer: &contract.EventPayloadStageRunCreatedInputsGateAnswer{
+			Option: g.Answer.Option,
+			Reason: copyPtr(g.Answer.Reason),
+		},
+		ExtendBudgetS: copyPtr(g.Answer.ExtendBudgetS),
+	}
+}
+
+func gateResumeStage(s State, g contract.GateRecord, env Env) contract.Key {
+	if g.StageRunID != nil {
+		if idx := findRunIndex(s.Runs, *g.StageRunID); idx >= 0 {
+			return s.Runs[idx].Record.Stage
+		}
+	}
+	if s.Task.Record.CurrentStage != nil {
+		return *s.Task.Record.CurrentStage
+	}
+	return env.Graph.Entry()
+}
+
+func actorAllowedForGate(actor contract.Actor, g *contract.GateRecord, opt contract.Key, inTS time.Time) (bool, error) {
+	switch actor.Kind {
+	case contract.ActorKindDima, contract.ActorKindRandy:
+		for _, a := range g.AllowedActors {
+			if string(a) == string(actor.Kind) {
+				return true, nil
+			}
+		}
+		return false, nil
+	case contract.ActorKindSystem:
+		if g.Deadline == nil || opt != g.DefaultOption {
+			return false, nil
+		}
+		dl, err := parseUTC(*g.Deadline)
+		if err != nil {
+			return false, err
+		}
+		return !inTS.Before(dl), nil
+	case contract.ActorKindAgent, contract.ActorKindExternal:
+		return false, nil
+	default:
+		return false, errors.New("task: unknown actor kind " + string(actor.Kind))
+	}
+}
+
+func parseUTC(ts contract.Timestamp) (time.Time, error) {
+	s := string(ts)
+	if !strings.HasSuffix(s, "Z") {
+		return time.Time{}, errors.New("task: non-UTC timestamp " + s)
+	}
+	t, err := time.ParseInLocation(time.RFC3339Nano, s, time.UTC)
+	if err != nil {
+		return time.Time{}, errors.New("task: invalid timestamp " + s)
+	}
+	return t, nil
+}
+
+func formatUTC(t time.Time) contract.Timestamp {
+	return contract.Timestamp(t.UTC().Format(time.RFC3339Nano))
+}

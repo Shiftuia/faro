@@ -175,6 +175,9 @@ type Answer struct {
 	// EventID corresponds to the JSON schema field "event_id".
 	EventID UUID `json:"event_id"`
 
+	// extend_budget only.
+	ExtendBudgetS *int `json:"extend_budget_s,omitzero"`
+
 	// Option corresponds to the JSON schema field "option".
 	Option Key `json:"option"`
 

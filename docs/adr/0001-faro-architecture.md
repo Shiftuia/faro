@@ -17,6 +17,7 @@ One Go module, one static binary `faro` (`serve`, `task`, `worker`, `admin`). Po
 |---|---|---|
 | `contract` | Go types generated from `contracts/*.json` | nothing |
 | `core/task`, `core/ops`, `core/queue`, `core/graph` | `Apply` per aggregate (task and its runs; switches, alerts, maintenance); `Schedule`; stage-graph evaluation | `contract`, lower `core/*` |
+| `worktype` | strict byte-only loader for work-type declarations, cross-file alias checks, canonical JSON sha256 | `contract`, `contract/decode`, `core/graph` |
 | `engine` | the single write loop; `IDSource`, clock, deadline wake-up | `core/*`, `store`, `notify`, `contract`, `clock` |
 | `store` | DDL, sqlc queries, outbox | `contract` |
 | `dispatch` | executes outbox commands, submits result inputs | `contract`, `store` (outbox API), `worker`, `notifyout` |

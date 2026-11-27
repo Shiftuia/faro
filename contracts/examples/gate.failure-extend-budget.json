@@ -1,0 +1,36 @@
+{
+  "schema": "faro/gate.v1",
+  "valid": true,
+  "instance": {
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000031",
+    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+    "kind": "failure",
+    "state": "resolved",
+    "question": "execute failed with budget_exhausted.",
+    "options": [
+      {"id": "cancel", "label": "Cancel the task", "effect": "cancel"},
+      {"id": "retry", "label": "Retry the stage", "effect": "resume"},
+      {"id": "extend_budget", "label": "Retry with more budget", "effect": "resume"}
+    ],
+    "default_option": "cancel",
+    "deadline": "2026-11-27T10:00:00Z",
+    "allowed_actors": ["dima", "randy"],
+    "opened_at": "2026-11-26T10:00:00Z",
+    "answer": {
+      "option": "extend_budget",
+      "actor": {"kind": "dima", "id": "dima"},
+      "reason": "give it another 30 minutes",
+      "extend_budget_s": 1800,
+      "answered_at": "2026-11-26T10:15:00Z",
+      "event_id": "0193a1b2-c3d4-7e5f-8a9b-000000000461"
+    },
+    "closed_at": "2026-11-26T10:15:00Z",
+    "context": {
+      "source": "retry_ladder",
+      "failure_class": "budget_exhausted",
+      "failure_signature": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002"
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "schema": "faro/gate.v1",
+  "valid": false,
+  "why": "answer.extend_budget_s below minimum 60",
+  "base": "gate.failure-extend-budget.json",
+  "patch": {
+    "answer": {
+      "extend_budget_s": 30
+    }
+  }
+}
