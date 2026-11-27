@@ -1,6 +1,6 @@
 package step3_test
 
-// The invariant oracle. checkedApply runs task.Apply, then checks purity and determinism (a second Apply on a JSON
+// The invariant oracle. checkedApply runs task.Apply, then checks purity and determinism (a second Apply on a deep
 // copy of the state with an equal IDSource must give byte-equal output; the input state must not change) and every
 // invariant below. It runs after every transition of every test in this package. Spec: brief f3-03a ("an invariant
 // oracle checked after every transition"); ADR-0001 §2, §5; ADR-0002 §3, §4; db.md (invariants as CHECKs).
@@ -32,7 +32,7 @@ func checkedApply(t *testing.T, s task.State, in task.Input, env task.Env, ids *
 		t.Errorf("%s: Apply modified its input", in.Event.Kind)
 	}
 	idsThird := &fakeIDs{ns: idsCopy.ns, n: idsCopy.n}
-	out2, err2 := task.Apply(cloneState(t, s), in, env, idsCopy)
+	out2, err2 := task.Apply(deepCopy(s), in, env, idsCopy)
 	if (err == nil) != (err2 == nil) || !bytes.Equal(mustJSON(t, out), mustJSON(t, out2)) {
 		t.Errorf("%s: Apply is not deterministic (same state, input and ids gave different output)", in.Event.Kind)
 	}
