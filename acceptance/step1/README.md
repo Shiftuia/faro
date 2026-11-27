@@ -1,0 +1,149 @@
+# Acceptance tests: Ф3 step 1 (`0001-module-contracts`)
+
+These tests define "done" for row 1 of `docs/phase-3-slice.md`: the Go module and lint, `make contracts`, a strict decoder registry, and Go tests that replace `scripts/validate_contracts.py`. They were written from the contracts, the ADRs and the brief `plan/f3-01a-acceptance.md` before any implementation existed. **The implementing run must not edit `acceptance/`.** If a test looks wrong, raise it with evidence instead.
+
+## Run
+```
+go test ./acceptance/...          # everything, including the regeneration check
+go test -short ./acceptance/...   # skips TestGeneratedCodeIsCurrent (it runs make contracts in a copy)
+make check                        # scripts/check.sh
+```
+The tests read `contracts/`, `config/work-types/`, `db/` and the tooling files through paths relative to this directory, and the pinned hostres module from the local module cache (`go list -m`, `GOPROXY=off`). They use no network and no regex.
+
+## What the implementation must provide
+
+### Module, packages, tooling
+| item | requirement |
+|---|---|
+| `go.mod` | `module github.com/Shiftuia/faro`, `go 1.27` or `1.27.x`; `require github.com/Shiftuia/hostres` at commit `e575bf7ddd7cb922130939acd884d293efa64134` (a pseudo-version ending `-e575bf7ddd7c` is fine), **no `replace`** for hostres; go-jsonschema as a `tool` directive |
+| `contract` (`github.com/Shiftuia/faro/contract`) | the generated types, committed, with at least one `// Code generated ... DO NOT EDIT.` file; typed string enums (below). Its non-test files import no validator (`*jsonschema*`), `regexp`, `os`, `io/fs`, `net`, `database`, `math/rand`, `crypto/rand`, `syscall`, `path/filepath`, `log`, `embed`, `unsafe`, and not `contract/decode`. It may import `encoding/json`, `time` and `github.com/Shiftuia/hostres/contractv1` (the mapped hostres `$id`s) |
+| `contract/decode` | the strict decoder registry (below). It imports `github.com/santhosh-tekuri/jsonschema/v6` and calls `UseRegexpEngine` on its compiler with an engine that refuses every regex |
+| `core` | at least one package under `core/` (a `core/doc.go` root is enough in step 1). See "Pure core" |
+| `contracts/wire/result.research.v1.json` | the wire copy (below); `contracts/wire/` holds exactly one file per `x-faro-agent-facing` schema |
+| `Makefile` | targets `contracts` (generates `contract/` and `contracts/wire/`) and `check` (runs `scripts/check.sh`). `make -s contracts` works offline in a copy of the tree without `.git`, prints **nothing** (zero generator warnings) and reproduces `contract/` and `contracts/wire/` byte for byte |
+| `scripts/check.sh` | executable, `set -e` in any form; outside comments, in this order: `make … contracts`, `git diff --exit-code …`, `go vet ./...`, `golangci-lint run`, `go-arch-lint check`, `go test ./...`; never `validate_contracts` |
+| `.golangci.yml` (or `.yaml`) | depguard or forbidigo with `regexp` denied, `exhaustive` enabled, a core rule naming `os/exec`, `database/sql`, `math/rand`, `crypto/rand`, `net`; no `tests: false` |
+| `.go-arch-lint.yml` (or `.yaml`) | `version:`, `components:`, `deps:` with `mayDependOn`, naming `core` and `contract` (the ADR-0001 §1 table) |
+| contracts | `common.v1#/$defs/uuid` is `format: uuidv7` (only the kernel `boot_id` stays `uuid`); **every** integer, faro's and vendored, has an integer `maximum` ≤ 2^63−1; vendored hostres = hostres `contracts/v1` at `e575bf7`, `PIN.json` updated (commit and sha256s) |
+| retired | `scripts/validate_contracts.py` deleted; `README.md`, `contracts/README.md` and `AGENTS.md` no longer name it |
+
+### The registry
+```go
+package decode // github.com/Shiftuia/faro/contract/decode
+
+const DefaultMaxMessageBytes = 1 << 20
+
+// Decoders maps each registry key to its strict decoder (cap DefaultMaxMessageBytes).
+var Decoders map[string]func([]byte) (any, error)
+
+// DecodeWithLimit decodes with a cap of min(maxBytes, DefaultMaxMessageBytes); maxBytes <= 0 means the default.
+// An unknown key is an error.
+func DecodeWithLimit(schema string, data []byte, maxBytes int) (any, error)
+```
+- **Keys** have the form of the examples' `schema` member: `faro/<name>.v1` for a file root, `faro/<name>.v1#/<JSON Pointer>` for a def. The registry has at least (`requiredKeys`, 52 today):
+  1. the `$id` of every `contracts/*.json` whose root is `type: object` (12);
+  2. the `schema` of every example;
+  3. every request and response body of `api.v1.yaml` (a `$ref` on a line with `application/json`);
+  4. every payload def, `faro/event.v1#/$defs/payload/<kind with dots as underscores>` (19) and `faro/command.v1#/$defs/payload/<kind>` (4);
+  5. `faro/common.v1#/$defs/` + `hostres_lease_request`, `hostres_lease_ref`, `hostres_lease`, `hostres_wait`, `hostres_event_ref`.
+
+  Every key, required or extra, must name an existing schema node.
+- **Success value:** non-nil, a named type (or pointer to one) of package `contract`, or of hostres `contractv1` where the def is a hostres `$id`. Two schemas never share a type. `json.Marshal` of it is semantically equal to the input (`jsonDiff`: member order, whitespace and number spelling do not matter; an absent member equals `null`, or the schema `default` of that property name; `0`, `false`, `""`, `[]` are not absent) and the decoder accepts its own output.
+- **hostres `$id`s** (`lease-request`, `usage-summary`) decode into the `contractv1` type of that schema, reachable from the faro type; no faro struct has the same JSON members (no mirror, X-10).
+- **Strict:** the decoder rejects, with an error message of **at most 256 bytes**:
+  - every `*.invalid.json` example; none is exempt;
+  - an unknown member in any object at any depth; a member name in another case;
+  - an enum value outside its enum; a wrong JSON type; a `const` mismatch;
+  - for every integer member: `2^63` and `1.5`;
+  - formats, by structure without regex: `uuidv7` (version nibble 7, variant 8/9/a/b, lowercase) on every faro and hostres identity (UUIDv4, variant c and upper case are rejected; the listed CLI session ids, hostres request ids and `boot_id` accept a UUIDv4); `date-time` as UTC with `Z` (fractional seconds allowed; `+00:00`, `z`, `t` or a space rejected); `hostname`; `uri` (a scheme is required);
+  - input that is not exactly one JSON object (empty, scalar, array, truncated, trailing bytes; surrounding whitespace is fine);
+  - a duplicate member in any object; invalid UTF-8; an unpaired UTF-16 surrogate escape;
+  - a number literal longer than 32 bytes, even when its value is valid;
+  - input over 1 MiB, also through `DecodeWithLimit` with a larger limit.
+
+  The only objects exempt from the unknown-member and case rows are stage result bodies (`openObjects`: the schema is the `$id` the record names, validated by FR-29); the role map keys of config (`mapObjects`) are data, so case renaming skips them.
+
+### Typed enums
+For every string enum a registry message can carry outside `allOf`/`if`/`then`/`else`/`not`/`dependent*` (68 today, `reachableStringEnums`), package `contract` (or a subpackage other than `decode`) declares a named type whose string constants (`const X T = "v"` or `const X = T("v")`) are exactly the enum's values. Any type name. Hostres enums are typed in `contractv1`.
+
+### Pure core
+`go list -deps ./core/...` lists at least one `core` package, and its closure has no `os/exec`, `os/signal`, `net` (and below), `database`, `math/rand`, `crypto/rand`, `regexp`, `plugin`, `*jsonschema*`, `modernc.org/*`, `contract/decode`, or faro package outside `core/` and `contract`. Core non-test files import none of the `contract` bans above directly and call no `time.Now`, `Since`, `Until`, `Sleep`, `After`, `AfterFunc`, `Tick`, `NewTimer`, `NewTicker`. `os` and `io` are not banned in the closure, because `fmt` and `encoding/json` pull them in; the direct-import ban and depguard cover them.
+
+## Tests and the spec each pins
+| test | file | spec |
+|---|---|---|
+| `TestRegistryCoversTheContract` | contract_test.go | ADR-0003 §5, §8; NFR-2; brief (registry) |
+| `TestExamplesAreWellFormed` | contract_test.go | contracts/README.md (examples); check 3 |
+| `TestValidDocumentsDecodeAndRoundTrip` | contract_test.go | ADR-0003 §8; NFR-2; NFR-4; brief (round trip) |
+| `TestInvalidExamplesRejected` | contract_test.go | ADR-0003 §8; NFR-4; check 3 |
+| `TestPayloadsDecodeByKind` | contract_test.go | ADR-0003 §5; F-27; 0001_init.sql `-- schema:` |
+| `TestHostresIDsMapToContractv1` | contract_test.go | brief (hostres `$id`s → contractv1); ADR-0003 §11; X-10 |
+| `TestUnknownMembersRejectedAtEveryDepth` | strict_test.go | NFR-4; contracts/README.md (unknown field = error) |
+| `TestMemberNamesAreCaseSensitive` | strict_test.go | NFR-4; hostres review 0005 |
+| `TestUnknownEnumValuesRejected` | strict_test.go | NFR-4; NFR-7 |
+| `TestEveryIntegerIsBoundedAndIntegral` | strict_test.go | brief (`maximum` on every integer); NFR-4 |
+| `TestFormatAndBoundViolationsRejected` | strict_test.go | check 3 (formats); NFR-4; NFR-19 |
+| `TestFaroIdentitiesAreUUIDv7` | strict_test.go | NFR-20; brief (`uuidv7`); hostres review 0005 R-3 |
+| `TestTimestampsAreUTC` | strict_test.go | common.v1 `timestamp`; NFR-12; check 3 |
+| `TestInputMustBeOneJSONObject` | strict_test.go | NFR-4 |
+| `TestDuplicateMembersRejected` | strict_test.go | brief (duplicate keys); hostres review 0006 |
+| `TestInvalidTextRejected` | strict_test.go | brief (invalid UTF-8); hostres review 0006 |
+| `TestLongNumberLiteralsRejected` | strict_test.go | brief (≤ 32-byte literals); hostres ADR-0003 §3 |
+| `TestMessageSizeCap` | strict_test.go | brief (1 MiB cap, lowerable only) |
+| `TestErrorMessagesAreBounded` | strict_test.go | brief (≤ 256-byte errors) |
+| `TestSchemasCompile` | schema_rules_test.go | check 1; ADR-0003 §1; NFR-19 |
+| `TestEveryRefResolves` | schema_rules_test.go | check 2 |
+| `TestNoRegexKeyword` | schema_rules_test.go | NFR-19; check 1 |
+| `TestSchemaFormatsAreKnown` | schema_rules_test.go | check 3; NFR-19 |
+| `TestIdentitiesAreUUIDv7InTheSchema` | schema_rules_test.go | NFR-20; brief (`uuidv7`) |
+| `TestEveryIntegerHasMaximum` | schema_rules_test.go | brief (`maximum` on every integer) |
+| `TestNoFuturePhaseMachinery` | schema_rules_test.go | NFR-23; ADR-0003 §2; check 1 |
+| `TestOpenAPIRefsResolve` | schema_rules_test.go | check 8; ADR-0002 §6; phase-3-slice (11 operations) |
+| `TestAgentFacingProfile` | schema_rules_test.go | check 5; ADR-0003 §4 |
+| `TestWireCopies` | schema_rules_test.go | brief (wire copy); ADR-0003 §4 |
+| `TestWorkTypeGraphRules`, `TestWorkTypeGraphRulesBite` | worktype_test.go | check 4; ADR-0003 §9 |
+| `TestMigrationLoadsAndMatchesTheContract` | ddl_test.go | check 6; ADR-0003 §10; brief (DDL markers) |
+| `TestMigrationDownDropsEverything` | ddl_test.go | check 6 |
+| `TestQueriesCompile` | ddl_test.go | check 7 |
+| `TestPinFile` | pin_test.go | ADR-0003 §11; brief (re-pin to `e575bf7`); check 9 |
+| `TestHostresModuleIsPinned` | pin_test.go | brief (go.mod require pinned) |
+| `TestVendoredEqualsPinnedModule` | pin_test.go | brief (pin both ways, byte for byte); check 9 |
+| `TestHostresFixturesStrictAgainstThePin` | pin_test.go | check 9 |
+| `TestProjectionEnumsFollowThePin` | pin_test.go | check 9; contracts/README.md (received) |
+| `TestOutboundLeaseRequests` | pin_test.go | check 9 (outbound); ADR-0001 §9 |
+| `TestInboundProjections` | pin_test.go | check 9 (inbound); ADR-0001 §9; G-10 |
+| `TestNoGoFileImportsRegexp` | source_test.go | NFR-19 |
+| `TestSchemaEnumsAreTypedConstants` | source_test.go | NFR-7; ADR-0003 §5 |
+| `TestContractTypesCarryNoValidator` | source_test.go | ADR-0001 §1; NFR-6 |
+| `TestDecoderIsASchemaValidatorThatRefusesRegex` | source_test.go | brief (schema validator, refusing engine); ADR-0003 §7 |
+| `TestCoreIsPure` | source_test.go | NFR-6; ADR-0001 §1–§2; brief (`go list -deps`) |
+| `TestGoModule`, `TestMakeTargets`, `TestGeneratorIsPinned` | tooling_test.go | brief (module, `make contracts`); ADR-0003 §7 |
+| `TestCheckScriptRunsStepsInOrder` | tooling_test.go | NFR-2; NFR-7 |
+| `TestLintConfig`, `TestArchLintConfig` | tooling_test.go | ADR-0001 §1; NFR-6; NFR-19 |
+| `TestContractPackageHasGeneratedCode`, `TestGeneratedCodeIsCurrent` | tooling_test.go | NFR-2; brief (zero generator warnings) |
+| `TestValidatorRetired` | tooling_test.go | brief (validator deleted); ADR-0003 §9 |
+
+## `validate_contracts.py` → tests (AC-1)
+| check of the script | tests |
+|---|---|
+| 1. valid 2020-12 schemas, `$id` = `faro/<stem>`; no `pattern`/`patternProperties` under contracts/ (vendored included) or config/; no future-phase machinery | `TestSchemasCompile`, `TestNoRegexKeyword`, `TestNoFuturePhaseMachinery` |
+| 2. every `$ref` resolves | `TestEveryRefResolves`, `TestSchemasCompile` |
+| 3. examples valid or rejected as declared; variants are merge patches over a valid base; formats date-time, uuid, uri, hostname by structure | `TestExamplesAreWellFormed`, `TestValidDocumentsDecodeAndRoundTrip`, `TestInvalidExamplesRejected`, `TestFormatAndBoundViolationsRejected`, `TestTimestampsAreUTC`, `TestFaroIdentitiesAreUUIDv7`, `TestSchemaFormatsAreKnown` |
+| 4. work types pass the schema and the loader graph rules; aliases unique | `TestValidDocumentsDecodeAndRoundTrip` (config/work-types), `TestWorkTypeGraphRules`, `TestWorkTypeGraphRulesBite` |
+| 5. agent-facing schemas inside the claude/codex subset | `TestAgentFacingProfile`, `TestWireCopies` |
+| 6. migration loads; every IN list has an `-- enum:` marker equal to its schema enum; JSON columns name a schema; enum columns checked everywhere; integrity; Down drops everything | `TestMigrationLoadsAndMatchesTheContract`, `TestMigrationDownDropsEverything` |
+| 7. db/queries compile against the schema | `TestQueriesCompile` |
+| 8. api.v1.yaml `$ref`s resolve | `TestOpenAPIRefsResolve` |
+| 9. hostres pin both ways: vendored = PIN.json = hostres `contracts/v1`; fixtures strict; outbound requests; inbound projections incl. unknown values; projection enums = pin + unknown | `TestPinFile`, `TestHostresModuleIsPinned`, `TestVendoredEqualsPinnedModule`, `TestHostresFixturesStrictAgainstThePin`, `TestOutboundLeaseRequests`, `TestInboundProjections`, `TestProjectionEnumsFollowThePin` |
+
+Two differences from the script, both stricter: the hostres comparison no longer skips when `~/dev/hostres` is absent (it reads the pinned module from the module cache, so it always runs), and it compares against the **pinned commit**, not whatever `~/dev/hostres` has checked out.
+
+Every mutation row (enum, format and bound, unknown member, case, integer, uuidv7, timestamp) was checked against the schemas before commit with draft 2020-12, the script's structural formats plus `uuidv7`, `maximum` added to every integer, and hostres at `e575bf7`. So no row asks for more than the contract says once step 1 lands.
+
+## State at commit
+On the current tree, with a scratch module that only stubs the packages, these already pass: `TestSchemasCompile`, `TestEveryRefResolves`, `TestNoRegexKeyword`, `TestSchemaFormatsAreKnown`, `TestNoFuturePhaseMachinery`, `TestOpenAPIRefsResolve`, `TestAgentFacingProfile`, `TestExamplesAreWellFormed`, the work-type, migration and query tests, and `TestProjectionEnumsFollowThePin`. The rest fail until step 1 is implemented: `TestPinFile` and `TestVendoredEqualsPinnedModule` until the re-pin, `TestIdentitiesAreUUIDv7InTheSchema` and `TestEveryIntegerHasMaximum` until the contract changes, and everything that needs the module, the registry or the tooling.
+
+## Not covered here
+- The `x-faro-semantic-rules` (hex SHAs, absolute paths, question iff blocked, …): Go semantic checks of the steps that own those values; the script did not check them either.
+- The runtime inbound projection (leases, step 7). The tests model the ADR-0001 §9 rule themselves, as the script did.
+- Validation of a stage result body against the schema its record names (FR-29, steps 8–9).

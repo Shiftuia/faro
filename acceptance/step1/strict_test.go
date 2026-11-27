@@ -1,0 +1,541 @@
+package acceptance_test
+
+// Strictness of the decoders beyond the committed invalid examples (NFR-4 fail closed; hostres reviews 0005–0007,
+// binding here by brief f3-01a). Each mutation starts from a valid document, changes one thing, and must be
+// rejected. Every schema-level row was checked against the schemas (draft 2020-12, the structural formats of
+// validate_contracts.py plus uuidv7, `maximum` on every integer, hostres at the new pin) before it was committed,
+// so no row asks for more than the contract says once step 1 lands.
+
+import (
+	"bytes"
+	"encoding/json"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/Shiftuia/faro/contract/decode"
+)
+
+const unknownMember = "x_unknown_acceptance"
+
+// openObjects are the only objects of valid documents that are open by schema: a stage result body, whose schema
+// is the $id the record names (result_schema / result.schema) and which faro validates with that schema (FR-29).
+// An object at or below these pointers is skipped.
+var openObjects = map[string]string{
+	"examples/event.stage-run-ended-succeeded.json": "/payload/result/body",
+	"examples/run-manifest.research.json":           "/stage_run/result",
+	"examples/stage-run.research.json":              "/result",
+}
+
+// mapObjects hold data keys (role ids), not member names; renaming a key names another role.
+var mapObjects = map[string]string{
+	"examples/config.example.json":       "/roles",
+	"examples/event.config-applied.json": "/payload/config/roles",
+}
+
+func under(ptr, prefix string) bool {
+	return prefix != "" && (ptr == prefix || strings.HasPrefix(ptr, prefix+"/"))
+}
+
+// TestUnknownMembersRejectedAtEveryDepth adds one unknown member to every object of every valid document.
+// Spec: NFR-4 (an unknown config key or field is an error); contracts/README.md ("An unknown field in an input is
+// an error"); hostres review 0005 (strict decoding at every depth).
+func TestUnknownMembersRejectedAtEveryDepth(t *testing.T) {
+	for _, d := range validDocuments(t) {
+		t.Run(d.id, func(t *testing.T) {
+			dec := decoderFor(t, d.schema)
+			var ptrs []string
+			objectPointers(d.instance, "", &ptrs)
+			for _, ptr := range ptrs {
+				if under(ptr, openObjects[d.id]) {
+					continue
+				}
+				doc := deepCopy(d.instance)
+				obj, err := getPointer(doc, ptr)
+				if err != nil {
+					t.Fatal(err)
+				}
+				object(obj)[unknownMember] = 1
+				expectReject(t, dec, mustMarshal(t, doc), "an unknown member at "+ptrOrRoot(ptr))
+			}
+		})
+	}
+}
+
+// TestMemberNamesAreCaseSensitive renames each member of every object to another case. encoding/json v1 matches
+// names case-insensitively; the strict decoder must not. Spec: NFR-4; hostres review 0005 R-1.
+func TestMemberNamesAreCaseSensitive(t *testing.T) {
+	for _, d := range validDocuments(t) {
+		t.Run(d.id, func(t *testing.T) {
+			dec := decoderFor(t, d.schema)
+			var ptrs []string
+			objectPointers(d.instance, "", &ptrs)
+			for _, ptr := range ptrs {
+				if under(ptr, openObjects[d.id]) || (ptr == mapObjects[d.id] && mapObjects[d.id] != "") {
+					continue
+				}
+				obj, _ := getPointer(d.instance, ptr)
+				for key := range object(obj) {
+					renamed := strings.ToUpper(key)
+					if renamed == key {
+						renamed = strings.ToLower(key)
+					}
+					if renamed == key {
+						continue
+					}
+					doc := deepCopy(d.instance)
+					target, _ := getPointer(doc, ptr)
+					m := object(target)
+					m[renamed] = m[key]
+					delete(m, key)
+					expectReject(t, dec, mustMarshal(t, doc), "member "+renamed+" in place of "+key+" at "+ptrOrRoot(ptr))
+				}
+			}
+		})
+	}
+}
+
+// enumLeaves are enum-valued string members of valid examples; one or more per enum that the examples use.
+var enumLeaves = []struct{ file, ptr string }{
+	{"api.error-conflict.json", "/code"},
+	{"api.health.json", "/status"},
+	{"api.health.json", "/runners/0/cli"},
+	{"api.health.json", "/hostres/health"},
+	{"api.intake-response.json", "/state"},
+	{"api.queue-retry-backoff.json", "/stage_runs/0/kind"},
+	{"api.queue-retry-backoff.json", "/stage_runs/0/state"},
+	{"api.queue-retry-backoff.json", "/stage_runs/0/waits/0/kind"},
+	{"api.switch-pause.json", "/kind"},
+	{"api.task-list.json", "/items/0/priority_class"},
+	{"api.task-list.json", "/items/0/state"},
+	{"command.run-maintenance-gc.json", "/kind"},
+	{"command.run-maintenance-gc.json", "/payload/kind"},
+	{"command.run-maintenance-gc.json", "/payload/trigger"},
+	{"command.start-job.json", "/payload/job/kind"},
+	{"command.start-job.json", "/payload/job/lease_request/class"},
+	{"command.start-job.json", "/payload/job/lease_request/gpu"},
+	{"command.start-job.json", "/payload/job/repos/0/kind"},
+	{"command.start-job.json", "/payload/job/spec/agent/output_contract"},
+	{"command.start-job.json", "/payload/job/spec/agent/output_mode"},
+	{"command.start-job.json", "/payload/job/spec/agent/permissions/0"},
+	{"command.start-job.json", "/payload/job/spec/agent/route/cli"},
+	{"command.start-job.json", "/payload/job/spec/agent/route/effort"},
+	{"command.start-job.json", "/payload/job/spec/agent/route/source"},
+	{"command.start-job.json", "/payload/job/spec/agent/session/mode"},
+	{"command.start-job.json", "/payload/job/spec/type"},
+	{"command.start-job.json", "/payload/job/workspace_kind"},
+	{"command.stop-job.json", "/payload/cause"},
+	{"config.example.json", "/clients/0/actor/kind"},
+	{"config.example.json", "/clients/0/may/0"},
+	{"config.example.json", "/observability/log_level"},
+	{"config.example.json", "/roles/dev/permission_ceiling/0"},
+	{"config.example.json", "/routing/table/0/candidates/0/effort"},
+	{"delivery.vault.json", "/status"},
+	{"delivery.vault.json", "/target"},
+	{"event.command-finished-gc.json", "/causation_kind"},
+	{"event.command-finished-gc.json", "/payload/kind"},
+	{"event.command-finished-gc.json", "/payload/result/kind"},
+	{"event.event-rejected-unknown-kind.json", "/payload/reason_code"},
+	{"event.hostres-event-imported.json", "/payload/event/severity"},
+	{"event.stage-run-created-retry.json", "/payload/inputs/previous_failure"},
+	{"event.stage-run-created-retry.json", "/payload/kind"},
+	{"event.stage-run-ended-failed-limit.json", "/payload/failure/class"},
+	{"event.stage-run-ended-failed-limit.json", "/payload/invocations/0/kind"},
+	{"event.stage-run-ended-failed-limit.json", "/payload/state"},
+	{"event.stage-run-ended-succeeded.json", "/payload/result/routing_key"},
+	{"event.stage-run-lease-observed.json", "/payload/lease/end_reason"},
+	{"event.stage-run-lease-observed.json", "/payload/lease/state"},
+	{"event.switch-set-expired.json", "/payload/cause"},
+	{"event.switch-set-expired.json", "/payload/kind"},
+	{"event.task-state-changed.json", "/kind"},
+	{"event.task-state-changed.json", "/payload/cause"},
+	{"event.task-state-changed.json", "/payload/from"},
+	{"event.task-state-changed.json", "/payload/outcome/code"},
+	{"event.task-state-changed.json", "/payload/to"},
+	{"event.task-submitted.json", "/actor/kind"},
+	{"event.task-submitted.json", "/payload/spec/priority_class"},
+	{"gate.decision.json", "/allowed_actors/0"},
+	{"gate.decision.json", "/context/source"},
+	{"gate.decision.json", "/kind"},
+	{"gate.decision.json", "/options/0/effect"},
+	{"gate.decision.json", "/state"},
+	{"gate.failure.json", "/context/failure_class"},
+	{"gate.failure.json", "/options/1/id"},
+	{"hostres.lease-request.agent.json", "/class"},
+	{"hostres.lease-request.agent.json", "/gpu"},
+	{"hostres.lease.session-expired.json", "/end_reason"},
+	{"hostres.lease.session-expired.json", "/state"},
+	{"job.deliver-vault.json", "/spec/deliver/target"},
+	{"job.deliver-vault.json", "/spec/deliver/vault/research/findings/0/confidence"},
+	{"job.deliver-vault.json", "/spec/deliver/vault/research/sources/0/kind"},
+	{"job.deliver-vault.json", "/spec/deliver/vault/research/status"},
+	{"job.deliver-vault.json", "/workspace_kind"},
+	{"result.research.done.json", "/findings/0/confidence"},
+	{"result.research.done.json", "/sources/0/kind"},
+	{"result.research.done.json", "/status"},
+	{"run-manifest.research.json", "/stage_run/result_schema"},
+	{"run-manifest.research.json", "/stage_run/state"},
+	{"stage-run.research.json", "/invocations/0/kind"},
+	{"stage-run.research.json", "/lease/state"},
+	{"stage-run.research.json", "/route/source"},
+	{"stage-run.research.json", "/routing_key"},
+	{"stage-run.waiting-retry.json", "/state"},
+	{"task-spec.research.json", "/repos/0/kind"},
+}
+
+// TestUnknownEnumValuesRejected replaces enum values with one outside the enum.
+// Spec: NFR-4 ("an unknown enum value ... stops that decision with an error"); NFR-7.
+func TestUnknownEnumValuesRejected(t *testing.T) {
+	for _, row := range enumLeaves {
+		t.Run(row.file+"#"+row.ptr, func(t *testing.T) {
+			ex := exampleNamed(t, row.file)
+			doc := deepCopy(ex.instance)
+			old, err := getPointer(doc, row.ptr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, isString := old.(string); !isString {
+				t.Fatalf("%s is a %s, not an enum string", row.ptr, kindOf(old))
+			}
+			if _, err := setPointer(doc, row.ptr, "zz_not_in_enum"); err != nil {
+				t.Fatal(err)
+			}
+			expectReject(t, decoderFor(t, ex.schema), mustMarshal(t, doc), "zz_not_in_enum at "+row.ptr+" (was "+old.(string)+")")
+		})
+	}
+}
+
+// TestEveryIntegerIsBoundedAndIntegral sets every integer member of every valid document to 2^63 (above any
+// `maximum` ≤ 2^63−1 and outside int64) and to 1.5. Both must be rejected. This is the behavioural side of
+// "maximum on every integer" (TestEveryIntegerHasMaximum). Spec: brief f3-01a (hostres lessons: `maximum` on every
+// integer); hostres review 0006; NFR-4.
+func TestEveryIntegerIsBoundedAndIntegral(t *testing.T) {
+	for _, d := range validDocuments(t) {
+		t.Run(d.id, func(t *testing.T) {
+			dec := decoderFor(t, d.schema)
+			var ls []leaf
+			leaves(d.instance, "", &ls)
+			for _, l := range ls {
+				if !isIntegerNumber(l.val) || under(l.ptr, openObjects[d.id]) {
+					continue
+				}
+				for _, bad := range []string{"9223372036854775808", "1.5"} {
+					doc := deepCopy(d.instance)
+					if _, err := setPointer(doc, l.ptr, mustParseJSON(t, "number", []byte(bad))); err != nil {
+						t.Fatal(err)
+					}
+					expectReject(t, dec, mustMarshal(t, doc), bad+" at "+l.ptr)
+				}
+			}
+		})
+	}
+}
+
+// formatAndBoundRows set one member of a valid example to raw JSON that breaks a rule of its schema.
+var formatAndBoundRows = []struct{ file, ptr, value, why string }{
+	{"event.task-submitted.json", "/seq", `0`, "seq minimum 1"},
+	{"event.task-submitted.json", "/seq", `"1"`, "integer, not string"},
+	{"event.task-submitted.json", "/ts", `"2026-13-01T00:00:00Z"`, "date-time: month 13"},
+	{"event.task-submitted.json", "/ts", `"2026-11-26 10:00:00Z"`, "date-time: T separator"},
+	{"event.task-submitted.json", "/ts", `"2026-11-26T10:00:00"`, "date-time: offset required"},
+	{"event.task-submitted.json", "/ts", `"yesterday"`, "date-time"},
+	{"event.task-submitted.json", "/id", `"0193a1b2-c3d4-7e5f-8a9b-00000000040z"`, "uuid: hex digits only"},
+	{"event.task-submitted.json", "/id", `"0193a1b2c3d4-7e5f-8a9b-000000000400-"`, "uuid: 8-4-4-4-12 groups"},
+	{"event.task-submitted.json", "/id", `"not-a-uuid"`, "uuid"},
+	{"event.task-submitted.json", "/actor", `null`, "actor is required and not nullable"},
+	{"event.task-submitted.json", "/payload", `[]`, "payload is an object"},
+	{"event.task-submitted.json", "/schema", `"faro.event.v2"`, "schema const"},
+	{"event.hostres-event-imported.json", "/payload/event/host_id", `"host_name"`, "hostname: no underscore"},
+	{"event.hostres-event-imported.json", "/payload/event/host_id", `"-host"`, "hostname: no leading hyphen"},
+	{"event.hostres-event-imported.json", "/payload/event/host_id", `""`, "host_id minLength 1"},
+	{"config.example.json", "/hostres/endpoint", `"relative/path"`, "uri: scheme required"},
+	{"config.example.json", "/hostres/session_ttl_s", `9`, "session_ttl_s minimum 10"},
+	{"config.example.json", "/hostres/session_ttl_s", `601`, "session_ttl_s maximum 600"},
+	{"config.example.json", "/limits/agent_slots", `65`, "agent_slots maximum 64"},
+	{"task-spec.research.json", "/acceptance/0/n", `1000`, "ac_number maximum 999"},
+	{"task-spec.research.json", "/title", `true`, "string, not boolean"},
+	{"task-spec.research.json", "/repos", `{}`, "array, not object"},
+	{"api.switch-pause.json", "/value", `65`, "switch value maximum 64"},
+	{"hostres.lease-request.agent.json", "/wait_timeout_s", `0`, "faro sends wait_timeout_s null"},
+	{"hostres.lease-request.agent.json", "/class", `"interactive"`, "faro sends class work only"},
+	{"hostres.lease.session-expired.json", "/rev", `-1`, "rev minimum 0"},
+	{"hostres.lease.session-expired.json", "/confirmed", `1`, "boolean, not integer"},
+	{"result.research.done.json", "/sources", `null`, "sources is required and not nullable"},
+}
+
+// TestFormatAndBoundViolationsRejected checks the formats (uuid, date-time, hostname, uri), consts, lengths,
+// integer ranges and types of the schemas through the decoders. Spec: validate_contracts.py check 3 (formats checked
+// structurally); contracts/README.md (no regex); NFR-4; NFR-19.
+func TestFormatAndBoundViolationsRejected(t *testing.T) {
+	for _, row := range formatAndBoundRows {
+		t.Run(row.file+"#"+row.ptr+" ("+row.why+")", func(t *testing.T) {
+			ex := exampleNamed(t, row.file)
+			doc := deepCopy(ex.instance)
+			if _, err := getPointer(doc, row.ptr); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := setPointer(doc, row.ptr, mustParseJSON(t, "value", []byte(row.value))); err != nil {
+				t.Fatal(err)
+			}
+			expectReject(t, decoderFor(t, ex.schema), mustMarshal(t, doc), truncate(row.value)+" at "+row.ptr+" ("+row.why+")")
+		})
+	}
+}
+
+// notFaroIdentities are the members of valid documents that hold a UUID-shaped value but are not a faro or hostres
+// identity: hostres request ids (= a command id, an opaque string in hostres's lease-request), CLI session ids
+// (minted by the CLI) and the kernel boot id (a generic uuid). Every other UUIDv7 value is an identity.
+var notFaroIdentities = map[string][]string{
+	"examples/command.start-job.json":                  {"/payload/job/lease_request/request_id", "/payload/job/spec/agent/session/session_id"},
+	"examples/event.stage-run-ended-failed-limit.json": {"/payload/invocations/0/session_id"},
+	"examples/event.stage-run-ended-succeeded.json":    {"/payload/invocations/0/session_id"},
+	"examples/event.stage-run-started-by-stop.json":    {"/payload/hostres_lease/request_id", "/payload/session_id"},
+	"examples/event.stage-run-started.json":            {"/payload/hostres_lease/request_id", "/payload/process/boot_id", "/payload/session_id"},
+	"examples/hostres.lease-request.agent.json":        {"/request_id"},
+	"examples/job.deliver-vault.json":                  {"/lease_request/request_id"},
+	"examples/run-manifest.research.json":              {"/stage_run/hostres_lease/request_id", "/stage_run/invocations/0/session_id", "/stage_run/session_id"},
+	"examples/stage-run.research.json":                 {"/hostres_lease/request_id", "/invocations/0/session_id", "/session_id"},
+}
+
+func notFaroIdentity(doc, ptr string) bool { return slices.Contains(notFaroIdentities[doc], ptr) }
+
+// TestFaroIdentitiesAreUUIDv7: every UUIDv7 identity in every valid document is rejected when its version nibble
+// becomes 4, its variant nibble becomes c, or it is upper-cased; the members of notFaroIdentity accept a UUIDv4.
+// Spec: AGENTS.md and NFR-20 (identity ids are UUIDv7); brief f3-01a (`uuidv7` for faro ids); review 0005 R-3.
+func TestFaroIdentitiesAreUUIDv7(t *testing.T) {
+	n := 0
+	for _, d := range validDocuments(t) {
+		t.Run(d.id, func(t *testing.T) {
+			dec := decoderFor(t, d.schema)
+			var ls []leaf
+			leaves(d.instance, "", &ls)
+			for _, l := range ls {
+				s, ok := l.val.(string)
+				if !ok || len(s) != 36 || s[14] != '7' || strings.Count(s, "-") != 4 || under(l.ptr, openObjects[d.id]) {
+					continue
+				}
+				n++
+				mutate := func(v string) []byte {
+					doc := deepCopy(d.instance)
+					if _, err := setPointer(doc, l.ptr, v); err != nil {
+						t.Fatal(err)
+					}
+					return mustMarshal(t, doc)
+				}
+				v4 := s[:14] + "4" + s[15:]
+				if notFaroIdentity(d.id, l.ptr) {
+					if _, err := dec(mutate(v4)); err != nil {
+						t.Errorf("%s is not a faro identity but rejects a UUIDv4: %v", l.ptr, err)
+					}
+					continue
+				}
+				expectReject(t, dec, mutate(v4), "UUIDv4 "+v4+" at "+l.ptr)
+				expectReject(t, dec, mutate(s[:19]+"c"+s[20:]), "variant c at "+l.ptr)
+				expectReject(t, dec, mutate(strings.ToUpper(s)), "an upper-case UUID at "+l.ptr)
+			}
+		})
+	}
+	if n == 0 {
+		t.Fatal("no UUIDv7 values in the valid documents")
+	}
+}
+
+// TestTimestampsAreUTC: every timestamp of every valid document accepts fractional seconds and rejects a numeric
+// offset, a lower-case `t` or `z`, and a space separator. Spec: common.v1 $defs/timestamp ("RFC 3339 UTC (`Z`)");
+// x-faro-semantic-rules ("timestamp: UTC offset Z"); NFR-12; validate_contracts.py check 3 (date-time).
+func TestTimestampsAreUTC(t *testing.T) {
+	for _, d := range validDocuments(t) {
+		t.Run(d.id, func(t *testing.T) {
+			dec := decoderFor(t, d.schema)
+			var ls []leaf
+			leaves(d.instance, "", &ls)
+			for _, l := range ls {
+				s, ok := l.val.(string)
+				if !ok || len(s) < 20 || s[10] != 'T' || !strings.HasSuffix(s, "Z") || under(l.ptr, openObjects[d.id]) {
+					continue
+				}
+				mutate := func(v string) []byte {
+					doc := deepCopy(d.instance)
+					if _, err := setPointer(doc, l.ptr, v); err != nil {
+						t.Fatal(err)
+					}
+					return mustMarshal(t, doc)
+				}
+				body := strings.TrimSuffix(s, "Z")
+				if _, _, hasFrac := strings.Cut(body, "."); !hasFrac {
+					if _, err := dec(mutate(body + ".123Z")); err != nil {
+						t.Errorf("%s rejects fractional seconds %s: %v", l.ptr, body+".123Z", err)
+					}
+				}
+				expectReject(t, dec, mutate(body+"+00:00"), "a numeric offset at "+l.ptr)
+				expectReject(t, dec, mutate(body+"z"), "a lower-case z at "+l.ptr)
+				expectReject(t, dec, mutate(s[:10]+"t"+s[11:]), "a lower-case t at "+l.ptr)
+				expectReject(t, dec, mutate(s[:10]+" "+s[11:]), "a space separator at "+l.ptr)
+			}
+		})
+	}
+}
+
+// oneValidDocument returns examples/task-spec.research.json, an intake request (the first untrusted input faro
+// decodes); its /priority_class is an enum.
+func oneValidDocument(t *testing.T) document {
+	t.Helper()
+	for _, d := range validDocuments(t) {
+		if d.id == "examples/task-spec.research.json" {
+			return d
+		}
+	}
+	t.Fatal("no valid task-spec example")
+	return document{}
+}
+
+// TestInputMustBeOneJSONObject feeds every decoder inputs that are not exactly one JSON object. Surrounding
+// whitespace is allowed. Spec: NFR-4; hostres review 0005 (framing).
+func TestInputMustBeOneJSONObject(t *testing.T) {
+	seen := map[string]bool{}
+	for _, d := range validDocuments(t) {
+		if seen[d.schema] {
+			continue
+		}
+		seen[d.schema] = true
+		t.Run(d.schema, func(t *testing.T) {
+			dec := decoderFor(t, d.schema)
+			body := string(mustMarshal(t, d.instance))
+			if _, err := dec([]byte("\n\t " + body + " \n")); err != nil {
+				t.Errorf("rejected a valid document wrapped in whitespace: %v", err)
+			}
+			for _, input := range []string{``, ` `, `null`, `[]`, `"x"`, `1`, `true`, `{`, body + ` {}`, body + ` x`, body + body, `[` + body + `]`} {
+				expectReject(t, dec, []byte(input), strconv.Quote(truncate(input)))
+			}
+		})
+	}
+}
+
+// TestDuplicateMembersRejected repeats the first member of every object of every valid document (same value),
+// which encoding/json would silently accept (last wins). One representation, no ambiguity: hostres review 0006.
+// Spec: brief f3-01a (rejecting duplicate keys); NFR-4.
+func TestDuplicateMembersRejected(t *testing.T) {
+	for _, d := range validDocuments(t) {
+		t.Run(d.id, func(t *testing.T) {
+			dec := decoderFor(t, d.schema)
+			var ptrs []string
+			objectPointers(d.instance, "", &ptrs)
+			for _, ptr := range ptrs {
+				obj, _ := getPointer(d.instance, ptr)
+				if len(object(obj)) == 0 {
+					continue
+				}
+				data := encodeJSON(d.instance, "", func(p string, v any) ([]byte, bool) {
+					if p != ptr {
+						return nil, false
+					}
+					m := object(v)
+					k0 := slices.Sorted(maps.Keys(m))[0]
+					name, _ := json.Marshal(k0)
+					first := append(append(name, ':'), encodeJSON(m[k0], p+"/"+k0, nil)...)
+					inner := encodeJSON(v, p, nil) // {"k0":...,...}
+					return append(append([]byte{'{'}, first...), append([]byte{','}, inner[1:]...)...), true
+				})
+				expectReject(t, dec, data, "a duplicate member in the object at "+ptrOrRoot(ptr))
+			}
+		})
+	}
+}
+
+// replaceFirstString builds a document whose first string leaf (in sorted member order) is replaced by raw bytes.
+func replaceFirstString(t *testing.T, d document, raw []byte) []byte {
+	t.Helper()
+	done := false
+	return encodeJSON(d.instance, "", func(_ string, v any) ([]byte, bool) {
+		if _, isString := v.(string); isString && !done {
+			done = true
+			return raw, true
+		}
+		return nil, false
+	})
+}
+
+// TestInvalidTextRejected: invalid UTF-8 and unpaired UTF-16 surrogate escapes are rejected before validation
+// (encoding/json would replace them with U+FFFD). Spec: brief f3-01a (rejecting invalid UTF-8); hostres review 0006.
+func TestInvalidTextRejected(t *testing.T) {
+	d := oneValidDocument(t)
+	dec := decoderFor(t, d.schema)
+	for _, raw := range []string{"\"a\xffb\"", "\"\xc3\"", "\"\xed\xa0\x80\"", `"\ud800"`, `"\udc00x"`, `"\ud800A"`} {
+		expectReject(t, dec, replaceFirstString(t, d, []byte(raw)), "string "+strconv.Quote(raw))
+	}
+	expectReject(t, dec, append([]byte{0xff}, mustMarshal(t, d.instance)...), "a leading 0xff byte")
+}
+
+// TestLongNumberLiteralsRejected: a number literal longer than 32 bytes is rejected even when its value is valid
+// (here 1, spelled with 31 trailing zero decimals, at an integer member whose minimum is at most 1).
+// Spec: brief f3-01a ("number literals of at most 32 bytes"); hostres ADR-0003 §3.
+func TestLongNumberLiteralsRejected(t *testing.T) {
+	ex := exampleNamed(t, "event.task-submitted.json")
+	dec := decoderFor(t, ex.schema)
+	long := "1." + strings.Repeat("0", 31) // 33 bytes
+	data := encodeJSON(ex.instance, "", func(p string, _ any) ([]byte, bool) {
+		if p == "/seq" {
+			return []byte(long), true
+		}
+		return nil, false
+	})
+	expectReject(t, dec, data, "a 33-byte number literal at /seq")
+}
+
+// TestMessageSizeCap: inputs above 1 MiB are rejected, at exactly 1 MiB accepted; DecodeWithLimit can lower the
+// cap and never raise it; a limit ≤ 0 means the default. Spec: brief f3-01a ("a 1 MiB cap that can only be
+// lowered"); hostres ADR-0003 §3.
+func TestMessageSizeCap(t *testing.T) {
+	if decode.DefaultMaxMessageBytes != 1<<20 {
+		t.Fatalf("decode.DefaultMaxMessageBytes = %d, want %d", decode.DefaultMaxMessageBytes, 1<<20)
+	}
+	d := oneValidDocument(t)
+	body := mustMarshal(t, d.instance)
+	pad := func(n int) []byte {
+		return append(append([]byte{}, body...), bytes.Repeat([]byte{' '}, n-len(body))...)
+	}
+	atCap, overCap := pad(1<<20), pad(1<<20+1)
+	dec := decoderFor(t, d.schema)
+	if _, err := dec(atCap); err != nil {
+		t.Errorf("Decoders rejects a valid document of exactly 1 MiB: %v", err)
+	}
+	expectReject(t, dec, overCap, "1 MiB + 1 byte through Decoders")
+	limited := func(maxBytes int) func([]byte) (any, error) {
+		return func(b []byte) (any, error) { return decode.DecodeWithLimit(d.schema, b, maxBytes) }
+	}
+	expectReject(t, limited(4<<20), overCap, "1 MiB + 1 byte with DecodeWithLimit(4 MiB): the cap cannot be raised")
+	expectReject(t, limited(0), overCap, "1 MiB + 1 byte with DecodeWithLimit(0)")
+	expectReject(t, limited(-1), overCap, "1 MiB + 1 byte with DecodeWithLimit(-1)")
+	if _, err := decode.DecodeWithLimit(d.schema, atCap, 0); err != nil {
+		t.Errorf("DecodeWithLimit(0) rejects 1 MiB: %v (0 means the default)", err)
+	}
+	if _, err := decode.DecodeWithLimit(d.schema, body, len(body)); err != nil {
+		t.Errorf("DecodeWithLimit(len) rejects its input: %v", err)
+	}
+	expectReject(t, limited(len(body)-1), body, "an input one byte over a lowered limit")
+	expectReject(t, func(b []byte) (any, error) { return decode.DecodeWithLimit("faro/no-such.v1", b, 0) }, body, "an unknown registry key")
+}
+
+// TestErrorMessagesAreBounded: errors stay at most 256 bytes when the input carries a 100 KB member name, a 100 KB
+// string value, or thousands of violations. Spec: brief f3-01a ("error messages of at most 256 bytes");
+// hostres ADR-0003 §3.
+func TestErrorMessagesAreBounded(t *testing.T) {
+	d := oneValidDocument(t)
+	dec := decoderFor(t, d.schema)
+	big := strings.Repeat("x", 100_000)
+	doc := deepCopy(d.instance)
+	object(doc)[big] = 1
+	expectReject(t, dec, mustMarshal(t, doc), "a 100 KB unknown member name")
+	doc = deepCopy(d.instance)
+	if _, err := setPointer(doc, "/priority_class", big); err != nil {
+		t.Fatal(err)
+	}
+	expectReject(t, dec, mustMarshal(t, doc), "a 100 KB string value at an enum member")
+	doc = deepCopy(d.instance)
+	for i := range 5000 {
+		object(doc)["x_unknown_"+strconv.Itoa(i)] = i
+	}
+	expectReject(t, dec, mustMarshal(t, doc), "5000 unknown members")
+}
