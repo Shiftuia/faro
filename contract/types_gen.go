@@ -3253,6 +3253,30 @@ func (d Decimal) MarshalJSON() ([]byte, error) {
 	return []byte(d), nil
 }
 
+// UnmarshalJSON validates and stores a JSON number literal verbatim without importing encoding/json.
+func (d *Decimal) UnmarshalJSON(data []byte) error {
+	if d == nil {
+		return decimalError("contract.Decimal: UnmarshalJSON on nil pointer")
+	}
+	start, end := 0, len(data)
+	for start < end && isJSONWhitespace(data[start]) {
+		start++
+	}
+	for end > start && isJSONWhitespace(data[end-1]) {
+		end--
+	}
+	s := string(data[start:end])
+	if !isValidJSONNumber(s) {
+		return decimalError("contract.Decimal: invalid JSON number literal")
+	}
+	*d = Decimal(s)
+	return nil
+}
+
+func isJSONWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
+}
+
 func isValidJSONNumber(s string) bool {
 	n := len(s)
 	if n == 0 {

@@ -79,10 +79,3 @@ linters:
       default-signifies-exhaustive: false
   exclusions:
     generated: disable
-    rules:
-      # acceptance/step1/openapi_test.go switches on external yaml.v3.Kind without
-      # ScalarNode/AliasNode; acceptance/ is read-only in implementation runs.
-      - path: acceptance/step1/openapi_test\.go
-        linters:
-          - exhaustive
-        text: yaml\.ScalarNode

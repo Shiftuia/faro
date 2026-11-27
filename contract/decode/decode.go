@@ -33,16 +33,48 @@ const (
 	maxErrorTotalBytes = 256
 )
 
-var compiledSchemas map[string]*jsonschema.Schema
+var (
+	compiledSchemas    map[string]*jsonschema.Schema
+	compiledSchemaDocs map[string]any
+)
 
 func init() {
 	var err error
-	if compiledSchemas, err = compileEmbeddedSchemas(registeredKeys()); err != nil {
+	if compiledSchemas, compiledSchemaDocs, err = compileEmbeddedSchemas(registeredKeys()); err != nil {
 		panic(fmt.Sprintf("contract/decode: compile embedded schemas: %v", err))
 	}
 }
 
-func compileEmbeddedSchemas(keys []string) (map[string]*jsonschema.Schema, error) {
+func cloneJSONValue(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			out[k] = cloneJSONValue(val)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, val := range x {
+			out[i] = cloneJSONValue(val)
+		}
+		return out
+	default:
+		return x
+	}
+}
+
+// SchemaDocuments returns deep copies of the schema documents handed to the compiler
+// for every embedded faro schema ("<name>.v1.json") and vendored hostres schema ("hostres/v1/<name>.schema.json").
+func SchemaDocuments() map[string]any {
+	out := make(map[string]any, len(compiledSchemaDocs))
+	for k, v := range compiledSchemaDocs {
+		out[k] = cloneJSONValue(v)
+	}
+	return out
+}
+
+func compileEmbeddedSchemas(keys []string) (map[string]*jsonschema.Schema, map[string]any, error) {
 	c := jsonschema.NewCompiler()
 	c.DefaultDraft(jsonschema.Draft2020)
 	c.AssertFormat()
@@ -51,37 +83,41 @@ func compileEmbeddedSchemas(keys []string) (map[string]*jsonschema.Schema, error
 	})
 	registerProjectFormats(c)
 
+	docs := make(map[string]any)
+
 	// Load vendored hostres.v1 schemas by their $id.
 	hrEntries, err := fs.ReadDir(contracts.HostresV1, "hostres/v1")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, e := range hrEntries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".schema.json") {
 			continue
 		}
-		data, err := fs.ReadFile(contracts.HostresV1, path.Join("hostres/v1", e.Name()))
+		rel := path.Join("hostres/v1", e.Name())
+		data, err := fs.ReadFile(contracts.HostresV1, rel)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
 		if err != nil {
-			return nil, fmt.Errorf("hostres/%s: %w", e.Name(), err)
+			return nil, nil, fmt.Errorf("hostres/%s: %w", e.Name(), err)
 		}
 		m, ok := doc.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("hostres/%s: root is not an object", e.Name())
+			return nil, nil, fmt.Errorf("hostres/%s: root is not an object", e.Name())
 		}
 		id, _ := m["$id"].(string)
 		if err := c.AddResource(id, doc); err != nil {
-			return nil, fmt.Errorf("hostres/%s: %w", e.Name(), err)
+			return nil, nil, fmt.Errorf("hostres/%s: %w", e.Name(), err)
 		}
+		docs[rel] = doc
 	}
 
 	// Load faro schemas with absolutised $id so relative file-name $refs resolve offline.
 	faroEntries, err := fs.ReadDir(contracts.Faro, ".")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, e := range faroEntries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".v1.json") {
@@ -89,47 +125,37 @@ func compileEmbeddedSchemas(keys []string) (map[string]*jsonschema.Schema, error
 		}
 		data, err := fs.ReadFile(contracts.Faro, e.Name())
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", e.Name(), err)
+			return nil, nil, fmt.Errorf("%s: %w", e.Name(), err)
 		}
 		m, ok := doc.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("%s: root is not an object", e.Name())
+			return nil, nil, fmt.Errorf("%s: root is not an object", e.Name())
 		}
 		absURL := faroBaseURL + faroIDPrefix + e.Name()
 		m["$id"] = absURL
-		if e.Name() == "common.v1.json" {
-			defs, ok := m["$defs"].(map[string]any)
-			if !ok {
-				return nil, fmt.Errorf("%s: missing $defs", e.Name())
-			}
-			ep, ok := defs["endpoint"].(map[string]any)
-			if !ok {
-				return nil, fmt.Errorf("%s: missing $defs/endpoint", e.Name())
-			}
-			ep["format"] = "faro-endpoint"
-		}
 		if err := c.AddResource(absURL, m); err != nil {
-			return nil, fmt.Errorf("%s: %w", e.Name(), err)
+			return nil, nil, fmt.Errorf("%s: %w", e.Name(), err)
 		}
+		docs[e.Name()] = m
 	}
 
 	out := make(map[string]*jsonschema.Schema, len(keys))
 	for _, key := range keys {
 		url, err := keyToURL(key)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		sch, err := c.Compile(url)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", key, err)
+			return nil, nil, fmt.Errorf("%s: %w", key, err)
 		}
 		out[key] = sch
 	}
-	return out, nil
+	return out, docs, nil
 }
 
 func keyToURL(key string) (string, error) {
@@ -151,7 +177,44 @@ func clampMaxBytes(maxBytes int) int {
 	return maxBytes
 }
 
+func allASCIIHex(s string) bool {
+	for i := range len(s) {
+		if !isASCIIHex(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// nextEscapedTokenLen returns the byte length of the next token in s so truncation
+// never splits a Go escape sequence (\xNN, \uNNNN, \UNNNNNNNN, \n, \\, \", ...) or a UTF-8 rune.
+func nextEscapedTokenLen(s string) int {
+	if s[0] == '\\' && len(s) >= 2 {
+		switch s[1] {
+		case 'x':
+			if len(s) >= 4 && allASCIIHex(s[2:4]) {
+				return 4
+			}
+		case 'u':
+			if len(s) >= 6 && allASCIIHex(s[2:6]) {
+				return 6
+			}
+		case 'U':
+			if len(s) >= 10 && allASCIIHex(s[2:10]) {
+				return 10
+			}
+		case 'a', 'b', 'f', 'n', 'r', 't', 'v', '\\', '"', '\'':
+			return 2
+		}
+	}
+	_, size := utf8.DecodeRuneInString(s)
+	return max(size, 1)
+}
+
 func truncateBytes(s string, maxLen int) string {
+	if maxLen <= 0 {
+		return ""
+	}
 	if len(s) <= maxLen {
 		return s
 	}
@@ -159,9 +222,14 @@ func truncateBytes(s string, maxLen int) string {
 	if maxLen <= len(ellipsis) {
 		return ellipsis[:maxLen]
 	}
-	n := maxLen - len(ellipsis)
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
+	budget := maxLen - len(ellipsis)
+	n := 0
+	for n < len(s) {
+		step := nextEscapedTokenLen(s[n:])
+		if n+step > budget {
+			break
+		}
+		n += step
 	}
 	return s[:n] + ellipsis
 }

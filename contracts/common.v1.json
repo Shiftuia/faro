@@ -99,7 +99,7 @@
     },
     "endpoint": {
       "type": "string",
-      "format": "uri",
+      "format": "faro-endpoint",
       "maxLength": 512,
       "description": "`unix:///abs/path` or `http://host:port`."
     },

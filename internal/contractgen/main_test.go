@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -74,5 +75,76 @@ func TestCollectPayloadSpecsAndMismatchFailure(t *testing.T) {
 	dst := filepath.Join(t.TempDir(), "registry_gen.go")
 	if err := generatePayloadRegistry(specs, map[string]string{}, dst); err == nil {
 		t.Error("generatePayloadRegistry accepted missing generated Go types")
+	}
+}
+
+func TestNumberSchemaFieldsMapToDecimalWithoutNameMatching(t *testing.T) {
+	// R2-4: synthetic schema with arbitrary field/def names carrying "type": "number" in
+	// required, optional, ["number", "null"], anyOf, array, map, and $defs positions.
+	synthetic := map[string]map[string]any{
+		"synthetic.v1.json": {
+			"$schema": "https://json-schema.org/draft/2020-12/schema",
+			"$id":     "faro/synthetic.v1",
+			"type":    "object",
+			"required": []any{
+				"rate",
+				"nullable_fee",
+				"anyof_tax",
+				"weights",
+				"scores",
+				"ratio",
+			},
+			"properties": map[string]any{
+				"rate":     map[string]any{"type": "number"},
+				"discount": map[string]any{"type": "number"},
+				"nullable_fee": map[string]any{
+					"type": []any{"number", "null"},
+				},
+				"anyof_tax": map[string]any{
+					"anyOf": []any{
+						map[string]any{"type": "number"},
+						map[string]any{"type": "null"},
+					},
+				},
+				"weights": map[string]any{
+					"type":  "array",
+					"items": map[string]any{"type": "number"},
+				},
+				"scores": map[string]any{
+					"type":                 "object",
+					"additionalProperties": map[string]any{"type": "number"},
+				},
+				"ratio": map[string]any{"$ref": "#/$defs/unit_ratio"},
+			},
+			"$defs": map[string]any{
+				"unit_ratio": map[string]any{"type": "number"},
+			},
+		},
+	}
+
+	dst := filepath.Join(t.TempDir(), "types_gen.go")
+	if _, err := generateModelsTo(synthetic, dst); err != nil {
+		t.Fatalf("generateModelsTo synthetic: %v", err)
+	}
+	raw, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatalf("read generated synthetic types: %v", err)
+	}
+	text := string(raw)
+	if strings.Contains(text, "float64") {
+		t.Errorf("generated synthetic models still contain float64:\n%s", text)
+	}
+	for _, want := range []string{
+		"Rate Decimal",
+		"Discount *Decimal",
+		"AnyofTax *Decimal",
+		"Weights []Decimal",
+		"Scores map[string]Decimal",
+		"type UnitRatio = Decimal",
+		"= *Decimal",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("generated synthetic models missing %q:\n%s", want, text)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -195,7 +196,7 @@ func TestExactInt64AndIntegralSpellings(t *testing.T) {
 }
 
 func TestExactDecimalModel(t *testing.T) {
-	for _, lit := range []string{"0", "0.1", "9007199254740993", "1e400", "1.25e-10"} {
+	for _, lit := range []string{"0", "-0", "0.1", "9007199254740993", "1e400", "1.25e-10"} {
 		d := contract.Decimal(lit)
 		raw, err := json.Marshal(d)
 		if err != nil {
@@ -205,11 +206,129 @@ func TestExactDecimalModel(t *testing.T) {
 		if string(raw) != lit {
 			t.Errorf("Marshal(%q) = %s, want %s", lit, raw, lit)
 		}
+		// R2-6: UnmarshalJSON preserves exact literal.
+		var got contract.Decimal
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Errorf("Unmarshal(%s) failed: %v", raw, err)
+			continue
+		}
+		if got != d {
+			t.Errorf("Unmarshal(%s) = %q, want %q", raw, got, d)
+		}
 	}
+	// Whitespace-padded direct UnmarshalJSON call preserves trimmed literal.
+	var padded contract.Decimal
+	if err := padded.UnmarshalJSON([]byte(" \t\n9007199254740993\r ")); err != nil || padded != "9007199254740993" {
+		t.Errorf("UnmarshalJSON padded = (%q, %v), want (9007199254740993, nil)", padded, err)
+	}
+	// Nullable *Decimal in struct handles explicit null and exact literals via encoding/json.
+	type box struct {
+		Cost *contract.Decimal `json:"cost"`
+	}
+	var bNull box
+	initVal := contract.Decimal("1.5")
+	bNull.Cost = &initVal
+	if err := json.Unmarshal([]byte(`{"cost":null}`), &bNull); err != nil {
+		t.Fatalf("Unmarshal nullable null failed: %v", err)
+	}
+	if bNull.Cost != nil {
+		t.Errorf("Unmarshal nullable null left non-nil %q", *bNull.Cost)
+	}
+	var bBig box
+	if err := json.Unmarshal([]byte(`{"cost":1e400}`), &bBig); err != nil {
+		t.Fatalf("Unmarshal nullable 1e400 failed: %v", err)
+	}
+	if bBig.Cost == nil || *bBig.Cost != "1e400" {
+		t.Errorf("Unmarshal nullable 1e400 = %v, want 1e400", bBig.Cost)
+	}
+	// Reject invalid literals on both MarshalJSON and UnmarshalJSON.
 	for _, bad := range []string{"", "abc", "01", "1.", ".5", "1e", "1e+", "-"} {
 		if _, err := json.Marshal(contract.Decimal(bad)); err == nil {
 			t.Errorf("Marshal(%q) succeeded, want error", bad)
 		}
+		var d contract.Decimal
+		if err := d.UnmarshalJSON([]byte(bad)); err == nil {
+			t.Errorf("UnmarshalJSON(%q) succeeded, want error", bad)
+		}
+	}
+	for _, badJSON := range []string{`"123"`, `true`, `null`, `{}`, `[]`} {
+		var d contract.Decimal
+		if err := json.Unmarshal([]byte(badJSON), &d); err == nil {
+			t.Errorf("json.Unmarshal(%s) into Decimal succeeded, want error", badJSON)
+		}
+	}
+	var nilPtr *contract.Decimal
+	if err := nilPtr.UnmarshalJSON([]byte("1")); err == nil {
+		t.Error("UnmarshalJSON on nil *Decimal succeeded, want error")
+	}
+}
+
+func TestSchemaDocumentsDefensiveCopy(t *testing.T) {
+	// R2-1: SchemaDocuments returns deep copies so caller mutation cannot affect subsequent calls.
+	docs1 := SchemaDocuments()
+	common1, ok := docs1["common.v1.json"].(map[string]any)
+	if !ok {
+		t.Fatal("SchemaDocuments missing common.v1.json")
+	}
+	defs1 := common1["$defs"].(map[string]any)
+	ep1 := defs1["endpoint"].(map[string]any)
+	if ep1["format"] != "faro-endpoint" {
+		t.Fatalf("common.v1.json#/$defs/endpoint format = %v, want faro-endpoint", ep1["format"])
+	}
+	ep1["format"] = "mutated"
+
+	docs2 := SchemaDocuments()
+	ep2 := docs2["common.v1.json"].(map[string]any)["$defs"].(map[string]any)["endpoint"].(map[string]any)
+	if ep2["format"] != "faro-endpoint" {
+		t.Errorf("SchemaDocuments leaked mutation: got %v, want faro-endpoint", ep2["format"])
+	}
+}
+
+func TestTruncationNeverSplitsEscapes(t *testing.T) {
+	// R2-10: truncating escaped segments must never split \xNN, \uNNNN, \UNNNNNNNN, \n, \\, \", or UTF-8 runes.
+	samples := []string{
+		strings.Repeat("\x00", 64),
+		"a" + strings.Repeat("\x00", 64),
+		"ab" + strings.Repeat("\x00", 64),
+		"abc" + strings.Repeat("\x00", 64),
+		strings.Repeat("\n", 64),
+		"a" + strings.Repeat("\n", 64),
+		strings.Repeat(`\`, 64),
+		"a" + strings.Repeat(`\`, 64),
+		strings.Repeat(`"`, 64),
+		"a" + strings.Repeat(`"`, 64),
+		strings.Repeat("\u202e", 32),
+		"a" + strings.Repeat("\u202e", 32),
+		strings.Repeat("\U00010000", 16),
+		"abc" + strings.Repeat("\U00010000", 16),
+		strings.Repeat("€", 40),
+		strings.Repeat(`\`+"\x00", 32),
+	}
+	for _, s := range samples {
+		q := quoteErrorSegment(s)
+		if len(q) > maxErrorValueBytes {
+			t.Errorf("quoteErrorSegment len = %d > %d: %s", len(q), maxErrorValueBytes, q)
+		}
+		if _, err := strconv.Unquote(q); err != nil {
+			t.Errorf("quoteErrorSegment produced broken escape sequence %s: %v", q, err)
+		}
+		e := escapeErrorSegment(s)
+		if len(e) > maxErrorValueBytes {
+			t.Errorf("escapeErrorSegment len = %d > %d: %s", len(e), maxErrorValueBytes, e)
+		}
+		if _, err := strconv.Unquote(`"` + e + `"`); err != nil {
+			t.Errorf("escapeErrorSegment produced broken escape sequence %q: %v", e, err)
+		}
+	}
+	// Direct boundError truncation at 256 bytes must also keep escape sequences intact.
+	longEsc := `prefix: "` + strings.Repeat(`\x00`, 80) + `"`
+	capped := truncateBytes(longEsc, maxErrorTotalBytes)
+	if len(capped) > maxErrorTotalBytes {
+		t.Errorf("truncateBytes len = %d > %d", len(capped), maxErrorTotalBytes)
+	}
+	body := strings.TrimSuffix(strings.TrimPrefix(capped, `prefix: "`), "...")
+	if _, err := strconv.Unquote(`"` + body + `"`); err != nil {
+		t.Errorf("truncateBytes split escape in total error message %q: %v", capped, err)
 	}
 }
 

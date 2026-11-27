@@ -88,6 +88,30 @@ func (d Decimal) MarshalJSON() ([]byte, error) {
 	return []byte(d), nil
 }
 
+// UnmarshalJSON validates and stores a JSON number literal verbatim without importing encoding/json.
+func (d *Decimal) UnmarshalJSON(data []byte) error {
+	if d == nil {
+		return decimalError("contract.Decimal: UnmarshalJSON on nil pointer")
+	}
+	start, end := 0, len(data)
+	for start < end && isJSONWhitespace(data[start]) {
+		start++
+	}
+	for end > start && isJSONWhitespace(data[end-1]) {
+		end--
+	}
+	s := string(data[start:end])
+	if !isValidJSONNumber(s) {
+		return decimalError("contract.Decimal: invalid JSON number literal")
+	}
+	*d = Decimal(s)
+	return nil
+}
+
+func isJSONWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
+}
+
 func isValidJSONNumber(s string) bool {
 	n := len(s)
 	if n == 0 {
@@ -554,8 +578,6 @@ func normalizeForCodegen(node any, mapLevel bool) {
 					} else {
 						v["type"] = "integer"
 					}
-				case float64:
-					v["type"] = "integer"
 				}
 			}
 		}
@@ -639,6 +661,10 @@ func normalizeForCodegen(node any, mapLevel bool) {
 }
 
 func generateModels(schemas map[string]map[string]any) (map[string]string, error) {
+	return generateModelsTo(schemas, filepath.Join("contract", "types_gen.go"))
+}
+
+func generateModelsTo(schemas map[string]map[string]any, dstPath string) (map[string]string, error) {
 	tmpDir, err := os.MkdirTemp("", "faro-contractgen-*")
 	if err != nil {
 		return nil, err
@@ -690,10 +716,10 @@ func generateModels(schemas map[string]map[string]any) (map[string]string, error
 		return nil, fmt.Errorf("go-jsonschema produced warnings:\n%s", outBuf.String())
 	}
 
-	if err := os.MkdirAll("contract", 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
 		return nil, err
 	}
-	return postProcessGeneratedFile(rawOut, filepath.Join("contract", "types_gen.go"))
+	return postProcessGeneratedFile(rawOut, dstPath)
 }
 
 // ---------------------------------------------------------------- AST post-processing
@@ -717,8 +743,9 @@ func postProcessGeneratedFile(srcPath, dstPath string) (map[string]string, error
 
 	payloadTypes := make(map[string]string)
 
-	// Rewrite placeholder types to hostres leaf types, UsageCostUSD to *Decimal, Int64 to int64,
-	// record payload schema key -> Go type mappings, and strip ,omitzero on required-nullable fields.
+	// Rewrite placeholder types to hostres leaf types, Int64 to int64, and every float64
+	// (generated from schema "type": "number") to Decimal, record payload schema key -> Go type
+	// mappings, and strip ,omitzero on required-nullable fields.
 	for _, decl := range file.Decls {
 		gd, ok := decl.(*ast.GenDecl)
 		if !ok || gd.Tok != token.TYPE {
@@ -753,15 +780,13 @@ func postProcessGeneratedFile(srcPath, dstPath string) (map[string]string, error
 						Sel: &ast.Ident{NamePos: ts.Name.End(), Name: "UsageSummary"},
 					},
 				}
-			case "UsageCostUSD":
-				ts.Assign = ts.Name.End()
-				ts.Type = &ast.StarExpr{
-					Star: ts.Name.End(),
-					X:    &ast.Ident{NamePos: ts.Name.End(), Name: "Decimal"},
-				}
 			case "Int64":
 				ts.Type = &ast.Ident{NamePos: ts.Name.End(), Name: "int64"}
 			default:
+				if rewriteFloat64TypeSpec(ts) {
+					continue
+				}
+				rewriteFloat64Type(ts.Type)
 				if st, ok := ts.Type.(*ast.StructType); ok {
 					cleanStructFields(st, cmap)
 				}
@@ -866,6 +891,54 @@ func generatePayloadRegistry(specs []payloadSpec, payloadTypes map[string]string
 		return err
 	}
 	return os.WriteFile(dstPath, formatted, 0o644)
+}
+
+// rewriteFloat64TypeSpec turns any top-level type derived from a schema "type": "number"
+// (float64 or *float64) into a type alias to Decimal or *Decimal, driven purely by the
+// schema type rather than Go identifiers (review 0006 R2-4).
+func rewriteFloat64TypeSpec(ts *ast.TypeSpec) bool {
+	if id, ok := ts.Type.(*ast.Ident); ok && id.Name == "float64" {
+		ts.Assign = ts.Name.End()
+		ts.Type = &ast.Ident{NamePos: ts.Name.End(), Name: "Decimal"}
+		return true
+	}
+	if star, ok := ts.Type.(*ast.StarExpr); ok {
+		if id, ok := star.X.(*ast.Ident); ok && id.Name == "float64" {
+			ts.Assign = ts.Name.End()
+			ts.Type = &ast.StarExpr{
+				Star: ts.Name.End(),
+				X:    &ast.Ident{NamePos: ts.Name.End(), Name: "Decimal"},
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// rewriteFloat64Type replaces every float64 type reference in expr (struct fields, slices,
+// maps, pointers) with Decimal so every schema "type": "number" maps to contract.Decimal.
+func rewriteFloat64Type(expr ast.Expr) {
+	switch t := expr.(type) {
+	case *ast.Ident:
+		if t.Name == "float64" {
+			t.Name = "Decimal"
+		}
+	case *ast.StarExpr:
+		rewriteFloat64Type(t.X)
+	case *ast.ArrayType:
+		rewriteFloat64Type(t.Elt)
+	case *ast.MapType:
+		rewriteFloat64Type(t.Key)
+		rewriteFloat64Type(t.Value)
+	case *ast.StructType:
+		if t.Fields != nil {
+			for _, f := range t.Fields.List {
+				rewriteFloat64Type(f.Type)
+			}
+		}
+	case *ast.ParenExpr:
+		rewriteFloat64Type(t.X)
+	}
 }
 
 func cleanStructFields(st *ast.StructType, cmap ast.CommentMap) {
