@@ -56,14 +56,14 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["id", "label"],
-            "properties": {"id": {"type": "string", "description": "Opaque option id; unique (semantic rule)."}, "label": {"type": "string"}}
+            "properties": {"id": {"type": "string", "description": "Opaque option id; unique and must not use reserved fixed gate option ids (cancel) (semantic rule)."}, "label": {"type": "string"}}
           },
           "minItems": 1
         },
-        "default_option": {"type": "string", "description": "One of options[].id (semantic rule)."}
+        "default_option": {"type": "string", "description": "One of options[].id, or cancel (without listing cancel in options) when decision_auto_default is enabled (semantic rule)."}
       }
     }
   },
   "x-faro-agent-facing": true,
-  "x-faro-semantic-rules": ["question is non-null iff status = blocked", "question option ids are unique and default_option is one of them"]
+  "x-faro-semantic-rules": ["question is non-null iff status = blocked", "question option ids are unique and omit reserved fixed gate options (cancel); default_option is one of options[].id, or cancel when decision_auto_default is enabled"]
 }

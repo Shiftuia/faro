@@ -474,14 +474,14 @@ func requiredRetryRoute(s State, rIdx int) (pinned bool, route *contract.Route, 
 	if cur.Kind != contract.StageKindExecute {
 		return false, nil, nil
 	}
-	// Step 3j (R5-3 residual): a waiting execute run carrying retry_after with no resumed_from
-	// is a backoff retry and requires its failed predecessor run and route to be present.
+	// Step 3j/3k (R5-3): a waiting execute run carrying retry_after with no resumed_from
+	// is a backoff retry and requires its immediately preceding attempt (attempt-1) to be present.
 	if cur.RetryAfter != nil {
 		if rIdx <= 0 {
 			return true, nil, errors.New("task: backoff retry is missing its predecessor run")
 		}
 		prev := s.Runs[rIdx-1].Record
-		if prev.Stage != cur.Stage || prev.State != contract.StageRunStateFailed || prev.FailureClass == nil ||
+		if prev.Stage != cur.Stage || prev.Attempt != cur.Attempt-1 || prev.State != contract.StageRunStateFailed || prev.FailureClass == nil ||
 			hasGateForRun(s.Gates, prev.ID) ||
 			(*prev.FailureClass != contract.FailureClassLimit && *prev.FailureClass != contract.FailureClassTransient) {
 			return true, nil, errors.New("task: backoff retry predecessor is missing or inconsistent")
@@ -495,7 +495,7 @@ func requiredRetryRoute(s State, rIdx int) (pinned bool, route *contract.Route, 
 		return false, nil, nil
 	}
 	prev := s.Runs[rIdx-1].Record
-	if prev.Stage != cur.Stage || prev.State != contract.StageRunStateFailed || prev.FailureClass == nil {
+	if prev.Stage != cur.Stage || prev.Attempt != cur.Attempt-1 || prev.State != contract.StageRunStateFailed || prev.FailureClass == nil {
 		return false, nil, nil
 	}
 	if hasGateForRun(s.Gates, prev.ID) {

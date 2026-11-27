@@ -478,10 +478,38 @@ func parseValue(dec *json.Decoder, depth int) (any, error) {
 				return nil, fmt.Errorf("number exponent out of bounds in %s", quoteErrorSegment(string(v)))
 			}
 		}
-		return v, nil
+		return canonicalizeJSONNumber(v), nil
 	default:
 		return v, nil
 	}
+}
+
+func isNegativeZeroLiteral(s string) bool {
+	if len(s) < 2 || s[0] != '-' {
+		return false
+	}
+	hasDigit := false
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if c == 'e' || c == 'E' {
+			break
+		}
+		if c == '.' {
+			continue
+		}
+		if c != '0' {
+			return false
+		}
+		hasDigit = true
+	}
+	return hasDigit
+}
+
+func canonicalizeJSONNumber(n json.Number) json.Number {
+	if isNegativeZeroLiteral(string(n)) {
+		return json.Number("0")
+	}
+	return n
 }
 
 func effectiveDefault(sch *jsonschema.Schema) (any, bool) {
@@ -619,7 +647,7 @@ func populateValue(dst reflect.Value, src any) error {
 		if !ok {
 			return fmt.Errorf("unexpected %T for %s", src, dst.Type())
 		}
-		dst.SetString(string(n))
+		dst.SetString(string(canonicalizeJSONNumber(n)))
 		return nil
 	}
 	switch dst.Kind() {

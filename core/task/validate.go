@@ -7,6 +7,11 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
+const (
+	outcomeDeliveryRefMaxRunes = 512
+	deliveryRefPathMaxRunes    = outcomeDeliveryRefMaxRunes - 1 - 40 // path + "@" + 40-char git_sha <= 512
+)
+
 func validateState(s State, env Env) error {
 	if s.Task != nil {
 		if err := validateTaskRecord(s.Task.Record); err != nil {
@@ -14,7 +19,13 @@ func validateState(s State, env Env) error {
 		}
 	}
 	allowFixedAutoDefault := env.Graph != nil && env.Graph.DecisionAutoDefault()
+	expectedAttempt := make(map[contract.Key]int)
 	for _, r := range s.Runs {
+		wantAttempt := expectedAttempt[r.Record.Stage] + 1
+		if r.Record.Attempt != wantAttempt {
+			return errors.New("task: corrupted attempt sequence for stage " + string(r.Record.Stage))
+		}
+		expectedAttempt[r.Record.Stage] = wantAttempt
 		if err := validateStageRunRecord(r.Record, allowFixedAutoDefault); err != nil {
 			return err
 		}
@@ -688,45 +699,62 @@ func validAgentText(s string, allowLineBreaks bool) bool {
 
 func validNonNegativeDecimal(d contract.Decimal) bool {
 	s := string(d)
-	if len(s) == 0 || s[0] == '-' {
+	n := len(s)
+	if n == 0 {
 		return false
 	}
 	i := 0
+	neg := false
+	if s[i] == '-' {
+		neg = true
+		i++
+		if i >= n {
+			return false
+		}
+	}
+	nonZero := false
 	if s[i] == '0' {
 		i++
 	} else {
 		if s[i] < '1' || s[i] > '9' {
 			return false
 		}
+		nonZero = true
 		i++
-		for i < len(s) && isASCIIDigit(s[i]) {
+		for i < n && isASCIIDigit(s[i]) {
 			i++
 		}
 	}
-	if i < len(s) && s[i] == '.' {
+	if i < n && s[i] == '.' {
 		i++
 		start := i
-		for i < len(s) && isASCIIDigit(s[i]) {
+		for i < n && isASCIIDigit(s[i]) {
+			if s[i] != '0' {
+				nonZero = true
+			}
 			i++
 		}
 		if i == start {
 			return false
 		}
 	}
-	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+	if i < n && (s[i] == 'e' || s[i] == 'E') {
 		i++
-		if i < len(s) && (s[i] == '+' || s[i] == '-') {
+		if i < n && (s[i] == '+' || s[i] == '-') {
 			i++
 		}
 		start := i
-		for i < len(s) && isASCIIDigit(s[i]) {
+		for i < n && isASCIIDigit(s[i]) {
 			i++
 		}
 		if i == start {
 			return false
 		}
 	}
-	return i == len(s)
+	if i != n {
+		return false
+	}
+	return !neg || !nonZero
 }
 
 func validRelPath(p contract.RelPath) bool {
@@ -966,7 +994,7 @@ func validateDeliveryResultBody(body map[string]any) error {
 	}
 	if refVal != nil {
 		refStr, ok := refVal.(string)
-		if !ok || !validAgentText(refStr, false) || !runeLenInRange(refStr, 1, 512) {
+		if !ok || !validAgentText(refStr, false) || !runeLenInRange(refStr, 1, deliveryRefPathMaxRunes) {
 			return errors.New("task: invalid delivery.v1 ref")
 		}
 	}

@@ -4,7 +4,7 @@
       "additionalProperties": false,
       "properties": {
         "default_option": {
-          "description": "One of options[].id (semantic rule).",
+          "description": "One of options[].id, or cancel (without listing cancel in options) when decision_auto_default is enabled (semantic rule).",
           "type": "string"
         },
         "options": {
@@ -12,7 +12,7 @@
             "additionalProperties": false,
             "properties": {
               "id": {
-                "description": "Opaque option id; unique (semantic rule).",
+                "description": "Opaque option id; unique and must not use reserved fixed gate option ids (cancel) (semantic rule).",
                 "type": "string"
               },
               "label": {

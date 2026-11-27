@@ -772,7 +772,8 @@ type DeliveryResult struct {
 	Recovered bool `json:"recovered"`
 
 	// vault: repo-relative note path, built by the worker from job
-	// inputs and notes_dir (G-14).
+	// inputs and notes_dir (G-14); bounded to 471 characters so path@sha always fits
+	// outcome.delivery_ref (512).
 	Ref *string `json:"ref"`
 
 	Rejection *DeliveryRejection `json:"rejection"`
@@ -2309,7 +2310,8 @@ const PriorityClassP2 PriorityClass = "p2"
 const PriorityClassP3 PriorityClass = "p3"
 
 type Question struct {
-	// One of options[].id (semantic rule).
+	// One of options[].id, or cancel (without listing cancel in options) when
+	// decision_auto_default is enabled (semantic rule).
 	DefaultOption string `json:"default_option"`
 
 	// Options corresponds to the JSON schema field "options".
@@ -2320,7 +2322,8 @@ type Question struct {
 }
 
 type QuestionOptionsElem struct {
-	// Opaque option id; unique (semantic rule).
+	// Opaque option id; unique and must not use reserved fixed gate option ids
+	// (cancel) (semantic rule).
 	ID string `json:"id"`
 
 	// Label corresponds to the JSON schema field "label".
@@ -3256,7 +3259,7 @@ func (d Decimal) MarshalJSON() ([]byte, error) {
 	return []byte(d), nil
 }
 
-// UnmarshalJSON validates and stores a JSON number literal verbatim without importing encoding/json.
+// UnmarshalJSON validates and stores a JSON number literal (canonicalising signed zero to 0) without importing encoding/json.
 func (d *Decimal) UnmarshalJSON(data []byte) error {
 	if d == nil {
 		return decimalError("contract.Decimal: UnmarshalJSON on nil pointer")
@@ -3272,8 +3275,32 @@ func (d *Decimal) UnmarshalJSON(data []byte) error {
 	if !isValidJSONNumber(s) {
 		return decimalError("contract.Decimal: invalid JSON number literal")
 	}
+	if isNegativeZeroDecimal(s) {
+		s = "0"
+	}
 	*d = Decimal(s)
 	return nil
+}
+
+func isNegativeZeroDecimal(s string) bool {
+	if len(s) < 2 || s[0] != '-' {
+		return false
+	}
+	hasDigit := false
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if c == 'e' || c == 'E' {
+			break
+		}
+		if c == '.' {
+			continue
+		}
+		if c != '0' {
+			return false
+		}
+		hasDigit = true
+	}
+	return hasDigit
 }
 
 func isJSONWhitespace(b byte) bool {

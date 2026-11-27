@@ -197,24 +197,34 @@ func TestExactInt64AndIntegralSpellings(t *testing.T) {
 }
 
 func TestExactDecimalModel(t *testing.T) {
-	for _, lit := range []string{"0", "-0", "0.1", "9007199254740993", "1e400", "1.25e-10"} {
-		d := contract.Decimal(lit)
+	for _, tc := range []struct {
+		lit, unmarshaled string
+	}{
+		{"0", "0"},
+		{"-0", "0"},
+		{"-0.000e+2", "0"},
+		{"0.1", "0.1"},
+		{"9007199254740993", "9007199254740993"},
+		{"1e400", "1e400"},
+		{"1.25e-10", "1.25e-10"},
+	} {
+		d := contract.Decimal(tc.lit)
 		raw, err := json.Marshal(d)
 		if err != nil {
-			t.Errorf("Marshal(%q) failed: %v", lit, err)
+			t.Errorf("Marshal(%q) failed: %v", tc.lit, err)
 			continue
 		}
-		if string(raw) != lit {
-			t.Errorf("Marshal(%q) = %s, want %s", lit, raw, lit)
+		if string(raw) != tc.lit {
+			t.Errorf("Marshal(%q) = %s, want %s", tc.lit, raw, tc.lit)
 		}
-		// R2-6: UnmarshalJSON preserves exact literal.
+		// R2-6 + step 3k: UnmarshalJSON preserves exact literal and canonicalises signed zero to "0".
 		var got contract.Decimal
 		if err := json.Unmarshal(raw, &got); err != nil {
 			t.Errorf("Unmarshal(%s) failed: %v", raw, err)
 			continue
 		}
-		if got != d {
-			t.Errorf("Unmarshal(%s) = %q, want %q", raw, got, d)
+		if got != contract.Decimal(tc.unmarshaled) {
+			t.Errorf("Unmarshal(%s) = %q, want %q", raw, got, tc.unmarshaled)
 		}
 	}
 	// Whitespace-padded direct UnmarshalJSON call preserves trimmed literal.

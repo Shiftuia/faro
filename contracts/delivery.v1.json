@@ -10,8 +10,8 @@
     "target": {"$ref": "common.v1.json#/$defs/deliver_target"},
     "status": {"$ref": "#/$defs/status"},
     "ref": {
-      "anyOf": [{"type": "string", "minLength": 1, "maxLength": 512}, {"type": "null"}],
-      "description": "vault: repo-relative note path, built by the worker from job inputs and notes_dir (G-14)."
+      "anyOf": [{"type": "string", "minLength": 1, "maxLength": 471}, {"type": "null"}],
+      "description": "vault: repo-relative note path, built by the worker from job inputs and notes_dir (G-14); bounded to 471 characters so path@sha always fits outcome.delivery_ref (512)."
     },
     "commit": {
       "anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}],

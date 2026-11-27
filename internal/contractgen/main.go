@@ -89,7 +89,7 @@ func (d Decimal) MarshalJSON() ([]byte, error) {
 	return []byte(d), nil
 }
 
-// UnmarshalJSON validates and stores a JSON number literal verbatim without importing encoding/json.
+// UnmarshalJSON validates and stores a JSON number literal (canonicalising signed zero to 0) without importing encoding/json.
 func (d *Decimal) UnmarshalJSON(data []byte) error {
 	if d == nil {
 		return decimalError("contract.Decimal: UnmarshalJSON on nil pointer")
@@ -105,8 +105,32 @@ func (d *Decimal) UnmarshalJSON(data []byte) error {
 	if !isValidJSONNumber(s) {
 		return decimalError("contract.Decimal: invalid JSON number literal")
 	}
+	if isNegativeZeroDecimal(s) {
+		s = "0"
+	}
 	*d = Decimal(s)
 	return nil
+}
+
+func isNegativeZeroDecimal(s string) bool {
+	if len(s) < 2 || s[0] != '-' {
+		return false
+	}
+	hasDigit := false
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if c == 'e' || c == 'E' {
+			break
+		}
+		if c == '.' {
+			continue
+		}
+		if c != '0' {
+			return false
+		}
+		hasDigit = true
+	}
+	return hasDigit
 }
 
 func isJSONWhitespace(b byte) bool {
@@ -176,18 +200,22 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if err := generateWireCopies(schemas, filepath.Join("contracts", "wire")); err != nil {
+	gateRaw, err := os.ReadFile(filepath.Join("contracts", "gate.v1.json"))
+	if err != nil {
+		return err
+	}
+	gateSpecs, autoDefaultOptions, err := collectGateKindSpecsWithAutoDefaults(schemas, gateRaw)
+	if err != nil {
+		return err
+	}
+	if err := generateWireCopies(schemas, gateSpecs, autoDefaultOptions, filepath.Join("contracts", "wire")); err != nil {
 		return err
 	}
 	payloadTypes, err := generateModels(schemas)
 	if err != nil {
 		return err
 	}
-	gateRaw, err := os.ReadFile(filepath.Join("contracts", "gate.v1.json"))
-	if err != nil {
-		return err
-	}
-	if err := generateGateKindsTable(schemas, gateRaw, filepath.Join("contract", "gate_kinds_gen.go")); err != nil {
+	if err := writeGateKindsTable(gateSpecs, filepath.Join("contract", "gate_kinds_gen.go")); err != nil {
 		return err
 	}
 	return generatePayloadRegistry(payloadSpecs, payloadTypes, filepath.Join("contract", "decode", "registry_gen.go"))
@@ -359,7 +387,12 @@ func collectPayloadSpecs(schemas map[string]map[string]any) ([]payloadSpec, erro
 
 // ---------------------------------------------------------------- wire copies
 
-func generateWireCopies(schemas map[string]map[string]any, wireDir string) error {
+func generateWireCopies(
+	schemas map[string]map[string]any,
+	gateSpecs []gateKindSpec,
+	autoDefaultOptions map[string]bool,
+	wireDir string,
+) error {
 	if err := os.MkdirAll(wireDir, 0o755); err != nil {
 		return err
 	}
@@ -368,6 +401,9 @@ func generateWireCopies(schemas map[string]map[string]any, wireDir string) error
 		doc := schemas[name]
 		if af, ok := doc["x-faro-agent-facing"].(bool); !ok || !af {
 			continue
+		}
+		if err := checkAgentFacingDecisionQuestion(name, doc, gateSpecs, autoDefaultOptions); err != nil {
+			return err
 		}
 		keep[name] = true
 		stripped := stripWireSchema(doc, false)
@@ -390,6 +426,70 @@ func generateWireCopies(schemas map[string]map[string]any, wireDir string) error
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// checkAgentFacingDecisionQuestion enforces parity between the generated decision gate policy
+// (gate.v1 x-faro-gate-kinds.decision + common.v1 auto_default_option) and every agent-facing
+// result.* contract carrying $defs/question (step 3k, review 0013).
+func checkAgentFacingDecisionQuestion(
+	name string,
+	doc map[string]any,
+	gateSpecs []gateKindSpec,
+	autoDefaultOptions map[string]bool,
+) error {
+	defs, _ := doc["$defs"].(map[string]any)
+	q, ok := defs["question"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	var decisionSpec *gateKindSpec
+	for i := range gateSpecs {
+		if gateSpecs[i].Kind == "decision" {
+			decisionSpec = &gateSpecs[i]
+			break
+		}
+	}
+	if decisionSpec == nil {
+		return fmt.Errorf("%s: missing decision gate spec in gate.v1.json", name)
+	}
+	if !decisionSpec.AgentDefault {
+		return nil
+	}
+	fixedIDs := make([]string, 0, len(decisionSpec.FixedOptions))
+	autoIDs := make([]string, 0, len(decisionSpec.FixedOptions))
+	for _, fo := range decisionSpec.FixedOptions {
+		fixedIDs = append(fixedIDs, fo.ID)
+		if autoDefaultOptions[fo.ID] && fo.Effect == "cancel" && len(fo.Requires) == 0 {
+			autoIDs = append(autoIDs, fo.ID)
+		}
+	}
+	wantIDDesc := "Opaque option id; unique (semantic rule)."
+	if len(fixedIDs) > 0 {
+		wantIDDesc = "Opaque option id; unique and must not use reserved fixed gate option ids (" + strings.Join(fixedIDs, ", ") + ") (semantic rule)."
+	}
+	wantDefaultDesc := "One of options[].id (semantic rule)."
+	if len(autoIDs) > 0 {
+		joined := strings.Join(autoIDs, ", ")
+		wantDefaultDesc = "One of options[].id, or " + joined + " (without listing " + joined + " in options) when decision_auto_default is enabled (semantic rule)."
+	}
+	qProps, ok := q["properties"].(map[string]any)
+	if !ok {
+		return fmt.Errorf("%s: $defs/question missing properties", name)
+	}
+	optsObj, _ := qProps["options"].(map[string]any)
+	optItems, _ := optsObj["items"].(map[string]any)
+	optProps, _ := optItems["properties"].(map[string]any)
+	idObj, _ := optProps["id"].(map[string]any)
+	gotIDDesc, _ := idObj["description"].(string)
+	if gotIDDesc != wantIDDesc {
+		return fmt.Errorf("%s: $defs/question/properties/options/items/properties/id/description = %q, want %q (from gate.v1 x-faro-gate-kinds.decision)", name, gotIDDesc, wantIDDesc)
+	}
+	defObj, _ := qProps["default_option"].(map[string]any)
+	gotDefaultDesc, _ := defObj["description"].(string)
+	if gotDefaultDesc != wantDefaultDesc {
+		return fmt.Errorf("%s: $defs/question/properties/default_option/description = %q, want %q (from gate.v1 x-faro-gate-kinds.decision)", name, gotDefaultDesc, wantDefaultDesc)
 	}
 	return nil
 }
@@ -991,58 +1091,63 @@ type gateKindSpec struct {
 // against common.v1.json and event.v1.json using structured members only, failing closed on
 // unknown members or ill-typed values (ADR-0002 §4, review 0007 R3-11, verification 0008 R4-1/R4-6).
 func collectGateKindSpecs(schemas map[string]map[string]any, gateRaw []byte) ([]gateKindSpec, error) {
+	specs, _, err := collectGateKindSpecsWithAutoDefaults(schemas, gateRaw)
+	return specs, err
+}
+
+func collectGateKindSpecsWithAutoDefaults(schemas map[string]map[string]any, gateRaw []byte) ([]gateKindSpec, map[string]bool, error) {
 	commonDoc, ok := schemas["common.v1.json"]
 	if !ok {
-		return nil, errors.New("missing schema common.v1.json")
+		return nil, nil, errors.New("missing schema common.v1.json")
 	}
 	gateDoc, ok := schemas["gate.v1.json"]
 	if !ok {
-		return nil, errors.New("missing schema gate.v1.json")
+		return nil, nil, errors.New("missing schema gate.v1.json")
 	}
 	eventDoc, ok := schemas["event.v1.json"]
 	if !ok {
-		return nil, errors.New("missing schema event.v1.json")
+		return nil, nil, errors.New("missing schema event.v1.json")
 	}
 	commonDefs, ok := commonDoc["$defs"].(map[string]any)
 	if !ok {
-		return nil, errors.New("common.v1.json: missing $defs")
+		return nil, nil, errors.New("common.v1.json: missing $defs")
 	}
 	gateKindsEnum, err := stringEnumSet(commonDefs, "gate_kind")
 	if err != nil {
-		return nil, fmt.Errorf("common.v1.json: %w", err)
+		return nil, nil, fmt.Errorf("common.v1.json: %w", err)
 	}
 	gateEffectsEnum, err := stringEnumSet(commonDefs, "gate_effect")
 	if err != nil {
-		return nil, fmt.Errorf("common.v1.json: %w", err)
+		return nil, nil, fmt.Errorf("common.v1.json: %w", err)
 	}
 	actorKindsEnum, err := stringEnumSet(commonDefs, "actor_kind")
 	if err != nil {
-		return nil, fmt.Errorf("common.v1.json: %w", err)
+		return nil, nil, fmt.Errorf("common.v1.json: %w", err)
 	}
 	autoDefaultOptions, err := stringEnumSet(commonDefs, "auto_default_option")
 	if err != nil {
-		return nil, fmt.Errorf("common.v1.json: %w", err)
+		return nil, nil, fmt.Errorf("common.v1.json: %w", err)
 	}
 	allowedGateActors, err := gateAllowedActorSet(gateDoc)
 	if err != nil {
-		return nil, fmt.Errorf("gate.v1.json: %w", err)
+		return nil, nil, fmt.Errorf("gate.v1.json: %w", err)
 	}
 	allowedRequires, err := gateAnswerValueFields(eventDoc)
 	if err != nil {
-		return nil, fmt.Errorf("event.v1.json: %w", err)
+		return nil, nil, fmt.Errorf("event.v1.json: %w", err)
 	}
 	docOptionOrder, err := extractGateKindOptionOrder(gateRaw)
 	if err != nil {
-		return nil, fmt.Errorf("gate.v1.json: %w", err)
+		return nil, nil, fmt.Errorf("gate.v1.json: %w", err)
 	}
 
 	rawKinds, ok := gateDoc["x-faro-gate-kinds"].(map[string]any)
 	if !ok || len(rawKinds) == 0 {
-		return nil, errors.New("gate.v1.json: missing or empty x-faro-gate-kinds")
+		return nil, nil, errors.New("gate.v1.json: missing or empty x-faro-gate-kinds")
 	}
 	for _, kind := range slices.Sorted(maps.Keys(gateKindsEnum)) {
 		if _, exists := rawKinds[kind]; !exists {
-			return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds missing gate kind %q", kind)
+			return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds missing gate kind %q", kind)
 		}
 	}
 	gateDefs, _ := gateDoc["$defs"].(map[string]any)
@@ -1069,35 +1174,35 @@ func collectGateKindSpecs(schemas map[string]map[string]any, gateRaw []byte) ([]
 	var specs []gateKindSpec
 	for _, kind := range slices.Sorted(maps.Keys(rawKinds)) {
 		if !gateKindsEnum[kind] {
-			return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds has unknown gate kind %q", kind)
+			return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds has unknown gate kind %q", kind)
 		}
 		entry, ok := rawKinds[kind].(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s is not an object", kind)
+			return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s is not an object", kind)
 		}
 		for k := range entry {
 			if !allowedKindMembers[k] {
-				return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s has unknown member %q", kind, k)
+				return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s has unknown member %q", kind, k)
 			}
 		}
 		if dl, hasDL := entry["deadline"]; hasDL {
 			if _, ok := dl.(string); !ok {
-				return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.deadline must be a string", kind)
+				return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.deadline must be a string", kind)
 			}
 		}
 		rawActors, ok := entry["actors"].([]any)
 		if !ok || len(rawActors) == 0 {
-			return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s missing actors", kind)
+			return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s missing actors", kind)
 		}
 		actors := make([]string, 0, len(rawActors))
 		seenActors := make(map[string]bool, len(rawActors))
 		for _, item := range rawActors {
 			a, ok := item.(string)
 			if !ok || !actorKindsEnum[a] || !allowedGateActors[a] {
-				return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s has unknown or disallowed actor %v", kind, item)
+				return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s has unknown or disallowed actor %v", kind, item)
 			}
 			if seenActors[a] {
-				return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s has duplicate actor %q", kind, a)
+				return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s has duplicate actor %q", kind, a)
 			}
 			seenActors[a] = true
 			actors = append(actors, a)
@@ -1106,7 +1211,7 @@ func collectGateKindSpecs(schemas map[string]map[string]any, gateRaw []byte) ([]
 		agentDefaultRaw, hasAgentDefault := entry["agent_default"]
 		agentDefault, ok := agentDefaultRaw.(bool)
 		if !hasAgentDefault || !ok {
-			return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.agent_default must be a boolean", kind)
+			return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.agent_default must be a boolean", kind)
 		}
 
 		spec := gateKindSpec{
@@ -1118,12 +1223,12 @@ func collectGateKindSpecs(schemas map[string]map[string]any, gateRaw []byte) ([]
 		defaultRaw, hasDefault := entry["default"]
 		if agentDefault {
 			if hasDefault {
-				return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s forbids default when agent_default is true", kind)
+				return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s forbids default when agent_default is true", kind)
 			}
 		} else {
 			defStr, ok := defaultRaw.(string)
 			if !hasDefault || !ok || !validContractKey(defStr) {
-				return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.default must be an option id", kind)
+				return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.default must be an option id", kind)
 			}
 			spec.DefaultOption = defStr
 		}
@@ -1131,80 +1236,80 @@ func collectGateKindSpecs(schemas map[string]map[string]any, gateRaw []byte) ([]
 		agentOptsRaw, hasAgentOpts := entry["agent_options"]
 		if agentDefault {
 			if !hasAgentOpts {
-				return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s requires agent_options when agent_default is true", kind)
+				return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s requires agent_options when agent_default is true", kind)
 			}
 			ao, ok := agentOptsRaw.(map[string]any)
 			if !ok {
-				return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.agent_options must be an object", kind)
+				return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.agent_options must be an object", kind)
 			}
 			for k := range ao {
 				if !allowedAgentMembers[k] {
-					return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.agent_options has unknown member %q", kind, k)
+					return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.agent_options has unknown member %q", kind, k)
 				}
 			}
 			if note, hasNote := ao["note"]; hasNote {
 				if _, ok := note.(string); !ok {
-					return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.agent_options.note must be a string", kind)
+					return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.agent_options.note must be a string", kind)
 				}
 			}
 			eff, ok := ao["effect"].(string)
 			if !ok || !gateEffectsEnum[eff] {
-				return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.agent_options has unknown effect %v", kind, ao["effect"])
+				return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.agent_options has unknown effect %v", kind, ao["effect"])
 			}
 			spec.AgentOptionEffect = eff
 		} else if hasAgentOpts {
-			return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s forbids agent_options when agent_default is false", kind)
+			return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s forbids agent_options when agent_default is false", kind)
 		}
 
 		rawOpts, ok := entry["options"].(map[string]any)
 		if !ok || len(rawOpts) == 0 {
-			return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s missing options", kind)
+			return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s missing options", kind)
 		}
 		optIDs, err := resolveOptionOrder(kind, rawOpts, gateDefs, docOptionOrder)
 		if err != nil {
-			return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s: %w", kind, err)
+			return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s: %w", kind, err)
 		}
 		for _, optID := range optIDs {
 			if !validContractKey(optID) {
-				return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%q is not a valid option key", kind, optID)
+				return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%q is not a valid option key", kind, optID)
 			}
 			optObj, ok := rawOpts[optID].(map[string]any)
 			if !ok {
-				return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s is not an object", kind, optID)
+				return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s is not an object", kind, optID)
 			}
 			for k := range optObj {
 				if !allowedOptionMembers[k] {
-					return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s has unknown member %q", kind, optID, k)
+					return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s has unknown member %q", kind, optID, k)
 				}
 			}
 			if note, hasNote := optObj["note"]; hasNote {
 				if _, ok := note.(string); !ok {
-					return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s.note must be a string", kind, optID)
+					return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s.note must be a string", kind, optID)
 				}
 			}
 			eff, ok := optObj["effect"].(string)
 			if !ok || !gateEffectsEnum[eff] {
-				return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s has unknown effect %v", kind, optID, optObj["effect"])
+				return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s has unknown effect %v", kind, optID, optObj["effect"])
 			}
 			label, ok := optObj["label"].(string)
 			if !ok || !utf8.ValidString(label) || utf8.RuneCountInString(label) < 1 || utf8.RuneCountInString(label) > 200 {
-				return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s.label must be 1..200 characters", kind, optID)
+				return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s.label must be 1..200 characters", kind, optID)
 			}
 			needsExtendBudget := false
 			var requires []string
 			if reqRaw, hasReq := optObj["requires"]; hasReq {
 				reqList, ok := reqRaw.([]any)
 				if !ok {
-					return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s.requires must be an array", kind, optID)
+					return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s.requires must be an array", kind, optID)
 				}
 				seenReq := make(map[string]bool, len(reqList))
 				for _, item := range reqList {
 					field, ok := item.(string)
 					if !ok || !allowedRequires[field] {
-						return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s.requires has unknown member %v", kind, optID, item)
+						return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s.requires has unknown member %v", kind, optID, item)
 					}
 					if seenReq[field] {
-						return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s.requires duplicates %q", kind, optID, field)
+						return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s.requires duplicates %q", kind, optID, field)
 					}
 					seenReq[field] = true
 					requires = append(requires, field)
@@ -1217,10 +1322,10 @@ func collectGateKindSpecs(schemas map[string]map[string]any, gateRaw []byte) ([]
 			// (effect "cancel") and must not require any human-supplied answer value.
 			if autoDefaultOptions[optID] {
 				if eff != "cancel" {
-					return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s is a timed auto-default option and must have effect %q, got %q", kind, optID, "cancel", eff)
+					return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s is a timed auto-default option and must have effect %q, got %q", kind, optID, "cancel", eff)
 				}
 				if len(requires) > 0 {
-					return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s is a timed auto-default option and cannot require human answer values %v", kind, optID, requires)
+					return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s is a timed auto-default option and cannot require human answer values %v", kind, optID, requires)
 				}
 			}
 			spec.FixedOptions = append(spec.FixedOptions, gateKindOptionSpec{
@@ -1240,20 +1345,20 @@ func collectGateKindSpecs(schemas map[string]map[string]any, gateRaw []byte) ([]
 				}
 			}
 			if defOpt == nil {
-				return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s default %q is not a fixed option", kind, spec.DefaultOption)
+				return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s default %q is not a fixed option", kind, spec.DefaultOption)
 			}
 			if kind == "failure" && !autoDefaultOptions[defOpt.ID] {
-				return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s default %q must be an auto_default_option", kind, defOpt.ID)
+				return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s default %q must be an auto_default_option", kind, defOpt.ID)
 			}
 			if autoDefaultOptions[defOpt.ID] {
 				if defOpt.Effect != "cancel" || len(defOpt.Requires) > 0 {
-					return nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s timed default %q must stop with no required values", kind, defOpt.ID)
+					return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s timed default %q must stop with no required values", kind, defOpt.ID)
 				}
 			}
 		}
 		specs = append(specs, spec)
 	}
-	return specs, nil
+	return specs, autoDefaultOptions, nil
 }
 
 func validContractKey(s string) bool {
@@ -1517,6 +1622,10 @@ func generateGateKindsTable(schemas map[string]map[string]any, gateRaw []byte, d
 	if err != nil {
 		return err
 	}
+	return writeGateKindsTable(specs, dstPath)
+}
+
+func writeGateKindsTable(specs []gateKindSpec, dstPath string) error {
 	var buf bytes.Buffer
 	buf.WriteString("// Code generated by internal/contractgen from contracts/gate.v1.json (x-faro-gate-kinds); DO NOT EDIT.\n\n")
 	buf.WriteString("package contract\n\n")

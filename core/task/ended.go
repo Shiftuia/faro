@@ -291,10 +291,14 @@ func followSuccessEdge(
 		return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}, nil
 	}
 	if to.End != nil {
+		deliveryRef, err := deliveryRefFromResult(res)
+		if err != nil {
+			return Output{}, err
+		}
 		from := s.Task.Record.State
 		outcome := &contract.Outcome{
 			Code:        *to.End,
-			DeliveryRef: deliveryRefFromResult(res),
+			DeliveryRef: deliveryRef,
 		}
 		s.Task.Record.State = contract.TaskStateDone
 		s.Task.Record.PendingIntent = nil
@@ -315,20 +319,20 @@ func followSuccessEdge(
 	return Output{}, errors.New("task: edge has no target")
 }
 
-func deliveryRefFromResult(res contract.EventPayloadStageRunEndedResult) *string {
+func deliveryRefFromResult(res contract.EventPayloadStageRunEndedResult) (*string, error) {
 	if res.Schema != contract.OutputContractFaroDeliveryV1 {
-		return nil
+		return nil, nil
 	}
 	ref, ok1 := res.Body["ref"].(string)
 	commit, ok2 := res.Body["commit"].(string)
 	if !ok1 || !ok2 || ref == "" || commit == "" {
-		return nil
+		return nil, nil
 	}
 	v := ref + "@" + commit
-	if utf8.RuneCountInString(v) > 512 {
-		return nil
+	if utf8.RuneCountInString(v) > outcomeDeliveryRefMaxRunes {
+		return nil, errors.New("task: delivery reference exceeds outcome.delivery_ref bound")
 	}
-	return &v
+	return &v, nil
 }
 
 func openGateFromResult(

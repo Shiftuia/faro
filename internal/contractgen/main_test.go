@@ -266,4 +266,23 @@ func TestCollectAndGenerateGateKindsTable(t *testing.T) {
 	if _, err := collectGateKindSpecs(badFailDefault, nil); err == nil {
 		t.Error("collectGateKindSpecs accepted failure gate default outside auto_default_option")
 	}
+
+	// Step 3k (review 0013): generateWireCopies verifies agent-facing result.* question descriptions
+	// against gate.v1 x-faro-gate-kinds.decision and rejects drift.
+	wireSpecs, autoOpts, err := collectGateKindSpecsWithAutoDefaults(schemas, gateRaw)
+	if err != nil {
+		t.Fatalf("collectGateKindSpecsWithAutoDefaults: %v", err)
+	}
+	wireDir := t.TempDir()
+	if err := generateWireCopies(schemas, wireSpecs, autoOpts, wireDir); err != nil {
+		t.Fatalf("generateWireCopies failed on shipped contracts: %v", err)
+	}
+	drifted := map[string]map[string]any{
+		"result.research.v1.json": cloneJSON(schemas["result.research.v1.json"]).(map[string]any),
+	}
+	qProps := drifted["result.research.v1.json"]["$defs"].(map[string]any)["question"].(map[string]any)["properties"].(map[string]any)
+	qProps["default_option"].(map[string]any)["description"] = "One of options[].id (semantic rule)."
+	if err := generateWireCopies(drifted, wireSpecs, autoOpts, t.TempDir()); err == nil {
+		t.Error("generateWireCopies accepted stale default_option description that disagrees with gate.v1 decision policy")
+	}
 }
