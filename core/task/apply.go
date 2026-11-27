@@ -2,7 +2,6 @@ package task
 
 import (
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
@@ -13,6 +12,7 @@ const (
 	extendBudgetMinS = 60
 	extendBudgetMaxS = 86400
 	maxDurationStepS = 1_000_000_000 // 1e9 s = 1e18 ns, strictly below math.MaxInt64 ns
+	vaultRepoID      = contract.Key("second-brain")
 )
 
 var (
@@ -333,6 +333,7 @@ func applyGateAnswered(s State, in Input, inTS time.Time, p contract.EventPayloa
 	case contract.GateEffectResume:
 		stage := gateResumeStage(s, *g, env)
 		from := s.Task.Record.State
+		s.Task.EnqueueSeq = in.Event.Seq
 		s.Task.Record.State = contract.TaskStateQueued
 		s.Task.Record.CurrentStage = ptr(stage)
 		s.Task.Record.UpdatedAt = in.Event.Ts
@@ -393,16 +394,36 @@ func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadSta
 			return reject(s, in, ids, contract.RejectReasonInvalidTransition, "retry_after not yet reached"), nil
 		}
 	}
-	// Rule 2 (R3-1): a vault deliver requires its repo lease, fenced by the admitting seq.
-	if r.Record.Kind == contract.StageKindDeliver && p.RepoLease == nil {
-		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "deliver requires repo_lease"), nil
-	}
-	// Rule 2 (R3-6, R4-5): ladder retries of limit/transient and runs with resumed_from keep their predecessor route.
-	reqRoute, err := requiredRetryRoute(s, rIdx)
+	// Rule 2 / Rule 7 (R3-6, R4-5, R5-3): validate pinned predecessor identity first so
+	// an inconsistent aggregate fails closed with an error regardless of the proposed route.
+	pinned, reqRoute, err := requiredRetryRoute(s, rIdx)
 	if err != nil {
 		return Output{}, err
 	}
-	if reqRoute != nil && !sameRouteIdentity(p.Route, reqRoute) {
+	stageDef, ok := env.Graph.Stage(r.Record.Stage)
+	if !ok {
+		return Output{}, errors.New("task: stage " + string(r.Record.Stage) + " not in graph")
+	}
+	switch r.Record.Kind {
+	case contract.StageKindExecute:
+		if p.Route == nil {
+			return reject(s, in, ids, contract.RejectReasonInvalidTransition, "execute requires route"), nil
+		}
+	case contract.StageKindDeliver:
+		if p.Route != nil {
+			return reject(s, in, ids, contract.RejectReasonInvalidTransition, "deliver forbids route"), nil
+		}
+		wantRepo, err := deliveryTargetRepoID(stageDef)
+		if err != nil {
+			return Output{}, err
+		}
+		if p.RepoLease == nil || p.RepoLease.RepoID != wantRepo {
+			return reject(s, in, ids, contract.RejectReasonInvalidTransition, "deliver requires target repo_lease"), nil
+		}
+	default:
+		return Output{}, errors.New("task: unknown stage kind " + string(r.Record.Kind))
+	}
+	if pinned && !sameRouteIdentity(p.Route, reqRoute) {
 		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "retry admission must keep predecessor route"), nil
 	}
 
@@ -422,29 +443,51 @@ func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadSta
 	return Output{State: s, Commands: []Command{cmd}}, nil
 }
 
-func requiredRetryRoute(s State, rIdx int) (*contract.Route, error) {
+func deliveryTargetRepoID(stageDef contract.WorkTypeStage) (contract.Key, error) {
+	if stageDef.Params.DeliverTarget == nil {
+		return vaultRepoID, nil
+	}
+	switch *stageDef.Params.DeliverTarget {
+	case contract.DeliverTargetVault:
+		return vaultRepoID, nil
+	default:
+		return "", errors.New("task: unknown deliver_target " + string(*stageDef.Params.DeliverTarget))
+	}
+}
+
+func requiredRetryRoute(s State, rIdx int) (pinned bool, route *contract.Route, err error) {
 	cur := s.Runs[rIdx].Record
 	if cur.ResumedFrom != nil {
 		predIdx := findRunIndex(s.Runs, *cur.ResumedFrom)
 		if predIdx < 0 {
-			return nil, errors.New("task: resumed_from names unknown run " + string(*cur.ResumedFrom))
+			return true, nil, errors.New("task: resumed_from names unknown run " + string(*cur.ResumedFrom))
 		}
-		return s.Runs[predIdx].Record.Route, nil
+		if cur.Kind != contract.StageKindExecute {
+			return false, nil, nil
+		}
+		predRoute := s.Runs[predIdx].Record.Route
+		if predRoute == nil {
+			return true, nil, errors.New("task: resumed_from predecessor has nil route")
+		}
+		return true, predRoute, nil
 	}
-	if rIdx <= 0 {
-		return nil, nil
+	if cur.Kind != contract.StageKindExecute || rIdx <= 0 {
+		return false, nil, nil
 	}
 	prev := s.Runs[rIdx-1].Record
 	if prev.Stage != cur.Stage || prev.State != contract.StageRunStateFailed || prev.FailureClass == nil {
-		return nil, nil
+		return false, nil, nil
 	}
 	if hasGateForRun(s.Gates, prev.ID) {
-		return nil, nil
+		return false, nil, nil
 	}
 	if *prev.FailureClass == contract.FailureClassLimit || *prev.FailureClass == contract.FailureClassTransient {
-		return prev.Route, nil
+		if prev.Route == nil {
+			return true, nil, errors.New("task: route-pinned retry predecessor has nil route")
+		}
+		return true, prev.Route, nil
 	}
-	return nil, nil
+	return false, nil, nil
 }
 
 func sameRouteIdentity(got, want *contract.Route) bool {
@@ -473,10 +516,11 @@ func applyStarted(s State, in Input, p contract.EventPayloadStageRunStarted, ids
 	if !validState || r.Record.StartedAt != nil {
 		return reject(s, in, ids, contract.RejectReasonStaleRun, "run does not accept stage_run.started"), nil
 	}
-	// Rule 2 (R3-2): once a run has an observed view or recorded ref, stage_run.started must name that lease.
-	if knownLease, hasKnown := knownRunLeaseID(r.Record); hasKnown {
-		if p.HostresLease == nil || p.HostresLease.LeaseID != knownLease {
-			return reject(s, in, ids, contract.RejectReasonInvalidTransition, "started lease does not match observed lease"), nil
+	// Rule 2 / Rule 7 (R3-2, R5-4): once a run has an observed view or recorded ref, stage_run.started
+	// must name the same lease and session identity.
+	if knownLease, knownSession, hasKnown := knownRunHostresIdentity(r.Record); hasKnown {
+		if p.HostresLease == nil || p.HostresLease.LeaseID != knownLease || p.HostresLease.SessionID != knownSession {
+			return reject(s, in, ids, contract.RejectReasonInvalidTransition, "started hostres identity does not match observed lease"), nil
 		}
 	}
 
@@ -498,14 +542,14 @@ func applyStarted(s State, in Input, p contract.EventPayloadStageRunStarted, ids
 	return Output{State: s}, nil
 }
 
-func knownRunLeaseID(rec contract.StageRunRecord) (contract.UUID, bool) {
+func knownRunHostresIdentity(rec contract.StageRunRecord) (leaseID, sessionID contract.UUID, ok bool) {
 	if rec.HostresLease != nil {
-		return rec.HostresLease.LeaseID, true
+		return rec.HostresLease.LeaseID, rec.HostresLease.SessionID, true
 	}
 	if rec.Lease != nil {
-		return rec.Lease.LeaseID, true
+		return rec.Lease.LeaseID, rec.Lease.SessionID, true
 	}
-	return "", false
+	return "", "", false
 }
 
 func reject(s State, in Input, ids IDSource, reason contract.RejectReason, detail string) Output {
@@ -737,10 +781,41 @@ func actorAllowedForGate(actor contract.Actor, g *contract.GateRecord, opt contr
 	}
 }
 
+func isASCIIDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+// isValidUTCTimestamp checks RFC 3339 UTC syntax with uppercase T/Z, years 0001..9999,
+// and at most 9 fractional digits so wire and typed boundaries share nanosecond precision (R5-9).
+func isValidUTCTimestamp(s string) bool {
+	if len(s) < 20 || s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':' || s[len(s)-1] != 'Z' {
+		return false
+	}
+	for _, i := range []int{0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18} {
+		if !isASCIIDigit(s[i]) {
+			return false
+		}
+	}
+	if s[0] == '0' && s[1] == '0' && s[2] == '0' && s[3] == '0' {
+		return false
+	}
+	fracEnd := len(s) - 1
+	if fracEnd > 19 {
+		fracLen := fracEnd - 20
+		if s[19] != '.' || fracLen < 1 || fracLen > 9 {
+			return false
+		}
+		for i := 20; i < fracEnd; i++ {
+			if !isASCIIDigit(s[i]) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func parseUTC(ts contract.Timestamp) (time.Time, error) {
 	s := string(ts)
-	if !strings.HasSuffix(s, "Z") {
-		return time.Time{}, errors.New("task: non-UTC timestamp " + s)
+	if !isValidUTCTimestamp(s) {
+		return time.Time{}, errors.New("task: invalid UTC timestamp " + s)
 	}
 	t, err := time.ParseInLocation(time.RFC3339Nano, s, time.UTC)
 	if err != nil {

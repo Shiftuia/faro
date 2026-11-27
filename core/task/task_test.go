@@ -136,7 +136,14 @@ func TestExtendBudgetFlowsThroughGateAnswerToResumedRun(t *testing.T) {
 	})
 	out = apply(out.State, 2, "2026-11-26T10:00:01Z", contract.EventKindTaskClaimed, nil, sys, contract.EventPayloadTaskClaimed{Stage: "execute"})
 	r1 := out.State.Runs[0].Record.ID
-	out = apply(out.State, 3, "2026-11-26T10:00:02Z", contract.EventKindStageRunAdmitted, &r1, sys, contract.EventPayloadStageRunAdmitted{})
+	execRoute := &contract.Route{
+		CLI:       contract.CLIClaude,
+		Model:     "claude-opus-5-5",
+		Effort:    contract.EffortHigh,
+		AccountID: "claude-max",
+		Source:    contract.RouteSourceRoutingTable,
+	}
+	out = apply(out.State, 3, "2026-11-26T10:00:02Z", contract.EventKindStageRunAdmitted, &r1, sys, contract.EventPayloadStageRunAdmitted{Route: execRoute})
 	out = apply(out.State, 4, "2026-11-26T10:01:00Z", contract.EventKindStageRunEnded, &r1, sys, contract.EventPayloadStageRunEnded{
 		State:       contract.TerminalStageRunStateFailed,
 		Invocations: []contract.Invocation{},
@@ -215,7 +222,14 @@ func TestDecisionAutoDefaultSetsDeadlineOnlyForCancelDefault(t *testing.T) {
 	})
 	out = apply(out.State, 2, "2026-11-26T10:00:01Z", contract.EventKindTaskClaimed, nil, sys, contract.EventPayloadTaskClaimed{Stage: "execute"})
 	r1 := out.State.Runs[0].Record.ID
-	out = apply(out.State, 3, "2026-11-26T10:00:02Z", contract.EventKindStageRunAdmitted, &r1, sys, contract.EventPayloadStageRunAdmitted{})
+	execRoute := &contract.Route{
+		CLI:       contract.CLIClaude,
+		Model:     "claude-opus-5-5",
+		Effort:    contract.EffortHigh,
+		AccountID: "claude-max",
+		Source:    contract.RouteSourceRoutingTable,
+	}
+	out = apply(out.State, 3, "2026-11-26T10:00:02Z", contract.EventKindStageRunAdmitted, &r1, sys, contract.EventPayloadStageRunAdmitted{Route: execRoute})
 	out = apply(out.State, 4, "2026-11-26T10:01:00Z", contract.EventKindStageRunEnded, &r1, sys, contract.EventPayloadStageRunEnded{
 		State:       contract.TerminalStageRunStateSucceeded,
 		Invocations: []contract.Invocation{},
@@ -223,18 +237,24 @@ func TestDecisionAutoDefaultSetsDeadlineOnlyForCancelDefault(t *testing.T) {
 			Schema:     contract.OutputContractFaroResultResearchV1,
 			RoutingKey: contract.StageOutcomeBlocked,
 			Body: contract.EventPayloadStageRunEndedResultBody{
-				"status": "blocked",
+				"status":         "blocked",
+				"title":          "t",
+				"summary":        "s",
+				"document_md":    "# d",
+				"sources":        []any{},
+				"findings":       []any{},
+				"open_questions": []any{},
 				"question": map[string]any{
-					"text":           "Proceed or cancel?",
-					"default_option": "cancel",
+					"text":           "Proceed?",
+					"default_option": "go",
 					"options":        []any{map[string]any{"id": "go", "label": "Go"}},
 				},
 			},
 		},
 	})
 	g := out.State.Gates[0]
-	if g.Deadline == nil || *g.Deadline != "2026-11-26T11:01:00Z" {
-		t.Fatalf("decision gate deadline = %v, want 2026-11-26T11:01:00Z", g.Deadline)
+	if g.Kind != contract.GateKindDecision || g.DefaultOption != "go" || g.Deadline != nil {
+		t.Fatalf("decision gate = %+v, want untimed decision gate with agent default go", g)
 	}
 }
 

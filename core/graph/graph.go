@@ -4,6 +4,7 @@ package graph
 import (
 	"errors"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
 )
@@ -36,6 +37,12 @@ func Interruptible(kind contract.StageKind) bool {
 // New validates decl against every single-declaration x-faro-loader-rule of work-type.v1
 // and returns an immutable Graph.
 func New(decl contract.WorkType) (*Graph, error) {
+	if !validKey(decl.Name) {
+		return nil, errors.New("graph: invalid work-type name " + string(decl.Name))
+	}
+	if !validKey(decl.Entry) {
+		return nil, errors.New("graph: invalid entry stage key " + string(decl.Entry))
+	}
 	stages, err := buildStages(decl.Stages)
 	if err != nil {
 		return nil, err
@@ -101,8 +108,8 @@ func buildStages(list []contract.WorkTypeStage) (map[contract.Key]contract.WorkT
 	}
 	stages := make(map[contract.Key]contract.WorkTypeStage, len(list))
 	for _, s := range list {
-		if s.ID == "" {
-			return nil, errors.New("graph: empty stage id")
+		if !validKey(s.ID) {
+			return nil, errors.New("graph: invalid stage id " + string(s.ID))
 		}
 		if _, dup := stages[s.ID]; dup {
 			return nil, errors.New("graph: duplicate stage id " + string(s.ID))
@@ -129,8 +136,8 @@ func validateStage(s contract.WorkTypeStage) error {
 		if s.Params.DeliverTarget != nil {
 			return errors.New("graph: execute stage " + string(s.ID) + " cannot set deliver_target")
 		}
-		if s.Role == nil || *s.Role == "" || len(s.Permissions) == 0 {
-			return errors.New("graph: execute stage " + string(s.ID) + " requires role and permissions")
+		if s.Role == nil || !validKey(*s.Role) || len(s.Permissions) == 0 {
+			return errors.New("graph: execute stage " + string(s.ID) + " requires valid role and permissions")
 		}
 	case contract.StageKindDeliver:
 		if s.OutputContract != contract.OutputContractFaroDeliveryV1 {
@@ -171,6 +178,12 @@ func buildEdges(
 	nexts := make(map[contract.Key][]contract.Key)
 	ends := make(map[contract.OutcomeCode]bool)
 	for _, e := range list {
+		if !validKey(e.From) {
+			return nil, nil, nil, errors.New("graph: invalid edge source stage key " + string(e.From))
+		}
+		if e.To.Stage != nil && !validKey(*e.To.Stage) {
+			return nil, nil, nil, errors.New("graph: invalid edge target stage key " + string(*e.To.Stage))
+		}
 		if countTargets(e.To) != 1 {
 			return nil, nil, nil, errors.New("graph: edge must have exactly one target")
 		}
@@ -275,8 +288,8 @@ func checkTerminalOutcomes(declared []contract.OutcomeCode, ends map[contract.Ou
 func checkAliases(aliases []contract.WorkTypeIntakeAliasesElem, ws contract.WorkTypeWorkspace) error {
 	seen := make(map[contract.Key]bool, len(aliases))
 	for _, a := range aliases {
-		if a.Name == "" {
-			return errors.New("graph: empty alias name")
+		if !validKey(a.Name) {
+			return errors.New("graph: invalid alias name " + string(a.Name))
 		}
 		if seen[a.Name] {
 			return errors.New("graph: duplicate alias " + string(a.Name))
@@ -370,6 +383,26 @@ func validOutcomeCode(o contract.OutcomeCode) bool {
 	default:
 		return false
 	}
+}
+
+// validKey enforces common.v1#/$defs/key: 1..64 valid UTF-8 runes with no ASCII
+// whitespace or control bytes (0x00..0x20, 0x7F) checked byte by byte (review 0011 R5-6).
+func validKey(k contract.Key) bool {
+	s := string(k)
+	if !utf8.ValidString(s) {
+		return false
+	}
+	n := utf8.RuneCountInString(s)
+	if n < 1 || n > 64 {
+		return false
+	}
+	for i := range len(s) {
+		b := s[i]
+		if b <= 0x20 || b == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func cloneStage(s contract.WorkTypeStage) contract.WorkTypeStage {

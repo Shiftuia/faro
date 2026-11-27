@@ -207,14 +207,9 @@ func loadFaroSchemas(dir string) (map[string]map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		dec := json.NewDecoder(bytes.NewReader(raw))
-		dec.UseNumber()
-		var doc map[string]any
-		if err := dec.Decode(&doc); err != nil {
+		doc, err := parseStrictJSONObject(raw)
+		if err != nil {
 			return nil, fmt.Errorf("parse %s: %w", e.Name(), err)
-		}
-		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-			return nil, fmt.Errorf("parse %s: trailing data after JSON object", e.Name())
 		}
 		out[e.Name()] = doc
 	}
@@ -222,6 +217,80 @@ func loadFaroSchemas(dir string) (map[string]map[string]any, error) {
 		return nil, errors.New("no *.v1.json schemas found in contracts/")
 	}
 	return out, nil
+}
+
+// parseStrictJSONObject decodes one JSON object with UseNumber while rejecting duplicate
+// member names at every nesting level and any trailing tokens (review 0010 R5-13).
+func parseStrictJSONObject(raw []byte) (map[string]any, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	val, err := parseStrictJSONValue(dec)
+	if err != nil {
+		return nil, err
+	}
+	obj, ok := val.(map[string]any)
+	if !ok {
+		return nil, errors.New("root JSON value must be an object")
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("trailing data after JSON object")
+	}
+	return obj, nil
+}
+
+func parseStrictJSONValue(dec *json.Decoder) (any, error) {
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	switch v := tok.(type) {
+	case json.Delim:
+		switch v {
+		case '{':
+			obj := make(map[string]any)
+			for dec.More() {
+				kt, err := dec.Token()
+				if err != nil {
+					return nil, err
+				}
+				key, ok := kt.(string)
+				if !ok {
+					return nil, errors.New("expected string object key")
+				}
+				if _, dup := obj[key]; dup {
+					return nil, fmt.Errorf("duplicate member name %q", key)
+				}
+				child, err := parseStrictJSONValue(dec)
+				if err != nil {
+					return nil, err
+				}
+				obj[key] = child
+			}
+			end, err := dec.Token()
+			if err != nil || end != json.Delim('}') {
+				return nil, errors.New("expected closing '}'")
+			}
+			return obj, nil
+		case '[':
+			arr := make([]any, 0)
+			for dec.More() {
+				elem, err := parseStrictJSONValue(dec)
+				if err != nil {
+					return nil, err
+				}
+				arr = append(arr, elem)
+			}
+			end, err := dec.Token()
+			if err != nil || end != json.Delim(']') {
+				return nil, errors.New("expected closing ']'")
+			}
+			return arr, nil
+		default:
+			return nil, fmt.Errorf("unexpected delimiter %q", v)
+		}
+	default:
+		return v, nil
+	}
 }
 
 // collectPayloadSpecs validates exact parity between $defs/kind enum and $defs/payload
@@ -1315,9 +1384,35 @@ func extractGateKindOptionOrder(gateRaw []byte) (map[string][]string, error) {
 }
 
 func parseRawObject(raw []byte) (map[string]json.RawMessage, error) {
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
 		return nil, err
+	}
+	if tok != json.Delim('{') {
+		return nil, errors.New("expected JSON object")
+	}
+	m := make(map[string]json.RawMessage)
+	for dec.More() {
+		kt, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := kt.(string)
+		if !ok {
+			return nil, errors.New("expected JSON object key")
+		}
+		if _, dup := m[key]; dup {
+			return nil, fmt.Errorf("duplicate member name %q", key)
+		}
+		var val json.RawMessage
+		if err := dec.Decode(&val); err != nil {
+			return nil, err
+		}
+		m[key] = val
+	}
+	if end, err := dec.Token(); err != nil || end != json.Delim('}') {
+		return nil, errors.New("expected closing '}'")
 	}
 	return m, nil
 }
@@ -1332,6 +1427,7 @@ func orderedObjectKeys(raw []byte) ([]string, error) {
 		return nil, errors.New("expected JSON object")
 	}
 	var keys []string
+	seen := make(map[string]bool)
 	for dec.More() {
 		kt, err := dec.Token()
 		if err != nil {
@@ -1341,11 +1437,18 @@ func orderedObjectKeys(raw []byte) ([]string, error) {
 		if !ok {
 			return nil, errors.New("expected JSON object key")
 		}
+		if seen[ks] {
+			return nil, fmt.Errorf("duplicate member name %q", ks)
+		}
+		seen[ks] = true
 		keys = append(keys, ks)
 		var skip json.RawMessage
 		if err := dec.Decode(&skip); err != nil {
 			return nil, err
 		}
+	}
+	if end, err := dec.Token(); err != nil || end != json.Delim('}') {
+		return nil, errors.New("expected closing '}'")
 	}
 	return keys, nil
 }

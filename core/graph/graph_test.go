@@ -67,4 +67,16 @@ func TestGateEdgeRequiresMatchingOutcomeContext(t *testing.T) {
 	if _, err := New(d2); err == nil {
 		t.Error("accepted deliver/rejected -> decision gate edge")
 	}
+
+	// Review 0011 R5-6: invalid common.v1 keys must fail even when every reference is consistent.
+	for _, bad := range []contract.Key{"ex ec", " exec", "exec\t", "exec\n", "ex\x00ec", "ex\x7fec"} {
+		d := baseDecl()
+		d.Entry = bad
+		d.Stages[0].ID = bad
+		d.Edges[0].From = bad
+		d.Edges[1].From = bad
+		if _, err := New(d); err == nil {
+			t.Errorf("New accepted invalid stage key %q", bad)
+		}
+	}
 }

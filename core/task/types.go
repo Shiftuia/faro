@@ -312,12 +312,40 @@ func cloneAny(v any) any {
 	switch x := v.(type) {
 	case map[string]any:
 		return cloneMap(x)
+	case contract.StageRunRecordResult:
+		return contract.StageRunRecordResult(cloneMap(map[string]any(x)))
+	case contract.EventPayloadStageRunEndedResultBody:
+		return contract.EventPayloadStageRunEndedResultBody(cloneMap(map[string]any(x)))
 	case []any:
+		if x == nil {
+			return []any(nil)
+		}
 		out := make([]any, len(x))
 		for i, e := range x {
 			out[i] = cloneAny(e)
 		}
 		return out
+	case []string:
+		return slices.Clone(x)
+	case []map[string]any:
+		if x == nil {
+			return []map[string]any(nil)
+		}
+		out := make([]map[string]any, len(x))
+		for i, m := range x {
+			out[i] = cloneMap(m)
+		}
+		return out
+	case []bool:
+		return slices.Clone(x)
+	case []int:
+		return slices.Clone(x)
+	case []int64:
+		return slices.Clone(x)
+	case []float64:
+		return slices.Clone(x)
+	case []contract.Decimal:
+		return slices.Clone(x)
 	default:
 		return v
 	}

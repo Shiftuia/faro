@@ -227,4 +227,14 @@ func TestCollectAndGenerateGateKindsTable(t *testing.T) {
 	if _, err := collectGateKindSpecs(badMember, nil); err == nil {
 		t.Error("collectGateKindSpecs accepted unknown option member")
 	}
+
+	// R5-13: duplicate JSON members must fail during schema ingestion.
+	for name, raw := range map[string]string{
+		"duplicate option member": `{"effect": 17, "effect": "resume", "label": "Retry"}`,
+		"escaped duplicate key":   `{"\u0024id": "faro/gate.v1", "$id": "faro/gate.v1"}`,
+	} {
+		if _, err := parseStrictJSONObject([]byte(raw)); err == nil {
+			t.Errorf("%s: parseStrictJSONObject accepted duplicate JSON member", name)
+		}
+	}
 }

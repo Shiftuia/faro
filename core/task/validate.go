@@ -2,6 +2,8 @@ package task
 
 import (
 	"errors"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
 )
@@ -40,6 +42,17 @@ func validateTaskRecord(rec contract.TaskRecord) error {
 	}
 	if rec.Outcome != nil && !validOutcomeCode(rec.Outcome.Code) {
 		return errors.New("task: unknown outcome code " + string(rec.Outcome.Code))
+	}
+	if _, err := parseUTC(rec.CreatedAt); err != nil {
+		return err
+	}
+	if _, err := parseUTC(rec.UpdatedAt); err != nil {
+		return err
+	}
+	if rec.ClosedAt != nil {
+		if _, err := parseUTC(*rec.ClosedAt); err != nil {
+			return err
+		}
 	}
 	return validateTaskSpecEnums(rec.Spec)
 }
@@ -88,10 +101,58 @@ func validateStageRunRecord(rec contract.StageRunRecord) error {
 	if rec.RoutingKey != nil && !validStageOutcome(*rec.RoutingKey) {
 		return errors.New("task: unknown routing_key " + string(*rec.RoutingKey))
 	}
+	if (rec.Result == nil) != (rec.ResultSchema == nil) {
+		return errors.New("task: result and result_schema must both be set or both nil")
+	}
+	if rec.Result != nil {
+		if err := validateResultBody(*rec.ResultSchema, map[string]any(*rec.Result)); err != nil {
+			return err
+		}
+		if rec.RoutingKey != nil {
+			statusStr, ok := (*rec.Result)["status"].(string)
+			if !ok || statusStr != string(*rec.RoutingKey) {
+				return errors.New("task: stored result status does not match routing_key")
+			}
+		}
+	}
+	if rec.HostresLease != nil && rec.Lease != nil {
+		if rec.HostresLease.LeaseID != rec.Lease.LeaseID || rec.HostresLease.SessionID != rec.Lease.SessionID {
+			return errors.New("task: stored hostres_lease ref and lease view disagree on identity")
+		}
+	}
+	if _, err := parseUTC(rec.CreatedAt); err != nil {
+		return err
+	}
+	if rec.StartedAt != nil {
+		if _, err := parseUTC(*rec.StartedAt); err != nil {
+			return err
+		}
+	}
+	if rec.EndedAt != nil {
+		if _, err := parseUTC(*rec.EndedAt); err != nil {
+			return err
+		}
+	}
+	if rec.RetryAfter != nil {
+		if _, err := parseUTC(*rec.RetryAfter); err != nil {
+			return err
+		}
+	}
 	for _, inv := range rec.Invocations {
 		if !validInvocationKind(inv.Kind) {
 			return errors.New("task: unknown invocation kind " + string(inv.Kind))
 		}
+		if _, err := parseUTC(inv.StartedAt); err != nil {
+			return err
+		}
+		if inv.EndedAt != nil {
+			if _, err := parseUTC(*inv.EndedAt); err != nil {
+				return err
+			}
+		}
+	}
+	if !persistableTerminalMetadata(rec.Invocations, rec.Transcript) {
+		return errors.New("task: stored terminal metadata is not persistable")
 	}
 	return nil
 }
@@ -145,8 +206,29 @@ func validateGateRecord(g contract.GateRecord) error {
 	if g.Context.DeliveryRejection != nil && !validDeliveryRejection(*g.Context.DeliveryRejection) {
 		return errors.New("task: unknown gate context delivery_rejection " + string(*g.Context.DeliveryRejection))
 	}
-	if g.Answer != nil && !validActorKind(g.Answer.Actor.Kind) {
-		return errors.New("task: unknown gate answer actor kind " + string(g.Answer.Actor.Kind))
+	if g.Answer != nil {
+		if !validActorKind(g.Answer.Actor.Kind) {
+			return errors.New("task: unknown gate answer actor kind " + string(g.Answer.Actor.Kind))
+		}
+		if _, err := parseUTC(g.Answer.AnsweredAt); err != nil {
+			return err
+		}
+	}
+	if _, err := parseUTC(g.OpenedAt); err != nil {
+		return err
+	}
+	if g.Deadline != nil {
+		if _, err := parseUTC(*g.Deadline); err != nil {
+			return err
+		}
+	}
+	if g.ClosedAt != nil {
+		if _, err := parseUTC(*g.ClosedAt); err != nil {
+			return err
+		}
+	}
+	if strings.IndexByte(g.Question, 0) >= 0 {
+		return errors.New("task: stored gate question contains NUL")
 	}
 	return nil
 }
@@ -434,6 +516,320 @@ func validDeliveryRejection(r contract.DeliveryRejection) bool {
 	default:
 		return false
 	}
+}
+
+func validResearchStatus(s contract.ResultResearchStatus) bool {
+	switch s {
+	case contract.ResultResearchStatusDone, contract.ResultResearchStatusBlocked:
+		return true
+	default:
+		return false
+	}
+}
+
+func validResearchSourceKind(k contract.ResultResearchSourcesElemKind) bool {
+	switch k {
+	case contract.ResultResearchSourcesElemKindAPI, contract.ResultResearchSourcesElemKindCommand,
+		contract.ResultResearchSourcesElemKindRepoPath, contract.ResultResearchSourcesElemKindURL,
+		contract.ResultResearchSourcesElemKindVaultNote:
+		return true
+	default:
+		return false
+	}
+}
+
+func validResearchConfidence(c contract.ResultResearchFindingsElemConfidence) bool {
+	switch c {
+	case contract.ResultResearchFindingsElemConfidenceHigh, contract.ResultResearchFindingsElemConfidenceMedium,
+		contract.ResultResearchFindingsElemConfidenceLow:
+		return true
+	default:
+		return false
+	}
+}
+
+func validDeliverTarget(t contract.DeliverTarget) bool {
+	switch t {
+	case contract.DeliverTargetVault:
+		return true
+	default:
+		return false
+	}
+}
+
+func validDeliveryStatus(s contract.DeliveryStatus) bool {
+	switch s {
+	case contract.DeliveryStatusDelivered, contract.DeliveryStatusRejected:
+		return true
+	default:
+		return false
+	}
+}
+
+func validFrontMatterProblem(p contract.DeliveryResultFrontMatterErrorsElemProblem) bool {
+	switch p {
+	case contract.DeliveryResultFrontMatterErrorsElemProblemMissing,
+		contract.DeliveryResultFrontMatterErrorsElemProblemInvalidValue:
+		return true
+	default:
+		return false
+	}
+}
+
+func isLowerHexString(s string, wantLen int) bool {
+	if len(s) != wantLen {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func extractObjectSlice(v any) ([]map[string]any, bool) {
+	switch arr := v.(type) {
+	case []any:
+		if arr == nil {
+			return nil, false
+		}
+		out := make([]map[string]any, len(arr))
+		for i, item := range arr {
+			m, ok := item.(map[string]any)
+			if !ok || m == nil {
+				return nil, false
+			}
+			out[i] = m
+		}
+		return out, true
+	case []map[string]any:
+		if arr == nil {
+			return nil, false
+		}
+		for _, m := range arr {
+			if m == nil {
+				return nil, false
+			}
+		}
+		return arr, true
+	default:
+		return nil, false
+	}
+}
+
+func extractStringSlice(v any) ([]string, bool) {
+	switch arr := v.(type) {
+	case []any:
+		if arr == nil {
+			return nil, false
+		}
+		out := make([]string, len(arr))
+		for i, item := range arr {
+			s, ok := item.(string)
+			if !ok {
+				return nil, false
+			}
+			out[i] = s
+		}
+		return out, true
+	case []string:
+		if arr == nil {
+			return nil, false
+		}
+		return arr, true
+	default:
+		return nil, false
+	}
+}
+
+func persistableTerminalMetadata(invocations []contract.Invocation, transcript *contract.TranscriptRef) bool {
+	seen := make(map[int]bool, len(invocations))
+	for _, inv := range invocations {
+		if inv.N < 1 || seen[inv.N] {
+			return false
+		}
+		seen[inv.N] = true
+	}
+	if transcript != nil {
+		if transcript.Bytes < 0 || transcript.OffsetStart < 0 || transcript.OffsetEnd < transcript.OffsetStart {
+			return false
+		}
+	}
+	return true
+}
+
+// validateResultBody enforces the declared output contract schema and semantic rules
+// inside the pure core without encoding/json or reflect (review 0010 R5-1, review 0011 R5-1).
+func validateResultBody(schema contract.OutputContract, body map[string]any) error {
+	if body == nil {
+		return errors.New("task: nil result body")
+	}
+	switch schema {
+	case contract.OutputContractFaroResultResearchV1:
+		return validateResearchResultBody(body)
+	case contract.OutputContractFaroDeliveryV1:
+		return validateDeliveryResultBody(body)
+	default:
+		return errors.New("task: unknown result schema " + string(schema))
+	}
+}
+
+func validateResearchResultBody(body map[string]any) error {
+	if len(body) != 8 {
+		return errors.New("task: result.research.v1 requires exactly 8 properties")
+	}
+	statusStr, ok := body["status"].(string)
+	if !ok || !validResearchStatus(contract.ResultResearchStatus(statusStr)) {
+		return errors.New("task: invalid result.research.v1 status")
+	}
+	for _, key := range []string{"title", "summary", "document_md"} {
+		if _, ok := body[key].(string); !ok {
+			return errors.New("task: invalid result.research.v1 " + key)
+		}
+	}
+	sources, ok := extractObjectSlice(body["sources"])
+	if !ok {
+		return errors.New("task: invalid result.research.v1 sources")
+	}
+	for _, src := range sources {
+		if len(src) != 3 {
+			return errors.New("task: invalid result.research.v1 source object")
+		}
+		kindStr, ok1 := src["kind"].(string)
+		_, ok2 := src["ref"].(string)
+		_, ok3 := src["note"].(string)
+		if !ok1 || !ok2 || !ok3 || !validResearchSourceKind(contract.ResultResearchSourcesElemKind(kindStr)) {
+			return errors.New("task: invalid result.research.v1 source entry")
+		}
+	}
+	findings, ok := extractObjectSlice(body["findings"])
+	if !ok {
+		return errors.New("task: invalid result.research.v1 findings")
+	}
+	for _, f := range findings {
+		if len(f) != 3 {
+			return errors.New("task: invalid result.research.v1 finding object")
+		}
+		_, ok1 := f["finding"].(string)
+		_, ok2 := f["evidence"].(string)
+		confStr, ok3 := f["confidence"].(string)
+		if !ok1 || !ok2 || !ok3 || !validResearchConfidence(contract.ResultResearchFindingsElemConfidence(confStr)) {
+			return errors.New("task: invalid result.research.v1 finding entry")
+		}
+	}
+	if _, ok := extractStringSlice(body["open_questions"]); !ok {
+		return errors.New("task: invalid result.research.v1 open_questions")
+	}
+	qVal, hasQuestion := body["question"]
+	if !hasQuestion {
+		return errors.New("task: missing result.research.v1 question")
+	}
+	switch contract.ResultResearchStatus(statusStr) {
+	case contract.ResultResearchStatusDone:
+		if qVal != nil {
+			return errors.New("task: result.research.v1 question must be null when status=done")
+		}
+	case contract.ResultResearchStatusBlocked:
+		qMap, ok := qVal.(map[string]any)
+		if !ok || qMap == nil || len(qMap) != 3 {
+			return errors.New("task: result.research.v1 question required when status=blocked")
+		}
+		if _, ok := qMap["text"].(string); !ok {
+			return errors.New("task: invalid result.research.v1 question.text")
+		}
+		defOpt, ok := qMap["default_option"].(string)
+		if !ok {
+			return errors.New("task: invalid result.research.v1 question.default_option")
+		}
+		opts, ok := extractObjectSlice(qMap["options"])
+		if !ok || len(opts) == 0 {
+			return errors.New("task: invalid result.research.v1 question.options")
+		}
+		seen := make(map[string]bool, len(opts))
+		for _, om := range opts {
+			if len(om) != 2 {
+				return errors.New("task: invalid result.research.v1 question option object")
+			}
+			id, ok1 := om["id"].(string)
+			_, ok2 := om["label"].(string)
+			if !ok1 || !ok2 || seen[id] {
+				return errors.New("task: invalid or duplicate result.research.v1 question option")
+			}
+			seen[id] = true
+		}
+		if !seen[defOpt] {
+			return errors.New("task: result.research.v1 default_option not in options")
+		}
+	}
+	return nil
+}
+
+func validateDeliveryResultBody(body map[string]any) error {
+	if len(body) != 8 {
+		return errors.New("task: delivery.v1 requires exactly 8 properties")
+	}
+	targetStr, ok := body["target"].(string)
+	if !ok || !validDeliverTarget(contract.DeliverTarget(targetStr)) {
+		return errors.New("task: invalid delivery.v1 target")
+	}
+	statusStr, ok := body["status"].(string)
+	if !ok || !validDeliveryStatus(contract.DeliveryStatus(statusStr)) {
+		return errors.New("task: invalid delivery.v1 status")
+	}
+	refVal, hasRef := body["ref"]
+	if !hasRef {
+		return errors.New("task: missing delivery.v1 ref")
+	}
+	if refVal != nil {
+		refStr, ok := refVal.(string)
+		if !ok || !utf8.ValidString(refStr) || !runeLenInRange(refStr, 1, 512) {
+			return errors.New("task: invalid delivery.v1 ref")
+		}
+	}
+	for _, shaKey := range []string{"commit", "blob"} {
+		val, exists := body[shaKey]
+		if !exists {
+			return errors.New("task: missing delivery.v1 " + shaKey)
+		}
+		if val != nil {
+			s, ok := val.(string)
+			if !ok || !isLowerHexString(s, 40) {
+				return errors.New("task: invalid delivery.v1 " + shaKey)
+			}
+		}
+	}
+	if _, ok := body["recovered"].(bool); !ok {
+		return errors.New("task: invalid delivery.v1 recovered")
+	}
+	rejVal, hasRej := body["rejection"]
+	if !hasRej {
+		return errors.New("task: missing delivery.v1 rejection")
+	}
+	if rejVal != nil {
+		rejStr, ok := rejVal.(string)
+		if !ok || !validDeliveryRejection(contract.DeliveryRejection(rejStr)) {
+			return errors.New("task: invalid delivery.v1 rejection")
+		}
+	} else if contract.DeliveryStatus(statusStr) == contract.DeliveryStatusRejected {
+		return errors.New("task: delivery.v1 rejection required when status=rejected")
+	}
+	fmErrs, ok := extractObjectSlice(body["front_matter_errors"])
+	if !ok {
+		return errors.New("task: invalid delivery.v1 front_matter_errors")
+	}
+	for _, item := range fmErrs {
+		if len(item) != 2 {
+			return errors.New("task: invalid delivery.v1 front_matter_errors entry")
+		}
+		fieldStr, ok1 := item["field"].(string)
+		probStr, ok2 := item["problem"].(string)
+		if !ok1 || !ok2 || !validKey(fieldStr) || !validFrontMatterProblem(contract.DeliveryResultFrontMatterErrorsElemProblem(probStr)) {
+			return errors.New("task: invalid delivery.v1 front_matter_errors item")
+		}
+	}
+	return nil
 }
 
 func findRunIndex(runs []Run, id contract.UUID) int {

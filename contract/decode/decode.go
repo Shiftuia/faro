@@ -99,19 +99,15 @@ func compileEmbeddedSchemas(keys []string) (map[string]*jsonschema.Schema, map[s
 		if err != nil {
 			return nil, nil, err
 		}
-		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
+		m, err := parseStrictObject(data, DefaultMaxMessageBytes)
 		if err != nil {
 			return nil, nil, fmt.Errorf("hostres/%s: %w", e.Name(), err)
 		}
-		m, ok := doc.(map[string]any)
-		if !ok {
-			return nil, nil, fmt.Errorf("hostres/%s: root is not an object", e.Name())
-		}
 		id, _ := m["$id"].(string)
-		if err := c.AddResource(id, doc); err != nil {
+		if err := c.AddResource(id, m); err != nil {
 			return nil, nil, fmt.Errorf("hostres/%s: %w", e.Name(), err)
 		}
-		docs[rel] = doc
+		docs[rel] = m
 	}
 
 	// Load faro schemas with absolutised $id so relative file-name $refs resolve offline.
@@ -127,13 +123,9 @@ func compileEmbeddedSchemas(keys []string) (map[string]*jsonschema.Schema, map[s
 		if err != nil {
 			return nil, nil, err
 		}
-		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
+		m, err := parseStrictObject(data, DefaultMaxMessageBytes)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", e.Name(), err)
-		}
-		m, ok := doc.(map[string]any)
-		if !ok {
-			return nil, nil, fmt.Errorf("%s: root is not an object", e.Name())
 		}
 		absURL := faroBaseURL + faroIDPrefix + e.Name()
 		m["$id"] = absURL

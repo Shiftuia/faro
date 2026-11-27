@@ -3,6 +3,7 @@ package task
 import (
 	"errors"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -51,6 +52,17 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 	recordedCancel := (r.Record.StopCause != nil && *r.Record.StopCause == contract.StopCauseCancel) ||
 		(s.Task.Record.PendingIntent != nil && *s.Task.Record.PendingIntent == contract.PendingIntentCancel)
 	closeRun := buildCloseRun(in, r.Record.ID)
+
+	// Rule 6 (R5-6): malformed terminal metadata settles as failed(protocol_error) with persistable
+	// metadata and CloseRun; a recorded cancel still controls the task outcome.
+	if !persistableTerminalMetadata(p.Invocations, p.Transcript) {
+		recordRunProtocolError(&r.Record, in.Event.Ts, p.RunningS)
+		if recordedCancel {
+			ev := cancelTask(&s, in, contract.StateCauseCancelled, nil, ids)
+			return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}, nil
+		}
+		return applyRetryLadder(s, in, inTS, rIdx, contract.FailureClassProtocolError, nil, nil, env, ids, closeRun)
+	}
 
 	switch p.State {
 	case contract.TerminalStageRunStateSucceeded:
@@ -107,9 +119,20 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 }
 
 func validateEndedPayload(p contract.EventPayloadStageRunEnded) error {
+	if p.RunningS < 0 {
+		return errors.New("task: negative running_s")
+	}
 	for _, inv := range p.Invocations {
 		if !validInvocationKind(inv.Kind) {
 			return errors.New("task: unknown invocation kind " + string(inv.Kind))
+		}
+		if _, err := parseUTC(inv.StartedAt); err != nil {
+			return err
+		}
+		if inv.EndedAt != nil {
+			if _, err := parseUTC(*inv.EndedAt); err != nil {
+				return err
+			}
 		}
 	}
 	switch p.State {
@@ -151,6 +174,9 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 	}
 	to, ok := env.Graph.Next(stageDef.ID, res.RoutingKey)
 	if !ok {
+		return false
+	}
+	if err := validateResultBody(res.Schema, map[string]any(res.Body)); err != nil {
 		return false
 	}
 	statusStr, ok := res.Body["status"].(string)
@@ -206,6 +232,20 @@ func recordRunInvalidOutput(rec *contract.StageRunRecord, ts contract.Timestamp,
 	recordRunCommon(rec, ts, p)
 	rec.State = contract.StageRunStateFailed
 	rec.FailureClass = ptr(contract.FailureClassInvalidOutput)
+	rec.FailureSignature = nil
+	rec.ResultSchema = nil
+	rec.Result = nil
+	rec.RoutingKey = nil
+	rec.TreeSHA = nil
+}
+
+func recordRunProtocolError(rec *contract.StageRunRecord, ts contract.Timestamp, runningS int) {
+	rec.EndedAt = ptr(ts)
+	rec.RunningS = runningS
+	rec.Invocations = []contract.Invocation{}
+	rec.Transcript = nil
+	rec.State = contract.StageRunStateFailed
+	rec.FailureClass = ptr(contract.FailureClassProtocolError)
 	rec.FailureSignature = nil
 	rec.ResultSchema = nil
 	rec.Result = nil
@@ -282,10 +322,13 @@ func deliveryRefFromResult(res contract.EventPayloadStageRunEndedResult) *string
 	}
 	ref, ok1 := res.Body["ref"].(string)
 	commit, ok2 := res.Body["commit"].(string)
-	if !ok1 || !ok2 || ref == "" || commit == "" || len(ref)+1+len(commit) > 512 {
+	if !ok1 || !ok2 || ref == "" || commit == "" {
 		return nil
 	}
 	v := ref + "@" + commit
+	if !utf8.ValidString(v) || utf8.RuneCountInString(v) > 512 || strings.IndexByte(v, 0) >= 0 {
+		return nil
+	}
 	return &v
 }
 
@@ -327,18 +370,18 @@ func parseDecisionQuestion(body contract.EventPayloadStageRunEndedResultBody) (s
 		return "", nil, "", false
 	}
 	qMap, ok := body["question"].(map[string]any)
-	if !ok {
+	if !ok || len(qMap) != 3 {
 		return "", nil, "", false
 	}
 	qText, ok := qMap["text"].(string)
-	if !ok || !runeLenInRange(qText, 1, gateQuestionMaxRunes) {
+	if !ok || !utf8.ValidString(qText) || !runeLenInRange(qText, 1, gateQuestionMaxRunes) || strings.IndexByte(qText, 0) >= 0 {
 		return "", nil, "", false
 	}
 	defStr, ok := qMap["default_option"].(string)
-	if !ok || !validKey(defStr) {
+	if !ok {
 		return "", nil, "", false
 	}
-	rawOpts, ok := qMap["options"].([]any)
+	rawOpts, ok := extractObjectSlice(qMap["options"])
 	if !ok || len(rawOpts) == 0 {
 		return "", nil, "", false
 	}
@@ -347,27 +390,50 @@ func parseDecisionQuestion(body contract.EventPayloadStageRunEndedResultBody) (s
 		fixedIDs[fo.ID] = true
 	}
 	seenAgent := make(map[string]bool, len(rawOpts))
-	opts := make([]contract.Option, 0, len(rawOpts)+len(spec.FixedOptions))
-	for _, item := range rawOpts {
-		om, ok := item.(map[string]any)
-		if !ok {
+	agentOpts := make([]contract.Option, 0, len(rawOpts))
+	for _, om := range rawOpts {
+		if len(om) != 2 {
 			return "", nil, "", false
 		}
 		id, ok1 := om["id"].(string)
 		label, ok2 := om["label"].(string)
-		if !ok1 || !ok2 || !validKey(id) || !runeLenInRange(label, 1, gateLabelMaxRunes) {
-			return "", nil, "", false
-		}
-		if seenAgent[id] || fixedIDs[contract.Key(id)] {
+		if !ok1 || !ok2 || seenAgent[id] {
 			return "", nil, "", false
 		}
 		seenAgent[id] = true
-		opts = append(opts, contract.Option{
-			ID:     contract.Key(id),
-			Label:  contract.Label(label),
-			Effect: spec.AgentOptionEffect,
-		})
+		if spec.AgentDefault {
+			if !validKey(id) || fixedIDs[contract.Key(id)] ||
+				!utf8.ValidString(label) || !runeLenInRange(label, 1, gateLabelMaxRunes) || strings.IndexByte(label, 0) >= 0 {
+				return "", nil, "", false
+			}
+			agentOpts = append(agentOpts, contract.Option{
+				ID:     contract.Key(id),
+				Label:  contract.Label(label),
+				Effect: spec.AgentOptionEffect,
+			})
+		}
 	}
+	// Rule 8 (R5-5): the agent's default_option must always name one of the agent's own options.
+	if !seenAgent[defStr] {
+		return "", nil, "", false
+	}
+	if !spec.AgentDefault {
+		// Rule 8 (R5-10): fixed-default mode supplies the entire option list and default from the generated table.
+		opts := make([]contract.Option, 0, len(spec.FixedOptions))
+		for _, fo := range spec.FixedOptions {
+			opts = append(opts, contract.Option{
+				ID:     fo.ID,
+				Label:  fo.Label,
+				Effect: fo.Effect,
+			})
+		}
+		if _, found := findGateOption(opts, spec.DefaultOption); !found {
+			return "", nil, "", false
+		}
+		return qText, opts, spec.DefaultOption, true
+	}
+	opts := make([]contract.Option, 0, len(agentOpts)+len(spec.FixedOptions))
+	opts = append(opts, agentOpts...)
 	for _, fo := range spec.FixedOptions {
 		opts = append(opts, contract.Option{
 			ID:     fo.ID,
@@ -375,11 +441,7 @@ func parseDecisionQuestion(body contract.EventPayloadStageRunEndedResultBody) (s
 			Effect: fo.Effect,
 		})
 	}
-	defOpt := contract.Key(defStr)
-	if _, found := findGateOption(opts, defOpt); !found {
-		return "", nil, "", false
-	}
-	return qText, opts, defOpt, true
+	return qText, opts, contract.Key(defStr), true
 }
 
 func runeLenInRange(s string, minRunes, maxRunes int) bool {
@@ -715,7 +777,7 @@ func applyLeaseObserved(s State, in Input, p contract.EventPayloadStageRunLeaseO
 		return reject(s, in, ids, contract.RejectReasonUnknownEntity, "unknown run"), nil
 	}
 	r := &s.Runs[rIdx]
-	if !matchesRunLease(r.Record, p.Lease.LeaseID) {
+	if !matchesRunLease(r.Record, p.Lease.LeaseID, p.Lease.SessionID) {
 		return reject(s, in, ids, contract.RejectReasonStaleRun, "lease does not match run"), nil
 	}
 
@@ -765,9 +827,11 @@ func isLeaseLost(state contract.StageRunState, v contract.HostresLease) bool {
 	}
 }
 
-func matchesRunLease(rec contract.StageRunRecord, leaseID contract.UUID) bool {
-	if known, ok := knownRunLeaseID(rec); ok {
-		return known == leaseID
+func matchesRunLease(rec contract.StageRunRecord, leaseID, sessionID contract.UUID) bool {
+	if knownLease, knownSession, ok := knownRunHostresIdentity(rec); ok {
+		return knownLease == leaseID && knownSession == sessionID
 	}
-	return rec.State == contract.StageRunStateStarting || rec.State == contract.StageRunStateStopping
+	// Rule 7 (R5-4): a first observation is allowed only while lookup resolution is still outstanding
+	// (started_at is null) and the run is starting or stopping.
+	return rec.StartedAt == nil && (rec.State == contract.StageRunStateStarting || rec.State == contract.StageRunStateStopping)
 }
