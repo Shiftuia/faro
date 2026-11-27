@@ -119,7 +119,7 @@ Sources: ADR-0001 §5, §6, §9, §13; ADR-0002 §3, §4; event.v1 payload descr
 | input | accepted when | effect |
 |---|---|---|
 | `task.submitted` | no task | task `queued` from the payload: id = envelope `task_id`, `seq` = `EnqueueSeq` = input seq, `created_at` = ts, `source` = actor |
-| `task.claimed` | task `queued` and `stage` = `current_stage` (the entry when unset); else `invalid_transition` | `running`; `stage_run.created` in `waiting`. After a gate resume its `inputs.gate_answer` = the answer's option and reason |
+| `task.claimed` | task `queued` and `stage` = `current_stage` (the entry when unset); else `invalid_transition` | `running`; `stage_run.created` in `waiting`. After a gate resume its `inputs.gate_answer` = the answer's option and reason, and `inputs.extend_budget_s` = the answer's `extend_budget_s` (amendment 3c) |
 | `task.cancelled` | see ADR-0002 §3; a task already cancelling (`stop_cause = cancel` or `pending_intent = cancel`) → `invalid_transition` | `queued` → `cancelled`. Current run `waiting` → run `stopped(cancel)`, task `cancelled`, no command. `starting`, or interruptible `running` → `stopping(cancel)` + one `stop_job {cause cancel, grace_s = limits.stop_grace_s}`. Interruptible `stopping(lease_lost)` → `stop_cause = cancel`, no second `stop_job`. Non-interruptible `running`/`stopping` → `pending_intent = cancel`. `blocked` → `cancelled` + `gate.closed(cancelled)` |
 | `gate.answered` | gate of the task (`unknown_entity`), open (`gate_closed`), option offered (`unknown_option`), actor in `allowed_actors`, or `system` with option = default at or after the deadline (`not_allowed_actor`) | `gate.closed {resolved, option, by_timeout = actor is system, answer_event_id = input id}`; effect `resume` → `queued`, `current_stage` = the stage of the gate's run; `cancel` → `cancelled` with outcome `gate_id`. Cause `gate_resolved` |
 | `stage_run.admitted` | run `waiting` and `ts ≥ retry_after`; else `invalid_transition` | `starting`, `route` stored, `repo_lease_fencing_token` = input seq iff `repo_lease`; one `start_job` |
@@ -129,14 +129,14 @@ Sources: ADR-0001 §5, §6, §9, §13; ADR-0002 §3, §4; event.v1 payload descr
 
 **Task at `stage_run.ended`** (ADR-0002 §3, V-11). A recorded cancel (`stop_cause = cancel` or `pending_intent = cancel`) → task `cancelled` (outcome `cancelled`), and **no** `stage_run.created` and no `gate.opened`, whatever the run reports. Otherwise `succeeded` follows the edge `(stage, routing_key)`: to a stage → `stage_run.created` (task stays `running`); to an end → `done` (outcome `delivered`, cause `graph_end`); to a gate → `blocked` + `gate.opened`. `failed` follows the ladder.
 
-**Retry ladder** (ADR-0001 §6; `retry` config). Counting is over the consecutive failed runs of the same stage ending with this one. Every retry is `stage_run.created` in this transaction, attempt + 1, `inputs.previous_failure` = the class.
+**Retry ladder** (ADR-0001 §6; `retry` config). Counting is over the consecutive failed runs of the same stage ending with this one; a run that opened a gate ends the streak, so a resolved failure gate resets it (amendment 3c). Every retry is `stage_run.created` in this transaction, attempt + 1, `inputs.previous_failure` = the class.
 | class | effect |
 |---|---|
 | `limit` | retry, `retry_after` = `resets_at`, `resumed_from` = this run |
 | `transient` | n-th consecutive transient: retry with `retry_after` = ts + `transient_backoff_s[n-1]`; beyond the list → `failure` gate |
 | `stalled`, `lost`, `spawn_error`, `lease_lost` | execute: the first `resume_attempts` resume (`resumed_from` = this run), the next is fresh (`resumed_from` null), the one after → gate. deliver: one new attempt, then gate. No `retry_after` |
 | `auth`, `budget_exhausted`, `invalid_output`, `protocol_error`, `permission_violation`, `unreconciled` | `failure` gate at once |
-Breaker: the same `(stage, class, signature)` as the previous attempt of the stage → gate at once, except `limit` and `auth`.
+Breaker: the same `(stage, class, signature)` as the previous failure in the streak → gate at once, except `limit` and `auth`.
 
 **Gates** (gate.v1 `x-faro-gate-kinds`, Q3). `failure`: options exactly `cancel→cancel`, `retry→resume`, `extend_budget→resume`, default `cancel`, deadline = ts + `gates.deadline_s.failure`, actors `dima`, `randy`; context `retry_ladder` (with class and signature) or `deliver` (with the rejection), plus `stage_run_id`. `decision` (an agent result `blocked`): the agent's options in order, each `resume`, plus `cancel→cancel`; default = the agent's; deadline only with `decision_auto_default` and a `cancel` default; question = the agent's text; context `agent_blocked`. The gate record is appended `open`; the task becomes `blocked` (cause `gate_opened`, `gate_id`).
 
@@ -144,7 +144,7 @@ Breaker: the same `(stage, class, signature)` as the previous attempt of the sta
 
 **Step 3 pins of `start_job`.** The `Job` built at admit is completed in step 4 (route, paths, lease request need the resource profiles). Step 3 checks only `job.schema`, `stage_run_id`, `task_id`, `stage`, `kind`, `attempt`, `interruptible`, `fencing_token` and the record's ids.
 
-**Not here.** `stale_attempt` (the engine knows attempts, step 6); job contents (step 4); `extend_budget_s` reaching the resumed run (the gate record has no field for it; see REPORT.md).
+**Not here.** `stale_attempt` (the engine knows attempts, step 6); job contents (step 4).
 
 ## Tests and the spec each pins
 | test | file | spec |
@@ -167,5 +167,13 @@ Breaker: the same `(stage, class, signature)` as the previous attempt of the sta
 | `TestGraph`, `TestInterruptibleFollowsTheSchema` | graph_test.go | ADR-0003 §9; work-type.v1 `x-faro-*` |
 | `TestLoader`, `TestLoaderRejects`, `TestLoaderRef` | graph_test.go | FR-11; FR-12; ADR-0003 §9 |
 | `TestPackagesArePure` | source_test.go | NFR-6; brief (no IO in the loader) |
+| `TestFailureStreakResetsAcrossAResolvedGate` | amend_test.go | amendment 3c; ADR-0001 §6 |
+| `TestExtendBudgetReachesTheResumedRun`, `TestExtendBudgetIsBoundedInTheContract` | amend_test.go | amendment 3c; gate.v1 `answer.extend_budget_s` (60..86400); ADR-0002 §4 |
 
 The oracle (`oracle_test.go`) runs after **every** transition of every test: rejection changes nothing; terminal task and terminal run are absorbing (except the lease view); one `task.state_changed` per state change; `running` ⇔ exactly one non-terminal run, the last; at most one open gate, `blocked` ⇔ one; new runs and gates match their derived events; allowed run-state edges; `stopped` ⇒ `stop_cause = cancel`; `stop_job` ⇔ a run entered `stopping` from `starting`/`running`; `start_job` ⇔ `waiting` → `starting`; the recorded cancel wins at `ended`; `(LeaseGen, rev)` never decreases; attempts per stage are 1..n; `pending_intent` only on a non-interruptible current run; ids fresh and distinct; payloads and records schema-valid; `Apply` is deterministic and leaves `s` alone.
+
+## Amendments
+- **3c (after implementation 5b1b3ba).**
+  - Pinned two behaviours the implementation chose and the orchestrator accepted: a failure streak resets across a resolved failure gate, and gate.v1 `answer.extend_budget_s` (optional, 60..86400) reaches the resumed `stage_run.created` `inputs.extend_budget_s` (`amend_test.go`).
+  - `isLowerHex` and the import check in `TestPackagesArePure` were rewritten so staticcheck QF1001 no longer fires, which lets the global `-QF1001` in `.golangci.yml` go.
+  - Step 1's `TestExhaustiveIgnoresDefault` now writes its fixture into its own package `core/zzexhaustivefixture`, instead of taking a package name from a random core file.

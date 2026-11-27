@@ -40,10 +40,19 @@ I checked the tests against a scratch reference implementation (about 750 lines,
    - Execute session loss: resume `resume_attempts` times, then fresh, then gate.
    - Deliver: one new attempt, then gate.
    - `limit` resumes the failed run's session (as in the `stage_run.created` example).
-   - Streaks count consecutive failures of the same stage. Counting across a gate resume is not pinned.
+   - Streaks count consecutive failures of the same stage. Amendment 3c: a resolved failure gate resets the streak.
 4. **Settle rule.** A terminal run whose stored view is terminal keeps that view (R-9 9c), which narrows event.v1's "stored if higher". A run with no known lease accepts a view only while `starting` or `stopping`.
 5. **Errors vs rejections.** An unknown kind, a wrong payload type, a foreign or missing task id, or an unknown enum in the state are Go errors. R-6's `event.rejected(schema_invalid)` is the engine's, after decode (step 6). `stale_attempt` is also the engine's.
-6. **`extend_budget_s` is not tested.** gate.v1's answer has no field for it, so it cannot reach the resumed run's `inputs.extend_budget_s` after `task.claimed`.
+6. **`extend_budget_s`.** The implementation added gate.v1 `answer.extend_budget_s`; amendment 3c pins that it reaches the resumed run.
 
 ## Housekeeping
 A one-line scratch file `/home/shiftuia/dev/faro-wt/step3-scratch-ignore` was created by mistake outside the repository, and this run had no permission to delete it. It is safe to remove.
+
+## Amendment 3c (after implementation 5b1b3ba)
+| item | change |
+|---|---|
+| staticcheck QF1001 | The negated disjunctions in `graph_test.go` (`isLowerHex`) and `source_test.go` (`TestPackagesArePure`) were rewritten. With `-QF1001` removed from `.golangci.yml` locally, `golangci-lint run ./...` reports 0 issues. `.golangci.yml` itself is not changed here: the implementer removes the line. |
+| step 1 lint fixture | `acceptance/step1/lint_fixture_test.go` now writes the exhaustive fixture into its own package `core/zzexhaustivefixture` with a fixed name, instead of picking a name from a random file of a recursive walk. |
+| streak reset | `TestFailureStreakResetsAcrossAResolvedGate` covers transient, execute session loss and deliver. A control case shows the reset comes from the gate. |
+| extend budget | `TestExtendBudgetReachesTheResumedRun` checks that the value is stored with the answer, reaches `inputs.extend_budget_s` at the claim, and is not carried by later ladder retries. `TestExtendBudgetIsBoundedInTheContract` checks the bounds 60..86400 and that the field stays optional. |
+| checks | `go clean -testcache`, then three `make check` runs (two more of them after a fresh `go clean -testcache`): all green, 0 lint issues. |

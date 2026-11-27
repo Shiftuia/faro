@@ -55,7 +55,8 @@ func TestPackagesArePure(t *testing.T) {
 				banned := p == "fmt" || p == "encoding/json" || p == "os" || strings.HasPrefix(p, "math/rand") ||
 					p == "crypto/rand" || p == "regexp" || p == "reflect" || p == "unsafe" || strings.HasPrefix(p, "net") ||
 					p == "io/fs" || p == "log" || strings.HasPrefix(p, "log/")
-				if !(std || faro) || banned {
+				allowed := std || faro
+				if !allowed || banned {
 					t.Errorf("%s/%s imports %q (core imports only the standard library without IO, contract and core, NFR-6)", pkg, file, p)
 				}
 			}

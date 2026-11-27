@@ -157,15 +157,15 @@ func TestExhaustiveIgnoresDefault(t *testing.T) {
 		names = append(names, consts[v])
 	}
 	dir := copyTrackedTree(t)
-	pkg := "core"
-	if files := goFiles(t, "core", false); len(files) > 0 {
-		for _, f := range files {
-			pkg = f.Name.Name
-			break
-		}
+	// The fixture is its own package under core/ with a fixed name, so it never mixes package names with the core
+	// packages of the tree (amendment 3c).
+	const pkg = "zzexhaustivefixture"
+	fixtureDir := filepath.Join(dir, "core", pkg)
+	if err := os.MkdirAll(fixtureDir, 0o755); err != nil {
+		t.Fatal(err)
 	}
 	lint := func(cases []string) (string, error) {
-		fixture := filepath.Join(dir, "core", "zz_exhaustive_fixture.go")
+		fixture := filepath.Join(fixtureDir, "fixture.go")
 		if err := os.WriteFile(fixture, []byte(exhaustiveFixture(pkg, typ, cases)), 0o644); err != nil {
 			t.Fatal(err)
 		}
