@@ -169,16 +169,7 @@ func TestShippedDecisionPolicyCanTimeOut(t *testing.T) {
 	run := w.toRunning()
 	const question = "Continue the research?"
 	body := blockedBody(question, "cancel", [2]string{"go", "Go"})
-	wire := schemaJSON(t, filepath.Join("wire", "result.research.v1.json"))
-	const wireID = "https://faro.invalid/wire/result.research.v1.json"
-	compiler := jsonschema.NewCompiler()
-	if err := compiler.AddResource(wireID, wire); err != nil {
-		t.Fatal(err)
-	}
-	wireSchema, err := compiler.Compile(wireID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	wire, wireSchema := researchWireSchema(t)
 	if err := wireSchema.Validate(body); err != nil {
 		t.Fatalf("blocked result fixture does not fit the generated wire schema: %v", err)
 	}
@@ -215,6 +206,22 @@ func TestShippedDecisionPolicyCanTimeOut(t *testing.T) {
 		t.Errorf("generated wire contract must describe the conditional fixed cancel default outside the agent options; default_option: %q, options[].id: %q",
 			defaultRule, idRule)
 	}
+}
+
+func researchWireSchema(t *testing.T) (map[string]any, *jsonschema.Schema) {
+	t.Helper()
+	wire := schemaJSON(t, filepath.Join("wire", "result.research.v1.json"))
+	const wireID = "https://faro.invalid/wire/result.research.v1.json"
+	compiler := jsonschema.NewCompiler()
+	compiler.AssertFormat()
+	if err := compiler.AddResource(wireID, wire); err != nil {
+		t.Fatal(err)
+	}
+	schema, err := compiler.Compile(wireID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wire, schema
 }
 
 func TestGeneratorRejectsUnsafeTimedDefaults(t *testing.T) {

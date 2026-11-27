@@ -277,6 +277,11 @@ The oracle (`oracle_test.go`) runs after **every** transition of every test: rej
 - **AC-3** A gap in the loaded attempt sequence makes Apply return an error with empty output. An older failed attempt cannot pin a retry to the wrong account. Detect a historical gap even when the waiting retry's immediate predecessor is present.
 - **AC-4** The generated research wire contract communicates that `decision_auto_default` permits the fixed `cancel` default outside the agent's offered options. A result matching the wire contract exercises the stopping timeout through core. With the policy disabled, the same unoffered default is invalid.
 
+### 3l acceptance criteria (review 0014)
+
+- **AC-1** A blocked result offering `continue research` with auto-default enabled and `default_option: "cancel"` is rejected by the agent-facing schema or opens a decision gate with that option and the fixed default.
+- **AC-2** Apply the same schema-to-core check to string constraints throughout the research result, including nested source, finding, and open-question fields, gate text and labels, and option IDs. Use one changed field per case and retain valid Unicode, Markdown, and gate-boundary controls.
+
 ## Expected to fail until step 3h
 Measured at `23ef903` (implementation `1dd44e3`) with `go test ./acceptance/step3/`:
 
