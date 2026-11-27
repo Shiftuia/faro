@@ -14,3 +14,20 @@ Pin rule 1, including the shipped `continue research` case: either the schema re
 
 ## Part 2: implementer (Gemini 4 Neon). Do not edit `acceptance/`.
 Implement items 1–3. Add fix-log rows. Run `go clean -testcache`, then `make check` three times. Commit and push.
+
+## Amendment (orchestrator, after Neon was blocked)
+Rule 1 as written cannot be done. The wire profile (ADR-0003 §4, NFR-19, `acceptance/step1/schema_rules_test.go`) forbids `minLength`, `maxLength`, `pattern`, `not` and custom formats in `contracts/wire/`. Most core constraints therefore cannot live in the wire schema. The profile stays as it is. Replace rule 1 with:
+
+**1'. One table, two outputs.** `internal/contractgen` holds one table of the constraints core enforces on agent-supplied values: key rule, lengths, no control characters, reserved ids.
+- The table generates the core validators.
+- The same table generates the matching sentence in the wire schema's `description`, so the agent is told every rule core enforces.
+- The full schema (`contracts/result.research.v1.json`, validated through `contract/decode`) carries what that profile allows.
+
+A violation stays `invalid_output`, which is a loud failure (D-107).
+
+Acceptance checks:
+- (a) every table entry appears in the generated wire description;
+- (b) core enforces every table entry;
+- (c) no core check on these fields exists outside the table.
+
+It must not require the bare wire schema to reject values it cannot express. Part 1 replaces `TestAgentFacingResearchSchemaMatchesCore` accordingly.
