@@ -1,0 +1,655 @@
+# Decision log
+
+The one place to find **what was decided, when, by whom, and why** in faro. Newest first, grouped by phase; numbers are chronological (D-001 is the oldest). Entries link to their source and never copy it. "orchestrator" is Randy. Plan of record: `~/second-brain/areas/self-hosted-services/shuffler-v2-plan.md` ("Журнал решений"); night notes: `~/agent-workspace/plans/shuffler-reset/morning-2026-11-27.md`. hostres-only decisions (for example FR-32, Dima, 2026-11-27) live in hostres, not here.
+
+Rule: every new decision gets a D-NNN entry here in the same commit (AGENTS.md).
+
+## Ф3 implementation (2026-11-27)
+
+### D-092 Decision log and status page
+- Date: 2026-11-27 · Decided by: orchestrator
+- Decision: decisions go in `docs/decisions.md` (D-NNN, in the same commit); `docs/status.md` is updated on every merge to main.
+- Why: no single place said what was decided, when and by whom. Rejected: decisions only in briefs, fix logs and the vault.
+- Source: [plan/docs-decisions.md](../plan/docs-decisions.md)
+- Status: active
+
+### D-091 Step 3: `worktype` loader outside core, accepted test defaults
+- Date: 2026-11-27 · Decided by: claude-opus-5-5 (accepted by orchestrator)
+- Decision: the work-type loader is package `worktype` (strict decode); core gets `core/graph.New(contract.WorkType)`. Also the ladder readings, the settle rule (a terminal view is kept), unknown input = Go error, and `gate.v1 answer.extend_budget_s`.
+- Why: core may not import `encoding/json` or the validator. Rejected: loader inside core.
+- Source: `acceptance/step3/REPORT.md` and `plan/f3-03b-implement.md` on branch `f3-step3`; commits 8970d1b, 5b1b3ba, 9b1c35e
+- Status: pending implementation (implemented on `f3-step3`, in review)
+
+### D-090 staticcheck QF1001 stays enabled
+- Date: 2026-11-27 · Decided by: orchestrator
+- Decision: the temporary `-QF1001` exclusion is removed; hits are fixed in code (3d) and in the step-3 tests (3c).
+- Why: not recorded.
+- Source: `plan/f3-03d-lint.md` on branch `f3-step3`; commits 9b1c35e, 9d8dae8
+- Status: pending implementation (on `f3-step3`, in review)
+
+### D-089 hostres is Linux-only; a Mac faro worker runs on faro slots
+- Date: 2026-11-27 · Decided by: Dima
+- Decision: hostres Ф2 supports Linux only; until a separate phase, a macOS faro worker uses faro's own slots, without hostres.
+- Why: the Darwin boot clock and /proc differ, so support would be a second implementation (hostres review 0008, R4-10).
+- Source: plan of record log 27.11; morning note 27.11; [ADR-0001 §Later Ф6](adr/0001-faro-architecture.md)
+- Status: active (Ф6 remote workers pending implementation)
+
+### D-088 No regex-valued lint exclusions
+- Date: 2026-11-27 · Decided by: claude-opus-5-5 (review 0006, accepted by orchestrator)
+- Decision: `.golangci.yml` has no `exclusions.rules` with `path`/`text`; the acceptance `yaml.Kind` switch became exhaustive instead.
+- Why: those values are regexes (NFR-19). Rejected: a scoped exclusion for the test file (1d).
+- Source: [review 0006 R2-2](reviews/0006-f3-step1-fix-verification.md); [ADR-0005 §2](adr/0005-codegen.md); commits a6413a9, 9d2f5ef
+- Status: active
+
+### D-087 Endpoint format `faro-endpoint` on disk, no in-memory schema rewrite
+- Date: 2026-11-27 · Decided by: claude-opus-5-5 (review 0006, accepted by orchestrator)
+- Decision: `common.v1#/$defs/endpoint` carries `format: faro-endpoint` (`unix:///abs/path` or `http://host:port`); the decoder compiles the schemas on disk; `decode.SchemaDocuments()` exposes them.
+- Why: the in-memory rewrite (1d, R1-4) made the schema and the decoder disagree (NFR-2).
+- Source: [review 0005 R1-4](reviews/0005-f3-step1-code-review.md), [review 0006 R2-1](reviews/0006-f3-step1-fix-verification.md); [ADR-0005 §2](adr/0005-codegen.md); 9d2f5ef
+- Status: active
+
+### D-086 Core `time` allowlist excludes the Local zone
+- Date: 2026-11-27 · Decided by: gpt-6.2-astra and claude-opus-5-5 (reviews 0005, 0006; accepted by orchestrator)
+- Decision: core may not call `LoadLocation`, `Unix*`, `Parse` or any `.Local`; `Date`/`ParseInLocation` only with `time.UTC`. Checked symbol by symbol.
+- Why: these read `$TZ` or `/etc/localtime`, so output becomes host-dependent (NFR-6, NFR-8, NFR-12).
+- Source: review 0005 R1-9, review 0006 R2-3; `acceptance/step1/REPORT.md` (1e); a6413a9
+- Status: active
+
+### D-085 Exact decimals for every schema `number`
+- Date: 2026-11-27 · Decided by: gpt-6.2-astra (review 0005, accepted by orchestrator)
+- Decision: every `"type": "number"` maps to `contract.Decimal`, a named string that keeps the validated literal; `1e400` is preserved exactly, not rejected. Mapping is by schema type, not Go name.
+- Why: `float64` rounds `2^53+1` and fails on `1e400`.
+- Source: review 0005 R1-1, review 0006 R2-4/R2-6; [ADR-0005 §2, Alternatives](adr/0005-codegen.md); 89ccfae, 9d2f5ef
+- Status: active
+
+### D-084 Strict lint and generation checks from review 0005
+- Date: 2026-11-27 · Decided by: gpt-6.2-astra (review 0005, accepted by orchestrator)
+- Decision: `exhaustive` with `default-signifies-exhaustive: false`; the kind→payload registry is generated and fails on mismatch; `check.sh` fails on untracked generated output (`_test.go` exempt); `api.v1.yaml` is parsed with yaml.v3; one signed `int64` def for `exit_code`.
+- Why: a `default` hid new enum values, a hand-written registry compiled with wrong types, and a missing generated file passed CI.
+- Source: review 0005 R1-2, R1-5–R1-8, review 0006 R2-11; [plan/f3-01d-fix-log.md](../plan/f3-01d-fix-log.md); 89ccfae
+- Status: active
+
+### D-083 Date-time and config defaults
+- Date: 2026-11-27 · Decided by: claude-opus-5-5 (1c test defaults, accepted by orchestrator)
+- Decision: date-time needs upper-case `T` and `Z` and years 0001–9999; `hostres.session_ttl_s` is optional with default 300; no required property carries a default.
+- Why: Go accepted year `0000`, which the old checker rejected; a default on a required property is dead.
+- Source: review 0005 R1-14; `acceptance/step1/REPORT.md` (1c); 89ccfae
+- Status: active
+
+### D-082 hostres checkout drift is a skip at HEAD
+- Date: 2026-11-27 · Decided by: orchestrator
+- Decision: an offline pin test, plus `TestHostresCheckoutDrift` when `~/dev/hostres` exists: a difference at the pinned commit fails; drift at HEAD skips with a message.
+- Why: keep the old checker's signal without turning faro CI red when hostres moves on.
+- Source: review 0005 R1-12; [plan/f3-01c-acceptance-amend.md](../plan/f3-01c-acceptance-amend.md); [ADR-0003 §11](adr/0003-contracts-and-codegen.md)
+- Status: active
+
+### D-081 Pin hostres `9b0b43d`; `wait_timeout_s` is an explicit `null`
+- Date: 2026-11-27 · Decided by: gpt-6.2-astra (review 0005 R1-3, accepted by orchestrator)
+- Decision: `hostres_lease_request` keeps `required: ["wait_timeout_s"]`; hostres step 3k fixed its generator to marshal `null`; faro re-pinned to `9b0b43d`.
+- Why: dropping `required` changed faro's wire contract. Rejected: an optional field.
+- Source: review 0005 R1-3; [ADR-0005 §2](adr/0005-codegen.md); `contracts/hostres/PIN.json`; c0e0bd3, bd870b1, 89ccfae
+- Status: active (supersedes the pins of D-076 and D-078)
+
+### D-080 Contract code generation reuses hostres ADR-0003
+- Date: 2026-11-27 · Decided by: gemini-4-neon (accepted by orchestrator)
+- Decision: go-jsonschema `--only-models` via the `tool` directive, jsonschema/v6 compiled at `init()`, strict single-pass decoding; models in `contract`, decoding and registry in `contract/decode`.
+- Why: one design for both services. Rejected: hand-written models, registry or validator (NFR-2).
+- Source: [ADR-0005](adr/0005-codegen.md); [plan/f3-01b-implement.md](../plan/f3-01b-implement.md); 3c5e7e5
+- Status: active
+
+### D-079 No `fmt` or `encoding/json` in `contract` or core
+- Date: 2026-11-27 · Decided by: claude-opus-5-5 (1a tests, accepted by orchestrator)
+- Decision: the closures of `contract` and `core/...` exclude `fmt`, `encoding/json`, `reflect`, `os`, `io/fs`, `net`, `regexp` and rand; raw payloads are `any` or typed unions; errors use `errors` and `strconv`.
+- Why: `fmt` and `encoding/json` pull in `os`, `io/fs` and `reflect` (NFR-6).
+- Source: `acceptance/step1/REPORT.md` open points 2–3; [ADR-0001 §1](adr/0001-faro-architecture.md)
+- Status: active
+
+### D-078 hostres `$id`s map to the `contractv1/types` leaf
+- Date: 2026-11-27 · Decided by: orchestrator
+- Decision: faro's generated types use `github.com/Shiftuia/hostres/contractv1/types` (closure: `enum`, `types`); only `contract/decode` may import `contractv1`. Pin `5c7331f` at the time.
+- Why: `contractv1` pulls `os`, `net/url`, `regexp` and jsonschema into core (raised in 1a).
+- Source: [plan/f3-01a2-repin-leaf.md](../plan/f3-01a2-repin-leaf.md); [ADR-0005 Alternatives](adr/0005-codegen.md); 5b5fd45
+- Status: active (pin superseded by D-081)
+
+### D-077 Step tests live on the step branch; parallel runs use worktrees
+- Date: 2026-11-27 · Decided by: orchestrator
+- Decision: acceptance tests are committed on the step branch and merge into main only with the implementation; parallel runs each get their own git worktree.
+- Why: main must not go red; uncommitted tests of one step broke `make check` of another in a shared checkout.
+- Source: morning note 27.11 (hostres 2a/3a lessons); [plan/f3-01a-acceptance.md](../plan/f3-01a-acceptance.md)
+- Status: active
+
+### D-076 Re-pin hostres to `e575bf7` in Ф3 step 1
+- Date: 2026-11-27 · Decided by: orchestrator
+- Decision: step 1 re-pins hostres from `a7876d2` to `e575bf7` (`format: uuidv7` on broker ids, integer `maximum`s, required `ttl_s`).
+- Why: hostres contracts changed after faro's design pin.
+- Source: [plan/f3-01a-acceptance.md](../plan/f3-01a-acceptance.md); morning note 27.11; be2ce06
+- Status: superseded by D-078, D-081
+
+### D-075 Schema validator, not hand-written rules (hostres lessons are binding)
+- Date: 2026-11-27 · Decided by: orchestrator
+- Decision: decoding uses a JSON Schema validator (jsonschema/v6, refusing regexp engine), one `UseNumber` tree, duplicate-key and UTF-8 rejection, a lowerable 1 MiB cap, 32-byte numbers, 256-byte errors, `maximum` on every integer, `uuidv7` ids.
+- Why: hostres review 0005 found hand-copied rules drifting from the schemas (7 majors). Alternative offered: a check generator from schemas, about +1 step.
+- Source: morning note 27.11; [plan/f3-01a-acceptance.md](../plan/f3-01a-acceptance.md); [ADR-0005 §1](adr/0005-codegen.md)
+- Status: active
+
+## Ф1 design, steps 01–07 (2026-11-26)
+
+### D-074 Ф3 is 14 implementation runs, gated per hostres step
+- Date: 2026-11-26 · Decided by: orchestrator (default, Q16)
+- Decision: 14 one-run steps plus 14 acceptance runs, the HQ panel and 10 real tasks; each step gates on the hostres Ф2 step it needs (H1, H3, H4, H5); a scenario belongs to the step that delivers its last piece; step 14 reruns all.
+- Why: the old step 9 was two runs. Rejected: split 7 and 8 now (16 runs); merge back to 8–10 (1.5–2.5× overrun).
+- Source: [phase-3-slice](phase-3-slice.md); [review 0004 V-15, V-16](reviews/0004-step06-diff-verification.md); [plan/07-fix-log.md](../plan/07-fix-log.md); b082dae
+- Status: active (supersedes D-051, D-064)
+
+### D-073 A recorded cancel wins at the task boundary
+- Date: 2026-11-26 · Decided by: orchestrator (default, Q18)
+- Decision: at `stage_run.ended`, a run with `stop_cause = cancel` or `pending_intent = cancel` stores its actual result, and the task becomes `cancelled` with no successor, retry or gate.
+- Why: a cancel means "stop this task". Rejected: a result in grace still advances the task (the race decides the outcome).
+- Source: [review 0004 V-11](reviews/0004-step06-diff-verification.md); [ADR-0002 §3](adr/0002-task-store.md); open-questions Q18
+- Status: pending implementation (core part on `f3-step3`)
+
+### D-072 The start claim re-checks run state atomically
+- Date: 2026-11-26 · Decided by: claude-opus-5-5 (accepted by orchestrator)
+- Decision: `ClaimCommandAttempt` of a start_job updates only if the run is `starting`/`running` and has no stop_job, in one statement.
+- Why: it also covers a `dispatched` start_job re-claimed after a crash. Rejected: cancel a pending start in the cancel transaction.
+- Source: review 0004 V-10; [ADR-0001 §3](adr/0001-faro-architecture.md); [plan/07-report.md](../plan/07-report.md)
+- Status: pending implementation (Ф3 step 6)
+
+### D-071 The deliver job carries the research result
+- Date: 2026-11-26 · Decided by: claude-opus-5-5 (accepted by orchestrator)
+- Decision: `job.v1` deliver carries `source_stage_run_id` and the validated `research` result from `stage_runs.result_json`, not a run-dir path.
+- Why: the result is stored forever, so GC needs no look-ahead. Rejected: GC keeps `result.json` while a delivery may need it.
+- Source: review 0004 V-9; [ADR-0004 §6](adr/0004-agent-runs.md); [plan/07-report.md](../plan/07-report.md)
+- Status: pending implementation (Ф3 step 11)
+
+### D-070 One push intent per logical delivery
+- Date: 2026-11-26 · Decided by: orchestrator
+- Decision: `intent.json` lives in a per-task `delivery_dir` shared by every deliver attempt; the first resolved path is never re-derived.
+- Why: a retry could otherwise pick a different note path (V-14).
+- Source: review 0004 V-14; [ADR-0001 §13](adr/0001-faro-architecture.md); [ADR-0004 §1](adr/0004-agent-runs.md)
+- Status: pending implementation (Ф3 step 11)
+
+### D-069 Resolve the lease before reporting `started`
+- Date: 2026-11-26 · Decided by: claude-opus-5-5 (accepted by orchestrator)
+- Decision: stop and Recover resolve a `lease.json` without a lease id (replay in the live session, lookup by request in an ended one, never replay in a newer one) before `stage_run.started`.
+- Why: one ordering rule, no new schema. Rejected: a writer operation that binds the lease later.
+- Source: review 0004 V-3, V-4; [ADR-0001 §9](adr/0001-faro-architecture.md); [plan/07-report.md](../plan/07-report.md)
+- Status: pending implementation (Ф3 steps 7–8)
+
+### D-068 hostres history loss starts a new generation
+- Date: 2026-11-26 · Decided by: orchestrator
+- Decision: `410 cursor_unknown`, a lower rev, or a 404 for a recorded lease raises `history_gen`; the watcher re-reads every open lease, and `(gen, rev)` orders views.
+- Why: a hostres restore invalidates lease revisions (V-5).
+- Source: review 0004 V-5; [ADR-0001 §9](adr/0001-faro-architecture.md); [plan/07-fix-log.md](../plan/07-fix-log.md)
+- Status: pending implementation (Ф3 step 7)
+
+### D-067 Step 07 is the last design step
+- Date: 2026-11-26 · Decided by: orchestrator
+- Decision: every remaining finding becomes a fix plus a step-by-step scenario in `acceptance-scenarios.md`; from here fault-injection tests verify the design, with no paper review.
+- Why: three paper reviews kept finding recovery bugs in an ever larger design.
+- Source: [plan/07-close-v.md](../plan/07-close-v.md); [acceptance-scenarios](acceptance-scenarios.md)
+- Status: active
+
+### D-066 No more full design-review rounds
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: after step 06, Codex verifies only the diff, then Dima reviews, then Ф2/Ф3 start with acceptance tests (kill at any point) written by a separate model before code.
+- Why: the third review (Gemini) again found 6 blockers.
+- Source: plan of record log 26.11; [review 0004](reviews/0004-step06-diff-verification.md)
+- Status: active
+
+### D-065 Wait attribution in three buckets
+- Date: 2026-11-26 · Decided by: orchestrator (default, Q17)
+- Decision: a decision's wait split is `paused`, `retry_backoff`, `contention`, computed from durable rows; hostres keeps its own per-reason split.
+- Why: no pass-to-pass state in core (G-14). Rejected: per-reason contention with a persisted fold per waiter.
+- Source: [review 0003 G-14](reviews/0003-gemini-review.md); [ADR-0001 §2](adr/0001-faro-architecture.md); open-questions Q17
+- Status: pending implementation (Ф3 step 4)
+
+### D-064 Ф3 is 13 one-run steps
+- Date: 2026-11-26 · Decided by: orchestrator (default, Q16)
+- Decision: 13 steps of one run each; hostres Ф2 step 1 is a hard prerequisite.
+- Why: review 0003 measured a 1.5–2.5× overrun of the 8-run plan (G-17).
+- Source: [plan/06-fix-log.md](../plan/06-fix-log.md); 982e40b
+- Status: superseded by D-074
+
+### D-063 Ф4 deploy problems recorded, not designed
+- Date: 2026-11-26 · Decided by: orchestrator
+- Decision: Ф4 must solve (1) a stale deploy never downgrades production (`superseded`; the repo lease covers deploy and verify) and (2) self-deploy without a marker Catch-22.
+- Why: designing Ф4 deploy now would repeat the speculative-schema cost (G-7, G-16).
+- Source: [review 0003 G-7](reviews/0003-gemini-review.md); [ADR-0001 §Later](adr/0001-faro-architecture.md)
+- Status: pending implementation (Ф4)
+
+### D-062 Ф3 run fixes that changed the design (review 0003)
+- Date: 2026-11-26 · Decided by: gemini-4-neon (review 0003, accepted by orchestrator)
+- Decision: a retry derives the next run in the failure's transaction (G-5); exit 69 is `spawn_error`, never `lost` (G-6); fencing token = the admitting event's seq (G-8); GC by the `.faro-owner` of a terminal run (G-9).
+- Why: each closed a blocker or major; the rejected alternatives are in the ADRs' Alternatives sections.
+- Source: [plan/06-fix-log.md](../plan/06-fix-log.md); [ADR-0004 Alternatives](adr/0004-agent-runs.md); 3727ead
+- Status: pending implementation (Ф3 steps 3–8)
+
+### D-061 One stored lease projection from the terminal view
+- Date: 2026-11-26 · Decided by: gemini-4-neon (review 0003 G-10, accepted by orchestrator)
+- Decision: `hostres_lease` is the only stored projection; receipts are acted on, never stored; a hostres event is only a trigger to GET the view (V-2).
+- Why: settling stored receipts later raced. Rejected: storing receipts (step 05).
+- Source: review 0003 G-10, review 0004 V-2; [ADR-0001 §9, Alternatives](adr/0001-faro-architecture.md)
+- Status: pending implementation (Ф3 step 7)
+
+### D-060 Extra Ф3 cuts
+- Date: 2026-11-26 · Decided by: orchestrator (default, Q15)
+- Decision: drafts and edits, dependencies and `dependency_failed`, gate reminders, SSE, `/v1/routing`, `/v1/gates` go to Ф4; `artifacts`, `repo_leases`, `task_repos` fold into columns; several events merge (`stage_run.ended`, `command.finished`, `gate.closed`, `switch.set`).
+- Why: the 10 exit tasks are independent and watched by a polling HQ panel. Rejected: drafts and deps in Ф3 (about half a run).
+- Source: [plan/06-fix-log.md](../plan/06-fix-log.md); [ADR-0002 §Later](adr/0002-task-store.md); open-questions Q15
+- Status: active
+
+### D-059 Defer workspaces, comments and `report`; the manifest embeds the stage run
+- Date: 2026-11-26 · Decided by: orchestrator
+- Decision: `workspaces`, `remove_workspace`, `task_comments` and the `report` type go to Ф4; `run-manifest.v1` = `stage-run.v1` + `faro_revision`, `written_at`, `cli_home`.
+- Why: not needed by the Ф3 exit gate; the manifest duplicated 35 fields.
+- Source: [plan/06-cut-and-fix.md](../plan/06-cut-and-fix.md); [ADR-0004 §5](adr/0004-agent-runs.md)
+- Status: active
+
+### D-058 No timer table; deadlines live on their owners
+- Date: 2026-11-26 · Decided by: orchestrator
+- Decision: `timers` and `timer.fired` are deleted; deadlines are `gates.deadline`, `switches.expires_at`, `stage_runs.retry_after`, `outbox.not_before`.
+- Why: a second copy of each deadline was a cancellation hazard (G-5). Rejected: a timer table (steps 04–05).
+- Source: [ADR-0001 §2, Alternatives](adr/0001-faro-architecture.md); [plan/06-fix-log.md](../plan/06-fix-log.md)
+- Status: active
+
+### D-057 Cut first, then fix; later phases only as prose
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: `contracts/next/`, migrations 0002–0004, `db/queries/next/`, `config/work-types/next/` are deleted; Ф4–Ф6 exist as "Later" prose; each phase designs its contracts and one migration when it starts.
+- Why: every Ф3 fix had to be made four times and Ф3 got no safer (G-16). Rejected: keep `next/` and the patch file.
+- Source: [ADR-0003 §2](adr/0003-contracts-and-codegen.md); [review 0003 G-16](reviews/0003-gemini-review.md); plan of record log 26.11
+- Status: active (supersedes D-041)
+
+### D-056 CLI versions are pinned in automation's Ansible
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: agent CLI versions are pinned in Ansible: codex 0.172.0 first; claude, agy and opencode later, as faro tasks.
+- Why: gpt-6.2 models need a fresh codex CLI.
+- Source: plan of record log 26.11; `cli_untested_version` alert in [ADR-0001 §12](adr/0001-faro-architecture.md)
+- Status: active
+
+### D-055 Model roles for implementation
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: acceptance tests by Opus 5.5; code by Gemini 4 Neon via agy; reviews by Opus and Codex gpt-6.2-astra; mechanics by Sonnet 5.5. If Neon fails hostres, Opus writes faro's core.
+- Why: not recorded beyond lifting the Opus-only rule.
+- Source: plan of record log 26.11
+- Status: active (supersedes D-002)
+
+### D-054 Reviews by a different model family
+- Date: 2026-11-26 · Decided by: orchestrator
+- Decision: a review is always by another model family than the author; faro's review stage must enforce it.
+- Why: a same-family (Opus) reviewer missed all 6 blockers Codex found.
+- Source: plan of record log 26.11; [review 0002](reviews/0002-cross-model-review.md)
+- Status: active
+
+### D-053 Step 05 defaults accepted by Dima
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: ids derived from the input id; watchdogs inside `faro worker exec` (stop causes only `cancel`, `lease_lost`); worker intents in run-dir files; every stage, deliver included, under a hostres `light` lease.
+- Why: replay gives byte-equal output; a faro restart never kills an agent. Rejected: recorded allocations, engine timers, intents as events.
+- Source: [open-questions "Decided"](open-questions.md); [ADR-0001 §2, §6, Alternatives](adr/0001-faro-architecture.md); [plan/05-report.md](../plan/05-report.md)
+- Status: active
+
+### D-052 Self-deploy stops faro; deploy entrypoints are idempotent
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: self-deploy stops the daemon for backup, migration and verify (was Q14); repo deploy entrypoints must be idempotent per revision.
+- Why: nothing acknowledged after the backup is lost. Rejected: an online quiesce.
+- Source: [review 0002 X-8, X-9](reviews/0002-cross-model-review.md); [open-questions "Decided"](open-questions.md); plan of record log 26.11
+- Status: pending implementation (Ф4)
+
+### D-051 Ф3 in 8 runs, reordered
+- Date: 2026-11-26 · Decided by: orchestrator
+- Decision: Ф3 is 8 runs in the review's order; hostres Ф2 and its Go client precede the worker step.
+- Why: review 0002 X-20.
+- Source: [plan/05-xreview-fix.md](../plan/05-xreview-fix.md)
+- Status: superseded by D-064
+
+### D-050 Recovery contracts: intent, probe, one event
+- Date: 2026-11-26 · Decided by: orchestrator
+- Decision: every side effect has a durable intent written before it, a probe after an ambiguous outcome, and one resulting event; release-gate outcomes are step-by-step scenarios.
+- Why: review 0002 found lost or duplicated effects (X-1, X-2, X-7).
+- Source: [ADR-0001 §13](adr/0001-faro-architecture.md); [acceptance-scenarios](acceptance-scenarios.md); [plan/05-fix-log.md](../plan/05-fix-log.md)
+- Status: pending implementation (Ф3 steps 6–14)
+
+### D-049 Vendor hostres contracts, never mirror
+- Date: 2026-11-26 · Decided by: gpt-6.2-astra (review 0002 X-10, accepted by orchestrator)
+- Decision: `contracts/hostres/v1/` holds hostres's schemas byte for byte at `PIN.json`; faro `$ref`s what it sends and projects what it receives (`unknown` for new enum values).
+- Why: a mirror drifts; stored data stays valid when hostres adds a value.
+- Source: [ADR-0003 §11](adr/0003-contracts-and-codegen.md); [plan/05-fix-log.md](../plan/05-fix-log.md); 1f9b51a
+- Status: active
+
+### D-048 Align with hostres 05
+- Date: 2026-11-26 · Decided by: orchestrator
+- Decision: no child leases (a stage declares its whole need); every payload runs under `hostres exec` (exit 77 = denied); cancel by request = replay the stored request, then release; events keyed by broker id + event UUID, cursor committed with the import.
+- Why: hostres 05 removed nested leases and added the confirm fence.
+- Source: [plan/05-xreview-fix.md](../plan/05-xreview-fix.md); [ADR-0001 §9](adr/0001-faro-architecture.md)
+- Status: pending implementation (Ф3 steps 7–8)
+
+### D-047 Invocations are the only usage record
+- Date: 2026-11-26 · Decided by: orchestrator
+- Decision: agent usage lives only on `invocations`; run and task totals are sums.
+- Why: run-level copies disagreed (X-19).
+- Source: [review 0002 X-19](reviews/0002-cross-model-review.md); [ADR-0001 §12](adr/0001-faro-architecture.md)
+- Status: active
+
+### D-046 Quota-aware routing waits for Ф4
+- Date: 2026-11-26 · Decided by: orchestrator (default, Q13)
+- Decision: Ф3 runs one claude account with Opus and no pools; a `limit` waits until the reset time.
+- Why: pools need two tables, a collector and `/v1/routing`, useful only with Fable or codex.
+- Source: open-questions Q13; [ADR-0001 §7](adr/0001-faro-architecture.md)
+- Status: active
+
+### D-045 A verified rollback ends `done(rolled_back)`
+- Date: 2026-11-26 · Decided by: orchestrator (default, Q12)
+- Decision: after a verified rollback the task is `done(rolled_back)`.
+- Why: the code landed, so children proceed. Rejected: `failed(rolled_back)`, which blocks children.
+- Source: open-questions Q12; [review 0001 F-12](reviews/0001-design-review.md)
+- Status: pending implementation (Ф4)
+
+### D-044 Discord notifications and the wall budget are in Ф3
+- Date: 2026-11-26 · Decided by: orchestrator (default, Q11)
+- Decision: gates and alerts notify Discord, and the wall budget (FR-38) runs, in Ф3.
+- Why: the 10 real tasks need gates seen without polling; a looping agent has no other watchdog.
+- Source: open-questions Q11; [phase-3-slice](phase-3-slice.md) steps 9, 13
+- Status: pending implementation (Ф3 steps 9, 13)
+
+### D-043 A lost lease stops the run
+- Date: 2026-11-26 · Decided by: orchestrator (default, Q10)
+- Decision: a run whose hostres lease is lost is stopped (`lease_lost`) and resumed under a new lease.
+- Why: the host never runs unaccounted work. Rejected: review 0001's "let it finish".
+- Source: open-questions Q10; [review 0001 F-23](reviews/0001-design-review.md); [ADR-0001 §5](adr/0001-faro-architecture.md)
+- Status: pending implementation (Ф3 steps 3, 8)
+
+### D-042 The `regexp` ban covers faro's own packages
+- Date: 2026-11-26 · Decided by: orchestrator (default, Q9)
+- Decision: the lint covers every faro package, tests included; third-party code (the schema validator, drivers) may use `regexp` internally.
+- Why: no schema uses `pattern`, so no regex is evaluated. Rejected: banning such dependencies (several hundred lines of own checks).
+- Source: open-questions Q9; morning note 27.11 (same answer for hostres)
+- Status: active
+
+### D-041 Future-phase schemas in `contracts/next/`
+- Date: 2026-11-26 · Decided by: orchestrator (review 0001 F-32 default)
+- Decision: Ф4–Ф6 schemas live in `contracts/next/` with a phase patch file; migrations split by phase.
+- Why: keep Ф3 code free of later values.
+- Source: [plan/04-fix-log.md](../plan/04-fix-log.md) F-32; f0963dd
+- Status: superseded by D-057
+
+### D-040 Every enum column is a `CHECK`
+- Date: 2026-11-26 · Decided by: orchestrator
+- Decision: every enum column has a `CHECK (col IN (…))` with an `-- enum:` marker; a later phase widens it by the SQLite table rebuild.
+- Why: the step 02 brief requires it. Rejected: lookup tables for high-churn enums (F-32 part 3).
+- Source: [ADR-0003 §10](adr/0003-contracts-and-codegen.md); [plan/04-fix-log.md](../plan/04-fix-log.md) F-32
+- Status: active
+
+### D-039 Pure core: inputs versus derived events
+- Date: 2026-11-26 · Decided by: claude-opus-5-5 (review 0001 F-17, accepted by orchestrator)
+- Decision: `Apply(state, input, ids) → (state, derived, commands)` and `Schedule(snapshot) → decisions`; input and derived kinds are disjoint (`x-faro-origin`); one owner per column group.
+- Why: blocker F-17: decisions and events had several writers.
+- Source: [review 0001 F-17](reviews/0001-design-review.md); [ADR-0001 §2](adr/0001-faro-architecture.md)
+- Status: pending implementation (Ф3 steps 3–4)
+
+### D-038 Claude and sandbox spikes with recorded fallbacks
+- Date: 2026-11-26 · Decided by: orchestrator (review 0001 F-24, F-34 defaults)
+- Decision: a Ф3 spike checks `stream-json` + `--json-schema` + `--resume` (fallback: `--output-format json` per invocation) and the user-unit sandbox (fallback: allowlist, docker shim, post-run checks, `sandbox: degraded`); rate-limit shapes come from v1 logs.
+- Why: the flag combinations faro needs are undocumented.
+- Source: [ADR-0004 §3, §7](adr/0004-agent-runs.md); [plan/04-fix.md](../plan/04-fix.md)
+- Status: pending implementation (Ф3 step 2)
+
+### D-037 One `research` declaration with aliases
+- Date: 2026-11-26 · Decided by: orchestrator (review 0001 F-6 default)
+- Decision: one `research` work type; `research.repo`, `research.multi`, `research.web` are intake aliases with fixed repo counts and options.
+- Why: the three declarations differed only by workspace and options.
+- Source: [review 0001 F-6](reviews/0001-design-review.md); [ADR-0002 §5](adr/0002-task-store.md)
+- Status: active
+
+### D-036 The worker acquires the hostres lease
+- Date: 2026-11-26 · Decided by: orchestrator (review 0001 F-2 default)
+- Decision: `Worker.Prepare` submits the lease and reports it in `stage_run.started`; core emits no lease commands.
+- Why: a hostres wait can last hours and would break per-host hostres in Ф6. Rejected: lease acquisition as outbox commands.
+- Source: [ADR-0001 §9, Alternatives](adr/0001-faro-architecture.md); [plan/04-fix-log.md](../plan/04-fix-log.md) F-2
+- Status: pending implementation (Ф3 step 8)
+
+### D-035 hostres client side per `client-integration.md` §1
+- Date: 2026-11-26 · Decided by: orchestrator (accepted hostres defaults)
+- Decision: faro session TTL 300 s, secret in a 0600 file, lease id known at enqueue, fence = lease seq, contract `hostres.v1`; hostres alerts reach faro via `/v1/events` from Ф3; FIFO by lease seq within a class.
+- Why: hostres H-29 lists what faro must change.
+- Source: [plan/04-fix.md](../plan/04-fix.md) addendum; [open-questions "Decided"](open-questions.md); [ADR-0001 §9](adr/0001-faro-architecture.md)
+- Status: active
+
+### D-034 Agent session capture: hooks only
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: Ф3 keeps raw stdout/stderr per invocation, a transcript pointer (no copy), `run-manifest.v1`, per-invocation usage, CLIs on the account home; raw logs ≥ 30 days, manifests forever, never served. No unified format now.
+- Why: the raw corpus doubles as the NFR-18 replay set; a normaliser can come later from real data.
+- Source: plan of record log 26.11; [ADR-0004 §5](adr/0004-agent-runs.md)
+- Status: pending implementation (Ф3 steps 8–9)
+
+### D-033 Observability is first-class
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: structured logs and retention, tokens, cost, run and wait time per reason, lease telemetry, `/health` and alerts, built on the event log and read queries.
+- Why: Dima's request.
+- Source: plan of record log 26.11; [ADR-0001 §12](adr/0001-faro-architecture.md)
+- Status: pending implementation (Ф3 steps 12–13)
+
+### D-032 No borrow, no yield
+- Date: 2026-11-26 · Decided by: Dima + orchestrator
+- Decision: hostres classes are queue order only; borrow, GPU yield and the 5-minute start guarantee leave hostres v1; faro removes every yield dependency.
+- Why: interactivity is not the main requirement now; do not over-engineer.
+- Source: plan of record log 26.11; [ADR-0001 §9](adr/0001-faro-architecture.md); [plan/04-fix-log.md](../plan/04-fix-log.md) decision 7
+- Status: active
+
+### D-031 Identity ids are UUIDv7; order is writer seq
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: every id is UUIDv7 (`format: uuid`, since Ф3 step 1 `uuidv7`), generated outside the core; order, cursors and fencing use the writer's integer seq; unit names use 32 hex digits.
+- Why: removes every need for `pattern` on ids (hostres lesson H-1).
+- Source: plan of record log 26.11; [ADR-0001 §2](adr/0001-faro-architecture.md); [plan/04-fix.md](../plan/04-fix.md) decision 2
+- Status: active
+
+### D-030 No regex anywhere
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: no `regexp` import in the module, tests included, and no `pattern`/`patternProperties` in any schema; any regex needs Dima's approval. The same day's earlier allowance of `pattern` for id formats was withdrawn.
+- Why: v1 decided from prose with ~40 regexes.
+- Source: plan of record log 26.11; [ADR-0003 §3](adr/0003-contracts-and-codegen.md); NFR-19; AGENTS.md
+- Status: active
+
+### D-029 Quota pools per model
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: pools get `applies_to` (models or families); a candidate is eligible only if every applicable pool is above its reserve; `/v1/routing` and HQ show remaining, reset and reserve per account × pool.
+- Why: per-model limits inside one CLI (Claude Fable, agy Gemini Pro) were not modelled.
+- Source: plan of record log 26.11; [plan/04-fix.md](../plan/04-fix.md) decision 4; [ADR-0001 §Later](adr/0001-faro-architecture.md)
+- Status: pending implementation (Ф4, see D-046)
+
+### D-028 Step 02 Ф4 defaults
+- Date: 2026-11-26 · Decided by: claude-opus-5-5 (accepted by orchestrator)
+- Decision: repo contract file `faro-contract.toml`; `loop_exhausted` accept → integrate with a reason; `dependency_failed` wait → park.
+- Why: v1's `repo-contract.toml` must stay readable; a "wait" on a terminal parent never ends.
+- Source: [plan/02-report.md](../plan/02-report.md); [plan/03-review.md](../plan/03-review.md)
+- Status: pending implementation (Ф4 redesigns them, D-057)
+
+### D-027 Generators and two schema profiles
+- Date: 2026-11-26 · Decided by: claude-opus-5-5 (accepted by orchestrator)
+- Decision: full draft 2020-12 for records, events and API; agent outputs use the Claude ∩ OpenAI subset with stripped wire copies; go-jsonschema, jsonschema/v6, json-schema-to-typescript; generated code is committed.
+- Why: per-kind payload validation stays fail-closed. Rejected: one agent profile for all, `oneOf` unions, Protobuf/CUE, hand-written types.
+- Source: [ADR-0003 §4, §7](adr/0003-contracts-and-codegen.md); b7d977c
+- Status: active
+
+### D-026 HQ Agents tab moves to faro in Ф5
+- Date: 2026-11-26 · Decided by: orchestrator
+- Decision: the HQ Agents tab switches wholly to faro `/v1` in Ф5; its Kanban and shuffler parts are removed; the tab name is Dima's call at the HQ review.
+- Why: not recorded.
+- Source: plan of record log 26.11
+- Status: pending implementation (Ф5)
+
+### D-025 Stable pool ids from the usage collector
+- Date: 2026-11-26 · Decided by: orchestrator
+- Decision: automation's usage collector gets a stable id per window as an adjacent Ф4 step; faro models `pool_id` as an opaque string.
+- Why: v1 matched windows by label (the N1 root cause).
+- Source: [plan/01-report.md](../plan/01-report.md) item 4; [plan/02-contracts.md](../plan/02-contracts.md)
+- Status: pending implementation (Ф4)
+
+### D-024 Minimal HQ read-only tasks panel in Ф3
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: an adjacent HQ step builds a read-only tasks panel on `/v1` in Ф3.
+- Why: HQ is Dima's only UI; without it he reviews the 10 research tasks only through Randy and the CLI.
+- Source: [plan/01-report.md](../plan/01-report.md) item 5; plan of record log 26.11
+- Status: pending implementation (after Ф3 step 12)
+
+### D-023 Roles through a config bridge
+- Date: 2026-11-26 · Decided by: orchestrator (Q8)
+- Decision: permission ceiling, default model and work types come from `[roles.<id>]`; an agent-skills step before Ф4 adds them to `role.yaml`, plus a `researcher` role.
+- Why: `role.yaml` v1 lacks these fields.
+- Source: [plan/02-contracts.md](../plan/02-contracts.md); [ADR-0001 §8](adr/0001-faro-architecture.md)
+- Status: pending implementation (Ф3 step 5)
+
+### D-022 Intake while paused is accepted and queued
+- Date: 2026-11-26 · Decided by: orchestrator (Q7)
+- Decision: a paused faro accepts and queues tasks with reason `paused`; `reject_if_paused` opts out.
+- Why: not recorded beyond the default.
+- Source: [plan/02-contracts.md](../plan/02-contracts.md); [ADR-0001 §10](adr/0001-faro-architecture.md)
+- Status: pending implementation (Ф3 step 6)
+
+### D-021 Self-deploy waits for zero active runs
+- Date: 2026-11-26 · Decided by: orchestrator (Q6)
+- Decision: self-deploy starts only with no active runs.
+- Why: not recorded beyond the default.
+- Source: [plan/02-contracts.md](../plan/02-contracts.md); [open-questions "Decided"](open-questions.md)
+- Status: pending implementation (Ф4)
+
+### D-020 Ф4 ships claude and codex; agy follows its fixtures
+- Date: 2026-11-26 · Decided by: orchestrator (Q5)
+- Decision: Ф4 runs claude and codex; agy joins in native `--json-schema` mode if its fixtures pass, else in file mode.
+- Why: agy 1.5.18 has `--json-schema` but is untested.
+- Source: [plan/02-contracts.md](../plan/02-contracts.md); [plan/04-fix.md](../plan/04-fix.md) decision 8; [ADR-0004 §Later](adr/0004-agent-runs.md)
+- Status: pending implementation (Ф4)
+
+### D-019 Gate answers from the CLI and Discord
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: gates are answered from the CLI and the Discord adapter; HQ answers later through `POST /v1/gates/{id}/answer` with an actor.
+- Why: not recorded.
+- Source: [plan/02-contracts.md](../plan/02-contracts.md); plan of record log 26.11; [ADR-0002 §5](adr/0002-task-store.md)
+- Status: pending implementation (Ф3 step 12)
+
+### D-018 A gate default applies by itself only if it stops
+- Date: 2026-11-26 · Decided by: orchestrator (Q3)
+- Decision: only stop or wait defaults apply at a deadline; approvals never auto-approve.
+- Why: not recorded beyond the default.
+- Source: [plan/02-contracts.md](../plan/02-contracts.md); [ADR-0002 §4](adr/0002-task-store.md)
+- Status: pending implementation (Ф3 steps 3–4)
+
+### D-017 Accounts ordered by weekly headroom
+- Date: 2026-11-26 · Decided by: orchestrator (Q2)
+- Decision: among eligible accounts, the highest remaining weekly headroom in % wins; ties go by config order.
+- Why: not recorded beyond the default.
+- Source: [plan/02-contracts.md](../plan/02-contracts.md)
+- Status: pending implementation (Ф4)
+
+### D-016 v1 runs no work while faro is built
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: v1 takes no work; all other work is paused; a repo's v1 work stays parked until it moves; no `reserved_external`.
+- Why: there is then no overlap of two executors on one host to model.
+- Source: [plan/02-contracts.md](../plan/02-contracts.md) Q1; plan of record log 26.11 and §10
+- Status: active
+
+### D-015 Step 01 baseline accepted
+- Date: 2026-11-26 · Decided by: claude-opus-5-5 (accepted by orchestrator)
+- Decision: task state and stage-run state are separate; waits are typed reasons, not states; `succeeded` = a valid typed result, `failed` = none, one retry ladder; every human stop is a typed gate; no triage, no auto-reclaim.
+- Why: v1 hid routing in triage and decided from prose.
+- Source: [ADR-0001 §5–§6](adr/0001-faro-architecture.md); [ADR-0002 §3–§4](adr/0002-task-store.md); [plan/01-report.md](../plan/01-report.md); 88dbe5a
+- Status: pending implementation (Ф3 step 3)
+
+## Plan of record (2026-11-26)
+
+### D-014 Stack
+- Date: 2026-11-26 · Decided by: Dima (Go), claude-opus-5-5 (details, accepted by orchestrator)
+- Decision: one static Go binary; SQLite WAL with a single writer; sqlc, goose; Go types from JSON Schema; `exhaustive`, depguard, forbidigo, go-arch-lint.
+- Why: static binary, exhaustiveness, agent iteration cost. Rejected: Python refactor, TypeScript, Rust, Postgres, Temporal/Restate/DBOS.
+- Source: [ADR-0001 §11, Alternatives](adr/0001-faro-architecture.md)
+- Status: active
+
+### D-013 Single writer, transactional outbox, pure core
+- Date: 2026-11-26 · Decided by: claude-opus-5-5 (accepted by orchestrator)
+- Decision: one engine loop writes; one input per transaction with its outbox rows; adapters are idempotent by command id; core has no IO, clock or filesystem.
+- Why: v1 kept facts in several stores and had a 38-module import cycle.
+- Source: [ADR-0001 §1–§3](adr/0001-faro-architecture.md); plan §5.3
+- Status: pending implementation (Ф3 steps 3–6)
+
+### D-012 How faro is built
+- Date: 2026-11-26 · Decided by: orchestrator
+- Decision: Randy runs `claude -p` sessions on briefs `plan/NN-*.md`; each returns schema JSON; Randy checks the AC and reports to Dima. Spec-lite, contracts before logic, acceptance tests from a separate run. v1 is not used to build faro.
+- Why: ready target tests cut agent regressions (TDAD: 1.8 % vs 6.1–9.9 %).
+- Source: plan of record log 26.11 and §8; AGENTS.md
+- Status: active
+
+### D-011 Name and repos
+- Date: 2026-11-26 · Decided by: orchestrator
+- Decision: v2 is **faro**; repos `~/dev/faro` and `~/dev/hostres` (GitHub Shiftuia, private).
+- Why: the faro shuffle is the perfectly deterministic riffle shuffle.
+- Source: plan of record log 26.11; README.md; 98d04a7
+- Status: active
+
+### D-010 Remote workers on any available machine
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: remote workers may be any available machine; the first scope is faro-run command stages.
+- Why: not recorded.
+- Source: plan of record log 26.11; [plan/01-report.md](../plan/01-report.md) item 9; [ADR-0001 §Later Ф6](adr/0001-faro-architecture.md)
+- Status: pending implementation (Ф6)
+
+### D-009 Roles are first-class
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: roles and profiles are mandatory; a role composes with a work type (effective permission = stage ∩ ceiling).
+- Why: not recorded.
+- Source: plan of record log 26.11; [ADR-0001 §8](adr/0001-faro-architecture.md)
+- Status: pending implementation (Ф3 steps 5, 9)
+
+### D-008 Multi-CLI, multi-subscription routing, simplified
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: keep routing across several CLIs and accounts, as an ordered most-specific `(work type × stage × tier) → candidates` table.
+- Why: not recorded beyond "keep, simplify".
+- Source: plan of record log 26.11; [ADR-0001 §7](adr/0001-faro-architecture.md)
+- Status: pending implementation (Ф3 one account; Ф4 full)
+
+### D-007 v1 is untouched
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: no R1–R3 fixes and no life-support card in v1; product cards are rewritten when their repo moves; the 3 shuffler-core cards are archived.
+- Why: not recorded.
+- Source: plan of record log 26.11 (§11 q6–q7)
+- Status: active
+
+### D-006 No preempt
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: preempt is not carried over; faro has no yield either.
+- Why: classes, borrow and hold were to replace it (borrow later deferred, D-032).
+- Source: plan of record log 26.11 (§11 q5); [ADR-0001 §9](adr/0001-faro-architecture.md)
+- Status: active
+
+### D-005 hostres is a separate, mandatory service
+- Date: 2026-11-26 · Decided by: Dima (separate repo proposed by orchestrator)
+- Decision: hostres is its own daemon and repo; faro cannot run work without it and has no off mode; without cgroups hostres runs in slots mode.
+- Why: three equal clients and its own contract version; no second code path.
+- Source: plan of record log 26.11 (§11 q3); [ADR-0001 §9, Consequences](adr/0001-faro-architecture.md)
+- Status: active
+
+### D-004 Own task store; Hermes Kanban becomes a read-only archive
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: faro owns tasks, gates and events in its SQLite DB; no hand-moved board; HQ is the only human UI.
+- Why: Kanban reclaims claims, routes to triage and cannot claim in faro's transaction. Rejected: a Kanban adapter, beads, Plane and others.
+- Source: [ADR-0002 §1, Alternatives](adr/0002-task-store.md); plan of record log 26.11
+- Status: pending implementation (Ф3; Kanban import Ф5)
+
+### D-003 Straight to v2
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: build v2 now, without waves or a shadow mode; v1 runs until v2 is ready, then each repo moves as its pause lifts.
+- Why: not recorded beyond the answer. Rejected: refactor v1 in Python.
+- Source: plan of record log 26.11 (§11 q1); [ADR-0001 Alternatives](adr/0001-faro-architecture.md)
+- Status: active
+
+### D-002 All shuffler work on Opus 5.5
+- Date: 2026-11-26 · Decided by: Dima
+- Decision: all shuffler work runs on Opus 5.5; on a quota limit, wait for the reset rather than change model.
+- Why: not recorded.
+- Source: plan of record log 26.11 and §10
+- Status: superseded by D-055
+
+### D-001 Fabro for ideas only
+- Date: 2026-11-26 · Decided by: Dima + orchestrator
+- Decision: Fabro is not the base; only its ideas are taken.
+- Why: see plan §4 ("fork or own").
+- Source: plan of record log 26.11
+- Status: active
