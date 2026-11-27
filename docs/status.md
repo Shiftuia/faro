@@ -28,6 +28,7 @@ Design (Ф1, steps 01–07, 2026-11-26): **done**. That took 7 runs, 3 design re
 Outside the 14 steps: the HQ read-only tasks panel (HQ repo, after step 12) and the 10 real research tasks (the Ф3 exit, after step 14). Both are not started.
 
 ## Now
+- **Step 3 reopened (27.11):** the Codex post-merge review [0010](reviews/0010-f3-step3-postmerge-review.md) found 9 majors and 4 minors, after two Opus verifications had accepted the step. A fix step `3i` comes on branch `f3-step3-fix` before step 4 starts.
 - **Step 3 merged** on 27.11. It brought `core/task`, `core/graph`, `worktype`, the generated gate-kind table and the five principles of review 0007. Its decisions are D-098…D-105, now active.
 - `make check` takes 12–15 s on a cold cache (3/3 green before the merge).
 - hostres prerequisites: H1 is done, and step 1 is pinned to hostres `9b0b43d`. H3 gates step 7, H4 gates step 8, and H5 gates steps 10 and 14. hostres tracks their state in its own `f2-step4` review.
