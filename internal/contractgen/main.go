@@ -208,7 +208,13 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if err := validateResearchConstraintTable(schemas); err != nil {
+		return err
+	}
 	if err := generateWireCopies(schemas, gateSpecs, autoDefaultOptions, filepath.Join("contracts", "wire")); err != nil {
+		return err
+	}
+	if err := writeResearchConstraintsCore(gateSpecs, filepath.Join("core", "task", "research_constraints_gen.go")); err != nil {
 		return err
 	}
 	payloadTypes, err := generateModels(schemas)
@@ -402,11 +408,13 @@ func generateWireCopies(
 		if af, ok := doc["x-faro-agent-facing"].(bool); !ok || !af {
 			continue
 		}
-		if err := checkAgentFacingDecisionQuestion(name, doc, gateSpecs, autoDefaultOptions); err != nil {
-			return err
-		}
 		keep[name] = true
-		stripped := stripWireSchema(doc, false)
+		stripped := stripWireSchema(doc, false).(map[string]any)
+		if name == "result.research.v1.json" {
+			if err := applyResearchConstraintsToWireSchema(stripped, gateSpecs, autoDefaultOptions); err != nil {
+				return err
+			}
+		}
 		data, err := json.MarshalIndent(stripped, "", "  ")
 		if err != nil {
 			return fmt.Errorf("marshal wire %s: %w", name, err)
@@ -426,70 +434,6 @@ func generateWireCopies(
 				return err
 			}
 		}
-	}
-	return nil
-}
-
-// checkAgentFacingDecisionQuestion enforces parity between the generated decision gate policy
-// (gate.v1 x-faro-gate-kinds.decision + common.v1 auto_default_option) and every agent-facing
-// result.* contract carrying $defs/question (step 3k, review 0013).
-func checkAgentFacingDecisionQuestion(
-	name string,
-	doc map[string]any,
-	gateSpecs []gateKindSpec,
-	autoDefaultOptions map[string]bool,
-) error {
-	defs, _ := doc["$defs"].(map[string]any)
-	q, ok := defs["question"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	var decisionSpec *gateKindSpec
-	for i := range gateSpecs {
-		if gateSpecs[i].Kind == "decision" {
-			decisionSpec = &gateSpecs[i]
-			break
-		}
-	}
-	if decisionSpec == nil {
-		return fmt.Errorf("%s: missing decision gate spec in gate.v1.json", name)
-	}
-	if !decisionSpec.AgentDefault {
-		return nil
-	}
-	fixedIDs := make([]string, 0, len(decisionSpec.FixedOptions))
-	autoIDs := make([]string, 0, len(decisionSpec.FixedOptions))
-	for _, fo := range decisionSpec.FixedOptions {
-		fixedIDs = append(fixedIDs, fo.ID)
-		if autoDefaultOptions[fo.ID] && fo.Effect == "cancel" && len(fo.Requires) == 0 {
-			autoIDs = append(autoIDs, fo.ID)
-		}
-	}
-	wantIDDesc := "Opaque option id; unique (semantic rule)."
-	if len(fixedIDs) > 0 {
-		wantIDDesc = "Opaque option id; unique and must not use reserved fixed gate option ids (" + strings.Join(fixedIDs, ", ") + ") (semantic rule)."
-	}
-	wantDefaultDesc := "One of options[].id (semantic rule)."
-	if len(autoIDs) > 0 {
-		joined := strings.Join(autoIDs, ", ")
-		wantDefaultDesc = "One of options[].id, or " + joined + " (without listing " + joined + " in options) when decision_auto_default is enabled (semantic rule)."
-	}
-	qProps, ok := q["properties"].(map[string]any)
-	if !ok {
-		return fmt.Errorf("%s: $defs/question missing properties", name)
-	}
-	optsObj, _ := qProps["options"].(map[string]any)
-	optItems, _ := optsObj["items"].(map[string]any)
-	optProps, _ := optItems["properties"].(map[string]any)
-	idObj, _ := optProps["id"].(map[string]any)
-	gotIDDesc, _ := idObj["description"].(string)
-	if gotIDDesc != wantIDDesc {
-		return fmt.Errorf("%s: $defs/question/properties/options/items/properties/id/description = %q, want %q (from gate.v1 x-faro-gate-kinds.decision)", name, gotIDDesc, wantIDDesc)
-	}
-	defObj, _ := qProps["default_option"].(map[string]any)
-	gotDefaultDesc, _ := defObj["description"].(string)
-	if gotDefaultDesc != wantDefaultDesc {
-		return fmt.Errorf("%s: $defs/question/properties/default_option/description = %q, want %q (from gate.v1 x-faro-gate-kinds.decision)", name, gotDefaultDesc, wantDefaultDesc)
 	}
 	return nil
 }

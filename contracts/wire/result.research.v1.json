@@ -4,7 +4,7 @@
       "additionalProperties": false,
       "properties": {
         "default_option": {
-          "description": "One of options[].id, or cancel (without listing cancel in options) when decision_auto_default is enabled (semantic rule).",
+          "description": "Must be one of options[].id, or cancel (without listing cancel in options) when decision_auto_default is enabled. Valid UTF-8 with no control characters (NUL, C0, DEL, C1; no tab, newline, or carriage return).",
           "type": "string"
         },
         "options": {
@@ -12,10 +12,11 @@
             "additionalProperties": false,
             "properties": {
               "id": {
-                "description": "Opaque option id; unique and must not use reserved fixed gate option ids (cancel) (semantic rule).",
+                "description": "Opaque option id. Length 1..64 Unicode characters. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) or ASCII whitespace. Must be unique and must not use reserved fixed gate option ids (cancel).",
                 "type": "string"
               },
               "label": {
+                "description": "Length 1..200 Unicode characters. Valid UTF-8 with no control characters (NUL, C0, DEL, C1; no tab, newline, or carriage return).",
                 "type": "string"
               }
             },
@@ -29,6 +30,7 @@
           "type": "array"
         },
         "text": {
+          "description": "Length 1..4000 Unicode characters. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r).",
           "type": "string"
         }
       },
@@ -44,7 +46,7 @@
   "description": "Routing key: status (done | blocked). done → deliver; the vault lane writes `document_md` with faro-generated front-matter. Agent-facing profile (contracts/README.md): the codegen wire copy (contracts/wire/, Ф3 codegen step) is what the CLI receives.",
   "properties": {
     "document_md": {
-      "description": "The full document body in markdown, without front-matter.",
+      "description": "The full document body in markdown, without front-matter. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r).",
       "type": "string"
     },
     "findings": {
@@ -60,9 +62,11 @@
             "type": "string"
           },
           "evidence": {
+            "description": "Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r).",
             "type": "string"
           },
           "finding": {
+            "description": "Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r).",
             "type": "string"
           }
         },
@@ -77,6 +81,7 @@
     },
     "open_questions": {
       "items": {
+        "description": "Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r).",
         "type": "string"
       },
       "type": "array"
@@ -107,9 +112,11 @@
             "type": "string"
           },
           "note": {
+            "description": "Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r).",
             "type": "string"
           },
           "ref": {
+            "description": "Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r).",
             "type": "string"
           }
         },
@@ -130,10 +137,11 @@
       "type": "string"
     },
     "summary": {
-      "description": "Two to five sentences; used in notifications.",
+      "description": "Two to five sentences; used in notifications. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r).",
       "type": "string"
     },
     "title": {
+      "description": "Valid UTF-8 with no control characters (NUL, C0, DEL, C1; no tab, newline, or carriage return).",
       "type": "string"
     }
   },

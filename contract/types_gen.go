@@ -2310,23 +2310,27 @@ const PriorityClassP2 PriorityClass = "p2"
 const PriorityClassP3 PriorityClass = "p3"
 
 type Question struct {
-	// One of options[].id, or cancel (without listing cancel in options) when
-	// decision_auto_default is enabled (semantic rule).
+	// Must be one of options[].id, or cancel (without listing cancel in options) when
+	// decision_auto_default is enabled. Valid UTF-8 with no control characters (NUL,
+	// C0, DEL, C1; no tab, newline, or carriage return).
 	DefaultOption string `json:"default_option"`
 
 	// Options corresponds to the JSON schema field "options".
 	Options []QuestionOptionsElem `json:"options"`
 
-	// Text corresponds to the JSON schema field "text".
+	// Length 1..4000 Unicode characters. Valid UTF-8 with no control characters (NUL,
+	// C0, DEL, C1) except tab (\t), newline (\n), and carriage return (\r).
 	Text string `json:"text"`
 }
 
 type QuestionOptionsElem struct {
-	// Opaque option id; unique and must not use reserved fixed gate option ids
-	// (cancel) (semantic rule).
+	// Opaque option id. Length 1..64 Unicode characters. Valid UTF-8 with no control
+	// characters (NUL, C0, DEL, C1) or ASCII whitespace. Must be unique and must not
+	// use reserved fixed gate option ids (cancel).
 	ID string `json:"id"`
 
-	// Label corresponds to the JSON schema field "label".
+	// Length 1..200 Unicode characters. Valid UTF-8 with no control characters (NUL,
+	// C0, DEL, C1; no tab, newline, or carriage return).
 	Label string `json:"label"`
 }
 
@@ -2467,7 +2471,9 @@ const ResourceClassLight ResourceClass = "light"
 // (contracts/README.md): the codegen wire copy (contracts/wire/, Ф3 codegen step)
 // is what the CLI receives.
 type ResultResearch struct {
-	// The full document body in markdown, without front-matter.
+	// The full document body in markdown, without front-matter. Valid UTF-8 with no
+	// control characters (NUL, C0, DEL, C1) except tab (\t), newline (\n), and
+	// carriage return (\r).
 	DocumentMD string `json:"document_md"`
 
 	// Findings corresponds to the JSON schema field "findings".
@@ -2485,10 +2491,13 @@ type ResultResearch struct {
 	// Status corresponds to the JSON schema field "status".
 	Status ResultResearchStatus `json:"status"`
 
-	// Two to five sentences; used in notifications.
+	// Two to five sentences; used in notifications. Valid UTF-8 with no control
+	// characters (NUL, C0, DEL, C1) except tab (\t), newline (\n), and carriage
+	// return (\r).
 	Summary string `json:"summary"`
 
-	// Title corresponds to the JSON schema field "title".
+	// Valid UTF-8 with no control characters (NUL, C0, DEL, C1; no tab, newline, or
+	// carriage return).
 	Title string `json:"title"`
 }
 
@@ -2496,10 +2505,12 @@ type ResultResearchFindingsElem struct {
 	// Confidence corresponds to the JSON schema field "confidence".
 	Confidence ResultResearchFindingsElemConfidence `json:"confidence"`
 
-	// Evidence corresponds to the JSON schema field "evidence".
+	// Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\t),
+	// newline (\n), and carriage return (\r).
 	Evidence string `json:"evidence"`
 
-	// Finding corresponds to the JSON schema field "finding".
+	// Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\t),
+	// newline (\n), and carriage return (\r).
 	Finding string `json:"finding"`
 }
 
@@ -2513,10 +2524,12 @@ type ResultResearchSourcesElem struct {
 	// Kind corresponds to the JSON schema field "kind".
 	Kind ResultResearchSourcesElemKind `json:"kind"`
 
-	// Note corresponds to the JSON schema field "note".
+	// Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\t),
+	// newline (\n), and carriage return (\r).
 	Note string `json:"note"`
 
-	// Ref corresponds to the JSON schema field "ref".
+	// Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\t),
+	// newline (\n), and carriage return (\r).
 	Ref string `json:"ref"`
 }
 

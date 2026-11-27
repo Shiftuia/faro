@@ -40,3 +40,4 @@ Outside the 14 steps: the HQ read-only tasks panel (HQ repo, after step 12) and 
    - make the failure-gate labels in the contract examples match the table.
 2. Step 2 (spikes) can run in parallel at any time; it needs nothing.
 3. Step 4 (`0004-core-queue-ops`) follows step 3. It must decide where the cpu and memory numbers of the `agent` and `light` profiles come from, because `lease_request` cannot be built without them (step-3 report, question 2).
+4. Store and engine carry-over (review 0012 R5-9, review 0014, step 4/5): fix the realistic `NextDeadline` sub-second comparison bug in `db/queries/queue.sql:33-43` — plain text `>` on mixed-precision RFC 3339 timestamps returns `NULL` for a retry 1 ns after a whole-second `now` (because `'.' < 'Z'` in ASCII).

@@ -878,14 +878,16 @@ func validateResearchResultBody(body map[string]any, allowFixedAutoDefault bool)
 		return errors.New("task: invalid result.research.v1 status")
 	}
 	titleStr, ok := body["title"].(string)
-	if !ok || !validAgentText(titleStr, false) {
+	if !ok || !validResearchTitle(titleStr) {
 		return errors.New("task: invalid result.research.v1 title")
 	}
-	for _, key := range []string{"summary", "document_md"} {
-		val, ok := body[key].(string)
-		if !ok || !validAgentText(val, true) {
-			return errors.New("task: invalid result.research.v1 " + key)
-		}
+	summaryStr, ok := body["summary"].(string)
+	if !ok || !validResearchSummary(summaryStr) {
+		return errors.New("task: invalid result.research.v1 summary")
+	}
+	docStr, ok := body["document_md"].(string)
+	if !ok || !validResearchDocumentMD(docStr) {
+		return errors.New("task: invalid result.research.v1 document_md")
 	}
 	sources, ok := extractObjectSlice(body["sources"])
 	if !ok {
@@ -900,7 +902,7 @@ func validateResearchResultBody(body map[string]any, allowFixedAutoDefault bool)
 		noteStr, ok3 := src["note"].(string)
 		if !ok1 || !ok2 || !ok3 ||
 			!validResearchSourceKind(contract.ResultResearchSourcesElemKind(kindStr)) ||
-			!validAgentText(refStr, true) || !validAgentText(noteStr, true) {
+			!validResearchSourceRef(refStr) || !validResearchSourceNote(noteStr) {
 			return errors.New("task: invalid result.research.v1 source entry")
 		}
 	}
@@ -916,7 +918,7 @@ func validateResearchResultBody(body map[string]any, allowFixedAutoDefault bool)
 		evidenceStr, ok2 := f["evidence"].(string)
 		confStr, ok3 := f["confidence"].(string)
 		if !ok1 || !ok2 || !ok3 ||
-			!validAgentText(findingStr, true) || !validAgentText(evidenceStr, true) ||
+			!validResearchFinding(findingStr) || !validResearchFindingEvidence(evidenceStr) ||
 			!validResearchConfidence(contract.ResultResearchFindingsElemConfidence(confStr)) {
 			return errors.New("task: invalid result.research.v1 finding entry")
 		}
@@ -926,7 +928,7 @@ func validateResearchResultBody(body map[string]any, allowFixedAutoDefault bool)
 		return errors.New("task: invalid result.research.v1 open_questions")
 	}
 	for _, oq := range openQs {
-		if !validAgentText(oq, true) {
+		if !validResearchOpenQuestion(oq) {
 			return errors.New("task: invalid result.research.v1 open_questions entry")
 		}
 	}
@@ -945,11 +947,11 @@ func validateResearchResultBody(body map[string]any, allowFixedAutoDefault bool)
 			return errors.New("task: result.research.v1 question required when status=blocked")
 		}
 		qText, ok := qMap["text"].(string)
-		if !ok || !validAgentText(qText, true) {
+		if !ok || !validResearchQuestionText(qText) {
 			return errors.New("task: invalid result.research.v1 question.text")
 		}
 		defOpt, ok := qMap["default_option"].(string)
-		if !ok || !validAgentText(defOpt, false) {
+		if !ok || !validResearchQuestionDefaultOption(defOpt) {
 			return errors.New("task: invalid result.research.v1 question.default_option")
 		}
 		opts, ok := extractObjectSlice(qMap["options"])
@@ -963,7 +965,7 @@ func validateResearchResultBody(body map[string]any, allowFixedAutoDefault bool)
 			}
 			id, ok1 := om["id"].(string)
 			label, ok2 := om["label"].(string)
-			if !ok1 || !ok2 || seen[id] || !validAgentText(id, false) || !validAgentText(label, false) {
+			if !ok1 || !ok2 || seen[id] || !validResearchQuestionOptionID(id) || !validResearchQuestionOptionLabel(label) {
 				return errors.New("task: invalid or duplicate result.research.v1 question option")
 			}
 			seen[id] = true
