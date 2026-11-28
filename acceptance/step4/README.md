@@ -15,6 +15,15 @@
 | AC-11 · FR-66, R-8 | A gate without an applicable stopping deadline stays open. |
 | AC-12 · FR-27, FR-68 | Open alerts are unique by (kind, subject). Clearing requires an open alert ID. Gate openings, accepted alert changes, imported hostres events and switch expiry notify the configured target. Operator switch writes, rejected inputs and an empty target emit no notification. Commands reference the causing input and identify the event to render. Replay shares one ID cursor with the aggregate. |
 
+## Step 4e regressions
+
+| Finding | Acceptance criterion |
+|---|---|
+| 1 · AC-5 | A waiting execute retry with a backoff deadline requires the predecessor route in the queue snapshot. A nil route yields an evaluation error before and at the deadline even when the role default or routing table can supply an ordinary route. |
+| 2 · AC-2, FR-31 | Equally specific strongest matches yield an evaluation error in either row order. When a stronger row matches, the evaluator uses its route. |
+| 3 · FR-27 | A fresh production ID source yields the same UUIDv7 sequence for the same input. The time field encodes the input timestamp in Unix milliseconds. The first 74 bits of SHA-256 fill the UUIDv7 random fields in order. The vectors encode the hash input as the 16 UUID bytes followed by the one-based cursor as a big-endian uint64. |
+| 4 · AC-9 | An operator replacement earlier than the active switch's creation emits `event.rejected(invalid_transition)` and preserves the switch state. A replacement at the same timestamp succeeds. |
+
 ## Boundaries and later obligations
 
 - Step 4 exercises R-8 and R-11 by feeding a real stale proposal to the owning aggregate. Capacity and pause tests compare fresh snapshots. FR-25 applies the first vault admission through `task.Apply` and evaluates again with its held lease.
@@ -103,7 +112,7 @@ type WaitMap map[contract.UUID][]contract.Wait
 func Evaluate(s Snapshot) (*Decision, WaitMap, error)
 ```
 
-A nil decision means the scheduler has reached a fixed point for this snapshot. Task waits are keyed by task ID and run waits by stage-run ID. The writer stamps the selected input with a fresh event ID and seq, and supplies the new switch row ID for an expiry.
+A nil decision with no error means the scheduler has reached a fixed point for this snapshot. Task waits are keyed by task ID and run waits by stage-run ID. The writer stamps the selected input with a fresh event ID and seq, and supplies the new switch row ID for an expiry. The snapshot builder supplies the predecessor route for waiting backoffs and resumed runs.
 
 ### notify
 
@@ -112,3 +121,12 @@ func For(in contract.EventRecord, derived []contract.EventRecord, target string,
 ```
 
 Event and command records carry their wire payloads. The caller supplies the configured target (empty when Discord is disabled) and the same cursor used by Apply. Each notification command uses the input timestamp and ID for creation and causation, including when its payload refers to a derived gate opening.
+
+### engine
+
+```go
+func NewDerivedIDs(inputID contract.UUID, inputTS contract.Timestamp) (*DerivedIDs, error)
+func (d *DerivedIDs) Next() contract.UUID
+```
+
+The constructor creates one cursor for the input. Step 6 wires that cursor into Apply and `notify.For`.

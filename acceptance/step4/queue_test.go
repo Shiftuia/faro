@@ -228,6 +228,41 @@ func TestFR31ExecuteRoute(t *testing.T) {
 	}
 }
 
+// AC-2 / FR-31. A tie among the strongest matches fails in either row order.
+func TestFR31AmbiguousRoutingRows(t *testing.T) {
+	s := snapshot(t)
+	r := run(1, "execute", "waiting")
+	s.Runs[id(1)] = r
+	byWorkType := contract.ConfigRoutingTableElem{WorkType: "research", Stage: "*", Tier: "*",
+		Candidates: []contract.Candidate{{CLI: "claude", Model: "work-type-model", Effort: "high"}}}
+	byStage := contract.ConfigRoutingTableElem{WorkType: "*", Stage: "execute", Tier: "*",
+		Candidates: []contract.Candidate{{CLI: "claude", Model: "stage-model", Effort: "low"}}}
+	for _, tc := range []struct {
+		name string
+		rows []contract.ConfigRoutingTableElem
+	}{
+		{"work type first", []contract.ConfigRoutingTableElem{byWorkType, byStage}},
+		{"stage first", []contract.ConfigRoutingTableElem{byStage, byWorkType}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := s
+			snap.Config.Routing.Table = tc.rows
+			requireQueueError(t, snap)
+		})
+	}
+
+	t.Run("unique stronger match", func(t *testing.T) {
+		exact := contract.ConfigRoutingTableElem{WorkType: "research", Stage: "execute", Tier: "M",
+			Candidates: []contract.Candidate{{CLI: "claude", Model: "exact-model", Effort: "medium"}}}
+		s.Config.Routing.Table = []contract.ConfigRoutingTableElem{byWorkType, byStage, exact}
+		d, waits := evaluate(t, s)
+		decision(t, d, waits, "stage_run.admitted", r.Task.ID, ptr(id(1)))
+		p := d.Payload.(contract.EventPayloadStageRunAdmitted)
+		equal(t, "route from the strongest row", p.Route, &contract.Route{CLI: "claude", Model: "exact-model",
+			Effort: "medium", AccountID: "claude-max", Source: "routing_table"})
+	})
+}
+
 // AC-2 / FR-25 / D-113. A lease acquired after inspection excludes only
 // admissions for the same repo; releasing it makes the waiter runnable again.
 func TestFR25RepoLease(t *testing.T) {
@@ -285,11 +320,55 @@ func TestX16DisabledAndMissingRetryPin(t *testing.T) {
 			if name == "disabled" {
 				snap.Config.Routing.Accounts = append(slices.Clone(s.Config.Routing.Accounts), disabled)
 			}
-			d, _, err := queue.Evaluate(snap)
-			if err == nil || d != nil {
-				t.Fatalf("%s pin with eligible spare: decision=%+v error=%v", name, d, err)
-			}
+			requireQueueError(t, snap)
 		})
+	}
+}
+
+// AC-5. A backoff snapshot requires the predecessor route even when ordinary
+// routing could admit the run.
+func TestBackoffRetryRequiresPredecessorRoute(t *testing.T) {
+	for _, source := range []contract.RouteSource{"routing_table", "role_default"} {
+		t.Run(string(source), func(t *testing.T) {
+			s := snapshot(t)
+			spare := s.Config.Routing.Accounts[0]
+			spare.ID, spare.CredentialHome = "spare", "/accounts/spare"
+			s.Config.Routing.Accounts = []contract.Account{spare}
+			if source == "role_default" {
+				role := s.Config.Roles["dev"]
+				role.DefaultModel = ptr(s.Config.Routing.Table[0].Candidates[0])
+				s.Config.Roles["dev"] = role
+			}
+			r := run(1, "execute", "waiting")
+			r.Attempt = 2 // A fresh retry without backoff can use ordinary routing.
+			s.Runs[id(1)] = r
+			d, waits := evaluate(t, s)
+			decision(t, d, waits, "stage_run.admitted", r.Task.ID, ptr(id(1)))
+			p := d.Payload.(contract.EventPayloadStageRunAdmitted)
+			equal(t, "ordinary route", p.Route, &contract.Route{CLI: "claude", Model: "claude-opus-5-5",
+				Effort: "high", AccountID: "spare", Source: source})
+
+			r.RetryAfter = ptr(at(60))
+			s.Runs[id(1)] = r
+			t.Run("before deadline", func(t *testing.T) {
+				snap := s
+				snap.Now = at(59)
+				requireQueueError(t, snap)
+			})
+			t.Run("at deadline", func(t *testing.T) {
+				requireQueueError(t, s)
+			})
+		})
+	}
+}
+
+func requireQueueError(t *testing.T, s queue.Snapshot) {
+	t.Helper()
+	before := encoded(t, s)
+	d, _, err := queue.Evaluate(s)
+	equal(t, "snapshot after failed Evaluate", encoded(t, s), before)
+	if err == nil || d != nil {
+		t.Fatalf("want evaluation error and no proposal, got decision=%+v error=%v", d, err)
 	}
 }
 

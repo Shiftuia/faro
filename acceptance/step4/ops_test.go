@@ -225,3 +225,41 @@ func TestR11StaleSwitchExpiry(t *testing.T) {
 	d, waits = evaluate(t, s)
 	decision(t, d, waits, "task.claimed", id(1), nil)
 }
+
+// A valid operator input with a newer writer sequence must still respect the
+// active row's creation time.
+func TestSwitchReplacementCannotPredateCreation(t *testing.T) {
+	s := snapshot(t)
+	created := contract.Timestamp("2026-11-26T10:01:00.000000000Z")
+	setSwitch(t, &s, switchSet(512, created, "pause", ptr(1), nil))
+	state := ops.State{Switches: s.Switches}
+
+	t.Run("one nanosecond early", func(t *testing.T) {
+		in := switchSet(513, "2026-11-26T10:00:59.999999999Z", "pause", ptr(0), nil)
+		before := encoded(t, state)
+		out := applyOps(t, state, in, s.Config, &ids{40000})
+		equal(t, "switch state on rejection", encoded(t, out.State), before)
+		equal(t, "commands on rejection", len(out.Commands), 0)
+		equal(t, "derived events", len(out.Derived), 1)
+		rejection := out.Derived[0]
+		equal(t, "derived event kind", rejection.Event.Kind, contract.EventKindEventRejected)
+		equal(t, "causing input", rejection.Event.CausationID, &in.Event.ID)
+		p := rejection.Payload.(contract.EventPayloadEventRejected)
+		equal(t, "rejected kind", p.RejectedKind, "switch.set")
+		equal(t, "rejection reason", p.ReasonCode, contract.RejectReasonInvalidTransition)
+		*out.State.Switches[0].Value = 0
+		equal(t, "input state after editing rejected output", encoded(t, state), before)
+	})
+
+	t.Run("exact creation time", func(t *testing.T) {
+		in := switchSet(513, created, "pause", ptr(0), nil)
+		out := applyOps(t, state, in, s.Config, &ids{40000})
+		requireAccepted(t, out)
+		equal(t, "switch rows after replacement", len(out.State.Switches), 2)
+		equal(t, "old switch superseded at", out.State.Switches[0].SupersededAt, &created)
+		replacement := out.State.Switches[1]
+		equal(t, "new switch created at", replacement.CreatedAt, created)
+		equal(t, "new switch remains active", replacement.SupersededAt, (*contract.Timestamp)(nil))
+		equal(t, "new pause value", replacement.Value, ptr(0))
+	})
+}
