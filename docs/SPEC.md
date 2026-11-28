@@ -10,7 +10,7 @@ Authoritative functional and non-functional requirements for **Ф3** (walking sk
 Faro is the deterministic executor for Dima's AI-agent work (v2 of `shuffler`, frozen). It owns its task store in SQLite, runs typed work items through declared stage graphs on subscription CLIs, and leases host resources from `hostres`.
 
 - **Ф3 exit gate:** **10 real `research` tasks** executed end to end (execute → vault delivery to `second-brain`), visible in the **read-only HQ tasks panel** (built in the HQ repo after step 12), after the integrated kill-matrix rerun (step 14) passes every release-gate and recovery scenario.
-- **Per-capability hostres gates and step split (P-1, P-2):** hostres Ф2 steps gate Faro per capability so Faro never builds against an unverified broker contract: **H1** (Go module, `contractv1` codegen) gates step 1; **H3** (slots API, lookup by request, Go client) gates step 7; **H4** (cgroup confirm, `hostres exec`) gates step 8; **H5** (CLI, `realproc`, host install) gates steps 10 and 14 (the only real-host steps). Execution was split into separate `worker` (step 8), `claude-runner` (step 9, runner + capture), and `permissions-realproc` (step 10, permissions + all `realproc` checks, with role loading moved to step 5) so each step stays sized to one run and every scenario has one owner (`P-2`).
+- **Per-capability hostres gates and step split (`P-1` / `V-15`, `P-2` / `V-16`):** hostres Ф2 steps gate Faro per capability so Faro never builds against an unverified broker contract: **H1** (Go module, `contractv1` codegen) gates step 1; **H3** (slots API, lookup by request, Go client) gates step 7; **H4** (cgroup confirm, `hostres exec`) gates step 8; **H5** (CLI, `realproc`, host install) gates steps 10 and 14 (the only real-host steps). Execution was split into separate `worker` (step 8), `claude-runner` (step 9, runner + capture), and `permissions-realproc` (step 10, permissions + all `realproc` checks, with role loading moved to step 5) so each step stays sized to one run and every scenario has one owner (`P-2` / `V-16`).
 - **Non-goals:** multi-tenancy; cloud sandboxes; speculative merge pipelines; a workflow-engine UI or hand-moved board; free/OpenRouter models for real work; preempt and GPU yield; EASY backfill; weighted-random routing; a unified session format before the raw corpus exists; designing a phase's schemas before it starts.
 
 ### 1.2 Core terms
@@ -56,7 +56,7 @@ A `running` task always has a current stage run (`waiting`, `starting`, `running
 | `done`, `cancelled` | anything | — | unchanged | `event.rejected(invalid_transition)` |
 
 ### 2.3 Human in the loop (gates and notifications)
-- **FR-66** [Ф3] A gate (`decision` or `failure`) has kind, question (1–4,000 runes), options (IDs 1–64 runes, labels 1–200 runes), default option, allowed actors (`dima`, `randy`), context, and optional deadline. It opens only from a typed input; at most one open gate exists per task. Option semantics come solely from `gate.v1` `x-faro-gate-kinds` (generated into Go). Only a stopping (`cancel`) default applies automatically at a deadline (by actor `system`); under the shipped `agent_default: true` policy, a timed `decision` gate may set `default_option = "cancel"` outside the agent's options (D-109).
+- **FR-66** [Ф3] A gate (`decision` or `failure`) has kind, question (1–4,000 runes), options (IDs 1–64 runes, labels 1–200 runes), default option, allowed actors (`dima`, `randy`), context, and optional deadline. It opens only from a typed input; at most one open gate exists per task. Option semantics come solely from `gate.v1` `x-faro-gate-kinds` (generated into Go). Only a stopping (`cancel`) default requiring no human-supplied fields applies automatically at a deadline (by actor `system`); under the shipped `agent_default: true` policy, a `decision` gate may set `default_option = "cancel"` outside the agent's options only when the work type enables `decision_auto_default: true` (shipped `research` sets `decision_auto_default: false`, D-109).
 - **FR-68** [Ф3] Notifications go out for gates, alerts, imported hostres warnings, and switch expiry as `send_notification` commands built by pure `notify.For`; each delivery attempt's result is an input event (`command.finished`). Gate answers arrive via CLI and Discord (HTTP `POST /v1/gates/{id}/answer`).
 
 ---
@@ -101,7 +101,7 @@ A `running` task always has a current stage run (`waiting`, `starting`, `running
 | `stalled`, `lost`, `spawn_error`, `lease_lost` | Resume session (`resumed_from` set, route pinned) up to 2 times, then 1 fresh session (not route-pinned) briefed from last typed result; for `deliver`, a new attempt (probe first); then `failure` gate. |
 | `budget_exhausted`, `invalid_output`, `protocol_error`, `permission_violation`, `unreconciled` | `failure` gate immediately. |
 
-Route identity (`cli`, `model`, `effort`, `account_id`) for a pinned retry (`limit`, `transient`, or `resumed_from`) comes from the immediately preceding attempt (`attempt - 1`, contiguous `1..N`); fresh session-loss retries and runs after a gate resume are not route-pinned (D-102, D-110).
+Route identity (`cli`, `model`, `effort`, `account_id`) for a pinned retry (`limit`, `transient`, or `resumed_from`) is intended to match the immediately preceding attempt (contiguous `1..N` per stage): `limit`/`transient` backoff retries inspect `attempt - 1` only, while session resumes follow `resumed_from` (with `X-12` explicitly accepting the residual risk of a corrupt `resumed_from` pointer targeting an older attempt); fresh session-loss retries and runs after a gate resume are not route-pinned (D-102, D-110).
 
 ---
 
@@ -138,7 +138,7 @@ Every scenario ID below is pinned by fault-injection tests (owner per step in `A
   - `G-1i`: lost submit reply while Faro stays running → unbounded `reconcileIntent` (FR-10 in current `S`, FR-27 if rotated) resumes to spawn on replay, holds `starting` with `hostres_unavailable` wait + alert if unreachable, yields to `stop_job` on cancel, or emits `started(L)` + `ended(failed: lease_lost)` if `S` expired.
 - **Cancel while queued / starting (`G-2`, FR-100):**
   - `G-2`: cancel while lease queued (`pause_work=1`) → `stopping(cancel)` + `stop_job` dispatched at once; `started(recovered, process: null)`, release `abandoned`, `ended(stopped)`, both commands closed; resuming `work` spawns no unit.
-  - `G-2b`: stop reconciles `(S, C)` before `started(L)` then releases `abandoned`; defense-in-depth late external/pre-mutex unit start exits `77`, CLI count 0, `ended(stopped)` after inactivity, terminal view stored (never `started` with `hostres_lease: null` if request landed).
+  - `G-2b`: stop reconciles `(S, C)` before `started(L)` then releases `abandoned`; defense-in-depth late external/pre-mutex unit start exits `77`, CLI count 0, `ended(stopped)` after inactivity, terminal view stored (never `started` with `hostres_lease: null` if request landed). **Fault variant:** crash after `lease.json` gains `L` and before `started` commits → restart `stop_job` attempt 2 reuses `L` from `lease.json`, emits `started(L)` once, and does not replay the submit.
   - `G-2c`: crash right after cancel commits → restart runs `stop_job`, never dispatches `start_job`.
   - `G-2d`: cancel when granted and confirmed → release answers `draining`, unit stopped, `ended(stopped)` (or `succeeded` if valid result in grace) after inactivity, watcher stores terminal view.
   - `G-2e`: Faro down 400 s before `started` (session expired) → stop reads terminal view with S's secret, never replays in S2, drops S only after terminal view stored; variants: `e2` (lost submit reply recovered via FR-27), `e3` (FR-27 `404` → `started(null)` + `ended(stopped)`), `e4` (retiring secret retained across further restarts until every intent resolves or confirms `404`).
@@ -149,7 +149,7 @@ Every scenario ID below is pinned by fault-injection tests (owner per step in `A
   - `G-3b`: no `intent.json` written → pushes once (`recovered: false`).
   - `G-3c`: retry across UTC midnight → same path P and bytes B (from task `created`), no second push.
   - `G-3d`: target path holds different blob → `rejected(path_exists)` → `failure` gate.
-  - `G-3e`: `main` moved before push → fetch, recommit, up to 3 tries, then `rejected(push_raced)`.
+  - `G-3e`: `main` moved before push → fetch, recommit, rewrite `intent.json`, up to **3 non-fast-forward retries** (**4 push attempts total**: 1 initial + 3 retries), then `rejected(push_raced)`.
   - `G-3f`: execute run dir already GC'd → deliver job carries stored `research` result, reads nothing from execute run dir.
   - `G-3g`: `notes_dir` changes before retry stage run → reads first path P from task `delivery_dir/intent.json`, never re-derives under new dir.
 - **Lease loss & terminal views (`L`, FR-101, FR-93):**
@@ -161,13 +161,13 @@ Every scenario ID below is pinned by fault-injection tests (owner per step in `A
   - `L-5`: stale grant at spawn → `hostres exec` exit 77, no `exec.json`, `failed(lease_lost)`, CLI count 0.
   - `L-6`: terminal `lease_observed` arrives in `stopping` before `ended` → stored, not overwritten by `ended`, rev deduped/ordered.
   - `L-7`: operator revokes lease → `stopping(lease_lost)`, tombstone handled, terminal view stored.
-  - `L-8`: SSE lease event triggers `GET /v1/leases/L`; event payload is never stored as projection.
+  - `L-8` (`V-2`; hostres `S-11`): SSE lease event triggers `GET /v1/leases/L`; event payload is never stored as projection (warning/alert events import per `G-13`). **Failed-GET variant:** if `GET` fails (hostres unreachable), the projection stays untouched and a later long poll retrieves the view.
 - **Core, cursor, and deadline cases (`R`):**
   - `R-1`: cancel during `limit` retry backoff → `stopped(cancel)` at once, task `cancelled`, nothing admitted at `retry_after`.
   - `R-2`: cancel of waiting `deliver` → `stopped(cancel)` at once, no push.
   - `R-3`: `hostres exec` exit 69 → `failed(spawn_error)` (never `lost`), lease released `abandoned`.
-  - `R-4`: hostres DB restore (`410 cursor_unknown`) → `ResetHostresHistory`, re-read from `since=0`, dedupe by `(host_id, event_id)`, `/health` green.
-  - `R-5`: one-shot hostres warnings → one `hostres.event_imported` + notification each, no open alert, `hostres_warnings_24h` incremented.
+  - `R-4` (`G-13`, `V-5`): hostres DB restore (`410 cursor_unknown`) → `ResetHostresHistory`, re-read from `since=0`, dedupe by `(host_id, event_id)`, `/health` green.
+  - `R-5` (`G-13`): one-shot hostres warnings → one `hostres.event_imported` + notification each, no open alert, `hostres_warnings_24h` incremented.
   - `R-6`: unknown input event kind → `event.rejected {rejected_kind, schema_invalid}`.
   - `R-7`: crash after temp dir + `.faro-owner`, before `job.json` → attempt 2 reuses dir; GC reclaims after run is terminal.
   - `R-8`: gate deadline passes while Faro is down → first Schedule pass submits `gate.answered(cancel)` by `system`.
@@ -175,9 +175,10 @@ Every scenario ID below is pinned by fault-injection tests (owner per step in `A
   - `R-10`: elapsed `retry_after` behind busy account does not mask later gate deadline (`NextDeadline(now)` strictly > `now`, no spin; `retry_after` kept for wait split).
   - `R-11`: stale `switch.set {cause: expired, expires_set_seq}` after operator replacement → `event.rejected(invalid_transition)` (pinned at step-4 `core/ops` boundary; prevented on normal engine path by single `BEGIN IMMEDIATE` tx).
 - **Plan gates (`P`) & pre-step-4 hardening (`H2-AC`):**
-  - `P-1`: hostres S-16 prerequisites pass before each gated Faro step starts.
-  - `P-2`: every scenario has one step owner and reruns integrated in step 14.
+  - `P-1` (`V-15`): hostres S-16 prerequisites pass before each gated Faro step starts.
+  - `P-2` (`V-16`): every scenario has one step owner and reruns integrated in step 14.
   - `H2-AC-1` (canonical 30-char UTC & 9 SQL queries), `H2-AC-2` (exact `TEXT` `cost_usd`), `H2-AC-3` (generated resource profiles & complete `job.v1`), `H2-AC-4` (outbox startup requeue & pending-only dispatch), `H2-AC-5` (maintenance anchor, unique index & `not_before`), `H2-AC-6` (`OpenLeases` excluding `unknown` + index), `H2-AC-7` (fenced cursor & crash-final reset), `H2-AC-8` (persisted submit intent & `UpdateStageRunLease`), `H2-AC-9` (unified `EventByIdempotencyKey` & HTTP mapping), `H2-AC-10` (NUL boundary checks & step-3 contract carry-overs) — all landed on `main` (H2e).
+- **Deferred Ф4 cases (`D-1`–`D-3`, `G-7`):** deploy retry (`D-1`), newer deploy superseding a stale deploy (`D-2`), and serial-per-target execution covering deploy + verify (`D-3`) move to Ф4.
 
 ---
 
@@ -200,7 +201,7 @@ Every scenario ID below is pinned by fault-injection tests (owner per step in `A
 - **FR-65** [Ф3] The vault lane delivers to `second-brain` under its repo lease and validates note front-matter against `faro-contract.toml` before push.
 - **FR-102** [Ф3] Path and note bytes are pure functions of job inputs (`research` result carried in job, `task_seq`, `title`, `created` = task creation time) and `notes_dir`: `<notes_dir>/<created date>-<slug(title)>-<task_seq>.md`.
   - **Slug & pre-push validation (D-110, D-119):** `slug(title)` is a zero-regex rune function (lowercase, Russian Cyrillic `а–я`/`ё` → ASCII transliteration, keep `[a-z0-9]`, collapse other runs to `-`, trim `-`, cap at **64 ASCII chars**, fallback `"note"`). Before writing `intent.json`, committing, or pushing, the worker validates candidate `ref` (**≤ 471 UTF-8 chars**, guaranteeing `path@sha` fits **512-char** `outcome.delivery_ref`, valid `rel_path`/`AgentText`) and front-matter: invalid `ref` fails locally `failed(invalid_output)` with zero remote mutation; invalid front-matter returns `rejected(front_matter_invalid)`; malformed `faro-contract.toml` fails `failed(protocol_error)`.
-  - **Intent & recovery:** `intent.json {ref, expected_old, commit, path, blob}` lives in a per-task `delivery_dir`; every retry reuses its first resolved path across midnight and `notes_dir` changes. After any ambiguous outcome, the worker fetches first: commit reachable on `origin/main` or path holding this blob returns `delivered` with the original SHA (`recovered: true`); another blob returns `rejected(path_exists)`; non-fast-forward retries up to **3 times** (fetch before repush), then `rejected(push_raced)`.
+  - **Intent & recovery:** `intent.json {ref, expected_old, commit, path, blob}` lives in a per-task `delivery_dir`; every retry reuses its first resolved path across midnight and `notes_dir` changes. After any ambiguous outcome, the worker fetches first: commit reachable on `origin/main` or path holding this blob returns `delivered` with the original SHA (`recovered: true`); another blob returns `rejected(path_exists)`; non-fast-forward retries up to **3 times** inside the stage (**4 push attempts total**: 1 initial + 3 retries; fetch before repush), then `rejected(push_raced)`.
 
 ---
 
@@ -237,7 +238,7 @@ Every scenario ID below is pinned by fault-injection tests (owner per step in `A
 - **NFR-8** [Ф3] Tests are deterministic (fake clock, IDSource, CLI, hostres, git remote); real processes only under tag `realproc`.
 - **NFR-9** [Ф3] Only the Faro daemon writes the DB; a second writer fails to start (exclusive lock file).
 - **NFR-10** [Ф3] Size budget: ≤ 2,000 lines per package, ≤ 80 lines per function; each feature spec-lite names its kill metric and date.
-- **NFR-11** [Ф3] `kill -9` of Faro at any point never duplicates a side effect and never kills a running agent (intent → probe → one event).
+- **NFR-11** [Ф3] `kill -9` of Faro at any point never duplicates a state-mutating side effect and never kills a running agent (intent → probe → one event); Discord notifications (`send_notification`) are the explicit exception—at-least-once delivery with no recovery probe, recording each attempt via `command.finished`.
 - **NFR-12** [Ф3] All timestamps are UTC from the injected clock; order comes from writer `seq`, never timestamps or IDs.
 - **NFR-13** [Ф3] Every file Faro writes that another process reads uses temp file + rename (+ fsync for intents/sessions).
 - **NFR-14** [Ф3] Faro deletes files only inside Faro-owned roots, never paths read from tool output, and never touches CLI account homes.
@@ -267,7 +268,7 @@ All active Ф3 requirements (`FR-1`–`FR-3`, `FR-11`–`FR-15`, `FR-19`–`FR-2
 | **FR-47** | Removed | GPU yield deferred in `hostres` v1 (D-032). |
 | **FR-48** | Ф6 (`owner: hostres`) | Admission charging measured usage instead of declared tokens. |
 | **FR-49**–**FR-57** | Ф4 | Repo-contract checks, JUnit-only parsing, red-tree memory with audited rerun grant, fresh `origin/main` merge, in-diff attribution, skipped tests red, `overrun` gate, AC-numbered review with 2-loop limit (all nine IDs: FR-49, FR-50, FR-51, FR-52, FR-53, FR-54, FR-55, FR-56, FR-57). |
-| **FR-59**–**FR-64**, **FR-103** | Ф4 | Integrate (already-landed check, porcelain push classes, conflict loop, landed final for agents), policy-gated deploy/rollback with probes, `superseded`, and deploy intents before effects (all seven IDs: FR-59, FR-60, FR-61, FR-62, FR-63, FR-64, FR-103). |
+| **FR-59**–**FR-64**, **FR-103** | Ф4 | Integrate (already-landed check, porcelain push classes, conflict loop, landed final for agents), policy-gated deploy/rollback with probes, `superseded`, and deploy intents before effects (cases `D-1`–`D-3`; all seven IDs: FR-59, FR-60, FR-61, FR-62, FR-63, FR-64, FR-103). |
 | **FR-67** | Ф4 | Approval gates never auto-approve on timeout or error. |
 | **FR-69** | Ф5 | Typed manual action for `host.change` apply. |
 | **FR-77**, **FR-78**, **FR-79** | Ф4 | `hold` (checkpoint stop), `drain` (stop new runs until zero), and stopped-daemon self-deploy with verification. |

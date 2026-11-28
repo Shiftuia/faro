@@ -24,10 +24,11 @@ Ports-and-adapters layout with a pure core. `go-arch-lint` enforces package edge
 | `roles` | `role.yaml` at `config.applied` commit + `[roles.<id>]` bridge → prompt bytes | `contract` |
 | `workspace`, `vault` | Read-only worktrees (`dir`, `ro-main`, `ro-main-set`); vault `deliver` lane (`worktree`) | `contract`, `gitx`, `clock` |
 | `leases` | `hostres.v1` client over pinned contract: `sessions_file`, `reconcileIntent`, watcher, history reset, SSE subscriber | `contract`, `clock` |
-| `health`, `notifyout` | Health checks; Discord adapter | `contract`, `store` (read), `leases` |
+| `health` | Health checks | `contract`, `store` (read), `leases` |
+| `notifyout` | Discord adapter | `contract` |
 | `gitx`, `sysexec`, `clock` | Subprocess/time primitives, every call with explicit config timeout | stdlib only |
 
-Nothing imports `cmd/faro`; adapters never import `core`, `engine`, or each other except through `worker`; only `engine` writes through `store`.
+Nothing imports `cmd/faro`. Only `engine` writes through `store` (including persisting submit intents on `stage_runs` for `worker`/`leases` via the single-writer loop). Edge packages obey the table strictly: `api` imports `engine` (write submit), `store` (read), and pure `core/queue` (read-side waits); `dispatch` imports `store` (outbox API), `worker`, and `notifyout` (submitting results via an engine callback). Worker and external adapters (`runner`, `roles`, `workspace`, `vault`, `leases`, `notifyout`) never import `core/*`, `engine`, or one another—`worker` alone composes its adapters, and `health` reads `store` and `leases`.
 
 ### Pure core interface and event separation
 ```go
@@ -93,9 +94,11 @@ Not tables: config (repos, accounts, roles) lives in memory recorded via `config
 | `tasks` | `state`, `pending_intent`, `outcome_*`, `current_stage`, `enqueued_at`, `enqueue_seq`, `updated_at`, `closed_at` | `core/task` | `task.claimed`, `task.cancelled`, `stage_run.ended`, `gate.answered` |
 | `stage_runs` | identity (`task_id`, `stage`, `kind`, `attempt`, `created_seq`, `resumed_from`, `retry_after`) | `core/task` | inputs deriving `stage_run.created` (incl. ladder retry in failure tx) |
 | `stage_runs` | routing (`resolved_*`, `account_id`, `route_source`, `role`, `repo_lease_*`) | `core/task` | `stage_run.admitted` (fencing token = envelope `seq`) |
-| `stage_runs` | preparation (`unit`, `run_dir`, `workspace_path`, `temp_dir`, `pid`, `boot_id`, `session_id`, `cli_version*`, `prompt_sha256`, `agent_skills_commit`, `hostres_*`, `started_at`) | `core/task` (submit intent `(hostres_session_id, hostres_request_id)` persisted via single writer before first hostres send) | `stage_run.started` (from `start_job` or `stop_job`) |
+| `stage_runs` | preparation (non-hostres: `unit`, `run_dir`, `workspace_path`, `temp_dir`, `pid`, `pid_start_time`, `boot_id`, `session_id`, `cli_version*`, `prompt_sha256`, `agent_skills_commit`, `started_at`) | `core/task` | `stage_run.started` (from `start_job` or `stop_job`) |
+| `stage_runs` | hostres submit intent (`hostres_session_id`, `hostres_request_id` while `hostres_lease_id IS NULL`) | `engine` (single writer on behalf of `worker`/`leases`, outside event log; D-123) | persisted before first `POST /v1/leases`, updated to `S2` on confirmed `404` start retry, or cleared on confirmed `404` stop |
+| `stage_runs` | hostres lease identity (`hostres_lease_id`, `hostres_lease_seq`, `hostres_slice`, final `hostres_session_id`/`hostres_request_id`) | `core/task` | `stage_run.started` records full ref; a pre-`started` `stage_run.lease_observed` may populate `(hostres_lease_id, hostres_session_id)` first (`hostres_lease_seq` stays NULL until `started`, which must then match per D-101/D-108) |
+| `stage_runs` | hostres view projection (`lease_json`, `lease_gen`, `lease_rev`) | `core/task` (fenced by `engine` against `hostres_cursor.history_gen` → `UpdateStageRunLease`) | `stage_run.lease_observed` (highest `(history_gen, rev)`, preserving R-9c terminal views on terminal runs) |
 | `stage_runs` | end (`state`, `failure_*`, `stop_cause`, `ended_at`, `running_s`, `transcript_*`, `result_*`, `routing_key`, `tree_sha`) | `core/task` | `stage_run.ended`, `task.cancelled`, `stage_run.lease_observed` |
-| `stage_runs` | `lease_json`, `lease_gen`, `lease_rev` (plus `hostres_lease_id`/`hostres_session_id` on pre-`started` observation) | `core/task` | `stage_run.lease_observed` (engine `history_gen`-fenced → `UpdateStageRunLease`, preserving R-9c terminal views) |
 | `invocations` | all (`cost_usd` exact `TEXT` decimal) | `core/task` | `stage_run.ended` (`invocations[]`) |
 | `gates` | all | `core/task` | `gate.opened`, `gate.answered`, `task.cancelled` |
 | `switches` | all | `core/ops` | `switch.set` (operator or `expired` naming `expires_set_seq`) |
@@ -146,7 +149,7 @@ One function handles every lost or ambiguous submit reply on live `start_job`, `
 2. Once `S` ended / is `retiring`: call `GET /v1/sessions/{S}/lease?request_id={K}` with `S`'s secret (hostres FR-27, 180-day terminal retention). Never replay `K` in a newer session `S2` unless confirmed `404 unknown_lease` in the current `history_gen`.
 3. On transport error, timeout, or `5xx`: remain in `starting`/`stopping` (read API shows `hostres_unavailable`; `hostres_unreachable` alert fires after a fixed time; no `failed(unreconciled)` bound).
 4. **Definitive outcomes:**
-   - `200` view `L`: write `lease.json {S, request_id, L, seq}` before any `StartTransientUnit` (G-2); proceed to wait/spawn, emit `started(L)` + `ended(failed: lease_lost)` if already terminal, or on `stop_job` emit `started(L)` (if `started_at` null) → release `abandoned` (if `S` current) → stop/reconcile unit → `ended(stopped)`.
+   - `200` view `L`: write `lease.json {S, request_id, L, seq}` before any `StartTransientUnit` (G-2); on `start_job`, wait/spawn if open (`queued`/`granted`), or if already terminal or `draining`, record its view (`stage_run.lease_observed(L)`) and take the `lease_lost` path without spawning (`started(L)` + `ended(failed: lease_lost)`, retaining session `S` while `L` drains); on `stop_job`, emit `started(L)` (if `started_at` null) → release `abandoned` (if `S` current) → stop/reconcile unit → `ended(stopped)`.
    - Confirmed `404 unknown_lease`: on `start_job`, acquire `S2`, update SQLite `hostres_session_id = S2`, resubmit `K` in `S2`; on `stop_job`, clear intent, emit `started(hostres_lease: null)` if prepared, emit `ended(stopped)`.
    - Definitive `4xx`: record rejected view or clear intent + raise `hostres_contract`, fail `spawn_error`.
 
@@ -178,7 +181,7 @@ One function handles every lost or ambiguous submit reply on live `start_job`, `
 | `exit.json` | `worker exec` | Per-invocation exit code, terminal event flag, timestamps, watchdog cause (`stall\|exit_grace\|wall`) |
 | `manifest.json` | `Collect` | `faro.run-manifest.v1` (~**1 KiB**, embeds `stage-run.v1` + `faro_revision`, `written_at`, `cli_home`; no message text; never deleted) |
 
-- **Exit codes & post-confirm crash window (G-6, ADR-0006 §1.4):** without `exec.json`, `ExecMainStatus` `77` → `lease_lost`; `69` (broker unreachable/`503` > 30 s) or `2` (argv/env bug) → `spawn_error` (never `lost`, release `abandoned`); `Result=timeout` → `budget_exhausted`. Because a crash can occur after `hostres exec` confirms (`confirmed_at != null`) and before `exec.json` is written, absent `exec.json` alone does not prove payload non-entry; exact collector precedence (`confirmed_at` vs absent `exec.json`, `result.json` vs missing `exit.json`, `--collect` omission / `ResetFailedUnit`, multi-invocation repair accounting) is specified in **steps 8–9**.
+- **Exit codes & post-confirm crash window (G-6, ADR-0006 §1.4):** without `exec.json`, `ExecMainStatus` `77` → `lease_lost`; `69` (broker unreachable/`503` > 30 s) or `2` (argv/env bug) → `spawn_error` (never `lost`, release `abandoned`); `Result=timeout` → `budget_exhausted`. Once `exec.json` exists, the exit belongs to `faro worker exec` and `exit.json` supplies per-invocation exit evidence (`lost` = unit inactive with no terminal event in the last `inv-<n>.stdout` and no `exit.json` entry for it). Because a crash can occur after `hostres exec` confirms (`confirmed_at != null`) and before `exec.json` is written, absent `exec.json` alone does not prove payload non-entry; exact collector precedence (`confirmed_at` vs absent `exec.json`, `result.json` vs missing `exit.json`, `--collect` omission / `ResetFailedUnit`, multi-invocation repair accounting) is specified in **steps 8–9**.
 - **Structured output, repair & usage:** `claude -p --output-format stream-json --verbose --json-schema <wire> --session-id <uuid>` (fallback if step-2 spike fails: `--output-format json` per invocation with process/output-growth stall watchdog). Missing/invalid `structured_output` gets one `repair` invocation via `--resume` with typed errors, then `failed(invalid_output)`. Only typed terminal-event fields drive classification; missing terminal event sums typed stream usage with `partial: true`. Native transcript pointer (`<home>/projects/<mangled cwd>/<sid>.jsonl`) records `{path, sha256, bytes, offset_start, offset_end}` (not found → `null`, never copied).
 
 ### Permissions, sandbox, and GC
@@ -195,7 +198,7 @@ Under the `second-brain` repo lease (fencing token = `stage_run.admitted` envelo
 1. **Preflight (zero remote mutation, H-8):** read and validate `origin/main:faro-contract.toml` (invalid → `failed(protocol_error)`). If `delivery_dir/intent.json` exists, reuse its recorded `path` (never re-deriving across midnight or `notes_dir` changes, V-14); otherwise compute `<notes_dir>/<task.created_date>-<slug(title)>-<task_seq>.md` (64-char Cyrillic-aware zero-regex slug). Validate candidate `ref` (≤ 471 UTF-8 chars, valid `rel_path`/`AgentText`; invalid → `failed(invalid_output)`) and front-matter (invalid → `delivery.v1 rejected(front_matter_invalid)`).
 2. **Intent before push:** commit note blob `B` onto tip `T0` producing commit `C`, write and fsync `delivery_dir/intent.json {ref, expected_old: T0, commit: C, path: P, blob: B}`, push via `git push --porcelain`.
 3. **Probe after ambiguity (`G-3`):** fetch `origin/main`. If `git merge-base --is-ancestor C origin/main` succeeds or path `P` already holds blob `B`, return `delivered {ref: P, commit: C, blob: B, recovered: true}` without pushing. If `P` holds another blob, return `rejected(path_exists)`. If remote is unreachable during probe, return `failed(unreconciled)` → `failure` gate (`G-1e`).
-4. **Non-fast-forward race (`G-3e`):** fetch, rebase/recommit onto new tip, rewrite `intent.json`, retry up to **3 times**, then `rejected(push_raced)`.
+4. **Non-fast-forward race (`G-3e`):** fetch, rebase/recommit onto new tip, rewrite `intent.json`, retry up to **3 times** inside the stage (**4 push attempts total**: 1 initial + 3 retries), then `rejected(push_raced)`.
 
 ### Recovery summary across all side effects
 | Side effect | Durable intent (before) | Probe (after ambiguity) | Single event |
@@ -241,7 +244,7 @@ Steps 1, 3 (incl. 3i–3l), and pre-step-4 hardening H2/H2e (`H2-AC-1`–`H2-AC-
 | 14 | `0014-killmatrix` | 10, 11, 13 / H5 | Integrated host kill-matrix rerunning every scenario | `P-2` (all scenarios integrated) |
 
 ### Later phases (prose only, designed when each starts per NFR-23)
-- **Ф4:** `dev.repo`, `adr`, `report`; `codex` and `agy` runners; quota pools with `applies_to`, readings, cooldowns, `/v1/routing`; hold, drain, steer, drafts, dependencies (`dependency_failed`), typed comments, writable `workspaces`, SSE stream, typed review findings & tier presets (D-097). **Deploy constraints to solve in Ф4 (D-063):** prevent stale deploys from downgrading production (`superseded`; repo lease covers deploy **and** verify) and verify stopped-daemon self-deploy without a marker Catch-22.
+- **Ф4:** `dev.repo`, `adr`, `report`; `codex` and `agy` runners; quota pools with `applies_to`, readings, cooldowns, `/v1/routing`; hold, drain, steer, drafts, dependencies (`dependency_failed`), typed comments, writable `workspaces`, SSE stream, typed review findings & tier presets (D-097). **Deploy constraints to solve in Ф4 (D-063, cases `D-1`–`D-3`: deploy retry, newer deploy, serial-per-target execution):** prevent stale deploys from downgrading production (`superseded`; repo lease covers deploy **and** verify) and verify stopped-daemon self-deploy without a marker Catch-22.
 - **Ф5:** `host.inspect`, `host.change`, `ops.deploy`; Hermes Kanban read-only import & FTS; port the 18 `kanban.db` consumer sites; Discord intake; HQ Agents tab cutover.
 - **Ф6:** `micro`, `dev.multi` (multi-repo atomic lease), remote workers (Linux with hostres; macOS with Faro slots per D-089).
 

@@ -14,7 +14,7 @@ Active decisions in Faro (**what, when, by whom, why**), newest first, 2–3 lin
 - **Status:** H2 DDL/SQL/core landed (`e22642b`); runtime wiring pending steps 4–8, 12–14.
 
 ### D-122 Simplest fix first; two-round review cap per step
-- **2026-11-28 · Dima:** Before adding machinery, verify whether an existing primitive (idempotent retry, crash-only restart, fail-closed boundary, existing lookup) closes the finding; reviewers propose the simplest fix and remove redundant machinery. Every step gets at most two review rounds (one review + one verification); remaining material risk goes to the exotic register, `status.md` Next, or Dima.
+- **2026-11-28 · Dima:** Before adding machinery, verify whether an existing primitive (idempotent retry, crash-only restart, fail-closed boundary, existing lookup) closes the finding; a new mechanism is allowed only when none does, with the reason written down; reviewers propose the simplest fix and remove redundant machinery. Every step gets at most two review rounds (one review + one verification; design-only rounds count toward the cap); remaining material risk goes to the exotic register, `status.md` Next, or Dima.
 - **Status:** active (Faro paper hardening ended at H1c).
 
 ### D-121 Unified write-API request identity, matched live `hostres_wait`, startup integrity, and scenario dispositions
@@ -54,7 +54,7 @@ Active decisions in Faro (**what, when, by whom, why**), newest first, 2–3 lin
 - **Status:** active.
 
 ### D-112 Stopping rule for review rounds; critical merges and cross-family roles
-- **2026-11-28 · Dima:** Verification finding only `exotic` defects (no silent corruption) records them in `docs/exotic-failures.md` and merges. Critical steps merge only after Codex `accept` or Dima's explicit acceptance; Codex writes tests/reviews and never reviews code it wrote (subject to D-122's two-round cap).
+- **2026-11-28 · Dima:** Verification finding only `exotic` defects (no silent corruption) records them in `docs/exotic-failures.md` and merges. Critical steps merge only after Codex `accept` or Dima's explicit acceptance; roles: Codex writes tests and reviews, Gemini writes code (or Codex when Gemini is unavailable), and Codex never reviews code Codex wrote (subject to D-122's two-round cap).
 - **Status:** active.
 
 ### D-111 Single-table agent constraint parity (core validators and wire descriptions)
@@ -62,19 +62,19 @@ Active decisions in Faro (**what, when, by whom, why**), newest first, 2–3 lin
 - **Status:** active (landed on `main` in step 3l and H2e).
 
 ### D-110 Schema-exact validators, signed-zero canonicalisation, 471-char delivery ref, contiguous attempts
-- **2026-11-27 · verification 0013 (origin: step 3k):** Hand-written validators match schema exactly; signed zero (`-0`, `-0.000e+2`) canonicalises to `0`. `delivery.v1` bounds `ref` to 471 UTF-8 chars so `path@sha` always fits 512-char `outcome.delivery_ref` (oversized fails `invalid_output`; supersedes D-108 null-ref fallback). Corrupt non-contiguous attempt sequences (`1..N`) fail closed in `validateState`; `requiredRetryRoute` inspects `attempt - 1` only; `contractgen` derives `decision_auto_default` fixed-`cancel` rules from `gate.v1` + `common.v1`.
+- **2026-11-27 · verification 0013 (origin: step 3k):** Hand-written validators match schema exactly; signed zero (`-0`, `-0.000e+2`) canonicalises to `0`. `delivery.v1` bounds `ref` to 471 UTF-8 chars so `path@sha` always fits 512-char `outcome.delivery_ref` (oversized fails `invalid_output`; supersedes D-108 null-ref fallback). Corrupt non-contiguous attempt sequences (`1..N`) fail closed in `validateState`; `requiredRetryRoute` inspects `attempt - 1` only for `limit`/`transient` backoff retries, while session resumes follow `resumed_from` (intended predecessor is `attempt - 1`, with corrupt-pointer risk accepted as `X-12`); `contractgen` derives `decision_auto_default` fixed-`cancel` rules from `gate.v1` + `common.v1`.
 - **Status:** active (landed on `main` in step 3k).
 
 ### D-109 Per-component metadata preservation, unified `validAgentText`, stopping-only timed defaults
-- **2026-11-27 · review 0012 (origin: step 3j):** `sanitizeTerminalMetadata` preserves independently valid unambiguous invocations and transcript while dropping every invocation for a duplicated `n` and settling malformed metadata as `failed(protocol_error)`. `validAgentText` rejects invalid UTF-8, NUL, disallowed C0, DEL, and C1 controls across results, stored records, and intake. `contractgen` and `core/task` allow only stopping (`cancel`) `auto_default_option` values; shipped `agent_default: true` decision gates may set `default_option = "cancel"` outside agent options.
+- **2026-11-27 · review 0012 (origin: step 3j):** `sanitizeTerminalMetadata` preserves independently valid unambiguous invocations and transcript while dropping every invocation for a duplicated `n` and settling malformed metadata as `failed(protocol_error)`. `validAgentText` rejects invalid UTF-8, NUL, disallowed C0, DEL, and C1 controls across results, stored records, and intake. `contractgen` and `core/task` allow only stopping (`cancel`) `auto_default_option` values requiring no human-supplied fields; under `agent_default: true`, setting `default_option = "cancel"` outside agent options requires `decision_auto_default: true` (shipped `research` sets it `false`).
 - **Status:** active (landed on `main` in step 3j).
 
 ### D-108 Step 3i boundary validation, identity guards, nanosecond UTC cap, and deep copies
-- **2026-11-27 · acceptance 3i (partly superseded by D-109/D-110; origin: reviews 0010–0011):** `core/task` validates incoming results (`invalid_output`) and stored aggregates (fail-closed error); pins deliver repo lease `second-brain` + null route, execute route, and hostres `(lease_id, session_id)` identity; enforces 0..9 fractional UTC digits, duplicate JSON key rejection during schema load, deep-copied typed slices, and `common.v1` keys in `core/graph`. (Blanket metadata stripping, null-ref fallback, and fixed-default exception superseded by D-109/D-110.)
+- **2026-11-27 · acceptance 3i (partly superseded by D-109/D-110; origin: reviews 0010–0011):** `core/task` validates incoming results (`invalid_output`) and stored aggregates (fail-closed error); pins deliver repo lease `second-brain` + null route, execute route, and hostres `(lease_id, session_id)` identity; enforces 0..9 fractional UTC digits, duplicate JSON key rejection during schema load, deep-copied typed slices, and `common.v1` keys in `core/graph`; under non-shipped `agent_default: false`, core still substitutes the fixed table's options and default (`X-13`). (Blanket metadata stripping, null-ref fallback, and requiring `agent_default: true` defaults inside agent options when `decision_auto_default` is enabled are superseded by D-109/D-110.)
 - **Status:** active (landed on `main` in step 3i).
 
 ### D-107 Fix by consequence, not rarity; exotic failures register (`X-1`–`X-18`)
-- **2026-11-27 · Dima + orchestrator:** Silent corruption is always fixed; exotic environment failures use generic crash-only restart; odd boundary inputs use one general fail-closed check. Known exotics live in `docs/exotic-failures.md` (`X-1`–`X-18`), preserving dispositions for `X-12` (corrupted `resumed_from` route), `X-13` (non-shipped `agent_default: false` wire gap), `X-14` (duplicate-invocation acceptance oracle gap), `X-15` (loud rejection of legacy whitespace option IDs on non-shipped graphs), `X-16` (step-3 fixture unknown `account_id`), `X-17` (non-regex DDL CHECK blind spots closed by Go codecs), and `X-18` (step-12 huge exponent guard).
+- **2026-11-27 · Dima + orchestrator:** Silent corruption is always fixed; exotic environment failures use generic crash-only restart; odd boundary inputs use one general fail-closed check. Known exotics live in `docs/exotic-failures.md` (`X-1`–`X-18`), preserving dispositions: bespoke fixes deferred (`not fixed now`) for `X-12` (corrupted `resumed_from` route), `X-13` (non-shipped `agent_default: false` wire gap), and `X-14` (duplicate-invocation acceptance oracle gap); loud rejection on reload for `X-15` (legacy whitespace option IDs on non-shipped graphs); plus `X-16` (step-3 fixture unknown `account_id`), `X-17` (non-regex DDL CHECK blind spots closed by Go codecs), and `X-18` (step-12 huge exponent guard).
 - **Status:** active.
 
 ### D-106 Temporary model roles until 2026-12-03 Claude reset
@@ -98,7 +98,7 @@ Active decisions in Faro (**what, when, by whom, why**), newest first, 2–3 lin
 - **Status:** active (landed in step 3).
 
 ### D-101 Reject reasons: `schema_invalid` for mispaired gate answers, `invalid_transition` for ref/route mismatches
-- **2026-11-27 · claude-opus-5-5 (origin: review 0007):** Mispaired `extend_budget_s` on `gate.answered` rejects with `schema_invalid` (gate stays open); foreign/null lease ref on `started`, unfenced deliver admit, or wrong retry route rejects with `invalid_transition`.
+- **2026-11-27 · claude-opus-5-5 (origin: review 0007):** Mispaired `extend_budget_s` on `gate.answered` rejects with `schema_invalid` (gate stays open); foreign or `null` `hostres_lease` on `stage_run.started` once a lease identity is known (from an observed view or recorded ref), an unfenced deliver admit, or a wrong retry route rejects with `invalid_transition`.
 - **Status:** active (landed in step 3).
 
 ### D-100 Checked timestamp arithmetic returns empty output and error on overflow
@@ -114,7 +114,7 @@ Active decisions in Faro (**what, when, by whom, why**), newest first, 2–3 lin
 - **Status:** active (landed in step 3).
 
 ### D-097 `dev.repo` pipeline: hard role invariants plus tier presets
-- **2026-11-27 · Dima + orchestrator:** Enforce cross-family test-author/implementer/reviewer separation, untouched `acceptance/`, and pre-implementation spec-and-tests gate in code; select models via config tier presets (`mechanical`, `standard`, `critical`) tuned from recorded review rounds/findings.
+- **2026-11-27 · Dima + orchestrator:** Enforce cross-family test-author/implementer/reviewer separation, untouched `acceptance/`, and the pre-implementation spec-and-tests gate (for `standard` and `critical`) in code; select models via config tier presets (`mechanical` with no cross-family review, `standard`, `critical`) tuned from recorded review rounds/findings.
 - **Status:** active direction for Ф4 (needs Ф4 design step for `result.review.v1` and preset config).
 
 ### D-096 Spec-and-tests review gate and negative-input checklist
