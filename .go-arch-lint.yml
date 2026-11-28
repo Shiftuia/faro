@@ -21,6 +21,12 @@ components:
     in: core/graph
   coreTask:
     in: core/task
+  coreOps:
+    in: core/ops
+  coreQueue:
+    in: core/queue
+  notify:
+    in: notify
   worktype:
     in: worktype
   contractgen:
@@ -43,6 +49,18 @@ deps:
     mayDependOn:
       - contract
       - coreGraph
+  coreOps:
+    mayDependOn:
+      - contract
+      - coreTask
+  coreQueue:
+    mayDependOn:
+      - contract
+      - coreTask
+      - coreOps
+  notify:
+    mayDependOn:
+      - contract
   worktype:
     mayDependOn:
       - contract
