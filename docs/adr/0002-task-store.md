@@ -1,6 +1,6 @@
 # ADR-0002: own task store
 
-- Status: proposed (step 06: Ф3 cut to its exit gate; review 0003 G-5 applied; step 07: V-11; amended 2026-11-28 by [ADR-0006](0006-f3-hardening-and-ownership.md) H1/H1b)
+- Status: proposed (step 06: Ф3 cut to its exit gate; review 0003 G-5 applied; step 07: V-11; amended 2026-11-28 by [ADR-0006](0006-f3-hardening-and-ownership.md) H1/H1b/H1c)
 - Date: 2026-11-26 (amended 2026-11-28)
 - Inputs: plan §3 and §7, decision log 2 and 7, research `2026-11-shuffler-reset-task-tracker.md`, `E-board.md`, reviews 0001–0003, H1 audit (`plan/trap-hunt.md`, `plan/trap-hunt-verify.md`)
 - Related: [ADR-0001](0001-faro-architecture.md) (engine, events, stage runs), [ADR-0006](0006-f3-hardening-and-ownership.md) (hardening & ownership), [PROJECT_SPEC](../PROJECT_SPEC.md) FR-1–FR-10, FR-66–FR-69, FR-85, FR-86
@@ -81,7 +81,7 @@ Every write endpoint (`POST /v1/tasks`, `POST /v1/tasks/{id}/cancel`, `POST /v1/
 | `GET /v1/health` | ADR-0001 §12 |
 | writes | `POST /v1/tasks`, `POST /v1/tasks/{id}/cancel`, `POST /v1/gates/{id}/answer`, `POST /v1/switches` |
 
-Each response carries `schema: faro.api.v1.<name>`; within v1 changes are additive. Multi-query read endpoints execute all SQLite queries inside one `store.ReadTx` (`BEGIN DEFERRED`) snapshot and compute live waits via `core/queue.Evaluate` (D-114, incl. `account_disabled` naming `account_id` for a disabled pinned retry account, D-121); `hostres_wait` is a live pass-through from `leases` attached only when its `(lease_id, history_gen)` matches the SQLite snapshot row, else `null` (never fabricated from `lease_json`, D-121), and `cost_usd` totals are summed in Go from exact `TEXT` decimals (D-116). Raw CLI logs and transcripts are never served.
+Each response carries `schema: faro.api.v1.<name>`; within v1 changes are additive. Multi-query read endpoints execute all SQLite queries inside one `store.ReadTx` (`BEGIN DEFERRED`) snapshot and compute live waits via `core/queue.Evaluate` (D-114); `hostres_wait` is a live pass-through from `leases` attached only when its `(lease_id, history_gen)` matches the SQLite snapshot row, else `null` (never fabricated from `lease_json`, D-121), and `cost_usd` totals are summed in Go from exact `TEXT` decimals (D-116). Raw CLI logs and transcripts are never served.
 
 ## Later
 - **Ф4:** drafts (`task.released`, `task.parked`, `task.edited`, FR-8); dependencies and the `dependency_failed` gate (`task_deps`, `dep.*`, level-triggered, FR-4, FR-5); typed comments and steer (`task_comments`, FR-6, FR-7); hold and `held`/`failed` states; `approval`, `red_outside_diff`, `loop_exhausted`, `deploy_failed` gates and declared resume targets; gate reminders; SSE stream; `/v1/routing`; task pins and grants.
