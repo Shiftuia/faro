@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/work-type.v1",
   "title": "Work-type declaration",
-  "description": "docs/work-types.md. One file per type in config/work-types/. The schema checks shape; the loader (and Go contract tests) also checks `x-faro-loader-rules`. Any failure stops startup (FR-11).",
+  "description": "docs/SPEC.md §3. One file per type in config/work-types/. The schema checks shape; the loader (and Go contract tests) also checks `x-faro-loader-rules`. Any failure stops startup (FR-11).",
   "type": "object",
   "additionalProperties": false,
   "required": [

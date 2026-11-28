@@ -1,0 +1,32 @@
+> Historical, not authoritative. Current: docs/ARCHITECTURE.md §3 and docs/exotic-failures.md.
+
+<!-- Verification of Ф3 step 3h (86f1341) by Claude Opus 5.5 (high), 27.11. -->
+
+Verification of Ф3 step 3h (86f1341 = origin/f3-step3), read-only. Static review of `git show 86f1341 -- . ':!plan'` against review 0008, plan/f3-03g-amend-and-fix.md and the 3g acceptance amendment (e4061ce). I did not run make check; the brief's 3 of 3 passes is taken as given.
+
+1. STATUS PER R4-n
+- R4-1 fixed. gate.v1 x-faro-gate-kinds now has structured members: agent_default (required boolean), default (present iff agent_default is false, must be a valid key and a fixed option), agent_options {effect, note?} (present iff agent_default is true), and options {effect, label, requires?, note?}. contractgen whitelists the members at kind, agent_options and option level and type-checks each one. It checks requires against the value fields of event.v1 gate_answered and rejects duplicates. It checks actors against the common enum plus gate.v1 allowed_actors and rejects duplicates. NeedsExtendBudgetS comes only from requires containing "extend_budget_s". The `<…>` sentinel is gone, and validContractKey also bans '<' and '>', so it cannot come back. note is only type-checked, never interpreted. The unknown-member negative test is in main_test.go, and 3g adds TestR41GeneratorReadsStructureNotProse.
+- R4-2 fixed (ended.go:392 validKey: valid UTF-8, 1..64 runes, byte loop rejects 0x00–0x20 and 0x7F; it applies to agent ids and default_option, and failure goes to invalid_output). Nit: the rule is ASCII-only, so U+00A0, U+0085 and U+2028 pass. That matches the "byte loop" wording, but the common.v1 key description should say "ASCII whitespace/control".
+- R4-3 fixed (ended.go:361: a fixed id becomes invalid_output; it is no longer silently replaced).
+- R4-4 fixed (ended.go:77-90: limit becomes protocol_error with resets_at=nil unless resets_at > ts. Equal and earlier both gate at once. parseUTC was already validated in validateEndedPayload).
+- R4-5 fixed (apply.go:425: an unknown resumed_from returns an error, so Apply returns (Output{}, err)).
+- R4-6 fixed for order and table labels: cancel, retry, extend_budget, ordered by $defs/options_failure, which the generator checks for set equality with options. Labels come from the contract, and optionLabelFromID is deleted. See new minor N2.
+- R4-7 fixed (validateEndedPayload runs before every rejection; unit test added).
+- R4-8 fixed as code (worktype/canonical.go checkSafeDeclarationNumber rejects |n| > 2^53-1; boundary test at 2^53-1, 2^53 and 2^53+1). See Q3 for the contract side.
+
+2. NEW FINDINGS (no blocker, no major)
+- N1 minor, contractgen main.go:1121-1141. requires accepts any value field of gate_answered (gate_answered properties minus gate_id/option/reason), but only "extend_budget_s" becomes generated code. Any other listed field would be dropped silently, which fails open. It cannot happen today because extend_budget_s is the only such field. Fix: reject any requires entry the generator does not map to a generated flag.
+- N2 minor, contracts/gate.v1.json x-faro-gate-kinds vs contracts/examples/gate.failure.json:12-14 and gate.failure-extend-budget.json:12-14. The table labels are "Cancel", "Retry" and "Extend budget" (the strings the deleted optionLabelFromID used to invent). The valid examples say "Cancel the task", "Retry the stage" and "Retry with more budget". The contract now contradicts itself, and core can never emit its own example. Display only. Fix: align the examples with the table, or the table with the examples.
+- N3 nit, main.go resolveOptionOrder. If $defs/options_<kind> is absent and the document order is unusable (gateRaw nil, duplicate JSON keys, or a count mismatch), it silently falls back to sorted order. It also does not check that document member order equals options_<kind>. The 3g README pins both, and its acceptance test reads document order, so a divergence is caught there. Fix: return an error instead of sorting.
+- N4 nit: the key rule now has two copies with different rules (core validKey vs contractgen validContractKey, which also bans '<' and '>').
+- Asked checks: (a) requires and agent_default are read structurally and fail closed on unknown members. Yes, with the N1 caveat. (b) Option order follows $defs/options_<kind>. Yes for failure. Decision has no options_decision and uses document order (one fixed option, cancel); see N3.
+
+3. 2^53 QUESTION
+- Participating fields: the whole declaration file is hashed (load.go:59, canonicalJSON over the strictly decoded file, all additionalProperties:false). Every member is a string, enum, boolean, null, array or object except two integers:
+  - work-type.v1 `version`: integer, 1..9223372036854775807 (work-type.v1.json:29-33);
+  - work-type.v1 `intake.acceptance_min`: integer, 0..50 (:48-52).
+  All $ref'd defs (work_type_name/key, stage_id, role_id, gate_kind, outcome_code, workspace_kind, stage_kind, permission, resource_class, output_contract, deliver_target, stage_outcome, option_allowed) are strings. Only `version` can exceed 2^53-1.
+- Is it a breach of principle 1? Strictly no. Principle 1 says everything core emits satisfies its contract; here the loader is stricter than the schema and fails closed, so nothing contract-invalid is emitted. It is a contract/code mismatch of the spec-is-data and contracts-first kind: a schema-valid declaration (version 2^53) fails startup by a rule that appears in neither the schema nor x-faro-loader-rules. Severity minor.
+- What should change: lower `maximum` to 9007199254740991 in (1) work-type.v1.json properties.version and (2) common.v1.json $defs/work_type_ref.properties.version. (2) covers every $ref: event.v1 (two refs), job.v1, api-read.v1 and api-write.v1. Also add `AND version <= 9007199254740991` to db/migrations/0001_init.sql work_types.version CHECK, and add an invalid example (version 9007199254740992). Keep checkSafeDeclarationNumber as defence in depth. Do NOT serialise integers exactly in the hash: RFC 8785 §3.2.2.3 requires ES6 double serialisation, so the hash would stop being JCS and would break the known-answer tests (TestRule5ContentHashIsJCS) and any independent verifier. A separate run should pin the new bound in acceptance.
+
+VERDICT: accept. All R4-n are fixed; N1–N4 and the Q3 bound are minor or nit and can ride along with the next contract-touching step.

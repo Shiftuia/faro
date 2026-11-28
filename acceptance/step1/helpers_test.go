@@ -1,6 +1,6 @@
 package acceptance_test
 
-// Shared helpers for the Ф3 step 1 acceptance tests (docs/phase-3-slice.md row 1; ADR-0003 §8, §9).
+// Shared helpers for the Ф3 step 1 acceptance tests (docs/ARCHITECTURE.md §2, §8).
 // Everything here reads repository files only and uses no regular expressions (NFR-19).
 
 import (

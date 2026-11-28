@@ -1,7 +1,7 @@
 # Spec 0003: Pure Core Task Aggregate, Stage Graph, and Work-Type Loader (`0003-core-task`)
 
-- **Phase / Step:** Ф3 step 3 (`docs/phase-3-slice.md` row 3)
-- **References:** [ADR-0001](../docs/adr/0001-faro-architecture.md) §1–§2, §5–§6, §9, §13; [ADR-0002](../docs/adr/0002-task-store.md) §2–§4; [ADR-0003](../docs/adr/0003-contracts-and-codegen.md) §9; `docs/PROJECT_SPEC.md` (FR-11, FR-12, FR-25, FR-27, FR-34, FR-39, FR-66, FR-70, FR-93, FR-100, FR-106, FR-107; NFR-4, NFR-6, NFR-7, NFR-8, NFR-10, NFR-12, NFR-19); `acceptance/step3/README.md`
+- **Phase / Step:** Ф3 step 3 (`docs/ARCHITECTURE.md §8` row 3)
+- **References:** [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) §1–§3, §5–§7; [docs/SPEC.md](../docs/SPEC.md) (FR-11, FR-12, FR-25, FR-27, FR-34, FR-39, FR-66, FR-70, FR-93, FR-100, FR-106, FR-107; NFR-4, NFR-6, NFR-7, NFR-8, NFR-10, NFR-12, NFR-19); `acceptance/step3/README.md`
 - **Kill metric / date:** Zero nondeterministic replay diffs and 100% pass of `acceptance/step3` across 3 consecutive `make check` runs by 2026-12-04.
 
 ## Scope

@@ -1,6 +1,6 @@
 package acceptance_test
 
-// Amendment 1e: findings of docs/reviews/0006-f3-step1-fix-verification.md that need a test (R2-1, R2-2, R2-4).
+// Amendment 1e: findings of docs/archive/reviews/0006-f3-step1-fix-verification.md that need a test (R2-1, R2-2, R2-4).
 // R2-3 is in source_test.go (coreTimeSymbols), R2-11 in tooling_test.go (check.sh exempts untracked tests).
 
 import (

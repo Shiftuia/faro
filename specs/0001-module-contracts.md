@@ -1,7 +1,7 @@
 # Spec 0001: Module, Contracts, Codegen, and Strict Decoding (`0001-module-contracts`)
 
-- **Phase / Step:** Ф3 step 1 (`docs/phase-3-slice.md` row 1; hostres prerequisite H1)
-- **References:** [ADR-0001](../docs/adr/0001-faro-architecture.md) §1–§2, §9; [ADR-0003](../docs/adr/0003-contracts-and-codegen.md); [ADR-0005](../docs/adr/0005-codegen.md); `docs/PROJECT_SPEC.md` (NFR-2, NFR-4, NFR-6, NFR-7, NFR-12, NFR-19, NFR-20, NFR-23)
+- **Phase / Step:** Ф3 step 1 (`docs/ARCHITECTURE.md §8` row 1; hostres prerequisite H1)
+- **References:** [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) §1–§2, §5; [docs/SPEC.md](../docs/SPEC.md) (NFR-2, NFR-4, NFR-6, NFR-7, NFR-12, NFR-19, NFR-20, NFR-23)
 
 ## Scope
 Stand up the `github.com/Shiftuia/faro` Go module, lint and architecture gates, deterministic code generation (`make contracts`), strict schema-driven decoder registry (`contract/decode`), and Go contract acceptance tests replacing the retired `scripts/validate_contracts.py`.

@@ -17,7 +17,7 @@ import (
 	"github.com/Shiftuia/faro/worktype"
 )
 
-// TestGraph: the research declaration evaluates as its edges say. Spec: docs/work-types.md; work-type.v1 edges.
+// TestGraph: the research declaration evaluates as its edges say. Spec: docs/SPEC.md §3; work-type.v1 edges.
 func TestGraph(t *testing.T) {
 	g := loadResearch(t).Graph
 	if g.Entry() != "execute" || g.DecisionAutoDefault() {

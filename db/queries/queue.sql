@@ -1,6 +1,6 @@
 -- Engine: scheduler snapshot (core/queue, ADR-0001 §2), dispatch, and the write queries the recovery fixes depend on.
 -- Every decision is pure Go over these rows; ordering is by writer seq, never by id or time (F-29). Other write
--- queries are added by the implementation step that first needs them (phase-3-slice.md). sqlc (engine: sqlite).
+-- queries are added by the implementation step that first needs them (docs/ARCHITECTURE.md §8). sqlc (engine: sqlite).
 
 -- name: QueuedTasks :many
 -- Claim candidates in base order; aging is applied in core/queue from enqueued_at and Snapshot.Now.

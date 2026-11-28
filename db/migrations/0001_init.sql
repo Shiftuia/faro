@@ -1,4 +1,4 @@
--- faro schema, Ф3 (walking skeleton); see docs/db.md. Later phases add their own migration when they start.
+-- faro schema, Ф3 (walking skeleton); see docs/ARCHITECTURE.md §3. Later phases add their own migration when they start.
 -- phase: F3
 -- Rules: one writer (the engine). Every enum column has a CHECK whose `-- enum:` marker names the schema enum it
 -- mirrors (`local` = a DB-only set). JSON columns hold schema-validated documents, each with a `schema:` comment and

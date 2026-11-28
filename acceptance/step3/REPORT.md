@@ -1,6 +1,6 @@
 # Step 3a report: acceptance tests for `0003-core-task`
 
-Brief: `plan/f3-03a-acceptance.md`. Branch `f3-step3`. Only `acceptance/step3/` changed.
+Brief: `docs/archive/plan/f3-03a-acceptance.md`. Branch `f3-step3`. Only `acceptance/step3/` changed.
 
 ## What was written
 | file | content |
@@ -58,7 +58,7 @@ A one-line scratch file `/home/shiftuia/dev/faro-wt/step3-scratch-ignore` was cr
 | checks | `go clean -testcache`, then three `make check` runs (two more of them after a fresh `go clean -testcache`): all green, 0 lint issues. |
 
 ## Amendment 3e (review 0007)
-Brief `plan/f3-03e-acceptance-amend.md`. The 15 majors are pinned as five numbered README rules, not one at a time. The tests are in `review0007_test.go`, and the oracle carries rules 3–5 into every other test.
+Brief `docs/archive/plan/f3-03e-acceptance-amend.md`. The 15 majors are pinned as five numbered README rules, not one at a time. The tests are in `review0007_test.go`, and the oracle carries rules 3–5 into every other test.
 
 | rule | how it is tested |
 |---|---|
@@ -83,7 +83,7 @@ Brief `plan/f3-03e-acceptance-amend.md`. The 15 majors are pinned as five number
 8. Loader diagnostics pick the smallest `(instance path, keyword)` by plain string order of the JSON Pointer.
 
 ## Amendment 3g (verification 0008)
-Brief `plan/f3-03g-amend-and-fix.md`, part 3g only; 3h is the implementer's.
+Brief `docs/archive/plan/f3-03g-amend-and-fix.md`, part 3g only; 3h is the implementer's.
 
 | finding | tests |
 |---|---|

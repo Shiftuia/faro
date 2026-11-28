@@ -2,7 +2,7 @@ package acceptance_test
 
 // Work-type declarations (validate_contracts.py check 4): every file in config/work-types/ passes its strict decoder
 // (TestValidDocumentsDecodeAndRoundTrip) and the loader's graph rules below, which use the x-faro-* tables of
-// work-type.v1. Spec: ADR-0003 §9; docs/work-types.md; FR-3.
+// work-type.v1. Spec: docs/SPEC.md §3; docs/ARCHITECTURE.md §2; FR-3.
 
 import (
 	"maps"
@@ -150,7 +150,7 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 // TestWorkTypeGraphRules: every declaration's stage graph is sound (one target per edge, every producible outcome
 // routed, contracts and params allowed for the stage kind, agent stages with role and permissions, every stage
 // reachable, terminal outcomes = reachable ends, aliases allowed by the workspace, file name = name), and alias names
-// are unique across declarations. Spec: validate_contracts.py check 4; ADR-0003 §9; docs/work-types.md.
+// are unique across declarations. Spec: validate_contracts.py check 4; docs/SPEC.md §3.
 func TestWorkTypeGraphRules(t *testing.T) {
 	wt := object(loadSchemas(t)["work-type.v1.json"])
 	aliasOwner := map[string]string{}
@@ -169,7 +169,7 @@ func TestWorkTypeGraphRules(t *testing.T) {
 		}
 	}
 	if len(aliasOwner) == 0 || !strings.HasPrefix(slices.Sorted(maps.Keys(aliasOwner))[0], "research") {
-		t.Errorf("aliases = %v; want the research aliases (docs/phase-3-slice.md)", slices.Sorted(maps.Keys(aliasOwner)))
+		t.Errorf("aliases = %v; want the research aliases (docs/SPEC.md §3)", slices.Sorted(maps.Keys(aliasOwner)))
 	}
 }
 

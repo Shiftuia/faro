@@ -3136,7 +3136,7 @@ type WaitSplit struct {
 	RetryBackoffS int `json:"retry_backoff_s"`
 }
 
-// docs/work-types.md. One file per type in config/work-types/. The schema checks
+// docs/SPEC.md §3. One file per type in config/work-types/. The schema checks
 // shape; the loader (and Go contract tests) also checks `x-faro-loader-rules`. Any
 // failure stops startup (FR-11).
 type WorkType struct {

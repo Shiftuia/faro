@@ -1,6 +1,6 @@
 package acceptance_test
 
-// Amendment 1c: the decode-level findings of docs/reviews/0005-f3-step1-code-review.md that need a test.
+// Amendment 1c: the decode-level findings of docs/archive/reviews/0005-f3-step1-code-review.md that need a test.
 // Every row was checked against the schemas: each value accepted here is schema-valid, each rejected one is not, or
 // (R1-3, R1-4, R1-14 defaults) the expected schema state is stated in the test.
 

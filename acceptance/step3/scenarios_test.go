@@ -1,6 +1,6 @@
 package step3_test
 
-// Core-level scenarios of docs/acceptance-scenarios.md that phase-3-slice.md row 3 claims at its component boundary:
+// Core-level scenarios of docs/SPEC.md §5.2 that docs/ARCHITECTURE.md §8 row 3 claims at its component boundary:
 // R-1, R-2, L-3, L-3b, L-6, R-9 (settle rule), plus the core part of G-2 (cancel while starting). The steps that need
 // the engine, the outbox, the worker or hostres (dispatch, CloseRunCommands rows, the watcher) are owned by later
 // steps; here they appear as the inputs those components would submit.

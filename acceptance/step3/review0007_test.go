@@ -1,6 +1,6 @@
 package step3_test
 
-// Amendment 3e (brief plan/f3-03e-acceptance-amend.md, review 0007): tests for the five numbered rules of the README.
+// Amendment 3e (brief docs/archive/plan/f3-03e-acceptance-amend.md, review 0007): tests for the five numbered rules of the README.
 // The review's findings (R3-n) are examples of each rule, not its whole extent; the oracle (oracle_test.go) carries
 // the general form of rules 3, 4 and 5 into every other test.
 

@@ -1,6 +1,6 @@
 package step3_test
 
-// Shared helpers for the Ф3 step 3 acceptance tests (docs/phase-3-slice.md row 3). A `world` drives one task through
+// Shared helpers for the Ф3 step 3 acceptance tests (docs/ARCHITECTURE.md §8 row 3). A `world` drives one task through
 // task.Apply with explicit times and ids, and runs the oracle (oracle_test.go) after every transition. No clock, no
 // regex: time is the input's ts, ids come from counters.
 

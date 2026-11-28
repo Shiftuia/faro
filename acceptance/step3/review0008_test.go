@@ -1,6 +1,6 @@
 package step3_test
 
-// Amendment 3g (brief plan/f3-03g-amend-and-fix.md, verification 0008): R4-1 … R4-6.
+// Amendment 3g (brief docs/archive/plan/f3-03g-amend-and-fix.md, verification 0008): R4-1 … R4-6.
 //
 // R4-1: option pairing and the agent default are structured members of gate.v1 x-faro-gate-kinds; nothing is read
 // from `note` text and no `<…>` sentinel names a member. gateKinds below is the one reader of that table in these

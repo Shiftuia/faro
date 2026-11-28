@@ -1,6 +1,6 @@
 # Report: Ф3 step 1a (acceptance tests for `0001-module-contracts`)
 
-Briefs: `plan/f3-01a-acceptance.md`, then the amendment `plan/f3-01a2-repin-leaf.md`. Branch `f3-step1`. Only `acceptance/step1/` changed.
+Briefs: `docs/archive/plan/f3-01a-acceptance.md`, then the amendment `docs/archive/plan/f3-01a2-repin-leaf.md`. Branch `f3-step1`. Only `acceptance/step1/` changed.
 
 ## Delivered (1a)
 - 55 tests in 9 files (`contract`, `strict`, `schema_rules`, `worktype`, `ddl`, `pin`, `source`, `tooling`, `helpers`), each citing its NFR, FR, ADR § or brief item.
@@ -44,7 +44,7 @@ Briefs: `plan/f3-01a-acceptance.md`, then the amendment `plan/f3-01a2-repin-leaf
 - `TestGeneratedCodeIsCurrent` and the tests that run `go list` themselves need an on-disk `go.mod`, so they were not run in scratch.
 
 ## Amendment 1c: code review 0005
-Brief `plan/f3-01c-acceptance-amend.md`. Only `acceptance/step1/` changed. The suite now has 67 tests; 12 are new, and `TestOpenAPIRefsResolve` moved to `openapi_test.go`.
+Brief `docs/archive/plan/f3-01c-acceptance-amend.md`. Only `acceptance/step1/` changed. The suite now has 67 tests; 12 are new, and `TestOpenAPIRefsResolve` moved to `openapi_test.go`.
 
 **Findings about the tests themselves:**
 - **R1-7.** `TestGeneratedCodeIsCurrent` now:
@@ -76,7 +76,7 @@ Brief `plan/f3-01c-acceptance-amend.md`. Only `acceptance/step1/` changed. The s
 - every accepted value is schema-valid.
 
 ## Amendment 1e: verification 0006
-Brief `plan/f3-01e-acceptance-amend.md`. Only `acceptance/step1/` changed. The suite now has 71 tests; 5 are new, in `review0006_test.go`.
+Brief `docs/archive/plan/f3-01e-acceptance-amend.md`. Only `acceptance/step1/` changed. The suite now has 71 tests; 5 are new, in `review0006_test.go`.
 
 **Changes:**
 - **R2-1.**

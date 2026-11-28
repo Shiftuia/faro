@@ -1,6 +1,6 @@
 # Acceptance tests: Ф3 step 1 (`0001-module-contracts`)
 
-These tests define "done" for row 1 of `docs/phase-3-slice.md`: the Go module and lint, `make contracts`, a strict decoder registry, and Go tests that replace `scripts/validate_contracts.py`. They were written from the contracts, the ADRs and the brief `plan/f3-01a-acceptance.md` before any implementation existed, then amended (see Amendments; 1c follows code review 0005). **The implementing run must not edit `acceptance/`.** If a test looks wrong, raise it with evidence instead.
+These tests define "done" for row 1 of `docs/ARCHITECTURE.md §8` (origin: `docs/archive/phase-3-slice.md`): the Go module and lint, `make contracts`, a strict decoder registry, and Go tests that replace `scripts/validate_contracts.py`. They were written from the contracts, the ADRs and the brief `docs/archive/plan/f3-01a-acceptance.md` before any implementation existed, then amended (see Amendments; 1c follows code review 0005). **The implementing run must not edit `acceptance/`.** If a test looks wrong, raise it with evidence instead.
 
 ## Run
 ```
@@ -237,12 +237,12 @@ The new tests that already pass on `3c5e7e5`: `TestOpenAPIRefsResolve` (YAML), `
 hostres step 3k landed as `9b0b43d` (it drops `omitzero` on nullable pointer fields; `contracts/` unchanged), and the pin moved there in this amendment. So `TestPinFile` and `TestHostresModuleIsPinned` also fail until `PIN.json` and `go.mod` name `9b0b43d`. The vendored files and their sha256s stay as they are.
 
 ## Amendments
-- **1a2, hostres types leaf (brief `plan/f3-01a2-repin-leaf.md`).** This resolves the conflict raised in 1a: with hostres `$id`s mapped to `contractv1`, the core's closure would hold `jsonschema/v6`, `os`, `regexp` and `math/rand`. hostres main `5c7331f` adds the validator-free leaf `contractv1/types`. Changes:
+- **1a2, hostres types leaf (brief `docs/archive/plan/f3-01a2-repin-leaf.md`).** This resolves the conflict raised in 1a: with hostres `$id`s mapped to `contractv1`, the core's closure would hold `jsonschema/v6`, `os`, `regexp` and `math/rand`. hostres main `5c7331f` adds the validator-free leaf `contractv1/types`. Changes:
   - the pin moves to `5c7331f`;
   - `TestHostresIDsMapToContractv1` becomes `TestHostresIDsMapToTypesLeaf`, and decoded hostres types must live in `contractv1/types`;
   - `contract` may not import `contractv1` or `reflect`;
   - `TestCoreIsPure` now also checks the closure of `./contract`, so it bites in step 1, and limits the core's closure to the ADR-0001 allowlist.
-- **1c, code review 0005 (brief `plan/f3-01c-acceptance-amend.md`).** Test-side findings:
+- **1c, code review 0005 (brief `docs/archive/plan/f3-01c-acceptance-amend.md`).** Test-side findings:
   - R1-7: tracked-only regeneration baseline, required outputs, the untracked check in `check.sh`;
   - R1-8: a YAML parser, with malformed and quoted-`$ref` cases;
   - R1-12: the checkout-drift test;
@@ -250,7 +250,7 @@ hostres step 3k landed as `9b0b43d` (it drops `omitzero` on nullable pointer fie
   - R1-14: year bounds and a nonzero default.
 
   Tests for implementation findings: R1-1, R1-2, R1-3, R1-4, R1-5 (a lint fixture), R1-6 and R1-9 (a `time` allowlist). No existing test was weakened. `TestOpenAPIRefsResolve` moved to `openapi_test.go`.
-- **1e, verification 0006 (brief `plan/f3-01e-acceptance-amend.md`):**
+- **1e, verification 0006 (brief `docs/archive/plan/f3-01e-acceptance-amend.md`):**
   - R2-1: `faro-endpoint` joins `knownFormats`; the format must be on disk; the decoder compiles the schemas as they are on disk (`SchemaDocuments`, plus an AST guard);
   - R2-2: the `walkYAML` switch covers `ScalarNode` and `AliasNode`, and `.golangci.yml` may have no regex exclusions;
   - R2-3: the core `time` allowlist drops everything that resolves Local, and `Date` and `ParseInLocation` need `time.UTC`;

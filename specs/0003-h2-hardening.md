@@ -1,6 +1,6 @@
 # Ф3 H2 hardening completion
 
-Scope follows [ADR-0006](../docs/adr/0006-f3-hardening-and-ownership.md) and the [H2 implementer brief](../plan/f3-h2-implement.md).
+Scope follows [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) §3–§6 (origin: ADR-0006) and [docs/SPEC.md](../docs/SPEC.md) §5.2 (`H2-AC-1`–`H2-AC-10`).
 
 - **AC-1:** The full research result schema enforces 1–4000 Unicode characters for question text, 1–64 for option IDs, and 1–200 for option labels. Code generation checks the bounds against the shared agent constraint table. The agent-facing wire profile retains its description-based bounds.
 - **AC-2:** Contract generation rejects a fixed gate option enum whose order differs from the option table in the source document.

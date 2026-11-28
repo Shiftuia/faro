@@ -201,7 +201,7 @@ func TestMigrationLoadsAndMatchesTheContract(t *testing.T) {
 	tables := queryStrings(t, db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
 	want := []string{"alerts", "events", "gates", "hostres_cursor", "invocations", "outbox", "stage_runs", "switches", "tasks", "work_types"}
 	if !slices.Equal(tables, want) {
-		t.Errorf("tables = %v, want the 10 Ф3 tables %v (docs/phase-3-slice.md)", tables, want)
+		t.Errorf("tables = %v, want the 10 Ф3 tables %v (docs/ARCHITECTURE.md §3)", tables, want)
 	}
 	lists := inLists(up)
 	if len(lists) < 20 {
@@ -339,6 +339,6 @@ func TestQueriesCompile(t *testing.T) {
 		}
 	}
 	if n < 35 {
-		t.Errorf("only %d queries compiled; docs/phase-3-slice.md lists 35", n)
+		t.Errorf("only %d queries compiled; docs/ARCHITECTURE.md §3 requires at least 35", n)
 	}
 }

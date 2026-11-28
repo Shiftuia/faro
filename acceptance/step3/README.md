@@ -1,6 +1,6 @@
 # Acceptance tests: Ф3 step 3 (`0003-core-task`)
 
-These tests define "done" for row 3 of `docs/phase-3-slice.md`: `core/task` (task and run lifecycle), `core/graph` and the work-type loader. They were written from the ADRs, `PROJECT_SPEC.md`, `acceptance-scenarios.md` and the contracts before any implementation existed (brief `plan/f3-03a-acceptance.md`). **The implementing run must not edit `acceptance/`.** If a test looks wrong, raise it with evidence instead.
+These tests define "done" for row 3 of `docs/ARCHITECTURE.md §8` (origin: `docs/archive/phase-3-slice.md`): `core/task` (task and run lifecycle), `core/graph` and the work-type loader. They were written from `docs/SPEC.md`, `docs/ARCHITECTURE.md` (origins: `docs/archive/PROJECT_SPEC.md`, `docs/archive/acceptance-scenarios.md`, ADRs) and the contracts before any implementation existed (brief `docs/archive/plan/f3-03a-acceptance.md`). **The implementing run must not edit `acceptance/`.** If a test looks wrong, raise it with evidence instead.
 
 Until `core/task`, `core/graph` and `worktype` exist, this package does not compile. That is expected.
 
@@ -240,7 +240,7 @@ The oracle (`oracle_test.go`) runs after **every** transition of every test: rej
   - Pinned two behaviours the implementation chose and the orchestrator accepted: a failure streak resets across a resolved failure gate, and gate.v1 `answer.extend_budget_s` (optional, 60..86400) reaches the resumed `stage_run.created` `inputs.extend_budget_s` (`amend_test.go`).
   - `isLowerHex` and the import check in `TestPackagesArePure` were rewritten so staticcheck QF1001 no longer fires, which lets the global `-QF1001` in `.golangci.yml` go.
   - Step 1's `TestExhaustiveIgnoresDefault` now writes its fixture into its own package `core/zzexhaustivefixture`, instead of taking a package name from a random core file.
-- **3e (review 0007, brief `plan/f3-03e-acceptance-amend.md`).**
+- **3e (review 0007, brief `docs/archive/plan/f3-03e-acceptance-amend.md`).**
   - The five numbered rules above, with tests in `review0007_test.go`.
   - The oracle now:
     - checks aliasing after `Apply` returns;
@@ -255,7 +255,7 @@ The oracle (`oracle_test.go`) runs after **every** transition of every test: rej
   - `amend_test.go`: `extend_budget` always comes with its amount.
   - The generator now produces limits without `resets_at`, changed routes at admit, and stray or missing `extend_budget_s`.
 
-- **3g (verification 0008, brief `plan/f3-03g-amend-and-fix.md`).**
+- **3g (verification 0008, brief `docs/archive/plan/f3-03g-amend-and-fix.md`).**
   - The `x-faro-gate-kinds` shape is now pinned (rule 5), and one reader of it, `gateKinds`, replaces every substring and `<…>` heuristic. This covers `extendOptions`, `gateKindsFromSchema`, and the two rule-5 tests.
   - New tests in `review0008_test.go` for R4-1 … R4-6: the table's shape; the generator in a copy of the tree (a reworded note changes nothing, dropping `requires` does, and unknown or ill-typed members fail); agent ids against the key rule; Cyrillic character-count boundaries; reserved fixed ids; `resets_at` at, before and one second after ts; unknown `resumed_from`; failure options in contract order with contract labels.
   - Review 0007's expected failures were all closed by `1dd44e3`.

@@ -1,24 +1,24 @@
 # contracts
 
-The single source of every faro data shape (NFR-2): JSON Schema draft 2020-12, **Ф3 only**. Go types, HQ TypeScript types, the wire copy handed to the agent CLI, the DDL enum CHECKs and the OpenAPI file derive from these. Regenerate with `make contracts` and check everything with `make check` (`go test ./...`, zero regex). Decision records: [ADR-0003](../docs/adr/0003-contracts-and-codegen.md) and [ADR-0005](../docs/adr/0005-codegen.md). Phase cut: [phase-3-slice](../docs/phase-3-slice.md). A later phase adds its own schemas and values when it starts; there is no `next/` directory (G-16).
+The single source of every faro data shape (NFR-2): JSON Schema draft 2020-12, **Ф3 only**. Go types, HQ TypeScript types, the wire copy handed to the agent CLI, the DDL enum CHECKs and the OpenAPI file derive from these. Regenerate with `make contracts` and check everything with `make check` (`go test ./...`, zero regex). Design and codegen rules: [docs/ARCHITECTURE.md §2](../docs/ARCHITECTURE.md) and [docs/SPEC.md](../docs/SPEC.md). A later phase adds its own schemas and values when it starts; there is no `next/` directory (G-16).
 
 ## Files
 | schema | what | source in docs |
 |---|---|---|
 | `common.v1` | ids, every shared enum, value objects (route, usage, invocation, transcript pointer); the narrowed hostres request and the hostres projections | all |
-| `task-spec.v1` | intake request (shape only; per-type rules are in the declaration, F-21) | ADR-0002 §2, §5 |
-| `stage-run.v1` | stage-run read model incl. invocations, transcript pointer, lease projection | ADR-0001 §5 |
-| `run-manifest.v1` | `runs/<hex>/manifest.json` = `stage-run.v1` + `faro_revision`, `written_at`, `cli_home` | ADR-0004 §5 |
-| `work-type.v1` | declaration; instances in `config/work-types/` | work-types.md |
-| `config.v1` | daemon config incl. routing accounts and table, `[roles.<id>]` bridge, maintenance intervals | ADR-0001 §7–§8, FR-75 |
-| `event.v1` | envelope + one payload per kind (19); `x-faro-origin` input/derived | ADR-0001 §2, §4 |
-| `command.v1` | outbox envelope (with `not_before`) + 4 payloads | ADR-0001 §3 |
-| `job.v1` | start_job payload: every input the worker needs | ADR-0004 §1, F-18, G-15 |
-| `gate.v1` | gate record; `x-faro-gate-kinds` is the single source of option semantics | ADR-0002 §4 |
+| `task-spec.v1` | intake request (shape only; per-type rules are in the declaration, F-21) | `docs/SPEC.md §2` |
+| `stage-run.v1` | stage-run read model incl. invocations, transcript pointer, lease projection | `docs/ARCHITECTURE.md §1, §3` |
+| `run-manifest.v1` | `runs/<hex>/manifest.json` = `stage-run.v1` + `faro_revision`, `written_at`, `cli_home` | `docs/ARCHITECTURE.md §6` |
+| `work-type.v1` | declaration; instances in `config/work-types/` | `docs/SPEC.md §3` |
+| `config.v1` | daemon config incl. routing accounts and table, `[roles.<id>]` bridge, maintenance intervals | `docs/SPEC.md §3–§4, §7`, FR-75 |
+| `event.v1` | envelope + one payload per kind (19); `x-faro-origin` input/derived | `docs/ARCHITECTURE.md §1, §3` |
+| `command.v1` | outbox envelope (with `not_before`) + 4 payloads | `docs/ARCHITECTURE.md §3` |
+| `job.v1` | start_job payload: every input the worker needs | `docs/ARCHITECTURE.md §6` |
+| `gate.v1` | gate record; `x-faro-gate-kinds` is the single source of option semantics | `docs/SPEC.md §2.3` |
 | `repo-contract.v1` | `faro-contract.toml` (Ф3: env, temp root, vault rules) | FR-65, NFR-16 |
-| `result.research.v1` | the agent stage result (agent-facing) | work-types §2 |
-| `delivery.v1` | deliver stage result (faro-produced) | FR-65 |
-| `api-read.v1`, `api-write.v1`, `api.v1.yaml` | `/v1` responses (task, wait reason, health …) and write requests; OpenAPI for the 11 operations | ADR-0002 §6 |
+| `result.research.v1` | the agent stage result (agent-facing) | `docs/SPEC.md §3` |
+| `delivery.v1` | deliver stage result (faro-produced) | FR-65, FR-102 |
+| `api-read.v1`, `api-write.v1`, `api.v1.yaml` | `/v1` responses (task, wait reason, health …) and write requests; OpenAPI for the 11 operations | `docs/SPEC.md §2, §7`, `docs/ARCHITECTURE.md §8` |
 | `examples/*.json` | `{schema, valid, why?, instance}`; `*.invalid.json` must be rejected | — |
 
 ## Naming, ids and references
