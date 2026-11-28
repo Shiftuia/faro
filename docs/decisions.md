@@ -6,6 +6,16 @@ Rule: every new decision gets a D-NNN entry here in the same commit (AGENTS.md).
 
 ## Ф3 implementation (2026-11-27)
 
+### D-113 Design reviews check every read/apply boundary; two rounds of one class stop the patching
+- Date: 2026-11-28 · Decided by: Dima
+- Decision:
+  - (1) Every design, spec and test-gate review asks the same question at each boundary where state is read in one place and applied in another (async worker, cache, snapshot, external call): what can change between the read and the apply? Prefer a design that makes the answer "nothing" by construction over one where correctness depends on remembering a check.
+  - (2) If the same class of finding appears in two review rounds in a row, fix rounds stop. The step gets a design review before any further patch.
+- Why: hostres step 4 needed five rounds (reviews 0012–0017) for one class of stale reads before a structural change (hostres D-097) removed it. faro step 3 needed five rounds (0010–0015) for duplicated validation. In both cases the class was visible by round 2.
+- Source: chat with Dima, 2026-11-28
+- Status: active
+
+
 ### D-112 Stopping rule for review rounds; critical steps merge after a Codex verdict or Dima's explicit acceptance
 - Date: 2026-11-28 · Decided by: Dima
 - Decision:
