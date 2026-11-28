@@ -42,9 +42,10 @@ ORDER BY seq;
 -- name: TaskTotals :many
 -- X-19, ADR-0006 H-2, SQL-8: invocations are the only usage source; cost_usd is returned raw for exact decimal sum in Go.
 SELECT (SELECT coalesce(sum(s2.running_s), 0) FROM stage_runs s2 WHERE s2.task_id = sqlc.arg(task_id)) AS running_s,
-       i.input_tokens, i.output_tokens, i.cache_read_tokens, i.cache_write_tokens,
-       i.reasoning_tokens, i.cost_usd, i.usage_partial
-FROM invocations i JOIN stage_runs s ON s.id = i.stage_run_id
+       coalesce(i.input_tokens, 0) AS input_tokens, coalesce(i.output_tokens, 0) AS output_tokens,
+       coalesce(i.cache_read_tokens, 0) AS cache_read_tokens, coalesce(i.cache_write_tokens, 0) AS cache_write_tokens,
+       i.reasoning_tokens, i.cost_usd, coalesce(i.usage_partial, 0) AS usage_partial
+FROM stage_runs s LEFT JOIN invocations i ON i.stage_run_id = s.id
 WHERE s.task_id = sqlc.arg(task_id)
 ORDER BY s.created_seq, i.n;
 

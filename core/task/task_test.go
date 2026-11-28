@@ -88,6 +88,12 @@ func testEnv(t *testing.T, autoDefault bool) Env {
 				ResumeAttempts:    2,
 				TransientBackoffS: []int{60, 300},
 			},
+			Roles: contract.ConfigRoles{
+				"dev": {
+					PermissionCeiling: []contract.Permission{contract.PermissionRo, contract.PermissionWeb},
+					WorkTypes:         []contract.Key{"research"},
+				},
+			},
 		},
 		AgentSkillsCommit: contract.GitSHA(strings.Repeat("a", 40)),
 	}

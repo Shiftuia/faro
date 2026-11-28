@@ -685,7 +685,10 @@ func makeStartJobCommand(
 			return Command{}, errors.New("task: execute run missing route or role")
 		}
 		accountHome := lookupAccountHome(env.Config.Routing.Accounts, run.Route.AccountID)
-		perms := buildAgentPermissions(stageDef, taskRec.Spec, *run.Role, env.Config.Roles)
+		perms, err := buildAgentPermissions(stageDef, taskRec.Spec, *run.Role, env.Config.Roles)
+		if err != nil {
+			return Command{}, err
+		}
 		spec = contract.JobSpec{
 			Type: contract.JobSpecTypeAgent,
 			Agent: &contract.AgentSpec{
@@ -806,6 +809,9 @@ func buildJobRepos(taskRepos []contract.TaskRepo, cfgRepos []contract.ConfigRepo
 	return out, nil
 }
 
+// lookupAccountHome resolves the configured credential home for accountID.
+// Account existence is enforced by the step-4/5 config and queue boundary (ADR-0006 §1.1);
+// unknown account IDs remain permissive here for existing step-3 fixtures (review 0017 Finding 3, X-16).
 func lookupAccountHome(accounts []contract.Account, accountID contract.Key) contract.AbsPath {
 	for _, acct := range accounts {
 		if acct.ID == accountID {
@@ -815,7 +821,11 @@ func lookupAccountHome(accounts []contract.Account, accountID contract.Key) cont
 	return ""
 }
 
-func buildAgentPermissions(stageDef contract.WorkTypeStage, spec contract.TaskSpec, role contract.Key, roles contract.ConfigRoles) []contract.Permission {
+func buildAgentPermissions(stageDef contract.WorkTypeStage, spec contract.TaskSpec, role contract.Key, roles contract.ConfigRoles) ([]contract.Permission, error) {
+	rb, ok := roles[string(role)]
+	if !ok {
+		return nil, errors.New("task: role " + string(role) + " not in config")
+	}
 	requested := make([]contract.Permission, 0, len(stageDef.Permissions)+1)
 	for _, p := range stageDef.Permissions {
 		if !slices.Contains(requested, p) {
@@ -827,17 +837,13 @@ func buildAgentPermissions(stageDef contract.WorkTypeStage, spec contract.TaskSp
 		!slices.Contains(requested, contract.PermissionWeb) {
 		requested = append(requested, contract.PermissionWeb)
 	}
-	rb, ok := roles[string(role)]
-	if !ok {
-		return requested
-	}
 	out := make([]contract.Permission, 0, len(requested))
 	for _, p := range requested {
 		if slices.Contains(rb.PermissionCeiling, p) {
 			out = append(out, p)
 		}
 	}
-	return out
+	return out, nil
 }
 
 func buildAgentSession(s State, run contract.StageRunRecord, ids IDSource) contract.AgentSpecSession {
