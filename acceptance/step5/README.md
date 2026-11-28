@@ -21,6 +21,19 @@ Step 5 loads role manifests and instruction bytes. The `skills.yaml` fixture des
 
 The step-6 engine owns the write loop, scheduling races, intake replay, switch expiry application and completion attempt fencing. The startup guard and the stale dispatch claim above exercise the store operations that step 6 will call.
 
+## Review 0024 regressions
+
+| Finding | Test | Expected behavior |
+|---|---|---|
+| 1 | `TestGooseRoundTrip` | Down succeeds with foreign keys enabled and a persisted `start_job` referencing both a task and its run. |
+| 2 | `TestStoreQueryBoundary` | The public store type exposes neither the raw query field nor the generated transaction rebinder. |
+| 3 | `TestConfigRejectsMissingStageRole` | Renaming the `dev` bridge to another valid role fails config loading while `research.execute` still refers to `dev`. |
+| 4 | `TestStartupDeliveryRetryBackoff` | Startup accepts a waiting delivery retry after a transient failure with no CLI account. |
+| 5 | `TestRoleInstructionEntries` | Role loading rejects a committed instruction symlink and a null sequence element. |
+| 6 | `TestConfigRejectsSharedClientDigest` | Distinct clients can use distinct digests. Sharing a digest fails config loading. |
+| 7 | `TestClaimAfterClockRollback` | A selected command stays pending if claimed one nanosecond before its deadline. It can be claimed at the deadline. |
+| 8 | `TestStartupRequiresReposArray` | Startup rejects stored specs with missing or null `repos` and accepts a valid spec with an empty array. |
+
 ## Verification against 86c2470
 
 After `go clean -testcache`, `make check` stops at `go vet ./...` because the production config package is missing. The store and roles APIs and the goose dependency also arrive in step 5c.

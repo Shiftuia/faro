@@ -157,3 +157,33 @@ func TestRoleManifestValidationAtLoad(t *testing.T) {
 		t.Error("configured role with missing manifest accepted")
 	}
 }
+
+func TestRoleInstructionEntries(t *testing.T) {
+	repo, pin := skillsRepo(t)
+	cfg, err := load(t, toml(t, repo))
+	check(t, err)
+	_, err = roles.Load(t.Context(), cfg, pin)
+	check(t, err)
+
+	t.Run("null", func(t *testing.T) {
+		body := replace(t, manifest, "  - instructions.md\n", "  - instructions.md\n  - null\n")
+		writeFile(t, filepath.Join(repo, "roles/dev/role.yaml"), body)
+		pin := commitRoles(t, repo)
+		if _, err := roles.Load(t.Context(), cfg, pin); err == nil {
+			t.Fatal("role load accepted a null instruction entry")
+		}
+	})
+	t.Run("symlink", func(t *testing.T) {
+		writeFile(t, filepath.Join(repo, "roles/dev/role.yaml"), manifest)
+		path := filepath.Join(repo, "roles/dev/instructions.md")
+		check(t, os.Remove(path))
+		check(t, os.Symlink("../shared/charter.md", path))
+		pin := commitRoles(t, repo)
+		// Only the pinned tree contains the symlink.
+		check(t, os.Remove(path))
+		writeFile(t, path, "Report exact units.\n")
+		if _, err := roles.Load(t.Context(), cfg, pin); err == nil {
+			t.Fatal("role load accepted an instruction symlink in the pinned tree")
+		}
+	})
+}

@@ -132,3 +132,48 @@ func TestStartupRetryPins(t *testing.T) {
 		})
 	}
 }
+
+func TestStartupDeliveryRetryBackoff(t *testing.T) {
+	cfg := startupConfig(t)
+	reader, writer := database(t)
+	const retry = "2026-11-26T00:01:00.000000000Z"
+	writeTx(t, writer, func(tx *sql.Tx) {
+		seedWorkType(t, tx)
+		task(t, tx, 10, "running", nil)
+		exec(t, tx, "UPDATE tasks SET current_stage='deliver' WHERE id=?", id(10))
+		exec(t, tx, `INSERT INTO stage_runs(id,task_id,stage,kind,attempt,state,created_seq,created_at,
+			started_at,ended_at,failure_class,retry_after)
+			VALUES(?,?,'deliver','deliver',1,'failed',20,?,?,?,'transient',NULL),
+			      (?,?,'deliver','deliver',2,'waiting',21,?,NULL,NULL,NULL,?)`,
+			id(20), id(10), at, at, at, id(21), id(10), at, retry)
+	})
+	if err := store.ReadTx(t.Context(), reader, func(tx *sql.Tx) error {
+		return store.CheckStartup(t.Context(), tx, cfg)
+	}); err != nil {
+		t.Fatalf("startup rejected an account-free delivery retry in backoff: %v", err)
+	}
+}
+
+func TestStartupRequiresReposArray(t *testing.T) {
+	cfg := startupConfig(t)
+	reader, writer := database(t)
+	seedWorkType(t, writer)
+	task(t, writer, 10, "queued", nil) // Valid spec with repos: [].
+	checkStartup := func(t *testing.T) error {
+		t.Helper()
+		return store.ReadTx(t.Context(), reader, func(tx *sql.Tx) error {
+			return store.CheckStartup(t.Context(), tx, cfg)
+		})
+	}
+	check(t, checkStartup(t))
+
+	for _, v := range []struct{ name, spec string }{
+		{"missing", `{}`},
+		{"null", `{"repos":null}`},
+	} {
+		t.Run(v.name, func(t *testing.T) {
+			exec(t, writer, "UPDATE tasks SET spec_json=? WHERE id=?", v.spec, id(10))
+			requireConflicts(t, checkStartup(t), 10)
+		})
+	}
+}

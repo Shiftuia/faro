@@ -6,7 +6,10 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"reflect"
 	"testing"
+
+	"github.com/Shiftuia/faro/store"
 )
 
 // Method names carry a leading dot to distinguish them from package functions.
@@ -64,6 +67,18 @@ func TestSoleTimestampCodec(t *testing.T) {
 		"HealthCounts", "InsightCost", "InsightRunTimes", "InsightWaits", "InsightFailureRate"} {
 		if !reachesCall(calls, "."+method, "CanonicalTS", map[string]bool{}) {
 			t.Errorf("store.%s has no call path to CanonicalTS", method)
+		}
+	}
+}
+
+func TestStoreQueryBoundary(t *testing.T) {
+	queries := reflect.TypeFor[store.Queries]()
+	if field, ok := queries.FieldByName("Queries"); ok && field.IsExported() {
+		t.Errorf("store.New(tx).Queries exposes raw sqlc methods such as NextDeadline")
+	}
+	if method, ok := reflect.PointerTo(queries).MethodByName("WithTx"); ok {
+		if method.Type.NumOut() != 1 || method.Type.Out(0) != reflect.PointerTo(queries) {
+			t.Errorf("store.New(tx).WithTx exposes a handle outside the store timestamp wrappers")
 		}
 	}
 }

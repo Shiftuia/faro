@@ -83,6 +83,19 @@ func TestConfiguredWorkTypes(t *testing.T) {
 	}
 }
 
+func TestConfigRejectsMissingStageRole(t *testing.T) {
+	repo, _ := skillsRepo(t)
+	src := toml(t, repo)
+	_, err := load(t, src)
+	check(t, err)
+
+	// The fixture already contains a valid manifest for the replacement bridge.
+	renamed := replace(t, src, "[roles.dev]", "[roles.unconfigured]")
+	if _, err := load(t, renamed); err == nil {
+		t.Fatal("config accepted research.execute's missing default role dev")
+	}
+}
+
 func TestConfigFailsClosed(t *testing.T) {
 	base := toml(t, t.TempDir())
 	const client = `{name = "reader", actor = {kind = "dima", id = "dima"}, may = ["read"], token_sha256 = "%s"}`
@@ -126,6 +139,22 @@ permissions = ["ro"]`},
 				t.Fatal("invalid TOML config accepted")
 			}
 		})
+	}
+}
+
+func TestConfigRejectsSharedClientDigest(t *testing.T) {
+	first, second := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	clients := fmt.Sprintf(`clients = [
+		{name = "reader", actor = {kind = "randy", id = "randy"}, may = ["read"], token_sha256 = %q},
+		{name = "operator", actor = {kind = "dima", id = "dima"}, may = ["control"], token_sha256 = %q},
+	]`, first, second)
+	src := replace(t, toml(t, t.TempDir()), "clients = []", clients)
+	_, err := load(t, src)
+	check(t, err)
+
+	shared := replace(t, src, second, first)
+	if _, err := load(t, shared); err == nil {
+		t.Fatal("config accepted different client identities with the same token_sha256")
 	}
 }
 

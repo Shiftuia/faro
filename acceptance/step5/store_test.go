@@ -38,10 +38,11 @@ func TestGooseRoundTrip(t *testing.T) {
 	}
 	check(t, store.MigrateUp(t.Context(), db))
 	assertSchema(1)
-	event(t, db, 1, "config.applied", at, "{}")
+	writeTx(t, db, func(tx *sql.Tx) { seedStartCommand(t, tx) })
 	check(t, store.MigrateUp(t.Context(), db))
 	var count int
-	check(t, db.QueryRowContext(t.Context(), "SELECT count(*) FROM events WHERE id=?", id(1)).Scan(&count))
+	check(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM outbox
+		WHERE id=? AND kind='start_job' AND task_id=? AND stage_run_id=?`, id(30), id(10), id(20)).Scan(&count))
 	equal(t, count, 1)
 	check(t, store.MigrateDown(t.Context(), db))
 	assertSchema(0)
@@ -147,15 +148,18 @@ func TestNextDeadlineAfterElapsedRetry(t *testing.T) {
 	}))
 }
 
+func seedStartCommand(t *testing.T, tx *sql.Tx) {
+	t.Helper()
+	seedWorkType(t, tx)
+	task(t, tx, 10, "running", nil)
+	run(t, tx, 20, 10, "starting", "spare", nil)
+	exec(t, tx, `INSERT INTO outbox(id,kind,task_id,stage_run_id,caused_by_event,payload_json,state,created_at)
+		VALUES(?,'start_job',?,?,?,'{}','pending',?)`, id(30), id(10), id(20), id(1), at)
+}
+
 func selectStart(t *testing.T, reader, writer *sql.DB) (string, int64) {
 	t.Helper()
-	writeTx(t, writer, func(tx *sql.Tx) {
-		seedWorkType(t, tx)
-		task(t, tx, 10, "running", nil)
-		run(t, tx, 20, 10, "starting", "spare", nil)
-		exec(t, tx, `INSERT INTO outbox(id,kind,task_id,stage_run_id,caused_by_event,payload_json,state,created_at)
-			VALUES(?,'start_job',?,?,?,'{}','pending',?)`, id(30), id(10), id(20), id(1), at)
-	})
+	writeTx(t, writer, func(tx *sql.Tx) { seedStartCommand(t, tx) })
 	var selected string
 	var seen int64
 	check(t, store.ReadTx(t.Context(), reader, func(tx *sql.Tx) error {
@@ -203,6 +207,39 @@ func TestStaleDispatchSelection(t *testing.T) {
 		assertCommand(t, reader, selected, "pending", seen, sql.NullString{})
 		assertCommand(t, reader, id(31), "dispatched", 1, sql.NullString{String: half, Valid: true})
 	})
+}
+
+func TestClaimAfterClockRollback(t *testing.T) {
+	reader, writer := database(t)
+	const due = "2026-11-26T00:00:00.000000001Z"
+	const early = "2026-11-26T00:00:00Z"
+	seedWorkType(t, writer)
+	command(t, writer, 30, due)
+	var selected string
+	var attempts int64
+	check(t, store.ReadTx(t.Context(), reader, func(tx *sql.Tx) error {
+		rows, err := store.New(tx).DispatchableCommands(t.Context(), due, 1)
+		check(t, err)
+		if len(rows) != 1 || rows[0].ID != id(30) {
+			t.Fatalf("selection at not_before = %+v, want command %s", rows, id(30))
+		}
+		selected, attempts = rows[0].ID, rows[0].Attempts
+		return nil
+	}))
+	writeTx(t, writer, func(tx *sql.Tx) {
+		n, err := store.New(tx).ClaimCommandAttempt(t.Context(), selected, attempts, early)
+		check(t, err)
+		if n != 0 {
+			t.Fatalf("claim one nanosecond before not_before affected %d rows, want 0", n)
+		}
+	})
+	assertCommand(t, reader, selected, "pending", attempts, sql.NullString{})
+	writeTx(t, writer, func(tx *sql.Tx) {
+		n, err := store.New(tx).ClaimCommandAttempt(t.Context(), selected, attempts, due)
+		check(t, err)
+		equal(t, n, int64(1))
+	})
+	assertCommand(t, reader, selected, "dispatched", attempts+1, sql.NullString{String: due, Valid: true})
 }
 
 func assertCommand(t *testing.T, db *sql.DB, commandID, wantState string, wantAttempts int64, wantTS sql.NullString) {
