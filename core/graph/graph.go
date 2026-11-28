@@ -18,6 +18,7 @@ type edgeKey struct {
 type Graph struct {
 	entry               contract.Key
 	decisionAutoDefault bool
+	workspace           contract.WorkTypeWorkspace
 	stages              map[contract.Key]contract.WorkTypeStage
 	edges               map[edgeKey]contract.EdgeTo
 }
@@ -73,6 +74,7 @@ func New(decl contract.WorkType) (*Graph, error) {
 	return &Graph{
 		entry:               decl.Entry,
 		decisionAutoDefault: decl.DecisionAutoDefault,
+		workspace:           cloneWorkspace(decl.Workspace),
 		stages:              stages,
 		edges:               edges,
 	}, nil
@@ -83,6 +85,25 @@ func (g *Graph) Entry() contract.Key { return g.entry }
 
 // DecisionAutoDefault reports whether decision gates may apply a cancel default at deadline.
 func (g *Graph) DecisionAutoDefault() bool { return g.decisionAutoDefault }
+
+// WorkspaceKind returns the declared agent workspace kind for repoCount (0, 1, or >=2).
+func (g *Graph) WorkspaceKind(repoCount int) (contract.WorkspaceKind, bool) {
+	var ptr *contract.WorkspaceKind
+	switch {
+	case repoCount == 0:
+		ptr = g.workspace.Zero
+	case repoCount == 1:
+		ptr = g.workspace.One
+	case repoCount > 1:
+		ptr = g.workspace.Many
+	default:
+		return "", false
+	}
+	if ptr == nil {
+		return "", false
+	}
+	return *ptr, true
+}
 
 // Stage returns a defensive copy of the named stage and whether it exists.
 func (g *Graph) Stage(id contract.Key) (contract.WorkTypeStage, bool) {
@@ -420,6 +441,23 @@ func cloneStage(s contract.WorkTypeStage) contract.WorkTypeStage {
 	if s.Params.DeliverTarget != nil {
 		dt := *s.Params.DeliverTarget
 		out.Params.DeliverTarget = &dt
+	}
+	return out
+}
+
+func cloneWorkspace(ws contract.WorkTypeWorkspace) contract.WorkTypeWorkspace {
+	var out contract.WorkTypeWorkspace
+	if ws.Zero != nil {
+		v := *ws.Zero
+		out.Zero = &v
+	}
+	if ws.One != nil {
+		v := *ws.One
+		out.One = &v
+	}
+	if ws.Many != nil {
+		v := *ws.Many
+		out.Many = &v
 	}
 	return out
 }

@@ -34,7 +34,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 64,
-      "description": "Opaque config key, compared whole; no control characters or whitespace (byte loop)."
+      "description": "Opaque config key, compared whole; no ASCII whitespace/control characters (byte loop)."
     },
     "repo_id": {
       "$ref": "#/$defs/key"
@@ -405,7 +405,7 @@
         "version": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 9223372036854775807
+          "maximum": 9007199254740991
         },
         "sha256": {
           "$ref": "#/$defs/sha256",

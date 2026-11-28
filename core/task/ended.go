@@ -9,8 +9,6 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-const contractKeyMaxRunes = 64
-
 func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageRunEnded, env Env, ids IDSource) (Output, error) {
 	if err := validateEndedPayload(p); err != nil {
 		return Output{}, err
@@ -93,6 +91,8 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 				if !ra.After(inTS) {
 					class = contract.FailureClassProtocolError
 					resetsAt = nil
+				} else {
+					resetsAt = ptr(formatUTC(ra))
 				}
 			}
 		}
@@ -190,7 +190,7 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 func recordRunCommon(rec *contract.StageRunRecord, ts contract.Timestamp, p contract.EventPayloadStageRunEnded) {
 	rec.EndedAt = ptr(ts)
 	rec.RunningS = p.RunningS
-	rec.Invocations = cloneInvocations(p.Invocations)
+	rec.Invocations = canonicalizeInvocations(p.Invocations)
 	rec.Transcript = copyPtr(p.Transcript)
 }
 
@@ -363,22 +363,6 @@ func openGateFromResult(
 	}
 }
 
-func isDecisionFixedAutoDefault(id contract.Key) bool {
-	if id != contract.Key(contract.AutoDefaultOptionCancel) {
-		return false
-	}
-	spec, ok := contract.GateKindTable(contract.GateKindDecision)
-	if !ok {
-		return false
-	}
-	for _, fo := range spec.FixedOptions {
-		if fo.ID == id {
-			return fo.Effect == contract.GateEffectCancel && !fo.NeedsExtendBudgetS
-		}
-	}
-	return false
-}
-
 func isAutoApplicableDefault(kind contract.GateKind, opts []contract.Option, defOpt contract.Key) bool {
 	if defOpt != contract.Key(contract.AutoDefaultOptionCancel) {
 		return false
@@ -412,7 +396,7 @@ func parseDecisionQuestion(body contract.EventPayloadStageRunEndedResultBody, al
 	if !ok || len(rawOpts) == 0 {
 		return "", nil, "", false
 	}
-	seenAgent := make(map[string]bool, len(rawOpts))
+	optionIDs := make([]string, 0, len(rawOpts))
 	agentOpts := make([]contract.Option, 0, len(rawOpts))
 	for _, om := range rawOpts {
 		if len(om) != 2 {
@@ -420,10 +404,10 @@ func parseDecisionQuestion(body contract.EventPayloadStageRunEndedResultBody, al
 		}
 		id, ok1 := om["id"].(string)
 		label, ok2 := om["label"].(string)
-		if !ok1 || !ok2 || seenAgent[id] || !validResearchQuestionOptionID(id) || !validResearchQuestionOptionLabel(label) {
+		if !ok1 || !ok2 || !validResearchQuestionOptionID(id) || !validResearchQuestionOptionLabel(label) {
 			return "", nil, "", false
 		}
-		seenAgent[id] = true
+		optionIDs = append(optionIDs, id)
 		if spec.AgentDefault {
 			agentOpts = append(agentOpts, contract.Option{
 				ID:     contract.Key(id),
@@ -432,10 +416,7 @@ func parseDecisionQuestion(body contract.EventPayloadStageRunEndedResultBody, al
 			})
 		}
 	}
-	// Rule 8 / step 3j (R5-5, 0011 R5-4): the agent's default_option must name one of the agent's own
-	// options, or—when decision_auto_default is enabled—the generated fixed stopping auto-default.
-	allowedDefault := seenAgent[defStr] || (allowFixedAutoDefault && isDecisionFixedAutoDefault(contract.Key(defStr)))
-	if !allowedDefault {
+	if !validResearchQuestionOptions(optionIDs, defStr, allowFixedAutoDefault) {
 		return "", nil, "", false
 	}
 	if !spec.AgentDefault {
@@ -468,21 +449,6 @@ func parseDecisionQuestion(body contract.EventPayloadStageRunEndedResultBody, al
 func runeLenInRange(s string, minRunes, maxRunes int) bool {
 	n := utf8.RuneCountInString(s)
 	return n >= minRunes && n <= maxRunes
-}
-
-// validKey enforces common.v1 $defs/key: 1..64 valid UTF-8 runes with no ASCII whitespace
-// or control bytes (0x00..0x1F, 0x20, 0x7F) checked byte by byte (R4-2).
-func validKey(s string) bool {
-	if !utf8.ValidString(s) || !runeLenInRange(s, 1, contractKeyMaxRunes) {
-		return false
-	}
-	for i := range len(s) {
-		b := s[i]
-		if b <= 0x20 || b == 0x7f {
-			return false
-		}
-	}
-	return true
 }
 
 func openDecisionGate(

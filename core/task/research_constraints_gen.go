@@ -6,6 +6,27 @@ import "unicode/utf8"
 
 var researchReservedDecisionOptionIDs = []string{"cancel"}
 
+var researchDecisionAutoDefaultIDs = []string{"cancel"}
+
+// validKey enforces common.v1 $defs/key: 1..64 valid UTF-8 runes with no ASCII whitespace
+// or control bytes (0x00..0x20, 0x7F), generated from the shared key rule (review 0009 N4).
+func validKey(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	n := utf8.RuneCountInString(s)
+	if n < 1 || n > 64 {
+		return false
+	}
+	for i := range len(s) {
+		b := s[i]
+		if b <= 0x20 || b == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 func checkResearchAgentFieldConstraint(s string, allowLineBreaks, forbidASCIISpace bool, minRunes, maxRunes int, reserved []string) bool {
 	if !utf8.ValidString(s) {
 		return false
@@ -38,6 +59,33 @@ func checkResearchAgentFieldConstraint(s string, allowLineBreaks, forbidASCIISpa
 		}
 	}
 	return true
+}
+
+// validResearchQuestionOptions validates option-id uniqueness and default_option membership
+// (including the conditional fixed stopping auto-default from gate.v1 and common.v1)
+// from the generated agent constraint table.
+func validResearchQuestionOptions(optionIDs []string, defaultOption string, allowFixedAutoDefault bool) bool {
+	if len(optionIDs) == 0 || !validResearchQuestionDefaultOption(defaultOption) {
+		return false
+	}
+	seen := make(map[string]bool, len(optionIDs))
+	for _, id := range optionIDs {
+		if seen[id] || !validResearchQuestionOptionID(id) {
+			return false
+		}
+		seen[id] = true
+	}
+	if seen[defaultOption] {
+		return true
+	}
+	if allowFixedAutoDefault {
+		for _, id := range researchDecisionAutoDefaultIDs {
+			if defaultOption == id {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // validResearchTitle validates result.research.v1 field "title" from the generated constraint table.

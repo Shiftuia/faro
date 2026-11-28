@@ -325,8 +325,9 @@ type CommandRecord struct {
 	// Kind corresponds to the JSON schema field "kind".
 	Kind CommandKind `json:"kind"`
 
-	// run_maintenance only: not dispatched before this (the gc/backup
-	// interval lives on the command, no timer rows).
+	// run_maintenance and send_notification only: not dispatched
+	// before this (the gc/backup cadence and notification backoff live on the
+	// command, no timer rows; ADR-0006 H-5).
 	NotBefore *Timestamp `json:"not_before"`
 
 	// Payload corresponds to the JSON schema field "payload".
@@ -368,8 +369,9 @@ type Config struct {
 	// Limits corresponds to the JSON schema field "limits".
 	Limits ConfigLimits `json:"limits"`
 
-	// The next gc or backup is due `*_every_s` after the previous run_maintenance of
-	// that kind was created (ADR-0001 §3); no timer rows.
+	// The next scheduled gc or backup is due `*_every_s` after `command.finished.ts`
+	// of the previous scheduled run_maintenance of that kind (ADR-0001 §3, ADR-0006
+	// H-6); no timer rows.
 	Maintenance ConfigMaintenance `json:"maintenance"`
 
 	// Notify corresponds to the JSON schema field "notify".
@@ -503,8 +505,9 @@ type ConfigLimitsWallBudgetS struct {
 	S int `json:"S"`
 }
 
-// The next gc or backup is due `*_every_s` after the previous run_maintenance of
-// that kind was created (ADR-0001 §3); no timer rows.
+// The next scheduled gc or backup is due `*_every_s` after `command.finished.ts`
+// of the previous scheduled run_maintenance of that kind (ADR-0001 §3, ADR-0006
+// H-6); no timer rows.
 type ConfigMaintenance struct {
 	// BackupDir corresponds to the JSON schema field "backup_dir".
 	BackupDir AbsPath `json:"backup_dir"`
@@ -836,6 +839,12 @@ const EffortXhigh Effort = "xhigh"
 // `unix:///abs/path` or `http://host:port`.
 type Endpoint string
 
+// Error reply for /v1 write endpoints. Derived event.rejected reason_code maps to
+// error.code and HTTP status as: unknown_entity -> 404 unknown_task
+// (task.cancelled) or 404 not_found (gate.answered); invalid_transition -> 409
+// invalid_transition; not_allowed_actor -> 403 not_allowed_actor; gate_closed ->
+// 409 gate_closed; unknown_option -> 422 unknown_option; schema_invalid -> 422
+// schema_invalid; paused -> 409 paused (ADR-0006 H-7).
 type Error struct {
 	// Code corresponds to the JSON schema field "code".
 	Code ErrorCode `json:"code"`
@@ -2119,7 +2128,9 @@ type JobPaths struct {
 	// <run_root>/runs/<32 hex>.
 	RunDir AbsPath `json:"run_dir"`
 
-	// Config temp_root, or the repo contract's.
+	// Always config.server.temp_root (ADR-0006 H-4); the worker is the sole reader of
+	// origin/main:faro-contract.toml and applies any validated repo temp_root
+	// override.
 	TempRoot AbsPath `json:"temp_root"`
 
 	// <workspace_root>/<32 hex>; deterministic, so Recover reuses it.
@@ -2175,7 +2186,7 @@ type JobTimeouts struct {
 	WallS int `json:"wall_s"`
 }
 
-// Opaque config key, compared whole; no control characters or whitespace (byte
+// Opaque config key, compared whole; no ASCII whitespace/control characters (byte
 // loop).
 type Key string
 

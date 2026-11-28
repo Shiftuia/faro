@@ -208,13 +208,17 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	profileSpecs, err := collectResourceProfileSpecs(schemas)
+	if err != nil {
+		return err
+	}
 	if err := validateResearchConstraintTable(schemas); err != nil {
 		return err
 	}
 	if err := generateWireCopies(schemas, gateSpecs, autoDefaultOptions, filepath.Join("contracts", "wire")); err != nil {
 		return err
 	}
-	if err := writeResearchConstraintsCore(gateSpecs, filepath.Join("core", "task", "research_constraints_gen.go")); err != nil {
+	if err := writeResearchConstraintsCore(gateSpecs, autoDefaultOptions, filepath.Join("core", "task", "research_constraints_gen.go")); err != nil {
 		return err
 	}
 	payloadTypes, err := generateModels(schemas)
@@ -222,6 +226,9 @@ func run() error {
 		return err
 	}
 	if err := writeGateKindsTable(gateSpecs, filepath.Join("contract", "gate_kinds_gen.go")); err != nil {
+		return err
+	}
+	if err := writeResourceProfilesTable(profileSpecs, filepath.Join("contract", "resource_profiles_gen.go")); err != nil {
 		return err
 	}
 	return generatePayloadRegistry(payloadSpecs, payloadTypes, filepath.Join("contract", "decode", "registry_gen.go"))
@@ -1257,8 +1264,11 @@ func collectGateKindSpecsWithAutoDefaults(schemas map[string]map[string]any, gat
 					}
 					seenReq[field] = true
 					requires = append(requires, field)
-					if field == "extend_budget_s" {
+					switch field {
+					case "extend_budget_s":
 						needsExtendBudget = true
+					default:
+						return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s.requires field %q has no generated flag", kind, optID, field)
 					}
 				}
 			}
@@ -1420,7 +1430,7 @@ func resolveOptionOrder(kind string, rawOpts map[string]any, gateDefs map[string
 			return ids, nil
 		}
 	}
-	return slices.Sorted(maps.Keys(rawOpts)), nil
+	return nil, fmt.Errorf("cannot determine document option order for %s (missing $defs/options_%s and raw document order)", kind, kind)
 }
 
 func extractGateKindOptionOrder(gateRaw []byte) (map[string][]string, error) {
@@ -1624,6 +1634,143 @@ func writeGateKindsTable(specs []gateKindSpec, dstPath string) error {
 	}
 	buf.WriteString("\tdefault:\n")
 	buf.WriteString("\t\treturn GateKindSpec{}, false\n")
+	buf.WriteString("\t}\n")
+	buf.WriteString("}\n")
+
+	formatted, err := format.Source(buf.Bytes())
+	if err != nil {
+		return fmt.Errorf("format %s: %w", dstPath, err)
+	}
+	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(dstPath, formatted, 0o644)
+}
+
+type resourceProfileSpec struct {
+	Profile   string
+	Class     string
+	CPUTokens int
+	MemMiB    int
+	GPU       string
+}
+
+func collectResourceProfileSpecs(schemas map[string]map[string]any) ([]resourceProfileSpec, error) {
+	commonDoc, ok := schemas["common.v1.json"]
+	if !ok {
+		return nil, errors.New("missing schema common.v1.json")
+	}
+	wtDoc, ok := schemas["work-type.v1.json"]
+	if !ok {
+		return nil, errors.New("missing schema work-type.v1.json")
+	}
+	commonDefs, ok := commonDoc["$defs"].(map[string]any)
+	if !ok {
+		return nil, errors.New("common.v1.json: missing $defs")
+	}
+	resourceClasses, err := stringEnumSet(commonDefs, "resource_class")
+	if err != nil {
+		return nil, fmt.Errorf("common.v1.json: %w", err)
+	}
+	rawProfiles, ok := wtDoc["x-faro-resource-profiles"].(map[string]any)
+	if !ok || len(rawProfiles) == 0 {
+		return nil, errors.New("work-type.v1.json: missing or empty x-faro-resource-profiles")
+	}
+	for _, name := range slices.Sorted(maps.Keys(resourceClasses)) {
+		if _, exists := rawProfiles[name]; !exists {
+			return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles missing resource_class %q", name)
+		}
+	}
+	allowedFields := map[string]bool{
+		"class":      true,
+		"cpu_tokens": true,
+		"mem_mib":    true,
+		"gpu":        true,
+	}
+	specs := make([]resourceProfileSpec, 0, len(rawProfiles))
+	for _, name := range slices.Sorted(maps.Keys(rawProfiles)) {
+		if !resourceClasses[name] {
+			return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles has unknown profile %q", name)
+		}
+		entry, ok := rawProfiles[name].(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles.%s is not an object", name)
+		}
+		for k := range entry {
+			if !allowedFields[k] {
+				return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles.%s has unknown member %q", name, k)
+			}
+		}
+		classStr, ok := entry["class"].(string)
+		if !ok || classStr != "work" {
+			return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles.%s.class must be \"work\", got %v", name, entry["class"])
+		}
+		cpuTokens, ok := schemaIntField(entry, "cpu_tokens")
+		if !ok || cpuTokens < 1 {
+			return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles.%s.cpu_tokens must be >= 1", name)
+		}
+		memMiB, ok := schemaIntField(entry, "mem_mib")
+		if !ok || memMiB < 1 {
+			return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles.%s.mem_mib must be >= 1", name)
+		}
+		gpuStr, ok := entry["gpu"].(string)
+		if !ok || (gpuStr != "none" && gpuStr != "exclusive") {
+			return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles.%s.gpu must be \"none\" or \"exclusive\", got %v", name, entry["gpu"])
+		}
+		specs = append(specs, resourceProfileSpec{
+			Profile:   name,
+			Class:     classStr,
+			CPUTokens: cpuTokens,
+			MemMiB:    memMiB,
+			GPU:       gpuStr,
+		})
+	}
+	return specs, nil
+}
+
+func writeResourceProfilesTable(specs []resourceProfileSpec, dstPath string) error {
+	var buf bytes.Buffer
+	buf.WriteString("// Code generated by internal/contractgen from contracts/work-type.v1.json (x-faro-resource-profiles); DO NOT EDIT.\n\n")
+	buf.WriteString("package contract\n\n")
+	fmt.Fprintf(&buf, "import (\n\thostrestypes %q\n)\n\n", hostresTypesPkg)
+	buf.WriteString("// ResourceProfileSpec defines one hostres resource profile generated from work-type.v1 x-faro-resource-profiles.\n")
+	buf.WriteString("type ResourceProfileSpec struct {\n")
+	buf.WriteString("\tProfile   ResourceClass\n")
+	buf.WriteString("\tClass     hostrestypes.Class\n")
+	buf.WriteString("\tCPUTokens int\n")
+	buf.WriteString("\tMemMiB    int\n")
+	buf.WriteString("\tGPU       hostrestypes.GPU\n")
+	buf.WriteString("}\n\n")
+	buf.WriteString("// LeaseRequest constructs a hostres LeaseRequest from this resource profile.\n")
+	buf.WriteString("func (p ResourceProfileSpec) LeaseRequest(requestID UUID, maxHoldS int, holderLabel string) HostresLeaseRequest {\n")
+	buf.WriteString("\thold := maxHoldS\n")
+	buf.WriteString("\tlabel := hostrestypes.Label(holderLabel)\n")
+	buf.WriteString("\treturn HostresLeaseRequest{\n")
+	buf.WriteString("\t\tRequestID:   hostrestypes.RequestID(requestID),\n")
+	buf.WriteString("\t\tClass:       p.Class,\n")
+	buf.WriteString("\t\tCPUTokens:   p.CPUTokens,\n")
+	buf.WriteString("\t\tMemMiB:      p.MemMiB,\n")
+	buf.WriteString("\t\tGPU:         p.GPU,\n")
+	buf.WriteString("\t\tMaxHoldS:    &hold,\n")
+	buf.WriteString("\t\tHolderLabel: &label,\n")
+	buf.WriteString("\t}\n")
+	buf.WriteString("}\n\n")
+	buf.WriteString("// ResourceProfileTable returns the ResourceProfileSpec generated from work-type.v1 x-faro-resource-profiles.\n")
+	buf.WriteString("func ResourceProfileTable(profile ResourceClass) (ResourceProfileSpec, bool) {\n")
+	buf.WriteString("\tswitch profile {\n")
+	for _, sp := range specs {
+		profileConst := enumConstName("ResourceClass", sp.Profile)
+		fmt.Fprintf(&buf, "\tcase %s:\n", profileConst)
+		buf.WriteString("\t\treturn ResourceProfileSpec{\n")
+		fmt.Fprintf(&buf, "\t\t\tProfile:   %s,\n", profileConst)
+		fmt.Fprintf(&buf, "\t\t\tClass:     hostrestypes.Class(%q),\n", sp.Class)
+		fmt.Fprintf(&buf, "\t\t\tCPUTokens: %d,\n", sp.CPUTokens)
+		fmt.Fprintf(&buf, "\t\t\tMemMiB:    %d,\n", sp.MemMiB)
+		fmt.Fprintf(&buf, "\t\t\tGPU:       hostrestypes.GPU(%q),\n", sp.GPU)
+		buf.WriteString("\t\t}, true\n")
+	}
+	buf.WriteString("\tdefault:\n")
+	buf.WriteString("\t\treturn ResourceProfileSpec{}, false\n")
 	buf.WriteString("\t}\n")
 	buf.WriteString("}\n")
 

@@ -39,13 +39,14 @@ WHERE task_id = sqlc.arg(task_id)
                'stage_run.ended', 'gate.opened', 'gate.closed') -- enum: local
 ORDER BY seq;
 
--- name: TaskTotals :one
--- X-19: invocations are the only usage source.
-SELECT (SELECT coalesce(sum(s.running_s), 0) FROM stage_runs s WHERE s.task_id = sqlc.arg(task_id)) AS running_s,
-       coalesce(sum(i.input_tokens), 0) AS input_tokens, coalesce(sum(i.output_tokens), 0) AS output_tokens,
-       coalesce(sum(i.cache_read_tokens), 0) AS cache_read_tokens, coalesce(sum(i.cache_write_tokens), 0) AS cache_write_tokens,
-       sum(i.reasoning_tokens) AS reasoning_tokens, sum(i.cost_usd) AS cost_usd, coalesce(max(i.usage_partial), 0) AS any_partial
-FROM invocations i JOIN stage_runs s ON s.id = i.stage_run_id WHERE s.task_id = sqlc.arg(task_id);
+-- name: TaskTotals :many
+-- X-19, ADR-0006 H-2, SQL-8: invocations are the only usage source; cost_usd is returned raw for exact decimal sum in Go.
+SELECT (SELECT coalesce(sum(s2.running_s), 0) FROM stage_runs s2 WHERE s2.task_id = sqlc.arg(task_id)) AS running_s,
+       i.input_tokens, i.output_tokens, i.cache_read_tokens, i.cache_write_tokens,
+       i.reasoning_tokens, i.cost_usd, i.usage_partial
+FROM invocations i JOIN stage_runs s ON s.id = i.stage_run_id
+WHERE s.task_id = sqlc.arg(task_id)
+ORDER BY s.created_seq, i.n;
 
 -- name: QueueRuns :many
 -- Every active run, waiting ones included, so a task in retry backoff is visible (G-5).
@@ -67,8 +68,8 @@ FROM alerts a JOIN events e ON e.id = a.raised_event_id WHERE a.cleared_event_id
 
 -- name: HealthCounts :one
 SELECT (SELECT count(*) FROM events) AS event_count, (SELECT max(seq) FROM events) AS last_seq,
-       (SELECT count(*) FROM outbox WHERE state IN ('pending', 'dispatched') AND (not_before IS NULL OR not_before <= sqlc.arg(now))) AS outbox_due, -- enum: local
-       (SELECT min(coalesce(not_before, created_at)) FROM outbox WHERE state IN ('pending', 'dispatched') AND (not_before IS NULL OR not_before <= sqlc.arg(now))) AS outbox_oldest_due_at, -- enum: local
+       (SELECT count(*) FROM outbox WHERE state = 'pending' AND (not_before IS NULL OR not_before <= sqlc.arg(now))) AS outbox_due,
+       (SELECT min(coalesce(not_before, created_at)) FROM outbox WHERE state = 'pending' AND (not_before IS NULL OR not_before <= sqlc.arg(now))) AS outbox_oldest_due_at,
        (SELECT count(*) FROM events WHERE kind = 'hostres.event_imported' AND ts > sqlc.arg(day_ago)) AS hostres_warnings_24h;
 
 -- name: LastMaintenance :many
@@ -77,14 +78,15 @@ WHERE kind = 'command.finished' AND json_extract(payload_json, '$.kind') = 'run_
 GROUP BY json_extract(payload_json, '$.result.kind');
 
 -- name: InsightCost :many
-SELECT w.name AS work_type, s.stage, count(DISTINCT s.id) AS runs,
-       coalesce(sum(i.input_tokens), 0) AS input_tokens, coalesce(sum(i.output_tokens), 0) AS output_tokens,
-       coalesce(sum(i.cache_read_tokens), 0) AS cache_read_tokens, coalesce(sum(i.cache_write_tokens), 0) AS cache_write_tokens,
-       sum(i.reasoning_tokens) AS reasoning_tokens, sum(i.cost_usd) AS cost_usd, coalesce(max(i.usage_partial), 0) AS any_partial
+-- ADR-0006 H-2, SQL-8: return per-invocation rows with raw cost_usd text for exact decimal aggregation in Go.
+SELECT w.name AS work_type, s.stage, s.id AS stage_run_id,
+       coalesce(i.input_tokens, 0) AS input_tokens, coalesce(i.output_tokens, 0) AS output_tokens,
+       coalesce(i.cache_read_tokens, 0) AS cache_read_tokens, coalesce(i.cache_write_tokens, 0) AS cache_write_tokens,
+       i.reasoning_tokens, i.cost_usd, coalesce(i.usage_partial, 0) AS usage_partial
 FROM stage_runs s JOIN tasks t ON t.id = s.task_id JOIN work_types w ON w.sha256 = t.work_type_sha256
 LEFT JOIN invocations i ON i.stage_run_id = s.id
 WHERE s.ended_at BETWEEN sqlc.arg(from_ts) AND sqlc.arg(to_ts)
-GROUP BY w.name, s.stage ORDER BY w.name, s.stage;
+ORDER BY w.name, s.stage, s.created_seq, i.n;
 
 -- name: InsightRunTimes :many
 -- Run time per ended run (p50/p90 in Go) and hostres queue time from its terminal lease projection.

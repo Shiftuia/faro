@@ -2,6 +2,9 @@ package task
 
 import (
 	"errors"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
@@ -9,10 +12,11 @@ import (
 )
 
 const (
-	extendBudgetMinS = 60
-	extendBudgetMaxS = 86400
-	maxDurationStepS = 1_000_000_000 // 1e9 s = 1e18 ns, strictly below math.MaxInt64 ns
-	vaultRepoID      = contract.Key("second-brain")
+	extendBudgetMinS   = 60
+	extendBudgetMaxS   = 86400
+	maxDurationStepS   = 1_000_000_000 // 1e9 s = 1e18 ns, strictly below math.MaxInt64 ns
+	vaultRepoID        = contract.Key("second-brain")
+	canonicalUTCLayout = "2006-01-02T15:04:05.000000000Z"
 )
 
 var (
@@ -27,6 +31,7 @@ func Apply(s State, in Input, env Env, ids IDSource) (Output, error) {
 	if err != nil {
 		return Output{}, err
 	}
+	in.Event.Ts = formatUTC(inTS)
 	next := cloneState(s)
 	switch in.Event.Kind {
 	case contract.EventKindTaskSubmitted:
@@ -436,7 +441,7 @@ func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadSta
 	r.Record.RepoLeaseFencingToken = fencingToken
 	s.Task.Record.UpdatedAt = in.Event.Ts
 
-	cmd, err := makeStartJobCommand(in, s.Task.Record, r.Record, env, ids)
+	cmd, err := makeStartJobCommand(in, s, rIdx, stageDef, p.RepoLease, env, ids)
 	if err != nil {
 		return Output{}, err
 	}
@@ -622,7 +627,17 @@ func makeStopJobCommand(in Input, runID contract.UUID, cause contract.StopCause,
 	}, nil
 }
 
-func makeStartJobCommand(in Input, taskRec contract.TaskRecord, run contract.StageRunRecord, env Env, ids IDSource) (Command, error) {
+func makeStartJobCommand(
+	in Input,
+	s State,
+	rIdx int,
+	stageDef contract.WorkTypeStage,
+	repoLease *contract.EventPayloadStageRunAdmittedRepoLease,
+	env Env,
+	ids IDSource,
+) (Command, error) {
+	taskRec := s.Task.Record
+	run := s.Runs[rIdx].Record
 	wallS, err := wallBudgetForTier(env.Config.Limits.WallBudgetS, taskRec.Spec.Tier)
 	if err != nil {
 		return Command{}, err
@@ -637,7 +652,93 @@ func makeStartJobCommand(in Input, taskRec contract.TaskRecord, run contract.Sta
 	if timeouts.WallS < 1 || timeouts.StallS < 1 || timeouts.ExitGraceS < 1 || timeouts.StopGraceS < 1 || timeouts.ResumeMinS < 1 {
 		return Command{}, errors.New("task: start_job timeouts must all be >= 1")
 	}
+	profile, ok := contract.ResourceProfileTable(stageDef.ResourceProfile)
+	if !ok {
+		return Command{}, errors.New("task: unknown resource profile " + string(stageDef.ResourceProfile))
+	}
 	cmdID := ids.Next()
+	runHex := hex32(run.ID)
+	paths := contract.JobPaths{
+		RunDir:    joinAbsPath(env.Config.Server.RunRoot, "runs/"+runHex),
+		Workspace: joinAbsPath(env.Config.Server.WorkspaceRoot, runHex),
+		TempRoot:  env.Config.Server.TempRoot,
+	}
+	holderLabel := "faro task " + strconv.Itoa(int(taskRec.Seq)) + " " + string(run.Stage)
+	leaseReq := profile.LeaseRequest(cmdID, wallS, holderLabel)
+
+	var repos []contract.JobReposElem
+	var wsKind contract.WorkspaceKind
+	var spec contract.JobSpec
+
+	switch run.Kind {
+	case contract.StageKindExecute:
+		repos, err = buildJobRepos(taskRec.Spec.Repos, env.Config.Repos)
+		if err != nil {
+			return Command{}, err
+		}
+		var hasWS bool
+		wsKind, hasWS = env.Graph.WorkspaceKind(len(taskRec.Spec.Repos))
+		if !hasWS {
+			return Command{}, errors.New("task: declaration forbids task repo count")
+		}
+		if run.Route == nil || run.Role == nil {
+			return Command{}, errors.New("task: execute run missing route or role")
+		}
+		accountHome := lookupAccountHome(env.Config.Routing.Accounts, run.Route.AccountID)
+		perms := buildAgentPermissions(stageDef, taskRec.Spec, *run.Role, env.Config.Roles)
+		spec = contract.JobSpec{
+			Type: contract.JobSpecTypeAgent,
+			Agent: &contract.AgentSpec{
+				Route:             *run.Route,
+				AccountHome:       accountHome,
+				Session:           buildAgentSession(s, run, ids),
+				OutputContract:    stageDef.OutputContract,
+				OutputMode:        contract.OutputModeNative,
+				Permissions:       perms,
+				Role:              *run.Role,
+				AgentSkillsCommit: env.AgentSkillsCommit,
+				WorkType:          taskRec.WorkType,
+				Task: contract.AgentSpecTask{
+					Seq:        taskRec.Seq,
+					Title:      taskRec.Spec.Title,
+					BriefMD:    taskRec.Spec.BriefMD,
+					Acceptance: slices.Clone(taskRec.Spec.Acceptance),
+				},
+				Inputs: buildAgentInputs(s, rIdx),
+			},
+		}
+	case contract.StageKindDeliver:
+		targetRepo, err := deliveryTargetRepoID(stageDef)
+		if err != nil {
+			return Command{}, err
+		}
+		if repoLease != nil {
+			targetRepo = repoLease.RepoID
+		}
+		repos, err = buildJobRepos([]contract.TaskRepo{{RepoID: targetRepo, Kind: contract.RepoKindPrimary}}, env.Config.Repos)
+		if err != nil {
+			return Command{}, err
+		}
+		wsKind = contract.WorkspaceKindWorktree
+		target := contract.DeliverTargetVault
+		if stageDef.Params.DeliverTarget != nil {
+			target = *stageDef.Params.DeliverTarget
+		}
+		vault, err := buildDeliverVault(s, targetRepo, env)
+		if err != nil {
+			return Command{}, err
+		}
+		spec = contract.JobSpec{
+			Type: contract.JobSpecTypeDeliver,
+			Deliver: &contract.DeliverSpec{
+				Target: target,
+				Vault:  *vault,
+			},
+		}
+	default:
+		return Command{}, errors.New("task: unknown stage kind " + string(run.Kind))
+	}
+
 	job := contract.Job{
 		Schema:        "faro.job.v1",
 		StageRunID:    run.ID,
@@ -647,8 +748,12 @@ func makeStartJobCommand(in Input, taskRec contract.TaskRecord, run contract.Sta
 		Attempt:       run.Attempt,
 		Interruptible: graph.Interruptible(run.Kind),
 		FencingToken:  copyPtr(run.RepoLeaseFencingToken),
-		Repos:         []contract.JobReposElem{},
+		Paths:         paths,
+		Repos:         repos,
+		WorkspaceKind: wsKind,
+		LeaseRequest:  leaseReq,
 		Timeouts:      timeouts,
+		Spec:          spec,
 	}
 	return Command{
 		Record: contract.CommandRecord{
@@ -662,6 +767,240 @@ func makeStartJobCommand(in Input, taskRec contract.TaskRecord, run contract.Sta
 			CausedByEvent: in.Event.ID,
 		},
 		Payload: contract.CommandPayloadStartJob{Job: job},
+	}, nil
+}
+
+func hex32(id contract.UUID) string {
+	return strings.ReplaceAll(string(id), "-", "")
+}
+
+func joinAbsPath(root contract.AbsPath, suffix string) contract.AbsPath {
+	base := strings.TrimRight(string(root), "/")
+	if base == "" {
+		return contract.AbsPath("/" + suffix)
+	}
+	return contract.AbsPath(base + "/" + suffix)
+}
+
+func buildJobRepos(taskRepos []contract.TaskRepo, cfgRepos []contract.ConfigReposElem) ([]contract.JobReposElem, error) {
+	out := make([]contract.JobReposElem, 0, len(taskRepos))
+	for _, tr := range taskRepos {
+		var found *contract.ConfigReposElem
+		for j := range cfgRepos {
+			if cfgRepos[j].ID == tr.RepoID {
+				found = &cfgRepos[j]
+				break
+			}
+		}
+		if found == nil {
+			return nil, errors.New("task: repo " + string(tr.RepoID) + " not in config")
+		}
+		out = append(out, contract.JobReposElem{
+			RepoID:     found.ID,
+			Kind:       tr.Kind,
+			ClonePath:  found.Path,
+			MainBranch: found.MainBranch,
+			LivePath:   copyPtr(found.LivePath),
+		})
+	}
+	return out, nil
+}
+
+func lookupAccountHome(accounts []contract.Account, accountID contract.Key) contract.AbsPath {
+	for _, acct := range accounts {
+		if acct.ID == accountID {
+			return acct.CredentialHome
+		}
+	}
+	return ""
+}
+
+func buildAgentPermissions(stageDef contract.WorkTypeStage, spec contract.TaskSpec, role contract.Key, roles contract.ConfigRoles) []contract.Permission {
+	requested := make([]contract.Permission, 0, len(stageDef.Permissions)+1)
+	for _, p := range stageDef.Permissions {
+		if !slices.Contains(requested, p) {
+			requested = append(requested, p)
+		}
+	}
+	if spec.Options != nil && spec.Options.Web != nil && *spec.Options.Web &&
+		slices.Contains(stageDef.TaskMayAdd, contract.OptionAllowedWeb) &&
+		!slices.Contains(requested, contract.PermissionWeb) {
+		requested = append(requested, contract.PermissionWeb)
+	}
+	rb, ok := roles[string(role)]
+	if !ok {
+		return requested
+	}
+	out := make([]contract.Permission, 0, len(requested))
+	for _, p := range requested {
+		if slices.Contains(rb.PermissionCeiling, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func buildAgentSession(s State, run contract.StageRunRecord, ids IDSource) contract.AgentSpecSession {
+	if run.ResumedFrom != nil {
+		if idx := findRunIndex(s.Runs, *run.ResumedFrom); idx >= 0 {
+			if sid := s.Runs[idx].Record.SessionID; sid != nil && *sid != "" {
+				return contract.AgentSpecSession{
+					Mode:      contract.AgentSpecSessionModeResume,
+					SessionID: *sid,
+				}
+			}
+		}
+	}
+	return contract.AgentSpecSession{
+		Mode:      contract.AgentSpecSessionModeNew,
+		SessionID: string(ids.Next()),
+	}
+}
+
+func buildAgentInputs(s State, rIdx int) contract.AgentSpecInputs {
+	var inputs contract.AgentSpecInputs
+	cur := s.Runs[rIdx].Record
+	if rIdx > 0 {
+		prev := s.Runs[rIdx-1].Record
+		if prev.Stage == cur.Stage {
+			for i := len(s.Gates) - 1; i >= 0; i-- {
+				g := s.Gates[i]
+				if g.State == contract.GateStateResolved && g.Answer != nil && g.StageRunID != nil && *g.StageRunID == prev.ID {
+					inputs.GateAnswer = &contract.AgentSpecInputsGateAnswer{
+						Option: g.Answer.Option,
+						Reason: copyPtr(g.Answer.Reason),
+					}
+					inputs.ExtendBudgetS = copyPtr(g.Answer.ExtendBudgetS)
+					break
+				}
+			}
+			if inputs.GateAnswer == nil && prev.FailureClass != nil {
+				inputs.PreviousFailure = copyPtr(prev.FailureClass)
+			}
+		}
+	}
+	return inputs
+}
+
+func buildDeliverVault(s State, repoID contract.Key, env Env) (*contract.DeliverSpecVault, error) {
+	var srcRun *contract.StageRunRecord
+	for i := len(s.Runs) - 1; i >= 0; i-- {
+		rec := &s.Runs[i].Record
+		if rec.Kind == contract.StageKindExecute && rec.State == contract.StageRunStateSucceeded &&
+			rec.ResultSchema != nil && *rec.ResultSchema == contract.OutputContractFaroResultResearchV1 && rec.Result != nil {
+			srcRun = rec
+			break
+		}
+	}
+	if srcRun == nil {
+		return nil, errors.New("task: deliver stage missing succeeded research result")
+	}
+	research, err := mapToResultResearch(map[string]any(*srcRun.Result))
+	if err != nil {
+		return nil, err
+	}
+	createdTS, err := parseUTC(s.Task.Record.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &contract.DeliverSpecVault{
+		RepoID:           repoID,
+		SourceStageRunID: srcRun.ID,
+		Research:         research,
+		DeliveryDir:      joinAbsPath(env.Config.Server.RunRoot, "deliveries/"+hex32(s.Task.Record.ID)),
+		TaskSeq:          s.Task.Record.Seq,
+		Title:            s.Task.Record.Spec.Title,
+		Created:          formatUTC(createdTS),
+	}, nil
+}
+
+func mapToResultResearch(body map[string]any) (contract.ResultResearch, error) {
+	statusStr, ok1 := body["status"].(string)
+	title, ok2 := body["title"].(string)
+	summary, ok3 := body["summary"].(string)
+	docMD, ok4 := body["document_md"].(string)
+	if !ok1 || !ok2 || !ok3 || !ok4 {
+		return contract.ResultResearch{}, errors.New("task: malformed research result header")
+	}
+	rawSources, ok := extractObjectSlice(body["sources"])
+	if !ok {
+		return contract.ResultResearch{}, errors.New("task: malformed research result sources")
+	}
+	sources := make([]contract.ResultResearchSourcesElem, 0, len(rawSources))
+	for _, sm := range rawSources {
+		kindStr, okK := sm["kind"].(string)
+		refStr, okR := sm["ref"].(string)
+		noteStr, okN := sm["note"].(string)
+		if !okK || !okR || !okN {
+			return contract.ResultResearch{}, errors.New("task: malformed research source entry")
+		}
+		sources = append(sources, contract.ResultResearchSourcesElem{
+			Kind: contract.ResultResearchSourcesElemKind(kindStr),
+			Ref:  refStr,
+			Note: noteStr,
+		})
+	}
+	rawFindings, ok := extractObjectSlice(body["findings"])
+	if !ok {
+		return contract.ResultResearch{}, errors.New("task: malformed research result findings")
+	}
+	findings := make([]contract.ResultResearchFindingsElem, 0, len(rawFindings))
+	for _, fm := range rawFindings {
+		fStr, okF := fm["finding"].(string)
+		eStr, okE := fm["evidence"].(string)
+		cStr, okC := fm["confidence"].(string)
+		if !okF || !okE || !okC {
+			return contract.ResultResearch{}, errors.New("task: malformed research finding entry")
+		}
+		findings = append(findings, contract.ResultResearchFindingsElem{
+			Finding:    fStr,
+			Evidence:   eStr,
+			Confidence: contract.ResultResearchFindingsElemConfidence(cStr),
+		})
+	}
+	openQs, ok := extractStringSlice(body["open_questions"])
+	if !ok {
+		return contract.ResultResearch{}, errors.New("task: malformed research open_questions")
+	}
+	if openQs == nil {
+		openQs = []string{}
+	}
+	var question *contract.Question
+	if qVal := body["question"]; qVal != nil {
+		qMap, ok := qVal.(map[string]any)
+		if !ok {
+			return contract.ResultResearch{}, errors.New("task: malformed research question")
+		}
+		qText, okT := qMap["text"].(string)
+		defOpt, okD := qMap["default_option"].(string)
+		rawOpts, okO := extractObjectSlice(qMap["options"])
+		if !okT || !okD || !okO {
+			return contract.ResultResearch{}, errors.New("task: malformed research question fields")
+		}
+		opts := make([]contract.QuestionOptionsElem, 0, len(rawOpts))
+		for _, om := range rawOpts {
+			id, okI := om["id"].(string)
+			label, okL := om["label"].(string)
+			if !okI || !okL {
+				return contract.ResultResearch{}, errors.New("task: malformed research question option")
+			}
+			opts = append(opts, contract.QuestionOptionsElem{ID: id, Label: label})
+		}
+		question = &contract.Question{
+			Text:          qText,
+			Options:       opts,
+			DefaultOption: defOpt,
+		}
+	}
+	return contract.ResultResearch{
+		Status:        contract.ResultResearchStatus(statusStr),
+		Title:         title,
+		Summary:       summary,
+		DocumentMD:    docMD,
+		Sources:       sources,
+		Findings:      findings,
+		OpenQuestions: openQs,
+		Question:      question,
 	}, nil
 }
 
@@ -875,5 +1214,25 @@ func addSecondsChecked(base time.Time, secs int) (contract.Timestamp, error) {
 }
 
 func formatUTC(t time.Time) contract.Timestamp {
-	return contract.Timestamp(t.UTC().Format(time.RFC3339Nano))
+	return contract.Timestamp(t.UTC().Format(canonicalUTCLayout))
+}
+
+func canonicalizeTimestamp(ts contract.Timestamp) contract.Timestamp {
+	t, err := parseUTC(ts)
+	if err != nil {
+		return ts
+	}
+	return formatUTC(t)
+}
+
+func canonicalizeInvocations(in []contract.Invocation) []contract.Invocation {
+	out := cloneInvocations(in)
+	for i := range out {
+		out[i].StartedAt = canonicalizeTimestamp(out[i].StartedAt)
+		if out[i].EndedAt != nil {
+			c := canonicalizeTimestamp(*out[i].EndedAt)
+			out[i].EndedAt = &c
+		}
+	}
+	return out
 }

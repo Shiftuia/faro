@@ -12,7 +12,7 @@
 CREATE TABLE events (
   seq              INTEGER PRIMARY KEY AUTOINCREMENT,
   id               TEXT NOT NULL UNIQUE CHECK (length(id) = 36),
-  ts               TEXT NOT NULL CHECK (substr(ts, -1) = 'Z' AND length(ts) BETWEEN 20 AND 35),
+  ts               TEXT NOT NULL CHECK (length(ts) = 30 AND substr(ts, 11, 1) = 'T' AND substr(ts, 20, 1) = '.' AND substr(ts, 30, 1) = 'Z'),
   kind             TEXT NOT NULL CHECK (kind IN ('task.submitted', 'task.cancelled', 'gate.answered', 'switch.set', 'task.claimed',
                      'stage_run.admitted', 'stage_run.started', 'stage_run.ended', 'stage_run.lease_observed', 'command.finished',
                      'config.applied', 'alert.raised', 'alert.cleared', 'hostres.event_imported', 'task.state_changed',
@@ -47,23 +47,24 @@ CREATE TABLE outbox (
   payload_json     TEXT NOT NULL CHECK (json_valid(payload_json)), -- schema: faro/command.v1#/$defs/payload/<kind>
   state            TEXT NOT NULL CHECK (state IN ('pending', 'dispatched', 'done', 'failed', 'cancelled')), -- enum: local
   attempts         INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-  created_at       TEXT NOT NULL CHECK (substr(created_at, -1) = 'Z' AND length(created_at) BETWEEN 20 AND 35),
-  not_before       TEXT CHECK (substr(not_before, -1) = 'Z'),
-  dispatched_at    TEXT,
-  done_at          TEXT,
+  created_at       TEXT NOT NULL CHECK (length(created_at) = 30 AND substr(created_at, 11, 1) = 'T' AND substr(created_at, 20, 1) = '.' AND substr(created_at, 30, 1) = 'Z'),
+  not_before       TEXT CHECK (not_before IS NULL OR (length(not_before) = 30 AND substr(not_before, 11, 1) = 'T' AND substr(not_before, 20, 1) = '.' AND substr(not_before, 30, 1) = 'Z')),
+  dispatched_at    TEXT CHECK (dispatched_at IS NULL OR (length(dispatched_at) = 30 AND substr(dispatched_at, 11, 1) = 'T' AND substr(dispatched_at, 20, 1) = '.' AND substr(dispatched_at, 30, 1) = 'Z')),
+  done_at          TEXT CHECK (done_at IS NULL OR (length(done_at) = 30 AND substr(done_at, 11, 1) = 'T' AND substr(done_at, 20, 1) = '.' AND substr(done_at, 30, 1) = 'Z')),
   result_event_id  TEXT REFERENCES events (id) DEFERRABLE INITIALLY DEFERRED,
   cancelled_by_event TEXT REFERENCES events (id) DEFERRABLE INITIALLY DEFERRED,
   CHECK ((state IN ('done', 'failed', 'cancelled')) = (done_at IS NOT NULL)), -- enum: local
   CHECK ((state = 'cancelled') = (cancelled_by_event IS NOT NULL)),
-  CHECK (not_before IS NULL OR kind = 'run_maintenance')
+  CHECK (not_before IS NULL OR kind IN ('run_maintenance', 'send_notification')) -- enum: local
 ) STRICT;
 CREATE INDEX outbox_open ON outbox (stage_run_id, seq) WHERE state IN ('pending', 'dispatched'); -- enum: local
+CREATE UNIQUE INDEX outbox_open_scheduled_maint ON outbox (json_extract(payload_json, '$.kind')) WHERE kind = 'run_maintenance' AND json_extract(payload_json, '$.trigger') = 'schedule' AND state IN ('pending', 'dispatched'); -- enum: local
 
 -- work_types: tasks pin a declaration by sha (FR-12). Accounts and repos stay in memory (config.applied).
 CREATE TABLE work_types (
   sha256           TEXT PRIMARY KEY CHECK (length(sha256) = 64),
   name             TEXT NOT NULL,
-  version          INTEGER NOT NULL CHECK (version >= 1),
+  version          INTEGER NOT NULL CHECK (version >= 1 AND version <= 9007199254740991),
   declaration_json TEXT NOT NULL CHECK (json_valid(declaration_json)), -- schema: faro/work-type.v1
   applied_event_id TEXT NOT NULL REFERENCES events (id) DEFERRABLE INITIALLY DEFERRED,
   UNIQUE (name, version)
@@ -79,7 +80,7 @@ CREATE TABLE tasks (
   idempotency_key  TEXT NOT NULL,
   submit_sha256    TEXT NOT NULL CHECK (length(submit_sha256) = 64),
   spec_json        TEXT NOT NULL CHECK (json_valid(spec_json)), -- schema: faro/task-spec.v1
-  title            TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 200),
+  title            TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 200 AND instr(title, char(0)) = 0),
   work_type_sha256 TEXT NOT NULL REFERENCES work_types (sha256),
   priority_class   TEXT NOT NULL CHECK (priority_class IN ('p1', 'p2', 'p3')), -- enum: common.v1.json#/$defs/priority_class
   tier             TEXT NOT NULL CHECK (tier IN ('S', 'M', 'L')), -- enum: common.v1.json#/$defs/tier
@@ -90,11 +91,11 @@ CREATE TABLE tasks (
   outcome_code     TEXT CHECK (outcome_code IN ('delivered', 'cancelled')), -- enum: common.v1.json#/$defs/outcome_code
   outcome_json     TEXT CHECK (json_valid(outcome_json)), -- schema: faro/common.v1#/$defs/outcome
   current_stage    TEXT,
-  enqueued_at      TEXT NOT NULL CHECK (substr(enqueued_at, -1) = 'Z'),
+  enqueued_at      TEXT NOT NULL CHECK (length(enqueued_at) = 30 AND substr(enqueued_at, 11, 1) = 'T' AND substr(enqueued_at, 20, 1) = '.' AND substr(enqueued_at, 30, 1) = 'Z'),
   enqueue_seq      INTEGER NOT NULL CHECK (enqueue_seq >= 1),
-  created_at       TEXT NOT NULL CHECK (substr(created_at, -1) = 'Z' AND length(created_at) BETWEEN 20 AND 35),
-  updated_at       TEXT NOT NULL CHECK (substr(updated_at, -1) = 'Z' AND length(updated_at) BETWEEN 20 AND 35),
-  closed_at        TEXT,
+  created_at       TEXT NOT NULL CHECK (length(created_at) = 30 AND substr(created_at, 11, 1) = 'T' AND substr(created_at, 20, 1) = '.' AND substr(created_at, 30, 1) = 'Z'),
+  updated_at       TEXT NOT NULL CHECK (length(updated_at) = 30 AND substr(updated_at, 11, 1) = 'T' AND substr(updated_at, 20, 1) = '.' AND substr(updated_at, 30, 1) = 'Z'),
+  closed_at        TEXT CHECK (closed_at IS NULL OR (length(closed_at) = 30 AND substr(closed_at, 11, 1) = 'T' AND substr(closed_at, 20, 1) = '.' AND substr(closed_at, 30, 1) = 'Z')),
   UNIQUE (source_kind, source_id, idempotency_key),
   CHECK ((state IN ('done', 'cancelled')) = (closed_at IS NOT NULL)), -- enum: common.v1.json#/$defs/terminal_task_state
   CHECK ((state IN ('done', 'cancelled')) = (outcome_code IS NOT NULL)), -- enum: common.v1.json#/$defs/terminal_task_state
@@ -113,7 +114,7 @@ CREATE TABLE stage_runs (
   attempt          INTEGER NOT NULL CHECK (attempt >= 1),
   state            TEXT NOT NULL CHECK (state IN ('waiting', 'starting', 'running', 'stopping', 'succeeded', 'failed', 'stopped')), -- enum: common.v1.json#/$defs/stage_run_state
   created_seq      INTEGER NOT NULL UNIQUE CHECK (created_seq >= 1),
-  retry_after      TEXT CHECK (substr(retry_after, -1) = 'Z'),
+  retry_after      TEXT CHECK (retry_after IS NULL OR (length(retry_after) = 30 AND substr(retry_after, 11, 1) = 'T' AND substr(retry_after, 20, 1) = '.' AND substr(retry_after, 30, 1) = 'Z')),
   failure_class    TEXT CHECK (failure_class IN ('limit', 'auth', 'transient', 'stalled', 'lost', 'spawn_error', 'lease_lost', 'budget_exhausted',
                      'invalid_output', 'protocol_error', 'permission_violation', 'unreconciled')), -- enum: common.v1.json#/$defs/failure_class
   failure_signature TEXT CHECK (length(failure_signature) = 64),
@@ -147,9 +148,9 @@ CREATE TABLE stage_runs (
   repo_lease_repo_id TEXT,
   repo_lease_fencing_token INTEGER CHECK (repo_lease_fencing_token >= 1),
   resumed_from     TEXT REFERENCES stage_runs (id),
-  created_at       TEXT NOT NULL CHECK (substr(created_at, -1) = 'Z' AND length(created_at) BETWEEN 20 AND 35),
-  started_at       TEXT,
-  ended_at         TEXT,
+  created_at       TEXT NOT NULL CHECK (length(created_at) = 30 AND substr(created_at, 11, 1) = 'T' AND substr(created_at, 20, 1) = '.' AND substr(created_at, 30, 1) = 'Z'),
+  started_at       TEXT CHECK (started_at IS NULL OR (length(started_at) = 30 AND substr(started_at, 11, 1) = 'T' AND substr(started_at, 20, 1) = '.' AND substr(started_at, 30, 1) = 'Z')),
+  ended_at         TEXT CHECK (ended_at IS NULL OR (length(ended_at) = 30 AND substr(ended_at, 11, 1) = 'T' AND substr(ended_at, 20, 1) = '.' AND substr(ended_at, 30, 1) = 'Z')),
   running_s        INTEGER NOT NULL DEFAULT 0 CHECK (running_s >= 0),
   transcript_path  TEXT CHECK (substr(transcript_path, 1, 1) = '/'),
   transcript_sha256 TEXT CHECK (length(transcript_sha256) = 64),
@@ -168,14 +169,14 @@ CREATE TABLE stage_runs (
   CHECK ((state IN ('succeeded', 'failed', 'stopped')) = (ended_at IS NOT NULL)), -- enum: common.v1.json#/$defs/terminal_stage_run_state
   CHECK ((resolved_cli IS NULL) = (account_id IS NULL)),
   CHECK ((repo_lease_repo_id IS NULL) = (repo_lease_fencing_token IS NULL)),
-  CHECK ((hostres_lease_id IS NULL) = (hostres_lease_seq IS NULL)),
+  CHECK (hostres_lease_seq IS NULL OR hostres_lease_id IS NOT NULL),
   CHECK ((lease_json IS NULL) = (lease_rev IS NULL)),
   CHECK ((lease_json IS NULL) = (lease_gen IS NULL))
 ) STRICT;
 CREATE INDEX stage_runs_task ON stage_runs (task_id, created_seq);
 CREATE INDEX stage_runs_active ON stage_runs (state, created_seq) WHERE state IN ('waiting', 'starting', 'running', 'stopping'); -- enum: common.v1.json#/$defs/active_stage_run_state
 CREATE UNIQUE INDEX stage_runs_repo_lease ON stage_runs (repo_lease_repo_id) WHERE repo_lease_repo_id IS NOT NULL AND state IN ('starting', 'running', 'stopping'); -- enum: local
-CREATE INDEX stage_runs_open_lease ON stage_runs (created_seq) WHERE hostres_lease_id IS NOT NULL AND ended_at IS NULL;
+CREATE INDEX stage_runs_open_lease ON stage_runs (created_seq) WHERE hostres_lease_id IS NOT NULL AND (lease_json IS NULL OR json_extract(lease_json, '$.state') IN ('queued', 'granted', 'draining')); -- enum: local
 
 -- invocations: one CLI process per row: usage and the raw stdout/stderr refs (runs/<hex>/inv-<n>.std{out,err}).
 CREATE TABLE invocations (
@@ -183,8 +184,8 @@ CREATE TABLE invocations (
   n                INTEGER NOT NULL CHECK (n >= 1),
   kind             TEXT NOT NULL CHECK (kind IN ('initial', 'repair', 'resume')), -- enum: common.v1.json#/$defs/invocation_kind
   session_id       TEXT,
-  started_at       TEXT NOT NULL CHECK (substr(started_at, -1) = 'Z' AND length(started_at) BETWEEN 20 AND 35),
-  ended_at         TEXT,
+  started_at       TEXT NOT NULL CHECK (length(started_at) = 30 AND substr(started_at, 11, 1) = 'T' AND substr(started_at, 20, 1) = '.' AND substr(started_at, 30, 1) = 'Z'),
+  ended_at         TEXT CHECK (ended_at IS NULL OR (length(ended_at) = 30 AND substr(ended_at, 11, 1) = 'T' AND substr(ended_at, 20, 1) = '.' AND substr(ended_at, 30, 1) = 'Z')),
   exit_code        INTEGER,
   terminal_event   INTEGER NOT NULL CHECK (terminal_event IN (0, 1)),
   model_reported   TEXT,
@@ -193,7 +194,7 @@ CREATE TABLE invocations (
   cache_read_tokens INTEGER NOT NULL CHECK (cache_read_tokens >= 0),
   cache_write_tokens INTEGER NOT NULL CHECK (cache_write_tokens >= 0),
   reasoning_tokens INTEGER CHECK (reasoning_tokens >= 0),
-  cost_usd         REAL CHECK (cost_usd >= 0),
+  cost_usd         TEXT CHECK (cost_usd IS NULL OR (length(cost_usd) BETWEEN 1 AND 32 AND substr(cost_usd, 1, 1) <> '-')),
   usage_partial    INTEGER NOT NULL CHECK (usage_partial IN (0, 1)),
   stdout_sha256    TEXT NOT NULL CHECK (length(stdout_sha256) = 64),
   stdout_bytes     INTEGER NOT NULL CHECK (stdout_bytes >= 0),
@@ -211,21 +212,21 @@ CREATE TABLE gates (
   stage_run_id     TEXT REFERENCES stage_runs (id),
   kind             TEXT NOT NULL CHECK (kind IN ('decision', 'failure')), -- enum: common.v1.json#/$defs/gate_kind
   state            TEXT NOT NULL CHECK (state IN ('open', 'resolved', 'cancelled')), -- enum: common.v1.json#/$defs/gate_state
-  question         TEXT NOT NULL CHECK (length(question) BETWEEN 1 AND 4000),
+  question         TEXT NOT NULL CHECK (length(question) BETWEEN 1 AND 4000 AND instr(question, char(0)) = 0),
   options_json     TEXT NOT NULL CHECK (json_valid(options_json)), -- schema: faro/gate.v1#/properties/options
   default_option   TEXT NOT NULL,
-  deadline         TEXT CHECK (substr(deadline, -1) = 'Z'),
+  deadline         TEXT CHECK (deadline IS NULL OR (length(deadline) = 30 AND substr(deadline, 11, 1) = 'T' AND substr(deadline, 20, 1) = '.' AND substr(deadline, 30, 1) = 'Z')),
   allow_dima       INTEGER NOT NULL CHECK (allow_dima IN (0, 1)),
   allow_randy      INTEGER NOT NULL CHECK (allow_randy IN (0, 1)),
   context_json     TEXT NOT NULL CHECK (json_valid(context_json)), -- schema: faro/gate.v1#/$defs/context
   opened_event_id  TEXT NOT NULL UNIQUE REFERENCES events (id) DEFERRABLE INITIALLY DEFERRED,
-  opened_at        TEXT NOT NULL CHECK (substr(opened_at, -1) = 'Z' AND length(opened_at) BETWEEN 20 AND 35),
+  opened_at        TEXT NOT NULL CHECK (length(opened_at) = 30 AND substr(opened_at, 11, 1) = 'T' AND substr(opened_at, 20, 1) = '.' AND substr(opened_at, 30, 1) = 'Z'),
   answer_option    TEXT,
   answer_actor_kind TEXT CHECK (answer_actor_kind IN ('dima', 'randy', 'agent', 'system', 'external')), -- enum: common.v1.json#/$defs/actor_kind
   answer_actor_id  TEXT,
   answer_reason    TEXT,
   answer_event_id  TEXT REFERENCES events (id) DEFERRABLE INITIALLY DEFERRED,
-  closed_at        TEXT,
+  closed_at        TEXT CHECK (closed_at IS NULL OR (length(closed_at) = 30 AND substr(closed_at, 11, 1) = 'T' AND substr(closed_at, 20, 1) = '.' AND substr(closed_at, 30, 1) = 'Z')),
   CHECK ((state = 'open') = (closed_at IS NULL)),
   CHECK ((state = 'resolved') = (answer_option IS NOT NULL)),
   CHECK (allow_dima = 1 OR allow_randy = 1),
@@ -243,10 +244,10 @@ CREATE TABLE switches (
   cause            TEXT NOT NULL CHECK (cause IN ('operator', 'expired')), -- enum: event.v1.json#/$defs/payload/switch_set/properties/cause
   actor_kind       TEXT NOT NULL CHECK (actor_kind IN ('dima', 'randy', 'agent', 'system', 'external')), -- enum: common.v1.json#/$defs/actor_kind
   actor_id         TEXT NOT NULL,
-  reason           TEXT NOT NULL CHECK (length(reason) BETWEEN 1 AND 2000),
-  created_at       TEXT NOT NULL CHECK (substr(created_at, -1) = 'Z' AND length(created_at) BETWEEN 20 AND 35),
-  expires_at       TEXT CHECK (substr(expires_at, -1) = 'Z'),
-  superseded_at    TEXT,
+  reason           TEXT NOT NULL CHECK (length(reason) BETWEEN 1 AND 2000 AND instr(reason, char(0)) = 0),
+  created_at       TEXT NOT NULL CHECK (length(created_at) = 30 AND substr(created_at, 11, 1) = 'T' AND substr(created_at, 20, 1) = '.' AND substr(created_at, 30, 1) = 'Z'),
+  expires_at       TEXT CHECK (expires_at IS NULL OR (length(expires_at) = 30 AND substr(expires_at, 11, 1) = 'T' AND substr(expires_at, 20, 1) = '.' AND substr(expires_at, 30, 1) = 'Z')),
+  superseded_at    TEXT CHECK (superseded_at IS NULL OR (length(superseded_at) = 30 AND substr(superseded_at, 11, 1) = 'T' AND substr(superseded_at, 20, 1) = '.' AND substr(superseded_at, 30, 1) = 'Z')),
   set_event_id     TEXT NOT NULL UNIQUE REFERENCES events (id) DEFERRABLE INITIALLY DEFERRED,
   CHECK (kind <> 'pause' OR value_int BETWEEN 0 AND 1)
 ) STRICT;
@@ -257,7 +258,7 @@ CREATE TABLE alerts (
   id               TEXT PRIMARY KEY CHECK (length(id) = 36),
   kind             TEXT NOT NULL CHECK (kind IN ('hostres_unreachable', 'hostres_contract', 'hostres_session_lost', 'maintenance_failed',
                      'notification_failed', 'liveness_query_failed', 'cli_untested_version', 'engine_lag', 'outbox_stuck', 'disk_low')), -- enum: common.v1.json#/$defs/alert_kind
-  subject          TEXT NOT NULL CHECK (length(subject) BETWEEN 1 AND 256),
+  subject          TEXT NOT NULL CHECK (length(subject) BETWEEN 1 AND 256 AND instr(subject, char(0)) = 0),
   severity         TEXT NOT NULL CHECK (severity IN ('warning', 'alert')), -- enum: event.v1.json#/$defs/payload/alert_raised/properties/severity
   raised_event_id  TEXT NOT NULL UNIQUE REFERENCES events (id) DEFERRABLE INITIALLY DEFERRED,
   cleared_event_id TEXT REFERENCES events (id) DEFERRABLE INITIALLY DEFERRED
@@ -273,7 +274,8 @@ CREATE TABLE hostres_cursor (
   instance_id      TEXT NOT NULL CHECK (length(instance_id) = 36),
   seq              INTEGER NOT NULL CHECK (seq >= 0),
   history_gen      INTEGER NOT NULL DEFAULT 0 CHECK (history_gen >= 0),
-  updated_at       TEXT NOT NULL CHECK (substr(updated_at, -1) = 'Z')
+  rescan_needed    INTEGER NOT NULL DEFAULT 0 CHECK (rescan_needed IN (0, 1)),
+  updated_at       TEXT NOT NULL CHECK (length(updated_at) = 30 AND substr(updated_at, 11, 1) = 'T' AND substr(updated_at, 20, 1) = '.' AND substr(updated_at, 30, 1) = 'Z')
 ) STRICT;
 
 -- +goose Down

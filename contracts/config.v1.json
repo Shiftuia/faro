@@ -575,7 +575,7 @@
           "description": "Raw stdout/stderr; manifests are never deleted."
         }
       },
-      "description": "The next gc or backup is due `*_every_s` after the previous run_maintenance of that kind was created (ADR-0001 §3); no timer rows."
+      "description": "The next scheduled gc or backup is due `*_every_s` after `command.finished.ts` of the previous scheduled run_maintenance of that kind (ADR-0001 §3, ADR-0006 H-6); no timer rows."
     },
     "observability": {
       "type": "object",

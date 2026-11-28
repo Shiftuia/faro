@@ -842,7 +842,7 @@ func sanitizeTerminalMetadata(
 		}
 		kept = append(kept, inv)
 	}
-	keptInvs = cloneInvocations(kept)
+	keptInvs = canonicalizeInvocations(kept)
 	if transcript != nil {
 		if validTranscriptRef(transcript) {
 			keptTranscript = copyPtr(transcript)
@@ -958,21 +958,20 @@ func validateResearchResultBody(body map[string]any, allowFixedAutoDefault bool)
 		if !ok || len(opts) == 0 {
 			return errors.New("task: invalid result.research.v1 question.options")
 		}
-		seen := make(map[string]bool, len(opts))
+		optionIDs := make([]string, 0, len(opts))
 		for _, om := range opts {
 			if len(om) != 2 {
 				return errors.New("task: invalid result.research.v1 question option object")
 			}
 			id, ok1 := om["id"].(string)
 			label, ok2 := om["label"].(string)
-			if !ok1 || !ok2 || seen[id] || !validResearchQuestionOptionID(id) || !validResearchQuestionOptionLabel(label) {
-				return errors.New("task: invalid or duplicate result.research.v1 question option")
+			if !ok1 || !ok2 || !validResearchQuestionOptionID(id) || !validResearchQuestionOptionLabel(label) {
+				return errors.New("task: invalid result.research.v1 question option")
 			}
-			seen[id] = true
+			optionIDs = append(optionIDs, id)
 		}
-		allowedDefault := seen[defOpt] || (allowFixedAutoDefault && isDecisionFixedAutoDefault(contract.Key(defOpt)))
-		if !allowedDefault {
-			return errors.New("task: result.research.v1 default_option not in options")
+		if !validResearchQuestionOptions(optionIDs, defOpt, allowFixedAutoDefault) {
+			return errors.New("task: invalid result.research.v1 question option relationships")
 		}
 	}
 	return nil

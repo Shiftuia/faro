@@ -75,7 +75,7 @@
         },
         "temp_root": {
           "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "Config temp_root, or the repo contract's."
+          "description": "Always config.server.temp_root (ADR-0006 H-4); the worker is the sole reader of origin/main:faro-contract.toml and applies any validated repo temp_root override."
         }
       }
     },

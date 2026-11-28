@@ -256,7 +256,12 @@ func TestCollectAndGenerateGateKindsTable(t *testing.T) {
 		}
 		return sc
 	}
-	if _, err := collectGateKindSpecs(fixedDecision("cancel", nil), nil); err != nil {
+	fixedCancel := fixedDecision("cancel", nil)
+	fixedCancelRaw, err := json.Marshal(fixedCancel["gate.v1.json"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := collectGateKindSpecs(fixedCancel, fixedCancelRaw); err != nil {
 		t.Errorf("collectGateKindSpecs rejected safe fixed stopping default: %v", err)
 	}
 	if _, err := collectGateKindSpecs(fixedDecision("resume", nil), nil); err == nil {
@@ -381,7 +386,7 @@ func TestResearchAgentConstraintTableParity(t *testing.T) {
 
 	// (b) Generated core validator file matches committed core/task/research_constraints_gen.go and declares every validator.
 	genPath := filepath.Join(t.TempDir(), "research_constraints_gen.go")
-	if err := writeResearchConstraintsCore(gateSpecs, genPath); err != nil {
+	if err := writeResearchConstraintsCore(gateSpecs, autoOpts, genPath); err != nil {
 		t.Fatalf("writeResearchConstraintsCore: %v", err)
 	}
 	genRaw, err := os.ReadFile(genPath)
@@ -458,7 +463,11 @@ func TestResearchAgentConstraintTableParity(t *testing.T) {
 	decOpts := altSchemas["gate.v1.json"]["x-faro-gate-kinds"].(map[string]any)["decision"].(map[string]any)["options"].(map[string]any)
 	decOpts["stop-research"] = decOpts["cancel"]
 	delete(decOpts, "cancel")
-	altSpecs, altAuto, err := collectGateKindSpecsWithAutoDefaults(altSchemas, nil)
+	altGateRaw, err := json.Marshal(altSchemas["gate.v1.json"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	altSpecs, altAuto, err := collectGateKindSpecsWithAutoDefaults(altSchemas, altGateRaw)
 	if err != nil {
 		t.Fatalf("collectGateKindSpecsWithAutoDefaults alt: %v", err)
 	}
@@ -474,7 +483,7 @@ func TestResearchAgentConstraintTableParity(t *testing.T) {
 		t.Errorf("regenerated wire description did not reflect stop-research:\n%s", altWireRaw)
 	}
 	altCorePath := filepath.Join(t.TempDir(), "research_constraints_gen.go")
-	if err := writeResearchConstraintsCore(altSpecs, altCorePath); err != nil {
+	if err := writeResearchConstraintsCore(altSpecs, altAuto, altCorePath); err != nil {
 		t.Fatalf("writeResearchConstraintsCore alt: %v", err)
 	}
 	altCoreRaw, err := os.ReadFile(altCorePath)

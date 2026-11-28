@@ -29,7 +29,7 @@
     "version": {
       "type": "integer",
       "minimum": 1,
-      "maximum": 9223372036854775807
+      "maximum": 9007199254740991
     },
     "summary": {
       "type": "string",
@@ -333,6 +333,20 @@
     "description": "A cancel stops an interruptible run at once; on a non-interruptible running one it is recorded as tasks.pending_intent and applied at the stage boundary (F-9). A waiting run of any kind is cancelled at once (G-5).",
     "execute": true,
     "deliver": false
+  },
+  "x-faro-resource-profiles": {
+    "agent": {
+      "class": "work",
+      "cpu_tokens": 1,
+      "mem_mib": 3072,
+      "gpu": "none"
+    },
+    "light": {
+      "class": "work",
+      "cpu_tokens": 1,
+      "mem_mib": 512,
+      "gpu": "none"
+    }
   },
   "x-faro-loader-rules": [
     "stage ids are unique; entry and every edge target stage exist; every stage is reachable from entry",

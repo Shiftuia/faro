@@ -44,11 +44,12 @@ SELECT min(d) AS next_at FROM (
 
 -- name: DispatchableCommands :many
 -- Serial per stage run in seq order, except stop_job, which never waits behind its run's start_job (X-2); a
--- start_job is never (re)dispatched once its run has a stop_job. run_started_at tells Recover to skip
--- stage_run.started for a run that already has it (G-1).
+-- start_job is never (re)dispatched once its run has a stop_job. Pending-only selection prevents live dispatched
+-- rows from starving LIMIT (ADR-0006 H-5, SQL-6). run_started_at tells Recover to skip stage_run.started for a
+-- run that already has it (G-1).
 SELECT o.seq, o.id, o.kind, o.task_id, o.stage_run_id, o.payload_json, o.state, o.attempts, s.started_at AS run_started_at
 FROM outbox o LEFT JOIN stage_runs s ON s.id = o.stage_run_id
-WHERE o.state IN ('pending', 'dispatched') -- enum: local
+WHERE o.state = 'pending'
   AND (o.not_before IS NULL OR o.not_before <= sqlc.arg(now))
   AND (o.stage_run_id IS NULL OR o.kind = 'stop_job' OR NOT EXISTS (
         SELECT 1 FROM outbox p WHERE p.stage_run_id = o.stage_run_id AND p.state IN ('pending', 'dispatched') AND p.seq < o.seq)) -- enum: local
@@ -57,14 +58,18 @@ ORDER BY o.seq
 LIMIT sqlc.arg(max_rows);
 
 -- name: ClaimCommandAttempt :execrows
--- X-1: every attempt is claimed through the writer before any IO. V-10: a start_job claim re-checks, in the same
--- statement, that its run is still starting or running and has no stop_job, so a selection made before a cancel
--- committed claims 0 rows and does no IO.
+-- X-1: every attempt is claimed through the writer before any IO. ADR-0006 H-5, SQL-6: pending-only claim prevents
+-- re-claiming live dispatched commands. V-10: a start_job claim re-checks, in the same statement, that its run is
+-- still starting or running and has no stop_job, so a selection made before a cancel committed claims 0 rows.
 UPDATE outbox SET state = 'dispatched', attempts = attempts + 1, dispatched_at = sqlc.arg(now)
-WHERE id = sqlc.arg(id) AND state IN ('pending', 'dispatched') AND attempts = sqlc.arg(seen_attempts) -- enum: local
+WHERE id = sqlc.arg(id) AND state = 'pending' AND attempts = sqlc.arg(seen_attempts)
   AND (kind <> 'start_job' OR (
         EXISTS (SELECT 1 FROM stage_runs s WHERE s.id = outbox.stage_run_id AND s.state IN ('starting', 'running')) -- enum: local
     AND NOT EXISTS (SELECT 1 FROM outbox x WHERE x.stage_run_id = outbox.stage_run_id AND x.kind = 'stop_job')));
+
+-- name: RequeueDispatchedCommands :exec
+-- ADR-0006 H-5, SQL-6: startup recovery requeues interrupted dispatched rows before dispatch starts, preserving attempts.
+UPDATE outbox SET state = 'pending' WHERE state = 'dispatched';
 
 -- name: CloseRunCommands :execrows
 -- G-1: in the transaction of stage_run.ended every open row of the run closes, so no stop_job outlives its run.
@@ -76,40 +81,65 @@ SET state = CASE WHEN id = sqlc.arg(reporting_command_id) THEN 'done' ELSE 'canc
 WHERE stage_run_id = sqlc.arg(stage_run_id) AND state IN ('pending', 'dispatched'); -- enum: local
 
 -- name: OpenMaintenance :many
--- core/ops keeps exactly one open run_maintenance per kind (config.applied emits a missing one).
+-- core/ops keeps exactly one open scheduled run_maintenance per kind (ADR-0006 H-6, SQL-10).
 SELECT id, json_extract(payload_json, '$.kind') AS kind, not_before FROM outbox
-WHERE kind = 'run_maintenance' AND state IN ('pending', 'dispatched') ORDER BY seq; -- enum: local
+WHERE kind = 'run_maintenance' AND json_extract(payload_json, '$.trigger') = 'schedule'
+  AND state IN ('pending', 'dispatched') ORDER BY seq; -- enum: local
 
--- name: SettleLease :execrows
--- G-10, V-5: a lease projection replaces the stored one only with a higher (history_gen, rev), in any run state; after
--- a detected history loss the first re-read view (higher gen, any rev) is the new baseline.
-UPDATE stage_runs SET lease_json = sqlc.arg(lease_json), lease_gen = sqlc.arg(gen), lease_rev = sqlc.arg(rev)
-WHERE id = sqlc.arg(id) AND hostres_lease_id = sqlc.arg(lease_id)
-  AND (lease_rev IS NULL OR lease_gen < sqlc.arg(gen) OR (lease_gen = sqlc.arg(gen) AND lease_rev < sqlc.arg(rev)));
+-- name: UpdateStageRunLease :execrows
+-- ADR-0006 §1.3, SQL-4: aggregate-driven persistence of core/task.Apply's accepted lease projection (works before
+-- stage_run.started and preserves R-9c terminal views via single-owner core/task state).
+UPDATE stage_runs
+SET hostres_lease_id = sqlc.arg(hostres_lease_id),
+    hostres_session_id = sqlc.arg(hostres_session_id),
+    lease_json = sqlc.arg(lease_json),
+    lease_gen = sqlc.arg(lease_gen),
+    lease_rev = sqlc.arg(lease_rev)
+WHERE id = sqlc.arg(id);
 
 -- name: OpenLeases :many
--- G-10: the leases watcher long-polls every recorded lease until its stored view is terminal, across restarts. After a
--- history reset (V-5) it re-reads each of these unconditionally, plus every lease of faro's sessions that
--- GET /v1/status lists, before it resumes long polls.
+-- G-10, ADR-0006 §1.3, SQL-1, SQL-5: long-poll every recorded lease until its stored view is terminal or confirmed 404
+-- ('unknown' excluded). Matches stage_runs_open_lease partial index predicate.
 SELECT id, state, hostres_session_id, hostres_lease_id, lease_gen, lease_rev FROM stage_runs
 WHERE hostres_lease_id IS NOT NULL
-  AND (lease_json IS NULL OR json_extract(lease_json, '$.state') IN ('queued', 'granted', 'draining', 'unknown')) -- enum: local
+  AND (lease_json IS NULL OR json_extract(lease_json, '$.state') IN ('queued', 'granted', 'draining')) -- enum: local
 ORDER BY created_seq;
 
 -- name: HostresCursor :one
-SELECT instance_id, seq, history_gen FROM hostres_cursor WHERE host_id = sqlc.arg(host_id);
+SELECT instance_id, seq, history_gen, rescan_needed FROM hostres_cursor WHERE host_id = sqlc.arg(host_id);
 
--- name: AdvanceHostresCursor :exec
--- G-13: committed with each import, and for info events alone; a lower seq is accepted only after a reset.
-INSERT INTO hostres_cursor (host_id, instance_id, seq, updated_at) VALUES (sqlc.arg(host_id), sqlc.arg(instance_id), sqlc.arg(seq), sqlc.arg(now))
-ON CONFLICT (host_id) DO UPDATE SET instance_id = excluded.instance_id, seq = excluded.seq, updated_at = excluded.updated_at;
+-- name: InitHostresCursor :exec
+-- ADR-0006 SQL-2: initial cursor row creation before fenced advances.
+INSERT INTO hostres_cursor (host_id, instance_id, seq, history_gen, rescan_needed, updated_at)
+VALUES (sqlc.arg(host_id), sqlc.arg(instance_id), sqlc.arg(seq), 0, 0, sqlc.arg(now));
 
--- name: ResetHostresHistory :exec
--- G-13, V-5: a detected history loss (410 cursor_unknown, a lower rev for a stored lease, 404 for a recorded one):
--- events re-read from since=0 (the import key drops what was imported) and a new history_gen, so lease views get a
--- new baseline and a new dedupe namespace (`lease:<gen>:<id>:<rev>`). instance_id = the restored daemon's.
-INSERT INTO hostres_cursor (host_id, instance_id, seq, history_gen, updated_at) VALUES (sqlc.arg(host_id), sqlc.arg(instance_id), 0, 1, sqlc.arg(now))
-ON CONFLICT (host_id) DO UPDATE SET instance_id = excluded.instance_id, seq = 0, history_gen = hostres_cursor.history_gen + 1, updated_at = excluded.updated_at;
+-- name: AdvanceHostresCursor :execrows
+-- G-13, ADR-0006 SQL-2: generation-, rescan-, instance-, and monotonic-seq-fenced update; 0 rows stops stale subscribers.
+UPDATE hostres_cursor
+SET seq = sqlc.arg(seq), updated_at = sqlc.arg(now)
+WHERE host_id = sqlc.arg(host_id)
+  AND history_gen = sqlc.arg(history_gen)
+  AND rescan_needed = 0
+  AND instance_id = sqlc.arg(instance_id)
+  AND seq < sqlc.arg(seq);
+
+-- name: ResetHostresHistory :execrows
+-- G-13, V-5, ADR-0006 §1.3, SQL-3: generation-fenced reset setting rescan_needed = 1 until baseline rescan commits.
+UPDATE hostres_cursor
+SET instance_id = sqlc.arg(instance_id),
+    seq = 0,
+    history_gen = history_gen + 1,
+    rescan_needed = 1,
+    updated_at = sqlc.arg(now)
+WHERE host_id = sqlc.arg(host_id)
+  AND history_gen = sqlc.arg(expected_gen);
+
+-- name: MarkHostresRescanComplete :execrows
+-- ADR-0006 §1.3, SQL-3: clear durable rescan obligation only for the matching history generation.
+UPDATE hostres_cursor
+SET rescan_needed = 0, updated_at = sqlc.arg(now)
+WHERE host_id = sqlc.arg(host_id)
+  AND history_gen = sqlc.arg(history_gen);
 
 -- name: TaskByIdempotencyKey :one
 -- FR-3, X-13: intake replay compares the hash of the original submission.
@@ -117,8 +147,14 @@ SELECT id, seq, submit_sha256, state FROM tasks
 WHERE source_kind = sqlc.arg(source_kind) AND source_id = sqlc.arg(source_id) AND idempotency_key = sqlc.arg(idempotency_key);
 
 -- name: EventByIdempotencyKey :one
-SELECT id, seq, kind FROM events
-WHERE actor_kind = sqlc.arg(actor_kind) AND actor_id = sqlc.arg(actor_id) AND idempotency_key = sqlc.arg(idempotency_key);
+-- ADR-0006 H-7, SQL-9: unified actor+key lookup across all 4 write endpoints, joining any derived event.rejected.
+SELECT e.id, e.seq, e.kind, e.task_id, e.payload_json, r.payload_json AS rejected_payload_json
+FROM events e
+LEFT JOIN events r
+  ON r.causation_id = e.id AND r.causation_kind = 'event' AND r.kind = 'event.rejected'
+WHERE e.actor_kind = sqlc.arg(actor_kind)
+  AND e.actor_id = sqlc.arg(actor_id)
+  AND e.idempotency_key = sqlc.arg(idempotency_key);
 
 -- name: CommandResultSeen :one
 SELECT EXISTS (SELECT 1 FROM events WHERE causation_kind = 'command' AND causation_id = sqlc.arg(command_id)

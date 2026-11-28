@@ -9,9 +9,9 @@
     "state": "resolved",
     "question": "execute failed with budget_exhausted.",
     "options": [
-      {"id": "cancel", "label": "Cancel the task", "effect": "cancel"},
-      {"id": "retry", "label": "Retry the stage", "effect": "resume"},
-      {"id": "extend_budget", "label": "Retry with more budget", "effect": "resume"}
+      {"id": "cancel", "label": "Cancel", "effect": "cancel"},
+      {"id": "retry", "label": "Retry", "effect": "resume"},
+      {"id": "extend_budget", "label": "Extend budget", "effect": "resume"}
     ],
     "default_option": "cancel",
     "deadline": "2026-11-27T10:00:00Z",
