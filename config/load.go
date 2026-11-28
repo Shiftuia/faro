@@ -1,0 +1,183 @@
+// Package config loads and strictly validates Faro's TOML daemon configuration
+// against faro/config.v1, semantic rules, configured work types, and routing rules (FR-31, FR-75).
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/contract/decode"
+	"github.com/Shiftuia/faro/worktype"
+)
+
+// Load parses a TOML config file at path, validates it strictly against faro/config.v1,
+// enforces non-regex semantic rules, loads all work-type declarations from work_types_dir,
+// and verifies role bridges and routing table unambiguity.
+func Load(path string) (contract.Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return contract.Config{}, fmt.Errorf("config: read %s: %w", path, err)
+	}
+	if len(data) > decode.DefaultMaxMessageBytes {
+		return contract.Config{}, fmt.Errorf("config: %s exceeds %d bytes", path, decode.DefaultMaxMessageBytes)
+	}
+	var raw map[string]any
+	if _, err := toml.Decode(string(data), &raw); err != nil {
+		return contract.Config{}, fmt.Errorf("config: parse TOML %s: %w", path, err)
+	}
+	if raw == nil {
+		return contract.Config{}, fmt.Errorf("config: %s is empty", path)
+	}
+	norm, err := normalizeTOMLMap(raw)
+	if err != nil {
+		return contract.Config{}, fmt.Errorf("config: %s: %w", path, err)
+	}
+	injectOmittedNulls(norm)
+	jsonBytes, err := json.Marshal(norm)
+	if err != nil {
+		return contract.Config{}, fmt.Errorf("config: encode JSON %s: %w", path, err)
+	}
+	v, err := decode.Decode("faro/config.v1", jsonBytes)
+	if err != nil {
+		return contract.Config{}, fmt.Errorf("config: schema %s: %w", path, err)
+	}
+	cfg, err := unwrapConfig(v)
+	if err != nil {
+		return contract.Config{}, err
+	}
+	if err := validateSemantics(cfg); err != nil {
+		return contract.Config{}, err
+	}
+	decls, err := loadWorkTypesDir(string(cfg.WorkTypesDir))
+	if err != nil {
+		return contract.Config{}, err
+	}
+	if err := validateRolesAndRouting(cfg, decls); err != nil {
+		return contract.Config{}, err
+	}
+	return cfg, nil
+}
+
+func unwrapConfig(v any) (contract.Config, error) {
+	switch x := v.(type) {
+	case contract.Config:
+		return x, nil
+	case *contract.Config:
+		if x == nil {
+			return contract.Config{}, errors.New("config: nil decoded config")
+		}
+		return *x, nil
+	default:
+		return contract.Config{}, fmt.Errorf("config: unexpected decoded type %T", v)
+	}
+}
+
+func normalizeTOMLMap(m map[string]any) (map[string]any, error) {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		nv, err := normalizeTOMLValue(k, v)
+		if err != nil {
+			return nil, err
+		}
+		out[k] = nv
+	}
+	return out, nil
+}
+
+func normalizeTOMLValue(key string, v any) (any, error) {
+	switch x := v.(type) {
+	case string, bool, int64:
+		return x, nil
+	case float64:
+		return nil, fmt.Errorf("floating-point value not allowed for %q", key)
+	case map[string]any:
+		return normalizeTOMLMap(x)
+	case []map[string]any:
+		out := make([]any, len(x))
+		for i, elem := range x {
+			m, err := normalizeTOMLMap(elem)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = m
+		}
+		return out, nil
+	case []any:
+		out := make([]any, len(x))
+		for i, elem := range x {
+			nv, err := normalizeTOMLValue(key, elem)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = nv
+		}
+		return out, nil
+	default:
+		return nil, fmt.Errorf("unsupported TOML value type %T for %q", v, key)
+	}
+}
+
+// injectOmittedNulls fills explicit JSON nulls for TOML-omitted nullable properties
+// of faro/config.v1 (TOML has no null literal).
+func injectOmittedNulls(root map[string]any) {
+	if srv, ok := root["server"].(map[string]any); ok {
+		if _, exists := srv["http_listen"]; !exists {
+			srv["http_listen"] = nil
+		}
+	}
+	if repos, ok := root["repos"].([]any); ok {
+		for _, item := range repos {
+			if repo, ok := item.(map[string]any); ok {
+				if _, exists := repo["live_path"]; !exists {
+					repo["live_path"] = nil
+				}
+			}
+		}
+	}
+	if roles, ok := root["roles"].(map[string]any); ok {
+		for _, item := range roles {
+			if role, ok := item.(map[string]any); ok {
+				if _, exists := role["default_model"]; !exists {
+					role["default_model"] = nil
+				}
+			}
+		}
+	}
+	if notify, ok := root["notify"].(map[string]any); ok {
+		if _, exists := notify["discord"]; !exists {
+			notify["discord"] = nil
+		}
+	}
+}
+
+func loadWorkTypesDir(dir string) ([]worktype.Declaration, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("config: read work_types_dir %s: %w", dir, err)
+	}
+	files := make(map[string][]byte)
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("config: read work type %s: %w", e.Name(), err)
+		}
+		files[e.Name()] = b
+	}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("config: no work-type declarations found in %s", dir)
+	}
+	decls, err := worktype.Load(files)
+	if err != nil {
+		return nil, fmt.Errorf("config: load work types from %s: %w", dir, err)
+	}
+	return decls, nil
+}

@@ -75,6 +75,9 @@ linters:
               desc: "ADR-0005: map hostres $ids to contractv1/types, not contractv1"
             - pkg: github.com/Shiftuia/faro/contract/decode
               desc: "ADR-0005: contract types must not import contract/decode"
+    errcheck:
+      exclude-functions:
+        - (*database/sql.Rows).Close
     exhaustive:
       default-signifies-exhaustive: false
     staticcheck:

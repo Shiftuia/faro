@@ -1,0 +1,307 @@
+package config
+
+import (
+	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/worktype"
+)
+
+func validAbsPath(p contract.AbsPath) bool {
+	s := string(p)
+	if len(s) == 0 || len(s) > 4096 || !utf8.ValidString(s) {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return false
+		}
+	}
+	return filepath.IsAbs(s) && filepath.Clean(s) == s
+}
+
+func validKey(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	n := utf8.RuneCountInString(s)
+	if n < 1 || n > 64 {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] <= 0x20 || s[i] == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func validLowerHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func validateSemantics(cfg contract.Config) error {
+	if err := validatePaths(cfg); err != nil {
+		return err
+	}
+	if err := validateIdentities(cfg); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validatePaths(cfg contract.Config) error {
+	named := []struct {
+		field string
+		path  contract.AbsPath
+	}{
+		{"server.data_dir", cfg.Server.DataDir},
+		{"server.state_dir", cfg.Server.StateDir},
+		{"server.run_root", cfg.Server.RunRoot},
+		{"server.workspace_root", cfg.Server.WorkspaceRoot},
+		{"server.temp_root", cfg.Server.TempRoot},
+		{"server.unix_socket", cfg.Server.UnixSocket},
+		{"server.lock_file", cfg.Server.LockFile},
+		{"hostres.tenant_token_file", cfg.Hostres.TenantTokenFile},
+		{"hostres.sessions_file", cfg.Hostres.SessionsFile},
+		{"work_types_dir", cfg.WorkTypesDir},
+		{"agent_skills.path", cfg.AgentSkills.Path},
+		{"maintenance.backup_dir", cfg.Maintenance.BackupDir},
+	}
+	for _, item := range named {
+		if !validAbsPath(item.path) {
+			return fmt.Errorf("config: invalid absolute path for %s: %q", item.field, item.path)
+		}
+	}
+	if unixPath, ok := strings.CutPrefix(string(cfg.Hostres.Endpoint), "unix://"); ok {
+		if !validAbsPath(contract.AbsPath(unixPath)) {
+			return fmt.Errorf("config: invalid hostres unix endpoint path: %q", cfg.Hostres.Endpoint)
+		}
+	}
+	if cfg.Notify.Discord != nil && !validAbsPath(cfg.Notify.Discord.WebhookURLFile) {
+		return fmt.Errorf("config: invalid absolute path for notify.discord.webhook_url_file: %q", cfg.Notify.Discord.WebhookURLFile)
+	}
+	for i, r := range cfg.Repos {
+		if !validAbsPath(r.Path) {
+			return fmt.Errorf("config: invalid absolute path for repos[%d].path: %q", i, r.Path)
+		}
+		if r.LivePath != nil && !validAbsPath(*r.LivePath) {
+			return fmt.Errorf("config: invalid absolute path for repos[%d].live_path: %q", i, *r.LivePath)
+		}
+	}
+	for i, a := range cfg.Routing.Accounts {
+		if !validAbsPath(a.CredentialHome) {
+			return fmt.Errorf("config: invalid absolute path for routing.accounts[%d].credential_home: %q", i, a.CredentialHome)
+		}
+	}
+	return nil
+}
+
+func validateIdentities(cfg contract.Config) error {
+	if !validKey(string(cfg.AgentSkills.Ref)) {
+		return fmt.Errorf("config: invalid agent_skills.ref %q", cfg.AgentSkills.Ref)
+	}
+	seenRepos := make(map[contract.Key]bool, len(cfg.Repos))
+	for _, r := range cfg.Repos {
+		if !validKey(string(r.ID)) {
+			return fmt.Errorf("config: invalid repo id %q", r.ID)
+		}
+		if !validKey(string(r.MainBranch)) {
+			return fmt.Errorf("config: invalid main_branch %q for repo %q", r.MainBranch, r.ID)
+		}
+		if seenRepos[r.ID] {
+			return fmt.Errorf("config: duplicate repo id %q", r.ID)
+		}
+		seenRepos[r.ID] = true
+	}
+	seenAccounts := make(map[contract.Key]bool, len(cfg.Routing.Accounts))
+	for _, a := range cfg.Routing.Accounts {
+		if !validKey(string(a.ID)) {
+			return fmt.Errorf("config: invalid account id %q", a.ID)
+		}
+		if seenAccounts[a.ID] {
+			return fmt.Errorf("config: duplicate account id %q", a.ID)
+		}
+		seenAccounts[a.ID] = true
+	}
+	seenClients := make(map[contract.Key]bool, len(cfg.Clients))
+	for _, c := range cfg.Clients {
+		if !validKey(string(c.Name)) {
+			return fmt.Errorf("config: invalid client name %q", c.Name)
+		}
+		if seenClients[c.Name] {
+			return fmt.Errorf("config: duplicate client name %q", c.Name)
+		}
+		seenClients[c.Name] = true
+		if !validLowerHex64(string(c.TokenSHA256)) {
+			return fmt.Errorf("config: invalid token_sha256 for client %q", c.Name)
+		}
+	}
+	return nil
+}
+
+func validateRolesAndRouting(cfg contract.Config, decls []worktype.Declaration) error {
+	wtStages := make(map[string]map[string]bool, len(decls))
+	allStages := make(map[string]bool)
+	for _, d := range decls {
+		stages := make(map[string]bool, len(d.Decl.Stages))
+		for _, s := range d.Decl.Stages {
+			stages[string(s.ID)] = true
+			allStages[string(s.ID)] = true
+		}
+		wtStages[string(d.Ref.Name)] = stages
+	}
+
+	enabledCLI := make(map[contract.CLI]bool)
+	accountCLI := make(map[contract.CLI]bool)
+	for _, a := range cfg.Routing.Accounts {
+		accountCLI[a.CLI] = true
+		if a.Enabled {
+			enabledCLI[a.CLI] = true
+		}
+	}
+
+	for _, roleID := range slices.Sorted(maps.Keys(cfg.Roles)) {
+		if !validKey(roleID) {
+			return fmt.Errorf("config: invalid role id %q", roleID)
+		}
+		bridge := cfg.Roles[roleID]
+		for _, wt := range bridge.WorkTypes {
+			if !validKey(string(wt)) {
+				return fmt.Errorf("config: role %q has invalid work type %q", roleID, wt)
+			}
+			if _, ok := wtStages[string(wt)]; !ok {
+				return fmt.Errorf("config: role %q names unknown work type %q", roleID, wt)
+			}
+		}
+		if bridge.DefaultModel != nil {
+			if !validKey(string(bridge.DefaultModel.Model)) {
+				return fmt.Errorf("config: role %q has invalid default_model.model %q", roleID, bridge.DefaultModel.Model)
+			}
+			if !enabledCLI[bridge.DefaultModel.CLI] {
+				return fmt.Errorf("config: role %q default_model cli %q has no enabled account", roleID, bridge.DefaultModel.CLI)
+			}
+		}
+	}
+
+	return validateRoutingTable(cfg.Routing.Table, wtStages, allStages, accountCLI, enabledCLI)
+}
+
+func validateRoutingTable(
+	table []contract.ConfigRoutingTableElem,
+	wtStages map[string]map[string]bool,
+	allStages map[string]bool,
+	accountCLI, enabledCLI map[contract.CLI]bool,
+) error {
+	seenTriple := make(map[[3]string]bool, len(table))
+	candidateCLI := make(map[contract.CLI]bool)
+	hasFallback := false
+
+	for i, row := range table {
+		if row.WorkType != "*" {
+			if !validKey(row.WorkType) {
+				return fmt.Errorf("config: routing.table[%d] invalid work_type %q", i, row.WorkType)
+			}
+			if _, ok := wtStages[row.WorkType]; !ok {
+				return fmt.Errorf("config: routing.table[%d] unknown work_type %q", i, row.WorkType)
+			}
+		}
+		if row.Stage != "*" {
+			if !validKey(row.Stage) {
+				return fmt.Errorf("config: routing.table[%d] invalid stage %q", i, row.Stage)
+			}
+			if row.WorkType != "*" {
+				if !wtStages[row.WorkType][row.Stage] {
+					return fmt.Errorf("config: routing.table[%d] unknown stage %q for work_type %q", i, row.Stage, row.WorkType)
+				}
+			} else if !allStages[row.Stage] {
+				return fmt.Errorf("config: routing.table[%d] unknown stage %q", i, row.Stage)
+			}
+		}
+		triple := [3]string{row.WorkType, row.Stage, row.Tier}
+		if seenTriple[triple] {
+			return fmt.Errorf("config: duplicate routing selector (%s, %s, %s)", row.WorkType, row.Stage, row.Tier)
+		}
+		seenTriple[triple] = true
+		if triple == [3]string{"*", "*", "*"} {
+			hasFallback = true
+		}
+		for _, c := range row.Candidates {
+			if !validKey(string(c.Model)) {
+				return fmt.Errorf("config: routing.table[%d] invalid candidate model %q", i, c.Model)
+			}
+			if !enabledCLI[c.CLI] {
+				return fmt.Errorf("config: routing.table[%d] candidate cli %q has no enabled account", i, c.CLI)
+			}
+			candidateCLI[c.CLI] = true
+		}
+	}
+	if !hasFallback {
+		return fmt.Errorf("config: routing.table missing required fallback (*, *, *) row")
+	}
+	for cli := range accountCLI {
+		if !candidateCLI[cli] {
+			return fmt.Errorf("config: account cli %q has no routing.table candidate", cli)
+		}
+	}
+
+	tiers := []contract.Tier{contract.TierS, contract.TierM, contract.TierL}
+	for _, wt := range slices.Sorted(maps.Keys(wtStages)) {
+		for _, stage := range slices.Sorted(maps.Keys(wtStages[wt])) {
+			for _, tier := range tiers {
+				if err := checkUniqueRoutingMatch(table, wt, stage, string(tier)); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func checkUniqueRoutingMatch(table []contract.ConfigRoutingTableElem, wt, stage, tier string) error {
+	bestSpec := -1
+	bestCount := 0
+	for _, row := range table {
+		wExact, wMatch := matchSelector(row.WorkType, wt)
+		sExact, sMatch := matchSelector(row.Stage, stage)
+		tExact, tMatch := matchSelector(row.Tier, tier)
+		if !wMatch || !sMatch || !tMatch {
+			continue
+		}
+		spec := wExact + sExact + tExact
+		if spec > bestSpec {
+			bestSpec = spec
+			bestCount = 1
+		} else if spec == bestSpec {
+			bestCount++
+		}
+	}
+	if bestCount != 1 {
+		return fmt.Errorf("config: routing table ambiguous for (%s, %s, %s): %d tied rows at specificity %d", wt, stage, tier, bestCount, bestSpec)
+	}
+	return nil
+}
+
+func matchSelector(pattern, value string) (exact int, matched bool) {
+	if pattern == "*" {
+		return 0, true
+	}
+	if pattern == value {
+		return 1, true
+	}
+	return 0, false
+}

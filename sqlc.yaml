@@ -1,0 +1,13 @@
+version: "2"
+sql:
+  - engine: "sqlite"
+    queries:
+      - "db/queries/queue.sql"
+      - "db/queries/read_api.sql"
+    schema:
+      - "db/migrations/0001_init.sql"
+    gen:
+      go:
+        package: "sqlcgen"
+        out: "store/internal/sqlcgen"
+        emit_empty_slices: true

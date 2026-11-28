@@ -1,0 +1,273 @@
+// Package roles loads and validates agent-skills role manifests and ordered
+// instruction bytes from a pinned git commit together with [roles.<id>] config bridges (FR-19, D-023).
+package roles
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	osexec "os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Shiftuia/faro/contract"
+	"gopkg.in/yaml.v3"
+)
+
+// Set holds validated roles loaded from a single resolved agent-skills commit.
+type Set struct {
+	Commit string
+	roles  map[string]Role
+}
+
+// Role is one validated role's ordered instruction bytes paired with its config bridge.
+type Role struct {
+	Instructions []byte
+	Bridge       contract.RoleBridge
+}
+
+type strictString string
+
+func (s *strictString) UnmarshalYAML(v *yaml.Node) error {
+	if v.Kind != yaml.ScalarNode || v.Tag != "!!str" {
+		return fmt.Errorf("expected string scalar, got %s", v.Tag)
+	}
+	*s = strictString(v.Value)
+	return nil
+}
+
+type roleManifest struct {
+	Version      strictString   `yaml:"version"`
+	ID           strictString   `yaml:"id"`
+	Status       strictString   `yaml:"status"`
+	Description  strictString   `yaml:"description"`
+	Instructions []strictString `yaml:"instructions"`
+	Skills       []strictString `yaml:"skills"`
+}
+
+// Load resolves ref to a commit in cfg.AgentSkills.Path and validates every
+// configured role's manifest and instruction blobs at that commit.
+func Load(ctx context.Context, cfg contract.Config, ref string) (Set, error) {
+	if cfg.Timeouts.GitS <= 0 {
+		return Set{}, errors.New("roles: invalid timeouts.git_s")
+	}
+	if !validGitRef(ref) {
+		return Set{}, fmt.Errorf("roles: invalid git ref %q", ref)
+	}
+	repo := string(cfg.AgentSkills.Path)
+	if repo == "" || !filepath.IsAbs(repo) {
+		return Set{}, fmt.Errorf("roles: invalid agent_skills.path %q", repo)
+	}
+	gitCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.Timeouts.GitS)*time.Second)
+	defer cancel()
+
+	commit, err := resolveCommit(gitCtx, repo, ref)
+	if err != nil {
+		return Set{}, err
+	}
+
+	loaded := make(map[string]Role, len(cfg.Roles))
+	for _, roleID := range slices.Sorted(maps.Keys(cfg.Roles)) {
+		if !validRoleSegment(roleID) {
+			return Set{}, fmt.Errorf("roles: invalid role id %q", roleID)
+		}
+		instr, err := loadOneRole(gitCtx, repo, commit, roleID)
+		if err != nil {
+			return Set{}, err
+		}
+		loaded[roleID] = Role{
+			Instructions: instr,
+			Bridge:       cloneBridge(cfg.Roles[roleID]),
+		}
+	}
+	return Set{Commit: commit, roles: loaded}, nil
+}
+
+// For returns a defensive copy of the validated role if id is configured and
+// compatible with workType.
+func (s Set) For(id, workType string) (Role, error) {
+	r, ok := s.roles[id]
+	if !ok {
+		return Role{}, fmt.Errorf("roles: unknown or unconfigured role %q", id)
+	}
+	if !slices.Contains(r.Bridge.WorkTypes, contract.Key(workType)) {
+		return Role{}, fmt.Errorf("roles: role %q is not compatible with work type %q", id, workType)
+	}
+	return Role{
+		Instructions: bytes.Clone(r.Instructions),
+		Bridge:       cloneBridge(r.Bridge),
+	}, nil
+}
+
+func loadOneRole(ctx context.Context, repo, commit, roleID string) ([]byte, error) {
+	manifestPath := path.Join("roles", roleID, "role.yaml")
+	raw, err := readGitBlob(ctx, repo, commit, manifestPath)
+	if err != nil {
+		return nil, fmt.Errorf("roles: read %s at %s: %w", manifestPath, commit, err)
+	}
+	manifest, err := decodeManifest(raw, roleID)
+	if err != nil {
+		return nil, fmt.Errorf("roles: %s: %w", manifestPath, err)
+	}
+	var buf bytes.Buffer
+	for i, instr := range manifest.Instructions {
+		repoRel, err := resolveInstructionPath(roleID, string(instr))
+		if err != nil {
+			return nil, fmt.Errorf("roles: %s instruction[%d]: %w", roleID, i, err)
+		}
+		body, err := readGitBlob(ctx, repo, commit, repoRel)
+		if err != nil {
+			return nil, fmt.Errorf("roles: %s read instruction %q (%s): %w", roleID, instr, repoRel, err)
+		}
+		if buf.Len() > 0 && !bytes.HasSuffix(buf.Bytes(), []byte("\n")) {
+			buf.WriteByte('\n')
+		}
+		if buf.Len() > 0 {
+			buf.WriteByte('\n')
+		}
+		buf.Write(body)
+	}
+	return buf.Bytes(), nil
+}
+
+func decodeManifest(raw []byte, wantID string) (roleManifest, error) {
+	var m roleManifest
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	if err := dec.Decode(&m); err != nil {
+		return roleManifest{}, fmt.Errorf("decode yaml: %w", err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return roleManifest{}, errors.New("unexpected trailing YAML document")
+	}
+	if m.Version != "1" {
+		return roleManifest{}, fmt.Errorf("unsupported version %q", m.Version)
+	}
+	if string(m.ID) != wantID {
+		return roleManifest{}, fmt.Errorf("manifest id %q does not match role %q", m.ID, wantID)
+	}
+	if m.Status != "active" {
+		return roleManifest{}, fmt.Errorf("manifest status %q is not active", m.Status)
+	}
+	if len(m.Instructions) == 0 {
+		return roleManifest{}, errors.New("instructions must not be empty")
+	}
+	return m, nil
+}
+
+func resolveInstructionPath(roleID, rel string) (string, error) {
+	if rel == "" || strings.ContainsRune(rel, 0) || strings.ContainsRune(rel, '\\') {
+		return "", fmt.Errorf("invalid instruction path %q", rel)
+	}
+	if strings.HasPrefix(rel, "/") || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("absolute instruction path %q is forbidden", rel)
+	}
+	cleaned := path.Clean(path.Join("roles", roleID, rel))
+	if cleaned == "" || cleaned == "." || cleaned == ".." ||
+		strings.HasPrefix(cleaned, "/") || strings.HasPrefix(cleaned, "../") {
+		return "", fmt.Errorf("instruction path %q escapes repository root", rel)
+	}
+	return cleaned, nil
+}
+
+func resolveCommit(ctx context.Context, repo, ref string) (string, error) {
+	out, err := runGit(ctx, repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("roles: resolve ref %q: %w", ref, err)
+	}
+	commit := strings.TrimSpace(string(out))
+	if !isLowerHex40(commit) {
+		return "", fmt.Errorf("roles: resolved commit %q is not a 40-char hex SHA", commit)
+	}
+	return commit, nil
+}
+
+func readGitBlob(ctx context.Context, repo, commit, repoPath string) ([]byte, error) {
+	return runGit(ctx, repo, "cat-file", "blob", commit+":"+repoPath)
+}
+
+func runGit(ctx context.Context, repo string, args ...string) ([]byte, error) {
+	fullArgs := append([]string{"-c", "core.hooksPath=/dev/null"}, args...)
+	cmd := osexec.CommandContext(ctx, "git", fullArgs...)
+	cmd.Dir = repo
+	cmd.Env = isolatedGitEnv(os.Environ())
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg != "" {
+			return nil, fmt.Errorf("git %s: %w: %s", args[0], err, msg)
+		}
+		return nil, fmt.Errorf("git %s: %w", args[0], err)
+	}
+	return stdout.Bytes(), nil
+}
+
+func isolatedGitEnv(base []string) []string {
+	out := make([]string, 0, len(base)+2)
+	for _, kv := range base {
+		if strings.HasPrefix(kv, "GIT_CONFIG_GLOBAL=") || strings.HasPrefix(kv, "GIT_CONFIG_NOSYSTEM=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+}
+
+func validGitRef(ref string) bool {
+	if ref == "" || strings.HasPrefix(ref, "-") {
+		return false
+	}
+	for i := range len(ref) {
+		if ref[i] <= 0x20 || ref[i] == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func validRoleSegment(id string) bool {
+	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\") {
+		return false
+	}
+	for i := range len(id) {
+		if id[i] <= 0x20 || id[i] == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func isLowerHex40(s string) bool {
+	if len(s) != 40 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func cloneBridge(b contract.RoleBridge) contract.RoleBridge {
+	out := contract.RoleBridge{
+		PermissionCeiling: slices.Clone(b.PermissionCeiling),
+		WorkTypes:         slices.Clone(b.WorkTypes),
+	}
+	if b.DefaultModel != nil {
+		dm := *b.DefaultModel
+		out.DefaultModel = &dm
+	}
+	return out
+}

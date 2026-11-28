@@ -68,15 +68,15 @@ SELECT a.id, a.kind, a.subject, a.severity, e.ts AS raised_at
 FROM alerts a JOIN events e ON e.id = a.raised_event_id WHERE a.cleared_event_id IS NULL ORDER BY e.seq;
 
 -- name: HealthCounts :one
-SELECT (SELECT count(*) FROM events) AS event_count, (SELECT max(seq) FROM events) AS last_seq,
-       (SELECT count(*) FROM outbox WHERE state = 'pending' AND (not_before IS NULL OR not_before <= sqlc.arg(now))) AS outbox_due,
-       (SELECT min(coalesce(not_before, created_at)) FROM outbox WHERE state = 'pending' AND (not_before IS NULL OR not_before <= sqlc.arg(now))) AS outbox_oldest_due_at,
-       (SELECT count(*) FROM events WHERE kind = 'hostres.event_imported' AND ts > sqlc.arg(day_ago)) AS hostres_warnings_24h;
+SELECT (SELECT count(*) FROM events e1) AS event_count, (SELECT max(e2.seq) FROM events e2) AS last_seq,
+       (SELECT count(*) FROM outbox o1 WHERE o1.state = 'pending' AND (o1.not_before IS NULL OR o1.not_before <= CAST(sqlc.arg(now) AS TEXT))) AS outbox_due,
+       (SELECT min(coalesce(o2.not_before, o2.created_at)) FROM outbox o2 WHERE o2.state = 'pending' AND (o2.not_before IS NULL OR o2.not_before <= CAST(sqlc.arg(now) AS TEXT))) AS outbox_oldest_due_at,
+       (SELECT count(*) FROM events e3 WHERE e3.kind = 'hostres.event_imported' AND e3.ts > CAST(sqlc.arg(day_ago) AS TEXT)) AS hostres_warnings_24h;
 
 -- name: LastMaintenance :many
-SELECT json_extract(payload_json, '$.result.kind') AS kind, max(ts) AS at FROM events
-WHERE kind = 'command.finished' AND json_extract(payload_json, '$.kind') = 'run_maintenance' AND json_extract(payload_json, '$.ok') = 1
-GROUP BY json_extract(payload_json, '$.result.kind');
+SELECT CAST(json_extract(e.payload_json, '$.result.kind') AS TEXT) AS kind, CAST(max(e.ts) AS TEXT) AS at FROM events e
+WHERE e.kind = 'command.finished' AND json_extract(e.payload_json, '$.kind') = 'run_maintenance' AND json_extract(e.payload_json, '$.ok') = 1
+GROUP BY json_extract(e.payload_json, '$.result.kind');
 
 -- name: InsightCost :many
 -- ADR-0006 H-2, SQL-8: return per-invocation rows with raw cost_usd text for exact decimal aggregation in Go.
@@ -86,14 +86,14 @@ SELECT w.name AS work_type, s.stage, s.id AS stage_run_id,
        i.reasoning_tokens, i.cost_usd, coalesce(i.usage_partial, 0) AS usage_partial
 FROM stage_runs s JOIN tasks t ON t.id = s.task_id JOIN work_types w ON w.sha256 = t.work_type_sha256
 LEFT JOIN invocations i ON i.stage_run_id = s.id
-WHERE s.ended_at BETWEEN sqlc.arg(from_ts) AND sqlc.arg(to_ts)
+WHERE s.ended_at BETWEEN CAST(sqlc.arg(from_ts) AS TEXT) AND CAST(sqlc.arg(to_ts) AS TEXT)
 ORDER BY w.name, s.stage, s.created_seq, i.n;
 
 -- name: InsightRunTimes :many
 -- Run time per ended run (p50/p90 in Go) and hostres queue time from its terminal lease projection.
 SELECT w.name AS work_type, s.stage, s.running_s, json_extract(s.lease_json, '$.waited_ms') AS hostres_waited_ms
 FROM stage_runs s JOIN tasks t ON t.id = s.task_id JOIN work_types w ON w.sha256 = t.work_type_sha256
-WHERE s.ended_at BETWEEN sqlc.arg(from_ts) AND sqlc.arg(to_ts)
+WHERE s.ended_at BETWEEN CAST(sqlc.arg(from_ts) AS TEXT) AND CAST(sqlc.arg(to_ts) AS TEXT)
 ORDER BY w.name, s.stage, s.running_s;
 
 -- name: InsightWaits :many
@@ -105,10 +105,11 @@ SELECT w.name AS work_type, json_extract(e.payload_json, '$.stage') AS claim_sta
        sum(json_extract(e.payload_json, '$.wait.contention_s')) AS contention_s
 FROM events e JOIN tasks t ON t.id = e.task_id JOIN work_types w ON w.sha256 = t.work_type_sha256
 LEFT JOIN stage_runs s ON s.id = e.stage_run_id
-WHERE e.kind IN ('task.claimed', 'stage_run.admitted') AND e.ts BETWEEN sqlc.arg(from_ts) AND sqlc.arg(to_ts) -- enum: local
+WHERE e.ts BETWEEN CAST(sqlc.arg(from_ts) AS TEXT) AND CAST(sqlc.arg(to_ts) AS TEXT)
+  AND e.kind IN ('task.claimed', 'stage_run.admitted') -- enum: local
 GROUP BY w.name, claim_stage, run_stage ORDER BY w.name, claim_stage, run_stage;
 
 -- name: InsightFailureRate :many
 SELECT s.kind AS stage_kind, s.failure_class, count(*) AS runs, sum(s.state = 'failed') AS failed
-FROM stage_runs s WHERE s.ended_at BETWEEN sqlc.arg(from_ts) AND sqlc.arg(to_ts)
+FROM stage_runs s WHERE s.ended_at BETWEEN CAST(sqlc.arg(from_ts) AS TEXT) AND CAST(sqlc.arg(to_ts) AS TEXT)
 GROUP BY s.kind, s.failure_class ORDER BY s.kind, s.failure_class;

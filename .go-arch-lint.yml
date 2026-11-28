@@ -9,6 +9,12 @@ vendors:
     in: github.com/Shiftuia/hostres/contractv1/types
   jsonschema:
     in: github.com/santhosh-tekuri/jsonschema/v6
+  goose:
+    in: github.com/pressly/goose/v3
+  toml:
+    in: github.com/BurntSushi/toml
+  yaml:
+    in: gopkg.in/yaml.v3
 
 components:
   contract:
@@ -31,6 +37,16 @@ components:
     in: engine
   worktype:
     in: worktype
+  dbMigrations:
+    in: db
+  storeSqlcgen:
+    in: store/internal/sqlcgen
+  store:
+    in: store
+  config:
+    in: config
+  roles:
+    in: roles
   contractgen:
     in: internal/contractgen
 
@@ -75,3 +91,22 @@ deps:
       - contract
       - contractDecode
       - coreGraph
+  store:
+    mayDependOn:
+      - contract
+      - dbMigrations
+      - storeSqlcgen
+    canUse:
+      - goose
+  config:
+    mayDependOn:
+      - contract
+      - contractDecode
+      - worktype
+    canUse:
+      - toml
+  roles:
+    mayDependOn:
+      - contract
+    canUse:
+      - yaml
