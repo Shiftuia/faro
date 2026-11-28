@@ -14,7 +14,7 @@ Active decisions in Faro (**what, when, by whom, why**), newest first, 2–3 lin
 - **Status:** H2 DDL/SQL/core landed (`e22642b`); runtime wiring pending steps 4–8, 12–14.
 
 ### D-122 Simplest fix first; two-round review cap per step
-- **2026-11-28 · Dima:** Before adding machinery, verify whether an existing primitive (idempotent retry, crash-only restart, fail-closed boundary, existing lookup) closes the finding; a new mechanism is allowed only when none does, with the reason written down; reviewers propose the simplest fix and remove redundant machinery. Every step gets at most two review rounds (one review + one verification; design-only rounds count toward the cap); remaining material risk goes to the exotic register, `status.md` Next, or Dima.
+- **2026-11-28 · Dima:** Before adding machinery, verify whether an existing primitive (idempotent retry, crash-only restart, fail-closed boundary, existing lookup) closes the finding; a new mechanism is allowed only when none does, with the reason written down; reviewers propose the simplest fix and remove redundant machinery. Every step gets at most two review rounds (one review + one verification; design-only rounds count toward the cap); remaining material risk goes to the exotic register, `status.md` Next, or Dima. Reviewers rank their findings.
 - **Status:** active (Faro paper hardening ended at H1c).
 
 ### D-121 Unified write-API request identity, matched live `hostres_wait`, startup integrity, and scenario dispositions
@@ -50,7 +50,7 @@ Active decisions in Faro (**what, when, by whom, why**), newest first, 2–3 lin
 - **Status:** pending implementation (steps 4–6, 12).
 
 ### D-113 Audit every read/apply boundary in design and reviews
-- **2026-11-28 · Dima:** Every design, spec, and test-gate review audits every boundary where state is read in one place and applied in another, preferring designs where nothing can change between read and apply by construction. Repeated findings of one class trigger design escalation (subject to D-122's two-round cap).
+- **2026-11-28 · Dima:** Every design, spec, and test-gate review audits every boundary where state is read in one place and applied in another, preferring designs where nothing can change between read and apply by construction. Repeated findings of one class trigger design escalation (subject to D-122's two-round cap). Concretely: the same class of finding in two consecutive review rounds stops fix rounds; the step gets a design review before any further patch.
 - **Status:** active.
 
 ### D-112 Stopping rule for review rounds; critical merges and cross-family roles
@@ -74,7 +74,7 @@ Active decisions in Faro (**what, when, by whom, why**), newest first, 2–3 lin
 - **Status:** active (landed on `main` in step 3i).
 
 ### D-107 Fix by consequence, not rarity; exotic failures register (`X-1`–`X-18`)
-- **2026-11-27 · Dima + orchestrator:** Silent corruption is always fixed; exotic environment failures use generic crash-only restart; odd boundary inputs use one general fail-closed check. Known exotics live in `docs/exotic-failures.md` (`X-1`–`X-18`), preserving dispositions: bespoke fixes deferred (`not fixed now`) for `X-12` (corrupted `resumed_from` route), `X-13` (non-shipped `agent_default: false` wire gap), and `X-14` (duplicate-invocation acceptance oracle gap); loud rejection on reload for `X-15` (legacy whitespace option IDs on non-shipped graphs); plus `X-16` (step-3 fixture unknown `account_id`), `X-17` (non-regex DDL CHECK blind spots closed by Go codecs), and `X-18` (step-12 huge exponent guard).
+- **2026-11-27 · Dima + orchestrator:** Silent corruption is always fixed; exotic environment failures use generic crash-only restart; odd boundary inputs use one general fail-closed check. Known exotics live in `docs/exotic-failures.md` (`X-1`–`X-18`), preserving dispositions: bespoke fixes deferred (`not fixed now`) for `X-12` (corrupted `resumed_from` route), `X-13` (non-shipped `agent_default: false` wire gap), and `X-14` (duplicate-invocation acceptance oracle gap); loud rejection on reload for `X-15` (legacy whitespace option IDs on non-shipped graphs); plus `X-16` (step-3 fixture unknown `account_id`), `X-17` (non-regex DDL CHECK blind spots closed by Go codecs), and `X-18` (step-12 huge exponent guard). Reviewers tag every finding `realistic` or `exotic`.
 - **Status:** active.
 
 ### D-106 Temporary model roles until 2026-12-03 Claude reset
