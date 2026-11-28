@@ -9,11 +9,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"maps"
 	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -441,12 +445,85 @@ func TestAgentFacingProfile(t *testing.T) {
 	}
 }
 
-// The wire strip may drop annotations and string length keywords (H2-AC-10).
-var wireOmittableKeywords = []string{"description", "title", "$comment", "examples", "$schema", "$id", "deprecated", "readOnly", "writeOnly", "minLength", "maxLength"}
+const researchSchemaName = "result.research.v1.json"
+
+var wireOmittableKeywords = []string{"description", "title", "$comment", "examples", "$schema", "$id", "deprecated", "readOnly", "writeOnly"}
+var wirePointerEscaper = strings.NewReplacer("~", "~0", "/", "~1")
+
+// researchBoundPaths reads the generator's table so the test follows its BoundRef entries.
+func researchBoundPaths(t *testing.T) map[string]bool {
+	t.Helper()
+	path := filepath.Join(repoRoot, "internal", "contractgen", "agent_constraints.go")
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table *ast.CompositeLit
+	for node := range ast.Preorder(file) {
+		if spec, ok := node.(*ast.ValueSpec); ok && len(spec.Names) == 1 &&
+			spec.Names[0].Name == "researchAgentFieldConstraints" && len(spec.Values) == 1 {
+			table, _ = spec.Values[0].(*ast.CompositeLit)
+			break
+		}
+	}
+	if table == nil {
+		t.Fatal("cannot read researchAgentFieldConstraints table")
+	}
+
+	paths := map[string]bool{}
+	for _, expr := range table.Elts {
+		entry, ok := expr.(*ast.CompositeLit)
+		if !ok {
+			t.Fatal("expected a literal entry in researchAgentFieldConstraints")
+		}
+		var boundRef ast.Expr
+		var wirePath *ast.CompositeLit
+		for _, field := range entry.Elts {
+			keyValue, ok := field.(*ast.KeyValueExpr)
+			if !ok {
+				t.Fatal("expected a named field in researchAgentFieldConstraints")
+			}
+			key, ok := keyValue.Key.(*ast.Ident)
+			if !ok {
+				t.Fatal("expected a field name in researchAgentFieldConstraints")
+			}
+			switch key.Name {
+			case "BoundRef":
+				boundRef = keyValue.Value
+			case "WirePath":
+				wirePath, _ = keyValue.Value.(*ast.CompositeLit)
+			}
+		}
+		if id, ok := boundRef.(*ast.Ident); boundRef == nil || (ok && id.Name == "nil") {
+			continue
+		}
+		if ref, ok := boundRef.(*ast.UnaryExpr); !ok || ref.Op != token.AND {
+			t.Fatal("expected an address expression for BoundRef")
+		}
+		if wirePath == nil || len(wirePath.Elts) == 0 {
+			t.Fatal("expected a literal WirePath for a research constraint with BoundRef")
+		}
+		parts := make([]string, 0, len(wirePath.Elts))
+		for _, expr := range wirePath.Elts {
+			lit, ok := expr.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				t.Fatal("expected a string literal in WirePath")
+			}
+			part, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parts = append(parts, wirePointerEscaper.Replace(part))
+		}
+		paths["/"+strings.Join(parts, "/")] = true
+	}
+	return paths
+}
 
 // wireDiff compares a wire copy with its source. It allows the wire strip to drop x-* keywords and the listed
-// omissions, and checks that the remaining keywords are unchanged. mapLevel is true for properties and $defs maps.
-func wireDiff(src, wire any, ptr string, mapLevel bool) []string {
+// omissions. It also allows dropping length bounds at backed paths with a wire description (H2-AC-10).
+// mapLevel is true for properties and $defs maps.
+func wireDiff(src, wire any, ptr string, mapLevel bool, boundPaths map[string]bool) []string {
 	s, w := object(src), object(wire)
 	if s == nil || w == nil {
 		if d := jsonDiff(ptr, src, wire, nil); d != "" {
@@ -460,14 +537,9 @@ func wireDiff(src, wire any, ptr string, mapLevel bool) []string {
 			return []string{ptrOrRoot(ptr) + ": member names differ from the source"}
 		}
 		for _, k := range slices.Sorted(maps.Keys(s)) {
-			errs = append(errs, wireDiff(s[k], w[k], ptr+"/"+k, false)...)
+			errs = append(errs, wireDiff(s[k], w[k], ptr+"/"+wirePointerEscaper.Replace(k), false, boundPaths)...)
 		}
 		return errs
-	}
-	if s["minLength"] != nil || s["maxLength"] != nil {
-		if description, _ := w["description"].(string); description == "" {
-			errs = append(errs, ptrOrRoot(ptr)+": wire description missing for length bounds")
-		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(w)) {
 		if _, ok := s[k]; !ok {
@@ -480,16 +552,20 @@ func wireDiff(src, wire any, ptr string, mapLevel bool) []string {
 	for _, k := range slices.Sorted(maps.Keys(s)) {
 		wv, kept := w[k]
 		if !kept {
-			if !strings.HasPrefix(k, "x-") && !slices.Contains(wireOmittableKeywords, k) {
+			if (k == "minLength" || k == "maxLength") && boundPaths[ptr] {
+				if description, _ := w["description"].(string); description == "" {
+					errs = append(errs, ptrOrRoot(ptr)+": wire description missing for "+k)
+				}
+			} else if !strings.HasPrefix(k, "x-") && !slices.Contains(wireOmittableKeywords, k) {
 				errs = append(errs, ptrOrRoot(ptr)+": drops keyword "+k)
 			}
 			continue
 		}
 		switch k {
 		case "properties", "$defs":
-			errs = append(errs, wireDiff(s[k], wv, ptr+"/"+k, true)...)
+			errs = append(errs, wireDiff(s[k], wv, ptr+"/"+k, true, boundPaths)...)
 		case "items", "additionalProperties":
-			errs = append(errs, wireDiff(s[k], wv, ptr+"/"+k, false)...)
+			errs = append(errs, wireDiff(s[k], wv, ptr+"/"+k, false, boundPaths)...)
 		case "anyOf":
 			sl, _ := s[k].([]any)
 			wl, _ := wv.([]any)
@@ -498,7 +574,7 @@ func wireDiff(src, wire any, ptr string, mapLevel bool) []string {
 				continue
 			}
 			for i := range sl {
-				errs = append(errs, wireDiff(sl[i], wl[i], fmt.Sprintf("%s/anyOf/%d", ptr, i), false)...)
+				errs = append(errs, wireDiff(sl[i], wl[i], fmt.Sprintf("%s/anyOf/%d", ptr, i), false, boundPaths)...)
 			}
 		default:
 			if d := jsonDiff(ptr+"/"+k, s[k], wv, nil); d != "" {
@@ -509,12 +585,25 @@ func wireDiff(src, wire any, ptr string, mapLevel bool) []string {
 	return errs
 }
 
-// TestWireCopies: `make contracts` writes contracts/wire/<file> for exactly the agent-facing schemas; each wire copy
-// preserves source constraints except for string length bounds carried in descriptions, stays inside the agent-facing
-// profile, compiles with a refusing regexp engine, accepts every valid example of the source and rejects invalid examples
-// that the profile can express
-// (result.research.bad-status). Spec: brief f3-01a ("the wire copy of result.research"); contracts/README.md
-// (agent-facing profile); ADR-0003 §4; ADR-0004 (claude --json-schema).
+func TestWireDiffRejectsUnbackedLengthBounds(t *testing.T) {
+	boundPaths := researchBoundPaths(t)
+	wire := mustReadJSONFile(t, filepath.Join(wireDir, researchSchemaName))
+	for _, keyword := range []string{"minLength", "maxLength"} {
+		t.Run(keyword, func(t *testing.T) {
+			source := mustReadJSONFile(t, filepath.Join(contractsDir, researchSchemaName))
+			object(dig(source, "properties", "title"))[keyword] = json.Number("10")
+			want := "/properties/title: drops keyword " + keyword
+			if errs := wireDiff(source, wire, "", false, boundPaths); !slices.Contains(errs, want) {
+				t.Errorf("wireDiff errors = %v, want %q", errs, want)
+			}
+		})
+	}
+}
+
+// TestWireCopies checks that each agent-facing wire schema preserves source constraints, with backed length bounds
+// carried in descriptions. It checks profile compliance, compilation with a refusing regexp engine, and example
+// validation where the wire profile can express the relevant constraints.
+// Spec: brief f3-01a, contracts/README.md, ADR-0003 §4, and ADR-0004.
 func TestWireCopies(t *testing.T) {
 	entries, err := os.ReadDir(wireDir)
 	if err != nil {
@@ -531,7 +620,11 @@ func TestWireCopies(t *testing.T) {
 	schemas := loadSchemas(t)
 	for _, name := range files {
 		wire := mustReadJSONFile(t, filepath.Join(wireDir, name))
-		for _, e := range wireDiff(schemas[name], wire, "", false) {
+		var boundPaths map[string]bool
+		if name == researchSchemaName {
+			boundPaths = researchBoundPaths(t)
+		}
+		for _, e := range wireDiff(schemas[name], wire, "", false, boundPaths) {
 			t.Errorf("wire/%s vs %s: %s", name, name, e)
 		}
 		for _, e := range profileErrors(wire) {

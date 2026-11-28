@@ -55,6 +55,10 @@ func newTaskFixture(t *testing.T) *taskFixture {
 
 func (f *taskFixture) apply(kind contract.EventKind, run *contract.UUID, payload any) task.Output {
 	f.t.Helper()
+	return f.mustApply(f.input(kind, run, payload))
+}
+
+func (f *taskFixture) input(kind contract.EventKind, run *contract.UUID, payload any) task.Input {
 	f.seq++
 	ts := time.Date(2026, 11, 26, 10, 0, f.seq-101, 0, time.UTC).Format(time.RFC3339)
 	event := contract.EventRecord{Schema: "faro.event.v1", ID: contract.UUID(uuid(f.seq)), Seq: contract.Seq(f.seq),
@@ -69,21 +73,25 @@ func (f *taskFixture) apply(kind contract.EventKind, run *contract.UUID, payload
 		event.CausationKind = ptr(contract.EventRecordCausationKindCommand)
 		event.CausationAttempt = ptr(1)
 	}
-	out, err := task.Apply(f.state, task.Input{Event: event, Payload: payload}, f.env, &f.ids)
+	return task.Input{Event: event, Payload: payload}
+}
+
+func (f *taskFixture) mustApply(in task.Input) task.Output {
+	f.t.Helper()
+	out, err := task.Apply(f.state, in, f.env, &f.ids)
 	if err != nil {
-		f.t.Fatalf("Apply %s: %v", kind, err)
+		f.t.Fatalf("Apply %s: %v", in.Event.Kind, err)
 	}
 	for _, derived := range out.Derived {
 		if rejection, ok := derived.Payload.(contract.EventPayloadEventRejected); ok {
-			f.t.Fatalf("Apply %s rejected: %+v", kind, rejection)
+			f.t.Fatalf("Apply %s rejected: %+v", in.Event.Kind, rejection)
 		}
 	}
 	f.state = out.State
 	return out
 }
 
-func (f *taskFixture) admit() contract.Job {
-	f.t.Helper()
+func (f *taskFixture) admissionInput() task.Input {
 	run := f.state.Runs[len(f.state.Runs)-1].Record
 	payload := contract.EventPayloadStageRunAdmitted{}
 	if run.Kind == contract.StageKindExecute {
@@ -92,7 +100,12 @@ func (f *taskFixture) admit() contract.Job {
 	} else {
 		payload.RepoLease = &contract.EventPayloadStageRunAdmittedRepoLease{RepoID: "second-brain"}
 	}
-	out := f.apply(contract.EventKindStageRunAdmitted, &run.ID, payload)
+	return f.input(contract.EventKindStageRunAdmitted, &run.ID, payload)
+}
+
+func (f *taskFixture) admit() contract.Job {
+	f.t.Helper()
+	out := f.mustApply(f.admissionInput())
 	for _, command := range out.Commands {
 		if p, ok := command.Payload.(contract.CommandPayloadStartJob); ok {
 			f.command = command.Record.ID
@@ -301,6 +314,24 @@ func TestH2_AC_3_ResourceProfilesAndCompleteJob(t *testing.T) {
 		check(t, agent, "execute", "agent", 3072)
 		f.ended(f.state.Runs[0].Record.ID, endResult(t, "event.stage-run-ended-succeeded"))
 		check(t, f.admit(), "deliver", "deliver", 512)
+	})
+	t.Run("missing agent role", func(t *testing.T) {
+		f := newTaskFixture(t)
+		f.claim()
+		role := f.state.Runs[0].Record.Role
+		if role == nil {
+			t.Fatal("execute run has no role")
+		}
+		if _, ok := f.env.Config.Roles[string(*role)]; !ok {
+			t.Fatalf("fixture does not configure execute role %q", *role)
+		}
+		delete(f.env.Config.Roles, string(*role))
+
+		out, err := task.Apply(f.state, f.admissionInput(), f.env, &f.ids)
+		if err == nil || len(out.Commands) != 0 {
+			t.Errorf("admission with unconfigured role %q returned %d commands and error %v, want an error and no commands",
+				*role, len(out.Commands), err)
+		}
 	})
 }
 

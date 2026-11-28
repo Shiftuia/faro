@@ -15,6 +15,15 @@ func TestH2_AC_2_ExactCostUSDStorage(t *testing.T) {
 	db := database(t)
 	taskID := taskRow(t, db)
 	run := runRow(t, db, 3, taskID, "failed", at)
+	t.Run("TaskTotals without invocations", func(t *testing.T) {
+		const runningS int64 = 120
+		execSQL(t, db, "UPDATE stage_runs SET running_s = ? WHERE id = ?", runningS, run)
+		q, _ := namedSQL(t, "read_api", "TaskTotals")
+		row := oneRow(t, readRows(t, db, q, sql.Named("task_id", taskID)))
+		equal(t, "task running seconds", row["running_s"], runningS)
+		equal(t, "cost without invocations", row["cost_usd"], nil)
+	})
+
 	costs := []any{"0", "0.000000001", "9007199254740993", "1e400", nil}
 	for i, cost := range costs {
 		invocationRow(t, db, run, i+1, cost)
