@@ -1,0 +1,104 @@
+package step5_test
+
+import (
+	"database/sql"
+	"strings"
+	"testing"
+
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/store"
+)
+
+const disabledAccount = `
+[[routing.accounts]]
+id = "retired"
+cli = "claude"
+credential_home = "/faro/retired"
+max_concurrent = 1
+enabled = false
+`
+
+func startupConfig(t *testing.T) contract.Config {
+	t.Helper()
+	cfg, err := load(t, toml(t, t.TempDir())+disabledAccount)
+	check(t, err)
+	return cfg
+}
+
+func requireConflicts(t *testing.T, err error, ids ...int) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("startup accepted conflicting rows")
+	}
+	for _, n := range ids {
+		if !strings.Contains(err.Error(), id(n)) {
+			t.Errorf("startup error %q omits %s", err, id(n))
+		}
+	}
+}
+
+func TestStartupReferencesInReadTx(t *testing.T) {
+	cfg := startupConfig(t)
+	reader, writer := database(t)
+	dev, gone := contract.Key("dev"), contract.Key("removed")
+	primary := contract.TaskRepo{RepoID: "primary", Kind: "primary"}
+	extra := contract.TaskRepo{RepoID: "removed-extra", Kind: "extra"}
+	writeTx(t, writer, func(tx *sql.Tx) {
+		seedWorkType(t, tx)
+		task(t, tx, 10, "queued", &dev, primary)
+		task(t, tx, 11, "running", nil)
+		run(t, tx, 20, 11, "waiting", nil, nil) // first attempt, no pin
+		task(t, tx, 12, "cancelled", &gone, primary, extra)
+		run(t, tx, 21, 12, "failed", "retired", at)
+		task(t, tx, 13, "done", &gone, primary, extra)
+		task(t, tx, 14, "blocked", &dev, primary)
+		run(t, tx, 22, 14, "failed", "removed-account", at) // history alone is harmless
+	})
+	check(t, store.ReadTx(t.Context(), reader, func(snapshot *sql.Tx) error {
+		check(t, store.CheckStartup(t.Context(), snapshot, cfg)) // establishes the snapshot
+		writeTx(t, writer, func(tx *sql.Tx) {
+			task(t, tx, 30, "queued", &gone, primary)
+			task(t, tx, 31, "blocked", &dev, primary, extra)
+			task(t, tx, 32, "running", &dev, primary)
+			run(t, tx, 40, 32, "starting", "retired", nil)
+			task(t, tx, 33, "running", &dev, primary)
+			run(t, tx, 41, 33, "stopping", "removed-account", nil)
+		})
+		return store.CheckStartup(t.Context(), snapshot, cfg)
+	}))
+	err := store.ReadTx(t.Context(), reader, func(tx *sql.Tx) error {
+		return store.CheckStartup(t.Context(), tx, cfg)
+	})
+	requireConflicts(t, err, 30, 31, 32, 40, 33, 41)
+}
+
+func TestStartupRetryPins(t *testing.T) {
+	for _, mode := range []string{"backoff", "resume"} {
+		for _, account := range []string{"retired", "removed-account", "spare"} {
+			t.Run(mode+"/"+account, func(t *testing.T) {
+				cfg := startupConfig(t)
+				reader, writer := database(t)
+				writeTx(t, writer, func(tx *sql.Tx) {
+					seedWorkType(t, tx)
+					task(t, tx, 10, "running", nil)
+					run(t, tx, 20, 10, "failed", account, at)
+					run(t, tx, 21, 10, "waiting", nil, nil) // route lives on predecessor until admission
+					if mode == "backoff" {
+						exec(t, tx, "UPDATE stage_runs SET retry_after=? WHERE id=?", half, id(21))
+					} else {
+						exec(t, tx, "UPDATE stage_runs SET failure_class='lost', session_id='resume-me' WHERE id=?", id(20))
+						exec(t, tx, "UPDATE stage_runs SET resumed_from=? WHERE id=?", id(20), id(21))
+					}
+				})
+				err := store.ReadTx(t.Context(), reader, func(tx *sql.Tx) error {
+					return store.CheckStartup(t.Context(), tx, cfg)
+				})
+				if account == "spare" {
+					check(t, err)
+				} else {
+					requireConflicts(t, err, 10, 21)
+				}
+			})
+		}
+	}
+}
