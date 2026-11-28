@@ -6,8 +6,8 @@ SELECT t.id, t.seq, t.title, w.name AS work_type, t.state, t.priority_class, t.t
        t.outcome_code, t.created_at, t.updated_at, g.id AS open_gate_id, g.kind AS open_gate_kind
 FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
 LEFT JOIN gates g ON g.task_id = t.id AND g.state = 'open'
-WHERE (sqlc.narg(state) IS NULL OR t.state = sqlc.narg(state))
-  AND (sqlc.narg(before_seq) IS NULL OR t.seq < sqlc.narg(before_seq))
+WHERE (t.state = sqlc.narg(state) OR sqlc.narg(state) IS NULL)
+  AND (t.seq < sqlc.narg(before_seq) OR sqlc.narg(before_seq) IS NULL)
 ORDER BY t.seq DESC
 LIMIT sqlc.arg(max_rows);
 
@@ -60,7 +60,7 @@ ORDER BY s.created_seq;
 
 -- name: EventsSince :many
 SELECT * FROM events
-WHERE seq > sqlc.arg(since) AND (sqlc.narg(task_id) IS NULL OR task_id = sqlc.narg(task_id))
+WHERE seq > sqlc.arg(since) AND (task_id = sqlc.narg(task_id) OR sqlc.narg(task_id) IS NULL)
 ORDER BY seq LIMIT sqlc.arg(max_rows);
 
 -- name: OpenAlerts :many

@@ -4,6 +4,10 @@ Active decisions in Faro (**what, when, by whom, why**), newest first, 2–3 lin
 
 ## Ф3 implementation (2026-11-27–28)
 
+### D-125 Store boundary and fail-closed gaps closed after review 0024; sqlc gets its own lint config
+- **2026-11-28 · step 5d (origin: review 0024):** `store.Queries` keeps the sqlc handle private; every stage-declared role needs a bridge listing that work type; client token digests are unique; startup checks active execute runs' persisted role and applies account rules to them only; stored specs need a `repos` array; claims re-check `not_before`; instruction entries must be regular files. The `(*sql.Rows).Close` errcheck exemption lives in `.golangci.sqlcgen.yml`, run on `store/internal/sqlcgen` only, because golangci-lint path exclusions are regexes (NFR-19).
+- **Status:** active (step 5, branch `f3-step5`).
+
 ### D-124 Documentation consolidation, archive gates, and worktree-safe codegen check
 - **2026-11-28 · Dima:** Consolidate current docs into `docs/SPEC.md`, `docs/ARCHITECTURE.md`, `docs/INVARIANTS.md` (≤ 4 KB), compact `docs/decisions.md`, `AGENTS.md` (≤ 4 KB), `docs/exotic-failures.md`, and `docs/status.md`; move historical ADRs, reviews, plans, and superseded decisions to archived history with a mechanical header line. `make check` fails if SPEC/ARCHITECTURE/INVARIANTS/AGENTS reference the archive or if INVARIANTS/AGENTS exceeds 4 KB; `scripts/check.sh` also compares tracked generated diffs before vs. after `make contracts` (from H2c/H2e).
 - **Status:** active (landed on `f3-docs`).

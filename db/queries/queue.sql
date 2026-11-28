@@ -61,8 +61,10 @@ LIMIT sqlc.arg(max_rows);
 -- X-1: every attempt is claimed through the writer before any IO. ADR-0006 H-5, SQL-6: pending-only claim prevents
 -- re-claiming live dispatched commands. V-10: a start_job claim re-checks, in the same statement, that its run is
 -- still starting or running and has no stop_job, so a selection made before a cancel committed claims 0 rows.
+-- The same statement re-checks not_before, so a clock rollback after selection cannot claim a command early.
 UPDATE outbox SET state = 'dispatched', attempts = outbox.attempts + 1, dispatched_at = CAST(sqlc.arg(now) AS TEXT)
 WHERE outbox.id = sqlc.arg(id) AND outbox.state = 'pending' AND outbox.attempts = sqlc.arg(seen_attempts)
+  AND (outbox.not_before IS NULL OR outbox.not_before <= CAST(sqlc.arg(now) AS TEXT))
   AND (outbox.kind <> 'start_job' OR (
         EXISTS (SELECT 1 FROM stage_runs s WHERE s.id = outbox.stage_run_id AND s.state IN ('starting', 'running')) -- enum: local
     AND NOT EXISTS (SELECT 1 FROM outbox x WHERE x.stage_run_id = outbox.stage_run_id AND x.kind = 'stop_job')));

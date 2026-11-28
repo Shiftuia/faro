@@ -42,9 +42,22 @@ func buildStartupIndex(cfg contract.Config) startupIndex {
 	return idx
 }
 
+func (idx startupIndex) roleConflict(role, workType string) string {
+	wts, ok := idx.roles[role]
+	if !ok {
+		return fmt.Sprintf("references missing role %q", role)
+	}
+	if !wts[workType] {
+		return fmt.Sprintf("role %q does not allow work type %q", role, workType)
+	}
+	return ""
+}
+
 // CheckStartup verifies inside tx that every non-terminal task references only
 // configured roles (compatible with its work type) and repos, and that every
-// non-terminal route-pinned stage run references an enabled account (FR-26, D-123).
+// non-terminal execute run has a configured, compatible effective role and, when
+// admitted or route-pinned, an enabled account (FR-26, D-123, D-125). Delivery
+// runs have neither a role nor a route.
 func CheckStartup(ctx context.Context, tx *sql.Tx, cfg contract.Config) error {
 	if tx == nil {
 		return errors.New("store: nil transaction")
@@ -87,15 +100,13 @@ func checkActiveTasks(ctx context.Context, tx *sql.Tx, idx startupIndex) ([]stri
 			return nil, fmt.Errorf("store: scan active task: %w", err)
 		}
 		if role.Valid && role.String != "" {
-			wts, ok := idx.roles[role.String]
-			if !ok {
-				conflicts = append(conflicts, fmt.Sprintf("task %s references missing role %q", taskID, role.String))
-			} else if !wts[workType] {
-				conflicts = append(conflicts, fmt.Sprintf("task %s role %q does not allow work type %q", taskID, role.String, workType))
+			if msg := idx.roleConflict(role.String, workType); msg != "" {
+				conflicts = append(conflicts, fmt.Sprintf("task %s %s", taskID, msg))
 			}
 		}
+		// A pointer tells a missing or null repos member from the valid empty array.
 		var spec struct {
-			Repos []struct {
+			Repos *[]struct {
 				RepoID string `json:"repo_id"`
 			} `json:"repos"`
 		}
@@ -103,8 +114,12 @@ func checkActiveTasks(ctx context.Context, tx *sql.Tx, idx startupIndex) ([]stri
 			conflicts = append(conflicts, fmt.Sprintf("task %s has unreadable spec_json: %v", taskID, err))
 			continue
 		}
+		if spec.Repos == nil {
+			conflicts = append(conflicts, fmt.Sprintf("task %s spec_json has no repos array", taskID))
+			continue
+		}
 		var missingRepos []string
-		for _, repo := range spec.Repos {
+		for _, repo := range *spec.Repos {
 			if !idx.repos[repo.RepoID] && !slices.Contains(missingRepos, repo.RepoID) {
 				missingRepos = append(missingRepos, repo.RepoID)
 			}
@@ -126,7 +141,11 @@ type activeRunRow struct {
 	id          string
 	taskID      string
 	stage       string
+	kind        string
+	state       string
 	attempt     int64
+	role        sql.NullString
+	workType    string
 	accountID   sql.NullString
 	retryAfter  sql.NullString
 	resumedFrom sql.NullString
@@ -134,10 +153,13 @@ type activeRunRow struct {
 
 func checkActiveRuns(ctx context.Context, tx *sql.Tx, idx startupIndex) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, task_id, stage, attempt, account_id, retry_after, resumed_from
-		FROM stage_runs
-		WHERE state IN ('waiting', 'starting', 'running', 'stopping')
-		ORDER BY created_seq`)
+		SELECT s.id, s.task_id, s.stage, s.kind, s.state, s.attempt, s.role, w.name,
+			s.account_id, s.retry_after, s.resumed_from
+		FROM stage_runs s
+		JOIN tasks t ON t.id = s.task_id
+		JOIN work_types w ON w.sha256 = t.work_type_sha256
+		WHERE s.state IN ('waiting', 'starting', 'running', 'stopping')
+		ORDER BY s.created_seq`)
 	if err != nil {
 		return nil, fmt.Errorf("store: query active stage runs: %w", err)
 	}
@@ -146,7 +168,8 @@ func checkActiveRuns(ctx context.Context, tx *sql.Tx, idx startupIndex) ([]strin
 	var runs []activeRunRow
 	for rows.Next() {
 		var r activeRunRow
-		if err := rows.Scan(&r.id, &r.taskID, &r.stage, &r.attempt, &r.accountID, &r.retryAfter, &r.resumedFrom); err != nil {
+		if err := rows.Scan(&r.id, &r.taskID, &r.stage, &r.kind, &r.state, &r.attempt, &r.role, &r.workType,
+			&r.accountID, &r.retryAfter, &r.resumedFrom); err != nil {
 			return nil, fmt.Errorf("store: scan active stage run: %w", err)
 		}
 		runs = append(runs, r)
@@ -160,6 +183,14 @@ func checkActiveRuns(ctx context.Context, tx *sql.Tx, idx startupIndex) ([]strin
 
 	var conflicts []string
 	for _, r := range runs {
+		if r.kind != string(contract.StageKindExecute) {
+			continue
+		}
+		if r.role.Valid && r.role.String != "" {
+			if msg := idx.roleConflict(r.role.String, r.workType); msg != "" {
+				conflicts = append(conflicts, fmt.Sprintf("task %s stage_run %s %s", r.taskID, r.id, msg))
+			}
+		}
 		conflict, err := checkOneRunPin(ctx, tx, idx, r)
 		if err != nil {
 			return nil, err
@@ -177,6 +208,10 @@ func checkOneRunPin(ctx context.Context, tx *sql.Tx, idx startupIndex, r activeR
 			return fmt.Sprintf("task %s stage_run %s pinned account %q is missing or disabled", r.taskID, r.id, r.accountID.String), nil
 		}
 		return "", nil
+	}
+	// Only a waiting run may leave its route to a predecessor or to admission.
+	if r.state != string(contract.StageRunStateWaiting) {
+		return fmt.Sprintf("task %s stage_run %s is %s without an account", r.taskID, r.id, r.state), nil
 	}
 	if r.resumedFrom.Valid && r.resumedFrom.String != "" {
 		msg, err := checkPredecessorAccount(ctx, tx, idx, r,

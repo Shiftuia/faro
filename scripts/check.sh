@@ -45,6 +45,12 @@ for onepage in docs/INVARIANTS.md AGENTS.md; do
 done
 
 go vet ./...
-golangci-lint run
+# Only the sqlc output may leave (*sql.Rows).Close unchecked. Path exclusions in golangci-lint are regular
+# expressions (NFR-19), so that package gets its own config and every other package keeps the strict one.
+sqlcgen=github.com/Shiftuia/faro/store/internal/sqlcgen
+lint_list="$(go list -f "{{if ne .ImportPath \"$sqlcgen\"}}{{.Dir}}{{end}}" ./...)"
+mapfile -t lint_dirs <<< "$lint_list"
+golangci-lint run "${lint_dirs[@]}"
+golangci-lint run --config .golangci.sqlcgen.yml ./store/internal/sqlcgen
 go-arch-lint check
 CGO_ENABLED=0 go test ./...

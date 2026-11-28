@@ -110,6 +110,7 @@ func (q *Queries) AdvanceHostresCursor(ctx context.Context, arg AdvanceHostresCu
 const claimCommandAttempt = `-- name: ClaimCommandAttempt :execrows
 UPDATE outbox SET state = 'dispatched', attempts = outbox.attempts + 1, dispatched_at = CAST(?1 AS TEXT)
 WHERE outbox.id = ?2 AND outbox.state = 'pending' AND outbox.attempts = ?3
+  AND (outbox.not_before IS NULL OR outbox.not_before <= CAST(?1 AS TEXT))
   AND (outbox.kind <> 'start_job' OR (
         EXISTS (SELECT 1 FROM stage_runs s WHERE s.id = outbox.stage_run_id AND s.state IN ('starting', 'running')) -- enum: local
     AND NOT EXISTS (SELECT 1 FROM outbox x WHERE x.stage_run_id = outbox.stage_run_id AND x.kind = 'stop_job')))
@@ -124,6 +125,7 @@ type ClaimCommandAttemptParams struct {
 // X-1: every attempt is claimed through the writer before any IO. ADR-0006 H-5, SQL-6: pending-only claim prevents
 // re-claiming live dispatched commands. V-10: a start_job claim re-checks, in the same statement, that its run is
 // still starting or running and has no stop_job, so a selection made before a cancel committed claims 0 rows.
+// The same statement re-checks not_before, so a clock rollback after selection cannot claim a command early.
 func (q *Queries) ClaimCommandAttempt(ctx context.Context, arg ClaimCommandAttemptParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, claimCommandAttempt, arg.Now, arg.ID, arg.SeenAttempts)
 	if err != nil {

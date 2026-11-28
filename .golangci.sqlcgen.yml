@@ -1,0 +1,30 @@
+# Lint config for store/internal/sqlcgen only (scripts/check.sh). It matches .golangci.yml for a generated query
+# package, plus the one errcheck exemption sqlc's `defer rows.Close()` needs.
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - depguard
+    - errcheck
+    - exhaustive
+    - govet
+    - staticcheck
+  settings:
+    depguard:
+      rules:
+        no-regexp:
+          list-mode: lax
+          deny:
+            - pkg: regexp
+              desc: "NFR-19: regular expressions are forbidden in this module"
+    errcheck:
+      exclude-functions:
+        - (*database/sql.Rows).Close
+    exhaustive:
+      default-signifies-exhaustive: false
+    staticcheck:
+      checks:
+        - all
+  exclusions:
+    generated: disable

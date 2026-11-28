@@ -139,6 +139,8 @@ func validateIdentities(cfg contract.Config) error {
 		seenAccounts[a.ID] = true
 	}
 	seenClients := make(map[contract.Key]bool, len(cfg.Clients))
+	// The bearer token identifies the actor, so each digest belongs to one client.
+	digestOwner := make(map[contract.SHA256]contract.Key, len(cfg.Clients))
 	for _, c := range cfg.Clients {
 		if !validKey(string(c.Name)) {
 			return fmt.Errorf("config: invalid client name %q", c.Name)
@@ -150,6 +152,10 @@ func validateIdentities(cfg contract.Config) error {
 		if !validLowerHex64(string(c.TokenSHA256)) {
 			return fmt.Errorf("config: invalid token_sha256 for client %q", c.Name)
 		}
+		if other, dup := digestOwner[c.TokenSHA256]; dup {
+			return fmt.Errorf("config: clients %q and %q share one token_sha256", other, c.Name)
+		}
+		digestOwner[c.TokenSHA256] = c.Name
 	}
 	return nil
 }
@@ -198,7 +204,31 @@ func validateRolesAndRouting(cfg contract.Config, decls []worktype.Declaration) 
 		}
 	}
 
+	if err := validateStageRoles(cfg, decls); err != nil {
+		return err
+	}
+
 	return validateRoutingTable(cfg.Routing.Table, wtStages, allStages, accountCLI, enabledCLI)
+}
+
+// validateStageRoles requires every role a stage declares to have a bridge that
+// lists the declaring work type, so a run never inherits a role it cannot use.
+func validateStageRoles(cfg contract.Config, decls []worktype.Declaration) error {
+	for _, d := range decls {
+		for _, s := range d.Decl.Stages {
+			if s.Role == nil {
+				continue
+			}
+			bridge, ok := cfg.Roles[string(*s.Role)]
+			if !ok {
+				return fmt.Errorf("config: work type %q stage %q names unconfigured role %q", d.Ref.Name, s.ID, *s.Role)
+			}
+			if !slices.ContainsFunc(bridge.WorkTypes, func(wt contract.Key) bool { return string(wt) == string(d.Ref.Name) }) {
+				return fmt.Errorf("config: work type %q stage %q role %q does not list that work type", d.Ref.Name, s.ID, *s.Role)
+			}
+		}
+	}
+	return nil
 }
 
 func validateRoutingTable(

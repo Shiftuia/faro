@@ -12,13 +12,13 @@ import (
 
 const eventsSince = `-- name: EventsSince :many
 SELECT seq, id, ts, kind, task_id, stage_run_id, actor_kind, actor_id, causation_id, causation_kind, causation_attempt, idempotency_key, payload_json FROM events
-WHERE seq > ?1 AND (?2 IS NULL OR task_id = ?2)
+WHERE seq > ?1 AND (task_id = ?2 OR ?2 IS NULL)
 ORDER BY seq LIMIT ?3
 `
 
 type EventsSinceParams struct {
 	Since   int64
-	TaskID  interface{}
+	TaskID  sql.NullString
 	MaxRows int64
 }
 
@@ -483,15 +483,15 @@ SELECT t.id, t.seq, t.title, w.name AS work_type, t.state, t.priority_class, t.t
        t.outcome_code, t.created_at, t.updated_at, g.id AS open_gate_id, g.kind AS open_gate_kind
 FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
 LEFT JOIN gates g ON g.task_id = t.id AND g.state = 'open'
-WHERE (?1 IS NULL OR t.state = ?1)
-  AND (?2 IS NULL OR t.seq < ?2)
+WHERE (t.state = ?1 OR ?1 IS NULL)
+  AND (t.seq < ?2 OR ?2 IS NULL)
 ORDER BY t.seq DESC
 LIMIT ?3
 `
 
 type ListTasksParams struct {
-	State     interface{}
-	BeforeSeq interface{}
+	State     sql.NullString
+	BeforeSeq sql.NullInt64
 	MaxRows   int64
 }
 

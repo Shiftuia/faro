@@ -43,13 +43,34 @@ func (s *strictString) UnmarshalYAML(v *yaml.Node) error {
 	return nil
 }
 
+// instructionList checks every sequence element itself: yaml.v3 silently drops a
+// null element when it decodes into a plain slice.
+type instructionList []strictString
+
+func (l *instructionList) UnmarshalYAML(v *yaml.Node) error {
+	if v.Kind != yaml.SequenceNode {
+		return fmt.Errorf("expected a sequence, got %s", v.Tag)
+	}
+	for i, item := range v.Content {
+		if item.Kind == yaml.AliasNode {
+			item = item.Alias
+		}
+		var s strictString
+		if err := s.UnmarshalYAML(item); err != nil {
+			return fmt.Errorf("element %d: %w", i, err)
+		}
+		*l = append(*l, s)
+	}
+	return nil
+}
+
 type roleManifest struct {
-	Version      strictString   `yaml:"version"`
-	ID           strictString   `yaml:"id"`
-	Status       strictString   `yaml:"status"`
-	Description  strictString   `yaml:"description"`
-	Instructions []strictString `yaml:"instructions"`
-	Skills       []strictString `yaml:"skills"`
+	Version      strictString    `yaml:"version"`
+	ID           strictString    `yaml:"id"`
+	Status       strictString    `yaml:"status"`
+	Description  strictString    `yaml:"description"`
+	Instructions instructionList `yaml:"instructions"`
+	Skills       []strictString  `yaml:"skills"`
 }
 
 // Load resolves ref to a commit in cfg.AgentSkills.Path and validates every
@@ -122,6 +143,9 @@ func loadOneRole(ctx context.Context, repo, commit, roleID string) ([]byte, erro
 		if err != nil {
 			return nil, fmt.Errorf("roles: %s instruction[%d]: %w", roleID, i, err)
 		}
+		if err := requireRegularFile(ctx, repo, commit, repoRel); err != nil {
+			return nil, fmt.Errorf("roles: %s instruction %q (%s): %w", roleID, instr, repoRel, err)
+		}
 		body, err := readGitBlob(ctx, repo, commit, repoRel)
 		if err != nil {
 			return nil, fmt.Errorf("roles: %s read instruction %q (%s): %w", roleID, instr, repoRel, err)
@@ -188,6 +212,22 @@ func resolveCommit(ctx context.Context, repo, ref string) (string, error) {
 		return "", fmt.Errorf("roles: resolved commit %q is not a 40-char hex SHA", commit)
 	}
 	return commit, nil
+}
+
+// requireRegularFile rejects every pinned tree entry but a regular file. Git
+// stores a symlink as a blob holding its target path, which cat-file would
+// return as if it were the instruction text.
+func requireRegularFile(ctx context.Context, repo, commit, repoPath string) error {
+	out, err := runGit(ctx, repo, "ls-tree", "-z", "--full-tree", commit, "--", repoPath)
+	if err != nil {
+		return err
+	}
+	meta, name, _ := strings.Cut(string(out), "\t")
+	regular := strings.HasPrefix(meta, "100644 blob ") || strings.HasPrefix(meta, "100755 blob ")
+	if !regular || name != repoPath+"\x00" {
+		return errors.New("not a regular file in the pinned tree")
+	}
+	return nil
 }
 
 func readGitBlob(ctx context.Context, repo, commit, repoPath string) ([]byte, error) {
