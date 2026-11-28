@@ -1,0 +1,164 @@
+package step4_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/ops"
+	"github.com/Shiftuia/faro/core/queue"
+	"github.com/Shiftuia/faro/core/task"
+)
+
+func id(n int) contract.UUID {
+	return contract.UUID(fmt.Sprintf("0193a1b2-0000-7000-8000-%012x", n))
+}
+
+type ids struct{ n int }
+
+func (i *ids) Next() contract.UUID { i.n++; return id(i.n) }
+func ptr[T any](v T) *T            { return &v }
+
+func at(seconds int) contract.Timestamp {
+	t := time.Date(2026, 11, 26, 0, 0, seconds, 0, time.UTC)
+	return contract.Timestamp(t.Format("2006-01-02T15:04:05.000000000Z"))
+}
+
+func example[T any](t *testing.T, name string) T {
+	t.Helper()
+	b, err := os.ReadFile("../../contracts/examples/" + name + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wrapped struct{ Instance T }
+	if err := json.Unmarshal(b, &wrapped); err != nil {
+		t.Fatal(err)
+	}
+	return wrapped.Instance
+}
+
+func snapshot(t *testing.T) queue.Snapshot {
+	t.Helper()
+	return queue.Snapshot{Now: at(60), Config: example[contract.Config](t, "config.example"), Runs: make(map[contract.UUID]queue.Run)}
+}
+
+func candidate(n, seq int, priority contract.PriorityClass) queue.Task {
+	return queue.Task{ID: id(n), EnqueueSeq: contract.Seq(seq), EnqueuedAt: at(0),
+		PriorityClass: priority, WorkType: "research", Stage: "execute", Role: "dev", Tier: "M"}
+}
+
+func route(account contract.Key) *contract.Route {
+	return &contract.Route{AccountID: account, CLI: "claude", Model: "claude-opus-5-5", Effort: "high", Source: "routing_table"}
+}
+
+// One current run per task. Task IDs and writer seqs are independent of run IDs.
+func run(n int, kind contract.StageKind, state contract.ActiveStageRunState) queue.Run {
+	q := candidate(1000+n, n, "p2")
+	q.Stage = contract.Key(kind)
+	r := queue.Run{Task: q, CreatedSeq: contract.Seq(2000 + n), CreatedAt: at(0), Kind: kind, State: state, Attempt: 1}
+	if kind == "deliver" {
+		r.RepoID = "second-brain"
+	}
+	if kind == "execute" && state != "waiting" {
+		r.Route = route("claude-max")
+	}
+	return r
+}
+
+func equal(t *testing.T, what string, got, want any) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%s: got %#v, want %#v", what, got, want)
+	}
+}
+
+func encoded(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func evaluate(t *testing.T, s queue.Snapshot) (*queue.Decision, queue.WaitMap) {
+	t.Helper()
+	before := encoded(t, s)
+	d, waits, err := queue.Evaluate(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "snapshot after Evaluate", encoded(t, s), before)
+	return d, waits
+}
+
+func decision(t *testing.T, d *queue.Decision, waits queue.WaitMap, kind contract.EventKind, taskID contract.UUID, runID *contract.UUID) {
+	t.Helper()
+	if d == nil {
+		t.Fatalf("no %s proposal for %s; waits %v", kind, taskID, waits)
+	}
+	equal(t, "proposal kind", d.Event.Kind, kind)
+	equal(t, "task", d.Event.TaskID, &taskID)
+	equal(t, "run", d.Event.StageRunID, runID)
+	entity := taskID
+	if runID != nil {
+		entity = *runID
+	}
+	if len(waits[entity]) != 0 {
+		t.Fatalf("selected %s has blocking waits %v", entity, waits[entity])
+	}
+}
+
+func waitFor(t *testing.T, waits queue.WaitMap, entity contract.UUID, kind contract.WaitKind) contract.Wait {
+	t.Helper()
+	i := slices.IndexFunc(waits[entity], func(w contract.Wait) bool { return w.Kind == kind })
+	if i < 0 {
+		t.Fatalf("%s: want %s, got waits %v", entity, kind, waits[entity])
+	}
+	return waits[entity][i]
+}
+
+func input(seq int, ts contract.Timestamp, kind contract.EventKind, payload any) task.Input {
+	return task.Input{Event: contract.EventRecord{Schema: "faro.event.v1", ID: id(10000 + seq),
+		Seq: contract.Seq(seq), Ts: ts, Kind: kind, Actor: contract.Actor{Kind: "system", ID: "engine"}}, Payload: payload}
+}
+
+func switchSet(seq int, ts contract.Timestamp, kind contract.SwitchKind, value *int, expires *contract.Timestamp) task.Input {
+	p := contract.EventPayloadSwitchSet{SwitchID: id(20000 + seq), Kind: kind, Cause: "operator",
+		Value: value, ExpiresAt: expires, Reason: "Operator change"}
+	in := input(seq, ts, "switch.set", p)
+	in.Event.Actor = contract.Actor{Kind: "dima", ID: "dima"}
+	return in
+}
+
+func applyOps(t *testing.T, state ops.State, in task.Input, cfg contract.Config, source *ids) ops.Output {
+	t.Helper()
+	before := encoded(t, state)
+	out, err := ops.Apply(state, in, cfg, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "state argument after Apply", encoded(t, state), before)
+	return out
+}
+
+func requireAccepted(t *testing.T, out ops.Output) {
+	t.Helper()
+	for _, d := range out.Derived {
+		if d.Event.Kind == "event.rejected" {
+			t.Fatalf("unexpected rejection: %+v", d.Payload)
+		}
+	}
+}
+
+func setSwitch(t *testing.T, s *queue.Snapshot, in task.Input) {
+	t.Helper()
+	out := applyOps(t, ops.State{Switches: s.Switches}, in, s.Config, &ids{30000})
+	requireAccepted(t, out)
+	s.Switches = out.State.Switches
+}

@@ -1,0 +1,213 @@
+package step4_test
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/contract/decode"
+	"github.com/Shiftuia/faro/core/ops"
+	"github.com/Shiftuia/faro/core/queue"
+	"github.com/Shiftuia/faro/core/task"
+	"github.com/Shiftuia/faro/notify"
+)
+
+func finished(t *testing.T, seq int, commandID contract.UUID, kind contract.MaintenanceKind, ok bool) task.Input {
+	t.Helper()
+	p := contract.EventPayloadCommandFinished{CommandID: commandID, Kind: "run_maintenance", Ok: ok}
+	if ok {
+		result := contract.MaintenanceResult{Kind: kind}
+		if kind == "gc" {
+			result.GC = &contract.MaintenanceResultGC{BytesFreed: 42}
+		} else {
+			result.Backup = &contract.MaintenanceResultBackup{Path: "/backups/faro.db", Bytes: 1024, EventCount: 20, IntegrityOk: true}
+		}
+		p.Result = result
+	} else {
+		p.Error = &contract.EventPayloadCommandFinishedError{Code: "internal"}
+	}
+	// Match the nested result representation returned to the writer on replay.
+	wire, err := decode.Decode("faro/event.v1#/$defs/payload/command_finished", []byte(encoded(t, p)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := input(seq, at(713), "command.finished", *wire.(*contract.EventPayloadCommandFinished))
+	in.Event.CausationID, in.Event.CausationKind, in.Event.CausationAttempt = &commandID, ptr(contract.EventRecordCausationKindCommand), ptr(1)
+	return in
+}
+
+// AC-7 / H-6 / D-118 / D-113. Finish a second row of the same kind between
+// scheduling the periodic job and applying its completion. Look up by command
+// identity; a failed finish has no result from which to infer the kind.
+func TestH6ScheduledMaintenanceCadence(t *testing.T) {
+	cfg := snapshot(t).Config
+	for _, kind := range []contract.MaintenanceKind{"gc", "backup"} {
+		for _, ok := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/ok=%t", kind, ok), func(t *testing.T) {
+				periodic := contract.CommandPayloadRunMaintenance{Kind: kind, Trigger: "schedule"}
+				trigger := contract.CommandPayloadRunMaintenanceTriggerOperator
+				if kind == "backup" {
+					trigger = "pre_migration"
+				}
+				adHoc := contract.CommandPayloadRunMaintenance{Kind: kind, Trigger: trigger}
+				s := ops.State{Maintenance: map[contract.UUID]contract.CommandPayloadRunMaintenance{id(1): periodic, id(2): adHoc}}
+				out := applyOps(t, s, finished(t, 301, id(2), kind, ok), cfg, &ids{40000})
+				requireAccepted(t, out)
+				for _, c := range out.Commands {
+					if c.Record.Kind == "run_maintenance" {
+						t.Fatalf("%s completion emitted %+v", trigger, c)
+					}
+				}
+				equal(t, "periodic row after unrelated completion", out.State.Maintenance[id(1)], periodic)
+				in := finished(t, 302, id(1), kind, ok)
+				out = applyOps(t, out.State, in, cfg, &ids{41000})
+				requireAccepted(t, out)
+				var successors []task.Command
+				for _, c := range out.Commands {
+					if c.Record.Kind == "run_maintenance" {
+						successors = append(successors, c)
+					}
+				}
+				equal(t, "scheduled successors", len(successors), 1)
+				c := successors[0]
+				equal(t, "successor payload", c.Payload, periodic)
+				interval := cfg.Maintenance.GCEveryS
+				if kind == "backup" {
+					interval = cfg.Maintenance.BackupEveryS
+				}
+				equal(t, "next due from finish ts", c.Record.NotBefore, ptr(at(713+interval)))
+				equal(t, "causing completion", c.Record.CausedByEvent, in.Event.ID)
+			})
+		}
+	}
+}
+
+// AC-8 / D-107 / H-4. Exercise the actual writes, including a NUL after a
+// valid prefix (SQLite length alone cannot detect it).
+func TestD107OpsText(t *testing.T) {
+	cfg := snapshot(t).Config
+	for _, field := range []string{"switch.reason", "alert.subject"} {
+		for _, tc := range []struct {
+			name, text string
+			valid      bool
+		}{
+			{"unicode", "В работе · 🛠", true}, {"leading NUL", "\x00hidden", false},
+			{"embedded NUL", "visible\x00hidden", false}, {"C0", "job\x1b[2J", false},
+			{"DEL", "repo\x7f", false}, {"C1", "repo\u0085name", false},
+		} {
+			t.Run(field+"/"+tc.name, func(t *testing.T) {
+				in := switchSet(300, at(0), "pause", ptr(1), nil)
+				if field == "switch.reason" {
+					p := in.Payload.(contract.EventPayloadSwitchSet)
+					p.Reason = contract.ReasonText(tc.text)
+					in.Payload = p
+				} else {
+					in = input(300, at(0), "alert.raised", contract.EventPayloadAlertRaised{
+						AlertID: id(8), Kind: "hostres_unreachable", Severity: "alert", Subject: tc.text})
+				}
+				s := ops.State{}
+				out, err := ops.Apply(s, in, cfg, &ids{30000})
+				if !tc.valid {
+					if err != nil {
+						equal(t, "output on error", out, ops.Output{})
+						return
+					}
+					equal(t, "state on rejection", out.State, s)
+					equal(t, "commands on rejection", len(out.Commands), 0)
+					equal(t, "derived events", len(out.Derived), 1)
+					equal(t, "rejected event", out.Derived[0].Event.Kind, contract.EventKindEventRejected)
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				requireAccepted(t, out)
+				if field == "switch.reason" {
+					equal(t, "switch rows", len(out.State.Switches), 1)
+					equal(t, "stored reason", string(out.State.Switches[0].Set.Reason), tc.text)
+				} else {
+					equal(t, "stored subject", out.State.Alerts[id(8)].Subject, tc.text)
+				}
+			})
+		}
+	}
+}
+
+func expiry(t *testing.T, s queue.Snapshot, seq, predecessor int) task.Input {
+	t.Helper()
+	d, _ := evaluate(t, s)
+	if d == nil || d.Event.Kind != "switch.set" || d.Event.Actor.Kind != "system" {
+		t.Fatalf("want system expiry, got %+v", d)
+	}
+	p := d.Payload.(contract.EventPayloadSwitchSet)
+	equal(t, "expired row seq", p.ExpiresSetSeq, ptr(contract.Seq(predecessor)))
+	equal(t, "expiry cause", p.Cause, contract.EventPayloadSwitchSetCauseExpired)
+	equal(t, "expiry kind", p.Kind, contract.SwitchKindPause)
+	equal(t, "restore pause default", p.Value, ptr(0))
+	// Supply only writer-assigned identity and time, preserving the proposed fence.
+	in := *d
+	in.Event.ID, in.Event.Seq, in.Event.Ts = id(10000+seq), contract.Seq(seq), s.Now
+	p.SwitchID = id(20000 + seq)
+	in.Payload = p
+	return in
+}
+
+func requireStaleExpiry(t *testing.T, state ops.State, stale task.Input, cfg contract.Config) ops.State {
+	t.Helper()
+	source := &ids{40000}
+	out := applyOps(t, state, stale, cfg, source)
+	equal(t, "replacement retained", out.State, state)
+	equal(t, "stale derived events", len(out.Derived), 1)
+	rejection := out.Derived[0]
+	equal(t, "stale input event", rejection.Event.Kind, contract.EventKindEventRejected)
+	p := rejection.Payload.(contract.EventPayloadEventRejected)
+	equal(t, "rejected kind", p.RejectedKind, "switch.set")
+	equal(t, "stale seq reason", p.ReasonCode, contract.RejectReasonInvalidTransition)
+	equal(t, "stale commands", len(out.Commands), 0)
+	equal(t, "stale expiry notifications", len(notify.For(stale, out.Derived, cfg, source)), 0)
+	return out.State
+}
+
+// AC-9 / R-11 / V-7 / D-113. Actually apply A's stale expiry to B's state.
+func TestR11StaleSwitchExpiry(t *testing.T) {
+	s := snapshot(t)
+	const ten, eleven = 10 * 3600, 11 * 3600
+	setSwitch(t, &s, switchSet(512, at(0), "pause", ptr(1), ptr(at(ten))))
+	s.Now = at(ten)
+	stale := expiry(t, s, 515, 512)
+	setSwitch(t, &s, switchSet(514, s.Now, "pause", ptr(1), ptr(at(eleven))))
+	state := ops.State{Switches: s.Switches}
+	state = requireStaleExpiry(t, state, stale, s.Config)
+	s.Switches = state.Switches
+	s.Queued = []queue.Task{candidate(1, 1, "p2")}
+	d, waits := evaluate(t, s)
+	if d != nil {
+		t.Fatalf("replacement expired early: %+v", d)
+	}
+	w := waitFor(t, waits, id(1), "paused")
+	equal(t, "replacement active until eleven", w.Until, ptr(at(eleven)))
+
+	s.Now = at(eleven)
+	// Even when B itself is due, a delayed proposal naming A cannot expire B.
+	delayed := stale
+	delayed.Event.Ts, delayed.Event.Seq, delayed.Event.ID = s.Now, 516, id(10516)
+	delayedPayload := delayed.Payload.(contract.EventPayloadSwitchSet)
+	delayedPayload.SwitchID = id(20516)
+	delayed.Payload = delayedPayload
+	state = requireStaleExpiry(t, state, delayed, s.Config)
+	s.Switches = state.Switches
+	fresh := expiry(t, s, 517, 514)
+	source := &ids{41000}
+	out := applyOps(t, state, fresh, s.Config, source)
+	requireAccepted(t, out)
+	commands := append(out.Commands, notify.For(fresh, out.Derived, s.Config, source)...)
+	equal(t, "fresh commands", len(commands), 1)
+	c := commands[0]
+	equal(t, "command kind", c.Record.Kind, contract.CommandKindSendNotification)
+	n := c.Payload.(contract.CommandPayloadSendNotification)
+	equal(t, "notification template", n.Template, contract.NotificationTemplateSwitchExpired)
+	equal(t, "notification refers to fresh expiry", n.AboutEventID, fresh.Event.ID)
+	s.Switches = out.State.Switches
+	d, waits = evaluate(t, s)
+	decision(t, d, waits, "task.claimed", id(1), nil)
+}
