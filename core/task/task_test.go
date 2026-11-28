@@ -298,8 +298,9 @@ func TestDecisionAutoDefaultSetsDeadlineOnlyForCancelDefault(t *testing.T) {
 		},
 	})
 	g2 := out2.State.Gates[0]
-	if g2.Kind != contract.GateKindDecision || g2.DefaultOption != "cancel" || g2.Deadline == nil || *g2.Deadline != "2026-11-26T11:01:00Z" {
-		t.Fatalf("decision gate = %+v, want timed decision gate with cancel default at 2026-11-26T11:01:00Z", g2)
+	const deadline = "2026-11-26T11:01:00.000000000Z"
+	if g2.Kind != contract.GateKindDecision || g2.DefaultOption != "cancel" || g2.Deadline == nil || *g2.Deadline != deadline {
+		t.Fatalf("decision gate = %+v, want timed decision gate with cancel default at %s", g2, deadline)
 	}
 	early := apply(out2.State, 5, "2026-11-26T11:00:59.999999999Z", contract.EventKindGateAnswered, nil, sys, contract.EventPayloadGateAnswered{
 		GateID: g2.ID,

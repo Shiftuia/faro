@@ -197,29 +197,32 @@ func renderAgentFieldDescription(c agentFieldConstraint, decisionSpec gateKindSp
 }
 
 func validateResearchConstraintTable(schemas map[string]map[string]any) error {
-	researchDoc, ok := schemas["result.research.v1.json"]
+	const researchFile = "result.research.v1.json"
+	researchDoc, ok := schemas[researchFile]
 	if !ok {
 		return errors.New("missing schema result.research.v1.json")
 	}
 
-	// Verify every length bound in the table matches its backing full-profile contract definition.
+	// Keep the full research schema and backing contract definitions in sync with the table.
 	for _, c := range researchAgentFieldConstraints {
 		if c.BoundRef == nil {
 			continue
 		}
-		refDoc, ok := schemas[c.BoundRef.SchemaFile]
-		if !ok {
-			return fmt.Errorf("agent constraint %s: missing backing schema %s", c.Field, c.BoundRef.SchemaFile)
-		}
-		node, err := navigateSchemaPath(refDoc, c.BoundRef.Path)
-		if err != nil {
-			return fmt.Errorf("agent constraint %s: backing schema %s: %w", c.Field, c.BoundRef.SchemaFile, err)
-		}
-		gotMin, okMin := schemaIntField(node, "minLength")
-		gotMax, okMax := schemaIntField(node, "maxLength")
-		if !okMin || !okMax || gotMin != c.MinRunes || gotMax != c.MaxRunes {
-			return fmt.Errorf("agent constraint %s: table bounds %d..%d disagree with %s/%s (%d..%d)",
-				c.Field, c.MinRunes, c.MaxRunes, c.BoundRef.SchemaFile, strings.Join(c.BoundRef.Path, "/"), gotMin, gotMax)
+		for _, ref := range []schemaBoundRef{*c.BoundRef, {SchemaFile: researchFile, Path: c.WirePath}} {
+			refDoc, ok := schemas[ref.SchemaFile]
+			if !ok {
+				return fmt.Errorf("agent constraint %s: missing schema %s", c.Field, ref.SchemaFile)
+			}
+			node, err := navigateSchemaPath(refDoc, ref.Path)
+			if err != nil {
+				return fmt.Errorf("agent constraint %s: schema %s: %w", c.Field, ref.SchemaFile, err)
+			}
+			gotMin, okMin := schemaIntField(node, "minLength")
+			gotMax, okMax := schemaIntField(node, "maxLength")
+			if !okMin || !okMax || gotMin != c.MinRunes || gotMax != c.MaxRunes {
+				return fmt.Errorf("agent constraint %s: table bounds %d..%d disagree with %s/%s (%d..%d)",
+					c.Field, c.MinRunes, c.MaxRunes, ref.SchemaFile, strings.Join(ref.Path, "/"), gotMin, gotMax)
+			}
 		}
 	}
 

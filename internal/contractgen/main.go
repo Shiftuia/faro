@@ -1388,49 +1388,28 @@ func gateAnswerValueFields(eventDoc map[string]any) (map[string]bool, error) {
 }
 
 func resolveOptionOrder(kind string, rawOpts map[string]any, gateDefs map[string]any, docOrder map[string][]string) ([]string, error) {
-	if gateDefs != nil {
-		if defObj, exists := gateDefs["options_"+kind].(map[string]any); exists {
-			rawEnum, ok := defObj["enum"].([]any)
-			if !ok || len(rawEnum) == 0 {
-				return nil, fmt.Errorf("$defs/options_%s missing enum", kind)
-			}
-			ordered := make([]string, 0, len(rawEnum))
-			seen := make(map[string]bool, len(rawEnum))
-			for _, item := range rawEnum {
-				s, ok := item.(string)
-				if !ok || s == "" {
-					return nil, fmt.Errorf("$defs/options_%s has non-string enum entry", kind)
-				}
-				if seen[s] {
-					return nil, fmt.Errorf("$defs/options_%s has duplicate entry %q", kind, s)
-				}
-				seen[s] = true
-				if _, exists := rawOpts[s]; !exists {
-					return nil, fmt.Errorf("options missing %q from $defs/options_%s", s, kind)
-				}
-				ordered = append(ordered, s)
-			}
-			for id := range rawOpts {
-				if !seen[id] {
-					return nil, fmt.Errorf("options has %q not listed in $defs/options_%s", id, kind)
-				}
-			}
-			return ordered, nil
+	ids := docOrder[kind]
+	if len(ids) != len(rawOpts) {
+		return nil, errors.New("cannot determine document option order")
+	}
+	for _, id := range ids {
+		if _, exists := rawOpts[id]; !exists {
+			return nil, fmt.Errorf("document option %q is missing from the options table", id)
 		}
 	}
-	if ids, ok := docOrder[kind]; ok && len(ids) == len(rawOpts) {
-		valid := true
-		for _, id := range ids {
-			if _, exists := rawOpts[id]; !exists {
-				valid = false
-				break
+	if def, exists := gateDefs["options_"+kind]; exists {
+		defObj, _ := def.(map[string]any)
+		rawEnum, ok := defObj["enum"].([]any)
+		if !ok || len(rawEnum) != len(ids) {
+			return nil, fmt.Errorf("$defs/options_%s must enumerate all fixed options", kind)
+		}
+		for i, id := range ids {
+			if rawEnum[i] != id {
+				return nil, fmt.Errorf("$defs/options_%s enum order differs from document option order at entry %d (want %q)", kind, i+1, id)
 			}
 		}
-		if valid {
-			return ids, nil
-		}
 	}
-	return nil, fmt.Errorf("cannot determine document option order for %s (missing $defs/options_%s and raw document order)", kind, kind)
+	return ids, nil
 }
 
 func extractGateKindOptionOrder(gateRaw []byte) (map[string][]string, error) {

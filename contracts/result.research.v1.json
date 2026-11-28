@@ -49,7 +49,7 @@
       "additionalProperties": false,
       "required": ["text", "options", "default_option"],
       "properties": {
-        "text": {"type": "string", "description": "Length 1..4000 Unicode characters. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."},
+        "text": {"type": "string", "minLength": 1, "maxLength": 4000, "description": "Length 1..4000 Unicode characters. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."},
         "options": {
           "type": "array",
           "items": {
@@ -57,8 +57,8 @@
             "additionalProperties": false,
             "required": ["id", "label"],
             "properties": {
-              "id": {"type": "string", "description": "Opaque option id. Length 1..64 Unicode characters. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) or ASCII whitespace. Must be unique and must not use reserved fixed gate option ids (cancel)."},
-              "label": {"type": "string", "description": "Length 1..200 Unicode characters. Valid UTF-8 with no control characters (NUL, C0, DEL, C1; no tab, newline, or carriage return)."}
+              "id": {"type": "string", "minLength": 1, "maxLength": 64, "description": "Opaque option id. Length 1..64 Unicode characters. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) or ASCII whitespace. Must be unique and must not use reserved fixed gate option ids (cancel)."},
+              "label": {"type": "string", "minLength": 1, "maxLength": 200, "description": "Length 1..200 Unicode characters. Valid UTF-8 with no control characters (NUL, C0, DEL, C1; no tab, newline, or carriage return)."}
             }
           },
           "minItems": 1

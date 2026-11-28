@@ -214,21 +214,21 @@ func TestCollectAndGenerateGateKindsTable(t *testing.T) {
 	// Missing gate kind entry must fail.
 	missing := cloneSchemas()
 	delete(missing["gate.v1.json"]["x-faro-gate-kinds"].(map[string]any), "decision")
-	if _, err := collectGateKindSpecs(missing, nil); err == nil {
+	if _, err := collectGateKindSpecs(missing, gateRaw); err == nil {
 		t.Error("collectGateKindSpecs accepted missing gate kind")
 	}
 
 	// Unknown effect must fail.
 	badEff := cloneSchemas()
 	badEff["gate.v1.json"]["x-faro-gate-kinds"].(map[string]any)["failure"].(map[string]any)["options"].(map[string]any)["retry"].(map[string]any)["effect"] = "explode"
-	if _, err := collectGateKindSpecs(badEff, nil); err == nil {
+	if _, err := collectGateKindSpecs(badEff, gateRaw); err == nil {
 		t.Error("collectGateKindSpecs accepted unknown gate option effect")
 	}
 
 	// R4-1: unknown member must fail closed.
 	badMember := cloneSchemas()
 	badMember["gate.v1.json"]["x-faro-gate-kinds"].(map[string]any)["failure"].(map[string]any)["options"].(map[string]any)["retry"].(map[string]any)["needs"] = []any{"extend_budget_s"}
-	if _, err := collectGateKindSpecs(badMember, nil); err == nil {
+	if _, err := collectGateKindSpecs(badMember, gateRaw); err == nil {
 		t.Error("collectGateKindSpecs accepted unknown option member")
 	}
 
@@ -256,23 +256,19 @@ func TestCollectAndGenerateGateKindsTable(t *testing.T) {
 		}
 		return sc
 	}
-	fixedCancel := fixedDecision("cancel", nil)
-	fixedCancelRaw, err := json.Marshal(fixedCancel["gate.v1.json"])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := collectGateKindSpecs(fixedCancel, fixedCancelRaw); err != nil {
+	// These mutations preserve the option keys and their source document order.
+	if _, err := collectGateKindSpecs(fixedDecision("cancel", nil), gateRaw); err != nil {
 		t.Errorf("collectGateKindSpecs rejected safe fixed stopping default: %v", err)
 	}
-	if _, err := collectGateKindSpecs(fixedDecision("resume", nil), nil); err == nil {
+	if _, err := collectGateKindSpecs(fixedDecision("resume", nil), gateRaw); err == nil {
 		t.Error("collectGateKindSpecs accepted timed default with resume effect")
 	}
-	if _, err := collectGateKindSpecs(fixedDecision("cancel", []any{"extend_budget_s"}), nil); err == nil {
+	if _, err := collectGateKindSpecs(fixedDecision("cancel", []any{"extend_budget_s"}), gateRaw); err == nil {
 		t.Error("collectGateKindSpecs accepted timed default requiring extend_budget_s")
 	}
 	badFailDefault := cloneSchemas()
 	badFailDefault["gate.v1.json"]["x-faro-gate-kinds"].(map[string]any)["failure"].(map[string]any)["default"] = "retry"
-	if _, err := collectGateKindSpecs(badFailDefault, nil); err == nil {
+	if _, err := collectGateKindSpecs(badFailDefault, gateRaw); err == nil {
 		t.Error("collectGateKindSpecs accepted failure gate default outside auto_default_option")
 	}
 
@@ -342,6 +338,12 @@ func TestResearchAgentConstraintTableParity(t *testing.T) {
 	driftedBound["common.v1.json"]["$defs"].(map[string]any)["key"].(map[string]any)["maxLength"] = json.Number("32")
 	if err := validateResearchConstraintTable(driftedBound); err == nil {
 		t.Error("validateResearchConstraintTable accepted a table bound disagreeing with common.v1.json#/$defs/key")
+	}
+	questionText := driftedBound["result.research.v1.json"]["$defs"].(map[string]any)["question"].(map[string]any)["properties"].(map[string]any)["text"].(map[string]any)
+	driftedBound["common.v1.json"] = schemas["common.v1.json"]
+	questionText["maxLength"] = json.Number("4001")
+	if err := validateResearchConstraintTable(driftedBound); err == nil {
+		t.Error("validateResearchConstraintTable accepted a table bound disagreeing with result.research.v1.json question text")
 	}
 
 	gateSpecs, autoOpts, err := collectGateKindSpecsWithAutoDefaults(schemas, gateRaw)
@@ -456,14 +458,11 @@ func TestResearchAgentConstraintTableParity(t *testing.T) {
 	// (d) Editing gate.v1 decision fixed options updates BOTH wire description and generated core validators together.
 	altSchemas := map[string]map[string]any{
 		"common.v1.json":          cloneJSON(schemas["common.v1.json"]).(map[string]any),
-		"gate.v1.json":            cloneJSON(schemas["gate.v1.json"]).(map[string]any),
 		"event.v1.json":           cloneJSON(schemas["event.v1.json"]).(map[string]any),
 		"result.research.v1.json": cloneJSON(schemas["result.research.v1.json"]).(map[string]any),
 	}
-	decOpts := altSchemas["gate.v1.json"]["x-faro-gate-kinds"].(map[string]any)["decision"].(map[string]any)["options"].(map[string]any)
-	decOpts["stop-research"] = decOpts["cancel"]
-	delete(decOpts, "cancel")
-	altGateRaw, err := json.Marshal(altSchemas["gate.v1.json"])
+	altGateRaw := bytes.Replace(gateRaw, []byte(`"cancel": {`), []byte(`"stop-research": {`), 1)
+	altSchemas["gate.v1.json"], err = parseStrictJSONObject(altGateRaw)
 	if err != nil {
 		t.Fatal(err)
 	}
