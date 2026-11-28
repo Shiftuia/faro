@@ -1,6 +1,6 @@
 # Implementation status
 
-As of 2026-11-27, main at the step 3 merge. Updated on every merge to main (AGENTS.md). Plan source: [phase-3-slice.md](phase-3-slice.md) (Ф3, 14 steps). Decisions: [decisions.md](decisions.md).
+As of 2026-11-28, branch `f3-hardening` after H1 design amendment (main at step 3 acceptance, `e49c097`). Updated on every merge to main (AGENTS.md). Plan source: [phase-3-slice.md](phase-3-slice.md) (Ф3, 14 steps). Decisions: [decisions.md](decisions.md).
 
 Design (Ф1, steps 01–07, 2026-11-26): **done**. That took 7 runs, 3 design reviews (0001–0003) and 1 diff verification (0004). The last design commit is `b082dae`.
 
@@ -28,17 +28,18 @@ Design (Ф1, steps 01–07, 2026-11-26): **done**. That took 7 runs, 3 design re
 Outside the 14 steps: the HQ read-only tasks panel (HQ repo, after step 12) and the 10 real research tasks (the Ф3 exit, after step 14). Both are not started.
 
 ## Now
-- **Step 3 reopened (27.11):** the Codex post-merge review [0010](reviews/0010-f3-step3-postmerge-review.md) found 9 majors and 4 minors, after two Opus verifications had accepted the step. A fix step `3i` comes on branch `f3-step3-fix` before step 4 starts.
-- **Step 3 merged** on 27.11. It brought `core/task`, `core/graph`, `worktype`, the generated gate-kind table and the five principles of review 0007. Its decisions are D-098…D-105, now active.
-- `make check` takes 12–15 s on a cold cache (3/3 green before the merge).
-- hostres prerequisites: H1 is done, and step 1 is pinned to hostres `9b0b43d`. H3 gates step 7, H4 gates step 8, and H5 gates steps 10 and 14. hostres tracks their state in its own `f2-step4` review.
+- **Hardening H1 design amendment done (28.11, `f3-hardening`):** [ADR-0006](adr/0006-f3-hardening-and-ownership.md) and decisions D-114–D-119 settle the single-owner rules (scheduling/intake/reads, worker submit/spawn fence preserving X-2, single `leases` coordinator with crash-final resets and session retention through registration), eight pre-step-4 hardening rules (canonical 30-char UTC timestamps across all 9 queries, exact `TEXT` `cost_usd`, `agent_slots` drain-down amending FR-23, contract-generated `agent`/`light` resource profiles and `temp_root` ownership, startup outbox requeue, `command.finished`-anchored maintenance cadence, atomic non-intake idempotent replay incl. rejected inputs, bounded Cyrillic delivery slug and pre-push ref check), and all 10 literal SQL/DDL defects (`SQL-1`–`SQL-10`). Collector precedence and `FR-58` sandbox attribution stay deferred to steps 8–10.
+- **Step 3 accepted (28.11):** merged and accepted by Dima under D-112 after `3i`–`3l` (D-107–D-113); carry-overs fold into H2 below.
+- `make check` takes 12–15 s on a cold cache.
+- hostres prerequisites: H1 is done, and step 1 is pinned to hostres `9b0b43d`. H3 gates step 7, H4 gates step 8, and H5 gates steps 10 and 14. hostres tracks their state in its own `f2-step4` / 4j review.
 
 ## Next
-0. Carry-overs from verification 0015 (accepted at merge by Dima, 28.11, under D-112): move option-id uniqueness and default membership into the agent-constraint table; express the three length bounds as schema keywords in the full `contracts/result.research.v1.json`; register the 0015 exotic (a stored `continue research` result under a non-shipped graph).
-1. Carry-overs from review 0009 go into the next step that touches contracts (step 4):
-   - lower `maximum` to 9007199254740991 in `work-type.v1` `version` and in `common.v1` `work_type_ref.version`, add the matching db CHECK and an invalid example;
-   - nits N1–N4;
-   - make the failure-gate labels in the contract examples match the table.
-2. Step 2 (spikes) can run in parallel at any time; it needs nothing.
-3. Step 4 (`0004-core-queue-ops`) follows step 3. It must decide where the cpu and memory numbers of the `agent` and `light` profiles come from, because `lease_request` cannot be built without them (step-3 report, question 2).
-4. Store and engine carry-over (review 0012 R5-9, review 0014, step 4/5): fix the realistic `NextDeadline` sub-second comparison bug in `db/queries/queue.sql:33-43` — plain text `>` on mixed-precision RFC 3339 timestamps returns `NULL` for a retry 1 ns after a whole-second `now` (because `'.' < 'Z'` in ASCII).
+1. **Hardening H2 (before step 4):** implement the settled pre-step-4 contract, DDL, SQL query, and `core/task` fixes and pin `H2-AC-1`–`H2-AC-10` ([ADR-0006](adr/0006-f3-hardening-and-ownership.md)), including:
+   - canonical 30-char UTC DDL `CHECK`s and sub-second tests across all 9 SQL queries (`SwitchRows`, `NextDeadline`, `DispatchableCommands`, `HealthCounts`, `LastMaintenance`, `InsightCost`, `InsightRunTimes`, `InsightWaits`, `InsightFailureRate`);
+   - `invocations.cost_usd` `TEXT` storage (removing SQL `sum(i.cost_usd)`);
+   - `x-faro-resource-profiles` (`agent`, `light`) → `contract/resource_profiles_gen.go`, `job.paths.temp_root` doc fix, and complete `core/task` `job.v1` assembly;
+   - `RequeueDispatchedCommands`, pending-only `DispatchableCommands` / `ClaimCommandAttempt` / `HealthCounts`, `config.v1` maintenance anchor, `outbox_open_scheduled_maint` unique index, `OpenMaintenance` schedule filter, and `not_before` `CHECK` widening;
+   - hostres SQL/DDL fixes (`OpenLeases` + `lease_terminal`, `stage_runs_open_lease`, fenced `AdvanceHostresCursor` / `ResetHostresHistory` + `rescan_needed` + `MarkHostresRescanComplete`, `UpdateStageRunLease` + relaxed `hostres_lease_seq` `CHECK`) and `EventByIdempotencyKey` payload/rejection join;
+   - targeted schema-to-SQL NUL boundary tests and step-3 contract carry-overs (verification 0015: option-id uniqueness and default membership in agent-constraint table, three length bounds as schema keywords in full `contracts/result.research.v1.json`, register the 0015 exotic; review 0009: lower `version` `maximum` to `9007199254740991` in `work-type.v1` and `common.v1` + DB `CHECK` + invalid example, nits N1–N4, failure-gate example labels).
+2. **Step 2 (spikes)** can run in parallel at any time; it needs nothing.
+3. **Step 4 (`0004-core-queue-ops`)** follows H2, implementing `core/queue.Evaluate` (single evaluator for scheduling and read waits, `agent_slots` drain-down FR-23) and `core/ops` (unconditional scheduled maintenance reschedule, NUL/control-char text checks).

@@ -1,9 +1,9 @@
 # ADR-0004: agent runs — execution, capture, sandbox
 
-- Status: proposed (step 04; step 05: X-1, X-3, X-5, X-7, X-18, X-19; step 06: G-1, G-2, G-6, G-9, G-16; step 07: V-3, V-4, V-9, V-14)
-- Date: 2026-11-26
-- Inputs: review 0001 F-14, F-24, F-33, F-34, F-35, F-36; reviews 0002 and 0003; decisions 6 and 8 of `plan/04-fix.md`; session-archive analysis `~/second-brain-data/self-hosted-services/shuffler-reset-2026-11/F-session-archive.md`; hostres `client-integration.md` §0 (exit codes); v1 `card_tmp.py`, `docker_guard.py` (read only)
-- Related: [ADR-0001](0001-faro-architecture.md) §5, §6, §9, §13; `contracts/job.v1.json`, `run-manifest.v1.json`, `stage-run.v1.json`
+- Status: proposed (step 04; step 05: X-1, X-3, X-5, X-7, X-18, X-19; step 06: G-1, G-2, G-6, G-9, G-16; step 07: V-3, V-4, V-9, V-14; amended 2026-11-28 by [ADR-0006](0006-f3-hardening-and-ownership.md) H1)
+- Date: 2026-11-26 (amended 2026-11-28)
+- Inputs: review 0001 F-14, F-24, F-33, F-34, F-35, F-36; reviews 0002 and 0003; decisions 6 and 8 of `plan/04-fix.md`; session-archive analysis `~/second-brain-data/self-hosted-services/shuffler-reset-2026-11/F-session-archive.md`; hostres `client-integration.md` §0 (exit codes); v1 `card_tmp.py`, `docker_guard.py` (read only); H1 audit (`plan/trap-hunt.md`, `plan/trap-hunt-verify.md`)
+- Related: [ADR-0001](0001-faro-architecture.md) §5, §6, §9, §13; [ADR-0006](0006-f3-hardening-and-ownership.md); `contracts/job.v1.json`, `run-manifest.v1.json`, `stage-run.v1.json`
 
 ## Context
 ADR-0001 fixes what a stage run is; this ADR fixes how the worker runs the agent CLI so that a faro restart never kills it, every byte it prints is kept, the CLI's own transcript stays findable, and the agent cannot touch what its permissions do not allow. The CLI flag combinations faro depends on are not all documented (F-24), so Ф3 starts with a spike with recorded fixtures.
@@ -13,7 +13,8 @@ ADR-0001 fixes what a stage run is; this ADR fixes how the worker runs the agent
 ### 1. The worker owns the process and the run dir
 - Paths are deterministic from the stage-run id: run dir `run_root/runs/<32 hex>/` (0700), workspace `workspace_root/<32 hex>/`, both given in `job.v1` `paths`, so a later attempt or the stop handler finds them.
 - `Recover` (every start_job attempt after the first, and every stop_job) reads the run dir, the unit by name and the lease before anything is launched. It skips `stage_run.started` when dispatch says the run already has `started_at` (G-1). Before it sends `started` it resolves a `lease.json` that has no lease id (ADR-0001 §9: replay in the same live session, lookup by request in an ended one) and writes the id there (V-3). A start_job whose lookup finds L terminal reports `started(recovered)` with L, then `ended(failed: lease_lost)`; one that gets `404` submits again in the current session after rewriting `lease.json` (V-4).
-- `Prepare` (IO, outside the engine transaction): create or reuse the workspace and the temp dir (§6), write `job.json`, assemble the prompt at the job's agent-skills commit, write `lease.json {session_id, request_id}`, submit the stored lease request, add `{lease_id, seq}` to `lease.json`, and only then start the unit (G-2). It reports all of it in `stage_run.started`.
+- `Prepare` (IO, outside the engine transaction): create or reuse the workspace and the temp dir (§6), write `job.json`, assemble the prompt at the job's agent-skills commit, acquire a refcounted session-intent handle from the `leases` coordinator (ADR-0001 §9, D-115), write `lease.json {session_id, request_id}`, submit the stored lease request, add `{lease_id, seq}` to `lease.json`, and only then start the unit (G-2). It reports all of it in `stage_run.started`.
+- **Submit/spawn fence and X-2 stop interruption (D-115, ADR-0006 §1.2).** `stop_job` immediately cancels the local `start_job` context (never waiting for a long-running Prepare or hostres wait, preserving X-2) and acquires a per-`stage_run_id` critical-section fence covering only the bounded `lease.json` write, submit-intent handoff, and `StartTransientUnit` check-and-call. If `start_job` is interrupted or receives an ambiguous submit reply, it leaves `lease.json {S, C}` intact without emitting `started` or spawning a unit; `stop_job` (or post-crash `Recover`) reconciles `{S, C}` via ADR-0001 §9 resolve-then-cancel.
 - The transient unit `faro-R<hex>.service` (slice = lease slice) runs `hostres exec -- faro worker exec <run dir>`. `worker exec` starts the CLI, owns it and runs the watchdogs (stall, exit grace, wall budget), so they outlive a faro restart. Every stage kind, deliver included, runs this way.
 
 | file | written by | rule |
@@ -37,7 +38,7 @@ ADR-0001 fixes what a stage run is; this ADR fixes how the worker runs the agent
 | 2 (bad argv or env: a faro bug) | unchanged | `spawn_error` | release `abandoned`; signature repeats → gate |
 | `Result=timeout` (`RuntimeMaxSec`) | — | `budget_exhausted` | gate |
 
-  With `exec.json` the code is `faro worker exec`'s own and `exit.json` decides; `lost` = unit inactive, no terminal event in the last `inv-<n>.stdout`, no `exit.json` entry for it.
+  With `exec.json` the code is `faro worker exec`'s own and `exit.json` decides; `lost` = unit inactive, no terminal event in the last `inv-<n>.stdout`, no `exit.json` entry for it. Detailed collector precedence (the post-confirm crash window before `exec.json`, `result.json` vs. missing `exit.json`, unit `--collect` omission / `ResetFailedUnit` after commit, and multi-invocation repair accounting) is specified in steps 8–9 (`specs/0008-worker.md`, `specs/0009-claude-runner.md`; ADR-0006 §1.4).
 
 ### 2. CLI launch (claude)
 `-p --output-format stream-json --verbose --json-schema <inline wire schema> --session-id <uuid>`; resume `--resume <id>`; exact flags live in the adapter and its fixtures. Session id assigned by faro before launch; `CLAUDE_CONFIG_DIR` = the job's `account_home`. The prompt goes on stdin. Role files go in project-level dirs inside the workspace (`.claude/skills`), never in the account home. No per-run home: the native transcript must outlive the run dir, and resume needs it.
@@ -59,8 +60,8 @@ ADR-0001 fixes what a stage run is; this ADR fixes how the worker runs the agent
 - **Privacy:** run dirs 0700, files 0600; transcripts and raw logs are never served by `/v1`, HQ or Discord.
 - **Deferred:** a normaliser into a unified session format, transcript analytics, conversation-archive ingestion of faro runs by manifest (Ф4, automation).
 
-### 6. Temp dirs and GC (F-36, X-18, G-9)
-`TMPDIR=<temp_root>/t<8 hex>`, where `temp_root` is a short on-disk path (not tmpfs; unix sockets ≤ 108 bytes) or the repo contract's. The 8 hex are of `sha256(stage_run id ‖ n)`. Prepare first **reuses** a dir under `temp_root` whose `.faro-owner` names this stage run (a crash before `job.json` left one); otherwise it creates one with an exclusive `mkdir`, retrying with n + 1 on a collision, and writes `.faro-owner` (the full id, 0600). Under inode pressure it falls back to `run dir/tmp`. GC (`run_maintenance(gc)`) deletes a dir under `temp_root` or `workspace_root` whose owner names a **terminal** stage run (checked by `stage_runs.state`, not by the recorded path), so a dir from a crashed Prepare is reclaimed too; a `deliveries/<hex>` dir only once its **task** is terminal. A deliver never reads another run's dir: its job carries the execute result from `stage_runs.result_json` (V-9), so run-dir retention needs no delivery rule. It removes worktrees with `git worktree remove --force` then prunes, runs `chmod -R u+w` first, and acts only inside faro's roots (NFR-14).
+### 6. Temp dirs and GC (F-36, X-18, G-9, D-117)
+`TMPDIR=<temp_root>/t<8 hex>`, where `job.paths.temp_root` is always `config.server.temp_root` (short on-disk path, not tmpfs; unix sockets ≤ 108 bytes), and the worker is the sole reader of `origin/main:faro-contract.toml` (validating it via `contract/decode` and applying any repo `temp_root` override, or failing `protocol_error` on an invalid repo contract). The 8 hex are of `sha256(stage_run id ‖ n)`. Prepare first **reuses** a dir under `temp_root` whose `.faro-owner` names this stage run (a crash before `job.json` left one); otherwise it creates one with an exclusive `mkdir`, retrying with n + 1 on a collision, and writes `.faro-owner` (the full id, 0600). Under inode pressure it falls back to `run dir/tmp`. GC (`run_maintenance(gc)`) deletes a dir under `temp_root` or `workspace_root` whose owner names a **terminal** stage run (checked by `stage_runs.state`, not by the recorded path), so a dir from a crashed Prepare is reclaimed too; a `deliveries/<hex>` dir only once its **task** is terminal. A deliver never reads another run's dir: its job carries the execute result from `stage_runs.result_json` (V-9), so run-dir retention needs no delivery rule. It removes worktrees with `git worktree remove --force` then prunes, runs `chmod -R u+w` first, and acts only inside faro's roots (NFR-14).
 
 ### 7. Permissions enforcement (F-34)
 | token | CLI tool allowlist | unit sandbox |
@@ -69,7 +70,7 @@ ADR-0001 fixes what a stage run is; this ADR fixes how the worker runs the agent
 | `web` | web search and fetch tools | as the base permission |
 | always | no push, deploy, sudo or docker mutation | `InaccessiblePaths=/run/docker.sock`, hostres `admin.sock` and its token dir; a faro `docker` PATH shim that refuses mutations |
 
-- A read-only stage is checked afterwards: tree and status unchanged, and the live checkouts' HEAD and status unchanged → else `permission_violation` (FR-58).
+- A read-only stage is checked afterwards: tree and status unchanged, and the live checkouts' HEAD and status unchanged → else `permission_violation` (FR-58). Live-checkout baseline persistence across restarts and human-edit attribution are decided in step 10 (`specs/0010-permissions-realproc.md`); any change to `FR-58` must be an explicit amendment to `docs/PROJECT_SPEC.md` and `docs/decisions.md` in step 10 (ADR-0006 §1.4).
 - **Spike (Ф3 step 2, read-only):** which of these properties a user-manager unit accepts. If they are missing, the fallback is the allowlist plus the docker shim plus the post-run checks, and `/health` shows `sandbox: degraded`.
 
 ## Later

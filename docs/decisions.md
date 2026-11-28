@@ -6,6 +6,67 @@ Rule: every new decision gets a D-NNN entry here in the same commit (AGENTS.md).
 
 ## Ф3 implementation (2026-11-27)
 
+### D-119 Atomic write-API idempotent replay (including rejected inputs) and bounded Cyrillic delivery slug with pre-push ref validation
+- Date: 2026-11-28 · Decided by: H1 hardening amendment (accepted defaults over `plan/trap-hunt-verify.md`)
+- Decision:
+  - (1) Pre-persist intake failures (`POST /v1/tasks`: schema, intake rules, `reject_if_paused`) store nothing and consume no key (FR-1); accepted intake checks `TaskByIdempotencyKey` (`submit_sha256`) atomically inside `BEGIN IMMEDIATE` (FR-3).
+  - (2) For non-intake API writes (`task.cancelled`, `gate.answered`, `switch.set`), domain rejections commit both the input event (with its `idempotency_key`) and derived `event.rejected` (`causation_id = input.id`) in one `BEGIN IMMEDIATE` transaction. `EventByIdempotencyKey` returns `(e.id, e.seq, e.kind, e.task_id, e.payload_json, r.payload_json AS rejected_payload_json)`. Replay compares canonical caller-supplied request identity `(kind, target_id, caller_fields)` ignoring server-generated fields (`switch_id`): mismatch → `409 idempotency_conflict`; match + accepted → `200 accepted {replayed: true}`; match + `event.rejected` → replay the mapped HTTP error (`x-faro-http-status`), never `200`. Unpersistable unknown kinds (R-6) append only `event.rejected {rejected_kind, schema_invalid}`.
+  - (3) Vault delivery defines one pure zero-regex `slug(title)` (NFR-19): lowercase, static Russian Cyrillic (`а–я`, `ё`) → lowercase ASCII transliteration, keep `[a-z0-9]`, collapse other runs to single `-`, trim `-`, cap at 64 ASCII chars, fallback `"note"`. Before writing `intent.json`, committing, or pushing, the worker validates candidate `ref` (`<= 471` UTF-8 chars per D-110, valid `rel_path`/`AgentText`) and front-matter: invalid `ref` fails locally `failed(invalid_output)` with zero remote mutation; invalid front-matter returns `delivery.v1 rejected(front_matter_invalid)`; malformed `faro-contract.toml` fails `failed(protocol_error)`.
+- Why: closes hazards 10 and 11 — prevents silent wrong-payload replays, bogus `200` on rejected writes, empty Cyrillic slugs, and remote pushes that fail `delivery.v1` `ref` length checks after landing.
+- Source: [ADR-0006 §2 (H-7, H-8), §3 (SQL-9)](adr/0006-f3-hardening-and-ownership.md), `plan/f3-h1-ownership-design.md`, `plan/trap-hunt-verify.md` (#10, #11)
+- Status: pending implementation (H2, steps 5, 6, 11)
+
+### D-118 Startup outbox requeue, pending-only dispatch/claim, and unconditional `command.finished`-anchored maintenance cadence
+- Date: 2026-11-28 · Decided by: H1 hardening amendment (accepted defaults over `plan/trap-hunt-verify.md`)
+- Decision:
+  - (1) At daemon startup (after `lock_file`, before `dispatch`), one transaction executes `RequeueDispatchedCommands` (`UPDATE outbox SET state = 'pending' WHERE state = 'dispatched'`, preserving `attempts >= 1` so crashed starts still run `Recover`). `DispatchableCommands` and `ClaimCommandAttempt` operate on `state = 'pending'` only (while per-run serialization `NOT EXISTS` still checks `p.state IN ('pending', 'dispatched')`, with `stop_job` exempt per X-2). `HealthCounts` `outbox_due`/`outbox_oldest_due_at` count due `pending` rows.
+  - (2) `outbox` `CHECK` widens to allow `not_before` on `run_maintenance` and `send_notification`; notification retry backoff and `per_kind_min_interval_s` mechanics stay in step 13.
+  - (3) `run_maintenance` anchors `not_before = ts + gc_every_s|backup_every_s` on `command.finished.ts` (aligning `config.v1.json:578` to ADR-0001 §3 and `event.v1.json:1415`), unconditionally reschedules `trigger = 'schedule'` rows on both `ok: true` and `ok: false`, filters `OpenMaintenance` by `trigger = 'schedule'`, and enforces one open scheduled row per maintenance kind via partial unique index `outbox_open_scheduled_maint`.
+- Why: closes hazard 4 — removes `LIMIT` starvation and live-command re-claim (`stale_attempt`) caused by overloading `dispatched`, and prevents failed GC/backups from stopping maintenance permanently.
+- Source: [ADR-0006 §2 (H-5, H-6), §3 (SQL-6, SQL-10)](adr/0006-f3-hardening-and-ownership.md), `plan/f3-h1-ownership-design.md`, `plan/trap-hunt-verify.md` (#4)
+- Status: pending implementation (H2, steps 4, 5, 6, 13)
+
+### D-117 `agent_slots` drain-down override semantics (FR-23), contract-generated resource profiles, and `temp_root` ownership
+- Date: 2026-11-28 · Decided by: H1 hardening amendment (accepted defaults over `plan/trap-hunt-verify.md`)
+- Decision:
+  - (1) `config.limits.agent_slots` stays `1..64`; runtime switch override allows `0..64` (`null` = config). Lowering `agent_slots` below current active agent runs is accepted and immediately blocks new task claims and waiting-agent admissions (`agent_slots` wait) while running work drains naturally (no preempt, D-006; amends FR-23).
+  - (2) Ф3 resource profiles (`agent`: `work`, 1 CPU, 3072 MiB, `gpu: none`; `light`: `work`, 1 CPU, 512 MiB, `gpu: none`) live in `contracts/work-type.v1.json` `x-faro-resource-profiles` and generate zero-stdlib `contract/resource_profiles_gen.go` via `internal/contractgen`, so `core/task.Apply(stage_run.admitted)` builds the complete, schema-valid `job.v1` in one place. Targeted schema-to-SQL persistence checks (including NUL-truncation boundary checks on `switches.reason`, `alerts.subject`) precede any broader validator codegen.
+  - (3) `job.paths.temp_root` is always `config.server.temp_root`; the worker is the sole reader of `origin/main:faro-contract.toml` (validating via `contract/decode` and applying any repo `temp_root` override, or failing `protocol_error` on invalid repo contract).
+- Why: resolves the FR-23 capacity-reduction conflict caught in `trap-hunt-verify.md`, eliminates split `job.v1` assembly (step-3 report question 2), and removes the pure-core vs. git `faro-contract.toml` contradiction (hazard 9).
+- Source: [ADR-0006 §2 (H-3, H-4)](adr/0006-f3-hardening-and-ownership.md), [PROJECT_SPEC FR-23](PROJECT_SPEC.md), `plan/trap-hunt-verify.md` (#2, #3, #9, missed #3)
+- Status: pending implementation (FR-23 amended in H1; profiles & `job.v1` in H2; enforcement in steps 4, 5, 6, 8, 11, 12)
+
+### D-116 Canonical 30-char UTC SQLite timestamps and exact `TEXT` decimal `cost_usd`
+- Date: 2026-11-28 · Decided by: H1 hardening amendment (accepted defaults over `plan/trap-hunt-verify.md`)
+- Decision:
+  - (1) Every SQLite timestamp column stores fixed-width 30-char UTC (`2006-01-02T15:04:05.000000000Z`), enforced by DDL `CHECK` (no regex, NFR-19), and one `store.CanonicalTS` codec formats all stored timestamps and all query timestamp arguments across all 9 timestamp-comparing SQL queries (`SwitchRows`, `NextDeadline`, `DispatchableCommands`, `HealthCounts`, `LastMaintenance`, `InsightCost`, `InsightRunTimes`, `InsightWaits`, `InsightFailureRate`). Wire inputs continue accepting 0..9 fractional digits and canonicalise on storage/query.
+  - (2) `invocations.cost_usd` changes from `REAL` to nullable `TEXT` storing canonical non-negative `contract.Decimal` literals (with non-negative length/sign `CHECK`); SQLite never runs `sum(cost_usd)` or float64 math, and Go sums raw decimal strings with exact decimal arithmetic.
+- Why: closes hazard 6 (ASCII `'.' < 'Z'` breaking sub-second lexical comparisons across all 9 queries, not only `NextDeadline`) and hazard 2 (`REAL` silently violating D-085 / ADR-0005 exact `contract.Decimal` preservation).
+- Source: [ADR-0006 §2 (H-1, H-2), §3 (SQL-7, SQL-8)](adr/0006-f3-hardening-and-ownership.md), `plan/trap-hunt-verify.md` (#2, #6)
+- Status: pending implementation (H2, steps 5, 12)
+
+### D-115 Worker submit/spawn fence (X-2 preserving) and single-coordinator `leases` ownership with crash-final resets
+- Date: 2026-11-28 · Decided by: H1 hardening amendment (Codex verify rules over `plan/trap-hunt.md`)
+- Decision:
+  - (1) **Worker (preserving X-2):** `stop_job` never waits for an entire long-running `start_job`; `dispatch` cancels the local `start_job` context immediately, while the worker holds a per-`stage_run_id` fence over only the bounded `lease.json`/submit-intent/`StartTransientUnit` critical section, reconciling ambiguous submit replies via `lease.json` and ADR-0001 §9 resolve-then-cancel.
+  - (2) **`leases` single coordinator:** one serialized goroutine owns `sessions_file`, `current → retiring` rotation, submit/registration refcounts, `history_gen`, per-generation cancellation contexts, and `ResetHostresHistory`. A session reference/secret is kept from submit-intent acquisition through durable SQLite registration (`stage_runs.hostres_lease_id`) or durable terminal reconciliation (closing the post-submit pre-SQLite gap); startup scans both SQLite and non-terminal `lease.json` files before any retirement.
+  - (3) **Crash-final resets & lease SQL ownership:** `hostres_cursor.rescan_needed` (`0|1`) persists unfinished baseline rescans across crashes; `ResetHostresHistory` and `AdvanceHostresCursor` are generation-fenced (`:execrows`); the engine fences `stage_run.lease_observed` against `hostres_cursor.history_gen` and persists `core/task`'s accepted aggregate (`UpdateStageRunLease` replacing `SettleLease`, with `0001_init.sql:171` relaxed so pre-`started` views store `hostres_lease_id` and R-9c terminal views are preserved). `stage_runs.lease_terminal` (`0|1`, indexed by `stage_runs_open_lease`) distinguishes confirmed `404` (`1`, excluded from `OpenLeases`) from unmapped future hostres states (`0`).
+  - (4) **Collector precedence & sandbox attribution:** decided in steps 8–9 (`0008-worker`, `0009-claude-runner`) and step 10 (`0010-permissions-realproc`); any change to `FR-58` must be an explicit amendment in step 10.
+- Why: closes hazard 1, hazard 7 (`OpenLeases`, `AdvanceHostresCursor`, `ResetHostresHistory`, `SettleLease`, `stage_runs_open_lease`), and both lease-ownership gaps caught in `trap-hunt-verify.md` (reset finality on crash, session retirement after submit resolves) while preserving X-2. Rejected: waiting for whole `start_job` (violates X-2); dropping `'unknown'` from `OpenLeases` without distinguishing 404 from unmapped states.
+- Source: [ADR-0006 §1.2–§1.4, §3 (SQL-1–SQL-5)](adr/0006-f3-hardening-and-ownership.md), `plan/trap-hunt-verify.md` (#1, #7, #8, missed #1–#2)
+- Status: pending implementation (H2, steps 5, 6, 7, 8, 9, 10, 14)
+
+### D-114 Single-owner scheduling, transactional intake, and unified wait evaluation
+- Date: 2026-11-28 · Decided by: H1 hardening amendment (D-113 read/apply rule)
+- Decision:
+  - (1) Each scheduling iteration wraps `readSnapshot(now) → core/queue.Evaluate(snap) → apply decisions[0]` in one `BEGIN IMMEDIATE` transaction, looping in-place with the same `now` until idle before `NextDeadline(now)` (no multi-decision buffering across transactions).
+  - (2) Intake validation (aliases, declaration/repo/role checks, `submit_sha256` idempotency, and `reject_if_paused`) runs atomically inside the `task.submitted` `BEGIN IMMEDIATE` transaction.
+  - (3) One pure `core/queue.Evaluate(snap) → (*Decision, WaitMap)` serves both the engine loop and `/v1` read endpoints (`GET /v1/queue`, `GET /v1/tasks/{id}`) inside one `store.ReadTx` (`BEGIN DEFERRED`) snapshot; `hostres_wait` stays a live pass-through from `leases` (never fabricated from `lease_json`).
+  - (4) Startup checks referential integrity of active tasks' `role`, `repos[]`, and pinned retry `account_id` against loaded config (refusing startup if removed; `enabled: false` stays visible as `account_busy`).
+- Why: removes the snapshot-to-apply gap for global invariants (`pause`, `agent_slots`, `account.max_concurrent`), the `reject_if_paused` TOCTOU race, torn multi-query reads, and scheduler-vs-read wait drift (hazards 3, 9, 12; D-113).
+- Source: [ADR-0006 §1.1](adr/0006-f3-hardening-and-ownership.md), `plan/trap-hunt-verify.md` (#3, #9, #12)
+- Status: pending implementation (steps 4, 5, 6, 12)
+
 ### D-113 Design reviews check every read/apply boundary; two rounds of one class stop the patching
 - Date: 2026-11-28 · Decided by: Dima
 - Decision:
