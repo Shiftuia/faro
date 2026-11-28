@@ -97,4 +97,26 @@ func TestEvaluateFailClosedAndEdgeCases(t *testing.T) {
 			t.Fatalf("expected switch.set expiry first, got %+v", d)
 		}
 	})
+
+	t.Run("malformed runs return deterministic error by sorted run id", func(t *testing.T) {
+		idA := contract.UUID("0193a1b2-0000-7000-8000-000000000041")
+		idB := contract.UUID("0193a1b2-0000-7000-8000-000000000042")
+		s := Snapshot{
+			Now:    "2026-11-26T00:01:00Z",
+			Config: baseConfig(),
+			Runs: map[contract.UUID]Run{
+				idA: {Kind: contract.StageKind("bad_a"), State: contract.ActiveStageRunStateWaiting},
+				idB: {Kind: contract.StageKind("bad_b"), State: contract.ActiveStageRunStateWaiting},
+			},
+		}
+		for range 32 {
+			d, _, err := Evaluate(s)
+			if err == nil || d != nil {
+				t.Fatalf("expected error, got d=%+v err=%v", d, err)
+			}
+			if err.Error() != "queue: unknown stage kind bad_a" {
+				t.Fatalf("expected deterministic error for idA, got %q", err.Error())
+			}
+		}
+	})
 }

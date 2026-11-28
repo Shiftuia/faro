@@ -129,6 +129,13 @@ func applySwitchSet(s State, in task.Input, inTS time.Time, p contract.EventPayl
 	}
 
 	if activeIdx >= 0 {
+		activeCreatedTS, err := parseUTC(s.Switches[activeIdx].CreatedAt)
+		if err != nil {
+			return Output{}, err
+		}
+		if inTS.Before(activeCreatedTS) {
+			return reject(s, in, ids, contract.RejectReasonInvalidTransition, "switch replacement predates active switch creation"), nil
+		}
 		s.Switches[activeIdx].SupersededAt = ptr(in.Event.Ts)
 	}
 	s.Switches = append(s.Switches, Switch{

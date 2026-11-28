@@ -26,9 +26,9 @@ func resolveExecuteCandidates(cfg contract.Config, t Task) ([]contract.Candidate
 			return []contract.Candidate{*rb.DefaultModel}, contract.RouteSourceRoleDefault, nil
 		}
 	}
-	row, ok := matchRoutingRow(cfg.Routing.Table, t.WorkType, t.Stage, t.Tier)
-	if !ok {
-		return nil, "", errors.New("queue: no matching routing row")
+	row, err := matchRoutingRow(cfg.Routing.Table, t.WorkType, t.Stage, t.Tier)
+	if err != nil {
+		return nil, "", err
 	}
 	return row.Candidates, contract.RouteSourceRoutingTable, nil
 }
@@ -37,10 +37,10 @@ func matchRoutingRow(
 	table []contract.ConfigRoutingTableElem,
 	workType, stage contract.Key,
 	tier contract.Tier,
-) (contract.ConfigRoutingTableElem, bool) {
+) (contract.ConfigRoutingTableElem, error) {
 	var best contract.ConfigRoutingTableElem
 	bestCount := -1
-	bestMask := -1
+	tied := false
 	for _, row := range table {
 		wExact, wMatch := matchKeyField(row.WorkType, string(workType))
 		sExact, sMatch := matchKeyField(row.Stage, string(stage))
@@ -49,14 +49,21 @@ func matchRoutingRow(
 			continue
 		}
 		count := wExact + sExact + tExact
-		mask := (wExact << 2) | (sExact << 1) | tExact
-		if count > bestCount || (count == bestCount && mask > bestMask) {
+		if count > bestCount {
 			best = row
 			bestCount = count
-			bestMask = mask
+			tied = false
+		} else if count == bestCount {
+			tied = true
 		}
 	}
-	return best, bestCount >= 0
+	if bestCount < 0 {
+		return contract.ConfigRoutingTableElem{}, errors.New("queue: no matching routing row")
+	}
+	if tied {
+		return contract.ConfigRoutingTableElem{}, errors.New("queue: ambiguous routing table match")
+	}
+	return best, nil
 }
 
 func matchKeyField(pattern, value string) (exact int, matched bool) {
@@ -97,6 +104,9 @@ func resolveExecuteRoute(
 		}
 		routeCopy := *r.Route
 		return &routeCopy, nil, []routeOption{opt}, nil
+	}
+	if r.RetryAfter != nil {
+		return nil, nil, nil, errors.New("queue: waiting execute backoff retry missing pinned route")
 	}
 
 	candidates, source, err := resolveExecuteCandidates(cfg, r.Task)

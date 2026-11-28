@@ -27,6 +27,8 @@ components:
     in: core/queue
   notify:
     in: notify
+  engine:
+    in: engine
   worktype:
     in: worktype
   contractgen:
@@ -61,6 +63,13 @@ deps:
   notify:
     mayDependOn:
       - contract
+  engine:
+    mayDependOn:
+      - contract
+      - coreTask
+      - coreOps
+      - coreQueue
+      - notify
   worktype:
     mayDependOn:
       - contract

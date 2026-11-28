@@ -275,8 +275,14 @@ func parseGates(in []GateDeadline) ([]parsedGate, error) {
 }
 
 func parseRuns(in map[contract.UUID]Run) ([]indexedRun, error) {
+	ids := make([]contract.UUID, 0, len(in))
+	for runID := range in {
+		ids = append(ids, runID)
+	}
+	slices.Sort(ids)
 	out := make([]indexedRun, 0, len(in))
-	for runID, r := range in {
+	for _, runID := range ids {
+		r := in[runID]
 		if !validStageKind(r.Kind) {
 			return nil, errors.New("queue: unknown stage kind " + string(r.Kind))
 		}
@@ -328,6 +334,8 @@ func validateRunFields(r Run) error {
 			}
 		} else if r.State != contract.ActiveStageRunStateWaiting {
 			return errors.New("queue: active non-waiting execute run missing route")
+		} else if r.RetryAfter != nil {
+			return errors.New("queue: waiting execute backoff retry missing pinned route")
 		}
 	case contract.StageKindDeliver:
 		if r.Route != nil {
