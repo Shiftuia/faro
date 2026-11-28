@@ -242,13 +242,40 @@ func TestR41GeneratorReadsStructureNotProse(t *testing.T) {
 		t.Skip("runs make contracts in copies of the tree; skipped with -short")
 	}
 	gateKinds(t) // the structured members must exist before they can be edited
-	base := generatedCode(t, readFile(t, filepath.Join(contractsDir, "gate.v1.json")), true)
+	gate := readFile(t, filepath.Join(contractsDir, "gate.v1.json"))
+	base := generatedCode(t, gate, true)
+	gateMembers := rawMembers(t, gate, "gate.v1.json")
+	kindMembers := rawMembers(t, gateMembers["x-faro-gate-kinds"], "x-faro-gate-kinds")
+	optionOrder := make(map[string][]string, len(kindMembers))
+	for kind, raw := range kindMembers {
+		if options := rawMembers(t, raw, kind)["options"]; options != nil {
+			optionOrder[kind] = orderedKeys(t, options)
+		}
+	}
 	edit := func(f func(kinds map[string]any)) []byte {
 		var g map[string]any
-		if err := json.Unmarshal(readFile(t, filepath.Join(contractsDir, "gate.v1.json")), &g); err != nil {
+		if err := json.Unmarshal(gate, &g); err != nil {
 			t.Fatal(err)
 		}
-		f(g["x-faro-gate-kinds"].(map[string]any))
+		kinds := g["x-faro-gate-kinds"].(map[string]any)
+		f(kinds)
+		// JSON marshaling sorts map keys. Encode each option table in document order.
+		for kind, ids := range optionOrder {
+			members := kinds[kind].(map[string]any)
+			options := members["options"].(map[string]any)
+			var table bytes.Buffer
+			table.WriteByte('{')
+			for i, id := range ids {
+				if i > 0 {
+					table.WriteByte(',')
+				}
+				table.Write(mustJSON(t, id))
+				table.WriteByte(':')
+				table.Write(mustJSON(t, options[id]))
+			}
+			table.WriteByte('}')
+			members["options"] = json.RawMessage(table.Bytes())
+		}
 		return mustJSON(t, g)
 	}
 	opt := func(k map[string]any, kind, id string) map[string]any {

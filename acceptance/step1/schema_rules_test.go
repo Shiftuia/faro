@@ -425,27 +425,27 @@ func agentFacing(t *testing.T) []string {
 	return out
 }
 
-// TestAgentFacingProfile: every schema marked x-faro-agent-facing (Ф3: result.research) stays inside the profile,
-// and only agent outputs are marked (delivery is faro-produced, F-25). Spec: validate_contracts.py check 5;
+// TestAgentFacingProfile: each wire copy stays inside the profile, and only agent outputs are marked
+// x-faro-agent-facing (Ф3: result.research; delivery is faro-produced, F-25). Spec: validate_contracts.py check 5;
 // contracts/README.md (agent-facing profile); ADR-0003 §4.
 func TestAgentFacingProfile(t *testing.T) {
 	names := agentFacing(t)
 	if !slices.Equal(names, []string{"result.research.v1.json"}) {
 		t.Errorf("agent-facing schemas = %v, want [result.research.v1.json]", names)
 	}
-	schemas := loadSchemas(t)
 	for _, n := range names {
-		for _, e := range profileErrors(schemas[n]) {
-			t.Errorf("%s: agent-facing profile: %s", n, e)
+		wire := mustReadJSONFile(t, filepath.Join(wireDir, n))
+		for _, e := range profileErrors(wire) {
+			t.Errorf("wire/%s: agent-facing profile: %s", n, e)
 		}
 	}
 }
 
-// annotationKeywords may be dropped by the wire strip; every other keyword is kept exactly.
-var annotationKeywords = []string{"description", "title", "$comment", "examples", "$schema", "$id", "deprecated", "readOnly", "writeOnly"}
+// The wire strip may drop annotations and string length keywords (H2-AC-10).
+var wireOmittableKeywords = []string{"description", "title", "$comment", "examples", "$schema", "$id", "deprecated", "readOnly", "writeOnly", "minLength", "maxLength"}
 
-// wireDiff compares a wire copy with its source: the wire copy is the source with some annotation keywords (and every
-// x-* keyword) removed, and nothing added or changed. mapLevel is true for the member maps of properties and $defs.
+// wireDiff compares a wire copy with its source. It allows the wire strip to drop x-* keywords and the listed
+// omissions, and checks that the remaining keywords are unchanged. mapLevel is true for properties and $defs maps.
 func wireDiff(src, wire any, ptr string, mapLevel bool) []string {
 	s, w := object(src), object(wire)
 	if s == nil || w == nil {
@@ -464,6 +464,11 @@ func wireDiff(src, wire any, ptr string, mapLevel bool) []string {
 		}
 		return errs
 	}
+	if s["minLength"] != nil || s["maxLength"] != nil {
+		if description, _ := w["description"].(string); description == "" {
+			errs = append(errs, ptrOrRoot(ptr)+": wire description missing for length bounds")
+		}
+	}
 	for _, k := range slices.Sorted(maps.Keys(w)) {
 		if _, ok := s[k]; !ok {
 			errs = append(errs, ptrOrRoot(ptr)+": keyword "+k+" is not in the source")
@@ -475,7 +480,7 @@ func wireDiff(src, wire any, ptr string, mapLevel bool) []string {
 	for _, k := range slices.Sorted(maps.Keys(s)) {
 		wv, kept := w[k]
 		if !kept {
-			if !strings.HasPrefix(k, "x-") && !slices.Contains(annotationKeywords, k) {
+			if !strings.HasPrefix(k, "x-") && !slices.Contains(wireOmittableKeywords, k) {
 				errs = append(errs, ptrOrRoot(ptr)+": drops keyword "+k)
 			}
 			continue
@@ -505,8 +510,9 @@ func wireDiff(src, wire any, ptr string, mapLevel bool) []string {
 }
 
 // TestWireCopies: `make contracts` writes contracts/wire/<file> for exactly the agent-facing schemas; each wire copy
-// is its source minus annotations (no x-faro-*), stays inside the agent-facing profile, compiles with a refusing
-// regexp engine, accepts every valid example of the source and rejects the invalid ones that the profile can express
+// preserves source constraints except for string length bounds carried in descriptions, stays inside the agent-facing
+// profile, compiles with a refusing regexp engine, accepts every valid example of the source and rejects invalid examples
+// that the profile can express
 // (result.research.bad-status). Spec: brief f3-01a ("the wire copy of result.research"); contracts/README.md
 // (agent-facing profile); ADR-0003 §4; ADR-0004 (claude --json-schema).
 func TestWireCopies(t *testing.T) {
