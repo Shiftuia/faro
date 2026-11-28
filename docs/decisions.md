@@ -6,6 +6,28 @@ Rule: every new decision gets a D-NNN entry here in the same commit (AGENTS.md).
 
 ## Ф3 implementation (2026-11-27)
 
+### D-121 H1b design fix: unified write-API request identity, matched live `hostres_wait`, `account_disabled` wait, H2 contract alignments, and G-2b/R-11 disposition
+- Date: 2026-11-28 · Decided by: H1b design fix (closing review 0016, `plan/f3-h1b-design-fix.md`)
+- Decision:
+  - (1) **One request identity across all 4 write endpoints (amends D-119):** after schema syntax validation (`422`, consumes no key), `POST /v1/tasks`, `POST /v1/tasks/{id}/cancel`, `POST /v1/gates/{id}/answer`, and `POST /v1/switches` all execute the same `EventByIdempotencyKey(actor_kind, actor_id, idempotency_key)` lookup inside `BEGIN IMMEDIATE` **before** applying current admission rules (`reject_if_paused`) or choosing a replay response. Cross-endpoint key reuse (`existing.kind != endpoint_kind`, e.g. `switch.set` K followed by `task.submitted` K) returns `409 idempotency_conflict` without hitting `events_actor_idem`. Same-endpoint `task.submitted` replay compares `submit_sha256` and returns `200` regardless of a later pause. `event.rejected(unknown_entity)` maps to `404 unknown_task` on `task.cancelled` and `404 not_found` on `gate.answered` (matching existing `api-write.v1` `x-faro-http-status`).
+  - (2) **Matched read-side live `hostres_wait` (amends D-114):** in step 12, `/v1` read endpoints attach a live `hostres_wait` sample from `leases` only when it is present, queued, and its `(lease_id, history_gen)` matches the `store.ReadTx` SQLite row's `hostres_lease_id` and snapshot `history_gen` (and `lease_gen` when non-null); otherwise omit the live detail (`wait.hostres = null`, keeping `wait.kind = "hostres_queued"`).
+  - (3) **Disabled pinned account on retry — Default (c) (amends D-114):** keep `config.v1` `x-faro-loader-rules` unchanged so disabling the sole enabled account for a candidate CLI still fails startup. When config is valid (another enabled account exists for that CLI) and a pinned retry's `account_id` has `enabled: false`, the retry keeps its pin (FR-34, D-102) and waits with `wait.kind = "account_disabled"` and `wait.account_id = <pinned account_id>` (contract addition to `contracts/api-read.v1.json` in H2, evaluated in step 4, exposed in step 12).
+  - (4) **H2 contract alignments (amends D-116, D-118):** H2 aligns `contracts/command.v1.json` (`not_before`) with `outbox` `CHECK` to permit `not_before` on `run_maintenance` and `send_notification`; `core/task` canonicalises every emitted timestamp (copied `in.Event.Ts`/payload timestamps and computed `deadline`/`retry_after`) to 30-char UTC and H2 pins a whole-second wire input through `core/task.Apply` → `0001_init.sql` (keeping `acceptance/step3/review0012_persistence_test.go` green).
+  - (5) **Scenario dispositions:** keep **G-2b** in step 8 as the late external-job / pre-fence unit-start defense-in-depth case (local fence prevents in-process spawn after stop on the normal path); keep **R-11** stale-input rejection (`expires_set_seq` superseded → `event.rejected(invalid_transition)`) at the step-4 `core/ops` boundary (single `BEGIN IMMEDIATE` prevents interleaving on the normal engine path in step 6).
+- Why: closes review 0016's reproduced cross-endpoint `events_actor_idem` collision, missing `unknown_entity` HTTP mapping, torn live `hostres_wait` attachment, ambiguous `account_busy` for disabled pins, H2 contract/test mismatches, and G-2b/R-11 scenario drift.
+- Source: [ADR-0006 §1.1, §1.4, §2 (H-1, H-5, H-7), §3 (SQL-9, SQL-10)](adr/0006-f3-hardening-and-ownership.md), `docs/reviews/0016-f3-h1-design-review.md`, `plan/f3-h1b-design-fix.md`
+- Status: pending implementation (H2, steps 4, 5, 6, 8, 12)
+
+### D-120 H1b design fix: live worker submit/spawn reconciliation, lease-reconciliation-gated session retirement, and typed `observation_kind` lease finality
+- Date: 2026-11-28 · Decided by: H1b design fix (closing review 0016, `plan/f3-h1b-design-fix.md`)
+- Decision:
+  - (1) **Live worker attempt owns reconciliation of its own submit & spawn (amends D-115):** after writing `lease.json {S, C}`, if hostres commits a grant and drops the reply while Faro stays up, the live `start_job` attempt reconciles `{S, C}` itself (replay in current `S`, or `GET /v1/sessions/S/lease?request_id=C` in ended `S`) until it resumes (writes `L` or resubmits in `S2` on `404`), hands off to `stop_job`, or records a recoverable failure (`started(L)` + `ended(failed: lease_lost)` or `ended(failed: unreconciled)`). Likewise, a `StartTransientUnit` timeout or ambiguous D-Bus reply reconciles both the lease and any in-flight systemd start job/unit until inactive before emitting `stage_run.ended` (preserving X-2 and X-3; exit 77 alone does not prove inactivity). Step 8 pins both lost-reply cases with Faro still running (`G-1i`, `G-2g`).
+  - (2) **Session retirement gated on reconciled lease state (amends D-115):** `stage_run.ended` alone never releases a `(S, stage_run_id)` session reference. Release requires a durably reconciled lease state — terminal (`hostres_lease_id IS NOT NULL AND lease_terminal = 1`) or confirmed absent (`404 unknown_lease` on ended `S` durably recorded) — in the current `history_gen`. The restart scan inspects SQLite `OpenLeases` and every run directory's `lease.json`, **including terminal runs** whose lease is still unreconciled (`core/task` accepts first `stage_run.lease_observed` on an unreconciled terminal run with `started_at IS NULL && hostres_lease_id IS NULL`), and GC (FR-83) keeps a terminal run's `run_dir`/`lease.json` until reconciled.
+  - (3) **Lease finality from typed event evidence — Default (a) (amends D-115, contract change in H2):** `contracts/event.v1.json#/$defs/payload/stage_run_lease_observed` adds required enum `observation_kind: "view" | "not_found"` (`not_found` requires `lease.state = "unknown"`, `end_reason = null`, `usage = null`; key `lease:<gen>:<id>:not_found`). `stage_runs.lease_terminal` (`0|1`, `CHECK (lease_terminal = 0 OR lease_json IS NOT NULL)`) is a pure projection derived solely by `core/task.Apply` from `(lease, observation_kind)` (`view` + `unknown` → `0`; `not_found` + `unknown` → `1`; `view` + terminal state → `1`), never set by hand, and atomically persisted with `(hostres_lease_id, hostres_session_id, lease_json, lease_gen, lease_rev, lease_terminal)` via `UpdateStageRunLease`. Event replay reproduces both `unknown` cases and R-9c terminal preservation deterministically.
+- Why: closes review 0016's realistic blocker (lost submit reply stranding `dispatched` while Faro stays up, and late systemd job after `StartTransientUnit` timeout), closes the `unreconciled`-terminal session secret retirement leak, and eliminates split ownership of `lease_terminal` by construction (D-113).
+- Source: [ADR-0006 §1.2–§1.3, §3 (SQL-1, SQL-4)](adr/0006-f3-hardening-and-ownership.md), `docs/reviews/0016-f3-h1-design-review.md`, `plan/f3-h1b-design-fix.md`
+- Status: pending implementation (H2, steps 5, 6, 7, 8, 13, 14)
+
 ### D-119 Atomic write-API idempotent replay (including rejected inputs) and bounded Cyrillic delivery slug with pre-push ref validation
 - Date: 2026-11-28 · Decided by: H1 hardening amendment (accepted defaults over `plan/trap-hunt-verify.md`)
 - Decision:
@@ -14,7 +36,7 @@ Rule: every new decision gets a D-NNN entry here in the same commit (AGENTS.md).
   - (3) Vault delivery defines one pure zero-regex `slug(title)` (NFR-19): lowercase, static Russian Cyrillic (`а–я`, `ё`) → lowercase ASCII transliteration, keep `[a-z0-9]`, collapse other runs to single `-`, trim `-`, cap at 64 ASCII chars, fallback `"note"`. Before writing `intent.json`, committing, or pushing, the worker validates candidate `ref` (`<= 471` UTF-8 chars per D-110, valid `rel_path`/`AgentText`) and front-matter: invalid `ref` fails locally `failed(invalid_output)` with zero remote mutation; invalid front-matter returns `delivery.v1 rejected(front_matter_invalid)`; malformed `faro-contract.toml` fails `failed(protocol_error)`.
 - Why: closes hazards 10 and 11 — prevents silent wrong-payload replays, bogus `200` on rejected writes, empty Cyrillic slugs, and remote pushes that fail `delivery.v1` `ref` length checks after landing.
 - Source: [ADR-0006 §2 (H-7, H-8), §3 (SQL-9)](adr/0006-f3-hardening-and-ownership.md), `plan/f3-h1-ownership-design.md`, `plan/trap-hunt-verify.md` (#10, #11)
-- Status: pending implementation (H2, steps 5, 6, 11)
+- Status: amended by D-121 (unified actor+key lookup across all write endpoints, `unknown_entity` → 404); pending implementation (H2, steps 5, 6, 11)
 
 ### D-118 Startup outbox requeue, pending-only dispatch/claim, and unconditional `command.finished`-anchored maintenance cadence
 - Date: 2026-11-28 · Decided by: H1 hardening amendment (accepted defaults over `plan/trap-hunt-verify.md`)
@@ -24,7 +46,7 @@ Rule: every new decision gets a D-NNN entry here in the same commit (AGENTS.md).
   - (3) `run_maintenance` anchors `not_before = ts + gc_every_s|backup_every_s` on `command.finished.ts` (aligning `config.v1.json:578` to ADR-0001 §3 and `event.v1.json:1415`), unconditionally reschedules `trigger = 'schedule'` rows on both `ok: true` and `ok: false`, filters `OpenMaintenance` by `trigger = 'schedule'`, and enforces one open scheduled row per maintenance kind via partial unique index `outbox_open_scheduled_maint`.
 - Why: closes hazard 4 — removes `LIMIT` starvation and live-command re-claim (`stale_attempt`) caused by overloading `dispatched`, and prevents failed GC/backups from stopping maintenance permanently.
 - Source: [ADR-0006 §2 (H-5, H-6), §3 (SQL-6, SQL-10)](adr/0006-f3-hardening-and-ownership.md), `plan/f3-h1-ownership-design.md`, `plan/trap-hunt-verify.md` (#4)
-- Status: pending implementation (H2, steps 4, 5, 6, 13)
+- Status: amended by D-121 (`command.v1` `not_before` alignment); pending implementation (H2, steps 4, 5, 6, 13)
 
 ### D-117 `agent_slots` drain-down override semantics (FR-23), contract-generated resource profiles, and `temp_root` ownership
 - Date: 2026-11-28 · Decided by: H1 hardening amendment (accepted defaults over `plan/trap-hunt-verify.md`)
@@ -43,7 +65,7 @@ Rule: every new decision gets a D-NNN entry here in the same commit (AGENTS.md).
   - (2) `invocations.cost_usd` changes from `REAL` to nullable `TEXT` storing canonical non-negative `contract.Decimal` literals (with non-negative length/sign `CHECK`); SQLite never runs `sum(cost_usd)` or float64 math, and Go sums raw decimal strings with exact decimal arithmetic.
 - Why: closes hazard 6 (ASCII `'.' < 'Z'` breaking sub-second lexical comparisons across all 9 queries, not only `NextDeadline`) and hazard 2 (`REAL` silently violating D-085 / ADR-0005 exact `contract.Decimal` preservation).
 - Source: [ADR-0006 §2 (H-1, H-2), §3 (SQL-7, SQL-8)](adr/0006-f3-hardening-and-ownership.md), `plan/trap-hunt-verify.md` (#2, #6)
-- Status: pending implementation (H2, steps 5, 12)
+- Status: amended by D-121 (whole-second wire input pinned through `core/task` → `0001_init.sql`); pending implementation (H2, steps 5, 12)
 
 ### D-115 Worker submit/spawn fence (X-2 preserving) and single-coordinator `leases` ownership with crash-final resets
 - Date: 2026-11-28 · Decided by: H1 hardening amendment (Codex verify rules over `plan/trap-hunt.md`)
@@ -54,7 +76,7 @@ Rule: every new decision gets a D-NNN entry here in the same commit (AGENTS.md).
   - (4) **Collector precedence & sandbox attribution:** decided in steps 8–9 (`0008-worker`, `0009-claude-runner`) and step 10 (`0010-permissions-realproc`); any change to `FR-58` must be an explicit amendment in step 10.
 - Why: closes hazard 1, hazard 7 (`OpenLeases`, `AdvanceHostresCursor`, `ResetHostresHistory`, `SettleLease`, `stage_runs_open_lease`), and both lease-ownership gaps caught in `trap-hunt-verify.md` (reset finality on crash, session retirement after submit resolves) while preserving X-2. Rejected: waiting for whole `start_job` (violates X-2); dropping `'unknown'` from `OpenLeases` without distinguishing 404 from unmapped states.
 - Source: [ADR-0006 §1.2–§1.4, §3 (SQL-1–SQL-5)](adr/0006-f3-hardening-and-ownership.md), `plan/trap-hunt-verify.md` (#1, #7, #8, missed #1–#2)
-- Status: pending implementation (H2, steps 5, 6, 7, 8, 9, 10, 14)
+- Status: amended by D-120 (live worker submit/spawn reconciliation, lease-reconciliation-gated session retirement, typed `observation_kind`); pending implementation (H2, steps 5, 6, 7, 8, 9, 10, 13, 14)
 
 ### D-114 Single-owner scheduling, transactional intake, and unified wait evaluation
 - Date: 2026-11-28 · Decided by: H1 hardening amendment (D-113 read/apply rule)
@@ -65,7 +87,7 @@ Rule: every new decision gets a D-NNN entry here in the same commit (AGENTS.md).
   - (4) Startup checks referential integrity of active tasks' `role`, `repos[]`, and pinned retry `account_id` against loaded config (refusing startup if removed; `enabled: false` stays visible as `account_busy`).
 - Why: removes the snapshot-to-apply gap for global invariants (`pause`, `agent_slots`, `account.max_concurrent`), the `reject_if_paused` TOCTOU race, torn multi-query reads, and scheduler-vs-read wait drift (hazards 3, 9, 12; D-113).
 - Source: [ADR-0006 §1.1](adr/0006-f3-hardening-and-ownership.md), `plan/trap-hunt-verify.md` (#3, #9, #12)
-- Status: pending implementation (steps 4, 5, 6, 12)
+- Status: amended by D-121 (matched live `hostres_wait`, `account_disabled` wait + preserved loader rule, intake replay before `reject_if_paused`); pending implementation (H2, steps 4, 5, 6, 12)
 
 ### D-113 Design reviews check every read/apply boundary; two rounds of one class stop the patching
 - Date: 2026-11-28 · Decided by: Dima
