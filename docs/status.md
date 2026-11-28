@@ -34,6 +34,7 @@ Outside the 14 steps: the HQ read-only tasks panel (HQ repo, after step 12) and 
 - hostres prerequisites: H1 is done, and step 1 is pinned to hostres `9b0b43d`. H3 gates step 7, H4 gates step 8, and H5 gates steps 10 and 14. hostres tracks their state in its own `f2-step4` review.
 
 ## Next
+0. Carry-overs from verification 0015 (accepted at merge by Dima, 28.11, under D-112): move option-id uniqueness and default membership into the agent-constraint table; express the three length bounds as schema keywords in the full `contracts/result.research.v1.json`; register the 0015 exotic (a stored `continue research` result under a non-shipped graph).
 1. Carry-overs from review 0009 go into the next step that touches contracts (step 4):
    - lower `maximum` to 9007199254740991 in `work-type.v1` `version` and in `common.v1` `work_type_ref.version`, add the matching db CHECK and an invalid example;
    - nits N1–N4;

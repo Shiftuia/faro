@@ -6,6 +6,17 @@ Rule: every new decision gets a D-NNN entry here in the same commit (AGENTS.md).
 
 ## Ф3 implementation (2026-11-27)
 
+### D-112 Stopping rule for review rounds; critical steps merge after a Codex verdict or Dima's explicit acceptance
+- Date: 2026-11-28 · Decided by: Dima
+- Decision:
+  - (1) If a fix round is followed by a verification that finds only `exotic` findings with no silent corruption, the findings go to `docs/exotic-failures.md` and the step merges. Another round is not run.
+  - (2) Critical steps merge only after an `accept` from a Codex review. Dima may accept explicitly instead; step 3 merged this way after verification 0015, which found loud failures only, and its residuals moved to status Next.
+  - (3) Roles: Codex writes the tests and reviews; Gemini writes the code, or Codex does when Gemini is unavailable. Codex never reviews code that Codex wrote.
+- Why: step 3 went through five verification rounds (0010–0015), and each round produced narrower findings. The rule stops the tail while keeping silent defects blocking.
+- Source: chat with Dima, 2026-11-28
+- Status: active
+
+
 ### D-111 Step 3l one-table parity: agent-supplied value constraints generate both core validators and wire descriptions
 - Date: 2026-11-27 · Decided by: orchestrator amendment to `plan/f3-03l-fix.md` (implemented on `f3-step3-fix`)
 - Decision: The agent-facing wire schema profile (ADR-0003 §4, NFR-19) forbids `minLength`, `maxLength`, `pattern`, `not`, and custom formats, so core's value constraints cannot be expressed as JSON Schema keywords in `contracts/wire/`. Instead, `internal/contractgen/agent_constraints.go` holds one table (`researchAgentFieldConstraints`, cross-checked against `gate.v1` and `common.v1`) for every non-enum agent-supplied string field of `result.research.v1` (control-character policy, key rule, Unicode rune length bounds, reserved fixed gate option IDs, and `default_option` rule). From that single table, `make contracts` generates both (1) `core/task/research_constraints_gen.go` (used exclusively by `validateResearchResultBody` and `parseDecisionQuestion`, with no hand-written value checks outside the table) and (2) the field descriptions in `contracts/wire/result.research.v1.json` (mirrored in `contracts/result.research.v1.json` so `TestWireCopies` stays exact). Violations remain loud `invalid_output` failures (D-107). Review 0014's three exotic findings are registered as `X-12`..`X-14` without bespoke fixes, and `NextDeadline` sub-second ordering is queued in `docs/status.md` for step 4.
