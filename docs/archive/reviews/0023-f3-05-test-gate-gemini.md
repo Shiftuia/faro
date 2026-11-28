@@ -1,0 +1,79 @@
+> Historical, not authoritative. Step-5 cross-family test gate by Gemini 4 Neon, 28.11.
+
+# Step 5 Cross-Family Test Gate (D-096)
+
+Reviewed `acceptance/step5/` (`3c5dea1`) against `plan/f3-05a-acceptance.md`, `docs/SPEC.md`, `docs/ARCHITECTURE.md`, `docs/INVARIANTS.md`, `docs/status.md` (Next item 2), `contracts/config.v1.json`, `db/migrations/0001_init.sql`, `db/queries/{queue,read_api}.sql`, and decisions D-113, D-122, and D-123.
+
+---
+
+## Direct Answers
+
+### 1. Missing step-5 behaviour
+- **Timestamp codec coverage stops short of `ClaimCommandAttempt` (and other write-side timestamp queries):** `store_test.go:177` passes a wire timestamp (`wireHalf`) to `ClaimCommandAttempt`, and `db/queries/queue.sql` has 5 more `sqlc.arg(now)` write queries (`CloseRunCommands`, `InitHostresCursor`, `AdvanceHostresCursor`, `ResetHostresHistory`, `MarkHostresRescanComplete`), but `rejectTimestampArguments` (`timestamps_test.go:142-174`) tests only the 8 parameterized read/queue comparing queries. Invalid timestamps on 0-row `ClaimCommandAttempt` (where SQLite `CHECK` does not fire) and codec bypass on `ClaimCommandAttempt` go untested.
+- **Unpinned waiting retries and corrupt retry state in `CheckStartup` (`integrity_test.go:75-104`):** `TestStartupRetryPins` tests only route-pinned retries (`retry_after` backoff and `resumed_from` resume). It omits:
+  - an **unpinned** waiting retry after a failed run on a retired/removed account (fresh session-loss attempt or post-`failure`-gate retry, which MUST succeed per `docs/SPEC.md` §4.1 and D-102);
+  - a **corrupt** backoff waiting retry (`retry_after IS NOT NULL` with no predecessor or predecessor missing `account_id`, which must fail closed per NFR-4 / `X-9`);
+  - an active task whose configured role remains in `cfg.Roles` but no longer lists the task's work type in `work_types`.
+- **Work-type loading & `config.v1` / `common.v1` semantic rules (`config_test.go`):**
+  - `FR-11` / `FR-13`: `config_test.go:15` always points `work_types_dir` at `../../config/work-types`. Neither loading a custom valid work type from a temp dir, rejecting a malformed work-type declaration in `work_types_dir`, nor rejecting an unknown work type in `[roles.<id>].work_types` is tested.
+  - `config.v1` / `common.v1` semantic rules not enforced by JSON Schema alone (due to NFR-19's regex ban): duplicate `routing.accounts[].id` (which crashes `core/queue.Evaluate` later), duplicate `repos[].id`, duplicate `clients[].name`, non-absolute or uncleaned `abs_path`, whitespace/control chars in `key`, non-lowercase-hex `clients[].token_sha256`, TOML floats for integer fields (`agent_slots = 1.5`), and explicit empty tables on nullable fields (`http_listen = {}`).
+  - `FR-31` routing edge cases: wildcard work type with unknown stage (`routeRow("*", "missing", "*")`), specificity-2 overlap (`research/execute/*` + `research/*/S`), and a **disambiguated** overlap (`*/*/*` + `research/*/*` + `*/execute/*` + `research/execute/*`, valid under `core/queue` Finding 2 and `README.md:14`).
+- **Fail-closed `role.yaml` validation & no-aliasing (`roles_test.go`):**
+  - `manifest` uses `../shared/charter.md` (line 20), proving parent traversal is supported, but `TestRoleManifestValidationAtLoad` never tests a path escaping the repo root (`../../../etc/passwd` or `/etc/passwd`).
+  - Missing NFR-4 / FR-19 manifest rejections: unknown YAML keys (`extra: 1`), non-active `status` (e.g. `deprecated`), empty `instructions: []`.
+  - Missing D-096 no-aliasing check: `TestRolesAtAppliedCommit` calls `pinned.For("dev", "research")` twice (`role` at line 81, `oldRole` at line 110) without mutating `role.Instructions` or `role.Bridge` slices/pointers in between.
+  - `skillsRepo` (lines 48-54) creates `skills.yaml` and `shared/research-notes/SKILL.md` for `skills: [research-notes]`, but no test asserts whether unknown/missing skills fail `roles.Load` or are deferred to step 8/9.
+- **Minor `CanonicalTS` boundaries (`timestamps_test.go:11-35`):** lowercase `t`/`z` (D-083), trailing dot (`2026-11-26T00:00:00.Z`), leap second (`23:59:60Z`), non-UTC offset (`+02:00`), and leading/trailing whitespace are not tested.
+
+### 2. Tests that contradict the specs, or force more API/mechanism than needed (D-122)
+- **No direct spec contradictions found** in the existing assertions; every active assertion aligns with `SPEC.md`, `ARCHITECTURE.md`, `INVARIANTS.md`, and D-113/D-116/D-123.
+- **D-122 mechanism over-constraint in `TestSoleTimestampCodec` (`codec_test.go:21-59`):**
+  - Uses `reflect`, `runtime.FuncForPC`, `go/parser`, byte-offset AST rewriting, and a child `go test -overlay` subprocess.
+  - Hard-wires assumptions that `store.CanonicalTS` is a top-level function `func CanonicalTS(wire string) (string, error)` defined directly in `../../store/<basename>` with a named first parameter (`f.Type.Params.List[0].Names[0].Name`), ruling out a sqlc-native `type CanonicalTS string` implementing `driver.Valuer`.
+  - While the runtime overlay probe is genuinely stronger than grep, it adds nested-compilation overhead and fragility compared to either guarding unnamed params or using a simpler AST/call check over `store/*.go`.
+- **Minor type-pinning inconsistency across `store` tests:** `store_test.go:109-112` casts `string(r.ID)` / `int64(r.OpenedSeq)` to allow named `contract` types, whereas `timestamps_test.go:52,60,116` and `store_test.go:164,167` compare `ID`/`StageRunID` directly against typed `string` (forcing plain `string`, which matches sqlc), and `store_test.go:114,141` pin `sql.NullString` for `Deadline` and `NextDeadline`. Not a spec contradiction, just worth keeping in mind.
+- **Risk of overly strict routing check without a disambiguated-overlap test:** Because `TestRoutingAtLoad` rejects `research/*/*` + `*/execute/*` without also testing `research/*/*` + `*/execute/*` + `research/execute/*` as valid, an implementer could write a naive pairwise equal-specificity overlap check that contradicts `core/queue/routing.go` (`acceptance/step4/README.md` Finding 2) on disambiguated tables.
+
+### 3. False passes: tests that can pass with a wrong implementation
+1. **Unwired or stale `sqlc` bindings (`bindings_test.go:20-75`):** `TestSQLCBindings` walks the whole repo for *any* `.go` file containing `// Code generated by sqlc.` and checks method names only. An unused/orphan sqlc package alongside hand-written raw SQL in `store`, or stale generated files whose parameter lists/columns drifted from `db/queries/*.sql` (for any of the 26 unexecuted queries), still passes.
+   - *Concrete tool hazard verified against `sqlc v1.31.1` in `$TMPDIR`:* running `sqlc generate` on current `db/queries/*.sql` fails on non-ASCII UTF-8 comments in `queue.sql` (byte-offset bug) and unqualified `id`/`attempts`/`not_before`/`ts` in `ClaimCommandAttempt`/`HealthCounts`, and silently emits a **0-parameter** `InsightWaits(ctx)` when `e.ts BETWEEN sqlc.arg(from_ts) AND sqlc.arg(to_ts)` follows `e.kind IN (...)`. (`TestBoundInsightTimestamps` will catch `InsightWaits`, but `TestSQLCBindings` alone cannot catch parameter/schema drift on unexecuted queries.)
+2. **`ClaimCommandAttempt` codec bypass (`timestamps_test.go:142-174`, `codec_test.go`):** A duplicate formatter or missing validation in `ClaimCommandAttempt` passes both `TestTimestampQueriesRejectInvalidParameters` and `TestSoleTimestampCodec` because `ClaimCommandAttempt` is omitted from `rejectTimestampArguments`.
+3. **Over-eager `CheckStartup` pin check & noisy error formatting (`integrity_test.go:28-38,75-104`):**
+   - A `CheckStartup` that treats *every* waiting run with `attempt > 1` as pinned to `attempt - 1` (violating D-102 on fresh session-loss and post-gate retries) passes `TestStartupRetryPins`.
+   - A `CheckStartup` that ignores a corrupt backoff retry (`retry_after != NULL` with no predecessor, `X-9`) passes `TestStartupRetryPins`.
+   - `requireConflicts` checks only that conflicting IDs appear in `err.Error()`, never that valid/terminal IDs (`10, 11, 12, 13, 14, 20, 21, 22`) are excluded.
+4. **Hardcoded `"research"`/`"execute"` in `config.Load` (`config_test.go:13-18,92-118`):** Because every test uses `../../config/work-types`, a loader that hardcodes `"research"` and `"execute"` without ever calling `worktype.Load(cfg.WorkTypesDir)` passes all of `config_test.go`. Likewise, omitting `*/missing/*` lets a loader that skips stage validation when `work_type == "*"` pass.
+5. **Aliased slices, path escape, and permissive YAML in `roles` (`roles_test.go:81-142`):**
+   - Returning aliased `Role.Instructions` / `Role.Bridge` slices passes `TestRolesAtAppliedCommit` (no mutation between the two `pinned.For` calls).
+   - Ignoring unknown YAML keys (`yaml.Unmarshal` without `KnownFields(true)`), accepting `status: deprecated` or `instructions: []`, or failing to bound `../` paths inside the repo tree all pass `TestRoleManifestValidationAtLoad`.
+
+### 4. Whether each D-113 boundary test really uses real transactions to force the race
+All three D-113 tests use a real file-backed WAL SQLite database (`database(t)`) with two independent single-connection `*sql.DB` pools (`reader`, `writer`) and synchronous commits:
+- **`TestReadTxSnapshot` (`store_test.go:54-80`, AC-3):** **Yes.** Opens `store.ReadTx` on `reader`, executes a bound `QueuedTasks` query (establishing the WAL read snapshot), commits a new task on `writer` via a real `writeTx` while `ReadTx` is still open, executes `QueuedTasks` again inside the same `tx` and asserts 1 row (also disproving `BEGIN IMMEDIATE`, which would hit `SQLITE_BUSY`), then verifies callback error propagation, rollback/release on the 1-conn pool, and visibility of 2 rows in a fresh `ReadTx`.
+- **`TestStaleDispatchSelection` (`store_test.go:150-199`, AC-6):** **Yes.** Selects `start_job` via bound `DispatchableCommands` in a `reader` `ReadTx`, interleaves a real `writer` `writeTx` committing a `stop_job` for the same run, then executes bound `ClaimCommandAttempt` on the stale `start_job` in a subsequent `writer` `writeTx` and asserts 0 rows updated before claiming `stop_job` (1 row, canonical `dispatched_at`). *Gap:* only the `stop_job`-inserted variant is exercised on the bound method; run-state transition out of `starting`/`running` and stale `seen_attempts` races are left to raw-SQL H2 tests.
+- **`TestStartupReferencesInReadTx` (`integrity_test.go:40-73`, AC-9):** **Yes, with one qualification.** Runs `CheckStartup(ctx, snapshot, cfg)` inside `reader`'s `ReadTx`, commits 6 conflicting rows on `writer` mid-snapshot, runs `CheckStartup` again on the same `snapshot` (must still pass), then verifies a fresh `ReadTx` fails naming all 6 IDs. Because `CheckStartup` takes `*sql.Tx` rather than `*sql.DB`, single-snapshot execution is enforced by construction (matching D-113's preference).
+
+### 5. Whether the stub API in `acceptance/step5/README.md` is the simplest one that fits
+**Yes, overall it is compact and well-fitted**, with one important note on `sqlc` ergonomics:
+- `store` (6 functions: `MigrateUp`, `MigrateDown`, `ReadTx`, `CanonicalTS`, `CheckStartup`, `New`), `config` (1 function: `Load`), and `roles` (1 function `Load` + 1 method `Set.For`) are minimal and align with `docs/ARCHITECTURE.md` §1 dependency edges (`store` imports `contract` only; `roles` imports `contract` only; `config` imports `contract`, `contract/decode`, `worktype`).
+- Wrapping sqlc inside `store.Queries` (rather than exposing raw sqlc `*Params` structs) is **justified** on SQLite: `sqlc v1.31.1` generates `sql.NullString` timestamp params, `interface{}` returns for `NextDeadline` and `LastMaintenance`, and reverses `ClaimCommandAttempt`'s SQL param order (`now, id, seen_attempts`). Embedding an internal sqlc `*Queries` in `store.Queries` and shadowing only the timestamp-bearing methods (plus `NextDeadline`) keeps boilerplate minimal while avoiding coupling acceptance tests to sqlc's `*Params` struct names.
+- **One watch-out:** If `store.Queries` embeds the raw sqlc struct directly, the 5 other timestamp-writing methods (`CloseRunCommands`, `InitHostresCursor`, `AdvanceHostresCursor`, `ResetHostresHistory`, `MarkHostresRescanComplete`) must also be shadowed (or not exposed unwrapped) so steps 6–7 cannot bypass `store.CanonicalTS`.
+
+---
+
+## Ranked Findings & Simplest Fix
+
+| Rank | Severity | Area | Finding | Simplest fix |
+|---|---|---|---|---|
+| 1 | High | `timestamps_test.go`, `codec_test.go` | `ClaimCommandAttempt` takes a wire `now` in step 5's public API (`store_test.go:177`) but is omitted from `rejectTimestampArguments`, leaving codec bypass and 0-row invalid-date rejection untested. | Add `ClaimCommandAttempt(ctx, id(99), 0, bad)` (in a `writeTx`) to `rejectTimestampArguments` so both `TestTimestampQueriesRejectInvalidParameters` and `TestSoleTimestampCodec` cover it. |
+| 2 | High | `integrity_test.go` | `TestStartupRetryPins` omits unpinned waiting retries after a failed run on a retired account (risking D-102 violation) and corrupt backoff retries with missing predecessor (`X-9`); `requireConflicts` never checks harmless terminal/valid IDs are absent from `err.Error()`. | Add two subcases to `TestStartupRetryPins` (unpinned fresh/post-gate waiting retry accepted; orphan `retry_after` rejected) and assert IDs `10, 11, 12, 13, 14, 20, 21, 22` are absent from `err.Error()` in `TestStartupReferencesInReadTx`. |
+| 3 | High | `bindings_test.go` | `TestSQLCBindings` checks method names in *any* `.go` file with `// Code generated by sqlc.` — passes even if `store` doesn't import/call the sqlc package or if generated code is stale. (Also note `sqlc v1.31.1` fails on current `queue.sql` UTF-8 comments / unqualified cols and drops `InsightWaits` params under `IN (...) AND BETWEEN`, which step 5b must fix in `db/queries/*.sql`.) | Restrict `TestSQLCBindings` to `store/` or packages imported by `store/` (inspecting `store/*.go` imports via `go/parser`), so an unreferenced sqlc dump cannot pass. |
+| 4 | Medium-High | `config_test.go` | Every test uses `../../config/work-types` (hardcoding `"research"`/`"execute"` passes; FR-11 broken work-type dir and unknown `roles.<id>.work_types` untested); missing duplicate account/repo/client IDs, `abs_path`/`key`/`sha256` semantic checks, `http_listen = {}`, float-as-int, `*/missing/*`, and disambiguated routing overlap (`research/execute/*`). | Add one temp-`work_types_dir` test (custom valid work type + broken declaration + unknown role work type), duplicate account/repo ID + `abs_path`/`key` cases to `TestConfigFailsClosed`, and `*/missing/*` + disambiguated `research/execute/*` (valid) to `TestRoutingAtLoad`. |
+| 5 | Medium | `roles_test.go` | Missing path-traversal escape (`../../../etc/passwd`), unknown YAML key, inactive `status`, empty `instructions: []`, and D-096 no-aliasing mutation check between the two `pinned.For` calls; `skills.yaml` fixture is set up but untested. | Add path-escape, unknown-key, inactive-status, and empty-instructions cases to `TestRoleManifestValidationAtLoad`; mutate `role.Instructions[0]` and `role.Bridge.PermissionCeiling[0]` before `oldRole` in `TestRolesAtAppliedCommit`; clarify or add one unknown-skill case. |
+| 6 | Low-Medium | `codec_test.go`, `timestamps_test.go`, `store_test.go` | `TestSoleTimestampCodec` couples tightly to `store.CanonicalTS` AST layout via a child `go test -overlay` build; `TestCanonicalTS` misses lowercase `t`/`z`, trailing `.Z`, `23:59:60Z`, and whitespace; `TestStaleDispatchSelection` only tests the `stop_job` race on bound `ClaimCommandAttempt`. | Add the 4 missing invalid timestamp spellings to `TestCanonicalTS` and a run-state-changed subcheck to `TestStaleDispatchSelection`; keep `codec_test.go` (or simplify to a static AST check if overlay overhead is unwanted) and guard `len(Names) == 0`. |
+
+---
+
+## Verdict
+
+fix step needed
