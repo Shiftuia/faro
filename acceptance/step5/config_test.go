@@ -14,6 +14,11 @@ func toml(t *testing.T, skills string) string {
 	t.Helper()
 	workTypes, err := filepath.Abs("../../config/work-types")
 	check(t, err)
+	return configTOML(t, skills, workTypes)
+}
+
+func configTOML(t *testing.T, skills, workTypes string) string {
+	t.Helper()
 	return strings.NewReplacer("WORK_TYPES_DIR", workTypes, "SKILLS_DIR", skills).Replace(string(readFile(t, "testdata/config.toml")))
 }
 
@@ -54,9 +59,54 @@ func TestTOMLConfig(t *testing.T) {
 	}
 }
 
+func TestConfiguredWorkTypes(t *testing.T) {
+	dir := t.TempDir()
+	decl := string(readFile(t, "../../config/work-types/research.json"))
+	// Change the declaration and stage IDs while preserving their built-in kinds and output contracts.
+	decl = strings.NewReplacer(`"research"`, `"survey"`, `"research.`, `"survey.`,
+		`"id": "execute"`, `"id": "collect"`, `"entry": "execute"`, `"entry": "collect"`,
+		`"from": "execute"`, `"from": "collect"`).Replace(decl)
+	writeFile(t, filepath.Join(dir, "survey.json"), decl)
+	src := replace(t, configTOML(t, t.TempDir(), dir), `work_types = ["research"]`, `work_types = ["survey"]`) +
+		routeRow("survey", "collect", "*")
+	_, err := load(t, src)
+	check(t, err)
+	if _, err := load(t, replace(t, src, `work_types = ["survey"]`, `work_types = ["research"]`)); err == nil {
+		t.Error("accepted a role naming a work type absent from the configured directory")
+	}
+	// The selected declaration is still valid. Every other declaration must load too.
+	broken := replace(t, decl, `"name": "survey"`, `"name": "broken"`)
+	broken = strings.ReplaceAll(broken, `"survey.`, `"broken.`)
+	writeFile(t, filepath.Join(dir, "broken.json"), replace(t, broken, `"entry": "collect"`, `"entry": "missing"`))
+	if _, err := load(t, src); err == nil {
+		t.Error("accepted a declaration with a missing entry stage alongside survey.json")
+	}
+}
+
 func TestConfigFailsClosed(t *testing.T) {
 	base := toml(t, t.TempDir())
+	const client = `{name = "reader", actor = {kind = "dima", id = "dima"}, may = ["read"], token_sha256 = "%s"}`
+	token := strings.Repeat("a", 64)
+	validClient := fmt.Sprintf(client, token)
+	_, err := load(t, replace(t, base, "clients = []", "clients = ["+validClient+"]"))
+	check(t, err)
 	for _, v := range []struct{ name, old, new string }{
+		{"float slots", "agent_slots = 1", "agent_slots = 1.5"},
+		{"empty listener", `http_listen = {host = "localhost", port = 9100}`, "http_listen = {}"},
+		{"duplicate account ID", "[[routing.table]]", strings.Replace(disabledAccount, `id = "retired"`, `id = "spare"`, 1) + "\n[[routing.table]]"},
+		{"duplicate repo ID", "[agent_skills]", `[[repos]]
+id = "primary"
+path = "/faro/other"
+remote = "/faro/other-remote"
+main_branch = "main"
+
+[agent_skills]`},
+		{"duplicate client name", "clients = []", "clients = [" + validClient + "," + fmt.Sprintf(client, strings.Repeat("b", 64)) + "]"},
+		{"uppercase token digest", "clients = []", "clients = [" + fmt.Sprintf(client, strings.ToUpper(token)) + "]"},
+		{"relative path", `data_dir = "/faro/data"`, `data_dir = "data"`},
+		{"unclean path", `data_dir = "/faro/data"`, `data_dir = "/faro/../data"`},
+		{"space in key", `main_branch = "main"`, `main_branch = "main branch"`},
+		{"control in key", `main_branch = "main"`, `main_branch = "main\u0007"`},
 		{"unknown root", "config_version = 1", "config_version = 1\nunknown = 1"},
 		{"unknown nested", "agent_slots = 1", "agent_slots = 1\nagent_slot = 1"},
 		{"unknown account key", "enabled = true", "enabled = true\nenable = true"},
@@ -102,6 +152,9 @@ func TestRoutingAtLoad(t *testing.T) {
 		{"fallback required", replace(t, base, `work_type = "*"`, `work_type = "research"`), false},
 		{"duplicate selector", base + routeRow("*", "*", "*"), false},
 		{"equal specificity overlap", base + byWork + byStage, false},
+		{"disambiguated overlap", base + byWork + byStage + routeRow("research", "execute", "*"), true},
+		{"specificity two overlap", base + routeRow("research", "execute", "*") + routeRow("research", "*", "S"), false},
+		{"unknown wildcard stage", base + routeRow("*", "missing", "*"), false},
 		{"reversed overlap", base + byStage + byWork, false},
 		{"unknown work type", base + routeRow("missing", "*", "*"), false},
 		{"unknown stage", base + routeRow("research", "missing", "*"), false},

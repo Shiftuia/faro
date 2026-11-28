@@ -27,6 +27,8 @@ func TestCanonicalTS(t *testing.T) {
 	}
 	for _, s := range []string{"", "0000-01-01T00:00:00Z", "2026-02-30T00:00:00Z",
 		"2026-11-26T00:00:00.1234567890Z", "2026-11-26T00:00:00+00:00",
+		"2026-11-26t00:00:00Z", "2026-11-26T00:00:00z", "2026-11-26T00:00:00.Z",
+		"2026-11-26T23:59:60Z", "2026-11-26T02:00:00+02:00", " " + at, at + " ",
 		"2026-11-26T00:00:00,5Z", at + "\x00", "2026-11-26T00:00:00.abc000000Z"} {
 		if _, err := store.CanonicalTS(s); err == nil {
 			t.Errorf("accepted invalid timestamp %q", s)
@@ -100,7 +102,7 @@ func TestBoundInsightTimestamps(t *testing.T) {
 	reader, writer := database(t)
 	seedWorkType(t, writer)
 	task(t, writer, 10, "running", nil)
-	for i, ts := range []string{"2026-11-26T00:00:00.499999999Z", half, after} {
+	for i, ts := range []string{"2026-11-26T00:00:00.499999999Z", half, "2026-11-26T00:00:00.600000000Z", "2026-11-26T00:00:00.600000001Z"} {
 		n := i + 20
 		run(t, writer, n, 10, "failed", nil, ts)
 		exec(t, writer, "UPDATE stage_runs SET running_s=? WHERE id=?", n, id(n))
@@ -109,39 +111,46 @@ func TestBoundInsightTimestamps(t *testing.T) {
 	}
 	check(t, store.ReadTx(t.Context(), reader, func(tx *sql.Tx) error {
 		q := store.New(tx)
-		// A closed interval containing exactly one instant. Each endpoint needs encoding.
-		const to = "2026-11-26T00:00:00.50Z"
+		// Distinct endpoints exercise SQL parameter order. Each wire spelling needs
+		// normalization at its inclusive boundary.
+		const to = "2026-11-26T00:00:00.60Z"
 		cost, err := q.InsightCost(t.Context(), wireHalf, to)
 		check(t, err)
-		if len(cost) != 1 || cost[0].StageRunID != id(21) {
-			t.Errorf("InsightCost = %+v, want run %s", cost, id(21))
+		if len(cost) != 2 || cost[0].StageRunID != id(21) || cost[1].StageRunID != id(22) {
+			t.Errorf("InsightCost = %+v, want runs %s and %s", cost, id(21), id(22))
 		}
 		runs, err := q.InsightRunTimes(t.Context(), wireHalf, to)
 		check(t, err)
-		if len(runs) != 1 || runs[0].RunningS != 21 {
-			t.Errorf("InsightRunTimes = %+v, want 21 seconds", runs)
+		if len(runs) != 2 || runs[0].RunningS != 21 || runs[1].RunningS != 22 {
+			t.Errorf("InsightRunTimes = %+v, want 21 and 22 seconds", runs)
 		}
 		waits, err := q.InsightWaits(t.Context(), wireHalf, to)
 		check(t, err)
-		if len(waits) != 1 || waits[0].Decisions != 1 {
-			t.Errorf("InsightWaits = %+v, want one decision", waits)
+		if len(waits) != 1 || waits[0].Decisions != 2 {
+			t.Errorf("InsightWaits = %+v, want two decisions", waits)
 		}
 		failures, err := q.InsightFailureRate(t.Context(), wireHalf, to)
 		check(t, err)
-		if len(failures) != 1 || failures[0].Runs != 1 {
-			t.Errorf("InsightFailureRate = %+v, want one failed run", failures)
+		if len(failures) != 1 || failures[0].Runs != 2 {
+			t.Errorf("InsightFailureRate = %+v, want two failed runs", failures)
 		}
 		return nil
 	}))
 }
 
 func TestTimestampQueriesRejectInvalidParameters(t *testing.T) {
-	rejectTimestampArguments(t, "2026-02-30T00:00:00.000000000Z")
-}
-
-func rejectTimestampArguments(t *testing.T, bad string) {
-	t.Helper()
-	reader, _ := database(t)
+	const bad = "2026-02-30T00:00:00.000000000Z"
+	reader, writer := database(t)
+	writeTx(t, writer, func(tx *sql.Tx) {
+		// With no matching command, no SQLite column constraint can reject the input.
+		q := store.New(tx)
+		n, err := q.ClaimCommandAttempt(t.Context(), id(99), 0, wireHalf)
+		check(t, err)
+		equal(t, n, int64(0))
+		if _, err := q.ClaimCommandAttempt(t.Context(), id(99), 0, bad); err == nil {
+			t.Error("ClaimCommandAttempt accepted invalid date")
+		}
+	})
 	check(t, store.ReadTx(t.Context(), reader, func(tx *sql.Tx) error {
 		ctx, q := t.Context(), store.New(tx)
 		reject := func(name string, err error) {

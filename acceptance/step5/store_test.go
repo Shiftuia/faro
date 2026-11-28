@@ -147,8 +147,8 @@ func TestNextDeadlineAfterElapsedRetry(t *testing.T) {
 	}))
 }
 
-func TestStaleDispatchSelection(t *testing.T) {
-	reader, writer := database(t)
+func selectStart(t *testing.T, reader, writer *sql.DB) (string, int64) {
+	t.Helper()
 	writeTx(t, writer, func(tx *sql.Tx) {
 		seedWorkType(t, tx)
 		task(t, tx, 10, "running", nil)
@@ -167,33 +167,51 @@ func TestStaleDispatchSelection(t *testing.T) {
 		selected, seen = rows[0].ID, int64(rows[0].Attempts)
 		return nil
 	}))
-	// A stop commits after selection, before the writer actually claims the attempt.
-	writeTx(t, writer, func(tx *sql.Tx) {
-		exec(t, tx, `INSERT INTO outbox(id,kind,task_id,stage_run_id,caused_by_event,payload_json,state,created_at)
+	return selected, seen
+}
+
+func TestStaleDispatchSelection(t *testing.T) {
+	t.Run("run left starting", func(t *testing.T) {
+		reader, writer := database(t)
+		selected, seen := selectStart(t, reader, writer)
+		writeTx(t, writer, func(tx *sql.Tx) {
+			exec(t, tx, "UPDATE stage_runs SET state='stopping', stop_cause='cancel' WHERE id=?", id(20))
+		})
+		writeTx(t, writer, func(tx *sql.Tx) {
+			n, err := store.New(tx).ClaimCommandAttempt(t.Context(), selected, seen, wireHalf)
+			check(t, err)
+			equal(t, int64(n), int64(0))
+		})
+		assertCommand(t, reader, selected, "pending", seen, sql.NullString{})
+	})
+	t.Run("stop command inserted", func(t *testing.T) {
+		reader, writer := database(t)
+		selected, seen := selectStart(t, reader, writer)
+		writeTx(t, writer, func(tx *sql.Tx) {
+			exec(t, tx, `INSERT INTO outbox(id,kind,task_id,stage_run_id,caused_by_event,payload_json,state,created_at)
 			VALUES(?,'stop_job',?,?,?,'{}','pending',?)`, id(31), id(10), id(20), id(1), at)
+		})
+		writeTx(t, writer, func(tx *sql.Tx) {
+			q := store.New(tx)
+			n, err := q.ClaimCommandAttempt(t.Context(), selected, seen, wireHalf)
+			check(t, err)
+			equal(t, int64(n), int64(0))
+			n, err = q.ClaimCommandAttempt(t.Context(), id(31), 0, wireHalf)
+			check(t, err)
+			equal(t, int64(n), int64(1))
+		})
+		assertCommand(t, reader, selected, "pending", seen, sql.NullString{})
+		assertCommand(t, reader, id(31), "dispatched", 1, sql.NullString{String: half, Valid: true})
 	})
-	writeTx(t, writer, func(tx *sql.Tx) {
-		q := store.New(tx)
-		n, err := q.ClaimCommandAttempt(t.Context(), selected, seen, wireHalf)
-		check(t, err)
-		equal(t, int64(n), int64(0))
-		n, err = q.ClaimCommandAttempt(t.Context(), id(31), 0, wireHalf)
-		check(t, err)
-		equal(t, int64(n), int64(1))
-	})
-	for i, want := range []struct {
-		state    string
-		attempts int
-		ts       sql.NullString
-	}{
-		{"pending", 0, sql.NullString{}}, {"dispatched", 1, sql.NullString{String: half, Valid: true}},
-	} {
-		var state string
-		var attempts int
-		var ts sql.NullString
-		check(t, reader.QueryRowContext(t.Context(), "SELECT state, attempts, dispatched_at FROM outbox WHERE id=?", id(30+i)).Scan(&state, &attempts, &ts))
-		equal(t, state, want.state)
-		equal(t, attempts, want.attempts)
-		equal(t, ts, want.ts)
+}
+
+func assertCommand(t *testing.T, db *sql.DB, commandID, wantState string, wantAttempts int64, wantTS sql.NullString) {
+	t.Helper()
+	var state string
+	var attempts int64
+	var ts sql.NullString
+	check(t, db.QueryRowContext(t.Context(), "SELECT state, attempts, dispatched_at FROM outbox WHERE id=?", commandID).Scan(&state, &attempts, &ts))
+	if state != wantState || attempts != wantAttempts || ts != wantTS {
+		t.Errorf("command %s: got (%s, %d, %v), want (%s, %d, %v)", commandID, state, attempts, ts, wantState, wantAttempts, wantTS)
 	}
 }

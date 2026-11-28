@@ -70,10 +70,15 @@ func TestStartupReferencesInReadTx(t *testing.T) {
 		return store.CheckStartup(t.Context(), tx, cfg)
 	})
 	requireConflicts(t, err, 30, 31, 32, 40, 33, 41)
+	for _, n := range []int{10, 11, 12, 13, 14, 20, 21, 22} {
+		if strings.Contains(err.Error(), id(n)) {
+			t.Errorf("startup error %q includes unrelated %s", err, id(n))
+		}
+	}
 }
 
 func TestStartupRetryPins(t *testing.T) {
-	for _, mode := range []string{"backoff", "resume"} {
+	for _, mode := range []string{"backoff", "resume", "after gate retry"} {
 		for _, account := range []string{"retired", "removed-account", "spare"} {
 			t.Run(mode+"/"+account, func(t *testing.T) {
 				cfg := startupConfig(t)
@@ -83,22 +88,47 @@ func TestStartupRetryPins(t *testing.T) {
 					task(t, tx, 10, "running", nil)
 					run(t, tx, 20, 10, "failed", account, at)
 					run(t, tx, 21, 10, "waiting", nil, nil) // route lives on predecessor until admission
-					if mode == "backoff" {
+					switch mode {
+					case "backoff":
 						exec(t, tx, "UPDATE stage_runs SET retry_after=? WHERE id=?", half, id(21))
-					} else {
+					case "resume":
 						exec(t, tx, "UPDATE stage_runs SET failure_class='lost', session_id='resume-me' WHERE id=?", id(20))
 						exec(t, tx, "UPDATE stage_runs SET resumed_from=? WHERE id=?", id(20), id(21))
+					case "after gate retry":
+						exec(t, tx, "UPDATE stage_runs SET failure_class='invalid_output' WHERE id=?", id(20))
+						gate(t, tx, 30, 10, "failure", "open", nil)
+						exec(t, tx, `UPDATE gates SET state='resolved', stage_run_id=?, answer_option='retry',
+							answer_actor_kind='dima', answer_actor_id='dima', closed_at=? WHERE id=?`, id(20), at, id(30))
 					}
 				})
 				err := store.ReadTx(t.Context(), reader, func(tx *sql.Tx) error {
 					return store.CheckStartup(t.Context(), tx, cfg)
 				})
-				if account == "spare" {
+				if account == "spare" || mode == "after gate retry" {
 					check(t, err)
 				} else {
 					requireConflicts(t, err, 10, 21)
 				}
 			})
 		}
+	}
+	for _, predecessor := range []string{"missing", "without account"} {
+		t.Run("corrupt backoff/"+predecessor, func(t *testing.T) {
+			cfg := startupConfig(t)
+			reader, writer := database(t)
+			writeTx(t, writer, func(tx *sql.Tx) {
+				seedWorkType(t, tx)
+				task(t, tx, 10, "running", nil)
+				if predecessor == "without account" {
+					run(t, tx, 20, 10, "failed", nil, at)
+				}
+				run(t, tx, 21, 10, "waiting", nil, nil)
+				exec(t, tx, "UPDATE stage_runs SET attempt=2, retry_after=? WHERE id=?", half, id(21))
+			})
+			err := store.ReadTx(t.Context(), reader, func(tx *sql.Tx) error {
+				return store.CheckStartup(t.Context(), tx, cfg)
+			})
+			requireConflicts(t, err, 10, 21)
+		})
 	}
 }

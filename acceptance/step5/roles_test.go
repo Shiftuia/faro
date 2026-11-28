@@ -38,7 +38,8 @@ func skillsRepo(t *testing.T) (string, string) {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	repo := t.TempDir()
+	repo := filepath.Join(t.TempDir(), "agent-skills")
+	check(t, os.Mkdir(repo, 0700))
 	git(t, repo, "init", "--quiet", "-b", "main")
 	writeFile(t, filepath.Join(repo, "roles/dev/role.yaml"), manifest)
 	writeFile(t, filepath.Join(repo, "roles/unconfigured/role.yaml"), strings.Replace(manifest, "id: dev", "id: unconfigured", 1))
@@ -83,12 +84,12 @@ func TestRolesAtAppliedCommit(t *testing.T) {
 	body := string(role.Instructions)
 	first, second := strings.Index(body, "Read primary sources."), strings.Index(body, "Report exact units.")
 	if first < 0 || second <= first || strings.Contains(body, "branch") || strings.Contains(body, "Dirty") {
-		t.Errorf("instruction bytes at pin = %q", body)
+		t.Fatalf("instruction bytes at pin = %q", body)
 	}
 	if !slices.Equal(role.Bridge.PermissionCeiling, []contract.Permission{"ro"}) ||
 		role.Bridge.DefaultModel == nil || role.Bridge.DefaultModel.Model != "opus" ||
 		!slices.Equal(role.Bridge.WorkTypes, []contract.Key{"research"}) {
-		t.Errorf("role bridge = %+v", role.Bridge)
+		t.Fatalf("role bridge = %+v", role.Bridge)
 	}
 	if _, err := pinned.For("unconfigured", "research"); err == nil {
 		t.Error("accepted manifest without a config bridge")
@@ -107,9 +108,18 @@ func TestRolesAtAppliedCommit(t *testing.T) {
 	if !strings.Contains(string(newRole.Instructions), "Use the new branch.") {
 		t.Errorf("moved ref instructions = %q", newRole.Instructions)
 	}
+	role.Instructions[0] ^= 1
+	role.Bridge.PermissionCeiling[0] = "web"
+	role.Bridge.WorkTypes[0] = "other"
+	role.Bridge.DefaultModel.Model = "changed"
 	oldRole, err := pinned.For("dev", "research")
 	check(t, err)
 	equal(t, string(oldRole.Instructions), body)
+	if !slices.Equal(oldRole.Bridge.PermissionCeiling, []contract.Permission{"ro"}) ||
+		!slices.Equal(oldRole.Bridge.WorkTypes, []contract.Key{"research"}) ||
+		oldRole.Bridge.DefaultModel == nil || oldRole.Bridge.DefaultModel.Model != "opus" {
+		t.Errorf("caller mutation changed the pinned bridge: %+v", oldRole.Bridge)
+	}
 }
 
 func TestRoleManifestValidationAtLoad(t *testing.T) {
@@ -122,7 +132,14 @@ func TestRoleManifestValidationAtLoad(t *testing.T) {
 	if _, err := roles.Load(t.Context(), cfg, strings.Repeat("0", 40)); err == nil {
 		t.Error("accepted missing commit")
 	}
+	outside := filepath.Join(filepath.Dir(repo), "outside.md")
+	writeFile(t, outside, "This file exists outside the repository.")
 	for _, v := range []struct{ name, body string }{
+		{"parent escape", strings.Replace(manifest, "instructions.md", "../../../outside.md", 1)},
+		{"absolute path", strings.Replace(manifest, "instructions.md", outside, 1)},
+		{"unknown key", manifest + "extra: 1\n"},
+		{"inactive", strings.Replace(manifest, "status: active", "status: deprecated", 1)},
+		{"empty instructions", strings.Replace(manifest, "instructions:\n  - ../shared/charter.md\n  - instructions.md", "instructions: []", 1)},
 		{"invalid YAML", "instructions: [\n"}, {"wrong id", strings.Replace(manifest, "id: dev", "id: someone", 1)},
 		{"missing instruction", strings.Replace(manifest, "instructions.md", "missing.md", 1)},
 		{"invalid instruction type", strings.Replace(manifest, "  - ../shared/charter.md\n  - instructions.md", "  42", 1)},
