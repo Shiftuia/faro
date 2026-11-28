@@ -45,6 +45,21 @@ func parseTS(t *testing.T, s contract.Timestamp) time.Time {
 	return v
 }
 
+// canonicalTimestamp formats the expected output timestamp under ADR-0006 H-1.
+func canonicalTimestamp(t *testing.T, s contract.Timestamp) contract.Timestamp {
+	t.Helper()
+	return contract.Timestamp(parseTS(t, s).UTC().Format("2006-01-02T15:04:05.000000000Z"))
+}
+
+func canonicalInvocation(t *testing.T, inv contract.Invocation) contract.Invocation {
+	t.Helper()
+	inv.StartedAt = canonicalTimestamp(t, inv.StartedAt)
+	if inv.EndedAt != nil {
+		inv.EndedAt = ptr(canonicalTimestamp(t, *inv.EndedAt))
+	}
+	return inv
+}
+
 func ptr[T any](v T) *T { return &v }
 
 // ---------------------------------------------------------------- ids

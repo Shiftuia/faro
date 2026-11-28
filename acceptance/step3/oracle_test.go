@@ -170,8 +170,9 @@ func (o *oracle) checkEnvelopes() {
 		if err := validate("faro/event.v1#/$defs/payload/"+key, d.Payload); err != nil {
 			o.errorf("derived %s payload is not schema-valid: %v", e.Kind, err)
 		}
-		if e.Ts != o.in.Event.Ts || e.Seq != 0 || e.TaskID == nil || *e.TaskID != o.taskID() {
-			o.errorf("derived %s envelope: ts %s seq %d task %v; want the input ts, seq 0, the task", e.Kind, e.Ts, e.Seq, e.TaskID)
+		wantTS := canonicalTimestamp(o.t, o.in.Event.Ts)
+		if e.Ts != wantTS || e.Seq != 0 || e.TaskID == nil || *e.TaskID != o.taskID() {
+			o.errorf("derived %s envelope: ts %s seq %d task %v; want canonical ts %s, seq 0, the task", e.Kind, e.Ts, e.Seq, e.TaskID, wantTS)
 		}
 		if e.CausationID == nil || *e.CausationID != o.in.Event.ID || e.CausationKind == nil ||
 			*e.CausationKind != contract.EventRecordCausationKindEvent || e.CausationAttempt != nil {
@@ -869,17 +870,20 @@ func (o *oracle) checkTerminalInvocations(run contract.StageRunRecord, reported 
 	o.t.Helper()
 	const endedSchema = "faro/event.v1#/$defs/payload/stage_run_ended"
 	byNumber := make(map[int][]contract.Invocation, len(reported))
-	for _, inv := range reported {
+	want := slices.Clone(reported)
+	for i, inv := range reported {
 		envelope := contract.EventPayloadStageRunEnded{
 			State:       contract.TerminalStageRunStateStopped,
 			Invocations: []contract.Invocation{inv},
 		}
 		if validate(endedSchema, envelope) == nil {
+			inv = canonicalInvocation(o.t, inv)
+			want[i] = inv
 			byNumber[inv.N] = append(byNumber[inv.N], inv)
 		}
 	}
 	if len(byNumber) == len(reported) {
-		if !jsonEqual(o.t, run.Invocations, reported) {
+		if !jsonEqual(o.t, run.Invocations, want) {
 			o.errorf("invocations for run %s differ from the report: got %d rows, want %d with the reported fields and usage",
 				run.ID, len(run.Invocations), len(reported))
 		}

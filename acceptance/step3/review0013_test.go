@@ -53,7 +53,7 @@ func TestInvocationCostDecodesAndPreservesUsage(t *testing.T) {
 			if rec.State != contract.StageRunStateSucceeded {
 				t.Errorf("valid terminal report did not succeed: %s", describe(in, res.out))
 			}
-			want := example.Invocations[0]
+			want := canonicalInvocation(t, example.Invocations[0])
 			want.Usage = wantUsage
 			if !jsonEqual(t, rec.Invocations, []contract.Invocation{want}) {
 				t.Errorf("stored invocations = %s, want the complete invocation with usage %s",
