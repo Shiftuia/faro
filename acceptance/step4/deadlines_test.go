@@ -8,11 +8,16 @@ import (
 	"github.com/Shiftuia/faro/core/task"
 )
 
-func failureGate(t *testing.T) queue.GateDeadline {
+func failureGate(t *testing.T) contract.GateRecord {
 	t.Helper()
 	g := example[contract.GateRecord](t, "gate.failure")
 	g.OpenedAt, g.Deadline = at(0), ptr(at(1800))
-	return queue.GateDeadline{Gate: g, OpenedSeq: 80}
+	return g
+}
+
+func gateDeadline(g contract.GateRecord) queue.GateDeadline {
+	return queue.GateDeadline{ID: g.ID, TaskID: g.TaskID, Kind: g.Kind,
+		DefaultOption: g.DefaultOption, Deadline: g.Deadline, OpenedSeq: 80}
 }
 
 func blockedTask(t *testing.T, s queue.Snapshot, g contract.GateRecord) (task.State, task.Env) {
@@ -39,7 +44,7 @@ func applyTask(t *testing.T, state task.State, in task.Input, env task.Env) task
 func TestR8FailureGateTimeout(t *testing.T) {
 	s := snapshot(t)
 	g := failureGate(t)
-	s.OpenGates = []queue.GateDeadline{g}
+	s.OpenGates = []queue.GateDeadline{gateDeadline(g)}
 	s.Now = at(1799)
 	d, _ := evaluate(t, s)
 	if d != nil {
@@ -52,17 +57,17 @@ func TestR8FailureGateTimeout(t *testing.T) {
 	}
 	equal(t, "decision kind", d.Event.Kind, contract.EventKindGateAnswered)
 	equal(t, "system actor", d.Event.Actor.Kind, contract.ActorKindSystem)
-	equal(t, "blocked task", d.Event.TaskID, ptr(g.Gate.TaskID))
-	equal(t, "timeout payload", d.Payload, contract.EventPayloadGateAnswered{GateID: g.Gate.ID, Option: "cancel"})
+	equal(t, "blocked task", d.Event.TaskID, ptr(g.TaskID))
+	equal(t, "timeout payload", d.Payload, contract.EventPayloadGateAnswered{GateID: g.ID, Option: "cancel"})
 	timeout := *d
 	timeout.Event.Seq, timeout.Event.ID, timeout.Event.Ts = 102, id(102), s.Now
-	state, env := blockedTask(t, s, g.Gate)
+	state, env := blockedTask(t, s, g)
 	out := applyTask(t, state, timeout, env)
 	equal(t, "task after timeout", out.State.Task.Record.State, contract.TaskStateCancelled)
 	equal(t, "closed gate", out.State.Gates[0].State, contract.GateStateResolved)
 
-	human := input(101, s.Now, "gate.answered", contract.EventPayloadGateAnswered{GateID: g.Gate.ID, Option: "retry"})
-	human.Event.TaskID, human.Event.Actor = ptr(g.Gate.TaskID), contract.Actor{Kind: "dima", ID: "dima"}
+	human := input(101, s.Now, "gate.answered", contract.EventPayloadGateAnswered{GateID: g.ID, Option: "retry"})
+	human.Event.TaskID, human.Event.Actor = ptr(g.TaskID), contract.Actor{Kind: "dima", ID: "dima"}
 	first := applyTask(t, state, human, env)
 	equal(t, "task after operator retry", first.State.Task.Record.State, contract.TaskStateQueued)
 	late := applyTask(t, first.State, timeout, env)
@@ -84,7 +89,7 @@ func TestR10ElapsedRetryBehindBusyAccount(t *testing.T) {
 	s.Runs[id(2)] = r
 	s.Runs[id(3)] = run(3, "execute", "running")
 	g := failureGate(t)
-	s.OpenGates = []queue.GateDeadline{g}
+	s.OpenGates = []queue.GateDeadline{gateDeadline(g)}
 	s.Now = at(59)
 	d, waits := evaluate(t, s)
 	if d != nil {
@@ -107,7 +112,7 @@ func TestR10ElapsedRetryBehindBusyAccount(t *testing.T) {
 	if d == nil || d.Event.Kind != "gate.answered" {
 		t.Fatalf("missed other task's deadline: %+v", d)
 	}
-	equal(t, "due gate", d.Payload, contract.EventPayloadGateAnswered{GateID: g.Gate.ID, Option: "cancel"})
+	equal(t, "due gate", d.Payload, contract.EventPayloadGateAnswered{GateID: g.ID, Option: "cancel"})
 	s.OpenGates = nil
 	s.Now = at(3600)
 	delete(s.Runs, id(3))
@@ -150,7 +155,7 @@ func TestFR66GateWithoutStoppingDeadline(t *testing.T) {
 			s := snapshot(t)
 			g := example[contract.GateRecord](t, "gate.decision")
 			g.OpenedAt, g.DefaultOption, g.Deadline = at(0), tc.option, tc.deadline
-			s.OpenGates = []queue.GateDeadline{{Gate: g, OpenedSeq: 80}}
+			s.OpenGates = []queue.GateDeadline{gateDeadline(g)}
 			if tc.deadline == nil {
 				d, _ := evaluate(t, s)
 				if d != nil {

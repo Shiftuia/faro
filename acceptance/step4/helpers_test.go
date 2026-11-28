@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/core/ops"
 	"github.com/Shiftuia/faro/core/queue"
 	"github.com/Shiftuia/faro/core/task"
@@ -95,6 +96,17 @@ func evaluate(t *testing.T, s queue.Snapshot) (*queue.Decision, queue.WaitMap) {
 		t.Fatal(err)
 	}
 	equal(t, "snapshot after Evaluate", encoded(t, s), before)
+	// The registered queue decoder validates each waits element against $defs/wait.
+	for entity, list := range waits {
+		if len(list) == 0 {
+			continue
+		}
+		page := example[contract.Queue](t, "api.queue-retry-backoff")
+		page.StageRuns[0].Waits = list
+		if _, err := decode.Decode("faro/api-read.v1#/$defs/queue", []byte(encoded(t, page))); err != nil {
+			t.Fatalf("invalid waits for %s: %v", entity, err)
+		}
+	}
 	return d, waits
 }
 
@@ -155,6 +167,29 @@ func requireAccepted(t *testing.T, out ops.Output) {
 			t.Fatalf("unexpected rejection: %+v", d.Payload)
 		}
 	}
+}
+
+func requireCommandEnvelope(t *testing.T, cmd contract.CommandRecord, in contract.EventRecord) {
+	t.Helper()
+	equal(t, "command schema", cmd.Schema, "faro.command.v1")
+	if cmd.ID == "" {
+		t.Fatal("missing command ID")
+	}
+	equal(t, "command creation time", cmd.CreatedAt, in.Ts)
+	equal(t, "causing input", cmd.CausedByEvent, in.ID)
+}
+
+func requireSchemaInvalid(t *testing.T, before ops.State, out ops.Output, err error) {
+	t.Helper()
+	if err != nil {
+		equal(t, "output on error", out, ops.Output{})
+		return
+	}
+	equal(t, "state on rejection", out.State, before)
+	equal(t, "commands on rejection", len(out.Commands), 0)
+	equal(t, "derived events", len(out.Derived), 1)
+	equal(t, "rejected event", out.Derived[0].Event.Kind, contract.EventKindEventRejected)
+	equal(t, "rejection reason", out.Derived[0].Payload.(contract.EventPayloadEventRejected).ReasonCode, contract.RejectReasonSchemaInvalid)
 }
 
 func setSwitch(t *testing.T, s *queue.Snapshot, in task.Input) {

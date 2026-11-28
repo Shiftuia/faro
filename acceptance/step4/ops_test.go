@@ -25,13 +25,18 @@ func finished(t *testing.T, seq int, commandID contract.UUID, kind contract.Main
 	} else {
 		p.Error = &contract.EventPayloadCommandFinishedError{Code: "internal"}
 	}
+	return completionInput(t, seq, p)
+}
+
+func completionInput(t *testing.T, seq int, p contract.EventPayloadCommandFinished) task.Input {
+	t.Helper()
 	// Match the nested result representation returned to the writer on replay.
 	wire, err := decode.Decode("faro/event.v1#/$defs/payload/command_finished", []byte(encoded(t, p)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	in := input(seq, at(713), "command.finished", *wire.(*contract.EventPayloadCommandFinished))
-	in.Event.CausationID, in.Event.CausationKind, in.Event.CausationAttempt = &commandID, ptr(contract.EventRecordCausationKindCommand), ptr(1)
+	in.Event.CausationID, in.Event.CausationKind, in.Event.CausationAttempt = &p.CommandID, ptr(contract.EventRecordCausationKindCommand), ptr(1)
 	return in
 }
 
@@ -78,10 +83,19 @@ func TestH6ScheduledMaintenanceCadence(t *testing.T) {
 					interval = cfg.Maintenance.BackupEveryS
 				}
 				equal(t, "next due from finish ts", c.Record.NotBefore, ptr(at(713+interval)))
-				equal(t, "causing completion", c.Record.CausedByEvent, in.Event.ID)
+				requireCommandEnvelope(t, c.Record, in.Event)
 			})
 		}
 	}
+	t.Run("send_notification", func(t *testing.T) {
+		in := completionInput(t, 303, contract.EventPayloadCommandFinished{
+			CommandID: id(3), Kind: "send_notification", Ok: true,
+			Result: contract.NotificationResult{Adapter: "discord", MessageRef: ptr("message-3")},
+		})
+		out := applyOps(t, ops.State{}, in, cfg, &ids{41000})
+		requireAccepted(t, out)
+		equal(t, "commands after notification completion", len(out.Commands), 0)
+	})
 }
 
 // AC-8 / D-107 / H-4. Exercise the actual writes, including a NUL after a
@@ -110,14 +124,7 @@ func TestD107OpsText(t *testing.T) {
 				s := ops.State{}
 				out, err := ops.Apply(s, in, nil, cfg, &ids{30000})
 				if !tc.valid {
-					if err != nil {
-						equal(t, "output on error", out, ops.Output{})
-						return
-					}
-					equal(t, "state on rejection", out.State, s)
-					equal(t, "commands on rejection", len(out.Commands), 0)
-					equal(t, "derived events", len(out.Derived), 1)
-					equal(t, "rejected event", out.Derived[0].Event.Kind, contract.EventKindEventRejected)
+					requireSchemaInvalid(t, s, out, err)
 					return
 				}
 				if err != nil {
@@ -126,7 +133,7 @@ func TestD107OpsText(t *testing.T) {
 				requireAccepted(t, out)
 				if field == "switch.reason" {
 					equal(t, "switch rows", len(out.State.Switches), 1)
-					equal(t, "stored reason", string(out.State.Switches[0].Set.Reason), tc.text)
+					equal(t, "accepted switch ID", out.State.Switches[0].ID, in.Payload.(contract.EventPayloadSwitchSet).SwitchID)
 				} else {
 					equal(t, "stored subject", out.State.Alerts[id(8)].Subject, tc.text)
 				}
@@ -212,7 +219,7 @@ func TestR11StaleSwitchExpiry(t *testing.T) {
 	requireAccepted(t, out)
 	equal(t, "ops expiry commands", len(out.Commands), 0)
 	cmds := notifications(t, fresh, out.Derived, s.Config, source)
-	requireNotification(t, cmds, "switch_expired", fresh.Event.ID, s.Config)
+	requireNotification(t, cmds, fresh.Event, "switch_expired", fresh.Event.ID, s.Config.Notify.Discord.DefaultTarget)
 	s.Switches = out.State.Switches
 	s.Queued = []queue.Task{candidate(1, 1, "p2")}
 	d, waits = evaluate(t, s)

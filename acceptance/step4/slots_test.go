@@ -16,6 +16,7 @@ func TestFR23AgentSlotsDrainDown(t *testing.T) {
 	s := snapshot(t)
 	s.Config.Limits.AgentSlots = 3
 	s.Runs[id(1)], s.Runs[id(2)] = run(1, "execute", "starting"), run(2, "execute", "stopping")
+	s.Runs[id(4)] = run(4, "deliver", "running")
 	probe := func(eligible bool) {
 		t.Helper()
 		q := candidate(99, 99, "p1")
@@ -52,6 +53,7 @@ func TestFR23AgentSlotsDrainDown(t *testing.T) {
 	probe(true) // 0 < 1
 	setSwitch(t, &s, switchSet(502, s.Now, "agent_slots", ptr(0), nil))
 	probe(false)
+	delete(s.Runs, id(4)) // Release the vault lease for the next delivery.
 	r := run(3, "deliver", "waiting")
 	s.Runs[id(3)] = r
 	d, waits := evaluate(t, s)
@@ -143,22 +145,26 @@ func TestFR23SlotExpiryRestoresConfig(t *testing.T) {
 	decision(t, d, waits, "task.claimed", q.ID, nil)
 }
 
-// AC-3 / H-3. Exercise both sides of the wire maximum at the ops boundary.
-func TestFR23SlotOverrideUpperBound(t *testing.T) {
+// AC-3 / H-3. Check the switch-specific bounds against an existing override.
+func TestFR23SwitchValueBounds(t *testing.T) {
 	s := snapshot(t)
 	setSwitch(t, &s, switchSet(90, s.Now, "agent_slots", ptr(64), nil))
-	equal(t, "maximum accepted", s.Switches[0].Set.Value, ptr(64))
+	equal(t, "maximum accepted", s.Switches[0].Value, ptr(64))
 	state := ops.State{Switches: s.Switches}
 	before := encoded(t, state)
-	in := switchSet(91, s.Now, "agent_slots", ptr(65), nil)
-	out, err := ops.Apply(state, in, nil, s.Config, &ids{40000})
-	equal(t, "original state", encoded(t, state), before)
-	if err != nil {
-		equal(t, "output on error", out, ops.Output{})
-		return
+	for _, tc := range []struct {
+		name  string
+		kind  contract.SwitchKind
+		value *int
+	}{
+		{"above maximum", "agent_slots", ptr(65)}, {"negative", "agent_slots", ptr(-1)},
+		{"non-boolean pause", "pause", ptr(2)}, {"null pause", "pause", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := switchSet(91, s.Now, tc.kind, tc.value, nil)
+			out, err := ops.Apply(state, in, nil, s.Config, &ids{40000})
+			equal(t, "original state", encoded(t, state), before)
+			requireSchemaInvalid(t, state, out, err)
+		})
 	}
-	equal(t, "state on rejection", out.State, state)
-	equal(t, "commands", len(out.Commands), 0)
-	equal(t, "derived events", len(out.Derived), 1)
-	equal(t, "rejected override", out.Derived[0].Event.Kind, contract.EventKindEventRejected)
 }

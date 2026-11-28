@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/core/queue"
 	"github.com/Shiftuia/faro/core/task"
 )
@@ -129,6 +130,9 @@ func TestFR34PinnedAccountConcurrency(t *testing.T) {
 		if p.Route == nil {
 			t.Fatal("admission missing pinned route")
 		}
+		if _, err := decode.Decode("faro/event.v1#/$defs/payload/stage_run_admitted", []byte(encoded(t, p))); err != nil {
+			t.Fatalf("invalid pinned admission: %v", err)
+		}
 		equal(t, "pinned account", p.Route.AccountID, r.Route.AccountID)
 		equal(t, "pinned model", p.Route.Model, r.Route.Model)
 		equal(t, "pinned effort", p.Route.Effort, r.Route.Effort)
@@ -179,6 +183,49 @@ func TestFR26UnpinnedAccountLimit(t *testing.T) {
 		t.Fatalf("both accounts at capacity: %+v", d)
 	}
 	waitFor(t, waits, id(1), "account_busy")
+}
+
+// AC-2 / FR-31, FR-34. Place the exact match between two less specific rows
+// and pass the selected execute admission to the task aggregate.
+func TestFR31ExecuteRoute(t *testing.T) {
+	specific := contract.Candidate{CLI: "claude", Model: "specific-model", Effort: "medium"}
+	roleDefault := contract.Candidate{CLI: "claude", Model: "role-model", Effort: "low"}
+	for _, tc := range []struct {
+		name      string
+		tier      contract.Tier
+		roleModel *contract.Candidate
+		want      contract.Route
+	}{
+		{"exact match", "M", nil, contract.Route{CLI: "claude", Model: specific.Model, Effort: specific.Effort, AccountID: "claude-max", Source: "routing_table"}},
+		{"wildcard fallback", "S", nil, *route("claude-max")},
+		{"role default", "M", &roleDefault, contract.Route{CLI: "claude", Model: roleDefault.Model, Effort: roleDefault.Effort, AccountID: "claude-max", Source: "role_default"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := snapshot(t)
+			role := s.Config.Roles["dev"]
+			role.DefaultModel = tc.roleModel
+			s.Config.Roles["dev"] = role
+			fallback := s.Config.Routing.Table[0].Candidates
+			s.Config.Routing.Table = append(s.Config.Routing.Table,
+				contract.ConfigRoutingTableElem{WorkType: "research", Stage: "execute", Tier: "M",
+					Candidates: []contract.Candidate{specific, fallback[0]}},
+				contract.ConfigRoutingTableElem{WorkType: "research", Stage: "*", Tier: "M", Candidates: fallback},
+			)
+			r := run(1, "execute", "waiting")
+			r.Task.Tier = tc.tier
+			s.Runs[id(1)] = r
+			d, waits := evaluate(t, s)
+			decision(t, d, waits, "stage_run.admitted", r.Task.ID, ptr(id(1)))
+			d.Event.ID, d.Event.Seq, d.Event.Ts = id(13000), 3000, s.Now
+			state, env := researchTask(t, s, r.Task.ID, "running", "execute")
+			state.Task.Record.Spec.Tier = tc.tier
+			state.Runs = []task.Run{{Record: contract.StageRunRecord{ID: id(1), TaskID: r.Task.ID,
+				Stage: "execute", Kind: "execute", Role: ptr(r.Task.Role), State: "waiting", Attempt: 1, CreatedAt: r.CreatedAt}}}
+			out := applyTask(t, state, *d, env)
+			equal(t, "admitted execute run", out.State.Runs[0].Record.State, contract.StageRunStateStarting)
+			equal(t, "stored route", out.State.Runs[0].Record.Route, &tc.want)
+		})
+	}
 }
 
 // AC-2 / FR-25 / D-113. A lease acquired after inspection excludes only
@@ -246,37 +293,28 @@ func TestX16DisabledAndMissingRetryPin(t *testing.T) {
 	}
 }
 
-// AC-4 / FR-3 / FR-76 / D-113. Submit/claim were permitted at inspection.
-// Commit the operator pause, then evaluate the current intake and schedule.
-func TestFR76PauseBetweenReadAndIntake(t *testing.T) {
+// AC-4 / FR-76 / D-113. Re-evaluate a previously claimable task after the
+// operator pauses claims. Work belonging to a running task can continue.
+func TestFR76PauseStopsClaims(t *testing.T) {
 	s := snapshot(t)
-	q := candidate(1, 1, "p2")
-	s.Queued = []queue.Task{q}
-	spec := example[contract.TaskSpec](t, "task-spec.research")
-	spec.RejectIfPaused = true
-	check := func(replay bool, want contract.ErrorCode) {
-		t.Helper()
-		equal(t, "intake pause result", queue.CheckIntake(s, spec, replay), want)
-	}
-	check(false, "")
+	q := candidate(1, 1, "p1")
+	r := run(2, "execute", "waiting")
+	s.Queued, s.Runs[id(2)] = []queue.Task{q}, r
 	d, waits := evaluate(t, s)
 	decision(t, d, waits, "task.claimed", q.ID, nil)
 	pause := switchSet(20, s.Now, "pause", ptr(1), ptr(at(120)))
 	setSwitch(t, &s, pause)
-	check(false, "paused")
-	check(true, "")
-	spec.RejectIfPaused = false
-	check(false, "")
 	d, waits = evaluate(t, s)
-	if d != nil {
-		t.Fatalf("claim after pause: %+v", d)
-	}
+	decision(t, d, waits, "stage_run.admitted", r.Task.ID, ptr(id(2)))
 	w := waitFor(t, waits, q.ID, "paused")
 	equal(t, "blocking switch", w.SwitchID, ptr(pause.Payload.(contract.EventPayloadSwitchSet).SwitchID))
 	equal(t, "pause expiry", w.Until, ptr(at(120)))
+	r.State, r.Route = "starting", d.Payload.(contract.EventPayloadStageRunAdmitted).Route
+	s.Runs[id(2)] = r
+	if d, _ := evaluate(t, s); d != nil {
+		t.Fatalf("claim while paused: %+v", d)
+	}
 	setSwitch(t, &s, switchSet(21, s.Now, "pause", ptr(0), nil))
-	spec.RejectIfPaused = true
-	check(false, "")
 	d, waits = evaluate(t, s)
 	decision(t, d, waits, "task.claimed", q.ID, nil)
 }
@@ -305,7 +343,9 @@ func TestFR91DurablePauseAttribution(t *testing.T) {
 			decision(t, d, waits, kind, r.Task.ID, runID)
 			var split contract.WaitSplit
 			var seconds int
+			want := contract.WaitSplit{ContentionS: 50}
 			if kind == "task.claimed" {
+				want = contract.WaitSplit{PausedS: 25, ContentionS: 25}
 				p := d.Payload.(contract.EventPayloadTaskClaimed)
 				seconds, split = p.WaitedS, p.Wait
 			} else {
@@ -313,7 +353,7 @@ func TestFR91DurablePauseAttribution(t *testing.T) {
 				seconds, split = p.WaitedS, p.Wait
 			}
 			equal(t, "wait since this waiter was created", seconds, 50)
-			equal(t, "pause history within that wait", split, contract.WaitSplit{PausedS: 25, ContentionS: 25})
+			equal(t, "pause history within that wait", split, want)
 		})
 	}
 }

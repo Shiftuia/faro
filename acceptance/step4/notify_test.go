@@ -31,9 +31,11 @@ func notifications(t *testing.T, in task.Input, derived []task.Derived, cfg cont
 	return notify.For(record(in.Event, in.Payload), events, cfg.Notify.Discord.DefaultTarget, source.Next)
 }
 
-func requireNotification(t *testing.T, cmds []contract.CommandRecord, template contract.NotificationTemplate, about contract.UUID, cfg contract.Config) contract.CommandPayloadSendNotification {
+func requireNotification(t *testing.T, cmds []contract.CommandRecord, in contract.EventRecord, template contract.NotificationTemplate, about contract.UUID, target string) contract.CommandPayloadSendNotification {
 	t.Helper()
 	equal(t, "notification count", len(cmds), 1)
+	requireCommandEnvelope(t, cmds[0], in)
+	equal(t, "immediate notification", cmds[0].NotBefore, (*contract.Timestamp)(nil))
 	equal(t, "notification command", cmds[0].Kind, contract.CommandKindSendNotification)
 	wire, err := decode.Decode("faro/command.v1#/$defs/payload/send_notification", []byte(encoded(t, cmds[0].Payload)))
 	if err != nil {
@@ -42,34 +44,77 @@ func requireNotification(t *testing.T, cmds []contract.CommandRecord, template c
 	n := *wire.(*contract.CommandPayloadSendNotification)
 	equal(t, "notification template", n.Template, template)
 	equal(t, "event to render", n.AboutEventID, about)
-	equal(t, "notification target", n.Target, cfg.Notify.Discord.DefaultTarget)
+	equal(t, "notification target", n.Target, target)
 	return n
 }
 
-// AC-12 / FR-68 / FR-81. Clear just the addressed open alert.
+// AC-12 / FR-68. The imported event is already a writer record. The same
+// otherwise-notifiable input produces no command when Discord is disabled.
+func TestFR68NotificationInputs(t *testing.T) {
+	cfg := snapshot(t).Config
+	imported := example[contract.EventRecord](t, "event.hostres-event-imported")
+	for _, target := range []string{cfg.Notify.Discord.DefaultTarget, ""} {
+		cmds := notify.For(imported, nil, target, (&ids{50000}).Next)
+		if target == "" {
+			equal(t, "disabled notifications", len(cmds), 0)
+		} else {
+			requireNotification(t, cmds, imported, "hostres_event", imported.ID, target)
+		}
+	}
+	in := switchSet(490, at(49), "pause", ptr(1), nil)
+	source := &ids{50000}
+	out := applyOps(t, ops.State{}, in, cfg, source)
+	requireAccepted(t, out)
+	equal(t, "operator switch notifications", len(notifications(t, in, out.Derived, cfg, source)), 0)
+}
+
+// AC-12 / FR-68 / FR-81. Preserve other open alerts on every transition.
 func TestFR68AlertLifecycle(t *testing.T) {
 	cfg := snapshot(t).Config
 	cfg.Notify.Discord.DefaultTarget = "ops"
 	other := contract.EventPayloadAlertRaised{AlertID: id(2), Kind: "disk_low", Severity: "warning", Subject: "data"}
 	state := ops.State{Alerts: map[contract.UUID]contract.EventPayloadAlertRaised{other.AlertID: other}}
 	alert := contract.EventPayloadAlertRaised{AlertID: id(1), Kind: "hostres_unreachable", Severity: "alert", Subject: "hostres"}
-	for _, in := range []task.Input{
-		input(500, at(50), "alert.raised", alert),
-		input(501, at(51), "alert.cleared", contract.EventPayloadAlertCleared{AlertID: alert.AlertID}),
+	duplicate := alert
+	duplicate.AlertID = id(3)
+	clearAlert := contract.EventPayloadAlertCleared{AlertID: alert.AlertID}
+	for _, tc := range []struct {
+		name   string
+		in     task.Input
+		accept bool
+	}{
+		{"raise", input(500, at(50), "alert.raised", alert), true},
+		{"duplicate open condition", input(502, at(51), "alert.raised", duplicate), false},
+		{"unknown ID", input(504, at(52), "alert.cleared", contract.EventPayloadAlertCleared{AlertID: id(4)}), false},
+		{"clear", input(506, at(53), "alert.cleared", clearAlert), true},
+		{"already cleared", input(508, at(54), "alert.cleared", clearAlert), false},
+		{"condition recurs", input(510, at(55), "alert.raised", duplicate), true},
 	} {
+		t.Log(tc.name)
+		in := tc.in
 		source := &ids{50000 + int(in.Event.Seq)*10}
 		out := applyOps(t, state, in, cfg, source)
-		requireAccepted(t, out)
-		requireNotification(t, notifications(t, in, out.Derived, cfg, source), "alert", in.Event.ID, cfg)
-		got, open := out.State.Alerts[alert.AlertID]
-		equal(t, "open after "+string(in.Event.Kind), open, in.Event.Kind == "alert.raised")
-		if open {
-			equal(t, "raised alert", got, alert)
+		cmds := notifications(t, in, out.Derived, cfg, source)
+		if !tc.accept {
+			equal(t, "state on rejection", out.State, state)
+			equal(t, "derived events", len(out.Derived), 1)
+			equal(t, "rejected event", out.Derived[0].Event.Kind, contract.EventKindEventRejected)
+			equal(t, "aggregate commands", len(out.Commands), 0)
+			equal(t, "rejection notifications", len(cmds), 0)
+			continue
 		}
+		requireAccepted(t, out)
+		requireNotification(t, cmds, in.Event, "alert", in.Event.ID, cfg.Notify.Discord.DefaultTarget)
 		equal(t, "other alert", out.State.Alerts[other.AlertID], other)
-		if in.Event.Kind == "alert.cleared" {
+		if in.Event.Kind == "alert.raised" {
+			p := in.Payload.(contract.EventPayloadAlertRaised)
+			equal(t, "open alerts", len(out.State.Alerts), 2)
+			equal(t, "raised alert", out.State.Alerts[p.AlertID], p)
+		} else {
+			equal(t, "open alerts after clear", len(out.State.Alerts), 1)
 			delete(out.State.Alerts, other.AlertID)
 			equal(t, "input after editing returned alerts", state.Alerts[other.AlertID], other)
+			out.State.Alerts[other.AlertID] = other
 		}
 		state = out.State
 	}
@@ -104,7 +149,7 @@ func TestFR27GateNotificationReplay(t *testing.T) {
 		}
 		lastAggregateID := source.n
 		cmds := notifications(t, in, out.Derived, s.Config, source)
-		n := requireNotification(t, cmds, "gate_opened", opened, s.Config)
+		n := requireNotification(t, cmds, in.Event, "gate_opened", opened, s.Config.Notify.Discord.DefaultTarget)
 		freshIDs := make(map[contract.UUID]bool)
 		for i := lastAggregateID + 1; i <= source.n; i++ {
 			freshIDs[id(i)] = true
