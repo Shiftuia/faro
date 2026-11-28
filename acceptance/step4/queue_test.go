@@ -7,26 +7,29 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/queue"
+	"github.com/Shiftuia/faro/core/task"
 )
 
 // AC-1 / FR-22 / FR-26. A waiting retry and a queued task share one ranking.
 func TestFR22PriorityFIFOAndAging(t *testing.T) {
 	for _, tc := range []struct {
-		name                 string
-		taskClass, runClass  contract.PriorityClass
-		taskSeq, runSeq, now int
-		wantClaim            bool
+		name                        string
+		taskClass, runClass         contract.PriorityClass
+		taskSeq, runSeq, now, aging int
+		wantClaim                   bool
 	}{
-		{"priority before seq", "p1", "p2", 90, 10, 0, true},
-		{"FIFO favors older run", "p2", "p2", 90, 10, 0, false},
-		{"FIFO favors older task", "p2", "p2", 10, 90, 0, true},
-		{"before aging threshold", "p2", "p3", 90, 10, 3599, true},
-		{"at aging threshold", "p2", "p3", 90, 10, 3600, false},
-		{"never ages into p1", "p1", "p3", 90, 10, 7200, true},
+		{"priority before seq", "p1", "p2", 90, 10, 0, 3600, true},
+		{"FIFO favors older run", "p2", "p2", 90, 10, 0, 3600, false},
+		{"FIFO favors older task", "p2", "p2", 10, 90, 0, 3600, true},
+		{"before aging threshold", "p2", "p3", 90, 10, 3599, 3600, true},
+		{"at aging threshold", "p2", "p3", 90, 10, 3600, 3600, false},
+		{"never ages into p1", "p1", "p3", 90, 10, 7200, 3600, true},
+		{"configured aging threshold", "p2", "p3", 90, 10, 120, 120, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := snapshot(t)
 			s.Now = at(tc.now)
+			s.Config.Limits.AgingS = tc.aging
 			s.Config.Limits.AgentSlots = 1
 			q := candidate(1, tc.taskSeq, tc.taskClass)
 			r := run(9, "execute", "waiting")
@@ -72,7 +75,7 @@ func TestFR27DeterministicReplay(t *testing.T) {
 	s.Config.Limits.AgentSlots = 2
 	q := candidate(1, 101, "p1")
 	s.Queued = []queue.Task{q, candidate(2, 102, "p1")}
-	order := []int{10, 11, 12, 13, 14}
+	order := []int{10, 11, 12, 13, 14, 15}
 	rng := rand.New(rand.NewPCG(27, 4))
 	var first string
 	for pass := 0; pass < 48; pass++ {
@@ -83,14 +86,18 @@ func TestFR27DeterministicReplay(t *testing.T) {
 			if n < 12 {
 				r = run(n, "execute", "running")
 			}
-			if n == 14 {
+			if n >= 14 {
 				r = run(n, "deliver", "waiting")
+			}
+			if n == 15 {
+				// Both deliveries can take the free vault. The larger UUID is first in writer order.
+				r.Task.EnqueueSeq, r.CreatedSeq = 9, 2009
 			}
 			s.Runs[id(n)] = r
 		}
 		for range 2 {
 			d, waits := evaluate(t, s)
-			decision(t, d, waits, "stage_run.admitted", s.Runs[id(14)].Task.ID, ptr(id(14)))
+			decision(t, d, waits, "stage_run.admitted", s.Runs[id(15)].Task.ID, ptr(id(15)))
 			holders := slices.Clone(waitFor(t, waits, q.ID, "agent_slots").Holders)
 			slices.Sort(holders)
 			equal(t, "capacity holders", holders, []contract.UUID{id(10), id(11)})
@@ -126,6 +133,8 @@ func TestFR34PinnedAccountConcurrency(t *testing.T) {
 		equal(t, "pinned model", p.Route.Model, r.Route.Model)
 		equal(t, "pinned effort", p.Route.Effort, r.Route.Effort)
 		equal(t, "pinned CLI", p.Route.CLI, r.Route.CLI)
+		p.Route.AccountID = "edited-output"
+		equal(t, "snapshot pin after editing the returned route", s.Runs[id(1)].Route.AccountID, contract.Key("claude-max"))
 	}
 	assertAdmit()
 	for _, state := range []contract.ActiveStageRunState{"starting", "running", "stopping"} {
@@ -176,27 +185,42 @@ func TestFR26UnpinnedAccountLimit(t *testing.T) {
 // admissions for the same repo; releasing it makes the waiter runnable again.
 func TestFR25RepoLease(t *testing.T) {
 	s := snapshot(t)
-	r := run(3, "deliver", "waiting")
-	s.Runs[id(3)] = r
-	assertAdmit := func() {
-		t.Helper()
-		d, waits := evaluate(t, s)
-		decision(t, d, waits, "stage_run.admitted", r.Task.ID, ptr(id(3)))
-		p := d.Payload.(contract.EventPayloadStageRunAdmitted)
-		equal(t, "repo lease", p.RepoLease, &contract.EventPayloadStageRunAdmittedRepoLease{RepoID: "second-brain"})
-		equal(t, "deliver route", p.Route, (*contract.Route)(nil))
-	}
-	assertAdmit()
-	holder := run(4, "deliver", "running")
-	s.Runs[id(4)] = holder
+	first, second := run(3, "deliver", "waiting"), run(4, "deliver", "waiting")
+	s.Runs[id(4)], s.Runs[id(3)] = second, first
 	d, waits := evaluate(t, s)
+	decision(t, d, waits, "stage_run.admitted", first.Task.ID, ptr(id(3)))
+	in := *d
+	in.Event.ID, in.Event.Seq, in.Event.Ts = id(13000), 3000, s.Now
+
+	state, env := researchTask(t, s, first.Task.ID, "running", "deliver")
+	source := contract.StageRunRecord{ID: id(33), TaskID: first.Task.ID, Stage: "execute", Kind: "execute", Attempt: 1,
+		State: "succeeded", CreatedAt: at(0), EndedAt: ptr(at(0)), Role: ptr(contract.Key("dev")), Route: route("claude-max"),
+		ResultSchema: ptr(contract.OutputContractFaroResultResearchV1), RoutingKey: ptr(contract.StageOutcomeDone),
+		Result: ptr(example[contract.StageRunRecordResult](t, "result.research.done"))}
+	waiting := contract.StageRunRecord{ID: id(3), TaskID: first.Task.ID, Stage: "deliver", Kind: "deliver",
+		State: "waiting", Attempt: 1, CreatedAt: first.CreatedAt}
+	state.Runs = []task.Run{{Record: source}, {Record: waiting}}
+	out := applyTask(t, state, in, env)
+	held := out.State.Runs[1].Record
+	equal(t, "admitted run", held.State, contract.StageRunStateStarting)
+	equal(t, "repo fence", held.RepoLeaseFencingToken, &in.Event.Seq)
+	equal(t, "commands", len(out.Commands), 1)
+	c := out.Commands[0]
+	equal(t, "start job", c.Record.Kind, contract.CommandKindStartJob)
+	job := c.Payload.(contract.CommandPayloadStartJob).Job
+	equal(t, "job run", job.StageRunID, held.ID)
+	equal(t, "job fence", job.FencingToken, held.RepoLeaseFencingToken)
+	equal(t, "vault target", job.Spec.Deliver.Vault.RepoID, contract.Key("second-brain"))
+	first.State, first.RepoID = contract.ActiveStageRunState(held.State), job.Spec.Deliver.Vault.RepoID
+	s.Runs[held.ID] = first
+	d, waits = evaluate(t, s)
 	if d != nil {
-		t.Fatalf("second holder admitted: %+v", d)
+		t.Fatalf("second delivery admitted with held lease: %+v", d)
 	}
-	equal(t, "repo holder", waitFor(t, waits, id(3), "repo_lease").Holders, []contract.UUID{id(4)})
-	holder.RepoID = "hostres"
-	s.Runs[id(4)] = holder
-	assertAdmit()
+	equal(t, "vault holder", waitFor(t, waits, id(4), "repo_lease").Holders, []contract.UUID{held.ID})
+	delete(s.Runs, held.ID) // Terminal runs leave the active snapshot.
+	d, waits = evaluate(t, s)
+	decision(t, d, waits, "stage_run.admitted", second.Task.ID, ptr(id(4)))
 }
 
 // AC-5 / X-16 / D-123. Another enabled account keeps the candidate CLI
@@ -208,17 +232,17 @@ func TestX16DisabledAndMissingRetryPin(t *testing.T) {
 	s.Runs[id(1)] = r
 	disabled := s.Config.Routing.Accounts[0]
 	disabled.ID, disabled.Enabled, disabled.CredentialHome = "disabled", false, "/accounts/disabled"
-	s.Config.Routing.Accounts = append(s.Config.Routing.Accounts, disabled)
-	d, waits := evaluate(t, s)
-	if d != nil {
-		t.Fatalf("disabled pin admitted: %+v", d)
-	}
-	waitFor(t, waits, id(1), "account_disabled")
-
-	s.Config.Routing.Accounts = s.Config.Routing.Accounts[:1]
-	d, _, err := queue.Evaluate(s)
-	if err == nil || d != nil {
-		t.Fatalf("missing pin: decision=%+v error=%v", d, err)
+	for _, name := range []string{"missing", "disabled"} {
+		t.Run(name, func(t *testing.T) {
+			snap := s
+			if name == "disabled" {
+				snap.Config.Routing.Accounts = append(slices.Clone(s.Config.Routing.Accounts), disabled)
+			}
+			d, _, err := queue.Evaluate(snap)
+			if err == nil || d != nil {
+				t.Fatalf("%s pin with eligible spare: decision=%+v error=%v", name, d, err)
+			}
+		})
 	}
 }
 
@@ -255,4 +279,41 @@ func TestFR76PauseBetweenReadAndIntake(t *testing.T) {
 	check(false, "")
 	d, waits = evaluate(t, s)
 	decision(t, d, waits, "task.claimed", q.ID, nil)
+}
+
+// AC-10 / FR-91. Reconstruct both splits from completed pause intervals. The
+// first pause starts before the waiter exists; the second falls fully inside.
+func TestFR91DurablePauseAttribution(t *testing.T) {
+	for _, kind := range []contract.EventKind{"task.claimed", "stage_run.admitted"} {
+		t.Run(string(kind), func(t *testing.T) {
+			s := snapshot(t)
+			setSwitch(t, &s, switchSet(10, at(0), "pause", ptr(1), nil))
+			setSwitch(t, &s, switchSet(20, at(20), "pause", ptr(0), nil))
+			setSwitch(t, &s, switchSet(30, at(30), "pause", ptr(1), nil))
+			setSwitch(t, &s, switchSet(40, at(45), "pause", ptr(0), nil))
+			r := run(1, "execute", "waiting")
+			var runID *contract.UUID
+			if kind == "task.claimed" {
+				r.Task.EnqueuedAt = at(10)
+				s.Queued = []queue.Task{r.Task}
+			} else {
+				r.CreatedAt = at(10)
+				runID = ptr(id(1))
+				s.Runs[*runID] = r
+			}
+			d, waits := evaluate(t, s)
+			decision(t, d, waits, kind, r.Task.ID, runID)
+			var split contract.WaitSplit
+			var seconds int
+			if kind == "task.claimed" {
+				p := d.Payload.(contract.EventPayloadTaskClaimed)
+				seconds, split = p.WaitedS, p.Wait
+			} else {
+				p := d.Payload.(contract.EventPayloadStageRunAdmitted)
+				seconds, split = p.WaitedS, p.Wait
+			}
+			equal(t, "wait since this waiter was created", seconds, 50)
+			equal(t, "pause history within that wait", split, contract.WaitSplit{PausedS: 25, ContentionS: 25})
+		})
+	}
 }

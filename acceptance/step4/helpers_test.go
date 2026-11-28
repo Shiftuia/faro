@@ -13,6 +13,7 @@ import (
 	"github.com/Shiftuia/faro/core/ops"
 	"github.com/Shiftuia/faro/core/queue"
 	"github.com/Shiftuia/faro/core/task"
+	"github.com/Shiftuia/faro/worktype"
 )
 
 func id(n int) contract.UUID {
@@ -139,7 +140,7 @@ func switchSet(seq int, ts contract.Timestamp, kind contract.SwitchKind, value *
 func applyOps(t *testing.T, state ops.State, in task.Input, cfg contract.Config, source *ids) ops.Output {
 	t.Helper()
 	before := encoded(t, state)
-	out, err := ops.Apply(state, in, cfg, source)
+	out, err := ops.Apply(state, in, nil, cfg, source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,4 +162,21 @@ func setSwitch(t *testing.T, s *queue.Snapshot, in task.Input) {
 	out := applyOps(t, ops.State{Switches: s.Switches}, in, s.Config, &ids{30000})
 	requireAccepted(t, out)
 	s.Switches = out.State.Switches
+}
+
+func researchTask(t *testing.T, s queue.Snapshot, taskID contract.UUID, state contract.TaskState, stage contract.Key) (task.State, task.Env) {
+	t.Helper()
+	b, err := os.ReadFile("../../config/work-types/research.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	decls, err := worktype.Load(map[string][]byte{"research.json": b})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := example[contract.TaskSpec](t, "task-spec.research")
+	rec := contract.TaskRecord{ID: taskID, Seq: 10, WorkType: decls[0].Ref, State: state,
+		Spec: spec, CurrentStage: ptr(stage), EffectivePriorityClass: spec.PriorityClass,
+		Source: contract.Actor{Kind: "randy", ID: "randy"}, CreatedAt: at(0), UpdatedAt: at(0)}
+	return task.State{Task: &task.Task{Record: rec, EnqueueSeq: 10}}, task.Env{Graph: decls[0].Graph, Config: s.Config}
 }

@@ -1,13 +1,11 @@
 package step4_test
 
 import (
-	"os"
 	"testing"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/queue"
 	"github.com/Shiftuia/faro/core/task"
-	"github.com/Shiftuia/faro/worktype"
 )
 
 func failureGate(t *testing.T) queue.GateDeadline {
@@ -19,26 +17,15 @@ func failureGate(t *testing.T) queue.GateDeadline {
 
 func blockedTask(t *testing.T, s queue.Snapshot, g contract.GateRecord) (task.State, task.Env) {
 	t.Helper()
-	b, err := os.ReadFile("../../config/work-types/research.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	decls, err := worktype.Load(map[string][]byte{"research.json": b})
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec := example[contract.TaskSpec](t, "task-spec.research")
-	rec := contract.TaskRecord{ID: g.TaskID, Seq: 10, WorkType: decls[0].Ref, State: "blocked",
-		Spec: spec, CurrentStage: ptr(contract.Key("execute")), EffectivePriorityClass: spec.PriorityClass,
-		Source: contract.Actor{Kind: "randy", ID: "randy"}, CreatedAt: at(0), UpdatedAt: g.OpenedAt}
+	state, env := researchTask(t, s, g.TaskID, "blocked", "execute")
 	r := contract.StageRunRecord{ID: *g.StageRunID, TaskID: g.TaskID, Stage: "execute", Kind: "execute", Role: ptr(contract.Key("dev")),
 		State: "failed", Attempt: 1, CreatedAt: at(0), EndedAt: ptr(g.OpenedAt), FailureClass: g.Context.FailureClass,
 		FailureSignature: g.Context.FailureSignature, Invocations: []contract.Invocation{}}
-	return task.State{Task: &task.Task{Record: rec, EnqueueSeq: 10}, Runs: []task.Run{{Record: r}}, Gates: []contract.GateRecord{g}},
-		task.Env{Graph: decls[0].Graph, Config: s.Config}
+	state.Runs, state.Gates = []task.Run{{Record: r}}, []contract.GateRecord{g}
+	return state, env
 }
 
-func answer(t *testing.T, state task.State, in task.Input, env task.Env) task.Output {
+func applyTask(t *testing.T, state task.State, in task.Input, env task.Env) task.Output {
 	t.Helper()
 	out, err := task.Apply(state, in, env, &ids{50000 + int(in.Event.Seq)*10})
 	if err != nil {
@@ -70,15 +57,15 @@ func TestR8FailureGateTimeout(t *testing.T) {
 	timeout := *d
 	timeout.Event.Seq, timeout.Event.ID, timeout.Event.Ts = 102, id(102), s.Now
 	state, env := blockedTask(t, s, g.Gate)
-	out := answer(t, state, timeout, env)
+	out := applyTask(t, state, timeout, env)
 	equal(t, "task after timeout", out.State.Task.Record.State, contract.TaskStateCancelled)
 	equal(t, "closed gate", out.State.Gates[0].State, contract.GateStateResolved)
 
 	human := input(101, s.Now, "gate.answered", contract.EventPayloadGateAnswered{GateID: g.Gate.ID, Option: "retry"})
 	human.Event.TaskID, human.Event.Actor = ptr(g.Gate.TaskID), contract.Actor{Kind: "dima", ID: "dima"}
-	first := answer(t, state, human, env)
+	first := applyTask(t, state, human, env)
 	equal(t, "task after operator retry", first.State.Task.Record.State, contract.TaskStateQueued)
-	late := answer(t, first.State, timeout, env)
+	late := applyTask(t, first.State, timeout, env)
 	equal(t, "stale default preserves human retry", late.State, first.State)
 	equal(t, "stale default commands", len(late.Commands), 0)
 	equal(t, "stale default events", len(late.Derived), 1)
@@ -89,7 +76,7 @@ func TestR8FailureGateTimeout(t *testing.T) {
 // AC-6 / R-10 / V-6. The elapsed retry yields no proposal at 00:01. The
 // independently due gate still fires at 00:30. Account release at 01:00 admits
 // the retry with the full wait split from the original retry_after.
-func TestR10ElapsedRetryAndNextDeadline(t *testing.T) {
+func TestR10ElapsedRetryBehindBusyAccount(t *testing.T) {
 	s := snapshot(t)
 	s.Config.Routing.Accounts[0].MaxConcurrent = 1
 	r := run(2, "execute", "waiting")
@@ -129,4 +116,52 @@ func TestR10ElapsedRetryAndNextDeadline(t *testing.T) {
 	p := d.Payload.(contract.EventPayloadStageRunAdmitted)
 	equal(t, "waited seconds", p.WaitedS, 3600)
 	equal(t, "non-overlapping wait split", p.Wait, contract.WaitSplit{RetryBackoffS: 60, ContentionS: 3540})
+}
+
+// AC-6 / R-10. The account has capacity on both sides of the retry deadline.
+func TestR10RetryDeadlineWithFreeAccount(t *testing.T) {
+	s := snapshot(t)
+	r := run(2, "execute", "waiting")
+	r.Attempt, r.RetryAfter, r.Route = 2, ptr(at(60)), route("claude-max")
+	s.Runs[id(2)] = r
+	s.Now = "2026-11-26T00:00:59.999999999Z"
+	d, waits := evaluate(t, s)
+	if d != nil {
+		t.Fatalf("premature admission: %+v", d)
+	}
+	equal(t, "backoff until", waitFor(t, waits, id(2), "retry_backoff").Until, r.RetryAfter)
+	s.Now = *r.RetryAfter
+	d, waits = evaluate(t, s)
+	decision(t, d, waits, "stage_run.admitted", r.Task.ID, ptr(id(2)))
+	equal(t, "wait at deadline", d.Payload.(contract.EventPayloadStageRunAdmitted).Wait, contract.WaitSplit{RetryBackoffS: 60})
+}
+
+// AC-11 / FR-66 / R-8. A persisted decision gate may require a human indefinitely.
+func TestFR66GateWithoutStoppingDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		option   contract.Key
+		deadline *contract.Timestamp
+	}{
+		{"undated cancel", "cancel", nil}, {"undated resume", "cgroup", nil},
+		{"invalid dated resume", "cgroup", ptr(at(10))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := snapshot(t)
+			g := example[contract.GateRecord](t, "gate.decision")
+			g.OpenedAt, g.DefaultOption, g.Deadline = at(0), tc.option, tc.deadline
+			s.OpenGates = []queue.GateDeadline{{Gate: g, OpenedSeq: 80}}
+			if tc.deadline == nil {
+				d, _ := evaluate(t, s)
+				if d != nil {
+					t.Fatalf("undated gate answered: %+v", d)
+				}
+				return
+			}
+			// A malformed snapshot may also be refused outright.
+			if d, _, _ := queue.Evaluate(s); d != nil {
+				t.Fatalf("auto-answered non-stopping default: %+v", d)
+			}
+		})
+	}
 }

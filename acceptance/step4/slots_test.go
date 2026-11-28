@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/ops"
 	"github.com/Shiftuia/faro/core/queue"
 )
 
@@ -117,4 +118,47 @@ func TestFR23RandomSlotSequences(t *testing.T) {
 			}
 		})
 	}
+}
+
+// AC-3 / AC-9 / FR-23 / FR-84. Expiring a zero override returns control to
+// the configured capacity, even when two agent runs already occupy it.
+func TestFR23SlotExpiryRestoresConfig(t *testing.T) {
+	s := snapshot(t)
+	s.Config.Limits.AgentSlots = 2
+	s.Runs[id(1)], s.Runs[id(2)] = run(1, "execute", "running"), run(2, "execute", "starting")
+	q := candidate(5, 5, "p2")
+	s.Queued = []queue.Task{q}
+	setSwitch(t, &s, switchSet(70, at(0), "agent_slots", ptr(0), ptr(s.Now)))
+	in := expiry(t, s, 71, 70, "agent_slots", nil)
+	out := applyOps(t, ops.State{Switches: s.Switches}, in, s.Config, &ids{40000})
+	requireAccepted(t, out)
+	s.Switches = out.State.Switches
+	d, waits := evaluate(t, s)
+	if d != nil {
+		t.Fatalf("claim with both configured slots in use: %+v", d)
+	}
+	waitFor(t, waits, q.ID, "agent_slots")
+	delete(s.Runs, id(2))
+	d, waits = evaluate(t, s)
+	decision(t, d, waits, "task.claimed", q.ID, nil)
+}
+
+// AC-3 / H-3. Exercise both sides of the wire maximum at the ops boundary.
+func TestFR23SlotOverrideUpperBound(t *testing.T) {
+	s := snapshot(t)
+	setSwitch(t, &s, switchSet(90, s.Now, "agent_slots", ptr(64), nil))
+	equal(t, "maximum accepted", s.Switches[0].Set.Value, ptr(64))
+	state := ops.State{Switches: s.Switches}
+	before := encoded(t, state)
+	in := switchSet(91, s.Now, "agent_slots", ptr(65), nil)
+	out, err := ops.Apply(state, in, nil, s.Config, &ids{40000})
+	equal(t, "original state", encoded(t, state), before)
+	if err != nil {
+		equal(t, "output on error", out, ops.Output{})
+		return
+	}
+	equal(t, "state on rejection", out.State, state)
+	equal(t, "commands", len(out.Commands), 0)
+	equal(t, "derived events", len(out.Derived), 1)
+	equal(t, "rejected override", out.Derived[0].Event.Kind, contract.EventKindEventRejected)
 }

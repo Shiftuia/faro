@@ -9,7 +9,6 @@ import (
 	"github.com/Shiftuia/faro/core/ops"
 	"github.com/Shiftuia/faro/core/queue"
 	"github.com/Shiftuia/faro/core/task"
-	"github.com/Shiftuia/faro/notify"
 )
 
 func finished(t *testing.T, seq int, commandID contract.UUID, kind contract.MaintenanceKind, ok bool) task.Input {
@@ -36,9 +35,8 @@ func finished(t *testing.T, seq int, commandID contract.UUID, kind contract.Main
 	return in
 }
 
-// AC-7 / H-6 / D-118 / D-113. Finish a second row of the same kind between
-// scheduling the periodic job and applying its completion. Look up by command
-// identity; a failed finish has no result from which to infer the kind.
+// AC-7 / H-6 / D-118. The writer supplies the payload of the completed
+// command. A failed finish has no result from which to infer the kind.
 func TestH6ScheduledMaintenanceCadence(t *testing.T) {
 	cfg := snapshot(t).Config
 	for _, kind := range []contract.MaintenanceKind{"gc", "backup"} {
@@ -50,17 +48,21 @@ func TestH6ScheduledMaintenanceCadence(t *testing.T) {
 					trigger = "pre_migration"
 				}
 				adHoc := contract.CommandPayloadRunMaintenance{Kind: kind, Trigger: trigger}
-				s := ops.State{Maintenance: map[contract.UUID]contract.CommandPayloadRunMaintenance{id(1): periodic, id(2): adHoc}}
-				out := applyOps(t, s, finished(t, 301, id(2), kind, ok), cfg, &ids{40000})
+				out, err := ops.Apply(ops.State{}, finished(t, 301, id(2), kind, ok), &adHoc, cfg, &ids{40000})
+				if err != nil {
+					t.Fatal(err)
+				}
 				requireAccepted(t, out)
 				for _, c := range out.Commands {
 					if c.Record.Kind == "run_maintenance" {
 						t.Fatalf("%s completion emitted %+v", trigger, c)
 					}
 				}
-				equal(t, "periodic row after unrelated completion", out.State.Maintenance[id(1)], periodic)
 				in := finished(t, 302, id(1), kind, ok)
-				out = applyOps(t, out.State, in, cfg, &ids{41000})
+				out, err = ops.Apply(out.State, in, &periodic, cfg, &ids{41000})
+				if err != nil {
+					t.Fatal(err)
+				}
 				requireAccepted(t, out)
 				var successors []task.Command
 				for _, c := range out.Commands {
@@ -106,7 +108,7 @@ func TestD107OpsText(t *testing.T) {
 						AlertID: id(8), Kind: "hostres_unreachable", Severity: "alert", Subject: tc.text})
 				}
 				s := ops.State{}
-				out, err := ops.Apply(s, in, cfg, &ids{30000})
+				out, err := ops.Apply(s, in, nil, cfg, &ids{30000})
 				if !tc.valid {
 					if err != nil {
 						equal(t, "output on error", out, ops.Output{})
@@ -133,7 +135,7 @@ func TestD107OpsText(t *testing.T) {
 	}
 }
 
-func expiry(t *testing.T, s queue.Snapshot, seq, predecessor int) task.Input {
+func expiry(t *testing.T, s queue.Snapshot, seq, predecessor int, kind contract.SwitchKind, value *int) task.Input {
 	t.Helper()
 	d, _ := evaluate(t, s)
 	if d == nil || d.Event.Kind != "switch.set" || d.Event.Actor.Kind != "system" {
@@ -142,8 +144,8 @@ func expiry(t *testing.T, s queue.Snapshot, seq, predecessor int) task.Input {
 	p := d.Payload.(contract.EventPayloadSwitchSet)
 	equal(t, "expired row seq", p.ExpiresSetSeq, ptr(contract.Seq(predecessor)))
 	equal(t, "expiry cause", p.Cause, contract.EventPayloadSwitchSetCauseExpired)
-	equal(t, "expiry kind", p.Kind, contract.SwitchKindPause)
-	equal(t, "restore pause default", p.Value, ptr(0))
+	equal(t, "expiry kind", p.Kind, kind)
+	equal(t, "restore switch default", p.Value, value)
 	// Supply only writer-assigned identity and time, preserving the proposed fence.
 	in := *d
 	in.Event.ID, in.Event.Seq, in.Event.Ts = id(10000+seq), contract.Seq(seq), s.Now
@@ -152,7 +154,7 @@ func expiry(t *testing.T, s queue.Snapshot, seq, predecessor int) task.Input {
 	return in
 }
 
-func requireStaleExpiry(t *testing.T, state ops.State, stale task.Input, cfg contract.Config) ops.State {
+func requireRejectedExpiry(t *testing.T, state ops.State, stale task.Input, cfg contract.Config) ops.State {
 	t.Helper()
 	source := &ids{40000}
 	out := applyOps(t, state, stale, cfg, source)
@@ -162,9 +164,9 @@ func requireStaleExpiry(t *testing.T, state ops.State, stale task.Input, cfg con
 	equal(t, "stale input event", rejection.Event.Kind, contract.EventKindEventRejected)
 	p := rejection.Payload.(contract.EventPayloadEventRejected)
 	equal(t, "rejected kind", p.RejectedKind, "switch.set")
-	equal(t, "stale seq reason", p.ReasonCode, contract.RejectReasonInvalidTransition)
+	equal(t, "expiry rejection reason", p.ReasonCode, contract.RejectReasonInvalidTransition)
 	equal(t, "stale commands", len(out.Commands), 0)
-	equal(t, "stale expiry notifications", len(notify.For(stale, out.Derived, cfg, source)), 0)
+	equal(t, "stale expiry notifications", len(notifications(t, stale, out.Derived, cfg, source)), 0)
 	return out.State
 }
 
@@ -174,10 +176,10 @@ func TestR11StaleSwitchExpiry(t *testing.T) {
 	const ten, eleven = 10 * 3600, 11 * 3600
 	setSwitch(t, &s, switchSet(512, at(0), "pause", ptr(1), ptr(at(ten))))
 	s.Now = at(ten)
-	stale := expiry(t, s, 515, 512)
+	stale := expiry(t, s, 515, 512, "pause", ptr(0))
 	setSwitch(t, &s, switchSet(514, s.Now, "pause", ptr(1), ptr(at(eleven))))
 	state := ops.State{Switches: s.Switches}
-	state = requireStaleExpiry(t, state, stale, s.Config)
+	state = requireRejectedExpiry(t, state, stale, s.Config)
 	s.Switches = state.Switches
 	s.Queued = []queue.Task{candidate(1, 1, "p2")}
 	d, waits := evaluate(t, s)
@@ -187,27 +189,32 @@ func TestR11StaleSwitchExpiry(t *testing.T) {
 	w := waitFor(t, waits, id(1), "paused")
 	equal(t, "replacement active until eleven", w.Until, ptr(at(eleven)))
 
+	s.Queued = nil
 	s.Now = at(eleven)
 	// Even when B itself is due, a delayed proposal naming A cannot expire B.
 	delayed := stale
-	delayed.Event.Ts, delayed.Event.Seq, delayed.Event.ID = s.Now, 516, id(10516)
+	delayed.Event.Ts, delayed.Event.Seq, delayed.Event.ID = s.Now, 519, id(10519)
 	delayedPayload := delayed.Payload.(contract.EventPayloadSwitchSet)
-	delayedPayload.SwitchID = id(20516)
+	delayedPayload.SwitchID = id(20519)
 	delayed.Payload = delayedPayload
-	state = requireStaleExpiry(t, state, delayed, s.Config)
-	s.Switches = state.Switches
-	fresh := expiry(t, s, 517, 514)
+	fresh := expiry(t, s, 521, 514, "pause", ptr(0))
+	// B is still active. Its own seq passes the identity fence, but its
+	// deadline has not elapsed at this input timestamp.
+	early := fresh
+	early.Event.ID, early.Event.Seq, early.Event.Ts = id(10517), 517, "2026-11-26T10:59:59.999999999Z"
+	earlyPayload := early.Payload.(contract.EventPayloadSwitchSet)
+	earlyPayload.SwitchID = id(20517)
+	early.Payload = earlyPayload
+	state = requireRejectedExpiry(t, state, early, s.Config)
+	state = requireRejectedExpiry(t, state, delayed, s.Config)
 	source := &ids{41000}
 	out := applyOps(t, state, fresh, s.Config, source)
 	requireAccepted(t, out)
-	commands := append(out.Commands, notify.For(fresh, out.Derived, s.Config, source)...)
-	equal(t, "fresh commands", len(commands), 1)
-	c := commands[0]
-	equal(t, "command kind", c.Record.Kind, contract.CommandKindSendNotification)
-	n := c.Payload.(contract.CommandPayloadSendNotification)
-	equal(t, "notification template", n.Template, contract.NotificationTemplateSwitchExpired)
-	equal(t, "notification refers to fresh expiry", n.AboutEventID, fresh.Event.ID)
+	equal(t, "ops expiry commands", len(out.Commands), 0)
+	cmds := notifications(t, fresh, out.Derived, s.Config, source)
+	requireNotification(t, cmds, "switch_expired", fresh.Event.ID, s.Config)
 	s.Switches = out.State.Switches
+	s.Queued = []queue.Task{candidate(1, 1, "p2")}
 	d, waits = evaluate(t, s)
 	decision(t, d, waits, "task.claimed", id(1), nil)
 }
