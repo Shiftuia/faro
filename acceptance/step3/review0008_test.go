@@ -467,17 +467,16 @@ func TestR44LimitNeedsAFutureReset(t *testing.T) {
 	for _, d := range []time.Duration{0, -time.Second, -5 * time.Hour} {
 		w := newWorld(t)
 		run := w.toRunning()
-		sig := w.sig()
-		res := w.accept(w.endedFail(run, contract.FailureClassLimit, sig, ptr(w.now.Add(d))))
-		mustFailureGate(t, w, res, run, contract.FailureClassProtocolError, sig)
-		if c := w.run(run).FailureClass; c == nil || *c != contract.FailureClassProtocolError {
-			t.Fatalf("resets_at = ts%+v: stored failure_class %v, want protocol_error", d, c)
-		}
+		res := w.accept(w.endedFail(run, contract.FailureClassLimit, w.sig(), ptr(w.now.Add(d))))
+		mustFailureGateNoSignature(t, w, res, run, contract.FailureClassProtocolError)
+		mustStoredFailure(t, w, run, contract.FailureClassProtocolError, nil) // K-6 AC-1
 	}
 	w := newWorld(t)
 	run := w.toRunning()
-	res := w.accept(w.endedFail(run, contract.FailureClassLimit, w.sig(), ptr(w.now.Add(time.Second))))
+	sig := w.sig()
+	res := w.accept(w.endedFail(run, contract.FailureClassLimit, sig, ptr(w.now.Add(time.Second))))
 	mustRetry(t, w, res, run, contract.FailureClassLimit, retryWant{attempt: 2, retryAfter: dur(time.Second), resumedFrom: true})
+	mustStoredFailure(t, w, run, contract.FailureClassLimit, &sig) // K-6 AC-2
 }
 
 // TestR45UnknownResumedFromFailsClosed — R4-5: admitting a run whose resumed_from names no run of the task is an

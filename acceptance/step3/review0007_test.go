@@ -192,16 +192,14 @@ func TestRule1DecisionGateFitsTheContract(t *testing.T) {
 }
 
 // TestRule1LimitWithoutResetIsAProtocolFailure — R3-5: a limit failure without resets_at cannot wait for its account,
-// so it counts as protocol_error: stored so, and a failure gate opens at once with no retry.
+// so it counts as protocol_error: stored so (K-6: with a null signature), and a failure gate opens at once with no retry.
 func TestRule1LimitWithoutResetIsAProtocolFailure(t *testing.T) {
 	w := newWorld(t)
 	run := w.toRunning()
 	sig := w.sig()
 	res := w.accept(w.endedFail(run, contract.FailureClassLimit, sig, nil))
-	mustFailureGate(t, w, res, run, contract.FailureClassProtocolError, sig)
-	if c := w.run(run).FailureClass; c == nil || *c != contract.FailureClassProtocolError {
-		t.Fatalf("stored failure_class %v, want protocol_error", c)
-	}
+	mustFailureGateNoSignature(t, w, res, run, contract.FailureClassProtocolError)
+	mustStoredFailure(t, w, run, contract.FailureClassProtocolError, nil) // K-6 AC-1: the limit signature is dropped
 }
 
 // maxTimestamp is the last second the contract's timestamp allows (common.v1: years 0001..9999).
