@@ -1,0 +1,443 @@
+package step7_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/leases"
+	wire "github.com/Shiftuia/hostres/contractv1"
+)
+
+const host = "homeserver"
+
+var instance = id(10)
+var old = id(11)
+var fresh = id(12)
+
+const secret = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const nextSecret = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+const events = "/v1/events"
+const submit = "/v1/leases"
+
+func lookup() string         { return "/v1/sessions/" + old + "/lease" }
+func leasePath(n int) string { return "/v1/leases/" + id(n) }
+func wireFile(t *testing.T, name string) object {
+	t.Helper()
+	var m object
+	must(t, json.Unmarshal(read(t, "testdata/"+name+".json"), &m))
+	return m
+}
+
+type session struct {
+	ID     string `json:"session_id"`
+	Secret string `json:"secret"`
+}
+type sessions struct {
+	Current  session   `json:"current"`
+	Retiring []session `json:"retiring"`
+}
+
+func (f *fixture) sessions(t *testing.T) sessions {
+	t.Helper()
+	path := string(f.cfg.Hostres.SessionsFile)
+	info, err := os.Stat(path)
+	must(t, err)
+	equal(t, info.Mode().Perm(), os.FileMode(0600))
+	var s sessions
+	must(t, json.Unmarshal(read(t, path), &s))
+	return s
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (fn roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
+
+type reply struct {
+	code int
+	body string
+	kind string
+	err  error
+}
+type call struct {
+	req    *http.Request
+	body   string
+	answer chan reply
+	taken  bool
+}
+
+func (c *call) json(t *testing.T, code int, schema string, payload object) {
+	t.Helper()
+	raw := encode(t, payload)
+	_, err := wire.Decode(schema+".schema.json", []byte(raw))
+	must(t, err)
+	c.answer <- reply{code: code, body: raw, kind: "application/json"}
+}
+func (c *call) unknown(t *testing.T) {
+	t.Helper()
+	c.json(t, 404, "error", object{"code": "unknown_lease", "message": "no lease"})
+}
+func (c *call) recovering(t *testing.T) {
+	t.Helper()
+	c.json(t, 503, "error", object{"code": "daemon_recovering", "message": "unavailable", "retry_after_s": 1})
+}
+func (c *call) stream(t *testing.T, evs ...object) {
+	t.Helper()
+	var b strings.Builder
+	for _, ev := range evs {
+		raw := encode(t, ev)
+		_, err := wire.Decode("event.schema.json", []byte(raw))
+		must(t, err)
+		fmt.Fprintf(&b, "id: %v\ndata: %s\n\n", ev["seq"], raw)
+	}
+	c.answer <- reply{code: 200, body: b.String(), kind: "text/event-stream"}
+}
+
+type lab struct {
+	*fixture
+	t              *testing.T
+	arrivals       chan *call
+	calls          []*call
+	service        *leases.Manager
+	ctx            context.Context
+	cancel         context.CancelFunc
+	done           chan error
+	opens          int
+	ended          bool
+	ttl            int
+	trapStatus     bool
+	guardBaseline  bool
+	status, health object
+	grants         []contract.UUID
+}
+
+func scenario(t *testing.T, fn func(*testing.T, *lab)) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		b := &lab{fixture: setup(t, time.Now), t: t, arrivals: make(chan *call, 128), ttl: 300, status: wireFile(t, "status"), health: wireFile(t, "health")}
+		b.status["instance_id"], b.health["instance_id"] = instance, instance
+		defer func() {
+			if b.cancel != nil {
+				b.cancel()
+				synctest.Wait()
+			}
+		}()
+		fn(t, b)
+	})
+}
+func (b *lab) start() {
+	b.t.Helper()
+	b.ctx, b.cancel = context.WithCancel(b.t.Context())
+	b.done = make(chan error, 1)
+	b.service = leases.New(b.db, b.engine, b.cfg, roundTrip(b.exchange), b.onGrant)
+	go func() { b.done <- b.service.Run(b.ctx) }()
+}
+func (b *lab) stop() {
+	b.t.Helper()
+	b.cancel()
+	synctest.Wait()
+	select {
+	case err := <-b.done:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			b.t.Logf("Run exited with %v", err)
+		}
+	default:
+		b.t.Fatal("Run did not stop after cancellation")
+	}
+	b.cancel = nil
+}
+
+// Only the test goroutine answers requests or changes broker state. A call can
+// stay in flight while the peer connection commits, or while Run is restarted.
+func (b *lab) exchange(r *http.Request) (*http.Response, error) {
+	var body []byte
+	if r.Body != nil {
+		defer func() { _ = r.Body.Close() }()
+		var err error
+		body, err = io.ReadAll(r.Body)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if b.guardBaseline && (r.URL.Path == events || (r.URL.Query().Get("wait_s") != "" && r.URL.Query().Get("wait_s") != "0")) {
+		var needed int
+		if err := b.peer.QueryRowContext(r.Context(), "SELECT rescan_needed FROM hostres_cursor WHERE host_id=?", host).Scan(&needed); err != nil {
+			return nil, err
+		}
+		if needed == 1 {
+			b.t.Errorf("started %s with an unfinished rescan", r.URL.RequestURI())
+		}
+	}
+	c := &call{req: r, body: string(body), answer: make(chan reply, 1)}
+	select {
+	case b.arrivals <- c:
+	case <-r.Context().Done():
+		return nil, r.Context().Err()
+	}
+	select {
+	case a := <-c.answer:
+		if a.err != nil {
+			return nil, a.err
+		}
+		h := make(http.Header)
+		h.Set("Content-Type", a.kind)
+		h.Set("Hostres-Contract", "1.0")
+		return &http.Response{StatusCode: a.code, Header: h, Request: r, Body: io.NopCloser(strings.NewReader(a.body))}, nil
+	case <-r.Context().Done():
+		return nil, r.Context().Err()
+	}
+}
+func (b *lab) pump() {
+	b.t.Helper()
+	for {
+		synctest.Wait()
+		select {
+		case c := <-b.arrivals:
+			b.calls = append(b.calls, c)
+			b.housekeeping(c)
+		default:
+			return
+		}
+	}
+}
+func (b *lab) housekeeping(c *call) {
+	t := b.t
+	t.Helper()
+	p := c.req.URL.Path
+	var schema string
+	switch {
+	case p == "/v1/sessions":
+		schema = "session-open"
+	case strings.HasSuffix(p, "/heartbeat"):
+		schema = "heartbeat-request"
+	case p == submit:
+		schema = "lease-request"
+	case strings.HasSuffix(p, "/release"):
+		schema = "release-request"
+	}
+	if schema != "" {
+		equal(t, c.req.Method, "POST")
+		_, err := wire.Decode(schema+".schema.json", []byte(c.body))
+		must(t, err)
+	} else {
+		equal(t, c.req.Method, "GET")
+	}
+	switch {
+	case p == "/v1/sessions":
+		var request object
+		must(t, json.Unmarshal([]byte(c.body), &request))
+		equal(t, request["tenant"], any("faro"))
+		equal(t, request["tenant_token"], any(tenantToken))
+		equal(t, request["ttl_s"], any(float64(300)))
+		if v, ok := request["bind_peer"]; ok {
+			equal(t, v, any(false))
+		}
+		b.opens++
+		sid, key := old, secret
+		if b.opens == 2 {
+			sid, key = fresh, nextSecret
+		}
+		if b.opens > 2 {
+			t.Fatal("opened a third session")
+		}
+		c.json(t, 201, "session", object{"session_id": sid, "secret": key, "host_id": host, "tenant": "faro", "holder": request["holder"], "ttl_s": b.ttl, "bind_peer": false, "state": "active", "opened_at": time.Now().UTC().Format(time.RFC3339Nano), "expires_at": time.Now().Add(time.Duration(b.ttl) * time.Second).UTC().Format(time.RFC3339Nano)})
+	case strings.HasSuffix(p, "/heartbeat"):
+		sid, key := old, secret
+		if p == "/v1/sessions/"+fresh+"/heartbeat" {
+			sid, key = fresh, nextSecret
+		}
+		equal(t, p, "/v1/sessions/"+sid+"/heartbeat")
+		equal(t, c.req.Header.Get("Authorization"), "Bearer "+key)
+		if b.ended && sid == old {
+			c.json(t, 410, "error", object{"code": "session_ended", "message": "expired", "session_end_reason": "ttl_elapsed"})
+		} else {
+			c.json(t, 200, "heartbeat-response", object{"session_id": sid, "ttl_s": b.ttl, "state": "active", "leases": []any{}, "expires_at": time.Now().Add(time.Duration(b.ttl) * time.Second).UTC().Format(time.RFC3339Nano)})
+		}
+	case p == "/v1/health":
+		c.json(t, 200, "health", b.health)
+	case p == "/v1/status" && (!b.trapStatus || value[int](t, b.peer, "SELECT coalesce(max(rescan_needed),0) FROM hostres_cursor") == 0):
+		c.json(t, 200, "status", b.status)
+	default:
+		return
+	}
+	c.taken = true
+}
+func (b *lab) nextWhere(desc string, match func(*call) bool) *call {
+	b.t.Helper()
+	for range 601 {
+		b.pump()
+		for _, c := range b.calls {
+			if !c.taken && c.req.Context().Err() == nil && match(c) {
+				c.taken = true
+				return c
+			}
+		}
+		select {
+		case err := <-b.done:
+			b.t.Fatalf("Run returned %v while waiting for %s", err, desc)
+		default:
+		}
+		time.Sleep(time.Second)
+	}
+	b.t.Fatalf("missing broker call %s", desc)
+	return nil
+}
+func (b *lab) next(path string) *call {
+	b.t.Helper()
+	return b.nextWhere(path, func(c *call) bool { return c.req.URL.Path == path })
+}
+func (b *lab) count(path string) int {
+	n := 0
+	for _, c := range b.calls {
+		if c.req.URL.Path == path {
+			n++
+		}
+	}
+	return n
+}
+func (b *lab) handle(c contract.CommandRecord) <-chan error {
+	b.t.Helper()
+	done := make(chan error, 1)
+	ctx, svc := b.ctx, b.service
+	attempt := value[int64](b.t, b.peer, "SELECT attempts FROM outbox WHERE id=?", c.ID)
+	go func() { done <- svc.Handle(ctx, c, attempt) }()
+	return done
+}
+func (b *lab) onGrant(c contract.CommandRecord) error {
+	// Inspect the manifest right at the worker handoff, even if it gets repaired later.
+	var ref struct {
+		Session string `json:"session_id"`
+		Request string `json:"request_id"`
+		Lease   string `json:"lease_id"`
+		Seq     int    `json:"seq"`
+	}
+	raw, err := os.ReadFile(runDir(c) + "/lease.json")
+	if err != nil {
+		return err
+	}
+	if err = json.Unmarshal(raw, &ref); err != nil {
+		return err
+	}
+	var sid string
+	if err = b.peer.QueryRowContext(b.ctx, "SELECT hostres_session_id FROM stage_runs WHERE id=?", *c.StageRunID).Scan(&sid); err != nil {
+		return err
+	}
+	if ref.Session != sid || ref.Request != string(c.ID) || ref.Lease != id(50) || ref.Seq != 47 {
+		return fmt.Errorf("incorrect lease.json at handoff: %s", raw)
+	}
+	b.grants = append(b.grants, c.ID)
+	return nil
+}
+func (b *lab) waitFor(desc string, ok func() bool) {
+	b.t.Helper()
+	for range 601 {
+		b.pump()
+		if ok() {
+			return
+		}
+		time.Sleep(time.Second)
+	}
+	b.t.Fatal("timed out waiting for " + desc)
+}
+func (b *lab) finished(done <-chan error) {
+	b.t.Helper()
+	b.waitFor("command", func() bool {
+		select {
+		case err := <-done:
+			must(b.t, err)
+			return true
+		default:
+			return false
+		}
+	})
+}
+func (b *lab) cursor() string {
+	return value[string](b.t, b.peer, "SELECT history_gen||'/'||rescan_needed||'/'||seq FROM hostres_cursor WHERE host_id=?", host)
+}
+func (b *lab) seedCursor(gen, needed, seq int) {
+	exec(b.t, b.peer, "INSERT INTO hostres_cursor VALUES(?,?,?,?,?,?)", host, instance, seq, gen, needed, stamp)
+}
+func (b *lab) prepare(key string) contract.CommandRecord {
+	b.t.Helper()
+	c := b.admit(b.t, key)
+	must(b.t, os.MkdirAll(runDir(c), 0700))
+	must(b.t, os.WriteFile(runDir(c)+"/job.json", []byte(encode(b.t, c.Payload["job"])), 0600))
+	return c
+}
+func (b *lab) intent(c contract.CommandRecord, sid string) {
+	exec(b.t, b.peer, "UPDATE stage_runs SET hostres_session_id=?,hostres_request_id=? WHERE id=?", sid, c.ID, *c.StageRunID)
+}
+func (b *lab) checkSubmit(c *call, cmd contract.CommandRecord, sid, key string) {
+	t := b.t
+	t.Helper()
+	equal(t, c.req.Header.Get("Authorization"), "Bearer "+key)
+	equal(t, value[string](t, b.peer, "SELECT hostres_session_id||'/'||hostres_request_id FROM stage_runs WHERE id=?", *cmd.StageRunID), sid+"/"+string(cmd.ID))
+	var actual object
+	must(t, json.Unmarshal([]byte(c.body), &actual))
+	equal(t, encode(t, actual), encode(t, cmd.Payload["job"].(object)["lease_request"]))
+	timeout, present := actual["wait_timeout_s"]
+	equal(t, present, true)
+	equal(t, timeout, nil)
+	equal(t, actual["class"], any("work"))
+	equal(t, actual["request_id"], any(string(cmd.ID)))
+}
+func (b *lab) view(cmd contract.CommandRecord, n int, sid, state string, rev int) object {
+	t := b.t
+	tmpl := "granted"
+	if state == "queued" {
+		tmpl = "queued"
+	}
+	v := wireFile(t, tmpl)
+	v["host_id"], v["session_id"], v["lease_id"], v["seq"], v["rev"] = host, sid, id(n), 47, rev
+	v["enqueued_at"] = stamp
+	req := cmd.Payload["job"].(object)["lease_request"].(object)
+	v["request"], v["tenant"], v["class"], v["session_holder"] = req, "faro", "work", "faro"
+	if g, ok := v["grant"].(object); ok {
+		v["granted_at"] = stamp
+		env := g["env"].(object)
+		env["HOSTRES_LEASE"], env["HOSTRES_MEM_MIB"] = id(n), fmt.Sprint(req["mem_mib"])
+		for _, key := range []string{"HOSTRES_CPU", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_MAX_THREADS", "OPENBLAS_NUM_THREADS"} {
+			env[key] = fmt.Sprint(req["cpu_tokens"])
+		}
+		env["HOSTRES_ENDPOINT"] = string(b.cfg.Hostres.Endpoint)
+		g["threads"] = req["cpu_tokens"]
+	}
+	v["state"] = state
+	switch state {
+	case "draining":
+		v["end_reason"] = "session_expired"
+	case "expired", "released":
+		delete(v, "grant")
+		v["ended_at"] = stamp
+		v["end_reason"] = "session_expired"
+		if state == "released" {
+			v["end_reason"] = "client_release"
+		}
+		v["usage"] = wireFile(t, "receipt")["usage"]
+	}
+	return v
+}
+func (b *lab) seedView(cmd contract.CommandRecord, n int, state string, gen, rev int) {
+	p := example[object](b.t, "hostres.lease.session-expired")
+	p["lease_id"], p["session_id"], p["state"], p["rev"] = id(n), old, state, rev
+	if state == "queued" {
+		p["waited_ms"] = nil
+		p["wait_ms_by_reason"] = object{}
+	}
+	if state != "expired" {
+		p["end_reason"], p["usage"], p["confirmed"] = nil, nil, false
+		if state == "draining" {
+			p["end_reason"] = "session_expired"
+		}
+	}
+	exec(b.t, b.peer, `UPDATE stage_runs SET hostres_request_id=?,hostres_session_id=?,hostres_lease_id=?,lease_json=?,lease_gen=?,lease_rev=? WHERE id=?`, cmd.ID, old, id(n), encode(b.t, p), gen, rev, *cmd.StageRunID)
+}
