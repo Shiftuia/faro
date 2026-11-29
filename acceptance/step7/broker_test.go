@@ -144,9 +144,13 @@ func (b *lab) start() {
 }
 func (b *lab) startWithState(state leases.State) {
 	b.t.Helper()
+	b.startWithTransport(state, roundTrip(b.exchange))
+}
+func (b *lab) startWithTransport(state leases.State, transport http.RoundTripper) {
+	b.t.Helper()
 	b.ctx, b.cancel = context.WithCancel(b.t.Context())
 	b.done = make(chan error, 1)
-	b.service = leases.New(state, b.cfg, roundTrip(b.exchange))
+	b.service = leases.New(state, b.cfg, transport)
 	go func() { b.done <- b.service.Run(b.ctx) }()
 }
 func (b *lab) stop() {

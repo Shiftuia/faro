@@ -17,7 +17,10 @@ import (
 )
 
 func TestHistoryRollbackLosesEveryLease(t *testing.T) {
-	for _, trigger := range []string{"cursor-unknown", "changed-instance-lower-rev", "recorded-lease-missing", "recorded-session-missing"} {
+	for _, trigger := range []string{
+		"cursor-unknown", "changed-instance-lower-rev", "recorded-lease-missing", "recorded-session-missing",
+		"recorded-lease-wrong-session", "recorded-lease-wrong-request",
+	} {
 		t.Run(trigger, func(t *testing.T) {
 			scenario(t, func(t *testing.T, b *lab) {
 				b.traceHistory = true
@@ -75,6 +78,12 @@ func TestHistoryRollbackLosesEveryLease(t *testing.T) {
 					poll.json(t, http.StatusOK, "lease", b.view(holding, 50, old, "granted", 2))
 				case "recorded-lease-missing":
 					poll.unknown(t)
+				case "recorded-lease-wrong-session":
+					poll.json(t, http.StatusOK, "lease", b.view(holding, 50, retired, "granted", 8))
+				case "recorded-lease-wrong-request":
+					view := b.view(holding, 50, old, "granted", 8)
+					view["request"] = intent.Payload["job"].(object)["lease_request"]
+					poll.json(t, http.StatusOK, "lease", view)
 				case "recorded-session-missing":
 					b.holdHeartbeat = true
 					b.next("/v1/sessions/"+old+"/heartbeat").json(t, http.StatusNotFound, "error",

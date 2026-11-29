@@ -1,6 +1,7 @@
 package step7_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -78,6 +79,11 @@ type fixture struct {
 
 func setup(t *testing.T, now func() time.Time) *fixture {
 	t.Helper()
+	return setupWithMigration(t, now, store.MigrateUp)
+}
+
+func setupWithMigration(t *testing.T, now func() time.Time, migrate func(context.Context, *sql.DB) error) *fixture {
+	t.Helper()
 	dir := t.TempDir()
 	open := func() *sql.DB {
 		db, err := sql.Open("sqlite", filepath.Join(dir, "faro.db")+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(0)")
@@ -88,7 +94,7 @@ func setup(t *testing.T, now func() time.Time) *fixture {
 	}
 	f := &fixture{db: open(), peer: open(), cfg: example[contract.Config](t, "config.example")}
 	exec(t, f.db, "PRAGMA journal_mode=WAL")
-	must(t, store.MigrateUp(t.Context(), f.db))
+	must(t, migrate(t.Context(), f.db))
 	f.cfg.Server.RunRoot = contract.AbsPath(dir)
 	f.cfg.Server.WorkspaceRoot = contract.AbsPath(filepath.Join(dir, "ws"))
 	f.cfg.Server.TempRoot = contract.AbsPath(dir)
