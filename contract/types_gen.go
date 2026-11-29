@@ -2639,6 +2639,9 @@ type StageRunRecord struct {
 
 	FailureClass *FailureClass `json:"failure_class"`
 
+	// The worker's failure signature (FR-39). null when the run did not fail, when
+	// a limit failure was reclassified as protocol_error, when a reported success
+	// became invalid_output, or when its metadata was invalid.
 	FailureSignature *SHA256 `json:"failure_signature"`
 
 	HostresLease *HostresLeaseRef `json:"hostres_lease"`
