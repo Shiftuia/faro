@@ -35,7 +35,7 @@ Outside the 14 steps: the read-only HQ tasks panel (HQ repo, after step 12) and 
 - **Hardening H2 + H2e landed on `main` (`e22642b`, 2026-11-28):** all 10 pre-step-4 acceptance criteria (`H2-AC-1`–`H2-AC-10`) and all 10 literal SQL/DDL fixes (`SQL-1`–`SQL-10`) are implemented and verified (`acceptance/h2/`, `acceptance/step1/`, `acceptance/step3/` all green; review 0018 accept). Review 0017 findings 1 (`TaskTotals` `LEFT JOIN` keeping `running_s` with 0 invocations), 2 (`buildAgentPermissions` failing closed on missing role), and 4 (`wireDiff` / unbacked length keyword guard) are closed; findings 3 and §4 #3 are tracked in the exotic registry (`X-16`–`X-18`), and the step 12 guard is in Next.
 - **Docs cleanup (`f3-docs`, 2026-11-28):** consolidated `SPEC.md`, `ARCHITECTURE.md`, `INVARIANTS.md`, compact `decisions.md`, `AGENTS.md`, and a separate history archive, with archive-reference and 4 KB size gates added to `make check`.
 - `make check` takes ~15–20 s on a cold test cache (~5 s warm).
-- `hostres` prerequisites: **H1** done (`contracts/hostres/PIN.json` at `9b0b43d`); **H3** gates step 7, **H4** gates step 8, and **H5** gates steps 10 and 14.
+- `hostres` prerequisites: **H1** done (`contracts/hostres/PIN.json` at `v0.6.0` = `397845d`, D-130); **H3** gates step 7, **H4** gates step 8, and **H5** gates steps 10 and 14.
 
 ## Next
 1. **Step 7 (`0007-leases`):** fix K-1 first (tests by Codex, code by a different family); then `sessions_file`, unbounded `reconcileIntent`, watcher, crash-final reset, SSE; cases `L-8`, `R-9`. Work is on branch `f3-step7` (last: review 0030, fix 7d planned).
