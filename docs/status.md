@@ -28,6 +28,7 @@ Design (Ф1, steps 01–07, 2026-11-26): **done** (7 runs, 3 design reviews, 1 d
 Outside the 14 steps: the read-only HQ tasks panel (HQ repo, after step 12) and the 10 real research tasks (Ф3 exit gate, after step 14). Both are not started.
 
 ## Now
+- **hostres re-pinned to `v0.6.0` = `397845d` (`f3-repin`, 2026-11-29, D-130):** 11 schemas re-vendored, `go.mod` on the tag, generated code unchanged; `make check` drift check passes against the hostres checkout. `f3-step7` must rebase onto this before merge.
 - **Minor defects K-3, K-4, K-5, K-7, K-8, K-9 closed (`f3-kfix`, 2026-11-29):** spec `specs/0006k-minor-defects.md` (AC-1–AC-7), tests `acceptance/kfix/` (separate author). Review by another Anthropic model (Opus), not cross-family: Dima allowed this once, for this run only. Its two findings (staging, a latent rewrap panic) are fixed. `scripts/check.sh` now runs on macOS bash 3.2 and prints hostres drift.
 - **Step 6 (`0006-engine-intake`) landed on `main` (2026-11-29):** engine single-tx loop with per-decision clock samples, startup requeue, pending-only dispatch, unified write API + bearer auth, step-5 leftovers. Review 0027 + verification 0028: 5/6 closed, X-20 recorded; one finding left open as K-1 (D-122).
 - **Step 5 (`0005-store-config-roles`) landed on `main` (2026-11-28):** goose migrations, private sqlc bindings behind `CanonicalTS` wrappers, `ReadTx`, fail-closed config, startup integrity scan, git-pinned roles. Review 0024 + verification 0025: 7/8 closed; two findings carried over (D-122), both closed in step 6.
