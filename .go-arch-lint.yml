@@ -9,6 +9,8 @@ vendors:
     in: github.com/Shiftuia/hostres/contractv1/types
   jsonschema:
     in: github.com/santhosh-tekuri/jsonschema/v6
+  hostresContract:
+    in: github.com/Shiftuia/hostres/contractv1
   goose:
     in: github.com/pressly/goose/v3
   toml:
@@ -41,6 +43,8 @@ components:
     in: dispatch
   worktype:
     in: worktype
+  leases:
+    in: leases
   dbMigrations:
     in: db
   storeSqlcgen:
@@ -103,6 +107,11 @@ deps:
     mayDependOn:
       - contract
       - store
+  leases:
+    mayDependOn:
+      - contract
+    canUse:
+      - hostresContract
   worktype:
     mayDependOn:
       - contract

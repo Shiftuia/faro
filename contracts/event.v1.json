@@ -1262,7 +1262,7 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9223372036854775807,
-            "description": "hostres_cursor.history_gen when the view was read; raised by one on each detected hostres history loss (V-5)."
+            "description": "hostres_cursor.history_gen when the view was read; raised by one on each detected hostres history rollback, which loses every lease of the previous generation (D-132)."
           }
         },
         "description": "From the leases component: a submit reply, a long-poll change, or a GET of the lease view, never a hostres event payload (an event only triggers the GET, V-2); idempotency key `lease:<history_gen>:<lease_id>:<rev>`. Accepted in every run state for the run's own lease: the projection is stored if (history_gen, rev) is higher than the stored pair, so after a restore the first re-read view is the new baseline even with a lower rev (G-10, V-5). In starting or running, a lease that left `granted` other than by faro's own release (or `unknown`) also moves the run to stopping(lease_lost) with a stop_job (X-3). The watcher keeps polling every recorded lease until its view is terminal, across restarts (OpenLeases)."

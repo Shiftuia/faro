@@ -9,22 +9,27 @@ import (
 
 // Parameter and row types of the writer queries.
 type (
-	ActiveStageRunsRow       = sqlcgen.ActiveStageRunsRow
-	EventByIdempotencyKeyRow = sqlcgen.EventByIdempotencyKeyRow
-	FinishCommandParams      = sqlcgen.FinishCommandParams
-	GetCommandRow            = sqlcgen.GetCommandRow
-	InsertCommandParams      = sqlcgen.InsertCommandParams
-	InsertEventParams        = sqlcgen.InsertEventParams
-	InsertGateParams         = sqlcgen.InsertGateParams
-	InsertInvocationParams   = sqlcgen.InsertInvocationParams
-	InsertStageRunParams     = sqlcgen.InsertStageRunParams
-	InsertSwitchParams       = sqlcgen.InsertSwitchParams
-	InsertTaskParams         = sqlcgen.InsertTaskParams
-	SetStageRunProcessParams = sqlcgen.SetStageRunProcessParams
-	SupersedeSwitchParams    = sqlcgen.SupersedeSwitchParams
-	UpdateGateParams         = sqlcgen.UpdateGateParams
-	UpdateStageRunParams     = sqlcgen.UpdateStageRunParams
-	UpdateTaskParams         = sqlcgen.UpdateTaskParams
+	ActiveStageRunsRow          = sqlcgen.ActiveStageRunsRow
+	ClearAlertParams            = sqlcgen.ClearAlertParams
+	HostresRunRow               = sqlcgen.HostresRunRow
+	InsertAlertParams           = sqlcgen.InsertAlertParams
+	SetHostresIntentParams      = sqlcgen.SetHostresIntentParams
+	RebindHostresInstanceParams = sqlcgen.RebindHostresInstanceParams
+	EventByIdempotencyKeyRow    = sqlcgen.EventByIdempotencyKeyRow
+	FinishCommandParams         = sqlcgen.FinishCommandParams
+	GetCommandRow               = sqlcgen.GetCommandRow
+	InsertCommandParams         = sqlcgen.InsertCommandParams
+	InsertEventParams           = sqlcgen.InsertEventParams
+	InsertGateParams            = sqlcgen.InsertGateParams
+	InsertInvocationParams      = sqlcgen.InsertInvocationParams
+	InsertStageRunParams        = sqlcgen.InsertStageRunParams
+	InsertSwitchParams          = sqlcgen.InsertSwitchParams
+	InsertTaskParams            = sqlcgen.InsertTaskParams
+	SetStageRunProcessParams    = sqlcgen.SetStageRunProcessParams
+	SupersedeSwitchParams       = sqlcgen.SupersedeSwitchParams
+	UpdateGateParams            = sqlcgen.UpdateGateParams
+	UpdateStageRunParams        = sqlcgen.UpdateStageRunParams
+	UpdateTaskParams            = sqlcgen.UpdateTaskParams
 )
 
 // canonical rewrites every timestamp in place through CanonicalTS (D-116).
@@ -194,4 +199,44 @@ func (q *Queries) SupersedeSwitch(ctx context.Context, arg SupersedeSwitchParams
 		return 0, err
 	}
 	return q.gen.SupersedeSwitch(ctx, arg)
+}
+
+// HostresRun returns one run's hostres identity, stored view and start_job payload.
+func (q *Queries) HostresRun(ctx context.Context, id string) (HostresRunRow, error) {
+	return q.gen.HostresRun(ctx, id)
+}
+
+// UnresolvedHostresRuns returns the runs holding a submit intent with no recorded lease.
+func (q *Queries) UnresolvedHostresRuns(ctx context.Context) ([]string, error) {
+	return q.gen.UnresolvedHostresRuns(ctx)
+}
+
+// HostresRunByLease returns the run that recorded a lease.
+func (q *Queries) HostresRunByLease(ctx context.Context, leaseID sql.NullString) (string, error) {
+	return q.gen.HostresRunByLease(ctx, leaseID)
+}
+
+// SetHostresIntent writes the submit intent of a run with no recorded lease.
+func (q *Queries) SetHostresIntent(ctx context.Context, arg SetHostresIntentParams) (int64, error) {
+	return q.gen.SetHostresIntent(ctx, arg)
+}
+
+// RebindHostresInstance moves the cursor to a newer daemon instance.
+func (q *Queries) RebindHostresInstance(ctx context.Context, arg RebindHostresInstanceParams) (int64, error) {
+	return q.gen.RebindHostresInstance(ctx, arg)
+}
+
+// ReferencedHostresSessions returns the sessions whose secret is still needed.
+func (q *Queries) ReferencedHostresSessions(ctx context.Context) ([]sql.NullString, error) {
+	return q.gen.ReferencedHostresSessions(ctx)
+}
+
+// InsertAlert opens an alert row.
+func (q *Queries) InsertAlert(ctx context.Context, arg InsertAlertParams) error {
+	return q.gen.InsertAlert(ctx, arg)
+}
+
+// ClearAlert closes an open alert row.
+func (q *Queries) ClearAlert(ctx context.Context, arg ClearAlertParams) (int64, error) {
+	return q.gen.ClearAlert(ctx, arg)
 }

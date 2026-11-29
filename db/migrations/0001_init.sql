@@ -253,11 +253,12 @@ CREATE TABLE switches (
 ) STRICT;
 CREATE UNIQUE INDEX switches_active ON switches (kind) WHERE superseded_at IS NULL;
 
--- alerts: stateful conditions of the health checker only, each raised and cleared (G-13).
+-- alerts: stateful conditions of the health checker and of leases, each raised and cleared (G-13, D-132).
 CREATE TABLE alerts (
   id               TEXT PRIMARY KEY CHECK (length(id) = 36),
-  kind             TEXT NOT NULL CHECK (kind IN ('hostres_unreachable', 'hostres_contract', 'hostres_session_lost', 'maintenance_failed',
-                     'notification_failed', 'liveness_query_failed', 'cli_untested_version', 'engine_lag', 'outbox_stuck', 'disk_low')), -- enum: common.v1.json#/$defs/alert_kind
+  kind             TEXT NOT NULL CHECK (kind IN ('hostres_unreachable', 'hostres_contract', 'hostres_session_lost', 'hostres_history_reset',
+                     'maintenance_failed', 'notification_failed', 'liveness_query_failed', 'cli_untested_version', 'engine_lag',
+                     'outbox_stuck', 'disk_low')), -- enum: common.v1.json#/$defs/alert_kind
   subject          TEXT NOT NULL CHECK (length(subject) BETWEEN 1 AND 256 AND instr(subject, char(0)) = 0),
   severity         TEXT NOT NULL CHECK (severity IN ('warning', 'alert')), -- enum: event.v1.json#/$defs/payload/alert_raised/properties/severity
   raised_event_id  TEXT NOT NULL UNIQUE REFERENCES events (id) DEFERRABLE INITIALLY DEFERRED,
@@ -266,9 +267,9 @@ CREATE TABLE alerts (
 CREATE UNIQUE INDEX alerts_open ON alerts (kind, subject) WHERE cleared_event_id IS NULL;
 
 -- hostres_cursor: the hostres event subscriber's resume point (G-13), owned by the engine; set in the transaction of
--- each import (hostres.event_imported) and by info events without one. A detected hostres history loss (410
--- cursor_unknown, a lower rev for a stored lease, or 404 for a recorded one) sets seq = 0 and raises history_gen
--- in one transaction; lease projections then compare (history_gen, rev), so re-read views form a new baseline (V-5).
+-- each import (hostres.event_imported) and by info events without one. A detected hostres history rollback sets
+-- seq = 0, raises history_gen and loses every lease and submit intent in one transaction (D-132). rescan_needed is 0
+-- after every commit: nothing re-reads an abandoned history.
 CREATE TABLE hostres_cursor (
   host_id          TEXT PRIMARY KEY CHECK (length(host_id) BETWEEN 1 AND 63),
   instance_id      TEXT NOT NULL CHECK (length(instance_id) = 36),

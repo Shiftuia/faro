@@ -163,7 +163,7 @@ func validSwitchCause(c contract.EventPayloadSwitchSetCause) bool {
 func validAlertKind(k contract.AlertKind) bool {
 	switch k {
 	case contract.AlertKindHostresUnreachable, contract.AlertKindHostresContract,
-		contract.AlertKindHostresSessionLost, contract.AlertKindMaintenanceFailed,
+		contract.AlertKindHostresSessionLost, contract.AlertKindHostresHistoryReset, contract.AlertKindMaintenanceFailed,
 		contract.AlertKindNotificationFailed, contract.AlertKindLivenessQueryFailed,
 		contract.AlertKindCLIUntestedVersion, contract.AlertKindEngineLag,
 		contract.AlertKindOutboxStuck, contract.AlertKindDiskLow:

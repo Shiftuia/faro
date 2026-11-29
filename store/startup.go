@@ -53,7 +53,8 @@ func (idx startupIndex) roleConflict(role, workType string) string {
 	return ""
 }
 
-// CheckStartup verifies inside tx that every non-terminal task references only
+// CheckStartup verifies inside tx that the database has this build's schema
+// (D-133), that every non-terminal task references only
 // configured roles (compatible with its work type) and repos, that every queued
 // task's pinned execute role is still configured, and that every
 // non-terminal execute run has a configured, compatible effective role and, when
@@ -62,6 +63,9 @@ func (idx startupIndex) roleConflict(role, workType string) string {
 func CheckStartup(ctx context.Context, tx *sql.Tx, cfg contract.Config) error {
 	if tx == nil {
 		return errors.New("store: nil transaction")
+	}
+	if err := checkSchema(ctx, tx); err != nil {
+		return err
 	}
 	idx := buildStartupIndex(cfg)
 	var conflicts []string

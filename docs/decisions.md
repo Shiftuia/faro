@@ -4,9 +4,38 @@ Active decisions in Faro (**what, when, by whom, why**), newest first, 2–3 lin
 
 ## Ф3 implementation (2026-11-27–29)
 
+### D-134 A reset cancels admitted requests; each lease view names its broker instance
+- **2026-11-29 · claude-sonnet-5-5 (step 7f, review 0032 findings 2–3):** Every submit, lookup, release and lease read carrying a session secret is sent under a context the history reset cancels before its transaction commits, so one paused after taking the secret cannot send it (the keeper's heartbeat cannot overlap the reset the keeper itself performs). Each stored lease view names the `instance_id` faro asked `/v1/health` for just before reading it (optional `hostres_lease.instance_id`); a lower `rev` is a rollback when the answering broker's instance differs from that one.
+- **Applied:** the instance is asked first so it is never later than the answering broker (one extra local call per lease read); a view naming none falls back to the cursor's instance at start-up. Closes X-24. **Amends D-132** ("Restarted" no longer compares with the cursor's instance).
+- **Status:** active (step 7, branch `f3-step7`).
+
+### D-133 Migrations freeze at the first real deployment
+- **2026-11-29 · Dima + orchestrator (step 7f, review 0032 finding 1):** Migrations freeze at the first real deployment (Ф5): until then only fresh databases are supported, `0001_init.sql` may be edited and startup refuses a database whose schema fingerprint (SQLite `user_version`, stamped at creation) differs or is missing; after it every schema change is a new numbered migration.
+- **Status:** active.
+
+### D-132 A hostres history rollback means every lease is lost (D-113 design change)
+- **2026-11-29 · Dima (step 7e, reviews 0030–0031):** Reconciling across a restored hostres DB is removed. On `410 cursor_unknown`, a restarted broker answering a lower `rev`, or a lease or session reply contradicting the record, one transaction raises `history_gen`, makes every run holding or awaiting a lease or carrying an intent `lease_lost` (normal retry ladder), and raises one `hostres_history_reset` alert. All sessions are abandoned; old session, lease and request IDs are never used again.
+- **Applied:** open leases are observed `unknown`; a `starting` run with only an intent ends `failed(lease_lost)` in that transaction (no grant, so no unit); a recorded cancel still wins. The alert's subject is `<host_id>:<history_gen>`, so each reset notifies. "Restarted" compares `/v1/health` with the cursor's instance at start-up (amended by D-134). The sessions file carries `history_gen`. One in-process owner serializes manifest writes, hostres alerts and the reset; the grant handoff checks and writes `lease.json` inside an engine writer transaction. `rescan_needed` and its two queries remain only because `acceptance/h2` pins them; the reset sets and clears it in one transaction.
+- **Supersedes:** the rescan, cross-history reconciliation and history-only release rules of D-115, D-120, D-123 and D-131 (D-131's confirmed-current-answer rule stands).
+- **Status:** active (step 7, branch `f3-step7`); step 13 owns clearing `hostres_history_reset`.
+
+### D-131 `leases` decides only from confirmed, current answers (review 0030)
+- **2026-11-29 · step 7d:** A reply is confirmed when it has the status the contract gives it and a decoded body, and it counts only in the history generation it was asked in. A decision is taken from such an answer and applied only if it still holds. An unreadable reply, a missing secret, a recorded alert or a view only stored decides nothing. A refusal can end a command as `rejected`, but proves neither absence nor an ending: it completes no rescan and clears no intent.
+- **Applied:** a grant is handed off only after this process read it in the current history with no rescan due, from the current session, with the run re-checked after the alert is cleared; `lease.json` is written from that view, and no other view replaces a reference to the same lease (after a restart the handoff can take one 30 s long poll). A stop releases only a lease read in the current history; a release `404` resets the history. A rescan completes only after a pass in which every read, intent and release got a view, a confirmed `404` or a confirmed ending. A rejected intent stays until its run has ended and a rescan hears from hostres that nothing is held.
+- **Amends D-129 and D-128:** failed reads of a recorded lease (watcher or rescan) also count toward the run's `hostres_unreachable` and show `hostres_unavailable`, and an answered read clears it. A rescan raises `hostres_contract` for a refusal or a missing secret and stays due. The cursor's fenced rebind now runs on every advance and compares the observed `(instance_id, seq)`.
+- **Status:** amended by D-132 (step 7, branch `f3-step7`): rescan rules removed.
+
 ### D-130 Pin `hostres` `v0.6.0` (`397845d`) by tag
 - **2026-11-29 · Dima:** Re-vendor `hostres.v1` at tag `v0.6.0` = `397845db22b7d20b1702f0225838380ba3aa39a5` (after hostres D-109: free tenant names, `clock_rebased` and `clock_monotonic` removed; no Faro code depended on them). `go.mod` requires the tag, and `PIN.json` keeps the commit next to the `tag` so drift and cache checks stay hash-based. Pin without waiting for hostres cross-family review (Dima expects no contract change). Supersedes D-081's commit; its explicit `wait_timeout_s: null` rule stands.
 - **Status:** active (branch `f3-repin`).
+
+### D-129 `leases` raises the two hostres alerts; a stop may end `terminal`
+- **2026-11-29 · step 7c (amended by D-131):** `leases` raises `hostres_unreachable` (a command without a definitive answer for `alert_after_s`; cleared by its next definitive answer) and `hostres_contract` (a definitive refusal), both with the stage-run id as subject, through the engine and `core/ops`. A `stop_job` that finds its lease already ending or ended, or its session no longer current, returns `terminal` without a release.
+- **Status:** active (step 7, branch `f3-step7`); step 13 owns clearing `hostres_contract`.
+
+### D-128 The `leases` state port and its row types
+- **2026-11-29 · step 7c:** `leases.State` is satisfied by `*engine.Engine`. The port's own rows (`HostresCursor`, `HostresRun`, `HostresIntentChange`) are hand-written in `contract`, since neither package may import the other. `leases` also imports the hostres `contractv1` decoder. The cursor's instance moves by a second fenced query in the advance transaction, so the step-1 DDL and the H2 queries stay unchanged.
+- **Status:** active (step 7, branch `f3-step7`).
 
 ### D-127 Writer clock, writer turn, and what a report may change (review 0027)
 - **2026-11-29 · step 6d:** Each scheduling decision, dispatch claim and unreadable-input rejection samples `now` inside its own write transaction (replaces FR-105's one `now` per drain). The engine runs its write transactions one at a time, so its own writers never meet `SQLITE_BUSY`. A successful maintenance result of another kind is refused like any mismatched report (D-126). Rejected inputs count in neither `LastMaintenance` nor `TaskTimelineEvents`.

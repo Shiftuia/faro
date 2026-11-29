@@ -152,3 +152,49 @@ VALUES (sqlc.arg(id), sqlc.arg(kind), sqlc.narg(value_int), sqlc.arg(cause), sql
 
 -- name: SupersedeSwitch :execrows
 UPDATE switches SET superseded_at = CAST(sqlc.arg(now) AS TEXT) WHERE id = sqlc.arg(id) AND superseded_at IS NULL;
+
+-- name: HostresRun :one
+-- Step 7: one run's hostres identity and stored view, its start_job payload, and whether a stop was requested.
+SELECT s.id, s.task_id, s.state, s.hostres_session_id, s.hostres_request_id, s.hostres_lease_id, s.lease_json,
+       s.lease_gen, o.payload_json AS start_payload_json,
+       EXISTS (SELECT 1 FROM outbox x WHERE x.stage_run_id = s.id AND x.kind = 'stop_job') AS stop_requested
+FROM stage_runs s LEFT JOIN outbox o ON o.stage_run_id = s.id AND o.kind = 'start_job'
+WHERE s.id = sqlc.arg(id);
+
+-- name: UnresolvedHostresRuns :many
+-- FR-108: persisted submit intents whose lease is not yet recorded.
+SELECT id FROM stage_runs WHERE hostres_request_id IS NOT NULL AND hostres_lease_id IS NULL ORDER BY created_seq;
+
+-- name: HostresRunByLease :one
+SELECT id FROM stage_runs WHERE hostres_lease_id = sqlc.arg(lease_id) ORDER BY created_seq DESC LIMIT 1;
+
+-- name: SetHostresIntent :execrows
+-- FR-99: binds, rebinds or clears the submit intent of a run with no recorded lease.
+UPDATE stage_runs
+SET hostres_session_id = sqlc.narg(session_id), hostres_request_id = sqlc.narg(request_id)
+WHERE id = sqlc.arg(id) AND hostres_lease_id IS NULL;
+
+-- name: RebindHostresInstance :execrows
+-- G-13: a restarted daemon writes later events under a new instance. Runs before every AdvanceHostresCursor, in its
+-- transaction, fenced on the whole (instance, seq) pair the subscriber observed.
+UPDATE hostres_cursor
+SET instance_id = sqlc.arg(instance_id)
+WHERE host_id = sqlc.arg(host_id)
+  AND history_gen = sqlc.arg(history_gen)
+  AND instance_id = sqlc.arg(previous_instance_id)
+  AND seq = sqlc.arg(previous_seq);
+
+-- name: ReferencedHostresSessions :many
+-- FR-108: sessions whose secret is still needed: an unreconciled intent or an open lease (the OpenLeases predicate).
+SELECT DISTINCT s.hostres_session_id FROM stage_runs s
+WHERE s.hostres_session_id IS NOT NULL
+  AND ((s.hostres_request_id IS NOT NULL AND s.hostres_lease_id IS NULL)
+    OR (s.hostres_lease_id IS NOT NULL
+        AND (s.lease_json IS NULL OR json_extract(s.lease_json, '$.state') IN ('queued', 'granted', 'draining')))); -- enum: local
+
+-- name: InsertAlert :exec
+INSERT INTO alerts (id, kind, subject, severity, raised_event_id)
+VALUES (sqlc.arg(id), sqlc.arg(kind), sqlc.arg(subject), sqlc.arg(severity), sqlc.arg(raised_event_id));
+
+-- name: ClearAlert :execrows
+UPDATE alerts SET cleared_event_id = sqlc.arg(cleared_event_id) WHERE id = sqlc.arg(id) AND cleared_event_id IS NULL;

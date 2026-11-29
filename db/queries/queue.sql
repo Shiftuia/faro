@@ -91,7 +91,7 @@ WHERE kind = 'run_maintenance' AND json_extract(payload_json, '$.trigger') = 'sc
 
 -- name: UpdateStageRunLease :execrows
 -- ADR-0006 sec. 1.3, SQL-4: aggregate-driven persistence of core/task.Apply's accepted lease projection (works before
--- stage_run.started and preserves R-9c terminal views via single-owner core/task state).
+-- stage_run.started and preserves terminal views on terminal runs via single-owner core/task state).
 UPDATE stage_runs
 SET hostres_lease_id = sqlc.arg(hostres_lease_id),
     hostres_session_id = sqlc.arg(hostres_session_id),
@@ -101,7 +101,7 @@ SET hostres_lease_id = sqlc.arg(hostres_lease_id),
 WHERE id = sqlc.arg(id);
 
 -- name: OpenLeases :many
--- G-10, ADR-0006 sec. 1.3, SQL-1, SQL-5: long-poll every recorded lease until its stored view is terminal or confirmed 404
+-- G-10, SQL-1, SQL-5: long-poll every recorded lease until its stored view is terminal or lost to a history reset
 -- ('unknown' excluded). Matches stage_runs_open_lease partial index predicate.
 SELECT id, state, hostres_session_id, hostres_lease_id, lease_gen, lease_rev FROM stage_runs
 WHERE hostres_lease_id IS NOT NULL
@@ -109,7 +109,7 @@ WHERE hostres_lease_id IS NOT NULL
 ORDER BY created_seq;
 
 -- name: HostresCursor :one
-SELECT instance_id, seq, history_gen, rescan_needed FROM hostres_cursor WHERE host_id = sqlc.arg(host_id);
+SELECT instance_id, seq, history_gen FROM hostres_cursor WHERE host_id = sqlc.arg(host_id);
 
 -- name: InitHostresCursor :exec
 -- ADR-0006 SQL-2: initial cursor row creation before fenced advances.
@@ -127,7 +127,8 @@ WHERE host_id = sqlc.arg(host_id)
   AND seq < sqlc.arg(seq);
 
 -- name: ResetHostresHistory :execrows
--- G-13, V-5, ADR-0006 sec. 1.3, SQL-3: generation-fenced reset setting rescan_needed = 1 until baseline rescan commits.
+-- G-13, V-5, SQL-3: generation-fenced start of the next history. The engine loses the old history's leases in the same
+-- transaction and clears rescan_needed there too (D-132).
 UPDATE hostres_cursor
 SET instance_id = sqlc.arg(instance_id),
     seq = 0,
@@ -138,7 +139,7 @@ WHERE host_id = sqlc.arg(host_id)
   AND history_gen = sqlc.arg(expected_gen);
 
 -- name: MarkHostresRescanComplete :execrows
--- ADR-0006 sec. 1.3, SQL-3: clear durable rescan obligation only for the matching history generation.
+-- SQL-3: clear rescan_needed only for the matching history generation; it never survives a reset transaction (D-132).
 UPDATE hostres_cursor
 SET rescan_needed = 0, updated_at = CAST(sqlc.arg(now) AS TEXT)
 WHERE host_id = sqlc.arg(host_id)

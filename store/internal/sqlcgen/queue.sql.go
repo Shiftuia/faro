@@ -296,25 +296,19 @@ func (q *Queries) EventByIdempotencyKey(ctx context.Context, arg EventByIdempote
 }
 
 const hostresCursor = `-- name: HostresCursor :one
-SELECT instance_id, seq, history_gen, rescan_needed FROM hostres_cursor WHERE host_id = ?1
+SELECT instance_id, seq, history_gen FROM hostres_cursor WHERE host_id = ?1
 `
 
 type HostresCursorRow struct {
-	InstanceID   string
-	Seq          int64
-	HistoryGen   int64
-	RescanNeeded int64
+	InstanceID string
+	Seq        int64
+	HistoryGen int64
 }
 
 func (q *Queries) HostresCursor(ctx context.Context, hostID string) (HostresCursorRow, error) {
 	row := q.db.QueryRowContext(ctx, hostresCursor, hostID)
 	var i HostresCursorRow
-	err := row.Scan(
-		&i.InstanceID,
-		&i.Seq,
-		&i.HistoryGen,
-		&i.RescanNeeded,
-	)
+	err := row.Scan(&i.InstanceID, &i.Seq, &i.HistoryGen)
 	return i, err
 }
 
@@ -354,7 +348,7 @@ type MarkHostresRescanCompleteParams struct {
 	HistoryGen int64
 }
 
-// ADR-0006 sec. 1.3, SQL-3: clear durable rescan obligation only for the matching history generation.
+// SQL-3: clear rescan_needed only for the matching history generation; it never survives a reset transaction (D-132).
 func (q *Queries) MarkHostresRescanComplete(ctx context.Context, arg MarkHostresRescanCompleteParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, markHostresRescanComplete, arg.Now, arg.HostID, arg.HistoryGen)
 	if err != nil {
@@ -446,7 +440,7 @@ type OpenLeasesRow struct {
 	LeaseRev         sql.NullInt64
 }
 
-// G-10, ADR-0006 sec. 1.3, SQL-1, SQL-5: long-poll every recorded lease until its stored view is terminal or confirmed 404
+// G-10, SQL-1, SQL-5: long-poll every recorded lease until its stored view is terminal or lost to a history reset
 // ('unknown' excluded). Matches stage_runs_open_lease partial index predicate.
 func (q *Queries) OpenLeases(ctx context.Context) ([]OpenLeasesRow, error) {
 	rows, err := q.db.QueryContext(ctx, openLeases)
@@ -602,7 +596,8 @@ type ResetHostresHistoryParams struct {
 	ExpectedGen int64
 }
 
-// G-13, V-5, ADR-0006 sec. 1.3, SQL-3: generation-fenced reset setting rescan_needed = 1 until baseline rescan commits.
+// G-13, V-5, SQL-3: generation-fenced start of the next history. The engine loses the old history's leases in the same
+// transaction and clears rescan_needed there too (D-132).
 func (q *Queries) ResetHostresHistory(ctx context.Context, arg ResetHostresHistoryParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, resetHostresHistory,
 		arg.InstanceID,
@@ -718,7 +713,7 @@ type UpdateStageRunLeaseParams struct {
 
 // enum: local
 // ADR-0006 sec. 1.3, SQL-4: aggregate-driven persistence of core/task.Apply's accepted lease projection (works before
-// stage_run.started and preserves R-9c terminal views via single-owner core/task state).
+// stage_run.started and preserves terminal views on terminal runs via single-owner core/task state).
 func (q *Queries) UpdateStageRunLease(ctx context.Context, arg UpdateStageRunLeaseParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, updateStageRunLease,
 		arg.HostresLeaseID,
