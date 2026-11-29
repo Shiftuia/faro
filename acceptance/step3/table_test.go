@@ -19,10 +19,10 @@ import (
 var (
 	taskKinds = []contract.EventKind{contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled,
 		contract.EventKindTaskClaimed, contract.EventKindGateAnswered, contract.EventKindStageRunAdmitted,
-		contract.EventKindStageRunStarted, contract.EventKindStageRunEnded, contract.EventKindStageRunLeaseObserved}
+		contract.EventKindStageRunStarted, contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved}
 	opsKinds = []contract.EventKind{contract.EventKindSwitchSet, contract.EventKindCommandFinished,
 		contract.EventKindConfigApplied, contract.EventKindAlertRaised, contract.EventKindAlertCleared,
-		contract.EventKindHostresEventImported}
+		contract.EventKindBrokerEventImported}
 	derivedKinds = []contract.EventKind{contract.EventKindTaskStateChanged, contract.EventKindStageRunCreated,
 		contract.EventKindGateOpened, contract.EventKindGateClosed, contract.EventKindEventRejected}
 )
@@ -64,7 +64,7 @@ func fixtures() []fixture {
 		}
 	}
 	cancel := func(w *world, _ contract.UUID) { w.accept(w.cancelled()) }
-	lose := func(state contract.HostresLeaseState) func(w *world, r contract.UUID) {
+	lose := func(state capacitySample) func(w *world, r contract.UUID) {
 		return func(w *world, r contract.UUID) {
 			gen, rev := w.nextRev(r)
 			w.accept(w.observed(r, gen, rev, state))
@@ -78,7 +78,7 @@ func fixtures() []fixture {
 		{"exec-running", func(w *world) contract.UUID { return w.toRunning() }},
 		{"exec-stopping-cancel", then(func(w *world) contract.UUID { return w.toRunning() }, cancel)},
 		{"exec-stopping-unstarted", then(execStarting, cancel)},
-		{"exec-stopping-lost", then(func(w *world) contract.UUID { return w.toRunning() }, lose(contract.HostresLeaseStateDraining))},
+		{"exec-stopping-lost", then(func(w *world) contract.UUID { return w.toRunning() }, lose(capacityLost))},
 		{"exec-retry-waiting", func(w *world) contract.UUID {
 			r := w.toRunning()
 			w.accept(w.endedFail(r, contract.FailureClassLimit, w.sig(), ptr(w.now.Add(5*time.Hour))))
@@ -88,7 +88,7 @@ func fixtures() []fixture {
 		{"deliver-starting", then(deliverWaiting, func(w *world, r contract.UUID) { w.accept(w.admitted(r, true)) })},
 		{"deliver-running", deliverRunning},
 		{"deliver-pending-cancel", then(deliverRunning, cancel)},
-		{"deliver-stopping-lost", then(deliverRunning, lose(contract.HostresLeaseStateRevoked))},
+		{"deliver-stopping-lost", then(deliverRunning, lose(capacityRevoked))},
 		{"blocked-decision", func(w *world) contract.UUID {
 			r := w.toRunning()
 			w.accept(w.endedOK(r, contract.StageOutcomeBlocked))
@@ -135,11 +135,11 @@ func variants() []variant {
 			g := w.openGate()
 			switch {
 			case g == nil:
-				return w.answered(uuid7(nsGateRnd, 1), "cancel", randy)
+				return w.answered(uuid7(nsGateRnd, 1), "cancel", reviewer)
 			case g.Kind == contract.GateKindDecision:
-				return w.answered(g.ID, "ours", randy)
+				return w.answered(g.ID, "ours", reviewer)
 			default:
-				return w.answered(g.ID, "retry", randy)
+				return w.answered(g.ID, "retry", reviewer)
 			}
 		}},
 		// admitted is the admit a decision would propose: a deliver takes its repo lease (README rule 2, R3-1);
@@ -154,9 +154,9 @@ func variants() []variant {
 			return w.endedFail(r, contract.FailureClassTransient, w.sig(), nil)
 		}},
 		{"ended-stopped", contract.EventKindStageRunEnded, func(w *world, r contract.UUID) task.Input { return w.endedStopped(r) }},
-		{"lease-draining", contract.EventKindStageRunLeaseObserved, func(w *world, r contract.UUID) task.Input {
+		{"lease-draining", contract.EventKindStageRunCapacityObserved, func(w *world, r contract.UUID) task.Input {
 			gen, rev := w.nextRev(r)
-			return w.observed(r, gen, rev, contract.HostresLeaseStateDraining)
+			return w.observed(r, gen, rev, capacityLost)
 		}},
 	}
 	return v
@@ -417,8 +417,8 @@ func zeroPayload(kind contract.EventKind) any {
 		return contract.EventPayloadAlertRaised{}
 	case contract.EventKindAlertCleared:
 		return contract.EventPayloadAlertCleared{}
-	case contract.EventKindHostresEventImported:
-		return contract.EventPayloadHostresEventImported{}
+	case contract.EventKindBrokerEventImported:
+		return contract.EventPayloadBrokerEventImported{}
 	case contract.EventKindTaskStateChanged:
 		return contract.EventPayloadTaskStateChanged{}
 	case contract.EventKindStageRunCreated:
@@ -431,7 +431,7 @@ func zeroPayload(kind contract.EventKind) any {
 		return contract.EventPayloadEventRejected{}
 	case contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled, contract.EventKindTaskClaimed,
 		contract.EventKindGateAnswered, contract.EventKindStageRunAdmitted, contract.EventKindStageRunStarted,
-		contract.EventKindStageRunEnded, contract.EventKindStageRunLeaseObserved:
+		contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved:
 	}
 	return nil
 }

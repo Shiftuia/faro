@@ -3,6 +3,7 @@ package step7_test
 import (
 	"context"
 	"encoding/json"
+	leases "github.com/Shiftuia/faro/adapters/hostres"
 	"io"
 	"os"
 	"slices"
@@ -61,11 +62,11 @@ func TestSessionsResumeAndRetire(t *testing.T) {
 		b.checkLookup(found, cmd)
 		found.json(t, 200, "lease", b.view(cmd, 50, old, "draining", 5))
 		b.finished(done, "terminal")
-		equal(t, b.projection(cmd), "draining/5")
+		equal(t, b.projection(cmd), "lost/5")
 		equal(t, b.submitsWith(nextSecret), 0)
 		b.noLifecycle(cmd)
 		// The worker has since confirmed unit inactivity. The draining lease still pins S.
-		exec(t, b.peer, "UPDATE stage_runs SET state='failed',ended_at=?,failure_class='lease_lost' WHERE id=?", stamp, *cmd.StageRunID)
+		exec(t, b.peer, "UPDATE stage_runs SET state='failed',ended_at=?,failure_class='capacity_lost' WHERE id=?", stamp, *cmd.StageRunID)
 		equal(t, slices.Contains(b.sessions(t).Retiring, session{old, secret}), true)
 		b.stop()
 		b.start()
@@ -73,7 +74,7 @@ func TestSessionsResumeAndRetire(t *testing.T) {
 		equal(t, poll.req.Header.Get("Authorization"), "Bearer "+secret)
 		poll.json(t, 200, "lease", b.view(cmd, 50, old, "expired", 6))
 		b.waitFor("terminal lease and secret retirement", func() bool {
-			return b.projection(cmd) == "expired/6" && !slices.Contains(b.sessions(t).Retiring, session{old, secret})
+			return b.projection(cmd) == "lost/6" && !slices.Contains(b.sessions(t).Retiring, session{old, secret})
 		})
 	})
 }
@@ -81,7 +82,7 @@ func (b *lab) state(cmd contract.CommandRecord) string {
 	return value[string](b.t, b.peer, "SELECT state||'/'||coalesce(failure_class,'-') FROM stage_runs WHERE id=?", *cmd.StageRunID)
 }
 func (b *lab) projection(cmd contract.CommandRecord) string {
-	return value[string](b.t, b.peer, "SELECT coalesce(json_extract(lease_json,'$.state')||'/'||lease_rev,'-') FROM stage_runs WHERE id=?", *cmd.StageRunID)
+	return value[string](b.t, b.peer, "SELECT coalesce(broker_status||'/'||broker_version,'-') FROM stage_runs WHERE id=?", *cmd.StageRunID)
 }
 func (b *lab) noLifecycle(cmd contract.CommandRecord) {
 	b.t.Helper()
@@ -112,6 +113,7 @@ func (b *lab) checkLookup(c *call, cmd contract.CommandRecord) {
 	equal(b.t, c.req.URL.Query().Get("request_id"), string(cmd.ID))
 	equal(b.t, slices.Contains(b.sessions(b.t).Retiring, session{old, secret}), true)
 }
+
 // INV-16, INV-19
 func TestUnboundedSubmitReplay(t *testing.T) {
 	scenario(t, func(t *testing.T, b *lab) {
@@ -125,7 +127,7 @@ func TestUnboundedSubmitReplay(t *testing.T) {
 		outage := time.Now()
 		first.answer <- reply{err: io.ErrUnexpectedEOF} // Broker committed L; its reply never arrived.
 		b.pump()
-		equal(t, value[int](t, b.peer, "SELECT count(*) FROM alerts WHERE kind='hostres_unreachable'"), 0)
+		equal(t, value[int](t, b.peer, "SELECT count(*) FROM alerts WHERE kind='broker_unreachable'"), 0)
 		for i := range 40 {
 			c := b.next(submit)
 			b.checkSubmit(c, cmd, old, secret)
@@ -142,26 +144,26 @@ func TestUnboundedSubmitReplay(t *testing.T) {
 				time.Sleep(time.Second)
 				b.pump()
 				if time.Since(outage) < time.Duration(b.cfg.Hostres.AlertAfterS)*time.Second {
-					equal(t, value[int](t, b.peer, "SELECT count(*) FROM alerts WHERE kind='hostres_unreachable'"), 0)
+					equal(t, value[int](t, b.peer, "SELECT count(*) FROM alerts WHERE kind='broker_unreachable'"), 0)
 				}
 			}
 			equal(t, b.state(cmd), "starting/-")
 			b.unresolved(done)
 		}
-		equal(t, b.service.WaitKind(*cmd.StageRunID), contract.WaitKindHostresUnavailable)
-		equal(t, value[int](t, b.peer, "SELECT count(*) FROM alerts WHERE kind='hostres_unreachable' AND cleared_event_id IS NULL"), 1)
+		equal(t, b.service.WaitKind(*cmd.StageRunID), contract.WaitKindBrokerUnavailable)
+		equal(t, value[int](t, b.peer, "SELECT count(*) FROM alerts WHERE kind='broker_unreachable' AND cleared_event_id IS NULL"), 1)
 		c := b.next(submit)
 		b.checkSubmit(c, cmd, old, secret)
 		c.json(t, 200, "lease", b.view(cmd, 50, old, "queued", 1))
 		b.pump()
 		b.unresolved(done)
 		poll := b.next(leasePath(50))
-		equal(t, b.service.WaitKind(*cmd.StageRunID), contract.WaitKindHostresQueued)
+		equal(t, b.service.WaitKind(*cmd.StageRunID), contract.WaitKindBrokerWaiting)
 		poll.json(t, 200, "lease", b.cgroupGrant(cmd, 2, grantedSlice))
 		b.finished(done, "granted")
 		equal(t, b.service.WaitKind(*cmd.StageRunID), contract.WaitKind(""))
 		b.waitFor("outage alert cleared", func() bool {
-			return value[int](t, b.peer, "SELECT count(*) FROM alerts WHERE kind='hostres_unreachable' AND cleared_event_id IS NULL") == 0
+			return value[int](t, b.peer, "SELECT count(*) FROM alerts WHERE kind='broker_unreachable' AND cleared_event_id IS NULL") == 0
 		})
 		equal(t, b.opens, 1)
 	})
@@ -182,6 +184,7 @@ func (b *lab) cancelTask(cmd contract.CommandRecord) contract.CommandRecord {
 	must(b.t, err)
 	return b.claim(b.t, contract.CommandKindStopJob)
 }
+
 // INV-19
 func TestEndedSessionLookup(t *testing.T) {
 	for _, outcome := range []string{"grant-after-404", "terminal", "stop-after-404", "wrong-404", "stale-404", "cancel-at-404"} {
@@ -203,7 +206,7 @@ func TestEndedSessionLookup(t *testing.T) {
 				case "grant-after-404", "stale-404":
 					if outcome == "stale-404" {
 						// The lookup was issued in g. Commit a restored history while the reply is outstanding.
-						exec(t, b.peer, "UPDATE hostres_cursor SET history_gen=history_gen+1,seq=0 WHERE host_id=?", host)
+						exec(t, b.peer, "UPDATE broker_cursor SET history_gen=history_gen+1,seq=0 WHERE host_id=?", host)
 						c.unknown(t)
 						c = b.next(lookup())
 						b.checkLookup(c, cmd)
@@ -218,24 +221,24 @@ func TestEndedSessionLookup(t *testing.T) {
 				case "terminal":
 					c.json(t, 200, "lease", b.view(cmd, 50, old, "expired", 4))
 					b.finished(done, "terminal")
-					equal(t, b.projection(cmd), "expired/4")
+					equal(t, b.projection(cmd), "lost/4")
 					equal(t, b.submitsWith(nextSecret), 0)
 				case "cancel-at-404":
 					b.cancelTask(cmd)
 					c.unknown(t)
 					b.noHandoff(done)
-					equal(t, value[int](t, b.peer, "SELECT coalesce(hostres_session_id,'') <> ? FROM stage_runs WHERE id=?", fresh, *cmd.StageRunID), 1)
+					equal(t, value[int](t, b.peer, "SELECT coalesce(json_extract(broker_ref,'$.session_id'),'') <> ? FROM stage_runs WHERE id=?", fresh, *cmd.StageRunID), 1)
 					equal(t, b.submitsWith(nextSecret), 0)
 				case "stop-after-404":
 					c.unknown(t)
 					b.finished(done, "absent")
 					equal(t, b.submitsWith(nextSecret), 0)
-					equal(t, value[int](t, b.peer, "SELECT hostres_request_id IS NULL AND hostres_session_id IS NULL FROM stage_runs WHERE id=?", *cmd.StageRunID), 1)
+					equal(t, value[int](t, b.peer, "SELECT json_extract(broker_ref,'$.request_id') IS NULL AND json_extract(broker_ref,'$.session_id') IS NULL FROM stage_runs WHERE id=?", *cmd.StageRunID), 1)
 				case "wrong-404":
 					// The message deliberately says unknown_lease. Only the typed code counts.
 					c.json(t, 404, "error", object{"code": "unknown_session", "message": "unknown_lease"})
 					b.finished(done, "rejected")
-					equal(t, value[int](t, b.peer, "SELECT count(*) FROM alerts WHERE kind='hostres_contract'"), 1)
+					equal(t, value[int](t, b.peer, "SELECT count(*) FROM alerts WHERE kind='broker_contract'"), 1)
 					equal(t, b.submitsWith(nextSecret), 0)
 				}
 				b.noLifecycle(cmd)
@@ -260,7 +263,7 @@ func TestCancelDuringSubmit(t *testing.T) {
 		p.json(t, 200, "lease", granted)
 		release := b.next(leasePath(50) + "/release")
 		equal(t, release.req.Header.Get("Authorization"), "Bearer "+secret)
-		equal(t, value[string](t, b.peer, "SELECT hostres_lease_id FROM stage_runs WHERE id=?", *cmd.StageRunID), id(50))
+		equal(t, value[string](t, b.peer, "SELECT json_extract(broker_ref,'$.lease_id') FROM stage_runs WHERE id=?", *cmd.StageRunID), id(50))
 		var req object
 		must(t, json.Unmarshal([]byte(release.body), &req))
 		equal(t, req["outcome"], any("abandoned"))
@@ -289,12 +292,12 @@ func TestIntentCommitPrecedesSubmit(t *testing.T) {
 		b.start()
 		b.next(events)
 		cmd := b.prepare("failed-intent")
-		exec(t, b.peer, `CREATE TRIGGER refuse_intent BEFORE UPDATE OF hostres_request_id ON stage_runs
- WHEN NEW.hostres_request_id IS NOT NULL BEGIN SELECT RAISE(ABORT,'intent write failed'); END`)
+		exec(t, b.peer, `CREATE TRIGGER refuse_intent BEFORE UPDATE OF broker_ref ON stage_runs
+ WHEN json_extract(NEW.broker_ref,'$.request_id') IS NOT NULL BEGIN SELECT RAISE(ABORT,'intent write failed'); END`)
 		done := b.handle(cmd)
 		b.pump()
 		equal(t, b.count(submit), 0)
-		equal(t, value[int](t, b.peer, "SELECT hostres_request_id IS NULL AND hostres_session_id IS NULL FROM stage_runs WHERE id=?", *cmd.StageRunID), 1)
+		equal(t, value[int](t, b.peer, "SELECT json_extract(broker_ref,'$.request_id') IS NULL AND json_extract(broker_ref,'$.session_id') IS NULL FROM stage_runs WHERE id=?", *cmd.StageRunID), 1)
 		if _, err := os.Stat(runDir(cmd) + "/lease.json"); !os.IsNotExist(err) {
 			t.Fatalf("manifest after failed intent: %v", err)
 		}
@@ -328,17 +331,17 @@ func TestRotationDuringOutstandingSubmit(t *testing.T) {
 		// Another recovery has already stored the terminal view. Only an active
 		// submit can now keep this session while the heartbeat replaces its file entry.
 		b.seedView(cmd, 50, "expired", 0, 7)
-		ref := contract.HostresLeaseRef{SessionID: contract.UUID(old), RequestID: string(cmd.ID), LeaseID: contract.UUID(id(50)), Seq: 47}
+		ref := leases.LeaseRef{SessionID: contract.UUID(old), RequestID: string(cmd.ID), LeaseID: contract.UUID(id(50)), Seq: 47}
 		writeLeaseRef(t, cmd, ref)
 		before := string(read(t, runDir(cmd)+"/lease.json"))
-		exec(t, b.peer, "UPDATE stage_runs SET state='failed',ended_at=?,failure_class='lease_lost' WHERE id=?", stamp, *cmd.StageRunID)
+		exec(t, b.peer, "UPDATE stage_runs SET state='failed',ended_at=?,failure_class='capacity_lost' WHERE id=?", stamp, *cmd.StageRunID)
 		b.ended = true
 		b.waitFor("rotation", func() bool { return b.opens == 2 && b.sessions(t).Current.ID == fresh })
 		must(t, late.req.Context().Err())
 		equal(t, slices.Contains(b.sessions(t).Retiring, session{old, secret}), true)
 		late.json(t, 200, "lease", b.cgroupGrant(cmd, 2, grantedSlice))
 		b.pump()
-		equal(t, b.projection(cmd), "expired/7")
+		equal(t, b.projection(cmd), "lost/7")
 		equal(t, b.sessions(t).Current, session{fresh, nextSecret})
 		equal(t, string(read(t, runDir(cmd)+"/lease.json")), before)
 		b.waitFor("retirement after submit completes", func() bool { return !slices.Contains(b.sessions(t).Retiring, session{old, secret}) })
@@ -409,12 +412,12 @@ func TestSubmitOutcomes(t *testing.T) {
 					equal(t, b.submitsWith(nextSecret), 0)
 					found.json(t, 200, "lease", b.view(cmd, 50, old, "expired", 3))
 					b.finished(done, "terminal")
-					equal(t, b.projection(cmd), "expired/3")
+					equal(t, b.projection(cmd), "lost/3")
 				case "conflict":
 					post.json(t, 409, "error", object{"code": "idempotency_conflict", "message": "temporary outage"})
 					b.finished(done, "rejected")
 					equal(t, b.count(submit), 1)
-					equal(t, value[int](t, b.peer, "SELECT count(*) FROM alerts WHERE kind='hostres_contract'"), 1)
+					equal(t, value[int](t, b.peer, "SELECT count(*) FROM alerts WHERE kind='broker_contract'"), 1)
 					b.hasRejectionEvidence(cmd)
 				case "restart-current":
 					// Broker accepted K but the process died before it received the reply.

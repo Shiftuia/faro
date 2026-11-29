@@ -22,7 +22,7 @@ func (w *world) resumeAfterGate(option contract.Key, extend *int) contract.UUID 
 		w.t.Fatalf("want an open failure gate, got %+v", g)
 	}
 	w.advance(time.Minute)
-	in := w.answered(g.ID, option, randy)
+	in := w.answered(g.ID, option, reviewer)
 	p := in.Payload.(contract.EventPayloadGateAnswered)
 	p.ExtendBudgetS = extend
 	in.Payload = p
@@ -66,12 +66,12 @@ func TestFailureStreakResetsAcrossAResolvedGate(t *testing.T) {
 			w.rerun(r)
 		}
 		sig := w.sig()
-		res := w.accept(w.endedFail(r, contract.FailureClassLeaseLost, sig, nil))
-		mustFailureGate(t, w, res, r, contract.FailureClassLeaseLost, sig)
+		res := w.accept(w.endedFail(r, contract.FailureClassCapacityLost, sig, nil))
+		mustFailureGate(t, w, res, r, contract.FailureClassCapacityLost, sig)
 
 		r5 := w.resumeAfterGate("retry", nil)
-		res = w.accept(w.endedFail(r5, contract.FailureClassLeaseLost, sig, nil))
-		mustRetry(t, w, res, r5, contract.FailureClassLeaseLost, retryWant{attempt: 6, resumedFrom: true})
+		res = w.accept(w.endedFail(r5, contract.FailureClassCapacityLost, sig, nil))
+		mustRetry(t, w, res, r5, contract.FailureClassCapacityLost, retryWant{attempt: 6, resumedFrom: true})
 	})
 	t.Run("deliver gets its one new attempt again", func(t *testing.T) {
 		w := newWorld(t)
@@ -112,7 +112,7 @@ func TestExtendBudgetReachesTheResumedRun(t *testing.T) {
 		w.accept(w.endedFail(r, contract.FailureClassBudgetExhausted, w.sig(), nil))
 		g := *w.openGate()
 		w.advance(time.Minute)
-		in := w.answered(g.ID, tc.option, randy)
+		in := w.answered(g.ID, tc.option, reviewer)
 		p := in.Payload.(contract.EventPayloadGateAnswered)
 		p.ExtendBudgetS = tc.extend
 		in.Payload = p
@@ -146,7 +146,7 @@ func TestExtendBudgetIsBoundedInTheContract(t *testing.T) {
 	w.accept(w.endedFail(r, contract.FailureClassBudgetExhausted, w.sig(), nil))
 	g := *w.openGate()
 	w.advance(time.Minute)
-	in := w.answered(g.ID, "extend_budget", randy)
+	in := w.answered(g.ID, "extend_budget", reviewer)
 	p := in.Payload.(contract.EventPayloadGateAnswered)
 	p.ExtendBudgetS = ptr(600) // extend_budget needs its amount (README rule 1, review 0007 R3-9)
 	in.Payload = p

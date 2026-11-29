@@ -67,7 +67,7 @@ func TestR8FailureGateTimeout(t *testing.T) {
 	equal(t, "closed gate", out.State.Gates[0].State, contract.GateStateResolved)
 
 	human := input(101, s.Now, "gate.answered", contract.EventPayloadGateAnswered{GateID: g.ID, Option: "retry"})
-	human.Event.TaskID, human.Event.Actor = ptr(g.TaskID), contract.Actor{Kind: "dima", ID: "dima"}
+	human.Event.TaskID, human.Event.Actor = ptr(g.TaskID), contract.Actor{Kind: "human", ID: "maintainer"}
 	first := applyTask(t, state, human, env)
 	equal(t, "task after operator retry", first.State.Task.Record.State, contract.TaskStateQueued)
 	late := applyTask(t, first.State, timeout, env)
@@ -85,7 +85,7 @@ func TestR10ElapsedRetryBehindBusyAccount(t *testing.T) {
 	s := snapshot(t)
 	s.Config.Routing.Accounts[0].MaxConcurrent = 1
 	r := run(2, "execute", "waiting")
-	r.Attempt, r.RetryAfter, r.Route = 2, ptr(at(60)), route("claude-max")
+	r.Attempt, r.RetryAfter, r.Route = 2, ptr(at(60)), route("primary-account")
 	s.Runs[id(2)] = r
 	s.Runs[id(3)] = run(3, "execute", "running")
 	g := failureGate(t)
@@ -127,7 +127,7 @@ func TestR10ElapsedRetryBehindBusyAccount(t *testing.T) {
 func TestR10RetryDeadlineWithFreeAccount(t *testing.T) {
 	s := snapshot(t)
 	r := run(2, "execute", "waiting")
-	r.Attempt, r.RetryAfter, r.Route = 2, ptr(at(60)), route("claude-max")
+	r.Attempt, r.RetryAfter, r.Route = 2, ptr(at(60)), route("primary-account")
 	s.Runs[id(2)] = r
 	s.Now = "2026-11-26T00:00:59.999999999Z"
 	d, waits := evaluate(t, s)

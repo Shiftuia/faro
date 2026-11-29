@@ -132,7 +132,7 @@ func task(t *testing.T, db executor, n int, state string, role *contract.Key, re
 	exec(t, db, `INSERT INTO tasks(id,seq,source_kind,source_id,idempotency_key,submit_sha256,spec_json,
 		title,work_type_sha256,priority_class,tier,role,primary_repo,state,enqueued_at,enqueue_seq,
 		created_at,updated_at,closed_at,outcome_code,outcome_json)
-		VALUES(?,?,'randy','randy',?,?,?,?,?,'p2','S',?,?,?,?,?,?,?,?,?,?)`, id(n), n, id(n), strings.Repeat("b", 64),
+		VALUES(?,?,'human','reviewer',?,?,?,?,?,'p2','S',?,?,?,?,?,?,?,?,?,?)`, id(n), n, id(n), strings.Repeat("b", 64),
 		string(b), spec.Title, strings.Repeat("a", 64), role, primary, state, at, n, at, at, closed, outcome, reason)
 }
 
@@ -140,7 +140,7 @@ func run(t *testing.T, db executor, n, owner int, state string, account, ended a
 	t.Helper()
 	var cli, model, effort, source, failure any
 	if account != nil {
-		cli, model, effort, source = "claude", "opus", "high", "routing_table"
+		cli, model, effort, source = "subscription", "opus", "high", "routing_table"
 	}
 	if state == "failed" {
 		failure = "limit"
@@ -158,8 +158,8 @@ func gate(t *testing.T, db executor, n, owner int, kind, state string, deadline 
 		closed = at
 	}
 	exec(t, db, `INSERT INTO gates(id,task_id,kind,state,question,options_json,default_option,deadline,
-		allow_dima,allow_randy,context_json,opened_event_id,opened_at,closed_at)
-		VALUES(?,?,?,?,'Continue?','[]','cancel',?,1,0,'{}',?,?,?)`, id(n), id(owner), kind, state, deadline, id(n+1000), at, closed)
+		allowed_actors_json,context_json,opened_event_id,opened_at,closed_at)
+		VALUES(?,?,?,?,'Continue?','[]','cancel',?,'["maintainer"]','{}',?,?,?)`, id(n), id(owner), kind, state, deadline, id(n+1000), at, closed)
 	return seq
 }
 

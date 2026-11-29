@@ -4,6 +4,7 @@ package step3_test
 // the task.
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -12,9 +13,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// gateKindsFromSchema returns x-faro-gate-kinds: kind → (actors, default, fixed option id → effect).
 type gateKindSpec struct {
-	actors  []string
 	deflt   string
 	options map[string]string
 }
@@ -24,13 +23,29 @@ func gateKindsFromSchema(t *testing.T) map[string]gateKindSpec {
 	t.Helper()
 	out := map[string]gateKindSpec{}
 	for kind, s := range gateKinds(t) {
-		spec := gateKindSpec{actors: s.actors, deflt: s.deflt, options: map[string]string{}}
+		spec := gateKindSpec{deflt: s.deflt, options: map[string]string{}}
 		for _, o := range s.options {
 			spec.options[o.id] = o.effect
 		}
 		out[kind] = spec
 	}
 	return out
+}
+
+func gateActorIDs(t *testing.T, cfg contract.Config, kind string) []string {
+	t.Helper()
+	var gates struct {
+		AllowedActors map[string][]string `json:"allowed_actors"`
+	}
+	if err := json.Unmarshal(mustJSON(t, cfg.Gates), &gates); err != nil {
+		t.Fatal(err)
+	}
+	ids := gates.AllowedActors[kind]
+	if len(ids) == 0 {
+		t.Fatalf("missing configured actors for %s", kind)
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 func actorsOf(g contract.EventPayloadGateOpened) []string {
@@ -71,9 +86,9 @@ func TestGatesFollowGateKinds(t *testing.T) {
 		res := w.accept(w.endedFail(r, contract.FailureClassAuth, w.sig(), nil))
 		g := derivedOf[contract.EventPayloadGateOpened](res.out)[0]
 		if !jsonEqual(t, optionMap(g.Options), failure.options) || string(g.DefaultOption) != failure.deflt ||
-			!slices.Equal(actorsOf(g), failure.actors) {
+			!slices.Equal(actorsOf(g), gateActorIDs(t, w.env.Config, "failure")) {
 			t.Fatalf("failure gate options %v default %s actors %v; want %v, %s, %v (x-faro-gate-kinds)",
-				optionMap(g.Options), g.DefaultOption, actorsOf(g), failure.options, failure.deflt, failure.actors)
+				optionMap(g.Options), g.DefaultOption, actorsOf(g), failure.options, failure.deflt, gateActorIDs(t, w.env.Config, "failure"))
 		}
 		want := parseTS(t, res.in.Event.Ts).Add(time.Duration(w.env.Config.Gates.DeadlineS.Failure) * time.Second)
 		if g.Deadline == nil || !parseTS(t, *g.Deadline).Equal(want) {
@@ -115,7 +130,7 @@ func TestGatesFollowGateKinds(t *testing.T) {
 		}
 		if d.Kind != contract.GateKindDecision || d.DefaultOption != "theirs" || d.Deadline != nil ||
 			d.Question != "Which repo is meant?" || d.Context.Source != contract.ContextSourceAgentBlocked ||
-			d.Context.StageRunID == nil || *d.Context.StageRunID != r || !slices.Equal(actorsOf(d), kinds["decision"].actors) {
+			d.Context.StageRunID == nil || *d.Context.StageRunID != r || !slices.Equal(actorsOf(d), gateActorIDs(t, w.env.Config, "decision")) {
 			t.Fatalf("decision gate %+v; want the agent's default and question, no deadline, context agent_blocked", d)
 		}
 	})
@@ -154,7 +169,7 @@ func TestGateAnswers(t *testing.T) {
 
 	t.Run("resume re-queues at the gate's stage and the claim carries the answer", func(t *testing.T) {
 		w, _, g := decisionWorld(t)
-		res := w.accept(w.answered(g.ID, "ours", randy))
+		res := w.accept(w.answered(g.ID, "ours", reviewer))
 		w.mustTask(contract.TaskStateQueued)
 		if cs := w.task().CurrentStage; cs == nil || *cs != "execute" {
 			t.Fatalf("current_stage %v, want execute (the stage whose run opened the gate)", cs)
@@ -170,7 +185,7 @@ func TestGateAnswers(t *testing.T) {
 		}
 		rec := w.lastGate()
 		if rec.State != contract.GateStateResolved || rec.Answer == nil || rec.Answer.Option != "ours" ||
-			rec.Answer.Actor != randy || rec.Answer.EventID != res.in.Event.ID || rec.ClosedAt == nil {
+			rec.Answer.Actor != reviewer || rec.Answer.EventID != res.in.Event.ID || rec.ClosedAt == nil {
 			t.Fatalf("gate record %+v; want resolved with the answer", rec)
 		}
 		w.advance(time.Second)
@@ -182,14 +197,14 @@ func TestGateAnswers(t *testing.T) {
 			t.Fatalf("stage_run.created %+v; want execute#2 with inputs.gate_answer {ours, reason}", created)
 		}
 		w.advance(time.Second)
-		w.reject(w.answered(g.ID, "ours", randy), contract.RejectReasonGateClosed)
+		w.reject(w.answered(g.ID, "ours", reviewer), contract.RejectReasonGateClosed)
 	})
 	t.Run("retry of a rejected delivery resumes at deliver", func(t *testing.T) {
 		w := newWorld(t)
 		_, d := w.toDeliverRunning()
 		w.accept(w.endedOK(d, contract.StageOutcomeRejected))
 		w.advance(time.Minute)
-		w.accept(w.answered(w.openGate().ID, "retry", dima))
+		w.accept(w.answered(w.openGate().ID, "retry", maintainer))
 		if cs := w.task().CurrentStage; cs == nil || *cs != "deliver" {
 			t.Fatalf("current_stage %v, want deliver", cs)
 		}
@@ -200,7 +215,7 @@ func TestGateAnswers(t *testing.T) {
 	})
 	t.Run("cancel effect cancels with the gate as outcome", func(t *testing.T) {
 		w, _, g := failureWorld(t)
-		res := w.accept(w.answered(g.ID, "cancel", dima))
+		res := w.accept(w.answered(g.ID, "cancel", maintainer))
 		w.mustTask(contract.TaskStateCancelled)
 		if o := w.task().Outcome; o == nil || o.Code != contract.OutcomeCodeCancelled || o.GateID == nil || *o.GateID != g.ID {
 			t.Fatalf("outcome %+v; want cancelled with gate_id", o)
@@ -211,10 +226,10 @@ func TestGateAnswers(t *testing.T) {
 	})
 	t.Run("refusals", func(t *testing.T) {
 		w, _, g := failureWorld(t)
-		w.reject(w.answered(g.ID, "approve", randy), contract.RejectReasonUnknownOption)
+		w.reject(w.answered(g.ID, "approve", reviewer), contract.RejectReasonUnknownOption)
 		w.reject(w.answered(g.ID, "retry", agent), contract.RejectReasonNotAllowedActor)
 		w.reject(w.answered(g.ID, "retry", contract.Actor{Kind: contract.ActorKindExternal, ID: "x"}), contract.RejectReasonNotAllowedActor)
-		w.reject(w.answered(uuid7(nsGateRnd, 7), "retry", randy), contract.RejectReasonUnknownEntity)
+		w.reject(w.answered(uuid7(nsGateRnd, 7), "retry", reviewer), contract.RejectReasonUnknownEntity)
 		w.reject(w.answered(g.ID, "cancel", system), contract.RejectReasonNotAllowedActor) // before the deadline
 		w.now = parseTS(t, *g.Deadline)
 		w.reject(w.answered(g.ID, "retry", system), contract.RejectReasonNotAllowedActor) // not the default
@@ -252,7 +267,7 @@ func TestAdmitAndStartRecordWhatTheyCarry(t *testing.T) {
 	p := sub.Payload.(contract.EventPayloadTaskSubmitted)
 	if task.Record.ID != w.taskID || task.Record.Seq != sub.Event.Seq || task.EnqueueSeq != sub.Event.Seq ||
 		task.Record.State != contract.TaskStateQueued || !tsEqual(task.Record.CreatedAt, sub.Event.Ts) ||
-		task.Record.Source != randy || !jsonEqual(t, task.Record.Spec, p.Spec) || task.Record.WorkType != p.WorkType ||
+		task.Record.Source != reviewer || !jsonEqual(t, task.Record.Spec, p.Spec) || task.Record.WorkType != p.WorkType ||
 		task.Record.SubmitSHA256 != p.SubmitSHA256 {
 		t.Fatalf("task record after submit %+v (enqueue_seq %d)", task.Record, task.EnqueueSeq)
 	}
@@ -272,7 +287,7 @@ func TestAdmitAndStartRecordWhatTheyCarry(t *testing.T) {
 	sp := st.Payload.(contract.EventPayloadStageRunStarted)
 	run := w.run(r1)
 	if run.StartedAt == nil || !tsEqual(*run.StartedAt, st.Event.Ts) || run.Unit == nil || *run.Unit != sp.Unit ||
-		run.RunDir == nil || *run.RunDir != sp.RunDir || !jsonEqual(t, run.HostresLease, sp.HostresLease) ||
+		run.RunDir == nil || *run.RunDir != sp.RunDir || !jsonEqual(t, run.BrokerRef, sp.BrokerRef) ||
 		!jsonEqual(t, run.WorkspacePath, sp.WorkspacePath) || !jsonEqual(t, run.TempDir, sp.TempDir) ||
 		!jsonEqual(t, run.SessionID, sp.SessionID) {
 		t.Fatalf("started did not record what Prepare made: %+v", run)

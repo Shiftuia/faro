@@ -27,22 +27,13 @@ func TestEndpointFormatOnDisk(t *testing.T) {
 	}
 }
 
-// TestDecoderCompilesTheSchemasOnDisk: the decoder compiles exactly the schemas on disk, without rewriting them in
-// memory (review 0006 R2-1: a format patched in by def name made the schema and the decoder disagree).
-//   - decode.SchemaDocuments() returns, for every faro schema file ("common.v1.json") and every vendored hostres file
-//     ("hostres/v1/<name>"), the document value the compiler received. Each equals the file on disk; for faro files
-//     the root `$id` alone may differ (absolutised so file-name $refs resolve, as these tests do too).
-//   - No non-test file of contract/decode assigns to, or deletes, a map member named by a string literal other than
-//     "$id".
-//
+// TestDecoderCompilesTheSchemasOnDisk checks that the compiler receives the
+// Faro schemas verbatim, apart from their document identity.
 func TestDecoderCompilesTheSchemasOnDisk(t *testing.T) {
 	docs := decode.SchemaDocuments()
 	want := map[string]any{}
 	for name, doc := range loadSchemas(t) {
 		want[name] = doc
-	}
-	for name, doc := range loadVendored(t) {
-		want["hostres/v1/"+name] = doc
 	}
 	if got, exp := slices.Sorted(maps.Keys(docs)), slices.Sorted(maps.Keys(want)); !slices.Equal(got, exp) {
 		t.Errorf("decode.SchemaDocuments() files\n got %v\nwant %v", got, exp)
@@ -53,13 +44,10 @@ func TestDecoderCompilesTheSchemasOnDisk(t *testing.T) {
 			continue
 		}
 		exp := want[name]
-		if !strings.HasPrefix(name, "hostres/") {
-			exp = deepCopy(exp)
-			g := deepCopy(got)
-			delete(object(exp), "$id")
-			delete(object(g), "$id")
-			got = g
-		}
+		exp = deepCopy(exp)
+		got = deepCopy(got)
+		delete(object(exp), "$id")
+		delete(object(got), "$id")
 		if d := jsonDiff("", exp, got, nil); d != "" {
 			t.Errorf("the decoder compiles %s differently from the file on disk: %s", name, d)
 		}

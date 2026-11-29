@@ -123,7 +123,7 @@ func TestRetryLadder(t *testing.T) {
 	group := map[contract.FailureClass]string{
 		contract.FailureClassLimit: "limit", contract.FailureClassTransient: "transient",
 		contract.FailureClassStalled: "resume", contract.FailureClassLost: "resume",
-		contract.FailureClassSpawnError: "resume", contract.FailureClassLeaseLost: "resume",
+		contract.FailureClassSpawnError: "resume", contract.FailureClassCapacityLost: "resume",
 		contract.FailureClassAuth: "gate", contract.FailureClassBudgetExhausted: "gate",
 		contract.FailureClassInvalidOutput: "gate", contract.FailureClassProtocolError: "gate",
 		contract.FailureClassPermissionViolation: "gate", contract.FailureClassUnreconciled: "gate",
@@ -183,8 +183,8 @@ func TestRetryLadder(t *testing.T) {
 			r = next
 		}
 		sig := w.sig()
-		res := w.accept(w.endedFail(r, contract.FailureClassLeaseLost, sig, nil))
-		mustFailureGate(t, w, res, r, contract.FailureClassLeaseLost, sig)
+		res := w.accept(w.endedFail(r, contract.FailureClassCapacityLost, sig, nil))
+		mustFailureGate(t, w, res, r, contract.FailureClassCapacityLost, sig)
 	})
 	t.Run("execute: resume_attempts 0 starts fresh at once", func(t *testing.T) {
 		env := newEnv(t)
@@ -211,8 +211,8 @@ func TestRetryLadder(t *testing.T) {
 	t.Run("deliver: one new attempt, then gate", func(t *testing.T) {
 		w := newWorld(t)
 		_, d := w.toDeliverRunning()
-		res := w.accept(w.endedFail(d, contract.FailureClassLeaseLost, w.sig(), nil))
-		next := mustRetry(t, w, res, d, contract.FailureClassLeaseLost, retryWant{attempt: 2, resumedFrom: false})
+		res := w.accept(w.endedFail(d, contract.FailureClassCapacityLost, w.sig(), nil))
+		next := mustRetry(t, w, res, d, contract.FailureClassCapacityLost, retryWant{attempt: 2, resumedFrom: false})
 		w.rerun(next)
 		sig := w.sig()
 		res = w.accept(w.endedFail(next, contract.FailureClassLost, sig, nil))

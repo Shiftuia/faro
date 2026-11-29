@@ -55,7 +55,7 @@ func candidate(n, seq int, priority contract.PriorityClass) queue.Task {
 }
 
 func route(account contract.Key) *contract.Route {
-	return &contract.Route{AccountID: account, CLI: "claude", Model: "claude-opus-5-5", Effort: "high", Source: "routing_table"}
+	return &contract.Route{AccountID: account, CLI: "subscription", Model: "primary-model", Effort: "high", Source: "routing_table"}
 }
 
 // One current run per task. Task IDs and writer seqs are independent of run IDs.
@@ -67,7 +67,7 @@ func run(n int, kind contract.StageKind, state contract.ActiveStageRunState) que
 		r.RepoID = "second-brain"
 	}
 	if kind == "execute" && state != "waiting" {
-		r.Route = route("claude-max")
+		r.Route = route("primary-account")
 	}
 	return r
 }
@@ -145,7 +145,7 @@ func switchSet(seq int, ts contract.Timestamp, kind contract.SwitchKind, value *
 	p := contract.EventPayloadSwitchSet{SwitchID: id(20000 + seq), Kind: kind, Cause: "operator",
 		Value: value, ExpiresAt: expires, Reason: "Operator change"}
 	in := input(seq, ts, "switch.set", p)
-	in.Event.Actor = contract.Actor{Kind: "dima", ID: "dima"}
+	in.Event.Actor = contract.Actor{Kind: "human", ID: "maintainer"}
 	return in
 }
 
@@ -212,6 +212,6 @@ func researchTask(t *testing.T, s queue.Snapshot, taskID contract.UUID, state co
 	spec := example[contract.TaskSpec](t, "task-spec.research")
 	rec := contract.TaskRecord{ID: taskID, Seq: 10, WorkType: decls[0].Ref, State: state,
 		Spec: spec, CurrentStage: ptr(stage), EffectivePriorityClass: spec.PriorityClass,
-		Source: contract.Actor{Kind: "randy", ID: "randy"}, CreatedAt: at(0), UpdatedAt: at(0)}
+		Source: contract.Actor{Kind: "human", ID: "reviewer"}, CreatedAt: at(0), UpdatedAt: at(0)}
 	return task.State{Task: &task.Task{Record: rec, EnqueueSeq: 10}}, task.Env{Graph: decls[0].Graph, Config: s.Config}
 }

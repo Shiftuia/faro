@@ -20,9 +20,8 @@ import (
 
 const unknownMember = "x_unknown_acceptance"
 
-// openObjects are the only objects of valid documents that are open by schema: a stage result body, whose schema
-// is the $id the record names (result_schema / result.schema) and which faro validates with that schema.
-// An object at or below these pointers is skipped.
+// These example objects contain a typed result whose schema is named by the
+// enclosing record. The transport envelope treats the body as data.
 var openObjects = map[string]string{
 	"examples/event.stage-run-ended-succeeded.json": "/payload/result/body",
 	"examples/run-manifest.research.json":           "/stage_run/result",
@@ -39,6 +38,25 @@ func under(ptr, prefix string) bool {
 	return prefix != "" && (ptr == prefix || strings.HasPrefix(ptr, prefix+"/"))
 }
 
+func openValue(doc, ptr string) bool {
+	if under(ptr, openObjects[doc]) || strings.Contains(ptr+"/", "/escalation/last_result/body/") {
+		return true
+	}
+	path := ptr + "/"
+	return strings.Contains(path, "/broker_ref/") || strings.Contains(path, "/capacity/ref/")
+}
+
+func TestBrokerReferenceRoundTripsOpaqueJSON(t *testing.T) {
+	const ref = `{"reservation":[1,"0193a1b2-c3d4-4e5f-8a9b-000000000001",{"vendor_field":true}]}`
+	in, out, err := mutateAndDecode(t, "event.stage-run-started.json", "/payload/broker_ref", ref)
+	if err != nil {
+		t.Fatalf("opaque broker reference: %v", err)
+	}
+	if diff := jsonDiff("", dig(in, "payload", "broker_ref"), dig(out, "payload", "broker_ref"), nil); diff != "" {
+		t.Errorf("opaque broker reference changed on round trip: %s", diff)
+	}
+}
+
 // TestUnknownMembersRejectedAtEveryDepth adds one unknown member to every object of every valid document.
 // INV-4
 func TestUnknownMembersRejectedAtEveryDepth(t *testing.T) {
@@ -48,7 +66,7 @@ func TestUnknownMembersRejectedAtEveryDepth(t *testing.T) {
 			var ptrs []string
 			objectPointers(d.instance, "", &ptrs)
 			for _, ptr := range ptrs {
-				if under(ptr, openObjects[d.id]) {
+				if openValue(d.id, ptr) {
 					continue
 				}
 				doc := deepCopy(d.instance)
@@ -73,7 +91,7 @@ func TestMemberNamesAreCaseSensitive(t *testing.T) {
 			var ptrs []string
 			objectPointers(d.instance, "", &ptrs)
 			for _, ptr := range ptrs {
-				if under(ptr, openObjects[d.id]) || (ptr == mapObjects[d.id] && mapObjects[d.id] != "") {
+				if openValue(d.id, ptr) || (ptr == mapObjects[d.id] && mapObjects[d.id] != "") {
 					continue
 				}
 				obj, _ := getPointer(d.instance, ptr)
@@ -102,7 +120,7 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"api.error-conflict.json", "/code"},
 	{"api.health.json", "/status"},
 	{"api.health.json", "/runners/0/cli"},
-	{"api.health.json", "/hostres/health"},
+	{"api.health.json", "/broker/health"},
 	{"api.intake-response.json", "/state"},
 	{"api.queue-retry-backoff.json", "/stage_runs/0/kind"},
 	{"api.queue-retry-backoff.json", "/stage_runs/0/state"},
@@ -114,8 +132,7 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"command.run-maintenance-gc.json", "/payload/kind"},
 	{"command.run-maintenance-gc.json", "/payload/trigger"},
 	{"command.start-job.json", "/payload/job/kind"},
-	{"command.start-job.json", "/payload/job/lease_request/class"},
-	{"command.start-job.json", "/payload/job/lease_request/gpu"},
+	{"command.start-job.json", "/payload/job/resource_profile"},
 	{"command.start-job.json", "/payload/job/repos/0/kind"},
 	{"command.start-job.json", "/payload/job/spec/agent/output_contract"},
 	{"command.start-job.json", "/payload/job/spec/agent/output_mode"},
@@ -138,15 +155,15 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"event.command-finished-gc.json", "/payload/kind"},
 	{"event.command-finished-gc.json", "/payload/result/kind"},
 	{"event.event-rejected-unknown-kind.json", "/payload/reason_code"},
-	{"event.hostres-event-imported.json", "/payload/event/severity"},
+	{"event.broker-event-imported.json", "/payload/event/severity"},
 	{"event.stage-run-created-retry.json", "/payload/inputs/previous_failure"},
 	{"event.stage-run-created-retry.json", "/payload/kind"},
 	{"event.stage-run-ended-failed-limit.json", "/payload/failure/class"},
 	{"event.stage-run-ended-failed-limit.json", "/payload/invocations/0/kind"},
 	{"event.stage-run-ended-failed-limit.json", "/payload/state"},
 	{"event.stage-run-ended-succeeded.json", "/payload/result/routing_key"},
-	{"event.stage-run-lease-observed.json", "/payload/lease/end_reason"},
-	{"event.stage-run-lease-observed.json", "/payload/lease/state"},
+	{"event.stage-run-capacity-observed.json", "/payload/capacity/reason"},
+	{"event.stage-run-capacity-observed.json", "/payload/capacity/status"},
 	{"event.switch-set-expired.json", "/payload/cause"},
 	{"event.switch-set-expired.json", "/payload/kind"},
 	{"event.task-state-changed.json", "/kind"},
@@ -156,17 +173,14 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"event.task-state-changed.json", "/payload/to"},
 	{"event.task-submitted.json", "/actor/kind"},
 	{"event.task-submitted.json", "/payload/spec/priority_class"},
-	{"gate.decision.json", "/allowed_actors/0"},
 	{"gate.decision.json", "/context/source"},
 	{"gate.decision.json", "/kind"},
 	{"gate.decision.json", "/options/0/effect"},
 	{"gate.decision.json", "/state"},
 	{"gate.failure.json", "/context/failure_class"},
 	{"gate.failure.json", "/options/1/id"},
-	{"hostres.lease-request.agent.json", "/class"},
-	{"hostres.lease-request.agent.json", "/gpu"},
-	{"hostres.lease.session-expired.json", "/end_reason"},
-	{"hostres.lease.session-expired.json", "/state"},
+	{"stage-run.research.json", "/capacity/reason"},
+	{"stage-run.research.json", "/capacity/status"},
 	{"job.deliver-vault.json", "/spec/deliver/target"},
 	{"job.deliver-vault.json", "/spec/deliver/vault/research/findings/0/confidence"},
 	{"job.deliver-vault.json", "/spec/deliver/vault/research/sources/0/kind"},
@@ -217,7 +231,7 @@ func TestEveryIntegerIsBoundedAndIntegral(t *testing.T) {
 			var ls []leaf
 			leaves(d.instance, "", &ls)
 			for _, l := range ls {
-				if !isIntegerNumber(l.val) || under(l.ptr, openObjects[d.id]) {
+				if !isIntegerNumber(l.val) || openValue(d.id, l.ptr) {
 					continue
 				}
 				for _, bad := range []string{"9223372036854775808", "1.5"} {
@@ -246,9 +260,10 @@ var formatAndBoundRows = []struct{ file, ptr, value, why string }{
 	{"event.task-submitted.json", "/actor", `null`, "actor is required and not nullable"},
 	{"event.task-submitted.json", "/payload", `[]`, "payload is an object"},
 	{"event.task-submitted.json", "/schema", `"faro.event.v2"`, "schema const"},
-	{"event.hostres-event-imported.json", "/payload/event/host_id", `"host_name"`, "hostname: no underscore"},
-	{"event.hostres-event-imported.json", "/payload/event/host_id", `"-host"`, "hostname: no leading hyphen"},
-	{"event.hostres-event-imported.json", "/payload/event/host_id", `""`, "host_id minLength 1"},
+	{"event.broker-event-imported.json", "/payload/event/host_id", `"host_name"`, "hostname: no underscore"},
+	{"event.broker-event-imported.json", "/payload/event/host_id", `"-host"`, "hostname: no leading hyphen"},
+	{"event.broker-event-imported.json", "/payload/event/host_id", `""`, "host_id minLength 1"},
+	{"gate.decision.json", "/allowed_actors/0", `"team/reviewer"`, "actor name cannot contain a slash"},
 	{"config.example.json", "/hostres/endpoint", `"relative/path"`, "uri: scheme required"},
 	{"config.example.json", "/hostres/session_ttl_s", `9`, "session_ttl_s minimum 10"},
 	{"config.example.json", "/hostres/session_ttl_s", `601`, "session_ttl_s maximum 600"},
@@ -257,10 +272,8 @@ var formatAndBoundRows = []struct{ file, ptr, value, why string }{
 	{"task-spec.research.json", "/title", `true`, "string, not boolean"},
 	{"task-spec.research.json", "/repos", `{}`, "array, not object"},
 	{"api.switch-pause.json", "/value", `65`, "switch value maximum 64"},
-	{"hostres.lease-request.agent.json", "/wait_timeout_s", `0`, "faro sends wait_timeout_s null"},
-	{"hostres.lease-request.agent.json", "/class", `"interactive"`, "faro sends class work only"},
-	{"hostres.lease.session-expired.json", "/rev", `-1`, "rev minimum 0"},
-	{"hostres.lease.session-expired.json", "/confirmed", `1`, "boolean, not integer"},
+	{"stage-run.research.json", "/capacity/version", `-1`, "version minimum 0"},
+	{"stage-run.research.json", "/capacity/settled", `1`, "boolean, not integer"},
 	{"result.research.done.json", "/sources", `null`, "sources is required and not nullable"},
 }
 
@@ -282,19 +295,17 @@ func TestFormatAndBoundViolationsRejected(t *testing.T) {
 	}
 }
 
-// notFaroIdentities are the members of valid documents that hold a UUID-shaped value but are not a faro or hostres
-// identity: hostres request ids (= a command id, an opaque string in hostres's lease-request), CLI session ids
+// notFaroIdentities are the members of valid documents that hold a UUID-shaped value but are not a Faro
+// identity, such as CLI session ids
 // (minted by the CLI) and the kernel boot id (a generic uuid). Every other UUIDv7 value is an identity.
 var notFaroIdentities = map[string][]string{
-	"examples/command.start-job.json":                  {"/payload/job/lease_request/request_id", "/payload/job/spec/agent/session/session_id"},
+	"examples/command.start-job.json":                  {"/payload/job/spec/agent/session/session_id"},
 	"examples/event.stage-run-ended-failed-limit.json": {"/payload/invocations/0/session_id"},
 	"examples/event.stage-run-ended-succeeded.json":    {"/payload/invocations/0/session_id"},
-	"examples/event.stage-run-started-by-stop.json":    {"/payload/hostres_lease/request_id", "/payload/session_id"},
-	"examples/event.stage-run-started.json":            {"/payload/hostres_lease/request_id", "/payload/process/boot_id", "/payload/session_id"},
-	"examples/hostres.lease-request.agent.json":        {"/request_id"},
-	"examples/job.deliver-vault.json":                  {"/lease_request/request_id"},
-	"examples/run-manifest.research.json":              {"/stage_run/hostres_lease/request_id", "/stage_run/invocations/0/session_id", "/stage_run/session_id"},
-	"examples/stage-run.research.json":                 {"/hostres_lease/request_id", "/invocations/0/session_id", "/session_id"},
+	"examples/event.stage-run-started-by-stop.json":    {"/payload/session_id"},
+	"examples/event.stage-run-started.json":            {"/payload/process/boot_id", "/payload/session_id"},
+	"examples/run-manifest.research.json":              {"/stage_run/invocations/0/session_id", "/stage_run/session_id"},
+	"examples/stage-run.research.json":                 {"/invocations/0/session_id", "/session_id"},
 }
 
 func notFaroIdentity(doc, ptr string) bool { return slices.Contains(notFaroIdentities[doc], ptr) }
@@ -311,7 +322,7 @@ func TestFaroIdentitiesAreUUIDv7(t *testing.T) {
 			leaves(d.instance, "", &ls)
 			for _, l := range ls {
 				s, ok := l.val.(string)
-				if !ok || len(s) != 36 || s[14] != '7' || strings.Count(s, "-") != 4 || under(l.ptr, openObjects[d.id]) {
+				if !ok || len(s) != 36 || s[14] != '7' || strings.Count(s, "-") != 4 || openValue(d.id, l.ptr) {
 					continue
 				}
 				n++
@@ -350,7 +361,7 @@ func TestTimestampsAreUTC(t *testing.T) {
 			leaves(d.instance, "", &ls)
 			for _, l := range ls {
 				s, ok := l.val.(string)
-				if !ok || len(s) < 20 || s[10] != 'T' || !strings.HasSuffix(s, "Z") || under(l.ptr, openObjects[d.id]) {
+				if !ok || len(s) < 20 || s[10] != 'T' || !strings.HasSuffix(s, "Z") || openValue(d.id, l.ptr) {
 					continue
 				}
 				mutate := func(v string) []byte {

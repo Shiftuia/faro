@@ -48,7 +48,7 @@ func TestTOMLConfig(t *testing.T) {
 	equal(t, cfg.Roles["dev"].DefaultModel.Model, "opus")
 	// TOML has no null literal. Omission of a nullable setting represents null.
 	for _, line := range []string{`http_listen = {host = "localhost", port = 9100}`, `live_path = "/faro/live"`,
-		`default_model = {cli = "claude", model = "opus", effort = "high"}`,
+		`default_model = {cli = "subscription", model = "opus", effort = "high"}`,
 		`discord = {webhook_url_file = "/faro/discord", default_target = "faro"}`} {
 		src = replace(t, src, line, "")
 	}
@@ -99,7 +99,7 @@ func TestConfigRejectsMissingStageRole(t *testing.T) {
 // INV-3
 func TestConfigFailsClosed(t *testing.T) {
 	base := toml(t, t.TempDir())
-	const client = `{name = "reader", actor = {kind = "dima", id = "dima"}, may = ["read"], token_sha256 = "%s"}`
+	const client = `{name = "reader", actor = {kind = "human", id = "maintainer"}, may = ["read"], token_sha256 = "%s"}`
 	token := strings.Repeat("a", 64)
 	validClient := fmt.Sprintf(client, token)
 	_, err := load(t, replace(t, base, "clients = []", "clients = ["+validClient+"]"))
@@ -131,7 +131,7 @@ permissions = ["ro"]`},
 		{"slot range", "agent_slots = 1", "agent_slots = 0"},
 		{"missing endpoint", `endpoint = "unix:///faro/hostres.sock"`, ""},
 		{"missing boolean", "enabled = true", ""},
-		{"unknown CLI", `cli = "claude", model = "sonnet"`, `cli = "other", model = "sonnet"`},
+		{"unknown CLI", `cli = "subscription", model = "sonnet"`, `cli = "other", model = "sonnet"`},
 		{"invalid role ceiling", `permission_ceiling = ["ro"]`, `permission_ceiling = ["sudo"]`},
 		{"duplicate key", "config_version = 1", "config_version = 1\nconfig_version = 1"},
 	} {
@@ -146,8 +146,8 @@ permissions = ["ro"]`},
 func TestConfigRejectsSharedClientDigest(t *testing.T) {
 	first, second := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	clients := fmt.Sprintf(`clients = [
-		{name = "reader", actor = {kind = "randy", id = "randy"}, may = ["read"], token_sha256 = %q},
-		{name = "operator", actor = {kind = "dima", id = "dima"}, may = ["control"], token_sha256 = %q},
+		{name = "reader", actor = {kind = "human", id = "reviewer"}, may = ["read"], token_sha256 = %q},
+		{name = "operator", actor = {kind = "human", id = "maintainer"}, may = ["control"], token_sha256 = %q},
 	]`, first, second)
 	src := replace(t, toml(t, t.TempDir()), "clients = []", clients)
 	_, err := load(t, src)
@@ -165,7 +165,7 @@ func routeRow(work, stage, tier string) string {
 work_type = %q
 stage = %q
 tier = %q
-candidates = [{cli = "claude", model = "alternate", effort = "low"}]
+candidates = [{cli = "subscription", model = "alternate", effort = "low"}]
 `, work, stage, tier)
 }
 
@@ -195,6 +195,53 @@ func TestRoutingAtLoad(t *testing.T) {
 			_, err := load(t, v.src)
 			if (err == nil) != v.ok {
 				t.Fatalf("load error = %v, want accepted = %t", err, v.ok)
+			}
+		})
+	}
+}
+
+func TestBrokerNoneLoadsWithoutAdapterSettings(t *testing.T) {
+	src := toml(t, t.TempDir())
+	start := strings.Index(src, "[hostres]")
+	end := strings.Index(src, "[limits]")
+	if start < 0 || end <= start {
+		t.Fatal("config fixture is missing the adapter settings block")
+	}
+	src = replace(t, src[:start]+src[end:], `broker = "hostres"`, `broker = "none"`)
+	cfg, err := load(t, src)
+	check(t, err)
+	equal(t, string(cfg.Broker), "none")
+	if _, err := load(t, replace(t, src, `broker = "none"`, `broker = "missing"`)); err == nil {
+		t.Fatal("config accepted an unknown broker")
+	}
+	if _, err := load(t, replace(t, src, `broker = "none"`, `broker = "hostres"`)); err == nil {
+		t.Fatal("config accepted a selected hostres adapter with no settings")
+	}
+}
+
+func TestConfiguredGateActorNameBounds(t *testing.T) {
+	src := toml(t, t.TempDir())
+	for _, tc := range []struct {
+		name, actor string
+		valid       bool
+	}{
+		{"free name", "Case Review β", true},
+		{"64 characters within 255 bytes", strings.Repeat("界", 64), true},
+		{"255 bytes", strings.Repeat("🦊", 63) + "界", true},
+		{"empty", "", false},
+		{"65 characters", strings.Repeat("a", 65), false},
+		{"256 bytes", strings.Repeat("🦊", 64), false},
+		{"slash", "team/reviewer", false},
+		{"backslash", "team\\reviewer", false},
+		{"dot", "team.reviewer", false},
+		{"NUL", "team\x00reviewer", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			quoted := strings.ReplaceAll(fmt.Sprintf("%q", tc.actor), `\x00`, `\u0000`)
+			text := replace(t, src, `decision = ["reviewer"]`, "decision = ["+quoted+"]")
+			_, err := load(t, text)
+			if (err == nil) != tc.valid {
+				t.Fatalf("config.Load(%q) error = %v, valid = %v", tc.actor, err, tc.valid)
 			}
 		})
 	}

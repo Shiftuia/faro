@@ -102,7 +102,7 @@ func TestElapsedRetrySleepsUntilGate(t *testing.T) {
 	f.failureGate(t, 30)
 	// Admit the holder while the retry is still in backoff.
 	must(t, f.engine(epoch, nil).Schedule(t.Context()))
-	want(t, scalar[string](t, f.peer, "SELECT account_id FROM stage_runs WHERE id=? AND state='starting'", id(220)), "claude-max")
+	want(t, scalar[string](t, f.peer, "SELECT account_id FROM stage_runs WHERE id=? AND state='starting'", id(220)), "primary-account")
 	next, err := store.New(f.peer).NextDeadline(t.Context(), minute)
 	must(t, err)
 	want(t, next, sql.NullString{String: gateTime, Valid: true})

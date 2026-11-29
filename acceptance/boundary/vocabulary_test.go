@@ -1,0 +1,212 @@
+package boundary_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"unicode"
+)
+
+const repoRoot = "../.."
+
+var brokerWords = []string{
+	"hostres", "lease id", "lease request", "lease observed", "lease lost",
+	"lease gen", "lease json", "lease seq", "open lease", "slice", "cgroup", "cgroups", "cgroup2",
+	"mem high", "memory high", "tenant token", "daemon recovering",
+	"enforcement unavailable", "interactive tenant limit", "mem live floor",
+	"grant preparing", "gpu lock delay", "client release", "session expired",
+}
+
+var actorNames = []string{
+	"dima", "randy", "agy", "antigravity", "claude", "codex", "gemini", "hermes",
+}
+
+func words(source string) []string {
+	var separated strings.Builder
+	runes := []rune(source)
+	for i, current := range runes {
+		if !unicode.IsLetter(current) && !unicode.IsDigit(current) {
+			separated.WriteByte(' ')
+			continue
+		}
+		if i > 0 && unicode.IsUpper(current) &&
+			(unicode.IsLower(runes[i-1]) ||
+				(unicode.IsUpper(runes[i-1]) && i+1 < len(runes) && unicode.IsLower(runes[i+1]))) {
+			separated.WriteByte(' ')
+		}
+		separated.WriteRune(unicode.ToLower(current))
+	}
+	return strings.Fields(separated.String())
+}
+
+func forbiddenTerms(source string, terms []string) []string {
+	normalized := " " + strings.Join(words(source), " ") + " "
+	var found []string
+	for _, term := range terms {
+		if strings.Contains(normalized, " "+term+" ") {
+			found = append(found, term)
+		}
+	}
+	return found
+}
+
+// In Go, the broker field is spelled Slice or "slice" on the wire.
+// Ordinary slice terminology and compound identifiers such as ObjectSlice
+// describe a language construct.
+func forbiddenLine(line, extension string, terms []string) []string {
+	found := forbiddenTerms(line, terms)
+	if extension == ".go" && !strings.Contains(line, `"slice"`) && !slices.Contains(strings.Fields(line), "Slice") {
+		found = slices.DeleteFunc(found, func(term string) bool { return term == "slice" })
+	}
+	return found
+}
+
+type vocabularyScope struct {
+	dir       string
+	extension string
+	terms     []string
+}
+
+func scanVocabulary(t *testing.T, scope vocabularyScope) {
+	t.Helper()
+	root := filepath.Join(repoRoot, scope.dir)
+	count := 0
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if path != root && (scope.dir == "contracts" || entry.Name() == "testdata" || strings.HasPrefix(entry.Name(), ".") || strings.HasPrefix(entry.Name(), "_")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if entry.Type()&fs.ModeSymlink != 0 || filepath.Ext(path) != scope.extension || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		terms := scope.terms
+		if entry.Name() == "config.v1.json" {
+			terms = actorNames // The broker selector and its adapter settings belong to configuration.
+		}
+		count++
+		source, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for i, line := range strings.Split(string(source), "\n") {
+			if found := forbiddenLine(line, scope.extension, terms); len(found) > 0 {
+				t.Errorf("%s:%d contains forbidden vocabulary %q", path, i+1, found)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count == 0 {
+		t.Fatalf("no %s files in %s", scope.extension, root)
+	}
+}
+
+// TestFaroVocabulary covers public schemas, including their shared definitions,
+// plus every Go and SQL surface crossed by a capacity observation.
+func TestFaroVocabulary(t *testing.T) {
+	terms := slices.Concat(brokerWords, actorNames)
+	for _, scope := range []vocabularyScope{
+		{"core", ".go", terms}, {"engine", ".go", terms}, {"store", ".go", terms},
+		{"api", ".go", terms},
+		{"db", ".sql", terms}, {"contracts", ".json", terms}, {"contracts", ".yaml", terms},
+	} {
+		t.Run(scope.dir+scope.extension, func(t *testing.T) { scanVocabulary(t, scope) })
+	}
+}
+
+func readEnum(t *testing.T, file string, keys ...string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "contracts", file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var node any
+	if err := json.Unmarshal(raw, &node); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range keys {
+		obj, ok := node.(map[string]any)
+		if !ok {
+			t.Fatalf("%s: cannot descend into %s along %v", file, key, keys)
+		}
+		node = obj[key]
+	}
+	items, ok := node.([]any)
+	if !ok || len(items) == 0 {
+		t.Fatalf("%s: missing or empty enum at %v", file, keys)
+	}
+	values := make([]string, 0, len(items))
+	for _, item := range items {
+		value, ok := item.(string)
+		if !ok {
+			t.Fatalf("%s: non-string enum member at %v: %v", file, keys, item)
+		}
+		values = append(values, value)
+	}
+	return values
+}
+
+// TestAlertAndEventKinds checks decoded enum values, including JSON escapes.
+func TestAlertAndEventKinds(t *testing.T) {
+	for _, enum := range []struct{ name, file, definition string }{
+		{"alert_kind", "common.v1.json", "alert_kind"},
+		{"event_kind", "event.v1.json", "kind"},
+	} {
+		t.Run(enum.name, func(t *testing.T) {
+			terms := slices.Concat(brokerWords, actorNames)
+			for _, value := range readEnum(t, enum.file, "$defs", enum.definition, "enum") {
+				if found := forbiddenTerms(value, terms); len(found) > 0 {
+					t.Errorf("%s %q contains %q", enum.name, value, found)
+				}
+			}
+		})
+	}
+}
+
+func TestVocabularyMatcher(t *testing.T) {
+	terms := slices.Concat(brokerWords, actorNames)
+	for _, tc := range []struct {
+		source string
+		want   []string
+	}{
+		{"HostresLeaseRef with leaseID and cgroup", []string{"hostres", "lease id", "cgroup"}},
+		{"mem_high memory.high ALLOW_DIMA CLIGemini", []string{"mem high", "memory high", "dima", "gemini"}},
+		{"slices.Clone(), release_id, repo_lease_fencing_token, bogusagy", nil},
+		{"broker_ref, actor, capacity_lost, held, waiting, ended", nil},
+	} {
+		t.Run(fmt.Sprintf("%q", tc.source), func(t *testing.T) {
+			if got := forbiddenTerms(tc.source, terms); !slices.Equal(got, tc.want) {
+				t.Fatalf("found %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestVocabularyGoSliceIsNotABrokerField(t *testing.T) {
+	for _, tc := range []struct {
+		line       string
+		prohibited bool
+	}{
+		{"values := extractObjectSlice(raw) // a nil slice", false},
+		{"case reflect.Slice:", false},
+		{"Slice *string", true},
+		{"Reference string `json:\"slice\"`", true},
+		{`msg := body["slice"]`, true},
+	} {
+		if got := forbiddenLine(tc.line, ".go", brokerWords); (len(got) > 0) != tc.prohibited {
+			t.Errorf("%q matched %q, want prohibited=%v", tc.line, got, tc.prohibited)
+		}
+	}
+}

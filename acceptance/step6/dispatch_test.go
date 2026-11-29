@@ -2,6 +2,7 @@ package step6_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -152,7 +153,11 @@ func startedReport(t *testing.T, f *fixture, taskID, runID, commandID contract.U
 	r.Payload["unit"] = "faro-R" + hexRun + ".service"
 	r.Payload["run_dir"] = "runs/" + hexRun
 	r.Payload["workspace_path"] = string(f.cfg.Server.WorkspaceRoot) + "/" + hexRun
-	r.Payload["hostres_lease"].(object)["request_id"] = string(commandID)
+	ref := scalar[sql.NullString](t, f.peer, "SELECT broker_ref FROM stage_runs WHERE id=?", runID)
+	if ref.Valid {
+		r.Payload["broker_ref"] = json.RawMessage(ref.String)
+	}
+
 	return r
 }
 

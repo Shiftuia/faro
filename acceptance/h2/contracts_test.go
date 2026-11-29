@@ -21,12 +21,12 @@ func TestH2_AC_9_UnifiedIdempotencyLookupAndRejectionMapping(t *testing.T) {
 		const rejectedBody = `{"rejected_kind":"task.cancelled","reason_code":"unknown_entity","detail":null}`
 		add := func(id int, actor, key, kind string, taskID any, payload string) {
 			execSQL(t, db, `INSERT INTO events (id, ts, kind, task_id, actor_kind, actor_id, idempotency_key, payload_json)
-				VALUES (?, ?, ?, ?, 'randy', ?, ?, ?)`, uuid(id), at, kind, taskID, actor, key, payload)
+				VALUES (?, ?, ?, ?, 'human', ?, ?, ?)`, uuid(id), at, kind, taskID, actor, key, payload)
 		}
-		add(1, "randy", "switch-first", "switch.set", nil, switchBody)
-		add(2, "randy", "submit-first", "task.submitted", uuid(100), submitBody)
-		add(3, "randy", "rejected", "task.cancelled", uuid(101), `{"reason":"Cancel"}`)
-		add(4, "another-randy", "switch-first", "task.submitted", uuid(102), submitBody)
+		add(1, "reviewer", "switch-first", "switch.set", nil, switchBody)
+		add(2, "reviewer", "submit-first", "task.submitted", uuid(100), submitBody)
+		add(3, "reviewer", "rejected", "task.cancelled", uuid(101), `{"reason":"Cancel"}`)
+		add(4, "another-reviewer", "switch-first", "task.submitted", uuid(102), submitBody)
 		execSQL(t, db, `INSERT INTO events (id, ts, kind, task_id, actor_kind, actor_id, causation_id, causation_kind, payload_json)
 			VALUES (?, ?, 'event.rejected', ?, 'system', 'faro', ?, 'event', ?)`, uuid(5), at, uuid(101), uuid(3), rejectedBody)
 		// A causally related event of another kind must not be returned as a rejection.
@@ -35,17 +35,17 @@ func TestH2_AC_9_UnifiedIdempotencyLookupAndRejectionMapping(t *testing.T) {
 
 		q, _ := namedSQL(t, "queue", "EventByIdempotencyKey")
 		lookup := func(actor, key string) map[string]any {
-			return oneRow(t, readRows(t, db, q, sql.Named("actor_kind", "randy"), sql.Named("actor_id", actor), sql.Named("idempotency_key", key)))
+			return oneRow(t, readRows(t, db, q, sql.Named("actor_kind", "human"), sql.Named("actor_id", actor), sql.Named("idempotency_key", key)))
 		}
 		for _, c := range []struct {
 			actor, key, stored, incoming, payload string
 			n                                     int
 			taskID, rejection                     any
 		}{
-			{"randy", "switch-first", "switch.set", "task.submitted", switchBody, 1, nil, nil},
-			{"randy", "submit-first", "task.submitted", "switch.set", submitBody, 2, uuid(100), nil},
-			{"randy", "rejected", "task.cancelled", "task.cancelled", `{"reason":"Cancel"}`, 3, uuid(101), rejectedBody},
-			{"another-randy", "switch-first", "task.submitted", "task.submitted", submitBody, 4, uuid(102), nil},
+			{"reviewer", "switch-first", "switch.set", "task.submitted", switchBody, 1, nil, nil},
+			{"reviewer", "submit-first", "task.submitted", "switch.set", submitBody, 2, uuid(100), nil},
+			{"reviewer", "rejected", "task.cancelled", "task.cancelled", `{"reason":"Cancel"}`, 3, uuid(101), rejectedBody},
+			{"another-reviewer", "switch-first", "task.submitted", "task.submitted", submitBody, 4, uuid(102), nil},
 		} {
 			row := lookup(c.actor, c.key)
 			equal(t, c.key+" lookup", row, map[string]any{"id": uuid(c.n), "seq": int64(c.n), "kind": c.stored,
@@ -87,7 +87,7 @@ func TestH2_AC_10_SchemaSQLParityAndStep3CarryOvers(t *testing.T) {
 		switchRow(t, db, 3, nil, nil)
 		event := eventRow(t, db, 4, "alert.raised", at, "{}")
 		execSQL(t, db, `INSERT INTO alerts (id, kind, subject, severity, raised_event_id)
-			VALUES (?, 'hostres_unreachable', 'host', 'warning', ?)`, uuid(5), event)
+			VALUES (?, 'broker_unreachable', 'host', 'warning', ?)`, uuid(5), event)
 		for _, target := range []struct{ table, col string }{
 			{"tasks", "title"}, {"gates", "question"}, {"switches", "reason"}, {"alerts", "subject"},
 		} {

@@ -179,7 +179,7 @@ func persistTerminalRun(t *testing.T, rec contract.StageRunRecord) {
 		VALUES (?, 'research', 1, '{}', ?)`, workTypeSHA, event)
 	execSQL(`INSERT INTO tasks (id, seq, source_kind, source_id, idempotency_key, submit_sha256, spec_json,
 		title, work_type_sha256, priority_class, tier, state, enqueued_at, enqueue_seq, created_at, updated_at)
-		VALUES (?, 1, 'randy', 'test', 'submit', ?, '{}', 'Research', ?, 'p2', 'S', 'running', ?, 1, ?, ?)`,
+		VALUES (?, 1, 'human', 'test', 'submit', ?, '{}', 'Research', ?, 'p2', 'S', 'running', ?, 1, ?, ?)`,
 		rec.TaskID, workTypeSHA, workTypeSHA, rec.CreatedAt, rec.CreatedAt, rec.EndedAt)
 
 	var resultJSON any

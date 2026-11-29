@@ -269,7 +269,7 @@ func currentRun(s task.State) *task.Run {
 }
 
 func withoutLease(t *testing.T, r task.Run) []byte {
-	r.Record.Lease, r.LeaseGen = nil, 0
+	r.Record.Capacity, r.CapacityGen = nil, 0
 	return mustJSON(t, r)
 }
 
@@ -608,80 +608,68 @@ func (o *oracle) checkCancelWins() {
 }
 
 // checkLeases is the settle rule computed from the before-state and the input (rule 5 of the step-3 reference; R-9). For an
-// accepted lease_observed the expected stored view and generation are derived here and compared whole, and so is the
+// accepted capacity_observed the expected stored view and generation are derived here and compared whole, and so is the
 // lease-loss stop (rule 3). Every other run, and every run under any other input, keeps its view and generation.
 func (o *oracle) checkLeases() {
 	o.t.Helper()
-	p, observed := o.in.Payload.(contract.EventPayloadStageRunLeaseObserved)
+	p, observed := o.in.Payload.(contract.EventPayloadStageRunCapacityObserved)
 	for _, br := range o.before.Runs {
 		ar := o.runAfter(br.Record.ID)
 		if ar == nil {
 			continue
 		}
 		target := observed && o.in.Event.StageRunID != nil && *o.in.Event.StageRunID == br.Record.ID
-		wantLease, wantGen := br.Record.Lease, br.LeaseGen
+		wantLease, wantGen := br.Record.Capacity, br.CapacityGen
 		wantState, wantCause := br.Record.State, br.Record.StopCause
 		if target && settles(br, p) {
-			wantLease, wantGen = &p.Lease, p.HistoryGen
-			if leaseLost(br.Record.State, p.Lease) {
-				wantState, wantCause = contract.StageRunStateStopping, ptr(contract.StopCauseLeaseLost)
+			wantLease, wantGen = &p.Capacity, p.Generation
+			if leaseLost(br.Record.State, p.Capacity) {
+				wantState, wantCause = contract.StageRunStateStopping, ptr(contract.StopCauseCapacityLost)
 			}
 		}
-		if !jsonEqual(o.t, ar.Record.Lease, wantLease) || ar.LeaseGen != wantGen {
+		if !jsonEqual(o.t, ar.Record.Capacity, wantLease) || ar.CapacityGen != wantGen {
 			o.errorf("run %s#%d stored lease %s gen %d; the settle rule gives %s gen %d", br.Record.Stage, br.Record.Attempt,
-				mustJSON(o.t, ar.Record.Lease), ar.LeaseGen, mustJSON(o.t, wantLease), wantGen)
+				mustJSON(o.t, ar.Record.Capacity), ar.CapacityGen, mustJSON(o.t, wantLease), wantGen)
 		}
 		if !target {
 			continue
 		}
 		if ar.Record.State != wantState || !sameCause(ar.Record.StopCause, wantCause) {
-			o.errorf("run %s#%d after lease_observed is %s (%v); the lease-loss rule gives %s (%v)", br.Record.Stage,
+			o.errorf("run %s#%d after capacity_observed is %s (%v); the lease-loss rule gives %s (%v)", br.Record.Stage,
 				br.Record.Attempt, ar.Record.State, ar.Record.StopCause, wantState, wantCause)
 		}
 		b, a := br, *ar
 		b.Record.State, b.Record.StopCause, a.Record.State, a.Record.StopCause = "", nil, "", nil
 		if !bytes.Equal(withoutLease(o.t, b), withoutLease(o.t, a)) {
-			o.errorf("lease_observed changed run %s#%d beyond its view and the lease-loss stop", br.Record.Stage, br.Record.Attempt)
+			o.errorf("capacity_observed changed run %s#%d beyond its view and the lease-loss stop", br.Record.Stage, br.Record.Attempt)
 		}
 	}
 	if observed && o.before.Task != nil && o.out.State.Task != nil {
 		bt, at := *o.before.Task, *o.out.State.Task
 		bt.Record.UpdatedAt, at.Record.UpdatedAt = "", ""
 		if !jsonEqual(o.t, at, bt) {
-			o.errorf("lease_observed changed the task (beyond updated_at)")
+			o.errorf("capacity_observed changed the task (beyond updated_at)")
 		}
 	}
 }
 
 // settles is the settle rule: store iff there is no view or (history_gen, rev) is higher, unless the run is terminal
 // and its stored view is terminal.
-func settles(r task.Run, p contract.EventPayloadStageRunLeaseObserved) bool {
-	l := r.Record.Lease
+func settles(r task.Run, p contract.EventPayloadStageRunCapacityObserved) bool {
+	l := r.Record.Capacity
 	if l == nil {
 		return true
 	}
-	if isTerminalRun(r.Record.State) && terminalLeaseStates[l.State] {
+	if isTerminalRun(r.Record.State) && l.Settled {
 		return false
 	}
-	return p.HistoryGen > r.LeaseGen || p.HistoryGen == r.LeaseGen && p.Lease.Rev > l.Rev
+	return p.Generation > r.CapacityGen || p.Generation == r.CapacityGen && p.Capacity.Version > l.Version
 }
 
-// leaseLost is README rule 3: in starting or running, a stored view that is unknown, or that left granted other than
-// by faro's own release (end_reason client_release), stops the run.
-func leaseLost(state contract.StageRunState, v contract.HostresLease) bool {
-	if state != contract.StageRunStateStarting && state != contract.StageRunStateRunning {
-		return false
-	}
-	switch v.State {
-	case contract.HostresLeaseStateUnknown:
-		return true
-	case contract.HostresLeaseStateQueued, contract.HostresLeaseStateGranted:
-		return false
-	case contract.HostresLeaseStateDraining, contract.HostresLeaseStateReleased, contract.HostresLeaseStateExpired,
-		contract.HostresLeaseStateRevoked, contract.HostresLeaseStateCancelled, contract.HostresLeaseStateRejected,
-		contract.HostresLeaseStateTimedOut:
-	}
-	return v.EndReason == nil || *v.EndReason != contract.HostresEndReasonClientRelease
+// A loss stops active work unless it is the expected result of Faro's release.
+func leaseLost(state contract.StageRunState, v contract.BrokerObservation) bool {
+	active := state == contract.StageRunStateStarting || state == contract.StageRunStateRunning
+	return active && v.Status == "lost" && (v.Reason == nil || *v.Reason != "released")
 }
 
 // scribble overwrites every value reachable from v (strings, numbers, booleans, map entries, slice elements, pointer

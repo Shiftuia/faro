@@ -218,7 +218,17 @@ func exampleConfig(t *testing.T) contract.Config {
 // newEnv is the research declaration with the example config; mutate the result for other settings.
 func newEnv(t *testing.T) task.Env {
 	t.Helper()
-	return task.Env{Graph: loadResearch(t).Graph, Config: exampleConfig(t),
+	cfg := exampleConfig(t)
+	var patch struct {
+		Decision []string `json:"decision"`
+		Failure  []string `json:"failure"`
+	}
+	patch.Decision = []string{maintainer.ID, reviewer.ID}
+	patch.Failure = []string{maintainer.ID, reviewer.ID}
+	if err := json.Unmarshal(mustJSON(t, map[string]any{"allowed_actors": patch}), &cfg.Gates); err != nil {
+		t.Fatal(err)
+	}
+	return task.Env{Graph: loadResearch(t).Graph, Config: cfg,
 		AgentSkillsCommit: contract.GitSHA(strings.Repeat("a", 40))}
 }
 
@@ -304,11 +314,11 @@ func (w *world) envelope(kind contract.EventKind, run *contract.UUID, actor cont
 }
 
 var (
-	randy  = contract.Actor{Kind: contract.ActorKindRandy, ID: "randy"}
-	dima   = contract.Actor{Kind: contract.ActorKindDima, ID: "dima"}
-	system = contract.Actor{Kind: contract.ActorKindSystem, ID: "faro"}
-	worker = contract.Actor{Kind: contract.ActorKindSystem, ID: "worker"}
-	agent  = contract.Actor{Kind: contract.ActorKindAgent, ID: "agent"}
+	reviewer   = contract.Actor{Kind: "human", ID: "reviewer"}
+	maintainer = contract.Actor{Kind: "human", ID: "maintainer"}
+	system     = contract.Actor{Kind: contract.ActorKindSystem, ID: "faro"}
+	worker     = contract.Actor{Kind: contract.ActorKindSystem, ID: "worker"}
+	agent      = contract.Actor{Kind: contract.ActorKindAgent, ID: "agent"}
 )
 
 // result is one Apply with its input, for checks.
@@ -446,7 +456,7 @@ func (w *world) kindOf(id contract.UUID) contract.StageKind {
 func (w *world) runGen(id contract.UUID) int {
 	for _, r := range w.state.Runs {
 		if r.Record.ID == id {
-			return r.LeaseGen
+			return r.CapacityGen
 		}
 	}
 	return -1

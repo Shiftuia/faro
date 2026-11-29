@@ -13,8 +13,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	leases "github.com/Shiftuia/faro/adapters/hostres"
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/faro/leases"
 	wire "github.com/Shiftuia/hostres/contractv1"
 )
 
@@ -140,7 +140,7 @@ func scenario(t *testing.T, fn func(*testing.T, *lab)) {
 	})
 }
 func (b *lab) start() {
-	b.startWithState(b.engine)
+	b.startWithState(leases.StateFor(b.engine))
 }
 func (b *lab) startWithState(state leases.State) {
 	b.t.Helper()
@@ -188,7 +188,7 @@ func (b *lab) exchange(r *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 		var sid string
-		if err := b.peer.QueryRowContext(r.Context(), "SELECT hostres_session_id FROM stage_runs WHERE hostres_request_id=?", request.RequestID).Scan(&sid); err != nil {
+		if err := b.peer.QueryRowContext(r.Context(), "SELECT json_extract(broker_ref,'$.session_id') FROM stage_runs WHERE json_extract(broker_ref,'$.request_id')=?", request.RequestID).Scan(&sid); err != nil {
 			b.t.Errorf("submit without committed intent: %v", err)
 			return nil, err
 		}
@@ -214,7 +214,7 @@ func (b *lab) exchange(r *http.Request) (*http.Response, error) {
 	}
 	c := &call{req: r, body: string(body), answer: make(chan reply, 1)}
 	if b.traceHistory {
-		const query = "SELECT coalesce(max(history_gen),0) FROM hostres_cursor"
+		const query = "SELECT coalesce(max(history_gen),0) FROM broker_cursor"
 		if err := b.peer.QueryRowContext(r.Context(), query).Scan(&c.gen); err != nil {
 			return nil, err
 		}
@@ -231,7 +231,7 @@ func (b *lab) exchange(r *http.Request) (*http.Response, error) {
 		}
 		h := make(http.Header)
 		h.Set("Content-Type", a.kind)
-		h.Set("Hostres-Contract", "1.0")
+		h.Set(wire.VersionHeader, wire.WireVersion)
 		body := a.stream
 		if body == nil {
 			body = io.NopCloser(strings.NewReader(a.body))
@@ -384,12 +384,12 @@ func (b *lab) manifestAtHandoff(ctx context.Context, c contract.CommandRecord, o
 	if err != nil {
 		return err
 	}
-	var ref contract.HostresLeaseRef
+	var ref leases.LeaseRef
 	if err := json.Unmarshal(raw, &ref); err != nil {
 		return err
 	}
 	var sid contract.UUID
-	if err := b.peer.QueryRowContext(ctx, "SELECT hostres_session_id FROM stage_runs WHERE id=?", *c.StageRunID).Scan(&sid); err != nil {
+	if err := b.peer.QueryRowContext(ctx, "SELECT json_extract(broker_ref,'$.session_id') FROM stage_runs WHERE id=?", *c.StageRunID).Scan(&sid); err != nil {
 		return err
 	}
 	if ref.SessionID != sid || ref.RequestID != string(c.ID) || ref.LeaseID != contract.UUID(id(50)) || ref.Seq != 47 {
@@ -438,10 +438,10 @@ func (b *lab) finished(done <-chan handled, want leases.Outcome) {
 	})
 }
 func (b *lab) cursor() string {
-	return value[string](b.t, b.peer, "SELECT history_gen||'/'||seq FROM hostres_cursor WHERE host_id=?", host)
+	return value[string](b.t, b.peer, "SELECT history_gen||'/'||seq FROM broker_cursor WHERE host_id=?", host)
 }
 func (b *lab) seedCursor(gen, seq int) {
-	exec(b.t, b.peer, "INSERT INTO hostres_cursor (host_id,instance_id,seq,history_gen,updated_at) VALUES(?,?,?,?,?)", host, instance, seq, gen, stamp)
+	exec(b.t, b.peer, "INSERT INTO broker_cursor (host_id,instance_id,seq,history_gen,updated_at) VALUES(?,?,?,?,?)", host, instance, seq, gen, stamp)
 }
 func (b *lab) prepare(key string) contract.CommandRecord {
 	b.t.Helper()
@@ -451,22 +451,38 @@ func (b *lab) prepare(key string) contract.CommandRecord {
 	return c
 }
 func (b *lab) intent(c contract.CommandRecord, sid string) {
-	exec(b.t, b.peer, "UPDATE stage_runs SET hostres_session_id=?,hostres_request_id=? WHERE id=?", sid, c.ID, *c.StageRunID)
+	ref := object{"session_id": sid, "request_id": c.ID}
+	exec(b.t, b.peer, "UPDATE stage_runs SET broker_ref=? WHERE id=?", encode(b.t, ref), *c.StageRunID)
 }
 func (b *lab) checkSubmit(c *call, cmd contract.CommandRecord, sid, key string) {
 	t := b.t
 	t.Helper()
 	equal(t, c.req.Header.Get("Authorization"), "Bearer "+key)
-	equal(t, value[string](t, b.peer, "SELECT hostres_session_id||'/'||hostres_request_id FROM stage_runs WHERE id=?", *cmd.StageRunID), sid+"/"+string(cmd.ID))
+	equal(t, value[string](t, b.peer, "SELECT json_extract(broker_ref,'$.session_id')||'/'||json_extract(broker_ref,'$.request_id') FROM stage_runs WHERE id=?", *cmd.StageRunID), sid+"/"+string(cmd.ID))
 	var actual object
 	must(t, json.Unmarshal([]byte(c.body), &actual))
-	equal(t, encode(t, actual), encode(t, cmd.Payload["job"].(object)["lease_request"]))
+	equal(t, encode(t, actual), encode(t, b.expectedSubmit(cmd)))
 	timeout, present := actual["wait_timeout_s"]
 	equal(t, present, true)
 	equal(t, timeout, nil)
 	equal(t, actual["class"], any("work"))
 	equal(t, actual["request_id"], any(string(cmd.ID)))
 }
+func (b *lab) expectedSubmit(cmd contract.CommandRecord) object {
+	t := b.t
+	t.Helper()
+	job := cmd.Payload["job"].(object)
+	// Both profiles preserve their existing resource allocations at the adapter.
+	memMiB := 3072
+	if job["kind"] == "deliver" {
+		memMiB = 512
+	}
+	seq := value[int64](t, b.peer, "SELECT seq FROM tasks WHERE id=?", *cmd.TaskID)
+	return object{"request_id": string(cmd.ID), "class": "work", "cpu_tokens": 1, "mem_mib": memMiB,
+		"gpu": "none", "wait_timeout_s": nil, "max_hold_s": job["timeouts"].(object)["wall_s"],
+		"holder_label": fmt.Sprintf("faro task %d %s", seq, job["stage"])}
+}
+
 func (b *lab) view(cmd contract.CommandRecord, n int, sid, state string, rev int) object {
 	t := b.t
 	tmpl := "granted"
@@ -476,7 +492,7 @@ func (b *lab) view(cmd contract.CommandRecord, n int, sid, state string, rev int
 	v := wireFile(t, tmpl)
 	v["host_id"], v["session_id"], v["lease_id"], v["seq"], v["rev"] = host, sid, id(n), 47, rev
 	v["enqueued_at"] = stamp
-	req := cmd.Payload["job"].(object)["lease_request"].(object)
+	req := b.expectedSubmit(cmd)
 	v["request"], v["tenant"], v["class"], v["session_holder"] = req, "faro", "work", "faro"
 	if g, ok := v["grant"].(object); ok {
 		v["granted_at"] = stamp
@@ -503,20 +519,34 @@ func (b *lab) view(cmd contract.CommandRecord, n int, sid, state string, rev int
 	}
 	return v
 }
+
+// The transport suite knows the adapter's private blob and can seed a
+// recorded snapshot before a rollback. The public projection is asserted
+// separately through broker_status and broker_version.
 func (b *lab) seedView(cmd contract.CommandRecord, n int, state string, gen, rev int) {
-	p := example[object](b.t, "hostres.lease.session-expired")
-	p["lease_id"], p["session_id"], p["state"], p["rev"] = id(n), old, state, rev
-	if state == "queued" {
-		p["waited_ms"] = nil
-		p["wait_ms_by_reason"] = object{}
+	view := object{"lease_id": id(n), "session_id": old, "state": state, "rev": rev,
+		"confirmed": false, "end_reason": nil, "waited_ms": nil, "wait_ms_by_reason": object{}, "usage": nil,
+		"instance_id": b.health["instance_id"]}
+	status := "lost"
+	settled := false
+	var reason any
+	switch state {
+	case "queued":
+		status = "waiting"
+	case "granted":
+		status = "held"
+	case "expired", "draining":
+		settled = state == "expired"
+		view["end_reason"] = "session_expired"
+		reason = "expired"
+	case "released":
+		settled = true
+		status, reason = "ended", "released"
+		view["end_reason"] = "client_release"
 	}
-	if state != "expired" {
-		p["end_reason"], p["usage"], p["confirmed"] = nil, nil, false
-		if state == "draining" {
-			p["end_reason"] = "session_expired"
-		}
-	}
-	exec(b.t, b.peer, `UPDATE stage_runs SET hostres_request_id=?,hostres_session_id=?,hostres_lease_id=?,lease_json=?,lease_gen=?,lease_rev=? WHERE id=?`, cmd.ID, old, id(n), encode(b.t, p), gen, rev, *cmd.StageRunID)
+	ref := object{"request_id": cmd.ID, "session_id": old, "lease_id": id(n), "view": view}
+	exec(b.t, b.peer, `UPDATE stage_runs SET broker_ref=?,broker_status=?,broker_reason=?,broker_generation=?,broker_version=?,broker_settled=? WHERE id=?`,
+		encode(b.t, ref), status, reason, gen, rev, settled, *cmd.StageRunID)
 }
 
 func (b *lab) confirmRelease(c *call, n int, key string) {

@@ -1,0 +1,151 @@
+package archcheck_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const (
+	faro    = "github.com/Shiftuia/faro"
+	hostres = "github.com/Shiftuia/hostres"
+)
+
+type layerRule struct {
+	from    string
+	allow   []string
+	closure bool
+}
+
+// Standard-library dependencies are unrestricted here. The core purity test
+// separately restricts IO, clocks and randomness.
+var layers = []layerRule{
+	{from: faro + "/core", allow: []string{faro + "/core", faro + "/contract", faro + "/broker"}, closure: true},
+	{from: faro + "/engine", allow: []string{
+		faro + "/engine", faro + "/core", faro + "/contract", faro + "/broker", faro + "/store", faro + "/notify",
+	}},
+}
+
+var restrictedImports = []struct {
+	target, allowedFrom string
+}{
+	{target: hostres, allowedFrom: faro + "/adapters/hostres"},
+	{target: faro + "/adapters", allowedFrom: faro + "/cmd/faro"},
+}
+
+type listedPackage struct {
+	ImportPath string
+	Standard   bool
+	Imports    []string
+	Deps       []string
+}
+
+func under(path, prefix string) bool {
+	return path == prefix || strings.HasPrefix(path, prefix+"/")
+}
+
+func listPackages(t *testing.T, dir string) map[string]listedPackage {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "-json", "./...")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOWORK=off", "GOTOOLCHAIN=local")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list in %s: %v\n%s", dir, err, &stderr)
+	}
+	packages := map[string]listedPackage{}
+	stream := json.NewDecoder(bytes.NewReader(out))
+	for {
+		var pkg listedPackage
+		err := stream.Decode(&pkg)
+		if err == io.EOF {
+			return packages
+		}
+		if err != nil {
+			t.Fatalf("decode go list stream: %v", err)
+		}
+		packages[pkg.ImportPath] = pkg
+	}
+}
+
+func allowed(path string, prefixes []string) bool {
+	return slices.ContainsFunc(prefixes, func(prefix string) bool { return under(path, prefix) })
+}
+
+func violations(packages map[string]listedPackage) []string {
+	var bad []string
+	for path, pkg := range packages {
+		if !under(path, faro) {
+			continue
+		}
+		for _, rule := range restrictedImports {
+			if under(path, rule.allowedFrom) {
+				continue
+			}
+			for _, dep := range pkg.Imports {
+				if under(dep, rule.target) {
+					bad = append(bad, fmt.Sprintf("%s imports %s (reserved for %s)", path, dep, rule.allowedFrom))
+				}
+			}
+		}
+		for _, layer := range layers {
+			if !under(path, layer.from) {
+				continue
+			}
+			deps, relation := pkg.Imports, "imports"
+			if layer.closure {
+				deps, relation = pkg.Deps, "depends on"
+			}
+			for _, dep := range deps {
+				if !packages[dep].Standard && !allowed(dep, layer.allow) {
+					bad = append(bad, fmt.Sprintf("%s %s %s (outside %s layer)", path, relation, dep, layer.from))
+				}
+			}
+		}
+	}
+	slices.Sort(bad)
+	return bad
+}
+
+// TestFaroLayers checks the actual production package graph.
+// INV-1
+func TestFaroLayers(t *testing.T) {
+	packages := listPackages(t, "../..")
+	for _, prefix := range []string{faro + "/core", faro + "/engine"} {
+		present := false
+		for path := range packages {
+			present = present || under(path, prefix)
+		}
+		if !present {
+			t.Fatalf("go list found no packages under %s", prefix)
+		}
+	}
+	for _, failure := range violations(packages) {
+		t.Error(failure)
+	}
+}
+
+// TestLayerFixture exercises the same decoder and rules as the repository check.
+func TestLayerFixture(t *testing.T) {
+	const root = "testdata/fixture"
+	got := violations(listPackages(t, root))
+	want := []string{
+		faro + "/api imports " + faro + "/adapters/hostres (reserved for " + faro + "/cmd/faro)",
+		faro + "/contract imports " + hostres + "/contractv1 (reserved for " + faro + "/adapters/hostres)",
+		faro + "/core/task depends on " + faro + "/store (outside " + faro + "/core layer)",
+		faro + "/core/task depends on " + hostres + "/contractv1 (outside " + faro + "/core layer)",
+		faro + "/engine imports " + faro + "/adapters/hostres (outside " + faro + "/engine layer)",
+		faro + "/engine imports " + faro + "/adapters/hostres (reserved for " + faro + "/cmd/faro)",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("violations = %q, want %q", got, want)
+	}
+}

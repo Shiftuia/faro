@@ -3,7 +3,9 @@ package step6_test
 import (
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
 )
@@ -11,55 +13,74 @@ import (
 // No task or run is seeded. Every ID below comes from an HTTP reply, an
 // admitted job, or the single derived-ID cursor for an observed writer input.
 func TestIntakeThroughRunEnd(t *testing.T) {
-	for _, outcome := range []string{"done", "blocked", "cancelled"} {
-		t.Run(outcome, func(t *testing.T) {
-			f := setup(t)
-			e := f.engine(epoch, nil)
-			reply := request(t, f.handler(e), "/v1/tasks", token, intake(t, "from-http"), 201, "")
-			task := contract.UUID(reply["task_id"].(string))
-			want(t, scalar[int](t, f.peer, "SELECT count(*) FROM tasks WHERE id=? AND state='queued' AND current_stage IS NULL", task), 1)
-			must(t, e.Schedule(t.Context()))
-			run, cmd, session := claimedJob(t, f, task)
-			n, err := e.ClaimCommandAttempt(t.Context(), string(cmd), 0, epoch)
-			must(t, err)
-			want(t, n, int64(1))
-			start := startedReport(t, f, task, run, cmd)
-			start.Ts = epoch
-			start.Payload["session_id"] = session
-			must(t, e.Submit(t.Context(), start))
-			want(t, scalar[string](t, f.peer, "SELECT state FROM stage_runs WHERE id=?", run), "running")
+	for _, mode := range []struct {
+		kind string
+		open func() broker.Broker
+	}{
+		{"fake", func() broker.Broker { return newCapacityFake("held") }},
+		{"none", broker.NewNone},
+	} {
+		for _, outcome := range []string{"done", "blocked", "cancelled"} {
+			t.Run(mode.kind+"/"+outcome, func(t *testing.T) {
+				cfg := brokerConfig(t, example[contract.Config](t, "config.example"), mode.kind)
+				f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": file(t, "../../config/work-types/research.json")})
+				now := instant(epoch)
+				b := mode.open()
+				e := f.brokerEngine(func() time.Time { return now }, b)
+				reply := request(t, f.handler(e), "/v1/tasks", token, intake(t, "from-http"), 201, "")
+				task := contract.UUID(reply["task_id"].(string))
+				want(t, scalar[int](t, f.peer, "SELECT count(*) FROM tasks WHERE id=? AND state='queued' AND current_stage IS NULL", task), 1)
+				must(t, e.Schedule(t.Context()))
+				run, cmd, session := claimedJob(t, f, task)
+				n, err := e.ClaimCommandAttempt(t.Context(), string(cmd), 0, epoch)
+				must(t, err)
+				want(t, n, int64(1))
+				must(t, e.ReconcileCapacity(t.Context()))
+				want(t, capacity(t, f, run), "held")
+				start := startedReport(t, f, task, run, cmd)
+				start.Ts = epoch
+				start.Payload["session_id"] = session
+				must(t, e.Submit(t.Context(), start))
+				want(t, scalar[string](t, f.peer, "SELECT state FROM stage_runs WHERE id=?", run), "running")
 
-			e = f.engine(minute, nil)
-			if outcome == "cancelled" {
-				request(t, f.handler(e), "/v1/tasks/"+string(task)+"/cancel", token, cancelBody("during-run"), 200, "")
-				want(t, scalar[int](t, f.peer, "SELECT count(*) FROM outbox WHERE stage_run_id=? AND kind='stop_job' AND state='pending'", run), 1)
-			}
-			report := endedReport(t, task, run, cmd, session, outcome)
-			commits := countWriteCommits(t, f.db)
-			must(t, e.Submit(t.Context(), report))
-			want(t, commits.Load(), int32(1))
-			var endID contract.UUID
-			var ts contract.Timestamp
-			must(t, f.peer.QueryRowContext(t.Context(), `SELECT e.id,e.ts FROM events e JOIN outbox o ON o.result_event_id=e.id
+				now = instant(minute)
+				if outcome == "cancelled" {
+					request(t, f.handler(e), "/v1/tasks/"+string(task)+"/cancel", token, cancelBody("during-run"), 200, "")
+					want(t, scalar[int](t, f.peer, "SELECT count(*) FROM outbox WHERE stage_run_id=? AND kind='stop_job' AND state='pending'", run), 1)
+				}
+				report := endedReport(t, task, run, cmd, session, outcome)
+				expectedTitle := report.Payload["result"].(object)["body"].(object)["title"]
+				commits := countWriteCommits(t, f.db)
+				must(t, e.Submit(t.Context(), report))
+				want(t, commits.Load(), int32(1))
+				var endID contract.UUID
+				var ts contract.Timestamp
+				must(t, f.peer.QueryRowContext(t.Context(), `SELECT e.id,e.ts FROM events e JOIN outbox o ON o.result_event_id=e.id
 				WHERE e.kind='stage_run.ended' AND e.task_id=? AND e.stage_run_id=? AND e.causation_kind='command'
 				AND e.causation_id=o.id AND e.causation_attempt=o.attempts AND o.id=? AND o.state='done'`, task, run, cmd).Scan(&endID, &ts))
-			want(t, scalar[int](t, f.peer, `SELECT count(*) FROM stage_runs r JOIN invocations i ON i.stage_run_id=r.id
+				want(t, scalar[int](t, f.peer, `SELECT count(*) FROM stage_runs r JOIN invocations i ON i.stage_run_id=r.id
 				WHERE r.id=? AND r.state='succeeded' AND r.running_s=60 AND r.result_schema='faro/result.research.v1'
 				AND json_extract(r.result_json,'$.title')=? AND i.event_id=? AND i.n=1 AND i.cost_usd='0.91' AND i.output_tokens=3400`,
-				run, "hostres reclaim after restart", endID), 1)
-			switch outcome {
-			case "blocked":
-				checkGateNotification(t, f, task, endID, ts)
-			case "done":
-				finishDelivery(t, f, e, task, run, endID)
-			case "cancelled":
-				must(t, e.Schedule(t.Context()))
-				want(t, scalar[string](t, f.peer, "SELECT state FROM tasks WHERE id=?", task), "cancelled")
-				want(t, scalar[int](t, f.peer, "SELECT count(*) FROM outbox WHERE kind='stop_job' AND state='cancelled' AND cancelled_by_event=?", endID), 1)
-				want(t, total(t, f, "stage_runs"), 1)
-				want(t, total(t, f, "gates"), 0)
-			}
-		})
+					run, expectedTitle, endID), 1)
+				must(t, e.ReconcileCapacity(t.Context()))
+				want(t, capacity(t, f, run), "ended")
+				if fake, ok := b.(*capacityFake); ok {
+					want(t, fake.releases[run], 1)
+				}
+				switch outcome {
+				case "blocked":
+					checkGateNotification(t, f, task, endID, ts)
+				case "done":
+					finishDelivery(t, f, e, b, task, run, endID)
+				case "cancelled":
+					must(t, e.Schedule(t.Context()))
+					want(t, scalar[string](t, f.peer, "SELECT state FROM tasks WHERE id=?", task), "cancelled")
+					want(t, scalar[int](t, f.peer, "SELECT count(*) FROM outbox WHERE kind='stop_job' AND state='cancelled' AND cancelled_by_event=?", endID), 1)
+					want(t, total(t, f, "stage_runs"), 1)
+					want(t, total(t, f, "gates"), 0)
+				}
+			})
+		}
 	}
 }
 
@@ -78,7 +99,7 @@ func claimedJob(t *testing.T, f *fixture, task contract.UUID) (run, cmd contract
 	return run, cmd, session
 }
 
-func finishDelivery(t *testing.T, f *fixture, e *engine.Engine, task, source, endID contract.UUID) {
+func finishDelivery(t *testing.T, f *fixture, e *engine.Engine, b broker.Broker, task, source, endID contract.UUID) {
 	t.Helper()
 	var run contract.UUID
 	must(t, f.peer.QueryRowContext(t.Context(), `SELECT r.id FROM stage_runs r JOIN events e ON e.seq=r.created_seq
@@ -98,6 +119,12 @@ func finishDelivery(t *testing.T, f *fixture, e *engine.Engine, task, source, en
 	if cmd == "" {
 		t.Fatal("delivery start was never dispatched")
 	}
+	must(t, e.ReconcileCapacity(t.Context()))
+	want(t, capacity(t, f, run), "held")
+	if fake, ok := b.(*capacityFake); ok {
+		want(t, fake.requests[run].Profile, contract.ResourceClassLight)
+		want(t, fake.requests[run].RequestID, cmd)
+	}
 	body := example[object](t, "delivery.vault")
 	r := example[contract.EventRecord](t, "event.stage-run-ended-succeeded")
 	r.ID = contract.UUID(id(555))
@@ -105,6 +132,8 @@ func finishDelivery(t *testing.T, f *fixture, e *engine.Engine, task, source, en
 	r.Payload["result"] = object{"schema": "faro/delivery.v1", "body": body, "routing_key": "delivered", "tree_sha": nil}
 	r.Payload["invocations"], r.Payload["transcript"], r.Payload["running_s"] = []object{}, nil, 0
 	must(t, e.Submit(t.Context(), r))
+	must(t, e.ReconcileCapacity(t.Context()))
+	want(t, capacity(t, f, run), "ended")
 	ref := body["ref"].(string) + "@" + body["commit"].(string)
 	want(t, scalar[int](t, f.peer, `SELECT count(*) FROM tasks t JOIN stage_runs r ON r.task_id=t.id JOIN outbox o ON o.stage_run_id=r.id
 		JOIN events ended ON ended.id=o.result_event_id JOIN events done ON done.causation_id=ended.id

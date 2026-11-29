@@ -20,7 +20,7 @@ func TestRestoredBrokerAfterCursorRebindAndFaroRestart(t *testing.T) {
 		b.finished(done, "granted")
 		b.reportStarted(cmd)
 		b.poll(50).json(t, http.StatusOK, "lease", b.view(cmd, 50, old, "granted", 7))
-		b.waitFor("original instance projection", func() bool { return b.projection(cmd) == "granted/7" })
+		b.waitFor("original instance projection", func() bool { return b.projection(cmd) == "held/7" })
 
 		// The restored DB retained the saved event but rolled the lease back.
 		// The subscriber hears from it before the watcher sees the older lease.
@@ -35,7 +35,7 @@ func TestRestoredBrokerAfterCursorRebindAndFaroRestart(t *testing.T) {
 		frame["instance_id"] = restored
 		stream.stream(t, frame)
 		b.waitFor("restored instance cursor", func() bool { return b.cursor() == "0/22" })
-		equal(t, b.projection(cmd), "granted/7")
+		equal(t, b.projection(cmd), "held/7")
 		equal(t, b.state(cmd), "running/-")
 		equal(t, b.resetAlerts(), 0)
 		b.stop()
@@ -56,7 +56,7 @@ func TestRestoredBrokerAfterCursorRebindAndFaroRestart(t *testing.T) {
 			t.Fatalf("lower revision from restored broker left run %s with projection %s", b.state(cmd), b.projection(cmd))
 		}
 		equal(t, b.cursor(), "1/0")
-		equal(t, b.projection(cmd), "unknown/7")
+		equal(t, b.projection(cmd), "lost/7")
 		equal(t, b.lostRuns(), 1)
 		equal(t, b.resetAlerts(), 1)
 		b.waitFor("fresh session after restore", func() bool { return b.sessions(t).Current.ID == fresh })
