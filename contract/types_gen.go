@@ -240,8 +240,8 @@ const CommandKindSendNotification CommandKind = "send_notification"
 const CommandKindStartJob CommandKind = "start_job"
 const CommandKindStopJob CommandKind = "stop_job"
 
-// GC (FR-83: CLI
-// logs, run dirs, workspaces, temp dirs) or online backup (FR-82).
+// GC (FR-83: CLI logs, run dirs, workspaces, temp dirs) or online backup
+// (FR-82).
 type CommandPayloadRunMaintenance struct {
 	// Kind corresponds to the JSON schema field "kind".
 	Kind MaintenanceKind `json:"kind"`
@@ -256,8 +256,7 @@ const CommandPayloadRunMaintenanceTriggerOperator CommandPayloadRunMaintenanceTr
 const CommandPayloadRunMaintenanceTriggerPreMigration CommandPayloadRunMaintenanceTrigger = "pre_migration"
 const CommandPayloadRunMaintenanceTriggerSchedule CommandPayloadRunMaintenanceTrigger = "schedule"
 
-// Built by the
-// pure notify.For(input, derived). At-least-once.
+// Built by the pure notify.For(input, derived). At-least-once.
 type CommandPayloadSendNotification struct {
 	// The event rendered; gate and alert ids are read from it.
 	AboutEventID UUID `json:"about_event_id"`
@@ -279,22 +278,20 @@ type CommandPayloadSendNotificationAdapter string
 
 const CommandPayloadSendNotificationAdapterDiscord CommandPayloadSendNotificationAdapter = "discord"
 
-// Run one stage run
-// through the Worker. A later attempt recovers before it relaunches (ADR-0001
-// §13).
+// Run one stage run through the Worker. A later attempt recovers before it
+// relaunches (ADR-0001 §13).
 type CommandPayloadStartJob struct {
 	// Job corresponds to the JSON schema field "job".
 	Job Job `json:"job"`
 }
 
-// Dispatchable while the
-// run's start_job is in flight. Aborts Prepare. If a prepared run dir exists and
-// the run has no started_at, it first resolves the lease and writes its id to
-// lease.json (lease id there; else replay in the same live session; else, the
-// session ended, the lookup by request with its secret), and only then reports
-// `stage_run.started {recovered}` with that ref (G-1, V-3, V-4). It ends the lease
-// without ever replaying in a newer session (G-2), stops the unit, then reports
-// stage_run.ended.
+// Dispatchable while the run's start_job is in flight. Aborts Prepare. If a
+// prepared run dir exists and the run has no started_at, it first resolves the
+// lease and writes its id to lease.json (lease id there; else replay in the
+// same live session; else, the session ended, the lookup by request with its
+// secret), and only then reports `stage_run.started {recovered}` with that ref
+// (G-1, V-3, V-4). It ends the lease without ever replaying in a newer session
+// (G-2), stops the unit, then reports stage_run.ended.
 type CommandPayloadStopJob struct {
 	// Cause corresponds to the JSON schema field "cause".
 	Cause StopCause `json:"cause"`
@@ -325,9 +322,9 @@ type CommandRecord struct {
 	// Kind corresponds to the JSON schema field "kind".
 	Kind CommandKind `json:"kind"`
 
-	// run_maintenance and send_notification only: not dispatched
-	// before this (the gc/backup cadence and notification backoff live on the
-	// command, no timer rows; ADR-0006 H-5).
+	// run_maintenance and send_notification only: not dispatched before this (the
+	// gc/backup cadence and notification backoff live on the command, no timer
+	// rows; ADR-0006 H-5).
 	NotBefore *Timestamp `json:"not_before"`
 
 	// Payload corresponds to the JSON schema field "payload".
@@ -758,13 +755,13 @@ const DeliveryRejectionPushRefused DeliveryRejection = "push_refused"
 // push; after any ambiguous outcome faro fetches and probes before it pushes
 // again. `path_exists` means the path holds a different blob.
 type DeliveryResult struct {
-	// vault: git blob id of the note bytes; with `ref` it identifies
-	// this delivery across attempts.
+	// vault: git blob id of the note bytes; with `ref` it identifies this delivery
+	// across attempts.
 	Blob *GitSHA `json:"blob"`
 
-	// vault: the commit this delivery pushed, recorded in the run
-	// dir's intent.json before the push; after an ambiguous push it is the same SHA,
-	// found reachable from origin/main (X-7).
+	// vault: the commit this delivery pushed, recorded in the run dir's intent.json
+	// before the push; after an ambiguous push it is the same SHA, found reachable
+	// from origin/main (X-7).
 	Commit *GitSHA `json:"commit"`
 
 	// FrontMatterErrors corresponds to the JSON schema field "front_matter_errors".
@@ -774,8 +771,8 @@ type DeliveryResult struct {
 	// holds this blob) and nothing was pushed now.
 	Recovered bool `json:"recovered"`
 
-	// vault: repo-relative note path, built by the worker from job
-	// inputs and notes_dir (G-14); bounded to 471 characters so path@sha always fits
+	// vault: repo-relative note path, built by the worker from job inputs and
+	// notes_dir (G-14); bounded to 471 characters so path@sha always fits
 	// outcome.delivery_ref (512).
 	Ref *string `json:"ref"`
 
@@ -926,8 +923,8 @@ type EventPayloadAlertCleared struct {
 	AlertID UUID `json:"alert_id"`
 }
 
-// From the health checker
-// for a stateful condition; it raises alert.cleared when the condition ends.
+// From the health checker for a stateful condition; it raises alert.cleared
+// when the condition ends.
 type EventPayloadAlertRaised struct {
 	// AlertID corresponds to the JSON schema field "alert_id".
 	AlertID UUID `json:"alert_id"`
@@ -947,8 +944,7 @@ type EventPayloadAlertRaisedSeverity string
 const EventPayloadAlertRaisedSeverityAlert EventPayloadAlertRaisedSeverity = "alert"
 const EventPayloadAlertRaisedSeverityWarning EventPayloadAlertRaisedSeverity = "warning"
 
-// Result of
-// run_maintenance or send_notification. core/ops then emits the next
+// Result of run_maintenance or send_notification. core/ops then emits the next
 // run_maintenance of that kind with not_before = ts + interval.
 type EventPayloadCommandFinished struct {
 	// CommandID corresponds to the JSON schema field "command_id".
@@ -1006,8 +1002,7 @@ type EventPayloadConfigApplied struct {
 	WorkTypes []WorkTypeRef `json:"work_types"`
 }
 
-// An input that Apply
-// refused; nothing else changed (fail closed).
+// An input that Apply refused; nothing else changed (fail closed).
 type EventPayloadEventRejected struct {
 	Detail *Label `json:"detail"`
 
@@ -1018,9 +1013,8 @@ type EventPayloadEventRejected struct {
 	RejectedKind string `json:"rejected_kind"`
 }
 
-// A human answer, or a
-// Schedule decision (actor system) applying the default of a gate whose deadline
-// passed (no timer rows).
+// A human answer, or a Schedule decision (actor system) applying the default of
+// a gate whose deadline passed (no timer rows).
 type EventPayloadGateAnswered struct {
 	ExtendBudgetS *int `json:"extend_budget_s"`
 
@@ -1084,21 +1078,20 @@ type EventPayloadGateOpenedAllowedActorsElem string
 const EventPayloadGateOpenedAllowedActorsElemDima EventPayloadGateOpenedAllowedActorsElem = "dima"
 const EventPayloadGateOpenedAllowedActorsElemRandy EventPayloadGateOpenedAllowedActorsElem = "randy"
 
-// One hostres
-// warning/alert event, notified once and never an open alert (G-13). Key
-// `hostres:<host_id>:<event_id>`. The engine sets the hostres_cursor row to
-// (instance_id, seq) in the same transaction; info events advance that row without
-// an event.
+// One hostres warning/alert event, notified once and never an open alert
+// (G-13). Key `hostres:<host_id>:<event_id>`. The engine sets the
+// hostres_cursor row to (instance_id, seq) in the same transaction; info events
+// advance that row without an event.
 type EventPayloadHostresEventImported struct {
 	// Event corresponds to the JSON schema field "event".
 	Event HostresEventRef `json:"event"`
 }
 
-// Schedule decision
-// `admit`: waiting → starting + start_job (with the lease request built here).
+// Schedule decision `admit`: waiting → starting + start_job (with the lease
+// request built here).
 type EventPayloadStageRunAdmitted struct {
-	// The repo lease this run takes; its fencing token is this event's
-	// envelope seq, set by Apply, not carried here (G-8).
+	// The repo lease this run takes; its fencing token is this event's envelope
+	// seq, set by Apply, not carried here (G-8).
 	RepoLease *EventPayloadStageRunAdmittedRepoLease `json:"repo_lease"`
 
 	Route *Route `json:"route"`
@@ -1110,8 +1103,8 @@ type EventPayloadStageRunAdmitted struct {
 	WaitedS int `json:"waited_s"`
 }
 
-// The repo lease this run takes; its fencing token is this event's
-// envelope seq, set by Apply, not carried here (G-8).
+// The repo lease this run takes; its fencing token is this event's envelope
+// seq, set by Apply, not carried here (G-8).
 type EventPayloadStageRunAdmittedRepoLease struct {
 	// RepoID corresponds to the JSON schema field "repo_id".
 	RepoID Key `json:"repo_id"`
@@ -1129,8 +1122,8 @@ type EventPayloadStageRunCreated struct {
 
 	ResumedFrom *UUID `json:"resumed_from"`
 
-	// Ladder backoff (limit: resets_at; transient: 60 s, 300 s). The
-	// run is `waiting` and visible with wait reason retry_backoff until then (G-5).
+	// Ladder backoff (limit: resets_at; transient: 60 s, 300 s). The run is
+	// `waiting` and visible with wait reason retry_backoff until then (G-5).
 	RetryAfter *Timestamp `json:"retry_after"`
 
 	// Stage corresponds to the JSON schema field "stage".
@@ -1152,16 +1145,16 @@ type EventPayloadStageRunCreatedInputsGateAnswer struct {
 	Reason *ReasonText `json:"reason"`
 }
 
-// The one terminal
-// report, sent only once the unit is inactive (X-3). Accepted from starting,
-// running or stopping. In its transaction every other open outbox row of the run
-// closes: the reporting command `done`, the rest `cancelled` by this event (G-1);
-// the repo lease frees. A failure ladder retry derives the next stage_run.created
-// at once, with retry_after for limit and transient (G-5). A recorded cancel
-// (stop_cause = cancel, or the task's pending_intent = cancel) takes precedence:
-// the run's actual state, result or failure is stored, the task becomes cancelled,
-// and no successor, retry or gate is derived (V-11). Lease usage is not here: it
-// arrives by stage_run.lease_observed (G-10).
+// The one terminal report, sent only once the unit is inactive (X-3). Accepted
+// from starting, running or stopping. In its transaction every other open
+// outbox row of the run closes: the reporting command `done`, the rest
+// `cancelled` by this event (G-1); the repo lease frees. A failure ladder retry
+// derives the next stage_run.created at once, with retry_after for limit and
+// transient (G-5). A recorded cancel (stop_cause = cancel, or the task's
+// pending_intent = cancel) takes precedence: the run's actual state, result or
+// failure is stored, the task becomes cancelled, and no successor, retry or
+// gate is derived (V-11). Lease usage is not here: it arrives by
+// stage_run.lease_observed (G-10).
 type EventPayloadStageRunEnded struct {
 	Failure *EventPayloadStageRunEndedFailure `json:"failure"`
 
@@ -1186,8 +1179,8 @@ type EventPayloadStageRunEndedFailure struct {
 	// CLI error type from the terminal event; compared whole.
 	ErrorCode *string `json:"error_code"`
 
-	// Unit ExecMainStatus; 69/77/2 from hostres exec are mapped by
-	// ADR-0004 §1 (G-6).
+	// Unit ExecMainStatus; 69/77/2 from hostres exec are mapped by ADR-0004 §1
+	// (G-6).
 	ExitCode *Int64 `json:"exit_code"`
 
 	HTTPStatus *int `json:"http_status"`
@@ -1225,16 +1218,16 @@ type EventPayloadStageRunEndedResult struct {
 
 type EventPayloadStageRunEndedResultBody map[string]interface{}
 
-// From the
-// leases component: a submit reply, a long-poll change, or a GET of the lease
-// view, never a hostres event payload (an event only triggers the GET, V-2);
-// idempotency key `lease:<history_gen>:<lease_id>:<rev>`. Accepted in every run
-// state for the run's own lease: the projection is stored if (history_gen, rev) is
-// higher than the stored pair, so after a restore the first re-read view is the
-// new baseline even with a lower rev (G-10, V-5). In starting or running, a lease
-// that left `granted` other than by faro's own release (or `unknown`) also moves
-// the run to stopping(lease_lost) with a stop_job (X-3). The watcher keeps polling
-// every recorded lease until its view is terminal, across restarts (OpenLeases).
+// From the leases component: a submit reply, a long-poll change, or a GET of
+// the lease view, never a hostres event payload (an event only triggers the
+// GET, V-2); idempotency key `lease:<history_gen>:<lease_id>:<rev>`. Accepted
+// in every run state for the run's own lease: the projection is stored if
+// (history_gen, rev) is higher than the stored pair, so after a restore the
+// first re-read view is the new baseline even with a lower rev (G-10, V-5). In
+// starting or running, a lease that left `granted` other than by faro's own
+// release (or `unknown`) also moves the run to stopping(lease_lost) with a
+// stop_job (X-3). The watcher keeps polling every recorded lease until its view
+// is terminal, across restarts (OpenLeases).
 type EventPayloadStageRunLeaseObserved struct {
 	// hostres_cursor.history_gen when the view was read; raised by one on each
 	// detected hostres history loss (V-5).
@@ -1244,15 +1237,14 @@ type EventPayloadStageRunLeaseObserved struct {
 	Lease HostresLease `json:"lease"`
 }
 
-// What Prepare made,
-// read back from the run dir. Accepted once per run, in `starting` or `stopping`;
-// causation = the start_job attempt, or the stop_job that found a prepared run
-// with started_at null (G-1), so no metadata stays NULL. Recover never sends it
-// for a run that already has started_at (G-1). hostres_lease is the resolved ref:
-// the sender learns the lease id (from lease.json, a replay in the same live
-// session, or the lookup by request in an ended one) and writes it to lease.json
-// before it sends this event; null only when hostres answered that the request
-// never landed (V-3, V-4).
+// What Prepare made, read back from the run dir. Accepted once per run, in
+// `starting` or `stopping`; causation = the start_job attempt, or the stop_job
+// that found a prepared run with started_at null (G-1), so no metadata stays
+// NULL. Recover never sends it for a run that already has started_at (G-1).
+// hostres_lease is the resolved ref: the sender learns the lease id (from
+// lease.json, a replay in the same live session, or the lookup by request in an
+// ended one) and writes it to lease.json before it sends this event; null only
+// when hostres answered that the request never landed (V-3, V-4).
 type EventPayloadStageRunStarted struct {
 	AgentSkillsCommit *GitSHA `json:"agent_skills_commit"`
 
@@ -1263,8 +1255,8 @@ type EventPayloadStageRunStarted struct {
 
 	HostresLease *HostresLeaseRef `json:"hostres_lease"`
 
-	// null when no unit is live (recovered after exit, or reported by
-	// the stop handler).
+	// null when no unit is live (recovered after exit, or reported by the stop
+	// handler).
 	Process *EventPayloadStageRunStartedProcess `json:"process"`
 
 	PromptSHA256 *SHA256 `json:"prompt_sha256"`
@@ -1287,8 +1279,8 @@ type EventPayloadStageRunStarted struct {
 	WorkspacePath *AbsPath `json:"workspace_path"`
 }
 
-// null when no unit is live (recovered after exit, or reported by
-// the stop handler).
+// null when no unit is live (recovered after exit, or reported by the stop
+// handler).
 type EventPayloadStageRunStartedProcess struct {
 	// BootID corresponds to the JSON schema field "boot_id".
 	BootID string `json:"boot_id"`
@@ -1300,9 +1292,8 @@ type EventPayloadStageRunStartedProcess struct {
 	PidStartTime int `json:"pid_start_time"`
 }
 
-// Writes a new switch row
-// and supersedes the active one of that kind; an expiry supersedes only the row it
-// names (V-7).
+// Writes a new switch row and supersedes the active one of that kind; an expiry
+// supersedes only the row it names (V-7).
 type EventPayloadSwitchSet struct {
 	// expired: a Schedule decision (actor system) restoring the default at
 	// expires_at; notified (FR-84).
@@ -1310,8 +1301,8 @@ type EventPayloadSwitchSet struct {
 
 	ExpiresAt *Timestamp `json:"expires_at"`
 
-	// expired only: the writer seq of the switch.set that made the row
-	// being expired (V-7). Apply accepts the expiry only while that row is still the
+	// expired only: the writer seq of the switch.set that made the row being
+	// expired (V-7). Apply accepts the expiry only while that row is still the
 	// active one and its expires_at <= this input's ts; otherwise
 	// event.rejected(invalid_transition) and the newer row stays.
 	ExpiresSetSeq *Seq `json:"expires_set_seq"`
@@ -1334,19 +1325,17 @@ type EventPayloadSwitchSetCause string
 const EventPayloadSwitchSetCauseExpired EventPayloadSwitchSetCause = "expired"
 const EventPayloadSwitchSetCauseOperator EventPayloadSwitchSetCause = "operator"
 
-// queued → cancelled.
-// running: a waiting run is stopped(cancel) at once whatever its kind (G-5); a
-// starting or interruptible running run gets stopping(cancel) and stop_job; a
-// non-interruptible running run gets pending_intent. The recorded cancel wins at
-// the run's end: whatever that run reports, the task is cancelled (V-11). blocked:
-// the gate closes cancelled.
+// queued → cancelled. running: a waiting run is stopped(cancel) at once
+// whatever its kind (G-5); a starting or interruptible running run gets
+// stopping(cancel) and stop_job; a non-interruptible running run gets
+// pending_intent. The recorded cancel wins at the run's end: whatever that run
+// reports, the task is cancelled (V-11). blocked: the gate closes cancelled.
 type EventPayloadTaskCancelled struct {
 	// Reason corresponds to the JSON schema field "reason".
 	Reason ReasonText `json:"reason"`
 }
 
-// Schedule decision
-// `claim`: queued → running + stage_run.created.
+// Schedule decision `claim`: queued → running + stage_run.created.
 type EventPayloadTaskClaimed struct {
 	// Stage corresponds to the JSON schema field "stage".
 	Stage Key `json:"stage"`
@@ -1358,8 +1347,7 @@ type EventPayloadTaskClaimed struct {
 	WaitedS int `json:"waited_s"`
 }
 
-// The only event
-// that changes tasks.state (FR-70, FR-71).
+// The only event that changes tasks.state (FR-70, FR-71).
 type EventPayloadTaskStateChanged struct {
 	// Cause corresponds to the JSON schema field "cause".
 	Cause StateCause `json:"cause"`
@@ -1374,9 +1362,8 @@ type EventPayloadTaskStateChanged struct {
 	To TaskState `json:"to"`
 }
 
-// Creates a queued
-// task. Its seq becomes tasks.seq and enqueue_seq; its ts becomes created_at (the
-// note date, G-14).
+// Creates a queued task. Its seq becomes tasks.seq and enqueue_seq; its ts
+// becomes created_at (the note date, G-14).
 type EventPayloadTaskSubmitted struct {
 	// Spec corresponds to the JSON schema field "spec".
 	Spec TaskSpec `json:"spec"`
@@ -1395,12 +1382,11 @@ type EventRecord struct {
 	// Actor corresponds to the JSON schema field "actor".
 	Actor Actor `json:"actor"`
 
-	// Dispatch attempt of the command it reports; dedupe
-	// (causation_id, kind, attempt).
+	// Dispatch attempt of the command it reports; dedupe (causation_id, kind,
+	// attempt).
 	CausationAttempt *int `json:"causation_attempt"`
 
-	// Input: the command it reports, or null. Derived: the input
-	// event.
+	// Input: the command it reports, or null. Derived: the input event.
 	CausationID *UUID `json:"causation_id"`
 
 	CausationKind *EventRecordCausationKind `json:"causation_kind"`
@@ -1610,8 +1596,8 @@ type HealthEngine struct {
 	// LagMs corresponds to the JSON schema field "lag_ms".
 	LagMs int `json:"lag_ms"`
 
-	// Earliest gate deadline, switch expiry, retry_after or
-	// not_before: the writer's next wake-up.
+	// Earliest gate deadline, switch expiry, retry_after or not_before: the
+	// writer's next wake-up.
 	NextDeadlineAt *Timestamp `json:"next_deadline_at"`
 
 	// Open rows whose not_before has passed.
@@ -2081,8 +2067,8 @@ type Job struct {
 	// Attempt corresponds to the JSON schema field "attempt".
 	Attempt int `json:"attempt"`
 
-	// Repo lease token = seq of the admitting event (G-8); guards
-	// faro's acceptance of results, not git push (F-7).
+	// Repo lease token = seq of the admitting event (G-8); guards faro's acceptance
+	// of results, not git push (F-7).
 	FencingToken *Seq `json:"fencing_token"`
 
 	// Interruptible corresponds to the JSON schema field "interruptible".
@@ -2440,8 +2426,8 @@ type RepoContract struct {
 	// Per-run TMPDIR under it when set (F-36).
 	TempRoot *RelPath `json:"temp_root"`
 
-	// Only for the vault repo (second-brain): front-matter rules of
-	// the vault lane (FR-65).
+	// Only for the vault repo (second-brain): front-matter rules of the vault lane
+	// (FR-65).
 	Vault *RepoContractVault `json:"vault"`
 }
 
@@ -2453,8 +2439,8 @@ type RepoContractEnvElem struct {
 	Value string `json:"value"`
 }
 
-// Only for the vault repo (second-brain): front-matter rules of the
-// vault lane (FR-65).
+// Only for the vault repo (second-brain): front-matter rules of the vault lane
+// (FR-65).
 type RepoContractVault struct {
 	// Read by the deliver worker, never by core (G-14).
 	NotesDir RelPath `json:"notes_dir"`
@@ -2666,8 +2652,7 @@ type StageRunRecord struct {
 	// Kind corresponds to the JSON schema field "kind".
 	Kind StageKind `json:"kind"`
 
-	// Latest projected lease view by rev; terminal once settled
-	// (G-10).
+	// Latest projected lease view by rev; terminal once settled (G-10).
 	Lease *HostresLease `json:"lease"`
 
 	PromptSHA256 *SHA256 `json:"prompt_sha256"`
@@ -2939,8 +2924,7 @@ type TaskSummary struct {
 	// ID corresponds to the JSON schema field "id".
 	ID UUID `json:"id"`
 
-	// The open gate, so `faro gate answer` needs no gate list
-	// endpoint.
+	// The open gate, so `faro gate answer` needs no gate list endpoint.
 	OpenGate *TaskSummaryOpenGate `json:"open_gate"`
 
 	OutcomeCode *OutcomeCode `json:"outcome_code"`
