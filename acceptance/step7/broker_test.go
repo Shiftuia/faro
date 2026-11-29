@@ -74,6 +74,7 @@ type call struct {
 	body   string
 	answer chan reply
 	taken  bool
+	gen    int
 }
 
 func (c *call) json(t *testing.T, code int, schema string, payload object) {
@@ -119,10 +120,9 @@ type lab struct {
 	opens          int
 	ended          bool
 	ttl            int
-	trapStatus     bool
-	guardBaseline  bool
 	status, health object
 	holdHeartbeat  bool
+	traceHistory   bool
 }
 
 func scenario(t *testing.T, fn func(*testing.T, *lab)) {
@@ -208,16 +208,13 @@ func (b *lab) exchange(r *http.Request) (*http.Response, error) {
 			b.t.Errorf("submit credential missing for persisted session %s", sid)
 		}
 	}
-	if b.guardBaseline && (r.URL.Path == events || (r.URL.Query().Get("wait_s") != "" && r.URL.Query().Get("wait_s") != "0")) {
-		var needed int
-		if err := b.peer.QueryRowContext(r.Context(), "SELECT rescan_needed FROM hostres_cursor WHERE host_id=?", host).Scan(&needed); err != nil {
+	c := &call{req: r, body: string(body), answer: make(chan reply, 1)}
+	if b.traceHistory {
+		const query = "SELECT coalesce(max(history_gen),0) FROM hostres_cursor"
+		if err := b.peer.QueryRowContext(r.Context(), query).Scan(&c.gen); err != nil {
 			return nil, err
 		}
-		if needed == 1 {
-			b.t.Errorf("started %s with an unfinished rescan", r.URL.RequestURI())
-		}
 	}
-	c := &call{req: r, body: string(body), answer: make(chan reply, 1)}
 	select {
 	case b.arrivals <- c:
 	case <-r.Context().Done():
@@ -314,7 +311,7 @@ func (b *lab) housekeeping(c *call) {
 		c.json(t, 410, "error", object{"code": "session_ended", "message": "expired", "session_end_reason": "ttl_elapsed"})
 	case p == "/v1/health":
 		c.json(t, 200, "health", b.health)
-	case p == "/v1/status" && (!b.trapStatus || value[int](t, b.peer, "SELECT coalesce(max(rescan_needed),0) FROM hostres_cursor") == 0):
+	case p == "/v1/status":
 		c.json(t, 200, "status", b.status)
 	default:
 		return
@@ -437,10 +434,10 @@ func (b *lab) finished(done <-chan handled, want leases.Outcome) {
 	})
 }
 func (b *lab) cursor() string {
-	return value[string](b.t, b.peer, "SELECT history_gen||'/'||rescan_needed||'/'||seq FROM hostres_cursor WHERE host_id=?", host)
+	return value[string](b.t, b.peer, "SELECT history_gen||'/'||seq FROM hostres_cursor WHERE host_id=?", host)
 }
-func (b *lab) seedCursor(gen, needed, seq int) {
-	exec(b.t, b.peer, "INSERT INTO hostres_cursor VALUES(?,?,?,?,?,?)", host, instance, seq, gen, needed, stamp)
+func (b *lab) seedCursor(gen, seq int) {
+	exec(b.t, b.peer, "INSERT INTO hostres_cursor (host_id,instance_id,seq,history_gen,updated_at) VALUES(?,?,?,?,?)", host, instance, seq, gen, stamp)
 }
 func (b *lab) prepare(key string) contract.CommandRecord {
 	b.t.Helper()
@@ -516,4 +513,21 @@ func (b *lab) seedView(cmd contract.CommandRecord, n int, state string, gen, rev
 		}
 	}
 	exec(b.t, b.peer, `UPDATE stage_runs SET hostres_request_id=?,hostres_session_id=?,hostres_lease_id=?,lease_json=?,lease_gen=?,lease_rev=? WHERE id=?`, cmd.ID, old, id(n), encode(b.t, p), gen, rev, *cmd.StageRunID)
+}
+
+func (b *lab) confirmRelease(c *call, n int, key string) {
+	t := b.t
+	t.Helper()
+	equal(t, c.req.Header.Get("Authorization"), "Bearer "+key)
+	var request object
+	must(t, json.Unmarshal([]byte(c.body), &request))
+	equal(t, request["outcome"], any("abandoned"))
+	receipt := wireFile(t, "receipt")
+	receipt["lease_id"], receipt["outcome"], receipt["seq"] = id(n), "abandoned", 47
+	c.json(t, http.StatusOK, "release-receipt", receipt)
+}
+
+func (b *lab) activeAlert(kind contract.AlertKind, cmd contract.CommandRecord) int {
+	b.t.Helper()
+	return value[int](b.t, b.peer, "SELECT count(*) FROM alerts WHERE kind=? AND subject=? AND cleared_event_id IS NULL", kind, *cmd.StageRunID)
 }

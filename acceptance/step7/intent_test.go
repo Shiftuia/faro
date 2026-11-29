@@ -349,7 +349,7 @@ func (b *lab) noHandoff(done <-chan handled) {
 		select {
 		case result := <-done:
 			if result.outcome == "granted" {
-				b.t.Fatal("cancelled start returned a grant")
+				b.t.Fatal("interrupted start returned a grant")
 			}
 			return true
 		default:

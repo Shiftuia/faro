@@ -205,7 +205,7 @@ func TestReleaseTombstoneRequiresDecoded410(t *testing.T) {
 				b.unresolved(done)
 				b.confirmRelease(b.next(path), 50, secret)
 				b.finished(done, "released")
-				equal(t, b.cursor(), "0/0/0")
+				equal(t, b.cursor(), "0/0")
 			})
 		})
 	}
