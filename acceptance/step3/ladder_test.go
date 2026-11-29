@@ -83,6 +83,38 @@ func mustFailureGate(t *testing.T, w *world, r result, failed contract.UUID, cla
 	}
 }
 
+// mustFailureGateNoSignature is mustFailureGate for a gate whose context carries no failure_signature (K-6 AC-1).
+func mustFailureGateNoSignature(t *testing.T, w *world, r result, failed contract.UUID, class contract.FailureClass) {
+	t.Helper()
+	opened := derivedOf[contract.EventPayloadGateOpened](r.out)
+	if len(opened) != 1 || len(derivedOf[contract.EventPayloadStageRunCreated](r.out)) != 0 {
+		t.Fatalf("%s: want a gate and no retry, got %v", class, describe(r.in, r.out))
+	}
+	g := opened[0]
+	if g.Kind != contract.GateKindFailure || g.Context.Source != contract.ContextSourceRetryLadder ||
+		g.Context.FailureClass == nil || *g.Context.FailureClass != class ||
+		g.Context.FailureSignature != nil ||
+		g.Context.StageRunID == nil || *g.Context.StageRunID != failed {
+		t.Fatalf("%s: gate %+v; want failure gate {retry_ladder, class, no signature, stage_run_id}", class, g)
+	}
+	w.mustTask(contract.TaskStateBlocked)
+}
+
+// mustStoredFailure checks the stored run: state failed, class, and the signature (nil = must be null).
+func mustStoredFailure(t *testing.T, w *world, id contract.UUID, class contract.FailureClass, sig *contract.SHA256) {
+	t.Helper()
+	run := w.run(id)
+	if run.State != contract.StageRunStateFailed || run.FailureClass == nil || *run.FailureClass != class {
+		t.Fatalf("stored run state %v class %v, want failed/%s", run.State, run.FailureClass, class)
+	}
+	switch {
+	case sig == nil && run.FailureSignature != nil:
+		t.Fatalf("stored failure_signature %s, want null", *run.FailureSignature)
+	case sig != nil && (run.FailureSignature == nil || *run.FailureSignature != *sig):
+		t.Fatalf("stored failure_signature %v, want %s", run.FailureSignature, *sig)
+	}
+}
+
 func dur(d time.Duration) *time.Duration { return &d }
 
 // TestRetryLadder. Spec: ADR-0001 §6 (ladder table, breaker F-15); FR-39; FR-106; config retry defaults.

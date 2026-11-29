@@ -293,3 +293,13 @@ Measured at `23ef903` (implementation `1dd44e3`) with `go test ./acceptance/step
 | `TestR45UnknownResumedFromFailsClosed` | R4-5 |
 
 Every other test passes on `1dd44e3`.
+
+## K-6 (spec `0006l-k6-limit-signature`, `k6_test.go`)
+A limit failure reclassified as `protocol_error` drops the worker's signature (null on the run, absent from the gate context).
+
+| test | AC | pins |
+|---|---|---|
+| `TestK6ReclassifiedLimitDropsSignature`, `TestRule1LimitWithoutResetIsAProtocolFailure`, `TestR44LimitNeedsAFutureReset` (past/equal resets) | AC-1 | stored `failed/protocol_error`, `failure_signature` null; gate has `failure_class: protocol_error` and no signature |
+| `TestK6FutureResetKeepsSignature`, `TestR44LimitNeedsAFutureReset` (future reset) | AC-2 | `limit` with `resets_at > ts` retries and keeps the signature |
+| `TestK6OtherClassesKeepSignature`, `TestK6ReclassifiedLimitDoesNotMutateReport` | AC-3 | direct `protocol_error`, `auth`, `invalid_output`, `transient` keep the signature on the run and gate; reported payload unchanged |
+| `TestK6SchemaDescribesNullSignature` | AC-4 | `stage-run.v1` `failure_signature.description` mentions reclassification |

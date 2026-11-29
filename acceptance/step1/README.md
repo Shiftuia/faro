@@ -18,7 +18,7 @@ The tests read `contracts/`, `config/work-types/`, `db/` and the tooling files t
 ### Module, packages, tooling
 | item | requirement |
 |---|---|
-| `go.mod` | `module github.com/Shiftuia/faro`, `go 1.27` or `1.27.x`; `require github.com/Shiftuia/hostres` at commit `9b0b43db72c2b6e896b37ca4d0a9b3bd39f87d40` (hostres main after step 3k: the types leaf and explicit null members; a pseudo-version ending `-9b0b43db72c2` is fine), **no `replace`** for hostres; go-jsonschema as a `tool` directive; `require gopkg.in/yaml.v3` (the tests parse `api.v1.yaml` with it, review 0005 R1-8; already in `go.sum` at v3.0.1) |
+| `go.mod` | `module github.com/Shiftuia/faro`, `go 1.27` or `1.27.x`; `require github.com/Shiftuia/hostres` at tag `v0.6.0` = commit `397845db22b7d20b1702f0225838380ba3aa39a5` (decision D-130; a pseudo-version ending `-397845db22b7` is also accepted; the tag is checked against the `go.sum` content hash), **no `replace`** for hostres; go-jsonschema as a `tool` directive; `require gopkg.in/yaml.v3` (the tests parse `api.v1.yaml` with it, review 0005 R1-8; already in `go.sum` at v3.0.1) |
 | `contract` (`github.com/Shiftuia/faro/contract`) | the generated types, committed, with at least one `// Code generated ... DO NOT EDIT.` file; typed string enums (below). Its non-test files import no validator (`*jsonschema*`), `regexp`, `os`, `io/fs`, `net`, `database`, `math/rand`, `crypto/rand`, `syscall`, `path/filepath`, `log`, `embed`, `unsafe`, `reflect`, not `contract/decode` and not hostres `contractv1`. Its whole closure is pure (see "Hostres leaf mapping" and "Pure core"), so no `encoding/json` or `fmt` either. It may import `time` and the hostres leaves `contractv1/types` and `contractv1/enum` |
 | `contract/decode` | the strict decoder registry (below). It imports `github.com/santhosh-tekuri/jsonschema/v6` and calls `UseRegexpEngine` on its compiler with an engine that refuses every regex. It may import hostres `contractv1` (for its schemas, formats or decoders). Every file of it that names a payload kind (the literal `stage_run_ended`) is generated (R1-6). It compiles the schemas exactly as on disk: `func SchemaDocuments() map[string]any` returns the document value handed to the compiler for every faro file (`common.v1.json` …) and vendored file (`hostres/v1/<name>`). Each equals the file on disk, and only the root `$id` of a faro file may be absolutised. No literal-key map write other than `"$id"` is allowed (R2-1) |
 | `core` | at least one package under `core/` (a `core/doc.go` root is enough in step 1). See "Pure core" |
@@ -27,7 +27,7 @@ The tests read `contracts/`, `config/work-types/`, `db/` and the tooling files t
 | `scripts/check.sh` | executable, `set -e` in any form; outside comments, in this order: `make … contracts`, `git diff --exit-code …`, `go vet ./...`, `golangci-lint run`, `go-arch-lint check`, `go test ./...`; between `make contracts` and `go vet`, an untracked-output check (`git status --porcelain …` or `git ls-files --others …`) besides `git diff --exit-code` (R1-7). That check exempts untracked `_test.go` files, as `TestGeneratedCodeIsCurrent` does: untracked generated outputs fail, untracked tests do not (R2-11). Never `validate_contracts` |
 | `.golangci.yml` (or `.yaml`) | depguard or forbidigo with `regexp` denied, `exhaustive` enabled, a core rule naming `os/exec`, `database/sql`, `math/rand`, `crypto/rand`, `net`; no `tests: false`; **not** `default-signifies-exhaustive: true`. A core switch over a faro enum that misses a value fails `exhaustive` even with a `default` (R1-5). No exclusion rule with a regex value: no `path`, `path-except`, `paths`, `paths-except`, `text` or `source` under `exclusions` or `issues`, and no `exclude`/`exclude-rules` (R2-2, NFR-19) |
 | `.go-arch-lint.yml` (or `.yaml`) | `version:`, `components:`, `deps:` with `mayDependOn`, naming `core` and `contract` (the ADR-0001 §1 table) |
-| contracts | `common.v1#/$defs/uuid` is `format: uuidv7` (only the kernel `boot_id` stays `uuid`); **every** integer, faro's and vendored, has an integer `maximum` ≤ 2^63−1; vendored hostres = hostres `contracts/v1` at `9b0b43d` (byte-identical to `5c7331f`), `PIN.json` updated (commit; the sha256s are unchanged). Since 1c:
+| contracts | `common.v1#/$defs/uuid` is `format: uuidv7` (only the kernel `boot_id` stays `uuid`); **every** integer, faro's and vendored, has an integer `maximum` ≤ 2^63−1; vendored hostres = hostres `contracts/v1` at `397845d` (`v0.6.0`, D-130); the re-pin changed 11 schemas (hostres D-109: free tenant names, `clock_rebased` and `clock_monotonic` removed), and `PIN.json` was updated (commit, `"tag": "v0.6.0"`, sha256s; D-130). Since 1c:
   - both `exit_code`s declare `minimum` −2^63 (R1-2);
   - `hostres_lease_request` has `required: ["wait_timeout_s"]` again (R1-3);
   - `config.v1` `hostres.session_ttl_s` is optional with its default 300, because no required property may carry a default (R1-14);
@@ -144,7 +144,7 @@ Every hostres `$id` a faro schema references (`https://hostres.invalid/contracts
 | `TestMigrationLoadsAndMatchesTheContract` | ddl_test.go | check 6; ADR-0003 §10; brief (DDL markers) |
 | `TestMigrationDownDropsEverything` | ddl_test.go | check 6 |
 | `TestQueriesCompile` | ddl_test.go | check 7 |
-| `TestPinFile` | pin_test.go | ADR-0003 §11; brief f3-01c addendum (pin `9b0b43d`); check 9 |
+| `TestPinFile` | pin_test.go | ADR-0003 §11; brief f3-01c addendum; D-130 (pin `397845d`, tag `v0.6.0`); check 9 |
 | `TestHostresModuleIsPinned` | pin_test.go | brief (go.mod require pinned) |
 | `TestVendoredEqualsPinnedModule` | pin_test.go | brief (pin both ways, byte for byte); check 9 |
 | `TestHostresFixturesStrictAgainstThePin` | pin_test.go | check 9 |
@@ -229,7 +229,7 @@ At the 1c commit, against implementation `3c5e7e5`:
 | `TestPayloadRegistryEqualsSchemaKinds` | R1-6 | generate the kind → payload table (`contract/decode/registry.go` names kinds by hand) |
 | `TestCheckScriptRunsStepsInOrder` | R1-7 | an untracked-output check in `scripts/check.sh` |
 | `TestDateTimeYearBounds` | R1-14 | reject year 0000 |
-| `TestPinFile`, `TestHostresModuleIsPinned` | R1-3 (re-pin) | `PIN.json` commit and the `go.mod` require move to hostres `9b0b43d` |
+| `TestPinFile`, `TestHostresModuleIsPinned` | R1-3 (re-pin) | `PIN.json` commit and the `go.mod` require moved to hostres `9b0b43d`; superseded by D-130 (now `397845d`, `v0.6.0`) |
 | `TestNoDefaultOnARequiredProperty`, `TestDefaultAppliedToOmittedOptional` | R1-14 | make `hostres.session_ttl_s` optional (default 300), and apply defaults |
 
 The new tests that already pass on `3c5e7e5`: `TestOpenAPIRefsResolve` (YAML), `TestOpenAPIParserCatchesMalformedAndQuotedRefs`, `TestNoRegexKeyword` (recursive), `TestHostresCheckoutDrift`, `TestTimeCheckCatchesForbiddenUses`, `TestCoreIsPure` and `TestGeneratedCodeIsCurrent` (tracked baseline).

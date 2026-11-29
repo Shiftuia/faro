@@ -75,6 +75,7 @@
       ]
     },
     "failure_signature": {
+      "description": "The worker's failure signature (FR-39). null when the run did not fail, when a limit failure was reclassified as protocol_error, when a reported success became invalid_output, or when its metadata was invalid.",
       "anyOf": [
         {
           "$ref": "common.v1.json#/$defs/sha256"

@@ -76,11 +76,12 @@ func hostresModuleDir(t *testing.T) string {
 
 // TestPinFile: PIN.json is hostres.v1 at the re-pinned commit, and its sha256 map covers exactly the vendored files
 // and matches their bytes (faro never edits them). Spec: ADR-0003 §11; contracts/README.md (hostres.v1); brief
-// f3-01c addendum (pin hostres main 9b0b43d); validate_contracts.py check 9.
+// f3-01c addendum (pin hostres main), D-130 (tag v0.6.0); validate_contracts.py check 9.
 func TestPinFile(t *testing.T) {
 	var pin struct {
 		Contract string            `json:"contract"`
 		Commit   string            `json:"commit"`
+		Tag      string            `json:"tag"`
 		Files    map[string]string `json:"files"`
 	}
 	if err := json.Unmarshal(readRepoFile(t, "contracts/hostres/PIN.json"), &pin); err != nil {
@@ -90,7 +91,10 @@ func TestPinFile(t *testing.T) {
 		t.Errorf("PIN.json contract = %q, want hostres.v1", pin.Contract)
 	}
 	if pin.Commit != hostresPin {
-		t.Errorf("PIN.json commit = %q, want %s (re-pin to hostres 9b0b43d)", pin.Commit, hostresPin)
+		t.Errorf("PIN.json commit = %q, want %s (re-pin per D-130)", pin.Commit, hostresPin)
+	}
+	if pin.Tag != hostresPinTag {
+		t.Errorf("PIN.json tag = %q, want %s (D-130)", pin.Tag, hostresPinTag)
 	}
 	vend := slices.Sorted(maps.Keys(loadVendored(t)))
 	if got := slices.Sorted(maps.Keys(pin.Files)); !slices.Equal(got, vend) {
@@ -132,7 +136,18 @@ func TestHostresModuleIsPinned(t *testing.T) {
 	i := strings.LastIndexByte(m.Version, '-')
 	pseudo := i >= 0 && m.Version[i+1:] == hostresPin[:12]
 	origin := m.Origin != nil && m.Origin.Hash == hostresPin
-	if !pseudo && !origin {
+	tagged := false
+	if m.Version == hostresPinTag {
+		for line := range strings.SplitSeq(string(readRepoFile(t, "go.sum")), "\n") {
+			if strings.TrimSpace(line) == hostresPinSum {
+				tagged = true
+			}
+		}
+		if !tagged {
+			t.Errorf("go.sum lacks the line %q", hostresPinSum)
+		}
+	}
+	if !pseudo && !origin && !tagged {
 		t.Errorf("go.mod requires hostres %s, which is not commit %s", m.Version, hostresPin[:12])
 	}
 }

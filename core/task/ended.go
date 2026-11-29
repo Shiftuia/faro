@@ -97,6 +97,11 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 			}
 		}
 		sig := ptr(p.Failure.Signature)
+		if class != p.Failure.Class {
+			// The signature names the worker's limit error, not the protocol error it became; drop it, as the
+			// metadata protocol_error path does (K-6).
+			sig = nil
+		}
 		recordRunFailed(&r.Record, in.Event.Ts, p, class, sig)
 		if recordedCancel {
 			ev := cancelTask(&s, in, contract.StateCauseCancelled, nil, ids)

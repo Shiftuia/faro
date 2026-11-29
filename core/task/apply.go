@@ -725,7 +725,8 @@ func makeStartJobCommand(
 					Seq:        taskRec.Seq,
 					Title:      taskRec.Spec.Title,
 					BriefMD:    taskRec.Spec.BriefMD,
-					Acceptance: slices.Clone(taskRec.Spec.Acceptance),
+					// job.v1 requires an array; a nil slice would marshal as null (K-4).
+					Acceptance: append([]contract.AcceptanceItem{}, taskRec.Spec.Acceptance...),
 				},
 				Inputs: buildAgentInputs(s, rIdx),
 			},
@@ -1254,6 +1255,11 @@ func canonicalizeTimestamp(ts contract.Timestamp) contract.Timestamp {
 func canonicalizeInvocations(in []contract.Invocation) []contract.Invocation {
 	out := cloneInvocations(in)
 	for i := range out {
+		// The invocations check rejects a leading '-', so a typed -0 is stored as 0 (K-5).
+		if c := out[i].Usage.CostUSD; c != nil && strings.HasPrefix(string(*c), "-") && validNonNegativeDecimal(*c) {
+			zero := contract.Decimal("0")
+			out[i].Usage.CostUSD = &zero
+		}
 		out[i].StartedAt = canonicalizeTimestamp(out[i].StartedAt)
 		if out[i].EndedAt != nil {
 			c := canonicalizeTimestamp(*out[i].EndedAt)
