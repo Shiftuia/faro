@@ -31,7 +31,8 @@ func TestOneTransactionPerDecision(t *testing.T) {
 	if !slices.Equal(seen, []string{"queued/-/0", "running/waiting/0", "running/starting/1"}) {
 		t.Fatalf("commits visible at evaluation: %v", seen)
 	}
-	want(t, scalar[int](t, f.peer, "SELECT count(*) FROM events WHERE kind IN ('task.claimed','stage_run.admitted') AND ts=?", minute), 2)
+	want(t, scalar[string](t, f.peer, "SELECT ts FROM events WHERE kind='task.claimed' AND task_id=?", id(10)), minute)
+	want(t, scalar[string](t, f.peer, "SELECT ts FROM events WHERE kind='stage_run.admitted' AND task_id=?", id(10)), "2026-11-26T00:01:01.000000000Z")
 }
 
 func TestOutboxFailureRollsBackAdmission(t *testing.T) {

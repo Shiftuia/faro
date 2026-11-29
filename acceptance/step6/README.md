@@ -3,7 +3,7 @@
 | Case | Acceptance criterion |
 |---|---|
 | AC-1 | Startup resolves a queued execute role against its pinned declaration and honours the declaration's override flag. Reopening pinned Git instructions yields the original bytes even with a replacement ref. |
-| AC-2 | Each scheduling decision reads and applies under a SQLite writer reservation. Claim, admission, and the idle evaluation observe successive commits at the same scheduling time. An outbox failure rolls back its admission. |
+| AC-2 | Each scheduling decision samples its time, reads, and applies under its own SQLite writer reservation. Claim, admission, and the idle evaluation observe successive commits. An outbox failure rolls back its admission. |
 | AC-3 | Restart requeues interrupted dispatches and preserves attempts. Dispatch claims pending work before IO. A late report is fenced (G-1f). A cancel between selection and claim suppresses start IO for a fresh or recovered start (G-2f). Cancelling a waiting delivery stops it immediately (R-2). |
 | AC-4 | All four HTTP writes authenticate the configured bearer actor and share one durable actor/key namespace. Validate before lookup, replay original successes and mapped domain errors, and leave fresh intake failures unrecorded. Unknown internal input produces only a schema rejection (R-6). |
 | AC-5 | One transaction probe exercises both commit orders for pinned and unpinned admissions, vault delivery, claim and admission under a slot cut, pause and intake replay, maintenance completion fencing, and switch replacement during expiry. Inspect committed rows, writer seqs and outbox effects. |
@@ -21,6 +21,16 @@ The pause case uses authenticated HTTP requests, an accepted key, a fresh key, a
 `TestElapsedRetrySleepsUntilGate` runs the production wake loop inside Go's virtual clock. The independent reader checks the actual SQL deadline. The evaluation counter stays flat from 00:01 through one nanosecond before 00:30. At 00:30 the engine closes the gate while the original retry remains waiting.
 
 `TestCommitWakesIdleRun` submits through HTTP while the engine sleeps with a future gate deadline. The task reaches admission with zero virtual time elapsed. `TestIntakeThroughRunEnd` follows a fresh research task through delivery, a decision gate, or a cancel racing with its worker result. A SQLite hook counts the transactions that write the result, invocations, derived events and commands. The gate case uses the stored input ID and timestamp to check the cursor through the notification ID. A separate HTTP cancel test aborts the stop-command insert, checks the prior state from the peer, and retries the same key.
+
+## Step 6d regressions
+
+| Finding | Acceptance check |
+|---|---|
+| 1 | Authenticated intake commits immediately before the scheduler's first reservation or between two decisions. The claim, task projection, and stage run use the later clock. A due gate also wakes `Run` while an HTTP intake holds the writer reservation. After the intake commits, `Run` closes the gate and admits the task. |
+| 2 | A successful GC report for a dispatched backup command returns an error with no durable writes. The genuine backup report completes the same attempt and schedules the next backup. |
+| 3 | A superseded GC success remains in the audit log with its derived rejection. `LastMaintenance` reports the previous successful GC when present and advances only when the current attempt succeeds. |
+| 4 | An invalid UTF-8 byte in the document or a typed string slice reaches `Submit` directly. The run ends as `invalid_output`, keeps its usage, and opens a failure gate. Valid Unicode Markdown, including a literal U+FFFD, is preserved. |
+| 6 | The clock changes at SQLite's `BEGIN` after dispatch selection. Rollback leaves the command pending without IO. A successful claim records the later clock in `dispatched_at`. |
 
 ## Test list and verification on 4d9f9b9
 
@@ -57,7 +67,7 @@ func (*Engine) Submit(ctx context.Context, input contract.EventRecord) error
 func (*Engine) ClaimCommandAttempt(ctx context.Context, id string, seen int64, now string) (int64, error)
 ```
 
-The fixture supplies a migrated database, the applied configuration, its agent-skills commit and a pinned declaration. `Startup` runs recovery after the process acquires its lock. `Schedule` drains one fixed point with the same sampled time. `Run` drives the scheduling and deadline wait loop until cancellation. `Submit` accepts an internal input, assigns writer identity and seq, and returns once its outcome commits. A persisted domain rejection completes the submission. `ClaimCommandAttempt` returns the affected row count after commit.
+The fixture supplies a migrated database, the applied configuration, its agent-skills commit and a pinned declaration. `Startup` runs recovery after the process acquires its lock. `Schedule` drains to a fixed point with a fresh time sample per reserved transaction. `Run` drives the scheduling and deadline wait loop until cancellation. `Submit` accepts an internal input, assigns writer identity and seq, and returns once its outcome commits. A persisted domain rejection completes the submission. `ClaimCommandAttempt` samples the clock inside its transaction and returns the affected row count after commit.
 
 The optional synchronous `afterRead` observer runs at the production read/apply boundary. For scheduling it runs after each evaluation, including the idle evaluation. For intake and command results it runs after reading the facts that determine the outcome and before applying it. A nil observer is the ordinary production path.
 
