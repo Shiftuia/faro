@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/command.v1",
   "title": "Outbox command",
-  "description": "ADR-0001 §3. Inserted in the transaction of the event that caused it; executed by dispatch with idempotency key = command id; every attempt is claimed through the writer first, and its result is an input with causation = command id and attempt (stale_attempt otherwise, X-1). Commands of one run dispatch serially, except that stop_job never waits behind its start_job (X-2). A run's terminal stage_run.ended closes every open row of that run (G-1).",
+  "description": "Inserted in the transaction of the event that caused it; executed by dispatch with idempotency key = command id; every attempt is claimed through the writer first, and its result is an input with causation = command id and attempt (stale_attempt otherwise). Commands of one run dispatch serially, except that stop_job never waits behind its start_job. A run's terminal stage_run.ended closes every open row of that run.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -42,7 +42,7 @@
           "type": "null"
         }
       ],
-      "description": "run_maintenance and send_notification only: not dispatched before this (the gc/backup cadence and notification backoff live on the command, no timer rows; ADR-0006 H-5)."
+      "description": "run_maintenance and send_notification only: not dispatched before this (the gc/backup cadence and notification backoff live on the command, no timer rows)."
     },
     "task_id": {
       "anyOf": [
@@ -170,7 +170,7 @@
             "$ref": "job.v1.json"
           }
         },
-        "description": "Run one stage run through the Worker. A later attempt recovers before it relaunches (ADR-0001 §13)."
+        "description": "Run one stage run through the Worker. A later attempt recovers before it relaunches."
       },
       "stop_job": {
         "type": "object",
@@ -194,7 +194,7 @@
             "description": "TimeoutStopSec: SIGKILL after it."
           }
         },
-        "description": "Dispatchable while the run's start_job is in flight. Aborts Prepare. If a prepared run dir exists and the run has no started_at, it first resolves the lease and writes its id to lease.json (lease id there; else replay in the same live session; else, the session ended, the lookup by request with its secret), and only then reports `stage_run.started {recovered}` with that ref (G-1, V-3, V-4). It ends the lease without ever replaying in a newer session (G-2), stops the unit, then reports stage_run.ended."
+        "description": "Dispatchable while the run's start_job is in flight. Aborts Prepare. If a prepared run dir exists and the run has no started_at, it first resolves the lease and writes its id to lease.json (lease id there; else replay in the same live session; else, the session ended, the lookup by request with its secret), and only then reports `stage_run.started {recovered}` with that ref. It ends the lease without ever replaying in a newer session, stops the unit, then reports stage_run.ended."
       },
       "run_maintenance": {
         "type": "object",
@@ -215,7 +215,7 @@
             ]
           }
         },
-        "description": "GC (FR-83: CLI logs, run dirs, workspaces, temp dirs) or online backup (FR-82)."
+        "description": "GC (CLI logs, run dirs, workspaces, temp dirs) or online backup."
       },
       "send_notification": {
         "type": "object",

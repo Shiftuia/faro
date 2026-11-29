@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/work-type.v1",
   "title": "Work-type declaration",
-  "description": "docs/SPEC.md §3. One file per type in config/work-types/. The schema checks shape; the loader (and Go contract tests) also checks `x-faro-loader-rules`. Any failure stops startup (FR-11).",
+  "description": "One file per type in config/work-types/. The schema checks shape; the loader (and Go contract tests) also checks `x-faro-loader-rules`. Any failure stops startup.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -86,7 +86,7 @@
               }
             }
           },
-          "description": "Intake names with a fixed repo count (F-6: research.repo/multi/web → research)."
+          "description": "Intake names with a fixed repo count (research.repo/multi/web → research)."
         }
       }
     },
@@ -197,7 +197,7 @@
             "$ref": "common.v1.json#/$defs/permission"
           },
           "uniqueItems": true,
-          "description": "Agent stages only; effective = this ∩ role ceiling (FR-20)."
+          "description": "Agent stages only; effective = this ∩ role ceiling."
         },
         "task_may_add": {
           "type": "array",
@@ -294,7 +294,7 @@
               ]
             }
           },
-          "description": "Tagged object (ADR-0003 §6): exactly one of stage, gate, end is non-null (semantic rule)."
+          "description": "Tagged object: exactly one of stage, gate, end is non-null (semantic rule)."
         }
       }
     },
@@ -330,7 +330,7 @@
     ]
   },
   "x-faro-interruptible": {
-    "description": "A cancel stops an interruptible run at once; on a non-interruptible running one it is recorded as tasks.pending_intent and applied at the stage boundary (F-9). A waiting run of any kind is cancelled at once (G-5).",
+    "description": "A cancel stops an interruptible run at once; on a non-interruptible running one it is recorded as tasks.pending_intent and applied at the stage boundary. A waiting run of any kind is cancelled at once.",
     "execute": true,
     "deliver": false
   },

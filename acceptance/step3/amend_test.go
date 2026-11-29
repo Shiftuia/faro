@@ -35,8 +35,7 @@ func (w *world) resumeAfterGate(option contract.Key, extend *int) contract.UUID 
 	return next
 }
 
-// TestFailureStreakResetsAcrossAResolvedGate. Spec: amendment 3c (orchestrator decision on 5b1b3ba); ADR-0001 §6
-// (ladder, breaker); specs/0003-core-task.md ("reset across gate resumes").
+// TestFailureStreakResetsAcrossAResolvedGate.
 func TestFailureStreakResetsAcrossAResolvedGate(t *testing.T) {
 	t.Run("transient backoff starts again at 60 s", func(t *testing.T) {
 		w := newWorld(t)
@@ -102,8 +101,7 @@ func TestFailureStreakResetsAcrossAResolvedGate(t *testing.T) {
 	})
 }
 
-// TestExtendBudgetReachesTheResumedRun. Spec: amendment 3c; gate.v1 answer.extend_budget_s and answer_request;
-// event.v1 gate_answered and stage_run_created inputs.extend_budget_s; ADR-0002 §4 (extend_budget → resume).
+// TestExtendBudgetReachesTheResumedRun.
 func TestExtendBudgetReachesTheResumedRun(t *testing.T) {
 	for _, tc := range []struct {
 		option contract.Key
@@ -142,7 +140,6 @@ func TestExtendBudgetReachesTheResumedRun(t *testing.T) {
 }
 
 // TestExtendBudgetIsBoundedInTheContract: gate.v1 answer.extend_budget_s is optional and an integer in 60..86400.
-// Spec: amendment 3c; gate.v1 $defs/answer; NFR-4.
 func TestExtendBudgetIsBoundedInTheContract(t *testing.T) {
 	w := newWorld(t)
 	r := w.toRunning()

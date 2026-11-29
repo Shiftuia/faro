@@ -48,7 +48,7 @@ func requireNotification(t *testing.T, cmds []contract.CommandRecord, in contrac
 	return n
 }
 
-// AC-12 / FR-68. The imported event is already a writer record. The same
+// AC-12. The imported event is already a writer record. The same
 // otherwise-notifiable input produces no command when Discord is disabled.
 func TestFR68NotificationInputs(t *testing.T) {
 	cfg := snapshot(t).Config
@@ -68,7 +68,7 @@ func TestFR68NotificationInputs(t *testing.T) {
 	equal(t, "operator switch notifications", len(notifications(t, in, out.Derived, cfg, source)), 0)
 }
 
-// AC-12 / FR-68 / FR-81. Preserve other open alerts on every transition.
+// AC-12. Preserve other open alerts on every transition.
 func TestFR68AlertLifecycle(t *testing.T) {
 	cfg := snapshot(t).Config
 	cfg.Notify.Discord.DefaultTarget = "ops"
@@ -120,7 +120,7 @@ func TestFR68AlertLifecycle(t *testing.T) {
 	}
 }
 
-// AC-12 / FR-27 / FR-68. Replaying the input gives notify.For the real
+// AC-12. Replaying the input gives notify.For the real
 // gate.opened event and the ID cursor already advanced by task.Apply.
 func TestFR27GateNotificationReplay(t *testing.T) {
 	s := snapshot(t)

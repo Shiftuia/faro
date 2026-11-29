@@ -2,7 +2,7 @@ package acceptance_test
 
 // Tooling of step 1: the Go module, make targets, scripts/check.sh, the lint and architecture-lint configs, the
 // generator pin, the generated-code marker, "generated code is current" with zero generator output, and the
-// retirement of scripts/validate_contracts.py. File checks are plain string scans (NFR-19).
+// retirement of scripts/validate_contracts.py. File checks are plain string scans.
 
 import (
 	"bytes"
@@ -57,7 +57,6 @@ func stopsOnError(script string) bool {
 }
 
 // TestGoModule: the module is github.com/Shiftuia/faro and targets Go 1.27.
-// Spec: brief f3-01a ("A Go module github.com/Shiftuia/faro (Go 1.27)"); ADR-0001 §1; AGENTS.md (stack).
 func TestGoModule(t *testing.T) {
 	var module, goVersion string
 	for line := range strings.SplitSeq(string(readRepoFile(t, "go.mod")), "\n") {
@@ -78,7 +77,7 @@ func TestGoModule(t *testing.T) {
 }
 
 // TestMakeTargets: the Makefile has `contracts` (generate types, registry tables and wire copies) and `check`
-// (run scripts/check.sh). Spec: brief f3-01a ("make contracts"); ADR-0003 §7.
+// (run scripts/check.sh).
 func TestMakeTargets(t *testing.T) {
 	lines := strings.Split(string(readRepoFile(t, "Makefile")), "\n")
 	for _, target := range []string{"contracts", "check"} {
@@ -99,8 +98,7 @@ func TestMakeTargets(t *testing.T) {
 
 // TestCheckScriptRunsStepsInOrder: scripts/check.sh is executable, stops at the first failure, does not run the
 // retired validate_contracts.py, and runs, outside comments and in this order: make contracts, git diff --exit-code,
-// go vet ./..., golangci-lint run, go-arch-lint check, go test ./... . Spec: NFR-2 (CI fails on stale generated
-// code); NFR-7; brief f3-01a (lint config, go-arch-lint, validator deleted).
+// go vet ./..., golangci-lint run, go-arch-lint check, go test ./... .
 func TestCheckScriptRunsStepsInOrder(t *testing.T) {
 	const rel = "scripts/check.sh"
 	info, err := os.Stat(filepath.Join(repoRoot, rel))
@@ -180,8 +178,7 @@ func TestCheckScriptRunsStepsInOrder(t *testing.T) {
 }
 
 // TestLintConfig: golangci-lint enables depguard or forbidigo with regexp denied, enables exhaustive, has a core
-// rule naming the NFR-6 bans, and does not exclude tests. Spec: ADR-0001 §1 (forbidigo/depguard); NFR-6; NFR-7;
-// NFR-19; brief f3-01a.
+// rule naming the pure-core bans, and does not exclude tests.
 func TestLintConfig(t *testing.T) {
 	var name, text string
 	for _, c := range []string{".golangci.yml", ".golangci.yaml"} {
@@ -210,7 +207,7 @@ func TestLintConfig(t *testing.T) {
 }
 
 // TestArchLintConfig: a go-arch-lint config declares components and their allowed dependencies, with core and
-// contract among them (ADR-0001 §1 table). Spec: brief f3-01a ("go-arch-lint layer rules from ADR-0001").
+// contract among them.
 func TestArchLintConfig(t *testing.T) {
 	var name, text string
 	for _, c := range []string{".go-arch-lint.yml", ".go-arch-lint.yaml"} {
@@ -230,7 +227,6 @@ func TestArchLintConfig(t *testing.T) {
 }
 
 // TestGeneratorIsPinned: go-jsonschema is pinned by a `tool` directive in go.mod (single line or block).
-// Spec: ADR-0003 §7 (go-jsonschema v0.24.x); brief f3-01a ("go-jsonschema types").
 func TestGeneratorIsPinned(t *testing.T) {
 	inBlock := false
 	for _, line := range codeLines(string(readRepoFile(t, "go.mod"))) {
@@ -248,7 +244,7 @@ func TestGeneratorIsPinned(t *testing.T) {
 }
 
 // TestContractPackageHasGeneratedCode: package contract holds committed generated code marked by the standard
-// "// Code generated ... DO NOT EDIT." line before the package clause. Spec: NFR-2; ADR-0003 §7.
+// "// Code generated ... DO NOT EDIT." line before the package clause.
 func TestContractPackageHasGeneratedCode(t *testing.T) {
 	entries, err := os.ReadDir(filepath.Join(repoRoot, "contract"))
 	if err != nil {
@@ -286,7 +282,6 @@ var requiredOutputs = []string{"contract/types_gen.go", "contracts/wire/result.r
 // only (work-tree contents; no .git) into a temporary directory, runs `make -s contracts` there offline, and requires
 // no output at all (zero generator warnings) and contract/ and contracts/wire/ byte-identical to the tracked files:
 // no file changed, created or removed. Skipped with -short.
-// Spec: NFR-2 ("CI fails on stale generated code"); brief f3-01a ("zero generator warnings"); review 0005 R1-7.
 func TestGeneratedCodeIsCurrent(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs make contracts in a copy of the tree; skipped with -short")
@@ -421,7 +416,6 @@ func TestGeneratedCodeIsCurrent(t *testing.T) {
 }
 
 // TestValidatorRetired: scripts/validate_contracts.py is deleted and the how-to docs no longer point to it.
-// Spec: brief f3-01a ("validate_contracts.py is deleted"); ADR-0003 §9.
 func TestValidatorRetired(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(repoRoot, "scripts", "validate_contracts.py")); err == nil {
 		t.Error("scripts/validate_contracts.py still exists")

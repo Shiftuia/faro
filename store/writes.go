@@ -32,7 +32,7 @@ type (
 	UpdateTaskParams            = sqlcgen.UpdateTaskParams
 )
 
-// canonical rewrites every timestamp in place through CanonicalTS (D-116).
+// canonical rewrites every timestamp in place through CanonicalTS.
 func canonical(fields ...*string) error {
 	for _, f := range fields {
 		ts, err := CanonicalTS(*f)

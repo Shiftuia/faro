@@ -27,7 +27,7 @@ type (
 )
 
 // Queries exposes all sqlc-bound queries while enforcing CanonicalTS on every
-// timestamp-bearing query boundary (D-116). The generated handle stays private
+// timestamp-bearing query boundary. The generated handle stays private
 // so no caller can reach a query around that boundary; bind a transaction with
 // New(tx).
 type Queries struct {

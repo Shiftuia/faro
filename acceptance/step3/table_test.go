@@ -4,8 +4,6 @@ package step3_test
 // event.v1 ($defs/kind and x-faro-origin), the task states (common.v1 task_state) and the run states (common.v1
 // stage_run_state). Every (fixture state, input) pair must be classified below, either as a defined transition or as
 // an explicit rejection, so a new state or input kind fails TestEveryPairIsClassified until someone classifies it.
-// Spec: ADR-0002 §3 (task lifecycle table); ADR-0001 §5 (stage runs), §9 (lease lost); event.v1 payload descriptions;
-// README "Semantics the tests pin".
 
 import (
 	"slices"
@@ -17,7 +15,7 @@ import (
 	"github.com/Shiftuia/faro/core/task"
 )
 
-// taskKinds are the inputs core/task applies (ADR-0001 §2, db.md owner table); opsKinds go to core/ops or the engine.
+// taskKinds are the inputs core/task applies (the column-owner table); opsKinds go to core/ops or the engine.
 var (
 	taskKinds = []contract.EventKind{contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled,
 		contract.EventKindTaskClaimed, contract.EventKindGateAnswered, contract.EventKindStageRunAdmitted,
@@ -228,7 +226,7 @@ func withUnfenced(t map[string]map[string]exp) map[string]map[string]exp {
 	return t
 }
 
-// table classifies every (fixture, variant) pair. Rows follow ADR-0002 §3 and ADR-0001 §5 as pinned in the README.
+// table classifies every (fixture, variant) pair. Rows follow the task and stage-run lifecycles as pinned in the step-3 reference.
 var table = withUnfenced(map[string]map[string]exp{
 	"absent": {"submitted": ok(queued, "", ev(tsc)), "cancelled": U, "claimed": U, "answered": U, "admitted": U,
 		"started": U, "ended-ok": U, "ended-failed": U, "ended-stopped": U, "lease-draining": U},
@@ -286,7 +284,7 @@ var table = withUnfenced(map[string]map[string]exp{
 
 // TestEveryPairIsClassified: every input kind of event.v1 is routed (task, ops or derived), every task-kind has a
 // variant, every task state (plus "no task") and every run state is reached by a fixture, and every (fixture,
-// variant) pair has a row. Spec: brief f3-03a ("generate the pair list from the contract enums").
+// variant) pair has a row.
 func TestEveryPairIsClassified(t *testing.T) {
 	kinds := schemaEnum(t, "event.v1.json", "$defs", "kind")
 	origin, _ := schemaJSON(t, "event.v1.json")["x-faro-origin"].(map[string]any)
@@ -365,7 +363,6 @@ func TestEveryPairIsClassified(t *testing.T) {
 }
 
 // TestTransitionTable applies every classified pair to its fixture and checks the outcome; the oracle runs on each.
-// Spec: ADR-0002 §3; ADR-0001 §5, §9; README "Semantics the tests pin".
 func TestTransitionTable(t *testing.T) {
 	for _, f := range fixtures() {
 		for _, v := range variants() {
@@ -441,7 +438,6 @@ func zeroPayload(kind contract.EventKind) any {
 
 // TestNonTaskInputsFailClosed: kinds core/task does not apply, unknown kinds, payloads of the wrong type, a missing
 // or foreign task id, and unknown enum values in the state are errors with a zero Output, in every fixture.
-// Spec: NFR-4 (fail closed); ADR-0001 §2 (a static table routes each kind); README "Kinds".
 func TestNonTaskInputsFailClosed(t *testing.T) {
 	for _, f := range fixtures() {
 		t.Run(f.name, func(t *testing.T) {

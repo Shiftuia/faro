@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/run-manifest.v1",
   "title": "Run manifest (`runs/<stage_run hex>/manifest.json`)",
-  "description": "Written atomically by the worker at Collect and rewritten at the terminal state (ADR-0004 §5). It is the stage-run read model plus three fields; nothing is duplicated. No message text; never deleted by GC.",
+  "description": "Written atomically by the worker at Collect and rewritten at the terminal state. It is the stage-run read model plus three fields; nothing is duplicated. No message text; never deleted by GC.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "faro_revision", "written_at", "cli_home", "stage_run"],

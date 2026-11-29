@@ -347,8 +347,8 @@ func (m *Manager) release(ctx context.Context, sessionID, leaseID contract.UUID)
 }
 
 // probe asks hostres once what became of a submit intent: while its session is
-// current and submit allows, it replays the stored request (FR-10); otherwise it
-// looks the request up (FR-27). A view is accepted and returned. gen is the
+// current and submit allows, it replays the stored request; otherwise it
+// looks the request up. A view is accepted and returned. gen is the
 // history the question was asked in.
 func (m *Manager) probe(
 	ctx context.Context,

@@ -1,6 +1,6 @@
 package acceptance_test
 
-// The hostres pin, checked both ways (validate_contracts.py check 9; ADR-0003 §11; X-10):
+// The hostres pin, checked both ways:
 //   - the pin itself: contracts/hostres/v1 equals PIN.json, PIN.json names the re-pinned commit, and go.mod
 //     requires the hostres module at that same commit with no replace;
 //   - vendored = upstream: the vendored files equal the pinned hostres module's contracts/v1, byte for byte, in both
@@ -8,7 +8,7 @@ package acceptance_test
 //   - fixtures: every hostres fixture is strict against the pin;
 //   - outbound: faro's lease requests are valid pinned requests, and faro's narrowed request rejects what hostres
 //     rejects;
-//   - inbound: every hostres lease view, wait status and warning event, projected by the ADR-0001 §9 rule, validates
+//   - inbound: every hostres lease view, wait status and warning event, projected by the inbound rule, validates
 //     against faro's projections, unknown values included.
 // No network: the hostres module comes from the local module cache (GOPROXY=off).
 
@@ -75,8 +75,7 @@ func hostresModuleDir(t *testing.T) string {
 }
 
 // TestPinFile: PIN.json is hostres.v1 at the re-pinned commit, and its sha256 map covers exactly the vendored files
-// and matches their bytes (faro never edits them). Spec: ADR-0003 §11; contracts/README.md (hostres.v1); brief
-// f3-01c addendum (pin hostres main), D-130 (tag v0.6.0); validate_contracts.py check 9.
+// and matches their bytes (faro never edits them).
 func TestPinFile(t *testing.T) {
 	var pin struct {
 		Contract string            `json:"contract"`
@@ -114,7 +113,6 @@ func TestPinFile(t *testing.T) {
 
 // TestHostresModuleIsPinned: go.mod requires github.com/Shiftuia/hostres at the pinned commit (a pseudo-version
 // ending in its first 12 hex digits, or a version whose origin hash is the commit), with no replace directive.
-// Spec: brief f3-01a ("a go.mod require pinned to the hostres commit; a pseudo-version is fine").
 func TestHostresModuleIsPinned(t *testing.T) {
 	inReplace := false
 	for line := range strings.SplitSeq(string(readRepoFile(t, "go.mod")), "\n") {
@@ -154,8 +152,7 @@ func TestHostresModuleIsPinned(t *testing.T) {
 
 // TestVendoredEqualsPinnedModule: contracts/hostres/v1 equals the pinned hostres module's contracts/v1, byte for
 // byte and in both directions: as embedded in package github.com/Shiftuia/hostres/contracts (what contractv1
-// validates with) and as files in the module cache. Spec: brief f3-01a ("the pin is checked both ways");
-// ADR-0003 §11; validate_contracts.py check 9.
+// validates with) and as files in the module cache.
 func TestVendoredEqualsPinnedModule(t *testing.T) {
 	vend := map[string][]byte{}
 	for name := range loadVendored(t) {
@@ -215,8 +212,7 @@ func TestVendoredEqualsPinnedModule(t *testing.T) {
 
 // TestHostresFixturesStrictAgainstThePin: every fixture of the pinned hostres module (contracts/examples/<schema>/)
 // has a vendored schema and is accepted (valid) or rejected (invalid-*) by the pinned contractv1 decoder, which
-// validates with the same bytes as the vendored files (TestVendoredEqualsPinnedModule). Spec: validate_contracts.py
-// check 9 ("every hostres fixture is strict against it").
+// validates with the same bytes as the vendored files (TestVendoredEqualsPinnedModule).
 func TestHostresFixturesStrictAgainstThePin(t *testing.T) {
 	vend := loadVendored(t)
 	fixtures := hostresFixtures(t, "")
@@ -255,7 +251,7 @@ func enumSet(node any) map[string]bool {
 
 // TestProjectionEnumsFollowThePin: faro's hostres projections carry exactly the pinned enums plus `unknown` (wait
 // reason, lease state, end reason, wait_ms_by_reason keys), the pinned resource enum, and a subset of the pinned
-// class (without interactive) and gpu. Spec: validate_contracts.py check 9; contracts/README.md (received).
+// class (without interactive) and gpu.
 func TestProjectionEnumsFollowThePin(t *testing.T) {
 	fc := object(dig(loadSchemas(t)["common.v1.json"], "$defs"))
 	hc := object(dig(loadVendored(t)["common.schema.json"], "$defs"))
@@ -300,7 +296,6 @@ func TestProjectionEnumsFollowThePin(t *testing.T) {
 // TestOutboundLeaseRequests: every lease request in a valid faro example (lease_request members and the
 // hostres_lease_request examples) is a valid pinned hostres lease-request; faro's narrowed request accepts the
 // hostres faro-* fixtures and rejects every invalid-* fixture and every interactive request. Spec:
-// validate_contracts.py check 9 (outbound); ADR-0001 §9; contracts/README.md (sent).
 func TestOutboundLeaseRequests(t *testing.T) {
 	pinned := contractv1.Decoders["lease-request.schema.json"]
 	if pinned == nil {
@@ -345,7 +340,7 @@ func TestOutboundLeaseRequests(t *testing.T) {
 	}
 }
 
-// projector is the inbound rule of ADR-0001 §9 and contracts/README.md: unknown fields are dropped, an unknown
+// projector is the inbound rule: unknown fields are dropped, an unknown
 // daemon-sent enum value becomes `unknown`, unknown wait_ms_by_reason keys are summed into `unknown`.
 type projector struct {
 	known     map[string]map[string]bool // projection enum -> values
@@ -443,9 +438,8 @@ func (p projector) event(e any) map[string]any {
 
 // TestInboundProjections: every valid hostres wait status, lease view (and its embedded wait) and warning or alert
 // event, projected by the inbound rule, is accepted by faro's projection decoders; every terminal view of a granted
-// lease keeps usage and waited_ms (G-10); and a wait reason, wait_ms key, lease state or field from a later hostres
-// minor is rejected by the pin but projected to `unknown` and accepted. Spec: validate_contracts.py check 9
-// (inbound); ADR-0001 §9; ADR-0003 §11; contracts/README.md (received); NFR-4.
+// lease keeps usage and waited_ms; and a wait reason, wait_ms key, lease state or field from a later hostres
+// minor is rejected by the pin but projected to `unknown` and accepted.
 func TestInboundProjections(t *testing.T) {
 	p := newProjector(t)
 	decWait := decoderFor(t, "faro/common.v1#/$defs/hostres_wait")

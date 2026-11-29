@@ -7,7 +7,7 @@ import (
 	"github.com/Shiftuia/faro/engine"
 )
 
-// FR-27. These vectors use the UUID's 16 bytes followed by the one-based
+// These vectors use the UUID's 16 bytes followed by the one-based
 // cursor as a big-endian uint64. The first 74 digest bits fill rand_a and rand_b
 // in order around the UUIDv7 version and variant bits.
 func TestFR27ProductionDerivedIDs(t *testing.T) {

@@ -252,7 +252,7 @@ type InsightCostRow struct {
 	UsagePartial     int64
 }
 
-// ADR-0006 H-2, SQL-8: return per-invocation rows with raw cost_usd text for exact decimal aggregation in Go.
+// return per-invocation rows with raw cost_usd text for exact decimal aggregation in Go.
 func (q *Queries) InsightCost(ctx context.Context, arg InsightCostParams) ([]InsightCostRow, error) {
 	rows, err := q.db.QueryContext(ctx, insightCost, arg.FromTs, arg.ToTs)
 	if err != nil {
@@ -410,7 +410,7 @@ type InsightWaitsRow struct {
 	ContentionS   sql.NullFloat64
 }
 
-// G-14: each claim/admit decision counted exactly once; its wait split is three fixed fields, no json_each.
+// each claim/admit decision counted exactly once; its wait split is three fixed fields, no json_each.
 func (q *Queries) InsightWaits(ctx context.Context, arg InsightWaitsParams) ([]InsightWaitsRow, error) {
 	rows, err := q.db.QueryContext(ctx, insightWaits, arg.FromTs, arg.ToTs)
 	if err != nil {
@@ -629,7 +629,7 @@ type QueueRunsRow struct {
 	HostresSlice     sql.NullString
 }
 
-// Every active run, waiting ones included, so a task in retry backoff is visible (G-5).
+// Every active run, waiting ones included, so a task in retry backoff is visible.
 func (q *Queries) QueueRuns(ctx context.Context) ([]QueueRunsRow, error) {
 	rows, err := q.db.QueryContext(ctx, queueRuns)
 	if err != nil {
@@ -920,7 +920,7 @@ type TaskTimelineEventsRow struct {
 	PayloadJson string
 }
 
-// FR-71: run time vs wait time per stage run, from events only (the admit decision carries the wait split).
+// run time vs wait time per stage run, from events only (the admit decision carries the wait split).
 // A rejected input stays in the log but changed nothing, so it is no timeline fact.
 func (q *Queries) TaskTimelineEvents(ctx context.Context, taskID sql.NullString) ([]TaskTimelineEventsRow, error) {
 	rows, err := q.db.QueryContext(ctx, taskTimelineEvents, taskID)
@@ -972,7 +972,7 @@ type TaskTotalsRow struct {
 	UsagePartial     int64
 }
 
-// X-19, ADR-0006 H-2, SQL-8: invocations are the only usage source; cost_usd is returned raw for exact decimal sum in Go.
+// invocations are the only usage source; cost_usd is returned raw for exact decimal sum in Go.
 func (q *Queries) TaskTotals(ctx context.Context, taskID string) ([]TaskTotalsRow, error) {
 	rows, err := q.db.QueryContext(ctx, taskTotals, taskID)
 	if err != nil {

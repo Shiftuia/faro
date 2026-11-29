@@ -1,6 +1,6 @@
 package contract
 
-// Rows and writes of the state port between leases and engine (D-128). They have
+// Rows and writes of the state port between leases and engine. They have
 // no wire form, so they are written by hand: leases may not import engine, and
 // engine may not import leases.
 

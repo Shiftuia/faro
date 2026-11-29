@@ -35,7 +35,7 @@ type ActiveStageRunsRow struct {
 	EnqueueSeq      int64
 }
 
-// Agent slots, account concurrency, repo leases, retry backoff (G-5): everything Schedule needs about active runs.
+// Agent slots, account concurrency, repo leases, retry backoff: everything Schedule needs about active runs.
 func (q *Queries) ActiveStageRuns(ctx context.Context) ([]ActiveStageRunsRow, error) {
 	rows, err := q.db.QueryContext(ctx, activeStageRuns)
 	if err != nil {
@@ -92,7 +92,7 @@ type AdvanceHostresCursorParams struct {
 	InstanceID string
 }
 
-// G-13, ADR-0006 SQL-2: generation-, rescan-, instance-, and monotonic-seq-fenced update; 0 rows stops stale subscribers.
+// generation-, rescan-, instance-, and monotonic-seq-fenced update; 0 rows stops stale subscribers.
 func (q *Queries) AdvanceHostresCursor(ctx context.Context, arg AdvanceHostresCursorParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, advanceHostresCursor,
 		arg.Seq,
@@ -122,7 +122,7 @@ type ClaimCommandAttemptParams struct {
 	SeenAttempts int64
 }
 
-// X-1: every attempt is claimed through the writer before any IO. ADR-0006 H-5, SQL-6: pending-only claim prevents
+// every attempt is claimed through the writer before any IO. Pending-only claim prevents
 // re-claiming live dispatched commands. V-10: a start_job claim re-checks, in the same statement, that its run is
 // still starting or running and has no stop_job, so a selection made before a cancel committed claims 0 rows.
 // The same statement re-checks not_before, so a clock rollback after selection cannot claim a command early.
@@ -150,7 +150,7 @@ type CloseRunCommandsParams struct {
 	StageRunID         sql.NullString
 }
 
-// G-1: in the transaction of stage_run.ended every open row of the run closes, so no stop_job outlives its run.
+// in the transaction of stage_run.ended every open row of the run closes, so no stop_job outlives its run.
 func (q *Queries) CloseRunCommands(ctx context.Context, arg CloseRunCommandsParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, closeRunCommands,
 		arg.ReportingCommandID,
@@ -215,10 +215,10 @@ type DispatchableCommandsRow struct {
 	CausedByEvent string
 }
 
-// Serial per stage run in seq order, except stop_job, which never waits behind its run's start_job (X-2); a
+// Serial per stage run in seq order, except stop_job, which never waits behind its run's start_job; a
 // start_job is never (re)dispatched once its run has a stop_job. Pending-only selection prevents live dispatched
-// rows from starving LIMIT (ADR-0006 H-5, SQL-6). run_started_at tells Recover to skip stage_run.started for a
-// run that already has it (G-1). The remaining envelope columns complete the command.v1 record handed to the adapter.
+// rows from starving LIMIT. run_started_at tells Recover to skip stage_run.started for a
+// run that already has it. The remaining envelope columns complete the command.v1 record handed to the adapter.
 func (q *Queries) DispatchableCommands(ctx context.Context, arg DispatchableCommandsParams) ([]DispatchableCommandsRow, error) {
 	rows, err := q.db.QueryContext(ctx, dispatchableCommands, arg.Now, arg.MaxRows)
 	if err != nil {
@@ -280,7 +280,7 @@ type EventByIdempotencyKeyRow struct {
 	RejectedPayloadJson sql.NullString
 }
 
-// ADR-0006 H-7, SQL-9: unified actor+key lookup across all 4 write endpoints, joining any derived event.rejected.
+// unified actor+key lookup across all 4 write endpoints, joining any derived event.rejected.
 func (q *Queries) EventByIdempotencyKey(ctx context.Context, arg EventByIdempotencyKeyParams) (EventByIdempotencyKeyRow, error) {
 	row := q.db.QueryRowContext(ctx, eventByIdempotencyKey, arg.ActorKind, arg.ActorID, arg.IdempotencyKey)
 	var i EventByIdempotencyKeyRow
@@ -324,7 +324,7 @@ type InitHostresCursorParams struct {
 	Now        string
 }
 
-// ADR-0006 SQL-2: initial cursor row creation before fenced advances.
+// initial cursor row creation before fenced advances.
 func (q *Queries) InitHostresCursor(ctx context.Context, arg InitHostresCursorParams) error {
 	_, err := q.db.ExecContext(ctx, initHostresCursor,
 		arg.HostID,
@@ -348,7 +348,7 @@ type MarkHostresRescanCompleteParams struct {
 	HistoryGen int64
 }
 
-// SQL-3: clear rescan_needed only for the matching history generation; it never survives a reset transaction (D-132).
+// clear rescan_needed only for the matching history generation; it never survives a reset transaction.
 func (q *Queries) MarkHostresRescanComplete(ctx context.Context, arg MarkHostresRescanCompleteParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, markHostresRescanComplete, arg.Now, arg.HostID, arg.HistoryGen)
 	if err != nil {
@@ -367,7 +367,7 @@ SELECT min(d) AS next_at FROM (
 `
 
 // The writer's next wake-up besides commits: the earliest **future** deadline on any owner (no timer rows). The engine
-// first runs Schedule to a fixed point with Snapshot.Now = now, then calls this with the same now (V-6). A passed
+// first runs Schedule to a fixed point with Snapshot.Now = now, then calls this with the same now. A passed
 // deadline whose work still waits (a retry behind a busy account) is level-triggered by the next commit, never a
 // wake-up; retry_after is never rewritten, so the wait split still attributes the backoff to it.
 func (q *Queries) NextDeadline(ctx context.Context, now string) (interface{}, error) {
@@ -440,7 +440,7 @@ type OpenLeasesRow struct {
 	LeaseRev         sql.NullInt64
 }
 
-// G-10, SQL-1, SQL-5: long-poll every recorded lease until its stored view is terminal or lost to a history reset
+// long-poll every recorded lease until its stored view is terminal or lost to a history reset
 // ('unknown' excluded). Matches stage_runs_open_lease partial index predicate.
 func (q *Queries) OpenLeases(ctx context.Context) ([]OpenLeasesRow, error) {
 	rows, err := q.db.QueryContext(ctx, openLeases)
@@ -486,7 +486,7 @@ type OpenMaintenanceRow struct {
 }
 
 // enum: local
-// core/ops keeps exactly one open scheduled run_maintenance per kind (ADR-0006 H-6, SQL-10).
+// core/ops keeps exactly one open scheduled run_maintenance per kind.
 func (q *Queries) OpenMaintenance(ctx context.Context) ([]OpenMaintenanceRow, error) {
 	rows, err := q.db.QueryContext(ctx, openMaintenance)
 	if err != nil {
@@ -530,9 +530,9 @@ type QueuedTasksRow struct {
 	PrimaryRepo    sql.NullString
 }
 
-// Engine: scheduler snapshot (core/queue, ADR-0001 sec. 2), dispatch, and the write queries the recovery fixes depend on.
-// Every decision is pure Go over these rows; ordering is by writer seq, never by id or time (F-29). Other write
-// queries are added by the implementation step that first needs them (docs/ARCHITECTURE.md sec. 8). sqlc (engine: sqlite).
+// Engine: scheduler snapshot (core/queue), dispatch, and the write queries the recovery fixes depend on.
+// Every decision is pure Go over these rows; ordering is by writer seq, never by id or time. Other write
+// queries are added by the implementation step that first needs them. sqlc (engine: sqlite).
 // Claim candidates in base order; aging is applied in core/queue from enqueued_at and Snapshot.Now.
 func (q *Queries) QueuedTasks(ctx context.Context) ([]QueuedTasksRow, error) {
 	rows, err := q.db.QueryContext(ctx, queuedTasks)
@@ -572,7 +572,7 @@ const requeueDispatchedCommands = `-- name: RequeueDispatchedCommands :exec
 UPDATE outbox SET state = 'pending' WHERE state = 'dispatched'
 `
 
-// ADR-0006 H-5, SQL-6: startup recovery requeues interrupted dispatched rows before dispatch starts, preserving attempts.
+// startup recovery requeues interrupted dispatched rows before dispatch starts, preserving attempts.
 func (q *Queries) RequeueDispatchedCommands(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, requeueDispatchedCommands)
 	return err
@@ -596,8 +596,8 @@ type ResetHostresHistoryParams struct {
 	ExpectedGen int64
 }
 
-// G-13, V-5, SQL-3: generation-fenced start of the next history. The engine loses the old history's leases in the same
-// transaction and clears rescan_needed there too (D-132).
+// generation-fenced start of the next history. The engine loses the old history's leases in the same
+// transaction and clears rescan_needed there too.
 func (q *Queries) ResetHostresHistory(ctx context.Context, arg ResetHostresHistoryParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, resetHostresHistory,
 		arg.InstanceID,
@@ -627,8 +627,8 @@ type SwitchRowsRow struct {
 	SetSeq       int64
 }
 
-// Active switches (expiry -> a switch.set decision naming set_seq, V-7) and the pause history since the oldest waiter
-// (paused share, G-14).
+// Active switches (expiry -> a switch.set decision naming set_seq) and the pause history since the oldest waiter
+// (paused share).
 func (q *Queries) SwitchRows(ctx context.Context, since string) ([]SwitchRowsRow, error) {
 	rows, err := q.db.QueryContext(ctx, switchRows, since)
 	if err != nil {
@@ -678,7 +678,7 @@ type TaskByIdempotencyKeyRow struct {
 	State        string
 }
 
-// FR-3, X-13: intake replay compares the hash of the original submission.
+// intake replay compares the hash of the original submission.
 func (q *Queries) TaskByIdempotencyKey(ctx context.Context, arg TaskByIdempotencyKeyParams) (TaskByIdempotencyKeyRow, error) {
 	row := q.db.QueryRowContext(ctx, taskByIdempotencyKey, arg.SourceKind, arg.SourceID, arg.IdempotencyKey)
 	var i TaskByIdempotencyKeyRow
@@ -712,7 +712,7 @@ type UpdateStageRunLeaseParams struct {
 }
 
 // enum: local
-// ADR-0006 sec. 1.3, SQL-4: aggregate-driven persistence of core/task.Apply's accepted lease projection (works before
+// aggregate-driven persistence of core/task.Apply's accepted lease projection (works before
 // stage_run.started and preserves terminal views on terminal runs via single-owner core/task state).
 func (q *Queries) UpdateStageRunLease(ctx context.Context, arg UpdateStageRunLeaseParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, updateStageRunLease,

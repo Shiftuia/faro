@@ -1,6 +1,6 @@
 package step3_test
 
-// Shared helpers for the Ф3 step 3 acceptance tests (docs/ARCHITECTURE.md §8 row 3). A `world` drives one task through
+// Shared helpers for the Ф3 step 3 acceptance tests. A `world` drives one task through
 // task.Apply with explicit times and ids, and runs the oracle (oracle_test.go) after every transition. No clock, no
 // regex: time is the input's ts, ids come from counters.
 
@@ -45,7 +45,7 @@ func parseTS(t *testing.T, s contract.Timestamp) time.Time {
 	return v
 }
 
-// canonicalTimestamp formats the expected output timestamp under ADR-0006 H-1.
+// canonicalTimestamp formats the expected output timestamp in the fixed 30-character UTC form.
 func canonicalTimestamp(t *testing.T, s contract.Timestamp) contract.Timestamp {
 	t.Helper()
 	return contract.Timestamp(parseTS(t, s).UTC().Format("2006-01-02T15:04:05.000000000Z"))

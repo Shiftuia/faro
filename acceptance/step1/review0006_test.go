@@ -1,6 +1,6 @@
 package acceptance_test
 
-// Amendment 1e: findings of docs/archive/reviews/0006-f3-step1-fix-verification.md that need a test (R2-1, R2-2, R2-4).
+// Amendment 1e: findings of verification 0006 that need a test (R2-1, R2-2, R2-4).
 // R2-3 is in source_test.go (coreTimeSymbols), R2-11 in tooling_test.go (check.sh exempts untracked tests).
 
 import (
@@ -20,7 +20,7 @@ import (
 )
 
 // TestEndpointFormatOnDisk: the endpoint rule lives in the single-source schema, not in the decoder:
-// common.v1.json#/$defs/endpoint carries `"format": "faro-endpoint"` on disk. Spec: review 0006 R2-1; NFR-2.
+// common.v1.json#/$defs/endpoint carries `"format": "faro-endpoint"` on disk.
 func TestEndpointFormatOnDisk(t *testing.T) {
 	if f := dig(loadSchemas(t)["common.v1.json"], "$defs", "endpoint", "format"); f != "faro-endpoint" {
 		t.Errorf("common.v1.json#/$defs/endpoint format = %v, want faro-endpoint", f)
@@ -35,7 +35,6 @@ func TestEndpointFormatOnDisk(t *testing.T) {
 //   - No non-test file of contract/decode assigns to, or deletes, a map member named by a string literal other than
 //     "$id".
 //
-// Spec: review 0006 R2-1; NFR-2 (one source); ADR-0003 §7.
 func TestDecoderCompilesTheSchemasOnDisk(t *testing.T) {
 	docs := decode.SchemaDocuments()
 	want := map[string]any{}
@@ -97,8 +96,7 @@ var regexLintKeys = []string{"path", "path-except", "paths", "paths-except", "te
 
 // TestLintConfigHasNoRegexExclusions: .golangci.yml (parsed as YAML) has no exclusion rule with a regex value: no
 // path, path-except, paths, paths-except, text or source key below `exclusions` or `issues`, and no `exclude` or
-// `exclude-rules`. NFR-19 holds for the lint config too; an acceptance defect is fixed in acceptance, not excluded.
-// Spec: review 0006 R2-2; AGENTS.md (no regex anywhere); NFR-19.
+// `exclude-rules`. The no-regex rule holds for the lint config too; an acceptance defect is fixed in acceptance, not excluded.
 func TestLintConfigHasNoRegexExclusions(t *testing.T) {
 	var name string
 	var data []byte
@@ -206,8 +204,7 @@ func (w *numberWalk) walk(file, loc string, node any, rt reflect.Type) {
 // TestNumberFieldsAreDecimal: every `type: number` node of faro's schemas, found from the schemas (not from Go names),
 // decodes into contract.Decimal, which keeps the validated literal exactly. The walk pairs each registry key's schema
 // node with the type its decoder returns for every valid document and payload example, and every number node must be
-// reached by at least one example. So a new number field becomes Decimal or fails here. Spec: review 0006 R2-4;
-// review 0005 R1-1; brief f3-01a ("one representation").
+// reached by at least one example. So a new number field becomes Decimal or fails here.
 func TestNumberFieldsAreDecimal(t *testing.T) {
 	schemas, vendored := loadSchemas(t), loadVendored(t)
 	numbers := map[string]bool{}

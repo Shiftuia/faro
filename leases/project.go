@@ -49,7 +49,7 @@ func (m *Manager) fetch(ctx context.Context, r request) (answer, error) {
 }
 
 // project keeps only the fields faro stores and maps every enum value this pin
-// does not know to unknown (FR-104).
+// does not know to unknown.
 func project(view *contractv1.LeaseView, raw []byte) (contract.HostresLease, error) {
 	waits, err := projectWaits(raw)
 	if err != nil {

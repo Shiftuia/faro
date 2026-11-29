@@ -1,5 +1,5 @@
 // Package config loads and strictly validates Faro's TOML daemon configuration
-// against faro/config.v1, semantic rules, configured work types, and routing rules (FR-31, FR-75).
+// against faro/config.v1, semantic rules, configured work types, and routing rules.
 package config
 
 import (

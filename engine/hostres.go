@@ -16,7 +16,7 @@ import (
 )
 
 // This file is the durable side of the leases component: its reads, and its writes
-// fenced against the facts it observed before it talked to hostres (D-113).
+// fenced against the facts it observed before it talked to hostres.
 
 // errStaleCursor rolls back an advance whose cursor moved.
 var errStaleCursor = errors.New("engine: stale hostres cursor")
@@ -330,8 +330,8 @@ func (e *Engine) HandOffHostresGrant(
 	return handed && err == nil, err
 }
 
-// ResetHostresHistory ends history observedGen after a rollback seen in it
-// (D-132). One transaction starts the next generation, loses every lease and
+// ResetHostresHistory ends history observedGen after a rollback seen in it.
+// One transaction starts the next generation, loses every lease and
 // submit intent of the old one, requeueing their runs through the normal retry
 // ladder, and raises hostres_history_reset. A generation already left behind
 // changes nothing.

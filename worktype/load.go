@@ -1,5 +1,5 @@
 // Package worktype strictly decodes work-type declarations from bytes, validates cross-file rules,
-// builds stage graphs, and computes canonical content hashes (FR-11, FR-12; ADR-0001 §1).
+// builds stage graphs, and computes canonical content hashes.
 package worktype
 
 import (
@@ -24,7 +24,7 @@ type Declaration struct {
 
 // Load decodes every file strictly against faro/work-type.v1, validates each declaration with
 // graph.New plus the filename and cross-file alias rules, and returns declarations sorted by name.
-// Any failure fails the whole load (FR-11).
+// Any failure fails the whole load.
 func Load(files map[string][]byte) ([]Declaration, error) {
 	names := slices.Sorted(maps.Keys(files))
 	decls := make([]Declaration, 0, len(names))

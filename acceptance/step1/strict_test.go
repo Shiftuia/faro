@@ -1,6 +1,6 @@
 package acceptance_test
 
-// Strictness of the decoders beyond the committed invalid examples (NFR-4 fail closed; hostres reviews 0005–0007,
+// Strictness of the decoders beyond the committed invalid examples (fail closed; hostres reviews 0005–0007,
 // binding here by brief f3-01a). Each mutation starts from a valid document, changes one thing, and must be
 // rejected. Every schema-level row was checked against the schemas (draft 2020-12, the structural formats of
 // validate_contracts.py plus uuidv7, `maximum` on every integer, hostres at the new pin) before it was committed,
@@ -21,7 +21,7 @@ import (
 const unknownMember = "x_unknown_acceptance"
 
 // openObjects are the only objects of valid documents that are open by schema: a stage result body, whose schema
-// is the $id the record names (result_schema / result.schema) and which faro validates with that schema (FR-29).
+// is the $id the record names (result_schema / result.schema) and which faro validates with that schema.
 // An object at or below these pointers is skipped.
 var openObjects = map[string]string{
 	"examples/event.stage-run-ended-succeeded.json": "/payload/result/body",
@@ -40,8 +40,6 @@ func under(ptr, prefix string) bool {
 }
 
 // TestUnknownMembersRejectedAtEveryDepth adds one unknown member to every object of every valid document.
-// Spec: NFR-4 (an unknown config key or field is an error); contracts/README.md ("An unknown field in an input is
-// an error"); hostres review 0005 (strict decoding at every depth).
 func TestUnknownMembersRejectedAtEveryDepth(t *testing.T) {
 	for _, d := range validDocuments(t) {
 		t.Run(d.id, func(t *testing.T) {
@@ -65,7 +63,7 @@ func TestUnknownMembersRejectedAtEveryDepth(t *testing.T) {
 }
 
 // TestMemberNamesAreCaseSensitive renames each member of every object to another case. encoding/json v1 matches
-// names case-insensitively; the strict decoder must not. Spec: NFR-4; hostres review 0005 R-1.
+// names case-insensitively; the strict decoder must not.
 func TestMemberNamesAreCaseSensitive(t *testing.T) {
 	for _, d := range validDocuments(t) {
 		t.Run(d.id, func(t *testing.T) {
@@ -186,7 +184,6 @@ var enumLeaves = []struct{ file, ptr string }{
 }
 
 // TestUnknownEnumValuesRejected replaces enum values with one outside the enum.
-// Spec: NFR-4 ("an unknown enum value ... stops that decision with an error"); NFR-7.
 func TestUnknownEnumValuesRejected(t *testing.T) {
 	for _, row := range enumLeaves {
 		t.Run(row.file+"#"+row.ptr, func(t *testing.T) {
@@ -209,8 +206,7 @@ func TestUnknownEnumValuesRejected(t *testing.T) {
 
 // TestEveryIntegerIsBoundedAndIntegral sets every integer member of every valid document to 2^63 (above any
 // `maximum` ≤ 2^63−1 and outside int64) and to 1.5. Both must be rejected. This is the behavioural side of
-// "maximum on every integer" (TestEveryIntegerHasMaximum). Spec: brief f3-01a (hostres lessons: `maximum` on every
-// integer); hostres review 0006; NFR-4.
+// "maximum on every integer" (TestEveryIntegerHasMaximum).
 func TestEveryIntegerIsBoundedAndIntegral(t *testing.T) {
 	for _, d := range validDocuments(t) {
 		t.Run(d.id, func(t *testing.T) {
@@ -266,8 +262,7 @@ var formatAndBoundRows = []struct{ file, ptr, value, why string }{
 }
 
 // TestFormatAndBoundViolationsRejected checks the formats (uuid, date-time, hostname, uri), consts, lengths,
-// integer ranges and types of the schemas through the decoders. Spec: validate_contracts.py check 3 (formats checked
-// structurally); contracts/README.md (no regex); NFR-4; NFR-19.
+// integer ranges and types of the schemas through the decoders.
 func TestFormatAndBoundViolationsRejected(t *testing.T) {
 	for _, row := range formatAndBoundRows {
 		t.Run(row.file+"#"+row.ptr+" ("+row.why+")", func(t *testing.T) {
@@ -303,7 +298,6 @@ func notFaroIdentity(doc, ptr string) bool { return slices.Contains(notFaroIdent
 
 // TestFaroIdentitiesAreUUIDv7: every UUIDv7 identity in every valid document is rejected when its version nibble
 // becomes 4, its variant nibble becomes c, or it is upper-cased; the members of notFaroIdentity accept a UUIDv4.
-// Spec: AGENTS.md and NFR-20 (identity ids are UUIDv7); brief f3-01a (`uuidv7` for faro ids); review 0005 R-3.
 func TestFaroIdentitiesAreUUIDv7(t *testing.T) {
 	n := 0
 	for _, d := range validDocuments(t) {
@@ -343,8 +337,7 @@ func TestFaroIdentitiesAreUUIDv7(t *testing.T) {
 }
 
 // TestTimestampsAreUTC: every timestamp of every valid document accepts fractional seconds and rejects a numeric
-// offset, a lower-case `t` or `z`, and a space separator. Spec: common.v1 $defs/timestamp ("RFC 3339 UTC (`Z`)");
-// x-faro-semantic-rules ("timestamp: UTC offset Z"); NFR-12; validate_contracts.py check 3 (date-time).
+// offset, a lower-case `t` or `z`, and a space separator.
 func TestTimestampsAreUTC(t *testing.T) {
 	for _, d := range validDocuments(t) {
 		t.Run(d.id, func(t *testing.T) {
@@ -392,7 +385,7 @@ func oneValidDocument(t *testing.T) document {
 }
 
 // TestInputMustBeOneJSONObject feeds every decoder inputs that are not exactly one JSON object. Surrounding
-// whitespace is allowed. Spec: NFR-4; hostres review 0005 (framing).
+// whitespace is allowed.
 func TestInputMustBeOneJSONObject(t *testing.T) {
 	seen := map[string]bool{}
 	for _, d := range validDocuments(t) {
@@ -415,7 +408,6 @@ func TestInputMustBeOneJSONObject(t *testing.T) {
 
 // TestDuplicateMembersRejected repeats the first member of every object of every valid document (same value),
 // which encoding/json would silently accept (last wins). One representation, no ambiguity: hostres review 0006.
-// Spec: brief f3-01a (rejecting duplicate keys); NFR-4.
 func TestDuplicateMembersRejected(t *testing.T) {
 	for _, d := range validDocuments(t) {
 		t.Run(d.id, func(t *testing.T) {
@@ -458,7 +450,7 @@ func replaceFirstString(t *testing.T, d document, raw []byte) []byte {
 }
 
 // TestInvalidTextRejected: invalid UTF-8 and unpaired UTF-16 surrogate escapes are rejected before validation
-// (encoding/json would replace them with U+FFFD). Spec: brief f3-01a (rejecting invalid UTF-8); hostres review 0006.
+// (encoding/json would replace them with U+FFFD).
 func TestInvalidTextRejected(t *testing.T) {
 	d := oneValidDocument(t)
 	dec := decoderFor(t, d.schema)
@@ -470,7 +462,6 @@ func TestInvalidTextRejected(t *testing.T) {
 
 // TestLongNumberLiteralsRejected: a number literal longer than 32 bytes is rejected even when its value is valid
 // (here 1, spelled with 31 trailing zero decimals, at an integer member whose minimum is at most 1).
-// Spec: brief f3-01a ("number literals of at most 32 bytes"); hostres ADR-0003 §3.
 func TestLongNumberLiteralsRejected(t *testing.T) {
 	ex := exampleNamed(t, "event.task-submitted.json")
 	dec := decoderFor(t, ex.schema)
@@ -485,8 +476,7 @@ func TestLongNumberLiteralsRejected(t *testing.T) {
 }
 
 // TestMessageSizeCap: inputs above 1 MiB are rejected, at exactly 1 MiB accepted; DecodeWithLimit can lower the
-// cap and never raise it; a limit ≤ 0 means the default. Spec: brief f3-01a ("a 1 MiB cap that can only be
-// lowered"); hostres ADR-0003 §3.
+// cap and never raise it; a limit ≤ 0 means the default.
 func TestMessageSizeCap(t *testing.T) {
 	if decode.DefaultMaxMessageBytes != 1<<20 {
 		t.Fatalf("decode.DefaultMaxMessageBytes = %d, want %d", decode.DefaultMaxMessageBytes, 1<<20)
@@ -519,8 +509,7 @@ func TestMessageSizeCap(t *testing.T) {
 }
 
 // TestErrorMessagesAreBounded: errors stay at most 256 bytes when the input carries a 100 KB member name, a 100 KB
-// string value, or thousands of violations. Spec: brief f3-01a ("error messages of at most 256 bytes");
-// hostres ADR-0003 §3.
+// string value, or thousands of violations.
 func TestErrorMessagesAreBounded(t *testing.T) {
 	d := oneValidDocument(t)
 	dec := decoderFor(t, d.schema)

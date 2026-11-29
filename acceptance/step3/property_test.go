@@ -245,9 +245,7 @@ func runScript(t *testing.T, seed uint64, steps int) []byte {
 	return trace.Bytes()
 }
 
-// TestRandomSequences: the oracle holds after every transition of every seeded script. Spec: brief f3-03a (random
-// sequences with a fixed seed list; invariants: terminal absorbing, cancel wins at ended, rev monotonic, at most one
-// open run, …); FR-27; NFR-8.
+// TestRandomSequences: the oracle holds after every transition of every seeded script.
 func TestRandomSequences(t *testing.T) {
 	reached := map[string]bool{}
 	for _, seed := range seeds() {
@@ -293,8 +291,7 @@ func TestRandomSequences(t *testing.T) {
 }
 
 // TestDeterminism: the same script gives byte-equal outputs on every run; maps in inputs (result bodies, config
-// roles, loader files) never leak their iteration order. Spec: FR-27; ADR-0001 §2 ("the same inputs give byte-equal
-// outputs"; replay with shuffled map order); brief f3-03a.
+// roles, loader files) never leak their iteration order.
 func TestDeterminism(t *testing.T) {
 	for _, seed := range seeds()[:5] {
 		a, b := runScript(t, seed, 120), runScript(t, seed, 120)

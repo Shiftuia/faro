@@ -17,7 +17,7 @@ func codeLines(text string) []string {
 }
 
 // AC-5: scripts/check.sh runs TestHostresCheckoutDrift with -v after `go test ./...`, prints its DRIFT line, and
-// neither fails nor skips silently on drift. Plain string scan (NFR-19); make check is never executed here.
+// neither fails nor skips silently on drift. Plain string scan; make check is never executed here.
 func TestCheckScriptPrintsHostresDrift(t *testing.T) {
 	lines := codeLines(string(repoFile(t, "scripts/check.sh")))
 	all := -1

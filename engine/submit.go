@@ -202,7 +202,7 @@ func (w *writer) prepareReport(
 			return nil, err
 		}
 		// A result of another kind does not belong to this command: an error that
-		// leaves the attempt open for the genuine report (D-126).
+		// leaves the attempt open for the genuine report.
 		if result, _ := finished.Result.(map[string]any); finished.Ok && result["kind"] != string(m.Kind) {
 			return nil, errors.New("engine: command " + string(*ev.CausationID) +
 				" expects a result of maintenance kind " + string(m.Kind))

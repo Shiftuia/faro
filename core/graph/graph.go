@@ -1,4 +1,4 @@
-// Package graph validates and evaluates faro work-type stage graphs (ADR-0001 §1, ADR-0003 §9).
+// Package graph validates and evaluates faro work-type stage graphs.
 package graph
 
 import (

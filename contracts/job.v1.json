@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/job.v1",
   "title": "Job (start_job payload; worker seam)",
-  "description": "One stage run with every input the worker needs resolved by core from the task, the declaration and config.applied (F-18, G-15): the worker reads no config and no DB. It does all IO: Recover, Prepare (workspace, run dir, prompt at the agent-skills commit, hostres lease), Run, Attach, Stop, Collect (FR-87). Carries no credential: account_home is a path.",
+  "description": "One stage run with every input the worker needs resolved by core from the task, the declaration and config.applied: the worker reads no config and no DB. It does all IO: Recover, Prepare (workspace, run dir, prompt at the agent-skills commit, hostres lease), Run, Attach, Stop, Collect. Carries no credential: account_home is a path.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -54,7 +54,7 @@
           "type": "null"
         }
       ],
-      "description": "Repo lease token = seq of the admitting event (G-8); guards faro's acceptance of results, not git push (F-7)."
+      "description": "Repo lease token = seq of the admitting event; guards faro's acceptance of results, not git push."
     },
     "paths": {
       "type": "object",
@@ -75,7 +75,7 @@
         },
         "temp_root": {
           "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "Always config.server.temp_root (ADR-0006 H-4); the worker is the sole reader of origin/main:faro-contract.toml and applies any validated repo temp_root override."
+          "description": "Always config.server.temp_root; the worker is the sole reader of origin/main:faro-contract.toml and applies any validated repo temp_root override."
         }
       }
     },
@@ -123,7 +123,7 @@
     },
     "lease_request": {
       "$ref": "common.v1.json#/$defs/hostres_lease_request",
-      "description": "Built by core, stored here before the first submit; every retry and the cancel replay these bytes (X-12)."
+      "description": "Built by core, stored here before the first submit; every retry and the cancel replay these bytes."
     },
     "timeouts": {
       "type": "object",
@@ -199,7 +199,7 @@
           ]
         }
       },
-      "description": "Tagged object (F-27): exactly the field named by type is non-null (semantic rule)."
+      "description": "Tagged object: exactly the field named by type is non-null (semantic rule)."
     }
   },
   "$defs": {
@@ -402,11 +402,11 @@
             },
             "research": {
               "$ref": "result.research.v1.json",
-              "description": "That run's validated result, copied by core from stage_runs.result_json (kept forever), so GC of the execute run dir cannot remove a pending delivery's input (V-9)."
+              "description": "That run's validated result, copied by core from stage_runs.result_json (kept forever), so GC of the execute run dir cannot remove a pending delivery's input."
             },
             "delivery_dir": {
               "$ref": "common.v1.json#/$defs/abs_path",
-              "description": "<run_root>/deliveries/<32 hex of task id>: one dir per logical delivery, shared by every deliver stage run of the task. Holds intent.json; the first resolved path in it is reused by every later attempt (V-14). GC removes it only once the task is terminal."
+              "description": "<run_root>/deliveries/<32 hex of task id>: one dir per logical delivery, shared by every deliver stage run of the task. Holds intent.json; the first resolved path in it is reused by every later attempt. GC removes it only once the task is terminal."
             },
             "task_seq": {
               "$ref": "common.v1.json#/$defs/seq"
@@ -418,10 +418,10 @@
             },
             "created": {
               "$ref": "common.v1.json#/$defs/timestamp",
-              "description": "= task created_at (ts of task.submitted): front-matter `created` and the file date, the same on every attempt (G-14)."
+              "description": "= task created_at (ts of task.submitted): front-matter `created` and the file date, the same on every attempt."
             }
           },
-          "description": "Inputs only; core computes no path (G-14). If delivery_dir/intent.json exists, the worker takes the path from it and never re-reads notes_dir (V-14). Otherwise it builds `<notes_dir>/<created date>-<slug(title)>-<task_seq>.md` with notes_dir from origin/main's faro-contract.toml and records it in intent.json before the first push. It reports the path as delivery.v1 `ref`."
+          "description": "Inputs only; core computes no path. If delivery_dir/intent.json exists, the worker takes the path from it and never re-reads notes_dir. Otherwise it builds `<notes_dir>/<created date>-<slug(title)>-<task_seq>.md` with notes_dir from origin/main's faro-contract.toml and records it in intent.json before the first push. It reports the path as delivery.v1 `ref`."
         }
       }
     }

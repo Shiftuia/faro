@@ -81,8 +81,7 @@ func faroCompiler(t *testing.T) (*jsonschema.Compiler, map[string]string) {
 
 // TestSchemasCompile: every faro schema has `$schema` draft 2020-12 and `$id` faro/<file stem>, and compiles (which
 // validates it against the 2020-12 meta-schema and resolves what it references) together with the vendored hostres
-// schemas, with a regexp engine that refuses every regex. Spec: validate_contracts.py check 1; contracts/README.md
-// (naming); ADR-0003 §1; NFR-19.
+// schemas, with a regexp engine that refuses every regex.
 func TestSchemasCompile(t *testing.T) {
 	c, urls := faroCompiler(t)
 	for name, doc := range loadSchemas(t) {
@@ -108,7 +107,7 @@ func TestSchemasCompile(t *testing.T) {
 }
 
 // TestEveryRefResolves: every $ref in faro's schemas and in the vendored hostres schemas names an existing node
-// (local, another faro file by name, or a hostres $id). Spec: validate_contracts.py check 2; contracts/README.md.
+// (local, another faro file by name, or a hostres $id).
 func TestEveryRefResolves(t *testing.T) {
 	schemas, vendored := loadSchemas(t), loadVendored(t)
 	n := 0
@@ -165,8 +164,7 @@ func jsonFilesUnder(t *testing.T, rel string) []string {
 
 // TestNoRegexKeyword: no JSON file anywhere under contracts/ (recursively: schemas, vendored hostres, wire copies and
 // examples) or config/ uses `pattern` or `patternProperties` (a property that happens to be named so is fine), and
-// no mapping of contracts/api.v1.yaml has such a key. Spec: NFR-19; AGENTS.md (no regex anywhere);
-// validate_contracts.py check 1 (recursive over contracts/); review 0005 R1-13.
+// no mapping of contracts/api.v1.yaml has such a key.
 func TestNoRegexKeyword(t *testing.T) {
 	files := append(jsonFilesUnder(t, "contracts"), jsonFilesUnder(t, "config")...)
 	examples := 0
@@ -191,13 +189,12 @@ func TestNoRegexKeyword(t *testing.T) {
 	})
 }
 
-// knownFormats are the formats the decoders assert, each checked by structure without regex (hostres ADR-0003 §2).
+// knownFormats are the formats the decoders assert, each checked by structure without regex.
 // faro-endpoint is faro's own: `unix:///abs/path` or `http://host:port` (common.v1 $defs/endpoint; review 0005 R1-4,
 // review 0006 R2-1: declared in the schema on disk, never patched in at runtime).
 var knownFormats = map[string]bool{"date-time": true, "uuid": true, "uuidv7": true, "hostname": true, "uri": true, "faro-endpoint": true}
 
 // TestSchemaFormatsAreKnown: every `format` in faro's and the vendored schemas is a known structural format.
-// Spec: contracts/README.md; validate_contracts.py check 3 (formats checked structurally); NFR-19.
 func TestSchemaFormatsAreKnown(t *testing.T) {
 	all := loadSchemas(t)
 	maps.Copy(all, loadVendored(t))
@@ -215,7 +212,6 @@ func TestSchemaFormatsAreKnown(t *testing.T) {
 
 // TestIdentitiesAreUUIDv7InTheSchema: common.v1 $defs/uuid (every faro id and every hostres id faro keeps) is
 // `format: uuidv7`, and the only `format: uuid` left is a property named boot_id (the kernel's, not minted by faro).
-// Spec: NFR-20; AGENTS.md (identity ids are UUIDv7); brief f3-01a (`uuidv7` for faro ids); hostres review 0005 R-3.
 func TestIdentitiesAreUUIDv7InTheSchema(t *testing.T) {
 	schemas := loadSchemas(t)
 	if f := dig(schemas["common.v1.json"], "$defs", "uuid", "format"); f != "uuidv7" {
@@ -252,7 +248,6 @@ func intValue(v any) (*big.Int, bool) {
 
 // TestEveryIntegerHasMaximum: every schema node whose type includes integer, in faro's and the vendored schemas,
 // has an integer `maximum` ≤ 2^63−1, and not below its `minimum`. So every integer fits int64 and SQLite INTEGER.
-// Spec: brief f3-01a (hostres lessons: `maximum` on every integer); hostres ADR-0003 §2; NFR-4.
 func TestEveryIntegerHasMaximum(t *testing.T) {
 	all := loadSchemas(t)
 	maps.Copy(all, loadVendored(t))
@@ -294,7 +289,6 @@ func TestEveryIntegerHasMaximum(t *testing.T) {
 
 // TestNoFuturePhaseMachinery: contracts, declarations and DDL hold only the current phase: no contracts/next,
 // db/queries/next or config/work-types/next, and db/migrations holds only 0001_init.sql.
-// Spec: NFR-23; ADR-0003 §2 (G-16); validate_contracts.py check 1.
 func TestNoFuturePhaseMachinery(t *testing.T) {
 	for _, d := range []string{"contracts/next", "db/queries/next", "config/work-types/next"} {
 		if _, err := os.Stat(filepath.Join(repoRoot, d)); err == nil {
@@ -430,8 +424,7 @@ func agentFacing(t *testing.T) []string {
 }
 
 // TestAgentFacingProfile: each wire copy stays inside the profile, and only agent outputs are marked
-// x-faro-agent-facing (Ф3: result.research; delivery is faro-produced, F-25). Spec: validate_contracts.py check 5;
-// contracts/README.md (agent-facing profile); ADR-0003 §4.
+// x-faro-agent-facing (Ф3: result.research; delivery is faro-produced).
 func TestAgentFacingProfile(t *testing.T) {
 	names := agentFacing(t)
 	if !slices.Equal(names, []string{"result.research.v1.json"}) {
@@ -603,7 +596,6 @@ func TestWireDiffRejectsUnbackedLengthBounds(t *testing.T) {
 // TestWireCopies checks that each agent-facing wire schema preserves source constraints, with backed length bounds
 // carried in descriptions. It checks profile compliance, compilation with a refusing regexp engine, and example
 // validation where the wire profile can express the relevant constraints.
-// Spec: brief f3-01a, contracts/README.md, ADR-0003 §4, and ADR-0004.
 func TestWireCopies(t *testing.T) {
 	entries, err := os.ReadDir(wireDir)
 	if err != nil {

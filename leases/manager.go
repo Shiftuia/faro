@@ -1,6 +1,6 @@
 // Package leases is Faro's hostres.v1 client: the faro session and its secrets,
 // submit reconciliation, the lease watcher, history reset and the event
-// subscriber (docs/ARCHITECTURE.md §5).
+// subscriber.
 package leases
 
 import (

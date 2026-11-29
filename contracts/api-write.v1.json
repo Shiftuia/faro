@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/api-write.v1",
   "title": "/v1 write API: requests and responses",
-  "description": "Every write of the CLI, the Discord adapter and external systems (FR-2). The actor is the authenticated client's. Each request carries an idempotency key unique per actor (NFR-5). Task create = task-spec.v1; gate answer = gate.v1#/$defs/answer_request.",
+  "description": "Every write of the CLI, the Discord adapter and external systems. The actor is the authenticated client's. Each request carries an idempotency key unique per actor. Task create = task-spec.v1; gate answer = gate.v1#/$defs/answer_request.",
   "$defs": {
     "intake_response": {
       "type": "object",
@@ -17,7 +17,7 @@
         "submit_sha256": {"$ref": "common.v1.json#/$defs/sha256"},
         "work_type": {"$ref": "common.v1.json#/$defs/work_type_ref"}
       },
-      "description": "201 when created; 200 with created=false for an idempotent repeat (FR-3)."
+      "description": "201 when created; 200 with created=false for an idempotent repeat."
     },
     "cancel_request": {
       "type": "object",
@@ -42,7 +42,7 @@
         "expires_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
         "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"}
       },
-      "description": "POST /v1/switches; clearing is setting the default (FR-76, FR-84)."
+      "description": "POST /v1/switches; clearing is setting the default."
     },
     "accepted": {
       "type": "object",
@@ -81,7 +81,7 @@
           }
         }
       },
-      "description": "Error reply for /v1 write endpoints. Derived event.rejected reason_code maps to error.code and HTTP status as: unknown_entity -> 404 unknown_task (task.cancelled) or 404 not_found (gate.answered); invalid_transition -> 409 invalid_transition; not_allowed_actor -> 403 not_allowed_actor; gate_closed -> 409 gate_closed; unknown_option -> 422 unknown_option; schema_invalid -> 422 schema_invalid; paused -> 409 paused (ADR-0006 H-7).",
+      "description": "Error reply for /v1 write endpoints. Derived event.rejected reason_code maps to error.code and HTTP status as: unknown_entity -> 404 unknown_task (task.cancelled) or 404 not_found (gate.answered); invalid_transition -> 409 invalid_transition; not_allowed_actor -> 403 not_allowed_actor; gate_closed -> 409 gate_closed; unknown_option -> 422 unknown_option; schema_invalid -> 422 schema_invalid; paused -> 409 paused.",
       "x-faro-http-status": {
         "schema_invalid": 422, "unknown_work_type": 422, "unknown_role": 422, "role_incompatible": 422, "unknown_repo": 422, "repo_count": 422,
         "option_not_allowed": 422, "unknown_task": 404, "idempotency_conflict": 409, "paused": 409, "invalid_transition": 409,

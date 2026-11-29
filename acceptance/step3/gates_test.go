@@ -1,7 +1,7 @@
 package step3_test
 
-// Gates (ADR-0002 §4, gate.v1 x-faro-gate-kinds, FR-66, Q3) and what admit, started and ended record on the run and
-// the task (ADR-0001 §5, G-8, FR-25; ADR-0002 §2).
+// Gates (gate.v1 x-faro-gate-kinds) and what admit, started and ended record on the run and
+// the task.
 
 import (
 	"slices"
@@ -54,7 +54,7 @@ func optionMap(opts []contract.Option) map[string]string {
 }
 
 // TestGatesFollowGateKinds: the options, default, actors and deadline of every opened gate come from gate.v1
-// x-faro-gate-kinds and config, and every gate kind of the contract is covered. Spec: ADR-0002 §4; FR-66; Q3; F-19.
+// x-faro-gate-kinds and config, and every gate kind of the contract is covered.
 func TestGatesFollowGateKinds(t *testing.T) {
 	kinds := gateKindsFromSchema(t)
 	for _, k := range schemaEnum(t, "common.v1.json", "$defs", "gate_kind") {
@@ -134,8 +134,7 @@ func TestGatesFollowGateKinds(t *testing.T) {
 	})
 }
 
-// TestGateAnswers: who may answer, with what, and what each effect does. Spec: ADR-0002 §3 (blocked rows), §4;
-// event.v1 gate_answered and gate_closed; FR-66; R-8 at core level (the system answer at the deadline).
+// TestGateAnswers: who may answer, with what, and what each effect does.
 func TestGateAnswers(t *testing.T) {
 	decisionWorld := func(t *testing.T) (*world, contract.UUID, contract.GateRecord) {
 		w := newWorld(t)
@@ -243,8 +242,7 @@ func TestGateAnswers(t *testing.T) {
 	})
 }
 
-// TestAdmitAndStartRecordWhatTheyCarry: submit, claim, admit, started and ended store their facts. Spec: ADR-0002 §2
-// (task record, enqueue_seq); ADR-0001 §2 (fencing token = admitting seq, G-8), §5; FR-25; FR-34; db.md owner table.
+// TestAdmitAndStartRecordWhatTheyCarry: submit, claim, admit, started and ended store their facts.
 func TestAdmitAndStartRecordWhatTheyCarry(t *testing.T) {
 	w := newWorld(t)
 	sub := w.submitted()

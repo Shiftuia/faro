@@ -1,5 +1,5 @@
--- Engine writer queries (step 6). Each runs inside the single writer's BEGIN IMMEDIATE transaction (NFR-9, D-114).
--- sqlc (engine: sqlite). Timestamps arrive in the canonical 30-char UTC form (D-116).
+-- Engine writer queries (step 6). Each runs inside the single writer's BEGIN IMMEDIATE transaction.
+-- sqlc (engine: sqlite). Timestamps arrive in the canonical 30-char UTC form.
 
 -- name: InsertEvent :one
 INSERT INTO events (id, ts, kind, task_id, stage_run_id, actor_kind, actor_id, causation_id, causation_kind,
@@ -162,20 +162,20 @@ FROM stage_runs s LEFT JOIN outbox o ON o.stage_run_id = s.id AND o.kind = 'star
 WHERE s.id = sqlc.arg(id);
 
 -- name: UnresolvedHostresRuns :many
--- FR-108: persisted submit intents whose lease is not yet recorded.
+-- persisted submit intents whose lease is not yet recorded.
 SELECT id FROM stage_runs WHERE hostres_request_id IS NOT NULL AND hostres_lease_id IS NULL ORDER BY created_seq;
 
 -- name: HostresRunByLease :one
 SELECT id FROM stage_runs WHERE hostres_lease_id = sqlc.arg(lease_id) ORDER BY created_seq DESC LIMIT 1;
 
 -- name: SetHostresIntent :execrows
--- FR-99: binds, rebinds or clears the submit intent of a run with no recorded lease.
+-- binds, rebinds or clears the submit intent of a run with no recorded lease.
 UPDATE stage_runs
 SET hostres_session_id = sqlc.narg(session_id), hostres_request_id = sqlc.narg(request_id)
 WHERE id = sqlc.arg(id) AND hostres_lease_id IS NULL;
 
 -- name: RebindHostresInstance :execrows
--- G-13: a restarted daemon writes later events under a new instance. Runs before every AdvanceHostresCursor, in its
+-- a restarted daemon writes later events under a new instance. Runs before every AdvanceHostresCursor, in its
 -- transaction, fenced on the whole (instance, seq) pair the subscriber observed.
 UPDATE hostres_cursor
 SET instance_id = sqlc.arg(instance_id)
@@ -185,7 +185,7 @@ WHERE host_id = sqlc.arg(host_id)
   AND seq = sqlc.arg(previous_seq);
 
 -- name: ReferencedHostresSessions :many
--- FR-108: sessions whose secret is still needed: an unreconciled intent or an open lease (the OpenLeases predicate).
+-- sessions whose secret is still needed: an unreconciled intent or an open lease (the OpenLeases predicate).
 SELECT DISTINCT s.hostres_session_id FROM stage_runs s
 WHERE s.hostres_session_id IS NOT NULL
   AND ((s.hostres_request_id IS NOT NULL AND s.hostres_lease_id IS NULL)

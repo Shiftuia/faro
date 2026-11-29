@@ -467,7 +467,7 @@ func deliveryTargetRepoID(stageDef contract.WorkTypeStage) (contract.Key, error)
 
 // RetryRoute returns the route a waiting execute run must keep, nil when it is not
 // route-pinned, and an error when the pinning predecessor is inconsistent. The
-// scheduler snapshot uses the same rule as admission (FR-34).
+// scheduler snapshot uses the same rule as admission.
 func RetryRoute(s State, runID contract.UUID) (*contract.Route, error) {
 	rIdx := findRunIndex(s.Runs, runID)
 	if rIdx < 0 {
@@ -831,8 +831,8 @@ func buildJobRepos(taskRepos []contract.TaskRepo, cfgRepos []contract.ConfigRepo
 }
 
 // lookupAccountHome resolves the configured credential home for accountID.
-// Account existence is enforced by the step-4/5 config and queue boundary (ADR-0006 §1.1);
-// unknown account IDs remain permissive here for existing step-3 fixtures (review 0017 Finding 3, X-16).
+// Account existence is enforced by the step-4/5 config and queue boundary;
+// unknown account IDs remain permissive here for existing step-3 fixtures (review 0017 Finding 3).
 func lookupAccountHome(accounts []contract.Account, accountID contract.Key) contract.AbsPath {
 	for _, acct := range accounts {
 		if acct.ID == accountID {

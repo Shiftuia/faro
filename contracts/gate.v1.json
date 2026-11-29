@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/gate.v1",
   "title": "Gate (human in the loop)",
-  "description": "ADR-0002 §4. `x-faro-gate-kinds` is the single source of option semantics (F-19). A gate has a deadline only when its default may apply by itself (Q3); at the deadline a Schedule decision answers it with the default (gate.answered, actor system). Root = the gate record; $defs.answer_request = body of POST /v1/gates/{id}/answer.",
+  "description": "`x-faro-gate-kinds` is the single source of option semantics. A gate has a deadline only when its default may apply by itself; at the deadline a Schedule decision answers it with the default (gate.answered, actor system). Root = the gate record; $defs.answer_request = body of POST /v1/gates/{id}/answer.",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "task_id", "stage_run_id", "kind", "state", "question", "options", "default_option", "deadline", "allowed_actors", "opened_at", "answer", "closed_at", "context"],
