@@ -175,13 +175,14 @@ SET hostres_session_id = sqlc.narg(session_id), hostres_request_id = sqlc.narg(r
 WHERE id = sqlc.arg(id) AND hostres_lease_id IS NULL;
 
 -- name: RebindHostresInstance :execrows
--- G-13: a restarted daemon writes later events under a new instance. Runs in the AdvanceHostresCursor transaction,
--- fenced on the instance the subscriber observed.
+-- G-13: a restarted daemon writes later events under a new instance. Runs before every AdvanceHostresCursor, in its
+-- transaction, fenced on the whole (instance, seq) pair the subscriber observed.
 UPDATE hostres_cursor
 SET instance_id = sqlc.arg(instance_id)
 WHERE host_id = sqlc.arg(host_id)
   AND history_gen = sqlc.arg(history_gen)
-  AND instance_id = sqlc.arg(previous_instance_id);
+  AND instance_id = sqlc.arg(previous_instance_id)
+  AND seq = sqlc.arg(previous_seq);
 
 -- name: ReferencedHostresSessions :many
 -- FR-108: sessions whose secret is still needed: an unreconciled intent, an open lease (the OpenLeases predicate), or

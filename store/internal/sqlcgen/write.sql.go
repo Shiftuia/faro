@@ -520,6 +520,7 @@ SET instance_id = ?1
 WHERE host_id = ?2
   AND history_gen = ?3
   AND instance_id = ?4
+  AND seq = ?5
 `
 
 type RebindHostresInstanceParams struct {
@@ -527,16 +528,18 @@ type RebindHostresInstanceParams struct {
 	HostID             string
 	HistoryGen         int64
 	PreviousInstanceID string
+	PreviousSeq        int64
 }
 
-// G-13: a restarted daemon writes later events under a new instance. Runs in the AdvanceHostresCursor transaction,
-// fenced on the instance the subscriber observed.
+// G-13: a restarted daemon writes later events under a new instance. Runs before every AdvanceHostresCursor, in its
+// transaction, fenced on the whole (instance, seq) pair the subscriber observed.
 func (q *Queries) RebindHostresInstance(ctx context.Context, arg RebindHostresInstanceParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, rebindHostresInstance,
 		arg.InstanceID,
 		arg.HostID,
 		arg.HistoryGen,
 		arg.PreviousInstanceID,
+		arg.PreviousSeq,
 	)
 	if err != nil {
 		return 0, err

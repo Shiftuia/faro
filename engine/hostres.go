@@ -271,19 +271,19 @@ func (w *writer) moveCursor(
 	instance contract.UUID,
 	seq contract.Seq,
 ) error {
-	if instance != from.InstanceID {
-		n, err := w.q.RebindHostresInstance(ctx, store.RebindHostresInstanceParams{
-			HostID: from.HostID, HistoryGen: int64(from.HistoryGen),
-			PreviousInstanceID: string(from.InstanceID), InstanceID: string(instance),
-		})
-		if err != nil {
-			return fmt.Errorf("engine: rebind hostres cursor: %w", err)
-		}
-		if n != 1 {
-			return errStaleCursor
-		}
+	// The rebind runs even for an unchanged instance: it compares what the
+	// subscriber observed.
+	n, err := w.q.RebindHostresInstance(ctx, store.RebindHostresInstanceParams{
+		HostID: from.HostID, HistoryGen: int64(from.HistoryGen), InstanceID: string(instance),
+		PreviousInstanceID: string(from.InstanceID), PreviousSeq: int64(from.Seq),
+	})
+	if err != nil {
+		return fmt.Errorf("engine: rebind hostres cursor: %w", err)
 	}
-	n, err := w.q.AdvanceHostresCursor(ctx, store.AdvanceHostresCursorParams{
+	if n != 1 {
+		return errStaleCursor
+	}
+	n, err = w.q.AdvanceHostresCursor(ctx, store.AdvanceHostresCursorParams{
 		HostID: from.HostID, HistoryGen: int64(from.HistoryGen), InstanceID: string(instance), Seq: int64(seq),
 		Now: string(w.e.timestamp()),
 	})

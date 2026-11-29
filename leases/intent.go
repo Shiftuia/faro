@@ -2,13 +2,9 @@ package leases
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
-	"path/filepath"
-	"time"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/hostres/contractv1"
@@ -36,6 +32,7 @@ var (
 	errSessionEnded = errors.New("leases: the hostres session ended")
 	errNoSession    = errors.New("leases: no usable hostres session")
 	errNoSecret     = errors.New("leases: the session secret is not in the sessions file")
+	errUnread       = errors.New("leases: the lease is not yet read in the current history")
 )
 
 // Handle carries a claimed start_job or stop_job through hostres. It retries an
@@ -73,6 +70,10 @@ func (m *Manager) drive(ctx context.Context, o *outage, next step) (Outcome, err
 		if err != nil {
 			return "", err
 		}
+		if outcome == OutcomeGranted {
+			// awaitGrant closed the alert before its last check; no write may follow it.
+			return outcome, nil
+		}
 		if outcome != "" {
 			// A resolved command closes the outage alert, whichever attempt opened it.
 			return outcome, o.clear(ctx)
@@ -96,16 +97,10 @@ func (m *Manager) startStep(
 		return OutcomeTerminal, nil
 	case !accepts(run):
 		return "", ErrInterrupted
-	case run.Lease != nil && run.Lease.State == contract.HostresLeaseStateGranted:
-		return OutcomeGranted, nil
-	case run.LeaseID != "":
-		// The watcher is the one reader of a recorded lease.
-		if run.Lease != nil {
-			m.setWait(o.run, contract.WaitKindHostresQueued)
-		}
-		return "", pause(ctx, changed, syncInterval)
 	case !m.isReady():
 		return "", o.wait(ctx, errNoSession)
+	case run.LeaseID != "":
+		return m.awaitGrant(ctx, o, run, changed)
 	case run.RequestID == "":
 		cursor, err := m.cursor(ctx)
 		if err != nil {
@@ -113,12 +108,80 @@ func (m *Manager) startStep(
 		}
 		return "", m.bind(ctx, o, run, cursor.HistoryGen)
 	}
-	gen, err := m.probe(ctx, run, true)
+	gen, _, err := m.probe(ctx, run, true)
 	if errors.Is(err, errAbsent) {
 		// Confirmed absent in history gen: the request may move to a live session.
 		return "", m.bind(ctx, o, run, gen)
 	}
-	return m.settle(ctx, o, run, gen, err)
+	return m.settle(ctx, o, err)
+}
+
+// awaitGrant waits on a recorded lease, which only the watcher and the rescan
+// read, and hands the worker its grant once that is confirmed. A grant that is
+// only stored decides nothing.
+func (m *Manager) awaitGrant(
+	ctx context.Context,
+	o *outage,
+	run contract.HostresRun,
+	changed <-chan struct{},
+) (Outcome, error) {
+	// The session is up again, which ends an outage this command saw.
+	if !o.since.IsZero() {
+		if err := o.clear(ctx); err != nil {
+			return "", err
+		}
+	}
+	_, _, confirmed, err := m.confirmedGrant(ctx, o.run)
+	if err != nil {
+		return "", err
+	}
+	if !confirmed {
+		if run.Lease != nil {
+			m.setWait(o.run, contract.WaitKindHostresQueued)
+		}
+		return "", pause(ctx, changed, syncInterval)
+	}
+	if err := o.clear(ctx); err != nil {
+		return "", err
+	}
+	// A cancel, a reset or a rotation may have committed during that writer turn.
+	run, ref, confirmed, err := m.confirmedGrant(ctx, o.run)
+	if err != nil || !confirmed {
+		return "", err
+	}
+	if run.Job == nil {
+		return "", errors.New("leases: run " + string(run.StageRunID) + " has no start_job")
+	}
+	if err := m.writeReference(string(run.Job.Paths.RunDir), ref); err != nil {
+		return "", err
+	}
+	return OutcomeGranted, nil
+}
+
+// confirmedGrant reads the run afresh and reports whether its grant may be handed
+// off now: this process read it in the current history, with no rescan due, the
+// current session holds it, and the run still accepts it. It returns the run and
+// the reference of the grant.
+func (m *Manager) confirmedGrant(
+	ctx context.Context,
+	runID contract.UUID,
+) (contract.HostresRun, contract.HostresLeaseRef, bool, error) {
+	var none contract.HostresLeaseRef
+	run, err := m.state.HostresRun(ctx, runID)
+	if err != nil {
+		return run, none, false, err
+	}
+	cursor, err := m.cursor(ctx)
+	if err != nil {
+		return run, none, false, err
+	}
+	kept, read := m.grantOf(runID)
+	if !read || !accepts(run) || run.Lease == nil || run.Lease.State != contract.HostresLeaseStateGranted ||
+		cursor.RescanNeeded || kept.gen != cursor.HistoryGen || run.LeaseGen != cursor.HistoryGen ||
+		kept.ref.LeaseID != run.LeaseID || kept.ref.SessionID != run.SessionID || !m.live(run.SessionID) {
+		return run, none, false, nil
+	}
+	return run, kept.ref, true, nil
 }
 
 // bind persists (current session, request id) before anything is submitted.
@@ -149,23 +212,15 @@ func (m *Manager) clearIntent(ctx context.Context, run contract.HostresRun, gen 
 }
 
 // settle handles what a start and a stop share after probing an intent.
-func (m *Manager) settle(
-	ctx context.Context,
-	o *outage,
-	run contract.HostresRun,
-	gen int,
-	err error,
-) (Outcome, error) {
+func (m *Manager) settle(ctx context.Context, o *outage, err error) (Outcome, error) {
 	switch {
 	case err == nil:
 		return "", m.recorded(ctx, o)
 	case errors.Is(err, errSessionEnded):
 		return "", nil
 	case definitive(err):
-		cleared, err := m.clearIntent(ctx, run, gen)
-		if err != nil || !cleared {
-			return "", err
-		}
+		// The intent stays: until the run records its outcome, it is what keeps a
+		// restart from submitting the rejected request in another session.
 		return m.rejected(ctx, o)
 	default:
 		return "", o.wait(ctx, err)
@@ -206,7 +261,7 @@ func (m *Manager) stopStep(
 	case !m.isReady():
 		return "", o.wait(ctx, errNoSession)
 	}
-	gen, err := m.probe(ctx, run, true)
+	gen, _, err := m.probe(ctx, run, true)
 	if errors.Is(err, errAbsent) {
 		cleared, err := m.clearIntent(ctx, run, gen)
 		if err != nil || !cleared {
@@ -214,7 +269,7 @@ func (m *Manager) stopStep(
 		}
 		return OutcomeAbsent, nil
 	}
-	return m.settle(ctx, o, run, gen, err)
+	return m.settle(ctx, o, err)
 }
 
 // abandon releases a recorded lease that its live session still holds.
@@ -236,6 +291,10 @@ func (m *Manager) abandon(ctx context.Context, o *outage, run contract.HostresRu
 	if err != nil {
 		return "", err
 	}
+	if run.Lease == nil || run.LeaseGen != cursor.HistoryGen {
+		// Only a lease read in the current history is released.
+		return "", o.wait(ctx, errUnread)
+	}
 	err = m.release(ctx, run.SessionID, run.LeaseID)
 	switch {
 	case err == nil:
@@ -244,7 +303,12 @@ func (m *Manager) abandon(ctx context.Context, o *outage, run contract.HostresRu
 		m.endSession(run.SessionID)
 		return "", nil
 	case answered(err, contractv1.ErrorCodeUnknownLease):
-		return OutcomeAbsent, m.reset(ctx, cursor.HistoryGen)
+		// A recorded lease is missing: a history loss. What is left to release is
+		// decided in the current history, not by this reply.
+		if resetErr := m.reset(ctx, cursor.HistoryGen); resetErr != nil {
+			return "", resetErr
+		}
+		return "", o.wait(ctx, err)
 	case endedOtherwise(err):
 		return OutcomeTerminal, nil
 	case definitive(err):
@@ -278,20 +342,24 @@ func (m *Manager) release(ctx context.Context, sessionID, leaseID contract.UUID)
 
 // probe asks hostres once what became of a submit intent: while its session is
 // current and submit allows, it replays the stored request (FR-10); otherwise it
-// looks the request up (FR-27). A view is written to lease.json and observed. gen
-// is the history the question was asked in.
-func (m *Manager) probe(ctx context.Context, run contract.HostresRun, submit bool) (gen int, err error) {
+// looks the request up (FR-27). A view is accepted and returned. gen is the
+// history the question was asked in.
+func (m *Manager) probe(
+	ctx context.Context,
+	run contract.HostresRun,
+	submit bool,
+) (gen int, got answer, err error) {
 	if run.Job == nil {
-		return 0, errors.New("leases: run " + string(run.StageRunID) + " has no start_job")
+		return 0, got, errors.New("leases: run " + string(run.StageRunID) + " has no start_job")
 	}
 	cursor, err := m.cursor(ctx)
 	if err != nil {
-		return 0, err
+		return 0, got, err
 	}
 	gen = cursor.HistoryGen
 	secret, release, ok := m.hold(run.SessionID)
 	if !ok {
-		return gen, errNoSecret
+		return gen, got, errNoSecret
 	}
 	defer release()
 	submit = submit && m.live(run.SessionID)
@@ -301,37 +369,19 @@ func (m *Manager) probe(ctx context.Context, run contract.HostresRun, submit boo
 		call = request{method: http.MethodGet, path: "/v1/sessions/" + string(run.SessionID) + "/lease",
 			query: url.Values{"request_id": {run.RequestID}}, secret: secret}
 	}
-	got, err := m.fetch(ctx, call)
+	got, err = m.fetch(ctx, call)
 	switch {
 	case submit && answered(err, contractv1.ErrorCodeSessionEnded):
 		m.endSession(run.SessionID)
-		return gen, errSessionEnded
+		return gen, got, errSessionEnded
 	case !submit && answered(err, contractv1.ErrorCodeUnknownLease):
-		return gen, errAbsent
+		return gen, got, errAbsent
 	case err != nil:
-		return gen, err
+		return gen, got, err
 	case got.lease.SessionID != run.SessionID || got.requestID != run.RequestID:
-		return gen, errors.New("leases: hostres answered for another request")
+		return gen, got, errors.New("leases: hostres answered for another request")
 	}
-	if err := writeReference(string(run.Job.Paths.RunDir), run, got); err != nil {
-		return gen, err
-	}
-	return gen, m.observe(ctx, run.StageRunID, gen, got.lease)
-}
-
-// writeReference writes lease.json, which precedes any unit start (G-2).
-func writeReference(runDir string, run contract.HostresRun, got answer) error {
-	raw, err := json.Marshal(contract.HostresLeaseRef{
-		SessionID: run.SessionID, RequestID: run.RequestID,
-		LeaseID: got.lease.LeaseID, Seq: got.seq, Slice: got.slice,
-	})
-	if err != nil {
-		return fmt.Errorf("leases: encode lease.json: %w", err)
-	}
-	if err := writeAtomic(filepath.Join(runDir, "lease.json"), raw); err != nil {
-		return fmt.Errorf("leases: lease.json: %w", err)
-	}
-	return nil
+	return gen, got, m.accept(ctx, run, gen, got)
 }
 
 func (m *Manager) isReady() bool {
@@ -341,41 +391,4 @@ func (m *Manager) isReady() bool {
 	default:
 		return false
 	}
-}
-
-// outage tracks how long one command has gone without a definitive answer.
-type outage struct {
-	m     *Manager
-	run   contract.UUID
-	since time.Time
-	delay time.Duration
-}
-
-// wait shows hostres_unavailable, raises hostres_unreachable once the configured
-// time has passed, and backs off. It fails only when ctx ends or the alert
-// cannot be recorded.
-func (o *outage) wait(ctx context.Context, cause error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	report(ctx, "hostres_unavailable", cause)
-	if o.since.IsZero() {
-		o.since = time.Now()
-	}
-	o.m.setWait(o.run, contract.WaitKindHostresUnavailable)
-	if time.Since(o.since) >= time.Duration(o.m.cfg.AlertAfterS)*time.Second {
-		if err := o.m.state.RaiseAlert(ctx, contract.AlertKindHostresUnreachable, string(o.run)); err != nil {
-			return err
-		}
-	}
-	o.delay = nextDelay(o.delay)
-	return pause(ctx, nil, o.delay)
-}
-
-// clear ends the outage after a definitive answer, including one left open by an
-// earlier attempt or command of the run.
-func (o *outage) clear(ctx context.Context) error {
-	o.since, o.delay = time.Time{}, 0
-	o.m.setWait(o.run, "")
-	return o.m.state.ClearAlert(ctx, contract.AlertKindHostresUnreachable, string(o.run))
 }

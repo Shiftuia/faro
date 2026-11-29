@@ -37,7 +37,21 @@ type request struct {
 	wait time.Duration
 }
 
-// refusal is an error reply of hostres. Only its code and status decide.
+// codeStatus is the HTTP status hostres.v1 pins to each code faro decides on.
+var codeStatus = map[contractv1.ErrorCode]int{
+	contractv1.ErrorCodeUnknownSession:    http.StatusNotFound,
+	contractv1.ErrorCodeUnknownLease:      http.StatusNotFound,
+	contractv1.ErrorCodeInvalidTransition: http.StatusConflict,
+	contractv1.ErrorCodeSessionEnded:      http.StatusGone,
+	contractv1.ErrorCodeCursorUnknown:     http.StatusGone,
+	contractv1.ErrorCodeLeaseReleased:     http.StatusGone,
+	contractv1.ErrorCodeLeaseExpired:      http.StatusGone,
+	contractv1.ErrorCodeLeaseCancelled:    http.StatusGone,
+	contractv1.ErrorCodeLeaseTimedOut:     http.StatusGone,
+	contractv1.ErrorCodeLeaseRevoked:      http.StatusGone,
+}
+
+// refusal is a decoded error reply of hostres. Only its code and status decide.
 type refusal struct {
 	status int
 	code   contractv1.ErrorCode
@@ -47,10 +61,11 @@ func (r *refusal) Error() string {
 	return "leases: hostres answered " + strconv.Itoa(r.status) + " " + string(r.code)
 }
 
-// answered reports whether err is the hostres error reply with this code.
+// answered reports whether err is the hostres error reply with this code under
+// the status the contract gives it.
 func answered(err error, code contractv1.ErrorCode) bool {
 	var r *refusal
-	return errors.As(err, &r) && r.code == code
+	return errors.As(err, &r) && r.code == code && r.status == codeStatus[code]
 }
 
 // definitive reports whether hostres answered that a retry cannot succeed. A
@@ -94,7 +109,7 @@ func (m *Manager) newRequest(ctx context.Context, r request) (*http.Request, err
 }
 
 // replyError returns nil for a successful answer of this contract major, a
-// *refusal for an error reply, and another error for anything else.
+// *refusal for a decoded error reply, and another error for anything else.
 func replyError(resp *http.Response) error {
 	if major, _, _ := strings.Cut(resp.Header.Get(contractHeader), "."); major != contractMajor {
 		return errors.New("leases: hostres speaks an incompatible contract major")
@@ -106,13 +121,15 @@ func replyError(resp *http.Response) error {
 	if err != nil {
 		return err
 	}
-	out := &refusal{status: resp.StatusCode}
-	if decoded, err := contractv1.DecodeLenient("error.schema.json", raw); err == nil {
-		if reply, ok := decoded.(*contractv1.ErrorReply); ok {
-			out.code = reply.Code
-		}
+	decoded, err := contractv1.DecodeLenient("error.schema.json", raw)
+	if err != nil {
+		return fmt.Errorf("leases: unreadable %d error reply: %w", resp.StatusCode, err)
 	}
-	return out
+	reply, ok := decoded.(*contractv1.ErrorReply)
+	if !ok {
+		return errors.New("leases: error.schema.json: unexpected decoded type")
+	}
+	return &refusal{status: resp.StatusCode, code: reply.Code}
 }
 
 func readReply(body io.Reader) ([]byte, error) {

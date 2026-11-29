@@ -4,8 +4,14 @@ Active decisions in Faro (**what, when, by whom, why**), newest first, 2–3 lin
 
 ## Ф3 implementation (2026-11-27–29)
 
+### D-131 `leases` decides only from confirmed, current answers (review 0030)
+- **2026-11-29 · step 7d:** A reply is confirmed when it has the status the contract gives it and a decoded body, and it counts only in the history generation it was asked in. A decision is taken from such an answer and applied only if it still holds. An unreadable reply, a missing secret, a recorded alert or a view only stored decides nothing. A refusal can end a command as `rejected`, but proves neither absence nor an ending: it completes no rescan and clears no intent.
+- **Applied:** a grant is handed off only after this process read it in the current history with no rescan due, from the current session, with the run re-checked after the alert is cleared; `lease.json` is written from that view, and no other view replaces a reference to the same lease (after a restart the handoff can take one 30 s long poll). A stop releases only a lease read in the current history; a release `404` resets the history. A rescan completes only after a pass in which every read, intent and release got a view, a confirmed `404` or a confirmed ending. A rejected intent stays until its run has ended and a rescan hears from hostres that nothing is held.
+- **Amends D-129 and D-128:** failed reads of a recorded lease (watcher or rescan) also count toward the run's `hostres_unreachable` and show `hostres_unavailable`, and an answered read clears it. A rescan raises `hostres_contract` for a refusal or a missing secret and stays due. The cursor's fenced rebind now runs on every advance and compares the observed `(instance_id, seq)`.
+- **Status:** active (step 7, branch `f3-step7`).
+
 ### D-129 `leases` raises the two hostres alerts; a stop may end `terminal`
-- **2026-11-29 · step 7c:** `leases` raises `hostres_unreachable` (a command without a definitive answer for `alert_after_s`; cleared by its next definitive answer) and `hostres_contract` (a definitive refusal), both with the stage-run id as subject, through the engine and `core/ops`. A `stop_job` that finds its lease already ending or ended, or its session no longer current, returns `terminal` without a release.
+- **2026-11-29 · step 7c (amended by D-131):** `leases` raises `hostres_unreachable` (a command without a definitive answer for `alert_after_s`; cleared by its next definitive answer) and `hostres_contract` (a definitive refusal), both with the stage-run id as subject, through the engine and `core/ops`. A `stop_job` that finds its lease already ending or ended, or its session no longer current, returns `terminal` without a release.
 - **Status:** active (step 7, branch `f3-step7`); step 13 owns clearing `hostres_contract`.
 
 ### D-128 The `leases` state port and its row types

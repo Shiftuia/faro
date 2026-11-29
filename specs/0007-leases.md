@@ -16,7 +16,8 @@ Implement the `leases` package (sessions file, session heartbeat, submit reconci
 | supervisor | One loop reads the cursor and `OpenLeases` after each local change and once a second. A new `(history_gen, rescan_needed)` pair cancels the pollers, the subscriber and the rescan of the old pair. |
 | rollback | A reply is a rollback when its `rev` is below the one stored, in the same generation, before the request was sent. |
 | alerts | `hostres_unreachable` and `hostres_contract` are keyed by stage-run id (D-129). |
-| schema | `0001_init.sql` unchanged. The cursor's instance is rebound by a second query in the advance transaction. |
+| schema | `0001_init.sql` unchanged. Every advance first runs the rebind query, fenced on the observed `(instance_id, seq)`, in its transaction. |
+| confirmed answers (7d) | One rule for handoff, release, rescan and rejection: only a confirmed, current answer decides (D-131, review 0030). |
 
 ## Acceptance Criteria
-`AC-1`–`AC-6` are defined in [`acceptance/step7/README.md`](../acceptance/step7/README.md).
+`AC-1`–`AC-6` are defined in [`acceptance/step7/README.md`](../acceptance/step7/README.md), as are the review 0030 regressions (findings 1–7, `plan/f3-07d-fix.md`).

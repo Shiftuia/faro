@@ -69,16 +69,20 @@ func (m *Manager) refresh(
 		}
 	}
 	got, err := m.read(ctx, run, query, wait)
-	if answered(err, contractv1.ErrorCodeUnknownLease) {
-		return false, m.reset(ctx, gen)
+	missing := answered(err, contractv1.ErrorCodeUnknownLease)
+	if err != nil && !missing {
+		return false, errors.Join(err, m.unreadable(ctx, run.StageRunID))
+	}
+	if missing || got.lease.Rev < stored {
+		err = m.reset(ctx, gen)
+	} else {
+		advanced = stored >= 0 && got.lease.Rev > stored
+		err = m.accept(ctx, run, gen, got)
 	}
 	if err != nil {
 		return false, err
 	}
-	if got.lease.Rev < stored {
-		return false, m.reset(ctx, gen)
-	}
-	return stored >= 0 && got.lease.Rev > stored, m.observe(ctx, run.StageRunID, gen, got.lease)
+	return advanced, m.readable(ctx, run.StageRunID)
 }
 
 // terminal reports a view that is no longer watched. A confirmed 404 is stored as
@@ -102,7 +106,8 @@ func (m *Manager) read(
 	got, err := m.fetch(ctx, request{
 		method: http.MethodGet, path: "/v1/leases/" + string(run.LeaseID), query: query, secret: secret, wait: wait,
 	})
-	if err == nil && (got.lease.LeaseID != run.LeaseID || got.lease.SessionID != run.SessionID) {
+	if err == nil && (got.lease.LeaseID != run.LeaseID || got.lease.SessionID != run.SessionID ||
+		got.requestID != run.RequestID) {
 		err = errors.New("leases: hostres answered for another lease")
 	}
 	return got, err

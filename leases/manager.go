@@ -40,6 +40,9 @@ type Manager struct {
 	// rotate holds at most one pending "the current session ended" signal.
 	rotate chan struct{}
 
+	// files serializes the writes of lease.json.
+	files sync.Mutex
+
 	// mu guards the fields below. It is never held across a call that can block.
 	mu      sync.Mutex
 	changed chan struct{}
@@ -47,6 +50,12 @@ type Manager struct {
 	dead    map[contract.UUID]bool
 	holds   map[contract.UUID]int
 	waits   map[contract.UUID]contract.WaitKind
+	// grants holds, per run, the last grant this process read and the engine kept.
+	grants map[contract.UUID]grant
+	// down is when a run's lease reads began to fail.
+	down map[contract.UUID]time.Time
+	// up marks a run whose latest lease read was answered and closed its alert.
+	up map[contract.UUID]bool
 }
 
 // New binds a manager to the durable state and the transport that reaches the
@@ -67,6 +76,9 @@ func New(state State, cfg contract.Config, transport http.RoundTripper) *Manager
 		dead:      map[contract.UUID]bool{},
 		holds:     map[contract.UUID]int{},
 		waits:     map[contract.UUID]contract.WaitKind{},
+		grants:    map[contract.UUID]grant{},
+		down:      map[contract.UUID]time.Time{},
+		up:        map[contract.UUID]bool{},
 	}
 }
 
@@ -218,11 +230,16 @@ func (m *Manager) notify() {
 }
 
 // WaitKind is the broker wait of a run whose command is being handled, empty when
-// there is none.
+// there is none. While the run's lease cannot be read, that wait is
+// hostres_unavailable.
 func (m *Manager) WaitKind(run contract.UUID) contract.WaitKind {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.waits[run]
+	kind := m.waits[run]
+	if _, down := m.down[run]; down && kind != "" {
+		return contract.WaitKindHostresUnavailable
+	}
+	return kind
 }
 
 func (m *Manager) setWait(run contract.UUID, kind contract.WaitKind) {
