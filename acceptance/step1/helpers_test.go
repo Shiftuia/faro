@@ -37,10 +37,14 @@ const (
 	hostresTypes = hostresModule + "/contractv1/types"
 	hostresEnum  = hostresModule + "/contractv1/enum"
 	// hostresPin is the hostres commit faro step 1 pins: 397845d, tagged v0.6.0 (decision D-130; before it, 9b0b43d). It
-	// carries the contractv1/types leaf and explicit null members; contracts/ are unchanged since 5c7331f.
+	// carries the contractv1/types leaf and explicit null members. The v0.6.0 re-pin changed 11 schemas (hostres
+	// D-109: free tenant names, clock_rebased and clock_monotonic removed); PIN.json sha256s were updated (D-130).
 	hostresPin = "397845db22b7d20b1702f0225838380ba3aa39a5"
 	// hostresPinTag is the release tag go.mod requires and PIN.json records for hostresPin.
 	hostresPinTag = "v0.6.0"
+	// hostresPinSum is the go.sum line for the tag: the sumdb-style content hash of the module zip, so it is
+	// machine-independent. TestVendoredEqualsPinnedModule checks the content itself.
+	hostresPinSum = hostresModule + " " + hostresPinTag + " h1:GU0Cu2xA54udSFxoOkx+bHW7lCVsp3PB4pPISW1k7lA="
 	hostresIDBase = "https://hostres.invalid/contracts/v1/"
 	faroIDPrefix  = "faro/"
 	maxErrorBytes = 256 // every decoder error message is at most this long (hostres ADR-0003 §3; review 0006)

@@ -136,39 +136,20 @@ func TestHostresModuleIsPinned(t *testing.T) {
 	i := strings.LastIndexByte(m.Version, '-')
 	pseudo := i >= 0 && m.Version[i+1:] == hostresPin[:12]
 	origin := m.Origin != nil && m.Origin.Hash == hostresPin
-	tagged := m.Version == hostresPinTag && cachedOriginHash(t, m.Version) == hostresPin
+	tagged := false
+	if m.Version == hostresPinTag {
+		for line := range strings.SplitSeq(string(readRepoFile(t, "go.sum")), "\n") {
+			if strings.TrimSpace(line) == hostresPinSum {
+				tagged = true
+			}
+		}
+		if !tagged {
+			t.Errorf("go.sum lacks the line %q", hostresPinSum)
+		}
+	}
 	if !pseudo && !origin && !tagged {
 		t.Errorf("go.mod requires hostres %s, which is not commit %s", m.Version, hostresPin[:12])
 	}
-}
-
-// cachedOriginHash returns the commit the module cache recorded for the hostres version (the Origin.Hash of its
-// download .info file), or "" if there is none. `go list -m` under GOPROXY=off omits Origin for a tagged version.
-func cachedOriginHash(t *testing.T, version string) string {
-	t.Helper()
-	out, err := exec.Command("go", "env", "GOMODCACHE").Output()
-	if err != nil {
-		t.Fatalf("go env GOMODCACHE: %v", err)
-	}
-	// Module path case-encoding: each upper-case letter becomes "!" plus its lower-case form.
-	var enc strings.Builder
-	for _, r := range hostresModule {
-		if r >= 'A' && r <= 'Z' {
-			enc.WriteByte('!')
-			r += 'a' - 'A'
-		}
-		enc.WriteRune(r)
-	}
-	info := filepath.Join(strings.TrimSpace(string(out)), "cache", "download", filepath.FromSlash(enc.String()), "@v", version+".info")
-	data, err := os.ReadFile(info)
-	if err != nil {
-		return ""
-	}
-	var v struct{ Origin struct{ Hash string } }
-	if json.Unmarshal(data, &v) != nil {
-		return ""
-	}
-	return v.Origin.Hash
 }
 
 // TestVendoredEqualsPinnedModule: contracts/hostres/v1 equals the pinned hostres module's contracts/v1, byte for
