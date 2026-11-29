@@ -420,7 +420,7 @@ func TestValidatorRetired(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(repoRoot, "scripts", "validate_contracts.py")); err == nil {
 		t.Error("scripts/validate_contracts.py still exists")
 	}
-	for _, rel := range []string{"README.md", "contracts/README.md", "AGENTS.md"} {
+	for _, rel := range []string{"README.md", "docs/SPEC.md", "AGENTS.md"} {
 		if strings.Contains(string(readRepoFile(t, rel)), "validate_contracts") {
 			t.Errorf("%s still points to validate_contracts.py", rel)
 		}

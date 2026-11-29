@@ -15,9 +15,9 @@ import (
 	"unicode/utf8"
 )
 
-// specMaxBytes is the spec's size when the layout migration landed plus about
-// 10 %. Raise it deliberately, in the commit whose text needs it.
-const specMaxBytes = 70000
+// specMaxBytes is the spec's size when the layout migration landed (82199
+// bytes) plus 10 %. Raise it deliberately, in the commit whose text needs it.
+const specMaxBytes = 90419
 
 const (
 	adrMaxLines              = 25

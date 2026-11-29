@@ -72,9 +72,9 @@ linters:
             - pkg: reflect
               desc: "NFR-6: contract types must stay free of reflect"
             - pkg: github.com/Shiftuia/hostres/contractv1
-              desc: "ADR-0005: map hostres $ids to contractv1/types, not contractv1"
+              desc: "map hostres $ids to contractv1/types, not contractv1"
             - pkg: github.com/Shiftuia/faro/contract/decode
-              desc: "ADR-0005: contract types must not import contract/decode"
+              desc: "contract types must not import contract/decode"
     exhaustive:
       default-signifies-exhaustive: false
     staticcheck:

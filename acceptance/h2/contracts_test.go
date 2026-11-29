@@ -104,7 +104,7 @@ func TestH2_AC_10_SchemaSQLParityAndStep3CarryOvers(t *testing.T) {
 	t.Run("gate generator validation", checkGateGenerator)
 	t.Run("key rule ownership", checkKeyRuleOwnership)
 	t.Run("verification 0015 exotic is registered", func(t *testing.T) {
-		register := string(repoFile(t, "docs/exotic-failures.md"))
+		register := string(repoFile(t, ".agents/skills/failure-triage/SKILL.md"))
 		for line := range strings.SplitSeq(register, "\n") {
 			if strings.HasPrefix(line, "| X-") && strings.Contains(line, "0015") && strings.Contains(line, "continue research") {
 				return

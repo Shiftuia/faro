@@ -607,7 +607,7 @@ func (o *oracle) checkCancelWins() {
 	}
 }
 
-// checkLeases is the settle rule computed from the before-state and the input (README rule 5; G-10, V-5, R-9). For an
+// checkLeases is the settle rule computed from the before-state and the input (rule 5 of the step-3 reference; R-9). For an
 // accepted lease_observed the expected stored view and generation are derived here and compared whole, and so is the
 // lease-loss stop (rule 3). Every other run, and every run under any other input, keeps its view and generation.
 func (o *oracle) checkLeases() {

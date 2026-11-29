@@ -23,6 +23,7 @@ func (b *lab) poll(n int) *call {
 		return c.req.URL.Path == leasePath(n) && c.req.URL.Query().Get("wait_s") != "" && c.req.URL.Query().Get("wait_s") != "0"
 	})
 }
+// INV-22
 func TestSSEFetchesLeaseView(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(fmt.Sprintf("failed_get_%t", fail), func(t *testing.T) {
