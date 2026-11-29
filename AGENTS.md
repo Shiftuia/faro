@@ -21,7 +21,8 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 
 ## How work is done
 - Plan of record: `~/second-brain/areas/self-hosted-services/shuffler-v2-plan.md` and its decision journal ("Журнал решений", accepted; do not re-litigate). Report a real conflict in `questions` with evidence and an alternative.
-- Each step starts from a brief with numbered `AC-n`, then a separate acceptance run, a cross-family spec-and-tests gate, then contracts, DDL and logic (ADR 0013). Prefer an existing primitive over new machinery; at most two review rounds per step (ADR 0011); audit every read/apply boundary (ADR 0010); fix by consequence and register the rare (ADR 0012).
+- A brief carries numbered `AC-n`, a kill metric and a date for the feature (NFR-10), and the spec's Invariants section (`docs/SPEC.md`, INV-1 to INV-23) whole. Every step run returns a structured JSON result: status, one acceptance entry per `AC-n` with evidence, commits, files, and `questions` with the default applied.
+- Each step starts from its brief, then a separate acceptance run, a cross-family spec-and-tests gate, then contracts, DDL and logic (ADR 0013). Prefer an existing primitive over new machinery; at most two review rounds per step (ADR 0011); audit every read/apply boundary (ADR 0010); fix by consequence and register the rare (ADR 0012).
 - Work on the step branch; commit in logical pieces; push as the step directs; never force-push.
 - A new decision that is in force and non-obvious gets an ADR (≤ 25 lines: Context, Decision, Consequences, Status) in the change commit; superseding one means a new ADR and `Superseded by NNNN` on the old.
 - Update `docs/status.md` (Next, Known defects, Not verified only) in the commit that changes the state.
