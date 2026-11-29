@@ -30,6 +30,7 @@ func (s resetCommitBoundary) ResetHostresHistory(ctx context.Context, host strin
 	}
 }
 
+// INV-21
 func TestResetCancelsPausedCommandAdmission(t *testing.T) {
 	for _, operation := range []string{"submit", "lookup", "release"} {
 		t.Run(operation, func(t *testing.T) {

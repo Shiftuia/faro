@@ -12,6 +12,7 @@ import (
 
 // AC-3. A read found a free slot before the operator write.
 // Probe claim and admission independently after each capacity change.
+// INV-14
 func TestFR23AgentSlotsDrainDown(t *testing.T) {
 	s := snapshot(t)
 	s.Config.Limits.AgentSlots = 3

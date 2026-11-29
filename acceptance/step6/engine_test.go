@@ -16,6 +16,7 @@ import (
 	"github.com/Shiftuia/faro/store"
 )
 
+// INV-9
 func TestOneTransactionPerDecision(t *testing.T) {
 	f := setup(t)
 	f.task(t, f.db, 10, "queued", "execute", "p2", nil, f.decl.Ref)
@@ -35,6 +36,7 @@ func TestOneTransactionPerDecision(t *testing.T) {
 	want(t, scalar[string](t, f.peer, "SELECT ts FROM events WHERE kind='stage_run.admitted' AND task_id=?", id(10)), "2026-11-26T00:01:01.000000000Z")
 }
 
+// INV-9
 func TestOutboxFailureRollsBackAdmission(t *testing.T) {
 	f := setup(t)
 	f.waiting(t, f.db, 10, "execute", "p2")

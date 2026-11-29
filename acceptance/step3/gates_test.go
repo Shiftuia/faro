@@ -55,6 +55,7 @@ func optionMap(opts []contract.Option) map[string]string {
 
 // TestGatesFollowGateKinds: the options, default, actors and deadline of every opened gate come from gate.v1
 // x-faro-gate-kinds and config, and every gate kind of the contract is covered.
+// INV-15
 func TestGatesFollowGateKinds(t *testing.T) {
 	kinds := gateKindsFromSchema(t)
 	for _, k := range schemaEnum(t, "common.v1.json", "$defs", "gate_kind") {

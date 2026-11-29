@@ -12,6 +12,7 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
+// INV-23
 func TestStartupChecksSchemaAtGooseVersionOne(t *testing.T) {
 	t.Run("current schema", func(t *testing.T) {
 		f := setup(t, time.Now)

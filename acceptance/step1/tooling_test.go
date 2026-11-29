@@ -282,6 +282,7 @@ var requiredOutputs = []string{"contract/types_gen.go", "contracts/wire/result.r
 // only (work-tree contents; no .git) into a temporary directory, runs `make -s contracts` there offline, and requires
 // no output at all (zero generator warnings) and contract/ and contracts/wire/ byte-identical to the tracked files:
 // no file changed, created or removed. Skipped with -short.
+// INV-5
 func TestGeneratedCodeIsCurrent(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs make contracts in a copy of the tree; skipped with -short")

@@ -12,6 +12,7 @@ import (
 	"modernc.org/sqlite"
 )
 
+// INV-21
 func TestAbandonedHistoryInputsAtWriterReservation(t *testing.T) {
 	for _, input := range []string{"reset signal", "lease reply", "SSE warning"} {
 		t.Run(input, func(t *testing.T) {

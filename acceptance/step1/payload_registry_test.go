@@ -18,6 +18,7 @@ import (
 // payload example decodes into its own type. Every file of contract/decode that names a payload kind (the literal
 // "stage_run_ended") is generated (`// Code generated ... DO NOT EDIT.`), so a wrong type argument cannot be typed
 // by hand.
+// INV-5
 func TestPayloadRegistryEqualsSchemaKinds(t *testing.T) {
 	schemas := loadSchemas(t)
 	for _, file := range []string{"event.v1.json", "command.v1.json"} {

@@ -142,6 +142,7 @@ func TestR10RetryDeadlineWithFreeAccount(t *testing.T) {
 }
 
 // AC-11 / R-8. A persisted decision gate may require a human indefinitely.
+// INV-15
 func TestFR66GateWithoutStoppingDeadline(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

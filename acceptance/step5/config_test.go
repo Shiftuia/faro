@@ -96,6 +96,7 @@ func TestConfigRejectsMissingStageRole(t *testing.T) {
 	}
 }
 
+// INV-3
 func TestConfigFailsClosed(t *testing.T) {
 	base := toml(t, t.TempDir())
 	const client = `{name = "reader", actor = {kind = "dima", id = "dima"}, may = ["read"], token_sha256 = "%s"}`

@@ -74,6 +74,7 @@ func importsOf(f *ast.File) []string {
 }
 
 // TestNoGoFileImportsRegexp: no .go file of the module, tests included, imports regexp or a package below it.
+// INV-2
 func TestNoGoFileImportsRegexp(t *testing.T) {
 	files := goFiles(t, ".", true)
 	seen := map[string]bool{}
@@ -423,6 +424,7 @@ var timeCheckCases = map[string]bool{
 // TestTimeCheckCatchesForbiddenUses: the core's time check refuses the clock, the Local zone in every form (Unix*,
 // Parse, Local, a Date or ParseInLocation without time.UTC, the method value x.Local) and a dot import, and accepts
 // pure UTC uses.
+// INV-1
 func TestTimeCheckCatchesForbiddenUses(t *testing.T) {
 	for src, flagged := range timeCheckCases {
 		f, err := parser.ParseFile(token.NewFileSet(), "x.go", src, 0)
@@ -502,6 +504,7 @@ func isTypesPackage(p string) bool {
 //     io/fs, net, database, math/rand, crypto/rand and regexp; faro core/* packages; and contract with its closure
 //     above. Its non-test files import no impure package directly and use only coreTimeSymbols of package time.
 //
+// INV-1
 func TestCoreIsPure(t *testing.T) {
 	leaf := false
 	for _, p := range goListDeps(t, "./contract") {

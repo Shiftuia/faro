@@ -118,6 +118,7 @@ func mustStoredFailure(t *testing.T, w *world, id contract.UUID, class contract.
 func dur(d time.Duration) *time.Duration { return &d }
 
 // TestRetryLadder.
+// INV-13
 func TestRetryLadder(t *testing.T) {
 	group := map[contract.FailureClass]string{
 		contract.FailureClassLimit: "limit", contract.FailureClassTransient: "transient",

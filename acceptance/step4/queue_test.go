@@ -374,6 +374,7 @@ func requireQueueError(t *testing.T, s queue.Snapshot) {
 
 // AC-4. Re-evaluate a previously claimable task after the
 // operator pauses claims. Work belonging to a running task can continue.
+// INV-14
 func TestFR76PauseStopsClaims(t *testing.T) {
 	s := snapshot(t)
 	q := candidate(1, 1, "p1")

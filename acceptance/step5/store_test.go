@@ -52,6 +52,7 @@ func TestGooseRoundTrip(t *testing.T) {
 	equal(t, count, 0)
 }
 
+// INV-10
 func TestReadTxSnapshot(t *testing.T) {
 	reader, writer := database(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -174,6 +175,7 @@ func selectStart(t *testing.T, reader, writer *sql.DB) (string, int64) {
 	return selected, seen
 }
 
+// INV-17
 func TestStaleDispatchSelection(t *testing.T) {
 	t.Run("run left starting", func(t *testing.T) {
 		reader, writer := database(t)

@@ -165,6 +165,7 @@ func jsonFilesUnder(t *testing.T, rel string) []string {
 // TestNoRegexKeyword: no JSON file anywhere under contracts/ (recursively: schemas, vendored hostres, wire copies and
 // examples) or config/ uses `pattern` or `patternProperties` (a property that happens to be named so is fine), and
 // no mapping of contracts/api.v1.yaml has such a key.
+// INV-2
 func TestNoRegexKeyword(t *testing.T) {
 	files := append(jsonFilesUnder(t, "contracts"), jsonFilesUnder(t, "config")...)
 	examples := 0

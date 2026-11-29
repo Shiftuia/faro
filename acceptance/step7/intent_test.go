@@ -112,6 +112,7 @@ func (b *lab) checkLookup(c *call, cmd contract.CommandRecord) {
 	equal(b.t, c.req.URL.Query().Get("request_id"), string(cmd.ID))
 	equal(b.t, slices.Contains(b.sessions(b.t).Retiring, session{old, secret}), true)
 }
+// INV-16, INV-19
 func TestUnboundedSubmitReplay(t *testing.T) {
 	scenario(t, func(t *testing.T, b *lab) {
 		b.useCgroups()
@@ -181,6 +182,7 @@ func (b *lab) cancelTask(cmd contract.CommandRecord) contract.CommandRecord {
 	must(b.t, err)
 	return b.claim(b.t, contract.CommandKindStopJob)
 }
+// INV-19
 func TestEndedSessionLookup(t *testing.T) {
 	for _, outcome := range []string{"grant-after-404", "terminal", "stop-after-404", "wrong-404", "stale-404", "cancel-at-404"} {
 		t.Run(outcome, func(t *testing.T) {
@@ -281,6 +283,7 @@ func TestCancelDuringSubmit(t *testing.T) {
 	})
 }
 
+// INV-16, INV-19
 func TestIntentCommitPrecedesSubmit(t *testing.T) {
 	scenario(t, func(t *testing.T, b *lab) {
 		b.start()

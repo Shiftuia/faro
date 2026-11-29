@@ -97,6 +97,7 @@ var regexLintKeys = []string{"path", "path-except", "paths", "paths-except", "te
 // TestLintConfigHasNoRegexExclusions: .golangci.yml (parsed as YAML) has no exclusion rule with a regex value: no
 // path, path-except, paths, paths-except, text or source key below `exclusions` or `issues`, and no `exclude` or
 // `exclude-rules`. The no-regex rule holds for the lint config too; an acceptance defect is fixed in acceptance, not excluded.
+// INV-2
 func TestLintConfigHasNoRegexExclusions(t *testing.T) {
 	var name string
 	var data []byte
@@ -205,6 +206,7 @@ func (w *numberWalk) walk(file, loc string, node any, rt reflect.Type) {
 // decodes into contract.Decimal, which keeps the validated literal exactly. The walk pairs each registry key's schema
 // node with the type its decoder returns for every valid document and payload example, and every number node must be
 // reached by at least one example. So a new number field becomes Decimal or fails here.
+// INV-8
 func TestNumberFieldsAreDecimal(t *testing.T) {
 	schemas, vendored := loadSchemas(t), loadVendored(t)
 	numbers := map[string]bool{}

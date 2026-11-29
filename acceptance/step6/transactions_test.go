@@ -147,6 +147,7 @@ func probe(t *testing.T, f *fixture, c raceCase, before bool) {
 	}
 }
 
+// INV-9
 func TestWriterTransactions(t *testing.T) {
 	cases := []struct {
 		name  string

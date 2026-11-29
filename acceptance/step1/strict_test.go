@@ -40,6 +40,7 @@ func under(ptr, prefix string) bool {
 }
 
 // TestUnknownMembersRejectedAtEveryDepth adds one unknown member to every object of every valid document.
+// INV-4
 func TestUnknownMembersRejectedAtEveryDepth(t *testing.T) {
 	for _, d := range validDocuments(t) {
 		t.Run(d.id, func(t *testing.T) {
@@ -64,6 +65,7 @@ func TestUnknownMembersRejectedAtEveryDepth(t *testing.T) {
 
 // TestMemberNamesAreCaseSensitive renames each member of every object to another case. encoding/json v1 matches
 // names case-insensitively; the strict decoder must not.
+// INV-4
 func TestMemberNamesAreCaseSensitive(t *testing.T) {
 	for _, d := range validDocuments(t) {
 		t.Run(d.id, func(t *testing.T) {
@@ -184,6 +186,7 @@ var enumLeaves = []struct{ file, ptr string }{
 }
 
 // TestUnknownEnumValuesRejected replaces enum values with one outside the enum.
+// INV-3
 func TestUnknownEnumValuesRejected(t *testing.T) {
 	for _, row := range enumLeaves {
 		t.Run(row.file+"#"+row.ptr, func(t *testing.T) {
@@ -298,6 +301,7 @@ func notFaroIdentity(doc, ptr string) bool { return slices.Contains(notFaroIdent
 
 // TestFaroIdentitiesAreUUIDv7: every UUIDv7 identity in every valid document is rejected when its version nibble
 // becomes 4, its variant nibble becomes c, or it is upper-cased; the members of notFaroIdentity accept a UUIDv4.
+// INV-6
 func TestFaroIdentitiesAreUUIDv7(t *testing.T) {
 	n := 0
 	for _, d := range validDocuments(t) {
@@ -386,6 +390,7 @@ func oneValidDocument(t *testing.T) document {
 
 // TestInputMustBeOneJSONObject feeds every decoder inputs that are not exactly one JSON object. Surrounding
 // whitespace is allowed.
+// INV-4
 func TestInputMustBeOneJSONObject(t *testing.T) {
 	seen := map[string]bool{}
 	for _, d := range validDocuments(t) {
@@ -408,6 +413,7 @@ func TestInputMustBeOneJSONObject(t *testing.T) {
 
 // TestDuplicateMembersRejected repeats the first member of every object of every valid document (same value),
 // which encoding/json would silently accept (last wins). One representation, no ambiguity: hostres review 0006.
+// INV-4
 func TestDuplicateMembersRejected(t *testing.T) {
 	for _, d := range validDocuments(t) {
 		t.Run(d.id, func(t *testing.T) {
@@ -451,6 +457,7 @@ func replaceFirstString(t *testing.T, d document, raw []byte) []byte {
 
 // TestInvalidTextRejected: invalid UTF-8 and unpaired UTF-16 surrogate escapes are rejected before validation
 // (encoding/json would replace them with U+FFFD).
+// INV-4
 func TestInvalidTextRejected(t *testing.T) {
 	d := oneValidDocument(t)
 	dec := decoderFor(t, d.schema)
@@ -462,6 +469,7 @@ func TestInvalidTextRejected(t *testing.T) {
 
 // TestLongNumberLiteralsRejected: a number literal longer than 32 bytes is rejected even when its value is valid
 // (here 1, spelled with 31 trailing zero decimals, at an integer member whose minimum is at most 1).
+// INV-4
 func TestLongNumberLiteralsRejected(t *testing.T) {
 	ex := exampleNamed(t, "event.task-submitted.json")
 	dec := decoderFor(t, ex.schema)
@@ -477,6 +485,7 @@ func TestLongNumberLiteralsRejected(t *testing.T) {
 
 // TestMessageSizeCap: inputs above 1 MiB are rejected, at exactly 1 MiB accepted; DecodeWithLimit can lower the
 // cap and never raise it; a limit ≤ 0 means the default.
+// INV-4
 func TestMessageSizeCap(t *testing.T) {
 	if decode.DefaultMaxMessageBytes != 1<<20 {
 		t.Fatalf("decode.DefaultMaxMessageBytes = %d, want %d", decode.DefaultMaxMessageBytes, 1<<20)
@@ -510,6 +519,7 @@ func TestMessageSizeCap(t *testing.T) {
 
 // TestErrorMessagesAreBounded: errors stay at most 256 bytes when the input carries a 100 KB member name, a 100 KB
 // string value, or thousands of violations.
+// INV-4
 func TestErrorMessagesAreBounded(t *testing.T) {
 	d := oneValidDocument(t)
 	dec := decoderFor(t, d.schema)

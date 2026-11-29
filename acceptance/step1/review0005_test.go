@@ -47,6 +47,7 @@ var exactRoundTrips = []struct{ file, ptr, value, why string }{
 
 // TestNumbersRoundTripExactly: each row decodes and re-encodes to the same exact decimal (jsonDiff compares numbers
 // as exact rationals).
+// INV-8
 func TestNumbersRoundTripExactly(t *testing.T) {
 	defaults := schemaDefaults(t)
 	for _, row := range exactRoundTrips {

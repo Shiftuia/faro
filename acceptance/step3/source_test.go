@@ -46,6 +46,7 @@ func nonTestImports(t *testing.T, rel string) map[string][]string {
 	return out
 }
 
+// INV-1
 func TestPackagesArePure(t *testing.T) {
 	for _, pkg := range []string{"core/task", "core/graph"} {
 		for file, imports := range nonTestImports(t, pkg) {

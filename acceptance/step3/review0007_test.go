@@ -346,6 +346,7 @@ func TestRule2LeaseIdentityIsFixed(t *testing.T) {
 
 // TestRule2RetryKeepsItsRoute — R3-6: a ladder retry of limit or transient, and any run that resumes a session, is
 // admitted only with its predecessor's route (cli, model, effort, account); another route or none is refused.
+// INV-13
 func TestRule2RetryKeepsItsRoute(t *testing.T) {
 	base := contract.Route{CLI: contract.CLIClaude, Model: "claude-opus-5-5", Effort: contract.EffortHigh,
 		AccountID: "claude-max", Source: contract.RouteSourceRoutingTable}
@@ -450,6 +451,7 @@ func TestRule3OwnReleaseDoesNotStop(t *testing.T) {
 
 // TestRule4NestedEnumsFailClosed — R3-12: an unknown value of any enum anywhere in the stored state (not only the
 // lifecycle states) is an error with exactly task.Output{} (checked by the oracle), whatever the input.
+// INV-3
 func TestRule4NestedEnumsFailClosed(t *testing.T) {
 	byName := map[string]fixture{}
 	for _, f := range fixtures() {
@@ -591,6 +593,7 @@ func TestRule5DecisionGateFromGateKinds(t *testing.T) {
 
 // TestRule5GateKindTableIsGenerated — R3-11 (option semantics are generated into the Go table): a generated Go file holds
 // the x-faro-gate-kinds table, and no hand-written core file spells a gate option id or effect as a string literal.
+// INV-5
 func TestRule5GateKindTableIsGenerated(t *testing.T) {
 	words := map[string]bool{}
 	for _, k := range gateKinds(t) { // the structured table (amendment 3g, R4-1)

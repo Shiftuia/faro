@@ -292,6 +292,7 @@ func TestRandomSequences(t *testing.T) {
 
 // TestDeterminism: the same script gives byte-equal outputs on every run; maps in inputs (result bodies, config
 // roles, loader files) never leak their iteration order.
+// INV-6
 func TestDeterminism(t *testing.T) {
 	for _, seed := range seeds()[:5] {
 		a, b := runScript(t, seed, 120), runScript(t, seed, 120)

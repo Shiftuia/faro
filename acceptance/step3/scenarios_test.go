@@ -149,6 +149,7 @@ func TestScenarioR2CancelWaitingDeliver(t *testing.T) {
 // TestScenarioL3ResultInGraceAfterLeaseLoss — L-3: R is stopping(lease_lost); a valid result in grace ends it
 // succeeded; in that transaction the run's commands close (the reporter done, the stop_job cancelled) and the
 // deliver run is created; T stays running.
+// INV-17
 func TestScenarioL3ResultInGraceAfterLeaseLoss(t *testing.T) {
 	w := newWorld(t)
 	r1 := w.toRunning()
@@ -173,6 +174,7 @@ func TestScenarioL3ResultInGraceAfterLeaseLoss(t *testing.T) {
 
 // TestScenarioL3bRecordedCancelWins — L-3b and variants b2–b4: once a cancel is recorded, the
 // run's end cancels the task whatever the run reports; its result or failure is stored; no successor, retry or gate.
+// INV-12
 func TestScenarioL3bRecordedCancelWins(t *testing.T) {
 	t.Run("L-3b result in grace", func(t *testing.T) {
 		w := newWorld(t)
@@ -299,6 +301,7 @@ func (j jsonRaw) MarshalJSON() ([]byte, error) { return j, nil }
 // TestScenarioR9SettleRule — R-9 and variants 9b, 9c at core level: after a history reset the first view of a
 // lease in the new gen is stored whatever its rev; a late view of the old gen is ignored; a replay is ignored; a lease
 // hostres no longer knows (unknown) stops a running run; a terminal run keeps its stored terminal view.
+// INV-22
 func TestScenarioR9SettleRule(t *testing.T) {
 	t.Run("R-9 new gen baseline", func(t *testing.T) {
 		w := newWorld(t)
