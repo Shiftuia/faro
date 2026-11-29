@@ -59,7 +59,7 @@ func requestJSON(t *testing.T, h http.Handler, path, cred, body string, status i
 		t.Fatalf("POST %s: got %d %s, want %d %s", path, w.Code, w.Body, status, code)
 	}
 	schema := "accepted"
-	if code != "" {
+	if status >= 400 {
 		schema = "error"
 	} else if path == "/v1/tasks" {
 		schema = "intake_response"
@@ -140,7 +140,9 @@ func TestUnifiedWriteReplay(t *testing.T) {
 	reordered := maps.Clone(s)
 	delete(reordered, "title")
 	wire := "{ \"title\": " + encoded(t, s["title"]) + ", " + strings.TrimPrefix(encoded(t, reordered), "{")
+	keyRead := observeEventKey(t, f)
 	c := requestJSON(t, h, "/v1/tasks", token, wire, 200, "")
+	want(t, keyRead.Load(), true)
 	want(t, c["created"], any(false))
 	for _, field := range []string{"seq", "task_id", "submit_sha256"} {
 		want(t, c[field], a[field])
@@ -156,7 +158,9 @@ func TestUnifiedWriteReplay(t *testing.T) {
 		want(t, first["replayed"], any(false))
 		want(t, scalar[string](t, f.peer, "SELECT kind||':'||actor_kind||':'||actor_id FROM events WHERE id=? AND seq=? AND idempotency_key=?", first["event_id"], first["seq"], op.key), op.kind+":randy:randy")
 		n := total(t, f, "events")
+		keyRead.Store(false)
 		again := request(t, h, op.path, token, op.body, 200, "")
+		want(t, keyRead.Load(), true)
 		want(t, again["replayed"], any(true))
 		want(t, again["event_id"], first["event_id"])
 		want(t, again["seq"], first["seq"])
@@ -255,4 +259,148 @@ func TestGateDomainErrorsKeepTheirKeys(t *testing.T) {
 	n = total(t, f, "events")
 	request(t, h, path, token, c, 409, "invalid_transition")
 	want(t, total(t, f, "events"), n)
+}
+
+func TestEndpointPermissionMatrix(t *testing.T) {
+	f := setup(t)
+	f.task(t, f.db, 10, "queued", "", "p2", nil, f.decl.Ref)
+	f.failureGate(t, 30)
+	perms := []contract.ConfigClientsElemMayElem{"submit", "answer_gates", "control"}
+	for _, perm := range perms {
+		c := f.cfg.Clients[0]
+		c.Name = contract.Key(strings.ReplaceAll(string(perm), "_", "-"))
+		c.TokenSHA256 = digest(string(perm))
+		c.May = []contract.ConfigClientsElemMayElem{perm}
+		f.cfg.Clients = append(f.cfg.Clients, c)
+	}
+	h := f.handler(f.engine(epoch, nil))
+	for _, ep := range []struct {
+		path   string
+		may    contract.ConfigClientsElemMayElem
+		body   object
+		status int
+	}{
+		{"/v1/tasks", "submit", intake(t, "only-submit"), 201},
+		{"/v1/tasks/" + id(10) + "/cancel", "control", cancelBody("only-control"), 200},
+		{"/v1/gates/" + id(330) + "/answer", "answer_gates", answer("only-answer"), 200},
+		{"/v1/switches", "control", switchBody("control-switch", "pause", 1), 200},
+	} {
+		n := total(t, f, "events")
+		for _, perm := range perms {
+			if perm != ep.may {
+				request(t, h, ep.path, string(perm), ep.body, 403, "forbidden")
+			}
+		}
+		want(t, total(t, f, "events"), n)
+		request(t, h, ep.path, string(ep.may), ep.body, ep.status, "")
+	}
+}
+
+func TestGateAndSwitchReplayIdentity(t *testing.T) {
+	f := setup(t)
+	f.failureGate(t, 30)
+	h := f.handler(f.engine(epoch, nil))
+	path := "/v1/gates/" + id(330) + "/answer"
+	g := answer("budget")
+	g["option"], g["extend_budget_s"] = "extend_budget", 600
+	missing := maps.Clone(g)
+	delete(missing, "extend_budget_s")
+	missing["idempotency_key"] = "missing-budget"
+	request(t, h, path, token, missing, 422, "schema_invalid")
+	want(t, scalar[int](t, f.peer, `SELECT count(*) FROM events i JOIN events r ON r.causation_id=i.id
+		WHERE i.idempotency_key='missing-budget' AND i.kind='gate.answered' AND r.kind='event.rejected'
+		AND json_extract(r.payload_json,'$.reason_code')='schema_invalid'`), 1)
+	request(t, h, path, token, g, 200, "")
+	nRejected := total(t, f, "events")
+	request(t, h, path, token, missing, 422, "schema_invalid")
+	want(t, total(t, f, "events"), nRejected)
+	request(t, h, path, token, answer("closed"), 409, "gate_closed")
+	n := total(t, f, "events")
+	request(t, h, path, token, answer("closed"), 409, "gate_closed")
+	request(t, h, "/v1/gates/"+id(331)+"/answer", token, g, 409, "idempotency_conflict")
+	mutated := maps.Clone(g)
+	mutated["extend_budget_s"] = 601
+	request(t, h, path, token, mutated, 409, "idempotency_conflict")
+	mutated = maps.Clone(g)
+	mutated["option"] = "retry"
+	request(t, h, path, token, mutated, 409, "idempotency_conflict")
+	// A wire-invalid repeat still fails validation before reading the key.
+	mutated["extend_budget_s"] = 59
+	request(t, h, path, token, mutated, 422, "schema_invalid")
+	want(t, total(t, f, "events"), n)
+
+	sw := switchBody("fields", "agent_slots", 1)
+	request(t, h, "/v1/switches", token, sw, 200, "")
+	n = total(t, f, "events")
+	for _, field := range []struct {
+		k string
+		v any
+	}{
+		{"kind", "pause"}, {"value", 0}, {"value", nil}, {"expires_at", minute},
+	} {
+		m := maps.Clone(sw)
+		m[field.k] = field.v
+		request(t, h, "/v1/switches", token, m, 409, "idempotency_conflict")
+	}
+	want(t, total(t, f, "events"), n)
+}
+
+func TestDeclarationIntakeRules(t *testing.T) {
+	raw := file(t, "../../config/work-types/research.json")
+	var d contract.WorkType
+	must(t, json.Unmarshal(raw, &d))
+	d.Name = "restricted"
+	d.Intake.AcceptanceMin = 2
+	d.Intake.OptionsAllowed = []contract.OptionAllowed{}
+	d.Intake.Aliases = []contract.WorkTypeIntakeAliasesElem{}
+	d.Stages[0].TaskMayAdd = []contract.OptionAllowed{}
+	d.Workspace.Many = nil
+	cfg := example[contract.Config](t, "config.example")
+	role := cfg.Roles["dev"]
+	cfg.Roles["research-only"] = role
+	role.WorkTypes = []contract.Key{"research", "restricted"}
+	cfg.Roles["dev"] = role
+	f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": raw, "restricted.json": []byte(encoded(t, d))})
+	h := f.handler(f.engine(epoch, nil))
+	s := intake(t, "correctable")
+	s["work_type"] = "restricted"
+	s["acceptance"] = []object{{"n": 1, "text": "Identify the source"}, {"n": 2, "text": "Compare the findings"}}
+	n := total(t, f, "events")
+	for _, tc := range []struct {
+		k    string
+		v    any
+		code string
+	}{
+		{"role", "research-only", "role_incompatible"},
+		{"repos", []object{{"repo_id": "hostres", "kind": "primary"}, {"repo_id": "second-brain", "kind": "extra"}}, "repo_count"},
+		{"options", object{"web": true}, "option_not_allowed"},
+		{"acceptance", []object{{"n": 1, "text": "One criterion is too few"}}, ""},
+		{"acceptance", []object{{"n": 1, "text": "First"}, {"n": 3, "text": "Missing AC-2"}}, ""},
+		{"repos", []object{{"repo_id": "hostres", "kind": "extra"}}, ""},
+	} {
+		bad := maps.Clone(s)
+		bad[tc.k] = tc.v
+		request(t, h, "/v1/tasks", token, bad, 422, tc.code)
+		want(t, total(t, f, "events"), n)
+		want(t, total(t, f, "tasks"), 0)
+	}
+	request(t, h, "/v1/tasks", token, s, 201, "")
+}
+
+func TestWebAliasHashesCallerRequest(t *testing.T) {
+	f := setup(t)
+	e := f.engine(epoch, nil)
+	h := f.handler(e)
+	s := intake(t, "implicit-web")
+	s["work_type"], s["repos"] = "research.web", []object{}
+	r := request(t, h, "/v1/tasks", token, s, 201, "")
+	want(t, r["submit_sha256"], any(string(digest(encoded(t, s)))))
+	want(t, r["work_type"].(object)["name"], any("research"))
+	replay := request(t, h, "/v1/tasks", token, s, 200, "")
+	want(t, replay["task_id"], r["task_id"])
+	s["options"] = object{"web": true}
+	request(t, h, "/v1/tasks", token, s, 409, "idempotency_conflict")
+	must(t, e.Schedule(t.Context()))
+	want(t, scalar[int](t, f.peer, `SELECT count(*) FROM outbox o, json_each(o.payload_json,'$.job.spec.agent.permissions') p
+		WHERE o.task_id=? AND o.kind='start_job' AND json_extract(o.payload_json,'$.job.workspace_kind')='dir' AND p.value='web'`, r["task_id"]), 1)
 }

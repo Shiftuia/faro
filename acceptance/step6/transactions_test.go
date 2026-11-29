@@ -6,7 +6,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/store"
 	"modernc.org/sqlite"
 )
@@ -33,7 +32,9 @@ func attempt(t *testing.T, f *fixture, c raceCase) bool {
 	}
 	must(t, err)
 	defer func() { _, _ = conn.ExecContext(t.Context(), "ROLLBACK") }()
-	c.compete(conn)
+	if c.compete != nil {
+		c.compete(conn)
+	}
 	write(t, conn, "COMMIT")
 	return true
 }
@@ -44,6 +45,32 @@ func onConnection(t *testing.T, db *sql.DB, install func(any) error) {
 	must(t, err)
 	defer func() { _ = conn.Close() }()
 	must(t, conn.Raw(install))
+}
+
+// Count transactions that commit row changes during one public writer call.
+// This also detects a split after the first successful write, regardless of
+// whether the implementation writes events, state or outbox rows first.
+func countWriteCommits(t *testing.T, db *sql.DB) *atomic.Int32 {
+	t.Helper()
+	var dirty atomic.Bool
+	var count atomic.Int32
+	onConnection(t, db, func(raw any) error {
+		hooks := raw.(sqlite.HookRegisterer)
+		hooks.RegisterPreUpdateHook(func(row sqlite.SQLitePreUpdateData) {
+			if row.DatabaseName == "main" {
+				dirty.Store(true)
+			}
+		})
+		hooks.RegisterCommitHook(func() int32 {
+			if dirty.Swap(false) {
+				count.Add(1)
+			}
+			return 0
+		})
+		hooks.RegisterRollbackHook(func() { dirty.Store(false) })
+		return nil
+	})
+	return &count
 }
 
 // SQLite reports actual row changes and transaction completion independently of
@@ -87,6 +114,10 @@ func probe(t *testing.T, f *fixture, c raceCase, before bool) {
 	var watch transactionWatch
 	if !before {
 		onConnection(t, f.db, watch.install)
+		checkReads(t, f, func(table, column string) bool {
+			return !hit && (table == "tasks" || table == "stage_runs" || table == "switches" ||
+				table == "outbox" || table == "gates" || (table == "events" && column == "idempotency_key"))
+		}, func() { watch.armed.Store(true) })
 	}
 	c.apply(func() {
 		if hit {
@@ -96,9 +127,10 @@ func probe(t *testing.T, f *fixture, c raceCase, before bool) {
 		if !before {
 			compete()
 			unprotected = committed
-			watch.armed.Store(true)
+			want(t, watch.armed.Load(), true)
 		}
 	}, before)
+	watch.armed.Store(false)
 	if !before {
 		want(t, hit, true)
 		if !committed {
@@ -125,6 +157,7 @@ func TestWriterTransactions(t *testing.T) {
 		{"FR25-vault", func(t *testing.T, f *fixture) raceCase { return admission(t, f, "vault") }},
 		{"FR23-claim", func(t *testing.T, f *fixture) raceCase { return slots(t, f, true) }},
 		{"FR23-admit", func(t *testing.T, f *fixture) raceCase { return slots(t, f, false) }},
+		{"cancel-admission", cancelAdmission}, {"same-intake-key", sameKeyIntake},
 		{"FR76-intake", pausedIntake}, {"H6-maintenance", maintenance}, {"R11-expiry", expiry},
 	}
 	for _, tc := range cases {
@@ -261,7 +294,7 @@ func pausedIntake(t *testing.T, f *fixture) raceCase {
 			want(t, scalar[int](t, f.peer, "SELECT count(*) FROM events WHERE idempotency_key='pause-race'"), expected)
 			want(t, scalar[int](t, f.peer, "SELECT count(*) FROM tasks WHERE idempotency_key='pause-race'"), expected)
 			n := total(t, f, "events")
-			keyRead := observeEventKey(t, f.db)
+			keyRead := observeEventKey(t, f)
 			r := request(t, h, "/v1/tasks", token, s, 200, "")
 			want(t, keyRead.Load(), true)
 			want(t, r["task_id"], old["task_id"])
@@ -283,29 +316,35 @@ func pausedIntake(t *testing.T, f *fixture) raceCase {
 		}}
 }
 
-// Observe the durable event lookup on the writer's only connection while an
-// accepted intake is replayed under pause. The authorizer permits every read.
-func observeEventKey(t *testing.T, db *sql.DB) *atomic.Bool {
+// The authorizer runs when SQLite prepares the decision read, independently
+// of afterRead. A zero-timeout peer reservation must already be busy.
+func checkReads(t *testing.T, f *fixture, match func(table, column string) bool, observed func()) {
 	t.Helper()
-	seen := new(atomic.Bool)
-	onConnection(t, db, func(raw any) error {
-		return raw.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(func(action sqlite.AuthorizerActionCode, table, column, _, _ string) sqlite.AuthorizerReturnCode {
-			if action == sqlite.AuthRead && table == "events" && column == "idempotency_key" {
-				seen.Store(true)
+	onConnection(t, f.db, func(raw any) error {
+		return raw.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(func(action sqlite.AuthorizerActionCode, table, column, db, _ string) sqlite.AuthorizerReturnCode {
+			if action == sqlite.AuthRead && (db == "main" || db == "") && match(table, column) {
+				observed()
+				if attempt(t, f, raceCase{}) {
+					t.Errorf("writer reservation missing at SQLite read of %s.%s", table, column)
+				}
 			}
 			return sqlite.AuthorizerOK
 		})
 	})
+}
+
+func observeEventKey(t *testing.T, f *fixture) *atomic.Bool {
+	t.Helper()
+	seen := new(atomic.Bool)
+	checkReads(t, f, func(table, column string) bool {
+		return table == "events" && column == "idempotency_key"
+	}, func() { seen.Store(true) })
 	return seen
 }
 
 func maintenance(t *testing.T, f *fixture) raceCase {
 	f.maint(t, 80, "dispatched", 1)
-	r := example[contract.EventRecord](t, "event.command-finished-gc")
-	cid := contract.UUID(id(80))
-	r.CausationID = &cid
-	r.Payload["command_id"] = cid
-	r.Ts = minute
+	r := gcReport(t, 80)
 	return raceCase{
 		compete: func(conn *sql.Conn) {
 			q := store.New(conn)
@@ -351,4 +390,65 @@ func expiry(t *testing.T, f *fixture) raceCase {
   AND json_extract(payload_json,'$.expires_set_seq')=(SELECT seq FROM events WHERE id=?) AND seq<(SELECT seq FROM events WHERE id=?)`, id(1050), id(1051)), expected)
 			want(t, scalar[int](t, f.peer, "SELECT count(*) FROM outbox WHERE kind='send_notification'"), expected)
 		}}
+}
+
+func cancelAdmission(t *testing.T, f *fixture) raceCase {
+	f.waiting(t, f.db, 10, "execute", "p2")
+	peer := *f
+	peer.db = f.peer
+	return raceCase{
+		afterCommit: func() {
+			request(t, peer.handler(peer.engine(minute, nil)), "/v1/tasks/"+id(10)+"/cancel", token, cancelBody("cancel-race"), 200, "")
+		},
+		apply: func(h func(), _ bool) { must(t, f.engine(minute, h).Schedule(t.Context())) },
+		verify: func(first bool) {
+			if first {
+				want(t, scalar[string](t, f.peer, "SELECT state FROM tasks WHERE id=?", id(10)), "cancelled")
+				want(t, scalar[string](t, f.peer, "SELECT state FROM stage_runs WHERE id=? AND stop_cause='cancel'", id(210)), "stopped")
+				want(t, total(t, f, "outbox"), 0)
+				want(t, scalar[int](t, f.peer, "SELECT count(*) FROM events WHERE kind='stage_run.admitted'"), 0)
+				return
+			}
+			want(t, scalar[string](t, f.peer, "SELECT state FROM stage_runs WHERE id=? AND stop_cause='cancel'", id(210)), "stopping")
+			want(t, scalar[int](t, f.peer, `SELECT count(*) FROM events a JOIN events c ON c.task_id=a.task_id
+				JOIN outbox start ON start.caused_by_event=a.id JOIN outbox stop ON stop.caused_by_event=c.id
+				WHERE a.task_id=? AND a.kind='stage_run.admitted' AND c.kind='task.cancelled' AND a.seq<c.seq
+				AND start.kind='start_job' AND stop.kind='stop_job' AND start.stage_run_id=stop.stage_run_id`, id(10)), 1)
+		},
+	}
+}
+
+func sameKeyIntake(t *testing.T, f *fixture) raceCase {
+	a := intake(t, "same-key")
+	b := intake(t, "same-key")
+	b["title"] = "Second writer's request"
+	peer := *f
+	peer.db = f.peer
+	// The competitor enters the HTTP handler after winning the peer reservation.
+	// In the other order it can only enter after the first HTTP write commits.
+	peerStatus, peerCode := 201, ""
+	return raceCase{
+		afterCommit: func() {
+			request(t, peer.handler(peer.engine(minute, nil)), "/v1/tasks", token, b, peerStatus, peerCode)
+		},
+		apply: func(h func(), first bool) {
+			status, code := 201, ""
+			if first {
+				status, code = 409, "idempotency_conflict"
+			}
+			peerStatus, peerCode = 409, "idempotency_conflict"
+			request(t, f.handler(f.engine(minute, h)), "/v1/tasks", token, a, status, code)
+		},
+		verify: func(first bool) {
+			winner := a
+			if first {
+				winner = b
+			}
+			want(t, total(t, f, "tasks"), 1)
+			want(t, scalar[string](t, f.peer, "SELECT title FROM tasks"), winner["title"].(string))
+			want(t, scalar[int](t, f.peer, "SELECT count(*) FROM events WHERE idempotency_key='same-key'"), 1)
+			reply := request(t, f.handler(f.engine(minute, nil)), "/v1/tasks", token, winner, 200, "")
+			want(t, reply["created"], any(false))
+		},
+	}
 }

@@ -110,25 +110,41 @@ func digest(s string) contract.SHA256 {
 
 func setup(t *testing.T) *fixture {
 	t.Helper()
+	return setupWithDeclarations(t, example[contract.Config](t, "config.example"), map[string][]byte{
+		"research.json": file(t, "../../config/work-types/research.json"),
+	})
+}
+
+func setupWithDeclarations(t *testing.T, cfg contract.Config, files map[string][]byte) *fixture {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "faro.db")
-	f := &fixture{db: pool(t, path), peer: pool(t, path), cfg: example[contract.Config](t, "config.example")}
+	f := &fixture{db: pool(t, path), peer: pool(t, path), cfg: cfg}
 	write(t, f.db, "PRAGMA journal_mode=WAL")
 	must(t, store.MigrateUp(t.Context(), f.db))
 	f.cfg.WorkTypesDir = contract.AbsPath(filepath.Join(t.TempDir(), "declarations"))
 	must(t, os.Mkdir(string(f.cfg.WorkTypesDir), 0700))
-	raw := file(t, "../../config/work-types/research.json")
-	must(t, os.WriteFile(filepath.Join(string(f.cfg.WorkTypesDir), "research.json"), raw, 0600))
-	ds, e := worktype.Load(map[string][]byte{"research.json": raw})
+	for name, raw := range files {
+		must(t, os.WriteFile(filepath.Join(string(f.cfg.WorkTypesDir), name), raw, 0600))
+	}
+	ds, e := worktype.Load(files)
 	must(t, e)
-	f.decl = ds[0]
+	var refs []contract.WorkTypeRef
+	for _, d := range ds {
+		refs = append(refs, d.Ref)
+		if d.Ref.Name == "research" {
+			f.decl = d
+		}
+	}
 	f.cfg.Clients[0].TokenSHA256 = digest(token)
 	f.cfg.Routing.Accounts[0].MaxConcurrent = 1
 	payload := example[contract.EventRecord](t, "event.config-applied").Payload
-	payload["work_types"] = []contract.WorkTypeRef{f.decl.Ref}
+	payload["work_types"] = refs
 	payload["config"] = f.cfg
 	payload["config_sha256"] = digest(encoded(t, f.cfg))
 	write(t, f.db, "INSERT INTO events(id,ts,kind,actor_kind,actor_id,payload_json) VALUES(?,?,'config.applied','system','engine',?)", id(1), epoch, encoded(t, payload))
-	f.pin(t, f.db, f.decl)
+	for _, d := range ds {
+		f.pin(t, f.db, d)
+	}
 	return f
 }
 

@@ -2,10 +2,12 @@ package step6_test
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/dispatch"
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/store"
@@ -16,7 +18,19 @@ type sendFunc = func(contract.CommandRecord, int64) error
 
 func (f *fixture) dispatch(t *testing.T, claim claimFunc, send sendFunc) {
 	t.Helper()
-	must(t, dispatch.Once(t.Context(), f.db, minute, 1, claim, send))
+	must(t, dispatch.Once(t.Context(), f.db, minute, 1, claim, func(c contract.CommandRecord, attempt int64) error {
+		wire := encoded(t, c)
+		_, err := decode.Decode("faro/command.v1", []byte(wire))
+		must(t, err)
+		stored := scalar[string](t, f.peer, `SELECT json_object('schema','faro.command.v1','id',id,'seq',seq,
+			'kind',kind,'created_at',created_at,'not_before',not_before,'task_id',task_id,'stage_run_id',stage_run_id,
+			'caused_by_event',caused_by_event,'payload',json(payload_json)) FROM outbox WHERE id=? AND state='dispatched' AND attempts=?`, c.ID, attempt)
+		var got, expected object
+		must(t, json.Unmarshal([]byte(wire), &got))
+		must(t, json.Unmarshal([]byte(stored), &expected))
+		want(t, encoded(t, got), encoded(t, expected))
+		return send(c, attempt)
+	}))
 }
 
 func (f *fixture) start(t *testing.T) (*engine.Engine, string) {
@@ -107,18 +121,10 @@ func TestSupersededStartReport(t *testing.T) {
 	n, err := e.ClaimCommandAttempt(t.Context(), cmd, 1, minute)
 	must(t, err)
 	want(t, n, int64(1))
-	r := example[contract.EventRecord](t, "event.stage-run-started")
-	taskID, runID, commandID := contract.UUID(id(10)), contract.UUID(id(210)), contract.UUID(cmd)
-	r.TaskID = &taskID
-	r.StageRunID = &runID
-	r.CausationID = &commandID
-	hexRun := strings.ReplaceAll(string(runID), "-", "")
-	r.Payload["unit"] = "faro-R" + hexRun + ".service"
-	r.Payload["run_dir"] = "runs/" + hexRun
-	r.Payload["workspace_path"] = string(f.cfg.Server.WorkspaceRoot) + "/" + hexRun
+	runID := contract.UUID(id(210))
+	r := startedReport(t, f, contract.UUID(id(10)), runID, contract.UUID(cmd))
 	before, err := store.New(f.peer).GetStageRun(t.Context(), string(runID))
 	must(t, err)
-	r.Payload["hostres_lease"].(map[string]any)["request_id"] = cmd
 	must(t, e.Submit(t.Context(), r))
 	want(t, scalar[int](t, f.peer, `SELECT count(*) FROM events WHERE kind='event.rejected' AND json_extract(payload_json,'$.reason_code')='stale_attempt' AND json_extract(payload_json,'$.rejected_kind')='stage_run.started'`), 1)
 	after, err := store.New(f.peer).GetStageRun(t.Context(), string(runID))
@@ -130,4 +136,86 @@ func TestSupersededStartReport(t *testing.T) {
 	r.CausationAttempt = &current
 	must(t, e.Submit(t.Context(), r))
 	want(t, scalar[string](t, f.peer, "SELECT state FROM stage_runs WHERE id=?", id(210)), "running")
+}
+
+func startedReport(t *testing.T, f *fixture, taskID, runID, commandID contract.UUID) contract.EventRecord {
+	t.Helper()
+	r := example[contract.EventRecord](t, "event.stage-run-started")
+	r.Ts = minute
+	r.TaskID = &taskID
+	r.StageRunID = &runID
+	r.CausationID = &commandID
+	hexRun := strings.ReplaceAll(string(runID), "-", "")
+	r.Payload["unit"] = "faro-R" + hexRun + ".service"
+	r.Payload["run_dir"] = "runs/" + hexRun
+	r.Payload["workspace_path"] = string(f.cfg.Server.WorkspaceRoot) + "/" + hexRun
+	r.Payload["hostres_lease"].(object)["request_id"] = string(commandID)
+	return r
+}
+
+func gcReport(t *testing.T, n int) contract.EventRecord {
+	t.Helper()
+	r := example[contract.EventRecord](t, "event.command-finished-gc")
+	cid := contract.UUID(id(n))
+	r.CausationID = &cid
+	r.Payload["command_id"] = cid
+	r.Ts = minute
+	return r
+}
+
+func TestFailedMaintenanceAndDuplicateReport(t *testing.T) {
+	f := setup(t)
+	f.maint(t, 80, "dispatched", 1)
+	e := f.engine(minute, nil)
+	r := gcReport(t, 80)
+	r.Payload["ok"], r.Payload["result"] = false, nil
+	r.Payload["error"] = object{"code": "unavailable", "retryable": true, "detail": "backup disk offline"}
+	must(t, e.Submit(t.Context(), r))
+	want(t, scalar[int](t, f.peer, `SELECT count(*) FROM outbox o JOIN events e ON e.id=o.result_event_id
+		JOIN outbox next ON next.caused_by_event=e.id WHERE o.id=? AND o.state='failed' AND e.kind='command.finished'
+		AND e.causation_id=o.id AND e.causation_attempt=o.attempts AND json_extract(e.payload_json,'$.ok')=0
+		AND next.kind=o.kind AND next.state='pending' AND json_extract(next.payload_json,'$.kind')='gc'
+		AND json_extract(next.payload_json,'$.trigger')='schedule' AND next.not_before=?`, id(80), "2026-11-26T01:01:00.000000000Z"), 1)
+	events, commands := total(t, f, "events"), total(t, f, "outbox")
+	// Replay identity is the command/kind/attempt, even in a fresh envelope.
+	r.ID = contract.UUID(id(888))
+	must(t, f.engine(minute, nil).Submit(t.Context(), r))
+	want(t, total(t, f, "events"), events)
+	want(t, total(t, f, "outbox"), commands)
+}
+
+func TestMismatchedCommandReport(t *testing.T) {
+	for _, mismatch := range []string{"command-id", "command-kind", "stage-run"} {
+		t.Run(mismatch, func(t *testing.T) {
+			f := setup(t)
+			e, cmd := f.start(t)
+			n, err := e.ClaimCommandAttempt(t.Context(), cmd, 0, minute)
+			must(t, err)
+			want(t, n, int64(1))
+			f.maint(t, 80, "dispatched", 1)
+			r := gcReport(t, 80)
+			switch mismatch {
+			case "command-id":
+				r.Payload["command_id"] = cmd
+			case "command-kind":
+				r.Payload["kind"] = "send_notification"
+				r.Payload["result"] = object{"adapter": "discord", "message_ref": nil}
+			case "stage-run":
+				// The reported run really exists but belongs to a different command.
+				f.cfg.Routing.Accounts[0].MaxConcurrent = 2
+				f.waiting(t, f.db, 20, "execute", "p2")
+				must(t, f.engine(minute, nil).Schedule(t.Context()))
+				r = startedReport(t, f, contract.UUID(id(20)), contract.UUID(id(220)), contract.UUID(cmd))
+			}
+			commands := total(t, f, "outbox")
+			// Domain rejection or an error at validation both fence the write.
+			err = e.Submit(t.Context(), r)
+			if err == nil {
+				want(t, scalar[int](t, f.peer, "SELECT count(*) FROM events WHERE kind='event.rejected' AND json_extract(payload_json,'$.rejected_kind')=?", r.Kind), 1)
+			}
+			want(t, total(t, f, "outbox"), commands)
+			want(t, scalar[int](t, f.peer, "SELECT count(*) FROM outbox WHERE id IN (?,?) AND state='dispatched' AND attempts=1 AND result_event_id IS NULL", cmd, id(80)), 2)
+			want(t, scalar[int](t, f.peer, "SELECT count(*) FROM stage_runs WHERE state='running' OR started_at IS NOT NULL"), 0)
+		})
+	}
 }

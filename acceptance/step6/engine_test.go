@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -137,4 +138,78 @@ func TestElapsedRetrySleepsUntilGate(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestCommitWakesIdleRun(t *testing.T) {
+	f := setup(t)
+	// Keep Run asleep on a known future deadline; submit to the same engine.
+	f.failureGate(t, 30)
+	want(t, total(t, f, "outbox"), 0)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		start := time.Now()
+		now := func() time.Time { return instant(minute).Add(time.Since(start)) }
+		var reads atomic.Int32
+		e := engine.New(f.db, f.cfg, commitSHA(), now, func() {
+			if reads.Add(1) > 12 {
+				cancel()
+			}
+		})
+		done := make(chan error, 1)
+		go func() { done <- e.Run(ctx) }()
+		synctest.Wait()
+		if reads.Load() == 0 || ctx.Err() != nil {
+			t.Fatal("Run did not reach its idle wait")
+		}
+		reply := request(t, f.handler(e), "/v1/tasks", token, intake(t, "wake"), 201, "")
+		synctest.Wait()
+		want(t, time.Since(start), time.Duration(0))
+		want(t, scalar[int](t, f.peer, `SELECT count(*) FROM outbox WHERE kind='start_job' AND task_id=? AND state='pending'`, reply["task_id"]), 1)
+		want(t, scalar[string](t, f.peer, "SELECT state FROM gates WHERE id=?", id(330)), "open")
+		cancel()
+		if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestStartupRejectsDisabledPinnedAccount(t *testing.T) {
+	f := setup(t)
+	f.waiting(t, f.db, 10, "retry", "p2")
+	spare := f.cfg.Routing.Accounts[0]
+	spare.ID = "spare"
+	spare.CredentialHome = "/accounts/spare"
+	f.cfg.Routing.Accounts = append(f.cfg.Routing.Accounts, spare)
+	f.cfg.Routing.Accounts[0].Enabled = false
+	err := f.engine(minute, nil).Startup(t.Context())
+	if err == nil || !strings.Contains(err.Error(), id(210)) {
+		t.Fatalf("expected startup conflict naming waiting retry %s, got %v", id(210), err)
+	}
+	f.cfg.Routing.Accounts[0].Enabled = true
+	must(t, f.engine(minute, nil).Startup(t.Context()))
+}
+
+func TestHTTPCancelRollsBack(t *testing.T) {
+	f := setup(t)
+	e, cmd := f.start(t)
+	h := f.handler(e)
+	path := "/v1/tasks/" + id(10) + "/cancel"
+	body := cancelBody("retry-after-rollback")
+	events, outbox := total(t, f, "events"), total(t, f, "outbox")
+	write(t, f.db, `CREATE TRIGGER fail_stop BEFORE INSERT ON outbox WHEN NEW.kind='stop_job'
+		BEGIN SELECT raise(ABORT,'injected stop failure'); END`)
+	commits := countWriteCommits(t, f.db)
+	request(t, h, path, token, body, 500, "internal")
+	want(t, commits.Load(), int32(0))
+	want(t, total(t, f, "events"), events)
+	want(t, total(t, f, "outbox"), outbox)
+	want(t, scalar[string](t, f.peer, "SELECT state FROM outbox WHERE id=?", cmd), "pending")
+	want(t, scalar[int](t, f.peer, `SELECT count(*) FROM stage_runs r JOIN tasks t ON t.id=r.task_id
+		WHERE r.id=? AND r.state='starting' AND r.stop_cause IS NULL AND t.state='running' AND t.pending_intent IS NULL`, id(210)), 1)
+	write(t, f.db, "DROP TRIGGER fail_stop")
+	reply := request(t, h, path, token, body, 200, "")
+	want(t, commits.Load(), int32(1))
+	want(t, reply["replayed"], any(false))
+	want(t, scalar[int](t, f.peer, "SELECT count(*) FROM outbox WHERE kind='stop_job' AND caused_by_event=?", reply["event_id"]), 1)
 }
