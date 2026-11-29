@@ -34,7 +34,7 @@ The rules are in `docs/SPEC.md` ("Write path and scheduler", INV-9, INV-11, INV-
 - `dispatch.Once` selects due `pending` rows and calls the writer's claim with the seen attempt; only a claim that affected one row hands the command to its adapter. From step 8, dispatching a `stop_job` must also cancel the run's in-flight `start_job` context (not built yet).
 
 ## Known gaps
-K-1 and K-2 in `docs/status.md`; no `cmd/faro` process, peer auth or config application exists yet.
+K-2 in `docs/status.md`; no `cmd/faro` process, peer auth or config application exists yet.
 
 ## Tests
 `acceptance/step6/` (writer transactions in both commit orders, wake-up under `testing/synctest`, write API replay matrix), `acceptance/step4/` (pure evaluator), `engine/*_test.go`. See the acceptance-tests skill for the pinned probes.

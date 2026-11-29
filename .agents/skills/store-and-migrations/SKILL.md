@@ -24,7 +24,7 @@ The rules are in `docs/SPEC.md` ("SQLite store and ownership", INV-7, INV-8, INV
 - `OpenLeases` and the partial index `stage_runs_open_lease` must keep the same predicate.
 
 ## Changing a query
-- Edit `db/queries/*.sql`, then run `sqlc generate` (sqlc v1.31.1, `sqlc.yaml`). Keep query comments ASCII-only in `queue.sql`, qualify columns where sqlc would otherwise mis-infer, and cast where it would emit `interface{}`. sqlc copies each `-- ` comment line into the generated Go as `// `, so the comment rules of `AGENTS.md` apply to query comments too. If sqlc cannot run in your environment, mirror the edit line for line in `store/internal/sqlcgen` and say so in the step result.
+- Edit `db/queries/*.sql`, then run `sqlc generate` (sqlc v1.31.1, `sqlc.yaml`). Keep query comments ASCII-only in `queue.sql`, qualify columns where sqlc would otherwise mis-infer, and cast where it would emit `interface{}`. sqlc copies each `-- ` comment line into the generated Go as `// `, so the comment rules of `AGENTS.md` apply to query comments too. Never edit `store/internal/sqlcgen` by hand: if sqlc cannot run in your environment, stop and report it in the step result's `questions`.
 - Add a `store` wrapper for every new query; every timestamp parameter goes through `CanonicalTS` (a test follows the calls). Keep the generated handle private.
 - A timestamp-comparing query is one of the nine named in the spec; adding one means adding it to the codec tests.
 

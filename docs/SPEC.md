@@ -304,7 +304,7 @@ A pinned `limit` or `transient` retry inspects `attempt - 1` only; a session res
 - **NFR-5** Transitions are idempotent by event id, command id + attempt, `(history_gen, rev)`, SHA or boot id; never by time window or id order.
 - **NFR-6** The pure core rule (INV-1), enforced by depguard, forbidigo and `go list -deps` tests.
 - **NFR-7** `exhaustive` (`default-signifies-exhaustive: false`) passes on every state and kind switch.
-- **NFR-8** Tests are deterministic (fake clock, id source, CLI, hostres, git remote); real processes only under build tag `realproc`; every git-creating test isolates git (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, empty `core.hooksPath`).
+- **NFR-8** Tests are deterministic (fake clock, id source, CLI, hostres, git remote); real workloads and real systemd (agent CLIs, transient units, a real broker) only under build tag `realproc`, while ordinary tests may run `git` and local tooling; every git-creating test isolates git (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, empty `core.hooksPath`).
 - **NFR-9** Only the Faro daemon writes the DB; a second writer fails to start (exclusive lock file).
 - **NFR-10** Size budget: at most 2000 lines per package and 80 lines per function.
 - **NFR-11** `kill -9` of Faro at any point never duplicates a state-mutating side effect and never kills a running agent (intent → probe → one event); Discord notifications are the at-least-once exception.
