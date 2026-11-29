@@ -10,6 +10,23 @@ import (
 	"database/sql"
 )
 
+const clearAlert = `-- name: ClearAlert :execrows
+UPDATE alerts SET cleared_event_id = ?1 WHERE id = ?2 AND cleared_event_id IS NULL
+`
+
+type ClearAlertParams struct {
+	ClearedEventID sql.NullString
+	ID             string
+}
+
+func (q *Queries) ClearAlert(ctx context.Context, arg ClearAlertParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, clearAlert, arg.ClearedEventID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const eventPayload = `-- name: EventPayload :one
 SELECT payload_json FROM events WHERE id = ?1
 `
@@ -86,6 +103,81 @@ func (q *Queries) GetCommand(ctx context.Context, id string) (GetCommandRow, err
 		&i.PayloadJson,
 	)
 	return i, err
+}
+
+const hostresRun = `-- name: HostresRun :one
+SELECT s.id, s.task_id, s.state, s.hostres_session_id, s.hostres_request_id, s.hostres_lease_id, s.lease_json,
+       s.lease_gen, o.payload_json AS start_payload_json,
+       EXISTS (SELECT 1 FROM outbox x WHERE x.stage_run_id = s.id AND x.kind = 'stop_job') AS stop_requested
+FROM stage_runs s LEFT JOIN outbox o ON o.stage_run_id = s.id AND o.kind = 'start_job'
+WHERE s.id = ?1
+`
+
+type HostresRunRow struct {
+	ID               string
+	TaskID           string
+	State            string
+	HostresSessionID sql.NullString
+	HostresRequestID sql.NullString
+	HostresLeaseID   sql.NullString
+	LeaseJson        sql.NullString
+	LeaseGen         sql.NullInt64
+	StartPayloadJson sql.NullString
+	StopRequested    bool
+}
+
+// Step 7: one run's hostres identity and stored view, its start_job payload, and whether a stop was requested.
+func (q *Queries) HostresRun(ctx context.Context, id string) (HostresRunRow, error) {
+	row := q.db.QueryRowContext(ctx, hostresRun, id)
+	var i HostresRunRow
+	err := row.Scan(
+		&i.ID,
+		&i.TaskID,
+		&i.State,
+		&i.HostresSessionID,
+		&i.HostresRequestID,
+		&i.HostresLeaseID,
+		&i.LeaseJson,
+		&i.LeaseGen,
+		&i.StartPayloadJson,
+		&i.StopRequested,
+	)
+	return i, err
+}
+
+const hostresRunByLease = `-- name: HostresRunByLease :one
+SELECT id FROM stage_runs WHERE hostres_lease_id = ?1 ORDER BY created_seq DESC LIMIT 1
+`
+
+func (q *Queries) HostresRunByLease(ctx context.Context, leaseID sql.NullString) (string, error) {
+	row := q.db.QueryRowContext(ctx, hostresRunByLease, leaseID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertAlert = `-- name: InsertAlert :exec
+INSERT INTO alerts (id, kind, subject, severity, raised_event_id)
+VALUES (?1, ?2, ?3, ?4, ?5)
+`
+
+type InsertAlertParams struct {
+	ID            string
+	Kind          string
+	Subject       string
+	Severity      string
+	RaisedEventID string
+}
+
+func (q *Queries) InsertAlert(ctx context.Context, arg InsertAlertParams) error {
+	_, err := q.db.ExecContext(ctx, insertAlert,
+		arg.ID,
+		arg.Kind,
+		arg.Subject,
+		arg.Severity,
+		arg.RaisedEventID,
+	)
+	return err
 }
 
 const insertCommand = `-- name: InsertCommand :exec
@@ -422,6 +514,91 @@ func (q *Queries) LatestConfigApplied(ctx context.Context) (string, error) {
 	return payload_json, err
 }
 
+const rebindHostresInstance = `-- name: RebindHostresInstance :execrows
+UPDATE hostres_cursor
+SET instance_id = ?1
+WHERE host_id = ?2
+  AND history_gen = ?3
+  AND instance_id = ?4
+`
+
+type RebindHostresInstanceParams struct {
+	InstanceID         string
+	HostID             string
+	HistoryGen         int64
+	PreviousInstanceID string
+}
+
+// G-13: a restarted daemon writes later events under a new instance. Runs in the AdvanceHostresCursor transaction,
+// fenced on the instance the subscriber observed.
+func (q *Queries) RebindHostresInstance(ctx context.Context, arg RebindHostresInstanceParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, rebindHostresInstance,
+		arg.InstanceID,
+		arg.HostID,
+		arg.HistoryGen,
+		arg.PreviousInstanceID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const referencedHostresSessions = `-- name: ReferencedHostresSessions :many
+SELECT DISTINCT s.hostres_session_id FROM stage_runs s
+WHERE s.hostres_session_id IS NOT NULL
+  AND ((s.hostres_request_id IS NOT NULL AND s.hostres_lease_id IS NULL)
+    OR (s.hostres_lease_id IS NOT NULL
+        AND (s.lease_json IS NULL OR json_extract(s.lease_json, '$.state') IN ('queued', 'granted', 'draining'))) -- enum: local
+    OR EXISTS (SELECT 1 FROM hostres_cursor c WHERE c.rescan_needed = 1 AND s.lease_gen < c.history_gen))
+`
+
+// FR-108: sessions whose secret is still needed: an unreconciled intent, an open lease (the OpenLeases predicate), or
+// a view not yet re-read in the history being rescanned.
+func (q *Queries) ReferencedHostresSessions(ctx context.Context) ([]sql.NullString, error) {
+	rows, err := q.db.QueryContext(ctx, referencedHostresSessions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []sql.NullString{}
+	for rows.Next() {
+		var hostres_session_id sql.NullString
+		if err := rows.Scan(&hostres_session_id); err != nil {
+			return nil, err
+		}
+		items = append(items, hostres_session_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setHostresIntent = `-- name: SetHostresIntent :execrows
+UPDATE stage_runs
+SET hostres_session_id = ?1, hostres_request_id = ?2
+WHERE id = ?3 AND hostres_lease_id IS NULL
+`
+
+type SetHostresIntentParams struct {
+	SessionID sql.NullString
+	RequestID sql.NullString
+	ID        string
+}
+
+// FR-99: binds, rebinds or clears the submit intent of a run with no recorded lease.
+func (q *Queries) SetHostresIntent(ctx context.Context, arg SetHostresIntentParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setHostresIntent, arg.SessionID, arg.RequestID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setStageRunProcess = `-- name: SetStageRunProcess :execrows
 UPDATE stage_runs
 SET pid = ?1, pid_start_time = ?2, boot_id = ?3
@@ -463,6 +640,34 @@ func (q *Queries) SupersedeSwitch(ctx context.Context, arg SupersedeSwitchParams
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const unresolvedHostresRuns = `-- name: UnresolvedHostresRuns :many
+SELECT id FROM stage_runs WHERE hostres_request_id IS NOT NULL AND hostres_lease_id IS NULL ORDER BY created_seq
+`
+
+// FR-108: persisted submit intents whose lease is not yet recorded.
+func (q *Queries) UnresolvedHostresRuns(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, unresolvedHostresRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateGate = `-- name: UpdateGate :execrows

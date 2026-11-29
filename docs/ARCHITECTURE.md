@@ -23,7 +23,7 @@ Ports-and-adapters layout with a pure core. `go-arch-lint` enforces package edge
 | `runner` | `claude` adapter: argv, stream decode, repair turn, terminal classification | `contract`, `clock`, `sysexec` |
 | `roles` | `role.yaml` at `config.applied` commit + `[roles.<id>]` bridge → prompt bytes | `contract` |
 | `workspace`, `vault` | Read-only worktrees (`dir`, `ro-main`, `ro-main-set`); vault `deliver` lane (`worktree`) | `contract`, `gitx`, `clock` |
-| `leases` | `hostres.v1` client over pinned contract: `sessions_file`, `reconcileIntent`, watcher, history reset, SSE subscriber | `contract`, `clock` |
+| `leases` | `hostres.v1` client over pinned contract: `sessions_file`, `reconcileIntent`, watcher, history reset, SSE subscriber; its durable reads and fenced writes are the `leases.State` port, satisfied by `engine` (D-128) | `contract`, `clock`, `github.com/Shiftuia/hostres/contractv1` |
 | `health` | Health checks | `contract`, `store` (read), `leases` |
 | `notifyout` | Discord adapter | `contract` |
 | `gitx`, `sysexec`, `clock` | Subprocess/time primitives, every call with explicit config timeout | stdlib only |
@@ -79,7 +79,7 @@ JSON Schema draft 2020-12 in `contracts/` is the single source of truth (15 Ф3 
 
 ## 3. SQLite ownership, transactions, exact values, event log, and outbox
 
-SQLite runs in WAL mode with `STRICT` tables; `faro serve` holds an exclusive lock file so only `engine` writes (NFR-9). Schema: `db/migrations/0001_init.sql` (10 tables, one `goose` migration for Ф3). Queries: `db/queries/queue.sql` (20 queries), `db/queries/read_api.sql` (18 queries) and the step-6 writer queries in `db/queries/write.sql` (18) — **56** `sqlc` queries total.
+SQLite runs in WAL mode with `STRICT` tables; `faro serve` holds an exclusive lock file so only `engine` writes (NFR-9). Schema: `db/migrations/0001_init.sql` (10 tables, one `goose` migration for Ф3). Queries: `db/queries/queue.sql` (20 queries), `db/queries/read_api.sql` (18 queries) and the writer queries of steps 6 and 7 in `db/queries/write.sql` (26) — **64** `sqlc` queries total.
 
 ### Tables (10) and single-owner column groups
 Not tables: config (repos, accounts, roles) lives in memory recorded via `config.applied`; agent slots, account concurrency, and the vault repo lease are derived from active `stage_runs` (repo lease = two columns + partial unique index `stage_runs_repo_lease`); deadlines live on owners; workspaces are `stage_runs.workspace_path`.
@@ -102,8 +102,8 @@ Not tables: config (repos, accounts, roles) lives in memory recorded via `config
 | `invocations` | all (`cost_usd` exact `TEXT` decimal) | `core/task` | `stage_run.ended` (`invocations[]`) |
 | `gates` | all | `core/task` | `gate.opened`, `gate.answered`, `task.cancelled` |
 | `switches` | all | `core/ops` | `switch.set` (operator or `expired` naming `expires_set_seq`) |
-| `alerts` | all | `core/ops` | `alert.raised`, `alert.cleared` (health checker only) |
-| `hostres_cursor` | `instance_id`, `seq`, `history_gen`, `rescan_needed`, `updated_at` | engine | `InitHostresCursor`, fenced `AdvanceHostresCursor`, fenced `ResetHostresHistory`, `MarkHostresRescanComplete` |
+| `alerts` | all | `core/ops` | `alert.raised`, `alert.cleared` (health checker; `leases` for the two hostres kinds, D-129) |
+| `hostres_cursor` | `instance_id`, `seq`, `history_gen`, `rescan_needed`, `updated_at` | engine | `InitHostresCursor`, fenced `RebindHostresInstance` + `AdvanceHostresCursor`, fenced `ResetHostresHistory`, `MarkHostresRescanComplete` |
 
 All `*_event_id` foreign keys are `DEFERRABLE INITIALLY DEFERRED` referencing `events.id` (`UNIQUE`), keeping state rows, events, and outbox rows replayable and atomic within one transaction. Every enum column carries a `CHECK` with an `-- enum:` marker checked against `contracts/` by Go tests (no `LIKE`, `GLOB`, or regex in DDL).
 
@@ -157,7 +157,7 @@ One function handles every lost or ambiguous submit reply on live `start_job`, `
 - **OpenLeases & index parity:** `OpenLeases` and partial index `stage_runs_open_lease` share the exact predicate `WHERE hostres_lease_id IS NOT NULL AND (lease_json IS NULL OR json_extract(lease_json, '$.state') IN ('queued', 'granted', 'draining'))`, excluding `'unknown'` (confirmed 404 stops polling immediately, closing R-9b) and terminal states while retaining ended runs with `draining` leases.
 - **Projection & trigger rule:** SSE lease events only trigger `GET /v1/leases/L` (never stored directly, L-8). The watcher submits `stage_run.lease_observed {lease, history_gen}` (idempotency key `lease:<gen>:<id>:<rev>` or `lease:<gen>:<id>:not_found`). Engine fences against `hostres_cursor.history_gen`; `core/task.Apply` accepts highest `(gen, rev)` (working pre-`started` because `0001_init.sql` allows `hostres_lease_seq IS NULL`, preserving terminal views on terminal runs per R-9c, and triggering `stopping(lease_lost)` + `stop_job` in `starting`/`running` on `unknown` or non-`{queued, granted}` unless `end_reason == client_release`, D-103); engine commits via `UpdateStageRunLease`.
 - **Crash-final history reset:** triggered by `410 cursor_unknown`, a view with lower `rev` than stored, or confirmed `404` for a recorded lease. Serialized in `leases` with `observed_gen` (stale `observed_gen` ignored): cancels `observed_gen` watchers/subscriber, runs fenced `ResetHostresHistory` (`WHERE host_id = ? AND history_gen = ?`, setting `seq = 0`, `history_gen + 1`, `rescan_needed = 1`), re-reads every `OpenLeases` row, runs `reconcileIntent` on persisted unreconciled intents, and inspects all Faro leases in `GET /v1/status` (releasing any still-held lease of a terminal run `abandoned` while preserving its stored terminal view, R-9c), then commits `MarkHostresRescanComplete` (`rescan_needed = 0`). On restart, `rescan_needed = 1` finishes before long-polls or SSE resume.
-- **Event subscriber:** cursor `(instance_id, seq)` advances via generation- and `rescan_needed`-fenced `AdvanceHostresCursor` for every event (info included). Warning/alert events import once keyed by `(host_id, event_id)` as `hostres.event_imported` + notification (never leaving an open `alerts` row).
+- **Event subscriber:** cursor `(instance_id, seq)` advances via generation- and `rescan_needed`-fenced `AdvanceHostresCursor` for every event (info included); a restarted daemon's new instance is stored in the same transaction, fenced on the instance the subscriber observed (`RebindHostresInstance`). Warning/alert events import once keyed by `(host_id, event_id)` as `hostres.event_imported` + notification (never leaving an open `alerts` row).
 
 ---
 

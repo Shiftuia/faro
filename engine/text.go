@@ -17,13 +17,13 @@ func faithful(input contract.EventRecord) (_ contract.EventRecord, ok bool) {
 	if validText(reflect.ValueOf(input)) {
 		return input, true
 	}
-	result, isResult := input.Payload["result"].(map[string]any)
-	if input.Kind != contract.EventKindStageRunEnded || !isResult || result["body"] == nil {
+	if input.Kind != contract.EventKindStageRunEnded {
 		return input, false
 	}
-	// Clones leave the caller's maps as they were.
-	result = maps.Clone(result)
-	result["body"] = map[string]any{}
+	result, isResult := emptiedResult(input.Payload["result"])
+	if !isResult {
+		return input, false
+	}
 	repaired := input
 	repaired.Payload = maps.Clone(input.Payload)
 	repaired.Payload["result"] = result
@@ -31,6 +31,29 @@ func faithful(input contract.EventRecord) (_ contract.EventRecord, ok bool) {
 		return input, false
 	}
 	return repaired, true
+}
+
+// emptiedResult is a copy of a reported result, map or typed, with its body
+// emptied; the caller's own value is left as it was. ok is false when there is no
+// result body to empty.
+func emptiedResult(result any) (_ any, ok bool) {
+	switch r := result.(type) {
+	case map[string]any:
+		if r["body"] == nil {
+			return nil, false
+		}
+		clone := maps.Clone(r)
+		clone["body"] = map[string]any{}
+		return clone, true
+	case *contract.EventPayloadStageRunEndedResult:
+		if r == nil || r.Body == nil {
+			return nil, false
+		}
+		clone := *r
+		clone.Body = contract.EventPayloadStageRunEndedResultBody{}
+		return &clone, true
+	}
+	return nil, false
 }
 
 // validText reports whether every string reachable from v, map keys included, is

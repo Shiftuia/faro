@@ -4,6 +4,14 @@ Active decisions in Faro (**what, when, by whom, why**), newest first, 2–3 lin
 
 ## Ф3 implementation (2026-11-27–29)
 
+### D-129 `leases` raises the two hostres alerts; a stop may end `terminal`
+- **2026-11-29 · step 7c:** `leases` raises `hostres_unreachable` (a command without a definitive answer for `alert_after_s`; cleared by its next definitive answer) and `hostres_contract` (a definitive refusal), both with the stage-run id as subject, through the engine and `core/ops`. A `stop_job` that finds its lease already ending or ended, or its session no longer current, returns `terminal` without a release.
+- **Status:** active (step 7, branch `f3-step7`); step 13 owns clearing `hostres_contract`.
+
+### D-128 The `leases` state port and its row types
+- **2026-11-29 · step 7c:** `leases.State` is satisfied by `*engine.Engine`. The port's own rows (`HostresCursor`, `HostresRun`, `HostresIntentChange`) are hand-written in `contract`, since neither package may import the other. `leases` also imports the hostres `contractv1` decoder. The cursor's instance moves by a second fenced query in the advance transaction, so the step-1 DDL and the H2 queries stay unchanged.
+- **Status:** active (step 7, branch `f3-step7`).
+
 ### D-127 Writer clock, writer turn, and what a report may change (review 0027)
 - **2026-11-29 · step 6d:** Each scheduling decision, dispatch claim and unreadable-input rejection samples `now` inside its own write transaction (replaces FR-105's one `now` per drain). The engine runs its write transactions one at a time, so its own writers never meet `SQLITE_BUSY`. A successful maintenance result of another kind is refused like any mismatched report (D-126). Rejected inputs count in neither `LastMaintenance` nor `TaskTimelineEvents`.
 - **Typed text:** `Submit` checks UTF-8 before the first marshal. A bad result body is emptied, so the run ends `invalid_output` and the text is never stored; bad text elsewhere is `schema_invalid`. Serialized size over 1 MiB is registered, not fixed (X-20).

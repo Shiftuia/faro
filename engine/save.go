@@ -34,9 +34,11 @@ func (w *writer) saveTask(
 	for _, run := range after.Runs {
 		i := slices.IndexFunc(before.state.Runs, func(r task.Run) bool { return r.Record.ID == run.Record.ID })
 		var old contract.StageRunRecord
+		var oldGen int
 		if i >= 0 {
-			old = before.state.Runs[i].Record
-			if reflect.DeepEqual(old, run.Record) {
+			old, oldGen = before.state.Runs[i].Record, before.state.Runs[i].LeaseGen
+			// A view re-read in a new history may differ in its generation only.
+			if reflect.DeepEqual(old, run.Record) && oldGen == run.LeaseGen {
 				continue
 			}
 		} else if err := w.insertRun(ctx, run.Record, derived); err != nil {
@@ -44,6 +46,11 @@ func (w *writer) saveTask(
 		}
 		if err := w.updateRun(ctx, run.Record, in); err != nil {
 			return err
+		}
+		if run.Record.Lease != nil && (!reflect.DeepEqual(old.Lease, run.Record.Lease) || oldGen != run.LeaseGen) {
+			if err := w.updateRunLease(ctx, run); err != nil {
+				return err
+			}
 		}
 		if err := w.insertInvocations(ctx, old, run.Record, in.Event.ID); err != nil {
 			return err
@@ -235,6 +242,24 @@ func (w *writer) updateRun(ctx context.Context, rec contract.StageRunRecord, in 
 	}
 	n, err := w.q.UpdateStageRun(ctx, arg)
 	return oneRow(n, err, "run "+string(rec.ID))
+}
+
+// updateRunLease persists the lease view the aggregate accepted.
+func (w *writer) updateRunLease(ctx context.Context, run task.Run) error {
+	lease := run.Record.Lease
+	raw, err := json.Marshal(lease)
+	if err != nil {
+		return fmt.Errorf("engine: encode lease: %w", err)
+	}
+	n, err := w.q.UpdateStageRunLease(ctx, store.UpdateStageRunLeaseParams{
+		ID:               string(run.Record.ID),
+		HostresLeaseID:   nullable(&lease.LeaseID),
+		HostresSessionID: nullable(&lease.SessionID),
+		LeaseJson:        sql.NullString{String: string(raw), Valid: true},
+		LeaseGen:         sql.NullInt64{Int64: int64(run.LeaseGen), Valid: true},
+		LeaseRev:         sql.NullInt64{Int64: int64(lease.Rev), Valid: true},
+	})
+	return oneRow(n, err, "lease of run "+string(run.Record.ID))
 }
 
 func (w *writer) insertInvocations(
