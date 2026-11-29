@@ -224,6 +224,7 @@ func researchWireSchema(t *testing.T) (map[string]any, *jsonschema.Schema) {
 	return wire, schema
 }
 
+// INV-15
 func TestGeneratorRejectsUnsafeTimedDefaults(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs make contracts against modified gate policies in temporary trees")

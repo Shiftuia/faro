@@ -238,8 +238,8 @@ type InsertEventParams struct {
 	PayloadJson      string
 }
 
-// Engine writer queries (step 6). Each runs inside the single writer's BEGIN IMMEDIATE transaction (NFR-9, D-114).
-// sqlc (engine: sqlite). Timestamps arrive in the canonical 30-char UTC form (D-116).
+// Engine writer queries (step 6). Each runs inside the single writer's BEGIN IMMEDIATE transaction.
+// sqlc (engine: sqlite). Timestamps arrive in the canonical 30-char UTC form.
 func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, insertEvent,
 		arg.ID,
@@ -533,7 +533,7 @@ type RebindHostresInstanceParams struct {
 	PreviousSeq        int64
 }
 
-// G-13: a restarted daemon writes later events under a new instance. Runs before every AdvanceHostresCursor, in its
+// a restarted daemon writes later events under a new instance. Runs before every AdvanceHostresCursor, in its
 // transaction, fenced on the whole (instance, seq) pair the subscriber observed.
 func (q *Queries) RebindHostresInstance(ctx context.Context, arg RebindHostresInstanceParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, rebindHostresInstance,
@@ -557,7 +557,7 @@ WHERE s.hostres_session_id IS NOT NULL
         AND (s.lease_json IS NULL OR json_extract(s.lease_json, '$.state') IN ('queued', 'granted', 'draining'))))
 `
 
-// FR-108: sessions whose secret is still needed: an unreconciled intent or an open lease (the OpenLeases predicate).
+// sessions whose secret is still needed: an unreconciled intent or an open lease (the OpenLeases predicate).
 func (q *Queries) ReferencedHostresSessions(ctx context.Context) ([]sql.NullString, error) {
 	rows, err := q.db.QueryContext(ctx, referencedHostresSessions)
 	if err != nil {
@@ -593,7 +593,7 @@ type SetHostresIntentParams struct {
 	ID        string
 }
 
-// FR-99: binds, rebinds or clears the submit intent of a run with no recorded lease.
+// binds, rebinds or clears the submit intent of a run with no recorded lease.
 func (q *Queries) SetHostresIntent(ctx context.Context, arg SetHostresIntentParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setHostresIntent, arg.SessionID, arg.RequestID, arg.ID)
 	if err != nil {
@@ -649,7 +649,7 @@ const unresolvedHostresRuns = `-- name: UnresolvedHostresRuns :many
 SELECT id FROM stage_runs WHERE hostres_request_id IS NOT NULL AND hostres_lease_id IS NULL ORDER BY created_seq
 `
 
-// FR-108: persisted submit intents whose lease is not yet recorded.
+// persisted submit intents whose lease is not yet recorded.
 func (q *Queries) UnresolvedHostresRuns(ctx context.Context) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, unresolvedHostresRuns)
 	if err != nil {

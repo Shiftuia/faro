@@ -11,6 +11,7 @@ import (
 
 const scheduleGC = `{"kind":"gc","trigger":"schedule"}`
 
+// INV-8
 func TestH2_AC_2_ExactCostUSDStorage(t *testing.T) {
 	db := database(t)
 	taskID := taskRow(t, db)

@@ -37,6 +37,7 @@ func requireConflicts(t *testing.T, err error, ids ...int) {
 	}
 }
 
+// INV-10
 func TestStartupReferencesInReadTx(t *testing.T) {
 	cfg := startupConfig(t)
 	reader, writer := database(t)

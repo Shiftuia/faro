@@ -41,7 +41,7 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 		return Output{}, errors.New("task: stage " + string(r.Record.Stage) + " not in graph")
 	}
 
-	// V-11 / ADR-0002 §3: a recorded cancel always wins whatever the run reports.
+	// A recorded cancel always wins whatever the run reports.
 	recordedCancel := (r.Record.StopCause != nil && *r.Record.StopCause == contract.StopCauseCancel) ||
 		(s.Task.Record.PendingIntent != nil && *s.Task.Record.PendingIntent == contract.PendingIntentCancel)
 	closeRun := buildCloseRun(in, r.Record.ID)
@@ -781,7 +781,7 @@ func applyLeaseObserved(s State, in Input, p contract.EventPayloadStageRunLeaseO
 	if isTerminalRun(r.Record.State) && r.Record.Lease != nil && isTerminalLeaseState(r.Record.Lease.State) {
 		return Output{State: s}, nil
 	}
-	// G-10 / V-5: replace iff none stored or (history_gen, rev) strictly higher.
+	// Replace iff none stored or (history_gen, rev) strictly higher.
 	if r.Record.Lease != nil && (p.HistoryGen < r.LeaseGen || (p.HistoryGen == r.LeaseGen && p.Lease.Rev <= r.Record.Lease.Rev)) {
 		return Output{State: s}, nil
 	}
@@ -802,7 +802,7 @@ func applyLeaseObserved(s State, in Input, p contract.EventPayloadStageRunLeaseO
 	return Output{State: s}, nil
 }
 
-// isLeaseLost implements Rule 3 (ADR-0001 §9, event.v1): in starting or running, a stored
+// isLeaseLost implements the lease-loss rule of event.v1: in starting or running, a stored
 // view stops the run iff its state is unknown, or it is neither queued nor granted and its
 // end_reason is not client_release (faro's own release).
 func isLeaseLost(state contract.StageRunState, v contract.HostresLease) bool {

@@ -123,6 +123,7 @@ func TestBearerWritePermissions(t *testing.T) {
 	}
 }
 
+// INV-11
 func TestUnifiedWriteReplay(t *testing.T) {
 	f := setup(t)
 	f.failureGate(t, 30)
@@ -183,6 +184,7 @@ func TestUnifiedWriteReplay(t *testing.T) {
 	want(t, total(t, f, "events"), n)
 }
 
+// INV-11
 func TestRejectedWriteReplay(t *testing.T) {
 	f := setup(t)
 	h := f.handler(f.engine(epoch, nil))
@@ -209,6 +211,7 @@ func TestRejectedWriteReplay(t *testing.T) {
 	want(t, scalar[string](t, f.peer, "SELECT state FROM gates WHERE id=?", id(320)), "open")
 }
 
+// INV-11
 func TestFreshIntakeValidation(t *testing.T) {
 	f := setup(t)
 	h := f.handler(f.engine(epoch, nil))

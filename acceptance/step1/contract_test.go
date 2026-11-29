@@ -1,6 +1,6 @@
 package acceptance_test
 
-// The contract test (ADR-0003 §8; NFR-2): every example under contracts/examples/ and every work-type declaration
+// The contract test: every example under contracts/examples/ and every work-type declaration
 // goes through the strict decoder that decode.Decoders registers for its schema. Valid documents decode into a
 // generated type and re-encode to semantically equal JSON; invalid examples are rejected. These replace check 3
 // (and the schema half of check 4) of scripts/validate_contracts.py.
@@ -26,7 +26,7 @@ var projectionDefs = []string{"hostres_lease_request", "hostres_lease_ref", "hos
 //  1. the $id of every contracts/*.json whose root is `type: object` (a message or record);
 //  2. the `schema` of every example;
 //  3. every request and response body schema of contracts/api.v1.yaml;
-//  4. every event and command payload def (`$defs/payload/<kind>`, ADR-0003 §5);
+//  4. every event and command payload def (`$defs/payload/<kind>`);
 //  5. the hostres projections and the narrowed request in common.v1 (projectionDefs).
 func requiredKeys(t *testing.T) map[string]string {
 	t.Helper()
@@ -57,8 +57,7 @@ func requiredKeys(t *testing.T) map[string]string {
 }
 
 // TestRegistryCoversTheContract: decode.Decoders has a non-nil decoder for every required key, and every key it
-// has names an existing schema node. Spec: ADR-0003 §8 (codegen check), §5 (one type per payload); NFR-2; brief
-// f3-01a ("a strict decoder registry like hostres's").
+// has names an existing schema node.
 func TestRegistryCoversTheContract(t *testing.T) {
 	want := requiredKeys(t)
 	if len(want) < 40 {
@@ -79,8 +78,7 @@ func TestRegistryCoversTheContract(t *testing.T) {
 
 // TestExamplesAreWellFormed: every example is {schema, valid, why?, instance} or a variant {schema, valid, why?,
 // base, patch}; the file name ends in .invalid.json exactly when valid is false; a variant's base is a valid,
-// non-variant example; the schema key names a schema node. Spec: contracts/README.md (examples);
-// validate_contracts.py check 3.
+// non-variant example; the schema key names a schema node.
 func TestExamplesAreWellFormed(t *testing.T) {
 	schemas := loadSchemas(t)
 	byName := map[string]example{}
@@ -117,8 +115,7 @@ func TestExamplesAreWellFormed(t *testing.T) {
 
 // TestValidDocumentsDecodeAndRoundTrip: each valid example and work-type declaration decodes with its strict
 // decoder into a generated type, json.Marshal of the result is semantically equal to the input (jsonDiff), and the
-// decoder accepts its own output. Spec: ADR-0003 §8 ("round-trip every example"); NFR-2; NFR-4; brief f3-01a
-// ("every example round-trips").
+// decoder accepts its own output.
 func TestValidDocumentsDecodeAndRoundTrip(t *testing.T) {
 	defaults := schemaDefaults(t)
 	typeOf := map[reflect.Type]string{}
@@ -152,7 +149,7 @@ func TestValidDocumentsDecodeAndRoundTrip(t *testing.T) {
 }
 
 // TestInvalidExamplesRejected: every *.invalid.json example is rejected by its strict decoder, with an error of
-// at most 256 bytes. None is exempt. Spec: ADR-0003 §8; NFR-4 (fail closed); validate_contracts.py check 3.
+// at most 256 bytes. None is exempt.
 func TestInvalidExamplesRejected(t *testing.T) {
 	n := 0
 	for _, ex := range loadExamples(t) {
@@ -170,7 +167,7 @@ func TestInvalidExamplesRejected(t *testing.T) {
 }
 
 // TestPayloadsDecodeByKind: the payload of every valid event and command example decodes with the payload decoder
-// of its kind (`kind` with dots as underscores, ADR-0003 §5, F-27) and round-trips. The store validates payload_json
+// of its kind (`kind` with dots as underscores) and round-trips. The store validates payload_json
 // columns with these (db/migrations/0001_init.sql `-- schema:` comments).
 func TestPayloadsDecodeByKind(t *testing.T) {
 	defaults := schemaDefaults(t)
@@ -202,12 +199,11 @@ func TestPayloadsDecodeByKind(t *testing.T) {
 }
 
 // TestHostresIDsMapToTypesLeaf: every hostres $id that a faro schema references decodes into the hostres model of
-// that schema in the validator-free leaf contractv1/types, not a faro copy (X-10: vendored, never mirrored). For each
+// that schema in the validator-free leaf contractv1/types, not a faro copy (vendored, never mirrored). For each
 // referenced hostres schema, the type contractv1.Decoders returns for it (an alias of the leaf type, so its package
 // is contractv1/types) is reachable from a type some faro decoder returns; no struct type of the faro contract
 // packages has exactly its JSON member names; and no reachable type lives in the validator package contractv1
-// itself. Spec: brief f3-01a2 ("faro's hostres $ids map to contractv1/types"); hostres ADR-0003 §1 (models leaf);
-// ADR-0003 §8, §11; NFR-6.
+// itself.
 func TestHostresIDsMapToTypesLeaf(t *testing.T) {
 	refs := map[string]bool{} // hostres schema file names faro references
 	for _, doc := range loadSchemas(t) {

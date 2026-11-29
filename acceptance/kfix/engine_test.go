@@ -202,7 +202,7 @@ func rejectedCount(t *testing.T, f *engineFixture) int {
 	return scalar[int](t, f.peer, "SELECT count(*) FROM events WHERE kind='event.rejected' AND json_extract(payload_json,'$.reason_code')='schema_invalid'")
 }
 
-// AC-4 through Engine.Submit: the strict single-pass decode (D-105) still refuses a number literal over 32 bytes,
+// AC-4 through Engine.Submit: the strict single-pass decode still refuses a number literal over 32 bytes,
 // so a 33-character cost is rejected as schema_invalid exactly as before. Exactly 32 characters is kept.
 func TestSubmitOverLongCost(t *testing.T) {
 	t.Run("33 characters", func(t *testing.T) {

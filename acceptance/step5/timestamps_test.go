@@ -8,6 +8,7 @@ import (
 	"github.com/Shiftuia/faro/store"
 )
 
+// INV-7
 func TestCanonicalTS(t *testing.T) {
 	for _, v := range []struct{ wire, stored string }{
 		{"0001-01-01T00:00:00Z", "0001-01-01T00:00:00.000000000Z"},

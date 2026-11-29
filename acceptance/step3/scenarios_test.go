@@ -1,6 +1,6 @@
 package step3_test
 
-// Core-level scenarios of docs/SPEC.md §5.2 that docs/ARCHITECTURE.md §8 row 3 claims at its component boundary:
+// Core-level scenarios that step 3 owns at its component boundary:
 // R-1, R-2, L-3, L-3b, L-6, R-9 (settle rule), plus the core part of G-2 (cancel while starting). The steps that need
 // the engine, the outbox, the worker or hostres (dispatch, CloseRunCommands rows, the watcher) are owned by later
 // steps; here they appear as the inputs those components would submit.
@@ -80,7 +80,7 @@ func closes(t *testing.T, out task.Output, run, reporter contract.UUID) {
 	}
 }
 
-// TestScenarioR1CancelDuringBackoff — R-1 (G-5, FR-106): a limit failure creates attempt 2 at once, waiting with
+// TestScenarioR1CancelDuringBackoff — R-1: a limit failure creates attempt 2 at once, waiting with
 // retry_after = resets_at; a cancel stops it at once with no command and cancels the task; nothing is admitted at
 // retry_after.
 func TestScenarioR1CancelDuringBackoff(t *testing.T) {
@@ -121,7 +121,7 @@ func TestScenarioR1CancelDuringBackoff(t *testing.T) {
 	}
 }
 
-// TestScenarioR2CancelWaitingDeliver — R-2 (G-5): a deliver run waiting for the repo lease is cancelled at once:
+// TestScenarioR2CancelWaitingDeliver — R-2: a deliver run waiting for the repo lease is cancelled at once:
 // stopped(cancel), no pending_intent, no command, task cancelled; a stale admit later is refused, so no push ever.
 func TestScenarioR2CancelWaitingDeliver(t *testing.T) {
 	w := newWorld(t)
@@ -146,9 +146,10 @@ func TestScenarioR2CancelWaitingDeliver(t *testing.T) {
 	}
 }
 
-// TestScenarioL3ResultInGraceAfterLeaseLoss — L-3 (G-1): R is stopping(lease_lost); a valid result in grace ends it
+// TestScenarioL3ResultInGraceAfterLeaseLoss — L-3: R is stopping(lease_lost); a valid result in grace ends it
 // succeeded; in that transaction the run's commands close (the reporter done, the stop_job cancelled) and the
 // deliver run is created; T stays running.
+// INV-17
 func TestScenarioL3ResultInGraceAfterLeaseLoss(t *testing.T) {
 	w := newWorld(t)
 	r1 := w.toRunning()
@@ -171,8 +172,9 @@ func TestScenarioL3ResultInGraceAfterLeaseLoss(t *testing.T) {
 	}
 }
 
-// TestScenarioL3bRecordedCancelWins — L-3b and variants b2–b4 (V-11, FR-100, Q18): once a cancel is recorded, the
+// TestScenarioL3bRecordedCancelWins — L-3b and variants b2–b4: once a cancel is recorded, the
 // run's end cancels the task whatever the run reports; its result or failure is stored; no successor, retry or gate.
+// INV-12
 func TestScenarioL3bRecordedCancelWins(t *testing.T) {
 	t.Run("L-3b result in grace", func(t *testing.T) {
 		w := newWorld(t)
@@ -248,7 +250,7 @@ func TestScenarioL3bRecordedCancelWins(t *testing.T) {
 	})
 }
 
-// TestScenarioL6LeaseViewWhileStopping — L-6 (G-10, FR-93): a terminal lease view submitted while R is stopping is
+// TestScenarioL6LeaseViewWhileStopping — L-6: a terminal lease view submitted while R is stopping is
 // accepted and stored; stage_run.ended does not overwrite it; a replay of the same rev and a lower rev change nothing;
 // the run shows the terminal view's usage and waited_ms.
 func TestScenarioL6LeaseViewWhileStopping(t *testing.T) {
@@ -296,9 +298,10 @@ type jsonRaw []byte
 
 func (j jsonRaw) MarshalJSON() ([]byte, error) { return j, nil }
 
-// TestScenarioR9SettleRule — R-9 and variants 9b, 9c at core level (V-5): after a history reset the first view of a
+// TestScenarioR9SettleRule — R-9 and variants 9b, 9c at core level: after a history reset the first view of a
 // lease in the new gen is stored whatever its rev; a late view of the old gen is ignored; a replay is ignored; a lease
 // hostres no longer knows (unknown) stops a running run; a terminal run keeps its stored terminal view.
+// INV-22
 func TestScenarioR9SettleRule(t *testing.T) {
 	t.Run("R-9 new gen baseline", func(t *testing.T) {
 		w := newWorld(t)
@@ -343,7 +346,7 @@ func TestScenarioR9SettleRule(t *testing.T) {
 		q := w.toRunning()
 		w.accept(w.endedOK(q, contract.StageOutcomeDone))
 		w.advance(time.Second)
-		w.accept(w.observed(q, 0, 5, contract.HostresLeaseStateReleased)) // G-10: final usage after the end
+		w.accept(w.observed(q, 0, 5, contract.HostresLeaseStateReleased)) // final usage after the end
 		view := mustJSON(t, w.run(q).Lease)
 		for _, in := range []task.Input{
 			w.observed(q, 1, 2, contract.HostresLeaseStateGranted),
@@ -359,7 +362,7 @@ func TestScenarioR9SettleRule(t *testing.T) {
 	})
 }
 
-// TestScenarioG2CancelInStarting — G-2 steps 1 and 3 at core level (FR-100, V-3): a cancel of a starting run is
+// TestScenarioG2CancelInStarting — G-2 steps 1 and 3 at core level: a cancel of a starting run is
 // stopping(cancel) + stop_job at once; the stop handler's stage_run.started records the prepared run (with the resolved
 // lease, or null when it never landed); ended(stopped) cancels the task and closes the run's commands.
 func TestScenarioG2CancelInStarting(t *testing.T) {

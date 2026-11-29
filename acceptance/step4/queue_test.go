@@ -11,7 +11,7 @@ import (
 	"github.com/Shiftuia/faro/core/task"
 )
 
-// AC-1 / FR-22 / FR-26. A waiting retry and a queued task share one ranking.
+// AC-1. A waiting retry and a queued task share one ranking.
 func TestFR22PriorityFIFOAndAging(t *testing.T) {
 	for _, tc := range []struct {
 		name                        string
@@ -50,7 +50,7 @@ func TestFR22PriorityFIFOAndAging(t *testing.T) {
 	}
 }
 
-// AC-1 / FR-22. The first slice entry, the smallest UUID, and the earliest
+// AC-1. The first slice entry, the smallest UUID, and the earliest
 // timestamp all lose to the lowest enqueue seq in the highest class.
 func TestFR22QueuedClaimOrder(t *testing.T) {
 	s := snapshot(t)
@@ -69,7 +69,7 @@ func TestFR22QueuedClaimOrder(t *testing.T) {
 	}
 }
 
-// AC-1 / FR-27. Compare complete output bytes, including ordered wait holders,
+// AC-1. Compare complete output bytes, including ordered wait holders,
 // over fresh maps and repeated evaluations of the very same snapshot.
 func TestFR27DeterministicReplay(t *testing.T) {
 	s := snapshot(t)
@@ -111,7 +111,7 @@ func TestFR27DeterministicReplay(t *testing.T) {
 	}
 }
 
-// AC-2 / FR-34 / D-113. Insert a holder after a read-side proposal. The
+// AC-2. Insert a holder after a read-side proposal. The
 // writer's next snapshot must honor the pin even with an idle second account.
 func TestFR34PinnedAccountConcurrency(t *testing.T) {
 	s := snapshot(t)
@@ -155,7 +155,7 @@ func TestFR34PinnedAccountConcurrency(t *testing.T) {
 	assertAdmit()
 }
 
-// AC-2 / FR-26 / D-113. Unpinned work can use the only free account.
+// AC-2. Unpinned work can use the only free account.
 // Committing one more run must close that admission at max_concurrent.
 func TestFR26UnpinnedAccountLimit(t *testing.T) {
 	s := snapshot(t)
@@ -185,7 +185,7 @@ func TestFR26UnpinnedAccountLimit(t *testing.T) {
 	waitFor(t, waits, id(1), "account_busy")
 }
 
-// AC-2 / FR-31, FR-34. Place the exact match between two less specific rows
+// AC-2. Place the exact match between two less specific rows
 // and pass the selected execute admission to the task aggregate.
 func TestFR31ExecuteRoute(t *testing.T) {
 	specific := contract.Candidate{CLI: "claude", Model: "specific-model", Effort: "medium"}
@@ -228,7 +228,7 @@ func TestFR31ExecuteRoute(t *testing.T) {
 	}
 }
 
-// AC-2 / FR-31. A tie among the strongest matches fails in either row order.
+// AC-2. A tie among the strongest matches fails in either row order.
 func TestFR31AmbiguousRoutingRows(t *testing.T) {
 	s := snapshot(t)
 	r := run(1, "execute", "waiting")
@@ -263,7 +263,7 @@ func TestFR31AmbiguousRoutingRows(t *testing.T) {
 	})
 }
 
-// AC-2 / FR-25 / D-113. A lease acquired after inspection excludes only
+// AC-2. A lease acquired after inspection excludes only
 // admissions for the same repo; releasing it makes the waiter runnable again.
 func TestFR25RepoLease(t *testing.T) {
 	s := snapshot(t)
@@ -305,7 +305,7 @@ func TestFR25RepoLease(t *testing.T) {
 	decision(t, d, waits, "stage_run.admitted", second.Task.ID, ptr(id(4)))
 }
 
-// AC-5 / X-16 / D-123. Another enabled account keeps the candidate CLI
+// AC-5. Another enabled account keeps the candidate CLI
 // available. Neither a disabled nor a missing pin may silently select it.
 func TestX16DisabledAndMissingRetryPin(t *testing.T) {
 	s := snapshot(t)
@@ -372,8 +372,9 @@ func requireQueueError(t *testing.T, s queue.Snapshot) {
 	}
 }
 
-// AC-4 / FR-76 / D-113. Re-evaluate a previously claimable task after the
+// AC-4. Re-evaluate a previously claimable task after the
 // operator pauses claims. Work belonging to a running task can continue.
+// INV-14
 func TestFR76PauseStopsClaims(t *testing.T) {
 	s := snapshot(t)
 	q := candidate(1, 1, "p1")
@@ -398,7 +399,7 @@ func TestFR76PauseStopsClaims(t *testing.T) {
 	decision(t, d, waits, "task.claimed", q.ID, nil)
 }
 
-// AC-10 / FR-91. Reconstruct both splits from completed pause intervals. The
+// AC-10. Reconstruct both splits from completed pause intervals. The
 // first pause starts before the waiter exists; the second falls fully inside.
 func TestFR91DurablePauseAttribution(t *testing.T) {
 	for _, kind := range []contract.EventKind{"task.claimed", "stage_run.admitted"} {

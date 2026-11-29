@@ -2,8 +2,7 @@ package step3_test
 
 // The invariant oracle. checkedApply runs task.Apply, then checks purity and determinism (a second Apply on a deep
 // copy of the state with an equal IDSource must give byte-equal output; the input state must not change) and every
-// invariant below. It runs after every transition of every test in this package. Spec: brief f3-03a ("an invariant
-// oracle checked after every transition"); ADR-0001 §2, §5; ADR-0002 §3, §4; db.md (invariants as CHECKs).
+// invariant below. It runs after every transition of every test in this package.
 
 import (
 	"bytes"
@@ -103,7 +102,7 @@ func isTerminalTask(s contract.TaskState) bool {
 	return s == contract.TaskStateDone || s == contract.TaskStateCancelled
 }
 
-// allowedRunEdges is ADR-0001 §5: the state a run may move to by one input.
+// allowedRunEdges is the stage-run lifecycle: the state a run may move to by one input.
 var allowedRunEdges = map[contract.StageRunState][]contract.StageRunState{
 	contract.StageRunStateWaiting:  {contract.StageRunStateStarting, contract.StageRunStateStopped},
 	contract.StageRunStateStarting: {contract.StageRunStateRunning, contract.StageRunStateStopping, contract.StageRunStateSucceeded, contract.StageRunStateFailed},
@@ -608,7 +607,7 @@ func (o *oracle) checkCancelWins() {
 	}
 }
 
-// checkLeases is the settle rule computed from the before-state and the input (README rule 5; G-10, V-5, R-9). For an
+// checkLeases is the settle rule computed from the before-state and the input (rule 5 of the step-3 reference; R-9). For an
 // accepted lease_observed the expected stored view and generation are derived here and compared whole, and so is the
 // lease-loss stop (rule 3). Every other run, and every run under any other input, keeps its view and generation.
 func (o *oracle) checkLeases() {

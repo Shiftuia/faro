@@ -23,7 +23,7 @@ type outcome struct {
 }
 
 // appendInput appends the input event, assigning its writer seq and payload map,
-// and returns the one derived-ID cursor of this input (FR-27), typed as the port
+// and returns the one derived-ID cursor of this input, typed as the port
 // the cores declare so that they take it as it is.
 func (w *writer) appendInput(ctx context.Context, ev *contract.EventRecord, payload any) (task.IDSource, error) {
 	ev.Schema = "faro.event.v1"

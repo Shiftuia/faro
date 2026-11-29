@@ -40,7 +40,7 @@ func completionInput(t *testing.T, seq int, p contract.EventPayloadCommandFinish
 	return in
 }
 
-// AC-7 / H-6 / D-118. The writer supplies the payload of the completed
+// AC-7. The writer supplies the payload of the completed
 // command. A failed finish has no result from which to infer the kind.
 func TestH6ScheduledMaintenanceCadence(t *testing.T) {
 	cfg := snapshot(t).Config
@@ -98,7 +98,7 @@ func TestH6ScheduledMaintenanceCadence(t *testing.T) {
 	})
 }
 
-// AC-8 / D-107 / H-4. Exercise the actual writes, including a NUL after a
+// AC-8. Exercise the actual writes, including a NUL after a
 // valid prefix (SQLite length alone cannot detect it).
 func TestD107OpsText(t *testing.T) {
 	cfg := snapshot(t).Config
@@ -177,7 +177,7 @@ func requireRejectedExpiry(t *testing.T, state ops.State, stale task.Input, cfg 
 	return out.State
 }
 
-// AC-9 / R-11 / V-7 / D-113. Actually apply A's stale expiry to B's state.
+// AC-9 / R-11. Actually apply A's stale expiry to B's state.
 func TestR11StaleSwitchExpiry(t *testing.T) {
 	s := snapshot(t)
 	const ten, eleven = 10 * 3600, 11 * 3600

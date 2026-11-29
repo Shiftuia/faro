@@ -3,7 +3,7 @@ package step3_test
 // Source checks of the step-3 packages. Step 1's TestCoreIsPure already bounds the closure of ./core/... (no os, fmt,
 // encoding/json, clock, randomness); this adds what step 3 introduces: the three packages exist, core/task and
 // core/graph import nothing outside the standard library, contract and core, and the loader does no IO (it parses
-// bytes it is given). Spec: NFR-6; ADR-0001 §1; brief f3-03a ("the work-type loader parses only from bytes").
+// bytes it is given).
 
 import (
 	"go/parser"
@@ -46,6 +46,7 @@ func nonTestImports(t *testing.T, rel string) map[string][]string {
 	return out
 }
 
+// INV-1
 func TestPackagesArePure(t *testing.T) {
 	for _, pkg := range []string{"core/task", "core/graph"} {
 		for file, imports := range nonTestImports(t, pkg) {

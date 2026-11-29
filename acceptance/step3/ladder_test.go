@@ -1,6 +1,6 @@
 package step3_test
 
-// The retry ladder (ADR-0001 §6, FR-39, FR-106): every failure class is classified; a retry is the next
+// The retry ladder: every failure class is classified; a retry is the next
 // stage_run.created in the failure's transaction; limit and transient wait with retry_after; the session-loss group
 // resumes, then starts fresh, then gates; the breaker gates the same (stage, class, signature) twice in a row except
 // limit and auth; the rest gate at once.
@@ -117,7 +117,8 @@ func mustStoredFailure(t *testing.T, w *world, id contract.UUID, class contract.
 
 func dur(d time.Duration) *time.Duration { return &d }
 
-// TestRetryLadder. Spec: ADR-0001 §6 (ladder table, breaker F-15); FR-39; FR-106; config retry defaults.
+// TestRetryLadder.
+// INV-13
 func TestRetryLadder(t *testing.T) {
 	group := map[contract.FailureClass]string{
 		contract.FailureClassLimit: "limit", contract.FailureClassTransient: "transient",

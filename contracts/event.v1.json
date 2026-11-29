@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/event.v1",
   "title": "Event envelope and payloads",
-  "description": "ADR-0001 §2, §4. Append-only log; each input appends itself and its derived events in one transaction (FR-70). `x-faro-origin` marks each kind input or derived. Payloads are `$defs/payload/<kind with dots as underscores>` (F-27).",
+  "description": "Append-only log; each input appends itself and its derived events in one transaction. `x-faro-origin` marks each kind input or derived. Payloads are `$defs/payload/<kind with dots as underscores>`.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -29,7 +29,7 @@
     },
     "seq": {
       "$ref": "common.v1.json#/$defs/seq",
-      "description": "Assigned by the writer at append; the `since=` cursor. Apply receives it (G-8)."
+      "description": "Assigned by the writer at append; the `since=` cursor. Apply receives it."
     },
     "ts": {
       "$ref": "common.v1.json#/$defs/timestamp"
@@ -566,7 +566,7 @@
         "gate.closed",
         "event.rejected"
       ],
-      "description": "Written only by core Apply, never fed back as input (F-17)."
+      "description": "Written only by core Apply, never fed back as input."
     },
     "reject_reason": {
       "enum": [
@@ -580,7 +580,7 @@
         "paused",
         "stale_attempt"
       ],
-      "description": "stale_run: the run is not in a state that accepts this result. stale_attempt: a result from a dispatch attempt older than the outbox row's current attempt (X-1)."
+      "description": "stale_run: the run is not in a state that accepts this result. stale_attempt: a result from a dispatch attempt older than the outbox row's current attempt."
     },
     "wait_split": {
       "type": "object",
@@ -610,7 +610,7 @@
           "description": "The rest: agent slots, priority, account, repo lease."
         }
       },
-      "description": "Wait split by reason, computed by Schedule purely from durable rows in the snapshot at decision time; no pass-to-pass state (G-14). The sum is waited_s. hostres queue time per reason is on the lease projection."
+      "description": "Wait split by reason, computed by Schedule purely from durable rows in the snapshot at decision time; no pass-to-pass state. The sum is waited_s. hostres queue time per reason is on the lease projection."
     },
     "payload": {
       "task_submitted": {
@@ -632,7 +632,7 @@
             "$ref": "common.v1.json#/$defs/sha256"
           }
         },
-        "description": "Creates a queued task. Its seq becomes tasks.seq and enqueue_seq; its ts becomes created_at (the note date, G-14)."
+        "description": "Creates a queued task. Its seq becomes tasks.seq and enqueue_seq; its ts becomes created_at (the note date)."
       },
       "task_cancelled": {
         "type": "object",
@@ -645,7 +645,7 @@
             "$ref": "common.v1.json#/$defs/reason_text"
           }
         },
-        "description": "queued → cancelled. running: a waiting run is stopped(cancel) at once whatever its kind (G-5); a starting or interruptible running run gets stopping(cancel) and stop_job; a non-interruptible running run gets pending_intent. The recorded cancel wins at the run's end: whatever that run reports, the task is cancelled (V-11). blocked: the gate closes cancelled."
+        "description": "queued → cancelled. running: a waiting run is stopped(cancel) at once whatever its kind; a starting or interruptible running run gets stopping(cancel) and stop_job; a non-interruptible running run gets pending_intent. The recorded cancel wins at the run's end: whatever that run reports, the task is cancelled. blocked: the gate closes cancelled."
       },
       "gate_answered": {
         "type": "object",
@@ -738,7 +738,7 @@
               "operator",
               "expired"
             ],
-            "description": "expired: a Schedule decision (actor system) restoring the default at expires_at; notified (FR-84)."
+            "description": "expired: a Schedule decision (actor system) restoring the default at expires_at; notified."
           },
           "expires_set_seq": {
             "anyOf": [
@@ -749,7 +749,7 @@
                 "type": "null"
               }
             ],
-            "description": "expired only: the writer seq of the switch.set that made the row being expired (V-7). Apply accepts the expiry only while that row is still the active one and its expires_at <= this input's ts; otherwise event.rejected(invalid_transition) and the newer row stays."
+            "description": "expired only: the writer seq of the switch.set that made the row being expired. Apply accepts the expiry only while that row is still the active one and its expires_at <= this input's ts; otherwise event.rejected(invalid_transition) and the newer row stays."
           }
         },
         "allOf": [
@@ -787,7 +787,7 @@
             }
           }
         ],
-        "description": "Writes a new switch row and supersedes the active one of that kind; an expiry supersedes only the row it names (V-7)."
+        "description": "Writes a new switch row and supersedes the active one of that kind; an expiry supersedes only the row it names."
       },
       "task_claimed": {
         "type": "object",
@@ -850,7 +850,7 @@
                 "type": "null"
               }
             ],
-            "description": "The repo lease this run takes; its fencing token is this event's envelope seq, set by Apply, not carried here (G-8)."
+            "description": "The repo lease this run takes; its fencing token is this event's envelope seq, set by Apply, not carried here."
           },
           "waited_s": {
             "type": "integer",
@@ -892,7 +892,7 @@
           },
           "recovered": {
             "type": "boolean",
-            "description": "A later attempt, or the stop handler, found what an earlier attempt prepared (X-1, G-1)."
+            "description": "A later attempt, or the stop handler, found what an earlier attempt prepared."
           },
           "process": {
             "anyOf": [
@@ -946,7 +946,7 @@
                 "type": "null"
               }
             ],
-            "description": "TMPDIR with its owner file (ADR-0004 §9)."
+            "description": "TMPDIR with its owner file."
           },
           "hostres_lease": {
             "anyOf": [
@@ -1006,7 +1006,7 @@
             ]
           }
         },
-        "description": "What Prepare made, read back from the run dir. Accepted once per run, in `starting` or `stopping`; causation = the start_job attempt, or the stop_job that found a prepared run with started_at null (G-1), so no metadata stays NULL. Recover never sends it for a run that already has started_at (G-1). hostres_lease is the resolved ref: the sender learns the lease id (from lease.json, a replay in the same live session, or the lookup by request in an ended one) and writes it to lease.json before it sends this event; null only when hostres answered that the request never landed (V-3, V-4)."
+        "description": "What Prepare made, read back from the run dir. Accepted once per run, in `starting` or `stopping`; causation = the start_job attempt, or the stop_job that found a prepared run with started_at null, so no metadata stays NULL. Recover never sends it for a run that already has started_at. hostres_lease is the resolved ref: the sender learns the lease id (from lease.json, a replay in the same live session, or the lookup by request in an ended one) and writes it to lease.json before it sends this event; null only when hostres answered that the request never landed."
       },
       "stage_run_ended": {
         "type": "object",
@@ -1131,7 +1131,7 @@
                         "type": "null"
                       }
                     ],
-                    "description": "Unit ExecMainStatus; 69/77/2 from hostres exec are mapped by ADR-0004 §1 (G-6)."
+                    "description": "Unit ExecMainStatus; 69/77/2 from hostres exec map to lease_lost (77) and spawn_error (69, 2)."
                   },
                   "validator_errors": {
                     "type": "array",
@@ -1167,7 +1167,7 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9223372036854775807,
-            "description": "Time in `running` only (FR-38)."
+            "description": "Time in `running` only."
           },
           "invocations": {
             "type": "array",
@@ -1245,7 +1245,7 @@
             }
           }
         ],
-        "description": "The one terminal report, sent only once the unit is inactive (X-3). Accepted from starting, running or stopping. In its transaction every other open outbox row of the run closes: the reporting command `done`, the rest `cancelled` by this event (G-1); the repo lease frees. A failure ladder retry derives the next stage_run.created at once, with retry_after for limit and transient (G-5). A recorded cancel (stop_cause = cancel, or the task's pending_intent = cancel) takes precedence: the run's actual state, result or failure is stored, the task becomes cancelled, and no successor, retry or gate is derived (V-11). Lease usage is not here: it arrives by stage_run.lease_observed (G-10)."
+        "description": "The one terminal report, sent only once the unit is inactive. Accepted from starting, running or stopping. In its transaction every other open outbox row of the run closes: the reporting command `done`, the rest `cancelled` by this event; the repo lease frees. A failure ladder retry derives the next stage_run.created at once, with retry_after for limit and transient. A recorded cancel (stop_cause = cancel, or the task's pending_intent = cancel) takes precedence: the run's actual state, result or failure is stored, the task becomes cancelled, and no successor, retry or gate is derived. Lease usage is not here: it arrives by stage_run.lease_observed."
       },
       "stage_run_lease_observed": {
         "type": "object",
@@ -1262,10 +1262,10 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9223372036854775807,
-            "description": "hostres_cursor.history_gen when the view was read; raised by one on each detected hostres history rollback, which loses every lease of the previous generation (D-132)."
+            "description": "hostres_cursor.history_gen when the view was read; raised by one on each detected hostres history rollback, which loses every lease of the previous generation."
           }
         },
-        "description": "From the leases component: a submit reply, a long-poll change, or a GET of the lease view, never a hostres event payload (an event only triggers the GET, V-2); idempotency key `lease:<history_gen>:<lease_id>:<rev>`. Accepted in every run state for the run's own lease: the projection is stored if (history_gen, rev) is higher than the stored pair, so after a restore the first re-read view is the new baseline even with a lower rev (G-10, V-5). In starting or running, a lease that left `granted` other than by faro's own release (or `unknown`) also moves the run to stopping(lease_lost) with a stop_job (X-3). The watcher keeps polling every recorded lease until its view is terminal, across restarts (OpenLeases)."
+        "description": "From the leases component: a submit reply, a long-poll change, or a GET of the lease view, never a hostres event payload (an event only triggers the GET); idempotency key `lease:<history_gen>:<lease_id>:<rev>`. Accepted in every run state for the run's own lease: the projection is stored if (history_gen, rev) is higher than the stored pair, so after a restore the first re-read view is the new baseline even with a lower rev. In starting or running, a lease that left `granted` other than by faro's own release (or `unknown`) also moves the run to stopping(lease_lost) with a stop_job. The watcher keeps polling every recorded lease until its view is terminal, across restarts (OpenLeases)."
       },
       "command_finished": {
         "type": "object",
@@ -1430,7 +1430,7 @@
           },
           "config": {
             "$ref": "config.v1.json",
-            "description": "The whole validated config (secrets are files), so a replay applies the exact snapshot (X-17). Accounts, repos and roles are read from here only (G-15)."
+            "description": "The whole validated config (secrets are files), so a replay applies the exact snapshot. Accounts, repos and roles are read from here only."
           },
           "faro_revision": {
             "$ref": "common.v1.json#/$defs/git_sha"
@@ -1500,7 +1500,7 @@
             "$ref": "common.v1.json#/$defs/hostres_event_ref"
           }
         },
-        "description": "One hostres warning/alert event, notified once and never an open alert (G-13). Key `hostres:<host_id>:<event_id>`. The engine sets the hostres_cursor row to (instance_id, seq) in the same transaction; info events advance that row without an event."
+        "description": "One hostres warning/alert event, notified once and never an open alert. Key `hostres:<host_id>:<event_id>`. The engine sets the hostres_cursor row to (instance_id, seq) in the same transaction; info events advance that row without an event."
       },
       "task_state_changed": {
         "type": "object",
@@ -1550,7 +1550,7 @@
             ]
           }
         },
-        "description": "The only event that changes tasks.state (FR-70, FR-71)."
+        "description": "The only event that changes tasks.state."
       },
       "stage_run_created": {
         "type": "object",
@@ -1594,7 +1594,7 @@
                 "type": "null"
               }
             ],
-            "description": "Ladder backoff (limit: resets_at; transient: 60 s, 300 s). The run is `waiting` and visible with wait reason retry_backoff until then (G-5)."
+            "description": "Ladder backoff (limit: resets_at; transient: 60 s, 300 s). The run is `waiting` and visible with wait reason retry_backoff until then."
           },
           "inputs": {
             "type": "object",
@@ -1781,7 +1781,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 64,
-            "description": "The kind as received, compared whole; an unknown kind is recorded too (G-9)."
+            "description": "The kind as received, compared whole; an unknown kind is recorded too."
           },
           "reason_code": {
             "$ref": "#/$defs/reject_reason"

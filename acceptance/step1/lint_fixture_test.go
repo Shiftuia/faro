@@ -1,7 +1,7 @@
 package acceptance_test
 
 // Review 0005 R1-5: `exhaustive` must fail a switch over a faro enum that omits a value, even when the switch has a
-// `default` (FR-14, NFR-7: adding an enum value must break every switch that does not handle it). The test lints a
+// `default` (adding an enum value must break every switch that does not handle it). The test lints a
 // fixture in a copy of the tracked tree with the repository's own golangci-lint config.
 
 import (
@@ -139,7 +139,6 @@ func exhaustiveFixture(pkg, typ string, cases []string) string {
 // TestExhaustiveIgnoresDefault: in a copy of the tracked tree, a core switch over the task-state enum that lists all
 // values but one and has a `default` fails `golangci-lint run --enable-only exhaustive` with the repository config;
 // the same switch listing every value passes (control). Skipped with -short or without golangci-lint.
-// Spec: review 0005 R1-5; NFR-7; FR-14.
 func TestExhaustiveIgnoresDefault(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs golangci-lint in a copy of the tree; skipped with -short")

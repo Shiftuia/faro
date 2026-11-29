@@ -1,6 +1,6 @@
 package acceptance_test
 
-// Review 0005 R1-6: the kind → payload table of ADR-0003 §5 is computed from the schemas, not typed by hand.
+// Review 0005 R1-6: the kind → payload table is computed from the schemas, not typed by hand.
 
 import (
 	"go/ast"
@@ -17,7 +17,8 @@ import (
 // the `kind` enum (dots as underscores), the `$defs/payload` defs, and the registered payload keys. Each available
 // payload example decodes into its own type. Every file of contract/decode that names a payload kind (the literal
 // "stage_run_ended") is generated (`// Code generated ... DO NOT EDIT.`), so a wrong type argument cannot be typed
-// by hand. Spec: review 0005 R1-6; ADR-0003 §5 (generated kind → type table).
+// by hand.
+// INV-5
 func TestPayloadRegistryEqualsSchemaKinds(t *testing.T) {
 	schemas := loadSchemas(t)
 	for _, file := range []string{"event.v1.json", "command.v1.json"} {

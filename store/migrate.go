@@ -24,7 +24,7 @@ func newMigrator(dbHandle *sql.DB) (*goose.Provider, error) {
 // MigrateUp creates the embedded schema in an empty database and stamps it with
 // the schema's fingerprint. A database created before is only checked: until the
 // first deployment there is no upgrade path, so one with another schema is
-// refused with its schema untouched (D-133).
+// refused with its schema untouched.
 func MigrateUp(ctx context.Context, db *sql.DB) error {
 	p, err := newMigrator(db)
 	if err != nil {

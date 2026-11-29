@@ -5,6 +5,7 @@ import (
 	"testing"
 )
 
+// INV-7
 func TestH2_AC_1_CanonicalTimestamps(t *testing.T) {
 	t.Run("every timestamp column", checkTimestampDDL)
 	t.Run("whole-second wire to core to SQLite", checkCoreTimestamps)

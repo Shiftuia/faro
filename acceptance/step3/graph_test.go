@@ -1,8 +1,8 @@
 package step3_test
 
 // core/graph and the work-type loader. The loader parses only from bytes (core does no IO): it decodes each file
-// strictly, applies the x-faro-loader-rules of work-type.v1, and pins name, version and a content hash (FR-11, FR-12;
-// ADR-0003 §9). These tests port step 1's TestWorkTypeGraphRulesBite breakers to the real loader and add one per rule.
+// strictly, applies the x-faro-loader-rules of work-type.v1, and pins name, version and a content hash.
+// These tests port step 1's TestWorkTypeGraphRulesBite breakers to the real loader and add one per rule.
 
 import (
 	"bytes"
@@ -17,7 +17,7 @@ import (
 	"github.com/Shiftuia/faro/worktype"
 )
 
-// TestGraph: the research declaration evaluates as its edges say. Spec: docs/SPEC.md §3; work-type.v1 edges.
+// TestGraph: the research declaration evaluates as its edges say.
 func TestGraph(t *testing.T) {
 	g := loadResearch(t).Graph
 	if g.Entry() != "execute" || g.DecisionAutoDefault() {
@@ -56,7 +56,7 @@ func TestGraph(t *testing.T) {
 }
 
 // TestInterruptibleFollowsTheSchema: graph.Interruptible is work-type.v1 x-faro-interruptible for every stage kind of
-// the contract. Spec: ADR-0001 §5 (interruptible kinds); work-type.v1.
+// the contract.
 func TestInterruptibleFollowsTheSchema(t *testing.T) {
 	table, _ := schemaJSON(t, "work-type.v1.json")["x-faro-interruptible"].(map[string]any)
 	for _, k := range schemaEnum(t, "common.v1.json", "$defs", "stage_kind") {
@@ -72,7 +72,7 @@ func TestInterruptibleFollowsTheSchema(t *testing.T) {
 }
 
 // TestLoader: research.json loads with its name, version and a content hash; the result is sorted by name; New
-// accepts what Load accepts. Spec: FR-11; FR-12; ADR-0003 §9.
+// accepts what Load accepts.
 func TestLoader(t *testing.T) {
 	d := loadResearch(t)
 	if d.Ref.Name != "research" || d.Ref.Version != 1 || d.Decl.Name != "research" || d.Decl.Entry != "execute" {
@@ -122,8 +122,7 @@ func isLowerHex(s string, n int) bool {
 }
 
 // TestLoaderRef: the hash is of the canonical declaration, so layout and member order do not change it and a value
-// change does. Spec: FR-12 (pin name, version and content hash); work-type.v1 work_type_ref ("of the canonical
-// declaration JSON").
+// change does.
 func TestLoaderRef(t *testing.T) {
 	base := loadResearch(t).Ref.SHA256
 	var d map[string]any
@@ -161,8 +160,7 @@ func TestLoaderRef(t *testing.T) {
 }
 
 // TestLoaderRejects: every x-faro-loader-rule of work-type.v1 has a breaker the loader refuses, and graph.New refuses
-// the per-declaration ones too; strict decoding refuses malformed files. Spec: FR-11 (an invalid declaration stops
-// startup); ADR-0003 §9; work-type.v1 x-faro-loader-rules; NFR-4.
+// the per-declaration ones too; strict decoding refuses malformed files.
 func TestLoaderRejects(t *testing.T) {
 	edge := func(from, on string, stage, gate, end any) map[string]any {
 		return map[string]any{"from": from, "on": on, "to": map[string]any{"stage": stage, "gate": gate, "end": end}}

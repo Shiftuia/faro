@@ -16,6 +16,7 @@ import (
 	"modernc.org/sqlite"
 )
 
+// INV-21
 func TestHistoryRollbackLosesEveryLease(t *testing.T) {
 	for _, trigger := range []string{
 		"cursor-unknown", "changed-instance-lower-rev", "recorded-lease-missing", "recorded-session-missing",

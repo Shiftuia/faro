@@ -154,7 +154,7 @@ func operationsOf(root *yaml.Node) []string {
 	return ops
 }
 
-// phase3Operations are the 11 API operations of docs/ARCHITECTURE.md §8.
+// phase3Operations are the 11 /v1 API operations.
 var phase3Operations = []string{
 	"GET /v1/events", "GET /v1/health", "GET /v1/insights/{name}", "GET /v1/queue", "GET /v1/stage-runs/{id}",
 	"GET /v1/tasks", "GET /v1/tasks/{id}", "POST /v1/gates/{id}/answer", "POST /v1/switches", "POST /v1/tasks",
@@ -163,7 +163,6 @@ var phase3Operations = []string{
 
 // TestOpenAPIRefsResolve: contracts/api.v1.yaml parses as YAML; every external $ref resolves to a node of a faro
 // schema; there are request and response bodies; and the paths hold exactly the 11 Ф3 operations.
-// Spec: validate_contracts.py check 8; docs/ARCHITECTURE.md §8 (API operations); review 0005 R1-8.
 func TestOpenAPIRefsResolve(t *testing.T) {
 	schemas := loadSchemas(t)
 	root := mustParseOpenAPI(t)
@@ -187,7 +186,7 @@ func TestOpenAPIRefsResolve(t *testing.T) {
 
 // TestOpenAPIParserCatchesMalformedAndQuotedRefs proves the parser is not a line scan: a syntax error under `info`
 // (which leaves every operation and $ref line intact), a duplicate key and a second document are rejected; a quoted
-// "$ref" key is found, classified as a body, and its dangling target is reported. Spec: review 0005 R1-8.
+// "$ref" key is found, classified as a body, and its dangling target is reported.
 func TestOpenAPIParserCatchesMalformedAndQuotedRefs(t *testing.T) {
 	src := string(readRepoFile(t, "contracts/api.v1.yaml"))
 	if !strings.Contains(src, "\n  version: v1\n") {

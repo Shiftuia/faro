@@ -1,4 +1,4 @@
-// Package task implements faro's pure task, stage-run, and gate state machine (ADR-0001 §2, §5, §6, §9; ADR-0002 §3, §4).
+// Package task implements faro's pure task, stage-run, and gate state machine.
 package task
 
 import (
@@ -34,7 +34,7 @@ type Env struct {
 	AgentSkillsCommit contract.GitSHA
 }
 
-// IDSource provides deterministic derived UUIDv7 values outside the pure core (ADR-0001 §2).
+// IDSource provides deterministic derived UUIDv7 values outside the pure core.
 type IDSource interface {
 	Next() contract.UUID
 }
@@ -57,7 +57,7 @@ type Command struct {
 	Payload any
 }
 
-// CloseRun directs the writer to close every open outbox command for a terminal stage run (G-1, FR-107).
+// CloseRun directs the writer to close every open outbox command for a terminal stage run.
 type CloseRun struct {
 	StageRunID         contract.UUID
 	ReportingCommandID *contract.UUID

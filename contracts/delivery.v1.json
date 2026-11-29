@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/delivery.v1",
   "title": "Stage result: deliver",
-  "description": "Vault lane (FR-65). Produced by faro, never by an agent (not agent-facing, F-25). Routing key: status. A vault push uses `git push --porcelain`; a non-fast-forward (main moved) is retried up to 3 times inside the stage, then `push_raced`; a server refusal is `push_refused` (F-11). Recovery (ADR-0001 §15): intent.json {ref, expected_old, commit, path, blob} is written before the push; after any ambiguous outcome faro fetches and probes before it pushes again. `path_exists` means the path holds a different blob.",
+  "description": "Vault lane. Produced by faro, never by an agent (not agent-facing). Routing key: status. A vault push uses `git push --porcelain`; a non-fast-forward (main moved) is retried up to 3 times inside the stage, then `push_raced`; a server refusal is `push_refused`. Recovery: intent.json {ref, expected_old, commit, path, blob} is written before the push; after any ambiguous outcome faro fetches and probes before it pushes again. `path_exists` means the path holds a different blob.",
   "type": "object",
   "additionalProperties": false,
   "required": ["target", "status", "ref", "commit", "blob", "recovered", "rejection", "front_matter_errors"],
@@ -11,11 +11,11 @@
     "status": {"$ref": "#/$defs/status"},
     "ref": {
       "anyOf": [{"type": "string", "minLength": 1, "maxLength": 471}, {"type": "null"}],
-      "description": "vault: repo-relative note path, built by the worker from job inputs and notes_dir (G-14); bounded to 471 characters so path@sha always fits outcome.delivery_ref (512)."
+      "description": "vault: repo-relative note path, built by the worker from job inputs and notes_dir; bounded to 471 characters so path@sha always fits outcome.delivery_ref (512)."
     },
     "commit": {
       "anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}],
-      "description": "vault: the commit this delivery pushed, recorded in the run dir's intent.json before the push; after an ambiguous push it is the same SHA, found reachable from origin/main (X-7)."
+      "description": "vault: the commit this delivery pushed, recorded in the run dir's intent.json before the push; after an ambiguous push it is the same SHA, found reachable from origin/main."
     },
     "blob": {
       "anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}],

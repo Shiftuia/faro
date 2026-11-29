@@ -24,6 +24,7 @@ func (b *lab) notifications() int {
 	return value[int](b.t, b.peer, `SELECT count(*) FROM outbox n JOIN events e ON e.id=n.caused_by_event
  WHERE e.kind='hostres.event_imported' AND n.kind='send_notification' AND json_extract(n.payload_json,'$.about_event_id')=e.id`)
 }
+// INV-22
 func TestSubscriberCursorAndImport(t *testing.T) {
 	scenario(t, func(t *testing.T, b *lab) {
 		b.start()

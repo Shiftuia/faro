@@ -15,7 +15,7 @@ const canonicalUTCLayout = "2006-01-02T15:04:05.000000000Z"
 
 // Engine is Faro's single writer. Every input it applies reads its facts, runs
 // the owning pure aggregate and persists state, derived events and outbox rows
-// inside one BEGIN IMMEDIATE transaction (NFR-9, D-114).
+// inside one BEGIN IMMEDIATE transaction.
 type Engine struct {
 	db                *sql.DB
 	cfg               contract.Config
@@ -78,7 +78,7 @@ func (e *Engine) ClaimCommandAttempt(ctx context.Context, id string, seen int64,
 }
 
 // Schedule applies one scheduling decision per transaction, each at a time
-// sampled inside it, until the evaluator has nothing left to decide (FR-105).
+// sampled inside it, until the evaluator has nothing left to decide.
 func (e *Engine) Schedule(ctx context.Context) error {
 	_, err := e.drain(ctx)
 	return err

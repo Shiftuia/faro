@@ -8,7 +8,7 @@ import (
 
 // State is the durable side of leases, satisfied by the engine. Every write runs
 // in one writer transaction and compares what the caller observed before it
-// talked to hostres, so a stale answer changes nothing (D-113).
+// talked to hostres, so a stale answer changes nothing.
 type State interface {
 	HostresCursor(ctx context.Context, hostID string) (contract.HostresCursor, bool, error)
 	HostresRun(ctx context.Context, runID contract.UUID) (contract.HostresRun, error)
@@ -32,7 +32,7 @@ type State interface {
 		imported *contract.HostresEventRef,
 	) (bool, error)
 	// ResetHostresHistory loses every lease and intent of history observedGen and
-	// starts the next one (D-132).
+	// starts the next one.
 	ResetHostresHistory(ctx context.Context, hostID string, observedGen int) error
 	// HandOffHostresGrant runs publish while no write can change whether the run
 	// accepts this grant, and reports whether it did.

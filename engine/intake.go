@@ -11,7 +11,7 @@ import (
 )
 
 // CreateTask applies a schema-validated intake request whose canonical form hashes
-// to submit (FR-1, FR-3). A repeat with the same hash returns the existing task,
+// to submit. A repeat with the same hash returns the existing task,
 // whatever the current rules say. A fresh request is checked against the current
 // declarations, roles, repos and pause inside the transaction that creates it; a
 // refusal stores nothing and consumes no key.

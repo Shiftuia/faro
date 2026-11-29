@@ -63,6 +63,7 @@ func TestInvocationCostDecodesAndPreservesUsage(t *testing.T) {
 	}
 }
 
+// INV-13
 func TestAttemptSequenceGapFailsClosed(t *testing.T) {
 	w := newWorld(t)
 	first := w.toRunning()

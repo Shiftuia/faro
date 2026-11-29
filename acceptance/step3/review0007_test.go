@@ -1,6 +1,6 @@
 package step3_test
 
-// Amendment 3e (brief docs/archive/plan/f3-03e-acceptance-amend.md, review 0007): tests for the five numbered rules of the README.
+// Amendment 3e (review 0007): tests for the five numbered rules of the step-3 reference.
 // The review's findings (R3-n) are examples of each rule, not its whole extent; the oracle (oracle_test.go) carries
 // the general form of rules 3, 4 and 5 into every other test.
 
@@ -206,7 +206,7 @@ func TestRule1LimitWithoutResetIsAProtocolFailure(t *testing.T) {
 var maxTimestamp = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
 
 // TestRule1TimestampArithmeticFailsClosed — R3-14: a computed deadline or retry_after outside the contract's range,
-// or an overflow on the way, is an error with a zero Output (NFR-4); it is never wrapped, clamped or stored.
+// or an overflow on the way, is an error with a zero Output; it is never wrapped, clamped or stored.
 func TestRule1TimestampArithmeticFailsClosed(t *testing.T) {
 	gate := func(secs int) result {
 		env := newEnv(t)
@@ -346,6 +346,7 @@ func TestRule2LeaseIdentityIsFixed(t *testing.T) {
 
 // TestRule2RetryKeepsItsRoute — R3-6: a ladder retry of limit or transient, and any run that resumes a session, is
 // admitted only with its predecessor's route (cli, model, effort, account); another route or none is refused.
+// INV-13
 func TestRule2RetryKeepsItsRoute(t *testing.T) {
 	base := contract.Route{CLI: contract.CLIClaude, Model: "claude-opus-5-5", Effort: contract.EffortHigh,
 		AccountID: "claude-max", Source: contract.RouteSourceRoutingTable}
@@ -450,6 +451,7 @@ func TestRule3OwnReleaseDoesNotStop(t *testing.T) {
 
 // TestRule4NestedEnumsFailClosed — R3-12: an unknown value of any enum anywhere in the stored state (not only the
 // lifecycle states) is an error with exactly task.Output{} (checked by the oracle), whatever the input.
+// INV-3
 func TestRule4NestedEnumsFailClosed(t *testing.T) {
 	byName := map[string]fixture{}
 	for _, f := range fixtures() {
@@ -589,8 +591,9 @@ func TestRule5DecisionGateFromGateKinds(t *testing.T) {
 	}
 }
 
-// TestRule5GateKindTableIsGenerated — R3-11, ADR-0002 §4 ("generated into the Go table"): a generated Go file holds
+// TestRule5GateKindTableIsGenerated — R3-11 (option semantics are generated into the Go table): a generated Go file holds
 // the x-faro-gate-kinds table, and no hand-written core file spells a gate option id or effect as a string literal.
+// INV-5
 func TestRule5GateKindTableIsGenerated(t *testing.T) {
 	words := map[string]bool{}
 	for _, k := range gateKinds(t) { // the structured table (amendment 3g, R4-1)

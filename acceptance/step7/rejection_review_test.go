@@ -108,6 +108,7 @@ func TestSubmitRejectionSurvivesCrashBeforeAlert(t *testing.T) {
 	})
 }
 
+// INV-20
 func TestMalformedSubmitErrorDoesNotSettleIntent(t *testing.T) {
 	for _, tc := range []struct{ name, body string }{
 		{"truncated-json", `{"code":`},
@@ -133,6 +134,7 @@ func TestMalformedSubmitErrorDoesNotSettleIntent(t *testing.T) {
 	}
 }
 
+// INV-20
 func TestEndedLookupRequiresDecoded404(t *testing.T) {
 	for _, defect := range []string{"wrong-status", "malformed-body"} {
 		t.Run(defect, func(t *testing.T) {
@@ -161,6 +163,7 @@ func TestEndedLookupRequiresDecoded404(t *testing.T) {
 	}
 }
 
+// INV-20
 func TestSubmitTombstoneRequiresStatus410(t *testing.T) {
 	scenario(t, func(t *testing.T, b *lab) {
 		b.start()

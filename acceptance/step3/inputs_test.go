@@ -69,7 +69,7 @@ func (w *world) newLeaseRef(run contract.UUID) *contract.HostresLeaseRef {
 
 func hex32(id contract.UUID) string { return strings.ReplaceAll(string(id), "-", "") }
 
-// started reports what Prepare made; lease nil means "hostres answered that the request never landed" (V-4).
+// started reports what Prepare made; lease nil means "hostres answered that the request never landed".
 func (w *world) started(run contract.UUID, lease *contract.HostresLeaseRef) task.Input {
 	p := contract.EventPayloadStageRunStarted{
 		Unit: "faro-R" + hex32(run) + ".service", RunDir: contract.RelPath("runs/" + hex32(run)), Recovered: false,
@@ -87,7 +87,7 @@ func (w *world) started(run contract.UUID, lease *contract.HostresLeaseRef) task
 	return byCommand(w.in(contract.EventKindStageRunStarted, ptr(run), worker, p), w.startJob[run])
 }
 
-// startedByStop is stage_run.started sent by the stop handler for a prepared run (G-1): causation = the stop_job.
+// startedByStop is stage_run.started sent by the stop handler for a prepared run: causation = the stop_job.
 func (w *world) startedByStop(run contract.UUID, lease *contract.HostresLeaseRef) task.Input {
 	in := w.started(run, lease)
 	in.Event.CausationID = ptr(w.stopJob[run])

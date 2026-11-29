@@ -1,6 +1,6 @@
 package acceptance_test
 
-// Amendment 1c: the decode-level findings of docs/archive/reviews/0005-f3-step1-code-review.md that need a test.
+// Amendment 1c: the decode-level findings of review 0005 that need a test.
 // Every row was checked against the schemas: each value accepted here is schema-valid, each rejected one is not, or
 // (R1-3, R1-4, R1-14 defaults) the expected schema state is stated in the test.
 
@@ -35,7 +35,7 @@ var exactRoundTrips = []struct{ file, ptr, value, why string }{
 	{"stage-run.research.json", "/invocations/0/usage/cost_usd", `9007199254740993`, "R1-1: 2^53+1 kept exactly (invocation usage)"},
 	// R1-1: 1e400 is schema-valid (no maximum on a number) and within the 32-byte literal fence. Chosen behaviour:
 	// preserved exactly, not rejected. The decoder must accept exactly what the schema accepts (one representation,
-	// no schema drift: hostres ADR-0003 §2–§3); a bound on costs would be a schema `maximum`, not a decoder rule.
+	// no schema drift); a bound on costs would be a schema `maximum`, not a decoder rule.
 	{"stage-run.research.json", "/usage/cost_usd", `1e400`, "R1-1: 1e400 preserved exactly"},
 	{"stage-run.research.json", "/usage/cost_usd", `0.1`, "decimal fraction kept exactly"},
 	// R1-2: exit_code is a signed int64; the minimum is schema-valid once its lower bound is declared.
@@ -46,7 +46,8 @@ var exactRoundTrips = []struct{ file, ptr, value, why string }{
 }
 
 // TestNumbersRoundTripExactly: each row decodes and re-encodes to the same exact decimal (jsonDiff compares numbers
-// as exact rationals). Spec: review 0005 R1-1, R1-2; brief f3-01a ("one representation"); NFR-4.
+// as exact rationals).
+// INV-8
 func TestNumbersRoundTripExactly(t *testing.T) {
 	defaults := schemaDefaults(t)
 	for _, row := range exactRoundTrips {
@@ -80,7 +81,7 @@ var signedRangeRejects = []struct{ file, ptr, value string }{
 }
 
 // TestExitCodeSignedRange: one below int64 min (and one above max) is rejected, and every exit_code in faro's schemas
-// declares minimum −2^63 and maximum 2^63−1. Spec: review 0005 R1-2; NFR-4.
+// declares minimum −2^63 and maximum 2^63−1.
 func TestExitCodeSignedRange(t *testing.T) {
 	for _, row := range signedRangeRejects {
 		if _, _, err := mutateAndDecode(t, row.file, row.ptr, row.value); err == nil {
@@ -127,7 +128,6 @@ func TestExitCodeSignedRange(t *testing.T) {
 // TestEndpointForms: config.hostres.endpoint accepts the two documented forms (`unix:///abs/path`,
 // `http://host:port`) and rejects other schemes and relative forms. The generic RFC 3986 `uri` check accepts
 // ftp://host/path and unix:relative; the deleted validator rejected both, so faro's endpoint needs its own check.
-// Spec: review 0005 R1-4; common.v1 $defs/endpoint; validate_contracts.py check 3 (uri).
 func TestEndpointForms(t *testing.T) {
 	for _, v := range []string{`"unix:///run/user/1000/hostres/hostres.sock"`, `"http://127.0.0.1:8740"`} {
 		if _, _, err := mutateAndDecode(t, "config.example.json", "/hostres/endpoint", v); err != nil {
@@ -142,7 +142,7 @@ func TestEndpointForms(t *testing.T) {
 }
 
 // TestDateTimeYearBounds: RFC 3339 years run from 0001; year 0000 is rejected (as the deleted Python checker did;
-// Go's time.Parse accepts it), 0001 and 9999 are accepted. Spec: review 0005 R1-14; validate_contracts.py check 3.
+// Go's time.Parse accepts it), 0001 and 9999 are accepted.
 func TestDateTimeYearBounds(t *testing.T) {
 	for v, accept := range map[string]bool{
 		`"0000-01-01T00:00:00Z"`: false,
@@ -162,7 +162,6 @@ func TestDateTimeYearBounds(t *testing.T) {
 
 // TestNoDefaultOnARequiredProperty: a `default` on a required property can never apply, so none exists; the only
 // nonzero default, config.v1 hostres.session_ttl_s (300), therefore belongs to an optional property.
-// Spec: review 0005 R1-14 (a nonzero default on an omitted optional property); FR-75 (config defaults).
 func TestNoDefaultOnARequiredProperty(t *testing.T) {
 	for name, doc := range loadSchemas(t) {
 		walkSchema(doc, "", func(ptr, key string, value any) {
@@ -182,7 +181,7 @@ func TestNoDefaultOnARequiredProperty(t *testing.T) {
 
 // TestDefaultAppliedToOmittedOptional: omitting config hostres.session_ttl_s (default 300) decodes, and the decoded
 // value carries 300. A decoder that does not apply defaults yields 0 (or omits it) and fails, unlike a `false`
-// default. Spec: review 0005 R1-14; hostres ADR-0003 §3 (defaults applied after validation).
+// default.
 func TestDefaultAppliedToOmittedOptional(t *testing.T) {
 	ex := exampleNamed(t, "config.example.json")
 	doc := deepCopy(ex.instance)
@@ -197,10 +196,10 @@ func TestDefaultAppliedToOmittedOptional(t *testing.T) {
 	}
 }
 
-// TestLeaseRequestKeepsExplicitNull: faro sends `wait_timeout_s: null` explicitly (ADR-0001 §9). The narrowed schema
+// TestLeaseRequestKeepsExplicitNull: faro sends `wait_timeout_s: null` explicitly. The narrowed schema
 // requires the member; the decoder rejects its omission; and re-encoding every lease request of every valid document
 // emits the member as an explicit null. Expected to fail until hostres step 3k fixes the generated `omitzero` tag of
-// lease-request `wait_timeout_s` and faro re-pins. Spec: review 0005 R1-3; contracts/README.md (sent).
+// lease-request `wait_timeout_s` and faro re-pins.
 func TestLeaseRequestKeepsExplicitNull(t *testing.T) {
 	req, _ := stringList(dig(loadSchemas(t)["common.v1.json"], "$defs", "hostres_lease_request", "required"))
 	if !strings.Contains(","+strings.Join(req, ",")+",", ",wait_timeout_s,") {

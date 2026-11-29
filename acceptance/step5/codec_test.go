@@ -61,6 +61,7 @@ func storeCalls(t *testing.T) map[string][]string {
 	return calls
 }
 
+// INV-7
 func TestSoleTimestampCodec(t *testing.T) {
 	calls := storeCalls(t)
 	for _, method := range []string{"SwitchRows", "NextDeadline", "DispatchableCommands", "ClaimCommandAttempt",
