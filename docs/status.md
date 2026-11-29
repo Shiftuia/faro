@@ -28,6 +28,7 @@ Design (Ф1, steps 01–07, 2026-11-26): **done** (7 runs, 3 design reviews, 1 d
 Outside the 14 steps: the read-only HQ tasks panel (HQ repo, after step 12) and the 10 real research tasks (Ф3 exit gate, after step 14). Both are not started.
 
 ## Now
+- **Step 7 (`0007-leases`) landed on `main` (2026-11-29):** leases component; hostres history rollback = every lease lost (D-132), fresh-DB-only until Ф5 with schema fingerprint guard (D-133), per-history request admission, per-run serialized handoff. Reviews 0030-0033; leftovers in Next 1.
 - **K-6 closed (`f3-k6`, 2026-11-29):** a `limit` failure reclassified as `protocol_error` drops the worker's signature from the run and its failure gate, as the metadata `protocol_error` path does; `stage-run.v1` describes when `failure_signature` is null (spec `specs/0006l-k6-limit-signature.md`, tests in `acceptance/step3/`). Reviewed by Opus (same family, Dima's one-time allowance).
 - **hostres re-pinned to `v0.6.0` = `397845d` (`f3-repin`, 2026-11-29, D-130):** 11 schemas re-vendored, `go.mod` on the tag, generated code unchanged; `make check` drift check passes against the hostres checkout. `f3-step7` must rebase onto this before merge.
 - **Minor defects K-3, K-4, K-5, K-7, K-8, K-9 closed (`f3-kfix`, 2026-11-29):** spec `specs/0006k-minor-defects.md` (AC-1–AC-7), tests `acceptance/kfix/` (separate author). Review by another Anthropic model (Opus), not cross-family: Dima allowed this once, for this run only. Its two findings (staging, a latent rewrap panic) are fixed. `scripts/check.sh` now runs on macOS bash 3.2 and prints hostres drift.
@@ -40,9 +41,14 @@ Outside the 14 steps: the read-only HQ tasks panel (HQ repo, after step 12) and 
 - `hostres` prerequisites: **H1** done (`contracts/hostres/PIN.json` at `v0.6.0` = `397845d`, D-130); **H3** gates step 7, **H4** gates step 8, and **H5** gates steps 10 and 14.
 
 ## Next
-1. **Step 7 (`0007-leases`):** fix K-1 first (tests by Codex, code by a different family); then `sessions_file`, unbounded `reconcileIntent`, watcher, crash-final reset, SSE; cases `L-8`, `R-9`. Work is on branch `f3-step7` (last: step 7f, the fixes for review 0032: schema fingerprint at startup, reset cancels admitted requests, lease views name their broker instance, D-133/D-134, `specs/0007f-reset-boundaries.md`; review pending).
+1. **Step 8 (`0008-worker`)**, first item: close the review 0033 leftovers. Tests by Codex, code by a different family.
+   - (a) Abandoned credentials can still be sent after a reset in the HTTP/1 window between `GotConn` and the write (`leases/sessions.go:104`). Fix: close admission, cancel and drain the admitted sends, then commit the reset. Test with a real transport paused at `httptrace.GotConn`.
+   - (b) An equal-revision reply carrying a conflicting state from a different broker instance is dropped as a duplicate, so the run sticks in `starting` (`leases/watch.go:83`, `engine/hostres.go:192`). Fix: check the instance before deduplication and take the D-132 path.
+
+   Both need a hostres restore while faro runs. Until fixed, (a) can leak one lease until the old session's TTL expires.
 2. **Step 2 (`0002-spikes`)** can run in parallel at any time; needs nothing.
-3. **Step 12 (`0012-read-api-cli`):** read `TaskTotals.running_s` once per task (every row carries the task-wide sum), and guard Go exact decimal `cost_usd` summation against huge scientific-notation exponent expansion (e.g. `1e999999999`, `X-18`) while preserving `all NULL → null` vs `"0"`.
+3. **Step 12 (`0012-read-api-cli`):** read `TaskTotals.running_s` once per task, and guard exact decimal `cost_usd` summation against huge scientific notation.
+4. **Docs layout migration** (same as hostres): runs right after step 7 merges, before step 8.
 
 ## Known defects
 Accepted and not yet fixed. Lines refer to `main` at `74b7cae`. A fix that changes `acceptance/` needs a separate acceptance run. Rare failures registered as exotic are listed only in [exotic-failures.md](exotic-failures.md).

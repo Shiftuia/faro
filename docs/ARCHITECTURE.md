@@ -239,7 +239,7 @@ Steps 1, 3 (incl. 3i–3l), and pre-step-4 hardening H2/H2e (`H2-AC-1`–`H2-AC-
 | 4 | `0004-core-queue-ops` | 3 | `core/queue.Evaluate`, `core/ops` (switches, alerts, maintenance), `notify.For`, derived IDs | `R-11` (core boundary) |
 | 5 | `0005-store-config-roles` | 4 | `goose`, `sqlc`, `store.ReadTx`, `store.CanonicalTS`, TOML config, startup integrity, `roles` | — |
 | 6 | `0006-engine-intake` | 5 | Engine single-tx loop, startup requeue, pending-only dispatch, unified write API + auth | `G-1f`, `G-2f`, `R-2`, `R-6`, `R-8`, `R-10` |
-| 7 | `0007-leases` | 6 / H3 | `leases`: `sessions_file`, unbounded `reconcileIntent`, watcher, crash-final reset, SSE | `L-8`, `R-9` |
+| 7 | `0007-leases` | 6 / H3 | **Landed.** `leases`: `sessions_file`, unbounded `reconcileIntent`, watcher, crash-final reset, SSE | `L-8`, `R-9` |
 | 8 | `0008-worker` | 7 / H4 | `job.v1` worker, spawn mutex, D-Bus job reconciliation, `hostres exec`, workspaces, manifests | `G-1a–d`, `G-1g–i`, `G-2`, `G-2b–e`, `G-2g`, `L-1–3b`, `L-5–7`, `R-3` |
 | 9 | `0009-claude-runner` | 2, 8 | `claude` adapter, repair turn, fixtures classification, unit watchdogs, transcript pointer, prompts | `L-4` |
 | 10 | `0010-permissions-realproc` | 9 / H5 | Permissions, sandbox/fallback, docker shim, FR-58 checks, all `realproc` checks on host | — |
