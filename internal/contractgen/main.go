@@ -886,6 +886,7 @@ func postProcessGeneratedFile(srcPath, dstPath string) (map[string]string, error
 			}
 			for _, cg := range []*ast.CommentGroup{gd.Doc, ts.Doc} {
 				if key, found := extractAndStripPayloadMarker(cg); found {
+					rewrapComment(cg)
 					if prev, dup := payloadTypes[key]; dup {
 						return nil, fmt.Errorf("duplicate payload type for %s: %s and %s", key, prev, ts.Name.Name)
 					}
@@ -927,8 +928,10 @@ func postProcessGeneratedFile(srcPath, dstPath string) (map[string]string, error
 	for node, groups := range cmap {
 		var keptGroups []*ast.CommentGroup
 		for _, cg := range groups {
-			hasAndStripReqNullMarker(cg)
-			extractAndStripPayloadMarker(cg)
+			_, payload := extractAndStripPayloadMarker(cg)
+			if hasAndStripReqNullMarker(cg) || payload {
+				rewrapComment(cg)
+			}
 			if len(cg.List) > 0 {
 				keptGroups = append(keptGroups, cg)
 			}
@@ -1315,21 +1318,10 @@ func collectGateKindSpecsWithAutoDefaults(schemas map[string]map[string]any, gat
 	return specs, autoDefaultOptions, nil
 }
 
+// validContractKey is the shared key rule (keyrule.go, which is also emitted into core/task) plus a ban on '<'
+// and '>', so the retired `<…>` gate sentinel cannot come back (review 0009 R4-1; one rule since K-7).
 func validContractKey(s string) bool {
-	if !utf8.ValidString(s) {
-		return false
-	}
-	n := utf8.RuneCountInString(s)
-	if n < 1 || n > 64 {
-		return false
-	}
-	for i := range len(s) {
-		b := s[i]
-		if b <= 0x20 || b == 0x7f || b == '<' || b == '>' {
-			return false
-		}
-	}
-	return true
+	return validKey(s) && !strings.ContainsAny(s, "<>")
 }
 
 func gateAllowedActorSet(gateDoc map[string]any) (map[string]bool, error) {
@@ -1820,6 +1812,7 @@ func cleanStructFields(st *ast.StructType, cmap ast.CommentMap) {
 			}
 		}
 		if hasAndStripReqNullMarker(field.Doc) {
+			rewrapComment(field.Doc)
 			stripOmitZeroTag(field)
 			if len(field.Doc.List) == 0 {
 				field.Doc = nil
@@ -1887,6 +1880,66 @@ func hasAndStripReqNullMarker(cg *ast.CommentGroup) bool {
 		cg.List = kept
 	}
 	return found
+}
+
+// commentWrap is the width, in runes and including the leading //, that refilled comments wrap to.
+const commentWrap = 80
+
+// rewrapComment refills a // comment group after a marker was stripped from it, so the first line is no
+// longer cut short where the marker stood (K-9). Blank // lines stay as paragraph breaks.
+func rewrapComment(cg *ast.CommentGroup) {
+	if cg == nil || len(cg.List) == 0 {
+		return
+	}
+	var paragraphs [][]string
+	var words []string
+	for _, c := range cg.List {
+		text, ok := strings.CutPrefix(c.Text, "//")
+		if !ok {
+			return // a /* */ comment: leave the group as it is
+		}
+		if strings.HasPrefix(text, "  ") || strings.HasPrefix(text, "\t") || strings.HasPrefix(strings.TrimSpace(text), "- ") {
+			return // indented text or a list: refilling would flatten it
+		}
+		fields := strings.Fields(text)
+		if len(fields) == 0 {
+			paragraphs = append(paragraphs, words)
+			words = nil
+			continue
+		}
+		words = append(words, fields...)
+	}
+	paragraphs = append(paragraphs, words)
+	var out []*ast.Comment
+	emit := func(line string) {
+		out = append(out, &ast.Comment{Text: line})
+	}
+	for i, para := range paragraphs {
+		if i > 0 {
+			emit("//")
+		}
+		line := "//"
+		for _, w := range para {
+			if line != "//" && utf8.RuneCountInString(line)+1+utf8.RuneCountInString(w) > commentWrap {
+				emit(line)
+				line = "//"
+			}
+			line += " " + w
+		}
+		if line != "//" {
+			emit(line)
+		}
+	}
+	// Reuse the original positions, ending on the original last line, so the printer keeps the group
+	// attached to its declaration. A refill that needs more lines than the original keeps it unchanged.
+	orig := cg.List
+	if len(out) > len(orig) {
+		return
+	}
+	for i := range out {
+		out[i].Slash = orig[len(orig)-len(out)+i].Slash
+	}
+	cg.List = out
 }
 
 func stripOmitZeroTag(field *ast.Field) {

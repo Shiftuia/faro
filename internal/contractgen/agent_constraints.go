@@ -370,25 +370,8 @@ func writeResearchConstraintsCore(gateSpecs []gateKindSpec, autoDefaultOptions m
 		buf.WriteString("var researchDecisionAutoDefaultIDs []string\n\n")
 	}
 
-	buf.WriteString(`// validKey enforces common.v1 $defs/key: 1..64 valid UTF-8 runes with no ASCII whitespace
-// or control bytes (0x00..0x20, 0x7F), generated from the shared key rule (review 0009 N4).
-func validKey(s string) bool {
-	if !utf8.ValidString(s) {
-		return false
-	}
-	n := utf8.RuneCountInString(s)
-	if n < 1 || n > 64 {
-		return false
-	}
-	for i := range len(s) {
-		b := s[i]
-		if b <= 0x20 || b == 0x7f {
-			return false
-		}
-	}
-	return true
-}
-
+	buf.WriteString(keyRuleFunc())
+	buf.WriteString(`
 func checkResearchAgentFieldConstraint(s string, allowLineBreaks, forbidASCIISpace bool, minRunes, maxRunes int, reserved []string) bool {
 	if !utf8.ValidString(s) {
 		return false

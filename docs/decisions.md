@@ -4,6 +4,10 @@ Active decisions in Faro (**what, when, by whom, why**), newest first, 2–3 lin
 
 ## Ф3 implementation (2026-11-27–29)
 
+### D-130 Pin `hostres` `v0.6.0` (`397845d`) by tag
+- **2026-11-29 · Dima:** Re-vendor `hostres.v1` at tag `v0.6.0` = `397845db22b7d20b1702f0225838380ba3aa39a5` (after hostres D-109: free tenant names, `clock_rebased` and `clock_monotonic` removed; no Faro code depended on them). `go.mod` requires the tag, and `PIN.json` keeps the commit next to the `tag` so drift and cache checks stay hash-based. Pin without waiting for hostres cross-family review (Dima expects no contract change). Supersedes D-081's commit; its explicit `wait_timeout_s: null` rule stands.
+- **Status:** active (branch `f3-repin`).
+
 ### D-129 `leases` raises the two hostres alerts; a stop may end `terminal`
 - **2026-11-29 · step 7c:** `leases` raises `hostres_unreachable` (a command without a definitive answer for `alert_after_s`; cleared by its next definitive answer) and `hostres_contract` (a definitive refusal), both with the stage-run id as subject, through the engine and `core/ops`. A `stop_job` that finds its lease already ending or ended, or its session no longer current, returns `terminal` without a release.
 - **Status:** active (step 7, branch `f3-step7`); step 13 owns clearing `hostres_contract`.
@@ -200,7 +204,7 @@ Active decisions in Faro (**what, when, by whom, why**), newest first, 2–3 lin
 
 ### D-081 Pin `hostres` `9b0b43d` with explicit `wait_timeout_s: null`
 - **2026-11-27 · gpt-6.2-astra (origin: review 0005 R1-3):** `hostres_lease_request` retains `required: ["wait_timeout_s"]` (`type: "null"`); Faro pins `hostres` `9b0b43db72c2b6e896b37ca4d0a9b3bd39f87d40` where `LeaseRequest` marshals explicit `null` (supersedes D-076 and D-078 pins).
-- **Status:** active (landed in step 1).
+- **Status:** commit superseded by D-130 (`v0.6.0`); the explicit `wait_timeout_s: null` rule stays active.
 
 ### D-080 Reuse `hostres` codegen and strict decoding architecture
 - **2026-11-27 · gemini-4-neon (origin: ADR-0005):** Use `go-jsonschema --only-models` via Go `tool` directive and `jsonschema/v6` compiled at `init()` with strict single-pass decoding, splitting validator-free `contract` models from `contract/decode`.

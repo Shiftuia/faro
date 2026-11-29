@@ -61,6 +61,22 @@ func validateSemantics(cfg contract.Config) error {
 	if err := validateIdentities(cfg); err != nil {
 		return err
 	}
+	return validateWallBudgets(cfg.Limits.WallBudgetS)
+}
+
+// maxHoldS is the max_hold_s maximum of the pinned hostres lease-request schema. A tier wall budget becomes
+// the lease's max_hold_s, so a larger one would make every lease request of that tier invalid (K-3).
+const maxHoldS = 604800
+
+func validateWallBudgets(b contract.ConfigLimitsWallBudgetS) error {
+	for _, tier := range []struct {
+		name string
+		v    int
+	}{{"S", b.S}, {"M", b.M}, {"L", b.L}} {
+		if tier.v > maxHoldS {
+			return fmt.Errorf("config: limits.wall_budget_s.%s = %d exceeds the hostres max_hold_s maximum %d", tier.name, tier.v, maxHoldS)
+		}
+	}
 	return nil
 }
 
