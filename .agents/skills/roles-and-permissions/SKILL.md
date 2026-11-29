@@ -18,7 +18,7 @@ The worker assembles the prompt in fixed order: stage preamble from the contract
 
 ## Permissions
 - Effective permission = the work-type stage permission (`ro`, `web`) intersected with the role ceiling. No agent stage gets push, deploy, docker mutations, sudo or writes to a live checkout.
-- Enforcement (step 10): `ReadOnlyPaths=` on the workspace and live checkouts, `ReadWritePaths=` on run dir, account home and temp dir; always `InaccessiblePaths=/run/docker.sock` and the hostres admin socket and token dir; a refusing `docker` shim first on `PATH`. If the step-2 sandbox spike finds properties unsupported in user units, the fallback is the tool allowlist + shim + post-run checks, and `/health` reports `sandbox: degraded`.
+- Enforcement (step 10): `ReadOnlyPaths=` on the workspace and live checkouts, `ReadWritePaths=` on run dir, account home and temp dir; always `InaccessiblePaths=/run/docker.sock` and the broker's admin socket and token dir; a refusing `docker` shim first on `PATH`. If the step-2 sandbox spike finds properties unsupported in user units, the fallback is the tool allowlist + shim + post-run checks, and `/health` reports `sandbox: degraded`.
 - After a read-only stage the workspace tree and status and every live checkout's HEAD and status must be unchanged, else `permission_violation` (FR-58). How the live-checkout baseline survives restarts and how human edits are told apart is decided in step 10; any change to FR-58 needs a spec amendment.
 
 ## Tests

@@ -1,6 +1,6 @@
-# Step 7: hostres leases
+# Step 7: the hostres adapter
 
-The tests migrate a temporary WAL database, admit research tasks through the engine, claim outbox commands and observe durable effects through a second connection. Go's virtual clock drives retries and heartbeats. The fake broker transport can hold requests and response bodies open and validates the pinned hostres schemas, with one deliberate later-minor enum extension. `leases.Manager` gets the engine through `leases.State`; the fixture dispatches `Handle` with claimed command attempts and submits worker lifecycle events through the engine; a worker reports `stage_run.ended` after unit inactivity and settlement.
+The tests migrate a temporary WAL database, admit research tasks through the engine, claim outbox commands and observe durable effects through a second connection. Go's virtual clock drives retries and heartbeats. The fake broker transport can hold requests and response bodies open and validates the pinned hostres schemas, with one deliberate later-minor enum extension. `hostres.Manager` gets the engine through `hostres.StateFor`; the fixture dispatches `Handle` with claimed command attempts and submits worker lifecycle events through the engine; a worker reports `stage_run.ended` after unit inactivity and settlement.
 
 | Case | Acceptance criterion |
 |---|---|
@@ -12,11 +12,11 @@ The tests migrate a temporary WAL database, admit research tasks through the eng
 | AC-6 | Resume SSE from the committed event's `(instance_id, seq)`; import warning and alert identities once with their notification; advance on info events and fence stale subscribers; process complete frames on an open connection. |
 
 ## Rollback (7e)
-1. A confirmed `410 cursor_unknown`, an instance change with a lower lease revision, or a reply contradicting a recorded lease or session triggers one reset. The same transition increments `history_gen` and puts every run with a holding, a queued lease or a submit intent on the `lease_lost` path. An instance change alone keeps same-history recovery.
-2. One `hostres_history_reset` alert records it. Faro opens a fresh session and sends later requests with fresh session and request identities; broker expiry reclaims abandoned sessions and holdings; Faro sends nothing more with their identities or credentials.
+1. A confirmed `410 cursor_unknown`, an instance change with a lower lease revision, or a reply contradicting a recorded lease or session triggers one reset. The same transition increments `history_gen` and puts every run with a holding, a queued lease or a submit intent on the `capacity_lost` path. An instance change alone keeps same-history recovery.
+2. One `broker_history_reset` alert records it. Faro opens a fresh session and sends later requests with fresh session and request identities; broker expiry reclaims abandoned sessions and holdings; Faro sends nothing more with their identities or credentials.
 3. Each affected run gets one normal retry after any required unit settlement. A late reply of an abandoned attempt cannot grant the old start, change its stored lease or manifest, create another retry, or reset again.
 4. A cancel committed during the grant handoff prevents it; a serialized handoff may finish first when the cancel waits behind it.
-5. A delayed `hostres_unreachable` raise cannot reopen an outage cleared by a newer successful reply for that run.
+5. A delayed `broker_unreachable` raise cannot reopen an outage cleared by a newer successful reply for that run.
 
 ## Reset boundaries (7f)
 1. Before the first deployment, startup requires a database created with the embedded schema: the fingerprint saved at creation is checked at startup, and a missing or different one refuses startup before recovery writes.

@@ -15,7 +15,8 @@ description: Use when writing, amending, running or debugging the acceptance tes
 | `acceptance/step5` | store, sqlc, config, startup integrity, roles | `references/step5.md` |
 | `acceptance/kfix` | minor defects K-3 to K-9 | `references/kfix.md` |
 | `acceptance/step6` | engine loop, dispatch, write API, intake | `references/step6.md` |
-| `acceptance/step7` | leases: sessions, submit, watcher, reset, SSE | `references/step7.md` |
+| `acceptance/step7` | the hostres adapter: sessions, submit, watcher, reset, SSE | `references/step7.md` |
+| `acceptance/boundary` | broker port boundary: vocabulary, package graph, fake broker, gate actors, escalation | `references/boundary.md` |
 
 ## Running
 - `make check` runs everything (`CGO_ENABLED=0 go test ./...` included). Use `GOFLAGS=-count=1` to defeat the cache and a short `TMPDIR`.
@@ -30,7 +31,7 @@ description: Use when writing, amending, running or debugging the acceptance tes
 - Read/apply boundaries are probed at the real boundary in both commit orders: SQLite commit, row-change and authorizer hooks, the engine's `afterRead` observer, held HTTP requests and bodies in the fake broker transport. A probe that only runs sequentially does not count (ADR 0010).
 - Every git-creating test isolates git: `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, `core.hooksPath=/dev/null`, through one shared helper.
 - Fixtures come from `contracts/examples/` and `config/work-types/`; results and records are validated against their schemas; oracles compute the expected state from the before-state and the input.
-- Real workloads and real systemd (agent CLIs, transient units, `hostres exec` against a real broker) run only under the `realproc` build tag (steps 10 and 14). Ordinary acceptance tests may launch `git` and other local tooling subprocesses, with git isolated as NFR-8 requires.
+- Real workloads and real systemd (agent CLIs, transient units, a broker's launcher against a real broker) run only under the `realproc` build tag (steps 10 and 14). Ordinary acceptance tests may launch `git` and other local tooling subprocesses, with git isolated as NFR-8 requires.
 
 ## Writing a new step's tests
 - Start from the brief's numbered acceptance criteria; write tests that fail until the code exists and compile them against a stub of the public API in a scratch module under `$TMPDIR`.
