@@ -1,7 +1,0 @@
-{
-  "schema": "faro/common.v1#/$defs/hostres_lease_request",
-  "valid": false,
-  "why": "the pinned lease-request needs at least one resource",
-  "base": "hostres.lease-request.agent.json",
-  "patch": {"cpu_tokens": 0, "mem_mib": 0}
-}

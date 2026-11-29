@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/job.v1",
   "title": "Job (start_job payload; worker seam)",
-  "description": "One stage run with every input the worker needs resolved by core from the task, the declaration and config.applied: the worker reads no config and no DB. It does all IO: Recover, Prepare (workspace, run dir, prompt at the agent-skills commit, hostres lease), Run, Attach, Stop, Collect. Carries no credential: account_home is a path.",
+  "description": "One stage run with every input the worker needs resolved by core from the task, the declaration and config.applied: the worker reads no config and no DB. It does all IO: Recover, Prepare (workspace, run dir, prompt at the agent-skills commit, capacity from the broker), Run, Attach, Stop, Collect. Carries no credential: account_home is a path.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -17,7 +17,7 @@
     "paths",
     "repos",
     "workspace_kind",
-    "lease_request",
+    "resource_profile",
     "timeouts",
     "spec"
   ],
@@ -121,9 +121,9 @@
     "workspace_kind": {
       "$ref": "common.v1.json#/$defs/workspace_kind"
     },
-    "lease_request": {
-      "$ref": "common.v1.json#/$defs/hostres_lease_request",
-      "description": "Built by core, stored here before the first submit; every retry and the cancel replay these bytes."
+    "resource_profile": {
+      "$ref": "common.v1.json#/$defs/resource_class",
+      "description": "The capacity the run needs, taken from its declaration stage; the broker adapter turns it into its own request, whose identity is the start_job command id."
     },
     "timeouts": {
       "type": "object",
@@ -225,7 +225,7 @@
         },
         "account_home": {
           "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "CLAUDE_CONFIG_DIR; never a per-run home."
+          "description": "The CLI's configuration directory for this account; never a per-run home."
         },
         "session": {
           "type": "object",

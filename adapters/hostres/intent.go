@@ -1,4 +1,4 @@
-package leases
+package hostres
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 	"net/url"
 
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/hostres/contractv1"
+	wire "github.com/Shiftuia/hostres/contractv1"
 )
 
 // Outcome is what hostres holds for a handled command.
@@ -24,21 +24,21 @@ const (
 )
 
 // ErrInterrupted ends a start whose run stopped accepting a grant.
-var ErrInterrupted = errors.New("leases: the start was interrupted before a grant")
+var ErrInterrupted = errors.New("hostres: the start was interrupted before a grant")
 
 var (
 	// errAbsent is hostres confirming that a request never landed in its session.
-	errAbsent       = errors.New("leases: hostres has no lease for the request")
-	errSessionEnded = errors.New("leases: the hostres session ended")
-	errNoSession    = errors.New("leases: no usable hostres session")
-	errNoSecret     = errors.New("leases: the session secret is not in the sessions file")
+	errAbsent       = errors.New("hostres: hostres has no lease for the request")
+	errSessionEnded = errors.New("hostres: the hostres session ended")
+	errNoSession    = errors.New("hostres: no usable hostres session")
+	errNoSecret     = errors.New("hostres: the session secret is not in the sessions file")
 )
 
 // Handle carries a claimed start_job or stop_job through hostres. It retries an
 // unreachable or ambiguous broker without bound, until ctx ends.
 func (m *Manager) Handle(ctx context.Context, command contract.CommandRecord, _ int64) (Outcome, error) {
 	if command.StageRunID == nil {
-		return "", errors.New("leases: command " + string(command.ID) + " names no stage run")
+		return "", errors.New("hostres: command " + string(command.ID) + " names no stage run")
 	}
 	o := &outage{m: m, run: *command.StageRunID}
 	defer m.setWait(o.run, "")
@@ -48,15 +48,15 @@ func (m *Manager) Handle(ctx context.Context, command contract.CommandRecord, _ 
 	case contract.CommandKindStopJob:
 		return m.drive(ctx, o, m.stopStep)
 	case contract.CommandKindRunMaintenance, contract.CommandKindSendNotification:
-		return "", errors.New("leases: not a lease command: " + string(command.Kind))
+		return "", errors.New("hostres: not a lease command: " + string(command.Kind))
 	default:
-		return "", errors.New("leases: unknown command kind " + string(command.Kind))
+		return "", errors.New("hostres: unknown command kind " + string(command.Kind))
 	}
 }
 
 // step advances a command by at most one broker call from freshly read state. An
 // empty outcome with no error asks for another step.
-type step func(context.Context, *outage, contract.HostresRun, <-chan struct{}) (Outcome, error)
+type step func(context.Context, *outage, Run, <-chan struct{}) (Outcome, error)
 
 func (m *Manager) drive(ctx context.Context, o *outage, next step) (Outcome, error) {
 	for {
@@ -87,7 +87,7 @@ func (m *Manager) drive(ctx context.Context, o *outage, next step) (Outcome, err
 func (m *Manager) startStep(
 	ctx context.Context,
 	o *outage,
-	run contract.HostresRun,
+	run Run,
 	changed <-chan struct{},
 ) (Outcome, error) {
 	switch {
@@ -121,7 +121,7 @@ func (m *Manager) startStep(
 func (m *Manager) awaitGrant(
 	ctx context.Context,
 	o *outage,
-	run contract.HostresRun,
+	run Run,
 	changed <-chan struct{},
 ) (Outcome, error) {
 	// The session is up again, which ends an outage this command saw.
@@ -136,7 +136,7 @@ func (m *Manager) awaitGrant(
 	}
 	if !confirmed {
 		if run.Lease != nil {
-			m.setWait(o.run, contract.WaitKindHostresQueued)
+			m.setWait(o.run, contract.WaitKindBrokerWaiting)
 		}
 		return "", pause(ctx, changed, syncInterval)
 	}
@@ -149,7 +149,7 @@ func (m *Manager) awaitGrant(
 		return "", err
 	}
 	if run.Job == nil {
-		return "", errors.New("leases: run " + string(run.StageRunID) + " has no start_job")
+		return "", errors.New("hostres: run " + string(run.StageRunID) + " has no start_job")
 	}
 	handed, err := m.handOff(ctx, o.run, string(run.Job.Paths.RunDir), ref)
 	if err != nil || !handed {
@@ -164,14 +164,14 @@ func (m *Manager) awaitGrant(
 func (m *Manager) confirmedGrant(
 	ctx context.Context,
 	runID contract.UUID,
-) (contract.HostresRun, contract.HostresLeaseRef, bool, error) {
-	var none contract.HostresLeaseRef
+) (Run, LeaseRef, bool, error) {
+	var none LeaseRef
 	run, err := m.state.HostresRun(ctx, runID)
 	if err != nil {
 		return run, none, false, err
 	}
 	ref, read := m.grantOf(runID)
-	if !read || !accepts(run) || run.Lease == nil || run.Lease.State != contract.HostresLeaseStateGranted ||
+	if !read || !accepts(run) || run.Lease == nil || run.Lease.State != wire.LeaseStateGranted ||
 		ref.LeaseID != run.LeaseID || ref.SessionID != run.SessionID || !m.live(run.SessionID) {
 		return run, none, false, nil
 	}
@@ -179,9 +179,9 @@ func (m *Manager) confirmedGrant(
 }
 
 // bind persists (current session, request id) before anything is submitted.
-func (m *Manager) bind(ctx context.Context, o *outage, run contract.HostresRun, gen int) error {
+func (m *Manager) bind(ctx context.Context, o *outage, run Run, gen int) error {
 	if run.Job == nil {
-		return errors.New("leases: run " + string(run.StageRunID) + " has no start_job")
+		return errors.New("hostres: run " + string(run.StageRunID) + " has no start_job")
 	}
 	current, ok := m.currentSession()
 	if !ok || current.ID == run.SessionID {
@@ -193,15 +193,15 @@ func (m *Manager) bind(ctx context.Context, o *outage, run contract.HostresRun, 
 		return o.wait(ctx, errNoSecret)
 	}
 	defer release()
-	_, err := m.state.SetHostresIntent(ctx, contract.HostresIntentChange{
-		HostID: m.host, StageRunID: run.StageRunID, RequestID: string(run.Job.LeaseRequest.RequestID),
+	_, err := m.state.SetHostresIntent(ctx, IntentChange{
+		HostID: m.host, StageRunID: run.StageRunID, RequestID: string(run.CommandID),
 		From: run.SessionID, To: current.ID, HistoryGen: gen,
 	})
 	return err
 }
 
-func (m *Manager) clearIntent(ctx context.Context, run contract.HostresRun, gen int) (bool, error) {
-	return m.state.SetHostresIntent(ctx, contract.HostresIntentChange{
+func (m *Manager) clearIntent(ctx context.Context, run Run, gen int) (bool, error) {
+	return m.state.SetHostresIntent(ctx, IntentChange{
 		HostID: m.host, StageRunID: run.StageRunID, RequestID: run.RequestID, From: run.SessionID, HistoryGen: gen,
 	})
 }
@@ -251,7 +251,7 @@ func (m *Manager) rejected(ctx context.Context, o *outage, gen int) (Outcome, er
 	if err != nil || cursor.HistoryGen != gen {
 		return "", err
 	}
-	if err := m.state.RaiseAlert(ctx, contract.AlertKindHostresContract, string(o.run)); err != nil {
+	if err := m.state.RaiseAlert(ctx, contract.AlertKindBrokerContract, string(o.run)); err != nil {
 		return "", err
 	}
 	return OutcomeRejected, nil
@@ -260,7 +260,7 @@ func (m *Manager) rejected(ctx context.Context, o *outage, gen int) (Outcome, er
 func (m *Manager) stopStep(
 	ctx context.Context,
 	o *outage,
-	run contract.HostresRun,
+	run Run,
 	_ <-chan struct{},
 ) (Outcome, error) {
 	switch {
@@ -283,9 +283,9 @@ func (m *Manager) stopStep(
 }
 
 // abandon releases a recorded lease that its live session still holds.
-func (m *Manager) abandon(ctx context.Context, o *outage, run contract.HostresRun) (Outcome, error) {
+func (m *Manager) abandon(ctx context.Context, o *outage, run Run) (Outcome, error) {
 	if view := run.Lease; view != nil && !waiting(view.State) {
-		if view.State == contract.HostresLeaseStateUnknown {
+		if view.State == stateUnknown {
 			return OutcomeAbsent, nil
 		}
 		return OutcomeTerminal, nil
@@ -307,10 +307,10 @@ func (m *Manager) abandon(ctx context.Context, o *outage, run contract.HostresRu
 		return OutcomeReleased, nil
 	case errors.Is(err, errStale):
 		return "", pause(ctx, nil, syncInterval)
-	case answered(err, contractv1.ErrorCodeSessionEnded):
+	case answered(err, wire.ErrorCodeSessionEnded):
 		m.endSession(run.SessionID)
 		return "", nil
-	case answered(err, contractv1.ErrorCodeUnknownLease):
+	case answered(err, wire.ErrorCodeUnknownLease):
 		// A recorded lease is missing: a history rollback, whose reset leaves this
 		// stop nothing to release.
 		m.rolledBack(cursor.HistoryGen)
@@ -327,9 +327,9 @@ func (m *Manager) abandon(ctx context.Context, o *outage, run contract.HostresRu
 // endedOtherwise reports a release refused because the lease is ending or ended
 // for another reason: a tombstone, or a drain of its session.
 func endedOtherwise(err error) bool {
-	return answered(err, contractv1.ErrorCodeLeaseReleased) || answered(err, contractv1.ErrorCodeLeaseExpired) ||
-		answered(err, contractv1.ErrorCodeLeaseCancelled) || answered(err, contractv1.ErrorCodeLeaseTimedOut) ||
-		answered(err, contractv1.ErrorCodeLeaseRevoked) || answered(err, contractv1.ErrorCodeInvalidTransition)
+	return answered(err, wire.ErrorCodeLeaseReleased) || answered(err, wire.ErrorCodeLeaseExpired) ||
+		answered(err, wire.ErrorCodeLeaseCancelled) || answered(err, wire.ErrorCodeLeaseTimedOut) ||
+		answered(err, wire.ErrorCodeLeaseRevoked) || answered(err, wire.ErrorCodeInvalidTransition)
 }
 
 func (m *Manager) release(ctx context.Context, sessionID, leaseID contract.UUID) error {
@@ -338,7 +338,7 @@ func (m *Manager) release(ctx context.Context, sessionID, leaseID contract.UUID)
 		return errNoSecret
 	}
 	defer done()
-	_, _, err := send[contractv1.ReleaseReceipt](admitted, m, request{
+	_, _, err := send[wire.ReleaseReceipt](admitted, m, request{
 		method: http.MethodPost, path: "/v1/leases/" + string(leaseID) + "/release", secret: secret,
 		body: map[string]any{"outcome": "abandoned"}, bodySchema: "release-request.schema.json",
 		reply: "release-receipt.schema.json",
@@ -352,11 +352,11 @@ func (m *Manager) release(ctx context.Context, sessionID, leaseID contract.UUID)
 // history the question was asked in.
 func (m *Manager) probe(
 	ctx context.Context,
-	run contract.HostresRun,
+	run Run,
 	submit bool,
 ) (gen int, got answer, err error) {
 	if run.Job == nil {
-		return 0, got, errors.New("leases: run " + string(run.StageRunID) + " has no start_job")
+		return 0, got, errors.New("hostres: run " + string(run.StageRunID) + " has no start_job")
 	}
 	cursor, err := m.cursor(ctx)
 	if err != nil {
@@ -369,8 +369,12 @@ func (m *Manager) probe(
 	}
 	defer release()
 	submit = submit && m.live(run.SessionID)
+	body, err := run.request()
+	if err != nil {
+		return gen, got, err
+	}
 	call := request{method: http.MethodPost, path: "/v1/leases", secret: secret,
-		body: run.Job.LeaseRequest, bodySchema: "lease-request.schema.json"}
+		body: body, bodySchema: "lease-request.schema.json"}
 	if !submit {
 		call = request{method: http.MethodGet, path: "/v1/sessions/" + string(run.SessionID) + "/lease",
 			query: url.Values{"request_id": {run.RequestID}}, secret: secret}
@@ -378,15 +382,15 @@ func (m *Manager) probe(
 	got, err = m.fetch(admitted, call)
 	err = cutOff(admitted, err)
 	switch {
-	case submit && answered(err, contractv1.ErrorCodeSessionEnded):
+	case submit && answered(err, wire.ErrorCodeSessionEnded):
 		m.endSession(run.SessionID)
 		return gen, got, errSessionEnded
-	case !submit && answered(err, contractv1.ErrorCodeUnknownLease):
+	case !submit && answered(err, wire.ErrorCodeUnknownLease):
 		return gen, got, errAbsent
 	case err != nil:
 		return gen, got, err
 	case got.lease.SessionID != run.SessionID || got.requestID != run.RequestID:
-		return gen, got, errors.New("leases: hostres answered for another request")
+		return gen, got, errors.New("hostres: hostres answered for another request")
 	}
 	return gen, got, m.accept(ctx, run, gen, got)
 }

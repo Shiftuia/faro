@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/queue"
 	"github.com/Shiftuia/faro/store"
@@ -22,6 +23,9 @@ type Engine struct {
 	agentSkillsCommit contract.GitSHA
 	now               func() time.Time
 	afterRead         func()
+	// broker serves ReconcileCapacity; nil when the adapter drives capacity itself
+	// through the journal.
+	broker broker.Broker
 	// turn holds one token while a write transaction runs: the engine's own writers
 	// queue here instead of meeting SQLITE_BUSY on a second connection.
 	turn chan struct{}
@@ -43,6 +47,20 @@ func New(db *sql.DB, cfg contract.Config, agentSkillsCommit contract.GitSHA, now
 		turn:              make(chan struct{}, 1),
 		wake:              make(chan struct{}, 1),
 	}
+}
+
+// NewWithBroker is New with the broker ReconcileCapacity asks for capacity.
+func NewWithBroker(
+	db *sql.DB,
+	cfg contract.Config,
+	agentSkillsCommit contract.GitSHA,
+	now func() time.Time,
+	afterRead func(),
+	capacity broker.Broker,
+) *Engine {
+	e := New(db, cfg, agentSkillsCommit, now, afterRead)
+	e.broker = capacity
+	return e
 }
 
 // Startup runs recovery once the process holds its lock and before anything is

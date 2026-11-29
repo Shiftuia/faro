@@ -89,36 +89,38 @@ SELECT id, CAST(json_extract(payload_json, '$.kind') AS TEXT) AS kind, not_befor
 WHERE kind = 'run_maintenance' AND json_extract(payload_json, '$.trigger') = 'schedule'
   AND state IN ('pending', 'dispatched') ORDER BY seq; -- enum: local
 
--- name: UpdateStageRunLease :execrows
--- aggregate-driven persistence of core/task.Apply's accepted lease projection (works before
--- stage_run.started and preserves terminal views on terminal runs via single-owner core/task state).
+-- name: UpdateStageRunCapacity :execrows
+-- aggregate-driven persistence of core/task.Apply's accepted capacity observation (works before
+-- stage_run.started and preserves settled observations on terminal runs via single-owner core/task state).
 UPDATE stage_runs
-SET hostres_lease_id = sqlc.arg(hostres_lease_id),
-    hostres_session_id = sqlc.arg(hostres_session_id),
-    lease_json = sqlc.arg(lease_json),
-    lease_gen = sqlc.arg(lease_gen),
-    lease_rev = sqlc.arg(lease_rev)
+SET broker_ref = sqlc.arg(broker_ref),
+    broker_status = sqlc.arg(broker_status),
+    broker_reason = sqlc.arg(broker_reason),
+    broker_generation = sqlc.arg(broker_generation),
+    broker_version = sqlc.arg(broker_version),
+    broker_settled = sqlc.arg(broker_settled),
+    broker_usage = sqlc.arg(broker_usage),
+    broker_waited_ms = sqlc.arg(broker_waited_ms),
+    broker_pending = 0
 WHERE id = sqlc.arg(id);
 
--- name: OpenLeases :many
--- long-poll every recorded lease until its stored view is terminal or lost to a history reset
--- ('unknown' excluded). Matches stage_runs_open_lease partial index predicate.
-SELECT id, state, hostres_session_id, hostres_lease_id, lease_gen, lease_rev FROM stage_runs
-WHERE hostres_lease_id IS NOT NULL
-  AND (lease_json IS NULL OR json_extract(lease_json, '$.state') IN ('queued', 'granted', 'draining')) -- enum: local
+-- name: OpenBrokerRuns :many
+-- every run whose broker reference may still change. Matches the stage_runs_open_broker partial index predicate.
+SELECT id FROM stage_runs
+WHERE broker_ref IS NOT NULL AND broker_settled = 0
 ORDER BY created_seq;
 
--- name: HostresCursor :one
-SELECT instance_id, seq, history_gen FROM hostres_cursor WHERE host_id = sqlc.arg(host_id);
+-- name: BrokerCursor :one
+SELECT instance_id, seq, history_gen FROM broker_cursor WHERE host_id = sqlc.arg(host_id);
 
--- name: InitHostresCursor :exec
+-- name: InitBrokerCursor :exec
 -- initial cursor row creation before fenced advances.
-INSERT INTO hostres_cursor (host_id, instance_id, seq, history_gen, rescan_needed, updated_at)
+INSERT INTO broker_cursor (host_id, instance_id, seq, history_gen, rescan_needed, updated_at)
 VALUES (sqlc.arg(host_id), sqlc.arg(instance_id), sqlc.arg(seq), 0, 0, CAST(sqlc.arg(now) AS TEXT));
 
--- name: AdvanceHostresCursor :execrows
+-- name: AdvanceBrokerCursor :execrows
 -- generation-, rescan-, instance-, and monotonic-seq-fenced update; 0 rows stops stale subscribers.
-UPDATE hostres_cursor
+UPDATE broker_cursor
 SET seq = sqlc.arg(seq), updated_at = CAST(sqlc.arg(now) AS TEXT)
 WHERE host_id = sqlc.arg(host_id)
   AND history_gen = sqlc.arg(history_gen)
@@ -126,10 +128,10 @@ WHERE host_id = sqlc.arg(host_id)
   AND instance_id = sqlc.arg(instance_id)
   AND seq < sqlc.arg(seq);
 
--- name: ResetHostresHistory :execrows
--- generation-fenced start of the next history. The engine loses the old history's leases in the same
+-- name: ResetBrokerHistory :execrows
+-- generation-fenced start of the next history. The engine settles the old history's reservations in the same
 -- transaction and clears rescan_needed there too.
-UPDATE hostres_cursor
+UPDATE broker_cursor
 SET instance_id = sqlc.arg(instance_id),
     seq = 0,
     history_gen = history_gen + 1,
@@ -138,9 +140,9 @@ SET instance_id = sqlc.arg(instance_id),
 WHERE host_id = sqlc.arg(host_id)
   AND history_gen = sqlc.arg(expected_gen);
 
--- name: MarkHostresRescanComplete :execrows
+-- name: MarkBrokerRescanComplete :execrows
 -- clear rescan_needed only for the matching history generation; it never survives a reset transaction.
-UPDATE hostres_cursor
+UPDATE broker_cursor
 SET rescan_needed = 0, updated_at = CAST(sqlc.arg(now) AS TEXT)
 WHERE host_id = sqlc.arg(host_id)
   AND history_gen = sqlc.arg(history_gen);

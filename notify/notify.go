@@ -24,15 +24,15 @@ func For(
 	switch in.Kind {
 	case contract.EventKindAlertRaised, contract.EventKindAlertCleared:
 		cmds = append(cmds, buildCommand(in, in.ID, copyPtr(in.TaskID), contract.NotificationTemplateAlert, target, nextID))
-	case contract.EventKindHostresEventImported:
-		cmds = append(cmds, buildCommand(in, in.ID, copyPtr(in.TaskID), contract.NotificationTemplateHostresEvent, target, nextID))
+	case contract.EventKindBrokerEventImported:
+		cmds = append(cmds, buildCommand(in, in.ID, copyPtr(in.TaskID), contract.NotificationTemplateBrokerEvent, target, nextID))
 	case contract.EventKindSwitchSet:
 		if isExpiredSwitch(in.Payload) {
 			cmds = append(cmds, buildCommand(in, in.ID, nil, contract.NotificationTemplateSwitchExpired, target, nextID))
 		}
 	case contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled, contract.EventKindGateAnswered,
 		contract.EventKindTaskClaimed, contract.EventKindStageRunAdmitted, contract.EventKindStageRunStarted,
-		contract.EventKindStageRunEnded, contract.EventKindStageRunLeaseObserved, contract.EventKindCommandFinished,
+		contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved, contract.EventKindCommandFinished,
 		contract.EventKindConfigApplied, contract.EventKindTaskStateChanged, contract.EventKindStageRunCreated,
 		contract.EventKindGateOpened, contract.EventKindGateClosed, contract.EventKindEventRejected:
 	}
@@ -43,9 +43,9 @@ func For(
 			cmds = append(cmds, buildCommand(in, ev.ID, copyPtr(ev.TaskID), contract.NotificationTemplateGateOpened, target, nextID))
 		case contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled, contract.EventKindGateAnswered,
 			contract.EventKindSwitchSet, contract.EventKindTaskClaimed, contract.EventKindStageRunAdmitted,
-			contract.EventKindStageRunStarted, contract.EventKindStageRunEnded, contract.EventKindStageRunLeaseObserved,
+			contract.EventKindStageRunStarted, contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved,
 			contract.EventKindCommandFinished, contract.EventKindConfigApplied, contract.EventKindAlertRaised,
-			contract.EventKindAlertCleared, contract.EventKindHostresEventImported, contract.EventKindTaskStateChanged,
+			contract.EventKindAlertCleared, contract.EventKindBrokerEventImported, contract.EventKindTaskStateChanged,
 			contract.EventKindStageRunCreated, contract.EventKindGateClosed, contract.EventKindEventRejected:
 		}
 	}

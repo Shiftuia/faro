@@ -1,4 +1,4 @@
-package leases
+package hostres
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/Shiftuia/faro/contract"
+	wire "github.com/Shiftuia/hostres/contractv1"
 )
 
 // accept records a view hostres answered for run in history gen, after the caller
@@ -15,11 +16,11 @@ import (
 // current one counts further: a grant becomes eligible for handoff, and
 // lease.json is created if it does not name this lease yet. A late or outdated
 // view changes neither.
-func (m *Manager) accept(ctx context.Context, run contract.HostresRun, gen int, got answer) error {
+func (m *Manager) accept(ctx context.Context, run Run, gen int, got answer) error {
 	// observe wakes waiters at the write; they are woken again once the grant is
 	// remembered.
 	defer m.notify()
-	if err := m.observe(ctx, run.StageRunID, gen, got.lease); err != nil {
+	if err := m.observe(ctx, run.StageRunID, gen, got); err != nil {
 		return err
 	}
 	// The check below and the write share the owner, so no reset or handoff comes
@@ -38,18 +39,18 @@ func (m *Manager) accept(ctx context.Context, run contract.HostresRun, gen int, 
 		stored.Lease.Rev != got.lease.Rev || stored.Lease.State != got.lease.State {
 		return nil
 	}
-	ref := contract.HostresLeaseRef{
+	ref := LeaseRef{
 		SessionID: stored.SessionID, RequestID: stored.RequestID,
 		LeaseID: got.lease.LeaseID, Seq: got.seq, Slice: got.slice,
 	}
-	if got.lease.State == contract.HostresLeaseStateGranted {
+	if got.lease.State == wire.LeaseStateGranted {
 		m.keepGrant(run.StageRunID, ref)
 	}
 	if run.Job == nil {
 		return nil
 	}
 	// Only a handoff replaces the reference of a lease.
-	var old contract.HostresLeaseRef
+	var old LeaseRef
 	raw, err := os.ReadFile(filepath.Join(string(run.Job.Paths.RunDir), "lease.json"))
 	if err == nil && json.Unmarshal(raw, &old) == nil &&
 		old.SessionID == ref.SessionID && old.LeaseID == ref.LeaseID {
@@ -58,7 +59,7 @@ func (m *Manager) accept(ctx context.Context, run contract.HostresRun, gen int, 
 	return saveReference(string(run.Job.Paths.RunDir), ref)
 }
 
-func (m *Manager) keepGrant(run contract.UUID, ref contract.HostresLeaseRef) {
+func (m *Manager) keepGrant(run contract.UUID, ref LeaseRef) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.grants[run] = ref
@@ -66,7 +67,7 @@ func (m *Manager) keepGrant(run contract.UUID, ref contract.HostresLeaseRef) {
 
 // grantOf returns the reference of the last grant of a run that this process read
 // and the engine kept. A grant that is only stored decides nothing.
-func (m *Manager) grantOf(run contract.UUID) (contract.HostresLeaseRef, bool) {
+func (m *Manager) grantOf(run contract.UUID) (LeaseRef, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	ref, ok := m.grants[run]
@@ -80,7 +81,7 @@ func (m *Manager) handOff(
 	ctx context.Context,
 	run contract.UUID,
 	runDir string,
-	ref contract.HostresLeaseRef,
+	ref LeaseRef,
 ) (bool, error) {
 	release, err := m.own(ctx)
 	if err != nil {
@@ -92,13 +93,13 @@ func (m *Manager) handOff(
 	})
 }
 
-func saveReference(runDir string, ref contract.HostresLeaseRef) error {
+func saveReference(runDir string, ref LeaseRef) error {
 	raw, err := json.Marshal(ref)
 	if err != nil {
-		return fmt.Errorf("leases: encode lease.json: %w", err)
+		return fmt.Errorf("hostres: encode lease.json: %w", err)
 	}
 	if err := writeAtomic(filepath.Join(runDir, "lease.json"), raw); err != nil {
-		return fmt.Errorf("leases: lease.json: %w", err)
+		return fmt.Errorf("hostres: lease.json: %w", err)
 	}
 	return nil
 }

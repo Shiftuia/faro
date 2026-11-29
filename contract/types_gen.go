@@ -3,8 +3,6 @@
 // Package contract holds faro's validator-free generated data models and typed enums.
 package contract
 
-import hostrestypes "github.com/Shiftuia/hostres/contractv1/types"
-
 type ACNumber int
 
 // filepath.IsAbs and Clean(p) == p.
@@ -38,7 +36,7 @@ type Account struct {
 	// CLI corresponds to the JSON schema field "cli".
 	CLI CLI `json:"cli"`
 
-	// The account home the CLI runs with (CLAUDE_CONFIG_DIR); never a per-run dir.
+	// The account home the CLI runs with; never a per-run dir.
 	CredentialHome AbsPath `json:"credential_home"`
 
 	// Enabled corresponds to the JSON schema field "enabled".
@@ -59,7 +57,7 @@ const ActiveStageRunStateStopping ActiveStageRunState = "stopping"
 const ActiveStageRunStateWaiting ActiveStageRunState = "waiting"
 
 type Actor struct {
-	// dima|randy: the user; agent: stage-run id; system: component; external:
+	// human: the actor's name; agent: stage-run id; system: component; external:
 	// `<system>`. Opaque.
 	ID string `json:"id"`
 
@@ -70,13 +68,16 @@ type Actor struct {
 type ActorKind string
 
 const ActorKindAgent ActorKind = "agent"
-const ActorKindDima ActorKind = "dima"
 const ActorKindExternal ActorKind = "external"
-const ActorKindRandy ActorKind = "randy"
+const ActorKindHuman ActorKind = "human"
 const ActorKindSystem ActorKind = "system"
 
+// A free name of a human actor: 1 to 64 characters, at most 255 UTF-8 bytes,
+// without dot, slash, backslash or NUL. Compared whole.
+type ActorName string
+
 type AgentSpec struct {
-	// CLAUDE_CONFIG_DIR; never a per-run home.
+	// The CLI's configuration directory for this account; never a per-run home.
 	AccountHome AbsPath `json:"account_home"`
 
 	// From config.applied; the prompt is assembled at this commit.
@@ -154,13 +155,13 @@ type AgentSpecTask struct {
 
 type AlertKind string
 
+const AlertKindBrokerContract AlertKind = "broker_contract"
+const AlertKindBrokerHistoryReset AlertKind = "broker_history_reset"
+const AlertKindBrokerSessionLost AlertKind = "broker_session_lost"
+const AlertKindBrokerUnreachable AlertKind = "broker_unreachable"
 const AlertKindCLIUntestedVersion AlertKind = "cli_untested_version"
 const AlertKindDiskLow AlertKind = "disk_low"
 const AlertKindEngineLag AlertKind = "engine_lag"
-const AlertKindHostresContract AlertKind = "hostres_contract"
-const AlertKindHostresHistoryReset AlertKind = "hostres_history_reset"
-const AlertKindHostresSessionLost AlertKind = "hostres_session_lost"
-const AlertKindHostresUnreachable AlertKind = "hostres_unreachable"
 const AlertKindLivenessQueryFailed AlertKind = "liveness_query_failed"
 const AlertKindMaintenanceFailed AlertKind = "maintenance_failed"
 const AlertKindNotificationFailed AlertKind = "notification_failed"
@@ -207,9 +208,91 @@ type AutoDefaultOption string
 
 const AutoDefaultOptionCancel AutoDefaultOption = "cancel"
 
+// A one-shot broker warning or alert event. Identity (host_id, event_id):
+// idempotency key `broker:<host_id>:<event_id>`.
+type BrokerEventRef struct {
+	// The reservation the event concerns, if any.
+	BrokerRef *BrokerRef `json:"broker_ref"`
+
+	// EventID corresponds to the JSON schema field "event_id".
+	EventID UUID `json:"event_id"`
+
+	// HostID corresponds to the JSON schema field "host_id".
+	HostID string `json:"host_id"`
+
+	// The broker start that wrote the event; with seq it is the cursor.
+	InstanceID UUID `json:"instance_id"`
+
+	// Passed through; an unknown kind with warning/alert severity is still forwarded.
+	Kind string `json:"kind"`
+
+	// Seq corresponds to the JSON schema field "seq".
+	Seq Seq `json:"seq"`
+
+	// Severity corresponds to the JSON schema field "severity".
+	Severity BrokerEventRefSeverity `json:"severity"`
+}
+
+type BrokerEventRefSeverity string
+
+const BrokerEventRefSeverityAlert BrokerEventRefSeverity = "alert"
+const BrokerEventRefSeverityWarning BrokerEventRefSeverity = "warning"
+
+// One confirmed view of a run's reservation, as its adapter reports it through the
+// broker port.
+type BrokerObservation struct {
+	Reason *BrokerReason `json:"reason"`
+
+	// Ref corresponds to the JSON schema field "ref".
+	Ref BrokerRef `json:"ref"`
+
+	// The broker will report nothing more about this reservation.
+	Settled bool `json:"settled"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status BrokerStatus `json:"status"`
+
+	Usage *BrokerUsage `json:"usage"`
+
+	// Grows with every change of one reservation; a stored observation is replaced
+	// only by a higher (generation, version).
+	Version int `json:"version"`
+
+	// WaitedMs corresponds to the JSON schema field "waited_ms".
+	WaitedMs BrokerObservationWaitedMs `json:"waited_ms"`
+}
+
+type BrokerObservationWaitedMs *int
+
+type BrokerReason string
+
+const BrokerReasonCancelled BrokerReason = "cancelled"
+const BrokerReasonDenied BrokerReason = "denied"
+const BrokerReasonExpired BrokerReason = "expired"
+const BrokerReasonReleased BrokerReason = "released"
+const BrokerReasonRevoked BrokerReason = "revoked"
+const BrokerReasonTimeout BrokerReason = "timeout"
+const BrokerReasonUnknown BrokerReason = "unknown"
+
+// The resource broker's own reference to one reservation. Opaque to faro: the
+// adapter writes and reads it, faro stores it and compares it whole.
+type BrokerRef []byte
+
+type BrokerStatus string
+
+const BrokerStatusEnded BrokerStatus = "ended"
+const BrokerStatusHeld BrokerStatus = "held"
+const BrokerStatusLost BrokerStatus = "lost"
+const BrokerStatusWaiting BrokerStatus = "waiting"
+
+type BrokerUsage struct {
+	// CPUMs corresponds to the JSON schema field "cpu_ms".
+	CPUMs int `json:"cpu_ms"`
+}
+
 type CLI string
 
-const CLIClaude CLI = "claude"
+const CLISubscription CLI = "subscription"
 
 // POST /v1/tasks/{id}/cancel.
 type CancelRequest struct {
@@ -286,12 +369,11 @@ type CommandPayloadStartJob struct {
 }
 
 // Dispatchable while the run's start_job is in flight. Aborts Prepare. If a
-// prepared run dir exists and the run has no started_at, it first resolves the
-// lease and writes its id to lease.json (lease id there; else replay in the
-// same live session; else, the session ended, the lookup by request with its
-// secret), and only then reports `stage_run.started {recovered}` with that ref.
-// It ends the lease without ever replaying in a newer session, stops the unit,
-// then reports stage_run.ended.
+// prepared run dir exists and the run has no started_at, it first resolves what
+// became of the run's capacity request, and only then reports
+// `stage_run.started {recovered}` with that broker reference. It releases the
+// capacity without making a new request, stops the unit, then reports
+// stage_run.ended.
 type CommandPayloadStopJob struct {
 	// Cause corresponds to the JSON schema field "cause".
 	Cause StopCause `json:"cause"`
@@ -344,12 +426,17 @@ type CommandRecord struct {
 type CommandRecordPayload map[string]interface{}
 
 // Unknown keys or type errors fail load and the process does not start. Every
-// subprocess and network call takes its timeout from here. No hostres endpoint →
-// load fails. Held in memory and recorded whole by config.applied. Ф3 routing: one
-// claude account, no quota pools.
+// subprocess and network call takes its timeout from here. broker selects the
+// resource broker adapter; hostres without its settings block fails load. Held in
+// memory and recorded whole by config.applied. Ф3 routing: one subscription
+// account, no quota pools.
 type Config struct {
 	// AgentSkills corresponds to the JSON schema field "agent_skills".
 	AgentSkills ConfigAgentSkills `json:"agent_skills"`
+
+	// The resource broker behind faro's broker port. none holds every request at once
+	// and needs no settings.
+	Broker ConfigBroker `json:"broker"`
 
 	// Clients corresponds to the JSON schema field "clients".
 	Clients []ConfigClientsElem `json:"clients"`
@@ -361,7 +448,7 @@ type Config struct {
 	Gates ConfigGates `json:"gates"`
 
 	// Hostres corresponds to the JSON schema field "hostres".
-	Hostres ConfigHostres `json:"hostres"`
+	Hostres *ConfigHostres `json:"hostres,omitzero"`
 
 	// Limits corresponds to the JSON schema field "limits".
 	Limits ConfigLimits `json:"limits"`
@@ -406,6 +493,11 @@ type ConfigAgentSkills struct {
 	Ref Key `json:"ref"`
 }
 
+type ConfigBroker string
+
+const ConfigBrokerHostres ConfigBroker = "hostres"
+const ConfigBrokerNone ConfigBroker = "none"
+
 type ConfigClientsElem struct {
 	// Actor corresponds to the JSON schema field "actor".
 	Actor Actor `json:"actor"`
@@ -428,9 +520,23 @@ const ConfigClientsElemMayElemRead ConfigClientsElemMayElem = "read"
 const ConfigClientsElemMayElemSubmit ConfigClientsElemMayElem = "submit"
 
 type ConfigGates struct {
+	// The human actors who may answer a gate of each kind; a gate keeps the list it
+	// opened with.
+	AllowedActors ConfigGatesAllowedActors `json:"allowed_actors"`
+
 	// Deadline of a gate whose default may apply by itself (gates.deadline); other
 	// gates have none.
 	DeadlineS ConfigGatesDeadlineS `json:"deadline_s"`
+}
+
+// The human actors who may answer a gate of each kind; a gate keeps the list it
+// opened with.
+type ConfigGatesAllowedActors struct {
+	// Decision corresponds to the JSON schema field "decision".
+	Decision []ActorName `json:"decision"`
+
+	// Failure corresponds to the JSON schema field "failure".
+	Failure []ActorName `json:"failure"`
 }
 
 // Deadline of a gate whose default may apply by itself (gates.deadline); other
@@ -582,7 +688,7 @@ type ConfigReposElem struct {
 }
 
 type ConfigRetry struct {
-	// stalled|lost|spawn_error|lease_lost; default 2.
+	// stalled|lost|spawn_error|capacity_lost; default 2.
 	ResumeAttempts int `json:"resume_attempts"`
 
 	// Default [60, 300].
@@ -625,7 +731,7 @@ type ConfigServer struct {
 	// runs/<stage_run hex>/ (0700).
 	RunRoot AbsPath `json:"run_root"`
 
-	// 0700: the hostres sessions file.
+	// 0700: daemon state, including the broker adapter's session file.
 	StateDir AbsPath `json:"state_dir"`
 
 	// Short on-disk path; TMPDIR=<temp_root>/t<8 hex>.
@@ -807,13 +913,18 @@ type Edge struct {
 	// On corresponds to the JSON schema field "on".
 	On StageOutcome `json:"on"`
 
-	// Tagged object: exactly one of stage, gate, end is non-null (semantic rule).
+	// Tagged object: exactly one of stage, gate, end, escalate is non-null (semantic
+	// rule).
 	To EdgeTo `json:"to"`
 }
 
-// Tagged object: exactly one of stage, gate, end is non-null (semantic rule).
+// Tagged object: exactly one of stage, gate, end, escalate is non-null (semantic
+// rule).
 type EdgeTo struct {
 	End *OutcomeCode `json:"end"`
+
+	// Escalate corresponds to the JSON schema field "escalate".
+	Escalate *EscalateTarget `json:"escalate,omitzero"`
 
 	Gate *GateKind `json:"gate"`
 
@@ -883,6 +994,40 @@ type ErrorDetailsElem struct {
 	Path string `json:"path"`
 }
 
+// The task ends escalated and faro creates a new task of this work type, linked to
+// it.
+type EscalateTarget struct {
+	// Reason corresponds to the JSON schema field "reason".
+	Reason ReasonText `json:"reason"`
+
+	// WorkType corresponds to the JSON schema field "work_type".
+	WorkType Key `json:"work_type"`
+}
+
+type Escalation struct {
+	// The parent's last typed stage result, as it was reported.
+	LastResult EscalationLastResult `json:"last_result"`
+
+	// Reason corresponds to the JSON schema field "reason".
+	Reason ReasonText `json:"reason"`
+}
+
+// The parent's last typed stage result, as it was reported.
+type EscalationLastResult struct {
+	// Body corresponds to the JSON schema field "body".
+	Body EscalationLastResultBody `json:"body"`
+
+	// RoutingKey corresponds to the JSON schema field "routing_key".
+	RoutingKey StageOutcome `json:"routing_key"`
+
+	// Schema corresponds to the JSON schema field "schema".
+	Schema OutputContract `json:"schema"`
+
+	TreeSHA *GitSHA `json:"tree_sha"`
+}
+
+type EscalationLastResultBody map[string]interface{}
+
 type EventDerivedKind string
 
 const EventDerivedKindEventRejected EventDerivedKind = "event.rejected"
@@ -895,17 +1040,17 @@ type EventKind string
 
 const EventKindAlertCleared EventKind = "alert.cleared"
 const EventKindAlertRaised EventKind = "alert.raised"
+const EventKindBrokerEventImported EventKind = "broker.event_imported"
 const EventKindCommandFinished EventKind = "command.finished"
 const EventKindConfigApplied EventKind = "config.applied"
 const EventKindEventRejected EventKind = "event.rejected"
 const EventKindGateAnswered EventKind = "gate.answered"
 const EventKindGateClosed EventKind = "gate.closed"
 const EventKindGateOpened EventKind = "gate.opened"
-const EventKindHostresEventImported EventKind = "hostres.event_imported"
 const EventKindStageRunAdmitted EventKind = "stage_run.admitted"
+const EventKindStageRunCapacityObserved EventKind = "stage_run.capacity_observed"
 const EventKindStageRunCreated EventKind = "stage_run.created"
 const EventKindStageRunEnded EventKind = "stage_run.ended"
-const EventKindStageRunLeaseObserved EventKind = "stage_run.lease_observed"
 const EventKindStageRunStarted EventKind = "stage_run.started"
 const EventKindSwitchSet EventKind = "switch.set"
 const EventKindTaskCancelled EventKind = "task.cancelled"
@@ -938,6 +1083,15 @@ type EventPayloadAlertRaisedSeverity string
 
 const EventPayloadAlertRaisedSeverityAlert EventPayloadAlertRaisedSeverity = "alert"
 const EventPayloadAlertRaisedSeverityWarning EventPayloadAlertRaisedSeverity = "warning"
+
+// One broker warning or alert event, notified once and never an open alert. Key
+// `broker:<host_id>:<event_id>`. The engine sets the broker_cursor row to
+// (instance_id, seq) in the same transaction; informational events advance that
+// row without an event.
+type EventPayloadBrokerEventImported struct {
+	// Event corresponds to the JSON schema field "event".
+	Event BrokerEventRef `json:"event"`
+}
 
 // Result of run_maintenance or send_notification. core/ops then emits the next
 // run_maintenance of that kind with not_before = ts + interval.
@@ -1044,7 +1198,7 @@ const EventPayloadGateClosedStateResolved EventPayloadGateClosedState = "resolve
 
 type EventPayloadGateOpened struct {
 	// AllowedActors corresponds to the JSON schema field "allowed_actors".
-	AllowedActors []EventPayloadGateOpenedAllowedActorsElem `json:"allowed_actors"`
+	AllowedActors []ActorName `json:"allowed_actors"`
 
 	// Context corresponds to the JSON schema field "context".
 	Context Context `json:"context"`
@@ -1068,22 +1222,8 @@ type EventPayloadGateOpened struct {
 	Question string `json:"question"`
 }
 
-type EventPayloadGateOpenedAllowedActorsElem string
-
-const EventPayloadGateOpenedAllowedActorsElemDima EventPayloadGateOpenedAllowedActorsElem = "dima"
-const EventPayloadGateOpenedAllowedActorsElemRandy EventPayloadGateOpenedAllowedActorsElem = "randy"
-
-// One hostres warning/alert event, notified once and never an open alert. Key
-// `hostres:<host_id>:<event_id>`. The engine sets the hostres_cursor row to
-// (instance_id, seq) in the same transaction; info events advance that row
-// without an event.
-type EventPayloadHostresEventImported struct {
-	// Event corresponds to the JSON schema field "event".
-	Event HostresEventRef `json:"event"`
-}
-
-// Schedule decision `admit`: waiting → starting + start_job (with the lease
-// request built here).
+// Schedule decision `admit`: waiting → starting + start_job (naming the
+// resource profile).
 type EventPayloadStageRunAdmitted struct {
 	// The repo lease this run takes; its fencing token is this event's envelope
 	// seq, set by Apply, not carried here.
@@ -1103,6 +1243,22 @@ type EventPayloadStageRunAdmitted struct {
 type EventPayloadStageRunAdmittedRepoLease struct {
 	// RepoID corresponds to the JSON schema field "repo_id".
 	RepoID Key `json:"repo_id"`
+}
+
+// One confirmed view of the run's reservation, reported through the broker port
+// for the run's current reference. Accepted in every run state: it is stored if
+// (generation, version) is higher than the stored pair, so after a restore the
+// first re-read view is the new baseline even with a lower version. In starting
+// or running, a lost reservation whose reason is not released also moves the
+// run to stopping(capacity_lost) with a stop_job.
+type EventPayloadStageRunCapacityObserved struct {
+	// Capacity corresponds to the JSON schema field "capacity".
+	Capacity BrokerObservation `json:"capacity"`
+
+	// The broker history generation the view was read in; an adapter raises it when
+	// the broker's history rolls back, which loses every reservation of the previous
+	// generation.
+	Generation int `json:"generation"`
 }
 
 type EventPayloadStageRunCreated struct {
@@ -1147,8 +1303,8 @@ type EventPayloadStageRunCreatedInputsGateAnswer struct {
 // stage_run.created at once, with retry_after for limit and transient. A
 // recorded cancel (stop_cause = cancel, or the task's pending_intent = cancel)
 // takes precedence: the run's actual state, result or failure is stored, the
-// task becomes cancelled, and no successor, retry or gate is derived. Lease
-// usage is not here: it arrives by stage_run.lease_observed.
+// task becomes cancelled, and no successor, retry or gate is derived. Broker
+// usage is not here: it arrives by stage_run.capacity_observed.
 type EventPayloadStageRunEnded struct {
 	Failure *EventPayloadStageRunEndedFailure `json:"failure"`
 
@@ -1173,8 +1329,8 @@ type EventPayloadStageRunEndedFailure struct {
 	// CLI error type from the terminal event; compared whole.
 	ErrorCode *string `json:"error_code"`
 
-	// Unit ExecMainStatus; 69/77/2 from hostres exec map to lease_lost (77) and
-	// spawn_error (69, 2).
+	// Unit ExecMainStatus; the broker adapter says which exit codes of its wrapper
+	// mean capacity_lost or spawn_error.
 	ExitCode *Int64 `json:"exit_code"`
 
 	HTTPStatus *int `json:"http_status"`
@@ -1212,43 +1368,22 @@ type EventPayloadStageRunEndedResult struct {
 
 type EventPayloadStageRunEndedResultBody map[string]interface{}
 
-// From the leases component: a submit reply, a long-poll change, or a GET of
-// the lease view, never a hostres event payload (an event only triggers the
-// GET); idempotency key `lease:<history_gen>:<lease_id>:<rev>`. Accepted in
-// every run state for the run's own lease: the projection is stored if
-// (history_gen, rev) is higher than the stored pair, so after a restore the
-// first re-read view is the new baseline even with a lower rev. In starting or
-// running, a lease that left `granted` other than by faro's own release (or
-// `unknown`) also moves the run to stopping(lease_lost) with a stop_job. The
-// watcher keeps polling every recorded lease until its view is terminal, across
-// restarts (OpenLeases).
-type EventPayloadStageRunLeaseObserved struct {
-	// hostres_cursor.history_gen when the view was read; raised by one on each
-	// detected hostres history rollback, which loses every lease of the previous
-	// generation.
-	HistoryGen int `json:"history_gen"`
-
-	// Lease corresponds to the JSON schema field "lease".
-	Lease HostresLease `json:"lease"`
-}
-
 // What Prepare made, read back from the run dir. Accepted once per run, in
 // `starting` or `stopping`; causation = the start_job attempt, or the stop_job
 // that found a prepared run with started_at null, so no metadata stays NULL.
-// Recover never sends it for a run that already has started_at. hostres_lease
-// is the resolved ref: the sender learns the lease id (from lease.json, a
-// replay in the same live session, or the lookup by request in an ended one)
-// and writes it to lease.json before it sends this event; null only when
-// hostres answered that the request never landed.
+// Recover never sends it for a run that already has started_at. broker_ref is
+// the resolved reservation: the run's current broker reference, or one an
+// earlier accepted capacity observation carried; null only when the broker
+// confirmed that the request never landed.
 type EventPayloadStageRunStarted struct {
 	AgentSkillsCommit *GitSHA `json:"agent_skills_commit"`
+
+	BrokerRef *BrokerRef `json:"broker_ref"`
 
 	CLIVersion *string `json:"cli_version"`
 
 	// CLIVersionUntested corresponds to the JSON schema field "cli_version_untested".
 	CLIVersionUntested bool `json:"cli_version_untested"`
-
-	HostresLease *HostresLeaseRef `json:"hostres_lease"`
 
 	// null when no unit is live (recovered after exit, or reported by the stop
 	// handler).
@@ -1357,7 +1492,8 @@ type EventPayloadTaskStateChanged struct {
 }
 
 // Creates a queued task. Its seq becomes tasks.seq and enqueue_seq; its ts
-// becomes created_at (the note date).
+// becomes created_at (the note date). An escalation appends one (actor system)
+// in the transaction of the parent's stage_run.ended.
 type EventPayloadTaskSubmitted struct {
 	// Spec corresponds to the JSON schema field "spec".
 	Spec TaskSpec `json:"spec"`
@@ -1432,8 +1568,8 @@ type FailureClass string
 
 const FailureClassAuth FailureClass = "auth"
 const FailureClassBudgetExhausted FailureClass = "budget_exhausted"
+const FailureClassCapacityLost FailureClass = "capacity_lost"
 const FailureClassInvalidOutput FailureClass = "invalid_output"
-const FailureClassLeaseLost FailureClass = "lease_lost"
 const FailureClassLimit FailureClass = "limit"
 const FailureClassLost FailureClass = "lost"
 const FailureClassPermissionViolation FailureClass = "permission_violation"
@@ -1470,8 +1606,8 @@ const GateKindFailure GateKind = "failure"
 // decision answers it with the default (gate.answered, actor system). Root = the
 // gate record; $defs.answer_request = body of POST /v1/gates/{id}/answer.
 type GateRecord struct {
-	// AllowedActors corresponds to the JSON schema field "allowed_actors".
-	AllowedActors []GateRecordAllowedActorsElem `json:"allowed_actors"`
+	// config gates.allowed_actors of this kind when the gate opened.
+	AllowedActors []ActorName `json:"allowed_actors"`
 
 	Answer *Answer `json:"answer"`
 
@@ -1509,11 +1645,6 @@ type GateRecord struct {
 	TaskID UUID `json:"task_id"`
 }
 
-type GateRecordAllowedActorsElem string
-
-const GateRecordAllowedActorsElemDima GateRecordAllowedActorsElem = "dima"
-const GateRecordAllowedActorsElemRandy GateRecordAllowedActorsElem = "randy"
-
 type GateState string
 
 const GateStateCancelled GateState = "cancelled"
@@ -1523,9 +1654,16 @@ const GateStateResolved GateState = "resolved"
 // Lowercase hex (semantic rule).
 type GitSHA string
 
-// red: DB check failed, hostres unreachable past alert_after_s, or contract
-// mismatch; yellow: any open alert (stateful conditions only).
+// red: DB check failed, the broker unreachable past its alert delay, or an
+// incompatible broker; yellow: any open alert (stateful conditions only).
 type Health struct {
+	// Broker corresponds to the JSON schema field "broker".
+	Broker HealthBroker `json:"broker"`
+
+	// Imported one-shot broker warnings/alerts in the last 24 h; informational, never
+	// yellow by itself.
+	BrokerWarnings24H int `json:"broker_warnings_24h"`
+
 	// CheckedAt corresponds to the JSON schema field "checked_at".
 	CheckedAt Timestamp `json:"checked_at"`
 
@@ -1537,13 +1675,6 @@ type Health struct {
 
 	// Engine corresponds to the JSON schema field "engine".
 	Engine HealthEngine `json:"engine"`
-
-	// Hostres corresponds to the JSON schema field "hostres".
-	Hostres HealthHostres `json:"hostres"`
-
-	// Imported one-shot hostres warnings/alerts in the last 24 h; informational,
-	// never yellow by itself.
-	HostresWarnings24H int `json:"hostres_warnings_24h"`
 
 	// Maintenance corresponds to the JSON schema field "maintenance".
 	Maintenance HealthMaintenance `json:"maintenance"`
@@ -1566,6 +1697,31 @@ type Health struct {
 	// Switches corresponds to the JSON schema field "switches".
 	Switches HealthSwitches `json:"switches"`
 }
+
+type HealthBroker struct {
+	// The broker speaks a contract this build supports.
+	Compatible bool `json:"compatible"`
+
+	// Adapter-specific facts, opaque to faro.
+	Detail *HealthBrokerDetail `json:"detail"`
+
+	Health *HealthBrokerHealth `json:"health"`
+
+	// Reachable corresponds to the JSON schema field "reachable".
+	Reachable bool `json:"reachable"`
+
+	// Since corresponds to the JSON schema field "since".
+	Since Timestamp `json:"since"`
+}
+
+// Adapter-specific facts, opaque to faro.
+type HealthBrokerDetail map[string]interface{}
+
+type HealthBrokerHealth string
+
+const HealthBrokerHealthDegraded HealthBrokerHealth = "degraded"
+const HealthBrokerHealthFailing HealthBrokerHealth = "failing"
+const HealthBrokerHealthOk HealthBrokerHealth = "ok"
 
 type HealthDB struct {
 	// EventCount corresponds to the JSON schema field "event_count".
@@ -1598,43 +1754,6 @@ type HealthEngine struct {
 
 	OutboxOldestDueS *int `json:"outbox_oldest_due_s"`
 }
-
-type HealthHostres struct {
-	Contract *HealthHostresContract `json:"contract"`
-
-	// ContractOk corresponds to the JSON schema field "contract_ok".
-	ContractOk bool `json:"contract_ok"`
-
-	Health *HealthHostresHealth `json:"health"`
-
-	// Reachable corresponds to the JSON schema field "reachable".
-	Reachable bool `json:"reachable"`
-
-	// Ended sessions whose leases are not all terminal yet.
-	RetiringSessions int `json:"retiring_sessions"`
-
-	SessionID *UUID `json:"session_id"`
-
-	// Since corresponds to the JSON schema field "since".
-	Since Timestamp `json:"since"`
-}
-
-type HealthHostresContract struct {
-	// Major corresponds to the JSON schema field "major".
-	Major int `json:"major"`
-
-	// Minor corresponds to the JSON schema field "minor".
-	Minor int `json:"minor"`
-
-	// Patch corresponds to the JSON schema field "patch".
-	Patch int `json:"patch"`
-}
-
-type HealthHostresHealth string
-
-const HealthHostresHealthDegraded HealthHostresHealth = "degraded"
-const HealthHostresHealthFailing HealthHostresHealth = "failing"
-const HealthHostresHealthOk HealthHostresHealth = "ok"
 
 type HealthMaintenance struct {
 	LastBackupAt *Timestamp `json:"last_backup_at"`
@@ -1688,235 +1807,6 @@ type HealthSwitches struct {
 	Paused bool `json:"paused"`
 }
 
-type HostresClass string
-
-const HostresClassWork HostresClass = "work"
-
-type HostresEndReason string
-
-const HostresEndReasonClassNotAllowed HostresEndReason = "class_not_allowed"
-const HostresEndReasonClientCancel HostresEndReason = "client_cancel"
-const HostresEndReasonClientRelease HostresEndReason = "client_release"
-const HostresEndReasonHostReboot HostresEndReason = "host_reboot"
-const HostresEndReasonInfeasible HostresEndReason = "infeasible"
-const HostresEndReasonOperatorRevoke HostresEndReason = "operator_revoke"
-const HostresEndReasonSessionClosed HostresEndReason = "session_closed"
-const HostresEndReasonSessionExpired HostresEndReason = "session_expired"
-const HostresEndReasonUnknown HostresEndReason = "unknown"
-const HostresEndReasonWaitTimeout HostresEndReason = "wait_timeout"
-
-// Projection of a one-shot hostres warning/alert event. Identity (host_id,
-// event_id): idempotency key `hostres:<host_id>:<event_id>`.
-type HostresEventRef struct {
-	// EventID corresponds to the JSON schema field "event_id".
-	EventID UUID `json:"event_id"`
-
-	// HostID corresponds to the JSON schema field "host_id".
-	HostID string `json:"host_id"`
-
-	// The hostres daemon start that wrote the event; with seq it is the cursor.
-	InstanceID UUID `json:"instance_id"`
-
-	// Passed through; an unknown kind with warning/alert severity is still forwarded.
-	Kind string `json:"kind"`
-
-	LeaseID *UUID `json:"lease_id"`
-
-	// Seq corresponds to the JSON schema field "seq".
-	Seq Seq `json:"seq"`
-
-	// Severity corresponds to the JSON schema field "severity".
-	Severity HostresEventRefSeverity `json:"severity"`
-}
-
-type HostresEventRefSeverity string
-
-const HostresEventRefSeverityAlert HostresEventRefSeverity = "alert"
-const HostresEventRefSeverityWarning HostresEventRefSeverity = "warning"
-
-type HostresGPU string
-
-const HostresGPUExclusive HostresGPU = "exclusive"
-const HostresGPUNone HostresGPU = "none"
-
-// The one stored projection of a hostres lease view (GET /v1/leases/{id}, the
-// lookup by request, or a submit reply). A hostres lease event is only a trigger
-// for that GET: it carries no rev or confirmed_at. Replaces the receipt and
-// observation projections: release receipts are acted on but not stored, and final
-// usage and waits come from the terminal view on every ending.
-type HostresLease struct {
-	// The view has confirmed_at: a payload was placed under it (hostres exec).
-	Confirmed bool `json:"confirmed"`
-
-	EndReason *HostresEndReason `json:"end_reason"`
-
-	// The hostres daemon start faro asked (GET /v1/health) just before it read this
-	// view, so never a later one than answered it. A lower rev from another instance
-	// is a history rollback.
-	InstanceID *UUID `json:"instance_id,omitzero"`
-
-	// LeaseID corresponds to the JSON schema field "lease_id".
-	LeaseID UUID `json:"lease_id"`
-
-	// hostres lease rev; a stored projection is replaced only by a higher rev.
-	Rev int `json:"rev"`
-
-	// SessionID corresponds to the JSON schema field "session_id".
-	SessionID UUID `json:"session_id"`
-
-	// State corresponds to the JSON schema field "state".
-	State HostresLeaseState `json:"state"`
-
-	// Present once a granted lease is terminal, whatever ended it.
-	Usage HostresUsage `json:"usage"`
-
-	// WaitMsByReason corresponds to the JSON schema field "wait_ms_by_reason".
-	WaitMsByReason HostresWaitMsByReason `json:"wait_ms_by_reason"`
-
-	// null only while queued.
-	WaitedMs HostresLeaseWaitedMs `json:"waited_ms"`
-}
-
-type HostresLeaseRef struct {
-	// LeaseID corresponds to the JSON schema field "lease_id".
-	LeaseID UUID `json:"lease_id"`
-
-	// = the start_job command id.
-	RequestID string `json:"request_id"`
-
-	// hostres lease seq (its fencing token).
-	Seq Seq `json:"seq"`
-
-	// The session that submitted the request; request_id means nothing in another
-	// session.
-	SessionID UUID `json:"session_id"`
-
-	// Opaque; null in slots mode.
-	Slice *string `json:"slice"`
-}
-
-// The pinned hostres lease-request narrowed by faro.
-type HostresLeaseRequest = hostrestypes.LeaseRequest
-
-type HostresLeaseState string
-
-const HostresLeaseStateCancelled HostresLeaseState = "cancelled"
-const HostresLeaseStateDraining HostresLeaseState = "draining"
-const HostresLeaseStateExpired HostresLeaseState = "expired"
-const HostresLeaseStateGranted HostresLeaseState = "granted"
-const HostresLeaseStateQueued HostresLeaseState = "queued"
-const HostresLeaseStateRejected HostresLeaseState = "rejected"
-const HostresLeaseStateReleased HostresLeaseState = "released"
-const HostresLeaseStateRevoked HostresLeaseState = "revoked"
-const HostresLeaseStateTimedOut HostresLeaseState = "timed_out"
-const HostresLeaseStateUnknown HostresLeaseState = "unknown"
-
-// null only while queued.
-type HostresLeaseWaitedMs *int
-
-type HostresResource string
-
-const HostresResourceCPU HostresResource = "cpu"
-const HostresResourceGPU HostresResource = "gpu"
-const HostresResourceMem HostresResource = "mem"
-
-// hostres usage-summary as pinned (nullable).
-type HostresUsage = *hostrestypes.UsageSummary
-
-// Projection of hostres wait-status (live, never stored): unknown reason →
-// `unknown`, unknown wait_ms_by_reason keys summed into `unknown`, unknown fields
-// dropped.
-type HostresWait struct {
-	// ClassPosition corresponds to the JSON schema field "class_position".
-	ClassPosition int `json:"class_position"`
-
-	// EligibleWaitMs corresponds to the JSON schema field "eligible_wait_ms".
-	EligibleWaitMs int `json:"eligible_wait_ms"`
-
-	// Position corresponds to the JSON schema field "position".
-	Position int `json:"position"`
-
-	// Reasons corresponds to the JSON schema field "reasons".
-	Reasons []HostresWaitReasonsElem `json:"reasons"`
-
-	WaitDeadlineAt *Timestamp `json:"wait_deadline_at"`
-
-	// WaitMsByReason corresponds to the JSON schema field "wait_ms_by_reason".
-	WaitMsByReason HostresWaitMsByReason `json:"wait_ms_by_reason"`
-}
-
-type HostresWaitMsByReason struct {
-	// ClassPaused corresponds to the JSON schema field "class_paused".
-	ClassPaused *int `json:"class_paused,omitzero"`
-
-	// CPUCapacity corresponds to the JSON schema field "cpu_capacity".
-	CPUCapacity *int `json:"cpu_capacity,omitzero"`
-
-	// DaemonRecovering corresponds to the JSON schema field "daemon_recovering".
-	DaemonRecovering *int `json:"daemon_recovering,omitzero"`
-
-	// EnforcementUnavailable corresponds to the JSON schema field
-	// "enforcement_unavailable".
-	EnforcementUnavailable *int `json:"enforcement_unavailable,omitzero"`
-
-	// GPUHeld corresponds to the JSON schema field "gpu_held".
-	GPUHeld *int `json:"gpu_held,omitzero"`
-
-	// GPULockDelay corresponds to the JSON schema field "gpu_lock_delay".
-	GPULockDelay *int `json:"gpu_lock_delay,omitzero"`
-
-	// GrantPreparing corresponds to the JSON schema field "grant_preparing".
-	GrantPreparing *int `json:"grant_preparing,omitzero"`
-
-	// InteractiveTenantLimit corresponds to the JSON schema field
-	// "interactive_tenant_limit".
-	InteractiveTenantLimit *int `json:"interactive_tenant_limit,omitzero"`
-
-	// MemCapacity corresponds to the JSON schema field "mem_capacity".
-	MemCapacity *int `json:"mem_capacity,omitzero"`
-
-	// MemLiveFloor corresponds to the JSON schema field "mem_live_floor".
-	MemLiveFloor *int `json:"mem_live_floor,omitzero"`
-
-	// ReservedForEarlier corresponds to the JSON schema field "reserved_for_earlier".
-	ReservedForEarlier *int `json:"reserved_for_earlier,omitzero"`
-
-	// Sum of keys the pin does not know.
-	Unknown *int `json:"unknown,omitzero"`
-}
-
-type HostresWaitReason string
-
-const HostresWaitReasonCPUCapacity HostresWaitReason = "cpu_capacity"
-const HostresWaitReasonClassPaused HostresWaitReason = "class_paused"
-const HostresWaitReasonDaemonRecovering HostresWaitReason = "daemon_recovering"
-const HostresWaitReasonEnforcementUnavailable HostresWaitReason = "enforcement_unavailable"
-const HostresWaitReasonGPUHeld HostresWaitReason = "gpu_held"
-const HostresWaitReasonGPULockDelay HostresWaitReason = "gpu_lock_delay"
-const HostresWaitReasonGrantPreparing HostresWaitReason = "grant_preparing"
-const HostresWaitReasonInteractiveTenantLimit HostresWaitReason = "interactive_tenant_limit"
-const HostresWaitReasonMemCapacity HostresWaitReason = "mem_capacity"
-const HostresWaitReasonMemLiveFloor HostresWaitReason = "mem_live_floor"
-const HostresWaitReasonReservedForEarlier HostresWaitReason = "reserved_for_earlier"
-const HostresWaitReasonUnknown HostresWaitReason = "unknown"
-
-type HostresWaitReasonsElem struct {
-	// BlockedBy corresponds to the JSON schema field "blocked_by".
-	BlockedBy []UUID `json:"blocked_by"`
-
-	EtaAt *Timestamp `json:"eta_at"`
-
-	// Reason corresponds to the JSON schema field "reason".
-	Reason HostresWaitReason `json:"reason"`
-
-	Resource *HostresResource `json:"resource"`
-
-	// ShortBy corresponds to the JSON schema field "short_by".
-	ShortBy HostresWaitReasonsElemShortBy `json:"short_by"`
-}
-
-type HostresWaitReasonsElemShortBy *int
-
 // Unique per actor; opaque.
 type IdempotencyKey string
 
@@ -1948,13 +1838,13 @@ const InsightNameTime InsightName = "time"
 // One row shape for the three insights; the fields an insight does not compute are
 // null.
 type InsightRow struct {
+	// time: from the latest capacity observations.
+	BrokerWaitedMs InsightRowBrokerWaitedMs `json:"broker_waited_ms"`
+
 	// Failed corresponds to the JSON schema field "failed".
 	Failed int `json:"failed"`
 
 	FailureClass *FailureClass `json:"failure_class"`
-
-	// time: from the terminal lease projections.
-	HostresWaitedMs InsightRowHostresWaitedMs `json:"hostres_waited_ms"`
 
 	// RunningSP50 corresponds to the JSON schema field "running_s_p50".
 	RunningSP50 InsightRowRunningSP50 `json:"running_s_p50"`
@@ -1980,8 +1870,8 @@ type InsightRow struct {
 	WorkType *Key `json:"work_type"`
 }
 
-// time: from the terminal lease projections.
-type InsightRowHostresWaitedMs *int
+// time: from the latest capacity observations.
+type InsightRowBrokerWaitedMs *int
 
 type InsightRowRunningSP50 *int
 
@@ -2057,8 +1947,8 @@ const InvocationKindResume InvocationKind = "resume"
 // One stage run with every input the worker needs resolved by core from the task,
 // the declaration and config.applied: the worker reads no config and no DB. It
 // does all IO: Recover, Prepare (workspace, run dir, prompt at the agent-skills
-// commit, hostres lease), Run, Attach, Stop, Collect. Carries no credential:
-// account_home is a path.
+// commit, capacity from the broker), Run, Attach, Stop, Collect. Carries no
+// credential: account_home is a path.
 type Job struct {
 	// Attempt corresponds to the JSON schema field "attempt".
 	Attempt int `json:"attempt"`
@@ -2073,15 +1963,16 @@ type Job struct {
 	// Kind corresponds to the JSON schema field "kind".
 	Kind StageKind `json:"kind"`
 
-	// Built by core, stored here before the first submit; every retry and the cancel
-	// replay these bytes.
-	LeaseRequest HostresLeaseRequest `json:"lease_request"`
-
 	// Paths corresponds to the JSON schema field "paths".
 	Paths JobPaths `json:"paths"`
 
 	// The task's repos (execute) or the vault repo (deliver), from the registry.
 	Repos []JobReposElem `json:"repos"`
+
+	// The capacity the run needs, taken from its declaration stage; the broker
+	// adapter turns it into its own request, whose identity is the start_job command
+	// id.
+	ResourceProfile ResourceClass `json:"resource_profile"`
 
 	// Schema corresponds to the JSON schema field "schema".
 	Schema string `json:"schema"`
@@ -2232,8 +2123,8 @@ const NotificationResultAdapterDiscord NotificationResultAdapter = "discord"
 type NotificationTemplate string
 
 const NotificationTemplateAlert NotificationTemplate = "alert"
+const NotificationTemplateBrokerEvent NotificationTemplate = "broker_event"
 const NotificationTemplateGateOpened NotificationTemplate = "gate_opened"
-const NotificationTemplateHostresEvent NotificationTemplate = "hostres_event"
 const NotificationTemplateSwitchExpired NotificationTemplate = "switch_expired"
 
 // Built by core/task from x-faro-gate-kinds. resume always targets the stage whose
@@ -2274,6 +2165,7 @@ type OutcomeCode string
 
 const OutcomeCodeCancelled OutcomeCode = "cancelled"
 const OutcomeCodeDelivered OutcomeCode = "delivered"
+const OutcomeCodeEscalated OutcomeCode = "escalated"
 
 type OutputContract string
 
@@ -2341,7 +2233,7 @@ type Queue struct {
 }
 
 type QueueStageRunsElem struct {
-	HostresLease *HostresLeaseRef `json:"hostres_lease"`
+	BrokerRef *BrokerRef `json:"broker_ref"`
 
 	// Kind corresponds to the JSON schema field "kind".
 	Kind StageKind `json:"kind"`
@@ -2619,6 +2511,13 @@ type StageRunRecord struct {
 	// Attempt corresponds to the JSON schema field "attempt".
 	Attempt int `json:"attempt"`
 
+	// The reservation stage_run.started recorded.
+	BrokerRef *BrokerRef `json:"broker_ref"`
+
+	// Latest accepted capacity observation; it stops changing once the run is
+	// terminal and the observation is settled.
+	Capacity *BrokerObservation `json:"capacity"`
+
 	CLIVersion *string `json:"cli_version"`
 
 	// CLIVersionUntested corresponds to the JSON schema field "cli_version_untested".
@@ -2636,8 +2535,6 @@ type StageRunRecord struct {
 	// invalid_output, or when its metadata was invalid.
 	FailureSignature *SHA256 `json:"failure_signature"`
 
-	HostresLease *HostresLeaseRef `json:"hostres_lease"`
-
 	// ID corresponds to the JSON schema field "id".
 	ID UUID `json:"id"`
 
@@ -2646,9 +2543,6 @@ type StageRunRecord struct {
 
 	// Kind corresponds to the JSON schema field "kind".
 	Kind StageKind `json:"kind"`
-
-	// Latest projected lease view by rev; terminal once settled.
-	Lease *HostresLease `json:"lease"`
 
 	PromptSHA256 *SHA256 `json:"prompt_sha256"`
 
@@ -2731,7 +2625,7 @@ const StateCauseSubmitted StateCause = "submitted"
 type StopCause string
 
 const StopCauseCancel StopCause = "cancel"
-const StopCauseLeaseLost StopCause = "lease_lost"
+const StopCauseCapacityLost StopCause = "capacity_lost"
 
 type SwitchKind string
 
@@ -2820,7 +2714,13 @@ type TaskRecord struct {
 
 	Outcome *Outcome `json:"outcome"`
 
+	// The task this one follows.
+	ParentTaskID *UUID `json:"parent_task_id"`
+
 	PendingIntent *PendingIntent `json:"pending_intent"`
+
+	// The earlier task this one runs again.
+	RerunOfTaskID *UUID `json:"rerun_of_task_id"`
 
 	// Seq corresponds to the JSON schema field "seq".
 	Seq Seq `json:"seq"`
@@ -2864,11 +2764,19 @@ type TaskSpec struct {
 	// Prose for the agent only. No faro decision reads it.
 	BriefMD string `json:"brief_md"`
 
+	// Set by faro alone on the task an escalation creates; intake refuses it from a
+	// client.
+	Escalation *Escalation `json:"escalation,omitzero"`
+
 	// IdempotencyKey corresponds to the JSON schema field "idempotency_key".
 	IdempotencyKey IdempotencyKey `json:"idempotency_key"`
 
 	// Options corresponds to the JSON schema field "options".
 	Options *TaskSpecOptions `json:"options,omitzero"`
+
+	// The task this one follows. faro sets it on an escalation; an explicit rerun
+	// names it too.
+	ParentTaskID *UUID `json:"parent_task_id,omitzero"`
 
 	// PriorityClass corresponds to the JSON schema field "priority_class".
 	PriorityClass PriorityClass `json:"priority_class"`
@@ -2878,6 +2786,9 @@ type TaskSpec struct {
 
 	// Exactly one primary when non-empty (semantic rule).
 	Repos []TaskRepo `json:"repos"`
+
+	// The earlier task this one runs again.
+	RerunOfTaskID *UUID `json:"rerun_of_task_id,omitzero"`
 
 	// Role for the execute stage; must list this work type.
 	Role *Key `json:"role,omitzero"`
@@ -2905,6 +2816,7 @@ type TaskState string
 const TaskStateBlocked TaskState = "blocked"
 const TaskStateCancelled TaskState = "cancelled"
 const TaskStateDone TaskState = "done"
+const TaskStateEscalated TaskState = "escalated"
 const TaskStateQueued TaskState = "queued"
 const TaskStateRunning TaskState = "running"
 
@@ -2965,6 +2877,7 @@ type TerminalTaskState string
 
 const TerminalTaskStateCancelled TerminalTaskState = "cancelled"
 const TerminalTaskStateDone TerminalTaskState = "done"
+const TerminalTaskStateEscalated TerminalTaskState = "escalated"
 
 type Tier string
 
@@ -2973,7 +2886,7 @@ const TierM Tier = "M"
 const TierS Tier = "S"
 
 // One row per stage run, computed from events: run time vs wait time per reason;
-// hostres wait per reason is in the run's lease projection.
+// broker wait time is in the run's capacity observation.
 type TimelineRow struct {
 	// Attempt corresponds to the JSON schema field "attempt".
 	Attempt int `json:"attempt"`
@@ -3068,11 +2981,12 @@ type UsageReasoningTokens *int
 // live snapshot at read time, never stored, in precedence order. A flat record:
 // the fields that do not apply to the kind are null or empty (semantic rule).
 type Wait struct {
+	// broker_waiting: the adapter's live wait sample, passed through and opaque to
+	// faro.
+	Broker *WaitBroker `json:"broker"`
+
 	// agent_slots, account_busy, repo_lease: the runs holding the capacity.
 	Holders []UUID `json:"holders"`
-
-	// hostres_queued: the live hostres wait status, passed through.
-	Hostres *HostresWait `json:"hostres"`
 
 	// Kind corresponds to the JSON schema field "kind".
 	Kind WaitKind `json:"kind"`
@@ -3087,20 +3001,24 @@ type Wait struct {
 	Until *Timestamp `json:"until"`
 }
 
+// broker_waiting: the adapter's live wait sample, passed through and opaque to
+// faro.
+type WaitBroker map[string]interface{}
+
 type WaitKind string
 
 const WaitKindAccountBusy WaitKind = "account_busy"
 const WaitKindAgentSlots WaitKind = "agent_slots"
-const WaitKindHostresQueued WaitKind = "hostres_queued"
-const WaitKindHostresUnavailable WaitKind = "hostres_unavailable"
+const WaitKindBrokerUnavailable WaitKind = "broker_unavailable"
+const WaitKindBrokerWaiting WaitKind = "broker_waiting"
 const WaitKindPaused WaitKind = "paused"
 const WaitKindPriority WaitKind = "priority"
 const WaitKindRepoLease WaitKind = "repo_lease"
 const WaitKindRetryBackoff WaitKind = "retry_backoff"
 
 // Wait split by reason, computed by Schedule purely from durable rows in the
-// snapshot at decision time; no pass-to-pass state. The sum is waited_s. hostres
-// queue time per reason is on the lease projection.
+// snapshot at decision time; no pass-to-pass state. The sum is waited_s. broker
+// wait time is on the capacity observation.
 type WaitSplit struct {
 	// The rest: agent slots, priority, account, repo lease.
 	ContentionS int `json:"contention_s"`
@@ -3351,4 +3269,40 @@ func isValidJSONNumber(s string) bool {
 		}
 	}
 	return i == n
+}
+
+// MarshalJSON emits the reference as the JSON it holds; an empty one is null,
+// which no schema accepts where a reference is required.
+func (r BrokerRef) MarshalJSON() ([]byte, error) {
+	if len(r) == 0 {
+		return []byte("null"), nil
+	}
+	return r, nil
+}
+
+// UnmarshalJSON keeps the JSON text as it arrived. Untrusted bytes go through
+// the strict decoder instead.
+func (r *BrokerRef) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		*r = nil
+		return nil
+	}
+	*r = append(BrokerRef(nil), data...)
+	return nil
+}
+
+// ValidActorName reports whether s names a human actor: 1 to 64 characters in at
+// most 255 bytes of valid UTF-8, without dot, slash, backslash or NUL.
+func ValidActorName(s string) bool {
+	if s == "" || len(s) > 255 || string([]rune(s)) != s {
+		return false
+	}
+	n := 0
+	for _, r := range s {
+		if r == '.' || r == '/' || r == '\\' || r == 0 {
+			return false
+		}
+		n++
+	}
+	return n <= 64
 }

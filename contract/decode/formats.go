@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Shiftuia/faro/contract"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -252,6 +253,7 @@ func isFaroEndpoint(s string) bool {
 
 func registerProjectFormats(c *jsonschema.Compiler) {
 	for name, check := range map[string]func(string) bool{
+		"actor-name":    contract.ValidActorName,
 		"uuid":          isUUID,
 		"uuidv7":        isUUIDv7,
 		"date-time":     isDateTime,

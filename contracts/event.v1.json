@@ -328,7 +328,7 @@
       "if": {
         "properties": {
           "kind": {
-            "const": "stage_run.lease_observed"
+            "const": "stage_run.capacity_observed"
           }
         },
         "required": [
@@ -338,7 +338,7 @@
       "then": {
         "properties": {
           "payload": {
-            "$ref": "#/$defs/payload/stage_run_lease_observed"
+            "$ref": "#/$defs/payload/stage_run_capacity_observed"
           }
         }
       }
@@ -423,7 +423,7 @@
       "if": {
         "properties": {
           "kind": {
-            "const": "hostres.event_imported"
+            "const": "broker.event_imported"
           }
         },
         "required": [
@@ -433,7 +433,7 @@
       "then": {
         "properties": {
           "payload": {
-            "$ref": "#/$defs/payload/hostres_event_imported"
+            "$ref": "#/$defs/payload/broker_event_imported"
           }
         }
       }
@@ -545,12 +545,12 @@
         "stage_run.admitted",
         "stage_run.started",
         "stage_run.ended",
-        "stage_run.lease_observed",
+        "stage_run.capacity_observed",
         "command.finished",
         "config.applied",
         "alert.raised",
         "alert.cleared",
-        "hostres.event_imported",
+        "broker.event_imported",
         "task.state_changed",
         "stage_run.created",
         "gate.opened",
@@ -610,7 +610,7 @@
           "description": "The rest: agent slots, priority, account, repo lease."
         }
       },
-      "description": "Wait split by reason, computed by Schedule purely from durable rows in the snapshot at decision time; no pass-to-pass state. The sum is waited_s. hostres queue time per reason is on the lease projection."
+      "description": "Wait split by reason, computed by Schedule purely from durable rows in the snapshot at decision time; no pass-to-pass state. The sum is waited_s. broker wait time is on the capacity observation."
     },
     "payload": {
       "task_submitted": {
@@ -632,7 +632,7 @@
             "$ref": "common.v1.json#/$defs/sha256"
           }
         },
-        "description": "Creates a queued task. Its seq becomes tasks.seq and enqueue_seq; its ts becomes created_at (the note date)."
+        "description": "Creates a queued task. Its seq becomes tasks.seq and enqueue_seq; its ts becomes created_at (the note date). An escalation appends one (actor system) in the transaction of the parent's stage_run.ended."
       },
       "task_cancelled": {
         "type": "object",
@@ -861,7 +861,7 @@
             "$ref": "#/$defs/wait_split"
           }
         },
-        "description": "Schedule decision `admit`: waiting → starting + start_job (with the lease request built here)."
+        "description": "Schedule decision `admit`: waiting → starting + start_job (naming the resource profile)."
       },
       "stage_run_started": {
         "type": "object",
@@ -873,7 +873,7 @@
           "process",
           "workspace_path",
           "temp_dir",
-          "hostres_lease",
+          "broker_ref",
           "cli_version",
           "cli_version_untested",
           "session_id",
@@ -948,10 +948,10 @@
             ],
             "description": "TMPDIR with its owner file."
           },
-          "hostres_lease": {
+          "broker_ref": {
             "anyOf": [
               {
-                "$ref": "common.v1.json#/$defs/hostres_lease_ref"
+                "$ref": "common.v1.json#/$defs/broker_ref"
               },
               {
                 "type": "null"
@@ -1006,7 +1006,7 @@
             ]
           }
         },
-        "description": "What Prepare made, read back from the run dir. Accepted once per run, in `starting` or `stopping`; causation = the start_job attempt, or the stop_job that found a prepared run with started_at null, so no metadata stays NULL. Recover never sends it for a run that already has started_at. hostres_lease is the resolved ref: the sender learns the lease id (from lease.json, a replay in the same live session, or the lookup by request in an ended one) and writes it to lease.json before it sends this event; null only when hostres answered that the request never landed."
+        "description": "What Prepare made, read back from the run dir. Accepted once per run, in `starting` or `stopping`; causation = the start_job attempt, or the stop_job that found a prepared run with started_at null, so no metadata stays NULL. Recover never sends it for a run that already has started_at. broker_ref is the resolved reservation: the run's current broker reference, or one an earlier accepted capacity observation carried; null only when the broker confirmed that the request never landed."
       },
       "stage_run_ended": {
         "type": "object",
@@ -1131,7 +1131,7 @@
                         "type": "null"
                       }
                     ],
-                    "description": "Unit ExecMainStatus; 69/77/2 from hostres exec map to lease_lost (77) and spawn_error (69, 2)."
+                    "description": "Unit ExecMainStatus; the broker adapter says which exit codes of its wrapper mean capacity_lost or spawn_error."
                   },
                   "validator_errors": {
                     "type": "array",
@@ -1245,27 +1245,27 @@
             }
           }
         ],
-        "description": "The one terminal report, sent only once the unit is inactive. Accepted from starting, running or stopping. In its transaction every other open outbox row of the run closes: the reporting command `done`, the rest `cancelled` by this event; the repo lease frees. A failure ladder retry derives the next stage_run.created at once, with retry_after for limit and transient. A recorded cancel (stop_cause = cancel, or the task's pending_intent = cancel) takes precedence: the run's actual state, result or failure is stored, the task becomes cancelled, and no successor, retry or gate is derived. Lease usage is not here: it arrives by stage_run.lease_observed."
+        "description": "The one terminal report, sent only once the unit is inactive. Accepted from starting, running or stopping. In its transaction every other open outbox row of the run closes: the reporting command `done`, the rest `cancelled` by this event; the repo lease frees. A failure ladder retry derives the next stage_run.created at once, with retry_after for limit and transient. A recorded cancel (stop_cause = cancel, or the task's pending_intent = cancel) takes precedence: the run's actual state, result or failure is stored, the task becomes cancelled, and no successor, retry or gate is derived. Broker usage is not here: it arrives by stage_run.capacity_observed."
       },
-      "stage_run_lease_observed": {
+      "stage_run_capacity_observed": {
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "lease",
-          "history_gen"
+          "generation",
+          "capacity"
         ],
         "properties": {
-          "lease": {
-            "$ref": "common.v1.json#/$defs/hostres_lease"
-          },
-          "history_gen": {
+          "generation": {
             "type": "integer",
             "minimum": 0,
             "maximum": 9223372036854775807,
-            "description": "hostres_cursor.history_gen when the view was read; raised by one on each detected hostres history rollback, which loses every lease of the previous generation."
+            "description": "The broker history generation the view was read in; an adapter raises it when the broker's history rolls back, which loses every reservation of the previous generation."
+          },
+          "capacity": {
+            "$ref": "common.v1.json#/$defs/broker_observation"
           }
         },
-        "description": "From the leases component: a submit reply, a long-poll change, or a GET of the lease view, never a hostres event payload (an event only triggers the GET); idempotency key `lease:<history_gen>:<lease_id>:<rev>`. Accepted in every run state for the run's own lease: the projection is stored if (history_gen, rev) is higher than the stored pair, so after a restore the first re-read view is the new baseline even with a lower rev. In starting or running, a lease that left `granted` other than by faro's own release (or `unknown`) also moves the run to stopping(lease_lost) with a stop_job. The watcher keeps polling every recorded lease until its view is terminal, across restarts (OpenLeases)."
+        "description": "One confirmed view of the run's reservation, reported through the broker port for the run's current reference. Accepted in every run state: it is stored if (generation, version) is higher than the stored pair, so after a restore the first re-read view is the new baseline even with a lower version. In starting or running, a lost reservation whose reason is not released also moves the run to stopping(capacity_lost) with a stop_job."
       },
       "command_finished": {
         "type": "object",
@@ -1489,7 +1489,7 @@
           }
         }
       },
-      "hostres_event_imported": {
+      "broker_event_imported": {
         "type": "object",
         "additionalProperties": false,
         "required": [
@@ -1497,10 +1497,10 @@
         ],
         "properties": {
           "event": {
-            "$ref": "common.v1.json#/$defs/hostres_event_ref"
+            "$ref": "common.v1.json#/$defs/broker_event_ref"
           }
         },
-        "description": "One hostres warning/alert event, notified once and never an open alert. Key `hostres:<host_id>:<event_id>`. The engine sets the hostres_cursor row to (instance_id, seq) in the same transaction; info events advance that row without an event."
+        "description": "One broker warning or alert event, notified once and never an open alert. Key `broker:<host_id>:<event_id>`. The engine sets the broker_cursor row to (instance_id, seq) in the same transaction; informational events advance that row without an event."
       },
       "task_state_changed": {
         "type": "object",
@@ -1710,10 +1710,7 @@
           "allowed_actors": {
             "type": "array",
             "items": {
-              "enum": [
-                "dima",
-                "randy"
-              ]
+              "$ref": "common.v1.json#/$defs/actor_name"
             },
             "minItems": 1
           },
@@ -1931,12 +1928,12 @@
     "stage_run.admitted": "input",
     "stage_run.started": "input",
     "stage_run.ended": "input",
-    "stage_run.lease_observed": "input",
+    "stage_run.capacity_observed": "input",
     "command.finished": "input",
     "config.applied": "input",
     "alert.raised": "input",
     "alert.cleared": "input",
-    "hostres.event_imported": "input",
+    "broker.event_imported": "input",
     "task.state_changed": "derived",
     "stage_run.created": "derived",
     "gate.opened": "derived",

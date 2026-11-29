@@ -76,7 +76,11 @@ func testEnv(t *testing.T, autoDefault bool) Env {
 	return Env{
 		Graph: testGraph(t, autoDefault),
 		Config: contract.Config{
-			Gates: contract.ConfigGates{DeadlineS: contract.ConfigGatesDeadlineS{Decision: 3600, Failure: 86400}},
+			Gates: contract.ConfigGates{
+				AllowedActors: contract.ConfigGatesAllowedActors{
+					Decision: []contract.ActorName{"maintainer"},
+					Failure:  []contract.ActorName{"maintainer"},
+				}, DeadlineS: contract.ConfigGatesDeadlineS{Decision: 3600, Failure: 86400}},
 			Limits: contract.ConfigLimits{
 				StopGraceS:  30,
 				StallS:      300,
@@ -103,7 +107,7 @@ func TestExtendBudgetFlowsThroughGateAnswerToResumedRun(t *testing.T) {
 	env := testEnv(t, false)
 	ids := &seqIDs{}
 	taskID := contract.UUID("0193a1b2-7a5c-7000-8000-000000000001")
-	dima := contract.Actor{Kind: contract.ActorKindDima, ID: "dima"}
+	maintainer := contract.Actor{Kind: contract.ActorKindHuman, ID: "maintainer"}
 	sys := contract.Actor{Kind: contract.ActorKindSystem, ID: "faro"}
 
 	apply := func(s State, seq contract.Seq, ts contract.Timestamp, kind contract.EventKind, runID *contract.UUID, actor contract.Actor, payload any) Output {
@@ -127,7 +131,7 @@ func TestExtendBudgetFlowsThroughGateAnswerToResumedRun(t *testing.T) {
 		return out
 	}
 
-	out := apply(State{}, 1, "2026-11-26T10:00:00Z", contract.EventKindTaskSubmitted, nil, dima, contract.EventPayloadTaskSubmitted{
+	out := apply(State{}, 1, "2026-11-26T10:00:00Z", contract.EventKindTaskSubmitted, nil, maintainer, contract.EventPayloadTaskSubmitted{
 		Spec: contract.TaskSpec{
 			Schema:         "faro.task-spec.v1",
 			Title:          "t",
@@ -143,10 +147,10 @@ func TestExtendBudgetFlowsThroughGateAnswerToResumedRun(t *testing.T) {
 	out = apply(out.State, 2, "2026-11-26T10:00:01Z", contract.EventKindTaskClaimed, nil, sys, contract.EventPayloadTaskClaimed{Stage: "execute"})
 	r1 := out.State.Runs[0].Record.ID
 	execRoute := &contract.Route{
-		CLI:       contract.CLIClaude,
-		Model:     "claude-opus-5-5",
+		CLI:       contract.CLISubscription,
+		Model:     "primary-model",
 		Effort:    contract.EffortHigh,
-		AccountID: "claude-max",
+		AccountID: "primary-account",
 		Source:    contract.RouteSourceRoutingTable,
 	}
 	out = apply(out.State, 3, "2026-11-26T10:00:02Z", contract.EventKindStageRunAdmitted, &r1, sys, contract.EventPayloadStageRunAdmitted{Route: execRoute})
@@ -161,7 +165,7 @@ func TestExtendBudgetFlowsThroughGateAnswerToResumedRun(t *testing.T) {
 	gateID := out.State.Gates[0].ID
 	ext := 1800
 	reason := contract.ReasonText("more time")
-	out = apply(out.State, 5, "2026-11-26T10:02:00Z", contract.EventKindGateAnswered, nil, dima, contract.EventPayloadGateAnswered{
+	out = apply(out.State, 5, "2026-11-26T10:02:00Z", contract.EventKindGateAnswered, nil, maintainer, contract.EventPayloadGateAnswered{
 		GateID:        gateID,
 		Option:        "extend_budget",
 		Reason:        &reason,
@@ -189,7 +193,7 @@ func TestDecisionAutoDefaultSetsDeadlineOnlyForCancelDefault(t *testing.T) {
 	env := testEnv(t, true)
 	ids := &seqIDs{}
 	taskID := contract.UUID("0193a1b2-7a5c-7000-8000-000000000002")
-	dima := contract.Actor{Kind: contract.ActorKindDima, ID: "dima"}
+	maintainer := contract.Actor{Kind: contract.ActorKindHuman, ID: "maintainer"}
 	sys := contract.Actor{Kind: contract.ActorKindSystem, ID: "faro"}
 
 	apply := func(s State, seq contract.Seq, ts contract.Timestamp, kind contract.EventKind, runID *contract.UUID, actor contract.Actor, payload any) Output {
@@ -213,7 +217,7 @@ func TestDecisionAutoDefaultSetsDeadlineOnlyForCancelDefault(t *testing.T) {
 		return out
 	}
 
-	out := apply(State{}, 1, "2026-11-26T10:00:00Z", contract.EventKindTaskSubmitted, nil, dima, contract.EventPayloadTaskSubmitted{
+	out := apply(State{}, 1, "2026-11-26T10:00:00Z", contract.EventKindTaskSubmitted, nil, maintainer, contract.EventPayloadTaskSubmitted{
 		Spec: contract.TaskSpec{
 			Schema:         "faro.task-spec.v1",
 			Title:          "t",
@@ -229,10 +233,10 @@ func TestDecisionAutoDefaultSetsDeadlineOnlyForCancelDefault(t *testing.T) {
 	out = apply(out.State, 2, "2026-11-26T10:00:01Z", contract.EventKindTaskClaimed, nil, sys, contract.EventPayloadTaskClaimed{Stage: "execute"})
 	r1 := out.State.Runs[0].Record.ID
 	execRoute := &contract.Route{
-		CLI:       contract.CLIClaude,
-		Model:     "claude-opus-5-5",
+		CLI:       contract.CLISubscription,
+		Model:     "primary-model",
 		Effort:    contract.EffortHigh,
-		AccountID: "claude-max",
+		AccountID: "primary-account",
 		Source:    contract.RouteSourceRoutingTable,
 	}
 	out = apply(out.State, 3, "2026-11-26T10:00:02Z", contract.EventKindStageRunAdmitted, &r1, sys, contract.EventPayloadStageRunAdmitted{Route: execRoute})
@@ -265,7 +269,7 @@ func TestDecisionAutoDefaultSetsDeadlineOnlyForCancelDefault(t *testing.T) {
 
 	// Step 3j (0011 R5-4): with decision_auto_default=true, agent may select the generated fixed
 	// stopping cancel default without placing cancel in its own options; system resolves at deadline.
-	out2 := apply(State{}, 1, "2026-11-26T10:00:00Z", contract.EventKindTaskSubmitted, nil, dima, contract.EventPayloadTaskSubmitted{
+	out2 := apply(State{}, 1, "2026-11-26T10:00:00Z", contract.EventKindTaskSubmitted, nil, maintainer, contract.EventPayloadTaskSubmitted{
 		Spec: contract.TaskSpec{
 			Schema:         "faro.task-spec.v1",
 			Title:          "t2",
@@ -326,14 +330,14 @@ func TestDecisionAutoDefaultSetsDeadlineOnlyForCancelDefault(t *testing.T) {
 
 func TestStep3jPrinciplesUnit(t *testing.T) {
 	env := testEnv(t, false)
-	dima := contract.Actor{Kind: contract.ActorKindDima, ID: "dima"}
+	maintainer := contract.Actor{Kind: contract.ActorKindHuman, ID: "maintainer"}
 	sys := contract.Actor{Kind: contract.ActorKindSystem, ID: "faro"}
 	sha := contract.SHA256(strings.Repeat("b", 64))
 	execRoute := &contract.Route{
-		CLI:       contract.CLIClaude,
-		Model:     "claude-opus-5-5",
+		CLI:       contract.CLISubscription,
+		Model:     "primary-model",
 		Effort:    contract.EffortHigh,
-		AccountID: "claude-max",
+		AccountID: "primary-account",
 		Source:    contract.RouteSourceRoutingTable,
 	}
 	makeInv := func(n, inTok int) contract.Invocation {
@@ -381,7 +385,7 @@ func TestStep3jPrinciplesUnit(t *testing.T) {
 			}
 			return out.State
 		}
-		s := runStep(State{}, 1, "2026-11-26T10:00:00Z", contract.EventKindTaskSubmitted, nil, dima, contract.EventPayloadTaskSubmitted{
+		s := runStep(State{}, 1, "2026-11-26T10:00:00Z", contract.EventKindTaskSubmitted, nil, maintainer, contract.EventPayloadTaskSubmitted{
 			Spec: contract.TaskSpec{
 				Schema: "faro.task-spec.v1", Title: "t", BriefMD: "b",
 				PriorityClass: contract.PriorityClassP2, Tier: contract.TierM, WorkType: "research", IdempotencyKey: "k-3j",
@@ -495,7 +499,7 @@ func TestStep3jPrinciplesUnit(t *testing.T) {
 		out, err := Apply(State{}, Input{
 			Event: contract.EventRecord{
 				Schema: "faro.event.v1", ID: ids.Next(), Seq: 1, Ts: "2026-11-26T10:00:00Z",
-				Kind: contract.EventKindTaskSubmitted, TaskID: &taskID, Actor: dima,
+				Kind: contract.EventKindTaskSubmitted, TaskID: &taskID, Actor: maintainer,
 			},
 			Payload: contract.EventPayloadTaskSubmitted{
 				Spec: contract.TaskSpec{

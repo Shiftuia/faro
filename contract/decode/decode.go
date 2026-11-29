@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"path"
 	"reflect"
 	"strconv"
 	"strings"
@@ -18,7 +17,10 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-var decimalType = reflect.TypeFor[contract.Decimal]()
+var (
+	decimalType   = reflect.TypeFor[contract.Decimal]()
+	brokerRefType = reflect.TypeFor[contract.BrokerRef]()
+)
 
 // DefaultMaxMessageBytes is the default (and maximum) byte budget enforced before parsing any message (1 MiB).
 const DefaultMaxMessageBytes = 1 << 20
@@ -65,7 +67,7 @@ func cloneJSONValue(v any) any {
 }
 
 // SchemaDocuments returns deep copies of the schema documents handed to the compiler
-// for every embedded faro schema ("<name>.v1.json") and vendored hostres schema ("hostres/v1/<name>.schema.json").
+// for every embedded faro schema ("<name>.v1.json").
 func SchemaDocuments() map[string]any {
 	out := make(map[string]any, len(compiledSchemaDocs))
 	for k, v := range compiledSchemaDocs {
@@ -84,31 +86,6 @@ func compileEmbeddedSchemas(keys []string) (map[string]*jsonschema.Schema, map[s
 	registerProjectFormats(c)
 
 	docs := make(map[string]any)
-
-	// Load vendored hostres.v1 schemas by their $id.
-	hrEntries, err := fs.ReadDir(contracts.HostresV1, "hostres/v1")
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, e := range hrEntries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".schema.json") {
-			continue
-		}
-		rel := path.Join("hostres/v1", e.Name())
-		data, err := fs.ReadFile(contracts.HostresV1, rel)
-		if err != nil {
-			return nil, nil, err
-		}
-		m, err := parseStrictObject(data, DefaultMaxMessageBytes)
-		if err != nil {
-			return nil, nil, fmt.Errorf("hostres/%s: %w", e.Name(), err)
-		}
-		id, _ := m["$id"].(string)
-		if err := c.AddResource(id, m); err != nil {
-			return nil, nil, fmt.Errorf("hostres/%s: %w", e.Name(), err)
-		}
-		docs[rel] = m
-	}
 
 	// Load faro schemas with absolutised $id so relative file-name $refs resolve offline.
 	faroEntries, err := fs.ReadDir(contracts.Faro, ".")
@@ -648,6 +625,15 @@ func populateValue(dst reflect.Value, src any) error {
 			return fmt.Errorf("unexpected %T for %s", src, dst.Type())
 		}
 		dst.SetString(string(canonicalizeJSONNumber(n)))
+		return nil
+	}
+	if dst.Type() == brokerRefType {
+		// The reference stays JSON text; its inside belongs to the broker adapter.
+		raw, err := json.Marshal(src)
+		if err != nil {
+			return fmt.Errorf("unreadable %s", dst.Type())
+		}
+		dst.SetBytes(raw)
 		return nil
 	}
 	switch dst.Kind() {

@@ -14,7 +14,7 @@
           "exit_code": 0,
           "terminal_event": true,
           "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000009",
-          "model_reported": "claude-opus-5-5",
+          "model_reported": "primary-model",
           "usage": {
             "input_tokens": 12000,
             "output_tokens": 3400,

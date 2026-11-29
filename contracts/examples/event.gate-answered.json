@@ -9,11 +9,11 @@
     "kind": "gate.answered",
     "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
     "stage_run_id": null,
-    "actor": {"kind": "dima", "id": "dima"},
+    "actor": {"kind": "human", "id": "maintainer"},
     "causation_id": null,
     "causation_kind": null,
     "causation_attempt": null,
-    "idempotency_key": "dima:gate-30:1",
+    "idempotency_key": "maintainer:gate-30:1",
     "payload": {"gate_id": "0193a1b2-c3d4-7e5f-8a9b-000000000030", "option": "retry", "reason": "the login was renewed", "extend_budget_s": null}
   }
 }

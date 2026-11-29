@@ -215,6 +215,11 @@ func (w *writer) applyTask(ctx context.Context, ev contract.EventRecord, payload
 	if err := w.appendCommands(ctx, ev, records, out.Commands, ids); err != nil {
 		return outcome{}, err
 	}
+	if out.Escalate != nil {
+		if err := w.createEscalated(ctx, ev, *out.Escalate, ids); err != nil {
+			return outcome{}, err
+		}
+	}
 	return outcome{seq: ev.Seq}, nil
 }
 

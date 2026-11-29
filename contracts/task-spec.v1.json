@@ -33,6 +33,31 @@
       "additionalProperties": false,
       "required": [],
       "properties": {"web": {"type": "boolean", "description": "Add `web` to the execute stage if the declaration allows it."}}
+    },
+    "parent_task_id": {"$ref": "common.v1.json#/$defs/task_id", "description": "The task this one follows. faro sets it on an escalation; an explicit rerun names it too."},
+    "rerun_of_task_id": {"$ref": "common.v1.json#/$defs/task_id", "description": "The earlier task this one runs again."},
+    "escalation": {"$ref": "#/$defs/escalation", "description": "Set by faro alone on the task an escalation creates; intake refuses it from a client."}
+  },
+  "$defs": {
+    "escalation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason", "last_result"],
+      "properties": {
+        "reason": {"$ref": "common.v1.json#/$defs/reason_text"},
+        "last_result": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["schema", "body", "routing_key", "tree_sha"],
+          "properties": {
+            "schema": {"$ref": "common.v1.json#/$defs/output_contract"},
+            "body": {"type": "object"},
+            "routing_key": {"$ref": "common.v1.json#/$defs/stage_outcome"},
+            "tree_sha": {"anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}]}
+          },
+          "description": "The parent's last typed stage result, as it was reported."
+        }
+      }
     }
   }
 }

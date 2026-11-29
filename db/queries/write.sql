@@ -21,12 +21,16 @@ SELECT declaration_json FROM work_types WHERE sha256 = sqlc.arg(sha256);
 -- name: InsertTask :exec
 INSERT INTO tasks (id, seq, source_kind, source_id, idempotency_key, submit_sha256, spec_json, title, work_type_sha256,
                    priority_class, tier, role, primary_repo, state, current_stage, enqueued_at, enqueue_seq,
-                   created_at, updated_at)
+                   created_at, updated_at, parent_task_id, rerun_of_task_id)
 VALUES (sqlc.arg(id), sqlc.arg(seq), sqlc.arg(source_kind), sqlc.arg(source_id), sqlc.arg(idempotency_key),
         sqlc.arg(submit_sha256), sqlc.arg(spec_json), sqlc.arg(title), sqlc.arg(work_type_sha256),
         sqlc.arg(priority_class), sqlc.arg(tier), sqlc.narg(role), sqlc.narg(primary_repo), sqlc.arg(state),
         sqlc.narg(current_stage), CAST(sqlc.arg(enqueued_at) AS TEXT), sqlc.arg(enqueue_seq),
-        CAST(sqlc.arg(created_at) AS TEXT), CAST(sqlc.arg(updated_at) AS TEXT));
+        CAST(sqlc.arg(created_at) AS TEXT), CAST(sqlc.arg(updated_at) AS TEXT),
+        sqlc.narg(parent_task_id), sqlc.narg(rerun_of_task_id));
+
+-- name: TaskExists :one
+SELECT EXISTS (SELECT 1 FROM tasks WHERE id = sqlc.arg(id)) AS found;
 
 -- name: UpdateTask :execrows
 UPDATE tasks
@@ -49,8 +53,8 @@ VALUES (sqlc.arg(id), sqlc.arg(task_id), sqlc.arg(stage), sqlc.arg(kind), sqlc.a
         CAST(sqlc.arg(created_at) AS TEXT));
 
 -- name: UpdateStageRun :execrows
--- The hostres identity and the repo lease repo are kept when the aggregate does not carry them: the submit intent is
--- the engine's own column group and the repo id is set only by the admission.
+-- The broker reference and the repo lease repo are kept when the aggregate does not carry them: an unresolved
+-- request's reference is its adapter's own and the repo id is set only by the admission.
 UPDATE stage_runs
 SET state = sqlc.arg(state),
     failure_class = sqlc.narg(failure_class),
@@ -72,11 +76,7 @@ SET state = sqlc.arg(state),
     run_dir = sqlc.narg(run_dir),
     workspace_path = sqlc.narg(workspace_path),
     temp_dir = sqlc.narg(temp_dir),
-    hostres_session_id = coalesce(sqlc.narg(hostres_session_id), hostres_session_id),
-    hostres_request_id = coalesce(sqlc.narg(hostres_request_id), hostres_request_id),
-    hostres_lease_id = coalesce(sqlc.narg(hostres_lease_id), hostres_lease_id),
-    hostres_lease_seq = coalesce(sqlc.narg(hostres_lease_seq), hostres_lease_seq),
-    hostres_slice = coalesce(sqlc.narg(hostres_slice), hostres_slice),
+    broker_ref = coalesce(sqlc.narg(broker_ref), broker_ref),
     started_at = sqlc.narg(started_at),
     ended_at = sqlc.narg(ended_at),
     running_s = sqlc.arg(running_s),
@@ -110,10 +110,10 @@ VALUES (sqlc.arg(stage_run_id), sqlc.arg(n), sqlc.arg(kind), sqlc.narg(session_i
 
 -- name: InsertGate :exec
 INSERT INTO gates (id, task_id, stage_run_id, kind, state, question, options_json, default_option, deadline,
-                   allow_dima, allow_randy, context_json, opened_event_id, opened_at)
+                   allowed_actors_json, context_json, opened_event_id, opened_at)
 VALUES (sqlc.arg(id), sqlc.arg(task_id), sqlc.narg(stage_run_id), sqlc.arg(kind), sqlc.arg(state),
         sqlc.arg(question), sqlc.arg(options_json), sqlc.arg(default_option), sqlc.narg(deadline),
-        sqlc.arg(allow_dima), sqlc.arg(allow_randy), sqlc.arg(context_json), sqlc.arg(opened_event_id),
+        sqlc.arg(allowed_actors_json), sqlc.arg(context_json), sqlc.arg(opened_event_id),
         CAST(sqlc.arg(opened_at) AS TEXT));
 
 -- name: UpdateGate :execrows
@@ -153,44 +153,53 @@ VALUES (sqlc.arg(id), sqlc.arg(kind), sqlc.narg(value_int), sqlc.arg(cause), sql
 -- name: SupersedeSwitch :execrows
 UPDATE switches SET superseded_at = CAST(sqlc.arg(now) AS TEXT) WHERE id = sqlc.arg(id) AND superseded_at IS NULL;
 
--- name: HostresRun :one
--- Step 7: one run's hostres identity and stored view, its start_job payload, and whether a stop was requested.
-SELECT s.id, s.task_id, s.state, s.hostres_session_id, s.hostres_request_id, s.hostres_lease_id, s.lease_json,
-       s.lease_gen, o.payload_json AS start_payload_json,
-       EXISTS (SELECT 1 FROM outbox x WHERE x.stage_run_id = s.id AND x.kind = 'stop_job') AS stop_requested
-FROM stage_runs s LEFT JOIN outbox o ON o.stage_run_id = s.id AND o.kind = 'start_job'
+-- name: BrokerRun :one
+-- One run's capacity columns, its task seq, its start_job (id, attempts, payload) and whether a stop was requested
+-- and claimed.
+SELECT s.id, s.task_id, t.seq AS task_seq, s.state, s.started_at, s.broker_ref, s.broker_pending, s.broker_status, s.broker_reason,
+       s.broker_generation, s.broker_version, s.broker_settled, s.broker_waited_ms, s.broker_usage,
+       o.id AS start_command_id, o.attempts AS start_attempts, o.payload_json AS start_payload_json,
+       EXISTS (SELECT 1 FROM outbox x WHERE x.stage_run_id = s.id AND x.kind = 'stop_job') AS stop_requested,
+       EXISTS (SELECT 1 FROM outbox y WHERE y.stage_run_id = s.id AND y.kind = 'stop_job' AND y.attempts > 0) AS stop_claimed
+FROM stage_runs s JOIN tasks t ON t.id = s.task_id
+LEFT JOIN outbox o ON o.stage_run_id = s.id AND o.kind = 'start_job'
 WHERE s.id = sqlc.arg(id);
 
--- name: UnresolvedHostresRuns :many
--- persisted submit intents whose lease is not yet recorded.
-SELECT id FROM stage_runs WHERE hostres_request_id IS NOT NULL AND hostres_lease_id IS NULL ORDER BY created_seq;
+-- name: BrokerWork :many
+-- Runs a capacity pass has to look at: a claimed start whose reservation is unsettled and either known, possibly
+-- requested, or still to be requested.
+SELECT s.id FROM stage_runs s JOIN outbox o ON o.stage_run_id = s.id AND o.kind = 'start_job'
+WHERE o.attempts > 0 AND s.broker_settled = 0
+  AND (s.broker_ref IS NOT NULL OR s.broker_pending = 1 OR s.state IN ('starting', 'running')) -- enum: local
+ORDER BY s.created_seq;
 
--- name: HostresRunByLease :one
-SELECT id FROM stage_runs WHERE hostres_lease_id = sqlc.arg(lease_id) ORDER BY created_seq DESC LIMIT 1;
+-- name: ObservedBrokerRefs :many
+-- The references this run's accepted capacity observations carried, newest first. A rejected observation is none.
+SELECT CAST(json_extract(e.payload_json, '$.capacity.ref') AS TEXT) AS broker_ref FROM events e
+WHERE e.stage_run_id = sqlc.arg(stage_run_id) AND e.kind = 'stage_run.capacity_observed'
+  AND NOT EXISTS (SELECT 1 FROM events r
+                  WHERE r.causation_id = e.id AND r.causation_kind = 'event' AND r.kind = 'event.rejected')
+ORDER BY e.seq DESC;
 
--- name: SetHostresIntent :execrows
--- binds, rebinds or clears the submit intent of a run with no recorded lease.
-UPDATE stage_runs
-SET hostres_session_id = sqlc.narg(session_id), hostres_request_id = sqlc.narg(request_id)
-WHERE id = sqlc.arg(id) AND hostres_lease_id IS NULL;
+-- name: SetBrokerPending :execrows
+-- marks, before the request is sent, that a run may hold a reservation faro has no reference to; or clears the mark.
+UPDATE stage_runs SET broker_pending = sqlc.arg(pending) WHERE id = sqlc.arg(id);
 
--- name: RebindHostresInstance :execrows
--- a restarted daemon writes later events under a new instance. Runs before every AdvanceHostresCursor, in its
+-- name: SwapBrokerRef :execrows
+-- an adapter binds, moves or clears its reference while no observation of the run has been accepted, fenced on the
+-- reference it read.
+UPDATE stage_runs SET broker_ref = sqlc.narg(broker_ref)
+WHERE id = sqlc.arg(id) AND broker_ref IS sqlc.narg(previous);
+
+-- name: RebindBrokerInstance :execrows
+-- a restarted broker writes later events under a new instance. Runs before every AdvanceBrokerCursor, in its
 -- transaction, fenced on the whole (instance, seq) pair the subscriber observed.
-UPDATE hostres_cursor
+UPDATE broker_cursor
 SET instance_id = sqlc.arg(instance_id)
 WHERE host_id = sqlc.arg(host_id)
   AND history_gen = sqlc.arg(history_gen)
   AND instance_id = sqlc.arg(previous_instance_id)
   AND seq = sqlc.arg(previous_seq);
-
--- name: ReferencedHostresSessions :many
--- sessions whose secret is still needed: an unreconciled intent or an open lease (the OpenLeases predicate).
-SELECT DISTINCT s.hostres_session_id FROM stage_runs s
-WHERE s.hostres_session_id IS NOT NULL
-  AND ((s.hostres_request_id IS NOT NULL AND s.hostres_lease_id IS NULL)
-    OR (s.hostres_lease_id IS NOT NULL
-        AND (s.lease_json IS NULL OR json_extract(s.lease_json, '$.state') IN ('queued', 'granted', 'draining')))); -- enum: local
 
 -- name: InsertAlert :exec
 INSERT INTO alerts (id, kind, subject, severity, raised_event_id)

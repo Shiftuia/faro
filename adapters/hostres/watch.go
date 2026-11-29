@@ -1,4 +1,4 @@
-package leases
+package hostres
 
 import (
 	"context"
@@ -9,14 +9,14 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/hostres/contractv1"
+	wire "github.com/Shiftuia/hostres/contractv1"
 )
 
 // longPoll is the wait_s of a watcher read; hostres accepts up to 60.
 const longPoll = 30 * time.Second
 
 // errContradiction is a recorded lease answered with another session or request.
-var errContradiction = errors.New("leases: hostres contradicts the recorded lease")
+var errContradiction = errors.New("hostres: hostres contradicts the recorded lease")
 
 // poll long-polls one open lease of history gen until ctx ends.
 func (m *Manager) poll(ctx context.Context, gen int, leaseID contract.UUID) {
@@ -74,7 +74,7 @@ func (m *Manager) refresh(
 	seen := m.mark(run.StageRunID)
 	got, err := m.read(ctx, run, query, wait)
 	switch {
-	case answered(err, contractv1.ErrorCodeUnknownLease), errors.Is(err, errContradiction):
+	case answered(err, wire.ErrorCodeUnknownLease), errors.Is(err, errContradiction):
 		m.rolledBack(gen)
 	case errors.Is(err, errStale):
 		return false, err
@@ -89,8 +89,8 @@ func (m *Manager) refresh(
 			return false, err
 		}
 		source := m.instance
-		if run.Lease.InstanceID != nil {
-			source = *run.Lease.InstanceID
+		if run.Lease.InstanceID != "" {
+			source = run.Lease.InstanceID
 		}
 		if contract.UUID(health.InstanceID) != source {
 			m.rolledBack(gen)
@@ -106,14 +106,14 @@ func (m *Manager) refresh(
 
 // terminal reports a view that is no longer watched. A lease lost to a history
 // rollback is stored as unknown and is not watched either.
-func terminal(state contract.HostresLeaseState) bool {
-	return !waiting(state) && state != contract.HostresLeaseStateDraining
+func terminal(state wire.LeaseState) bool {
+	return !waiting(state) && state != wire.LeaseStateDraining
 }
 
 // read fetches a run's recorded lease with its session's secret.
 func (m *Manager) read(
 	ctx context.Context,
-	run contract.HostresRun,
+	run Run,
 	query url.Values,
 	wait time.Duration,
 ) (answer, error) {
@@ -129,7 +129,7 @@ func (m *Manager) read(
 	switch {
 	case err != nil:
 	case got.lease.LeaseID != run.LeaseID:
-		err = errors.New("leases: hostres answered for another lease")
+		err = errors.New("hostres: hostres answered for another lease")
 	case got.lease.SessionID != run.SessionID || got.requestID != run.RequestID:
 		err = errContradiction
 	}
@@ -138,11 +138,10 @@ func (m *Manager) read(
 
 // observe records a view read in history gen; the engine drops it if the history
 // has since moved.
-func (m *Manager) observe(ctx context.Context, runID contract.UUID, gen int, lease contract.HostresLease) error {
+func (m *Manager) observe(ctx context.Context, runID contract.UUID, gen int, got answer) error {
 	defer m.notify()
-	return m.state.ObserveHostresLease(ctx, m.host, runID, contract.EventPayloadStageRunLeaseObserved{
-		HistoryGen: gen, Lease: lease,
-	})
+	return m.state.ObserveHostresLease(ctx, m.host, runID, gen,
+		Observed{Lease: got.lease, Seq: got.seq, Slice: got.slice})
 }
 
 // rolledBack asks the session keeper to end history gen. Whoever saw the rollback

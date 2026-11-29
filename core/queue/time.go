@@ -187,6 +187,33 @@ func admitWaitSplit(createdAt time.Time, retryAfter *time.Time, now time.Time) (
 	}
 }
 
+// EffectivePriority is the class a queued task competes in after aging.
+func EffectivePriority(
+	base contract.PriorityClass,
+	enqueuedAt, now contract.Timestamp,
+	agingS int,
+) (contract.PriorityClass, error) {
+	if !validPriorityClass(base) {
+		return "", errors.New("queue: unknown priority class " + string(base))
+	}
+	from, err := parseUTC(enqueuedAt)
+	if err != nil {
+		return "", err
+	}
+	to, err := parseUTC(now)
+	if err != nil {
+		return "", err
+	}
+	switch effectivePriorityRank(base, from, to, agingS) {
+	case 1:
+		return contract.PriorityClassP1, nil
+	case 2:
+		return contract.PriorityClassP2, nil
+	default:
+		return contract.PriorityClassP3, nil
+	}
+}
+
 func effectivePriorityRank(base contract.PriorityClass, enqueuedAt, now time.Time, agingS int) int {
 	switch base {
 	case contract.PriorityClassP1:

@@ -1,7 +1,8 @@
-// Package leases is Faro's hostres.v1 client: the faro session and its secrets,
-// submit reconciliation, the lease watcher, history reset and the event
-// subscriber.
-package leases
+// Package hostres is faro's adapter for the hostres broker: it implements the
+// broker port, and keeps the faro session and its secrets, submit
+// reconciliation, the lease watcher, history reset and the event subscriber.
+// Everything hostres-specific about a run is kept in the run's broker reference.
+package hostres
 
 import (
 	"context"
@@ -13,8 +14,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/hostres/contractv1"
+	wire "github.com/Shiftuia/hostres/contractv1"
 )
 
 const (
@@ -24,15 +26,21 @@ const (
 	maxDelay = 8 * time.Second
 )
 
+// A tier wall budget is sent as the longest hold of a request, so hostres must
+// take at least what faro's config allows.
+const _ = uint(wire.MaxHoldSeconds - config.MaxWallBudgetS)
+
 // errStale ends work that belongs to a history or a cursor that has moved on.
-var errStale = errors.New("leases: the observed history moved on")
+var errStale = errors.New("hostres: the observed history moved on")
 
 // Manager owns the sessions file and every conversation with one hostres broker.
 type Manager struct {
-	state     State
-	cfg       contract.ConfigHostres
-	transport http.RoundTripper
-	base      string
+	state State
+	cfg   contract.ConfigHostres
+	// configured is false when the config selects no hostres settings.
+	configured bool
+	transport  http.RoundTripper
+	base       string
 
 	// host, and instance (the broker instance the cursor held when Run started,
 	// the source of a lease projection that names none), are written before the
@@ -61,7 +69,10 @@ type Manager struct {
 	admitted   map[uint64]context.CancelCauseFunc
 	admissions uint64
 	// grants holds, per run, the last grant this process read and the engine kept.
-	grants map[contract.UUID]contract.HostresLeaseRef
+	grants map[contract.UUID]LeaseRef
+	// pulls keeps, per run, the outage of the calls made through the broker port,
+	// which each make one step.
+	pulls map[contract.UUID]*outage
 	// answered counts, per run, the broker's answers about it, and resets the
 	// history resets; see mark.
 	answered map[contract.UUID]int
@@ -75,28 +86,34 @@ type Manager struct {
 // New binds a manager to the durable state and the transport that reaches the
 // broker named by cfg. For a unix endpoint the transport dials its socket.
 func New(state State, cfg contract.Config, transport http.RoundTripper) *Manager {
+	var settings contract.ConfigHostres
+	if cfg.Hostres != nil {
+		settings = *cfg.Hostres
+	}
 	base := "http://hostres"
-	if endpoint := string(cfg.Hostres.Endpoint); strings.HasPrefix(endpoint, "http://") {
+	if endpoint := string(settings.Endpoint); strings.HasPrefix(endpoint, "http://") {
 		base = strings.TrimSuffix(endpoint, "/")
 	}
 	return &Manager{
-		state:     state,
-		cfg:       cfg.Hostres,
-		transport: transport,
-		base:      base,
-		ready:     make(chan struct{}),
-		rotate:    make(chan struct{}, 1),
-		rollback:  make(chan int, 1),
-		changed:   make(chan struct{}),
-		dead:      map[contract.UUID]bool{},
-		holds:     map[contract.UUID]int{},
-		admitted:  map[uint64]context.CancelCauseFunc{},
-		waits:     map[contract.UUID]contract.WaitKind{},
-		owner:     make(chan struct{}, 1),
-		grants:    map[contract.UUID]contract.HostresLeaseRef{},
-		answered:  map[contract.UUID]int{},
-		down:      map[contract.UUID]time.Time{},
-		up:        map[contract.UUID]bool{},
+		state:      state,
+		cfg:        settings,
+		configured: cfg.Hostres != nil,
+		transport:  transport,
+		base:       base,
+		ready:      make(chan struct{}),
+		rotate:     make(chan struct{}, 1),
+		rollback:   make(chan int, 1),
+		changed:    make(chan struct{}),
+		dead:       map[contract.UUID]bool{},
+		holds:      map[contract.UUID]int{},
+		admitted:   map[uint64]context.CancelCauseFunc{},
+		waits:      map[contract.UUID]contract.WaitKind{},
+		owner:      make(chan struct{}, 1),
+		grants:     map[contract.UUID]LeaseRef{},
+		pulls:      map[contract.UUID]*outage{},
+		answered:   map[contract.UUID]int{},
+		down:       map[contract.UUID]time.Time{},
+		up:         map[contract.UUID]bool{},
 	}
 }
 
@@ -104,6 +121,9 @@ func New(state State, cfg contract.Config, transport http.RoundTripper) *Manager
 // and follows the event stream until ctx ends. A corrupt sessions file stops it
 // before anything is sent. It is called once.
 func (m *Manager) Run(ctx context.Context) error {
+	if !m.configured {
+		return errors.New("hostres: the config has no hostres settings")
+	}
 	if err := m.loadSessions(); err != nil {
 		return err
 	}
@@ -113,7 +133,7 @@ func (m *Manager) Run(ctx context.Context) error {
 	}
 	m.host = string(health.HostID)
 	if err := m.state.InitHostresCursor(ctx, m.host, contract.UUID(health.InstanceID)); err != nil {
-		return fmt.Errorf("leases: initial cursor: %w", err)
+		return fmt.Errorf("hostres: initial cursor: %w", err)
 	}
 	cursor, err := m.cursor(ctx)
 	if err != nil {
@@ -137,7 +157,7 @@ func (m *Manager) Run(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func (m *Manager) awaitHealth(ctx context.Context) (*contractv1.Health, error) {
+func (m *Manager) awaitHealth(ctx context.Context) (*wire.Health, error) {
 	var delay time.Duration
 	for {
 		health, err := m.health(ctx)
@@ -152,8 +172,8 @@ func (m *Manager) awaitHealth(ctx context.Context) (*contractv1.Health, error) {
 	}
 }
 
-func (m *Manager) health(ctx context.Context) (*contractv1.Health, error) {
-	health, _, err := send[contractv1.Health](ctx, m, request{
+func (m *Manager) health(ctx context.Context) (*wire.Health, error) {
+	health, _, err := send[wire.Health](ctx, m, request{
 		method: http.MethodGet, path: "/v1/health", reply: "health.schema.json",
 	})
 	return health, err
@@ -230,10 +250,10 @@ func (m *Manager) watch(wg *sync.WaitGroup, current *epoch) error {
 	return nil
 }
 
-func (m *Manager) cursor(ctx context.Context) (contract.HostresCursor, error) {
+func (m *Manager) cursor(ctx context.Context) (Cursor, error) {
 	cursor, found, err := m.state.HostresCursor(ctx, m.host)
 	if err == nil && !found {
-		err = errors.New("leases: no hostres cursor for host " + m.host)
+		err = errors.New("hostres: no hostres cursor for host " + m.host)
 	}
 	return cursor, err
 }
@@ -254,13 +274,13 @@ func (m *Manager) notify() {
 
 // WaitKind is the broker wait of a run whose command is being handled, empty when
 // there is none. While the run's lease cannot be read, that wait is
-// hostres_unavailable.
+// broker_unavailable.
 func (m *Manager) WaitKind(run contract.UUID) contract.WaitKind {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	kind := m.waits[run]
 	if _, down := m.down[run]; down && kind != "" {
-		return contract.WaitKindHostresUnavailable
+		return contract.WaitKindBrokerUnavailable
 	}
 	return kind
 }

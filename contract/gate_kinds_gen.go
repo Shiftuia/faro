@@ -13,7 +13,6 @@ type GateKindOptionSpec struct {
 // GateKindSpec defines the contract metadata for one gate kind generated from gate.v1 x-faro-gate-kinds.
 type GateKindSpec struct {
 	Kind              GateKind
-	Actors            []ActorKind
 	DefaultOption     Key
 	AgentDefault      bool
 	AgentOptionEffect GateEffect
@@ -26,7 +25,6 @@ func GateKindTable(kind GateKind) (GateKindSpec, bool) {
 	case GateKindDecision:
 		return GateKindSpec{
 			Kind:              GateKindDecision,
-			Actors:            []ActorKind{ActorKindDima, ActorKindRandy},
 			AgentDefault:      true,
 			AgentOptionEffect: GateEffectResume,
 			FixedOptions: []GateKindOptionSpec{
@@ -36,7 +34,6 @@ func GateKindTable(kind GateKind) (GateKindSpec, bool) {
 	case GateKindFailure:
 		return GateKindSpec{
 			Kind:          GateKindFailure,
-			Actors:        []ActorKind{ActorKindDima, ActorKindRandy},
 			DefaultOption: Key("cancel"),
 			FixedOptions: []GateKindOptionSpec{
 				{ID: Key("cancel"), Label: Label("Cancel"), Effect: GateEffectCancel, NeedsExtendBudgetS: false},

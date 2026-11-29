@@ -60,7 +60,7 @@ func (q *Queries) EventsSince(ctx context.Context, arg EventsSinceParams) ([]Eve
 }
 
 const getStageRun = `-- name: GetStageRun :one
-SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, hostres_session_id, hostres_request_id, hostres_lease_id, hostres_lease_seq, hostres_slice, lease_gen, lease_rev, lease_json, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha FROM stage_runs WHERE id = ?1
+SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_generation, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha FROM stage_runs WHERE id = ?1
 `
 
 func (q *Queries) GetStageRun(ctx context.Context, id string) (StageRun, error) {
@@ -96,14 +96,15 @@ func (q *Queries) GetStageRun(ctx context.Context, id string) (StageRun, error) 
 		&i.Pid,
 		&i.PidStartTime,
 		&i.BootID,
-		&i.HostresSessionID,
-		&i.HostresRequestID,
-		&i.HostresLeaseID,
-		&i.HostresLeaseSeq,
-		&i.HostresSlice,
-		&i.LeaseGen,
-		&i.LeaseRev,
-		&i.LeaseJson,
+		&i.BrokerRef,
+		&i.BrokerPending,
+		&i.BrokerStatus,
+		&i.BrokerReason,
+		&i.BrokerGeneration,
+		&i.BrokerVersion,
+		&i.BrokerSettled,
+		&i.BrokerWaitedMs,
+		&i.BrokerUsage,
 		&i.RepoLeaseRepoID,
 		&i.RepoLeaseFencingToken,
 		&i.ResumedFrom,
@@ -125,7 +126,7 @@ func (q *Queries) GetStageRun(ctx context.Context, id string) (StageRun, error) 
 }
 
 const getTask = `-- name: GetTask :one
-SELECT t.id, t.seq, t.source_kind, t.source_id, t.idempotency_key, t.submit_sha256, t.spec_json, t.title, t.work_type_sha256, t.priority_class, t.tier, t.role, t.primary_repo, t.state, t.pending_intent, t.outcome_code, t.outcome_json, t.current_stage, t.enqueued_at, t.enqueue_seq, t.created_at, t.updated_at, t.closed_at, w.name AS work_type_name, w.version AS work_type_version
+SELECT t.id, t.seq, t.source_kind, t.source_id, t.idempotency_key, t.submit_sha256, t.spec_json, t.title, t.work_type_sha256, t.priority_class, t.tier, t.role, t.primary_repo, t.state, t.pending_intent, t.outcome_code, t.outcome_json, t.current_stage, t.enqueued_at, t.enqueue_seq, t.created_at, t.updated_at, t.closed_at, t.parent_task_id, t.rerun_of_task_id, w.name AS work_type_name, w.version AS work_type_version
 FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256 WHERE t.id = ?1
 `
 
@@ -153,6 +154,8 @@ type GetTaskRow struct {
 	CreatedAt       string
 	UpdatedAt       string
 	ClosedAt        sql.NullString
+	ParentTaskID    sql.NullString
+	RerunOfTaskID   sql.NullString
 	WorkTypeName    string
 	WorkTypeVersion int64
 }
@@ -184,6 +187,8 @@ func (q *Queries) GetTask(ctx context.Context, id string) (GetTaskRow, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ClosedAt,
+		&i.ParentTaskID,
+		&i.RerunOfTaskID,
 		&i.WorkTypeName,
 		&i.WorkTypeVersion,
 	)
@@ -194,7 +199,7 @@ const healthCounts = `-- name: HealthCounts :one
 SELECT (SELECT count(*) FROM events e1) AS event_count, (SELECT max(e2.seq) FROM events e2) AS last_seq,
        (SELECT count(*) FROM outbox o1 WHERE o1.state = 'pending' AND (o1.not_before IS NULL OR o1.not_before <= CAST(?1 AS TEXT))) AS outbox_due,
        (SELECT min(coalesce(o2.not_before, o2.created_at)) FROM outbox o2 WHERE o2.state = 'pending' AND (o2.not_before IS NULL OR o2.not_before <= CAST(?1 AS TEXT))) AS outbox_oldest_due_at,
-       (SELECT count(*) FROM events e3 WHERE e3.kind = 'hostres.event_imported' AND e3.ts > CAST(?2 AS TEXT)) AS hostres_warnings_24h
+       (SELECT count(*) FROM events e3 WHERE e3.kind = 'broker.event_imported' AND e3.ts > CAST(?2 AS TEXT)) AS broker_warnings_24h
 `
 
 type HealthCountsParams struct {
@@ -203,11 +208,11 @@ type HealthCountsParams struct {
 }
 
 type HealthCountsRow struct {
-	EventCount         int64
-	LastSeq            interface{}
-	OutboxDue          int64
-	OutboxOldestDueAt  interface{}
-	HostresWarnings24h int64
+	EventCount        int64
+	LastSeq           interface{}
+	OutboxDue         int64
+	OutboxOldestDueAt interface{}
+	BrokerWarnings24h int64
 }
 
 func (q *Queries) HealthCounts(ctx context.Context, arg HealthCountsParams) (HealthCountsRow, error) {
@@ -218,7 +223,7 @@ func (q *Queries) HealthCounts(ctx context.Context, arg HealthCountsParams) (Hea
 		&i.LastSeq,
 		&i.OutboxDue,
 		&i.OutboxOldestDueAt,
-		&i.HostresWarnings24h,
+		&i.BrokerWarnings24h,
 	)
 	return i, err
 }
@@ -334,7 +339,7 @@ func (q *Queries) InsightFailureRate(ctx context.Context, arg InsightFailureRate
 }
 
 const insightRunTimes = `-- name: InsightRunTimes :many
-SELECT w.name AS work_type, s.stage, s.running_s, json_extract(s.lease_json, '$.waited_ms') AS hostres_waited_ms
+SELECT w.name AS work_type, s.stage, s.running_s, s.broker_waited_ms
 FROM stage_runs s JOIN tasks t ON t.id = s.task_id JOIN work_types w ON w.sha256 = t.work_type_sha256
 WHERE s.ended_at BETWEEN CAST(?1 AS TEXT) AND CAST(?2 AS TEXT)
 ORDER BY w.name, s.stage, s.running_s
@@ -346,13 +351,13 @@ type InsightRunTimesParams struct {
 }
 
 type InsightRunTimesRow struct {
-	WorkType        string
-	Stage           string
-	RunningS        int64
-	HostresWaitedMs interface{}
+	WorkType       string
+	Stage          string
+	RunningS       int64
+	BrokerWaitedMs sql.NullInt64
 }
 
-// Run time per ended run (p50/p90 in Go) and hostres queue time from its terminal lease projection.
+// Run time per ended run (p50/p90 in Go) and broker wait time from its latest capacity observation.
 func (q *Queries) InsightRunTimes(ctx context.Context, arg InsightRunTimesParams) ([]InsightRunTimesRow, error) {
 	rows, err := q.db.QueryContext(ctx, insightRunTimes, arg.FromTs, arg.ToTs)
 	if err != nil {
@@ -366,7 +371,7 @@ func (q *Queries) InsightRunTimes(ctx context.Context, arg InsightRunTimesParams
 			&i.WorkType,
 			&i.Stage,
 			&i.RunningS,
-			&i.HostresWaitedMs,
+			&i.BrokerWaitedMs,
 		); err != nil {
 			return nil, err
 		}
@@ -600,33 +605,29 @@ func (q *Queries) OpenAlerts(ctx context.Context) ([]OpenAlertsRow, error) {
 const queueRuns = `-- name: QueueRuns :many
 SELECT s.id, s.task_id, t.title, s.stage, s.kind, s.state, s.created_at, s.started_at, s.retry_after, s.running_s,
        s.resolved_cli, s.resolved_model, s.resolved_effort, s.account_id, s.route_source,
-       s.hostres_session_id, s.hostres_request_id, s.hostres_lease_id, s.hostres_lease_seq, s.hostres_slice
+       s.broker_ref
 FROM stage_runs s JOIN tasks t ON t.id = s.task_id
 WHERE s.state IN ('waiting', 'starting', 'running', 'stopping') -- enum: common.v1.json#/$defs/active_stage_run_state
 ORDER BY s.created_seq
 `
 
 type QueueRunsRow struct {
-	ID               string
-	TaskID           string
-	Title            string
-	Stage            string
-	Kind             string
-	State            string
-	CreatedAt        string
-	StartedAt        sql.NullString
-	RetryAfter       sql.NullString
-	RunningS         int64
-	ResolvedCli      sql.NullString
-	ResolvedModel    sql.NullString
-	ResolvedEffort   sql.NullString
-	AccountID        sql.NullString
-	RouteSource      sql.NullString
-	HostresSessionID sql.NullString
-	HostresRequestID sql.NullString
-	HostresLeaseID   sql.NullString
-	HostresLeaseSeq  sql.NullInt64
-	HostresSlice     sql.NullString
+	ID             string
+	TaskID         string
+	Title          string
+	Stage          string
+	Kind           string
+	State          string
+	CreatedAt      string
+	StartedAt      sql.NullString
+	RetryAfter     sql.NullString
+	RunningS       int64
+	ResolvedCli    sql.NullString
+	ResolvedModel  sql.NullString
+	ResolvedEffort sql.NullString
+	AccountID      sql.NullString
+	RouteSource    sql.NullString
+	BrokerRef      sql.NullString
 }
 
 // Every active run, waiting ones included, so a task in retry backoff is visible.
@@ -655,11 +656,7 @@ func (q *Queries) QueueRuns(ctx context.Context) ([]QueueRunsRow, error) {
 			&i.ResolvedEffort,
 			&i.AccountID,
 			&i.RouteSource,
-			&i.HostresSessionID,
-			&i.HostresRequestID,
-			&i.HostresLeaseID,
-			&i.HostresLeaseSeq,
-			&i.HostresSlice,
+			&i.BrokerRef,
 		); err != nil {
 			return nil, err
 		}
@@ -724,7 +721,7 @@ func (q *Queries) StageRunInvocations(ctx context.Context, stageRunID string) ([
 }
 
 const taskGates = `-- name: TaskGates :many
-SELECT g.id, g.task_id, g.stage_run_id, g.kind, g.state, g.question, g.options_json, g.default_option, g.deadline, g.allow_dima, g.allow_randy, g.context_json, g.opened_event_id, g.opened_at, g.answer_option, g.answer_actor_kind, g.answer_actor_id, g.answer_reason, g.answer_event_id, g.closed_at FROM gates g JOIN events e ON e.id = g.opened_event_id WHERE g.task_id = ?1 ORDER BY e.seq
+SELECT g.id, g.task_id, g.stage_run_id, g.kind, g.state, g.question, g.options_json, g.default_option, g.deadline, g.allowed_actors_json, g.context_json, g.opened_event_id, g.opened_at, g.answer_option, g.answer_actor_kind, g.answer_actor_id, g.answer_reason, g.answer_event_id, g.closed_at FROM gates g JOIN events e ON e.id = g.opened_event_id WHERE g.task_id = ?1 ORDER BY e.seq
 `
 
 func (q *Queries) TaskGates(ctx context.Context, taskID string) ([]Gate, error) {
@@ -746,8 +743,7 @@ func (q *Queries) TaskGates(ctx context.Context, taskID string) ([]Gate, error) 
 			&i.OptionsJson,
 			&i.DefaultOption,
 			&i.Deadline,
-			&i.AllowDima,
-			&i.AllowRandy,
+			&i.AllowedActorsJson,
 			&i.ContextJson,
 			&i.OpenedEventID,
 			&i.OpenedAt,
@@ -822,7 +818,7 @@ func (q *Queries) TaskInvocations(ctx context.Context, taskID string) ([]Invocat
 }
 
 const taskStageRuns = `-- name: TaskStageRuns :many
-SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, hostres_session_id, hostres_request_id, hostres_lease_id, hostres_lease_seq, hostres_slice, lease_gen, lease_rev, lease_json, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha FROM stage_runs WHERE task_id = ?1 ORDER BY created_seq
+SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_generation, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha FROM stage_runs WHERE task_id = ?1 ORDER BY created_seq
 `
 
 func (q *Queries) TaskStageRuns(ctx context.Context, taskID string) ([]StageRun, error) {
@@ -864,14 +860,15 @@ func (q *Queries) TaskStageRuns(ctx context.Context, taskID string) ([]StageRun,
 			&i.Pid,
 			&i.PidStartTime,
 			&i.BootID,
-			&i.HostresSessionID,
-			&i.HostresRequestID,
-			&i.HostresLeaseID,
-			&i.HostresLeaseSeq,
-			&i.HostresSlice,
-			&i.LeaseGen,
-			&i.LeaseRev,
-			&i.LeaseJson,
+			&i.BrokerRef,
+			&i.BrokerPending,
+			&i.BrokerStatus,
+			&i.BrokerReason,
+			&i.BrokerGeneration,
+			&i.BrokerVersion,
+			&i.BrokerSettled,
+			&i.BrokerWaitedMs,
+			&i.BrokerUsage,
 			&i.RepoLeaseRepoID,
 			&i.RepoLeaseFencingToken,
 			&i.ResumedFrom,

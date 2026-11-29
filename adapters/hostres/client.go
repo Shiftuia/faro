@@ -1,4 +1,4 @@
-package leases
+package hostres
 
 import (
 	"bytes"
@@ -9,17 +9,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/Shiftuia/hostres/contractv1"
-)
-
-const (
-	contractHeader = "Hostres-Contract"
-	contractMajor  = "1"
-	contractSent   = contractMajor + ".0"
+	wire "github.com/Shiftuia/hostres/contractv1"
 )
 
 // request is one call of the pinned hostres.v1 API.
@@ -37,35 +32,21 @@ type request struct {
 	wait time.Duration
 }
 
-// codeStatus is the HTTP status hostres.v1 pins to each code faro decides on.
-var codeStatus = map[contractv1.ErrorCode]int{
-	contractv1.ErrorCodeUnknownSession:    http.StatusNotFound,
-	contractv1.ErrorCodeUnknownLease:      http.StatusNotFound,
-	contractv1.ErrorCodeInvalidTransition: http.StatusConflict,
-	contractv1.ErrorCodeSessionEnded:      http.StatusGone,
-	contractv1.ErrorCodeCursorUnknown:     http.StatusGone,
-	contractv1.ErrorCodeLeaseReleased:     http.StatusGone,
-	contractv1.ErrorCodeLeaseExpired:      http.StatusGone,
-	contractv1.ErrorCodeLeaseCancelled:    http.StatusGone,
-	contractv1.ErrorCodeLeaseTimedOut:     http.StatusGone,
-	contractv1.ErrorCodeLeaseRevoked:      http.StatusGone,
-}
-
 // refusal is a decoded error reply of hostres. Only its code and status decide.
 type refusal struct {
 	status int
-	code   contractv1.ErrorCode
+	code   wire.ErrorCode
 }
 
 func (r *refusal) Error() string {
-	return "leases: hostres answered " + strconv.Itoa(r.status) + " " + string(r.code)
+	return "hostres: hostres answered " + strconv.Itoa(r.status) + " " + string(r.code)
 }
 
 // answered reports whether err is the hostres error reply with this code under
-// the status the contract gives it.
-func answered(err error, code contractv1.ErrorCode) bool {
+// a status the contract gives it.
+func answered(err error, code wire.ErrorCode) bool {
 	var r *refusal
-	return errors.As(err, &r) && r.code == code && r.status == codeStatus[code]
+	return errors.As(err, &r) && r.code == code && slices.Contains(wire.HTTPStatuses(code), r.status)
 }
 
 // definitive reports whether hostres answered that a retry cannot succeed. A
@@ -83,10 +64,10 @@ func (m *Manager) newRequest(ctx context.Context, r request) (*http.Request, err
 	if r.body != nil {
 		raw, err := json.Marshal(r.body)
 		if err != nil {
-			return nil, fmt.Errorf("leases: encode request: %w", err)
+			return nil, fmt.Errorf("hostres: encode request: %w", err)
 		}
-		if _, err := contractv1.Decode(r.bodySchema, raw); err != nil {
-			return nil, fmt.Errorf("leases: outbound %s: %w", r.bodySchema, err)
+		if _, err := wire.Decode(r.bodySchema, raw); err != nil {
+			return nil, fmt.Errorf("hostres: outbound %s: %w", r.bodySchema, err)
 		}
 		body = bytes.NewReader(raw)
 	}
@@ -96,9 +77,9 @@ func (m *Manager) newRequest(ctx context.Context, r request) (*http.Request, err
 	}
 	req, err := http.NewRequestWithContext(ctx, r.method, target, body)
 	if err != nil {
-		return nil, fmt.Errorf("leases: request: %w", err)
+		return nil, fmt.Errorf("hostres: request: %w", err)
 	}
-	req.Header.Set(contractHeader, contractSent)
+	req.Header.Set(wire.VersionHeader, wire.WireVersion)
 	if r.body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -111,8 +92,8 @@ func (m *Manager) newRequest(ctx context.Context, r request) (*http.Request, err
 // replyError returns nil for a successful answer of this contract major, a
 // *refusal for a decoded error reply, and another error for anything else.
 func replyError(resp *http.Response) error {
-	if major, _, _ := strings.Cut(resp.Header.Get(contractHeader), "."); major != contractMajor {
-		return errors.New("leases: hostres speaks an incompatible contract major")
+	if major, _, _ := strings.Cut(resp.Header.Get(wire.VersionHeader), "."); major != strconv.Itoa(wire.WireMajor) {
+		return errors.New("hostres: hostres speaks an incompatible contract major")
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return nil
@@ -121,20 +102,20 @@ func replyError(resp *http.Response) error {
 	if err != nil {
 		return err
 	}
-	decoded, err := contractv1.DecodeLenient("error.schema.json", raw)
+	decoded, err := wire.DecodeLenient("error.schema.json", raw)
 	if err != nil {
-		return fmt.Errorf("leases: unreadable %d error reply: %w", resp.StatusCode, err)
+		return fmt.Errorf("hostres: unreadable %d error reply: %w", resp.StatusCode, err)
 	}
-	reply, ok := decoded.(*contractv1.ErrorReply)
+	reply, ok := decoded.(*wire.ErrorReply)
 	if !ok {
-		return errors.New("leases: error.schema.json: unexpected decoded type")
+		return errors.New("hostres: error.schema.json: unexpected decoded type")
 	}
 	return &refusal{status: resp.StatusCode, code: reply.Code}
 }
 
 func readReply(body io.Reader) ([]byte, error) {
 	// One byte past the cap lets the decoder refuse an oversized reply.
-	return io.ReadAll(io.LimitReader(body, contractv1.DefaultMaxMessageBytes+1))
+	return io.ReadAll(io.LimitReader(body, wire.DefaultMaxMessageBytes+1))
 }
 
 // send performs one bounded call and decodes its reply, ignoring unknown fields.
@@ -148,7 +129,7 @@ func send[T any](ctx context.Context, m *Manager, r request) (*T, []byte, error)
 	}
 	resp, err := m.transport.RoundTrip(req)
 	if err != nil {
-		return nil, nil, fmt.Errorf("leases: %s %s: %w", r.method, r.path, err)
+		return nil, nil, fmt.Errorf("hostres: %s %s: %w", r.method, r.path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if err := replyError(resp); err != nil {
@@ -156,15 +137,15 @@ func send[T any](ctx context.Context, m *Manager, r request) (*T, []byte, error)
 	}
 	raw, err := readReply(resp.Body)
 	if err != nil {
-		return nil, nil, fmt.Errorf("leases: read %s: %w", r.reply, err)
+		return nil, nil, fmt.Errorf("hostres: read %s: %w", r.reply, err)
 	}
-	decoded, err := contractv1.DecodeLenient(r.reply, raw)
+	decoded, err := wire.DecodeLenient(r.reply, raw)
 	if err != nil {
-		return nil, nil, fmt.Errorf("leases: %s: %w", r.reply, err)
+		return nil, nil, fmt.Errorf("hostres: %s: %w", r.reply, err)
 	}
 	typed, ok := decoded.(*T)
 	if !ok {
-		return nil, nil, errors.New("leases: " + r.reply + ": unexpected decoded type")
+		return nil, nil, errors.New("hostres: " + r.reply + ": unexpected decoded type")
 	}
 	return typed, raw, nil
 }
@@ -184,7 +165,7 @@ func (m *Manager) openStream(ctx context.Context, r request) (io.Reader, func(),
 	if err != nil {
 		deadline.Stop()
 		cancel()
-		return nil, nil, fmt.Errorf("leases: %s %s: %w", r.method, r.path, err)
+		return nil, nil, fmt.Errorf("hostres: %s %s: %w", r.method, r.path, err)
 	}
 	err = replyError(resp)
 	if !deadline.Stop() && err == nil {

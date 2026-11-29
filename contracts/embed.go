@@ -1,4 +1,4 @@
-// Package contracts embeds faro's authoritative Ф3 JSON Schema files and vendored hostres schemas.
+// Package contracts embeds faro's authoritative Ф3 JSON Schema files.
 package contracts
 
 import "embed"
@@ -7,11 +7,6 @@ import "embed"
 //
 //go:embed *.v1.json
 var Faro embed.FS
-
-// HostresV1 holds the vendored contracts/hostres/v1/*.schema.json schemas.
-//
-//go:embed hostres/v1/*.schema.json
-var HostresV1 embed.FS
 
 // Wire holds the agent-facing wire copies in contracts/wire/*.json.
 //

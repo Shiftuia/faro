@@ -1,4 +1,4 @@
-package leases
+package hostres
 
 import (
 	"context"
@@ -39,7 +39,7 @@ type outage struct {
 	delay time.Duration
 }
 
-// wait shows hostres_unavailable, raises hostres_unreachable once the configured
+// wait shows broker_unavailable, raises broker_unreachable once the configured
 // time has passed, and backs off. It fails only when ctx ends or the alert
 // cannot be recorded.
 func (o *outage) wait(ctx context.Context, cause error) error {
@@ -50,7 +50,7 @@ func (o *outage) wait(ctx context.Context, cause error) error {
 	if o.since.IsZero() {
 		o.since = time.Now()
 	}
-	o.m.setWait(o.run, contract.WaitKindHostresUnavailable)
+	o.m.setWait(o.run, contract.WaitKindBrokerUnavailable)
 	if err := o.raise(ctx); err != nil {
 		return err
 	}
@@ -84,21 +84,21 @@ func (o *outage) clear(ctx context.Context) error {
 	o.m.answered[o.run]++
 	delete(o.m.down, o.run)
 	o.m.mu.Unlock()
-	return o.m.state.ClearAlert(ctx, contract.AlertKindHostresUnreachable, string(o.run))
+	return o.m.state.ClearAlert(ctx, contract.AlertKindBrokerUnreachable, string(o.run))
 }
 
-// alertOutage raises hostres_unreachable for a run whose outage began at since,
+// alertOutage raises broker_unreachable for a run whose outage began at since,
 // once the configured time has passed. The caller holds the owner.
 func (m *Manager) alertOutage(ctx context.Context, run contract.UUID, since time.Time) error {
 	if time.Since(since) < time.Duration(m.cfg.AlertAfterS)*time.Second {
 		return nil
 	}
-	return m.state.RaiseAlert(ctx, contract.AlertKindHostresUnreachable, string(run))
+	return m.state.RaiseAlert(ctx, contract.AlertKindBrokerUnreachable, string(run))
 }
 
 // unreadable counts a failed read of a run's recorded lease, sent at mark seen,
-// into the run's outage: any wait of the run shows hostres_unavailable, and
-// hostres_unreachable follows once the configured time has passed. A read cut off
+// into the run's outage: any wait of the run shows broker_unavailable, and
+// broker_unreachable follows once the configured time has passed. A read cut off
 // by ctx is not a failure.
 func (m *Manager) unreadable(ctx context.Context, run contract.UUID, seen int) error {
 	if ctx.Err() != nil {
@@ -141,7 +141,7 @@ func (m *Manager) readable(ctx context.Context, run contract.UUID) error {
 	if up {
 		return nil
 	}
-	if err := m.state.ClearAlert(ctx, contract.AlertKindHostresUnreachable, string(run)); err != nil {
+	if err := m.state.ClearAlert(ctx, contract.AlertKindBrokerUnreachable, string(run)); err != nil {
 		return err
 	}
 	m.mu.Lock()

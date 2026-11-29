@@ -1,4 +1,4 @@
-package leases
+package hostres
 
 import (
 	"os"
@@ -12,7 +12,7 @@ import (
 // again; a file that merely lost its current session still fails closed.
 func TestLoadSessionsAfterReset(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions.json")
-	cfg := contract.Config{Hostres: contract.ConfigHostres{SessionsFile: contract.AbsPath(path)}}
+	cfg := contract.Config{Hostres: &contract.ConfigHostres{SessionsFile: contract.AbsPath(path)}}
 	if err := New(nil, cfg, nil).save(sessionsFile{HistoryGen: 1}); err != nil {
 		t.Fatal(err)
 	}

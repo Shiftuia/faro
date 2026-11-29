@@ -2,13 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/config.v1",
   "title": "faro daemon config (decoded ~/.config/faro/config.toml)",
-  "description": "Unknown keys or type errors fail load and the process does not start. Every subprocess and network call takes its timeout from here. No hostres endpoint → load fails. Held in memory and recorded whole by config.applied. Ф3 routing: one claude account, no quota pools.",
+  "description": "Unknown keys or type errors fail load and the process does not start. Every subprocess and network call takes its timeout from here. broker selects the resource broker adapter; hostres without its settings block fails load. Held in memory and recorded whole by config.applied. Ф3 routing: one subscription account, no quota pools.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "config_version",
     "server",
-    "hostres",
+    "broker",
     "limits",
     "timeouts",
     "retry",
@@ -26,6 +26,13 @@
   "properties": {
     "config_version": {
       "const": 1
+    },
+    "broker": {
+      "enum": [
+        "hostres",
+        "none"
+      ],
+      "description": "The resource broker behind faro's broker port. none holds every request at once and needs no settings."
     },
     "server": {
       "type": "object",
@@ -46,7 +53,7 @@
         },
         "state_dir": {
           "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "0700: the hostres sessions file."
+          "description": "0700: daemon state, including the broker adapter's session file."
         },
         "run_root": {
           "$ref": "common.v1.json#/$defs/abs_path",
@@ -270,7 +277,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 5,
-          "description": "stalled|lost|spawn_error|lease_lost; default 2."
+          "description": "stalled|lost|spawn_error|capacity_lost; default 2."
         }
       }
     },
@@ -500,9 +507,37 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
+        "allowed_actors",
         "deadline_s"
       ],
       "properties": {
+        "allowed_actors": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "decision",
+            "failure"
+          ],
+          "properties": {
+            "decision": {
+              "type": "array",
+              "items": {
+                "$ref": "common.v1.json#/$defs/actor_name"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "failure": {
+              "type": "array",
+              "items": {
+                "$ref": "common.v1.json#/$defs/actor_name"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "description": "The human actors who may answer a gate of each kind; a gate keeps the list it opened with."
+        },
         "deadline_s": {
           "type": "object",
           "additionalProperties": false,
@@ -613,6 +648,25 @@
       }
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "broker": {
+            "const": "hostres"
+          }
+        },
+        "required": [
+          "broker"
+        ]
+      },
+      "then": {
+        "required": [
+          "hostres"
+        ]
+      }
+    }
+  ],
   "$defs": {
     "account": {
       "type": "object",
@@ -633,7 +687,7 @@
         },
         "credential_home": {
           "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "The account home the CLI runs with (CLAUDE_CONFIG_DIR); never a per-run dir."
+          "description": "The account home the CLI runs with; never a per-run dir."
         },
         "max_concurrent": {
           "type": "integer",

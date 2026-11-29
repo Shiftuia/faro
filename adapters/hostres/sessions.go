@@ -1,4 +1,4 @@
-package leases
+package hostres
 
 import (
 	"bytes"
@@ -16,13 +16,10 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/hostres/contractv1"
+	wire "github.com/Shiftuia/hostres/contractv1"
 )
 
-const (
-	tenant        = "faro"
-	defaultTTLSec = 300
-)
+const tenant = "faro"
 
 type session struct {
 	ID     contract.UUID `json:"session_id"`
@@ -45,16 +42,16 @@ func (m *Manager) loadSessions() error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("leases: sessions file: %w", err)
+		return fmt.Errorf("hostres: sessions file: %w", err)
 	}
 	var file sessionsFile
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&file); err != nil {
-		return fmt.Errorf("leases: corrupt sessions file: %w", err)
+		return fmt.Errorf("hostres: corrupt sessions file: %w", err)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return errors.New("leases: corrupt sessions file: trailing data")
+		return errors.New("hostres: corrupt sessions file: trailing data")
 	}
 	saved := append(slices.Clone(file.Retiring), file.Current)
 	// A history reset leaves no session at all until the next one opens.
@@ -63,7 +60,7 @@ func (m *Manager) loadSessions() error {
 	}
 	for _, s := range saved {
 		if s.ID == "" || s.Secret == "" {
-			return errors.New("leases: corrupt sessions file: incomplete session")
+			return errors.New("hostres: corrupt sessions file: incomplete session")
 		}
 	}
 	m.mu.Lock()
@@ -134,10 +131,10 @@ func (m *Manager) fence(on bool) {
 func (m *Manager) save(file sessionsFile) error {
 	raw, err := json.Marshal(file)
 	if err != nil {
-		return fmt.Errorf("leases: encode sessions: %w", err)
+		return fmt.Errorf("hostres: encode sessions: %w", err)
 	}
 	if err := writeAtomic(string(m.cfg.SessionsFile), raw); err != nil {
-		return fmt.Errorf("leases: sessions file: %w", err)
+		return fmt.Errorf("hostres: sessions file: %w", err)
 	}
 	m.file = file
 	return nil
@@ -296,15 +293,15 @@ func (m *Manager) renew(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	reply, _, err := send[contractv1.HeartbeatResponse](ctx, m, request{
+	reply, _, err := send[wire.HeartbeatResponse](ctx, m, request{
 		method: http.MethodPost, path: "/v1/sessions/" + string(current.ID) + "/heartbeat", secret: current.Secret,
 		body: map[string]any{}, bodySchema: "heartbeat-request.schema.json", reply: "heartbeat-response.schema.json",
 	})
-	if answered(err, contractv1.ErrorCodeSessionEnded) {
+	if answered(err, wire.ErrorCodeSessionEnded) {
 		m.endSession(current.ID)
 		return 0, errSessionEnded
 	}
-	if answered(err, contractv1.ErrorCodeUnknownSession) {
+	if answered(err, wire.ErrorCodeUnknownSession) {
 		// hostres has lost a session faro holds: a history rollback.
 		if err := m.reset(ctx, cursor.HistoryGen); err != nil {
 			return 0, err
@@ -321,13 +318,13 @@ func (m *Manager) renew(ctx context.Context) (int, error) {
 func (m *Manager) open(ctx context.Context) (int, error) {
 	token, err := os.ReadFile(string(m.cfg.TenantTokenFile))
 	if err != nil {
-		return 0, fmt.Errorf("leases: tenant token: %w", err)
+		return 0, fmt.Errorf("hostres: tenant token: %w", err)
 	}
 	ttl := m.cfg.SessionTtlS
 	if ttl == 0 {
-		ttl = defaultTTLSec
+		ttl = wire.DefaultTTLSeconds
 	}
-	reply, _, err := send[contractv1.SessionView](ctx, m, request{
+	reply, _, err := send[wire.SessionView](ctx, m, request{
 		method: http.MethodPost, path: "/v1/sessions",
 		body: map[string]any{
 			"tenant": tenant, "tenant_token": strings.TrimSpace(string(token)), "holder": tenant,
@@ -339,7 +336,7 @@ func (m *Manager) open(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	if reply.Secret == nil {
-		return 0, errors.New("leases: hostres opened a session without a secret")
+		return 0, errors.New("hostres: hostres opened a session without a secret")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

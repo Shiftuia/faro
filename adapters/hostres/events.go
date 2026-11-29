@@ -1,4 +1,4 @@
-package leases
+package hostres
 
 import (
 	"bufio"
@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/hostres/contractv1"
+	wire "github.com/Shiftuia/hostres/contractv1"
 )
 
 // subscribe follows the event stream of history gen until ctx ends, resuming
@@ -46,7 +46,7 @@ func (m *Manager) stream(ctx context.Context, wg *sync.WaitGroup, gen int) (cons
 		query.Set("instance", string(cursor.InstanceID))
 	}
 	body, closeBody, err := m.openStream(ctx, request{method: http.MethodGet, path: "/v1/events", query: query})
-	if answered(err, contractv1.ErrorCodeCursorUnknown) {
+	if answered(err, wire.ErrorCodeCursorUnknown) {
 		m.rolledBack(gen)
 		return false, nil
 	}
@@ -55,7 +55,7 @@ func (m *Manager) stream(ctx context.Context, wg *sync.WaitGroup, gen int) (cons
 	}
 	defer closeBody()
 	lines := bufio.NewScanner(body)
-	lines.Buffer(nil, contractv1.DefaultMaxMessageBytes)
+	lines.Buffer(nil, wire.DefaultMaxMessageBytes)
 	var data []string
 	for lines.Scan() {
 		if value, ok := strings.CutPrefix(lines.Text(), "data:"); ok {
@@ -87,31 +87,35 @@ func (m *Manager) stream(ctx context.Context, wg *sync.WaitGroup, gen int) (cons
 // lease it concerns, if any.
 func (m *Manager) consume(
 	ctx context.Context,
-	cursor *contract.HostresCursor,
+	cursor *Cursor,
 	data []byte,
 ) (contract.UUID, error) {
-	decoded, err := contractv1.DecodeLenient("event.schema.json", data)
+	decoded, err := wire.DecodeLenient("event.schema.json", data)
 	if err != nil {
 		return "", err
 	}
-	event, ok := decoded.(*contractv1.EventRecord)
+	event, ok := decoded.(*wire.EventRecord)
 	if !ok || string(event.HostID) != cursor.HostID {
-		return "", errors.New("leases: unexpected hostres event")
+		return "", errors.New("hostres: unexpected hostres event")
 	}
 	instance, seq := contract.UUID(event.InstanceID), contract.Seq(event.Seq)
 	var leaseID contract.UUID
 	if event.LeaseID != nil {
 		leaseID = contract.UUID(*event.LeaseID)
 	}
-	var imported *contract.HostresEventRef
-	severity := contract.HostresEventRefSeverity(event.Severity)
-	if severity == contract.HostresEventRefSeverityWarning || severity == contract.HostresEventRefSeverityAlert {
-		imported = &contract.HostresEventRef{
+	var imported *contract.BrokerEventRef
+	severity := contract.BrokerEventRefSeverity(event.Severity)
+	if severity == contract.BrokerEventRefSeverityWarning || severity == contract.BrokerEventRefSeverityAlert {
+		imported = &contract.BrokerEventRef{
 			HostID: cursor.HostID, InstanceID: instance, EventID: contract.UUID(event.EventID), Seq: seq,
 			Kind: string(event.Kind), Severity: severity,
 		}
 		if leaseID != "" {
-			imported.LeaseID = &leaseID
+			about, err := eventSubject(leaseID)
+			if err != nil {
+				return "", err
+			}
+			imported.BrokerRef = &about
 		}
 	}
 	advanced, err := m.state.AdvanceHostresCursor(ctx, *cursor, instance, seq, imported)

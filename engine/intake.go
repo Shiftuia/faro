@@ -153,8 +153,23 @@ func (w *writer) admitIntake(
 		return none, decl, refuse(contract.ErrorCodeUnknownWorkType, "unknown work type"), nil
 	}
 	expanded := expandAlias(spec, alias)
+	if spec.Escalation != nil {
+		return none, decl, refuse(contract.ErrorCodeSchemaInvalid, "only faro sets escalation"), nil
+	}
 	if refusal := w.checkSpec(expanded, ref.Name, decl, alias); refusal != nil {
 		return none, decl, refusal, nil
+	}
+	for _, linked := range []*contract.UUID{spec.ParentTaskID, spec.RerunOfTaskID} {
+		if linked == nil {
+			continue
+		}
+		found, err := w.q.TaskExists(ctx, string(*linked))
+		if err != nil {
+			return none, decl, nil, fmt.Errorf("engine: linked task %s: %w", *linked, err)
+		}
+		if !found {
+			return none, decl, refuse(contract.ErrorCodeUnknownTask, "unknown linked task "+string(*linked)), nil
+		}
 	}
 	if spec.RejectIfPaused {
 		for _, sw := range switches {

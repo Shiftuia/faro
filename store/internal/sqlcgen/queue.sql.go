@@ -74,8 +74,8 @@ func (q *Queries) ActiveStageRuns(ctx context.Context) ([]ActiveStageRunsRow, er
 	return items, nil
 }
 
-const advanceHostresCursor = `-- name: AdvanceHostresCursor :execrows
-UPDATE hostres_cursor
+const advanceBrokerCursor = `-- name: AdvanceBrokerCursor :execrows
+UPDATE broker_cursor
 SET seq = ?1, updated_at = CAST(?2 AS TEXT)
 WHERE host_id = ?3
   AND history_gen = ?4
@@ -84,7 +84,7 @@ WHERE host_id = ?3
   AND seq < ?1
 `
 
-type AdvanceHostresCursorParams struct {
+type AdvanceBrokerCursorParams struct {
 	Seq        int64
 	Now        string
 	HostID     string
@@ -93,8 +93,8 @@ type AdvanceHostresCursorParams struct {
 }
 
 // generation-, rescan-, instance-, and monotonic-seq-fenced update; 0 rows stops stale subscribers.
-func (q *Queries) AdvanceHostresCursor(ctx context.Context, arg AdvanceHostresCursorParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, advanceHostresCursor,
+func (q *Queries) AdvanceBrokerCursor(ctx context.Context, arg AdvanceBrokerCursorParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, advanceBrokerCursor,
 		arg.Seq,
 		arg.Now,
 		arg.HostID,
@@ -105,6 +105,23 @@ func (q *Queries) AdvanceHostresCursor(ctx context.Context, arg AdvanceHostresCu
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const brokerCursor = `-- name: BrokerCursor :one
+SELECT instance_id, seq, history_gen FROM broker_cursor WHERE host_id = ?1
+`
+
+type BrokerCursorRow struct {
+	InstanceID string
+	Seq        int64
+	HistoryGen int64
+}
+
+func (q *Queries) BrokerCursor(ctx context.Context, hostID string) (BrokerCursorRow, error) {
+	row := q.db.QueryRowContext(ctx, brokerCursor, hostID)
+	var i BrokerCursorRow
+	err := row.Scan(&i.InstanceID, &i.Seq, &i.HistoryGen)
+	return i, err
 }
 
 const claimCommandAttempt = `-- name: ClaimCommandAttempt :execrows
@@ -295,29 +312,12 @@ func (q *Queries) EventByIdempotencyKey(ctx context.Context, arg EventByIdempote
 	return i, err
 }
 
-const hostresCursor = `-- name: HostresCursor :one
-SELECT instance_id, seq, history_gen FROM hostres_cursor WHERE host_id = ?1
-`
-
-type HostresCursorRow struct {
-	InstanceID string
-	Seq        int64
-	HistoryGen int64
-}
-
-func (q *Queries) HostresCursor(ctx context.Context, hostID string) (HostresCursorRow, error) {
-	row := q.db.QueryRowContext(ctx, hostresCursor, hostID)
-	var i HostresCursorRow
-	err := row.Scan(&i.InstanceID, &i.Seq, &i.HistoryGen)
-	return i, err
-}
-
-const initHostresCursor = `-- name: InitHostresCursor :exec
-INSERT INTO hostres_cursor (host_id, instance_id, seq, history_gen, rescan_needed, updated_at)
+const initBrokerCursor = `-- name: InitBrokerCursor :exec
+INSERT INTO broker_cursor (host_id, instance_id, seq, history_gen, rescan_needed, updated_at)
 VALUES (?1, ?2, ?3, 0, 0, CAST(?4 AS TEXT))
 `
 
-type InitHostresCursorParams struct {
+type InitBrokerCursorParams struct {
 	HostID     string
 	InstanceID string
 	Seq        int64
@@ -325,8 +325,8 @@ type InitHostresCursorParams struct {
 }
 
 // initial cursor row creation before fenced advances.
-func (q *Queries) InitHostresCursor(ctx context.Context, arg InitHostresCursorParams) error {
-	_, err := q.db.ExecContext(ctx, initHostresCursor,
+func (q *Queries) InitBrokerCursor(ctx context.Context, arg InitBrokerCursorParams) error {
+	_, err := q.db.ExecContext(ctx, initBrokerCursor,
 		arg.HostID,
 		arg.InstanceID,
 		arg.Seq,
@@ -335,22 +335,22 @@ func (q *Queries) InitHostresCursor(ctx context.Context, arg InitHostresCursorPa
 	return err
 }
 
-const markHostresRescanComplete = `-- name: MarkHostresRescanComplete :execrows
-UPDATE hostres_cursor
+const markBrokerRescanComplete = `-- name: MarkBrokerRescanComplete :execrows
+UPDATE broker_cursor
 SET rescan_needed = 0, updated_at = CAST(?1 AS TEXT)
 WHERE host_id = ?2
   AND history_gen = ?3
 `
 
-type MarkHostresRescanCompleteParams struct {
+type MarkBrokerRescanCompleteParams struct {
 	Now        string
 	HostID     string
 	HistoryGen int64
 }
 
 // clear rescan_needed only for the matching history generation; it never survives a reset transaction.
-func (q *Queries) MarkHostresRescanComplete(ctx context.Context, arg MarkHostresRescanCompleteParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, markHostresRescanComplete, arg.Now, arg.HostID, arg.HistoryGen)
+func (q *Queries) MarkBrokerRescanComplete(ctx context.Context, arg MarkBrokerRescanCompleteParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markBrokerRescanComplete, arg.Now, arg.HostID, arg.HistoryGen)
 	if err != nil {
 		return 0, err
 	}
@@ -375,6 +375,36 @@ func (q *Queries) NextDeadline(ctx context.Context, now string) (interface{}, er
 	var next_at interface{}
 	err := row.Scan(&next_at)
 	return next_at, err
+}
+
+const openBrokerRuns = `-- name: OpenBrokerRuns :many
+SELECT id FROM stage_runs
+WHERE broker_ref IS NOT NULL AND broker_settled = 0
+ORDER BY created_seq
+`
+
+// every run whose broker reference may still change. Matches the stage_runs_open_broker partial index predicate.
+func (q *Queries) OpenBrokerRuns(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, openBrokerRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const openGateDeadlines = `-- name: OpenGateDeadlines :many
@@ -410,54 +440,6 @@ func (q *Queries) OpenGateDeadlines(ctx context.Context) ([]OpenGateDeadlinesRow
 			&i.DefaultOption,
 			&i.Deadline,
 			&i.OpenedSeq,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const openLeases = `-- name: OpenLeases :many
-SELECT id, state, hostres_session_id, hostres_lease_id, lease_gen, lease_rev FROM stage_runs
-WHERE hostres_lease_id IS NOT NULL
-  AND (lease_json IS NULL OR json_extract(lease_json, '$.state') IN ('queued', 'granted', 'draining')) -- enum: local
-ORDER BY created_seq
-`
-
-type OpenLeasesRow struct {
-	ID               string
-	State            string
-	HostresSessionID sql.NullString
-	HostresLeaseID   sql.NullString
-	LeaseGen         sql.NullInt64
-	LeaseRev         sql.NullInt64
-}
-
-// long-poll every recorded lease until its stored view is terminal or lost to a history reset
-// ('unknown' excluded). Matches stage_runs_open_lease partial index predicate.
-func (q *Queries) OpenLeases(ctx context.Context) ([]OpenLeasesRow, error) {
-	rows, err := q.db.QueryContext(ctx, openLeases)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []OpenLeasesRow{}
-	for rows.Next() {
-		var i OpenLeasesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.State,
-			&i.HostresSessionID,
-			&i.HostresLeaseID,
-			&i.LeaseGen,
-			&i.LeaseRev,
 		); err != nil {
 			return nil, err
 		}
@@ -578,8 +560,8 @@ func (q *Queries) RequeueDispatchedCommands(ctx context.Context) error {
 	return err
 }
 
-const resetHostresHistory = `-- name: ResetHostresHistory :execrows
-UPDATE hostres_cursor
+const resetBrokerHistory = `-- name: ResetBrokerHistory :execrows
+UPDATE broker_cursor
 SET instance_id = ?1,
     seq = 0,
     history_gen = history_gen + 1,
@@ -589,17 +571,17 @@ WHERE host_id = ?3
   AND history_gen = ?4
 `
 
-type ResetHostresHistoryParams struct {
+type ResetBrokerHistoryParams struct {
 	InstanceID  string
 	Now         string
 	HostID      string
 	ExpectedGen int64
 }
 
-// generation-fenced start of the next history. The engine loses the old history's leases in the same
+// generation-fenced start of the next history. The engine settles the old history's reservations in the same
 // transaction and clears rescan_needed there too.
-func (q *Queries) ResetHostresHistory(ctx context.Context, arg ResetHostresHistoryParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, resetHostresHistory,
+func (q *Queries) ResetBrokerHistory(ctx context.Context, arg ResetBrokerHistoryParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, resetBrokerHistory,
 		arg.InstanceID,
 		arg.Now,
 		arg.HostID,
@@ -691,36 +673,46 @@ func (q *Queries) TaskByIdempotencyKey(ctx context.Context, arg TaskByIdempotenc
 	return i, err
 }
 
-const updateStageRunLease = `-- name: UpdateStageRunLease :execrows
+const updateStageRunCapacity = `-- name: UpdateStageRunCapacity :execrows
 
 UPDATE stage_runs
-SET hostres_lease_id = ?1,
-    hostres_session_id = ?2,
-    lease_json = ?3,
-    lease_gen = ?4,
-    lease_rev = ?5
-WHERE id = ?6
+SET broker_ref = ?1,
+    broker_status = ?2,
+    broker_reason = ?3,
+    broker_generation = ?4,
+    broker_version = ?5,
+    broker_settled = ?6,
+    broker_usage = ?7,
+    broker_waited_ms = ?8,
+    broker_pending = 0
+WHERE id = ?9
 `
 
-type UpdateStageRunLeaseParams struct {
-	HostresLeaseID   sql.NullString
-	HostresSessionID sql.NullString
-	LeaseJson        sql.NullString
-	LeaseGen         sql.NullInt64
-	LeaseRev         sql.NullInt64
+type UpdateStageRunCapacityParams struct {
+	BrokerRef        sql.NullString
+	BrokerStatus     sql.NullString
+	BrokerReason     sql.NullString
+	BrokerGeneration sql.NullInt64
+	BrokerVersion    sql.NullInt64
+	BrokerSettled    int64
+	BrokerUsage      sql.NullString
+	BrokerWaitedMs   sql.NullInt64
 	ID               string
 }
 
 // enum: local
-// aggregate-driven persistence of core/task.Apply's accepted lease projection (works before
-// stage_run.started and preserves terminal views on terminal runs via single-owner core/task state).
-func (q *Queries) UpdateStageRunLease(ctx context.Context, arg UpdateStageRunLeaseParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, updateStageRunLease,
-		arg.HostresLeaseID,
-		arg.HostresSessionID,
-		arg.LeaseJson,
-		arg.LeaseGen,
-		arg.LeaseRev,
+// aggregate-driven persistence of core/task.Apply's accepted capacity observation (works before
+// stage_run.started and preserves settled observations on terminal runs via single-owner core/task state).
+func (q *Queries) UpdateStageRunCapacity(ctx context.Context, arg UpdateStageRunCapacityParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateStageRunCapacity,
+		arg.BrokerRef,
+		arg.BrokerStatus,
+		arg.BrokerReason,
+		arg.BrokerGeneration,
+		arg.BrokerVersion,
+		arg.BrokerSettled,
+		arg.BrokerUsage,
+		arg.BrokerWaitedMs,
 		arg.ID,
 	)
 	if err != nil {
