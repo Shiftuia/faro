@@ -29,7 +29,10 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 
 ## Documentation rules (enforced by `tools/doccheck`)
 - Markdown is allowed only at: `AGENTS.md` (≤ 100 lines), `CLAUDE.md` (exactly `@AGENTS.md`), `README.md` (≤ 30), `docs/SPEC.md` (byte budget in doccheck), `docs/status.md` (≤ 150), `docs/decisions/<nnnn>-<slug>.md` (≤ 25), `.agents/skills/<name>/SKILL.md` (≤ 300) with optional `references/`, and short `acceptance/<step>/README.md` (≤ 60).
-- Backticked repo paths and link targets must exist. Every cited `INV-n`, `FR-n`, `NFR-n`, scenario id (`G-`, `L-`, `R-`, `P-`) and `X-n` must be defined (spec list items; register rows of the failure-triage skill), and every `ADR NNNN` must exist. Markdown never cites retired `D-` or `ADR-` ids. Every `INV-n` is cited by a `// INV-n` comment in a test function that proves it.
+- doccheck reads the files in the git index: stage a new document before running it.
+- Backticked repo paths and link targets must exist. A backticked path without a file extension is checked only under an existing top-level directory, so cite a path that may not exist (planned or removed) as a Markdown link. Keep a link's `](target)` and a reference definition's target on one line.
+- Every cited `INV-n`, `FR-n`, `NFR-n`, scenario id (`G-`, `L-`, `R-`, `P-`) and `X-n` must be defined (spec list items opening with a bold id; register rows of the failure-triage skill), and every `ADR NNNN` must exist. Write a sibling id as `hostres FR-n`; it is not checked. Markdown never cites retired `D-` or `ADR-` ids.
+- Every `INV-n` is cited by a `// INV-n` comment in a non-empty test function that `make check` compiles. doccheck checks only where the citation sits; whether the test proves the invariant is for review.
 - Go comments explain why. They never cite document paths, section numbers, decision ids or requirement ids; they may cite `INV-n`, scenario ids, `X-n` or `ADR NNNN`. Schema descriptions and query comments become Go comments, so the same rule applies to them.
 - Skill frontmatter is flat YAML with exactly `name` (the directory name) and a `description` that begins "Use when"; quote a value that contains `: ` or ` #`. Fenced blocks never define ids or headings.
 - `.claude/skills` is a tracked symlink to `../.agents/skills`.

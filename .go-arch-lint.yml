@@ -138,3 +138,6 @@ deps:
       - contract
     canUse:
       - yaml
+  doccheck:
+    canUse:
+      - yaml

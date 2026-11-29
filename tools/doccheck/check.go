@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/scanner"
 	"go/token"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"gopkg.in/yaml.v3"
 )
 
 // specMaxBytes is the spec's size when the layout migration landed (82199
@@ -53,6 +56,9 @@ var specPrefixes = []string{"INV-", "FR-", "NFR-"}
 // still carry review-finding ids of the same shape, and their bytes are kept.
 var scenarioPrefixes = []string{"G-", "L-", "R-", "P-", "X-"}
 
+// Ids the spec defines; X-n rows live in the failure register.
+var defined = []string{"INV-", "FR-", "NFR-", "G-", "L-", "R-", "P-"}
+
 // Non-Go files whose text is scanned for id citations.
 var textExtensions = map[string]bool{
 	".md": true, ".json": true, ".sql": true, ".py": true, ".sh": true,
@@ -64,8 +70,18 @@ var extensionlessFiles = map[string]bool{
 	"Makefile": true, "Dockerfile": true, "LICENSE": true, "CODEOWNERS": true, "Containerfile": true,
 }
 
+// LinkEntry is what the git index records for the skills symlink: its mode and,
+// for a symlink (mode 120000), the target stored as its blob. The work tree can
+// hold a symlink while the index holds a regular file, and a commit takes the
+// index.
+type LinkEntry struct {
+	Mode   string
+	Target string
+}
+
 type repo struct {
 	root     string
+	link     LinkEntry
 	files    []string
 	tracked  map[string]bool
 	dirs     map[string]bool
@@ -74,11 +90,13 @@ type repo struct {
 	problems []string
 }
 
-// Check runs every rule against the tracked files (slash-separated, relative
-// to root) and returns the problems found, sorted.
-func Check(root string, files []string) []string {
+// Check runs every rule against the files of the git index (slash-separated,
+// relative to root) and returns the problems found, sorted. link is the index
+// entry of the skills symlink.
+func Check(root string, files []string, link LinkEntry) []string {
 	r := &repo{
 		root:    root,
+		link:    link,
 		files:   append([]string(nil), files...),
 		tracked: map[string]bool{},
 		dirs:    map[string]bool{},
@@ -327,11 +345,39 @@ func (r *repo) checkSkills() {
 		if len(keys) != 2 || keys["name"] == "" || keys["description"] == "" {
 			r.addf("%s: frontmatter must hold exactly name and description", f)
 		}
+		r.checkFrontmatterYAML(f, front, keys)
 		if keys["name"] != parts[2] {
 			r.addf("%s: name %q must equal the directory name %q", f, keys["name"], parts[2])
 		}
 		if !strings.HasPrefix(keys["description"], "Use when ") {
 			r.addf("%s: description must start \"Use when \"", f)
+		}
+	}
+}
+
+// checkFrontmatterYAML decodes the frontmatter as a skill loader does and
+// requires a mapping whose every value is a string scalar equal to the value
+// the line rules read. A plain null, true or 123 passes the line rules but
+// decodes as another type, so the loader would not see the name or description.
+func (r *repo) checkFrontmatterYAML(f, front string, keys map[string]string) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(front), &doc); err != nil {
+		r.addf("%s: frontmatter is not valid YAML: %v", f, err)
+		return
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		r.addf("%s: frontmatter must be one YAML mapping", f)
+		return
+	}
+	m := doc.Content[0].Content
+	for i := 0; i+1 < len(m); i += 2 {
+		k, v := m[i], m[i+1]
+		if v.Kind != yaml.ScalarNode || v.Tag != "!!str" {
+			r.addf("%s: frontmatter %s must be a YAML string, got %s; quote it", f, k.Value, v.Tag)
+			continue
+		}
+		if want, ok := keys[k.Value]; ok && v.Value != want {
+			r.addf("%s: frontmatter %s reads %q in YAML, not %q", f, k.Value, v.Value, want)
 		}
 	}
 }
@@ -452,24 +498,43 @@ func unfenced(text string) []string {
 	return lines
 }
 
+// unquote strips the blockquote markers of a line (each up to three spaces, a
+// ">" and one optional space) and returns how many it stripped and the rest.
+func unquote(l string) (depth int, rest string) {
+	for {
+		t := strings.TrimLeft(l, " ")
+		if len(l)-len(t) > 3 || !strings.HasPrefix(t, ">") {
+			return depth, l
+		}
+		l = strings.TrimPrefix(t[1:], " ")
+		depth++
+	}
+}
+
 // fenceScan is unfenced plus the 1-based line of a fence left open at the end,
-// or 0.
+// or 0. A fence inside a blockquote is read after its quote markers and closes
+// when its quote ends, as CommonMark has it.
 func fenceScan(text string) ([]string, int) {
 	lines := strings.Split(text, "\n")
 	var marker byte
-	n, open := 0, 0
+	n, open, quote := 0, 0, 0
 	for i, l := range lines {
-		if open == 0 {
-			if m, k, ok := fenceOpen(l); ok {
-				marker, n, open = m, k, i+1
+		depth, body := unquote(l)
+		if open != 0 {
+			if depth >= quote {
+				if depth == quote && fenceCloses(body, marker, n) {
+					open = 0
+				}
 				lines[i] = ""
+				continue
 			}
-			continue
-		}
-		if fenceCloses(l, marker, n) {
+			// The quote holding the fence ended on this line, and the fence with it.
 			open = 0
 		}
-		lines[i] = ""
+		if m, k, ok := fenceOpen(body); ok {
+			marker, n, open, quote = m, k, i+1, depth
+			lines[i] = ""
+		}
 	}
 	return lines, open
 }
@@ -531,13 +596,16 @@ func refDefinition(l string) (target string, ok, split bool) {
 
 // links returns the targets of inline Markdown links and of reference-style
 // link definitions ("[label]: target"), with their lines, and the lines of
-// definitions split across lines. Code spans and fenced blocks are not links.
-func links(text string) (targets []string, lines []int, split []int) {
+// definitions and inline destinations split across lines, which CommonMark
+// allows but this check does not follow. Code spans and fenced blocks are not
+// links; blockquote markers are stripped first.
+func links(text string) (targets []string, lines []int, splitRefs, splitInline []int) {
 	for i, l := range unfenced(text) {
+		_, l = unquote(l)
 		l = withoutCodeSpans(l)
 		if target, ok, isSplit := refDefinition(l); ok {
 			if isSplit {
-				split = append(split, i+1)
+				splitRefs = append(splitRefs, i+1)
 			} else {
 				targets = append(targets, target)
 				lines = append(lines, i+1)
@@ -552,6 +620,7 @@ func links(text string) (targets []string, lines []int, split []int) {
 			rest := l[j+2:]
 			end := strings.IndexByte(rest, ')')
 			if end < 0 {
+				splitInline = append(splitInline, i+1)
 				break
 			}
 			targets = append(targets, rest[:end])
@@ -559,7 +628,7 @@ func links(text string) (targets []string, lines []int, split []int) {
 			l = rest[end+1:]
 		}
 	}
-	return targets, lines, split
+	return targets, lines, splitRefs, splitInline
 }
 
 // withoutCodeSpans drops the inline code spans of one line.
@@ -680,9 +749,12 @@ func (r *repo) checkReferences() {
 				r.addf("%s:%d: `%s` does not exist in the repository", f, lines[i], s)
 			}
 		}
-		targets, tl, split := links(text)
-		for _, l := range split {
+		targets, tl, splitRefs, splitInline := links(text)
+		for _, l := range splitRefs {
 			r.addf("%s:%d: reference definition has no target on its line; keep \"[label]: target\" on one line", f, l)
+		}
+		for _, l := range splitInline {
+			r.addf("%s:%d: inline link destination does not close on the line of its \"](\"; keep \"](target)\" on one line", f, l)
 		}
 		for i, t := range targets {
 			if t == "" || strings.Contains(t, "://") || strings.HasPrefix(t, "mailto:") {
@@ -713,6 +785,20 @@ func isAlnum(b byte) bool {
 // digit. Lowercase letters right after the digits belong to the id (G-1a).
 func citations(text, prefix string) []string {
 	var out []string
+	for _, c := range citationsAt(text, prefix) {
+		out = append(out, c.id)
+	}
+	return out
+}
+
+type citation struct {
+	id string
+	at int
+}
+
+// citationsAt is citations with the byte offset of each id.
+func citationsAt(text, prefix string) []citation {
+	var out []citation
 	for i := 0; ; {
 		j := strings.Index(text[i:], prefix)
 		if j < 0 {
@@ -730,10 +816,24 @@ func citations(text, prefix string) []string {
 			}
 		}
 		if k > end && (at == 0 || !isAlnum(text[at-1]) && text[at-1] != '-') && (k == len(text) || !isAlnum(text[k])) {
-			out = append(out, text[at:k])
+			out = append(out, citation{id: text[at:k], at: at})
 		}
 		i = end
 	}
+}
+
+// siblingQualifier marks an id of the hostres repository ("hostres FR-n"),
+// which Faro's documents cite when they map a dependency; it is not Faro's.
+const siblingQualifier = "hostres "
+
+// isID reports whether s is exactly one id with one of the prefixes.
+func isID(s string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if c := citations(s, p); len(c) == 1 && c[0] == s {
+			return true
+		}
+	}
+	return false
 }
 
 // adrCitations returns every "ADR NNNN" in text as the four-digit number.
@@ -754,7 +854,9 @@ func adrCitations(text string) []string {
 
 // definitions collects the ids the spec defines (list items that open with a
 // bold id, "- **INV-4** ...") and the failure register rows of the
-// failure-triage skill ("| X-3 | ...").
+// failure-triage skill ("| X-3 | ..."). A bold list item that opens with
+// anything but one id defines nothing, and one whose bold never closes is a
+// problem: Markdown would not render it as a definition.
 func (r *repo) definitions() map[string]bool {
 	defs := map[string]bool{}
 	define := func(f string, line int, id string) {
@@ -766,8 +868,13 @@ func (r *repo) definitions() map[string]bool {
 	if r.tracked["docs/SPEC.md"] {
 		for i, l := range unfenced(r.read("docs/SPEC.md")) {
 			if strings.HasPrefix(l, "- **") {
-				id, _, _ := strings.Cut(l[len("- **"):], "**")
-				define("docs/SPEC.md", i+1, id)
+				id, _, closed := strings.Cut(l[len("- **"):], "**")
+				switch {
+				case !closed:
+					r.addf("docs/SPEC.md:%d: bold list item never closes its **", i+1)
+				case isID(id, defined):
+					define("docs/SPEC.md", i+1, id)
+				}
 			}
 		}
 	}
@@ -823,9 +930,9 @@ func (r *repo) checkCitations(defs map[string]bool) {
 		}
 		missing := map[string]bool{}
 		for _, p := range prefixes {
-			for _, id := range citations(text, p) {
-				if !defs[id] {
-					missing[id] = true
+			for _, c := range citationsAt(text, p) {
+				if !defs[c.id] && !strings.HasSuffix(text[:c.at], siblingQualifier) {
+					missing[c.id] = true
 				}
 			}
 		}
@@ -904,9 +1011,11 @@ func (r *repo) checkGoComments() {
 // isTestFunc reports whether fn is a test the go tool runs: a top-level,
 // non-generic func named Test or Test followed by a rune that is not a
 // lowercase letter, taking exactly one *testing.T and returning nothing.
-func isTestFunc(fn *ast.FuncDecl) bool {
+// testing is the file's name for the "testing" import ("." for a dot import,
+// "" when the file does not import it).
+func isTestFunc(fn *ast.FuncDecl, testing string) bool {
 	name := fn.Name.Name
-	if fn.Recv != nil || !strings.HasPrefix(name, "Test") || fn.Type.TypeParams != nil {
+	if testing == "" || fn.Recv != nil || !strings.HasPrefix(name, "Test") || fn.Type.TypeParams != nil {
 		return false
 	}
 	if rest := name[len("Test"):]; rest != "" {
@@ -925,17 +1034,40 @@ func isTestFunc(fn *ast.FuncDecl) bool {
 	if !ok {
 		return false
 	}
+	if testing == "." {
+		id, ok := star.X.(*ast.Ident)
+		return ok && id.Name == "T"
+	}
 	sel, ok := star.X.(*ast.SelectorExpr)
 	if !ok || sel.Sel.Name != "T" {
 		return false
 	}
 	pkg, ok := sel.X.(*ast.Ident)
-	return ok && pkg.Name == "testing"
+	return ok && pkg.Name == testing
+}
+
+// testingName returns the name a file gives its "testing" import, "." for a
+// dot import, or "" when it has none usable.
+func testingName(file *ast.File) string {
+	for _, imp := range file.Imports {
+		if imp.Path.Value != `"testing"` {
+			continue
+		}
+		if imp.Name == nil {
+			return "testing"
+		}
+		if imp.Name.Name != "_" {
+			return imp.Name.Name
+		}
+	}
+	return ""
 }
 
 // testCitations returns the invariants cited in the doc comment or body of a
 // test function of a _test.go file. A citation elsewhere in the file, such as
-// the package comment or a helper, proves nothing by itself.
+// the package comment or a helper, proves nothing by itself, and neither does
+// one in a test with an empty body. Whether the test's assertions prove the
+// invariant is for review; this checks only where the citation sits.
 func (r *repo) testCitations(f string) []string {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, f, r.read(f), parser.ParseComments)
@@ -943,10 +1075,11 @@ func (r *repo) testCitations(f string) []string {
 		r.addf("%s: %v", f, err)
 		return nil
 	}
+	testing := testingName(file)
 	var out []string
 	for _, d := range file.Decls {
 		fn, ok := d.(*ast.FuncDecl)
-		if !ok || !isTestFunc(fn) {
+		if !ok || !isTestFunc(fn, testing) || fn.Body == nil || len(fn.Body.List) == 0 {
 			continue
 		}
 		start, end := fn.Pos(), fn.End()
@@ -962,10 +1095,31 @@ func (r *repo) testCitations(f string) []string {
 	return out
 }
 
+// gateBuilds reports whether make check compiles a test file: the go tool
+// skips testdata, "_" and "." directories and nested modules, and the gate
+// runs with the default build tags and CGO_ENABLED=0.
+func (r *repo) gateBuilds(f string) bool {
+	dir := path.Dir(f)
+	for d := dir; d != "."; d = path.Dir(d) {
+		b := path.Base(d)
+		if b == "testdata" || strings.HasPrefix(b, "_") || strings.HasPrefix(b, ".") || r.tracked[d+"/go.mod"] {
+			return false
+		}
+	}
+	ctxt := build.Default
+	ctxt.CgoEnabled = false
+	ok, err := ctxt.MatchFile(filepath.Join(r.root, filepath.FromSlash(dir)), path.Base(f))
+	if err != nil {
+		r.addf("%s: %v", f, err)
+		return false
+	}
+	return ok
+}
+
 func (r *repo) checkInvariantCoverage(defs map[string]bool) {
 	cited := map[string]bool{}
 	for _, f := range r.files {
-		if !strings.HasSuffix(f, "_test.go") {
+		if !strings.HasSuffix(f, "_test.go") || !r.gateBuilds(f) {
 			continue
 		}
 		for _, id := range r.testCitations(f) {
@@ -974,14 +1128,19 @@ func (r *repo) checkInvariantCoverage(defs map[string]bool) {
 	}
 	for _, id := range sortedKeys(defs) {
 		if strings.HasPrefix(id, "INV-") && !cited[id] {
-			r.addf("docs/SPEC.md: %s is not cited by any test function in a _test.go; add // %s to the doc comment or body of a test that proves it", id, id)
+			r.addf("docs/SPEC.md: %s is not cited by any test function make check runs; add // %s to the doc comment or body of a test that proves it", id, id)
 		}
 	}
 }
 
 func (r *repo) checkSkillsLink() {
-	if !r.tracked[skillsLink] {
+	switch {
+	case !r.tracked[skillsLink]:
 		r.addf("%s: not tracked by git; commit the symlink", skillsLink)
+	case r.link.Mode != "120000":
+		r.addf("%s: the index records mode %s, not a symlink (120000); stage the symlink", skillsLink, r.link.Mode)
+	case r.link.Target != skillsLinkTarget:
+		r.addf("%s: the index records target %q, want %s; stage the symlink", skillsLink, r.link.Target, skillsLinkTarget)
 	}
 	name := filepath.Join(r.root, filepath.FromSlash(skillsLink))
 	fi, err := os.Lstat(name)

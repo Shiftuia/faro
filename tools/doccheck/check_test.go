@@ -54,14 +54,22 @@ func baseline() map[string]string {
 		"docs/decisions/0001-one-writer.md": goodADR,
 		".agents/skills/recovery/SKILL.md":  goodSkill,
 		"acceptance/step1/README.md":        "# step 1\nRun `go test ./acceptance/step1/`.\n",
-		"acceptance/step1/a_test.go":        "package step1\n\nimport \"testing\"\n\n// TestWriter: the writer is single (G-1a).\n// INV-1\nfunc TestWriter(t *testing.T) {}\n",
+		"acceptance/step1/a_test.go":        "package step1\n\nimport \"testing\"\n\n// TestWriter: the writer is single (G-1a).\n// INV-1\nfunc TestWriter(t *testing.T) { t.Log() }\n",
 		"engine/writer.go":                  "package engine\n\n// Why: FR ids live in the spec; ADR 0001 explains (X-1).\nvar s = \"docs/SPEC.md FR-1\"\n",
 		".agents/skills/failure-triage/SKILL.md": "---\nname: failure-triage\ndescription: Use when triaging.\n---\n| id | failure |\n|---|---|\n| X-1 | a rare one |\n",
 		"Makefile":                          "check:\n\tgo test ./...\n",
 	}
 }
 
-func build(t *testing.T, files map[string]string, link bool) (string, []string) {
+// indexedLink is the index entry of a staged skills symlink, or none.
+func indexedLink(link bool) LinkEntry {
+	if !link {
+		return LinkEntry{}
+	}
+	return LinkEntry{Mode: "120000", Target: skillsLinkTarget}
+}
+
+func buildTree(t *testing.T, files map[string]string, link bool) (string, []string) {
 	t.Helper()
 	root := t.TempDir()
 	var names []string
@@ -89,8 +97,8 @@ func build(t *testing.T, files map[string]string, link bool) (string, []string) 
 
 func run(t *testing.T, files map[string]string, link bool) []string {
 	t.Helper()
-	root, names := build(t, files, link)
-	return Check(root, names)
+	root, names := buildTree(t, files, link)
+	return Check(root, names, indexedLink(link))
 }
 
 func TestBaselinePasses(t *testing.T) {
@@ -239,6 +247,47 @@ func TestRules(t *testing.T) {
 		{"duplicate register row", func(m map[string]string) {
 			m[".agents/skills/failure-triage/SKILL.md"] += "| X-1 | again |\n"
 		}, false, "X-1 is defined twice"},
+		// The gaps the faro layout review found.
+		{"skill name decodes as null", func(m map[string]string) {
+			delete(m, ".agents/skills/recovery/SKILL.md")
+			m[".agents/skills/null/SKILL.md"] = strings.Replace(goodSkill, "name: recovery", "name: null", 1)
+		}, false, "frontmatter name must be a YAML string, got !!null"},
+		{"skill name decodes as an integer", func(m map[string]string) {
+			delete(m, ".agents/skills/recovery/SKILL.md")
+			m[".agents/skills/123/SKILL.md"] = strings.Replace(goodSkill, "name: recovery", "name: 123", 1)
+		}, false, "frontmatter name must be a YAML string, got !!int"},
+		{"quoted fence closes with its quote", func(m map[string]string) {
+			m["README.md"] += "> ```\n> example\nSee `gone/y.go`.\n"
+		}, false, "`gone/y.go` does not exist"},
+		{"split reference definition in a blockquote", func(m map[string]string) {
+			m["README.md"] += "See [arch].\n\n> [arch]:\n> docs/ARCHITECTURE.md\n"
+		}, false, "reference definition has no target on its line"},
+		{"reference definition in a blockquote", func(m map[string]string) {
+			m["README.md"] += "See [arch].\n\n> [arch]: docs/ARCHITECTURE.md\n"
+		}, false, "link target docs/ARCHITECTURE.md does not exist"},
+		{"inline destination split across lines", func(m map[string]string) {
+			m["README.md"] += "See [arch](\ndocs/ARCHITECTURE.md).\n"
+		}, false, "inline link destination does not close"},
+		{"unclosed bold definition", func(m map[string]string) {
+			m["docs/SPEC.md"] += "- **FR-999\n"
+			m["docs/status.md"] += "- FR-999\n"
+		}, false, "bold list item never closes its **"},
+		{"unclosed bold defines nothing", func(m map[string]string) {
+			m["docs/SPEC.md"] += "- **FR-999\n"
+			m["docs/status.md"] += "- FR-999\n"
+		}, false, "cites FR-999, which is not defined"},
+		{"extensionless path cited as a link", func(m map[string]string) { m["README.md"] += "See [check](retired/check).\n" }, false, "link target retired/check does not exist"},
+		{"build-excluded test", func(m map[string]string) {
+			m["acceptance/step1/a_test.go"] = "//go:build ignore\n\n" + baseline()["acceptance/step1/a_test.go"]
+		}, false, "INV-1 is not cited by any test function"},
+		{"test under testdata", func(m map[string]string) {
+			m["acceptance/step1/testdata/a_test.go"] = m["acceptance/step1/a_test.go"]
+			delete(m, "acceptance/step1/a_test.go")
+		}, false, "INV-1 is not cited by any test function"},
+		{"test with an empty body", func(m map[string]string) {
+			m["acceptance/step1/a_test.go"] = "package step1\n\nimport \"testing\"\n\n// INV-1\nfunc TestWriter(t *testing.T) {}\n"
+		}, false, "INV-1 is not cited by any test function"},
+		{"unqualified sibling id", func(m map[string]string) { m["docs/status.md"] += "- needs FR-77\n" }, false, "cites FR-77, which is not defined"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -258,30 +307,48 @@ func TestRules(t *testing.T) {
 }
 
 func TestSymlinkTarget(t *testing.T) {
-	root, names := build(t, baseline(), false)
+	root, names := buildTree(t, baseline(), false)
 	if err := os.MkdirAll(filepath.Join(root, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("../elsewhere", filepath.Join(root, ".claude", "skills")); err != nil {
 		t.Fatal(err)
 	}
-	got := strings.Join(Check(root, append(names, skillsLink)), "\n")
+	got := strings.Join(Check(root, append(names, skillsLink), indexedLink(true)), "\n")
 	if !strings.Contains(got, "points to \"../elsewhere\"") {
 		t.Errorf("want a wrong-target problem, got:\n%s", got)
 	}
 }
 
 func TestUntrackedSymlink(t *testing.T) {
-	root, names := build(t, baseline(), true)
+	root, names := buildTree(t, baseline(), true)
 	var untracked []string
 	for _, n := range names {
 		if n != skillsLink {
 			untracked = append(untracked, n)
 		}
 	}
-	got := strings.Join(Check(root, untracked), "\n")
+	got := strings.Join(Check(root, untracked, LinkEntry{}), "\n")
 	if !strings.Contains(got, ".claude/skills: not tracked by git") {
 		t.Errorf("want an untracked-symlink problem, got:\n%s", got)
+	}
+}
+
+// The work tree holds the right symlink, but the index (what a commit takes)
+// holds a regular file or another target.
+func TestSymlinkIndexEntry(t *testing.T) {
+	for _, c := range []struct {
+		entry LinkEntry
+		want  string
+	}{
+		{LinkEntry{Mode: "100644"}, "the index records mode 100644"},
+		{LinkEntry{Mode: "120000", Target: "../elsewhere"}, "the index records target \"../elsewhere\""},
+	} {
+		root, names := buildTree(t, baseline(), true)
+		got := strings.Join(Check(root, names, c.entry), "\n")
+		if !strings.Contains(got, c.want) {
+			t.Errorf("want %q, got:\n%s", c.want, got)
+		}
 	}
 }
 
@@ -301,7 +368,7 @@ func TestIsTestFunc(t *testing.T) {
 	}
 	var got []string
 	for _, d := range f.Decls {
-		if fn, ok := d.(*ast.FuncDecl); ok && isTestFunc(fn) {
+		if fn, ok := d.(*ast.FuncDecl); ok && isTestFunc(fn, "testing") {
 			got = append(got, fn.Name.Name)
 		}
 	}
@@ -340,6 +407,39 @@ func TestFrontmatterQuoted(t *testing.T) {
 		if p != "" || v != want {
 			t.Errorf("%s: got %q, problem %q; want %q", line, v, p, want)
 		}
+	}
+}
+
+// Valid input the review found rejected or that the gaps' fixes must keep.
+func TestValidFormsPass(t *testing.T) {
+	for name, mutate := range map[string]func(map[string]string){
+		"fence inside a blockquote": func(m map[string]string) {
+			m["README.md"] += "> ```\n> See `gone/x.go` and [x](gone.md).\n> ```\n"
+		},
+		"nested quote inside a quoted fence": func(m map[string]string) {
+			m["README.md"] += "> ```\n> > `gone/x.go`\n> ```\n"
+		},
+		"bold prose item": func(m map[string]string) { m["docs/SPEC.md"] += "- **Two profiles.** Full and agent-facing.\n" },
+		"aliased testing import": func(m map[string]string) {
+			m["acceptance/step1/a_test.go"] = "package step1\n\nimport tt \"testing\"\n\n// INV-1\nfunc TestWriter(t *tt.T) { t.Log() }\n"
+		},
+		"dot testing import": func(m map[string]string) {
+			m["acceptance/step1/a_test.go"] = "package step1\n\nimport . \"testing\"\n\n// INV-1\nfunc TestWriter(t *T) { t.Log() }\n"
+		},
+		"qualified sibling id": func(m map[string]string) {
+			m["docs/status.md"] += "- needs hostres FR-77 and hostres NFR-3\n"
+		},
+		"quoted skill name": func(m map[string]string) {
+			m[".agents/skills/null/SKILL.md"] = strings.Replace(goodSkill, "name: recovery", "name: \"null\"", 1)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := baseline()
+			mutate(m)
+			if p := run(t, m, true); len(p) != 0 {
+				t.Fatalf("problems:\n%s", strings.Join(p, "\n"))
+			}
+		})
 	}
 }
 
