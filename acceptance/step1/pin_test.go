@@ -76,11 +76,12 @@ func hostresModuleDir(t *testing.T) string {
 
 // TestPinFile: PIN.json is hostres.v1 at the re-pinned commit, and its sha256 map covers exactly the vendored files
 // and matches their bytes (faro never edits them). Spec: ADR-0003 §11; contracts/README.md (hostres.v1); brief
-// f3-01c addendum (pin hostres main 9b0b43d); validate_contracts.py check 9.
+// f3-01c addendum (pin hostres main), D-130 (tag v0.6.0); validate_contracts.py check 9.
 func TestPinFile(t *testing.T) {
 	var pin struct {
 		Contract string            `json:"contract"`
 		Commit   string            `json:"commit"`
+		Tag      string            `json:"tag"`
 		Files    map[string]string `json:"files"`
 	}
 	if err := json.Unmarshal(readRepoFile(t, "contracts/hostres/PIN.json"), &pin); err != nil {
@@ -90,7 +91,10 @@ func TestPinFile(t *testing.T) {
 		t.Errorf("PIN.json contract = %q, want hostres.v1", pin.Contract)
 	}
 	if pin.Commit != hostresPin {
-		t.Errorf("PIN.json commit = %q, want %s (re-pin to hostres 9b0b43d)", pin.Commit, hostresPin)
+		t.Errorf("PIN.json commit = %q, want %s (re-pin per D-130)", pin.Commit, hostresPin)
+	}
+	if pin.Tag != hostresPinTag {
+		t.Errorf("PIN.json tag = %q, want %s (D-130)", pin.Tag, hostresPinTag)
 	}
 	vend := slices.Sorted(maps.Keys(loadVendored(t)))
 	if got := slices.Sorted(maps.Keys(pin.Files)); !slices.Equal(got, vend) {
@@ -132,9 +136,39 @@ func TestHostresModuleIsPinned(t *testing.T) {
 	i := strings.LastIndexByte(m.Version, '-')
 	pseudo := i >= 0 && m.Version[i+1:] == hostresPin[:12]
 	origin := m.Origin != nil && m.Origin.Hash == hostresPin
-	if !pseudo && !origin {
+	tagged := m.Version == hostresPinTag && cachedOriginHash(t, m.Version) == hostresPin
+	if !pseudo && !origin && !tagged {
 		t.Errorf("go.mod requires hostres %s, which is not commit %s", m.Version, hostresPin[:12])
 	}
+}
+
+// cachedOriginHash returns the commit the module cache recorded for the hostres version (the Origin.Hash of its
+// download .info file), or "" if there is none. `go list -m` under GOPROXY=off omits Origin for a tagged version.
+func cachedOriginHash(t *testing.T, version string) string {
+	t.Helper()
+	out, err := exec.Command("go", "env", "GOMODCACHE").Output()
+	if err != nil {
+		t.Fatalf("go env GOMODCACHE: %v", err)
+	}
+	// Module path case-encoding: each upper-case letter becomes "!" plus its lower-case form.
+	var enc strings.Builder
+	for _, r := range hostresModule {
+		if r >= 'A' && r <= 'Z' {
+			enc.WriteByte('!')
+			r += 'a' - 'A'
+		}
+		enc.WriteRune(r)
+	}
+	info := filepath.Join(strings.TrimSpace(string(out)), "cache", "download", filepath.FromSlash(enc.String()), "@v", version+".info")
+	data, err := os.ReadFile(info)
+	if err != nil {
+		return ""
+	}
+	var v struct{ Origin struct{ Hash string } }
+	if json.Unmarshal(data, &v) != nil {
+		return ""
+	}
+	return v.Origin.Hash
 }
 
 // TestVendoredEqualsPinnedModule: contracts/hostres/v1 equals the pinned hostres module's contracts/v1, byte for

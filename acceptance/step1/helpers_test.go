@@ -36,9 +36,11 @@ const (
 	// $ids map here (brief f3-01a2). contractv1 aliases every type of it, so reflect reports this package path.
 	hostresTypes = hostresModule + "/contractv1/types"
 	hostresEnum  = hostresModule + "/contractv1/enum"
-	// hostresPin is the hostres commit faro step 1 pins: main 9b0b43d (hostres step 3k: explicit null members, on top
-	// of the contractv1/types leaf of 5c7331f; brief f3-01c addendum). contracts/ are unchanged since 5c7331f.
-	hostresPin    = "9b0b43db72c2b6e896b37ca4d0a9b3bd39f87d40"
+	// hostresPin is the hostres commit faro step 1 pins: 397845d, tagged v0.6.0 (decision D-130; before it, 9b0b43d). It
+	// carries the contractv1/types leaf and explicit null members; contracts/ are unchanged since 5c7331f.
+	hostresPin = "397845db22b7d20b1702f0225838380ba3aa39a5"
+	// hostresPinTag is the release tag go.mod requires and PIN.json records for hostresPin.
+	hostresPinTag = "v0.6.0"
 	hostresIDBase = "https://hostres.invalid/contracts/v1/"
 	faroIDPrefix  = "faro/"
 	maxErrorBytes = 256 // every decoder error message is at most this long (hostres ADR-0003 §3; review 0006)
