@@ -58,3 +58,9 @@ golangci-lint run "${lint_dirs[@]}"
 golangci-lint run --config .golangci.sqlcgen.yml ./store/internal/sqlcgen
 go-arch-lint check
 CGO_ENABLED=0 go test ./...
+# Drift past the hostres pin is a skip, not a failure; print its DRIFT line so it is not silent (K-8).
+if ! drift_out="$(CGO_ENABLED=0 go test -count=1 -v -run '^TestHostresCheckoutDrift$' ./acceptance/step1/)"; then
+  printf '%s\n' "$drift_out" >&2
+  exit 1
+fi
+grep -F 'DRIFT' <<< "$drift_out" || true

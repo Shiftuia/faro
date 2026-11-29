@@ -812,7 +812,8 @@ func validInvocation(inv contract.Invocation) bool {
 	if u.ReasoningTokens != nil && *u.ReasoningTokens < 0 {
 		return false
 	}
-	if u.CostUSD != nil && !validNonNegativeDecimal(*u.CostUSD) {
+	// 32 bytes is the invocations.cost_usd column limit (K-5).
+	if u.CostUSD != nil && (len(*u.CostUSD) > 32 || !validNonNegativeDecimal(*u.CostUSD)) {
 		return false
 	}
 	return validFileRef(inv.Stdout) && validFileRef(inv.Stderr)
