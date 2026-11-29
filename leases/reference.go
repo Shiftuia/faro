@@ -10,12 +10,6 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// grant is the reference of a granted view that was read in history gen and kept.
-type grant struct {
-	gen int
-	ref contract.HostresLeaseRef
-}
-
 // accept records a view hostres answered for run in history gen, after the caller
 // checked that it answers for the run. Only a view the engine keeps as the run's
 // current one counts further: a grant becomes eligible for handoff, and
@@ -28,15 +22,18 @@ func (m *Manager) accept(ctx context.Context, run contract.HostresRun, gen int, 
 	if err := m.observe(ctx, run.StageRunID, gen, got.lease); err != nil {
 		return err
 	}
+	// The check below and the write share the owner, so no reset or handoff comes
+	// between them.
+	release, err := m.own(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	stored, err := m.state.HostresRun(ctx, run.StageRunID)
 	if err != nil {
 		return err
 	}
-	cursor, err := m.cursor(ctx)
-	if err != nil {
-		return err
-	}
-	if cursor.HistoryGen != gen || stored.LeaseGen != gen || stored.Lease == nil ||
+	if stored.LeaseGen != gen || stored.Lease == nil ||
 		stored.LeaseID != got.lease.LeaseID || stored.SessionID != got.lease.SessionID ||
 		stored.Lease.Rev != got.lease.Rev || stored.Lease.State != got.lease.State {
 		return nil
@@ -46,47 +43,53 @@ func (m *Manager) accept(ctx context.Context, run contract.HostresRun, gen int, 
 		LeaseID: got.lease.LeaseID, Seq: got.seq, Slice: got.slice,
 	}
 	if got.lease.State == contract.HostresLeaseStateGranted {
-		m.keepGrant(run.StageRunID, grant{gen: gen, ref: ref})
+		m.keepGrant(run.StageRunID, ref)
 	}
 	if run.Job == nil {
 		return nil
 	}
-	return m.createReference(string(run.Job.Paths.RunDir), ref)
-}
-
-func (m *Manager) keepGrant(run contract.UUID, g grant) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.grants[run] = g
-}
-
-func (m *Manager) grantOf(run contract.UUID) (grant, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	g, ok := m.grants[run]
-	return g, ok
-}
-
-// createReference writes lease.json unless it already names this lease: only a
-// handoff replaces the reference of a lease.
-func (m *Manager) createReference(runDir string, ref contract.HostresLeaseRef) error {
-	m.files.Lock()
-	defer m.files.Unlock()
+	// Only a handoff replaces the reference of a lease.
 	var old contract.HostresLeaseRef
-	raw, err := os.ReadFile(filepath.Join(runDir, "lease.json"))
+	raw, err := os.ReadFile(filepath.Join(string(run.Job.Paths.RunDir), "lease.json"))
 	if err == nil && json.Unmarshal(raw, &old) == nil &&
 		old.SessionID == ref.SessionID && old.LeaseID == ref.LeaseID {
 		return nil
 	}
-	return saveReference(runDir, ref)
+	return saveReference(string(run.Job.Paths.RunDir), ref)
 }
 
-// writeReference replaces lease.json with the reference of the grant being handed
-// off, which precedes any unit start (G-2).
-func (m *Manager) writeReference(runDir string, ref contract.HostresLeaseRef) error {
-	m.files.Lock()
-	defer m.files.Unlock()
-	return saveReference(runDir, ref)
+func (m *Manager) keepGrant(run contract.UUID, ref contract.HostresLeaseRef) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.grants[run] = ref
+}
+
+// grantOf returns the reference of the last grant of a run that this process read
+// and the engine kept. A grant that is only stored decides nothing.
+func (m *Manager) grantOf(run contract.UUID) (contract.HostresLeaseRef, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ref, ok := m.grants[run]
+	return ref, ok
+}
+
+// handOff replaces lease.json with the reference of the grant being handed off,
+// which precedes any unit start (G-2), if the run still accepts that grant. The
+// check and the write share one engine writer turn, which every cancel needs too.
+func (m *Manager) handOff(
+	ctx context.Context,
+	run contract.UUID,
+	runDir string,
+	ref contract.HostresLeaseRef,
+) (bool, error) {
+	release, err := m.own(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	return m.state.HandOffHostresGrant(ctx, run, ref.LeaseID, ref.SessionID, func() error {
+		return saveReference(runDir, ref)
+	})
 }
 
 func saveReference(runDir string, ref contract.HostresLeaseRef) error {

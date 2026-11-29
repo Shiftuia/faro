@@ -34,14 +34,17 @@ type Manager struct {
 	transport http.RoundTripper
 	base      string
 
-	// host is written before ready can close and read only after it has.
-	host  string
-	ready chan struct{}
+	// host, and instance (the broker instance the cursor held when Run started),
+	// are written before the session keeper starts and only read afterwards.
+	host     string
+	instance contract.UUID
+	ready    chan struct{}
 	// rotate holds at most one pending "the current session ended" signal.
 	rotate chan struct{}
-
-	// files serializes the writes of lease.json.
-	files sync.Mutex
+	// rollback holds at most one history generation seen to be rolled back.
+	rollback chan int
+	// owner holds one token while a change about a run is made (see own).
+	owner chan struct{}
 
 	// mu guards the fields below. It is never held across a call that can block.
 	mu      sync.Mutex
@@ -50,8 +53,14 @@ type Manager struct {
 	dead    map[contract.UUID]bool
 	holds   map[contract.UUID]int
 	waits   map[contract.UUID]contract.WaitKind
+	// fenced withholds every secret while a history reset commits.
+	fenced bool
 	// grants holds, per run, the last grant this process read and the engine kept.
-	grants map[contract.UUID]grant
+	grants map[contract.UUID]contract.HostresLeaseRef
+	// answered counts, per run, the broker's answers about it, and resets the
+	// history resets; see mark.
+	answered map[contract.UUID]int
+	resets   int
 	// down is when a run's lease reads began to fail.
 	down map[contract.UUID]time.Time
 	// up marks a run whose latest lease read was answered and closed its alert.
@@ -72,17 +81,20 @@ func New(state State, cfg contract.Config, transport http.RoundTripper) *Manager
 		base:      base,
 		ready:     make(chan struct{}),
 		rotate:    make(chan struct{}, 1),
+		rollback:  make(chan int, 1),
 		changed:   make(chan struct{}),
 		dead:      map[contract.UUID]bool{},
 		holds:     map[contract.UUID]int{},
 		waits:     map[contract.UUID]contract.WaitKind{},
-		grants:    map[contract.UUID]grant{},
+		owner:     make(chan struct{}, 1),
+		grants:    map[contract.UUID]contract.HostresLeaseRef{},
+		answered:  map[contract.UUID]int{},
 		down:      map[contract.UUID]time.Time{},
 		up:        map[contract.UUID]bool{},
 	}
 }
 
-// Run keeps the session alive, finishes a committed rescan, watches open leases
+// Run keeps the session alive, resets a rolled-back history, watches open leases
 // and follows the event stream until ctx ends. A corrupt sessions file stops it
 // before anything is sent. It is called once.
 func (m *Manager) Run(ctx context.Context) error {
@@ -96,6 +108,14 @@ func (m *Manager) Run(ctx context.Context) error {
 	m.host = string(health.HostID)
 	if err := m.state.InitHostresCursor(ctx, m.host, contract.UUID(health.InstanceID)); err != nil {
 		return fmt.Errorf("leases: initial cursor: %w", err)
+	}
+	cursor, err := m.cursor(ctx)
+	if err != nil {
+		return err
+	}
+	m.instance = cursor.InstanceID
+	if err := m.adopt(cursor.HistoryGen); err != nil {
+		return err
 	}
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -114,9 +134,7 @@ func (m *Manager) Run(ctx context.Context) error {
 func (m *Manager) awaitHealth(ctx context.Context) (*contractv1.Health, error) {
 	var delay time.Duration
 	for {
-		health, _, err := send[contractv1.Health](ctx, m, request{
-			method: http.MethodGet, path: "/v1/health", reply: "health.schema.json",
-		})
+		health, err := m.health(ctx)
 		if err == nil {
 			return health, nil
 		}
@@ -128,11 +146,17 @@ func (m *Manager) awaitHealth(ctx context.Context) (*contractv1.Health, error) {
 	}
 }
 
-// epoch is the work belonging to one (history_gen, rescan_needed) pair of the
-// cursor: either its rescan, or its subscriber and lease pollers.
+func (m *Manager) health(ctx context.Context) (*contractv1.Health, error) {
+	health, _, err := send[contractv1.Health](ctx, m, request{
+		method: http.MethodGet, path: "/v1/health", reply: "health.schema.json",
+	})
+	return health, err
+}
+
+// epoch is the work belonging to one history generation: its subscriber and lease
+// pollers.
 type epoch struct {
 	gen    int
-	rescan bool
 	ctx    context.Context
 	cancel context.CancelFunc
 	polls  map[contract.UUID]context.CancelFunc
@@ -162,21 +186,14 @@ func (m *Manager) follows(ctx context.Context, wg *sync.WaitGroup, current *epoc
 	if err != nil {
 		return current, err
 	}
-	if current == nil || current.gen != cursor.HistoryGen || current.rescan != cursor.RescanNeeded {
+	if current == nil || current.gen != cursor.HistoryGen {
 		if current != nil {
 			current.cancel()
 		}
-		next := &epoch{gen: cursor.HistoryGen, rescan: cursor.RescanNeeded, polls: map[contract.UUID]context.CancelFunc{}}
+		next := &epoch{gen: cursor.HistoryGen, polls: map[contract.UUID]context.CancelFunc{}}
 		next.ctx, next.cancel = context.WithCancel(ctx)
-		if next.rescan {
-			wg.Go(func() { m.rescan(next.ctx, next.gen) })
-		} else {
-			wg.Go(func() { m.subscribe(next.ctx, wg, next.gen) })
-		}
+		wg.Go(func() { m.subscribe(next.ctx, wg, next.gen) })
 		current = next
-	}
-	if current.rescan {
-		return current, nil
 	}
 	return current, m.watch(wg, current)
 }

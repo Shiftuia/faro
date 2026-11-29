@@ -157,6 +157,7 @@ func (q *Queries) HostresRunByLease(ctx context.Context, leaseID sql.NullString)
 }
 
 const insertAlert = `-- name: InsertAlert :exec
+
 INSERT INTO alerts (id, kind, subject, severity, raised_event_id)
 VALUES (?1, ?2, ?3, ?4, ?5)
 `
@@ -169,6 +170,7 @@ type InsertAlertParams struct {
 	RaisedEventID string
 }
 
+// enum: local
 func (q *Queries) InsertAlert(ctx context.Context, arg InsertAlertParams) error {
 	_, err := q.db.ExecContext(ctx, insertAlert,
 		arg.ID,
@@ -552,12 +554,10 @@ SELECT DISTINCT s.hostres_session_id FROM stage_runs s
 WHERE s.hostres_session_id IS NOT NULL
   AND ((s.hostres_request_id IS NOT NULL AND s.hostres_lease_id IS NULL)
     OR (s.hostres_lease_id IS NOT NULL
-        AND (s.lease_json IS NULL OR json_extract(s.lease_json, '$.state') IN ('queued', 'granted', 'draining'))) -- enum: local
-    OR EXISTS (SELECT 1 FROM hostres_cursor c WHERE c.rescan_needed = 1 AND s.lease_gen < c.history_gen))
+        AND (s.lease_json IS NULL OR json_extract(s.lease_json, '$.state') IN ('queued', 'granted', 'draining'))))
 `
 
-// FR-108: sessions whose secret is still needed: an unreconciled intent, an open lease (the OpenLeases predicate), or
-// a view not yet re-read in the history being rescanned.
+// FR-108: sessions whose secret is still needed: an unreconciled intent or an open lease (the OpenLeases predicate).
 func (q *Queries) ReferencedHostresSessions(ctx context.Context) ([]sql.NullString, error) {
 	rows, err := q.db.QueryContext(ctx, referencedHostresSessions)
 	if err != nil {

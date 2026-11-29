@@ -15,8 +15,6 @@ type State interface {
 	HostresRunByLease(ctx context.Context, leaseID contract.UUID) (contract.HostresRun, bool, error)
 	// OpenHostresRuns are the runs whose recorded lease is not terminal.
 	OpenHostresRuns(ctx context.Context) ([]contract.HostresRun, error)
-	// UnresolvedHostresRuns hold a submit intent with no recorded lease.
-	UnresolvedHostresRuns(ctx context.Context) ([]contract.HostresRun, error)
 
 	InitHostresCursor(ctx context.Context, hostID string, instance contract.UUID) error
 	SetHostresIntent(ctx context.Context, change contract.HostresIntentChange) (bool, error)
@@ -33,8 +31,16 @@ type State interface {
 		seq contract.Seq,
 		imported *contract.HostresEventRef,
 	) (bool, error)
+	// ResetHostresHistory loses every lease and intent of history observedGen and
+	// starts the next one (D-132).
 	ResetHostresHistory(ctx context.Context, hostID string, observedGen int) error
-	CompleteHostresRescan(ctx context.Context, hostID string, gen int) error
+	// HandOffHostresGrant runs publish while no write can change whether the run
+	// accepts this grant, and reports whether it did.
+	HandOffHostresGrant(
+		ctx context.Context,
+		runID, leaseID, sessionID contract.UUID,
+		publish func() error,
+	) (bool, error)
 	RetireHostresSessions(ctx context.Context, sessions []contract.UUID, retire func([]contract.UUID) error) error
 	RaiseAlert(ctx context.Context, kind contract.AlertKind, subject string) error
 	ClearAlert(ctx context.Context, kind contract.AlertKind, subject string) error

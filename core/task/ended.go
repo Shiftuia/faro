@@ -777,7 +777,7 @@ func applyLeaseObserved(s State, in Input, p contract.EventPayloadStageRunLeaseO
 		return reject(s, in, ids, contract.RejectReasonStaleRun, "lease does not match run"), nil
 	}
 
-	// R-9 9c: a terminal run whose stored lease view is already terminal keeps it.
+	// A terminal run whose stored lease view is already terminal keeps it.
 	if isTerminalRun(r.Record.State) && r.Record.Lease != nil && isTerminalLeaseState(r.Record.Lease.State) {
 		return Output{State: s}, nil
 	}

@@ -38,7 +38,7 @@ func (m *Manager) stream(ctx context.Context, wg *sync.WaitGroup, gen int) (cons
 	if err != nil {
 		return false, err
 	}
-	if cursor.HistoryGen != gen || cursor.RescanNeeded {
+	if cursor.HistoryGen != gen {
 		return false, errStale
 	}
 	query := url.Values{"since": {strconv.FormatInt(int64(cursor.Seq), 10)}}
@@ -47,7 +47,8 @@ func (m *Manager) stream(ctx context.Context, wg *sync.WaitGroup, gen int) (cons
 	}
 	body, closeBody, err := m.openStream(ctx, request{method: http.MethodGet, path: "/v1/events", query: query})
 	if answered(err, contractv1.ErrorCodeCursorUnknown) {
-		return false, m.reset(ctx, gen)
+		m.rolledBack(gen)
+		return false, nil
 	}
 	if err != nil {
 		return false, err

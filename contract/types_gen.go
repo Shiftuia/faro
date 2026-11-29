@@ -158,6 +158,7 @@ const AlertKindCLIUntestedVersion AlertKind = "cli_untested_version"
 const AlertKindDiskLow AlertKind = "disk_low"
 const AlertKindEngineLag AlertKind = "engine_lag"
 const AlertKindHostresContract AlertKind = "hostres_contract"
+const AlertKindHostresHistoryReset AlertKind = "hostres_history_reset"
 const AlertKindHostresSessionLost AlertKind = "hostres_session_lost"
 const AlertKindHostresUnreachable AlertKind = "hostres_unreachable"
 const AlertKindLivenessQueryFailed AlertKind = "liveness_query_failed"
@@ -1230,7 +1231,8 @@ type EventPayloadStageRunEndedResultBody map[string]interface{}
 // is terminal, across restarts (OpenLeases).
 type EventPayloadStageRunLeaseObserved struct {
 	// hostres_cursor.history_gen when the view was read; raised by one on each
-	// detected hostres history loss (V-5).
+	// detected hostres history rollback, which loses every lease of the previous
+	// generation (D-132).
 	HistoryGen int `json:"history_gen"`
 
 	// Lease corresponds to the JSON schema field "lease".

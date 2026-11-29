@@ -32,7 +32,6 @@ var (
 	errSessionEnded = errors.New("leases: the hostres session ended")
 	errNoSession    = errors.New("leases: no usable hostres session")
 	errNoSecret     = errors.New("leases: the session secret is not in the sessions file")
-	errUnread       = errors.New("leases: the lease is not yet read in the current history")
 )
 
 // Handle carries a claimed start_job or stop_job through hostres. It retries an
@@ -62,6 +61,7 @@ type step func(context.Context, *outage, contract.HostresRun, <-chan struct{}) (
 func (m *Manager) drive(ctx context.Context, o *outage, next step) (Outcome, error) {
 	for {
 		changed := m.changes()
+		o.seen = m.mark(o.run)
 		run, err := m.state.HostresRun(ctx, o.run)
 		if err != nil {
 			return "", err
@@ -113,12 +113,11 @@ func (m *Manager) startStep(
 		// Confirmed absent in history gen: the request may move to a live session.
 		return "", m.bind(ctx, o, run, gen)
 	}
-	return m.settle(ctx, o, err)
+	return m.settle(ctx, o, gen, err)
 }
 
-// awaitGrant waits on a recorded lease, which only the watcher and the rescan
-// read, and hands the worker its grant once that is confirmed. A grant that is
-// only stored decides nothing.
+// awaitGrant waits on a recorded lease, which only the watcher reads, and hands
+// the worker its grant once that is confirmed.
 func (m *Manager) awaitGrant(
 	ctx context.Context,
 	o *outage,
@@ -144,7 +143,7 @@ func (m *Manager) awaitGrant(
 	if err := o.clear(ctx); err != nil {
 		return "", err
 	}
-	// A cancel, a reset or a rotation may have committed during that writer turn.
+	// The session may have rotated during that writer turn.
 	run, ref, confirmed, err := m.confirmedGrant(ctx, o.run)
 	if err != nil || !confirmed {
 		return "", err
@@ -152,16 +151,16 @@ func (m *Manager) awaitGrant(
 	if run.Job == nil {
 		return "", errors.New("leases: run " + string(run.StageRunID) + " has no start_job")
 	}
-	if err := m.writeReference(string(run.Job.Paths.RunDir), ref); err != nil {
+	handed, err := m.handOff(ctx, o.run, string(run.Job.Paths.RunDir), ref)
+	if err != nil || !handed {
 		return "", err
 	}
 	return OutcomeGranted, nil
 }
 
 // confirmedGrant reads the run afresh and reports whether its grant may be handed
-// off now: this process read it in the current history, with no rescan due, the
-// current session holds it, and the run still accepts it. It returns the run and
-// the reference of the grant.
+// off now: this process read it, the current session holds it, and the run still
+// accepts it. It returns the run and the reference of the grant.
 func (m *Manager) confirmedGrant(
 	ctx context.Context,
 	runID contract.UUID,
@@ -171,17 +170,12 @@ func (m *Manager) confirmedGrant(
 	if err != nil {
 		return run, none, false, err
 	}
-	cursor, err := m.cursor(ctx)
-	if err != nil {
-		return run, none, false, err
-	}
-	kept, read := m.grantOf(runID)
+	ref, read := m.grantOf(runID)
 	if !read || !accepts(run) || run.Lease == nil || run.Lease.State != contract.HostresLeaseStateGranted ||
-		cursor.RescanNeeded || kept.gen != cursor.HistoryGen || run.LeaseGen != cursor.HistoryGen ||
-		kept.ref.LeaseID != run.LeaseID || kept.ref.SessionID != run.SessionID || !m.live(run.SessionID) {
+		ref.LeaseID != run.LeaseID || ref.SessionID != run.SessionID || !m.live(run.SessionID) {
 		return run, none, false, nil
 	}
-	return run, kept.ref, true, nil
+	return run, ref, true, nil
 }
 
 // bind persists (current session, request id) before anything is submitted.
@@ -211,8 +205,9 @@ func (m *Manager) clearIntent(ctx context.Context, run contract.HostresRun, gen 
 	})
 }
 
-// settle handles what a start and a stop share after probing an intent.
-func (m *Manager) settle(ctx context.Context, o *outage, err error) (Outcome, error) {
+// settle handles what a start and a stop share after probing an intent in history
+// gen.
+func (m *Manager) settle(ctx context.Context, o *outage, gen int, err error) (Outcome, error) {
 	switch {
 	case err == nil:
 		return "", m.recorded(ctx, o)
@@ -221,7 +216,7 @@ func (m *Manager) settle(ctx context.Context, o *outage, err error) (Outcome, er
 	case definitive(err):
 		// The intent stays: until the run records its outcome, it is what keeps a
 		// restart from submitting the rejected request in another session.
-		return m.rejected(ctx, o)
+		return m.rejected(ctx, o, gen)
 	default:
 		return "", o.wait(ctx, err)
 	}
@@ -240,7 +235,18 @@ func (m *Manager) recorded(ctx context.Context, o *outage) error {
 	return pause(ctx, nil, syncInterval)
 }
 
-func (m *Manager) rejected(ctx context.Context, o *outage) (Outcome, error) {
+// rejected records a refusal received in history gen; one that arrives after the
+// history was reset changes nothing.
+func (m *Manager) rejected(ctx context.Context, o *outage, gen int) (Outcome, error) {
+	release, err := m.own(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	cursor, err := m.cursor(ctx)
+	if err != nil || cursor.HistoryGen != gen {
+		return "", err
+	}
 	if err := m.state.RaiseAlert(ctx, contract.AlertKindHostresContract, string(o.run)); err != nil {
 		return "", err
 	}
@@ -269,7 +275,7 @@ func (m *Manager) stopStep(
 		}
 		return OutcomeAbsent, nil
 	}
-	return m.settle(ctx, o, err)
+	return m.settle(ctx, o, gen, err)
 }
 
 // abandon releases a recorded lease that its live session still holds.
@@ -291,10 +297,6 @@ func (m *Manager) abandon(ctx context.Context, o *outage, run contract.HostresRu
 	if err != nil {
 		return "", err
 	}
-	if run.Lease == nil || run.LeaseGen != cursor.HistoryGen {
-		// Only a lease read in the current history is released.
-		return "", o.wait(ctx, errUnread)
-	}
 	err = m.release(ctx, run.SessionID, run.LeaseID)
 	switch {
 	case err == nil:
@@ -303,16 +305,14 @@ func (m *Manager) abandon(ctx context.Context, o *outage, run contract.HostresRu
 		m.endSession(run.SessionID)
 		return "", nil
 	case answered(err, contractv1.ErrorCodeUnknownLease):
-		// A recorded lease is missing: a history loss. What is left to release is
-		// decided in the current history, not by this reply.
-		if resetErr := m.reset(ctx, cursor.HistoryGen); resetErr != nil {
-			return "", resetErr
-		}
+		// A recorded lease is missing: a history rollback, whose reset leaves this
+		// stop nothing to release.
+		m.rolledBack(cursor.HistoryGen)
 		return "", o.wait(ctx, err)
 	case endedOtherwise(err):
 		return OutcomeTerminal, nil
 	case definitive(err):
-		return m.rejected(ctx, o)
+		return m.rejected(ctx, o, cursor.HistoryGen)
 	default:
 		return "", o.wait(ctx, err)
 	}

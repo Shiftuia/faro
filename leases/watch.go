@@ -15,6 +15,9 @@ import (
 // longPoll is the wait_s of a watcher read; hostres accepts up to 60.
 const longPoll = 30 * time.Second
 
+// errContradiction is a recorded lease answered with another session or request.
+var errContradiction = errors.New("leases: hostres contradicts the recorded lease")
+
 // poll long-polls one open lease of history gen until ctx ends.
 func (m *Manager) poll(ctx context.Context, gen int, leaseID contract.UUID) {
 	var delay time.Duration
@@ -36,9 +39,10 @@ func (m *Manager) poll(ctx context.Context, gen int, leaseID contract.UUID) {
 }
 
 // refresh reads one recorded lease and applies the answer in history gen; a
-// positive wait long-polls past the stored revision. A view older than the one
-// stored before the read, or a lease hostres no longer knows, is a history loss.
-// advanced reports a revision above the stored one.
+// positive wait long-polls past the stored revision. A lease hostres no longer
+// knows, an answer that contradicts the record, or a revision below the stored
+// one from a restarted broker is a history rollback. advanced reports a revision
+// above the stored one.
 func (m *Manager) refresh(
 	ctx context.Context,
 	gen int,
@@ -53,12 +57,11 @@ func (m *Manager) refresh(
 	if err != nil {
 		return false, err
 	}
-	stale := cursor.HistoryGen != gen || cursor.RescanNeeded
-	if stale || !found || (run.Lease != nil && terminal(run.Lease.State)) {
+	if cursor.HistoryGen != gen || !found || (run.Lease != nil && terminal(run.Lease.State)) {
 		return false, errStale
 	}
 	stored := -1
-	if run.Lease != nil && run.LeaseGen == gen {
+	if run.Lease != nil {
 		stored = run.Lease.Rev
 	}
 	query := url.Values{}
@@ -68,25 +71,34 @@ func (m *Manager) refresh(
 			query.Set("since_rev", strconv.Itoa(stored))
 		}
 	}
+	seen := m.mark(run.StageRunID)
 	got, err := m.read(ctx, run, query, wait)
-	missing := answered(err, contractv1.ErrorCodeUnknownLease)
-	if err != nil && !missing {
-		return false, errors.Join(err, m.unreadable(ctx, run.StageRunID))
-	}
-	if missing || got.lease.Rev < stored {
-		err = m.reset(ctx, gen)
-	} else {
+	switch {
+	case answered(err, contractv1.ErrorCodeUnknownLease), errors.Is(err, errContradiction):
+		m.rolledBack(gen)
+	case err != nil:
+		return false, errors.Join(err, m.unreadable(ctx, run.StageRunID, seen))
+	case got.lease.Rev < stored:
+		// Revisions only grow within one history. From the broker instance faro
+		// started with, a lower one is a stale answer and changes nothing.
+		health, err := m.health(ctx)
+		if err != nil {
+			return false, err
+		}
+		if contract.UUID(health.InstanceID) != m.instance {
+			m.rolledBack(gen)
+		}
+	default:
 		advanced = stored >= 0 && got.lease.Rev > stored
-		err = m.accept(ctx, run, gen, got)
-	}
-	if err != nil {
-		return false, err
+		if err := m.accept(ctx, run, gen, got); err != nil {
+			return false, err
+		}
 	}
 	return advanced, m.readable(ctx, run.StageRunID)
 }
 
-// terminal reports a view that is no longer watched. A confirmed 404 is stored as
-// unknown and is not watched either.
+// terminal reports a view that is no longer watched. A lease lost to a history
+// rollback is stored as unknown and is not watched either.
 func terminal(state contract.HostresLeaseState) bool {
 	return !waiting(state) && state != contract.HostresLeaseStateDraining
 }
@@ -106,9 +118,12 @@ func (m *Manager) read(
 	got, err := m.fetch(ctx, request{
 		method: http.MethodGet, path: "/v1/leases/" + string(run.LeaseID), query: query, secret: secret, wait: wait,
 	})
-	if err == nil && (got.lease.LeaseID != run.LeaseID || got.lease.SessionID != run.SessionID ||
-		got.requestID != run.RequestID) {
+	switch {
+	case err != nil:
+	case got.lease.LeaseID != run.LeaseID:
 		err = errors.New("leases: hostres answered for another lease")
+	case got.lease.SessionID != run.SessionID || got.requestID != run.RequestID:
+		err = errContradiction
 	}
 	return got, err
 }
@@ -122,8 +137,11 @@ func (m *Manager) observe(ctx context.Context, runID contract.UUID, gen int, lea
 	})
 }
 
-// reset starts a new history after a loss seen in observedGen.
-func (m *Manager) reset(ctx context.Context, observedGen int) error {
-	defer m.notify()
-	return m.state.ResetHostresHistory(ctx, m.host, observedGen)
+// rolledBack asks the session keeper to end history gen. Whoever saw the rollback
+// sees it again on its next call, so a request that finds one pending is dropped.
+func (m *Manager) rolledBack(gen int) {
+	select {
+	case m.rollback <- gen:
+	default:
+	}
 }

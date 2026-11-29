@@ -6,11 +6,10 @@ package contract
 
 // HostresCursor is the durable hostres_cursor row of one host.
 type HostresCursor struct {
-	HostID       string
-	InstanceID   UUID
-	Seq          Seq
-	HistoryGen   int
-	RescanNeeded bool
+	HostID     string
+	InstanceID UUID
+	Seq        Seq
+	HistoryGen int
 }
 
 // HostresRun is what the durable state knows about one stage run's hostres lease.

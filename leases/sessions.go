@@ -33,6 +33,8 @@ type session struct {
 type sessionsFile struct {
 	Current  session   `json:"current"`
 	Retiring []session `json:"retiring"`
+	// HistoryGen is the hostres history these sessions belong to.
+	HistoryGen int `json:"history_gen"`
 }
 
 // loadSessions reads the sessions file. A missing file is a first start; anything
@@ -54,7 +56,12 @@ func (m *Manager) loadSessions() error {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return errors.New("leases: corrupt sessions file: trailing data")
 	}
-	for _, s := range append(slices.Clone(file.Retiring), file.Current) {
+	saved := append(slices.Clone(file.Retiring), file.Current)
+	// A history reset leaves no session at all until the next one opens.
+	if file.HistoryGen > 0 && file.Current == (session{}) {
+		saved = file.Retiring
+	}
+	for _, s := range saved {
 		if s.ID == "" || s.Secret == "" {
 			return errors.New("leases: corrupt sessions file: incomplete session")
 		}
@@ -63,6 +70,55 @@ func (m *Manager) loadSessions() error {
 	defer m.mu.Unlock()
 	m.file = file
 	return nil
+}
+
+// adopt abandons the sessions of a history that ended before gen: a reset
+// committed and the process stopped before it replaced the file.
+func (m *Manager) adopt(gen int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.file.HistoryGen < gen {
+		return m.save(sessionsFile{HistoryGen: gen})
+	}
+	m.file.HistoryGen = gen
+	return nil
+}
+
+// reset ends history gen unless it already ended: the engine loses its leases and
+// intents, and every session is abandoned, secret and all, so nothing of it can be
+// addressed again. Only the session keeper calls it, so no session opens meanwhile.
+func (m *Manager) reset(ctx context.Context, gen int) error {
+	cursor, err := m.cursor(ctx)
+	if err != nil || cursor.HistoryGen != gen {
+		return err
+	}
+	// The reset changes every affected run: nothing decided about one before it
+	// can be written after it.
+	release, err := m.own(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	// No secret is handed out from before the commit until the sessions are gone.
+	m.fence(true)
+	defer m.notify()
+	defer m.fence(false)
+	if err := m.state.ResetHostresHistory(ctx, m.host, gen); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.resets++
+	clear(m.down)
+	clear(m.up)
+	m.file = sessionsFile{HistoryGen: gen + 1}
+	return m.save(m.file)
+}
+
+func (m *Manager) fence(on bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.fenced = on
 }
 
 // save replaces the sessions file and then the in-memory copy; mu is held.
@@ -126,7 +182,7 @@ func (m *Manager) hold(id contract.UUID) (secret string, release func(), ok bool
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, s := range append(slices.Clone(m.file.Retiring), m.file.Current) {
-		if s.ID != id || id == "" {
+		if s.ID != id || id == "" || m.fenced {
 			continue
 		}
 		m.holds[id]++
@@ -153,7 +209,8 @@ func (m *Manager) endSession(id contract.UUID) {
 }
 
 // keepSession resumes or opens the session, heartbeats it every TTL/3 and opens
-// a successor when it ends. A transient failure retries with the same secret.
+// a successor when it ends or a history reset abandons it. A transient failure
+// retries with the same secret.
 func (m *Manager) keepSession(ctx context.Context) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
@@ -163,6 +220,13 @@ func (m *Manager) keepSession(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case gen := <-m.rollback:
+			if err := m.reset(ctx, gen); err != nil {
+				report(ctx, "hostres_reset_failed", err)
+			}
+			if _, ok := m.currentSession(); ok {
+				continue
+			}
 		case <-m.rotate:
 			if _, ok := m.currentSession(); ok {
 				continue
@@ -199,12 +263,23 @@ func (m *Manager) renew(ctx context.Context) (int, error) {
 	if !ok {
 		return m.open(ctx)
 	}
+	cursor, err := m.cursor(ctx)
+	if err != nil {
+		return 0, err
+	}
 	reply, _, err := send[contractv1.HeartbeatResponse](ctx, m, request{
 		method: http.MethodPost, path: "/v1/sessions/" + string(current.ID) + "/heartbeat", secret: current.Secret,
 		body: map[string]any{}, bodySchema: "heartbeat-request.schema.json", reply: "heartbeat-response.schema.json",
 	})
-	if answered(err, contractv1.ErrorCodeSessionEnded) || answered(err, contractv1.ErrorCodeUnknownSession) {
+	if answered(err, contractv1.ErrorCodeSessionEnded) {
 		m.endSession(current.ID)
+		return 0, errSessionEnded
+	}
+	if answered(err, contractv1.ErrorCodeUnknownSession) {
+		// hostres has lost a session faro holds: a history rollback.
+		if err := m.reset(ctx, cursor.HistoryGen); err != nil {
+			return 0, err
+		}
 		return 0, errSessionEnded
 	}
 	if err != nil {
@@ -239,12 +314,10 @@ func (m *Manager) open(ctx context.Context) (int, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	next := sessionsFile{
-		Current:  session{ID: contract.UUID(reply.SessionID), Secret: string(*reply.Secret)},
-		Retiring: slices.Clone(m.file.Retiring),
-	}
+	next := m.file
+	next.Current = session{ID: contract.UUID(reply.SessionID), Secret: string(*reply.Secret)}
 	if m.file.Current.ID != "" {
-		next.Retiring = append(next.Retiring, m.file.Current)
+		next.Retiring = append(slices.Clone(m.file.Retiring), m.file.Current)
 	}
 	return reply.TTLS, m.save(next)
 }
@@ -265,8 +338,9 @@ func (m *Manager) retire(ctx context.Context) error {
 	return m.state.RetireHostresSessions(ctx, idle, func(free []contract.UUID) error {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		next := sessionsFile{Current: m.file.Current, Retiring: slices.DeleteFunc(slices.Clone(m.file.Retiring),
-			func(s session) bool { return slices.Contains(free, s.ID) && m.holds[s.ID] == 0 })}
+		next := m.file
+		next.Retiring = slices.DeleteFunc(slices.Clone(m.file.Retiring),
+			func(s session) bool { return slices.Contains(free, s.ID) && m.holds[s.ID] == 0 })
 		return m.save(next)
 	})
 }

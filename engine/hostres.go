@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,11 +31,10 @@ func (e *Engine) HostresCursor(ctx context.Context, hostID string) (contract.Hos
 		return contract.HostresCursor{}, false, fmt.Errorf("engine: hostres cursor: %w", err)
 	}
 	return contract.HostresCursor{
-		HostID:       hostID,
-		InstanceID:   contract.UUID(row.InstanceID),
-		Seq:          contract.Seq(row.Seq),
-		HistoryGen:   int(row.HistoryGen),
-		RescanNeeded: row.RescanNeeded == 1,
+		HostID:     hostID,
+		InstanceID: contract.UUID(row.InstanceID),
+		Seq:        contract.Seq(row.Seq),
+		HistoryGen: int(row.HistoryGen),
 	}, true, nil
 }
 
@@ -63,27 +64,9 @@ func (e *Engine) OpenHostresRuns(ctx context.Context) ([]contract.HostresRun, er
 	if err != nil {
 		return nil, fmt.Errorf("engine: open leases: %w", err)
 	}
-	ids := make([]string, 0, len(rows))
+	runs := make([]contract.HostresRun, 0, len(rows))
 	for _, row := range rows {
-		ids = append(ids, row.ID)
-	}
-	return hostresRuns(ctx, q, ids)
-}
-
-// UnresolvedHostresRuns returns every run with a submit intent and no recorded lease.
-func (e *Engine) UnresolvedHostresRuns(ctx context.Context) ([]contract.HostresRun, error) {
-	q := store.New(e.db)
-	ids, err := q.UnresolvedHostresRuns(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("engine: unresolved intents: %w", err)
-	}
-	return hostresRuns(ctx, q, ids)
-}
-
-func hostresRuns(ctx context.Context, q *store.Queries, ids []string) ([]contract.HostresRun, error) {
-	runs := make([]contract.HostresRun, 0, len(ids))
-	for _, id := range ids {
-		run, err := hostresRun(ctx, q, id)
+		run, err := hostresRun(ctx, q, row.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -124,6 +107,12 @@ func hostresRun(ctx context.Context, q *store.Queries, id string) (contract.Host
 	return run, nil
 }
 
+// accepts reports whether a run may still submit or receive a grant.
+func accepts(run contract.HostresRun) bool {
+	starting := run.State == contract.StageRunStateStarting || run.State == contract.StageRunStateRunning
+	return starting && !run.StopRequested
+}
+
 // InitHostresCursor creates the cursor row of a host seen for the first time.
 func (e *Engine) InitHostresCursor(ctx context.Context, hostID string, instance contract.UUID) error {
 	return e.commit(ctx, func(w *writer) error {
@@ -153,24 +142,28 @@ func (e *Engine) SetHostresIntent(ctx context.Context, change contract.HostresIn
 		}
 		e.observe()
 		held := run.SessionID == change.From && (change.From == "" || run.RequestID == change.RequestID)
-		accepts := (run.State == contract.StageRunStateStarting || run.State == contract.StageRunStateRunning) &&
-			!run.StopRequested
-		if int(cursor.HistoryGen) != change.HistoryGen || run.LeaseID != "" || !held || (change.To != "" && !accepts) {
+		if int(cursor.HistoryGen) != change.HistoryGen || run.LeaseID != "" || !held || (change.To != "" && !accepts(run)) {
 			return nil
 		}
-		arg := store.SetHostresIntentParams{ID: string(change.StageRunID)}
-		if change.To != "" {
-			arg.SessionID = nullable(&change.To)
-			arg.RequestID = nullable(&change.RequestID)
-		}
-		n, err := w.q.SetHostresIntent(ctx, arg)
-		changed = n == 1
-		return oneRow(n, err, "submit intent of run "+string(change.StageRunID))
+		changed = true
+		return w.setIntent(ctx, change.StageRunID, change.To, change.RequestID)
 	})
 	if err != nil {
 		return false, err
 	}
 	return changed, nil
+}
+
+// setIntent writes the submit intent of a run with no recorded lease; an empty
+// session clears it.
+func (w *writer) setIntent(ctx context.Context, runID, session contract.UUID, requestID string) error {
+	arg := store.SetHostresIntentParams{ID: string(runID)}
+	if session != "" {
+		arg.SessionID = nullable(&session)
+		arg.RequestID = nullable(&requestID)
+	}
+	n, err := w.q.SetHostresIntent(ctx, arg)
+	return oneRow(n, err, "submit intent of run "+string(runID))
 }
 
 // ObserveHostresLease applies one fetched lease view as stage_run.lease_observed.
@@ -185,41 +178,56 @@ func (e *Engine) ObserveHostresLease(
 		"faro/event.v1#/$defs/payload/stage_run_lease_observed", observed); err != nil {
 		return err
 	}
+	return e.commit(ctx, func(w *writer) error {
+		return w.observeLease(ctx, hostID, runID, observed)
+	})
+}
+
+func (w *writer) observeLease(
+	ctx context.Context,
+	hostID string,
+	runID contract.UUID,
+	observed contract.EventPayloadStageRunLeaseObserved,
+) error {
 	revision := strconv.Itoa(observed.Lease.Rev)
 	if observed.Lease.State == contract.HostresLeaseStateUnknown {
 		revision = "not_found"
 	}
 	key := contract.IdempotencyKey("lease:" + strconv.Itoa(observed.HistoryGen) + ":" +
 		string(observed.Lease.LeaseID) + ":" + revision)
-	return e.commit(ctx, func(w *writer) error {
-		cursor, err := w.q.HostresCursor(ctx, hostID)
-		if err != nil {
-			return fmt.Errorf("engine: hostres cursor: %w", err)
-		}
-		_, found, err := w.prior(ctx, systemActor, key)
-		if err != nil {
-			return err
-		}
-		if int(cursor.HistoryGen) != observed.HistoryGen || found {
-			e.observe()
-			return nil
-		}
-		row, err := w.q.HostresRun(ctx, string(runID))
-		if err != nil {
-			return fmt.Errorf("engine: hostres run %s: %w", runID, err)
-		}
-		agg, err := w.loadTask(ctx, row.TaskID)
-		if err != nil {
-			return err
-		}
-		e.observe()
-		taskID := contract.UUID(row.TaskID)
-		_, err = w.applyTask(ctx, contract.EventRecord{
-			ID: e.newID(), Ts: e.timestamp(), Kind: contract.EventKindStageRunLeaseObserved,
-			TaskID: &taskID, StageRunID: &runID, Actor: systemActor, IdempotencyKey: &key,
-		}, observed, agg)
+	cursor, err := w.q.HostresCursor(ctx, hostID)
+	if err != nil {
+		return fmt.Errorf("engine: hostres cursor: %w", err)
+	}
+	_, found, err := w.prior(ctx, systemActor, key)
+	if err != nil {
 		return err
-	})
+	}
+	if int(cursor.HistoryGen) != observed.HistoryGen || found {
+		w.e.observe()
+		return nil
+	}
+	return w.applyRun(ctx, runID, contract.EventRecord{
+		Kind: contract.EventKindStageRunLeaseObserved, IdempotencyKey: &key,
+	}, observed)
+}
+
+// applyRun applies one of the engine's own inputs about a stage run to its task.
+func (w *writer) applyRun(ctx context.Context, runID contract.UUID, ev contract.EventRecord, payload any) error {
+	row, err := w.q.HostresRun(ctx, string(runID))
+	if err != nil {
+		return fmt.Errorf("engine: hostres run %s: %w", runID, err)
+	}
+	agg, err := w.loadTask(ctx, row.TaskID)
+	if err != nil {
+		return err
+	}
+	w.e.observe()
+	taskID := contract.UUID(row.TaskID)
+	ev.ID, ev.Ts, ev.Actor = w.e.newID(), w.e.timestamp(), systemActor
+	ev.TaskID, ev.StageRunID = &taskID, &runID
+	_, err = w.applyTask(ctx, ev, payload, agg)
+	return err
 }
 
 // AdvanceHostresCursor moves the cursor from what the subscriber observed to one
@@ -296,8 +304,37 @@ func (w *writer) moveCursor(
 	return nil
 }
 
-// ResetHostresHistory starts a new history generation with a rescan due, unless
-// observedGen is already behind.
+// HandOffHostresGrant runs publish if the run still accepts the grant of this
+// lease, inside the writer transaction that checked it: no cancel, history reset
+// or newer lease view can commit between the check and the end of publish. It
+// reports whether publish ran and succeeded.
+func (e *Engine) HandOffHostresGrant(
+	ctx context.Context,
+	runID, leaseID, sessionID contract.UUID,
+	publish func() error,
+) (bool, error) {
+	handed := false
+	err := e.writeTx(ctx, func(db store.DBTX) error {
+		run, err := hostresRun(ctx, store.New(db), string(runID))
+		if err != nil {
+			return err
+		}
+		e.observe()
+		if !accepts(run) || run.Lease == nil || run.Lease.State != contract.HostresLeaseStateGranted ||
+			run.LeaseID != leaseID || run.SessionID != sessionID {
+			return nil
+		}
+		handed = true
+		return publish()
+	})
+	return handed && err == nil, err
+}
+
+// ResetHostresHistory ends history observedGen after a rollback seen in it
+// (D-132). One transaction starts the next generation, loses every lease and
+// submit intent of the old one, requeueing their runs through the normal retry
+// ladder, and raises hostres_history_reset. A generation already left behind
+// changes nothing.
 func (e *Engine) ResetHostresHistory(ctx context.Context, hostID string, observedGen int) error {
 	return e.commit(ctx, func(w *writer) error {
 		cursor, err := w.q.HostresCursor(ctx, hostID)
@@ -305,22 +342,82 @@ func (e *Engine) ResetHostresHistory(ctx context.Context, hostID string, observe
 			return fmt.Errorf("engine: hostres cursor: %w", err)
 		}
 		e.observe()
-		_, err = w.q.ResetHostresHistory(ctx, store.ResetHostresHistoryParams{
-			HostID: hostID, InstanceID: cursor.InstanceID, ExpectedGen: int64(observedGen), Now: string(e.timestamp()),
+		if int(cursor.HistoryGen) != observedGen {
+			return nil
+		}
+		gen, now := observedGen+1, string(e.timestamp())
+		n, err := w.q.ResetHostresHistory(ctx, store.ResetHostresHistoryParams{
+			HostID: hostID, InstanceID: cursor.InstanceID, ExpectedGen: int64(observedGen), Now: now,
 		})
-		return err
+		if err := oneRow(n, err, "hostres history of "+hostID); err != nil {
+			return err
+		}
+		// Nothing of the old history is read again, so no rescan is ever due.
+		n, err = w.q.MarkHostresRescanComplete(ctx, store.MarkHostresRescanCompleteParams{
+			HostID: hostID, HistoryGen: int64(gen), Now: now,
+		})
+		if err := oneRow(n, err, "hostres history of "+hostID); err != nil {
+			return err
+		}
+		open, err := w.q.OpenLeases(ctx)
+		if err != nil {
+			return fmt.Errorf("engine: open leases: %w", err)
+		}
+		ids, err := w.q.UnresolvedHostresRuns(ctx)
+		if err != nil {
+			return fmt.Errorf("engine: unresolved intents: %w", err)
+		}
+		for _, row := range open {
+			ids = append(ids, row.ID)
+		}
+		for _, id := range ids {
+			if err := w.loseHostresRun(ctx, hostID, id, gen); err != nil {
+				return err
+			}
+		}
+		return w.raiseAlert(ctx, contract.AlertKindHostresHistoryReset, hostID+":"+strconv.Itoa(gen))
 	})
 }
 
-// CompleteHostresRescan clears the rescan obligation of one history generation.
-func (e *Engine) CompleteHostresRescan(ctx context.Context, hostID string, gen int) error {
-	return e.commit(ctx, func(w *writer) error {
-		e.observe()
-		_, err := w.q.MarkHostresRescanComplete(ctx, store.MarkHostresRescanCompleteParams{
-			HostID: hostID, HistoryGen: int64(gen), Now: string(e.timestamp()),
-		})
+// loseHostresRun abandons what a run holds or awaits in the history before gen.
+// A recorded lease becomes unknown, which stops a starting or running holder as
+// lease_lost and ends the watch. An intent with no lease is cleared; a start
+// still waiting on one never had a grant, hence no unit, and ends here as
+// lease_lost. A stopping run keeps its stop, which finds nothing to release.
+func (w *writer) loseHostresRun(ctx context.Context, hostID, id string, gen int) error {
+	run, err := hostresRun(ctx, w.q, id)
+	if err != nil {
 		return err
-	})
+	}
+	// Nothing asks hostres about this again, so an outage about it ends here.
+	if err := w.clearAlert(ctx, contract.AlertKindHostresUnreachable, id); err != nil {
+		return err
+	}
+	if run.LeaseID != "" {
+		lost := contract.HostresLease{LeaseID: run.LeaseID, SessionID: run.SessionID}
+		if run.Lease != nil {
+			lost = *run.Lease
+		}
+		lost.State = contract.HostresLeaseStateUnknown
+		return w.observeLease(ctx, hostID, run.StageRunID, contract.EventPayloadStageRunLeaseObserved{
+			HistoryGen: gen, Lease: lost,
+		})
+	}
+	if err := w.setIntent(ctx, run.StageRunID, "", ""); err != nil || run.State != contract.StageRunStateStarting {
+		return err
+	}
+	// The signature differs per loss, so repeated resets never trip the
+	// same-failure breaker.
+	sum := sha256.Sum256([]byte("hostres_history_reset:" + strconv.Itoa(gen) + ":" + id))
+	return w.applyRun(ctx, run.StageRunID, contract.EventRecord{Kind: contract.EventKindStageRunEnded},
+		contract.EventPayloadStageRunEnded{
+			State: contract.TerminalStageRunStateFailed,
+			Failure: &contract.EventPayloadStageRunEndedFailure{
+				Class: contract.FailureClassLeaseLost, Signature: contract.SHA256(hex.EncodeToString(sum[:])),
+				ValidatorErrors: []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{},
+			},
+			Invocations: []contract.Invocation{},
+		})
 }
 
 // RetireHostresSessions passes retire those of the sessions whose secret no run
