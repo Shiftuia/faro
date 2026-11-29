@@ -2,55 +2,55 @@
 
 | Case | Acceptance criterion |
 |---|---|
-| AC-1 | A typed worker result containing invalid UTF-8 ends its own run as failed/invalid_output and preserves independent invocation usage. |
-| AC-2 | Open and resume a Faro session, heartbeat at the returned TTL/3, atomically rotate its private file, and keep each retiring secret through active submissions, persisted intents, draining leases, and unfinished resets. |
-| AC-3 | Persist the start command's whole-need request identity before sending. Reconcile ambiguous replies across retries, cancel, restart and rescan. Only a current-generation confirmed absence allows rebinding an intent. |
-| AC-4 | Watch open leases through termination. Store the fetched projection, ordered by generation and revision, and produce the run's lease-loss effects. An SSE transition triggers a GET even when a long poll is already outstanding (L-8). |
-| AC-5 | A rolled-back revision, a confirmed missing recorded lease, or a lost event cursor resets history once. Finish the durable rescan of open leases, unresolved intents and broker status before resuming streams. Preserve a terminal view when releasing a restored holding (R-9). |
-| AC-6 | Resume SSE from its committed cursor. Import warning and alert identities once with their notification. Advance info events and fence stale subscribers. |
+| AC-1 | A typed worker result containing invalid UTF-8 ends its own run as `failed/invalid_output`, preserves independent invocation usage, and leaves the caller's result intact. |
+| AC-2 | Open and resume the Faro session, heartbeat at the returned TTL/3, retry a transient heartbeat failure with the same credentials, and rotate the private file on session end. Active submissions, persisted intents, draining leases and unfinished resets retain their session secrets. A corrupt file fails closed. |
+| AC-3 | Persist the whole-need request identity before the first submit. Replay in the current session, including after restart. After rotation or a submit tombstone, look up the same key under the ended session. Only confirmed absence in the current history permits rebinding a live start. A definitive 4xx returns a rejection. An ambiguous release keeps the stop pending. |
+| AC-4 | Watch newly granted and already-open leases through termination. Order fetched projections by generation and revision and apply lease-loss effects once. An SSE transition triggers a GET even with a long poll outstanding (L-8). |
+| AC-5 | A rolled-back revision, a confirmed missing recorded lease, or a lost event cursor resets history once. Finish the durable rescan of open leases, unresolved intents and broker status before resuming streams. Retry failed baseline reads and abandoned releases. Preserve the terminal view when releasing a restored holding (R-9). |
+| AC-6 | Resume SSE from the committed event's `(instance_id, seq)`. Import warning and alert identities once with their notification. Advance info events and fence stale subscribers. Process complete frames on an open connection. |
 
-## Fixtures and concurrent writes
+## Fixture and read/apply boundaries
 
-The fixture migrates a temporary SQLite database in WAL mode. It creates and admits research tasks through the engine, claims real outbox commands, and observes committed effects through a second connection. Each lease scenario runs in a Go virtual clock. The injected HTTP transport uses channels to hold individual broker requests open. Requests and replies use the pinned hostres schemas, with one deliberate later-minor enum extension.
+The tests migrate a temporary SQLite database in WAL mode, admit research tasks through the engine, claim outbox commands, and observe durable effects through a second connection. Go's virtual clock drives retries and heartbeats. A fake HTTP transport holds individual requests open and uses the pinned hostres schemas, with one deliberate later-minor enum extension.
 
-| Read awaiting application | Concurrent change and observable result |
+| Boundary | Interleaving and observable result |
 |---|---|
-| Current session and its references | Hold the old file descriptor and a submitted request across rotation. The descriptor still reads the complete previous file. The replacement has mode 0600. An outstanding submit, unresolved intent, ended run with a draining lease, or stale terminal row during rescan keeps its secret. Restart repeats the durable checks. |
-| Prepared intent and its submit reply | Abort the SQLite intent update and check broker traffic and the run directory. On retry, the peer reads the committed session and command key at the first POST. Lose its reply, inject timeouts and 503s, then return a queued view followed by a grant. Inspect lease.json inside the worker callback. |
-| Outstanding start, stop and FR-27 lookup | Commit cancellation while the first POST is outstanding. The stop recovers the original request, records the lease and releases it abandoned. Deliver the original grant after cancellation. Advance history during an ended-session lookup before answering 404 and require a new lookup. |
-| Open-lease row and returned GET | Commit a newer revision, a new generation, or a replacement lease ID during the poll. A separate SQLite authorizer commits a reset immediately before the observation writer reserves its transaction. Inspect the stored view and stop commands. |
-| SSE transition and its fetched view | Return a grant event and a contradictory fetched draining view. Repeat with a failed GET and successful long poll. Inspect the projection, observation key and single stop command. |
-| Reset signal and baseline completion | Commit a new history while an old poll, subscription or status request is outstanding. Check the cursor, projection and release traffic. Restart with the rescan bit set and inspect it from a separate connection when the subscriber or long poll starts. |
-| SSE cursor and import | Change the generation, instance, sequence or rescan bit after subscription. Abort the notification insert or cursor update, restart, and replay. Verify the import, notification and cursor together. |
-
-The session-file check observes replacement through an open descriptor. Power-loss durability of fsync is outside what this process-level test can establish. The worker callback represents a prepared run with an inactive unit. The tests exercise only the lease side of that handoff.
-
-## Verification on e19f7b3
-
-After `go clean -testcache`, `make check` stops at `go vet ./...` because HEAD has no `github.com/Shiftuia/faro/leases` package. The 18 tests compile against the signatures below in a disposable module copy. The following results distinguish the executed engine regression from tests awaiting the lease implementation.
-
-| Tests | Result on HEAD |
-|---|---|
-| `TestTypedResultInvalidUTF8KeepsUsage` | Fails independently. The stage run remains `running` with a NULL failure class. Expected `failed/invalid_output`, with invocation usage linked to its end event. |
-| `TestSessionsResumeAndRetire`, `TestRotationDuringOutstandingSubmit`, `TestRetiringSecretDuringUnfinishedRescan` | Missing lease package. |
-| `TestIntentCommitPrecedesSubmit`, `TestUnboundedSubmitReplay`, `TestEndedSessionLookup`, `TestCancelDuringSubmit` | Missing lease package. |
-| `TestSSEFetchesLeaseView`, `TestWatcherFencesInFlightView`, `TestWatcherProjectsFutureEnum`, `TestGenerationChangesAtWriterReservation` | Missing lease package. |
-| `TestHistoryResetTriggers`, `TestStaleResetSignal`, `TestRestartFinishesRescan`, `TestStaleRescanCompletion` | Missing lease package. |
-| `TestSubscriberCursorAndImport`, `TestSubscriberFencesAndRollback` | Missing lease package. |
-
-Run the engine regression from this directory with `go test -count=1 -v fixture_test.go typed_result_test.go`.
+| Session rotation | Hold an old file descriptor and an outstanding submit across replacement. Check the old bytes, the new file's mode (0600) and the retained secret. Lose the submit reply and require FR-27 lookup under the old secret before restart. Check retirement after the final reference clears. Power-loss fsync durability is outside this process-level test. |
+| First submit and command recovery | Abort the SQLite intent update. At the transport boundary, read the committed session/key and the saved secret. Lose a reply, requeue with engine startup, claim again, and recover the same key. After a long outage, check the alert threshold, queued wait, grant handoff and alert clearance. |
+| Cancellation | Commit cancel before a claimed start enters its handler, during a POST before the grant, or during an ended-session lookup before its 404. Delay the stop handler to expose any start that depends on an in-memory stop signal. The stop recovers the original request and releases a current-session holding as abandoned. |
+| Lease observation | Commit a newer revision, history, or replacement lease ID during a poll. In fresh fixtures, inject a competing reset before each successive SQLite BEGIN while the old projection is still stored. Check the projection and stop commands after each interleaving. |
+| SSE transition | Require the transition-triggered GET before advancing the clock. Return a contradictory fetched view or a failed GET followed by a successful live poll. Check the stored view, observation key and single stop command. |
+| Reset and rescan | Advance history while a poll, subscription or status request is outstanding. Restart with a durable reset, inject 503 on status and release, and inspect the rescan bit when streams or long polls start. |
+| Cursor and import | Change the generation, instance, sequence or rescan bit after subscribing. Repeat the writer-reservation probe during warning import and check for stray events and notifications. Hold baseline status open during the rescan fence test. Abort a notification insert or cursor update and replay. Across a normal broker restart, consume an event written by the new instance before EOF and reconnect with its committed cursor pair. |
 
 ## Public stub API
 
-The new package is `github.com/Shiftuia/faro/leases`. The constructor accepts the existing engine as its writer. It may take a consumer-defined interface satisfied by that engine.
+The `leases` package consumes a state interface satisfied by the engine. Its methods cover the durable reads and fenced writes the implementation needs. The engine owns the SQLite transactions. The fixture passes the engine through this interface and supplies the broker transport.
 
 ```go
-func New(db *sql.DB, writer *engine.Engine, cfg contract.Config,
-    transport http.RoundTripper, onGrant func(contract.CommandRecord) error) *Manager
+type Outcome string
 
+func New(state State, cfg contract.Config, transport http.RoundTripper) *Manager
 func (*Manager) Run(ctx context.Context) error
-func (*Manager) Handle(ctx context.Context, command contract.CommandRecord, attempt int64) error
+func (*Manager) Handle(ctx context.Context, command contract.CommandRecord, attempt int64) (Outcome, error)
 func (*Manager) WaitKind(run contract.UUID) contract.WaitKind
 ```
 
-`Run` opens or resumes the session and drives recovery, heartbeats, the watcher and SSE until cancellation. A new manager receives the same database and files on restart. `Handle` is the lease side of a claimed start or stop attempt. It returns when the command's lease outcome is resolved or interrupted. Both paths use the supplied broker transport. The grant callback receives the original start command after its lease reference is readable from the prepared run directory. `WaitKind` exposes the current broker wait for a run, with an empty value when the wait clears. Tests use ordinary Go timers with `testing/synctest`.
+`Run` manages the session, heartbeat, durable rescan, watcher and SSE subscriber. On an ordinary command restart, `engine.Startup` requeues the interrupted attempt and dispatch claims it again before calling `Handle`. During a committed history reset, the rescan reconciles persisted intents as part of the baseline.
+
+`Handle` returns the lease outcome for a claimed attempt. A start returns `granted`, `terminal` (including draining), or `rejected`. A stop can return `released` after an acknowledged abandoned release or `absent` after confirmed absence. An interrupted start must yield control without a grant. The fixture reads `lease.json` at the worker handoff. The worker owns `stage_run.started` and `stage_run.ended` and confirms unit inactivity and settlement before ending a run. `WaitKind` exposes the current broker wait, with an empty value once it clears.
+
+The cursor advance must fence on the previously observed instance and store the incoming event's instance and sequence together. On HEAD, `AdvanceHostresCursor` compares the instance but updates only the sequence and timestamp. The normal-restart test exercises the required behavior without a 410 or history reset.
+
+## Verification on 544fa09
+
+After `go clean -testcache`, `make check` reaches `go vet ./...` and stops on the missing `github.com/Shiftuia/faro/leases` package. All 24 tests compile against a signature-only stub in a disposable module copy.
+
+| Tests | Result on HEAD |
+|---|---|
+| `TestTypedResultInvalidUTF8KeepsUsage` | Running `go test -count=1 -v fixture_test.go typed_result_test.go` in this directory reaches the assertion and reports `got running/-, want failed/invalid_output`. |
+| `TestSessionsResumeAndRetire`, `TestRotationDuringOutstandingSubmit`, `TestRetiringSecretDuringUnfinishedRescan`, `TestTransientHeartbeat`, `TestCorruptSessionsFile` | Await the lease package. |
+| `TestIntentCommitPrecedesSubmit`, `TestUnboundedSubmitReplay`, `TestEndedSessionLookup`, `TestSubmitOutcomes`, `TestCancelDuringSubmit`, `TestCancelWithoutStopHandler` | Await the lease package. |
+| `TestSSEFetchesLeaseView`, `TestWatcherFollowsNewGrant`, `TestWatcherFencesInFlightView`, `TestWatcherProjectsFutureEnum`, `TestGenerationChangesAtWriterReservation` | Await the lease package. |
+| `TestHistoryResetTriggers`, `TestStaleResetSignal`, `TestRestartFinishesRescan`, `TestStaleRescanCompletion` | Await the lease package. |
+| `TestSubscriberCursorAndImport`, `TestSubscriberFencesAndRollback`, `TestOpenStreamAcrossBrokerRestart` | Await the lease package. |

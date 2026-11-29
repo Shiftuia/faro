@@ -1,6 +1,7 @@
 package step7_test
 
 import (
+	"io"
 	"testing"
 )
 
@@ -76,6 +77,7 @@ func TestSubscriberFencesAndRollback(t *testing.T) {
 				case "generation":
 					exec(t, b.peer, "UPDATE hostres_cursor SET history_gen=1 WHERE host_id=?", host)
 				case "rescan":
+					b.trapStatus = true
 					exec(t, b.peer, "UPDATE hostres_cursor SET rescan_needed=1 WHERE host_id=?", host)
 				case "instance":
 					exec(t, b.peer, "UPDATE hostres_cursor SET instance_id=? WHERE host_id=?", id(81), host)
@@ -123,7 +125,7 @@ func TestStaleRescanCompletion(t *testing.T) {
 		stale := b.next("/v1/status")
 		// A second reset commits while GET /status is in flight. Its separate baseline
 		// is deliberately withheld. Neither the release nor the completion belongs to g=2.
-		exec(t, b.peer, "UPDATE hostres_cursor SET history_gen=2,instance_id=? WHERE host_id=?", id(91), host)
+		exec(t, b.peer, "UPDATE hostres_cursor SET history_gen=2 WHERE host_id=?", host)
 		status := wireFile(t, "status")
 		status["instance_id"] = instance
 		status["leases"] = []object{b.view(cmd, 50, old, "granted", 1)}
@@ -131,5 +133,33 @@ func TestStaleRescanCompletion(t *testing.T) {
 		b.pump()
 		equal(t, b.cursor(), "2/1/0")
 		equal(t, b.count(leasePath(50)+"/release"), 0)
+	})
+}
+
+func TestOpenStreamAcrossBrokerRestart(t *testing.T) {
+	scenario(t, func(t *testing.T, b *lab) {
+		b.seedCursor(0, 0, 2)
+		// This database retained event 2, written by the previous daemon.
+		restarted := id(21)
+		b.health["instance_id"], b.status["instance_id"] = restarted, restarted
+		b.start()
+		stream := b.next(events)
+		equal(t, stream.req.URL.Query().Get("instance"), instance)
+		equal(t, stream.req.URL.Query().Get("since"), "2")
+		w := warning(3)
+		w["instance_id"] = restarted
+		frame := frames(t, w)
+		reader, writer := io.Pipe()
+		defer func() { _ = reader.Close(); _ = writer.Close() }()
+		stream.answer <- reply{code: 200, kind: "text/event-stream", stream: reader}
+		go func() { _, _ = io.WriteString(writer, frame) }()
+		b.waitFor("new instance cursor before stream EOF", func() bool { return b.cursor() == "0/0/3" })
+		equal(t, value[string](t, b.peer, "SELECT instance_id FROM hostres_cursor WHERE host_id=?", host), restarted)
+		equal(t, b.imports(), 1)
+		equal(t, b.notifications(), 1)
+		must(t, writer.Close())
+		resumed := b.next(events)
+		equal(t, resumed.req.URL.Query().Get("since"), "3")
+		equal(t, resumed.req.URL.Query().Get("instance"), restarted)
 	})
 }

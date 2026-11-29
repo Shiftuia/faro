@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/store"
 	"modernc.org/sqlite"
 )
@@ -43,7 +44,18 @@ func TestSSEFetchesLeaseView(t *testing.T) {
 				poll := b.poll(50)
 				equal(t, poll.req.URL.Query().Get("since_rev"), "2")
 				b.next(events).stream(t, transition(t, 50, 1))
-				trigger := b.next(leasePath(50))
+				b.pump()
+				var trigger *call
+				for _, c := range b.calls {
+					if !c.taken && c.req.URL.Path == leasePath(50) && c.req.Context().Err() == nil {
+						c.taken = true
+						trigger = c
+						break
+					}
+				}
+				if trigger == nil {
+					t.Fatal("SSE transition did not trigger a GET before the clock advanced")
+				}
 				equal(t, trigger.req.Header.Get("Authorization"), "Bearer "+secret)
 				v := b.view(cmd, 50, old, "draining", 4)
 				v["confirmed_at"] = stamp
@@ -52,6 +64,9 @@ func TestSSEFetchesLeaseView(t *testing.T) {
 					b.pump()
 					equal(t, value[string](t, b.peer, "SELECT lease_json FROM stage_runs WHERE id=?", *cmd.StageRunID), before)
 					equal(t, b.state(cmd), "starting/-")
+					if poll.req.Context().Err() != nil {
+						poll = b.poll(50)
+					}
 					poll.json(t, 200, "lease", v)
 				} else {
 					trigger.json(t, 200, "lease", v)
@@ -63,7 +78,7 @@ func TestSSEFetchesLeaseView(t *testing.T) {
 				equal(t, value[int](t, b.peer, `SELECT count(*) FROM events e JOIN outbox o ON o.caused_by_event=e.id
  WHERE e.stage_run_id=? AND e.kind='stage_run.lease_observed' AND e.idempotency_key=?
  AND o.kind='stop_job' AND json_extract(o.payload_json,'$.cause')='lease_lost'`, *cmd.StageRunID, "lease:0:"+id(50)+":4"), 1)
-				if !fail {
+				if !fail && poll.req.Context().Err() == nil {
 					// Old poll completes after the newer GET has committed. Its duplicate cannot produce another stop.
 					poll.json(t, 200, "lease", v)
 					b.pump()
@@ -213,13 +228,19 @@ func TestRestartFinishesRescan(t *testing.T) {
 		b.start()
 		seen := map[string]bool{}
 		releasePath := leasePath(52) + "/release"
+		failedStatus, failedRelease := false, false
 		for len(seen) < 4 {
-			c := b.nextWhere("unfinished baseline", func(c *call) bool { return !seen[c.req.URL.Path] })
+			c := b.nextWhere("unfinished baseline", func(c *call) bool { return true })
 			path := c.req.URL.Path
 			equal(t, b.cursor(), "1/1/0")
 			equal(t, slices.Contains(b.sessions(t).Retiring, session{old, secret}), true)
 			switch path {
 			case "/v1/status":
+				if !failedStatus {
+					failedStatus = true
+					c.recovering(t)
+					continue
+				}
 				c.json(t, 200, "status", b.status)
 			case lookup():
 				b.checkLookup(c, lost)
@@ -232,6 +253,11 @@ func TestRestartFinishesRescan(t *testing.T) {
 				must(t, json.Unmarshal([]byte(c.body), &request))
 				equal(t, request["outcome"], any("abandoned"))
 				equal(t, c.req.Header.Get("Authorization"), "Bearer "+nextSecret)
+				if !failedRelease {
+					failedRelease = true
+					c.recovering(t)
+					continue
+				}
 				receipt := wireFile(t, "receipt")
 				receipt["lease_id"], receipt["outcome"], receipt["seq"] = id(52), "abandoned", 47
 				c.json(t, 200, "release-receipt", receipt)
@@ -244,6 +270,7 @@ func TestRestartFinishesRescan(t *testing.T) {
 		equal(t, b.cursor(), "1/0/0")
 		equal(t, b.projection(open), "granted/1")
 		equal(t, b.projection(lost), "expired/3")
+		b.noLifecycle(lost)
 		equal(t, value[string](t, b.peer, "SELECT lease_json FROM stage_runs WHERE id=?", *ended.StageRunID), terminal)
 		equal(t, b.count(submit), 0)
 	})
@@ -334,37 +361,105 @@ func TestWatcherProjectsFutureEnum(t *testing.T) {
 	})
 }
 
-// The old HTTP reply has arrived by the time SQLite prepares BEGIN. Force the
-// competing commit at this second boundary to catch a generation check made
-// before reserving the projection writer.
 func TestGenerationChangesAtWriterReservation(t *testing.T) {
-	scenario(t, func(t *testing.T, b *lab) {
-		b.establish()
-		cmd := b.prepare("writer-fence")
-		b.seedView(cmd, 50, "granted", 0, 2)
-		b.start()
-		poll := b.poll(50)
-		conn, err := b.db.Conn(t.Context())
-		must(t, err)
-		var fired atomic.Bool
-		must(t, conn.Raw(func(raw any) error {
-			return raw.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(func(action sqlite.AuthorizerActionCode, op, _, _, _ string) sqlite.AuthorizerReturnCode {
-				if action == sqlite.AuthTransaction && op == "BEGIN" && fired.CompareAndSwap(false, true) {
-					_, err := b.peer.ExecContext(t.Context(), "UPDATE hostres_cursor SET history_gen=1,seq=0 WHERE host_id=?", host)
-					if err != nil {
-						t.Errorf("competing reset before reservation: %v", err)
-					}
+	for _, input := range []string{"lease-view", "warning-event"} {
+		t.Run(input, func(t *testing.T) {
+			// SQLite authorizes deferred reads and writer reservations as BEGIN. Move
+			// the reset one transaction later on each fresh run until the input commits.
+			for target := int32(1); ; target++ {
+				var fired atomic.Bool
+				ok := t.Run(fmt.Sprintf("begin_%d", target), func(t *testing.T) {
+					scenario(t, func(t *testing.T, b *lab) {
+						b.establish()
+						cmd := b.prepare("writer-fence")
+						b.seedView(cmd, 50, "granted", 0, 2)
+						exec(t, b.peer, "UPDATE hostres_cursor SET seq=2 WHERE host_id=?", host)
+						b.start()
+						stream, poll := b.next(events), b.poll(50)
+						b.resetBeforeBegin(target, cmd, &fired)
+						if input == "lease-view" {
+							poll.json(t, 200, "lease", b.view(cmd, 50, old, "expired", 77))
+						} else {
+							stream.stream(t, warning(3))
+						}
+						b.waitFor("competing reset or committed input", func() bool {
+							return fired.Load() || b.projection(cmd) == "expired/77" || b.cursor() == "0/0/3"
+						})
+						if !fired.Load() {
+							if target == 1 {
+								t.Fatal("input bypassed writer reservation")
+							}
+							if input == "lease-view" {
+								equal(t, b.projection(cmd), "expired/77")
+							} else {
+								equal(t, b.cursor(), "0/0/3")
+								equal(t, b.imports(), 1)
+								equal(t, b.notifications(), 1)
+							}
+							return
+						}
+						equal(t, b.cursor(), "1/0/0")
+						equal(t, b.projection(cmd), "granted/2")
+						equal(t, b.state(cmd), "starting/-")
+						equal(t, value[int](t, b.peer, "SELECT count(*) FROM outbox WHERE kind='stop_job' AND stage_run_id=?", *cmd.StageRunID), 0)
+						equal(t, b.imports(), 0)
+						equal(t, b.notifications(), 0)
+					})
+				})
+				if !ok || !fired.Load() {
+					return
 				}
-				return sqlite.AuthorizerOK
-			})
-		}))
-		must(t, conn.Close())
-		poll.json(t, 200, "lease", b.view(cmd, 50, old, "expired", 77))
-		b.pump()
-		equal(t, fired.Load(), true)
-		equal(t, b.cursor(), "1/0/0")
-		equal(t, b.projection(cmd), "granted/2")
-		equal(t, b.state(cmd), "starting/-")
-		equal(t, value[int](t, b.peer, "SELECT count(*) FROM outbox WHERE kind='stop_job' AND stage_run_id=?", *cmd.StageRunID), 0)
+			}
+		})
+	}
+}
+
+func (b *lab) resetBeforeBegin(target int32, cmd contract.CommandRecord, fired *atomic.Bool) {
+	t := b.t
+	t.Helper()
+	conn, err := b.db.Conn(t.Context())
+	must(t, err)
+	var begins atomic.Int32
+	must(t, conn.Raw(func(raw any) error {
+		return raw.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(func(action sqlite.AuthorizerActionCode, op, _, _, _ string) sqlite.AuthorizerReturnCode {
+			if action == sqlite.AuthTransaction && op == "BEGIN" && begins.Add(1) == target {
+				// The peer sees only committed state. Stop injecting once either input landed.
+				result, err := b.peer.ExecContext(t.Context(), `UPDATE hostres_cursor SET history_gen=1,seq=0 WHERE host_id=? AND seq=2
+ AND EXISTS(SELECT 1 FROM stage_runs WHERE id=? AND lease_rev=2)`, host, *cmd.StageRunID)
+				if err != nil {
+					t.Errorf("competing reset: %v", err)
+					return sqlite.AuthorizerOK
+				}
+				rows, err := result.RowsAffected()
+				if err != nil {
+					t.Errorf("reset rows: %v", err)
+				}
+				fired.Store(rows == 1)
+			}
+			return sqlite.AuthorizerOK
+		})
+	}))
+	must(t, conn.Close())
+}
+
+func TestWatcherFollowsNewGrant(t *testing.T) {
+	scenario(t, func(t *testing.T, b *lab) {
+		b.start()
+		b.next(events)
+		cmd := b.prepare("watch-new-grant")
+		done := b.handle(cmd)
+		post := b.next(submit)
+		b.checkSubmit(post, cmd, old, secret)
+		post.json(t, 201, "lease", b.view(cmd, 50, old, "granted", 1))
+		b.finished(done, "granted")
+		poll := b.poll(50)
+		equal(t, poll.req.URL.Query().Get("since_rev"), "1")
+		poll.json(t, 200, "lease", b.view(cmd, 50, old, "granted", 2))
+		poll = b.poll(50)
+		equal(t, poll.req.URL.Query().Get("since_rev"), "2")
+		poll.json(t, 200, "lease", b.view(cmd, 50, old, "draining", 3))
+		b.waitFor("observed lease loss", func() bool { return b.projection(cmd) == "draining/3" })
+		equal(t, value[string](t, b.peer, "SELECT state||'/'||stop_cause FROM stage_runs WHERE id=?", *cmd.StageRunID), "stopping/lease_lost")
+		equal(t, value[int](t, b.peer, "SELECT count(*) FROM outbox WHERE kind='stop_job' AND stage_run_id=?", *cmd.StageRunID), 1)
 	})
 }

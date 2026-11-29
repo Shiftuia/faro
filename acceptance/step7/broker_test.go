@@ -63,10 +63,11 @@ type roundTrip func(*http.Request) (*http.Response, error)
 func (fn roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
 
 type reply struct {
-	code int
-	body string
-	kind string
-	err  error
+	code   int
+	body   string
+	kind   string
+	err    error
+	stream io.ReadCloser
 }
 type call struct {
 	req    *http.Request
@@ -90,7 +91,7 @@ func (c *call) recovering(t *testing.T) {
 	t.Helper()
 	c.json(t, 503, "error", object{"code": "daemon_recovering", "message": "unavailable", "retry_after_s": 1})
 }
-func (c *call) stream(t *testing.T, evs ...object) {
+func frames(t *testing.T, evs ...object) string {
 	t.Helper()
 	var b strings.Builder
 	for _, ev := range evs {
@@ -99,7 +100,11 @@ func (c *call) stream(t *testing.T, evs ...object) {
 		must(t, err)
 		fmt.Fprintf(&b, "id: %v\ndata: %s\n\n", ev["seq"], raw)
 	}
-	c.answer <- reply{code: 200, body: b.String(), kind: "text/event-stream"}
+	return b.String()
+}
+func (c *call) stream(t *testing.T, evs ...object) {
+	t.Helper()
+	c.answer <- reply{code: 200, body: frames(t, evs...), kind: "text/event-stream"}
 }
 
 type lab struct {
@@ -117,7 +122,7 @@ type lab struct {
 	trapStatus     bool
 	guardBaseline  bool
 	status, health object
-	grants         []contract.UUID
+	holdHeartbeat  bool
 }
 
 func scenario(t *testing.T, fn func(*testing.T, *lab)) {
@@ -138,7 +143,7 @@ func (b *lab) start() {
 	b.t.Helper()
 	b.ctx, b.cancel = context.WithCancel(b.t.Context())
 	b.done = make(chan error, 1)
-	b.service = leases.New(b.db, b.engine, b.cfg, roundTrip(b.exchange), b.onGrant)
+	b.service = leases.New(b.engine, b.cfg, roundTrip(b.exchange))
 	go func() { b.done <- b.service.Run(b.ctx) }()
 }
 func (b *lab) stop() {
@@ -168,6 +173,38 @@ func (b *lab) exchange(r *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 	}
+	if r.URL.Path == submit {
+		var request struct {
+			RequestID string `json:"request_id"`
+		}
+		if err := json.Unmarshal(body, &request); err != nil {
+			return nil, err
+		}
+		var sid string
+		if err := b.peer.QueryRowContext(r.Context(), "SELECT hostres_session_id FROM stage_runs WHERE hostres_request_id=?", request.RequestID).Scan(&sid); err != nil {
+			b.t.Errorf("submit without committed intent: %v", err)
+			return nil, err
+		}
+		raw, err := os.ReadFile(string(b.cfg.Hostres.SessionsFile))
+		if err != nil {
+			b.t.Errorf("sessions file at submit: %v", err)
+			return nil, err
+		}
+		var saved sessions
+		if err := json.Unmarshal(raw, &saved); err != nil {
+			b.t.Errorf("sessions file at submit: %v", err)
+			return nil, err
+		}
+		persisted := false
+		for _, s := range append(saved.Retiring, saved.Current) {
+			if s.ID == sid && r.Header.Get("Authorization") == "Bearer "+s.Secret {
+				persisted = true
+			}
+		}
+		if !persisted {
+			b.t.Errorf("submit credential missing for persisted session %s", sid)
+		}
+	}
 	if b.guardBaseline && (r.URL.Path == events || (r.URL.Query().Get("wait_s") != "" && r.URL.Query().Get("wait_s") != "0")) {
 		var needed int
 		if err := b.peer.QueryRowContext(r.Context(), "SELECT rescan_needed FROM hostres_cursor WHERE host_id=?", host).Scan(&needed); err != nil {
@@ -191,7 +228,11 @@ func (b *lab) exchange(r *http.Request) (*http.Response, error) {
 		h := make(http.Header)
 		h.Set("Content-Type", a.kind)
 		h.Set("Hostres-Contract", "1.0")
-		return &http.Response{StatusCode: a.code, Header: h, Request: r, Body: io.NopCloser(strings.NewReader(a.body))}, nil
+		body := a.stream
+		if body == nil {
+			body = io.NopCloser(strings.NewReader(a.body))
+		}
+		return &http.Response{StatusCode: a.code, Header: h, Request: r, Body: body}, nil
 	case <-r.Context().Done():
 		return nil, r.Context().Err()
 	}
@@ -257,11 +298,17 @@ func (b *lab) housekeeping(c *call) {
 		}
 		equal(t, p, "/v1/sessions/"+sid+"/heartbeat")
 		equal(t, c.req.Header.Get("Authorization"), "Bearer "+key)
+		if b.holdHeartbeat {
+			return
+		}
 		if b.ended && sid == old {
 			c.json(t, 410, "error", object{"code": "session_ended", "message": "expired", "session_end_reason": "ttl_elapsed"})
 		} else {
 			c.json(t, 200, "heartbeat-response", object{"session_id": sid, "ttl_s": b.ttl, "state": "active", "leases": []any{}, "expires_at": time.Now().Add(time.Duration(b.ttl) * time.Second).UTC().Format(time.RFC3339Nano)})
 		}
+	case p == submit && b.ended && c.req.Header.Get("Authorization") == "Bearer "+secret:
+		// A sender may replay in S until it learns about rotation.
+		c.json(t, 410, "error", object{"code": "session_ended", "message": "expired", "session_end_reason": "ttl_elapsed"})
 	case p == "/v1/health":
 		c.json(t, 200, "health", b.health)
 	case p == "/v1/status" && (!b.trapStatus || value[int](t, b.peer, "SELECT coalesce(max(rescan_needed),0) FROM hostres_cursor") == 0):
@@ -304,38 +351,56 @@ func (b *lab) count(path string) int {
 	}
 	return n
 }
-func (b *lab) handle(c contract.CommandRecord) <-chan error {
+
+type handled struct {
+	outcome leases.Outcome
+	err     error
+}
+
+func (b *lab) handle(c contract.CommandRecord) <-chan handled {
 	b.t.Helper()
-	done := make(chan error, 1)
+	done := make(chan handled, 1)
 	ctx, svc := b.ctx, b.service
 	attempt := value[int64](b.t, b.peer, "SELECT attempts FROM outbox WHERE id=?", c.ID)
-	go func() { done <- svc.Handle(ctx, c, attempt) }()
+	go func() {
+		outcome, err := svc.Handle(ctx, c, attempt)
+		if err == nil && c.Kind == contract.CommandKindStartJob && (outcome == "granted" || outcome == "terminal") {
+			err = b.manifestAtHandoff(ctx, c)
+		}
+		done <- handled{outcome, err}
+	}()
 	return done
 }
-func (b *lab) onGrant(c contract.CommandRecord) error {
-	// Inspect the manifest right at the worker handoff, even if it gets repaired later.
-	var ref struct {
-		Session string `json:"session_id"`
-		Request string `json:"request_id"`
-		Lease   string `json:"lease_id"`
-		Seq     int    `json:"seq"`
-	}
+func (b *lab) manifestAtHandoff(ctx context.Context, c contract.CommandRecord) error {
 	raw, err := os.ReadFile(runDir(c) + "/lease.json")
 	if err != nil {
 		return err
 	}
-	if err = json.Unmarshal(raw, &ref); err != nil {
+	var ref contract.HostresLeaseRef
+	if err := json.Unmarshal(raw, &ref); err != nil {
 		return err
 	}
-	var sid string
-	if err = b.peer.QueryRowContext(b.ctx, "SELECT hostres_session_id FROM stage_runs WHERE id=?", *c.StageRunID).Scan(&sid); err != nil {
+	var sid contract.UUID
+	if err := b.peer.QueryRowContext(ctx, "SELECT hostres_session_id FROM stage_runs WHERE id=?", *c.StageRunID).Scan(&sid); err != nil {
 		return err
 	}
-	if ref.Session != sid || ref.Request != string(c.ID) || ref.Lease != id(50) || ref.Seq != 47 {
+	if ref.SessionID != sid || ref.RequestID != string(c.ID) || ref.LeaseID != contract.UUID(id(50)) || ref.Seq != 47 {
 		return fmt.Errorf("incorrect lease.json at handoff: %s", raw)
 	}
-	b.grants = append(b.grants, c.ID)
 	return nil
+}
+func (b *lab) redispatch(c contract.CommandRecord) <-chan handled {
+	b.t.Helper()
+	must(b.t, b.engine.Startup(b.t.Context()))
+	// A normal restart requeues outbox work. Only its newly claimed handler may send it.
+	submits, lookups := b.count(submit), b.count(lookup())
+	b.start()
+	b.next(events)
+	equal(b.t, b.count(submit), submits)
+	equal(b.t, b.count(lookup()), lookups)
+	claimed := b.claim(b.t, c.Kind)
+	equal(b.t, claimed.ID, c.ID)
+	return b.handle(claimed)
 }
 func (b *lab) waitFor(desc string, ok func() bool) {
 	b.t.Helper()
@@ -348,12 +413,13 @@ func (b *lab) waitFor(desc string, ok func() bool) {
 	}
 	b.t.Fatal("timed out waiting for " + desc)
 }
-func (b *lab) finished(done <-chan error) {
+func (b *lab) finished(done <-chan handled, want leases.Outcome) {
 	b.t.Helper()
 	b.waitFor("command", func() bool {
 		select {
-		case err := <-done:
-			must(b.t, err)
+		case result := <-done:
+			must(b.t, result.err)
+			equal(b.t, result.outcome, want)
 			return true
 		default:
 			return false

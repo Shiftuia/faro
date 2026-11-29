@@ -40,9 +40,12 @@ func TestTypedResultInvalidUTF8KeepsUsage(t *testing.T) {
 	}
 	var result contract.EventPayloadStageRunEndedResult
 	must(t, json.Unmarshal([]byte(encode(t, end.Payload["result"])), &result))
-	result.Body["document_md"] = "# Initial findings\n\n\xff"
+	const invalid = "# Initial findings\n\n\xff"
+	result.Body["document_md"] = invalid
 	end.Payload["result"] = &result // Marshal would silently replace the bad byte.
 	must(t, f.engine.Submit(t.Context(), end))
+	equal(t, result.Body["document_md"], any(invalid))
+	equal(t, end.Payload["result"], any(&result))
 	equal(t, value[string](t, f.peer, "SELECT state||'/'||coalesce(failure_class,'-') FROM stage_runs WHERE id=?", run), "failed/invalid_output")
 	equal(t, value[int](t, f.peer, `SELECT count(*) FROM invocations i JOIN events e ON e.id=i.event_id JOIN outbox c ON c.result_event_id=e.id
  WHERE i.stage_run_id=? AND e.stage_run_id=i.stage_run_id AND e.task_id=? AND e.kind='stage_run.ended'
