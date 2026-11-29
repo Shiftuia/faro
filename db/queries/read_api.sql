@@ -33,11 +33,14 @@ SELECT g.* FROM gates g JOIN events e ON e.id = g.opened_event_id WHERE g.task_i
 
 -- name: TaskTimelineEvents :many
 -- FR-71: run time vs wait time per stage run, from events only (the admit decision carries the wait split).
-SELECT seq, ts, kind, stage_run_id, payload_json FROM events
-WHERE task_id = sqlc.arg(task_id)
-  AND kind IN ('task.state_changed', 'task.claimed', 'stage_run.created', 'stage_run.admitted', 'stage_run.started',
+-- A rejected input stays in the log but changed nothing, so it is no timeline fact.
+SELECT e.seq, e.ts, e.kind, e.stage_run_id, e.payload_json FROM events e
+WHERE e.task_id = sqlc.arg(task_id)
+  AND e.kind IN ('task.state_changed', 'task.claimed', 'stage_run.created', 'stage_run.admitted', 'stage_run.started',
                'stage_run.ended', 'gate.opened', 'gate.closed') -- enum: local
-ORDER BY seq;
+  AND NOT EXISTS (SELECT 1 FROM events r
+                  WHERE r.causation_id = e.id AND r.causation_kind = 'event' AND r.kind = 'event.rejected')
+ORDER BY e.seq;
 
 -- name: TaskTotals :many
 -- X-19, ADR-0006 H-2, SQL-8: invocations are the only usage source; cost_usd is returned raw for exact decimal sum in Go.
@@ -74,8 +77,11 @@ SELECT (SELECT count(*) FROM events e1) AS event_count, (SELECT max(e2.seq) FROM
        (SELECT count(*) FROM events e3 WHERE e3.kind = 'hostres.event_imported' AND e3.ts > CAST(sqlc.arg(day_ago) AS TEXT)) AS hostres_warnings_24h;
 
 -- name: LastMaintenance :many
+-- A rejected report (a superseded attempt) is not a success.
 SELECT CAST(json_extract(e.payload_json, '$.result.kind') AS TEXT) AS kind, CAST(max(e.ts) AS TEXT) AS at FROM events e
 WHERE e.kind = 'command.finished' AND json_extract(e.payload_json, '$.kind') = 'run_maintenance' AND json_extract(e.payload_json, '$.ok') = 1
+  AND NOT EXISTS (SELECT 1 FROM events r
+                  WHERE r.causation_id = e.id AND r.causation_kind = 'event' AND r.kind = 'event.rejected')
 GROUP BY json_extract(e.payload_json, '$.result.kind');
 
 -- name: InsightCost :many

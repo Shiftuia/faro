@@ -4,8 +4,13 @@ Active decisions in Faro (**what, when, by whom, why**), newest first, 2–3 lin
 
 ## Ф3 implementation (2026-11-27–29)
 
+### D-127 Writer clock, writer turn, and what a report may change (review 0027)
+- **2026-11-29 · step 6d:** Each scheduling decision, dispatch claim and unreadable-input rejection samples `now` inside its own write transaction (replaces FR-105's one `now` per drain). The engine runs its write transactions one at a time, so its own writers never meet `SQLITE_BUSY`. A successful maintenance result of another kind is refused like any mismatched report (D-126). Rejected inputs count in neither `LastMaintenance` nor `TaskTimelineEvents`.
+- **Typed text:** `Submit` checks UTF-8 before the first marshal. A bad result body is emptied, so the run ends `invalid_output` and the text is never stored; bad text elsewhere is `schema_invalid`. Serialized size over 1 MiB is registered, not fixed (X-20).
+- **Status:** active (step 6, branch `f3-step6`).
+
 ### D-126 Step-6 writer boundaries: accepted internal inputs, fenced command reports, loud scheduler rejects
-- **2026-11-29 · step 6c:** `Submit` takes `stage_run.started`, `stage_run.ended` and `command.finished`; other kinds arrive with their owning steps. A report that does not match its command, or names an unclaimed attempt, is an error and writes nothing (a recorded one would mark that attempt seen); a superseded attempt records `event.rejected(stale_attempt)`. A rejected scheduler decision rolls back and stops `Run`. Startup resolves every execute stage of a queued task's pinned declaration. `write.sql` holds the writer queries; cores get the ID cursor as `task.IDFunc`.
+- **2026-11-29 · step 6c:** `Submit` takes `stage_run.started`, `stage_run.ended` and `command.finished`; other kinds arrive with their owning steps. A report that does not match its command, or names an unclaimed attempt, is an error and writes nothing (a recorded one would mark that attempt seen); a superseded attempt records `event.rejected(stale_attempt)`. A rejected scheduler decision rolls back and stops `Run`. Startup resolves every execute stage of a queued task's pinned declaration. `write.sql` holds the writer queries; cores take the writer's `*DerivedIDs` cursor as their `task.IDSource`.
 - **Status:** active (step 6, branch `f3-step6`).
 
 ### D-125 Store boundary and fail-closed gaps closed after review 0024; sqlc gets its own lint config

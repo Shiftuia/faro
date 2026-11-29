@@ -22,6 +22,9 @@ type Engine struct {
 	agentSkillsCommit contract.GitSHA
 	now               func() time.Time
 	afterRead         func()
+	// turn holds one token while a write transaction runs: the engine's own writers
+	// queue here instead of meeting SQLITE_BUSY on a second connection.
+	turn chan struct{}
 	// wake holds at most one pending "something committed" signal for Run.
 	wake chan struct{}
 }
@@ -37,6 +40,7 @@ func New(db *sql.DB, cfg contract.Config, agentSkillsCommit contract.GitSHA, now
 		agentSkillsCommit: agentSkillsCommit,
 		now:               now,
 		afterRead:         afterRead,
+		turn:              make(chan struct{}, 1),
 		wake:              make(chan struct{}, 1),
 	}
 }
@@ -57,11 +61,13 @@ func (e *Engine) Startup(ctx context.Context) error {
 }
 
 // ClaimCommandAttempt claims one pending outbox attempt for dispatch and returns
-// the affected row count once committed; 0 means the selection is stale.
-func (e *Engine) ClaimCommandAttempt(ctx context.Context, id string, seen int64, now string) (int64, error) {
+// the affected row count once committed; 0 means the selection is stale. The claim
+// is judged and stamped at a time sampled inside its own transaction; the caller's
+// selection time is ignored, since the clock may have moved since.
+func (e *Engine) ClaimCommandAttempt(ctx context.Context, id string, seen int64, _ string) (int64, error) {
 	var claimed int64
-	err := store.WriteTx(ctx, e.db, func(db store.DBTX) error {
-		n, err := store.New(db).ClaimCommandAttempt(ctx, id, seen, now)
+	err := e.writeTx(ctx, func(db store.DBTX) error {
+		n, err := store.New(db).ClaimCommandAttempt(ctx, id, seen, string(e.timestamp()))
 		claimed = n
 		return err
 	})
@@ -71,15 +77,15 @@ func (e *Engine) ClaimCommandAttempt(ctx context.Context, id string, seen int64,
 	return claimed, nil
 }
 
-// Schedule applies one scheduling decision per transaction, all at the same
-// sampled time, until the evaluator has nothing left to decide (FR-105).
+// Schedule applies one scheduling decision per transaction, each at a time
+// sampled inside it, until the evaluator has nothing left to decide (FR-105).
 func (e *Engine) Schedule(ctx context.Context) error {
 	_, err := e.drain(ctx)
 	return err
 }
 
 // Run schedules to a fixed point, then sleeps until a commit or the earliest
-// deadline strictly after the sampled time, until ctx ends.
+// deadline strictly after the idle evaluation's time, until ctx ends.
 func (e *Engine) Run(ctx context.Context) error {
 	for {
 		next, err := e.drain(ctx)
@@ -109,13 +115,15 @@ func (e *Engine) Run(ctx context.Context) error {
 	}
 }
 
-// drain returns the next deadline after the sampled time, zero when there is none.
+// drain returns the next deadline after the idle evaluation's time, zero when
+// there is none.
 func (e *Engine) drain(ctx context.Context) (time.Time, error) {
-	now := e.timestamp()
 	for {
 		decided := false
 		var next sql.NullString
-		err := store.WriteTx(ctx, e.db, func(db store.DBTX) error {
+		err := e.writeTx(ctx, func(db store.DBTX) error {
+			// Sampled under the reservation, so no committed fact can be newer.
+			now := e.timestamp()
 			w := e.writer(db)
 			snapshot, err := w.snapshot(ctx, now)
 			if err != nil {
@@ -149,7 +157,7 @@ func (e *Engine) drain(ctx context.Context) (time.Time, error) {
 
 // commit runs one writer transaction and wakes Run once it is durable.
 func (e *Engine) commit(ctx context.Context, apply func(*writer) error) error {
-	err := store.WriteTx(ctx, e.db, func(db store.DBTX) error {
+	err := e.writeTx(ctx, func(db store.DBTX) error {
 		return apply(e.writer(db))
 	})
 	if err != nil {
@@ -160,6 +168,18 @@ func (e *Engine) commit(ctx context.Context, apply func(*writer) error) error {
 	default:
 	}
 	return nil
+}
+
+// writeTx takes the engine's writer turn, then runs one store.WriteTx. Every
+// engine write goes through it.
+func (e *Engine) writeTx(ctx context.Context, write func(store.DBTX) error) error {
+	select {
+	case e.turn <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-e.turn }()
+	return store.WriteTx(ctx, e.db, write)
 }
 
 func (e *Engine) observe() {

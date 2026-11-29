@@ -23,8 +23,9 @@ type outcome struct {
 }
 
 // appendInput appends the input event, assigning its writer seq and payload map,
-// and returns the one derived-ID cursor of this input (FR-27).
-func (w *writer) appendInput(ctx context.Context, ev *contract.EventRecord, payload any) (*DerivedIDs, error) {
+// and returns the one derived-ID cursor of this input (FR-27), typed as the port
+// the cores declare so that they take it as it is.
+func (w *writer) appendInput(ctx context.Context, ev *contract.EventRecord, payload any) (task.IDSource, error) {
 	ev.Schema = "faro.event.v1"
 	asMap, err := payloadMap(payload)
 	if err != nil {
@@ -88,7 +89,7 @@ func (w *writer) appendCommands(
 	in contract.EventRecord,
 	derived []contract.EventRecord,
 	commands []task.Command,
-	ids *DerivedIDs,
+	ids task.IDSource,
 ) error {
 	for _, c := range commands {
 		if err := w.insertCommand(ctx, c.Record, c.Payload); err != nil {
@@ -147,7 +148,7 @@ func (w *writer) rejectInput(
 	return outcome{seq: ev.Seq, rejected: &reason}, nil
 }
 
-func rejectionOf(in contract.EventRecord, kind string, reason contract.RejectReason, ids *DerivedIDs) task.Derived {
+func rejectionOf(in contract.EventRecord, kind string, reason contract.RejectReason, ids task.IDSource) task.Derived {
 	causation := contract.EventRecordCausationKindEvent
 	return task.Derived{
 		Event: contract.EventRecord{
@@ -182,7 +183,7 @@ func (w *writer) applyTask(ctx context.Context, ev contract.EventRecord, payload
 	}
 	in := task.Input{Event: ev, Payload: payload}
 	env := task.Env{Graph: agg.graph, Config: w.e.cfg, AgentSkillsCommit: w.e.agentSkillsCommit}
-	out, err := task.Apply(agg.state, in, env, task.IDFunc(ids.Next))
+	out, err := task.Apply(agg.state, in, env, ids)
 	if err != nil {
 		return outcome{}, err
 	}
@@ -231,7 +232,7 @@ func (w *writer) applyOps(
 	if err != nil {
 		return outcome{}, err
 	}
-	out, err := ops.Apply(state, task.Input{Event: ev, Payload: payload}, matched, w.e.cfg, task.IDFunc(ids.Next))
+	out, err := ops.Apply(state, task.Input{Event: ev, Payload: payload}, matched, w.e.cfg, ids)
 	if err != nil {
 		return outcome{}, err
 	}

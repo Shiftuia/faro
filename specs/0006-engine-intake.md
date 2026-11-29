@@ -10,14 +10,15 @@ Implement the `engine` write loop, the `dispatch` pass, the four `/v1` write end
 ## Key Decisions
 | area | decision |
 |---|---|
-| transactions | `store.WriteTx` runs one `BEGIN IMMEDIATE` transaction on one connection. Every engine input reads its facts, calls the `afterRead` observer, and applies inside that transaction. |
+| transactions | `store.WriteTx` runs one `BEGIN IMMEDIATE` transaction on one connection. Every engine input reads its facts, calls the `afterRead` observer, and applies inside that transaction. The engine runs its write transactions one at a time, so its own writers never meet `SQLITE_BUSY` (D-127). |
+| clock | The scheduler and the dispatch claim sample the clock inside their own write transaction and never carry a sample across transactions (D-127). |
 | write queries | `db/queries/write.sql`; `DispatchableCommands` also returns `created_at`, `not_before`, `caused_by_event` so a pass can build the whole `command.v1` record. Schema unchanged. |
 | scheduler | One decision per transaction. The idle transaction also reads `NextDeadline(now)`. A decision the owning aggregate rejects rolls back and returns an error (no spin). |
 | snapshot | Built from the same aggregate loader the writer uses; a waiting retry's route comes from `core/task.RetryRoute`. |
-| internal inputs | `Submit` accepts `stage_run.started`, `stage_run.ended` and `command.finished` (D-126). A schema failure or unknown kind appends only `event.rejected(schema_invalid)`. |
+| internal inputs | `Submit` accepts `stage_run.started`, `stage_run.ended` and `command.finished` (D-126). A schema failure or unknown kind appends only `event.rejected(schema_invalid)`. A successful maintenance report must name the stored command's maintenance kind. Original strings are checked for UTF-8 before the first marshal: a bad result body settles as `invalid_output`, bad text elsewhere is `schema_invalid`. A rejected report is neither a maintenance success nor a timeline fact (D-127). |
 | write API | Authenticate bearer digest, check the permission, decode strictly, then run the replay lookup inside the writer transaction. Intake hashes the RFC 8785 form of the caller's bytes. Current declarations are those of the latest `config.applied`. |
 | startup | `store.CheckStartup` (now also resolving each queued task's pinned execute role), then one requeue transaction. |
 | roles | Every git call carries `--no-replace-objects`. |
 
 ## Acceptance Criteria
-`AC-1`–`AC-9` are defined in [`acceptance/step6/README.md`](../acceptance/step6/README.md).
+`AC-1`–`AC-9` and the step 6d regressions (review 0027 findings 1–4 and 6) are defined in [`acceptance/step6/README.md`](../acceptance/step6/README.md).

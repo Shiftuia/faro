@@ -28,6 +28,10 @@ func (e *Engine) Submit(ctx context.Context, input contract.EventRecord) error {
 	input.ID = e.newID()
 	input.Seq = 1 // a placeholder for validation; the append assigns the real one
 	input.IdempotencyKey = nil
+	input, ok := faithful(input)
+	if !ok {
+		return e.rejectUnreadable(ctx, input)
+	}
 	raw, err := json.Marshal(input)
 	if err != nil {
 		return fmt.Errorf("engine: encode input: %w", err)
@@ -92,25 +96,25 @@ func reportPayload(ev contract.EventRecord) (any, error) {
 }
 
 func (e *Engine) rejectUnreadable(ctx context.Context, input contract.EventRecord) error {
-	ts := e.timestamp()
-	if reported, err := store.CanonicalTS(string(input.Ts)); err == nil {
-		ts = contract.Timestamp(reported)
-	}
-	ids, err := NewDerivedIDs(input.ID, ts)
-	if err != nil {
-		return err
-	}
 	kind := []rune(string(input.Kind))
 	if len(kind) == 0 {
 		kind = []rune("unknown")
 	}
 	kind = kind[:min(len(kind), rejectedKindMaxRunes)]
-	// Nothing else of an unreadable input is trusted.
-	in := contract.EventRecord{ID: input.ID, Ts: ts}
-	rejection := rejectionOf(in, strings.ToValidUTF8(string(kind), "?"), contract.RejectReasonSchemaInvalid, ids)
 	return e.commit(ctx, func(w *writer) error {
+		ts := e.timestamp()
+		if reported, err := store.CanonicalTS(string(input.Ts)); err == nil {
+			ts = contract.Timestamp(reported)
+		}
+		ids, err := NewDerivedIDs(input.ID, ts)
+		if err != nil {
+			return err
+		}
+		// Nothing else of an unreadable input is trusted.
+		in := contract.EventRecord{ID: input.ID, Ts: ts}
+		rejection := rejectionOf(in, strings.ToValidUTF8(string(kind), "?"), contract.RejectReasonSchemaInvalid, ids)
 		e.observe()
-		_, err := w.appendDerived(ctx, []task.Derived{rejection})
+		_, err = w.appendDerived(ctx, []task.Derived{rejection})
 		return err
 	})
 }
@@ -196,6 +200,12 @@ func (w *writer) prepareReport(
 			"faro/command.v1#/$defs/payload/run_maintenance", []byte(cmd.PayloadJson))
 		if err != nil {
 			return nil, err
+		}
+		// A result of another kind does not belong to this command: an error that
+		// leaves the attempt open for the genuine report (D-126).
+		if result, _ := finished.Result.(map[string]any); finished.Ok && result["kind"] != string(m.Kind) {
+			return nil, errors.New("engine: command " + string(*ev.CausationID) +
+				" expects a result of maintenance kind " + string(m.Kind))
 		}
 		matched = &m
 	}

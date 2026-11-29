@@ -446,6 +446,8 @@ func (q *Queries) InsightWaits(ctx context.Context, arg InsightWaitsParams) ([]I
 const lastMaintenance = `-- name: LastMaintenance :many
 SELECT CAST(json_extract(e.payload_json, '$.result.kind') AS TEXT) AS kind, CAST(max(e.ts) AS TEXT) AS at FROM events e
 WHERE e.kind = 'command.finished' AND json_extract(e.payload_json, '$.kind') = 'run_maintenance' AND json_extract(e.payload_json, '$.ok') = 1
+  AND NOT EXISTS (SELECT 1 FROM events r
+                  WHERE r.causation_id = e.id AND r.causation_kind = 'event' AND r.kind = 'event.rejected')
 GROUP BY json_extract(e.payload_json, '$.result.kind')
 `
 
@@ -454,6 +456,7 @@ type LastMaintenanceRow struct {
 	At   string
 }
 
+// A rejected report (a superseded attempt) is not a success.
 func (q *Queries) LastMaintenance(ctx context.Context) ([]LastMaintenanceRow, error) {
 	rows, err := q.db.QueryContext(ctx, lastMaintenance)
 	if err != nil {
@@ -900,11 +903,13 @@ func (q *Queries) TaskStageRuns(ctx context.Context, taskID string) ([]StageRun,
 }
 
 const taskTimelineEvents = `-- name: TaskTimelineEvents :many
-SELECT seq, ts, kind, stage_run_id, payload_json FROM events
-WHERE task_id = ?1
-  AND kind IN ('task.state_changed', 'task.claimed', 'stage_run.created', 'stage_run.admitted', 'stage_run.started',
+SELECT e.seq, e.ts, e.kind, e.stage_run_id, e.payload_json FROM events e
+WHERE e.task_id = ?1
+  AND e.kind IN ('task.state_changed', 'task.claimed', 'stage_run.created', 'stage_run.admitted', 'stage_run.started',
                'stage_run.ended', 'gate.opened', 'gate.closed') -- enum: local
-ORDER BY seq
+  AND NOT EXISTS (SELECT 1 FROM events r
+                  WHERE r.causation_id = e.id AND r.causation_kind = 'event' AND r.kind = 'event.rejected')
+ORDER BY e.seq
 `
 
 type TaskTimelineEventsRow struct {
@@ -916,6 +921,7 @@ type TaskTimelineEventsRow struct {
 }
 
 // FR-71: run time vs wait time per stage run, from events only (the admit decision carries the wait split).
+// A rejected input stays in the log but changed nothing, so it is no timeline fact.
 func (q *Queries) TaskTimelineEvents(ctx context.Context, taskID sql.NullString) ([]TaskTimelineEventsRow, error) {
 	rows, err := q.db.QueryContext(ctx, taskTimelineEvents, taskID)
 	if err != nil {
