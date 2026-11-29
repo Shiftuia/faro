@@ -192,7 +192,6 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"run-manifest.research.json", "/stage_run/result_schema"},
 	{"run-manifest.research.json", "/stage_run/state"},
 	{"stage-run.research.json", "/invocations/0/kind"},
-	{"stage-run.research.json", "/lease/state"},
 	{"stage-run.research.json", "/route/source"},
 	{"stage-run.research.json", "/routing_key"},
 	{"stage-run.waiting-retry.json", "/state"},

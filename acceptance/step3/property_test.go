@@ -180,9 +180,14 @@ func (w *world) progress(r *rand.Rand) (task.Input, bool) {
 			return task.Input{}, false
 		}
 		opt := g.Options[r.IntN(len(g.Options))].ID
+		includeAmount := opt == "extend_budget"
+		if r.IntN(5) == 0 {
+			// Exercise the pairing rule with an offered option on an open gate.
+			includeAmount = !includeAmount
+		}
 		var ext *int
-		if opt == "extend_budget" {
-			ext = ptr(900) // the option needs its amount (README rule 1)
+		if includeAmount {
+			ext = ptr(900)
 		}
 		return w.answeredExt(g.ID, opt, pick(r, []contract.Actor{reviewer, maintainer}), ext), true
 	case contract.TaskStateRunning:

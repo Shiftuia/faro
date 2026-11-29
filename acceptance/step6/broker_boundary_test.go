@@ -180,7 +180,7 @@ func TestCancelWhileCapacityWaits(t *testing.T) {
 	must(t, err)
 	must(t, e.ReconcileCapacity(t.Context()))
 	want(t, capacity(t, f, run), "waiting")
-	request(t, f.handler(e), "/v1/tasks/"+string(task)+"/cancel", token, cancelBody("cancel-waiting"), 200, "")
+	request(t, f.handler(e), "/v1/tasks/"+string(task)+"/cancel", token, cancelBody("cancel-waiting-request"), 200, "")
 	stop := scalar[contract.UUID](t, f.peer, "SELECT id FROM outbox WHERE stage_run_id=? AND kind='stop_job' AND state='pending'", run)
 	_, err = e.ClaimCommandAttempt(t.Context(), string(stop), 0, epoch)
 	must(t, err)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/task"
+	"github.com/Shiftuia/faro/worktype"
 )
 
 // taskKinds are the inputs core/task applies (the column-owner table); opsKinds go to core/ops or the engine.
@@ -35,6 +36,41 @@ type fixture struct {
 }
 
 var unknownRun = uuid7(nsRunRnd, 1)
+
+func escalatedFixture(w *world) contract.UUID {
+	w.t.Helper()
+	parent := loadResearch(w.t).Decl
+	child := parent
+	child.Name = "follow-up"
+	child.Intake.Aliases = []contract.WorkTypeIntakeAliasesElem{}
+	parent.Edges = slices.Clone(parent.Edges)
+	for i, edge := range parent.Edges {
+		if edge.From == "execute" && edge.On == contract.StageOutcomeBlocked {
+			parent.Edges[i].To = contract.EdgeTo{Escalate: &contract.EscalateTarget{
+				WorkType: child.Name,
+				Reason:   "The findings require a follow-up investigation.",
+			}}
+		}
+	}
+	parent.TerminalOutcomes = []contract.OutcomeCode{contract.OutcomeCodeDelivered, contract.OutcomeCodeEscalated}
+	decls, err := worktype.Load(map[string][]byte{
+		"research.json":  mustJSON(w.t, parent),
+		"follow-up.json": mustJSON(w.t, child),
+	})
+	if err != nil {
+		w.t.Fatalf("load escalation declarations: %v", err)
+	}
+	i := slices.IndexFunc(decls, func(d worktype.Declaration) bool { return d.Ref.Name == parent.Name })
+	w.env.Graph = decls[i].Graph
+	in := w.submitted()
+	p := in.Payload.(contract.EventPayloadTaskSubmitted)
+	p.WorkType = decls[i].Ref
+	in.Payload = p
+	w.accept(in)
+	run := w.startExecute()
+	w.accept(w.endedOK(run, contract.StageOutcomeBlocked))
+	return run
+}
 
 func fixtures() []fixture {
 	execWaiting := func(w *world) contract.UUID {
@@ -110,6 +146,7 @@ func fixtures() []fixture {
 			return unknownRun
 		}},
 		{"cancelled-stopped", then(execWaiting, cancel)},
+		{"escalated", escalatedFixture},
 	}
 }
 
@@ -201,6 +238,7 @@ const (
 	blocked   = contract.TaskStateBlocked
 	done      = contract.TaskStateDone
 	cancelled = contract.TaskStateCancelled
+	escalated = contract.TaskStateEscalated
 
 	starting  = contract.StageRunStateStarting
 	rRunning  = contract.StageRunStateRunning
@@ -280,6 +318,8 @@ var table = withUnfenced(map[string]map[string]exp{
 		"ended-ok": U, "ended-failed": U, "ended-stopped": U, "lease-draining": U},
 	"cancelled-stopped": {"submitted": X, "cancelled": X, "claimed": X, "answered": X, "admitted": X, "started": X,
 		"ended-ok": X, "ended-failed": X, "ended-stopped": X, "lease-draining": S},
+	"escalated": {"submitted": X, "cancelled": X, "claimed": X, "answered": X, "admitted": X, "started": X,
+		"ended-ok": X, "ended-failed": X, "ended-stopped": X, "lease-draining": ok(escalated, succeeded, nil)},
 })
 
 // TestEveryPairIsClassified: every input kind of event.v1 is routed (task, ops or derived), every task-kind has a

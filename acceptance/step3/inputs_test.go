@@ -264,6 +264,11 @@ func (w *world) nextRev(run contract.UUID) (int, int) {
 func (w *world) toRunning() contract.UUID {
 	w.t.Helper()
 	w.accept(w.submitted())
+	return w.startExecute()
+}
+
+func (w *world) startExecute() contract.UUID {
+	w.t.Helper()
 	w.advance(time.Second)
 	w.accept(w.claimed("execute"))
 	r1 := w.last()

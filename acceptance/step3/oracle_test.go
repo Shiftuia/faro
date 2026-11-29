@@ -99,7 +99,7 @@ func isTerminalRun(s contract.StageRunState) bool {
 }
 
 func isTerminalTask(s contract.TaskState) bool {
-	return s == contract.TaskStateDone || s == contract.TaskStateCancelled
+	return s == contract.TaskStateDone || s == contract.TaskStateCancelled || s == contract.TaskStateEscalated
 }
 
 // allowedRunEdges is the stage-run lifecycle: the state a run may move to by one input.
