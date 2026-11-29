@@ -368,7 +368,7 @@ Each scenario has one owning step (see the delivery plan) and reruns integrated 
 - **R-1** Cancel during `limit` backoff: attempt 2 exists waiting with `retry_after = resets_at`; the cancel stops it at once (`stopped(cancel)`, no command), the task is `cancelled`, and nothing is admitted at `retry_after`.
 - **R-2** Cancel of a waiting `deliver`: `stopped(cancel)` at once, no `pending_intent`, no command, task `cancelled`; a later stale admit is refused, so no push.
 - **R-3** `hostres exec` exit 69 → `failed(spawn_error)`, never `lost`; lease released `abandoned`.
-- **R-4** Hostres DB restore (`410 cursor_unknown`): history reset (R-9), events re-read from `since=0`, deduplicated by `(host_id, event_id)`; `/health` shows the hostres checks passing at once and stays yellow while the `hostres_history_reset` alert is open (any open alert is yellow); Faro is green once that alert is cleared, which step 13 builds.
+- **R-4** Hostres DB restore (`410 cursor_unknown`): history reset (R-9), events re-read from `since=0`, deduplicated by `(host_id, event_id)`; `/health` stays yellow while the `hostres_history_reset` alert is open (any open alert is yellow); Faro is green once that alert is cleared (step 13) and no other check fails or alert is open. Ops rule: restore the broker DB only while Faro is stopped (K-10, K-11).
 - **R-5** One-shot hostres warnings: one `hostres.event_imported` and one notification each, no open alert, `hostres_warnings_24h` incremented.
 - **R-6** An unknown input kind: only `event.rejected {rejected_kind, schema_invalid}` is appended; no outbox row.
 - **R-7** Crash after the temp dir and `.faro-owner`, before `job.json`: attempt 2 reuses the dir; GC reclaims it after the run is terminal.
@@ -403,6 +403,22 @@ Each step is one implementation run preceded by a separate acceptance run (ADR 0
 
 ## Later phases and reserved ids
 Designed when each phase starts (NFR-23). Standing scope: Fabro is a source of ideas only, never forked; v2 is built directly, with no migration waves or shadow mode, while shuffler v1 stays parked and takes no work, so no capacity is reserved for external work. **Ф4:** `dev.repo`, `adr`, `report`; `codex` and `agy` runners (`agy` uses native `--json-schema` if its fixtures pass, else file mode); quota pools with `applies_to`, readings and cooldowns (a candidate needs every pool that applies to its model above reserve; `pool_id` is an opaque stable string from automation's usage collector; among eligible accounts the highest remaining weekly headroom wins, ties in config order); hold, drain, steer, typed comments, writable workspaces; deferred from Ф3: drafts and edits, dependencies, gate reminders, a Faro-facing SSE stream, `/v1/routing` and `/v1/gates`; the `dev.repo` pipeline enforces cross-family test author, implementer and reviewer, untouched `acceptance/` and a spec-and-tests gate, with tier presets (`mechanical`, `standard`, `critical`). Deploy keeps the three cases deferred from Ф3: a failed deploy retries, a newer deploy supersedes a stale one so it never downgrades production (`superseded`), and deploy plus verify run serially per target under the repo lease. Each repo's deploy entrypoint is idempotent per revision; self-deploy stops the daemon for a backup, migrate and verify window, starts only with zero active runs and is verified without a marker catch-22; a verified rollback ends `done(rolled_back)`. **Ф5:** `host.inspect`, `host.change`, `ops.deploy`; Hermes Kanban read-only import; HQ Agents tab moves wholly to `/v1`; Discord intake; migrations freeze. **Ф6:** `micro`, `dev.multi`, remote workers (Linux with hostres; macOS with Faro slots).
+
+
+### Ф4 work types (proposed, from the manual Ф3 process)
+Status per item: `implemented` / `planned` / `proposed` / `open`. Shared rules (proposed): roles bind to model families (test author ≠ code author ≠ reviewer family); executors never edit `acceptance/`; gate = `make check` ×N in a fresh worktree, all green; at most 2 review rounds, leftovers to Known defects; a finding class repeated in 2 consecutive rounds escalates to design review; non-blocking questions carry a default; briefs touching an external system name the port and the adapter.
+- `feature` (proposed): plan → tests → code → gate ×N → verify; red gate → code; verify fix → round 2.
+- `bugfix` (proposed): reproduce as a failing test → fix → gate → light verify; not reproducible → human gate.
+- `flake` (proposed): measure on main vs last tag → bisect → root cause → fix → `-count=20` + gate.
+- `design-review` (proposed): repeated findings → options, preferring removing a scenario to patching it → human decision → ADR + SPEC → `feature` with a fresh round budget.
+- `docs-change` (proposed): tag → author → doccheck + gate → cross-family review against the tag → round 2.
+- `research` (implemented, Ф3): result to the second brain and the research channel; human decision.
+- `release` (proposed): green main + realproc → annotated tag → one-line version bump → human apply ×2 → pilot checks → 24 h observation → phase decision.
+- `repo-bootstrap` (proposed): agent-docs layout, doccheck, archcheck and vocabulary test from day one.
+- `human-local` (proposed): orchestrator writes a self-contained Next item; human runs it; orchestrator gates and verifies.
+- `coupling-review` (proposed, periodic): dependency direction, vocabulary leaks, provider→client knowledge; findings become archcheck rules.
+
+Decisions (proposed unless marked): the orchestrator picks `work_type` at intake and Faro never guesses; a research stage exists only in types with unknowns; a task never changes type: `escalate(<type>)` ends it `escalated` and creates a linked child (`parent_task_id`) (planned, boundary step); run dirs are GC'd and deliverables are committed or typed results (implemented); gate actors come from config (planned, boundary step); auto-routing, which classifies free text into a work type from "use when" lines, `AGENTS.md` and `status.md` with a confirmation gate when unsure, is planned at the lowest priority, after ≥ 5 work types are in real use.
 
 Reserved requirement ids (not designed in Ф3):
 - **FR-4** Ф4: task dependency DAG with cycle rejection.
