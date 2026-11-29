@@ -114,10 +114,11 @@ func (b *lab) checkLookup(c *call, cmd contract.CommandRecord) {
 }
 func TestUnboundedSubmitReplay(t *testing.T) {
 	scenario(t, func(t *testing.T, b *lab) {
+		b.useCgroups()
 		b.start()
 		b.next(events)
 		cmd := b.prepare("ambiguous")
-		done := b.handle(cmd)
+		done := b.handleWithSlice(cmd, grantedSlice)
 		first := b.next(submit)
 		b.checkSubmit(first, cmd, old, secret)
 		outage := time.Now()
@@ -155,7 +156,7 @@ func TestUnboundedSubmitReplay(t *testing.T) {
 		b.unresolved(done)
 		poll := b.next(leasePath(50))
 		equal(t, b.service.WaitKind(*cmd.StageRunID), contract.WaitKindHostresQueued)
-		poll.json(t, 200, "lease", b.view(cmd, 50, old, "granted", 2))
+		poll.json(t, 200, "lease", b.cgroupGrant(cmd, 2, grantedSlice))
 		b.finished(done, "granted")
 		equal(t, b.service.WaitKind(*cmd.StageRunID), contract.WaitKind(""))
 		b.waitFor("outage alert cleared", func() bool {
@@ -274,7 +275,7 @@ func TestCancelDuringSubmit(t *testing.T) {
 		receipt["lease_id"], receipt["seq"], receipt["outcome"] = id(50), 47, "abandoned"
 		release.json(t, 200, "release-receipt", receipt)
 		b.finished(done, "released")
-		must(t, b.manifestAtHandoff(t.Context(), cmd))
+		must(t, b.manifestAtHandoff(t.Context(), cmd, "granted", ""))
 		b.noHandoff(start)
 		b.noLifecycle(cmd)
 	})
@@ -313,6 +314,7 @@ func TestIntentCommitPrecedesSubmit(t *testing.T) {
 
 func TestRotationDuringOutstandingSubmit(t *testing.T) {
 	scenario(t, func(t *testing.T, b *lab) {
+		b.useCgroups()
 		b.ttl = 12
 		b.start()
 		b.next(events)
@@ -323,16 +325,19 @@ func TestRotationDuringOutstandingSubmit(t *testing.T) {
 		// Another recovery has already stored the terminal view. Only an active
 		// submit can now keep this session while the heartbeat replaces its file entry.
 		b.seedView(cmd, 50, "expired", 0, 7)
+		ref := contract.HostresLeaseRef{SessionID: contract.UUID(old), RequestID: string(cmd.ID), LeaseID: contract.UUID(id(50)), Seq: 47}
+		writeLeaseRef(t, cmd, ref)
+		before := string(read(t, runDir(cmd)+"/lease.json"))
 		exec(t, b.peer, "UPDATE stage_runs SET state='failed',ended_at=?,failure_class='lease_lost' WHERE id=?", stamp, *cmd.StageRunID)
 		b.ended = true
 		b.waitFor("rotation", func() bool { return b.opens == 2 && b.sessions(t).Current.ID == fresh })
-		if late.req.Context().Err() == nil {
-			equal(t, slices.Contains(b.sessions(t).Retiring, session{old, secret}), true)
-		}
-		late.json(t, 200, "lease", b.view(cmd, 50, old, "granted", 2))
+		must(t, late.req.Context().Err())
+		equal(t, slices.Contains(b.sessions(t).Retiring, session{old, secret}), true)
+		late.json(t, 200, "lease", b.cgroupGrant(cmd, 2, grantedSlice))
 		b.pump()
 		equal(t, b.projection(cmd), "expired/7")
 		equal(t, b.sessions(t).Current, session{fresh, nextSecret})
+		equal(t, string(read(t, runDir(cmd)+"/lease.json")), before)
 		b.waitFor("retirement after submit completes", func() bool { return !slices.Contains(b.sessions(t).Retiring, session{old, secret}) })
 		b.noHandoff(done)
 	})
@@ -407,7 +412,7 @@ func TestSubmitOutcomes(t *testing.T) {
 					b.finished(done, "rejected")
 					equal(t, b.count(submit), 1)
 					equal(t, value[int](t, b.peer, "SELECT count(*) FROM alerts WHERE kind='hostres_contract'"), 1)
-					equal(t, value[int](t, b.peer, "SELECT hostres_request_id IS NULL OR coalesce(json_extract(lease_json,'$.state')='rejected',0) FROM stage_runs WHERE id=?", *cmd.StageRunID), 1)
+					b.hasRejectionEvidence(cmd)
 				case "restart-current":
 					// Broker accepted K but the process died before it received the reply.
 					b.stop()

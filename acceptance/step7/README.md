@@ -40,7 +40,19 @@ func (*Manager) WaitKind(run contract.UUID) contract.WaitKind
 
 `Handle` returns the lease outcome for a claimed attempt. A start returns `granted`, `terminal` (including draining), or `rejected`. A stop can return `released` after an acknowledged abandoned release or `absent` after confirmed absence. An interrupted start must yield control without a grant. The fixture reads `lease.json` at the worker handoff. The worker owns `stage_run.started` and `stage_run.ended` and confirms unit inactivity and settlement before ending a run. `WaitKind` exposes the current broker wait, with an empty value once it clears.
 
-The cursor advance must fence on the previously observed instance and store the incoming event's instance and sequence together. On HEAD, `AdvanceHostresCursor` compares the instance but updates only the sequence and timestamp. The normal-restart test exercises the required behavior without a 410 or history reset.
+The cursor advance must fence on the previously observed instance and sequence and store the incoming pair together. The normal-restart test exercises a valid instance change without a 410 or history reset.
+
+## Review 0030 regressions
+
+| Finding | Interleaving and expected result |
+|---|---|
+| 1 | A queued start receives a cgroup grant from its watcher. Read the exact slice from `lease.json` at handoff. Hold a submit reply while a rescan accepts a grant or a heartbeat rotates the session. Deliver the late grant and check that it cannot replace the accepted reference. Hold the lookup of an ended run after the status response, change either half of the stored session and lease pair, and check that neither release is sent. |
+| 2 | Restart with a recorded grant after the session TTL, during a pending rescan, or with a grant from an older history. Hold the first heartbeat or the read of the lease and verify that recovery uses only a grant from the current session and history. Hold alert clearance and commit cancellation before it returns. The start must yield without a grant. |
+| 3 | Hold a release response across a committed reset and a completed baseline that sees the lease still granted. The late `404` must leave the stop pending until the restored holding is settled. |
+| 4 | Fail the baseline GET with `401`, refuse release of an ended run's restored holding, or remove the owner's secret. Verify that the contract alert is raised and the durable rescan remains pending until a confirmed disposition. Restore the missing secret on restart. |
+| 5 | Hold contract-alert recording after a valid `422 lease_rejected` and restart across session rotation. Require the original intent or a stored rejected view and forbid replay in the new session without old-session proof. Malformed 4xx bodies and decoded errors with mismatched HTTP statuses must leave absence and tombstones unconfirmed. |
+| 6 | Fail watcher GETs past the alert threshold while a start stays queued. The per-run wait becomes `hostres_unavailable` and the outage alert opens. A successful read of the same queued revision clears the alert and restores the queued wait before handoff. |
+| 7 | Hold an SSE reply opened from A/2 while a competing writer advances to A/3. Deliver B/4 and verify that neither cursor field changes and no warning import or notification is committed. |
 
 ## Verification on 544fa09
 

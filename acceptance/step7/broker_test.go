@@ -140,10 +140,13 @@ func scenario(t *testing.T, fn func(*testing.T, *lab)) {
 	})
 }
 func (b *lab) start() {
+	b.startWithState(b.engine)
+}
+func (b *lab) startWithState(state leases.State) {
 	b.t.Helper()
 	b.ctx, b.cancel = context.WithCancel(b.t.Context())
 	b.done = make(chan error, 1)
-	b.service = leases.New(b.engine, b.cfg, roundTrip(b.exchange))
+	b.service = leases.New(state, b.cfg, roundTrip(b.exchange))
 	go func() { b.done <- b.service.Run(b.ctx) }()
 }
 func (b *lab) stop() {
@@ -358,6 +361,10 @@ type handled struct {
 }
 
 func (b *lab) handle(c contract.CommandRecord) <-chan handled {
+	return b.handleWithSlice(c, "")
+}
+
+func (b *lab) handleWithSlice(c contract.CommandRecord, slice string) <-chan handled {
 	b.t.Helper()
 	done := make(chan handled, 1)
 	ctx, svc := b.ctx, b.service
@@ -365,13 +372,13 @@ func (b *lab) handle(c contract.CommandRecord) <-chan handled {
 	go func() {
 		outcome, err := svc.Handle(ctx, c, attempt)
 		if err == nil && c.Kind == contract.CommandKindStartJob && (outcome == "granted" || outcome == "terminal") {
-			err = b.manifestAtHandoff(ctx, c)
+			err = b.manifestAtHandoff(ctx, c, outcome, slice)
 		}
 		done <- handled{outcome, err}
 	}()
 	return done
 }
-func (b *lab) manifestAtHandoff(ctx context.Context, c contract.CommandRecord) error {
+func (b *lab) manifestAtHandoff(ctx context.Context, c contract.CommandRecord, outcome leases.Outcome, slice string) error {
 	raw, err := os.ReadFile(runDir(c) + "/lease.json")
 	if err != nil {
 		return err
@@ -386,6 +393,9 @@ func (b *lab) manifestAtHandoff(ctx context.Context, c contract.CommandRecord) e
 	}
 	if ref.SessionID != sid || ref.RequestID != string(c.ID) || ref.LeaseID != contract.UUID(id(50)) || ref.Seq != 47 {
 		return fmt.Errorf("incorrect lease.json at handoff: %s", raw)
+	}
+	if outcome == "granted" && slice != "" && (ref.Slice == nil || string(*ref.Slice) != slice) {
+		return fmt.Errorf("lease.json at handoff has %s, want cgroup slice %q", raw, slice)
 	}
 	return nil
 }

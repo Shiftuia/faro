@@ -82,7 +82,7 @@ func TestSubscriberFencesAndRollback(t *testing.T) {
 				case "instance":
 					exec(t, b.peer, "UPDATE hostres_cursor SET instance_id=? WHERE host_id=?", id(81), host)
 				case "seq":
-					exec(t, b.peer, "UPDATE hostres_cursor SET seq=9 WHERE host_id=?", host)
+					exec(t, b.peer, "UPDATE hostres_cursor SET seq=3 WHERE host_id=?", host)
 				case "cursor-abort":
 					exec(t, b.peer, "CREATE TRIGGER break_import BEFORE UPDATE OF seq ON hostres_cursor BEGIN SELECT RAISE(ABORT,'injected cursor failure'); END")
 				case "notification-abort":
@@ -90,13 +90,23 @@ func TestSubscriberFencesAndRollback(t *testing.T) {
  BEGIN SELECT RAISE(ABORT,'injected notification failure'); END`)
 				}
 				before := b.cursor()
-				stream.stream(t, warning(3))
+				frame := warning(3)
+				if race == "seq" {
+					// A/2 opened the stream, another writer committed A/3, and the
+					// stale stream delivers B/4. Neither half of A/3 may move.
+					frame = warning(4)
+					frame["instance_id"] = id(82)
+				}
+				stream.stream(t, frame)
 				b.pump()
 				equal(t, b.cursor(), before)
 				equal(t, b.imports(), 0)
 				equal(t, b.notifications(), 0)
 				if race == "instance" {
 					equal(t, value[string](t, b.peer, "SELECT instance_id FROM hostres_cursor"), id(81))
+				}
+				if race == "seq" {
+					equal(t, value[string](t, b.peer, "SELECT instance_id FROM hostres_cursor"), instance)
 				}
 				if race == "notification-abort" || race == "cursor-abort" {
 					b.stop()
