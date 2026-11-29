@@ -3,11 +3,12 @@
 Update this file in the commit that changes the state; history lives in git. Steps, gates and scenario owners are the delivery plan in `docs/SPEC.md`; steps 1 and 3–7 have landed on `main`.
 
 ## Next
-1. **Step 8 `0008-worker`** (needs H4): first close K-10 and K-11, then the worker, spawn mutex, D-Bus job reconciliation, `hostres exec`, workspaces and manifests. Tests by Codex, code by another family.
-2. **Step 2 `0002-spikes`**: Claude CLI fixtures and the user-unit sandbox spike; needs nothing and can run in parallel at any time.
-3. **Steps 9–14** in plan order: 9 `0009-claude-runner` (after 2 and 8), 10 `0010-permissions-realproc` (H5), 11 `0011-vault` (after 8), 12 `0012-read-api-cli` (after 6; read `TaskTotals.running_s` once per task and guard huge `cost_usd` exponents, X-18), 13 `0013-ops` (after 7 and 12; clears `hostres_contract` and `hostres_history_reset`, closes K-2), 14 `0014-killmatrix` (H5).
-4. **Ф3 exit:** the read-only HQ tasks panel (HQ repo, after step 12) and 10 real `research` tasks (after step 14).
-5. **Unassigned:** daemon wiring (process lock, startup order, applying config, listeners, Unix-socket peer auth); nightly native Go fuzzing of decoders, config and core transitions once Dima schedules it.
+1. **Step 7 slots-daemon run** (H3 is done upstream): S-16 gives Faro step 7 fake and slots tests, and only the fake-transport half has run. Run L-8, R-9 and the step-7 submit, lookup and watcher paths against the H3 slots daemon (`hostres` at the pin) before step 8 relies on them.
+2. **Step 8 `0008-worker`** (needs H4): first close K-10 and K-11, then the worker, spawn mutex, D-Bus job reconciliation, `hostres exec`, workspaces and manifests. Tests by Codex, code by another family.
+3. **Step 2 `0002-spikes`**: Claude CLI fixtures and the user-unit sandbox spike; needs nothing and can run in parallel at any time.
+4. **Steps 9–14** in plan order: 9 `0009-claude-runner` (after 2 and 8), 10 `0010-permissions-realproc` (H5), 11 `0011-vault` (after 8), 12 `0012-read-api-cli` (after 6; read `TaskTotals.running_s` once per task and guard huge `cost_usd` exponents, X-18), 13 `0013-ops` (after 7 and 12; clears `hostres_contract` and `hostres_history_reset`, closes K-2), 14 `0014-killmatrix` (H5).
+5. **Ф3 exit:** the read-only HQ tasks panel (HQ repo, after step 12) and 10 real `research` tasks (after step 14).
+6. **Unassigned:** daemon wiring (process lock, startup order, applying config, listeners, Unix-socket peer auth); nightly native Go fuzzing of decoders, config and core transitions once Dima schedules it.
 
 ## Known defects
 Accepted and not yet fixed. A fix that changes `acceptance/` needs a separate acceptance run. Rare failures handled generically are in the failure-triage skill (`.agents/skills/failure-triage/SKILL.md`).
@@ -16,6 +17,7 @@ Accepted and not yet fixed. A fix that changes `acceptance/` needs a separate ac
 - **K-10** (major): abandoned credentials can still be sent after a reset in the HTTP/1 window between `GotConn` and the write (`leases/sessions.go:104`), which can leak one lease until the old session's TTL expires. Fix: close admission, cancel and drain the admitted sends, then commit the reset; test with a real transport paused at `httptrace.GotConn`. Source: review 0033.
 - **K-11** (major): an equal-revision reply carrying a conflicting state from another broker instance is dropped as a duplicate, so the run sticks in `starting` (`leases/watch.go:83`, `engine/hostres.go:192`). Fix: check the instance before deduplication and take the rollback path. Source: review 0033. K-10 and K-11 both need a hostres restore while Faro runs.
 - **K-12** (minor, docs): comments in `db/migrations/0001_init.sql` still cite retired document sections and decision ids. They stay because the file's bytes feed the schema fingerprint (ADR 0009); rewrite them with the next real schema change.
+- **K-13** (minor): a lower-`rev` reply is labelled and judged by `/v1/health` samples taken just before each read (`leases/project.go:26`) and just after that reply (`leases/watch.go:87`), not by the instance that answered. A broker restart between a sample and its read can make a stale answer from the old instance look like a rollback and reset the history needlessly (one ladder retry per affected run); it never hides a rollback, because a later sample never names an earlier instance. Fix, if it matters: have hostres name its instance in the lease view. Source: docs layout review, round 2.
 
 ## Not verified
 `make check` exercises runtime behaviour only against temporary SQLite databases and git repositories, injected clocks and hand-built reports. No test has the `realproc` build tag, and the only `main` packages are the code generator and `tools/doccheck`.
@@ -25,7 +27,7 @@ Accepted and not yet fixed. A fix that changes `acceptance/` needs a separate ac
 | Daemon wiring: process lock, startup order, applying config (`config.applied`), listeners, Unix-socket peer auth | start the daemon with a real config; an authenticated `POST /v1/tasks` on its listener reaches admission | unassigned |
 | Real host config and agent-skills repository (tests use temporary fixtures) | daemon start loads the real TOML and the pinned role commit | load: unassigned; skill availability: steps 8–9 |
 | Restart and `kill -9` recovery (startup requeue and stale-report fencing run only in-process) | G-1a–G-1d, G-1g–G-1i, G-2, G-2b–G-2e, G-2g with real processes | step 8; integrated in step 14 |
-| hostres integration against a real broker (step 7 runs against a fake transport) | L-8 and R-9 against the H3 daemon; `hostres exec` and lease loss (L-1–L-3b, L-5–L-7, R-3) with H4; a host run with H5 | steps 8, 10, 14 |
+| hostres integration against a real broker (step 7 runs against a fake transport) | L-8 and R-9 against the H3 slots daemon; `hostres exec` and lease loss (L-1–L-3b, L-5–L-7, R-3) with H4; a host run with H5 | step 7 (slots daemon, Next 1); steps 8, 10, 14 |
 | Worker and systemd lifecycle: transient units, spawn mutex, D-Bus job reconciliation, run-dir files, workspaces, manifests (not built) | step 8 scenarios, then `go test -tags realproc ./...` on the host | steps 8, 10 |
 | Claude runner: CLI flags, structured output, repair turn, limit classification, watchdogs, transcript pointer | recorded CLI fixtures and the sandbox spike; L-4 | steps 2, 9 |
 | `realproc` gates: permissions, sandbox or fallback, docker shim, read-only checks (FR-58) | every `realproc` check passes on the real host | step 10 |
