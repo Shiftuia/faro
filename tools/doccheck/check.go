@@ -459,18 +459,17 @@ func fenceScan(text string) ([]string, int) {
 	var marker byte
 	n, open := 0, 0
 	for i, l := range lines {
-		switch {
-		case open == 0:
+		if open == 0 {
 			if m, k, ok := fenceOpen(l); ok {
 				marker, n, open = m, k, i+1
 				lines[i] = ""
 			}
-		default:
-			if fenceCloses(l, marker, n) {
-				open = 0
-			}
-			lines[i] = ""
+			continue
 		}
+		if fenceCloses(l, marker, n) {
+			open = 0
+		}
+		lines[i] = ""
 	}
 	return lines, open
 }
