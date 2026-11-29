@@ -54,7 +54,8 @@ func (idx startupIndex) roleConflict(role, workType string) string {
 }
 
 // CheckStartup verifies inside tx that every non-terminal task references only
-// configured roles (compatible with its work type) and repos, and that every
+// configured roles (compatible with its work type) and repos, that every queued
+// task's pinned execute role is still configured, and that every
 // non-terminal execute run has a configured, compatible effective role and, when
 // admitted or route-pinned, an enabled account (FR-26, D-123, D-125). Delivery
 // runs have neither a role nor a route.
@@ -82,7 +83,7 @@ func CheckStartup(ctx context.Context, tx *sql.Tx, cfg contract.Config) error {
 
 func checkActiveTasks(ctx context.Context, tx *sql.Tx, idx startupIndex) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT t.id, t.role, t.spec_json, w.name
+		SELECT t.id, t.state, t.role, t.spec_json, w.name, w.declaration_json
 		FROM tasks t
 		JOIN work_types w ON w.sha256 = t.work_type_sha256
 		WHERE t.state IN ('queued', 'running', 'blocked')
@@ -94,13 +95,19 @@ func checkActiveTasks(ctx context.Context, tx *sql.Tx, idx startupIndex) ([]stri
 
 	var conflicts []string
 	for rows.Next() {
-		var taskID, specJSON, workType string
+		var taskID, state, specJSON, workType, declJSON string
 		var role sql.NullString
-		if err := rows.Scan(&taskID, &role, &specJSON, &workType); err != nil {
+		if err := rows.Scan(&taskID, &state, &role, &specJSON, &workType, &declJSON); err != nil {
 			return nil, fmt.Errorf("store: scan active task: %w", err)
 		}
 		if role.Valid && role.String != "" {
 			if msg := idx.roleConflict(role.String, workType); msg != "" {
+				conflicts = append(conflicts, fmt.Sprintf("task %s %s", taskID, msg))
+			}
+		}
+		// A queued task has no run yet: its claim takes the role from the pinned declaration.
+		if state == string(contract.TaskStateQueued) {
+			for _, msg := range idx.pinnedRoleConflicts(declJSON, role.String, workType) {
 				conflicts = append(conflicts, fmt.Sprintf("task %s %s", taskID, msg))
 			}
 		}
@@ -135,6 +142,33 @@ func checkActiveTasks(ctx context.Context, tx *sql.Tx, idx startupIndex) ([]stri
 		return nil, fmt.Errorf("store: iterate active tasks: %w", err)
 	}
 	return conflicts, nil
+}
+
+// pinnedRoleConflicts checks the effective role of every execute stage of a pinned
+// declaration: the task's role where the stage allows an override, else the
+// stage's own role.
+func (idx startupIndex) pinnedRoleConflicts(declJSON, taskRole, workType string) []string {
+	var decl contract.WorkType
+	if err := json.Unmarshal([]byte(declJSON), &decl); err != nil {
+		return []string{fmt.Sprintf("has an unreadable pinned declaration: %v", err)}
+	}
+	var conflicts []string
+	for _, stage := range decl.Stages {
+		if stage.Kind != contract.StageKindExecute {
+			continue
+		}
+		var role string
+		if stage.Role != nil {
+			role = string(*stage.Role)
+		}
+		if stage.RoleOverride && taskRole != "" {
+			role = taskRole
+		}
+		if msg := idx.roleConflict(role, workType); msg != "" {
+			conflicts = append(conflicts, fmt.Sprintf("pinned stage %s %s", stage.ID, msg))
+		}
+	}
+	return conflicts
 }
 
 type activeRunRow struct {

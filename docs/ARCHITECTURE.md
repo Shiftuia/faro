@@ -14,10 +14,10 @@ Ports-and-adapters layout with a pure core. `go-arch-lint` enforces package edge
 | `contract/decode` | Strict draft 2020-12 decoder, 52-key registry, embedded compiled schemas | `contract`, `github.com/Shiftuia/hostres/contractv1`, `jsonschema/v6` |
 | `core/task`, `core/ops`, `core/queue`, `core/graph` | Pure aggregate `Apply` (task/runs/gates; switches/alerts/maintenance), unified `Evaluate`, stage-graph evaluation | `contract`, lower `core/*` |
 | `worktype` | Byte-only declaration loader, cross-file alias checks, RFC 8785 canonical JSON SHA-256 | `contract`, `contract/decode`, `core/graph` |
-| `engine` | Single write loop, `IDSource`, injected clock, deadline wake-up, generation fencing | `core/*`, `store`, `notify`, `contract`, `clock` |
+| `engine` | Single write loop, `IDSource`, injected clock, deadline wake-up, generation fencing | `core/*`, `store`, `notify`, `contract`, `contract/decode`, `clock` |
 | `store` | DDL (`goose`), `sqlc` queries, `store.ReadTx`, `store.CanonicalTS`, outbox | `contract` |
 | `dispatch` | Executes outbox commands, manages per-run cancel contexts, submits result inputs | `contract`, `store` (outbox API), `worker`, `notifyout` |
-| `api` | CLI verbs, HTTP `/v1` handlers (Unix socket peer + token auth) | `contract`, `engine` (submit), `store` (read), `core/queue` (read waits) |
+| `api` | CLI verbs, HTTP `/v1` handlers (Unix socket peer + token auth) | `contract`, `contract/decode`, `worktype` (canonical intake hash), `engine` (submit), `store` (read), `core/queue` (read waits) |
 | `notify` | Pure `For(input, derived) []Command` | `contract` |
 | `worker` | Executes one `job.v1`: `Recover`, `Prepare`, `Run`, `Attach`, `Stop`, `Collect`, `StageAdapter` | `runner`, `workspace`, `roles`, `leases`, `vault`, `contract` |
 | `runner` | `claude` adapter: argv, stream decode, repair turn, terminal classification | `contract`, `clock`, `sysexec` |
@@ -28,7 +28,7 @@ Ports-and-adapters layout with a pure core. `go-arch-lint` enforces package edge
 | `notifyout` | Discord adapter | `contract` |
 | `gitx`, `sysexec`, `clock` | Subprocess/time primitives, every call with explicit config timeout | stdlib only |
 
-Nothing imports `cmd/faro`. Only `engine` writes through `store` (including persisting submit intents on `stage_runs` for `worker`/`leases` via the single-writer loop). Edge packages obey the table strictly: `api` imports `engine` (write submit), `store` (read), and pure `core/queue` (read-side waits); `dispatch` imports `store` (outbox API), `worker`, and `notifyout` (submitting results via an engine callback). Worker and external adapters (`runner`, `roles`, `workspace`, `vault`, `leases`, `notifyout`) never import `core/*`, `engine`, or one another—`worker` alone composes its adapters, and `health` reads `store` and `leases`.
+Nothing imports `cmd/faro`. Only `engine` writes through `store` (including persisting submit intents on `stage_runs` for `worker`/`leases` via the single-writer loop). Edge packages obey the table strictly: `api` imports `engine` (write submit), `worktype` and `contract/decode` (request validation and hashing), `store` (read), and pure `core/queue` (read-side waits); `dispatch` imports `store` (outbox API), `worker`, and `notifyout` (submitting results via an engine callback). Worker and external adapters (`runner`, `roles`, `workspace`, `vault`, `leases`, `notifyout`) never import `core/*`, `engine`, or one another—`worker` alone composes its adapters, and `health` reads `store` and `leases`.
 
 ### Pure core interface and event separation
 ```go
@@ -79,7 +79,7 @@ JSON Schema draft 2020-12 in `contracts/` is the single source of truth (15 Ф3 
 
 ## 3. SQLite ownership, transactions, exact values, event log, and outbox
 
-SQLite runs in WAL mode with `STRICT` tables; `faro serve` holds an exclusive lock file so only `engine` writes (NFR-9). Schema: `db/migrations/0001_init.sql` (10 tables, one `goose` migration for Ф3). Queries: `db/queries/queue.sql` (20 queries) and `db/queries/read_api.sql` (18 queries) — **38** `sqlc` queries total.
+SQLite runs in WAL mode with `STRICT` tables; `faro serve` holds an exclusive lock file so only `engine` writes (NFR-9). Schema: `db/migrations/0001_init.sql` (10 tables, one `goose` migration for Ф3). Queries: `db/queries/queue.sql` (20 queries), `db/queries/read_api.sql` (18 queries) and the step-6 writer queries in `db/queries/write.sql` (18) — **56** `sqlc` queries total.
 
 ### Tables (10) and single-owner column groups
 Not tables: config (repos, accounts, roles) lives in memory recorded via `config.applied`; agent slots, account concurrency, and the vault repo lease are derived from active `stage_runs` (repo lease = two columns + partial unique index `stage_runs_repo_lease`); deadlines live on owners; workspaces are `stage_runs.workspace_path`.

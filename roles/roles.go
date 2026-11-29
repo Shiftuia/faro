@@ -235,7 +235,8 @@ func readGitBlob(ctx context.Context, repo, commit, repoPath string) ([]byte, er
 }
 
 func runGit(ctx context.Context, repo string, args ...string) ([]byte, error) {
-	fullArgs := append([]string{"-c", "core.hooksPath=/dev/null"}, args...)
+	// Replacement refs would substitute other bytes under a pinned SHA.
+	fullArgs := append([]string{"--no-replace-objects", "-c", "core.hooksPath=/dev/null"}, args...)
 	cmd := osexec.CommandContext(ctx, "git", fullArgs...)
 	cmd.Dir = repo
 	cmd.Env = isolatedGitEnv(os.Environ())

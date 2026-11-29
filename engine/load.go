@@ -1,0 +1,481 @@
+package engine
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/contract/decode"
+	"github.com/Shiftuia/faro/core/graph"
+	"github.com/Shiftuia/faro/core/ops"
+	"github.com/Shiftuia/faro/core/queue"
+	"github.com/Shiftuia/faro/core/task"
+	"github.com/Shiftuia/faro/store"
+)
+
+// Bounds that select every switch row: all pause history, or only the active rows.
+const (
+	allSwitchHistory   = "0001-01-01T00:00:00Z"
+	activeSwitchesOnly = "9999-12-31T23:59:59.999999999Z"
+)
+
+// writer is the view of one writer transaction.
+type writer struct {
+	e *Engine
+	q *store.Queries
+}
+
+func (e *Engine) writer(db store.DBTX) *writer { return &writer{e: e, q: store.New(db)} }
+
+// declaration is a pinned work type with its stage graph.
+type declaration struct {
+	decl  contract.WorkType
+	graph *graph.Graph
+}
+
+// aggregate is a loaded task aggregate. A zero state means the task does not exist.
+type aggregate struct {
+	state      task.State
+	graph      *graph.Graph
+	enqueuedAt string
+}
+
+// decodeStored strictly decodes a stored or reported document, failing closed.
+func decodeStored[T any](schema string, raw []byte) (T, error) {
+	var zero T
+	v, err := decode.Decode(schema, raw)
+	if err != nil {
+		return zero, fmt.Errorf("engine: %s: %w", schema, err)
+	}
+	typed, ok := v.(*T)
+	if !ok {
+		return zero, errors.New("engine: " + schema + ": unexpected decoded type")
+	}
+	return *typed, nil
+}
+
+func (w *writer) declaration(ctx context.Context, sha string) (declaration, error) {
+	raw, err := w.q.WorkTypeBySHA(ctx, sha)
+	if err != nil {
+		return declaration{}, fmt.Errorf("engine: work type %s: %w", sha, err)
+	}
+	decl, err := decodeStored[contract.WorkType]("faro/work-type.v1", []byte(raw))
+	if err != nil {
+		return declaration{}, err
+	}
+	g, err := graph.New(decl)
+	if err != nil {
+		return declaration{}, fmt.Errorf("engine: work type %s: %w", sha, err)
+	}
+	return declaration{decl: decl, graph: g}, nil
+}
+
+func (w *writer) loadTask(ctx context.Context, id string) (aggregate, error) {
+	row, err := w.q.GetTask(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return aggregate{}, nil
+	}
+	if err != nil {
+		return aggregate{}, fmt.Errorf("engine: task %s: %w", id, err)
+	}
+	decl, err := w.declaration(ctx, row.WorkTypeSha256)
+	if err != nil {
+		return aggregate{}, err
+	}
+	spec, err := decodeStored[contract.TaskSpec]("faro/task-spec.v1", []byte(row.SpecJson))
+	if err != nil {
+		return aggregate{}, err
+	}
+	record := contract.TaskRecord{
+		ID:   contract.UUID(row.ID),
+		Seq:  contract.Seq(row.Seq),
+		Spec: spec,
+		WorkType: contract.WorkTypeRef{
+			Name:    contract.Key(row.WorkTypeName),
+			SHA256:  contract.SHA256(row.WorkTypeSha256),
+			Version: int(row.WorkTypeVersion),
+		},
+		SubmitSHA256:           contract.SHA256(row.SubmitSha256),
+		Source:                 contract.Actor{Kind: contract.ActorKind(row.SourceKind), ID: row.SourceID},
+		State:                  contract.TaskState(row.State),
+		EffectivePriorityClass: contract.PriorityClass(row.PriorityClass),
+		CurrentStage:           optional[contract.Key](row.CurrentStage),
+		PendingIntent:          optional[contract.PendingIntent](row.PendingIntent),
+		CreatedAt:              contract.Timestamp(row.CreatedAt),
+		UpdatedAt:              contract.Timestamp(row.UpdatedAt),
+		ClosedAt:               optional[contract.Timestamp](row.ClosedAt),
+	}
+	if row.OutcomeJson.Valid {
+		var outcome contract.Outcome
+		if err := json.Unmarshal([]byte(row.OutcomeJson.String), &outcome); err != nil {
+			return aggregate{}, fmt.Errorf("engine: task %s outcome: %w", id, err)
+		}
+		record.Outcome = &outcome
+	}
+	runs, err := w.loadRuns(ctx, id)
+	if err != nil {
+		return aggregate{}, err
+	}
+	gates, err := w.loadGates(ctx, id)
+	if err != nil {
+		return aggregate{}, err
+	}
+	return aggregate{
+		state: task.State{
+			Task:  &task.Task{Record: record, EnqueueSeq: contract.Seq(row.EnqueueSeq)},
+			Runs:  runs,
+			Gates: gates,
+		},
+		graph:      decl.graph,
+		enqueuedAt: row.EnqueuedAt,
+	}, nil
+}
+
+func (w *writer) loadRuns(ctx context.Context, taskID string) ([]task.Run, error) {
+	rows, err := w.q.TaskStageRuns(ctx, taskID)
+	if err != nil {
+		return nil, fmt.Errorf("engine: stage runs of %s: %w", taskID, err)
+	}
+	invocations, err := w.q.TaskInvocations(ctx, taskID)
+	if err != nil {
+		return nil, fmt.Errorf("engine: invocations of %s: %w", taskID, err)
+	}
+	var runs []task.Run
+	for _, r := range rows {
+		rec := contract.StageRunRecord{
+			ID:                    contract.UUID(r.ID),
+			TaskID:                contract.UUID(r.TaskID),
+			Stage:                 contract.Key(r.Stage),
+			Kind:                  contract.StageKind(r.Kind),
+			Attempt:               int(r.Attempt),
+			State:                 contract.StageRunState(r.State),
+			RetryAfter:            optional[contract.Timestamp](r.RetryAfter),
+			FailureClass:          optional[contract.FailureClass](r.FailureClass),
+			FailureSignature:      optional[contract.SHA256](r.FailureSignature),
+			StopCause:             optional[contract.StopCause](r.StopCause),
+			Role:                  optional[contract.Key](r.Role),
+			PromptSHA256:          optional[contract.SHA256](r.PromptSha256),
+			AgentSkillsCommit:     optional[contract.GitSHA](r.AgentSkillsCommit),
+			SessionID:             optional[string](r.SessionID),
+			CLIVersion:            optional[string](r.CliVersion),
+			CLIVersionUntested:    r.CliVersionUntested == 1,
+			Unit:                  optional[string](r.Unit),
+			RunDir:                optional[contract.RelPath](r.RunDir),
+			WorkspacePath:         optional[contract.AbsPath](r.WorkspacePath),
+			TempDir:               optional[contract.AbsPath](r.TempDir),
+			RepoLeaseFencingToken: optionalInt[contract.Seq](r.RepoLeaseFencingToken),
+			ResumedFrom:           optional[contract.UUID](r.ResumedFrom),
+			CreatedAt:             contract.Timestamp(r.CreatedAt),
+			StartedAt:             optional[contract.Timestamp](r.StartedAt),
+			EndedAt:               optional[contract.Timestamp](r.EndedAt),
+			RunningS:              int(r.RunningS),
+			ResultSchema:          optional[contract.OutputContract](r.ResultSchema),
+			RoutingKey:            optional[contract.StageOutcome](r.RoutingKey),
+			TreeSHA:               optional[contract.GitSHA](r.TreeSha),
+			Invocations:           []contract.Invocation{},
+		}
+		if r.AccountID.Valid {
+			rec.Route = &contract.Route{
+				AccountID: contract.Key(r.AccountID.String),
+				CLI:       contract.CLI(r.ResolvedCli.String),
+				Model:     contract.Key(r.ResolvedModel.String),
+				Effort:    contract.Effort(r.ResolvedEffort.String),
+				Source:    contract.RouteSource(r.RouteSource.String),
+			}
+		}
+		if r.HostresLeaseID.Valid && r.HostresLeaseSeq.Valid {
+			rec.HostresLease = &contract.HostresLeaseRef{
+				LeaseID:   contract.UUID(r.HostresLeaseID.String),
+				SessionID: contract.UUID(r.HostresSessionID.String),
+				RequestID: r.HostresRequestID.String,
+				Seq:       contract.Seq(r.HostresLeaseSeq.Int64),
+				Slice:     optional[string](r.HostresSlice),
+			}
+		}
+		if r.LeaseJson.Valid {
+			lease, err := decodeStored[contract.HostresLease]("faro/common.v1#/$defs/hostres_lease", []byte(r.LeaseJson.String))
+			if err != nil {
+				return nil, err
+			}
+			rec.Lease = &lease
+		}
+		if r.TranscriptPath.Valid {
+			rec.Transcript = &contract.TranscriptRef{
+				Path:        contract.AbsPath(r.TranscriptPath.String),
+				SHA256:      contract.SHA256(r.TranscriptSha256.String),
+				Bytes:       int(r.TranscriptBytes.Int64),
+				OffsetStart: int(r.TranscriptOffsetStart.Int64),
+				OffsetEnd:   int(r.TranscriptOffsetEnd.Int64),
+			}
+		}
+		if r.ResultJson.Valid {
+			var body contract.StageRunRecordResult
+			dec := json.NewDecoder(strings.NewReader(r.ResultJson.String))
+			dec.UseNumber()
+			if err := dec.Decode(&body); err != nil {
+				return nil, fmt.Errorf("engine: run %s result: %w", r.ID, err)
+			}
+			rec.Result = &body
+		}
+		for _, i := range invocations {
+			if i.StageRunID != r.ID {
+				continue
+			}
+			// Only digests and sizes are stored; the raw stream paths follow from the run and n.
+			stream := "runs/" + strings.ReplaceAll(r.ID, "-", "") + "/inv-" + strconv.FormatInt(i.N, 10)
+			inv := contract.Invocation{
+				N:             int(i.N),
+				Kind:          contract.InvocationKind(i.Kind),
+				SessionID:     optional[string](i.SessionID),
+				StartedAt:     contract.Timestamp(i.StartedAt),
+				EndedAt:       optional[contract.Timestamp](i.EndedAt),
+				ExitCode:      optionalInt[contract.Int64](i.ExitCode),
+				TerminalEvent: i.TerminalEvent == 1,
+				ModelReported: optional[contract.Key](i.ModelReported),
+				Usage: contract.Usage{
+					InputTokens:      int(i.InputTokens),
+					OutputTokens:     int(i.OutputTokens),
+					CacheReadTokens:  int(i.CacheReadTokens),
+					CacheWriteTokens: int(i.CacheWriteTokens),
+					ReasoningTokens:  optionalInt[int](i.ReasoningTokens),
+					CostUSD:          optional[contract.Decimal](i.CostUsd),
+					Partial:          i.UsagePartial == 1,
+				},
+				Stdout: contract.FileRef{Path: contract.RelPath(stream + ".stdout"), SHA256: contract.SHA256(i.StdoutSha256), Bytes: int(i.StdoutBytes)},
+				Stderr: contract.FileRef{Path: contract.RelPath(stream + ".stderr"), SHA256: contract.SHA256(i.StderrSha256), Bytes: int(i.StderrBytes)},
+			}
+			rec.Invocations = append(rec.Invocations, inv)
+		}
+		runs = append(runs, task.Run{Record: rec, LeaseGen: int(r.LeaseGen.Int64)})
+	}
+	return runs, nil
+}
+
+func (w *writer) loadGates(ctx context.Context, taskID string) ([]contract.GateRecord, error) {
+	rows, err := w.q.TaskGates(ctx, taskID)
+	if err != nil {
+		return nil, fmt.Errorf("engine: gates of %s: %w", taskID, err)
+	}
+	var gates []contract.GateRecord
+	for _, g := range rows {
+		gate := contract.GateRecord{
+			ID:            contract.UUID(g.ID),
+			TaskID:        contract.UUID(g.TaskID),
+			StageRunID:    optional[contract.UUID](g.StageRunID),
+			Kind:          contract.GateKind(g.Kind),
+			State:         contract.GateState(g.State),
+			Question:      g.Question,
+			DefaultOption: contract.Key(g.DefaultOption),
+			Deadline:      optional[contract.Timestamp](g.Deadline),
+			OpenedAt:      contract.Timestamp(g.OpenedAt),
+			ClosedAt:      optional[contract.Timestamp](g.ClosedAt),
+		}
+		if err := json.Unmarshal([]byte(g.OptionsJson), &gate.Options); err != nil {
+			return nil, fmt.Errorf("engine: gate %s options: %w", g.ID, err)
+		}
+		if err := json.Unmarshal([]byte(g.ContextJson), &gate.Context); err != nil {
+			return nil, fmt.Errorf("engine: gate %s context: %w", g.ID, err)
+		}
+		if g.AllowDima == 1 {
+			gate.AllowedActors = append(gate.AllowedActors, contract.GateRecordAllowedActorsElemDima)
+		}
+		if g.AllowRandy == 1 {
+			gate.AllowedActors = append(gate.AllowedActors, contract.GateRecordAllowedActorsElemRandy)
+		}
+		if g.AnswerOption.Valid {
+			answer, err := w.loadAnswer(ctx, g.AnswerEventID.String)
+			if err != nil {
+				return nil, fmt.Errorf("engine: gate %s answer: %w", g.ID, err)
+			}
+			gate.Answer = &contract.Answer{
+				Option:        contract.Key(g.AnswerOption.String),
+				Actor:         contract.Actor{Kind: contract.ActorKind(g.AnswerActorKind.String), ID: g.AnswerActorID.String},
+				Reason:        optional[contract.ReasonText](g.AnswerReason),
+				ExtendBudgetS: answer.ExtendBudgetS,
+				AnsweredAt:    contract.Timestamp(g.ClosedAt.String),
+				EventID:       contract.UUID(g.AnswerEventID.String),
+			}
+		}
+		gates = append(gates, gate)
+	}
+	return gates, nil
+}
+
+// loadAnswer reads the answering event: it alone keeps the budget extension.
+func (w *writer) loadAnswer(ctx context.Context, eventID string) (contract.EventPayloadGateAnswered, error) {
+	raw, err := w.q.EventPayload(ctx, eventID)
+	if err != nil {
+		return contract.EventPayloadGateAnswered{}, err
+	}
+	return decodeStored[contract.EventPayloadGateAnswered]("faro/event.v1#/$defs/payload/gate_answered", []byte(raw))
+}
+
+func (w *writer) switches(ctx context.Context, since string) ([]ops.Switch, error) {
+	rows, err := w.q.SwitchRows(ctx, since)
+	if err != nil {
+		return nil, fmt.Errorf("engine: switches: %w", err)
+	}
+	out := make([]ops.Switch, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, ops.Switch{
+			ID:           contract.UUID(r.ID),
+			Kind:         contract.SwitchKind(r.Kind),
+			Value:        optionalInt[int](r.ValueInt),
+			SetSeq:       contract.Seq(r.SetSeq),
+			CreatedAt:    contract.Timestamp(r.CreatedAt),
+			ExpiresAt:    optional[contract.Timestamp](r.ExpiresAt),
+			SupersededAt: optional[contract.Timestamp](r.SupersededAt),
+		})
+	}
+	return out, nil
+}
+
+// snapshot reads the whole scheduler input at now.
+func (w *writer) snapshot(ctx context.Context, now contract.Timestamp) (queue.Snapshot, error) {
+	snap := queue.Snapshot{Now: now, Config: w.e.cfg, Runs: map[contract.UUID]queue.Run{}}
+	var err error
+	if snap.Switches, err = w.switches(ctx, allSwitchHistory); err != nil {
+		return queue.Snapshot{}, err
+	}
+	queued, err := w.q.QueuedTasks(ctx)
+	if err != nil {
+		return queue.Snapshot{}, fmt.Errorf("engine: queued tasks: %w", err)
+	}
+	for _, t := range queued {
+		decl, err := w.declaration(ctx, t.WorkTypeSha256)
+		if err != nil {
+			return queue.Snapshot{}, err
+		}
+		stage := decl.graph.Entry()
+		if t.CurrentStage.Valid {
+			stage = contract.Key(t.CurrentStage.String)
+		}
+		snap.Queued = append(snap.Queued, queue.Task{
+			ID:            contract.UUID(t.ID),
+			EnqueueSeq:    contract.Seq(t.EnqueueSeq),
+			EnqueuedAt:    contract.Timestamp(t.EnqueuedAt),
+			PriorityClass: contract.PriorityClass(t.PriorityClass),
+			WorkType:      decl.decl.Name,
+			Stage:         stage,
+			Role:          contract.Key(t.Role.String),
+			Tier:          contract.Tier(t.Tier),
+		})
+	}
+	active, err := w.q.ActiveStageRuns(ctx)
+	if err != nil {
+		return queue.Snapshot{}, fmt.Errorf("engine: active stage runs: %w", err)
+	}
+	loaded := map[string]aggregate{}
+	for _, row := range active {
+		agg, ok := loaded[row.TaskID]
+		if !ok {
+			if agg, err = w.loadTask(ctx, row.TaskID); err != nil {
+				return queue.Snapshot{}, err
+			}
+			loaded[row.TaskID] = agg
+		}
+		run, err := queueRun(agg, row)
+		if err != nil {
+			return queue.Snapshot{}, fmt.Errorf("engine: stage run %s: %w", row.ID, err)
+		}
+		snap.Runs[contract.UUID(row.ID)] = run
+	}
+	gates, err := w.q.OpenGateDeadlines(ctx)
+	if err != nil {
+		return queue.Snapshot{}, fmt.Errorf("engine: gate deadlines: %w", err)
+	}
+	for _, g := range gates {
+		snap.OpenGates = append(snap.OpenGates, queue.GateDeadline{
+			ID:            contract.UUID(g.ID),
+			TaskID:        contract.UUID(g.TaskID),
+			Kind:          contract.GateKind(g.Kind),
+			DefaultOption: contract.Key(g.DefaultOption),
+			Deadline:      optional[contract.Timestamp](g.Deadline),
+			OpenedSeq:     contract.Seq(g.OpenedSeq),
+		})
+	}
+	return snap, nil
+}
+
+func queueRun(agg aggregate, row store.ActiveStageRunsRow) (queue.Run, error) {
+	if agg.state.Task == nil {
+		return queue.Run{}, errors.New("owning task is missing")
+	}
+	var rec contract.StageRunRecord
+	for _, r := range agg.state.Runs {
+		if string(r.Record.ID) == row.ID {
+			rec = r.Record
+		}
+	}
+	var role contract.Key
+	if rec.Role != nil {
+		role = *rec.Role
+	}
+	owner := agg.state.Task.Record
+	run := queue.Run{
+		Task: queue.Task{
+			ID:            owner.ID,
+			EnqueueSeq:    agg.state.Task.EnqueueSeq,
+			EnqueuedAt:    contract.Timestamp(agg.enqueuedAt),
+			PriorityClass: owner.EffectivePriorityClass,
+			WorkType:      owner.WorkType.Name,
+			Stage:         rec.Stage,
+			Role:          role,
+			Tier:          owner.Spec.Tier,
+		},
+		Kind:       rec.Kind,
+		State:      contract.ActiveStageRunState(rec.State),
+		Attempt:    rec.Attempt,
+		CreatedSeq: contract.Seq(row.CreatedSeq),
+		CreatedAt:  rec.CreatedAt,
+		Route:      rec.Route,
+		RetryAfter: rec.RetryAfter,
+		RepoID:     contract.Key(row.RepoLeaseRepoID.String),
+	}
+	switch rec.Kind {
+	case contract.StageKindExecute:
+		if rec.State == contract.StageRunStateWaiting && run.Route == nil {
+			route, err := task.RetryRoute(agg.state, rec.ID)
+			if err != nil {
+				return queue.Run{}, err
+			}
+			run.Route = route
+		}
+	case contract.StageKindDeliver:
+		if run.RepoID == "" {
+			stage, ok := agg.graph.Stage(rec.Stage)
+			if !ok {
+				return queue.Run{}, errors.New("stage not in graph")
+			}
+			repo, err := task.DeliveryRepoID(stage)
+			if err != nil {
+				return queue.Run{}, err
+			}
+			run.RepoID = repo
+		}
+	default:
+		return queue.Run{}, errors.New("unknown stage kind " + string(rec.Kind))
+	}
+	return run, nil
+}
+
+func optional[T ~string](v sql.NullString) *T {
+	if !v.Valid {
+		return nil
+	}
+	out := T(v.String)
+	return &out
+}
+
+func optionalInt[T ~int | ~int64](v sql.NullInt64) *T {
+	if !v.Valid {
+		return nil
+	}
+	out := T(v.Int64)
+	return &out
+}

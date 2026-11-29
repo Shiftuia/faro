@@ -4,6 +4,7 @@ sql:
     queries:
       - "db/queries/queue.sql"
       - "db/queries/read_api.sql"
+      - "db/queries/write.sql"
     schema:
       - "db/migrations/0001_init.sql"
     gen:

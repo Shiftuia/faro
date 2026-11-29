@@ -17,6 +17,12 @@ import (
 // two distinct integer values onto the same hash (FR-12, verification 0008 R4-8).
 const maxSafeDeclarationInt = 1<<53 - 1
 
+// CanonicalJSON returns the RFC 8785 form of a schema-validated document. Intake
+// hashes a caller's task spec in this form (FR-3).
+func CanonicalJSON(raw []byte) ([]byte, error) {
+	return canonicalJSON(raw)
+}
+
 // canonicalJSON serializes a validated JSON document into RFC 8785 (JCS) canonical form.
 func canonicalJSON(raw []byte) ([]byte, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))

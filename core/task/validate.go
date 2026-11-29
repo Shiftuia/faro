@@ -68,6 +68,12 @@ func validateTaskRecord(rec contract.TaskRecord) error {
 	return validateTaskSpecEnums(rec.Spec)
 }
 
+// ValidateSpec reports whether a task spec can enter the aggregate: known enums and
+// bounded agent text. Intake rejects a spec here before anything is stored.
+func ValidateSpec(spec contract.TaskSpec) error {
+	return validateTaskSpecEnums(spec)
+}
+
 func validateTaskSpecEnums(spec contract.TaskSpec) error {
 	if !validTier(spec.Tier) {
 		return errors.New("task: unknown tier " + string(spec.Tier))

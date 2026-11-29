@@ -39,6 +39,12 @@ type IDSource interface {
 	Next() contract.UUID
 }
 
+// IDFunc adapts the next-ID function of a writer-owned cursor to IDSource.
+type IDFunc func() contract.UUID
+
+// Next returns the cursor's next ID.
+func (f IDFunc) Next() contract.UUID { return f() }
+
 // Input is one appended input event and its strictly decoded typed payload value.
 type Input struct {
 	Event   contract.EventRecord

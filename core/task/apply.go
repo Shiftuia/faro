@@ -448,6 +448,11 @@ func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadSta
 	return Output{State: s, Commands: []Command{cmd}}, nil
 }
 
+// DeliveryRepoID names the repo whose lease a deliver stage needs.
+func DeliveryRepoID(stageDef contract.WorkTypeStage) (contract.Key, error) {
+	return deliveryTargetRepoID(stageDef)
+}
+
 func deliveryTargetRepoID(stageDef contract.WorkTypeStage) (contract.Key, error) {
 	if stageDef.Params.DeliverTarget == nil {
 		return vaultRepoID, nil
@@ -458,6 +463,21 @@ func deliveryTargetRepoID(stageDef contract.WorkTypeStage) (contract.Key, error)
 	default:
 		return "", errors.New("task: unknown deliver_target " + string(*stageDef.Params.DeliverTarget))
 	}
+}
+
+// RetryRoute returns the route a waiting execute run must keep, nil when it is not
+// route-pinned, and an error when the pinning predecessor is inconsistent. The
+// scheduler snapshot uses the same rule as admission (FR-34).
+func RetryRoute(s State, runID contract.UUID) (*contract.Route, error) {
+	rIdx := findRunIndex(s.Runs, runID)
+	if rIdx < 0 {
+		return nil, errors.New("task: unknown run " + string(runID))
+	}
+	pinned, route, err := requiredRetryRoute(s, rIdx)
+	if err != nil || !pinned {
+		return nil, err
+	}
+	return copyPtr(route), nil
 }
 
 func requiredRetryRoute(s State, rIdx int) (pinned bool, route *contract.Route, err error) {

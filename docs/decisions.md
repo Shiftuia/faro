@@ -2,7 +2,11 @@
 
 Active decisions in Faro (**what, when, by whom, why**), newest first, 2–3 lines each. Chronological IDs (`D-001` oldest); wholly superseded entries (`D-002`, `D-041`, `D-051`, `D-064`, `D-076`) live in archived history. Every new decision gets a `D-NNN` entry here in the same commit (`AGENTS.md`). Plan of record: `~/second-brain/areas/self-hosted-services/shuffler-v2-plan.md` ("Журнал решений").
 
-## Ф3 implementation (2026-11-27–28)
+## Ф3 implementation (2026-11-27–29)
+
+### D-126 Step-6 writer boundaries: accepted internal inputs, fenced command reports, loud scheduler rejects
+- **2026-11-29 · step 6c:** `Submit` takes `stage_run.started`, `stage_run.ended` and `command.finished`; other kinds arrive with their owning steps. A report that does not match its command, or names an unclaimed attempt, is an error and writes nothing (a recorded one would mark that attempt seen); a superseded attempt records `event.rejected(stale_attempt)`. A rejected scheduler decision rolls back and stops `Run`. Startup resolves every execute stage of a queued task's pinned declaration. `write.sql` holds the writer queries; cores get the ID cursor as `task.IDFunc`.
+- **Status:** active (step 6, branch `f3-step6`).
 
 ### D-125 Store boundary and fail-closed gaps closed after review 0024; sqlc gets its own lint config
 - **2026-11-28 · step 5d (origin: review 0024):** `store.Queries` keeps the sqlc handle private; every stage-declared role needs a bridge listing that work type; client token digests are unique; startup checks active execute runs' persisted role and applies account rules to them only; stored specs need a `repos` array; claims re-check `not_before`; instruction entries must be regular files. The `(*sql.Rows).Close` errcheck exemption lives in `.golangci.sqlcgen.yml`, run on `store/internal/sqlcgen` only, because golangci-lint path exclusions are regexes (NFR-19).

@@ -1,4 +1,5 @@
-// Package engine provides Faro's deterministic derived-ID source and (from step 6) single-writer loop.
+// Package engine is Faro's single writer: the scheduling and deadline loop, the
+// application of every input, and the deterministic derived-ID source.
 package engine
 
 import (

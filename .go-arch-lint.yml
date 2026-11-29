@@ -35,6 +35,10 @@ components:
     in: notify
   engine:
     in: engine
+  api:
+    in: api
+  dispatch:
+    in: dispatch
   worktype:
     in: worktype
   dbMigrations:
@@ -82,10 +86,23 @@ deps:
   engine:
     mayDependOn:
       - contract
+      - contractDecode
+      - coreGraph
       - coreTask
       - coreOps
       - coreQueue
       - notify
+      - store
+  api:
+    mayDependOn:
+      - contract
+      - contractDecode
+      - engine
+      - worktype
+  dispatch:
+    mayDependOn:
+      - contract
+      - store
   worktype:
     mayDependOn:
       - contract

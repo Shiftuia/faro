@@ -46,8 +46,9 @@ SELECT min(d) AS next_at FROM (
 -- Serial per stage run in seq order, except stop_job, which never waits behind its run's start_job (X-2); a
 -- start_job is never (re)dispatched once its run has a stop_job. Pending-only selection prevents live dispatched
 -- rows from starving LIMIT (ADR-0006 H-5, SQL-6). run_started_at tells Recover to skip stage_run.started for a
--- run that already has it (G-1).
-SELECT o.seq, o.id, o.kind, o.task_id, o.stage_run_id, o.payload_json, o.state, o.attempts, s.started_at AS run_started_at
+-- run that already has it (G-1). The remaining envelope columns complete the command.v1 record handed to the adapter.
+SELECT o.seq, o.id, o.kind, o.task_id, o.stage_run_id, o.payload_json, o.state, o.attempts, s.started_at AS run_started_at,
+       o.created_at, o.not_before, o.caused_by_event
 FROM outbox o LEFT JOIN stage_runs s ON s.id = o.stage_run_id
 WHERE o.state = 'pending'
   AND (o.not_before IS NULL OR o.not_before <= CAST(sqlc.arg(now) AS TEXT))
