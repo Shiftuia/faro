@@ -41,8 +41,8 @@ func (m *Manager) poll(ctx context.Context, gen int, leaseID contract.UUID) {
 // refresh reads one recorded lease and applies the answer in history gen; a
 // positive wait long-polls past the stored revision. A lease hostres no longer
 // knows, an answer that contradicts the record, or a revision below the stored
-// one from a restarted broker is a history rollback. advanced reports a revision
-// above the stored one.
+// one from another broker instance than the stored view's is a history rollback.
+// advanced reports a revision above the stored one.
 func (m *Manager) refresh(
 	ctx context.Context,
 	gen int,
@@ -76,16 +76,23 @@ func (m *Manager) refresh(
 	switch {
 	case answered(err, contractv1.ErrorCodeUnknownLease), errors.Is(err, errContradiction):
 		m.rolledBack(gen)
+	case errors.Is(err, errStale):
+		return false, err
 	case err != nil:
 		return false, errors.Join(err, m.unreadable(ctx, run.StageRunID, seen))
 	case got.lease.Rev < stored:
-		// Revisions only grow within one history. From the broker instance faro
-		// started with, a lower one is a stale answer and changes nothing.
+		// Revisions only grow within one history. From the broker instance the
+		// stored view came from, a lower one is a stale answer and changes nothing.
+		// The cursor may have moved to a later instance since, so it is not asked.
 		health, err := m.health(ctx)
 		if err != nil {
 			return false, err
 		}
-		if contract.UUID(health.InstanceID) != m.instance {
+		source := m.instance
+		if run.Lease.InstanceID != nil {
+			source = *run.Lease.InstanceID
+		}
+		if contract.UUID(health.InstanceID) != source {
 			m.rolledBack(gen)
 		}
 	default:
@@ -110,14 +117,15 @@ func (m *Manager) read(
 	query url.Values,
 	wait time.Duration,
 ) (answer, error) {
-	secret, release, ok := m.hold(run.SessionID)
+	admitted, secret, release, ok := m.hold(ctx, run.SessionID)
 	if !ok {
 		return answer{}, errNoSecret
 	}
 	defer release()
-	got, err := m.fetch(ctx, request{
+	got, err := m.fetch(admitted, request{
 		method: http.MethodGet, path: "/v1/leases/" + string(run.LeaseID), query: query, secret: secret, wait: wait,
 	})
+	err = cutOff(admitted, err)
 	switch {
 	case err != nil:
 	case got.lease.LeaseID != run.LeaseID:

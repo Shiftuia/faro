@@ -231,6 +231,7 @@ func cloneHostresLease(l *contract.HostresLease) *contract.HostresLease {
 		return nil
 	}
 	out := *l
+	out.InstanceID = copyPtr(l.InstanceID)
 	out.EndReason = copyPtr(l.EndReason)
 	out.WaitedMs = copyIntPtr(l.WaitedMs)
 	out.WaitMsByReason = cloneWaitMsByReason(l.WaitMsByReason)

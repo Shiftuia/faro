@@ -1068,6 +1068,10 @@
         "state": {
           "$ref": "#/$defs/hostres_lease_state"
         },
+        "instance_id": {
+          "$ref": "#/$defs/uuid",
+          "description": "The hostres daemon start faro asked (GET /v1/health) just before it read this view, so never a later one than answered it. A lower rev from another instance is a history rollback (D-134)."
+        },
         "end_reason": {
           "anyOf": [
             {

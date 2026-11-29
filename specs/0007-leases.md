@@ -15,6 +15,7 @@ Implement the `leases` package (sessions file, session heartbeat, submit reconci
 | one watcher | Only the watcher polls a recorded lease. A start waiting on a queued lease reads the stored view. |
 | supervisor | One loop reads the cursor and `OpenLeases` after each local change and once a second. A new `history_gen` cancels the pollers and the subscriber of the old one. |
 | rollback (7e) | A rollback loses every lease and intent in one engine transaction and abandons every session (D-132, `0007e-history-reset.md`). |
+| reset boundaries (7f) | Startup refuses another schema, a reset cancels admitted requests, and a lower `rev` is compared with the stored view's instance (D-133, D-134, `0007f-reset-boundaries.md`). |
 | alerts | `hostres_unreachable` and `hostres_contract` are keyed by stage-run id (D-129); `hostres_history_reset` by host and generation (D-132). |
 | schema | Step 7e adds the `hostres_history_reset` alert kind to `0001_init.sql`. Every advance first runs the rebind query, fenced on the observed `(instance_id, seq)`, in its transaction. |
 | confirmed answers (7d) | One rule for handoff, release and rejection: only a confirmed, current answer decides (D-131, review 0030). |

@@ -99,7 +99,8 @@ func (m *Manager) reset(ctx context.Context, gen int) error {
 		return err
 	}
 	defer release()
-	// No secret is handed out from before the commit until the sessions are gone.
+	// From before the commit until the sessions are gone, no secret is handed out
+	// and no request admitted earlier can still be sent.
 	m.fence(true)
 	defer m.notify()
 	defer m.fence(false)
@@ -115,10 +116,18 @@ func (m *Manager) reset(ctx context.Context, gen int) error {
 	return m.save(m.file)
 }
 
+// fence closes or reopens request admission. Closing it cancels every request
+// context admitted so far before it returns.
 func (m *Manager) fence(on bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.fenced = on
+	if !on {
+		return
+	}
+	for _, cancel := range m.admitted {
+		cancel(errStale)
+	}
 }
 
 // save replaces the sessions file and then the in-memory copy; mu is held.
@@ -178,23 +187,43 @@ func (m *Manager) live(id contract.UUID) bool {
 }
 
 // hold returns the secret of a session and keeps it in the file until release.
-func (m *Manager) hold(id contract.UUID) (secret string, release func(), ok bool) {
+// A request carrying the secret is sent under admitted, a child of ctx that a
+// history reset cancels before it commits.
+func (m *Manager) hold(
+	ctx context.Context,
+	id contract.UUID,
+) (admitted context.Context, secret string, release func(), ok bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, s := range append(slices.Clone(m.file.Retiring), m.file.Current) {
 		if s.ID != id || id == "" || m.fenced {
 			continue
 		}
+		admitted, cancel := context.WithCancelCause(ctx)
+		m.admissions++
+		n := m.admissions
+		m.admitted[n] = cancel
 		m.holds[id]++
-		return s.Secret, func() {
+		return admitted, s.Secret, func() {
+			cancel(nil)
 			m.mu.Lock()
 			defer m.mu.Unlock()
+			delete(m.admitted, n)
 			if m.holds[id]--; m.holds[id] == 0 {
 				delete(m.holds, id)
 			}
 		}, true
 	}
-	return "", nil, false
+	return ctx, "", nil, false
+}
+
+// cutOff turns the failure of a request that a history reset cancelled into
+// errStale: it says nothing about the broker.
+func cutOff(admitted context.Context, err error) error {
+	if err != nil && errors.Is(context.Cause(admitted), errStale) {
+		return errStale
+	}
+	return err
 }
 
 // endSession records that hostres ended a session and asks for its successor.

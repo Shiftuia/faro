@@ -4,9 +4,18 @@ Active decisions in Faro (**what, when, by whom, why**), newest first, 2–3 lin
 
 ## Ф3 implementation (2026-11-27–29)
 
+### D-134 A reset cancels admitted requests; each lease view names its broker instance
+- **2026-11-29 · claude-sonnet-5-5 (step 7f, review 0032 findings 2–3):** Every submit, lookup, release and lease read carrying a session secret is sent under a context the history reset cancels before its transaction commits, so one paused after taking the secret cannot send it (the keeper's heartbeat cannot overlap the reset the keeper itself performs). Each stored lease view names the `instance_id` faro asked `/v1/health` for just before reading it (optional `hostres_lease.instance_id`); a lower `rev` is a rollback when the answering broker's instance differs from that one.
+- **Applied:** the instance is asked first so it is never later than the answering broker (one extra local call per lease read); a view naming none falls back to the cursor's instance at start-up. Closes X-24. **Amends D-132** ("Restarted" no longer compares with the cursor's instance).
+- **Status:** active (step 7, branch `f3-step7`).
+
+### D-133 Migrations freeze at the first real deployment
+- **2026-11-29 · Dima + orchestrator (step 7f, review 0032 finding 1):** Migrations freeze at the first real deployment (Ф5): until then only fresh databases are supported, `0001_init.sql` may be edited and startup refuses a database whose schema fingerprint (SQLite `user_version`, stamped at creation) differs or is missing; after it every schema change is a new numbered migration.
+- **Status:** active.
+
 ### D-132 A hostres history rollback means every lease is lost (D-113 design change)
 - **2026-11-29 · Dima (step 7e, reviews 0030–0031):** Reconciling across a restored hostres DB is removed. On `410 cursor_unknown`, a restarted broker answering a lower `rev`, or a lease or session reply contradicting the record, one transaction raises `history_gen`, makes every run holding or awaiting a lease or carrying an intent `lease_lost` (normal retry ladder), and raises one `hostres_history_reset` alert. All sessions are abandoned; old session, lease and request IDs are never used again.
-- **Applied:** open leases are observed `unknown`; a `starting` run with only an intent ends `failed(lease_lost)` in that transaction (no grant, so no unit); a recorded cancel still wins. The alert's subject is `<host_id>:<history_gen>`, so each reset notifies. "Restarted" compares `/v1/health` with the cursor's instance at start-up. The sessions file carries `history_gen`. One in-process owner serializes manifest writes, hostres alerts and the reset; the grant handoff checks and writes `lease.json` inside an engine writer transaction. `rescan_needed` and its two queries remain only because `acceptance/h2` pins them; the reset sets and clears it in one transaction.
+- **Applied:** open leases are observed `unknown`; a `starting` run with only an intent ends `failed(lease_lost)` in that transaction (no grant, so no unit); a recorded cancel still wins. The alert's subject is `<host_id>:<history_gen>`, so each reset notifies. "Restarted" compares `/v1/health` with the cursor's instance at start-up (amended by D-134). The sessions file carries `history_gen`. One in-process owner serializes manifest writes, hostres alerts and the reset; the grant handoff checks and writes `lease.json` inside an engine writer transaction. `rescan_needed` and its two queries remain only because `acceptance/h2` pins them; the reset sets and clears it in one transaction.
 - **Supersedes:** the rescan, cross-history reconciliation and history-only release rules of D-115, D-120, D-123 and D-131 (D-131's confirmed-current-answer rule stands).
 - **Status:** active (step 7, branch `f3-step7`); step 13 owns clearing `hostres_history_reset`.
 

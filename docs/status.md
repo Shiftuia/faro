@@ -40,7 +40,7 @@ Outside the 14 steps: the read-only HQ tasks panel (HQ repo, after step 12) and 
 - `hostres` prerequisites: **H1** done (`contracts/hostres/PIN.json` at `v0.6.0` = `397845d`, D-130); **H3** gates step 7, **H4** gates step 8, and **H5** gates steps 10 and 14.
 
 ## Next
-1. **Step 7 (`0007-leases`):** fix K-1 first (tests by Codex, code by a different family); then `sessions_file`, unbounded `reconcileIntent`, watcher, crash-final reset, SSE; cases `L-8`, `R-9`. Work is on branch `f3-step7` (last: step 7e, D-132: a history rollback loses every lease, `specs/0007e-history-reset.md`; review pending).
+1. **Step 7 (`0007-leases`):** fix K-1 first (tests by Codex, code by a different family); then `sessions_file`, unbounded `reconcileIntent`, watcher, crash-final reset, SSE; cases `L-8`, `R-9`. Work is on branch `f3-step7` (last: step 7f, the fixes for review 0032: schema fingerprint at startup, reset cancels admitted requests, lease views name their broker instance, D-133/D-134, `specs/0007f-reset-boundaries.md`; review pending).
 2. **Step 2 (`0002-spikes`)** can run in parallel at any time; needs nothing.
 3. **Step 12 (`0012-read-api-cli`):** read `TaskTotals.running_s` once per task (every row carries the task-wide sum), and guard Go exact decimal `cost_usd` summation against huge scientific-notation exponent expansion (e.g. `1e999999999`, `X-18`) while preserving `all NULL → null` vs `"0"`.
 

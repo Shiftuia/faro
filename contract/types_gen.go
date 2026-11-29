@@ -1760,6 +1760,11 @@ type HostresLease struct {
 
 	EndReason *HostresEndReason `json:"end_reason"`
 
+	// The hostres daemon start faro asked (GET /v1/health) just before it read this
+	// view, so never a later one than answered it. A lower rev from another instance
+	// is a history rollback (D-134).
+	InstanceID *UUID `json:"instance_id,omitzero"`
+
 	// LeaseID corresponds to the JSON schema field "lease_id".
 	LeaseID UUID `json:"lease_id"`
 

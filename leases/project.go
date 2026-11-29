@@ -3,6 +3,7 @@ package leases
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/Shiftuia/faro/contract"
@@ -18,8 +19,15 @@ type answer struct {
 	slice     *string
 }
 
-// fetch performs a call that answers a lease view.
+// fetch performs a call that answers a lease view, and names in the projection
+// the broker instance asked just before it.
 func (m *Manager) fetch(ctx context.Context, r request) (answer, error) {
+	// Asked first, the instance is never a later one than answered the view.
+	health, err := m.health(ctx)
+	if err != nil {
+		// Not wrapped: a refused health call decides nothing about the lease.
+		return answer{}, errors.New("leases: hostres instance: " + err.Error())
+	}
 	r.reply = "lease.schema.json"
 	view, raw, err := send[contractv1.LeaseView](ctx, m, r)
 	if err != nil {
@@ -29,6 +37,8 @@ func (m *Manager) fetch(ctx context.Context, r request) (answer, error) {
 	if err != nil {
 		return answer{}, err
 	}
+	instance := contract.UUID(health.InstanceID)
+	lease.InstanceID = &instance
 	out := answer{lease: lease, requestID: string(view.Request.RequestID), seq: contract.Seq(view.Seq)}
 	if view.Grant != nil {
 		if slice, ok := view.Grant.Slice.(string); ok {

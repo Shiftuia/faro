@@ -187,7 +187,8 @@ func (m *Manager) bind(ctx context.Context, o *outage, run contract.HostresRun, 
 	if !ok || current.ID == run.SessionID {
 		return o.wait(ctx, errNoSession)
 	}
-	_, release, ok := m.hold(current.ID)
+	// Held, but nothing is sent: the intent is fenced by gen instead.
+	_, _, release, ok := m.hold(ctx, current.ID)
 	if !ok {
 		return o.wait(ctx, errNoSecret)
 	}
@@ -213,6 +214,9 @@ func (m *Manager) settle(ctx context.Context, o *outage, gen int, err error) (Ou
 		return "", m.recorded(ctx, o)
 	case errors.Is(err, errSessionEnded):
 		return "", nil
+	case errors.Is(err, errStale):
+		// A history reset cut the request off; the run is read again after it.
+		return "", pause(ctx, nil, syncInterval)
 	case definitive(err):
 		// The intent stays: until the run records its outcome, it is what keeps a
 		// restart from submitting the rejected request in another session.
@@ -301,6 +305,8 @@ func (m *Manager) abandon(ctx context.Context, o *outage, run contract.HostresRu
 	switch {
 	case err == nil:
 		return OutcomeReleased, nil
+	case errors.Is(err, errStale):
+		return "", pause(ctx, nil, syncInterval)
 	case answered(err, contractv1.ErrorCodeSessionEnded):
 		m.endSession(run.SessionID)
 		return "", nil
@@ -327,17 +333,17 @@ func endedOtherwise(err error) bool {
 }
 
 func (m *Manager) release(ctx context.Context, sessionID, leaseID contract.UUID) error {
-	secret, done, ok := m.hold(sessionID)
+	admitted, secret, done, ok := m.hold(ctx, sessionID)
 	if !ok {
 		return errNoSecret
 	}
 	defer done()
-	_, _, err := send[contractv1.ReleaseReceipt](ctx, m, request{
+	_, _, err := send[contractv1.ReleaseReceipt](admitted, m, request{
 		method: http.MethodPost, path: "/v1/leases/" + string(leaseID) + "/release", secret: secret,
 		body: map[string]any{"outcome": "abandoned"}, bodySchema: "release-request.schema.json",
 		reply: "release-receipt.schema.json",
 	})
-	return err
+	return cutOff(admitted, err)
 }
 
 // probe asks hostres once what became of a submit intent: while its session is
@@ -357,7 +363,7 @@ func (m *Manager) probe(
 		return 0, got, err
 	}
 	gen = cursor.HistoryGen
-	secret, release, ok := m.hold(run.SessionID)
+	admitted, secret, release, ok := m.hold(ctx, run.SessionID)
 	if !ok {
 		return gen, got, errNoSecret
 	}
@@ -369,7 +375,8 @@ func (m *Manager) probe(
 		call = request{method: http.MethodGet, path: "/v1/sessions/" + string(run.SessionID) + "/lease",
 			query: url.Values{"request_id": {run.RequestID}}, secret: secret}
 	}
-	got, err = m.fetch(ctx, call)
+	got, err = m.fetch(admitted, call)
+	err = cutOff(admitted, err)
 	switch {
 	case submit && answered(err, contractv1.ErrorCodeSessionEnded):
 		m.endSession(run.SessionID)

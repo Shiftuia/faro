@@ -34,8 +34,9 @@ type Manager struct {
 	transport http.RoundTripper
 	base      string
 
-	// host, and instance (the broker instance the cursor held when Run started),
-	// are written before the session keeper starts and only read afterwards.
+	// host, and instance (the broker instance the cursor held when Run started,
+	// the source of a lease projection that names none), are written before the
+	// session keeper starts and only read afterwards.
 	host     string
 	instance contract.UUID
 	ready    chan struct{}
@@ -55,6 +56,10 @@ type Manager struct {
 	waits   map[contract.UUID]contract.WaitKind
 	// fenced withholds every secret while a history reset commits.
 	fenced bool
+	// admitted cancels, per outstanding hold, the context its requests are sent
+	// under; admissions numbers the holds.
+	admitted   map[uint64]context.CancelCauseFunc
+	admissions uint64
 	// grants holds, per run, the last grant this process read and the engine kept.
 	grants map[contract.UUID]contract.HostresLeaseRef
 	// answered counts, per run, the broker's answers about it, and resets the
@@ -85,6 +90,7 @@ func New(state State, cfg contract.Config, transport http.RoundTripper) *Manager
 		changed:   make(chan struct{}),
 		dead:      map[contract.UUID]bool{},
 		holds:     map[contract.UUID]int{},
+		admitted:  map[uint64]context.CancelCauseFunc{},
 		waits:     map[contract.UUID]contract.WaitKind{},
 		owner:     make(chan struct{}, 1),
 		grants:    map[contract.UUID]contract.HostresLeaseRef{},
