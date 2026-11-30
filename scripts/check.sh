@@ -7,7 +7,7 @@ go mod download
 # One such test builds the pinned hostres daemon (Linux only) from that module's own graph and checksums, which
 # reaches dependencies that Faro's graph does not.
 hostres_dir="$(go list -m -f '{{.Dir}}' github.com/Shiftuia/hostres)"
-GOOS=linux CGO_ENABLED=0 GOWORK=off go -C "$hostres_dir" list -mod=readonly -deps ./cmd/hostres >/dev/null
+GOOS=linux CGO_ENABLED=0 GOWORK=off go -C "$hostres_dir" list -mod=readonly -buildvcs=false -deps ./cmd/hostres >/dev/null
 
 generated_paths=(contract/ contracts/wire/ core/task/research_constraints_gen.go)
 # Compare the worktree before and after generation so fresh unstaged outputs can pass.
