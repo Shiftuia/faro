@@ -3,8 +3,11 @@ package worker
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +26,13 @@ import (
 
 // repoContractFile is a repo's own declaration, at its root.
 const repoContractFile = "faro-contract.toml"
+
+// registrationOwnerFile is what Faro puts in a registration it made, naming the
+// run.
+const registrationOwnerFile = "faro-owner"
+
+// pinNamespace holds the private pins of Prepares, one ref per run.
+const pinNamespace = "refs/faro/pin/"
 
 var (
 	// errRepoContract marks a declaration that cannot be applied: the run it
@@ -140,7 +150,13 @@ func (c *checkout) add(ctx context.Context, repo contract.JobReposElem, commit, 
 	// git adds a worktree only to an empty directory, and a workspace already
 	// holds its owner: the worktree is made in a directory inside target and its
 	// link moved up.
-	staging := filepath.Join(at, "faro-stage-"+strings.ReplaceAll(run, "-", ""))
+	// A name no earlier add used: a registration left by an interrupted add, or a
+	// foreign one, may still name any older staging path.
+	suffix := make([]byte, 8)
+	if _, err := rand.Read(suffix); err != nil {
+		return fmt.Errorf("worker: worktree: %w", err)
+	}
+	staging := filepath.Join(at, "faro-stage-"+strings.ReplaceAll(run, "-", "")+"-"+hex.EncodeToString(suffix))
 	c.attaching.Lock()
 	defer c.attaching.Unlock()
 	recordPath := filepath.Join(runDir, checkoutFile)
@@ -149,16 +165,25 @@ func (c *checkout) add(ctx context.Context, repo contract.JobReposElem, commit, 
 		return err
 	}
 	if name, ok := record.Registrations[repo.RepoID]; ok {
-		// The payload can write its run directory, so the name is checked again.
-		if name != filepath.Base(name) || !filepath.IsLocal(name) {
+		// The payload can write its run directory, so the name is checked again. A
+		// dot names the whole registry.
+		if name == "." || name != filepath.Base(name) || !filepath.IsLocal(name) {
 			return errors.New("worker: checkout record names " + name)
 		}
 		admin, err := c.adminDir(ctx, clone)
 		if err != nil {
 			return err
 		}
-		if err := os.RemoveAll(filepath.Join(admin, name)); err != nil {
-			return fmt.Errorf("worker: earlier checkout: %w", err)
+		// Git hands a removed registration's name to the next checkout, so a name
+		// in the record proves nothing: only the marker Faro put in it does.
+		owned, err := ownsRegistration(filepath.Join(admin, name), run)
+		if err != nil {
+			return err
+		}
+		if owned {
+			if err := os.RemoveAll(filepath.Join(admin, name)); err != nil {
+				return fmt.Errorf("worker: earlier checkout: %w", err)
+			}
 		}
 		delete(record.Registrations, repo.RepoID)
 		if err := writeJSON(recordPath, record); err != nil {
@@ -179,6 +204,10 @@ func (c *checkout) add(ctx context.Context, repo contract.JobReposElem, commit, 
 		return err
 	}
 	registration := strings.TrimSuffix(string(raw), "\n")
+	// The marker comes first: a registration without it is never removed.
+	if err := writeFile(filepath.Join(registration, registrationOwnerFile), []byte(run)); err != nil {
+		return err
+	}
 	if record.Registrations == nil {
 		record.Registrations = map[contract.Key]string{}
 	}
@@ -198,6 +227,34 @@ func (c *checkout) add(ctx context.Context, repo contract.JobReposElem, commit, 
 		return fmt.Errorf("worker: worktree: %w", err)
 	}
 	return nil
+}
+
+// ownsRegistration reports a registration that holds the marker of this run. A
+// missing or foreign one is not Faro's to remove.
+func ownsRegistration(dir, run string) (bool, error) {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("worker: earlier checkout: %w", err)
+	}
+	if !info.IsDir() {
+		return false, nil
+	}
+	marker := filepath.Join(dir, registrationOwnerFile)
+	info, err = os.Lstat(marker)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && !info.Mode().IsRegular()) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("worker: earlier checkout: %w", err)
+	}
+	raw, err := os.ReadFile(marker)
+	if err != nil {
+		return false, fmt.Errorf("worker: earlier checkout: %w", err)
+	}
+	return string(raw) == run, nil
 }
 
 // adminDir is the directory in which the clone keeps its worktree registrations.
@@ -385,20 +442,87 @@ func (w *Worker) pinRepos(ctx context.Context, job contract.Job) (Pins, error) {
 		return nil, errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))
 	}
 	for _, repo := range job.Repos {
-		// The destination is this run's own ref: never symbolic, never shared, so a
-		// fetch cannot move a branch of the clone.
-		ref := "refs/faro/pin/" + string(job.StageRunID)
+		ref := pinNamespace + string(job.StageRunID)
+		// The destination must be absent: a ref already there may be symbolic, and a
+		// fetch into it would move what it points at.
+		if err := w.requireAbsent(ctx, repo, ref); err != nil {
+			w.dropPins(ctx, job, pins)
+			return nil, err
+		}
+		pins[repo.RepoID] = ""
 		if err := w.fetch(ctx, repo, "+refs/heads/"+string(repo.MainBranch)+":"+ref); err != nil {
+			w.dropPins(ctx, job, pins)
 			return nil, err
 		}
 		// show-ref takes a full ref name only, never a revision expression.
 		raw, err := runGit(ctx, w.deps.GitTimeout, string(repo.ClonePath), "show-ref", "--verify", "--hash", ref)
 		if err != nil {
+			w.dropPins(ctx, job, pins)
 			return nil, err
 		}
 		pins[repo.RepoID] = contract.GitSHA(strings.TrimSpace(string(raw)))
 	}
 	return pins, nil
+}
+
+// requireAbsent refuses a destination that exists in any form, a symbolic ref
+// and a dangling one included.
+func (w *Worker) requireAbsent(ctx context.Context, repo contract.JobReposElem, ref string) error {
+	clone := string(repo.ClonePath)
+	if _, err := runGit(ctx, w.deps.GitTimeout, clone, "symbolic-ref", "--quiet", ref); err == nil {
+		return errors.New("worker: pin " + ref + " of repo " + string(repo.RepoID) + " is symbolic")
+	}
+	raw, err := runGit(ctx, w.deps.GitTimeout, clone, "for-each-ref", "--format=%(refname)", ref)
+	if err != nil {
+		return err
+	}
+	if len(bytes.TrimSpace(raw)) != 0 {
+		return errors.New("worker: pin " + ref + " of repo " + string(repo.RepoID) + " already exists")
+	}
+	return nil
+}
+
+// dropPins removes the pins this Prepare made, whatever became of the run's
+// context: an ended one must not leave a ref behind. A pin it did not make, a
+// refused symbolic one, is not in pins and stays.
+func (w *Worker) dropPins(ctx context.Context, job contract.Job, pins Pins) {
+	ctx = context.WithoutCancel(ctx)
+	for _, repo := range job.Repos {
+		if _, ok := pins[repo.RepoID]; !ok {
+			continue
+		}
+		unlock, err := w.fetchTurn(repo.ClonePath).lock(ctx)
+		if err != nil {
+			continue
+		}
+		// --no-deref: the ref itself goes, never what it might point at.
+		_, err = runGit(ctx, w.deps.GitTimeout, string(repo.ClonePath),
+			"update-ref", "--no-deref", "-d", pinNamespace+string(job.StageRunID))
+		unlock()
+		if err != nil {
+			slog.WarnContext(ctx, "worker_pin_removal_failed", "repo_id", string(repo.RepoID), "error", err.Error())
+		}
+	}
+}
+
+// reconcilePins removes every pin a previous daemon left in the clones. Nothing
+// fetches yet, and the previous daemon's fetches have ended with it.
+func (w *Worker) reconcilePins(ctx context.Context) {
+	for _, clone := range w.deps.Clones {
+		raw, err := runGit(ctx, w.deps.GitTimeout, string(clone), "for-each-ref", "--format=%(refname)", pinNamespace)
+		if err != nil {
+			slog.WarnContext(ctx, "worker_pin_reconcile_failed", "clone", string(clone), "error", err.Error())
+			continue
+		}
+		for ref := range strings.SplitSeq(string(raw), "\n") {
+			if ref = strings.TrimSpace(ref); ref == "" {
+				continue
+			}
+			if _, err := runGit(ctx, w.deps.GitTimeout, string(clone), "update-ref", "--no-deref", "-d", ref); err != nil {
+				slog.WarnContext(ctx, "worker_pin_reconcile_failed", "ref", ref, "error", err.Error())
+			}
+		}
+	}
 }
 
 // fetch updates one ref of the repo's clone from its origin. Fetches of one clone
@@ -418,7 +542,8 @@ func (w *Worker) fetch(ctx context.Context, repo contract.JobReposElem, refspec 
 	}
 	// An empty refmap keeps the clone's own fetch mappings from moving other refs.
 	_, err = runGit(limited, 0, string(repo.ClonePath),
-		"fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--refmap=", "origin", refspec)
+		"fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-prune", "--no-prune-tags",
+		"--no-write-fetch-head", "--refmap=", "origin", refspec)
 	if err != nil && ctx.Err() == nil && errors.Is(limited.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("%w: repo %s: %w", errFetchTimeout, repo.RepoID, err)
 	}

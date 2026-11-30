@@ -74,6 +74,10 @@ func runDaemon(
 	deps.State = writer
 	deps.GitTimeout = time.Duration(cfg.Timeouts.GitS) * time.Second
 	deps.GitFetchTimeout = time.Duration(cfg.Timeouts.GitFetchS) * time.Second
+	deps.Clones = nil
+	for _, repo := range cfg.Repos {
+		deps.Clones = append(deps.Clones, repo.Path)
+	}
 	if deps.Checkout == nil {
 		deps.Checkout = worker.RepoCheckout(deps.GitTimeout)
 	}

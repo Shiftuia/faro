@@ -213,7 +213,9 @@ type Dependencies struct {
 	// context.
 	GitTimeout      time.Duration
 	GitFetchTimeout time.Duration
-	Now             func() time.Time
+	// Clones are the configured repos' clones, whose leftover pins Startup removes.
+	Clones []contract.AbsPath
+	Now    func() time.Time
 	// Revision is the faro build recorded in manifests.
 	Revision contract.GitSHA
 	// Executable is the faro binary a unit runs.

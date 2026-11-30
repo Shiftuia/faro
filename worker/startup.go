@@ -18,6 +18,7 @@ import (
 // writer's startup and before dispatch. A run whose files cannot be repaired is
 // logged and left.
 func (w *Worker) Startup(ctx context.Context) error {
+	w.reconcilePins(ctx)
 	runs, err := w.deps.State.EndedRuns(ctx)
 	if err != nil {
 		return err

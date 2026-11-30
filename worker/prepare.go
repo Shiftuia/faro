@@ -59,6 +59,8 @@ func (h *handling) prepare(ctx context.Context, job contract.Job) error {
 		return err
 	}
 	pins, err := h.prepareWorkspace(ctx, job)
+	// The pins serve the checkout and the repo contracts, and go with this Prepare.
+	defer h.w.dropPins(ctx, job, pins)
 	if err != nil {
 		return err
 	}
@@ -118,7 +120,7 @@ func (h *handling) prepareWorkspace(ctx context.Context, job contract.Job) (Pins
 		}
 		// The checkout gets a copy: it cannot change what the contracts are read at.
 		if err := h.w.deps.Checkout(ctx, job, maps.Clone(pins)); err != nil {
-			return nil, fmt.Errorf("worker: checkout: %w", err)
+			return pins, fmt.Errorf("worker: checkout: %w", err)
 		}
 		return pins, ownsWorkspace(job)
 	default:
