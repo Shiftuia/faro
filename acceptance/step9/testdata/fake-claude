@@ -16,8 +16,17 @@ plan="$cd_log/../plan/$n"
 printf '%s\000' "$@" >"$call/argv"
 printf '%s' "$PWD" >"$call/cwd"
 printf '%s' "${CLAUDE_CONFIG_DIR-}" >"$call/home"
+printf '%s' "${TMPDIR-}" >"$call/tmpdir"
 printf '%s' "$$" >"$call/pid"
 /bin/cat >"$call/stdin"
+if [ "${FARO_STEP9_CANARY_CREDENTIAL+x}" = x ]; then
+    printf '%s' present >"$call/canary"
+    if [ "$FARO_STEP9_CANARY_CREDENTIAL" = synthetic-step9-credential-canary ]; then
+        printf '%s\n' synthetic-step9-credential-canary >&2
+    fi
+else
+    printf '%s' absent >"$call/canary"
+fi
 if [ -f "$plan.transcript" ] || [ -f "$plan.bind-session" ]; then
     sid=
     while [ "$#" -gt 0 ]; do
@@ -47,6 +56,10 @@ else
 fi
 /bin/cat "$plan.stderr" >&2
 case "$(/bin/cat "$plan.action")" in
+    hold)
+        : >"$call/holding"
+        exec /bin/sleep 30
+        ;;
     stall|exit_grace) exec /bin/sleep 8 ;;
     wall)
         i=0

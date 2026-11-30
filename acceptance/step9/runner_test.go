@@ -29,6 +29,22 @@ type binding struct {
 // TestClaudeRunner substitutes the constructor binding when the adapter exists.
 // This keeps the same port assertions buildable before the implementation lands.
 func TestClaudeRunner(t *testing.T) {
+	withProductionRunner(t, func(t *testing.T) {
+		t.Run("fixtures", testFixtures)
+		t.Run("repair", testRepair)
+		t.Run("resume-and-transcript", testResume)
+		t.Run("watchdogs", testWatchdogs)
+		t.Run("runner-and-credentials", testRunnerIdentity)
+		t.Run("prompt", testPrompt)
+	})
+}
+
+func TestClaudeRoundTwo(t *testing.T) {
+	withProductionRunner(t, testRoundTwo)
+}
+
+func withProductionRunner(t *testing.T, run func(*testing.T)) {
+	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("the fake executable and unit scenarios run on Linux")
 	}
@@ -41,19 +57,14 @@ func TestClaudeRunner(t *testing.T) {
 			filepath.Join(here, "binding_test.go"): filepath.Join(here, "testdata", "production.go"),
 		}}))
 		cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "-v", "-overlay", overlay,
-			"-run", "TestClaudeRunner", "./acceptance/step9")
+			"-run", t.Name(), "./acceptance/step9")
 		cmd.Dir = root
 		out, err := cmd.CombinedOutput()
 		t.Logf("%s", out)
 		must(t, err)
 		return
 	}
-	t.Run("fixtures", testFixtures)
-	t.Run("repair", testRepair)
-	t.Run("resume-and-transcript", testResume)
-	t.Run("watchdogs", testWatchdogs)
-	t.Run("runner-and-credentials", testRunnerIdentity)
-	t.Run("prompt", testPrompt)
+	run(t)
 }
 
 func adapterExists(t *testing.T) bool {

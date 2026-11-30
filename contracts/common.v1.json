@@ -737,6 +737,11 @@
         "usage": {
           "$ref": "#/$defs/usage"
         },
+        "reported_total_cost_usd": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "description": "The runner's cumulative cost for the confirmed session. The next resumed turn gets its baseline from this committed record, even when this turn's delta was unknown."
+        },
         "stdout": {
           "$ref": "#/$defs/file_ref"
         },

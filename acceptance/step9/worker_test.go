@@ -31,6 +31,8 @@ func jobFixture(t *testing.T, f fakeCLI, n int) (contract.CommandRecord, contrac
 		TempRoot:  contract.AbsPath(filepath.Join(f.root, "tmp")),
 	}
 	job.Spec.Agent.AccountHome = contract.AbsPath(f.home)
+	job.Spec.Agent.Session = contract.AgentSpecSession{Mode: contract.AgentSpecSessionModeNew, SessionID: job.Spec.Agent.Session.SessionID}
+	job.Spec.Agent.DecisionAutoDefault = nil
 	job.WorkspaceKind = contract.WorkspaceKindDir
 	job.Repos = []contract.JobReposElem{}
 	job.Timeouts = contract.JobTimeouts{WallS: 30, StallS: 15, ExitGraceS: 5, StopGraceS: 1, ResumeMinS: 1}
@@ -157,6 +159,8 @@ type unitFake struct {
 	view          worker.Unit
 	spec          worker.UnitSpec
 	backstop      bool
+	reportLive    bool
+	payload       func(context.Context, string) error
 }
 
 func (u *unitFake) StartTransientUnit(ctx context.Context, spec worker.UnitSpec) error {
@@ -166,9 +170,21 @@ func (u *unitFake) StartTransientUnit(ctx context.Context, spec worker.UnitSpec)
 		u.view = worker.Unit{State: worker.UnitFailed, TimedOut: true}
 		return nil
 	}
-	u.err = u.worker.Exec(ctx, spec.Launch.Argv[len(spec.Launch.Argv)-1])
-	u.view = worker.Unit{State: worker.UnitInactive}
+	if u.reportLive {
+		u.view = worker.Unit{State: worker.UnitActive}
+		return nil
+	}
+	u.finish(ctx)
 	return nil
+}
+
+func (u *unitFake) finish(ctx context.Context) {
+	payload := u.payload
+	if payload == nil {
+		payload = u.worker.Exec
+	}
+	u.err = payload(ctx, u.spec.Launch.Argv[len(u.spec.Launch.Argv)-1])
+	u.view = worker.Unit{State: worker.UnitInactive}
 }
 func (*unitFake) ListJobs(context.Context) ([]worker.UnitJob, error)     { return nil, nil }
 func (u *unitFake) GetUnit(context.Context, string) (worker.Unit, error) { return u.view, nil }

@@ -1,0 +1,7 @@
+{
+  "schema": "faro/command.v1",
+  "valid": false,
+  "why": "the committed session cost baseline cannot be negative",
+  "base": "command.start-job.json",
+  "patch": {"payload": {"job": {"spec": {"agent": {"session": {"previous_total_cost_usd": -0.01}}}}}}
+}

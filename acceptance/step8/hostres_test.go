@@ -176,8 +176,12 @@ func (s *wireServer) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		if len(parts) == 4 && parts[3] == "release" {
 			_, req := s.body(r, "release-request")
-			if s.beforeRelease != nil {
-				s.beforeRelease()
+			if hold := s.beforeRelease; hold != nil {
+				func() {
+					s.mu.Unlock()
+					defer s.mu.Lock()
+					hold()
+				}()
 			}
 			s.releases++
 			if l.granted {

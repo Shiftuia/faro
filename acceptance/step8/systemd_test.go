@@ -52,7 +52,6 @@ func (p *processFake) Run(ctx context.Context, input worker.Invocation) (worker.
 		p.t.Errorf("payload entered before exec evidence: %v", err)
 	}
 	if job.Spec.Agent != nil {
-		want(p.t, input.Env["CLAUDE_CONFIG_DIR"], string(job.Spec.Agent.AccountHome))
 		want(p.t, string(input.Stdin), string(read(p.t, filepath.Join(string(job.Paths.RunDir), "prompt.md"))))
 	}
 	call := &invocation{input: input, answer: make(chan worker.InvocationResult, 1)}
@@ -87,6 +86,9 @@ func (b *lab) invocation(j contract.Job) *invocation {
 		}
 		return false
 	})
+	if match.input.Job.Spec.Agent != nil {
+		want(b.t, match.input.Job.Spec.Agent.AccountHome, b.cfg.Routing.Accounts[0].CredentialHome)
+	}
 	return match
 }
 
