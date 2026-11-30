@@ -1,12 +1,47 @@
 package step8_test
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 )
+
+// K-39, G-1b, ADR 0018. A filesystem read error during startup must not
+// postpone stopping the live unit left by the previous daemon.
+func TestRestartStopsLiveUnitWhileResultIsUnreadable(t *testing.T) {
+	scenario(t, "none", func(b *lab) {
+		t := b.t
+		j := b.start(b.intake("restart-unreadable-result"), "execute")
+		b.started(j, false, true, 1)
+		b.invocation(j)
+		b.shutdown()
+		want(t, b.units.live(unitName(j)), true)
+		// A directory produces a read error even when this test runs as root.
+		path := b.file(j, "result.json")
+		must(t, os.Mkdir(path, 0700))
+		b.boot()
+		b.redispatch(j.StageRunID)
+		want(t, b.attempts(j, "start_job"), 2)
+		if !b.units.stopped(j) {
+			t.Fatal("restart deferred StopUnit after the result.json read error")
+		}
+		want(t, b.units.live(unitName(j)), true)
+		want(t, b.countEvent(j, "stage_run.unit_quiesced"), 0)
+		b.noEnd(j)
+
+		must(t, os.Remove(path))
+		b.interrupt(j)
+		b.terminal(j, "failed", "lost")
+		b.quiescencePrecedesEnd(j)
+		want(t, scalar[string](t, b.peer, `SELECT json_extract(payload_json,'$.failure.error_code')
+FROM events WHERE stage_run_id=? AND kind='stage_run.ended'`, j.StageRunID), "daemon_restart")
+		want(t, b.units.callCounts().starts, 1)
+		want(t, b.process.count(), 1)
+	})
+}
 
 // AC-2, G-1h. The replacement resolves the persisted request under the
 // original identity. Only a definitive absence permits one new submit.

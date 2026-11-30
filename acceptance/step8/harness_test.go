@@ -116,6 +116,7 @@ type lab struct {
 	local    broker.Broker
 	units    *unitFake
 	process  *processFake
+	worker   *worker.Worker
 	run      context.Context
 	halt     context.CancelFunc
 	runDone  []<-chan struct{}
@@ -255,6 +256,13 @@ func (b *lab) pin(files map[string][]byte) {
 
 func (b *lab) boot() {
 	b.t.Helper()
+	b.bootWithCheckout(func(_ context.Context, job contract.Job) error {
+		return os.MkdirAll(string(job.Paths.Workspace), 0700)
+	})
+}
+
+func (b *lab) bootWithCheckout(checkout func(context.Context, contract.Job) error) {
+	b.t.Helper()
 	if _, err := os.Stat(string(b.cfg.WorkTypesDir)); errors.Is(err, os.ErrNotExist) {
 		b.pin(map[string][]byte{"research.json": read(b.t, "../../config/work-types/research.json")})
 	}
@@ -282,11 +290,10 @@ func (b *lab) boot() {
 			}
 			return roleText, stageText, nil
 		},
-		Checkout: func(_ context.Context, job contract.Job) error {
-			return os.MkdirAll(string(job.Paths.Workspace), 0700)
-		},
-		Now: time.Now, Revision: revision, Executable: "faro",
+		Checkout: checkout,
+		Now:      time.Now, Revision: revision, Executable: "faro",
 	})
+	b.worker = w
 	if startup, ok := any(w).(interface{ Startup(context.Context) error }); ok {
 		must(b.t, startup.Startup(b.t.Context()))
 	}
@@ -372,10 +379,15 @@ func (b *lab) until(what string, predicate func() bool) {
 
 func (b *lab) intake(key string) contract.UUID {
 	b.t.Helper()
+	return b.intakeWithRepos(key, "research.web", []contract.TaskRepo{})
+}
+
+func (b *lab) intakeWithRepos(key string, workType contract.Key, repos []contract.TaskRepo) contract.UUID {
+	b.t.Helper()
 	spec := example[contract.TaskSpec](b.t, "task-spec.research")
 	spec.IdempotencyKey = contract.IdempotencyKey(key)
-	spec.Repos = []contract.TaskRepo{}
-	spec.WorkType = "research.web"
+	spec.Repos = repos
+	spec.WorkType = workType
 	got, err := b.e.CreateTask(b.t.Context(), b.cfg.Clients[0].Actor, spec, hash(encode(b.t, spec)))
 	must(b.t, err)
 	return got.TaskID
