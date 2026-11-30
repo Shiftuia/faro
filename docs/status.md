@@ -1,6 +1,6 @@
 # Implementation status
 
-As of 2026-11-29, `main` is at `74b7cae` (Ф3 steps 1, 3–6 and pre-step-4 hardening **H2 + H2e** landed). Updated on every merge to `main` (`AGENTS.md`). Specification: [SPEC.md](SPEC.md). Architecture & step plan: [ARCHITECTURE.md](ARCHITECTURE.md) §8. Decisions: [decisions.md](decisions.md).
+As of 2026-11-30, `main` is at `74b7cae` (Ф3 steps 1, 3–6 and pre-step-4 hardening **H2 + H2e** landed). Updated on every merge to `main` (`AGENTS.md`). Specification: [SPEC.md](SPEC.md). Architecture & step plan: [ARCHITECTURE.md](ARCHITECTURE.md) §8. Decisions: [decisions.md](decisions.md).
 
 Design (Ф1, steps 01–07, 2026-11-26): **done** (7 runs, 3 design reviews, 1 diff verification; last design commit `b082dae`). Pre-step-4 hardening design (H1 + H1b + H1c, 2026-11-28, last design round under D-122) and implementation (H2 + H2e, `H2-AC-1`–`H2-AC-10`, `SQL-1`–`SQL-10`, reviews 0017 and 0018 accept): **done** (`e22642b`).
 
@@ -11,7 +11,7 @@ Design (Ф1, steps 01–07, 2026-11-26): **done** (7 runs, 3 design reviews, 1 d
 | Step | Name | State | Merged commit | Agent runs so far | Reviews |
 |---|---|---|---|---|---|
 | 1 | `0001-module-contracts` | done | `9d2f5ef` (ff) | 9 (1a, 1a-2, 1b, 1c, 1d, 1e, 1f + 2 reviews) | 0005 (codex: fix), 0006 (opus: fix; closed by 1f) |
-| 2 | `0002-spikes` | not started | — | 0 | — |
+| 2 | `0002-spikes` | in progress on `f3-step2` (Claude CLI fixtures recorded; open: rate-limit/auth fixtures, sandbox spike) | — | — | — |
 | 3 | `0003-core-task` | done (+ 3i–3l, H2/H2e) | `e49c097` (3l), `e22642b` (H2e) | 12 (step 3) + 3i–3l + H1/H2/H2e | 0007–0015 (step 3 + 3i–3l), 0016 (H1), 0017 (H2: fix), 0018 (H2e: **accept**) |
 | 4 | `0004-core-queue-ops` | done | `292ca44` | 9 (4a–4e + 4 reviews) | 0019, 0020 (test gates), 0021 (fix), 0022 (**accept**) |
 | 5 | `0005-store-config-roles` | done | `6d98172` | 7 (5a–5d + 3 reviews) | 0023 (test gate), 0024 (fix), 0025 (7/8; rest closed in step 6) |
@@ -41,7 +41,7 @@ Outside the 14 steps: the read-only HQ tasks panel (HQ repo, after step 12) and 
 
 ## Next
 1. **Step 7 (`0007-leases`):** fix K-1 first (tests by Codex, code by a different family); then `sessions_file`, unbounded `reconcileIntent`, watcher, crash-final reset, SSE; cases `L-8`, `R-9`. Work is on branch `f3-step7` (last: review 0030, fix 7d planned).
-2. **Step 2 (`0002-spikes`)** can run in parallel at any time; needs nothing.
+2. **Step 2 (`0002-spikes`) remainder:** rate-limit/auth fixtures (needs v1 logs, not on the Mac) and the user-unit sandbox spike (needs Linux systemd). Claude CLI fixtures are done (`testdata/claude/`).
 3. **Step 12 (`0012-read-api-cli`):** read `TaskTotals.running_s` once per task (every row carries the task-wide sum), and guard Go exact decimal `cost_usd` summation against huge scientific-notation exponent expansion (e.g. `1e999999999`, `X-18`) while preserving `all NULL → null` vs `"0"`.
 
 ## Known defects

@@ -4,6 +4,10 @@ Active decisions in Faro (**what, when, by whom, why**), newest first, 2–3 lin
 
 ## Ф3 implementation (2026-11-27–29)
 
+### D-131 Step 2 split: Claude CLI fixtures first; limit/auth fixtures and sandbox spike deferred
+- **2026-11-30 · Dima:** Step 2 runs in parts. Part 1 records real `claude` stream-json fixtures (`testdata/claude/`, spec `0002-spikes`). Rate-limit/auth fixtures wait for v1 logs (absent on the Mac); the user-unit sandbox spike waits for the Linux host. Step 9 treats `limit`/`auth` as unclassifiable until fixtures exist (FR-30). Review of part 1 was done by another run of the same model family (Dima's one-time allowance for this run).
+- **Status:** active (branch `f3-step2`).
+
 ### D-130 Pin `hostres` `v0.6.0` (`397845d`) by tag
 - **2026-11-29 · Dima:** Re-vendor `hostres.v1` at tag `v0.6.0` = `397845db22b7d20b1702f0225838380ba3aa39a5` (after hostres D-109: free tenant names, `clock_rebased` and `clock_monotonic` removed; no Faro code depended on them). `go.mod` requires the tag, and `PIN.json` keeps the commit next to the `tag` so drift and cache checks stay hash-based. Pin without waiting for hostres cross-family review (Dima expects no contract change). Supersedes D-081's commit; its explicit `wait_timeout_s: null` rule stands.
 - **Status:** active (branch `f3-repin`).
@@ -354,7 +358,7 @@ Active decisions in Faro (**what, when, by whom, why**), newest first, 2–3 lin
 
 ### D-038 Claude CLI and user-unit sandbox spikes with recorded fallbacks
 - **2026-11-26 · orchestrator:** Ф3 step 2 verifies `stream-json` + `--json-schema` + `--resume` (fallback: `--output-format json`) and user-unit sandbox properties (fallback: allowlist + docker shim + post-run checks + `sandbox: degraded`), harvesting rate-limit shapes read-only from v1 logs.
-- **Status:** active, pending step 2.
+- **Status:** active; CLI half done 2026-11-30 (success path of primary `stream-json` mode verified, repair trigger unobserved so fallback not ruled out); rate-limit fixtures and sandbox spike pending.
 
 ### D-037 One `research` work-type declaration with three aliases
 - **2026-11-26 · orchestrator:** Single `research` declaration; `research.repo`, `research.multi`, and `research.web` are intake aliases.
