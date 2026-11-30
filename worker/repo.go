@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,6 +38,12 @@ type tempRecord struct {
 	Root contract.RelPath `json:"root"`
 }
 
+// checkoutRecord keeps, by repo id, the name of the registration Prepare made in
+// the repo's clone: a retry removes that one and no other.
+type checkoutRecord struct {
+	Registrations map[contract.Key]string `json:"registrations"`
+}
+
 // Pins are the commits one Prepare took, by repo id: its checkout and its repo
 // contracts are read at them.
 type Pins = map[contract.Key]contract.GitSHA
@@ -70,7 +75,7 @@ func (c *checkout) run(ctx context.Context, job contract.Job, pins Pins) error {
 		if len(job.Repos) != 1 {
 			return errors.New("worker: a ro-main workspace takes exactly one repo")
 		}
-		return c.attach(ctx, job.Repos[0], pins, workspace, run)
+		return c.attach(ctx, job.Repos[0], pins, workspace, run, string(job.Paths.RunDir))
 	case contract.WorkspaceKindRoMainSet:
 		for _, repo := range job.Repos {
 			name := string(repo.RepoID)
@@ -81,7 +86,7 @@ func (c *checkout) run(ctx context.Context, job contract.Job, pins Pins) error {
 			if err := ownDirs(workspace, target); err != nil {
 				return err
 			}
-			if err := c.attach(ctx, repo, pins, target, run); err != nil {
+			if err := c.attach(ctx, repo, pins, target, run, string(job.Paths.RunDir)); err != nil {
 				return err
 			}
 		}
@@ -99,7 +104,7 @@ func (c *checkout) attach(
 	ctx context.Context,
 	repo contract.JobReposElem,
 	pins Pins,
-	target, run string,
+	target, run, runDir string,
 ) error {
 	pin, err := pinOf(pins, repo)
 	if err != nil {
@@ -113,7 +118,7 @@ func (c *checkout) attach(
 	if marker != "" {
 		return errors.New("worker: repo " + string(repo.RepoID) + " tracks " + ownerFile)
 	}
-	if err := c.add(ctx, string(repo.ClonePath), commit, target, run); err != nil {
+	if err := c.add(ctx, repo, commit, target, run, runDir); err != nil {
 		return err
 	}
 	_, err = runGit(ctx, c.timeout, target, "reset", "--quiet", "--hard", commit)
@@ -122,9 +127,11 @@ func (c *checkout) attach(
 
 // add makes target a new worktree of the clone with nothing checked out. target
 // is a path of this run alone: what an earlier call left in it is discarded,
-// with the clone's registrations of it. Every other registration stays, so git
-// is never asked to prune or to repair, which reach all worktrees of a clone.
-func (c *checkout) add(ctx context.Context, clone, commit, target, run string) error {
+// with the one registration that call recorded in the run directory. Every other
+// registration stays, whatever paths it names, so git is never asked to prune or
+// to repair, which reach all worktrees of a clone.
+func (c *checkout) add(ctx context.Context, repo contract.JobReposElem, commit, target, run, runDir string) error {
+	clone := string(repo.ClonePath)
 	// git records real paths.
 	at, err := filepath.EvalSymlinks(target)
 	if err != nil {
@@ -133,21 +140,36 @@ func (c *checkout) add(ctx context.Context, clone, commit, target, run string) e
 	// git adds a worktree only to an empty directory, and a workspace already
 	// holds its owner: the worktree is made in a directory inside target and its
 	// link moved up.
-	staging := filepath.Join(at, "faro-"+strings.ReplaceAll(run, "-", ""))
+	staging := filepath.Join(at, "faro-stage-"+strings.ReplaceAll(run, "-", ""))
 	c.attaching.Lock()
 	defer c.attaching.Unlock()
-	registered, err := c.registrations(ctx, clone, at, staging)
-	if err != nil {
+	recordPath := filepath.Join(runDir, checkoutFile)
+	record := checkoutRecord{}
+	if _, err := readJSON(recordPath, &record); err != nil {
 		return err
 	}
-	for _, own := range registered {
-		if err := os.RemoveAll(own); err != nil {
+	if name, ok := record.Registrations[repo.RepoID]; ok {
+		// The payload can write its run directory, so the name is checked again.
+		if name != filepath.Base(name) || !filepath.IsLocal(name) {
+			return errors.New("worker: checkout record names " + name)
+		}
+		admin, err := c.adminDir(ctx, clone)
+		if err != nil {
+			return err
+		}
+		if err := os.RemoveAll(filepath.Join(admin, name)); err != nil {
 			return fmt.Errorf("worker: earlier checkout: %w", err)
+		}
+		delete(record.Registrations, repo.RepoID)
+		if err := writeJSON(recordPath, record); err != nil {
+			return err
 		}
 	}
 	if err := discard(at); err != nil {
 		return err
 	}
+	// Without --force: a registration already naming staging is not Faro's to
+	// replace, so the add fails closed.
 	if _, err := runGit(ctx, c.timeout, clone,
 		"worktree", "add", "--quiet", "--detach", "--no-checkout", staging, commit); err != nil {
 		return err
@@ -157,6 +179,13 @@ func (c *checkout) add(ctx context.Context, clone, commit, target, run string) e
 		return err
 	}
 	registration := strings.TrimSuffix(string(raw), "\n")
+	if record.Registrations == nil {
+		record.Registrations = map[contract.Key]string{}
+	}
+	record.Registrations[repo.RepoID] = filepath.Base(registration)
+	if err := writeJSON(recordPath, record); err != nil {
+		return err
+	}
 	link := filepath.Join(at, ".git")
 	if err := os.Rename(filepath.Join(staging, ".git"), link); err != nil {
 		return fmt.Errorf("worker: worktree: %w", err)
@@ -169,6 +198,15 @@ func (c *checkout) add(ctx context.Context, clone, commit, target, run string) e
 		return fmt.Errorf("worker: worktree: %w", err)
 	}
 	return nil
+}
+
+// adminDir is the directory in which the clone keeps its worktree registrations.
+func (c *checkout) adminDir(ctx context.Context, clone string) (string, error) {
+	raw, err := runGit(ctx, c.timeout, clone, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(resolve(clone, strings.TrimSuffix(string(raw), "\n")), "worktrees"), nil
 }
 
 // discard empties a directory but for its owner marker. A link in it is removed,
@@ -187,40 +225,6 @@ func discard(dir string) error {
 		}
 	}
 	return nil
-}
-
-// registrations are the directories in which the clone registers a worktree at
-// one of paths, each a real path.
-func (c *checkout) registrations(ctx context.Context, clone string, paths ...string) ([]string, error) {
-	raw, err := runGit(ctx, c.timeout, clone, "rev-parse", "--git-common-dir")
-	if err != nil {
-		return nil, err
-	}
-	all := filepath.Join(resolve(clone, strings.TrimSuffix(string(raw), "\n")), "worktrees")
-	entries, err := os.ReadDir(all)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("worker: worktrees: %w", err)
-	}
-	var out []string
-	for _, entry := range entries {
-		registration := filepath.Join(all, entry.Name())
-		back, err := os.ReadFile(filepath.Join(registration, "gitdir"))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("worker: worktrees: %w", err)
-		}
-		link := resolve(registration, strings.TrimSuffix(string(back), "\n"))
-		// Names are compared, as a worktree's directory may be gone.
-		if filepath.Base(link) == ".git" && slices.Contains(paths, filepath.Dir(link)) {
-			out = append(out, registration)
-		}
-	}
-	return out, nil
 }
 
 // resolve reads a path git wrote, which may be relative to the directory of the
@@ -381,7 +385,9 @@ func (w *Worker) pinRepos(ctx context.Context, job contract.Job) (Pins, error) {
 		return nil, errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))
 	}
 	for _, repo := range job.Repos {
-		ref := "refs/remotes/origin/" + string(repo.MainBranch)
+		// The destination is this run's own ref: never symbolic, never shared, so a
+		// fetch cannot move a branch of the clone.
+		ref := "refs/faro/pin/" + string(job.StageRunID)
 		if err := w.fetch(ctx, repo, "+refs/heads/"+string(repo.MainBranch)+":"+ref); err != nil {
 			return nil, err
 		}
