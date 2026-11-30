@@ -14,20 +14,17 @@ const (
 	maxCostBytes = 32
 	// maxCostExponent is the largest exponent magnitude the strict decoder accepts.
 	maxCostExponent = 1000
-	// maxExponentDigits bounds the exponent text before it is read as a number.
-	maxExponentDigits = 6
 )
 
-// decimal is mantissa times ten to the power of exp, mantissa never negative and
-// without trailing zeros, so equal values have one form.
+// decimal is mantissa times ten to the power of exp, mantissa never negative.
 type decimal struct {
 	mantissa *big.Int
 	exp      int
 }
 
-// parseDecimal reads a non-negative JSON number. The exponent is judged on its
-// text and its value before any digit is expanded, so a short literal with a huge
-// exponent costs nothing (X-18).
+// parseDecimal reads a non-negative JSON number. The exponent is judged by its
+// value, however it is padded, before any digit is expanded, so a short literal
+// with a huge exponent costs nothing (X-18).
 func parseDecimal(text string) (decimal, error) {
 	if len(text) == 0 || len(text) > maxCostBytes {
 		return decimal{}, errors.New("engine: unreadable cost")
@@ -35,10 +32,7 @@ func parseDecimal(text string) (decimal, error) {
 	mantissa, exponent, hasExponent := strings.Cut(strings.ToLower(text), "e")
 	exp := 0
 	if hasExponent {
-		digits := strings.TrimLeft(exponent, "+-")
-		if len(exponent)-len(digits) > 1 || len(digits) == 0 || len(digits) > maxExponentDigits || !allDigits(digits) {
-			return decimal{}, errors.New("engine: unreadable cost exponent")
-		}
+		// Atoi refuses what an int cannot hold, so nothing wraps into range.
 		n, err := strconv.Atoi(exponent)
 		if err != nil || n > maxCostExponent || n < -maxCostExponent {
 			return decimal{}, errors.New("engine: cost exponent out of range")
@@ -54,7 +48,7 @@ func parseDecimal(text string) (decimal, error) {
 	if !ok {
 		return decimal{}, errors.New("engine: unreadable cost")
 	}
-	return decimal{mantissa: value, exp: exp - len(fraction)}.normal(), nil
+	return decimal{mantissa: value, exp: exp - len(fraction)}, nil
 }
 
 func allDigits(s string) bool {
@@ -66,69 +60,52 @@ func allDigits(s string) bool {
 	return true
 }
 
-// normal strips trailing zeros of the mantissa into the exponent.
-func (d decimal) normal() decimal {
-	if d.mantissa.Sign() == 0 {
-		return decimal{mantissa: d.mantissa, exp: 0}
-	}
-	ten := big.NewInt(10)
-	var rem big.Int
-	m := new(big.Int).Set(d.mantissa)
-	exp := d.exp
-	for {
-		var q big.Int
-		q.QuoRem(m, ten, &rem)
-		if rem.Sign() != 0 {
-			break
-		}
-		m.Set(&q)
-		exp++
-	}
-	return decimal{mantissa: m, exp: exp}
-}
-
-// plus adds two decimals exactly. The sum is written in at most maxCostBytes, so
-// operands whose exponents differ by more than that cannot both be kept; they are
-// refused before either is scaled.
-func (d decimal) plus(o decimal) (decimal, error) {
-	switch {
-	case o.mantissa.Sign() == 0:
-		return d, nil
-	case d.mantissa.Sign() == 0:
-		return o, nil
-	}
+// plus adds two decimals exactly. Parsed exponents are bounded, so scaling one
+// operand to the other stays small. Whether the result fits a number literal is
+// judged only on the final sum: a later operand may carry it back into range.
+func (d decimal) plus(o decimal) decimal {
 	hi, lo := d, o
 	if lo.exp > hi.exp {
 		hi, lo = lo, hi
 	}
-	if hi.exp-lo.exp > maxCostBytes {
-		return decimal{}, errors.New("engine: the summed cost does not fit a number literal")
-	}
 	scaled := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(hi.exp-lo.exp)), nil)
 	scaled.Mul(scaled, hi.mantissa)
-	scaled.Add(scaled, lo.mantissa)
-	return decimal{mantissa: scaled, exp: lo.exp}.normal(), nil
+	return decimal{mantissa: scaled.Add(scaled, lo.mantissa), exp: lo.exp}
 }
 
-// literal writes the value as plain digits when that fits a number literal and as
-// scientific notation otherwise.
+// literal writes the value as plain digits when that fits a number literal and in
+// scientific notation otherwise. A value that neither can carry exactly is
+// refused.
 func (d decimal) literal() (contract.Decimal, error) {
-	if d.exp > maxCostExponent || d.exp < -maxCostExponent {
-		return "", errors.New("engine: the summed cost does not fit a number literal")
-	}
-	digits := d.mantissa.String()
-	plain := plainLength(len(digits), d.exp)
 	if d.mantissa.Sign() == 0 {
 		return "0", nil
 	}
-	if plain <= maxCostBytes {
-		return contract.Decimal(plainDecimal(digits, d.exp)), nil
+	all := d.mantissa.String()
+	digits := strings.TrimRight(all, "0")
+	exp := d.exp + len(all) - len(digits)
+	if plainLength(len(digits), exp) <= maxCostBytes {
+		return contract.Decimal(plainDecimal(digits, exp)), nil
 	}
-	text := digits + "e" + strconv.Itoa(d.exp)
-	if len(text) > maxCostBytes {
-		return "", errors.New("engine: the summed cost does not fit a number literal")
+	// The written exponent is the value's own where that is in bounds, and else the
+	// nearest bound, the mantissa taking the rest. Below the bounds, one step above
+	// the lowest exponent is a byte shorter.
+	for _, written := range []int{min(max(exp, -maxCostExponent), maxCostExponent), 1 - maxCostExponent} {
+		if text, ok := scientific(digits, exp, written); ok {
+			return contract.Decimal(text), nil
+		}
 	}
-	return contract.Decimal(text), nil
+	return "", errors.New("engine: the summed cost does not fit a number literal")
+}
+
+// scientific writes digits times ten to exp with the exponent written, if that
+// fits a number literal. The length is judged before anything is padded.
+func scientific(digits string, exp, written int) (string, bool) {
+	suffix := "e" + strconv.Itoa(written)
+	shift := exp - written
+	if plainLength(len(digits), shift)+len(suffix) > maxCostBytes {
+		return "", false
+	}
+	return plainDecimal(digits, shift) + suffix, true
 }
 
 // plainLength is the length of the plain form of digits times ten to exp,
@@ -185,15 +162,10 @@ func (s *usageSum) add(u contract.Usage) error {
 	if err != nil {
 		return err
 	}
-	if s.cost == nil {
-		s.cost = &value
-		return nil
+	if s.cost != nil {
+		value = s.cost.plus(value)
 	}
-	sum, err := s.cost.plus(value)
-	if err != nil {
-		return err
-	}
-	s.cost = &sum
+	s.cost = &value
 	return nil
 }
 
