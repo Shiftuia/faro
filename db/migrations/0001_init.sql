@@ -122,7 +122,7 @@ CREATE TABLE stage_runs (
   state            TEXT NOT NULL CHECK (state IN ('waiting', 'starting', 'running', 'stopping', 'succeeded', 'failed', 'stopped')), -- enum: common.v1.json#/$defs/stage_run_state
   created_seq      INTEGER NOT NULL UNIQUE CHECK (created_seq >= 1),
   retry_after      TEXT CHECK (retry_after IS NULL OR (length(retry_after) = 30 AND substr(retry_after, 11, 1) = 'T' AND substr(retry_after, 20, 1) = '.' AND substr(retry_after, 30, 1) = 'Z')),
-  failure_class    TEXT CHECK (failure_class IN ('limit', 'auth', 'transient', 'stalled', 'lost', 'spawn_error', 'capacity_lost', 'budget_exhausted',
+  failure_class    TEXT CHECK (failure_class IN ('limit', 'auth', 'transient', 'stalled', 'lost', 'spawn_error', 'git_fetch_timeout', 'capacity_lost', 'budget_exhausted',
                      'invalid_output', 'protocol_error', 'permission_violation', 'unreconciled')), -- enum: common.v1.json#/$defs/failure_class
   failure_signature TEXT CHECK (length(failure_signature) = 64),
   stop_cause       TEXT CHECK (stop_cause IN ('cancel', 'capacity_lost')), -- enum: common.v1.json#/$defs/stop_cause
