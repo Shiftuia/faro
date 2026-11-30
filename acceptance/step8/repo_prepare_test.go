@@ -76,17 +76,22 @@ func primaryRepo() []contract.TaskRepo {
 
 func initPrepareRepo(t *testing.T, override string) (contract.ConfigReposElem, string) {
 	t.Helper()
+	return initNamedPrepareRepo(t, repoFixtureID, override)
+}
+
+func initNamedPrepareRepo(t *testing.T, id contract.Key, override string) (contract.ConfigReposElem, string) {
+	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_COUNT", "1")
 	t.Setenv("GIT_CONFIG_KEY_0", "core.hooksPath")
 	t.Setenv("GIT_CONFIG_VALUE_0", os.DevNull)
 	upstream, clone := t.TempDir(), t.TempDir()
+	clone, err := filepath.EvalSymlinks(clone)
+	must(t, err)
 	write := func(dir, contents, root string) {
 		must(t, os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte(contents), 0600))
-		declaration := fmt.Sprintf("contract = %q\nrepo_id = %q\nenv = []\ntemp_root = %q\n",
-			"faro.repo-contract.v1", repoFixtureID, root)
-		must(t, os.WriteFile(filepath.Join(dir, "faro-contract.toml"), []byte(declaration), 0600))
+		must(t, os.WriteFile(filepath.Join(dir, "faro-contract.toml"), []byte(repoDeclaration(id, root)), 0600))
 	}
 	gitPrepare(t, upstream, "init", "-q", "-b", "main")
 	write(upstream, repoMainContents, override)
@@ -96,7 +101,11 @@ func initPrepareRepo(t *testing.T, override string) (contract.ConfigReposElem, s
 	pin := gitPrepare(t, clone, "rev-parse", "origin/main")
 	write(clone, "local-only contents\n", "local-tmp")
 	gitPrepare(t, clone, "commit", "-qam", "local-only fixture")
-	return contract.ConfigReposElem{ID: repoFixtureID, Path: contract.AbsPath(clone), Remote: upstream, MainBranch: "main"}, pin
+	return contract.ConfigReposElem{ID: id, Path: contract.AbsPath(clone), Remote: upstream, MainBranch: "main"}, pin
+}
+
+func repoDeclaration(id contract.Key, root string) string {
+	return fmt.Sprintf("contract = %q\nrepo_id = %q\nenv = []\ntemp_root = %q\n", "faro.repo-contract.v1", id, root)
 }
 
 func gitPrepare(t *testing.T, dir string, args ...string) string {
