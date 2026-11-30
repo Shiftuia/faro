@@ -174,12 +174,29 @@ WHERE o.attempts > 0 AND s.broker_settled = 0
 ORDER BY s.created_seq;
 
 -- name: ObservedBrokerRefs :many
--- The references this run's accepted capacity observations carried, newest first. A rejected observation is none.
-SELECT CAST(json_extract(e.payload_json, '$.capacity.ref') AS TEXT) AS broker_ref FROM events e
+-- This run's capacity observations that were not rejected, oldest first, each with its (generation, version) and
+-- reference. One that is not newer than every one before it was ignored.
+SELECT CAST(json_extract(e.payload_json, '$.generation') AS INTEGER) AS generation,
+       CAST(json_extract(e.payload_json, '$.capacity.version') AS INTEGER) AS version,
+       CAST(json_extract(e.payload_json, '$.capacity.ref') AS TEXT) AS broker_ref
+FROM events e
 WHERE e.stage_run_id = sqlc.arg(stage_run_id) AND e.kind = 'stage_run.capacity_observed'
   AND NOT EXISTS (SELECT 1 FROM events r
                   WHERE r.causation_id = e.id AND r.causation_kind = 'event' AND r.kind = 'event.rejected')
-ORDER BY e.seq DESC;
+ORDER BY e.seq;
+
+-- name: SettleRefusedRequest :execrows
+-- the broker refused the run's request for good and holds nothing: the reference stays as it was sent, and no
+-- capacity pass looks at the run again.
+UPDATE stage_runs SET broker_pending = 0, broker_settled = 1
+WHERE id = sqlc.arg(id) AND broker_status IS NULL;
+
+-- name: EscalationRerunLink :one
+-- whether the task a rerun names ended by escalating, and whether child_id is the task that escalation created.
+SELECT CAST(t.state = 'escalated' AS INTEGER) AS escalated, -- enum: local
+       CAST(EXISTS (SELECT 1 FROM tasks c WHERE c.id = sqlc.narg(child_id) AND c.parent_task_id = t.id
+                    AND json_extract(c.spec_json, '$.escalation') IS NOT NULL) AS INTEGER) AS linked
+FROM tasks t WHERE t.id = sqlc.arg(rerun_of_id);
 
 -- name: SetBrokerPending :execrows
 -- marks, before the request is sent, that a run may hold a reservation faro has no reference to; or clears the mark.

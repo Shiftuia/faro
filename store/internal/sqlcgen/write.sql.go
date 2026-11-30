@@ -121,6 +121,31 @@ func (q *Queries) ClearAlert(ctx context.Context, arg ClearAlertParams) (int64, 
 	return result.RowsAffected()
 }
 
+const escalationRerunLink = `-- name: EscalationRerunLink :one
+SELECT CAST(t.state = 'escalated' AS INTEGER) AS escalated, -- enum: local
+       CAST(EXISTS (SELECT 1 FROM tasks c WHERE c.id = ?1 AND c.parent_task_id = t.id
+                    AND json_extract(c.spec_json, '$.escalation') IS NOT NULL) AS INTEGER) AS linked
+FROM tasks t WHERE t.id = ?2
+`
+
+type EscalationRerunLinkParams struct {
+	ChildID   sql.NullString
+	RerunOfID string
+}
+
+type EscalationRerunLinkRow struct {
+	Escalated int64
+	Linked    int64
+}
+
+// whether the task a rerun names ended by escalating, and whether child_id is the task that escalation created.
+func (q *Queries) EscalationRerunLink(ctx context.Context, arg EscalationRerunLinkParams) (EscalationRerunLinkRow, error) {
+	row := q.db.QueryRowContext(ctx, escalationRerunLink, arg.ChildID, arg.RerunOfID)
+	var i EscalationRerunLinkRow
+	err := row.Scan(&i.Escalated, &i.Linked)
+	return i, err
+}
+
 const eventPayload = `-- name: EventPayload :one
 SELECT payload_json FROM events WHERE id = ?1
 `
@@ -561,27 +586,37 @@ func (q *Queries) LatestConfigApplied(ctx context.Context) (string, error) {
 }
 
 const observedBrokerRefs = `-- name: ObservedBrokerRefs :many
-SELECT CAST(json_extract(e.payload_json, '$.capacity.ref') AS TEXT) AS broker_ref FROM events e
+SELECT CAST(json_extract(e.payload_json, '$.generation') AS INTEGER) AS generation,
+       CAST(json_extract(e.payload_json, '$.capacity.version') AS INTEGER) AS version,
+       CAST(json_extract(e.payload_json, '$.capacity.ref') AS TEXT) AS broker_ref
+FROM events e
 WHERE e.stage_run_id = ?1 AND e.kind = 'stage_run.capacity_observed'
   AND NOT EXISTS (SELECT 1 FROM events r
                   WHERE r.causation_id = e.id AND r.causation_kind = 'event' AND r.kind = 'event.rejected')
-ORDER BY e.seq DESC
+ORDER BY e.seq
 `
 
-// The references this run's accepted capacity observations carried, newest first. A rejected observation is none.
-func (q *Queries) ObservedBrokerRefs(ctx context.Context, stageRunID sql.NullString) ([]string, error) {
+type ObservedBrokerRefsRow struct {
+	Generation int64
+	Version    int64
+	BrokerRef  string
+}
+
+// This run's capacity observations that were not rejected, oldest first, each with its (generation, version) and
+// reference. One that is not newer than every one before it was ignored.
+func (q *Queries) ObservedBrokerRefs(ctx context.Context, stageRunID sql.NullString) ([]ObservedBrokerRefsRow, error) {
 	rows, err := q.db.QueryContext(ctx, observedBrokerRefs, stageRunID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []ObservedBrokerRefsRow{}
 	for rows.Next() {
-		var broker_ref string
-		if err := rows.Scan(&broker_ref); err != nil {
+		var i ObservedBrokerRefsRow
+		if err := rows.Scan(&i.Generation, &i.Version, &i.BrokerRef); err != nil {
 			return nil, err
 		}
-		items = append(items, broker_ref)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -663,6 +698,21 @@ func (q *Queries) SetStageRunProcess(ctx context.Context, arg SetStageRunProcess
 		arg.BootID,
 		arg.ID,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const settleRefusedRequest = `-- name: SettleRefusedRequest :execrows
+UPDATE stage_runs SET broker_pending = 0, broker_settled = 1
+WHERE id = ?1 AND broker_status IS NULL
+`
+
+// the broker refused the run's request for good and holds nothing: the reference stays as it was sent, and no
+// capacity pass looks at the run again.
+func (q *Queries) SettleRefusedRequest(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, settleRefusedRequest, id)
 	if err != nil {
 		return 0, err
 	}

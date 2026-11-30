@@ -124,11 +124,13 @@ func (m *Manager) after(ctx context.Context, before Run, outcome Outcome) (broke
 		return broker.Observation{}, err
 	}
 	switch {
-	case outcome == OutcomeRejected:
+	case outcome == OutcomeRejected && before.LeaseID == "":
 		// hostres answered that the request cannot succeed.
-		ref := run.ref
-		reason := contract.BrokerReasonDenied
-		return broker.Observation{Ref: ref, Status: contract.BrokerStatusLost, Reason: &reason, Settled: true}, nil
+		return broker.Observation{}, fmt.Errorf("%w: run %s", broker.ErrRefused, before.StageRunID)
+	case outcome == OutcomeRejected:
+		// A refused release says nothing about the recorded lease.
+		return broker.Observation{}, errors.New("hostres: hostres refused to release the lease of run " +
+			string(before.StageRunID))
 	case run.capacity != nil:
 		return *run.capacity, nil
 	case outcome == OutcomeAbsent:

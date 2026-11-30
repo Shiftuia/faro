@@ -14,6 +14,9 @@ type (
 	BrokerRunRow               = sqlcgen.BrokerRunRow
 	InsertAlertParams          = sqlcgen.InsertAlertParams
 	SetBrokerPendingParams     = sqlcgen.SetBrokerPendingParams
+	ObservedBrokerRefsRow      = sqlcgen.ObservedBrokerRefsRow
+	EscalationRerunLinkParams  = sqlcgen.EscalationRerunLinkParams
+	EscalationRerunLinkRow     = sqlcgen.EscalationRerunLinkRow
 	SwapBrokerRefParams        = sqlcgen.SwapBrokerRefParams
 	RebindBrokerInstanceParams = sqlcgen.RebindBrokerInstanceParams
 	EventByIdempotencyKeyRow   = sqlcgen.EventByIdempotencyKeyRow
@@ -212,9 +215,28 @@ func (q *Queries) BrokerWork(ctx context.Context) ([]string, error) {
 	return q.gen.BrokerWork(ctx)
 }
 
-// ObservedBrokerRefs returns the references a run's accepted observations carried.
-func (q *Queries) ObservedBrokerRefs(ctx context.Context, stageRunID sql.NullString) ([]string, error) {
+// ObservedBrokerRefs returns a run's capacity observations that were not
+// rejected, oldest first.
+func (q *Queries) ObservedBrokerRefs(
+	ctx context.Context,
+	stageRunID sql.NullString,
+) ([]ObservedBrokerRefsRow, error) {
 	return q.gen.ObservedBrokerRefs(ctx, stageRunID)
+}
+
+// SettleRefusedRequest ends the capacity passes of a run whose request the broker
+// refused for good.
+func (q *Queries) SettleRefusedRequest(ctx context.Context, id string) (int64, error) {
+	return q.gen.SettleRefusedRequest(ctx, id)
+}
+
+// EscalationRerunLink says whether a rerun task escalated and whether the named
+// parent is the child of that escalation.
+func (q *Queries) EscalationRerunLink(
+	ctx context.Context,
+	arg EscalationRerunLinkParams,
+) (EscalationRerunLinkRow, error) {
+	return q.gen.EscalationRerunLink(ctx, arg)
 }
 
 // SetBrokerPending sets or clears the mark of an unanswered capacity request.

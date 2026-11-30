@@ -3,7 +3,9 @@ package engine
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -230,6 +232,9 @@ func (e *Engine) reconcileRun(ctx context.Context, runID contract.UUID) error {
 		ask = e.broker.Release
 	}
 	observed, err := ask(ctx, runID, run.Ref)
+	if errors.Is(err, broker.ErrRefused) {
+		return e.recordRefusal(ctx, runID, run.Ref)
+	}
 	if err != nil {
 		return err
 	}
@@ -253,6 +258,9 @@ func (e *Engine) requestCapacity(ctx context.Context, run capacityRun) error {
 	observed, err := e.broker.Request(ctx, broker.Request{
 		RunID: run.ID, RequestID: run.RequestID, Profile: run.Job.ResourceProfile,
 	})
+	if errors.Is(err, broker.ErrRefused) {
+		return e.recordRefusal(ctx, run.ID, run.Ref)
+	}
 	if err != nil {
 		return err
 	}
@@ -262,7 +270,8 @@ func (e *Engine) requestCapacity(ctx context.Context, run capacityRun) error {
 	}
 	// The run ended before the answer: give the reservation back.
 	if !observed.Settled {
-		if _, err := e.broker.Release(ctx, run.ID, observed.Ref); err != nil {
+		_, err := e.broker.Release(ctx, run.ID, observed.Ref)
+		if err != nil && !errors.Is(err, broker.ErrRefused) {
 			return err
 		}
 	}
@@ -271,6 +280,54 @@ func (e *Engine) requestCapacity(ctx context.Context, run capacityRun) error {
 		_, err := w.q.SetBrokerPending(ctx, store.SetBrokerPendingParams{ID: string(run.ID)})
 		return err
 	})
+}
+
+// recordRefusal applies the broker's definitive refusal of a run's request,
+// answered about reference asked. The broker holds nothing for the run, so a
+// start still waiting on it fails as spawn_error, and no pass asks again. A run
+// with an accepted observation holds a reservation, which no refusal ends.
+func (e *Engine) recordRefusal(ctx context.Context, runID contract.UUID, asked contract.BrokerRef) error {
+	return e.commit(ctx, func(w *writer) error {
+		run, err := loadCapacityRun(ctx, w.q, runID)
+		if err != nil {
+			return err
+		}
+		e.observe()
+		if run.Capacity != nil || !slices.Equal(run.Ref, asked) {
+			return nil
+		}
+		switch run.State {
+		case contract.StageRunStateStarting:
+			if err := w.failRefused(ctx, run.Run); err != nil {
+				return err
+			}
+		case contract.StageRunStateWaiting, contract.StageRunStateRunning:
+			// Neither has a request that a refusal could end.
+			return errors.New("engine: the broker refused a request of a " + string(run.State) + " run")
+		case contract.StageRunStateStopping, contract.StageRunStateSucceeded, contract.StageRunStateFailed,
+			contract.StageRunStateStopped:
+			// The run ends, or ended, on its own path.
+		default:
+			return errors.New("engine: unknown run state " + string(run.State))
+		}
+		n, err := w.q.SettleRefusedRequest(ctx, string(runID))
+		return oneRow(n, err, "refused request of run "+string(runID))
+	})
+}
+
+// failRefused ends a start that never ran because its request was refused. Every
+// refusal has one signature, so repeated ones trip the same-failure breaker.
+func (w *writer) failRefused(ctx context.Context, run broker.Run) error {
+	sum := sha256.Sum256([]byte("broker_request_refused"))
+	return w.applyRun(ctx, run, contract.EventRecord{Kind: contract.EventKindStageRunEnded},
+		contract.EventPayloadStageRunEnded{
+			State: contract.TerminalStageRunStateFailed,
+			Failure: &contract.EventPayloadStageRunEndedFailure{
+				Class: contract.FailureClassSpawnError, Signature: contract.SHA256(hex.EncodeToString(sum[:])),
+				ValidatorErrors: []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{},
+			},
+			Invocations: []contract.Invocation{},
+		}, nil)
 }
 
 // markRequest commits the intent to request capacity, if the run still wants it.
@@ -339,43 +396,69 @@ func (e *Engine) recordCapacity(
 	return carried && err == nil, err
 }
 
-// reportedRef is the reference a start report is applied with. A report naming
-// the run's reservation under an earlier form of its reference, or the same JSON
-// written differently, names the current one.
-func (w *writer) reportedRef(
+// holdToReservation makes a start report answer to the run's reservation. The
+// loaded run gets the current reference, observed or not, so that core refuses a
+// report naming anything else; a report naming the reservation is rewritten to
+// that reference.
+func (w *writer) holdToReservation(
 	ctx context.Context,
+	agg *aggregate,
 	runID contract.UUID,
-	reported contract.BrokerRef,
-) (contract.BrokerRef, error) {
+	report *contract.EventPayloadStageRunStarted,
+) error {
 	run, err := loadCapacityRun(ctx, w.q, runID)
 	if err != nil || len(run.Ref) == 0 {
-		return reported, err
+		return err
 	}
+	current := run.Ref
+	for i := range agg.state.Runs {
+		if rec := &agg.state.Runs[i].Record; rec.ID == runID && rec.BrokerRef == nil {
+			rec.BrokerRef = &current
+		}
+	}
+	if report.BrokerRef == nil {
+		return nil
+	}
+	named, err := w.namesReservation(ctx, run.Run, *report.BrokerRef)
+	if named {
+		report.BrokerRef = &current
+	}
+	return err
+}
+
+// namesReservation reports whether reported is the run's current reference, or an
+// earlier form of it that an observation faro adopted carried. References compare
+// as JSON values, since a report is encoded anew on its way here.
+func (w *writer) namesReservation(ctx context.Context, run broker.Run, reported contract.BrokerRef) (bool, error) {
 	want, err := canonicalRef(reported)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
 	current, err := canonicalRef(run.Ref)
 	if err != nil || current == want {
-		return run.Ref, err
+		return err == nil, err
 	}
-	if run.Capacity == nil {
-		return reported, nil
-	}
-	earlier, err := w.q.ObservedBrokerRefs(ctx, nullable(&runID))
+	observations, err := w.q.ObservedBrokerRefs(ctx, nullable(&run.ID))
 	if err != nil {
-		return nil, fmt.Errorf("engine: observed references of run %s: %w", runID, err)
+		return false, fmt.Errorf("engine: observed references of run %s: %w", run.ID, err)
 	}
-	for _, raw := range earlier {
-		one, err := canonicalRef(contract.BrokerRef(raw))
+	var adopted store.ObservedBrokerRefsRow
+	for i, o := range observations {
+		// The rule core adopts by: only a higher (generation, version) replaces.
+		if i > 0 && (o.Generation < adopted.Generation ||
+			(o.Generation == adopted.Generation && o.Version <= adopted.Version)) {
+			continue
+		}
+		adopted = o
+		one, err := canonicalRef(contract.BrokerRef(o.BrokerRef))
 		if err != nil {
-			return nil, err
+			return false, err
 		}
 		if one == want {
-			return run.Ref, nil
+			return true, nil
 		}
 	}
-	return reported, nil
+	return false, nil
 }
 
 // canonicalRef is one spelling of a reference's JSON, for comparing two.

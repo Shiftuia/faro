@@ -189,12 +189,11 @@ func (w *writer) prepareReport(
 		if err != nil {
 			return nil, err
 		}
-		if started, ok := payload.(contract.EventPayloadStageRunStarted); ok && started.BrokerRef != nil {
-			ref, err := w.reportedRef(ctx, contract.UUID(cmd.StageRunID.String), *started.BrokerRef)
+		if started, ok := payload.(contract.EventPayloadStageRunStarted); ok {
+			err := w.holdToReservation(ctx, &agg, contract.UUID(cmd.StageRunID.String), &started)
 			if err != nil {
 				return nil, err
 			}
-			started.BrokerRef = &ref
 			payload = started
 		}
 		return func() error {
