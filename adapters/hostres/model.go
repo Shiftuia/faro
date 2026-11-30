@@ -84,7 +84,19 @@ type LeaseView struct {
 	Confirmed      bool               `json:"confirmed"`
 	WaitedMs       *int               `json:"waited_ms"`
 	WaitMsByReason map[string]int     `json:"wait_ms_by_reason"`
+	Wait           *LeaseWait         `json:"wait,omitempty"`
 	Usage          *wire.UsageSummary `json:"usage"`
+}
+
+// LeaseWait is why a lease waits, or last waited: every reason that applied, the
+// primary one first.
+type LeaseWait struct {
+	Reasons []LeaseWaitReason `json:"reasons"`
+}
+
+// LeaseWaitReason is one of those reasons.
+type LeaseWaitReason struct {
+	Reason wire.WaitReason `json:"reason"`
 }
 
 // LeaseRef is the lease.json a worker places its unit from.

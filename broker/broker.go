@@ -41,7 +41,9 @@ var ErrRefused = errors.New("broker: request refused")
 // Broker is the port. Every reply is a confirmed, current observation of the
 // run's reservation, carrying the reference to use from then on; an answer the
 // adapter cannot confirm is an error. Version grows with every change of one
-// reservation. Faro hands a reference back as the bytes it received.
+// reservation. Faro hands a reference back as the bytes it received. Only a
+// request under which nothing was ever held, and for which the adapter keeps no
+// reference, is answered without one: ended and settled.
 type Broker interface {
 	// Request asks for capacity. It may be repeated after any error.
 	Request(ctx context.Context, request Request) (Observation, error)

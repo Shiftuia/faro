@@ -264,15 +264,20 @@ func (e *Engine) requestCapacity(ctx context.Context, run capacityRun) error {
 	if err != nil {
 		return err
 	}
-	carried, err := e.recordCapacity(ctx, run.ID, nil, observed)
-	if err != nil || carried {
-		return err
-	}
-	// The run ended before the answer: give the reservation back.
-	if !observed.Settled {
-		_, err := e.broker.Release(ctx, run.ID, observed.Ref)
-		if err != nil && !errors.Is(err, broker.ErrRefused) {
+	// An ended, settled answer without a reference says that nothing was ever
+	// held: there is no observation to record, only the mark to clear.
+	nothingHeld := observed.Status == contract.BrokerStatusEnded && observed.Settled && len(observed.Ref) == 0
+	if !nothingHeld {
+		carried, err := e.recordCapacity(ctx, run.ID, nil, observed)
+		if err != nil || carried {
 			return err
+		}
+		// The run ended before the answer: give the reservation back.
+		if !observed.Settled {
+			_, err := e.broker.Release(ctx, run.ID, observed.Ref)
+			if err != nil && !errors.Is(err, broker.ErrRefused) {
+				return err
+			}
 		}
 	}
 	return e.commit(ctx, func(w *writer) error {

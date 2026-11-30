@@ -65,6 +65,12 @@ func project(view *wire.LeaseView, raw []byte) (LeaseView, error) {
 		WaitMsByReason: waits,
 		Usage:          view.Usage,
 	}
+	if view.Wait != nil {
+		out.Wait = &LeaseWait{Reasons: make([]LeaseWaitReason, len(view.Wait.Reasons))}
+		for i, r := range view.Wait.Reasons {
+			out.Wait.Reasons[i].Reason = projectWaitReason(r.Reason)
+		}
+	}
 	if view.EndReason != nil {
 		reason := projectEndReason(wire.EndReason(*view.EndReason))
 		out.EndReason = &reason
