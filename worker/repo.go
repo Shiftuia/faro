@@ -3,7 +3,6 @@ package worker
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -55,12 +54,16 @@ func RepoCheckout(timeout time.Duration) func(context.Context, contract.Job, Pin
 
 type checkout struct {
 	timeout time.Duration
-	// attaching admits one worktree at a time: until it is repaired, one being
-	// added looks broken to another repair.
+	// attaching admits one worktree at a time: git reads every registration of a
+	// clone to add one, and can fail on one that another add has half written.
 	attaching sync.Mutex
 }
 
 func (c *checkout) run(ctx context.Context, job contract.Job, pins Pins) error {
+	// A checkout discards what it finds at its paths, so they must be the run's.
+	if err := ownsWorkspace(job); err != nil {
+		return err
+	}
 	workspace, run := string(job.Paths.Workspace), string(job.StageRunID)
 	switch job.WorkspaceKind {
 	case contract.WorkspaceKindRoMain:
@@ -90,8 +93,8 @@ func (c *checkout) run(ctx context.Context, job contract.Job, pins Pins) error {
 	}
 }
 
-// attach makes target a detached worktree of the repo at its pin, over whatever
-// an earlier attempt left of one.
+// attach makes target a detached worktree of the repo at its pin. Nothing found
+// at target is reused.
 func (c *checkout) attach(
 	ctx context.Context,
 	repo contract.JobReposElem,
@@ -110,67 +113,85 @@ func (c *checkout) attach(
 	if marker != "" {
 		return errors.New("worker: repo " + string(repo.RepoID) + " tracks " + ownerFile)
 	}
-	if err := c.link(ctx, string(repo.ClonePath), commit, target, run); err != nil {
+	if err := c.add(ctx, string(repo.ClonePath), commit, target, run); err != nil {
 		return err
 	}
-	if _, err := runGit(ctx, c.timeout, target, "reset", "--quiet", "--hard", commit); err != nil {
-		return err
-	}
-	_, err = runGit(ctx, c.timeout, target, "clean", "--quiet", "-ffdx", "-e", "/"+ownerFile)
+	_, err = runGit(ctx, c.timeout, target, "reset", "--quiet", "--hard", commit)
 	return err
 }
 
-// link makes target a worktree of the clone and checks nothing out. What an
-// earlier attempt left is kept only if it is reusable, and else made again. The
-// clone is never pruned: that reaches registrations of worktrees that are not
-// this run's.
-func (c *checkout) link(ctx context.Context, clone, commit, target, run string) error {
-	gitLink := filepath.Join(target, ".git")
-	staging := filepath.Join(target, "faro-"+strings.ReplaceAll(run, "-", ""))
-	if err := os.RemoveAll(staging); err != nil {
-		return fmt.Errorf("worker: earlier checkout: %w", err)
+// add makes target a new worktree of the clone with nothing checked out. target
+// is a path of this run alone: what an earlier call left in it is discarded,
+// with the clone's registrations of it. Every other registration stays, so git
+// is never asked to prune or to repair, which reach all worktrees of a clone.
+func (c *checkout) add(ctx context.Context, clone, commit, target, run string) error {
+	// git records real paths.
+	at, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		return fmt.Errorf("worker: worktree: %w", err)
 	}
+	// git adds a worktree only to an empty directory, and a workspace already
+	// holds its owner: the worktree is made in a directory inside target and its
+	// link moved up.
+	staging := filepath.Join(at, "faro-"+strings.ReplaceAll(run, "-", ""))
 	c.attaching.Lock()
 	defer c.attaching.Unlock()
-	git := func(args ...string) error {
-		_, err := runGit(ctx, c.timeout, clone, args...)
-		return err
-	}
-	registered, err := c.registrations(ctx, clone, target)
+	registered, err := c.registrations(ctx, clone, at, staging)
 	if err != nil {
 		return err
 	}
-	if reusable(target, registered) {
-		return nil
-	}
-	// The link goes, never followed: it may name another worktree's registration.
-	// So do the registrations of target, which is the run's own: a repair would
-	// point the new link back at one of them.
-	for _, stale := range append(registered, gitLink) {
-		if err := os.RemoveAll(stale); err != nil {
+	for _, own := range registered {
+		if err := os.RemoveAll(own); err != nil {
 			return fmt.Errorf("worker: earlier checkout: %w", err)
 		}
 	}
-	// git adds a worktree only to an empty directory, and a workspace already
-	// holds its owner: the worktree is made in a directory beside it and its link
-	// moved up. Forced twice, git replaces what an attempt that died left
-	// registered for that directory, locked if it died during the add.
-	if err := git("worktree", "add", "--force", "--force", "--quiet", "--detach", "--no-checkout",
-		staging, commit); err != nil {
+	if err := discard(at); err != nil {
 		return err
 	}
-	if err := os.Rename(filepath.Join(staging, ".git"), gitLink); err != nil {
+	if _, err := runGit(ctx, c.timeout, clone,
+		"worktree", "add", "--quiet", "--detach", "--no-checkout", staging, commit); err != nil {
+		return err
+	}
+	raw, err := runGit(ctx, c.timeout, staging, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return err
+	}
+	registration := strings.TrimSuffix(string(raw), "\n")
+	link := filepath.Join(at, ".git")
+	if err := os.Rename(filepath.Join(staging, ".git"), link); err != nil {
 		return fmt.Errorf("worker: worktree: %w", err)
+	}
+	// The registration still names the link's old place. Only it is rewritten.
+	if err := writeFile(filepath.Join(registration, "gitdir"), []byte(link+"\n")); err != nil {
+		return err
 	}
 	if err := os.Remove(staging); err != nil {
 		return fmt.Errorf("worker: worktree: %w", err)
 	}
-	return git("worktree", "repair", target)
+	return nil
+}
+
+// discard empties a directory but for its owner marker. A link in it is removed,
+// never followed.
+func discard(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("worker: earlier checkout: %w", err)
+	}
+	for _, entry := range entries {
+		if entry.Name() == ownerFile {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+			return fmt.Errorf("worker: earlier checkout: %w", err)
+		}
+	}
+	return nil
 }
 
 // registrations are the directories in which the clone registers a worktree at
-// target.
-func (c *checkout) registrations(ctx context.Context, clone, target string) ([]string, error) {
+// one of paths, each a real path.
+func (c *checkout) registrations(ctx context.Context, clone string, paths ...string) ([]string, error) {
 	raw, err := runGit(ctx, c.timeout, clone, "rev-parse", "--git-common-dir")
 	if err != nil {
 		return nil, err
@@ -183,11 +204,6 @@ func (c *checkout) registrations(ctx context.Context, clone, target string) ([]s
 	if err != nil {
 		return nil, fmt.Errorf("worker: worktrees: %w", err)
 	}
-	// git records real paths, so directories are compared, not their names.
-	at, err := os.Stat(target)
-	if err != nil {
-		return nil, fmt.Errorf("worker: worktree: %w", err)
-	}
 	var out []string
 	for _, entry := range entries {
 		registration := filepath.Join(all, entry.Name())
@@ -199,52 +215,12 @@ func (c *checkout) registrations(ctx context.Context, clone, target string) ([]s
 			return nil, fmt.Errorf("worker: worktrees: %w", err)
 		}
 		link := resolve(registration, strings.TrimSuffix(string(back), "\n"))
-		if filepath.Base(link) != ".git" {
-			continue
-		}
-		// A worktree whose directory cannot be seen is not the one at target.
-		if dir, err := os.Stat(filepath.Dir(link)); err == nil && os.SameFile(dir, at) {
+		// Names are compared, as a worktree's directory may be gone.
+		if filepath.Base(link) == ".git" && slices.Contains(paths, filepath.Dir(link)) {
 			out = append(out, registration)
 		}
 	}
 	return out, nil
-}
-
-// reusable reports a worktree that may be reset as it is: target's link names the
-// one registration of target, and its HEAD is detached, so that no branch moves.
-// Whatever cannot be read is not reusable.
-func reusable(target string, registered []string) bool {
-	if len(registered) != 1 {
-		return false
-	}
-	gitLink := filepath.Join(target, ".git")
-	// A symlink in the link's place is not followed.
-	if info, err := os.Lstat(gitLink); err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	raw, err := os.ReadFile(gitLink)
-	if err != nil {
-		return false
-	}
-	named, ok := strings.CutPrefix(strings.TrimSuffix(string(raw), "\n"), "gitdir: ")
-	if !ok {
-		return false
-	}
-	linked, err := os.Stat(resolve(target, named))
-	if err != nil {
-		return false
-	}
-	if own, err := os.Stat(registered[0]); err != nil || !os.SameFile(linked, own) {
-		return false
-	}
-	head, err := os.ReadFile(filepath.Join(registered[0], "HEAD"))
-	if err != nil {
-		return false
-	}
-	// A detached HEAD holds an object id, an attached one the name of its branch.
-	id := strings.TrimSuffix(string(head), "\n")
-	_, err = hex.DecodeString(id)
-	return err == nil && id != ""
 }
 
 // resolve reads a path git wrote, which may be relative to the directory of the
@@ -475,9 +451,10 @@ func runGit(ctx context.Context, timeout time.Duration, dir string, args ...stri
 	}
 	// Replacement refs would substitute other bytes under a commit. The upkeep a
 	// fetch starts would prune registrations of worktrees that are not the run's.
+	// A new worktree's link is moved after git writes it, so it must be absolute.
 	full := append([]string{
 		"--no-replace-objects", "-c", "core.hooksPath=" + os.DevNull,
-		"-c", "gc.auto=0", "-c", "maintenance.auto=false",
+		"-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "worktree.useRelativePaths=false",
 	}, args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
 	cmd.Dir = dir

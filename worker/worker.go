@@ -136,9 +136,8 @@ type Dependencies struct {
 	// Instructions resolves the pinned role and stage text of an agent job.
 	Instructions func(ctx context.Context, job contract.Job) (role, stage string, err error)
 	// Checkout puts the job's repo checkout, at the commits Prepare pinned, at its
-	// workspace path. The directory is there, holding the run's owner file, which
-	// stays. The call is repeated until a Prepare completes, so it accepts what an
-	// earlier one left.
+	// workspace path, which is the run's alone. The directory is there, holding the
+	// run's owner file, which stays. What an earlier call left there is not reused.
 	Checkout func(ctx context.Context, job contract.Job, pins Pins) error
 	// GitTimeout bounds each git call that reads a repo's pin or contract, and
 	// GitFetchTimeout each fetch into a clone; zero leaves only the handler's
