@@ -32,10 +32,16 @@ type Request struct {
 // and the same call is made again later.
 var ErrUnavailable = errors.New("broker: unavailable")
 
+// ErrRefused marks the broker's definitive answer that the run's request can
+// never succeed: the broker holds nothing under it and the call is not repeated.
+// An adapter returns it only for a request it never reported a reservation for;
+// whatever it did report ends through an observation.
+var ErrRefused = errors.New("broker: request refused")
+
 // Broker is the port. Every reply is a confirmed, current observation of the
 // run's reservation, carrying the reference to use from then on; an answer the
 // adapter cannot confirm is an error. Version grows with every change of one
-// reservation.
+// reservation. Faro hands a reference back as the bytes it received.
 type Broker interface {
 	// Request asks for capacity. It may be repeated after any error.
 	Request(ctx context.Context, request Request) (Observation, error)
