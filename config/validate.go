@@ -3,9 +3,11 @@ package config
 import (
 	"fmt"
 	"maps"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
@@ -61,7 +63,20 @@ func validateSemantics(cfg contract.Config) error {
 	if err := validateIdentities(cfg); err != nil {
 		return err
 	}
+	if err := validateGitFetchTimeout(cfg.Timeouts.GitFetchS); err != nil {
+		return err
+	}
 	return validateWallBudgets(cfg.Limits.WallBudgetS)
+}
+
+// validateGitFetchTimeout refuses seconds a time.Duration cannot hold: wrapped
+// negative, they would leave a fetch without a time limit.
+func validateGitFetchTimeout(seconds int) error {
+	const maximum = math.MaxInt64 / int64(time.Second)
+	if int64(seconds) > maximum {
+		return fmt.Errorf("config: timeouts.git_fetch_s = %d exceeds the maximum %d", seconds, maximum)
+	}
+	return nil
 }
 
 // MaxWallBudgetS bounds a tier wall budget. A budget is also the longest time a
