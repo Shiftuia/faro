@@ -24,8 +24,8 @@ import (
 // port. Resolve that cycle before any pass without opening a second writer.
 type adapterPort struct{ broker.Broker }
 
-func (b *lab) wirePort(port broker.Broker) {
-	b.engine = engine.NewWithBroker(b.db, b.cfg, contract.GitSHA(strings.Repeat("a", 40)), time.Now, nil, port)
+func (f *fixture) wirePort(port broker.Broker) {
+	f.engine = engine.NewWithBroker(f.db, f.cfg, contract.GitSHA(strings.Repeat("a", 40)), time.Now, nil, port)
 }
 
 func (b *lab) startPort() {

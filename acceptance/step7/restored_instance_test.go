@@ -18,7 +18,7 @@ func TestRestoredBrokerAfterCursorRebindAndFaroRestart(t *testing.T) {
 		b.checkSubmit(post, cmd, old, secret)
 		post.json(t, http.StatusCreated, "lease", b.view(cmd, 50, old, "granted", 6))
 		b.finished(done, "granted")
-		b.reportStarted(cmd)
+		b.reportStarted(t, cmd)
 		b.poll(50).json(t, http.StatusOK, "lease", b.view(cmd, 50, old, "granted", 7))
 		b.waitFor("original instance projection", func() bool { return b.projection(cmd) == "held/7" })
 

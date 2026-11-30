@@ -8,7 +8,9 @@ The leases component: sessions, submit reconciliation, the watcher, history rese
 ```
 go test ./acceptance/step7/
 ```
-No network and no regex; databases and repositories live in `t.TempDir()`.
+Databases and repositories use temporary directories. The tests run without network access.
+
+On Linux, `TestSlotsDaemon` builds Faro's pinned hostres module offline using its cached source and dependencies. It starts a slots daemon with temporary XDG directories and Unix sockets. It runs in the default Linux suite as a private process.
 
 ## Rules
 The acceptance criteria and pinned rules (cited in the tests as AC-n, rule n or a scenario id) are in `.agents/skills/acceptance-tests/references/step7.md`; the shared harness rules are in that skill.

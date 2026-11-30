@@ -1,6 +1,7 @@
 package step7_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -36,7 +37,7 @@ func TestHistoryRollbackLosesEveryLease(t *testing.T) {
 				holding, queued, intent := b.prepare("holding"), b.prepare("queued"), b.prepare("intent")
 				affected := []contract.CommandRecord{holding, queued, intent}
 				b.seedView(holding, 50, "granted", 0, 7)
-				b.reportStarted(holding)
+				b.reportStarted(t, holding)
 				b.seedView(queued, 51, "queued", 0, 4)
 				exec(t, b.peer, `UPDATE stage_runs SET broker_ref=json_set(broker_ref,'$.session_id',?,'$.view.session_id',?) WHERE id=?`,
 					retired, retired, *queued.StageRunID)
@@ -65,7 +66,7 @@ func TestHistoryRollbackLosesEveryLease(t *testing.T) {
 				equal(t, b.projection(queued), "waiting/4")
 				equal(t, b.projection(intent), "-")
 				equal(t, b.resetAlerts(), 0)
-				b.auditResetCommits(len(affected))
+				b.auditResetCommits(t, len(affected))
 
 				switch trigger {
 				case "cursor-unknown":
@@ -130,7 +131,7 @@ func TestHistoryRollbackLosesEveryLease(t *testing.T) {
 				for range 2 {
 					must(t, b.engine.Schedule(t.Context()))
 				}
-				retries := b.claimResetCommands(contract.CommandKindStartJob)
+				retries := b.claimResetCommands(t, contract.CommandKindStartJob)
 				equal(t, len(retries), len(affected))
 				retry := retries[0]
 				must(t, os.MkdirAll(runDir(retry), 0700))
@@ -162,10 +163,9 @@ func (b *lab) resetAlerts() int {
 	return value[int](b.t, b.peer, "SELECT count(*) FROM alerts WHERE kind='broker_history_reset'")
 }
 
-func (b *lab) auditResetCommits(affected int) {
-	t := b.t
+func (f *fixture) auditResetCommits(t *testing.T, affected int) {
 	t.Helper()
-	conn, err := b.db.Conn(t.Context())
+	conn, err := f.db.Conn(t.Context())
 	must(t, err)
 	must(t, conn.Raw(func(raw any) error {
 		// At each writer COMMIT, the peer sees the preceding committed
@@ -173,7 +173,7 @@ func (b *lab) auditResetCommits(affected int) {
 		return raw.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(func(action sqlite.AuthorizerActionCode, op, _, _, _ string) sqlite.AuthorizerReturnCode {
 			if action == sqlite.AuthTransaction && op == "COMMIT" {
 				var gen, lost int
-				err := b.peer.QueryRowContext(t.Context(), `SELECT history_gen, (SELECT count(*) FROM stage_runs
+				err := f.peer.QueryRowContext(context.WithoutCancel(t.Context()), `SELECT history_gen, (SELECT count(*) FROM stage_runs
  WHERE (state='stopping' AND stop_cause='capacity_lost') OR (state='failed' AND failure_class='capacity_lost'))
  FROM broker_cursor WHERE host_id=?`, host).Scan(&gen, &lost)
 				if err != nil || (gen == 0 && lost != 0) || (gen == 1 && lost != affected) {
@@ -186,8 +186,7 @@ func (b *lab) auditResetCommits(affected int) {
 	must(t, conn.Close())
 }
 
-func (b *lab) reportStarted(cmd contract.CommandRecord) {
-	t := b.t
+func (f *fixture) reportStarted(t *testing.T, cmd contract.CommandRecord) {
 	t.Helper()
 	start := example[contract.EventRecord](t, "event.stage-run-started")
 	start.TaskID, start.StageRunID, start.CausationID = cmd.TaskID, cmd.StageRunID, &cmd.ID
@@ -199,17 +198,16 @@ func (b *lab) reportStarted(cmd contract.CommandRecord) {
 	start.Payload["workspace_path"] = job["paths"].(object)["workspace"]
 	start.Payload["temp_dir"] = job["paths"].(object)["temp_dir"]
 	var ref json.RawMessage
-	must(t, json.Unmarshal([]byte(value[string](t, b.peer, "SELECT broker_ref FROM stage_runs WHERE id=?", *cmd.StageRunID)), &ref))
+	must(t, json.Unmarshal([]byte(value[string](t, f.peer, "SELECT broker_ref FROM stage_runs WHERE id=?", *cmd.StageRunID)), &ref))
 	start.Payload["broker_ref"] = ref
-	must(t, b.engine.Submit(t.Context(), start))
-	equal(t, b.state(cmd), "running/-")
+	must(t, f.engine.Submit(t.Context(), start))
+	equal(t, f.state(t, cmd), "running/-")
 }
 
-func (b *lab) claimResetCommands(kind contract.CommandKind) []contract.CommandRecord {
-	t := b.t
+func (f *fixture) claimResetCommands(t *testing.T, kind contract.CommandKind) []contract.CommandRecord {
 	t.Helper()
 	var commands []contract.CommandRecord
-	must(t, dispatch.Once(t.Context(), b.db, "9999-12-31T23:59:59.999999999Z", 32, b.engine.ClaimCommandAttempt,
+	must(t, dispatch.Once(t.Context(), f.db, "9999-12-31T23:59:59.999999999Z", 32, f.engine.ClaimCommandAttempt,
 		func(cmd contract.CommandRecord, _ int64) error {
 			if cmd.Kind == kind {
 				commands = append(commands, cmd)
@@ -222,7 +220,7 @@ func (b *lab) claimResetCommands(kind contract.CommandKind) []contract.CommandRe
 func (b *lab) finishLostRuns(affected []contract.CommandRecord) {
 	t := b.t
 	t.Helper()
-	for _, stop := range b.claimResetCommands(contract.CommandKindStopJob) {
+	for _, stop := range b.claimResetCommands(t, contract.CommandKindStopJob) {
 		done := b.handle(stop)
 		b.waitFor("stop with abandoned lease", func() bool {
 			select {
@@ -233,16 +231,7 @@ func (b *lab) finishLostRuns(affected []contract.CommandRecord) {
 				return false
 			}
 		})
-		// Model the worker confirming inactivity and reporting lease loss.
-		end := example[contract.EventRecord](t, "event.stage-run-ended-failed-limit")
-		end.TaskID, end.StageRunID, end.CausationID = stop.TaskID, stop.StageRunID, &stop.ID
-		end.Ts = contract.Timestamp(time.Now().UTC().Format(time.RFC3339Nano))
-		end.Payload["running_s"], end.Payload["invocations"], end.Payload["transcript"] = 0, []object{}, nil
-		failure := end.Payload["failure"].(object)
-		failure["class"], failure["error_code"], failure["http_status"], failure["resets_at"], failure["exit_code"] =
-			"capacity_lost", nil, nil, nil, nil
-		must(t, b.engine.Submit(t.Context(), end))
-		must(t, b.engine.Submit(t.Context(), end))
+		b.reportCapacityLost(t, stop)
 	}
 	for _, cmd := range affected {
 		equal(t, b.state(cmd), "failed/capacity_lost")
@@ -277,4 +266,18 @@ func (b *lab) checkNoAbandonedRequests(affected []contract.CommandRecord, retire
 			}
 		}
 	}
+}
+
+func (f *fixture) reportCapacityLost(t *testing.T, stop contract.CommandRecord) {
+	t.Helper()
+	// Model the worker confirming inactivity and reporting lease loss.
+	end := example[contract.EventRecord](t, "event.stage-run-ended-failed-limit")
+	end.TaskID, end.StageRunID, end.CausationID = stop.TaskID, stop.StageRunID, &stop.ID
+	end.Ts = contract.Timestamp(time.Now().UTC().Format(time.RFC3339Nano))
+	end.Payload["running_s"], end.Payload["invocations"], end.Payload["transcript"] = 0, []object{}, nil
+	failure := end.Payload["failure"].(object)
+	failure["class"], failure["error_code"], failure["http_status"], failure["resets_at"], failure["exit_code"] =
+		"capacity_lost", nil, nil, nil, nil
+	must(t, f.engine.Submit(t.Context(), end))
+	must(t, f.engine.Submit(t.Context(), end))
 }
