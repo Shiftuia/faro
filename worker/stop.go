@@ -9,7 +9,8 @@ import (
 
 // A run is drained when no unit may carry it on: by its stop, and by a later
 // attempt of its start, which only a restarted daemon dispatches. Nothing of a
-// dead daemon's work is attached to or submitted again.
+// dead daemon's work is attached to or submitted again; a result it left is
+// collected.
 
 // stop ends a run's unit and reports its end. It closes the spawn mutex, so that
 // nothing of this daemon submits the unit any more, then drains the run.
@@ -19,6 +20,7 @@ func (h *handling) stop(ctx context.Context) error {
 		return err
 	}
 	h.fence.stopped = true
+	h.queued = h.fence.submitted
 	unlock()
 	return h.drain(ctx)
 }
@@ -44,10 +46,12 @@ func (h *handling) drain(ctx context.Context) error {
 }
 
 // drainOnce takes the run as far as it can be taken now. In order: the run
-// directory closes to a payload and the unit is stopped; the start of a prepared
-// run is recorded once its request is resolved; the unit, once quiet, is recorded
-// so; a stop then waits for the capacity the engine gives up for that record; and
-// the end is reported from what the run directory holds.
+// directory closes to a payload; a restarted start collects, as a normal
+// completion, a result it finds beside a unit that is not active; otherwise the
+// unit is stopped; the start of a prepared run is recorded once its request is
+// resolved; the unit, once quiet, is recorded so; a stop then waits for the
+// capacity the engine gives up for that record; and the end is reported from what
+// the run directory holds.
 func (h *handling) drainOnce(ctx context.Context) (bool, error) {
 	now, err := h.view(ctx)
 	if err != nil {
@@ -79,6 +83,25 @@ func (h *handling) drainOnce(ctx context.Context) (bool, error) {
 	if prepared {
 		closing = h.w.closeEntry(job)
 	}
+	if h.restarted() {
+		// Looked before anything is stopped: a result written while this daemon
+		// stops the unit counts for nothing.
+		if err := h.lookBack(job); err != nil {
+			return false, errors.Join(closing, err)
+		}
+		if *h.found && !h.mustStop && closing == nil {
+			unit, ok := h.probeUnit(ctx, job)
+			if !ok {
+				return false, nil
+			}
+			if unit.State != UnitActive {
+				done, err := h.collect(ctx, job, now, unit)
+				// What the writer does not take as a completion ends the drained way.
+				h.mustStop = err != nil
+				return done, err
+			}
+		}
+	}
 	// The unit comes next: no slow report keeps a payload running.
 	unit, quiet := h.silence(ctx, job)
 	if closing != nil {
@@ -86,7 +109,7 @@ func (h *handling) drainOnce(ctx context.Context) (bool, error) {
 	}
 	if prepared && now.record.StartedAt == nil {
 		// No process: the start report of a drain names no live unit.
-		recorded, err := h.recordStart(ctx, job, &now, true)
+		recorded, err := h.recordStart(ctx, job, &now)
 		if err != nil || !recorded {
 			return false, err
 		}
@@ -111,18 +134,33 @@ func (h *handling) drainOnce(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return h.reportEnd(ctx, job, end)
+	return h.reportEnd(ctx, job, end, nil)
+}
+
+// lookBack records, once, whether the run directory holds a complete result.
+func (h *handling) lookBack(job contract.Job) error {
+	if h.found != nil {
+		return nil
+	}
+	proof, err := readEvidence(job)
+	if err != nil {
+		return err
+	}
+	found := proof.result != nil && !proof.corrupt
+	h.found = &found
+	return nil
 }
 
 // silence stops the run's unit and reports the unit and whether it is quiet: it
 // does not run, and nothing is left that could make it.
 //
-// The first attempt of a stop may share the daemon with a submission in flight,
-// so it needs the unit's jobs listed and none left. A later attempt follows the
-// death of a daemon and lists nothing: it trusts a stop the service manager
-// accepted, which replaces a start still queued, and the unit's state after it.
+// The stop of a unit this process submitted may share it with that submission in
+// flight, so it needs the unit's jobs listed and none left. Any other drain, every
+// one after a restart included, lists nothing: it trusts a stop the service
+// manager accepted, which replaces a start still queued, and the unit's state
+// after it.
 func (h *handling) silence(ctx context.Context, job contract.Job) (Unit, bool) {
-	if h.attempt == 1 {
+	if h.queued {
 		status, ok := h.probe(ctx, job)
 		h.halt(ctx, job, status, ok)
 		return status.unit, ok && !status.busy()

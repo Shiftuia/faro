@@ -76,10 +76,9 @@ func readEvidence(job contract.Job) (evidence, error) {
 	return out, nil
 }
 
-// collect reports the end of a followed run whose unit is over, with its start
-// first when that was never recorded. It reports false while the report has to
-// wait: the start of a prepared run names its reservation, so its request must be
-// resolved.
+// collect reports the end of a run whose unit is over, together with its start
+// when that was never recorded. It reports false while the report has to wait: the
+// start of a prepared run names its reservation, so its request must be resolved.
 func (h *handling) collect(ctx context.Context, job contract.Job, now view, unit Unit) (bool, error) {
 	prepared, err := isPrepared(job)
 	if err != nil {
@@ -102,14 +101,16 @@ func (h *handling) collect(ctx context.Context, job contract.Job, now view, unit
 	if refused && h.awaitsLoss(now) {
 		return false, nil
 	}
+	var owed *contract.EventRecord
 	if startDue {
-		h.lateStart = true
-		recorded, err := h.recordStart(ctx, job, &now, false)
-		if err != nil || !recorded {
+		// No process: the unit is over.
+		started, err := h.startedReport(job, now, nil, h.restarted())
+		if err != nil {
 			return false, err
 		}
+		owed = &started
 	}
-	return h.reportEnd(ctx, job, end)
+	return h.reportEnd(ctx, job, end, owed)
 }
 
 // read concludes the end of a run from what its directory holds and its quiet
@@ -123,11 +124,10 @@ func (h *handling) read(
 	if err != nil {
 		return end, false, err
 	}
-	if h.lateStart {
-		record.StartedAt = nil
+	restarted := h.restarted()
+	if restarted && (h.found == nil || !*h.found) {
+		proof.result = nil
 	}
-	// Only a restarted daemon dispatches a later attempt of a start.
-	restarted := h.cmd.Kind == contract.CommandKindStartJob && h.attempt > 1
 	end, refused, err = conclude(proof, record, unit, restarted)
 	if err == nil && !reportable(end) {
 		// The payload's records would make a report the writer cannot read.
@@ -144,8 +144,14 @@ func reportable(end contract.EventPayloadStageRunEnded) bool {
 	return err == nil
 }
 
-// reportEnd submits the end of a run, and reports whether the run is over.
-func (h *handling) reportEnd(ctx context.Context, job contract.Job, end contract.EventPayloadStageRunEnded) (bool, error) {
+// reportEnd submits the end of a run, with the start it owes unless that is nil,
+// and reports whether the run is over.
+func (h *handling) reportEnd(
+	ctx context.Context,
+	job contract.Job,
+	end contract.EventPayloadStageRunEnded,
+	owed *contract.EventRecord,
+) (bool, error) {
 	// The manifest at collection. It never holds the report back: the one that
 	// counts is written once the run is over.
 	if err := h.w.writeManifest(ctx, job); err != nil {
@@ -155,7 +161,12 @@ func (h *handling) reportEnd(ctx context.Context, job contract.Job, end contract
 	if err != nil {
 		return false, err
 	}
-	if err := h.w.deps.State.Submit(ctx, report); err != nil {
+	if owed != nil {
+		err = h.w.deps.State.SubmitCompletion(ctx, *owed, report)
+	} else {
+		err = h.w.deps.State.Submit(ctx, report)
+	}
+	if err != nil {
 		return false, err
 	}
 	now, err := h.view(ctx)

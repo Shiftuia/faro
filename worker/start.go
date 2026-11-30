@@ -50,7 +50,7 @@ func decodeAs[T any](schema string, raw []byte) (T, error) {
 
 // start prepares the run, waits for its capacity, starts its unit and follows it
 // to its end. A later attempt starts nothing: the daemon that claimed the run
-// died, so the run is drained.
+// died, so the run is collected or drained.
 func (h *handling) start(ctx context.Context) error {
 	job, err := startJob(h.cmd)
 	if err != nil {
@@ -171,6 +171,7 @@ func (h *handling) submitUnit(ctx context.Context, spec UnitSpec) (bool, error) 
 	if err := ctx.Err(); err != nil || h.fence.stopped {
 		return false, err
 	}
+	h.fence.submitted = true
 	if err := h.w.deps.Systemd.StartTransientUnit(ctx, spec); err != nil {
 		h.warn(ctx, "worker_unit_start_ambiguous", err)
 	}

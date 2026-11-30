@@ -41,6 +41,43 @@ func (e *Engine) Submit(ctx context.Context, input contract.EventRecord) error {
 	})
 }
 
+// SubmitCompletion applies the end of a run together with the start it still
+// owes, each as Submit applies it, in one transaction: a run that ends before its
+// start is recorded commits both or neither. A start that is rejected leaves only
+// its rejection. Both reports must come from one command attempt.
+func (e *Engine) SubmitCompletion(ctx context.Context, started, ended contract.EventRecord) error {
+	if started.Kind != contract.EventKindStageRunStarted || ended.Kind != contract.EventKindStageRunEnded ||
+		!samePresent(started.StageRunID, ended.StageRunID) ||
+		!samePresent(started.CausationID, ended.CausationID) ||
+		!samePresent(started.CausationAttempt, ended.CausationAttempt) {
+		return errors.New("engine: a completion is a start and an end of one command attempt")
+	}
+	reports := []contract.EventRecord{started, ended}
+	read := make([]readInput, len(reports))
+	for i, report := range reports {
+		in, err := e.readReport(report)
+		if errors.Is(err, errUnreadable) {
+			return e.rejectUnreadable(ctx, in.ev)
+		}
+		if err != nil {
+			return err
+		}
+		read[i] = in
+	}
+	return e.commit(ctx, func(w *writer) error {
+		for _, in := range read {
+			result, err := w.report(ctx, in.ev, in.payload)
+			if err != nil || result.rejected != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// samePresent reports two members that are both there and equal.
+func samePresent[T comparable](a, b *T) bool { return a != nil && b != nil && *a == *b }
+
 // errUnreadable marks an input that does not read back as an event: all it can
 // leave is its rejection.
 var errUnreadable = errors.New("engine: unreadable input")

@@ -85,7 +85,7 @@ func (w *writer) prepareRunReport(
 			if err := r.owned(); err != nil {
 				return outcome{}, err
 			}
-			if unnamed {
+			if overtaken {
 				return outcome{}, errOvertaken
 			}
 			return w.applyTask(ctx, r.ev, p, r.agg)
@@ -139,19 +139,20 @@ func (w *writer) applyQuiesced(ctx context.Context, r runReport) (outcome, error
 	return outcome{seq: r.ev.Seq}, nil
 }
 
-// applyEnd ends a run on its worker's report. A stopping run, and a run that a
-// restarted daemon ends, ends only once its unit is recorded quiet. A stopping run
-// must also no longer hold or await capacity. Neither fact stands in for the other:
-// the broker can end a reservation while the unit still runs.
+// applyEnd ends a run on its worker's report. A stopping run ends only once its
+// unit is recorded quiet and it no longer holds or awaits capacity. Neither fact
+// stands in for the other: the broker can end a reservation while the unit still
+// runs. A restarted daemon likewise ends a run only once its unit is recorded
+// quiet, unless it collects a success, which proves that as any completion does.
 func (w *writer) applyEnd(ctx context.Context, r runReport, ended contract.EventPayloadStageRunEnded) (outcome, error) {
 	if err := r.owned(); err != nil {
 		return outcome{}, err
 	}
+	// unproven marks an end that only a success may be without a quiet unit.
+	unproven := false
 	switch r.record.State {
 	case contract.StageRunStateStarting, contract.StageRunStateRunning:
-		if r.restarted && !r.run.Quiesced {
-			return outcome{}, errNotQuiet
-		}
+		unproven = r.restarted && !r.run.Quiesced
 	case contract.StageRunStateStopping:
 		if !r.run.Quiesced {
 			return outcome{}, errNotQuiet
@@ -172,6 +173,9 @@ func (w *writer) applyEnd(ctx context.Context, r runReport, ended contract.Event
 	chosen, err := classify(r, ended)
 	if err != nil {
 		return outcome{}, err
+	}
+	if unproven && chosen.State != contract.TerminalStageRunStateSucceeded {
+		return outcome{}, errNotQuiet
 	}
 	return w.applyTask(ctx, r.ev, chosen, r.agg)
 }

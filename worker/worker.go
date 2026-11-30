@@ -33,6 +33,9 @@ type State interface {
 	// nil is also the answer for a report recorded as rejected, and an error, with
 	// nothing recorded, the one for a report the run's facts no longer allow.
 	Submit(ctx context.Context, report contract.EventRecord) error
+	// SubmitCompletion applies, as Submit does but in one transaction, the end of
+	// a run and the start it still owes.
+	SubmitCompletion(ctx context.Context, started, ended contract.EventRecord) error
 	// EndedRuns are the runs that are over and had a start_job.
 	EndedRuns(ctx context.Context) ([]contract.UUID, error)
 	RaiseAlert(ctx context.Context, kind contract.AlertKind, subject string) error
@@ -194,9 +197,20 @@ type handling struct {
 	// refused is when the unit was first seen refused for a reservation that was
 	// still observed as held.
 	refused time.Time
-	// lateStart marks a start this attempt recorded for a unit already over, which
-	// therefore never counts as a unit seen to start.
-	lateStart bool
+	// queued marks the stop of a unit this process submitted: a job of that
+	// submission may still be waiting.
+	queued bool
+	// found says whether a restarted start saw a result before it stopped
+	// anything, nil until it has looked. mustStop marks one that was not taken as
+	// a completion, so that the unit is stopped first.
+	found    *bool
+	mustStop bool
+}
+
+// restarted reports a later attempt of a start, which only a restarted daemon
+// dispatches.
+func (h *handling) restarted() bool {
+	return h.cmd.Kind == contract.CommandKindStartJob && h.attempt > 1
 }
 
 // view is the run as the engine knows it now.
@@ -254,10 +268,14 @@ func (v view) released() (bool, error) {
 // fence is the spawn mutex of one run: it orders the check and submission of the
 // run's unit against the run's stop.
 type fence struct {
-	// turn is a mutex that a cancelled caller can give up on.
+	// turn is a mutex that a cancelled caller can give up on. It guards stopped
+	// and submitted.
 	turn    chan struct{}
 	stopped bool
-	users   int
+	// submitted marks a run whose unit this process submitted. Its fence is kept:
+	// the run's stop may come after every handler has left.
+	submitted bool
+	users     int
 }
 
 func (w *Worker) enter(run contract.UUID) (*fence, func()) {
@@ -272,7 +290,7 @@ func (w *Worker) enter(run contract.UUID) (*fence, func()) {
 	return f, func() {
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		if f.users--; f.users == 0 {
+		if f.users--; f.users == 0 && !f.submitted {
 			delete(w.fences, run)
 		}
 	}
