@@ -106,8 +106,8 @@ WHERE s.ended_at BETWEEN CAST(sqlc.arg(from_ts) AS TEXT) AND CAST(sqlc.arg(to_ts
 ORDER BY w.name, s.stage, s.created_seq, i.n;
 
 -- name: InsightRunTimes :many
--- Run time per ended run (p50/p90 in Go) and broker wait time from its latest capacity observation.
-SELECT w.name AS work_type, s.stage, s.running_s, s.broker_waited_ms
+-- Run time per ended run (p50/p90 in Go) and its broker wait time, which counts only from a settled observation.
+SELECT w.name AS work_type, s.stage, s.running_s, s.broker_settled, s.broker_waited_ms
 FROM stage_runs s JOIN tasks t ON t.id = s.task_id JOIN work_types w ON w.sha256 = t.work_type_sha256
 WHERE s.ended_at BETWEEN CAST(sqlc.arg(from_ts) AS TEXT) AND CAST(sqlc.arg(to_ts) AS TEXT)
 ORDER BY w.name, s.stage, s.running_s;

@@ -125,7 +125,8 @@ func timeRows(ctx context.Context, q *store.Queries, from, to contract.Timestamp
 	for _, r := range runs {
 		g := at(key{r.WorkType, r.Stage})
 		g.running = append(g.running, int(r.RunningS))
-		if r.BrokerWaitedMs.Valid {
+		// An unsettled wait may still change, so only a settled one is counted.
+		if r.BrokerSettled == 1 && r.BrokerWaitedMs.Valid {
 			sum := int(r.BrokerWaitedMs.Int64)
 			if g.broker != nil {
 				sum += *g.broker

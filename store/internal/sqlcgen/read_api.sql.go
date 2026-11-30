@@ -342,7 +342,7 @@ func (q *Queries) InsightFailureRate(ctx context.Context, arg InsightFailureRate
 }
 
 const insightRunTimes = `-- name: InsightRunTimes :many
-SELECT w.name AS work_type, s.stage, s.running_s, s.broker_waited_ms
+SELECT w.name AS work_type, s.stage, s.running_s, s.broker_settled, s.broker_waited_ms
 FROM stage_runs s JOIN tasks t ON t.id = s.task_id JOIN work_types w ON w.sha256 = t.work_type_sha256
 WHERE s.ended_at BETWEEN CAST(?1 AS TEXT) AND CAST(?2 AS TEXT)
 ORDER BY w.name, s.stage, s.running_s
@@ -357,10 +357,11 @@ type InsightRunTimesRow struct {
 	WorkType       string
 	Stage          string
 	RunningS       int64
+	BrokerSettled  int64
 	BrokerWaitedMs sql.NullInt64
 }
 
-// Run time per ended run (p50/p90 in Go) and broker wait time from its latest capacity observation.
+// Run time per ended run (p50/p90 in Go) and its broker wait time, which counts only from a settled observation.
 func (q *Queries) InsightRunTimes(ctx context.Context, arg InsightRunTimesParams) ([]InsightRunTimesRow, error) {
 	rows, err := q.db.QueryContext(ctx, insightRunTimes, arg.FromTs, arg.ToTs)
 	if err != nil {
@@ -374,6 +375,7 @@ func (q *Queries) InsightRunTimes(ctx context.Context, arg InsightRunTimesParams
 			&i.WorkType,
 			&i.Stage,
 			&i.RunningS,
+			&i.BrokerSettled,
 			&i.BrokerWaitedMs,
 		); err != nil {
 			return nil, err
