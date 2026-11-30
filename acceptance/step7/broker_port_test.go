@@ -1,8 +1,10 @@
 package step7_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -14,6 +16,7 @@ import (
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
+	"github.com/Shiftuia/faro/store"
 	wire "github.com/Shiftuia/hostres/contractv1"
 )
 
@@ -164,6 +167,144 @@ func TestDefinitiveSubmitRefusalThroughPortIsSpawnError(t *testing.T) {
 		}
 		equal(t, value[int](t, b.peer, `SELECT count(*) FROM outbox WHERE stage_run_id=? AND kind='stop_job'
 			AND json_extract(payload_json,'$.cause')='capacity_lost'`, *cmd.StageRunID), 0)
+	})
+}
+
+// K-16. AC-3: an unauthorized lookup says nothing about a lost submit reply.
+func TestLostSubmitReplyWithUnauthorizedLookupKeepsReconciling(t *testing.T) {
+	scenario(t, func(t *testing.T, b *lab) {
+		b.ttl = 15
+		b.useCgroups()
+		b.startPort()
+		cmd := b.prepare("lost-submit-unauthorized-lookup")
+		post, pass := b.submitThroughPort(cmd)
+		// The broker granted the reservation before losing the reply. Session
+		// expiry leaves it charged while the broker verifies its slice is empty.
+		draining := b.cgroupGrant(cmd, 2, grantedSlice)
+		draining["state"], draining["end_reason"] = "draining", "session_expired"
+		post.answer <- reply{err: io.ErrUnexpectedEOF}
+		b.finishPass(pass)
+		b.ended = true
+		b.waitFor("session rotation", func() bool { return b.opens == 2 && b.sessions(t).Current.ID == fresh })
+
+		pass = b.reconcilePort()
+		get := b.next(lookup())
+		b.checkLookup(get, cmd)
+		code := wire.ErrorCodeUnauthorized
+		if !slices.Contains(wire.HTTPStatuses(code), http.StatusUnauthorized) {
+			t.Fatal("fixture must use a valid unauthorized response")
+		}
+		get.json(t, http.StatusUnauthorized, "error", object{"code": code, "message": "lookup unauthorized"})
+		b.finishPass(pass)
+		settled := func() int {
+			return value[int](t, b.peer, "SELECT broker_settled FROM stage_runs WHERE id=?", *cmd.StageRunID)
+		}
+		if state, flag := b.state(cmd), settled(); state != "starting/-" || flag != 0 {
+			t.Fatalf("401 lookup settled a still-charged reservation: run=%s broker_settled=%d", state, flag)
+		}
+
+		pass = b.reconcilePort()
+		get = b.next(lookup())
+		b.checkLookup(get, cmd)
+		get.json(t, http.StatusOK, "lease", draining)
+		b.finishPass(pass)
+		equal(t, b.projection(cmd), "lost/2")
+		equal(t, settled(), 0)
+
+		poll := b.poll(50)
+		equal(t, poll.req.Header.Get("Authorization"), "Bearer "+secret)
+		poll.json(t, http.StatusOK, "lease", b.view(cmd, 50, old, "expired", 3))
+		b.waitFor("the original reservation to settle", func() bool { return b.projection(cmd) == "lost/3" })
+		equal(t, settled(), 1)
+		equal(t, b.count(submit), 1)
+	})
+}
+
+type pausedPortRequest struct {
+	broker.Broker
+	arrived chan broker.Request
+	resume  chan struct{}
+	calls   int
+}
+
+func (p *pausedPortRequest) Request(ctx context.Context, request broker.Request) (broker.Observation, error) {
+	p.calls++
+	if p.calls == 1 {
+		p.arrived <- request
+		select {
+		case <-p.resume:
+		case <-ctx.Done():
+			return broker.Observation{}, ctx.Err()
+		}
+	}
+	return p.Broker.Request(ctx, request)
+}
+
+// K-17. A terminal run with no broker intent must leave the capacity workset.
+func TestRunEndingBeforeBrokerIntentClearsPendingRequest(t *testing.T) {
+	scenario(t, func(t *testing.T, b *lab) {
+		port := &pausedPortRequest{arrived: make(chan broker.Request, 1), resume: make(chan struct{})}
+		b.wirePort(port)
+		b.start()
+		port.Broker = b.service
+		b.next(events)
+		cmd := b.prepare("end-before-broker-intent")
+		runID := *cmd.StageRunID
+		pending := func() int {
+			return value[int](t, b.peer, "SELECT broker_pending FROM stage_runs WHERE id=?", runID)
+		}
+		noRef := func() int {
+			return value[int](t, b.peer, "SELECT broker_ref IS NULL FROM stage_runs WHERE id=?", runID)
+		}
+		equal(t, pending(), 0)
+		pass := b.reconcilePort()
+		b.pump()
+		select {
+		case request := <-port.arrived:
+			equal(t, request.RunID, runID)
+			equal(t, request.RequestID, cmd.ID)
+		default:
+			t.Fatal("capacity pass did not reach the broker request boundary")
+		}
+		equal(t, pending(), 1)
+		equal(t, noRef(), 1)
+
+		stop := b.cancelTask(cmd)
+		end := example[contract.EventRecord](t, "event.stage-run-ended-succeeded")
+		end.TaskID, end.StageRunID, end.CausationID = cmd.TaskID, cmd.StageRunID, &stop.ID
+		end.Ts = contract.Timestamp(time.Now().UTC().Format(time.RFC3339Nano))
+		end.Payload = object{"state": "stopped", "result": nil, "failure": nil, "running_s": 0,
+			"invocations": []object{}, "transcript": nil}
+		must(t, b.engine.Submit(t.Context(), end))
+		equal(t, b.state(cmd), "stopped/-")
+		equal(t, noRef(), 1)
+		close(port.resume)
+		b.pump()
+		select {
+		case err := <-pass:
+			if err != nil {
+				t.Errorf("capacity pass could not clear an unbound request: %v", err)
+			}
+		default:
+			t.Fatal("capacity pass did not return after the run ended")
+		}
+		if got := pending(); got != 0 {
+			t.Errorf("terminal run still has broker_pending=%d", got)
+		}
+		work, err := store.New(b.peer).BrokerWork(t.Context())
+		must(t, err)
+		if slices.Contains(work, string(runID)) {
+			t.Error("terminal run is still selected for capacity work")
+		}
+		if err := b.engine.ReconcileCapacity(t.Context()); err != nil {
+			t.Errorf("next capacity pass could not complete: %v", err)
+		}
+		if port.calls != 1 {
+			t.Errorf("capacity pass called Request %d times for the run, want 1", port.calls)
+		}
+		equal(t, noRef(), 1)
+		b.pump()
+		equal(t, b.count(submit), 0)
 	})
 }
 

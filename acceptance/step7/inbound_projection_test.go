@@ -206,12 +206,18 @@ func TestFutureMinorInboundCapacityProjections(t *testing.T) {
 			var ref struct {
 				View struct {
 					Waits map[string]int `json:"wait_ms_by_reason"`
+					Wait  struct {
+						Reasons []struct{ Reason string } `json:"reasons"`
+					} `json:"wait"`
 				}
 			}
 			must(t, json.Unmarshal(got.Ref, &ref))
 			equal(t, len(ref.View.Waits), 2)
 			equal(t, ref.View.Waits["cpu_capacity"], 13)
 			equal(t, ref.View.Waits["unknown"], 12)
+			if reasons := ref.View.Wait.Reasons; len(reasons) != 1 || reasons[0].Reason != "unknown" {
+				t.Fatalf("projected wait reasons = %+v, want one reason named unknown", reasons)
+			}
 		})
 	})
 	t.Run("state-and-field", func(t *testing.T) {
