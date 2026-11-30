@@ -1,4 +1,4 @@
-# 0020 A `/v1` read answer has its own size budget
+# 0021 A `/v1` read answer has its own size budget
 
 ## Context
 A faro message is at most 1 MiB (INV-4). A read answer gathers many messages: an events page at its row limit, or a task detail with several results, passes 1 MiB, and the read client refused such a valid answer.
