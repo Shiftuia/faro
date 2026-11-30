@@ -211,7 +211,9 @@ const AutoDefaultOptionCancel AutoDefaultOption = "cancel"
 // A one-shot broker warning or alert event. Identity (host_id, event_id):
 // idempotency key `broker:<host_id>:<event_id>`.
 type BrokerEventRef struct {
-	// The reservation the event concerns, if any.
+	// The adapter's own detail of the event, opaque to faro: what its broker
+	// reports, in the broker's terms, and the reservation concerned; null when it
+	// has none.
 	BrokerRef *BrokerRef `json:"broker_ref"`
 
 	// EventID corresponds to the JSON schema field "event_id".
@@ -222,9 +224,6 @@ type BrokerEventRef struct {
 
 	// The broker start that wrote the event; with seq it is the cursor.
 	InstanceID UUID `json:"instance_id"`
-
-	// Passed through; an unknown kind with warning/alert severity is still forwarded.
-	Kind string `json:"kind"`
 
 	// Seq corresponds to the JSON schema field "seq".
 	Seq Seq `json:"seq"`
@@ -275,7 +274,9 @@ const BrokerReasonTimeout BrokerReason = "timeout"
 const BrokerReasonUnknown BrokerReason = "unknown"
 
 // The resource broker's own reference to one reservation. Opaque to faro: the
-// adapter writes and reads it, faro stores it and compares it whole.
+// adapter writes and reads it. Faro keeps the bytes as it received them and hands
+// those back; a reference a worker reports is the same reference when it is the
+// same JSON value.
 type BrokerRef []byte
 
 type BrokerStatus string
@@ -435,7 +436,7 @@ type Config struct {
 	AgentSkills ConfigAgentSkills `json:"agent_skills"`
 
 	// The resource broker behind faro's broker port. none holds every request at once
-	// and needs no settings.
+	// and needs no settings; fake is a second in-process broker for tests.
 	Broker ConfigBroker `json:"broker"`
 
 	// Clients corresponds to the JSON schema field "clients".
@@ -495,6 +496,7 @@ type ConfigAgentSkills struct {
 
 type ConfigBroker string
 
+const ConfigBrokerFake ConfigBroker = "fake"
 const ConfigBrokerHostres ConfigBroker = "hostres"
 const ConfigBrokerNone ConfigBroker = "none"
 

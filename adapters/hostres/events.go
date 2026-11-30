@@ -106,16 +106,13 @@ func (m *Manager) consume(
 	var imported *contract.BrokerEventRef
 	severity := contract.BrokerEventRefSeverity(event.Severity)
 	if severity == contract.BrokerEventRefSeverityWarning || severity == contract.BrokerEventRefSeverityAlert {
+		detail, err := eventDetail(event.Kind, leaseID)
+		if err != nil {
+			return "", err
+		}
 		imported = &contract.BrokerEventRef{
 			HostID: cursor.HostID, InstanceID: instance, EventID: contract.UUID(event.EventID), Seq: seq,
-			Kind: string(event.Kind), Severity: severity,
-		}
-		if leaseID != "" {
-			about, err := eventSubject(leaseID)
-			if err != nil {
-				return "", err
-			}
-			imported.BrokerRef = &about
+			Severity: severity, BrokerRef: &detail,
 		}
 	}
 	advanced, err := m.state.AdvanceHostresCursor(ctx, *cursor, instance, seq, imported)

@@ -271,13 +271,15 @@ func lossReason(view LeaseView) broker.Reason {
 	}
 }
 
-// eventSubject is the reference an imported event names its lease with.
-func eventSubject(leaseID contract.UUID) (contract.BrokerRef, error) {
+// eventDetail is the broker detail of an imported event: hostres's own kind, and
+// the lease it concerns, if any. Faro shows it and never reads it.
+func eventDetail(kind wire.Kind, leaseID contract.UUID) (contract.BrokerRef, error) {
 	raw, err := json.Marshal(struct {
-		LeaseID contract.UUID `json:"lease_id"`
-	}{leaseID})
+		Kind    wire.Kind     `json:"kind"`
+		LeaseID contract.UUID `json:"lease_id,omitempty"`
+	}{kind, leaseID})
 	if err != nil {
-		return nil, fmt.Errorf("hostres: event reference: %w", err)
+		return nil, fmt.Errorf("hostres: event detail: %w", err)
 	}
 	return contract.BrokerRef(raw), nil
 }

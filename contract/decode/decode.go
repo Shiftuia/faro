@@ -17,10 +17,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-var (
-	decimalType   = reflect.TypeFor[contract.Decimal]()
-	brokerRefType = reflect.TypeFor[contract.BrokerRef]()
-)
+var decimalType = reflect.TypeFor[contract.Decimal]()
 
 // DefaultMaxMessageBytes is the default (and maximum) byte budget enforced before parsing any message (1 MiB).
 const DefaultMaxMessageBytes = 1 << 20
@@ -628,12 +625,7 @@ func populateValue(dst reflect.Value, src any) error {
 		return nil
 	}
 	if dst.Type() == brokerRefType {
-		// The reference stays JSON text; its inside belongs to the broker adapter.
-		raw, err := json.Marshal(src)
-		if err != nil {
-			return fmt.Errorf("unreadable %s", dst.Type())
-		}
-		dst.SetBytes(raw)
+		// keepBrokerRefs fills it from the source bytes.
 		return nil
 	}
 	switch dst.Kind() {
@@ -808,6 +800,9 @@ func decodeWithSchema[T any](sch *jsonschema.Schema, data []byte, maxBytes int) 
 	applySchemaDefaults(sch, obj)
 	var out T
 	if err := populateValue(reflect.ValueOf(&out).Elem(), obj); err != nil {
+		return nil, boundError(err)
+	}
+	if err := keepBrokerRefs(reflect.ValueOf(&out).Elem(), data); err != nil {
 		return nil, boundError(err)
 	}
 	return &out, nil

@@ -20,9 +20,8 @@
         "instance_id": "0193a1b2-c3d4-7e5f-8a9b-000000000088",
         "event_id": "0193a1b2-c3d4-7e5f-8a9b-000000000089",
         "seq": 99120,
-        "kind": "wait_long",
         "severity": "warning",
-        "broker_ref": {"reservation": "0193a1b2-c3d4-7e5f-8a9b-000000000006", "token": 4211}
+        "broker_ref": {"event": "wait_long", "reservation": "0193a1b2-c3d4-7e5f-8a9b-000000000006"}
       }
     }
   }

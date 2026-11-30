@@ -747,7 +747,7 @@
     },
     "broker_ref": {
       "type": "object",
-      "description": "The resource broker's own reference to one reservation. Opaque to faro: the adapter writes and reads it, faro stores it and compares it whole."
+      "description": "The resource broker's own reference to one reservation. Opaque to faro: the adapter writes and reads it. Faro keeps the bytes as it received them and hands those back; a reference a worker reports is the same reference when it is the same JSON value."
     },
     "broker_status": {
       "enum": [
@@ -852,7 +852,6 @@
         "instance_id",
         "event_id",
         "seq",
-        "kind",
         "severity",
         "broker_ref"
       ],
@@ -873,12 +872,6 @@
         "seq": {
           "$ref": "#/$defs/seq"
         },
-        "kind": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "description": "Passed through; an unknown kind with warning/alert severity is still forwarded."
-        },
         "severity": {
           "enum": [
             "warning",
@@ -894,7 +887,7 @@
               "type": "null"
             }
           ],
-          "description": "The reservation the event concerns, if any."
+          "description": "The adapter's own detail of the event, opaque to faro: what its broker reports, in the broker's terms, and the reservation concerned; null when it has none."
         }
       },
       "description": "A one-shot broker warning or alert event. Identity (host_id, event_id): idempotency key `broker:<host_id>:<event_id>`."

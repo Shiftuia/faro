@@ -30,9 +30,10 @@
     "broker": {
       "enum": [
         "hostres",
-        "none"
+        "none",
+        "fake"
       ],
-      "description": "The resource broker behind faro's broker port. none holds every request at once and needs no settings."
+      "description": "The resource broker behind faro's broker port. none holds every request at once and needs no settings; fake is a second in-process broker for tests."
     },
     "server": {
       "type": "object",
