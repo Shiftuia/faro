@@ -79,7 +79,10 @@ func TestSessionsResumeAndRetire(t *testing.T) {
 	})
 }
 func (b *lab) state(cmd contract.CommandRecord) string {
-	return value[string](b.t, b.peer, "SELECT state||'/'||coalesce(failure_class,'-') FROM stage_runs WHERE id=?", *cmd.StageRunID)
+	return b.fixture.state(b.t, cmd)
+}
+func (f *fixture) state(t *testing.T, cmd contract.CommandRecord) string {
+	return value[string](t, f.peer, "SELECT state||'/'||coalesce(failure_class,'-') FROM stage_runs WHERE id=?", *cmd.StageRunID)
 }
 func (b *lab) projection(cmd contract.CommandRecord) string {
 	return value[string](b.t, b.peer, "SELECT coalesce(broker_status||'/'||broker_version,'-') FROM stage_runs WHERE id=?", *cmd.StageRunID)
@@ -180,9 +183,13 @@ func (b *lab) rotateWithIntent(cmd, claimed contract.CommandRecord) <-chan handl
 }
 func (b *lab) cancelTask(cmd contract.CommandRecord) contract.CommandRecord {
 	b.t.Helper()
-	_, err := b.engine.CancelTask(b.t.Context(), b.cfg.Clients[0].Actor, *cmd.TaskID, contract.CancelRequest{IdempotencyKey: "cancel", Reason: "operator request"})
-	must(b.t, err)
-	return b.claim(b.t, contract.CommandKindStopJob)
+	return b.fixture.cancel(b.t, cmd)
+}
+func (f *fixture) cancel(t *testing.T, cmd contract.CommandRecord) contract.CommandRecord {
+	t.Helper()
+	_, err := f.engine.CancelTask(t.Context(), f.cfg.Clients[0].Actor, *cmd.TaskID, contract.CancelRequest{IdempotencyKey: contract.IdempotencyKey("cancel-" + string(cmd.ID)), Reason: "operator request"})
+	must(t, err)
+	return f.claim(t, contract.CommandKindStopJob)
 }
 
 // INV-19

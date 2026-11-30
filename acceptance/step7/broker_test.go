@@ -445,9 +445,14 @@ func (b *lab) seedCursor(gen, seq int) {
 }
 func (b *lab) prepare(key string) contract.CommandRecord {
 	b.t.Helper()
-	c := b.admit(b.t, key)
-	must(b.t, os.MkdirAll(runDir(c), 0700))
-	must(b.t, os.WriteFile(runDir(c)+"/job.json", []byte(encode(b.t, c.Payload["job"])), 0600))
+	return b.fixture.prepare(b.t, key)
+}
+
+func (f *fixture) prepare(t *testing.T, key string) contract.CommandRecord {
+	t.Helper()
+	c := f.admit(t, key)
+	must(t, os.MkdirAll(runDir(c), 0700))
+	must(t, os.WriteFile(runDir(c)+"/job.json", []byte(encode(t, c.Payload["job"])), 0600))
 	return c
 }
 func (b *lab) intent(c contract.CommandRecord, sid string) {
