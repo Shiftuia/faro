@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/graph"
 )
 
 func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageRunEnded, env Env, ids IDSource) (Output, error) {
@@ -159,6 +160,17 @@ func validateEndedPayload(p contract.EventPayloadStageRunEnded) error {
 		return errors.New("task: unknown terminal stage run state " + string(p.State))
 	}
 	return nil
+}
+
+// ResultFits reports whether a succeeded result is one its stage can follow: its
+// contract, its routing and what a gate it leads to needs. The writer asks before
+// it chooses what an end records.
+func ResultFits(g *graph.Graph, stage contract.Key, res contract.EventPayloadStageRunEndedResult) (bool, error) {
+	stageDef, ok := g.Stage(stage)
+	if !ok {
+		return false, errors.New("task: stage " + string(stage) + " not in graph")
+	}
+	return validateSucceededResult(stageDef, res, Env{Graph: g}), nil
 }
 
 func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.EventPayloadStageRunEndedResult, env Env) bool {

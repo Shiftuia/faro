@@ -89,10 +89,23 @@ func TestPrepareClaimsWorkspaceBeforeJobPublication(t *testing.T) {
 		b.instructions = nil
 		b.boot()
 		b.redispatch(j.StageRunID)
-		b.started(j, true, true, 2)
+		b.terminal(j, "failed", "lost")
+		want(t, scalar[string](t, b.peer, `SELECT json_extract(payload_json,'$.failure.error_code')
+FROM events WHERE stage_run_id=? AND kind='stage_run.ended'`, j.StageRunID), "daemon_restart")
+		want(t, b.countEvent(j, "stage_run.unit_quiesced"), 1)
+		want(t, b.units.callCounts().starts, 0)
+		want(t, b.process.count(), 0)
 		want(t, strings.TrimSpace(string(read(t, owner))), string(j.StageRunID))
-		b.finish(j)
-		b.terminal(j, "succeeded", "")
+		b.retry(j, "")
+
+		retry := b.start(j.TaskID, string(j.Stage))
+		want(t, retry.Attempt, 2)
+		if retry.Paths.Workspace == j.Paths.Workspace {
+			t.Fatal("retry reused the interrupted workspace")
+		}
+		b.started(retry, false, true, 1)
+		b.finish(retry)
+		b.terminal(retry, "succeeded", "")
 		want(t, b.process.count(), 1)
 	})
 }

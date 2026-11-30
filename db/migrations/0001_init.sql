@@ -14,8 +14,8 @@ CREATE TABLE events (
   id               TEXT NOT NULL UNIQUE CHECK (length(id) = 36),
   ts               TEXT NOT NULL CHECK (length(ts) = 30 AND substr(ts, 11, 1) = 'T' AND substr(ts, 20, 1) = '.' AND substr(ts, 30, 1) = 'Z'),
   kind             TEXT NOT NULL CHECK (kind IN ('task.submitted', 'task.cancelled', 'gate.answered', 'switch.set', 'task.claimed',
-                     'stage_run.admitted', 'stage_run.started', 'stage_run.ended', 'stage_run.capacity_observed', 'command.finished',
-                     'config.applied', 'alert.raised', 'alert.cleared', 'broker.event_imported', 'task.state_changed',
+                     'stage_run.admitted', 'stage_run.started', 'stage_run.ended', 'stage_run.capacity_observed',
+                     'stage_run.unit_quiesced', 'command.finished', 'config.applied', 'alert.raised', 'alert.cleared', 'broker.event_imported', 'task.state_changed',
                      'stage_run.created', 'gate.opened', 'gate.closed', 'event.rejected')), -- enum: event.v1.json#/$defs/kind
   task_id          TEXT,
   stage_run_id     TEXT,
@@ -35,6 +35,8 @@ CREATE INDEX events_task ON events (task_id, seq) WHERE task_id IS NOT NULL;
 CREATE INDEX events_kind ON events (kind, seq);
 -- A start report may name any reference its run was observed under.
 CREATE INDEX events_run_capacity ON events (stage_run_id, seq) WHERE kind = 'stage_run.capacity_observed';
+-- Capacity is given back, and a stop completes, only after this fact.
+CREATE INDEX events_run_quiesced ON events (stage_run_id) WHERE kind = 'stage_run.unit_quiesced';
 
 -- outbox: serial per stage_run_id in seq order, except stop_job (X-2); each attempt is claimed through the writer
 -- before IO (X-1). A run's stage_run.ended closes every open row of that run: the reporting one done, the others

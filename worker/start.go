@@ -48,9 +48,9 @@ func decodeAs[T any](schema string, raw []byte) (T, error) {
 	return *typed, nil
 }
 
-// start recovers what an earlier attempt of the command left, and otherwise
-// prepares the run, waits for its capacity and starts its unit. It then follows
-// the unit to its end.
+// start prepares the run, waits for its capacity, starts its unit and follows it
+// to its end. A later attempt starts nothing: the daemon that claimed the run
+// died, so the run is collected or drained.
 func (h *handling) start(ctx context.Context) error {
 	job, err := startJob(h.cmd)
 	if err != nil {
@@ -68,14 +68,7 @@ func (h *handling) start(ctx context.Context) error {
 		return h.w.writeManifest(ctx, job)
 	}
 	if h.attempt > 1 {
-		// Only a run with no trace of a start may be started again.
-		started, err := h.leftStarted(ctx, job, now)
-		if err != nil {
-			return err
-		}
-		if started {
-			return h.follow(ctx, job)
-		}
+		return h.drain(ctx)
 	}
 	if !now.run.Accepts() {
 		// The run's stop, or its next observation, takes it from here.
@@ -97,30 +90,6 @@ func (h *handling) start(ctx context.Context) error {
 		return err
 	}
 	return h.follow(ctx, job)
-}
-
-// leftStarted reports whether an earlier attempt got as far as a unit: the start
-// is recorded, the payload was entered, the service manager still knows the unit
-// or a job of it, or the run directory was already closed to a payload. It waits
-// until the service manager answers.
-func (h *handling) leftStarted(ctx context.Context, job contract.Job, now view) (bool, error) {
-	if now.record.StartedAt != nil {
-		return true, nil
-	}
-	for {
-		status, ok := h.probe(ctx, job)
-		if ok {
-			entered, err := exists(filepath.Join(string(job.Paths.RunDir), execFile))
-			if err != nil {
-				return false, err
-			}
-			closed, err := exists(filepath.Join(string(job.Paths.RunDir), closedFile))
-			return entered || closed || status.busy() || status.unit.State != UnitAbsent, err
-		}
-		if err := pause(ctx, pollInterval); err != nil {
-			return false, err
-		}
-	}
 }
 
 // spawn waits until the broker holds the run's capacity and submits the unit. It
@@ -202,6 +171,7 @@ func (h *handling) submitUnit(ctx context.Context, spec UnitSpec) (bool, error) 
 	if err := ctx.Err(); err != nil || h.fence.stopped {
 		return false, err
 	}
+	h.fence.submitted = true
 	if err := h.w.deps.Systemd.StartTransientUnit(ctx, spec); err != nil {
 		h.warn(ctx, "worker_unit_start_ambiguous", err)
 	}
@@ -209,8 +179,8 @@ func (h *handling) submitUnit(ctx context.Context, spec UnitSpec) (bool, error) 
 }
 
 // follow watches a unit that may exist until it is over and its end is reported,
-// recording the start once the unit is seen live. A run being stopped is still
-// followed: only the dispatch of its stop, which cancels ctx, takes it over.
+// recording the start once the unit is seen live. It yields a run being stopped to
+// the stop.
 func (h *handling) follow(ctx context.Context, job contract.Job) error {
 	delay := pollInterval
 	for {
@@ -243,6 +213,9 @@ func (h *handling) followOnce(ctx context.Context, job contract.Job) (bool, erro
 	if over {
 		return true, h.w.writeManifest(ctx, job)
 	}
+	if now.record.State == contract.StageRunStateStopping {
+		return true, nil
+	}
 	status, ok := h.probe(ctx, job)
 	switch {
 	case !ok:
@@ -250,7 +223,7 @@ func (h *handling) followOnce(ctx context.Context, job contract.Job) (bool, erro
 	case !status.busy():
 		return h.collect(ctx, job, now, status.unit)
 	case len(status.jobs) == 0 && now.record.StartedAt == nil && now.resolved():
-		return false, h.reportStarted(ctx, job, now, status.unit.Process, h.attempt > 1)
+		return false, h.reportStarted(ctx, job, now, status.unit.Process, false)
 	default:
 		return false, nil
 	}

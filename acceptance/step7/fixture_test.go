@@ -77,6 +77,18 @@ type fixture struct {
 	engine   *engine.Engine
 }
 
+// These fixtures stand in for the stop worker after it has sealed submission
+// and confirmed there is no job or active unit.
+func (f *fixture) reportQuiesced(t *testing.T, stop contract.CommandRecord) {
+	t.Helper()
+	report := example[contract.EventRecord](t, "event.stage-run-unit-quiesced")
+	report.TaskID, report.StageRunID, report.CausationID = stop.TaskID, stop.StageRunID, &stop.ID
+	report.Ts = contract.Timestamp(time.Now().UTC().Format(time.RFC3339Nano))
+	must(t, f.engine.Submit(t.Context(), report))
+	equal(t, value[int](t, f.peer, `SELECT count(*) FROM events WHERE stage_run_id=? AND kind='stage_run.unit_quiesced'
+		AND causation_kind='command' AND causation_id=? AND causation_attempt=1`, *stop.StageRunID, stop.ID), 1)
+}
+
 func setup(t *testing.T, now func() time.Time) *fixture {
 	t.Helper()
 	return setupWithMigration(t, now, store.MigrateUp)

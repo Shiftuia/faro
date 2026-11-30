@@ -30,25 +30,43 @@ func (w *Worker) observeUnit(ctx context.Context, name string) (unitStatus, erro
 			out.jobs = append(out.jobs, job)
 		}
 	}
-	out.unit, err = w.deps.Systemd.GetUnit(ctx, name)
+	out.unit, err = w.getUnit(ctx, name)
+	return out, err
+}
+
+// getUnit is one view of a unit, in a state the worker knows.
+func (w *Worker) getUnit(ctx context.Context, name string) (Unit, error) {
+	unit, err := w.deps.Systemd.GetUnit(ctx, name)
 	if err != nil {
-		return out, err
+		return Unit{}, err
 	}
-	switch out.unit.State {
+	switch unit.State {
 	case UnitActive, UnitInactive, UnitFailed, UnitAbsent:
-		return out, nil
+		return unit, nil
 	default:
-		return out, errors.New("worker: unknown unit state " + out.unit.State)
+		return Unit{}, errors.New("worker: unknown unit state " + unit.State)
 	}
 }
 
-// probe observes the run's unit. While it cannot, nothing is assumed about the
-// unit: the run stays as it is and liveness_query_failed is open.
+// probe observes the run's unit and its jobs.
 func (h *handling) probe(ctx context.Context, job contract.Job) (unitStatus, bool) {
 	status, err := h.w.observeUnit(ctx, unitName(job))
+	return status, h.liveness(ctx, err)
+}
+
+// probeUnit observes the run's unit alone.
+func (h *handling) probeUnit(ctx context.Context, job contract.Job) (Unit, bool) {
+	unit, err := h.w.getUnit(ctx, unitName(job))
+	return unit, h.liveness(ctx, err)
+}
+
+// liveness reports whether a probe succeeded. While it does not, nothing is
+// assumed about the unit: the run stays as it is and liveness_query_failed is
+// open.
+func (h *handling) liveness(ctx context.Context, failed error) bool {
 	state, subject := h.w.deps.State, string(h.run)
-	if err != nil {
-		h.warn(ctx, "worker_liveness_query_failed", err)
+	if failed != nil {
+		h.warn(ctx, "worker_liveness_query_failed", failed)
 		if !h.alerted && ctx.Err() == nil {
 			if err := state.RaiseAlert(ctx, contract.AlertKindLivenessQueryFailed, subject); err != nil {
 				h.warn(ctx, "worker_alert_failed", err)
@@ -56,7 +74,7 @@ func (h *handling) probe(ctx context.Context, job contract.Job) (unitStatus, boo
 				h.alerted = true
 			}
 		}
-		return status, false
+		return false
 	}
 	if h.alerted || !h.probed {
 		if err := state.ClearAlert(ctx, contract.AlertKindLivenessQueryFailed, subject); err != nil {
@@ -65,5 +83,5 @@ func (h *handling) probe(ctx context.Context, job contract.Job) (unitStatus, boo
 			h.alerted, h.probed = false, true
 		}
 	}
-	return status, true
+	return true
 }

@@ -194,7 +194,7 @@
             "description": "TimeoutStopSec: SIGKILL after it."
           }
         },
-        "description": "Dispatchable while the run's start_job is in flight. Aborts Prepare. If a prepared run dir exists and the run has no started_at, it first resolves what became of the run's capacity request, and only then reports `stage_run.started {recovered}` with that broker reference. It releases the capacity without making a new request, stops the unit, then reports stage_run.ended."
+        "description": "Dispatchable while the run's start_job is in flight, and from its commit the only command that may complete the run. Aborts Prepare and stops the unit. If a prepared run dir exists and the run has no started_at, it first resolves what became of the run's capacity request, and only then reports `stage_run.started {recovered}` with that broker reference. It reports stage_run.unit_quiesced once the unit is quiet, after which faro releases the capacity without making a new request, then stage_run.ended."
       },
       "run_maintenance": {
         "type": "object",

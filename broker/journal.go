@@ -26,6 +26,9 @@ type Run struct {
 	RequestID     contract.UUID
 	Job           *contract.Job
 	StopRequested bool
+	// Quiesced marks a run whose unit is durably recorded as quiet for good. A
+	// stopping run gives its capacity back only then.
+	Quiesced bool
 }
 
 // Accepts reports whether the run may still request or be handed capacity.

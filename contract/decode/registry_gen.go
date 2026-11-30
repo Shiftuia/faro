@@ -23,6 +23,7 @@ var generatedPayloadDecoders = map[string]boundedDecoder{
 	"faro/event.v1#/$defs/payload/stage_run_created":           makeBoundedDecoder[contract.EventPayloadStageRunCreated]("faro/event.v1#/$defs/payload/stage_run_created"),
 	"faro/event.v1#/$defs/payload/stage_run_ended":             makeBoundedDecoder[contract.EventPayloadStageRunEnded]("faro/event.v1#/$defs/payload/stage_run_ended"),
 	"faro/event.v1#/$defs/payload/stage_run_started":           makeBoundedDecoder[contract.EventPayloadStageRunStarted]("faro/event.v1#/$defs/payload/stage_run_started"),
+	"faro/event.v1#/$defs/payload/stage_run_unit_quiesced":     makeBoundedDecoder[contract.EventPayloadStageRunUnitQuiesced]("faro/event.v1#/$defs/payload/stage_run_unit_quiesced"),
 	"faro/event.v1#/$defs/payload/switch_set":                  makeBoundedDecoder[contract.EventPayloadSwitchSet]("faro/event.v1#/$defs/payload/switch_set"),
 	"faro/event.v1#/$defs/payload/task_cancelled":              makeBoundedDecoder[contract.EventPayloadTaskCancelled]("faro/event.v1#/$defs/payload/task_cancelled"),
 	"faro/event.v1#/$defs/payload/task_claimed":                makeBoundedDecoder[contract.EventPayloadTaskClaimed]("faro/event.v1#/$defs/payload/task_claimed"),

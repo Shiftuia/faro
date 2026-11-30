@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/Shiftuia/faro/contract"
@@ -18,14 +17,16 @@ import (
 
 const rejectedKindMaxRunes = 64
 
-// Submit applies one internal input: a worker's stage_run.started or
-// stage_run.ended, or a command.finished. The writer assigns its identity and seq
-// and Submit returns once the outcome is committed; a persisted domain rejection
-// completes the submission. A repeat of a recorded (command, kind, attempt) changes
-// nothing. A report that does not belong to the command it names is an error and
-// writes nothing, and so is a failed end of a run that is stopping for a capacity
-// loss and reports another class. An unknown or schema-invalid input appends only
-// its event.rejected (R-6).
+// Submit applies one internal input: a worker's stage_run.started,
+// stage_run.unit_quiesced or stage_run.ended, or a command.finished. The writer
+// assigns its identity and seq and Submit returns once the outcome is committed; a
+// persisted domain rejection completes the submission. A repeat of an applied
+// (command, kind, attempt) changes nothing, and a repeat of a rejected run report
+// is an error, since nothing of it was applied. A report that does not belong to
+// the command it names is an error and writes nothing, and so is a run report that
+// the facts at commit no longer allow: its reporter looks again, or yields to the
+// run's stop. An unknown or schema-invalid input appends only its event.rejected
+// (R-6).
 func (e *Engine) Submit(ctx context.Context, input contract.EventRecord) error {
 	in, err := e.readReport(input)
 	if errors.Is(err, errUnreadable) {
@@ -40,43 +41,42 @@ func (e *Engine) Submit(ctx context.Context, input contract.EventRecord) error {
 	})
 }
 
-// SubmitRecovery applies the start and the end of a run that was found over
-// before its start was recorded, in one transaction: the run is never seen
-// started with nothing left to end it, and a retry is derived from both. The two
-// reports name one command attempt. An unreadable or rejected one is an error and
-// writes nothing, so a corrected pair of the same attempt still applies.
-func (e *Engine) SubmitRecovery(ctx context.Context, started, ended contract.EventRecord) error {
+// SubmitCompletion applies the end of a run together with the start it still
+// owes, each as Submit applies it, in one transaction: a run that ends before its
+// start is recorded commits both or neither. A start that is rejected leaves only
+// its rejection. Both reports must come from one command attempt.
+func (e *Engine) SubmitCompletion(ctx context.Context, started, ended contract.EventRecord) error {
 	if started.Kind != contract.EventKindStageRunStarted || ended.Kind != contract.EventKindStageRunEnded ||
-		!sameAttempt(started, ended) {
-		return errors.New("engine: a recovery is the start and the end of one command attempt")
+		!samePresent(started.StageRunID, ended.StageRunID) ||
+		!samePresent(started.CausationID, ended.CausationID) ||
+		!samePresent(started.CausationAttempt, ended.CausationAttempt) {
+		return errors.New("engine: a completion is a start and an end of one command attempt")
 	}
-	first, err := e.readReport(started)
-	if err != nil {
-		return err
-	}
-	second, err := e.readReport(ended)
-	if err != nil {
-		return err
+	reports := []contract.EventRecord{started, ended}
+	read := make([]readInput, len(reports))
+	for i, report := range reports {
+		in, err := e.readReport(report)
+		if errors.Is(err, errUnreadable) {
+			return e.rejectUnreadable(ctx, in.ev)
+		}
+		if err != nil {
+			return err
+		}
+		read[i] = in
 	}
 	return e.commit(ctx, func(w *writer) error {
-		for _, in := range []readInput{first, second} {
-			out, err := w.report(ctx, in.ev, in.payload)
-			if err != nil {
+		for _, in := range read {
+			result, err := w.report(ctx, in.ev, in.payload)
+			if err != nil || result.rejected != nil {
 				return err
-			}
-			if out.rejected != nil {
-				return errors.New("engine: recovery " + string(in.ev.Kind) + " rejected: " + string(*out.rejected))
 			}
 		}
 		return nil
 	})
 }
 
-func sameAttempt(a, b contract.EventRecord) bool {
-	return a.CausationID != nil && b.CausationID != nil && *a.CausationID == *b.CausationID &&
-		a.CausationAttempt != nil && b.CausationAttempt != nil && *a.CausationAttempt == *b.CausationAttempt &&
-		a.StageRunID != nil && b.StageRunID != nil && *a.StageRunID == *b.StageRunID
-}
+// samePresent reports two members that are both there and equal.
+func samePresent[T comparable](a, b *T) bool { return a != nil && b != nil && *a == *b }
 
 // errUnreadable marks an input that does not read back as an event: all it can
 // leave is its rejection.
@@ -128,6 +128,8 @@ func reportPayload(ev contract.EventRecord) (any, error) {
 	switch ev.Kind {
 	case contract.EventKindStageRunStarted:
 		schema = "faro/event.v1#/$defs/payload/stage_run_started"
+	case contract.EventKindStageRunUnitQuiesced:
+		schema = "faro/event.v1#/$defs/payload/stage_run_unit_quiesced"
 	case contract.EventKindStageRunEnded:
 		schema = "faro/event.v1#/$defs/payload/stage_run_ended"
 	case contract.EventKindCommandFinished:
@@ -149,6 +151,8 @@ func reportPayload(ev contract.EventRecord) (any, error) {
 	// core.Apply takes payloads by value.
 	switch p := decoded.(type) {
 	case *contract.EventPayloadStageRunStarted:
+		return *p, nil
+	case *contract.EventPayloadStageRunUnitQuiesced:
 		return *p, nil
 	case *contract.EventPayloadStageRunEnded:
 		return *p, nil
@@ -202,16 +206,23 @@ func (w *writer) report(ctx context.Context, ev contract.EventRecord, payload an
 	if !reportMatches(ev, payload, cmd) {
 		return none, errors.New("engine: " + string(ev.Kind) + " does not match command " + commandID)
 	}
-	seen, err := w.q.CommandResultSeen(ctx, store.CommandResultSeenParams{
+	rejected, err := w.q.CommandResult(ctx, store.CommandResultParams{
 		CommandID: nullable(ev.CausationID),
 		Kind:      string(ev.Kind),
 		Attempt:   sql.NullInt64{Int64: attempt, Valid: true},
 	})
-	if err != nil {
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
 		return none, fmt.Errorf("engine: command %s results: %w", commandID, err)
-	}
-	if seen {
+	default:
 		w.e.observe()
+		// Only an applied report proves its transition. A refused result of an
+		// operational command is complete as it is.
+		if rejected && ev.Kind != contract.EventKindCommandFinished {
+			return none, errors.New("engine: " + string(ev.Kind) + " of command " + commandID +
+				" was rejected for this attempt, so nothing of it is applied")
+		}
 		return none, nil
 	}
 	// A rejection records the attempt as seen, so an attempt not yet claimed must not be recorded.
@@ -241,7 +252,7 @@ func reportMatches(ev contract.EventRecord, payload any, cmd store.GetCommandRow
 		ev.TaskID != nil && string(*ev.TaskID) == cmd.TaskID.String
 }
 
-// prepareReport reads the facts the owning aggregate needs and returns the apply step.
+// prepareReport reads the facts that decide a report and returns the apply step.
 func (w *writer) prepareReport(
 	ctx context.Context,
 	ev contract.EventRecord,
@@ -250,24 +261,7 @@ func (w *writer) prepareReport(
 ) (func() (outcome, error), error) {
 	finished, ok := payload.(contract.EventPayloadCommandFinished)
 	if !ok {
-		agg, err := w.loadTask(ctx, cmd.TaskID.String)
-		if err != nil {
-			return nil, err
-		}
-		if started, ok := payload.(contract.EventPayloadStageRunStarted); ok {
-			err := w.holdToReservation(ctx, &agg, contract.UUID(cmd.StageRunID.String), &started)
-			if err != nil {
-				return nil, err
-			}
-			payload = started
-		}
-		return func() (outcome, error) {
-			if ended, ok := payload.(contract.EventPayloadStageRunEnded); ok &&
-				overtaken(agg, contract.UUID(cmd.StageRunID.String), ended) {
-				return outcome{}, errOvertaken
-			}
-			return w.applyTask(ctx, ev, payload, agg)
-		}, nil
+		return w.prepareRunReport(ctx, ev, payload, cmd)
 	}
 	var matched *contract.CommandPayloadRunMaintenance
 	if contract.CommandKind(cmd.Kind) == contract.CommandKindRunMaintenance {
@@ -306,22 +300,4 @@ func (w *writer) prepareReport(
 	return func() (outcome, error) {
 		return w.applyOps(ctx, ev, finished, ops.State{Switches: switches}, matched, closeCommand)
 	}, nil
-}
-
-// errOvertaken refuses a failed end that was concluded before its run's capacity
-// loss committed. Nothing is written, not even a rejection, which would use up
-// the command attempt: the reporter looks again and reports the loss.
-var errOvertaken = errors.New("engine: the run lost its capacity, which this end does not report")
-
-// overtaken reports a failure that a recorded capacity loss decides instead.
-func overtaken(agg aggregate, run contract.UUID, ended contract.EventPayloadStageRunEnded) bool {
-	if ended.State != contract.TerminalStageRunStateFailed || ended.Failure == nil ||
-		ended.Failure.Class == contract.FailureClassCapacityLost {
-		return false
-	}
-	return slices.ContainsFunc(agg.state.Runs, func(r task.Run) bool {
-		cause := r.Record.StopCause
-		return r.Record.ID == run && r.Record.State == contract.StageRunStateStopping &&
-			cause != nil && *cause == contract.StopCauseCapacityLost
-	})
 }

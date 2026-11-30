@@ -373,12 +373,13 @@ type CommandPayloadStartJob struct {
 	Job Job `json:"job"`
 }
 
-// Dispatchable while the run's start_job is in flight. Aborts Prepare. If a
-// prepared run dir exists and the run has no started_at, it first resolves what
-// became of the run's capacity request, and only then reports
-// `stage_run.started {recovered}` with that broker reference. It releases the
-// capacity without making a new request, stops the unit, then reports
-// stage_run.ended.
+// Dispatchable while the run's start_job is in flight, and from its commit the
+// only command that may complete the run. Aborts Prepare and stops the unit. If
+// a prepared run dir exists and the run has no started_at, it first resolves
+// what became of the run's capacity request, and only then reports
+// `stage_run.started {recovered}` with that broker reference. It reports
+// stage_run.unit_quiesced once the unit is quiet, after which faro releases the
+// capacity without making a new request, then stage_run.ended.
 type CommandPayloadStopJob struct {
 	// Cause corresponds to the JSON schema field "cause".
 	Cause StopCause `json:"cause"`
@@ -1058,6 +1059,7 @@ const EventKindStageRunCapacityObserved EventKind = "stage_run.capacity_observed
 const EventKindStageRunCreated EventKind = "stage_run.created"
 const EventKindStageRunEnded EventKind = "stage_run.ended"
 const EventKindStageRunStarted EventKind = "stage_run.started"
+const EventKindStageRunUnitQuiesced EventKind = "stage_run.unit_quiesced"
 const EventKindSwitchSet EventKind = "switch.set"
 const EventKindTaskCancelled EventKind = "task.cancelled"
 const EventKindTaskClaimed EventKind = "task.claimed"
@@ -1303,8 +1305,12 @@ type EventPayloadStageRunCreatedInputsGateAnswer struct {
 }
 
 // The one terminal report, sent only once the unit is inactive. Accepted from
-// starting, running or stopping. In its transaction every other open outbox row
-// of the run closes: the reporting command `done`, the rest `cancelled` by this
+// starting or running, and from stopping by its stop_job alone, once the run no
+// longer holds or awaits capacity. A reported result that does not fit the
+// stage is recorded as what the facts at commit make of it: stopped or failed
+// capacity_lost for a stopping run, lost when a restarted daemon reports it,
+// else failed invalid_output. In its transaction every other open outbox row of
+// the run closes: the reporting command `done`, the rest `cancelled` by this
 // event; the repo lease frees. A failure ladder retry derives the next
 // stage_run.created at once, with retry_after for limit and transient. A
 // recorded cancel (stop_cause = cancel, or the task's pending_intent = cancel)
@@ -1332,7 +1338,8 @@ type EventPayloadStageRunEndedFailure struct {
 	// Class corresponds to the JSON schema field "class".
 	Class FailureClass `json:"class"`
 
-	// CLI error type from the terminal event; compared whole.
+	// CLI error type from the terminal event; compared whole. `daemon_restart` on
+	// the `lost` end of a run that a restarted daemon found without a result.
 	ErrorCode *string `json:"error_code"`
 
 	// Unit ExecMainStatus; the broker adapter says which exit codes of its wrapper
@@ -1376,11 +1383,12 @@ type EventPayloadStageRunEndedResultBody map[string]interface{}
 
 // What Prepare made, read back from the run dir. Accepted once per run, in
 // `starting` or `stopping`; causation = the start_job attempt, or the stop_job
-// that found a prepared run with started_at null, so no metadata stays NULL.
-// Recover never sends it for a run that already has started_at. broker_ref is
-// the resolved reservation: the run's current broker reference, or one an
-// earlier accepted capacity observation carried; null only when the broker
-// confirmed that the request never landed.
+// that found a prepared run with started_at null, so no metadata stays NULL. A
+// stopping run takes it from its stop_job alone. It is never sent for a run
+// that already has started_at. broker_ref is the resolved reservation: the
+// run's current broker reference, or one an earlier accepted capacity
+// observation carried; null only when the broker confirmed that the request
+// never landed.
 type EventPayloadStageRunStarted struct {
 	AgentSkillsCommit *GitSHA `json:"agent_skills_commit"`
 
@@ -1426,6 +1434,13 @@ type EventPayloadStageRunStartedProcess struct {
 	// PidStartTime corresponds to the JSON schema field "pid_start_time".
 	PidStartTime int `json:"pid_start_time"`
 }
+
+// The run's unit is quiet for good: its run dir is closed to a payload, nothing
+// submits it any more, and the service manager no longer runs it. causation =
+// the stop_job attempt of a stopping run, or the later start_job attempt by
+// which a restarted daemon ends a starting or running one. Recorded once per
+// run; the capacity of a stopping run is released only after it.
+type EventPayloadStageRunUnitQuiesced map[string]interface{}
 
 // Writes a new switch row and supersedes the active one of that kind; an expiry
 // supersedes only the row it names.

@@ -4,85 +4,63 @@ import (
 	"context"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 )
 
-// L-1, L-7. Commit loss after the worker concluded from an older StopCause but
-// before it submits. Cover both a lone end and a paired recovery report.
+// L-1, L-7. Commit loss after the worker concludes from an older
+// StopCause, while its terminal report is still outside the writer.
 func TestCapacityLossFencesStaleTerminalReport(t *testing.T) {
-	for _, class := range []string{"lost", "spawn_error"} {
-		t.Run(class, func(t *testing.T) {
-			scenario(t, "hostres", func(b *lab) {
-				t := b.t
-				seen := make(chan terminalReport, 1)
-				resume := make(chan struct{})
-				b.beforeEnd = holdFirstEnd(seen, resume)
-				mode := "hold"
-				if class == "spawn_error" {
-					mode = "absent"
-				}
-				b.units.startMode = mode
-				j := b.start(b.intake("end-before-loss"), "execute")
-				if class == "lost" {
-					b.until("submitted start job", func() bool { return b.units.live(unitName(j)) })
-					b.units.activate(j)
-					b.invocation(j)
-					b.started(j, false, true, 1)
-					b.units.settle(j, "absent")
-				}
+	scenario(t, "hostres", func(b *lab) {
+		t := b.t
+		seen := make(chan contract.EventRecord, 1)
+		resume := make(chan struct{})
+		b.beforeEnd = holdFirstEnd(seen, resume)
+		j := b.start(b.intake("end-before-loss"), "execute")
+		b.invocation(j)
+		b.started(j, false, true, 1)
+		b.units.settle(j, "absent")
 
-				report := b.waitTerminalReport(seen)
-				want(t, report.end.Payload["failure"].(object)["class"], any(class))
-				want(t, report.start != nil, class == "spawn_error")
-				record, err := b.e.StageRun(t.Context(), j.StageRunID)
-				must(t, err)
-				want(t, record.StopCause == nil, true)
-				b.server.endAll("revoked", "operator_revoke")
-				b.until("committed capacity loss", func() bool { return b.state(j) == "stopping" })
-				b.stopping(j, "capacity_lost")
-				want(t, b.commandState(j, "stop_job"), "pending")
-				close(resume)
+		report := b.waitTerminalReport(seen)
+		want(t, report.Payload["failure"].(object)["class"], any("lost"))
+		record, err := b.e.StageRun(t.Context(), j.StageRunID)
+		must(t, err)
+		want(t, record.StopCause == nil, true)
+		b.server.endAll("revoked", "operator_revoke")
+		b.until("committed capacity loss", func() bool { return b.state(j) == "stopping" })
+		b.stopping(j, "capacity_lost")
+		want(t, b.commandState(j, "stop_job"), "pending")
+		close(resume)
 
-				// The old report may be refused or re-derived. A refusal
-				// must leave the stop eligible to finish the same run.
-				b.pump()
-				record, err = b.e.StageRun(t.Context(), j.StageRunID)
-				must(t, err)
-				if record.State == contract.StageRunStateStopping {
-					want(t, b.commandState(j, "stop_job"), "pending")
-					b.stop(j)
-				}
-				b.until("terminal loss", func() bool { return b.state(j) == "failed" })
-				want(t, scalar[string](t, b.peer, "SELECT failure_class FROM stage_runs WHERE id=?", j.StageRunID), "capacity_lost")
-				want(t, scalar[string](t, b.peer, `SELECT json_extract(e.payload_json, '$.failure.class')
+		b.pump()
+		b.stopping(j, "capacity_lost")
+		want(t, b.commandState(j, "stop_job"), "pending")
+		stop := b.stop(j)
+		b.terminal(j, "failed", "capacity_lost")
+		want(t, b.terminalCommand(j), stop.ID)
+		want(t, scalar[string](t, b.peer, `SELECT json_extract(e.payload_json, '$.failure.class')
 FROM events e WHERE e.stage_run_id=? AND e.kind='stage_run.ended' AND NOT EXISTS
  (SELECT 1 FROM events r WHERE r.kind='event.rejected' AND r.causation_kind='event' AND r.causation_id=e.id)`,
-					j.StageRunID), "capacity_lost")
-				want(t, scalar[int](t, b.peer, "SELECT count(*) FROM outbox WHERE stage_run_id=? AND state IN ('pending','dispatched')", j.StageRunID), 0)
-				b.settled(j, "revoked")
-				want(t, b.server.releaseCount(), 0)
-				want(t, b.units.callCounts().starts, 1)
-				want(t, scalar[int](t, b.peer, "SELECT count(*) FROM stage_runs WHERE task_id=? AND stage=? AND attempt=2", j.TaskID, j.Stage), 1)
-			})
-		})
-	}
+			j.StageRunID), "capacity_lost")
+		b.settled(j, "revoked")
+		want(t, b.server.releaseCount(), 0)
+		want(t, b.units.callCounts().starts, 1)
+		b.retry(j, stop.ID)
+	})
 }
 
-type terminalReport struct {
-	start *contract.EventRecord
-	end   contract.EventRecord
-}
-
-func holdFirstEnd(seen chan<- terminalReport, resume <-chan struct{}) func(context.Context, *contract.EventRecord, contract.EventRecord) error {
-	return func(ctx context.Context, start *contract.EventRecord, end contract.EventRecord) error {
-		if seen == nil {
+func holdFirstEnd(seen chan<- contract.EventRecord, resume <-chan struct{}) func(context.Context, contract.EventRecord) error {
+	var first sync.Once
+	return func(ctx context.Context, end contract.EventRecord) error {
+		hold := false
+		first.Do(func() { hold = true })
+		if !hold {
 			return nil
 		}
-		seen <- terminalReport{start, end}
-		seen = nil
+		seen <- end
 		select {
 		case <-resume:
 			return nil
@@ -92,9 +70,9 @@ func holdFirstEnd(seen chan<- terminalReport, resume <-chan struct{}) func(conte
 	}
 }
 
-func (b *lab) waitTerminalReport(seen <-chan terminalReport) terminalReport {
+func (b *lab) waitTerminalReport(seen <-chan contract.EventRecord) contract.EventRecord {
 	b.t.Helper()
-	var report terminalReport
+	var report contract.EventRecord
 	b.until("worker at the terminal report boundary", func() bool {
 		select {
 		case report = <-seen:
@@ -106,48 +84,45 @@ func (b *lab) waitTerminalReport(seen <-chan terminalReport) terminalReport {
 	return report
 }
 
-// G-1d. Either half of a schema-valid recovery pair can fail in the domain.
-// Return the refusal, leave both transitions unapplied, and allow a corrected
-// pair for the same claimed attempt.
-func TestSubmitRecoveryRollsBackDomainRejection(t *testing.T) {
-	for _, rejected := range []string{"start", "end"} {
-		t.Run(rejected, func(t *testing.T) {
-			scenario(t, "hostres", func(b *lab) {
-				t := b.t
-				seen := make(chan terminalReport, 1)
-				b.beforeEnd = holdFirstEnd(seen, nil)
-				b.units.startMode = "absent"
-				j := b.start(b.intake("rejected-recovery"), "execute")
-				report := b.waitTerminalReport(seen)
-				if report.start == nil {
-					t.Fatal("unstarted run submitted an end without its start")
-				}
-				start, end := *report.start, report.end
-				switch rejected {
-				case "start":
-					start.Payload = parse[object](t, encode(t, start.Payload))
-					start.Payload["broker_ref"] = object{"other": true}
-				case "end":
-					end.Payload = parse[object](t, encode(t, end.Payload))
-					end.Payload["state"], end.Payload["failure"] = "stopped", nil
-				}
-				checkReportShape(t, start, "stage_run_started")
-				checkReportShape(t, end, "stage_run_ended")
-				err := b.e.SubmitRecovery(t.Context(), start, end)
-				if err == nil {
-					t.Errorf("SubmitRecovery returned nil for a rejected %s", rejected)
-				}
-				want(t, b.state(j), "starting")
-				want(t, scalar[bool](t, b.peer, "SELECT started_at IS NULL FROM stage_runs WHERE id=?", j.StageRunID), true)
-				want(t, b.commandState(j, "start_job"), "dispatched")
-				want(t, scalar[int](t, b.peer, "SELECT count(*) FROM stage_runs WHERE task_id=?", j.TaskID), 1)
-
-				must(t, b.e.SubmitRecovery(t.Context(), *report.start, report.end))
-				b.terminal(j, "failed", "spawn_error")
-				b.started(j, false, false, 1)
-			})
-		})
-	}
+// G-2c. A cancel before any broker intent closes the run without requesting
+// capacity or recording a start.
+func TestCancelBeforeBrokerIntent(t *testing.T) {
+	scenario(t, "hostres", func(b *lab) {
+		t := b.t
+		run := b.admitted(b.intake("cancel-before-broker-intent"), "execute")
+		job := b.capacity(contract.Job{StageRunID: run}).Job
+		if job == nil {
+			t.Fatal("admitted run has no job")
+		}
+		j := *job
+		want(t, b.commandState(j, "start_job"), "pending")
+		want(t, b.capacity(j).Pending, false)
+		want(t, b.capacity(j).Capacity == nil, true)
+		b.cancel(j.TaskID)
+		b.stopping(j, "cancel")
+		seen := make(chan contract.EventRecord, 1)
+		resume := make(chan struct{})
+		b.beforeEnd = holdFirstEnd(seen, resume)
+		stop := b.stop(j)
+		b.waitTerminalReport(seen)
+		b.noEnd(j)
+		want(t, b.capacity(j).Pending, false)
+		want(t, b.capacity(j).Capacity == nil, true)
+		must(t, b.e.ReconcileCapacity(t.Context()))
+		want(t, len(b.server.submissions()), 0)
+		close(resume)
+		b.cancelled(j, "stopped", "", 1)
+		want(t, b.terminalCommand(j), stop.ID)
+		want(t, b.commandState(j, "start_job"), "cancelled")
+		want(t, b.commandState(j, "stop_job"), "done")
+		want(t, b.attempts(j, "start_job"), 0)
+		want(t, b.countEvent(j, "stage_run.started"), 0)
+		b.quiescencePrecedesEnd(j)
+		want(t, len(b.server.submissions()), 0)
+		want(t, b.server.releaseCount(), 0)
+		want(t, b.units.callCounts().starts, 0)
+		b.noPayload(j)
+	})
 }
 
 func checkReportShape(t *testing.T, report contract.EventRecord, kind string) {
@@ -157,6 +132,60 @@ func checkReportShape(t *testing.T, report contract.EventRecord, kind string) {
 	must(t, err)
 	_, err = decode.Decode("faro/event.v1#/$defs/payload/"+kind, encode(t, report.Payload))
 	must(t, err)
+}
+
+// AC-1, G-1g. A rejected started report leaves an audit row but does not
+// record the transition. The replacement still owes a start at collection.
+func TestPreviouslyRejectedStartedDoesNotCountAsApplied(t *testing.T) {
+	scenario(t, "hostres", func(b *lab) {
+		t := b.t
+		b.holdStarted = true
+		j := b.start(b.intake("rejected-started"), "execute")
+		var start contract.EventRecord
+		b.until("first started report held outside the writer", func() bool {
+			select {
+			case start = <-b.startedSeen:
+				return true
+			default:
+				return false
+			}
+		})
+		bad := start
+		bad.Payload = parse[object](t, encode(t, start.Payload))
+		bad.Payload["broker_ref"] = object{"other": true}
+		checkReportShape(t, bad, "stage_run_started")
+		must(t, b.e.Submit(t.Context(), bad))
+		want(t, scalar[int](t, b.peer, `SELECT count(*) FROM events s JOIN events r
+ON r.causation_kind='event' AND r.causation_id=s.id AND r.kind='event.rejected'
+WHERE s.stage_run_id=? AND s.kind='stage_run.started' AND s.causation_id=? AND s.causation_attempt=1
+AND json_extract(r.payload_json,'$.reason_code')='invalid_transition'`, j.StageRunID, *start.CausationID), 1)
+		if err := b.e.Submit(t.Context(), bad); err == nil {
+			t.Error("replaying the rejected started returned success")
+		}
+		want(t, scalar[bool](t, b.peer, "SELECT started_at IS NULL FROM stage_runs WHERE id=?", j.StageRunID), true)
+		want(t, b.state(j), "starting")
+		b.finish(j)
+		b.waitInactive(j)
+		b.noEnd(j)
+		b.shutdown()
+
+		b.holdStarted = false
+		b.boot()
+		b.redispatch(j.StageRunID)
+		b.terminal(j, "succeeded", "")
+		b.hasResult(j)
+		b.settled(j, "released")
+		want(t, scalar[int](t, b.peer, `SELECT count(*) FROM events s JOIN stage_runs r ON r.id=s.stage_run_id
+WHERE s.stage_run_id=? AND s.kind='stage_run.started' AND s.causation_id=? AND s.causation_attempt=2
+AND r.started_at=s.ts AND json_type(s.payload_json,'$.broker_ref')='object'
+AND NOT EXISTS (SELECT 1 FROM events x WHERE x.kind='event.rejected' AND x.causation_kind='event' AND x.causation_id=s.id)`,
+			j.StageRunID, *start.CausationID), 1)
+		want(t, b.countEvent(j, "stage_run.started"), 2)
+		want(t, b.terminalCommand(j), *start.CausationID)
+		want(t, b.attempts(j, "start_job"), 2)
+		want(t, b.units.callCounts().starts, 1)
+		want(t, b.process.count(), 1)
+	})
 }
 
 // AC-6, X-30. End is committed and the original command is closed before

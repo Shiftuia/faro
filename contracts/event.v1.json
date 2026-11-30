@@ -347,6 +347,25 @@
       "if": {
         "properties": {
           "kind": {
+            "const": "stage_run.unit_quiesced"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payload/stage_run_unit_quiesced"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
             "const": "command.finished"
           }
         },
@@ -546,6 +565,7 @@
         "stage_run.started",
         "stage_run.ended",
         "stage_run.capacity_observed",
+        "stage_run.unit_quiesced",
         "command.finished",
         "config.applied",
         "alert.raised",
@@ -1006,7 +1026,7 @@
             ]
           }
         },
-        "description": "What Prepare made, read back from the run dir. Accepted once per run, in `starting` or `stopping`; causation = the start_job attempt, or the stop_job that found a prepared run with started_at null, so no metadata stays NULL. Recover never sends it for a run that already has started_at. broker_ref is the resolved reservation: the run's current broker reference, or one an earlier accepted capacity observation carried; null only when the broker confirmed that the request never landed."
+        "description": "What Prepare made, read back from the run dir. Accepted once per run, in `starting` or `stopping`; causation = the start_job attempt, or the stop_job that found a prepared run with started_at null, so no metadata stays NULL. A stopping run takes it from its stop_job alone. It is never sent for a run that already has started_at. broker_ref is the resolved reservation: the run's current broker reference, or one an earlier accepted capacity observation carried; null only when the broker confirmed that the request never landed."
       },
       "stage_run_ended": {
         "type": "object",
@@ -1094,7 +1114,7 @@
                         "type": "null"
                       }
                     ],
-                    "description": "CLI error type from the terminal event; compared whole."
+                    "description": "CLI error type from the terminal event; compared whole. `daemon_restart` on the `lost` end of a run that a restarted daemon found without a result."
                   },
                   "http_status": {
                     "anyOf": [
@@ -1245,7 +1265,7 @@
             }
           }
         ],
-        "description": "The one terminal report, sent only once the unit is inactive. Accepted from starting, running or stopping. In its transaction every other open outbox row of the run closes: the reporting command `done`, the rest `cancelled` by this event; the repo lease frees. A failure ladder retry derives the next stage_run.created at once, with retry_after for limit and transient. A recorded cancel (stop_cause = cancel, or the task's pending_intent = cancel) takes precedence: the run's actual state, result or failure is stored, the task becomes cancelled, and no successor, retry or gate is derived. Broker usage is not here: it arrives by stage_run.capacity_observed."
+        "description": "The one terminal report, sent only once the unit is inactive. Accepted from starting or running, and from stopping by its stop_job alone, once the run no longer holds or awaits capacity. A reported result that does not fit the stage is recorded as what the facts at commit make of it: stopped or failed capacity_lost for a stopping run, lost when a restarted daemon reports it, else failed invalid_output. In its transaction every other open outbox row of the run closes: the reporting command `done`, the rest `cancelled` by this event; the repo lease frees. A failure ladder retry derives the next stage_run.created at once, with retry_after for limit and transient. A recorded cancel (stop_cause = cancel, or the task's pending_intent = cancel) takes precedence: the run's actual state, result or failure is stored, the task becomes cancelled, and no successor, retry or gate is derived. Broker usage is not here: it arrives by stage_run.capacity_observed."
       },
       "stage_run_capacity_observed": {
         "type": "object",
@@ -1266,6 +1286,12 @@
           }
         },
         "description": "One confirmed view of the run's reservation, reported through the broker port for the run's current reference. Accepted in every run state: it is stored if (generation, version) is higher than the stored pair, so after a restore the first re-read view is the new baseline even with a lower version. In starting or running, a lost reservation whose reason is not released also moves the run to stopping(capacity_lost) with a stop_job."
+      },
+      "stage_run_unit_quiesced": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "description": "The run's unit is quiet for good: its run dir is closed to a payload, nothing submits it any more, and the service manager no longer runs it. causation = the stop_job attempt of a stopping run, or the later start_job attempt by which a restarted daemon ends a starting or running one. Recorded once per run; the capacity of a stopping run is released only after it."
       },
       "command_finished": {
         "type": "object",
@@ -1929,6 +1955,7 @@
     "stage_run.started": "input",
     "stage_run.ended": "input",
     "stage_run.capacity_observed": "input",
+    "stage_run.unit_quiesced": "input",
     "command.finished": "input",
     "config.applied": "input",
     "alert.raised": "input",

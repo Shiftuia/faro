@@ -163,7 +163,7 @@ func runDaemonOverlay(t *testing.T, root, dir string) {
 	fake := read(t, "../internal/brokertest/fake.go")
 	add("step8_fake_broker_test.go", bytes.Replace(fake, []byte("package brokertest"), []byte("package main_test"), 1))
 	for _, file := range []string{
-		"cancel_test.go", "commits_test.go", "delayed_systemd_test.go", "harness_test.go",
+		"cancel_test.go", "commits_test.go", "harness_test.go",
 		"hostres_test.go", "lifecycle_test.go", "recovery_test.go", "systemd_test.go",
 		"testdata/daemon_lifecycle_test.go",
 	} {
@@ -177,7 +177,7 @@ func runDaemonOverlay(t *testing.T, root, dir string) {
 	overlay := filepath.Join(scratch, "overlay.json")
 	must(t, os.WriteFile(overlay, encode(t, struct{ Replace map[string]string }{replace}), 0600))
 	cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "-overlay", overlay,
-		"-run", "TestDaemonCompositionLifecycle", "./cmd/faro")
+		"-run", "^TestDaemonComposition", "./cmd/faro")
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOWORK=off", "GOTOOLCHAIN=local")
 	if out, err := cmd.CombinedOutput(); err != nil {

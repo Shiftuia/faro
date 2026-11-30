@@ -51,8 +51,8 @@ func TestCollectPayloadSpecsAndMismatchFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("collectPayloadSpecs: %v", err)
 	}
-	if len(specs) != 23 {
-		t.Fatalf("got %d payload specs, want 23 (19 event + 4 command)", len(specs))
+	if len(specs) != 24 {
+		t.Fatalf("got %d payload specs, want 24 (20 event + 4 command)", len(specs))
 	}
 
 	// Missing payload def for a kind must fail.
