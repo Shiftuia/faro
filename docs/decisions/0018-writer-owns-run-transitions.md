@@ -1,4 +1,4 @@
-# 0017 The writer owns run transitions; a daemon start is crash-only
+# 0018 The writer owns run transitions; a daemon start is crash-only
 
 ## Context
 Two review rounds left one class open: stop, start and recovery reports raced (K-24, K-25, K-27, K-29). Capacity was released on a claimed stop, a rejected report counted as a replay, and recovery attached to a dead daemon's units.
