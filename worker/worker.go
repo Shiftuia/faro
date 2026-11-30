@@ -8,6 +8,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"sync"
 	"time"
@@ -97,11 +98,18 @@ type Systemd interface {
 	StopUnit(ctx context.Context, name string) error
 }
 
-// Invocation is one CLI process to run for a job.
+// Invocation is one CLI process to run for a job. Env holds what faro itself adds
+// to the process's environment; what a CLI needs besides, the account home of the
+// job included, is its runner's to set.
 type Invocation struct {
 	Job   contract.Job
 	Env   map[string]string
 	Stdin []byte
+	// Stdout and Stderr, when given, take the process's streams as they arrive, so
+	// that what it said survives the payload. A runner reads no byte of its output
+	// before it has written it there.
+	Stdout io.Writer
+	Stderr io.Writer
 	// RunnerID names the runner the process is for and CredentialMode how it
 	// authenticates. A runner checks each on its own.
 	RunnerID       string
@@ -141,6 +149,8 @@ const defaultRunner = "claude"
 // neither is a turn that succeeded without a structured result. Result is the
 // runner's candidate: the worker holds it against the stage's contract.
 type InvocationResult struct {
+	// Stdout and Stderr are the bytes of the streams that were not written to a
+	// destination of the invocation: all of them when it gave none.
 	Stdout        []byte
 	Stderr        []byte
 	ExitCode      int
@@ -149,10 +159,15 @@ type InvocationResult struct {
 	ModelReported *contract.Key
 	Result        *contract.EventPayloadStageRunEndedResult
 	Failure       *contract.EventPayloadStageRunEndedFailure
-	// SessionID is the handle the runner launched the CLI with, which resumes
-	// this session. It means something to the runner alone.
+	// SessionID is the handle that resumes this session, nil unless the CLI showed
+	// that it ran it: a launch alone confirms none. It means something to the
+	// runner alone.
 	SessionID *string
-	Warnings  []Warning
+	// ReportedTotalCostUSD is what the CLI said the whole session has cost so far,
+	// nil when it did not say. Usage holds this process's share, which only the
+	// runner works out.
+	ReportedTotalCostUSD *contract.Decimal
+	Warnings             []Warning
 	// Watchdog is empty for a process that ended by itself.
 	Watchdog Watchdog
 	// Transcript points at the CLI's own record of the session, nil when there is
@@ -169,6 +184,15 @@ type Process interface {
 	// process, whose result then carries what it had said: neither Result nor
 	// Failure if it came to no outcome.
 	Run(ctx context.Context, invocation Invocation) (InvocationResult, error)
+}
+
+// TranscriptKeeper is a Process whose CLI keeps its own record of a session,
+// which may still grow after the process has ended.
+type TranscriptKeeper interface {
+	// Transcript reads the record ref points at again, for the job's run: its
+	// digest and size as they are now, with the offsets kept. It is nil when that
+	// record cannot be read any more.
+	Transcript(job contract.Job, ref contract.TranscriptRef) *contract.TranscriptRef
 }
 
 // Dependencies are the ports of a worker and its settings. All ports are
@@ -197,9 +221,10 @@ type Dependencies struct {
 	// Runner names the runner of agent jobs; empty is the default one.
 	Runner string
 	// Rules lists where a result body that satisfies its schema still breaks its
-	// output contract. Nil leaves those rules to the writer alone.
+	// output contract under the stage's policy on a decision that cancels by
+	// itself. Nil leaves those rules to the writer alone.
 	Rules func(
-		output contract.OutputContract, body map[string]any,
+		output contract.OutputContract, body map[string]any, decisionAutoDefault bool,
 	) []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem
 }
 

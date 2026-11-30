@@ -25,14 +25,17 @@ func (w *Worker) rejections(
 	if broken := schemaViolations(output, *got.Result); len(broken) > 0 || w.deps.Rules == nil {
 		return broken
 	}
-	return w.deps.Rules(output, got.Result.Body)
+	policy := job.Spec.Agent.DecisionAutoDefault
+	return w.deps.Rules(output, got.Result.Body, policy != nil && *policy)
 }
 
 // repairOf is the invocation that asks the session of a rejected turn, resumed,
-// for a result that fits, within the wall budget left.
+// for a result that fits, within the wall budget left. total is what that turn
+// reported the session to have cost, nil when it did not say.
 func repairOf(
 	rejected Invocation,
 	session string,
+	total *contract.Decimal,
 	broken []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem,
 	left time.Duration,
 ) (Invocation, error) {
@@ -41,12 +44,31 @@ func repairOf(
 		return Invocation{}, err
 	}
 	agent := *rejected.Job.Spec.Agent
-	agent.Session = contract.AgentSpecSession{Mode: contract.AgentSpecSessionModeResume, SessionID: session}
+	agent.Session = contract.AgentSpecSession{
+		Mode:                 contract.AgentSpecSessionModeResume,
+		SessionID:            session,
+		PreviousTotalCostUSD: baselineAfter(agent.Session, total),
+	}
 	next := rejected
 	next.Job.Spec.Agent = &agent
 	next.Wall = left
 	next.Stdin = fmt.Appendf(nil, repairPrompt, agent.OutputContract, list)
 	return next, nil
+}
+
+// baselineAfter is the cumulative cost that the turn after one of session starts
+// from: the total that turn reported, else where that turn itself started, so
+// that its spend is part of the next change.
+func baselineAfter(session contract.AgentSpecSession, total *contract.Decimal) *contract.Decimal {
+	switch {
+	case total != nil:
+		return total
+	case session.Mode == contract.AgentSpecSessionModeNew:
+		zero := contract.Decimal("0")
+		return &zero
+	default:
+		return session.PreviousTotalCostUSD
+	}
 }
 
 // repairPrompt takes the output contract and the validator errors as JSON.

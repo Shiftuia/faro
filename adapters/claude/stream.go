@@ -16,20 +16,28 @@ import (
 	"github.com/Shiftuia/faro/worker"
 )
 
-// maxDepth bounds the nesting of an event that is checked member by member.
-const maxDepth = 64
+const (
+	// maxDepth bounds the nesting of an event that is checked member by member.
+	maxDepth = 64
+	// maxLineBytes bounds the line that is held to be read as one event, far above
+	// any result; a longer one is no event.
+	maxLineBytes = 32 << 20
+)
 
-// stream takes the CLI's standard output as it arrives: it keeps the bytes as
-// they are, reads each complete line as one event, and tells the watchdogs when
-// the process last said something.
+// stream takes the CLI's standard output as it arrives: it hands the bytes on as
+// they are, then reads each complete line as one event, and tells the watchdogs
+// when the process last said something.
 type stream struct {
 	// activity holds a token after an event that moves a deadline.
 	activity chan struct{}
+	// keep takes every byte before it is read.
+	keep io.Writer
 
 	mu sync.Mutex
-	// raw and reading are the caller's again once the process has been waited for.
-	raw     []byte
-	scanned int
+	// line is the unfinished line, dropped once it is too long. It and reading are
+	// the caller's again once the process has been waited for.
+	line    []byte
+	tooLong bool
 	reading reading
 	// began is when the process started, heard when its last typed event arrived
 	// and terminal when its first terminal one did.
@@ -38,9 +46,10 @@ type stream struct {
 	terminal time.Time
 }
 
-func newStream(session string) *stream {
+func newStream(session string, keep io.Writer) *stream {
 	return &stream{
 		activity: make(chan struct{}, 1),
+		keep:     keep,
 		reading:  reading{session: session, limits: map[string]window{}, usage: map[string]tokens{}},
 	}
 }
@@ -53,19 +62,21 @@ func (s *stream) start(now time.Time) {
 }
 
 func (s *stream) Write(p []byte) (int, error) {
+	// Bytes that could not be kept are not read either.
+	if n, err := s.keep.Write(p); err != nil {
+		return n, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// Only the new bytes can end a line, however long the unfinished one is.
-	from := len(s.raw)
-	s.raw = append(s.raw, p...)
-	for {
-		n := bytes.IndexByte(s.raw[from:], '\n')
+	for rest := p; ; {
+		n := bytes.IndexByte(rest, '\n')
 		if n < 0 {
+			s.hold(rest)
 			return len(p), nil
 		}
-		s.take(s.raw[s.scanned : from+n])
-		from += n + 1
-		s.scanned = from
+		s.hold(rest[:n])
+		s.take()
+		rest = rest[n+1:]
 	}
 }
 
@@ -73,12 +84,23 @@ func (s *stream) Write(p []byte) (int, error) {
 func (s *stream) finish() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.take(s.raw[s.scanned:])
-	s.scanned = len(s.raw)
+	s.take()
 }
 
-func (s *stream) take(line []byte) {
-	typed, terminal := s.reading.line(line)
+// hold adds to the unfinished line.
+func (s *stream) hold(part []byte) {
+	if s.tooLong || len(s.line)+len(part) > maxLineBytes {
+		s.tooLong, s.line = true, nil
+		s.reading.malformed = true
+		return
+	}
+	s.line = append(s.line, part...)
+}
+
+// take reads the line held so far, and starts the next.
+func (s *stream) take() {
+	typed, terminal := s.reading.line(s.line)
+	s.line, s.tooLong = s.line[:0], false
 	if !typed {
 		return
 	}
@@ -109,14 +131,17 @@ func (s *stream) deadline(bounds limits) (time.Time, worker.Watchdog) {
 }
 
 // reading is what the events of one process said. Only typed members count: no
-// text of the CLI or its model decides anything.
+// text of the CLI or its model decides anything. A line that is refused adds
+// nothing but the mark it leaves.
 type reading struct {
 	session string
 	// malformed marks a stream with a line that is no event, and foreign one with
 	// an event of another session. Neither is ever read as a success.
 	malformed bool
 	foreign   bool
-	// results are the terminal events.
+	// confirmed marks that an event named this session: the CLI runs it.
+	confirmed bool
+	// results are the terminal events of this session.
 	results []map[string]json.RawMessage
 	// limits is the latest state of each usage window the CLI reported.
 	limits map[string]window
@@ -142,43 +167,34 @@ func (r *reading) line(raw []byte) (typed, terminal bool) {
 	}
 	event := object(raw)
 	kind := text(event["type"])
-	if !utf8.Valid(raw) || kind == "" {
+	// A member named twice, at any depth, could read as either value: it is
+	// refused before anything, the type included, is believed.
+	if !utf8.Valid(raw) || kind == "" || !uniqueMembers(raw) {
 		r.malformed = true
 		return false, false
 	}
+	// Whatever its type, an event that names a session must name this one, and the
+	// terminal one must name it.
+	session, named := event["session_id"]
+	if (named && text(session) != r.session) || (!named && kind == "result") {
+		r.foreign = true
+		return false, false
+	}
+	r.confirmed = r.confirmed || named
 	switch kind {
 	case "result":
-		// A member named twice could read as either value.
-		if !uniqueMembers(raw) {
-			r.malformed = true
-			return false, false
-		}
-		r.sameSession(event, true)
 		r.results = append(r.results, event)
 		return true, true
 	case "rate_limit_event":
-		if !uniqueMembers(raw) {
-			r.malformed = true
-			return false, false
-		}
-		r.sameSession(event, false)
 		r.rateLimit(object(event["rate_limit_info"]))
 	case "system":
 		if text(event["subtype"]) == "init" {
-			r.sameSession(event, false)
 			r.reportModel(text(event["model"]))
 		}
 	case "assistant":
 		r.message(object(event["message"]))
 	}
 	return true, false
-}
-
-func (r *reading) sameSession(event map[string]json.RawMessage, required bool) {
-	raw, present := event["session_id"]
-	if (required && !present) || (present && text(raw) != r.session) {
-		r.foreign = true
-	}
 }
 
 func (r *reading) rateLimit(info map[string]json.RawMessage) {
@@ -232,8 +248,8 @@ func (r *reading) modelKey() *contract.Key {
 	return &key
 }
 
-// terminalEvent is the event that ended the turn, if there is exactly one and
-// the stream is this session's.
+// terminalEvent is the event that decides how the turn ended: the only one of a
+// stream in which every session named was this one.
 func (r *reading) terminalEvent() (map[string]json.RawMessage, bool) {
 	if len(r.results) != 1 || r.foreign {
 		return nil, false
@@ -322,10 +338,12 @@ func (t tokens) usage(partial bool) contract.Usage {
 // accounting is the usage of the process, and the cumulative cost its terminal
 // event reports for the session, empty without one. The terminal event states the
 // turn's usage; without it the messages seen so far are summed and the sum is
-// marked partial.
+// marked partial. This session's one terminal event is evidence of what was spent
+// even in a stream that decides nothing.
 func (r *reading) accounting() (contract.Usage, string) {
 	var total string
-	if event, ok := r.terminalEvent(); ok {
+	if len(r.results) == 1 {
+		event := r.results[0]
 		total = string(event["total_cost_usd"])
 		if used, ok := readTokens(event["usage"]); ok {
 			return used.usage(false), total

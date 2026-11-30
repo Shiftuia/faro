@@ -14,12 +14,10 @@ import (
 type StageAdapter interface {
 	// Prompt assembles what the stage's CLI reads, nil for a stage without one.
 	Prompt(ctx context.Context, job contract.Job, instructions Instructions) ([]byte, error)
-	// Env is what the stage adds to the environment of its CLI process.
-	Env(job contract.Job) map[string]string
 	// Output names the contract the stage's result satisfies.
 	Output(job contract.Job) contract.OutputContract
-	// Session is the CLI session of the job and the kind of its invocation.
-	Session(job contract.Job) (*string, contract.InvocationKind, error)
+	// Kind is the kind of the job's first invocation.
+	Kind(job contract.Job) (contract.InvocationKind, error)
 }
 
 // Instructions resolves the pinned role and stage text of an agent job.
@@ -75,23 +73,18 @@ func (agentStage) Prompt(ctx context.Context, job contract.Job, instructions Ins
 	return []byte(b.String()), nil
 }
 
-func (agentStage) Env(job contract.Job) map[string]string {
-	return map[string]string{"CLAUDE_CONFIG_DIR": string(job.Spec.Agent.AccountHome)}
-}
-
 func (agentStage) Output(job contract.Job) contract.OutputContract {
 	return job.Spec.Agent.OutputContract
 }
 
-func (agentStage) Session(job contract.Job) (*string, contract.InvocationKind, error) {
-	session := job.Spec.Agent.Session
-	switch session.Mode {
+func (agentStage) Kind(job contract.Job) (contract.InvocationKind, error) {
+	switch mode := job.Spec.Agent.Session.Mode; mode {
 	case contract.AgentSpecSessionModeNew:
-		return optionalHandle(session.SessionID), contract.InvocationKindInitial, nil
+		return contract.InvocationKindInitial, nil
 	case contract.AgentSpecSessionModeResume:
-		return optionalHandle(session.SessionID), contract.InvocationKindResume, nil
+		return contract.InvocationKindResume, nil
 	default:
-		return nil, "", errors.New("worker: unknown session mode " + string(session.Mode))
+		return "", errors.New("worker: unknown session mode " + string(mode))
 	}
 }
 
@@ -102,12 +95,10 @@ func (deliverStage) Prompt(context.Context, contract.Job, Instructions) ([]byte,
 	return nil, nil
 }
 
-func (deliverStage) Env(contract.Job) map[string]string { return map[string]string{} }
-
 func (deliverStage) Output(contract.Job) contract.OutputContract {
 	return contract.OutputContractFaroDeliveryV1
 }
 
-func (deliverStage) Session(contract.Job) (*string, contract.InvocationKind, error) {
-	return nil, contract.InvocationKindInitial, nil
+func (deliverStage) Kind(contract.Job) (contract.InvocationKind, error) {
+	return contract.InvocationKindInitial, nil
 }

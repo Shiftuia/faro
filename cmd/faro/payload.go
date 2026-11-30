@@ -30,11 +30,12 @@ func runPayload(runDir string) int {
 }
 
 // resultRules are the rules of an output contract that its schema does not state,
-// which a payload checks before it asks for a repair. The job does not say whether
-// its declaration lets a question default to cancel; no shipped one does.
+// which a payload checks before it asks for a repair, under the policy its job
+// carries from the declaration the writer checks the result against.
 func resultRules(
 	output contract.OutputContract,
 	body map[string]any,
+	decisionAutoDefault bool,
 ) []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem {
-	return task.ResultViolations(output, body, false)
+	return task.ResultViolations(output, body, decisionAutoDefault)
 }

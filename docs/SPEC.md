@@ -98,7 +98,7 @@ Not tables: config (repos, accounts, roles) lives in memory and is recorded by `
 | `stage_runs` | preparation (`unit`, `run_dir`, `workspace_path`, `temp_dir`, `pid`, `pid_start_time`, `boot_id`, `session_id`, `cli_version*`, `prompt_sha256`, `agent_skills_commit`, `started_at`) | `core/task` | `stage_run.started` (from `start_job` or `stop_job`) |
 | `stage_runs` | reference and request intent (`broker_ref`, `broker_pending`) | engine, for itself and adapters | marked before a port request; an adapter's intent is bound, moved or cleared while the run has no observation; `stage_run.started` and observations record the reference; a refused request is marked settled |
 | `stage_runs` | observation (`broker_status`, `broker_reason`, `broker_generation`, `broker_version`, `broker_settled`, `broker_waited_ms`, `broker_usage`) | `core/task`, fenced by the engine against `broker_cursor.history_gen` | `stage_run.capacity_observed` through `UpdateStageRunCapacity` |
-| `stage_runs` | end (`state`, `failure_*`, `stop_cause`, `ended_at`, `running_s`, `transcript_*`, `result_*`, `routing_key`, `tree_sha`) | `core/task` | `stage_run.ended`, `task.cancelled`, `stage_run.capacity_observed` |
+| `stage_runs` | end (`state`, `failure_*`, `stop_cause`, `ended_at`, `running_s`, `session_id`, `transcript_*`, `result_*`, `routing_key`, `tree_sha`) | `core/task` | `stage_run.ended`, `task.cancelled`, `stage_run.capacity_observed` |
 | `invocations` | all | `core/task` | `stage_run.ended` (`invocations[]`) |
 | `gates` | all (`allowed_actors_json` from config at opening) | `core/task` | `gate.opened`, `gate.answered`, `task.cancelled` |
 | `switches` | all | `core/ops` | `switch.set` (operator, or `expired` naming `expires_set_seq`) |
@@ -228,7 +228,7 @@ A task already cancelling refuses another `task.cancelled` (`invalid_transition`
 - **FR-11** Declarations are validated against `work-type.v1` and the loader rules (unreachable stages, unknown outcomes, missing edges, terminal outcome mismatch, duplicate aliases across files, file name = name, keys following the `common.v1` key rule, a gate edge only from an outcome carrying its kind's context, the escalation rules of FR-110) at startup; any invalid declaration stops startup.
 - **FR-12** A task pins its work type's name, version (`1..2^53-1`) and the SHA-256 of its RFC 8785 canonical JSON at intake; later declaration changes do not affect it.
 - **FR-13** A new work type built from existing stage kinds needs a declaration file and no Go or intake-schema change.
-- **FR-14** A new stage kind needs an enum value and a `StageAdapter` in `worker` (prompt, CLI environment, output contract, session); an unhandled kind fails the `exhaustive` lint, which ignores `default` branches.
+- **FR-14** A new stage kind needs an enum value and a `StageAdapter` in `worker` (prompt, output contract, invocation kind); an unhandled kind fails the `exhaustive` lint, which ignores `default` branches.
 - **FR-15** Work type `research` (aliases `research.repo` [1 repo], `research.multi` [≥ 2 repos], `research.web` [0 repos, implies `web`]) runs `execute` (`ro` + `web`; `result.research.v1`: `done` → `deliver`, `blocked` → `decision` gate) then `deliver` (vault lane; `delivery.v1`: `delivered` → `done(delivered)`, `rejected` → `failure` gate).
 - **FR-19** Role manifests (`roles/<id>/role.yaml` and its ordered instruction files at the pinned commit) plus the `[roles.<id>]` bridge are validated at load: in-repository relative instruction paths, regular files only, no `null` entries, `status: active`. A task naming an unknown or incompatible role is rejected at intake.
 - **FR-20** A stage's effective permission is the work-type stage permission (`ro`, `web`) intersected with the role ceiling. No agent stage gets push, deploy, docker mutations, sudo or writes to a live checkout.
@@ -278,7 +278,7 @@ A pinned `limit` or `transient` retry inspects `attempt - 1` only; a session res
 - **FR-28** Agents run only through official CLIs on subscription credentials with the account's home (`claude` in Ф3). Automation Ansible pins CLI versions, never Faro; a runner CLI version that differs from the tested one raises `cli_untested_version` and the run records `cli_version_untested`.
 - **FR-29** Agent output comes from the CLI's native schema flag (`--json-schema`) or a recorded fallback, is validated against the stage contract, gets one repair turn by resume, then fails `invalid_output`.
 - **FR-30** `limit`, `auth` and `transient` are classified only from typed fields of the CLI terminal event; a missing or unknown terminal shape is `protocol_error`.
-- **FR-36** The CLI session id is assigned before launch; an interrupted run resumes that session.
+- **FR-36** The CLI session id is assigned before launch; an interrupted run resumes the confirmed one.
 - **FR-37** The stall watchdog inside the unit stops a run with no CLI event for `stall_s` (`stalled`); a process outliving its terminal event by `exit_grace_s` is killed; both survive Faro restarts.
 - **FR-38** The wall budget counts only `running` time and is configured per tier (`S`, `M`, `L` each at most 604800 s, the longest hold a broker is asked for).
 - **FR-58** After a read-only stage, the workspace tree and status and the live checkouts' HEAD and status are unchanged, else `permission_violation`.

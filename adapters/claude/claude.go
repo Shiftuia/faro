@@ -10,11 +10,10 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
-	"maps"
+	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -38,10 +37,20 @@ const (
 	maxHandleBytes = 128
 )
 
+// runtimeEnv names all a subscription child takes from the payload's environment
+// and the invocation's: what a program needs to run, and nothing that can carry a
+// credential or choose a provider.
+var runtimeEnv = []string{
+	"HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "PATH", "SHELL", "TERM", "TMPDIR", "TZ", "USER",
+}
+
 // Runner runs Claude CLI processes.
 type Runner struct{}
 
-var _ worker.Process = (*Runner)(nil)
+var (
+	_ worker.Process          = (*Runner)(nil)
+	_ worker.TranscriptKeeper = (*Runner)(nil)
+)
 
 // New returns the runner.
 func New() *Runner { return &Runner{} }
@@ -58,6 +67,8 @@ type launch struct {
 	fresh   bool
 	output  contract.OutputContract
 	limits  limits
+	// costBefore is what the session had cost already, nil when that is unknown.
+	costBefore *big.Rat
 }
 
 // Run runs one CLI process to its end under the job's watchdogs. A runner
@@ -70,13 +81,20 @@ func (r *Runner) Run(ctx context.Context, in worker.Invocation) (worker.Invocati
 	}
 	transcript := transcriptPath(plan.home, plan.workspace, plan.session)
 	before := fileSize(transcript)
-	costs := openLedger(plan.home, plan.session, plan.fresh)
 
-	events := newStream(plan.session)
-	var stderr bytes.Buffer
+	// A stream without a destination of the invocation is returned whole.
+	var stdout, stderr bytes.Buffer
+	keepOut, keepErr := in.Stdout, in.Stderr
+	if keepOut == nil {
+		keepOut = &stdout
+	}
+	if keepErr == nil {
+		keepErr = &stderr
+	}
+	events := newStream(plan.session, keepOut)
 	cmd := exec.Command(binary, plan.args...)
 	cmd.Dir, cmd.Env = plan.workspace, plan.env
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(in.Stdin), events, &stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(in.Stdin), events, keepErr
 	// The CLI leads its own process group, so that what it starts ends with it.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// How long the streams may stay open after the process has gone.
@@ -89,22 +107,23 @@ func (r *Runner) Run(ctx context.Context, in worker.Invocation) (worker.Invocati
 
 	read := &events.reading
 	out := worker.InvocationResult{
-		Stdout:        events.raw,
+		Stdout:        stdout.Bytes(),
 		Stderr:        stderr.Bytes(),
 		ExitCode:      exitCode(cmd.ProcessState),
 		TerminalEvent: len(read.results) > 0,
 		ModelReported: read.modelKey(),
-		SessionID:     &plan.session,
 		Warnings:      read.warnings(),
 		Watchdog:      fired,
 		Transcript:    transcriptRef(transcript, before),
 	}
 	out.Result, out.Failure = read.outcome(plan.output, in.Job.StageRunID, fired, out.ExitCode, ctx.Err() != nil)
+	// The handle resumes a session only once the CLI has shown that it runs it.
+	if read.confirmed {
+		out.SessionID = &plan.session
+	}
 	var total string
 	out.Usage, total = read.accounting()
-	if total != "" {
-		out.Usage.CostUSD = costs.charge(total)
-	}
+	out.ReportedTotalCostUSD, out.Usage.CostUSD = charge(plan.costBefore, total)
 	return out, nil
 }
 
@@ -156,6 +175,7 @@ func planLaunch(in worker.Invocation) (launch, error) {
 	if agent.Route.Model == "" || agent.Route.Effort == "" {
 		return out, fmt.Errorf("the route names no model or effort")
 	}
+	out.costBefore = startingCost(agent.Session, out.fresh)
 	out.args = []string{
 		"-p", "--output-format", "stream-json", "--verbose", "--json-schema", schema,
 		"--model", string(agent.Route.Model), "--effort", string(agent.Route.Effort),
@@ -194,28 +214,21 @@ func wireSchema(output contract.OutputContract) (string, error) {
 	return compact(raw)
 }
 
-// environment is the payload's own, plus what the job adds, in which the account
-// home alone says who the CLI is: nothing that would hand it another credential or
-// send it to another provider is passed on.
+// environment is the child's whole environment: the runtime variables the
+// payload has, replaced by those the invocation adds, and the account home, which
+// alone says who the CLI is. One list filters both sources.
 func environment(added map[string]string, home, workspace string) []string {
-	env := map[string]string{}
-	for _, entry := range os.Environ() {
-		name, value, _ := strings.Cut(entry, "=")
-		env[name] = value
-	}
-	maps.Copy(env, added)
-	maps.DeleteFunc(env, func(name, _ string) bool { return overridesSubscription(name) })
-	env[homeEnv], env["PWD"] = home, workspace
-	out := make([]string, 0, len(env))
-	for _, name := range slices.Sorted(maps.Keys(env)) {
-		out = append(out, name+"="+env[name])
+	out := []string{homeEnv + "=" + home, "PWD=" + workspace}
+	for _, name := range runtimeEnv {
+		value, ok := added[name]
+		if !ok {
+			value, ok = os.LookupEnv(name)
+		}
+		if ok {
+			out = append(out, name+"="+value)
+		}
 	}
 	return out
-}
-
-func overridesSubscription(name string) bool {
-	return strings.HasPrefix(name, "ANTHROPIC_") || strings.HasPrefix(name, "CLAUDE_CODE_USE_") ||
-		name == "CLAUDE_CODE_OAUTH_TOKEN"
 }
 
 // safeHandle reports a session handle that can be an argument and a file name as

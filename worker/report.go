@@ -66,15 +66,15 @@ func (h *handling) startedReport(
 		}
 		hash, commit := digest(prompt), agent.AgentSkillsCommit
 		payload.PromptSHA256, payload.AgentSkillsCommit = &hash, &commit
-		payload.SessionID = sessionOf(job)
+		payload.SessionID = confirmedSession(job)
 	}
 	return h.event(contract.EventKindStageRunStarted, payload)
 }
 
-// sessionOf is the session handle of an agent run: the one its runner launched
-// with, once the payload has recorded it, else the job's. A record that cannot be
-// read leaves the job's.
-func sessionOf(job contract.Job) *string {
+// confirmedSession is the session handle of an agent run that its runner has
+// confirmed, as the payload recorded it. The job's handle is only a launch hint:
+// without a record that can be read the run has none.
+func confirmedSession(job contract.Job) *string {
 	var exit exitRecord
 	if found, err := readJSON(filepath.Join(string(job.Paths.RunDir), exitFile), &exit); found && err == nil {
 		for _, invocation := range slices.Backward(exit.Invocations) {
@@ -83,15 +83,7 @@ func sessionOf(job contract.Job) *string {
 			}
 		}
 	}
-	return optionalHandle(job.Spec.Agent.Session.SessionID)
-}
-
-// optionalHandle is a session handle as a record holds it: absent when empty.
-func optionalHandle(handle string) *string {
-	if handle == "" {
-		return nil
-	}
-	return &handle
+	return nil
 }
 
 // recordStart records the recovered start of a drained run, once its request is

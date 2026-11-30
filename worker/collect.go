@@ -138,6 +138,7 @@ func (h *handling) read(
 	// understood.
 	proof.corrupt = proof.corrupt || h.badContract
 	proof.fetchTimedOut = h.fetchTimedOut
+	h.w.refreshTranscript(job, proof.exit)
 	end, refused, err = conclude(proof, record, unit, restarted)
 	if err == nil && !reportable(end) {
 		// The payload's records would make a report the writer cannot read.
@@ -145,6 +146,16 @@ func (h *handling) read(
 		end, refused, err = conclude(proof, record, unit, restarted)
 	}
 	return end, refused, err
+}
+
+// refreshTranscript replaces the payload's pointer at the CLI's own record,
+// taken when its process ended, by what the runner reads there at collection.
+func (w *Worker) refreshTranscript(job contract.Job, exit *exitRecord) {
+	keeper, ok := w.deps.Process.(TranscriptKeeper)
+	if !ok || job.Spec.Agent == nil || exit == nil || exit.Transcript == nil {
+		return
+	}
+	exit.Transcript = keeper.Transcript(job, *exit.Transcript)
 }
 
 // reportable reports whether an end satisfies the contract of its report.

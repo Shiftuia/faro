@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
@@ -41,7 +39,7 @@ func (w *Worker) Exec(ctx context.Context, runDir string) error {
 	if err != nil {
 		return err
 	}
-	invocation, err := invocationOf(job, adapter)
+	invocation, err := invocationOf(job)
 	if err != nil {
 		return err
 	}
@@ -49,14 +47,14 @@ func (w *Worker) Exec(ctx context.Context, runDir string) error {
 		// The route says how the run authenticates, never which runner carries it.
 		invocation.RunnerID, invocation.CredentialMode = w.runner(), string(agent.Route.CLI)
 	}
-	session, kind, err := adapter.Session(job)
+	kind, err := adapter.Kind(job)
 	if err != nil {
 		return err
 	}
 	if err := w.enterPayload(runDir); err != nil {
 		return err
 	}
-	return w.turns(ctx, adapter.Output(job), invocation, contract.Invocation{N: 1, Kind: kind, SessionID: session})
+	return w.turns(ctx, adapter.Output(job), invocation, contract.Invocation{N: 1, Kind: kind})
 }
 
 func (w *Worker) runner() string {
@@ -81,9 +79,19 @@ func (w *Worker) turns(
 	budget := time.Duration(job.Timeouts.WallS) * time.Second
 	began := w.deps.Now()
 	for {
+		files, err := openStreams(runDir, record.N)
+		if err != nil {
+			return err
+		}
+		invocation.Stdout, invocation.Stderr = files.stdout, files.stderr
 		record.StartedAt = w.timestamp()
 		got, err := w.deps.Process.Run(ctx, invocation)
 		if err != nil {
+			// A stream that could not be kept leaves no evidence to conclude from,
+			// whatever the runner made of it.
+			if kept := files.close(); kept != nil {
+				return errors.Join(kept, err)
+			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -97,14 +105,9 @@ func (w *Worker) turns(
 		ended, code := w.timestamp(), contract.Int64(got.ExitCode)
 		record.EndedAt, record.ExitCode = &ended, &code
 		record.TerminalEvent, record.Usage, record.ModelReported = got.TerminalEvent, got.Usage, got.ModelReported
-		if got.SessionID != nil {
-			record.SessionID = got.SessionID
-		}
+		record.SessionID, record.ReportedTotalCostUSD = got.SessionID, got.ReportedTotalCostUSD
 		// The raw bytes are on disk before anything is made of them.
-		if record.Stdout, err = saveStream(runDir, record.N, "stdout", got.Stdout); err != nil {
-			return err
-		}
-		if record.Stderr, err = saveStream(runDir, record.N, "stderr", got.Stderr); err != nil {
+		if record.Stdout, record.Stderr, err = files.finish(got.Stdout, got.Stderr); err != nil {
 			return err
 		}
 		out.add(record, got)
@@ -136,12 +139,11 @@ func (w *Worker) turns(
 				if err := writeJSON(filepath.Join(runDir, exitFile), out); err != nil {
 					return err
 				}
-				if invocation, err = repairOf(invocation, *record.SessionID, broken, left); err != nil {
+				session, total := *record.SessionID, record.ReportedTotalCostUSD
+				if invocation, err = repairOf(invocation, session, total, broken, left); err != nil {
 					return err
 				}
-				record = contract.Invocation{
-					N: record.N + 1, Kind: contract.InvocationKindRepair, SessionID: record.SessionID,
-				}
+				record = contract.Invocation{N: record.N + 1, Kind: contract.InvocationKindRepair}
 				continue
 			}
 		}
@@ -177,14 +179,13 @@ func (r *exitRecord) add(record contract.Invocation, got InvocationResult) {
 	r.Transcript = next
 }
 
-func invocationOf(job contract.Job, adapter StageAdapter) (Invocation, error) {
+func invocationOf(job contract.Job) (Invocation, error) {
 	out := Invocation{Job: job}
 	temp, err := tempDir(job)
 	if err != nil {
 		return out, err
 	}
 	out.Env = map[string]string{tempEnv: temp}
-	maps.Copy(out.Env, adapter.Env(job))
 	if job.Spec.Agent == nil {
 		return out, nil
 	}
@@ -234,17 +235,6 @@ func (w *Worker) closeEntry(job contract.Job) error {
 		return err
 	}
 	return writeJSON(path, closedRecord{ClosedAt: w.timestamp()})
-}
-
-func saveStream(runDir string, n int, name string, data []byte) (contract.FileRef, error) {
-	file := "inv-" + strconv.Itoa(n) + "." + name
-	if err := writeFile(filepath.Join(runDir, file), data); err != nil {
-		return contract.FileRef{}, err
-	}
-	return contract.FileRef{
-		Path:   contract.RelPath("runs/" + filepath.Base(runDir) + "/" + file),
-		SHA256: digest(data), Bytes: len(data),
-	}, nil
 }
 
 // settle takes the typed outcome of a CLI process: its failure, or its result if

@@ -5,16 +5,17 @@ Faro runs one CLI today and more later. What is one CLI's (command line, environ
 
 ## Decision
 - `adapters/claude` implements `worker.Process`; `cmd/faro` injects it. The worker names the runner (`claude` unless configured); the route's `cli` is the credential mode. The runner refuses either one it does not serve, before any process.
-- `subscription` mode passes on no `ANTHROPIC_*`, `CLAUDE_CODE_USE_*` or `CLAUDE_CODE_OAUTH_TOKEN`: the account home alone says who the CLI is.
-- Success is one `result` of this session with `is_error: false`, no API error, `terminal_reason` absent or `completed`, in a stream with no malformed line. `auth` is 401 or 403; `limit` is 429 with a rejected `five_hour` or `seven_day` window naming `resetsAt`; `transient` waits for a fixture. A typed outcome beats a watchdog, which beats `protocol_error`.
-- The payload holds a result against the schema and core's semantic rules (injected as `Rules`) and asks once for a repair by resume, none once the run dir is closed or the wall budget is spent (`budget_exhausted`).
-- An `interrupted` `exit.json` (before a repair turn, or a stopped payload without an outcome) keeps usage and reads as no `exit.json`.
-- The CLI reports a session's cumulative cost. The runner keeps the last total beside the session in the account home and records the difference; an unknown start or a lower total records no cost, never one counted twice.
+- A `subscription` child gets only the runner's list of runtime variables, from the payload and the invocation alike, plus `CLAUDE_CONFIG_DIR` from the job's account home, which the runner alone sets: the account home alone says who the CLI is.
+- Success is one `result` of this session with `is_error: false`, no API error, `terminal_reason` absent or `completed`, in a stream of strict events: a member named twice at any depth, a line that is no event or another session's id forbids it, and such a line counts for nothing. `auth` is 401 or 403; `limit` is 429 with a rejected `five_hour` or `seven_day` window naming `resetsAt`; `transient` waits for a fixture. A typed outcome beats a watchdog, which beats `protocol_error`.
+- The payload holds a result against the schema and core's semantic rules (injected as `Rules`, under the pinned `decision_auto_default` the job carries) and asks once for a repair by resume, none once the run dir is closed or the wall budget is spent (`budget_exhausted`).
+- Both streams are written to the run files as they arrive. An `interrupted` `exit.json` (before a repair turn, or a stopped payload without an outcome) keeps usage and reads as no `exit.json`.
+- A session handle is recorded, and resumed, only once an event of the stream named it; the job's id of a new session is a launch hint.
+- The CLI reports a session's cumulative cost; the stage-run record is its source of truth. Each invocation stores the reported total with the change the runner computed, in the writer's transaction. A resumed job carries the session's last committed total (`previous_total_cost_usd`); a new session starts at zero, a repair at the first turn's total. An unknown start or a lower total records no change.
+- Rejected: a ledger in the account home (it commits apart from the record, so a crash between them loses or repeats a charge).
 - A stall signs its run, like a loss, so the ladder resumes it before a gate.
-- Rejected: a cost baseline in `job.v1` (core would sum decimals, and a lost run's spend would vanish).
 
 ## Consequences
-The runner writes one directory of its own in the account home. The job does not carry `decision_auto_default`, so a `cancel` default is sent to repair even if a later declaration allows it. Flags, the transcript path and `--resume` from a retry's new workspace are unproven on a real CLI.
+Faro writes nothing in the account home. Core picks a baseline and sums nothing. A payload killed before `exit.json` confirms no handle: its retry starts a new session and that spend is unrecorded (X-47). Flags, the allowed variables, the transcript path and its append offsets are unproven on a real CLI.
 
 ## Status
 Active
