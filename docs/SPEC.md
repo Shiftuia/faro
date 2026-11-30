@@ -315,7 +315,7 @@ A pinned `limit` or `transient` retry inspects `attempt - 1` only; a session res
 - **NFR-7** `exhaustive` (`default-signifies-exhaustive: false`) passes on every state and kind switch.
 - **NFR-8** Tests are deterministic (fake clock, id source, CLI, broker, git remote); real workloads and real systemd (agent CLIs, transient units, a real broker) only under build tag `realproc`, while ordinary tests may run `git` and local tooling; every git-creating test isolates git (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, empty `core.hooksPath`).
 - **NFR-9** Only the Faro daemon writes the DB; a second writer fails to start (exclusive lock file).
-- **NFR-10** Size budget: at most 2000 lines per package and 80 lines per function; each feature brief names its kill metric and date.
+- **NFR-10** Size budget: at most 2000 lines per package and 80 lines per function; from phase 4 on, each feature brief names a kill metric and date, an internal checkpoint for Dima and Randy to discuss the feature, not a removal rule; phase 3 build steps have none.
 - **NFR-11** `kill -9` of Faro at any point never duplicates a state-mutating side effect and never kills a running agent (intent → probe → one event); Discord notifications are the at-least-once exception.
 - **NFR-12** Timestamps are UTC from the injected clock; order comes from writer `seq` (INV-6, INV-7).
 - **NFR-13** Every file Faro writes that another process reads uses temp file + rename (+ fsync for intents and adapter credentials).
