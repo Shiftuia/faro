@@ -21,7 +21,24 @@ func Once(
 	db *sql.DB,
 	now string,
 	limit int64,
-	claim func(context.Context, string, int64, string) (int64, error),
+	claim Claim,
+	send func(contract.CommandRecord, int64) error,
+) error {
+	return pass(ctx, db, now, limit, func(contract.CommandKind) bool { return true }, claim, send)
+}
+
+// Claim claims one attempt of a command through the writer and returns the number
+// of rows it affected.
+type Claim = func(ctx context.Context, id string, seen int64, now string) (int64, error)
+
+// pass is Once over the commands of the kinds wanted: the others stay pending.
+func pass(
+	ctx context.Context,
+	db *sql.DB,
+	now string,
+	limit int64,
+	wanted func(contract.CommandKind) bool,
+	claim Claim,
 	send func(contract.CommandRecord, int64) error,
 ) error {
 	rows, err := store.New(db).DispatchableCommands(ctx, now, limit)
@@ -29,6 +46,9 @@ func Once(
 		return fmt.Errorf("dispatch: select: %w", err)
 	}
 	for _, row := range rows {
+		if !wanted(contract.CommandKind(row.Kind)) {
+			continue
+		}
 		command := contract.CommandRecord{
 			Schema:        "faro.command.v1",
 			ID:            contract.UUID(row.ID),

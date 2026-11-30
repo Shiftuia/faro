@@ -53,10 +53,11 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 | `engine`, `dispatch`, `api` | the single writer loop; outbox dispatch; the `/v1` write handlers |
 | `broker`, `adapters/hostres` | the resource broker port with `none`, and the hostres adapter |
 | `worker` | stage runs on the host: prepare, start, recover, stop, collect, `Exec` |
+| `cmd/faro` | the composition root; refuses to serve until the host ports and daemon wiring exist |
 | `acceptance/<step>` | acceptance suites per delivery step |
 | `scripts`, `tools/doccheck`, `tools/archcheck` | `check.sh`; the documentation and package-graph checks |
 
-Planned and not yet built: `cmd/faro`, `runner`, `workspace`, `vault`, `health`, `notifyout`, `gitx`, `sysexec`, `clock`.
+Planned and not yet built: `runner`, `workspace`, `vault`, `health`, `notifyout`, `gitx`, `sysexec`, `clock`.
 
 ## Skills (`.agents/skills`)
 - `engine-write-loop` — the single-transaction loop, scheduling and wake-ups, Submit, startup, dispatch, the write API.
