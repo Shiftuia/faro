@@ -434,8 +434,9 @@ func (w *Worker) fetch(ctx context.Context, repo contract.JobReposElem, refspec 
 		limited, cancel = context.WithTimeout(ctx, w.deps.GitFetchTimeout)
 		defer cancel()
 	}
+	// An empty refmap keeps the clone's own fetch mappings from moving other refs.
 	_, err = runGit(limited, 0, string(repo.ClonePath),
-		"fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin", refspec)
+		"fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--refmap=", "origin", refspec)
 	if err != nil && ctx.Err() == nil && errors.Is(limited.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("%w: repo %s: %w", errFetchTimeout, repo.RepoID, err)
 	}
