@@ -746,7 +746,7 @@ func (q *Queries) QueuedSummaries(ctx context.Context) ([]QueuedSummariesRow, er
 }
 
 const stageRunInvocations = `-- name: StageRunInvocations :many
-SELECT stage_run_id, n, kind, session_id, started_at, ended_at, exit_code, terminal_event, model_reported, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cost_usd, usage_partial, stdout_sha256, stdout_bytes, stderr_sha256, stderr_bytes, event_id FROM invocations WHERE stage_run_id = ?1 ORDER BY n
+SELECT stage_run_id, n, kind, session_id, started_at, ended_at, exit_code, terminal_event, model_reported, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cost_usd, reported_total_cost_usd, usage_partial, stdout_sha256, stdout_bytes, stderr_sha256, stderr_bytes, event_id FROM invocations WHERE stage_run_id = ?1 ORDER BY n
 `
 
 func (q *Queries) StageRunInvocations(ctx context.Context, stageRunID string) ([]Invocation, error) {
@@ -774,6 +774,7 @@ func (q *Queries) StageRunInvocations(ctx context.Context, stageRunID string) ([
 			&i.CacheWriteTokens,
 			&i.ReasoningTokens,
 			&i.CostUsd,
+			&i.ReportedTotalCostUsd,
 			&i.UsagePartial,
 			&i.StdoutSha256,
 			&i.StdoutBytes,
@@ -842,7 +843,7 @@ func (q *Queries) TaskGates(ctx context.Context, taskID string) ([]Gate, error) 
 }
 
 const taskInvocations = `-- name: TaskInvocations :many
-SELECT i.stage_run_id, i.n, i.kind, i.session_id, i.started_at, i.ended_at, i.exit_code, i.terminal_event, i.model_reported, i.input_tokens, i.output_tokens, i.cache_read_tokens, i.cache_write_tokens, i.reasoning_tokens, i.cost_usd, i.usage_partial, i.stdout_sha256, i.stdout_bytes, i.stderr_sha256, i.stderr_bytes, i.event_id FROM invocations i JOIN stage_runs s ON s.id = i.stage_run_id
+SELECT i.stage_run_id, i.n, i.kind, i.session_id, i.started_at, i.ended_at, i.exit_code, i.terminal_event, i.model_reported, i.input_tokens, i.output_tokens, i.cache_read_tokens, i.cache_write_tokens, i.reasoning_tokens, i.cost_usd, i.reported_total_cost_usd, i.usage_partial, i.stdout_sha256, i.stdout_bytes, i.stderr_sha256, i.stderr_bytes, i.event_id FROM invocations i JOIN stage_runs s ON s.id = i.stage_run_id
 WHERE s.task_id = ?1 ORDER BY s.created_seq, i.n
 `
 
@@ -871,6 +872,7 @@ func (q *Queries) TaskInvocations(ctx context.Context, taskID string) ([]Invocat
 			&i.CacheWriteTokens,
 			&i.ReasoningTokens,
 			&i.CostUsd,
+			&i.ReportedTotalCostUsd,
 			&i.UsagePartial,
 			&i.StdoutSha256,
 			&i.StdoutBytes,

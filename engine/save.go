@@ -298,6 +298,8 @@ func (w *writer) insertInvocations(
 			StderrSha256:     string(inv.Stderr.SHA256),
 			StderrBytes:      int64(inv.Stderr.Bytes),
 			EventID:          string(eventID),
+
+			ReportedTotalCostUsd: nullable((*contract.Decimal)(inv.ReportedTotalCostUSD)),
 		})
 		if err != nil {
 			return fmt.Errorf("engine: record invocation %d of run %s: %w", inv.N, after.ID, err)

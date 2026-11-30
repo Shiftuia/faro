@@ -65,27 +65,28 @@ type Gate struct {
 }
 
 type Invocation struct {
-	StageRunID       string
-	N                int64
-	Kind             string
-	SessionID        sql.NullString
-	StartedAt        string
-	EndedAt          sql.NullString
-	ExitCode         sql.NullInt64
-	TerminalEvent    int64
-	ModelReported    sql.NullString
-	InputTokens      int64
-	OutputTokens     int64
-	CacheReadTokens  int64
-	CacheWriteTokens int64
-	ReasoningTokens  sql.NullInt64
-	CostUsd          sql.NullString
-	UsagePartial     int64
-	StdoutSha256     string
-	StdoutBytes      int64
-	StderrSha256     string
-	StderrBytes      int64
-	EventID          string
+	StageRunID           string
+	N                    int64
+	Kind                 string
+	SessionID            sql.NullString
+	StartedAt            string
+	EndedAt              sql.NullString
+	ExitCode             sql.NullInt64
+	TerminalEvent        int64
+	ModelReported        sql.NullString
+	InputTokens          int64
+	OutputTokens         int64
+	CacheReadTokens      int64
+	CacheWriteTokens     int64
+	ReasoningTokens      sql.NullInt64
+	CostUsd              sql.NullString
+	ReportedTotalCostUsd sql.NullString
+	UsagePartial         int64
+	StdoutSha256         string
+	StdoutBytes          int64
+	StderrSha256         string
+	StderrBytes          int64
+	EventID              string
 }
 
 type Outbox struct {

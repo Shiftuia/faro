@@ -205,6 +205,7 @@ CREATE TABLE invocations (
   cache_write_tokens INTEGER NOT NULL CHECK (cache_write_tokens >= 0),
   reasoning_tokens INTEGER CHECK (reasoning_tokens >= 0),
   cost_usd         TEXT CHECK (cost_usd IS NULL OR (length(cost_usd) BETWEEN 1 AND 32 AND substr(cost_usd, 1, 1) <> '-')),
+  reported_total_cost_usd TEXT CHECK (reported_total_cost_usd IS NULL OR (length(reported_total_cost_usd) BETWEEN 1 AND 32 AND substr(reported_total_cost_usd, 1, 1) <> '-')),
   usage_partial    INTEGER NOT NULL CHECK (usage_partial IN (0, 1)),
   stdout_sha256    TEXT NOT NULL CHECK (length(stdout_sha256) = 64),
   stdout_bytes     INTEGER NOT NULL CHECK (stdout_bytes >= 0),

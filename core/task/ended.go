@@ -208,7 +208,19 @@ func recordRunCommon(rec *contract.StageRunRecord, ts contract.Timestamp, p cont
 	rec.EndedAt = ptr(ts)
 	rec.RunningS = p.RunningS
 	rec.Invocations = canonicalizeInvocations(p.Invocations)
+	confirmSession(rec)
 	rec.Transcript = copyPtr(p.Transcript)
+}
+
+// confirmSession gives a run the handle of its last process that showed one,
+// which commits with that evidence and is what a retry resumes.
+func confirmSession(rec *contract.StageRunRecord) {
+	for _, inv := range slices.Backward(rec.Invocations) {
+		if inv.SessionID != nil && *inv.SessionID != "" {
+			rec.SessionID = copyPtr(inv.SessionID)
+			return
+		}
+	}
 }
 
 func recordRunSucceeded(rec *contract.StageRunRecord, ts contract.Timestamp, p contract.EventPayloadStageRunEnded) {
@@ -255,6 +267,7 @@ func recordRunProtocolError(
 	rec.EndedAt = ptr(ts)
 	rec.RunningS = runningS
 	rec.Invocations = invocations
+	confirmSession(rec)
 	rec.Transcript = transcript
 	rec.State = contract.StageRunStateFailed
 	rec.FailureClass = ptr(contract.FailureClassProtocolError)

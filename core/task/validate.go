@@ -797,11 +797,16 @@ func validInvocation(inv contract.Invocation) bool {
 	if u.ReasoningTokens != nil && *u.ReasoningTokens < 0 {
 		return false
 	}
-	// 32 bytes is the invocations.cost_usd column limit (K-5).
-	if u.CostUSD != nil && (len(*u.CostUSD) > 32 || !validNonNegativeDecimal(*u.CostUSD)) {
+	if !validCost(u.CostUSD) || !validCost(inv.ReportedTotalCostUSD) {
 		return false
 	}
 	return validFileRef(inv.Stdout) && validFileRef(inv.Stderr)
+}
+
+// validCost reports an amount a cost column can hold; unknown is one.
+func validCost(amount *contract.Decimal) bool {
+	// 32 bytes is the column limit (K-5).
+	return amount == nil || (len(*amount) <= 32 && validNonNegativeDecimal(*amount))
 }
 
 // sanitizeTerminalMetadata validates invocation rows and transcript independently so a malformed

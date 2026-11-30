@@ -407,38 +407,40 @@ func (q *Queries) InsertGate(ctx context.Context, arg InsertGateParams) error {
 const insertInvocation = `-- name: InsertInvocation :exec
 INSERT INTO invocations (stage_run_id, n, kind, session_id, started_at, ended_at, exit_code, terminal_event,
                          model_reported, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-                         reasoning_tokens, cost_usd, usage_partial, stdout_sha256, stdout_bytes, stderr_sha256,
-                         stderr_bytes, event_id)
+                         reasoning_tokens, cost_usd, reported_total_cost_usd, usage_partial, stdout_sha256,
+                         stdout_bytes, stderr_sha256, stderr_bytes, event_id)
 VALUES (?1, ?2, ?3, ?4,
         CAST(?5 AS TEXT), ?6, ?7, ?8,
         ?9, ?10, ?11, ?12,
-        ?13, ?14, ?15, ?16,
-        ?17, ?18, ?19, ?20,
-        ?21)
+        ?13, ?14, ?15,
+        ?16, ?17,
+        ?18, ?19, ?20, ?21,
+        ?22)
 `
 
 type InsertInvocationParams struct {
-	StageRunID       string
-	N                int64
-	Kind             string
-	SessionID        sql.NullString
-	StartedAt        string
-	EndedAt          sql.NullString
-	ExitCode         sql.NullInt64
-	TerminalEvent    int64
-	ModelReported    sql.NullString
-	InputTokens      int64
-	OutputTokens     int64
-	CacheReadTokens  int64
-	CacheWriteTokens int64
-	ReasoningTokens  sql.NullInt64
-	CostUsd          sql.NullString
-	UsagePartial     int64
-	StdoutSha256     string
-	StdoutBytes      int64
-	StderrSha256     string
-	StderrBytes      int64
-	EventID          string
+	StageRunID           string
+	N                    int64
+	Kind                 string
+	SessionID            sql.NullString
+	StartedAt            string
+	EndedAt              sql.NullString
+	ExitCode             sql.NullInt64
+	TerminalEvent        int64
+	ModelReported        sql.NullString
+	InputTokens          int64
+	OutputTokens         int64
+	CacheReadTokens      int64
+	CacheWriteTokens     int64
+	ReasoningTokens      sql.NullInt64
+	CostUsd              sql.NullString
+	ReportedTotalCostUsd sql.NullString
+	UsagePartial         int64
+	StdoutSha256         string
+	StdoutBytes          int64
+	StderrSha256         string
+	StderrBytes          int64
+	EventID              string
 }
 
 func (q *Queries) InsertInvocation(ctx context.Context, arg InsertInvocationParams) error {
@@ -458,6 +460,7 @@ func (q *Queries) InsertInvocation(ctx context.Context, arg InsertInvocationPara
 		arg.CacheWriteTokens,
 		arg.ReasoningTokens,
 		arg.CostUsd,
+		arg.ReportedTotalCostUsd,
 		arg.UsagePartial,
 		arg.StdoutSha256,
 		arg.StdoutBytes,

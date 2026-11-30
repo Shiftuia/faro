@@ -205,6 +205,7 @@ func cloneInvocations(in []contract.Invocation) []contract.Invocation {
 		c.ModelReported = copyPtr(inv.ModelReported)
 		c.SessionID = copyPtr(inv.SessionID)
 		c.Usage = cloneUsageValue(inv.Usage)
+		c.ReportedTotalCostUSD = copyPtr(inv.ReportedTotalCostUSD)
 		out[i] = c
 	}
 	return out
