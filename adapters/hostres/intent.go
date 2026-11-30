@@ -180,7 +180,8 @@ func (m *Manager) confirmedGrant(
 	if err != nil {
 		return run, none, false, err
 	}
-	ref, read := m.grantOf(runID)
+	kept, read := m.grantOf(runID)
+	ref := kept.ref
 	if !read || !accepts(run) || run.Lease == nil || run.Lease.State != wire.LeaseStateGranted ||
 		ref.LeaseID != run.LeaseID || ref.SessionID != run.SessionID || !m.live(run.SessionID) {
 		return run, none, false, nil
