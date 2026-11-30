@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -63,6 +64,42 @@ func newWireServer(b *lab) *wireServer {
 		sessions: make(map[string]time.Time), initial: "granted",
 		health: fixture("health"), granted: fixture("granted"), queued: fixture("queued"), receipt: fixture("receipt"),
 	}
+}
+
+func (s *wireServer) submissions() []submitRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.submits)
+}
+
+func (s *wireServer) requestHistory() (submits, lookups []submitRecord) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.submits), slices.Clone(s.lookups)
+}
+
+func (s *wireServer) leaseCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.byLease)
+}
+
+func (s *wireServer) releaseCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.releases
+}
+
+func (s *wireServer) setBeforeRelease(check func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.beforeRelease = check
+}
+
+func (s *wireServer) setHoldLookup(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holdLookup = key
 }
 
 func sessionSecret(sid string) string {

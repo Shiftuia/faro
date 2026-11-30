@@ -30,17 +30,17 @@ func (b *lab) watchCommits(j contract.Job) *commitProbe {
 			if row.DatabaseName != "main" {
 				return
 			}
+			// The driver fills the variadic slice itself with column values.
 			switch row.TableName {
 			case "events":
-				var seq, eventID, ts, kind, taskID any
-				if err := row.New(&seq, &eventID, &ts, &kind, &taskID); err == nil && taskID == string(j.TaskID) {
-					changes = append(changes, kind.(string))
+				values := make([]any, 5)
+				if err := row.New(values...); err == nil && values[4] == string(j.TaskID) {
+					changes = append(changes, values[3].(string))
 				}
 			case "outbox":
-				var seq, cmdID, kind, taskID, runID, cause, payload, state any
-				if err := row.New(&seq, &cmdID, &kind, &taskID, &runID, &cause, &payload, &state); err == nil &&
-					runID == string(j.StageRunID) {
-					changes = append(changes, kind.(string)+":"+state.(string))
+				values := make([]any, 8)
+				if err := row.New(values...); err == nil && values[4] == string(j.StageRunID) {
+					changes = append(changes, values[2].(string)+":"+values[7].(string))
 				}
 			}
 		})

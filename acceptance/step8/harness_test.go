@@ -118,7 +118,7 @@ type lab struct {
 	process  *processFake
 	run      context.Context
 	halt     context.CancelFunc
-	results  []<-chan error
+	runDone  []<-chan struct{}
 	sender   interface {
 		Send(context.Context, contract.CommandRecord, int64) error
 	}
@@ -280,7 +280,9 @@ func (b *lab) boot() {
 		},
 		Now: time.Now, Revision: revision, Executable: "faro",
 	})
+	b.units.mu.Lock()
 	b.units.execPayload = w.Exec
+	b.units.mu.Unlock()
 	b.sender = dispatch.NewRunner(w.Handle)
 	b.background("engine", b.e.Run)
 	if b.manager != nil {
@@ -291,14 +293,14 @@ func (b *lab) boot() {
 
 func (b *lab) background(name string, run func(context.Context) error) {
 	ctx := b.run
-	done := make(chan error, 1)
-	b.results = append(b.results, done)
+	done := make(chan struct{})
+	b.runDone = append(b.runDone, done)
 	go func() {
 		err := run(ctx)
 		if err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
 			b.t.Errorf("%s returned: %v", name, err)
 		}
-		done <- err
+		close(done)
 	}()
 }
 
@@ -315,14 +317,14 @@ func (b *lab) shutdown() {
 	}
 	b.halt()
 	b.pump()
-	for _, done := range b.results {
+	for _, done := range b.runDone {
 		select {
 		case <-done:
 		default:
 			b.t.Error("daemon goroutine survived shutdown")
 		}
 	}
-	b.results = nil
+	b.runDone = nil
 	b.halt = nil
 }
 

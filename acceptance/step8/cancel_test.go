@@ -48,10 +48,10 @@ func TestCancelQueuedReservation(t *testing.T) {
 		b.waitForKind(j, contract.WaitKindBrokerWaiting)
 		b.cancel(j.TaskID)
 		b.stopping(j, "cancel")
-		b.server.beforeRelease = func() {
+		b.server.setBeforeRelease(func() {
 			want(t, b.countEvent(j, "stage_run.started"), 1)
 			want(t, b.countEvent(j, "stage_run.ended"), 0)
-		}
+		})
 		stop := b.stop(j)
 		b.cancelled(j, "stopped", "", 1)
 		start := b.started(j, true, false, 1)
@@ -60,16 +60,18 @@ func TestCancelQueuedReservation(t *testing.T) {
 		want(t, b.commandState(j, "start_job"), "cancelled")
 		want(t, b.commandState(j, "stop_job"), "done")
 		b.settled(j, "cancelled")
-		want(t, b.server.releases, 1)
+		want(t, b.server.releaseCount(), 1)
+		b.server.mu.Lock()
 		b.server.initial = "granted"
+		b.server.mu.Unlock()
 		time.Sleep(16 * time.Second)
 		b.pump()
-		want(t, b.units.starts, 0)
+		want(t, b.units.callCounts().starts, 0)
 		b.noPayload(j)
-		b.server.beforeRelease = nil
+		b.server.setBeforeRelease(nil)
 		next := b.start(b.intake("capacity-available-again"), "execute")
 		b.started(next, false, true, 1)
-		want(t, b.units.starts, 1)
+		want(t, b.units.callCounts().starts, 1)
 		want(t, b.countEvent(j, "stage_run.ended"), 1)
 		b.finish(next)
 		b.terminal(next, "succeeded", "")
@@ -116,7 +118,7 @@ func TestCancelledPreparedGrantRecoversStop(t *testing.T) {
 		b.waitStartedReport()
 		want(t, b.countEvent(j, "stage_run.started"), 0)
 		b.noEnd(j)
-		want(t, b.units.starts, 0)
+		want(t, b.units.callCounts().starts, 0)
 		b.shutdown()
 		b.holdStarted, b.holdLaunch = false, false
 		b.boot()
@@ -125,8 +127,8 @@ func TestCancelledPreparedGrantRecoversStop(t *testing.T) {
 		want(t, b.started(j, true, false, 2).BrokerRef != nil, true)
 		equalJSON(t, read(t, b.file(j, "lease.json")), grant)
 		b.settled(j, "released")
-		want(t, len(b.server.submits), 1)
-		want(t, b.units.starts, 0)
+		want(t, len(b.server.submissions()), 1)
+		want(t, b.units.callCounts().starts, 0)
 		b.noPayload(j)
 	})
 }
@@ -155,7 +157,7 @@ func TestRestartAfterCancelCommit(t *testing.T) {
 		want(t, sent[0], contract.CommandKindStopJob)
 		b.cancelled(j, "stopped", "", 1)
 		want(t, b.attempts(j, "start_job"), 1)
-		want(t, b.units.starts, 0)
+		want(t, b.units.callCounts().starts, 0)
 	})
 }
 
@@ -185,7 +187,7 @@ func TestCancelConfirmedUnit(t *testing.T) {
 					b.cancelled(j, "stopped", "", 1)
 				}
 				b.settled(j, "released")
-				want(t, b.server.releases, 1)
+				want(t, b.server.releaseCount(), 1)
 			})
 		})
 	}
@@ -202,14 +204,14 @@ func TestCancelBeforeStartedAfterExpiry(t *testing.T) {
 				b.server.neverReceive = name == "never-received"
 				j := b.start(b.intake("expired-cancel"), "execute")
 				key := b.waitLostSubmit(j)
-				original := b.server.submits[0]
+				original := b.server.submissions()[0]
 				if name == "observed" {
 					b.until("observed queue", func() bool { return b.capacity(j).Capacity != nil })
 				}
 				var second contract.Job
 				if name == "two-intents" {
 					second = b.start(b.intake("second-expired-cancel"), "execute")
-					b.server.holdLookup = b.waitLostSubmit(second)
+					b.server.setHoldLookup(b.waitLostSubmit(second))
 					b.cancel(second.TaskID)
 				}
 				b.cancel(j.TaskID)
@@ -231,7 +233,7 @@ func TestCancelBeforeStartedAfterExpiry(t *testing.T) {
 				if name != "observed" {
 					b.oldLookup(j, original, 0)
 				} else {
-					want(t, len(b.server.submits), 1)
+					want(t, len(b.server.submissions()), 1)
 				}
 				if name == "two-intents" {
 					b.noEnd(second)
@@ -240,7 +242,7 @@ func TestCancelBeforeStartedAfterExpiry(t *testing.T) {
 					b.boot()
 					b.stop(second)
 					want(t, b.retains(original.session), true)
-					b.server.holdLookup = ""
+					b.server.setHoldLookup("")
 					b.cancelled(second, "stopped", "", 1)
 					want(t, b.started(second, true, false, 2).BrokerRef != nil, true)
 					b.settled(second, "expired")
@@ -248,7 +250,7 @@ func TestCancelBeforeStartedAfterExpiry(t *testing.T) {
 				}
 				b.until("retirement after settlement", func() bool { return !b.retains(original.session) })
 				want(t, key, original.request)
-				want(t, b.units.starts, 0)
+				want(t, b.units.callCounts().starts, 0)
 				b.noPayload(j)
 			})
 		})

@@ -44,10 +44,10 @@ func TestWorkerLifecycleAcrossBrokers(t *testing.T) {
 					offset += position + len(part)
 				}
 				if b.server != nil {
-					want(t, len(b.server.submits), 1)
-					b.server.beforeRelease = func() {
+					want(t, len(b.server.submissions()), 1)
+					b.server.setBeforeRelease(func() {
 						want(t, b.units.live(unitName(j)), false)
-					}
+					})
 				}
 				b.finish(j)
 				b.terminal(j, "succeeded", "")
@@ -58,7 +58,7 @@ func TestWorkerLifecycleAcrossBrokers(t *testing.T) {
 				b.manifest(j, "succeeded")
 				b.logs(j)
 				if b.server != nil {
-					b.server.beforeRelease = nil
+					b.server.setBeforeRelease(nil)
 				}
 
 				deliver := b.start(task, "deliver")
@@ -70,8 +70,9 @@ func TestWorkerLifecycleAcrossBrokers(t *testing.T) {
 				b.settled(deliver, "released")
 				b.manifest(deliver, "succeeded")
 				want(t, b.process.count(), 2)
-				want(t, b.units.starts, 2)
-				want(t, b.units.maxLive, 1)
+				counts := b.units.callCounts()
+				want(t, counts.starts, 2)
+				want(t, counts.maxLive, 1)
 			})
 		})
 	}

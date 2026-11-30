@@ -18,7 +18,7 @@ func TestStartTimeoutReconcilesJobAndUnit(t *testing.T) {
 					b.units.startMode, b.units.badProbe = "attach", true
 				}
 				j := b.start(b.intake("uncertain-dbus"), "execute")
-				b.until("D-Bus start", func() bool { return b.units.starts == 1 })
+				b.until("D-Bus start", func() bool { return b.units.callCounts().starts == 1 })
 				switch mode {
 				case "attach":
 					b.until("attachment to the live unit", func() bool { return b.state(j) == "running" })
@@ -29,8 +29,8 @@ func TestStartTimeoutReconcilesJobAndUnit(t *testing.T) {
 					b.finish(j)
 					b.waitInactive(j)
 					b.noEnd(j)
-					want(t, b.server.releases, 0)
-					b.units.badProbe = false
+					want(t, b.server.releaseCount(), 0)
+					b.units.setBadProbe(false)
 				case "absent":
 					b.terminal(j, "failed", "spawn_error")
 					b.noPayload(j)
@@ -42,11 +42,12 @@ func TestStartTimeoutReconcilesJobAndUnit(t *testing.T) {
 					want(t, b.countEvent(j, "stage_run.started"), 1)
 					want(t, b.process.count(), 1)
 				}
-				if b.units.lists == 0 || b.units.lookups == 0 {
+				counts := b.units.callCounts()
+				if counts.lists == 0 || counts.lookups == 0 {
 					t.Fatal("ambiguous start was resolved without both systemd probes")
 				}
-				want(t, b.units.starts, 1)
-				want(t, b.server.releases, 1)
+				want(t, counts.starts, 1)
+				want(t, b.server.releaseCount(), 1)
 			})
 		})
 	}
@@ -83,7 +84,8 @@ func TestCancelTimedOutStartWaitsForLateJob(t *testing.T) {
 				want(t, b.commandState(j, "start_job"), "cancelled")
 				want(t, b.terminalCommand(j), stop.ID)
 				b.noPayload(j)
-				if b.units.cancels == 0 || b.units.lists == 0 || b.units.lookups == 0 {
+				counts := b.units.callCounts()
+				if counts.cancels == 0 || counts.lists == 0 || counts.lookups == 0 {
 					t.Fatal("stop did not reconcile the in-flight D-Bus request")
 				}
 			})
@@ -104,7 +106,7 @@ func TestCancelAfterAmbiguousStartBecomesLive(t *testing.T) {
 		b.stop(j)
 		b.noEnd(j)
 		want(t, b.units.live(unitName(j)), true)
-		b.units.badProbe = false
+		b.units.setBadProbe(false)
 		b.until("reconciled unit received SIGTERM", func() bool { return b.units.stopped(j) })
 		b.noEnd(j)
 		b.interrupt(j)
@@ -133,7 +135,7 @@ func TestLauncherRefusalWithoutPayload(t *testing.T) {
 				b.noPayload(j)
 				b.settled(j, tc.reason)
 				if tc.failure == "spawn_error" {
-					want(t, b.server.releases, 1)
+					want(t, b.server.releaseCount(), 1)
 				}
 			})
 		})

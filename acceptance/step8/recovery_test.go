@@ -94,7 +94,7 @@ func TestRecoverExitedOrRunningUnit(t *testing.T) {
 				b.hasResult(j)
 				want(t, b.countEvent(j, "stage_run.started"), 1)
 				want(t, b.process.count(), 1)
-				want(t, b.units.starts, 1)
+				want(t, b.units.callCounts().starts, 1)
 				b.manifest(j, "succeeded")
 			})
 		})
@@ -116,7 +116,7 @@ func TestRecoverUnstartedGrant(t *testing.T) {
 			}
 		})
 		grant := read(t, b.file(j, "lease.json"))
-		want(t, b.units.starts, 0)
+		want(t, b.units.callCounts().starts, 0)
 		want(t, b.countEvent(j, "stage_run.started"), 0)
 		b.restartAfterStart(j)
 		b.started(j, true, true, 2)
@@ -124,7 +124,7 @@ func TestRecoverUnstartedGrant(t *testing.T) {
 		b.finish(j)
 		b.terminal(j, "succeeded", "")
 		want(t, b.process.count(), 1)
-		want(t, len(b.server.byLease), 1)
+		want(t, b.server.leaseCount(), 1)
 	})
 }
 
@@ -153,7 +153,7 @@ func TestRecoverVanishedPayload(t *testing.T) {
 		next := b.start(j.TaskID, "execute")
 		b.started(next, false, true, 1)
 		want(t, next.Attempt, 2)
-		want(t, b.units.maxLive, 1)
+		want(t, b.units.callCounts().maxLive, 1)
 	})
 }
 
@@ -176,11 +176,11 @@ func TestLostReplyRecovery(t *testing.T) {
 				server.neverReceive = name == "G-1h-never-received"
 				j := b.start(b.intake("lost-reply"), "execute")
 				key := b.waitLostSubmit(j)
-				old := server.submits[0]
+				old := server.submissions()[0]
 				b.until("outage alert", func() bool { return b.alert(j, "broker_unreachable") == 1 })
 				want(t, b.state(j), "starting")
 				b.waitForKind(j, contract.WaitKindBrokerUnavailable)
-				want(t, b.units.starts, 0)
+				want(t, b.units.callCounts().starts, 0)
 
 				restarted := name == "G-1h-expired" || name == "G-1h-never-received"
 				if restarted {
@@ -193,7 +193,9 @@ func TestLostReplyRecovery(t *testing.T) {
 				if restarted || name == "G-1i-expired" {
 					server.endAll("expired", "session_expired")
 				}
+				server.mu.Lock()
 				server.loseReplies = false
+				server.mu.Unlock()
 				if restarted {
 					b.boot()
 					b.redispatch(j.StageRunID)
@@ -206,8 +208,9 @@ func TestLostReplyRecovery(t *testing.T) {
 					if restarted {
 						b.oldLookup(j, old, 1)
 					} else {
-						want(t, len(server.byLease), 1)
-						want(t, server.submits[len(server.submits)-1], old)
+						want(t, server.leaseCount(), 1)
+						submits := server.submissions()
+						want(t, submits[len(submits)-1], old)
 					}
 					b.finish(j)
 					b.terminal(j, "succeeded", "")
@@ -216,7 +219,7 @@ func TestLostReplyRecovery(t *testing.T) {
 					b.stop(j)
 					b.cancelled(j, "stopped", "", 1)
 					want(t, b.started(j, true, false, 1).BrokerRef != nil, true)
-					want(t, b.units.starts, 0)
+					want(t, b.units.callCounts().starts, 0)
 				default:
 					b.until("capacity-loss stop", func() bool { return b.state(j) == "stopping" })
 					if name == "G-1h-expired" {
@@ -233,7 +236,7 @@ func TestLostReplyRecovery(t *testing.T) {
 					b.settled(j, "expired")
 					b.retry(j, "")
 					b.oldLookup(j, old, 0)
-					want(t, b.units.starts, 0)
+					want(t, b.units.callCounts().starts, 0)
 				}
 				want(t, old.request, key)
 				want(t, b.alert(j, "broker_unreachable"), 0)
@@ -246,7 +249,7 @@ func (b *lab) waitLostSubmit(j contract.Job) string {
 	b.t.Helper()
 	key := scalar[string](b.t, b.peer, "SELECT id FROM outbox WHERE stage_run_id=? AND kind='start_job'", j.StageRunID)
 	b.until("the ambiguous submit", func() bool {
-		for _, submission := range b.server.submits {
+		for _, submission := range b.server.submissions() {
 			if submission.request == key {
 				return true
 			}
@@ -259,11 +262,12 @@ func (b *lab) waitLostSubmit(j contract.Job) string {
 func (b *lab) oldLookup(j contract.Job, old submitRecord, newSubmits int) {
 	b.t.Helper()
 	key := scalar[string](b.t, b.peer, "SELECT id FROM outbox WHERE stage_run_id=? AND kind='start_job'", j.StageRunID)
+	submits, lookups := b.server.requestHistory()
 	found, fresh := false, 0
-	for _, lookup := range b.server.lookups {
+	for _, lookup := range lookups {
 		found = found || (lookup.session == old.session && lookup.request == key)
 	}
-	for _, submit := range b.server.submits {
+	for _, submit := range submits {
 		if submit.request == key && submit.session != old.session {
 			fresh++
 		}

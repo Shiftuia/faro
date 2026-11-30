@@ -151,11 +151,23 @@ type unitFake struct {
 	startMode   string
 	badProbe    bool
 	lateJob     bool
-	starts      int
-	lists       int
-	lookups     int
-	cancels     int
-	maxLive     int
+	counts      unitCallCounts
+}
+
+type unitCallCounts struct {
+	starts, lists, lookups, cancels, maxLive int
+}
+
+func (s *unitFake) callCounts() unitCallCounts {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.counts
+}
+
+func (s *unitFake) setBadProbe(bad bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.badProbe = bad
 }
 
 func (s *unitFake) StartTransientUnit(ctx context.Context, spec worker.UnitSpec) error {
@@ -170,8 +182,8 @@ func (s *unitFake) StartTransientUnit(ctx context.Context, spec worker.UnitSpec)
 		s.t.Errorf("duplicate live unit %s", spec.Name)
 		return errors.New("unit already live")
 	}
-	s.starts++
-	u := &fakeUnit{spec: spec, state: "absent", job: s.starts}
+	s.counts.starts++
+	u := &fakeUnit{spec: spec, state: "absent", job: s.counts.starts}
 	s.units[spec.Name] = u
 	switch s.startMode {
 	case "hold":
@@ -244,7 +256,7 @@ func (s *unitFake) enterLocked(u *fakeUnit, j contract.Job) {
 			live++
 		}
 	}
-	s.maxLive = max(s.maxLive, live)
+	s.counts.maxLive = max(s.counts.maxLive, live)
 	if s.server != nil {
 		code := s.server.confirm(j)
 		if code != 0 {
@@ -273,7 +285,7 @@ func (s *unitFake) enterLocked(u *fakeUnit, j contract.Job) {
 func (s *unitFake) ListJobs(context.Context) ([]worker.UnitJob, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.lists++
+	s.counts.lists++
 	if s.badProbe {
 		return nil, errors.New("systemd jobs unavailable")
 	}
@@ -289,7 +301,7 @@ func (s *unitFake) ListJobs(context.Context) ([]worker.UnitJob, error) {
 func (s *unitFake) GetUnit(_ context.Context, name string) (worker.Unit, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.lookups++
+	s.counts.lookups++
 	if s.badProbe {
 		return worker.Unit{}, errors.New("systemd units unavailable")
 	}
@@ -308,7 +320,7 @@ func (s *unitFake) GetUnit(_ context.Context, name string) (worker.Unit, error) 
 func (s *unitFake) CancelJob(_ context.Context, job int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.cancels++
+	s.counts.cancels++
 	for _, u := range s.units {
 		if u.job != job {
 			continue
