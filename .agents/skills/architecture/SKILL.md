@@ -17,14 +17,14 @@ The rules are in `docs/SPEC.md` ("Components and boundaries", "Resource broker (
 | Storage | `store`, `db` | `contract`; only `store` touches SQLite |
 | Edges | `api`, `dispatch`, `config`, `roles`, `worktype` | see `.go-arch-lint.yml` |
 | Worker | `worker` | `broker`, `contract`, `contract/decode`; the engine reaches it only through its `State` interface |
-| Adapters | `adapters/<system>` | `broker` (its port), `config`, `contract`, the system's modules |
+| Adapters | `adapters/<system>` | its port (`broker`, or `worker` for a CLI runner), `config`, `contract`, `contracts`, `contract/decode`, the system's modules |
 | Client | `cli` | `contract`, `contract/decode`; it speaks HTTP and never imports `engine`, `store` or `api` |
 | Composition | `cmd/faro` | everything; the only importer of adapters (go-arch-lint lists what it uses today) |
 
 ## External systems only behind a Faro-owned port
 Faro must keep working when an external system is replaced by another one, or by nothing.
 
-- A port is a small package in Faro's words (`broker` is the one today): typed Faro values, Faro statuses and reasons, Faro errors. What only one system understands crosses it as an opaque document that only its adapter reads (`broker_ref`).
+- A port is a small package in Faro's words (`broker`; the worker's `Process` is the port of a CLI runner, `adapters/claude`): typed Faro values, Faro statuses and reasons, Faro errors. What only one system understands crosses it as an opaque document that only its adapter reads (`broker_ref`).
 - The adapter alone imports the system's modules and maps its states, errors and identifiers to the port's. Statuses, exit codes, versions and limits come from the system's exports, never from copies of its prose.
 - Engine, core, store, DB, API and schemas speak port words only: no field, column, enum value, alert kind or message names a system or its concepts. The config selector and an adapter's settings table are the exception.
 - A rule specific to one system (how it detects a restored database, say) is adapter behaviour that reports through the port.

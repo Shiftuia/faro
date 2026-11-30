@@ -1,0 +1,40 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/Shiftuia/faro/adapters/claude"
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/task"
+	"github.com/Shiftuia/faro/worker"
+)
+
+// runPayload is `faro worker exec`, the payload of a stage run's unit: it needs
+// no config, database or daemon, only the run directory. A unit's stop ends it
+// and the CLI it runs. It returns the process's exit status.
+func runPayload(runDir string) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	payload := worker.New(worker.Dependencies{Process: claude.New(), Now: time.Now, Rules: resultRules})
+	if err := payload.Exec(ctx, runDir); err != nil && !errors.Is(err, context.Canceled) {
+		slog.Error("worker_exec_failed", "error", err.Error())
+		return 1
+	}
+	return 0
+}
+
+// resultRules are the rules of an output contract that its schema does not state,
+// which a payload checks before it asks for a repair. The job does not say whether
+// its declaration lets a question default to cancel; no shipped one does.
+func resultRules(
+	output contract.OutputContract,
+	body map[string]any,
+) []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem {
+	return task.ResultViolations(output, body, false)
+}

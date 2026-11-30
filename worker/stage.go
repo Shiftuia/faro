@@ -87,9 +87,9 @@ func (agentStage) Session(job contract.Job) (*string, contract.InvocationKind, e
 	session := job.Spec.Agent.Session
 	switch session.Mode {
 	case contract.AgentSpecSessionModeNew:
-		return &session.SessionID, contract.InvocationKindInitial, nil
+		return optionalHandle(session.SessionID), contract.InvocationKindInitial, nil
 	case contract.AgentSpecSessionModeResume:
-		return &session.SessionID, contract.InvocationKindResume, nil
+		return optionalHandle(session.SessionID), contract.InvocationKindResume, nil
 	default:
 		return nil, "", errors.New("worker: unknown session mode " + string(session.Mode))
 	}

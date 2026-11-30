@@ -2,6 +2,7 @@ package task
 
 import (
 	"errors"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
@@ -862,31 +863,31 @@ func validateResultBody(schema contract.OutputContract, body map[string]any, all
 
 func validateResearchResultBody(body map[string]any, allowFixedAutoDefault bool) error {
 	if len(body) != 8 {
-		return errors.New("task: result.research.v1 requires exactly 8 properties")
+		return brokenResult("", "required", "task: result.research.v1 requires exactly 8 properties")
 	}
 	statusStr, ok := body["status"].(string)
 	if !ok || !validResearchStatus(contract.ResultResearchStatus(statusStr)) {
-		return errors.New("task: invalid result.research.v1 status")
+		return brokenResult("/status", "enum", "task: invalid result.research.v1 status")
 	}
 	titleStr, ok := body["title"].(string)
 	if !ok || !validResearchTitle(titleStr) {
-		return errors.New("task: invalid result.research.v1 title")
+		return brokenResult("/title", ruleText, "task: invalid result.research.v1 title")
 	}
 	summaryStr, ok := body["summary"].(string)
 	if !ok || !validResearchSummary(summaryStr) {
-		return errors.New("task: invalid result.research.v1 summary")
+		return brokenResult("/summary", ruleText, "task: invalid result.research.v1 summary")
 	}
 	docStr, ok := body["document_md"].(string)
 	if !ok || !validResearchDocumentMD(docStr) {
-		return errors.New("task: invalid result.research.v1 document_md")
+		return brokenResult("/document_md", ruleText, "task: invalid result.research.v1 document_md")
 	}
 	sources, ok := extractObjectSlice(body["sources"])
 	if !ok {
-		return errors.New("task: invalid result.research.v1 sources")
+		return brokenResult("/sources", "type", "task: invalid result.research.v1 sources")
 	}
-	for _, src := range sources {
+	for i, src := range sources {
 		if len(src) != 3 {
-			return errors.New("task: invalid result.research.v1 source object")
+			return brokenResult(itemPath("/sources", i), "required", "task: invalid result.research.v1 source object")
 		}
 		kindStr, ok1 := src["kind"].(string)
 		refStr, ok2 := src["ref"].(string)
@@ -894,16 +895,16 @@ func validateResearchResultBody(body map[string]any, allowFixedAutoDefault bool)
 		if !ok1 || !ok2 || !ok3 ||
 			!validResearchSourceKind(contract.ResultResearchSourcesElemKind(kindStr)) ||
 			!validResearchSourceRef(refStr) || !validResearchSourceNote(noteStr) {
-			return errors.New("task: invalid result.research.v1 source entry")
+			return brokenResult(itemPath("/sources", i), ruleText, "task: invalid result.research.v1 source entry")
 		}
 	}
 	findings, ok := extractObjectSlice(body["findings"])
 	if !ok {
-		return errors.New("task: invalid result.research.v1 findings")
+		return brokenResult("/findings", "type", "task: invalid result.research.v1 findings")
 	}
-	for _, f := range findings {
+	for i, f := range findings {
 		if len(f) != 3 {
-			return errors.New("task: invalid result.research.v1 finding object")
+			return brokenResult(itemPath("/findings", i), "required", "task: invalid result.research.v1 finding object")
 		}
 		findingStr, ok1 := f["finding"].(string)
 		evidenceStr, ok2 := f["evidence"].(string)
@@ -911,58 +912,65 @@ func validateResearchResultBody(body map[string]any, allowFixedAutoDefault bool)
 		if !ok1 || !ok2 || !ok3 ||
 			!validResearchFinding(findingStr) || !validResearchFindingEvidence(evidenceStr) ||
 			!validResearchConfidence(contract.ResultResearchFindingsElemConfidence(confStr)) {
-			return errors.New("task: invalid result.research.v1 finding entry")
+			return brokenResult(itemPath("/findings", i), ruleText, "task: invalid result.research.v1 finding entry")
 		}
 	}
 	openQs, ok := extractStringSlice(body["open_questions"])
 	if !ok {
-		return errors.New("task: invalid result.research.v1 open_questions")
+		return brokenResult("/open_questions", "type", "task: invalid result.research.v1 open_questions")
 	}
-	for _, oq := range openQs {
+	for i, oq := range openQs {
 		if !validResearchOpenQuestion(oq) {
-			return errors.New("task: invalid result.research.v1 open_questions entry")
+			return brokenResult(itemPath("/open_questions", i), ruleText, "task: invalid result.research.v1 open_questions entry")
 		}
 	}
 	qVal, hasQuestion := body["question"]
 	if !hasQuestion {
-		return errors.New("task: missing result.research.v1 question")
+		return brokenResult("", "required", "task: missing result.research.v1 question")
 	}
 	switch contract.ResultResearchStatus(statusStr) {
 	case contract.ResultResearchStatusDone:
 		if qVal != nil {
-			return errors.New("task: result.research.v1 question must be null when status=done")
+			return brokenResult("/question", ruleQuestion, "task: result.research.v1 question must be null when status=done")
 		}
 	case contract.ResultResearchStatusBlocked:
 		qMap, ok := qVal.(map[string]any)
 		if !ok || qMap == nil || len(qMap) != 3 {
-			return errors.New("task: result.research.v1 question required when status=blocked")
+			return brokenResult("/question", ruleQuestion, "task: result.research.v1 question required when status=blocked")
 		}
 		qText, ok := qMap["text"].(string)
 		if !ok || !validResearchQuestionText(qText) {
-			return errors.New("task: invalid result.research.v1 question.text")
+			return brokenResult("/question/text", ruleText, "task: invalid result.research.v1 question.text")
 		}
 		defOpt, ok := qMap["default_option"].(string)
 		if !ok || !validResearchQuestionDefaultOption(defOpt) {
-			return errors.New("task: invalid result.research.v1 question.default_option")
+			return brokenResult("/question/default_option", ruleText, "task: invalid result.research.v1 question.default_option")
 		}
 		opts, ok := extractObjectSlice(qMap["options"])
 		if !ok || len(opts) == 0 {
-			return errors.New("task: invalid result.research.v1 question.options")
+			return brokenResult("/question/options", "minItems", "task: invalid result.research.v1 question.options")
 		}
 		optionIDs := make([]string, 0, len(opts))
-		for _, om := range opts {
+		for i, om := range opts {
 			if len(om) != 2 {
-				return errors.New("task: invalid result.research.v1 question option object")
+				return brokenResult(itemPath("/question/options", i), "required", "task: invalid result.research.v1 question option object")
 			}
 			id, ok1 := om["id"].(string)
 			label, ok2 := om["label"].(string)
 			if !ok1 || !ok2 || !validResearchQuestionOptionID(id) || !validResearchQuestionOptionLabel(label) {
-				return errors.New("task: invalid result.research.v1 question option")
+				return brokenResult(itemPath("/question/options", i), ruleText, "task: invalid result.research.v1 question option")
 			}
 			optionIDs = append(optionIDs, id)
 		}
 		if !validResearchQuestionOptions(optionIDs, defOpt, allowFixedAutoDefault) {
-			return errors.New("task: invalid result.research.v1 question option relationships")
+			path, rule := "/question/default_option", "enum"
+			for i, id := range optionIDs {
+				if slices.Contains(optionIDs[:i], id) {
+					path, rule = itemPath("/question/options", i)+"/id", "uniqueItems"
+					break
+				}
+			}
+			return brokenResult(path, rule, "task: invalid result.research.v1 question option relationships")
 		}
 	}
 	return nil

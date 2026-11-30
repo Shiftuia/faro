@@ -214,11 +214,14 @@ func conclude(
 	restarted bool,
 ) (end contract.EventPayloadStageRunEnded, refused bool, err error) {
 	end.Invocations = []contract.Invocation{}
-	if proof.exit != nil && proof.exit.Invocations != nil {
-		end.Invocations = proof.exit.Invocations
+	if proof.exit != nil {
+		if proof.exit.Invocations != nil {
+			end.Invocations = proof.exit.Invocations
+		}
+		end.Transcript = proof.exit.Transcript
 	}
 	if end.RunningS, err = runningSeconds(end.Invocations); err != nil {
-		proof.corrupt, end.Invocations = true, []contract.Invocation{}
+		proof.corrupt, end.Invocations, end.Transcript = true, []contract.Invocation{}, nil
 	}
 	var cancelled, lost bool
 	if cause := record.StopCause; cause != nil {
@@ -257,7 +260,7 @@ func conclude(
 		fail(contract.FailureClassGitFetchTimeout, "")
 	case proof.corrupt || proof.misfit:
 		fail(contract.FailureClassProtocolError, "")
-	case proof.entered && proof.exit == nil:
+	case proof.entered && (proof.exit == nil || proof.exit.Interrupted):
 		// The payload ran and vanished. Each loss is its own incident.
 		fail(contract.FailureClassLost, run)
 	case proof.entered:

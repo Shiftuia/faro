@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
@@ -63,10 +64,34 @@ func (h *handling) startedReport(
 		if err != nil {
 			return contract.EventRecord{}, fmt.Errorf("worker: prompt: %w", err)
 		}
-		hash, session, commit := digest(prompt), agent.Session.SessionID, agent.AgentSkillsCommit
-		payload.PromptSHA256, payload.SessionID, payload.AgentSkillsCommit = &hash, &session, &commit
+		hash, commit := digest(prompt), agent.AgentSkillsCommit
+		payload.PromptSHA256, payload.AgentSkillsCommit = &hash, &commit
+		payload.SessionID = sessionOf(job)
 	}
 	return h.event(contract.EventKindStageRunStarted, payload)
+}
+
+// sessionOf is the session handle of an agent run: the one its runner launched
+// with, once the payload has recorded it, else the job's. A record that cannot be
+// read leaves the job's.
+func sessionOf(job contract.Job) *string {
+	var exit exitRecord
+	if found, err := readJSON(filepath.Join(string(job.Paths.RunDir), exitFile), &exit); found && err == nil {
+		for _, invocation := range slices.Backward(exit.Invocations) {
+			if handle := invocation.SessionID; handle != nil && *handle != "" {
+				return handle
+			}
+		}
+	}
+	return optionalHandle(job.Spec.Agent.Session.SessionID)
+}
+
+// optionalHandle is a session handle as a record holds it: absent when empty.
+func optionalHandle(handle string) *string {
+	if handle == "" {
+		return nil
+	}
+	return &handle
 }
 
 // recordStart records the recovered start of a drained run, once its request is

@@ -10,8 +10,8 @@ import (
 
 var errUnbuilt = errors.New("faro: the host ports of the worker are not built")
 
-// unbuilt stands in for the worker's host ports until they exist. The broker
-// `none` never admits a run, so nothing reaches them; if something does, the call
+// unbuilt stands in for the worker's service manager until it exists. The broker
+// `none` never admits a run, so nothing reaches it; if something does, the call
 // fails instead of dereferencing a missing port.
 type unbuilt struct{}
 
@@ -22,14 +22,6 @@ func (unbuilt) GetUnit(context.Context, string) (worker.Unit, error) {
 }
 func (unbuilt) CancelJob(context.Context, int) error   { return errUnbuilt }
 func (unbuilt) StopUnit(context.Context, string) error { return errUnbuilt }
-
-func (unbuilt) Identity() (contract.EventPayloadStageRunStartedProcess, error) {
-	return contract.EventPayloadStageRunStartedProcess{}, errUnbuilt
-}
-
-func (unbuilt) Run(context.Context, worker.Invocation) (worker.InvocationResult, error) {
-	return worker.InvocationResult{}, errUnbuilt
-}
 
 func instructionsUnbuilt(context.Context, contract.Job) (string, string, error) {
 	return "", "", errUnbuilt
