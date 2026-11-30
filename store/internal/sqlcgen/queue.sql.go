@@ -184,22 +184,27 @@ func (q *Queries) CloseRunCommands(ctx context.Context, arg CloseRunCommandsPara
 	return result.RowsAffected()
 }
 
-const commandResultSeen = `-- name: CommandResultSeen :one
-SELECT EXISTS (SELECT 1 FROM events WHERE causation_kind = 'command' AND causation_id = ?1
-               AND kind = ?2 AND causation_attempt = ?3) AS seen
+const commandResult = `-- name: CommandResult :one
+SELECT EXISTS (SELECT 1 FROM events r
+               WHERE r.causation_id = e.id AND r.causation_kind = 'event' AND r.kind = 'event.rejected') AS rejected
+FROM events e
+WHERE e.causation_kind = 'command' AND e.causation_id = ?1
+  AND e.kind = ?2 AND e.causation_attempt = ?3
 `
 
-type CommandResultSeenParams struct {
+type CommandResultParams struct {
 	CommandID sql.NullString
 	Kind      string
 	Attempt   sql.NullInt64
 }
 
-func (q *Queries) CommandResultSeen(ctx context.Context, arg CommandResultSeenParams) (bool, error) {
-	row := q.db.QueryRowContext(ctx, commandResultSeen, arg.CommandID, arg.Kind, arg.Attempt)
-	var seen bool
-	err := row.Scan(&seen)
-	return seen, err
+// the recorded result of one kind of a command attempt, if any, and whether it was rejected: a rejected one proves no
+// transition.
+func (q *Queries) CommandResult(ctx context.Context, arg CommandResultParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, commandResult, arg.CommandID, arg.Kind, arg.Attempt)
+	var rejected bool
+	err := row.Scan(&rejected)
+	return rejected, err
 }
 
 const dispatchableCommands = `-- name: DispatchableCommands :many

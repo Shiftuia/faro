@@ -115,8 +115,8 @@ type lab struct {
 	fake     *brokertest.Fake
 	local    broker.Broker
 	units    *unitFake
-	systemd  worker.Systemd
 	process  *processFake
+	worker   *worker.Worker
 	run      context.Context
 	halt     context.CancelFunc
 	runDone  []<-chan struct{}
@@ -129,7 +129,7 @@ type lab struct {
 	holdStarted     bool
 	startedSeen     chan contract.EventRecord
 	resumeStarted   <-chan struct{}
-	beforeEnd       func(context.Context, *contract.EventRecord, contract.EventRecord) error
+	beforeEnd       func(context.Context, contract.EventRecord) error
 	afterEnd        func(context.Context, contract.EventRecord) error
 	instructions    func(context.Context, contract.Job) (string, string, error)
 }
@@ -227,7 +227,6 @@ func newLab(t *testing.T, mode string) *lab {
 	b.process = &processFake{t: t}
 	payload, killPayload := context.WithCancel(t.Context())
 	b.units = &unitFake{t: t, payload: payload, killPayload: killPayload, server: b.server, peer: b.peer, units: make(map[string]*fakeUnit)}
-	b.systemd = b.units
 	return b
 }
 
@@ -257,6 +256,13 @@ func (b *lab) pin(files map[string][]byte) {
 
 func (b *lab) boot() {
 	b.t.Helper()
+	b.bootWithCheckout(func(_ context.Context, job contract.Job) error {
+		return os.MkdirAll(string(job.Paths.Workspace), 0700)
+	})
+}
+
+func (b *lab) bootWithCheckout(checkout func(context.Context, contract.Job) error) {
+	b.t.Helper()
 	if _, err := os.Stat(string(b.cfg.WorkTypesDir)); errors.Is(err, os.ErrNotExist) {
 		b.pin(map[string][]byte{"research.json": read(b.t, "../../config/work-types/research.json")})
 	}
@@ -277,18 +283,17 @@ func (b *lab) boot() {
 	b.launchSeen = make(chan struct{}, 8)
 	b.launchCancelled = make(chan struct{}, 8)
 	w := worker.New(worker.Dependencies{
-		State: &workerState{Engine: b.e, b: b}, Systemd: b.systemd, Launcher: &launchBarrier{Launcher: launcher, b: b}, Process: b.process,
+		State: &workerState{Engine: b.e, b: b}, Systemd: b.units, Launcher: &launchBarrier{Launcher: launcher, b: b}, Process: b.process,
 		Instructions: func(ctx context.Context, job contract.Job) (string, string, error) {
 			if b.instructions != nil {
 				return b.instructions(ctx, job)
 			}
 			return roleText, stageText, nil
 		},
-		Checkout: func(_ context.Context, job contract.Job) error {
-			return os.MkdirAll(string(job.Paths.Workspace), 0700)
-		},
-		Now: time.Now, Revision: revision, Executable: "faro",
+		Checkout: checkout,
+		Now:      time.Now, Revision: revision, Executable: "faro",
 	})
+	b.worker = w
 	if startup, ok := any(w).(interface{ Startup(context.Context) error }); ok {
 		must(b.t, startup.Startup(b.t.Context()))
 	}
@@ -374,10 +379,15 @@ func (b *lab) until(what string, predicate func() bool) {
 
 func (b *lab) intake(key string) contract.UUID {
 	b.t.Helper()
+	return b.intakeWithRepos(key, "research.web", []contract.TaskRepo{})
+}
+
+func (b *lab) intakeWithRepos(key string, workType contract.Key, repos []contract.TaskRepo) contract.UUID {
+	b.t.Helper()
 	spec := example[contract.TaskSpec](b.t, "task-spec.research")
 	spec.IdempotencyKey = contract.IdempotencyKey(key)
-	spec.Repos = []contract.TaskRepo{}
-	spec.WorkType = "research.web"
+	spec.Repos = repos
+	spec.WorkType = workType
 	got, err := b.e.CreateTask(b.t.Context(), b.cfg.Clients[0].Actor, spec, hash(encode(b.t, spec)))
 	must(b.t, err)
 	return got.TaskID
@@ -588,30 +598,17 @@ func (s *workerState) Submit(ctx context.Context, ev contract.EventRecord) error
 			return ctx.Err()
 		}
 	}
-	if ev.Kind == contract.EventKindStageRunEnded {
-		return s.submitEnd(ctx, nil, ev)
+	if ev.Kind != contract.EventKindStageRunEnded {
+		return s.Engine.Submit(ctx, ev)
 	}
-	return s.Engine.Submit(ctx, ev)
-}
-
-func (s *workerState) SubmitRecovery(ctx context.Context, started, ended contract.EventRecord) error {
-	return s.submitEnd(ctx, &started, ended)
-}
-
-func (s *workerState) submitEnd(ctx context.Context, started *contract.EventRecord, ended contract.EventRecord) error {
 	if hook := s.b.beforeEnd; hook != nil {
-		if err := hook(ctx, started, ended); err != nil {
+		if err := hook(ctx, ev); err != nil {
 			return err
 		}
 	}
-	var err error
-	if started == nil {
-		err = s.Engine.Submit(ctx, ended)
-	} else {
-		err = s.Engine.SubmitRecovery(ctx, *started, ended)
-	}
+	err := s.Engine.Submit(ctx, ev)
 	if err == nil && s.b.afterEnd != nil {
-		return s.b.afterEnd(ctx, ended)
+		return s.b.afterEnd(ctx, ev)
 	}
 	return err
 }

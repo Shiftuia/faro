@@ -14,7 +14,6 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/worker"
-	wire "github.com/Shiftuia/hostres/contractv1"
 )
 
 var identity = contract.EventPayloadStageRunStartedProcess{
@@ -151,6 +150,7 @@ type unitFake struct {
 	startMode   string
 	badProbe    bool
 	lateJob     bool
+	beforeStop  func(context.Context, string) error
 	counts      unitCallCounts
 }
 
@@ -187,8 +187,8 @@ func (s *unitFake) StartTransientUnit(ctx context.Context, spec worker.UnitSpec)
 	s.units[spec.Name] = u
 	switch s.startMode {
 	case "hold":
-		// A request crossed D-Bus and the response timed out. The fake
-		// broker can refuse entry if this queued job finishes after release.
+		// A request crossed D-Bus and the response timed out. The test
+		// decides when the queued job activates.
 		return context.DeadlineExceeded
 	case "absent":
 		u.job = 0
@@ -334,13 +334,23 @@ func (s *unitFake) CancelJob(_ context.Context, job int) error {
 	return errors.New("job not found")
 }
 
-func (s *unitFake) StopUnit(_ context.Context, name string) error {
+func (s *unitFake) StopUnit(ctx context.Context, name string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	beforeStop := s.beforeStop
 	if u := s.units[name]; u != nil {
 		u.stopping++
 	}
+	s.mu.Unlock()
+	if beforeStop != nil {
+		return beforeStop(ctx, name)
+	}
 	return nil
+}
+
+func (s *unitFake) setBeforeStop(hook func(context.Context, string) error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.beforeStop = hook
 }
 
 func (s *unitFake) live(name string) bool {
@@ -368,21 +378,6 @@ func (s *unitFake) activate(j contract.Job) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.enterLocked(s.units[unitName(j)], j)
-}
-
-func (s *unitFake) lateEntry(j contract.Job) {
-	s.activate(j)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	u := s.units[unitName(j)]
-	if s.server == nil {
-		s.t.Fatal("late entry requires the real adapter's launch envelope")
-	}
-	want(s.t, u.state, "failed")
-	if u.code == nil {
-		s.t.Fatal("late entry has no launcher evidence")
-	}
-	want(s.t, *u.code, wire.ExitLeaseLost)
 }
 
 func (s *unitFake) payloadExit(j contract.Job, code int) {

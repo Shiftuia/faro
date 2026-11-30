@@ -92,6 +92,7 @@ func Apply(
 	case contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled, contract.EventKindGateAnswered,
 		contract.EventKindTaskClaimed, contract.EventKindStageRunAdmitted, contract.EventKindStageRunStarted,
 		contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved, contract.EventKindConfigApplied,
+		contract.EventKindStageRunUnitQuiesced,
 		contract.EventKindBrokerEventImported, contract.EventKindTaskStateChanged, contract.EventKindStageRunCreated,
 		contract.EventKindGateOpened, contract.EventKindGateClosed, contract.EventKindEventRejected:
 		return Output{}, errors.New("ops: event kind " + string(in.Event.Kind) + " is not a core/ops input")

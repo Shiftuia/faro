@@ -23,8 +23,31 @@ type capacityRun struct {
 	broker.Run
 	started      bool
 	startClaimed bool
-	stopClaimed  bool
 }
+
+// wants reports whether a first request may still be made for the run. A started
+// one could never carry its answer.
+func (r capacityRun) wants() bool { return r.Accepts() && !r.started }
+
+// returnable reports whether the run's capacity may be given back, since no unit
+// of it can still run on it: the run is over, or it is stopping and its unit is
+// recorded quiet.
+func (r capacityRun) returnable() bool {
+	switch r.State {
+	case contract.StageRunStateSucceeded, contract.StageRunStateFailed, contract.StageRunStateStopped:
+		return true
+	case contract.StageRunStateStopping:
+		return r.Quiesced
+	case contract.StageRunStateWaiting, contract.StageRunStateStarting, contract.StageRunStateRunning:
+		return false
+	default:
+		return false
+	}
+}
+
+// errUnitMayRun leaves a request unanswered whose run can neither carry the
+// reservation nor give it back yet.
+var errUnitMayRun = errors.New("engine: the run cannot carry the reservation, and its unit may still run")
 
 func loadCapacityRun(ctx context.Context, q *store.Queries, runID contract.UUID) (capacityRun, error) {
 	var none capacityRun
@@ -47,10 +70,10 @@ func loadCapacityRun(ctx context.Context, q *store.Queries, runID contract.UUID)
 			Generation:    int(row.BrokerGeneration.Int64),
 			Pending:       row.BrokerPending == 1,
 			StopRequested: row.StopRequested,
+			Quiesced:      row.Quiesced,
 		},
 		started:      row.StartedAt.Valid,
 		startClaimed: row.StartAttempts.Int64 > 0,
-		stopClaimed:  row.StopClaimed,
 	}
 	if row.BrokerRef.Valid {
 		ref, err := storedRef(row.BrokerRef.String)
@@ -180,9 +203,9 @@ func (w *writer) applyRun(
 
 // ReconcileCapacity runs one synchronous pass of the broker port over the runs
 // that need capacity or still hold some: it requests it for claimed starts,
-// observes what is open, and releases it once a run is over, or once its stop is
-// claimed and its start is recorded or there is none to record. A failed
-// exchange leaves its run for the next pass.
+// observes what is open, and releases it once a run is over, or once a stopping
+// run's unit is recorded quiet. A failed exchange leaves its run for the next
+// pass.
 func (e *Engine) ReconcileCapacity(ctx context.Context) error {
 	if e.broker == nil {
 		return errors.New("engine: no broker is wired")
@@ -221,19 +244,11 @@ func (e *Engine) reconcileRun(ctx context.Context, runID contract.UUID) error {
 	if len(run.Ref) == 0 {
 		return e.requestCapacity(ctx, run)
 	}
-	over := run.State != contract.StageRunStateWaiting && run.State != contract.StageRunStateStarting &&
-		run.State != contract.StageRunStateRunning && run.State != contract.StageRunStateStopping
-	if over {
-		e.forgetUnprepared(runID)
-	}
-	// The end of a stopped run waits only for this release, so it is given after
-	// the start report that has to precede that end.
-	stopped := run.State == contract.StageRunStateStopping && run.stopClaimed
-	settling := over || (stopped && (run.started || e.isUnprepared(runID)))
 	held := run.Capacity == nil || run.Capacity.Status == contract.BrokerStatusWaiting ||
 		run.Capacity.Status == contract.BrokerStatusHeld
 	ask := e.broker.Observe
-	if settling && held {
+	// A stopping run stays charged while its unit may still run.
+	if run.returnable() && held {
 		ask = e.broker.Release
 	}
 	observed, err := ask(ctx, runID, run.Ref)
@@ -252,7 +267,7 @@ func (e *Engine) reconcileRun(ctx context.Context, runID contract.UUID) error {
 // the same identity, even once the run no longer wants it.
 func (e *Engine) requestCapacity(ctx context.Context, run capacityRun) error {
 	if !run.Pending {
-		if !run.Accepts() || !run.startClaimed {
+		if !run.wants() || !run.startClaimed {
 			return nil
 		}
 		marked, err := e.markRequest(ctx, run.ID)
@@ -277,7 +292,7 @@ func (e *Engine) requestCapacity(ctx context.Context, run capacityRun) error {
 		if err != nil || carried {
 			return err
 		}
-		// The run ended before the answer: give the reservation back.
+		// The run ended, or its unit is quiet for good: give the reservation back.
 		if !observed.Settled {
 			_, err := e.broker.Release(ctx, run.ID, observed.Ref)
 			if err != nil && !errors.Is(err, broker.ErrRefused) {
@@ -349,7 +364,7 @@ func (e *Engine) markRequest(ctx context.Context, runID contract.UUID) (bool, er
 			return err
 		}
 		e.observe()
-		if !run.Accepts() || len(run.Ref) != 0 {
+		if !run.wants() || len(run.Ref) != 0 {
 			return nil
 		}
 		n, err := w.q.SetBrokerPending(ctx, store.SetBrokerPendingParams{ID: string(runID), Pending: 1})
@@ -362,7 +377,8 @@ func (e *Engine) markRequest(ctx context.Context, runID contract.UUID) (bool, er
 // recordCapacity applies a broker's answer to the question asked about reference
 // asked (empty for a first request), if that is still the run's question and the
 // answer is newer. It reports false when the run can no longer carry the
-// reservation at all.
+// reservation at all and it may go back, and fails with errUnitMayRun while it
+// may not.
 func (e *Engine) recordCapacity(
 	ctx context.Context,
 	runID contract.UUID,
@@ -388,6 +404,9 @@ func (e *Engine) recordCapacity(
 			(run.State == contract.StageRunStateStarting || run.State == contract.StageRunStateStopping)
 		if len(run.Ref) == 0 && !unresolved {
 			e.observe()
+			if !run.returnable() {
+				return errUnitMayRun
+			}
 			return nil
 		}
 		carried = true
@@ -413,23 +432,22 @@ func (e *Engine) recordCapacity(
 func (w *writer) holdToReservation(
 	ctx context.Context,
 	agg *aggregate,
-	runID contract.UUID,
+	run broker.Run,
 	report *contract.EventPayloadStageRunStarted,
 ) error {
-	run, err := loadCapacityRun(ctx, w.q, runID)
-	if err != nil || len(run.Ref) == 0 {
-		return err
+	if len(run.Ref) == 0 {
+		return nil
 	}
 	current := run.Ref
 	for i := range agg.state.Runs {
-		if rec := &agg.state.Runs[i].Record; rec.ID == runID && rec.BrokerRef == nil {
+		if rec := &agg.state.Runs[i].Record; rec.ID == run.ID && rec.BrokerRef == nil {
 			rec.BrokerRef = &current
 		}
 	}
 	if report.BrokerRef == nil {
 		return nil
 	}
-	named, err := w.namesReservation(ctx, run.Run, *report.BrokerRef)
+	named, err := w.namesReservation(ctx, run, *report.BrokerRef)
 	if named {
 		report.BrokerRef = &current
 	}

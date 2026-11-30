@@ -1,8 +1,8 @@
 // Package worker carries one stage run on its host: it prepares the run's files,
-// starts its unit once the broker holds its capacity, recovers what an earlier
-// attempt left, stops it, and reports its start and end from what the run
-// directory holds. It reads no config and no database: the job carries its
-// inputs, and State is the engine's answer about the run.
+// starts its unit once the broker holds its capacity, stops it, ends what a dead
+// daemon left behind, and reports its start and end from what the run directory
+// holds. It reads no config and no database: the job carries its inputs, and State
+// is the engine's answer about the run.
 package worker
 
 import (
@@ -29,16 +29,13 @@ type State interface {
 	BrokerRun(ctx context.Context, run contract.UUID) (broker.Run, error)
 	// StageRun is the run's read model.
 	StageRun(ctx context.Context, run contract.UUID) (contract.StageRunRecord, error)
-	// Submit applies one report. It returns nil for a report the engine records
-	// as rejected too, and an error, with nothing recorded, for a failed end that
-	// a capacity loss has overtaken.
+	// Submit applies one report. Only the committed run says whether it applied:
+	// nil is also the answer for a report recorded as rejected, and an error, with
+	// nothing recorded, the one for a report the run's facts no longer allow.
 	Submit(ctx context.Context, report contract.EventRecord) error
-	// SubmitRecovery applies a start and an end report in one transaction, or
-	// neither: a rejection of either is an error.
-	SubmitRecovery(ctx context.Context, started, ended contract.EventRecord) error
-	// NothingPrepared says that a stopping run has nothing prepared and never
-	// will, so its capacity can be given back with no start recorded.
-	NothingPrepared(ctx context.Context, run contract.UUID) error
+	// SubmitCompletion applies, as Submit does but in one transaction, the end of
+	// a run and the start it still owes.
+	SubmitCompletion(ctx context.Context, started, ended contract.EventRecord) error
 	// EndedRuns are the runs that are over and had a start_job.
 	EndedRuns(ctx context.Context) ([]contract.UUID, error)
 	RaiseAlert(ctx context.Context, kind contract.AlertKind, subject string) error
@@ -89,8 +86,9 @@ type Unit struct {
 // Systemd is the worker's port to the service manager. An implementation bounds
 // every call by its configured timeout. An error of StartTransientUnit says
 // nothing about whether the unit was or will be started, but a later ListJobs or
-// GetUnit answer reflects every submission sent before it, one of an earlier
-// daemon included.
+// GetUnit answer reflects every submission this process sent before it. A
+// StopUnit that returns nil was accepted: it replaces a start still queued for the
+// unit, and a unit the manager does not know is no error.
 type Systemd interface {
 	StartTransientUnit(ctx context.Context, spec UnitSpec) error
 	ListJobs(ctx context.Context) ([]UnitJob, error)
@@ -128,8 +126,8 @@ type Process interface {
 	Run(ctx context.Context, invocation Invocation) (InvocationResult, error)
 }
 
-// Dependencies are the ports of a worker. All are required, but Exec uses only
-// Process and Now.
+// Dependencies are the ports of a worker and its settings. All ports are
+// required, but Exec uses only Process and Now.
 type Dependencies struct {
 	State    State
 	Systemd  Systemd
@@ -141,7 +139,10 @@ type Dependencies struct {
 	// is there, holding the run's owner file, which stays. The call is repeated
 	// until a Prepare completes, so it accepts what an earlier one left.
 	Checkout func(ctx context.Context, job contract.Job) error
-	Now      func() time.Time
+	// GitTimeout bounds each git call that reads a repo's contract; zero leaves
+	// only the handler's context.
+	GitTimeout time.Duration
+	Now        func() time.Time
 	// Revision is the faro build recorded in manifests.
 	Revision contract.GitSHA
 	// Executable is the faro binary a unit runs.
@@ -199,6 +200,22 @@ type handling struct {
 	// refused is when the unit was first seen refused for a reservation that was
 	// still observed as held.
 	refused time.Time
+	// queued marks the stop of a unit this process submitted: a job of that
+	// submission may still be waiting.
+	queued bool
+	// found says whether a restarted start saw a result before it stopped
+	// anything, nil until it has looked. mustStop marks one that was not taken as
+	// a completion, so that the unit is stopped first.
+	found    *bool
+	mustStop bool
+	// badContract marks a start whose Prepare met a repo contract it cannot apply.
+	badContract bool
+}
+
+// restarted reports a later attempt of a start, which only a restarted daemon
+// dispatches.
+func (h *handling) restarted() bool {
+	return h.cmd.Kind == contract.CommandKindStartJob && h.attempt > 1
 }
 
 // view is the run as the engine knows it now.
@@ -217,7 +234,11 @@ func (h *handling) view(ctx context.Context) (view, error) {
 	if err != nil {
 		return view{}, err
 	}
-	return view{record: record, run: run}, nil
+	out := view{record: record, run: run}
+	if over, err := out.over(); err == nil && over {
+		h.w.retire(h.fence)
+	}
+	return out, nil
 }
 
 // over reports whether the run has ended. An unknown state is an error.
@@ -256,10 +277,16 @@ func (v view) released() (bool, error) {
 // fence is the spawn mutex of one run: it orders the check and submission of the
 // run's unit against the run's stop.
 type fence struct {
-	// turn is a mutex that a cancelled caller can give up on.
+	// turn is a mutex that a cancelled caller can give up on. It guards stopped
+	// and submitted.
 	turn    chan struct{}
 	stopped bool
-	users   int
+	// submitted marks a run whose unit this process submitted. Its fence is kept
+	// until the run is over: the run's stop may come after every handler has left.
+	submitted bool
+	// over and users are guarded by the worker's mutex.
+	over  bool
+	users int
 }
 
 func (w *Worker) enter(run contract.UUID) (*fence, func()) {
@@ -274,10 +301,18 @@ func (w *Worker) enter(run contract.UUID) (*fence, func()) {
 	return f, func() {
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		if f.users--; f.users == 0 {
+		if f.users--; f.users == 0 && (!f.submitted || f.over) {
 			delete(w.fences, run)
 		}
 	}
+}
+
+// retire marks the fence of a run that is over: no stop needs it any more, so it
+// goes with its last handler.
+func (w *Worker) retire(f *fence) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	f.over = true
 }
 
 func (f *fence) lock(ctx context.Context) (unlock func(), err error) {

@@ -30,8 +30,8 @@ type host struct {
 // openHost assembles the host's side of the daemon. Nothing does yet, so the
 // binary fails closed.
 var openHost = func(context.Context) (host, error) {
-	return host{}, errors.New("faro: cannot serve: the service manager, CLI process, checkout and " +
-		"instruction ports, the process lock, applying the config and the listeners are not built")
+	return host{}, errors.New("faro: cannot serve: the service manager, CLI process and instruction " +
+		"ports, the process lock, applying the config and the listeners are not built")
 }
 
 // readCommands are the subcommands served by the read client; any other

@@ -28,8 +28,9 @@ const (
 type writer struct {
 	e *Engine
 	q *store.Queries
-	// runEnded marks that the transaction ended a stage run.
-	runEnded bool
+	// releasable marks that the transaction may have freed capacity: a run ended,
+	// or a unit was recorded quiet.
+	releasable bool
 	// sample offers the adapter's live wait of a run to a read; nil offers none.
 	sample WaitSampler
 }

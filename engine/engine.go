@@ -39,11 +39,6 @@ type Engine struct {
 	// due one "capacity may be given back" signal for its capacity pass.
 	wake chan struct{}
 	due  chan struct{}
-	// mu guards unprepared: the stopping runs that have, by the worker's word,
-	// nothing to record before their release. It is not durable, since the stop
-	// that said so says it again after a restart.
-	mu         sync.Mutex
-	unprepared map[contract.UUID]bool
 }
 
 // New binds an engine to a migrated database, the applied configuration and its
@@ -62,7 +57,6 @@ func New(db *sql.DB, cfg contract.Config, agentSkillsCommit contract.GitSHA, now
 		turn:              make(chan struct{}, 1),
 		wake:              make(chan struct{}, 1),
 		due:               make(chan struct{}, 1),
-		unprepared:        map[contract.UUID]bool{},
 	}
 }
 
@@ -161,10 +155,10 @@ func (e *Engine) Run(ctx context.Context) error {
 }
 
 // driveCapacity repeats the capacity pass until ctx ends, and runs it at once
-// when a run ends, so that its capacity is given back without delay. The first
-// pass waits one interval: at startup the dispatch of a recovered start comes
-// before anything new is learned about its run. A pass that fails leaves its runs
-// for the next one.
+// when capacity may be given back: a run ended, or the unit of one was recorded
+// quiet. The first pass waits one interval: at startup the dispatch of a
+// recovered start comes before anything new is learned about its run. A pass
+// that fails leaves its runs for the next one.
 func (e *Engine) driveCapacity(ctx context.Context) {
 	ticker := time.NewTicker(capacityInterval)
 	defer ticker.Stop()
@@ -223,18 +217,18 @@ func (e *Engine) drain(ctx context.Context) (time.Time, error) {
 
 // commit runs one writer transaction and wakes Run once it is durable.
 func (e *Engine) commit(ctx context.Context, apply func(*writer) error) error {
-	runEnded := false
+	releasable := false
 	err := e.writeTx(ctx, func(db store.DBTX) error {
 		w := e.writer(db)
 		err := apply(w)
-		runEnded = w.runEnded
+		releasable = w.releasable
 		return err
 	})
 	if err != nil {
 		return err
 	}
 	signal(e.wake)
-	if runEnded {
+	if releasable {
 		signal(e.due)
 	}
 	return nil

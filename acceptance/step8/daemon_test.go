@@ -39,7 +39,17 @@ func TestProductionEntrypointRunsWorkerLifecycle(t *testing.T) {
 			t.Errorf("daemon composition does not reach %s", constructor)
 		}
 	}
-	t.Run("lifecycle", func(t *testing.T) { runDaemonOverlay(t, root, dir) })
+	t.Run("lifecycle", func(t *testing.T) { runDaemonOverlay(t, root, dir, "TestDaemonComposition") })
+}
+
+// K-26. Supply the fake host ports and leave repo checkout to the daemon's
+// production composition. Run it in a child so a missing port cannot abort
+// the rest of the suite.
+func TestPrepareChecksOutPinnedRepo(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	must(t, err)
+	runDaemonOverlay(t, root, filepath.Join(root, "cmd", "faro"), "TestDaemonRepoCheckout",
+		"repo_prepare_test.go", "testdata/repo_checkout_test.go")
 }
 
 func parseEntrypoint(dir string) ([]*ast.File, error) {
@@ -146,7 +156,7 @@ func reachableCalls(files []*ast.File, entry string) map[string]bool {
 	return calls
 }
 
-func runDaemonOverlay(t *testing.T, root, dir string) {
+func runDaemonOverlay(t *testing.T, root, dir, testName string, extraFiles ...string) {
 	t.Helper()
 	// cmd/faro is package main, so a regular acceptance import is unavailable.
 	// Overlay only test files. The compiler uses the real daemon implementation.
@@ -162,11 +172,12 @@ func runDaemonOverlay(t *testing.T, root, dir string) {
 	// internal package boundary.
 	fake := read(t, "../internal/brokertest/fake.go")
 	add("step8_fake_broker_test.go", bytes.Replace(fake, []byte("package brokertest"), []byte("package main_test"), 1))
-	for _, file := range []string{
-		"cancel_test.go", "commits_test.go", "delayed_systemd_test.go", "harness_test.go",
+	files := []string{
+		"cancel_test.go", "commits_test.go", "harness_test.go",
 		"hostres_test.go", "lifecycle_test.go", "recovery_test.go", "systemd_test.go",
 		"testdata/daemon_lifecycle_test.go",
-	} {
+	}
+	for _, file := range append(files, extraFiles...) {
 		name := "step8_" + filepath.Base(file)
 		raw := bytes.Replace(read(t, file), []byte("package step8_test"), []byte("package main_test"), 1)
 		raw = bytes.Replace(raw, []byte("\n\t\""+faroImport+"acceptance/internal/brokertest\""), nil, 1)
@@ -176,11 +187,15 @@ func runDaemonOverlay(t *testing.T, root, dir string) {
 	}
 	overlay := filepath.Join(scratch, "overlay.json")
 	must(t, os.WriteFile(overlay, encode(t, struct{ Replace map[string]string }{replace}), 0600))
-	cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "-overlay", overlay,
-		"-run", "TestDaemonCompositionLifecycle", "./cmd/faro")
+	cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "-v", "-overlay", overlay,
+		"-run", testName, "./cmd/faro")
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOWORK=off", "GOTOOLCHAIN=local")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("exercise production daemon lifecycle: %v\n%s", err, out)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("exercise production daemon %s: %v\n%s", testName, err, out)
+	}
+	if !bytes.Contains(out, []byte("=== RUN   "+testName)) {
+		t.Fatalf("daemon fixture %s did not run:\n%s", testName, out)
 	}
 }

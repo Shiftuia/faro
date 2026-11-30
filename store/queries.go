@@ -16,7 +16,7 @@ type DBTX = sqlcgen.DBTX
 type (
 	AdvanceBrokerCursorParams      = sqlcgen.AdvanceBrokerCursorParams
 	CloseRunCommandsParams         = sqlcgen.CloseRunCommandsParams
-	CommandResultSeenParams        = sqlcgen.CommandResultSeenParams
+	CommandResultParams            = sqlcgen.CommandResultParams
 	EventByIdempotencyKeyParams    = sqlcgen.EventByIdempotencyKeyParams
 	EventsSinceParams              = sqlcgen.EventsSinceParams
 	InitBrokerCursorParams         = sqlcgen.InitBrokerCursorParams
@@ -235,9 +235,10 @@ func (q *Queries) EventByIdempotencyKey(ctx context.Context, arg EventByIdempote
 	return q.gen.EventByIdempotencyKey(ctx, arg)
 }
 
-// CommandResultSeen reports whether a command attempt already has a result.
-func (q *Queries) CommandResultSeen(ctx context.Context, arg CommandResultSeenParams) (bool, error) {
-	return q.gen.CommandResultSeen(ctx, arg)
+// CommandResult reports whether a command attempt's recorded result was rejected,
+// and sql.ErrNoRows when it has none.
+func (q *Queries) CommandResult(ctx context.Context, arg CommandResultParams) (bool, error) {
+	return q.gen.CommandResult(ctx, arg)
 }
 
 // ListTasks returns a keyset page of tasks, newest first.

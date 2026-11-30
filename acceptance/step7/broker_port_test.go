@@ -67,8 +67,8 @@ func (b *lab) submitThroughPort(cmd contract.CommandRecord) (*call, <-chan error
 }
 
 // AC-3. Every implementation runs through the same admitted start, worker
-// report, cancellation, release and final settlement. Hostres uses the port
-// for both acquisition and release.
+// report, cancellation, quiescence, release and final settlement. Hostres
+// uses the port for both acquisition and release.
 func TestBrokerPortLifecycle(t *testing.T) {
 	for _, mode := range []string{"hostres", "fake", "none"} {
 		t.Run(mode, func(t *testing.T) {
@@ -119,6 +119,25 @@ func TestBrokerPortLifecycle(t *testing.T) {
 
 				stop := b.cancelTask(cmd)
 				equal(t, b.state(cmd), "stopping/-")
+				if mode == "hostres" {
+					pass := b.reconcilePort()
+					get := b.nextWhere("port observation before quiescence", func(c *call) bool {
+						path := c.req.URL.Path
+						return (path == leasePath(50) || path == leasePath(50)+"/release") && c.req.URL.Query().Get("wait_s") == ""
+					})
+					equal(t, get.req.Method, http.MethodGet)
+					equal(t, get.req.URL.Path, leasePath(50))
+					get.json(t, http.StatusOK, "lease", b.view(cmd, 50, old, "granted", 2))
+					b.finishPass(pass)
+				} else {
+					must(t, b.engine.ReconcileCapacity(t.Context()))
+				}
+				beforeQuiescence, err := b.engine.BrokerRun(t.Context(), run)
+				must(t, err)
+				equal(t, beforeQuiescence.Capacity.Status, contract.BrokerStatusHeld)
+				equal(t, beforeQuiescence.Capacity.Settled, false)
+
+				b.reportQuiesced(t, stop)
 				if mode == "hostres" {
 					pass := b.reconcilePort()
 					b.confirmRelease(b.next(leasePath(50)+"/release"), 50, secret)
@@ -240,7 +259,40 @@ func (p *pausedPortRequest) Request(ctx context.Context, request broker.Request)
 	return p.Broker.Request(ctx, request)
 }
 
-// K-17. A terminal run with no broker intent must leave the capacity workset.
+// K-40, ADR 0018. An answered request and settled reservation do not prove
+// that a stopping run's unit is quiet.
+func TestStopEndRequiresQuiescenceWithSettledCapacity(t *testing.T) {
+	scenario(t, func(t *testing.T, b *lab) {
+		port := brokertest.NewFake(broker.Status(contract.BrokerStatusHeld))
+		b.wirePort(port)
+		cmd := b.prepare("end-before-quiescence")
+		runID := *cmd.StageRunID
+		must(t, b.engine.ReconcileCapacity(t.Context()))
+		stop := b.cancelTask(cmd)
+		// Capacity can settle independently while the unit is still live.
+		port.Transition(runID, contract.BrokerStatusEnded, contract.BrokerReasonReleased)
+		must(t, b.engine.ReconcileCapacity(t.Context()))
+		view, err := b.engine.BrokerRun(t.Context(), runID)
+		must(t, err)
+		if view.Pending || view.Quiesced || view.Capacity == nil || !view.Capacity.Settled {
+			t.Fatalf("want settled capacity without quiescence, got %+v, capacity %+v", view, view.Capacity)
+		}
+		end := stopEnd(t, stop)
+		if err := b.engine.Submit(t.Context(), end); err == nil {
+			t.Fatal("stop ended a run without recorded unit quiescence")
+		}
+		equal(t, b.state(cmd), "stopping/-")
+		equal(t, value[int](t, b.peer, "SELECT count(*) FROM events WHERE stage_run_id=? AND kind='stage_run.ended'", runID), 0)
+		equal(t, value[string](t, b.peer, "SELECT state FROM outbox WHERE id=?", stop.ID), "dispatched")
+
+		b.reportQuiesced(t, stop)
+		must(t, b.engine.Submit(t.Context(), end))
+		equal(t, b.state(cmd), "stopped/-")
+	})
+}
+
+// K-17, K-40. Even after unit quiescence, the run cannot end or leave the
+// capacity workset until its unanswered request is resolved.
 func TestRunEndingBeforeBrokerIntentClearsPendingRequest(t *testing.T) {
 	scenario(t, func(t *testing.T, b *lab) {
 		port := &pausedPortRequest{arrived: make(chan broker.Request, 1), resume: make(chan struct{})}
@@ -248,13 +300,18 @@ func TestRunEndingBeforeBrokerIntentClearsPendingRequest(t *testing.T) {
 		b.start()
 		port.Broker = b.service
 		b.next(events)
-		cmd := b.prepare("end-before-broker-intent")
+		cmd := b.admit(t, "end-before-broker-intent")
 		runID := *cmd.StageRunID
 		pending := func() int {
 			return value[int](t, b.peer, "SELECT broker_pending FROM stage_runs WHERE id=?", runID)
 		}
 		noRef := func() int {
 			return value[int](t, b.peer, "SELECT broker_ref IS NULL FROM stage_runs WHERE id=?", runID)
+		}
+		selected := func() bool {
+			work, err := store.New(b.peer).BrokerWork(t.Context())
+			must(t, err)
+			return slices.Contains(work, string(runID))
 		}
 		equal(t, pending(), 0)
 		pass := b.reconcilePort()
@@ -270,42 +327,38 @@ func TestRunEndingBeforeBrokerIntentClearsPendingRequest(t *testing.T) {
 		equal(t, noRef(), 1)
 
 		stop := b.cancelTask(cmd)
-		start := example[contract.EventRecord](t, "event.stage-run-started")
-		start.TaskID, start.StageRunID, start.CausationID = cmd.TaskID, cmd.StageRunID, &stop.ID
-		start.Ts = contract.Timestamp(time.Now().UTC().Format(time.RFC3339Nano))
-		hex := filepath.Base(runDir(cmd))
-		job := cmd.Payload["job"].(object)
-		start.Payload["unit"], start.Payload["run_dir"] = "faro-R"+hex+".service", "runs/"+hex
-		start.Payload["workspace_path"] = job["paths"].(object)["workspace"]
-		start.Payload["session_id"] = job["spec"].(object)["agent"].(object)["session"].(object)["session_id"]
-		start.Payload["recovered"], start.Payload["process"], start.Payload["broker_ref"] = true, nil, nil
-		must(t, b.engine.Submit(t.Context(), start))
-		equal(t, value[int](t, b.peer, `SELECT count(*) FROM events WHERE stage_run_id=? AND kind='stage_run.started'
-AND json_type(payload_json,'$.broker_ref')='null'`, runID), 1)
-		end := example[contract.EventRecord](t, "event.stage-run-ended-succeeded")
-		end.TaskID, end.StageRunID, end.CausationID = cmd.TaskID, cmd.StageRunID, &stop.ID
-		end.Ts = contract.Timestamp(time.Now().UTC().Format(time.RFC3339Nano))
-		end.Payload = object{"state": "stopped", "result": nil, "failure": nil, "running_s": 0,
-			"invocations": []object{}, "transcript": nil}
-		must(t, b.engine.Submit(t.Context(), end))
-		equal(t, b.state(cmd), "stopped/-")
+		// The dispatched start had not prepared a unit. Claiming a job is enough
+		// for the capacity request to be in flight.
+		b.reportQuiesced(t, stop)
+		end := stopEnd(t, stop)
+		if err := b.engine.Submit(t.Context(), end); err == nil {
+			t.Fatal("stop ended a run whose capacity request is unanswered")
+		}
+		equal(t, b.state(cmd), "stopping/-")
+		equal(t, value[int](t, b.peer, "SELECT count(*) FROM events WHERE stage_run_id=? AND kind='stage_run.ended'", runID), 0)
+		equal(t, value[string](t, b.peer, "SELECT state FROM outbox WHERE id=?", stop.ID), "dispatched")
+		equal(t, pending(), 1)
 		equal(t, noRef(), 1)
+		equal(t, selected(), true)
+
 		close(port.resume)
 		b.pump()
 		select {
 		case err := <-pass:
 			if err != nil {
-				t.Errorf("capacity pass could not clear an unbound request: %v", err)
+				t.Fatalf("capacity pass could not clear an unbound request: %v", err)
 			}
 		default:
-			t.Fatal("capacity pass did not return after the run ended")
+			t.Fatal("capacity pass did not return after the request was resumed")
 		}
-		if got := pending(); got != 0 {
-			t.Errorf("terminal run still has broker_pending=%d", got)
-		}
-		work, err := store.New(b.peer).BrokerWork(t.Context())
-		must(t, err)
-		if slices.Contains(work, string(runID)) {
+		equal(t, pending(), 0)
+		equal(t, noRef(), 1)
+		equal(t, b.state(cmd), "stopping/-")
+
+		must(t, b.engine.Submit(t.Context(), end))
+		equal(t, b.state(cmd), "stopped/-")
+		equal(t, pending(), 0)
+		if selected() {
 			t.Error("terminal run is still selected for capacity work")
 		}
 		if err := b.engine.ReconcileCapacity(t.Context()); err != nil {
@@ -318,6 +371,16 @@ AND json_type(payload_json,'$.broker_ref')='null'`, runID), 1)
 		b.pump()
 		equal(t, b.count(submit), 0)
 	})
+}
+
+func stopEnd(t *testing.T, stop contract.CommandRecord) contract.EventRecord {
+	t.Helper()
+	end := example[contract.EventRecord](t, "event.stage-run-ended-succeeded")
+	end.TaskID, end.StageRunID, end.CausationID = stop.TaskID, stop.StageRunID, &stop.ID
+	end.Ts = contract.Timestamp(time.Now().UTC().Format(time.RFC3339Nano))
+	end.Payload = object{"state": "stopped", "result": nil, "failure": nil, "running_s": 0,
+		"invocations": []object{}, "transcript": nil}
+	return end
 }
 
 func TestSubmitRetriesMismatchedDefinitiveStatus(t *testing.T) {

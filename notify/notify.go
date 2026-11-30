@@ -33,7 +33,7 @@ func For(
 	case contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled, contract.EventKindGateAnswered,
 		contract.EventKindTaskClaimed, contract.EventKindStageRunAdmitted, contract.EventKindStageRunStarted,
 		contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved, contract.EventKindCommandFinished,
-		contract.EventKindConfigApplied, contract.EventKindTaskStateChanged, contract.EventKindStageRunCreated,
+		contract.EventKindStageRunUnitQuiesced, contract.EventKindConfigApplied, contract.EventKindTaskStateChanged, contract.EventKindStageRunCreated,
 		contract.EventKindGateOpened, contract.EventKindGateClosed, contract.EventKindEventRejected:
 	}
 
@@ -44,6 +44,7 @@ func For(
 		case contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled, contract.EventKindGateAnswered,
 			contract.EventKindSwitchSet, contract.EventKindTaskClaimed, contract.EventKindStageRunAdmitted,
 			contract.EventKindStageRunStarted, contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved,
+			contract.EventKindStageRunUnitQuiesced,
 			contract.EventKindCommandFinished, contract.EventKindConfigApplied, contract.EventKindAlertRaised,
 			contract.EventKindAlertCleared, contract.EventKindBrokerEventImported, contract.EventKindTaskStateChanged,
 			contract.EventKindStageRunCreated, contract.EventKindGateClosed, contract.EventKindEventRejected:

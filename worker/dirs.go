@@ -14,10 +14,31 @@ import (
 // ownerFile names the run a workspace or temp directory belongs to.
 const ownerFile = ".faro-owner"
 
-// isDir reports a directory at path itself: a link to one is not a directory, and
-// neither is a missing path.
-func isDir(path string) (bool, error) {
+// isDir reports a directory that is really at path: neither a missing path, nor a
+// link to a directory, nor one reached through a link.
+func isDir(path string) (bool, error) { return realDir(filepath.Clean(path), false) }
+
+// realDir walks a clean path from the root, since a link anywhere on the way puts
+// what is written under it somewhere else. A link directly under the root is the
+// exception: that is the operating system's own layout. With create it makes the
+// missing levels one at a time, so that nothing is made behind a link.
+func realDir(path string, create bool) (bool, error) {
+	parent := filepath.Dir(path)
+	if parent == path {
+		return true, nil
+	}
+	if own, err := realDir(parent, create); err != nil || !own {
+		return false, err
+	}
 	info, err := os.Lstat(path)
+	if create && errors.Is(err, fs.ErrNotExist) {
+		if err = os.Mkdir(path, 0o700); err == nil || errors.Is(err, fs.ErrExist) {
+			info, err = os.Lstat(path)
+		}
+	}
+	if err == nil && info.Mode()&fs.ModeSymlink != 0 && filepath.Dir(parent) == parent {
+		info, err = os.Stat(path)
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
@@ -38,19 +59,16 @@ func areDirs(paths ...string) (bool, error) {
 }
 
 // ownDirs makes the missing ones of dirs, outermost first, and refuses anything
-// else in their place, a link above all: faro writes only into directories that
-// really are where a job names them.
+// else in their place or above them, a link above all: faro writes only into
+// directories that really are where a job names them.
 func ownDirs(dirs ...string) error {
 	for _, dir := range dirs {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
+		own, err := realDir(filepath.Clean(dir), true)
+		if err != nil {
 			return fmt.Errorf("worker: directory: %w", err)
 		}
-		own, err := isDir(dir)
-		if err != nil {
-			return err
-		}
 		if !own {
-			return errors.New("worker: " + dir + " is not a directory")
+			return errors.New("worker: " + dir + " is not a directory reached without a link")
 		}
 	}
 	return nil

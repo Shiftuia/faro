@@ -135,6 +135,8 @@ deps:
       - broker
       - contract
       - contractDecode
+    canUse:
+      - toml
   cli:
     mayDependOn:
       - contract

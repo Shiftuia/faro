@@ -19,6 +19,9 @@ import (
 // is refused, so that a CLI never runs twice for one run, and so is one the
 // worker closed, so that none starts once the run is stopped or concluded.
 func (w *Worker) Exec(ctx context.Context, runDir string) error {
+	if own, err := isDir(runDir); err != nil || !own {
+		return errors.Join(errors.New("worker: "+runDir+" is not a directory reached without a link"), err)
+	}
 	raw, err := os.ReadFile(filepath.Join(runDir, jobFile))
 	if err != nil {
 		return fmt.Errorf("worker: job: %w", err)

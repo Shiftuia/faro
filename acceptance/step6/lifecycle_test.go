@@ -45,11 +45,16 @@ func TestIntakeThroughRunEnd(t *testing.T) {
 				want(t, scalar[string](t, f.peer, "SELECT state FROM stage_runs WHERE id=?", run), "running")
 
 				now = instant(minute)
+				reporter := cmd
 				if outcome == "cancelled" {
 					request(t, f.handler(e), "/v1/tasks/"+string(task)+"/cancel", token, cancelBody("during-run"), 200, "")
 					want(t, scalar[int](t, f.peer, "SELECT count(*) FROM outbox WHERE stage_run_id=? AND kind='stop_job' AND state='pending'", run), 1)
+					reporter = claimStop(t, f, e, run, minute)
+					reportQuiesced(t, f, e, task, run, reporter, minute)
+					must(t, e.ReconcileCapacity(t.Context()))
+					want(t, capacity(t, f, run), "ended")
 				}
-				report := endedReport(t, task, run, cmd, session, outcome)
+				report := endedReport(t, task, run, reporter, session, outcome)
 				expectedTitle := report.Payload["result"].(object)["body"].(object)["title"]
 				commits := countWriteCommits(t, f.db)
 				must(t, e.Submit(t.Context(), report))
@@ -58,7 +63,7 @@ func TestIntakeThroughRunEnd(t *testing.T) {
 				var ts contract.Timestamp
 				must(t, f.peer.QueryRowContext(t.Context(), `SELECT e.id,e.ts FROM events e JOIN outbox o ON o.result_event_id=e.id
 				WHERE e.kind='stage_run.ended' AND e.task_id=? AND e.stage_run_id=? AND e.causation_kind='command'
-				AND e.causation_id=o.id AND e.causation_attempt=o.attempts AND o.id=? AND o.state='done'`, task, run, cmd).Scan(&endID, &ts))
+				AND e.causation_id=o.id AND e.causation_attempt=o.attempts AND o.id=? AND o.state='done'`, task, run, reporter).Scan(&endID, &ts))
 				want(t, scalar[int](t, f.peer, `SELECT count(*) FROM stage_runs r JOIN invocations i ON i.stage_run_id=r.id
 				WHERE r.id=? AND r.state='succeeded' AND r.running_s=60 AND r.result_schema='faro/result.research.v1'
 				AND json_extract(r.result_json,'$.title')=? AND i.event_id=? AND i.n=1 AND i.cost_usd='0.91' AND i.output_tokens=3400`,
@@ -76,7 +81,7 @@ func TestIntakeThroughRunEnd(t *testing.T) {
 				case "cancelled":
 					must(t, e.Schedule(t.Context()))
 					want(t, scalar[string](t, f.peer, "SELECT state FROM tasks WHERE id=?", task), "cancelled")
-					want(t, scalar[int](t, f.peer, "SELECT count(*) FROM outbox WHERE kind='stop_job' AND state='cancelled' AND cancelled_by_event=?", endID), 1)
+					want(t, scalar[int](t, f.peer, "SELECT count(*) FROM outbox WHERE id=? AND kind='start_job' AND state='cancelled' AND cancelled_by_event=?", cmd, endID), 1)
 					want(t, total(t, f, "stage_runs"), 1)
 					want(t, total(t, f, "gates"), 0)
 				}

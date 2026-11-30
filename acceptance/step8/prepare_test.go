@@ -7,9 +7,53 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/Shiftuia/faro/contract"
 )
+
+// K-26. Every component above a worker-owned directory must be checked
+// before Prepare can create files or directories through that path.
+func TestPrepareRefusesSymlinkedAncestors(t *testing.T) {
+	for _, path := range []string{"run", "workspace", "temp"} {
+		t.Run(path, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b := newLab(t, "none")
+				defer b.close()
+				link := filepath.Join(string(b.cfg.Server.RunRoot), "linked-root")
+				target := t.TempDir()
+				sentinel := filepath.Join(target, "keep")
+				must(t, os.WriteFile(sentinel, []byte("foreign directory"), 0600))
+				must(t, os.Symlink(target, link))
+				switch path {
+				case "run":
+					b.cfg.Server.RunRoot = contract.AbsPath(link)
+				case "workspace":
+					b.cfg.Server.WorkspaceRoot = contract.AbsPath(filepath.Join(link, "workspaces"))
+				case "temp":
+					b.cfg.Server.TempRoot = contract.AbsPath(filepath.Join(link, "tmp"))
+				}
+				b.boot()
+				j := b.start(b.intake("prepare-linked-ancestor-"+path), "execute")
+				b.until("prepare refusal or unexpected start", func() bool {
+					return b.state(j) == "failed" || b.units.callCounts().starts > 0
+				})
+				entries, err := os.ReadDir(target)
+				must(t, err)
+				if len(entries) != 1 || entries[0].Name() != "keep" {
+					t.Errorf("worker wrote through the %s ancestor symlink: %v", path, entries)
+				}
+				want(t, string(read(t, sentinel)), "foreign directory")
+				got, err := os.Readlink(link)
+				must(t, err)
+				want(t, got, target)
+				want(t, b.units.callCounts().starts, 0)
+				b.terminal(j, "failed", "spawn_error")
+				want(t, b.countEvent(j, "stage_run.started"), 0)
+			})
+		})
+	}
+}
 
 // AC-6. A run must not follow directory links during Prepare, even
 // when the link leads to a writable directory with otherwise valid contents.
@@ -89,10 +133,23 @@ func TestPrepareClaimsWorkspaceBeforeJobPublication(t *testing.T) {
 		b.instructions = nil
 		b.boot()
 		b.redispatch(j.StageRunID)
-		b.started(j, true, true, 2)
+		b.terminal(j, "failed", "lost")
+		want(t, scalar[string](t, b.peer, `SELECT json_extract(payload_json,'$.failure.error_code')
+FROM events WHERE stage_run_id=? AND kind='stage_run.ended'`, j.StageRunID), "daemon_restart")
+		want(t, b.countEvent(j, "stage_run.unit_quiesced"), 1)
+		want(t, b.units.callCounts().starts, 0)
+		want(t, b.process.count(), 0)
 		want(t, strings.TrimSpace(string(read(t, owner))), string(j.StageRunID))
-		b.finish(j)
-		b.terminal(j, "succeeded", "")
+		b.retry(j, "")
+
+		retry := b.start(j.TaskID, string(j.Stage))
+		want(t, retry.Attempt, 2)
+		if retry.Paths.Workspace == j.Paths.Workspace {
+			t.Fatal("retry reused the interrupted workspace")
+		}
+		b.started(retry, false, true, 1)
+		b.finish(retry)
+		b.terminal(retry, "succeeded", "")
 		want(t, b.process.count(), 1)
 	})
 }

@@ -15,7 +15,10 @@ SELECT s.id, s.task_id, t.seq AS task_seq, s.state, s.started_at, s.broker_ref, 
        s.broker_generation, s.broker_version, s.broker_settled, s.broker_waited_ms, s.broker_usage,
        o.id AS start_command_id, o.attempts AS start_attempts, o.payload_json AS start_payload_json,
        EXISTS (SELECT 1 FROM outbox x WHERE x.stage_run_id = s.id AND x.kind = 'stop_job') AS stop_requested,
-       EXISTS (SELECT 1 FROM outbox y WHERE y.stage_run_id = s.id AND y.kind = 'stop_job' AND y.attempts > 0) AS stop_claimed
+       EXISTS (SELECT 1 FROM events q WHERE q.stage_run_id = s.id AND q.kind = 'stage_run.unit_quiesced'
+               AND NOT EXISTS (SELECT 1 FROM events r
+                               WHERE r.causation_id = q.id AND r.causation_kind = 'event' AND r.kind = 'event.rejected')
+       ) AS quiesced
 FROM stage_runs s JOIN tasks t ON t.id = s.task_id
 LEFT JOIN outbox o ON o.stage_run_id = s.id AND o.kind = 'start_job'
 WHERE s.id = ?1
@@ -40,11 +43,11 @@ type BrokerRunRow struct {
 	StartAttempts    sql.NullInt64
 	StartPayloadJson sql.NullString
 	StopRequested    bool
-	StopClaimed      bool
+	Quiesced         bool
 }
 
-// One run's capacity columns, its task seq, its start_job (id, attempts, payload) and whether a stop was requested
-// and claimed.
+// One run's capacity columns, its task seq, its start_job (id, attempts, payload), whether a stop was requested and
+// whether its unit was recorded quiet.
 func (q *Queries) BrokerRun(ctx context.Context, id string) (BrokerRunRow, error) {
 	row := q.db.QueryRowContext(ctx, brokerRun, id)
 	var i BrokerRunRow
@@ -67,7 +70,7 @@ func (q *Queries) BrokerRun(ctx context.Context, id string) (BrokerRunRow, error
 		&i.StartAttempts,
 		&i.StartPayloadJson,
 		&i.StopRequested,
-		&i.StopClaimed,
+		&i.Quiesced,
 	)
 	return i, err
 }
