@@ -18,6 +18,7 @@ The rules are in `docs/SPEC.md` ("Components and boundaries", "Resource broker (
 | Edges | `api`, `dispatch`, `config`, `roles`, `worktype` | see `.go-arch-lint.yml` |
 | Worker | `worker` | `broker`, `contract`, `contract/decode`; the engine reaches it only through its `State` interface |
 | Adapters | `adapters/<system>` | `broker` (its port), `config`, `contract`, the system's modules |
+| Client | `cli` | `contract`, `contract/decode`; it speaks HTTP and never imports `engine`, `store` or `api` |
 | Composition | `cmd/faro` | everything; the only importer of adapters (go-arch-lint lists what it uses today) |
 
 ## External systems only behind a Faro-owned port

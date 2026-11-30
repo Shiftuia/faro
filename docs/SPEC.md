@@ -407,7 +407,7 @@ Each step is one implementation run preceded by a separate acceptance run (ADR 0
 | 9 `0009-claude-runner` | 2, 8 | `claude` adapter, repair turn, classification fixtures, unit watchdogs, transcript pointer, prompts | L-4 | open |
 | 10 `0010-permissions-realproc` | 9 / H5 | permissions, sandbox or fallback, docker shim, FR-58 checks, every `realproc` check | — | open |
 | 11 `0011-vault` | 8 | vault `deliver`, preflight, slug, `intent.json`, probes | G-1e, G-3, G-3b–g | open |
-| 12 `0012-read-api-cli` | 6 | the other 6 read endpoints, matched broker wait, Go decimal sums, CLI | R-1 | open |
+| 12 `0012-read-api-cli` | 6 | the other 6 read endpoints, matched broker wait, Go decimal sums, CLI | R-1 | landed; daemon wiring open |
 | 13 `0013-ops` | 7, 12 | `/health`, JSON logs, alerts, Discord, GC, backup and restore check | R-4, R-5, R-7 | open |
 | 14 `0014-killmatrix` | 10, 11, 13 / H5 | integrated host kill matrix | P-2 | open |
 

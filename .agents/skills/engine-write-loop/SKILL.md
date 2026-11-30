@@ -40,3 +40,12 @@ K-2 in `docs/status.md`; no `cmd/faro` process, peer auth or config application 
 
 ## Tests
 `acceptance/step6/` (writer transactions in both commit orders, wake-up under `testing/synctest`, write API replay matrix), `acceptance/step4/` (pure evaluator), `engine/*_test.go`. See the acceptance-tests skill for the pinned probes.
+
+## Read API
+- Every read is one `store.ReadTx` on a query-only pool: `engine.TaskDetailWith`, `StageRunRead`, `TaskList`, `Queue`, `Events`, `Insight` and `Health`. `api.NewReadHandlerWith(db, cfg, ReadDeps{Now, Host, BrokerSample})` serves all nine routes; `NewReadHandler` is the same with default deps (no host facts, so `/v1/health` is `internal`).
+- Query strings fail closed as `422 schema_invalid`: unknown or repeated parameter, bad bound, unknown state. An unknown insight name or run id is `404 not_found`. `/v1/health` checks no credential.
+- Waits come from `queue.Evaluate`. The adapter's live sample (`BrokerSample`) is attached to a `broker_waiting` wait only when it names the run and a reference equal as JSON to the run's current observation; the stored `broker_waited_ms` is never a sample.
+- Cost sums use `engine/decimal.go`: the exponent text and value are judged before any digit is expanded (X-18), a sum that cannot be written in 32 characters is `internal`. `TaskTotals` repeats a run per invocation, so running seconds are read once per run from the run records.
+- Insight percentiles are nearest rank (the ceil(p*n)-th smallest). Health is red for a failed schema check or an unreachable or incompatible broker, yellow for any open alert, green otherwise; `broker_warnings_24h` never colours it.
+- The `cli` package is the read client (`task list|show`, `stage-run show`, `queue`, `events`, `insights`, `health`); `cmd/faro` hands those subcommands to it with `FARO_URL` and `FARO_TOKEN`.
+
