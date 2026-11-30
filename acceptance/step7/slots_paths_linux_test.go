@@ -298,9 +298,21 @@ func testSlotsReset(t *testing.T, d *slotsDaemon) {
 	old := s.sessions(t).Current
 	s.switchCPU(t, 2)
 	held := s.prepare(t, "slots-reset-held")
-	s.pass(t)
-	s.pass(t)
-	equal(t, s.capacity(t, held).Status, contract.BrokerStatusHeld)
+	// Drive startup through transient unavailability until the grant is committed.
+	var passErr error
+	if !awaitSlots(t.Context(), func(ctx context.Context) bool {
+		passErr = s.engine.ReconcileCapacity(ctx)
+		if ctx.Err() != nil {
+			return false
+		}
+		if passErr != nil && !errors.Is(passErr, broker.ErrUnavailable) {
+			t.Fatal(passErr)
+		}
+		return value[int](t, s.peer, "SELECT count(*) FROM stage_runs WHERE id=? AND broker_status=?",
+			*held.StageRunID, contract.BrokerStatusHeld) == 1
+	}) {
+		t.Fatalf("timed out waiting for the first held lease, last capacity pass: %v", passErr)
+	}
 	s.reportStarted(t, held)
 
 	pending := s.prepare(t, "slots-reset-unanswered")

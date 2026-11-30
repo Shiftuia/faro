@@ -138,22 +138,25 @@ func (d *slotsDaemon) start(t *testing.T) (string, func()) {
 
 	client := &http.Client{Transport: d.client, Timeout: time.Second}
 	var health struct {
-		Status   string
-		Mode     string
-		Instance string `json:"instance_id"`
+		Status     string
+		Mode       string
+		Instance   string `json:"instance_id"`
+		Recovering bool
 	}
-	if !awaitSlots(t.Context(), func() bool {
-		resp, err := client.Get("http://hostres/v1/health")
+	if !awaitSlots(t.Context(), func(ctx context.Context) bool {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://hostres/v1/health", nil)
+		must(t, err)
+		resp, err := client.Do(req)
 		if err != nil {
 			return false
 		}
 		defer func() { _ = resp.Body.Close() }()
-		return resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(&health) == nil && health.Instance != ""
+		return resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(&health) == nil &&
+			health.Instance != "" && health.Status == "ok" && !health.Recovering
 	}) {
-		t.Fatalf("slots daemon did not answer /v1/health\n%s", read(t, logPath))
+		t.Fatalf("slots daemon did not report healthy and recovered at /v1/health\n%s", read(t, logPath))
 	}
 	equal(t, health.Mode, "slots")
-	equal(t, health.Status, "ok")
 	return health.Instance, stop
 }
 
@@ -184,12 +187,12 @@ func slotsHTTP[T any](t *testing.T, transport http.RoundTripper, method, path, s
 	return reply
 }
 
-func awaitSlots(parent context.Context, ready func() bool) bool {
+func awaitSlots(parent context.Context, ready func(context.Context) bool) bool {
 	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
 	defer cancel()
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
-	for !ready() {
+	for !ready(ctx) {
 		select {
 		case <-ctx.Done():
 			return false
@@ -201,7 +204,7 @@ func awaitSlots(parent context.Context, ready func() bool) bool {
 
 func slotsWait(t *testing.T, what string, ready func() bool) {
 	t.Helper()
-	if !awaitSlots(t.Context(), ready) {
+	if !awaitSlots(t.Context(), func(context.Context) bool { return ready() }) {
 		t.Fatalf("timed out waiting for %s", what)
 	}
 }
