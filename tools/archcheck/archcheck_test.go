@@ -83,11 +83,9 @@ func allowed(path string, prefixes []string) bool {
 func violations(packages map[string]listedPackage) []string {
 	var bad []string
 	for path, pkg := range packages {
-		if !under(path, faro) {
-			continue
-		}
 		for _, rule := range restrictedImports {
-			if under(path, rule.allowedFrom) {
+			// Hostres can import its own packages. The reservation applies to consumers.
+			if under(path, rule.allowedFrom) || (rule.target == hostres && under(path, hostres)) {
 				continue
 			}
 			for _, dep := range pkg.Imports {

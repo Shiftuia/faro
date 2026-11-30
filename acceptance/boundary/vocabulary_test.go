@@ -1,12 +1,19 @@
 package boundary_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"go/scanner"
+	"go/token"
+	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode"
@@ -55,15 +62,79 @@ func forbiddenTerms(source string, terms []string) []string {
 	return found
 }
 
-// In Go, the broker field is spelled Slice or "slice" on the wire.
-// Ordinary slice terminology and compound identifiers such as ObjectSlice
-// describe a language construct.
-func forbiddenLine(line, extension string, terms []string) []string {
-	found := forbiddenTerms(line, terms)
-	if extension == ".go" && !strings.Contains(line, `"slice"`) && !slices.Contains(strings.Fields(line), "Slice") {
-		found = slices.DeleteFunc(found, func(term string) bool { return term == "slice" })
+type vocabularyFindings map[int][]string
+
+func (f vocabularyFindings) add(line int, terms []string) {
+	for _, term := range terms {
+		if !slices.Contains(f[line], term) {
+			f[line] = append(f[line], term)
+		}
 	}
-	return found
+}
+
+func scanTextVocabulary(source []byte, terms []string, findings vocabularyFindings) {
+	for i, line := range strings.Split(string(source), "\n") {
+		findings.add(i+1, forbiddenTerms(line, terms))
+	}
+}
+
+func scanGoVocabulary(path string, source []byte, terms []string, findings vocabularyFindings) error {
+	// Keep checking comments and source phrases, and reserve slice for the
+	// standalone field identifier and its wire spelling.
+	textTerms := slices.DeleteFunc(slices.Clone(terms), func(term string) bool { return term == "slice" })
+	scanTextVocabulary(source, textTerms, findings)
+	checkSlice := slices.Contains(terms, "slice")
+	file := token.NewFileSet().AddFile(path, -1, len(source))
+	var lexer scanner.Scanner
+	var scanErrors scanner.ErrorList
+	lexer.Init(file, source, scanErrors.Add, 0)
+	previous := token.ILLEGAL
+	for {
+		pos, kind, literal := lexer.Scan()
+		line := file.PositionFor(pos, false).Line
+		switch {
+		case kind == token.EOF:
+			return scanErrors.Err()
+		case kind == token.STRING:
+			value, err := strconv.Unquote(literal)
+			if err != nil {
+				return fmt.Errorf("line %d: %w", line, err)
+			}
+			findings.add(line, forbiddenTerms(value, textTerms))
+			if checkSlice && (value == "slice" || strings.Contains(value, `"slice"`)) {
+				findings.add(line, []string{"slice"})
+			}
+		case checkSlice && kind == token.IDENT && literal == "Slice" && previous != token.PERIOD:
+			findings.add(line, []string{"slice"})
+		}
+		previous = kind
+	}
+}
+
+func scanJSONVocabulary(source []byte, terms []string, findings vocabularyFindings) error {
+	if !json.Valid(source) {
+		return errors.New("invalid JSON document")
+	}
+	// Token keeps repeated object keys visible and decodes escapes in keys and values.
+	decoder := json.NewDecoder(bytes.NewReader(source))
+	decoder.UseNumber()
+	var offset int64
+	line := 1
+	for {
+		value, err := decoder.Token()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		end := decoder.InputOffset()
+		line += bytes.Count(source[offset:end], []byte{'\n'})
+		offset = end
+		if value, ok := value.(string); ok {
+			findings.add(line, forbiddenTerms(value, terms))
+		}
+	}
 }
 
 type vocabularyScope struct {
@@ -81,8 +152,15 @@ func scanVocabulary(base string, scope vocabularyScope) ([]string, error) {
 			return err
 		}
 		if entry.IsDir() {
-			if path != root && (scope.dir == "contracts" || entry.Name() == "testdata" || strings.HasPrefix(entry.Name(), ".") || strings.HasPrefix(entry.Name(), "_")) {
+			name := entry.Name()
+			if path != root && (name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
 				return filepath.SkipDir
+			}
+			if scope.dir == "contracts" && filepath.Dir(path) == root {
+				switch name {
+				case "examples", "hostres":
+					return filepath.SkipDir
+				}
 			}
 			return nil
 		}
@@ -90,7 +168,7 @@ func scanVocabulary(base string, scope vocabularyScope) ([]string, error) {
 			return nil
 		}
 		terms := scope.terms
-		if entry.Name() == "config.v1.json" {
+		if scope.dir == "contracts" && path == filepath.Join(root, "config.v1.json") {
 			terms = actorNames // The broker selector and its adapter settings belong to configuration.
 		}
 		count++
@@ -98,10 +176,20 @@ func scanVocabulary(base string, scope vocabularyScope) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		for i, line := range strings.Split(string(source), "\n") {
-			if found := forbiddenLine(line, scope.extension, terms); len(found) > 0 {
-				findings = append(findings, fmt.Sprintf("%s:%d contains forbidden vocabulary %q", path, i+1, found))
-			}
+		found := vocabularyFindings{}
+		switch scope.extension {
+		case ".go":
+			err = scanGoVocabulary(path, source, terms, found)
+		case ".json":
+			err = scanJSONVocabulary(source, terms, found)
+		default:
+			scanTextVocabulary(source, terms, found)
+		}
+		if err != nil {
+			return fmt.Errorf("scan %s: %w", path, err)
+		}
+		for _, line := range slices.Sorted(maps.Keys(found)) {
+			findings = append(findings, fmt.Sprintf("%s:%d contains forbidden vocabulary %q", path, line, found[line]))
 		}
 		return nil
 	})
@@ -253,7 +341,11 @@ func TestVocabularyGoSliceIsNotABrokerField(t *testing.T) {
 		{"Reference string `json:\"slice\"`", true},
 		{`msg := body["slice"]`, true},
 	} {
-		if got := forbiddenLine(tc.line, ".go", brokerWords); (len(got) > 0) != tc.prohibited {
+		found := vocabularyFindings{}
+		if err := scanGoVocabulary("snippet.go", []byte(tc.line), brokerWords, found); err != nil {
+			t.Fatal(err)
+		}
+		if got := found[1]; (len(got) > 0) != tc.prohibited {
 			t.Errorf("%q matched %q, want prohibited=%v", tc.line, got, tc.prohibited)
 		}
 	}
