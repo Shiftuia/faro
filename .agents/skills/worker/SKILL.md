@@ -4,7 +4,7 @@ description: Use when changing or debugging the worker package, stage-run Prepar
 ---
 # The worker
 
-The rules are in `docs/SPEC.md` ("Worker, systemd and run files", "Recovery summary", FR-99 to FR-101, FR-106 to FR-109), ADR 0017 and ADR 0010. This skill is the working map.
+The rules are in `docs/SPEC.md` ("Worker, systemd and run files", "Recovery summary", FR-99 to FR-101, FR-106 to FR-109), ADR 0018 and ADR 0010. This skill is the working map.
 
 ## Shape
 | File | Holds |
