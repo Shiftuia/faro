@@ -398,7 +398,7 @@ Each scenario has one owning step (see the delivery plan) and reruns integrated 
 - **P-2** Every scenario has one owning step and reruns integrated in step 14.
 
 ## Delivery plan
-Each step is one implementation run preceded by a separate acceptance run (ADR 0013). Broker gates **H1**, **H3**, **H4** and **H5** are defined under Adapters; **H5** gates steps 10 and 14, the only real-host steps. Upstream, H1 and H3 have passed theirs; Faro's step 7 has landed against a fake broker transport, and its run against a real slots daemon is still outstanding (`docs/status.md`).
+Each step is one implementation run preceded by a separate acceptance run (ADR 0013). Broker gates **H1**, **H3**, **H4** and **H5** are defined under Adapters; **H5** gates steps 10 and 14, the only real-host steps. Upstream, H1 and H3 have passed theirs; Faro's step 7 has landed, including its run against a real slots daemon; `hostres exec` and cgroup mode stay unverified (`docs/status.md`).
 
 | Step | Needs (Faro / broker) | Builds | Owns scenarios | State |
 |---|---|---|---|---|
@@ -408,7 +408,7 @@ Each step is one implementation run preceded by a separate acceptance run (ADR 0
 | 4 `0004-core-queue-ops` | 3 | `core/queue`, `core/ops`, `notify`, derived ids | R-11 (core boundary) | landed |
 | 5 `0005-store-config-roles` | 4 | goose, sqlc, `store.ReadTx`, `store.CanonicalTS`, TOML config, startup integrity, `roles` | — | landed |
 | 6 `0006-engine-intake` | 5 | engine loop, startup requeue, dispatch, write API and auth | G-1f, G-2f, R-2, R-6, R-8, R-10 | landed |
-| 7 `0007-leases` | 6 / H3 | the first broker adapter: credentials, intent reconciliation, watcher, history reset, events | L-8, R-9 | landed on fakes; slots-daemon run open |
+| 7 `0007-leases` | 6 / H3 | the first broker adapter: credentials, intent reconciliation, watcher, history reset, events | L-8, R-9 | landed |
 | boundary | 7 | `broker` port, adapter split, capacity pass, gate actors, escalation, task detail read, archcheck and vocabulary test | — | in review |
 | 8 `0008-worker` | 7 / H4 | `job.v1` worker, spawn mutex, D-Bus job reconciliation, the adapter's launcher, workspaces, manifests | G-1a–d, G-1g–i, G-2, G-2b–e, G-2g, L-1–3b, L-5–7, R-3 | open |
 | 9 `0009-claude-runner` | 2, 8 | `claude` adapter, repair turn, classification fixtures, unit watchdogs, transcript pointer, prompts | L-4 | open |
