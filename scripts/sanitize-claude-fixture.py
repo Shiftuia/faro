@@ -46,10 +46,15 @@ def main():
             return fake
         if is_uuid(v) and v != fake:
             return alias(v, lambda n: "00000000-0000-4000-8000-%012x" % (n + 16))
-        if v.startswith("msg_"):
+        if v.startswith("msg_bdrk_") or v.startswith("msg_01"):
             return alias(v, lambda n: "msg_fixture_%02d" % n)
-        if v.startswith("toolu_"):
+        if v.startswith("toolu_bdrk_") or v.startswith("toolu_01"):
             return alias(v, lambda n: "toolu_fixture_%02d" % n)
+        for prefix in ("/private/tmp/", "/tmp/"):
+            at = v.find(prefix)
+            if at >= 0 and v.find("/cwd", at) > at:
+                end = v.find("/cwd", at) + len("/cwd")
+                v = v[:at] + "/work" + v[end:]
         return v.replace(sid, fake)
 
     with open(src) as fi, open(dst, "w") as fo:
