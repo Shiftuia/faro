@@ -18,6 +18,13 @@ SELECT payload_json FROM events WHERE kind = 'config.applied' ORDER BY seq DESC 
 -- name: WorkTypeBySHA :one
 SELECT declaration_json FROM work_types WHERE sha256 = sqlc.arg(sha256);
 
+-- name: InsertWorkType :exec
+-- a declaration already stored under the same digest stays as the earlier config.applied recorded it; the same name
+-- and version under another digest violates the unique pair and fails the write.
+INSERT INTO work_types (sha256, name, version, declaration_json, applied_event_id)
+VALUES (sqlc.arg(sha256), sqlc.arg(name), sqlc.arg(version), sqlc.arg(declaration_json), sqlc.arg(applied_event_id))
+ON CONFLICT (sha256) DO NOTHING;
+
 -- name: InsertTask :exec
 INSERT INTO tasks (id, seq, source_kind, source_id, idempotency_key, submit_sha256, spec_json, title, work_type_sha256,
                    priority_class, tier, role, primary_repo, state, current_stage, enqueued_at, enqueue_seq,

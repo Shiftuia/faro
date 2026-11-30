@@ -108,7 +108,7 @@ func (r reader) sampler() engine.WaitSampler {
 // authorized wraps a read in the bearer check and the read permission.
 func (r reader) authorized(handle http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		client, ok := authenticate(r.cfg.Clients, req.Header.Get("Authorization"))
+		client, ok := caller(req, r.cfg.Clients)
 		if !ok {
 			fail(w, req, &engine.Refusal{Code: contract.ErrorCodeUnauthenticated, Detail: "a known bearer token is required"})
 			return

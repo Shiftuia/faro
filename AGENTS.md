@@ -54,7 +54,7 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 | `broker`, `adapters/hostres` | the resource broker port with `none`, and the hostres adapter |
 | `worker` | stage runs on the host: prepare (repo checkout included), start, recover, stop, collect, `Exec` |
 | `cli` | the read client: one GET per command, HTTP only |
-| `cmd/faro` | the composition root; refuses to serve until the host ports and daemon wiring exist |
+| `cmd/faro` | the daemon: process lock, config checks, `config.applied`, listeners, peer auth; refuses brokers other than `none` until the host ports exist |
 | `acceptance/<step>` | acceptance suites per delivery step |
 | `scripts`, `tools/doccheck`, `tools/archcheck` | `check.sh`; the documentation and package-graph checks |
 
