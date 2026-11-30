@@ -16,13 +16,14 @@ The rules are in `docs/SPEC.md` ("Resource broker (port)", INV-18 to INV-22) and
 | `engine/journal.go` | the journal writes, event import, the history reset |
 | `core/task/ended.go` | `applyCapacityObserved`: which observation is kept and when it stops a run |
 
-`engine.New` wires `broker.Local(cfg.Broker)`: `none` or `fake`, nothing for a broker outside the process. The composition root wires such an adapter with `engine.NewWithBroker`. `Engine.Run` repeats the pass in its own goroutine whenever a broker is wired, every second (the first after one, so a recovered start is claimed first) and at once when a run ends; without one `ReconcileCapacity` fails. `core/queue` derives `broker_unavailable` (request unanswered) and `broker_waiting` (starting, reservation waiting) from the stored columns. A broker change on a populated database is unsupported (X-28).
+`engine.New` wires `broker.Local(cfg.Broker)`: `none` or `fake`, nothing for a broker outside the process. The composition root wires such an adapter with `engine.NewWithBroker`. `Engine.Run` repeats the pass in its own goroutine whenever a broker is wired, every second (the first after one, which gives a recovered start's dispatch a head start and guarantees no order) and at once when capacity may be given back; without one `ReconcileCapacity` fails. `core/queue` derives `broker_unavailable` (request unanswered) and `broker_waiting` (starting, reservation waiting) from the stored columns. A broker change on a populated database is unsupported (X-28).
 
 ## Two ways to drive a broker
 - The pass: `ReconcileCapacity` calls the port for every run that needs capacity or still holds some. The fake and `none` are driven this way.
 - A following adapter: it long-polls and subscribes on its own and writes through the journal. The hostres manager does this and also implements the port.
 
 ## Rules that are easy to break
+- The pass releases a run that is over, or one whose stop is claimed and whose `started` is committed, or about which the worker said `NothingPrepared`. A claimed stop alone only observes: the release lets the end follow, which must not overtake the start.
 - The pass requests only for a run that accepts capacity and whose `start_job` was claimed. It commits `broker_pending` first; a pending request is repeated under the same `(run, request id)` after any error and after a restart, even once the run no longer wants it. When the run can no longer carry the answer, the reservation is released and the mark cleared. An `ended`, settled answer without a reference means nothing was ever held: only the mark is cleared.
 - An answer is applied only if the stored reference is still the one asked about and the version is higher. The input is `stage_run.capacity_observed`; the pass keys it `capacity:<generation>:<run>:<version>`, a following adapter keys its own observations.
 - A reference is a JSON object. The strict decoder (`contract/decode/refs.go`) and `stage_runs.broker_ref` keep the adapter's bytes, which the port hands back; event payloads and API replies may respell them. Never parse it, log its members or derive anything from it outside its adapter.

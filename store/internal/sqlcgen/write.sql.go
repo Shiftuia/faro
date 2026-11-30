@@ -121,6 +121,37 @@ func (q *Queries) ClearAlert(ctx context.Context, arg ClearAlertParams) (int64, 
 	return result.RowsAffected()
 }
 
+const endedJobRuns = `-- name: EndedJobRuns :many
+SELECT s.id FROM stage_runs s JOIN outbox o ON o.stage_run_id = s.id AND o.kind = 'start_job'
+WHERE s.state IN ('succeeded', 'failed', 'stopped') -- enum: local
+ORDER BY s.created_seq
+`
+
+// Runs that are over and had a start_job, so may have a run directory: those a restart checks for a manifest that
+// never reached their end.
+func (q *Queries) EndedJobRuns(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, endedJobRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const escalationRerunLink = `-- name: EscalationRerunLink :one
 SELECT CAST(t.state = 'escalated' AS INTEGER) AS escalated, -- enum: local
        CAST(EXISTS (SELECT 1 FROM tasks c WHERE c.id = ?1 AND c.parent_task_id = t.id

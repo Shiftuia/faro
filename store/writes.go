@@ -215,6 +215,11 @@ func (q *Queries) BrokerWork(ctx context.Context) ([]string, error) {
 	return q.gen.BrokerWork(ctx)
 }
 
+// EndedJobRuns returns the runs that are over and had a start_job.
+func (q *Queries) EndedJobRuns(ctx context.Context) ([]string, error) {
+	return q.gen.EndedJobRuns(ctx)
+}
+
 // ObservedBrokerRefs returns a run's capacity observations that were not
 // rejected, oldest first.
 func (q *Queries) ObservedBrokerRefs(

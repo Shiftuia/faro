@@ -36,9 +36,14 @@ type Engine struct {
 	// queue here instead of meeting SQLITE_BUSY on a second connection.
 	turn chan struct{}
 	// wake holds at most one pending "something committed" signal for Run, and
-	// ended one "a run ended" signal for its capacity pass.
-	wake  chan struct{}
-	ended chan struct{}
+	// due one "capacity may be given back" signal for its capacity pass.
+	wake chan struct{}
+	due  chan struct{}
+	// mu guards unprepared: the stopping runs that have, by the worker's word,
+	// nothing to record before their release. It is not durable, since the stop
+	// that said so says it again after a restart.
+	mu         sync.Mutex
+	unprepared map[contract.UUID]bool
 }
 
 // New binds an engine to a migrated database, the applied configuration and its
@@ -56,7 +61,8 @@ func New(db *sql.DB, cfg contract.Config, agentSkillsCommit contract.GitSHA, now
 		broker:            broker.Local(cfg.Broker),
 		turn:              make(chan struct{}, 1),
 		wake:              make(chan struct{}, 1),
-		ended:             make(chan struct{}, 1),
+		due:               make(chan struct{}, 1),
+		unprepared:        map[contract.UUID]bool{},
 	}
 }
 
@@ -167,7 +173,7 @@ func (e *Engine) driveCapacity(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-		case <-e.ended:
+		case <-e.due:
 		}
 		if err := e.ReconcileCapacity(ctx); err != nil && ctx.Err() == nil {
 			slog.WarnContext(ctx, "capacity_pass_failed", "error", err.Error())
@@ -229,7 +235,7 @@ func (e *Engine) commit(ctx context.Context, apply func(*writer) error) error {
 	}
 	signal(e.wake)
 	if runEnded {
-		signal(e.ended)
+		signal(e.due)
 	}
 	return nil
 }

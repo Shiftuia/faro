@@ -25,14 +25,15 @@ The rules are in `docs/SPEC.md` ("Write path and scheduler", INV-9, INV-11, INV-
 
 ## Internal inputs (`Submit`)
 - Accepts `stage_run.started`, `stage_run.ended`, `command.finished`; other kinds arrive with the step that owns them (capacity observations through the capacity pass or the broker journal; an escalation submits its child in the report's transaction, `engine/escalate.go`).
-- `SubmitRecovery` applies the start and end reports of one command attempt in one transaction, for a run found over before its start was recorded; an unreadable one writes nothing.
+- `SubmitRecovery` applies the start and end reports of one command attempt in one transaction, for a run found over before its start was recorded; an unreadable or rejected one is an error and writes nothing, so a corrected pair of the same attempt applies.
+- A failed `stage_run.ended` of a run stopping for `capacity_lost` that reports another class is an error and writes nothing (`overtaken`). A recorded rejection would use up the attempt.
 - A report must match its outbox command and the current claimed attempt; an older attempt is recorded as `event.rejected(stale_attempt)`; any other mismatch is an error that writes nothing.
 - Check original strings for UTF-8 before the first marshal (`engine/text.go`): a bad result body is emptied so the run ends `invalid_output`; bad text elsewhere is `schema_invalid`.
 - Unknown kinds append only `event.rejected {rejected_kind, schema_invalid}`.
 
 ## Startup and dispatch
 - `Startup`: `store.CheckStartup` in one `store.ReadTx` (refusals name every conflicting task and run), then one transaction of `RequeueDispatchedCommands`.
-- `dispatch.Once` selects due `pending` rows and calls the writer's claim with the seen attempt; only a claim that affected one row hands the command to its adapter. `dispatch.Runner.Send` executes job commands on the caller's goroutine and cancels a run's in-flight `start_job` context when its `stop_job` is sent. No process loops over `Once` yet.
+- `dispatch.Once` selects due `pending` rows and calls the writer's claim with the seen attempt; only a claim that affected one row hands the command to its adapter. `dispatch.Runner.Send` executes job commands on the caller's goroutine and cancels a run's in-flight `start_job` context when its `stop_job` is sent. `Runner.Serve` loops over the due `start_job` and `stop_job` rows, each send on its own goroutine; maintenance and notification rows stay `pending`.
 
 ## Known gaps
 K-2 in `docs/status.md`; no `cmd/faro` process, peer auth or config application exists yet.

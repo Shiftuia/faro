@@ -180,8 +180,9 @@ func (w *writer) applyRun(
 
 // ReconcileCapacity runs one synchronous pass of the broker port over the runs
 // that need capacity or still hold some: it requests it for claimed starts,
-// observes what is open, and releases it once a run is over or its stop is
-// claimed. A failed exchange leaves its run for the next pass.
+// observes what is open, and releases it once a run is over, or once its stop is
+// claimed and its start is recorded or there is none to record. A failed
+// exchange leaves its run for the next pass.
 func (e *Engine) ReconcileCapacity(ctx context.Context) error {
 	if e.broker == nil {
 		return errors.New("engine: no broker is wired")
@@ -222,7 +223,13 @@ func (e *Engine) reconcileRun(ctx context.Context, runID contract.UUID) error {
 	}
 	over := run.State != contract.StageRunStateWaiting && run.State != contract.StageRunStateStarting &&
 		run.State != contract.StageRunStateRunning && run.State != contract.StageRunStateStopping
-	settling := over || (run.State == contract.StageRunStateStopping && run.stopClaimed)
+	if over {
+		e.forgetUnprepared(runID)
+	}
+	// The end of a stopped run waits only for this release, so it is given after
+	// the start report that has to precede that end.
+	stopped := run.State == contract.StageRunStateStopping && run.stopClaimed
+	settling := over || (stopped && (run.started || e.isUnprepared(runID)))
 	held := run.Capacity == nil || run.Capacity.Status == contract.BrokerStatusWaiting ||
 		run.Capacity.Status == contract.BrokerStatusHeld
 	ask := e.broker.Observe
