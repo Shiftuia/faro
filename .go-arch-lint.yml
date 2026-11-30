@@ -45,6 +45,8 @@ components:
     in: dispatch
   worker:
     in: worker
+  cli:
+    in: cli
   cmdFaro:
     in: cmd/faro
   worktype:
@@ -133,10 +135,15 @@ deps:
       - broker
       - contract
       - contractDecode
+  cli:
+    mayDependOn:
+      - contract
+      - contractDecode
   cmdFaro:
     mayDependOn:
       - adapterHostres
       - broker
+      - cli
       - contract
       - dispatch
       - engine
