@@ -67,8 +67,8 @@ func (b *lab) submitThroughPort(cmd contract.CommandRecord) (*call, <-chan error
 }
 
 // AC-3. Every implementation runs through the same admitted start, worker
-// report, cancellation, release and final settlement. Hostres uses the port
-// for both acquisition and release.
+// report, cancellation, quiescence, release and final settlement. Hostres
+// uses the port for both acquisition and release.
 func TestBrokerPortLifecycle(t *testing.T) {
 	for _, mode := range []string{"hostres", "fake", "none"} {
 		t.Run(mode, func(t *testing.T) {
@@ -119,6 +119,25 @@ func TestBrokerPortLifecycle(t *testing.T) {
 
 				stop := b.cancelTask(cmd)
 				equal(t, b.state(cmd), "stopping/-")
+				if mode == "hostres" {
+					pass := b.reconcilePort()
+					get := b.nextWhere("port observation before quiescence", func(c *call) bool {
+						path := c.req.URL.Path
+						return (path == leasePath(50) || path == leasePath(50)+"/release") && c.req.URL.Query().Get("wait_s") == ""
+					})
+					equal(t, get.req.Method, http.MethodGet)
+					equal(t, get.req.URL.Path, leasePath(50))
+					get.json(t, http.StatusOK, "lease", b.view(cmd, 50, old, "granted", 2))
+					b.finishPass(pass)
+				} else {
+					must(t, b.engine.ReconcileCapacity(t.Context()))
+				}
+				beforeQuiescence, err := b.engine.BrokerRun(t.Context(), run)
+				must(t, err)
+				equal(t, beforeQuiescence.Capacity.Status, contract.BrokerStatusHeld)
+				equal(t, beforeQuiescence.Capacity.Settled, false)
+
+				b.reportQuiesced(t, stop)
 				if mode == "hostres" {
 					pass := b.reconcilePort()
 					b.confirmRelease(b.next(leasePath(50)+"/release"), 50, secret)

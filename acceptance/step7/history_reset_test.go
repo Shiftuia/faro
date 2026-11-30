@@ -271,6 +271,7 @@ func (b *lab) checkNoAbandonedRequests(affected []contract.CommandRecord, retire
 func (f *fixture) reportCapacityLost(t *testing.T, stop contract.CommandRecord) {
 	t.Helper()
 	// Model the worker confirming inactivity and reporting lease loss.
+	f.reportQuiesced(t, stop)
 	end := example[contract.EventRecord](t, "event.stage-run-ended-failed-limit")
 	end.TaskID, end.StageRunID, end.CausationID = stop.TaskID, stop.StageRunID, &stop.ID
 	end.Ts = contract.Timestamp(time.Now().UTC().Format(time.RFC3339Nano))

@@ -23,7 +23,7 @@ var (
 		contract.EventKindStageRunStarted, contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved}
 	opsKinds = []contract.EventKind{contract.EventKindSwitchSet, contract.EventKindCommandFinished,
 		contract.EventKindConfigApplied, contract.EventKindAlertRaised, contract.EventKindAlertCleared,
-		contract.EventKindBrokerEventImported}
+		contract.EventKindBrokerEventImported, contract.EventKindStageRunUnitQuiesced}
 	derivedKinds = []contract.EventKind{contract.EventKindTaskStateChanged, contract.EventKindStageRunCreated,
 		contract.EventKindGateOpened, contract.EventKindGateClosed, contract.EventKindEventRejected}
 )
@@ -459,6 +459,8 @@ func zeroPayload(kind contract.EventKind) any {
 		return contract.EventPayloadAlertCleared{}
 	case contract.EventKindBrokerEventImported:
 		return contract.EventPayloadBrokerEventImported{}
+	case contract.EventKindStageRunUnitQuiesced:
+		return contract.EventPayloadStageRunUnitQuiesced{}
 	case contract.EventKindTaskStateChanged:
 		return contract.EventPayloadTaskStateChanged{}
 	case contract.EventKindStageRunCreated:
@@ -471,7 +473,7 @@ func zeroPayload(kind contract.EventKind) any {
 		return contract.EventPayloadEventRejected{}
 	case contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled, contract.EventKindTaskClaimed,
 		contract.EventKindGateAnswered, contract.EventKindStageRunAdmitted, contract.EventKindStageRunStarted,
-		contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved, contract.EventKindStageRunUnitQuiesced:
+		contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved:
 	}
 	return nil
 }
