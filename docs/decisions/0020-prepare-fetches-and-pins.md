@@ -1,0 +1,19 @@
+# 0020 Prepare fetches and pins each repo; the worker checks it out of its clone
+
+## Context
+Read-only workspaces are checkouts of `origin/main` in a directory that holds the run's owner file (ADR 0019), where nothing fetched, an earlier `.git` was reused by presence alone and the checkout port carried no pin (K-42, K-44, K-46).
+
+## Decision
+- Prepare of a `ro-main` or `ro-main-set` workspace fetches each repo's main branch into its clone, then reads `refs/remotes/origin/<main>` once. The checkout port takes these pins and the repo contracts are read at them.
+- A fetch has its own limit, `timeouts.git_fetch_s`: over it the run fails `git_fetch_timeout`, retried as a `spawn_error` is. Any other fetch failure is `spawn_error`. A stale ref is never used instead. Fetches of one clone take turns in the daemon.
+- `worker.RepoCheckout` makes a detached worktree at the pin, in a set under `<workspace>/<repo id>`. It is added beside the owner file, its `.git` moved up and repaired, one at a time per daemon. A repo tracking `.faro-owner` is refused.
+- An earlier worktree is reused only when its link names the single registration of that path and its HEAD is detached. Else the link and that path's registrations are removed and it is added again. No other registration is removed: no prune, and no automatic git maintenance.
+- A `worktree` (vault) checkout is refused until the vault lane builds it.
+- A repo `temp_root` is relative to `server.temp_root` and may not leave it. Only the primary repo's applies. Every execute repo's contract is validated; a repo without one declares nothing. Prepare records the choice in the run dir, which every later reader uses.
+- A path with a link anywhere on it is refused, except a link directly under `/`, which only the host's administrator makes (macOS `/var`).
+
+## Consequences
+A read-only run needs its remotes reachable, with credentials the clone's own config or ssh's supplies: git reads no user or system config. Configured roots must name real paths. Temp dirs can nest under `server.temp_root`, so GC (step 13) has to look below it. Stale registrations stay until GC drops them. git code moves to `workspace` and `gitx` when the vault lane needs it too. The link checks are not atomic against a directory swapped during a run.
+
+## Status
+Active

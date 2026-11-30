@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -57,12 +58,11 @@ func (h *handling) prepare(ctx context.Context, job contract.Job) error {
 	if err != nil {
 		return err
 	}
-	// The checkout and the repo contracts are read at the same commits.
-	ctx = withPins(ctx)
-	if err := h.prepareWorkspace(ctx, job); err != nil {
+	pins, err := h.prepareWorkspace(ctx, job)
+	if err != nil {
 		return err
 	}
-	if err := h.chooseTempRoot(ctx, job); err != nil {
+	if err := h.chooseTempRoot(ctx, job, pins); err != nil {
 		return err
 	}
 	if _, err := tempDir(job); err != nil {
@@ -102,20 +102,27 @@ func (h *handling) publishJob(ctx context.Context, runDir string, raw []byte) er
 	return writeFile(filepath.Join(runDir, jobFile), raw)
 }
 
-func (h *handling) prepareWorkspace(ctx context.Context, job contract.Job) error {
+// prepareWorkspace claims the workspace, fills it and returns the pins it was
+// filled at, which the repo contracts are read at too.
+func (h *handling) prepareWorkspace(ctx context.Context, job contract.Job) (Pins, error) {
 	switch job.WorkspaceKind {
 	case contract.WorkspaceKindDir:
-		return claimWorkspace(job)
+		return nil, claimWorkspace(job)
 	case contract.WorkspaceKindRoMain, contract.WorkspaceKindRoMainSet, contract.WorkspaceKindWorktree:
 		if err := claimWorkspace(job); err != nil {
-			return err
+			return nil, err
 		}
-		if err := h.w.deps.Checkout(ctx, job); err != nil {
-			return fmt.Errorf("worker: checkout: %w", err)
+		pins, err := h.w.pinRepos(ctx, job)
+		if err != nil {
+			return nil, err
 		}
-		return ownsWorkspace(job)
+		// The checkout gets a copy: it cannot change what the contracts are read at.
+		if err := h.w.deps.Checkout(ctx, job, maps.Clone(pins)); err != nil {
+			return nil, fmt.Errorf("worker: checkout: %w", err)
+		}
+		return pins, ownsWorkspace(job)
 	default:
-		return errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))
+		return nil, errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))
 	}
 }
 

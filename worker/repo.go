@@ -3,8 +3,10 @@ package worker
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -23,9 +26,13 @@ import (
 // repoContractFile is a repo's own declaration, at its root.
 const repoContractFile = "faro-contract.toml"
 
-// errRepoContract marks a declaration that cannot be applied: the run it belongs
-// to ends as a protocol error.
-var errRepoContract = errors.New("worker: invalid repo contract")
+var (
+	// errRepoContract marks a declaration that cannot be applied: the run it
+	// belongs to ends as a protocol error.
+	errRepoContract = errors.New("worker: invalid repo contract")
+	// errFetchTimeout marks a fetch that outlived its own time limit.
+	errFetchTimeout = errors.New("worker: git fetch timed out")
+)
 
 // tempRecord keeps, for every later reader of the run directory, where under the
 // job's temp root Prepare put the run's temp directory: origin main may move.
@@ -33,11 +40,15 @@ type tempRecord struct {
 	Root contract.RelPath `json:"root"`
 }
 
+// Pins are the commits one Prepare took, by repo id: its checkout and its repo
+// contracts are read at them.
+type Pins = map[contract.Key]contract.GitSHA
+
 // RepoCheckout returns the Checkout of the read-only workspaces: a detached
-// worktree of a repo's clone at the origin main that clone has, at the workspace
-// itself for one repo and under it, by repo id, for several. It fetches nothing.
-// timeout bounds every git call.
-func RepoCheckout(timeout time.Duration) func(context.Context, contract.Job) error {
+// worktree of a repo's clone at the repo's pin, at the workspace itself for one
+// repo and under it, by repo id, for several. It fetches nothing. timeout bounds
+// every git call.
+func RepoCheckout(timeout time.Duration) func(context.Context, contract.Job, Pins) error {
 	c := &checkout{timeout: timeout}
 	return c.run
 }
@@ -49,14 +60,14 @@ type checkout struct {
 	attaching sync.Mutex
 }
 
-func (c *checkout) run(ctx context.Context, job contract.Job) error {
+func (c *checkout) run(ctx context.Context, job contract.Job, pins Pins) error {
 	workspace, run := string(job.Paths.Workspace), string(job.StageRunID)
 	switch job.WorkspaceKind {
 	case contract.WorkspaceKindRoMain:
 		if len(job.Repos) != 1 {
 			return errors.New("worker: a ro-main workspace takes exactly one repo")
 		}
-		return c.attach(ctx, job.Repos[0], workspace, run)
+		return c.attach(ctx, job.Repos[0], pins, workspace, run)
 	case contract.WorkspaceKindRoMainSet:
 		for _, repo := range job.Repos {
 			name := string(repo.RepoID)
@@ -67,7 +78,7 @@ func (c *checkout) run(ctx context.Context, job contract.Job) error {
 			if err := ownDirs(workspace, target); err != nil {
 				return err
 			}
-			if err := c.attach(ctx, repo, target, run); err != nil {
+			if err := c.attach(ctx, repo, pins, target, run); err != nil {
 				return err
 			}
 		}
@@ -79,13 +90,19 @@ func (c *checkout) run(ctx context.Context, job contract.Job) error {
 	}
 }
 
-// attach makes target a detached worktree of the repo at its origin main, over
-// whatever an earlier attempt left of one.
-func (c *checkout) attach(ctx context.Context, repo contract.JobReposElem, target, run string) error {
-	commit, err := originMain(ctx, c.timeout, repo)
+// attach makes target a detached worktree of the repo at its pin, over whatever
+// an earlier attempt left of one.
+func (c *checkout) attach(
+	ctx context.Context,
+	repo contract.JobReposElem,
+	pins Pins,
+	target, run string,
+) error {
+	pin, err := pinOf(pins, repo)
 	if err != nil {
 		return err
 	}
+	commit := string(pin)
 	marker, err := treeEntry(ctx, c.timeout, repo, commit, ownerFile)
 	if err != nil {
 		return err
@@ -103,18 +120,15 @@ func (c *checkout) attach(ctx context.Context, repo contract.JobReposElem, targe
 	return err
 }
 
-// link makes target a worktree of the clone and checks nothing out. A link an
-// earlier attempt left is kept and repaired. The clone is never pruned: that
-// reaches registrations of worktrees that are not this run's.
+// link makes target a worktree of the clone and checks nothing out. What an
+// earlier attempt left is kept only if it is reusable, and else made again. The
+// clone is never pruned: that reaches registrations of worktrees that are not
+// this run's.
 func (c *checkout) link(ctx context.Context, clone, commit, target, run string) error {
 	gitLink := filepath.Join(target, ".git")
 	staging := filepath.Join(target, "faro-"+strings.ReplaceAll(run, "-", ""))
 	if err := os.RemoveAll(staging); err != nil {
 		return fmt.Errorf("worker: earlier checkout: %w", err)
-	}
-	linked, err := exists(gitLink)
-	if err != nil {
-		return err
 	}
 	c.attaching.Lock()
 	defer c.attaching.Unlock()
@@ -122,29 +136,130 @@ func (c *checkout) link(ctx context.Context, clone, commit, target, run string) 
 		_, err := runGit(ctx, c.timeout, clone, args...)
 		return err
 	}
-	if !linked {
-		// git adds a worktree only to an empty directory, and a workspace already
-		// holds its owner: the worktree is made in a directory beside it and its link
-		// moved up. Forced twice, git replaces what an attempt that died left
-		// registered for that directory, locked if it died during the add.
-		if err := git("worktree", "add", "--force", "--force", "--quiet", "--detach", "--no-checkout",
-			staging, commit); err != nil {
-			return err
-		}
-		if err := os.Rename(filepath.Join(staging, ".git"), gitLink); err != nil {
-			return fmt.Errorf("worker: worktree: %w", err)
-		}
-		if err := os.Remove(staging); err != nil {
-			return fmt.Errorf("worker: worktree: %w", err)
+	registered, err := c.registrations(ctx, clone, target)
+	if err != nil {
+		return err
+	}
+	if reusable(target, registered) {
+		return nil
+	}
+	// The link goes, never followed: it may name another worktree's registration.
+	// So do the registrations of target, which is the run's own: a repair would
+	// point the new link back at one of them.
+	for _, stale := range append(registered, gitLink) {
+		if err := os.RemoveAll(stale); err != nil {
+			return fmt.Errorf("worker: earlier checkout: %w", err)
 		}
 	}
+	// git adds a worktree only to an empty directory, and a workspace already
+	// holds its owner: the worktree is made in a directory beside it and its link
+	// moved up. Forced twice, git replaces what an attempt that died left
+	// registered for that directory, locked if it died during the add.
+	if err := git("worktree", "add", "--force", "--force", "--quiet", "--detach", "--no-checkout",
+		staging, commit); err != nil {
+		return err
+	}
+	if err := os.Rename(filepath.Join(staging, ".git"), gitLink); err != nil {
+		return fmt.Errorf("worker: worktree: %w", err)
+	}
+	if err := os.Remove(staging); err != nil {
+		return fmt.Errorf("worker: worktree: %w", err)
+	}
 	return git("worktree", "repair", target)
+}
+
+// registrations are the directories in which the clone registers a worktree at
+// target.
+func (c *checkout) registrations(ctx context.Context, clone, target string) ([]string, error) {
+	raw, err := runGit(ctx, c.timeout, clone, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return nil, err
+	}
+	all := filepath.Join(resolve(clone, strings.TrimSuffix(string(raw), "\n")), "worktrees")
+	entries, err := os.ReadDir(all)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("worker: worktrees: %w", err)
+	}
+	// git records real paths, so directories are compared, not their names.
+	at, err := os.Stat(target)
+	if err != nil {
+		return nil, fmt.Errorf("worker: worktree: %w", err)
+	}
+	var out []string
+	for _, entry := range entries {
+		registration := filepath.Join(all, entry.Name())
+		back, err := os.ReadFile(filepath.Join(registration, "gitdir"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("worker: worktrees: %w", err)
+		}
+		link := resolve(registration, strings.TrimSuffix(string(back), "\n"))
+		if filepath.Base(link) != ".git" {
+			continue
+		}
+		// A worktree whose directory cannot be seen is not the one at target.
+		if dir, err := os.Stat(filepath.Dir(link)); err == nil && os.SameFile(dir, at) {
+			out = append(out, registration)
+		}
+	}
+	return out, nil
+}
+
+// reusable reports a worktree that may be reset as it is: target's link names the
+// one registration of target, and its HEAD is detached, so that no branch moves.
+// Whatever cannot be read is not reusable.
+func reusable(target string, registered []string) bool {
+	if len(registered) != 1 {
+		return false
+	}
+	gitLink := filepath.Join(target, ".git")
+	// A symlink in the link's place is not followed.
+	if info, err := os.Lstat(gitLink); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	raw, err := os.ReadFile(gitLink)
+	if err != nil {
+		return false
+	}
+	named, ok := strings.CutPrefix(strings.TrimSuffix(string(raw), "\n"), "gitdir: ")
+	if !ok {
+		return false
+	}
+	linked, err := os.Stat(resolve(target, named))
+	if err != nil {
+		return false
+	}
+	if own, err := os.Stat(registered[0]); err != nil || !os.SameFile(linked, own) {
+		return false
+	}
+	head, err := os.ReadFile(filepath.Join(registered[0], "HEAD"))
+	if err != nil {
+		return false
+	}
+	// A detached HEAD holds an object id, an attached one the name of its branch.
+	id := strings.TrimSuffix(string(head), "\n")
+	_, err = hex.DecodeString(id)
+	return err == nil && id != ""
+}
+
+// resolve reads a path git wrote, which may be relative to the directory of the
+// file holding it.
+func resolve(dir, path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(dir, path)
 }
 
 // chooseTempRoot reads the declarations of an execute job's repos and records
 // where the primary repo wants the run's temp directory. A vault checkout's
 // declaration belongs to its delivery.
-func (h *handling) chooseTempRoot(ctx context.Context, job contract.Job) error {
+func (h *handling) chooseTempRoot(ctx context.Context, job contract.Job, pins Pins) error {
 	switch job.WorkspaceKind {
 	case contract.WorkspaceKindRoMain, contract.WorkspaceKindRoMainSet:
 	case contract.WorkspaceKindDir, contract.WorkspaceKindWorktree:
@@ -156,7 +271,7 @@ func (h *handling) chooseTempRoot(ctx context.Context, job contract.Job) error {
 	chosen := false
 	// Every declaration is checked, whichever of them is applied.
 	for _, repo := range job.Repos {
-		declared, err := readRepoContract(ctx, h.w.deps.GitTimeout, repo)
+		declared, err := readRepoContract(ctx, h.w.deps.GitTimeout, repo, pins)
 		if err != nil {
 			return err
 		}
@@ -186,18 +301,20 @@ func tempRoot(job contract.Job) (string, error) {
 	return filepath.Join(base, string(record.Root)), nil
 }
 
-// readRepoContract reads a repo's declaration from its origin main, never from a
-// working tree, so that a task cannot loosen its own rules. A repo without one
-// declares nothing and returns nil.
+// readRepoContract reads a repo's declaration at its pin of origin main, never
+// from a working tree, so that a task cannot loosen its own rules. A repo without
+// one declares nothing and returns nil.
 func readRepoContract(
 	ctx context.Context,
 	timeout time.Duration,
 	repo contract.JobReposElem,
+	pins Pins,
 ) (*contract.RepoContract, error) {
-	commit, err := originMain(ctx, timeout, repo)
+	pin, err := pinOf(pins, repo)
 	if err != nil {
 		return nil, err
 	}
+	commit := string(pin)
 	entry, err := treeEntry(ctx, timeout, repo, commit, repoContractFile)
 	if err != nil || entry == "" {
 		return nil, err
@@ -276,51 +393,63 @@ func plainTOML(value any) bool {
 	}
 }
 
-// pinsKey carries the pins of one Prepare in its context: the checkout it calls
-// may be the host's own and takes only the job.
-type pinsKey struct{}
-
-// pins holds the commit each repo's origin main named when first asked for.
-type pins struct {
-	mu      sync.Mutex
-	commits map[pinned]string
-}
-
-type pinned struct {
-	clone  contract.AbsPath
-	branch contract.Key
-}
-
-// withPins has originMain resolve each repo once under the returned context, so
-// that all who ask see one commit however the ref moves.
-func withPins(ctx context.Context) context.Context {
-	return context.WithValue(ctx, pinsKey{}, &pins{commits: map[pinned]string{}})
-}
-
-// originMain is the commit of the main branch the repo's clone last got from its
-// origin, as pinned under ctx if it carries pins.
-func originMain(ctx context.Context, timeout time.Duration, repo contract.JobReposElem) (string, error) {
-	resolve := func() (string, error) {
+// pinRepos fetches the main branch of each repo of a read-only workspace and then
+// pins the commit it names. A vault checkout fetches as part of its delivery.
+func (w *Worker) pinRepos(ctx context.Context, job contract.Job) (Pins, error) {
+	pins := Pins{}
+	switch job.WorkspaceKind {
+	case contract.WorkspaceKindRoMain, contract.WorkspaceKindRoMainSet:
+	case contract.WorkspaceKindDir, contract.WorkspaceKindWorktree:
+		return pins, nil
+	default:
+		return nil, errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))
+	}
+	for _, repo := range job.Repos {
+		ref := "refs/remotes/origin/" + string(repo.MainBranch)
+		if err := w.fetch(ctx, repo, "+refs/heads/"+string(repo.MainBranch)+":"+ref); err != nil {
+			return nil, err
+		}
 		// show-ref takes a full ref name only, never a revision expression.
-		raw, err := runGit(ctx, timeout, string(repo.ClonePath),
-			"show-ref", "--verify", "--hash", "refs/remotes/origin/"+string(repo.MainBranch))
-		return strings.TrimSpace(string(raw)), err
+		raw, err := runGit(ctx, w.deps.GitTimeout, string(repo.ClonePath), "show-ref", "--verify", "--hash", ref)
+		if err != nil {
+			return nil, err
+		}
+		pins[repo.RepoID] = contract.GitSHA(strings.TrimSpace(string(raw)))
 	}
-	held, ok := ctx.Value(pinsKey{}).(*pins)
-	if !ok {
-		return resolve()
+	return pins, nil
+}
+
+// fetch updates one ref of the repo's clone from its origin. Fetches of one clone
+// take turns, as two that move one ref can fail each other; the wait for a turn
+// does not count against the fetch's time limit.
+func (w *Worker) fetch(ctx context.Context, repo contract.JobReposElem, refspec string) error {
+	unlock, err := w.fetchTurn(repo.ClonePath).lock(ctx)
+	if err != nil {
+		return err
 	}
-	held.mu.Lock()
-	defer held.mu.Unlock()
-	key := pinned{clone: repo.ClonePath, branch: repo.MainBranch}
-	if commit, ok := held.commits[key]; ok {
-		return commit, nil
+	defer unlock()
+	limited := ctx
+	if w.deps.GitFetchTimeout > 0 {
+		var cancel context.CancelFunc
+		limited, cancel = context.WithTimeout(ctx, w.deps.GitFetchTimeout)
+		defer cancel()
 	}
-	commit, err := resolve()
-	if err == nil {
-		held.commits[key] = commit
+	_, err = runGit(limited, 0, string(repo.ClonePath),
+		"fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin", refspec)
+	if err != nil && ctx.Err() == nil && errors.Is(limited.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("%w: repo %s: %w", errFetchTimeout, repo.RepoID, err)
 	}
-	return commit, err
+	return err
+}
+
+// pinOf is the repo's pin. A repo without one is refused: nothing else may choose
+// its commit.
+func pinOf(pins Pins, repo contract.JobReposElem) (contract.GitSHA, error) {
+	pin, ok := pins[repo.RepoID]
+	if !ok || pin == "" {
+		return "", errors.New("worker: no pin for repo " + string(repo.RepoID))
+	}
+	return pin, nil
 }
 
 // treeEntry is what the commit lists at name in the repo's root, a file with its
@@ -335,21 +464,28 @@ func treeEntry(
 	return string(raw), err
 }
 
-// runGit runs git in dir with no hooks and none of the user's, the system's or the
-// daemon's own git settings. A zero timeout leaves only ctx.
+// runGit runs git in dir with no hooks, no prompt and none of the user's, the
+// system's or the daemon's own git settings. A zero timeout leaves only ctx.
 func runGit(ctx context.Context, timeout time.Duration, dir string, args ...string) ([]byte, error) {
 	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	// Replacement refs would substitute other bytes under a commit.
-	full := append([]string{"--no-replace-objects", "-c", "core.hooksPath=" + os.DevNull}, args...)
+	// Replacement refs would substitute other bytes under a commit. The upkeep a
+	// fetch starts would prune registrations of worktrees that are not the run's.
+	full := append([]string{
+		"--no-replace-objects", "-c", "core.hooksPath=" + os.DevNull,
+		"-c", "gc.auto=0", "-c", "maintenance.auto=false",
+	}, args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
 	cmd.Dir = dir
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") })
-	cmd.Env = append(env, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
-	// A child that outlives a killed git must not hold the call.
+	cmd.Env = append(env, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0")
+	// Asked to end, git removes its lock files. A killed one leaves them, and a
+	// ref's lock stops every later fetch.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	// A git that does not end, or a child that outlives it, must not hold the call.
 	cmd.WaitDelay = time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

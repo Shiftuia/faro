@@ -30,6 +30,8 @@ type evidence struct {
 	// does not satisfy the stage's contract: the rest of the evidence still counts.
 	corrupt bool
 	misfit  bool
+	// fetchTimedOut reports a Prepare whose fetch outlived its time limit.
+	fetchTimedOut bool
 }
 
 // readEvidence reads a run directory. Without wantResult it does not touch the
@@ -135,6 +137,7 @@ func (h *handling) read(
 	// A declaration Prepare could not apply is one more file that cannot be
 	// understood.
 	proof.corrupt = proof.corrupt || h.badContract
+	proof.fetchTimedOut = h.fetchTimedOut
 	end, refused, err = conclude(proof, record, unit, restarted)
 	if err == nil && !reportable(end) {
 		// The payload's records would make a report the writer cannot read.
@@ -248,6 +251,10 @@ func conclude(
 		end.State = contract.TerminalStageRunStateStopped
 	case unit.TimedOut:
 		fail(contract.FailureClassBudgetExhausted, "")
+	case proof.fetchTimedOut:
+		// One signature, as a spawn that fails the same way twice: the breaker stops
+		// a remote that stays silent.
+		fail(contract.FailureClassGitFetchTimeout, "")
 	case proof.corrupt || proof.misfit:
 		fail(contract.FailureClassProtocolError, "")
 	case proof.entered && proof.exit == nil:

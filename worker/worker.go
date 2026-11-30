@@ -135,14 +135,17 @@ type Dependencies struct {
 	Process  Process
 	// Instructions resolves the pinned role and stage text of an agent job.
 	Instructions func(ctx context.Context, job contract.Job) (role, stage string, err error)
-	// Checkout puts the job's repo checkout at its workspace path. The directory
-	// is there, holding the run's owner file, which stays. The call is repeated
-	// until a Prepare completes, so it accepts what an earlier one left.
-	Checkout func(ctx context.Context, job contract.Job) error
-	// GitTimeout bounds each git call that reads a repo's contract; zero leaves
-	// only the handler's context.
-	GitTimeout time.Duration
-	Now        func() time.Time
+	// Checkout puts the job's repo checkout, at the commits Prepare pinned, at its
+	// workspace path. The directory is there, holding the run's owner file, which
+	// stays. The call is repeated until a Prepare completes, so it accepts what an
+	// earlier one left.
+	Checkout func(ctx context.Context, job contract.Job, pins Pins) error
+	// GitTimeout bounds each git call that reads a repo's pin or contract, and
+	// GitFetchTimeout each fetch into a clone; zero leaves only the handler's
+	// context.
+	GitTimeout      time.Duration
+	GitFetchTimeout time.Duration
+	Now             func() time.Time
 	// Revision is the faro build recorded in manifests.
 	Revision contract.GitSHA
 	// Executable is the faro binary a unit runs.
@@ -155,11 +158,13 @@ type Worker struct {
 
 	mu     sync.Mutex
 	fences map[contract.UUID]*fence
+	// fetching holds, per clone, the turn of its fetches.
+	fetching map[contract.AbsPath]turn
 }
 
 // New returns a worker over its ports.
 func New(deps Dependencies) *Worker {
-	return &Worker{deps: deps, fences: map[contract.UUID]*fence{}}
+	return &Worker{deps: deps, fences: map[contract.UUID]*fence{}, fetching: map[contract.AbsPath]turn{}}
 }
 
 // Handle carries one claimed attempt of a start_job or stop_job until its run is
@@ -208,8 +213,10 @@ type handling struct {
 	// a completion, so that the unit is stopped first.
 	found    *bool
 	mustStop bool
-	// badContract marks a start whose Prepare met a repo contract it cannot apply.
-	badContract bool
+	// badContract marks a start whose Prepare met a repo contract it cannot apply,
+	// and fetchTimedOut one whose fetch outlived its time limit.
+	badContract   bool
+	fetchTimedOut bool
 }
 
 // restarted reports a later attempt of a start, which only a restarted daemon
@@ -274,12 +281,34 @@ func (v view) released() (bool, error) {
 	}
 }
 
+// turn is a mutex that a cancelled caller can give up on.
+type turn chan struct{}
+
+func newTurn() turn { return make(turn, 1) }
+
+func (t turn) lock(ctx context.Context) (unlock func(), err error) {
+	select {
+	case t <- struct{}{}:
+		return func() { <-t }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (w *Worker) fetchTurn(clone contract.AbsPath) turn {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.fetching[clone] == nil {
+		w.fetching[clone] = newTurn()
+	}
+	return w.fetching[clone]
+}
+
 // fence is the spawn mutex of one run: it orders the check and submission of the
 // run's unit against the run's stop.
 type fence struct {
-	// turn is a mutex that a cancelled caller can give up on. It guards stopped
-	// and submitted.
-	turn    chan struct{}
+	// turn guards stopped and submitted.
+	turn
 	stopped bool
 	// submitted marks a run whose unit this process submitted. Its fence is kept
 	// until the run is over: the run's stop may come after every handler has left.
@@ -294,7 +323,7 @@ func (w *Worker) enter(run contract.UUID) (*fence, func()) {
 	defer w.mu.Unlock()
 	f := w.fences[run]
 	if f == nil {
-		f = &fence{turn: make(chan struct{}, 1)}
+		f = &fence{turn: newTurn()}
 		w.fences[run] = f
 	}
 	f.users++
@@ -313,15 +342,6 @@ func (w *Worker) retire(f *fence) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	f.over = true
-}
-
-func (f *fence) lock(ctx context.Context) (unlock func(), err error) {
-	select {
-	case f.turn <- struct{}{}:
-		return func() { <-f.turn }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
 }
 
 // pause sleeps for d; it fails only when ctx ends.

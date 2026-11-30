@@ -16,4 +16,4 @@ Read-only workspaces need a checkout of pinned `origin/main` in a directory that
 A clone is as fresh as whatever last fetched it (K-42). Configured roots must name real paths. Temp dirs can nest under `server.temp_root`, so GC (step 13) has to look below it. Stale registrations stay until GC drops them. git code moves to `workspace` and `gitx` when the vault lane needs it too. The link check is not atomic against a directory swapped during a run.
 
 ## Status
-Active
+Superseded by 0020
