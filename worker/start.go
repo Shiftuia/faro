@@ -82,7 +82,9 @@ func (h *handling) start(ctx context.Context) error {
 			return nil
 		}
 		h.warn(ctx, "worker_prepare_failed", err)
-		// No unit exists, so following the run ends it as spawn_error.
+		h.badContract = errors.Is(err, errRepoContract)
+		// No unit exists, so following the run ends it: as protocol_error for a
+		// repo contract that cannot be applied, else as spawn_error.
 		return h.follow(ctx, job)
 	}
 	submitted, err := h.spawn(ctx, job)

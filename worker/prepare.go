@@ -47,10 +47,10 @@ func (h *handling) prepare(ctx context.Context, job contract.Job) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tempDir(job); err != nil {
-		return err
-	}
 	if done {
+		if _, err := tempDir(job); err != nil {
+			return err
+		}
 		return ownsWorkspace(job)
 	}
 	adapter, err := adapterFor(job)
@@ -58,6 +58,12 @@ func (h *handling) prepare(ctx context.Context, job contract.Job) error {
 		return err
 	}
 	if err := h.prepareWorkspace(ctx, job); err != nil {
+		return err
+	}
+	if err := h.chooseTempRoot(ctx, job); err != nil {
+		return err
+	}
+	if _, err := tempDir(job); err != nil {
 		return err
 	}
 	prompt, err := adapter.Prompt(ctx, job, h.w.deps.Instructions)
@@ -112,15 +118,18 @@ func (h *handling) prepareWorkspace(ctx context.Context, job contract.Job) error
 }
 
 // tempDir returns the run's temp directory, making it on first use: a short path
-// on disk under the temp root, so that Unix sockets fit, owned through a file
-// naming the run. A root out of inodes puts it in the run directory instead.
+// on disk under the run's temp root, so that Unix sockets fit, owned through a
+// file naming the run. A root out of inodes puts it in the run directory instead.
 func tempDir(job contract.Job) (string, error) {
 	id := string(job.StageRunID)
 	fallback := filepath.Join(string(job.Paths.RunDir), "tmp")
 	if owned, err := ownsTemp(fallback, id); err != nil || owned {
 		return fallback, err
 	}
-	root := string(job.Paths.TempRoot)
+	root, err := tempRoot(job)
+	if err != nil {
+		return "", err
+	}
 	if err := ownDirs(root); err != nil {
 		return "", fmt.Errorf("worker: temp root: %w", err)
 	}

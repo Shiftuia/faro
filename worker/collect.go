@@ -124,6 +124,9 @@ func (h *handling) read(
 	if err != nil {
 		return end, false, err
 	}
+	// A declaration Prepare could not apply is one more file that cannot be
+	// understood.
+	proof.corrupt = proof.corrupt || h.badContract
 	restarted := h.restarted()
 	if restarted && (h.found == nil || !*h.found) {
 		proof.result = nil

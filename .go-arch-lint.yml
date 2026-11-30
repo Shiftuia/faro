@@ -133,6 +133,8 @@ deps:
       - broker
       - contract
       - contractDecode
+    canUse:
+      - toml
   cmdFaro:
     mayDependOn:
       - adapterHostres

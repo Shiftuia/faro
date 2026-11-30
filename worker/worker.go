@@ -126,8 +126,8 @@ type Process interface {
 	Run(ctx context.Context, invocation Invocation) (InvocationResult, error)
 }
 
-// Dependencies are the ports of a worker. All are required, but Exec uses only
-// Process and Now.
+// Dependencies are the ports of a worker and its settings. All ports are
+// required, but Exec uses only Process and Now.
 type Dependencies struct {
 	State    State
 	Systemd  Systemd
@@ -139,7 +139,10 @@ type Dependencies struct {
 	// is there, holding the run's owner file, which stays. The call is repeated
 	// until a Prepare completes, so it accepts what an earlier one left.
 	Checkout func(ctx context.Context, job contract.Job) error
-	Now      func() time.Time
+	// GitTimeout bounds each git call that reads a repo's contract; zero leaves
+	// only the handler's context.
+	GitTimeout time.Duration
+	Now        func() time.Time
 	// Revision is the faro build recorded in manifests.
 	Revision contract.GitSHA
 	// Executable is the faro binary a unit runs.
@@ -205,6 +208,8 @@ type handling struct {
 	// a completion, so that the unit is stopped first.
 	found    *bool
 	mustStop bool
+	// badContract marks a start whose Prepare met a repo contract it cannot apply.
+	badContract bool
 }
 
 // restarted reports a later attempt of a start, which only a restarted daemon
