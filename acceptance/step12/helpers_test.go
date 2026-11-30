@@ -166,7 +166,11 @@ func canon(t *testing.T, raw []byte) string {
 // read expects 200 and a body that decodes against schema.
 func read(t *testing.T, h http.Handler, path, schema string) object {
 	t.Helper()
-	w := get(t, h, path, token)
+	return readOK(t, get(t, h, path, token), path, schema)
+}
+
+func readOK(t *testing.T, w *httptest.ResponseRecorder, path, schema string) object {
+	t.Helper()
 	if w.Code != http.StatusOK {
 		t.Fatalf("GET %s: got %d %s", path, w.Code, w.Body)
 	}
@@ -183,9 +187,13 @@ func read(t *testing.T, h http.Handler, path, schema string) object {
 // refuse expects a typed error reply.
 func refuse(t *testing.T, h http.Handler, path, authorization string, status int, code string) {
 	t.Helper()
-	w := getAs(t, h, path, authorization)
+	wantReadError(t, getAs(t, h, path, authorization), path, status, code)
+}
+
+func wantReadError(t *testing.T, w *httptest.ResponseRecorder, path string, status int, code string) {
+	t.Helper()
 	if w.Code != status {
-		t.Fatalf("GET %s (%q): got %d %s, want %d %s", path, authorization, w.Code, w.Body, status, code)
+		t.Fatalf("GET %s: got %d %s, want %d %s", path, w.Code, w.Body, status, code)
 	}
 	_, err := decode.Decode(schemaErrorBody, w.Body.Bytes())
 	if err != nil {
@@ -326,7 +334,6 @@ type runSeed struct {
 	failure          string
 	runningS         int
 	ended            string
-	brokerWaitedMs   any
 	retry            *contract.Timestamp
 	invs             []invSeed
 	// routed gives a live run its resolved route; terminal runs always have one.
@@ -367,10 +374,10 @@ func (f *fixture) seedRun(t *testing.T, s runSeed) {
 		ended = s.ended
 	}
 	write(t, f.db, `INSERT INTO stage_runs(id,task_id,stage,kind,attempt,created_seq,state,created_at,retry_after,started_at,ended_at,failure_class,failure_signature,
- stop_cause,result_json,result_schema,routing_key,resolved_cli,resolved_model,resolved_effort,route_source,account_id,running_s,broker_waited_ms)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+ stop_cause,result_json,result_schema,routing_key,resolved_cli,resolved_model,resolved_effort,route_source,account_id,running_s)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		id(s.n), id(s.task), s.stage, s.stage, s.attempt, seq, s.state, epoch, retry, started, ended, failure, signature,
-		cause, result, schema, routing, cli, model, effort, source, account, s.runningS, s.brokerWaitedMs)
+		cause, result, schema, routing, cli, model, effort, source, account, s.runningS)
 	hash := strings.Repeat("a", 64)
 	for i, inv := range s.invs {
 		kind := "initial"

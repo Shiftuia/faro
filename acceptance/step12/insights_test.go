@@ -41,9 +41,13 @@ func insightFixture(t *testing.T) *fixture {
 	f.task(t, f.db, 12, "running", "execute", "p2", nil, f.decl.Ref)
 	// Two invocations on a run make a join that repeats the run's row.
 	f.seedRun(t, runSeed{n: 100, task: 10, attempt: 1, stage: "execute", state: "failed", failure: "transient", runningS: 10,
-		ended: plus(time.Hour), brokerWaitedMs: 1500, invs: costs("0.1", "0.2")})
+		ended: plus(time.Hour), invs: costs("0.1", "0.2")})
 	f.seedRun(t, runSeed{n: 101, task: 10, attempt: 2, stage: "execute", state: "succeeded", runningS: 20,
-		ended: plus(2 * time.Hour), brokerWaitedMs: 500, invs: costs("0.7")})
+		ended: plus(2 * time.Hour), invs: costs("0.7")})
+	write(t, f.db, `UPDATE stage_runs SET broker_ref='{"reservation":"settled"}', broker_status='ended',
+		broker_reason='released', broker_generation=0, broker_version=2, broker_settled=1, broker_waited_ms=1500 WHERE id=?`, id(100))
+	write(t, f.db, `UPDATE stage_runs SET broker_ref='{"reservation":"unsettled"}', broker_status='held',
+		broker_generation=0, broker_version=1, broker_settled=0, broker_waited_ms=500 WHERE id=?`, id(101))
 	f.seedRun(t, runSeed{n: 110, task: 11, attempt: 1, stage: "execute", state: "failed", failure: "limit", runningS: 30, ended: plus(3 * time.Hour)})
 	f.seedRun(t, runSeed{n: 111, task: 11, attempt: 1, stage: "deliver", state: "succeeded", runningS: 5, ended: plus(3 * time.Hour)})
 	f.seedRun(t, runSeed{n: 120, task: 12, attempt: 1, stage: "execute", state: "failed", failure: "transient", runningS: 999,
@@ -101,10 +105,9 @@ func TestInsightCost(t *testing.T) {
 	want(t, deliver["usage"], nil)
 }
 
-// TestInsightTime pins AC-6: run time as nearest-rank percentiles (the
-// ceil(p*n)-th smallest), broker wait summed over runs (null when no run has
-// one), and every claim or admit decision counted once whatever the number of
-// invocations of its run.
+// TestInsightTime pins AC-6: every ended run contributes to the
+// nearest-rank percentiles, only settled broker waits contribute to the wait
+// sum, and each decision counts once regardless of invocation count.
 func TestInsightTime(t *testing.T) {
 	h := insightFixture(t).reads(at(plus(72 * time.Hour)))
 	doc := read(t, h, insightPath("time", windowFrom, windowTo), schemaInsight)
@@ -117,7 +120,7 @@ func TestInsightTime(t *testing.T) {
 	want(t, integer(t, exec["running_s_p90"]), 30)
 	want(t, integer(t, exec["waited_s"]), 110)
 	want(t, encoded(t, exec["wait"]), encoded(t, object{"paused_s": 10, "retry_backoff_s": 25, "contention_s": 75}))
-	want(t, integer(t, exec["broker_waited_ms"]), 2000)
+	want(t, integer(t, exec["broker_waited_ms"]), 1500)
 	want(t, exec["usage"], nil)
 
 	deliver := rowFor(t, doc, "research", "deliver", nil)
@@ -211,6 +214,7 @@ func TestInsightRejectsBadQueries(t *testing.T) {
 		"", "from=" + windowFrom, "to=" + windowTo, "from=yesterday&to=" + windowTo, "from=" + windowFrom + "&to=tomorrow",
 		"from=2026-11-26&to=2026-11-27", "from=" + windowTo + "&to=" + windowFrom, "from=&to=",
 		"from=" + windowFrom + "&to=" + windowTo + "&limit=5", "from=" + windowFrom + "&from=" + windowFrom + "&to=" + windowTo,
+		"from=" + windowFrom + "&to=" + windowTo + "&from=%ZZ",
 	} {
 		t.Run(q, func(t *testing.T) {
 			refuse(t, h, base+q, "Bearer "+token, http.StatusUnprocessableEntity, "schema_invalid")

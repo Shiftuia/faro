@@ -7,8 +7,6 @@ import (
 	"runtime"
 	"testing"
 	"time"
-
-	"github.com/Shiftuia/faro/contract/decode"
 )
 
 // TestExactDecimalSums pins AC-7: costs are added as exact decimals in Go
@@ -94,13 +92,49 @@ func TestTotalsRunningOnce(t *testing.T) {
 	want(t, integer(t, o["totals"].(object)["running_s"]), 3)
 }
 
-// bigExponents are literals a naive adder would expand into gigabytes. The
-// marker is a fragment of the literal that any honest rendering keeps.
-var bigExponents = []struct{ literal, marker string }{
-	{"1e999999999", "999999999"},
-	{"9e-999999999", "999999999"},
-	{"1.5e+99999999", "99999999"},
-	{"5E99999999999", ""},
+// TestDecimalExponentAndCarry pins AC-7 and X-18: valid exponent magnitudes
+// are independent of zero padding, and only the final sum needs to fit on
+// the wire. The same stored costs feed the worker's stage-run reader.
+// INV-8
+func TestDecimalExponentAndCarry(t *testing.T) {
+	carry := costs("1e33", "1", "9e32", "99999999999999999999999999999999")
+	for _, c := range []struct {
+		name, total string
+		runs        [][]invSeed
+		first       string
+	}{
+		{"zero-padded exponent", "10.5", [][]invSeed{costs("1e0000001", "0.5")}, "10.5"},
+		{"positive bound", "3e1000", [][]invSeed{costs("1e1000", "2e1000")}, "3e1000"},
+		{"negative bound", "3e-1000", [][]invSeed{costs("1e-1000", "2e-1000")}, "3e-1000"},
+		{"carry within a run", "2e33", [][]invSeed{carry}, "2e33"},
+		{"carry across runs", "2e33", [][]invSeed{carry[:1], carry[1:2], carry[2:3], carry[3:]}, "1e33"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := setup(t)
+			task, runs := f.costTask(t, 10, make([]int, len(c.runs)), c.runs...)
+			h := f.reads(at(minute))
+			t.Run("stage run", func(t *testing.T) {
+				doc := read(t, h, "/v1/stage-runs/"+string(runs[0]), schemaStageRun)
+				wantCost(t, doc["usage"].(object)["cost_usd"], c.first)
+			})
+			t.Run("worker read", func(t *testing.T) {
+				run, err := f.engine(at(minute)).StageRun(t.Context(), runs[0])
+				must(t, err)
+				if run.Usage == nil || run.Usage.CostUSD == nil {
+					t.Fatal("missing cost in run usage")
+				}
+				wantCost(t, json.Number(*run.Usage.CostUSD), c.first)
+			})
+			t.Run("task", func(t *testing.T) {
+				doc := read(t, h, "/v1/tasks/"+string(task), schemaTask)
+				wantCost(t, doc["totals"].(object)["usage"].(object)["cost_usd"], c.total)
+			})
+			t.Run("insight", func(t *testing.T) {
+				doc := read(t, h, insightPath("cost", windowFrom, windowTo), schemaInsight)
+				wantCost(t, rowFor(t, doc, "research", "execute", nil)["usage"].(object)["cost_usd"], c.total)
+			})
+		})
+	}
 }
 
 // readGuarded serves one GET under a watchdog and an allocation budget.
@@ -125,21 +159,13 @@ func readGuarded(t *testing.T, h http.Handler, path string) *httptest.ResponseRe
 
 // wantLiteralOrRefusal accepts the two honest outcomes for a sum that is one
 // huge literal: the literal itself, or a typed internal error.
-func wantLiteralOrRefusal(t *testing.T, w *httptest.ResponseRecorder, literal string, cost func(object) any) {
+func wantLiteralOrRefusal(t *testing.T, w *httptest.ResponseRecorder, path, schema, literal string, cost func(object) any) {
 	t.Helper()
-	switch w.Code {
-	case http.StatusInternalServerError:
-		_, err := decode.Decode(schemaErrorBody, w.Body.Bytes())
-		must(t, err)
-		want(t, numbers(t, w.Body.Bytes()).(object)["code"], any("internal"))
-	case http.StatusOK:
-		n, ok := cost(numbers(t, w.Body.Bytes()).(object)).(json.Number)
-		if !ok || string(n) != literal {
-			t.Fatalf("served cost %v for the sole cost %s", cost(numbers(t, w.Body.Bytes()).(object)), literal)
-		}
-	default:
-		t.Fatalf("status %d: %s", w.Code, w.Body)
+	if w.Code != http.StatusOK {
+		wantReadError(t, w, path, http.StatusInternalServerError, "internal")
+		return
 	}
+	want(t, cost(readOK(t, w, path, schema)), any(json.Number(literal)))
 }
 
 // TestHugeExponentCost pins AC-7 and X-18: a 32-character literal with a huge
@@ -150,35 +176,49 @@ func wantLiteralOrRefusal(t *testing.T, w *httptest.ResponseRecorder, literal st
 // task without such a literal reads normally beside them.
 // INV-3
 func TestHugeExponentCost(t *testing.T) {
-	for _, literal := range []string{"1e999999999", "9e-999999999", "1.5e+99999999", "5E99999999999", "1e1001", "1e-1001"} {
+	const maxWidth = "1e999999999999999999999999999999"
+	want(t, len(maxWidth), 32)
+	for _, literal := range []string{maxWidth, "1e999999999", "9e-999999999", "1.5e+99999999", "5E99999999999", "1e1001", "1e-1001"} {
 		t.Run(literal, func(t *testing.T) {
 			f := setup(t)
 			ordinary, _ := f.costTask(t, 10, []int{5}, costs("0.5"))
 			sole, soleRuns := f.costTask(t, 20, []int{5}, costs(literal))
-			mixed, mixedRuns := f.costTask(t, 30, []int{5, 5}, costs(literal), costs("0.1"))
+			mixed, mixedRuns := f.costTask(t, 30, []int{5}, costs(literal, "0.1"))
 			h := f.reads(at(minute))
 
 			runCost := func(o object) any { return o["usage"].(object)["cost_usd"] }
 			totalCost := func(o object) any { return o["totals"].(object)["usage"].(object)["cost_usd"] }
-			wantLiteralOrRefusal(t, readGuarded(t, h, "/v1/tasks/"+string(sole)), literal, totalCost)
-			wantLiteralOrRefusal(t, readGuarded(t, h, "/v1/stage-runs/"+string(soleRuns[0])), literal, runCost)
+			taskPath := "/v1/tasks/" + string(sole)
+			runPath := "/v1/stage-runs/" + string(soleRuns[0])
+			wantLiteralOrRefusal(t, readGuarded(t, h, taskPath), taskPath, schemaTask, literal, totalCost)
+			wantLiteralOrRefusal(t, readGuarded(t, h, runPath), runPath, schemaStageRun, literal, runCost)
 
-			for _, p := range []string{"/v1/tasks/" + string(mixed), "/v1/stage-runs/" + string(mixedRuns[0])} {
-				if p[len(p)-36:] == string(mixedRuns[0]) {
-					// The run holding only the huge literal is the sole case again.
-					wantLiteralOrRefusal(t, readGuarded(t, h, p), literal, runCost)
-					continue
-				}
-				w := readGuarded(t, h, p)
-				want(t, w.Code, http.StatusInternalServerError)
+			for _, path := range []string{
+				"/v1/tasks/" + string(mixed),
+				"/v1/stage-runs/" + string(mixedRuns[0]),
+				insightPath("cost", windowFrom, windowTo),
+			} {
+				wantReadError(t, readGuarded(t, h, path), path, http.StatusInternalServerError, "internal")
 			}
-			// The insight sums the huge literal with the ordinary costs of the same group.
-			w := readGuarded(t, h, insightPath("cost", windowFrom, windowTo))
-			want(t, w.Code, http.StatusInternalServerError)
 
 			read(t, h, "/v1/tasks/"+string(ordinary), schemaTask)
 			read(t, h, "/v1/tasks", schemaTaskList)
 			read(t, h, "/v1/queue", schemaQueue)
 		})
+	}
+}
+
+// TestUnrepresentableDecimalSum pins AC-7: individually valid costs can
+// produce a final sum wider than the wire format, which must fail closed.
+func TestUnrepresentableDecimalSum(t *testing.T) {
+	f := setup(t)
+	task, runs := f.costTask(t, 10, []int{5, 5}, costs("1e1000"), costs("0.1"))
+	h := f.reads(at(minute))
+	for i, literal := range []string{"1e1000", "0.1"} {
+		doc := read(t, h, "/v1/stage-runs/"+string(runs[i]), schemaStageRun)
+		wantCost(t, doc["usage"].(object)["cost_usd"], literal)
+	}
+	for _, path := range []string{"/v1/tasks/" + string(task), insightPath("cost", windowFrom, windowTo)} {
+		refuse(t, h, path, "Bearer "+token, http.StatusInternalServerError, "internal")
 	}
 }

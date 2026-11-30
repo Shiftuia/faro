@@ -1,11 +1,14 @@
 package step12_test
 
 import (
+	"database/sql"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Shiftuia/faro/contract"
+	"modernc.org/sqlite"
 )
 
 // readPaths lists every read route with the schema its 200 body decodes as.
@@ -20,6 +23,65 @@ func readPaths(task, run contract.UUID) []struct{ path, schema string } {
 		{"/v1/insights/time?from=2026-11-26T00:00:00Z&to=2026-11-27T00:00:00Z", schemaInsight},
 		{"/v1/insights/failure_rate?from=2026-11-26T00:00:00Z&to=2026-11-27T00:00:00Z", schemaInsight},
 		{"/v1/health", schemaHealth},
+	}
+}
+
+// TestQueueSnapshotAcrossPeerCommit pins AC-1: a commit between
+// SELECTs becomes visible together in the next request.
+// INV-10
+func TestQueueSnapshotAcrossPeerCommit(t *testing.T) {
+	f := setup(t)
+	f.task(t, f.db, 10, "queued", "", "p2", nil, f.decl.Ref)
+	operatorSwitch(t, f.db, 50, "pause", 1, epoch, nil)
+	h := f.reads(at(minute))
+	before := read(t, h, "/v1/queue", schemaQueue)
+
+	tx, err := f.peer.BeginTx(t.Context(), nil)
+	must(t, err)
+	defer func() { _ = tx.Rollback() }()
+	f.task(t, tx, 11, "queued", "", "p1", nil, f.decl.Ref)
+	operatorSwitch(t, tx, 51, "pause", 0, minute, nil)
+
+	var selects atomic.Int32
+	var committed bool
+	var commitErr error
+	atSelect := func(action sqlite.AuthorizerActionCode, _, _, _, _ string) sqlite.AuthorizerReturnCode {
+		// SQLite authorizes a SELECT as it prepares it. The first query is
+		// consumed before the second is prepared, so the snapshot is open.
+		if action == sqlite.AuthSelect && selects.Add(1) == 2 {
+			commitErr = tx.Commit()
+			committed = true
+		}
+		return sqlite.AuthorizerOK
+	}
+	watchQueueSelects(t, f.reader, atSelect)
+	during := read(t, h, "/v1/queue", schemaQueue)
+	want(t, committed, true)
+	must(t, commitErr)
+	want(t, encoded(t, during), encoded(t, before))
+
+	after := read(t, h, "/v1/queue", schemaQueue)
+	tasks := list(t, after["tasks"])
+	want(t, len(tasks), 2)
+	for i, n := range []int{11, 10} {
+		row := tasks[i].(object)
+		want(t, row["task"].(object)["id"], any(id(n)))
+		want(t, encoded(t, row["waits"]), "[]")
+	}
+}
+
+func watchQueueSelects(t *testing.T, db *sql.DB, watch func(sqlite.AuthorizerActionCode, string, string, string, string) sqlite.AuthorizerReturnCode) {
+	t.Helper()
+	// Allow a query that escapes the transaction to execute on a second
+	// connection so its view of the newer rows can reach the assertion.
+	db.SetMaxOpenConns(2)
+	for range 2 {
+		conn, err := db.Conn(t.Context())
+		must(t, err)
+		defer func() { _ = conn.Close() }()
+		must(t, conn.Raw(func(raw any) error {
+			return raw.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(watch)
+		}))
 	}
 }
 

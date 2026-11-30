@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/Shiftuia/faro/cli"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/contract/decode"
 )
 
 // seen is one request the CLI made.
@@ -218,4 +220,60 @@ func TestCLITransportFailure(t *testing.T) {
 	want(t, err2 != "", true)
 }
 
-var _ contract.UUID
+// TestCLIRefusesRedirect pins AC-11: even a redirect to a valid read
+// document must fail after the first GET.
+func TestCLIRefusesRedirect(t *testing.T) {
+	const page = `{"schema":"faro.api.v1.events_page","items":[],"last_seq":null}`
+	_, err := decode.Decode(schemaEvents, []byte(page))
+	must(t, err)
+	l := &loopback{h: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/events" {
+			http.Redirect(w, r, "/redirected", http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, page)
+	})}
+	status, out, errOut := run(t, l, token, "events")
+	if len(l.seen) != 1 || status != 1 || out != "" || errOut == "" {
+		t.Fatalf("redirect: got %d GETs, exit %d, %d stdout bytes, %d stderr bytes; want one GET and an error", len(l.seen), status, len(out), len(errOut))
+	}
+	want(t, l.seen[0], seen{method: http.MethodGet, path: "/v1/events", authorization: "Bearer " + token})
+	want(t, strings.Contains(errOut, token), false)
+}
+
+// TestCLIAcceptsLargeEventsPage pins AC-11: a valid page at the 500-row
+// limit can exceed 1 MiB when the broker's opaque references are large.
+func TestCLIAcceptsLargeEventsPage(t *testing.T) {
+	record := example[contract.EventRecord](t, "event.broker-event-imported")
+	brokerEvent := record.Payload["event"].(object)
+	brokerEvent["broker_ref"].(object)["detail"] = strings.Repeat("x", 2300)
+	const pageSize = 500
+	items := make([]json.RawMessage, 0, pageSize)
+	for n := 1; n <= pageSize; n++ {
+		record.ID, record.Seq = contract.UUID(id(n)), contract.Seq(n)
+		brokerEvent["event_id"], brokerEvent["seq"] = id(1000+n), n
+		key := contract.IdempotencyKey("broker:thinkcentre:" + id(1000+n))
+		record.IdempotencyKey = &key
+		raw := json.RawMessage(encoded(t, record))
+		_, err := decode.Decode("faro/event.v1", raw)
+		must(t, err)
+		items = append(items, raw)
+	}
+	body := encoded(t, object{"schema": "faro.api.v1.events_page", "items": items, "last_seq": pageSize})
+	want(t, len(body) > 1<<20, true)
+	l := &loopback{h: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		_, _ = io.WriteString(w, body)
+	})}
+	status, out, errOut := run(t, l, token, "events", "--limit", "500")
+	want(t, len(l.seen), 1)
+	want(t, l.seen[0], seen{method: http.MethodGet, path: "/v1/events", query: "limit=500", authorization: "Bearer " + token})
+	if status != 0 || errOut != "" {
+		t.Fatalf("CLI rejected a valid %d-byte page: exit %d, stderr %q", len(body), status, errOut)
+	}
+	if canon(t, []byte(out)) != canon(t, []byte(body)) {
+		t.Fatalf("stdout differs from the %d-byte events page", len(body))
+	}
+}

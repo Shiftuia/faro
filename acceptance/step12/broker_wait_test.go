@@ -2,6 +2,7 @@ package step12_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
@@ -63,6 +64,7 @@ func TestBrokerWaitMatchesReservation(t *testing.T) {
 	otherRun := contract.UUID(id(777))
 
 	sample := map[string]any{"position": 2, "ahead": []any{"x"}, "eta_s": nil, "nested": object{"a": []any{1, "b", nil}}}
+	equivalent := " \n" + strings.Replace(string(ref), `"reservation"`, `"\u0072eservation"`, 1) + "\t"
 	cases := []struct {
 		name    string
 		samples map[contract.UUID]api.BrokerSample
@@ -70,10 +72,14 @@ func TestBrokerWaitMatchesReservation(t *testing.T) {
 	}{
 		{"none", nil, false},
 		{"matching", map[contract.UUID]api.BrokerSample{run: {Run: run, Ref: ref, Wait: sample}}, true},
+		{"equivalent JSON", map[contract.UUID]api.BrokerSample{run: {Run: run, Ref: contract.BrokerRef(equivalent), Wait: sample}}, true},
 		{"other run only", map[contract.UUID]api.BrokerSample{otherRun: {Run: otherRun, Ref: ref, Wait: sample}}, false},
 		{"sample names another run", map[contract.UUID]api.BrokerSample{run: {Run: otherRun, Ref: ref, Wait: sample}}, false},
 		{"stale reservation", map[contract.UUID]api.BrokerSample{run: {Run: run, Ref: contract.BrokerRef(`{"reservation":["ticket-0",false,{}]}`), Wait: sample}}, false},
 		{"empty reference", map[contract.UUID]api.BrokerSample{run: {Run: run, Ref: nil, Wait: sample}}, false},
+		{"malformed reference", map[contract.UUID]api.BrokerSample{run: {Run: run, Ref: ref[:len(ref)-1], Wait: sample}}, false},
+		{"trailing garbage in reference", map[contract.UUID]api.BrokerSample{run: {Run: run, Ref: contract.BrokerRef(string(ref) + " garbage"), Wait: sample}}, false},
+		{"second JSON value in reference", map[contract.UUID]api.BrokerSample{run: {Run: run, Ref: contract.BrokerRef(string(ref) + " {}"), Wait: sample}}, false},
 		{"empty wait", map[contract.UUID]api.BrokerSample{run: {Run: run, Ref: ref, Wait: nil}}, false},
 	}
 	for _, c := range cases {

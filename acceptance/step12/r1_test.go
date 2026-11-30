@@ -6,6 +6,7 @@ import (
 
 	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/engine"
 )
 
 func sameInstant(t *testing.T, got any, expected time.Time) {
@@ -25,8 +26,14 @@ func sameInstant(t *testing.T, got any, expected time.Time) {
 // API: after a limit failure attempt 2 waits with retry_after = resets_at and
 // the queue and the task say retry_backoff until then; a cancel stops that run
 // at once with no command, the task is cancelled and leaves the queue; and
-// when retry_after passes nothing is admitted.
+// at retry_after only the uncancelled control admits its retry.
 func TestR1CancelDuringLimitBackoff(t *testing.T) {
+	t.Run("cancelled", func(t *testing.T) { exerciseLimitBackoff(t, true) })
+	t.Run("uncancelled control", func(t *testing.T) { exerciseLimitBackoff(t, false) })
+}
+
+func exerciseLimitBackoff(t *testing.T, cancelRetry bool) {
+	t.Helper()
 	cfg := brokerConfig(t, example[contract.Config](t, "config.example"), "fake")
 	f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": file(t, "../../config/work-types/research.json")})
 	now := instant(epoch)
@@ -36,18 +43,7 @@ func TestR1CancelDuringLimitBackoff(t *testing.T) {
 	h := f.reads(clock)
 	resets := instant(epoch).Add(5 * time.Hour)
 
-	task := submit(t, writes, "r1-limit")
-	must(t, e.Schedule(t.Context()))
-	run1, cmd, session := claimedJob(t, f, task)
-	_, err := e.ClaimCommandAttempt(t.Context(), string(cmd), 0, epoch)
-	must(t, err)
-	must(t, e.ReconcileCapacity(t.Context()))
-	must(t, e.Submit(t.Context(), startedReport(t, f, task, run1, cmd, session)))
-	now = instant(minute)
-	must(t, e.Submit(t.Context(), limitEnd(t, task, run1, cmd, session, resets.Format(time.RFC3339Nano))))
-	must(t, e.ReconcileCapacity(t.Context()))
-
-	// Attempt 2 exists, waiting, with the retry time of the limit.
+	task, run1 := enterLimitBackoff(t, f, e, &now, resets)
 	run2 := scalar[contract.UUID](t, f.peer, "SELECT id FROM stage_runs WHERE task_id=? AND attempt=2", task)
 	detail := read(t, h, "/v1/tasks/"+string(task), schemaTask)
 	want(t, detail["task"].(object)["state"], any("running"))
@@ -67,39 +63,66 @@ func TestR1CancelDuringLimitBackoff(t *testing.T) {
 	want(t, queued["state"], any("waiting"))
 	want(t, integer(t, queued["running_s"]), 0)
 	// Nothing is admitted before retry_after, however often the engine looks.
-	now = instant(epoch).Add(time.Hour)
+	now = resets.Add(-time.Nanosecond)
 	must(t, e.Schedule(t.Context()))
 	want(t, scalar[string](t, f.peer, "SELECT state FROM stage_runs WHERE id=?", run2), "waiting")
 
 	commands := total(t, f, "outbox")
-	cancel(t, writes, task, "r1-cancel")
-	must(t, e.Schedule(t.Context()))
+	if cancelRetry {
+		cancel(t, writes, task, "r1-cancel")
+		want(t, total(t, f, "outbox"), commands)
+		want(t, scalar[string](t, f.peer, "SELECT state FROM tasks WHERE id=?", task), "cancelled")
+		want(t, scalar[string](t, f.peer, "SELECT state||'/'||stop_cause FROM stage_runs WHERE id=?", run2), "stopped/cancel")
+		detail = read(t, h, "/v1/tasks/"+string(task), schemaTask)
+		want(t, detail["task"].(object)["state"], any("cancelled"))
+		want(t, detail["task"].(object)["outcome"].(object)["code"], any("cancelled"))
+		second = find(t, detail["stage_runs"], "id", string(run2))
+		want(t, second["state"], any("stopped"))
+		want(t, second["stop_cause"], any("cancel"))
+		want(t, encoded(t, detail["waits"]), "[]")
+		q := read(t, h, "/v1/queue", schemaQueue)
+		want(t, encoded(t, q["tasks"]), "[]")
+		want(t, encoded(t, q["stage_runs"]), "[]")
+		cancelled := read(t, h, "/v1/tasks?state=cancelled", schemaTaskList)
+		want(t, len(summaries(t, cancelled)), 1)
+	}
 
-	want(t, total(t, f, "outbox"), commands) // the cancel of a waiting run sends no command
-	detail = read(t, h, "/v1/tasks/"+string(task), schemaTask)
-	want(t, detail["task"].(object)["state"], any("cancelled"))
-	want(t, detail["task"].(object)["outcome"].(object)["code"], any("cancelled"))
-	second = find(t, detail["stage_runs"], "id", string(run2))
-	want(t, second["state"], any("stopped"))
-	want(t, second["stop_cause"], any("cancel"))
-	want(t, encoded(t, detail["waits"]), "[]")
-	q := read(t, h, "/v1/queue", schemaQueue)
-	want(t, encoded(t, q["tasks"]), "[]")
-	want(t, encoded(t, q["stage_runs"]), "[]")
-	cancelled := read(t, h, "/v1/tasks?state=cancelled", schemaTaskList)
-	want(t, len(summaries(t, cancelled)), 1)
-
-	// retry_after passes: still nothing is admitted or started for the task.
-	now = resets.Add(time.Hour)
+	now = resets
 	must(t, e.Schedule(t.Context()))
-	want(t, total(t, f, "outbox"), commands)
-	want(t, scalar[int](t, f.peer, "SELECT count(*) FROM events WHERE kind='stage_run.admitted' AND stage_run_id=?", run2), 0)
 	want(t, scalar[int](t, f.peer, "SELECT count(*) FROM stage_runs WHERE task_id=?", task), 2)
+	starts := scalar[int](t, f.peer, "SELECT count(*) FROM outbox WHERE kind='start_job' AND stage_run_id=?", run2)
 	events := read(t, h, "/v1/events?task="+string(task), schemaEvents)
+	var admissions []object
 	for _, it := range list(t, events["items"]) {
-		if it.(object)["kind"] == "stage_run.admitted" && it.(object)["stage_run_id"] == any(string(run2)) {
-			t.Fatalf("the cancelled attempt 2 was admitted: %v", it)
+		event := it.(object)
+		if event["kind"] == "stage_run.admitted" && event["stage_run_id"] == any(string(run2)) {
+			admissions = append(admissions, event)
 		}
 	}
-	want(t, read(t, h, "/v1/tasks/"+string(task), schemaTask)["task"].(object)["state"], any("cancelled"))
+	if cancelRetry {
+		want(t, total(t, f, "outbox"), commands)
+		want(t, starts, 0)
+		want(t, len(admissions), 0)
+		want(t, read(t, h, "/v1/tasks/"+string(task), schemaTask)["task"].(object)["state"], any("cancelled"))
+	} else {
+		want(t, starts, 1)
+		want(t, len(admissions), 1)
+		sameInstant(t, admissions[0]["ts"], resets)
+		want(t, read(t, h, "/v1/stage-runs/"+string(run2), schemaStageRun)["state"], any("starting"))
+	}
+}
+
+func enterLimitBackoff(t *testing.T, f *fixture, e *engine.Engine, now *time.Time, resets time.Time) (task, run contract.UUID) {
+	t.Helper()
+	task = submit(t, f.writes(e), "r1-limit")
+	must(t, e.Schedule(t.Context()))
+	run, cmd, session := claimedJob(t, f, task)
+	_, err := e.ClaimCommandAttempt(t.Context(), string(cmd), 0, epoch)
+	must(t, err)
+	must(t, e.ReconcileCapacity(t.Context()))
+	must(t, e.Submit(t.Context(), startedReport(t, f, task, run, cmd, session)))
+	*now = instant(minute)
+	must(t, e.Submit(t.Context(), limitEnd(t, task, run, cmd, session, resets.Format(time.RFC3339Nano))))
+	must(t, e.ReconcileCapacity(t.Context()))
+	return task, run
 }

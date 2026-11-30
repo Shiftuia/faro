@@ -3,9 +3,8 @@ package step12_test
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
-
-	"github.com/Shiftuia/faro/contract"
 )
 
 func summaries(t *testing.T, page object) []object {
@@ -38,8 +37,8 @@ func listFixture(t *testing.T) *fixture {
 	return f
 }
 
-// TestTaskListKeyset pins AC-2: newest first by the writer's seq, a default of
-// 100, `limit` and `before_seq` paging with `next_before_seq` set only while
+// TestTaskListKeyset pins AC-2: newest first by the writer's seq, with
+// `limit` and `before_seq` paging and `next_before_seq` set only while
 // more rows remain, and a cursor that new tasks never shift.
 func TestTaskListKeyset(t *testing.T) {
 	f := listFixture(t)
@@ -97,6 +96,48 @@ func TestTaskListKeyset(t *testing.T) {
 	want(t, empty["next_before_seq"], nil)
 }
 
+// TestTaskListPageLimits pins AC-2 over more rows than fit on either page.
+func TestTaskListPageLimits(t *testing.T) {
+	f := setup(t)
+	tx, err := f.db.BeginTx(t.Context(), nil)
+	must(t, err)
+	defer func() { _ = tx.Rollback() }()
+	for n := 1; n <= 501; n++ {
+		f.task(t, tx, n+10, "queued", "", "p2", nil, f.decl.Ref)
+	}
+	must(t, tx.Commit())
+	h := f.reads(at(minute))
+	for _, c := range []struct {
+		name, query string
+		limit       int
+	}{
+		{"default", "", 100},
+		{"maximum", "&limit=500", 500},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			first := read(t, h, "/v1/tasks"+questionMark(strings.TrimPrefix(c.query, "&")), schemaTaskList)
+			items := summaries(t, first)
+			want(t, len(items), c.limit)
+			for i, row := range items {
+				want(t, row["id"], any(id(511-i)))
+			}
+			cursor := integer(t, first["next_before_seq"])
+			want(t, cursor, integer(t, items[c.limit-1]["seq"]))
+			next := read(t, h, "/v1/tasks?before_seq="+strconv.Itoa(cursor)+c.query, schemaTaskList)
+			items = summaries(t, next)
+			want(t, len(items), min(c.limit, 501-c.limit))
+			for i, row := range items {
+				want(t, row["id"], any(id(511-c.limit-i)))
+			}
+			if c.limit == 500 {
+				want(t, next["next_before_seq"], nil)
+			} else {
+				want(t, next["next_before_seq"], items[len(items)-1]["seq"])
+			}
+		})
+	}
+}
+
 // TestTaskListFilterAndGate pins AC-2: `state` filters, and a task behind an
 // open gate carries that gate's id and kind.
 func TestTaskListFilterAndGate(t *testing.T) {
@@ -129,7 +170,8 @@ func TestTaskListRejectsBadQueries(t *testing.T) {
 	h := f.reads(at(minute))
 	for _, q := range []string{
 		"state=bogus", "state=", "limit=0", "limit=501", "limit=-1", "limit=abc", "limit=", "limit=1.5",
-		"before_seq=0", "before_seq=-3", "before_seq=abc", "offset=1", "limit=2&limit=3", "state=queued&state=done", "page=2",
+		"before_seq=0", "before_seq=-3", "before_seq=abc", "before_seq=9223372036854775808",
+		"limit=%ZZ", "limit=1&st%ZZate=queued", "offset=1", "limit=2&limit=3", "state=queued&state=done", "page=2",
 	} {
 		t.Run(q, func(t *testing.T) {
 			refuse(t, h, "/v1/tasks?"+q, "Bearer "+token, http.StatusUnprocessableEntity, "schema_invalid")
@@ -137,7 +179,5 @@ func TestTaskListRejectsBadQueries(t *testing.T) {
 	}
 	// The bounds themselves are fine.
 	read(t, h, "/v1/tasks?limit=1", schemaTaskList)
-	read(t, h, "/v1/tasks?limit=500", schemaTaskList)
+	read(t, h, "/v1/tasks?limit=500&before_seq=9223372036854775807", schemaTaskList)
 }
-
-var _ = contract.UUID("")

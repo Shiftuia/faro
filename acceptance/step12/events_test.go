@@ -3,6 +3,7 @@ package step12_test
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/Shiftuia/faro/contract"
@@ -98,21 +99,49 @@ func TestEventsSinceTaskLimit(t *testing.T) {
 	want(t, encoded(t, none["items"]), "[]")
 }
 
-// TestEventsDefaultLimit pins AC-5: with no limit a page holds at most 100
-// events and the `limit` maximum is 500.
-func TestEventsDefaultLimit(t *testing.T) {
+// TestEventsPageLimits pins AC-5: the default and maximum limits both leave
+// events for a subsequent page, which begins immediately after last_seq.
+func TestEventsPageLimits(t *testing.T) {
 	f := setup(t)
 	imported := example[contract.EventRecord](t, "event.broker-event-imported").Payload
-	for i := 0; i < 130; i++ {
-		write(t, f.db, "INSERT INTO events(id,ts,kind,actor_kind,actor_id,payload_json) VALUES(?,?,'broker.event_imported','system','faro',?)",
-			id(5000+i), epoch, encoded(t, imported))
+	tx, err := f.db.BeginTx(t.Context(), nil)
+	must(t, err)
+	defer func() { _ = tx.Rollback() }()
+	payload := encoded(t, imported)
+	for i := 0; i < 500; i++ {
+		write(t, tx, "INSERT INTO events(id,ts,kind,actor_kind,actor_id,payload_json) VALUES(?,?,'broker.event_imported','system','faro',?)",
+			id(5000+i), epoch, payload)
 	}
+	must(t, tx.Commit())
 	h := f.reads(at(minute))
-	total := 131 // the configuration event of the fixture
-	for path, n := range map[string]int{"/v1/events": 100, "/v1/events?limit=500": total, "/v1/events?limit=1": 1} {
-		page := read(t, h, path, schemaEvents)
-		want(t, len(list(t, page["items"])), n)
+	for _, c := range []struct {
+		name, query string
+		limit       int
+	}{
+		{"default", "", 100},
+		{"maximum", "&limit=500", 500},
+		{"minimum", "&limit=1", 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			first := read(t, h, "/v1/events"+questionMark(strings.TrimPrefix(c.query, "&")), schemaEvents)
+			got := eventSeqs(t, first)
+			want(t, len(got), c.limit)
+			for i, seq := range got {
+				want(t, seq, i+1)
+			}
+			cursor := integer(t, first["last_seq"])
+			want(t, cursor, c.limit)
+			next := read(t, h, "/v1/events?since="+strconv.Itoa(cursor)+c.query, schemaEvents)
+			got = eventSeqs(t, next)
+			want(t, len(got), min(c.limit, 501-c.limit))
+			for i, seq := range got {
+				want(t, seq, cursor+i+1)
+			}
+			want(t, integer(t, next["last_seq"]), cursor+len(got))
+		})
 	}
+	end := read(t, h, "/v1/events?since=9223372036854775807", schemaEvents)
+	want(t, len(eventSeqs(t, end)), 0)
 }
 
 // TestEventsRejectsBadQueries pins AC-5: a malformed `since`, `task` or
@@ -121,7 +150,8 @@ func TestEventsDefaultLimit(t *testing.T) {
 func TestEventsRejectsBadQueries(t *testing.T) {
 	h := setup(t).reads(at(minute))
 	for _, q := range []string{
-		"since=-1", "since=abc", "since=", "since=1&since=2", "task=not-a-task", "task=", "limit=0", "limit=501", "limit=x",
+		"since=-1", "since=abc", "since=", "since=1&since=2", "since=9223372036854775808", "since=%ZZ",
+		"task=not-a-task", "task=0193a1b2-0000-4000-8000-00000000000a", "task=", "limit=0", "limit=501", "limit=x",
 		"before_seq=3", "state=queued",
 	} {
 		t.Run(q, func(t *testing.T) {
