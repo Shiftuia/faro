@@ -138,6 +138,7 @@ func (h *handling) read(
 	// understood.
 	proof.corrupt = proof.corrupt || h.badContract
 	proof.fetchTimedOut = h.fetchTimedOut
+	h.w.refreshTranscript(job, proof.exit)
 	end, refused, err = conclude(proof, record, unit, restarted)
 	if err == nil && !reportable(end) {
 		// The payload's records would make a report the writer cannot read.
@@ -145,6 +146,16 @@ func (h *handling) read(
 		end, refused, err = conclude(proof, record, unit, restarted)
 	}
 	return end, refused, err
+}
+
+// refreshTranscript replaces the payload's pointer at the CLI's own record,
+// taken when its process ended, by what the runner reads there at collection.
+func (w *Worker) refreshTranscript(job contract.Job, exit *exitRecord) {
+	keeper, ok := w.deps.Process.(TranscriptKeeper)
+	if !ok || job.Spec.Agent == nil || exit == nil || exit.Transcript == nil {
+		return
+	}
+	exit.Transcript = keeper.Transcript(job, *exit.Transcript)
 }
 
 // reportable reports whether an end satisfies the contract of its report.
@@ -214,11 +225,14 @@ func conclude(
 	restarted bool,
 ) (end contract.EventPayloadStageRunEnded, refused bool, err error) {
 	end.Invocations = []contract.Invocation{}
-	if proof.exit != nil && proof.exit.Invocations != nil {
-		end.Invocations = proof.exit.Invocations
+	if proof.exit != nil {
+		if proof.exit.Invocations != nil {
+			end.Invocations = proof.exit.Invocations
+		}
+		end.Transcript = proof.exit.Transcript
 	}
 	if end.RunningS, err = runningSeconds(end.Invocations); err != nil {
-		proof.corrupt, end.Invocations = true, []contract.Invocation{}
+		proof.corrupt, end.Invocations, end.Transcript = true, []contract.Invocation{}, nil
 	}
 	var cancelled, lost bool
 	if cause := record.StopCause; cause != nil {
@@ -257,7 +271,7 @@ func conclude(
 		fail(contract.FailureClassGitFetchTimeout, "")
 	case proof.corrupt || proof.misfit:
 		fail(contract.FailureClassProtocolError, "")
-	case proof.entered && proof.exit == nil:
+	case proof.entered && (proof.exit == nil || proof.exit.Interrupted):
 		// The payload ran and vanished. Each loss is its own incident.
 		fail(contract.FailureClassLost, run)
 	case proof.entered:

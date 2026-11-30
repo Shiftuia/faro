@@ -55,6 +55,8 @@ components:
     in: cmd/faro
   worktype:
     in: worktype
+  adapterClaude:
+    in: adapters/claude
   adapterHostres:
     in: adapters/hostres
   dbMigrations:
@@ -126,6 +128,12 @@ deps:
     mayDependOn:
       - contract
       - store
+  adapterClaude:
+    mayDependOn:
+      - contract
+      - contractDecode
+      - contracts
+      - worker
   adapterHostres:
     deepScan: false
     mayDependOn:
@@ -147,12 +155,14 @@ deps:
       - contractDecode
   cmdFaro:
     mayDependOn:
+      - adapterClaude
       - adapterHostres
       - api
       - broker
       - cli
       - config
       - contract
+      - coreTask
       - dispatch
       - engine
       - roles

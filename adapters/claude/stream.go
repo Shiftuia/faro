@@ -1,0 +1,444 @@
+package claude
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/worker"
+)
+
+const (
+	// maxDepth bounds the nesting of an event that is checked member by member.
+	maxDepth = 64
+	// maxLineBytes bounds the line that is held to be read as one event, far above
+	// any result; a longer one is no event.
+	maxLineBytes = 32 << 20
+)
+
+// stream takes the CLI's standard output as it arrives: it hands the bytes on as
+// they are, then reads each complete line as one event, and tells the watchdogs
+// when the process last said something.
+type stream struct {
+	// activity holds a token after an event that moves a deadline.
+	activity chan struct{}
+	// keep takes every byte before it is read.
+	keep io.Writer
+
+	mu sync.Mutex
+	// line is the unfinished line, dropped once it is too long. It and reading are
+	// the caller's again once the process has been waited for.
+	line    []byte
+	tooLong bool
+	reading reading
+	// began is when the process started, heard when its last typed event arrived
+	// and terminal when its first terminal one did.
+	began    time.Time
+	heard    time.Time
+	terminal time.Time
+}
+
+func newStream(session string, keep io.Writer) *stream {
+	return &stream{
+		activity: make(chan struct{}, 1),
+		keep:     keep,
+		reading:  reading{session: session, limits: map[string]window{}, usage: map[string]tokens{}},
+	}
+}
+
+// start sets the clocks of a process that is about to start.
+func (s *stream) start(now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.began, s.heard = now, now
+}
+
+func (s *stream) Write(p []byte) (int, error) {
+	// Bytes that could not be kept are not read either.
+	if n, err := s.keep.Write(p); err != nil {
+		return n, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for rest := p; ; {
+		n := bytes.IndexByte(rest, '\n')
+		if n < 0 {
+			s.hold(rest)
+			return len(p), nil
+		}
+		s.hold(rest[:n])
+		s.take()
+		rest = rest[n+1:]
+	}
+}
+
+// finish reads what the process left without ending its line.
+func (s *stream) finish() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.take()
+}
+
+// hold adds to the unfinished line.
+func (s *stream) hold(part []byte) {
+	if s.tooLong || len(s.line)+len(part) > maxLineBytes {
+		s.tooLong, s.line = true, nil
+		s.reading.malformed = true
+		return
+	}
+	s.line = append(s.line, part...)
+}
+
+// take reads the line held so far, and starts the next.
+func (s *stream) take() {
+	typed, terminal := s.reading.line(s.line)
+	s.line, s.tooLong = s.line[:0], false
+	if !typed {
+		return
+	}
+	s.heard = time.Now()
+	if terminal && s.terminal.IsZero() {
+		s.terminal = s.heard
+	}
+	select {
+	case s.activity <- struct{}{}:
+	default:
+	}
+}
+
+// deadline is when the next watchdog fires, and which: the wall budget, or sooner
+// the silence before the terminal event or the grace after it.
+func (s *stream) deadline(bounds limits) (time.Time, worker.Watchdog) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at, cause := s.began.Add(bounds.wall), worker.WatchdogWall
+	next, other := s.heard.Add(bounds.stall), worker.WatchdogStall
+	if !s.terminal.IsZero() {
+		next, other = s.terminal.Add(bounds.exitGrace), worker.WatchdogExitGrace
+	}
+	if next.Before(at) {
+		return next, other
+	}
+	return at, cause
+}
+
+// reading is what the events of one process said. Only typed members count: no
+// text of the CLI or its model decides anything. A line that is refused adds
+// nothing but the mark it leaves.
+type reading struct {
+	session string
+	// malformed marks a stream with a line that is no event, and foreign one with
+	// an event of another session. Neither is ever read as a success.
+	malformed bool
+	foreign   bool
+	// confirmed marks that an event named this session: the CLI runs it.
+	confirmed bool
+	// results are the terminal events of this session.
+	results []map[string]json.RawMessage
+	// limits is the latest state of each usage window the CLI reported.
+	limits map[string]window
+	// warned are the windows it warned about, in the order it first did.
+	warned []worker.Warning
+	model  string
+	// usage is each message's, as far as the stream showed it.
+	usage map[string]tokens
+}
+
+// window is the state of one usage window; reset is zero when the event named none.
+type window struct {
+	status string
+	reset  int64
+}
+
+// line reads one line. typed reports an event of the protocol, which shows the
+// process is alive, and terminal that it is the one that ends the turn.
+func (r *reading) line(raw []byte) (typed, terminal bool) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 {
+		return false, false
+	}
+	event := object(raw)
+	kind := text(event["type"])
+	// A member named twice, at any depth, could read as either value: it is
+	// refused before anything, the type included, is believed.
+	if !utf8.Valid(raw) || kind == "" || !uniqueMembers(raw) {
+		r.malformed = true
+		return false, false
+	}
+	// Whatever its type, an event that names a session must name this one, and the
+	// terminal one must name it.
+	session, named := event["session_id"]
+	if (named && text(session) != r.session) || (!named && kind == "result") {
+		r.foreign = true
+		return false, false
+	}
+	r.confirmed = r.confirmed || named
+	switch kind {
+	case "result":
+		r.results = append(r.results, event)
+		return true, true
+	case "rate_limit_event":
+		r.rateLimit(object(event["rate_limit_info"]))
+	case "system":
+		if text(event["subtype"]) == "init" {
+			r.reportModel(text(event["model"]))
+		}
+	case "assistant":
+		r.message(object(event["message"]))
+	}
+	return true, false
+}
+
+func (r *reading) rateLimit(info map[string]json.RawMessage) {
+	name := text(info["rateLimitType"])
+	if name == "" {
+		return
+	}
+	state := window{status: text(info["status"]), reset: unixSeconds(info["resetsAt"])}
+	r.limits[name] = state
+	if state.status != "allowed_warning" || state.reset == 0 {
+		return
+	}
+	warning := worker.Warning{Window: name, ResetsAt: instant(state.reset)}
+	for i := range r.warned {
+		if r.warned[i].Window == name {
+			r.warned[i] = warning
+			return
+		}
+	}
+	r.warned = append(r.warned, warning)
+}
+
+func (r *reading) warnings() []worker.Warning { return r.warned }
+
+// message takes the usage of an assistant message. One message arrives in several
+// events, each with what it has used so far.
+func (r *reading) message(message map[string]json.RawMessage) {
+	if model := text(message["model"]); model != "<synthetic>" {
+		r.reportModel(model)
+	}
+	id := text(message["id"])
+	used, ok := readTokens(message["usage"])
+	if id == "" || !ok {
+		return
+	}
+	r.usage[id] = r.usage[id].atLeast(used)
+}
+
+// reportModel keeps the first model the stream names that a record can hold.
+func (r *reading) reportModel(model string) {
+	if r.model == "" && printable(model, 64) && !strings.Contains(model, " ") {
+		r.model = model
+	}
+}
+
+func (r *reading) modelKey() *contract.Key {
+	if r.model == "" {
+		return nil
+	}
+	key := contract.Key(r.model)
+	return &key
+}
+
+// terminalEvent is the event that decides how the turn ended: the only one of a
+// stream in which every session named was this one.
+func (r *reading) terminalEvent() (map[string]json.RawMessage, bool) {
+	if len(r.results) != 1 || r.foreign {
+		return nil, false
+	}
+	return r.results[0], true
+}
+
+// tokens is the token usage of a turn or of one message.
+type tokens struct {
+	input, output, cacheRead, cacheWrite int
+	reasoning                            *int
+}
+
+func readTokens(raw json.RawMessage) (tokens, bool) {
+	usage := object(raw)
+	ok := true
+	count := func(raw json.RawMessage, required bool) int {
+		if absent(raw) {
+			ok = ok && !required
+			return 0
+		}
+		n, err := strconv.Atoi(string(raw))
+		ok = ok && err == nil && n >= 0
+		return n
+	}
+	out := tokens{
+		input:      count(usage["input_tokens"], true),
+		output:     count(usage["output_tokens"], true),
+		cacheRead:  count(usage["cache_read_input_tokens"], false),
+		cacheWrite: count(usage["cache_creation_input_tokens"], false),
+	}
+	if thinking := object(usage["output_tokens_details"])["thinking_tokens"]; !absent(thinking) {
+		n := count(thinking, false)
+		out.reasoning = &n
+	}
+	return out, ok
+}
+
+// atLeast keeps of each count the larger of two reports of the same message.
+func (t tokens) atLeast(other tokens) tokens {
+	out := tokens{
+		input:      max(t.input, other.input),
+		output:     max(t.output, other.output),
+		cacheRead:  max(t.cacheRead, other.cacheRead),
+		cacheWrite: max(t.cacheWrite, other.cacheWrite),
+		reasoning:  t.reasoning,
+	}
+	if other.reasoning != nil && (out.reasoning == nil || *other.reasoning > *out.reasoning) {
+		out.reasoning = other.reasoning
+	}
+	return out
+}
+
+func (t tokens) plus(other tokens) tokens {
+	add := func(a, b int) int {
+		if a > math.MaxInt-b {
+			return math.MaxInt
+		}
+		return a + b
+	}
+	out := tokens{
+		input:      add(t.input, other.input),
+		output:     add(t.output, other.output),
+		cacheRead:  add(t.cacheRead, other.cacheRead),
+		cacheWrite: add(t.cacheWrite, other.cacheWrite),
+		reasoning:  t.reasoning,
+	}
+	if other.reasoning != nil {
+		sum := *other.reasoning
+		if out.reasoning != nil {
+			sum = add(sum, *out.reasoning)
+		}
+		out.reasoning = &sum
+	}
+	return out
+}
+
+func (t tokens) usage(partial bool) contract.Usage {
+	return contract.Usage{
+		InputTokens: t.input, OutputTokens: t.output,
+		CacheReadTokens: t.cacheRead, CacheWriteTokens: t.cacheWrite,
+		ReasoningTokens: contract.UsageReasoningTokens(t.reasoning), Partial: partial,
+	}
+}
+
+// accounting is the usage of the process, and the cumulative cost its terminal
+// event reports for the session, empty without one. The terminal event states the
+// turn's usage; without it the messages seen so far are summed and the sum is
+// marked partial. This session's one terminal event is evidence of what was spent
+// even in a stream that decides nothing.
+func (r *reading) accounting() (contract.Usage, string) {
+	var total string
+	if len(r.results) == 1 {
+		event := r.results[0]
+		total = string(event["total_cost_usd"])
+		if used, ok := readTokens(event["usage"]); ok {
+			return used.usage(false), total
+		}
+	}
+	var sum tokens
+	for _, used := range r.usage {
+		sum = sum.plus(used)
+	}
+	return sum.usage(true), total
+}
+
+// object reads a JSON object by its members' exact names, nil for anything else.
+func object(raw []byte) map[string]json.RawMessage {
+	var out map[string]json.RawMessage
+	if json.Unmarshal(raw, &out) != nil {
+		return nil
+	}
+	return out
+}
+
+// text reads a JSON string, empty for anything else.
+func text(raw json.RawMessage) string {
+	var out string
+	if json.Unmarshal(raw, &out) != nil {
+		return ""
+	}
+	return out
+}
+
+func absent(raw json.RawMessage) bool { return len(raw) == 0 || string(raw) == "null" }
+
+// printable reports a string of 1 to limit bytes without control characters.
+func printable(s string, limit int) bool {
+	return s != "" && len(s) <= limit && utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool {
+		return r < ' ' || (r >= 0x7f && r <= 0x9f)
+	})
+}
+
+// lastSecond is the last instant a timestamp can name.
+var lastSecond = time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC).Unix()
+
+// unixSeconds reads an instant stated as whole seconds, zero for anything else.
+func unixSeconds(raw json.RawMessage) int64 {
+	n, err := strconv.ParseInt(string(raw), 10, 64)
+	if err != nil || n <= 0 || n > lastSecond {
+		return 0
+	}
+	return n
+}
+
+func instant(seconds int64) contract.Timestamp {
+	return contract.Timestamp(time.Unix(seconds, 0).UTC().Format(time.RFC3339))
+}
+
+// uniqueMembers reports that no object in raw names a member twice.
+func uniqueMembers(raw []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if unique(dec, 0) != nil {
+		return false
+	}
+	_, err := dec.Token()
+	return errors.Is(err, io.EOF)
+}
+
+func unique(dec *json.Decoder, depth int) error {
+	token, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	open, ok := token.(json.Delim)
+	if !ok {
+		return nil
+	}
+	if depth >= maxDepth {
+		return errors.New("nested too deeply")
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		if open == '{' {
+			name, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			key, ok := name.(string)
+			if !ok || seen[key] {
+				return errors.New("repeated member")
+			}
+			seen[key] = true
+		}
+		if err := unique(dec, depth+1); err != nil {
+			return err
+		}
+	}
+	_, err = dec.Token()
+	return err
+}

@@ -1,0 +1,73 @@
+#!/bin/sh
+# A scripted child process. Its plan only contains fixture bytes and exit actions.
+set -eu
+cd_log="${0%/*}/calls"
+if [ "${1-}" = "--version" ]; then
+    printf '%s\n' '2.1.332 (Claude Code)'
+    exit 0
+fi
+n=1
+while ! /bin/mkdir "$cd_log/$n" 2>/dev/null; do
+    n=$((n + 1))
+    [ "$n" -le 10 ] || exit 97
+done
+call="$cd_log/$n"
+plan="$cd_log/../plan/$n"
+printf '%s\000' "$@" >"$call/argv"
+printf '%s' "$PWD" >"$call/cwd"
+printf '%s' "${CLAUDE_CONFIG_DIR-}" >"$call/home"
+printf '%s' "${TMPDIR-}" >"$call/tmpdir"
+printf '%s' "$$" >"$call/pid"
+/bin/cat >"$call/stdin"
+if [ "${FARO_STEP9_CANARY_CREDENTIAL+x}" = x ]; then
+    printf '%s' present >"$call/canary"
+    if [ "$FARO_STEP9_CANARY_CREDENTIAL" = synthetic-step9-credential-canary ]; then
+        printf '%s\n' synthetic-step9-credential-canary >&2
+    fi
+else
+    printf '%s' absent >"$call/canary"
+fi
+if [ -f "$plan.transcript" ] || [ -f "$plan.bind-session" ]; then
+    sid=
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --session-id|--resume) sid="$2"; break ;;
+        esac
+        shift
+    done
+    [ -n "$sid" ] && [ -n "${CLAUDE_CONFIG_DIR-}" ] || exit 96
+fi
+if [ -f "$plan.transcript" ]; then
+    mangled=$(printf '%s' "$PWD" | /usr/bin/tr -- '/.' '--')
+    dir="$CLAUDE_CONFIG_DIR/projects/$mangled"
+    /bin/mkdir -p -m 700 "$dir"
+    umask 077
+    /bin/cat "$plan.transcript" >>"$dir/$sid.jsonl"
+fi
+if [ -f "$plan.bind-session" ]; then
+    while IFS= read -r line; do
+        case "$line" in
+            *__FARO_SESSION__*) printf '%s%s%s\n' "${line%%__FARO_SESSION__*}" "$sid" "${line#*__FARO_SESSION__}" ;;
+            *) printf '%s\n' "$line" ;;
+        esac
+    done <"$plan.stdout"
+else
+    /bin/cat "$plan.stdout"
+fi
+/bin/cat "$plan.stderr" >&2
+case "$(/bin/cat "$plan.action")" in
+    hold)
+        : >"$call/holding"
+        exec /bin/sleep 30
+        ;;
+    stall|exit_grace) exec /bin/sleep 8 ;;
+    wall)
+        i=0
+        while [ "$i" -lt 32 ]; do
+            /bin/cat "$plan.heartbeat"
+            /bin/sleep 0.125
+            i=$((i + 1))
+        done
+        ;;
+esac
+exit "$(/bin/cat "$plan.exit")"

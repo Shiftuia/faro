@@ -1,0 +1,21 @@
+# Step 9 Claude runner acceptance
+
+Run `go test -count=1 -v ./acceptance/step9` on Linux. The code author leaves this suite intact.
+
+| Criterion | Pinned behavior |
+|---|---|
+| AC-1 | Replay the success, tool-use, resume, impossible-schema, interrupted, malformed, and bad-schema fixtures. Success requires an explicit false `is_error` and structured output. Unknown terminal shapes fail with `protocol_error`. |
+| AC-2 | Classify recorded 401 and 403 as `auth` and the five-hour 429 as `limit`. Take the reset from `resetsAt`. Surface the seven-day warning on a successful result. |
+| AC-3 | Repair only a successful CLI turn with absent or invalid Faro output, by resuming once with typed validator errors. A second rejection ends `invalid_output`. Preserve raw invocation evidence. |
+| AC-4 | Issue a native session handle for a fresh invocation, persist the handle, and use it to resume from a new worker. |
+| AC-5 | Record per-turn usage and exact, non-overlapping cost across a resume. The recorded cumulative totals are 0.08004 and 0.0831904 USD. |
+| AC-6 | Report the native transcript's path, hash, byte length, and append offsets, or null if absent. |
+| AC-7 | Select the Claude runner by identity and validate subscription credential mode independently. |
+| AC-8 | Pass the prepared prompt on stdin in the pinned order, report its hash, and request native schema output. |
+| AC-9 | Stop and reap the process on stall, wall-budget, and exit-grace watchdogs. Pin the on-disk cause, worker collection, systemd backstop, and L-4 restart outcome. |
+
+The fake `claude` is the only executable on the test PATH. It replays verbatim fixture bytes with scripted exit codes, captures its invocation, and simulates occasional events, silence, a hanging exit, and native transcript appends. The tests use the worker's Process, Systemd, and State ports and the run files. They need no network, real agent CLI, or real systemd.
+
+The recorded seven-day warning has no structured body. The exact replay pins the warning and the missing candidate. A second replay adds the valid research body to the terminal event and pins the warning alongside success. The fake's append behavior pins Faro's pointer accounting. Real transcript append behavior remains a host verification item.
+
+The pre-implementation binding returns a missing-runner error. Once the adapter package exists, the suite uses a Go overlay for its constructor binding and runs the same assertions against the production port.

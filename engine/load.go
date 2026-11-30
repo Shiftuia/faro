@@ -254,6 +254,8 @@ func (w *writer) loadRuns(ctx context.Context, taskID string) ([]task.Run, error
 				},
 				Stdout: contract.FileRef{Path: contract.RelPath(stream + ".stdout"), SHA256: contract.SHA256(i.StdoutSha256), Bytes: int(i.StdoutBytes)},
 				Stderr: contract.FileRef{Path: contract.RelPath(stream + ".stderr"), SHA256: contract.SHA256(i.StderrSha256), Bytes: int(i.StderrBytes)},
+
+				ReportedTotalCostUSD: optional[contract.Decimal](i.ReportedTotalCostUsd),
 			}
 			rec.Invocations = append(rec.Invocations, inv)
 		}

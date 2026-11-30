@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Shiftuia/faro/adapters/claude"
 	"github.com/Shiftuia/faro/api"
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
@@ -76,7 +77,7 @@ func serve(ctx context.Context) error {
 	}
 	if cfg.Broker != contract.ConfigBrokerNone {
 		return errors.New("faro: cannot serve with broker " + string(cfg.Broker) +
-			": the service manager and CLI process ports are not built; use broker none")
+			": the service manager and instruction ports are not built; use broker none")
 	}
 
 	db, reader, err := openStore(ctx, cfg)
@@ -87,7 +88,7 @@ func serve(ctx context.Context) error {
 	defer func() { _ = reader.Close() }()
 
 	deps := worker.Dependencies{
-		Systemd: unbuilt{}, Process: unbuilt{}, Instructions: instructionsUnbuilt,
+		Systemd: unbuilt{}, Process: claude.New(), Instructions: instructionsUnbuilt,
 		Now: time.Now, Revision: revision(),
 	}
 	deps.Executable, _ = os.Executable()

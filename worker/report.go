@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
@@ -63,10 +64,26 @@ func (h *handling) startedReport(
 		if err != nil {
 			return contract.EventRecord{}, fmt.Errorf("worker: prompt: %w", err)
 		}
-		hash, session, commit := digest(prompt), agent.Session.SessionID, agent.AgentSkillsCommit
-		payload.PromptSHA256, payload.SessionID, payload.AgentSkillsCommit = &hash, &session, &commit
+		hash, commit := digest(prompt), agent.AgentSkillsCommit
+		payload.PromptSHA256, payload.AgentSkillsCommit = &hash, &commit
+		payload.SessionID = confirmedSession(job)
 	}
 	return h.event(contract.EventKindStageRunStarted, payload)
+}
+
+// confirmedSession is the session handle of an agent run that its runner has
+// confirmed, as the payload recorded it. The job's handle is only a launch hint:
+// without a record that can be read the run has none.
+func confirmedSession(job contract.Job) *string {
+	var exit exitRecord
+	if found, err := readJSON(filepath.Join(string(job.Paths.RunDir), exitFile), &exit); found && err == nil {
+		for _, invocation := range slices.Backward(exit.Invocations) {
+			if handle := invocation.SessionID; handle != nil && *handle != "" {
+				return handle
+			}
+		}
+	}
+	return nil
 }
 
 // recordStart records the recovered start of a drained run, once its request is

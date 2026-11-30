@@ -246,8 +246,17 @@
               "minLength": 1,
               "maxLength": 128,
               "description": "new: faro-assigned uuid (--session-id); resume: the stored id."
+            },
+            "previous_total_cost_usd": {
+              "type": ["number", "null"],
+              "minimum": 0,
+              "description": "The committed cumulative total for the confirmed session before a resumed turn. Absent or null when unknown; a new session starts at zero."
             }
           }
+        },
+        "decision_auto_default": {
+          "type": "boolean",
+          "description": "The pinned stage validation policy for a decision with an automatic cancel default. Absent means disabled for older jobs."
         },
         "output_contract": {
           "$ref": "common.v1.json#/$defs/output_contract"

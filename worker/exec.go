@@ -4,20 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
-	"strconv"
+	"slices"
+	"time"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 )
 
-// Exec is the payload of a unit: it runs the CLI of the job in runDir once and
-// leaves the evidence the worker collects. It uses only the Process port and the
-// clock, so it needs no daemon. A run directory whose payload was already entered
-// is refused, so that a CLI never runs twice for one run, and so is one the
-// worker closed, so that none starts once the run is stopped or concluded.
+// Exec is the payload of a unit: it runs the CLI of the job in runDir, once and,
+// to repair an output that breaks the stage's contract, once more, and leaves the
+// evidence the worker collects. It uses only the Process port, the clock and the
+// contract's rules, so it needs no daemon. A run directory whose payload was
+// already entered is refused, so that a stage's CLI never starts over for one run,
+// and so is one the worker closed, so that none starts once the run is stopped or
+// concluded.
 func (w *Worker) Exec(ctx context.Context, runDir string) error {
 	if own, err := isDir(runDir); err != nil || !own {
 		return errors.Join(errors.New("worker: "+runDir+" is not a directory reached without a link"), err)
@@ -37,55 +39,153 @@ func (w *Worker) Exec(ctx context.Context, runDir string) error {
 	if err != nil {
 		return err
 	}
-	invocation, err := invocationOf(job, adapter)
+	invocation, err := invocationOf(job)
 	if err != nil {
 		return err
 	}
-	session, kind, err := adapter.Session(job)
+	if agent := job.Spec.Agent; agent != nil {
+		// The route says how the run authenticates, never which runner carries it.
+		invocation.RunnerID, invocation.CredentialMode = w.runner(), string(agent.Route.CLI)
+	}
+	kind, err := adapter.Kind(job)
 	if err != nil {
 		return err
 	}
 	if err := w.enterPayload(runDir); err != nil {
 		return err
 	}
-	record := contract.Invocation{N: 1, Kind: kind, SessionID: session, StartedAt: w.timestamp()}
-	got, err := w.deps.Process.Run(ctx, invocation)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		cause := failure(contract.FailureClassSpawnError, "process", nil)
-		return errors.Join(err, writeJSON(filepath.Join(runDir, exitFile),
-			exitRecord{Invocations: []contract.Invocation{}, Failure: cause}))
-	}
-	ended, code := w.timestamp(), contract.Int64(got.ExitCode)
-	record.EndedAt, record.ExitCode = &ended, &code
-	record.TerminalEvent, record.Usage, record.ModelReported = got.TerminalEvent, got.Usage, got.ModelReported
-	// The raw bytes are on disk before anything is made of them.
-	if record.Stdout, err = saveStream(runDir, record.N, "stdout", got.Stdout); err != nil {
-		return err
-	}
-	if record.Stderr, err = saveStream(runDir, record.N, "stderr", got.Stderr); err != nil {
-		return err
-	}
-	result, cause := settle(adapter.Output(job), got)
-	if result != nil {
-		if err := writeJSON(filepath.Join(runDir, resultFile), result); err != nil {
-			return err
-		}
-	}
-	return writeJSON(filepath.Join(runDir, exitFile),
-		exitRecord{Invocations: []contract.Invocation{record}, Failure: cause})
+	return w.turns(ctx, adapter.Output(job), invocation, contract.Invocation{N: 1, Kind: kind})
 }
 
-func invocationOf(job contract.Job, adapter StageAdapter) (Invocation, error) {
+func (w *Worker) runner() string {
+	if w.deps.Runner != "" {
+		return w.deps.Runner
+	}
+	return defaultRunner
+}
+
+// turns runs the CLI processes of an entered payload, record naming the first, and
+// writes what they left: their raw streams, the result if one fits the stage's
+// contract, and the exit record.
+func (w *Worker) turns(
+	ctx context.Context,
+	output contract.OutputContract,
+	invocation Invocation,
+	record contract.Invocation,
+) error {
+	job := invocation.Job
+	runDir := string(job.Paths.RunDir)
+	out := exitRecord{Invocations: []contract.Invocation{}}
+	budget := time.Duration(job.Timeouts.WallS) * time.Second
+	began := w.deps.Now()
+	for {
+		files, err := openStreams(runDir, record.N)
+		if err != nil {
+			return err
+		}
+		invocation.Stdout, invocation.Stderr = files.stdout, files.stderr
+		record.StartedAt = w.timestamp()
+		got, err := w.deps.Process.Run(ctx, invocation)
+		if err != nil {
+			// A stream that could not be kept leaves no evidence to conclude from,
+			// whatever the runner made of it.
+			if kept := files.close(); kept != nil {
+				return errors.Join(kept, err)
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			class := contract.FailureClassSpawnError
+			if errors.Is(err, ErrRefused) {
+				class = contract.FailureClassProtocolError
+			}
+			out.Failure, out.Interrupted = failure(class, "process", nil), false
+			return errors.Join(err, writeJSON(filepath.Join(runDir, exitFile), out))
+		}
+		ended, code := w.timestamp(), contract.Int64(got.ExitCode)
+		record.EndedAt, record.ExitCode = &ended, &code
+		record.TerminalEvent, record.Usage, record.ModelReported = got.TerminalEvent, got.Usage, got.ModelReported
+		record.SessionID, record.ReportedTotalCostUSD = got.SessionID, got.ReportedTotalCostUSD
+		// The raw bytes are on disk before anything is made of them.
+		if record.Stdout, record.Stderr, err = files.finish(got.Stdout, got.Stderr); err != nil {
+			return err
+		}
+		out.add(record, got)
+		if ctx.Err() != nil && got.Result == nil && got.Failure == nil {
+			// The payload is being stopped and the process came to nothing: its usage
+			// is kept, and the run ends as one whose payload vanished would.
+			out.Interrupted = true
+			if err := writeJSON(filepath.Join(runDir, exitFile), out); err != nil {
+				return err
+			}
+			return ctx.Err()
+		}
+		result, cause := settle(output, got)
+		if broken := w.rejections(job, got); len(broken) > 0 {
+			left := budget - w.deps.Now().Sub(began)
+			closed, err := exists(filepath.Join(runDir, closedFile))
+			switch {
+			case err != nil:
+				return err
+			case record.Kind == contract.InvocationKindRepair || record.SessionID == nil:
+				result, cause = nil, invalidOutput(output, got.ExitCode, broken)
+			case closed:
+				// A run being stopped starts no CLI: this turn is its last, as it is.
+			case left <= 0:
+				result, cause = nil, failure(contract.FailureClassBudgetExhausted, "wall", nil)
+				out.Watchdog = WatchdogWall
+			default:
+				out.Interrupted = true
+				if err := writeJSON(filepath.Join(runDir, exitFile), out); err != nil {
+					return err
+				}
+				session, total := *record.SessionID, record.ReportedTotalCostUSD
+				if invocation, err = repairOf(invocation, session, total, broken, left); err != nil {
+					return err
+				}
+				record = contract.Invocation{N: record.N + 1, Kind: contract.InvocationKindRepair}
+				continue
+			}
+		}
+		if result != nil {
+			if err := writeJSON(filepath.Join(runDir, resultFile), result); err != nil {
+				return err
+			}
+		}
+		out.Failure, out.Interrupted = cause, false
+		return writeJSON(filepath.Join(runDir, exitFile), out)
+	}
+}
+
+// add takes one finished CLI process into the record.
+func (r *exitRecord) add(record contract.Invocation, got InvocationResult) {
+	r.Invocations = append(r.Invocations, record)
+	if got.Watchdog != "" {
+		r.Watchdog = got.Watchdog
+	}
+	for _, warning := range got.Warnings {
+		r.Warnings = append(slices.DeleteFunc(r.Warnings, func(old Warning) bool {
+			return old.Window == warning.Window
+		}), warning)
+	}
+	// The pointer at collection is the last process's, from where the run's first
+	// one found the file.
+	next := got.Transcript
+	if next != nil && r.Transcript != nil && r.Transcript.Path == next.Path {
+		joined := *next
+		joined.OffsetStart = min(r.Transcript.OffsetStart, next.OffsetStart)
+		next = &joined
+	}
+	r.Transcript = next
+}
+
+func invocationOf(job contract.Job) (Invocation, error) {
 	out := Invocation{Job: job}
 	temp, err := tempDir(job)
 	if err != nil {
 		return out, err
 	}
 	out.Env = map[string]string{tempEnv: temp}
-	maps.Copy(out.Env, adapter.Env(job))
 	if job.Spec.Agent == nil {
 		return out, nil
 	}
@@ -137,19 +237,8 @@ func (w *Worker) closeEntry(job contract.Job) error {
 	return writeJSON(path, closedRecord{ClosedAt: w.timestamp()})
 }
 
-func saveStream(runDir string, n int, name string, data []byte) (contract.FileRef, error) {
-	file := "inv-" + strconv.Itoa(n) + "." + name
-	if err := writeFile(filepath.Join(runDir, file), data); err != nil {
-		return contract.FileRef{}, err
-	}
-	return contract.FileRef{
-		Path:   contract.RelPath("runs/" + filepath.Base(runDir) + "/" + file),
-		SHA256: digest(data), Bytes: len(data),
-	}, nil
-}
-
 // settle takes the typed outcome of a CLI process: its failure, or its result if
-// it satisfies the stage's contract. Neither means the process reported nothing.
+// it satisfies the stage's schema. Neither means the process reported nothing.
 func settle(
 	output contract.OutputContract,
 	got InvocationResult,
@@ -164,29 +253,57 @@ func settle(
 	if got.Result == nil || !got.TerminalEvent {
 		return nil, nil
 	}
-	invalid := func() *contract.EventPayloadStageRunEndedFailure {
-		code := got.ExitCode
-		return failure(contract.FailureClassInvalidOutput, string(output), &code)
-	}
-	if !fits(output, *got.Result) {
-		return nil, invalid()
+	if broken := schemaViolations(output, *got.Result); len(broken) > 0 {
+		return nil, invalidOutput(output, got.ExitCode, broken)
 	}
 	return got.Result, nil
+}
+
+func invalidOutput(
+	output contract.OutputContract,
+	exit int,
+	broken []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem,
+) *contract.EventPayloadStageRunEndedFailure {
+	out := failure(contract.FailureClassInvalidOutput, string(output), &exit)
+	out.ValidatorErrors = broken
+	return out
 }
 
 // fits reports whether a result satisfies the output contract of its stage and
 // routes by the status its body states.
 func fits(output contract.OutputContract, result contract.EventPayloadStageRunEndedResult) bool {
+	return len(schemaViolations(output, result)) == 0
+}
+
+// schemaViolations lists where a result breaks the schema of the stage's output
+// contract, or routes by another status than its body states.
+func schemaViolations(
+	output contract.OutputContract,
+	result contract.EventPayloadStageRunEndedResult,
+) []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem {
+	broken := func(path, keyword string) []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem {
+		return []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{{Path: path, Keyword: keyword}}
+	}
 	if result.Schema != output {
-		return false
+		return broken("", "$schema")
 	}
 	body, err := encode(result.Body)
 	if err != nil {
-		return false
+		return broken("", "format")
 	}
 	if _, err := decode.Decode(string(output), body); err != nil {
-		return false
+		var out []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem
+		for _, v := range decode.Violations(err) {
+			out = append(out, broken(v.Path, v.Keyword)...)
+		}
+		if len(out) == 0 {
+			// Refused before the schema looked: too large, or no strict JSON.
+			return broken("", "format")
+		}
+		return out
 	}
-	status, ok := result.Body["status"].(string)
-	return ok && status == string(result.RoutingKey)
+	if status, ok := result.Body["status"].(string); !ok || status != string(result.RoutingKey) {
+		return broken("/status", "const")
+	}
+	return nil
 }

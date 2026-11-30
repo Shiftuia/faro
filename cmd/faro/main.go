@@ -1,6 +1,6 @@
-// Command faro is the daemon and its client. The daemon serves the API on the
-// configured Unix socket and, when set, a TCP address; the client commands read
-// and create tasks through it.
+// Command faro is the daemon, its client and the payload of a stage run's unit.
+// The daemon serves the API on the configured Unix socket and, when set, a TCP
+// address; the client commands read and create tasks through it.
 package main
 
 import (
@@ -31,8 +31,12 @@ func main() {
 	if len(args) > 0 && slices.Contains(readCommands, args[0]) {
 		os.Exit(runClient(args))
 	}
+	if len(args) == 3 && args[0] == "worker" && args[1] == "exec" {
+		os.Exit(runPayload(args[2]))
+	}
 	if len(args) > 1 || (len(args) == 1 && args[0] != "serve") {
-		_, _ = fmt.Fprintln(os.Stderr, "usage: faro serve | faro "+strings.Join(readCommands, "|")+" ...")
+		_, _ = fmt.Fprintln(os.Stderr,
+			"usage: faro serve | faro worker exec <run dir> | faro "+strings.Join(readCommands, "|")+" ...")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

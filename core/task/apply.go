@@ -728,6 +728,8 @@ func makeStartJobCommand(
 					Acceptance: append([]contract.AcceptanceItem{}, taskRec.Spec.Acceptance...),
 				},
 				Inputs: buildAgentInputs(s, rIdx),
+
+				DecisionAutoDefault: ptr(env.Graph.DecisionAutoDefault()),
 			},
 		}
 	case contract.StageKindDeliver:
@@ -866,13 +868,16 @@ func buildAgentPermissions(stageDef contract.WorkTypeStage, spec contract.TaskSp
 	return out, nil
 }
 
+// buildAgentSession resumes the session its predecessor's runner confirmed.
+// Without one the run starts a new session under a launch hint of faro's.
 func buildAgentSession(s State, run contract.StageRunRecord, ids IDSource) contract.AgentSpecSession {
 	if run.ResumedFrom != nil {
 		if idx := findRunIndex(s.Runs, *run.ResumedFrom); idx >= 0 {
 			if sid := s.Runs[idx].Record.SessionID; sid != nil && *sid != "" {
 				return contract.AgentSpecSession{
-					Mode:      contract.AgentSpecSessionModeResume,
-					SessionID: *sid,
+					Mode:                 contract.AgentSpecSessionModeResume,
+					SessionID:            *sid,
+					PreviousTotalCostUSD: committedTotal(s.Runs, *sid),
 				}
 			}
 		}
@@ -881,6 +886,31 @@ func buildAgentSession(s State, run contract.StageRunRecord, ids IDSource) contr
 		Mode:      contract.AgentSpecSessionModeNew,
 		SessionID: string(ids.Next()),
 	}
+}
+
+// committedTotal is where a session's cumulative cost stands in the records: at
+// the last total recorded for it, or at zero while a session whose first process
+// is recorded has none. A process that left no total is passed over, so what it
+// spent is part of the next change and is neither lost nor counted twice. It is
+// nil when the records do not say.
+func committedTotal(runs []Run, session string) *contract.Decimal {
+	var total *contract.Decimal
+	first := true
+	for _, run := range runs {
+		for _, inv := range run.Record.Invocations {
+			if inv.SessionID == nil || *inv.SessionID != session {
+				continue
+			}
+			if first && inv.Kind == contract.InvocationKindInitial {
+				total = ptr(contract.Decimal("0"))
+			}
+			first = false
+			if inv.ReportedTotalCostUSD != nil {
+				total = inv.ReportedTotalCostUSD
+			}
+		}
+	}
+	return copyPtr(total)
 }
 
 func buildAgentInputs(s State, rIdx int) contract.AgentSpecInputs {
@@ -1247,14 +1277,20 @@ func canonicalizeTimestamp(ts contract.Timestamp) contract.Timestamp {
 	return formatUTC(t)
 }
 
+// canonicalizeCost stores a typed -0 as 0: the cost columns reject a leading
+// '-' (K-5).
+func canonicalizeCost(c *contract.Decimal) *contract.Decimal {
+	if c != nil && strings.HasPrefix(string(*c), "-") && validNonNegativeDecimal(*c) {
+		return ptr(contract.Decimal("0"))
+	}
+	return c
+}
+
 func canonicalizeInvocations(in []contract.Invocation) []contract.Invocation {
 	out := cloneInvocations(in)
 	for i := range out {
-		// The invocations check rejects a leading '-', so a typed -0 is stored as 0 (K-5).
-		if c := out[i].Usage.CostUSD; c != nil && strings.HasPrefix(string(*c), "-") && validNonNegativeDecimal(*c) {
-			zero := contract.Decimal("0")
-			out[i].Usage.CostUSD = &zero
-		}
+		out[i].Usage.CostUSD = canonicalizeCost(out[i].Usage.CostUSD)
+		out[i].ReportedTotalCostUSD = canonicalizeCost(out[i].ReportedTotalCostUSD)
 		out[i].StartedAt = canonicalizeTimestamp(out[i].StartedAt)
 		if out[i].EndedAt != nil {
 			c := canonicalizeTimestamp(*out[i].EndedAt)

@@ -95,6 +95,17 @@ var Decoders = func() map[string]func([]byte) (any, error) {
 	return out
 }()
 
+// Object strictly parses one JSON object of at most DefaultMaxMessageBytes whose
+// schema is checked later, numbers kept as written: what an open envelope
+// carries, such as the body of a stage result.
+func Object(data []byte) (map[string]any, error) {
+	out, err := parseStrictObject(data, DefaultMaxMessageBytes)
+	if err != nil {
+		return nil, boundError(err)
+	}
+	return out, nil
+}
+
 // Decode strictly validates and decodes a faro message against schema using DefaultMaxMessageBytes.
 func Decode(schema string, data []byte) (any, error) {
 	return DecodeWithLimit(schema, data, DefaultMaxMessageBytes)

@@ -1,6 +1,6 @@
 package acceptance_test
 
-// Acceptance tests for step 2 part 1 (AC-1..AC-12). Standard library only.
+// Acceptance tests for step 2. Standard library only.
 
 import (
 	"bytes"
@@ -38,8 +38,7 @@ func events(t *testing.T, name string) []map[string]any {
 			t.Fatalf("%s line %d: empty line", name, i+1)
 		}
 		var m map[string]any
-		d := json.NewDecoder(strings.NewReader(line))
-		if err := d.Decode(&m); err != nil || m == nil {
+		if err := json.Unmarshal([]byte(line), &m); err != nil || m == nil {
 			t.Fatalf("%s line %d: not a JSON object: %v", name, i+1, err)
 		}
 		out = append(out, m)
@@ -50,11 +49,11 @@ func events(t *testing.T, name string) []map[string]any {
 	return out
 }
 
-// fixtures are the successful runs; all of them pass the shape check.
+// fixtures are the successful Part 1 runs that pass the shape check.
 var fixtures = []string{"structured-ok.stdout.jsonl", "resume-ok.stdout.jsonl", "tool-use-ok.stdout.jsonl"}
 
-// allFixtures adds the two streams that end without a terminal result.
-var allFixtures = append(append([]string{}, fixtures...), "killed.stdout.jsonl", "truncated.stdout.jsonl")
+// part1Fixtures also includes the two streams without a terminal result.
+var part1Fixtures = append(append([]string{}, fixtures...), "killed.stdout.jsonl", "truncated.stdout.jsonl")
 
 // checkShape asserts the AC-1 shape and returns the result event.
 func checkShape(t *testing.T, name string) map[string]any {
@@ -153,7 +152,7 @@ func hasOatToken(text string) bool {
 // AC-5: fixtures and README carry no machine, user or credential material.
 func TestAC5Sanitized(t *testing.T) {
 	leaks := []string{"/users/", "/home/", "/tmp/", "shiftuia", "dmitrii", "oispov", "osipov", "bdrk", "litellm", "epam", "@", "sk-", "faro-spike", "/private", "/var/folders", "bedrock"}
-	for _, name := range append([]string{"bad-schema.stderr"}, allFixtures...) {
+	for _, name := range append([]string{"bad-schema.stderr"}, part1Fixtures...) {
 		raw := read(t, dir+name)
 		low := strings.ToLower(raw)
 		if hasOatToken(raw) {
@@ -208,6 +207,19 @@ func TestAC5Sanitized(t *testing.T) {
 	}
 }
 
+// section returns the heading and body of one level-two Markdown section.
+func section(t *testing.T, doc, heading string) (string, string) {
+	t.Helper()
+	for _, section := range strings.Split("\n"+doc, "\n## ")[1:] {
+		title, body, _ := strings.Cut(section, "\n")
+		if title == heading || strings.HasPrefix(title, heading+" (") {
+			return title, body
+		}
+	}
+	t.Fatalf("missing %q section", heading)
+	return "", ""
+}
+
 // AC-6: the README lists every fixture and records provenance and gaps.
 func TestAC6Readme(t *testing.T) {
 	m := read(t, readme)
@@ -240,36 +252,60 @@ func TestAC6Readme(t *testing.T) {
 			t.Errorf("README.md does not mention %q", w)
 		}
 	}
-	idx := strings.Index(low, "not recorded")
-	if idx < 0 {
-		t.Fatal("README.md has no 'Not recorded' section")
+	title, part2 := section(t, m, "Part 2")
+	if !strings.Contains(title, "`claude` 2.1.332") {
+		t.Error("README.md Part 2 heading must record Claude CLI 2.1.332")
 	}
-	nr := low[idx:]
-	for _, w := range []string{"auth", "rate limit", "usage limit", "deferred", "structured_output", "repair", "sandbox", "linux"} {
-		if !strings.Contains(nr, w) {
-			t.Errorf("'Not recorded' section does not mention %q", w)
+	provenance := make(map[string]string)
+	for _, row := range strings.Split(part2, "\n") {
+		file, description, ok := strings.Cut(row, "` | ")
+		if !ok || !strings.HasPrefix(file, "| `") {
+			continue
 		}
+		label, _, _ := strings.Cut(description, ":")
+		label, _, _ = strings.Cut(label, " (")
+		provenance[strings.TrimPrefix(file, "| `")] = label
+	}
+	for _, want := range []struct{ file, label string }{
+		{"sigterm.stdout.jsonl", "real"},
+		{"sigint.stdout.jsonl", "real"},
+		{"auth-401.stdout.jsonl", "real"},
+		{"impossible-schema-ok.stdout.jsonl", "real"},
+		{"malformed-midstream.stdout.jsonl", "derived"},
+		{"v1-five-hour-429.stdout.jsonl", "from-v1-log"},
+		{"v1-auth-403-cloudflare.stdout.jsonl", "from-v1-log"},
+		{"v1-org-disabled-403.stdout.jsonl", "from-v1-log"},
+		{"v1-seven-day-warning-ok.stdout.jsonl", "from-v1-log"},
+	} {
+		if got := provenance[want.file]; got != want.label {
+			t.Errorf("README.md Part 2 provenance for %s = %q, want %q", want.file, got, want.label)
+		}
+	}
+	part2 = strings.Join(strings.Fields(strings.ReplaceAll(part2, "`", "")), " ")
+	if !strings.Contains(part2, "success is is_error: false with structured_output, never the subtype or exit status alone") {
+		t.Error("README.md Part 2 must define success by is_error: false and structured_output and rule out subtype or exit status alone")
+	}
+	_, nr := section(t, m, "Not recorded")
+	nr = strings.Join(strings.Fields(strings.ToLower(strings.ReplaceAll(nr, "`", ""))), " ")
+	if !strings.Contains(nr, "invalid structured_output from the cli") || !strings.Contains(nr, "the cli enforces the schema itself") {
+		t.Error("README.md Not recorded must explain that the CLI enforces the structured_output schema itself")
 	}
 }
 
-// AC-7: the status Next list still names step 2 part 2 and the sandbox spike.
+// AC-7: ADR 0023 exists and the status Next list no longer lists step 2.
 func TestAC7StatusNext(t *testing.T) {
-	st := read(t, "../../docs/status.md")
-	i := strings.Index(st, "## Next")
-	if i < 0 {
-		t.Fatal("docs/status.md has no Next section")
+	const adr = "../../docs/decisions/0023-user-unit-sandbox.md"
+	if !strings.HasPrefix(read(t, adr), "# 0023 ") {
+		t.Errorf("%s must contain the ADR 0023 heading", adr)
 	}
-	next := st[i+len("## Next"):]
-	if j := strings.Index(next, "\n## "); j >= 0 {
-		next = next[:j]
-	}
+	_, next := section(t, read(t, "../../docs/status.md"), "Next")
 	for _, row := range strings.Split(next, "\n") {
-		low := strings.ToLower(row)
-		if strings.Contains(low, "step 2") && (strings.Contains(low, "part 2") || strings.Contains(low, "part two")) && strings.Contains(low, "sandbox") {
-			return
+		item := strings.TrimLeft(strings.ToLower(row), "0123456789. *\t-")
+		words := strings.Fields(item)
+		if len(words) >= 2 && words[0] == "step" && strings.TrimRight(words[1], "*:.") == "2" {
+			t.Error("docs/status.md Next still lists step 2")
 		}
 	}
-	t.Error("docs/status.md Next has no row naming step 2 with part 2 and the sandbox spike")
 }
 
 // rawLines splits a stream into newline-terminated lines and a trailing
@@ -291,7 +327,7 @@ func classify(raw string) string {
 	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &m); err != nil {
 		return "protocol_error"
 	}
-	if m["type"] != "result" || m["subtype"] != "success" || m["is_error"] != false {
+	if m["type"] != "result" || m["is_error"] != false {
 		return "protocol_error"
 	}
 	if so, ok := m["structured_output"].(map[string]any); !ok || so == nil {
@@ -431,7 +467,6 @@ func TestAC11Classifier(t *testing.T) {
 			"is_error true":   func(m map[string]any) bool { m["is_error"] = true; return true },
 			"no structured":   func(m map[string]any) bool { delete(m, "structured_output"); return true },
 			"null structured": func(m map[string]any) bool { m["structured_output"] = nil; return true },
-			"error subtype":   func(m map[string]any) bool { m["subtype"] = "error_during_execution"; return true },
 			"not a result":    func(m map[string]any) bool { m["type"] = "assistant"; return true },
 		}
 		for label, f := range cases {
@@ -439,12 +474,22 @@ func TestAC11Classifier(t *testing.T) {
 				t.Errorf("%s/%s: classify = %s, want protocol_error", name, label, got)
 			}
 		}
+		differentSubtype := mutate(t, raw, func(m map[string]any) bool {
+			m["subtype"] = "error_during_execution"
+			return true
+		})
+		if got := classify(differentSubtype); got != "success" {
+			t.Errorf("%s: classify with a different result subtype = %s, want success", name, got)
+		}
 		if got := classify(strings.TrimSuffix(raw, "\n")); got != "protocol_error" && strings.Count(raw, "\n") > 1 {
 			// Dropping the final newline makes the result line incomplete.
 			t.Errorf("%s: unterminated result line classified %s", name, got)
 		}
 	}
-	for _, name := range []string{"killed.stdout.jsonl", "truncated.stdout.jsonl"} {
+	for _, name := range []string{
+		"killed.stdout.jsonl", "truncated.stdout.jsonl",
+		"sigint.stdout.jsonl", "sigterm.stdout.jsonl", "auth-401.stdout.jsonl",
+	} {
 		if got := classify(read(t, dir+name)); got != "protocol_error" {
 			t.Errorf("%s: classify = %s, want protocol_error", name, got)
 		}
@@ -471,7 +516,7 @@ func aliasWalk(v any, key string, parent map[string]any, f func(key, s string, p
 // message object, tool ids as tool_use ids, tool_use_id references or
 // result-meta ids.
 func TestAC12NoWrongAliasing(t *testing.T) {
-	for _, name := range allFixtures {
+	for _, name := range part1Fixtures {
 		raw := read(t, dir+name)
 		lines, _ := rawLines(raw)
 		for i, l := range lines {

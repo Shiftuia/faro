@@ -1,10 +1,10 @@
 ---
 name: worker
-description: Use when changing or debugging the worker package, stage-run Prepare, run-directory files, the unit spawn and the spawn mutex, systemd job reconciliation, the crash-only daemon start, stop handling, collection of a finished unit, worker exec, manifests, or the dispatch runner.
+description: Use when changing or debugging the worker package, stage-run Prepare, run-directory files, the unit spawn and the spawn mutex, systemd job reconciliation, the crash-only daemon start, stop handling, collection of a finished unit, worker exec, the repair turn, the Claude runner (its classification, watchdogs, cost and transcript), manifests, or the dispatch runner.
 ---
 # The worker
 
-The rules are in `docs/SPEC.md` ("Worker, systemd and run files", "Recovery summary", FR-99 to FR-101, FR-106 to FR-109), ADR 0018, ADR 0020 and ADR 0010. This skill is the working map.
+The rules are in `docs/SPEC.md` ("Worker, systemd and run files", "Recovery summary", FR-28 to FR-38, FR-95 to FR-101, FR-106 to FR-109), ADR 0018, ADR 0020, ADR 0025 and ADR 0010. This skill is the working map.
 
 ## Shape
 | File | Holds |
@@ -19,11 +19,15 @@ The rules are in `docs/SPEC.md` ("Worker, systemd and run files", "Recovery summ
 | `worker/collect.go` | the evidence of a finished unit, its precedence, and the end report |
 | `worker/report.go` | report envelopes, `stage_run.started`, the manifest |
 | `worker/startup.go` | `Startup`: manifests of ended runs written again |
-| `worker/exec.go` | `Exec`, the payload inside the unit, and the closing of a run directory to it |
+| `worker/exec.go` | `Exec`, the payload inside the unit, its turns, and the closing of a run directory to it |
+| `worker/repair.go` | what Faro refuses in a successful turn, and the repair invocation and prompt |
+| `worker/capture.go` | the run files a CLI's streams are written to as they arrive, with their digests and sizes |
 | `dispatch/runner.go`, `dispatch/serve.go` | `Runner.Send` (a stop cancels the run's in-flight start context) and `Serve`, the loop over due job commands |
 | `cmd/faro/daemon.go` | `runDaemon`: writer, broker, worker and dispatch composed over the host ports |
+| `cmd/faro/payload.go` | `faro worker exec <run dir>`: the payload composed over the Claude runner and core's result rules |
+| `adapters/claude` | the `Process` port for the Claude CLI: `claude.go` (refusals, argv, environment, handle), `process.go` (watchdogs, process group), `stream.go`, `classify.go`, `cost.go`, `transcript.go` |
 
-Ports without a real implementation yet: `Systemd`, `Process`, `Instructions` (`docs/status.md`), so `cmd/faro serve` accepts only the broker `none`, which admits no run. `runDaemon` fills a missing `Checkout` with `RepoCheckout`. From the module the worker imports only `broker`, `contract` and `contract/decode`; `State` is satisfied by the engine.
+Ports without a real implementation yet: `Systemd`, `Instructions` (`docs/status.md`), so `cmd/faro serve` accepts only the broker `none`, which admits no run. `runDaemon` fills a missing `Checkout` with `RepoCheckout`. From the module the worker imports only `broker`, `contract` and `contract/decode`; `State` is satisfied by the engine.
 
 ## Rules that are easy to break
 - The worker never requests, observes or releases capacity. It reads `State.BrokerRun`, starts only a run observed `held`, and gets the unit from `broker.Launcher`. The engine's pass releases.
@@ -48,8 +52,21 @@ Ports without a real implementation yet: `Systemd`, `Process`, `Instructions` (`
 - The writer refuses, with an error and no record, reports its facts no longer allow (`engine-write-loop`). Both loops look again.
 - A manifest is written at collection, at the terminal state, by a waiting start whose run ends under it, and by `Startup`, which compares the whole run record (capacity can settle after the end).
 - Failure signatures decide the same-failure breaker: a capacity loss and a vanished payload sign their run, so they follow the ladder; a repeated launcher exit signs its code and trips it.
-- `Exec` creates `exec.json` exclusively before the first CLI process, saves raw streams before reading them, writes `result.json` before `exit.json`. It needs no daemon.
+- `Exec` creates `exec.json` exclusively before the first CLI process and writes `result.json` before `exit.json`. It needs no daemon.
+- `Exec` creates `inv-<n>.std{out,err}` (`0600`, exclusively) before each process and passes them as `Invocation.Stdout` and `Stderr`: the runner writes there as bytes arrive and reads stdout only after writing it, so a killed payload leaves both prefixes. A runner returns in its result only bytes it did not write. A write that failed ends `Exec` with no outcome (`lost`).
+- A session handle is only what the runner confirmed (`InvocationResult.SessionID`): the job's id never reaches a record. `stage_run.started` reads it from `exit.json`, so a live start carries none; core sets the run's `session_id` with the end, from the last invocation that has one.
+- A repair is one more invocation (`kind: repair`) that resumes the confirmed session from the first turn's total (else that turn's own start), only after a terminal event with no typed failure whose candidate is missing, breaks the schema or breaks `Rules`. None once `closed.json` is there; none with the wall budget spent (`budget_exhausted`). A second refusal is `invalid_output` with the validator errors and no `result.json`. `fits` at collection checks the schema alone; the writer is final on the rest.
+- An `interrupted` `exit.json` is written before a repair turn and by a stopped payload without an outcome: it reads as no `exit.json` (`lost` unless a stop decides) and keeps invocations and the transcript.
 - `running_s` is the time of the recorded invocations.
 
+## The Claude runner
+- Typed fields alone classify. A success or a typed `auth` or `limit` of the terminal event stands whatever ended the process; else `stall` is `stalled`, `wall` is `budget_exhausted`, anything else `protocol_error`.
+- Every line is checked before dispatch: valid UTF-8, one object with a `type`, no member twice at any depth, any `session_id` this session's (the `result` must name it), at most 32 MiB. A refused line adds no result, model, usage, warning, activity or confirmation. A line that is no event forbids success; another session's forbids every terminal outcome. This session's one `result` still gives usage and total.
+- The child's environment is `runtimeEnv` (`claude.go`) from the payload and `Invocation.Env`, plus `PWD` and `CLAUDE_CONFIG_DIR` from the job. Everything else, proxy and broker variables included, is dropped; add a name only if it can carry no credential. The worker sets no CLI variable.
+- Watchdogs live in the process that spawned the CLI: silence between typed stdout events (`stall_s`), life after the terminal one (`exit_grace_s`), the wall budget left. They signal the whole process group (`SIGTERM`, then `SIGKILL` after `stop_grace_s`); a ctx end allows half that. The unit's `RuntimeMax` is above their sum.
+- `cost_usd` is the change of the CLI's cumulative `total_cost_usd`, and `reported_total_cost_usd` that total; the runner returns both, unknown is null. The start is zero for a new session, else the job's `previous_total_cost_usd`, which core takes from the session's last recorded total (zero while a recorded first process has none). Faro keeps no file in the account home.
+- The transcript pointer is taken around each process and the joined one keeps the first offset. At collection the daemon reads it again through `TranscriptKeeper`: digest and size as of then, offsets kept; null if gone, shrunk, a link, or not the path of a session of this job.
+- The wire schema comes from `contracts.Wire`; only `faro/result.research.v1` in output mode `native` is served.
+
 ## Tests
-`acceptance/step8/` (see its README): a fake service manager and process under the real engine, with the hostres manager on a fake transport, the fake broker and `none`, on `testing/synctest`. Its daemon case runs `runDaemon` through a test overlay of `cmd/faro`.
+`acceptance/step9/` (see its README): the runner and the payload against a fake `claude` on the PATH. `acceptance/step8/` (see its README): a fake service manager and process under the real engine, with the hostres manager on a fake transport, the fake broker and `none`, on `testing/synctest`. Its daemon case runs `runDaemon` through a test overlay of `cmd/faro`.

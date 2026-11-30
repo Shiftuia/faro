@@ -21,6 +21,23 @@ Recorded 2026-11-30 on macOS with `claude` CLI 2.1.332 (model `claude-sonnet-5-5
 | `truncated.stdout.jsonl` | derived, not a real CLI output: `structured-ok` cut mid-line, no final newline |
 | `bad-schema.stderr` | real: `--json-schema '{"type":"bogus"}'` exits `1` before any event; stdout is empty |
 
+## Part 2 (Linux host, 2026-11-30, `claude` 2.1.332, Randy)
+Same flags and sanitizer; `SessionStart` hook events and the `commands` list of `commands_changed` removed (host-specific).
+
+| File | Produced by |
+|---|---|
+| `sigterm.stdout.jsonl` | real: a long text reply, SIGTERM 5 s after `init`; exit 143, no `result`, the stream ends on a complete line |
+| `sigint.stdout.jsonl` | real: the same with SIGINT; **exit 0** and a `result` `error_during_execution`, `is_error: true`, `terminal_reason: aborted_streaming` |
+| `auth-401.stdout.jsonl` | real: empty throwaway config dir, bogus API key, no proxy; exit 1; `assistant.error: authentication_failed`, `result` subtype `success` with `is_error: true`, `api_error_status: 401` |
+| `impossible-schema-ok.stdout.jsonl` | real: a schema the task cannot honestly meet (61 "first 60 primes", a const checksum); the CLI still returns a schema-valid success, so the repair trigger is not reachable from the CLI's own schema check |
+| `malformed-midstream.stdout.jsonl` | derived: `structured-ok` with a half line inserted before line 3 |
+| `v1-five-hour-429.stdout.jsonl` | from-v1-log (shuffler v1, 2026-11): `init`, then `rate_limit_event` `rejected`/`five_hour` with `resetsAt`, `assistant.error: rate_limit`, `result` `is_error`, 429 |
+| `v1-auth-403-cloudflare.stdout.jsonl` | from-v1-log: `authentication_failed`, 403 with a Cloudflare page title |
+| `v1-org-disabled-403.stdout.jsonl` | from-v1-log: `assistant.error: oauth_org_not_allowed`, 403 |
+| `v1-seven-day-warning-ok.stdout.jsonl` | from-v1-log: `rate_limit_event` `allowed_warning`/`seven_day`, then a success (result text removed) |
+
+v1 excerpts keep `init` and the final events only. Rules for step 9: success is `is_error: false` with `structured_output`, never the `subtype` or exit status alone; a limit's reset comes from `resetsAt`, never the text.
+
 ## Cost across a resume
 `usage` is per turn, while `modelUsage` and `total_cost_usd` are cumulative for the session. Sum `usage` per invocation; never sum `total_cost_usd` across invocations of one session.
 
@@ -28,8 +45,5 @@ Recorded 2026-11-30 on macOS with `claude` CLI 2.1.332 (model `claude-sonnet-5-5
 Observed once on this machine, not verified from the repo: `<config dir>/projects/<cwd with "/" and "." replaced by "-">/<session-id>.jsonl`, and `--resume` appends to the same file. Re-verify before relying on append-only offsets.
 
 ## Not recorded
-- **Auth failure.** This machine's proxy accepted bogus API key and token overrides, so a real 401 was not reproducible.
-- **Rate limit and usage limit.** Deferred: v1 logs are absent. Until recorded, an unknown shape is a protocol error.
-- **Invalid `structured_output` (the repair trigger).** The CLI enforced the schema itself in every run.
-- **SIGTERM or interrupt, and a malformed mid-stream line.** Not recorded.
-- **The user-unit sandbox spike** (part 2) needs Linux with systemd; not run on macOS.
+- **Invalid `structured_output` from the CLI.** The CLI enforces the schema itself (part 1 and `impossible-schema-ok`); a repair can only follow Faro's own checks.
+- **A real malformed mid-stream line.** Not provoked; `malformed-midstream` is derived.

@@ -1,0 +1,38 @@
+{
+  "schema": "faro/event.v1",
+  "valid": false,
+  "why": "the runner's cumulative session cost cannot be negative",
+  "base": "event.stage-run-ended-failed-limit.json",
+  "patch": {
+    "payload": {
+      "invocations": [
+        {
+          "n": 1,
+          "kind": "initial",
+          "started_at": "2026-11-26T10:05:00Z",
+          "ended_at": "2026-11-26T10:10:00Z",
+          "exit_code": 1,
+          "terminal_event": true,
+          "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000009",
+          "model_reported": "primary-model",
+          "reported_total_cost_usd": -0.01,
+          "usage": {
+            "input_tokens": 12000, "output_tokens": 3400,
+            "cache_read_tokens": 80000, "cache_write_tokens": 9000,
+            "reasoning_tokens": null, "cost_usd": 0.91, "partial": false
+          },
+          "stdout": {
+            "path": "runs/0193a1b2c3d47e5f8a9b000000000002/inv-1.stdout",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "bytes": 1048576
+          },
+          "stderr": {
+            "path": "runs/0193a1b2c3d47e5f8a9b000000000002/inv-1.stderr",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "bytes": 120
+          }
+        }
+      ]
+    }
+  }
+}

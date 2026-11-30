@@ -83,6 +83,10 @@ type AgentSpec struct {
 	// From config.applied; the prompt is assembled at this commit.
 	AgentSkillsCommit GitSHA `json:"agent_skills_commit"`
 
+	// The pinned stage validation policy for a decision with an automatic cancel
+	// default. Absent means disabled for older jobs.
+	DecisionAutoDefault *bool `json:"decision_auto_default,omitzero"`
+
 	// Inputs corresponds to the JSON schema field "inputs".
 	Inputs AgentSpecInputs `json:"inputs"`
 
@@ -134,6 +138,10 @@ type AgentSpecSession struct {
 	// Mode corresponds to the JSON schema field "mode".
 	Mode AgentSpecSessionMode `json:"mode"`
 
+	// The committed cumulative total for the confirmed session before a resumed turn.
+	// Absent or null when unknown; a new session starts at zero.
+	PreviousTotalCostUSD AgentSpecSessionPreviousTotalCostUSD `json:"previous_total_cost_usd,omitzero"`
+
 	// new: faro-assigned uuid (--session-id); resume: the stored id.
 	SessionID string `json:"session_id"`
 }
@@ -142,6 +150,10 @@ type AgentSpecSessionMode string
 
 const AgentSpecSessionModeNew AgentSpecSessionMode = "new"
 const AgentSpecSessionModeResume AgentSpecSessionMode = "resume"
+
+// The committed cumulative total for the confirmed session before a resumed turn.
+// Absent or null when unknown; a new session starts at zero.
+type AgentSpecSessionPreviousTotalCostUSD = *Decimal
 
 type AgentSpecTask struct {
 	// Acceptance corresponds to the JSON schema field "acceptance".
@@ -1942,6 +1954,11 @@ type Invocation struct {
 	// N corresponds to the JSON schema field "n".
 	N int `json:"n"`
 
+	// The runner's cumulative cost for the confirmed session. The next resumed turn
+	// gets its baseline from this committed record, even when this turn's delta was
+	// unknown.
+	ReportedTotalCostUSD InvocationReportedTotalCostUSD `json:"reported_total_cost_usd,omitzero"`
+
 	SessionID *string `json:"session_id"`
 
 	// StartedAt corresponds to the JSON schema field "started_at".
@@ -1965,6 +1982,11 @@ type InvocationKind string
 const InvocationKindInitial InvocationKind = "initial"
 const InvocationKindRepair InvocationKind = "repair"
 const InvocationKindResume InvocationKind = "resume"
+
+// The runner's cumulative cost for the confirmed session. The next resumed turn
+// gets its baseline from this committed record, even when this turn's delta was
+// unknown.
+type InvocationReportedTotalCostUSD = *Decimal
 
 // One stage run with every input the worker needs resolved by core from the task,
 // the declaration and config.applied: the worker reads no config and no DB. It

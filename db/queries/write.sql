@@ -106,12 +106,13 @@ WHERE id = sqlc.arg(id);
 -- name: InsertInvocation :exec
 INSERT INTO invocations (stage_run_id, n, kind, session_id, started_at, ended_at, exit_code, terminal_event,
                          model_reported, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-                         reasoning_tokens, cost_usd, usage_partial, stdout_sha256, stdout_bytes, stderr_sha256,
-                         stderr_bytes, event_id)
+                         reasoning_tokens, cost_usd, reported_total_cost_usd, usage_partial, stdout_sha256,
+                         stdout_bytes, stderr_sha256, stderr_bytes, event_id)
 VALUES (sqlc.arg(stage_run_id), sqlc.arg(n), sqlc.arg(kind), sqlc.narg(session_id),
         CAST(sqlc.arg(started_at) AS TEXT), sqlc.narg(ended_at), sqlc.narg(exit_code), sqlc.arg(terminal_event),
         sqlc.narg(model_reported), sqlc.arg(input_tokens), sqlc.arg(output_tokens), sqlc.arg(cache_read_tokens),
-        sqlc.arg(cache_write_tokens), sqlc.narg(reasoning_tokens), sqlc.narg(cost_usd), sqlc.arg(usage_partial),
+        sqlc.arg(cache_write_tokens), sqlc.narg(reasoning_tokens), sqlc.narg(cost_usd),
+        sqlc.narg(reported_total_cost_usd), sqlc.arg(usage_partial),
         sqlc.arg(stdout_sha256), sqlc.arg(stdout_bytes), sqlc.arg(stderr_sha256), sqlc.arg(stderr_bytes),
         sqlc.arg(event_id));
 
