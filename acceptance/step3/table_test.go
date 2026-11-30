@@ -471,7 +471,7 @@ func zeroPayload(kind contract.EventKind) any {
 		return contract.EventPayloadEventRejected{}
 	case contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled, contract.EventKindTaskClaimed,
 		contract.EventKindGateAnswered, contract.EventKindStageRunAdmitted, contract.EventKindStageRunStarted,
-		contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved:
+		contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved, contract.EventKindStageRunUnitQuiesced:
 	}
 	return nil
 }
