@@ -52,6 +52,15 @@ FROM stage_runs s LEFT JOIN invocations i ON i.stage_run_id = s.id
 WHERE s.task_id = sqlc.arg(task_id)
 ORDER BY s.created_seq, i.n;
 
+-- name: QueuedSummaries :many
+-- Every queued task in base order; the queue read applies aging in Go and numbers the positions.
+SELECT t.id, t.seq, t.title, w.name AS work_type, t.state, t.priority_class, t.tier, t.primary_repo, t.current_stage,
+       t.outcome_code, t.created_at, t.updated_at, t.enqueue_seq, t.enqueued_at, g.id AS open_gate_id, g.kind AS open_gate_kind
+FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
+LEFT JOIN gates g ON g.task_id = t.id AND g.state = 'open'
+WHERE t.state = 'queued'
+ORDER BY t.priority_class, t.enqueue_seq;
+
 -- name: QueueRuns :many
 -- Every active run, waiting ones included, so a task in retry backoff is visible.
 SELECT s.id, s.task_id, t.title, s.stage, s.kind, s.state, s.created_at, s.started_at, s.retry_after, s.running_s,
@@ -85,8 +94,9 @@ WHERE e.kind = 'command.finished' AND json_extract(e.payload_json, '$.kind') = '
 GROUP BY json_extract(e.payload_json, '$.result.kind');
 
 -- name: InsightCost :many
--- return per-invocation rows with raw cost_usd text for exact decimal aggregation in Go.
-SELECT w.name AS work_type, s.stage, s.id AS stage_run_id,
+-- return per-invocation rows with raw cost_usd text for exact decimal aggregation in Go. A run without invocation
+-- is one row whose invocation_n is NULL, so a missing usage stays distinguishable from a zero one.
+SELECT w.name AS work_type, s.stage, s.id AS stage_run_id, i.n AS invocation_n,
        coalesce(i.input_tokens, 0) AS input_tokens, coalesce(i.output_tokens, 0) AS output_tokens,
        coalesce(i.cache_read_tokens, 0) AS cache_read_tokens, coalesce(i.cache_write_tokens, 0) AS cache_write_tokens,
        i.reasoning_tokens, i.cost_usd, coalesce(i.usage_partial, 0) AS usage_partial
@@ -105,10 +115,10 @@ ORDER BY w.name, s.stage, s.running_s;
 -- name: InsightWaits :many
 -- each claim/admit decision counted exactly once; its wait split is three fixed fields, no json_each.
 SELECT w.name AS work_type, json_extract(e.payload_json, '$.stage') AS claim_stage, s.stage AS run_stage, count(*) AS decisions,
-       sum(json_extract(e.payload_json, '$.waited_s')) AS waited_s,
-       sum(json_extract(e.payload_json, '$.wait.paused_s')) AS paused_s,
-       sum(json_extract(e.payload_json, '$.wait.retry_backoff_s')) AS retry_backoff_s,
-       sum(json_extract(e.payload_json, '$.wait.contention_s')) AS contention_s
+       CAST(coalesce(sum(json_extract(e.payload_json, '$.waited_s')), 0) AS INTEGER) AS waited_s,
+       CAST(coalesce(sum(json_extract(e.payload_json, '$.wait.paused_s')), 0) AS INTEGER) AS paused_s,
+       CAST(coalesce(sum(json_extract(e.payload_json, '$.wait.retry_backoff_s')), 0) AS INTEGER) AS retry_backoff_s,
+       CAST(coalesce(sum(json_extract(e.payload_json, '$.wait.contention_s')), 0) AS INTEGER) AS contention_s
 FROM events e JOIN tasks t ON t.id = e.task_id JOIN work_types w ON w.sha256 = t.work_type_sha256
 LEFT JOIN stage_runs s ON s.id = e.stage_run_id
 WHERE e.ts BETWEEN CAST(sqlc.arg(from_ts) AS TEXT) AND CAST(sqlc.arg(to_ts) AS TEXT)
@@ -116,6 +126,6 @@ WHERE e.ts BETWEEN CAST(sqlc.arg(from_ts) AS TEXT) AND CAST(sqlc.arg(to_ts) AS T
 GROUP BY w.name, claim_stage, run_stage ORDER BY w.name, claim_stage, run_stage;
 
 -- name: InsightFailureRate :many
-SELECT s.kind AS stage_kind, s.failure_class, count(*) AS runs, sum(s.state = 'failed') AS failed
+SELECT s.kind AS stage_kind, s.failure_class, count(*) AS runs, CAST(coalesce(sum(s.state = 'failed'), 0) AS INTEGER) AS failed
 FROM stage_runs s WHERE s.ended_at BETWEEN CAST(sqlc.arg(from_ts) AS TEXT) AND CAST(sqlc.arg(to_ts) AS TEXT)
 GROUP BY s.kind, s.failure_class ORDER BY s.kind, s.failure_class;

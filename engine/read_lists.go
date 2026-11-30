@@ -1,0 +1,373 @@
+package engine
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/queue"
+	"github.com/Shiftuia/faro/store"
+)
+
+// summaryRow is the stored form of one task summary.
+type summaryRow struct {
+	id, title, workType, state, class, tier string
+	seq                                     int64
+	repo, stage, outcome                    sql.NullString
+	created, updated                        string
+	gateID, gateKind                        sql.NullString
+}
+
+func (r summaryRow) summary() contract.TaskSummary {
+	out := contract.TaskSummary{
+		ID: contract.UUID(r.id), Seq: contract.Seq(r.seq), Title: r.title, WorkType: contract.Key(r.workType),
+		State: contract.TaskState(r.state), PriorityClass: contract.PriorityClass(r.class), Tier: contract.Tier(r.tier),
+		PrimaryRepo: optional[contract.Key](r.repo), CurrentStage: optional[contract.Key](r.stage),
+		OutcomeCode: optional[contract.OutcomeCode](r.outcome),
+		CreatedAt:   contract.Timestamp(r.created), UpdatedAt: contract.Timestamp(r.updated),
+	}
+	if r.gateID.Valid {
+		out.OpenGate = &contract.TaskSummaryOpenGate{ID: contract.UUID(r.gateID.String), Kind: contract.GateKind(r.gateKind.String)}
+	}
+	return out
+}
+
+// TaskListQuery selects one page of the task list, newest first.
+type TaskListQuery struct {
+	State     *contract.TaskState
+	BeforeSeq *contract.Seq
+	Limit     int
+}
+
+// TaskList reads one keyset page of task summaries from a single snapshot. The
+// cursor names the last task of the page and is set only while older ones remain.
+func TaskList(ctx context.Context, db *sql.DB, query TaskListQuery) (contract.TaskList, error) {
+	out := contract.TaskList{Schema: "faro.api.v1.task_list", Items: []contract.TaskSummary{}}
+	params := store.ListTasksParams{MaxRows: int64(query.Limit) + 1}
+	if query.State != nil {
+		params.State = sql.NullString{String: string(*query.State), Valid: true}
+	}
+	if query.BeforeSeq != nil {
+		params.BeforeSeq = sql.NullInt64{Int64: int64(*query.BeforeSeq), Valid: true}
+	}
+	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
+		rows, err := store.New(tx).ListTasks(ctx, params)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			out.Items = append(out.Items, summaryRow{
+				id: r.ID, seq: r.Seq, title: r.Title, workType: r.WorkType, state: r.State, class: r.PriorityClass,
+				tier: r.Tier, repo: r.PrimaryRepo, stage: r.CurrentStage, outcome: r.OutcomeCode, created: r.CreatedAt,
+				updated: r.UpdatedAt, gateID: r.OpenGateID, gateKind: r.OpenGateKind,
+			}.summary())
+		}
+		return nil
+	})
+	if err != nil {
+		return contract.TaskList{}, fmt.Errorf("engine: task list: %w", err)
+	}
+	if len(out.Items) > query.Limit {
+		out.Items = out.Items[:query.Limit]
+		last := out.Items[len(out.Items)-1].Seq
+		out.NextBeforeSeq = &last
+	}
+	return out, nil
+}
+
+// Queue reads the queued tasks in scheduling order and every active run, with the
+// waits of the one evaluator that also schedules, from a single snapshot.
+func Queue(
+	ctx context.Context,
+	db *sql.DB,
+	cfg contract.Config,
+	now contract.Timestamp,
+	sample WaitSampler,
+) (contract.Queue, error) {
+	out := contract.Queue{
+		Schema: "faro.api.v1.queue", ComputedAt: now,
+		Tasks: []contract.QueueTasksElem{}, StageRuns: []contract.QueueStageRunsElem{},
+	}
+	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
+		w := (&Engine{cfg: cfg}).writer(tx)
+		w.sample = sample
+		snapshot, err := w.snapshot(ctx, now)
+		if err != nil {
+			return err
+		}
+		_, waits, err := queue.Evaluate(snapshot)
+		if err != nil {
+			return err
+		}
+		if out.Tasks, err = w.queuedTasks(ctx, now, waits); err != nil {
+			return err
+		}
+		out.StageRuns, err = w.activeRuns(ctx, waits)
+		return err
+	})
+	if err != nil {
+		return contract.Queue{}, fmt.Errorf("engine: queue: %w", err)
+	}
+	return out, nil
+}
+
+type queuedRow struct {
+	summary    contract.TaskSummary
+	class      contract.PriorityClass
+	enqueueSeq int64
+}
+
+func (w *writer) queuedTasks(ctx context.Context, now contract.Timestamp, waits queue.WaitMap) ([]contract.QueueTasksElem, error) {
+	rows, err := w.q.QueuedSummaries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ordered := make([]queuedRow, 0, len(rows))
+	for _, r := range rows {
+		class, err := queue.EffectivePriority(contract.PriorityClass(r.PriorityClass), contract.Timestamp(r.EnqueuedAt),
+			now, w.e.cfg.Limits.AgingS)
+		if err != nil {
+			return nil, err
+		}
+		ordered = append(ordered, queuedRow{class: class, enqueueSeq: r.EnqueueSeq, summary: summaryRow{
+			id: r.ID, seq: r.Seq, title: r.Title, workType: r.WorkType, state: r.State, class: r.PriorityClass,
+			tier: r.Tier, repo: r.PrimaryRepo, stage: r.CurrentStage, outcome: r.OutcomeCode, created: r.CreatedAt,
+			updated: r.UpdatedAt, gateID: r.OpenGateID, gateKind: r.OpenGateKind,
+		}.summary()})
+	}
+	slices.SortStableFunc(ordered, func(a, b queuedRow) int {
+		if c := strings.Compare(string(a.class), string(b.class)); c != 0 {
+			return c
+		}
+		switch {
+		case a.enqueueSeq < b.enqueueSeq:
+			return -1
+		case a.enqueueSeq > b.enqueueSeq:
+			return 1
+		}
+		return 0
+	})
+	out := make([]contract.QueueTasksElem, 0, len(ordered))
+	for i, r := range ordered {
+		out = append(out, contract.QueueTasksElem{
+			Task: r.summary, Position: i + 1, Waits: append([]contract.Wait{}, waits[r.summary.ID]...),
+		})
+	}
+	return out, nil
+}
+
+func (w *writer) activeRuns(ctx context.Context, waits queue.WaitMap) ([]contract.QueueStageRunsElem, error) {
+	rows, err := w.q.QueueRuns(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]contract.QueueStageRunsElem, 0, len(rows))
+	loaded := map[string]aggregate{}
+	for _, row := range rows {
+		agg, ok := loaded[row.TaskID]
+		if !ok {
+			if agg, err = w.loadTask(ctx, row.TaskID); err != nil {
+				return nil, err
+			}
+			loaded[row.TaskID] = agg
+		}
+		var rec contract.StageRunRecord
+		found := false
+		for _, r := range agg.state.Runs {
+			if string(r.Record.ID) == row.ID {
+				rec, found = r.Record, true
+			}
+		}
+		if !found {
+			return nil, errors.New("engine: an active run is not of its task")
+		}
+		rec, err = withUsage(rec)
+		if err != nil {
+			return nil, err
+		}
+		since := rec.CreatedAt
+		if rec.StartedAt != nil {
+			since = *rec.StartedAt
+		}
+		out = append(out, contract.QueueStageRunsElem{
+			StageRunID: rec.ID, TaskID: rec.TaskID, Title: row.Title, Stage: rec.Stage, Kind: rec.Kind,
+			State: contract.ActiveStageRunState(rec.State), Since: since, RunningS: rec.RunningS, Route: rec.Route,
+			BrokerRef: rec.BrokerRef, UsageSoFar: rec.Usage, Waits: w.liveWaits(ctx, waits[rec.ID], rec),
+		})
+	}
+	return out, nil
+}
+
+// EventsQuery selects one page of the event log in seq order.
+type EventsQuery struct {
+	Since int64
+	Task  *contract.UUID
+	Limit int
+}
+
+// Events reads the events after a seq from a single snapshot. A reader polls with
+// the page's last_seq, so nothing is skipped or repeated.
+func Events(ctx context.Context, db *sql.DB, query EventsQuery) (contract.EventsPage, error) {
+	out := contract.EventsPage{Schema: "faro.api.v1.events_page", Items: []contract.EventRecord{}}
+	params := store.EventsSinceParams{Since: query.Since, MaxRows: int64(query.Limit), TaskID: nullable(query.Task)}
+	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
+		rows, err := store.New(tx).EventsSince(ctx, params)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			dec := json.NewDecoder(strings.NewReader(r.PayloadJson))
+			dec.UseNumber()
+			var payload contract.EventRecordPayload
+			if err := dec.Decode(&payload); err != nil {
+				return fmt.Errorf("event %d payload: %w", r.Seq, err)
+			}
+			out.Items = append(out.Items, contract.EventRecord{
+				Schema: "faro.event.v1", ID: contract.UUID(r.ID), Seq: contract.Seq(r.Seq), Ts: contract.Timestamp(r.Ts),
+				Kind: contract.EventKind(r.Kind), TaskID: optional[contract.UUID](r.TaskID),
+				StageRunID:  optional[contract.UUID](r.StageRunID),
+				Actor:       contract.Actor{Kind: contract.ActorKind(r.ActorKind), ID: r.ActorID},
+				CausationID: optional[contract.UUID](r.CausationID), CausationKind: optional[contract.EventRecordCausationKind](r.CausationKind),
+				CausationAttempt: optionalInt[int](r.CausationAttempt), IdempotencyKey: optional[contract.IdempotencyKey](r.IdempotencyKey),
+				Payload: payload,
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		return contract.EventsPage{}, fmt.Errorf("engine: events: %w", err)
+	}
+	if n := len(out.Items); n > 0 {
+		last := out.Items[n-1].Seq
+		out.LastSeq = &last
+	}
+	return out, nil
+}
+
+// HostFacts are the health facts only the daemon knows.
+type HostFacts struct {
+	Revision    contract.GitSHA
+	Broker      contract.HealthBroker
+	Runners     []contract.HealthRunnersElem
+	Disk        contract.HealthDisk
+	EngineLagMs int
+}
+
+// Health reads the database facts from a single snapshot and combines them with
+// the host's. Any open alert makes the report yellow; a database of another
+// schema, or a broker that is unreachable or incompatible, makes it red.
+func Health(
+	ctx context.Context,
+	db *sql.DB,
+	cfg contract.Config,
+	now contract.Timestamp,
+	host HostFacts,
+) (contract.Health, error) {
+	parsed, err := time.Parse(time.RFC3339Nano, string(now))
+	if err != nil {
+		return contract.Health{}, fmt.Errorf("engine: health time: %w", err)
+	}
+	dayAgo := parsed.Add(-24 * time.Hour).UTC().Format(canonicalUTCLayout)
+	out := contract.Health{
+		Schema: "faro.api.v1.health", CheckedAt: now, Revision: host.Revision, Broker: host.Broker,
+		Runners: append([]contract.HealthRunnersElem{}, host.Runners...), Disk: host.Disk,
+		OpenAlerts: []contract.HealthOpenAlertsElem{},
+	}
+	out.Engine.LagMs = host.EngineLagMs
+	err = store.ReadTx(ctx, db, func(tx *sql.Tx) error {
+		w := (&Engine{cfg: cfg}).writer(tx)
+		version, matches, err := store.SchemaVersion(ctx, tx)
+		if err != nil {
+			return err
+		}
+		counts, err := w.q.HealthCounts(ctx, string(now), dayAgo)
+		if err != nil {
+			return err
+		}
+		out.DB = contract.HealthDB{Ok: matches, SchemaVersion: version, EventCount: int(counts.EventCount)}
+		if last, ok := counts.LastSeq.(int64); ok {
+			seq := contract.Seq(last)
+			out.DB.LastSeq = &seq
+		}
+		out.BrokerWarnings24H = int(counts.BrokerWarnings24h)
+		out.Engine.OutboxDue = int(counts.OutboxDue)
+		if oldest, ok := counts.OutboxOldestDueAt.(string); ok {
+			since, err := time.Parse(time.RFC3339Nano, oldest)
+			if err != nil {
+				return fmt.Errorf("oldest due outbox row: %w", err)
+			}
+			age := max(int(parsed.Sub(since)/time.Second), 0)
+			out.Engine.OutboxOldestDueS = &age
+		}
+		next, err := w.q.NextDeadline(ctx, string(now))
+		if err != nil {
+			return err
+		}
+		out.Engine.NextDeadlineAt = optional[contract.Timestamp](next)
+		if out.Switches, err = w.effectiveSwitches(ctx); err != nil {
+			return err
+		}
+		alerts, err := w.q.OpenAlerts(ctx)
+		if err != nil {
+			return err
+		}
+		for _, a := range alerts {
+			out.OpenAlerts = append(out.OpenAlerts, contract.HealthOpenAlertsElem{
+				ID: contract.UUID(a.ID), Kind: contract.AlertKind(a.Kind), Subject: a.Subject,
+				Severity: contract.HealthOpenAlertsElemSeverity(a.Severity), RaisedAt: contract.Timestamp(a.RaisedAt),
+			})
+		}
+		kinds, err := w.q.LastMaintenance(ctx)
+		if err != nil {
+			return err
+		}
+		for _, k := range kinds {
+			at := contract.Timestamp(k.At)
+			switch k.Kind {
+			case "gc":
+				out.Maintenance.LastGCAt = &at
+			case "backup":
+				out.Maintenance.LastBackupAt = &at
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return contract.Health{}, fmt.Errorf("engine: health: %w", err)
+	}
+	out.Status = contract.HealthStatusGreen
+	switch {
+	case !out.DB.Ok || !host.Broker.Reachable || !host.Broker.Compatible:
+		out.Status = contract.HealthStatusRed
+	case len(out.OpenAlerts) > 0:
+		out.Status = contract.HealthStatusYellow
+	}
+	return out, nil
+}
+
+// effectiveSwitches is the pause and slot count the scheduler works with.
+func (w *writer) effectiveSwitches(ctx context.Context) (contract.HealthSwitches, error) {
+	rows, err := w.switches(ctx, activeSwitchesOnly)
+	if err != nil {
+		return contract.HealthSwitches{}, err
+	}
+	out := contract.HealthSwitches{AgentSlots: w.e.cfg.Limits.AgentSlots}
+	for _, s := range rows {
+		if s.SupersededAt != nil || s.Value == nil {
+			continue
+		}
+		switch s.Kind {
+		case contract.SwitchKindPause:
+			out.Paused = *s.Value == 1
+		case contract.SwitchKindAgentSlots:
+			out.AgentSlots = *s.Value
+		}
+	}
+	return out, nil
+}

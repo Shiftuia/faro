@@ -30,6 +30,8 @@ type writer struct {
 	q *store.Queries
 	// runEnded marks that the transaction ended a stage run.
 	runEnded bool
+	// sample offers the adapter's live wait of a run to a read; nil offers none.
+	sample WaitSampler
 }
 
 func (e *Engine) writer(db store.DBTX) *writer { return &writer{e: e, q: store.New(db)} }

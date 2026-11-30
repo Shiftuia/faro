@@ -6,17 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
-	"strconv"
-	"strings"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/queue"
 	"github.com/Shiftuia/faro/store"
 )
-
-// maxCostBytes is the longest number literal a faro message carries.
-const maxCostBytes = 32
 
 // TaskDetail reads one task with its runs, gates, live waits, timeline and
 // totals from a single snapshot, evaluated at now. It reports false for a task
@@ -28,10 +22,24 @@ func TaskDetail(
 	now contract.Timestamp,
 	taskID contract.UUID,
 ) (contract.TaskDetail, bool, error) {
+	return TaskDetailWith(ctx, db, cfg, now, taskID, nil)
+}
+
+// TaskDetailWith is TaskDetail with the adapter's live wait samples offered to
+// the broker waits.
+func TaskDetailWith(
+	ctx context.Context,
+	db *sql.DB,
+	cfg contract.Config,
+	now contract.Timestamp,
+	taskID contract.UUID,
+	sample WaitSampler,
+) (contract.TaskDetail, bool, error) {
 	var detail contract.TaskDetail
 	found := false
 	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
 		w := (&Engine{cfg: cfg}).writer(tx)
+		w.sample = sample
 		agg, err := w.loadTask(ctx, string(taskID))
 		if err != nil || agg.state.Task == nil {
 			return err
@@ -44,6 +52,39 @@ func TaskDetail(
 		return contract.TaskDetail{}, false, fmt.Errorf("engine: task %s: %w", taskID, err)
 	}
 	return detail, found, nil
+}
+
+// StageRunRead reads one run's document, with its usage, from a single snapshot.
+// It reports false for a run that does not exist.
+func StageRunRead(ctx context.Context, db *sql.DB, cfg contract.Config, runID contract.UUID) (contract.StageRunRecord, bool, error) {
+	var found contract.StageRunRecord
+	ok := false
+	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
+		w := (&Engine{cfg: cfg}).writer(tx)
+		row, err := w.q.GetStageRun(ctx, string(runID))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		agg, err := w.loadTask(ctx, row.TaskID)
+		if err != nil {
+			return err
+		}
+		for _, run := range agg.state.Runs {
+			if run.Record.ID == runID {
+				found, err = withUsage(run.Record)
+				ok = err == nil
+				return err
+			}
+		}
+		return errors.New("engine: the run is not of its task")
+	})
+	if err != nil {
+		return contract.StageRunRecord{}, false, fmt.Errorf("engine: stage run %s: %w", runID, err)
+	}
+	return found, ok, nil
 }
 
 // StageRun reads the read model of one run from a single snapshot.
@@ -150,7 +191,7 @@ func (w *writer) taskDetail(ctx context.Context, agg aggregate, now contract.Tim
 	}
 	out.Waits = append(out.Waits, waits[record.ID]...)
 	for _, run := range agg.state.Runs {
-		out.Waits = append(out.Waits, waits[run.Record.ID]...)
+		out.Waits = append(out.Waits, w.liveWaits(ctx, waits[run.Record.ID], run.Record)...)
 	}
 	return out, nil
 }
@@ -193,101 +234,4 @@ func (w *writer) waitFacts(
 		}
 	}
 	return total, runs, nil
-}
-
-// usageSum adds invocation usage exactly. Cost and reasoning tokens stay null
-// when no invocation reported them.
-type usageSum struct {
-	total contract.Usage
-	// cost is the sum scaled by ten to the power of scale.
-	cost  *big.Int
-	scale int
-}
-
-func (s *usageSum) add(u contract.Usage) error {
-	s.total.InputTokens += u.InputTokens
-	s.total.OutputTokens += u.OutputTokens
-	s.total.CacheReadTokens += u.CacheReadTokens
-	s.total.CacheWriteTokens += u.CacheWriteTokens
-	s.total.Partial = s.total.Partial || u.Partial
-	if u.ReasoningTokens != nil {
-		sum := *u.ReasoningTokens
-		if s.total.ReasoningTokens != nil {
-			sum += *s.total.ReasoningTokens
-		}
-		s.total.ReasoningTokens = &sum
-	}
-	if u.CostUSD == nil {
-		return nil
-	}
-	value, scale, err := parseDecimal(string(*u.CostUSD))
-	if err != nil {
-		return err
-	}
-	if s.cost == nil {
-		s.cost, s.scale = value, scale
-		return nil
-	}
-	for s.scale < scale {
-		s.cost.Mul(s.cost, big.NewInt(10))
-		s.scale++
-	}
-	for scale < s.scale {
-		value.Mul(value, big.NewInt(10))
-		scale++
-	}
-	s.cost.Add(s.cost, value)
-	return nil
-}
-
-func (s *usageSum) usage() (contract.Usage, error) {
-	out := s.total
-	if s.cost == nil {
-		return out, nil
-	}
-	text := formatDecimal(s.cost, s.scale)
-	if len(text) > maxCostBytes {
-		return out, errors.New("engine: the summed cost does not fit a number literal")
-	}
-	cost := contract.Decimal(text)
-	out.CostUSD = &cost
-	return out, nil
-}
-
-// parseDecimal reads a non-negative JSON number as digits times ten to the power
-// of minus scale, with scale at least zero.
-func parseDecimal(text string) (*big.Int, int, error) {
-	mantissa, exponent := text, 0
-	if i := strings.IndexAny(text, "eE"); i >= 0 {
-		n, err := strconv.Atoi(text[i+1:])
-		if err != nil || n > 1000 || n < -1000 {
-			return nil, 0, errors.New("engine: unreadable cost exponent")
-		}
-		mantissa, exponent = text[:i], n
-	}
-	whole, fraction, _ := strings.Cut(mantissa, ".")
-	value, ok := new(big.Int).SetString(whole+fraction, 10)
-	if !ok || value.Sign() < 0 {
-		return nil, 0, errors.New("engine: unreadable cost")
-	}
-	scale := len(fraction) - exponent
-	for ; scale < 0; scale++ {
-		value.Mul(value, big.NewInt(10))
-	}
-	return value, scale, nil
-}
-
-func formatDecimal(value *big.Int, scale int) string {
-	digits := value.String()
-	if scale == 0 {
-		return digits
-	}
-	if len(digits) <= scale {
-		digits = strings.Repeat("0", scale-len(digits)+1) + digits
-	}
-	whole, fraction := digits[:len(digits)-scale], strings.TrimRight(digits[len(digits)-scale:], "0")
-	if fraction == "" {
-		return whole
-	}
-	return whole + "." + fraction
 }

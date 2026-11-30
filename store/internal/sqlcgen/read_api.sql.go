@@ -229,7 +229,7 @@ func (q *Queries) HealthCounts(ctx context.Context, arg HealthCountsParams) (Hea
 }
 
 const insightCost = `-- name: InsightCost :many
-SELECT w.name AS work_type, s.stage, s.id AS stage_run_id,
+SELECT w.name AS work_type, s.stage, s.id AS stage_run_id, i.n AS invocation_n,
        coalesce(i.input_tokens, 0) AS input_tokens, coalesce(i.output_tokens, 0) AS output_tokens,
        coalesce(i.cache_read_tokens, 0) AS cache_read_tokens, coalesce(i.cache_write_tokens, 0) AS cache_write_tokens,
        i.reasoning_tokens, i.cost_usd, coalesce(i.usage_partial, 0) AS usage_partial
@@ -248,6 +248,7 @@ type InsightCostRow struct {
 	WorkType         string
 	Stage            string
 	StageRunID       string
+	InvocationN      sql.NullInt64
 	InputTokens      int64
 	OutputTokens     int64
 	CacheReadTokens  int64
@@ -257,7 +258,8 @@ type InsightCostRow struct {
 	UsagePartial     int64
 }
 
-// return per-invocation rows with raw cost_usd text for exact decimal aggregation in Go.
+// return per-invocation rows with raw cost_usd text for exact decimal aggregation in Go. A run without invocation
+// is one row whose invocation_n is NULL, so a missing usage stays distinguishable from a zero one.
 func (q *Queries) InsightCost(ctx context.Context, arg InsightCostParams) ([]InsightCostRow, error) {
 	rows, err := q.db.QueryContext(ctx, insightCost, arg.FromTs, arg.ToTs)
 	if err != nil {
@@ -271,6 +273,7 @@ func (q *Queries) InsightCost(ctx context.Context, arg InsightCostParams) ([]Ins
 			&i.WorkType,
 			&i.Stage,
 			&i.StageRunID,
+			&i.InvocationN,
 			&i.InputTokens,
 			&i.OutputTokens,
 			&i.CacheReadTokens,
@@ -293,7 +296,7 @@ func (q *Queries) InsightCost(ctx context.Context, arg InsightCostParams) ([]Ins
 }
 
 const insightFailureRate = `-- name: InsightFailureRate :many
-SELECT s.kind AS stage_kind, s.failure_class, count(*) AS runs, sum(s.state = 'failed') AS failed
+SELECT s.kind AS stage_kind, s.failure_class, count(*) AS runs, CAST(coalesce(sum(s.state = 'failed'), 0) AS INTEGER) AS failed
 FROM stage_runs s WHERE s.ended_at BETWEEN CAST(?1 AS TEXT) AND CAST(?2 AS TEXT)
 GROUP BY s.kind, s.failure_class ORDER BY s.kind, s.failure_class
 `
@@ -307,7 +310,7 @@ type InsightFailureRateRow struct {
 	StageKind    string
 	FailureClass sql.NullString
 	Runs         int64
-	Failed       sql.NullFloat64
+	Failed       int64
 }
 
 func (q *Queries) InsightFailureRate(ctx context.Context, arg InsightFailureRateParams) ([]InsightFailureRateRow, error) {
@@ -388,10 +391,10 @@ func (q *Queries) InsightRunTimes(ctx context.Context, arg InsightRunTimesParams
 
 const insightWaits = `-- name: InsightWaits :many
 SELECT w.name AS work_type, json_extract(e.payload_json, '$.stage') AS claim_stage, s.stage AS run_stage, count(*) AS decisions,
-       sum(json_extract(e.payload_json, '$.waited_s')) AS waited_s,
-       sum(json_extract(e.payload_json, '$.wait.paused_s')) AS paused_s,
-       sum(json_extract(e.payload_json, '$.wait.retry_backoff_s')) AS retry_backoff_s,
-       sum(json_extract(e.payload_json, '$.wait.contention_s')) AS contention_s
+       CAST(coalesce(sum(json_extract(e.payload_json, '$.waited_s')), 0) AS INTEGER) AS waited_s,
+       CAST(coalesce(sum(json_extract(e.payload_json, '$.wait.paused_s')), 0) AS INTEGER) AS paused_s,
+       CAST(coalesce(sum(json_extract(e.payload_json, '$.wait.retry_backoff_s')), 0) AS INTEGER) AS retry_backoff_s,
+       CAST(coalesce(sum(json_extract(e.payload_json, '$.wait.contention_s')), 0) AS INTEGER) AS contention_s
 FROM events e JOIN tasks t ON t.id = e.task_id JOIN work_types w ON w.sha256 = t.work_type_sha256
 LEFT JOIN stage_runs s ON s.id = e.stage_run_id
 WHERE e.ts BETWEEN CAST(?1 AS TEXT) AND CAST(?2 AS TEXT)
@@ -409,10 +412,10 @@ type InsightWaitsRow struct {
 	ClaimStage    interface{}
 	RunStage      sql.NullString
 	Decisions     int64
-	WaitedS       sql.NullFloat64
-	PausedS       sql.NullFloat64
-	RetryBackoffS sql.NullFloat64
-	ContentionS   sql.NullFloat64
+	WaitedS       int64
+	PausedS       int64
+	RetryBackoffS int64
+	ContentionS   int64
 }
 
 // each claim/admit decision counted exactly once; its wait split is three fixed fields, no json_each.
@@ -657,6 +660,75 @@ func (q *Queries) QueueRuns(ctx context.Context) ([]QueueRunsRow, error) {
 			&i.AccountID,
 			&i.RouteSource,
 			&i.BrokerRef,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const queuedSummaries = `-- name: QueuedSummaries :many
+SELECT t.id, t.seq, t.title, w.name AS work_type, t.state, t.priority_class, t.tier, t.primary_repo, t.current_stage,
+       t.outcome_code, t.created_at, t.updated_at, t.enqueue_seq, t.enqueued_at, g.id AS open_gate_id, g.kind AS open_gate_kind
+FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
+LEFT JOIN gates g ON g.task_id = t.id AND g.state = 'open'
+WHERE t.state = 'queued'
+ORDER BY t.priority_class, t.enqueue_seq
+`
+
+type QueuedSummariesRow struct {
+	ID            string
+	Seq           int64
+	Title         string
+	WorkType      string
+	State         string
+	PriorityClass string
+	Tier          string
+	PrimaryRepo   sql.NullString
+	CurrentStage  sql.NullString
+	OutcomeCode   sql.NullString
+	CreatedAt     string
+	UpdatedAt     string
+	EnqueueSeq    int64
+	EnqueuedAt    string
+	OpenGateID    sql.NullString
+	OpenGateKind  sql.NullString
+}
+
+// Every queued task in base order; the queue read applies aging in Go and numbers the positions.
+func (q *Queries) QueuedSummaries(ctx context.Context) ([]QueuedSummariesRow, error) {
+	rows, err := q.db.QueryContext(ctx, queuedSummaries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []QueuedSummariesRow{}
+	for rows.Next() {
+		var i QueuedSummariesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Seq,
+			&i.Title,
+			&i.WorkType,
+			&i.State,
+			&i.PriorityClass,
+			&i.Tier,
+			&i.PrimaryRepo,
+			&i.CurrentStage,
+			&i.OutcomeCode,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.EnqueueSeq,
+			&i.EnqueuedAt,
+			&i.OpenGateID,
+			&i.OpenGateKind,
 		); err != nil {
 			return nil, err
 		}
