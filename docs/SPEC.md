@@ -405,7 +405,7 @@ Each step is one implementation run preceded by a separate acceptance run (ADR 0
 | 6 `0006-engine-intake` | 5 | engine loop, startup requeue, dispatch, write API and auth | G-1f, G-2f, R-2, R-6, R-8, R-10 | landed |
 | 7 `0007-leases` | 6 / H3 | the first broker adapter: credentials, intent reconciliation, watcher, history reset, events | L-8, R-9 | landed |
 | boundary | 7 | `broker` port, adapter split, capacity pass, gate actors, escalation, task detail read, archcheck and vocabulary test | — | in review |
-| 8 `0008-worker` | 7 / H4 | `job.v1` worker, spawn mutex, D-Bus job reconciliation, adapter's launcher, workspaces, manifests | G-1a–d, G-1g–i, G-2, G-2b–e, G-2g, L-1–3b, L-5–7, R-3 | landed; K-30-31, K-36-37, K-42-43 |
+| 8 `0008-worker` | 7 / H4 | `job.v1` worker, spawn mutex, D-Bus job reconciliation, adapter's launcher, workspaces, manifests | G-1a–d, G-1g–i, G-2, G-2b–e, G-2g, L-1–3b, L-5–7, R-3 | landed; K-30-31, K-36-37, K-42-46 |
 | 9 `0009-claude-runner` | 2, 8 | `claude` adapter, repair turn, classification fixtures, unit watchdogs, transcript pointer, prompts | L-4 | open |
 | 10 `0010-permissions-realproc` | 9 / H5 | permissions, sandbox or fallback, docker shim, FR-58 checks, every `realproc` check | — | open |
 | 11 `0011-vault` | 8 | vault `deliver`, preflight, slug, `intent.json`, probes | G-1e, G-3, G-3b–g | open |
