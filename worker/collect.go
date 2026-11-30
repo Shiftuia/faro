@@ -1,0 +1,255 @@
+package worker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"github.com/Shiftuia/faro/contract"
+)
+
+// refusalWait bounds how long a wrapper's refusal of a lost reservation waits for
+// the broker's own observation of the loss. Ending the run first would release
+// the reservation, which could overwrite why it was lost.
+const refusalWait = 30 * time.Second
+
+// evidence is what a run directory says about a unit that is over.
+type evidence struct {
+	// entered reports that the payload ran far enough to record itself.
+	entered bool
+	exit    *exitRecord
+	result  *contract.EventPayloadStageRunEndedResult
+	exits   map[int]contract.FailureClass
+	// corrupt reports a file that cannot be understood.
+	corrupt bool
+}
+
+func readEvidence(job contract.Job) (evidence, error) {
+	var out evidence
+	dir := string(job.Paths.RunDir)
+	entered, err := exists(filepath.Join(dir, execFile))
+	if err != nil {
+		return out, err
+	}
+	out.entered = entered
+	read := func(name string, v any) (bool, error) {
+		found, err := readJSON(filepath.Join(dir, name), v)
+		if errors.Is(err, errCorrupt) {
+			out.corrupt = true
+			return false, nil
+		}
+		return found, err
+	}
+	var launch launchRecord
+	if _, err := read(launchFile, &launch); err != nil {
+		return out, err
+	}
+	out.exits = launch.Exits
+	var exit exitRecord
+	if found, err := read(exitFile, &exit); err != nil {
+		return out, err
+	} else if found {
+		out.exit = &exit
+	}
+	var result contract.EventPayloadStageRunEndedResult
+	if found, err := read(resultFile, &result); err != nil {
+		return out, err
+	} else if found {
+		out.result = &result
+	}
+	return out, nil
+}
+
+// collect reports the end of a run whose unit is over, with its start first when
+// that was never recorded. It reports false while the report has to wait: the
+// start of a prepared run names its reservation, so its request must be resolved.
+func (h *handling) collect(ctx context.Context, job contract.Job, now view, unit Unit) (bool, error) {
+	prepared, err := isPrepared(job)
+	if err != nil {
+		return false, err
+	}
+	startDue := prepared && now.record.StartedAt == nil
+	if startDue && !now.resolved() {
+		return false, nil
+	}
+	proof, err := readEvidence(job)
+	if err != nil {
+		return false, err
+	}
+	end, refused, err := conclude(proof, now.record, unit)
+	if err != nil {
+		return false, err
+	}
+	if refused && h.awaitsLoss(now) {
+		return false, nil
+	}
+	// The manifest at collection. It never holds the report back: the one that
+	// counts is written once the run is over.
+	if err := h.writeManifest(ctx, job); err != nil {
+		h.warn(ctx, "worker_manifest_failed", err)
+	}
+	if err := h.reportEnd(ctx, job, now, end, startDue); err != nil {
+		return false, err
+	}
+	if now, err = h.view(ctx); err != nil {
+		return false, err
+	}
+	if over, err := now.over(); err != nil || !over {
+		// A rejected report leaves the run to be looked at again.
+		return false, err
+	}
+	return true, h.writeManifest(ctx, job)
+}
+
+// reportEnd submits the end of a run, together with its start when that is due.
+func (h *handling) reportEnd(
+	ctx context.Context,
+	job contract.Job,
+	now view,
+	end contract.EventPayloadStageRunEnded,
+	startDue bool,
+) error {
+	report, err := h.event(contract.EventKindStageRunEnded, end)
+	if err != nil {
+		return err
+	}
+	if !startDue {
+		return h.w.deps.State.Submit(ctx, report)
+	}
+	started, err := h.startedReport(job, now, nil, h.attempt > 1)
+	if err != nil {
+		return err
+	}
+	return h.w.deps.State.SubmitRecovery(ctx, started, report)
+}
+
+// awaitsLoss reports that a refused run is still observed as holding capacity,
+// and has not been for refusalWait.
+func (h *handling) awaitsLoss(now view) bool {
+	if now.run.Capacity == nil || now.run.Capacity.Status != contract.BrokerStatusHeld {
+		return false
+	}
+	if h.refused.IsZero() {
+		h.refused = h.w.deps.Now()
+	}
+	return h.w.deps.Now().Sub(h.refused) < refusalWait
+}
+
+// conclude decides how a run whose unit is over ended. A valid result stands even
+// if the run was being stopped. Otherwise a capacity loss decides, then the
+// payload's typed failure, then a cancel, and last what the unit's evidence
+// shows. refused marks a wrapper that refused the reservation before the payload.
+func conclude(
+	proof evidence,
+	record contract.StageRunRecord,
+	unit Unit,
+) (end contract.EventPayloadStageRunEnded, refused bool, err error) {
+	end.Invocations = []contract.Invocation{}
+	if proof.exit != nil && proof.exit.Invocations != nil {
+		end.Invocations = proof.exit.Invocations
+	}
+	if end.RunningS, err = runningSeconds(end.Invocations); err != nil {
+		proof.corrupt, end.Invocations = true, []contract.Invocation{}
+	}
+	var cancelled, lost bool
+	if cause := record.StopCause; cause != nil {
+		switch *cause {
+		case contract.StopCauseCancel:
+			cancelled = true
+		case contract.StopCauseCapacityLost:
+			lost = true
+		default:
+			return end, false, errors.New("worker: unknown stop cause " + string(*cause))
+		}
+	}
+	fail := func(class contract.FailureClass, detail string) {
+		end.State = contract.TerminalStageRunStateFailed
+		end.Failure = failure(class, detail, unit.ExitCode)
+	}
+	run := string(record.ID)
+	switch {
+	case proof.result != nil && !proof.corrupt:
+		end.State, end.Result = contract.TerminalStageRunStateSucceeded, proof.result
+	case lost:
+		fail(contract.FailureClassCapacityLost, run)
+	case proof.exit != nil && proof.exit.Failure != nil && !proof.corrupt:
+		end.State, end.Failure = contract.TerminalStageRunStateFailed, proof.exit.Failure
+	case cancelled:
+		end.State = contract.TerminalStageRunStateStopped
+	case unit.TimedOut:
+		fail(contract.FailureClassBudgetExhausted, "")
+	case proof.corrupt:
+		fail(contract.FailureClassProtocolError, "")
+	case proof.entered && proof.exit == nil:
+		// The payload ran and vanished. Each loss is its own incident.
+		fail(contract.FailureClassLost, run)
+	case proof.entered:
+		fail(contract.FailureClassProtocolError, "")
+	default:
+		class, detail := unentered(proof.exits, record, unit)
+		refused = class == contract.FailureClassCapacityLost
+		fail(class, detail)
+	}
+	return end, refused, nil
+}
+
+// unentered classifies a unit that ended before its payload was entered.
+func unentered(
+	exits map[int]contract.FailureClass,
+	record contract.StageRunRecord,
+	unit Unit,
+) (contract.FailureClass, string) {
+	code := "none"
+	if unit.ExitCode != nil {
+		code = strconv.Itoa(*unit.ExitCode)
+		if class, ok := exits[*unit.ExitCode]; ok {
+			if class == contract.FailureClassCapacityLost {
+				return class, string(record.ID)
+			}
+			return class, code
+		}
+	}
+	// A unit recorded as started and then gone left no status to read.
+	if record.StartedAt != nil && unit.State == UnitAbsent {
+		return contract.FailureClassLost, string(record.ID)
+	}
+	return contract.FailureClassSpawnError, code
+}
+
+// failure is a failure the worker found. Its signature covers only the class and
+// detail: what repeats under one signature trips the same-failure breaker.
+func failure(class contract.FailureClass, detail string, exit *int) *contract.EventPayloadStageRunEndedFailure {
+	out := &contract.EventPayloadStageRunEndedFailure{
+		Class:           class,
+		Signature:       digest([]byte("worker:" + string(class) + ":" + detail)),
+		ValidatorErrors: []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{},
+	}
+	if exit != nil {
+		code := contract.Int64(*exit)
+		out.ExitCode = &code
+	}
+	return out
+}
+
+// runningSeconds is the time the run's CLI processes ran.
+func runningSeconds(invocations []contract.Invocation) (int, error) {
+	var total time.Duration
+	for _, inv := range invocations {
+		if inv.EndedAt == nil {
+			continue
+		}
+		from, err := time.Parse(time.RFC3339Nano, string(inv.StartedAt))
+		if err != nil {
+			return 0, fmt.Errorf("worker: invocation %d: %w", inv.N, err)
+		}
+		to, err := time.Parse(time.RFC3339Nano, string(*inv.EndedAt))
+		if err != nil {
+			return 0, fmt.Errorf("worker: invocation %d: %w", inv.N, err)
+		}
+		total += max(to.Sub(from), 0)
+	}
+	return int(total / time.Second), nil
+}

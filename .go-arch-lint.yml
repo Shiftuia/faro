@@ -43,6 +43,8 @@ components:
     in: api
   dispatch:
     in: dispatch
+  worker:
+    in: worker
   worktype:
     in: worktype
   adapterHostres:
@@ -119,6 +121,11 @@ deps:
       - contract
     canUse:
       - hostresContract
+  worker:
+    mayDependOn:
+      - broker
+      - contract
+      - contractDecode
   worktype:
     mayDependOn:
       - contract
