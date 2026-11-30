@@ -32,16 +32,22 @@ func seeds() []uint64 {
 }
 
 var (
-	allFailureClasses = []contract.FailureClass{contract.FailureClassLimit, contract.FailureClassAuth,
-		contract.FailureClassTransient, contract.FailureClassStalled, contract.FailureClassLost, contract.FailureClassSpawnError,
-		contract.FailureClassCapacityLost, contract.FailureClassBudgetExhausted, contract.FailureClassInvalidOutput,
-		contract.FailureClassProtocolError, contract.FailureClassPermissionViolation, contract.FailureClassUnreconciled}
 	allLeaseStates = []capacitySample{capacityWaiting, capacityHeld,
 		capacityLost, capacityReleased, capacityExpired,
 		capacityRevoked, capacityCancelled, capacityRejected,
 		capacityTimedOut, capacityUnknown}
 	actors = []contract.Actor{reviewer, maintainer, agent, system}
 )
+
+func allFailureClasses(t *testing.T) []contract.FailureClass {
+	t.Helper()
+	values := schemaEnum(t, "common.v1.json", "$defs", "failure_class")
+	classes := make([]contract.FailureClass, len(values))
+	for i, value := range values {
+		classes[i] = contract.FailureClass(value)
+	}
+	return classes
+}
 
 // pick returns a random element.
 func pick[T any](r *rand.Rand, list []T) T { return list[r.IntN(len(list))] }
@@ -58,13 +64,13 @@ func (w *world) target(r *rand.Rand) contract.UUID {
 }
 
 // randomInput builds one input for the current state.
-func (w *world) randomInput(r *rand.Rand, sigs []contract.SHA256) task.Input {
+func (w *world) randomInput(r *rand.Rand, sigs []contract.SHA256, classes []contract.FailureClass) task.Input {
 	w.advance(time.Duration(r.IntN(400)) * time.Second)
 	if r.IntN(25) == 0 {
 		w.advance(6 * time.Hour) // past every backoff and deadline
 	}
 	if r.IntN(100) < 40 {
-		if in, ok := w.progress(r); ok {
+		if in, ok := w.progress(r, classes); ok {
 			return in
 		}
 	}
@@ -136,7 +142,7 @@ func (w *world) randomInput(r *rand.Rand, sigs []contract.SHA256) task.Input {
 			return w.endedStopped(run)
 		default:
 			var reset *time.Time
-			class := pick(r, allFailureClasses)
+			class := pick(r, classes)
 			if class == contract.FailureClassLimit && r.IntN(4) != 0 { // sometimes without resets_at (README rule 1)
 				reset = ptr(w.now.Add(time.Duration(r.IntN(3)+1) * time.Hour))
 			}
@@ -163,7 +169,7 @@ func (w *world) randomInput(r *rand.Rand, sigs []contract.SHA256) task.Input {
 }
 
 // progress is the input that moves the task forward from its state, as the engine and worker would send it.
-func (w *world) progress(r *rand.Rand) (task.Input, bool) {
+func (w *world) progress(r *rand.Rand, classes []contract.FailureClass) (task.Input, bool) {
 	if w.state.Task == nil {
 		return task.Input{}, false
 	}
@@ -216,7 +222,7 @@ func (w *world) progress(r *rand.Rand) (task.Input, bool) {
 			case n < 7 && cur.Record.StopCause != nil && *cur.Record.StopCause == contract.StopCauseCancel:
 				return w.endedStopped(id), true
 			default:
-				return w.endedFail(id, pick(r, allFailureClasses), w.sig(), ptr(w.now.Add(time.Hour))), true
+				return w.endedFail(id, pick(r, classes), w.sig(), ptr(w.now.Add(time.Hour))), true
 			}
 		case contract.StageRunStateSucceeded, contract.StageRunStateFailed, contract.StageRunStateStopped:
 		}
@@ -226,7 +232,7 @@ func (w *world) progress(r *rand.Rand) (task.Input, bool) {
 }
 
 // runScript drives one seed and returns the outputs' JSON, for the determinism check.
-func runScript(t *testing.T, seed uint64, steps int) []byte {
+func runScript(t *testing.T, seed uint64, steps int, classes []contract.FailureClass) []byte {
 	r := rand.New(rand.NewPCG(seed, 0x5eed))
 	w := newWorld(t)
 	sigs := []contract.SHA256{w.sig(), w.sig(), w.sig()}
@@ -234,7 +240,7 @@ func runScript(t *testing.T, seed uint64, steps int) []byte {
 	w.accept(w.submitted())
 	terminalSteps := 0
 	for i := 0; i < steps && terminalSteps < 6; i++ {
-		in := w.randomInput(r, sigs)
+		in := w.randomInput(r, sigs, classes)
 		res := w.try(in)
 		if res.err != nil {
 			t.Fatalf("seed %d step %d: %s returned an error for a contract-valid input: %v", seed, i, in.Event.Kind, res.err)
@@ -252,10 +258,11 @@ func runScript(t *testing.T, seed uint64, steps int) []byte {
 
 // TestRandomSequences: the oracle holds after every transition of every seeded script.
 func TestRandomSequences(t *testing.T) {
+	classes := allFailureClasses(t)
 	reached := map[string]bool{}
 	for _, seed := range seeds() {
 		t.Run(fmt.Sprintf("seed=%d", seed), func(t *testing.T) {
-			runScript(t, seed, 120)
+			runScript(t, seed, 120, classes)
 		})
 	}
 	// The scripts must reach the interesting states, or the oracle checks little. Re-run the seeds and collect (all
@@ -266,7 +273,7 @@ func TestRandomSequences(t *testing.T) {
 		sigs := []contract.SHA256{w.sig(), w.sig(), w.sig()}
 		w.accept(w.submitted())
 		for i := 0; i < 120; i++ {
-			res := w.try(w.randomInput(r, sigs))
+			res := w.try(w.randomInput(r, sigs, classes))
 			if res.err != nil {
 				break
 			}
@@ -299,8 +306,9 @@ func TestRandomSequences(t *testing.T) {
 // roles, loader files) never leak their iteration order.
 // INV-6
 func TestDeterminism(t *testing.T) {
+	classes := allFailureClasses(t)
 	for _, seed := range seeds()[:5] {
-		a, b := runScript(t, seed, 120), runScript(t, seed, 120)
+		a, b := runScript(t, seed, 120, classes), runScript(t, seed, 120, classes)
 		if !bytes.Equal(a, b) {
 			t.Fatalf("seed %d: two runs of the same script differ", seed)
 		}

@@ -695,7 +695,7 @@ type ConfigReposElem struct {
 }
 
 type ConfigRetry struct {
-	// stalled|lost|spawn_error|capacity_lost; default 2.
+	// stalled|lost|spawn_error|git_fetch_timeout|capacity_lost; default 2.
 	ResumeAttempts int `json:"resume_attempts"`
 
 	// Default [60, 300].
@@ -1590,6 +1590,7 @@ type FailureClass string
 const FailureClassAuth FailureClass = "auth"
 const FailureClassBudgetExhausted FailureClass = "budget_exhausted"
 const FailureClassCapacityLost FailureClass = "capacity_lost"
+const FailureClassGitFetchTimeout FailureClass = "git_fetch_timeout"
 const FailureClassInvalidOutput FailureClass = "invalid_output"
 const FailureClassLimit FailureClass = "limit"
 const FailureClassLost FailureClass = "lost"

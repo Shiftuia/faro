@@ -229,6 +229,7 @@
         "stalled",
         "lost",
         "spawn_error",
+        "git_fetch_timeout",
         "capacity_lost",
         "budget_exhausted",
         "invalid_output",

@@ -718,7 +718,8 @@ func applyRetryLadder(
 			return Output{}, err
 		}
 		return retry(&ra, nil), nil
-	case contract.FailureClassStalled, contract.FailureClassLost, contract.FailureClassSpawnError, contract.FailureClassCapacityLost:
+	case contract.FailureClassStalled, contract.FailureClassLost, contract.FailureClassSpawnError,
+		contract.FailureClassGitFetchTimeout, contract.FailureClassCapacityLost:
 		doRetry, resume, err := sessionLossAction(cur.Kind, countLeadingSessionLoss(streak), env.Config.Retry.ResumeAttempts)
 		if err != nil {
 			return Output{}, err
@@ -814,7 +815,8 @@ func countLeadingSessionLoss(streak []contract.StageRunRecord) int {
 
 func isSessionLoss(c contract.FailureClass) bool {
 	switch c {
-	case contract.FailureClassStalled, contract.FailureClassLost, contract.FailureClassSpawnError, contract.FailureClassCapacityLost:
+	case contract.FailureClassStalled, contract.FailureClassLost, contract.FailureClassSpawnError,
+		contract.FailureClassGitFetchTimeout, contract.FailureClassCapacityLost:
 		return true
 	case contract.FailureClassLimit, contract.FailureClassAuth, contract.FailureClassTransient,
 		contract.FailureClassBudgetExhausted, contract.FailureClassInvalidOutput, contract.FailureClassProtocolError,

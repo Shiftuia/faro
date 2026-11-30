@@ -16,6 +16,7 @@ import (
 const repoFixtureID = contract.Key("hostres")
 const repoTempRoot = "repo-tmp"
 const repoMainContents = "contents from origin/main\n"
+const repoContractName = "faro-contract.toml"
 
 // K-26. The worker uses the validated origin/main override for the invocation
 // while the declared job keeps the configured default. Invalid paths fail closed.

@@ -4,7 +4,7 @@ description: Use when changing or debugging the worker package, stage-run Prepar
 ---
 # The worker
 
-The rules are in `docs/SPEC.md` ("Worker, systemd and run files", "Recovery summary", FR-99 to FR-101, FR-106 to FR-109), ADR 0018, ADR 0019 and ADR 0010. This skill is the working map.
+The rules are in `docs/SPEC.md` ("Worker, systemd and run files", "Recovery summary", FR-99 to FR-101, FR-106 to FR-109), ADR 0018, ADR 0020 and ADR 0010. This skill is the working map.
 
 ## Shape
 | File | Holds |
@@ -15,7 +15,7 @@ The rules are in `docs/SPEC.md` ("Worker, systemd and run files", "Recovery summ
 | `worker/unit.go` | probes of a unit (`ListJobs` then `GetUnit`, or `GetUnit` alone) and the `liveness_query_failed` alert |
 | `worker/prepare.go`, `worker/stage.go` | temp directory, prompt, `job.json`; the `StageAdapter` per kind |
 | `worker/dirs.go` | which directories the worker may write into, and who owns a workspace or temp directory |
-| `worker/repo.go` | `RepoCheckout` of the read-only workspaces, the repo contract on `origin/main`, the temp root it chooses, the git runner |
+| `worker/repo.go` | the fetch and pins of a Prepare, `RepoCheckout` of the read-only workspaces, the repo contract at its pin, the temp root it chooses, the git runner |
 | `worker/collect.go` | the evidence of a finished unit, its precedence, and the end report |
 | `worker/report.go` | report envelopes, `stage_run.started`, the manifest |
 | `worker/startup.go` | `Startup`: manifests of ended runs written again |
@@ -29,9 +29,11 @@ Ports without a real implementation yet: `Systemd`, `Process`, `Instructions` (`
 - The worker never requests, observes or releases capacity. It reads `State.BrokerRun`, starts only a run observed `held`, and gets the unit from `broker.Launcher`. The engine's pass releases.
 - `job.json` is written last, under the spawn mutex: it is what "prepared" means, and a stop that has passed the mutex sees it for good. A prompt, once the run is prepared, never changes.
 - Write only into a run, workspace or temp directory reached from `/` without a link, but for one directly under `/` (`realDir`, behind `ownDirs`, `isDir`, `hasRunDir`); missing levels are made one at a time, never with `MkdirAll`. The workspace is claimed before `Checkout`, which must keep `.faro-owner` (a repo checkout sees it as an untracked file). A marker is never replaced.
-- `job.json` always carries the server's temp root. Prepare records the repo's choice in `temp.json`; read it through `tempRoot`, which `tempDir` does, in the daemon and inside the unit. A bad repo contract ends the run `protocol_error` (`errRepoContract`), any other Prepare failure `spawn_error`.
-- `RepoCheckout` fetches nothing and adds one worktree at a time: `repair` would take another's half-added one for broken. It never runs `git worktree prune`, which reaches the whole clone; a link an earlier attempt left is kept and reset.
-- `originMain` resolves each repo once under the context `prepare` makes (`withPins`), which `RepoCheckout` and the contract read share. Never resolve the ref by another route, or without that context.
+- `job.json` always carries the server's temp root. Prepare records the repo's choice in `temp.json`; read it through `tempRoot`, which `tempDir` does, in the daemon and inside the unit. A bad repo contract ends the run `protocol_error` (`errRepoContract`), a fetch over its limit `git_fetch_timeout` (`errFetchTimeout`), any other Prepare failure `spawn_error`.
+- `pinRepos` alone fetches and resolves `origin/main`, once per repo per Prepare; `Checkout` and the contract read take those pins. Never resolve the ref by another route. Fetches of one clone take turns, and only the fetch itself runs under `GitFetchTimeout`. It passes an empty `--refmap=`, so the clone's own mappings move no other ref.
+- `RepoCheckout` fetches nothing and adds one worktree at a time: git can fail on a registration another add has half written. It never runs `git worktree repair` or `prune`, which reach worktrees that are not the run's, and `runGit` turns automatic maintenance off, as it prunes too.
+- Nothing of a checkout is reused. Once the workspace is shown to be the run's, `add` removes the clone's registrations naming the target or its staging directory, empties the target but for `.faro-owner`, adds the worktree in the staging directory, moves its `.git` up and rewrites that one registration's `gitdir`. `runGit` forces absolute worktree paths: a relative link would break in the move.
+- `runGit` ends git with `SIGTERM`, so that it removes its lock files (X-41).
 - A repo contract is sized from `ls-tree -l` before its blob is read.
 - `StartTransientUnit` runs only under the run's mutex with `ctx.Err() == nil && !stopped`. Its error means nothing: follow the unit. A `Systemd` implementation must answer probes after every submission its process sent before them, and its `StopUnit` must replace a queued start and accept an unknown unit.
 - `closed.json` shuts a run directory to its payload. The stop writes it before anything else, and collection before it reads evidence. `Exec` writes `exec.json`, then looks for it, and removes `exec.json` again if refused; keep that order.
@@ -41,7 +43,7 @@ Ports without a real implementation yet: `Systemd`, `Process`, `Instructions` (`
 - Only a quiet unit allows collection: when following, a successful probe with no job and a unit not active. A followed run that turns `stopping` is left to its stop.
 - `stage_run.started` goes with the current reference, only once the request is resolved (`Capacity` set or `Pending` false). A start owed at collection goes with the end through `SubmitCompletion`. Submitting without an error proves nothing: re-read the run (`recordStart`, `reportEnd`) before building on a report.
 - A drain runs in order: close the run dir, stop the unit, record a due start, report `unit_quiesced` once the unit is quiet; a stop then waits until the run neither holds nor awaits capacity; end. A stop with listed jobs cancels every kind but `stop`.
-- Collection order is in `conclude`; keep it equal to the spec. A restarted start ends `lost` (`daemon_restart`) unless it saw a complete result before stopping anything. A refusal by the launcher of a reservation still observed `held` waits `refusalWait` for the broker's observation.
+- Collection order is in `conclude`; keep it equal to the spec. A restarted start ends `lost` (`daemon_restart`) unless it saw a complete result before stopping anything, and then never reads `result.json` again. A refusal by the launcher of a reservation still observed `held` waits `refusalWait` for the broker's observation.
 - A `result.json` counts only if it fits the stage's contract (`fits`); a report the payload's records would make unreadable falls back to `protocol_error` or the stop's outcome. An unreadable or rejected report would otherwise be sent again for ever.
 - The writer refuses, with an error and no record, reports its facts no longer allow (`engine-write-loop`). Both loops look again.
 - A manifest is written at collection, at the terminal state, by a waiting start whose run ends under it, and by `Startup`, which compares the whole run record (capacity can settle after the end).

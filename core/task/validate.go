@@ -492,7 +492,7 @@ func validFailureClass(c contract.FailureClass) bool {
 	switch c {
 	case contract.FailureClassLimit, contract.FailureClassAuth, contract.FailureClassTransient,
 		contract.FailureClassStalled, contract.FailureClassLost, contract.FailureClassSpawnError,
-		contract.FailureClassCapacityLost, contract.FailureClassBudgetExhausted, contract.FailureClassInvalidOutput,
+		contract.FailureClassGitFetchTimeout, contract.FailureClassCapacityLost, contract.FailureClassBudgetExhausted, contract.FailureClassInvalidOutput,
 		contract.FailureClassProtocolError, contract.FailureClassPermissionViolation, contract.FailureClassUnreconciled:
 		return true
 	default:
