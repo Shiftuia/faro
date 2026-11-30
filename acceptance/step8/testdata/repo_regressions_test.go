@@ -84,6 +84,53 @@ func TestDaemonFetchesBeforePinningRepo(t *testing.T) {
 	})
 }
 
+// K-42. A ref mapped by the clone config must keep its tip even when it is
+// checked out. Prepare still fetches and runs at the requested destination.
+func TestDaemonFetchUpdatesOnlyItsDestination(t *testing.T) {
+	for _, mode := range []string{"unattached-branch", "checked-out-branch"} {
+		t.Run(mode, func(t *testing.T) {
+			repo, stale := initPrepareRepo(t, repoTempRoot)
+			clone := string(repo.Path)
+			const protectedBranch = "keep-local"
+			const protectedRef = "refs/heads/" + protectedBranch
+			gitPrepare(t, clone, "branch", protectedBranch, stale)
+			if mode == "checked-out-branch" {
+				gitPrepare(t, clone, "checkout", "-q", protectedBranch)
+			}
+			gitPrepare(t, clone, "config", "--add", "remote.origin.fetch", "+refs/heads/main:"+protectedRef)
+			const contents = "fetched without moving the local branch\n"
+			must(t, os.WriteFile(filepath.Join(repo.Remote, "tracked.txt"), []byte(contents), 0600))
+			gitPrepare(t, repo.Remote, "commit", "-qam", "advance the mapped upstream branch")
+			fresh := gitPrepare(t, repo.Remote, "rev-parse", "HEAD")
+			want(t, gitPrepare(t, clone, "rev-parse", "refs/remotes/origin/main"), stale)
+
+			synctest.Test(t, func(t *testing.T) {
+				b := newLab(t, "none")
+				defer b.close()
+				task := seedRepoDaemon(b, repo, "fetch-only-its-destination")
+				bootRepoDaemon(b, repoDaemonPorts(b))
+				j := daemonJob(b, task, "execute", 1)
+				b.until("Prepare launch or failure", func() bool {
+					return b.state(j) == "failed" || b.units.callCounts().starts != 0
+				})
+				if got := gitPrepare(t, clone, "rev-parse", protectedRef); got != stale {
+					t.Errorf("fetch moved %s from %s to %s", protectedRef, stale, got)
+				}
+				if b.units.callCounts().starts != 1 {
+					t.Fatalf("Prepare did not launch with a custom fetch mapping: state=%s, failure=%s", b.state(j),
+						scalar[string](t, b.peer, "SELECT coalesce(failure_class,'') FROM stage_runs WHERE id=?", j.StageRunID))
+				}
+				want(t, gitPrepare(t, clone, "rev-parse", "refs/remotes/origin/main"), fresh)
+				work := string(j.Paths.Workspace)
+				want(t, gitPrepare(t, work, "rev-parse", "HEAD"), fresh)
+				want(t, string(read(t, filepath.Join(work, "tracked.txt"))), contents)
+				b.finish(j)
+				b.terminal(j, "succeeded", "")
+			})
+		})
+	}
+}
+
 // K-42. Block the clone's fetch at the process boundary. The separate fetch
 // deadline must kill it and report a typed failure before pinning or launch.
 func TestDaemonReportsGitFetchTimeout(t *testing.T) {
@@ -141,8 +188,7 @@ AND e.kind='stage_run.ended'), '')`, task)
 	if end.Failure == nil {
 		t.Fatal("failed run omitted its typed fetch timeout")
 	}
-	// The new class is named here before the production enum is generated.
-	want(t, end.Failure.Class, contract.FailureClass("git_fetch_timeout"))
+	want(t, end.Failure.Class, contract.FailureClassGitFetchTimeout)
 }
 
 func seedRepoDaemon(b *lab, repo contract.ConfigReposElem, key string) contract.UUID {

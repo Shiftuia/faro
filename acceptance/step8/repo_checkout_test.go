@@ -1,10 +1,11 @@
 package step8_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -12,7 +13,6 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
-	"github.com/Shiftuia/faro/worker"
 )
 
 const extraRepoID = contract.Key("supporting")
@@ -148,119 +148,173 @@ func TestPrepareRejectsOversizedRepoContractBeforeReading(t *testing.T) {
 	})
 }
 
-// K-26, ADR 0019. A Prepare with no published job can resume over an earlier
-// checkout. Old files must give way to the new pin without replacing ownership.
-func TestPrepareRetriesExistingCheckout(t *testing.T) {
-	repo, pin := initPrepareRepo(t, repoTempRoot)
-	clone := string(repo.Path)
-	next := gitPrepare(t, clone, "rev-parse", "HEAD")
-	synctest.Test(t, func(t *testing.T) {
-		b := newLab(t, "none")
-		defer b.close()
-		b.cfg.Repos[0] = repo
-		checkout := worker.RepoCheckout(0)
-		b.bootWithWorker(worker.Dependencies{Checkout: checkout})
-		run := b.admitted(b.intakeWithRepos("retry-repo-checkout", "research.repo", primaryRepo()), "execute")
-		j := *b.capacity(contract.Job{StageRunID: run}).Job
-		work := string(j.Paths.Workspace)
-		must(t, os.MkdirAll(work, 0700))
-		owner := filepath.Join(work, ".faro-owner")
-		must(t, os.WriteFile(owner, []byte(run), 0600))
-		original, err := os.Stat(owner)
-		must(t, err)
-		callFixtureRepoCheckout(t, checkout, j, repoPins{repo.ID: contract.GitSHA(pin)})
-		checkRepoWorktree(t, work, repo, pin)
-		must(t, os.WriteFile(filepath.Join(work, "tracked.txt"), []byte("interrupted checkout\n"), 0600))
-		leftover := filepath.Join(work, "leftover.txt")
-		must(t, os.WriteFile(leftover, []byte("untracked\n"), 0600))
-		pointPrepareOriginAt(t, repo, next)
-
-		b.redispatch(run)
-		requireRepoLaunch(b, j)
-		checkRepoWorktree(t, work, repo, next)
-		want(t, string(read(t, filepath.Join(work, "tracked.txt"))), "local-only contents\n")
-		_, err = os.Stat(leftover)
-		want(t, os.IsNotExist(err), true)
-		want(t, string(read(t, owner)), string(run))
-		current, err := os.Stat(owner)
-		must(t, err)
-		want(t, os.SameFile(original, current), true)
-		registeredPath, err := filepath.EvalSymlinks(work)
-		must(t, err)
-		list := gitPrepare(t, clone, "worktree", "list", "--porcelain")
-		want(t, strings.Count("\n"+list+"\n", "\nworktree "+registeredPath+"\n"), 1)
-		checkRepoTempRoot(b, j, "local-tmp")
-		b.finish(j)
-		b.terminal(j, "succeeded", "")
-	})
-}
-
-// K-44, ADR 0019. The owner marker claims the workspace directory. Git's
-// existing link can still belong to another worktree or name an attached HEAD.
-func TestPrepareRetryReplacesUnsafeWorktreeLink(t *testing.T) {
-	for _, mode := range []string{"foreign-registration", "attached-head"} {
+// K-44. A failed run keeps its checkout. The retry checks out its own pin at
+// a path keyed by its new run ID, even if Git has stale metadata at the old path.
+func TestPrepareRetryUsesFreshCheckout(t *testing.T) {
+	for _, mode := range []string{"detached", "stale-registration"} {
 		t.Run(mode, func(t *testing.T) {
 			repo, pin := initPrepareRepo(t, repoTempRoot)
 			clone := string(repo.Path)
-			old := gitPrepare(t, clone, "rev-parse", "HEAD")
+			next := gitPrepare(t, clone, "rev-parse", "HEAD")
+			trace := tracePrepareGit(t)
 			synctest.Test(t, func(t *testing.T) {
 				b := newLab(t, "none")
 				defer b.close()
 				b.cfg.Repos[0] = repo
+				b.instructions = func(context.Context, contract.Job) (string, string, error) {
+					return "", "", errors.New("stop Prepare after checkout")
+				}
 				b.bootWithRepoCheckout()
-				task := b.intakeWithRepos("replace-unsafe-worktree", "research.repo", primaryRepo())
-				run := b.admitted(task, "execute")
-				j := *b.capacity(contract.Job{StageRunID: run}).Job
-				work := string(j.Paths.Workspace)
-				must(t, os.MkdirAll(work, 0700))
-				owner := filepath.Join(work, ".faro-owner")
-				must(t, os.WriteFile(owner, []byte(run), 0600))
-				beforeOwner, err := os.Stat(owner)
-				must(t, err)
-				link := filepath.Join(work, ".git")
+				first := b.start(b.intakeWithRepos("retry-repo-checkout", "research.repo", primaryRepo()), "execute")
+				b.terminal(first, "failed", "spawn_error")
+				b.noPayload(first)
+				_, err := os.Stat(b.file(first, "job.json"))
+				want(t, os.IsNotExist(err), true)
 
-				var protected map[string]string
-				const branch = "refs/heads/interrupted-checkout"
-				if mode == "foreign-registration" {
-					foreign := filepath.Join(t.TempDir(), "foreign")
-					gitPrepare(t, clone, "worktree", "add", "--detach", foreign, old)
-					registration := gitPrepare(t, foreign, "rev-parse", "--absolute-git-dir")
-					protected = make(map[string]string)
-					for _, path := range []string{filepath.Join(registration, "gitdir"), filepath.Join(registration, "HEAD"),
-						filepath.Join(foreign, ".git"), filepath.Join(foreign, "tracked.txt")} {
-						protected[path] = string(read(t, path))
-					}
-					must(t, os.WriteFile(link, []byte(protected[filepath.Join(foreign, ".git")]), 0600))
-				} else {
-					staging := filepath.Join(work, "faro-"+hexID(j))
-					gitPrepare(t, clone, "worktree", "add", "--no-checkout", "-b", strings.TrimPrefix(branch, "refs/heads/"), staging, old)
-					must(t, os.Rename(filepath.Join(staging, ".git"), link))
-					must(t, os.Remove(staging))
-					gitPrepare(t, clone, "worktree", "repair", work)
-					want(t, gitPrepare(t, work, "symbolic-ref", "HEAD"), branch)
-				}
-
-				b.redispatch(run)
-				requireRepoLaunch(b, j)
-				for path, expected := range protected {
-					if got, err := os.ReadFile(path); err != nil || string(got) != expected {
-						t.Errorf("retry changed foreign worktree data at %s: got %q (%v), want %q", path, got, err, expected)
-					}
-				}
-				if mode == "attached-head" {
-					if got := gitPrepare(t, clone, "rev-parse", branch); got != old {
-						t.Errorf("checkout moved %s from %s to %s through an attached HEAD", branch, old, got)
-					}
-				}
+				work := string(first.Paths.Workspace)
 				checkRepoWorktree(t, work, repo, pin)
-				want(t, string(read(t, owner)), string(run))
-				afterOwner, err := os.Stat(owner)
+				registration := gitPrepare(t, work, "rev-parse", "--absolute-git-dir")
+				protected := map[string]string{}
+				if mode == "detached" {
+					must(t, os.WriteFile(filepath.Join(work, "tracked.txt"), []byte("interrupted checkout\n"), 0600))
+					owner := filepath.Join(work, ".faro-owner")
+					protected[owner] = string(read(t, owner))
+					want(t, protected[owner], string(first.StageRunID))
+				} else {
+					other := t.TempDir()
+					gitPrepare(t, other, "clone", "-q", clone, ".")
+					must(t, os.RemoveAll(work))
+					gitPrepare(t, other, "worktree", "add", "--detach", work, pin)
+					want(t, gitPrepare(t, work, "rev-parse", "--path-format=absolute", "--git-common-dir"),
+						filepath.Join(other, ".git"))
+					saveWorktreeFiles(t, protected, work)
+				}
+				const leftover = "leftover.txt"
+				must(t, os.WriteFile(filepath.Join(work, leftover), []byte("untracked\n"), 0600))
+				for _, path := range []string{filepath.Join(work, ".git"), filepath.Join(work, "tracked.txt"),
+					filepath.Join(work, leftover), filepath.Join(registration, "gitdir"), filepath.Join(registration, "HEAD")} {
+					protected[path] = string(read(t, path))
+				}
+				pointPrepareOriginAt(t, repo, next)
+				b.instructions = nil
+				b.retry(first, "")
+				retry := b.start(first.TaskID, string(first.Stage))
+				requireRepoLaunch(b, retry)
+				want(t, retry.Attempt, 2)
+				fresh := string(retry.Paths.Workspace)
+				if retry.StageRunID == first.StageRunID || fresh == work {
+					t.Fatalf("retry reused run %s or its workspace %s", first.StageRunID, work)
+				}
+				want(t, filepath.Base(fresh), hexID(retry))
+				checkRepoWorktree(t, fresh, repo, next)
+				want(t, string(read(t, filepath.Join(fresh, "tracked.txt"))), "local-only contents\n")
+				want(t, string(read(t, filepath.Join(fresh, ".faro-owner"))), string(retry.StageRunID))
+				_, err = os.Stat(filepath.Join(fresh, leftover))
+				want(t, os.IsNotExist(err), true)
+				registeredPath, err := filepath.EvalSymlinks(fresh)
 				must(t, err)
-				want(t, os.SameFile(beforeOwner, afterOwner), true)
-				b.finish(j)
-				b.terminal(j, "succeeded", "")
+				list := gitPrepare(t, clone, "worktree", "list", "--porcelain")
+				want(t, strings.Count("\n"+list+"\n", "\nworktree "+registeredPath+"\n"), 1)
+				checkWorktreeFiles(t, protected)
+				checkRepoTempRoot(b, retry, "local-tmp")
+				b.finish(retry)
+				b.terminal(retry, "succeeded", "")
+				checkNoWorktreeRepair(t, trace)
 			})
 		})
+	}
+}
+
+func saveWorktreeFiles(t *testing.T, files map[string]string, work string) {
+	t.Helper()
+	registration := gitPrepare(t, work, "rev-parse", "--absolute-git-dir")
+	for _, path := range []string{filepath.Join(work, ".git"), filepath.Join(work, "tracked.txt"),
+		filepath.Join(registration, "gitdir"), filepath.Join(registration, "HEAD")} {
+		files[path] = string(read(t, path))
+	}
+}
+
+func checkWorktreeFiles(t *testing.T, files map[string]string) {
+	t.Helper()
+	for path, expected := range files {
+		if got, err := os.ReadFile(path); err != nil || string(got) != expected {
+			t.Errorf("retry changed worktree data at %s: got %q (%v), want %q", path, got, err, expected)
+		}
+	}
+}
+
+// K-44. A retry can discard residue at its own claimed path. A foreign
+// link or an attached HEAD must leave the foreign worktree and branch intact.
+func TestPrepareRetryReplacesOwnedCheckoutResidue(t *testing.T) {
+	for _, mode := range []string{"detached", "foreign-link", "attached-head", "stale-registration"} {
+		t.Run(mode, func(t *testing.T) {
+			repo, pin := initPrepareRepo(t, repoTempRoot)
+			clone := string(repo.Path)
+			next := gitPrepare(t, clone, "rev-parse", "HEAD")
+			trace := tracePrepareGit(t)
+			synctest.Test(t, func(t *testing.T) {
+				b := newLab(t, "none")
+				defer b.close()
+				b.cfg.Repos[0] = repo
+				b.instructions = func(context.Context, contract.Job) (string, string, error) {
+					return "", "", errors.New("stop Prepare after checkout")
+				}
+				b.bootWithRepoCheckout()
+				first := b.start(b.intakeWithRepos("retry-own-checkout", "research.repo", primaryRepo()), "execute")
+				b.terminal(first, "failed", "spawn_error")
+				b.instructions = nil
+				run := b.admitted(first.TaskID, string(first.Stage))
+				job := *b.capacity(contract.Job{StageRunID: run}).Job
+				want(t, job.Attempt, 2)
+				work := string(job.Paths.Workspace)
+				gitPrepare(t, clone, "worktree", "add", "--detach", work, pin)
+				must(t, os.WriteFile(filepath.Join(work, ".faro-owner"), []byte(run), 0600))
+				registration := gitPrepare(t, work, "rev-parse", "--absolute-git-dir")
+				residue := filepath.Join(registration, "interrupted-checkout")
+				must(t, os.WriteFile(residue, []byte("prior Git registration"), 0600))
+				protected := map[string]string{}
+				const branch = "interrupted-checkout"
+				const branchRef = "refs/heads/" + branch
+				link := filepath.Join(work, ".git")
+				switch mode {
+				case "foreign-link":
+					foreign := filepath.Join(t.TempDir(), "foreign")
+					gitPrepare(t, clone, "worktree", "add", "--detach", foreign, pin)
+					saveWorktreeFiles(t, protected, foreign)
+					must(t, os.WriteFile(link, read(t, filepath.Join(foreign, ".git")), 0600))
+				case "attached-head":
+					gitPrepare(t, work, "checkout", "-qb", branch, pin)
+					want(t, gitPrepare(t, work, "symbolic-ref", "HEAD"), branchRef)
+				case "stale-registration":
+					must(t, os.Remove(link))
+				}
+
+				pointPrepareOriginAt(t, repo, next)
+				b.redispatch(run)
+				requireRepoLaunch(b, job)
+				checkWorktreeFiles(t, protected)
+				if mode == "attached-head" {
+					want(t, gitPrepare(t, clone, "rev-parse", branchRef), pin)
+				}
+				checkRepoWorktree(t, work, repo, next)
+				want(t, string(read(t, filepath.Join(work, ".faro-owner"))), string(run))
+				if _, err := os.Stat(residue); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("retry kept its prior checkout registration at %s: stat returned %v", residue, err)
+				}
+				b.finish(job)
+				b.terminal(job, "succeeded", "")
+				checkNoWorktreeRepair(t, trace)
+			})
+		})
+	}
+}
+
+func checkNoWorktreeRepair(t *testing.T, trace string) {
+	t.Helper()
+	for line := range strings.SplitSeq(string(read(t, trace)), "\n") {
+		if strings.Contains(line+"\t", "\tworktree\trepair\t") {
+			t.Errorf("checkout called git worktree repair: %s", line)
+		}
 	}
 }
 
@@ -335,18 +389,6 @@ func commitRepoContract(t *testing.T, repo contract.ConfigReposElem, declaration
 	must(t, os.WriteFile(filepath.Join(clone, repoContractName), []byte(declaration), 0600))
 	gitPrepare(t, clone, "commit", "-qam", "change fixture contract")
 	return gitPrepare(t, clone, "rev-parse", "HEAD")
-}
-
-func callFixtureRepoCheckout(t *testing.T, checkout any, j contract.Job, pins repoPins) {
-	t.Helper()
-	port := reflect.ValueOf(checkout)
-	args := []reflect.Value{reflect.ValueOf(t.Context()), reflect.ValueOf(j)}
-	if port.Type().NumIn() == 3 {
-		args = append(args, reflect.ValueOf(pins).Convert(port.Type().In(2)))
-	}
-	if err := port.Call(args)[0]; !err.IsNil() {
-		t.Fatal(err.Interface())
-	}
 }
 
 // Older pin tests put a precise commit on origin/main. Keep the local

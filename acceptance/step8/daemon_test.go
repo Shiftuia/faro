@@ -55,7 +55,12 @@ func TestPrepareChecksOutPinnedRepo(t *testing.T) {
 func TestProductionDaemonRepoPrepareRegressions(t *testing.T) {
 	root, err := filepath.Abs("../..")
 	must(t, err)
-	for _, name := range []string{"TestDaemonPassesPinnedSHAToCheckout", "TestDaemonFetchesBeforePinningRepo", "TestDaemonReportsGitFetchTimeout"} {
+	for _, name := range []string{
+		"TestDaemonPassesPinnedSHAToCheckout",
+		"TestDaemonFetchesBeforePinningRepo",
+		"TestDaemonFetchUpdatesOnlyItsDestination",
+		"TestDaemonReportsGitFetchTimeout",
+	} {
 		t.Run(name, func(t *testing.T) {
 			runDaemonOverlay(t, root, filepath.Join(root, "cmd", "faro"), name,
 				"repo_prepare_test.go", "repo_git_test.go", "testdata/repo_regressions_test.go")
