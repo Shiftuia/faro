@@ -6,7 +6,7 @@ The single description of the desired system. Ids `INV-n`, `FR-n`, `NFR-n` and s
 
 Faro is the deterministic executor for Dima's AI-agent work (v2 of `shuffler`, which stays frozen). It owns its task store in SQLite, runs typed work items through declared stage graphs on subscription CLIs, and takes the capacity of every stage run from a resource broker behind its own port.
 
-- **Ф3 exit gate:** 10 real `research` tasks executed end to end (execute → vault delivery to `second-brain`), visible in the read-only HQ tasks panel (built in the HQ repo after step 12), after the integrated kill-matrix rerun (step 14) passes every release-gate and recovery scenario.
+- **Ф3 exit gate:** 10 real `research` tasks executed end to end (execute → vault delivery to `second-brain`), visible in Faro's read-only UI embedded in HQ (ADR 0022, after step 12), after the integrated kill-matrix rerun (step 14) passes every release-gate and recovery scenario.
 - **Non-goals:** multi-tenancy; cloud sandboxes; speculative merge pipelines; a workflow-engine UI or hand-moved board; free or OpenRouter models for real work; preemption and GPU yield; EASY backfill; weighted-random routing; a unified session format before the raw corpus exists; designing a phase's schemas before it starts.
 
 Terms:
@@ -309,7 +309,7 @@ A pinned `limit` or `transient` retry inspects `attempt - 1` only; a session res
 
 ## Non-functional requirements
 - **NFR-1** No decision from free text: no decision reads a prose field; tool output is parsed only from machine formats (JSON, `--porcelain`, `-z`, JUnit XML).
-- **NFR-2** Contracts have one source; Go types, HQ TypeScript types and wire schemas are generated (INV-5).
+- **NFR-2** Contracts have one source; Go types, UI TypeScript types and wire schemas are generated (INV-5).
 - **NFR-3** The schema is relational with one goose migration per phase; no KV table; each column group has one writer. Migrations freeze at the first real deployment (Ф5): until then `0001` may change and only fresh databases start (INV-23); after it every schema change is a new numbered migration.
 - **NFR-4** Fail closed (INV-3, INV-4).
 - **NFR-5** Transitions are idempotent by event id, command id + attempt, `(generation, version)`, SHA or boot id; never by time window or id order.
@@ -328,7 +328,7 @@ A pinned `limit` or `transient` retry inspects `attempt - 1` only; a session res
 - **NFR-18** Raw CLI streams form a replay corpus pinning classification (non-regression enforced from Ф4).
 - **NFR-19** No regex anywhere (INV-2).
 - **NFR-20** Identity ids are UUIDv7 generated outside the pure core; systemd unit names use 32 hex digits, never dashed UUIDs.
-- **NFR-21** Native transcripts and raw CLI logs are `0600` in `0700` dirs and never served by the API, HQ or Discord.
+- **NFR-21** Native transcripts and raw CLI logs are `0600` in `0700` dirs and never served by the API, UI or Discord.
 - **NFR-22** Retention: events, stage runs, invocations and manifests forever (backed up); raw CLI logs at least 30 days; journald by host policy.
 - **NFR-23** Contracts, declarations and DDL hold only the current phase; later phases design their schemas, enums and migrations when they start (ADR 0003).
 
