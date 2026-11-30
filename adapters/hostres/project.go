@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/Shiftuia/faro/contract"
 	wire "github.com/Shiftuia/hostres/contractv1"
@@ -28,7 +29,7 @@ func (m *Manager) fetch(ctx context.Context, r request) (answer, error) {
 		// Not wrapped: a refused health call decides nothing about the lease.
 		return answer{}, errors.New("hostres: broker instance: " + err.Error())
 	}
-	r.reply = "lease.schema.json"
+	r.reply = leaseSchema
 	view, raw, err := send[wire.LeaseView](ctx, m, r)
 	if err != nil {
 		return answer{}, err
@@ -72,14 +73,10 @@ func project(view *wire.LeaseView, raw []byte) (LeaseView, error) {
 }
 
 func projectState(state wire.LeaseState) wire.LeaseState {
-	switch state {
-	case wire.LeaseStateQueued, wire.LeaseStateGranted, wire.LeaseStateDraining, wire.LeaseStateReleased,
-		wire.LeaseStateExpired, wire.LeaseStateCancelled, wire.LeaseStateTimedOut, wire.LeaseStateRejected,
-		wire.LeaseStateRevoked, stateUnknown:
+	if slices.Contains(knownStates, state) {
 		return state
-	default:
-		return stateUnknown
 	}
+	return stateUnknown
 }
 
 func projectEndReason(reason wire.EndReason) wire.EndReason {

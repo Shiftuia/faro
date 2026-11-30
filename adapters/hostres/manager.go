@@ -124,6 +124,9 @@ func (m *Manager) Run(ctx context.Context) error {
 	if !m.configured {
 		return errors.New("hostres: the config has no hostres settings")
 	}
+	if _, err := m.sessionTTL(); err != nil {
+		return err
+	}
 	if err := m.loadSessions(); err != nil {
 		return err
 	}
@@ -172,11 +175,31 @@ func (m *Manager) awaitHealth(ctx context.Context) (*wire.Health, error) {
 	}
 }
 
+// health asks hostres about itself. One of another contract major than the pin
+// is no answer, so nothing is opened or submitted against it.
 func (m *Manager) health(ctx context.Context) (*wire.Health, error) {
 	health, _, err := send[wire.Health](ctx, m, request{
 		method: http.MethodGet, path: "/v1/health", reply: "health.schema.json",
 	})
-	return health, err
+	if err != nil {
+		return nil, err
+	}
+	if major := health.ContractVersion.Major; major != wire.ContractMajor {
+		return nil, fmt.Errorf("hostres: hostres has contract content major %d, not %d", major, wire.ContractMajor)
+	}
+	return health, nil
+}
+
+// sessionTTL is the lifetime faro asks for a session, within hostres's bounds.
+func (m *Manager) sessionTTL() (int, error) {
+	ttl := m.cfg.SessionTtlS
+	if ttl == 0 {
+		ttl = wire.DefaultTTLSeconds
+	}
+	if ttl < wire.MinTTLSeconds || ttl > wire.MaxTTLSeconds {
+		return 0, fmt.Errorf("hostres: session_ttl_s %d is outside %d to %d", ttl, wire.MinTTLSeconds, wire.MaxTTLSeconds)
+	}
+	return ttl, nil
 }
 
 // epoch is the work belonging to one history generation: its subscriber and lease

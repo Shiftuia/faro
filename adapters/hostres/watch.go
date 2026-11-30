@@ -12,8 +12,11 @@ import (
 	wire "github.com/Shiftuia/hostres/contractv1"
 )
 
-// longPoll is the wait_s of a watcher read; hostres accepts up to 60.
+// longPoll is the wait_s of a watcher read.
 const longPoll = 30 * time.Second
+
+// hostres must hold a lease read at least that long.
+const _ = uint(wire.MaxLeasePollSeconds - longPoll/time.Second)
 
 // errContradiction is a recorded lease answered with another session or request.
 var errContradiction = errors.New("hostres: hostres contradicts the recorded lease")

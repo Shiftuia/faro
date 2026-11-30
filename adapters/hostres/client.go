@@ -50,10 +50,11 @@ func answered(err error, code wire.ErrorCode) bool {
 }
 
 // definitive reports whether hostres answered that a retry cannot succeed. A
-// transport failure, a timeout, a 5xx or an unreadable reply is not definitive.
+// transport failure, a timeout, a 5xx, an unreadable reply or a code under a
+// status the contract does not give it is not definitive.
 func definitive(err error) bool {
 	var r *refusal
-	return errors.As(err, &r) && r.status >= 400 && r.status < 500 &&
+	return errors.As(err, &r) && answered(err, r.code) && r.status >= 400 && r.status < 500 &&
 		r.status != http.StatusRequestTimeout && r.status != http.StatusTooManyRequests
 }
 
@@ -139,7 +140,7 @@ func send[T any](ctx context.Context, m *Manager, r request) (*T, []byte, error)
 	if err != nil {
 		return nil, nil, fmt.Errorf("hostres: read %s: %w", r.reply, err)
 	}
-	decoded, err := wire.DecodeLenient(r.reply, raw)
+	decoded, err := decodeReply(r.reply, raw)
 	if err != nil {
 		return nil, nil, fmt.Errorf("hostres: %s: %w", r.reply, err)
 	}

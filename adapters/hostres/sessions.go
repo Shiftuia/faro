@@ -320,9 +320,9 @@ func (m *Manager) open(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("hostres: tenant token: %w", err)
 	}
-	ttl := m.cfg.SessionTtlS
-	if ttl == 0 {
-		ttl = wire.DefaultTTLSeconds
+	ttl, err := m.sessionTTL()
+	if err != nil {
+		return 0, err
 	}
 	reply, _, err := send[wire.SessionView](ctx, m, request{
 		method: http.MethodPost, path: "/v1/sessions",
