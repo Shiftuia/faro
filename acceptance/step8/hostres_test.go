@@ -52,6 +52,7 @@ type wireServer struct {
 	submits       []submitRecord
 	lookups       []submitRecord
 	releases      int
+	subscriptions int
 	beforeRelease func()
 }
 
@@ -90,6 +91,12 @@ func (s *wireServer) releaseCount() int {
 	return s.releases
 }
 
+func (s *wireServer) subscriptionCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.subscriptions
+}
+
 func (s *wireServer) setBeforeRelease(check func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -114,6 +121,7 @@ func (s *wireServer) RoundTrip(r *http.Request) (*http.Response, error) {
 	case "/v1/health":
 		return s.reply(r, http.StatusOK, "health", s.health)
 	case "/v1/events":
+		s.subscriptions++
 		header := make(http.Header)
 		header.Set(wire.VersionHeader, wire.WireVersion)
 		header.Set("Content-Type", "text/event-stream")

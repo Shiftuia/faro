@@ -22,8 +22,13 @@
 | AC-6 | One worker lifecycle across the hostres manager, the independent fake and none checks port-driven acquisition, started references, prompt and run-file evidence, delivery, interruptible stop and release (FR-21, FR-40, FR-87, FR-95, FR-97, FR-98, FR-104). |
 | AC-7 | An escalated child receives the reason and full typed prior result in its prompt (FR-21, FR-110). |
 
-Each case uses a freshly migrated WAL database, a separate read connection, and virtual time. The fake systemd service models start jobs and units. The process fake supplies CLI output at the executor boundary. The hostres transport validates pinned request and response shapes and models launcher confirmation. No unit or subprocess runs on the host.
+Lifecycle cases use a freshly migrated WAL database, a separate read connection, and virtual time. The fake systemd service models start jobs and units. The process fake supplies CLI output at the executor boundary. The hostres transport validates pinned request and response shapes and models launcher confirmation.
 
 G-1a and G-1d use dispatch attempt 2 of the original run. G-1d also creates stage attempt 2 in the transaction containing both recovery events. For G-2, a hostres release of a queued reservation settles it as cancelled. Faro still reports the run as stopped and the task as cancelled.
 
-`go test -short ./acceptance/step8` is expected to stop at package setup until the worker exists. Test execution also depends on the broker launch envelope and dispatcher entry points above. The existing acceptance suites remain independently runnable.
+## Round 2
+
+- AC-1 and AC-5 hold the worker just before its terminal report, commit capacity loss on the real writer, and check the accepted outcome. G-1d also tests rejection of either half of a recovery pair.
+- AC-3 and AC-4 force a capacity pass after the stop is claimed and before recovered `started`. The late-entry case completes an already submitted job during that interval. A restart case holds the old daemon's unanswered start until the replacement probes the ordered systemd port.
+- AC-6 checks terminal manifest repair on startup, refusal of directory symlinks, foreign temp ownership under Linux inode pressure, and workspace ownership before job publication. The component boot runs `Engine.Startup` and supports a worker `Startup(context.Context) error` hook if startup repair lives there.
+- AC-6 also checks the call path from the production `main` and runs its composition. The overlay fixture assumes package-main `runDaemon(ctx, db, cfg, skillsCommit, transport, workerDeps) error` with an `http.RoundTripper` and `worker.Dependencies`. The fixture passes fake external ports and observes committed startup, scheduling, dispatch, recovery and release without claiming commands itself. The delayed-start fixture supplies an ordered systemd port. Real D-Bus and launcher behavior remains covered by the planned real-process gates.

@@ -115,6 +115,7 @@ type lab struct {
 	fake     *brokertest.Fake
 	local    broker.Broker
 	units    *unitFake
+	systemd  worker.Systemd
 	process  *processFake
 	run      context.Context
 	halt     context.CancelFunc
@@ -127,6 +128,10 @@ type lab struct {
 	launchCancelled chan struct{}
 	holdStarted     bool
 	startedSeen     chan contract.EventRecord
+	resumeStarted   <-chan struct{}
+	beforeEnd       func(context.Context, *contract.EventRecord, contract.EventRecord) error
+	afterEnd        func(context.Context, contract.EventRecord) error
+	instructions    func(context.Context, contract.Job) (string, string, error)
 }
 
 func scenario(t *testing.T, mode string, fn func(*lab)) {
@@ -222,6 +227,7 @@ func newLab(t *testing.T, mode string) *lab {
 	b.process = &processFake{t: t}
 	payload, killPayload := context.WithCancel(t.Context())
 	b.units = &unitFake{t: t, payload: payload, killPayload: killPayload, server: b.server, peer: b.peer, units: make(map[string]*fakeUnit)}
+	b.systemd = b.units
 	return b
 }
 
@@ -271,8 +277,11 @@ func (b *lab) boot() {
 	b.launchSeen = make(chan struct{}, 8)
 	b.launchCancelled = make(chan struct{}, 8)
 	w := worker.New(worker.Dependencies{
-		State: &workerState{Engine: b.e, b: b}, Systemd: b.units, Launcher: &launchBarrier{Launcher: launcher, b: b}, Process: b.process,
-		Instructions: func(context.Context, contract.Job) (string, string, error) {
+		State: &workerState{Engine: b.e, b: b}, Systemd: b.systemd, Launcher: &launchBarrier{Launcher: launcher, b: b}, Process: b.process,
+		Instructions: func(ctx context.Context, job contract.Job) (string, string, error) {
+			if b.instructions != nil {
+				return b.instructions(ctx, job)
+			}
 			return roleText, stageText, nil
 		},
 		Checkout: func(_ context.Context, job contract.Job) error {
@@ -280,6 +289,9 @@ func (b *lab) boot() {
 		},
 		Now: time.Now, Revision: revision, Executable: "faro",
 	})
+	if startup, ok := any(w).(interface{ Startup(context.Context) error }); ok {
+		must(b.t, startup.Startup(b.t.Context()))
+	}
 	b.units.mu.Lock()
 	b.units.execPayload = w.Exec
 	b.units.mu.Unlock()
@@ -399,6 +411,11 @@ func (b *lab) dispatchOne(kind contract.CommandKind, run contract.UUID) contract
 
 func (b *lab) start(task contract.UUID, stage string) contract.Job {
 	b.t.Helper()
+	return b.redispatch(b.admitted(task, stage))
+}
+
+func (b *lab) admitted(task contract.UUID, stage string) contract.UUID {
+	b.t.Helper()
 	var run contract.UUID
 	b.until("stage admission", func() bool {
 		err := b.peer.QueryRow("SELECT id FROM stage_runs WHERE task_id=? AND stage=? AND state='starting'", task, stage).Scan(&run)
@@ -408,7 +425,7 @@ func (b *lab) start(task contract.UUID, stage string) contract.Job {
 		must(b.t, err)
 		return true
 	})
-	return b.redispatch(run)
+	return run
 }
 
 func (b *lab) redispatch(run contract.UUID) contract.Job {
@@ -565,10 +582,38 @@ type workerState struct {
 func (s *workerState) Submit(ctx context.Context, ev contract.EventRecord) error {
 	if ev.Kind == contract.EventKindStageRunStarted && s.b.holdStarted {
 		s.b.startedSeen <- ev
-		<-ctx.Done()
-		return ctx.Err()
+		select {
+		case <-s.b.resumeStarted:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if ev.Kind == contract.EventKindStageRunEnded {
+		return s.submitEnd(ctx, nil, ev)
 	}
 	return s.Engine.Submit(ctx, ev)
+}
+
+func (s *workerState) SubmitRecovery(ctx context.Context, started, ended contract.EventRecord) error {
+	return s.submitEnd(ctx, &started, ended)
+}
+
+func (s *workerState) submitEnd(ctx context.Context, started *contract.EventRecord, ended contract.EventRecord) error {
+	if hook := s.b.beforeEnd; hook != nil {
+		if err := hook(ctx, started, ended); err != nil {
+			return err
+		}
+	}
+	var err error
+	if started == nil {
+		err = s.Engine.Submit(ctx, ended)
+	} else {
+		err = s.Engine.SubmitRecovery(ctx, *started, ended)
+	}
+	if err == nil && s.b.afterEnd != nil {
+		return s.b.afterEnd(ctx, ended)
+	}
+	return err
 }
 
 type plainLauncher struct{}

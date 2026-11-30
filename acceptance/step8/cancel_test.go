@@ -133,6 +133,63 @@ func TestCancelledPreparedGrantRecoversStop(t *testing.T) {
 	})
 }
 
+// G-2, G-2b, G-2g. Force a capacity pass after the stop claim while the
+// recovered start is held outside the writer. A submitted job also needs
+// reconciliation before the terminal report.
+func TestStopClaimCannotReleaseBeforeRecoveredStart(t *testing.T) {
+	for _, mode := range []string{"queued", "submitted-job"} {
+		t.Run(mode, func(t *testing.T) {
+			scenario(t, "hostres", func(b *lab) {
+				t := b.t
+				if mode == "queued" {
+					b.server.initial = "queued"
+				} else {
+					b.units.startMode = "hold"
+				}
+				j := b.start(b.intake("capacity-tick-after-stop-claim"), "execute")
+				status := contract.BrokerStatusWaiting
+				if mode == "submitted-job" {
+					status = contract.BrokerStatusHeld
+					b.until("submitted systemd job", func() bool { return b.units.live(unitName(j)) })
+				}
+				b.until("observed reservation", func() bool {
+					capacity := b.capacity(j).Capacity
+					return capacity != nil && capacity.Status == status
+				})
+				b.cancel(j.TaskID)
+				b.stopping(j, "cancel")
+				resume := make(chan struct{})
+				b.holdStarted, b.resumeStarted = true, resume
+				stop := b.stop(j)
+				b.waitStartedReport()
+				want(t, b.attempts(j, "stop_job"), 1)
+				want(t, b.commandState(j, "stop_job"), "dispatched")
+				want(t, b.countEvent(j, "stage_run.started"), 0)
+
+				must(t, b.e.ReconcileCapacity(t.Context()))
+				if got := b.server.releaseCount(); got != 0 {
+					t.Errorf("capacity pass released %d reservation(s) before recovered started committed", got)
+				}
+				want(t, b.capacity(j).Capacity.Status, status)
+				b.noEnd(j)
+				close(resume)
+				b.cancelled(j, "stopped", "", 1)
+				if mode == "submitted-job" {
+					counts := b.units.callCounts()
+					want(t, counts.starts, 1)
+					if counts.cancels == 0 || counts.lists == 0 || counts.lookups == 0 {
+						t.Fatal("stop did not probe and cancel the submitted job")
+					}
+				}
+				want(t, b.started(j, true, false, 1).BrokerRef != nil, true)
+				want(t, b.terminalCommand(j), stop.ID)
+				want(t, b.server.releaseCount(), 1)
+				b.noPayload(j)
+			})
+		})
+	}
+}
+
 // G-2c. Exercise production selection after Startup requeues the claimed
 // start. The pending stop is the only dispatchable command of this run.
 func TestRestartAfterCancelCommit(t *testing.T) {

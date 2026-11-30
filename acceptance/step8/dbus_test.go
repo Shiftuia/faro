@@ -93,6 +93,39 @@ func TestCancelTimedOutStartWaitsForLateJob(t *testing.T) {
 	}
 }
 
+// G-2b, G-2g. The manager has already accepted the start and
+// cannot cancel it once it is transitioning. Exercise entry after cancel
+// commits while the stop's recovered start and the release are still due.
+func TestSubmittedJobCannotEnterBetweenCancelAndRelease(t *testing.T) {
+	scenario(t, "hostres", func(b *lab) {
+		t := b.t
+		b.units.startMode, b.units.lateJob = "hold", true
+		j := b.start(b.intake("late-before-release"), "execute")
+		b.until("submitted systemd job", func() bool { return b.units.live(unitName(j)) })
+		b.cancel(j.TaskID)
+		b.stopping(j, "cancel")
+		resume := make(chan struct{})
+		b.holdStarted, b.resumeStarted = true, resume
+		stop := b.stop(j)
+		b.waitStartedReport()
+		want(t, b.server.releaseCount(), 0)
+		b.noEnd(j)
+
+		if b.units.live(unitName(j)) {
+			b.units.activate(j)
+			b.pump()
+		}
+		b.noPayload(j)
+		close(resume)
+		b.cancelled(j, "stopped", "", 1)
+		want(t, b.started(j, true, false, 1).BrokerRef != nil, true)
+		want(t, b.terminalCommand(j), stop.ID)
+		b.settled(j, "released")
+		want(t, b.units.callCounts().starts, 1)
+		b.noPayload(j)
+	})
+}
+
 // G-2g. A timed-out job becomes a live unit while liveness reads fail.
 // The stop must retry those reads, stop the unit, and wait for inactivity.
 func TestCancelAfterAmbiguousStartBecomesLive(t *testing.T) {
