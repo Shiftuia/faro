@@ -17,7 +17,7 @@ import (
 	"github.com/Shiftuia/faro/worker"
 )
 
-// K-46, ADR 0019. A host checkout receives the SHA Prepare pinned even
+// K-46, ADR 0020. A host checkout receives the SHA Prepare pinned even
 // when the ref already names a different commit by the time of checkout.
 func TestDaemonPassesPinnedSHAToCheckout(t *testing.T) {
 	repo, pin := initPrepareRepo(t, repoTempRoot)
@@ -57,7 +57,7 @@ func TestDaemonPassesPinnedSHAToCheckout(t *testing.T) {
 	})
 }
 
-// K-42, ADR 0019. A clone with a stale tracking ref must fetch before
+// K-42, ADR 0020. A clone with a stale tracking ref must fetch before
 // either the workspace or the contract takes its pin.
 func TestDaemonFetchesBeforePinningRepo(t *testing.T) {
 	repo, stale := initPrepareRepo(t, repoTempRoot)

@@ -25,7 +25,7 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 - A brief carries numbered `AC-n`, a kill metric and a date for the feature (NFR-10), and the spec's Invariants section (`docs/SPEC.md`, INV-1 to INV-23) whole. Every step run returns a structured JSON result: status, one acceptance entry per `AC-n` with evidence, commits, files, and `questions` with the default applied.
 - Each step starts from its brief, then a separate acceptance run, a cross-family spec-and-tests gate, then contracts, DDL and logic (ADR 0013). Prefer an existing primitive over new machinery; at most two review rounds per step (ADR 0011); audit every read/apply boundary (ADR 0010); fix by consequence and register the rare (ADR 0012).
 - Work on the step branch; commit in logical pieces; push as the step directs; never force-push.
-- A new decision that is in force and non-obvious gets an ADR (≤ 25 lines: Context, Decision, Consequences, Status) in the change commit; superseding one means a new ADR and `Superseded by NNNN` on the old.
+- A new active, non-obvious decision gets an ADR (≤ 25 lines with Context, Decision, Consequences and Status) in the change commit. Keep active ADRs only. Record replacements in new ADRs and delete superseded or rejected records. Git preserves the history.
 - Update `docs/status.md` (Next, Known defects, Not verified only) in the commit that changes the state.
 - Write repo material in English. Working briefs and step reports go in untracked `plan/`; scratch files under `$TMPDIR`.
 
@@ -35,7 +35,7 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 - Backticked repo paths and link targets must exist. A backticked path without a file extension is checked only under an existing top-level directory, so cite a path that may not exist (planned or removed) as a Markdown link. Keep a link's `](target)` and a reference definition's target on one line.
 - Every cited `INV-n`, `FR-n`, `NFR-n`, scenario id (`G-`, `L-`, `R-`, `P-`) and `X-n` must be defined (spec list items opening with a bold id; register rows of the failure-triage skill), and every `ADR NNNN` must exist. Write a sibling id as `hostres FR-n`; it is not checked. Markdown never cites retired `D-` or `ADR-` ids.
 - Every `INV-n` is cited by a `// INV-n` comment in a non-empty test function that `make check` compiles. doccheck checks only where the citation sits; whether the test proves the invariant is for review.
-- Go comments explain why. They never cite document paths, section numbers, decision ids or requirement ids; they may cite `INV-n`, scenario ids, `X-n` or `ADR NNNN`. Schema descriptions and query comments become Go comments, so the same rule applies to them.
+- Code comments explain why. Allowed references are `INV-n`, `ADR NNNN` and `S-n`. Schema descriptions and query comments become Go comments, so the same rule applies to them.
 - Skill frontmatter is flat YAML with exactly `name` (the directory name) and a `description` that begins "Use when"; quote a value that contains `: ` or ` #`. Fenced blocks never define ids or headings.
 - `.claude/skills` is a tracked symlink to `../.agents/skills`.
 
@@ -54,7 +54,7 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 | `broker`, `adapters/hostres` | the resource broker port with `none`, and the hostres adapter |
 | `adapters/claude` | the Claude CLI runner behind the worker's process port |
 | `worker` | stage runs on the host: prepare (repo checkout included), start, recover, stop, collect, `Exec` |
-| `cli` | the read client: one GET per command, HTTP only |
+| `cli` | HTTP client for reads and task create. Each read sends one GET. |
 | `cmd/faro` | `worker exec`, the client, and the daemon: process lock, config checks, `config.applied`, listeners, peer auth; refuses brokers other than `none` until the host ports exist |
 | `acceptance/<step>` | acceptance suites per delivery step |
 | `scripts`, `tools/doccheck`, `tools/archcheck` | `check.sh`; the documentation and package-graph checks |
@@ -70,6 +70,6 @@ Planned and not yet built: `workspace`, `vault`, `health`, `notifyout`, `gitx`, 
 - `worker` — run files, spawn mutex, unit reconciliation, recovery, stop, collection, the dispatch runner.
 - `work-types-and-tasks` — declarations and the loader, stage graphs, task and run lifecycle, gates, ladder, queue, ops, notify.
 - `contracts-and-codegen` — schemas, examples, generated models, strict decoding, wire copies, `make contracts`.
-- `roles-and-permissions` — role manifests and bridges, prompt assembly, stage permissions, sandbox and read-only checks.
+- `roles-and-permissions` — role manifests and bridges, prompt assembly, stage permissions, rootless containers and read-only checks.
 - `failure-triage` — diagnosing alerts, stuck runs and gates; the register of rare failures.
 - `acceptance-tests` — writing and running acceptance tests, harness rules, each step's criteria and pinned rules.

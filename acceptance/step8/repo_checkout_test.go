@@ -22,7 +22,7 @@ const extraRepoID = contract.Key("supporting")
 const extraRepoTempRoot = "extra-tmp"
 const originMainRef = "refs/remotes/origin/main"
 
-// K-26, ADR 0019. Each repo in a set has its own detached checkout under
+// K-26, ADR 0020. Each repo in a set has its own detached checkout under
 // its id. Only the primary's override applies, even if it is listed second.
 func TestPrepareChecksOutRepoSet(t *testing.T) {
 	primary, primaryPin := initPrepareRepo(t, repoTempRoot)
@@ -49,7 +49,7 @@ func TestPrepareChecksOutRepoSet(t *testing.T) {
 	})
 }
 
-// K-26, ADR 0019. Move both refs immediately after Git answers the first
+// K-26, ADR 0020. Move both refs immediately after Git answers the first
 // resolution of each. Checkout and declaration loading must use that answer.
 func TestPrepareReusesRepoPinsAfterRefsMove(t *testing.T) {
 	primary, primaryPin := initPrepareRepo(t, repoTempRoot)
@@ -83,7 +83,7 @@ func TestPrepareReusesRepoPinsAfterRefsMove(t *testing.T) {
 	})
 }
 
-// K-26, ADR 0019. An invalid extra declaration still fails Prepare when
+// K-26, ADR 0020. An invalid extra declaration still fails Prepare when
 // the fetched ref advances to a commit that fixes it during the lookup.
 func TestPrepareValidatesPinnedExtraRepoContract(t *testing.T) {
 	primary, _ := initPrepareRepo(t, repoTempRoot)

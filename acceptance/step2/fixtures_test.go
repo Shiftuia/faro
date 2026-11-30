@@ -292,11 +292,18 @@ func TestAC6Readme(t *testing.T) {
 	}
 }
 
-// AC-7: ADR 0023 exists and the status Next list no longer lists step 2.
+// AC-7: Step 2 has landed and is absent from the Next list.
 func TestAC7StatusNext(t *testing.T) {
-	const adr = "../../docs/decisions/0023-user-unit-sandbox.md"
-	if !strings.HasPrefix(read(t, adr), "# 0023 ") {
-		t.Errorf("%s must contain the ADR 0023 heading", adr)
+	_, plan := section(t, read(t, "../../docs/SPEC.md"), "Delivery plan")
+	var stepLanded bool
+	for _, row := range strings.Split(plan, "\n") {
+		if strings.HasPrefix(row, "| 2 ") {
+			stepLanded = strings.HasSuffix(row, "| landed |")
+			break
+		}
+	}
+	if !stepLanded {
+		t.Error("docs/SPEC.md Delivery plan must record step 2 as landed")
 	}
 	_, next := section(t, read(t, "../../docs/status.md"), "Next")
 	for _, row := range strings.Split(next, "\n") {

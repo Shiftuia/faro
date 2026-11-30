@@ -12,7 +12,7 @@ Hostres words and types had reached the core, engine, store, DDL and API, so rep
 - Schemas and DDL changed in place within `v1` before the first deployment (ADR 0009).
 
 ## Consequences
-The submit intent of ADR 0006 now lives in `broker_ref` as session and request ids; its rules, and ADR 0007 and ADR 0008, hold for the adapter. `capacity_lost` replaces the stop cause ADR 0005 names. Per-reason broker waits stay inside the reference. A changed adapter profile table does not change stored requests. A new broker is an adapter, a config value and its vocabulary; a port too narrow for it changes here first. Changing the broker of a populated database is unsupported while only fresh databases are.
+Adapters follow ADR 0006 for submit intent, ADR 0007 for confirmed answers and ADR 0008 for history rollback. The engine owns capacity under ADR 0005. Per-reason broker waits stay inside the reference. A changed adapter profile table does not change stored requests. A new broker is an adapter, a config value and its vocabulary; a port too narrow for it changes here first. Changing the broker of a populated database is unsupported while only fresh databases are.
 
 ## Status
 Active
