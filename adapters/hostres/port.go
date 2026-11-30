@@ -124,6 +124,10 @@ func (m *Manager) after(ctx context.Context, before Run, outcome Outcome) (broke
 		return broker.Observation{}, err
 	}
 	switch {
+	case outcome == outcomeLookupRefused:
+		// The request stays unresolved, and the next call looks it up again.
+		return broker.Observation{}, fmt.Errorf("%w: hostres refused to look up the request of run %s",
+			broker.ErrUnavailable, before.StageRunID)
 	case outcome == OutcomeRejected && before.LeaseID == "":
 		// hostres answered that the request cannot succeed.
 		return broker.Observation{}, fmt.Errorf("%w: run %s", broker.ErrRefused, before.StageRunID)

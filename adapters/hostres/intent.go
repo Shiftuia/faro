@@ -3,6 +3,7 @@ package hostres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 
@@ -23,6 +24,11 @@ const (
 	OutcomeAbsent   Outcome = "absent"
 )
 
+// outcomeLookupRefused is a step's rejection of a lookup by request rather than
+// of the request: Handle reports it as OutcomeRejected, but it says nothing about
+// what hostres holds, so the port must not answer that nothing is held.
+const outcomeLookupRefused Outcome = "lookup_refused"
+
 // ErrInterrupted ends a start whose run stopped accepting a grant.
 var ErrInterrupted = errors.New("hostres: the start was interrupted before a grant")
 
@@ -32,6 +38,7 @@ var (
 	errSessionEnded = errors.New("hostres: the hostres session ended")
 	errNoSession    = errors.New("hostres: no usable hostres session")
 	errNoSecret     = errors.New("hostres: the session secret is not in the sessions file")
+	errLookup       = errors.New("hostres: lookup by request")
 )
 
 // Handle carries a claimed start_job or stop_job through hostres. It retries an
@@ -69,6 +76,9 @@ func (m *Manager) drive(ctx context.Context, o *outage, next step) (Outcome, err
 		outcome, err := next(ctx, o, run, changed)
 		if err != nil {
 			return "", err
+		}
+		if outcome == outcomeLookupRefused {
+			outcome = OutcomeRejected
 		}
 		if outcome == OutcomeGranted {
 			// awaitGrant closed the alert before its last check; no write may follow it.
@@ -220,7 +230,11 @@ func (m *Manager) settle(ctx context.Context, o *outage, gen int, err error) (Ou
 	case definitive(err):
 		// The intent stays: until the run records its outcome, it is what keeps a
 		// restart from submitting the rejected request in another session.
-		return m.rejected(ctx, o, gen)
+		outcome, failed := m.rejected(ctx, o, gen)
+		if outcome == OutcomeRejected && errors.Is(err, errLookup) {
+			outcome = outcomeLookupRefused
+		}
+		return outcome, failed
 	default:
 		return "", o.wait(ctx, err)
 	}
@@ -387,6 +401,8 @@ func (m *Manager) probe(
 		return gen, got, errSessionEnded
 	case !submit && answered(err, wire.ErrorCodeUnknownLease):
 		return gen, got, errAbsent
+	case err != nil && !submit:
+		return gen, got, fmt.Errorf("%w: %w", errLookup, err)
 	case err != nil:
 		return gen, got, err
 	case got.lease.SessionID != run.SessionID || got.requestID != run.RequestID:
