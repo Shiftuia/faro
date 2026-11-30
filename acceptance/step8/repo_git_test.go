@@ -32,6 +32,12 @@ args=$(printf '\t%s' "$@")
 printf 'call\t%s%s\n' "$PWD" "$args" >> "$FARO_TEST_GIT_TRACE" || exit 1
 for arg do
     case "$arg" in
+        fetch)
+            if [ "$PWD" = "$FARO_TEST_BLOCK_FETCH" ]; then
+                exec sleep 30
+            fi
+            break
+            ;;
         refs/remotes/origin/main|refs/remotes/origin/main:*|refs/remotes/origin/main^*|origin/main|origin/main:*|origin/main^*)
             printf 'ref\t%s\n' "$PWD" >> "$FARO_TEST_GIT_TRACE" || exit 1
             move=.git/faro-test-next-ref

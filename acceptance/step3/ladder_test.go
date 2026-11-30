@@ -117,6 +117,9 @@ func mustStoredFailure(t *testing.T, w *world, id contract.UUID, class contract.
 
 func dur(d time.Duration) *time.Duration { return &d }
 
+// K-42. Prepare's typed timeout keeps the retry policy of a failed spawn.
+const gitFetchTimeoutClass = contract.FailureClass("git_fetch_timeout")
+
 // TestRetryLadder.
 // INV-13
 func TestRetryLadder(t *testing.T) {
@@ -124,6 +127,7 @@ func TestRetryLadder(t *testing.T) {
 		contract.FailureClassLimit: "limit", contract.FailureClassTransient: "transient",
 		contract.FailureClassStalled: "resume", contract.FailureClassLost: "resume",
 		contract.FailureClassSpawnError: "resume", contract.FailureClassCapacityLost: "resume",
+		gitFetchTimeoutClass:      "resume",
 		contract.FailureClassAuth: "gate", contract.FailureClassBudgetExhausted: "gate",
 		contract.FailureClassInvalidOutput: "gate", contract.FailureClassProtocolError: "gate",
 		contract.FailureClassPermissionViolation: "gate", contract.FailureClassUnreconciled: "gate",

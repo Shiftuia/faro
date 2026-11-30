@@ -11,6 +11,45 @@ import (
 	"github.com/Shiftuia/faro/worker"
 )
 
+// K-45, G-1b, ADR 0018. Once recovery has rejected the unreadable result
+// and stopped the unit, the same read error cannot hold the run or its grant.
+func TestRestartLosesRunAndReleasesCapacityWithUnreadableResult(t *testing.T) {
+	scenario(t, "fake", func(b *lab) {
+		t := b.t
+		j := b.start(b.intake("restart-persistent-result-error"), "execute")
+		b.started(j, false, true, 1)
+		b.invocation(j)
+		want(t, b.capacity(j).Capacity.Status, contract.BrokerStatusHeld)
+		b.shutdown()
+
+		// Reading a directory as a file fails even when running as root.
+		result := b.file(j, "result.json")
+		must(t, os.Mkdir(result, 0700))
+		b.boot()
+		b.redispatch(j.StageRunID)
+		b.until("StopUnit for the old unit", func() bool { return b.units.stopped(j) })
+		b.noEnd(j)
+		want(t, b.countEvent(j, "stage_run.unit_quiesced"), 0)
+		want(t, b.fake.Releases[j.StageRunID], 0)
+
+		b.interrupt(j)
+		b.until("recorded quiescence", func() bool { return b.countEvent(j, "stage_run.unit_quiesced") == 1 })
+		b.until("lost terminal event and release with result.json still unreadable", func() bool {
+			return b.countEvent(j, "stage_run.ended") == 1 && b.fake.Releases[j.StageRunID] == 1
+		})
+		b.terminal(j, "failed", "lost")
+		b.quiescencePrecedesEnd(j)
+		b.settled(j, "released")
+		want(t, scalar[string](t, b.peer, `SELECT json_extract(payload_json,'$.failure.error_code')
+FROM events WHERE stage_run_id=? AND kind='stage_run.ended'`, j.StageRunID), "daemon_restart")
+		info, err := os.Stat(result)
+		must(t, err)
+		want(t, info.IsDir(), true)
+		want(t, b.units.callCounts().starts, 1)
+		want(t, b.process.count(), 1)
+	})
+}
+
 // K-39, G-1b, ADR 0018. A filesystem read error during startup must not
 // postpone stopping the live unit left by the previous daemon.
 func TestRestartStopsLiveUnitWhileResultIsUnreadable(t *testing.T) {
