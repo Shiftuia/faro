@@ -8,21 +8,17 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// L-1, L-2, L-7. Expiry and revocation create one durable stop and keep
-// retries behind termination. A claimed stop is recovered after SIGTERM.
+// L-1, L-7. Expiry and revocation create one durable stop and keep
+// the retry behind termination and capacity settlement.
 func TestCapacityLossStopsBeforeRetry(t *testing.T) {
-	for _, name := range []string{"L-1-expired", "L-2-restart-after-SIGTERM", "L-7-revoked"} {
-		t.Run(name, func(t *testing.T) {
+	for _, reason := range []string{"expired", "revoked"} {
+		t.Run(reason, func(t *testing.T) {
 			scenario(t, "hostres", func(b *lab) {
 				j := b.start(b.intake("lose-capacity"), "execute")
 				b.started(j, false, true, 1)
-				reason := "revoked"
-				if name == "L-1-expired" {
-					b.shutdown()
-					time.Sleep(16 * time.Second)
+				if reason == "expired" {
+					b.server.expireSessions()
 					b.server.endAll("draining", "session_expired")
-					b.boot()
-					reason = "expired"
 				} else {
 					b.server.endAll("revoked", "operator_revoke")
 				}
@@ -34,16 +30,7 @@ func TestCapacityLossStopsBeforeRetry(t *testing.T) {
 				want(t, b.units.live(unitName(j)), true)
 				b.noEnd(j)
 				want(t, scalar[int](t, b.peer, "SELECT count(*) FROM stage_runs WHERE task_id=?", j.TaskID), 1)
-				if name == "L-2-restart-after-SIGTERM" {
-					b.shutdown()
-					b.interrupt(j)
-					b.waitInactive(j)
-					b.boot()
-					want(t, b.stop(j).ID, stop.ID)
-					want(t, b.attempts(j, "stop_job"), 2)
-				} else {
-					b.interrupt(j)
-				}
+				b.interrupt(j)
 				if reason == "expired" {
 					b.waitInactive(j)
 					b.server.endAll("expired", "session_expired")

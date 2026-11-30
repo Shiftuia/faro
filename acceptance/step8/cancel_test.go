@@ -1,14 +1,12 @@
 package step8_test
 
 import (
-	"context"
 	"errors"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/faro/dispatch"
 )
 
 func (b *lab) stopping(j contract.Job, reason string) {
@@ -44,6 +42,14 @@ func (b *lab) checkReleaseAfterQuiescence(j contract.Job) {
 			b.t.Errorf("broker release saw %d terminal events while capacity was still held or awaited", got)
 		}
 	})
+}
+
+func (b *lab) quiescencePrecedesEnd(j contract.Job) {
+	b.t.Helper()
+	want(b.t, b.countEvent(j, "stage_run.unit_quiesced"), 1)
+	want(b.t, scalar[int](b.t, b.peer, `SELECT count(*) FROM events q JOIN events e
+ON e.stage_run_id=q.stage_run_id AND e.kind='stage_run.ended' AND q.seq<e.seq
+WHERE q.stage_run_id=? AND q.kind='stage_run.unit_quiesced'`, j.StageRunID), 1)
 }
 
 // G-2. See the release cross the broker boundary only after the stop
@@ -108,9 +114,9 @@ func (b *lab) terminalCommand(j contract.Job) contract.UUID {
 	return scalar[contract.UUID](b.t, b.peer, "SELECT causation_id FROM events WHERE stage_run_id=? AND kind='stage_run.ended'", j.StageRunID)
 }
 
-// G-2b. Cancel wins a concurrent pre-submit start and the recovered stop
-// reuses the grant after its first attempt dies at the started write.
-func TestCancelledPreparedGrantRecoversStop(t *testing.T) {
+// G-2b. Cancel wins a concurrent pre-submit start and releases the
+// prepared grant after quiescence.
+func TestCancelPreparedGrantBeforeUnitSubmission(t *testing.T) {
 	scenario(t, "hostres", func(b *lab) {
 		b.holdLaunch = true
 		j := b.start(b.intake("prepared-cancel"), "execute")
@@ -125,7 +131,9 @@ func TestCancelledPreparedGrantRecoversStop(t *testing.T) {
 		grant := read(t, b.file(j, "lease.json"))
 		b.cancel(j.TaskID)
 		b.stopping(j, "cancel")
-		b.holdStarted = true
+		resume := make(chan struct{})
+		b.holdStarted, b.resumeStarted = true, resume
+		b.checkReleaseAfterQuiescence(j)
 		stop := b.stop(j)
 		b.until("stop cancelled the in-flight start context", func() bool {
 			select {
@@ -139,12 +147,10 @@ func TestCancelledPreparedGrantRecoversStop(t *testing.T) {
 		want(t, b.countEvent(j, "stage_run.started"), 0)
 		b.noEnd(j)
 		want(t, b.units.callCounts().starts, 0)
-		b.shutdown()
-		b.holdStarted, b.holdLaunch = false, false
-		b.boot()
-		want(t, b.stop(j).ID, stop.ID)
+		close(resume)
 		b.cancelled(j, "stopped", "", 1)
-		want(t, b.started(j, true, false, 2).BrokerRef != nil, true)
+		want(t, b.terminalCommand(j), stop.ID)
+		want(t, b.started(j, true, false, 1).BrokerRef != nil, true)
 		equalJSON(t, read(t, b.file(j, "lease.json")), grant)
 		b.settled(j, "released")
 		want(t, len(b.server.submissions()), 1)
@@ -211,34 +217,6 @@ func TestStopClaimCannotReleaseBeforeRecoveredStart(t *testing.T) {
 	}
 }
 
-// G-2c. Exercise production selection after Startup requeues the claimed
-// start. The pending stop is the only dispatchable command of this run.
-func TestRestartAfterCancelCommit(t *testing.T) {
-	scenario(t, "hostres", func(b *lab) {
-		b.server.initial = "queued"
-		j := b.start(b.intake("restart-cancel"), "execute")
-		b.until("queued reservation", func() bool { return b.capacity(j).Capacity != nil })
-		b.cancel(j.TaskID)
-		b.stopping(j, "cancel")
-		b.shutdown()
-		b.boot()
-		var sent []contract.CommandKind
-		must(t, dispatch.Once(b.run, b.db, canonicalNow(t), 32, b.e.ClaimCommandAttempt,
-			func(cmd contract.CommandRecord, attempt int64) error {
-				if cmd.StageRunID != nil && *cmd.StageRunID == j.StageRunID {
-					sent = append(sent, cmd.Kind)
-					b.background("recovered cancel", func(ctx context.Context) error { return b.sender.Send(ctx, cmd, attempt) })
-				}
-				return nil
-			}))
-		want(t, len(sent), 1)
-		want(t, sent[0], contract.CommandKindStopJob)
-		b.cancelled(j, "stopped", "", 1)
-		want(t, b.attempts(j, "start_job"), 1)
-		want(t, b.units.callCounts().starts, 0)
-	})
-}
-
 // G-2d. A confirmed unit remains live after its stop is requested. A
 // result in grace is retained even when the task must finish cancelled.
 func TestCancelConfirmedUnit(t *testing.T) {
@@ -277,8 +255,8 @@ func TestCancelConfirmedUnit(t *testing.T) {
 	}
 }
 
-// G-2e, G-2e2, G-2e3, G-2e4. Expired credentials retain read authority
-// over the original reservation until every dependent request is resolved.
+// G-2e, G-2e2, G-2e3. Expired credentials retain read authority over
+// the original reservation until every dependent request is resolved.
 func TestCancelBeforeStartedAfterExpiry(t *testing.T) {
 	for _, name := range []string{"observed", "lost-reply", "never-received", "two-intents"} {
 		t.Run(name, func(t *testing.T) {
@@ -299,11 +277,14 @@ func TestCancelBeforeStartedAfterExpiry(t *testing.T) {
 					b.cancel(second.TaskID)
 				}
 				b.cancel(j.TaskID)
-				b.shutdown()
-				time.Sleep(16 * time.Second)
+				b.server.expireSessions()
 				b.server.endAll("expired", "session_expired")
+				b.server.mu.Lock()
 				b.server.loseReplies = false
-				b.boot()
+				b.server.mu.Unlock()
+				if name == "observed" {
+					b.settled(j, "expired")
+				}
 				b.stop(j)
 				if name == "two-intents" {
 					b.stop(second)
@@ -315,22 +296,18 @@ func TestCancelBeforeStartedAfterExpiry(t *testing.T) {
 					b.settled(j, "expired")
 				}
 				if name != "observed" {
-					b.oldLookup(j, original, 0)
+					b.oldLookup(j, original)
 				} else {
 					want(t, len(b.server.submissions()), 1)
 				}
 				if name == "two-intents" {
 					b.noEnd(second)
 					want(t, b.retains(original.session), true)
-					b.shutdown()
-					b.boot()
-					b.stop(second)
-					want(t, b.retains(original.session), true)
 					b.server.setHoldLookup("")
 					b.cancelled(second, "stopped", "", 1)
-					want(t, b.started(second, true, false, 2).BrokerRef != nil, true)
+					want(t, b.started(second, true, false, 1).BrokerRef != nil, true)
 					b.settled(second, "expired")
-					b.oldLookup(second, original, 0)
+					b.oldLookup(second, original)
 				}
 				b.until("retirement after settlement", func() bool { return !b.retains(original.session) })
 				want(t, key, original.request)

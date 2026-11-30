@@ -17,7 +17,7 @@ func TestCollectedResultMustFitStageBeforeStopPrecedence(t *testing.T) {
 			t.Run(cause+"/"+corrupt, func(t *testing.T) {
 				scenario(t, "hostres", func(b *lab) {
 					t := b.t
-					seen := make(chan terminalReport, 1)
+					seen := make(chan contract.EventRecord, 1)
 					resume := make(chan struct{})
 					b.beforeEnd = holdFirstEnd(seen, resume)
 					j := b.start(b.intake("collect-invalid-result"), "execute")
@@ -50,7 +50,7 @@ func TestCollectedResultMustFitStageBeforeStopPrecedence(t *testing.T) {
 					}
 					must(t, os.WriteFile(b.file(j, "result.json"), encode(t, result), 0600))
 					b.interrupt(j)
-					report := b.waitTerminalReport(seen).end.Payload
+					report := b.waitTerminalReport(seen).Payload
 					if cause == "cancel" {
 						want(t, report["state"], any("stopped"))
 					} else {
@@ -81,7 +81,7 @@ func TestWriterClassifiesSemanticallyInvalidGraceResult(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			scenario(t, "hostres", func(b *lab) {
 				t := b.t
-				seen := make(chan terminalReport, 1)
+				seen := make(chan contract.EventRecord, 1)
 				resume := make(chan struct{})
 				b.beforeEnd = holdFirstEnd(seen, resume)
 				j := b.start(b.intake("semantic-grace-result"), "execute")
@@ -97,20 +97,12 @@ func TestWriterClassifiesSemanticallyInvalidGraceResult(t *testing.T) {
 				stop := b.stop(j)
 				b.until("stop reached the running unit", func() bool { return b.units.stopped(j) })
 
-				event := example[contract.EventRecord](t, "event.stage-run-ended-succeeded")
-				result := parse[contract.EventPayloadStageRunEnded](t, encode(t, event.Payload)).Result
-				result.RoutingKey, result.Body["status"] = "blocked", "blocked"
-				result.Body["question"] = object{
-					"text": "Which source?", "options": []object{{"id": "docs", "label": "Documentation"}},
-					"default_option": "absent",
-				}
-				_, err := decode.Decode("faro/result.research.v1", encode(t, result.Body))
-				must(t, err)
+				result := invalidBlockedResult(t)
 				b.invocation(j).answer <- worker.InvocationResult{
 					TerminalEvent: true, Result: result, Usage: processUsage,
 					Stdout: []byte(stdout), Stderr: []byte(stderr),
 				}
-				report := b.waitTerminalReport(seen).end
+				report := b.waitTerminalReport(seen)
 				want(t, *report.CausationID, stop.ID)
 				checkReportShape(t, report, "stage_run_ended")
 				equalJSON(t, encode(t, report.Payload["result"]), encode(t, result))

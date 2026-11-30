@@ -8,8 +8,8 @@ import (
 	wire "github.com/Shiftuia/hostres/contractv1"
 )
 
-// G-2g. A timeout carries no liveness decision. Both probes are required
-// before attaching, collecting a completed payload, or reporting absence.
+// G-2g. A start timeout in the same daemon carries no liveness decision.
+// Reconcile the job and unit before following the outcome.
 func TestStartTimeoutReconcilesJobAndUnit(t *testing.T) {
 	for _, mode := range []string{"attach", "collect", "absent"} {
 		t.Run(mode, func(t *testing.T) {
