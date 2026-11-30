@@ -41,7 +41,7 @@ func NewWriteHandler(e *engine.Engine, cfg contract.Config) http.Handler {
 	mux := http.NewServeMux()
 	for _, route := range routes {
 		mux.HandleFunc(route.pattern, func(w http.ResponseWriter, r *http.Request) {
-			client, ok := authenticate(cfg.Clients, r.Header.Get("Authorization"))
+			client, ok := caller(r, cfg.Clients)
 			if !ok {
 				fail(w, r, &engine.Refusal{Code: contract.ErrorCodeUnauthenticated, Detail: "a known bearer token is required"})
 				return

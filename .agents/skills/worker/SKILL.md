@@ -23,7 +23,7 @@ The rules are in `docs/SPEC.md` ("Worker, systemd and run files", "Recovery summ
 | `dispatch/runner.go`, `dispatch/serve.go` | `Runner.Send` (a stop cancels the run's in-flight start context) and `Serve`, the loop over due job commands |
 | `cmd/faro/daemon.go` | `runDaemon`: writer, broker, worker and dispatch composed over the host ports |
 
-Ports without a real implementation yet: `Systemd`, `Process`, `Instructions` (`docs/status.md`), so `cmd/faro` refuses to serve. `runDaemon` fills a missing `Checkout` with `RepoCheckout`. From the module the worker imports only `broker`, `contract` and `contract/decode`; `State` is satisfied by the engine.
+Ports without a real implementation yet: `Systemd`, `Process`, `Instructions` (`docs/status.md`), so `cmd/faro serve` accepts only the broker `none`, which admits no run. `runDaemon` fills a missing `Checkout` with `RepoCheckout`. From the module the worker imports only `broker`, `contract` and `contract/decode`; `State` is satisfied by the engine.
 
 ## Rules that are easy to break
 - The worker never requests, observes or releases capacity. It reads `State.BrokerRun`, starts only a run observed `held`, and gets the unit from `broker.Launcher`. The engine's pass releases.

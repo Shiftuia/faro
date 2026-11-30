@@ -1,9 +1,11 @@
-// Package cli is the read client of the /v1 API: one GET per command, with the
-// server's document printed unchanged. It speaks HTTP only and imports no server
+// Package cli is the client of the /v1 API: one request per command, with the
+// server's document printed unchanged. Every command reads except task create,
+// which posts the task spec from standard input. It speaks HTTP only and imports no server
 // package, so a client build never carries the engine or the store.
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -27,6 +29,7 @@ const (
 const usage = `usage: faro <command>
   task list [--state S] [--limit N] [--before-seq N]
   task show ID
+  task create          (the task spec as JSON on standard input)
   stage-run show ID
   queue
   events [--since N] [--task ID] [--limit N]
@@ -36,6 +39,7 @@ const usage = `usage: faro <command>
 
 // Env is what a run needs from its surroundings.
 type Env struct {
+	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 	// Base is the server's URL without a path; Token is the bearer token.
 	Base, Token string
@@ -43,11 +47,13 @@ type Env struct {
 	Transport http.RoundTripper
 }
 
-// request is one GET and the schema its answer must decode as.
+// request is one call and the schema its answer must decode as. A request with
+// post set sends standard input to its path and takes a 200 or 201 answer.
 type request struct {
 	path   string
 	query  url.Values
 	schema string
+	post   bool
 }
 
 // errUsage marks a command line that is refused before anything is sent.
@@ -84,8 +90,9 @@ func Run(ctx context.Context, args []string, env Env) int {
 }
 
 const (
-	schemaError = "faro/api-write.v1#/$defs/error"
-	readSchema  = "faro/api-read.v1#/$defs/"
+	schemaError  = "faro/api-write.v1#/$defs/error"
+	schemaIntake = "faro/api-write.v1#/$defs/intake_response"
+	readSchema   = "faro/api-read.v1#/$defs/"
 )
 
 func parse(args []string) (request, error) {
@@ -130,9 +137,14 @@ func oneArgument(args []string, command string) (string, error) {
 
 func parseTask(args []string) (request, error) {
 	if len(args) == 0 {
-		return request{}, usageErr("task takes the subcommand list or show")
+		return request{}, usageErr("task takes the subcommand list, show or create")
 	}
 	switch args[0] {
+	case "create":
+		if len(args) != 1 {
+			return request{}, usageErr("task create takes no argument")
+		}
+		return request{path: "/v1/tasks", schema: schemaIntake, post: true}, nil
 	case "show":
 		id, err := oneArgument(args[1:], "task show")
 		return request{path: "/v1/tasks/" + url.PathEscape(id), schema: readSchema + "task_detail"}, err
@@ -156,7 +168,7 @@ func parseTask(args []string) (request, error) {
 		}
 		return request{path: "/v1/tasks", query: query, schema: readSchema + "task_list"}, nil
 	default:
-		return request{}, usageErr("task takes the subcommand list or show")
+		return request{}, usageErr("task takes the subcommand list, show or create")
 	}
 }
 
@@ -296,19 +308,33 @@ func isTimestamp(s string) bool {
 	return true
 }
 
-// fetch sends the request and returns the body of a 200 answer that decodes as
-// the command's schema. An error answer becomes its typed code.
+// fetch sends the request and returns the body of a successful answer that
+// decodes as the command's schema. An error answer becomes its typed code.
 func fetch(ctx context.Context, req request, env Env) ([]byte, error) {
 	target := strings.TrimRight(env.Base, "/") + req.path
 	if len(req.query) > 0 {
 		// A colon is legal in a query and keeps a timestamp readable in logs.
 		target += "?" + strings.ReplaceAll(req.query.Encode(), "%3A", ":")
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	method, payload := http.MethodGet, io.Reader(nil)
+	if req.post {
+		method = http.MethodPost
+		spec, err := readSpec(env.Stdin)
+		if err != nil {
+			return nil, err
+		}
+		payload = bytes.NewReader(spec)
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, method, target, payload)
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
 	}
-	httpReq.Header.Set("Authorization", "Bearer "+env.Token)
+	if req.post {
+		httpReq.Header.Set("Content-Type", "application/json")
+	}
+	if env.Token != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+env.Token)
+	}
 	httpReq.Header.Set("Accept", "application/json")
 	// A command is one GET to the configured server: a redirect is its answer, not
 	// somewhere else to go with the token.
@@ -331,13 +357,33 @@ func fetch(ctx context.Context, req request, env Env) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read answer: %w", err)
 	}
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusOK && (!req.post || resp.StatusCode != http.StatusCreated) {
 		return nil, serverError(resp.StatusCode, body)
 	}
-	if _, err := decode.DecodeReadAnswer(req.schema, body); err != nil {
+	decoded := decode.DecodeReadAnswer
+	if req.post {
+		decoded = func(schema string, data []byte) (any, error) { return decode.Decode(schema, data) }
+	}
+	if _, err := decoded(req.schema, body); err != nil {
 		return nil, fmt.Errorf("the answer is not a faro document: %w", err)
 	}
 	return body, nil
+}
+
+// readSpec reads the task spec from standard input, refusing one over the
+// message budget instead of cutting it.
+func readSpec(in io.Reader) ([]byte, error) {
+	if in == nil {
+		return nil, errors.New("no standard input")
+	}
+	spec, err := io.ReadAll(io.LimitReader(in, decode.DefaultMaxMessageBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read standard input: %w", err)
+	}
+	if len(spec) > decode.DefaultMaxMessageBytes {
+		return nil, errors.New("the task spec exceeds the message budget")
+	}
+	return spec, nil
 }
 
 func serverError(status int, body []byte) error {

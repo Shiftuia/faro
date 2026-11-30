@@ -35,7 +35,7 @@ The rules are in `docs/SPEC.md` ("Write path and scheduler", INV-9, INV-11, INV-
 - `dispatch.Once` selects due `pending` rows and calls the writer's claim with the seen attempt; only a claim that affected one row hands the command to its adapter. `dispatch.Runner.Send` executes job commands on the caller's goroutine and cancels a run's in-flight `start_job` context when its `stop_job` is sent. `Runner.Serve` loops over the due `start_job` and `stop_job` rows, each send on its own goroutine; maintenance and notification rows stay `pending`.
 
 ## Known gaps
-K-2 in `docs/status.md`; no `cmd/faro` process, peer auth or config application exists yet.
+K-2 in `docs/status.md`. `Engine.ApplyConfig` writes `config.applied` and the `work_types` rows in one transaction and writes nothing when the newest one records the same config, skills commit and declarations. `cmd/faro` calls it after `Startup`, before it binds a listener (ADR 0024).
 
 ## Tests
 `acceptance/step6/` (writer transactions in both commit orders, wake-up under `testing/synctest`, write API replay matrix), `acceptance/step4/` (pure evaluator), `engine/*_test.go`. See the acceptance-tests skill for the pinned probes.

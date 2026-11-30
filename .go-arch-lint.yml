@@ -17,6 +17,10 @@ vendors:
     in: github.com/BurntSushi/toml
   yaml:
     in: gopkg.in/yaml.v3
+  sqlite:
+    in: modernc.org/sqlite
+  sysUnix:
+    in: golang.org/x/sys/unix
 
 components:
   contract:
@@ -144,12 +148,19 @@ deps:
   cmdFaro:
     mayDependOn:
       - adapterHostres
+      - api
       - broker
       - cli
+      - config
       - contract
       - dispatch
       - engine
+      - roles
+      - store
       - worker
+    canUse:
+      - sysUnix
+      - toml
   worktype:
     mayDependOn:
       - contract
@@ -162,6 +173,7 @@ deps:
       - storeSqlcgen
     canUse:
       - goose
+      - sqlite
   config:
     mayDependOn:
       - contract

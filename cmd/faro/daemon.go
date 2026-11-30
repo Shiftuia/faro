@@ -23,12 +23,17 @@ type port struct{ broker.Broker }
 // loop runs one part of the daemon until its context ends.
 type loop func(context.Context) error
 
+// serving is what the process adds once recovery has committed and before
+// anything is dispatched: it applies the configuration and opens the listeners,
+// and returns the loop that serves them. An error stops the start.
+type serving func(ctx context.Context, writer *engine.Engine) (loop, error)
+
 // runDaemon composes the writer, the configured broker, the worker and dispatch
 // over a migrated database and the host's ports, and runs them until ctx ends or
 // one of them fails. deps holds the worker's host ports; the writer, the launcher
 // and the git timeouts are filled in here, and so is the repo checkout when the
-// host brings none. The process lock, applying the configuration and the
-// listeners are the caller's to add.
+// host brings none. The process lock and the checks of the configuration are the
+// caller's. open, when given, opens the listeners once recovery has committed.
 func runDaemon(
 	ctx context.Context,
 	db *sql.DB,
@@ -36,6 +41,7 @@ func runDaemon(
 	skillsCommit contract.GitSHA,
 	transport http.RoundTripper,
 	deps worker.Dependencies,
+	open ...serving,
 ) error {
 	capacity := &port{broker.Local(cfg.Broker)}
 	writer := engine.NewWithBroker(db, cfg, skillsCommit, deps.Now, nil, capacity)
@@ -54,9 +60,16 @@ func runDaemon(
 	default:
 		return errors.New("faro: unknown broker " + string(cfg.Broker))
 	}
-	// Recovery comes before anything is scheduled or dispatched.
+	// Recovery comes before anything is scheduled, dispatched or served.
 	if err := writer.Startup(ctx); err != nil {
 		return err
+	}
+	for _, bind := range open {
+		listeners, err := bind(ctx, writer)
+		if err != nil {
+			return err
+		}
+		loops = append(loops, listeners)
 	}
 	deps.State = writer
 	deps.GitTimeout = time.Duration(cfg.Timeouts.GitS) * time.Second
