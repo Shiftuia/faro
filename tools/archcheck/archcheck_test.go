@@ -136,8 +136,16 @@ func TestFaroLayers(t *testing.T) {
 // TestLayerFixture exercises the same decoder and rules as the repository check.
 func TestLayerFixture(t *testing.T) {
 	const root = "testdata/fixture"
-	got := violations(listPackages(t, root))
+	packages := listPackages(t, root)
+	const bridge = "example.com/bridge"
+	reserved := hostres + "/contractv1"
+	if !slices.Contains(packages[faro+"/dispatch"].Imports, bridge) ||
+		!slices.Contains(packages[bridge].Imports, reserved) {
+		t.Fatal("fixture did not reach the reserved import through the outside module")
+	}
+	got := violations(packages)
 	want := []string{
+		bridge + " imports " + reserved + " (reserved for " + faro + "/adapters/hostres)",
 		faro + "/api imports " + faro + "/adapters/hostres (reserved for " + faro + "/cmd/faro)",
 		faro + "/contract imports " + hostres + "/contractv1 (reserved for " + faro + "/adapters/hostres)",
 		faro + "/core/task depends on " + faro + "/store (outside " + faro + "/core layer)",

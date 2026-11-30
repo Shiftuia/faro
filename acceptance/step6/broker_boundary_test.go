@@ -1,90 +1,16 @@
 package step6_test
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
 )
-
-// The fake uses a run ID as its only lookup key. Its opaque references contain
-// no session, process, numeric token, or identifier understood by Faro.
-type capacityFake struct {
-	initial        broker.Status
-	loseFirstReply bool
-	requestCalls   int
-	requests       map[contract.UUID]broker.Request
-	views          map[contract.UUID]broker.Observation
-	releases       map[contract.UUID]int
-}
-
-var _ broker.Broker = (*capacityFake)(nil)
-
-func newCapacityFake(status broker.Status) *capacityFake {
-	return &capacityFake{
-		initial:  status,
-		requests: make(map[contract.UUID]broker.Request),
-		views:    make(map[contract.UUID]broker.Observation),
-		releases: make(map[contract.UUID]int),
-	}
-}
-
-func (b *capacityFake) Request(ctx context.Context, req broker.Request) (broker.Observation, error) {
-	b.requestCalls++
-	if before, ok := b.requests[req.RunID]; ok {
-		if before != req {
-			return broker.Observation{}, fmt.Errorf("capacity request changed on replay: %+v != %+v", req, before)
-		}
-		return b.Observe(ctx, req.RunID, b.views[req.RunID].Ref)
-	}
-	b.requests[req.RunID] = req
-	b.views[req.RunID] = broker.Observation{
-		Status: b.initial, Version: 1,
-		Ref: contract.BrokerRef(fmt.Sprintf(`{"reservation":["ticket-%d",false,{"priority":"regular"}]}`, len(b.requests))),
-	}
-	if b.loseFirstReply {
-		b.loseFirstReply = false
-		return broker.Observation{}, broker.ErrUnavailable
-	}
-	return b.Observe(ctx, req.RunID, b.views[req.RunID].Ref)
-}
-
-func (b *capacityFake) Observe(_ context.Context, run contract.UUID, ref contract.BrokerRef) (broker.Observation, error) {
-	view, ok := b.views[run]
-	if !ok || string(ref) != string(view.Ref) {
-		return broker.Observation{}, fmt.Errorf("unexpected capacity reference for %s: %s", run, ref)
-	}
-	return view, nil
-}
-
-func (b *capacityFake) Release(ctx context.Context, run contract.UUID, ref contract.BrokerRef) (broker.Observation, error) {
-	view, err := b.Observe(ctx, run, ref)
-	if err != nil {
-		return broker.Observation{}, err
-	}
-	b.releases[run]++
-	if view.Status != "ended" {
-		b.transition(run, "ended", "released")
-	}
-	return b.views[run], nil
-}
-
-func (b *capacityFake) transition(run contract.UUID, status broker.Status, reason broker.Reason) {
-	view := b.views[run]
-	view.Status, view.Version = status, view.Version+1
-	view.Reason = nil
-	if reason != "" {
-		view.Reason = &reason
-	}
-	view.Settled = status == "ended"
-	b.views[run] = view
-}
 
 func brokerConfig(t *testing.T, cfg contract.Config, kind string) contract.Config {
 	t.Helper()
@@ -112,7 +38,7 @@ func TestCapacityLossAndRecovery(t *testing.T) {
 	cfg := brokerConfig(t, example[contract.Config](t, "config.example"), "fake")
 	f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": file(t, "../../config/work-types/research.json")})
 	now := instant(epoch)
-	b := newCapacityFake("waiting")
+	b := brokertest.NewFake("waiting")
 	e := f.brokerEngine(func() time.Time { return now }, b)
 	task := contract.UUID(request(t, f.handler(e), "/v1/tasks", token, intake(t, "wait-and-loss"), 201, "")["task_id"].(string))
 	must(t, e.Schedule(t.Context()))
@@ -123,11 +49,11 @@ func TestCapacityLossAndRecovery(t *testing.T) {
 
 	must(t, e.ReconcileCapacity(t.Context()))
 	want(t, capacity(t, f, run), "waiting")
-	want(t, b.requests[run].RunID, run)
-	want(t, b.requests[run].RequestID, cmd)
-	want(t, b.requests[run].Profile, contract.ResourceClassAgent)
-	want(t, scalar[string](t, f.peer, "SELECT broker_ref FROM stage_runs WHERE id=?", run), string(b.views[run].Ref))
-	waiting := b.views[run]
+	want(t, b.Requests[run].RunID, run)
+	want(t, b.Requests[run].RequestID, cmd)
+	want(t, b.Requests[run].Profile, contract.ResourceClassAgent)
+	want(t, scalar[string](t, f.peer, "SELECT broker_ref FROM stage_runs WHERE id=?", run), string(b.Views[run].Ref))
+	waiting := b.Views[run]
 	start := startedReport(t, f, task, run, cmd)
 	start.Ts, start.Payload["session_id"] = epoch, session
 	want(t, scalar[string](t, f.peer, "SELECT state FROM stage_runs WHERE id=?", run), "starting")
@@ -135,24 +61,24 @@ func TestCapacityLossAndRecovery(t *testing.T) {
 
 	// Rebuilding the writer exercises the persisted reference and request ID.
 	e = f.brokerEngine(func() time.Time { return now }, b)
-	b.transition(run, "held", "")
+	b.Transition(run, "held", "")
 	must(t, e.ReconcileCapacity(t.Context()))
 	want(t, capacity(t, f, run), "held")
-	held := b.views[run]
-	b.views[run] = waiting
+	held := b.Views[run]
+	b.Views[run] = waiting
 	must(t, e.ReconcileCapacity(t.Context()))
 	want(t, capacity(t, f, run), "held")
-	b.views[run] = held
+	b.Views[run] = held
 	must(t, e.Submit(t.Context(), start))
 	want(t, scalar[string](t, f.peer, "SELECT state FROM stage_runs WHERE id=?", run), "running")
 
 	now = instant(minute)
-	b.transition(run, "lost", "revoked")
+	b.Transition(run, "lost", "revoked")
 	must(t, e.ReconcileCapacity(t.Context()))
 	want(t, capacity(t, f, run), "lost")
 	want(t, scalar[string](t, f.peer, "SELECT broker_reason FROM stage_runs WHERE id=?", run), "revoked")
 	want(t, scalar[string](t, f.peer, "SELECT state||'/'||stop_cause FROM stage_runs WHERE id=?", run), "stopping/capacity_lost")
-	b.views[run] = held
+	b.Views[run] = held
 	must(t, e.ReconcileCapacity(t.Context()))
 	want(t, capacity(t, f, run), "lost")
 	want(t, scalar[int](t, f.peer, "SELECT count(*) FROM outbox WHERE stage_run_id=? AND kind='stop_job'", run), 1)
@@ -171,7 +97,7 @@ func TestCapacityLossAndRecovery(t *testing.T) {
 func TestCancelWhileCapacityWaits(t *testing.T) {
 	cfg := brokerConfig(t, example[contract.Config](t, "config.example"), "fake")
 	f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": file(t, "../../config/work-types/research.json")})
-	b := newCapacityFake("waiting")
+	b := brokertest.NewFake("waiting")
 	e := f.brokerEngine(func() time.Time { return instant(epoch) }, b)
 	task := contract.UUID(request(t, f.handler(e), "/v1/tasks", token, intake(t, "cancel-waiting"), 201, "")["task_id"].(string))
 	must(t, e.Schedule(t.Context()))
@@ -186,7 +112,7 @@ func TestCancelWhileCapacityWaits(t *testing.T) {
 	must(t, err)
 	must(t, e.ReconcileCapacity(t.Context()))
 	want(t, capacity(t, f, run), "ended")
-	want(t, b.releases[run], 1)
+	want(t, b.Releases[run], 1)
 	end := example[contract.EventRecord](t, "event.stage-run-ended-succeeded")
 	end.TaskID, end.StageRunID, end.CausationID, end.Ts = &task, &run, &stop, epoch
 	end.Payload = object{"state": "stopped", "result": nil, "failure": nil,
@@ -194,7 +120,7 @@ func TestCancelWhileCapacityWaits(t *testing.T) {
 	must(t, e.Submit(t.Context(), end))
 	must(t, e.Schedule(t.Context()))
 	must(t, e.ReconcileCapacity(t.Context()))
-	want(t, b.releases[run], 1)
+	want(t, b.Releases[run], 1)
 	want(t, scalar[string](t, f.peer, "SELECT state FROM tasks WHERE id=?", task), "cancelled")
 	want(t, scalar[int](t, f.peer, "SELECT count(*) FROM events WHERE stage_run_id=? AND kind='stage_run.started'", run), 0)
 }
@@ -220,8 +146,8 @@ func TestNoneCapacityIsUnlimited(t *testing.T) {
 func TestCapacityRequestReplayAfterLostReply(t *testing.T) {
 	cfg := brokerConfig(t, example[contract.Config](t, "config.example"), "fake")
 	f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": file(t, "../../config/work-types/research.json")})
-	b := newCapacityFake("held")
-	b.loseFirstReply = true
+	b := brokertest.NewFake("held")
+	b.LoseFirstReply = true
 	clock := func() time.Time { return instant(epoch) }
 	e := f.brokerEngine(clock, b)
 	task := contract.UUID(request(t, f.handler(e), "/v1/tasks", token, intake(t, "lost-capacity-reply"), 201, "")["task_id"].(string))
@@ -232,14 +158,14 @@ func TestCapacityRequestReplayAfterLostReply(t *testing.T) {
 	if err := e.ReconcileCapacity(t.Context()); err != nil && !errors.Is(err, broker.ErrUnavailable) {
 		t.Fatal(err)
 	}
-	want(t, b.requestCalls, 1)
-	want(t, b.requests[run].RequestID, cmd)
+	want(t, b.RequestCalls, 1)
+	want(t, b.Requests[run].RequestID, cmd)
 	want(t, scalar[string](t, f.peer, "SELECT state FROM stage_runs WHERE id=?", run), "starting")
 
 	e = f.brokerEngine(clock, b)
 	must(t, e.ReconcileCapacity(t.Context()))
-	want(t, b.requestCalls, 2)
-	want(t, len(b.requests), 1)
+	want(t, b.RequestCalls, 2)
+	want(t, len(b.Requests), 1)
 	want(t, capacity(t, f, run), "held")
-	want(t, scalar[string](t, f.peer, "SELECT broker_ref FROM stage_runs WHERE id=?", run), string(b.views[run].Ref))
+	want(t, scalar[string](t, f.peer, "SELECT broker_ref FROM stage_runs WHERE id=?", run), string(b.Views[run].Ref))
 }

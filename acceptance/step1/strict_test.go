@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 )
 
@@ -54,6 +55,29 @@ func TestBrokerReferenceRoundTripsOpaqueJSON(t *testing.T) {
 	}
 	if diff := jsonDiff("", dig(in, "payload", "broker_ref"), dig(out, "payload", "broker_ref"), nil); diff != "" {
 		t.Errorf("opaque broker reference changed on round trip: %s", diff)
+	}
+}
+
+// TestBrokerReferenceKeepsExactBytes pins the opaque bytes at the typed decoder boundary.
+func TestBrokerReferenceKeepsExactBytes(t *testing.T) {
+	const marker = `"replace-with-opaque-reference"`
+	const ref = `{ "z" : [ 1e+02, {"\u0061":"\u0042"} ], "a" : true }`
+	ex := exampleNamed(t, "event.stage-run-started.json")
+	doc := deepCopy(ex.instance)
+	if _, err := setPointer(doc, "/payload/broker_ref", "replace-with-opaque-reference"); err != nil {
+		t.Fatal(err)
+	}
+	raw := strings.Replace(string(mustMarshal(t, dig(doc, "payload"))), marker, ref, 1)
+	decoded, err := decode.Decode("faro/event.v1#/$defs/payload/stage_run_started", []byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := decoded.(*contract.EventPayloadStageRunStarted)
+	if payload.BrokerRef == nil {
+		t.Fatal("decoded start lost its broker reference")
+	}
+	if got := string(*payload.BrokerRef); got != ref {
+		t.Fatalf("decoded broker reference = %q, want exact bytes %q", got, ref)
 	}
 }
 

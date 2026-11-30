@@ -72,9 +72,9 @@ type vocabularyScope struct {
 	terms     []string
 }
 
-func scanVocabulary(t *testing.T, scope vocabularyScope) {
-	t.Helper()
-	root := filepath.Join(repoRoot, scope.dir)
+func scanVocabulary(base string, scope vocabularyScope) ([]string, error) {
+	root := filepath.Join(base, scope.dir)
+	var findings []string
 	count := 0
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -100,17 +100,18 @@ func scanVocabulary(t *testing.T, scope vocabularyScope) {
 		}
 		for i, line := range strings.Split(string(source), "\n") {
 			if found := forbiddenLine(line, scope.extension, terms); len(found) > 0 {
-				t.Errorf("%s:%d contains forbidden vocabulary %q", path, i+1, found)
+				findings = append(findings, fmt.Sprintf("%s:%d contains forbidden vocabulary %q", path, i+1, found))
 			}
 		}
 		return nil
 	})
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	if count == 0 {
-		t.Fatalf("no %s files in %s", scope.extension, root)
+		return nil, fmt.Errorf("no %s files in %s", scope.extension, root)
 	}
+	return findings, nil
 }
 
 // TestFaroVocabulary covers public schemas, including their shared definitions,
@@ -122,7 +123,54 @@ func TestFaroVocabulary(t *testing.T) {
 		{"api", ".go", terms},
 		{"db", ".sql", terms}, {"contracts", ".json", terms}, {"contracts", ".yaml", terms},
 	} {
-		t.Run(scope.dir+scope.extension, func(t *testing.T) { scanVocabulary(t, scope) })
+		t.Run(scope.dir+scope.extension, func(t *testing.T) {
+			findings, err := scanVocabulary(repoRoot, scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, finding := range findings {
+				t.Error(finding)
+			}
+		})
+	}
+}
+
+// AC-2. Exercise the full scan on isolated inputs so each bypass fails on its own.
+func TestVocabularyScanFindsHiddenTerms(t *testing.T) {
+	for _, tc := range []struct {
+		name, dir, extension, file, source, term string
+	}{
+		{"escaped-property", "contracts", ".json", "escaped.v1.json",
+			`{"type":"object","properties":{"\u0073lice":{"type":"string"}}}`, "slice"},
+		{"raw-go-key", "engine", ".go", "raw.go",
+			"package engine\nfunc read(m map[string]int) int { return m[`slice`] }\n", "slice"},
+		{"nested-schema", "contracts", ".json", "shared/v2/nested.v1.json",
+			`{"type":"object","properties":{"lease_id":{"type":"string"}}}`, "lease id"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			root := filepath.Join(base, tc.dir)
+			path := filepath.Join(root, tc.file)
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			clean := "{}"
+			if tc.extension == ".go" {
+				clean = "package engine"
+			}
+			for file, source := range map[string]string{filepath.Join(root, "clean"+tc.extension): clean, path: tc.source} {
+				if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			findings, err := scanVocabulary(base, vocabularyScope{tc.dir, tc.extension, brokerWords})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(findings) != 1 || !strings.Contains(findings[0], path) || !strings.Contains(findings[0], tc.term) {
+				t.Fatalf("scan findings = %q, want one for %s containing %q", findings, tc.file, tc.term)
+			}
+		})
 	}
 }
 

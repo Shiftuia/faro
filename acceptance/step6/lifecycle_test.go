@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
@@ -17,7 +18,7 @@ func TestIntakeThroughRunEnd(t *testing.T) {
 		kind string
 		open func() broker.Broker
 	}{
-		{"fake", func() broker.Broker { return newCapacityFake("held") }},
+		{"fake", func() broker.Broker { return brokertest.NewFake("held") }},
 		{"none", broker.NewNone},
 	} {
 		for _, outcome := range []string{"done", "blocked", "cancelled"} {
@@ -64,8 +65,8 @@ func TestIntakeThroughRunEnd(t *testing.T) {
 					run, expectedTitle, endID), 1)
 				must(t, e.ReconcileCapacity(t.Context()))
 				want(t, capacity(t, f, run), "ended")
-				if fake, ok := b.(*capacityFake); ok {
-					want(t, fake.releases[run], 1)
+				if fake, ok := b.(*brokertest.Fake); ok {
+					want(t, fake.Releases[run], 1)
 				}
 				switch outcome {
 				case "blocked":
@@ -121,9 +122,9 @@ func finishDelivery(t *testing.T, f *fixture, e *engine.Engine, b broker.Broker,
 	}
 	must(t, e.ReconcileCapacity(t.Context()))
 	want(t, capacity(t, f, run), "held")
-	if fake, ok := b.(*capacityFake); ok {
-		want(t, fake.requests[run].Profile, contract.ResourceClassLight)
-		want(t, fake.requests[run].RequestID, cmd)
+	if fake, ok := b.(*brokertest.Fake); ok {
+		want(t, fake.Requests[run].Profile, contract.ResourceClassLight)
+		want(t, fake.Requests[run].RequestID, cmd)
 	}
 	body := example[object](t, "delivery.vault")
 	r := example[contract.EventRecord](t, "event.stage-run-ended-succeeded")

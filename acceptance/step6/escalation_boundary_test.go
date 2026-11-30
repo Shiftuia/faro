@@ -163,6 +163,25 @@ func TestEscalationCommit(t *testing.T) {
 			replay := request(t, f.handler(e), "/v1/tasks", token, rerunSpec, 200, "")
 			want(t, replay["task_id"], rerun["task_id"])
 			want(t, total(t, f, "tasks"), 3)
+
+			t.Run("rerun-requires-child", func(t *testing.T) {
+				events := total(t, f, "events")
+				incomplete := intake(t, "rerun-missing-child")
+				incomplete["rerun_of_task_id"] = parent
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/tasks", strings.NewReader(encoded(t, incomplete)))
+				r.Header.Set("Content-Type", "application/json")
+				r.Header.Set("Authorization", "Bearer "+token)
+				w := httptest.NewRecorder()
+				f.handler(e).ServeHTTP(w, r)
+				if w.Code < 400 || w.Code >= 500 {
+					t.Fatalf("rerun without its child link returned %d: %s", w.Code, w.Body)
+				}
+				_, err := decode.Decode("faro/api-write.v1#/$defs/error", w.Body.Bytes())
+				must(t, err)
+				want(t, total(t, f, "tasks"), 3)
+				want(t, total(t, f, "events"), events)
+				want(t, encoded(t, detail(t, h, parent)), encoded(t, parentTask))
+			})
 		})
 	}
 }
