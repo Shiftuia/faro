@@ -84,12 +84,9 @@ func (h *handling) drainOnce(ctx context.Context) (bool, error) {
 		// Looked before anything is stopped: a result written while this daemon
 		// stops the unit counts for nothing.
 		if err := h.lookBack(job); err != nil {
-			// Beside a unit seen not active there is nothing to stop: look again.
-			if unit, ok := h.probeUnit(ctx, job); ok && unit.State != UnitActive {
-				return false, errors.Join(closing, err)
-			}
-			// A live unit is not left running for the sake of a look. Nothing was
-			// seen before this stop, so whatever is read later counts for nothing.
+			// Nothing is probed first: a start still queued shows as absent, and only
+			// the stop replaces it. No result was seen before that stop, so whatever
+			// is read later counts for nothing.
 			h.warn(ctx, "worker_result_unreadable", err)
 			h.found = new(bool)
 		}
