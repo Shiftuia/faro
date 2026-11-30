@@ -136,10 +136,10 @@ func (w *writer) applyQuiesced(ctx context.Context, r runReport) (outcome, error
 	return outcome{seq: r.ev.Seq}, nil
 }
 
-// applyEnd ends a run on its worker's report. A stopping run ends only once it no
-// longer holds or awaits capacity, which the engine gives up only for a unit
-// recorded quiet, and a run that a restarted daemon ends only once its unit is
-// recorded so.
+// applyEnd ends a run on its worker's report. A stopping run, and a run that a
+// restarted daemon ends, ends only once its unit is recorded quiet. A stopping run
+// must also no longer hold or await capacity. Neither fact stands in for the other:
+// the broker can end a reservation while the unit still runs.
 func (w *writer) applyEnd(ctx context.Context, r runReport, ended contract.EventPayloadStageRunEnded) (outcome, error) {
 	if err := r.owned(); err != nil {
 		return outcome{}, err
@@ -150,6 +150,9 @@ func (w *writer) applyEnd(ctx context.Context, r runReport, ended contract.Event
 			return outcome{}, errNotQuiet
 		}
 	case contract.StageRunStateStopping:
+		if !r.run.Quiesced {
+			return outcome{}, errNotQuiet
+		}
 		if err := givenUp(r.run); err != nil {
 			return outcome{}, err
 		}
@@ -170,9 +173,13 @@ func (w *writer) applyEnd(ctx context.Context, r runReport, ended contract.Event
 	return w.applyTask(ctx, r.ev, chosen, r.agg)
 }
 
-// givenUp checks that nothing of a stopping run's reservation is still charged. A
-// run never observed to have one has nothing recorded to give up.
+// givenUp checks that nothing of a stopping run's reservation is still charged or
+// awaited: an unanswered request may yet be granted. Without one, a run never
+// observed to have a reservation has nothing recorded to give up.
 func givenUp(run capacityRun) error {
+	if run.Pending {
+		return errCharged
+	}
 	if run.Capacity == nil {
 		return nil
 	}

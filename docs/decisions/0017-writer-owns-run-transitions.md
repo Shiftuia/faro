@@ -5,7 +5,7 @@ Two review rounds left one class open: stop, start and recovery reports raced (K
 
 ## Decision
 - The writer transaction alone commits run transitions, on the facts it reads. From a stop's commit only the stop completes the run. A report the facts no longer allow writes nothing; a superseded attempt is `stale_attempt`; only an applied report proves a transition.
-- `stage_run.unit_quiesced` records that a unit is quiet for good. A `stopping` run's capacity is released only after it, and the run ends once it neither holds nor awaits capacity.
+- `stage_run.unit_quiesced` records that a unit is quiet for good. A `stopping` run's capacity is released only after it, and the run ends only after it too, once it neither holds nor awaits capacity.
 - A reported result unfit for its stage counts for nothing when a stop or a restart can decide: `stopped`, `capacity_lost` or `lost`.
 - Daemon start is crash-only: a complete valid result is collected; otherwise stop the unit (`StopUnit`, wait for inactive or absent), record quiescence, end `lost` with `daemon_restart`, release. No attach, no resubmission under the same name, no recovery pair, no `ListJobs` ordering. A committed stop keeps its own outcome. Old files stay; the retry has a fresh workspace.
 - Planned restarts drain first: admit nothing, wait for running runs, restart (tooling in step 13).
