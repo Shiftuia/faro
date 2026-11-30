@@ -259,7 +259,8 @@ func (p *pausedPortRequest) Request(ctx context.Context, request broker.Request)
 	return p.Broker.Request(ctx, request)
 }
 
-// K-17. A terminal run with no broker intent must leave the capacity workset.
+// K-17. If a stop wins before the broker binds an intent, an answer with no
+// reservation clears the pending request so the run can end and leave the capacity workset.
 func TestRunEndingBeforeBrokerIntentClearsPendingRequest(t *testing.T) {
 	scenario(t, func(t *testing.T, b *lab) {
 		port := &pausedPortRequest{arrived: make(chan broker.Request, 1), resume: make(chan struct{})}
@@ -274,6 +275,11 @@ func TestRunEndingBeforeBrokerIntentClearsPendingRequest(t *testing.T) {
 		}
 		noRef := func() int {
 			return value[int](t, b.peer, "SELECT broker_ref IS NULL FROM stage_runs WHERE id=?", runID)
+		}
+		selected := func() bool {
+			work, err := store.New(b.peer).BrokerWork(t.Context())
+			must(t, err)
+			return slices.Contains(work, string(runID))
 		}
 		equal(t, pending(), 0)
 		pass := b.reconcilePort()
@@ -301,30 +307,39 @@ func TestRunEndingBeforeBrokerIntentClearsPendingRequest(t *testing.T) {
 		must(t, b.engine.Submit(t.Context(), start))
 		equal(t, value[int](t, b.peer, `SELECT count(*) FROM events WHERE stage_run_id=? AND kind='stage_run.started'
 AND json_type(payload_json,'$.broker_ref')='null'`, runID), 1)
+		b.reportQuiesced(t, stop)
 		end := example[contract.EventRecord](t, "event.stage-run-ended-succeeded")
 		end.TaskID, end.StageRunID, end.CausationID = cmd.TaskID, cmd.StageRunID, &stop.ID
 		end.Ts = contract.Timestamp(time.Now().UTC().Format(time.RFC3339Nano))
 		end.Payload = object{"state": "stopped", "result": nil, "failure": nil, "running_s": 0,
 			"invocations": []object{}, "transcript": nil}
-		must(t, b.engine.Submit(t.Context(), end))
-		equal(t, b.state(cmd), "stopped/-")
+		if err := b.engine.Submit(t.Context(), end); err == nil {
+			t.Fatal("stop ended a run whose capacity request is unanswered")
+		}
+		equal(t, b.state(cmd), "stopping/-")
+		equal(t, value[int](t, b.peer, "SELECT count(*) FROM events WHERE stage_run_id=? AND kind='stage_run.ended'", runID), 0)
+		equal(t, pending(), 1)
 		equal(t, noRef(), 1)
+		equal(t, selected(), true)
+
 		close(port.resume)
 		b.pump()
 		select {
 		case err := <-pass:
 			if err != nil {
-				t.Errorf("capacity pass could not clear an unbound request: %v", err)
+				t.Fatalf("capacity pass could not clear an unbound request: %v", err)
 			}
 		default:
-			t.Fatal("capacity pass did not return after the run ended")
+			t.Fatal("capacity pass did not return after the request was resumed")
 		}
-		if got := pending(); got != 0 {
-			t.Errorf("terminal run still has broker_pending=%d", got)
-		}
-		work, err := store.New(b.peer).BrokerWork(t.Context())
-		must(t, err)
-		if slices.Contains(work, string(runID)) {
+		equal(t, pending(), 0)
+		equal(t, noRef(), 1)
+		equal(t, b.state(cmd), "stopping/-")
+
+		must(t, b.engine.Submit(t.Context(), end))
+		equal(t, b.state(cmd), "stopped/-")
+		equal(t, pending(), 0)
+		if selected() {
 			t.Error("terminal run is still selected for capacity work")
 		}
 		if err := b.engine.ReconcileCapacity(t.Context()); err != nil {
