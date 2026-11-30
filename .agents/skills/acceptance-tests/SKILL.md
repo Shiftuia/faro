@@ -17,6 +17,7 @@ description: Use when writing, amending, running or debugging the acceptance tes
 | `acceptance/step6` | engine loop, dispatch, write API, intake | `references/step6.md` |
 | `acceptance/step7` | the hostres adapter: sessions, submit, watcher, reset, SSE | `references/step7.md` |
 | `acceptance/boundary` | broker port boundary: vocabulary, package graph, fake broker, gate actors, escalation | `references/boundary.md` |
+| `acceptance/step8` | the worker: recovery, cancel, capacity loss, ambiguous unit starts, launcher exits | `acceptance/step8/README.md` |
 
 ## Running
 - `make check` runs everything (`CGO_ENABLED=0 go test ./...` included). Use `GOFLAGS=-count=1` to defeat the cache and a short `TMPDIR`.

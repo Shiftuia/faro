@@ -16,6 +16,7 @@ The rules are in `docs/SPEC.md` ("Components and boundaries", "Resource broker (
 | Engine | `engine` | core, `notify`, `contract`, `contract/decode`, `broker`, `store` |
 | Storage | `store`, `db` | `contract`; only `store` touches SQLite |
 | Edges | `api`, `dispatch`, `config`, `roles`, `worktype` | see `.go-arch-lint.yml` |
+| Worker | `worker` | `broker`, `contract`, `contract/decode`; the engine reaches it only through its `State` interface |
 | Adapters | `adapters/<system>` | `broker` (its port), `config`, `contract`, the system's modules |
 | Composition | `cmd/faro` (not built) | everything; the only importer of adapters |
 

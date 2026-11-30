@@ -14,7 +14,7 @@ The rules are in `docs/SPEC.md` (FR-19 to FR-21, FR-58, "Worker, systemd and run
 - Config load requires, for every stage-declared role, a bridge that lists that work type. Intake refuses an unknown or incompatible role; startup refuses non-terminal tasks or runs whose role is gone.
 
 ## Prompts
-The worker assembles the prompt in fixed order: stage preamble from the contract, role instructions, stage instructions, task brief and its `AC-n` list, typed stage inputs. `prompt_sha256` and the agent-skills commit are stored on the run. Role skills are installed into the workspace's `.claude/skills`, never into the account home.
+The worker assembles the prompt (`worker/stage.go`) in fixed order: stage preamble from the contract, role instructions, stage instructions, task brief and its `AC-n` list, typed stage inputs (gate answer, budget extension, previous failure, escalation). `prompt_sha256` and the agent-skills commit are stored on the run. The role and stage text come from the `Instructions` port, whose loader over `roles` is not built. Role skills are to be installed into the workspace's `.claude/skills`, never into the account home (step 9).
 
 ## Permissions
 - Effective permission = the work-type stage permission (`ro`, `web`) intersected with the role ceiling. No agent stage gets push, deploy, docker mutations, sudo or writes to a live checkout.

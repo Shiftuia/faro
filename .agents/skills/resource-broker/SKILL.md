@@ -9,14 +9,14 @@ The rules are in `docs/SPEC.md` ("Resource broker (port)", INV-18 to INV-22) and
 ## Shape
 | File | Holds |
 |---|---|
-| `broker/broker.go` | the port: `Request`, `Observe`, `Release`, the observation types, `ErrUnavailable`, `ErrRefused` |
+| `broker/broker.go` | the port: `Request`, `Observe`, `Release`, the observation types, `ErrUnavailable`, `ErrRefused`; `Launcher` and `Launch`, the worker's only use of a broker |
 | `broker/journal.go` | `Journal`: what an adapter reads and writes durably, implemented by the engine |
 | `broker/none.go` | the in-process brokers `NewNone` and `NewFake` (every request held at once, released in memory) and `Local`, which picks one by the config selector |
 | `engine/capacity.go` | `ReconcileCapacity`, the pending request, recording an answer or a refusal, holding a start report to the run's reference |
 | `engine/journal.go` | the journal writes, event import, the history reset |
 | `core/task/ended.go` | `applyCapacityObserved`: which observation is kept and when it stops a run |
 
-`engine.New` wires `broker.Local(cfg.Broker)`: `none` or `fake`, nothing for a broker outside the process. The composition root wires such an adapter with `engine.NewWithBroker`. `Engine.Run` repeats the pass every second in its own goroutine whenever a broker is wired; without one `ReconcileCapacity` fails. A broker change on a populated database is unsupported (X-28).
+`engine.New` wires `broker.Local(cfg.Broker)`: `none` or `fake`, nothing for a broker outside the process. The composition root wires such an adapter with `engine.NewWithBroker`. `Engine.Run` repeats the pass in its own goroutine whenever a broker is wired, every second (the first after one, so a recovered start is claimed first) and at once when a run ends; without one `ReconcileCapacity` fails. `core/queue` derives `broker_unavailable` (request unanswered) and `broker_waiting` (starting, reservation waiting) from the stored columns. A broker change on a populated database is unsupported (X-28).
 
 ## Two ways to drive a broker
 - The pass: `ReconcileCapacity` calls the port for every run that needs capacity or still holds some. The fake and `none` are driven this way.
