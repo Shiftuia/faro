@@ -154,7 +154,8 @@ func validateIdentities(cfg contract.Config) error {
 		if !validKey(string(r.ID)) {
 			return fmt.Errorf("config: invalid repo id %q", r.ID)
 		}
-		if !validKey(string(r.MainBranch)) {
+		// A glob would turn the fetch refspec into a wildcard.
+		if !validKey(string(r.MainBranch)) || strings.ContainsAny(string(r.MainBranch), "*?[") {
 			return fmt.Errorf("config: invalid main_branch %q for repo %q", r.MainBranch, r.ID)
 		}
 		if seenRepos[r.ID] {
