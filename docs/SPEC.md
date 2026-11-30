@@ -315,7 +315,7 @@ A pinned `limit` or `transient` retry inspects `attempt - 1` only; a session res
 - **NFR-7** `exhaustive` (`default-signifies-exhaustive: false`) passes on every state and kind switch.
 - **NFR-8** Tests are deterministic (fake clock, id source, CLI, broker, git remote); real workloads and real systemd (agent CLIs, transient units, a real broker) only under build tag `realproc`, while ordinary tests may run `git` and local tooling; every git-creating test isolates git (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, empty `core.hooksPath`).
 - **NFR-9** Only the Faro daemon writes the DB; a second writer fails to start (exclusive lock file).
-- **NFR-10** Size budget: at most 2000 lines per package and 80 lines per function; from phase 4 on, each feature brief names a kill metric and date, an internal checkpoint for Dima and Randy to discuss the feature, not a removal rule; phase 3 build steps have none.
+- **NFR-10** Size budget: at most 2000 lines per package and 80 lines per function; phase 4+ feature briefs name a kill metric and date (a checkpoint to discuss, not a removal rule).
 - **NFR-11** `kill -9` of Faro at any point never duplicates a state-mutating side effect and never kills a running agent (intent → probe → one event); Discord notifications are the at-least-once exception.
 - **NFR-12** Timestamps are UTC from the injected clock; order comes from writer `seq` (INV-6, INV-7).
 - **NFR-13** Every file Faro writes that another process reads uses temp file + rename (+ fsync for intents and adapter credentials).
@@ -391,7 +391,7 @@ Each scenario has one owning step (see the delivery plan) and reruns integrated 
 - **P-2** Every scenario has one owning step and reruns integrated in step 14.
 
 ## Delivery plan
-Each step is one implementation run preceded by a separate acceptance run (ADR 0013). Broker gates **H1**, **H3**, **H4** and **H5** are defined under Adapters; **H5** gates steps 10 and 14, the only real-host steps. Upstream, H1 and H3 have passed theirs; Faro's step 7 has landed, including its run against a real slots daemon; `hostres exec` and cgroup mode stay unverified (`docs/status.md`).
+Each step is one implementation run preceded by a separate acceptance run (ADR 0013). Broker gates **H1**, **H3**, **H4** and **H5** are defined under Adapters; **H5** gates steps 10 and 14, the only real-host steps. H1 and H3 have passed; `hostres exec` and cgroup mode stay unverified (`docs/status.md`).
 
 | Step | Needs (Faro / broker) | Builds | Owns scenarios | State |
 |---|---|---|---|---|
@@ -403,7 +403,7 @@ Each step is one implementation run preceded by a separate acceptance run (ADR 0
 | 6 `0006-engine-intake` | 5 | engine loop, startup requeue, dispatch, write API and auth | G-1f, G-2f, R-2, R-6, R-8, R-10 | landed |
 | 7 `0007-leases` | 6 / H3 | the first broker adapter: credentials, intent reconciliation, watcher, history reset, events | L-8, R-9 | landed |
 | boundary | 7 | `broker` port, adapter split, capacity pass, gate actors, escalation, task detail read, archcheck and vocabulary test | — | in review |
-| 8 `0008-worker` | 7 / H4 | `job.v1` worker, spawn mutex, D-Bus job reconciliation, the adapter's launcher, workspaces, manifests | G-1a–d, G-1g–i, G-2, G-2b–e, G-2g, L-1–3b, L-5–7, R-3 | landed on fakes; K-24–K-31, H4 open |
+| 8 `0008-worker` | 7 / H4 | `job.v1` worker, spawn mutex, D-Bus job reconciliation, the adapter's launcher, workspaces, manifests | G-1a–d, G-1g–i, G-2, G-2b–e, G-2g, L-1–3b, L-5–7, R-3 | landed; K-24–31 open |
 | 9 `0009-claude-runner` | 2, 8 | `claude` adapter, repair turn, classification fixtures, unit watchdogs, transcript pointer, prompts | L-4 | open |
 | 10 `0010-permissions-realproc` | 9 / H5 | permissions, sandbox or fallback, docker shim, FR-58 checks, every `realproc` check | — | open |
 | 11 `0011-vault` | 8 | vault `deliver`, preflight, slug, `intent.json`, probes | G-1e, G-3, G-3b–g | open |
