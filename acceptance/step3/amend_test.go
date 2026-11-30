@@ -22,7 +22,7 @@ func (w *world) resumeAfterGate(option contract.Key, extend *int) contract.UUID 
 		w.t.Fatalf("want an open failure gate, got %+v", g)
 	}
 	w.advance(time.Minute)
-	in := w.answered(g.ID, option, randy)
+	in := w.answered(g.ID, option, reviewer)
 	p := in.Payload.(contract.EventPayloadGateAnswered)
 	p.ExtendBudgetS = extend
 	in.Payload = p
@@ -35,8 +35,7 @@ func (w *world) resumeAfterGate(option contract.Key, extend *int) contract.UUID 
 	return next
 }
 
-// TestFailureStreakResetsAcrossAResolvedGate. Spec: amendment 3c (orchestrator decision on 5b1b3ba); ADR-0001 §6
-// (ladder, breaker); specs/0003-core-task.md ("reset across gate resumes").
+// TestFailureStreakResetsAcrossAResolvedGate.
 func TestFailureStreakResetsAcrossAResolvedGate(t *testing.T) {
 	t.Run("transient backoff starts again at 60 s", func(t *testing.T) {
 		w := newWorld(t)
@@ -67,12 +66,12 @@ func TestFailureStreakResetsAcrossAResolvedGate(t *testing.T) {
 			w.rerun(r)
 		}
 		sig := w.sig()
-		res := w.accept(w.endedFail(r, contract.FailureClassLeaseLost, sig, nil))
-		mustFailureGate(t, w, res, r, contract.FailureClassLeaseLost, sig)
+		res := w.accept(w.endedFail(r, contract.FailureClassCapacityLost, sig, nil))
+		mustFailureGate(t, w, res, r, contract.FailureClassCapacityLost, sig)
 
 		r5 := w.resumeAfterGate("retry", nil)
-		res = w.accept(w.endedFail(r5, contract.FailureClassLeaseLost, sig, nil))
-		mustRetry(t, w, res, r5, contract.FailureClassLeaseLost, retryWant{attempt: 6, resumedFrom: true})
+		res = w.accept(w.endedFail(r5, contract.FailureClassCapacityLost, sig, nil))
+		mustRetry(t, w, res, r5, contract.FailureClassCapacityLost, retryWant{attempt: 6, resumedFrom: true})
 	})
 	t.Run("deliver gets its one new attempt again", func(t *testing.T) {
 		w := newWorld(t)
@@ -102,8 +101,7 @@ func TestFailureStreakResetsAcrossAResolvedGate(t *testing.T) {
 	})
 }
 
-// TestExtendBudgetReachesTheResumedRun. Spec: amendment 3c; gate.v1 answer.extend_budget_s and answer_request;
-// event.v1 gate_answered and stage_run_created inputs.extend_budget_s; ADR-0002 §4 (extend_budget → resume).
+// TestExtendBudgetReachesTheResumedRun.
 func TestExtendBudgetReachesTheResumedRun(t *testing.T) {
 	for _, tc := range []struct {
 		option contract.Key
@@ -114,7 +112,7 @@ func TestExtendBudgetReachesTheResumedRun(t *testing.T) {
 		w.accept(w.endedFail(r, contract.FailureClassBudgetExhausted, w.sig(), nil))
 		g := *w.openGate()
 		w.advance(time.Minute)
-		in := w.answered(g.ID, tc.option, randy)
+		in := w.answered(g.ID, tc.option, reviewer)
 		p := in.Payload.(contract.EventPayloadGateAnswered)
 		p.ExtendBudgetS = tc.extend
 		in.Payload = p
@@ -142,14 +140,13 @@ func TestExtendBudgetReachesTheResumedRun(t *testing.T) {
 }
 
 // TestExtendBudgetIsBoundedInTheContract: gate.v1 answer.extend_budget_s is optional and an integer in 60..86400.
-// Spec: amendment 3c; gate.v1 $defs/answer; NFR-4.
 func TestExtendBudgetIsBoundedInTheContract(t *testing.T) {
 	w := newWorld(t)
 	r := w.toRunning()
 	w.accept(w.endedFail(r, contract.FailureClassBudgetExhausted, w.sig(), nil))
 	g := *w.openGate()
 	w.advance(time.Minute)
-	in := w.answered(g.ID, "extend_budget", randy)
+	in := w.answered(g.ID, "extend_budget", reviewer)
 	p := in.Payload.(contract.EventPayloadGateAnswered)
 	p.ExtendBudgetS = ptr(600) // extend_budget needs its amount (README rule 1, review 0007 R3-9)
 	in.Payload = p

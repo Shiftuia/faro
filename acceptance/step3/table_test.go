@@ -4,8 +4,6 @@ package step3_test
 // event.v1 ($defs/kind and x-faro-origin), the task states (common.v1 task_state) and the run states (common.v1
 // stage_run_state). Every (fixture state, input) pair must be classified below, either as a defined transition or as
 // an explicit rejection, so a new state or input kind fails TestEveryPairIsClassified until someone classifies it.
-// Spec: ADR-0002 §3 (task lifecycle table); ADR-0001 §5 (stage runs), §9 (lease lost); event.v1 payload descriptions;
-// README "Semantics the tests pin".
 
 import (
 	"slices"
@@ -15,16 +13,17 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/task"
+	"github.com/Shiftuia/faro/worktype"
 )
 
-// taskKinds are the inputs core/task applies (ADR-0001 §2, db.md owner table); opsKinds go to core/ops or the engine.
+// taskKinds are the inputs core/task applies (the column-owner table); opsKinds go to core/ops or the engine.
 var (
 	taskKinds = []contract.EventKind{contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled,
 		contract.EventKindTaskClaimed, contract.EventKindGateAnswered, contract.EventKindStageRunAdmitted,
-		contract.EventKindStageRunStarted, contract.EventKindStageRunEnded, contract.EventKindStageRunLeaseObserved}
+		contract.EventKindStageRunStarted, contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved}
 	opsKinds = []contract.EventKind{contract.EventKindSwitchSet, contract.EventKindCommandFinished,
 		contract.EventKindConfigApplied, contract.EventKindAlertRaised, contract.EventKindAlertCleared,
-		contract.EventKindHostresEventImported}
+		contract.EventKindBrokerEventImported}
 	derivedKinds = []contract.EventKind{contract.EventKindTaskStateChanged, contract.EventKindStageRunCreated,
 		contract.EventKindGateOpened, contract.EventKindGateClosed, contract.EventKindEventRejected}
 )
@@ -37,6 +36,41 @@ type fixture struct {
 }
 
 var unknownRun = uuid7(nsRunRnd, 1)
+
+func escalatedFixture(w *world) contract.UUID {
+	w.t.Helper()
+	parent := loadResearch(w.t).Decl
+	child := parent
+	child.Name = "follow-up"
+	child.Intake.Aliases = []contract.WorkTypeIntakeAliasesElem{}
+	parent.Edges = slices.Clone(parent.Edges)
+	for i, edge := range parent.Edges {
+		if edge.From == "execute" && edge.On == contract.StageOutcomeBlocked {
+			parent.Edges[i].To = contract.EdgeTo{Escalate: &contract.EscalateTarget{
+				WorkType: child.Name,
+				Reason:   "The findings require a follow-up investigation.",
+			}}
+		}
+	}
+	parent.TerminalOutcomes = []contract.OutcomeCode{contract.OutcomeCodeDelivered, contract.OutcomeCodeEscalated}
+	decls, err := worktype.Load(map[string][]byte{
+		"research.json":  mustJSON(w.t, parent),
+		"follow-up.json": mustJSON(w.t, child),
+	})
+	if err != nil {
+		w.t.Fatalf("load escalation declarations: %v", err)
+	}
+	i := slices.IndexFunc(decls, func(d worktype.Declaration) bool { return d.Ref.Name == parent.Name })
+	w.env.Graph = decls[i].Graph
+	in := w.submitted()
+	p := in.Payload.(contract.EventPayloadTaskSubmitted)
+	p.WorkType = decls[i].Ref
+	in.Payload = p
+	w.accept(in)
+	run := w.startExecute()
+	w.accept(w.endedOK(run, contract.StageOutcomeBlocked))
+	return run
+}
 
 func fixtures() []fixture {
 	execWaiting := func(w *world) contract.UUID {
@@ -66,7 +100,7 @@ func fixtures() []fixture {
 		}
 	}
 	cancel := func(w *world, _ contract.UUID) { w.accept(w.cancelled()) }
-	lose := func(state contract.HostresLeaseState) func(w *world, r contract.UUID) {
+	lose := func(state capacitySample) func(w *world, r contract.UUID) {
 		return func(w *world, r contract.UUID) {
 			gen, rev := w.nextRev(r)
 			w.accept(w.observed(r, gen, rev, state))
@@ -80,7 +114,7 @@ func fixtures() []fixture {
 		{"exec-running", func(w *world) contract.UUID { return w.toRunning() }},
 		{"exec-stopping-cancel", then(func(w *world) contract.UUID { return w.toRunning() }, cancel)},
 		{"exec-stopping-unstarted", then(execStarting, cancel)},
-		{"exec-stopping-lost", then(func(w *world) contract.UUID { return w.toRunning() }, lose(contract.HostresLeaseStateDraining))},
+		{"exec-stopping-lost", then(func(w *world) contract.UUID { return w.toRunning() }, lose(capacityLost))},
 		{"exec-retry-waiting", func(w *world) contract.UUID {
 			r := w.toRunning()
 			w.accept(w.endedFail(r, contract.FailureClassLimit, w.sig(), ptr(w.now.Add(5*time.Hour))))
@@ -90,7 +124,7 @@ func fixtures() []fixture {
 		{"deliver-starting", then(deliverWaiting, func(w *world, r contract.UUID) { w.accept(w.admitted(r, true)) })},
 		{"deliver-running", deliverRunning},
 		{"deliver-pending-cancel", then(deliverRunning, cancel)},
-		{"deliver-stopping-lost", then(deliverRunning, lose(contract.HostresLeaseStateRevoked))},
+		{"deliver-stopping-lost", then(deliverRunning, lose(capacityRevoked))},
 		{"blocked-decision", func(w *world) contract.UUID {
 			r := w.toRunning()
 			w.accept(w.endedOK(r, contract.StageOutcomeBlocked))
@@ -112,6 +146,7 @@ func fixtures() []fixture {
 			return unknownRun
 		}},
 		{"cancelled-stopped", then(execWaiting, cancel)},
+		{"escalated", escalatedFixture},
 	}
 }
 
@@ -137,11 +172,11 @@ func variants() []variant {
 			g := w.openGate()
 			switch {
 			case g == nil:
-				return w.answered(uuid7(nsGateRnd, 1), "cancel", randy)
+				return w.answered(uuid7(nsGateRnd, 1), "cancel", reviewer)
 			case g.Kind == contract.GateKindDecision:
-				return w.answered(g.ID, "ours", randy)
+				return w.answered(g.ID, "ours", reviewer)
 			default:
-				return w.answered(g.ID, "retry", randy)
+				return w.answered(g.ID, "retry", reviewer)
 			}
 		}},
 		// admitted is the admit a decision would propose: a deliver takes its repo lease (README rule 2, R3-1);
@@ -156,9 +191,9 @@ func variants() []variant {
 			return w.endedFail(r, contract.FailureClassTransient, w.sig(), nil)
 		}},
 		{"ended-stopped", contract.EventKindStageRunEnded, func(w *world, r contract.UUID) task.Input { return w.endedStopped(r) }},
-		{"lease-draining", contract.EventKindStageRunLeaseObserved, func(w *world, r contract.UUID) task.Input {
+		{"lease-draining", contract.EventKindStageRunCapacityObserved, func(w *world, r contract.UUID) task.Input {
 			gen, rev := w.nextRev(r)
-			return w.observed(r, gen, rev, contract.HostresLeaseStateDraining)
+			return w.observed(r, gen, rev, capacityLost)
 		}},
 	}
 	return v
@@ -203,6 +238,7 @@ const (
 	blocked   = contract.TaskStateBlocked
 	done      = contract.TaskStateDone
 	cancelled = contract.TaskStateCancelled
+	escalated = contract.TaskStateEscalated
 
 	starting  = contract.StageRunStateStarting
 	rRunning  = contract.StageRunStateRunning
@@ -228,7 +264,7 @@ func withUnfenced(t map[string]map[string]exp) map[string]map[string]exp {
 	return t
 }
 
-// table classifies every (fixture, variant) pair. Rows follow ADR-0002 §3 and ADR-0001 §5 as pinned in the README.
+// table classifies every (fixture, variant) pair. Rows follow the task and stage-run lifecycles as pinned in the step-3 reference.
 var table = withUnfenced(map[string]map[string]exp{
 	"absent": {"submitted": ok(queued, "", ev(tsc)), "cancelled": U, "claimed": U, "answered": U, "admitted": U,
 		"started": U, "ended-ok": U, "ended-failed": U, "ended-stopped": U, "lease-draining": U},
@@ -282,11 +318,13 @@ var table = withUnfenced(map[string]map[string]exp{
 		"ended-ok": U, "ended-failed": U, "ended-stopped": U, "lease-draining": U},
 	"cancelled-stopped": {"submitted": X, "cancelled": X, "claimed": X, "answered": X, "admitted": X, "started": X,
 		"ended-ok": X, "ended-failed": X, "ended-stopped": X, "lease-draining": S},
+	"escalated": {"submitted": X, "cancelled": X, "claimed": X, "answered": X, "admitted": X, "started": X,
+		"ended-ok": X, "ended-failed": X, "ended-stopped": X, "lease-draining": ok(escalated, succeeded, nil)},
 })
 
 // TestEveryPairIsClassified: every input kind of event.v1 is routed (task, ops or derived), every task-kind has a
 // variant, every task state (plus "no task") and every run state is reached by a fixture, and every (fixture,
-// variant) pair has a row. Spec: brief f3-03a ("generate the pair list from the contract enums").
+// variant) pair has a row.
 func TestEveryPairIsClassified(t *testing.T) {
 	kinds := schemaEnum(t, "event.v1.json", "$defs", "kind")
 	origin, _ := schemaJSON(t, "event.v1.json")["x-faro-origin"].(map[string]any)
@@ -365,7 +403,6 @@ func TestEveryPairIsClassified(t *testing.T) {
 }
 
 // TestTransitionTable applies every classified pair to its fixture and checks the outcome; the oracle runs on each.
-// Spec: ADR-0002 §3; ADR-0001 §5, §9; README "Semantics the tests pin".
 func TestTransitionTable(t *testing.T) {
 	for _, f := range fixtures() {
 		for _, v := range variants() {
@@ -420,8 +457,8 @@ func zeroPayload(kind contract.EventKind) any {
 		return contract.EventPayloadAlertRaised{}
 	case contract.EventKindAlertCleared:
 		return contract.EventPayloadAlertCleared{}
-	case contract.EventKindHostresEventImported:
-		return contract.EventPayloadHostresEventImported{}
+	case contract.EventKindBrokerEventImported:
+		return contract.EventPayloadBrokerEventImported{}
 	case contract.EventKindTaskStateChanged:
 		return contract.EventPayloadTaskStateChanged{}
 	case contract.EventKindStageRunCreated:
@@ -434,14 +471,13 @@ func zeroPayload(kind contract.EventKind) any {
 		return contract.EventPayloadEventRejected{}
 	case contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled, contract.EventKindTaskClaimed,
 		contract.EventKindGateAnswered, contract.EventKindStageRunAdmitted, contract.EventKindStageRunStarted,
-		contract.EventKindStageRunEnded, contract.EventKindStageRunLeaseObserved:
+		contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved:
 	}
 	return nil
 }
 
 // TestNonTaskInputsFailClosed: kinds core/task does not apply, unknown kinds, payloads of the wrong type, a missing
 // or foreign task id, and unknown enum values in the state are errors with a zero Output, in every fixture.
-// Spec: NFR-4 (fail closed); ADR-0001 §2 (a static table routes each kind); README "Kinds".
 func TestNonTaskInputsFailClosed(t *testing.T) {
 	for _, f := range fixtures() {
 		t.Run(f.name, func(t *testing.T) {

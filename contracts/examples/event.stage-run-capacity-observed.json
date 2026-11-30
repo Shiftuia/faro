@@ -1,0 +1,30 @@
+{
+  "schema": "faro/event.v1",
+  "valid": true,
+  "instance": {
+    "schema": "faro.event.v1",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000433",
+    "seq": 533,
+    "ts": "2026-11-26T10:00:00Z",
+    "kind": "stage_run.capacity_observed",
+    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+    "actor": {"kind": "system", "id": "faro"},
+    "causation_id": null,
+    "causation_kind": null,
+    "causation_attempt": null,
+    "idempotency_key": "capacity:0:0193a1b2-c3d4-7e5f-8a9b-000000000006:9",
+    "payload": {
+      "generation": 0,
+      "capacity": {
+        "ref": {"reservation": "0193a1b2-c3d4-7e5f-8a9b-000000000006", "token": 4211},
+        "status": "lost",
+        "reason": "expired",
+        "version": 9,
+        "settled": true,
+        "waited_ms": 2300,
+        "usage": {"cpu_ms": 410000}
+      }
+    }
+  }
+}

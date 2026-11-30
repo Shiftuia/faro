@@ -2,34 +2,68 @@
 """Sanitize a recorded `claude -p --output-format stream-json` stdout for testdata/claude.
 
 usage: python3 -I scripts/sanitize-claude-fixture.py <in.jsonl> <out.jsonl> <session-uuid> <fixture-uuid>
-Drops machine-specific init fields, provider/proxy identifiers and ids; keeps event order and typed fields.
+Drops machine-specific init fields, provider and proxy identifiers, and replaces ids with stable
+fixture ids; keeps event order and typed fields. No regular expressions (repository rule).
 """
-import json, re, sys
+import json
+import sys
 
-src, dst, sid, fake = sys.argv[1:5]
-DROP_INIT = {"tools", "mcp_servers", "slash_commands", "terminal_slash_commands", "skills", "agents", "plugins", "memory_paths", "additional_directories"}
-ids = {}
+DROP_INIT = {"tools", "mcp_servers", "slash_commands", "terminal_slash_commands", "skills",
+             "agents", "plugins", "memory_paths", "additional_directories"}
+HEX = "0123456789abcdef"
+DASHES = (8, 13, 18, 23)
 
-def stable(prefix, m):
-    return ids.setdefault(m.group(0), "%s_fixture_%02d" % (prefix, len(ids) + 1))
 
-with open(src) as fi, open(dst, "w") as fo:
-    for line in fi:
-        o = json.loads(line)
-        if o.get("type") == "system" and o.get("subtype") == "init":
-            for k in DROP_INIT & o.keys():
-                o[k] = []
-            for k in ("cwd", "original_cwd"):
-                if k in o:
-                    o[k] = "/work"
-            if "messaging_socket_path" in o:
-                o["messaging_socket_path"] = "/work/fixture.sock"
-        msg = o.get("message")
-        if isinstance(msg, dict):
-            msg.pop("x-litellm-model-name", None)
-        text = json.dumps(o, separators=(",", ":"), ensure_ascii=False).replace(sid, fake)
-        text = re.sub(r"msg_bdrk_\w+", lambda m: stable("msg", m), text)
-        text = re.sub(r"toolu_bdrk_\w+", lambda m: stable("toolu", m), text)
-        text = re.sub(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-                      lambda m: m.group(0) if m.group(0) == fake else ids.setdefault(m.group(0), "00000000-0000-4000-8000-%012x" % (len(ids) + 16)), text)
-        fo.write(text + "\n")
+def is_uuid(s):
+    if len(s) != 36:
+        return False
+    for i, c in enumerate(s):
+        if i in DASHES:
+            if c != "-":
+                return False
+        elif c not in HEX:
+            return False
+    return True
+
+
+def main():
+    src, dst, sid, fake = sys.argv[1:5]
+    ids = {}
+
+    def alias(old, make):
+        if old not in ids:
+            ids[old] = make(len(ids) + 1)
+        return ids[old]
+
+    def clean(v):
+        if isinstance(v, dict):
+            return {clean(k): clean(x) for k, x in v.items() if k != "x-litellm-model-name"}
+        if isinstance(v, list):
+            return [clean(x) for x in v]
+        if not isinstance(v, str):
+            return v
+        if v == sid:
+            return fake
+        if is_uuid(v) and v != fake:
+            return alias(v, lambda n: "00000000-0000-4000-8000-%012x" % (n + 16))
+        if v.startswith("msg_"):
+            return alias(v, lambda n: "msg_fixture_%02d" % n)
+        if v.startswith("toolu_"):
+            return alias(v, lambda n: "toolu_fixture_%02d" % n)
+        return v.replace(sid, fake)
+
+    with open(src) as fi, open(dst, "w") as fo:
+        for line in fi:
+            o = json.loads(line)
+            if o.get("type") == "system" and o.get("subtype") == "init":
+                for k in DROP_INIT & o.keys():
+                    o[k] = []
+                for k in ("cwd", "original_cwd"):
+                    if k in o:
+                        o[k] = "/work"
+                if "messaging_socket_path" in o:
+                    o["messaging_socket_path"] = "/work/fixture.sock"
+            fo.write(json.dumps(clean(o), separators=(",", ":"), ensure_ascii=False) + "\n")
+
+
+main()

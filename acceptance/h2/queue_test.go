@@ -11,6 +11,7 @@ import (
 
 const scheduleGC = `{"kind":"gc","trigger":"schedule"}`
 
+// INV-8
 func TestH2_AC_2_ExactCostUSDStorage(t *testing.T) {
 	db := database(t)
 	taskID := taskRow(t, db)
@@ -146,57 +147,61 @@ func TestH2_AC_5_MaintenanceCadenceAndDeferredCommands(t *testing.T) {
 	})
 }
 
-func TestH2_AC_6_OpenLeasesAndPartialIndex(t *testing.T) {
+func TestH2_AC_6_OpenCapacityAndPartialIndex(t *testing.T) {
 	db := database(t)
 	task := taskRow(t, db)
-	runRow(t, db, 3, task, "starting", nil) // no recorded lease
-	states := []string{"", "queued", "granted", "draining", "unknown", "released", "expired", "cancelled", "timed_out", "rejected", "revoked"}
+	runRow(t, db, 3, task, "starting", nil)
 	var open []any
-	for i, state := range states {
+	for i, tc := range []struct {
+		status  any
+		settled bool
+		open    bool
+	}{
+		{nil, false, true}, {"waiting", false, true}, {"held", false, true},
+		{"lost", false, true}, {"lost", true, false}, {"ended", true, false},
+	} {
 		runState, endedAt := "starting", any(nil)
-		if state == "draining" {
+		if tc.status == "lost" || tc.status == "ended" {
 			runState, endedAt = "failed", at
 		}
 		run := runRow(t, db, 10+i, task, runState, endedAt)
-		execSQL(t, db, "UPDATE stage_runs SET hostres_lease_id = ?, hostres_lease_seq = 1 WHERE id = ?", uuid(40+i), run)
-		if state != "" {
-			view := jsonBytes(t, map[string]string{"state": state})
-			execSQL(t, db, "UPDATE stage_runs SET lease_json = ?, lease_gen = 0, lease_rev = 1 WHERE id = ?", string(view), run)
-		}
-		if i < 4 {
+		ref := string(jsonBytes(t, map[string]any{"ticket": i}))
+		execSQL(t, db, "UPDATE stage_runs SET broker_ref=?,broker_status=?,broker_settled=?,broker_generation=0,broker_version=1 WHERE id=?",
+			ref, tc.status, tc.settled, run)
+		if tc.open {
 			open = append(open, run)
 		}
 	}
-	q, _ := namedSQL(t, "queue", "OpenLeases")
-	equal(t, "leases to poll", column(t, readRows(t, db, q), "id"), open)
+	q, _ := namedSQL(t, "queue", "OpenBrokerRuns")
+	equal(t, "reservations to observe", column(t, readRows(t, db, q), "id"), open)
 	var usesIndex bool
 	for _, detail := range column(t, readRows(t, db, "EXPLAIN QUERY PLAN "+q), "detail") {
-		usesIndex = usesIndex || strings.Contains(detail.(string), "stage_runs_open_lease")
+		usesIndex = usesIndex || strings.Contains(detail.(string), "stage_runs_open_broker")
 	}
 	if !usesIndex {
-		t.Error("OpenLeases query plan does not use stage_runs_open_lease")
+		t.Error("OpenBrokerRuns query plan does not use stage_runs_open_broker")
 	}
 }
 
-func TestH2_AC_7_FencedHostresCursorAndDurableRescan(t *testing.T) {
+func TestH2_AC_7_FencedBrokerCursorAndDurableRescan(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "faro.db")
 	db := openDB(t, path)
 	execSQL(t, db, migration(t))
 	const host = "acceptance-host"
 	oldInstance, restoredInstance := uuid(40), uuid(41)
-	if hasNamedSQL(t, "queue", "InitHostresCursor") {
-		init, _ := namedSQL(t, "queue", "InitHostresCursor")
+	if hasNamedSQL(t, "queue", "InitBrokerCursor") {
+		init, _ := namedSQL(t, "queue", "InitBrokerCursor")
 		execSQL(t, db, init, sql.Named("host_id", host), sql.Named("instance_id", oldInstance), sql.Named("seq", 12),
 			sql.Named("now", at), sql.Named("updated_at", at))
 	} else {
-		t.Error("InitHostresCursor is missing; seeding the row to reproduce the advance and reset defects")
-		execSQL(t, db, "INSERT INTO hostres_cursor (host_id, instance_id, seq, updated_at) VALUES (?, ?, 12, ?)", host, oldInstance, at)
+		t.Error("InitBrokerCursor is missing; seeding the row to reproduce the advance and reset defects")
+		execSQL(t, db, "INSERT INTO broker_cursor (host_id, instance_id, seq, updated_at) VALUES (?, ?, 12, ?)", host, oldInstance, at)
 	}
 
-	advance, mode := namedSQL(t, "queue", "AdvanceHostresCursor")
-	equal(t, "AdvanceHostresCursor sqlc mode", mode, ":execrows")
-	reset, mode := namedSQL(t, "queue", "ResetHostresHistory")
-	equal(t, "ResetHostresHistory sqlc mode", mode, ":execrows")
+	advance, mode := namedSQL(t, "queue", "AdvanceBrokerCursor")
+	equal(t, "AdvanceBrokerCursor sqlc mode", mode, ":execrows")
+	reset, mode := namedSQL(t, "queue", "ResetBrokerHistory")
+	equal(t, "ResetBrokerHistory sqlc mode", mode, ":execrows")
 
 	advanceTo := func(gen int, instance string, seq int) int64 {
 		return execSQL(t, db, advance, sql.Named("host_id", host), sql.Named("instance_id", instance),
@@ -207,7 +212,7 @@ func TestH2_AC_7_FencedHostresCursorAndDurableRescan(t *testing.T) {
 			sql.Named("expected_gen", gen), sql.Named("history_gen", gen), sql.Named("now", nextNS), sql.Named("updated_at", nextNS))
 	}
 	cursor := func() map[string]any {
-		return oneRow(t, readRows(t, db, "SELECT instance_id, seq, history_gen, rescan_needed FROM hostres_cursor WHERE host_id = ?", host))
+		return oneRow(t, readRows(t, db, "SELECT instance_id, seq, history_gen, rescan_needed FROM broker_cursor WHERE host_id = ?", host))
 	}
 	equal(t, "initial advance", advanceTo(0, oldInstance, 13), int64(1))
 	equal(t, "reset", resetFrom(0), int64(1))
@@ -217,7 +222,7 @@ func TestH2_AC_7_FencedHostresCursorAndDurableRescan(t *testing.T) {
 	}
 	db = openDB(t, path)
 	t.Run("rescan survives close and reopen", func(t *testing.T) {
-		mark, _ := namedSQL(t, "queue", "MarkHostresRescanComplete")
+		mark, _ := namedSQL(t, "queue", "MarkBrokerRescanComplete")
 		complete := func(gen int) {
 			execSQL(t, db, mark, sql.Named("host_id", host), sql.Named("history_gen", gen), sql.Named("expected_gen", gen),
 				sql.Named("now", nextNS), sql.Named("updated_at", nextNS))
@@ -234,6 +239,6 @@ func TestH2_AC_7_FencedHostresCursorAndDurableRescan(t *testing.T) {
 	equal(t, "fresh advance", advanceTo(1, restoredInstance, 8), int64(1))
 	equal(t, "equal seq advance", advanceTo(1, restoredInstance, 8), int64(0))
 	equal(t, "lower seq advance", advanceTo(1, restoredInstance, 7), int64(0))
-	row := oneRow(t, readRows(t, db, "SELECT instance_id, seq, history_gen FROM hostres_cursor WHERE host_id = ?", host))
+	row := oneRow(t, readRows(t, db, "SELECT instance_id, seq, history_gen FROM broker_cursor WHERE host_id = ?", host))
 	equal(t, "cursor after blocked advances", row, map[string]any{"instance_id": restoredInstance, "seq": int64(8), "history_gen": int64(1)})
 }

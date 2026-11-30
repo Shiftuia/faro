@@ -123,7 +123,7 @@ func (f *taskFixture) apply(kind contract.EventKind, run *contract.UUID, payload
 		Ts: contract.Timestamp(ts), Kind: kind, TaskID: ptr(contract.UUID(uuid(2))), StageRunID: run,
 		Actor: contract.Actor{Kind: contract.ActorKindSystem, ID: "acceptance"}}
 	if p, ok := payload.(contract.EventPayloadTaskSubmitted); ok {
-		event.Actor = contract.Actor{Kind: contract.ActorKindRandy, ID: "randy"}
+		event.Actor = contract.Actor{Kind: "human", ID: "reviewer"}
 		event.IdempotencyKey = &p.Spec.IdempotencyKey
 	}
 	if kind == contract.EventKindStageRunStarted || kind == contract.EventKindStageRunEnded {
@@ -155,8 +155,8 @@ func (f *taskFixture) admit() contract.Job {
 	run := f.state.Runs[len(f.state.Runs)-1].Record
 	payload := contract.EventPayloadStageRunAdmitted{}
 	if run.Kind == contract.StageKindExecute {
-		payload.Route = &contract.Route{CLI: contract.CLIClaude, Model: "claude-opus-5-5", Effort: contract.EffortHigh,
-			AccountID: "claude-max", Source: contract.RouteSourceRoutingTable}
+		payload.Route = &contract.Route{CLI: "subscription", Model: "primary-model", Effort: contract.EffortHigh,
+			AccountID: "primary-account", Source: contract.RouteSourceRoutingTable}
 	} else {
 		payload.RepoLease = &contract.EventPayloadStageRunAdmittedRepoLease{RepoID: "second-brain"}
 	}
@@ -182,7 +182,6 @@ func (f *taskFixture) start() contract.Job {
 	p.Unit = "faro-R" + hex + ".service"
 	p.RunDir = contract.RelPath("runs/" + hex)
 	p.WorkspacePath = ptr(contract.AbsPath("/tmp/faro-ws/" + hex))
-	p.HostresLease.RequestID = string(f.command)
 	f.apply(contract.EventKindStageRunStarted, &job.StageRunID, p)
 	return job
 }
@@ -260,7 +259,7 @@ func insertInvocations(t *testing.T, invs []contract.Invocation) {
 	exec(t, db, `INSERT INTO work_types (sha256, name, version, declaration_json, applied_event_id) VALUES (?, 'research', 1, '{}', ?)`, hash, uuid(1))
 	exec(t, db, `INSERT INTO tasks (id, seq, source_kind, source_id, idempotency_key, submit_sha256, spec_json,
 		title, work_type_sha256, priority_class, tier, state, enqueued_at, enqueue_seq, created_at, updated_at)
-		VALUES (?, 1, 'randy', 'acceptance', 'submit', ?, '{}', 'Research', ?, 'p2', 'S', 'running', ?, 1, ?, ?)`,
+		VALUES (?, 1, 'human', 'acceptance', 'submit', ?, '{}', 'Research', ?, 'p2', 'S', 'running', ?, 1, ?, ?)`,
 		uuid(2), hash, hash, at, at, at)
 	exec(t, db, `INSERT INTO stage_runs (id, task_id, stage, kind, attempt, state, created_seq, created_at)
 		VALUES (?, ?, 'execute', 'execute', 1, 'running', 1, ?)`, uuid(3), uuid(2), at)

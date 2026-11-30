@@ -8,20 +8,18 @@
     "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "db": {"ok": true, "schema_version": 1, "event_count": 1200, "last_seq": 1200},
     "engine": {"lag_ms": 3, "outbox_due": 0, "outbox_oldest_due_s": null, "next_deadline_at": "2026-11-26T11:00:00Z"},
-    "hostres": {
+    "broker": {
       "reachable": true,
-      "contract": {"major": 1, "minor": 0, "patch": 0},
-      "contract_ok": true,
+      "compatible": true,
       "health": "ok",
-      "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000007",
-      "retiring_sessions": 0,
-      "since": "2026-11-26T10:00:00Z"
+      "since": "2026-11-26T10:00:00Z",
+      "detail": null
     },
-    "runners": [{"cli": "claude", "version": "2.1.322", "fixture_tested": true}],
+    "runners": [{"cli": "subscription", "version": "2.1.322", "fixture_tested": true}],
     "disk": {"run_root_free_mib": 120000},
     "maintenance": {"last_gc_at": "2026-11-26T10:00:00Z", "last_backup_at": "2026-11-26T10:00:00Z"},
     "switches": {"paused": false, "agent_slots": 3},
     "open_alerts": [],
-    "hostres_warnings_24h": 2
+    "broker_warnings_24h": 2
   }
 }

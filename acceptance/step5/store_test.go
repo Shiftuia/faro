@@ -15,7 +15,7 @@ import (
 
 func TestGooseRoundTrip(t *testing.T) {
 	db := connect(t, filepath.Join(t.TempDir(), "migration.db"))
-	tables := []string{"events", "outbox", "work_types", "tasks", "stage_runs", "invocations", "gates", "switches", "alerts", "hostres_cursor"}
+	tables := []string{"events", "outbox", "work_types", "tasks", "stage_runs", "invocations", "gates", "switches", "alerts", "broker_cursor"}
 	ledger, err := goose.NewProvider(goose.DialectSQLite3, db, os.DirFS("../../db/migrations"))
 	check(t, err)
 	assertSchema := func(want int) {
@@ -52,6 +52,7 @@ func TestGooseRoundTrip(t *testing.T) {
 	equal(t, count, 0)
 }
 
+// INV-10
 func TestReadTxSnapshot(t *testing.T) {
 	reader, writer := database(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -174,6 +175,7 @@ func selectStart(t *testing.T, reader, writer *sql.DB) (string, int64) {
 	return selected, seen
 }
 
+// INV-17
 func TestStaleDispatchSelection(t *testing.T) {
 	t.Run("run left starting", func(t *testing.T) {
 		reader, writer := database(t)

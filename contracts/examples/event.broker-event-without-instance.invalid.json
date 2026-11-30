@@ -1,0 +1,7 @@
+{
+  "schema": "faro/event.v1",
+  "valid": false,
+  "why": "the cursor is (instance_id, seq) (G-13)",
+  "base": "event.broker-event-imported.json",
+  "patch": {"payload": {"event": {"instance_id": null}}}
+}

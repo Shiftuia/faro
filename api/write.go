@@ -26,7 +26,7 @@ type write func(ctx context.Context, actor contract.Actor, id contract.UUID, bod
 // NewWriteHandler serves the four writes. A caller is the configured client whose
 // token digest matches its bearer token; the actor comes from that client alone.
 // Each request is authenticated, authorized and schema-validated before the engine
-// looks up its idempotency key (FR-3).
+// looks up its idempotency key.
 func NewWriteHandler(e *engine.Engine, cfg contract.Config) http.Handler {
 	routes := []struct {
 		pattern string

@@ -1,6 +1,7 @@
 config_version = 1
 work_types_dir = "WORK_TYPES_DIR"
 clients = []
+broker = "hostres"
 
 [server]
 data_dir = "/faro/data"
@@ -54,11 +55,11 @@ ref = "main"
 [roles.dev]
 permission_ceiling = ["ro"]
 work_types = ["research"]
-default_model = {cli = "claude", model = "opus", effort = "high"}
+default_model = {cli = "subscription", model = "opus", effort = "high"}
 
 [[routing.accounts]]
 id = "spare"
-cli = "claude"
+cli = "subscription"
 credential_home = "/faro/spare"
 max_concurrent = 1
 enabled = true
@@ -67,11 +68,15 @@ enabled = true
 work_type = "*"
 stage = "*"
 tier = "*"
-candidates = [{cli = "claude", model = "sonnet", effort = "medium"}]
+candidates = [{cli = "subscription", model = "sonnet", effort = "medium"}]
 
 [notify]
 discord = {webhook_url_file = "/faro/discord", default_target = "faro"}
 per_kind_min_interval_s = 60
+
+[gates.allowed_actors]
+decision = ["reviewer"]
+failure = ["maintainer"]
 
 [gates.deadline_s]
 decision = 300

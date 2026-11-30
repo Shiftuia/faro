@@ -11,7 +11,7 @@ import (
 	"github.com/Shiftuia/faro/core/task"
 )
 
-// AC-1 / FR-22 / FR-26. A waiting retry and a queued task share one ranking.
+// AC-1. A waiting retry and a queued task share one ranking.
 func TestFR22PriorityFIFOAndAging(t *testing.T) {
 	for _, tc := range []struct {
 		name                        string
@@ -35,7 +35,7 @@ func TestFR22PriorityFIFOAndAging(t *testing.T) {
 			q := candidate(1, tc.taskSeq, tc.taskClass)
 			r := run(9, "execute", "waiting")
 			r.Task.EnqueueSeq, r.Task.PriorityClass = contract.Seq(tc.runSeq), tc.runClass
-			r.Attempt, r.Route, r.RetryAfter = 2, route("claude-max"), ptr(at(0))
+			r.Attempt, r.Route, r.RetryAfter = 2, route("primary-account"), ptr(at(0))
 			s.Queued, s.Runs[id(9)] = []queue.Task{q}, r
 			d, waits := evaluate(t, s)
 			loser := q.ID
@@ -50,7 +50,7 @@ func TestFR22PriorityFIFOAndAging(t *testing.T) {
 	}
 }
 
-// AC-1 / FR-22. The first slice entry, the smallest UUID, and the earliest
+// AC-1. The first slice entry, the smallest UUID, and the earliest
 // timestamp all lose to the lowest enqueue seq in the highest class.
 func TestFR22QueuedClaimOrder(t *testing.T) {
 	s := snapshot(t)
@@ -69,7 +69,7 @@ func TestFR22QueuedClaimOrder(t *testing.T) {
 	}
 }
 
-// AC-1 / FR-27. Compare complete output bytes, including ordered wait holders,
+// AC-1. Compare complete output bytes, including ordered wait holders,
 // over fresh maps and repeated evaluations of the very same snapshot.
 func TestFR27DeterministicReplay(t *testing.T) {
 	s := snapshot(t)
@@ -111,7 +111,7 @@ func TestFR27DeterministicReplay(t *testing.T) {
 	}
 }
 
-// AC-2 / FR-34 / D-113. Insert a holder after a read-side proposal. The
+// AC-2. Insert a holder after a read-side proposal. The
 // writer's next snapshot must honor the pin even with an idle second account.
 func TestFR34PinnedAccountConcurrency(t *testing.T) {
 	s := snapshot(t)
@@ -120,7 +120,7 @@ func TestFR34PinnedAccountConcurrency(t *testing.T) {
 	spare.ID, spare.CredentialHome = "spare", "/accounts/spare"
 	s.Config.Routing.Accounts = append(s.Config.Routing.Accounts, spare)
 	r := run(1, "execute", "waiting")
-	r.Attempt, r.RetryAfter, r.Route = 2, ptr(at(30)), route("claude-max")
+	r.Attempt, r.RetryAfter, r.Route = 2, ptr(at(30)), route("primary-account")
 	s.Runs[id(1)] = r
 	assertAdmit := func() {
 		t.Helper()
@@ -138,7 +138,7 @@ func TestFR34PinnedAccountConcurrency(t *testing.T) {
 		equal(t, "pinned effort", p.Route.Effort, r.Route.Effort)
 		equal(t, "pinned CLI", p.Route.CLI, r.Route.CLI)
 		p.Route.AccountID = "edited-output"
-		equal(t, "snapshot pin after editing the returned route", s.Runs[id(1)].Route.AccountID, contract.Key("claude-max"))
+		equal(t, "snapshot pin after editing the returned route", s.Runs[id(1)].Route.AccountID, contract.Key("primary-account"))
 	}
 	assertAdmit()
 	for _, state := range []contract.ActiveStageRunState{"starting", "running", "stopping"} {
@@ -155,7 +155,7 @@ func TestFR34PinnedAccountConcurrency(t *testing.T) {
 	assertAdmit()
 }
 
-// AC-2 / FR-26 / D-113. Unpinned work can use the only free account.
+// AC-2. Unpinned work can use the only free account.
 // Committing one more run must close that admission at max_concurrent.
 func TestFR26UnpinnedAccountLimit(t *testing.T) {
 	s := snapshot(t)
@@ -185,20 +185,20 @@ func TestFR26UnpinnedAccountLimit(t *testing.T) {
 	waitFor(t, waits, id(1), "account_busy")
 }
 
-// AC-2 / FR-31, FR-34. Place the exact match between two less specific rows
+// AC-2. Place the exact match between two less specific rows
 // and pass the selected execute admission to the task aggregate.
 func TestFR31ExecuteRoute(t *testing.T) {
-	specific := contract.Candidate{CLI: "claude", Model: "specific-model", Effort: "medium"}
-	roleDefault := contract.Candidate{CLI: "claude", Model: "role-model", Effort: "low"}
+	specific := contract.Candidate{CLI: "subscription", Model: "specific-model", Effort: "medium"}
+	roleDefault := contract.Candidate{CLI: "subscription", Model: "role-model", Effort: "low"}
 	for _, tc := range []struct {
 		name      string
 		tier      contract.Tier
 		roleModel *contract.Candidate
 		want      contract.Route
 	}{
-		{"exact match", "M", nil, contract.Route{CLI: "claude", Model: specific.Model, Effort: specific.Effort, AccountID: "claude-max", Source: "routing_table"}},
-		{"wildcard fallback", "S", nil, *route("claude-max")},
-		{"role default", "M", &roleDefault, contract.Route{CLI: "claude", Model: roleDefault.Model, Effort: roleDefault.Effort, AccountID: "claude-max", Source: "role_default"}},
+		{"exact match", "M", nil, contract.Route{CLI: "subscription", Model: specific.Model, Effort: specific.Effort, AccountID: "primary-account", Source: "routing_table"}},
+		{"wildcard fallback", "S", nil, *route("primary-account")},
+		{"role default", "M", &roleDefault, contract.Route{CLI: "subscription", Model: roleDefault.Model, Effort: roleDefault.Effort, AccountID: "primary-account", Source: "role_default"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := snapshot(t)
@@ -228,15 +228,15 @@ func TestFR31ExecuteRoute(t *testing.T) {
 	}
 }
 
-// AC-2 / FR-31. A tie among the strongest matches fails in either row order.
+// AC-2. A tie among the strongest matches fails in either row order.
 func TestFR31AmbiguousRoutingRows(t *testing.T) {
 	s := snapshot(t)
 	r := run(1, "execute", "waiting")
 	s.Runs[id(1)] = r
 	byWorkType := contract.ConfigRoutingTableElem{WorkType: "research", Stage: "*", Tier: "*",
-		Candidates: []contract.Candidate{{CLI: "claude", Model: "work-type-model", Effort: "high"}}}
+		Candidates: []contract.Candidate{{CLI: "subscription", Model: "work-type-model", Effort: "high"}}}
 	byStage := contract.ConfigRoutingTableElem{WorkType: "*", Stage: "execute", Tier: "*",
-		Candidates: []contract.Candidate{{CLI: "claude", Model: "stage-model", Effort: "low"}}}
+		Candidates: []contract.Candidate{{CLI: "subscription", Model: "stage-model", Effort: "low"}}}
 	for _, tc := range []struct {
 		name string
 		rows []contract.ConfigRoutingTableElem
@@ -253,17 +253,17 @@ func TestFR31AmbiguousRoutingRows(t *testing.T) {
 
 	t.Run("unique stronger match", func(t *testing.T) {
 		exact := contract.ConfigRoutingTableElem{WorkType: "research", Stage: "execute", Tier: "M",
-			Candidates: []contract.Candidate{{CLI: "claude", Model: "exact-model", Effort: "medium"}}}
+			Candidates: []contract.Candidate{{CLI: "subscription", Model: "exact-model", Effort: "medium"}}}
 		s.Config.Routing.Table = []contract.ConfigRoutingTableElem{byWorkType, byStage, exact}
 		d, waits := evaluate(t, s)
 		decision(t, d, waits, "stage_run.admitted", r.Task.ID, ptr(id(1)))
 		p := d.Payload.(contract.EventPayloadStageRunAdmitted)
-		equal(t, "route from the strongest row", p.Route, &contract.Route{CLI: "claude", Model: "exact-model",
-			Effort: "medium", AccountID: "claude-max", Source: "routing_table"})
+		equal(t, "route from the strongest row", p.Route, &contract.Route{CLI: "subscription", Model: "exact-model",
+			Effort: "medium", AccountID: "primary-account", Source: "routing_table"})
 	})
 }
 
-// AC-2 / FR-25 / D-113. A lease acquired after inspection excludes only
+// AC-2. A lease acquired after inspection excludes only
 // admissions for the same repo; releasing it makes the waiter runnable again.
 func TestFR25RepoLease(t *testing.T) {
 	s := snapshot(t)
@@ -276,7 +276,7 @@ func TestFR25RepoLease(t *testing.T) {
 
 	state, env := researchTask(t, s, first.Task.ID, "running", "deliver")
 	source := contract.StageRunRecord{ID: id(33), TaskID: first.Task.ID, Stage: "execute", Kind: "execute", Attempt: 1,
-		State: "succeeded", CreatedAt: at(0), EndedAt: ptr(at(0)), Role: ptr(contract.Key("dev")), Route: route("claude-max"),
+		State: "succeeded", CreatedAt: at(0), EndedAt: ptr(at(0)), Role: ptr(contract.Key("dev")), Route: route("primary-account"),
 		ResultSchema: ptr(contract.OutputContractFaroResultResearchV1), RoutingKey: ptr(contract.StageOutcomeDone),
 		Result: ptr(example[contract.StageRunRecordResult](t, "result.research.done"))}
 	waiting := contract.StageRunRecord{ID: id(3), TaskID: first.Task.ID, Stage: "deliver", Kind: "deliver",
@@ -305,7 +305,7 @@ func TestFR25RepoLease(t *testing.T) {
 	decision(t, d, waits, "stage_run.admitted", second.Task.ID, ptr(id(4)))
 }
 
-// AC-5 / X-16 / D-123. Another enabled account keeps the candidate CLI
+// AC-5. Another enabled account keeps the candidate CLI
 // available. Neither a disabled nor a missing pin may silently select it.
 func TestX16DisabledAndMissingRetryPin(t *testing.T) {
 	s := snapshot(t)
@@ -345,7 +345,7 @@ func TestBackoffRetryRequiresPredecessorRoute(t *testing.T) {
 			d, waits := evaluate(t, s)
 			decision(t, d, waits, "stage_run.admitted", r.Task.ID, ptr(id(1)))
 			p := d.Payload.(contract.EventPayloadStageRunAdmitted)
-			equal(t, "ordinary route", p.Route, &contract.Route{CLI: "claude", Model: "claude-opus-5-5",
+			equal(t, "ordinary route", p.Route, &contract.Route{CLI: "subscription", Model: "primary-model",
 				Effort: "high", AccountID: "spare", Source: source})
 
 			r.RetryAfter = ptr(at(60))
@@ -372,8 +372,9 @@ func requireQueueError(t *testing.T, s queue.Snapshot) {
 	}
 }
 
-// AC-4 / FR-76 / D-113. Re-evaluate a previously claimable task after the
+// AC-4. Re-evaluate a previously claimable task after the
 // operator pauses claims. Work belonging to a running task can continue.
+// INV-14
 func TestFR76PauseStopsClaims(t *testing.T) {
 	s := snapshot(t)
 	q := candidate(1, 1, "p1")
@@ -398,7 +399,7 @@ func TestFR76PauseStopsClaims(t *testing.T) {
 	decision(t, d, waits, "task.claimed", q.ID, nil)
 }
 
-// AC-10 / FR-91. Reconstruct both splits from completed pause intervals. The
+// AC-10. Reconstruct both splits from completed pause intervals. The
 // first pause starts before the waiter exists; the second falls fully inside.
 func TestFR91DurablePauseAttribution(t *testing.T) {
 	for _, kind := range []contract.EventKind{"task.claimed", "stage_run.admitted"} {

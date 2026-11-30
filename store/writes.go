@@ -9,25 +9,34 @@ import (
 
 // Parameter and row types of the writer queries.
 type (
-	ActiveStageRunsRow       = sqlcgen.ActiveStageRunsRow
-	EventByIdempotencyKeyRow = sqlcgen.EventByIdempotencyKeyRow
-	FinishCommandParams      = sqlcgen.FinishCommandParams
-	GetCommandRow            = sqlcgen.GetCommandRow
-	InsertCommandParams      = sqlcgen.InsertCommandParams
-	InsertEventParams        = sqlcgen.InsertEventParams
-	InsertGateParams         = sqlcgen.InsertGateParams
-	InsertInvocationParams   = sqlcgen.InsertInvocationParams
-	InsertStageRunParams     = sqlcgen.InsertStageRunParams
-	InsertSwitchParams       = sqlcgen.InsertSwitchParams
-	InsertTaskParams         = sqlcgen.InsertTaskParams
-	SetStageRunProcessParams = sqlcgen.SetStageRunProcessParams
-	SupersedeSwitchParams    = sqlcgen.SupersedeSwitchParams
-	UpdateGateParams         = sqlcgen.UpdateGateParams
-	UpdateStageRunParams     = sqlcgen.UpdateStageRunParams
-	UpdateTaskParams         = sqlcgen.UpdateTaskParams
+	ActiveStageRunsRow         = sqlcgen.ActiveStageRunsRow
+	ClearAlertParams           = sqlcgen.ClearAlertParams
+	BrokerRunRow               = sqlcgen.BrokerRunRow
+	InsertAlertParams          = sqlcgen.InsertAlertParams
+	SetBrokerPendingParams     = sqlcgen.SetBrokerPendingParams
+	ObservedBrokerRefsRow      = sqlcgen.ObservedBrokerRefsRow
+	EscalationRerunLinkParams  = sqlcgen.EscalationRerunLinkParams
+	EscalationRerunLinkRow     = sqlcgen.EscalationRerunLinkRow
+	SwapBrokerRefParams        = sqlcgen.SwapBrokerRefParams
+	RebindBrokerInstanceParams = sqlcgen.RebindBrokerInstanceParams
+	EventByIdempotencyKeyRow   = sqlcgen.EventByIdempotencyKeyRow
+	FinishCommandParams        = sqlcgen.FinishCommandParams
+	GetCommandRow              = sqlcgen.GetCommandRow
+	InsertCommandParams        = sqlcgen.InsertCommandParams
+	InsertEventParams          = sqlcgen.InsertEventParams
+	InsertGateParams           = sqlcgen.InsertGateParams
+	InsertInvocationParams     = sqlcgen.InsertInvocationParams
+	InsertStageRunParams       = sqlcgen.InsertStageRunParams
+	InsertSwitchParams         = sqlcgen.InsertSwitchParams
+	InsertTaskParams           = sqlcgen.InsertTaskParams
+	SetStageRunProcessParams   = sqlcgen.SetStageRunProcessParams
+	SupersedeSwitchParams      = sqlcgen.SupersedeSwitchParams
+	UpdateGateParams           = sqlcgen.UpdateGateParams
+	UpdateStageRunParams       = sqlcgen.UpdateStageRunParams
+	UpdateTaskParams           = sqlcgen.UpdateTaskParams
 )
 
-// canonical rewrites every timestamp in place through CanonicalTS (D-116).
+// canonical rewrites every timestamp in place through CanonicalTS.
 func canonical(fields ...*string) error {
 	for _, f := range fields {
 		ts, err := CanonicalTS(*f)
@@ -194,4 +203,73 @@ func (q *Queries) SupersedeSwitch(ctx context.Context, arg SupersedeSwitchParams
 		return 0, err
 	}
 	return q.gen.SupersedeSwitch(ctx, arg)
+}
+
+// BrokerRun returns one run's capacity columns and start_job.
+func (q *Queries) BrokerRun(ctx context.Context, id string) (BrokerRunRow, error) {
+	return q.gen.BrokerRun(ctx, id)
+}
+
+// BrokerWork returns the runs a capacity pass has to look at.
+func (q *Queries) BrokerWork(ctx context.Context) ([]string, error) {
+	return q.gen.BrokerWork(ctx)
+}
+
+// EndedJobRuns returns the runs that are over and had a start_job.
+func (q *Queries) EndedJobRuns(ctx context.Context) ([]string, error) {
+	return q.gen.EndedJobRuns(ctx)
+}
+
+// ObservedBrokerRefs returns a run's capacity observations that were not
+// rejected, oldest first.
+func (q *Queries) ObservedBrokerRefs(
+	ctx context.Context,
+	stageRunID sql.NullString,
+) ([]ObservedBrokerRefsRow, error) {
+	return q.gen.ObservedBrokerRefs(ctx, stageRunID)
+}
+
+// SettleRefusedRequest ends the capacity passes of a run whose request the broker
+// refused for good.
+func (q *Queries) SettleRefusedRequest(ctx context.Context, id string) (int64, error) {
+	return q.gen.SettleRefusedRequest(ctx, id)
+}
+
+// EscalationRerunLink says whether a rerun task escalated and whether the named
+// parent is the child of that escalation.
+func (q *Queries) EscalationRerunLink(
+	ctx context.Context,
+	arg EscalationRerunLinkParams,
+) (EscalationRerunLinkRow, error) {
+	return q.gen.EscalationRerunLink(ctx, arg)
+}
+
+// SetBrokerPending sets or clears the mark of an unanswered capacity request.
+func (q *Queries) SetBrokerPending(ctx context.Context, arg SetBrokerPendingParams) (int64, error) {
+	return q.gen.SetBrokerPending(ctx, arg)
+}
+
+// SwapBrokerRef replaces a run's broker reference if it is still the one read.
+func (q *Queries) SwapBrokerRef(ctx context.Context, arg SwapBrokerRefParams) (int64, error) {
+	return q.gen.SwapBrokerRef(ctx, arg)
+}
+
+// RebindBrokerInstance moves the cursor to a newer broker instance.
+func (q *Queries) RebindBrokerInstance(ctx context.Context, arg RebindBrokerInstanceParams) (int64, error) {
+	return q.gen.RebindBrokerInstance(ctx, arg)
+}
+
+// TaskExists reports whether a task has been created.
+func (q *Queries) TaskExists(ctx context.Context, id string) (bool, error) {
+	return q.gen.TaskExists(ctx, id)
+}
+
+// InsertAlert opens an alert row.
+func (q *Queries) InsertAlert(ctx context.Context, arg InsertAlertParams) error {
+	return q.gen.InsertAlert(ctx, arg)
+}
+
+// ClearAlert closes an open alert row.
+func (q *Queries) ClearAlert(ctx context.Context, arg ClearAlertParams) (int64, error) {
+	return q.gen.ClearAlert(ctx, arg)
 }

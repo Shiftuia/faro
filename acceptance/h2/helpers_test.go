@@ -248,7 +248,7 @@ func taskRow(t *testing.T, db *sql.DB) string {
 		VALUES (?, 'research', 1, '{}', ?)`, hash, event)
 	execSQL(t, db, `INSERT INTO tasks (id, seq, source_kind, source_id, idempotency_key, submit_sha256, spec_json,
 		title, work_type_sha256, priority_class, tier, state, enqueued_at, enqueue_seq, created_at, updated_at)
-		VALUES (?, 1, 'randy', 'acceptance', 'submit', ?, '{}', 'Research', ?, 'p2', 'S', 'running', ?, 1, ?, ?)`,
+		VALUES (?, 1, 'human', 'acceptance', 'submit', ?, '{}', 'Research', ?, 'p2', 'S', 'running', ?, 1, ?, ?)`,
 		uuid(2), hash, hash, at, at, at)
 	return uuid(2)
 }
@@ -288,7 +288,7 @@ func switchRow(t *testing.T, db *sql.DB, id int, expiry, superseded any) string 
 	event := eventRow(t, db, id+100, "switch.set", at, "{}")
 	execSQL(t, db, `INSERT INTO switches (id, kind, value_int, cause, actor_kind, actor_id, reason, created_at,
 		expires_at, superseded_at, set_event_id)
-		VALUES (?, 'pause', 1, 'operator', 'dima', 'acceptance', 'Pause', ?, ?, ?, ?)`, uuid(id), at, expiry, superseded, event)
+		VALUES (?, 'pause', 1, 'operator', 'human', 'acceptance', 'Pause', ?, ?, ?, ?)`, uuid(id), at, expiry, superseded, event)
 	return uuid(id)
 }
 

@@ -15,7 +15,7 @@ import (
 const maxUUIDv7Millis = (1 << 48) - 1
 
 // DerivedIDs produces deterministic UUIDv7 identifiers derived from one input
-// event's ID, timestamp, and a one-based cursor shared across Apply and notify.For (FR-27).
+// event's ID, timestamp, and a one-based cursor shared across Apply and notify.For.
 type DerivedIDs struct {
 	inputID [16]byte
 	unixMS  uint64

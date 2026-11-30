@@ -8,6 +8,7 @@ import (
 	"github.com/Shiftuia/faro/store"
 )
 
+// INV-7
 func TestCanonicalTS(t *testing.T) {
 	for _, v := range []struct{ wire, stored string }{
 		{"0001-01-01T00:00:00Z", "0001-01-01T00:00:00.000000000Z"},
@@ -43,7 +44,7 @@ func TestBoundQueueTimestamps(t *testing.T) {
 		ev := i + 20
 		event(t, writer, ev, "switch.set", at, "{}")
 		exec(t, writer, `INSERT INTO switches(id,kind,value_int,cause,actor_kind,actor_id,reason,
-			created_at,superseded_at,set_event_id) VALUES(?,'pause',1,'operator','dima','dima','hold',?,?,?)`,
+			created_at,superseded_at,set_event_id) VALUES(?,'pause',1,'operator','human','maintainer','hold',?,?,?)`,
 			id(i+30), at, ts, id(ev))
 		command(t, writer, i+40, ts)
 	}
@@ -72,7 +73,7 @@ func TestBoundHealthAndMaintenanceTimestamps(t *testing.T) {
 	// Different thresholds catch an accidental swap of now and day_ago.
 	const dayWire = "2026-11-25T00:00:00Z"
 	for i, ts := range []string{"2026-11-25T00:00:00.000000000Z", "2026-11-25T00:00:00.000000001Z"} {
-		event(t, writer, 20+i, "hostres.event_imported", ts, "{}")
+		event(t, writer, 20+i, "broker.event_imported", ts, "{}")
 	}
 	command(t, writer, 30, half)
 	command(t, writer, 31, after)
@@ -88,7 +89,7 @@ func TestBoundHealthAndMaintenanceTimestamps(t *testing.T) {
 		counts, err := q.HealthCounts(t.Context(), wireHalf, dayWire)
 		check(t, err)
 		equal(t, int64(counts.OutboxDue), int64(1))
-		equal(t, int64(counts.HostresWarnings24h), int64(1))
+		equal(t, int64(counts.BrokerWarnings24h), int64(1))
 		latest, err := q.LastMaintenance(t.Context())
 		check(t, err)
 		if len(latest) != 1 || latest[0].Kind != "gc" || latest[0].At != after {

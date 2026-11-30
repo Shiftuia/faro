@@ -32,7 +32,7 @@ SELECT * FROM invocations WHERE stage_run_id = sqlc.arg(stage_run_id) ORDER BY n
 SELECT g.* FROM gates g JOIN events e ON e.id = g.opened_event_id WHERE g.task_id = sqlc.arg(task_id) ORDER BY e.seq;
 
 -- name: TaskTimelineEvents :many
--- FR-71: run time vs wait time per stage run, from events only (the admit decision carries the wait split).
+-- run time vs wait time per stage run, from events only (the admit decision carries the wait split).
 -- A rejected input stays in the log but changed nothing, so it is no timeline fact.
 SELECT e.seq, e.ts, e.kind, e.stage_run_id, e.payload_json FROM events e
 WHERE e.task_id = sqlc.arg(task_id)
@@ -43,7 +43,7 @@ WHERE e.task_id = sqlc.arg(task_id)
 ORDER BY e.seq;
 
 -- name: TaskTotals :many
--- X-19, ADR-0006 H-2, SQL-8: invocations are the only usage source; cost_usd is returned raw for exact decimal sum in Go.
+-- invocations are the only usage source; cost_usd is returned raw for exact decimal sum in Go.
 SELECT (SELECT coalesce(sum(s2.running_s), 0) FROM stage_runs s2 WHERE s2.task_id = sqlc.arg(task_id)) AS running_s,
        coalesce(i.input_tokens, 0) AS input_tokens, coalesce(i.output_tokens, 0) AS output_tokens,
        coalesce(i.cache_read_tokens, 0) AS cache_read_tokens, coalesce(i.cache_write_tokens, 0) AS cache_write_tokens,
@@ -53,10 +53,10 @@ WHERE s.task_id = sqlc.arg(task_id)
 ORDER BY s.created_seq, i.n;
 
 -- name: QueueRuns :many
--- Every active run, waiting ones included, so a task in retry backoff is visible (G-5).
+-- Every active run, waiting ones included, so a task in retry backoff is visible.
 SELECT s.id, s.task_id, t.title, s.stage, s.kind, s.state, s.created_at, s.started_at, s.retry_after, s.running_s,
        s.resolved_cli, s.resolved_model, s.resolved_effort, s.account_id, s.route_source,
-       s.hostres_session_id, s.hostres_request_id, s.hostres_lease_id, s.hostres_lease_seq, s.hostres_slice
+       s.broker_ref
 FROM stage_runs s JOIN tasks t ON t.id = s.task_id
 WHERE s.state IN ('waiting', 'starting', 'running', 'stopping') -- enum: common.v1.json#/$defs/active_stage_run_state
 ORDER BY s.created_seq;
@@ -74,7 +74,7 @@ FROM alerts a JOIN events e ON e.id = a.raised_event_id WHERE a.cleared_event_id
 SELECT (SELECT count(*) FROM events e1) AS event_count, (SELECT max(e2.seq) FROM events e2) AS last_seq,
        (SELECT count(*) FROM outbox o1 WHERE o1.state = 'pending' AND (o1.not_before IS NULL OR o1.not_before <= CAST(sqlc.arg(now) AS TEXT))) AS outbox_due,
        (SELECT min(coalesce(o2.not_before, o2.created_at)) FROM outbox o2 WHERE o2.state = 'pending' AND (o2.not_before IS NULL OR o2.not_before <= CAST(sqlc.arg(now) AS TEXT))) AS outbox_oldest_due_at,
-       (SELECT count(*) FROM events e3 WHERE e3.kind = 'hostres.event_imported' AND e3.ts > CAST(sqlc.arg(day_ago) AS TEXT)) AS hostres_warnings_24h;
+       (SELECT count(*) FROM events e3 WHERE e3.kind = 'broker.event_imported' AND e3.ts > CAST(sqlc.arg(day_ago) AS TEXT)) AS broker_warnings_24h;
 
 -- name: LastMaintenance :many
 -- A rejected report (a superseded attempt) is not a success.
@@ -85,7 +85,7 @@ WHERE e.kind = 'command.finished' AND json_extract(e.payload_json, '$.kind') = '
 GROUP BY json_extract(e.payload_json, '$.result.kind');
 
 -- name: InsightCost :many
--- ADR-0006 H-2, SQL-8: return per-invocation rows with raw cost_usd text for exact decimal aggregation in Go.
+-- return per-invocation rows with raw cost_usd text for exact decimal aggregation in Go.
 SELECT w.name AS work_type, s.stage, s.id AS stage_run_id,
        coalesce(i.input_tokens, 0) AS input_tokens, coalesce(i.output_tokens, 0) AS output_tokens,
        coalesce(i.cache_read_tokens, 0) AS cache_read_tokens, coalesce(i.cache_write_tokens, 0) AS cache_write_tokens,
@@ -96,14 +96,14 @@ WHERE s.ended_at BETWEEN CAST(sqlc.arg(from_ts) AS TEXT) AND CAST(sqlc.arg(to_ts
 ORDER BY w.name, s.stage, s.created_seq, i.n;
 
 -- name: InsightRunTimes :many
--- Run time per ended run (p50/p90 in Go) and hostres queue time from its terminal lease projection.
-SELECT w.name AS work_type, s.stage, s.running_s, json_extract(s.lease_json, '$.waited_ms') AS hostres_waited_ms
+-- Run time per ended run (p50/p90 in Go) and broker wait time from its latest capacity observation.
+SELECT w.name AS work_type, s.stage, s.running_s, s.broker_waited_ms
 FROM stage_runs s JOIN tasks t ON t.id = s.task_id JOIN work_types w ON w.sha256 = t.work_type_sha256
 WHERE s.ended_at BETWEEN CAST(sqlc.arg(from_ts) AS TEXT) AND CAST(sqlc.arg(to_ts) AS TEXT)
 ORDER BY w.name, s.stage, s.running_s;
 
 -- name: InsightWaits :many
--- G-14: each claim/admit decision counted exactly once; its wait split is three fixed fields, no json_each.
+-- each claim/admit decision counted exactly once; its wait split is three fixed fields, no json_each.
 SELECT w.name AS work_type, json_extract(e.payload_json, '$.stage') AS claim_stage, s.stage AS run_stage, count(*) AS decisions,
        sum(json_extract(e.payload_json, '$.waited_s')) AS waited_s,
        sum(json_extract(e.payload_json, '$.wait.paused_s')) AS paused_s,

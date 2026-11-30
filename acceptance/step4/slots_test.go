@@ -10,8 +10,9 @@ import (
 	"github.com/Shiftuia/faro/core/queue"
 )
 
-// AC-3 / FR-23 / D-113. A read found a free slot before the operator write.
+// AC-3. A read found a free slot before the operator write.
 // Probe claim and admission independently after each capacity change.
+// INV-14
 func TestFR23AgentSlotsDrainDown(t *testing.T) {
 	s := snapshot(t)
 	s.Config.Limits.AgentSlots = 3
@@ -63,7 +64,7 @@ func TestFR23AgentSlotsDrainDown(t *testing.T) {
 	probe(true)
 }
 
-// AC-3 / FR-23. Interleave committed override writes, completions, claims,
+// AC-3. Interleave committed override writes, completions, claims,
 // and admissions. Track occupied slots independently from the evaluator.
 func TestFR23RandomSlotSequences(t *testing.T) {
 	for seed := range 8 {
@@ -122,7 +123,7 @@ func TestFR23RandomSlotSequences(t *testing.T) {
 	}
 }
 
-// AC-3 / AC-9 / FR-23 / FR-84. Expiring a zero override returns control to
+// AC-3 / AC-9. Expiring a zero override returns control to
 // the configured capacity, even when two agent runs already occupy it.
 func TestFR23SlotExpiryRestoresConfig(t *testing.T) {
 	s := snapshot(t)
@@ -145,7 +146,7 @@ func TestFR23SlotExpiryRestoresConfig(t *testing.T) {
 	decision(t, d, waits, "task.claimed", q.ID, nil)
 }
 
-// AC-3 / H-3. Check the switch-specific bounds against an existing override.
+// AC-3. Check the switch-specific bounds against an existing override.
 func TestFR23SwitchValueBounds(t *testing.T) {
 	s := snapshot(t)
 	setSwitch(t, &s, switchSet(90, s.Now, "agent_slots", ptr(64), nil))

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/stage-run.v1",
   "title": "Stage run (read model)",
-  "description": "One attempt of one stage (ADR-0001 §5): GET /v1/stage-runs/{id}, and embedded whole in the run manifest. `result` is valid against `result_schema`. failure_class iff failed; stop_cause = cancel iff stopped. No message text.",
+  "description": "One attempt of one stage: GET /v1/stage-runs/{id}, and embedded whole in the run manifest. `result` is valid against `result_schema`. failure_class iff failed; stop_cause = cancel iff stopped. No message text.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -26,8 +26,8 @@
     "run_dir",
     "workspace_path",
     "temp_dir",
-    "hostres_lease",
-    "lease",
+    "broker_ref",
+    "capacity",
     "repo_lease_fencing_token",
     "retry_after",
     "created_at",
@@ -75,7 +75,7 @@
       ]
     },
     "failure_signature": {
-      "description": "The worker's failure signature (FR-39). null when the run did not fail, when a limit failure was reclassified as protocol_error, when a reported success became invalid_output, or when its metadata was invalid.",
+      "description": "The worker's failure signature. null when the run did not fail, when a limit failure was reclassified as protocol_error, when a reported success became invalid_output, or when its metadata was invalid.",
       "anyOf": [
         {
           "$ref": "common.v1.json#/$defs/sha256"
@@ -206,26 +206,27 @@
         }
       ]
     },
-    "hostres_lease": {
+    "broker_ref": {
       "anyOf": [
         {
-          "$ref": "common.v1.json#/$defs/hostres_lease_ref"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
-    "lease": {
-      "anyOf": [
-        {
-          "$ref": "common.v1.json#/$defs/hostres_lease"
+          "$ref": "common.v1.json#/$defs/broker_ref"
         },
         {
           "type": "null"
         }
       ],
-      "description": "Latest projected lease view by rev; terminal once settled (G-10)."
+      "description": "The reservation stage_run.started recorded."
+    },
+    "capacity": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/broker_observation"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Latest accepted capacity observation; it stops changing once the run is terminal and the observation is settled."
     },
     "repo_lease_fencing_token": {
       "anyOf": [
@@ -236,7 +237,7 @@
           "type": "null"
         }
       ],
-      "description": "= seq of the admitting stage_run.admitted (G-8)."
+      "description": "= seq of the admitting stage_run.admitted."
     },
     "retry_after": {
       "anyOf": [
@@ -247,7 +248,7 @@
           "type": "null"
         }
       ],
-      "description": "A waiting retry is not admitted before this (G-5)."
+      "description": "A waiting retry is not admitted before this."
     },
     "created_at": {
       "$ref": "common.v1.json#/$defs/timestamp"
@@ -286,7 +287,7 @@
           "type": "null"
         }
       ],
-      "description": "Derived: sum over invocations (X-19)."
+      "description": "Derived: sum over invocations."
     },
     "invocations": {
       "type": "array",

@@ -1,0 +1,94 @@
+{
+  "host_id": "homeserver",
+  "mode": "slots",
+  "instance_id": "0193a5c0-0000-7000-8000-000000000003",
+  "boot_id": "6f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b",
+  "contract_version": {
+    "major": 2,
+    "minor": 0,
+    "patch": 0
+  },
+  "now": "2026-11-26T10:00:42.000Z",
+  "recovering": false,
+  "capacity": {
+    "cpu": {
+      "capacity_tokens": 12,
+      "charged_tokens": 0,
+      "free_tokens": 12
+    },
+    "mem": {
+      "total_mib": 46080,
+      "reserve_mib": 8192,
+      "budget_mib": 37888,
+      "charged_mib": 0,
+      "free_mib": 37888,
+      "available_mib": 21000
+    },
+    "gpu": {
+      "present": true,
+      "render_minor": 128,
+      "holder_lease_id": null,
+      "lock_delay_until": null,
+      "scan": {
+        "scan_scope": "own_uid",
+        "scanned_at": "2026-11-26T10:00:30.000Z",
+        "unleased": []
+      }
+    }
+  },
+  "switches": [
+    {
+      "source": "row",
+      "switch_seq": 3,
+      "key": "cpu_capacity_tokens",
+      "value": 12,
+      "actor": "dima",
+      "reason_code": "capacity_change",
+      "note": "nproc, no overcommit",
+      "at": "2026-11-26T08:00:00.000Z"
+    },
+    {
+      "source": "default",
+      "switch_seq": null,
+      "key": "pause_interactive",
+      "value": 0,
+      "actor": null,
+      "reason_code": null,
+      "note": null,
+      "at": null
+    },
+    {
+      "source": "default",
+      "switch_seq": null,
+      "key": "pause_prod",
+      "value": 0,
+      "actor": null,
+      "reason_code": null,
+      "note": null,
+      "at": null
+    },
+    {
+      "source": "default",
+      "switch_seq": null,
+      "key": "pause_work",
+      "value": 0,
+      "actor": null,
+      "reason_code": null,
+      "note": null,
+      "at": null
+    },
+    {
+      "source": "default",
+      "switch_seq": null,
+      "key": "pause_bg",
+      "value": 0,
+      "actor": null,
+      "reason_code": null,
+      "note": null,
+      "at": null
+    }
+  ],
+  "leases": [],
+  "unleased_slices": [],
+  "psi": null
+}

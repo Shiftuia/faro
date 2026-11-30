@@ -1,6 +1,6 @@
 package acceptance_test
 
-// Acceptance tests for specs/0002-spikes.md (AC-1..AC-7). Standard library only.
+// Acceptance tests for step 2 part 1 (AC-1..AC-7). Standard library only.
 
 import (
 	"bytes"
@@ -11,6 +11,8 @@ import (
 )
 
 const dir = "../../testdata/claude/"
+
+const readme = "README.md"
 
 const sentinelSession = "00000000-0000-4000-8000-0000000000a1"
 
@@ -118,17 +120,14 @@ func TestAC4BadSchema(t *testing.T) {
 	if !strings.Contains(read(t, dir+"bad-schema.stderr"), "--json-schema") {
 		t.Fatal("bad-schema.stderr does not name --json-schema")
 	}
-	m := read(t, dir+"MANIFEST.md")
-	for _, row := range strings.Split(m, "\n") {
-		if strings.Contains(row, "bad-schema.stderr") && strings.HasPrefix(row, "|") &&
-			strings.Contains(row, "exits `1`") && strings.Contains(row, "stdout empty") {
-			if _, err := os.Stat(dir + "bad-schema.stdout.jsonl"); err == nil {
-				t.Fatal("a bad-schema stdout fixture exists, but stdout must be empty")
-			}
-			return
+	if _, err := os.Stat(dir + "bad-schema.stdout.jsonl"); err == nil {
+		t.Fatal("a bad-schema stdout fixture exists, but stdout must be empty")
+	}
+	for _, want := range []string{"bad-schema.stderr", "exits `1`", "stdout is empty"} {
+		if !strings.Contains(read(t, readme), want) {
+			t.Errorf("README.md must record %q for the bad-schema fixture", want)
 		}
 	}
-	t.Fatal("MANIFEST.md row for bad-schema.stderr must record exit code `1` and empty stdout")
 }
 
 func walk(v any, path string, f func(path, key string, v any)) {
@@ -147,19 +146,32 @@ func walk(v any, path string, f func(path, key string, v any)) {
 }
 
 func TestAC5Sanitized(t *testing.T) {
-	all := append([]string{"bad-schema.stderr", "MANIFEST.md"}, fixtures...)
-	for _, name := range all {
-		low := strings.ToLower(read(t, dir+name))
-		for _, bad := range []string{"/users/", "/home/", "shiftuia", "dmitrii", "oispov", "mcp__", "~/.claude", ".claude/projects"} {
-			if strings.Contains(low, bad) && name != "MANIFEST.md" {
+	leaks := []string{"/users/", "/home/", "shiftuia", "dmitrii", "oispov", "bdrk", "litellm"}
+	for _, name := range append([]string{"bad-schema.stderr"}, fixtures...) {
+		raw := read(t, dir+name)
+		low := strings.ToLower(raw)
+		for _, bad := range append([]string{"mcp__", "~/.claude", ".claude/projects"}, leaks...) {
+			if strings.Contains(low, bad) {
 				t.Errorf("%s contains %q", name, bad)
 			}
 		}
+		// Every socket path must sit under /work.
+		for rest, off := raw, 0; ; {
+			i := strings.Index(rest, ".sock")
+			if i < 0 {
+				break
+			}
+			start := strings.LastIndexAny(raw[:off+i], "\"\n ") + 1
+			if p := raw[start : off+i+5]; !strings.HasPrefix(p, "/work/") {
+				t.Errorf("%s: socket path %q is outside /work", name, p)
+			}
+			rest, off = rest[i+5:], off+i+5
+		}
 	}
-	// MANIFEST may describe the transcript rule, but no concrete user paths or names.
-	for _, bad := range []string{"/users/", "/home/", "shiftuia", "dmitrii", "oispov"} {
-		if strings.Contains(strings.ToLower(read(t, dir+"MANIFEST.md")), bad) {
-			t.Errorf("MANIFEST.md contains %q", bad)
+	// The README may describe the transcript rule, but no concrete user paths or names.
+	for _, bad := range leaks {
+		if strings.Contains(strings.ToLower(read(t, readme)), bad) {
+			t.Errorf("README.md contains %q", bad)
 		}
 	}
 	for _, name := range fixtures {
@@ -183,79 +195,64 @@ func TestAC5Sanitized(t *testing.T) {
 	}
 }
 
-func TestAC6Manifest(t *testing.T) {
-	m := read(t, dir+"MANIFEST.md")
-	for _, f := range []string{"structured-ok.stdout.jsonl", "resume-ok.stdout.jsonl", "bad-schema.stderr"} {
-		if _, err := os.Stat(dir + f); err != nil {
-			t.Errorf("fixture %s missing", f)
-		}
-		if !strings.Contains(m, "`"+f+"`") {
-			t.Errorf("MANIFEST.md does not list %s", f)
-		}
+func TestAC6Readme(t *testing.T) {
+	m := read(t, readme)
+	if n := strings.Count(m, "\n"); n > 60 {
+		t.Errorf("README.md has %d lines, want at most 60", n)
 	}
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(ents) == 0 {
+		t.Fatal("testdata/claude is empty")
+	}
 	for _, e := range ents {
-		if e.Name() != "MANIFEST.md" && !strings.Contains(m, e.Name()) {
-			t.Errorf("fixture %s in directory is not listed in MANIFEST.md", e.Name())
+		if !strings.Contains(m, "`"+e.Name()+"`") {
+			t.Errorf("README.md does not list fixture %s", e.Name())
+		}
+	}
+	for _, f := range []string{"structured-ok.stdout.jsonl", "resume-ok.stdout.jsonl", "bad-schema.stderr"} {
+		if _, err := os.Stat(dir + f); err != nil {
+			t.Errorf("fixture %s missing", f)
 		}
 	}
 	init := events(t, "structured-ok.stdout.jsonl")[0]
 	ver, _ := init["claude_code_version"].(string)
 	if ver == "" || !strings.Contains(m, ver) {
-		t.Errorf("MANIFEST.md does not record the CLI version %q", ver)
+		t.Errorf("README.md does not record the CLI version %q", ver)
 	}
-	if !strings.Contains(m, "projects/") || !strings.Contains(m, "<session-id>.jsonl") || !strings.Contains(m, "CLAUDE_CONFIG_DIR") {
-		t.Error("MANIFEST.md does not state the transcript path rule")
+	low := strings.ToLower(m)
+	if !strings.Contains(low, "total_cost_usd") || !strings.Contains(low, "cumulative") {
+		t.Error("README.md does not state that total_cost_usd is cumulative across a resume")
 	}
-	idx := strings.Index(m, "Not recorded")
+	idx := strings.Index(low, "not recorded")
 	if idx < 0 {
-		t.Fatal("MANIFEST.md has no 'Not recorded' section")
+		t.Fatal("README.md has no 'Not recorded' section")
 	}
-	nr := strings.ToLower(m[idx:])
+	nr := low[idx:]
 	for _, w := range []string{"`limit`", "`auth`", "structured_output", "sandbox"} {
-		if !strings.Contains(nr, strings.ToLower(w)) {
+		if !strings.Contains(nr, w) {
 			t.Errorf("'Not recorded' section does not mention %s", w)
 		}
 	}
 }
 
-func TestAC7StatusAndDecision(t *testing.T) {
+func TestAC7StatusNext(t *testing.T) {
 	st := read(t, "../../docs/status.md")
-	found := false
-	for _, row := range strings.Split(st, "\n") {
-		if strings.HasPrefix(row, "| 2 |") && strings.Contains(row, "0002-spikes") {
-			found = true
-			low := strings.ToLower(row)
-			if !strings.Contains(low, "in progress") {
-				t.Errorf("status row for step 2 is not 'in progress': %s", row)
-			}
-			if !strings.Contains(low, "rate-limit") || !strings.Contains(low, "sandbox") {
-				t.Errorf("status row for step 2 must name the open parts (rate-limit, sandbox): %s", row)
-			}
+	i := strings.Index(st, "## Next")
+	if i < 0 {
+		t.Fatal("docs/status.md has no Next section")
+	}
+	next := st[i+len("## Next"):]
+	if j := strings.Index(next, "\n## "); j >= 0 {
+		next = next[:j]
+	}
+	for _, row := range strings.Split(next, "\n") {
+		low := strings.ToLower(row)
+		if strings.Contains(low, "step 2") && strings.Contains(low, "part 2") && strings.Contains(low, "sandbox") {
+			return
 		}
 	}
-	if !found {
-		t.Fatal("no step 2 row in docs/status.md")
-	}
-	if strings.Contains(st, "**Step 2 (`0002-spikes`)** can run in parallel at any time; needs nothing.") {
-		t.Error("docs/status.md Next still lists step 2 as not started")
-	}
-	d := read(t, "../../docs/decisions.md")
-	i := strings.Index(d, "### D-038 ")
-	if i < 0 {
-		t.Fatal("D-038 missing")
-	}
-	sec := d[i:]
-	if j := strings.Index(sec[4:], "\n### "); j >= 0 {
-		sec = sec[:j+4]
-	}
-	if strings.Contains(sec, "- **Status:** active, pending step 2.") {
-		t.Error("D-038 status is still 'active, pending step 2.'")
-	}
-	if !strings.Contains(sec, "- **Status:**") {
-		t.Error("D-038 has no status line")
-	}
+	t.Error("docs/status.md Next has no row naming step 2 with part 2 and the sandbox spike")
 }

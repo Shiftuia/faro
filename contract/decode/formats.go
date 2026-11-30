@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Shiftuia/faro/contract"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -24,7 +25,7 @@ func isAllDigits(s string) bool {
 	return true
 }
 
-// isUUID checks canonical lowercase 8-4-4-4-12 UUID format without regex (NFR-19).
+// isUUID checks canonical lowercase 8-4-4-4-12 UUID format without regex.
 func isUUID(s string) bool {
 	if len(s) != 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' {
 		return false
@@ -37,13 +38,13 @@ func isUUID(s string) bool {
 	return true
 }
 
-// isUUIDv7 checks canonical lowercase UUIDv7 (byte 14 == '7', byte 19 in 8/9/a/b) without regex (NFR-19, NFR-20).
+// isUUIDv7 checks canonical lowercase UUIDv7 (byte 14 == '7', byte 19 in 8/9/a/b) without regex.
 func isUUIDv7(s string) bool {
 	return isUUID(s) && s[14] == '7' && strings.IndexByte("89ab", s[19]) >= 0
 }
 
 // isDateTime checks RFC 3339 UTC timestamps with uppercase 'T', up to 9 fractional digits,
-// and trailing uppercase 'Z' without regex (NFR-12, NFR-19; review 0010 R5-9).
+// and trailing uppercase 'Z' without regex.
 func isDateTime(s string) bool {
 	if len(s) < 20 || s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':' || s[len(s)-1] != 'Z' {
 		return false
@@ -72,7 +73,7 @@ func isDateTime(s string) bool {
 	return err == nil
 }
 
-// isHostname checks a lowercase RFC 1123 DNS hostname (1..253 bytes) without regex (NFR-19).
+// isHostname checks a lowercase RFC 1123 DNS hostname (1..253 bytes) without regex.
 func isHostname(s string) bool {
 	if len(s) == 0 || len(s) > 253 {
 		return false
@@ -121,7 +122,7 @@ func isIPLiteral(inner string) bool {
 }
 
 // isURI checks RFC 3986 URI syntax structurally (scheme, //authority with digits-only port
-// and bracketed IP-literal, path, query, fragment, %XX escapes) without regex (NFR-19).
+// and bracketed IP-literal, path, query, fragment, %XX escapes) without regex.
 func isURI(s string) bool {
 	if len(s) == 0 {
 		return false
@@ -252,6 +253,7 @@ func isFaroEndpoint(s string) bool {
 
 func registerProjectFormats(c *jsonschema.Compiler) {
 	for name, check := range map[string]func(string) bool{
+		"actor-name":    contract.ValidActorName,
 		"uuid":          isUUID,
 		"uuidv7":        isUUIDv7,
 		"date-time":     isDateTime,

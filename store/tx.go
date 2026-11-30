@@ -9,8 +9,8 @@ import (
 )
 
 // WriteTx runs write inside one BEGIN IMMEDIATE transaction on one connection, so
-// nothing can commit between what write reads and what it applies (NFR-9, D-113,
-// D-114). It commits when write returns nil and rolls back otherwise.
+// nothing can commit between what write reads and what it applies. It commits when write returns nil and rolls back
+// otherwise.
 func WriteTx(ctx context.Context, db *sql.DB, write func(DBTX) error) error {
 	if db == nil {
 		return errors.New("store: nil database")
@@ -50,7 +50,7 @@ func WriteTx(ctx context.Context, db *sql.DB, write func(DBTX) error) error {
 }
 
 // ReadTx runs read inside a single deferred read-only SQLite transaction so every
-// query inside read observes one consistent WAL snapshot (D-113, D-114).
+// query inside read observes one consistent WAL snapshot.
 func ReadTx(ctx context.Context, db *sql.DB, read func(*sql.Tx) error) error {
 	if db == nil {
 		return errors.New("store: nil database")

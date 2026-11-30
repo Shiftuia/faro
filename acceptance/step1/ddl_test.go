@@ -3,7 +3,7 @@ package acceptance_test
 // DDL and query checks that replace checks 6 and 7 of scripts/validate_contracts.py: the migration loads into an
 // empty SQLite database, every enum-like `IN (...)` list carries an `-- enum:` marker equal to its schema enum, JSON
 // columns name their schema, Down drops everything, and every query compiles against the schema. SQL text is
-// scanned with strings functions only (NFR-19).
+// scanned with strings functions only.
 
 import (
 	"database/sql"
@@ -193,13 +193,11 @@ func markerEnum(schemas map[string]any, marker string) ([]string, error) {
 // IN list carries an `-- enum:` marker ("local" or a schema pointer) and a schema marker's values equal the schema
 // enum; every `*_json TEXT` column has json_valid and a `schema:` comment; a column checked against a schema enum in
 // one table is checked in every table that has it; integrity and foreign-key checks pass.
-// Spec: validate_contracts.py check 6; ADR-0003 §10 (DDL mirrors); NFR-3; brief f3-01a ("DDL markers and enums
-// equal the contract enums").
 func TestMigrationLoadsAndMatchesTheContract(t *testing.T) {
 	db, up := loadMigration(t)
 	schemas := loadSchemas(t)
 	tables := queryStrings(t, db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
-	want := []string{"alerts", "events", "gates", "hostres_cursor", "invocations", "outbox", "stage_runs", "switches", "tasks", "work_types"}
+	want := []string{"alerts", "broker_cursor", "events", "gates", "invocations", "outbox", "stage_runs", "switches", "tasks", "work_types"}
 	if !slices.Equal(tables, want) {
 		t.Errorf("tables = %v, want the 10 Ф3 tables %v (docs/ARCHITECTURE.md §3)", tables, want)
 	}
@@ -260,7 +258,7 @@ func TestMigrationLoadsAndMatchesTheContract(t *testing.T) {
 	_ = rows.Close()
 }
 
-// TestMigrationDownDropsEverything: Up then Down leaves no table or index. Spec: validate_contracts.py check 6.
+// TestMigrationDownDropsEverything: Up then Down leaves no table or index.
 func TestMigrationDownDropsEverything(t *testing.T) {
 	db, _ := loadMigration(t)
 	if _, err := db.Exec(goosePart(t, string(readRepoFile(t, migrationRel)), false)); err != nil {
@@ -295,7 +293,7 @@ func sqlcParams(body string) (string, []string) {
 }
 
 // TestQueriesCompile: every `-- name: X :kind` query of db/queries/*.sql has a sqlc kind of :one, :many, :exec or
-// :execrows and compiles (EXPLAIN) against the migrated schema. Spec: validate_contracts.py check 7; ADR-0001 §3.
+// :execrows and compiles (EXPLAIN) against the migrated schema.
 func TestQueriesCompile(t *testing.T) {
 	db, _ := loadMigration(t)
 	files, err := filepath.Glob(filepath.Join(repoRoot, "db", "queries", "*.sql"))

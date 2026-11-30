@@ -16,7 +16,7 @@ func TestBoundLookups(t *testing.T) {
 		seedWorkType(t, tx)
 		task(t, tx, 10, "queued", nil)
 		task(t, tx, 11, "blocked", nil)
-		exec(t, tx, `INSERT INTO hostres_cursor(host_id, instance_id, seq, updated_at)
+		exec(t, tx, `INSERT INTO broker_cursor(host_id, instance_id, seq, updated_at)
 			VALUES('first',?,91,?), ('second',?,37,?)`, id(20), at, id(21), at)
 	})
 	check(t, store.ReadTx(t.Context(), reader, func(tx *sql.Tx) error {
@@ -34,12 +34,12 @@ func TestBoundLookups(t *testing.T) {
 		if _, err := q.GetTask(ctx, id(99)); !errors.Is(err, sql.ErrNoRows) {
 			t.Errorf("GetTask for missing ID: got %v, want ErrNoRows", err)
 		}
-		cursor, err := q.HostresCursor(ctx, "second")
+		cursor, err := q.BrokerCursor(ctx, "second")
 		check(t, err)
 		equal(t, string(cursor.InstanceID), id(21))
 		equal(t, int64(cursor.Seq), int64(37))
-		if _, err := q.HostresCursor(ctx, "missing"); !errors.Is(err, sql.ErrNoRows) {
-			t.Errorf("HostresCursor for missing host: got %v, want ErrNoRows", err)
+		if _, err := q.BrokerCursor(ctx, "missing"); !errors.Is(err, sql.ErrNoRows) {
+			t.Errorf("BrokerCursor for missing host: got %v, want ErrNoRows", err)
 		}
 		return nil
 	}))

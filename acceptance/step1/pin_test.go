@@ -1,15 +1,12 @@
 package acceptance_test
 
-// The hostres pin, checked both ways (validate_contracts.py check 9; ADR-0003 §11; X-10):
+// The hostres pin, checked both ways:
 //   - the pin itself: contracts/hostres/v1 equals PIN.json, PIN.json names the re-pinned commit, and go.mod
 //     requires the hostres module at that same commit with no replace;
 //   - vendored = upstream: the vendored files equal the pinned hostres module's contracts/v1, byte for byte, in both
 //     directions (no file missing, extra or changed);
 //   - fixtures: every hostres fixture is strict against the pin;
-//   - outbound: faro's lease requests are valid pinned requests, and faro's narrowed request rejects what hostres
-//     rejects;
-//   - inbound: every hostres lease view, wait status and warning event, projected by the ADR-0001 §9 rule, validates
-//     against faro's projections, unknown values included.
+// The adapter transport suite checks outbound requests and inbound projections.
 // No network: the hostres module comes from the local module cache (GOPROXY=off).
 
 import (
@@ -75,8 +72,7 @@ func hostresModuleDir(t *testing.T) string {
 }
 
 // TestPinFile: PIN.json is hostres.v1 at the re-pinned commit, and its sha256 map covers exactly the vendored files
-// and matches their bytes (faro never edits them). Spec: ADR-0003 §11; contracts/README.md (hostres.v1); brief
-// f3-01c addendum (pin hostres main), D-130 (tag v0.6.0); validate_contracts.py check 9.
+// and matches their bytes (faro never edits them).
 func TestPinFile(t *testing.T) {
 	var pin struct {
 		Contract string            `json:"contract"`
@@ -114,7 +110,6 @@ func TestPinFile(t *testing.T) {
 
 // TestHostresModuleIsPinned: go.mod requires github.com/Shiftuia/hostres at the pinned commit (a pseudo-version
 // ending in its first 12 hex digits, or a version whose origin hash is the commit), with no replace directive.
-// Spec: brief f3-01a ("a go.mod require pinned to the hostres commit; a pseudo-version is fine").
 func TestHostresModuleIsPinned(t *testing.T) {
 	inReplace := false
 	for line := range strings.SplitSeq(string(readRepoFile(t, "go.mod")), "\n") {
@@ -154,8 +149,7 @@ func TestHostresModuleIsPinned(t *testing.T) {
 
 // TestVendoredEqualsPinnedModule: contracts/hostres/v1 equals the pinned hostres module's contracts/v1, byte for
 // byte and in both directions: as embedded in package github.com/Shiftuia/hostres/contracts (what contractv1
-// validates with) and as files in the module cache. Spec: brief f3-01a ("the pin is checked both ways");
-// ADR-0003 §11; validate_contracts.py check 9.
+// validates with) and as files in the module cache.
 func TestVendoredEqualsPinnedModule(t *testing.T) {
 	vend := map[string][]byte{}
 	for name := range loadVendored(t) {
@@ -215,8 +209,7 @@ func TestVendoredEqualsPinnedModule(t *testing.T) {
 
 // TestHostresFixturesStrictAgainstThePin: every fixture of the pinned hostres module (contracts/examples/<schema>/)
 // has a vendored schema and is accepted (valid) or rejected (invalid-*) by the pinned contractv1 decoder, which
-// validates with the same bytes as the vendored files (TestVendoredEqualsPinnedModule). Spec: validate_contracts.py
-// check 9 ("every hostres fixture is strict against it").
+// validates with the same bytes as the vendored files (TestVendoredEqualsPinnedModule).
 func TestHostresFixturesStrictAgainstThePin(t *testing.T) {
 	vend := loadVendored(t)
 	fixtures := hostresFixtures(t, "")
@@ -229,12 +222,7 @@ func TestHostresFixturesStrictAgainstThePin(t *testing.T) {
 			t.Errorf("hostres fixture dir %s has no vendored schema", fx.dir)
 			continue
 		}
-		dec, ok := contractv1.Decoders[schema]
-		if !ok {
-			t.Errorf("contractv1.Decoders has no %s", schema)
-			continue
-		}
-		_, err := dec(fx.data)
+		_, err := contractv1.Decode(schema, fx.data)
 		if fx.invalid && err == nil {
 			t.Errorf("hostres %s/%s is accepted by the pin", fx.dir, fx.name)
 		}
@@ -244,273 +232,10 @@ func TestHostresFixturesStrictAgainstThePin(t *testing.T) {
 	}
 }
 
-func enumSet(node any) map[string]bool {
-	out := map[string]bool{}
-	list, _ := stringList(dig(node, "enum"))
-	for _, v := range list {
-		out[v] = true
+func TestBrokerStatusVocabularyIsClosed(t *testing.T) {
+	got, _ := stringList(dig(loadSchemas(t)["common.v1.json"], "$defs", "broker_status", "enum"))
+	slices.Sort(got)
+	if want := []string{"ended", "held", "lost", "waiting"}; !slices.Equal(got, want) {
+		t.Errorf("broker status values = %v, want %v", got, want)
 	}
-	return out
-}
-
-// TestProjectionEnumsFollowThePin: faro's hostres projections carry exactly the pinned enums plus `unknown` (wait
-// reason, lease state, end reason, wait_ms_by_reason keys), the pinned resource enum, and a subset of the pinned
-// class (without interactive) and gpu. Spec: validate_contracts.py check 9; contracts/README.md (received).
-func TestProjectionEnumsFollowThePin(t *testing.T) {
-	fc := object(dig(loadSchemas(t)["common.v1.json"], "$defs"))
-	hc := object(dig(loadVendored(t)["common.schema.json"], "$defs"))
-	plusUnknown := func(mine, theirs map[string]bool) bool {
-		if !mine["unknown"] {
-			return false
-		}
-		m := maps.Clone(mine)
-		delete(m, "unknown")
-		return maps.Equal(m, theirs)
-	}
-	for mine, theirs := range map[string]string{"hostres_wait_reason": "wait_reason", "hostres_lease_state": "lease_state", "hostres_end_reason": "end_reason"} {
-		if !plusUnknown(enumSet(fc[mine]), enumSet(hc[theirs])) {
-			t.Errorf("common.v1 %s must be hostres %s + unknown", mine, theirs)
-		}
-	}
-	keys := func(node any) map[string]bool {
-		out := map[string]bool{}
-		for k := range object(dig(node, "properties")) {
-			out[k] = true
-		}
-		return out
-	}
-	if !plusUnknown(keys(fc["hostres_wait_ms_by_reason"]), keys(hc["wait_ms_by_reason"])) {
-		t.Error("common.v1 hostres_wait_ms_by_reason keys must be hostres wait_ms_by_reason keys + unknown")
-	}
-	if !maps.Equal(enumSet(fc["hostres_resource"]), enumSet(hc["resource"])) {
-		t.Error("common.v1 hostres_resource must equal hostres resource")
-	}
-	for k := range enumSet(fc["hostres_class"]) {
-		if !enumSet(hc["class"])[k] || k == "interactive" {
-			t.Errorf("common.v1 hostres_class value %s must be a non-interactive hostres class", k)
-		}
-	}
-	for k := range enumSet(fc["hostres_gpu"]) {
-		if !enumSet(hc["gpu"])[k] {
-			t.Errorf("common.v1 hostres_gpu value %s is not a hostres gpu", k)
-		}
-	}
-}
-
-// TestOutboundLeaseRequests: every lease request in a valid faro example (lease_request members and the
-// hostres_lease_request examples) is a valid pinned hostres lease-request; faro's narrowed request accepts the
-// hostres faro-* fixtures and rejects every invalid-* fixture and every interactive request. Spec:
-// validate_contracts.py check 9 (outbound); ADR-0001 §9; contracts/README.md (sent).
-func TestOutboundLeaseRequests(t *testing.T) {
-	pinned := contractv1.Decoders["lease-request.schema.json"]
-	if pinned == nil {
-		t.Fatal("contractv1.Decoders has no lease-request.schema.json")
-	}
-	n := 0
-	for _, ex := range loadExamples(t) {
-		if !ex.valid {
-			continue
-		}
-		var reqs []any
-		if ex.schema == "faro/common.v1#/$defs/hostres_lease_request" {
-			reqs = append(reqs, ex.instance)
-		}
-		walkSchema(ex.instance, "", func(_, key string, value any) {
-			if key == "lease_request" && object(value) != nil {
-				reqs = append(reqs, value)
-			}
-		})
-		for _, r := range reqs {
-			n++
-			if _, err := pinned(mustMarshal(t, r)); err != nil {
-				t.Errorf("examples/%s: a lease request is rejected by the pinned lease-request: %v", ex.name, err)
-			}
-		}
-	}
-	if n < 3 {
-		t.Errorf("only %d faro lease requests found", n)
-	}
-	narrowed := decoderFor(t, "faro/common.v1#/$defs/hostres_lease_request")
-	for _, fx := range hostresFixtures(t, "lease-request") {
-		_, err := narrowed(fx.data)
-		interactive := dig(mustParseJSON(t, fx.name, fx.data), "class") == "interactive"
-		switch {
-		case fx.invalid && err == nil:
-			t.Errorf("faro accepts hostres lease-request/%s, which hostres rejects", fx.name)
-		case strings.HasPrefix(fx.name, "faro-") && err != nil:
-			t.Errorf("faro rejects hostres fixture lease-request/%s: %v", fx.name, err)
-		case interactive && err == nil:
-			t.Errorf("faro accepts an interactive request (lease-request/%s)", fx.name)
-		}
-	}
-}
-
-// projector is the inbound rule of ADR-0001 §9 and contracts/README.md: unknown fields are dropped, an unknown
-// daemon-sent enum value becomes `unknown`, unknown wait_ms_by_reason keys are summed into `unknown`.
-type projector struct {
-	known     map[string]map[string]bool // projection enum -> values
-	waitKeys  map[string]bool
-	usageKeys map[string]bool
-}
-
-func newProjector(t *testing.T) projector {
-	t.Helper()
-	fc := object(dig(loadSchemas(t)["common.v1.json"], "$defs"))
-	vend := loadVendored(t)
-	p := projector{known: map[string]map[string]bool{}, waitKeys: map[string]bool{}, usageKeys: map[string]bool{}}
-	for _, k := range []string{"hostres_wait_reason", "hostres_lease_state", "hostres_end_reason", "hostres_resource"} {
-		p.known[k] = enumSet(fc[k])
-	}
-	for k := range object(dig(vend["common.schema.json"], "$defs", "wait_ms_by_reason", "properties")) {
-		p.waitKeys[k] = true
-	}
-	for k := range object(dig(vend["usage-summary.schema.json"], "properties")) {
-		p.usageKeys[k] = true
-	}
-	return p
-}
-
-func (p projector) enum(v any, k string) any {
-	if s, ok := v.(string); ok && p.known[k][s] {
-		return s
-	}
-	return "unknown"
-}
-
-func (p projector) ms(m any) map[string]any {
-	out := map[string]any{}
-	sums := map[string]int64{}
-	for k, v := range object(m) {
-		kk := k
-		if !p.waitKeys[k] {
-			kk = "unknown"
-		}
-		n, _ := v.(json.Number).Int64()
-		sums[kk] += n
-	}
-	for k, v := range sums {
-		out[k] = v
-	}
-	return out
-}
-
-func (p projector) usage(u any) any {
-	if u == nil {
-		return nil
-	}
-	out := map[string]any{}
-	for k, v := range object(u) {
-		if p.usageKeys[k] {
-			out[k] = v
-		}
-	}
-	return out
-}
-
-func (p projector) wait(w any) map[string]any {
-	wm := object(w)
-	var reasons []any
-	list, _ := wm["reasons"].([]any)
-	for _, r := range list {
-		rm := object(r)
-		var resource any
-		if s, ok := rm["resource"].(string); ok && p.known["hostres_resource"][s] {
-			resource = s
-		}
-		reasons = append(reasons, map[string]any{"reason": p.enum(rm["reason"], "hostres_wait_reason"), "resource": resource,
-			"short_by": rm["short_by"], "blocked_by": rm["blocked_by"], "eta_at": rm["eta_at"]})
-	}
-	return map[string]any{"position": wm["position"], "class_position": wm["class_position"], "eligible_wait_ms": wm["eligible_wait_ms"],
-		"wait_deadline_at": wm["wait_deadline_at"], "wait_ms_by_reason": p.ms(wm["wait_ms_by_reason"]), "reasons": reasons}
-}
-
-func (p projector) lease(lv any) map[string]any {
-	m := object(lv)
-	var end any
-	if m["end_reason"] != nil {
-		end = p.enum(m["end_reason"], "hostres_end_reason")
-	}
-	_, confirmed := m["confirmed_at"]
-	return map[string]any{"lease_id": m["lease_id"], "session_id": m["session_id"], "rev": m["rev"], "state": p.enum(m["state"], "hostres_lease_state"),
-		"end_reason": end, "confirmed": confirmed, "waited_ms": m["waited_ms"], "wait_ms_by_reason": p.ms(m["wait_ms_by_reason"]), "usage": p.usage(m["usage"])}
-}
-
-func (p projector) event(e any) map[string]any {
-	m := object(e)
-	return map[string]any{"host_id": m["host_id"], "instance_id": m["instance_id"], "event_id": m["event_id"], "seq": m["seq"],
-		"kind": m["kind"], "severity": m["severity"], "lease_id": m["lease_id"]}
-}
-
-// TestInboundProjections: every valid hostres wait status, lease view (and its embedded wait) and warning or alert
-// event, projected by the inbound rule, is accepted by faro's projection decoders; every terminal view of a granted
-// lease keeps usage and waited_ms (G-10); and a wait reason, wait_ms key, lease state or field from a later hostres
-// minor is rejected by the pin but projected to `unknown` and accepted. Spec: validate_contracts.py check 9
-// (inbound); ADR-0001 §9; ADR-0003 §11; contracts/README.md (received); NFR-4.
-func TestInboundProjections(t *testing.T) {
-	p := newProjector(t)
-	decWait := decoderFor(t, "faro/common.v1#/$defs/hostres_wait")
-	decLease := decoderFor(t, "faro/common.v1#/$defs/hostres_lease")
-	decEvent := decoderFor(t, "faro/common.v1#/$defs/hostres_event_ref")
-	accept := func(dec func([]byte) (any, error), v any, where string) {
-		t.Helper()
-		if _, err := dec(mustMarshal(t, v)); err != nil {
-			t.Errorf("projection of hostres %s is rejected: %v", where, err)
-		}
-	}
-	var firstWait, firstLease any
-	counts := map[string]int{}
-	for _, fx := range hostresFixtures(t, "") {
-		if fx.invalid {
-			continue
-		}
-		doc := mustParseJSON(t, fx.name, fx.data)
-		where := fx.dir + "/" + fx.name
-		switch fx.dir {
-		case "wait-status":
-			counts["wait"]++
-			accept(decWait, p.wait(doc), where)
-			if firstWait == nil {
-				firstWait = doc
-			}
-		case "lease":
-			counts["lease"]++
-			if w := dig(doc, "wait"); w != nil {
-				accept(decWait, p.wait(w), where+" .wait")
-			}
-			pl := p.lease(doc)
-			accept(decLease, pl, where)
-			st, _ := dig(doc, "state").(string)
-			if _, granted := object(doc)["granted_at"]; granted && (st == "released" || st == "expired" || st == "revoked") {
-				counts["terminal"]++
-				if pl["usage"] == nil || pl["waited_ms"] == nil {
-					t.Errorf("hostres %s is terminal after a grant but its projection lacks usage or waited_ms", where)
-				}
-			}
-			if firstLease == nil {
-				firstLease = doc
-			}
-		case "event":
-			if sev := dig(doc, "severity"); sev == "warning" || sev == "alert" {
-				counts["event"]++
-				accept(decEvent, p.event(doc), where)
-			}
-		}
-	}
-	if counts["wait"] == 0 || counts["lease"] == 0 || counts["event"] == 0 || counts["terminal"] == 0 {
-		t.Fatalf("too few hostres fixtures projected: %v", counts)
-	}
-	w := object(deepCopy(firstWait))
-	object(object(w)["reasons"].([]any)[0])["reason"] = "reason_from_a_later_minor"
-	object(w["wait_ms_by_reason"])["reason_from_a_later_minor"] = json.Number("5")
-	if _, err := contractv1.Decoders["wait-status.schema.json"](mustMarshal(t, w)); err == nil {
-		t.Error("the pin accepts an unknown wait reason; expected a strict rejection")
-	}
-	pw := p.wait(w)
-	if dig(pw["reasons"].([]any)[0], "reason") != "unknown" || pw["wait_ms_by_reason"].(map[string]any)["unknown"].(int64) < 5 {
-		t.Error("the projection did not map an unknown wait reason to unknown")
-	}
-	accept(decWait, pw, "wait-status with an unknown reason")
-	lv := object(deepCopy(firstLease))
-	lv["state"], lv["future_field"] = "state_from_a_later_minor", json.Number("1")
-	accept(decLease, p.lease(lv), "lease view with an unknown state and field")
 }

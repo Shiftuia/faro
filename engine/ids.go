@@ -8,7 +8,7 @@ import (
 
 // newID returns a fresh UUIDv7 identity for an input (or a row only an input
 // names): the engine clock's milliseconds followed by random bits. Everything an
-// input derives comes from DerivedIDs instead (FR-27). Identity only; writer seq
+// input derives comes from DerivedIDs instead. Identity only; writer seq
 // orders.
 func (e *Engine) newID() contract.UUID {
 	var u [16]byte

@@ -64,27 +64,29 @@ func validateSemantics(cfg contract.Config) error {
 	return validateWallBudgets(cfg.Limits.WallBudgetS)
 }
 
-// maxHoldS is the max_hold_s maximum of the pinned hostres lease-request schema. A tier wall budget becomes
-// the lease's max_hold_s, so a larger one would make every lease request of that tier invalid (K-3).
-const maxHoldS = 604800
+// MaxWallBudgetS bounds a tier wall budget. A budget is also the longest time a
+// run asks its broker to hold capacity, so each broker adapter must take at
+// least this much (K-3).
+const MaxWallBudgetS = 604800
 
 func validateWallBudgets(b contract.ConfigLimitsWallBudgetS) error {
 	for _, tier := range []struct {
 		name string
 		v    int
 	}{{"S", b.S}, {"M", b.M}, {"L", b.L}} {
-		if tier.v > maxHoldS {
-			return fmt.Errorf("config: limits.wall_budget_s.%s = %d exceeds the hostres max_hold_s maximum %d", tier.name, tier.v, maxHoldS)
+		if tier.v > MaxWallBudgetS {
+			return fmt.Errorf("config: limits.wall_budget_s.%s = %d exceeds the maximum %d", tier.name, tier.v, MaxWallBudgetS)
 		}
 	}
 	return nil
 }
 
 func validatePaths(cfg contract.Config) error {
-	named := []struct {
+	type absPath struct {
 		field string
 		path  contract.AbsPath
-	}{
+	}
+	named := []absPath{
 		{"server.data_dir", cfg.Server.DataDir},
 		{"server.state_dir", cfg.Server.StateDir},
 		{"server.run_root", cfg.Server.RunRoot},
@@ -92,20 +94,21 @@ func validatePaths(cfg contract.Config) error {
 		{"server.temp_root", cfg.Server.TempRoot},
 		{"server.unix_socket", cfg.Server.UnixSocket},
 		{"server.lock_file", cfg.Server.LockFile},
-		{"hostres.tenant_token_file", cfg.Hostres.TenantTokenFile},
-		{"hostres.sessions_file", cfg.Hostres.SessionsFile},
 		{"work_types_dir", cfg.WorkTypesDir},
 		{"agent_skills.path", cfg.AgentSkills.Path},
 		{"maintenance.backup_dir", cfg.Maintenance.BackupDir},
 	}
+	if h := cfg.Hostres; h != nil {
+		named = append(named,
+			absPath{"hostres.tenant_token_file", h.TenantTokenFile},
+			absPath{"hostres.sessions_file", h.SessionsFile})
+		if unixPath, ok := strings.CutPrefix(string(h.Endpoint), "unix://"); ok && !validAbsPath(contract.AbsPath(unixPath)) {
+			return fmt.Errorf("config: invalid hostres unix endpoint path: %q", h.Endpoint)
+		}
+	}
 	for _, item := range named {
 		if !validAbsPath(item.path) {
 			return fmt.Errorf("config: invalid absolute path for %s: %q", item.field, item.path)
-		}
-	}
-	if unixPath, ok := strings.CutPrefix(string(cfg.Hostres.Endpoint), "unix://"); ok {
-		if !validAbsPath(contract.AbsPath(unixPath)) {
-			return fmt.Errorf("config: invalid hostres unix endpoint path: %q", cfg.Hostres.Endpoint)
 		}
 	}
 	if cfg.Notify.Discord != nil && !validAbsPath(cfg.Notify.Discord.WebhookURLFile) {

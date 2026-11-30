@@ -1,5 +1,5 @@
 // Package roles loads and validates agent-skills role manifests and ordered
-// instruction bytes from a pinned git commit together with [roles.<id>] config bridges (FR-19, D-023).
+// instruction bytes from a pinned git commit together with [roles.<id>] config bridges.
 package roles
 
 import (

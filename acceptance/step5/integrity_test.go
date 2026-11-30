@@ -12,7 +12,7 @@ import (
 const disabledAccount = `
 [[routing.accounts]]
 id = "retired"
-cli = "claude"
+cli = "subscription"
 credential_home = "/faro/retired"
 max_concurrent = 1
 enabled = false
@@ -37,6 +37,7 @@ func requireConflicts(t *testing.T, err error, ids ...int) {
 	}
 }
 
+// INV-10
 func TestStartupReferencesInReadTx(t *testing.T) {
 	cfg := startupConfig(t)
 	reader, writer := database(t)
@@ -98,7 +99,7 @@ func TestStartupRetryPins(t *testing.T) {
 						exec(t, tx, "UPDATE stage_runs SET failure_class='invalid_output' WHERE id=?", id(20))
 						gate(t, tx, 30, 10, "failure", "open", nil)
 						exec(t, tx, `UPDATE gates SET state='resolved', stage_run_id=?, answer_option='retry',
-							answer_actor_kind='dima', answer_actor_id='dima', closed_at=? WHERE id=?`, id(20), at, id(30))
+							answer_actor_kind='human', answer_actor_id='maintainer', closed_at=? WHERE id=?`, id(20), at, id(30))
 					}
 				})
 				err := store.ReadTx(t.Context(), reader, func(tx *sql.Tx) error {

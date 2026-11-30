@@ -1,6 +1,6 @@
 package acceptance_test
 
-// The contract test (ADR-0003 §8; NFR-2): every example under contracts/examples/ and every work-type declaration
+// The contract test: every example under contracts/examples/ and every work-type declaration
 // goes through the strict decoder that decode.Decoders registers for its schema. Valid documents decode into a
 // generated type and re-encode to semantically equal JSON; invalid examples are rejected. These replace check 3
 // (and the schema half of check 4) of scripts/validate_contracts.py.
@@ -16,18 +16,14 @@ import (
 	"testing"
 
 	"github.com/Shiftuia/faro/contract/decode"
-	"github.com/Shiftuia/hostres/contractv1"
 )
-
-// projectionDefs are the common.v1 $defs faro sends to or stores from hostres (contracts/README.md "hostres.v1").
-var projectionDefs = []string{"hostres_lease_request", "hostres_lease_ref", "hostres_lease", "hostres_wait", "hostres_event_ref"}
 
 // requiredKeys computes the registry keys the contract needs, from the repository files:
 //  1. the $id of every contracts/*.json whose root is `type: object` (a message or record);
 //  2. the `schema` of every example;
 //  3. every request and response body schema of contracts/api.v1.yaml;
-//  4. every event and command payload def (`$defs/payload/<kind>`, ADR-0003 §5);
-//  5. the hostres projections and the narrowed request in common.v1 (projectionDefs).
+//  4. every event and command payload def (`$defs/payload/<kind>`);
+//  5. the broker observation in common.v1.
 func requiredKeys(t *testing.T) map[string]string {
 	t.Helper()
 	out := map[string]string{} // key -> why
@@ -50,15 +46,12 @@ func requiredKeys(t *testing.T) map[string]string {
 			out[faroIDPrefix+strings.TrimSuffix(file, ".json")+"#/$defs/payload/"+kind] = "payload def of " + file
 		}
 	}
-	for _, def := range projectionDefs {
-		out["faro/common.v1#/$defs/"+def] = "hostres projection (contracts/README.md)"
-	}
+	out["faro/common.v1#/$defs/broker_observation"] = "Faro capacity observation"
 	return out
 }
 
 // TestRegistryCoversTheContract: decode.Decoders has a non-nil decoder for every required key, and every key it
-// has names an existing schema node. Spec: ADR-0003 §8 (codegen check), §5 (one type per payload); NFR-2; brief
-// f3-01a ("a strict decoder registry like hostres's").
+// has names an existing schema node.
 func TestRegistryCoversTheContract(t *testing.T) {
 	want := requiredKeys(t)
 	if len(want) < 40 {
@@ -79,8 +72,7 @@ func TestRegistryCoversTheContract(t *testing.T) {
 
 // TestExamplesAreWellFormed: every example is {schema, valid, why?, instance} or a variant {schema, valid, why?,
 // base, patch}; the file name ends in .invalid.json exactly when valid is false; a variant's base is a valid,
-// non-variant example; the schema key names a schema node. Spec: contracts/README.md (examples);
-// validate_contracts.py check 3.
+// non-variant example; the schema key names a schema node.
 func TestExamplesAreWellFormed(t *testing.T) {
 	schemas := loadSchemas(t)
 	byName := map[string]example{}
@@ -117,8 +109,7 @@ func TestExamplesAreWellFormed(t *testing.T) {
 
 // TestValidDocumentsDecodeAndRoundTrip: each valid example and work-type declaration decodes with its strict
 // decoder into a generated type, json.Marshal of the result is semantically equal to the input (jsonDiff), and the
-// decoder accepts its own output. Spec: ADR-0003 §8 ("round-trip every example"); NFR-2; NFR-4; brief f3-01a
-// ("every example round-trips").
+// decoder accepts its own output.
 func TestValidDocumentsDecodeAndRoundTrip(t *testing.T) {
 	defaults := schemaDefaults(t)
 	typeOf := map[reflect.Type]string{}
@@ -152,7 +143,7 @@ func TestValidDocumentsDecodeAndRoundTrip(t *testing.T) {
 }
 
 // TestInvalidExamplesRejected: every *.invalid.json example is rejected by its strict decoder, with an error of
-// at most 256 bytes. None is exempt. Spec: ADR-0003 §8; NFR-4 (fail closed); validate_contracts.py check 3.
+// at most 256 bytes. None is exempt.
 func TestInvalidExamplesRejected(t *testing.T) {
 	n := 0
 	for _, ex := range loadExamples(t) {
@@ -170,7 +161,7 @@ func TestInvalidExamplesRejected(t *testing.T) {
 }
 
 // TestPayloadsDecodeByKind: the payload of every valid event and command example decodes with the payload decoder
-// of its kind (`kind` with dots as underscores, ADR-0003 §5, F-27) and round-trips. The store validates payload_json
+// of its kind (`kind` with dots as underscores) and round-trips. The store validates payload_json
 // columns with these (db/migrations/0001_init.sql `-- schema:` comments).
 func TestPayloadsDecodeByKind(t *testing.T) {
 	defaults := schemaDefaults(t)
@@ -201,71 +192,18 @@ func TestPayloadsDecodeByKind(t *testing.T) {
 	}
 }
 
-// TestHostresIDsMapToTypesLeaf: every hostres $id that a faro schema references decodes into the hostres model of
-// that schema in the validator-free leaf contractv1/types, not a faro copy (X-10: vendored, never mirrored). For each
-// referenced hostres schema, the type contractv1.Decoders returns for it (an alias of the leaf type, so its package
-// is contractv1/types) is reachable from a type some faro decoder returns; no struct type of the faro contract
-// packages has exactly its JSON member names; and no reachable type lives in the validator package contractv1
-// itself. Spec: brief f3-01a2 ("faro's hostres $ids map to contractv1/types"); hostres ADR-0003 §1 (models leaf);
-// ADR-0003 §8, §11; NFR-6.
-func TestHostresIDsMapToTypesLeaf(t *testing.T) {
-	refs := map[string]bool{} // hostres schema file names faro references
-	for _, doc := range loadSchemas(t) {
-		walkSchema(doc, "", func(_, key string, value any) {
-			if s, ok := value.(string); ok && key == "$ref" && strings.HasPrefix(s, hostresIDBase) {
-				name, _, _ := strings.Cut(strings.TrimPrefix(s, hostresIDBase), "#")
-				refs[name] = true
+// TestFaroSchemasOwnTheirVocabulary keeps hostres schema identities at the adapter.
+func TestFaroSchemasOwnTheirVocabulary(t *testing.T) {
+	for name, doc := range loadSchemas(t) {
+		walkSchema(doc, "", func(path, key string, value any) {
+			if ref, ok := value.(string); ok && key == "$ref" && strings.HasPrefix(ref, hostresIDBase) {
+				t.Errorf("%s%s refers to adapter schema %s", name, path, ref)
 			}
 		})
 	}
-	if len(refs) == 0 {
-		t.Fatal("no faro schema references a hostres $id")
-	}
-	reach := map[reflect.Type]bool{}
-	for _, d := range validDocuments(t) {
-		if v, err := decoderFor(t, d.schema)(mustMarshal(t, d.instance)); err == nil && v != nil {
-			reachableTypes(reflect.TypeOf(v), reach)
-		}
-	}
-	for rt := range reach {
-		if rt.PkgPath() == hostresValidator {
-			t.Errorf("faro decodes into %s from the validator package %s; map hostres $ids to %s", rt, hostresValidator, hostresTypes)
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(refs)) {
-		hdec, ok := contractv1.Decoders[name]
-		if !ok {
-			t.Errorf("hostres contractv1.Decoders has no %s", name)
-			continue
-		}
-		var want reflect.Type
-		for _, fx := range hostresFixtures(t, strings.TrimSuffix(name, ".schema.json")) {
-			if v, err := hdec(fx.data); err == nil {
-				want = derefType(reflect.TypeOf(v))
-				break
-			}
-		}
-		if want == nil {
-			t.Errorf("no hostres fixture of %s decodes; cannot find its model type", name)
-			continue
-		}
-		if want.PkgPath() != hostresTypes {
-			t.Errorf("hostres decodes %s into %s (package %s), not into the leaf %s; the pin lacks the types leaf", name, want, want.PkgPath(), hostresTypes)
-		}
-		if !reach[want] {
-			t.Errorf("hostres %s is $ref'd by faro, but no faro decoder yields its leaf type %s", name, want)
-		}
-		fields := jsonFieldNames(want)
-		for rt := range reach {
-			if strings.HasPrefix(rt.PkgPath(), contractPkg) && rt.Kind() == reflect.Struct && slices.Equal(jsonFieldNames(rt), fields) {
-				t.Errorf("faro type %s mirrors hostres %s (same members %v); map the $id to %s instead", rt, want, fields, hostresTypes)
-			}
-		}
-	}
 }
 
-// checkGeneratedType asserts that a decoded value is a non-nil value of a named type declared in the faro contract
-// package (or, for a hostres $id, in the hostres leaf contractv1/types); a pointer to one is fine. It returns that type.
+// checkGeneratedType returns the Faro-owned named type behind a decoded value.
 func checkGeneratedType(t *testing.T, v any) reflect.Type {
 	t.Helper()
 	if v == nil {
@@ -281,7 +219,7 @@ func checkGeneratedType(t *testing.T, v any) reflect.Type {
 		}
 		rt = rt.Elem()
 	}
-	if rt.Name() == "" || (rt.PkgPath() != contractPkg && rt.PkgPath() != hostresTypes) {
+	if rt.Name() == "" || rt.PkgPath() != contractPkg {
 		t.Errorf("decoded value has type %s (package %q); want a named type of %s", rt, rt.PkgPath(), contractPkg)
 		return nil
 	}
@@ -293,49 +231,6 @@ func derefType(rt reflect.Type) reflect.Type {
 		rt = rt.Elem()
 	}
 	return rt
-}
-
-// reachableTypes adds rt and every named type reachable through its fields, elements and pointers.
-func reachableTypes(rt reflect.Type, seen map[reflect.Type]bool) {
-	rt = derefType(rt)
-	if rt == nil || seen[rt] {
-		return
-	}
-	seen[rt] = true
-	k := rt.Kind() // if-chain, not a switch: reflect.Kind is an enum for the exhaustive linter
-	if k == reflect.Slice || k == reflect.Array {
-		reachableTypes(rt.Elem(), seen)
-	}
-	if k == reflect.Map {
-		reachableTypes(rt.Key(), seen)
-		reachableTypes(rt.Elem(), seen)
-	}
-	if k == reflect.Struct {
-		for i := range rt.NumField() {
-			reachableTypes(rt.Field(i).Type, seen)
-		}
-	}
-}
-
-// jsonFieldNames returns the sorted JSON member names of a struct type (json tag name, else the field name).
-func jsonFieldNames(rt reflect.Type) []string {
-	if rt.Kind() != reflect.Struct {
-		return nil
-	}
-	var out []string
-	for i := range rt.NumField() {
-		f := rt.Field(i)
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if name == "-" {
-			continue
-		}
-		if name == "" {
-			name = f.Name
-		}
-		out = append(out, name)
-	}
-	slices.Sort(out)
-	return out
 }
 
 // hostresFixture is one file of the pinned hostres module's contracts/examples/<dir>/.

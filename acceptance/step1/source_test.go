@@ -74,7 +74,7 @@ func importsOf(f *ast.File) []string {
 }
 
 // TestNoGoFileImportsRegexp: no .go file of the module, tests included, imports regexp or a package below it.
-// Spec: NFR-19 (no regexp import in the module, tests included); AGENTS.md ("No regex anywhere").
+// INV-2
 func TestNoGoFileImportsRegexp(t *testing.T) {
 	files := goFiles(t, ".", true)
 	seen := map[string]bool{}
@@ -221,8 +221,7 @@ func reachableStringEnums(t *testing.T) map[string]string {
 
 // TestSchemaEnumsAreTypedConstants: for every string enum a message can carry, package contract declares a named
 // type whose string constants are exactly the enum values, so `exhaustive` can check every switch over it. Any type
-// name is accepted. Spec: NFR-7; ADR-0003 §5 (generated kind → type table, `exhaustive` covers every switch);
-// brief f3-01a (`exhaustive`).
+// name is accepted.
 func TestSchemaEnumsAreTypedConstants(t *testing.T) {
 	enums := reachableStringEnums(t)
 	if len(enums) < 30 {
@@ -254,7 +253,7 @@ func allIn(values []string, set map[string]bool) bool {
 }
 
 // impure are import paths (and everything below them) that the generated types and the core must not import
-// directly. Spec: NFR-6; ADR-0001 §1 (contract may import nothing; core/* only contract and lower core/*).
+// directly.
 var impure = []string{"os", "io/fs", "io/ioutil", "net", "database", "math/rand", "crypto/rand", "regexp", "syscall",
 	"path/filepath", "log", "embed", "plugin", "unsafe"}
 
@@ -274,7 +273,6 @@ func isImpure(p string) bool {
 // import) import no validator, regexp, IO, filesystem, network, database, randomness or reflect package, not the
 // decoder registry, and not hostres contractv1 (only its leaves contractv1/types and contractv1/enum); validation
 // lives in contract/decode. So the core can import the types without the validator.
-// Spec: ADR-0001 §1 (`contract`: may import nothing); NFR-6; brief f3-01a2 (hostres $ids map to contractv1/types).
 func TestContractTypesCarryNoValidator(t *testing.T) {
 	n := 0
 	for rel, f := range goFiles(t, "contract", false) {
@@ -283,7 +281,7 @@ func TestContractTypesCarryNoValidator(t *testing.T) {
 		}
 		n++
 		for _, p := range importsOf(f) {
-			if isImpure(p) || p == "reflect" || hasPathPrefix(p, decodePkg) || p == hostresValidator {
+			if isImpure(p) || p == "reflect" || hasPathPrefix(p, decodePkg) || hasPathPrefix(p, hostresModule) {
 				t.Errorf("%s imports %s; the generated types must stay free of validators and IO", rel, p)
 			}
 		}
@@ -295,8 +293,7 @@ func TestContractTypesCarryNoValidator(t *testing.T) {
 
 // TestDecoderIsASchemaValidatorThatRefusesRegex: package contract/decode imports
 // github.com/santhosh-tekuri/jsonschema/v6 (a schema validator, not hand-written rules) and installs a regexp engine
-// (UseRegexpEngine) on its compiler, so a regex keyword can never compile. Spec: brief f3-01a (hostres lessons: a
-// schema validator; a refusing regexp engine); ADR-0003 §7 (runtime validation: jsonschema/v6); NFR-19.
+// (UseRegexpEngine) on its compiler, so a regex keyword can never compile.
 func TestDecoderIsASchemaValidatorThatRefusesRegex(t *testing.T) {
 	files := goFiles(t, "contract/decode", false)
 	if len(files) == 0 {
@@ -327,8 +324,8 @@ func TestDecoderIsASchemaValidatorThatRefusesRegex(t *testing.T) {
 //   - the clock and timers (Now, Since, Until, Sleep, After, Tick, NewTimer ...): time enters the core only as input;
 //   - anything that resolves the Local zone: LoadLocation, Local, Unix, UnixMilli, UnixMicro (they return Local
 //     times) and Parse (it uses Local when the input's offset matches it). Initialising Local reads $TZ and
-//     /etc/localtime, so the core would touch the filesystem (NFR-6) and its output would depend on the host zone
-//     (NFR-8 determinism, NFR-12 UTC only);
+//     /etc/localtime, so the core would touch the filesystem and its output would depend on the host zone
+//     (tests must be deterministic and times UTC only);
 //   - a selector named Local on any value (t.Local() and the method value t.Local);
 //   - a dot import of time.
 var coreTimeSymbols = []string{
@@ -426,7 +423,8 @@ var timeCheckCases = map[string]bool{
 
 // TestTimeCheckCatchesForbiddenUses: the core's time check refuses the clock, the Local zone in every form (Unix*,
 // Parse, Local, a Date or ParseInLocation without time.UTC, the method value x.Local) and a dot import, and accepts
-// pure UTC uses. Spec: review 0005 R1-9 (a negative case for LoadLocation); review 0006 R2-3; NFR-6; NFR-8; NFR-12.
+// pure UTC uses.
+// INV-1
 func TestTimeCheckCatchesForbiddenUses(t *testing.T) {
 	for src, flagged := range timeCheckCases {
 		f, err := parser.ParseFile(token.NewFileSet(), "x.go", src, 0)
@@ -475,8 +473,8 @@ func goListDeps(t *testing.T, pattern string) []listedPkg {
 // "jsonschema" is banned too.
 var contractClosureBans = []string{"os", "io/fs", "net", "regexp", "math/rand", "reflect"}
 
-// coreClosureBans are the standard packages ADR-0001 §1 forbids in core/* (os, os/exec, net, io/fs, database/*,
-// math/rand, crypto/rand), plus regexp (NFR-19), applied to the whole closure.
+// coreClosureBans are the standard packages forbidden in core/* (os, os/exec, net, io/fs, database/*,
+// math/rand, crypto/rand), plus regexp, applied to the whole closure.
 var coreClosureBans = []string{"os", "io/fs", "net", "database", "math/rand", "crypto/rand", "regexp"}
 
 func banned(p string, bans []string) bool {
@@ -494,34 +492,18 @@ func banned(p string, bans []string) bool {
 // isTypesPackage reports whether a non-standard package may sit in the closure of the generated types: faro's
 // contract package or a subpackage of it other than decode, or a validator-free hostres leaf.
 func isTypesPackage(p string) bool {
-	return (hasPathPrefix(p, contractPkg) && !hasPathPrefix(p, decodePkg)) || p == hostresTypes || p == hostresEnum
+	return (hasPathPrefix(p, contractPkg) && !hasPathPrefix(p, decodePkg))
 }
 
-// TestCoreIsPure bites from step 1 on, in two parts.
-//   - The generated types: `go list -deps ./contract` holds no os, io/fs, net/..., regexp, math/rand, reflect or
-//     jsonschema package; its only non-standard packages are faro's contract packages (decode excluded) and the
-//     hostres leaves contractv1/types and contractv1/enum, and it does hold contractv1/types (the hostres $ids).
-//   - The core: at least one package exists under core/ (step 1 creates the root; steps 3–4 fill it). Its closure
-//     (`go list -deps ./core/...`) is limited to what ADR-0001 §1 allows core: the standard library without os,
-//     io/fs, net, database, math/rand, crypto/rand and regexp; faro core/* packages; and contract with its closure
-//     above. Its non-test files import no impure package directly and use only coreTimeSymbols of package time.
+// TestCoreIsPure checks the whole type and core dependency closures and
+// verifies that core code uses only the pure symbols of package time.
 //
-// Spec: NFR-6; ADR-0001 §1 (dependency table), §2 (pure core); AGENTS.md ("No IO, clock, or filesystem in core/");
-// brief f3-01a ("core import bans tested with go list -deps"); brief f3-01a2 (TestCoreIsPure bites in step 1);
-// hostres ADR-0003 §1 (models leaf).
+// INV-1
 func TestCoreIsPure(t *testing.T) {
-	leaf := false
 	for _, p := range goListDeps(t, "./contract") {
-		if p.path == hostresTypes {
-			leaf = true
-		}
 		if p.standard && banned(p.path, contractClosureBans) || !p.standard && (banned(p.path, nil) || !isTypesPackage(p.path)) {
-			t.Errorf("the generated types (./contract) depend on %s; their closure must stay free of IO, regex, "+
-				"randomness, reflection and validators (map hostres $ids to %s)", p.path, hostresTypes)
+			t.Errorf("the generated types depend on %s; their closure must stay free of IO, regex, randomness, reflection and validators", p.path)
 		}
-	}
-	if !leaf {
-		t.Errorf("./contract does not depend on %s; faro's hostres $ids map to the hostres models leaf", hostresTypes)
 	}
 	core := 0
 	for _, p := range goListDeps(t, "./core/...") {

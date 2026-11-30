@@ -125,7 +125,6 @@ func (f *engineFixture) runningRun(t *testing.T) (e *engine.Engine, task, run, c
 	start.Payload["run_dir"] = "runs/" + hexRun
 	start.Payload["workspace_path"] = string(f.cfg.Server.WorkspaceRoot) + "/" + hexRun
 	start.Payload["session_id"] = session
-	start.Payload["hostres_lease"].(map[string]any)["request_id"] = string(cmd)
 	must(t, e.Submit(t.Context(), start))
 	if got := scalar[string](t, f.peer, "SELECT state FROM stage_runs WHERE id=?", run); got != "running" {
 		t.Fatalf("run state = %s, want running", got)
@@ -138,7 +137,7 @@ func postJSON(t *testing.T, h http.Handler, path string, body []byte) object {
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(string(body)))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Authorization", "Bearer "+bearer)
-	r.Header.Set("X-Faro-Unix-Peer", "dima")
+	r.Header.Set("X-Faro-Unix-Peer", "maintainer")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusCreated {
@@ -202,7 +201,7 @@ func rejectedCount(t *testing.T, f *engineFixture) int {
 	return scalar[int](t, f.peer, "SELECT count(*) FROM events WHERE kind='event.rejected' AND json_extract(payload_json,'$.reason_code')='schema_invalid'")
 }
 
-// AC-4 through Engine.Submit: the strict single-pass decode (D-105) still refuses a number literal over 32 bytes,
+// AC-4 through Engine.Submit: the strict single-pass decode still refuses a number literal over 32 bytes,
 // so a 33-character cost is rejected as schema_invalid exactly as before. Exactly 32 characters is kept.
 func TestSubmitOverLongCost(t *testing.T) {
 	t.Run("33 characters", func(t *testing.T) {

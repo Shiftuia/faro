@@ -1,4 +1,4 @@
-// Package task implements faro's pure task, stage-run, and gate state machine (ADR-0001 §2, §5, §6, §9; ADR-0002 §3, §4).
+// Package task implements faro's pure task, stage-run, and gate state machine.
 package task
 
 import (
@@ -14,10 +14,10 @@ type Task struct {
 	EnqueueSeq contract.Seq
 }
 
-// Run holds one stage run record and the hostres history generation of its stored lease view.
+// Run holds one stage run record and the broker history generation of its stored capacity observation.
 type Run struct {
-	Record   contract.StageRunRecord
-	LeaseGen int
+	Record      contract.StageRunRecord
+	CapacityGen int
 }
 
 // State is the task aggregate: the task, all its stage runs in creation order, and all its gates in opening order.
@@ -34,7 +34,7 @@ type Env struct {
 	AgentSkillsCommit contract.GitSHA
 }
 
-// IDSource provides deterministic derived UUIDv7 values outside the pure core (ADR-0001 §2).
+// IDSource provides deterministic derived UUIDv7 values outside the pure core.
 type IDSource interface {
 	Next() contract.UUID
 }
@@ -57,10 +57,16 @@ type Command struct {
 	Payload any
 }
 
-// CloseRun directs the writer to close every open outbox command for a terminal stage run (G-1, FR-107).
+// CloseRun directs the writer to close every open outbox command for a terminal stage run.
 type CloseRun struct {
 	StageRunID         contract.UUID
 	ReportingCommandID *contract.UUID
+}
+
+// Escalate directs the writer to create the task an escalation links to the one
+// that just ended, in the same transaction.
+type Escalate struct {
+	Spec contract.TaskSpec
 }
 
 // Output is the complete deterministic result of Apply.
@@ -69,6 +75,7 @@ type Output struct {
 	Derived  []Derived
 	Commands []Command
 	CloseRun *CloseRun
+	Escalate *Escalate
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -79,14 +86,6 @@ func copyPtr[T any](p *T) *T {
 	}
 	v := *p
 	return &v
-}
-
-func copyIntPtr[P ~*int](p P) P {
-	if p == nil {
-		return nil
-	}
-	v := *p
-	return P(&v)
 }
 
 func cloneState(s State) State {
@@ -113,6 +112,8 @@ func cloneState(s State) State {
 func cloneTask(t Task) Task {
 	rec := t.Record
 	rec.ClosedAt = copyPtr(rec.ClosedAt)
+	rec.ParentTaskID = copyPtr(rec.ParentTaskID)
+	rec.RerunOfTaskID = copyPtr(rec.RerunOfTaskID)
 	rec.CurrentStage = copyPtr(rec.CurrentStage)
 	rec.Outcome = cloneOutcome(rec.Outcome)
 	rec.PendingIntent = copyPtr(rec.PendingIntent)
@@ -133,7 +134,20 @@ func cloneTaskSpec(spec contract.TaskSpec) contract.TaskSpec {
 		opts := contract.TaskSpecOptions{Web: copyPtr(spec.Options.Web)}
 		out.Options = &opts
 	}
+	out.ParentTaskID = copyPtr(spec.ParentTaskID)
+	out.RerunOfTaskID = copyPtr(spec.RerunOfTaskID)
+	out.Escalation = cloneEscalation(spec.Escalation)
 	return out
+}
+
+func cloneEscalation(in *contract.Escalation) *contract.Escalation {
+	if in == nil {
+		return nil
+	}
+	e := *in
+	e.LastResult.Body = contract.EscalationLastResultBody(cloneMap(map[string]any(e.LastResult.Body)))
+	e.LastResult.TreeSHA = copyPtr(e.LastResult.TreeSHA)
+	return &e
 }
 
 func cloneOutcome(o *contract.Outcome) *contract.Outcome {
@@ -154,9 +168,9 @@ func cloneRun(r Run) Run {
 	rec.EndedAt = copyPtr(rec.EndedAt)
 	rec.FailureClass = copyPtr(rec.FailureClass)
 	rec.FailureSignature = copyPtr(rec.FailureSignature)
-	rec.HostresLease = cloneHostresLeaseRef(rec.HostresLease)
+	rec.BrokerRef = cloneRef(rec.BrokerRef)
 	rec.Invocations = cloneInvocations(rec.Invocations)
-	rec.Lease = cloneHostresLease(rec.Lease)
+	rec.Capacity = cloneObservation(rec.Capacity)
 	rec.PromptSHA256 = copyPtr(rec.PromptSHA256)
 	rec.RepoLeaseFencingToken = copyPtr(rec.RepoLeaseFencingToken)
 	if rec.Result != nil {
@@ -179,7 +193,7 @@ func cloneRun(r Run) Run {
 	rec.Unit = copyPtr(rec.Unit)
 	rec.Usage = cloneUsage(rec.Usage)
 	rec.WorkspacePath = copyPtr(rec.WorkspacePath)
-	return Run{Record: rec, LeaseGen: r.LeaseGen}
+	return Run{Record: rec, CapacityGen: r.CapacityGen}
 }
 
 func cloneInvocations(in []contract.Invocation) []contract.Invocation {
@@ -217,57 +231,27 @@ func cloneUsageValue(u contract.Usage) contract.Usage {
 	return out
 }
 
-func cloneHostresLeaseRef(ref *contract.HostresLeaseRef) *contract.HostresLeaseRef {
+// cloneRef copies an optional broker reference, bytes included.
+func cloneRef(ref *contract.BrokerRef) *contract.BrokerRef {
 	if ref == nil {
 		return nil
 	}
-	out := *ref
-	out.Slice = copyPtr(ref.Slice)
-	return &out
+	return ptr(slices.Clone(*ref))
 }
 
-func cloneHostresLease(l *contract.HostresLease) *contract.HostresLease {
-	if l == nil {
+// sameRef compares two broker references byte for byte: faro reads no further.
+func sameRef(a, b contract.BrokerRef) bool { return slices.Equal(a, b) }
+
+func cloneObservation(o *contract.BrokerObservation) *contract.BrokerObservation {
+	if o == nil {
 		return nil
 	}
-	out := *l
-	out.EndReason = copyPtr(l.EndReason)
-	out.WaitedMs = copyIntPtr(l.WaitedMs)
-	out.WaitMsByReason = cloneWaitMsByReason(l.WaitMsByReason)
-	out.Usage = cloneHostresUsage(l.Usage)
+	out := *o
+	out.Ref = slices.Clone(o.Ref)
+	out.Reason = copyPtr(o.Reason)
+	out.Usage = copyPtr(o.Usage)
+	out.WaitedMs = copyPtr(o.WaitedMs)
 	return &out
-}
-
-func cloneHostresUsage(u contract.HostresUsage) contract.HostresUsage {
-	if u == nil {
-		return nil
-	}
-	out := *u
-	out.CPUPressureSomeUsec = copyIntPtr(u.CPUPressureSomeUsec)
-	out.CPUUsec = copyIntPtr(u.CPUUsec)
-	out.MemHighEvents = copyIntPtr(u.MemHighEvents)
-	out.MemMaxEvents = copyIntPtr(u.MemMaxEvents)
-	out.MemOomKills = copyIntPtr(u.MemOomKills)
-	out.MemPeakBytes = copyIntPtr(u.MemPeakBytes)
-	out.MemPressureSomeUsec = copyIntPtr(u.MemPressureSomeUsec)
-	return &out
-}
-
-func cloneWaitMsByReason(w contract.HostresWaitMsByReason) contract.HostresWaitMsByReason {
-	return contract.HostresWaitMsByReason{
-		ClassPaused:            copyPtr(w.ClassPaused),
-		CPUCapacity:            copyPtr(w.CPUCapacity),
-		DaemonRecovering:       copyPtr(w.DaemonRecovering),
-		EnforcementUnavailable: copyPtr(w.EnforcementUnavailable),
-		GPUHeld:                copyPtr(w.GPUHeld),
-		GPULockDelay:           copyPtr(w.GPULockDelay),
-		GrantPreparing:         copyPtr(w.GrantPreparing),
-		InteractiveTenantLimit: copyPtr(w.InteractiveTenantLimit),
-		MemCapacity:            copyPtr(w.MemCapacity),
-		MemLiveFloor:           copyPtr(w.MemLiveFloor),
-		ReservedForEarlier:     copyPtr(w.ReservedForEarlier),
-		Unknown:                copyPtr(w.Unknown),
-	}
 }
 
 func cloneGate(g contract.GateRecord) contract.GateRecord {

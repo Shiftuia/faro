@@ -2,13 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/config.v1",
   "title": "faro daemon config (decoded ~/.config/faro/config.toml)",
-  "description": "Unknown keys or type errors fail load and the process does not start (FR-75). Every subprocess and network call takes its timeout from here (NFR-15). No hostres endpoint → load fails. Held in memory and recorded whole by config.applied. Ф3 routing: one claude account, no quota pools (Q13).",
+  "description": "Unknown keys or type errors fail load and the process does not start. Every subprocess and network call takes its timeout from here. broker selects the resource broker adapter; hostres without its settings block fails load. Held in memory and recorded whole by config.applied. Ф3 routing: one subscription account, no quota pools.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "config_version",
     "server",
-    "hostres",
+    "broker",
     "limits",
     "timeouts",
     "retry",
@@ -26,6 +26,14 @@
   "properties": {
     "config_version": {
       "const": 1
+    },
+    "broker": {
+      "enum": [
+        "hostres",
+        "none",
+        "fake"
+      ],
+      "description": "The resource broker behind faro's broker port. none holds every request at once and needs no settings; fake is a second in-process broker for tests."
     },
     "server": {
       "type": "object",
@@ -46,7 +54,7 @@
         },
         "state_dir": {
           "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "0700: the hostres sessions file."
+          "description": "0700: daemon state, including the broker adapter's session file."
         },
         "run_root": {
           "$ref": "common.v1.json#/$defs/abs_path",
@@ -58,7 +66,7 @@
         },
         "temp_root": {
           "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "Short on-disk path; TMPDIR=<temp_root>/t<8 hex> (ADR-0004 §9)."
+          "description": "Short on-disk path; TMPDIR=<temp_root>/t<8 hex>."
         },
         "unix_socket": {
           "$ref": "common.v1.json#/$defs/abs_path"
@@ -92,7 +100,7 @@
         },
         "lock_file": {
           "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "Exclusive lock; a second writer fails to start (NFR-9)."
+          "description": "Exclusive lock; a second writer fails to start."
         }
       }
     },
@@ -119,7 +127,7 @@
         },
         "sessions_file": {
           "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "0600, temp + rename + fsync: {current, retiring[]} sessions with secrets (G-2, ADR-0001 §9)."
+          "description": "0600, temp + rename + fsync: {current, retiring[]} sessions with secrets."
         },
         "session_ttl_s": {
           "type": "integer",
@@ -270,7 +278,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 5,
-          "description": "stalled|lost|spawn_error|lease_lost; default 2."
+          "description": "stalled|lost|spawn_error|capacity_lost; default 2."
         }
       }
     },
@@ -416,7 +424,7 @@
               }
             }
           },
-          "description": "Most specific row wins; the */*/* row must exist (FR-31)."
+          "description": "Most specific row wins; the */*/* row must exist."
         }
       }
     },
@@ -500,9 +508,37 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
+        "allowed_actors",
         "deadline_s"
       ],
       "properties": {
+        "allowed_actors": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "decision",
+            "failure"
+          ],
+          "properties": {
+            "decision": {
+              "type": "array",
+              "items": {
+                "$ref": "common.v1.json#/$defs/actor_name"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "failure": {
+              "type": "array",
+              "items": {
+                "$ref": "common.v1.json#/$defs/actor_name"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "description": "The human actors who may answer a gate of each kind; a gate keeps the list it opened with."
+        },
         "deadline_s": {
           "type": "object",
           "additionalProperties": false,
@@ -548,7 +584,7 @@
           "type": "integer",
           "minimum": 3600,
           "maximum": 9223372036854775807,
-          "description": "Default 86400 (FR-82)."
+          "description": "Default 86400."
         },
         "backup_dir": {
           "$ref": "common.v1.json#/$defs/abs_path"
@@ -575,7 +611,7 @@
           "description": "Raw stdout/stderr; manifests are never deleted."
         }
       },
-      "description": "The next scheduled gc or backup is due `*_every_s` after `command.finished.ts` of the previous scheduled run_maintenance of that kind (ADR-0001 §3, ADR-0006 H-6); no timer rows."
+      "description": "The next scheduled gc or backup is due `*_every_s` after `command.finished.ts` of the previous scheduled run_maintenance of that kind; no timer rows."
     },
     "observability": {
       "type": "object",
@@ -613,6 +649,25 @@
       }
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "broker": {
+            "const": "hostres"
+          }
+        },
+        "required": [
+          "broker"
+        ]
+      },
+      "then": {
+        "required": [
+          "hostres"
+        ]
+      }
+    }
+  ],
   "$defs": {
     "account": {
       "type": "object",
@@ -633,7 +688,7 @@
         },
         "credential_home": {
           "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "The account home the CLI runs with (CLAUDE_CONFIG_DIR); never a per-run dir."
+          "description": "The account home the CLI runs with; never a per-run dir."
         },
         "max_concurrent": {
           "type": "integer",
@@ -681,7 +736,7 @@
           "uniqueItems": true
         }
       },
-      "description": "`[roles.<id>]` (Q8): facts agent-skills role.yaml lacks (ADR-0001 §8). A role without an entry cannot be used."
+      "description": "`[roles.<id>]`: facts agent-skills role.yaml lacks. A role without an entry cannot be used."
     }
   },
   "x-faro-loader-rules": [

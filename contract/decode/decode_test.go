@@ -481,7 +481,7 @@ func TestConcurrentDecode(t *testing.T) {
 	wg.Wait()
 }
 
-func TestDefaultsAndLimitsAndHostresLeaseRequest(t *testing.T) {
+func TestDefaultsAndLimits(t *testing.T) {
 	// Schema default: task-spec.v1 reject_if_paused defaults to false when absent.
 	ts := `{"schema":"faro.task-spec.v1","idempotency_key":"k1","title":"t","brief_md":"b","work_type":"research","acceptance":[{"n":1,"text":"ok"}],"repos":[],"priority_class":"p2","tier":"M"}`
 	v, err := Decode("faro/task-spec.v1", []byte(ts))
@@ -517,32 +517,6 @@ func TestDefaultsAndLimitsAndHostresLeaseRequest(t *testing.T) {
 		raw, _ := json.Marshal(badCfg)
 		if _, err := Decode("faro/config.v1", raw); err == nil {
 			t.Errorf("config decoder accepted invalid endpoint %q", badEndpoint)
-		}
-	}
-
-	// Hostres lease request (R1-3): explicit wait_timeout_s: null required, marshaled explicitly,
-	// and omission or integer rejected.
-	const explicitNullBody = `{"request_id":"req-1","class":"work","cpu_tokens":1,"mem_mib":1024,"gpu":"none","wait_timeout_s":null}`
-	lr, err := Decode("faro/common.v1#/$defs/hostres_lease_request", []byte(explicitNullBody))
-	if err != nil {
-		t.Fatalf("hostres_lease_request rejected valid %s: %v", explicitNullBody, err)
-	}
-	out, err := json.Marshal(lr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(out), `"wait_timeout_s":null`) {
-		t.Errorf("marshaled hostres_lease_request omitted explicit null wait_timeout_s: %s", out)
-	}
-	if _, err := Decode("faro/common.v1#/$defs/hostres_lease_request", out); err != nil {
-		t.Errorf("hostres_lease_request rejected its own marshaled output %s: %v", out, err)
-	}
-	for _, bad := range []string{
-		`{"request_id":"req-1","class":"work","cpu_tokens":1,"mem_mib":1024,"gpu":"none"}`,
-		`{"request_id":"req-1","class":"work","cpu_tokens":1,"mem_mib":1024,"gpu":"none","wait_timeout_s":0}`,
-	} {
-		if _, err := Decode("faro/common.v1#/$defs/hostres_lease_request", []byte(bad)); err == nil {
-			t.Errorf("hostres_lease_request accepted invalid %s", bad)
 		}
 	}
 

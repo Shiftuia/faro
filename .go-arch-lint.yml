@@ -3,12 +3,14 @@ workdir: .
 
 exclude:
   - acceptance
+  # Test-only: the package-graph test and its deliberately invalid fixture module.
+  - tools/archcheck
 
 vendors:
-  hostresTypes:
-    in: github.com/Shiftuia/hostres/contractv1/types
   jsonschema:
     in: github.com/santhosh-tekuri/jsonschema/v6
+  hostresContract:
+    in: github.com/Shiftuia/hostres/contractv1
   goose:
     in: github.com/pressly/goose/v3
   toml:
@@ -23,6 +25,8 @@ components:
     in: contract/decode
   contracts:
     in: contracts
+  broker:
+    in: broker
   coreGraph:
     in: core/graph
   coreTask:
@@ -39,8 +43,14 @@ components:
     in: api
   dispatch:
     in: dispatch
+  worker:
+    in: worker
+  cmdFaro:
+    in: cmd/faro
   worktype:
     in: worktype
+  adapterHostres:
+    in: adapters/hostres
   dbMigrations:
     in: db
   storeSqlcgen:
@@ -53,17 +63,19 @@ components:
     in: roles
   contractgen:
     in: internal/contractgen
+  doccheck:
+    in: tools/doccheck
 
 deps:
-  contract:
-    canUse:
-      - hostresTypes
   contractDecode:
     mayDependOn:
       - contract
       - contracts
     canUse:
       - jsonschema
+  broker:
+    mayDependOn:
+      - contract
   coreGraph:
     mayDependOn:
       - contract
@@ -83,8 +95,13 @@ deps:
   notify:
     mayDependOn:
       - contract
+  # The composition root injects the writer into the adapter and the adapter into
+  # the writer, each behind a port of broker. Deep scan reads such an injection as
+  # an edge between the two, so it is off for both; their imports stay checked.
   engine:
+    deepScan: false
     mayDependOn:
+      - broker
       - contract
       - contractDecode
       - coreGraph
@@ -103,6 +120,27 @@ deps:
     mayDependOn:
       - contract
       - store
+  adapterHostres:
+    deepScan: false
+    mayDependOn:
+      - broker
+      - config
+      - contract
+    canUse:
+      - hostresContract
+  worker:
+    mayDependOn:
+      - broker
+      - contract
+      - contractDecode
+  cmdFaro:
+    mayDependOn:
+      - adapterHostres
+      - broker
+      - contract
+      - dispatch
+      - engine
+      - worker
   worktype:
     mayDependOn:
       - contract
@@ -125,5 +163,8 @@ deps:
   roles:
     mayDependOn:
       - contract
+    canUse:
+      - yaml
+  doccheck:
     canUse:
       - yaml

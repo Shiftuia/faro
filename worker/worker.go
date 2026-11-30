@@ -1,0 +1,308 @@
+// Package worker carries one stage run on its host: it prepares the run's files,
+// starts its unit once the broker holds its capacity, recovers what an earlier
+// attempt left, stops it, and reports its start and end from what the run
+// directory holds. It reads no config and no database: the job carries its
+// inputs, and State is the engine's answer about the run.
+package worker
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/Shiftuia/faro/broker"
+	"github.com/Shiftuia/faro/contract"
+)
+
+const (
+	// pollInterval bounds how late the worker sees a change of its run or unit.
+	pollInterval = time.Second
+	// maxDelay caps the backoff of a report that cannot be recorded.
+	maxDelay = 30 * time.Second
+)
+
+// State is what the worker reads and reports; the engine provides it.
+type State interface {
+	// BrokerRun is the run's capacity as faro durably knows it.
+	BrokerRun(ctx context.Context, run contract.UUID) (broker.Run, error)
+	// StageRun is the run's read model.
+	StageRun(ctx context.Context, run contract.UUID) (contract.StageRunRecord, error)
+	// Submit applies one report. It returns nil for a report the engine records
+	// as rejected too, and an error, with nothing recorded, for a failed end that
+	// a capacity loss has overtaken.
+	Submit(ctx context.Context, report contract.EventRecord) error
+	// SubmitRecovery applies a start and an end report in one transaction, or
+	// neither: a rejection of either is an error.
+	SubmitRecovery(ctx context.Context, started, ended contract.EventRecord) error
+	// NothingPrepared says that a stopping run has nothing prepared and never
+	// will, so its capacity can be given back with no start recorded.
+	NothingPrepared(ctx context.Context, run contract.UUID) error
+	// EndedRuns are the runs that are over and had a start_job.
+	EndedRuns(ctx context.Context) ([]contract.UUID, error)
+	RaiseAlert(ctx context.Context, kind contract.AlertKind, subject string) error
+	ClearAlert(ctx context.Context, kind contract.AlertKind, subject string) error
+}
+
+// UnitSpec is the transient unit of one stage run.
+type UnitSpec struct {
+	Name   string
+	Launch broker.Launch
+	// StopGrace is how long a stopped unit may take before it is killed.
+	StopGrace time.Duration
+	// RuntimeMax is the backstop after which the unit is ended whatever it does.
+	RuntimeMax time.Duration
+}
+
+// UnitJob is a job the service manager has not finished. Kind is the manager's
+// job type; the worker cancels every kind but a stop.
+type UnitJob struct {
+	ID   int
+	Unit string
+	Kind string
+}
+
+// UnitJobStop is the job kind that stops a unit.
+const UnitJobStop = "stop"
+
+// The states of a unit. A unit on its way up or down is active, and one the
+// service manager does not know is absent.
+const (
+	UnitActive   = "active"
+	UnitInactive = "inactive"
+	UnitFailed   = "failed"
+	UnitAbsent   = "absent"
+)
+
+// Unit is one view of a unit.
+type Unit struct {
+	State string
+	// Process is the unit's main process while it is active, nil when unknown.
+	Process *contract.EventPayloadStageRunStartedProcess
+	// ExitCode is the status of a unit that ran and ended, nil when unknown.
+	ExitCode *int
+	// TimedOut marks a unit its runtime backstop ended.
+	TimedOut bool
+}
+
+// Systemd is the worker's port to the service manager. An implementation bounds
+// every call by its configured timeout. An error of StartTransientUnit says
+// nothing about whether the unit was or will be started, but a later ListJobs or
+// GetUnit answer reflects every submission sent before it, one of an earlier
+// daemon included.
+type Systemd interface {
+	StartTransientUnit(ctx context.Context, spec UnitSpec) error
+	ListJobs(ctx context.Context) ([]UnitJob, error)
+	GetUnit(ctx context.Context, name string) (Unit, error)
+	CancelJob(ctx context.Context, id int) error
+	StopUnit(ctx context.Context, name string) error
+}
+
+// Invocation is one CLI process to run for a job.
+type Invocation struct {
+	Job   contract.Job
+	Env   map[string]string
+	Stdin []byte
+}
+
+// InvocationResult is what a finished CLI process left. Result and Failure come
+// from the typed terminal event; at most one is set.
+type InvocationResult struct {
+	Stdout        []byte
+	Stderr        []byte
+	ExitCode      int
+	TerminalEvent bool
+	Usage         contract.Usage
+	ModelReported *contract.Key
+	Result        *contract.EventPayloadStageRunEndedResult
+	Failure       *contract.EventPayloadStageRunEndedFailure
+}
+
+// Process is the worker's port to the processes inside a unit.
+type Process interface {
+	// Identity names the calling process.
+	Identity() (contract.EventPayloadStageRunStartedProcess, error)
+	// Run runs one CLI process to its end. An error means there is no result of
+	// the process to record.
+	Run(ctx context.Context, invocation Invocation) (InvocationResult, error)
+}
+
+// Dependencies are the ports of a worker. All are required, but Exec uses only
+// Process and Now.
+type Dependencies struct {
+	State    State
+	Systemd  Systemd
+	Launcher broker.Launcher
+	Process  Process
+	// Instructions resolves the pinned role and stage text of an agent job.
+	Instructions func(ctx context.Context, job contract.Job) (role, stage string, err error)
+	// Checkout puts the job's repo checkout at its workspace path. The directory
+	// is there, holding the run's owner file, which stays. The call is repeated
+	// until a Prepare completes, so it accepts what an earlier one left.
+	Checkout func(ctx context.Context, job contract.Job) error
+	Now      func() time.Time
+	// Revision is the faro build recorded in manifests.
+	Revision contract.GitSHA
+	// Executable is the faro binary a unit runs.
+	Executable string
+}
+
+// Worker executes job commands on this host.
+type Worker struct {
+	deps Dependencies
+
+	mu     sync.Mutex
+	fences map[contract.UUID]*fence
+}
+
+// New returns a worker over its ports.
+func New(deps Dependencies) *Worker {
+	return &Worker{deps: deps, fences: map[contract.UUID]*fence{}}
+}
+
+// Handle carries one claimed attempt of a start_job or stop_job until its run is
+// over, the command no longer applies, or ctx ends. The caller cancels the ctx
+// of a run's start when it dispatches the run's stop.
+func (w *Worker) Handle(ctx context.Context, cmd contract.CommandRecord, attempt int64) error {
+	switch cmd.Kind {
+	case contract.CommandKindStartJob, contract.CommandKindStopJob:
+	case contract.CommandKindRunMaintenance, contract.CommandKindSendNotification:
+		return errors.New("worker: not a job command: " + string(cmd.Kind))
+	default:
+		return errors.New("worker: unknown command kind " + string(cmd.Kind))
+	}
+	if cmd.StageRunID == nil || cmd.TaskID == nil {
+		return errors.New("worker: command " + string(cmd.ID) + " names no stage run")
+	}
+	fenced, leave := w.enter(*cmd.StageRunID)
+	defer leave()
+	h := &handling{w: w, cmd: cmd, attempt: attempt, run: *cmd.StageRunID, fence: fenced}
+	if cmd.Kind == contract.CommandKindStartJob {
+		return h.start(ctx)
+	}
+	return h.stop(ctx)
+}
+
+// handling is one command attempt being carried out.
+type handling struct {
+	w       *Worker
+	cmd     contract.CommandRecord
+	attempt int64
+	run     contract.UUID
+	fence   *fence
+
+	// probed marks that a probe succeeded, which closes an alert an earlier
+	// attempt may have left, and alerted that the latest probe failed.
+	probed  bool
+	alerted bool
+	// refused is when the unit was first seen refused for a reservation that was
+	// still observed as held.
+	refused time.Time
+}
+
+// view is the run as the engine knows it now.
+type view struct {
+	record contract.StageRunRecord
+	run    broker.Run
+}
+
+func (h *handling) view(ctx context.Context) (view, error) {
+	run, err := h.w.deps.State.BrokerRun(ctx, h.run)
+	if err != nil {
+		return view{}, err
+	}
+	// Read second: a record is never older than the capacity read beside it.
+	record, err := h.w.deps.State.StageRun(ctx, h.run)
+	if err != nil {
+		return view{}, err
+	}
+	return view{record: record, run: run}, nil
+}
+
+// over reports whether the run has ended. An unknown state is an error.
+func (v view) over() (bool, error) {
+	switch v.record.State {
+	case contract.StageRunStateSucceeded, contract.StageRunStateFailed, contract.StageRunStateStopped:
+		return true, nil
+	case contract.StageRunStateStarting, contract.StageRunStateRunning, contract.StageRunStateStopping:
+		return false, nil
+	case contract.StageRunStateWaiting:
+		return false, errors.New("worker: a job command names a waiting run " + string(v.record.ID))
+	default:
+		return false, errors.New("worker: unknown run state " + string(v.record.State))
+	}
+}
+
+// resolved reports whether the broker has answered the run's request, if one was
+// made: its reference, or the lack of one, can be reported.
+func (v view) resolved() bool { return v.run.Capacity != nil || !v.run.Pending }
+
+// released reports that the run neither holds nor awaits capacity.
+func (v view) released() (bool, error) {
+	if !v.resolved() || v.run.Capacity == nil {
+		return v.resolved(), nil
+	}
+	switch v.run.Capacity.Status {
+	case contract.BrokerStatusWaiting, contract.BrokerStatusHeld:
+		return false, nil
+	case contract.BrokerStatusLost, contract.BrokerStatusEnded:
+		return true, nil
+	default:
+		return false, errors.New("worker: unknown broker status " + string(v.run.Capacity.Status))
+	}
+}
+
+// fence is the spawn mutex of one run: it orders the check and submission of the
+// run's unit against the run's stop.
+type fence struct {
+	// turn is a mutex that a cancelled caller can give up on.
+	turn    chan struct{}
+	stopped bool
+	users   int
+}
+
+func (w *Worker) enter(run contract.UUID) (*fence, func()) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	f := w.fences[run]
+	if f == nil {
+		f = &fence{turn: make(chan struct{}, 1)}
+		w.fences[run] = f
+	}
+	f.users++
+	return f, func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if f.users--; f.users == 0 {
+			delete(w.fences, run)
+		}
+	}
+}
+
+func (f *fence) lock(ctx context.Context) (unlock func(), err error) {
+	select {
+	case f.turn <- struct{}{}:
+		return func() { <-f.turn }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// pause sleeps for d; it fails only when ctx ends.
+func pause(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+	return ctx.Err()
+}
+
+// warn logs a failure the worker goes on from; ending ctx is not one.
+func (h *handling) warn(ctx context.Context, code string, err error) {
+	if ctx.Err() == nil {
+		slog.WarnContext(ctx, code, "stage_run_id", string(h.run), "command_id", string(h.cmd.ID), "error", err.Error())
+	}
+}

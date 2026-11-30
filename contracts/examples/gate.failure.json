@@ -15,7 +15,7 @@
     ],
     "default_option": "cancel",
     "deadline": "2026-11-27T10:00:00Z",
-    "allowed_actors": ["dima", "randy"],
+    "allowed_actors": ["maintainer", "reviewer"],
     "opened_at": "2026-11-26T10:00:00Z",
     "answer": null,
     "closed_at": null,

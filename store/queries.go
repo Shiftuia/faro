@@ -13,21 +13,21 @@ type DBTX = sqlcgen.DBTX
 // Parameter types of the queries that take a struct. Optional filters are
 // nullable: the zero value means "no filter".
 type (
-	AdvanceHostresCursorParams      = sqlcgen.AdvanceHostresCursorParams
-	CloseRunCommandsParams          = sqlcgen.CloseRunCommandsParams
-	CommandResultSeenParams         = sqlcgen.CommandResultSeenParams
-	EventByIdempotencyKeyParams     = sqlcgen.EventByIdempotencyKeyParams
-	EventsSinceParams               = sqlcgen.EventsSinceParams
-	InitHostresCursorParams         = sqlcgen.InitHostresCursorParams
-	ListTasksParams                 = sqlcgen.ListTasksParams
-	MarkHostresRescanCompleteParams = sqlcgen.MarkHostresRescanCompleteParams
-	ResetHostresHistoryParams       = sqlcgen.ResetHostresHistoryParams
-	TaskByIdempotencyKeyParams      = sqlcgen.TaskByIdempotencyKeyParams
-	UpdateStageRunLeaseParams       = sqlcgen.UpdateStageRunLeaseParams
+	AdvanceBrokerCursorParams      = sqlcgen.AdvanceBrokerCursorParams
+	CloseRunCommandsParams         = sqlcgen.CloseRunCommandsParams
+	CommandResultSeenParams        = sqlcgen.CommandResultSeenParams
+	EventByIdempotencyKeyParams    = sqlcgen.EventByIdempotencyKeyParams
+	EventsSinceParams              = sqlcgen.EventsSinceParams
+	InitBrokerCursorParams         = sqlcgen.InitBrokerCursorParams
+	ListTasksParams                = sqlcgen.ListTasksParams
+	MarkBrokerRescanCompleteParams = sqlcgen.MarkBrokerRescanCompleteParams
+	ResetBrokerHistoryParams       = sqlcgen.ResetBrokerHistoryParams
+	TaskByIdempotencyKeyParams     = sqlcgen.TaskByIdempotencyKeyParams
+	UpdateStageRunCapacityParams   = sqlcgen.UpdateStageRunCapacityParams
 )
 
 // Queries exposes all sqlc-bound queries while enforcing CanonicalTS on every
-// timestamp-bearing query boundary (D-116). The generated handle stays private
+// timestamp-bearing query boundary. The generated handle stays private
 // so no caller can reach a query around that boundary; bind a transaction with
 // New(tx).
 type Queries struct {
@@ -86,7 +86,7 @@ func (q *Queries) ClaimCommandAttempt(ctx context.Context, id string, seenAttemp
 	})
 }
 
-// HealthCounts returns event, due-outbox, and 24h imported-hostres-warning counts.
+// HealthCounts returns event, due-outbox, and 24h imported-broker-warning counts.
 func (q *Queries) HealthCounts(ctx context.Context, now, dayAgo string) (sqlcgen.HealthCountsRow, error) {
 	nowTS, dayTS, err := canonicalRange(now, dayAgo)
 	if err != nil {
@@ -107,7 +107,7 @@ func (q *Queries) InsightCost(ctx context.Context, from, to string) ([]sqlcgen.I
 	return q.gen.InsightCost(ctx, sqlcgen.InsightCostParams{FromTs: f, ToTs: t})
 }
 
-// InsightRunTimes returns run durations and hostres waits for runs ended within [from, to].
+// InsightRunTimes returns run durations and broker waits for runs ended within [from, to].
 func (q *Queries) InsightRunTimes(ctx context.Context, from, to string) ([]sqlcgen.InsightRunTimesRow, error) {
 	f, t, err := canonicalRange(from, to)
 	if err != nil {
@@ -144,44 +144,44 @@ func (q *Queries) CloseRunCommands(ctx context.Context, arg CloseRunCommandsPara
 	return q.gen.CloseRunCommands(ctx, arg)
 }
 
-// InitHostresCursor inserts the initial hostres cursor row using canonical updated_at.
-func (q *Queries) InitHostresCursor(ctx context.Context, arg InitHostresCursorParams) error {
+// InitBrokerCursor inserts the initial broker cursor row using canonical updated_at.
+func (q *Queries) InitBrokerCursor(ctx context.Context, arg InitBrokerCursorParams) error {
 	ts, err := CanonicalTS(arg.Now)
 	if err != nil {
 		return err
 	}
 	arg.Now = ts
-	return q.gen.InitHostresCursor(ctx, arg)
+	return q.gen.InitBrokerCursor(ctx, arg)
 }
 
-// AdvanceHostresCursor advances a fenced hostres cursor using canonical updated_at.
-func (q *Queries) AdvanceHostresCursor(ctx context.Context, arg AdvanceHostresCursorParams) (int64, error) {
+// AdvanceBrokerCursor advances a fenced broker cursor using canonical updated_at.
+func (q *Queries) AdvanceBrokerCursor(ctx context.Context, arg AdvanceBrokerCursorParams) (int64, error) {
 	ts, err := CanonicalTS(arg.Now)
 	if err != nil {
 		return 0, err
 	}
 	arg.Now = ts
-	return q.gen.AdvanceHostresCursor(ctx, arg)
+	return q.gen.AdvanceBrokerCursor(ctx, arg)
 }
 
-// ResetHostresHistory performs a fenced hostres history reset using canonical updated_at.
-func (q *Queries) ResetHostresHistory(ctx context.Context, arg ResetHostresHistoryParams) (int64, error) {
+// ResetBrokerHistory performs a fenced broker history reset using canonical updated_at.
+func (q *Queries) ResetBrokerHistory(ctx context.Context, arg ResetBrokerHistoryParams) (int64, error) {
 	ts, err := CanonicalTS(arg.Now)
 	if err != nil {
 		return 0, err
 	}
 	arg.Now = ts
-	return q.gen.ResetHostresHistory(ctx, arg)
+	return q.gen.ResetBrokerHistory(ctx, arg)
 }
 
-// MarkHostresRescanComplete clears rescan_needed using canonical updated_at.
-func (q *Queries) MarkHostresRescanComplete(ctx context.Context, arg MarkHostresRescanCompleteParams) (int64, error) {
+// MarkBrokerRescanComplete clears rescan_needed using canonical updated_at.
+func (q *Queries) MarkBrokerRescanComplete(ctx context.Context, arg MarkBrokerRescanCompleteParams) (int64, error) {
 	ts, err := CanonicalTS(arg.Now)
 	if err != nil {
 		return 0, err
 	}
 	arg.Now = ts
-	return q.gen.MarkHostresRescanComplete(ctx, arg)
+	return q.gen.MarkBrokerRescanComplete(ctx, arg)
 }
 
 // QueuedTasks returns claim candidates in base order.
@@ -209,19 +209,19 @@ func (q *Queries) OpenMaintenance(ctx context.Context) ([]sqlcgen.OpenMaintenanc
 	return q.gen.OpenMaintenance(ctx)
 }
 
-// UpdateStageRunLease persists a run's accepted lease projection.
-func (q *Queries) UpdateStageRunLease(ctx context.Context, arg UpdateStageRunLeaseParams) (int64, error) {
-	return q.gen.UpdateStageRunLease(ctx, arg)
+// UpdateStageRunCapacity persists a run's accepted capacity observation.
+func (q *Queries) UpdateStageRunCapacity(ctx context.Context, arg UpdateStageRunCapacityParams) (int64, error) {
+	return q.gen.UpdateStageRunCapacity(ctx, arg)
 }
 
-// OpenLeases returns recorded leases that are still open.
-func (q *Queries) OpenLeases(ctx context.Context) ([]sqlcgen.OpenLeasesRow, error) {
-	return q.gen.OpenLeases(ctx)
+// OpenBrokerRuns returns the runs whose broker reference may still change.
+func (q *Queries) OpenBrokerRuns(ctx context.Context) ([]string, error) {
+	return q.gen.OpenBrokerRuns(ctx)
 }
 
-// HostresCursor returns the cursor row of a host.
-func (q *Queries) HostresCursor(ctx context.Context, hostID string) (sqlcgen.HostresCursorRow, error) {
-	return q.gen.HostresCursor(ctx, hostID)
+// BrokerCursor returns the cursor row of a host.
+func (q *Queries) BrokerCursor(ctx context.Context, hostID string) (sqlcgen.BrokerCursorRow, error) {
+	return q.gen.BrokerCursor(ctx, hostID)
 }
 
 // TaskByIdempotencyKey finds the task of an original submission.

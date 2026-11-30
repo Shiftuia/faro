@@ -28,6 +28,8 @@ const (
 type writer struct {
 	e *Engine
 	q *store.Queries
+	// runEnded marks that the transaction ended a stage run.
+	runEnded bool
 }
 
 func (e *Engine) writer(db store.DBTX) *writer { return &writer{e: e, q: store.New(db)} }
@@ -105,6 +107,8 @@ func (w *writer) loadTask(ctx context.Context, id string) (aggregate, error) {
 		State:                  contract.TaskState(row.State),
 		EffectivePriorityClass: contract.PriorityClass(row.PriorityClass),
 		CurrentStage:           optional[contract.Key](row.CurrentStage),
+		ParentTaskID:           optional[contract.UUID](row.ParentTaskID),
+		RerunOfTaskID:          optional[contract.UUID](row.RerunOfTaskID),
 		PendingIntent:          optional[contract.PendingIntent](row.PendingIntent),
 		CreatedAt:              contract.Timestamp(row.CreatedAt),
 		UpdatedAt:              contract.Timestamp(row.UpdatedAt),
@@ -188,21 +192,20 @@ func (w *writer) loadRuns(ctx context.Context, taskID string) ([]task.Run, error
 				Source:    contract.RouteSource(r.RouteSource.String),
 			}
 		}
-		if r.HostresLeaseID.Valid && r.HostresLeaseSeq.Valid {
-			rec.HostresLease = &contract.HostresLeaseRef{
-				LeaseID:   contract.UUID(r.HostresLeaseID.String),
-				SessionID: contract.UUID(r.HostresSessionID.String),
-				RequestID: r.HostresRequestID.String,
-				Seq:       contract.Seq(r.HostresLeaseSeq.Int64),
-				Slice:     optional[string](r.HostresSlice),
-			}
+		capacity, err := storedObservation(r.BrokerRef, r.BrokerStatus, r.BrokerReason, r.BrokerVersion,
+			r.BrokerSettled, r.BrokerWaitedMs, r.BrokerUsage)
+		if err != nil {
+			return nil, fmt.Errorf("engine: capacity of run %s: %w", r.ID, err)
 		}
-		if r.LeaseJson.Valid {
-			lease, err := decodeStored[contract.HostresLease]("faro/common.v1#/$defs/hostres_lease", []byte(r.LeaseJson.String))
+		rec.Capacity = capacity
+		// Before the start report the reference is the adapter's own business; the
+		// report records it on the run.
+		if r.StartedAt.Valid && r.BrokerRef.Valid {
+			ref, err := storedRef(r.BrokerRef.String)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("engine: capacity of run %s: %w", r.ID, err)
 			}
-			rec.Lease = &lease
+			rec.BrokerRef = &ref
 		}
 		if r.TranscriptPath.Valid {
 			rec.Transcript = &contract.TranscriptRef{
@@ -251,7 +254,7 @@ func (w *writer) loadRuns(ctx context.Context, taskID string) ([]task.Run, error
 			}
 			rec.Invocations = append(rec.Invocations, inv)
 		}
-		runs = append(runs, task.Run{Record: rec, LeaseGen: int(r.LeaseGen.Int64)})
+		runs = append(runs, task.Run{Record: rec, CapacityGen: int(r.BrokerGeneration.Int64)})
 	}
 	return runs, nil
 }
@@ -281,11 +284,8 @@ func (w *writer) loadGates(ctx context.Context, taskID string) ([]contract.GateR
 		if err := json.Unmarshal([]byte(g.ContextJson), &gate.Context); err != nil {
 			return nil, fmt.Errorf("engine: gate %s context: %w", g.ID, err)
 		}
-		if g.AllowDima == 1 {
-			gate.AllowedActors = append(gate.AllowedActors, contract.GateRecordAllowedActorsElemDima)
-		}
-		if g.AllowRandy == 1 {
-			gate.AllowedActors = append(gate.AllowedActors, contract.GateRecordAllowedActorsElemRandy)
+		if err := json.Unmarshal([]byte(g.AllowedActorsJson), &gate.AllowedActors); err != nil {
+			return nil, fmt.Errorf("engine: gate %s actors: %w", g.ID, err)
 		}
 		if g.AnswerOption.Valid {
 			answer, err := w.loadAnswer(ctx, g.AnswerEventID.String)
@@ -436,6 +436,11 @@ func queueRun(agg aggregate, row store.ActiveStageRunsRow) (queue.Run, error) {
 		Route:      rec.Route,
 		RetryAfter: rec.RetryAfter,
 		RepoID:     contract.Key(row.RepoLeaseRepoID.String),
+
+		RequestPending: row.BrokerPending == 1,
+	}
+	if rec.Capacity != nil {
+		run.Capacity = &rec.Capacity.Status
 	}
 	switch rec.Kind {
 	case contract.StageKindExecute:

@@ -48,17 +48,17 @@ func requireNotification(t *testing.T, cmds []contract.CommandRecord, in contrac
 	return n
 }
 
-// AC-12 / FR-68. The imported event is already a writer record. The same
+// AC-12. The imported event is already a writer record. The same
 // otherwise-notifiable input produces no command when Discord is disabled.
 func TestFR68NotificationInputs(t *testing.T) {
 	cfg := snapshot(t).Config
-	imported := example[contract.EventRecord](t, "event.hostres-event-imported")
+	imported := example[contract.EventRecord](t, "event.broker-event-imported")
 	for _, target := range []string{cfg.Notify.Discord.DefaultTarget, ""} {
 		cmds := notify.For(imported, nil, target, (&ids{50000}).Next)
 		if target == "" {
 			equal(t, "disabled notifications", len(cmds), 0)
 		} else {
-			requireNotification(t, cmds, imported, "hostres_event", imported.ID, target)
+			requireNotification(t, cmds, imported, "broker_event", imported.ID, target)
 		}
 	}
 	in := switchSet(490, at(49), "pause", ptr(1), nil)
@@ -68,13 +68,13 @@ func TestFR68NotificationInputs(t *testing.T) {
 	equal(t, "operator switch notifications", len(notifications(t, in, out.Derived, cfg, source)), 0)
 }
 
-// AC-12 / FR-68 / FR-81. Preserve other open alerts on every transition.
+// AC-12. Preserve other open alerts on every transition.
 func TestFR68AlertLifecycle(t *testing.T) {
 	cfg := snapshot(t).Config
 	cfg.Notify.Discord.DefaultTarget = "ops"
 	other := contract.EventPayloadAlertRaised{AlertID: id(2), Kind: "disk_low", Severity: "warning", Subject: "data"}
 	state := ops.State{Alerts: map[contract.UUID]contract.EventPayloadAlertRaised{other.AlertID: other}}
-	alert := contract.EventPayloadAlertRaised{AlertID: id(1), Kind: "hostres_unreachable", Severity: "alert", Subject: "hostres"}
+	alert := contract.EventPayloadAlertRaised{AlertID: id(1), Kind: "broker_unreachable", Severity: "alert", Subject: "capacity-service"}
 	duplicate := alert
 	duplicate.AlertID = id(3)
 	clearAlert := contract.EventPayloadAlertCleared{AlertID: alert.AlertID}
@@ -120,13 +120,13 @@ func TestFR68AlertLifecycle(t *testing.T) {
 	}
 }
 
-// AC-12 / FR-27 / FR-68. Replaying the input gives notify.For the real
+// AC-12. Replaying the input gives notify.For the real
 // gate.opened event and the ID cursor already advanced by task.Apply.
 func TestFR27GateNotificationReplay(t *testing.T) {
 	s := snapshot(t)
 	state, env := researchTask(t, s, id(1), "running", "execute")
 	state.Runs = []task.Run{{Record: contract.StageRunRecord{ID: id(2), TaskID: id(1), Stage: "execute", Kind: "execute",
-		State: "running", Attempt: 1, Role: ptr(contract.Key("dev")), Route: route("claude-max"), CreatedAt: at(0), StartedAt: ptr(at(1))}}}
+		State: "running", Attempt: 1, Role: ptr(contract.Key("dev")), Route: route("primary-account"), CreatedAt: at(0), StartedAt: ptr(at(1))}}}
 	in := input(88, at(60), "stage_run.ended", contract.EventPayloadStageRunEnded{State: "failed", RunningS: 59,
 		Invocations: []contract.Invocation{}, Failure: &contract.EventPayloadStageRunEndedFailure{Class: "auth", Signature: contract.SHA256(strings.Repeat("a", 64)),
 			ValidatorErrors: []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{}}})

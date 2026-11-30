@@ -16,9 +16,9 @@
         "since": "2026-11-26T10:00:00Z",
         "running_s": 0,
         "route": null,
-        "hostres_lease": null,
+        "broker_ref": null,
         "usage_so_far": null,
-        "waits": [{"kind": "retry_backoff", "until": "2026-11-26T15:00:00Z", "switch_id": null, "holders": [], "position": null, "hostres": null}]
+        "waits": [{"kind": "retry_backoff", "until": "2026-11-26T15:00:00Z", "switch_id": null, "holders": [], "position": null, "broker": null}]
       }
     ]
   }

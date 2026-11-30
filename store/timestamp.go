@@ -12,7 +12,7 @@ func isASCIIDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // CanonicalTS validates an RFC 3339 UTC timestamp with 0..9 fractional digits
 // (uppercase T/Z, years 0001..9999) and normalizes it to Faro's fixed 30-char
-// SQLite representation ("2006-01-02T15:04:05.000000000Z", D-116, NFR-12).
+// SQLite representation ("2006-01-02T15:04:05.000000000Z").
 func CanonicalTS(wire string) (string, error) {
 	if len(wire) < 20 || len(wire) > 30 {
 		return "", fmt.Errorf("store: invalid timestamp %q", wire)

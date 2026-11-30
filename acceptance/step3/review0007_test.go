@@ -1,6 +1,6 @@
 package step3_test
 
-// Amendment 3e (brief docs/archive/plan/f3-03e-acceptance-amend.md, review 0007): tests for the five numbered rules of the README.
+// Amendment 3e (review 0007): tests for the five numbered rules of the step-3 reference.
 // The review's findings (R3-n) are examples of each rule, not its whole extent; the oracle (oracle_test.go) carries
 // the general form of rules 3, 4 and 5 into every other test.
 
@@ -64,18 +64,18 @@ func (w *world) answeredExt(gate contract.UUID, option contract.Key, actor contr
 	return in
 }
 
-// observedView is lease_observed for the run's lease with an explicit end reason.
-func (w *world) observedView(run contract.UUID, state contract.HostresLeaseState, end *contract.HostresEndReason) task.Input {
+// observedView is capacity_observed for the run's lease with an explicit end reason.
+func (w *world) observedView(run contract.UUID, state capacitySample, end *contract.BrokerReason) task.Input {
 	gen, rev := w.nextRev(run)
 	in := w.observed(run, gen, rev, state)
-	p := in.Payload.(contract.EventPayloadStageRunLeaseObserved)
-	p.Lease.EndReason = end
+	p := in.Payload.(contract.EventPayloadStageRunCapacityObserved)
+	p.Capacity.Reason = end
 	in.Payload = p
 	return in
 }
 
-func refFor(w *world, run, lease contract.UUID) *contract.HostresLeaseRef {
-	return &contract.HostresLeaseRef{SessionID: uuid7(nsSession, 1), RequestID: string(w.startJob[run]), LeaseID: lease, Seq: 4999}
+func refFor(lease contract.UUID) *contract.BrokerRef {
+	return ptr(fixtureRef(lease, "primary"))
 }
 
 // mustInvalidOutputPath: the report ended the run failed(invalid_output), stored no result, closed the run's commands,
@@ -206,7 +206,7 @@ func TestRule1LimitWithoutResetIsAProtocolFailure(t *testing.T) {
 var maxTimestamp = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
 
 // TestRule1TimestampArithmeticFailsClosed — R3-14: a computed deadline or retry_after outside the contract's range,
-// or an overflow on the way, is an error with a zero Output (NFR-4); it is never wrapped, clamped or stored.
+// or an overflow on the way, is an error with a zero Output; it is never wrapped, clamped or stored.
 func TestRule1TimestampArithmeticFailsClosed(t *testing.T) {
 	gate := func(secs int) result {
 		env := newEnv(t)
@@ -276,7 +276,7 @@ func TestRule1GateAnswerPairsOptionAndValue(t *testing.T) {
 			w.accept(w.endedFail(run, contract.FailureClassInvalidOutput, w.sig(), nil))
 			g := w.openGate()
 			w.advance(time.Minute)
-			in := w.answeredExt(g.ID, option, randy, ext)
+			in := w.answeredExt(g.ID, option, reviewer, ext)
 			if needs[string(option)] == (ext != nil) {
 				w.accept(in)
 				continue
@@ -290,7 +290,7 @@ func TestRule1GateAnswerPairsOptionAndValue(t *testing.T) {
 	w := newWorld(t)
 	run := w.toRunning()
 	w.accept(w.endedOK(run, contract.StageOutcomeBlocked))
-	w.reject(w.answeredExt(w.openGate().ID, "ours", randy, ptr(1800)), contract.RejectReasonSchemaInvalid)
+	w.reject(w.answeredExt(w.openGate().ID, "ours", reviewer, ptr(1800)), contract.RejectReasonSchemaInvalid)
 }
 
 // ---------------------------------------------------------------- rule 2: a run's identity is fixed once observed
@@ -326,7 +326,7 @@ func TestRule2LeaseIdentityIsFixed(t *testing.T) {
 		w.accept(w.admitted(r1, false))
 		w.leases++
 		a := uuid7(nsLease, w.leases)
-		w.accept(w.observedLease(r1, a, 0, 3, contract.HostresLeaseStateGranted))
+		w.accept(w.observedLease(r1, a, 0, 3, capacityHeld))
 		started := w.started
 		if viaStop {
 			w.accept(w.cancelled())
@@ -335,24 +335,25 @@ func TestRule2LeaseIdentityIsFixed(t *testing.T) {
 		w.advance(time.Second)
 		w.reject(started(r1, w.newLeaseRef(r1)), contract.RejectReasonInvalidTransition)
 		w.reject(started(r1, nil), contract.RejectReasonInvalidTransition)
-		w.accept(started(r1, refFor(w, r1, a)))
-		if ref := w.run(r1).HostresLease; ref == nil || ref.LeaseID != a {
+		w.accept(started(r1, refFor(a)))
+		if ref := w.run(r1).BrokerRef; ref == nil || fixtureRefID(t, *ref) != a {
 			t.Fatalf("via stop %v: recorded ref %+v, want lease %s", viaStop, ref, a)
 		}
 		w.leases++
-		w.reject(w.observedLease(r1, uuid7(nsLease, w.leases), 0, 9, contract.HostresLeaseStateGranted), contract.RejectReasonStaleRun)
+		w.reject(w.observedLease(r1, uuid7(nsLease, w.leases), 0, 9, capacityHeld), contract.RejectReasonStaleRun)
 	}
 }
 
 // TestRule2RetryKeepsItsRoute — R3-6: a ladder retry of limit or transient, and any run that resumes a session, is
 // admitted only with its predecessor's route (cli, model, effort, account); another route or none is refused.
+// INV-13
 func TestRule2RetryKeepsItsRoute(t *testing.T) {
-	base := contract.Route{CLI: contract.CLIClaude, Model: "claude-opus-5-5", Effort: contract.EffortHigh,
-		AccountID: "claude-max", Source: contract.RouteSourceRoutingTable}
+	base := contract.Route{CLI: "subscription", Model: "primary-model", Effort: contract.EffortHigh,
+		AccountID: "primary-account", Source: contract.RouteSourceRoutingTable}
 	changed := map[string]*contract.Route{"no route": nil}
 	for name, edit := range map[string]func(r *contract.Route){
-		"other account": func(r *contract.Route) { r.AccountID = "claude-team" },
-		"other model":   func(r *contract.Route) { r.Model = "claude-sonnet-5-5" },
+		"other account": func(r *contract.Route) { r.AccountID = "spare-account" },
+		"other model":   func(r *contract.Route) { r.Model = "alternate-model" },
 		"other effort":  func(r *contract.Route) { r.Effort = contract.EffortLow },
 	} {
 		r := base
@@ -407,33 +408,33 @@ func TestRule3ConsumedIntentIsCleared(t *testing.T) {
 	}
 }
 
-// TestRule3OwnReleaseDoesNotStop — R3-3: a view that left granted by faro's own release (end_reason client_release)
+// TestRule3OwnReleaseDoesNotStop — R3-3: a capacity observation for Faro's own release
 // settles the projection without a stop; a genuine loss still stops the run with one stop_job.
 func TestRule3OwnReleaseDoesNotStop(t *testing.T) {
-	own := ptr(contract.HostresEndReasonClientRelease)
+	own := ptr(contract.BrokerReason("released"))
 	cases := []struct {
-		state contract.HostresLeaseState
-		end   *contract.HostresEndReason
+		state capacitySample
+		end   *contract.BrokerReason
 		stops bool
 	}{
-		{contract.HostresLeaseStateReleased, own, false},
-		{contract.HostresLeaseStateDraining, own, false},
-		{contract.HostresLeaseStateGranted, nil, false},
-		{contract.HostresLeaseStateExpired, ptr(contract.HostresEndReasonSessionExpired), true},
-		{contract.HostresLeaseStateDraining, ptr(contract.HostresEndReasonSessionExpired), true},
-		{contract.HostresLeaseStateRevoked, ptr(contract.HostresEndReasonOperatorRevoke), true},
-		{contract.HostresLeaseStateUnknown, nil, true},
+		{capacityReleased, own, false},
+		{capacityLost, own, false},
+		{capacityHeld, nil, false},
+		{capacityExpired, ptr(contract.BrokerReason("expired")), true},
+		{capacityLost, ptr(contract.BrokerReason("expired")), true},
+		{capacityRevoked, ptr(contract.BrokerReason("revoked")), true},
+		{capacityUnknown, nil, true},
 	}
 	for _, c := range cases {
 		w := newWorld(t)
 		r1 := w.toRunning()
 		res := w.accept(w.observedView(r1, c.state, c.end))
-		if l := w.run(r1).Lease; l == nil || l.State != c.state {
-			t.Fatalf("%s: view not stored", c.state)
+		if l := w.run(r1).Capacity; l == nil || l.Status != c.state.status {
+			t.Fatalf("%v: view not stored", c.state)
 		}
 		if c.stops {
 			w.mustRun(r1, contract.StageRunStateStopping, causeLost)
-			onlyCommand(t, res.out, contract.CommandKindStopJob, r1, contract.StopCauseLeaseLost)
+			onlyCommand(t, res.out, contract.CommandKindStopJob, r1, contract.StopCauseCapacityLost)
 			continue
 		}
 		w.mustRun(r1, contract.StageRunStateRunning, nil)
@@ -441,7 +442,7 @@ func TestRule3OwnReleaseDoesNotStop(t *testing.T) {
 		w.advance(time.Second)
 		e := w.accept(w.endedOK(r1, contract.StageOutcomeDone))
 		if len(derivedOf[contract.EventPayloadStageRunCreated](e.out)) != 1 {
-			t.Fatalf("%s(%v): the run did not complete normally after faro's own release", c.state, c.end)
+			t.Fatalf("%s(%v): the run did not complete normally after Faro's own release", c.state.status, c.end)
 		}
 	}
 }
@@ -450,6 +451,7 @@ func TestRule3OwnReleaseDoesNotStop(t *testing.T) {
 
 // TestRule4NestedEnumsFailClosed — R3-12: an unknown value of any enum anywhere in the stored state (not only the
 // lifecycle states) is an error with exactly task.Output{} (checked by the oracle), whatever the input.
+// INV-3
 func TestRule4NestedEnumsFailClosed(t *testing.T) {
 	byName := map[string]fixture{}
 	for _, f := range fixtures() {
@@ -462,7 +464,7 @@ func TestRule4NestedEnumsFailClosed(t *testing.T) {
 	}{
 		{"exec-retry-waiting", "run failure_class", func(s *task.State) { s.Runs[0].Record.FailureClass = ptr(contract.FailureClass("future_class")) }},
 		{"blocked-failure", "gate option effect", func(s *task.State) { s.Gates[0].Options[1].Effect = "explode" }},
-		{"blocked-failure", "gate allowed actor", func(s *task.State) { s.Gates[0].AllowedActors[0] = "robot" }},
+		{"blocked-failure", "gate allowed actor", func(s *task.State) { s.Gates[0].AllowedActors[0] = "robot/admin" }},
 		{"blocked-failure", "gate context source", func(s *task.State) { s.Gates[0].Context.Source = "oracle" }},
 		{"blocked-failure", "gate context failure_class", func(s *task.State) {
 			s.Gates[0].Context.FailureClass = ptr(contract.FailureClass("future_class"))
@@ -477,12 +479,12 @@ func TestRule4NestedEnumsFailClosed(t *testing.T) {
 		{"deliver-waiting", "run result_schema", func(s *task.State) {
 			s.Runs[0].Record.ResultSchema = ptr(contract.OutputContract("faro/other.v1"))
 		}},
-		{"exec-stopping-lost", "lease state", func(s *task.State) { s.Runs[0].Record.Lease.State = "melted" }},
+		{"exec-stopping-lost", "lease state", func(s *task.State) { s.Runs[0].Record.Capacity.Status = "melted" }},
 		{"exec-stopping-lost", "lease end_reason", func(s *task.State) {
-			s.Runs[0].Record.Lease.EndReason = ptr(contract.HostresEndReason("gremlins"))
+			s.Runs[0].Record.Capacity.Reason = ptr(contract.BrokerReason("gremlins"))
 		}},
 		{"exec-running", "route effort", func(s *task.State) { s.Runs[0].Record.Route.Effort = "ludicrous" }},
-		{"exec-running", "route cli", func(s *task.State) { s.Runs[0].Record.Route.CLI = "gemini" }},
+		{"exec-running", "route cli", func(s *task.State) { s.Runs[0].Record.Route.CLI = "unknown-cli" }},
 		{"exec-running", "run kind", func(s *task.State) { s.Runs[0].Record.Kind = "review" }},
 		{"deliver-pending-cancel", "pending_intent", func(s *task.State) { s.Task.Record.PendingIntent = ptr(contract.PendingIntent("pause")) }},
 		{"done", "outcome code", func(s *task.State) { s.Task.Record.Outcome.Code = "abandoned" }},
@@ -500,7 +502,7 @@ func TestRule4NestedEnumsFailClosed(t *testing.T) {
 			if len(w.state.Runs) > 0 {
 				last := w.last()
 				gen, rev := w.nextRev(last)
-				inputs = append(inputs, w.observedLease(last, w.leaseOf(last), gen, rev, contract.HostresLeaseStateGranted))
+				inputs = append(inputs, w.observedLease(last, w.leaseOf(last), gen, rev, capacityHeld))
 			}
 			for _, in := range inputs {
 				if r := w.try(in); r.err == nil {
@@ -517,8 +519,8 @@ func TestRule4NestedEnumsFailClosed(t *testing.T) {
 func TestRule4ReturnedValuesDoNotAliasInputs(t *testing.T) {
 	w := newWorld(t)
 	r1 := w.toRunning()
-	in := w.observed(r1, 0, 5, contract.HostresLeaseStateExpired)
-	if in.Payload.(contract.EventPayloadStageRunLeaseObserved).Lease.Usage == nil {
+	in := w.observed(r1, 0, 5, capacityExpired)
+	if in.Payload.(contract.EventPayloadStageRunCapacityObserved).Capacity.Usage == nil {
 		t.Fatal("the view carries no usage; the test proves nothing")
 	}
 	s := cloneState(t, w.state)
@@ -527,7 +529,7 @@ func TestRule4ReturnedValuesDoNotAliasInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	usage := func(o task.Output) any { return &o.State.Runs[0].Record.Lease.Usage }
+	usage := func(o task.Output) any { return &o.State.Runs[0].Record.Capacity.Usage }
 	scribbleUsage(t, usage(out))
 	if !bytes.Equal(mustJSON(t, in), inBefore) || !bytes.Equal(mustJSON(t, s), sBefore) {
 		t.Fatal("the returned usage counters alias the input observation or state")
@@ -589,8 +591,9 @@ func TestRule5DecisionGateFromGateKinds(t *testing.T) {
 	}
 }
 
-// TestRule5GateKindTableIsGenerated — R3-11, ADR-0002 §4 ("generated into the Go table"): a generated Go file holds
+// TestRule5GateKindTableIsGenerated — R3-11 (option semantics are generated into the Go table): a generated Go file holds
 // the x-faro-gate-kinds table, and no hand-written core file spells a gate option id or effect as a string literal.
+// INV-5
 func TestRule5GateKindTableIsGenerated(t *testing.T) {
 	words := map[string]bool{}
 	for _, k := range gateKinds(t) { // the structured table (amendment 3g, R4-1)
@@ -736,27 +739,27 @@ func TestRule5SettleRuleCases(t *testing.T) {
 	lease := w.leaseOf(r1)
 	steps := []struct {
 		gen, rev int
-		state    contract.HostresLeaseState
+		state    capacitySample
 	}{
-		{0, 2, contract.HostresLeaseStateGranted}, // stored
-		{0, 5, contract.HostresLeaseStateGranted}, // higher healthy: stored, no stop
-		{0, 5, contract.HostresLeaseStateGranted}, // replay: ignored
-		{0, 4, contract.HostresLeaseStateGranted}, // older: ignored
-		{1, 1, contract.HostresLeaseStateGranted}, // new generation, lower rev: stored
+		{0, 2, capacityHeld}, // stored
+		{0, 5, capacityHeld}, // higher healthy: stored, no stop
+		{0, 5, capacityHeld}, // replay: ignored
+		{0, 4, capacityHeld}, // older: ignored
+		{1, 1, capacityHeld}, // new generation, lower rev: stored
 	}
 	for _, s := range steps {
 		w.advance(time.Second)
 		w.accept(w.observedLease(r1, lease, s.gen, s.rev, s.state))
 		w.mustRun(r1, contract.StageRunStateRunning, nil)
 	}
-	if l := w.run(r1).Lease; l.Rev != 1 || w.runGen(r1) != 1 {
-		t.Fatalf("stored rev %d gen %d, want rev 1 gen 1", l.Rev, w.runGen(r1))
+	if l := w.run(r1).Capacity; l.Version != 1 || w.runGen(r1) != 1 {
+		t.Fatalf("stored rev %d gen %d, want rev 1 gen 1", l.Version, w.runGen(r1))
 	}
 	w.accept(w.endedOK(r1, contract.StageOutcomeDone))
-	w.accept(w.observedLease(r1, lease, 1, 2, contract.HostresLeaseStateReleased))
-	frozen := mustJSON(t, w.run(r1).Lease)
-	w.accept(w.observedLease(r1, lease, 2, 9, contract.HostresLeaseStateGranted))
-	if !bytes.Equal(mustJSON(t, w.run(r1).Lease), frozen) {
+	w.accept(w.observedLease(r1, lease, 1, 2, capacityReleased))
+	frozen := mustJSON(t, w.run(r1).Capacity)
+	w.accept(w.observedLease(r1, lease, 2, 9, capacityHeld))
+	if !bytes.Equal(mustJSON(t, w.run(r1).Capacity), frozen) {
 		t.Fatal("a terminal run's terminal view changed")
 	}
 	if w.runGen(r1) != 1 {

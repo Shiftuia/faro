@@ -18,23 +18,14 @@
     },
     "repos": [{"repo_id": "hostres", "kind": "primary", "clone_path": "/home/shiftuia/faro-repos/hostres", "main_branch": "main", "live_path": null}],
     "workspace_kind": "ro-main",
-    "lease_request": {
-      "request_id": "0193a1b2-c3d4-7e5f-8a9b-000000000005",
-      "class": "work",
-      "cpu_tokens": 1,
-      "mem_mib": 3072,
-      "gpu": "none",
-      "max_hold_s": 3600,
-      "wait_timeout_s": null,
-      "holder_label": "faro task 42 execute"
-    },
+    "resource_profile": "agent",
     "timeouts": {"wall_s": 3600, "stall_s": 900, "exit_grace_s": 30, "stop_grace_s": 60, "resume_min_s": 60},
     "spec": {
       "type": "integrate",
       "deliver": null,
       "agent": {
-        "route": {"cli": "claude", "model": "claude-opus-5-5", "effort": "high", "account_id": "claude-max", "source": "routing_table"},
-        "account_home": "/home/shiftuia/.claude-max",
+        "route": {"cli": "subscription", "model": "primary-model", "effort": "high", "account_id": "primary-account", "source": "routing_table"},
+        "account_home": "/home/shiftuia/.config/faro/accounts/primary",
         "session": {"mode": "new", "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000009"},
         "output_contract": "faro/result.research.v1",
         "output_mode": "native",

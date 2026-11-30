@@ -2,6 +2,7 @@ package step6_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -47,6 +48,7 @@ func (f *fixture) maint(t *testing.T, n int, state string, attempts int) {
  VALUES(?,'run_maintenance',?,?,?,'{"kind":"gc","trigger":"schedule"}',?,CASE WHEN ?='dispatched' THEN ? END)`, id(n), state, attempts, id(1), epoch, state, epoch)
 }
 
+// INV-17
 func TestStartupRequeueAndPendingDispatch(t *testing.T) {
 	f := setup(t)
 	_, cmd := f.start(t)
@@ -78,6 +80,7 @@ func TestStartupRequeueAndPendingDispatch(t *testing.T) {
 	want(t, n, int64(0))
 }
 
+// INV-17
 func TestCancelAfterDispatchSelection(t *testing.T) {
 	for _, mode := range []string{"pending", "crash-requeued"} {
 		t.Run(mode, func(t *testing.T) {
@@ -113,6 +116,7 @@ func TestCancelAfterDispatchSelection(t *testing.T) {
 	}
 }
 
+// INV-18
 func TestSupersededStartReport(t *testing.T) {
 	f := setup(t)
 	e, cmd := f.start(t)
@@ -149,7 +153,11 @@ func startedReport(t *testing.T, f *fixture, taskID, runID, commandID contract.U
 	r.Payload["unit"] = "faro-R" + hexRun + ".service"
 	r.Payload["run_dir"] = "runs/" + hexRun
 	r.Payload["workspace_path"] = string(f.cfg.Server.WorkspaceRoot) + "/" + hexRun
-	r.Payload["hostres_lease"].(object)["request_id"] = string(commandID)
+	ref := scalar[sql.NullString](t, f.peer, "SELECT broker_ref FROM stage_runs WHERE id=?", runID)
+	if ref.Valid {
+		r.Payload["broker_ref"] = json.RawMessage(ref.String)
+	}
+
 	return r
 }
 
@@ -184,6 +192,7 @@ func TestFailedMaintenanceAndDuplicateReport(t *testing.T) {
 	want(t, total(t, f, "outbox"), commands)
 }
 
+// INV-18
 func TestMismatchedCommandReport(t *testing.T) {
 	for _, mismatch := range []string{"command-id", "command-kind", "stage-run"} {
 		t.Run(mismatch, func(t *testing.T) {

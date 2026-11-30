@@ -1,0 +1,28 @@
+{
+  "schema": "faro/event.v1",
+  "valid": true,
+  "instance": {
+    "schema": "faro.event.v1",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000490",
+    "seq": 590,
+    "ts": "2026-11-26T10:00:00Z",
+    "kind": "broker.event_imported",
+    "task_id": null,
+    "stage_run_id": null,
+    "actor": {"kind": "system", "id": "faro"},
+    "causation_id": null,
+    "causation_kind": null,
+    "causation_attempt": null,
+    "idempotency_key": "broker:thinkcentre:0193a1b2-c3d4-7e5f-8a9b-000000000089",
+    "payload": {
+      "event": {
+        "host_id": "thinkcentre",
+        "instance_id": "0193a1b2-c3d4-7e5f-8a9b-000000000088",
+        "event_id": "0193a1b2-c3d4-7e5f-8a9b-000000000089",
+        "seq": 99120,
+        "severity": "warning",
+        "broker_ref": {"event": "wait_long", "reservation": "0193a1b2-c3d4-7e5f-8a9b-000000000006"}
+      }
+    }
+  }
+}

@@ -14,11 +14,11 @@ import (
 
 // maxSafeDeclarationInt is IEEE 754's exact consecutive integer bound (2^53 - 1).
 // Rejecting declaration numbers beyond this bound guarantees RFC 8785 JCS never folds
-// two distinct integer values onto the same hash (FR-12, verification 0008 R4-8).
+// two distinct integer values onto the same hash.
 const maxSafeDeclarationInt = 1<<53 - 1
 
 // CanonicalJSON returns the RFC 8785 form of a schema-validated document. Intake
-// hashes a caller's task spec in this form (FR-3).
+// hashes a caller's task spec in this form.
 func CanonicalJSON(raw []byte) ([]byte, error) {
 	return canonicalJSON(raw)
 }
@@ -93,7 +93,7 @@ func writeCanonicalValue(buf *bytes.Buffer, v any) error {
 	return nil
 }
 
-// writeCanonicalString writes s as a JSON string per RFC 8785 §3.2.2.2 (no HTML escaping).
+// writeCanonicalString writes s as a JSON string per RFC 8785 section 3.2.2.2 (no HTML escaping).
 func writeCanonicalString(buf *bytes.Buffer, s string) {
 	const hexDigits = "0123456789abcdef"
 	buf.WriteByte('"')
@@ -137,7 +137,7 @@ func checkSafeDeclarationNumber(n json.Number) error {
 	return nil
 }
 
-// writeCanonicalNumber serializes a JSON number using one RFC 8785 §3.2.2.3 (ES6 Number::toString) serializer.
+// writeCanonicalNumber serializes a JSON number using one RFC 8785 section 3.2.2.3 (ES6 Number::toString) serializer.
 func writeCanonicalNumber(buf *bytes.Buffer, n json.Number) error {
 	f, err := strconv.ParseFloat(string(n), 64)
 	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
@@ -202,7 +202,7 @@ func writeCanonicalNumber(buf *bytes.Buffer, n json.Number) error {
 	return nil
 }
 
-// compareUTF16 compares two UTF-8 strings by UTF-16 code units (RFC 8785 §3.2.3).
+// compareUTF16 compares two UTF-8 strings by UTF-16 code units (RFC 8785 section 3.2.3).
 func compareUTF16(a, b string) int {
 	ua := utf16.Encode([]rune(a))
 	ub := utf16.Encode([]rune(b))

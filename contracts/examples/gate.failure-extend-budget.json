@@ -15,11 +15,11 @@
     ],
     "default_option": "cancel",
     "deadline": "2026-11-27T10:00:00Z",
-    "allowed_actors": ["dima", "randy"],
+    "allowed_actors": ["maintainer", "reviewer"],
     "opened_at": "2026-11-26T10:00:00Z",
     "answer": {
       "option": "extend_budget",
-      "actor": {"kind": "dima", "id": "dima"},
+      "actor": {"kind": "human", "id": "maintainer"},
       "reason": "give it another 30 minutes",
       "extend_budget_s": 1800,
       "answered_at": "2026-11-26T10:15:00Z",

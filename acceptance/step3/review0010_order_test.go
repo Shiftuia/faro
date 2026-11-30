@@ -23,12 +23,12 @@ func TestGateResumeReentersQueueInWriterOrder(t *testing.T) {
 	gate := a.openGate()
 
 	cancelled := a.clone()
-	cancel := cancelled.accept(cancelled.answered(gate.ID, "cancel", randy))
+	cancel := cancelled.accept(cancelled.answered(gate.ID, "cancel", reviewer))
 	if cancelled.state.Task.EnqueueSeq != cancel.before.Task.EnqueueSeq {
 		t.Fatal("a cancel answer changed enqueue_seq without re-entering the queue")
 	}
 
-	resume := a.accept(a.answered(gate.ID, "ours", randy))
+	resume := a.accept(a.answered(gate.ID, "ours", reviewer))
 	a.mustTask(contract.TaskStateQueued)
 	before, after := resume.before.Task, resume.out.State.Task
 	if before.EnqueueSeq >= b.state.Task.EnqueueSeq || b.state.Task.EnqueueSeq >= after.EnqueueSeq ||

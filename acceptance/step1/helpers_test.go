@@ -1,7 +1,7 @@
 package acceptance_test
 
-// Shared helpers for the Ф3 step 1 acceptance tests (docs/ARCHITECTURE.md §2, §8).
-// Everything here reads repository files only and uses no regular expressions (NFR-19).
+// Shared helpers for the Ф3 step 1 acceptance tests.
+// Everything here reads repository files only and uses no regular expressions.
 
 import (
 	"bytes"
@@ -29,25 +29,12 @@ const (
 	contractPkg   = modulePath + "/contract"        // generated types and typed enums
 	decodePkg     = modulePath + "/contract/decode" // the strict decoder registry
 	hostresModule = "github.com/Shiftuia/hostres"
-	// hostresValidator is hostres's decoding package (jsonschema/v6, os, regexp ...); faro's contract/decode may use
-	// it, the faro types and the core may not.
-	hostresValidator = hostresModule + "/contractv1"
-	// hostresTypes is the validator-free models leaf (closure: contractv1/enum and itself, no std); faro's hostres
-	// $ids map here (brief f3-01a2). contractv1 aliases every type of it, so reflect reports this package path.
-	hostresTypes = hostresModule + "/contractv1/types"
-	hostresEnum  = hostresModule + "/contractv1/enum"
-	// hostresPin is the hostres commit faro step 1 pins: 397845d, tagged v0.6.0 (decision D-130; before it, 9b0b43d). It
-	// carries the contractv1/types leaf and explicit null members. The v0.6.0 re-pin changed 11 schemas (hostres
-	// D-109: free tenant names, clock_rebased and clock_monotonic removed); PIN.json sha256s were updated (D-130).
-	hostresPin = "397845db22b7d20b1702f0225838380ba3aa39a5"
-	// hostresPinTag is the release tag go.mod requires and PIN.json records for hostresPin.
-	hostresPinTag = "v0.6.0"
-	// hostresPinSum is the go.sum line for the tag: the sumdb-style content hash of the module zip, so it is
-	// machine-independent. TestVendoredEqualsPinnedModule checks the content itself.
-	hostresPinSum = hostresModule + " " + hostresPinTag + " h1:GU0Cu2xA54udSFxoOkx+bHW7lCVsp3PB4pPISW1k7lA="
+	hostresPin    = "ce9ce517b7ac79eec000f0b35265a2cc006f01c0"
+	hostresPinTag = "v0.7.0"
+	hostresPinSum = hostresModule + " " + hostresPinTag + " h1:poTSbWX5q7J03xI7KUwP2/Z9UTIDkMNA3a5k3HOdyGE="
 	hostresIDBase = "https://hostres.invalid/contracts/v1/"
 	faroIDPrefix  = "faro/"
-	maxErrorBytes = 256 // every decoder error message is at most this long (hostres ADR-0003 §3; review 0006)
+	maxErrorBytes = 256 // every decoder error message is at most this long
 )
 
 var (
@@ -601,7 +588,7 @@ func resolveRef(schemas, vendored map[string]any, file, ref string) (string, any
 // example is one contracts/examples/*.json document with its instance resolved (a variant's merge patch applied).
 type example struct {
 	name     string // file name
-	schema   string // registry key, e.g. "faro/event.v1" or "faro/common.v1#/$defs/hostres_lease"
+	schema   string // registry key, e.g. "faro/event.v1" or "faro/common.v1#/$defs/broker_observation"
 	valid    bool
 	why      string
 	base     string // base example of a variant, or ""

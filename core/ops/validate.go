@@ -125,7 +125,7 @@ func validText(s string, allowLineBreaks bool, minRunes, maxRunes int) bool {
 
 func validActorKind(k contract.ActorKind) bool {
 	switch k {
-	case contract.ActorKindDima, contract.ActorKindRandy, contract.ActorKindAgent,
+	case contract.ActorKindHuman, contract.ActorKindAgent,
 		contract.ActorKindSystem, contract.ActorKindExternal:
 		return true
 	default:
@@ -162,8 +162,8 @@ func validSwitchCause(c contract.EventPayloadSwitchSetCause) bool {
 
 func validAlertKind(k contract.AlertKind) bool {
 	switch k {
-	case contract.AlertKindHostresUnreachable, contract.AlertKindHostresContract,
-		contract.AlertKindHostresSessionLost, contract.AlertKindMaintenanceFailed,
+	case contract.AlertKindBrokerUnreachable, contract.AlertKindBrokerContract,
+		contract.AlertKindBrokerSessionLost, contract.AlertKindBrokerHistoryReset, contract.AlertKindMaintenanceFailed,
 		contract.AlertKindNotificationFailed, contract.AlertKindLivenessQueryFailed,
 		contract.AlertKindCLIUntestedVersion, contract.AlertKindEngineLag,
 		contract.AlertKindOutboxStuck, contract.AlertKindDiskLow:

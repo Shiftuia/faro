@@ -1,6 +1,6 @@
 package acceptance_test
 
-// Amendment 1e: findings of docs/archive/reviews/0006-f3-step1-fix-verification.md that need a test (R2-1, R2-2, R2-4).
+// Amendment 1e: findings of verification 0006 that need a test (R2-1, R2-2, R2-4).
 // R2-3 is in source_test.go (coreTimeSymbols), R2-11 in tooling_test.go (check.sh exempts untracked tests).
 
 import (
@@ -20,30 +20,20 @@ import (
 )
 
 // TestEndpointFormatOnDisk: the endpoint rule lives in the single-source schema, not in the decoder:
-// common.v1.json#/$defs/endpoint carries `"format": "faro-endpoint"` on disk. Spec: review 0006 R2-1; NFR-2.
+// common.v1.json#/$defs/endpoint carries `"format": "faro-endpoint"` on disk.
 func TestEndpointFormatOnDisk(t *testing.T) {
 	if f := dig(loadSchemas(t)["common.v1.json"], "$defs", "endpoint", "format"); f != "faro-endpoint" {
 		t.Errorf("common.v1.json#/$defs/endpoint format = %v, want faro-endpoint", f)
 	}
 }
 
-// TestDecoderCompilesTheSchemasOnDisk: the decoder compiles exactly the schemas on disk, without rewriting them in
-// memory (review 0006 R2-1: a format patched in by def name made the schema and the decoder disagree).
-//   - decode.SchemaDocuments() returns, for every faro schema file ("common.v1.json") and every vendored hostres file
-//     ("hostres/v1/<name>"), the document value the compiler received. Each equals the file on disk; for faro files
-//     the root `$id` alone may differ (absolutised so file-name $refs resolve, as these tests do too).
-//   - No non-test file of contract/decode assigns to, or deletes, a map member named by a string literal other than
-//     "$id".
-//
-// Spec: review 0006 R2-1; NFR-2 (one source); ADR-0003 §7.
+// TestDecoderCompilesTheSchemasOnDisk checks that the compiler receives the
+// Faro schemas verbatim, apart from their document identity.
 func TestDecoderCompilesTheSchemasOnDisk(t *testing.T) {
 	docs := decode.SchemaDocuments()
 	want := map[string]any{}
 	for name, doc := range loadSchemas(t) {
 		want[name] = doc
-	}
-	for name, doc := range loadVendored(t) {
-		want["hostres/v1/"+name] = doc
 	}
 	if got, exp := slices.Sorted(maps.Keys(docs)), slices.Sorted(maps.Keys(want)); !slices.Equal(got, exp) {
 		t.Errorf("decode.SchemaDocuments() files\n got %v\nwant %v", got, exp)
@@ -54,13 +44,10 @@ func TestDecoderCompilesTheSchemasOnDisk(t *testing.T) {
 			continue
 		}
 		exp := want[name]
-		if !strings.HasPrefix(name, "hostres/") {
-			exp = deepCopy(exp)
-			g := deepCopy(got)
-			delete(object(exp), "$id")
-			delete(object(g), "$id")
-			got = g
-		}
+		exp = deepCopy(exp)
+		got = deepCopy(got)
+		delete(object(exp), "$id")
+		delete(object(got), "$id")
 		if d := jsonDiff("", exp, got, nil); d != "" {
 			t.Errorf("the decoder compiles %s differently from the file on disk: %s", name, d)
 		}
@@ -97,8 +84,8 @@ var regexLintKeys = []string{"path", "path-except", "paths", "paths-except", "te
 
 // TestLintConfigHasNoRegexExclusions: .golangci.yml (parsed as YAML) has no exclusion rule with a regex value: no
 // path, path-except, paths, paths-except, text or source key below `exclusions` or `issues`, and no `exclude` or
-// `exclude-rules`. NFR-19 holds for the lint config too; an acceptance defect is fixed in acceptance, not excluded.
-// Spec: review 0006 R2-2; AGENTS.md (no regex anywhere); NFR-19.
+// `exclude-rules`. The no-regex rule holds for the lint config too; an acceptance defect is fixed in acceptance, not excluded.
+// INV-2
 func TestLintConfigHasNoRegexExclusions(t *testing.T) {
 	var name string
 	var data []byte
@@ -206,8 +193,8 @@ func (w *numberWalk) walk(file, loc string, node any, rt reflect.Type) {
 // TestNumberFieldsAreDecimal: every `type: number` node of faro's schemas, found from the schemas (not from Go names),
 // decodes into contract.Decimal, which keeps the validated literal exactly. The walk pairs each registry key's schema
 // node with the type its decoder returns for every valid document and payload example, and every number node must be
-// reached by at least one example. So a new number field becomes Decimal or fails here. Spec: review 0006 R2-4;
-// review 0005 R1-1; brief f3-01a ("one representation").
+// reached by at least one example. So a new number field becomes Decimal or fails here.
+// INV-8
 func TestNumberFieldsAreDecimal(t *testing.T) {
 	schemas, vendored := loadSchemas(t), loadVendored(t)
 	numbers := map[string]bool{}

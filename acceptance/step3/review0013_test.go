@@ -63,6 +63,7 @@ func TestInvocationCostDecodesAndPreservesUsage(t *testing.T) {
 	}
 }
 
+// INV-13
 func TestAttemptSequenceGapFailsClosed(t *testing.T) {
 	w := newWorld(t)
 	first := w.toRunning()
@@ -73,11 +74,11 @@ func TestAttemptSequenceGapFailsClosed(t *testing.T) {
 	w.rerun(second)
 	res = w.accept(w.endedFail(second, transient, sig, nil))
 	mustFailureGate(t, w, res, second, transient, sig)
-	w.accept(w.answered(w.openGate().ID, "retry", randy))
+	w.accept(w.answered(w.openGate().ID, "retry", reviewer))
 	w.accept(w.claimed("execute"))
 	third := w.last()
 	newRoute := *w.run(first).Route
-	newRoute.AccountID = "claude-team"
+	newRoute.AccountID = "spare-account"
 	w.accept(w.admittedRoute(third, &newRoute))
 	w.accept(w.started(third, w.newLeaseRef(third)))
 	w.advance(time.Minute)

@@ -2,8 +2,12 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"fmt"
+	"io/fs"
+	"strconv"
 
 	"github.com/Shiftuia/faro/db"
 	"github.com/pressly/goose/v3"
@@ -17,14 +21,77 @@ func newMigrator(dbHandle *sql.DB) (*goose.Provider, error) {
 	return p, nil
 }
 
-// MigrateUp applies all pending embedded SQLite migrations.
+// MigrateUp creates the embedded schema in an empty database and stamps it with
+// the schema's fingerprint. A database created before is only checked: until the
+// first deployment there is no upgrade path, so one with another schema is
+// refused with its schema untouched.
 func MigrateUp(ctx context.Context, db *sql.DB) error {
 	p, err := newMigrator(db)
 	if err != nil {
 		return err
 	}
+	version, err := p.GetDBVersion(ctx)
+	if err != nil {
+		return fmt.Errorf("store: schema version: %w", err)
+	}
+	if version != 0 {
+		return checkSchema(ctx, db)
+	}
+	want, err := schemaFingerprint()
+	if err != nil {
+		return err
+	}
 	if _, err := p.Up(ctx); err != nil {
 		return fmt.Errorf("store: migrate up: %w", err)
+	}
+	// A stop before this write leaves an unstamped database, which is refused.
+	if _, err := db.ExecContext(ctx, "PRAGMA user_version = "+strconv.FormatUint(uint64(want), 10)); err != nil {
+		return fmt.Errorf("store: stamp schema fingerprint: %w", err)
+	}
+	return nil
+}
+
+// schemaFingerprint identifies the embedded schema: a hash of every migration's
+// name and bytes, cut to a positive value of SQLite's user_version, which is 0 in
+// a database nothing stamped.
+func schemaFingerprint() (uint32, error) {
+	files := db.Migrations()
+	entries, err := fs.ReadDir(files, ".")
+	if err != nil {
+		return 0, fmt.Errorf("store: list migrations: %w", err)
+	}
+	var all []byte
+	for _, entry := range entries {
+		raw, err := fs.ReadFile(files, entry.Name())
+		if err != nil {
+			return 0, fmt.Errorf("store: read migration %s: %w", entry.Name(), err)
+		}
+		sum := sha256.Sum256(raw)
+		all = append(all, entry.Name()...)
+		all = append(all, 0)
+		all = append(all, sum[:]...)
+	}
+	sum := sha256.Sum256(all)
+	return binary.BigEndian.Uint32(sum[:])>>1 | 1, nil
+}
+
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// checkSchema refuses a database whose stored fingerprint is not the embedded one.
+func checkSchema(ctx context.Context, q rowQuerier) error {
+	want, err := schemaFingerprint()
+	if err != nil {
+		return err
+	}
+	var got int64
+	if err := q.QueryRowContext(ctx, "PRAGMA user_version").Scan(&got); err != nil {
+		return fmt.Errorf("store: read schema fingerprint: %w", err)
+	}
+	if got != int64(want) {
+		return fmt.Errorf("store: database schema fingerprint %d differs from this build's %d; "+
+			"only a database created by this build's migrations is supported", got, want)
 	}
 	return nil
 }

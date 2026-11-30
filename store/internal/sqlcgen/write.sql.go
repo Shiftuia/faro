@@ -10,6 +10,173 @@ import (
 	"database/sql"
 )
 
+const brokerRun = `-- name: BrokerRun :one
+SELECT s.id, s.task_id, t.seq AS task_seq, s.state, s.started_at, s.broker_ref, s.broker_pending, s.broker_status, s.broker_reason,
+       s.broker_generation, s.broker_version, s.broker_settled, s.broker_waited_ms, s.broker_usage,
+       o.id AS start_command_id, o.attempts AS start_attempts, o.payload_json AS start_payload_json,
+       EXISTS (SELECT 1 FROM outbox x WHERE x.stage_run_id = s.id AND x.kind = 'stop_job') AS stop_requested,
+       EXISTS (SELECT 1 FROM outbox y WHERE y.stage_run_id = s.id AND y.kind = 'stop_job' AND y.attempts > 0) AS stop_claimed
+FROM stage_runs s JOIN tasks t ON t.id = s.task_id
+LEFT JOIN outbox o ON o.stage_run_id = s.id AND o.kind = 'start_job'
+WHERE s.id = ?1
+`
+
+type BrokerRunRow struct {
+	ID               string
+	TaskID           string
+	TaskSeq          int64
+	State            string
+	StartedAt        sql.NullString
+	BrokerRef        sql.NullString
+	BrokerPending    int64
+	BrokerStatus     sql.NullString
+	BrokerReason     sql.NullString
+	BrokerGeneration sql.NullInt64
+	BrokerVersion    sql.NullInt64
+	BrokerSettled    int64
+	BrokerWaitedMs   sql.NullInt64
+	BrokerUsage      sql.NullString
+	StartCommandID   sql.NullString
+	StartAttempts    sql.NullInt64
+	StartPayloadJson sql.NullString
+	StopRequested    bool
+	StopClaimed      bool
+}
+
+// One run's capacity columns, its task seq, its start_job (id, attempts, payload) and whether a stop was requested
+// and claimed.
+func (q *Queries) BrokerRun(ctx context.Context, id string) (BrokerRunRow, error) {
+	row := q.db.QueryRowContext(ctx, brokerRun, id)
+	var i BrokerRunRow
+	err := row.Scan(
+		&i.ID,
+		&i.TaskID,
+		&i.TaskSeq,
+		&i.State,
+		&i.StartedAt,
+		&i.BrokerRef,
+		&i.BrokerPending,
+		&i.BrokerStatus,
+		&i.BrokerReason,
+		&i.BrokerGeneration,
+		&i.BrokerVersion,
+		&i.BrokerSettled,
+		&i.BrokerWaitedMs,
+		&i.BrokerUsage,
+		&i.StartCommandID,
+		&i.StartAttempts,
+		&i.StartPayloadJson,
+		&i.StopRequested,
+		&i.StopClaimed,
+	)
+	return i, err
+}
+
+const brokerWork = `-- name: BrokerWork :many
+SELECT s.id FROM stage_runs s JOIN outbox o ON o.stage_run_id = s.id AND o.kind = 'start_job'
+WHERE o.attempts > 0 AND s.broker_settled = 0
+  AND (s.broker_ref IS NOT NULL OR s.broker_pending = 1 OR s.state IN ('starting', 'running')) -- enum: local
+ORDER BY s.created_seq
+`
+
+// Runs a capacity pass has to look at: a claimed start whose reservation is unsettled and either known, possibly
+// requested, or still to be requested.
+func (q *Queries) BrokerWork(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, brokerWork)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const clearAlert = `-- name: ClearAlert :execrows
+UPDATE alerts SET cleared_event_id = ?1 WHERE id = ?2 AND cleared_event_id IS NULL
+`
+
+type ClearAlertParams struct {
+	ClearedEventID sql.NullString
+	ID             string
+}
+
+func (q *Queries) ClearAlert(ctx context.Context, arg ClearAlertParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, clearAlert, arg.ClearedEventID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const endedJobRuns = `-- name: EndedJobRuns :many
+SELECT s.id FROM stage_runs s JOIN outbox o ON o.stage_run_id = s.id AND o.kind = 'start_job'
+WHERE s.state IN ('succeeded', 'failed', 'stopped') -- enum: local
+ORDER BY s.created_seq
+`
+
+// Runs that are over and had a start_job, so may have a run directory: those a restart checks for a manifest that
+// never reached their end.
+func (q *Queries) EndedJobRuns(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, endedJobRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const escalationRerunLink = `-- name: EscalationRerunLink :one
+SELECT CAST(t.state = 'escalated' AS INTEGER) AS escalated, -- enum: local
+       CAST(EXISTS (SELECT 1 FROM tasks c WHERE c.id = ?1 AND c.parent_task_id = t.id
+                    AND json_extract(c.spec_json, '$.escalation') IS NOT NULL) AS INTEGER) AS linked
+FROM tasks t WHERE t.id = ?2
+`
+
+type EscalationRerunLinkParams struct {
+	ChildID   sql.NullString
+	RerunOfID string
+}
+
+type EscalationRerunLinkRow struct {
+	Escalated int64
+	Linked    int64
+}
+
+// whether the task a rerun names ended by escalating, and whether child_id is the task that escalation created.
+func (q *Queries) EscalationRerunLink(ctx context.Context, arg EscalationRerunLinkParams) (EscalationRerunLinkRow, error) {
+	row := q.db.QueryRowContext(ctx, escalationRerunLink, arg.ChildID, arg.RerunOfID)
+	var i EscalationRerunLinkRow
+	err := row.Scan(&i.Escalated, &i.Linked)
+	return i, err
+}
+
 const eventPayload = `-- name: EventPayload :one
 SELECT payload_json FROM events WHERE id = ?1
 `
@@ -88,6 +255,30 @@ func (q *Queries) GetCommand(ctx context.Context, id string) (GetCommandRow, err
 	return i, err
 }
 
+const insertAlert = `-- name: InsertAlert :exec
+INSERT INTO alerts (id, kind, subject, severity, raised_event_id)
+VALUES (?1, ?2, ?3, ?4, ?5)
+`
+
+type InsertAlertParams struct {
+	ID            string
+	Kind          string
+	Subject       string
+	Severity      string
+	RaisedEventID string
+}
+
+func (q *Queries) InsertAlert(ctx context.Context, arg InsertAlertParams) error {
+	_, err := q.db.ExecContext(ctx, insertAlert,
+		arg.ID,
+		arg.Kind,
+		arg.Subject,
+		arg.Severity,
+		arg.RaisedEventID,
+	)
+	return err
+}
+
 const insertCommand = `-- name: InsertCommand :exec
 INSERT INTO outbox (id, kind, task_id, stage_run_id, caused_by_event, payload_json, state, created_at, not_before)
 VALUES (?1, ?2, ?3, ?4, ?5,
@@ -144,8 +335,8 @@ type InsertEventParams struct {
 	PayloadJson      string
 }
 
-// Engine writer queries (step 6). Each runs inside the single writer's BEGIN IMMEDIATE transaction (NFR-9, D-114).
-// sqlc (engine: sqlite). Timestamps arrive in the canonical 30-char UTC form (D-116).
+// Engine writer queries (step 6). Each runs inside the single writer's BEGIN IMMEDIATE transaction.
+// sqlc (engine: sqlite). Timestamps arrive in the canonical 30-char UTC form.
 func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, insertEvent,
 		arg.ID,
@@ -168,28 +359,27 @@ func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (int64
 
 const insertGate = `-- name: InsertGate :exec
 INSERT INTO gates (id, task_id, stage_run_id, kind, state, question, options_json, default_option, deadline,
-                   allow_dima, allow_randy, context_json, opened_event_id, opened_at)
+                   allowed_actors_json, context_json, opened_event_id, opened_at)
 VALUES (?1, ?2, ?3, ?4, ?5,
         ?6, ?7, ?8, ?9,
-        ?10, ?11, ?12, ?13,
-        CAST(?14 AS TEXT))
+        ?10, ?11, ?12,
+        CAST(?13 AS TEXT))
 `
 
 type InsertGateParams struct {
-	ID            string
-	TaskID        string
-	StageRunID    sql.NullString
-	Kind          string
-	State         string
-	Question      string
-	OptionsJson   string
-	DefaultOption string
-	Deadline      sql.NullString
-	AllowDima     int64
-	AllowRandy    int64
-	ContextJson   string
-	OpenedEventID string
-	OpenedAt      string
+	ID                string
+	TaskID            string
+	StageRunID        sql.NullString
+	Kind              string
+	State             string
+	Question          string
+	OptionsJson       string
+	DefaultOption     string
+	Deadline          sql.NullString
+	AllowedActorsJson string
+	ContextJson       string
+	OpenedEventID     string
+	OpenedAt          string
 }
 
 func (q *Queries) InsertGate(ctx context.Context, arg InsertGateParams) error {
@@ -203,8 +393,7 @@ func (q *Queries) InsertGate(ctx context.Context, arg InsertGateParams) error {
 		arg.OptionsJson,
 		arg.DefaultOption,
 		arg.Deadline,
-		arg.AllowDima,
-		arg.AllowRandy,
+		arg.AllowedActorsJson,
 		arg.ContextJson,
 		arg.OpenedEventID,
 		arg.OpenedAt,
@@ -356,12 +545,13 @@ func (q *Queries) InsertSwitch(ctx context.Context, arg InsertSwitchParams) erro
 const insertTask = `-- name: InsertTask :exec
 INSERT INTO tasks (id, seq, source_kind, source_id, idempotency_key, submit_sha256, spec_json, title, work_type_sha256,
                    priority_class, tier, role, primary_repo, state, current_stage, enqueued_at, enqueue_seq,
-                   created_at, updated_at)
+                   created_at, updated_at, parent_task_id, rerun_of_task_id)
 VALUES (?1, ?2, ?3, ?4, ?5,
         ?6, ?7, ?8, ?9,
         ?10, ?11, ?12, ?13, ?14,
         ?15, CAST(?16 AS TEXT), ?17,
-        CAST(?18 AS TEXT), CAST(?19 AS TEXT))
+        CAST(?18 AS TEXT), CAST(?19 AS TEXT),
+        ?20, ?21)
 `
 
 type InsertTaskParams struct {
@@ -384,6 +574,8 @@ type InsertTaskParams struct {
 	EnqueueSeq     int64
 	CreatedAt      string
 	UpdatedAt      string
+	ParentTaskID   sql.NullString
+	RerunOfTaskID  sql.NullString
 }
 
 func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) error {
@@ -407,6 +599,8 @@ func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) error {
 		arg.EnqueueSeq,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.ParentTaskID,
+		arg.RerunOfTaskID,
 	)
 	return err
 }
@@ -420,6 +614,99 @@ func (q *Queries) LatestConfigApplied(ctx context.Context) (string, error) {
 	var payload_json string
 	err := row.Scan(&payload_json)
 	return payload_json, err
+}
+
+const observedBrokerRefs = `-- name: ObservedBrokerRefs :many
+SELECT CAST(json_extract(e.payload_json, '$.generation') AS INTEGER) AS generation,
+       CAST(json_extract(e.payload_json, '$.capacity.version') AS INTEGER) AS version,
+       CAST(json_extract(e.payload_json, '$.capacity.ref') AS TEXT) AS broker_ref
+FROM events e
+WHERE e.stage_run_id = ?1 AND e.kind = 'stage_run.capacity_observed'
+  AND NOT EXISTS (SELECT 1 FROM events r
+                  WHERE r.causation_id = e.id AND r.causation_kind = 'event' AND r.kind = 'event.rejected')
+ORDER BY e.seq
+`
+
+type ObservedBrokerRefsRow struct {
+	Generation int64
+	Version    int64
+	BrokerRef  string
+}
+
+// This run's capacity observations that were not rejected, oldest first, each with its (generation, version) and
+// reference. One that is not newer than every one before it was ignored.
+func (q *Queries) ObservedBrokerRefs(ctx context.Context, stageRunID sql.NullString) ([]ObservedBrokerRefsRow, error) {
+	rows, err := q.db.QueryContext(ctx, observedBrokerRefs, stageRunID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ObservedBrokerRefsRow{}
+	for rows.Next() {
+		var i ObservedBrokerRefsRow
+		if err := rows.Scan(&i.Generation, &i.Version, &i.BrokerRef); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const rebindBrokerInstance = `-- name: RebindBrokerInstance :execrows
+UPDATE broker_cursor
+SET instance_id = ?1
+WHERE host_id = ?2
+  AND history_gen = ?3
+  AND instance_id = ?4
+  AND seq = ?5
+`
+
+type RebindBrokerInstanceParams struct {
+	InstanceID         string
+	HostID             string
+	HistoryGen         int64
+	PreviousInstanceID string
+	PreviousSeq        int64
+}
+
+// a restarted broker writes later events under a new instance. Runs before every AdvanceBrokerCursor, in its
+// transaction, fenced on the whole (instance, seq) pair the subscriber observed.
+func (q *Queries) RebindBrokerInstance(ctx context.Context, arg RebindBrokerInstanceParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, rebindBrokerInstance,
+		arg.InstanceID,
+		arg.HostID,
+		arg.HistoryGen,
+		arg.PreviousInstanceID,
+		arg.PreviousSeq,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setBrokerPending = `-- name: SetBrokerPending :execrows
+UPDATE stage_runs SET broker_pending = ?1 WHERE id = ?2
+`
+
+type SetBrokerPendingParams struct {
+	Pending int64
+	ID      string
+}
+
+// marks, before the request is sent, that a run may hold a reservation faro has no reference to; or clears the mark.
+func (q *Queries) SetBrokerPending(ctx context.Context, arg SetBrokerPendingParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setBrokerPending, arg.Pending, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setStageRunProcess = `-- name: SetStageRunProcess :execrows
@@ -448,6 +735,21 @@ func (q *Queries) SetStageRunProcess(ctx context.Context, arg SetStageRunProcess
 	return result.RowsAffected()
 }
 
+const settleRefusedRequest = `-- name: SettleRefusedRequest :execrows
+UPDATE stage_runs SET broker_pending = 0, broker_settled = 1
+WHERE id = ?1 AND broker_status IS NULL
+`
+
+// the broker refused the run's request for good and holds nothing: the reference stays as it was sent, and no
+// capacity pass looks at the run again.
+func (q *Queries) SettleRefusedRequest(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, settleRefusedRequest, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const supersedeSwitch = `-- name: SupersedeSwitch :execrows
 UPDATE switches SET superseded_at = CAST(?1 AS TEXT) WHERE id = ?2 AND superseded_at IS NULL
 `
@@ -463,6 +765,38 @@ func (q *Queries) SupersedeSwitch(ctx context.Context, arg SupersedeSwitchParams
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const swapBrokerRef = `-- name: SwapBrokerRef :execrows
+UPDATE stage_runs SET broker_ref = ?1
+WHERE id = ?2 AND broker_ref IS ?3
+`
+
+type SwapBrokerRefParams struct {
+	BrokerRef sql.NullString
+	ID        string
+	Previous  sql.NullString
+}
+
+// an adapter binds, moves or clears its reference while no observation of the run has been accepted, fenced on the
+// reference it read.
+func (q *Queries) SwapBrokerRef(ctx context.Context, arg SwapBrokerRefParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, swapBrokerRef, arg.BrokerRef, arg.ID, arg.Previous)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const taskExists = `-- name: TaskExists :one
+SELECT EXISTS (SELECT 1 FROM tasks WHERE id = ?1) AS found
+`
+
+func (q *Queries) TaskExists(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, taskExists, id)
+	var found bool
+	err := row.Scan(&found)
+	return found, err
 }
 
 const updateGate = `-- name: UpdateGate :execrows
@@ -527,24 +861,20 @@ SET state = ?1,
     run_dir = ?18,
     workspace_path = ?19,
     temp_dir = ?20,
-    hostres_session_id = coalesce(?21, hostres_session_id),
-    hostres_request_id = coalesce(?22, hostres_request_id),
-    hostres_lease_id = coalesce(?23, hostres_lease_id),
-    hostres_lease_seq = coalesce(?24, hostres_lease_seq),
-    hostres_slice = coalesce(?25, hostres_slice),
-    started_at = ?26,
-    ended_at = ?27,
-    running_s = ?28,
-    transcript_path = ?29,
-    transcript_sha256 = ?30,
-    transcript_bytes = ?31,
-    transcript_offset_start = ?32,
-    transcript_offset_end = ?33,
-    result_schema = ?34,
-    result_json = ?35,
-    routing_key = ?36,
-    tree_sha = ?37
-WHERE id = ?38
+    broker_ref = coalesce(?21, broker_ref),
+    started_at = ?22,
+    ended_at = ?23,
+    running_s = ?24,
+    transcript_path = ?25,
+    transcript_sha256 = ?26,
+    transcript_bytes = ?27,
+    transcript_offset_start = ?28,
+    transcript_offset_end = ?29,
+    result_schema = ?30,
+    result_json = ?31,
+    routing_key = ?32,
+    tree_sha = ?33
+WHERE id = ?34
 `
 
 type UpdateStageRunParams struct {
@@ -568,11 +898,7 @@ type UpdateStageRunParams struct {
 	RunDir                sql.NullString
 	WorkspacePath         sql.NullString
 	TempDir               sql.NullString
-	HostresSessionID      sql.NullString
-	HostresRequestID      sql.NullString
-	HostresLeaseID        sql.NullString
-	HostresLeaseSeq       sql.NullInt64
-	HostresSlice          sql.NullString
+	BrokerRef             sql.NullString
 	StartedAt             sql.NullString
 	EndedAt               sql.NullString
 	RunningS              int64
@@ -588,8 +914,8 @@ type UpdateStageRunParams struct {
 	ID                    string
 }
 
-// The hostres identity and the repo lease repo are kept when the aggregate does not carry them: the submit intent is
-// the engine's own column group and the repo id is set only by the admission.
+// The broker reference and the repo lease repo are kept when the aggregate does not carry them: an unresolved
+// request's reference is its adapter's own and the repo id is set only by the admission.
 func (q *Queries) UpdateStageRun(ctx context.Context, arg UpdateStageRunParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, updateStageRun,
 		arg.State,
@@ -612,11 +938,7 @@ func (q *Queries) UpdateStageRun(ctx context.Context, arg UpdateStageRunParams) 
 		arg.RunDir,
 		arg.WorkspacePath,
 		arg.TempDir,
-		arg.HostresSessionID,
-		arg.HostresRequestID,
-		arg.HostresLeaseID,
-		arg.HostresLeaseSeq,
-		arg.HostresSlice,
+		arg.BrokerRef,
 		arg.StartedAt,
 		arg.EndedAt,
 		arg.RunningS,

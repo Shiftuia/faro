@@ -1,5 +1,5 @@
--- Engine writer queries (step 6). Each runs inside the single writer's BEGIN IMMEDIATE transaction (NFR-9, D-114).
--- sqlc (engine: sqlite). Timestamps arrive in the canonical 30-char UTC form (D-116).
+-- Engine writer queries (step 6). Each runs inside the single writer's BEGIN IMMEDIATE transaction.
+-- sqlc (engine: sqlite). Timestamps arrive in the canonical 30-char UTC form.
 
 -- name: InsertEvent :one
 INSERT INTO events (id, ts, kind, task_id, stage_run_id, actor_kind, actor_id, causation_id, causation_kind,
@@ -21,12 +21,16 @@ SELECT declaration_json FROM work_types WHERE sha256 = sqlc.arg(sha256);
 -- name: InsertTask :exec
 INSERT INTO tasks (id, seq, source_kind, source_id, idempotency_key, submit_sha256, spec_json, title, work_type_sha256,
                    priority_class, tier, role, primary_repo, state, current_stage, enqueued_at, enqueue_seq,
-                   created_at, updated_at)
+                   created_at, updated_at, parent_task_id, rerun_of_task_id)
 VALUES (sqlc.arg(id), sqlc.arg(seq), sqlc.arg(source_kind), sqlc.arg(source_id), sqlc.arg(idempotency_key),
         sqlc.arg(submit_sha256), sqlc.arg(spec_json), sqlc.arg(title), sqlc.arg(work_type_sha256),
         sqlc.arg(priority_class), sqlc.arg(tier), sqlc.narg(role), sqlc.narg(primary_repo), sqlc.arg(state),
         sqlc.narg(current_stage), CAST(sqlc.arg(enqueued_at) AS TEXT), sqlc.arg(enqueue_seq),
-        CAST(sqlc.arg(created_at) AS TEXT), CAST(sqlc.arg(updated_at) AS TEXT));
+        CAST(sqlc.arg(created_at) AS TEXT), CAST(sqlc.arg(updated_at) AS TEXT),
+        sqlc.narg(parent_task_id), sqlc.narg(rerun_of_task_id));
+
+-- name: TaskExists :one
+SELECT EXISTS (SELECT 1 FROM tasks WHERE id = sqlc.arg(id)) AS found;
 
 -- name: UpdateTask :execrows
 UPDATE tasks
@@ -49,8 +53,8 @@ VALUES (sqlc.arg(id), sqlc.arg(task_id), sqlc.arg(stage), sqlc.arg(kind), sqlc.a
         CAST(sqlc.arg(created_at) AS TEXT));
 
 -- name: UpdateStageRun :execrows
--- The hostres identity and the repo lease repo are kept when the aggregate does not carry them: the submit intent is
--- the engine's own column group and the repo id is set only by the admission.
+-- The broker reference and the repo lease repo are kept when the aggregate does not carry them: an unresolved
+-- request's reference is its adapter's own and the repo id is set only by the admission.
 UPDATE stage_runs
 SET state = sqlc.arg(state),
     failure_class = sqlc.narg(failure_class),
@@ -72,11 +76,7 @@ SET state = sqlc.arg(state),
     run_dir = sqlc.narg(run_dir),
     workspace_path = sqlc.narg(workspace_path),
     temp_dir = sqlc.narg(temp_dir),
-    hostres_session_id = coalesce(sqlc.narg(hostres_session_id), hostres_session_id),
-    hostres_request_id = coalesce(sqlc.narg(hostres_request_id), hostres_request_id),
-    hostres_lease_id = coalesce(sqlc.narg(hostres_lease_id), hostres_lease_id),
-    hostres_lease_seq = coalesce(sqlc.narg(hostres_lease_seq), hostres_lease_seq),
-    hostres_slice = coalesce(sqlc.narg(hostres_slice), hostres_slice),
+    broker_ref = coalesce(sqlc.narg(broker_ref), broker_ref),
     started_at = sqlc.narg(started_at),
     ended_at = sqlc.narg(ended_at),
     running_s = sqlc.arg(running_s),
@@ -110,10 +110,10 @@ VALUES (sqlc.arg(stage_run_id), sqlc.arg(n), sqlc.arg(kind), sqlc.narg(session_i
 
 -- name: InsertGate :exec
 INSERT INTO gates (id, task_id, stage_run_id, kind, state, question, options_json, default_option, deadline,
-                   allow_dima, allow_randy, context_json, opened_event_id, opened_at)
+                   allowed_actors_json, context_json, opened_event_id, opened_at)
 VALUES (sqlc.arg(id), sqlc.arg(task_id), sqlc.narg(stage_run_id), sqlc.arg(kind), sqlc.arg(state),
         sqlc.arg(question), sqlc.arg(options_json), sqlc.arg(default_option), sqlc.narg(deadline),
-        sqlc.arg(allow_dima), sqlc.arg(allow_randy), sqlc.arg(context_json), sqlc.arg(opened_event_id),
+        sqlc.arg(allowed_actors_json), sqlc.arg(context_json), sqlc.arg(opened_event_id),
         CAST(sqlc.arg(opened_at) AS TEXT));
 
 -- name: UpdateGate :execrows
@@ -152,3 +152,82 @@ VALUES (sqlc.arg(id), sqlc.arg(kind), sqlc.narg(value_int), sqlc.arg(cause), sql
 
 -- name: SupersedeSwitch :execrows
 UPDATE switches SET superseded_at = CAST(sqlc.arg(now) AS TEXT) WHERE id = sqlc.arg(id) AND superseded_at IS NULL;
+
+-- name: BrokerRun :one
+-- One run's capacity columns, its task seq, its start_job (id, attempts, payload) and whether a stop was requested
+-- and claimed.
+SELECT s.id, s.task_id, t.seq AS task_seq, s.state, s.started_at, s.broker_ref, s.broker_pending, s.broker_status, s.broker_reason,
+       s.broker_generation, s.broker_version, s.broker_settled, s.broker_waited_ms, s.broker_usage,
+       o.id AS start_command_id, o.attempts AS start_attempts, o.payload_json AS start_payload_json,
+       EXISTS (SELECT 1 FROM outbox x WHERE x.stage_run_id = s.id AND x.kind = 'stop_job') AS stop_requested,
+       EXISTS (SELECT 1 FROM outbox y WHERE y.stage_run_id = s.id AND y.kind = 'stop_job' AND y.attempts > 0) AS stop_claimed
+FROM stage_runs s JOIN tasks t ON t.id = s.task_id
+LEFT JOIN outbox o ON o.stage_run_id = s.id AND o.kind = 'start_job'
+WHERE s.id = sqlc.arg(id);
+
+-- name: BrokerWork :many
+-- Runs a capacity pass has to look at: a claimed start whose reservation is unsettled and either known, possibly
+-- requested, or still to be requested.
+SELECT s.id FROM stage_runs s JOIN outbox o ON o.stage_run_id = s.id AND o.kind = 'start_job'
+WHERE o.attempts > 0 AND s.broker_settled = 0
+  AND (s.broker_ref IS NOT NULL OR s.broker_pending = 1 OR s.state IN ('starting', 'running')) -- enum: local
+ORDER BY s.created_seq;
+
+-- name: EndedJobRuns :many
+-- Runs that are over and had a start_job, so may have a run directory: those a restart checks for a manifest that
+-- never reached their end.
+SELECT s.id FROM stage_runs s JOIN outbox o ON o.stage_run_id = s.id AND o.kind = 'start_job'
+WHERE s.state IN ('succeeded', 'failed', 'stopped') -- enum: local
+ORDER BY s.created_seq;
+
+-- name: ObservedBrokerRefs :many
+-- This run's capacity observations that were not rejected, oldest first, each with its (generation, version) and
+-- reference. One that is not newer than every one before it was ignored.
+SELECT CAST(json_extract(e.payload_json, '$.generation') AS INTEGER) AS generation,
+       CAST(json_extract(e.payload_json, '$.capacity.version') AS INTEGER) AS version,
+       CAST(json_extract(e.payload_json, '$.capacity.ref') AS TEXT) AS broker_ref
+FROM events e
+WHERE e.stage_run_id = sqlc.arg(stage_run_id) AND e.kind = 'stage_run.capacity_observed'
+  AND NOT EXISTS (SELECT 1 FROM events r
+                  WHERE r.causation_id = e.id AND r.causation_kind = 'event' AND r.kind = 'event.rejected')
+ORDER BY e.seq;
+
+-- name: SettleRefusedRequest :execrows
+-- the broker refused the run's request for good and holds nothing: the reference stays as it was sent, and no
+-- capacity pass looks at the run again.
+UPDATE stage_runs SET broker_pending = 0, broker_settled = 1
+WHERE id = sqlc.arg(id) AND broker_status IS NULL;
+
+-- name: EscalationRerunLink :one
+-- whether the task a rerun names ended by escalating, and whether child_id is the task that escalation created.
+SELECT CAST(t.state = 'escalated' AS INTEGER) AS escalated, -- enum: local
+       CAST(EXISTS (SELECT 1 FROM tasks c WHERE c.id = sqlc.narg(child_id) AND c.parent_task_id = t.id
+                    AND json_extract(c.spec_json, '$.escalation') IS NOT NULL) AS INTEGER) AS linked
+FROM tasks t WHERE t.id = sqlc.arg(rerun_of_id);
+
+-- name: SetBrokerPending :execrows
+-- marks, before the request is sent, that a run may hold a reservation faro has no reference to; or clears the mark.
+UPDATE stage_runs SET broker_pending = sqlc.arg(pending) WHERE id = sqlc.arg(id);
+
+-- name: SwapBrokerRef :execrows
+-- an adapter binds, moves or clears its reference while no observation of the run has been accepted, fenced on the
+-- reference it read.
+UPDATE stage_runs SET broker_ref = sqlc.narg(broker_ref)
+WHERE id = sqlc.arg(id) AND broker_ref IS sqlc.narg(previous);
+
+-- name: RebindBrokerInstance :execrows
+-- a restarted broker writes later events under a new instance. Runs before every AdvanceBrokerCursor, in its
+-- transaction, fenced on the whole (instance, seq) pair the subscriber observed.
+UPDATE broker_cursor
+SET instance_id = sqlc.arg(instance_id)
+WHERE host_id = sqlc.arg(host_id)
+  AND history_gen = sqlc.arg(history_gen)
+  AND instance_id = sqlc.arg(previous_instance_id)
+  AND seq = sqlc.arg(previous_seq);
+
+-- name: InsertAlert :exec
+INSERT INTO alerts (id, kind, subject, severity, raised_event_id)
+VALUES (sqlc.arg(id), sqlc.arg(kind), sqlc.arg(subject), sqlc.arg(severity), sqlc.arg(raised_event_id));
+
+-- name: ClearAlert :execrows
+UPDATE alerts SET cleared_event_id = sqlc.arg(cleared_event_id) WHERE id = sqlc.arg(id) AND cleared_event_id IS NULL;

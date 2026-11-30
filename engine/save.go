@@ -34,9 +34,11 @@ func (w *writer) saveTask(
 	for _, run := range after.Runs {
 		i := slices.IndexFunc(before.state.Runs, func(r task.Run) bool { return r.Record.ID == run.Record.ID })
 		var old contract.StageRunRecord
+		var oldGen int
 		if i >= 0 {
-			old = before.state.Runs[i].Record
-			if reflect.DeepEqual(old, run.Record) {
+			old, oldGen = before.state.Runs[i].Record, before.state.Runs[i].CapacityGen
+			// A view re-read in a new history may differ in its generation only.
+			if reflect.DeepEqual(old, run.Record) && oldGen == run.CapacityGen {
 				continue
 			}
 		} else if err := w.insertRun(ctx, run.Record, derived); err != nil {
@@ -44,6 +46,11 @@ func (w *writer) saveTask(
 		}
 		if err := w.updateRun(ctx, run.Record, in); err != nil {
 			return err
+		}
+		if run.Record.Capacity != nil && (!reflect.DeepEqual(old.Capacity, run.Record.Capacity) || oldGen != run.CapacityGen) {
+			if err := w.updateRunCapacity(ctx, run); err != nil {
+				return err
+			}
 		}
 		if err := w.insertInvocations(ctx, old, run.Record, in.Event.ID); err != nil {
 			return err
@@ -120,6 +127,8 @@ func (w *writer) saveTaskRow(ctx context.Context, before aggregate, after task.T
 			EnqueueSeq:     int64(after.EnqueueSeq),
 			CreatedAt:      string(rec.CreatedAt),
 			UpdatedAt:      string(rec.UpdatedAt),
+			ParentTaskID:   nullable(rec.ParentTaskID),
+			RerunOfTaskID:  nullable(rec.RerunOfTaskID),
 		})
 		if err != nil {
 			return fmt.Errorf("engine: create task %s: %w", rec.ID, err)
@@ -210,13 +219,8 @@ func (w *writer) updateRun(ctx context.Context, rec contract.StageRunRecord, in 
 	if ok && admitted.RepoLease != nil && in.Event.StageRunID != nil && *in.Event.StageRunID == rec.ID {
 		arg.RepoLeaseRepoID = nullable(&admitted.RepoLease.RepoID)
 	}
-	if ref := rec.HostresLease; ref != nil {
-		seq := ref.Seq
-		arg.HostresSessionID = nullable(&ref.SessionID)
-		arg.HostresRequestID = nullable(&ref.RequestID)
-		arg.HostresLeaseID = nullable(&ref.LeaseID)
-		arg.HostresLeaseSeq = nullableInt(&seq)
-		arg.HostresSlice = nullable(ref.Slice)
+	if rec.BrokerRef != nil {
+		arg.BrokerRef = nullableRef(*rec.BrokerRef)
 	}
 	if tr := rec.Transcript; tr != nil {
 		bytes, start, end := tr.Bytes, tr.OffsetStart, tr.OffsetEnd
@@ -235,6 +239,31 @@ func (w *writer) updateRun(ctx context.Context, rec contract.StageRunRecord, in 
 	}
 	n, err := w.q.UpdateStageRun(ctx, arg)
 	return oneRow(n, err, "run "+string(rec.ID))
+}
+
+// updateRunCapacity persists the capacity observation the aggregate accepted.
+func (w *writer) updateRunCapacity(ctx context.Context, run task.Run) error {
+	observed := run.Record.Capacity
+	var usage sql.NullString
+	if observed.Usage != nil {
+		raw, err := json.Marshal(observed.Usage)
+		if err != nil {
+			return fmt.Errorf("engine: encode broker usage: %w", err)
+		}
+		usage = sql.NullString{String: string(raw), Valid: true}
+	}
+	n, err := w.q.UpdateStageRunCapacity(ctx, store.UpdateStageRunCapacityParams{
+		ID:               string(run.Record.ID),
+		BrokerRef:        nullableRef(observed.Ref),
+		BrokerStatus:     nullable(&observed.Status),
+		BrokerReason:     nullable(observed.Reason),
+		BrokerGeneration: sql.NullInt64{Int64: int64(run.CapacityGen), Valid: true},
+		BrokerVersion:    sql.NullInt64{Int64: int64(observed.Version), Valid: true},
+		BrokerSettled:    flag(observed.Settled),
+		BrokerUsage:      usage,
+		BrokerWaitedMs:   nullableInt(observed.WaitedMs),
+	})
+	return oneRow(n, err, "capacity of run "+string(run.Record.ID))
 }
 
 func (w *writer) insertInvocations(
@@ -292,21 +321,24 @@ func (w *writer) insertGate(ctx context.Context, gate contract.GateRecord, deriv
 	if err != nil {
 		return err
 	}
+	actors, err := json.Marshal(gate.AllowedActors)
+	if err != nil {
+		return err
+	}
 	return w.q.InsertGate(ctx, store.InsertGateParams{
-		ID:            string(gate.ID),
-		TaskID:        string(gate.TaskID),
-		StageRunID:    nullable(gate.StageRunID),
-		Kind:          string(gate.Kind),
-		State:         string(gate.State),
-		Question:      gate.Question,
-		OptionsJson:   string(options),
-		DefaultOption: string(gate.DefaultOption),
-		Deadline:      nullable(gate.Deadline),
-		AllowDima:     flag(slices.Contains(gate.AllowedActors, contract.GateRecordAllowedActorsElemDima)),
-		AllowRandy:    flag(slices.Contains(gate.AllowedActors, contract.GateRecordAllowedActorsElemRandy)),
-		ContextJson:   string(gateContext),
-		OpenedEventID: string(derived[i].ID),
-		OpenedAt:      string(gate.OpenedAt),
+		ID:                string(gate.ID),
+		TaskID:            string(gate.TaskID),
+		StageRunID:        nullable(gate.StageRunID),
+		Kind:              string(gate.Kind),
+		State:             string(gate.State),
+		Question:          gate.Question,
+		OptionsJson:       string(options),
+		DefaultOption:     string(gate.DefaultOption),
+		Deadline:          nullable(gate.Deadline),
+		AllowedActorsJson: string(actors),
+		ContextJson:       string(gateContext),
+		OpenedEventID:     string(derived[i].ID),
+		OpenedAt:          string(gate.OpenedAt),
 	})
 }
 
@@ -392,6 +424,11 @@ func nullableInt[T ~int | ~int64](v *T) sql.NullInt64 {
 		return sql.NullInt64{}
 	}
 	return sql.NullInt64{Int64: int64(*v), Valid: true}
+}
+
+// nullableRef stores a broker reference as its JSON text, NULL for none.
+func nullableRef(ref contract.BrokerRef) sql.NullString {
+	return sql.NullString{String: string(ref), Valid: len(ref) != 0}
 }
 
 func flag(b bool) int64 {

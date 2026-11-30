@@ -1,6 +1,6 @@
 package acceptance_test
 
-// Strictness of the decoders beyond the committed invalid examples (NFR-4 fail closed; hostres reviews 0005–0007,
+// Strictness of the decoders beyond the committed invalid examples (fail closed; hostres reviews 0005–0007,
 // binding here by brief f3-01a). Each mutation starts from a valid document, changes one thing, and must be
 // rejected. Every schema-level row was checked against the schemas (draft 2020-12, the structural formats of
 // validate_contracts.py plus uuidv7, `maximum` on every integer, hostres at the new pin) before it was committed,
@@ -15,14 +15,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 )
 
 const unknownMember = "x_unknown_acceptance"
 
-// openObjects are the only objects of valid documents that are open by schema: a stage result body, whose schema
-// is the $id the record names (result_schema / result.schema) and which faro validates with that schema (FR-29).
-// An object at or below these pointers is skipped.
+// These example objects contain a typed result whose schema is named by the
+// enclosing record. The transport envelope treats the body as data.
 var openObjects = map[string]string{
 	"examples/event.stage-run-ended-succeeded.json": "/payload/result/body",
 	"examples/run-manifest.research.json":           "/stage_run/result",
@@ -39,9 +39,50 @@ func under(ptr, prefix string) bool {
 	return prefix != "" && (ptr == prefix || strings.HasPrefix(ptr, prefix+"/"))
 }
 
+func openValue(doc, ptr string) bool {
+	if under(ptr, openObjects[doc]) || strings.Contains(ptr+"/", "/escalation/last_result/body/") {
+		return true
+	}
+	path := ptr + "/"
+	return strings.Contains(path, "/broker_ref/") || strings.Contains(path, "/capacity/ref/")
+}
+
+func TestBrokerReferenceRoundTripsOpaqueJSON(t *testing.T) {
+	const ref = `{"reservation":[1,"0193a1b2-c3d4-4e5f-8a9b-000000000001",{"vendor_field":true}]}`
+	in, out, err := mutateAndDecode(t, "event.stage-run-started.json", "/payload/broker_ref", ref)
+	if err != nil {
+		t.Fatalf("opaque broker reference: %v", err)
+	}
+	if diff := jsonDiff("", dig(in, "payload", "broker_ref"), dig(out, "payload", "broker_ref"), nil); diff != "" {
+		t.Errorf("opaque broker reference changed on round trip: %s", diff)
+	}
+}
+
+// TestBrokerReferenceKeepsExactBytes pins the opaque bytes at the typed decoder boundary.
+func TestBrokerReferenceKeepsExactBytes(t *testing.T) {
+	const marker = `"replace-with-opaque-reference"`
+	const ref = `{ "z" : [ 1e+02, {"\u0061":"\u0042"} ], "a" : true }`
+	ex := exampleNamed(t, "event.stage-run-started.json")
+	doc := deepCopy(ex.instance)
+	if _, err := setPointer(doc, "/payload/broker_ref", "replace-with-opaque-reference"); err != nil {
+		t.Fatal(err)
+	}
+	raw := strings.Replace(string(mustMarshal(t, dig(doc, "payload"))), marker, ref, 1)
+	decoded, err := decode.Decode("faro/event.v1#/$defs/payload/stage_run_started", []byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := decoded.(*contract.EventPayloadStageRunStarted)
+	if payload.BrokerRef == nil {
+		t.Fatal("decoded start lost its broker reference")
+	}
+	if got := string(*payload.BrokerRef); got != ref {
+		t.Fatalf("decoded broker reference = %q, want exact bytes %q", got, ref)
+	}
+}
+
 // TestUnknownMembersRejectedAtEveryDepth adds one unknown member to every object of every valid document.
-// Spec: NFR-4 (an unknown config key or field is an error); contracts/README.md ("An unknown field in an input is
-// an error"); hostres review 0005 (strict decoding at every depth).
+// INV-4
 func TestUnknownMembersRejectedAtEveryDepth(t *testing.T) {
 	for _, d := range validDocuments(t) {
 		t.Run(d.id, func(t *testing.T) {
@@ -49,7 +90,7 @@ func TestUnknownMembersRejectedAtEveryDepth(t *testing.T) {
 			var ptrs []string
 			objectPointers(d.instance, "", &ptrs)
 			for _, ptr := range ptrs {
-				if under(ptr, openObjects[d.id]) {
+				if openValue(d.id, ptr) {
 					continue
 				}
 				doc := deepCopy(d.instance)
@@ -65,7 +106,8 @@ func TestUnknownMembersRejectedAtEveryDepth(t *testing.T) {
 }
 
 // TestMemberNamesAreCaseSensitive renames each member of every object to another case. encoding/json v1 matches
-// names case-insensitively; the strict decoder must not. Spec: NFR-4; hostres review 0005 R-1.
+// names case-insensitively; the strict decoder must not.
+// INV-4
 func TestMemberNamesAreCaseSensitive(t *testing.T) {
 	for _, d := range validDocuments(t) {
 		t.Run(d.id, func(t *testing.T) {
@@ -73,7 +115,7 @@ func TestMemberNamesAreCaseSensitive(t *testing.T) {
 			var ptrs []string
 			objectPointers(d.instance, "", &ptrs)
 			for _, ptr := range ptrs {
-				if under(ptr, openObjects[d.id]) || (ptr == mapObjects[d.id] && mapObjects[d.id] != "") {
+				if openValue(d.id, ptr) || (ptr == mapObjects[d.id] && mapObjects[d.id] != "") {
 					continue
 				}
 				obj, _ := getPointer(d.instance, ptr)
@@ -102,7 +144,7 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"api.error-conflict.json", "/code"},
 	{"api.health.json", "/status"},
 	{"api.health.json", "/runners/0/cli"},
-	{"api.health.json", "/hostres/health"},
+	{"api.health.json", "/broker/health"},
 	{"api.intake-response.json", "/state"},
 	{"api.queue-retry-backoff.json", "/stage_runs/0/kind"},
 	{"api.queue-retry-backoff.json", "/stage_runs/0/state"},
@@ -114,8 +156,7 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"command.run-maintenance-gc.json", "/payload/kind"},
 	{"command.run-maintenance-gc.json", "/payload/trigger"},
 	{"command.start-job.json", "/payload/job/kind"},
-	{"command.start-job.json", "/payload/job/lease_request/class"},
-	{"command.start-job.json", "/payload/job/lease_request/gpu"},
+	{"command.start-job.json", "/payload/job/resource_profile"},
 	{"command.start-job.json", "/payload/job/repos/0/kind"},
 	{"command.start-job.json", "/payload/job/spec/agent/output_contract"},
 	{"command.start-job.json", "/payload/job/spec/agent/output_mode"},
@@ -138,15 +179,15 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"event.command-finished-gc.json", "/payload/kind"},
 	{"event.command-finished-gc.json", "/payload/result/kind"},
 	{"event.event-rejected-unknown-kind.json", "/payload/reason_code"},
-	{"event.hostres-event-imported.json", "/payload/event/severity"},
+	{"event.broker-event-imported.json", "/payload/event/severity"},
 	{"event.stage-run-created-retry.json", "/payload/inputs/previous_failure"},
 	{"event.stage-run-created-retry.json", "/payload/kind"},
 	{"event.stage-run-ended-failed-limit.json", "/payload/failure/class"},
 	{"event.stage-run-ended-failed-limit.json", "/payload/invocations/0/kind"},
 	{"event.stage-run-ended-failed-limit.json", "/payload/state"},
 	{"event.stage-run-ended-succeeded.json", "/payload/result/routing_key"},
-	{"event.stage-run-lease-observed.json", "/payload/lease/end_reason"},
-	{"event.stage-run-lease-observed.json", "/payload/lease/state"},
+	{"event.stage-run-capacity-observed.json", "/payload/capacity/reason"},
+	{"event.stage-run-capacity-observed.json", "/payload/capacity/status"},
 	{"event.switch-set-expired.json", "/payload/cause"},
 	{"event.switch-set-expired.json", "/payload/kind"},
 	{"event.task-state-changed.json", "/kind"},
@@ -156,17 +197,14 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"event.task-state-changed.json", "/payload/to"},
 	{"event.task-submitted.json", "/actor/kind"},
 	{"event.task-submitted.json", "/payload/spec/priority_class"},
-	{"gate.decision.json", "/allowed_actors/0"},
 	{"gate.decision.json", "/context/source"},
 	{"gate.decision.json", "/kind"},
 	{"gate.decision.json", "/options/0/effect"},
 	{"gate.decision.json", "/state"},
 	{"gate.failure.json", "/context/failure_class"},
 	{"gate.failure.json", "/options/1/id"},
-	{"hostres.lease-request.agent.json", "/class"},
-	{"hostres.lease-request.agent.json", "/gpu"},
-	{"hostres.lease.session-expired.json", "/end_reason"},
-	{"hostres.lease.session-expired.json", "/state"},
+	{"stage-run.research.json", "/capacity/reason"},
+	{"stage-run.research.json", "/capacity/status"},
 	{"job.deliver-vault.json", "/spec/deliver/target"},
 	{"job.deliver-vault.json", "/spec/deliver/vault/research/findings/0/confidence"},
 	{"job.deliver-vault.json", "/spec/deliver/vault/research/sources/0/kind"},
@@ -178,7 +216,6 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"run-manifest.research.json", "/stage_run/result_schema"},
 	{"run-manifest.research.json", "/stage_run/state"},
 	{"stage-run.research.json", "/invocations/0/kind"},
-	{"stage-run.research.json", "/lease/state"},
 	{"stage-run.research.json", "/route/source"},
 	{"stage-run.research.json", "/routing_key"},
 	{"stage-run.waiting-retry.json", "/state"},
@@ -186,7 +223,7 @@ var enumLeaves = []struct{ file, ptr string }{
 }
 
 // TestUnknownEnumValuesRejected replaces enum values with one outside the enum.
-// Spec: NFR-4 ("an unknown enum value ... stops that decision with an error"); NFR-7.
+// INV-3
 func TestUnknownEnumValuesRejected(t *testing.T) {
 	for _, row := range enumLeaves {
 		t.Run(row.file+"#"+row.ptr, func(t *testing.T) {
@@ -209,8 +246,7 @@ func TestUnknownEnumValuesRejected(t *testing.T) {
 
 // TestEveryIntegerIsBoundedAndIntegral sets every integer member of every valid document to 2^63 (above any
 // `maximum` ≤ 2^63−1 and outside int64) and to 1.5. Both must be rejected. This is the behavioural side of
-// "maximum on every integer" (TestEveryIntegerHasMaximum). Spec: brief f3-01a (hostres lessons: `maximum` on every
-// integer); hostres review 0006; NFR-4.
+// "maximum on every integer" (TestEveryIntegerHasMaximum).
 func TestEveryIntegerIsBoundedAndIntegral(t *testing.T) {
 	for _, d := range validDocuments(t) {
 		t.Run(d.id, func(t *testing.T) {
@@ -218,7 +254,7 @@ func TestEveryIntegerIsBoundedAndIntegral(t *testing.T) {
 			var ls []leaf
 			leaves(d.instance, "", &ls)
 			for _, l := range ls {
-				if !isIntegerNumber(l.val) || under(l.ptr, openObjects[d.id]) {
+				if !isIntegerNumber(l.val) || openValue(d.id, l.ptr) {
 					continue
 				}
 				for _, bad := range []string{"9223372036854775808", "1.5"} {
@@ -247,9 +283,10 @@ var formatAndBoundRows = []struct{ file, ptr, value, why string }{
 	{"event.task-submitted.json", "/actor", `null`, "actor is required and not nullable"},
 	{"event.task-submitted.json", "/payload", `[]`, "payload is an object"},
 	{"event.task-submitted.json", "/schema", `"faro.event.v2"`, "schema const"},
-	{"event.hostres-event-imported.json", "/payload/event/host_id", `"host_name"`, "hostname: no underscore"},
-	{"event.hostres-event-imported.json", "/payload/event/host_id", `"-host"`, "hostname: no leading hyphen"},
-	{"event.hostres-event-imported.json", "/payload/event/host_id", `""`, "host_id minLength 1"},
+	{"event.broker-event-imported.json", "/payload/event/host_id", `"host_name"`, "hostname: no underscore"},
+	{"event.broker-event-imported.json", "/payload/event/host_id", `"-host"`, "hostname: no leading hyphen"},
+	{"event.broker-event-imported.json", "/payload/event/host_id", `""`, "host_id minLength 1"},
+	{"gate.decision.json", "/allowed_actors/0", `"team/reviewer"`, "actor name cannot contain a slash"},
 	{"config.example.json", "/hostres/endpoint", `"relative/path"`, "uri: scheme required"},
 	{"config.example.json", "/hostres/session_ttl_s", `9`, "session_ttl_s minimum 10"},
 	{"config.example.json", "/hostres/session_ttl_s", `601`, "session_ttl_s maximum 600"},
@@ -258,16 +295,13 @@ var formatAndBoundRows = []struct{ file, ptr, value, why string }{
 	{"task-spec.research.json", "/title", `true`, "string, not boolean"},
 	{"task-spec.research.json", "/repos", `{}`, "array, not object"},
 	{"api.switch-pause.json", "/value", `65`, "switch value maximum 64"},
-	{"hostres.lease-request.agent.json", "/wait_timeout_s", `0`, "faro sends wait_timeout_s null"},
-	{"hostres.lease-request.agent.json", "/class", `"interactive"`, "faro sends class work only"},
-	{"hostres.lease.session-expired.json", "/rev", `-1`, "rev minimum 0"},
-	{"hostres.lease.session-expired.json", "/confirmed", `1`, "boolean, not integer"},
+	{"stage-run.research.json", "/capacity/version", `-1`, "version minimum 0"},
+	{"stage-run.research.json", "/capacity/settled", `1`, "boolean, not integer"},
 	{"result.research.done.json", "/sources", `null`, "sources is required and not nullable"},
 }
 
 // TestFormatAndBoundViolationsRejected checks the formats (uuid, date-time, hostname, uri), consts, lengths,
-// integer ranges and types of the schemas through the decoders. Spec: validate_contracts.py check 3 (formats checked
-// structurally); contracts/README.md (no regex); NFR-4; NFR-19.
+// integer ranges and types of the schemas through the decoders.
 func TestFormatAndBoundViolationsRejected(t *testing.T) {
 	for _, row := range formatAndBoundRows {
 		t.Run(row.file+"#"+row.ptr+" ("+row.why+")", func(t *testing.T) {
@@ -284,26 +318,24 @@ func TestFormatAndBoundViolationsRejected(t *testing.T) {
 	}
 }
 
-// notFaroIdentities are the members of valid documents that hold a UUID-shaped value but are not a faro or hostres
-// identity: hostres request ids (= a command id, an opaque string in hostres's lease-request), CLI session ids
+// notFaroIdentities are the members of valid documents that hold a UUID-shaped value but are not a Faro
+// identity, such as CLI session ids
 // (minted by the CLI) and the kernel boot id (a generic uuid). Every other UUIDv7 value is an identity.
 var notFaroIdentities = map[string][]string{
-	"examples/command.start-job.json":                  {"/payload/job/lease_request/request_id", "/payload/job/spec/agent/session/session_id"},
+	"examples/command.start-job.json":                  {"/payload/job/spec/agent/session/session_id"},
 	"examples/event.stage-run-ended-failed-limit.json": {"/payload/invocations/0/session_id"},
 	"examples/event.stage-run-ended-succeeded.json":    {"/payload/invocations/0/session_id"},
-	"examples/event.stage-run-started-by-stop.json":    {"/payload/hostres_lease/request_id", "/payload/session_id"},
-	"examples/event.stage-run-started.json":            {"/payload/hostres_lease/request_id", "/payload/process/boot_id", "/payload/session_id"},
-	"examples/hostres.lease-request.agent.json":        {"/request_id"},
-	"examples/job.deliver-vault.json":                  {"/lease_request/request_id"},
-	"examples/run-manifest.research.json":              {"/stage_run/hostres_lease/request_id", "/stage_run/invocations/0/session_id", "/stage_run/session_id"},
-	"examples/stage-run.research.json":                 {"/hostres_lease/request_id", "/invocations/0/session_id", "/session_id"},
+	"examples/event.stage-run-started-by-stop.json":    {"/payload/session_id"},
+	"examples/event.stage-run-started.json":            {"/payload/process/boot_id", "/payload/session_id"},
+	"examples/run-manifest.research.json":              {"/stage_run/invocations/0/session_id", "/stage_run/session_id"},
+	"examples/stage-run.research.json":                 {"/invocations/0/session_id", "/session_id"},
 }
 
 func notFaroIdentity(doc, ptr string) bool { return slices.Contains(notFaroIdentities[doc], ptr) }
 
 // TestFaroIdentitiesAreUUIDv7: every UUIDv7 identity in every valid document is rejected when its version nibble
 // becomes 4, its variant nibble becomes c, or it is upper-cased; the members of notFaroIdentity accept a UUIDv4.
-// Spec: AGENTS.md and NFR-20 (identity ids are UUIDv7); brief f3-01a (`uuidv7` for faro ids); review 0005 R-3.
+// INV-6
 func TestFaroIdentitiesAreUUIDv7(t *testing.T) {
 	n := 0
 	for _, d := range validDocuments(t) {
@@ -313,7 +345,7 @@ func TestFaroIdentitiesAreUUIDv7(t *testing.T) {
 			leaves(d.instance, "", &ls)
 			for _, l := range ls {
 				s, ok := l.val.(string)
-				if !ok || len(s) != 36 || s[14] != '7' || strings.Count(s, "-") != 4 || under(l.ptr, openObjects[d.id]) {
+				if !ok || len(s) != 36 || s[14] != '7' || strings.Count(s, "-") != 4 || openValue(d.id, l.ptr) {
 					continue
 				}
 				n++
@@ -343,8 +375,7 @@ func TestFaroIdentitiesAreUUIDv7(t *testing.T) {
 }
 
 // TestTimestampsAreUTC: every timestamp of every valid document accepts fractional seconds and rejects a numeric
-// offset, a lower-case `t` or `z`, and a space separator. Spec: common.v1 $defs/timestamp ("RFC 3339 UTC (`Z`)");
-// x-faro-semantic-rules ("timestamp: UTC offset Z"); NFR-12; validate_contracts.py check 3 (date-time).
+// offset, a lower-case `t` or `z`, and a space separator.
 func TestTimestampsAreUTC(t *testing.T) {
 	for _, d := range validDocuments(t) {
 		t.Run(d.id, func(t *testing.T) {
@@ -353,7 +384,7 @@ func TestTimestampsAreUTC(t *testing.T) {
 			leaves(d.instance, "", &ls)
 			for _, l := range ls {
 				s, ok := l.val.(string)
-				if !ok || len(s) < 20 || s[10] != 'T' || !strings.HasSuffix(s, "Z") || under(l.ptr, openObjects[d.id]) {
+				if !ok || len(s) < 20 || s[10] != 'T' || !strings.HasSuffix(s, "Z") || openValue(d.id, l.ptr) {
 					continue
 				}
 				mutate := func(v string) []byte {
@@ -392,7 +423,8 @@ func oneValidDocument(t *testing.T) document {
 }
 
 // TestInputMustBeOneJSONObject feeds every decoder inputs that are not exactly one JSON object. Surrounding
-// whitespace is allowed. Spec: NFR-4; hostres review 0005 (framing).
+// whitespace is allowed.
+// INV-4
 func TestInputMustBeOneJSONObject(t *testing.T) {
 	seen := map[string]bool{}
 	for _, d := range validDocuments(t) {
@@ -415,7 +447,7 @@ func TestInputMustBeOneJSONObject(t *testing.T) {
 
 // TestDuplicateMembersRejected repeats the first member of every object of every valid document (same value),
 // which encoding/json would silently accept (last wins). One representation, no ambiguity: hostres review 0006.
-// Spec: brief f3-01a (rejecting duplicate keys); NFR-4.
+// INV-4
 func TestDuplicateMembersRejected(t *testing.T) {
 	for _, d := range validDocuments(t) {
 		t.Run(d.id, func(t *testing.T) {
@@ -458,7 +490,8 @@ func replaceFirstString(t *testing.T, d document, raw []byte) []byte {
 }
 
 // TestInvalidTextRejected: invalid UTF-8 and unpaired UTF-16 surrogate escapes are rejected before validation
-// (encoding/json would replace them with U+FFFD). Spec: brief f3-01a (rejecting invalid UTF-8); hostres review 0006.
+// (encoding/json would replace them with U+FFFD).
+// INV-4
 func TestInvalidTextRejected(t *testing.T) {
 	d := oneValidDocument(t)
 	dec := decoderFor(t, d.schema)
@@ -470,7 +503,7 @@ func TestInvalidTextRejected(t *testing.T) {
 
 // TestLongNumberLiteralsRejected: a number literal longer than 32 bytes is rejected even when its value is valid
 // (here 1, spelled with 31 trailing zero decimals, at an integer member whose minimum is at most 1).
-// Spec: brief f3-01a ("number literals of at most 32 bytes"); hostres ADR-0003 §3.
+// INV-4
 func TestLongNumberLiteralsRejected(t *testing.T) {
 	ex := exampleNamed(t, "event.task-submitted.json")
 	dec := decoderFor(t, ex.schema)
@@ -485,8 +518,8 @@ func TestLongNumberLiteralsRejected(t *testing.T) {
 }
 
 // TestMessageSizeCap: inputs above 1 MiB are rejected, at exactly 1 MiB accepted; DecodeWithLimit can lower the
-// cap and never raise it; a limit ≤ 0 means the default. Spec: brief f3-01a ("a 1 MiB cap that can only be
-// lowered"); hostres ADR-0003 §3.
+// cap and never raise it; a limit ≤ 0 means the default.
+// INV-4
 func TestMessageSizeCap(t *testing.T) {
 	if decode.DefaultMaxMessageBytes != 1<<20 {
 		t.Fatalf("decode.DefaultMaxMessageBytes = %d, want %d", decode.DefaultMaxMessageBytes, 1<<20)
@@ -519,8 +552,8 @@ func TestMessageSizeCap(t *testing.T) {
 }
 
 // TestErrorMessagesAreBounded: errors stay at most 256 bytes when the input carries a 100 KB member name, a 100 KB
-// string value, or thousands of violations. Spec: brief f3-01a ("error messages of at most 256 bytes");
-// hostres ADR-0003 §3.
+// string value, or thousands of violations.
+// INV-4
 func TestErrorMessagesAreBounded(t *testing.T) {
 	d := oneValidDocument(t)
 	dec := decoderFor(t, d.schema)

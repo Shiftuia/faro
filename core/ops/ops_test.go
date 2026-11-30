@@ -114,7 +114,7 @@ func TestApplyFailClosedBoundaries(t *testing.T) {
 	t.Run("non-system actor cannot expire switch", func(t *testing.T) {
 		ev := baseEvent
 		ev.Kind = contract.EventKindSwitchSet
-		ev.Actor = contract.Actor{Kind: contract.ActorKindDima, ID: "dima"}
+		ev.Actor = contract.Actor{Kind: contract.ActorKindHuman, ID: "maintainer"}
 		exp := contract.Timestamp("2026-11-26T00:00:00.000000000Z")
 		one := 1
 		zero := 0

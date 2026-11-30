@@ -1,0 +1,7 @@
+{
+  "schema": "faro/config.v1",
+  "valid": false,
+  "why": "a broker faro has no adapter for",
+  "base": "config.example.json",
+  "patch": {"broker": "other"}
+}

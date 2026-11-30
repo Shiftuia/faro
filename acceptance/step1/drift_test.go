@@ -84,7 +84,6 @@ func contractDrift(vend, other map[string][]byte) []string {
 //     message (re-vendor and re-pin), not a failure.
 //
 // A checkout that lacks the pinned commit is skipped too (fetch it). Read-only: git ls-tree and git show only.
-// Spec: review 0005 R1-12; ADR-0003 §11; validate_contracts.py check 9 (the checkout compare).
 func TestHostresCheckoutDrift(t *testing.T) {
 	dir := hostresCheckout()
 	if dir == "" {

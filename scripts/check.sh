@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Fill the module cache first, so the gate works from a cold one. A download during generation would count as
+# generator output, and tests that run go with GOPROXY=off cannot download at all.
+go mod download
+# One such test builds the pinned hostres daemon (Linux only) from that module's own graph and checksums, which
+# reaches dependencies that Faro's graph does not.
+hostres_dir="$(go list -m -f '{{.Dir}}' github.com/Shiftuia/hostres)"
+GOOS=linux CGO_ENABLED=0 GOWORK=off go -C "$hostres_dir" list -mod=readonly -buildvcs=false -deps ./cmd/hostres >/dev/null
+
 generated_paths=(contract/ contracts/wire/ core/task/research_constraints_gen.go)
 # Compare the worktree before and after generation so fresh unstaged outputs can pass.
 before="$(git diff --no-ext-diff --no-textconv --binary -- "${generated_paths[@]}")"
@@ -21,28 +29,8 @@ if [[ -n "$untracked" ]]; then
   exit 1
 fi
 
-# Docs cleanup gates: no archive references in live docs, and <= 4096 bytes for one-page docs.
-for doc in docs/SPEC.md docs/ARCHITECTURE.md docs/INVARIANTS.md AGENTS.md; do
-  if [[ ! -f "$doc" ]]; then
-    echo "FAIL: missing required doc $doc" >&2
-    exit 1
-  fi
-  if grep -Fq "docs/archive" "$doc"; then
-    echo "FAIL: $doc must not reference docs/archive/" >&2
-    exit 1
-  fi
-  if [[ "$doc" == docs/* ]] && grep -Fq "(archive/" "$doc"; then
-    echo "FAIL: $doc must not link to archive/" >&2
-    exit 1
-  fi
-done
-for onepage in docs/INVARIANTS.md AGENTS.md; do
-  size="$(wc -c < "$onepage")"
-  if (( size > 4096 )); then
-    echo "FAIL: $onepage is ${size} bytes (max 4096)" >&2
-    exit 1
-  fi
-done
+# Documentation rules (allowlist, budgets, references, ids, comment rules, invariant coverage, symlink).
+go run ./tools/doccheck
 
 go vet ./...
 # Only the sqlc output may leave (*sql.Rows).Close unchecked. Path exclusions in golangci-lint are regular

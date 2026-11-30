@@ -14,12 +14,12 @@ CREATE TABLE events (
   id               TEXT NOT NULL UNIQUE CHECK (length(id) = 36),
   ts               TEXT NOT NULL CHECK (length(ts) = 30 AND substr(ts, 11, 1) = 'T' AND substr(ts, 20, 1) = '.' AND substr(ts, 30, 1) = 'Z'),
   kind             TEXT NOT NULL CHECK (kind IN ('task.submitted', 'task.cancelled', 'gate.answered', 'switch.set', 'task.claimed',
-                     'stage_run.admitted', 'stage_run.started', 'stage_run.ended', 'stage_run.lease_observed', 'command.finished',
-                     'config.applied', 'alert.raised', 'alert.cleared', 'hostres.event_imported', 'task.state_changed',
+                     'stage_run.admitted', 'stage_run.started', 'stage_run.ended', 'stage_run.capacity_observed', 'command.finished',
+                     'config.applied', 'alert.raised', 'alert.cleared', 'broker.event_imported', 'task.state_changed',
                      'stage_run.created', 'gate.opened', 'gate.closed', 'event.rejected')), -- enum: event.v1.json#/$defs/kind
   task_id          TEXT,
   stage_run_id     TEXT,
-  actor_kind       TEXT NOT NULL CHECK (actor_kind IN ('dima', 'randy', 'agent', 'system', 'external')), -- enum: common.v1.json#/$defs/actor_kind
+  actor_kind       TEXT NOT NULL CHECK (actor_kind IN ('human', 'agent', 'system', 'external')), -- enum: common.v1.json#/$defs/actor_kind
   actor_id         TEXT NOT NULL,
   causation_id     TEXT,
   causation_kind   TEXT CHECK (causation_kind IN ('event', 'command')), -- enum: event.v1.json#/properties/causation_kind/anyOf/0
@@ -33,6 +33,8 @@ CREATE UNIQUE INDEX events_actor_idem ON events (actor_kind, actor_id, idempoten
 CREATE UNIQUE INDEX events_command_result ON events (causation_id, kind, causation_attempt) WHERE causation_kind = 'command';
 CREATE INDEX events_task ON events (task_id, seq) WHERE task_id IS NOT NULL;
 CREATE INDEX events_kind ON events (kind, seq);
+-- A start report may name any reference its run was observed under.
+CREATE INDEX events_run_capacity ON events (stage_run_id, seq) WHERE kind = 'stage_run.capacity_observed';
 
 -- outbox: serial per stage_run_id in seq order, except stop_job (X-2); each attempt is claimed through the writer
 -- before IO (X-1). A run's stage_run.ended closes every open row of that run: the reporting one done, the others
@@ -75,7 +77,7 @@ CREATE TABLE work_types (
 CREATE TABLE tasks (
   id               TEXT PRIMARY KEY CHECK (length(id) = 36),
   seq              INTEGER NOT NULL UNIQUE CHECK (seq >= 1),
-  source_kind      TEXT NOT NULL CHECK (source_kind IN ('dima', 'randy', 'agent', 'system', 'external')), -- enum: common.v1.json#/$defs/actor_kind
+  source_kind      TEXT NOT NULL CHECK (source_kind IN ('human', 'agent', 'system', 'external')), -- enum: common.v1.json#/$defs/actor_kind
   source_id        TEXT NOT NULL,
   idempotency_key  TEXT NOT NULL,
   submit_sha256    TEXT NOT NULL CHECK (length(submit_sha256) = 64),
@@ -86,9 +88,9 @@ CREATE TABLE tasks (
   tier             TEXT NOT NULL CHECK (tier IN ('S', 'M', 'L')), -- enum: common.v1.json#/$defs/tier
   role             TEXT,
   primary_repo     TEXT CHECK (length(primary_repo) BETWEEN 1 AND 64),
-  state            TEXT NOT NULL CHECK (state IN ('queued', 'running', 'blocked', 'done', 'cancelled')), -- enum: common.v1.json#/$defs/task_state
+  state            TEXT NOT NULL CHECK (state IN ('queued', 'running', 'blocked', 'done', 'cancelled', 'escalated')), -- enum: common.v1.json#/$defs/task_state
   pending_intent   TEXT CHECK (pending_intent IN ('cancel')), -- enum: common.v1.json#/$defs/pending_intent
-  outcome_code     TEXT CHECK (outcome_code IN ('delivered', 'cancelled')), -- enum: common.v1.json#/$defs/outcome_code
+  outcome_code     TEXT CHECK (outcome_code IN ('delivered', 'cancelled', 'escalated')), -- enum: common.v1.json#/$defs/outcome_code
   outcome_json     TEXT CHECK (json_valid(outcome_json)), -- schema: faro/common.v1#/$defs/outcome
   current_stage    TEXT,
   enqueued_at      TEXT NOT NULL CHECK (length(enqueued_at) = 30 AND substr(enqueued_at, 11, 1) = 'T' AND substr(enqueued_at, 20, 1) = '.' AND substr(enqueued_at, 30, 1) = 'Z'),
@@ -96,9 +98,12 @@ CREATE TABLE tasks (
   created_at       TEXT NOT NULL CHECK (length(created_at) = 30 AND substr(created_at, 11, 1) = 'T' AND substr(created_at, 20, 1) = '.' AND substr(created_at, 30, 1) = 'Z'),
   updated_at       TEXT NOT NULL CHECK (length(updated_at) = 30 AND substr(updated_at, 11, 1) = 'T' AND substr(updated_at, 20, 1) = '.' AND substr(updated_at, 30, 1) = 'Z'),
   closed_at        TEXT CHECK (closed_at IS NULL OR (length(closed_at) = 30 AND substr(closed_at, 11, 1) = 'T' AND substr(closed_at, 20, 1) = '.' AND substr(closed_at, 30, 1) = 'Z')),
+  -- The chain of linked tasks: an escalation's parent, and the task an explicit rerun repeats.
+  parent_task_id   TEXT REFERENCES tasks (id),
+  rerun_of_task_id TEXT REFERENCES tasks (id),
   UNIQUE (source_kind, source_id, idempotency_key),
-  CHECK ((state IN ('done', 'cancelled')) = (closed_at IS NOT NULL)), -- enum: common.v1.json#/$defs/terminal_task_state
-  CHECK ((state IN ('done', 'cancelled')) = (outcome_code IS NOT NULL)), -- enum: common.v1.json#/$defs/terminal_task_state
+  CHECK ((state IN ('done', 'cancelled', 'escalated')) = (closed_at IS NOT NULL)), -- enum: common.v1.json#/$defs/terminal_task_state
+  CHECK ((state IN ('done', 'cancelled', 'escalated')) = (outcome_code IS NOT NULL)), -- enum: common.v1.json#/$defs/terminal_task_state
   CHECK ((outcome_code IS NULL) = (outcome_json IS NULL))
 ) STRICT;
 CREATE INDEX tasks_queue ON tasks (priority_class, enqueue_seq) WHERE state = 'queued';
@@ -115,11 +120,11 @@ CREATE TABLE stage_runs (
   state            TEXT NOT NULL CHECK (state IN ('waiting', 'starting', 'running', 'stopping', 'succeeded', 'failed', 'stopped')), -- enum: common.v1.json#/$defs/stage_run_state
   created_seq      INTEGER NOT NULL UNIQUE CHECK (created_seq >= 1),
   retry_after      TEXT CHECK (retry_after IS NULL OR (length(retry_after) = 30 AND substr(retry_after, 11, 1) = 'T' AND substr(retry_after, 20, 1) = '.' AND substr(retry_after, 30, 1) = 'Z')),
-  failure_class    TEXT CHECK (failure_class IN ('limit', 'auth', 'transient', 'stalled', 'lost', 'spawn_error', 'lease_lost', 'budget_exhausted',
+  failure_class    TEXT CHECK (failure_class IN ('limit', 'auth', 'transient', 'stalled', 'lost', 'spawn_error', 'capacity_lost', 'budget_exhausted',
                      'invalid_output', 'protocol_error', 'permission_violation', 'unreconciled')), -- enum: common.v1.json#/$defs/failure_class
   failure_signature TEXT CHECK (length(failure_signature) = 64),
-  stop_cause       TEXT CHECK (stop_cause IN ('cancel', 'lease_lost')), -- enum: common.v1.json#/$defs/stop_cause
-  resolved_cli     TEXT CHECK (resolved_cli IN ('claude')), -- enum: common.v1.json#/$defs/cli
+  stop_cause       TEXT CHECK (stop_cause IN ('cancel', 'capacity_lost')), -- enum: common.v1.json#/$defs/stop_cause
+  resolved_cli     TEXT CHECK (resolved_cli IN ('subscription')), -- enum: common.v1.json#/$defs/cli
   resolved_model   TEXT,
   resolved_effort  TEXT CHECK (resolved_effort IN ('low', 'medium', 'high', 'xhigh', 'max')), -- enum: common.v1.json#/$defs/effort
   account_id       TEXT,
@@ -137,14 +142,18 @@ CREATE TABLE stage_runs (
   pid              INTEGER CHECK (pid > 0),
   pid_start_time   INTEGER CHECK (pid_start_time >= 0),
   boot_id          TEXT CHECK (length(boot_id) = 36),
-  hostres_session_id TEXT CHECK (length(hostres_session_id) = 36),
-  hostres_request_id TEXT,
-  hostres_lease_id TEXT UNIQUE CHECK (length(hostres_lease_id) = 36),
-  hostres_lease_seq INTEGER CHECK (hostres_lease_seq >= 1),
-  hostres_slice    TEXT,
-  lease_gen        INTEGER CHECK (lease_gen >= 0), -- hostres history generation of the stored view (V-5)
-  lease_rev        INTEGER CHECK (lease_rev >= 0),
-  lease_json       TEXT CHECK (json_valid(lease_json)), -- schema: faro/common.v1#/$defs/hostres_lease
+  -- Capacity from the resource broker. broker_ref is the adapter's own reference, never interpreted here; the other
+  -- columns are the latest accepted observation. broker_pending is set before a request is sent and cleared once a
+  -- reference is stored or the request is settled, so an unanswered request is repeated, never forgotten.
+  broker_ref       TEXT CHECK (json_valid(broker_ref)), -- schema: faro/common.v1#/$defs/broker_ref
+  broker_pending   INTEGER NOT NULL DEFAULT 0 CHECK (broker_pending IN (0, 1)),
+  broker_status    TEXT CHECK (broker_status IN ('waiting', 'held', 'lost', 'ended')), -- enum: common.v1.json#/$defs/broker_status
+  broker_reason    TEXT CHECK (broker_reason IN ('released', 'cancelled', 'expired', 'timeout', 'revoked', 'denied', 'unknown')), -- enum: common.v1.json#/$defs/broker_reason
+  broker_generation INTEGER CHECK (broker_generation >= 0), -- broker history generation of the stored observation
+  broker_version   INTEGER CHECK (broker_version >= 0),
+  broker_settled   INTEGER NOT NULL DEFAULT 0 CHECK (broker_settled IN (0, 1)),
+  broker_waited_ms INTEGER CHECK (broker_waited_ms >= 0),
+  broker_usage     TEXT CHECK (json_valid(broker_usage)), -- schema: faro/common.v1#/$defs/broker_usage
   repo_lease_repo_id TEXT,
   repo_lease_fencing_token INTEGER CHECK (repo_lease_fencing_token >= 1),
   resumed_from     TEXT REFERENCES stage_runs (id),
@@ -169,14 +178,13 @@ CREATE TABLE stage_runs (
   CHECK ((state IN ('succeeded', 'failed', 'stopped')) = (ended_at IS NOT NULL)), -- enum: common.v1.json#/$defs/terminal_stage_run_state
   CHECK ((resolved_cli IS NULL) = (account_id IS NULL)),
   CHECK ((repo_lease_repo_id IS NULL) = (repo_lease_fencing_token IS NULL)),
-  CHECK (hostres_lease_seq IS NULL OR hostres_lease_id IS NOT NULL),
-  CHECK ((lease_json IS NULL) = (lease_rev IS NULL)),
-  CHECK ((lease_json IS NULL) = (lease_gen IS NULL))
+  CHECK (broker_status IS NULL OR (broker_ref IS NOT NULL AND broker_generation IS NOT NULL AND broker_version IS NOT NULL)),
+  CHECK (broker_reason IS NULL OR broker_status IS NOT NULL)
 ) STRICT;
 CREATE INDEX stage_runs_task ON stage_runs (task_id, created_seq);
 CREATE INDEX stage_runs_active ON stage_runs (state, created_seq) WHERE state IN ('waiting', 'starting', 'running', 'stopping'); -- enum: common.v1.json#/$defs/active_stage_run_state
 CREATE UNIQUE INDEX stage_runs_repo_lease ON stage_runs (repo_lease_repo_id) WHERE repo_lease_repo_id IS NOT NULL AND state IN ('starting', 'running', 'stopping'); -- enum: local
-CREATE INDEX stage_runs_open_lease ON stage_runs (created_seq) WHERE hostres_lease_id IS NOT NULL AND (lease_json IS NULL OR json_extract(lease_json, '$.state') IN ('queued', 'granted', 'draining')); -- enum: local
+CREATE INDEX stage_runs_open_broker ON stage_runs (created_seq) WHERE broker_ref IS NOT NULL AND broker_settled = 0;
 
 -- invocations: one CLI process per row: usage and the raw stdout/stderr refs (runs/<hex>/inv-<n>.std{out,err}).
 CREATE TABLE invocations (
@@ -216,20 +224,18 @@ CREATE TABLE gates (
   options_json     TEXT NOT NULL CHECK (json_valid(options_json)), -- schema: faro/gate.v1#/properties/options
   default_option   TEXT NOT NULL,
   deadline         TEXT CHECK (deadline IS NULL OR (length(deadline) = 30 AND substr(deadline, 11, 1) = 'T' AND substr(deadline, 20, 1) = '.' AND substr(deadline, 30, 1) = 'Z')),
-  allow_dima       INTEGER NOT NULL CHECK (allow_dima IN (0, 1)),
-  allow_randy      INTEGER NOT NULL CHECK (allow_randy IN (0, 1)),
+  allowed_actors_json TEXT NOT NULL CHECK (json_valid(allowed_actors_json) AND json_array_length(allowed_actors_json) >= 1), -- schema: faro/gate.v1#/properties/allowed_actors
   context_json     TEXT NOT NULL CHECK (json_valid(context_json)), -- schema: faro/gate.v1#/$defs/context
   opened_event_id  TEXT NOT NULL UNIQUE REFERENCES events (id) DEFERRABLE INITIALLY DEFERRED,
   opened_at        TEXT NOT NULL CHECK (length(opened_at) = 30 AND substr(opened_at, 11, 1) = 'T' AND substr(opened_at, 20, 1) = '.' AND substr(opened_at, 30, 1) = 'Z'),
   answer_option    TEXT,
-  answer_actor_kind TEXT CHECK (answer_actor_kind IN ('dima', 'randy', 'agent', 'system', 'external')), -- enum: common.v1.json#/$defs/actor_kind
+  answer_actor_kind TEXT CHECK (answer_actor_kind IN ('human', 'agent', 'system', 'external')), -- enum: common.v1.json#/$defs/actor_kind
   answer_actor_id  TEXT,
   answer_reason    TEXT,
   answer_event_id  TEXT REFERENCES events (id) DEFERRABLE INITIALLY DEFERRED,
   closed_at        TEXT CHECK (closed_at IS NULL OR (length(closed_at) = 30 AND substr(closed_at, 11, 1) = 'T' AND substr(closed_at, 20, 1) = '.' AND substr(closed_at, 30, 1) = 'Z')),
   CHECK ((state = 'open') = (closed_at IS NULL)),
   CHECK ((state = 'resolved') = (answer_option IS NOT NULL)),
-  CHECK (allow_dima = 1 OR allow_randy = 1),
   CHECK (deadline IS NULL OR default_option IN ('cancel')) -- enum: common.v1.json#/$defs/auto_default_option
 ) STRICT;
 CREATE UNIQUE INDEX gates_one_open ON gates (task_id) WHERE state = 'open';
@@ -242,7 +248,7 @@ CREATE TABLE switches (
   kind             TEXT NOT NULL CHECK (kind IN ('pause', 'agent_slots')), -- enum: common.v1.json#/$defs/switch_kind
   value_int        INTEGER CHECK (value_int BETWEEN 0 AND 64),
   cause            TEXT NOT NULL CHECK (cause IN ('operator', 'expired')), -- enum: event.v1.json#/$defs/payload/switch_set/properties/cause
-  actor_kind       TEXT NOT NULL CHECK (actor_kind IN ('dima', 'randy', 'agent', 'system', 'external')), -- enum: common.v1.json#/$defs/actor_kind
+  actor_kind       TEXT NOT NULL CHECK (actor_kind IN ('human', 'agent', 'system', 'external')), -- enum: common.v1.json#/$defs/actor_kind
   actor_id         TEXT NOT NULL,
   reason           TEXT NOT NULL CHECK (length(reason) BETWEEN 1 AND 2000 AND instr(reason, char(0)) = 0),
   created_at       TEXT NOT NULL CHECK (length(created_at) = 30 AND substr(created_at, 11, 1) = 'T' AND substr(created_at, 20, 1) = '.' AND substr(created_at, 30, 1) = 'Z'),
@@ -253,11 +259,12 @@ CREATE TABLE switches (
 ) STRICT;
 CREATE UNIQUE INDEX switches_active ON switches (kind) WHERE superseded_at IS NULL;
 
--- alerts: stateful conditions of the health checker only, each raised and cleared (G-13).
+-- alerts: stateful conditions of the health checker and of the broker adapter, each raised and cleared (G-13).
 CREATE TABLE alerts (
   id               TEXT PRIMARY KEY CHECK (length(id) = 36),
-  kind             TEXT NOT NULL CHECK (kind IN ('hostres_unreachable', 'hostres_contract', 'hostres_session_lost', 'maintenance_failed',
-                     'notification_failed', 'liveness_query_failed', 'cli_untested_version', 'engine_lag', 'outbox_stuck', 'disk_low')), -- enum: common.v1.json#/$defs/alert_kind
+  kind             TEXT NOT NULL CHECK (kind IN ('broker_unreachable', 'broker_contract', 'broker_session_lost', 'broker_history_reset',
+                     'maintenance_failed', 'notification_failed', 'liveness_query_failed', 'cli_untested_version', 'engine_lag',
+                     'outbox_stuck', 'disk_low')), -- enum: common.v1.json#/$defs/alert_kind
   subject          TEXT NOT NULL CHECK (length(subject) BETWEEN 1 AND 256 AND instr(subject, char(0)) = 0),
   severity         TEXT NOT NULL CHECK (severity IN ('warning', 'alert')), -- enum: event.v1.json#/$defs/payload/alert_raised/properties/severity
   raised_event_id  TEXT NOT NULL UNIQUE REFERENCES events (id) DEFERRABLE INITIALLY DEFERRED,
@@ -265,11 +272,11 @@ CREATE TABLE alerts (
 ) STRICT;
 CREATE UNIQUE INDEX alerts_open ON alerts (kind, subject) WHERE cleared_event_id IS NULL;
 
--- hostres_cursor: the hostres event subscriber's resume point (G-13), owned by the engine; set in the transaction of
--- each import (hostres.event_imported) and by info events without one. A detected hostres history loss (410
--- cursor_unknown, a lower rev for a stored lease, or 404 for a recorded one) sets seq = 0 and raises history_gen
--- in one transaction; lease projections then compare (history_gen, rev), so re-read views form a new baseline (V-5).
-CREATE TABLE hostres_cursor (
+-- broker_cursor: a broker adapter's event resume point (G-13), owned by the engine; set in the transaction of each
+-- import (broker.event_imported) and by informational events without one. A detected history rollback sets seq = 0,
+-- raises history_gen and settles every reservation of the old history in one transaction. rescan_needed is 0 after
+-- every commit: nothing re-reads an abandoned history.
+CREATE TABLE broker_cursor (
   host_id          TEXT PRIMARY KEY CHECK (length(host_id) BETWEEN 1 AND 63),
   instance_id      TEXT NOT NULL CHECK (length(instance_id) = 36),
   seq              INTEGER NOT NULL CHECK (seq >= 0),
@@ -279,7 +286,7 @@ CREATE TABLE hostres_cursor (
 ) STRICT;
 
 -- +goose Down
-DROP TABLE hostres_cursor;
+DROP TABLE broker_cursor;
 DROP TABLE alerts;
 DROP TABLE switches;
 DROP TABLE gates;

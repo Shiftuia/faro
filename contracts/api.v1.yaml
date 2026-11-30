@@ -55,7 +55,7 @@ paths:
     get:
       operationId: getTask
       responses:
-        '200': {description: Task, stage timeline with run and wait time, stage runs with usage and lease, gates, live waits, totals., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/task_detail'}}}}
+        '200': {description: Task, stage timeline with run and wait time, stage runs with usage and capacity, gates, live waits, totals., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/task_detail'}}}}
         default: {$ref: '#/components/responses/Error'}
   /v1/tasks/{id}/cancel:
     parameters: [{$ref: '#/components/parameters/taskId'}]
@@ -69,7 +69,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/uuidId'}]
     get:
       operationId: getStageRun
-      description: The stage run with invocations, usage, transcript pointer (path only) and lease projection; the same document as its run manifest's `stage_run`.
+      description: The stage run with invocations, usage, transcript pointer (path only) and capacity observation; the same document as its run manifest's `stage_run`.
       responses:
         '200': {description: Stage run., content: {application/json: {schema: {$ref: './stage-run.v1.json'}}}}
         default: {$ref: '#/components/responses/Error'}

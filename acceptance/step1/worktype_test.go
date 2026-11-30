@@ -2,7 +2,7 @@ package acceptance_test
 
 // Work-type declarations (validate_contracts.py check 4): every file in config/work-types/ passes its strict decoder
 // (TestValidDocumentsDecodeAndRoundTrip) and the loader's graph rules below, which use the x-faro-* tables of
-// work-type.v1. Spec: docs/SPEC.md §3; docs/ARCHITECTURE.md §2; FR-3.
+// work-type.v1.
 
 import (
 	"maps"
@@ -150,7 +150,7 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 // TestWorkTypeGraphRules: every declaration's stage graph is sound (one target per edge, every producible outcome
 // routed, contracts and params allowed for the stage kind, agent stages with role and permissions, every stage
 // reachable, terminal outcomes = reachable ends, aliases allowed by the workspace, file name = name), and alias names
-// are unique across declarations. Spec: validate_contracts.py check 4; docs/SPEC.md §3.
+// are unique across declarations.
 func TestWorkTypeGraphRules(t *testing.T) {
 	wt := object(loadSchemas(t)["work-type.v1.json"])
 	aliasOwner := map[string]string{}
@@ -174,7 +174,7 @@ func TestWorkTypeGraphRules(t *testing.T) {
 }
 
 // TestWorkTypeGraphRulesBite feeds the rules broken copies of the research declaration, so the port above cannot
-// pass vacuously. Spec: validate_contracts.py check 4.
+// pass vacuously.
 func TestWorkTypeGraphRulesBite(t *testing.T) {
 	wt := object(loadSchemas(t)["work-type.v1.json"])
 	good := object(mustReadJSONFile(t, filepath.Join(workTypesDir, "research.json")))

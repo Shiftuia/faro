@@ -3,7 +3,6 @@ package task
 import (
 	"errors"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -76,14 +75,14 @@ func Apply(s State, in Input, env Env, ids IDSource) (Output, error) {
 			return Output{}, errors.New("task: payload type mismatch for stage_run.ended")
 		}
 		return applyEnded(next, in, inTS, p, env, ids)
-	case contract.EventKindStageRunLeaseObserved:
-		p, ok := in.Payload.(contract.EventPayloadStageRunLeaseObserved)
+	case contract.EventKindStageRunCapacityObserved:
+		p, ok := in.Payload.(contract.EventPayloadStageRunCapacityObserved)
 		if !ok {
-			return Output{}, errors.New("task: payload type mismatch for stage_run.lease_observed")
+			return Output{}, errors.New("task: payload type mismatch for stage_run.capacity_observed")
 		}
-		return applyLeaseObserved(next, in, p, env, ids)
+		return applyCapacityObserved(next, in, p, env, ids)
 	case contract.EventKindSwitchSet, contract.EventKindCommandFinished, contract.EventKindConfigApplied,
-		contract.EventKindAlertRaised, contract.EventKindAlertCleared, contract.EventKindHostresEventImported,
+		contract.EventKindAlertRaised, contract.EventKindAlertCleared, contract.EventKindBrokerEventImported,
 		contract.EventKindTaskStateChanged, contract.EventKindStageRunCreated, contract.EventKindGateOpened,
 		contract.EventKindGateClosed, contract.EventKindEventRejected:
 		return Output{}, errors.New("task: event kind " + string(in.Event.Kind) + " is not a core/task input")
@@ -138,6 +137,8 @@ func applySubmitted(s State, in Input, p contract.EventPayloadTaskSubmitted, ids
 			WorkType:               p.WorkType,
 			SubmitSHA256:           p.SubmitSHA256,
 			Source:                 in.Event.Actor,
+			ParentTaskID:           copyPtr(p.Spec.ParentTaskID),
+			RerunOfTaskID:          copyPtr(p.Spec.RerunOfTaskID),
 			State:                  contract.TaskStateQueued,
 			EffectivePriorityClass: p.Spec.PriorityClass,
 			CreatedAt:              in.Event.Ts,
@@ -193,7 +194,7 @@ func applyCancelled(s State, in Input, _ contract.EventPayloadTaskCancelled, env
 		return reject(s, in, ids, contract.RejectReasonUnknownEntity, "task does not exist"), nil
 	}
 	switch s.Task.Record.State {
-	case contract.TaskStateDone, contract.TaskStateCancelled:
+	case contract.TaskStateDone, contract.TaskStateCancelled, contract.TaskStateEscalated:
 		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "task is already terminal"), nil
 	case contract.TaskStateQueued:
 		ev := cancelTask(&s, in, contract.StateCauseCancelled, nil, ids)
@@ -467,7 +468,7 @@ func deliveryTargetRepoID(stageDef contract.WorkTypeStage) (contract.Key, error)
 
 // RetryRoute returns the route a waiting execute run must keep, nil when it is not
 // route-pinned, and an error when the pinning predecessor is inconsistent. The
-// scheduler snapshot uses the same rule as admission (FR-34).
+// scheduler snapshot uses the same rule as admission.
 func RetryRoute(s State, runID contract.UUID) (*contract.Route, error) {
 	rIdx := findRunIndex(s.Runs, runID)
 	if rIdx < 0 {
@@ -561,11 +562,11 @@ func applyStarted(s State, in Input, p contract.EventPayloadStageRunStarted, ids
 	if !validState || r.Record.StartedAt != nil {
 		return reject(s, in, ids, contract.RejectReasonStaleRun, "run does not accept stage_run.started"), nil
 	}
-	// Rule 2 / Rule 7 (R3-2, R5-4): once a run has an observed view or recorded ref, stage_run.started
-	// must name the same lease and session identity.
-	if knownLease, knownSession, hasKnown := knownRunHostresIdentity(r.Record); hasKnown {
-		if p.HostresLease == nil || p.HostresLease.LeaseID != knownLease || p.HostresLease.SessionID != knownSession {
-			return reject(s, in, ids, contract.RejectReasonInvalidTransition, "started hostres identity does not match observed lease"), nil
+	// Rule 2 / Rule 7 (R3-2, R5-4): once a run has an observation or a recorded reference,
+	// stage_run.started must name that same reservation.
+	if known, ok := knownRunRef(r.Record); ok {
+		if p.BrokerRef == nil || !sameRef(*p.BrokerRef, known) {
+			return reject(s, in, ids, contract.RejectReasonInvalidTransition, "started broker reference does not match the run's reservation"), nil
 		}
 	}
 
@@ -577,7 +578,7 @@ func applyStarted(s State, in Input, p contract.EventPayloadStageRunStarted, ids
 	r.Record.RunDir = ptr(p.RunDir)
 	r.Record.WorkspacePath = copyPtr(p.WorkspacePath)
 	r.Record.TempDir = copyPtr(p.TempDir)
-	r.Record.HostresLease = cloneHostresLeaseRef(p.HostresLease)
+	r.Record.BrokerRef = cloneRef(p.BrokerRef)
 	r.Record.SessionID = copyPtr(p.SessionID)
 	r.Record.CLIVersion = copyPtr(p.CLIVersion)
 	r.Record.CLIVersionUntested = p.CLIVersionUntested
@@ -587,14 +588,15 @@ func applyStarted(s State, in Input, p contract.EventPayloadStageRunStarted, ids
 	return Output{State: s}, nil
 }
 
-func knownRunHostresIdentity(rec contract.StageRunRecord) (leaseID, sessionID contract.UUID, ok bool) {
-	if rec.HostresLease != nil {
-		return rec.HostresLease.LeaseID, rec.HostresLease.SessionID, true
+// knownRunRef is the reference of the reservation a run is known to have.
+func knownRunRef(rec contract.StageRunRecord) (contract.BrokerRef, bool) {
+	if rec.BrokerRef != nil {
+		return *rec.BrokerRef, true
 	}
-	if rec.Lease != nil {
-		return rec.Lease.LeaseID, rec.Lease.SessionID, true
+	if rec.Capacity != nil {
+		return rec.Capacity.Ref, true
 	}
-	return "", "", false
+	return nil, false
 }
 
 func reject(s State, in Input, ids IDSource, reason contract.RejectReason, detail string) Output {
@@ -672,8 +674,7 @@ func makeStartJobCommand(
 	if timeouts.WallS < 1 || timeouts.StallS < 1 || timeouts.ExitGraceS < 1 || timeouts.StopGraceS < 1 || timeouts.ResumeMinS < 1 {
 		return Command{}, errors.New("task: start_job timeouts must all be >= 1")
 	}
-	profile, ok := contract.ResourceProfileTable(stageDef.ResourceProfile)
-	if !ok {
+	if _, ok := contract.ResourceProfileTable(stageDef.ResourceProfile); !ok {
 		return Command{}, errors.New("task: unknown resource profile " + string(stageDef.ResourceProfile))
 	}
 	cmdID := ids.Next()
@@ -683,8 +684,6 @@ func makeStartJobCommand(
 		Workspace: joinAbsPath(env.Config.Server.WorkspaceRoot, runHex),
 		TempRoot:  env.Config.Server.TempRoot,
 	}
-	holderLabel := "faro task " + strconv.Itoa(int(taskRec.Seq)) + " " + string(run.Stage)
-	leaseReq := profile.LeaseRequest(cmdID, wallS, holderLabel)
 
 	var repos []contract.JobReposElem
 	var wsKind contract.WorkspaceKind
@@ -722,9 +721,9 @@ func makeStartJobCommand(
 				AgentSkillsCommit: env.AgentSkillsCommit,
 				WorkType:          taskRec.WorkType,
 				Task: contract.AgentSpecTask{
-					Seq:        taskRec.Seq,
-					Title:      taskRec.Spec.Title,
-					BriefMD:    taskRec.Spec.BriefMD,
+					Seq:     taskRec.Seq,
+					Title:   taskRec.Spec.Title,
+					BriefMD: taskRec.Spec.BriefMD,
 					// job.v1 requires an array; a nil slice would marshal as null (K-4).
 					Acceptance: append([]contract.AcceptanceItem{}, taskRec.Spec.Acceptance...),
 				},
@@ -764,20 +763,20 @@ func makeStartJobCommand(
 	}
 
 	job := contract.Job{
-		Schema:        "faro.job.v1",
-		StageRunID:    run.ID,
-		TaskID:        run.TaskID,
-		Stage:         run.Stage,
-		Kind:          run.Kind,
-		Attempt:       run.Attempt,
-		Interruptible: graph.Interruptible(run.Kind),
-		FencingToken:  copyPtr(run.RepoLeaseFencingToken),
-		Paths:         paths,
-		Repos:         repos,
-		WorkspaceKind: wsKind,
-		LeaseRequest:  leaseReq,
-		Timeouts:      timeouts,
-		Spec:          spec,
+		Schema:          "faro.job.v1",
+		StageRunID:      run.ID,
+		TaskID:          run.TaskID,
+		Stage:           run.Stage,
+		Kind:            run.Kind,
+		Attempt:         run.Attempt,
+		Interruptible:   graph.Interruptible(run.Kind),
+		FencingToken:    copyPtr(run.RepoLeaseFencingToken),
+		Paths:           paths,
+		Repos:           repos,
+		WorkspaceKind:   wsKind,
+		ResourceProfile: stageDef.ResourceProfile,
+		Timeouts:        timeouts,
+		Spec:            spec,
 	}
 	return Command{
 		Record: contract.CommandRecord{
@@ -831,8 +830,8 @@ func buildJobRepos(taskRepos []contract.TaskRepo, cfgRepos []contract.ConfigRepo
 }
 
 // lookupAccountHome resolves the configured credential home for accountID.
-// Account existence is enforced by the step-4/5 config and queue boundary (ADR-0006 §1.1);
-// unknown account IDs remain permissive here for existing step-3 fixtures (review 0017 Finding 3, X-16).
+// Account existence is enforced by the step-4/5 config and queue boundary;
+// unknown account IDs remain permissive here for existing step-3 fixtures (review 0017 Finding 3).
 func lookupAccountHome(accounts []contract.Account, accountID contract.Key) contract.AbsPath {
 	for _, acct := range accounts {
 		if acct.ID == accountID {
@@ -885,7 +884,8 @@ func buildAgentSession(s State, run contract.StageRunRecord, ids IDSource) contr
 }
 
 func buildAgentInputs(s State, rIdx int) contract.AgentSpecInputs {
-	var inputs contract.AgentSpecInputs
+	// The worker reads no database, so the job carries what led to this task.
+	inputs := contract.AgentSpecInputs{Escalation: cloneEscalation(s.Task.Record.Spec.Escalation)}
 	cur := s.Runs[rIdx].Record
 	if rIdx > 0 {
 		prev := s.Runs[rIdx-1].Record
@@ -1144,13 +1144,8 @@ func gateResumeStage(s State, g contract.GateRecord, env Env) contract.Key {
 
 func actorAllowedForGate(actor contract.Actor, g *contract.GateRecord, opt contract.Key, inTS time.Time) (bool, error) {
 	switch actor.Kind {
-	case contract.ActorKindDima, contract.ActorKindRandy:
-		for _, a := range g.AllowedActors {
-			if string(a) == string(actor.Kind) {
-				return true, nil
-			}
-		}
-		return false, nil
+	case contract.ActorKindHuman:
+		return slices.Contains(g.AllowedActors, contract.ActorName(actor.ID)), nil
 	case contract.ActorKindSystem:
 		if g.Deadline == nil || opt != g.DefaultOption || !isAutoApplicableDefault(g.Kind, g.Options, opt) {
 			return false, nil

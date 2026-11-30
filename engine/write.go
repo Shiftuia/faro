@@ -144,7 +144,7 @@ func (e *Engine) SetSwitch(
 
 // keyed runs one non-intake write. The (actor, key) lookup shared by all four
 // write endpoints comes first: a matching repeat returns the original acceptance
-// or error and a different request conflicts (FR-3). A fresh domain rejection
+// or error and a different request conflicts. A fresh domain rejection
 // commits with its input, so it replays. unknown is the endpoint's code for an
 // unknown target.
 func (e *Engine) keyed(
@@ -233,7 +233,7 @@ func (w *writer) prior(
 	return row, true, nil
 }
 
-// domainRefusal maps a recorded rejection to its API error (api-write.v1, D-121).
+// domainRefusal maps a recorded rejection to its API error (api-write.v1).
 func domainRefusal(reason contract.RejectReason, unknown contract.ErrorCode) (*Refusal, error) {
 	var code contract.ErrorCode
 	switch reason {

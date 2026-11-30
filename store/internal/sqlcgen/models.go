@@ -17,6 +17,15 @@ type Alert struct {
 	ClearedEventID sql.NullString
 }
 
+type BrokerCursor struct {
+	HostID       string
+	InstanceID   string
+	Seq          int64
+	HistoryGen   int64
+	RescanNeeded int64
+	UpdatedAt    string
+}
+
 type Event struct {
 	Seq              int64
 	ID               string
@@ -34,35 +43,25 @@ type Event struct {
 }
 
 type Gate struct {
-	ID              string
-	TaskID          string
-	StageRunID      sql.NullString
-	Kind            string
-	State           string
-	Question        string
-	OptionsJson     string
-	DefaultOption   string
-	Deadline        sql.NullString
-	AllowDima       int64
-	AllowRandy      int64
-	ContextJson     string
-	OpenedEventID   string
-	OpenedAt        string
-	AnswerOption    sql.NullString
-	AnswerActorKind sql.NullString
-	AnswerActorID   sql.NullString
-	AnswerReason    sql.NullString
-	AnswerEventID   sql.NullString
-	ClosedAt        sql.NullString
-}
-
-type HostresCursor struct {
-	HostID       string
-	InstanceID   string
-	Seq          int64
-	HistoryGen   int64
-	RescanNeeded int64
-	UpdatedAt    string
+	ID                string
+	TaskID            string
+	StageRunID        sql.NullString
+	Kind              string
+	State             string
+	Question          string
+	OptionsJson       string
+	DefaultOption     string
+	Deadline          sql.NullString
+	AllowedActorsJson string
+	ContextJson       string
+	OpenedEventID     string
+	OpenedAt          string
+	AnswerOption      sql.NullString
+	AnswerActorKind   sql.NullString
+	AnswerActorID     sql.NullString
+	AnswerReason      sql.NullString
+	AnswerEventID     sql.NullString
+	ClosedAt          sql.NullString
 }
 
 type Invocation struct {
@@ -137,14 +136,15 @@ type StageRun struct {
 	Pid                   sql.NullInt64
 	PidStartTime          sql.NullInt64
 	BootID                sql.NullString
-	HostresSessionID      sql.NullString
-	HostresRequestID      sql.NullString
-	HostresLeaseID        sql.NullString
-	HostresLeaseSeq       sql.NullInt64
-	HostresSlice          sql.NullString
-	LeaseGen              sql.NullInt64
-	LeaseRev              sql.NullInt64
-	LeaseJson             sql.NullString
+	BrokerRef             sql.NullString
+	BrokerPending         int64
+	BrokerStatus          sql.NullString
+	BrokerReason          sql.NullString
+	BrokerGeneration      sql.NullInt64
+	BrokerVersion         sql.NullInt64
+	BrokerSettled         int64
+	BrokerWaitedMs        sql.NullInt64
+	BrokerUsage           sql.NullString
 	RepoLeaseRepoID       sql.NullString
 	RepoLeaseFencingToken sql.NullInt64
 	ResumedFrom           sql.NullString
@@ -201,6 +201,8 @@ type Task struct {
 	CreatedAt      string
 	UpdatedAt      string
 	ClosedAt       sql.NullString
+	ParentTaskID   sql.NullString
+	RerunOfTaskID  sql.NullString
 }
 
 type WorkType struct {

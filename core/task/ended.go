@@ -41,7 +41,7 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 		return Output{}, errors.New("task: stage " + string(r.Record.Stage) + " not in graph")
 	}
 
-	// V-11 / ADR-0002 §3: a recorded cancel always wins whatever the run reports.
+	// A recorded cancel always wins whatever the run reports.
 	recordedCancel := (r.Record.StopCause != nil && *r.Record.StopCause == contract.StopCauseCancel) ||
 		(s.Task.Record.PendingIntent != nil && *s.Task.Record.PendingIntent == contract.PendingIntentCancel)
 	closeRun := buildCloseRun(in, r.Record.ID)
@@ -317,7 +317,59 @@ func followSuccessEdge(
 	if to.Gate != nil {
 		return openGateFromResult(s, in, inTS, ended.ID, *to.Gate, res, env, ids, closeRun)
 	}
+	if to.Escalate != nil {
+		return escalateTask(s, in, *to.Escalate, res, ids, closeRun), nil
+	}
 	return Output{}, errors.New("task: edge has no target")
+}
+
+// escalationKeyPrefix names the one task an escalating task can create.
+const escalationKeyPrefix = "escalation:"
+
+// escalateTask ends the task as escalated and describes the task that follows it:
+// the same request under the target work type, carrying why it escalated and the
+// result that led there. The ended task keeps its work type.
+func escalateTask(
+	s State,
+	in Input,
+	target contract.EscalateTarget,
+	res contract.EventPayloadStageRunEndedResult,
+	ids IDSource,
+	closeRun *CloseRun,
+) Output {
+	from := s.Task.Record.State
+	outcome := &contract.Outcome{Code: contract.OutcomeCodeEscalated}
+	s.Task.Record.State = contract.TaskStateEscalated
+	s.Task.Record.PendingIntent = nil
+	s.Task.Record.Outcome = outcome
+	s.Task.Record.ClosedAt = ptr(in.Event.Ts)
+	s.Task.Record.UpdatedAt = in.Event.Ts
+	ev := makeDerived(in, ids, contract.EventKindTaskStateChanged, nil, contract.EventPayloadTaskStateChanged{
+		From:    &from,
+		To:      contract.TaskStateEscalated,
+		Cause:   contract.StateCauseGraphEnd,
+		Outcome: cloneOutcome(outcome),
+	})
+
+	parent := s.Task.Record.ID
+	spec := cloneTaskSpec(s.Task.Record.Spec)
+	spec.WorkType = target.WorkType
+	spec.IdempotencyKey = contract.IdempotencyKey(escalationKeyPrefix + string(parent))
+	// The parent's role override and pause preference belong to its own intake.
+	spec.Role = nil
+	spec.RejectIfPaused = false
+	spec.RerunOfTaskID = nil
+	spec.ParentTaskID = ptr(parent)
+	spec.Escalation = &contract.Escalation{
+		Reason: target.Reason,
+		LastResult: contract.EscalationLastResult{
+			Schema:     res.Schema,
+			Body:       contract.EscalationLastResultBody(cloneMap(map[string]any(res.Body))),
+			RoutingKey: res.RoutingKey,
+			TreeSHA:    copyPtr(res.TreeSHA),
+		},
+	}
+	return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun, Escalate: &Escalate{Spec: spec}}
 }
 
 func deliveryRefFromResult(res contract.EventPayloadStageRunEndedResult) (*string, error) {
@@ -483,7 +535,7 @@ func openDecisionGate(
 		Source:     contract.ContextSourceAgentBlocked,
 		StageRunID: ptr(runID),
 	}
-	return appendGate(s, in, runID, contract.GateKindDecision, qText, opts, defOpt, deadline, ctx, ids, closeRun)
+	return appendGate(s, in, runID, contract.GateKindDecision, qText, opts, defOpt, deadline, ctx, env, ids, closeRun)
 }
 
 func openFailureGate(
@@ -516,31 +568,30 @@ func openFailureGate(
 	if err != nil {
 		return Output{}, err
 	}
-	return appendGate(s, in, runID, contract.GateKindFailure, question, opts, spec.DefaultOption, &dl, ctx, ids, closeRun)
+	return appendGate(s, in, runID, contract.GateKindFailure, question, opts, spec.DefaultOption, &dl, ctx, env, ids, closeRun)
 }
 
-func gateAllowedActors(kind contract.GateKind) ([]contract.GateRecordAllowedActorsElem, []contract.EventPayloadGateOpenedAllowedActorsElem, error) {
-	spec, ok := contract.GateKindTable(kind)
-	if !ok {
-		return nil, nil, errors.New("task: unknown gate kind " + string(kind))
+// gateAllowedActors is the configured list of actors who may answer a gate of
+// this kind; the gate keeps it.
+func gateAllowedActors(kind contract.GateKind, cfg contract.Config) ([]contract.ActorName, error) {
+	var configured []contract.ActorName
+	switch kind {
+	case contract.GateKindDecision:
+		configured = cfg.Gates.AllowedActors.Decision
+	case contract.GateKindFailure:
+		configured = cfg.Gates.AllowedActors.Failure
+	default:
+		return nil, errors.New("task: unknown gate kind " + string(kind))
 	}
-	recActors := make([]contract.GateRecordAllowedActorsElem, 0, len(spec.Actors))
-	evActors := make([]contract.EventPayloadGateOpenedAllowedActorsElem, 0, len(spec.Actors))
-	for _, a := range spec.Actors {
-		switch a {
-		case contract.ActorKindDima:
-			recActors = append(recActors, contract.GateRecordAllowedActorsElemDima)
-			evActors = append(evActors, contract.EventPayloadGateOpenedAllowedActorsElemDima)
-		case contract.ActorKindRandy:
-			recActors = append(recActors, contract.GateRecordAllowedActorsElemRandy)
-			evActors = append(evActors, contract.EventPayloadGateOpenedAllowedActorsElemRandy)
-		case contract.ActorKindAgent, contract.ActorKindSystem, contract.ActorKindExternal:
-			return nil, nil, errors.New("task: disallowed gate actor " + string(a))
-		default:
-			return nil, nil, errors.New("task: unknown gate actor " + string(a))
+	if len(configured) == 0 {
+		return nil, errors.New("task: no actor is configured for gate kind " + string(kind))
+	}
+	for _, a := range configured {
+		if !validGateAllowedActor(a) {
+			return nil, errors.New("task: invalid configured gate actor " + string(a))
 		}
 	}
-	return recActors, evActors, nil
+	return slices.Clone(configured), nil
 }
 
 func appendGate(
@@ -553,10 +604,11 @@ func appendGate(
 	defaultOpt contract.Key,
 	deadline *contract.Timestamp,
 	ctx contract.Context,
+	env Env,
 	ids IDSource,
 	closeRun *CloseRun,
 ) (Output, error) {
-	recActors, evActors, err := gateAllowedActors(kind)
+	actors, err := gateAllowedActors(kind, env.Config)
 	if err != nil {
 		return Output{}, err
 	}
@@ -571,7 +623,7 @@ func appendGate(
 		Options:       slices.Clone(opts),
 		DefaultOption: defaultOpt,
 		Deadline:      copyPtr(deadline),
-		AllowedActors: recActors,
+		AllowedActors: actors,
 		OpenedAt:      in.Event.Ts,
 		Context:       cloneContext(ctx),
 	}
@@ -588,7 +640,7 @@ func appendGate(
 		Options:       slices.Clone(opts),
 		DefaultOption: defaultOpt,
 		Deadline:      copyPtr(deadline),
-		AllowedActors: evActors,
+		AllowedActors: slices.Clone(actors),
 		Context:       cloneContext(ctx),
 	})
 	taskEv := makeDerived(in, ids, contract.EventKindTaskStateChanged, nil, contract.EventPayloadTaskStateChanged{
@@ -654,7 +706,7 @@ func applyRetryLadder(
 			return Output{}, err
 		}
 		return retry(&ra, nil), nil
-	case contract.FailureClassStalled, contract.FailureClassLost, contract.FailureClassSpawnError, contract.FailureClassLeaseLost:
+	case contract.FailureClassStalled, contract.FailureClassLost, contract.FailureClassSpawnError, contract.FailureClassCapacityLost:
 		doRetry, resume, err := sessionLossAction(cur.Kind, countLeadingSessionLoss(streak), env.Config.Retry.ResumeAttempts)
 		if err != nil {
 			return Output{}, err
@@ -750,7 +802,7 @@ func countLeadingSessionLoss(streak []contract.StageRunRecord) int {
 
 func isSessionLoss(c contract.FailureClass) bool {
 	switch c {
-	case contract.FailureClassStalled, contract.FailureClassLost, contract.FailureClassSpawnError, contract.FailureClassLeaseLost:
+	case contract.FailureClassStalled, contract.FailureClassLost, contract.FailureClassSpawnError, contract.FailureClassCapacityLost:
 		return true
 	case contract.FailureClassLimit, contract.FailureClassAuth, contract.FailureClassTransient,
 		contract.FailureClassBudgetExhausted, contract.FailureClassInvalidOutput, contract.FailureClassProtocolError,
@@ -761,8 +813,8 @@ func isSessionLoss(c contract.FailureClass) bool {
 	}
 }
 
-func applyLeaseObserved(s State, in Input, p contract.EventPayloadStageRunLeaseObserved, env Env, ids IDSource) (Output, error) {
-	if err := validateLeaseEnums(p.Lease); err != nil {
+func applyCapacityObserved(s State, in Input, p contract.EventPayloadStageRunCapacityObserved, env Env, ids IDSource) (Output, error) {
+	if err := validateObservation(p.Capacity); err != nil {
 		return Output{}, err
 	}
 	if s.Task == nil || in.Event.StageRunID == nil {
@@ -773,61 +825,57 @@ func applyLeaseObserved(s State, in Input, p contract.EventPayloadStageRunLeaseO
 		return reject(s, in, ids, contract.RejectReasonUnknownEntity, "unknown run"), nil
 	}
 	r := &s.Runs[rIdx]
-	if !matchesRunLease(r.Record, p.Lease.LeaseID, p.Lease.SessionID) {
-		return reject(s, in, ids, contract.RejectReasonStaleRun, "lease does not match run"), nil
+	if !matchesRunRef(r.Record, p.Capacity.Ref) {
+		return reject(s, in, ids, contract.RejectReasonStaleRun, "broker reference does not match run"), nil
 	}
 
-	// R-9 9c: a terminal run whose stored lease view is already terminal keeps it.
-	if isTerminalRun(r.Record.State) && r.Record.Lease != nil && isTerminalLeaseState(r.Record.Lease.State) {
+	// A terminal run whose stored observation is settled keeps it.
+	stored := r.Record.Capacity
+	if isTerminalRun(r.Record.State) && stored != nil && stored.Settled {
 		return Output{State: s}, nil
 	}
-	// G-10 / V-5: replace iff none stored or (history_gen, rev) strictly higher.
-	if r.Record.Lease != nil && (p.HistoryGen < r.LeaseGen || (p.HistoryGen == r.LeaseGen && p.Lease.Rev <= r.Record.Lease.Rev)) {
+	// Replace iff none stored or (generation, version) strictly higher.
+	if stored != nil && (p.Generation < r.CapacityGen || (p.Generation == r.CapacityGen && p.Capacity.Version <= stored.Version)) {
 		return Output{State: s}, nil
 	}
 
-	r.Record.Lease = cloneHostresLease(&p.Lease)
-	r.LeaseGen = p.HistoryGen
+	r.Record.Capacity = cloneObservation(&p.Capacity)
+	r.CapacityGen = p.Generation
 
-	if isLeaseLost(r.Record.State, p.Lease) {
-		cmd, err := makeStopJobCommand(in, r.Record.ID, contract.StopCauseLeaseLost, env.Config.Limits.StopGraceS, ids)
+	if isCapacityLost(r.Record.State, p.Capacity) {
+		cmd, err := makeStopJobCommand(in, r.Record.ID, contract.StopCauseCapacityLost, env.Config.Limits.StopGraceS, ids)
 		if err != nil {
 			return Output{}, err
 		}
 		r.Record.State = contract.StageRunStateStopping
-		r.Record.StopCause = ptr(contract.StopCauseLeaseLost)
+		r.Record.StopCause = ptr(contract.StopCauseCapacityLost)
 		s.Task.Record.UpdatedAt = in.Event.Ts
 		return Output{State: s, Commands: []Command{cmd}}, nil
 	}
 	return Output{State: s}, nil
 }
 
-// isLeaseLost implements Rule 3 (ADR-0001 §9, event.v1): in starting or running, a stored
-// view stops the run iff its state is unknown, or it is neither queued nor granted and its
-// end_reason is not client_release (faro's own release).
-func isLeaseLost(state contract.StageRunState, v contract.HostresLease) bool {
+// isCapacityLost is the loss rule of event.v1: in starting or running, a lost
+// reservation stops the run unless faro released it itself.
+func isCapacityLost(state contract.StageRunState, v contract.BrokerObservation) bool {
 	if state != contract.StageRunStateStarting && state != contract.StageRunStateRunning {
 		return false
 	}
-	switch v.State {
-	case contract.HostresLeaseStateUnknown:
-		return true
-	case contract.HostresLeaseStateQueued, contract.HostresLeaseStateGranted:
+	switch v.Status {
+	case contract.BrokerStatusWaiting, contract.BrokerStatusHeld, contract.BrokerStatusEnded:
 		return false
-	case contract.HostresLeaseStateDraining, contract.HostresLeaseStateReleased, contract.HostresLeaseStateExpired,
-		contract.HostresLeaseStateRevoked, contract.HostresLeaseStateCancelled, contract.HostresLeaseStateRejected,
-		contract.HostresLeaseStateTimedOut:
-		return v.EndReason == nil || *v.EndReason != contract.HostresEndReasonClientRelease
+	case contract.BrokerStatusLost:
+		return v.Reason == nil || *v.Reason != contract.BrokerReasonReleased
 	default:
 		return true
 	}
 }
 
-func matchesRunLease(rec contract.StageRunRecord, leaseID, sessionID contract.UUID) bool {
-	if knownLease, knownSession, ok := knownRunHostresIdentity(rec); ok {
-		return knownLease == leaseID && knownSession == sessionID
+func matchesRunRef(rec contract.StageRunRecord, ref contract.BrokerRef) bool {
+	if known, ok := knownRunRef(rec); ok {
+		return sameRef(known, ref)
 	}
-	// Rule 7 (R5-4): a first observation is allowed only while lookup resolution is still outstanding
+	// Rule 7 (R5-4): a first observation is allowed only while the request is still unresolved
 	// (started_at is null) and the run is starting or stopping.
 	return rec.StartedAt == nil && (rec.State == contract.StageRunStateStarting || rec.State == contract.StageRunStateStopping)
 }

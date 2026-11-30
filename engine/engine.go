@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log/slog"
+	"sync"
 	"time"
 
+	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/queue"
 	"github.com/Shiftuia/faro/store"
@@ -13,24 +16,39 @@ import (
 
 const canonicalUTCLayout = "2006-01-02T15:04:05.000000000Z"
 
+// capacityInterval bounds how late Run's capacity pass sees a claimed start or a
+// change on the broker's side; neither wakes the engine.
+const capacityInterval = time.Second
+
 // Engine is Faro's single writer. Every input it applies reads its facts, runs
 // the owning pure aggregate and persists state, derived events and outbox rows
-// inside one BEGIN IMMEDIATE transaction (NFR-9, D-114).
+// inside one BEGIN IMMEDIATE transaction.
 type Engine struct {
 	db                *sql.DB
 	cfg               contract.Config
 	agentSkillsCommit contract.GitSHA
 	now               func() time.Time
 	afterRead         func()
+	// broker serves ReconcileCapacity; nil when the configured broker needs an
+	// adapter and none was wired.
+	broker broker.Broker
 	// turn holds one token while a write transaction runs: the engine's own writers
 	// queue here instead of meeting SQLITE_BUSY on a second connection.
 	turn chan struct{}
-	// wake holds at most one pending "something committed" signal for Run.
+	// wake holds at most one pending "something committed" signal for Run, and
+	// due one "capacity may be given back" signal for its capacity pass.
 	wake chan struct{}
+	due  chan struct{}
+	// mu guards unprepared: the stopping runs that have, by the worker's word,
+	// nothing to record before their release. It is not durable, since the stop
+	// that said so says it again after a restart.
+	mu         sync.Mutex
+	unprepared map[contract.UUID]bool
 }
 
 // New binds an engine to a migrated database, the applied configuration and its
-// agent-skills commit. afterRead, when not nil, observes every read/apply boundary:
+// agent-skills commit, with the broker that configuration selects when it is an
+// in-process one. afterRead, when not nil, observes every read/apply boundary:
 // it runs synchronously, inside the writer transaction, after the facts that
 // determine an outcome are read and before the outcome is applied.
 func New(db *sql.DB, cfg contract.Config, agentSkillsCommit contract.GitSHA, now func() time.Time, afterRead func()) *Engine {
@@ -40,9 +58,27 @@ func New(db *sql.DB, cfg contract.Config, agentSkillsCommit contract.GitSHA, now
 		agentSkillsCommit: agentSkillsCommit,
 		now:               now,
 		afterRead:         afterRead,
+		broker:            broker.Local(cfg.Broker),
 		turn:              make(chan struct{}, 1),
 		wake:              make(chan struct{}, 1),
+		due:               make(chan struct{}, 1),
+		unprepared:        map[contract.UUID]bool{},
 	}
+}
+
+// NewWithBroker is New with the broker ReconcileCapacity asks for capacity,
+// whatever the configuration selects: the composition root wires an adapter here.
+func NewWithBroker(
+	db *sql.DB,
+	cfg contract.Config,
+	agentSkillsCommit contract.GitSHA,
+	now func() time.Time,
+	afterRead func(),
+	capacity broker.Broker,
+) *Engine {
+	e := New(db, cfg, agentSkillsCommit, now, afterRead)
+	e.broker = capacity
+	return e
 }
 
 // Startup runs recovery once the process holds its lock and before anything is
@@ -78,15 +114,24 @@ func (e *Engine) ClaimCommandAttempt(ctx context.Context, id string, seen int64,
 }
 
 // Schedule applies one scheduling decision per transaction, each at a time
-// sampled inside it, until the evaluator has nothing left to decide (FR-105).
+// sampled inside it, until the evaluator has nothing left to decide.
 func (e *Engine) Schedule(ctx context.Context) error {
 	_, err := e.drain(ctx)
 	return err
 }
 
 // Run schedules to a fixed point, then sleeps until a commit or the earliest
-// deadline strictly after the idle evaluation's time, until ctx ends.
+// deadline strictly after the idle evaluation's time, until ctx ends. With a
+// broker it also repeats the capacity pass beside that loop, so that a slow
+// broker delays no scheduling, and returns only once the pass has stopped.
 func (e *Engine) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	var passes sync.WaitGroup
+	defer passes.Wait()
+	defer cancel()
+	if e.broker != nil {
+		passes.Go(func() { e.driveCapacity(ctx) })
+	}
 	for {
 		next, err := e.drain(ctx)
 		if ctx.Err() != nil {
@@ -111,6 +156,27 @@ func (e *Engine) Run(ctx context.Context) error {
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+	}
+}
+
+// driveCapacity repeats the capacity pass until ctx ends, and runs it at once
+// when a run ends, so that its capacity is given back without delay. The first
+// pass waits one interval: at startup the dispatch of a recovered start comes
+// before anything new is learned about its run. A pass that fails leaves its runs
+// for the next one.
+func (e *Engine) driveCapacity(ctx context.Context) {
+	ticker := time.NewTicker(capacityInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case <-e.due:
+		}
+		if err := e.ReconcileCapacity(ctx); err != nil && ctx.Err() == nil {
+			slog.WarnContext(ctx, "capacity_pass_failed", "error", err.Error())
 		}
 	}
 }
@@ -157,17 +223,29 @@ func (e *Engine) drain(ctx context.Context) (time.Time, error) {
 
 // commit runs one writer transaction and wakes Run once it is durable.
 func (e *Engine) commit(ctx context.Context, apply func(*writer) error) error {
+	runEnded := false
 	err := e.writeTx(ctx, func(db store.DBTX) error {
-		return apply(e.writer(db))
+		w := e.writer(db)
+		err := apply(w)
+		runEnded = w.runEnded
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	select {
-	case e.wake <- struct{}{}:
-	default:
+	signal(e.wake)
+	if runEnded {
+		signal(e.due)
 	}
 	return nil
+}
+
+// signal leaves at most one pending signal on ch.
+func signal(ch chan<- struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
 }
 
 // writeTx takes the engine's writer turn, then runs one store.WriteTx. Every

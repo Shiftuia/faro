@@ -147,6 +147,7 @@ func probe(t *testing.T, f *fixture, c raceCase, before bool) {
 	}
 }
 
+// INV-9
 func TestWriterTransactions(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -202,7 +203,7 @@ func admission(t *testing.T, f *fixture, mode string) raceCase {
 			if mode == "vault" {
 				condition = "repo_lease_repo_id='second-brain'"
 			} else {
-				condition = "account_id='claude-max'"
+				condition = "account_id='primary-account'"
 			}
 			want(t, scalar[int](t, f.peer, "SELECT count(*) FROM stage_runs WHERE state='starting' AND "+condition), 1)
 			want(t, scalar[string](t, f.peer, "SELECT state FROM stage_runs WHERE id=? AND "+condition, id(winner+200)), "starting")
@@ -225,10 +226,10 @@ func admission(t *testing.T, f *fixture, mode string) raceCase {
 func operatorSwitch(t *testing.T, db sqlWriter, n int, kind string, value int, ts string, expires any) {
 	t.Helper()
 	p := object{"kind": kind, "value": value, "cause": "operator", "reason": "capacity change", "expires_at": expires, "expires_set_seq": nil, "switch_id": id(n)}
-	write(t, db, `INSERT INTO events(id,kind,ts,actor_kind,actor_id,idempotency_key,payload_json) VALUES(?,'switch.set',?,'randy','randy',?,?)`, id(n+1000), ts, id(n), encoded(t, p))
+	write(t, db, `INSERT INTO events(id,kind,ts,actor_kind,actor_id,idempotency_key,payload_json) VALUES(?,'switch.set',?,'human','reviewer',?,?)`, id(n+1000), ts, id(n), encoded(t, p))
 	write(t, db, "UPDATE switches SET superseded_at=? WHERE kind=? AND superseded_at IS NULL", ts, kind)
 	write(t, db, `INSERT INTO switches(id,kind,value_int,cause,actor_kind,actor_id,reason,created_at,expires_at,set_event_id)
- VALUES(?,?,?,'operator','randy','randy','capacity change',?,?,?)`, id(n), kind, value, ts, expires, id(n+1000))
+ VALUES(?,?,?,'operator','human','reviewer','capacity change',?,?,?)`, id(n), kind, value, ts, expires, id(n+1000))
 }
 
 func slots(t *testing.T, f *fixture, claim bool) raceCase {

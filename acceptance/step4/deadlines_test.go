@@ -39,7 +39,7 @@ func applyTask(t *testing.T, state task.State, in task.Input, env task.Env) task
 	return out
 }
 
-// AC-6 / R-8 / D-113. Use the timeout proposal unchanged except for writer
+// AC-6 / R-8. Use the timeout proposal unchanged except for writer
 // metadata. Then race the same proposal against a human retry on the open gate.
 func TestR8FailureGateTimeout(t *testing.T) {
 	s := snapshot(t)
@@ -67,7 +67,7 @@ func TestR8FailureGateTimeout(t *testing.T) {
 	equal(t, "closed gate", out.State.Gates[0].State, contract.GateStateResolved)
 
 	human := input(101, s.Now, "gate.answered", contract.EventPayloadGateAnswered{GateID: g.ID, Option: "retry"})
-	human.Event.TaskID, human.Event.Actor = ptr(g.TaskID), contract.Actor{Kind: "dima", ID: "dima"}
+	human.Event.TaskID, human.Event.Actor = ptr(g.TaskID), contract.Actor{Kind: "human", ID: "maintainer"}
 	first := applyTask(t, state, human, env)
 	equal(t, "task after operator retry", first.State.Task.Record.State, contract.TaskStateQueued)
 	late := applyTask(t, first.State, timeout, env)
@@ -78,14 +78,14 @@ func TestR8FailureGateTimeout(t *testing.T) {
 	equal(t, "stale default reason", late.Derived[0].Payload.(contract.EventPayloadEventRejected).ReasonCode, contract.RejectReasonGateClosed)
 }
 
-// AC-6 / R-10 / V-6. The elapsed retry yields no proposal at 00:01. The
+// AC-6 / R-10. The elapsed retry yields no proposal at 00:01. The
 // independently due gate still fires at 00:30. Account release at 01:00 admits
 // the retry with the full wait split from the original retry_after.
 func TestR10ElapsedRetryBehindBusyAccount(t *testing.T) {
 	s := snapshot(t)
 	s.Config.Routing.Accounts[0].MaxConcurrent = 1
 	r := run(2, "execute", "waiting")
-	r.Attempt, r.RetryAfter, r.Route = 2, ptr(at(60)), route("claude-max")
+	r.Attempt, r.RetryAfter, r.Route = 2, ptr(at(60)), route("primary-account")
 	s.Runs[id(2)] = r
 	s.Runs[id(3)] = run(3, "execute", "running")
 	g := failureGate(t)
@@ -127,7 +127,7 @@ func TestR10ElapsedRetryBehindBusyAccount(t *testing.T) {
 func TestR10RetryDeadlineWithFreeAccount(t *testing.T) {
 	s := snapshot(t)
 	r := run(2, "execute", "waiting")
-	r.Attempt, r.RetryAfter, r.Route = 2, ptr(at(60)), route("claude-max")
+	r.Attempt, r.RetryAfter, r.Route = 2, ptr(at(60)), route("primary-account")
 	s.Runs[id(2)] = r
 	s.Now = "2026-11-26T00:00:59.999999999Z"
 	d, waits := evaluate(t, s)
@@ -141,7 +141,8 @@ func TestR10RetryDeadlineWithFreeAccount(t *testing.T) {
 	equal(t, "wait at deadline", d.Payload.(contract.EventPayloadStageRunAdmitted).Wait, contract.WaitSplit{RetryBackoffS: 60})
 }
 
-// AC-11 / FR-66 / R-8. A persisted decision gate may require a human indefinitely.
+// AC-11 / R-8. A persisted decision gate may require a human indefinitely.
+// INV-15
 func TestFR66GateWithoutStoppingDeadline(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
