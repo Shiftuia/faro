@@ -278,7 +278,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 5,
-          "description": "stalled|lost|spawn_error|capacity_lost; default 2."
+          "description": "stalled|lost|spawn_error|git_fetch_timeout|capacity_lost; default 2."
         }
       }
     },

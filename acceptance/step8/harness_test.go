@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -263,6 +264,36 @@ func (b *lab) boot() {
 
 func (b *lab) bootWithCheckout(checkout func(context.Context, contract.Job) error) {
 	b.t.Helper()
+	var deps worker.Dependencies
+	setFixtureCheckout(&deps, func(ctx context.Context, job contract.Job, _ repoPins) error {
+		return checkout(ctx, job)
+	})
+	b.bootWithWorker(deps)
+}
+
+func (b *lab) bootWithRepoCheckout() {
+	b.t.Helper()
+	b.bootWithWorker(worker.Dependencies{Checkout: worker.RepoCheckout(0)})
+}
+
+type repoPins = map[contract.Key]contract.GitSHA
+
+// The fixture observes the arguments from either version of Checkout so the
+// missing pins can be reported at the call boundary on the unfixed branch.
+func setFixtureCheckout(deps *worker.Dependencies, checkout func(context.Context, contract.Job, repoPins) error) {
+	port := reflect.ValueOf(&deps.Checkout).Elem()
+	port.Set(reflect.MakeFunc(port.Type(), func(args []reflect.Value) []reflect.Value {
+		var pins repoPins
+		if len(args) == 3 {
+			pins = args[2].Convert(reflect.TypeFor[repoPins]()).Interface().(repoPins)
+		}
+		err := checkout(args[0].Interface().(context.Context), args[1].Interface().(contract.Job), pins)
+		return []reflect.Value{reflect.ValueOf(&err).Elem()}
+	}))
+}
+
+func (b *lab) bootWithWorker(deps worker.Dependencies) {
+	b.t.Helper()
 	if _, err := os.Stat(string(b.cfg.WorkTypesDir)); errors.Is(err, os.ErrNotExist) {
 		b.pin(map[string][]byte{"research.json": read(b.t, "../../config/work-types/research.json")})
 	}
@@ -282,17 +313,16 @@ func (b *lab) bootWithCheckout(checkout func(context.Context, contract.Job) erro
 	must(b.t, b.e.Startup(b.t.Context()))
 	b.launchSeen = make(chan struct{}, 8)
 	b.launchCancelled = make(chan struct{}, 8)
-	w := worker.New(worker.Dependencies{
-		State: &workerState{Engine: b.e, b: b}, Systemd: b.units, Launcher: &launchBarrier{Launcher: launcher, b: b}, Process: b.process,
-		Instructions: func(ctx context.Context, job contract.Job) (string, string, error) {
-			if b.instructions != nil {
-				return b.instructions(ctx, job)
-			}
-			return roleText, stageText, nil
-		},
-		Checkout: checkout,
-		Now:      time.Now, Revision: revision, Executable: "faro",
-	})
+	deps.State, deps.Systemd = &workerState{Engine: b.e, b: b}, b.units
+	deps.Launcher, deps.Process = &launchBarrier{Launcher: launcher, b: b}, b.process
+	deps.Instructions = func(ctx context.Context, job contract.Job) (string, string, error) {
+		if b.instructions != nil {
+			return b.instructions(ctx, job)
+		}
+		return roleText, stageText, nil
+	}
+	deps.Now, deps.Revision, deps.Executable = time.Now, revision, "faro"
+	w := worker.New(deps)
 	b.worker = w
 	if startup, ok := any(w).(interface{ Startup(context.Context) error }); ok {
 		must(b.t, startup.Startup(b.t.Context()))

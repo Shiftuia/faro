@@ -291,10 +291,10 @@ func daemonLab(t *testing.T) (*lab, *restartSystemd, func(), contract.UUID) {
 		Instructions: func(context.Context, contract.Job) (string, string, error) {
 			return roleText, stageText, nil
 		},
-		Checkout: func(_ context.Context, j contract.Job) error {
-			return os.MkdirAll(string(j.Paths.Workspace), 0700)
-		},
 	}
+	setFixtureCheckout(&deps, func(_ context.Context, j contract.Job, _ repoPins) error {
+		return os.MkdirAll(string(j.Paths.Workspace), 0700)
+	})
 	b.units.execPayload = worker.New(deps).Exec
 	boot := func() {
 		b.run, b.halt = context.WithCancel(t.Context())

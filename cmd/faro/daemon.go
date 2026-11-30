@@ -26,7 +26,7 @@ type loop func(context.Context) error
 // runDaemon composes the writer, the configured broker, the worker and dispatch
 // over a migrated database and the host's ports, and runs them until ctx ends or
 // one of them fails. deps holds the worker's host ports; the writer, the launcher
-// and the git timeout are filled in here, and so is the repo checkout when the
+// and the git timeouts are filled in here, and so is the repo checkout when the
 // host brings none. The process lock, applying the configuration and the
 // listeners are the caller's to add.
 func runDaemon(
@@ -60,6 +60,7 @@ func runDaemon(
 	}
 	deps.State = writer
 	deps.GitTimeout = time.Duration(cfg.Timeouts.GitS) * time.Second
+	deps.GitFetchTimeout = time.Duration(cfg.Timeouts.GitFetchS) * time.Second
 	if deps.Checkout == nil {
 		deps.Checkout = worker.RepoCheckout(deps.GitTimeout)
 	}

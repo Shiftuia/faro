@@ -2,9 +2,11 @@ package step5_test
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
@@ -56,6 +58,23 @@ func TestTOMLConfig(t *testing.T) {
 	check(t, err)
 	if cfg.Server.HTTPListen != nil || cfg.Repos[0].LivePath != nil || cfg.Roles["dev"].DefaultModel != nil || cfg.Notify.Discord != nil {
 		t.Errorf("omitted nullable settings acquired a value")
+	}
+}
+
+// K-42. Config loading rejects seconds that cannot be represented as a
+// time.Duration before the daemon converts the value for its fetch deadline.
+func TestConfigRejectsGitFetchTimeoutOverflow(t *testing.T) {
+	const maxSeconds = math.MaxInt64 / int64(time.Second)
+	src := toml(t, t.TempDir())
+	const setting = "git_fetch_s = 30"
+	cfg, err := load(t, replace(t, src, setting, fmt.Sprintf("git_fetch_s = %d", maxSeconds)))
+	check(t, err)
+	equal(t, int64(cfg.Timeouts.GitFetchS), maxSeconds)
+
+	cfg, err = load(t, replace(t, src, setting, fmt.Sprintf("git_fetch_s = %d", maxSeconds+1)))
+	if err == nil {
+		t.Fatalf("config accepted git_fetch_s = %d, which would convert to %v",
+			cfg.Timeouts.GitFetchS, time.Duration(cfg.Timeouts.GitFetchS)*time.Second)
 	}
 }
 

@@ -124,7 +124,8 @@ func TestRetryLadder(t *testing.T) {
 		contract.FailureClassLimit: "limit", contract.FailureClassTransient: "transient",
 		contract.FailureClassStalled: "resume", contract.FailureClassLost: "resume",
 		contract.FailureClassSpawnError: "resume", contract.FailureClassCapacityLost: "resume",
-		contract.FailureClassAuth: "gate", contract.FailureClassBudgetExhausted: "gate",
+		contract.FailureClassGitFetchTimeout: "resume",
+		contract.FailureClassAuth:            "gate", contract.FailureClassBudgetExhausted: "gate",
 		contract.FailureClassInvalidOutput: "gate", contract.FailureClassProtocolError: "gate",
 		contract.FailureClassPermissionViolation: "gate", contract.FailureClassUnreconciled: "gate",
 	}

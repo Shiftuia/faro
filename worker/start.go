@@ -83,8 +83,10 @@ func (h *handling) start(ctx context.Context) error {
 		}
 		h.warn(ctx, "worker_prepare_failed", err)
 		h.badContract = errors.Is(err, errRepoContract)
+		h.fetchTimedOut = errors.Is(err, errFetchTimeout)
 		// No unit exists, so following the run ends it: as protocol_error for a
-		// repo contract that cannot be applied, else as spawn_error.
+		// repo contract that cannot be applied, as git_fetch_timeout for a fetch
+		// that took too long, else as spawn_error.
 		return h.follow(ctx, job)
 	}
 	submitted, err := h.spawn(ctx, job)
