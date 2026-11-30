@@ -112,6 +112,10 @@ type AgentSpec struct {
 }
 
 type AgentSpecInputs struct {
+	// The task's spec.escalation: why its parent escalated and the result that led
+	// there. Absent or null for a task no escalation created.
+	Escalation *Escalation `json:"escalation,omitzero"`
+
 	ExtendBudgetS *int `json:"extend_budget_s"`
 
 	GateAnswer *AgentSpecInputsGateAnswer `json:"gate_answer"`

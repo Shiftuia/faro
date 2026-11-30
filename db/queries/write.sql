@@ -173,6 +173,13 @@ WHERE o.attempts > 0 AND s.broker_settled = 0
   AND (s.broker_ref IS NOT NULL OR s.broker_pending = 1 OR s.state IN ('starting', 'running')) -- enum: local
 ORDER BY s.created_seq;
 
+-- name: EndedJobRuns :many
+-- Runs that are over and had a start_job, so may have a run directory: those a restart checks for a manifest that
+-- never reached their end.
+SELECT s.id FROM stage_runs s JOIN outbox o ON o.stage_run_id = s.id AND o.kind = 'start_job'
+WHERE s.state IN ('succeeded', 'failed', 'stopped') -- enum: local
+ORDER BY s.created_seq;
+
 -- name: ObservedBrokerRefs :many
 -- This run's capacity observations that were not rejected, oldest first, each with its (generation, version) and
 -- reference. One that is not newer than every one before it was ignored.

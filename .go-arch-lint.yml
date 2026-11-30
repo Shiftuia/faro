@@ -43,6 +43,10 @@ components:
     in: api
   dispatch:
     in: dispatch
+  worker:
+    in: worker
+  cmdFaro:
+    in: cmd/faro
   worktype:
     in: worktype
   adapterHostres:
@@ -91,7 +95,11 @@ deps:
   notify:
     mayDependOn:
       - contract
+  # The composition root injects the writer into the adapter and the adapter into
+  # the writer, each behind a port of broker. Deep scan reads such an injection as
+  # an edge between the two, so it is off for both; their imports stay checked.
   engine:
+    deepScan: false
     mayDependOn:
       - broker
       - contract
@@ -113,12 +121,26 @@ deps:
       - contract
       - store
   adapterHostres:
+    deepScan: false
     mayDependOn:
       - broker
       - config
       - contract
     canUse:
       - hostresContract
+  worker:
+    mayDependOn:
+      - broker
+      - contract
+      - contractDecode
+  cmdFaro:
+    mayDependOn:
+      - adapterHostres
+      - broker
+      - contract
+      - dispatch
+      - engine
+      - worker
   worktype:
     mayDependOn:
       - contract

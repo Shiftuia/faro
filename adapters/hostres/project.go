@@ -18,6 +18,8 @@ type answer struct {
 	requestID string
 	seq       contract.Seq
 	slice     *string
+	// env is the environment of the grant, nil for a view without one.
+	env map[string]string
 }
 
 // fetch performs a call that answers a lease view, and names in the projection
@@ -44,6 +46,22 @@ func (m *Manager) fetch(ctx context.Context, r request) (answer, error) {
 		if slice, ok := view.Grant.Slice.(string); ok {
 			out.slice = &slice
 		}
+		if out.env, err = grantEnv(view.Grant.Env); err != nil {
+			return answer{}, err
+		}
+	}
+	return out, nil
+}
+
+// grantEnv renders the typed grant environment as the variables it names.
+func grantEnv(env wire.GrantEnv) (map[string]string, error) {
+	raw, err := json.Marshal(env)
+	if err != nil {
+		return nil, fmt.Errorf("hostres: grant environment: %w", err)
+	}
+	out := map[string]string{}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("hostres: grant environment: %w", err)
 	}
 	return out, nil
 }

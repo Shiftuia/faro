@@ -270,6 +270,18 @@ func TestRunEndingBeforeBrokerIntentClearsPendingRequest(t *testing.T) {
 		equal(t, noRef(), 1)
 
 		stop := b.cancelTask(cmd)
+		start := example[contract.EventRecord](t, "event.stage-run-started")
+		start.TaskID, start.StageRunID, start.CausationID = cmd.TaskID, cmd.StageRunID, &stop.ID
+		start.Ts = contract.Timestamp(time.Now().UTC().Format(time.RFC3339Nano))
+		hex := filepath.Base(runDir(cmd))
+		job := cmd.Payload["job"].(object)
+		start.Payload["unit"], start.Payload["run_dir"] = "faro-R"+hex+".service", "runs/"+hex
+		start.Payload["workspace_path"] = job["paths"].(object)["workspace"]
+		start.Payload["session_id"] = job["spec"].(object)["agent"].(object)["session"].(object)["session_id"]
+		start.Payload["recovered"], start.Payload["process"], start.Payload["broker_ref"] = true, nil, nil
+		must(t, b.engine.Submit(t.Context(), start))
+		equal(t, value[int](t, b.peer, `SELECT count(*) FROM events WHERE stage_run_id=? AND kind='stage_run.started'
+AND json_type(payload_json,'$.broker_ref')='null'`, runID), 1)
 		end := example[contract.EventRecord](t, "event.stage-run-ended-succeeded")
 		end.TaskID, end.StageRunID, end.CausationID = cmd.TaskID, cmd.StageRunID, &stop.ID
 		end.Ts = contract.Timestamp(time.Now().UTC().Format(time.RFC3339Nano))

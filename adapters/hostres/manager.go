@@ -69,7 +69,7 @@ type Manager struct {
 	admitted   map[uint64]context.CancelCauseFunc
 	admissions uint64
 	// grants holds, per run, the last grant this process read and the engine kept.
-	grants map[contract.UUID]LeaseRef
+	grants map[contract.UUID]grant
 	// pulls keeps, per run, the outage of the calls made through the broker port,
 	// which each make one step.
 	pulls map[contract.UUID]*outage
@@ -109,7 +109,7 @@ func New(state State, cfg contract.Config, transport http.RoundTripper) *Manager
 		admitted:   map[uint64]context.CancelCauseFunc{},
 		waits:      map[contract.UUID]contract.WaitKind{},
 		owner:      make(chan struct{}, 1),
-		grants:     map[contract.UUID]LeaseRef{},
+		grants:     map[contract.UUID]grant{},
 		pulls:      map[contract.UUID]*outage{},
 		answered:   map[contract.UUID]int{},
 		down:       map[contract.UUID]time.Time{},

@@ -110,6 +110,14 @@ func TestCancelWhileCapacityWaits(t *testing.T) {
 	stop := scalar[contract.UUID](t, f.peer, "SELECT id FROM outbox WHERE stage_run_id=? AND kind='stop_job' AND state='pending'", run)
 	_, err = e.ClaimCommandAttempt(t.Context(), string(stop), 0, epoch)
 	must(t, err)
+	start := startedReport(t, f, task, run, stop)
+	start.Ts, start.Payload["recovered"], start.Payload["process"] = epoch, true, nil
+	start.Payload["session_id"] = scalar[string](t, f.peer, `SELECT json_extract(payload_json,'$.job.spec.agent.session.session_id')
+FROM outbox WHERE id=?`, cmd)
+	must(t, e.Submit(t.Context(), start))
+	want(t, scalar[string](t, f.peer, "SELECT state FROM stage_runs WHERE id=?", run), "stopping")
+	want(t, scalar[string](t, f.peer, `SELECT json_extract(payload_json,'$.broker_ref') FROM events
+WHERE stage_run_id=? AND kind='stage_run.started'`, run), string(b.Views[run].Ref))
 	must(t, e.ReconcileCapacity(t.Context()))
 	want(t, capacity(t, f, run), "ended")
 	want(t, b.Releases[run], 1)
@@ -122,7 +130,7 @@ func TestCancelWhileCapacityWaits(t *testing.T) {
 	must(t, e.ReconcileCapacity(t.Context()))
 	want(t, b.Releases[run], 1)
 	want(t, scalar[string](t, f.peer, "SELECT state FROM tasks WHERE id=?", task), "cancelled")
-	want(t, scalar[int](t, f.peer, "SELECT count(*) FROM events WHERE stage_run_id=? AND kind='stage_run.started'", run), 0)
+	want(t, scalar[int](t, f.peer, "SELECT count(*) FROM events WHERE stage_run_id=? AND kind='stage_run.started'", run), 1)
 }
 
 func TestNoneCapacityIsUnlimited(t *testing.T) {

@@ -33,7 +33,8 @@ The rules are in `docs/SPEC.md` ("Adapters", INV-19 to INV-22) and ADR 0006, ADR
 - Events: `(host_id, event_id)` makes an import idempotent; the cursor `(instance_id, seq)` commits with it; `410 cursor_unknown` means a reset and a re-read from `since=0`.
 - Faro has no fallback path: while the broker is down it waits and starts nothing.
 
-## Launcher exits (step 8)
+## Launcher
+- `Manager.Launch` (`launcher.go`) is the worker's only way in. It forgets the kept grant, reads the lease anew, hands the grant off (`lease.json`) and returns `hostres exec -- <payload>` with the grant's environment and slice; no grant to hand out is `broker.ErrUnavailable`. The worker never calls `Handle`, which stays for the step 7 suite (ADR 0016).
 - Exit codes are the module's `ExitLeaseLost` (77, the broker denied the lease), `ExitUnavailable` (69) and `ExitUsage` (2, failure before exec). A payload can return the same numbers, so read lease and unit evidence (`exec.json`, exit evidence, `confirmed_at`).
 - No `confirmed_at` rules out payload entry. When evidence attributes the exit to the broker, 69 and 2 are `spawn_error` and 77 is `capacity_lost`. A successful confirm can still be followed by an exec failure or a crash before the collector writes.
 

@@ -198,6 +198,7 @@ func (w *writer) applyTask(ctx context.Context, ev contract.EventRecord, payload
 		return outcome{}, err
 	}
 	if run := out.CloseRun; run != nil {
+		w.runEnded = true
 		var reporting string
 		if run.ReportingCommandID != nil {
 			reporting = string(*run.ReportingCommandID)

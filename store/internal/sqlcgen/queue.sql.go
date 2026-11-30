@@ -12,7 +12,7 @@ import (
 
 const activeStageRuns = `-- name: ActiveStageRuns :many
 SELECT s.id, s.task_id, s.stage, s.kind, s.attempt, s.state, s.created_seq, s.created_at, s.retry_after, s.account_id,
-       s.repo_lease_repo_id, t.priority_class, t.enqueued_at, t.enqueue_seq
+       s.repo_lease_repo_id, s.broker_pending, t.priority_class, t.enqueued_at, t.enqueue_seq
 FROM stage_runs s JOIN tasks t ON t.id = s.task_id
 WHERE s.state IN ('waiting', 'starting', 'running', 'stopping') -- enum: common.v1.json#/$defs/active_stage_run_state
 ORDER BY t.priority_class, t.enqueue_seq, s.created_seq
@@ -30,12 +30,14 @@ type ActiveStageRunsRow struct {
 	RetryAfter      sql.NullString
 	AccountID       sql.NullString
 	RepoLeaseRepoID sql.NullString
+	BrokerPending   int64
 	PriorityClass   string
 	EnqueuedAt      string
 	EnqueueSeq      int64
 }
 
-// Agent slots, account concurrency, repo leases, retry backoff: everything Schedule needs about active runs.
+// Agent slots, account concurrency, repo leases, retry backoff and broker waits: everything Evaluate needs about
+// active runs.
 func (q *Queries) ActiveStageRuns(ctx context.Context) ([]ActiveStageRunsRow, error) {
 	rows, err := q.db.QueryContext(ctx, activeStageRuns)
 	if err != nil {
@@ -57,6 +59,7 @@ func (q *Queries) ActiveStageRuns(ctx context.Context) ([]ActiveStageRunsRow, er
 			&i.RetryAfter,
 			&i.AccountID,
 			&i.RepoLeaseRepoID,
+			&i.BrokerPending,
 			&i.PriorityClass,
 			&i.EnqueuedAt,
 			&i.EnqueueSeq,

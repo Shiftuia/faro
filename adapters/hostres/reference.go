@@ -44,7 +44,7 @@ func (m *Manager) accept(ctx context.Context, run Run, gen int, got answer) erro
 		LeaseID: got.lease.LeaseID, Seq: got.seq, Slice: got.slice,
 	}
 	if got.lease.State == wire.LeaseStateGranted {
-		m.keepGrant(run.StageRunID, ref)
+		m.keepGrant(run.StageRunID, grant{ref: ref, env: got.env})
 	}
 	if run.Job == nil {
 		return nil
@@ -59,19 +59,32 @@ func (m *Manager) accept(ctx context.Context, run Run, gen int, got answer) erro
 	return saveReference(string(run.Job.Paths.RunDir), ref)
 }
 
-func (m *Manager) keepGrant(run contract.UUID, ref LeaseRef) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.grants[run] = ref
+// grant is a granted lease as read: what lease.json names and the environment its
+// unit starts with.
+type grant struct {
+	ref LeaseRef
+	env map[string]string
 }
 
-// grantOf returns the reference of the last grant of a run that this process read
-// and the engine kept. A grant that is only stored decides nothing.
-func (m *Manager) grantOf(run contract.UUID) (LeaseRef, bool) {
+func (m *Manager) keepGrant(run contract.UUID, read grant) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	ref, ok := m.grants[run]
-	return ref, ok
+	m.grants[run] = read
+}
+
+func (m *Manager) forgetGrant(run contract.UUID) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.grants, run)
+}
+
+// grantOf returns the last grant of a run that this process read and the engine
+// kept. A grant that is only stored decides nothing.
+func (m *Manager) grantOf(run contract.UUID) (grant, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	read, ok := m.grants[run]
+	return read, ok
 }
 
 // handOff replaces lease.json with the reference of the grant being handed off,

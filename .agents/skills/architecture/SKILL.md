@@ -16,8 +16,9 @@ The rules are in `docs/SPEC.md` ("Components and boundaries", "Resource broker (
 | Engine | `engine` | core, `notify`, `contract`, `contract/decode`, `broker`, `store` |
 | Storage | `store`, `db` | `contract`; only `store` touches SQLite |
 | Edges | `api`, `dispatch`, `config`, `roles`, `worktype` | see `.go-arch-lint.yml` |
+| Worker | `worker` | `broker`, `contract`, `contract/decode`; the engine reaches it only through its `State` interface |
 | Adapters | `adapters/<system>` | `broker` (its port), `config`, `contract`, the system's modules |
-| Composition | `cmd/faro` (not built) | everything; the only importer of adapters |
+| Composition | `cmd/faro` | everything; the only importer of adapters (go-arch-lint lists what it uses today) |
 
 ## External systems only behind a Faro-owned port
 Faro must keep working when an external system is replaced by another one, or by nothing.
@@ -41,6 +42,7 @@ All of it runs in `make check`.
 | depguard | core purity, no regex package, no broker module in `contract` | `.golangci.yml` |
 
 - A new package is added to `.go-arch-lint.yml` in the same commit.
+- go-arch-lint's deep scan is off for `engine` and `adapterHostres` only: the composition root injects each into the other behind `broker` ports. Their imports stay checked.
 - A new adapter needs its own reserved-import rule and vocabulary; those test files belong to the test author (ADR 0013).
 - The vocabulary test splits identifiers into words, so `HostresRef` and `hostres_ref` both match. In Go, the word `slice` counts only as the broker field name.
 

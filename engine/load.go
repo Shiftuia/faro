@@ -28,6 +28,8 @@ const (
 type writer struct {
 	e *Engine
 	q *store.Queries
+	// runEnded marks that the transaction ended a stage run.
+	runEnded bool
 }
 
 func (e *Engine) writer(db store.DBTX) *writer { return &writer{e: e, q: store.New(db)} }
@@ -434,6 +436,11 @@ func queueRun(agg aggregate, row store.ActiveStageRunsRow) (queue.Run, error) {
 		Route:      rec.Route,
 		RetryAfter: rec.RetryAfter,
 		RepoID:     contract.Key(row.RepoLeaseRepoID.String),
+
+		RequestPending: row.BrokerPending == 1,
+	}
+	if rec.Capacity != nil {
+		run.Capacity = &rec.Capacity.Status
 	}
 	switch rec.Kind {
 	case contract.StageKindExecute:

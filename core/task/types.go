@@ -136,13 +136,18 @@ func cloneTaskSpec(spec contract.TaskSpec) contract.TaskSpec {
 	}
 	out.ParentTaskID = copyPtr(spec.ParentTaskID)
 	out.RerunOfTaskID = copyPtr(spec.RerunOfTaskID)
-	if spec.Escalation != nil {
-		e := *spec.Escalation
-		e.LastResult.Body = contract.EscalationLastResultBody(cloneMap(map[string]any(e.LastResult.Body)))
-		e.LastResult.TreeSHA = copyPtr(e.LastResult.TreeSHA)
-		out.Escalation = &e
-	}
+	out.Escalation = cloneEscalation(spec.Escalation)
 	return out
+}
+
+func cloneEscalation(in *contract.Escalation) *contract.Escalation {
+	if in == nil {
+		return nil
+	}
+	e := *in
+	e.LastResult.Body = contract.EscalationLastResultBody(cloneMap(map[string]any(e.LastResult.Body)))
+	e.LastResult.TreeSHA = copyPtr(e.LastResult.TreeSHA)
+	return &e
 }
 
 func cloneOutcome(o *contract.Outcome) *contract.Outcome {

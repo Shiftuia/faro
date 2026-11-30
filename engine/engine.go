@@ -35,8 +35,15 @@ type Engine struct {
 	// turn holds one token while a write transaction runs: the engine's own writers
 	// queue here instead of meeting SQLITE_BUSY on a second connection.
 	turn chan struct{}
-	// wake holds at most one pending "something committed" signal for Run.
+	// wake holds at most one pending "something committed" signal for Run, and
+	// due one "capacity may be given back" signal for its capacity pass.
 	wake chan struct{}
+	due  chan struct{}
+	// mu guards unprepared: the stopping runs that have, by the worker's word,
+	// nothing to record before their release. It is not durable, since the stop
+	// that said so says it again after a restart.
+	mu         sync.Mutex
+	unprepared map[contract.UUID]bool
 }
 
 // New binds an engine to a migrated database, the applied configuration and its
@@ -54,6 +61,8 @@ func New(db *sql.DB, cfg contract.Config, agentSkillsCommit contract.GitSHA, now
 		broker:            broker.Local(cfg.Broker),
 		turn:              make(chan struct{}, 1),
 		wake:              make(chan struct{}, 1),
+		due:               make(chan struct{}, 1),
+		unprepared:        map[contract.UUID]bool{},
 	}
 }
 
@@ -151,18 +160,23 @@ func (e *Engine) Run(ctx context.Context) error {
 	}
 }
 
-// driveCapacity repeats the capacity pass until ctx ends. A pass that fails
-// leaves its runs for the next one.
+// driveCapacity repeats the capacity pass until ctx ends, and runs it at once
+// when a run ends, so that its capacity is given back without delay. The first
+// pass waits one interval: at startup the dispatch of a recovered start comes
+// before anything new is learned about its run. A pass that fails leaves its runs
+// for the next one.
 func (e *Engine) driveCapacity(ctx context.Context) {
 	ticker := time.NewTicker(capacityInterval)
 	defer ticker.Stop()
-	for ctx.Err() == nil {
-		if err := e.ReconcileCapacity(ctx); err != nil && ctx.Err() == nil {
-			slog.WarnContext(ctx, "capacity_pass_failed", "error", err.Error())
-		}
+	for {
 		select {
 		case <-ctx.Done():
+			return
 		case <-ticker.C:
+		case <-e.due:
+		}
+		if err := e.ReconcileCapacity(ctx); err != nil && ctx.Err() == nil {
+			slog.WarnContext(ctx, "capacity_pass_failed", "error", err.Error())
 		}
 	}
 }
@@ -209,17 +223,29 @@ func (e *Engine) drain(ctx context.Context) (time.Time, error) {
 
 // commit runs one writer transaction and wakes Run once it is durable.
 func (e *Engine) commit(ctx context.Context, apply func(*writer) error) error {
+	runEnded := false
 	err := e.writeTx(ctx, func(db store.DBTX) error {
-		return apply(e.writer(db))
+		w := e.writer(db)
+		err := apply(w)
+		runEnded = w.runEnded
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	select {
-	case e.wake <- struct{}{}:
-	default:
+	signal(e.wake)
+	if runEnded {
+		signal(e.due)
 	}
 	return nil
+}
+
+// signal leaves at most one pending signal on ch.
+func signal(ch chan<- struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
 }
 
 // writeTx takes the engine's writer turn, then runs one store.WriteTx. Every

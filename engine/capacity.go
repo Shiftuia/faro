@@ -21,8 +21,6 @@ import (
 // capacityRun is a run as a capacity pass sees it.
 type capacityRun struct {
 	broker.Run
-	// pending marks a request that was sent and is not answered yet.
-	pending      bool
 	started      bool
 	startClaimed bool
 	stopClaimed  bool
@@ -47,9 +45,9 @@ func loadCapacityRun(ctx context.Context, q *store.Queries, runID contract.UUID)
 			State:         contract.StageRunState(row.State),
 			Capacity:      observation,
 			Generation:    int(row.BrokerGeneration.Int64),
+			Pending:       row.BrokerPending == 1,
 			StopRequested: row.StopRequested,
 		},
-		pending:      row.BrokerPending == 1,
 		started:      row.StartedAt.Valid,
 		startClaimed: row.StartAttempts.Int64 > 0,
 		stopClaimed:  row.StopClaimed,
@@ -182,8 +180,9 @@ func (w *writer) applyRun(
 
 // ReconcileCapacity runs one synchronous pass of the broker port over the runs
 // that need capacity or still hold some: it requests it for claimed starts,
-// observes what is open, and releases it once a run is over or its stop is
-// claimed. A failed exchange leaves its run for the next pass.
+// observes what is open, and releases it once a run is over, or once its stop is
+// claimed and its start is recorded or there is none to record. A failed
+// exchange leaves its run for the next pass.
 func (e *Engine) ReconcileCapacity(ctx context.Context) error {
 	if e.broker == nil {
 		return errors.New("engine: no broker is wired")
@@ -224,7 +223,13 @@ func (e *Engine) reconcileRun(ctx context.Context, runID contract.UUID) error {
 	}
 	over := run.State != contract.StageRunStateWaiting && run.State != contract.StageRunStateStarting &&
 		run.State != contract.StageRunStateRunning && run.State != contract.StageRunStateStopping
-	settling := over || (run.State == contract.StageRunStateStopping && run.stopClaimed)
+	if over {
+		e.forgetUnprepared(runID)
+	}
+	// The end of a stopped run waits only for this release, so it is given after
+	// the start report that has to precede that end.
+	stopped := run.State == contract.StageRunStateStopping && run.stopClaimed
+	settling := over || (stopped && (run.started || e.isUnprepared(runID)))
 	held := run.Capacity == nil || run.Capacity.Status == contract.BrokerStatusWaiting ||
 		run.Capacity.Status == contract.BrokerStatusHeld
 	ask := e.broker.Observe
@@ -246,7 +251,7 @@ func (e *Engine) reconcileRun(ctx context.Context, runID contract.UUID) error {
 // request is marked before it is sent, so an unanswered one is repeated, under
 // the same identity, even once the run no longer wants it.
 func (e *Engine) requestCapacity(ctx context.Context, run capacityRun) error {
-	if !run.pending {
+	if !run.Pending {
 		if !run.Accepts() || !run.startClaimed {
 			return nil
 		}

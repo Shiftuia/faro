@@ -52,10 +52,12 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 | `store`, `db` | the only SQLite access; goose migration, sqlc queries, generated `store/internal/sqlcgen` |
 | `engine`, `dispatch`, `api` | the single writer loop; outbox dispatch; the `/v1` write handlers |
 | `broker`, `adapters/hostres` | the resource broker port with `none`, and the hostres adapter |
+| `worker` | stage runs on the host: prepare, start, recover, stop, collect, `Exec` |
+| `cmd/faro` | the composition root; refuses to serve until the host ports and daemon wiring exist |
 | `acceptance/<step>` | acceptance suites per delivery step |
 | `scripts`, `tools/doccheck`, `tools/archcheck` | `check.sh`; the documentation and package-graph checks |
 
-Planned and not yet built: `cmd/faro`, `worker`, `runner`, `workspace`, `vault`, `health`, `notifyout`, `gitx`, `sysexec`, `clock`.
+Planned and not yet built: `runner`, `workspace`, `vault`, `health`, `notifyout`, `gitx`, `sysexec`, `clock`.
 
 ## Skills (`.agents/skills`)
 - `engine-write-loop` — the single-transaction loop, scheduling and wake-ups, Submit, startup, dispatch, the write API.
@@ -63,6 +65,7 @@ Planned and not yet built: `cmd/faro`, `worker`, `runner`, `workspace`, `vault`,
 - `architecture` — layer map, ports and adapters, the checks that enforce them.
 - `resource-broker` — the broker port, the capacity pass and journal, observations, resets.
 - `hostres-adapter` — sessions, `reconcileIntent`, watcher, events, launcher exits, the hostres pin.
+- `worker` — run files, spawn mutex, unit reconciliation, recovery, stop, collection, the dispatch runner.
 - `work-types-and-tasks` — declarations and the loader, stage graphs, task and run lifecycle, gates, ladder, queue, ops, notify.
 - `contracts-and-codegen` — schemas, examples, generated models, strict decoding, wire copies, `make contracts`.
 - `roles-and-permissions` — role manifests and bridges, prompt assembly, stage permissions, sandbox and read-only checks.
