@@ -418,7 +418,7 @@ Designed when each phase starts (NFR-23). Standing scope: Fabro is ideas only, n
 
 
 ### Ф4 work types (proposed, from the manual Ф3 process)
-Status per item: `implemented` / `planned` / `proposed` / `open`. Shared rules (proposed): roles bind to model families (test author ≠ code author ≠ reviewer family); executors never edit `acceptance/`; gate = `make check` ×N in a fresh worktree, all green; at most 2 review rounds, leftovers to Known defects; a finding class repeated in 2 consecutive rounds escalates to design review; non-blocking questions carry a default; briefs touching an external system name the port and the adapter.
+Status per item: `implemented` / `planned` / `proposed` / `open`. Shared rules (proposed): roles bind to model families (test author ≠ code author ≠ reviewer); executors never edit `acceptance/`; gate = `make check` ×N in a fresh worktree, all green; ≤2 review rounds, leftovers to Known defects; a finding class (reviewer-typed) repeated in 2 consecutive rounds or chains opens design review; non-blocking questions carry a default; briefs on an external system name its port and adapter.
 - `feature` (proposed): plan → tests → code → gate ×N → verify; red gate → code; verify fix → round 2.
 - `bugfix` (proposed): reproduce as a failing test → fix → gate → light verify; not reproducible → human gate.
 - `flake` (proposed): measure on main vs last tag → bisect → root cause → fix → `-count=20` + gate.
