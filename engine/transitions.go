@@ -73,8 +73,11 @@ func (w *writer) prepareRunReport(
 	}
 	switch p := payload.(type) {
 	case contract.EventPayloadStageRunStarted:
-		// A report that names no reservation was read before the run had one.
-		unnamed := p.BrokerRef == nil && len(run.Ref) != 0
+		// A report that names no reservation was read before the run had one. And
+		// outside a stop, none is taken while the run's request is out with no
+		// reference bound: its answer could then no longer be recorded.
+		overtaken := (p.BrokerRef == nil && len(run.Ref) != 0) ||
+			(!r.stop && run.Pending && len(run.Ref) == 0)
 		if err := w.holdToReservation(ctx, &r.agg, run.Run, &p); err != nil {
 			return nil, err
 		}
