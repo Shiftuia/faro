@@ -126,8 +126,8 @@ type Process interface {
 	Run(ctx context.Context, invocation Invocation) (InvocationResult, error)
 }
 
-// Dependencies are the ports of a worker. All are required, but Exec uses only
-// Process and Now.
+// Dependencies are the ports of a worker and its settings. All ports are
+// required, but Exec uses only Process and Now.
 type Dependencies struct {
 	State    State
 	Systemd  Systemd
@@ -139,7 +139,10 @@ type Dependencies struct {
 	// is there, holding the run's owner file, which stays. The call is repeated
 	// until a Prepare completes, so it accepts what an earlier one left.
 	Checkout func(ctx context.Context, job contract.Job) error
-	Now      func() time.Time
+	// GitTimeout bounds each git call that reads a repo's contract; zero leaves
+	// only the handler's context.
+	GitTimeout time.Duration
+	Now        func() time.Time
 	// Revision is the faro build recorded in manifests.
 	Revision contract.GitSHA
 	// Executable is the faro binary a unit runs.
@@ -205,6 +208,8 @@ type handling struct {
 	// a completion, so that the unit is stopped first.
 	found    *bool
 	mustStop bool
+	// badContract marks a start whose Prepare met a repo contract it cannot apply.
+	badContract bool
 }
 
 // restarted reports a later attempt of a start, which only a restarted daemon
@@ -229,7 +234,11 @@ func (h *handling) view(ctx context.Context) (view, error) {
 	if err != nil {
 		return view{}, err
 	}
-	return view{record: record, run: run}, nil
+	out := view{record: record, run: run}
+	if over, err := out.over(); err == nil && over {
+		h.w.retire(h.fence)
+	}
+	return out, nil
 }
 
 // over reports whether the run has ended. An unknown state is an error.
@@ -272,10 +281,12 @@ type fence struct {
 	// and submitted.
 	turn    chan struct{}
 	stopped bool
-	// submitted marks a run whose unit this process submitted. Its fence is kept:
-	// the run's stop may come after every handler has left.
+	// submitted marks a run whose unit this process submitted. Its fence is kept
+	// until the run is over: the run's stop may come after every handler has left.
 	submitted bool
-	users     int
+	// over and users are guarded by the worker's mutex.
+	over  bool
+	users int
 }
 
 func (w *Worker) enter(run contract.UUID) (*fence, func()) {
@@ -290,10 +301,18 @@ func (w *Worker) enter(run contract.UUID) (*fence, func()) {
 	return f, func() {
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		if f.users--; f.users == 0 && !f.submitted {
+		if f.users--; f.users == 0 && (!f.submitted || f.over) {
 			delete(w.fences, run)
 		}
 	}
+}
+
+// retire marks the fence of a run that is over: no stop needs it any more, so it
+// goes with its last handler.
+func (w *Worker) retire(f *fence) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	f.over = true
 }
 
 func (f *fence) lock(ctx context.Context) (unlock func(), err error) {

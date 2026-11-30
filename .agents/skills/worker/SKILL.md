@@ -4,7 +4,7 @@ description: Use when changing or debugging the worker package, stage-run Prepar
 ---
 # The worker
 
-The rules are in `docs/SPEC.md` ("Worker, systemd and run files", "Recovery summary", FR-99 to FR-101, FR-106 to FR-109), ADR 0018 and ADR 0010. This skill is the working map.
+The rules are in `docs/SPEC.md` ("Worker, systemd and run files", "Recovery summary", FR-99 to FR-101, FR-106 to FR-109), ADR 0018, ADR 0019 and ADR 0010. This skill is the working map.
 
 ## Shape
 | File | Holds |
@@ -15,6 +15,7 @@ The rules are in `docs/SPEC.md` ("Worker, systemd and run files", "Recovery summ
 | `worker/unit.go` | probes of a unit (`ListJobs` then `GetUnit`, or `GetUnit` alone) and the `liveness_query_failed` alert |
 | `worker/prepare.go`, `worker/stage.go` | temp directory, prompt, `job.json`; the `StageAdapter` per kind |
 | `worker/dirs.go` | which directories the worker may write into, and who owns a workspace or temp directory |
+| `worker/repo.go` | `RepoCheckout` of the read-only workspaces, the repo contract on `origin/main`, the temp root it chooses, the git runner |
 | `worker/collect.go` | the evidence of a finished unit, its precedence, and the end report |
 | `worker/report.go` | report envelopes, `stage_run.started`, the manifest |
 | `worker/startup.go` | `Startup`: manifests of ended runs written again |
@@ -22,23 +23,28 @@ The rules are in `docs/SPEC.md` ("Worker, systemd and run files", "Recovery summ
 | `dispatch/runner.go`, `dispatch/serve.go` | `Runner.Send` (a stop cancels the run's in-flight start context) and `Serve`, the loop over due job commands |
 | `cmd/faro/daemon.go` | `runDaemon`: writer, broker, worker and dispatch composed over the host ports |
 
-Ports without a real implementation yet: `Systemd`, `Process`, `Checkout`, `Instructions` (`docs/status.md`), so `cmd/faro` refuses to serve. The worker imports only `broker`, `contract` and `contract/decode`; `State` is satisfied by the engine.
+Ports without a real implementation yet: `Systemd`, `Process`, `Instructions` (`docs/status.md`), so `cmd/faro` refuses to serve. `runDaemon` fills a missing `Checkout` with `RepoCheckout`. From the module the worker imports only `broker`, `contract` and `contract/decode`; `State` is satisfied by the engine.
 
 ## Rules that are easy to break
 - The worker never requests, observes or releases capacity. It reads `State.BrokerRun`, starts only a run observed `held`, and gets the unit from `broker.Launcher`. The engine's pass releases.
 - `job.json` is written last, under the spawn mutex: it is what "prepared" means, and a stop that has passed the mutex sees it for good. A prompt, once the run is prepared, never changes.
-- Write only into a run, workspace or temp directory that is a real directory, as are `runs/`, the workspace root and the temp root (`ownDirs`, `hasRunDir`). The workspace is claimed before `Checkout`, which must keep `.faro-owner` (a repo checkout sees it as an untracked file). A marker is never replaced.
+- Write only into a run, workspace or temp directory reached from `/` without a link, but for one directly under `/` (`realDir`, behind `ownDirs`, `isDir`, `hasRunDir`); missing levels are made one at a time, never with `MkdirAll`. The workspace is claimed before `Checkout`, which must keep `.faro-owner` (a repo checkout sees it as an untracked file). A marker is never replaced.
+- `job.json` always carries the server's temp root. Prepare records the repo's choice in `temp.json`; read it through `tempRoot`, which `tempDir` does, in the daemon and inside the unit. A bad repo contract ends the run `protocol_error` (`errRepoContract`), any other Prepare failure `spawn_error`.
+- `RepoCheckout` fetches nothing and adds one worktree at a time: `repair` would take another's half-added one for broken. It never runs `git worktree prune`, which reaches the whole clone; a link an earlier attempt left is kept and reset.
+- `originMain` resolves each repo once under the context `prepare` makes (`withPins`), which `RepoCheckout` and the contract read share. Never resolve the ref by another route, or without that context.
+- A repo contract is sized from `ls-tree -l` before its blob is read.
 - `StartTransientUnit` runs only under the run's mutex with `ctx.Err() == nil && !stopped`. Its error means nothing: follow the unit. A `Systemd` implementation must answer probes after every submission its process sent before them, and its `StopUnit` must replace a queued start and accept an unknown unit.
 - `closed.json` shuts a run directory to its payload. The stop writes it before anything else, and collection before it reads evidence. `Exec` writes `exec.json`, then looks for it, and removes `exec.json` again if refused; keep that order.
 - A later attempt (above 1) means the claiming daemon died. A `start_job` one never prepares, submits or attaches. It closes the run dir and looks for a result once, before any `StopUnit`: one beside a unit not active is collected as a normal completion; otherwise, or if the writer refuses it, the run drains.
-- Only the stop of a unit this process submitted lists jobs (the kept fence says so, whatever the attempt). Every other drain needs an accepted `StopUnit` and a unit not active.
+- Only the stop of a unit this process submitted lists jobs (the kept fence says so, whatever the attempt). Every other drain needs an accepted `StopUnit` and a unit not active. The fence is kept until a handler has seen the run over, then goes with its last handler.
+- A read error never delays a stop: an unreadable or unclosable run dir is reported after the unit is stopped. A restarted start that cannot look for a result probes nothing before `StopUnit` (a queued start shows as absent) and then counts none.
 - Only a quiet unit allows collection: when following, a successful probe with no job and a unit not active. A followed run that turns `stopping` is left to its stop.
 - `stage_run.started` goes with the current reference, only once the request is resolved (`Capacity` set or `Pending` false). A start owed at collection goes with the end through `SubmitCompletion`. Submitting without an error proves nothing: re-read the run (`recordStart`, `reportEnd`) before building on a report.
 - A drain runs in order: close the run dir, stop the unit, record a due start, report `unit_quiesced` once the unit is quiet; a stop then waits until the run neither holds nor awaits capacity; end. A stop with listed jobs cancels every kind but `stop`.
 - Collection order is in `conclude`; keep it equal to the spec. A restarted start ends `lost` (`daemon_restart`) unless it saw a complete result before stopping anything. A refusal by the launcher of a reservation still observed `held` waits `refusalWait` for the broker's observation.
 - A `result.json` counts only if it fits the stage's contract (`fits`); a report the payload's records would make unreadable falls back to `protocol_error` or the stop's outcome. An unreadable or rejected report would otherwise be sent again for ever.
 - The writer refuses, with an error and no record, reports its facts no longer allow (`engine-write-loop`). Both loops look again.
-- A manifest is written at collection, at the terminal state, by a waiting start whose run ends under it, and by `Startup`.
+- A manifest is written at collection, at the terminal state, by a waiting start whose run ends under it, and by `Startup`, which compares the whole run record (capacity can settle after the end).
 - Failure signatures decide the same-failure breaker: a capacity loss and a vanished payload sign their run, so they follow the ladder; a repeated launcher exit signs its code and trips it.
 - `Exec` creates `exec.json` exclusively before the first CLI process, saves raw streams before reading them, writes `result.json` before `exit.json`. It needs no daemon.
 - `running_s` is the time of the recorded invocations.

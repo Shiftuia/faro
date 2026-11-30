@@ -44,7 +44,9 @@ func (e *Engine) Submit(ctx context.Context, input contract.EventRecord) error {
 // SubmitCompletion applies the end of a run together with the start it still
 // owes, each as Submit applies it, in one transaction: a run that ends before its
 // start is recorded commits both or neither. A start that is rejected leaves only
-// its rejection. Both reports must come from one command attempt.
+// its rejection. An end that is rejected is an error and writes nothing, so its
+// command attempt stays open for another end. Both reports must come from one
+// command attempt.
 func (e *Engine) SubmitCompletion(ctx context.Context, started, ended contract.EventRecord) error {
 	if started.Kind != contract.EventKindStageRunStarted || ended.Kind != contract.EventKindStageRunEnded ||
 		!samePresent(started.StageRunID, ended.StageRunID) ||
@@ -65,13 +67,16 @@ func (e *Engine) SubmitCompletion(ctx context.Context, started, ended contract.E
 		read[i] = in
 	}
 	return e.commit(ctx, func(w *writer) error {
-		for _, in := range read {
-			result, err := w.report(ctx, in.ev, in.payload)
-			if err != nil || result.rejected != nil {
-				return err
-			}
+		start, err := w.report(ctx, read[0].ev, read[0].payload)
+		if err != nil || start.rejected != nil {
+			return err
 		}
-		return nil
+		end, err := w.report(ctx, read[1].ev, read[1].payload)
+		if err == nil && end.rejected != nil {
+			// The error takes the start back with it.
+			err = errors.New("engine: the end of a completion was rejected: " + string(*end.rejected))
+		}
+		return err
 	})
 }
 

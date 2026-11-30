@@ -1,6 +1,7 @@
 package step8_test
 
 import (
+	"encoding/json"
 	"os"
 	"testing"
 
@@ -8,6 +9,53 @@ import (
 	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/worker"
 )
+
+// K-38, ADR 0018. A valid owed start cannot outlive a rejected end from
+// the same completion. A stop outcome without a committed cancel is invalid.
+func TestRejectedCompletionDoesNotCommitStarted(t *testing.T) {
+	scenario(t, "none", func(b *lab) {
+		t := b.t
+		b.holdLaunch = true
+		run := b.admitted(b.intake("rejected-completion"), "execute")
+		cmd := b.dispatchOne(contract.CommandKindStartJob, run)
+		j := parse[contract.Job](t, encode(t, cmd.Payload["job"]))
+		b.until("prepared start at the launcher", func() bool { return len(b.launchSeen) != 0 })
+		reservation := b.capacity(j)
+		if reservation.Capacity == nil {
+			t.Fatal("launcher reached without a committed reservation")
+		}
+		want(t, reservation.Capacity.Status, contract.BrokerStatusHeld)
+		start := b.nullRefStart(j, cmd)
+		start.Payload["broker_ref"], start.Payload["recovered"] = json.RawMessage(reservation.Ref), false
+		checkReportShape(t, start, "stage_run_started")
+		end := example[contract.EventRecord](t, "event.stage-run-ended-succeeded")
+		end.Ts, end.TaskID, end.StageRunID = start.Ts, start.TaskID, start.StageRunID
+		end.CausationID, end.CausationAttempt = start.CausationID, start.CausationAttempt
+		end.Payload = object{"state": "stopped", "result": nil, "failure": nil, "running_s": 0,
+			"invocations": []object{}, "transcript": nil}
+		checkReportShape(t, end, "stage_run_ended")
+		before, err := b.e.StageRun(t.Context(), run)
+		must(t, err)
+		want(t, before.State, contract.StageRunStateStarting)
+		want(t, before.StartedAt == nil && before.StopCause == nil, true)
+		want(t, b.countEvent(j, "stage_run.started"), 0)
+		want(t, b.commandState(j, "start_job"), "dispatched")
+
+		// The rejection may be returned or audited. Neither path applies a start.
+		_ = b.e.SubmitCompletion(t.Context(), start, end)
+		after, err := b.e.StageRun(t.Context(), run)
+		must(t, err)
+		if after.State != before.State || after.StartedAt != nil {
+			t.Fatalf("rejected end left run %s (started_at set: %t), want unchanged starting run", after.State, after.StartedAt != nil)
+		}
+		equalJSON(t, encode(t, after), encode(t, before))
+		want(t, b.countEvent(j, "stage_run.started"), 0)
+		want(t, scalar[int](t, b.peer, `SELECT count(*) FROM events e WHERE e.stage_run_id=? AND e.kind='stage_run.ended'
+AND NOT EXISTS (SELECT 1 FROM events r WHERE r.kind='event.rejected' AND r.causation_kind='event' AND r.causation_id=e.id)`, run), 0)
+		want(t, b.commandState(j, "start_job"), "dispatched")
+		want(t, scalar[int](t, b.peer, "SELECT count(*) FROM stage_runs WHERE task_id=?", j.TaskID), 1)
+	})
+}
 
 // AC-6, INV-9. A unit can exit before the worker ever sees it live.
 // Its owed start, end, successor and command closure commit together.

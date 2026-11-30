@@ -1,12 +1,116 @@
 package step8_test
 
 import (
+	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
+	"github.com/Shiftuia/faro/worker"
 )
+
+// K-39, G-1b, ADR 0018. A filesystem read error during startup must not
+// postpone stopping the live unit left by the previous daemon.
+func TestRestartStopsLiveUnitWhileResultIsUnreadable(t *testing.T) {
+	scenario(t, "none", func(b *lab) {
+		t := b.t
+		j := b.start(b.intake("restart-unreadable-result"), "execute")
+		b.started(j, false, true, 1)
+		b.invocation(j)
+		b.shutdown()
+		want(t, b.units.live(unitName(j)), true)
+		// A directory produces a read error even when this test runs as root.
+		path := b.file(j, "result.json")
+		must(t, os.Mkdir(path, 0700))
+		before := b.units.callCounts()
+		stopCalls := make(chan unitCallCounts, 1)
+		b.units.setBeforeStop(func(context.Context, string) error {
+			select {
+			case stopCalls <- b.units.callCounts():
+			default:
+			}
+			return nil
+		})
+		b.boot()
+		b.redispatch(j.StageRunID)
+		want(t, b.attempts(j, "start_job"), 2)
+		if !b.units.stopped(j) {
+			t.Fatal("restart deferred StopUnit after the result.json read error")
+		}
+		atStop := <-stopCalls
+		if atStop.lookups != before.lookups || atStop.lists != before.lists {
+			t.Errorf("restart probed systemd before StopUnit after the result.json read error: GetUnit +%d, ListJobs +%d",
+				atStop.lookups-before.lookups, atStop.lists-before.lists)
+		}
+		want(t, b.units.live(unitName(j)), true)
+		want(t, b.countEvent(j, "stage_run.unit_quiesced"), 0)
+		b.noEnd(j)
+
+		must(t, os.Remove(path))
+		b.interrupt(j)
+		b.terminal(j, "failed", "lost")
+		b.quiescencePrecedesEnd(j)
+		want(t, scalar[string](t, b.peer, `SELECT json_extract(payload_json,'$.failure.error_code')
+FROM events WHERE stage_run_id=? AND kind='stage_run.ended'`, j.StageRunID), "daemon_restart")
+		want(t, b.units.callCounts().starts, 1)
+		want(t, b.process.count(), 1)
+	})
+}
+
+// K-39, G-1b, ADR 0018. GetUnit can report absent while a start is queued.
+// On a read error the replacement must stop that start before probing.
+func TestRestartReplacesQueuedStartWhileResultIsUnreadable(t *testing.T) {
+	scenario(t, "none", func(b *lab) {
+		t := b.t
+		b.units.startMode = "hold"
+		j := b.start(b.intake("restart-unreadable-queued-start"), "execute")
+		b.until("queued start from the old daemon", func() bool { return b.units.live(unitName(j)) })
+		b.shutdown()
+		unit, err := b.units.GetUnit(t.Context(), unitName(j))
+		must(t, err)
+		want(t, unit.State, worker.UnitAbsent)
+		b.noPayload(j)
+
+		path := b.file(j, "result.json")
+		must(t, os.Mkdir(path, 0700))
+		before := b.units.callCounts()
+		acceptStop := make(chan struct{})
+		b.units.setBeforeStop(func(ctx context.Context, name string) error {
+			want(t, name, unitName(j))
+			select {
+			case <-acceptStop:
+				b.units.settle(j, worker.UnitAbsent)
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+		b.boot()
+		b.redispatch(j.StageRunID)
+		want(t, b.attempts(j, "start_job"), 2)
+		during := b.units.callCounts()
+		if !b.units.stopped(j) || during.lookups != before.lookups || during.lists != before.lists {
+			t.Fatalf("restart must issue StopUnit before probing a queued start: stopped=%t, GetUnit +%d, ListJobs +%d",
+				b.units.stopped(j), during.lookups-before.lookups, during.lists-before.lists)
+		}
+		want(t, b.units.live(unitName(j)), true)
+		want(t, b.countEvent(j, "stage_run.unit_quiesced"), 0)
+		b.noEnd(j)
+
+		must(t, os.Remove(path))
+		close(acceptStop)
+		b.terminal(j, "failed", "lost")
+		b.quiescencePrecedesEnd(j)
+		want(t, scalar[string](t, b.peer, `SELECT json_extract(payload_json,'$.failure.error_code')
+FROM events WHERE stage_run_id=? AND kind='stage_run.ended'`, j.StageRunID), "daemon_restart")
+		want(t, b.units.callCounts().starts, 1)
+		want(t, b.units.callCounts().lists, before.lists)
+		want(t, b.units.callCounts().lookups > before.lookups, true)
+		b.noPayload(j)
+	})
+}
 
 // AC-2, G-1h. The replacement resolves the persisted request under the
 // original identity. Only a definitive absence permits one new submit.

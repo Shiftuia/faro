@@ -73,13 +73,10 @@ func (h *handling) drainOnce(ctx context.Context) (bool, error) {
 		// The run's stop owns its completion from the moment it is committed.
 		return true, nil
 	}
-	prepared, err := isPrepared(job)
-	if err != nil {
-		return false, err
-	}
+	// A run directory that cannot be read or closed does not delay the stop.
+	prepared, closing := isPrepared(job)
 	// Closed before anything is waited for: no unit, however late, enters the
 	// payload from here on.
-	var closing error
 	if prepared {
 		closing = h.w.closeEntry(job)
 	}
@@ -87,7 +84,11 @@ func (h *handling) drainOnce(ctx context.Context) (bool, error) {
 		// Looked before anything is stopped: a result written while this daemon
 		// stops the unit counts for nothing.
 		if err := h.lookBack(job); err != nil {
-			return false, errors.Join(closing, err)
+			// Nothing is probed first: a start still queued shows as absent, and only
+			// the stop replaces it. No result was seen before that stop, so whatever
+			// is read later counts for nothing.
+			h.warn(ctx, "worker_result_unreadable", err)
+			h.found = new(bool)
 		}
 		if *h.found && !h.mustStop && closing == nil {
 			unit, ok := h.probeUnit(ctx, job)
