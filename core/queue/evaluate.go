@@ -39,6 +39,10 @@ type Run struct {
 	Route      *contract.Route
 	RetryAfter *contract.Timestamp
 	RepoID     contract.Key // requested or held repo lease, empty for execute
+	// Capacity is the latest observed status of the run's reservation, nil before
+	// the first one, and RequestPending marks a request not answered yet.
+	Capacity       *contract.BrokerStatus
+	RequestPending bool
 }
 
 // GateDeadline mirrors an open gate row for deadline evaluation.
@@ -116,6 +120,9 @@ func Evaluate(s Snapshot) (*Decision, WaitMap, error) {
 	}
 
 	waits, workDecision := selectWorkAndWaits(items, s.Config, switches, now, nowTS, effectiveSlots, agentHolders, accountHolders, repoHolders)
+	if err := addBrokerWaits(waits, runs); err != nil {
+		return nil, nil, err
+	}
 
 	if d := nextSwitchExpiry(switches, now, nowTS); d != nil {
 		return d, waits, nil
@@ -124,6 +131,42 @@ func Evaluate(s Snapshot) (*Decision, WaitMap, error) {
 		return d, waits, nil
 	}
 	return workDecision, waits, nil
+}
+
+// addBrokerWaits says why an admitted run does not proceed: its request is not
+// answered, or the broker queues it. The adapter's live sample is not part of a
+// snapshot, so it stays null.
+func addBrokerWaits(waits WaitMap, runs []indexedRun) error {
+	for _, r := range runs {
+		starting := false
+		switch r.run.State {
+		case contract.ActiveStageRunStateStarting:
+			starting = true
+		case contract.ActiveStageRunStateStopping:
+		case contract.ActiveStageRunStateWaiting, contract.ActiveStageRunStateRunning:
+			continue
+		}
+		var kind contract.WaitKind
+		if r.run.Capacity == nil {
+			if r.run.RequestPending {
+				kind = contract.WaitKindBrokerUnavailable
+			}
+		} else {
+			switch *r.run.Capacity {
+			case contract.BrokerStatusWaiting:
+				if starting {
+					kind = contract.WaitKindBrokerWaiting
+				}
+			case contract.BrokerStatusHeld, contract.BrokerStatusLost, contract.BrokerStatusEnded:
+			default:
+				return errors.New("queue: unknown broker status " + string(*r.run.Capacity))
+			}
+		}
+		if kind != "" {
+			waits[r.id] = []contract.Wait{{Kind: kind, Holders: []contract.UUID{}}}
+		}
+	}
+	return nil
 }
 
 func parseAndValidate(s Snapshot) (

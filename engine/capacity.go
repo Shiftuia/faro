@@ -21,8 +21,6 @@ import (
 // capacityRun is a run as a capacity pass sees it.
 type capacityRun struct {
 	broker.Run
-	// pending marks a request that was sent and is not answered yet.
-	pending      bool
 	started      bool
 	startClaimed bool
 	stopClaimed  bool
@@ -47,9 +45,9 @@ func loadCapacityRun(ctx context.Context, q *store.Queries, runID contract.UUID)
 			State:         contract.StageRunState(row.State),
 			Capacity:      observation,
 			Generation:    int(row.BrokerGeneration.Int64),
+			Pending:       row.BrokerPending == 1,
 			StopRequested: row.StopRequested,
 		},
-		pending:      row.BrokerPending == 1,
 		started:      row.StartedAt.Valid,
 		startClaimed: row.StartAttempts.Int64 > 0,
 		stopClaimed:  row.StopClaimed,
@@ -246,7 +244,7 @@ func (e *Engine) reconcileRun(ctx context.Context, runID contract.UUID) error {
 // request is marked before it is sent, so an unanswered one is repeated, under
 // the same identity, even once the run no longer wants it.
 func (e *Engine) requestCapacity(ctx context.Context, run capacityRun) error {
-	if !run.pending {
+	if !run.Pending {
 		if !run.Accepts() || !run.startClaimed {
 			return nil
 		}

@@ -14,6 +14,9 @@ type Run struct {
 	State   contract.StageRunState
 	// Ref is the adapter's reference, empty while the run has none.
 	Ref contract.BrokerRef
+	// Pending marks a request that may have reached the broker and is not answered
+	// yet: until it clears, a run without an observation may hold a reservation.
+	Pending bool
 	// Capacity is the latest accepted observation, nil before the first one, and
 	// Generation the broker history generation it was read in.
 	Capacity   *Observation

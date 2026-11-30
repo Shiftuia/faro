@@ -46,6 +46,52 @@ func TaskDetail(
 	return detail, found, nil
 }
 
+// StageRun reads the read model of one run from a single snapshot.
+func (e *Engine) StageRun(ctx context.Context, runID contract.UUID) (contract.StageRunRecord, error) {
+	var found contract.StageRunRecord
+	err := store.ReadTx(ctx, e.db, func(tx *sql.Tx) error {
+		w := e.writer(tx)
+		row, err := w.q.BrokerRun(ctx, string(runID))
+		if err != nil {
+			return err
+		}
+		agg, err := w.loadTask(ctx, row.TaskID)
+		if err != nil {
+			return err
+		}
+		for _, run := range agg.state.Runs {
+			if run.Record.ID == runID {
+				found, err = withUsage(run.Record)
+				return err
+			}
+		}
+		return errors.New("engine: the run is not of its task")
+	})
+	if err != nil {
+		return contract.StageRunRecord{}, fmt.Errorf("engine: stage run %s: %w", runID, err)
+	}
+	return found, nil
+}
+
+// withUsage fills a run's derived usage, null while it has no invocation.
+func withUsage(rec contract.StageRunRecord) (contract.StageRunRecord, error) {
+	if len(rec.Invocations) == 0 {
+		return rec, nil
+	}
+	var sum usageSum
+	for _, inv := range rec.Invocations {
+		if err := sum.add(inv.Usage); err != nil {
+			return rec, err
+		}
+	}
+	usage, err := sum.usage()
+	if err != nil {
+		return rec, err
+	}
+	rec.Usage = &usage
+	return rec, nil
+}
+
 func (w *writer) taskDetail(ctx context.Context, agg aggregate, now contract.Timestamp) (contract.TaskDetail, error) {
 	record := agg.state.Task.Record
 	out := contract.TaskDetail{
@@ -61,22 +107,14 @@ func (w *writer) taskDetail(ctx context.Context, agg aggregate, now contract.Tim
 	}
 	var total usageSum
 	for _, run := range agg.state.Runs {
-		rec := run.Record
-		var sum usageSum
+		rec, err := withUsage(run.Record)
+		if err != nil {
+			return out, err
+		}
 		for _, inv := range rec.Invocations {
-			if err := sum.add(inv.Usage); err != nil {
-				return out, err
-			}
 			if err := total.add(inv.Usage); err != nil {
 				return out, err
 			}
-		}
-		if len(rec.Invocations) > 0 {
-			usage, err := sum.usage()
-			if err != nil {
-				return out, err
-			}
-			rec.Usage = &usage
 		}
 		out.StageRuns = append(out.StageRuns, rec)
 		admitted := rows[rec.ID]

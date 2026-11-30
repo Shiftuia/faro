@@ -28,6 +28,26 @@ type Request struct {
 	Profile   contract.ResourceClass
 }
 
+// Launch is how the unit of a held run starts: the command line, with whatever
+// wraps the payload to hold it to the reservation, and its environment.
+type Launch struct {
+	Argv []string
+	Env  map[string]string
+	// Slice is the resource group the unit is placed in, nil for none.
+	Slice *string
+	// Exits says what an exit status of the unit means when the payload was never
+	// entered: the failure the wrapper reports with it.
+	Exits map[int]contract.FailureClass
+}
+
+// Launcher prepares the start of a held run's unit around the payload command.
+// Before it returns, whatever the wrapper reads from the run directory is there.
+// An error means there is nothing to start now, and the call is made again while
+// the run still accepts a start.
+type Launcher interface {
+	Launch(ctx context.Context, run Run, payload []string) (Launch, error)
+}
+
 // ErrUnavailable marks an exchange with no confirmed answer: nothing is decided
 // and the same call is made again later.
 var ErrUnavailable = errors.New("broker: unavailable")

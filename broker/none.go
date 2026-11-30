@@ -73,6 +73,11 @@ func (l *local) Release(_ context.Context, run contract.UUID, ref contract.Broke
 	return l.view(run), nil
 }
 
+// Launch runs the payload as it is: nothing enforces an unlimited reservation.
+func (l *local) Launch(_ context.Context, _ Run, payload []string) (Launch, error) {
+	return Launch{Argv: slices.Clone(payload)}, nil
+}
+
 // own fails closed on a reference this broker did not issue for the run.
 func (l *local) own(run contract.UUID, ref contract.BrokerRef) error {
 	if !slices.Equal(ref, l.ref(run)) {

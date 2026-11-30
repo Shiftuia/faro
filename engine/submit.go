@@ -25,33 +25,87 @@ const rejectedKindMaxRunes = 64
 // writes nothing. An unknown or schema-invalid input appends only its
 // event.rejected (R-6).
 func (e *Engine) Submit(ctx context.Context, input contract.EventRecord) error {
+	in, err := e.readReport(input)
+	if errors.Is(err, errUnreadable) {
+		return e.rejectUnreadable(ctx, in.ev)
+	}
+	if err != nil {
+		return err
+	}
+	return e.commit(ctx, func(w *writer) error {
+		return w.report(ctx, in.ev, in.payload)
+	})
+}
+
+// SubmitRecovery applies the start and the end of a run that was found over
+// before its start was recorded, in one transaction: the run is never seen
+// started with nothing left to end it, and a retry is derived from both. The two
+// reports name one command attempt. An unreadable one writes nothing.
+func (e *Engine) SubmitRecovery(ctx context.Context, started, ended contract.EventRecord) error {
+	if started.Kind != contract.EventKindStageRunStarted || ended.Kind != contract.EventKindStageRunEnded ||
+		!sameAttempt(started, ended) {
+		return errors.New("engine: a recovery is the start and the end of one command attempt")
+	}
+	first, err := e.readReport(started)
+	if err != nil {
+		return err
+	}
+	second, err := e.readReport(ended)
+	if err != nil {
+		return err
+	}
+	return e.commit(ctx, func(w *writer) error {
+		if err := w.report(ctx, first.ev, first.payload); err != nil {
+			return err
+		}
+		return w.report(ctx, second.ev, second.payload)
+	})
+}
+
+func sameAttempt(a, b contract.EventRecord) bool {
+	return a.CausationID != nil && b.CausationID != nil && *a.CausationID == *b.CausationID &&
+		a.CausationAttempt != nil && b.CausationAttempt != nil && *a.CausationAttempt == *b.CausationAttempt &&
+		a.StageRunID != nil && b.StageRunID != nil && *a.StageRunID == *b.StageRunID
+}
+
+// errUnreadable marks an input that does not read back as an event: all it can
+// leave is its rejection.
+var errUnreadable = errors.New("engine: unreadable input")
+
+// readInput is a report ready to apply.
+type readInput struct {
+	ev      contract.EventRecord
+	payload any
+}
+
+// readReport gives a report its identity and decodes it strictly. An unreadable
+// one comes back as it was, with errUnreadable.
+func (e *Engine) readReport(input contract.EventRecord) (readInput, error) {
 	input.ID = e.newID()
 	input.Seq = 1 // a placeholder for validation; the append assigns the real one
 	input.IdempotencyKey = nil
 	input, ok := faithful(input)
 	if !ok {
-		return e.rejectUnreadable(ctx, input)
+		return readInput{ev: input}, errUnreadable
 	}
 	raw, err := json.Marshal(input)
 	if err != nil {
-		return fmt.Errorf("engine: encode input: %w", err)
+		return readInput{}, fmt.Errorf("engine: encode input: %w", err)
 	}
 	ev, err := decodeStored[contract.EventRecord]("faro/event.v1", raw)
 	if err != nil {
-		return e.rejectUnreadable(ctx, input)
+		return readInput{ev: input}, fmt.Errorf("%w: %w", errUnreadable, err)
 	}
 	payload, err := reportPayload(ev)
 	if err != nil {
-		return err
+		return readInput{}, err
 	}
 	ts, err := store.CanonicalTS(string(ev.Ts))
 	if err != nil {
-		return err
+		return readInput{}, err
 	}
 	ev.Ts = contract.Timestamp(ts)
-	return e.commit(ctx, func(w *writer) error {
-		return w.report(ctx, ev, payload)
-	})
+	return readInput{ev: ev, payload: payload}, nil
 }
 
 // reportPayload decodes the typed payload of a supported internal input.
