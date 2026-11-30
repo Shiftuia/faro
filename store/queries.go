@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 
 	"github.com/Shiftuia/faro/store/internal/sqlcgen"
 )
@@ -285,6 +286,11 @@ func (q *Queries) TaskTotals(ctx context.Context, taskID string) ([]sqlcgen.Task
 	return q.gen.TaskTotals(ctx, taskID)
 }
 
+// QueuedSummaries returns every queued task for the queue view.
+func (q *Queries) QueuedSummaries(ctx context.Context) ([]sqlcgen.QueuedSummariesRow, error) {
+	return q.gen.QueuedSummaries(ctx)
+}
+
 // QueueRuns returns every active run for the queue view.
 func (q *Queries) QueueRuns(ctx context.Context) ([]sqlcgen.QueueRunsRow, error) {
 	return q.gen.QueueRuns(ctx)
@@ -303,4 +309,15 @@ func (q *Queries) OpenAlerts(ctx context.Context) ([]sqlcgen.OpenAlertsRow, erro
 // LastMaintenance returns the latest successful run of each maintenance kind.
 func (q *Queries) LastMaintenance(ctx context.Context) ([]sqlcgen.LastMaintenanceRow, error) {
 	return q.gen.LastMaintenance(ctx)
+}
+
+// SchemaVersion reports the applied migration version and whether the database
+// carries this build's schema fingerprint.
+func SchemaVersion(ctx context.Context, tx DBTX) (int, bool, error) {
+	var version int64
+	row := tx.QueryRowContext(ctx, "SELECT coalesce(max(version_id), 0) FROM goose_db_version WHERE is_applied = 1")
+	if err := row.Scan(&version); err != nil {
+		return 0, false, fmt.Errorf("store: schema version: %w", err)
+	}
+	return int(version), checkSchema(ctx, tx) == nil, nil
 }

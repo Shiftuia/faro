@@ -31,6 +31,8 @@ type writer struct {
 	// releasable marks that the transaction may have freed capacity: a run ended,
 	// or a unit was recorded quiet.
 	releasable bool
+	// sample offers the adapter's live wait of a run to a read; nil offers none.
+	sample WaitSampler
 }
 
 func (e *Engine) writer(db store.DBTX) *writer { return &writer{e: e, q: store.New(db)} }

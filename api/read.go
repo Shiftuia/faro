@@ -1,46 +1,443 @@
 package api
 
 import (
+	"bytes"
+	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/engine"
 )
 
 // readTimeLayout is the wire form of the time a read is evaluated at.
 const readTimeLayout = "2006-01-02T15:04:05.000000000Z"
 
-// NewReadHandler serves the task detail read. A caller is the configured client
-// whose token digest matches its bearer token, with the read permission. Waits
-// and aging are evaluated at the time of the request.
+const (
+	defaultPageLimit = 100
+	maxPageLimit     = 500
+)
+
+// BrokerSample is the adapter's live wait of one run's reservation. It is
+// opaque: it is passed through unchanged.
+type BrokerSample struct {
+	Run  contract.UUID
+	Ref  contract.BrokerRef
+	Wait map[string]any
+}
+
+// HostFacts are the health facts only the daemon knows.
+type HostFacts struct {
+	Revision    contract.GitSHA
+	Broker      contract.HealthBroker
+	Runners     []contract.HealthRunnersElem
+	Disk        contract.HealthDisk
+	EngineLagMs int
+}
+
+// ReadDeps are what the daemon supplies to the read handlers.
+type ReadDeps struct {
+	// Now is the read clock; nil means time.Now.
+	Now func() time.Time
+	// Host answers the facts of /v1/health that only the daemon knows. Without it
+	// the report cannot be served.
+	Host func(context.Context) (HostFacts, error)
+	// BrokerSample answers a run's live adapter wait; nil means there is none.
+	BrokerSample func(context.Context, contract.UUID) (BrokerSample, bool)
+}
+
+// NewReadHandler serves the nine read routes with default dependencies: the wall
+// clock, no live broker samples and no host facts, so /v1/health is refused.
 func NewReadHandler(db *sql.DB, cfg contract.Config) http.Handler {
+	return NewReadHandlerWith(db, cfg, ReadDeps{})
+}
+
+// NewReadHandlerWith serves the read routes. A caller is the configured client
+// whose token digest matches its bearer token, with the read permission, except
+// on /v1/health, which probes use without a credential. Waits and aging are
+// evaluated at the time of the request.
+func NewReadHandlerWith(db *sql.DB, cfg contract.Config, deps ReadDeps) http.Handler {
+	r := reader{db: db, cfg: cfg, deps: deps}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
-		client, ok := authenticate(cfg.Clients, r.Header.Get("Authorization"))
+	mux.HandleFunc("GET /v1/tasks", r.authorized(r.listTasks))
+	mux.HandleFunc("GET /v1/tasks/{id}", r.authorized(r.taskDetail))
+	mux.HandleFunc("GET /v1/stage-runs/{id}", r.authorized(r.stageRun))
+	mux.HandleFunc("GET /v1/queue", r.authorized(r.queue))
+	mux.HandleFunc("GET /v1/events", r.authorized(r.events))
+	mux.HandleFunc("GET /v1/insights/{name}", r.authorized(r.insight))
+	mux.HandleFunc("GET /v1/health", r.health)
+	return mux
+}
+
+type reader struct {
+	db   *sql.DB
+	cfg  contract.Config
+	deps ReadDeps
+}
+
+func (r reader) now() time.Time {
+	if r.deps.Now != nil {
+		return r.deps.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (r reader) timestamp() contract.Timestamp {
+	return contract.Timestamp(r.now().Format(readTimeLayout))
+}
+
+func (r reader) sampler() engine.WaitSampler {
+	if r.deps.BrokerSample == nil {
+		return nil
+	}
+	return func(ctx context.Context, run contract.UUID) (engine.BrokerSample, bool) {
+		sample, ok := r.deps.BrokerSample(ctx, run)
+		return engine.BrokerSample(sample), ok
+	}
+}
+
+// authorized wraps a read in the bearer check and the read permission.
+func (r reader) authorized(handle http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		client, ok := authenticate(r.cfg.Clients, req.Header.Get("Authorization"))
 		if !ok {
-			fail(w, r, &engine.Refusal{Code: contract.ErrorCodeUnauthenticated, Detail: "a known bearer token is required"})
+			fail(w, req, &engine.Refusal{Code: contract.ErrorCodeUnauthenticated, Detail: "a known bearer token is required"})
 			return
 		}
 		if !slices.Contains(client.May, contract.ConfigClientsElemMayElemRead) {
-			fail(w, r, &engine.Refusal{Code: contract.ErrorCodeForbidden, Detail: "the client lacks read"})
+			fail(w, req, &engine.Refusal{Code: contract.ErrorCodeForbidden, Detail: "the client lacks read"})
 			return
 		}
-		// An id of no task, well formed or not, is simply unknown.
-		id := contract.UUID(r.PathValue("id"))
-		now := contract.Timestamp(time.Now().UTC().Format(readTimeLayout))
-		detail, found, err := engine.TaskDetail(r.Context(), db, cfg, now, id)
+		handle(w, req)
+	}
+}
+
+func (r reader) taskDetail(w http.ResponseWriter, req *http.Request) {
+	// An id of no task, well formed or not, is simply unknown.
+	id := contract.UUID(req.PathValue("id"))
+	detail, found, err := engine.TaskDetailWith(req.Context(), r.db, r.cfg, r.timestamp(), id, r.sampler())
+	if err != nil {
+		fail(w, req, err)
+		return
+	}
+	if !found {
+		fail(w, req, &engine.Refusal{Code: contract.ErrorCodeUnknownTask, Detail: "unknown task"})
+		return
+	}
+	answer(w, req, detail)
+}
+
+func (r reader) stageRun(w http.ResponseWriter, req *http.Request) {
+	run, found, err := engine.StageRunRead(req.Context(), r.db, r.cfg, contract.UUID(req.PathValue("id")))
+	if err != nil {
+		fail(w, req, err)
+		return
+	}
+	if !found {
+		fail(w, req, &engine.Refusal{Code: contract.ErrorCodeNotFound, Detail: "unknown stage run"})
+		return
+	}
+	answer(w, req, run)
+}
+
+func (r reader) queue(w http.ResponseWriter, req *http.Request) {
+	if err := noParameters(req); err != nil {
+		fail(w, req, invalid(err))
+		return
+	}
+	doc, err := engine.Queue(req.Context(), r.db, r.cfg, r.timestamp(), r.sampler())
+	if err != nil {
+		fail(w, req, err)
+		return
+	}
+	answer(w, req, doc)
+}
+
+func (r reader) listTasks(w http.ResponseWriter, req *http.Request) {
+	q, err := newQuery(req, "state", "before_seq", "limit")
+	if err != nil {
+		fail(w, req, invalid(err))
+		return
+	}
+	query := engine.TaskListQuery{}
+	if query.Limit, err = q.limit(); err != nil {
+		fail(w, req, invalid(err))
+		return
+	}
+	if text, ok := q.get("state"); ok {
+		state := contract.TaskState(text)
+		if !slices.Contains(taskStates, state) {
+			fail(w, req, invalid(errors.New("state is not a task state")))
+			return
+		}
+		query.State = &state
+	}
+	if text, ok := q.get("before_seq"); ok {
+		n, err := positive(text)
 		if err != nil {
-			fail(w, r, err)
+			fail(w, req, invalid(errors.New("before_seq must be a positive integer")))
 			return
 		}
-		if !found {
-			fail(w, r, &engine.Refusal{Code: contract.ErrorCodeUnknownTask, Detail: "unknown task"})
+		seq := contract.Seq(n)
+		query.BeforeSeq = &seq
+	}
+	doc, err := engine.TaskList(req.Context(), r.db, query)
+	if err != nil {
+		fail(w, req, err)
+		return
+	}
+	answer(w, req, doc)
+}
+
+func (r reader) events(w http.ResponseWriter, req *http.Request) {
+	q, err := newQuery(req, "since", "task", "limit")
+	if err != nil {
+		fail(w, req, invalid(err))
+		return
+	}
+	query := engine.EventsQuery{}
+	if query.Limit, err = q.limit(); err != nil {
+		fail(w, req, invalid(err))
+		return
+	}
+	if text, ok := q.get("since"); ok {
+		n, err := nonNegative(text)
+		if err != nil {
+			fail(w, req, invalid(errors.New("since must be a non-negative integer")))
 			return
 		}
-		respond(w, r, http.StatusOK, detail)
-	})
-	return mux
+		query.Since = n
+	}
+	if text, ok := q.get("task"); ok {
+		if !isUUIDv7(text) {
+			fail(w, req, invalid(errors.New("task must be a task id")))
+			return
+		}
+		id := contract.UUID(text)
+		query.Task = &id
+	}
+	doc, err := engine.Events(req.Context(), r.db, query)
+	if err != nil {
+		fail(w, req, err)
+		return
+	}
+	answer(w, req, doc)
+}
+
+func (r reader) insight(w http.ResponseWriter, req *http.Request) {
+	name := contract.InsightName(req.PathValue("name"))
+	if !slices.Contains(insightNames, name) {
+		fail(w, req, &engine.Refusal{Code: contract.ErrorCodeNotFound, Detail: "unknown insight"})
+		return
+	}
+	q, err := newQuery(req, "from", "to")
+	if err != nil {
+		fail(w, req, invalid(err))
+		return
+	}
+	query := engine.InsightQuery{Name: name}
+	if query.From, err = q.instant("from"); err != nil {
+		fail(w, req, invalid(err))
+		return
+	}
+	if query.To, err = q.instant("to"); err != nil {
+		fail(w, req, invalid(err))
+		return
+	}
+	if query.From.After(query.To) {
+		fail(w, req, invalid(errors.New("from is after to")))
+		return
+	}
+	doc, err := engine.Insight(req.Context(), r.db, query)
+	if err != nil {
+		fail(w, req, err)
+		return
+	}
+	answer(w, req, doc)
+}
+
+// health is open to probes: it checks no credential and serves nothing that is
+// not already derived from the database and the daemon.
+func (r reader) health(w http.ResponseWriter, req *http.Request) {
+	if err := noParameters(req); err != nil {
+		fail(w, req, invalid(err))
+		return
+	}
+	if r.deps.Host == nil {
+		slog.ErrorContext(req.Context(), "health refused", "error", "no host facts are wired")
+		fail(w, req, errors.New("api: no host facts"))
+		return
+	}
+	facts, err := r.deps.Host(req.Context())
+	if err != nil {
+		fail(w, req, err)
+		return
+	}
+	doc, err := engine.Health(req.Context(), r.db, r.cfg, r.timestamp(), engine.HostFacts(facts))
+	if err != nil {
+		fail(w, req, err)
+		return
+	}
+	answer(w, req, doc)
+}
+
+// answer sends a read's document, or refuses one the read client could not take:
+// a typed error says more than a cut or rejected body.
+func answer(w http.ResponseWriter, req *http.Request, doc any) {
+	var body bytes.Buffer
+	if err := json.NewEncoder(&body).Encode(doc); err != nil {
+		fail(w, req, fmt.Errorf("api: encode answer: %w", err))
+		return
+	}
+	if body.Len() > decode.MaxReadAnswerBytes {
+		fail(w, req, fmt.Errorf("api: the answer has %d bytes, over the read budget", body.Len()))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(body.Bytes()); err != nil {
+		slog.WarnContext(req.Context(), "reply not written", "path", req.URL.Path, "error", err)
+	}
+}
+
+var (
+	taskStates = []contract.TaskState{
+		contract.TaskStateQueued, contract.TaskStateRunning, contract.TaskStateBlocked,
+		contract.TaskStateDone, contract.TaskStateCancelled, contract.TaskStateEscalated,
+	}
+	insightNames = []contract.InsightName{contract.InsightNameCost, contract.InsightNameTime, contract.InsightNameFailureRate}
+)
+
+// query is a request's parameters, each allowed once and only by name.
+type query struct{ values url.Values }
+
+func newQuery(req *http.Request, allowed ...string) (query, error) {
+	// URL.Query drops a pair it cannot read, which would answer another question
+	// than the one asked (INV-3).
+	values, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil {
+		return query{}, errors.New("malformed query")
+	}
+	for name, all := range values {
+		if !slices.Contains(allowed, name) {
+			return query{}, errors.New("unknown parameter " + strconv.Quote(name))
+		}
+		if len(all) != 1 {
+			return query{}, errors.New("parameter " + name + " is repeated")
+		}
+	}
+	return query{values: values}, nil
+}
+
+func noParameters(req *http.Request) error {
+	_, err := newQuery(req)
+	return err
+}
+
+func (q query) get(name string) (string, bool) {
+	if !q.values.Has(name) {
+		return "", false
+	}
+	return q.values.Get(name), true
+}
+
+// limit is the page size: 1 to 500, 100 when absent.
+func (q query) limit() (int, error) {
+	text, ok := q.get("limit")
+	if !ok {
+		return defaultPageLimit, nil
+	}
+	n, err := positive(text)
+	if err != nil || n > maxPageLimit {
+		return 0, errors.New("limit must be an integer from 1 to 500")
+	}
+	return int(n), nil
+}
+
+func (q query) instant(name string) (time.Time, error) {
+	text, ok := q.get(name)
+	if !ok || !isTimestamp(text) {
+		return time.Time{}, errors.New(name + " must be an RFC 3339 UTC timestamp")
+	}
+	t, err := time.Parse(time.RFC3339Nano, text)
+	if err != nil {
+		return time.Time{}, errors.New(name + " must be an RFC 3339 UTC timestamp")
+	}
+	return t.UTC(), nil
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func nonNegative(text string) (int64, error) {
+	if !isDigits(text) {
+		return 0, errors.New("not a non-negative integer")
+	}
+	return strconv.ParseInt(text, 10, 64)
+}
+
+func positive(text string) (int64, error) {
+	n, err := nonNegative(text)
+	if err == nil && n < 1 {
+		err = errors.New("not positive")
+	}
+	return n, err
+}
+
+// isUUIDv7 is the canonical lowercase 8-4-4-4-12 form of a version 7 UUID of the
+// RFC 9562 variant, the form of every faro task id.
+func isUUIDv7(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := range len(s) {
+		switch i {
+		case 8, 13, 18, 23:
+			if s[i] != '-' {
+				return false
+			}
+		default:
+			if (s[i] < '0' || s[i] > '9') && (s[i] < 'a' || s[i] > 'f') {
+				return false
+			}
+		}
+	}
+	return s[14] == '7' && (s[19] == '8' || s[19] == '9' || s[19] == 'a' || s[19] == 'b')
+}
+
+// isTimestamp is RFC 3339 in UTC: uppercase T and Z, up to nine fraction digits.
+func isTimestamp(s string) bool {
+	if len(s) < 20 || s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':' || s[len(s)-1] != 'Z' {
+		return false
+	}
+	if len(s) > 20 && (s[19] != '.' || len(s) == 21 || len(s) > 30 || !isDigits(s[20:len(s)-1])) {
+		return false
+	}
+	if len(s) == 20 && s[19] != 'Z' {
+		return false
+	}
+	for _, i := range []int{0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18} {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }

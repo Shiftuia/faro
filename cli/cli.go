@@ -1,0 +1,353 @@
+// Package cli is the read client of the /v1 API: one GET per command, with the
+// server's document printed unchanged. It speaks HTTP only and imports no server
+// package, so a client build never carries the engine or the store.
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/contract/decode"
+)
+
+// Exit statuses of Run.
+const (
+	statusOK      = 0
+	statusFailure = 1
+	statusUsage   = 2
+)
+
+const usage = `usage: faro <command>
+  task list [--state S] [--limit N] [--before-seq N]
+  task show ID
+  stage-run show ID
+  queue
+  events [--since N] [--task ID] [--limit N]
+  insights cost|time|failure_rate --from T --to T
+  health
+`
+
+// Env is what a run needs from its surroundings.
+type Env struct {
+	Stdout, Stderr io.Writer
+	// Base is the server's URL without a path; Token is the bearer token.
+	Base, Token string
+	// Transport carries the request; nil means the default transport.
+	Transport http.RoundTripper
+}
+
+// request is one GET and the schema its answer must decode as.
+type request struct {
+	path   string
+	query  url.Values
+	schema string
+}
+
+// errUsage marks a command line that is refused before anything is sent.
+type errUsage struct{ msg string }
+
+func (e errUsage) Error() string { return e.msg }
+
+func usageErr(format string, args ...any) error { return errUsage{fmt.Sprintf(format, args...)} }
+
+// Run executes one command line and returns the process exit status: 0 when the
+// server's document was printed, 1 for a server or transport failure, 2 for a
+// usage error, which sends nothing.
+func Run(ctx context.Context, args []string, env Env) int {
+	req, err := parse(args)
+	if err != nil {
+		var u errUsage
+		if errors.As(err, &u) {
+			_, _ = fmt.Fprintf(env.Stderr, "faro: %s\n%s", u.msg, usage)
+			return statusUsage
+		}
+		_, _ = fmt.Fprintf(env.Stderr, "faro: %v\n", err)
+		return statusFailure
+	}
+	body, err := fetch(ctx, req, env)
+	if err != nil {
+		_, _ = fmt.Fprintf(env.Stderr, "faro: %v\n", err)
+		return statusFailure
+	}
+	if _, err := env.Stdout.Write(body); err != nil {
+		_, _ = fmt.Fprintf(env.Stderr, "faro: write output: %v\n", err)
+		return statusFailure
+	}
+	return statusOK
+}
+
+const (
+	schemaError = "faro/api-write.v1#/$defs/error"
+	readSchema  = "faro/api-read.v1#/$defs/"
+)
+
+func parse(args []string) (request, error) {
+	if len(args) == 0 {
+		return request{}, usageErr("a command is required")
+	}
+	rest := args[1:]
+	switch args[0] {
+	case "task":
+		return parseTask(rest)
+	case "stage-run":
+		if len(rest) == 0 || rest[0] != "show" {
+			return request{}, usageErr("stage-run takes the subcommand show")
+		}
+		id, err := oneArgument(rest[1:], "stage-run show")
+		return request{path: "/v1/stage-runs/" + url.PathEscape(id), schema: "faro/stage-run.v1"}, err
+	case "queue":
+		if len(rest) != 0 {
+			return request{}, usageErr("queue takes no argument")
+		}
+		return request{path: "/v1/queue", schema: readSchema + "queue"}, nil
+	case "events":
+		return parseEvents(rest)
+	case "insights":
+		return parseInsights(rest)
+	case "health":
+		if len(rest) != 0 {
+			return request{}, usageErr("health takes no argument")
+		}
+		return request{path: "/v1/health", schema: readSchema + "health"}, nil
+	default:
+		return request{}, usageErr("unknown command %q", args[0])
+	}
+}
+
+func oneArgument(args []string, command string) (string, error) {
+	if len(args) != 1 || args[0] == "" || strings.HasPrefix(args[0], "-") {
+		return "", usageErr("%s takes one id", command)
+	}
+	return args[0], nil
+}
+
+func parseTask(args []string) (request, error) {
+	if len(args) == 0 {
+		return request{}, usageErr("task takes the subcommand list or show")
+	}
+	switch args[0] {
+	case "show":
+		id, err := oneArgument(args[1:], "task show")
+		return request{path: "/v1/tasks/" + url.PathEscape(id), schema: readSchema + "task_detail"}, err
+	case "list":
+		flags, err := parseFlags(args[1:], "state", "limit", "before-seq")
+		if err != nil {
+			return request{}, err
+		}
+		query := url.Values{}
+		if state, ok := flags["state"]; ok {
+			if !validTaskState(state) {
+				return request{}, usageErr("--state is not a task state")
+			}
+			query.Set("state", state)
+		}
+		if err := numberFlag(flags, query, "limit", "limit"); err != nil {
+			return request{}, err
+		}
+		if err := numberFlag(flags, query, "before-seq", "before_seq"); err != nil {
+			return request{}, err
+		}
+		return request{path: "/v1/tasks", query: query, schema: readSchema + "task_list"}, nil
+	default:
+		return request{}, usageErr("task takes the subcommand list or show")
+	}
+}
+
+func validTaskState(s string) bool {
+	switch contract.TaskState(s) {
+	case contract.TaskStateQueued, contract.TaskStateRunning, contract.TaskStateBlocked,
+		contract.TaskStateDone, contract.TaskStateCancelled, contract.TaskStateEscalated:
+		return true
+	}
+	return false
+}
+
+func parseEvents(args []string) (request, error) {
+	flags, err := parseFlags(args, "since", "task", "limit")
+	if err != nil {
+		return request{}, err
+	}
+	query := url.Values{}
+	if err := numberFlag(flags, query, "since", "since"); err != nil {
+		return request{}, err
+	}
+	if err := numberFlag(flags, query, "limit", "limit"); err != nil {
+		return request{}, err
+	}
+	if id, ok := flags["task"]; ok {
+		if !isUUID(id) {
+			return request{}, usageErr("--task is not a task id")
+		}
+		query.Set("task", id)
+	}
+	return request{path: "/v1/events", query: query, schema: readSchema + "events_page"}, nil
+}
+
+func parseInsights(args []string) (request, error) {
+	if len(args) == 0 {
+		return request{}, usageErr("insights takes cost, time or failure_rate")
+	}
+	switch contract.InsightName(args[0]) {
+	case contract.InsightNameCost, contract.InsightNameTime, contract.InsightNameFailureRate:
+	default:
+		return request{}, usageErr("unknown insight %q", args[0])
+	}
+	flags, err := parseFlags(args[1:], "from", "to")
+	if err != nil {
+		return request{}, err
+	}
+	query := url.Values{}
+	for _, name := range []string{"from", "to"} {
+		value, ok := flags[name]
+		if !ok || !isTimestamp(value) {
+			return request{}, usageErr("--%s is an RFC 3339 UTC timestamp", name)
+		}
+		query.Set(name, value)
+	}
+	return request{path: "/v1/insights/" + args[0], query: query, schema: readSchema + "insight"}, nil
+}
+
+// parseFlags reads "--name value" pairs, each allowed once and only by name.
+func parseFlags(args []string, allowed ...string) (map[string]string, error) {
+	out := map[string]string{}
+	for i := 0; i < len(args); i += 2 {
+		name, ok := strings.CutPrefix(args[i], "--")
+		if !ok || !contains(allowed, name) {
+			return nil, usageErr("unknown argument %q", args[i])
+		}
+		if i+1 >= len(args) {
+			return nil, usageErr("--%s needs a value", name)
+		}
+		if _, dup := out[name]; dup {
+			return nil, usageErr("--%s is repeated", name)
+		}
+		out[name] = args[i+1]
+	}
+	return out, nil
+}
+
+func contains(list []string, s string) bool {
+	for _, item := range list {
+		if item == s {
+			return true
+		}
+	}
+	return false
+}
+
+// numberFlag copies a non-negative integer flag into the query. The server
+// judges its range.
+func numberFlag(flags map[string]string, query url.Values, flag, param string) error {
+	value, ok := flags[flag]
+	if !ok {
+		return nil
+	}
+	if _, err := strconv.ParseUint(value, 10, 63); err != nil {
+		return usageErr("--%s is a non-negative integer", flag)
+	}
+	query.Set(param, value)
+	return nil
+}
+
+func isUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := range len(s) {
+		switch i {
+		case 8, 13, 18, 23:
+			if s[i] != '-' {
+				return false
+			}
+		default:
+			if (s[i] < '0' || s[i] > '9') && (s[i] < 'a' || s[i] > 'f') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// isTimestamp is RFC 3339 in UTC with uppercase T and Z and up to nine fraction digits.
+func isTimestamp(s string) bool {
+	if len(s) < 20 || len(s) > 30 || s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':' ||
+		s[len(s)-1] != 'Z' {
+		return false
+	}
+	digits := []int{0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18}
+	for i := 20; i < len(s)-1; i++ {
+		digits = append(digits, i)
+	}
+	if len(s) > 20 && (s[19] != '.' || len(s) == 21) {
+		return false
+	}
+	for _, i := range digits {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// fetch sends the request and returns the body of a 200 answer that decodes as
+// the command's schema. An error answer becomes its typed code.
+func fetch(ctx context.Context, req request, env Env) ([]byte, error) {
+	target := strings.TrimRight(env.Base, "/") + req.path
+	if len(req.query) > 0 {
+		// A colon is legal in a query and keeps a timestamp readable in logs.
+		target += "?" + strings.ReplaceAll(req.query.Encode(), "%3A", ":")
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+env.Token)
+	httpReq.Header.Set("Accept", "application/json")
+	// A command is one GET to the configured server: a redirect is its answer, not
+	// somewhere else to go with the token.
+	client := &http.Client{
+		Transport:     env.Transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		// The URL error text can carry the request; report the cause only.
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			err = uerr.Err
+		}
+		return nil, fmt.Errorf("request failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	// One byte past the budget, so an oversized answer is refused and never cut.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, decode.MaxReadAnswerBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read answer: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, serverError(resp.StatusCode, body)
+	}
+	if _, err := decode.DecodeReadAnswer(req.schema, body); err != nil {
+		return nil, fmt.Errorf("the answer is not a faro document: %w", err)
+	}
+	return body, nil
+}
+
+func serverError(status int, body []byte) error {
+	v, err := decode.Decode(schemaError, body)
+	if err != nil {
+		return fmt.Errorf("server answered %d with no faro error", status)
+	}
+	doc, ok := v.(*contract.Error)
+	if !ok {
+		return fmt.Errorf("server answered %d with no faro error", status)
+	}
+	return fmt.Errorf("server answered %d: %s: %s", status, doc.Code, doc.Message)
+}

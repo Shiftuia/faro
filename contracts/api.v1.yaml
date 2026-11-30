@@ -95,7 +95,7 @@ paths:
         - {name: task, in: query, schema: {$ref: './common.v1.json#/$defs/task_id'}}
         - $ref: '#/components/parameters/limit'
       responses:
-        '200': {description: Events in seq order., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/events_page'}}}}
+        '200': {description: 'Events in seq order. A page may end before limit to fit the read answer budget, so a reader goes on from last_seq until a page is empty.', content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/events_page'}}}}
   /v1/switches:
     post:
       operationId: setSwitch

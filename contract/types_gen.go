@@ -1860,7 +1860,7 @@ const InsightNameTime InsightName = "time"
 // One row shape for the three insights; the fields an insight does not compute are
 // null.
 type InsightRow struct {
-	// time: from the latest capacity observations.
+	// time: summed over the settled capacity observations of the ended runs.
 	BrokerWaitedMs InsightRowBrokerWaitedMs `json:"broker_waited_ms"`
 
 	// Failed corresponds to the JSON schema field "failed".
@@ -1892,7 +1892,7 @@ type InsightRow struct {
 	WorkType *Key `json:"work_type"`
 }
 
-// time: from the latest capacity observations.
+// time: summed over the settled capacity observations of the ended runs.
 type InsightRowBrokerWaitedMs *int
 
 type InsightRowRunningSP50 *int

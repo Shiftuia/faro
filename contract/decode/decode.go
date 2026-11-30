@@ -359,10 +359,9 @@ func validateJSONLexical(data []byte) error {
 }
 
 // parseStrictObject parses one JSON object in a single pass with UseNumber(), enforcing
-// a lowerable maxBytes cap, valid UTF-8, bounded number literals, no duplicate keys,
-// and RFC 8259 trailing bytes.
-func parseStrictObject(data []byte, maxBytes int) (map[string]any, error) {
-	limit := clampMaxBytes(maxBytes)
+// the byte limit its entry point fixed, valid UTF-8, bounded number literals, no
+// duplicate keys, and RFC 8259 trailing bytes.
+func parseStrictObject(data []byte, limit int) (map[string]any, error) {
 	if len(data) > limit {
 		return nil, fmt.Errorf("input size %d exceeds limit %d bytes", len(data), limit)
 	}

@@ -39,3 +39,12 @@ K-2 in `docs/status.md`; no `cmd/faro` process, peer auth or config application 
 
 ## Tests
 `acceptance/step6/` (writer transactions in both commit orders, wake-up under `testing/synctest`, write API replay matrix), `acceptance/step4/` (pure evaluator), `engine/*_test.go`. See the acceptance-tests skill for the pinned probes.
+
+## Read API
+- Every read is one `store.ReadTx` on a query-only pool: `engine.TaskDetailWith`, `StageRunRead`, `TaskList`, `Queue`, `Events`, `Insight` and `Health`. `api.NewReadHandlerWith(db, cfg, ReadDeps{Now, Host, BrokerSample})` serves all nine routes; `NewReadHandler` is the same with default deps (no host facts, so `/v1/health` is `internal`).
+- Query strings fail closed as `422 schema_invalid`: a malformed pair (parse `RawQuery`; `URL.Query` drops it), unknown or repeated parameter, bad bound, unknown state, a task filter that is no UUIDv7. An unknown insight name or run id is `404 not_found`. `/v1/health` checks no credential.
+- Waits come from `queue.Evaluate`. The adapter's live sample (`BrokerSample`) is attached to a `broker_waiting` wait only when it names the run and its reference is one whole JSON value equal to that of the run's current observation; the stored `broker_waited_ms` is never a sample, and the time insight sums it from settled observations only.
+- Cost sums use `engine/decimal.go`, which `Engine.StageRun` (the worker's read) shares: the exponent's value is bounded before any digit is expanded (X-18), the sum is exact, and only the final value must fit 32 characters, else `internal`. `TaskTotals` repeats a run per invocation, so running seconds are read once per run from the run records.
+- A read answer is at most `decode.MaxReadAnswerBytes` (ADR 0021): an events page ends early to fit, any other oversized answer is `internal`.
+- Insight percentiles are nearest rank (the ceil(p*n)-th smallest). Health is red for a failed schema check or an unreachable or incompatible broker, yellow for any open alert, green otherwise; `broker_warnings_24h` never colours it.
+- The `cli` package is the read client (`task list|show`, `stage-run show`, `queue`, `events`, `insights`, `health`): one GET, no redirect followed, the answer decoded by `decode.DecodeReadAnswer`. `cmd/faro` hands those subcommands to it with `FARO_URL` and `FARO_TOKEN`.

@@ -45,6 +45,8 @@ components:
     in: dispatch
   worker:
     in: worker
+  cli:
+    in: cli
   cmdFaro:
     in: cmd/faro
   worktype:
@@ -135,10 +137,15 @@ deps:
       - contractDecode
     canUse:
       - toml
+  cli:
+    mayDependOn:
+      - contract
+      - contractDecode
   cmdFaro:
     mayDependOn:
       - adapterHostres
       - broker
+      - cli
       - contract
       - dispatch
       - engine

@@ -1,7 +1,7 @@
 // Package decode holds faro's strict schema-driven decoder registry.
 //
-// Decode, DecodeWithLimit, DecodeReader, DecodeReaderWithLimit, and Decoders are the only
-// supported wire entry points for faro messages. The generated model types live in the
+// Decode, DecodeWithLimit, DecodeReader, DecodeReaderWithLimit, DecodeReadAnswer, and Decoders
+// are the only supported wire entry points for faro messages. The generated model types live in the
 // validator-free leaf package contract and must not be decoded directly from untrusted bytes
 // with json.Unmarshal.
 package decode
@@ -104,9 +104,36 @@ func Decode(schema string, data []byte) (any, error) {
 // An unknown key is an error.
 func DecodeWithLimit(schema string, data []byte, maxBytes int) (any, error) {
 	if dec, ok := boundedDecoders[schema]; ok {
-		return dec(data, maxBytes)
+		return dec(data, clampMaxBytes(maxBytes))
 	}
 	return nil, boundError(fmt.Errorf("unknown schema %s", quoteErrorSegment(schema)))
+}
+
+// MaxReadAnswerBytes is the byte budget of one /v1 read answer, shared by the
+// server and the read client. An answer gathers many messages, each of them under
+// DefaultMaxMessageBytes, so it has a ceiling of its own.
+const MaxReadAnswerBytes = 64 << 20
+
+// readAnswers are the schemas a /v1 read answers with.
+var readAnswers = map[string]bool{
+	"faro/api-read.v1#/$defs/events_page": true,
+	"faro/api-read.v1#/$defs/health":      true,
+	"faro/api-read.v1#/$defs/insight":     true,
+	"faro/api-read.v1#/$defs/queue":       true,
+	"faro/api-read.v1#/$defs/task_detail": true,
+	"faro/api-read.v1#/$defs/task_list":   true,
+	"faro/stage-run.v1":                   true,
+}
+
+// DecodeReadAnswer strictly decodes the answer of a /v1 read, of at most
+// MaxReadAnswerBytes. Any other schema is refused, so no inbound message gets the
+// larger budget.
+func DecodeReadAnswer(schema string, data []byte) (any, error) {
+	dec, ok := boundedDecoders[schema]
+	if !ok || !readAnswers[schema] {
+		return nil, boundError(fmt.Errorf("no read answer has schema %s", quoteErrorSegment(schema)))
+	}
+	return dec(data, MaxReadAnswerBytes)
 }
 
 // DecodeReader strictly validates and decodes one faro message from r using DefaultMaxMessageBytes
@@ -122,9 +149,10 @@ func DecodeReaderWithLimit(schema string, r io.Reader, maxBytes int) (any, error
 	if !ok {
 		return nil, boundError(fmt.Errorf("unknown schema %s", quoteErrorSegment(schema)))
 	}
-	data, err := readBounded(r, clampMaxBytes(maxBytes))
+	limit := clampMaxBytes(maxBytes)
+	data, err := readBounded(r, limit)
 	if err != nil {
 		return nil, boundError(err)
 	}
-	return dec(data, maxBytes)
+	return dec(data, limit)
 }

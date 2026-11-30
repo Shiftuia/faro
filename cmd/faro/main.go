@@ -10,8 +10,10 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 
+	"github.com/Shiftuia/faro/cli"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
 )
@@ -32,7 +34,23 @@ var openHost = func(context.Context) (host, error) {
 		"ports, the process lock, applying the config and the listeners are not built")
 }
 
+// readCommands are the subcommands served by the read client; any other
+// invocation starts the daemon.
+var readCommands = []string{"task", "stage-run", "queue", "events", "insights", "health"}
+
+// defaultURL is where the read client looks for the daemon when FARO_URL is unset.
+const defaultURL = "http://127.0.0.1:8740"
+
 func main() {
+	if len(os.Args) > 1 && slices.Contains(readCommands, os.Args[1]) {
+		base := os.Getenv("FARO_URL")
+		if base == "" {
+			base = defaultURL
+		}
+		os.Exit(cli.Run(context.Background(), os.Args[1:], cli.Env{
+			Stdout: os.Stdout, Stderr: os.Stderr, Base: base, Token: os.Getenv("FARO_TOKEN"),
+		}))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := serve(ctx)
 	stop()

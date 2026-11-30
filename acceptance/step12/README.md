@@ -1,0 +1,46 @@
+# Acceptance tests: Ф3 step 12 (`0012-read-api-cli`)
+
+The six remaining read endpoints, the matched broker wait, exact Go decimal sums, scenario R-1 through the read API, and the read CLI.
+
+**The implementing run must not edit `acceptance/`.** If a test looks wrong, report it with evidence.
+
+## Run
+```
+go test ./acceptance/step12/
+```
+No network and no regex. Databases live in `t.TempDir()`; handlers are served on a query-only pool, so a read that writes fails.
+
+## Criteria
+AC-1 to AC-11 and their pinned rules are in `.agents/skills/acceptance-tests/references/step12.md`.
+
+## Required API (the tests compile against exactly these)
+Package `api`, new beside `NewReadHandler(db, cfg)` (which stays and serves all 9 routes with default deps):
+```go
+type BrokerSample struct { Run contract.UUID; Ref contract.BrokerRef; Wait map[string]any }
+type HostFacts struct {
+	Revision    contract.GitSHA
+	Broker      contract.HealthBroker
+	Runners     []contract.HealthRunnersElem
+	Disk        contract.HealthDisk
+	EngineLagMs int
+}
+type ReadDeps struct {
+	Now          func() time.Time                                          // read clock; nil means time.Now
+	Host         func(context.Context) (HostFacts, error)                 // /v1/health facts only the daemon knows
+	BrokerSample func(context.Context, contract.UUID) (BrokerSample, bool) // live adapter wait sample of a run; nil means none
+}
+func NewReadHandlerWith(db *sql.DB, cfg contract.Config, deps ReadDeps) http.Handler
+```
+Package `cli`, new, at the repository root: it imports `contract`, `contract/decode` and the standard library only, so `go-arch-lint` needs a component entry for it and `cmd/faro` may call it (the CLI must not import `engine`, `store` or `api`; it speaks HTTP).
+```go
+type Env struct { Stdout, Stderr io.Writer; Base, Token string; Transport http.RoundTripper }
+func Run(ctx context.Context, args []string, env Env) (status int)
+```
+`cmd/faro` wiring (`main` dispatching read subcommands to `cli.Run` with `FARO_URL` and `FARO_TOKEN`) is the implementer's, untested here.
+
+## Choices and defaults
+- The CLI is a package `cli`, not a `cmd/faro` subpackage: `main` packages cannot be imported by tests, and a leaf package keeps the engine out of the client.
+- Command names pinned: `task list [--state S] [--limit N] [--before-seq N]`, `task show ID`, `stage-run show ID`, `queue`, `events [--since N] [--task ID] [--limit N]`, `insights cost|time|failure_rate --from T --to T`, `health`. Output is the server's JSON document unchanged. Exit 0 ok, 1 server or transport failure (code on stderr), 2 usage error (nothing sent).
+- Host facts, broker samples and the clock reach the handler through `ReadDeps`; how the daemon fills them is not pinned. Health status: any open alert is yellow, an incompatible or unreachable broker is red.
+- Percentiles are nearest rank. An insight sum that is one huge exponent literal may be served as that literal or refused with `internal`; a sum that cannot be written in 32 characters is refused.
+- Query errors are `422 schema_invalid`; unknown ids `404` (`unknown_task` for tasks, `not_found` otherwise).
