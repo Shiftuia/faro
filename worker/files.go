@@ -24,7 +24,16 @@ const (
 	resultFile   = "result.json"
 	exitFile     = "exit.json"
 	manifestFile = "manifest.json"
+	closedFile   = "closed.json"
 )
+
+// stagedPrefix starts the name of a file that is still being written.
+const stagedPrefix = ".tmp-"
+
+// closedRecord marks a run directory that no payload may enter any more.
+type closedRecord struct {
+	ClosedAt contract.Timestamp `json:"closed_at"`
+}
 
 // launchRecord keeps what the wrapper's exit statuses mean for this unit.
 type launchRecord struct {
@@ -135,7 +144,7 @@ func createFile(path string, data []byte) (err error) {
 
 // stage writes data to a synced temp file beside path and returns its name.
 func stage(path string, data []byte) (string, error) {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), stagedPrefix+"*")
 	if err != nil {
 		return "", fmt.Errorf("worker: %w", err)
 	}

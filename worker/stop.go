@@ -8,10 +8,11 @@ import (
 )
 
 // stop ends a run's unit and reports its end. It closes the spawn mutex, then,
-// until all of it holds: records the start of a prepared run once its request is
-// resolved, cancels the unit's jobs and stops the unit, waits for the capacity to
-// be given up (the engine releases it once the stop is claimed), and reports the
-// end only with no job left and the unit not active.
+// until all of it holds: closes the run directory to a payload, cancels the
+// unit's jobs and stops the unit, records the start of a prepared run once its
+// request is resolved, or says that there is none to record, waits for the
+// capacity to be given up (the engine releases it only after one of those), and
+// reports the end only with no job left and the unit not active.
 func (h *handling) stop(ctx context.Context) error {
 	unlock, err := h.fence.lock(ctx)
 	if err != nil {
@@ -51,14 +52,28 @@ func (h *handling) stopOnce(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if over {
-		return true, h.writeManifest(ctx, job)
+		return true, h.w.writeManifest(ctx, job)
 	}
-	// The unit comes first: no slow report keeps a payload running.
-	status, ok := h.probe(ctx, job)
-	h.halt(ctx, job, status, ok)
 	prepared, err := isPrepared(job)
 	if err != nil {
 		return false, err
+	}
+	// Closed before anything is waited for: no unit, however late, enters the
+	// payload from here on.
+	var closing error
+	if prepared {
+		closing = h.w.closeEntry(job)
+	}
+	// The unit comes next: no slow report keeps a payload running.
+	status, ok := h.probe(ctx, job)
+	h.halt(ctx, job, status, ok)
+	if closing != nil {
+		return false, closing
+	}
+	if !prepared {
+		if err := h.w.deps.State.NothingPrepared(ctx, h.run); err != nil {
+			return false, err
+		}
 	}
 	if prepared && now.record.StartedAt == nil {
 		if !now.resolved() {

@@ -23,12 +23,17 @@ type evidence struct {
 	exit    *exitRecord
 	result  *contract.EventPayloadStageRunEndedResult
 	exits   map[int]contract.FailureClass
-	// corrupt reports a file that cannot be understood.
+	// corrupt reports a file that cannot be understood, and misfit a result that
+	// does not satisfy the stage's contract: the rest of the evidence still counts.
 	corrupt bool
+	misfit  bool
 }
 
 func readEvidence(job contract.Job) (evidence, error) {
 	var out evidence
+	if own, err := hasRunDir(job); err != nil || !own {
+		return out, err
+	}
 	dir := string(job.Paths.RunDir)
 	entered, err := exists(filepath.Join(dir, execFile))
 	if err != nil {
@@ -58,7 +63,12 @@ func readEvidence(job contract.Job) (evidence, error) {
 	if found, err := read(resultFile, &result); err != nil {
 		return out, err
 	} else if found {
-		out.result = &result
+		// A file that does not satisfy the stage's contract is no result.
+		if adapter, err := adapterFor(job); err == nil && fits(adapter.Output(job), result) {
+			out.result = &result
+		} else {
+			out.misfit = true
+		}
 	}
 	return out, nil
 }
@@ -75,11 +85,22 @@ func (h *handling) collect(ctx context.Context, job contract.Job, now view, unit
 	if startDue && !now.resolved() {
 		return false, nil
 	}
+	if prepared {
+		// Closed before the evidence is read: no later unit adds to it.
+		if err := h.w.closeEntry(job); err != nil {
+			return false, err
+		}
+	}
 	proof, err := readEvidence(job)
 	if err != nil {
 		return false, err
 	}
 	end, refused, err := conclude(proof, now.record, unit)
+	if err == nil && !reportable(end) {
+		// The payload's records would make a report the writer cannot read.
+		proof.exit, proof.result, proof.corrupt = nil, nil, true
+		end, refused, err = conclude(proof, now.record, unit)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -88,7 +109,7 @@ func (h *handling) collect(ctx context.Context, job contract.Job, now view, unit
 	}
 	// The manifest at collection. It never holds the report back: the one that
 	// counts is written once the run is over.
-	if err := h.writeManifest(ctx, job); err != nil {
+	if err := h.w.writeManifest(ctx, job); err != nil {
 		h.warn(ctx, "worker_manifest_failed", err)
 	}
 	if err := h.reportEnd(ctx, job, now, end, startDue); err != nil {
@@ -101,7 +122,14 @@ func (h *handling) collect(ctx context.Context, job contract.Job, now view, unit
 		// A rejected report leaves the run to be looked at again.
 		return false, err
 	}
-	return true, h.writeManifest(ctx, job)
+	return true, h.w.writeManifest(ctx, job)
+}
+
+// reportable reports whether an end satisfies the contract of its report.
+func reportable(end contract.EventPayloadStageRunEnded) bool {
+	_, err := decodePayload[contract.EventPayloadStageRunEnded](
+		"faro/event.v1#/$defs/payload/stage_run_ended", end)
+	return err == nil
 }
 
 // reportEnd submits the end of a run, together with its start when that is due.
@@ -138,10 +166,11 @@ func (h *handling) awaitsLoss(now view) bool {
 	return h.w.deps.Now().Sub(h.refused) < refusalWait
 }
 
-// conclude decides how a run whose unit is over ended. A valid result stands even
-// if the run was being stopped. Otherwise a capacity loss decides, then the
-// payload's typed failure, then a cancel, and last what the unit's evidence
-// shows. refused marks a wrapper that refused the reservation before the payload.
+// conclude decides how a run whose unit is over ended. A result that fits its
+// stage stands even if the run was being stopped. Otherwise a capacity loss
+// decides, then the payload's typed failure, then a cancel, and last what the
+// unit's evidence shows. refused marks a wrapper that refused the reservation
+// before the payload.
 func conclude(
 	proof evidence,
 	record contract.StageRunRecord,
@@ -181,7 +210,7 @@ func conclude(
 		end.State = contract.TerminalStageRunStateStopped
 	case unit.TimedOut:
 		fail(contract.FailureClassBudgetExhausted, "")
-	case proof.corrupt:
+	case proof.corrupt || proof.misfit:
 		fail(contract.FailureClassProtocolError, "")
 	case proof.entered && proof.exit == nil:
 		// The payload ran and vanished. Each loss is its own incident.

@@ -2,9 +2,7 @@ package worker
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -87,21 +85,20 @@ func (h *handling) reportStarted(
 
 // writeManifest writes the run's read model beside its files. A run without a run
 // directory has none.
-func (h *handling) writeManifest(ctx context.Context, job contract.Job) error {
-	runDir := string(job.Paths.RunDir)
-	if _, err := os.Stat(runDir); errors.Is(err, fs.ErrNotExist) {
-		return nil
+func (w *Worker) writeManifest(ctx context.Context, job contract.Job) error {
+	if own, err := hasRunDir(job); err != nil || !own {
+		return err
 	}
-	record, err := h.w.deps.State.StageRun(ctx, h.run)
+	record, err := w.deps.State.StageRun(ctx, job.StageRunID)
 	if err != nil {
 		return err
 	}
 	manifest := contract.RunManifest{
-		Schema: "faro.run-manifest.v1", FaroRevision: h.w.deps.Revision,
-		WrittenAt: h.w.timestamp(), StageRun: record,
+		Schema: "faro.run-manifest.v1", FaroRevision: w.deps.Revision,
+		WrittenAt: w.timestamp(), StageRun: record,
 	}
 	if agent := job.Spec.Agent; agent != nil {
 		manifest.CLIHome = &agent.AccountHome
 	}
-	return writeJSON(filepath.Join(runDir, manifestFile), manifest)
+	return writeJSON(filepath.Join(string(job.Paths.RunDir), manifestFile), manifest)
 }

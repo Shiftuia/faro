@@ -16,7 +16,8 @@ import (
 // Exec is the payload of a unit: it runs the CLI of the job in runDir once and
 // leaves the evidence the worker collects. It uses only the Process port and the
 // clock, so it needs no daemon. A run directory whose payload was already entered
-// is refused: a CLI never runs twice for one run.
+// is refused, so that a CLI never runs twice for one run, and so is one the
+// worker closed, so that none starts once the run is stopped or concluded.
 func (w *Worker) Exec(ctx context.Context, runDir string) error {
 	raw, err := os.ReadFile(filepath.Join(runDir, jobFile))
 	if err != nil {
@@ -92,7 +93,13 @@ func invocationOf(job contract.Job, adapter StageAdapter) (Invocation, error) {
 	return out, nil
 }
 
-// enterPayload records that the payload runs, once per run directory.
+// errClosed refuses a payload whose run directory the worker closed.
+var errClosed = errors.New("worker: the run no longer takes a payload")
+
+// enterPayload records that the payload runs, once per run directory and never in
+// a closed one. exec.json is written before the closure is looked for, and what
+// concludes a run reads exec.json after closing, so one side always sees the
+// other: a payload that is refused leaves no exec.json behind.
 func (w *Worker) enterPayload(runDir string) error {
 	process, err := w.deps.Process.Identity()
 	if err != nil {
@@ -104,7 +111,27 @@ func (w *Worker) enterPayload(runDir string) error {
 	if err != nil {
 		return err
 	}
-	return createFile(filepath.Join(runDir, execFile), raw)
+	entered := filepath.Join(runDir, execFile)
+	if err := createFile(entered, raw); err != nil {
+		return err
+	}
+	closed, err := exists(filepath.Join(runDir, closedFile))
+	if err == nil && !closed {
+		return nil
+	}
+	if err == nil {
+		err = errClosed
+	}
+	return errors.Join(err, os.Remove(entered), syncDir(runDir))
+}
+
+// closeEntry shuts the run directory of a prepared run to its payload, for good.
+func (w *Worker) closeEntry(job contract.Job) error {
+	path := filepath.Join(string(job.Paths.RunDir), closedFile)
+	if closed, err := exists(path); err != nil || closed {
+		return err
+	}
+	return writeJSON(path, closedRecord{ClosedAt: w.timestamp()})
 }
 
 func saveStream(runDir string, n int, name string, data []byte) (contract.FileRef, error) {
@@ -138,15 +165,25 @@ func settle(
 		code := got.ExitCode
 		return failure(contract.FailureClassInvalidOutput, string(output), &code)
 	}
-	if got.Result.Schema != output {
-		return nil, invalid()
-	}
-	body, err := encode(got.Result.Body)
-	if err != nil {
-		return nil, invalid()
-	}
-	if _, err := decode.Decode(string(output), body); err != nil {
+	if !fits(output, *got.Result) {
 		return nil, invalid()
 	}
 	return got.Result, nil
+}
+
+// fits reports whether a result satisfies the output contract of its stage and
+// routes by the status its body states.
+func fits(output contract.OutputContract, result contract.EventPayloadStageRunEndedResult) bool {
+	if result.Schema != output {
+		return false
+	}
+	body, err := encode(result.Body)
+	if err != nil {
+		return false
+	}
+	if _, err := decode.Decode(string(output), body); err != nil {
+		return false
+	}
+	status, ok := result.Body["status"].(string)
+	return ok && status == string(result.RoutingKey)
 }

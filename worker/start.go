@@ -65,7 +65,7 @@ func (h *handling) start(ctx context.Context) error {
 		return err
 	}
 	if over {
-		return h.writeManifest(ctx, job)
+		return h.w.writeManifest(ctx, job)
 	}
 	if h.attempt > 1 {
 		// Only a run with no trace of a start may be started again.
@@ -85,6 +85,9 @@ func (h *handling) start(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if errors.Is(err, errStopped) {
+			return nil
+		}
 		h.warn(ctx, "worker_prepare_failed", err)
 		// No unit exists, so following the run ends it as spawn_error.
 		return h.follow(ctx, job)
@@ -97,8 +100,9 @@ func (h *handling) start(ctx context.Context) error {
 }
 
 // leftStarted reports whether an earlier attempt got as far as a unit: the start
-// is recorded, the payload was entered, or the service manager still knows the
-// unit or a job of it. It waits until the service manager answers.
+// is recorded, the payload was entered, the service manager still knows the unit
+// or a job of it, or the run directory was already closed to a payload. It waits
+// until the service manager answers.
 func (h *handling) leftStarted(ctx context.Context, job contract.Job, now view) (bool, error) {
 	if now.record.StartedAt != nil {
 		return true, nil
@@ -107,7 +111,11 @@ func (h *handling) leftStarted(ctx context.Context, job contract.Job, now view) 
 		status, ok := h.probe(ctx, job)
 		if ok {
 			entered, err := exists(filepath.Join(string(job.Paths.RunDir), execFile))
-			return entered || status.busy() || status.unit.State != UnitAbsent, err
+			if err != nil {
+				return false, err
+			}
+			closed, err := exists(filepath.Join(string(job.Paths.RunDir), closedFile))
+			return entered || closed || status.busy() || status.unit.State != UnitAbsent, err
 		}
 		if err := pause(ctx, pollInterval); err != nil {
 			return false, err
@@ -124,7 +132,13 @@ func (h *handling) spawn(ctx context.Context, job contract.Job) (bool, error) {
 		case err != nil:
 			h.warn(ctx, "worker_launch_unavailable", err)
 		case !now.run.Accepts():
-			return false, nil
+			// The engine can end a run under a waiting start, and no command is left
+			// to write its manifest then.
+			over, err := now.over()
+			if err != nil || !over {
+				return false, err
+			}
+			return false, h.w.writeManifest(ctx, job)
 		case now.run.Capacity != nil && now.run.Capacity.Status == contract.BrokerStatusHeld:
 			spec, err := h.launch(ctx, job, now.run)
 			if err == nil {
@@ -227,7 +241,7 @@ func (h *handling) followOnce(ctx context.Context, job contract.Job) (bool, erro
 		return false, err
 	}
 	if over {
-		return true, h.writeManifest(ctx, job)
+		return true, h.w.writeManifest(ctx, job)
 	}
 	status, ok := h.probe(ctx, job)
 	switch {

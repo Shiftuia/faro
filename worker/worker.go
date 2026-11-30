@@ -30,10 +30,17 @@ type State interface {
 	// StageRun is the run's read model.
 	StageRun(ctx context.Context, run contract.UUID) (contract.StageRunRecord, error)
 	// Submit applies one report. It returns nil for a report the engine records
-	// as rejected too.
+	// as rejected too, and an error, with nothing recorded, for a failed end that
+	// a capacity loss has overtaken.
 	Submit(ctx context.Context, report contract.EventRecord) error
-	// SubmitRecovery applies a start and an end report in one transaction.
+	// SubmitRecovery applies a start and an end report in one transaction, or
+	// neither: a rejection of either is an error.
 	SubmitRecovery(ctx context.Context, started, ended contract.EventRecord) error
+	// NothingPrepared says that a stopping run has nothing prepared and never
+	// will, so its capacity can be given back with no start recorded.
+	NothingPrepared(ctx context.Context, run contract.UUID) error
+	// EndedRuns are the runs that are over and had a start_job.
+	EndedRuns(ctx context.Context) ([]contract.UUID, error)
 	RaiseAlert(ctx context.Context, kind contract.AlertKind, subject string) error
 	ClearAlert(ctx context.Context, kind contract.AlertKind, subject string) error
 }
@@ -82,7 +89,8 @@ type Unit struct {
 // Systemd is the worker's port to the service manager. An implementation bounds
 // every call by its configured timeout. An error of StartTransientUnit says
 // nothing about whether the unit was or will be started, but a later ListJobs or
-// GetUnit answer reflects every submission sent before it.
+// GetUnit answer reflects every submission sent before it, one of an earlier
+// daemon included.
 type Systemd interface {
 	StartTransientUnit(ctx context.Context, spec UnitSpec) error
 	ListJobs(ctx context.Context) ([]UnitJob, error)
@@ -129,8 +137,9 @@ type Dependencies struct {
 	Process  Process
 	// Instructions resolves the pinned role and stage text of an agent job.
 	Instructions func(ctx context.Context, job contract.Job) (role, stage string, err error)
-	// Checkout puts the job's repo checkout at its workspace path. It is repeated
-	// until a Prepare completes, so it accepts what an earlier call left.
+	// Checkout puts the job's repo checkout at its workspace path. The directory
+	// is there, holding the run's owner file, which stays. The call is repeated
+	// until a Prepare completes, so it accepts what an earlier one left.
 	Checkout func(ctx context.Context, job contract.Job) error
 	Now      func() time.Time
 	// Revision is the faro build recorded in manifests.
