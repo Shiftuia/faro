@@ -58,10 +58,11 @@ func TestCapacityLossStopsBeforeRetry(t *testing.T) {
 	}
 }
 
-// L-3. The original command wins the report race while a loss stop is
-// pending. Its result, successor and outbox closure appear together.
-func TestGraceResultClosesPendingCapacityStop(t *testing.T) {
+// L-3. Only the claimed stop can finish a stopping run. Its grace result,
+// successor and outbox closure appear together.
+func TestGraceResultCompletesClaimedCapacityStop(t *testing.T) {
 	scenario(t, "hostres", func(b *lab) {
+		t := b.t
 		j := b.start(b.intake("loss-grace"), "execute")
 		b.started(j, false, true, 1)
 		b.server.endAll("revoked", "operator_revoke")
@@ -70,12 +71,18 @@ func TestGraceResultClosesPendingCapacityStop(t *testing.T) {
 		want(t, b.commandState(j, "stop_job"), "pending")
 		commits := b.watchCommits(j)
 		b.finish(j)
+		b.waitInactive(j)
+		time.Sleep(time.Second)
+		b.noEnd(j)
+		want(t, b.commandState(j, "stop_job"), "pending")
+		stop := b.stop(j)
 		b.terminal(j, "succeeded", "")
 		b.hasResult(j)
-		want(t, b.commandState(j, "start_job"), "done")
-		want(t, b.commandState(j, "stop_job"), "cancelled")
-		want(t, b.attempts(j, "stop_job"), 0)
-		commits.require(t, "stage_run.ended", "stage_run.created", "start_job:done", "stop_job:cancelled")
+		want(t, b.terminalCommand(j), stop.ID)
+		want(t, b.commandState(j, "start_job"), "cancelled")
+		want(t, b.commandState(j, "stop_job"), "done")
+		want(t, b.attempts(j, "stop_job"), 1)
+		commits.require(t, "stage_run.ended", "stage_run.created", "start_job:cancelled", "stop_job:done")
 		ended := scalar[string](t, b.peer, "SELECT id FROM events WHERE stage_run_id=? AND kind='stage_run.ended'", j.StageRunID)
 		want(t, scalar[int](t, b.peer, `SELECT count(*) FROM stage_runs r JOIN events e ON e.seq=r.created_seq
 WHERE r.task_id=? AND r.stage='deliver' AND r.attempt=1 AND e.causation_id=?`, j.TaskID, ended), 1)
@@ -90,6 +97,7 @@ func TestCancelWinsAgainstGraceOutcome(t *testing.T) {
 	for _, name := range []string{"result", "failure", "deliver", "already-stopping"} {
 		t.Run(name, func(t *testing.T) {
 			scenario(t, "hostres", func(b *lab) {
+				t := b.t
 				j := b.start(b.intake("grace-cancel"), "execute")
 				b.started(j, false, true, 1)
 				runCount := 1
@@ -113,8 +121,12 @@ func TestCancelWinsAgainstGraceOutcome(t *testing.T) {
 				} else {
 					b.stopping(j, "cancel")
 				}
-				// Let the live start report the observed result/failure before
-				// the pending stop is dispatched.
+				// Collect the result or failure under the owner of the run.
+				var stop contract.CommandRecord
+				if name != "deliver" {
+					stop = b.stop(j)
+					b.until("stop reached the running unit", func() bool { return b.units.stopped(j) })
+				}
 				if name == "failure" {
 					b.failInvocation(j, 1)
 				} else {
@@ -129,6 +141,11 @@ func TestCancelWinsAgainstGraceOutcome(t *testing.T) {
 				default:
 					b.cancelled(j, "succeeded", "", runCount)
 					b.hasResult(j)
+				}
+				if name != "deliver" {
+					want(t, b.terminalCommand(j), stop.ID)
+					want(t, b.commandState(j, "start_job"), "cancelled")
+					want(t, b.commandState(j, "stop_job"), "done")
 				}
 				want(t, scalar[bool](t, b.peer, "SELECT pending_intent IS NULL FROM tasks WHERE id=?", j.TaskID), true)
 			})

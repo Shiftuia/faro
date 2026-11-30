@@ -34,11 +34,24 @@ func (b *lab) noPayload(j contract.Job) {
 	want(b.t, b.process.count(), 0)
 }
 
+func (b *lab) checkReleaseAfterQuiescence(j contract.Job) {
+	b.t.Helper()
+	b.server.setBeforeRelease(func() {
+		if got := b.countEvent(j, "stage_run.unit_quiesced"); got != 1 {
+			b.t.Errorf("broker release saw %d committed unit quiescence events, want 1", got)
+		}
+		if got := b.countEvent(j, "stage_run.ended"); got != 0 {
+			b.t.Errorf("broker release saw %d terminal events while capacity was still held or awaited", got)
+		}
+	})
+}
+
 // G-2. See the release cross the broker boundary only after the stop
 // records the prepared run and resolved reservation.
 // INV-17
 func TestCancelQueuedReservation(t *testing.T) {
 	scenario(t, "hostres", func(b *lab) {
+		t := b.t
 		b.server.initial = "queued"
 		j := b.start(b.intake("queued-cancel"), "execute")
 		b.until("queued reservation", func() bool {
@@ -49,8 +62,15 @@ func TestCancelQueuedReservation(t *testing.T) {
 		b.cancel(j.TaskID)
 		b.stopping(j, "cancel")
 		b.server.setBeforeRelease(func() {
-			want(t, b.countEvent(j, "stage_run.started"), 1)
-			want(t, b.countEvent(j, "stage_run.ended"), 0)
+			if got := b.countEvent(j, "stage_run.started"); got != 1 {
+				t.Errorf("broker release saw %d committed started events, want 1", got)
+			}
+			if got := b.countEvent(j, "stage_run.ended"); got != 0 {
+				t.Errorf("broker release saw %d terminal events while capacity was still awaited", got)
+			}
+			if got := b.countEvent(j, "stage_run.unit_quiesced"); got != 1 {
+				t.Errorf("broker release saw %d committed unit quiescence events, want 1", got)
+			}
 		})
 		stop := b.stop(j)
 		b.cancelled(j, "stopped", "", 1)
@@ -160,6 +180,7 @@ func TestStopClaimCannotReleaseBeforeRecoveredStart(t *testing.T) {
 				b.stopping(j, "cancel")
 				resume := make(chan struct{})
 				b.holdStarted, b.resumeStarted = true, resume
+				b.checkReleaseAfterQuiescence(j)
 				stop := b.stop(j)
 				b.waitStartedReport()
 				want(t, b.attempts(j, "stop_job"), 1)
@@ -228,12 +249,18 @@ func TestCancelConfirmedUnit(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			scenario(t, "hostres", func(b *lab) {
+				t := b.t
 				j := b.start(b.intake("confirmed-cancel"), "execute")
 				b.started(j, false, true, 1)
 				b.cancel(j.TaskID)
 				b.stopping(j, "cancel")
+				b.checkReleaseAfterQuiescence(j)
 				b.stop(j)
 				b.until("SIGTERM to the confirmed unit", func() bool { return b.units.stopped(j) })
+				must(t, b.e.ReconcileCapacity(t.Context()))
+				want(t, b.countEvent(j, "stage_run.unit_quiesced"), 0)
+				want(t, b.capacity(j).Capacity.Status, contract.BrokerStatusHeld)
+				want(t, b.server.releaseCount(), 0)
 				b.noEnd(j)
 				if grace {
 					b.finish(j)

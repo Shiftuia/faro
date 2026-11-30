@@ -83,7 +83,9 @@ func TestCapacityLossAndRecovery(t *testing.T) {
 	want(t, capacity(t, f, run), "lost")
 	want(t, scalar[int](t, f.peer, "SELECT count(*) FROM outbox WHERE stage_run_id=? AND kind='stop_job'", run), 1)
 
-	end := endedReport(t, task, run, cmd, session, "done")
+	stop := claimStop(t, f, e, run, minute)
+	reportQuiesced(t, f, e, task, run, stop, minute)
+	end := endedReport(t, task, run, stop, session, "done")
 	end.Payload["state"], end.Payload["result"] = "failed", nil
 	failure := example[contract.EventRecord](t, "event.stage-run-ended-failed-limit").Payload["failure"].(object)
 	failure["class"] = "capacity_lost"
@@ -94,6 +96,8 @@ func TestCapacityLossAndRecovery(t *testing.T) {
 	want(t, scalar[int](t, f.peer, "SELECT count(*) FROM stage_runs WHERE task_id=? AND stage='execute' AND attempt=2 AND state='waiting'", task), 1)
 }
 
+// G-2. A recovered start resolves the prepared metadata. The claimed stop
+// must also prove quiescence before the waiting reservation can be released.
 func TestCancelWhileCapacityWaits(t *testing.T) {
 	cfg := brokerConfig(t, example[contract.Config](t, "config.example"), "fake")
 	f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": file(t, "../../config/work-types/research.json")})
@@ -107,9 +111,7 @@ func TestCancelWhileCapacityWaits(t *testing.T) {
 	must(t, e.ReconcileCapacity(t.Context()))
 	want(t, capacity(t, f, run), "waiting")
 	request(t, f.handler(e), "/v1/tasks/"+string(task)+"/cancel", token, cancelBody("cancel-waiting-request"), 200, "")
-	stop := scalar[contract.UUID](t, f.peer, "SELECT id FROM outbox WHERE stage_run_id=? AND kind='stop_job' AND state='pending'", run)
-	_, err = e.ClaimCommandAttempt(t.Context(), string(stop), 0, epoch)
-	must(t, err)
+	stop := claimStop(t, f, e, run, epoch)
 	start := startedReport(t, f, task, run, stop)
 	start.Ts, start.Payload["recovered"], start.Payload["process"] = epoch, true, nil
 	start.Payload["session_id"] = scalar[string](t, f.peer, `SELECT json_extract(payload_json,'$.job.spec.agent.session.session_id')
@@ -119,8 +121,17 @@ FROM outbox WHERE id=?`, cmd)
 	want(t, scalar[string](t, f.peer, `SELECT json_extract(payload_json,'$.broker_ref') FROM events
 WHERE stage_run_id=? AND kind='stage_run.started'`, run), string(b.Views[run].Ref))
 	must(t, e.ReconcileCapacity(t.Context()))
+	if got := b.Releases[run]; got != 0 {
+		t.Errorf("capacity pass released %d reservation(s) before quiescence", got)
+	}
+	if got := capacity(t, f, run); got != "waiting" {
+		t.Errorf("capacity before quiescence = %s, want waiting", got)
+	}
+	reportQuiesced(t, f, e, task, run, stop, epoch)
+	must(t, e.ReconcileCapacity(t.Context()))
 	want(t, capacity(t, f, run), "ended")
 	want(t, b.Releases[run], 1)
+	want(t, scalar[string](t, f.peer, "SELECT state FROM stage_runs WHERE id=?", run), "stopping")
 	end := example[contract.EventRecord](t, "event.stage-run-ended-succeeded")
 	end.TaskID, end.StageRunID, end.CausationID, end.Ts = &task, &run, &stop, epoch
 	end.Payload = object{"state": "stopped", "result": nil, "failure": nil,
@@ -131,6 +142,29 @@ WHERE stage_run_id=? AND kind='stage_run.started'`, run), string(b.Views[run].Re
 	want(t, b.Releases[run], 1)
 	want(t, scalar[string](t, f.peer, "SELECT state FROM tasks WHERE id=?", task), "cancelled")
 	want(t, scalar[int](t, f.peer, "SELECT count(*) FROM events WHERE stage_run_id=? AND kind='stage_run.started'", run), 1)
+}
+
+func claimStop(t *testing.T, f *fixture, e *engine.Engine, run contract.UUID, ts contract.Timestamp) contract.UUID {
+	t.Helper()
+	stop := scalar[contract.UUID](t, f.peer, "SELECT id FROM outbox WHERE stage_run_id=? AND kind='stop_job' AND state='pending'", run)
+	claimed, err := e.ClaimCommandAttempt(t.Context(), string(stop), 0, string(ts))
+	must(t, err)
+	want(t, claimed, int64(1))
+	return stop
+}
+
+// The writer-only fixture supplies the fact a stop worker would report
+// after sealing submission and observing no job and no active unit.
+func reportQuiesced(t *testing.T, f *fixture, e *engine.Engine, task, run, stop contract.UUID, ts contract.Timestamp) {
+	t.Helper()
+	report := example[contract.EventRecord](t, "event.stage-run-ended-succeeded")
+	report.Kind, report.Payload = "stage_run.unit_quiesced", object{}
+	report.TaskID, report.StageRunID, report.CausationID, report.Ts = &task, &run, &stop, ts
+	must(t, e.Submit(t.Context(), report))
+	if got := scalar[int](t, f.peer, `SELECT count(*) FROM events WHERE stage_run_id=?
+AND kind='stage_run.unit_quiesced' AND causation_kind='command' AND causation_id=? AND causation_attempt=1`, run, stop); got != 1 {
+		t.Fatalf("stop attempt committed %d unit quiescence events, want 1", got)
+	}
 }
 
 func TestNoneCapacityIsUnlimited(t *testing.T) {

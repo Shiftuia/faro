@@ -6,6 +6,7 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
+	"github.com/Shiftuia/faro/worker"
 )
 
 // G-2d, L-3. An invalid on-disk result cannot outrank the recorded stop.
@@ -69,5 +70,75 @@ func TestCollectedResultMustFitStageBeforeStopPrecedence(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// L-3, L-3b. A blocked result can satisfy the schema while naming a default
+// option the stage cannot use. The writer classifies it using the stop facts
+// at commit, including a cancel that arrives while the stop's report is held.
+func TestWriterClassifiesSemanticallyInvalidGraceResult(t *testing.T) {
+	for _, mode := range []string{"cancel", "capacity_lost", "loss-then-cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			scenario(t, "hostres", func(b *lab) {
+				t := b.t
+				seen := make(chan terminalReport, 1)
+				resume := make(chan struct{})
+				b.beforeEnd = holdFirstEnd(seen, resume)
+				j := b.start(b.intake("semantic-grace-result"), "execute")
+				b.started(j, false, true, 1)
+				if mode == "cancel" {
+					b.cancel(j.TaskID)
+					b.stopping(j, "cancel")
+				} else {
+					b.server.endAll("revoked", "operator_revoke")
+					b.until("capacity loss", func() bool { return b.state(j) == "stopping" })
+					b.stopping(j, "capacity_lost")
+				}
+				stop := b.stop(j)
+				b.until("stop reached the running unit", func() bool { return b.units.stopped(j) })
+
+				event := example[contract.EventRecord](t, "event.stage-run-ended-succeeded")
+				result := parse[contract.EventPayloadStageRunEnded](t, encode(t, event.Payload)).Result
+				result.RoutingKey, result.Body["status"] = "blocked", "blocked"
+				result.Body["question"] = object{
+					"text": "Which source?", "options": []object{{"id": "docs", "label": "Documentation"}},
+					"default_option": "absent",
+				}
+				_, err := decode.Decode("faro/result.research.v1", encode(t, result.Body))
+				must(t, err)
+				b.invocation(j).answer <- worker.InvocationResult{
+					TerminalEvent: true, Result: result, Usage: processUsage,
+					Stdout: []byte(stdout), Stderr: []byte(stderr),
+				}
+				report := b.waitTerminalReport(seen).end
+				want(t, *report.CausationID, stop.ID)
+				checkReportShape(t, report, "stage_run_ended")
+				equalJSON(t, encode(t, report.Payload["result"]), encode(t, result))
+				b.noEnd(j)
+				if mode == "loss-then-cancel" {
+					b.cancel(j.TaskID)
+					b.stopping(j, "cancel")
+				}
+				close(resume)
+
+				state, failure := "stopped", ""
+				if mode == "capacity_lost" {
+					state, failure = "failed", "capacity_lost"
+					b.terminal(j, state, failure)
+					b.retry(j, stop.ID)
+				} else {
+					b.cancelled(j, state, failure, 1)
+				}
+				want(t, b.terminalCommand(j), stop.ID)
+				want(t, b.commandState(j, "start_job"), "cancelled")
+				want(t, b.commandState(j, "stop_job"), "done")
+				want(t, scalar[bool](t, b.peer, "SELECT result_json IS NULL FROM stage_runs WHERE id=?", j.StageRunID), true)
+				want(t, scalar[int](t, b.peer, "SELECT count(*) FROM invocations WHERE stage_run_id=?", j.StageRunID), 1)
+				want(t, scalar[int](t, b.peer, "SELECT count(*) FROM gates WHERE task_id=?", j.TaskID), 0)
+				want(t, scalar[int](t, b.peer, `SELECT count(*) FROM events WHERE stage_run_id=? AND kind='stage_run.ended'
+AND json_extract(payload_json, '$.state')=? AND coalesce(json_extract(payload_json, '$.failure.class'), '')=?
+AND json_type(payload_json, '$.result')='null'`, j.StageRunID, state, failure), 1)
+			})
+		})
 	}
 }
