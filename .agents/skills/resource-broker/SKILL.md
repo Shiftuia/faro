@@ -23,7 +23,7 @@ The rules are in `docs/SPEC.md` ("Resource broker (port)", INV-18 to INV-22) and
 - A following adapter: it long-polls and subscribes on its own and writes through the journal. The hostres manager does this and also implements the port.
 
 ## Rules that are easy to break
-- The pass releases a run that is over, or one whose stop is claimed and whose `started` is committed, or about which the worker said `NothingPrepared`. A claimed stop alone only observes: the release lets the end follow, which must not overtake the start.
+- The pass releases a run that is over, or a `stopping` one whose `stage_run.unit_quiesced` is committed (`broker.Run.Quiesced`). A claimed stop alone only observes, so capacity stays charged while the unit may run.
 - The pass requests only for a run that accepts capacity and whose `start_job` was claimed. It commits `broker_pending` first; a pending request is repeated under the same `(run, request id)` after any error and after a restart, even once the run no longer wants it. When the run can no longer carry the answer, the reservation is released and the mark cleared. An `ended`, settled answer without a reference means nothing was ever held: only the mark is cleared.
 - An answer is applied only if the stored reference is still the one asked about and the version is higher. The input is `stage_run.capacity_observed`; the pass keys it `capacity:<generation>:<run>:<version>`, a following adapter keys its own observations.
 - A reference is a JSON object. The strict decoder (`contract/decode/refs.go`) and `stage_runs.broker_ref` keep the adapter's bytes, which the port hands back; event payloads and API replies may respell them. Never parse it, log its members or derive anything from it outside its adapter.

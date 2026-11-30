@@ -23,7 +23,6 @@ type capacityRun struct {
 	broker.Run
 	started      bool
 	startClaimed bool
-	stopClaimed  bool
 }
 
 func loadCapacityRun(ctx context.Context, q *store.Queries, runID contract.UUID) (capacityRun, error) {
@@ -47,10 +46,10 @@ func loadCapacityRun(ctx context.Context, q *store.Queries, runID contract.UUID)
 			Generation:    int(row.BrokerGeneration.Int64),
 			Pending:       row.BrokerPending == 1,
 			StopRequested: row.StopRequested,
+			Quiesced:      row.Quiesced,
 		},
 		started:      row.StartedAt.Valid,
 		startClaimed: row.StartAttempts.Int64 > 0,
-		stopClaimed:  row.StopClaimed,
 	}
 	if row.BrokerRef.Valid {
 		ref, err := storedRef(row.BrokerRef.String)
@@ -180,9 +179,9 @@ func (w *writer) applyRun(
 
 // ReconcileCapacity runs one synchronous pass of the broker port over the runs
 // that need capacity or still hold some: it requests it for claimed starts,
-// observes what is open, and releases it once a run is over, or once its stop is
-// claimed and its start is recorded or there is none to record. A failed
-// exchange leaves its run for the next pass.
+// observes what is open, and releases it once a run is over, or once a stopping
+// run's unit is recorded quiet. A failed exchange leaves its run for the next
+// pass.
 func (e *Engine) ReconcileCapacity(ctx context.Context) error {
 	if e.broker == nil {
 		return errors.New("engine: no broker is wired")
@@ -223,13 +222,8 @@ func (e *Engine) reconcileRun(ctx context.Context, runID contract.UUID) error {
 	}
 	over := run.State != contract.StageRunStateWaiting && run.State != contract.StageRunStateStarting &&
 		run.State != contract.StageRunStateRunning && run.State != contract.StageRunStateStopping
-	if over {
-		e.forgetUnprepared(runID)
-	}
-	// The end of a stopped run waits only for this release, so it is given after
-	// the start report that has to precede that end.
-	stopped := run.State == contract.StageRunStateStopping && run.stopClaimed
-	settling := over || (stopped && (run.started || e.isUnprepared(runID)))
+	// A stopping run stays charged while its unit may still run.
+	settling := over || (run.State == contract.StageRunStateStopping && run.Quiesced)
 	held := run.Capacity == nil || run.Capacity.Status == contract.BrokerStatusWaiting ||
 		run.Capacity.Status == contract.BrokerStatusHeld
 	ask := e.broker.Observe
@@ -413,23 +407,22 @@ func (e *Engine) recordCapacity(
 func (w *writer) holdToReservation(
 	ctx context.Context,
 	agg *aggregate,
-	runID contract.UUID,
+	run broker.Run,
 	report *contract.EventPayloadStageRunStarted,
 ) error {
-	run, err := loadCapacityRun(ctx, w.q, runID)
-	if err != nil || len(run.Ref) == 0 {
-		return err
+	if len(run.Ref) == 0 {
+		return nil
 	}
 	current := run.Ref
 	for i := range agg.state.Runs {
-		if rec := &agg.state.Runs[i].Record; rec.ID == runID && rec.BrokerRef == nil {
+		if rec := &agg.state.Runs[i].Record; rec.ID == run.ID && rec.BrokerRef == nil {
 			rec.BrokerRef = &current
 		}
 	}
 	if report.BrokerRef == nil {
 		return nil
 	}
-	named, err := w.namesReservation(ctx, run.Run, *report.BrokerRef)
+	named, err := w.namesReservation(ctx, run, *report.BrokerRef)
 	if named {
 		report.BrokerRef = &current
 	}

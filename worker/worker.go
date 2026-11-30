@@ -1,8 +1,8 @@
 // Package worker carries one stage run on its host: it prepares the run's files,
-// starts its unit once the broker holds its capacity, recovers what an earlier
-// attempt left, stops it, and reports its start and end from what the run
-// directory holds. It reads no config and no database: the job carries its
-// inputs, and State is the engine's answer about the run.
+// starts its unit once the broker holds its capacity, stops it, ends what a dead
+// daemon left behind, and reports its start and end from what the run directory
+// holds. It reads no config and no database: the job carries its inputs, and State
+// is the engine's answer about the run.
 package worker
 
 import (
@@ -29,16 +29,10 @@ type State interface {
 	BrokerRun(ctx context.Context, run contract.UUID) (broker.Run, error)
 	// StageRun is the run's read model.
 	StageRun(ctx context.Context, run contract.UUID) (contract.StageRunRecord, error)
-	// Submit applies one report. It returns nil for a report the engine records
-	// as rejected too, and an error, with nothing recorded, for a failed end that
-	// a capacity loss has overtaken.
+	// Submit applies one report. Only the committed run says whether it applied:
+	// nil is also the answer for a report recorded as rejected, and an error, with
+	// nothing recorded, the one for a report the run's facts no longer allow.
 	Submit(ctx context.Context, report contract.EventRecord) error
-	// SubmitRecovery applies a start and an end report in one transaction, or
-	// neither: a rejection of either is an error.
-	SubmitRecovery(ctx context.Context, started, ended contract.EventRecord) error
-	// NothingPrepared says that a stopping run has nothing prepared and never
-	// will, so its capacity can be given back with no start recorded.
-	NothingPrepared(ctx context.Context, run contract.UUID) error
 	// EndedRuns are the runs that are over and had a start_job.
 	EndedRuns(ctx context.Context) ([]contract.UUID, error)
 	RaiseAlert(ctx context.Context, kind contract.AlertKind, subject string) error
@@ -89,8 +83,9 @@ type Unit struct {
 // Systemd is the worker's port to the service manager. An implementation bounds
 // every call by its configured timeout. An error of StartTransientUnit says
 // nothing about whether the unit was or will be started, but a later ListJobs or
-// GetUnit answer reflects every submission sent before it, one of an earlier
-// daemon included.
+// GetUnit answer reflects every submission this process sent before it. A
+// StopUnit that returns nil was accepted: it replaces a start still queued for the
+// unit, and a unit the manager does not know is no error.
 type Systemd interface {
 	StartTransientUnit(ctx context.Context, spec UnitSpec) error
 	ListJobs(ctx context.Context) ([]UnitJob, error)
@@ -199,6 +194,9 @@ type handling struct {
 	// refused is when the unit was first seen refused for a reservation that was
 	// still observed as held.
 	refused time.Time
+	// lateStart marks a start this attempt recorded for a unit already over, which
+	// therefore never counts as a unit seen to start.
+	lateStart bool
 }
 
 // view is the run as the engine knows it now.

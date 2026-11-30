@@ -1,0 +1,237 @@
+package engine
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/task"
+	"github.com/Shiftuia/faro/store"
+)
+
+// This file holds what only the writer can decide about a worker's report of a
+// stage run, from the facts of the transaction that applies it: who may move the
+// run now, and what its end records.
+
+// A report refused with one of these writes nothing, not even a rejection, which
+// would use up the command attempt: the reporter looks again, or yields.
+var (
+	errStopOwns = errors.New("engine: the run is stopping, so only its stop completes it")
+	// errOvertaken refuses what was concluded before a newer fact committed.
+	errOvertaken = errors.New("engine: the run's capacity changed since the report was concluded")
+	errNotQuiet  = errors.New("engine: the run's unit is not recorded quiet")
+	errCharged   = errors.New("engine: the run still holds or awaits capacity")
+)
+
+// daemonRestart is the error code of a run lost to a restart of the daemon.
+const daemonRestart = "daemon_restart"
+
+// runReport is a report of a stage run with the facts that decide it.
+type runReport struct {
+	ev  contract.EventRecord
+	agg aggregate
+	run capacityRun
+	// record is the run's row in agg.
+	record contract.StageRunRecord
+	// stop marks a report of the run's stop_job, and restarted one of a start_job
+	// attempt that follows the death of the daemon that claimed the run.
+	stop      bool
+	restarted bool
+}
+
+// prepareRunReport reads the run's task, capacity, stop and quiescence as they
+// are now, and returns the apply step of its current attempt.
+func (w *writer) prepareRunReport(
+	ctx context.Context,
+	ev contract.EventRecord,
+	payload any,
+	cmd store.GetCommandRow,
+) (func() (outcome, error), error) {
+	agg, err := w.loadTask(ctx, cmd.TaskID.String)
+	if err != nil {
+		return nil, err
+	}
+	id := contract.UUID(cmd.StageRunID.String)
+	run, err := loadCapacityRun(ctx, w.q, id)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(agg.state.Runs, func(r task.Run) bool { return r.Record.ID == id })
+	if i < 0 {
+		return nil, fmt.Errorf("engine: the command of run %s names another task", id)
+	}
+	kind := contract.CommandKind(cmd.Kind)
+	r := runReport{
+		ev: ev, agg: agg, run: run,
+		record:    agg.state.Runs[i].Record,
+		stop:      kind == contract.CommandKindStopJob,
+		restarted: kind == contract.CommandKindStartJob && cmd.Attempts > 1,
+	}
+	switch p := payload.(type) {
+	case contract.EventPayloadStageRunStarted:
+		// A report that names no reservation was read before the run had one.
+		unnamed := p.BrokerRef == nil && len(run.Ref) != 0
+		if err := w.holdToReservation(ctx, &r.agg, run.Run, &p); err != nil {
+			return nil, err
+		}
+		return func() (outcome, error) {
+			if err := r.owned(); err != nil {
+				return outcome{}, err
+			}
+			if unnamed {
+				return outcome{}, errOvertaken
+			}
+			return w.applyTask(ctx, r.ev, p, r.agg)
+		}, nil
+	case contract.EventPayloadStageRunUnitQuiesced:
+		return func() (outcome, error) { return w.applyQuiesced(ctx, r) }, nil
+	case contract.EventPayloadStageRunEnded:
+		return func() (outcome, error) { return w.applyEnd(ctx, r, p) }, nil
+	default:
+		return nil, errors.New("engine: " + string(ev.Kind) + " is not a report of a stage run")
+	}
+}
+
+// owned refuses a start_job that reports a run whose stop has committed: from
+// then on the stop owns the run's completion.
+func (r runReport) owned() error {
+	if r.record.State == contract.StageRunStateStopping && !r.stop {
+		return errStopOwns
+	}
+	return nil
+}
+
+// applyQuiesced records, once, that a run's unit is quiet for good. Only what ends
+// a run without the evidence of a unit that finished says so: the run's stop, or a
+// restarted daemon. No row changes: the event is the fact.
+func (w *writer) applyQuiesced(ctx context.Context, r runReport) (outcome, error) {
+	if err := r.owned(); err != nil {
+		return outcome{}, err
+	}
+	// The fact has no members, and is stored as an object whatever was decoded.
+	payload := contract.EventPayloadStageRunUnitQuiesced{}
+	switch r.record.State {
+	case contract.StageRunStateStarting, contract.StageRunStateRunning:
+		if !r.restarted {
+			return w.rejectInput(ctx, r.ev, payload, contract.RejectReasonInvalidTransition)
+		}
+	case contract.StageRunStateStopping:
+	case contract.StageRunStateWaiting, contract.StageRunStateSucceeded, contract.StageRunStateFailed,
+		contract.StageRunStateStopped:
+		return w.rejectInput(ctx, r.ev, payload, contract.RejectReasonStaleRun)
+	default:
+		return outcome{}, errors.New("engine: unknown run state " + string(r.record.State))
+	}
+	if r.run.Quiesced {
+		return outcome{}, nil
+	}
+	if _, err := w.appendInput(ctx, &r.ev, payload); err != nil {
+		return outcome{}, err
+	}
+	w.releasable = true
+	return outcome{seq: r.ev.Seq}, nil
+}
+
+// applyEnd ends a run on its worker's report. A stopping run ends only once it no
+// longer holds or awaits capacity, which the engine gives up only for a unit
+// recorded quiet, and a run that a restarted daemon ends only once its unit is
+// recorded so.
+func (w *writer) applyEnd(ctx context.Context, r runReport, ended contract.EventPayloadStageRunEnded) (outcome, error) {
+	if err := r.owned(); err != nil {
+		return outcome{}, err
+	}
+	switch r.record.State {
+	case contract.StageRunStateStarting, contract.StageRunStateRunning:
+		if r.restarted && !r.run.Quiesced {
+			return outcome{}, errNotQuiet
+		}
+	case contract.StageRunStateStopping:
+		if err := givenUp(r.run); err != nil {
+			return outcome{}, err
+		}
+		if lossUnreported(r.record, ended) {
+			return outcome{}, errOvertaken
+		}
+	case contract.StageRunStateWaiting, contract.StageRunStateSucceeded, contract.StageRunStateFailed,
+		contract.StageRunStateStopped:
+		// The aggregate rejects an end of a run that takes none.
+		return w.applyTask(ctx, r.ev, ended, r.agg)
+	default:
+		return outcome{}, errors.New("engine: unknown run state " + string(r.record.State))
+	}
+	chosen, err := classify(r, ended)
+	if err != nil {
+		return outcome{}, err
+	}
+	return w.applyTask(ctx, r.ev, chosen, r.agg)
+}
+
+// givenUp checks that nothing of a stopping run's reservation is still charged. A
+// run never observed to have one has nothing recorded to give up.
+func givenUp(run capacityRun) error {
+	if run.Capacity == nil {
+		return nil
+	}
+	switch run.Capacity.Status {
+	case contract.BrokerStatusWaiting, contract.BrokerStatusHeld:
+		return errCharged
+	case contract.BrokerStatusLost, contract.BrokerStatusEnded:
+		return nil
+	default:
+		return errors.New("engine: unknown broker status " + string(run.Capacity.Status))
+	}
+}
+
+// lossUnreported reports a failure that a recorded capacity loss decides instead.
+func lossUnreported(record contract.StageRunRecord, ended contract.EventPayloadStageRunEnded) bool {
+	return ended.State == contract.TerminalStageRunStateFailed && ended.Failure != nil &&
+		ended.Failure.Class != contract.FailureClassCapacityLost &&
+		record.StopCause != nil && *record.StopCause == contract.StopCauseCapacityLost
+}
+
+// classify chooses what an end records. A reported result that does not fit its
+// stage counts for nothing: the run's stop as it is now, or else the restart that
+// ends the run, decides instead. Without either the report stands, and the
+// aggregate records invalid output.
+func classify(r runReport, ended contract.EventPayloadStageRunEnded) (contract.EventPayloadStageRunEnded, error) {
+	if ended.State != contract.TerminalStageRunStateSucceeded || ended.Result == nil {
+		return ended, nil
+	}
+	fits, err := task.ResultFits(r.agg.graph, r.record.Stage, *ended.Result)
+	if err != nil || fits {
+		return ended, err
+	}
+	out := ended
+	out.Result = nil
+	fail := func(class contract.FailureClass) {
+		// The signature names the run: each of these is its own incident.
+		sum := sha256.Sum256([]byte("engine:" + string(class) + ":" + string(r.record.ID)))
+		out.State = contract.TerminalStageRunStateFailed
+		out.Failure = &contract.EventPayloadStageRunEndedFailure{
+			Class: class, Signature: contract.SHA256(hex.EncodeToString(sum[:])),
+			ValidatorErrors: []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{},
+		}
+	}
+	switch cause := r.record.StopCause; {
+	case cause != nil:
+		switch *cause {
+		case contract.StopCauseCancel:
+			out.State = contract.TerminalStageRunStateStopped
+		case contract.StopCauseCapacityLost:
+			fail(contract.FailureClassCapacityLost)
+		default:
+			return ended, errors.New("engine: unknown stop cause " + string(*cause))
+		}
+	case r.restarted:
+		fail(contract.FailureClassLost)
+		code := daemonRestart
+		out.Failure.ErrorCode = &code
+	default:
+		return ended, nil
+	}
+	return out, nil
+}

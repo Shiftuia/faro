@@ -15,4 +15,4 @@ The worker starts units under a broker's fence without knowing the broker, while
 While the broker cannot answer, a cancelled run stays `stopping` although its unit is gone. A running unit's capacity is released before it is inactive. A unit submitted before a cancel can still enter until the stop is dispatched (X-34). `Handle` is product dead code that a later change may remove with its tests.
 
 ## Status
-Active
+Superseded by 0017

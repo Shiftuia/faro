@@ -1,18 +1,18 @@
 ---
 name: worker
-description: Use when changing or debugging the worker package, stage-run Prepare, run-directory files, the unit spawn and the spawn mutex, systemd job reconciliation, start recovery, stop handling, collection of a finished unit, worker exec, manifests, or the dispatch runner.
+description: Use when changing or debugging the worker package, stage-run Prepare, run-directory files, the unit spawn and the spawn mutex, systemd job reconciliation, the crash-only daemon start, stop handling, collection of a finished unit, worker exec, manifests, or the dispatch runner.
 ---
 # The worker
 
-The rules are in `docs/SPEC.md` ("Worker, systemd and run files", "Recovery summary", FR-99 to FR-101, FR-106 to FR-109), ADR 0016 and ADR 0010. This skill is the working map.
+The rules are in `docs/SPEC.md` ("Worker, systemd and run files", "Recovery summary", FR-99 to FR-101, FR-106 to FR-109), ADR 0017 and ADR 0010. This skill is the working map.
 
 ## Shape
 | File | Holds |
 |---|---|
 | `worker/worker.go` | the ports (`State`, `Systemd`, `Process`, `Dependencies`), `Handle`, the run view, the per-run spawn mutex |
-| `worker/start.go` | the `start_job` handler: recovery, spawn, following the unit |
-| `worker/stop.go` | the `stop_job` handler |
-| `worker/unit.go` | one probe of a unit (`ListJobs`, then `GetUnit`) and the `liveness_query_failed` alert |
+| `worker/start.go` | the `start_job` handler: spawn and following the unit; a later attempt drains |
+| `worker/stop.go` | the `stop_job` handler and the drain it shares with a restarted start |
+| `worker/unit.go` | probes of a unit (`ListJobs` then `GetUnit`, or `GetUnit` alone) and the `liveness_query_failed` alert |
 | `worker/prepare.go`, `worker/stage.go` | temp directory, prompt, `job.json`; the `StageAdapter` per kind |
 | `worker/dirs.go` | which directories the worker may write into, and who owns a workspace or temp directory |
 | `worker/collect.go` | the evidence of a finished unit, its precedence, and the end report |
@@ -28,15 +28,15 @@ Ports without a real implementation yet: `Systemd`, `Process`, `Checkout`, `Inst
 - The worker never requests, observes or releases capacity. It reads `State.BrokerRun`, starts only a run observed `held`, and gets the unit from `broker.Launcher`. The engine's pass releases.
 - `job.json` is written last, under the spawn mutex: it is what "prepared" means, and a stop that has passed the mutex sees it for good. A prompt, once the run is prepared, never changes.
 - Write only into a run, workspace or temp directory that is a real directory, as are `runs/`, the workspace root and the temp root (`ownDirs`, `hasRunDir`). The workspace is claimed before `Checkout`, which must keep `.faro-owner` (a repo checkout sees it as an untracked file). A marker is never replaced.
-- `StartTransientUnit` runs only under the run's mutex with `ctx.Err() == nil && !stopped`. Its error means nothing: follow the unit. A `Systemd` implementation must answer probes after every submission sent before them, an earlier daemon's included, or an absent unit could still start.
+- `StartTransientUnit` runs only under the run's mutex with `ctx.Err() == nil && !stopped`. Its error means nothing: follow the unit. A `Systemd` implementation must answer probes after every submission its process sent before them, and its `StopUnit` must replace a queued start and accept an unknown unit.
 - `closed.json` shuts a run directory to its payload. The stop writes it before anything else, and collection before it reads evidence. `Exec` writes `exec.json`, then looks for it, and removes `exec.json` again if refused; keep that order.
-- Recovery (attempt above 1) starts a unit only with no recorded start, no `exec.json`, no `closed.json`, no unit and no job. It waits for a successful probe first.
-- Only a probe that succeeded, with no job and a unit not active, allows collection. A run being stopped is still followed until its stop is dispatched.
-- `stage_run.started` goes with the current reference, only once the request is resolved (`Capacity` set or `Pending` false). A unit found over before its start was recorded reports both through `SubmitRecovery`, in one transaction. A stop reports `started` on its own, because the release comes between it and the end.
-- A stop cancels jobs of every kind but `stop`, and ends the run only when it neither holds nor awaits capacity. The engine releases only after `started` is committed; a stop of an unprepared run calls `State.NothingPrepared` instead, on every pass, since the engine keeps it in memory.
-- Collection order is in `conclude`; keep it equal to the spec. A refusal by the launcher of a reservation still observed `held` waits `refusalWait` for the broker's observation.
+- A later attempt (above 1) means the claiming daemon died. A `start_job` one never prepares, submits or attaches: it drains. A drain at a later attempt, a stop's included, lists no jobs: it needs an accepted `StopUnit` and a unit not active.
+- Only a quiet unit allows collection: at a first attempt a successful probe with no job and a unit not active. A followed run that turns `stopping` is left to its stop.
+- `stage_run.started` goes with the current reference, only once the request is resolved (`Capacity` set or `Pending` false). `Submit` returning nil proves nothing: re-read the run (`recordStart`) before building on a report.
+- A drain runs in order: close the run dir, stop the unit, record a due start, report `unit_quiesced` once the unit is quiet; a stop then waits until the run neither holds nor awaits capacity; end. A first-attempt stop cancels jobs of every kind but `stop`.
+- Collection order is in `conclude`; keep it equal to the spec. A restarted start ends `lost` (`daemon_restart`) unless it has a complete result. A refusal by the launcher of a reservation still observed `held` waits `refusalWait` for the broker's observation.
 - A `result.json` counts only if it fits the stage's contract (`fits`); a report the payload's records would make unreadable falls back to `protocol_error` or the stop's outcome. An unreadable or rejected report would otherwise be sent again for ever.
-- The writer refuses, with an error and no record, a failed end that a capacity loss overtook, and a recovery pair with a rejected half. The follow loop looks again.
+- The writer refuses, with an error and no record, reports its facts no longer allow (`engine-write-loop`). Both loops look again.
 - A manifest is written at collection, at the terminal state, by a waiting start whose run ends under it, and by `Startup`.
 - Failure signatures decide the same-failure breaker: a capacity loss and a vanished payload sign their run, so they follow the ladder; a repeated launcher exit signs its code and trips it.
 - `Exec` creates `exec.json` exclusively before the first CLI process, saves raw streams before reading them, writes `result.json` before `exit.json`. It needs no daemon.

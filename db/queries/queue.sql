@@ -163,6 +163,11 @@ WHERE e.actor_kind = sqlc.arg(actor_kind)
   AND e.actor_id = sqlc.arg(actor_id)
   AND e.idempotency_key = sqlc.arg(idempotency_key);
 
--- name: CommandResultSeen :one
-SELECT EXISTS (SELECT 1 FROM events WHERE causation_kind = 'command' AND causation_id = sqlc.arg(command_id)
-               AND kind = sqlc.arg(kind) AND causation_attempt = sqlc.arg(attempt)) AS seen;
+-- name: CommandResult :one
+-- the recorded result of one kind of a command attempt, if any, and whether it was rejected: a rejected one proves no
+-- transition.
+SELECT EXISTS (SELECT 1 FROM events r
+               WHERE r.causation_id = e.id AND r.causation_kind = 'event' AND r.kind = 'event.rejected') AS rejected
+FROM events e
+WHERE e.causation_kind = 'command' AND e.causation_id = sqlc.arg(command_id)
+  AND e.kind = sqlc.arg(kind) AND e.causation_attempt = sqlc.arg(attempt);

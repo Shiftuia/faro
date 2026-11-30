@@ -11,6 +11,9 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
+// daemonRestart is the error code of a run lost to a restart of the daemon.
+const daemonRestart = "daemon_restart"
+
 // refusalWait bounds how long a wrapper's refusal of a lost reservation waits for
 // the broker's own observation of the loss. Ending the run first would release
 // the reservation, which could overwrite why it was lost.
@@ -73,9 +76,10 @@ func readEvidence(job contract.Job) (evidence, error) {
 	return out, nil
 }
 
-// collect reports the end of a run whose unit is over, with its start first when
-// that was never recorded. It reports false while the report has to wait: the
-// start of a prepared run names its reservation, so its request must be resolved.
+// collect reports the end of a followed run whose unit is over, with its start
+// first when that was never recorded. It reports false while the report has to
+// wait: the start of a prepared run names its reservation, so its request must be
+// resolved.
 func (h *handling) collect(ctx context.Context, job contract.Job, now view, unit Unit) (bool, error) {
 	prepared, err := isPrepared(job)
 	if err != nil {
@@ -91,38 +95,46 @@ func (h *handling) collect(ctx context.Context, job contract.Job, now view, unit
 			return false, err
 		}
 	}
-	proof, err := readEvidence(job)
-	if err != nil {
-		return false, err
-	}
-	end, refused, err := conclude(proof, now.record, unit)
-	if err == nil && !reportable(end) {
-		// The payload's records would make a report the writer cannot read.
-		proof.exit, proof.result, proof.corrupt = nil, nil, true
-		end, refused, err = conclude(proof, now.record, unit)
-	}
+	end, refused, err := h.read(job, now.record, unit)
 	if err != nil {
 		return false, err
 	}
 	if refused && h.awaitsLoss(now) {
 		return false, nil
 	}
-	// The manifest at collection. It never holds the report back: the one that
-	// counts is written once the run is over.
-	if err := h.w.writeManifest(ctx, job); err != nil {
-		h.warn(ctx, "worker_manifest_failed", err)
+	if startDue {
+		h.lateStart = true
+		recorded, err := h.recordStart(ctx, job, &now, false)
+		if err != nil || !recorded {
+			return false, err
+		}
 	}
-	if err := h.reportEnd(ctx, job, now, end, startDue); err != nil {
-		return false, err
+	return h.reportEnd(ctx, job, end)
+}
+
+// read concludes the end of a run from what its directory holds and its quiet
+// unit showed.
+func (h *handling) read(
+	job contract.Job,
+	record contract.StageRunRecord,
+	unit Unit,
+) (end contract.EventPayloadStageRunEnded, refused bool, err error) {
+	proof, err := readEvidence(job)
+	if err != nil {
+		return end, false, err
 	}
-	if now, err = h.view(ctx); err != nil {
-		return false, err
+	if h.lateStart {
+		record.StartedAt = nil
 	}
-	if over, err := now.over(); err != nil || !over {
-		// A rejected report leaves the run to be looked at again.
-		return false, err
+	// Only a restarted daemon dispatches a later attempt of a start.
+	restarted := h.cmd.Kind == contract.CommandKindStartJob && h.attempt > 1
+	end, refused, err = conclude(proof, record, unit, restarted)
+	if err == nil && !reportable(end) {
+		// The payload's records would make a report the writer cannot read.
+		proof.exit, proof.result, proof.corrupt = nil, nil, true
+		end, refused, err = conclude(proof, record, unit, restarted)
 	}
-	return true, h.w.writeManifest(ctx, job)
+	return end, refused, err
 }
 
 // reportable reports whether an end satisfies the contract of its report.
@@ -132,26 +144,29 @@ func reportable(end contract.EventPayloadStageRunEnded) bool {
 	return err == nil
 }
 
-// reportEnd submits the end of a run, together with its start when that is due.
-func (h *handling) reportEnd(
-	ctx context.Context,
-	job contract.Job,
-	now view,
-	end contract.EventPayloadStageRunEnded,
-	startDue bool,
-) error {
+// reportEnd submits the end of a run, and reports whether the run is over.
+func (h *handling) reportEnd(ctx context.Context, job contract.Job, end contract.EventPayloadStageRunEnded) (bool, error) {
+	// The manifest at collection. It never holds the report back: the one that
+	// counts is written once the run is over.
+	if err := h.w.writeManifest(ctx, job); err != nil {
+		h.warn(ctx, "worker_manifest_failed", err)
+	}
 	report, err := h.event(contract.EventKindStageRunEnded, end)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if !startDue {
-		return h.w.deps.State.Submit(ctx, report)
+	if err := h.w.deps.State.Submit(ctx, report); err != nil {
+		return false, err
 	}
-	started, err := h.startedReport(job, now, nil, h.attempt > 1)
+	now, err := h.view(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return h.w.deps.State.SubmitRecovery(ctx, started, report)
+	if over, err := now.over(); err != nil || !over {
+		// A rejected report leaves the run to be looked at again.
+		return false, err
+	}
+	return true, h.w.writeManifest(ctx, job)
 }
 
 // awaitsLoss reports that a refused run is still observed as holding capacity,
@@ -167,14 +182,15 @@ func (h *handling) awaitsLoss(now view) bool {
 }
 
 // conclude decides how a run whose unit is over ended. A result that fits its
-// stage stands even if the run was being stopped. Otherwise a capacity loss
-// decides, then the payload's typed failure, then a cancel, and last what the
-// unit's evidence shows. refused marks a wrapper that refused the reservation
-// before the payload.
+// stage stands even if the run was being stopped. Without one, a run that a
+// restarted daemon ends is lost. Otherwise a capacity loss decides, then the
+// payload's typed failure, then a cancel, and last what the unit's evidence shows.
+// refused marks a wrapper that refused the reservation before the payload.
 func conclude(
 	proof evidence,
 	record contract.StageRunRecord,
 	unit Unit,
+	restarted bool,
 ) (end contract.EventPayloadStageRunEnded, refused bool, err error) {
 	end.Invocations = []contract.Invocation{}
 	if proof.exit != nil && proof.exit.Invocations != nil {
@@ -202,6 +218,10 @@ func conclude(
 	switch {
 	case proof.result != nil && !proof.corrupt:
 		end.State, end.Result = contract.TerminalStageRunStateSucceeded, proof.result
+	case restarted:
+		fail(contract.FailureClassLost, run)
+		code := daemonRestart
+		end.Failure.ErrorCode = &code
 	case lost:
 		fail(contract.FailureClassCapacityLost, run)
 	case proof.exit != nil && proof.exit.Failure != nil && !proof.corrupt:

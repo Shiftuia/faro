@@ -69,6 +69,33 @@ func (h *handling) startedReport(
 	return h.event(contract.EventKindStageRunStarted, payload)
 }
 
+// recordStart records the start of a run whose unit is not seen live, once its
+// request is resolved. It reports whether the committed run shows a start, and
+// refreshes now.
+func (h *handling) recordStart(ctx context.Context, job contract.Job, now *view, recovered bool) (bool, error) {
+	if !now.resolved() {
+		return false, nil
+	}
+	if err := h.reportStarted(ctx, job, *now, nil, recovered); err != nil {
+		return false, err
+	}
+	fresh, err := h.view(ctx)
+	if err != nil {
+		return false, err
+	}
+	*now = fresh
+	return fresh.record.StartedAt != nil, nil
+}
+
+// reportQuiesced says that the run's unit is quiet for good.
+func (h *handling) reportQuiesced(ctx context.Context) error {
+	report, err := h.event(contract.EventKindStageRunUnitQuiesced, contract.EventPayloadStageRunUnitQuiesced{})
+	if err != nil {
+		return err
+	}
+	return h.w.deps.State.Submit(ctx, report)
+}
+
 func (h *handling) reportStarted(
 	ctx context.Context,
 	job contract.Job,
