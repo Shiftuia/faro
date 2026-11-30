@@ -13,6 +13,7 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
+	"github.com/Shiftuia/faro/worker"
 )
 
 const extraRepoID = contract.Key("supporting")
@@ -68,19 +69,8 @@ func TestPrepareReusesRepoPinsAfterRefsMove(t *testing.T) {
 		b.until("checkout evaluation", func() bool {
 			return b.state(j) == "failed" || b.units.callCounts().starts != 0
 		})
-		refReads := map[string]int{}
-		for line := range strings.SplitSeq(string(read(t, trace)), "\n") {
-			if dir, ok := strings.CutPrefix(line, "ref\t"); ok {
-				refReads[dir]++
-			}
-		}
-		for _, repo := range []contract.ConfigReposElem{primary, extra} {
-			if count := refReads[string(repo.Path)]; count != 1 {
-				t.Errorf("Prepare resolved %s's origin/main %d times, want 1", repo.ID, count)
-			}
-		}
-		want(t, gitPrepare(t, string(primary.Path), "rev-parse", originMainRef), primaryNext)
-		want(t, gitPrepare(t, string(extra.Path), "rev-parse", originMainRef), extraNext)
+		checkMovedRepoPin(t, trace, primary, primaryNext)
+		checkMovedRepoPin(t, trace, extra, extraNext)
 		work := string(j.Paths.Workspace)
 		checkRepoWorktree(t, filepath.Join(work, string(primary.ID)), primary, primaryPin)
 		checkRepoWorktree(t, filepath.Join(work, string(extra.ID)), extra, extraPin)
@@ -92,14 +82,14 @@ func TestPrepareReusesRepoPinsAfterRefsMove(t *testing.T) {
 }
 
 // K-26, ADR 0019. An invalid extra declaration still fails Prepare when
-// origin/main advances to a commit that fixes it during the lookup.
+// the fetched ref advances to a commit that fixes it during the lookup.
 func TestPrepareValidatesPinnedExtraRepoContract(t *testing.T) {
 	primary, _ := initPrepareRepo(t, repoTempRoot)
 	extra, valid := initNamedPrepareRepo(t, extraRepoID, extraRepoTempRoot)
 	invalid := commitRepoContract(t, extra, repoDeclaration(primary.ID, extraRepoTempRoot))
 	pointPrepareOriginAt(t, extra, invalid)
 	moveRepoRefOnLookup(t, extra, valid)
-	tracePrepareGit(t)
+	trace := tracePrepareGit(t)
 	synctest.Test(t, func(t *testing.T) {
 		b := newLab(t, "none")
 		defer b.close()
@@ -111,7 +101,7 @@ func TestPrepareValidatesPinnedExtraRepoContract(t *testing.T) {
 		b.until("rejection of invalid repo contract or unexpected launch", func() bool {
 			return b.state(j) == "failed" || b.units.callCounts().starts != 0
 		})
-		want(t, gitPrepare(t, string(extra.Path), "rev-parse", originMainRef), valid)
+		checkMovedRepoPin(t, trace, extra, valid)
 		if b.units.callCounts().starts != 0 {
 			t.Fatal("Prepare launched with an invalid extra repo contract on the pinned commit")
 		}
@@ -255,23 +245,20 @@ func TestPrepareRetryReplacesOwnedCheckoutResidue(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				b := newLab(t, "none")
 				defer b.close()
-				b.cfg.Repos[0] = repo
-				b.instructions = func(context.Context, contract.Job) (string, string, error) {
-					return "", "", errors.New("stop Prepare after checkout")
-				}
-				b.bootWithRepoCheckout()
-				first := b.start(b.intakeWithRepos("retry-own-checkout", "research.repo", primaryRepo()), "execute")
-				b.terminal(first, "failed", "spawn_error")
-				b.instructions = nil
-				run := b.admitted(first.TaskID, string(first.Stage))
-				job := *b.capacity(contract.Job{StageRunID: run}).Job
-				want(t, job.Attempt, 2)
+				job := repoRetryBeforePrepare(b, repo, "retry-own-checkout")
 				work := string(job.Paths.Workspace)
-				gitPrepare(t, clone, "worktree", "add", "--detach", work, pin)
-				must(t, os.WriteFile(filepath.Join(work, ".faro-owner"), []byte(run), 0600))
-				registration := gitPrepare(t, work, "rev-parse", "--absolute-git-dir")
+				owner := claimCheckoutResidue(t, job)
+				// Holding the original open prevents its inode from being reused.
+				original, err := os.Open(owner)
+				must(t, err)
+				defer func() { must(t, original.Close()) }()
+				before, err := original.Stat()
+				must(t, err)
+				registration := prepareOwnedResidue(t, job, repo, pin)
 				residue := filepath.Join(registration, "interrupted-checkout")
 				must(t, os.WriteFile(residue, []byte("prior Git registration"), 0600))
+				leftover := filepath.Join(work, "leftover.txt")
+				must(t, os.WriteFile(leftover, []byte("untracked residue\n"), 0600))
 				protected := map[string]string{}
 				const branch = "interrupted-checkout"
 				const branchRef = "refs/heads/" + branch
@@ -290,14 +277,22 @@ func TestPrepareRetryReplacesOwnedCheckoutResidue(t *testing.T) {
 				}
 
 				pointPrepareOriginAt(t, repo, next)
-				b.redispatch(run)
+				b.redispatch(job.StageRunID)
 				requireRepoLaunch(b, job)
 				checkWorktreeFiles(t, protected)
 				if mode == "attached-head" {
 					want(t, gitPrepare(t, clone, "rev-parse", branchRef), pin)
 				}
 				checkRepoWorktree(t, work, repo, next)
-				want(t, string(read(t, filepath.Join(work, ".faro-owner"))), string(run))
+				want(t, string(read(t, owner)), string(job.StageRunID))
+				after, err := os.Stat(owner)
+				must(t, err)
+				if !os.SameFile(before, after) {
+					t.Errorf("retry replaced the owner marker at %s", owner)
+				}
+				if _, err := os.Lstat(leftover); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("retry kept untracked residue at %s: lstat returned %v", leftover, err)
+				}
 				if _, err := os.Stat(residue); !errors.Is(err, os.ErrNotExist) {
 					t.Errorf("retry kept its prior checkout registration at %s: stat returned %v", residue, err)
 				}
@@ -307,6 +302,109 @@ func TestPrepareRetryReplacesOwnedCheckoutResidue(t *testing.T) {
 			})
 		})
 	}
+}
+
+// K-52. A stale backlink can name this run's path without belonging to it.
+func TestPrepareRetryPreservesForeignRegistrationAtItsPaths(t *testing.T) {
+	for _, location := range []string{"target", "staging"} {
+		t.Run(location, func(t *testing.T) {
+			repo, pin := initPrepareRepo(t, repoTempRoot)
+			clone := string(repo.Path)
+			next := gitPrepare(t, clone, "rev-parse", "HEAD")
+			trace := tracePrepareGit(t)
+			synctest.Test(t, func(t *testing.T) {
+				b := newLab(t, "none")
+				defer b.close()
+				job := repoRetryBeforePrepare(b, repo, "retry-foreign-registration")
+				work := string(job.Paths.Workspace)
+				at := work
+				if location == "staging" {
+					at = filepath.Join(work, "faro-"+hexID(job))
+				}
+				parked := filepath.Join(t.TempDir(), "parked")
+				must(t, os.MkdirAll(filepath.Dir(at), 0700))
+				parent, err := filepath.EvalSymlinks(filepath.Dir(at))
+				must(t, err)
+				at = filepath.Join(parent, filepath.Base(at))
+				gitPrepare(t, clone, "worktree", "add", "--detach", at, pin)
+				foreign := gitPrepare(t, at, "rev-parse", "--absolute-git-dir")
+				backlink := filepath.Join(foreign, "gitdir")
+				stale := read(t, backlink)
+				want(t, strings.TrimSpace(string(stale)), filepath.Join(at, ".git"))
+				// Let the fixture create a genuine Faro checkout before making
+				// the parked worktree's registration appear stale again.
+				gitPrepare(t, clone, "worktree", "move", at, parked)
+				claimCheckoutResidue(t, job)
+				owned := prepareOwnedResidue(t, job, repo, pin)
+				if owned == foreign {
+					t.Fatal("fixture lost the foreign registration while setting up Faro residue")
+				}
+				files, err := os.ReadDir(string(job.Paths.RunDir))
+				must(t, err)
+				if len(files) == 0 {
+					t.Error("checkout left no registration record in the run directory")
+				}
+				sentinel := filepath.Join(owned, "interrupted-checkout")
+				must(t, os.WriteFile(sentinel, []byte("prior Faro registration"), 0600))
+				must(t, os.Remove(filepath.Join(work, ".git")))
+				must(t, os.WriteFile(backlink, stale, 0600))
+				protected := map[string]string{
+					backlink:                             string(stale),
+					filepath.Join(foreign, "HEAD"):       string(read(t, filepath.Join(foreign, "HEAD"))),
+					filepath.Join(parked, ".git"):        string(read(t, filepath.Join(parked, ".git"))),
+					filepath.Join(parked, "tracked.txt"): string(read(t, filepath.Join(parked, "tracked.txt"))),
+				}
+
+				pointPrepareOriginAt(t, repo, next)
+				b.redispatch(job.StageRunID)
+				b.until("checkout and launch or Prepare failure", func() bool {
+					return b.state(job) == "failed" || b.units.callCounts().starts != 0
+				})
+				checkWorktreeFiles(t, protected)
+				requireRepoLaunch(b, job)
+				checkRepoWorktree(t, work, repo, next)
+				if _, err := os.Lstat(sentinel); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("retry kept Faro's prior registration at %s: lstat returned %v", sentinel, err)
+				}
+				b.finish(job)
+				b.terminal(job, "succeeded", "")
+				checkNoWorktreeRepair(t, trace)
+			})
+		})
+	}
+}
+
+func repoRetryBeforePrepare(b *lab, repo contract.ConfigReposElem, key string) contract.Job {
+	b.t.Helper()
+	b.cfg.Repos[0] = repo
+	b.instructions = func(context.Context, contract.Job) (string, string, error) {
+		return "", "", errors.New("stop Prepare after checkout")
+	}
+	b.bootWithRepoCheckout()
+	first := b.start(b.intakeWithRepos(key, "research.repo", primaryRepo()), "execute")
+	b.terminal(first, "failed", "spawn_error")
+	b.instructions = nil
+	run := b.admitted(first.TaskID, string(first.Stage))
+	job := *b.capacity(contract.Job{StageRunID: run}).Job
+	want(b.t, job.Attempt, 2)
+	return job
+}
+
+func claimCheckoutResidue(t *testing.T, job contract.Job) string {
+	t.Helper()
+	must(t, os.MkdirAll(string(job.Paths.RunDir), 0700))
+	owner := filepath.Join(string(job.Paths.Workspace), ".faro-owner")
+	must(t, os.MkdirAll(filepath.Dir(owner), 0700))
+	must(t, os.WriteFile(owner, []byte(job.StageRunID), 0600))
+	return owner
+}
+
+func prepareOwnedResidue(t *testing.T, job contract.Job, repo contract.ConfigReposElem, pin string) string {
+	t.Helper()
+	// A separate checkout instance leaves the same on-disk evidence as an
+	// interrupted Prepare, without dispatching the retry or publishing job.json.
+	must(t, worker.RepoCheckout(0)(t.Context(), job, worker.Pins{repo.ID: contract.GitSHA(pin)}))
+	return gitPrepare(t, string(job.Paths.Workspace), "rev-parse", "--absolute-git-dir")
 }
 
 func checkNoWorktreeRepair(t *testing.T, trace string) {

@@ -30,6 +30,7 @@ func tracePrepareGit(t *testing.T) string {
 	must(t, os.WriteFile(filepath.Join(dir, "git"), []byte(`#!/bin/sh
 args=$(printf '\t%s' "$@")
 printf 'call\t%s%s\n' "$PWD" "$args" >> "$FARO_TEST_GIT_TRACE" || exit 1
+lookup=
 for arg do
     case "$arg" in
         fetch)
@@ -38,13 +39,18 @@ for arg do
             fi
             break
             ;;
-        refs/remotes/origin/main|refs/remotes/origin/main:*|refs/remotes/origin/main^*|origin/main|origin/main:*|origin/main^*)
-            printf 'ref\t%s\n' "$PWD" >> "$FARO_TEST_GIT_TRACE" || exit 1
+        show-ref|rev-parse) lookup=yes ;;
+        --exists) lookup= ;;
+        refs/remotes/origin/main|refs/remotes/origin/main:*|refs/remotes/origin/main^*|refs/faro/pin/*)
+            [ "$lookup" = yes ] || continue
+            ref=${arg%%[:^]*}
+            printf 'ref\t%s\t%s\n' "$PWD" "$ref" >> "$FARO_TEST_GIT_TRACE" || exit 1
             move=.git/faro-test-next-ref
             if [ -f "$move" ]; then
                 "$FARO_TEST_REAL_GIT" "$@" > "$move.out" || exit $?
                 next=$(cat "$move") || exit 1
-                "$FARO_TEST_REAL_GIT" update-ref refs/remotes/origin/main "$next" || exit $?
+                "$FARO_TEST_REAL_GIT" update-ref "$ref" "$next" || exit $?
+                printf 'moved\t%s\t%s\n' "$PWD" "$next" >> "$FARO_TEST_GIT_TRACE" || exit 1
                 cat "$move.out" || exit 1
                 exec rm "$move" "$move.out"
             fi
@@ -55,6 +61,18 @@ done
 exec "$FARO_TEST_REAL_GIT" "$@"
 `), 0700))
 	return trace
+}
+
+func checkMovedRepoPin(t *testing.T, trace string, repo contract.ConfigReposElem, next string) {
+	t.Helper()
+	log := "\n" + string(read(t, trace))
+	clone := string(repo.Path)
+	if count := strings.Count(log, "\nref\t"+clone+"\t"); count != 1 {
+		t.Errorf("Prepare resolved %s's pin %d times, want 1", repo.ID, count)
+	}
+	if !strings.Contains(log, "\nmoved\t"+clone+"\t"+next+"\n") {
+		t.Errorf("fixture did not move %s's fetched ref to %s after the lookup", repo.ID, next)
+	}
 }
 
 func checkOversizedContractGitCalls(t *testing.T, trace, clone, blob, object string) {

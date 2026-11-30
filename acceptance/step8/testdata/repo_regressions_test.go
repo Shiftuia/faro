@@ -23,7 +23,7 @@ func TestDaemonPassesPinnedSHAToCheckout(t *testing.T) {
 	repo, pin := initPrepareRepo(t, repoTempRoot)
 	newHead := gitPrepare(t, string(repo.Path), "rev-parse", "HEAD")
 	moveRepoRefOnLookup(t, repo, newHead)
-	tracePrepareGit(t)
+	trace := tracePrepareGit(t)
 	synctest.Test(t, func(t *testing.T) {
 		b := newLab(t, "none")
 		defer b.close()
@@ -41,7 +41,7 @@ func TestDaemonPassesPinnedSHAToCheckout(t *testing.T) {
 		bootRepoDaemon(b, deps)
 		j := daemonJob(b, task, "execute", 1)
 		process := b.invocation(j)
-		want(t, gitPrepare(t, string(repo.Path), "rev-parse", "refs/remotes/origin/main"), newHead)
+		checkMovedRepoPin(t, trace, repo, newHead)
 		var pins repoPins
 		select {
 		case pins = <-calls:
@@ -75,7 +75,6 @@ func TestDaemonFetchesBeforePinningRepo(t *testing.T) {
 		bootRepoDaemon(b, repoDaemonPorts(b))
 		j := daemonJob(b, task, "execute", 1)
 		process := b.invocation(j)
-		want(t, gitPrepare(t, string(repo.Path), "rev-parse", "refs/remotes/origin/main"), fresh)
 		want(t, gitPrepare(t, string(j.Paths.Workspace), "rev-parse", "HEAD"), fresh)
 		want(t, string(read(t, filepath.Join(string(j.Paths.Workspace), "tracked.txt"))), freshContents)
 		want(t, filepath.Dir(process.input.Env["TMPDIR"]), filepath.Join(string(j.Paths.TempRoot), freshRoot))
@@ -120,7 +119,6 @@ func TestDaemonFetchUpdatesOnlyItsDestination(t *testing.T) {
 					t.Fatalf("Prepare did not launch with a custom fetch mapping: state=%s, failure=%s", b.state(j),
 						scalar[string](t, b.peer, "SELECT coalesce(failure_class,'') FROM stage_runs WHERE id=?", j.StageRunID))
 				}
-				want(t, gitPrepare(t, clone, "rev-parse", "refs/remotes/origin/main"), fresh)
 				work := string(j.Paths.Workspace)
 				want(t, gitPrepare(t, work, "rev-parse", "HEAD"), fresh)
 				want(t, string(read(t, filepath.Join(work, "tracked.txt"))), contents)
@@ -174,7 +172,7 @@ AND e.kind='stage_run.ended'), '')`, task)
 		if call, ok := strings.CutPrefix(line, "call\t"+clone+"\t"); ok {
 			fetched = fetched || slices.Contains(strings.Split(call, "\t"), "fetch")
 		}
-		pinned = pinned || line == "ref\t"+clone
+		pinned = pinned || strings.HasPrefix(line, "ref\t"+clone+"\t")
 	}
 	if !fetched || pinned || b.units.callCounts().starts != 0 {
 		t.Errorf("blocked fetch must fail before pinning and launch: fetch=%t, pin=%t, launches=%d",
