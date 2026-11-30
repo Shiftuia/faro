@@ -884,7 +884,8 @@ func buildAgentSession(s State, run contract.StageRunRecord, ids IDSource) contr
 }
 
 func buildAgentInputs(s State, rIdx int) contract.AgentSpecInputs {
-	var inputs contract.AgentSpecInputs
+	// The worker reads no database, so the job carries what led to this task.
+	inputs := contract.AgentSpecInputs{Escalation: cloneEscalation(s.Task.Record.Spec.Escalation)}
 	cur := s.Runs[rIdx].Record
 	if rIdx > 0 {
 		prev := s.Runs[rIdx-1].Record

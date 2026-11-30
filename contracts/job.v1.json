@@ -364,6 +364,17 @@
                   "type": "null"
                 }
               ]
+            },
+            "escalation": {
+              "anyOf": [
+                {
+                  "$ref": "task-spec.v1.json#/$defs/escalation"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The task's spec.escalation: why its parent escalated and the result that led there. Absent or null for a task no escalation created."
             }
           }
         }
