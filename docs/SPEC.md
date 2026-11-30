@@ -6,7 +6,7 @@ The single description of the desired system. Ids `INV-n`, `FR-n`, `NFR-n` and s
 
 Faro is the deterministic executor for Dima's AI-agent work (v2 of `shuffler`, which stays frozen). It owns its task store in SQLite, runs typed work items through declared stage graphs on subscription CLIs, and takes the capacity of every stage run from a resource broker behind its own port.
 
-- **Ф3 exit gate:** 10 real `research` tasks executed end to end (execute → vault delivery to `second-brain`), visible in Faro's read-only UI embedded in HQ (ADR 0022, after step 12), after the integrated kill-matrix rerun (step 14) passes every release-gate and recovery scenario.
+- **Ф3 exit gate:** 3 real `research` tasks (one restarted mid-run) run end to end (execute → vault delivery), visible in the read-only HQ "Faro" tab (ADR 0022, after step 12), after the integrated kill-matrix rerun (step 14) passes every release-gate and recovery scenario.
 - **Non-goals:** multi-tenancy; cloud sandboxes; speculative merge pipelines; a workflow-engine UI or hand-moved board; free or OpenRouter models for real work; preemption and GPU yield; EASY backfill; weighted-random routing; a unified session format before the raw corpus exists; designing a phase's schemas before it starts.
 
 Terms:
