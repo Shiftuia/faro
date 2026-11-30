@@ -9,6 +9,31 @@ import (
 	"github.com/Shiftuia/faro/worker"
 )
 
+// AC-6, INV-9. A unit can exit before the worker ever sees it live.
+// Its owed start, end, successor and command closure commit together.
+func TestFastExitCommitsStartedWithCompletion(t *testing.T) {
+	scenario(t, "hostres", func(b *lab) {
+		t := b.t
+		b.units.setBadProbe(true)
+		j := b.start(b.intake("fast-exit"), "execute")
+		commits := b.watchCommits(j)
+		b.finish(j)
+		b.waitInactive(j)
+		_ = read(t, b.file(j, "result.json"))
+		want(t, b.state(j), "starting")
+		want(t, b.countEvent(j, "stage_run.started"), 0)
+		b.noEnd(j)
+
+		b.units.setBadProbe(false)
+		b.terminal(j, "succeeded", "")
+		b.hasResult(j)
+		want(t, b.started(j, false, false, 1).BrokerRef != nil, true)
+		want(t, b.attempts(j, "start_job"), 1)
+		want(t, b.process.count(), 1)
+		commits.require(t, "stage_run.started", "stage_run.ended", "stage_run.created", "start_job:done")
+	})
+}
+
 // G-2d, L-3. An invalid on-disk result cannot outrank the recorded stop.
 // Exercise a wrong contract, an invalid body, and an invalid result envelope.
 func TestCollectedResultMustFitStageBeforeStopPrecedence(t *testing.T) {

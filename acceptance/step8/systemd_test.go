@@ -150,6 +150,7 @@ type unitFake struct {
 	startMode   string
 	badProbe    bool
 	lateJob     bool
+	beforeStop  func(context.Context, string) error
 	counts      unitCallCounts
 }
 
@@ -333,13 +334,23 @@ func (s *unitFake) CancelJob(_ context.Context, job int) error {
 	return errors.New("job not found")
 }
 
-func (s *unitFake) StopUnit(_ context.Context, name string) error {
+func (s *unitFake) StopUnit(ctx context.Context, name string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	beforeStop := s.beforeStop
 	if u := s.units[name]; u != nil {
 		u.stopping++
 	}
+	s.mu.Unlock()
+	if beforeStop != nil {
+		return beforeStop(ctx, name)
+	}
 	return nil
+}
+
+func (s *unitFake) setBeforeStop(hook func(context.Context, string) error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.beforeStop = hook
 }
 
 func (s *unitFake) live(name string) bool {

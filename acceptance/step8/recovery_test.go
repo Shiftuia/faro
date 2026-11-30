@@ -8,6 +8,77 @@ import (
 	"github.com/Shiftuia/faro/contract/decode"
 )
 
+// AC-2, G-1h. The replacement resolves the persisted request under the
+// original identity. Only a definitive absence permits one new submit.
+func TestRestartPreservesAmbiguousBrokerRequestIdentity(t *testing.T) {
+	for _, mode := range []string{"ended-reservation", "never-received"} {
+		t.Run(mode, func(t *testing.T) {
+			scenario(t, "hostres", func(b *lab) {
+				t := b.t
+				server := b.server
+				server.loseReplies = true
+				server.neverReceive = mode == "never-received"
+				j := b.start(b.intake("restart-ambiguous-submit"), "execute")
+				key := b.waitLostSubmit(j)
+				old := server.submissions()[0]
+				want(t, old.request, key)
+				want(t, b.state(j), "starting")
+				b.noPayload(j)
+				b.shutdown()
+				_, before := server.requestHistory()
+
+				server.expireSessions()
+				server.endAll("expired", "session_expired")
+				server.loseReplies = false
+				b.boot()
+				b.until("replacement lookup using the original session and request", func() bool {
+					_, lookups := server.requestHistory()
+					for _, lookup := range lookups[len(before):] {
+						if lookup.session == old.session && lookup.request == key {
+							return true
+						}
+					}
+					return false
+				})
+				if mode == "ended-reservation" {
+					b.until("capacity-loss stop", func() bool { return b.state(j) == "stopping" })
+					b.stopping(j, "capacity_lost")
+					stop := b.stop(j)
+					b.terminal(j, "failed", "capacity_lost")
+					b.settled(j, "expired")
+					want(t, b.started(j, true, false, 1).BrokerRef != nil, true)
+					want(t, b.terminalCommand(j), stop.ID)
+					b.retry(j, stop.ID)
+					b.oldLookup(j, old)
+				} else {
+					b.until("grant under a replacement session", func() bool {
+						capacity := b.capacity(j).Capacity
+						return capacity != nil && capacity.Status == contract.BrokerStatusHeld
+					})
+					b.redispatch(j.StageRunID)
+					b.terminal(j, "failed", "lost")
+					b.settled(j, "released")
+					want(t, b.started(j, true, false, 2).BrokerRef != nil, true)
+					b.retry(j, contract.UUID(key))
+					want(t, server.leaseCount(), 1)
+					fresh := 0
+					for _, submit := range server.submissions() {
+						if submit.session != old.session {
+							fresh++
+							want(t, submit.request, key)
+							want(t, submit.body, old.body)
+						}
+					}
+					want(t, fresh, 1)
+				}
+				b.quiescencePrecedesEnd(j)
+				want(t, b.units.callCounts().starts, 0)
+				b.noPayload(j)
+			})
+		})
+	}
+}
+
 func (b *lab) file(j contract.Job, name string) string {
 	return filepath.Join(string(j.Paths.RunDir), name)
 }

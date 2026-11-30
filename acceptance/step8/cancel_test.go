@@ -255,12 +255,15 @@ func TestCancelConfirmedUnit(t *testing.T) {
 	}
 }
 
-// G-2e, G-2e2, G-2e3. Expired credentials retain read authority over
+// G-2e, G-2e2, G-2e3, G-2e4. Expired credentials retain read authority over
 // the original reservation until every dependent request is resolved.
 func TestCancelBeforeStartedAfterExpiry(t *testing.T) {
-	for _, name := range []string{"observed", "lost-reply", "never-received", "two-intents"} {
+	for _, name := range []string{"observed", "lost-reply", "never-received", "two-intents", "two-intents-across-restart"} {
 		t.Run(name, func(t *testing.T) {
 			scenario(t, "hostres", func(b *lab) {
+				t := b.t
+				restarted := name == "two-intents-across-restart"
+				twoIntents := name == "two-intents" || restarted
 				b.server.initial = "queued"
 				b.server.loseReplies = name != "observed"
 				b.server.neverReceive = name == "never-received"
@@ -271,23 +274,32 @@ func TestCancelBeforeStartedAfterExpiry(t *testing.T) {
 					b.until("observed queue", func() bool { return b.capacity(j).Capacity != nil })
 				}
 				var second contract.Job
-				if name == "two-intents" {
+				var secondKey string
+				if twoIntents {
 					second = b.start(b.intake("second-expired-cancel"), "execute")
-					b.server.setHoldLookup(b.waitLostSubmit(second))
+					secondKey = b.waitLostSubmit(second)
+					b.server.setHoldLookup(secondKey)
 					b.cancel(second.TaskID)
 				}
 				b.cancel(j.TaskID)
+				if restarted {
+					b.shutdown()
+				}
 				b.server.expireSessions()
 				b.server.endAll("expired", "session_expired")
 				b.server.mu.Lock()
 				b.server.loseReplies = false
 				b.server.mu.Unlock()
+				if restarted {
+					b.boot()
+				}
 				if name == "observed" {
 					b.settled(j, "expired")
 				}
 				b.stop(j)
-				if name == "two-intents" {
-					b.stop(second)
+				var secondStop contract.CommandRecord
+				if twoIntents {
+					secondStop = b.stop(second)
 				}
 				b.cancelled(j, "stopped", "", 1)
 				start := b.started(j, true, false, 1)
@@ -300,12 +312,31 @@ func TestCancelBeforeStartedAfterExpiry(t *testing.T) {
 				} else {
 					want(t, len(b.server.submissions()), 1)
 				}
-				if name == "two-intents" {
+				if twoIntents {
 					b.noEnd(second)
 					want(t, b.retains(original.session), true)
+					attempt := 1
+					if restarted {
+						b.shutdown()
+						_, before := b.server.requestHistory()
+						b.boot()
+						want(t, b.stop(second).ID, secondStop.ID)
+						attempt = 2
+						b.until("unresolved request still looked up using its original session after restart", func() bool {
+							_, lookups := b.server.requestHistory()
+							for _, lookup := range lookups[len(before):] {
+								if lookup.request == secondKey && lookup.session == original.session {
+									return true
+								}
+							}
+							return false
+						})
+						b.noEnd(second)
+						want(t, b.retains(original.session), true)
+					}
 					b.server.setHoldLookup("")
 					b.cancelled(second, "stopped", "", 1)
-					want(t, b.started(second, true, false, 1).BrokerRef != nil, true)
+					want(t, b.started(second, true, false, attempt).BrokerRef != nil, true)
 					b.settled(second, "expired")
 					b.oldLookup(second, original)
 				}

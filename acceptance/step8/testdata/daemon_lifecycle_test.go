@@ -47,7 +47,20 @@ func TestDaemonCompositionCollectsResultOnStartup(t *testing.T) {
 				b.shutdown()
 
 				systemd.restart(j, starting)
+				b.units.setBeforeStop(func(ctx context.Context, name string) error {
+					if name == unitName(j) {
+						if b.countEvent(j, "stage_run.ended") == 0 {
+							t.Error("StopUnit was called before the pre-crash result was collected")
+						}
+						<-ctx.Done()
+						return ctx.Err()
+					}
+					return nil
+				})
 				boot()
+				b.until("complete pre-crash result to commit while StopUnit cannot return", func() bool {
+					return b.countEvent(j, "stage_run.ended") != 0
+				})
 				b.terminal(j, "succeeded", "")
 				b.hasResult(j)
 				b.settled(j, "released")
@@ -75,7 +88,7 @@ func TestDaemonCompositionCollectsResultOnStartup(t *testing.T) {
 // takes the crash-only path. A stop request alone does not prove quiescence.
 // INV-13
 func TestDaemonCompositionStopsAndRetriesOnStartup(t *testing.T) {
-	for _, mode := range []string{"live-no-result", "live-partial-result", "live-before-started", "prepared-before-submission", "absent", "invalid-result"} {
+	for _, mode := range []string{"live-no-result", "live-partial-result", "live-before-started", "prepared-before-submission", "absent", "invalid-result", "result-in-restart-grace"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				b, systemd, boot, task := daemonLab(t)
@@ -128,7 +141,7 @@ func TestDaemonCompositionStopsAndRetriesOnStartup(t *testing.T) {
 				want(t, live, !prepared && mode != "absent" && mode != "invalid-result")
 				b.shutdown()
 
-				systemd.restart(j, mode == "live-no-result")
+				systemd.restart(j, mode == "live-no-result" || mode == "result-in-restart-grace")
 				commits := b.watchCommits(j)
 				b.server.setBeforeRelease(func() {
 					if got := b.countEvent(j, "stage_run.unit_quiesced"); got != 1 {
@@ -145,7 +158,12 @@ func TestDaemonCompositionStopsAndRetriesOnStartup(t *testing.T) {
 					want(t, b.server.releaseCount(), 0)
 					b.noEnd(j)
 					want(t, scalar[int](t, b.peer, "SELECT count(*) FROM stage_runs WHERE task_id=?", task), 1)
-					b.interrupt(j)
+					if mode == "result-in-restart-grace" {
+						b.finish(j)
+						b.waitInactive(j)
+					} else {
+						b.interrupt(j)
+					}
 				}
 
 				b.terminal(j, "failed", "lost")
@@ -169,6 +187,10 @@ FROM events WHERE stage_run_id=? AND kind='stage_run.ended'`, j.StageRunID), "da
 				want(t, errors.Is(err, os.ErrNotExist), true)
 				want(t, string(read(t, workspaceFile)), evidence)
 				want(t, string(read(t, b.file(j, "job.json"))), string(jobFile))
+				if mode == "result-in-restart-grace" {
+					result := example[contract.EventRecord](t, "event.stage-run-ended-succeeded").Payload["result"]
+					equalJSON(t, read(t, b.file(j, "result.json")), encode(t, result))
+				}
 				starts := 2
 				if prepared {
 					starts = 1
@@ -179,6 +201,82 @@ FROM events WHERE stage_run_id=? AND kind='stage_run.ended'`, j.StageRunID), "da
 			})
 		})
 	}
+}
+
+// AC-3, AC-4, G-2c. Cancel commits before the daemon dies and before its
+// stop is claimed. Startup dispatches that stop without listing jobs.
+func TestDaemonCompositionRestartsAfterCancelCommit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b, systemd, boot, task := daemonLab(t)
+		defer b.close()
+		b.server.initial = "queued"
+		boot()
+		j := daemonJob(b, task, "execute", 1)
+		b.until("queued reservation", func() bool { return b.capacity(j).Capacity != nil })
+		want(t, b.attempts(j, "start_job"), 1)
+		b.cancel(task)
+		b.stopping(j, "cancel")
+		want(t, b.attempts(j, "stop_job"), 0)
+		stop := scalar[contract.UUID](t, b.peer, "SELECT id FROM outbox WHERE stage_run_id=? AND kind='stop_job'", j.StageRunID)
+		b.shutdown()
+
+		systemd.restart(j, true)
+		b.checkReleaseAfterQuiescence(j)
+		boot()
+		b.until("startup stop to complete with job listing unavailable", func() bool {
+			return systemd.failedJobLists() != 0 || b.countEvent(j, "stage_run.ended") != 0
+		})
+		want(t, systemd.failedJobLists(), 0)
+		b.cancelled(j, "stopped", "", 1)
+		b.quiescencePrecedesEnd(j)
+		b.settled(j, "cancelled")
+		want(t, b.terminalCommand(j), stop)
+		want(t, b.attempts(j, "stop_job"), 1)
+		want(t, b.attempts(j, "start_job"), 1)
+		want(t, b.commandState(j, "start_job"), "cancelled")
+		want(t, b.commandState(j, "stop_job"), "done")
+		want(t, b.units.callCounts().starts, 0)
+		want(t, b.server.releaseCount(), 1)
+		b.noPayload(j)
+	})
+}
+
+// AC-4, AC-5, L-2. Crash after the loss stop sent SIGTERM. The same stop
+// owns the outcome once the replacement daemon confirms inactivity.
+func TestDaemonCompositionRestartsAfterSIGTERM(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b, systemd, boot, task := daemonLab(t)
+		defer b.close()
+		boot()
+		j := daemonJob(b, task, "execute", 1)
+		b.started(j, false, true, 1)
+		b.server.endAll("revoked", "operator_revoke")
+		b.until("SIGTERM from the old daemon", func() bool { return b.units.stopped(j) })
+		b.stopping(j, "capacity_lost")
+		want(t, b.attempts(j, "stop_job"), 1)
+		stop := scalar[contract.UUID](t, b.peer, "SELECT id FROM outbox WHERE stage_run_id=? AND kind='stop_job'", j.StageRunID)
+		want(t, b.units.live(unitName(j)), true)
+		b.noEnd(j)
+		want(t, scalar[int](t, b.peer, "SELECT count(*) FROM stage_runs WHERE task_id=?", task), 1)
+		b.shutdown()
+		b.interrupt(j)
+		b.waitInactive(j)
+
+		systemd.restart(j, true)
+		boot()
+		b.terminal(j, "failed", "capacity_lost")
+		b.quiescencePrecedesEnd(j)
+		b.settled(j, "revoked")
+		b.retry(j, stop)
+		want(t, systemd.failedJobLists(), 0)
+		want(t, b.terminalCommand(j), stop)
+		want(t, b.attempts(j, "stop_job"), 2)
+		want(t, b.attempts(j, "start_job"), 1)
+		want(t, b.commandState(j, "start_job"), "cancelled")
+		want(t, b.countEvent(j, "stage_run.started"), 1)
+		want(t, b.server.releaseCount(), 0)
+		want(t, b.units.callCounts().maxLive, 1)
+	})
 }
 
 func daemonLab(t *testing.T) (*lab, *restartSystemd, func(), contract.UUID) {
@@ -230,6 +328,7 @@ type restartSystemd struct {
 	*unitFake
 	original     string
 	listDown     bool
+	failedLists  int
 	beforeSubmit chan struct{}
 }
 
@@ -239,11 +338,21 @@ func (s *restartSystemd) restart(j contract.Job, listDown bool) {
 	s.badProbe = false
 	s.beforeSubmit = nil
 	s.original, s.listDown = unitName(j), listDown
+	s.failedLists = 0
+}
+
+func (s *restartSystemd) failedJobLists() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.failedLists
 }
 
 func (s *restartSystemd) ListJobs(ctx context.Context) ([]worker.UnitJob, error) {
 	s.mu.Lock()
 	down := s.listDown
+	if down {
+		s.failedLists++
+	}
 	s.mu.Unlock()
 	if down {
 		return nil, errors.New("job listing is unavailable during startup")

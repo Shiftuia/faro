@@ -134,6 +134,60 @@ func checkReportShape(t *testing.T, report contract.EventRecord, kind string) {
 	must(t, err)
 }
 
+// AC-1, G-1g. A rejected started report leaves an audit row but does not
+// record the transition. The replacement still owes a start at collection.
+func TestPreviouslyRejectedStartedDoesNotCountAsApplied(t *testing.T) {
+	scenario(t, "hostres", func(b *lab) {
+		t := b.t
+		b.holdStarted = true
+		j := b.start(b.intake("rejected-started"), "execute")
+		var start contract.EventRecord
+		b.until("first started report held outside the writer", func() bool {
+			select {
+			case start = <-b.startedSeen:
+				return true
+			default:
+				return false
+			}
+		})
+		bad := start
+		bad.Payload = parse[object](t, encode(t, start.Payload))
+		bad.Payload["broker_ref"] = object{"other": true}
+		checkReportShape(t, bad, "stage_run_started")
+		must(t, b.e.Submit(t.Context(), bad))
+		want(t, scalar[int](t, b.peer, `SELECT count(*) FROM events s JOIN events r
+ON r.causation_kind='event' AND r.causation_id=s.id AND r.kind='event.rejected'
+WHERE s.stage_run_id=? AND s.kind='stage_run.started' AND s.causation_id=? AND s.causation_attempt=1
+AND json_extract(r.payload_json,'$.reason_code')='invalid_transition'`, j.StageRunID, *start.CausationID), 1)
+		if err := b.e.Submit(t.Context(), bad); err == nil {
+			t.Error("replaying the rejected started returned success")
+		}
+		want(t, scalar[bool](t, b.peer, "SELECT started_at IS NULL FROM stage_runs WHERE id=?", j.StageRunID), true)
+		want(t, b.state(j), "starting")
+		b.finish(j)
+		b.waitInactive(j)
+		b.noEnd(j)
+		b.shutdown()
+
+		b.holdStarted = false
+		b.boot()
+		b.redispatch(j.StageRunID)
+		b.terminal(j, "succeeded", "")
+		b.hasResult(j)
+		b.settled(j, "released")
+		want(t, scalar[int](t, b.peer, `SELECT count(*) FROM events s JOIN stage_runs r ON r.id=s.stage_run_id
+WHERE s.stage_run_id=? AND s.kind='stage_run.started' AND s.causation_id=? AND s.causation_attempt=2
+AND r.started_at=s.ts AND json_type(s.payload_json,'$.broker_ref')='object'
+AND NOT EXISTS (SELECT 1 FROM events x WHERE x.kind='event.rejected' AND x.causation_kind='event' AND x.causation_id=s.id)`,
+			j.StageRunID, *start.CausationID), 1)
+		want(t, b.countEvent(j, "stage_run.started"), 2)
+		want(t, b.terminalCommand(j), *start.CausationID)
+		want(t, b.attempts(j, "start_job"), 2)
+		want(t, b.units.callCounts().starts, 1)
+		want(t, b.process.count(), 1)
+	})
+}
+
 // AC-6, X-30. End is committed and the original command is closed before
 // the daemon dies. Startup must regenerate the manifest from the committed run.
 func TestStartupRepairsTerminalManifest(t *testing.T) {
