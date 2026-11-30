@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -41,12 +42,30 @@ type peer struct {
 	err error
 }
 
-// listenUnix binds the configured socket with mode 0600. A socket nobody listens
-// on is replaced; one with a live listener, or anything that is not a socket, is
-// left as it is and refuses the start.
-func listenUnix(path string) (*net.UnixListener, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("create socket directory: %w", err)
+// unixSocket is a bound Unix listener whose pathname Faro removes itself: the
+// automatic unlink of Go would remove whatever file has replaced the socket.
+type unixSocket struct {
+	*net.UnixListener
+	path string
+	info fs.FileInfo
+}
+
+// remove unlinks the pathname only while it still names the socket this listener
+// bound.
+func (s *unixSocket) remove() {
+	now, err := os.Lstat(s.path)
+	if err == nil && os.SameFile(s.info, now) {
+		_ = os.Remove(s.path)
+	}
+}
+
+// listenUnix binds the configured socket with mode 0600 in a private directory.
+// A socket nobody listens on is replaced; one with a live listener, or anything
+// that is not a socket, is left as it is and refuses the start. The caller holds
+// the exclusion for the pathname.
+func listenUnix(path string) (*unixSocket, error) {
+	if err := requirePrivateDir(filepath.Dir(path)); err != nil {
+		return nil, err
 	}
 	info, err := os.Lstat(path)
 	switch {
@@ -75,11 +94,17 @@ func listenUnix(path string) (*net.UnixListener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listen on %s: %w", path, err)
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
+	l.SetUnlinkOnClose(false)
+	bound := &unixSocket{UnixListener: l, path: path}
+	if bound.info, err = os.Lstat(path); err == nil {
+		err = os.Chmod(path, 0o600)
+	}
+	if err != nil {
 		_ = l.Close()
+		bound.remove()
 		return nil, fmt.Errorf("socket mode of %s: %w", path, err)
 	}
-	return l, nil
+	return bound, nil
 }
 
 // unixServer serves handler to the socket's peers: a peer of the daemon's own
@@ -129,10 +154,12 @@ func routes(read, write http.Handler) http.Handler {
 type bound struct {
 	server   *http.Server
 	listener net.Listener
+	socket   *unixSocket
 }
 
-// serveBound runs every server until ctx ends or one fails, then stops them all
-// and closes their listeners.
+// serveBound runs every server until ctx ends or one fails, then stops admission
+// on all of them together and lets admitted requests finish within one shared
+// grace period.
 func serveBound(ctx context.Context, servers []bound) error {
 	failed := make(chan error, len(servers))
 	for _, s := range servers {
@@ -145,11 +172,18 @@ func serveBound(ctx context.Context, servers []bound) error {
 	}
 	grace, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace)
 	defer cancel()
+	var stopping sync.WaitGroup
 	for _, s := range servers {
-		if err := s.server.Shutdown(grace); err != nil {
-			_ = s.server.Close()
-		}
+		stopping.Go(func() {
+			if err := s.server.Shutdown(grace); err != nil {
+				_ = s.server.Close()
+			}
+			if s.socket != nil {
+				s.socket.remove()
+			}
+		})
 	}
+	stopping.Wait()
 	if failure != nil && !errors.Is(failure, http.ErrServerClosed) {
 		return failure
 	}
@@ -160,5 +194,8 @@ func serveBound(ctx context.Context, servers []bound) error {
 func closeAll(servers []bound) {
 	for _, s := range servers {
 		_ = s.listener.Close()
+		if s.socket != nil {
+			s.socket.remove()
+		}
 	}
 }

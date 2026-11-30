@@ -37,6 +37,13 @@ func LoadWithTypes(path string) (contract.Config, []WorkType, error) {
 	if err != nil {
 		return contract.Config{}, nil, fmt.Errorf("config: read %s: %w", path, err)
 	}
+	return LoadDataWithTypes(path, data)
+}
+
+// LoadDataWithTypes is LoadWithTypes over bytes the caller already read, so one
+// snapshot of the file can serve every decision about it. The path only names the
+// file in diagnostics.
+func LoadDataWithTypes(path string, data []byte) (contract.Config, []WorkType, error) {
 	if len(data) > decode.DefaultMaxMessageBytes {
 		return contract.Config{}, nil, fmt.Errorf("config: %s exceeds %d bytes", path, decode.DefaultMaxMessageBytes)
 	}

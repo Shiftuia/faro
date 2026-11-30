@@ -43,6 +43,10 @@ func runDaemon(
 	deps worker.Dependencies,
 	open ...serving,
 ) error {
+	if _, stub := deps.Systemd.(unbuilt); stub {
+		// No unit can run, so nothing may be scheduled, given capacity or dispatched.
+		return runAPI(ctx, db, cfg, skillsCommit, deps.Now, open)
+	}
 	capacity := &port{broker.Local(cfg.Broker)}
 	writer := engine.NewWithBroker(db, cfg, skillsCommit, deps.Now, nil, capacity)
 	loops := []loop{writer.Run}
@@ -60,16 +64,10 @@ func runDaemon(
 	default:
 		return errors.New("faro: unknown broker " + string(cfg.Broker))
 	}
-	// Recovery comes before anything is scheduled, dispatched or served.
+	// Recovery comes before anything is scheduled, dispatched or served, and the
+	// worker's own read of ended runs before a listener is bound.
 	if err := writer.Startup(ctx); err != nil {
 		return err
-	}
-	for _, bind := range open {
-		listeners, err := bind(ctx, writer)
-		if err != nil {
-			return err
-		}
-		loops = append(loops, listeners)
 	}
 	deps.State = writer
 	deps.GitTimeout = time.Duration(cfg.Timeouts.GitS) * time.Second
@@ -85,10 +83,44 @@ func runDaemon(
 	if err := jobs.Startup(ctx); err != nil {
 		return err
 	}
+	for _, bind := range open {
+		listeners, err := bind(ctx, writer)
+		if err != nil {
+			return err
+		}
+		loops = append(loops, listeners)
+	}
 	runner := dispatch.NewRunner(jobs.Handle)
 	loops = append(loops, func(ctx context.Context) error {
 		return runner.Serve(ctx, db, writer.ClaimCommandAttempt, deps.Now)
 	})
+	return together(ctx, loops)
+}
+
+// runAPI is the daemon while the worker's service manager is the unbuilt stub: the
+// writer recovers interrupted dispatches, the API takes intake and answers reads,
+// and nothing is scheduled, given capacity or dispatched, so a submitted task
+// waits in the queue instead of entering a stage no unit can run.
+func runAPI(
+	ctx context.Context,
+	db *sql.DB,
+	cfg contract.Config,
+	skillsCommit contract.GitSHA,
+	now func() time.Time,
+	open []serving,
+) error {
+	writer := engine.New(db, cfg, skillsCommit, now, nil)
+	if err := writer.Startup(ctx); err != nil {
+		return err
+	}
+	loops := make([]loop, 0, len(open))
+	for _, bind := range open {
+		serve, err := bind(ctx, writer)
+		if err != nil {
+			return err
+		}
+		loops = append(loops, serve)
+	}
 	return together(ctx, loops)
 }
 

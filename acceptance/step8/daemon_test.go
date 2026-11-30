@@ -42,6 +42,14 @@ func TestProductionEntrypointRunsWorkerLifecycle(t *testing.T) {
 	t.Run("lifecycle", func(t *testing.T) { runDaemonOverlay(t, root, dir, "TestDaemonComposition") })
 }
 
+// K-63. Run the worker recovery fault through the daemon composition.
+func TestDaemonWorkerRecoveryPrecedesBind(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	must(t, err)
+	runDaemonOverlay(t, root, filepath.Join(root, "cmd", "faro"), "TestWorkerRecoveryPrecedesBind",
+		"testdata/daemon_recovery_test.go")
+}
+
 // K-26. Supply the fake host ports and leave repo checkout to the daemon's
 // production composition. Run it in a child so a missing port cannot abort
 // the rest of the suite.

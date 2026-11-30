@@ -27,7 +27,7 @@ The rules are in `docs/SPEC.md` ("Worker, systemd and run files", "Recovery summ
 | `cmd/faro/payload.go` | `faro worker exec <run dir>`: the payload composed over the Claude runner and core's result rules |
 | `adapters/claude` | the `Process` port for the Claude CLI: `claude.go` (refusals, argv, environment, handle), `process.go` (watchdogs, process group), `stream.go`, `classify.go`, `cost.go`, `transcript.go` |
 
-Ports without a real implementation yet: `Systemd`, `Instructions` (`docs/status.md`), so `cmd/faro serve` accepts only the broker `none`, which admits no run. `runDaemon` fills a missing `Checkout` with `RepoCheckout`. From the module the worker imports only `broker`, `contract` and `contract/decode`; `State` is satisfied by the engine.
+Ports without a real implementation yet: `Systemd`, `Instructions` (`docs/status.md`), so `cmd/faro serve` accepts only the broker `none`. With the stub service manager `runDaemon` runs `runAPI`: startup recovery and the API only, no scheduler, capacity pass or dispatch, so no run is ever created. The full composition runs once real ports are injected (broker `none` itself still grants capacity at once). `runDaemon` fills a missing `Checkout` with `RepoCheckout`. From the module the worker imports only `broker`, `contract` and `contract/decode`; `State` is satisfied by the engine.
 
 ## Rules that are easy to break
 - The worker never requests, observes or releases capacity. It reads `State.BrokerRun`, starts only a run observed `held`, and gets the unit from `broker.Launcher`. The engine's pass releases.

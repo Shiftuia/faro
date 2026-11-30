@@ -81,7 +81,7 @@ JSON Schema draft 2020-12, Ф3 only: 15 faro schema files, `contracts/api.v1.yam
 - **Versioning.** Within `v1` only additive changes: a new optional input field (its reader ships before any writer sends it), a new response field, a new `$def`. An unknown input field is an error. A new enum value lands in one commit with the generated types, the migration that widens its `CHECK`, and every switch. Removing, retyping or tightening is a new major served next to `v1`.
 
 ### SQLite store and ownership
-WAL mode, `STRICT` tables, foreign keys on; `faro serve` holds an exclusive lock file so a second writer fails to start. Schema `db/migrations/0001_init.sql`: 10 tables, one goose migration for Ф3. `store.MigrateUp` creates the schema only in an empty database and stamps `PRAGMA user_version` with a fingerprint of the embedded migrations (a hash of each migration's name and bytes); `store.MigrateUp` and `store.CheckStartup` refuse any other database before recovery writes (ADR 0009). Queries: `db/queries/queue.sql` (20), `db/queries/read_api.sql` (19), `db/queries/write.sql` (30), 69 in all, bound by sqlc into `store/internal/sqlcgen` and wrapped by `store`, which keeps the generated handle private.
+WAL mode, `STRICT` tables, foreign keys on; `faro serve` holds the data-directory lock, so a second writer fails to start. Schema `db/migrations/0001_init.sql`: 10 tables, one goose migration for Ф3. `store.MigrateUp` creates the schema only in an empty database and stamps `PRAGMA user_version` with a fingerprint of the embedded migrations (a hash of each migration's name and bytes); `store.MigrateUp` and `store.CheckStartup` refuse any other database before recovery writes (ADR 0009). Queries: `db/queries/queue.sql` (20), `db/queries/read_api.sql` (19), `db/queries/write.sql` (31), 70 in all, bound by sqlc into `store/internal/sqlcgen` and wrapped by `store`, which keeps the generated handle private.
 
 Not tables: config (repos, accounts, roles) lives in memory and is recorded by `config.applied`; agent slots, account concurrency and the vault repo lease derive from active `stage_runs` (the repo lease is two columns plus partial unique index `stage_runs_repo_lease`); deadlines live on their owners; a workspace is `stage_runs.workspace_path`.
 
@@ -165,6 +165,8 @@ Under the `second-brain` repo lease, `deliver(vault)` runs as a unit of the `lig
 | Notification | `send_notification` outbox row | none (at least once) | `command.finished` |
 
 ### API
+Faro's threat model assumes a single-user host.
+
 - **Reads (7):** `GET /v1/tasks`, `GET /v1/tasks/{id}` (timeline, stage runs, usage, capacity, gates, live waits, totals, `parent_task_id`, `rerun_of_task_id`), `GET /v1/stage-runs/{id}`, `GET /v1/queue` (queued tasks and every active run, `retry_backoff` included), `GET /v1/events?since=<seq>`, `GET /v1/insights/{cost|time|failure_rate}`, `GET /v1/health`. Keyset paging on writer `seq`, no `OFFSET`. Transcripts and raw CLI logs are never served.
 - **Writes (4):** `POST /v1/tasks`, `POST /v1/tasks/{id}/cancel`, `POST /v1/gates/{id}/answer`, `POST /v1/switches` (`pause` 0/1, `agent_slots` 0..64 or null). Each needs its permission (`submit`, `answer_gates`, `control`). The CLI uses Unix-socket peer auth; HTTP uses per-client bearer tokens.
 - **Rejection mapping** (`api-write.v1` `x-faro-http-status`): `unknown_entity` → `404 unknown_task` (cancel) or `404 not_found` (gate answer); `invalid_transition` → `409`; `not_allowed_actor` → `403`; `gate_closed` → `409`; `unknown_option` → `422`; `schema_invalid` → `422`; `paused` → `409`; `idempotency_conflict` → `409`. A replayed rejection is never `200`.
@@ -316,7 +318,7 @@ A pinned `limit` or `transient` retry inspects `attempt - 1` only; a session res
 - **NFR-6** The pure core rule (INV-1), enforced by depguard, forbidigo and `go list -deps` tests.
 - **NFR-7** `exhaustive` (`default-signifies-exhaustive: false`) passes on every state and kind switch.
 - **NFR-8** Tests are deterministic (fake clock, id source, CLI, broker, git remote); real workloads and real systemd (agent CLIs, transient units, a real broker) only under build tag `realproc`, while ordinary tests may run `git` and local tooling; every git-creating test isolates git (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, empty `core.hooksPath`).
-- **NFR-9** Only the Faro daemon writes the DB; a second writer fails to start (exclusive lock file).
+- **NFR-9** Only the Faro daemon writes the DB; a second writer fails to start (the data-directory lock).
 - **NFR-10** Size budget: at most 2000 lines per package and 80 lines per function; phase 4+ feature briefs name a kill metric and date (a checkpoint to discuss, not a removal rule).
 - **NFR-11** `kill -9` of Faro at any point never duplicates a state-mutating side effect (intent → probe → one event); Discord notifications are the at-least-once exception. A restart retries what it cannot collect.
 - **NFR-12** Timestamps are UTC from the injected clock; order comes from writer `seq` (INV-6, INV-7).

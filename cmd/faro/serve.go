@@ -57,7 +57,13 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	paths, err := readServerPaths(path)
+	// One snapshot of the file decides the lock and the whole configuration, so a
+	// replacement published meanwhile cannot split the two.
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("faro: read %s: %w", path, err)
+	}
+	paths, err := readServerPaths(path, data)
 	if err != nil {
 		return err
 	}
@@ -67,10 +73,20 @@ func serve(ctx context.Context) error {
 	}
 	defer lock.release()
 
-	cfg, types, err := config.LoadWithTypes(path)
+	cfg, types, err := config.LoadDataWithTypes(path, data)
 	if err != nil {
 		return &codedError{codeSchemaInvalid, err}
 	}
+	if err := checkPlaintextListen(cfg); err != nil {
+		return err
+	}
+	// Another configuration may name another lock file and still the same data
+	// directory or socket, so those are held too before anything is changed.
+	owned, err := lockResources(cfg)
+	if err != nil {
+		return err
+	}
+	defer owned.release()
 	set, err := roles.Load(ctx, cfg, string(cfg.AgentSkills.Ref))
 	if err != nil {
 		return &codedError{codeSchemaInvalid, err}
@@ -80,6 +96,9 @@ func serve(ctx context.Context) error {
 			": the service manager and instruction ports are not built; use broker none")
 	}
 
+	if err := os.MkdirAll(string(cfg.Server.RunRoot), 0o700); err != nil {
+		return fmt.Errorf("create run root: %w", err)
+	}
 	db, reader, err := openStore(ctx, cfg)
 	if err != nil {
 		return err
@@ -117,9 +136,6 @@ func serve(ctx context.Context) error {
 // openStore opens the writer's database, creating and migrating it when it is
 // new, and a read-only handle on the same file for the read handlers.
 func openStore(ctx context.Context, cfg contract.Config) (writer, reader *sql.DB, err error) {
-	if err := os.MkdirAll(string(cfg.Server.DataDir), 0o700); err != nil {
-		return nil, nil, fmt.Errorf("create data directory: %w", err)
-	}
 	file := filepath.Join(string(cfg.Server.DataDir), "faro.db")
 	writer, err = store.OpenWriter(ctx, file)
 	if err != nil {
@@ -137,24 +153,46 @@ func openStore(ctx context.Context, cfg contract.Config) (writer, reader *sql.DB
 	return writer, reader, nil
 }
 
-// listeners binds the configured Unix socket and, when set, the TCP address. A
-// failure leaves nothing bound.
+// listeners binds the optional TCP address first and then the configured Unix
+// socket, so a TCP failure leaves a stale socket as it was. A failure leaves
+// nothing bound.
 func listeners(cfg contract.Config, handler http.Handler) ([]bound, error) {
-	local, err := listenUnix(string(cfg.Server.UnixSocket))
-	if err != nil {
-		return nil, err
-	}
-	servers := []bound{{unixServer(handler), local}}
+	var servers []bound
 	if listen := cfg.Server.HTTPListen; listen != nil {
-		address := net.JoinHostPort(listen.Host, strconv.Itoa(listen.Port))
+		host := listen.Host
+		if host == "localhost" {
+			host = "127.0.0.1"
+		}
+		address := net.JoinHostPort(host, strconv.Itoa(listen.Port))
 		remote, err := net.Listen("tcp", address)
 		if err != nil {
-			closeAll(servers)
 			return nil, fmt.Errorf("listen on %s: %w", address, err)
 		}
-		servers = append(servers, bound{tcpServer(handler), remote})
+		servers = append(servers, bound{server: tcpServer(handler), listener: remote})
 	}
-	return servers, nil
+	local, err := listenUnix(string(cfg.Server.UnixSocket))
+	if err != nil {
+		closeAll(servers)
+		return nil, err
+	}
+	return append(servers, bound{server: unixServer(handler), listener: local.UnixListener, socket: local}), nil
+}
+
+// checkPlaintextListen refuses a TCP address that is not loopback: the built-in
+// listener speaks plain HTTP, so a bearer token must not cross a network on it.
+func checkPlaintextListen(cfg contract.Config) error {
+	listen := cfg.Server.HTTPListen
+	if listen == nil {
+		return nil
+	}
+	if listen.Host == "localhost" {
+		return nil
+	}
+	if ip := net.ParseIP(listen.Host); ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("server.http_listen host %q is not loopback: the built-in listener is plaintext HTTP; "+
+			"put TLS in front of a loopback address", listen.Host)
+	}
+	return nil
 }
 
 const zeroRevision = "0000000000000000000000000000000000000000"

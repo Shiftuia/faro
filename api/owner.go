@@ -23,13 +23,16 @@ func Refuse(w http.ResponseWriter, r *http.Request, code contract.ErrorCode, det
 }
 
 // caller names who sent r: the client of its bearer token, or the local owner
-// when the request carries no credential at all. A credential that matches no
-// client is never replaced by the owner.
+// when the request carries no Authorization header at all. A header that is
+// empty, repeated or matches no client is never replaced by the owner.
 func caller(r *http.Request, clients []contract.ConfigClientsElem) (contract.ConfigClientsElem, bool) {
-	header := r.Header.Get("Authorization")
-	if header == "" {
+	values, present := r.Header["Authorization"]
+	if !present {
 		owner, ok := r.Context().Value(ownerKey{}).(contract.ConfigClientsElem)
 		return owner, ok
 	}
-	return authenticate(clients, header)
+	if len(values) != 1 {
+		return contract.ConfigClientsElem{}, false
+	}
+	return authenticate(clients, values[0])
 }

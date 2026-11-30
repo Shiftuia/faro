@@ -55,10 +55,12 @@ func main() {
 
 // runClient runs one client command against the server named by FARO_URL and
 // FARO_TOKEN or, without them, against the Unix socket of the configured daemon,
-// where the caller is its own user and sends no token.
+// where the caller is its own user and sends no token. Creating a task is always
+// local: a remote URL selects reads only.
 func runClient(args []string) int {
 	env := cli.Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
-	if base := os.Getenv("FARO_URL"); base != "" {
+	creating := len(args) > 1 && args[0] == "task" && args[1] == "create"
+	if base := os.Getenv("FARO_URL"); base != "" && !creating {
 		env.Base, env.Token = base, os.Getenv("FARO_TOKEN")
 	} else {
 		socket, err := localSocket()
@@ -83,12 +85,13 @@ func localSocket() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	paths, err := readServerPaths(path)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", path, err)
+	}
+	paths, err := readServerPaths(path, data)
 	if err != nil {
 		return "", err
-	}
-	if paths.socket == "" {
-		return "", errors.New("server.unix_socket is not set in " + path)
 	}
 	return paths.socket, nil
 }

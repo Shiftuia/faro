@@ -181,10 +181,14 @@ func scenarioWithEscalation(t *testing.T, fn func(*lab)) {
 
 func newLab(t *testing.T, mode string) *lab {
 	t.Helper()
-	dir := t.TempDir()
+	// The worker checks every configured path component before writing files.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
 	short, err := os.MkdirTemp("", "f8-")
 	must(t, err)
 	t.Cleanup(func() { must(t, os.RemoveAll(short)) })
+	tempRoot, err := filepath.EvalSymlinks(short)
+	must(t, err)
 	pool := func() *sql.DB {
 		db, err := sql.Open("sqlite", filepath.Join(dir, "faro.db")+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(0)")
 		must(t, err)
@@ -196,7 +200,7 @@ func newLab(t *testing.T, mode string) *lab {
 	cfg.Broker = contract.ConfigBroker(mode)
 	cfg.Notify.Discord = nil
 	cfg.Server.RunRoot = contract.AbsPath(dir)
-	cfg.Server.TempRoot = contract.AbsPath(short)
+	cfg.Server.TempRoot = contract.AbsPath(tempRoot)
 	cfg.Server.WorkspaceRoot = contract.AbsPath(filepath.Join(dir, "workspaces"))
 	cfg.WorkTypesDir = contract.AbsPath(filepath.Join(dir, "declarations"))
 	cfg.Routing.Accounts[0].MaxConcurrent = 2

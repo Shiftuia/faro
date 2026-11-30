@@ -8,26 +8,38 @@ import (
 	"syscall"
 
 	"github.com/BurntSushi/toml"
+	"github.com/Shiftuia/faro/contract"
 )
 
 // serverPaths are the settings of the config file that are read before, or
 // without, its semantic validation.
 type serverPaths struct{ lock, socket string }
 
-// readServerPaths reads only server.lock_file and server.unix_socket, so a second
-// process with a faulty config still loses on the lock and changes nothing, and a
-// client finds the socket without loading the daemon's whole configuration.
-func readServerPaths(config string) (serverPaths, error) {
+// readServerPaths reads only server.lock_file and server.unix_socket from bytes
+// the caller read once, so a second process with a faulty config still loses on
+// the lock and changes nothing, and a client finds the socket without loading the
+// daemon's whole configuration. Malformed TOML and a missing, mistyped or
+// relative path are schema_invalid.
+func readServerPaths(config string, data []byte) (serverPaths, error) {
 	var partial struct {
-		Server struct {
-			LockFile   string `toml:"lock_file"`
-			UnixSocket string `toml:"unix_socket"`
-		} `toml:"server"`
+		Server map[string]any `toml:"server"`
 	}
-	if _, err := toml.DecodeFile(config, &partial); err != nil {
-		return serverPaths{}, fmt.Errorf("read server paths of %s: %w", config, err)
+	if _, err := toml.Decode(string(data), &partial); err != nil {
+		return serverPaths{}, &codedError{codeSchemaInvalid, fmt.Errorf("read server paths of %s: %w", config, err)}
 	}
-	return serverPaths{lock: partial.Server.LockFile, socket: partial.Server.UnixSocket}, nil
+	var paths serverPaths
+	for _, field := range []struct {
+		key string
+		to  *string
+	}{{"lock_file", &paths.lock}, {"unix_socket", &paths.socket}} {
+		value, ok := partial.Server[field.key].(string)
+		if !ok || !filepath.IsAbs(value) {
+			return serverPaths{}, &codedError{codeSchemaInvalid,
+				fmt.Errorf("server.%s in %s is not an absolute path string", field.key, config)}
+		}
+		*field.to = value
+	}
+	return paths, nil
 }
 
 // processLock is the exclusive hold on the configured lock file that makes this
@@ -59,3 +71,70 @@ func acquireLock(path string) (*processLock, error) {
 }
 
 func (l *processLock) release() { _ = l.file.Close() }
+
+// lockedResources are the holds that keep a second process off the data
+// directory and the socket pathname of this one, whatever lock file it names.
+type lockedResources []*processLock
+
+func (l lockedResources) release() {
+	for _, held := range l {
+		held.release()
+	}
+}
+
+// lockResources takes, without waiting, the exclusive hold on the data directory
+// itself and on a lock file beside the socket path.
+func lockResources(cfg contract.Config) (lockedResources, error) {
+	data := string(cfg.Server.DataDir)
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		return nil, fmt.Errorf("create data directory: %w", err)
+	}
+	dir, err := os.Open(data)
+	if err != nil {
+		return nil, fmt.Errorf("open data directory %s: %w", data, err)
+	}
+	held := lockedResources{}
+	if err := flockNB(dir); err != nil {
+		_ = dir.Close()
+		return nil, fmt.Errorf("data directory %s is locked by another faro process: %w", data, err)
+	}
+	held = append(held, &processLock{file: dir})
+	socket := string(cfg.Server.UnixSocket)
+	if err := requirePrivateDir(filepath.Dir(socket)); err != nil {
+		held.release()
+		return nil, err
+	}
+	file, err := os.OpenFile(socket+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		held.release()
+		return nil, fmt.Errorf("open socket lock %s.lock: %w", socket, err)
+	}
+	if err := flockNB(file); err != nil {
+		_ = file.Close()
+		held.release()
+		return nil, fmt.Errorf("socket %s is locked by another faro process: %w", socket, err)
+	}
+	return append(held, &processLock{file: file}), nil
+}
+
+func flockNB(file *os.File) error {
+	return syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+}
+
+// requirePrivateDir creates dir when it is missing and refuses one that another
+// user could change: a socket pathname there could be swapped under the check.
+func requirePrivateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create socket directory: %w", err)
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("socket directory %s: %w", dir, err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !info.IsDir() || !ok || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("socket directory %s must be a directory owned by the daemon's user "+
+			"and writable by no one else", dir)
+	}
+	return nil
+}

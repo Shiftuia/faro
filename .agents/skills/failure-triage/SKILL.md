@@ -5,7 +5,7 @@ description: Use when diagnosing a Faro failure, alert, stuck run, unexpected wa
 # Diagnosing failures
 
 ## First look
-- `GET /v1/health` (DB, engine lag, due outbox rows, next deadline, broker reachability, compatibility and health, runner CLI versions, disk, last GC and backup, open alerts, `broker_warnings_24h`), `GET /v1/queue` (every queued task and active run with its typed waits) and `GET /v1/tasks/{id}` (timeline, runs, usage, capacity, gates). The daemon and these endpoints are not wired yet (see `docs/status.md`); until then read the SQLite tables directly.
+- `GET /v1/health` (DB, engine lag, due outbox rows, next deadline, broker reachability, compatibility and health, runner CLI versions, disk, last GC and backup, open alerts, `broker_warnings_24h`), `GET /v1/queue` (every queued task and active run with its typed waits) and `GET /v1/tasks/{id}` (timeline, runs, usage, capacity, gates). The daemon serves them on its Unix socket (`faro health|queue|task show` reach it); `faro serve` with broker `none` takes intake and answers reads but schedules and dispatches nothing, so a task that stays `queued` there is expected. If the daemon is down, read the SQLite tables directly.
 - Logs are JSON lines on stderr (journald) with `ts`, `level`, a fixed `msg` code and `seq`, `task_id`, `stage_run_id`, `command_id`. Host access is read-only: use the host-logs skill of the environment, never change host state.
 - The event log (`events`, ordered by `seq`) is the history of every state change; `event.rejected` rows carry `rejected_kind`, `reason_code` and `detail`.
 - A run's files are in `run_root/runs/<32 hex>/`: `job.json`, `<run_dir>/prompt.md`, `lease.json`, `launch.json`, `exec.json`, `inv-<n>.stdout`, `exit.json`, `result.json`, `manifest.json`.
