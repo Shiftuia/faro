@@ -32,7 +32,9 @@ type evidence struct {
 	misfit  bool
 }
 
-func readEvidence(job contract.Job) (evidence, error) {
+// readEvidence reads a run directory. Without wantResult it does not touch the
+// result, so that one already ruled out cannot hold the run's end back.
+func readEvidence(job contract.Job, wantResult bool) (evidence, error) {
 	var out evidence
 	if own, err := hasRunDir(job); err != nil || !own {
 		return out, err
@@ -61,6 +63,9 @@ func readEvidence(job contract.Job) (evidence, error) {
 		return out, err
 	} else if found {
 		out.exit = &exit
+	}
+	if !wantResult {
+		return out, nil
 	}
 	var result contract.EventPayloadStageRunEndedResult
 	if found, err := read(resultFile, &result); err != nil {
@@ -120,17 +125,16 @@ func (h *handling) read(
 	record contract.StageRunRecord,
 	unit Unit,
 ) (end contract.EventPayloadStageRunEnded, refused bool, err error) {
-	proof, err := readEvidence(job)
+	restarted := h.restarted()
+	// A restarted start counts only a result it saw before it stopped anything.
+	ruledOut := restarted && (h.found == nil || !*h.found)
+	proof, err := readEvidence(job, !ruledOut)
 	if err != nil {
 		return end, false, err
 	}
 	// A declaration Prepare could not apply is one more file that cannot be
 	// understood.
 	proof.corrupt = proof.corrupt || h.badContract
-	restarted := h.restarted()
-	if restarted && (h.found == nil || !*h.found) {
-		proof.result = nil
-	}
 	end, refused, err = conclude(proof, record, unit, restarted)
 	if err == nil && !reportable(end) {
 		// The payload's records would make a report the writer cannot read.

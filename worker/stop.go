@@ -143,7 +143,7 @@ func (h *handling) lookBack(job contract.Job) error {
 	if h.found != nil {
 		return nil
 	}
-	proof, err := readEvidence(job)
+	proof, err := readEvidence(job, true)
 	if err != nil {
 		return err
 	}
