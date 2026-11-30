@@ -1,6 +1,6 @@
 # Working on Faro
 
-Faro is the deterministic executor for Dima's AI-agent work: typed tasks run through declared stage graphs on subscription CLIs, with state in its own SQLite store and host resources leased from `hostres`. The desired system is `docs/SPEC.md`; current work and gaps are `docs/status.md`; active decisions are `docs/decisions/`. Load a skill below when the task touches its domain.
+Faro is the deterministic executor for Dima's AI-agent work: typed tasks run through declared stage graphs on subscription CLIs, with state in its own SQLite store and the capacity of each run taken from a resource broker behind a Faro-owned port. The desired system is `docs/SPEC.md`; current work and gaps are `docs/status.md`; active decisions are `docs/decisions/`. Load a skill below when the task touches its domain.
 
 ## Commands
 - `make check` — the merge gate. Run it before every commit as `GOFLAGS=-count=1 TMPDIR=<short dir> make check`. It regenerates contracts and fails on drift or untracked output, runs doccheck, `go vet`, golangci-lint (with a separate config for the sqlc package), go-arch-lint and `CGO_ENABLED=0 go test ./...`, then prints any hostres checkout drift.
@@ -10,11 +10,12 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 
 ## Hard rules
 - **No regex anywhere:** no `regexp` import in this module (tests and tools included), no `pattern` or `patternProperties` in a schema, no regex-valued lint exclusion, no `LIKE`, `GLOB` or `REGEXP` in SQL. Parse with typed fields and plain string functions. Exceptions need Dima's approval in an ADR.
-- **Ids:** identities are UUIDv7 generated outside the pure core; order, cursors and fencing use the writer's `seq`; unit names use 32 hex digits. Only the kernel `boot_id`, CLI session ids and hostres request ids may be other UUIDs.
+- **Ids:** identities are UUIDv7 generated outside the pure core; order, cursors and fencing use the writer's `seq`; unit names use 32 hex digits. Only the kernel `boot_id`, CLI session ids and an adapter's own request ids may be other UUIDs.
 - **Never run other agent CLIs** (agy, gemini, claude, codex or similar) from a task.
 - **Never open `.env` files or anything under `_secrets`**, and never print tokens or secrets.
 - **The implementing run never edits `acceptance/`.** The acceptance author owns it; report a wrong test with evidence in the step result's `questions`.
 - **Tests and code are written by different model families**, and no family reviews its own code (ADR 0013).
+- **External systems** sit behind a Faro-owned port; core, engine, store, DB, API and schemas speak port words only, and names of people or agents are data (ADR 0015).
 - **Read-only:** shuffler v1 (`~/dev/shuffler`), Hermes (`~/.hermes/kanban.db`), the vendored pin `contracts/hostres/`, and the host (automation Ansible owns host configuration and CLI versions).
 - The pure core imports no IO, clock, randomness or DB (INV-1); only the engine writes the database (INV-9); fail closed on anything unknown (INV-3).
 - A byte change to `db/migrations/0001_init.sql` changes the schema fingerprint and refuses existing databases (ADR 0009): touch it only for a real schema change.
@@ -50,16 +51,18 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 | `config`, `roles` | strict TOML config; roles at the pinned agent-skills commit |
 | `store`, `db` | the only SQLite access; goose migration, sqlc queries, generated `store/internal/sqlcgen` |
 | `engine`, `dispatch`, `api` | the single writer loop; outbox dispatch; the `/v1` write handlers |
-| `leases` | the hostres client: sessions, submit reconciliation, watcher, reset, events |
+| `broker`, `adapters/hostres` | the resource broker port with `none`, and the hostres adapter |
 | `acceptance/<step>` | acceptance suites per delivery step |
-| `scripts`, `tools/doccheck` | `check.sh`; the documentation check |
+| `scripts`, `tools/doccheck`, `tools/archcheck` | `check.sh`; the documentation and package-graph checks |
 
 Planned and not yet built: `cmd/faro`, `worker`, `runner`, `workspace`, `vault`, `health`, `notifyout`, `gitx`, `sysexec`, `clock`.
 
 ## Skills (`.agents/skills`)
 - `engine-write-loop` — the single-transaction loop, scheduling and wake-ups, Submit, startup, dispatch, the write API.
 - `store-and-migrations` — schema, migrations, queries and sqlc, timestamps and costs, startup checks, the schema fingerprint.
-- `leases-and-hostres` — sessions, submit intents and `reconcileIntent`, watcher, history reset, events, the hostres pin.
+- `architecture` — layer map, ports and adapters, the checks that enforce them.
+- `resource-broker` — the broker port, the capacity pass and journal, observations, resets.
+- `hostres-adapter` — sessions, `reconcileIntent`, watcher, events, launcher exits, the hostres pin.
 - `work-types-and-tasks` — declarations and the loader, stage graphs, task and run lifecycle, gates, ladder, queue, ops, notify.
 - `contracts-and-codegen` — schemas, examples, generated models, strict decoding, wire copies, `make contracts`.
 - `roles-and-permissions` — role manifests and bridges, prompt assembly, stage permissions, sandbox and read-only checks.

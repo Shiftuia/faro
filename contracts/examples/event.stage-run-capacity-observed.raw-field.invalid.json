@@ -1,0 +1,7 @@
+{
+  "schema": "faro/event.v1",
+  "valid": false,
+  "why": "adapter detail stays inside the opaque reference",
+  "base": "event.stage-run-capacity-observed.json",
+  "patch": {"payload": {"capacity": {"grant": {"id": "x"}}}}
+}

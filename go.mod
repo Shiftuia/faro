@@ -6,7 +6,7 @@ tool github.com/atombender/go-jsonschema
 
 require (
 	github.com/BurntSushi/toml v1.6.0
-	github.com/Shiftuia/hostres v0.6.0
+	github.com/Shiftuia/hostres v0.7.0
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	gopkg.in/yaml.v3 v3.0.1

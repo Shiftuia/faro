@@ -1,1 +1,1 @@
-{"schema": "faro/config.v1", "valid": false, "why": "no off mode: hostres is required", "base": "config.example.json", "patch": {"hostres": null}}
+{"schema": "faro/config.v1", "valid": false, "why": "the hostres broker needs its settings block", "base": "config.example.json", "patch": {"hostres": null}}

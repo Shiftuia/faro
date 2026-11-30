@@ -32,7 +32,6 @@ type gkOption struct {
 
 // gkSpec is one gate kind of x-faro-gate-kinds.
 type gkSpec struct {
-	actors       []string // sorted
 	agentDefault bool
 	deflt        string // "" when agentDefault
 	agentEffect  string // "" when the kind takes no agent options
@@ -40,7 +39,7 @@ type gkSpec struct {
 }
 
 var (
-	gkKindMembers   = []string{"actors", "agent_default", "agent_options", "deadline", "default", "options"}
+	gkKindMembers   = []string{"agent_default", "agent_options", "deadline", "default", "options"}
 	gkOptionMembers = []string{"effect", "label", "note", "requires"}
 	gkAgentMembers  = []string{"effect", "note"}
 )
@@ -97,10 +96,6 @@ func gateKinds(t *testing.T) map[string]gkSpec {
 	for kind, raw := range kinds {
 		m := rawMembers(t, raw, kind)
 		var spec gkSpec
-		if err := json.Unmarshal(m["actors"], &spec.actors); err != nil || len(spec.actors) == 0 {
-			t.Fatalf("x-faro-gate-kinds.%s.actors: %v", kind, err)
-		}
-		slices.Sort(spec.actors)
 		if err := json.Unmarshal(m["agent_default"], &spec.agentDefault); err != nil || m["agent_default"] == nil {
 			t.Fatalf("x-faro-gate-kinds.%s.agent_default must be a boolean (R4-1): %v", kind, err)
 		}
@@ -494,7 +489,7 @@ func TestR45UnknownResumedFromFailsClosed(t *testing.T) {
 		switch route {
 		case "other":
 			r := *p.Route
-			r.AccountID = "claude-team"
+			r.AccountID = "spare-account"
 			p.Route = &r
 		case "none":
 			p.Route = nil

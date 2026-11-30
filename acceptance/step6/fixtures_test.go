@@ -110,7 +110,8 @@ func digest(s string) contract.SHA256 {
 
 func setup(t *testing.T) *fixture {
 	t.Helper()
-	return setupWithDeclarations(t, example[contract.Config](t, "config.example"), map[string][]byte{
+	cfg := withGateActors(t, example[contract.Config](t, "config.example"), []string{"reviewer"}, []string{"reviewer"})
+	return setupWithDeclarations(t, cfg, map[string][]byte{
 		"research.json": file(t, "../../config/work-types/research.json"),
 	})
 }
@@ -136,6 +137,7 @@ func setupWithDeclarations(t *testing.T, cfg contract.Config, files map[string][
 		}
 	}
 	f.cfg.Clients[0].TokenSHA256 = digest(token)
+	f.cfg.Clients[0].Actor = contract.Actor{Kind: "human", ID: "reviewer"}
 	f.cfg.Routing.Accounts[0].MaxConcurrent = 1
 	payload := example[contract.EventRecord](t, "event.config-applied").Payload
 	payload["work_types"] = refs
@@ -162,12 +164,12 @@ func (f *fixture) task(t *testing.T, db sqlWriter, n int, state, stage, priority
 	raw := encoded(t, s)
 	p := map[string]any{"spec": s, "work_type": ref, "submit_sha256": digest(raw)}
 	res := write(t, db, `INSERT INTO events(id,ts,kind,task_id,actor_kind,actor_id,idempotency_key,payload_json)
- VALUES(?,?,'task.submitted',?,'randy','randy',?,?)`, id(n+1000), epoch, id(n), id(n), encoded(t, p))
+ VALUES(?,?,'task.submitted',?,'human','reviewer',?,?)`, id(n+1000), epoch, id(n), id(n), encoded(t, p))
 	seq, e := res.LastInsertId()
 	must(t, e)
 	write(t, db, `INSERT INTO tasks(id,seq,source_kind,source_id,idempotency_key,submit_sha256,spec_json,title,
  work_type_sha256,priority_class,tier,role,primary_repo,state,current_stage,enqueued_at,enqueue_seq,created_at,updated_at)
- VALUES(?,?,'randy','randy',?,?,?,?,?,?,'S',?,'hostres',?,NULLIF(?,''),?,?,?,?)`,
+ VALUES(?,?,'human','reviewer',?,?,?,?,?,?,'S',?,'hostres',?,NULLIF(?,''),?,?,?,?)`,
 		id(n), seq, id(n), digest(raw), raw, s.Title, ref.SHA256, priority, role, state, stage, epoch, seq, epoch, epoch)
 }
 
@@ -214,7 +216,7 @@ func (f *fixture) waiting(t *testing.T, db sqlWriter, n int, mode, priority stri
 		}
 		write(t, db, `INSERT INTO stage_runs(id,task_id,stage,kind,attempt,created_seq,state,created_at,ended_at,failure_class,result_json,result_schema,routing_key,
     role,resolved_cli,resolved_model,resolved_effort,route_source,account_id)
-    VALUES(?,?,'execute','execute',1,?,?,?,?,?,?,?,?,'dev','claude','pinned-model','high','routing_table','claude-max')`,
+    VALUES(?,?,'execute','execute',1,?,?,?,?,?,?,?,?,'dev','subscription','pinned-model','high','routing_table','primary-account')`,
 			id(n+100), id(n), created(t, db, n, n+100, "execute", 1, nil), final, epoch, epoch, failure, result, schema, routing)
 	}
 	write(t, db, `INSERT INTO stage_runs(id,task_id,stage,kind,attempt,created_seq,state,created_at,retry_after,role)
@@ -234,11 +236,12 @@ func (f *fixture) failureGate(t *testing.T, n int) {
 	g.Context.StageRunID = &rid
 	write(t, f.db, "UPDATE stage_runs SET failure_class=?, failure_signature=? WHERE id=?", g.Context.FailureClass, g.Context.FailureSignature, rid)
 	opened := id(n + 400)
-	payload := map[string]any{"gate_id": g.ID, "kind": g.Kind, "options": g.Options, "context": g.Context, "allowed_actors": g.AllowedActors, "deadline": gateTime, "default_option": g.DefaultOption, "question": g.Question}
+	actors := []string{f.cfg.Clients[0].Actor.ID}
+	payload := map[string]any{"gate_id": g.ID, "kind": g.Kind, "options": g.Options, "context": g.Context, "allowed_actors": actors, "deadline": gateTime, "default_option": g.DefaultOption, "question": g.Question}
 	write(t, f.db, `INSERT INTO events(id,ts,kind,task_id,stage_run_id,actor_kind,actor_id,causation_kind,causation_id,payload_json)
  VALUES(?,?,'gate.opened',?,?,'system','engine','event',?,?)`, opened, epoch, id(n), rid, id(n+1000), encoded(t, payload))
-	write(t, f.db, `INSERT INTO gates(id,task_id,stage_run_id,kind,state,question,options_json,default_option,deadline,allow_dima,allow_randy,context_json,opened_event_id,opened_at)
- VALUES(?,?,?,'failure','open',?,?,'cancel',?,1,1,?,?,?)`, g.ID, id(n), rid, g.Question, encoded(t, g.Options), gateTime, encoded(t, g.Context), opened, epoch)
+	write(t, f.db, `INSERT INTO gates(id,task_id,stage_run_id,kind,state,question,options_json,default_option,deadline,allowed_actors_json,context_json,opened_event_id,opened_at)
+ VALUES(?,?,?,'failure','open',?,?,'cancel',?,?,?,?,?)`, g.ID, id(n), rid, g.Question, encoded(t, g.Options), gateTime, encoded(t, actors), encoded(t, g.Context), opened, epoch)
 }
 
 func commitSHA() contract.GitSHA { return contract.GitSHA(strings.Repeat("a", 40)) }

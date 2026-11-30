@@ -36,7 +36,7 @@
           "exit_code": 1,
           "terminal_event": true,
           "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000009",
-          "model_reported": "claude-opus-5-5",
+          "model_reported": "primary-model",
           "usage": {
             "input_tokens": 12000,
             "output_tokens": 3400,
@@ -59,7 +59,7 @@
         }
       ],
       "transcript": {
-        "path": "/home/shiftuia/.claude-max/projects/-home-shiftuia-faro-ws-0193a1b2c3d47e5f8a9b000000000002/0193a1b2-c3d4-7e5f-8a9b-000000000009.jsonl",
+        "path": "/home/shiftuia/.config/faro/accounts/primary/projects/-home-shiftuia-faro-ws-0193a1b2c3d47e5f8a9b000000000002/0193a1b2-c3d4-7e5f-8a9b-000000000009.jsonl",
         "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "bytes": 1650000,
         "offset_start": 0,

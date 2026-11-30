@@ -2,53 +2,19 @@
 
 package contract
 
-import (
-	hostrestypes "github.com/Shiftuia/hostres/contractv1/types"
-)
-
-// ResourceProfileSpec defines one hostres resource profile generated from work-type.v1 x-faro-resource-profiles.
+// ResourceProfileSpec describes one resource profile of work-type.v1 x-faro-resource-profiles.
 type ResourceProfileSpec struct {
-	Profile   ResourceClass
-	Class     hostrestypes.Class
-	CPUTokens int
-	MemMiB    int
-	GPU       hostrestypes.GPU
-}
-
-// LeaseRequest constructs a hostres LeaseRequest from this resource profile.
-func (p ResourceProfileSpec) LeaseRequest(requestID UUID, maxHoldS int, holderLabel string) HostresLeaseRequest {
-	hold := maxHoldS
-	label := hostrestypes.Label(holderLabel)
-	return HostresLeaseRequest{
-		RequestID:   hostrestypes.RequestID(requestID),
-		Class:       p.Class,
-		CPUTokens:   p.CPUTokens,
-		MemMiB:      p.MemMiB,
-		GPU:         p.GPU,
-		MaxHoldS:    &hold,
-		HolderLabel: &label,
-	}
+	Profile     ResourceClass
+	Description string
 }
 
 // ResourceProfileTable returns the ResourceProfileSpec generated from work-type.v1 x-faro-resource-profiles.
 func ResourceProfileTable(profile ResourceClass) (ResourceProfileSpec, bool) {
 	switch profile {
 	case ResourceClassAgent:
-		return ResourceProfileSpec{
-			Profile:   ResourceClassAgent,
-			Class:     hostrestypes.Class("work"),
-			CPUTokens: 1,
-			MemMiB:    3072,
-			GPU:       hostrestypes.GPU("none"),
-		}, true
+		return ResourceProfileSpec{Profile: ResourceClassAgent, Description: "One agent CLI process with its tool subprocesses."}, true
 	case ResourceClassLight:
-		return ResourceProfileSpec{
-			Profile:   ResourceClassLight,
-			Class:     hostrestypes.Class("work"),
-			CPUTokens: 1,
-			MemMiB:    512,
-			GPU:       hostrestypes.GPU("none"),
-		}, true
+		return ResourceProfileSpec{Profile: ResourceClassLight, Description: "A faro-run stage without an agent."}, true
 	default:
 		return ResourceProfileSpec{}, false
 	}

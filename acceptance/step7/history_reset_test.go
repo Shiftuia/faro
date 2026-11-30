@@ -1,6 +1,7 @@
 package step7_test
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -37,9 +38,9 @@ func TestHistoryRollbackLosesEveryLease(t *testing.T) {
 				b.seedView(holding, 50, "granted", 0, 7)
 				b.reportStarted(holding)
 				b.seedView(queued, 51, "queued", 0, 4)
-				exec(t, b.peer, `UPDATE stage_runs SET hostres_session_id=?,lease_json=json_set(lease_json,'$.session_id',?) WHERE id=?`,
+				exec(t, b.peer, `UPDATE stage_runs SET broker_ref=json_set(broker_ref,'$.session_id',?,'$.view.session_id',?) WHERE id=?`,
 					retired, retired, *queued.StageRunID)
-				exec(t, b.peer, "UPDATE hostres_cursor SET seq=21 WHERE host_id=?", host)
+				exec(t, b.peer, "UPDATE broker_cursor SET seq=21 WHERE host_id=?", host)
 
 				b.start()
 				stream, poll := b.next(events), b.poll(50)
@@ -61,7 +62,7 @@ func TestHistoryRollbackLosesEveryLease(t *testing.T) {
 				post.answer <- reply{code: http.StatusCreated, kind: "application/json", stream: reader}
 				b.pump()
 				equal(t, b.lostRuns(), 0)
-				equal(t, b.projection(queued), "queued/4")
+				equal(t, b.projection(queued), "waiting/4")
 				equal(t, b.projection(intent), "-")
 				equal(t, b.resetAlerts(), 0)
 				b.auditResetCommits(len(affected))
@@ -83,7 +84,7 @@ func TestHistoryRollbackLosesEveryLease(t *testing.T) {
 					poll.json(t, http.StatusOK, "lease", b.view(holding, 50, retired, "granted", 8))
 				case "recorded-lease-wrong-request":
 					view := b.view(holding, 50, old, "granted", 8)
-					view["request"] = intent.Payload["job"].(object)["lease_request"]
+					view["request"] = b.expectedSubmit(intent)
 					poll.json(t, http.StatusOK, "lease", view)
 				case "recorded-session-missing":
 					b.holdHeartbeat = true
@@ -149,16 +150,16 @@ func TestHistoryRollbackLosesEveryLease(t *testing.T) {
 }
 
 func (b *lab) historyGen() int {
-	return value[int](b.t, b.peer, "SELECT history_gen FROM hostres_cursor WHERE host_id=?", host)
+	return value[int](b.t, b.peer, "SELECT history_gen FROM broker_cursor WHERE host_id=?", host)
 }
 
 func (b *lab) lostRuns() int {
 	return value[int](b.t, b.peer, `SELECT count(*) FROM stage_runs
- WHERE (state='stopping' AND stop_cause='lease_lost') OR (state='failed' AND failure_class='lease_lost')`)
+ WHERE (state='stopping' AND stop_cause='capacity_lost') OR (state='failed' AND failure_class='capacity_lost')`)
 }
 
 func (b *lab) resetAlerts() int {
-	return value[int](b.t, b.peer, "SELECT count(*) FROM alerts WHERE kind='hostres_history_reset'")
+	return value[int](b.t, b.peer, "SELECT count(*) FROM alerts WHERE kind='broker_history_reset'")
 }
 
 func (b *lab) auditResetCommits(affected int) {
@@ -173,8 +174,8 @@ func (b *lab) auditResetCommits(affected int) {
 			if action == sqlite.AuthTransaction && op == "COMMIT" {
 				var gen, lost int
 				err := b.peer.QueryRowContext(t.Context(), `SELECT history_gen, (SELECT count(*) FROM stage_runs
- WHERE (state='stopping' AND stop_cause='lease_lost') OR (state='failed' AND failure_class='lease_lost'))
- FROM hostres_cursor WHERE host_id=?`, host).Scan(&gen, &lost)
+ WHERE (state='stopping' AND stop_cause='capacity_lost') OR (state='failed' AND failure_class='capacity_lost'))
+ FROM broker_cursor WHERE host_id=?`, host).Scan(&gen, &lost)
 				if err != nil || (gen == 0 && lost != 0) || (gen == 1 && lost != affected) {
 					t.Errorf("partial history reset became visible: generation=%d lost=%d err=%v", gen, lost, err)
 				}
@@ -197,7 +198,9 @@ func (b *lab) reportStarted(cmd contract.CommandRecord) {
 	start.Payload["unit"] = "faro-R" + filepath.Base(runDir(cmd)) + ".service"
 	start.Payload["workspace_path"] = job["paths"].(object)["workspace"]
 	start.Payload["temp_dir"] = job["paths"].(object)["temp_dir"]
-	start.Payload["hostres_lease"] = object{"session_id": old, "request_id": cmd.ID, "lease_id": id(50), "seq": 47, "slice": nil}
+	var ref json.RawMessage
+	must(t, json.Unmarshal([]byte(value[string](t, b.peer, "SELECT broker_ref FROM stage_runs WHERE id=?", *cmd.StageRunID)), &ref))
+	start.Payload["broker_ref"] = ref
 	must(t, b.engine.Submit(t.Context(), start))
 	equal(t, b.state(cmd), "running/-")
 }
@@ -237,19 +240,19 @@ func (b *lab) finishLostRuns(affected []contract.CommandRecord) {
 		end.Payload["running_s"], end.Payload["invocations"], end.Payload["transcript"] = 0, []object{}, nil
 		failure := end.Payload["failure"].(object)
 		failure["class"], failure["error_code"], failure["http_status"], failure["resets_at"], failure["exit_code"] =
-			"lease_lost", nil, nil, nil, nil
+			"capacity_lost", nil, nil, nil, nil
 		must(t, b.engine.Submit(t.Context(), end))
 		must(t, b.engine.Submit(t.Context(), end))
 	}
 	for _, cmd := range affected {
-		equal(t, b.state(cmd), "failed/lease_lost")
+		equal(t, b.state(cmd), "failed/capacity_lost")
 		if count := value[int](t, b.peer, "SELECT count(*) FROM outbox WHERE stage_run_id=? AND kind='stop_job'", *cmd.StageRunID); count > 1 {
 			t.Errorf("run %s received %d stop commands", *cmd.StageRunID, count)
 		}
 		equal(t, value[int](t, b.peer, "SELECT count(*) FROM stage_runs WHERE task_id=?", *cmd.TaskID), 2)
 		equal(t, value[int](t, b.peer, `SELECT count(*) FROM stage_runs r JOIN events e ON e.seq=r.created_seq
  WHERE r.task_id=? AND r.stage='execute' AND r.attempt=2
- AND json_extract(e.payload_json,'$.inputs.previous_failure')='lease_lost'`, *cmd.TaskID), 1)
+ AND json_extract(e.payload_json,'$.inputs.previous_failure')='capacity_lost'`, *cmd.TaskID), 1)
 		equal(t, value[int](t, b.peer, "SELECT count(*) FROM gates WHERE task_id=?", *cmd.TaskID), 0)
 	}
 }

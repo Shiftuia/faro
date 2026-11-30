@@ -21,13 +21,7 @@
       "process": {"pid": 81234, "pid_start_time": 99887766, "boot_id": "0193a1b2-c3d4-7e5f-8a9b-000000000099"},
       "workspace_path": "/home/shiftuia/faro-ws/0193a1b2c3d47e5f8a9b000000000002",
       "temp_dir": "/var/tmp/faro/t3f9c0a1e",
-      "hostres_lease": {
-        "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000007",
-        "request_id": "0193a1b2-c3d4-7e5f-8a9b-000000000005",
-        "lease_id": "0193a1b2-c3d4-7e5f-8a9b-000000000006",
-        "seq": 4211,
-        "slice": "res-work-L0193a1b2c3d47e5f8a9b000000000006.slice"
-      },
+      "broker_ref": {"reservation": "0193a1b2-c3d4-7e5f-8a9b-000000000006", "token": 4211},
       "cli_version": "2.1.322",
       "cli_version_untested": false,
       "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000009",

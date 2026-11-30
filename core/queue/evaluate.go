@@ -817,7 +817,7 @@ func validTier(t contract.Tier) bool {
 
 func validCLI(c contract.CLI) bool {
 	switch c {
-	case contract.CLIClaude:
+	case contract.CLISubscription:
 		return true
 	default:
 		return false

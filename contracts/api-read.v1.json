@@ -125,7 +125,9 @@
         "current_stage",
         "created_at",
         "updated_at",
-        "closed_at"
+        "closed_at",
+        "parent_task_id",
+        "rerun_of_task_id"
       ],
       "properties": {
         "id": {
@@ -198,6 +200,28 @@
               "type": "null"
             }
           ]
+        },
+        "parent_task_id": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/task_id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The task this one follows."
+        },
+        "rerun_of_task_id": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/task_id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The earlier task this one runs again."
         }
       },
       "description": "The immutable spec plus engine-owned state."
@@ -341,7 +365,7 @@
           ]
         }
       },
-      "description": "One row per stage run, computed from events: run time vs wait time per reason; hostres wait per reason is in the run's lease projection."
+      "description": "One row per stage run, computed from events: run time vs wait time per reason; broker wait time is in the run's capacity observation."
     },
     "task_detail": {
       "type": "object",
@@ -471,7 +495,7 @@
               "since",
               "running_s",
               "route",
-              "hostres_lease",
+              "broker_ref",
               "usage_so_far",
               "waits"
             ],
@@ -514,10 +538,10 @@
                   }
                 ]
               },
-              "hostres_lease": {
+              "broker_ref": {
                 "anyOf": [
                   {
-                    "$ref": "common.v1.json#/$defs/hostres_lease_ref"
+                    "$ref": "common.v1.json#/$defs/broker_ref"
                   },
                   {
                     "type": "null"
@@ -628,7 +652,7 @@
         "running_s_p90",
         "waited_s",
         "wait",
-        "hostres_waited_ms"
+        "broker_waited_ms"
       ],
       "properties": {
         "work_type": {
@@ -718,14 +742,14 @@
           ],
           "description": "time: summed once per claim/admit decision."
         },
-        "hostres_waited_ms": {
+        "broker_waited_ms": {
           "type": [
             "integer",
             "null"
           ],
           "minimum": 0,
           "maximum": 9223372036854775807,
-          "description": "time: from the terminal lease projections."
+          "description": "time: from the latest capacity observations."
         }
       },
       "description": "One row shape for the three insights; the fields an insight does not compute are null."
@@ -739,7 +763,7 @@
         "switch_id",
         "holders",
         "position",
-        "hostres"
+        "broker"
       ],
       "properties": {
         "kind": {
@@ -787,16 +811,12 @@
           ],
           "description": "priority: place in (class, enqueue_seq) order."
         },
-        "hostres": {
-          "anyOf": [
-            {
-              "$ref": "common.v1.json#/$defs/hostres_wait"
-            },
-            {
-              "type": "null"
-            }
+        "broker": {
+          "type": [
+            "object",
+            "null"
           ],
-          "description": "hostres_queued: the live hostres wait status, passed through."
+          "description": "broker_waiting: the adapter's live wait sample, passed through and opaque to faro."
         }
       },
       "description": "Why a queued task or a waiting/starting run does not proceed, computed from the live snapshot at read time, never stored, in precedence order. A flat record: the fields that do not apply to the kind are null or empty (semantic rule)."
@@ -809,8 +829,8 @@
         "account_busy",
         "retry_backoff",
         "repo_lease",
-        "hostres_unavailable",
-        "hostres_queued"
+        "broker_unavailable",
+        "broker_waiting"
       ]
     },
     "health": {
@@ -823,13 +843,13 @@
         "revision",
         "db",
         "engine",
-        "hostres",
+        "broker",
         "runners",
         "disk",
         "maintenance",
         "switches",
         "open_alerts",
-        "hostres_warnings_24h"
+        "broker_warnings_24h"
       ],
       "properties": {
         "schema": {
@@ -929,57 +949,23 @@
             }
           }
         },
-        "hostres": {
+        "broker": {
           "type": "object",
           "additionalProperties": false,
           "required": [
             "reachable",
-            "contract",
-            "contract_ok",
+            "compatible",
             "health",
-            "session_id",
-            "retiring_sessions",
-            "since"
+            "since",
+            "detail"
           ],
           "properties": {
             "reachable": {
               "type": "boolean"
             },
-            "contract": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "major",
-                    "minor",
-                    "patch"
-                  ],
-                  "properties": {
-                    "major": {
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 9223372036854775807
-                    },
-                    "minor": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9223372036854775807
-                    },
-                    "patch": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9223372036854775807
-                    }
-                  }
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "contract_ok": {
-              "type": "boolean"
+            "compatible": {
+              "type": "boolean",
+              "description": "The broker speaks a contract this build supports."
             },
             "health": {
               "anyOf": [
@@ -995,24 +981,15 @@
                 }
               ]
             },
-            "session_id": {
-              "anyOf": [
-                {
-                  "$ref": "common.v1.json#/$defs/uuid"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "retiring_sessions": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9223372036854775807,
-              "description": "Ended sessions whose leases are not all terminal yet."
-            },
             "since": {
               "$ref": "common.v1.json#/$defs/timestamp"
+            },
+            "detail": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "description": "Adapter-specific facts, opaque to faro."
             }
           }
         },
@@ -1146,14 +1123,14 @@
             }
           }
         },
-        "hostres_warnings_24h": {
+        "broker_warnings_24h": {
           "type": "integer",
           "minimum": 0,
           "maximum": 9223372036854775807,
-          "description": "Imported one-shot hostres warnings/alerts in the last 24 h; informational, never yellow by itself."
+          "description": "Imported one-shot broker warnings/alerts in the last 24 h; informational, never yellow by itself."
         }
       },
-      "description": "red: DB check failed, hostres unreachable past alert_after_s, or contract mismatch; yellow: any open alert (stateful conditions only)."
+      "description": "red: DB check failed, the broker unreachable past its alert delay, or an incompatible broker; yellow: any open alert (stateful conditions only)."
     }
   }
 }

@@ -24,7 +24,7 @@ func TestTypedResultInvalidUTF8KeepsUsage(t *testing.T) {
 	start.Payload["session_id"], start.Payload["run_dir"] = session, rel
 	start.Payload["workspace_path"] = job["paths"].(object)["workspace"]
 	start.Payload["unit"] = "faro-R" + filepath.Base(rel) + ".service"
-	start.Payload["hostres_lease"].(object)["request_id"] = cmd.ID
+
 	must(t, f.engine.Submit(t.Context(), start))
 	equal(t, value[string](t, f.peer, "SELECT state FROM stage_runs WHERE id=?", run), "running")
 

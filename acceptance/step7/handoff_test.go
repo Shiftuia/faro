@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
+	leases "github.com/Shiftuia/faro/adapters/hostres"
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/faro/leases"
 )
 
 const grantedSlice = "res-faro-L0193a1b2000070008000000000000032.slice"

@@ -197,7 +197,7 @@ func TestMigrationLoadsAndMatchesTheContract(t *testing.T) {
 	db, up := loadMigration(t)
 	schemas := loadSchemas(t)
 	tables := queryStrings(t, db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
-	want := []string{"alerts", "events", "gates", "hostres_cursor", "invocations", "outbox", "stage_runs", "switches", "tasks", "work_types"}
+	want := []string{"alerts", "broker_cursor", "events", "gates", "invocations", "outbox", "stage_runs", "switches", "tasks", "work_types"}
 	if !slices.Equal(tables, want) {
 		t.Errorf("tables = %v, want the 10 Ф3 tables %v (docs/ARCHITECTURE.md §3)", tables, want)
 	}

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"path"
 	"reflect"
 	"strconv"
 	"strings"
@@ -65,7 +64,7 @@ func cloneJSONValue(v any) any {
 }
 
 // SchemaDocuments returns deep copies of the schema documents handed to the compiler
-// for every embedded faro schema ("<name>.v1.json") and vendored hostres schema ("hostres/v1/<name>.schema.json").
+// for every embedded faro schema ("<name>.v1.json").
 func SchemaDocuments() map[string]any {
 	out := make(map[string]any, len(compiledSchemaDocs))
 	for k, v := range compiledSchemaDocs {
@@ -84,31 +83,6 @@ func compileEmbeddedSchemas(keys []string) (map[string]*jsonschema.Schema, map[s
 	registerProjectFormats(c)
 
 	docs := make(map[string]any)
-
-	// Load vendored hostres.v1 schemas by their $id.
-	hrEntries, err := fs.ReadDir(contracts.HostresV1, "hostres/v1")
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, e := range hrEntries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".schema.json") {
-			continue
-		}
-		rel := path.Join("hostres/v1", e.Name())
-		data, err := fs.ReadFile(contracts.HostresV1, rel)
-		if err != nil {
-			return nil, nil, err
-		}
-		m, err := parseStrictObject(data, DefaultMaxMessageBytes)
-		if err != nil {
-			return nil, nil, fmt.Errorf("hostres/%s: %w", e.Name(), err)
-		}
-		id, _ := m["$id"].(string)
-		if err := c.AddResource(id, m); err != nil {
-			return nil, nil, fmt.Errorf("hostres/%s: %w", e.Name(), err)
-		}
-		docs[rel] = m
-	}
 
 	// Load faro schemas with absolutised $id so relative file-name $refs resolve offline.
 	faroEntries, err := fs.ReadDir(contracts.Faro, ".")
@@ -650,6 +624,10 @@ func populateValue(dst reflect.Value, src any) error {
 		dst.SetString(string(canonicalizeJSONNumber(n)))
 		return nil
 	}
+	if dst.Type() == brokerRefType {
+		// keepBrokerRefs fills it from the source bytes.
+		return nil
+	}
 	switch dst.Kind() {
 	case reflect.Interface:
 		dst.Set(reflect.ValueOf(src))
@@ -822,6 +800,9 @@ func decodeWithSchema[T any](sch *jsonschema.Schema, data []byte, maxBytes int) 
 	applySchemaDefaults(sch, obj)
 	var out T
 	if err := populateValue(reflect.ValueOf(&out).Elem(), obj); err != nil {
+		return nil, boundError(err)
+	}
+	if err := keepBrokerRefs(reflect.ValueOf(&out).Elem(), data); err != nil {
 		return nil, boundError(err)
 	}
 	return &out, nil

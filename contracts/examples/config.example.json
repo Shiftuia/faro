@@ -3,6 +3,7 @@
   "valid": true,
   "instance": {
     "config_version": 1,
+    "broker": "hostres",
     "server": {
       "data_dir": "/home/shiftuia/.local/share/faro",
       "state_dir": "/home/shiftuia/.local/state/faro",
@@ -53,19 +54,19 @@
     "work_types_dir": "/home/shiftuia/.config/faro/work-types",
     "roles": {"dev": {"permission_ceiling": ["ro", "web"], "default_model": null, "work_types": ["research"]}},
     "routing": {
-      "accounts": [{"id": "claude-max", "cli": "claude", "credential_home": "/home/shiftuia/.claude-max", "max_concurrent": 3, "enabled": true}],
-      "table": [{"work_type": "*", "stage": "*", "tier": "*", "candidates": [{"cli": "claude", "model": "claude-opus-5-5", "effort": "high"}]}]
+      "accounts": [{"id": "primary-account", "cli": "subscription", "credential_home": "/home/shiftuia/.config/faro/accounts/primary", "max_concurrent": 3, "enabled": true}],
+      "table": [{"work_type": "*", "stage": "*", "tier": "*", "candidates": [{"cli": "subscription", "model": "primary-model", "effort": "high"}]}]
     },
     "clients": [
       {
         "name": "faro-cli",
         "token_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "actor": {"kind": "randy", "id": "randy"},
+        "actor": {"kind": "human", "id": "reviewer"},
         "may": ["read", "submit", "answer_gates", "control"]
       }
     ],
     "notify": {"discord": {"webhook_url_file": "/home/shiftuia/.config/faro/discord-webhook", "default_target": "faro-gates"}, "per_kind_min_interval_s": 600},
-    "gates": {"deadline_s": {"decision": 86400, "failure": 86400}},
+    "gates": {"allowed_actors": {"decision": ["maintainer", "reviewer"], "failure": ["maintainer", "reviewer"]}, "deadline_s": {"decision": 86400, "failure": 86400}},
     "maintenance": {
       "gc_every_s": 3600,
       "backup_every_s": 86400,

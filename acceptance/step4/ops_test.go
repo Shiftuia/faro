@@ -119,7 +119,7 @@ func TestD107OpsText(t *testing.T) {
 					in.Payload = p
 				} else {
 					in = input(300, at(0), "alert.raised", contract.EventPayloadAlertRaised{
-						AlertID: id(8), Kind: "hostres_unreachable", Severity: "alert", Subject: tc.text})
+						AlertID: id(8), Kind: "broker_unreachable", Severity: "alert", Subject: tc.text})
 				}
 				s := ops.State{}
 				out, err := ops.Apply(s, in, nil, cfg, &ids{30000})

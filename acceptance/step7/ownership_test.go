@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"testing"
 
+	leases "github.com/Shiftuia/faro/adapters/hostres"
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/faro/leases"
 )
 
 type handoffContextKey struct{}
@@ -19,7 +19,7 @@ type handoffBoundary struct {
 
 func (s handoffBoundary) ClearAlert(ctx context.Context, kind contract.AlertKind, subject string) error {
 	err := s.State.ClearAlert(ctx, kind, subject)
-	if err == nil && ctx.Value(handoffContextKey{}) == true && kind == contract.AlertKindHostresUnreachable {
+	if err == nil && ctx.Value(handoffContextKey{}) == true && kind == contract.AlertKindBrokerUnreachable {
 		select {
 		case <-s.cleared:
 		default:
@@ -29,10 +29,10 @@ func (s handoffBoundary) ClearAlert(ctx context.Context, kind contract.AlertKind
 	return err
 }
 
-func (s handoffBoundary) HostresRun(ctx context.Context, runID contract.UUID) (contract.HostresRun, error) {
+func (s handoffBoundary) HostresRun(ctx context.Context, runID contract.UUID) (leases.Run, error) {
 	run, err := s.State.HostresRun(ctx, runID)
 	if err != nil || ctx.Value(handoffContextKey{}) != true || run.State != contract.StageRunStateStarting ||
-		run.Lease == nil || run.Lease.State != contract.HostresLeaseStateGranted {
+		run.Lease == nil || run.Lease.State != "granted" {
 		return run, err
 	}
 	select {
@@ -63,7 +63,7 @@ func TestCancelAfterHandoffReadsEligibility(t *testing.T) {
 		b.seedView(cmd, 50, "granted", 0, 2)
 		returnRead := make(chan struct{})
 		port := handoffBoundary{
-			State:      b.engine,
+			State:      leases.StateFor(b.engine),
 			cleared:    make(chan struct{}),
 			read:       make(chan struct{}),
 			returnRead: returnRead,
@@ -71,7 +71,7 @@ func TestCancelAfterHandoffReadsEligibility(t *testing.T) {
 		b.startWithState(port)
 		b.next(events)
 		b.poll(50).json(t, http.StatusOK, "lease", b.view(cmd, 50, old, "granted", 3))
-		b.waitFor("live grant", func() bool { return b.projection(cmd) == "granted/3" })
+		b.waitFor("live grant", func() bool { return b.projection(cmd) == "held/3" })
 		ctx := context.WithValue(b.ctx, handoffContextKey{}, true)
 		attempt := value[int64](t, b.peer, "SELECT attempts FROM outbox WHERE id=?", cmd.ID)
 		done := make(chan handled, 1)
@@ -134,9 +134,9 @@ func TestStaleOutageRaiseCannotReopenClearedAlert(t *testing.T) {
 		b.cfg.Hostres.AlertAfterS = 1
 		cmd := b.prepare("late-outage-raise")
 		b.seedView(cmd, 50, "queued", 0, 2)
-		const kind = contract.AlertKindHostresUnreachable
+		const kind = contract.AlertKindBrokerUnreachable
 		raising, proceed := make(chan struct{}, 1), make(chan struct{})
-		b.startWithState(alertBoundary{State: b.engine, beforeRaise: func(ctx context.Context, alert contract.AlertKind, subject string) error {
+		b.startWithState(alertBoundary{State: leases.StateFor(b.engine), beforeRaise: func(ctx context.Context, alert contract.AlertKind, subject string) error {
 			if alert == kind && subject == string(*cmd.StageRunID) {
 				select {
 				case raising <- struct{}{}:
@@ -152,7 +152,7 @@ func TestStaleOutageRaiseCannotReopenClearedAlert(t *testing.T) {
 		}})
 		stream := b.next(events)
 		done := b.handle(cmd)
-		b.waitFor("queued lease", func() bool { return b.service.WaitKind(*cmd.StageRunID) == contract.WaitKindHostresQueued })
+		b.waitFor("queued lease", func() bool { return b.service.WaitKind(*cmd.StageRunID) == contract.WaitKindBrokerWaiting })
 
 		b.poll(50).recovering(t)
 		b.pump()
@@ -194,8 +194,8 @@ func TestStaleOutageRaiseCannotReopenClearedAlert(t *testing.T) {
 					call.json(t, http.StatusOK, "lease", b.view(cmd, 50, old, "queued", 3))
 				}
 			}
-			return b.projection(cmd) == "queued/3" &&
-				b.service.WaitKind(*cmd.StageRunID) == contract.WaitKindHostresQueued &&
+			return b.projection(cmd) == "waiting/3" &&
+				b.service.WaitKind(*cmd.StageRunID) == contract.WaitKindBrokerWaiting &&
 				b.activeAlert(kind, cmd) == 0
 		})
 		equal(t, value[int](t, b.peer, "SELECT count(*) FROM alerts WHERE kind=? AND subject=?", kind, *cmd.StageRunID), 1)

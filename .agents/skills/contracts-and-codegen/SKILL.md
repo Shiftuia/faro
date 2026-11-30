@@ -9,7 +9,7 @@ The rules are in `docs/SPEC.md` ("Contracts, codegen and strict decoding", INV-4
 ## Files
 | schema | what |
 |---|---|
-| `common.v1` | ids, every shared enum, value objects (route, usage, invocation, transcript pointer), the narrowed hostres request and the hostres projections |
+| `common.v1` | ids, every shared enum, value objects (route, usage, invocation, transcript pointer), the broker reference, observation and event reference |
 | `task-spec.v1` | intake request, shape only; per-type rules live in the declaration |
 | `stage-run.v1`, `run-manifest.v1` | the run read model; the manifest adds `faro_revision`, `written_at`, `cli_home` |
 | `work-type.v1` | declarations (`x-faro-loader-rules`, `x-faro-interruptible`, `x-faro-resource-profiles`) |
@@ -34,8 +34,8 @@ The rules are in `docs/SPEC.md` ("Contracts, codegen and strict decoding", INV-4
 - Agent-facing schemas stay inside the Claude and OpenAI subset, as `profileErrors` in `acceptance/step1/schema_rules_test.go` checks it: the root is `type: object` and never `anyOf`; every object has `additionalProperties: false` and requires every property, optionals typed `["T", "null"]`; no `allOf`, `oneOf`, `not`, `if`/`then`/`else`, `dependent*`, `pattern` or `patternProperties`; no length or numeric bounds and no `maxItems`, `minItems` only 0 or 1; `$ref` only to local `#/$defs/…`, never recursive; `enum` of scalars only, and no `const` or `default`; `format` only from date-time, time, date, duration, email, hostname, ipv4, ipv6 and uuid (OpenAI lists no `uri`); at most 16 union-typed fields and nesting 10.
 - Bounds the wire copy cannot carry are stated in descriptions generated from `internal/contractgen/agent_constraints.go`, and a length keyword in the full schema needs a backing entry there.
 - A new optional input field is additive only once its reader has shipped: land the reader (schema, generated types, the code that accepts it) before any writer sends the field, since an unknown input field is an error.
-- `contract` imports only hostres `contractv1/types`; `contract/decode` compiles the schemas exactly as on disk with a refusing regexp engine.
-- `contracts/hostres/` is the vendored pin: never edit it (see the leases-and-hostres skill).
+- `contract` imports no other package; `contract/decode` compiles the schemas exactly as on disk with a refusing regexp engine.
+- `contracts/hostres/` is the vendored pin: never edit it (see the hostres-adapter skill).
 
 ## Sources for the agent-facing profile
 Claude structured outputs (<https://platform.claude.com/docs/en/build-with-claude/structured-outputs>), Claude Code headless (<https://code.claude.com/docs/en/headless>) and OpenAI structured outputs (<https://developers.openai.com/api/docs/guides/structured-outputs>), read 2026-11-26. Assumed and pinned by the step-2 fixtures: Claude Code does not enforce `format`; a run without valid output has no `structured_output` and is `invalid_output`.

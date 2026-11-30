@@ -292,11 +292,38 @@
                   "type": "null"
                 }
               ]
+            },
+            "escalate": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/escalate_target"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
-          "description": "Tagged object: exactly one of stage, gate, end is non-null (semantic rule)."
+          "description": "Tagged object: exactly one of stage, gate, end, escalate is non-null (semantic rule)."
         }
       }
+    },
+    "escalate_target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "work_type",
+        "reason"
+      ],
+      "properties": {
+        "work_type": {
+          "$ref": "common.v1.json#/$defs/work_type_name"
+        },
+        "reason": {
+          "$ref": "common.v1.json#/$defs/reason_text"
+        }
+      },
+      "description": "The task ends escalated and faro creates a new task of this work type, linked to it."
     },
     "option_allowed": {
       "enum": [
@@ -336,26 +363,21 @@
   },
   "x-faro-resource-profiles": {
     "agent": {
-      "class": "work",
-      "cpu_tokens": 1,
-      "mem_mib": 3072,
-      "gpu": "none"
+      "description": "One agent CLI process with its tool subprocesses."
     },
     "light": {
-      "class": "work",
-      "cpu_tokens": 1,
-      "mem_mib": 512,
-      "gpu": "none"
+      "description": "A faro-run stage without an agent."
     }
   },
   "x-faro-loader-rules": [
     "stage ids are unique; entry and every edge target stage exist; every stage is reachable from entry",
-    "exactly one of to.stage, to.gate, to.end is non-null",
+    "exactly one of to.stage, to.gate, to.end, to.escalate is non-null; to.end is not escalated",
+    "an escalation names a loaded work type that takes every repo count, option and acceptance count the source takes; escalations form no cycle",
     "edge `on` is producible by the from-stage (x-faro-outcomes); (from, on) is unique; every producible outcome has an edge",
     "output_contract and params keys are allowed for the stage kind",
     "agent stages (execute) have a role and non-empty permissions; faro stages have permissions [] and role null; role_override only on execute",
     "gate targets use kinds listed in gate_kinds",
-    "terminal_outcomes equals the set of end outcomes in the graph",
+    "terminal_outcomes equals the set of end outcomes in the graph, with escalated when any edge escalates",
     "intake aliases name repo-count slots that are non-null in `workspace`; alias names are unique across declarations"
   ]
 }

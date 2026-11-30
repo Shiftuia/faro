@@ -118,8 +118,8 @@ func validateStageRunRecord(rec contract.StageRunRecord, allowFixedAutoDefault b
 			return err
 		}
 	}
-	if rec.Lease != nil {
-		if err := validateLeaseEnums(*rec.Lease); err != nil {
+	if rec.Capacity != nil {
+		if err := validateObservation(*rec.Capacity); err != nil {
 			return err
 		}
 	}
@@ -143,10 +143,11 @@ func validateStageRunRecord(rec contract.StageRunRecord, allowFixedAutoDefault b
 			}
 		}
 	}
-	if rec.HostresLease != nil && rec.Lease != nil {
-		if rec.HostresLease.LeaseID != rec.Lease.LeaseID || rec.HostresLease.SessionID != rec.Lease.SessionID {
-			return errors.New("task: stored hostres_lease ref and lease view disagree on identity")
-		}
+	if rec.BrokerRef != nil && len(*rec.BrokerRef) == 0 {
+		return errors.New("task: stored broker reference is empty")
+	}
+	if rec.BrokerRef != nil && rec.Capacity != nil && !sameRef(*rec.BrokerRef, rec.Capacity.Ref) {
+		return errors.New("task: recorded broker reference and capacity observation disagree")
 	}
 	if _, err := parseUTC(rec.CreatedAt); err != nil {
 		return err
@@ -203,12 +204,18 @@ func validateRouteEnums(r contract.Route) error {
 	return nil
 }
 
-func validateLeaseEnums(l contract.HostresLease) error {
-	if !validLeaseState(l.State) {
-		return errors.New("task: unknown lease state " + string(l.State))
+func validateObservation(o contract.BrokerObservation) error {
+	if len(o.Ref) == 0 {
+		return errors.New("task: capacity observation without a broker reference")
 	}
-	if l.EndReason != nil && !validHostresEndReason(*l.EndReason) {
-		return errors.New("task: unknown lease end_reason " + string(*l.EndReason))
+	if !validBrokerStatus(o.Status) {
+		return errors.New("task: unknown capacity status " + string(o.Status))
+	}
+	if o.Reason != nil && !validBrokerReason(*o.Reason) {
+		return errors.New("task: unknown capacity reason " + string(*o.Reason))
+	}
+	if o.Version < 0 {
+		return errors.New("task: negative capacity version")
 	}
 	return nil
 }
@@ -273,7 +280,7 @@ func validateGateRecord(g contract.GateRecord) error {
 
 func isTerminalTask(s contract.TaskState) bool {
 	switch s {
-	case contract.TaskStateDone, contract.TaskStateCancelled:
+	case contract.TaskStateDone, contract.TaskStateCancelled, contract.TaskStateEscalated:
 		return true
 	case contract.TaskStateQueued, contract.TaskStateRunning, contract.TaskStateBlocked:
 		return false
@@ -293,23 +300,10 @@ func isTerminalRun(s contract.StageRunState) bool {
 	}
 }
 
-func isTerminalLeaseState(s contract.HostresLeaseState) bool {
-	switch s {
-	case contract.HostresLeaseStateReleased, contract.HostresLeaseStateExpired, contract.HostresLeaseStateRevoked,
-		contract.HostresLeaseStateCancelled, contract.HostresLeaseStateRejected, contract.HostresLeaseStateTimedOut:
-		return true
-	case contract.HostresLeaseStateQueued, contract.HostresLeaseStateGranted, contract.HostresLeaseStateDraining,
-		contract.HostresLeaseStateUnknown:
-		return false
-	default:
-		return false
-	}
-}
-
 func validTaskState(s contract.TaskState) bool {
 	switch s {
 	case contract.TaskStateQueued, contract.TaskStateRunning, contract.TaskStateBlocked,
-		contract.TaskStateDone, contract.TaskStateCancelled:
+		contract.TaskStateDone, contract.TaskStateCancelled, contract.TaskStateEscalated:
 		return true
 	default:
 		return false
@@ -354,7 +348,7 @@ func validRepoKind(k contract.RepoKind) bool {
 
 func validOutcomeCode(c contract.OutcomeCode) bool {
 	switch c {
-	case contract.OutcomeCodeDelivered, contract.OutcomeCodeCancelled:
+	case contract.OutcomeCodeDelivered, contract.OutcomeCodeCancelled, contract.OutcomeCodeEscalated:
 		return true
 	default:
 		return false
@@ -383,7 +377,7 @@ func validStageKind(k contract.StageKind) bool {
 
 func validStopCause(c contract.StopCause) bool {
 	switch c {
-	case contract.StopCauseCancel, contract.StopCauseLeaseLost:
+	case contract.StopCauseCancel, contract.StopCauseCapacityLost:
 		return true
 	default:
 		return false
@@ -392,7 +386,7 @@ func validStopCause(c contract.StopCause) bool {
 
 func validCLI(c contract.CLI) bool {
 	switch c {
-	case contract.CLIClaude:
+	case contract.CLISubscription:
 		return true
 	default:
 		return false
@@ -471,13 +465,8 @@ func validGateEffect(e contract.GateEffect) bool {
 	}
 }
 
-func validGateAllowedActor(a contract.GateRecordAllowedActorsElem) bool {
-	switch a {
-	case contract.GateRecordAllowedActorsElemDima, contract.GateRecordAllowedActorsElemRandy:
-		return true
-	default:
-		return false
-	}
+func validGateAllowedActor(a contract.ActorName) bool {
+	return contract.ValidActorName(string(a))
 }
 
 func validContextSource(s contract.ContextSource) bool {
@@ -491,7 +480,7 @@ func validContextSource(s contract.ContextSource) bool {
 
 func validActorKind(k contract.ActorKind) bool {
 	switch k {
-	case contract.ActorKindDima, contract.ActorKindRandy, contract.ActorKindAgent,
+	case contract.ActorKindHuman, contract.ActorKindAgent,
 		contract.ActorKindSystem, contract.ActorKindExternal:
 		return true
 	default:
@@ -503,7 +492,7 @@ func validFailureClass(c contract.FailureClass) bool {
 	switch c {
 	case contract.FailureClassLimit, contract.FailureClassAuth, contract.FailureClassTransient,
 		contract.FailureClassStalled, contract.FailureClassLost, contract.FailureClassSpawnError,
-		contract.FailureClassLeaseLost, contract.FailureClassBudgetExhausted, contract.FailureClassInvalidOutput,
+		contract.FailureClassCapacityLost, contract.FailureClassBudgetExhausted, contract.FailureClassInvalidOutput,
 		contract.FailureClassProtocolError, contract.FailureClassPermissionViolation, contract.FailureClassUnreconciled:
 		return true
 	default:
@@ -511,25 +500,20 @@ func validFailureClass(c contract.FailureClass) bool {
 	}
 }
 
-func validLeaseState(s contract.HostresLeaseState) bool {
+func validBrokerStatus(s contract.BrokerStatus) bool {
 	switch s {
-	case contract.HostresLeaseStateQueued, contract.HostresLeaseStateGranted, contract.HostresLeaseStateDraining,
-		contract.HostresLeaseStateReleased, contract.HostresLeaseStateExpired, contract.HostresLeaseStateRevoked,
-		contract.HostresLeaseStateCancelled, contract.HostresLeaseStateRejected, contract.HostresLeaseStateTimedOut,
-		contract.HostresLeaseStateUnknown:
+	case contract.BrokerStatusWaiting, contract.BrokerStatusHeld, contract.BrokerStatusLost, contract.BrokerStatusEnded:
 		return true
 	default:
 		return false
 	}
 }
 
-func validHostresEndReason(r contract.HostresEndReason) bool {
+func validBrokerReason(r contract.BrokerReason) bool {
 	switch r {
-	case contract.HostresEndReasonClassNotAllowed, contract.HostresEndReasonClientCancel,
-		contract.HostresEndReasonClientRelease, contract.HostresEndReasonHostReboot,
-		contract.HostresEndReasonInfeasible, contract.HostresEndReasonOperatorRevoke,
-		contract.HostresEndReasonSessionClosed, contract.HostresEndReasonSessionExpired,
-		contract.HostresEndReasonUnknown, contract.HostresEndReasonWaitTimeout:
+	case contract.BrokerReasonReleased, contract.BrokerReasonCancelled, contract.BrokerReasonExpired,
+		contract.BrokerReasonTimeout, contract.BrokerReasonRevoked, contract.BrokerReasonDenied,
+		contract.BrokerReasonUnknown:
 		return true
 	default:
 		return false

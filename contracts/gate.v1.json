@@ -16,7 +16,7 @@
     "options": {"type": "array", "items": {"$ref": "#/$defs/option"}, "minItems": 1},
     "default_option": {"$ref": "common.v1.json#/$defs/option_id"},
     "deadline": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
-    "allowed_actors": {"type": "array", "items": {"enum": ["dima", "randy"]}, "minItems": 1, "uniqueItems": true},
+    "allowed_actors": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/actor_name"}, "minItems": 1, "uniqueItems": true, "description": "config gates.allowed_actors of this kind when the gate opened."},
     "opened_at": {"$ref": "common.v1.json#/$defs/timestamp"},
     "answer": {"anyOf": [{"$ref": "#/$defs/answer"}, {"type": "null"}]},
     "closed_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
@@ -88,7 +88,6 @@
   },
   "x-faro-gate-kinds": {
     "decision": {
-      "actors": ["dima", "randy"],
       "agent_default": true,
       "deadline": "only if the declaration sets decision_auto_default and the default is cancel",
       "agent_options": {
@@ -100,7 +99,6 @@
       }
     },
     "failure": {
-      "actors": ["dima", "randy"],
       "agent_default": false,
       "default": "cancel",
       "deadline": "config gates.deadline_s.failure",

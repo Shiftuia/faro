@@ -15,7 +15,7 @@ Pure packages: `core/ops.Apply(state, input, matched *CommandPayloadRunMaintenan
 | AC-9 | Expiry needs the active set seq and a due timestamp; a due expiry restores the default and emits one notification (R-11). |
 | AC-10 | A claim counts the overlap of its wait with historical pause rows; a stage admission attributes zero seconds to pause. |
 | AC-11 | A gate without an applicable stopping deadline stays open, and a dated non-stopping default is refused. |
-| AC-12 | Open alerts are unique by `(kind, subject)`; clearing needs an open alert id. Gate openings, accepted alert changes, imported hostres events and switch expiry notify the configured target; operator switch writes, rejected inputs and an empty target emit nothing. Commands reference the causing input and the event to render; replay shares one id cursor with the aggregate. |
+| AC-12 | Open alerts are unique by `(kind, subject)`; clearing needs an open alert id. Gate openings, accepted alert changes, imported broker events and switch expiry notify the configured target; operator switch writes, rejected inputs and an empty target emit nothing. Commands reference the causing input and the event to render; replay shares one id cursor with the aggregate. |
 
 ## Step 4e regressions
 1. A waiting execute backoff retry needs the predecessor route in the snapshot; a nil route is an evaluation error before and at the deadline, even when a role default or the routing table could supply one.
@@ -24,4 +24,4 @@ Pure packages: `core/ops.Apply(state, input, matched *CommandPayloadRunMaintenan
 4. An operator replacement earlier than the active switch's creation emits `event.rejected(invalid_transition)` and keeps the switch; one at the same timestamp succeeds.
 
 ## Boundaries
-Step 4 exercises R-8 and R-11 by feeding a real stale proposal to the owning aggregate; capacity and pause tests compare fresh snapshots. Startup refusal of missing or disabled pins and the SQL deadline query are step 5; the one-transaction writer probes and the wake loop are step 6; persisted waits and the matched live hostres sample are step 12; health-driven clearing, Discord delivery and the import path are step 13.
+Step 4 exercises R-8 and R-11 by feeding a real stale proposal to the owning aggregate; capacity and pause tests compare fresh snapshots. Startup refusal of missing or disabled pins and the SQL deadline query are step 5; the one-transaction writer probes and the wake loop are step 6; persisted waits and the matched live broker wait sample are step 12; health-driven clearing, Discord delivery and the import path are step 13.

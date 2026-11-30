@@ -26,8 +26,8 @@
     "run_dir",
     "workspace_path",
     "temp_dir",
-    "hostres_lease",
-    "lease",
+    "broker_ref",
+    "capacity",
     "repo_lease_fencing_token",
     "retry_after",
     "created_at",
@@ -206,26 +206,27 @@
         }
       ]
     },
-    "hostres_lease": {
+    "broker_ref": {
       "anyOf": [
         {
-          "$ref": "common.v1.json#/$defs/hostres_lease_ref"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
-    "lease": {
-      "anyOf": [
-        {
-          "$ref": "common.v1.json#/$defs/hostres_lease"
+          "$ref": "common.v1.json#/$defs/broker_ref"
         },
         {
           "type": "null"
         }
       ],
-      "description": "Latest projected lease view by rev; terminal once settled."
+      "description": "The reservation stage_run.started recorded."
+    },
+    "capacity": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/broker_observation"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Latest accepted capacity observation; it stops changing once the run is terminal and the observation is settled."
     },
     "repo_lease_fencing_token": {
       "anyOf": [

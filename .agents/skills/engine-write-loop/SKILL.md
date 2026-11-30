@@ -9,7 +9,7 @@ The rules are in `docs/SPEC.md` ("Write path and scheduler", INV-9, INV-11, INV-
 ## Shape
 - `engine.New(db, cfg, agentSkillsCommit, now, afterRead)` builds the only writer. `afterRead` is a test observer called at the production read/apply boundary: after every evaluation (the idle one included), and for intake and command results after the deciding facts are read and before they are applied. Production passes nil.
 - `store.WriteTx` (`store/tx.go`) runs one `BEGIN IMMEDIATE` on one connection. The engine serializes its own write transactions, so they never meet `SQLITE_BUSY`; another process's writer can.
-- Entry points: `Startup` (after the lock), `Schedule` (drain decisions to a fixed point), `Run` (schedule and sleep until `NextDeadline`, woken by any commit), `Submit` (internal inputs), `ClaimCommandAttempt`, the write API (`CreateTask`, `CancelTask`, `AnswerGate`, `SetSwitch`), the alert writes and the hostres port (`engine/hostres.go`).
+- Entry points: `Startup` (after the lock), `Schedule` (drain decisions to a fixed point), `Run` (schedule and sleep until `NextDeadline`, woken by any commit), `Submit` (internal inputs), `ClaimCommandAttempt`, the write API (`CreateTask`, `CancelTask`, `AnswerGate`, `SetSwitch`), the alert writes, the broker journal (`engine/journal.go`) and the capacity pass (`engine/capacity.go`; see the resource-broker skill).
 - Load and save: `engine/load.go` builds the task aggregate and the queue snapshot from the same loader; `engine/save.go` writes state rows; `engine/apply.go` runs an aggregate and returns its derived-id cursor; `engine/derived_ids.go` is the production id source.
 
 ## Order inside one input (do not reorder)
@@ -24,7 +24,7 @@ The rules are in `docs/SPEC.md` ("Write path and scheduler", INV-9, INV-11, INV-
 - Never carry a time sample, a snapshot or a decision into another transaction (ADR 0010).
 
 ## Internal inputs (`Submit`)
-- Accepts `stage_run.started`, `stage_run.ended`, `command.finished`; other kinds arrive with the step that owns them (lease observations through the hostres port).
+- Accepts `stage_run.started`, `stage_run.ended`, `command.finished`; other kinds arrive with the step that owns them (capacity observations through the capacity pass or the broker journal; an escalation submits its child in the report's transaction, `engine/escalate.go`).
 - A report must match its outbox command and the current claimed attempt; an older attempt is recorded as `event.rejected(stale_attempt)`; any other mismatch is an error that writes nothing.
 - Check original strings for UTF-8 before the first marshal (`engine/text.go`): a bad result body is emptied so the run ends `invalid_output`; bad text elsewhere is `schema_invalid`.
 - Unknown kinds append only `event.rejected {rejected_kind, schema_invalid}`.

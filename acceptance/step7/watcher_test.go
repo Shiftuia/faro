@@ -23,6 +23,7 @@ func (b *lab) poll(n int) *call {
 		return c.req.URL.Path == leasePath(n) && c.req.URL.Query().Get("wait_s") != "" && c.req.URL.Query().Get("wait_s") != "0"
 	})
 }
+
 // INV-22
 func TestSSEFetchesLeaseView(t *testing.T) {
 	for _, fail := range []bool{false, true} {
@@ -31,7 +32,7 @@ func TestSSEFetchesLeaseView(t *testing.T) {
 				b.establish()
 				cmd := b.prepare("lease-trigger")
 				b.seedView(cmd, 50, "queued", 0, 2)
-				before := value[string](t, b.peer, "SELECT lease_json FROM stage_runs WHERE id=?", *cmd.StageRunID)
+				before := value[string](t, b.peer, "SELECT broker_ref FROM stage_runs WHERE id=?", *cmd.StageRunID)
 				b.start()
 				poll := b.poll(50)
 				equal(t, poll.req.URL.Query().Get("since_rev"), "2")
@@ -54,7 +55,7 @@ func TestSSEFetchesLeaseView(t *testing.T) {
 				if fail {
 					trigger.recovering(t)
 					b.pump()
-					equal(t, value[string](t, b.peer, "SELECT lease_json FROM stage_runs WHERE id=?", *cmd.StageRunID), before)
+					equal(t, value[string](t, b.peer, "SELECT broker_ref FROM stage_runs WHERE id=?", *cmd.StageRunID), before)
 					equal(t, b.state(cmd), "starting/-")
 					if poll.req.Context().Err() != nil {
 						poll = b.poll(50)
@@ -63,13 +64,13 @@ func TestSSEFetchesLeaseView(t *testing.T) {
 				} else {
 					trigger.json(t, 200, "lease", v)
 				}
-				b.waitFor("fetched projection", func() bool { return b.projection(cmd) == "draining/4" })
-				equal(t, value[int](t, b.peer, `SELECT count(*) FROM stage_runs WHERE id=? AND state='stopping' AND stop_cause='lease_lost'
- AND lease_gen=0 AND json_extract(lease_json,'$.end_reason')='session_expired' AND json_extract(lease_json,'$.confirmed')=1
- AND json_type(lease_json,'$.grant') IS NULL`, *cmd.StageRunID), 1)
+				b.waitFor("fetched projection", func() bool { return b.projection(cmd) == "lost/4" })
+				equal(t, value[int](t, b.peer, `SELECT count(*) FROM stage_runs WHERE id=? AND state='stopping' AND stop_cause='capacity_lost'
+ AND broker_generation=0 AND json_extract(broker_ref,'$.view.end_reason')='session_expired' AND json_extract(broker_ref,'$.view.confirmed')=1
+ AND json_type(broker_ref,'$.view.grant') IS NULL`, *cmd.StageRunID), 1)
 				equal(t, value[int](t, b.peer, `SELECT count(*) FROM events e JOIN outbox o ON o.caused_by_event=e.id
- WHERE e.stage_run_id=? AND e.kind='stage_run.lease_observed' AND e.idempotency_key=?
- AND o.kind='stop_job' AND json_extract(o.payload_json,'$.cause')='lease_lost'`, *cmd.StageRunID, "lease:0:"+id(50)+":4"), 1)
+ WHERE e.stage_run_id=? AND e.kind='stage_run.capacity_observed' AND e.idempotency_key=?
+ AND o.kind='stop_job' AND json_extract(o.payload_json,'$.cause')='capacity_lost'`, *cmd.StageRunID, "capacity:0:"+id(50)+":4"), 1)
 				if !fail && poll.req.Context().Err() == nil {
 					// Old poll completes after the newer GET has committed. Its duplicate cannot produce another stop.
 					poll.json(t, 200, "lease", v)
@@ -100,7 +101,7 @@ func TestWatcherFencesInFlightView(t *testing.T) {
 					c.json(t, 200, "lease", b.view(cmd, 50, old, "expired", 9))
 				case "own-release":
 					c.json(t, 200, "lease", b.view(cmd, 50, old, "released", 3))
-					b.waitFor("client release", func() bool { return b.projection(cmd) == "released/3" })
+					b.waitFor("client release", func() bool { return b.projection(cmd) == "ended/3" })
 				}
 				b.pump()
 				equal(t, b.state(cmd), "starting/-")
@@ -108,7 +109,7 @@ func TestWatcherFencesInFlightView(t *testing.T) {
 				switch race {
 				case "same-instance-lower-rev":
 					equal(t, b.cursor(), "0/0")
-					equal(t, b.projection(cmd), "granted/2")
+					equal(t, b.projection(cmd), "held/2")
 				case "same-generation":
 					b.seedView(cmd, 50, "granted", 0, 5)
 					c.json(t, 200, "lease", b.view(cmd, 50, old, "draining", 4))
@@ -117,19 +118,19 @@ func TestWatcherFencesInFlightView(t *testing.T) {
 					c.json(t, 200, "lease", b.view(cmd, 50, old, "expired", 9))
 				case "own-release":
 					c.json(t, 200, "lease", b.view(cmd, 50, old, "released", 3))
-					b.waitFor("client release", func() bool { return b.projection(cmd) == "released/3" })
+					b.waitFor("client release", func() bool { return b.projection(cmd) == "ended/3" })
 				}
 				b.pump()
 				equal(t, b.state(cmd), "starting/-")
 				equal(t, value[int](t, b.peer, "SELECT count(*) FROM outbox WHERE kind='stop_job' AND stage_run_id=?", *cmd.StageRunID), 0)
 				switch race {
 				case "new-generation":
-					equal(t, b.projection(cmd), "granted/2")
+					equal(t, b.projection(cmd), "held/2")
 				case "same-generation":
-					equal(t, b.projection(cmd), "granted/5")
+					equal(t, b.projection(cmd), "held/5")
 				case "lease-replaced":
-					equal(t, value[string](t, b.peer, "SELECT hostres_lease_id FROM stage_runs WHERE id=?", *cmd.StageRunID), id(51))
-					equal(t, b.projection(cmd), "granted/2")
+					equal(t, value[string](t, b.peer, "SELECT json_extract(broker_ref,'$.lease_id') FROM stage_runs WHERE id=?", *cmd.StageRunID), id(51))
+					equal(t, b.projection(cmd), "held/2")
 				}
 			})
 		})
@@ -147,9 +148,9 @@ func TestWatcherProjectsFutureEnum(t *testing.T) {
 		v := b.view(cmd, 50, old, "draining", 3)
 		v["end_reason"] = "future_reason"
 		poll.answer <- reply{code: 200, kind: "application/json", body: encode(t, v)}
-		b.waitFor("unknown reason", func() bool { return b.projection(cmd) == "draining/3" })
-		equal(t, value[string](t, b.peer, "SELECT json_extract(lease_json,'$.end_reason') FROM stage_runs WHERE id=?", *cmd.StageRunID), "unknown")
-		equal(t, value[string](t, b.peer, "SELECT state||'/'||stop_cause FROM stage_runs WHERE id=?", *cmd.StageRunID), "stopping/lease_lost")
+		b.waitFor("unknown reason", func() bool { return b.projection(cmd) == "lost/3" })
+		equal(t, value[string](t, b.peer, "SELECT json_extract(broker_ref,'$.view.end_reason') FROM stage_runs WHERE id=?", *cmd.StageRunID), "unknown")
+		equal(t, value[string](t, b.peer, "SELECT state||'/'||stop_cause FROM stage_runs WHERE id=?", *cmd.StageRunID), "stopping/capacity_lost")
 	})
 }
 
@@ -169,8 +170,28 @@ func TestWatcherFollowsNewGrant(t *testing.T) {
 		poll = b.poll(50)
 		equal(t, poll.req.URL.Query().Get("since_rev"), "2")
 		poll.json(t, 200, "lease", b.view(cmd, 50, old, "draining", 3))
-		b.waitFor("observed lease loss", func() bool { return b.projection(cmd) == "draining/3" })
-		equal(t, value[string](t, b.peer, "SELECT state||'/'||stop_cause FROM stage_runs WHERE id=?", *cmd.StageRunID), "stopping/lease_lost")
+		b.waitFor("observed lease loss", func() bool { return b.projection(cmd) == "lost/3" })
+		equal(t, value[string](t, b.peer, "SELECT state||'/'||stop_cause FROM stage_runs WHERE id=?", *cmd.StageRunID), "stopping/capacity_lost")
 		equal(t, value[int](t, b.peer, "SELECT count(*) FROM outbox WHERE kind='stop_job' AND stage_run_id=?", *cmd.StageRunID), 1)
+	})
+}
+
+func TestWatcherKeepsTerminalAccountingInAdapterReference(t *testing.T) {
+	scenario(t, func(t *testing.T, b *lab) {
+		b.establish()
+		cmd := b.prepare("terminal-accounting")
+		b.seedView(cmd, 50, "granted", 0, 2)
+		b.start()
+		poll := b.poll(50)
+		view := b.view(cmd, 50, old, "expired", 3)
+		view["waited_ms"] = 42
+		view["wait_ms_by_reason"] = object{"cpu_capacity": 25, "future_reason": 17}
+		view["future_field"] = 1
+		poll.answer <- reply{code: 200, kind: "application/json", body: encode(t, view)}
+		b.waitFor("terminal projection", func() bool { return b.projection(cmd) == "lost/3" })
+		equal(t, value[int](t, b.peer, `SELECT count(*) FROM stage_runs WHERE id=? AND broker_reason='expired'
+ AND json_extract(broker_ref,'$.view.waited_ms')=42 AND json_extract(broker_ref,'$.view.wait_ms_by_reason.cpu_capacity')=25
+ AND json_extract(broker_ref,'$.view.wait_ms_by_reason.unknown')=17 AND json_type(broker_ref,'$.view.usage')='object'
+ AND json_type(broker_ref,'$.view.future_field') IS NULL`, *cmd.StageRunID), 1)
 	})
 }

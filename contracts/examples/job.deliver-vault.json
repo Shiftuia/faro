@@ -25,16 +25,7 @@
       }
     ],
     "workspace_kind": "worktree",
-    "lease_request": {
-      "request_id": "0193a1b2-c3d4-7e5f-8a9b-000000000015",
-      "class": "work",
-      "cpu_tokens": 1,
-      "mem_mib": 512,
-      "gpu": "none",
-      "max_hold_s": 3600,
-      "wait_timeout_s": null,
-      "holder_label": "faro task 42 deliver"
-    },
+    "resource_profile": "light",
     "timeouts": {"wall_s": 3600, "stall_s": 900, "exit_grace_s": 30, "stop_grace_s": 60, "resume_min_s": 60},
     "spec": {
       "type": "deliver",

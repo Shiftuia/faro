@@ -65,7 +65,7 @@ func (f *taskFixture) input(kind contract.EventKind, run *contract.UUID, payload
 		Ts: contract.Timestamp(ts), Kind: kind, TaskID: ptr(contract.UUID(uuid(2))), StageRunID: run,
 		Actor: contract.Actor{Kind: contract.ActorKindSystem, ID: "acceptance"}}
 	if p, ok := payload.(contract.EventPayloadTaskSubmitted); ok {
-		event.Actor = contract.Actor{Kind: contract.ActorKindRandy, ID: "randy"}
+		event.Actor = contract.Actor{Kind: "human", ID: "reviewer"}
 		event.IdempotencyKey = &p.Spec.IdempotencyKey
 	}
 	if kind == contract.EventKindStageRunStarted || kind == contract.EventKindStageRunEnded {
@@ -95,8 +95,8 @@ func (f *taskFixture) admissionInput() task.Input {
 	run := f.state.Runs[len(f.state.Runs)-1].Record
 	payload := contract.EventPayloadStageRunAdmitted{}
 	if run.Kind == contract.StageKindExecute {
-		payload.Route = &contract.Route{CLI: contract.CLIClaude, Model: "claude-opus-5-5", Effort: contract.EffortHigh,
-			AccountID: "claude-max", Source: contract.RouteSourceRoutingTable}
+		payload.Route = &contract.Route{CLI: "subscription", Model: "primary-model", Effort: contract.EffortHigh,
+			AccountID: "primary-account", Source: contract.RouteSourceRoutingTable}
 	} else {
 		payload.RepoLease = &contract.EventPayloadStageRunAdmittedRepoLease{RepoID: "second-brain"}
 	}
@@ -132,7 +132,6 @@ func (f *taskFixture) start() (contract.Job, contract.EventPayloadStageRunStarte
 	p.Unit = "faro-R" + hex + ".service"
 	p.RunDir = contract.RelPath("runs/" + hex)
 	p.WorkspacePath = ptr(contract.AbsPath("/tmp/faro-ws/" + hex))
-	p.HostresLease.RequestID = string(f.command)
 	f.apply(contract.EventKindStageRunStarted, &job.StageRunID, p)
 	return job, p
 }
@@ -254,14 +253,10 @@ func checkCoreTimestamps(t *testing.T) {
 func TestH2_AC_3_ResourceProfilesAndCompleteJob(t *testing.T) {
 	t.Run("contract and generated profiles", func(t *testing.T) {
 		profiles, _ := field(schema(t, "work-type"), "x-faro-resource-profiles").(map[string]any)
-		for _, profile := range []struct {
-			name string
-			mem  float64
-		}{{"agent", 3072}, {"light", 512}} {
-			equal(t, profile.name+" class", field(profiles, profile.name, "class"), "work")
-			equal(t, profile.name+" CPU", field(profiles, profile.name, "cpu_tokens"), float64(1))
-			equal(t, profile.name+" memory", field(profiles, profile.name, "mem_mib"), profile.mem)
-			equal(t, profile.name+" GPU", field(profiles, profile.name, "gpu"), "none")
+		for _, name := range []string{"agent", "light"} {
+			if _, ok := profiles[name]; !ok {
+				t.Errorf("missing resource profile %s", name)
+			}
 		}
 		rel := "contract/resource_profiles_gen.go"
 		src, err := os.ReadFile(filepath.Join("../..", rel))
@@ -291,7 +286,7 @@ func TestH2_AC_3_ResourceProfilesAndCompleteJob(t *testing.T) {
 		f := newTaskFixture(t)
 		f.env.Config.Server.TempRoot = "/tmp/faro-acceptance-root"
 		f.claim()
-		check := func(t *testing.T, job contract.Job, kind, specType string, mem int) {
+		check := func(t *testing.T, job contract.Job, kind, specType, profile string) {
 			t.Helper()
 			payload := jsonBytes(t, job)
 			if _, err := decode.DecodeWithLimit("faro/job.v1", payload, 0); err != nil {
@@ -301,19 +296,15 @@ func TestH2_AC_3_ResourceProfilesAndCompleteJob(t *testing.T) {
 			equal(t, "job kind", string(job.Kind), kind)
 			equal(t, "job spec type", string(job.Spec.Type), specType)
 			equal(t, "job temp root", job.Paths.TempRoot, f.env.Config.Server.TempRoot)
-			equal(t, "lease request id", field(wire, "lease_request", "request_id"), string(f.command))
-			equal(t, "lease class", field(wire, "lease_request", "class"), "work")
-			equal(t, "lease CPU", field(wire, "lease_request", "cpu_tokens"), float64(1))
-			equal(t, "lease memory", field(wire, "lease_request", "mem_mib"), float64(mem))
-			equal(t, "lease GPU", field(wire, "lease_request", "gpu"), "none")
+			equal(t, "broker resource profile", field(wire, "resource_profile"), profile)
 			if len(job.Repos) == 0 || job.Paths.RunDir == "" || job.Paths.Workspace == "" {
 				t.Errorf("%s job has empty repo or path fields", kind)
 			}
 		}
 		agent, _ := f.start()
-		check(t, agent, "execute", "agent", 3072)
+		check(t, agent, "execute", "agent", "agent")
 		f.ended(f.state.Runs[0].Record.ID, endResult(t, "event.stage-run-ended-succeeded"))
-		check(t, f.admit(), "deliver", "deliver", 512)
+		check(t, f.admit(), "deliver", "deliver", "light")
 	})
 	t.Run("missing agent role", func(t *testing.T) {
 		f := newTaskFixture(t)
@@ -335,48 +326,37 @@ func TestH2_AC_3_ResourceProfilesAndCompleteJob(t *testing.T) {
 	})
 }
 
-func TestH2_AC_8_LeaseProjectionBeforeStartedAndTerminalPreservation(t *testing.T) {
+func TestH2_AC_8_CapacityProjectionBeforeStartedAndTerminalPreservation(t *testing.T) {
 	f := newTaskFixture(t)
 	f.claim()
 	f.admit()
 	active := f.state.Runs[0].Record
-	view := readJSON[contract.HostresLease](t, instance(t, "hostres.lease.session-expired"))
-	view.LeaseID, view.SessionID = contract.UUID(uuid(50)), contract.UUID(uuid(51))
-	view.State, view.Usage, view.EndReason = contract.HostresLeaseStateQueued, nil, nil
-	view.Confirmed, view.WaitedMs = false, nil
-	view.WaitMsByReason = contract.HostresWaitMsByReason{}
+	view := contract.BrokerObservation{
+		Ref: contract.BrokerRef(`{"ticket":[12,"early"]}`), Status: "waiting", Version: 1,
+	}
 	gen := 4
-	out := f.apply(contract.EventKindStageRunLeaseObserved, &active.ID, contract.EventPayloadStageRunLeaseObserved{HistoryGen: gen, Lease: view})
+	observation := contract.EventPayloadStageRunCapacityObserved{Generation: gen, Capacity: view}
+	out := f.apply(contract.EventKindStageRunCapacityObserved, &active.ID, observation)
 	accepted := out.State.Runs[0]
-	if accepted.Record.StartedAt != nil || accepted.Record.Lease == nil || accepted.Record.Lease.LeaseID != view.LeaseID {
-		t.Fatalf("expected a pre-start lease view from Apply, got %+v", accepted)
+	if accepted.Record.StartedAt != nil || accepted.Record.Capacity == nil || string(accepted.Record.Capacity.Ref) != string(view.Ref) {
+		t.Fatalf("expected a pre-start capacity view from Apply, got %+v", accepted)
 	}
 
 	t.Run("pre-start update", func(t *testing.T) {
 		db := database(t)
 		taskID := taskRow(t, db)
-		execSQL(t, db, `INSERT INTO stage_runs (id, task_id, stage, kind, attempt, state, created_seq, created_at)
-			VALUES (?, ?, 'execute', 'execute', 1, 'starting', 1, ?)`, active.ID, taskID, at)
-		execSQL(t, db, "UPDATE stage_runs SET hostres_session_id = ?, hostres_request_id = ? WHERE id = ?", view.SessionID, f.command, active.ID)
-		row := oneRow(t, readRows(t, db, "SELECT hostres_session_id, hostres_request_id, hostres_lease_id FROM stage_runs"))
-		equal(t, "submit intent", row, map[string]any{"hostres_session_id": string(view.SessionID), "hostres_request_id": string(f.command), "hostres_lease_id": nil})
+		execSQL(t, db, `INSERT INTO stage_runs (id, task_id, stage, kind, attempt, state, created_seq, created_at, broker_ref)
+			VALUES (?, ?, 'execute', 'execute', 1, 'starting', 1, ?, ?)`, active.ID, taskID, at, string(view.Ref))
+		row := oneRow(t, readRows(t, db, "SELECT broker_ref, broker_status FROM stage_runs WHERE id=?", active.ID))
+		equal(t, "opaque submit intent", row, map[string]any{"broker_ref": string(view.Ref), "broker_status": nil})
 
-		q, mode := namedLeaseUpdate(t)
-		equal(t, "lease update sqlc mode", mode, ":execrows")
-		lease := accepted.Record.Lease
-		payload := string(jsonBytes(t, lease))
-		count := execSQL(t, db, q, sql.Named("id", active.ID),
-			sql.Named("lease_id", lease.LeaseID), sql.Named("session_id", lease.SessionID),
-			sql.Named("hostres_lease_id", lease.LeaseID), sql.Named("hostres_session_id", lease.SessionID),
-			sql.Named("lease_json", payload), sql.Named("gen", accepted.LeaseGen), sql.Named("rev", lease.Rev),
-			sql.Named("lease_gen", accepted.LeaseGen), sql.Named("lease_rev", lease.Rev), sql.Named("stage_run_id", active.ID))
-		equal(t, "pre-start lease update rows", count, int64(1))
-		row = oneRow(t, readRows(t, db, `SELECT hostres_lease_id, hostres_lease_seq, hostres_session_id, hostres_request_id,
-			lease_json, lease_gen, lease_rev FROM stage_runs`))
-		equal(t, "stored lease and unchanged intent", row, map[string]any{
-			"hostres_lease_id": string(lease.LeaseID), "hostres_lease_seq": nil,
-			"hostres_session_id": string(lease.SessionID), "hostres_request_id": string(f.command),
-			"lease_json": payload, "lease_gen": int64(gen), "lease_rev": int64(lease.Rev),
+		q, mode := namedSQL(t, "queue", "UpdateStageRunCapacity")
+		equal(t, "capacity update sqlc mode", mode, ":execrows")
+		count := updateCapacity(t, db, q, active.ID, accepted.CapacityGen, *accepted.Record.Capacity)
+		equal(t, "pre-start rows", count, int64(1))
+		equal(t, "stored capacity", capacityRow(t, db, active.ID), map[string]any{
+			"broker_ref": string(view.Ref), "broker_status": "waiting", "broker_reason": nil,
+			"broker_generation": int64(gen), "broker_version": int64(view.Version),
 		})
 	})
 	t.Run("R-9c terminal view", func(t *testing.T) {
@@ -385,44 +365,52 @@ func TestH2_AC_8_LeaseProjectionBeforeStartedAndTerminalPreservation(t *testing.
 		_, start := f.start()
 		run := f.state.Runs[0].Record.ID
 		f.ended(run, endResult(t, "event.stage-run-ended-succeeded"))
-		terminal := readJSON[contract.HostresLease](t, instance(t, "hostres.lease.session-expired"))
-		terminal.LeaseID, terminal.SessionID = start.HostresLease.LeaseID, start.HostresLease.SessionID
-		recorded := f.apply(contract.EventKindStageRunLeaseObserved, &run, contract.EventPayloadStageRunLeaseObserved{HistoryGen: 4, Lease: terminal})
+		if start.BrokerRef == nil {
+			t.Fatal("started example needs an opaque broker reference")
+		}
+		terminal := contract.BrokerObservation{
+			Ref: *start.BrokerRef, Status: "lost", Reason: ptr(contract.BrokerReason("expired")), Version: 12, Settled: true,
+		}
+		recorded := f.apply(contract.EventKindStageRunCapacityObserved, &run,
+			contract.EventPayloadStageRunCapacityObserved{Generation: 4, Capacity: terminal})
 		late := terminal
-		late.Rev++
-		late.State = contract.HostresLeaseStateReleased
-		late.EndReason = ptr(contract.HostresEndReasonClientRelease)
-		out := f.apply(contract.EventKindStageRunLeaseObserved, &run, contract.EventPayloadStageRunLeaseObserved{HistoryGen: 5, Lease: late})
+		late.Version++
+		late.Status = "ended"
+		late.Reason = ptr(contract.BrokerReason("released"))
+		out := f.apply(contract.EventKindStageRunCapacityObserved, &run,
+			contract.EventPayloadStageRunCapacityObserved{Generation: 5, Capacity: late})
 		equal(t, "R-9c aggregate view and generation", out.State.Runs[0], recorded.State.Runs[0])
 
 		db := database(t)
 		taskID := taskRow(t, db)
-		row := string(run)
 		rec := recorded.State.Runs[0].Record
 		execSQL(t, db, `INSERT INTO stage_runs (id, task_id, stage, kind, attempt, state, created_seq, created_at, ended_at,
-			result_schema, result_json, routing_key)
-			VALUES (?, ?, 'execute', 'execute', 1, 'succeeded', 1, ?, ?, ?, ?, ?)`,
-			row, taskID, at, nextNS, rec.ResultSchema, string(jsonBytes(t, rec.Result)), rec.RoutingKey)
-		oldJSON := string(jsonBytes(t, recorded.State.Runs[0].Record.Lease))
-		execSQL(t, db, `UPDATE stage_runs SET hostres_lease_id = ?, hostres_lease_seq = 1, hostres_session_id = ?,
-			lease_json = ?, lease_gen = ?, lease_rev = ? WHERE id = ?`, terminal.LeaseID, terminal.SessionID, oldJSON, 4, terminal.Rev, row)
+			result_schema, result_json, routing_key, broker_ref, broker_status, broker_reason, broker_generation, broker_version, broker_settled)
+			VALUES (?, ?, 'execute', 'execute', 1, 'succeeded', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+			run, taskID, at, nextNS, rec.ResultSchema, string(jsonBytes(t, rec.Result)), rec.RoutingKey,
+			string(terminal.Ref), terminal.Status, terminal.Reason, 4, terminal.Version)
+		before := capacityRow(t, db, run)
+		q, _ := namedSQL(t, "queue", "UpdateStageRunCapacity")
 		aggregate := out.State.Runs[0]
-		q, _ := namedLeaseUpdate(t)
-		execSQL(t, db, q, sql.Named("id", row), sql.Named("lease_id", aggregate.Record.Lease.LeaseID),
-			sql.Named("session_id", aggregate.Record.Lease.SessionID), sql.Named("lease_json", string(jsonBytes(t, aggregate.Record.Lease))),
-			sql.Named("gen", aggregate.LeaseGen), sql.Named("rev", aggregate.Record.Lease.Rev),
-			sql.Named("hostres_lease_id", aggregate.Record.Lease.LeaseID), sql.Named("hostres_session_id", aggregate.Record.Lease.SessionID),
-			sql.Named("lease_gen", aggregate.LeaseGen), sql.Named("lease_rev", aggregate.Record.Lease.Rev), sql.Named("stage_run_id", row))
-		stored := oneRow(t, readRows(t, db, "SELECT lease_json, lease_gen, lease_rev FROM stage_runs WHERE id = ?", row))
-		equal(t, "persisted R-9c view", stored, map[string]any{"lease_json": oldJSON, "lease_gen": int64(4), "lease_rev": int64(terminal.Rev)})
+		updateCapacity(t, db, q, run, aggregate.CapacityGen, *aggregate.Record.Capacity)
+		equal(t, "persisted R-9c view", capacityRow(t, db, run), before)
 	})
 }
 
-func namedLeaseUpdate(t *testing.T) (string, string) {
+func capacityRow(t *testing.T, db *sql.DB, run contract.UUID) map[string]any {
 	t.Helper()
-	if !hasNamedSQL(t, "queue", "UpdateStageRunLease") {
-		t.Error("missing aggregate-driven UpdateStageRunLease; running the pre-start reproduction against SettleLease")
-		return namedSQL(t, "queue", "SettleLease")
+	return oneRow(t, readRows(t, db, `SELECT broker_ref, broker_status, broker_reason, broker_generation, broker_version
+		FROM stage_runs WHERE id=?`, run))
+}
+
+func updateCapacity(t *testing.T, db *sql.DB, query string, run contract.UUID, generation int, view contract.BrokerObservation) int64 {
+	t.Helper()
+	var usage any
+	if view.Usage != nil {
+		usage = string(jsonBytes(t, view.Usage))
 	}
-	return namedSQL(t, "queue", "UpdateStageRunLease")
+	return execSQL(t, db, query, sql.Named("id", run),
+		sql.Named("broker_ref", string(view.Ref)), sql.Named("broker_status", view.Status), sql.Named("broker_reason", view.Reason),
+		sql.Named("broker_generation", generation), sql.Named("broker_version", view.Version), sql.Named("broker_settled", view.Settled),
+		sql.Named("broker_usage", usage), sql.Named("broker_waited_ms", view.WaitedMs))
 }

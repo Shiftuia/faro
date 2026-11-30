@@ -193,7 +193,7 @@ func TestNoRegexKeyword(t *testing.T) {
 // knownFormats are the formats the decoders assert, each checked by structure without regex.
 // faro-endpoint is faro's own: `unix:///abs/path` or `http://host:port` (common.v1 $defs/endpoint; review 0005 R1-4,
 // review 0006 R2-1: declared in the schema on disk, never patched in at runtime).
-var knownFormats = map[string]bool{"date-time": true, "uuid": true, "uuidv7": true, "hostname": true, "uri": true, "faro-endpoint": true}
+var knownFormats = map[string]bool{"date-time": true, "uuid": true, "uuidv7": true, "hostname": true, "uri": true, "faro-endpoint": true, "actor-name": true}
 
 // TestSchemaFormatsAreKnown: every `format` in faro's and the vendored schemas is a known structural format.
 func TestSchemaFormatsAreKnown(t *testing.T) {
@@ -211,7 +211,7 @@ func TestSchemaFormatsAreKnown(t *testing.T) {
 	}
 }
 
-// TestIdentitiesAreUUIDv7InTheSchema: common.v1 $defs/uuid (every faro id and every hostres id faro keeps) is
+// TestIdentitiesAreUUIDv7InTheSchema: common.v1 $defs/uuid (every Faro id) is
 // `format: uuidv7`, and the only `format: uuid` left is a property named boot_id (the kernel's, not minted by faro).
 func TestIdentitiesAreUUIDv7InTheSchema(t *testing.T) {
 	schemas := loadSchemas(t)

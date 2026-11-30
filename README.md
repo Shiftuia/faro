@@ -1,6 +1,6 @@
 # faro
 
-Faro is the deterministic executor for Dima's AI-agent work, v2 of `shuffler` (frozen). It runs typed work items through declared stage graphs on Dima's subscriptions, keeps its own task store in SQLite, and leases host resources from `hostres`. Ф3 runs one work type, `research` (execute, then deliver to the vault); later phases add plan, checks, review, integrate, deploy and verify.
+Faro is the deterministic executor for Dima's AI-agent work, v2 of `shuffler` (frozen). It runs typed work items through declared stage graphs on Dima's subscriptions, keeps its own task store in SQLite, and takes host capacity from a resource broker (`hostres` or none). Ф3 runs one work type, `research` (execute, then deliver to the vault); later phases add plan, checks, review, integrate, deploy and verify.
 
 The name comes from the faro shuffle, the perfectly deterministic riffle shuffle.
 

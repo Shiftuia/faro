@@ -15,11 +15,11 @@ func baseConfig() contract.Config {
 		},
 		Routing: contract.ConfigRouting{
 			Accounts: []contract.Account{
-				{ID: "claude-max", CLI: contract.CLIClaude, CredentialHome: "/accounts/max", MaxConcurrent: 2, Enabled: true},
+				{ID: "primary-account", CLI: contract.CLISubscription, CredentialHome: "/accounts/max", MaxConcurrent: 2, Enabled: true},
 			},
 			Table: []contract.ConfigRoutingTableElem{
 				{WorkType: "*", Stage: "*", Tier: "*", Candidates: []contract.Candidate{
-					{CLI: contract.CLIClaude, Model: "claude-opus-5-5", Effort: contract.EffortHigh},
+					{CLI: contract.CLISubscription, Model: "primary-model", Effort: contract.EffortHigh},
 				}},
 			},
 		},

@@ -2,6 +2,7 @@ package step7_test
 
 import (
 	"context"
+	leases "github.com/Shiftuia/faro/adapters/hostres"
 	"net/http"
 	"os"
 	"testing"
@@ -10,7 +11,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-func writeLeaseRef(t *testing.T, cmd contract.CommandRecord, ref contract.HostresLeaseRef) {
+func writeLeaseRef(t *testing.T, cmd contract.CommandRecord, ref leases.LeaseRef) {
 	t.Helper()
 	must(t, os.WriteFile(runDir(cmd)+"/lease.json", []byte(encode(t, ref)), 0600))
 }
@@ -23,8 +24,8 @@ func (b *lab) hasRejectionEvidence(cmd contract.CommandRecord) {
 func (b *lab) rejectionEvidence(cmd contract.CommandRecord) int {
 	b.t.Helper()
 	return value[int](b.t, b.peer, `SELECT
-        coalesce(hostres_session_id=? AND hostres_request_id=?,0)
-        OR coalesce(json_extract(lease_json,'$.state')='rejected',0)
+        coalesce(json_extract(broker_ref,'$.session_id')=? AND json_extract(broker_ref,'$.request_id')=?,0)
+        OR coalesce(broker_status='lost' AND broker_reason='denied',0)
       FROM stage_runs WHERE id=?`, old, cmd.ID, *cmd.StageRunID)
 }
 
@@ -32,8 +33,8 @@ func TestSubmitRejectionSurvivesCrashBeforeAlert(t *testing.T) {
 	scenario(t, func(t *testing.T, b *lab) {
 		cmd := b.prepare("crash-at-rejection")
 		raising := make(chan struct{}, 1)
-		b.startWithState(alertBoundary{State: b.engine, beforeRaise: func(ctx context.Context, kind contract.AlertKind, subject string) error {
-			if kind == contract.AlertKindHostresContract && subject == string(*cmd.StageRunID) {
+		b.startWithState(alertBoundary{State: leases.StateFor(b.engine), beforeRaise: func(ctx context.Context, kind contract.AlertKind, subject string) error {
+			if kind == contract.AlertKindBrokerContract && subject == string(*cmd.StageRunID) {
 				select {
 				case raising <- struct{}{}:
 				default:
@@ -77,7 +78,7 @@ func TestSubmitRejectionSurvivesCrashBeforeAlert(t *testing.T) {
 		})
 		b.unresolved(done)
 		b.noLifecycle(cmd)
-		equal(t, b.activeAlert(contract.AlertKindHostresContract, cmd), 0)
+		equal(t, b.activeAlert(contract.AlertKindBrokerContract, cmd), 0)
 		if b.rejectionEvidence(cmd) != 1 {
 			t.Error("rejection evidence was lost before the alert and run outcome committed")
 		}
@@ -126,7 +127,7 @@ func TestMalformedSubmitErrorDoesNotSettleIntent(t *testing.T) {
 				b.unresolved(done)
 				retry := b.next(submit)
 				b.checkSubmit(retry, cmd, old, secret)
-				equal(t, b.activeAlert(contract.AlertKindHostresContract, cmd), 0)
+				equal(t, b.activeAlert(contract.AlertKindBrokerContract, cmd), 0)
 				retry.json(t, http.StatusCreated, "lease", b.view(cmd, 50, old, "granted", 1))
 				b.finished(done, "granted")
 			})
@@ -224,7 +225,7 @@ func TestQueuedWatcherOutageAndRecovery(t *testing.T) {
 		done := b.handleWithSlice(cmd, grantedSlice)
 		b.next(submit).json(t, http.StatusCreated, "lease", b.view(cmd, 50, old, "queued", 1))
 		wait := func() contract.WaitKind { return b.service.WaitKind(*cmd.StageRunID) }
-		b.waitFor("queued wait", func() bool { return wait() == contract.WaitKindHostresQueued })
+		b.waitFor("queued wait", func() bool { return wait() == contract.WaitKindBrokerWaiting })
 		poll := b.poll(50)
 		failedAt := time.Now()
 		poll.recovering(t)
@@ -233,15 +234,15 @@ func TestQueuedWatcherOutageAndRecovery(t *testing.T) {
 		// threshold. Heartbeats remain healthy throughout.
 		for time.Since(failedAt) < 2*time.Duration(b.cfg.Hostres.AlertAfterS)*time.Second {
 			if time.Since(failedAt) < time.Duration(b.cfg.Hostres.AlertAfterS)*time.Second {
-				equal(t, b.activeAlert(contract.AlertKindHostresUnreachable, cmd), 0)
+				equal(t, b.activeAlert(contract.AlertKindBrokerUnreachable, cmd), 0)
 			}
 			poll = b.poll(50)
 			poll.recovering(t)
 			b.unresolved(done)
 		}
-		equal(t, wait(), contract.WaitKindHostresUnavailable)
-		equal(t, b.activeAlert(contract.AlertKindHostresUnreachable, cmd), 1)
-		equal(t, b.projection(cmd), "queued/1")
+		equal(t, wait(), contract.WaitKindBrokerUnavailable)
+		equal(t, b.activeAlert(contract.AlertKindBrokerUnreachable, cmd), 1)
+		equal(t, b.projection(cmd), "waiting/1")
 		equal(t, b.state(cmd), "starting/-")
 		equal(t, b.count(submit), 1)
 
@@ -249,7 +250,7 @@ func TestQueuedWatcherOutageAndRecovery(t *testing.T) {
 		// still queued. Use the same revision to model a long-poll timeout.
 		b.poll(50).json(t, http.StatusOK, "lease", b.view(cmd, 50, old, "queued", 1))
 		b.waitFor("queued wait and cleared outage", func() bool {
-			return wait() == contract.WaitKindHostresQueued && b.activeAlert(contract.AlertKindHostresUnreachable, cmd) == 0
+			return wait() == contract.WaitKindBrokerWaiting && b.activeAlert(contract.AlertKindBrokerUnreachable, cmd) == 0
 		})
 		b.unresolved(done)
 		b.poll(50).json(t, http.StatusOK, "lease", b.cgroupGrant(cmd, 2, grantedSlice))

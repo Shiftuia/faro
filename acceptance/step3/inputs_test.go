@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
@@ -29,13 +30,13 @@ func (w *world) submitted() task.Input {
 	p := decodeAs[contract.EventPayloadTaskSubmitted](w.t, "faro/event.v1#/$defs/payload/task_submitted",
 		mustJSON(w.t, decodeAs[contract.EventRecord](w.t, "faro/event.v1", exampleInstance(w.t, "event.task-submitted.json")).Payload))
 	p.WorkType = loadResearch(w.t).Ref
-	in := w.in(contract.EventKindTaskSubmitted, nil, randy, p)
+	in := w.in(contract.EventKindTaskSubmitted, nil, reviewer, p)
 	in.Event.IdempotencyKey = ptr(p.Spec.IdempotencyKey)
 	return in
 }
 
 func (w *world) cancelled() task.Input {
-	return w.in(contract.EventKindTaskCancelled, nil, randy, contract.EventPayloadTaskCancelled{Reason: "not needed any more"})
+	return w.in(contract.EventKindTaskCancelled, nil, reviewer, contract.EventPayloadTaskCancelled{Reason: "not needed any more"})
 }
 
 func (w *world) claimed(stage contract.Key) task.Input {
@@ -54,27 +55,40 @@ func (w *world) admitted(run contract.UUID, repoLease bool) task.Input {
 		p.RepoLease = &contract.EventPayloadStageRunAdmittedRepoLease{RepoID: "second-brain"}
 	}
 	if w.kindOf(run) == contract.StageKindExecute {
-		p.Route = &contract.Route{CLI: contract.CLIClaude, Model: "claude-opus-5-5", Effort: contract.EffortHigh,
-			AccountID: "claude-max", Source: contract.RouteSourceRoutingTable}
+		p.Route = &contract.Route{CLI: "subscription", Model: "primary-model", Effort: contract.EffortHigh,
+			AccountID: "primary-account", Source: contract.RouteSourceRoutingTable}
 	}
 	return w.in(contract.EventKindStageRunAdmitted, ptr(run), system, p)
 }
 
-// newLeaseRef is a lease ref for a run: a fresh lease id in a fixed session, request id = the run's start_job.
-func (w *world) newLeaseRef(run contract.UUID) *contract.HostresLeaseRef {
+// fixtureRef is the second broker's private format. The aggregate receives
+// only its JSON bytes. These helpers know the layout to build test identities.
+func fixtureRef(id contract.UUID, channel string) contract.BrokerRef {
+	return contract.BrokerRef(fmt.Sprintf(`{"reservation":[%q,%q]}`, id, channel))
+}
+
+func fixtureRefID(t *testing.T, raw contract.BrokerRef) contract.UUID {
+	t.Helper()
+	var ref struct{ Reservation [2]string }
+	if err := json.Unmarshal(raw, &ref); err != nil {
+		t.Fatal(err)
+	}
+	return contract.UUID(ref.Reservation[0])
+}
+
+func (w *world) newLeaseRef(_ contract.UUID) *contract.BrokerRef {
 	w.leases++
-	return &contract.HostresLeaseRef{SessionID: uuid7(nsSession, 1), RequestID: string(w.startJob[run]),
-		LeaseID: uuid7(nsLease, w.leases), Seq: contract.Seq(4000 + w.leases), Slice: nil}
+	return ptr(fixtureRef(uuid7(nsLease, w.leases), "primary"))
 }
 
 func hex32(id contract.UUID) string { return strings.ReplaceAll(string(id), "-", "") }
 
-// started reports what Prepare made; lease nil means "hostres answered that the request never landed".
-func (w *world) started(run contract.UUID, lease *contract.HostresLeaseRef) task.Input {
+// started reports what Prepare made; a nil ref means no capacity could be reserved.
+func (w *world) started(run contract.UUID, lease *contract.BrokerRef) task.Input {
 	p := contract.EventPayloadStageRunStarted{
 		Unit: "faro-R" + hex32(run) + ".service", RunDir: contract.RelPath("runs/" + hex32(run)), Recovered: false,
 		WorkspacePath: ptr(contract.AbsPath("/home/shiftuia/faro-ws/" + hex32(run))),
-		TempDir:       ptr(contract.AbsPath("/var/tmp/faro/t3f9c0a1e")), HostresLease: lease,
+		TempDir:       ptr(contract.AbsPath("/var/tmp/faro/t3f9c0a1e")), BrokerRef: lease,
 		Process: &contract.EventPayloadStageRunStartedProcess{Pid: 81234, PidStartTime: 99887766,
 			BootID: "0193a1b2-c3d4-7e5f-8a9b-000000000099"},
 	}
@@ -88,7 +102,7 @@ func (w *world) started(run contract.UUID, lease *contract.HostresLeaseRef) task
 }
 
 // startedByStop is stage_run.started sent by the stop handler for a prepared run: causation = the stop_job.
-func (w *world) startedByStop(run contract.UUID, lease *contract.HostresLeaseRef) task.Input {
+func (w *world) startedByStop(run contract.UUID, lease *contract.BrokerRef) task.Input {
 	in := w.started(run, lease)
 	in.Event.CausationID = ptr(w.stopJob[run])
 	p := in.Payload.(contract.EventPayloadStageRunStarted)
@@ -176,47 +190,59 @@ func (w *world) endedStopped(run contract.UUID) task.Input {
 	return byCommand(w.in(contract.EventKindStageRunEnded, ptr(run), worker, p), cmd)
 }
 
-var terminalLeaseStates = map[contract.HostresLeaseState]bool{
-	contract.HostresLeaseStateReleased: true, contract.HostresLeaseStateExpired: true, contract.HostresLeaseStateRevoked: true,
-	contract.HostresLeaseStateCancelled: true, contract.HostresLeaseStateRejected: true, contract.HostresLeaseStateTimedOut: true,
+type capacitySample struct {
+	status  contract.BrokerStatus
+	reason  contract.BrokerReason
+	settled bool
 }
 
-// leaseView builds a projection; terminal views carry usage and an end reason (from the session-expired example).
-func (w *world) leaseView(leaseID contract.UUID, rev int, state contract.HostresLeaseState) contract.HostresLease {
-	v := decodeAs[contract.HostresLease](w.t, "faro/common.v1#/$defs/hostres_lease",
-		exampleInstance(w.t, "hostres.lease.session-expired.json"))
-	v.LeaseID, v.SessionID, v.Rev, v.State = leaseID, uuid7(nsSession, 1), rev, state
-	if !terminalLeaseStates[state] {
-		v.Usage, v.EndReason = nil, nil
+var (
+	capacityWaiting   = capacitySample{status: "waiting"}
+	capacityHeld      = capacitySample{status: "held"}
+	capacityLost      = capacitySample{status: "lost", reason: "revoked"}
+	capacityUnknown   = capacitySample{status: "lost", reason: "unknown"}
+	capacityExpired   = capacitySample{"lost", "expired", true}
+	capacityRevoked   = capacitySample{"lost", "revoked", true}
+	capacityReleased  = capacitySample{"ended", "released", true}
+	capacityCancelled = capacitySample{"lost", "cancelled", true}
+	capacityRejected  = capacitySample{"lost", "denied", true}
+	capacityTimedOut  = capacitySample{"lost", "timeout", true}
+)
+
+func (w *world) leaseView(id contract.UUID, version int, sample capacitySample) contract.BrokerObservation {
+	view := contract.BrokerObservation{
+		Ref: fixtureRef(id, "primary"), Version: version,
+		Status: sample.status, Settled: sample.settled,
 	}
-	if state == contract.HostresLeaseStateQueued {
-		v.WaitedMs = nil
+	if sample.reason != "" {
+		view.Reason = ptr(sample.reason)
 	}
-	if state == contract.HostresLeaseStateUnknown {
-		v.Confirmed = false
+	if sample.settled {
+		view.Usage = &contract.BrokerUsage{CPUMs: 1200}
+		view.WaitedMs = ptr(2300)
 	}
-	return v
+	return view
 }
 
-// observed is stage_run.lease_observed for the run's own lease (its recorded ref, else its stored view, else a fresh id).
-func (w *world) observed(run contract.UUID, gen, rev int, state contract.HostresLeaseState) task.Input {
+// observed reports the latest capacity state for the run's opaque reference.
+func (w *world) observed(run contract.UUID, gen, rev int, state capacitySample) task.Input {
 	return w.observedLease(run, w.leaseOf(run), gen, rev, state)
 }
 
-func (w *world) observedLease(run, lease contract.UUID, gen, rev int, state contract.HostresLeaseState) task.Input {
-	p := contract.EventPayloadStageRunLeaseObserved{HistoryGen: gen, Lease: w.leaseView(lease, rev, state)}
-	in := w.in(contract.EventKindStageRunLeaseObserved, ptr(run), worker, p)
-	in.Event.IdempotencyKey = ptr(contract.IdempotencyKey(fmt.Sprintf("lease:%d:%s:%d", gen, lease, rev)))
+func (w *world) observedLease(run, lease contract.UUID, gen, rev int, state capacitySample) task.Input {
+	p := contract.EventPayloadStageRunCapacityObserved{Generation: gen, Capacity: w.leaseView(lease, rev, state)}
+	in := w.in(contract.EventKindStageRunCapacityObserved, ptr(run), worker, p)
+	in.Event.IdempotencyKey = ptr(contract.IdempotencyKey(fmt.Sprintf("capacity:%d:%s:%d", gen, lease, rev)))
 	return in
 }
 
 func (w *world) leaseOf(run contract.UUID) contract.UUID {
 	if r := w.find(run); r != nil {
 		switch {
-		case r.HostresLease != nil:
-			return r.HostresLease.LeaseID
-		case r.Lease != nil:
-			return r.Lease.LeaseID
+		case r.BrokerRef != nil:
+			return fixtureRefID(w.t, *r.BrokerRef)
+		case r.Capacity != nil:
+			return fixtureRefID(w.t, r.Capacity.Ref)
 		}
 	}
 	w.leases++
@@ -226,10 +252,10 @@ func (w *world) leaseOf(run contract.UUID) contract.UUID {
 // nextRev is a (gen, rev) above the run's stored view.
 func (w *world) nextRev(run contract.UUID) (int, int) {
 	r := w.find(run)
-	if r == nil || r.Lease == nil {
+	if r == nil || r.Capacity == nil {
 		return 0, 1
 	}
-	return w.runGen(run), r.Lease.Rev + 1
+	return w.runGen(run), r.Capacity.Version + 1
 }
 
 // ---------------------------------------------------------------- paths to common states
@@ -238,6 +264,11 @@ func (w *world) nextRev(run contract.UUID) (int, int) {
 func (w *world) toRunning() contract.UUID {
 	w.t.Helper()
 	w.accept(w.submitted())
+	return w.startExecute()
+}
+
+func (w *world) startExecute() contract.UUID {
+	w.t.Helper()
 	w.advance(time.Second)
 	w.accept(w.claimed("execute"))
 	r1 := w.last()

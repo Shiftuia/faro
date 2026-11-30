@@ -15,7 +15,7 @@ import (
 
 func TestGooseRoundTrip(t *testing.T) {
 	db := connect(t, filepath.Join(t.TempDir(), "migration.db"))
-	tables := []string{"events", "outbox", "work_types", "tasks", "stage_runs", "invocations", "gates", "switches", "alerts", "hostres_cursor"}
+	tables := []string{"events", "outbox", "work_types", "tasks", "stage_runs", "invocations", "gates", "switches", "alerts", "broker_cursor"}
 	ledger, err := goose.NewProvider(goose.DialectSQLite3, db, os.DirFS("../../db/migrations"))
 	check(t, err)
 	assertSchema := func(want int) {

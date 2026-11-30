@@ -52,7 +52,7 @@ func requestJSON(t *testing.T, h http.Handler, path, cred, body string, status i
 	if cred != "" {
 		r.Header.Set("Authorization", "Bearer "+cred)
 	}
-	r.Header.Set("X-Faro-Unix-Peer", "dima")
+	r.Header.Set("X-Faro-Unix-Peer", "maintainer")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	if w.Code != status {
@@ -74,6 +74,8 @@ func requestJSON(t *testing.T, h http.Handler, path, cred, body string, status i
 	return reply
 }
 
+func actorKey(a contract.Actor) string { return string(a.Kind) + ":" + a.ID }
+
 func total(t *testing.T, f *fixture, table string) int {
 	t.Helper()
 	return scalar[int](t, f.peer, "SELECT count(*) FROM "+table)
@@ -87,7 +89,7 @@ func TestBearerWritePermissions(t *testing.T) {
 	reader.May = []contract.ConfigClientsElemMayElem{"read"}
 	other := f.cfg.Clients[0]
 	other.Name = "other"
-	other.Actor = contract.Actor{Kind: "dima", ID: "second-operator"}
+	other.Actor = contract.Actor{Kind: "human", ID: "second-operator"}
 	other.TokenSHA256 = digest("second")
 	f.cfg.Clients = append(f.cfg.Clients, reader, other)
 	h := f.handler(f.engine(epoch, nil))
@@ -117,7 +119,7 @@ func TestBearerWritePermissions(t *testing.T) {
 	for _, v := range []struct {
 		reply object
 		actor string
-	}{{a, "randy:randy"}, {b, "dima:second-operator"}} {
+	}{{a, actorKey(f.cfg.Clients[0].Actor)}, {b, actorKey(other.Actor)}} {
 		want(t, scalar[string](t, f.peer, "SELECT source_kind||':'||source_id FROM tasks WHERE id=?", v.reply["task_id"]), v.actor)
 		want(t, scalar[string](t, f.peer, "SELECT actor_kind||':'||actor_id FROM events WHERE task_id=? AND kind='task.submitted'", v.reply["task_id"]), v.actor)
 	}
@@ -157,7 +159,7 @@ func TestUnifiedWriteReplay(t *testing.T) {
 	} {
 		first := request(t, h, op.path, token, op.body, 200, "")
 		want(t, first["replayed"], any(false))
-		want(t, scalar[string](t, f.peer, "SELECT kind||':'||actor_kind||':'||actor_id FROM events WHERE id=? AND seq=? AND idempotency_key=?", first["event_id"], first["seq"], op.key), op.kind+":randy:randy")
+		want(t, scalar[string](t, f.peer, "SELECT kind||':'||actor_kind||':'||actor_id FROM events WHERE id=? AND seq=? AND idempotency_key=?", first["event_id"], first["seq"], op.key), op.kind+":"+actorKey(f.cfg.Clients[0].Actor))
 		n := total(t, f, "events")
 		keyRead.Store(false)
 		again := request(t, h, op.path, token, op.body, 200, "")
@@ -240,11 +242,11 @@ func TestGateDomainErrorsKeepTheirKeys(t *testing.T) {
 	f := setup(t)
 	f.failureGate(t, 30)
 	path := "/v1/gates/" + id(330) + "/answer"
-	write(t, f.db, "UPDATE gates SET allow_randy=0 WHERE id=?", id(330))
+	write(t, f.db, "UPDATE gates SET allowed_actors_json=? WHERE id=?", encoded(t, []string{"other-reviewer"}), id(330))
 	h := f.handler(f.engine(minute, nil))
 	denied := answer("denied-gate")
 	request(t, h, path, token, denied, 403, "not_allowed_actor")
-	write(t, f.db, "UPDATE gates SET allow_randy=1 WHERE id=?", id(330))
+	write(t, f.db, "UPDATE gates SET allowed_actors_json=? WHERE id=?", encoded(t, []string{f.cfg.Clients[0].Actor.ID}), id(330))
 	missing := answer("missing-option")
 	missing["option"] = "no-such-option"
 	request(t, h, path, token, missing, 422, "unknown_option")

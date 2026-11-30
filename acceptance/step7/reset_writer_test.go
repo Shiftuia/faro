@@ -1,6 +1,7 @@
 package step7_test
 
 import (
+	leases "github.com/Shiftuia/faro/adapters/hostres"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -24,7 +25,7 @@ func TestAbandonedHistoryInputsAtWriterReservation(t *testing.T) {
 				b.start()
 				stream, poll := b.next(events), b.poll(50)
 				equal(t, b.cursor(), "0/0")
-				equal(t, b.projection(cmd), "granted/7")
+				equal(t, b.projection(cmd), "held/7")
 				equal(t, b.lostRuns(), 0)
 
 				// The request is in flight in history 0. The competing reset
@@ -45,15 +46,15 @@ func TestAbandonedHistoryInputsAtWriterReservation(t *testing.T) {
 					t.Fatal("reply did not reach the SQLite writer reservation")
 				}
 				equal(t, b.cursor(), "1/0")
-				equal(t, b.projection(cmd), "unknown/7")
+				equal(t, b.projection(cmd), "lost/7")
 				equal(t, b.lostRuns(), 1)
 				equal(t, b.state(next), "starting/-")
-				equal(t, value[string](t, b.peer, `SELECT hostres_session_id || '/' || hostres_request_id FROM stage_runs WHERE id=?`, *next.StageRunID), fresh+"/"+string(next.ID))
+				equal(t, value[string](t, b.peer, `SELECT json_extract(broker_ref,'$.session_id') || '/' || json_extract(broker_ref,'$.request_id') FROM stage_runs WHERE id=?`, *next.StageRunID), fresh+"/"+string(next.ID))
 				equal(t, b.resetAlerts(), 1)
 				equal(t, b.imports(), 0)
 				equal(t, b.notifications(), 0)
 				equal(t, value[int](t, b.peer, `SELECT count(*) FROM outbox WHERE kind='stop_job' AND stage_run_id=?`, *cmd.StageRunID), 1)
-				equal(t, value[int](t, b.peer, `SELECT count(*) FROM events WHERE stage_run_id=? AND kind='stage_run.lease_observed'`, *cmd.StageRunID), 1)
+				equal(t, value[int](t, b.peer, `SELECT count(*) FROM events WHERE stage_run_id=? AND kind='stage_run.capacity_observed'`, *cmd.StageRunID), 1)
 			})
 		})
 	}
@@ -62,7 +63,7 @@ func TestAbandonedHistoryInputsAtWriterReservation(t *testing.T) {
 func (b *lab) resetAtNextReservation(next contract.CommandRecord) *atomic.Bool {
 	t := b.t
 	t.Helper()
-	competing := engine.New(b.peer, b.cfg, contract.GitSHA(strings.Repeat("a", 40)), time.Now, nil)
+	competing := leases.StateFor(engine.New(b.peer, b.cfg, contract.GitSHA(strings.Repeat("a", 40)), time.Now, nil))
 	var started, committed atomic.Bool
 	conn, err := b.db.Conn(t.Context())
 	must(t, err)
@@ -74,7 +75,7 @@ func (b *lab) resetAtNextReservation(next contract.CommandRecord) *atomic.Bool {
 					t.Errorf("competing history reset: %v", err)
 					return sqlite.AuthorizerOK
 				}
-				set, err := competing.SetHostresIntent(t.Context(), contract.HostresIntentChange{
+				set, err := competing.SetHostresIntent(t.Context(), leases.IntentChange{
 					HostID: host, StageRunID: *next.StageRunID, RequestID: string(next.ID),
 					To: contract.UUID(fresh), HistoryGen: 1,
 				})

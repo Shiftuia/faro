@@ -18,12 +18,13 @@ func info(seq int) object {
 	return event(seq, 73, "gpu_unleased_cleared", "info", object{"holders": []any{}})
 }
 func (b *lab) imports() int {
-	return value[int](b.t, b.peer, "SELECT count(*) FROM events WHERE kind='hostres.event_imported'")
+	return value[int](b.t, b.peer, "SELECT count(*) FROM events WHERE kind='broker.event_imported'")
 }
 func (b *lab) notifications() int {
 	return value[int](b.t, b.peer, `SELECT count(*) FROM outbox n JOIN events e ON e.id=n.caused_by_event
- WHERE e.kind='hostres.event_imported' AND n.kind='send_notification' AND json_extract(n.payload_json,'$.about_event_id')=e.id`)
+ WHERE e.kind='broker.event_imported' AND n.kind='send_notification' AND json_extract(n.payload_json,'$.about_event_id')=e.id`)
 }
+
 // INV-22
 func TestSubscriberCursorAndImport(t *testing.T) {
 	scenario(t, func(t *testing.T, b *lab) {
@@ -37,8 +38,8 @@ func TestSubscriberCursorAndImport(t *testing.T) {
 			n   int
 			sev string
 		}{{71, "warning"}, {72, "alert"}} {
-			equal(t, value[int](t, b.peer, `SELECT count(*) FROM events WHERE kind='hostres.event_imported' AND idempotency_key=?
- AND json_extract(payload_json,'$.event.host_id')=? AND json_extract(payload_json,'$.event.event_id')=? AND json_extract(payload_json,'$.event.severity')=?`, "hostres:"+host+":"+id(tc.n), host, id(tc.n), tc.sev), 1)
+			equal(t, value[int](t, b.peer, `SELECT count(*) FROM events WHERE kind='broker.event_imported' AND idempotency_key=?
+ AND json_extract(payload_json,'$.event.host_id')=? AND json_extract(payload_json,'$.event.event_id')=? AND json_extract(payload_json,'$.event.severity')=?`, "broker:"+host+":"+id(tc.n), host, id(tc.n), tc.sev), 1)
 		}
 		equal(t, value[int](t, b.peer, "SELECT count(*) FROM alerts WHERE cleared_event_id IS NULL"), 0)
 		b.stop()
@@ -76,11 +77,11 @@ func TestSubscriberFencesAndRollback(t *testing.T) {
 				equal(t, stream.req.URL.Query().Get("since"), "2")
 				switch race {
 				case "instance":
-					exec(t, b.peer, "UPDATE hostres_cursor SET instance_id=? WHERE host_id=?", id(81), host)
+					exec(t, b.peer, "UPDATE broker_cursor SET instance_id=? WHERE host_id=?", id(81), host)
 				case "seq":
-					exec(t, b.peer, "UPDATE hostres_cursor SET seq=3 WHERE host_id=?", host)
+					exec(t, b.peer, "UPDATE broker_cursor SET seq=3 WHERE host_id=?", host)
 				case "cursor-abort":
-					exec(t, b.peer, "CREATE TRIGGER break_import BEFORE UPDATE OF seq ON hostres_cursor BEGIN SELECT RAISE(ABORT,'injected cursor failure'); END")
+					exec(t, b.peer, "CREATE TRIGGER break_import BEFORE UPDATE OF seq ON broker_cursor BEGIN SELECT RAISE(ABORT,'injected cursor failure'); END")
 				case "notification-abort":
 					exec(t, b.peer, `CREATE TRIGGER break_import BEFORE INSERT ON outbox WHEN NEW.kind='send_notification'
  BEGIN SELECT RAISE(ABORT,'injected notification failure'); END`)
@@ -99,10 +100,10 @@ func TestSubscriberFencesAndRollback(t *testing.T) {
 				equal(t, b.imports(), 0)
 				equal(t, b.notifications(), 0)
 				if race == "instance" {
-					equal(t, value[string](t, b.peer, "SELECT instance_id FROM hostres_cursor"), id(81))
+					equal(t, value[string](t, b.peer, "SELECT instance_id FROM broker_cursor"), id(81))
 				}
 				if race == "seq" {
-					equal(t, value[string](t, b.peer, "SELECT instance_id FROM hostres_cursor"), instance)
+					equal(t, value[string](t, b.peer, "SELECT instance_id FROM broker_cursor"), instance)
 				}
 				if race == "notification-abort" || race == "cursor-abort" {
 					b.stop()
@@ -137,7 +138,7 @@ func TestOpenStreamAcrossBrokerRestart(t *testing.T) {
 		stream.answer <- reply{code: 200, kind: "text/event-stream", stream: reader}
 		go func() { _, _ = io.WriteString(writer, frame) }()
 		b.waitFor("new instance cursor before stream EOF", func() bool { return b.cursor() == "0/3" })
-		equal(t, value[string](t, b.peer, "SELECT instance_id FROM hostres_cursor WHERE host_id=?", host), restarted)
+		equal(t, value[string](t, b.peer, "SELECT instance_id FROM broker_cursor WHERE host_id=?", host), restarted)
 		equal(t, b.imports(), 1)
 		equal(t, b.notifications(), 1)
 		must(t, writer.Close())

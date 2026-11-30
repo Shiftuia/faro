@@ -70,8 +70,8 @@ func reportPayload(ev contract.EventRecord) (any, error) {
 		schema = "faro/event.v1#/$defs/payload/command_finished"
 	case contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled, contract.EventKindGateAnswered,
 		contract.EventKindSwitchSet, contract.EventKindTaskClaimed, contract.EventKindStageRunAdmitted,
-		contract.EventKindStageRunLeaseObserved, contract.EventKindConfigApplied, contract.EventKindAlertRaised,
-		contract.EventKindAlertCleared, contract.EventKindHostresEventImported, contract.EventKindTaskStateChanged,
+		contract.EventKindStageRunCapacityObserved, contract.EventKindConfigApplied, contract.EventKindAlertRaised,
+		contract.EventKindAlertCleared, contract.EventKindBrokerEventImported, contract.EventKindTaskStateChanged,
 		contract.EventKindStageRunCreated, contract.EventKindGateOpened, contract.EventKindGateClosed,
 		contract.EventKindEventRejected:
 		return nil, errors.New("engine: Submit does not accept " + string(ev.Kind))
@@ -188,6 +188,13 @@ func (w *writer) prepareReport(
 		agg, err := w.loadTask(ctx, cmd.TaskID.String)
 		if err != nil {
 			return nil, err
+		}
+		if started, ok := payload.(contract.EventPayloadStageRunStarted); ok {
+			err := w.holdToReservation(ctx, &agg, contract.UUID(cmd.StageRunID.String), &started)
+			if err != nil {
+				return nil, err
+			}
+			payload = started
 		}
 		return func() error {
 			_, err := w.applyTask(ctx, ev, payload, agg)

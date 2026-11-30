@@ -194,7 +194,7 @@
             "description": "TimeoutStopSec: SIGKILL after it."
           }
         },
-        "description": "Dispatchable while the run's start_job is in flight. Aborts Prepare. If a prepared run dir exists and the run has no started_at, it first resolves the lease and writes its id to lease.json (lease id there; else replay in the same live session; else, the session ended, the lookup by request with its secret), and only then reports `stage_run.started {recovered}` with that ref. It ends the lease without ever replaying in a newer session, stops the unit, then reports stage_run.ended."
+        "description": "Dispatchable while the run's start_job is in flight. Aborts Prepare. If a prepared run dir exists and the run has no started_at, it first resolves what became of the run's capacity request, and only then reports `stage_run.started {recovered}` with that broker reference. It releases the capacity without making a new request, stops the unit, then reports stage_run.ended."
       },
       "run_maintenance": {
         "type": "object",

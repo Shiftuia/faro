@@ -7,8 +7,8 @@ import (
 	"os"
 	"testing"
 
+	leases "github.com/Shiftuia/faro/adapters/hostres"
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/faro/leases"
 )
 
 type resetCommitBoundary struct {
@@ -36,7 +36,7 @@ func TestResetCancelsPausedCommandAdmission(t *testing.T) {
 		t.Run(operation, func(t *testing.T) {
 			scenario(t, func(t *testing.T, b *lab) {
 				cmd := b.prepare("paused-" + operation)
-				path, key, wantState := submit, secret, "failed/lease_lost"
+				path, key, wantState := submit, secret, "failed/capacity_lost"
 				switch operation {
 				case "lookup":
 					b.establish()
@@ -61,7 +61,7 @@ func TestResetCancelsPausedCommandAdmission(t *testing.T) {
 				admit := make(chan struct{})
 				sent := make(chan struct{}, 1)
 				committed, resume := make(chan struct{}, 1), make(chan struct{})
-				port := resetCommitBoundary{State: b.engine, committed: committed, resume: resume}
+				port := resetCommitBoundary{State: leases.StateFor(b.engine), committed: committed, resume: resume}
 				b.startWithTransport(port, roundTrip(func(req *http.Request) (*http.Response, error) {
 					if req.URL.Path != path || req.Header.Get("Authorization") != "Bearer "+key {
 						return b.exchange(req)

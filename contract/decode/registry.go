@@ -64,12 +64,8 @@ var staticDecoders = map[string]boundedDecoder{
 	// gate.v1 $defs (1)
 	"faro/gate.v1#/$defs/answer_request": makeBoundedDecoder[contract.AnswerRequest]("faro/gate.v1#/$defs/answer_request"),
 
-	// common.v1 hostres request and projections (5)
-	"faro/common.v1#/$defs/hostres_event_ref":     makeBoundedDecoder[contract.HostresEventRef]("faro/common.v1#/$defs/hostres_event_ref"),
-	"faro/common.v1#/$defs/hostres_lease":         makeBoundedDecoder[contract.HostresLease]("faro/common.v1#/$defs/hostres_lease"),
-	"faro/common.v1#/$defs/hostres_lease_ref":     makeBoundedDecoder[contract.HostresLeaseRef]("faro/common.v1#/$defs/hostres_lease_ref"),
-	"faro/common.v1#/$defs/hostres_lease_request": makeBoundedDecoder[contract.HostresLeaseRequest]("faro/common.v1#/$defs/hostres_lease_request"),
-	"faro/common.v1#/$defs/hostres_wait":          makeBoundedDecoder[contract.HostresWait]("faro/common.v1#/$defs/hostres_wait"),
+	// common.v1 broker observation (1)
+	"faro/common.v1#/$defs/broker_observation": makeBoundedDecoder[contract.BrokerObservation]("faro/common.v1#/$defs/broker_observation"),
 }
 
 func buildBoundedDecoders() map[string]boundedDecoder {

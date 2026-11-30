@@ -9,27 +9,31 @@ import (
 
 // Parameter and row types of the writer queries.
 type (
-	ActiveStageRunsRow          = sqlcgen.ActiveStageRunsRow
-	ClearAlertParams            = sqlcgen.ClearAlertParams
-	HostresRunRow               = sqlcgen.HostresRunRow
-	InsertAlertParams           = sqlcgen.InsertAlertParams
-	SetHostresIntentParams      = sqlcgen.SetHostresIntentParams
-	RebindHostresInstanceParams = sqlcgen.RebindHostresInstanceParams
-	EventByIdempotencyKeyRow    = sqlcgen.EventByIdempotencyKeyRow
-	FinishCommandParams         = sqlcgen.FinishCommandParams
-	GetCommandRow               = sqlcgen.GetCommandRow
-	InsertCommandParams         = sqlcgen.InsertCommandParams
-	InsertEventParams           = sqlcgen.InsertEventParams
-	InsertGateParams            = sqlcgen.InsertGateParams
-	InsertInvocationParams      = sqlcgen.InsertInvocationParams
-	InsertStageRunParams        = sqlcgen.InsertStageRunParams
-	InsertSwitchParams          = sqlcgen.InsertSwitchParams
-	InsertTaskParams            = sqlcgen.InsertTaskParams
-	SetStageRunProcessParams    = sqlcgen.SetStageRunProcessParams
-	SupersedeSwitchParams       = sqlcgen.SupersedeSwitchParams
-	UpdateGateParams            = sqlcgen.UpdateGateParams
-	UpdateStageRunParams        = sqlcgen.UpdateStageRunParams
-	UpdateTaskParams            = sqlcgen.UpdateTaskParams
+	ActiveStageRunsRow         = sqlcgen.ActiveStageRunsRow
+	ClearAlertParams           = sqlcgen.ClearAlertParams
+	BrokerRunRow               = sqlcgen.BrokerRunRow
+	InsertAlertParams          = sqlcgen.InsertAlertParams
+	SetBrokerPendingParams     = sqlcgen.SetBrokerPendingParams
+	ObservedBrokerRefsRow      = sqlcgen.ObservedBrokerRefsRow
+	EscalationRerunLinkParams  = sqlcgen.EscalationRerunLinkParams
+	EscalationRerunLinkRow     = sqlcgen.EscalationRerunLinkRow
+	SwapBrokerRefParams        = sqlcgen.SwapBrokerRefParams
+	RebindBrokerInstanceParams = sqlcgen.RebindBrokerInstanceParams
+	EventByIdempotencyKeyRow   = sqlcgen.EventByIdempotencyKeyRow
+	FinishCommandParams        = sqlcgen.FinishCommandParams
+	GetCommandRow              = sqlcgen.GetCommandRow
+	InsertCommandParams        = sqlcgen.InsertCommandParams
+	InsertEventParams          = sqlcgen.InsertEventParams
+	InsertGateParams           = sqlcgen.InsertGateParams
+	InsertInvocationParams     = sqlcgen.InsertInvocationParams
+	InsertStageRunParams       = sqlcgen.InsertStageRunParams
+	InsertSwitchParams         = sqlcgen.InsertSwitchParams
+	InsertTaskParams           = sqlcgen.InsertTaskParams
+	SetStageRunProcessParams   = sqlcgen.SetStageRunProcessParams
+	SupersedeSwitchParams      = sqlcgen.SupersedeSwitchParams
+	UpdateGateParams           = sqlcgen.UpdateGateParams
+	UpdateStageRunParams       = sqlcgen.UpdateStageRunParams
+	UpdateTaskParams           = sqlcgen.UpdateTaskParams
 )
 
 // canonical rewrites every timestamp in place through CanonicalTS.
@@ -201,34 +205,58 @@ func (q *Queries) SupersedeSwitch(ctx context.Context, arg SupersedeSwitchParams
 	return q.gen.SupersedeSwitch(ctx, arg)
 }
 
-// HostresRun returns one run's hostres identity, stored view and start_job payload.
-func (q *Queries) HostresRun(ctx context.Context, id string) (HostresRunRow, error) {
-	return q.gen.HostresRun(ctx, id)
+// BrokerRun returns one run's capacity columns and start_job.
+func (q *Queries) BrokerRun(ctx context.Context, id string) (BrokerRunRow, error) {
+	return q.gen.BrokerRun(ctx, id)
 }
 
-// UnresolvedHostresRuns returns the runs holding a submit intent with no recorded lease.
-func (q *Queries) UnresolvedHostresRuns(ctx context.Context) ([]string, error) {
-	return q.gen.UnresolvedHostresRuns(ctx)
+// BrokerWork returns the runs a capacity pass has to look at.
+func (q *Queries) BrokerWork(ctx context.Context) ([]string, error) {
+	return q.gen.BrokerWork(ctx)
 }
 
-// HostresRunByLease returns the run that recorded a lease.
-func (q *Queries) HostresRunByLease(ctx context.Context, leaseID sql.NullString) (string, error) {
-	return q.gen.HostresRunByLease(ctx, leaseID)
+// ObservedBrokerRefs returns a run's capacity observations that were not
+// rejected, oldest first.
+func (q *Queries) ObservedBrokerRefs(
+	ctx context.Context,
+	stageRunID sql.NullString,
+) ([]ObservedBrokerRefsRow, error) {
+	return q.gen.ObservedBrokerRefs(ctx, stageRunID)
 }
 
-// SetHostresIntent writes the submit intent of a run with no recorded lease.
-func (q *Queries) SetHostresIntent(ctx context.Context, arg SetHostresIntentParams) (int64, error) {
-	return q.gen.SetHostresIntent(ctx, arg)
+// SettleRefusedRequest ends the capacity passes of a run whose request the broker
+// refused for good.
+func (q *Queries) SettleRefusedRequest(ctx context.Context, id string) (int64, error) {
+	return q.gen.SettleRefusedRequest(ctx, id)
 }
 
-// RebindHostresInstance moves the cursor to a newer daemon instance.
-func (q *Queries) RebindHostresInstance(ctx context.Context, arg RebindHostresInstanceParams) (int64, error) {
-	return q.gen.RebindHostresInstance(ctx, arg)
+// EscalationRerunLink says whether a rerun task escalated and whether the named
+// parent is the child of that escalation.
+func (q *Queries) EscalationRerunLink(
+	ctx context.Context,
+	arg EscalationRerunLinkParams,
+) (EscalationRerunLinkRow, error) {
+	return q.gen.EscalationRerunLink(ctx, arg)
 }
 
-// ReferencedHostresSessions returns the sessions whose secret is still needed.
-func (q *Queries) ReferencedHostresSessions(ctx context.Context) ([]sql.NullString, error) {
-	return q.gen.ReferencedHostresSessions(ctx)
+// SetBrokerPending sets or clears the mark of an unanswered capacity request.
+func (q *Queries) SetBrokerPending(ctx context.Context, arg SetBrokerPendingParams) (int64, error) {
+	return q.gen.SetBrokerPending(ctx, arg)
+}
+
+// SwapBrokerRef replaces a run's broker reference if it is still the one read.
+func (q *Queries) SwapBrokerRef(ctx context.Context, arg SwapBrokerRefParams) (int64, error) {
+	return q.gen.SwapBrokerRef(ctx, arg)
+}
+
+// RebindBrokerInstance moves the cursor to a newer broker instance.
+func (q *Queries) RebindBrokerInstance(ctx context.Context, arg RebindBrokerInstanceParams) (int64, error) {
+	return q.gen.RebindBrokerInstance(ctx, arg)
+}
+
+// TaskExists reports whether a task has been created.
+func (q *Queries) TaskExists(ctx context.Context, id string) (bool, error) {
+	return q.gen.TaskExists(ctx, id)
 }
 
 // InsertAlert opens an alert row.

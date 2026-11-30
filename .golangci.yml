@@ -53,9 +53,6 @@ linters:
           files:
             - "**/contract/*.go"
             - "!**/*_test.go"
-          allow:
-            - github.com/Shiftuia/hostres/contractv1/types
-            - github.com/Shiftuia/hostres/contractv1/enum
           deny:
             - pkg: os
               desc: "NFR-6: contract types must stay validator- and IO-free"
@@ -71,8 +68,8 @@ linters:
               desc: "NFR-6: contract types must stay validator- and IO-free"
             - pkg: reflect
               desc: "NFR-6: contract types must stay free of reflect"
-            - pkg: github.com/Shiftuia/hostres/contractv1
-              desc: "map hostres $ids to contractv1/types, not contractv1"
+            - pkg: github.com/Shiftuia/hostres
+              desc: "a broker is reached only through its adapter"
             - pkg: github.com/Shiftuia/faro/contract/decode
               desc: "contract types must not import contract/decode"
     exhaustive:

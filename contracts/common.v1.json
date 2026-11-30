@@ -115,10 +115,16 @@
       "maxLength": 2000,
       "description": "Human reason; display and audit only."
     },
+    "actor_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "format": "actor-name",
+      "description": "A free name of a human actor: 1 to 64 characters, at most 255 UTF-8 bytes, without dot, slash, backslash or NUL. Compared whole."
+    },
     "actor_kind": {
       "enum": [
-        "dima",
-        "randy",
+        "human",
         "agent",
         "system",
         "external"
@@ -130,19 +136,22 @@
         "running",
         "blocked",
         "done",
-        "cancelled"
+        "cancelled",
+        "escalated"
       ]
     },
     "terminal_task_state": {
       "enum": [
         "done",
-        "cancelled"
+        "cancelled",
+        "escalated"
       ]
     },
     "outcome_code": {
       "enum": [
         "delivered",
-        "cancelled"
+        "cancelled",
+        "escalated"
       ]
     },
     "priority_class": {
@@ -161,8 +170,9 @@
     },
     "cli": {
       "enum": [
-        "claude"
-      ]
+        "subscription"
+      ],
+      "description": "The subscription CLI runner; the runner maps it to a binary."
     },
     "effort": {
       "enum": [
@@ -219,7 +229,7 @@
         "stalled",
         "lost",
         "spawn_error",
-        "lease_lost",
+        "capacity_lost",
         "budget_exhausted",
         "invalid_output",
         "protocol_error",
@@ -231,9 +241,9 @@
     "stop_cause": {
       "enum": [
         "cancel",
-        "lease_lost"
+        "capacity_lost"
       ],
-      "description": "Why faro stops a run. A cancel ends `stopped`; a lease loss ends `failed(lease_lost)`. Watchdogs run inside the unit and end as failure classes."
+      "description": "Why faro stops a run. A cancel ends `stopped`; a capacity loss ends `failed(capacity_lost)`. Watchdogs run inside the unit and end as failure classes."
     },
     "pending_intent": {
       "enum": [
@@ -320,10 +330,10 @@
     },
     "alert_kind": {
       "enum": [
-        "hostres_unreachable",
-        "hostres_contract",
-        "hostres_session_lost",
-        "hostres_history_reset",
+        "broker_unreachable",
+        "broker_contract",
+        "broker_session_lost",
+        "broker_history_reset",
         "maintenance_failed",
         "notification_failed",
         "liveness_query_failed",
@@ -332,7 +342,7 @@
         "outbox_stuck",
         "disk_low"
       ],
-      "description": "Stateful conditions: each is raised and cleared by the health checker, except that leases raises its hostres alerts; hostres_history_reset opens once per rolled-back history, subject `<host_id>:<new history_gen>`. One-shot hostres warnings are not alerts (hostres.event_imported)."
+      "description": "Stateful conditions: each is raised and cleared by the health checker, except that the broker adapter raises the broker alerts; broker_history_reset opens once per rolled-back history, subject `<host_id>:<new generation>`. One-shot broker warnings are not alerts (broker.event_imported)."
     },
     "invocation_kind": {
       "enum": [
@@ -358,7 +368,7 @@
       "enum": [
         "gate_opened",
         "alert",
-        "hostres_event",
+        "broker_event",
         "switch_expired"
       ]
     },
@@ -387,7 +397,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "description": "dima|randy: the user; agent: stage-run id; system: component; external: `<system>`. Opaque."
+          "description": "human: the actor's name; agent: stage-run id; system: component; external: `<system>`. Opaque."
         }
       }
     },
@@ -735,356 +745,83 @@
       },
       "description": "One CLI process; the only usage record. stdout/stderr are the raw bytes."
     },
-    "hostres_class": {
-      "enum": [
-        "work"
-      ]
-    },
-    "hostres_gpu": {
-      "enum": [
-        "none",
-        "exclusive"
-      ]
-    },
-    "hostres_lease_request": {
-      "allOf": [
-        {
-          "$ref": "https://hostres.invalid/contracts/v1/lease-request.schema.json"
-        }
-      ],
-      "required": [
-        "wait_timeout_s"
-      ],
-      "properties": {
-        "class": {
-          "$ref": "#/$defs/hostres_class"
-        },
-        "gpu": {
-          "$ref": "#/$defs/hostres_gpu"
-        },
-        "wait_timeout_s": {
-          "type": "null"
-        }
-      },
-      "description": "The pinned hostres lease-request narrowed by faro: class work, gpu none|exclusive, wait_timeout_s explicit null (wait without bound). Built once by core with request_id = start_job command id, stored before the first submit, replayed byte for byte."
-    },
-    "hostres_lease_ref": {
+    "broker_ref": {
       "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "session_id",
-        "request_id",
-        "lease_id",
-        "seq",
-        "slice"
-      ],
-      "properties": {
-        "session_id": {
-          "$ref": "#/$defs/uuid",
-          "description": "The session that submitted the request; request_id means nothing in another session."
-        },
-        "request_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "description": "= the start_job command id."
-        },
-        "lease_id": {
-          "$ref": "#/$defs/uuid"
-        },
-        "seq": {
-          "$ref": "#/$defs/seq",
-          "description": "hostres lease seq (its fencing token)."
-        },
-        "slice": {
-          "anyOf": [
-            {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 255
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Opaque; null in slots mode."
-        }
-      }
+      "description": "The resource broker's own reference to one reservation. Opaque to faro: the adapter writes and reads it. Faro keeps the bytes as it received them and hands those back; a reference a worker reports is the same reference when it is the same JSON value."
     },
-    "hostres_lease_state": {
+    "broker_status": {
       "enum": [
-        "queued",
-        "granted",
-        "draining",
+        "waiting",
+        "held",
+        "lost",
+        "ended"
+      ],
+      "description": "waiting: requested and not yet held; held: the run has its capacity; lost: it ended without faro asking; ended: faro released it."
+    },
+    "broker_reason": {
+      "enum": [
         "released",
-        "expired",
         "cancelled",
-        "timed_out",
-        "rejected",
+        "expired",
+        "timeout",
         "revoked",
+        "denied",
         "unknown"
-      ]
+      ],
+      "description": "Why a reservation is no longer held. An adapter maps every cause it does not know to unknown."
     },
-    "hostres_end_reason": {
-      "enum": [
-        "client_release",
-        "client_cancel",
-        "session_closed",
-        "session_expired",
-        "wait_timeout",
-        "host_reboot",
-        "operator_revoke",
-        "infeasible",
-        "class_not_allowed",
-        "unknown"
-      ]
-    },
-    "hostres_wait_reason": {
-      "enum": [
-        "daemon_recovering",
-        "enforcement_unavailable",
-        "class_paused",
-        "interactive_tenant_limit",
-        "reserved_for_earlier",
-        "gpu_held",
-        "gpu_lock_delay",
-        "cpu_capacity",
-        "mem_capacity",
-        "mem_live_floor",
-        "grant_preparing",
-        "unknown"
-      ]
-    },
-    "hostres_resource": {
-      "enum": [
-        "cpu",
-        "mem",
-        "gpu"
-      ]
-    },
-    "hostres_wait_ms_by_reason": {
+    "broker_usage": {
       "type": "object",
       "additionalProperties": false,
-      "required": [],
+      "required": [
+        "cpu_ms"
+      ],
       "properties": {
-        "daemon_recovering": {
+        "cpu_ms": {
           "type": "integer",
           "minimum": 0,
           "maximum": 9223372036854775807
-        },
-        "enforcement_unavailable": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9223372036854775807
-        },
-        "class_paused": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9223372036854775807
-        },
-        "interactive_tenant_limit": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9223372036854775807
-        },
-        "reserved_for_earlier": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9223372036854775807
-        },
-        "gpu_held": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9223372036854775807
-        },
-        "gpu_lock_delay": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9223372036854775807
-        },
-        "cpu_capacity": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9223372036854775807
-        },
-        "mem_capacity": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9223372036854775807
-        },
-        "mem_live_floor": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9223372036854775807
-        },
-        "grant_preparing": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9223372036854775807
-        },
-        "unknown": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9223372036854775807,
-          "description": "Sum of keys the pin does not know."
         }
       }
     },
-    "hostres_usage": {
-      "anyOf": [
-        {
-          "$ref": "https://hostres.invalid/contracts/v1/usage-summary.schema.json"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "hostres usage-summary as pinned (no daemon-sent enum; unknown fields dropped)."
-    },
-    "hostres_wait": {
+    "broker_observation": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "position",
-        "class_position",
-        "eligible_wait_ms",
-        "wait_deadline_at",
-        "wait_ms_by_reason",
-        "reasons"
-      ],
-      "properties": {
-        "position": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9223372036854775807
-        },
-        "class_position": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9223372036854775807
-        },
-        "eligible_wait_ms": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9223372036854775807
-        },
-        "wait_deadline_at": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/timestamp"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "wait_ms_by_reason": {
-          "$ref": "#/$defs/hostres_wait_ms_by_reason"
-        },
-        "reasons": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "reason",
-              "resource",
-              "short_by",
-              "blocked_by",
-              "eta_at"
-            ],
-            "properties": {
-              "reason": {
-                "$ref": "#/$defs/hostres_wait_reason"
-              },
-              "resource": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/hostres_resource"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "short_by": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "minimum": 1,
-                "maximum": 9223372036854775807
-              },
-              "blocked_by": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/$defs/uuid"
-                }
-              },
-              "eta_at": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/timestamp"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            }
-          }
-        }
-      },
-      "description": "Projection of hostres wait-status (live, never stored): unknown reason → `unknown`, unknown wait_ms_by_reason keys summed into `unknown`, unknown fields dropped."
-    },
-    "hostres_lease": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "lease_id",
-        "session_id",
-        "rev",
-        "state",
-        "end_reason",
-        "confirmed",
+        "ref",
+        "status",
+        "reason",
+        "version",
+        "settled",
         "waited_ms",
-        "wait_ms_by_reason",
         "usage"
       ],
       "properties": {
-        "lease_id": {
-          "$ref": "#/$defs/uuid"
+        "ref": {
+          "$ref": "#/$defs/broker_ref"
         },
-        "session_id": {
-          "$ref": "#/$defs/uuid"
+        "status": {
+          "$ref": "#/$defs/broker_status"
         },
-        "rev": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9223372036854775807,
-          "description": "hostres lease rev; a stored projection is replaced only by a higher rev."
-        },
-        "state": {
-          "$ref": "#/$defs/hostres_lease_state"
-        },
-        "instance_id": {
-          "$ref": "#/$defs/uuid",
-          "description": "The hostres daemon start faro asked (GET /v1/health) just before it read this view, so never a later one than answered it. A lower rev from another instance is a history rollback."
-        },
-        "end_reason": {
+        "reason": {
           "anyOf": [
             {
-              "$ref": "#/$defs/hostres_end_reason"
+              "$ref": "#/$defs/broker_reason"
             },
             {
               "type": "null"
             }
           ]
         },
-        "confirmed": {
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807,
+          "description": "Grows with every change of one reservation; a stored observation is replaced only by a higher (generation, version)."
+        },
+        "settled": {
           "type": "boolean",
-          "description": "The view has confirmed_at: a payload was placed under it (hostres exec)."
+          "description": "The broker will report nothing more about this reservation."
         },
         "waited_ms": {
           "type": [
@@ -1092,20 +829,22 @@
             "null"
           ],
           "minimum": 0,
-          "maximum": 9223372036854775807,
-          "description": "null only while queued."
-        },
-        "wait_ms_by_reason": {
-          "$ref": "#/$defs/hostres_wait_ms_by_reason"
+          "maximum": 9223372036854775807
         },
         "usage": {
-          "$ref": "#/$defs/hostres_usage",
-          "description": "Present once a granted lease is terminal, whatever ended it."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/broker_usage"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
-      "description": "The one stored projection of a hostres lease view (GET /v1/leases/{id}, the lookup by request, or a submit reply). A hostres lease event is only a trigger for that GET: it carries no rev or confirmed_at. Replaces the receipt and observation projections: release receipts are acted on but not stored, and final usage and waits come from the terminal view on every ending."
+      "description": "One confirmed view of a run's reservation, as its adapter reports it through the broker port."
     },
-    "hostres_event_ref": {
+    "broker_event_ref": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1113,9 +852,8 @@
         "instance_id",
         "event_id",
         "seq",
-        "kind",
         "severity",
-        "lease_id"
+        "broker_ref"
       ],
       "properties": {
         "host_id": {
@@ -1126,7 +864,7 @@
         },
         "instance_id": {
           "$ref": "#/$defs/uuid",
-          "description": "The hostres daemon start that wrote the event; with seq it is the cursor."
+          "description": "The broker start that wrote the event; with seq it is the cursor."
         },
         "event_id": {
           "$ref": "#/$defs/uuid"
@@ -1134,30 +872,25 @@
         "seq": {
           "$ref": "#/$defs/seq"
         },
-        "kind": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "description": "Passed through; an unknown kind with warning/alert severity is still forwarded."
-        },
         "severity": {
           "enum": [
             "warning",
             "alert"
           ]
         },
-        "lease_id": {
+        "broker_ref": {
           "anyOf": [
             {
-              "$ref": "#/$defs/uuid"
+              "$ref": "#/$defs/broker_ref"
             },
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "The adapter's own detail of the event, opaque to faro: what its broker reports, in the broker's terms, and the reservation concerned; null when it has none."
         }
       },
-      "description": "Projection of a one-shot hostres warning/alert event. Identity (host_id, event_id): idempotency key `hostres:<host_id>:<event_id>`."
+      "description": "A one-shot broker warning or alert event. Identity (host_id, event_id): idempotency key `broker:<host_id>:<event_id>`."
     }
   },
   "x-faro-semantic-rules": [

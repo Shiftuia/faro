@@ -75,7 +75,7 @@ func TestPinnedRetryWithNullPredecessorRouteFailsClosed(t *testing.T) {
 					in := w.admitted(retry, false)
 					p := in.Payload.(contract.EventPayloadStageRunAdmitted)
 					if route == "foreign" {
-						p.Route.AccountID = "claude-team"
+						p.Route.AccountID = "spare-account"
 					} else {
 						p.Route = nil
 					}
@@ -103,7 +103,7 @@ func TestBackoffRetryWithMissingPredecessorFailsClosed(t *testing.T) {
 	w.now = parseTS(t, *rec.RetryAfter)
 	admit := w.admitted(retry, false)
 	p := admit.Payload.(contract.EventPayloadStageRunAdmitted)
-	p.Route.AccountID = "claude-team"
+	p.Route.AccountID = "spare-account"
 	admit.Payload = p
 	expectValidEnvelope(t, admit)
 	w.reject(admit, contract.RejectReasonInvalidTransition)
@@ -125,7 +125,7 @@ func startPending(w *world) contract.UUID {
 	return run
 }
 
-func TestHostresIdentityIncludesSession(t *testing.T) {
+func TestCapacityReferenceIncludesEveryOpaqueField(t *testing.T) {
 	for _, stopping := range []bool{false, true} {
 		name := "starting"
 		if stopping {
@@ -138,13 +138,12 @@ func TestHostresIdentityIncludesSession(t *testing.T) {
 				w.accept(w.cancelled())
 			}
 			lease := w.newLeaseRef(run)
-			w.accept(w.observedLease(run, lease.LeaseID, 0, 1, contract.HostresLeaseStateGranted))
+			w.accept(w.observedLease(run, fixtureRefID(t, *lease), 0, 1, capacityHeld))
 			start := w.started
 			if stopping {
 				start = w.startedByStop
 			}
-			other := *lease
-			other.SessionID = uuid7(nsSession, 2)
+			other := fixtureRef(fixtureRefID(t, *lease), "alternate")
 			in := start(run, &other)
 			expectValidEnvelope(t, in)
 			w.reject(in, contract.RejectReasonInvalidTransition)
@@ -159,29 +158,29 @@ func TestHostresIdentityIncludesSession(t *testing.T) {
 			if first == "started ref" {
 				w.accept(w.started(run, ref))
 			} else {
-				w.accept(w.observedLease(run, ref.LeaseID, 0, 1, contract.HostresLeaseStateGranted))
+				w.accept(w.observedLease(run, fixtureRefID(t, *ref), 0, 1, capacityHeld))
 			}
-			in := w.observedLease(run, ref.LeaseID, 1, 2, contract.HostresLeaseStateGranted)
-			p := in.Payload.(contract.EventPayloadStageRunLeaseObserved)
-			p.Lease.SessionID = uuid7(nsSession, 2)
+			in := w.observedLease(run, fixtureRefID(t, *ref), 1, 2, capacityHeld)
+			p := in.Payload.(contract.EventPayloadStageRunCapacityObserved)
+			p.Capacity.Ref = fixtureRef(fixtureRefID(t, *ref), "alternate")
 			in.Payload = p
 			expectValidEnvelope(t, in)
 			w.reject(in, contract.RejectReasonStaleRun)
-			w.accept(w.observedLease(run, ref.LeaseID, 1, 2, contract.HostresLeaseStateGranted))
+			w.accept(w.observedLease(run, fixtureRefID(t, *ref), 1, 2, capacityHeld))
 		})
 	}
 }
 
-func TestResolvedNullHostresRefRulesOutFirstObservation(t *testing.T) {
+func TestResolvedNullBrokerRefRulesOutFirstObservation(t *testing.T) {
 	w := newWorld(t)
 	run := startPending(w)
 	w.accept(w.cancelled())
 	unresolved := w.clone()
-	unresolved.accept(unresolved.observed(run, 0, 1, contract.HostresLeaseStateGranted))
+	unresolved.accept(unresolved.observed(run, 0, 1, capacityHeld))
 
 	resolved := w.startedByStop(run, nil)
 	expectValidEnvelope(t, resolved)
 	w.accept(resolved)
 	w.mustRun(run, contract.StageRunStateStopping, ptr(contract.StopCauseCancel))
-	w.reject(w.observed(run, 0, 1, contract.HostresLeaseStateGranted), contract.RejectReasonStaleRun)
+	w.reject(w.observed(run, 0, 1, capacityHeld), contract.RejectReasonStaleRun)
 }

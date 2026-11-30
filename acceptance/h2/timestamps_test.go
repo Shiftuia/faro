@@ -15,9 +15,9 @@ func TestH2_AC_1_CanonicalTimestamps(t *testing.T) {
 func gateRow(t *testing.T, db *sql.DB, taskID string) {
 	t.Helper()
 	event := eventRow(t, db, 80, "gate.opened", at, "{}")
-	execSQL(t, db, `INSERT INTO gates (id, task_id, kind, state, question, options_json, default_option, allow_dima,
-		allow_randy, context_json, opened_event_id, opened_at, closed_at)
-		VALUES (?, ?, 'decision', 'cancelled', 'Continue?', '[]', 'cancel', 1, 0, '{}', ?, ?, ?)`, uuid(81), taskID, event, at, at)
+	execSQL(t, db, `INSERT INTO gates (id, task_id, kind, state, question, options_json, default_option,
+		allowed_actors_json, context_json, opened_event_id, opened_at, closed_at)
+		VALUES (?, ?, 'decision', 'cancelled', 'Continue?', '[]', 'cancel', '["maintainer"]', '{}', ?, ?, ?)`, uuid(81), taskID, event, at, at)
 }
 
 func checkTimestampDDL(t *testing.T) {
@@ -30,7 +30,7 @@ func checkTimestampDDL(t *testing.T) {
 	switchRow(t, db, 5, nextNS, nil)
 	cmd := commandRow(t, db, 6, "run_maintenance", "pending", nil, 0, nextNS, scheduleGC)
 	execSQL(t, db, "UPDATE outbox SET state = 'done', done_at = ? WHERE id = ?", at, cmd)
-	execSQL(t, db, "INSERT INTO hostres_cursor (host_id, instance_id, seq, updated_at) VALUES ('test', ?, 0, ?)", uuid(7), at)
+	execSQL(t, db, "INSERT INTO broker_cursor (host_id, instance_id, seq, updated_at) VALUES ('test', ?, 0, ?)", uuid(7), at)
 	for _, table := range []struct {
 		name    string
 		columns []string
@@ -42,7 +42,7 @@ func checkTimestampDDL(t *testing.T) {
 		{"invocations", []string{"started_at", "ended_at"}},
 		{"gates", []string{"deadline", "opened_at", "closed_at"}},
 		{"switches", []string{"created_at", "expires_at", "superseded_at"}},
-		{"hostres_cursor", []string{"updated_at"}},
+		{"broker_cursor", []string{"updated_at"}},
 	} {
 		for _, name := range table.columns {
 			t.Run(table.name+"."+name, func(t *testing.T) {
@@ -106,9 +106,9 @@ func checkTimestampQueries(t *testing.T) {
 	})
 	t.Run("HealthCounts", func(t *testing.T) {
 		db := database(t)
-		boundEvent := eventRow(t, db, 1, "hostres.event_imported", halfSecond, "{}")
+		boundEvent := eventRow(t, db, 1, "broker.event_imported", halfSecond, "{}")
 		expectConstraint(t, db, checkConstraint, "UPDATE events SET ts = ? WHERE id = ?", shortHalf, boundEvent)
-		eventRow(t, db, 2, "hostres.event_imported", afterHalf, "{}")
+		eventRow(t, db, 2, "broker.event_imported", afterHalf, "{}")
 		commandRow(t, db, 3, "run_maintenance", "pending", nil, 0, afterHalf, `{"kind":"backup","trigger":"schedule"}`)
 		due := commandRow(t, db, 4, "run_maintenance", "pending", nil, 0, halfSecond, scheduleGC)
 		expectConstraint(t, db, checkConstraint, "UPDATE outbox SET not_before = ? WHERE id = ?", shortHalf, due)
@@ -117,7 +117,7 @@ func checkTimestampQueries(t *testing.T) {
 		row := oneRow(t, readRows(t, db, q, sql.Named("now", bound), sql.Named("day_ago", bound)))
 		equal(t, "due count at boundary", row["outbox_due"], int64(1))
 		equal(t, "minimum due timestamp", row["outbox_oldest_due_at"], halfSecond)
-		equal(t, "warning count after boundary", row["hostres_warnings_24h"], int64(1))
+		equal(t, "warning count after boundary", row["broker_warnings_24h"], int64(1))
 	})
 	t.Run("LastMaintenance", func(t *testing.T) {
 		db := database(t)

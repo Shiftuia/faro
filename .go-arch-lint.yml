@@ -3,10 +3,10 @@ workdir: .
 
 exclude:
   - acceptance
+  # Test-only: the package-graph test and its deliberately invalid fixture module.
+  - tools/archcheck
 
 vendors:
-  hostresTypes:
-    in: github.com/Shiftuia/hostres/contractv1/types
   jsonschema:
     in: github.com/santhosh-tekuri/jsonschema/v6
   hostresContract:
@@ -25,6 +25,8 @@ components:
     in: contract/decode
   contracts:
     in: contracts
+  broker:
+    in: broker
   coreGraph:
     in: core/graph
   coreTask:
@@ -43,8 +45,8 @@ components:
     in: dispatch
   worktype:
     in: worktype
-  leases:
-    in: leases
+  adapterHostres:
+    in: adapters/hostres
   dbMigrations:
     in: db
   storeSqlcgen:
@@ -61,15 +63,15 @@ components:
     in: tools/doccheck
 
 deps:
-  contract:
-    canUse:
-      - hostresTypes
   contractDecode:
     mayDependOn:
       - contract
       - contracts
     canUse:
       - jsonschema
+  broker:
+    mayDependOn:
+      - contract
   coreGraph:
     mayDependOn:
       - contract
@@ -91,6 +93,7 @@ deps:
       - contract
   engine:
     mayDependOn:
+      - broker
       - contract
       - contractDecode
       - coreGraph
@@ -109,8 +112,10 @@ deps:
     mayDependOn:
       - contract
       - store
-  leases:
+  adapterHostres:
     mayDependOn:
+      - broker
+      - config
       - contract
     canUse:
       - hostresContract

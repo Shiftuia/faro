@@ -34,13 +34,13 @@ func seeds() []uint64 {
 var (
 	allFailureClasses = []contract.FailureClass{contract.FailureClassLimit, contract.FailureClassAuth,
 		contract.FailureClassTransient, contract.FailureClassStalled, contract.FailureClassLost, contract.FailureClassSpawnError,
-		contract.FailureClassLeaseLost, contract.FailureClassBudgetExhausted, contract.FailureClassInvalidOutput,
+		contract.FailureClassCapacityLost, contract.FailureClassBudgetExhausted, contract.FailureClassInvalidOutput,
 		contract.FailureClassProtocolError, contract.FailureClassPermissionViolation, contract.FailureClassUnreconciled}
-	allLeaseStates = []contract.HostresLeaseState{contract.HostresLeaseStateQueued, contract.HostresLeaseStateGranted,
-		contract.HostresLeaseStateDraining, contract.HostresLeaseStateReleased, contract.HostresLeaseStateExpired,
-		contract.HostresLeaseStateRevoked, contract.HostresLeaseStateCancelled, contract.HostresLeaseStateRejected,
-		contract.HostresLeaseStateTimedOut, contract.HostresLeaseStateUnknown}
-	actors = []contract.Actor{randy, dima, agent, system}
+	allLeaseStates = []capacitySample{capacityWaiting, capacityHeld,
+		capacityLost, capacityReleased, capacityExpired,
+		capacityRevoked, capacityCancelled, capacityRejected,
+		capacityTimedOut, capacityUnknown}
+	actors = []contract.Actor{reviewer, maintainer, agent, system}
 )
 
 // pick returns a random element.
@@ -109,13 +109,13 @@ func (w *world) randomInput(r *rand.Rand, sigs []contract.SHA256) task.Input {
 		in := w.admitted(run, r.IntN(2) == 0)
 		if p := in.Payload.(contract.EventPayloadStageRunAdmitted); p.Route != nil && r.IntN(6) == 0 {
 			route := *p.Route
-			route.AccountID = "claude-team" // a retry must keep its route (README rule 2)
+			route.AccountID = "spare-account" // a retry must keep its route (README rule 2)
 			p.Route = &route
 			in.Payload = p
 		}
 		return in
 	case roll < 53:
-		var lease *contract.HostresLeaseRef
+		var lease *contract.BrokerRef
 		if r.IntN(5) != 0 {
 			lease = w.newLeaseRef(run)
 		}
@@ -180,11 +180,16 @@ func (w *world) progress(r *rand.Rand) (task.Input, bool) {
 			return task.Input{}, false
 		}
 		opt := g.Options[r.IntN(len(g.Options))].ID
-		var ext *int
-		if opt == "extend_budget" {
-			ext = ptr(900) // the option needs its amount (README rule 1)
+		includeAmount := opt == "extend_budget"
+		if r.IntN(5) == 0 {
+			// Exercise the pairing rule with an offered option on an open gate.
+			includeAmount = !includeAmount
 		}
-		return w.answeredExt(g.ID, opt, pick(r, []contract.Actor{randy, dima}), ext), true
+		var ext *int
+		if includeAmount {
+			ext = ptr(900)
+		}
+		return w.answeredExt(g.ID, opt, pick(r, []contract.Actor{reviewer, maintainer}), ext), true
 	case contract.TaskStateRunning:
 		cur := currentRun(w.state)
 		if cur == nil {
@@ -215,7 +220,7 @@ func (w *world) progress(r *rand.Rand) (task.Input, bool) {
 			}
 		case contract.StageRunStateSucceeded, contract.StageRunStateFailed, contract.StageRunStateStopped:
 		}
-	case contract.TaskStateDone, contract.TaskStateCancelled:
+	case contract.TaskStateDone, contract.TaskStateCancelled, contract.TaskStateEscalated:
 	}
 	return task.Input{}, false
 }
@@ -282,7 +287,7 @@ func TestRandomSequences(t *testing.T) {
 	}
 	for _, want := range []string{"task:queued", "task:running", "task:blocked", "task:done", "task:cancelled",
 		"run:waiting", "run:starting", "run:running", "run:stopping", "run:succeeded", "run:failed", "run:stopped",
-		"cause:cancel", "cause:lease_lost", "pending_intent", "reject:invalid_transition", "reject:stale_run",
+		"cause:cancel", "cause:capacity_lost", "pending_intent", "reject:invalid_transition", "reject:stale_run",
 		"reject:unknown_entity", "reject:gate_closed", "reject:unknown_option", "reject:not_allowed_actor", "reject:schema_invalid"} {
 		if !reached[want] {
 			t.Errorf("no seed reached %s; the generator is too weak", want)

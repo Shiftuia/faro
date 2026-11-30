@@ -56,7 +56,7 @@ ORDER BY s.created_seq, i.n;
 -- Every active run, waiting ones included, so a task in retry backoff is visible.
 SELECT s.id, s.task_id, t.title, s.stage, s.kind, s.state, s.created_at, s.started_at, s.retry_after, s.running_s,
        s.resolved_cli, s.resolved_model, s.resolved_effort, s.account_id, s.route_source,
-       s.hostres_session_id, s.hostres_request_id, s.hostres_lease_id, s.hostres_lease_seq, s.hostres_slice
+       s.broker_ref
 FROM stage_runs s JOIN tasks t ON t.id = s.task_id
 WHERE s.state IN ('waiting', 'starting', 'running', 'stopping') -- enum: common.v1.json#/$defs/active_stage_run_state
 ORDER BY s.created_seq;
@@ -74,7 +74,7 @@ FROM alerts a JOIN events e ON e.id = a.raised_event_id WHERE a.cleared_event_id
 SELECT (SELECT count(*) FROM events e1) AS event_count, (SELECT max(e2.seq) FROM events e2) AS last_seq,
        (SELECT count(*) FROM outbox o1 WHERE o1.state = 'pending' AND (o1.not_before IS NULL OR o1.not_before <= CAST(sqlc.arg(now) AS TEXT))) AS outbox_due,
        (SELECT min(coalesce(o2.not_before, o2.created_at)) FROM outbox o2 WHERE o2.state = 'pending' AND (o2.not_before IS NULL OR o2.not_before <= CAST(sqlc.arg(now) AS TEXT))) AS outbox_oldest_due_at,
-       (SELECT count(*) FROM events e3 WHERE e3.kind = 'hostres.event_imported' AND e3.ts > CAST(sqlc.arg(day_ago) AS TEXT)) AS hostres_warnings_24h;
+       (SELECT count(*) FROM events e3 WHERE e3.kind = 'broker.event_imported' AND e3.ts > CAST(sqlc.arg(day_ago) AS TEXT)) AS broker_warnings_24h;
 
 -- name: LastMaintenance :many
 -- A rejected report (a superseded attempt) is not a success.
@@ -96,8 +96,8 @@ WHERE s.ended_at BETWEEN CAST(sqlc.arg(from_ts) AS TEXT) AND CAST(sqlc.arg(to_ts
 ORDER BY w.name, s.stage, s.created_seq, i.n;
 
 -- name: InsightRunTimes :many
--- Run time per ended run (p50/p90 in Go) and hostres queue time from its terminal lease projection.
-SELECT w.name AS work_type, s.stage, s.running_s, json_extract(s.lease_json, '$.waited_ms') AS hostres_waited_ms
+-- Run time per ended run (p50/p90 in Go) and broker wait time from its latest capacity observation.
+SELECT w.name AS work_type, s.stage, s.running_s, s.broker_waited_ms
 FROM stage_runs s JOIN tasks t ON t.id = s.task_id JOIN work_types w ON w.sha256 = t.work_type_sha256
 WHERE s.ended_at BETWEEN CAST(sqlc.arg(from_ts) AS TEXT) AND CAST(sqlc.arg(to_ts) AS TEXT)
 ORDER BY w.name, s.stage, s.running_s;

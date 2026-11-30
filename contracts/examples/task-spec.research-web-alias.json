@@ -2,5 +2,5 @@
   "schema": "faro/task-spec.v1",
   "valid": true,
   "base": "task-spec.research.json",
-  "patch": {"idempotency_key": "randy:2026-11-26:web", "work_type": "research.web", "repos": [], "options": {"web": true}}
+  "patch": {"idempotency_key": "reviewer:2026-11-26:web", "work_type": "research.web", "repos": [], "options": {"web": true}}
 }

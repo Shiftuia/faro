@@ -281,7 +281,7 @@ func TestContractTypesCarryNoValidator(t *testing.T) {
 		}
 		n++
 		for _, p := range importsOf(f) {
-			if isImpure(p) || p == "reflect" || hasPathPrefix(p, decodePkg) || p == hostresValidator {
+			if isImpure(p) || p == "reflect" || hasPathPrefix(p, decodePkg) || hasPathPrefix(p, hostresModule) {
 				t.Errorf("%s imports %s; the generated types must stay free of validators and IO", rel, p)
 			}
 		}
@@ -492,32 +492,18 @@ func banned(p string, bans []string) bool {
 // isTypesPackage reports whether a non-standard package may sit in the closure of the generated types: faro's
 // contract package or a subpackage of it other than decode, or a validator-free hostres leaf.
 func isTypesPackage(p string) bool {
-	return (hasPathPrefix(p, contractPkg) && !hasPathPrefix(p, decodePkg)) || p == hostresTypes || p == hostresEnum
+	return (hasPathPrefix(p, contractPkg) && !hasPathPrefix(p, decodePkg))
 }
 
-// TestCoreIsPure bites from step 1 on, in two parts.
-//   - The generated types: `go list -deps ./contract` holds no os, io/fs, net/..., regexp, math/rand, reflect or
-//     jsonschema package; its only non-standard packages are faro's contract packages (decode excluded) and the
-//     hostres leaves contractv1/types and contractv1/enum, and it does hold contractv1/types (the hostres $ids).
-//   - The core: at least one package exists under core/ (step 1 creates the root; steps 3–4 fill it). Its closure
-//     (`go list -deps ./core/...`) is limited to what core may use: the standard library without os,
-//     io/fs, net, database, math/rand, crypto/rand and regexp; faro core/* packages; and contract with its closure
-//     above. Its non-test files import no impure package directly and use only coreTimeSymbols of package time.
+// TestCoreIsPure checks the whole type and core dependency closures and
+// verifies that core code uses only the pure symbols of package time.
 //
 // INV-1
 func TestCoreIsPure(t *testing.T) {
-	leaf := false
 	for _, p := range goListDeps(t, "./contract") {
-		if p.path == hostresTypes {
-			leaf = true
-		}
 		if p.standard && banned(p.path, contractClosureBans) || !p.standard && (banned(p.path, nil) || !isTypesPackage(p.path)) {
-			t.Errorf("the generated types (./contract) depend on %s; their closure must stay free of IO, regex, "+
-				"randomness, reflection and validators (map hostres $ids to %s)", p.path, hostresTypes)
+			t.Errorf("the generated types depend on %s; their closure must stay free of IO, regex, randomness, reflection and validators", p.path)
 		}
-	}
-	if !leaf {
-		t.Errorf("./contract does not depend on %s; faro's hostres $ids map to the hostres models leaf", hostresTypes)
 	}
 	core := 0
 	for _, p := range goListDeps(t, "./core/...") {

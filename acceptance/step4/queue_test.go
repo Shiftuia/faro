@@ -35,7 +35,7 @@ func TestFR22PriorityFIFOAndAging(t *testing.T) {
 			q := candidate(1, tc.taskSeq, tc.taskClass)
 			r := run(9, "execute", "waiting")
 			r.Task.EnqueueSeq, r.Task.PriorityClass = contract.Seq(tc.runSeq), tc.runClass
-			r.Attempt, r.Route, r.RetryAfter = 2, route("claude-max"), ptr(at(0))
+			r.Attempt, r.Route, r.RetryAfter = 2, route("primary-account"), ptr(at(0))
 			s.Queued, s.Runs[id(9)] = []queue.Task{q}, r
 			d, waits := evaluate(t, s)
 			loser := q.ID
@@ -120,7 +120,7 @@ func TestFR34PinnedAccountConcurrency(t *testing.T) {
 	spare.ID, spare.CredentialHome = "spare", "/accounts/spare"
 	s.Config.Routing.Accounts = append(s.Config.Routing.Accounts, spare)
 	r := run(1, "execute", "waiting")
-	r.Attempt, r.RetryAfter, r.Route = 2, ptr(at(30)), route("claude-max")
+	r.Attempt, r.RetryAfter, r.Route = 2, ptr(at(30)), route("primary-account")
 	s.Runs[id(1)] = r
 	assertAdmit := func() {
 		t.Helper()
@@ -138,7 +138,7 @@ func TestFR34PinnedAccountConcurrency(t *testing.T) {
 		equal(t, "pinned effort", p.Route.Effort, r.Route.Effort)
 		equal(t, "pinned CLI", p.Route.CLI, r.Route.CLI)
 		p.Route.AccountID = "edited-output"
-		equal(t, "snapshot pin after editing the returned route", s.Runs[id(1)].Route.AccountID, contract.Key("claude-max"))
+		equal(t, "snapshot pin after editing the returned route", s.Runs[id(1)].Route.AccountID, contract.Key("primary-account"))
 	}
 	assertAdmit()
 	for _, state := range []contract.ActiveStageRunState{"starting", "running", "stopping"} {
@@ -188,17 +188,17 @@ func TestFR26UnpinnedAccountLimit(t *testing.T) {
 // AC-2. Place the exact match between two less specific rows
 // and pass the selected execute admission to the task aggregate.
 func TestFR31ExecuteRoute(t *testing.T) {
-	specific := contract.Candidate{CLI: "claude", Model: "specific-model", Effort: "medium"}
-	roleDefault := contract.Candidate{CLI: "claude", Model: "role-model", Effort: "low"}
+	specific := contract.Candidate{CLI: "subscription", Model: "specific-model", Effort: "medium"}
+	roleDefault := contract.Candidate{CLI: "subscription", Model: "role-model", Effort: "low"}
 	for _, tc := range []struct {
 		name      string
 		tier      contract.Tier
 		roleModel *contract.Candidate
 		want      contract.Route
 	}{
-		{"exact match", "M", nil, contract.Route{CLI: "claude", Model: specific.Model, Effort: specific.Effort, AccountID: "claude-max", Source: "routing_table"}},
-		{"wildcard fallback", "S", nil, *route("claude-max")},
-		{"role default", "M", &roleDefault, contract.Route{CLI: "claude", Model: roleDefault.Model, Effort: roleDefault.Effort, AccountID: "claude-max", Source: "role_default"}},
+		{"exact match", "M", nil, contract.Route{CLI: "subscription", Model: specific.Model, Effort: specific.Effort, AccountID: "primary-account", Source: "routing_table"}},
+		{"wildcard fallback", "S", nil, *route("primary-account")},
+		{"role default", "M", &roleDefault, contract.Route{CLI: "subscription", Model: roleDefault.Model, Effort: roleDefault.Effort, AccountID: "primary-account", Source: "role_default"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := snapshot(t)
@@ -234,9 +234,9 @@ func TestFR31AmbiguousRoutingRows(t *testing.T) {
 	r := run(1, "execute", "waiting")
 	s.Runs[id(1)] = r
 	byWorkType := contract.ConfigRoutingTableElem{WorkType: "research", Stage: "*", Tier: "*",
-		Candidates: []contract.Candidate{{CLI: "claude", Model: "work-type-model", Effort: "high"}}}
+		Candidates: []contract.Candidate{{CLI: "subscription", Model: "work-type-model", Effort: "high"}}}
 	byStage := contract.ConfigRoutingTableElem{WorkType: "*", Stage: "execute", Tier: "*",
-		Candidates: []contract.Candidate{{CLI: "claude", Model: "stage-model", Effort: "low"}}}
+		Candidates: []contract.Candidate{{CLI: "subscription", Model: "stage-model", Effort: "low"}}}
 	for _, tc := range []struct {
 		name string
 		rows []contract.ConfigRoutingTableElem
@@ -253,13 +253,13 @@ func TestFR31AmbiguousRoutingRows(t *testing.T) {
 
 	t.Run("unique stronger match", func(t *testing.T) {
 		exact := contract.ConfigRoutingTableElem{WorkType: "research", Stage: "execute", Tier: "M",
-			Candidates: []contract.Candidate{{CLI: "claude", Model: "exact-model", Effort: "medium"}}}
+			Candidates: []contract.Candidate{{CLI: "subscription", Model: "exact-model", Effort: "medium"}}}
 		s.Config.Routing.Table = []contract.ConfigRoutingTableElem{byWorkType, byStage, exact}
 		d, waits := evaluate(t, s)
 		decision(t, d, waits, "stage_run.admitted", r.Task.ID, ptr(id(1)))
 		p := d.Payload.(contract.EventPayloadStageRunAdmitted)
-		equal(t, "route from the strongest row", p.Route, &contract.Route{CLI: "claude", Model: "exact-model",
-			Effort: "medium", AccountID: "claude-max", Source: "routing_table"})
+		equal(t, "route from the strongest row", p.Route, &contract.Route{CLI: "subscription", Model: "exact-model",
+			Effort: "medium", AccountID: "primary-account", Source: "routing_table"})
 	})
 }
 
@@ -276,7 +276,7 @@ func TestFR25RepoLease(t *testing.T) {
 
 	state, env := researchTask(t, s, first.Task.ID, "running", "deliver")
 	source := contract.StageRunRecord{ID: id(33), TaskID: first.Task.ID, Stage: "execute", Kind: "execute", Attempt: 1,
-		State: "succeeded", CreatedAt: at(0), EndedAt: ptr(at(0)), Role: ptr(contract.Key("dev")), Route: route("claude-max"),
+		State: "succeeded", CreatedAt: at(0), EndedAt: ptr(at(0)), Role: ptr(contract.Key("dev")), Route: route("primary-account"),
 		ResultSchema: ptr(contract.OutputContractFaroResultResearchV1), RoutingKey: ptr(contract.StageOutcomeDone),
 		Result: ptr(example[contract.StageRunRecordResult](t, "result.research.done"))}
 	waiting := contract.StageRunRecord{ID: id(3), TaskID: first.Task.ID, Stage: "deliver", Kind: "deliver",
@@ -345,7 +345,7 @@ func TestBackoffRetryRequiresPredecessorRoute(t *testing.T) {
 			d, waits := evaluate(t, s)
 			decision(t, d, waits, "stage_run.admitted", r.Task.ID, ptr(id(1)))
 			p := d.Payload.(contract.EventPayloadStageRunAdmitted)
-			equal(t, "ordinary route", p.Route, &contract.Route{CLI: "claude", Model: "claude-opus-5-5",
+			equal(t, "ordinary route", p.Route, &contract.Route{CLI: "subscription", Model: "primary-model",
 				Effort: "high", AccountID: "spare", Source: source})
 
 			r.RetryAfter = ptr(at(60))

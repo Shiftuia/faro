@@ -8,12 +8,13 @@ import (
 
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
+	wire "github.com/Shiftuia/hostres/contractv1"
 )
 
 const budgets = "wall_budget_s = {S = 3600, M = 7200, L = 14400}"
 
 // maxHoldS is the max_hold_s maximum of the pinned hostres lease-request schema.
-const maxHoldS = 604800
+const maxHoldS = wire.MaxHoldSeconds
 
 func loadBudgets(t *testing.T, s, m, l int) (contract.Config, error) {
 	t.Helper()

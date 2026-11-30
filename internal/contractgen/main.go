@@ -1,5 +1,5 @@
 // Command contractgen generates the validator-free contract models package from contracts/*.v1.json
-// using the pinned go-jsonschema tool, maps hostres $ids to github.com/Shiftuia/hostres/contractv1/types,
+// using the pinned go-jsonschema tool,
 // emits the kind->payload decoder registry in contract/decode/registry_gen.go, and writes
 // agent-facing wire copies under contracts/wire/.
 package main
@@ -25,7 +25,6 @@ import (
 )
 
 const (
-	hostresTypesPkg     = "github.com/Shiftuia/hostres/contractv1/types"
 	reqNullMarker       = "[faro:reqnull]"
 	payloadMarkerPrefix = "[faro:payload="
 	payloadMarkerSuffix = "]"
@@ -181,6 +180,46 @@ func isValidJSONNumber(s string) bool {
 		}
 	}
 	return i == n
+}
+`
+
+const brokerRefModelSource = `
+// MarshalJSON emits the reference as the JSON it holds; an empty one is null,
+// which no schema accepts where a reference is required.
+func (r BrokerRef) MarshalJSON() ([]byte, error) {
+	if len(r) == 0 {
+		return []byte("null"), nil
+	}
+	return r, nil
+}
+
+// UnmarshalJSON keeps the JSON text as it arrived. Untrusted bytes go through
+// the strict decoder instead.
+func (r *BrokerRef) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		*r = nil
+		return nil
+	}
+	*r = append(BrokerRef(nil), data...)
+	return nil
+}
+`
+
+const actorNameRuleSource = `
+// ValidActorName reports whether s names a human actor: 1 to 64 characters in at
+// most 255 bytes of valid UTF-8, without dot, slash, backslash or NUL.
+func ValidActorName(s string) bool {
+	if s == "" || len(s) > 255 || string([]rune(s)) != s {
+		return false
+	}
+	n := 0
+	for _, r := range s {
+		if r == '.' || r == '/' || r == '\\' || r == 0 {
+			return false
+		}
+		n++
+	}
+	return n <= 64
 }
 `
 
@@ -529,15 +568,10 @@ func stageSchema(name string, orig map[string]any) map[string]any {
 		// Preserve timestamps verbatim as string (no time.Time import).
 		ts := defs["timestamp"].(map[string]any)
 		delete(ts, "format")
-		// Placeholders rewritten in AST to hostrestypes.LeaseRequest and *hostrestypes.UsageSummary.
-		defs["hostres_lease_request"] = map[string]any{
-			"type":        "string",
-			"description": "The pinned hostres lease-request narrowed by faro.",
-		}
-		defs["hostres_usage"] = map[string]any{
-			"type":        "string",
-			"description": "hostres usage-summary as pinned (nullable).",
-		}
+		// A broker reference is kept as its JSON bytes (rewritten from this
+		// placeholder): faro never looks inside it.
+		ref := defs["broker_ref"].(map[string]any)
+		ref["type"] = "string"
 	case "event.v1.json":
 		defs := doc["$defs"].(map[string]any)
 		// Disambiguate kind vs command.v1 kind.
@@ -863,7 +897,7 @@ func postProcessGeneratedFile(srcPath, dstPath string) (map[string]string, error
 		return nil, fmt.Errorf("parse generated Go: %w", err)
 	}
 	if len(file.Imports) > 0 {
-		return nil, fmt.Errorf("go-jsonschema emitted %d unexpected imports (must stay zero-import before hostres leaf)", len(file.Imports))
+		return nil, fmt.Errorf("go-jsonschema emitted %d unexpected imports (the models import nothing)", len(file.Imports))
 	}
 
 	// Build comment map before modifying AST nodes so comments stay attached to their declarations.
@@ -871,7 +905,7 @@ func postProcessGeneratedFile(srcPath, dstPath string) (map[string]string, error
 
 	payloadTypes := make(map[string]string)
 
-	// Rewrite placeholder types to hostres leaf types, Int64 to int64, and every float64
+	// Rewrite Int64 to int64 and every float64
 	// (generated from schema "type": "number") to Decimal, record payload schema key -> Go type
 	// mappings, and strip ,omitzero on required-nullable fields.
 	for _, decl := range file.Decls {
@@ -894,21 +928,8 @@ func postProcessGeneratedFile(srcPath, dstPath string) (map[string]string, error
 				}
 			}
 			switch ts.Name.Name {
-			case "HostresLeaseRequest":
-				ts.Assign = ts.Name.End()
-				ts.Type = &ast.SelectorExpr{
-					X:   &ast.Ident{NamePos: ts.Name.End(), Name: "hostrestypes"},
-					Sel: &ast.Ident{NamePos: ts.Name.End(), Name: "LeaseRequest"},
-				}
-			case "HostresUsage":
-				ts.Assign = ts.Name.End()
-				ts.Type = &ast.StarExpr{
-					Star: ts.Name.End(),
-					X: &ast.SelectorExpr{
-						X:   &ast.Ident{NamePos: ts.Name.End(), Name: "hostrestypes"},
-						Sel: &ast.Ident{NamePos: ts.Name.End(), Name: "UsageSummary"},
-					},
-				}
+			case "BrokerRef":
+				ts.Type = &ast.ArrayType{Lbrack: ts.Name.End(), Elt: &ast.Ident{NamePos: ts.Name.End(), Name: "byte"}}
 			case "Int64":
 				ts.Type = &ast.Ident{NamePos: ts.Name.End(), Name: "int64"}
 			default:
@@ -952,19 +973,7 @@ func postProcessGeneratedFile(srcPath, dstPath string) (map[string]string, error
 	}
 	file.Comments = cmap.Comments()
 
-	// Insert import hostrestypes "github.com/Shiftuia/hostres/contractv1/types".
-	impDecl := &ast.GenDecl{
-		Tok: token.IMPORT,
-		Specs: []ast.Spec{
-			&ast.ImportSpec{
-				Name: ast.NewIdent("hostrestypes"),
-				Path: &ast.BasicLit{Kind: token.STRING, Value: `"` + hostresTypesPkg + `"`},
-			},
-		},
-	}
-	file.Decls = append([]ast.Decl{impDecl}, file.Decls...)
-
-	// Replace generated header comment cleanly and append the zero-import Decimal model type.
+	// Replace generated header comment cleanly and append the zero-import hand-written model methods.
 	var body bytes.Buffer
 	if err := printer.Fprint(&body, fset, file); err != nil {
 		return nil, fmt.Errorf("print AST: %w", err)
@@ -973,7 +982,7 @@ func postProcessGeneratedFile(srcPath, dstPath string) (map[string]string, error
 	if idx := strings.Index(text, "package contract"); idx >= 0 {
 		text = "// Code generated by github.com/atombender/go-jsonschema and internal/contractgen; DO NOT EDIT.\n\n" +
 			"// Package contract holds faro's validator-free generated data models and typed enums.\n" +
-			text[idx:] + decimalModelSource
+			text[idx:] + decimalModelSource + brokerRefModelSource + actorNameRuleSource
 	}
 	formatted, err := format.Source([]byte(text))
 	if err != nil {
@@ -1074,17 +1083,9 @@ func collectGateKindSpecsWithAutoDefaults(schemas map[string]map[string]any, gat
 	if err != nil {
 		return nil, nil, fmt.Errorf("common.v1.json: %w", err)
 	}
-	actorKindsEnum, err := stringEnumSet(commonDefs, "actor_kind")
-	if err != nil {
-		return nil, nil, fmt.Errorf("common.v1.json: %w", err)
-	}
 	autoDefaultOptions, err := stringEnumSet(commonDefs, "auto_default_option")
 	if err != nil {
 		return nil, nil, fmt.Errorf("common.v1.json: %w", err)
-	}
-	allowedGateActors, err := gateAllowedActorSet(gateDoc)
-	if err != nil {
-		return nil, nil, fmt.Errorf("gate.v1.json: %w", err)
 	}
 	allowedRequires, err := gateAnswerValueFields(eventDoc)
 	if err != nil {
@@ -1107,7 +1108,6 @@ func collectGateKindSpecsWithAutoDefaults(schemas map[string]map[string]any, gat
 	gateDefs, _ := gateDoc["$defs"].(map[string]any)
 
 	allowedKindMembers := map[string]bool{
-		"actors":        true,
 		"agent_default": true,
 		"agent_options": true,
 		"deadline":      true,
@@ -1144,24 +1144,6 @@ func collectGateKindSpecsWithAutoDefaults(schemas map[string]map[string]any, gat
 				return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.deadline must be a string", kind)
 			}
 		}
-		rawActors, ok := entry["actors"].([]any)
-		if !ok || len(rawActors) == 0 {
-			return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s missing actors", kind)
-		}
-		actors := make([]string, 0, len(rawActors))
-		seenActors := make(map[string]bool, len(rawActors))
-		for _, item := range rawActors {
-			a, ok := item.(string)
-			if !ok || !actorKindsEnum[a] || !allowedGateActors[a] {
-				return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s has unknown or disallowed actor %v", kind, item)
-			}
-			if seenActors[a] {
-				return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s has duplicate actor %q", kind, a)
-			}
-			seenActors[a] = true
-			actors = append(actors, a)
-		}
-
 		agentDefaultRaw, hasAgentDefault := entry["agent_default"]
 		agentDefault, ok := agentDefaultRaw.(bool)
 		if !hasAgentDefault || !ok {
@@ -1170,7 +1152,6 @@ func collectGateKindSpecsWithAutoDefaults(schemas map[string]map[string]any, gat
 
 		spec := gateKindSpec{
 			Kind:         kind,
-			Actors:       actors,
 			AgentDefault: agentDefault,
 		}
 
@@ -1322,34 +1303,6 @@ func collectGateKindSpecsWithAutoDefaults(schemas map[string]map[string]any, gat
 // and '>', so the retired `<…>` gate sentinel cannot come back (review 0009 R4-1; one rule since K-7).
 func validContractKey(s string) bool {
 	return validKey(s) && !strings.ContainsAny(s, "<>")
-}
-
-func gateAllowedActorSet(gateDoc map[string]any) (map[string]bool, error) {
-	props, ok := gateDoc["properties"].(map[string]any)
-	if !ok {
-		return nil, errors.New("missing properties")
-	}
-	aa, ok := props["allowed_actors"].(map[string]any)
-	if !ok {
-		return nil, errors.New("missing properties.allowed_actors")
-	}
-	items, ok := aa["items"].(map[string]any)
-	if !ok {
-		return nil, errors.New("missing properties.allowed_actors.items")
-	}
-	rawEnum, ok := items["enum"].([]any)
-	if !ok || len(rawEnum) == 0 {
-		return nil, errors.New("missing properties.allowed_actors.items.enum")
-	}
-	out := make(map[string]bool, len(rawEnum))
-	for _, v := range rawEnum {
-		s, ok := v.(string)
-		if !ok || s == "" {
-			return nil, errors.New("non-string value in properties.allowed_actors.items.enum")
-		}
-		out[s] = true
-	}
-	return out, nil
 }
 
 func gateAnswerValueFields(eventDoc map[string]any) (map[string]bool, error) {
@@ -1564,7 +1517,6 @@ func writeGateKindsTable(specs []gateKindSpec, dstPath string) error {
 	buf.WriteString("// GateKindSpec defines the contract metadata for one gate kind generated from gate.v1 x-faro-gate-kinds.\n")
 	buf.WriteString("type GateKindSpec struct {\n")
 	buf.WriteString("\tKind              GateKind\n")
-	buf.WriteString("\tActors            []ActorKind\n")
 	buf.WriteString("\tDefaultOption     Key\n")
 	buf.WriteString("\tAgentDefault      bool\n")
 	buf.WriteString("\tAgentOptionEffect GateEffect\n")
@@ -1578,14 +1530,6 @@ func writeGateKindsTable(specs []gateKindSpec, dstPath string) error {
 		fmt.Fprintf(&buf, "\tcase %s:\n", kindConst)
 		buf.WriteString("\t\treturn GateKindSpec{\n")
 		fmt.Fprintf(&buf, "\t\t\tKind: %s,\n", kindConst)
-		buf.WriteString("\t\t\tActors: []ActorKind{")
-		for i, a := range sp.Actors {
-			if i > 0 {
-				buf.WriteString(", ")
-			}
-			buf.WriteString(enumConstName("ActorKind", a))
-		}
-		buf.WriteString("},\n")
 		if sp.DefaultOption != "" {
 			fmt.Fprintf(&buf, "\t\t\tDefaultOption: Key(%q),\n", sp.DefaultOption)
 		}
@@ -1619,13 +1563,12 @@ func writeGateKindsTable(specs []gateKindSpec, dstPath string) error {
 }
 
 type resourceProfileSpec struct {
-	Profile   string
-	Class     string
-	CPUTokens int
-	MemMiB    int
-	GPU       string
+	Profile     string
+	Description string
 }
 
+// collectResourceProfileSpecs checks that x-faro-resource-profiles describes
+// exactly the resource classes. What a class costs is each broker adapter's own.
 func collectResourceProfileSpecs(schemas map[string]map[string]any) ([]resourceProfileSpec, error) {
 	commonDoc, ok := schemas["common.v1.json"]
 	if !ok {
@@ -1652,12 +1595,6 @@ func collectResourceProfileSpecs(schemas map[string]map[string]any) ([]resourceP
 			return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles missing resource_class %q", name)
 		}
 	}
-	allowedFields := map[string]bool{
-		"class":      true,
-		"cpu_tokens": true,
-		"mem_mib":    true,
-		"gpu":        true,
-	}
 	specs := make([]resourceProfileSpec, 0, len(rawProfiles))
 	for _, name := range slices.Sorted(maps.Keys(rawProfiles)) {
 		if !resourceClasses[name] {
@@ -1668,33 +1605,15 @@ func collectResourceProfileSpecs(schemas map[string]map[string]any) ([]resourceP
 			return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles.%s is not an object", name)
 		}
 		for k := range entry {
-			if !allowedFields[k] {
+			if k != "description" {
 				return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles.%s has unknown member %q", name, k)
 			}
 		}
-		classStr, ok := entry["class"].(string)
-		if !ok || classStr != "work" {
-			return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles.%s.class must be \"work\", got %v", name, entry["class"])
+		description, ok := entry["description"].(string)
+		if !ok || description == "" {
+			return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles.%s.description must be text", name)
 		}
-		cpuTokens, ok := schemaIntField(entry, "cpu_tokens")
-		if !ok || cpuTokens < 1 {
-			return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles.%s.cpu_tokens must be >= 1", name)
-		}
-		memMiB, ok := schemaIntField(entry, "mem_mib")
-		if !ok || memMiB < 1 {
-			return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles.%s.mem_mib must be >= 1", name)
-		}
-		gpuStr, ok := entry["gpu"].(string)
-		if !ok || (gpuStr != "none" && gpuStr != "exclusive") {
-			return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles.%s.gpu must be \"none\" or \"exclusive\", got %v", name, entry["gpu"])
-		}
-		specs = append(specs, resourceProfileSpec{
-			Profile:   name,
-			Class:     classStr,
-			CPUTokens: cpuTokens,
-			MemMiB:    memMiB,
-			GPU:       gpuStr,
-		})
+		specs = append(specs, resourceProfileSpec{Profile: name, Description: description})
 	}
 	return specs, nil
 }
@@ -1703,28 +1622,10 @@ func writeResourceProfilesTable(specs []resourceProfileSpec, dstPath string) err
 	var buf bytes.Buffer
 	buf.WriteString("// Code generated by internal/contractgen from contracts/work-type.v1.json (x-faro-resource-profiles); DO NOT EDIT.\n\n")
 	buf.WriteString("package contract\n\n")
-	fmt.Fprintf(&buf, "import (\n\thostrestypes %q\n)\n\n", hostresTypesPkg)
-	buf.WriteString("// ResourceProfileSpec defines one hostres resource profile generated from work-type.v1 x-faro-resource-profiles.\n")
+	buf.WriteString("// ResourceProfileSpec describes one resource profile of work-type.v1 x-faro-resource-profiles.\n")
 	buf.WriteString("type ResourceProfileSpec struct {\n")
-	buf.WriteString("\tProfile   ResourceClass\n")
-	buf.WriteString("\tClass     hostrestypes.Class\n")
-	buf.WriteString("\tCPUTokens int\n")
-	buf.WriteString("\tMemMiB    int\n")
-	buf.WriteString("\tGPU       hostrestypes.GPU\n")
-	buf.WriteString("}\n\n")
-	buf.WriteString("// LeaseRequest constructs a hostres LeaseRequest from this resource profile.\n")
-	buf.WriteString("func (p ResourceProfileSpec) LeaseRequest(requestID UUID, maxHoldS int, holderLabel string) HostresLeaseRequest {\n")
-	buf.WriteString("\thold := maxHoldS\n")
-	buf.WriteString("\tlabel := hostrestypes.Label(holderLabel)\n")
-	buf.WriteString("\treturn HostresLeaseRequest{\n")
-	buf.WriteString("\t\tRequestID:   hostrestypes.RequestID(requestID),\n")
-	buf.WriteString("\t\tClass:       p.Class,\n")
-	buf.WriteString("\t\tCPUTokens:   p.CPUTokens,\n")
-	buf.WriteString("\t\tMemMiB:      p.MemMiB,\n")
-	buf.WriteString("\t\tGPU:         p.GPU,\n")
-	buf.WriteString("\t\tMaxHoldS:    &hold,\n")
-	buf.WriteString("\t\tHolderLabel: &label,\n")
-	buf.WriteString("\t}\n")
+	buf.WriteString("\tProfile     ResourceClass\n")
+	buf.WriteString("\tDescription string\n")
 	buf.WriteString("}\n\n")
 	buf.WriteString("// ResourceProfileTable returns the ResourceProfileSpec generated from work-type.v1 x-faro-resource-profiles.\n")
 	buf.WriteString("func ResourceProfileTable(profile ResourceClass) (ResourceProfileSpec, bool) {\n")
@@ -1732,13 +1633,7 @@ func writeResourceProfilesTable(specs []resourceProfileSpec, dstPath string) err
 	for _, sp := range specs {
 		profileConst := enumConstName("ResourceClass", sp.Profile)
 		fmt.Fprintf(&buf, "\tcase %s:\n", profileConst)
-		buf.WriteString("\t\treturn ResourceProfileSpec{\n")
-		fmt.Fprintf(&buf, "\t\t\tProfile:   %s,\n", profileConst)
-		fmt.Fprintf(&buf, "\t\t\tClass:     hostrestypes.Class(%q),\n", sp.Class)
-		fmt.Fprintf(&buf, "\t\t\tCPUTokens: %d,\n", sp.CPUTokens)
-		fmt.Fprintf(&buf, "\t\t\tMemMiB:    %d,\n", sp.MemMiB)
-		fmt.Fprintf(&buf, "\t\t\tGPU:       hostrestypes.GPU(%q),\n", sp.GPU)
-		buf.WriteString("\t\t}, true\n")
+		fmt.Fprintf(&buf, "\t\treturn ResourceProfileSpec{Profile: %s, Description: %q}, true\n", profileConst, sp.Description)
 	}
 	buf.WriteString("\tdefault:\n")
 	buf.WriteString("\t\treturn ResourceProfileSpec{}, false\n")
