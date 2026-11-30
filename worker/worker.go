@@ -229,7 +229,11 @@ func (h *handling) view(ctx context.Context) (view, error) {
 	if err != nil {
 		return view{}, err
 	}
-	return view{record: record, run: run}, nil
+	out := view{record: record, run: run}
+	if over, err := out.over(); err == nil && over {
+		h.w.retire(h.fence)
+	}
+	return out, nil
 }
 
 // over reports whether the run has ended. An unknown state is an error.
@@ -272,10 +276,12 @@ type fence struct {
 	// and submitted.
 	turn    chan struct{}
 	stopped bool
-	// submitted marks a run whose unit this process submitted. Its fence is kept:
-	// the run's stop may come after every handler has left.
+	// submitted marks a run whose unit this process submitted. Its fence is kept
+	// until the run is over: the run's stop may come after every handler has left.
 	submitted bool
-	users     int
+	// over and users are guarded by the worker's mutex.
+	over  bool
+	users int
 }
 
 func (w *Worker) enter(run contract.UUID) (*fence, func()) {
@@ -290,10 +296,18 @@ func (w *Worker) enter(run contract.UUID) (*fence, func()) {
 	return f, func() {
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		if f.users--; f.users == 0 && !f.submitted {
+		if f.users--; f.users == 0 && (!f.submitted || f.over) {
 			delete(w.fences, run)
 		}
 	}
+}
+
+// retire marks the fence of a run that is over: no stop needs it any more, so it
+// goes with its last handler.
+func (w *Worker) retire(f *fence) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	f.over = true
 }
 
 func (f *fence) lock(ctx context.Context) (unlock func(), err error) {

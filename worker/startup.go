@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -12,7 +13,7 @@ import (
 )
 
 // Startup writes again the manifest of every run that is over and whose manifest
-// is missing or from before its end: a daemon that died after the end committed,
+// is missing or does not show the run as committed: a daemon that died after the end committed,
 // or an end nobody was following, leaves no command to write it. Call it after the
 // writer's startup and before dispatch. A run whose files cannot be repaired is
 // logged and left.
@@ -32,7 +33,8 @@ func (w *Worker) Startup(ctx context.Context) error {
 	return nil
 }
 
-// repairManifest writes the manifest of an ended run that does not show its end.
+// repairManifest writes the manifest of an ended run that does not show it as it
+// is.
 func (w *Worker) repairManifest(ctx context.Context, id contract.UUID) error {
 	run, err := w.deps.State.BrokerRun(ctx, id)
 	if err != nil || run.Job == nil {
@@ -52,11 +54,24 @@ func (w *Worker) repairManifest(ctx context.Context, id contract.UUID) error {
 		if err != nil {
 			return err
 		}
-		// One that does not read back is written again, like a missing one.
-		old, err := decodeAs[contract.RunManifest]("faro/run-manifest.v1", raw)
-		if err == nil && old.StageRun.ID == record.ID && old.StageRun.State == record.State {
-			return nil
+		// One that does not read back is written again, like a missing one, and so
+		// is one that differs from the committed run in anything: its capacity, say,
+		// can settle after the end.
+		if old, err := decodeAs[contract.RunManifest]("faro/run-manifest.v1", raw); err == nil {
+			if same, err := sameRecord(old.StageRun, record); err != nil || same {
+				return err
+			}
 		}
 	}
 	return w.writeManifest(ctx, job)
+}
+
+// sameRecord reports two run records that read the same on the wire.
+func sameRecord(a, b contract.StageRunRecord) (bool, error) {
+	left, err := encode(a)
+	if err != nil {
+		return false, err
+	}
+	right, err := encode(b)
+	return bytes.Equal(left, right), err
 }
