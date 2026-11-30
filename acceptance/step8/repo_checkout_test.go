@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -175,8 +177,10 @@ func TestPrepareRetryUsesFreshCheckout(t *testing.T) {
 					gitPrepare(t, other, "clone", "-q", clone, ".")
 					must(t, os.RemoveAll(work))
 					gitPrepare(t, other, "worktree", "add", "--detach", work, pin)
+					common, err := filepath.EvalSymlinks(filepath.Join(other, ".git"))
+					must(t, err)
 					want(t, gitPrepare(t, work, "rev-parse", "--path-format=absolute", "--git-common-dir"),
-						filepath.Join(other, ".git"))
+						common)
 					saveWorktreeFiles(t, protected, work)
 				}
 				const leftover = "leftover.txt"
@@ -317,43 +321,27 @@ func TestPrepareRetryPreservesForeignRegistrationAtItsPaths(t *testing.T) {
 				defer b.close()
 				job := repoRetryBeforePrepare(b, repo, "retry-foreign-registration")
 				work := string(job.Paths.Workspace)
-				at := work
-				if location == "staging" {
-					at = filepath.Join(work, "faro-"+hexID(job))
-				}
-				parked := filepath.Join(t.TempDir(), "parked")
-				must(t, os.MkdirAll(filepath.Dir(at), 0700))
-				parent, err := filepath.EvalSymlinks(filepath.Dir(at))
-				must(t, err)
-				at = filepath.Join(parent, filepath.Base(at))
-				gitPrepare(t, clone, "worktree", "add", "--detach", at, pin)
-				foreign := gitPrepare(t, at, "rev-parse", "--absolute-git-dir")
-				backlink := filepath.Join(foreign, "gitdir")
-				stale := read(t, backlink)
-				want(t, strings.TrimSpace(string(stale)), filepath.Join(at, ".git"))
-				// Let the fixture create a genuine Faro checkout before making
-				// the parked worktree's registration appear stale again.
-				gitPrepare(t, clone, "worktree", "move", at, parked)
 				claimCheckoutResidue(t, job)
 				owned := prepareOwnedResidue(t, job, repo, pin)
-				if owned == foreign {
-					t.Fatal("fixture lost the foreign registration while setting up Faro residue")
-				}
-				files, err := os.ReadDir(string(job.Paths.RunDir))
+				at, err := filepath.EvalSymlinks(work)
 				must(t, err)
-				if len(files) == 0 {
-					t.Error("checkout left no registration record in the run directory")
+				if location == "staging" {
+					at = lastWorktreeAdd(t, trace, clone)
 				}
+				parked := filepath.Join(t.TempDir(), "parked")
+				gitPrepare(t, clone, "worktree", "add", "--detach", parked, pin)
+				foreign := gitPrepare(t, parked, "rev-parse", "--absolute-git-dir")
+				backlink := filepath.Join(foreign, "gitdir")
+				stale := filepath.Join(at, ".git") + "\n"
+				read(t, b.file(job, "checkout.json"))
 				sentinel := filepath.Join(owned, "interrupted-checkout")
 				must(t, os.WriteFile(sentinel, []byte("prior Faro registration"), 0600))
 				must(t, os.Remove(filepath.Join(work, ".git")))
-				must(t, os.WriteFile(backlink, stale, 0600))
-				protected := map[string]string{
-					backlink:                             string(stale),
-					filepath.Join(foreign, "HEAD"):       string(read(t, filepath.Join(foreign, "HEAD"))),
-					filepath.Join(parked, ".git"):        string(read(t, filepath.Join(parked, ".git"))),
-					filepath.Join(parked, "tracked.txt"): string(read(t, filepath.Join(parked, "tracked.txt"))),
-				}
+				protected := map[string]string{}
+				saveWorktreeFiles(t, protected, parked)
+				// Model a parked worktree whose metadata still names the old path.
+				must(t, os.WriteFile(backlink, []byte(stale), 0600))
+				protected[backlink] = stale
 
 				pointPrepareOriginAt(t, repo, next)
 				b.redispatch(job.StageRunID)
@@ -362,6 +350,9 @@ func TestPrepareRetryPreservesForeignRegistrationAtItsPaths(t *testing.T) {
 				})
 				checkWorktreeFiles(t, protected)
 				requireRepoLaunch(b, job)
+				if location == "staging" && lastWorktreeAdd(t, trace, clone) == at {
+					t.Errorf("retry reused the staging path named by a foreign registration: %s", at)
+				}
 				checkRepoWorktree(t, work, repo, next)
 				if _, err := os.Lstat(sentinel); !errors.Is(err, os.ErrNotExist) {
 					t.Errorf("retry kept Faro's prior registration at %s: lstat returned %v", sentinel, err)
@@ -369,6 +360,133 @@ func TestPrepareRetryPreservesForeignRegistrationAtItsPaths(t *testing.T) {
 				b.finish(job)
 				b.terminal(job, "succeeded", "")
 				checkNoWorktreeRepair(t, trace)
+			})
+		})
+	}
+}
+
+// K-52. A checkout killed after Git registers its staging worktree leaves
+// nothing in checkout.json that would authorize removing the registration.
+func TestPrepareRetryUsesFreshStagingAfterInterruptedAdd(t *testing.T) {
+	const crashFixture = "FARO_TEST_CRASH_WORKTREE_FIXTURE"
+	type fixture struct {
+		Job  contract.Job
+		Pins worker.Pins
+	}
+	if path := os.Getenv(crashFixture); path != "" {
+		f := parse[fixture](t, read(t, path))
+		err := worker.RepoCheckout(0)(t.Context(), f.Job, f.Pins)
+		t.Fatalf("fixture checkout returned before the crash: %v", err)
+	}
+
+	repo, pin := initPrepareRepo(t, repoTempRoot)
+	clone := string(repo.Path)
+	trace := tracePrepareGit(t)
+	binary, err := os.Executable()
+	must(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		b := newLab(t, "none")
+		defer b.close()
+		job := repoRetryBeforePrepare(b, repo, "retry-interrupted-add")
+		claimCheckoutResidue(t, job)
+		input := filepath.Join(t.TempDir(), "checkout-fixture.json")
+		raw := encode(t, fixture{Job: job, Pins: worker.Pins{repo.ID: contract.GitSHA(pin)}})
+		must(t, os.WriteFile(input, raw, 0600))
+		// Kill only the fixture child, after real Git has returned successfully
+		// and before the checkout can record or clean up what Git created.
+		cmd := exec.CommandContext(t.Context(), binary, "-test.run", "TestPrepareRetryUsesFreshStagingAfterInterruptedAdd")
+		cmd.Env = append(os.Environ(), crashFixture+"="+input, "FARO_TEST_CRASH_WORKTREE_CLONE="+clone)
+		out, err := cmd.CombinedOutput()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+			t.Fatalf("fixture checkout did not die after worktree add: %v\n%s", err, out)
+		}
+		staging := lastWorktreeAdd(t, trace, clone)
+		admin := gitPrepare(t, staging, "rev-parse", "--absolute-git-dir")
+		backlink := filepath.Join(admin, "gitdir")
+		want(t, strings.TrimSpace(string(read(t, backlink))), filepath.Join(staging, ".git"))
+		_, err = os.Lstat(b.file(job, "checkout.json"))
+		want(t, errors.Is(err, os.ErrNotExist), true)
+		protected := map[string]string{
+			backlink:                     string(read(t, backlink)),
+			filepath.Join(admin, "HEAD"): string(read(t, filepath.Join(admin, "HEAD"))),
+		}
+
+		b.redispatch(job.StageRunID)
+		b.until("checkout and launch or Prepare failure", func() bool {
+			return b.state(job) == "failed" || b.units.callCounts().starts != 0
+		})
+		checkWorktreeFiles(t, protected)
+		requireRepoLaunch(b, job)
+		if lastWorktreeAdd(t, trace, clone) == staging {
+			t.Errorf("retry reused the interrupted worktree's staging path: %s", staging)
+		}
+		checkRepoWorktree(t, string(job.Paths.Workspace), repo, pin)
+		b.finish(job)
+		b.terminal(job, "succeeded", "")
+		checkNoWorktreeRepair(t, trace)
+	})
+}
+
+// K-52. A checkout record cannot confer ownership of a Git registration.
+func TestPrepareRetryRequiresRegistrationOwnership(t *testing.T) {
+	for _, mode := range []string{"dot", "reused-name"} {
+		t.Run(mode, func(t *testing.T) {
+			repo, pin := initPrepareRepo(t, repoTempRoot)
+			clone := string(repo.Path)
+			synctest.Test(t, func(t *testing.T) {
+				b := newLab(t, "none")
+				defer b.close()
+				job := repoRetryBeforePrepare(b, repo, "retry-registration-ownership")
+				work := string(job.Paths.Workspace)
+				claimCheckoutResidue(t, job)
+				owned := prepareOwnedResidue(t, job, repo, pin)
+				name := filepath.Base(owned)
+				record := b.file(job, "checkout.json")
+				foreign := filepath.Join(t.TempDir(), name)
+				switch mode {
+				case "dot":
+					raw := encode(t, map[string]map[contract.Key]string{"registrations": {repo.ID: "."}})
+					must(t, os.WriteFile(record, raw, 0600))
+				case "reused-name":
+					// Simulate removal outside Faro. The stale record survives
+					// and Git can assign its old name to someone else's checkout.
+					must(t, os.Remove(filepath.Join(work, ".git")))
+					must(t, os.RemoveAll(owned))
+				}
+				gitPrepare(t, clone, "worktree", "add", "--detach", foreign, pin)
+				if mode == "reused-name" {
+					want(t, gitPrepare(t, foreign, "rev-parse", "--absolute-git-dir"), owned)
+					// Even matching links are not proof of Faro ownership.
+					at, err := filepath.EvalSymlinks(work)
+					must(t, err)
+					link := filepath.Join(at, ".git")
+					must(t, os.WriteFile(link, read(t, filepath.Join(foreign, ".git")), 0600))
+					must(t, os.WriteFile(filepath.Join(owned, "gitdir"), []byte(link+"\n"), 0600))
+				}
+				protected := map[string]string{}
+				saveWorktreeFiles(t, protected, foreign)
+				admin := gitPrepare(t, foreign, "rev-parse", "--absolute-git-dir")
+				sentinel := filepath.Join(admin, "foreign-registration")
+				protected[sentinel] = "data held by the foreign registration\n"
+				must(t, os.WriteFile(sentinel, []byte(protected[sentinel]), 0600))
+
+				b.redispatch(job.StageRunID)
+				b.until("checkout and launch or Prepare refusal", func() bool {
+					return b.state(job) == "failed" || b.units.callCounts().starts != 0
+				})
+				checkWorktreeFiles(t, protected)
+				if mode == "dot" && b.units.callCounts().starts != 0 {
+					t.Error("Prepare accepted . as a registration name")
+				}
+				if b.units.callCounts().starts == 0 {
+					b.terminal(job, "failed", "spawn_error")
+					b.noPayload(job)
+				} else {
+					checkRepoWorktree(t, work, repo, pin)
+					b.finish(job)
+					b.terminal(job, "succeeded", "")
+				}
 			})
 		})
 	}

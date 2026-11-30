@@ -30,6 +30,16 @@ func tracePrepareGit(t *testing.T) string {
 	must(t, os.WriteFile(filepath.Join(dir, "git"), []byte(`#!/bin/sh
 args=$(printf '\t%s' "$@")
 printf 'call\t%s%s\n' "$PWD" "$args" >> "$FARO_TEST_GIT_TRACE" || exit 1
+if [ "$PWD" = "$FARO_TEST_CRASH_WORKTREE_CLONE" ]; then
+    tab=$(printf '\t')
+    case "$args" in
+        *"${tab}worktree${tab}add${tab}"*)
+            "$FARO_TEST_REAL_GIT" "$@" || exit $?
+            kill -KILL "$PPID"
+            exit $?
+            ;;
+    esac
+fi
 lookup=
 for arg do
     case "$arg" in
@@ -61,6 +71,31 @@ done
 exec "$FARO_TEST_REAL_GIT" "$@"
 `), 0700))
 	return trace
+}
+
+func lastWorktreeAdd(t *testing.T, trace, clone string) string {
+	t.Helper()
+	var path string
+	for line := range strings.SplitSeq(string(read(t, trace)), "\n") {
+		call, ok := strings.CutPrefix(line, "call\t"+clone+"\t")
+		if !ok {
+			continue
+		}
+		_, args, ok := strings.Cut("\t"+call, "\tworktree\tadd\t")
+		if !ok {
+			continue
+		}
+		for arg := range strings.SplitSeq(args, "\t") {
+			if filepath.IsAbs(arg) {
+				path = arg
+				break
+			}
+		}
+	}
+	if path == "" {
+		t.Fatalf("no worktree add destination recorded for %s", clone)
+	}
+	return path
 }
 
 func checkMovedRepoPin(t *testing.T, trace string, repo contract.ConfigReposElem, next string) {

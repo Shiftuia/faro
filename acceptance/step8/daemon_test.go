@@ -60,6 +60,7 @@ func TestProductionDaemonRepoPrepareRegressions(t *testing.T) {
 		"TestDaemonFetchesBeforePinningRepo",
 		"TestDaemonFetchUpdatesOnlyItsDestination",
 		"TestDaemonReportsGitFetchTimeout",
+		"TestDaemonReconcilesLeftoverPins",
 	} {
 		t.Run(name, func(t *testing.T) {
 			runDaemonOverlay(t, root, filepath.Join(root, "cmd", "faro"), name,

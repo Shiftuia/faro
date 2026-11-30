@@ -189,6 +189,44 @@ AND e.kind='stage_run.ended'), '')`, task)
 	want(t, end.Failure.Class, contract.FailureClassGitFetchTimeout)
 }
 
+// K-53. The daemon must remove an old run's pin even when no Prepare reuses its ID.
+func TestDaemonReconcilesLeftoverPins(t *testing.T) {
+	repo, pin := initPrepareRepo(t, repoTempRoot)
+	clone := string(repo.Path)
+	synctest.Test(t, func(t *testing.T) {
+		b := newLab(t, "none")
+		defer b.close()
+		b.cfg.Repos[0] = repo
+		b.instructions = func(context.Context, contract.Job) (string, string, error) {
+			return "", "", errors.New("end Prepare after checkout")
+		}
+		b.bootWithRepoCheckout()
+		job := b.start(b.intakeWithRepos("leftover-pin", "research.repo", primaryRepo()), "execute")
+		b.terminal(job, "failed", "spawn_error")
+		b.shutdown()
+
+		// Model the ref left by a previous daemon irrespective of that daemon's cleanup.
+		ref := "refs/faro/pin/" + string(job.StageRunID)
+		gitPrepare(t, clone, "update-ref", ref, pin)
+		const keep = "refs/tags/keep-local"
+		gitPrepare(t, clone, "update-ref", keep, pin)
+		gitPrepare(t, clone, "pack-refs", "--all")
+		want(t, gitPrepare(t, clone, "rev-parse", ref), pin)
+
+		bootRepoDaemon(b, repoDaemonPorts(b))
+		b.pump()
+		select {
+		case <-b.runDone[0]:
+			t.Fatal("production daemon exited during startup")
+		default:
+		}
+		if got := gitPrepare(t, clone, "for-each-ref", "--format=%(refname)", ref); got != "" {
+			t.Errorf("daemon startup left the previous run's pin behind: %s", got)
+		}
+		want(t, gitPrepare(t, clone, "rev-parse", keep), pin)
+	})
+}
+
 func seedRepoDaemon(b *lab, repo contract.ConfigReposElem, key string) contract.UUID {
 	b.t.Helper()
 	b.cfg.Repos[0] = repo

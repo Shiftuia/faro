@@ -83,7 +83,131 @@ func TestPrepareFetchesPrivatePinWithoutMovingCloneRefs(t *testing.T) {
 	})
 }
 
-func checkPrivateFetch(t *testing.T, trace, clone, run string) {
+// K-53. A symbolic destination must be refused before Git can follow it to a branch.
+func TestPrepareRefusesSymbolicPin(t *testing.T) {
+	repo, stale := initPrepareRepo(t, repoTempRoot)
+	clone := string(repo.Path)
+	advancePrepareOrigin(t, repo.Remote)
+	const branch = "refs/heads/keep-local"
+	gitPrepare(t, clone, "update-ref", branch, stale)
+	synctest.Test(t, func(t *testing.T) {
+		b := newLab(t, "none")
+		defer b.close()
+		b.cfg.Repos[0] = repo
+		b.bootWithRepoCheckout()
+		task := b.intakeWithRepos("symbolic-pin", "research.repo", primaryRepo())
+		run := b.admitted(task, "execute")
+		ref := "refs/faro/pin/" + string(run)
+		gitPrepare(t, clone, "symbolic-ref", ref, branch)
+
+		job := b.redispatch(run)
+		b.until("symbolic pin refusal or launch", func() bool {
+			return b.state(job) == "failed" || b.units.callCounts().starts != 0
+		})
+		if got := gitPrepare(t, clone, "rev-parse", branch); got != stale {
+			t.Errorf("fetch followed symbolic pin %s and moved %s from %s to %s", ref, branch, stale, got)
+		}
+		want(t, gitPrepare(t, clone, "symbolic-ref", ref), branch)
+		if b.units.callCounts().starts != 0 {
+			t.Fatal("Prepare launched with a pre-existing symbolic pin")
+		}
+		b.terminal(job, "failed", "spawn_error")
+		b.noPayload(job)
+	})
+}
+
+// K-53. Local fetch settings must leave the clone's refs and FETCH_HEAD alone.
+func TestPrepareFetchPreservesCloneRefsWithPruningEnabled(t *testing.T) {
+	repo, stale := initPrepareRepo(t, repoTempRoot)
+	clone := string(repo.Path)
+	fresh := advancePrepareOrigin(t, repo.Remote)
+	gitPrepare(t, clone, "tag", "local-only", stale)
+	gitPrepare(t, clone, "tag", "shared", stale)
+	gitPrepare(t, repo.Remote, "tag", "shared", fresh)
+	gitPrepare(t, repo.Remote, "tag", "upstream-only", fresh)
+	gitPrepare(t, clone, "config", "fetch.prune", "true")
+	gitPrepare(t, clone, "config", "fetch.pruneTags", "true")
+	snapshot := func() string {
+		return gitPrepare(t, clone, "for-each-ref", "--format=%(refname) %(objectname) %(symref)",
+			"refs/heads", "refs/remotes", "refs/tags")
+	}
+	refs := snapshot()
+	fetchHead := filepath.Join(clone, ".git", "FETCH_HEAD")
+	before := stale + "\t\tbranch 'main' from " + repo.Remote + "\n"
+	must(t, os.WriteFile(fetchHead, []byte(before), 0600))
+	trace := tracePrepareGit(t)
+	synctest.Test(t, func(t *testing.T) {
+		b := newLab(t, "none")
+		defer b.close()
+		b.cfg.Repos[0] = repo
+		b.bootWithRepoCheckout()
+		job := b.start(b.intakeWithRepos("fetch-with-pruning", "research.repo", primaryRepo()), "execute")
+		b.until("checkout and launch or Prepare failure", func() bool {
+			return b.state(job) == "failed" || b.units.callCounts().starts != 0
+		})
+		if got := snapshot(); got != refs {
+			t.Errorf("fetch changed clone refs with pruning configured\nbefore:\n%s\nafter:\n%s", refs, got)
+		}
+		if got := string(read(t, fetchHead)); got != before {
+			t.Errorf("fetch overwrote FETCH_HEAD: got %q, want %q", got, before)
+		}
+		// Require the overrides even on Git versions that already suppress
+		// tag pruning for an explicit refspec.
+		checkPrivateFetch(t, trace, clone, string(job.StageRunID), "--no-prune", "--no-prune-tags", "--no-write-fetch-head")
+		requireRepoLaunch(b, job)
+		checkRepoWorktree(t, string(job.Paths.Workspace), repo, fresh)
+		b.finish(job)
+		b.terminal(job, "succeeded", "")
+	})
+}
+
+// K-53. The fetched pin must be gone as soon as Prepare succeeds or fails.
+func TestPrepareRemovesPrivatePin(t *testing.T) {
+	for _, mode := range []struct {
+		name, tempRoot string
+	}{
+		{"success", repoTempRoot},
+		{"invalid-contract", "../escape"},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			repo, pin := initPrepareRepo(t, mode.tempRoot)
+			clone := string(repo.Path)
+			trace := tracePrepareGit(t)
+			synctest.Test(t, func(t *testing.T) {
+				b := newLab(t, "none")
+				defer b.close()
+				b.cfg.Repos[0] = repo
+				b.bootWithRepoCheckout()
+				job := b.start(b.intakeWithRepos("remove-private-pin", "research.repo", primaryRepo()), "execute")
+				if mode.name == "success" {
+					requireRepoLaunch(b, job)
+				} else {
+					b.terminal(job, "failed", "protocol_error")
+					b.noPayload(job)
+				}
+				checkRepoWorktree(t, string(job.Paths.Workspace), repo, pin)
+				checkPrivateFetch(t, trace, clone, string(job.StageRunID))
+				ref := "refs/faro/pin/" + string(job.StageRunID)
+				if got := gitPrepare(t, clone, "for-each-ref", "--format=%(refname)", ref); got != "" {
+					t.Errorf("Prepare left its fetched pin behind: %s", got)
+				}
+				if mode.name == "success" {
+					b.finish(job)
+					b.terminal(job, "succeeded", "")
+				}
+			})
+		})
+	}
+}
+
+func advancePrepareOrigin(t *testing.T, upstream string) string {
+	t.Helper()
+	must(t, os.WriteFile(filepath.Join(upstream, "tracked.txt"), []byte("new upstream contents\n"), 0600))
+	gitPrepare(t, upstream, "commit", "-qam", "advance origin main")
+	return gitPrepare(t, upstream, "rev-parse", "HEAD")
+}
+
+func checkPrivateFetch(t *testing.T, trace, clone, run string, flags ...string) {
 	t.Helper()
 	refspec := "refs/heads/main:refs/faro/pin/" + run
 	var fetches []string
@@ -93,6 +217,11 @@ func checkPrivateFetch(t *testing.T, trace, clone, run string) {
 				fetches = append(fetches, call)
 				if !slices.Contains(args, refspec) && !slices.Contains(args, "+"+refspec) {
 					t.Errorf("fetch did not target %s: %q", refspec, args)
+				}
+				for _, flag := range flags {
+					if !slices.Contains(args, flag) {
+						t.Errorf("private fetch omitted %s: %q", flag, args)
+					}
 				}
 			}
 		}
