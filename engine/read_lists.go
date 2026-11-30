@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/core/queue"
 	"github.com/Shiftuia/faro/store"
 )
@@ -211,8 +212,13 @@ type EventsQuery struct {
 	Limit int
 }
 
-// Events reads the events after a seq from a single snapshot. A reader polls with
-// the page's last_seq, so nothing is skipped or repeated.
+// eventsPageBytes is what the items of one events page may take of a read
+// answer, the rest being left to the envelope.
+const eventsPageBytes = decode.MaxReadAnswerBytes - 1024
+
+// Events reads the events after a seq from a single snapshot. A page ends at its
+// limit, or earlier where one more event would not fit a read answer. A reader
+// polls with the page's last_seq, so nothing is skipped or repeated.
 func Events(ctx context.Context, db *sql.DB, query EventsQuery) (contract.EventsPage, error) {
 	out := contract.EventsPage{Schema: "faro.api.v1.events_page", Items: []contract.EventRecord{}}
 	params := store.EventsSinceParams{Since: query.Since, MaxRows: int64(query.Limit), TaskID: nullable(query.Task)}
@@ -221,6 +227,7 @@ func Events(ctx context.Context, db *sql.DB, query EventsQuery) (contract.Events
 		if err != nil {
 			return err
 		}
+		size := 0
 		for _, r := range rows {
 			dec := json.NewDecoder(strings.NewReader(r.PayloadJson))
 			dec.UseNumber()
@@ -228,7 +235,7 @@ func Events(ctx context.Context, db *sql.DB, query EventsQuery) (contract.Events
 			if err := dec.Decode(&payload); err != nil {
 				return fmt.Errorf("event %d payload: %w", r.Seq, err)
 			}
-			out.Items = append(out.Items, contract.EventRecord{
+			record := contract.EventRecord{
 				Schema: "faro.event.v1", ID: contract.UUID(r.ID), Seq: contract.Seq(r.Seq), Ts: contract.Timestamp(r.Ts),
 				Kind: contract.EventKind(r.Kind), TaskID: optional[contract.UUID](r.TaskID),
 				StageRunID:  optional[contract.UUID](r.StageRunID),
@@ -236,7 +243,17 @@ func Events(ctx context.Context, db *sql.DB, query EventsQuery) (contract.Events
 				CausationID: optional[contract.UUID](r.CausationID), CausationKind: optional[contract.EventRecordCausationKind](r.CausationKind),
 				CausationAttempt: optionalInt[int](r.CausationAttempt), IdempotencyKey: optional[contract.IdempotencyKey](r.IdempotencyKey),
 				Payload: payload,
-			})
+			}
+			encoded, err := json.Marshal(record)
+			if err != nil {
+				return fmt.Errorf("event %d: %w", r.Seq, err)
+			}
+			// One byte more for the separating comma. The first event is always taken:
+			// an empty page would read as the end of the log.
+			if size += len(encoded) + 1; size > eventsPageBytes && len(out.Items) > 0 {
+				break
+			}
+			out.Items = append(out.Items, record)
 		}
 		return nil
 	})

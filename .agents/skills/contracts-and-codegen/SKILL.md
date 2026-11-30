@@ -35,6 +35,7 @@ The rules are in `docs/SPEC.md` ("Contracts, codegen and strict decoding", INV-4
 - Bounds the wire copy cannot carry are stated in descriptions generated from `internal/contractgen/agent_constraints.go`, and a length keyword in the full schema needs a backing entry there.
 - A new optional input field is additive only once its reader has shipped: land the reader (schema, generated types, the code that accepts it) before any writer sends the field, since an unknown input field is an error.
 - `contract` imports no other package; `contract/decode` compiles the schemas exactly as on disk with a refusing regexp engine.
+- Messages are capped at 1 MiB; only `DecodeReadAnswer` takes more, for the listed `/v1` read answers (ADR 0020). A new read answer schema joins its list.
 - `contracts/hostres/` is the vendored pin: never edit it (see the hostres-adapter skill).
 
 ## Sources for the agent-facing profile

@@ -310,7 +310,12 @@ func fetch(ctx context.Context, req request, env Env) ([]byte, error) {
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+env.Token)
 	httpReq.Header.Set("Accept", "application/json")
-	client := &http.Client{Transport: env.Transport}
+	// A command is one GET to the configured server: a redirect is its answer, not
+	// somewhere else to go with the token.
+	client := &http.Client{
+		Transport:     env.Transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		// The URL error text can carry the request; report the cause only.
@@ -321,14 +326,15 @@ func fetch(ctx context.Context, req request, env Env) ([]byte, error) {
 		return nil, fmt.Errorf("request failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, decode.DefaultMaxMessageBytes+1))
+	// One byte past the budget, so an oversized answer is refused and never cut.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, decode.MaxReadAnswerBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read answer: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, serverError(resp.StatusCode, body)
 	}
-	if _, err := decode.Decode(req.schema, body); err != nil {
+	if _, err := decode.DecodeReadAnswer(req.schema, body); err != nil {
 		return nil, fmt.Errorf("the answer is not a faro document: %w", err)
 	}
 	return body, nil

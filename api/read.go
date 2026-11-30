@@ -1,9 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -12,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/engine"
 )
 
@@ -129,7 +133,7 @@ func (r reader) taskDetail(w http.ResponseWriter, req *http.Request) {
 		fail(w, req, &engine.Refusal{Code: contract.ErrorCodeUnknownTask, Detail: "unknown task"})
 		return
 	}
-	respond(w, req, http.StatusOK, detail)
+	answer(w, req, detail)
 }
 
 func (r reader) stageRun(w http.ResponseWriter, req *http.Request) {
@@ -142,11 +146,11 @@ func (r reader) stageRun(w http.ResponseWriter, req *http.Request) {
 		fail(w, req, &engine.Refusal{Code: contract.ErrorCodeNotFound, Detail: "unknown stage run"})
 		return
 	}
-	respond(w, req, http.StatusOK, run)
+	answer(w, req, run)
 }
 
 func (r reader) queue(w http.ResponseWriter, req *http.Request) {
-	if err := noParameters(req.URL.Query()); err != nil {
+	if err := noParameters(req); err != nil {
 		fail(w, req, invalid(err))
 		return
 	}
@@ -155,11 +159,11 @@ func (r reader) queue(w http.ResponseWriter, req *http.Request) {
 		fail(w, req, err)
 		return
 	}
-	respond(w, req, http.StatusOK, doc)
+	answer(w, req, doc)
 }
 
 func (r reader) listTasks(w http.ResponseWriter, req *http.Request) {
-	q, err := newQuery(req.URL.Query(), "state", "before_seq", "limit")
+	q, err := newQuery(req, "state", "before_seq", "limit")
 	if err != nil {
 		fail(w, req, invalid(err))
 		return
@@ -191,11 +195,11 @@ func (r reader) listTasks(w http.ResponseWriter, req *http.Request) {
 		fail(w, req, err)
 		return
 	}
-	respond(w, req, http.StatusOK, doc)
+	answer(w, req, doc)
 }
 
 func (r reader) events(w http.ResponseWriter, req *http.Request) {
-	q, err := newQuery(req.URL.Query(), "since", "task", "limit")
+	q, err := newQuery(req, "since", "task", "limit")
 	if err != nil {
 		fail(w, req, invalid(err))
 		return
@@ -214,7 +218,7 @@ func (r reader) events(w http.ResponseWriter, req *http.Request) {
 		query.Since = n
 	}
 	if text, ok := q.get("task"); ok {
-		if !isUUID(text) {
+		if !isUUIDv7(text) {
 			fail(w, req, invalid(errors.New("task must be a task id")))
 			return
 		}
@@ -226,7 +230,7 @@ func (r reader) events(w http.ResponseWriter, req *http.Request) {
 		fail(w, req, err)
 		return
 	}
-	respond(w, req, http.StatusOK, doc)
+	answer(w, req, doc)
 }
 
 func (r reader) insight(w http.ResponseWriter, req *http.Request) {
@@ -235,7 +239,7 @@ func (r reader) insight(w http.ResponseWriter, req *http.Request) {
 		fail(w, req, &engine.Refusal{Code: contract.ErrorCodeNotFound, Detail: "unknown insight"})
 		return
 	}
-	q, err := newQuery(req.URL.Query(), "from", "to")
+	q, err := newQuery(req, "from", "to")
 	if err != nil {
 		fail(w, req, invalid(err))
 		return
@@ -258,13 +262,13 @@ func (r reader) insight(w http.ResponseWriter, req *http.Request) {
 		fail(w, req, err)
 		return
 	}
-	respond(w, req, http.StatusOK, doc)
+	answer(w, req, doc)
 }
 
 // health is open to probes: it checks no credential and serves nothing that is
 // not already derived from the database and the daemon.
 func (r reader) health(w http.ResponseWriter, req *http.Request) {
-	if err := noParameters(req.URL.Query()); err != nil {
+	if err := noParameters(req); err != nil {
 		fail(w, req, invalid(err))
 		return
 	}
@@ -283,7 +287,26 @@ func (r reader) health(w http.ResponseWriter, req *http.Request) {
 		fail(w, req, err)
 		return
 	}
-	respond(w, req, http.StatusOK, doc)
+	answer(w, req, doc)
+}
+
+// answer sends a read's document, or refuses one the read client could not take:
+// a typed error says more than a cut or rejected body.
+func answer(w http.ResponseWriter, req *http.Request, doc any) {
+	var body bytes.Buffer
+	if err := json.NewEncoder(&body).Encode(doc); err != nil {
+		fail(w, req, fmt.Errorf("api: encode answer: %w", err))
+		return
+	}
+	if body.Len() > decode.MaxReadAnswerBytes {
+		fail(w, req, fmt.Errorf("api: the answer has %d bytes, over the read budget", body.Len()))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(body.Bytes()); err != nil {
+		slog.WarnContext(req.Context(), "reply not written", "path", req.URL.Path, "error", err)
+	}
 }
 
 var (
@@ -297,7 +320,13 @@ var (
 // query is a request's parameters, each allowed once and only by name.
 type query struct{ values url.Values }
 
-func newQuery(values url.Values, allowed ...string) (query, error) {
+func newQuery(req *http.Request, allowed ...string) (query, error) {
+	// URL.Query drops a pair it cannot read, which would answer another question
+	// than the one asked (INV-3).
+	values, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil {
+		return query{}, errors.New("malformed query")
+	}
 	for name, all := range values {
 		if !slices.Contains(allowed, name) {
 			return query{}, errors.New("unknown parameter " + strconv.Quote(name))
@@ -309,8 +338,8 @@ func newQuery(values url.Values, allowed ...string) (query, error) {
 	return query{values: values}, nil
 }
 
-func noParameters(values url.Values) error {
-	_, err := newQuery(values)
+func noParameters(req *http.Request) error {
+	_, err := newQuery(req)
 	return err
 }
 
@@ -373,8 +402,9 @@ func positive(text string) (int64, error) {
 	return n, err
 }
 
-// isUUID is the canonical lowercase 8-4-4-4-12 form.
-func isUUID(s string) bool {
+// isUUIDv7 is the canonical lowercase 8-4-4-4-12 form of a version 7 UUID of the
+// RFC 9562 variant, the form of every faro task id.
+func isUUIDv7(s string) bool {
 	if len(s) != 36 {
 		return false
 	}
@@ -390,7 +420,7 @@ func isUUID(s string) bool {
 			}
 		}
 	}
-	return true
+	return s[14] == '7' && (s[19] == '8' || s[19] == '9' || s[19] == 'a' || s[19] == 'b')
 }
 
 // isTimestamp is RFC 3339 in UTC: uppercase T and Z, up to nine fraction digits.

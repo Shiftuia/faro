@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/Shiftuia/faro/contract"
 )
@@ -31,6 +32,11 @@ func (w *writer) liveWaits(ctx context.Context, waits []contract.Wait, run contr
 		}
 		sample, ok := w.sample(ctx, run.ID)
 		if !ok || sample.Run != run.ID || sample.Wait == nil || len(sample.Ref) == 0 {
+			continue
+		}
+		// canonicalRef reads the first JSON value only. A sample's reference comes
+		// from outside the database, so the whole of it must be that one value.
+		if !json.Valid(sample.Ref) {
 			continue
 		}
 		have, errSample := canonicalRef(sample.Ref)
