@@ -20,48 +20,65 @@ import (
 // enforces non-regex semantic rules, loads all work-type declarations from work_types_dir,
 // and verifies role bridges and routing table unambiguity.
 func Load(path string) (contract.Config, error) {
+	cfg, _, err := LoadWithTypes(path)
+	return cfg, err
+}
+
+// WorkType is one declaration file as loaded: its pinned identity and its bytes.
+type WorkType struct {
+	Ref  contract.WorkTypeRef
+	JSON []byte
+}
+
+// LoadWithTypes is Load that also returns the declarations it validated, read
+// once, so what is stored is what was checked.
+func LoadWithTypes(path string) (contract.Config, []WorkType, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return contract.Config{}, fmt.Errorf("config: read %s: %w", path, err)
+		return contract.Config{}, nil, fmt.Errorf("config: read %s: %w", path, err)
 	}
 	if len(data) > decode.DefaultMaxMessageBytes {
-		return contract.Config{}, fmt.Errorf("config: %s exceeds %d bytes", path, decode.DefaultMaxMessageBytes)
+		return contract.Config{}, nil, fmt.Errorf("config: %s exceeds %d bytes", path, decode.DefaultMaxMessageBytes)
 	}
 	var raw map[string]any
 	if _, err := toml.Decode(string(data), &raw); err != nil {
-		return contract.Config{}, fmt.Errorf("config: parse TOML %s: %w", path, err)
+		return contract.Config{}, nil, fmt.Errorf("config: parse TOML %s: %w", path, err)
 	}
 	if raw == nil {
-		return contract.Config{}, fmt.Errorf("config: %s is empty", path)
+		return contract.Config{}, nil, fmt.Errorf("config: %s is empty", path)
 	}
 	norm, err := normalizeTOMLMap(raw)
 	if err != nil {
-		return contract.Config{}, fmt.Errorf("config: %s: %w", path, err)
+		return contract.Config{}, nil, fmt.Errorf("config: %s: %w", path, err)
 	}
 	injectOmittedNulls(norm)
 	jsonBytes, err := json.Marshal(norm)
 	if err != nil {
-		return contract.Config{}, fmt.Errorf("config: encode JSON %s: %w", path, err)
+		return contract.Config{}, nil, fmt.Errorf("config: encode JSON %s: %w", path, err)
 	}
 	v, err := decode.Decode("faro/config.v1", jsonBytes)
 	if err != nil {
-		return contract.Config{}, fmt.Errorf("config: schema %s: %w", path, err)
+		return contract.Config{}, nil, fmt.Errorf("config: schema %s: %w", path, err)
 	}
 	cfg, err := unwrapConfig(v)
 	if err != nil {
-		return contract.Config{}, err
+		return contract.Config{}, nil, err
 	}
 	if err := validateSemantics(cfg); err != nil {
-		return contract.Config{}, err
+		return contract.Config{}, nil, err
 	}
-	decls, err := loadWorkTypesDir(string(cfg.WorkTypesDir))
+	decls, files, err := loadWorkTypesDir(string(cfg.WorkTypesDir))
 	if err != nil {
-		return contract.Config{}, err
+		return contract.Config{}, nil, err
 	}
 	if err := validateRolesAndRouting(cfg, decls); err != nil {
-		return contract.Config{}, err
+		return contract.Config{}, nil, err
 	}
-	return cfg, nil
+	types := make([]WorkType, 0, len(decls))
+	for _, d := range decls {
+		types = append(types, WorkType{Ref: d.Ref, JSON: files[string(d.Decl.Name)+".json"]})
+	}
+	return cfg, types, nil
 }
 
 func unwrapConfig(v any) (contract.Config, error) {
@@ -156,10 +173,10 @@ func injectOmittedNulls(root map[string]any) {
 	}
 }
 
-func loadWorkTypesDir(dir string) ([]worktype.Declaration, error) {
+func loadWorkTypesDir(dir string) ([]worktype.Declaration, map[string][]byte, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, fmt.Errorf("config: read work_types_dir %s: %w", dir, err)
+		return nil, nil, fmt.Errorf("config: read work_types_dir %s: %w", dir, err)
 	}
 	files := make(map[string][]byte)
 	for _, e := range entries {
@@ -168,16 +185,16 @@ func loadWorkTypesDir(dir string) ([]worktype.Declaration, error) {
 		}
 		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
 		if err != nil {
-			return nil, fmt.Errorf("config: read work type %s: %w", e.Name(), err)
+			return nil, nil, fmt.Errorf("config: read work type %s: %w", e.Name(), err)
 		}
 		files[e.Name()] = b
 	}
 	if len(files) == 0 {
-		return nil, fmt.Errorf("config: no work-type declarations found in %s", dir)
+		return nil, nil, fmt.Errorf("config: no work-type declarations found in %s", dir)
 	}
 	decls, err := worktype.Load(files)
 	if err != nil {
-		return nil, fmt.Errorf("config: load work types from %s: %w", dir, err)
+		return nil, nil, fmt.Errorf("config: load work types from %s: %w", dir, err)
 	}
-	return decls, nil
+	return decls, files, nil
 }

@@ -1,0 +1,196 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"strconv"
+	"time"
+
+	"github.com/Shiftuia/faro/api"
+	"github.com/Shiftuia/faro/config"
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/engine"
+	"github.com/Shiftuia/faro/roles"
+	"github.com/Shiftuia/faro/store"
+	"github.com/Shiftuia/faro/worker"
+	"golang.org/x/sys/unix"
+)
+
+// codeSchemaInvalid is the stable code of a configuration, role or declaration
+// that fails validation.
+const codeSchemaInvalid = "schema_invalid"
+
+// codedError carries the stable code a refusal is reported under.
+type codedError struct {
+	code string
+	err  error
+}
+
+func (e *codedError) Error() string { return e.err.Error() }
+func (e *codedError) Unwrap() error { return e.err }
+
+// configPath is the TOML file both the daemon and the local client read.
+func configPath() (string, error) {
+	if path := os.Getenv("FARO_CONFIG"); path != "" {
+		return path, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("no FARO_CONFIG and no home directory: %w", err)
+	}
+	return filepath.Join(home, ".config", "faro", "config.toml"), nil
+}
+
+// serve holds the process lock, validates the configuration, the pinned roles and
+// the store, and then runs the daemon with its listeners until ctx ends. Every
+// refusal comes before the first change to the database or the socket path.
+func serve(ctx context.Context) error {
+	path, err := configPath()
+	if err != nil {
+		return err
+	}
+	paths, err := readServerPaths(path)
+	if err != nil {
+		return err
+	}
+	lock, err := acquireLock(paths.lock)
+	if err != nil {
+		return err
+	}
+	defer lock.release()
+
+	cfg, types, err := config.LoadWithTypes(path)
+	if err != nil {
+		return &codedError{codeSchemaInvalid, err}
+	}
+	set, err := roles.Load(ctx, cfg, string(cfg.AgentSkills.Ref))
+	if err != nil {
+		return &codedError{codeSchemaInvalid, err}
+	}
+	if cfg.Broker != contract.ConfigBrokerNone {
+		return errors.New("faro: cannot serve with broker " + string(cfg.Broker) +
+			": the service manager and CLI process ports are not built; use broker none")
+	}
+
+	db, reader, err := openStore(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	defer func() { _ = reader.Close() }()
+
+	deps := worker.Dependencies{
+		Systemd: unbuilt{}, Process: unbuilt{}, Instructions: instructionsUnbuilt,
+		Now: time.Now, Revision: revision(),
+	}
+	deps.Executable, _ = os.Executable()
+	bodies := make([]engine.WorkTypeBody, 0, len(types))
+	for _, t := range types {
+		bodies = append(bodies, engine.WorkTypeBody{Ref: t.Ref, JSON: t.JSON})
+	}
+	started := time.Now()
+	open := func(ctx context.Context, writer *engine.Engine) (loop, error) {
+		if err := writer.ApplyConfig(ctx, revision(), bodies); err != nil {
+			return nil, err
+		}
+		handler := routes(
+			api.NewReadHandlerWith(reader, cfg, api.ReadDeps{Host: hostFacts(cfg, started)}),
+			api.NewWriteHandler(writer, cfg),
+		)
+		servers, err := listeners(cfg, handler)
+		if err != nil {
+			return nil, err
+		}
+		return func(ctx context.Context) error { return serveBound(ctx, servers) }, nil
+	}
+	return runDaemon(ctx, db, cfg, contract.GitSHA(set.Commit), nil, deps, open)
+}
+
+// openStore opens the writer's database, creating and migrating it when it is
+// new, and a read-only handle on the same file for the read handlers.
+func openStore(ctx context.Context, cfg contract.Config) (writer, reader *sql.DB, err error) {
+	if err := os.MkdirAll(string(cfg.Server.DataDir), 0o700); err != nil {
+		return nil, nil, fmt.Errorf("create data directory: %w", err)
+	}
+	file := filepath.Join(string(cfg.Server.DataDir), "faro.db")
+	writer, err = store.OpenWriter(ctx, file)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := store.MigrateUp(ctx, writer); err != nil {
+		_ = writer.Close()
+		return nil, nil, err
+	}
+	reader, err = store.OpenReader(ctx, file)
+	if err != nil {
+		_ = writer.Close()
+		return nil, nil, err
+	}
+	return writer, reader, nil
+}
+
+// listeners binds the configured Unix socket and, when set, the TCP address. A
+// failure leaves nothing bound.
+func listeners(cfg contract.Config, handler http.Handler) ([]bound, error) {
+	local, err := listenUnix(string(cfg.Server.UnixSocket))
+	if err != nil {
+		return nil, err
+	}
+	servers := []bound{{unixServer(handler), local}}
+	if listen := cfg.Server.HTTPListen; listen != nil {
+		address := net.JoinHostPort(listen.Host, strconv.Itoa(listen.Port))
+		remote, err := net.Listen("tcp", address)
+		if err != nil {
+			closeAll(servers)
+			return nil, fmt.Errorf("listen on %s: %w", address, err)
+		}
+		servers = append(servers, bound{tcpServer(handler), remote})
+	}
+	return servers, nil
+}
+
+const zeroRevision = "0000000000000000000000000000000000000000"
+
+// revision is the commit this binary was built from, or zeros when the build
+// recorded none.
+func revision() contract.GitSHA {
+	info, ok := debug.ReadBuildInfo()
+	if ok {
+		for _, setting := range info.Settings {
+			if setting.Key == "vcs.revision" && len(setting.Value) == len(zeroRevision) {
+				return contract.GitSHA(setting.Value)
+			}
+		}
+	}
+	return zeroRevision
+}
+
+// hostFacts answers what /v1/health asks of the host. The broker none is always
+// reachable and compatible; no runner CLI is wired yet.
+func hostFacts(cfg contract.Config, started time.Time) func(context.Context) (api.HostFacts, error) {
+	since := contract.Timestamp(started.UTC().Format("2006-01-02T15:04:05.000000000Z"))
+	return func(context.Context) (api.HostFacts, error) {
+		var stat unix.Statfs_t
+		if err := unix.Statfs(string(cfg.Server.RunRoot), &stat); err != nil {
+			return api.HostFacts{}, fmt.Errorf("free space of the run root: %w", err)
+		}
+		free := min(uint64(stat.Bavail)*uint64(stat.Bsize)>>20, uint64(1<<31-1))
+		return api.HostFacts{
+			Revision: revision(),
+			Broker: contract.HealthBroker{
+				Compatible: true, Reachable: true, Health: ptr(contract.HealthBrokerHealthOk), Since: since,
+			},
+			Runners: []contract.HealthRunnersElem{},
+			Disk:    contract.HealthDisk{RunRootFreeMiB: int(free)},
+		}, nil
+	}
+}
+
+func ptr[T any](v T) *T { return &v }

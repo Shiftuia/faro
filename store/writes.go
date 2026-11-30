@@ -29,6 +29,7 @@ type (
 	InsertStageRunParams       = sqlcgen.InsertStageRunParams
 	InsertSwitchParams         = sqlcgen.InsertSwitchParams
 	InsertTaskParams           = sqlcgen.InsertTaskParams
+	InsertWorkTypeParams       = sqlcgen.InsertWorkTypeParams
 	SetStageRunProcessParams   = sqlcgen.SetStageRunProcessParams
 	SupersedeSwitchParams      = sqlcgen.SupersedeSwitchParams
 	UpdateGateParams           = sqlcgen.UpdateGateParams
@@ -82,6 +83,11 @@ func (q *Queries) LatestConfigApplied(ctx context.Context) (string, error) {
 // WorkTypeBySHA returns a pinned declaration.
 func (q *Queries) WorkTypeBySHA(ctx context.Context, sha256 string) (string, error) {
 	return q.gen.WorkTypeBySHA(ctx, sha256)
+}
+
+// InsertWorkType stores one declaration under its digest unless that digest is already stored.
+func (q *Queries) InsertWorkType(ctx context.Context, arg InsertWorkTypeParams) error {
+	return q.gen.InsertWorkType(ctx, arg)
 }
 
 // InsertTask creates a task row.

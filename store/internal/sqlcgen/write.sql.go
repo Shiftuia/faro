@@ -608,6 +608,33 @@ func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) error {
 	return err
 }
 
+const insertWorkType = `-- name: InsertWorkType :exec
+INSERT INTO work_types (sha256, name, version, declaration_json, applied_event_id)
+VALUES (?1, ?2, ?3, ?4, ?5)
+ON CONFLICT (sha256) DO NOTHING
+`
+
+type InsertWorkTypeParams struct {
+	Sha256          string
+	Name            string
+	Version         int64
+	DeclarationJson string
+	AppliedEventID  string
+}
+
+// a declaration already stored under the same digest stays as the earlier config.applied recorded it; the same name
+// and version under another digest violates the unique pair and fails the write.
+func (q *Queries) InsertWorkType(ctx context.Context, arg InsertWorkTypeParams) error {
+	_, err := q.db.ExecContext(ctx, insertWorkType,
+		arg.Sha256,
+		arg.Name,
+		arg.Version,
+		arg.DeclarationJson,
+		arg.AppliedEventID,
+	)
+	return err
+}
+
 const latestConfigApplied = `-- name: LatestConfigApplied :one
 SELECT payload_json FROM events WHERE kind = 'config.applied' ORDER BY seq DESC LIMIT 1
 `
