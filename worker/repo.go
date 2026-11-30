@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -44,7 +45,7 @@ func RepoCheckout(timeout time.Duration) func(context.Context, contract.Job) err
 type checkout struct {
 	timeout time.Duration
 	// attaching admits one worktree at a time: until it is repaired, one being
-	// added looks stale to a prune and broken to another repair.
+	// added looks broken to another repair.
 	attaching sync.Mutex
 }
 
@@ -102,14 +103,18 @@ func (c *checkout) attach(ctx context.Context, repo contract.JobReposElem, targe
 	return err
 }
 
-// link registers target as a worktree of the clone, with nothing checked out yet.
-// git adds a worktree only to an empty directory, and a workspace already holds
-// its owner: the worktree is made in a directory beside it and its link moved up.
+// link makes target a worktree of the clone and checks nothing out. A link an
+// earlier attempt left is kept and repaired. The clone is never pruned: that
+// reaches registrations of worktrees that are not this run's.
 func (c *checkout) link(ctx context.Context, clone, commit, target, run string) error {
 	gitLink := filepath.Join(target, ".git")
 	staging := filepath.Join(target, "faro-"+strings.ReplaceAll(run, "-", ""))
-	if err := errors.Join(os.RemoveAll(gitLink), os.RemoveAll(staging)); err != nil {
+	if err := os.RemoveAll(staging); err != nil {
 		return fmt.Errorf("worker: earlier checkout: %w", err)
+	}
+	linked, err := exists(gitLink)
+	if err != nil {
+		return err
 	}
 	c.attaching.Lock()
 	defer c.attaching.Unlock()
@@ -117,17 +122,21 @@ func (c *checkout) link(ctx context.Context, clone, commit, target, run string) 
 		_, err := runGit(ctx, c.timeout, clone, args...)
 		return err
 	}
-	if err := git("worktree", "prune"); err != nil {
-		return err
-	}
-	if err := git("worktree", "add", "--quiet", "--detach", "--no-checkout", staging, commit); err != nil {
-		return err
-	}
-	if err := os.Rename(filepath.Join(staging, ".git"), gitLink); err != nil {
-		return fmt.Errorf("worker: worktree: %w", err)
-	}
-	if err := os.Remove(staging); err != nil {
-		return fmt.Errorf("worker: worktree: %w", err)
+	if !linked {
+		// git adds a worktree only to an empty directory, and a workspace already
+		// holds its owner: the worktree is made in a directory beside it and its link
+		// moved up. Forced twice, git replaces what an attempt that died left
+		// registered for that directory, locked if it died during the add.
+		if err := git("worktree", "add", "--force", "--force", "--quiet", "--detach", "--no-checkout",
+			staging, commit); err != nil {
+			return err
+		}
+		if err := os.Rename(filepath.Join(staging, ".git"), gitLink); err != nil {
+			return fmt.Errorf("worker: worktree: %w", err)
+		}
+		if err := os.Remove(staging); err != nil {
+			return fmt.Errorf("worker: worktree: %w", err)
+		}
 	}
 	return git("worktree", "repair", target)
 }
@@ -196,15 +205,23 @@ func readRepoContract(
 	invalid := func(why string) error {
 		return fmt.Errorf("%w: repo %s: %s", errRepoContract, repo.RepoID, why)
 	}
-	if !strings.HasPrefix(entry, "100644 blob ") && !strings.HasPrefix(entry, "100755 blob ") {
+	meta, _, _ := strings.Cut(entry, "\t")
+	// Mode, type, object and size.
+	fields := strings.Fields(meta)
+	if len(fields) != 4 || fields[1] != "blob" || (fields[0] != "100644" && fields[0] != "100755") {
 		return nil, invalid("not a regular file")
 	}
-	raw, err := runGit(ctx, timeout, string(repo.ClonePath), "cat-file", "blob", commit+":"+repoContractFile)
+	// The size is checked first: reading a blob holds all of it in memory.
+	size, err := strconv.Atoi(fields[3])
+	if err != nil {
+		return nil, fmt.Errorf("worker: git ls-tree: size of %s: %w", repoContractFile, err)
+	}
+	if size > decode.DefaultMaxMessageBytes {
+		return nil, invalid("too large")
+	}
+	raw, err := runGit(ctx, timeout, string(repo.ClonePath), "cat-file", "blob", fields[2])
 	if err != nil {
 		return nil, err
-	}
-	if len(raw) > decode.DefaultMaxMessageBytes {
-		return nil, invalid("too large")
 	}
 	var table map[string]any
 	if _, err := toml.Decode(string(raw), &table); err != nil {
@@ -259,24 +276,62 @@ func plainTOML(value any) bool {
 	}
 }
 
-// originMain is the commit of the main branch the repo's clone last got from its
-// origin.
-func originMain(ctx context.Context, timeout time.Duration, repo contract.JobReposElem) (string, error) {
-	// show-ref takes a full ref name only, never a revision expression.
-	raw, err := runGit(ctx, timeout, string(repo.ClonePath),
-		"show-ref", "--verify", "--hash", "refs/remotes/origin/"+string(repo.MainBranch))
-	return strings.TrimSpace(string(raw)), err
+// pinsKey carries the pins of one Prepare in its context: the checkout it calls
+// may be the host's own and takes only the job.
+type pinsKey struct{}
+
+// pins holds the commit each repo's origin main named when first asked for.
+type pins struct {
+	mu      sync.Mutex
+	commits map[pinned]string
 }
 
-// treeEntry is what the commit holds at name in the repo's root, empty for
-// nothing.
+type pinned struct {
+	clone  contract.AbsPath
+	branch contract.Key
+}
+
+// withPins has originMain resolve each repo once under the returned context, so
+// that all who ask see one commit however the ref moves.
+func withPins(ctx context.Context) context.Context {
+	return context.WithValue(ctx, pinsKey{}, &pins{commits: map[pinned]string{}})
+}
+
+// originMain is the commit of the main branch the repo's clone last got from its
+// origin, as pinned under ctx if it carries pins.
+func originMain(ctx context.Context, timeout time.Duration, repo contract.JobReposElem) (string, error) {
+	resolve := func() (string, error) {
+		// show-ref takes a full ref name only, never a revision expression.
+		raw, err := runGit(ctx, timeout, string(repo.ClonePath),
+			"show-ref", "--verify", "--hash", "refs/remotes/origin/"+string(repo.MainBranch))
+		return strings.TrimSpace(string(raw)), err
+	}
+	held, ok := ctx.Value(pinsKey{}).(*pins)
+	if !ok {
+		return resolve()
+	}
+	held.mu.Lock()
+	defer held.mu.Unlock()
+	key := pinned{clone: repo.ClonePath, branch: repo.MainBranch}
+	if commit, ok := held.commits[key]; ok {
+		return commit, nil
+	}
+	commit, err := resolve()
+	if err == nil {
+		held.commits[key] = commit
+	}
+	return commit, err
+}
+
+// treeEntry is what the commit lists at name in the repo's root, a file with its
+// size, and empty for nothing.
 func treeEntry(
 	ctx context.Context,
 	timeout time.Duration,
 	repo contract.JobReposElem,
 	commit, name string,
 ) (string, error) {
-	raw, err := runGit(ctx, timeout, string(repo.ClonePath), "ls-tree", "-z", "--full-tree", commit, "--", name)
+	raw, err := runGit(ctx, timeout, string(repo.ClonePath), "ls-tree", "-z", "-l", "--full-tree", commit, "--", name)
 	return string(raw), err
 }
 

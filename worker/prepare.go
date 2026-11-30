@@ -57,6 +57,8 @@ func (h *handling) prepare(ctx context.Context, job contract.Job) error {
 	if err != nil {
 		return err
 	}
+	// The checkout and the repo contracts are read at the same commits.
+	ctx = withPins(ctx)
 	if err := h.prepareWorkspace(ctx, job); err != nil {
 		return err
 	}
