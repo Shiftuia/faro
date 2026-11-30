@@ -53,8 +53,11 @@ func TestStartReportRequiresAdoptedBrokerReference(t *testing.T) {
 			must(t, e.Submit(t.Context(), report))
 			want(t, scalar[string](t, f.peer, "SELECT state FROM stage_runs WHERE id=?", run), tc.state)
 			if tc.state == "starting" {
-				want(t, scalar[int](t, f.peer, `SELECT count(*) FROM events WHERE causation_id=? AND kind='event.rejected'
-					AND json_extract(payload_json,'$.reason_code')='invalid_transition'`, report.ID), 1)
+				reportID := scalar[contract.UUID](t, f.peer, `SELECT id FROM events WHERE kind='stage_run.started'
+					AND causation_kind='command' AND causation_id=? AND causation_attempt=?`, cmd, claimed)
+				want(t, scalar[int](t, f.peer, "SELECT count(*) FROM events WHERE causation_id=? AND kind='event.rejected'", reportID), 1)
+				want(t, scalar[string](t, f.peer, `SELECT json_extract(payload_json,'$.reason_code') FROM events
+					WHERE causation_kind='event' AND causation_id=? AND kind='event.rejected'`, reportID), "invalid_transition")
 			}
 			want(t, scalar[string](t, f.peer, "SELECT broker_ref FROM stage_runs WHERE id=?", run), current)
 		})
