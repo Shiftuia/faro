@@ -81,7 +81,7 @@ func validateGitFetchTimeout(seconds int) error {
 
 // MaxWallBudgetS bounds a tier wall budget. A budget is also the longest time a
 // run asks its broker to hold capacity, so each broker adapter must take at
-// least this much (K-3).
+// least this much.
 const MaxWallBudgetS = 604800
 
 func validateWallBudgets(b contract.ConfigLimitsWallBudgetS) error {

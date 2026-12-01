@@ -39,7 +39,7 @@ const (
 
 // deniedTools are the CLI's own web tools, denied on every turn until
 // research reaches the Internet through a dedicated, controlled faro fetch
-// tool instead (status.md item 7): no work type offers them today, and
+// tool instead (ADR 0026): no work type offers them today, and
 // nothing a job states can turn them back on.
 const deniedTools = "WebSearch,WebFetch"
 

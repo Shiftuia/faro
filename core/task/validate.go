@@ -805,12 +805,12 @@ func validInvocation(inv contract.Invocation) bool {
 
 // validCost reports an amount a cost column can hold; unknown is one.
 func validCost(amount *contract.Decimal) bool {
-	// 32 bytes is the column limit (K-5).
+	// 32 bytes is the column limit.
 	return amount == nil || (len(*amount) <= 32 && validNonNegativeDecimal(*amount))
 }
 
 // sanitizeTerminalMetadata validates invocation rows and transcript independently so a malformed
-// component never destroys an independently valid one (step 3j, review 0012). Valid unambiguous
+// component never destroys an independently valid one. Valid unambiguous
 // invocation rows and a valid transcript are preserved; allValid is false whenever any row or
 // transcript is invalid or an invocation number is duplicated.
 func sanitizeTerminalMetadata(
@@ -851,7 +851,7 @@ func sanitizeTerminalMetadata(
 }
 
 // validateResultBody enforces the declared output contract schema and semantic rules
-// inside the pure core without encoding/json or reflect (review 0010 R5-1, review 0011 R5-1, review 0012).
+// inside the pure core without encoding/json or reflect.
 func validateResultBody(schema contract.OutputContract, body map[string]any, allowFixedAutoDefault bool) error {
 	if body == nil {
 		return errors.New("task: nil result body")

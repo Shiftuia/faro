@@ -300,7 +300,8 @@ func loadFaroSchemas(dir string) (map[string]map[string]any, error) {
 }
 
 // parseStrictJSONObject decodes one JSON object with UseNumber while rejecting duplicate
-// member names at every nesting level and any trailing tokens (review 0010 R5-13).
+// member names at every nesting level and any trailing tokens, so a schema file cannot hide
+// a duplicate key or extra data past the object from strict ingestion.
 func parseStrictJSONObject(raw []byte) (map[string]any, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -1256,8 +1257,8 @@ func collectGateKindSpecsWithAutoDefaults(schemas map[string]map[string]any, gat
 					}
 				}
 			}
-			// Step 3j (review 0012): any option eligible as a timed auto-default must stop
-			// (effect "cancel") and must not require any human-supplied answer value.
+			// Any option eligible as a timed auto-default must stop (effect "cancel") and
+			// must not require any human-supplied answer value, since nothing will supply one when it fires.
 			if autoDefaultOptions[optID] {
 				if eff != "cancel" {
 					return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s is a timed auto-default option and must have effect %q, got %q", kind, optID, "cancel", eff)
@@ -1300,7 +1301,7 @@ func collectGateKindSpecsWithAutoDefaults(schemas map[string]map[string]any, gat
 }
 
 // validContractKey is the shared key rule (keyrule.go, which is also emitted into core/task) plus a ban on '<'
-// and '>', so the retired `<…>` gate sentinel cannot come back (review 0009 R4-1; one rule since K-7).
+// and '>', so the retired `<…>` gate sentinel syntax cannot come back through a contract key.
 func validContractKey(s string) bool {
 	return validKey(s) && !strings.ContainsAny(s, "<>")
 }
@@ -1652,7 +1653,7 @@ func writeResourceProfilesTable(specs []resourceProfileSpec, dstPath string) err
 
 // rewriteFloat64TypeSpec turns any top-level type derived from a schema "type": "number"
 // (float64 or *float64) into a type alias to Decimal or *Decimal, driven purely by the
-// schema type rather than Go identifiers (review 0006 R2-4).
+// schema type rather than Go identifiers, so renaming a field cannot silently skip the rewrite.
 func rewriteFloat64TypeSpec(ts *ast.TypeSpec) bool {
 	if id, ok := ts.Type.(*ast.Ident); ok && id.Name == "float64" {
 		ts.Assign = ts.Name.End()
@@ -1781,7 +1782,7 @@ func hasAndStripReqNullMarker(cg *ast.CommentGroup) bool {
 const commentWrap = 80
 
 // rewrapComment refills a // comment group after a marker was stripped from it, so the first line is no
-// longer cut short where the marker stood (K-9). Blank // lines stay as paragraph breaks.
+// longer cut short where the marker stood. Blank // lines stay as paragraph breaks.
 func rewrapComment(cg *ast.CommentGroup) {
 	if cg == nil || len(cg.List) == 0 {
 		return

@@ -88,7 +88,7 @@ func (m *Manager) grantOf(run contract.UUID) (grant, bool) {
 }
 
 // handOff replaces lease.json with the reference of the grant being handed off,
-// which precedes any unit start (G-2), if the run still accepts that grant. The
+// which precedes any unit start, if the run still accepts that grant. The
 // check and the write share one engine writer turn, which every cancel needs too.
 func (m *Manager) handOff(
 	ctx context.Context,

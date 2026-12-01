@@ -24,7 +24,7 @@ type decimal struct {
 
 // parseDecimal reads a non-negative JSON number. The exponent is judged by its
 // value, however it is padded, before any digit is expanded, so a short literal
-// with a huge exponent costs nothing (X-18).
+// with a huge exponent costs nothing.
 func parseDecimal(text string) (decimal, error) {
 	if len(text) == 0 || len(text) > maxCostBytes {
 		return decimal{}, errors.New("engine: unreadable cost")

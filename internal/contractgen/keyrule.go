@@ -6,7 +6,8 @@ import "unicode/utf8"
 // whose generated file imports only unicode/utf8 for it. Keep validKey the last declaration here.
 
 // validKey enforces common.v1 $defs/key: 1..64 valid UTF-8 runes with no ASCII whitespace
-// or control bytes (0x00..0x20, 0x7F), generated from the shared key rule (review 0009 N4).
+// or control bytes (0x00..0x20, 0x7F). This file is the one shared source for the rule, so
+// the generator and core/task validate keys the same way instead of drifting apart.
 func validKey(s string) bool {
 	if !utf8.ValidString(s) {
 		return false

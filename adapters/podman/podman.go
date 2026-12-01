@@ -23,9 +23,9 @@ import (
 	"github.com/Shiftuia/faro/worker"
 )
 
-// Settings configures the runtime. Every field is required but
-// VerifyPlacement, without which placement under the broker's lease is not
-// checked.
+// Settings configures the runtime. Every field is required, VerifyPlacement
+// included: a launch with no verifier configured is refused before any
+// agent command can reach the container.
 type Settings struct {
 	// Executable is the podman binary; empty means "podman" resolved on PATH.
 	Executable string
@@ -38,7 +38,7 @@ type Settings struct {
 	// container; refused if it cannot be found.
 	ProxySocket string
 	// VerifyPlacement checks that the container's host PID sits under the run's
-	// granted lease. nil skips the check.
+	// granted lease. A nil VerifyPlacement refuses the launch.
 	VerifyPlacement func(ctx context.Context, pid int) error
 }
 
@@ -82,7 +82,7 @@ func (r *Runtime) Run(ctx context.Context, invocation worker.Invocation) (worker
 // Close ends and removes job's run's container by its deterministic name,
 // whether or not this process's Run ever created it: a run a dead daemon
 // generation left behind is closed exactly the same way a restart's drain
-// does (ADR 0026 round 2). It inspects the name first and removes only the
+// does (ADR 0026). It inspects the name first and removes only the
 // verified immutable ID of a container whose freshly inspected faro.run label
 // is this run's own; one already gone, or one whose labels no longer verify,
 // leaves nothing more to do.
