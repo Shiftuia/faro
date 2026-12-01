@@ -1,6 +1,6 @@
 ---
 name: roles-and-permissions
-description: Use when changing role manifests, the roles bridge in config, role loading at the agent-skills commit, prompt assembly, stage permissions and their intersection with a role ceiling, the sandbox and docker shim, or the read-only checks after a stage.
+description: Use when changing role manifests, the roles bridge in config, role loading at the agent-skills commit, prompt assembly, stage permissions and their intersection with a role ceiling, rootless container isolation, or the read-only checks after a stage.
 ---
 # Roles and permissions
 
@@ -18,8 +18,7 @@ The worker assembles the prompt (`worker/stage.go`) in fixed order: stage preamb
 
 ## Permissions
 - Effective permission = the work-type stage permission (`ro`, `web`) intersected with the role ceiling. No agent stage gets push, deploy, docker mutations, sudo or writes to a live checkout.
-- Enforcement (step 10): `ReadOnlyPaths=` on the workspace and live checkouts, `ReadWritePaths=` on run dir, account home and temp dir; always `InaccessiblePaths=/run/docker.sock` and the broker's admin socket and token dir; a refusing `docker` shim first on `PATH`. If the step-2 sandbox spike finds properties unsupported in user units, the fallback is the tool allowlist + shim + post-run checks, and `/health` reports `sandbox: degraded`.
-- After a read-only stage the workspace tree and status and every live checkout's HEAD and status must be unchanged, else `permission_violation` (FR-58). How the live-checkout baseline survives restarts and how human edits are told apart is decided in step 10; any change to FR-58 needs a spec amendment.
+- Step 10 enforces the stage and role permission ceiling in the per-run container defined by ADR 0026. Read-only stages mount their independent checkouts read-only. A detected write to the run checkout ends the run as `permission_violation` (FR-58). The pilot disables research web access.
 
 ## Tests
 `acceptance/step5/roles_test.go` (pinned commit, manifest validation, instruction entries), `acceptance/step6/` (`TestQueuedPinnedExecuteRole`, `TestGitReplacementCannotChangePinnedInstructions`), `roles/roles_test.go`. Permission enforcement tests arrive with step 10 under the `realproc` tag.

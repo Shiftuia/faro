@@ -9,6 +9,7 @@ description: Use when writing, amending, running or debugging the acceptance tes
 | Suite | Covers | Reference |
 |---|---|---|
 | `acceptance/step1` | module, lint, codegen, strict decoders, schema rules, hostres pin | `references/step1.md` |
+| `acceptance/step2` | offline runner fixtures and provenance | `acceptance/step2/README.md` |
 | `acceptance/step3` | `core/task`, `core/graph`, `worktype`; rules 1–10; K-6 | `references/step3.md` |
 | `acceptance/h2` | pre-step-4 hardening (contracts, core and SQL) | `references/h2.md` |
 | `acceptance/step4` | `core/queue`, `core/ops`, `notify`, derived ids | `references/step4.md` |
@@ -33,7 +34,7 @@ description: Use when writing, amending, running or debugging the acceptance tes
 - Read/apply boundaries are probed at the real boundary in both commit orders: SQLite commit, row-change and authorizer hooks, the engine's `afterRead` observer, held HTTP requests and bodies in the fake broker transport. A probe that only runs sequentially does not count (ADR 0010).
 - Every git-creating test isolates git: `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, `core.hooksPath=/dev/null`, through one shared helper.
 - Fixtures come from `contracts/examples/` and `config/work-types/`; results and records are validated against their schemas; oracles compute the expected state from the before-state and the input.
-- Real workloads and real systemd (agent CLIs, transient units, a broker's launcher against a real broker) run only under the `realproc` build tag (steps 10 and 14). Ordinary acceptance tests may launch `git` and other local tooling subprocesses, with git isolated as NFR-8 requires.
+- Real workloads and real systemd (agent CLIs, transient units, a broker's launcher against a real broker) run only under the `realproc` build tag (steps 10 and 14). Ordinary acceptance tests may launch `git` and other local tooling subprocesses, including a private slots broker on Linux. Isolate git as NFR-8 requires.
 
 ## Writing a new step's tests
 - Start from the brief's numbered acceptance criteria; write tests that fail until the code exists and compile them against a stub of the public API in a scratch module under `$TMPDIR`.
