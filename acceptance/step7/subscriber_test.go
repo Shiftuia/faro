@@ -12,7 +12,9 @@ func warning(seq int) object {
 	return event(seq, 71, "writer_stall", "warning", object{"stall_ms": 1700, "sessions_extended": 1})
 }
 func alert(seq int) object {
-	return event(seq, 72, "gpu_unleased_detected", "alert", object{"holders": []any{}})
+	return event(seq, 72, "enforcement_error", "alert", object{
+		"operation": "list_units", "unit": "res.slice", "dbus_error": "org.freedesktop.DBus.Error.NoReply",
+	})
 }
 func info(seq int) object {
 	return event(seq, 73, "gpu_unleased_cleared", "info", object{"holders": []any{}})
@@ -43,6 +45,9 @@ func TestSubscriberCursorAndImport(t *testing.T) {
 		}
 		equal(t, value[int](t, b.peer, "SELECT count(*) FROM alerts WHERE cleared_event_id IS NULL"), 0)
 		b.stop()
+		// A higher broker head on restart must not overwrite the persisted cursor.
+		head := 99
+		b.lastEventSeq = &head
 		b.start()
 		stream = b.next(events)
 		equal(t, stream.req.URL.Query().Get("since"), "3")

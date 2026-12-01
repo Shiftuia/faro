@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
 	leases "github.com/Shiftuia/faro/adapters/hostres"
 	"github.com/Shiftuia/faro/contract"
 	wire "github.com/Shiftuia/hostres/contractv1"
@@ -117,6 +118,7 @@ type lab struct {
 	ctx            context.Context
 	cancel         context.CancelFunc
 	done           chan error
+	lastEventSeq   *int
 	opens          int
 	ended          bool
 	ttl            int
@@ -315,6 +317,12 @@ func (b *lab) housekeeping(c *call) {
 		c.json(t, 410, "error", object{"code": "session_ended", "message": "expired", "session_end_reason": "ttl_elapsed"})
 	case p == "/v1/health":
 		c.json(t, 200, "health", b.health)
+	case p == "/v1/metrics":
+		m := brokertest.EmptyMetrics(b.health)
+		if b.lastEventSeq != nil {
+			m["last_event_seq"] = *b.lastEventSeq
+		}
+		c.json(t, 200, "metrics", m)
 	case p == "/v1/status":
 		c.json(t, 200, "status", b.status)
 	default:

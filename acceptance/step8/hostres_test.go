@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
 	"github.com/Shiftuia/faro/contract"
 	wire "github.com/Shiftuia/hostres/contractv1"
 )
@@ -120,6 +121,8 @@ func (s *wireServer) RoundTrip(r *http.Request) (*http.Response, error) {
 	switch path {
 	case "/v1/health":
 		return s.reply(r, http.StatusOK, "health", s.health)
+	case "/v1/metrics":
+		return s.reply(r, http.StatusOK, "metrics", brokertest.EmptyMetrics(s.health))
 	case "/v1/events":
 		s.subscriptions++
 		header := make(http.Header)

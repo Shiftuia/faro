@@ -127,6 +127,8 @@ func newServeFixture(t *testing.T) serveFixture {
 	git, err := exec.LookPath("git")
 	round2Must(t, err)
 	round2Must(t, os.Symlink(git, f.path("bin/git")))
+	// The private bus stands in for systemd and never runs the broker executable.
+	pilotExecutable(t, f.path("bin/hostres"), "#!/bin/sh\nexit 97\n")
 	f.prepareGit(t)
 	f.writeConfig(t)
 	round2Write(t, f.path("types/research.json"), round2Read(t, "../../config/work-types/research.json"))

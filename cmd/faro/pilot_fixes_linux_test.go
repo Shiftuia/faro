@@ -1,0 +1,439 @@
+//go:build linux
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/BurntSushi/toml"
+	"github.com/Shiftuia/faro/contract"
+	"github.com/godbus/dbus/v5"
+)
+
+// AC-1 exercises isolated Git over the production worker and a simulated HTTPS
+// transport. The command invoked by Git's credential subsystem is the canary.
+func TestPilotGitCredentialHelperOnlyForRemoteAccess(t *testing.T) {
+	const remote = "https://github.com/Shiftuia/faro-pilot-fixture.git"
+	f := newServeFixture(t)
+	f.changePilotConfig(t, func(cfg map[string]any) {
+		pilotRepoConfig(cfg)["remote"] = remote
+		cfg["git"] = map[string]any{"credential_helper": f.path("bin/git-credential-fixture") + " fixture"}
+	})
+	round2Git(t, f.path("repo"), "remote", "set-url", "origin", remote)
+	installPilotPrivateGit(t, f, remote)
+	client, _ := startPilotResearch(t, f, nil)
+	task := pilotSubmit(t, client)
+	f.checkCheckout(t, pilotSucceededWorkspace(t, f, client, task))
+
+	if got := readOptional(f.path("credential-called")); got != "get\n" {
+		t.Errorf("explicit helper calls = %q, want one credential get", got)
+	}
+	if _, err := os.Stat(f.path("helper-on-local-operation")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Git helper leaked into a local operation: %s", readOptional(f.path("helper-on-local-operation")))
+	}
+
+	t.Run("relative-helper-rejected", func(t *testing.T) {
+		bad := newServeFixture(t)
+		installRound2Podman(t, bad.root)
+		bad.changePilotConfig(t, func(cfg map[string]any) {
+			cfg["git"] = map[string]any{"credential_helper": "gh auth git-credential"}
+		})
+		bin := buildRound2Faro(t, bad.root)
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, bin, "serve")
+		cmd.Env = bad.environment()
+		raw, err := cmd.CombinedOutput()
+		var exit *exec.ExitError
+		if ctx.Err() != nil || !errors.As(err, &exit) || exit.ExitCode() <= 0 ||
+			!strings.Contains(string(raw), "credential_helper") || !strings.Contains(string(raw), "serve_failed") {
+			t.Errorf("serve failed to reject relative git.credential_helper: error=%v, output=%s", err, raw)
+		}
+		for _, name := range []string{"data/faro.db", "api/faro.sock"} {
+			if _, err := os.Lstat(bad.path(name)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("startup reached %s with a relative git.credential_helper: %v", name, err)
+			}
+		}
+	})
+}
+
+func installPilotPrivateGit(t *testing.T, f serveFixture, remote string) {
+	t.Helper()
+	git, err := os.Readlink(f.path("bin/git"))
+	round2Must(t, err)
+	round2Must(t, os.Remove(f.path("bin/git")))
+	pilotExecutable(t, f.path("bin/git-credential-fixture"), `#!/bin/sh
+[ "$1" = fixture ] && [ "$2" = get ] || exit 1
+while IFS= read -r field && [ -n "$field" ]; do :; done
+printf '%s\n' "$2" >> "${0%/bin/*}/credential-called"
+printf 'username=fixture\npassword=fixture-placeholder\n'
+`)
+	pilotExecutable(t, f.path("bin/git"), fmt.Sprintf(`#!/bin/sh
+root=${0%%/bin/git}
+real=%q
+remote=%q
+helper=
+verb=
+for arg do
+  case "$arg" in
+    credential.helper=*) helper=${arg#credential.helper=} ;;
+    fetch|clone) [ -n "$verb" ] || verb=$arg ;;
+  esac
+done
+if [ -z "$verb" ]; then
+  if [ -n "$helper" ]; then printf '%%s\n' "$*" >> "$root/helper-on-local-operation"; fi
+  exec "$real" "$@"
+fi
+# Prepare also performs a local checkout. Treat only the HTTPS operation as private.
+case " $* " in
+  *" $remote "*|*" origin "*) ;;
+  *)
+    if [ -n "$helper" ]; then printf '%%s\n' "$*" >> "$root/helper-on-local-operation"; fi
+    exec "$real" "$@"
+    ;;
+esac
+[ "$GIT_CONFIG_GLOBAL" = /dev/null ] && [ "$GIT_CONFIG_NOSYSTEM" = 1 ] &&
+  [ "$GIT_TERMINAL_PROMPT" = 0 ] || exit 99
+case " $* " in *" core.hooksPath=/dev/null "*) ;; *) exit 99 ;; esac
+if ! printf 'protocol=https\nhost=github.com\n\n' |
+  "$real" -c credential.helper= -c "credential.helper=$helper" credential fill >/dev/null 2>&1
+then
+  printf "fatal: could not read Username for '%%s': terminal prompts disabled\n" "$remote" >&2
+  exit 128
+fi
+exec "$real" -c "url.file://$root/remote.insteadOf=$remote" "$@"
+`, git, remote))
+}
+
+// AC-1 distinguishes the declared remote from an origin that fetches a different commit.
+func TestPilotGitFetchUsesConfiguredRemote(t *testing.T) {
+	f := newServeFixture(t)
+	repo := f.path("repo")
+	round2Write(t, f.path("repo/fixture.txt"), []byte("Unrelated origin evidence.\n"))
+	round2Git(t, repo, "commit", "-qam", "diverge origin")
+	round2Git(t, repo, "clone", "--bare", "--no-hardlinks", ".", f.path("unrelated"))
+	round2Git(t, repo, "remote", "set-url", "origin", f.path("unrelated"))
+
+	client, _ := startPilotResearch(t, f, nil)
+	f.checkCheckout(t, pilotSucceededWorkspace(t, f, client, pilotSubmit(t, client)))
+	if got := round2Git(t, repo, "remote", "get-url", "origin"); got != f.path("unrelated") {
+		t.Errorf("Faro changed the clone's origin: %q", got)
+	}
+}
+
+// AC-2 exercises a configured path with no clone at daemon startup.
+func TestPilotGitCreatesMissingClone(t *testing.T) {
+	f := newServeFixture(t)
+	round2Must(t, os.Rename(f.path("repo"), f.path("prior-clone")))
+	client, _ := startPilotResearch(t, f, nil)
+	workspace := pilotSucceededWorkspace(t, f, client, pilotSubmit(t, client))
+	f.checkCheckout(t, workspace)
+	if _, err := os.Stat(f.path("repo/.git")); err != nil {
+		t.Errorf("configured path still has no clone: %v", err)
+	}
+}
+
+// AC-3 inspects the shipped launcher's argv on the private user manager bus.
+// The unit manager does not share the daemon's PATH.
+func TestPilotSystemdExecStartUsesAbsolutePaths(t *testing.T) {
+	for _, source := range []string{"daemon-PATH", "configured-override"} {
+		t.Run(source, func(t *testing.T) {
+			pilotCheckExecStart(t, source == "configured-override")
+		})
+	}
+}
+
+func pilotCheckExecStart(t *testing.T, configured bool) {
+	t.Helper()
+	f := newServeFixture(t)
+	want := f.path("bin/hostres")
+	if configured {
+		want = f.path("explicit/hostres-override")
+		pilotExecutable(t, want, "#!/bin/sh\nexit 97\n")
+		f.changePilotConfig(t, func(cfg map[string]any) {
+			cfg["hostres"].(map[string]any)["executable"] = want
+		})
+	}
+	type launch struct {
+		name string
+		argv []string
+		err  error
+	}
+	seen := make(chan launch, 1)
+	client, bin := startPilotResearch(t, f, func(manager *fakeUserManager, _ string) {
+		manager.start = func(name string, props map[string]dbus.Variant) *dbus.Error {
+			cmd, err := fixtureCommand(props)
+			if err == nil && !filepath.IsAbs(cmd.Argv[0]) {
+				manager.mu.Lock()
+				manager.state, manager.status, manager.result = "failed", 203, "exit-code"
+				manager.mu.Unlock()
+			}
+			select {
+			case seen <- launch{name, cmd.Argv, err}:
+			default:
+			}
+			return nil
+		}
+	})
+	pilotSubmit(t, client)
+	select {
+	case got := <-seen:
+		round2Must(t, got.err)
+		if !filepath.IsAbs(got.argv[0]) {
+			t.Fatalf("%s: status=203/EXEC; production ExecStart=%q", got.name, got.argv)
+		}
+		if len(got.argv) != 7 || !filepath.IsAbs(got.argv[3]) ||
+			!slices.Equal(got.argv[:6], []string{want, "exec", "--", bin, "worker", "exec"}) {
+			t.Errorf("production ExecStart = %q, want the configured broker executable and absolute Faro payload", got.argv)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatalf("no production ExecStart: %s", readOptional(f.path("faro.log")))
+	}
+}
+
+// AC-3 checks startup refusal before Faro opens its database or API listener.
+func TestPilotServeRejectsUnusableHostresExecutable(t *testing.T) {
+	bin := buildRound2Faro(t, round2ShortDir(t))
+	for _, tc := range []string{"missing-on-PATH", "relative-override", "missing-override", "nonexecutable-override", "directory-override"} {
+		t.Run(tc, func(t *testing.T) {
+			f := newServeFixture(t)
+			installRound2Podman(t, f.root)
+			switch tc {
+			case "missing-on-PATH":
+				round2Must(t, os.Remove(f.path("bin/hostres")))
+			case "relative-override":
+				f.changePilotConfig(t, func(cfg map[string]any) {
+					cfg["hostres"].(map[string]any)["executable"] = "bin/hostres"
+				})
+			default:
+				override := f.path("explicit/hostres")
+				switch tc {
+				case "nonexecutable-override":
+					round2Write(t, override, []byte("#!/bin/sh\nexit 0\n"))
+				case "directory-override":
+					round2Must(t, os.MkdirAll(override, 0700))
+				}
+				f.changePilotConfig(t, func(cfg map[string]any) {
+					cfg["hostres"].(map[string]any)["executable"] = override
+				})
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, bin, "serve")
+			cmd.Env = f.environment()
+			raw, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			if ctx.Err() != nil || !errors.As(err, &exit) || exit.ExitCode() <= 0 ||
+				!strings.Contains(string(raw), "hostres") || !strings.Contains(string(raw), "serve_failed") {
+				t.Errorf("serve failed to reject unusable hostres at startup: error=%v, output=%s", err, raw)
+			}
+			for _, name := range []string{"data/faro.db", "api/faro.sock"} {
+				if _, err := os.Lstat(f.path(name)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("startup reached %s without a usable hostres: %v", name, err)
+				}
+			}
+		})
+	}
+}
+
+// AC-5 uses actual same-UID credentials, an empty bearer-client list and a gate
+// whose allowed actor list contains only the configured owner.
+func TestPilotOwnerAnswersGateViaUnix(t *testing.T) {
+	f := newServeFixture(t)
+	f.changePilotConfig(t, func(cfg map[string]any) {
+		cfg["clients"] = []any{}
+		cfg["owner"] = map[string]any{"actor": "dima"}
+		cfg["gates"].(map[string]any)["allowed_actors"] = map[string]any{"decision": []string{"dima"}, "failure": []string{"dima"}}
+	})
+	client, _ := startPilotResearch(t, f, nil)
+	id := pilotSubmit(t, client)
+	page := pilotRead[contract.EventsPage](t, client, "/v1/events?task="+string(id))
+	if !slices.ContainsFunc(page.Items, func(event contract.EventRecord) bool {
+		return event.Kind == contract.EventKindTaskSubmitted && event.Actor == (contract.Actor{Kind: contract.ActorKindHuman, ID: "dima"})
+	}) {
+		t.Error("task.submitted did not record the same-UID peer as human dima")
+	}
+	gate := pilotDecision(t, client, id)
+	if !slices.Equal(gate.AllowedActors, []contract.ActorName{"dima"}) {
+		t.Errorf("gate allows %v, want dima alone", gate.AllowedActors)
+	}
+	body := map[string]any{"schema": "faro.gate-answer.v1", "option": gate.DefaultOption, "idempotency_key": "pilot:owner-answer"}
+	pilotHTTP(t, client, http.MethodPost, "/v1/gates/"+string(gate.ID)+"/answer", body, http.StatusOK)
+	pilotCheckAnswer(t, client, id, gate, "dima", "")
+}
+
+// AC-6 sends a gate answer through the shipped CLI and the real Unix socket.
+func TestPilotCLIGateAnswer(t *testing.T) {
+	f := newServeFixture(t)
+	f.changePilotConfig(t, func(cfg map[string]any) {
+		cfg["owner"] = map[string]any{"actor": "dima"}
+		cfg["gates"].(map[string]any)["allowed_actors"] = map[string]any{"decision": []string{"dima"}, "failure": []string{"dima"}}
+	})
+	client, bin := startPilotResearch(t, f, nil)
+	id := pilotSubmit(t, client)
+	gate := pilotDecision(t, client, id)
+	const reason = "Use the checked-out research source"
+	cmd := exec.CommandContext(t.Context(), bin, "gate", "answer", string(gate.ID), string(gate.DefaultOption), "--reason", reason)
+	cmd.Env = append(f.environment(), "FARO_URL=http://127.0.0.1:1")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	output, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("gate answer through the Unix socket: %v\n%s", err, stderr.String())
+	}
+	var accepted contract.Accepted
+	if err := json.Unmarshal(output, &accepted); err != nil || accepted.EventID == "" {
+		t.Errorf("gate answer did not print a valid accepted response: err=%v output=%s", err, output)
+	}
+	pilotCheckAnswer(t, client, id, gate, "dima", reason)
+}
+
+func (f serveFixture) changePilotConfig(t *testing.T, change func(map[string]any)) {
+	t.Helper()
+	cfg := map[string]any{}
+	_, err := toml.DecodeFile(f.configPath, &cfg)
+	round2Must(t, err)
+	change(cfg)
+	var out bytes.Buffer
+	round2Must(t, toml.NewEncoder(&out).Encode(cfg))
+	round2Write(t, f.configPath, out.Bytes())
+}
+
+func pilotRepoConfig(cfg map[string]any) map[string]any {
+	return cfg["repos"].([]map[string]any)[0]
+}
+
+func pilotExecutable(t *testing.T, path, script string) {
+	t.Helper()
+	round2Write(t, path, []byte(script))
+	round2Must(t, os.Chmod(path, 0700))
+}
+
+func startPilotResearch(t *testing.T, f serveFixture, setup func(*fakeUserManager, string)) (*http.Client, string) {
+	t.Helper()
+	bin := buildRound2Faro(t, f.root)
+	installRound2Podman(t, f.root)
+	round2Write(t, f.path("require-bridge"), nil)
+	startRound2Broker(t, f.path("hostres.sock"))
+	manager := &fakeUserManager{}
+	manager.start = f.launchUnit(t, manager, bin)
+	if setup != nil {
+		setup(manager, bin)
+	}
+	startFixtureBus(t, f.path("bus"), manager)
+	f.start(t, bin)
+	client := round2Client(t, f.path("api/faro.sock"))
+	round2Poll(t, "pilot serve (log at "+f.path("faro.log")+")", func() bool {
+		status, _, err := round2Request(t.Context(), client, http.MethodGet, "/v1/health", nil)
+		return err == nil && status == http.StatusOK
+	})
+	return client, bin
+}
+
+func pilotSubmit(t *testing.T, client *http.Client) contract.UUID {
+	t.Helper()
+	spec := round2Example[map[string]any](t, "task-spec.research")
+	spec["idempotency_key"] = "pilot:research"
+	var reply contract.IntakeResponse
+	round2Must(t, json.Unmarshal(pilotHTTP(t, client, http.MethodPost, "/v1/tasks", spec, http.StatusCreated), &reply))
+	if reply.TaskID == "" {
+		t.Fatal("task submission returned no task id")
+	}
+	return reply.TaskID
+}
+
+func pilotHTTP(t *testing.T, client *http.Client, method, endpoint string, body any, want int) []byte {
+	t.Helper()
+	var input io.Reader
+	if body != nil {
+		input = bytes.NewReader(round2JSON(t, body))
+	}
+	req, err := http.NewRequestWithContext(t.Context(), method, "http://faro"+endpoint, input)
+	round2Must(t, err)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := client.Do(req)
+	round2Must(t, err)
+	defer func() { _ = res.Body.Close() }()
+	raw, err := io.ReadAll(res.Body)
+	round2Must(t, err)
+	if res.StatusCode != want {
+		t.Fatalf("%s %s: HTTP %d, want %d: %s", method, endpoint, res.StatusCode, want, raw)
+	}
+	return raw
+}
+
+func pilotRead[T any](t *testing.T, client *http.Client, endpoint string) T {
+	t.Helper()
+	var result T
+	round2Must(t, json.Unmarshal(pilotHTTP(t, client, http.MethodGet, endpoint, nil, http.StatusOK), &result))
+	return result
+}
+
+func pilotSucceededWorkspace(t *testing.T, f serveFixture, client *http.Client, id contract.UUID) string {
+	t.Helper()
+	var run contract.StageRunRecord
+	round2Poll(t, "first pilot run to complete", func() bool {
+		task := pilotRead[contract.TaskDetail](t, client, "/v1/tasks/"+string(id))
+		if len(task.StageRuns) == 0 {
+			return false
+		}
+		run = task.StageRuns[0]
+		return run.State == contract.StageRunStateSucceeded || run.State == contract.StageRunStateFailed
+	})
+	if run.State != contract.StageRunStateSucceeded {
+		failure := "unknown"
+		if run.FailureClass != nil {
+			failure = string(*run.FailureClass)
+		}
+		t.Fatalf("production Prepare and run failed (%s):\n%s", failure, readOptional(f.path("faro.log")))
+	}
+	return f.path("ws/" + strings.ReplaceAll(string(run.ID), "-", ""))
+}
+
+func pilotDecision(t *testing.T, client *http.Client, id contract.UUID) contract.GateRecord {
+	t.Helper()
+	var gate contract.GateRecord
+	round2Poll(t, "the research decision gate", func() bool {
+		task := pilotRead[contract.TaskDetail](t, client, "/v1/tasks/"+string(id))
+		for _, record := range task.Gates {
+			if record.Kind == contract.GateKindDecision && record.State == contract.GateStateOpen {
+				gate = record
+				return true
+			}
+		}
+		return false
+	})
+	return gate
+}
+
+func pilotCheckAnswer(t *testing.T, client *http.Client, id contract.UUID, gate contract.GateRecord, owner, reason string) {
+	t.Helper()
+	task := pilotRead[contract.TaskDetail](t, client, "/v1/tasks/"+string(id))
+	for _, record := range task.Gates {
+		if record.ID != gate.ID {
+			continue
+		}
+		if record.State != contract.GateStateResolved || record.Answer == nil ||
+			string(record.Answer.Actor.ID) != owner || record.Answer.Actor.Kind != contract.ActorKindHuman ||
+			record.Answer.Option != gate.DefaultOption || (reason != "" && (record.Answer.Reason == nil || string(*record.Answer.Reason) != reason)) {
+			t.Errorf("gate did not record the requested answer by %q: %+v", owner, record.Answer)
+		}
+		return
+	}
+	t.Errorf("answer removed gate %s from the task detail", gate.ID)
+}

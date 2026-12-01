@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
 	wire "github.com/Shiftuia/hostres/contractv1"
 )
 
@@ -36,6 +37,7 @@ func TestServeHostresOverUnix(t *testing.T) {
 	f.writeConfig(t)
 	// A fresh store has no unit to recover. Limit Podman to an empty inventory.
 	must(t, os.WriteFile(filepath.Join(f.dir, "bin", "podman"), []byte("#!/bin/sh\n[ \"$1\" = ps ] || exit 125\nprintf '[]\\n'\n"), 0700))
+	must(t, os.WriteFile(filepath.Join(f.dir, "bin", "hostres"), []byte("#!/bin/sh\nexit 97\n"), 0700))
 	open := serveFixtureHostres(t, socket)
 	p := start(t, faroBinary, f,
 		"FARO_AGENT_IMAGE=localhost/faro@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -69,6 +71,11 @@ func serveFixtureHostres(t *testing.T, socket string) <-chan struct{} {
 	health := hostresHealth()
 	_, err := wire.Decode("health.schema.json", []byte(health))
 	must(t, err)
+	var healthDoc map[string]any
+	must(t, json.Unmarshal([]byte(health), &healthDoc))
+	metrics := jsonBytes(t, brokertest.EmptyMetrics(healthDoc))
+	_, err = wire.Decode("metrics.schema.json", metrics)
+	must(t, err)
 	_, err = wire.Decode("session.schema.json", []byte(hostresSession))
 	must(t, err)
 	ln, err := net.Listen("unix", socket)
@@ -86,6 +93,8 @@ func serveFixtureHostres(t *testing.T, socket string) <-chan struct{} {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/health":
 			_, _ = io.WriteString(w, health)
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/metrics":
+			_, _ = w.Write(metrics)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/sessions":
 			var request map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil ||

@@ -162,16 +162,21 @@ func reachableCalls(files []*ast.File, entry string) map[string]bool {
 			return
 		}
 		ast.Inspect(fn.body, func(node ast.Node) bool {
-			call, ok := node.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			switch target := call.Fun.(type) {
-			case *ast.Ident:
-				follow(target.Name)
-			case *ast.SelectorExpr:
-				if qual, ok := target.X.(*ast.Ident); ok && fn.imports[qual.Name] != "" {
-					calls[fn.imports[qual.Name]+"."+target.Sel.Name] = true
+			switch n := node.(type) {
+			case *ast.CallExpr:
+				switch target := n.Fun.(type) {
+				case *ast.Ident:
+					follow(target.Name)
+				case *ast.SelectorExpr:
+					if qual, ok := target.X.(*ast.Ident); ok && fn.imports[qual.Name] != "" {
+						calls[fn.imports[qual.Name]+"."+target.Sel.Name] = true
+					}
+				}
+			case *ast.KeyValueExpr:
+				if target, ok := n.Value.(*ast.Ident); ok {
+					if _, isLocal := local[target.Name]; isLocal {
+						follow(target.Name)
+					}
 				}
 			}
 			return true
@@ -197,6 +202,8 @@ func runDaemonOverlay(t *testing.T, root, dir, testName string, extraFiles ...st
 	// internal package boundary.
 	fake := read(t, "../internal/brokertest/fake.go")
 	add("step8_fake_broker_test.go", bytes.Replace(fake, []byte("package brokertest"), []byte("package main_test"), 1))
+	metrics := read(t, "../internal/brokertest/metrics.go")
+	add("step8_metrics_broker_test.go", bytes.Replace(metrics, []byte("package brokertest"), []byte("package main_test"), 1))
 	files := []string{
 		"cancel_test.go", "commits_test.go", "harness_test.go",
 		"hostres_test.go", "lifecycle_test.go", "recovery_test.go", "systemd_test.go",
