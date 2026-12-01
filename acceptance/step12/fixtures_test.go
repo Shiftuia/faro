@@ -201,7 +201,7 @@ func (f *fixture) waiting(t *testing.T, db sqlWriter, n int, mode, priority stri
 	var retry *contract.Timestamp
 	var role any
 	if stage == "execute" {
-		role = "dev"
+		role = "research"
 	}
 	if mode == "retry" || mode == "vault" {
 		final := "failed"
@@ -219,7 +219,7 @@ func (f *fixture) waiting(t *testing.T, db sqlWriter, n int, mode, priority stri
 		}
 		write(t, db, `INSERT INTO stage_runs(id,task_id,stage,kind,attempt,created_seq,state,created_at,ended_at,failure_class,result_json,result_schema,routing_key,
     role,resolved_cli,resolved_model,resolved_effort,route_source,account_id)
-    VALUES(?,?,'execute','execute',1,?,?,?,?,?,?,?,?,'dev','subscription','pinned-model','high','routing_table','primary-account')`,
+    VALUES(?,?,'execute','execute',1,?,?,?,?,?,?,?,?,'research','subscription','pinned-model','high','routing_table','primary-account')`,
 			id(n+100), id(n), created(t, db, n, n+100, "execute", 1, nil), final, epoch, epoch, failure, result, schema, routing)
 	}
 	write(t, db, `INSERT INTO stage_runs(id,task_id,stage,kind,attempt,created_seq,state,created_at,retry_after,role)

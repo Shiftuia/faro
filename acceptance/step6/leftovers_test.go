@@ -33,8 +33,8 @@ func TestQueuedPinnedExecuteRole(t *testing.T) {
 			f.pin(t, f.db, ds[0])
 			var role *contract.Key
 			if tt.explicit {
-				dev := contract.Key("dev")
-				role = &dev
+				research := contract.Key("research")
+				role = &research
 			}
 			f.task(t, f.db, 10, "queued", "", "p2", role, ds[0].Ref)
 			f.task(t, f.db, 11, "queued", "", "p2", nil, f.decl.Ref)
@@ -65,9 +65,9 @@ func TestGitReplacementCannotChangePinnedInstructions(t *testing.T) {
 		return strings.TrimSpace(string(b))
 	}
 	git("init", "-q")
-	dir := filepath.Join(repo, "roles", "dev")
+	dir := filepath.Join(repo, "roles", "research")
 	must(t, os.MkdirAll(dir, 0700))
-	must(t, os.WriteFile(filepath.Join(dir, "role.yaml"), []byte("version: \"1\"\nid: dev\nstatus: active\ndescription: role\ninstructions: [instructions.md]\nskills: []\n"), 0600))
+	must(t, os.WriteFile(filepath.Join(dir, "role.yaml"), []byte("version: \"1\"\nid: research\nstatus: active\ndescription: role\ninstructions: [instructions.md]\nskills: []\n"), 0600))
 	commit := func(s string) string {
 		must(t, os.WriteFile(filepath.Join(dir, "instructions.md"), []byte(s), 0600))
 		git("add", ".")
@@ -82,7 +82,7 @@ func TestGitReplacementCannotChangePinnedInstructions(t *testing.T) {
 		set, e := roles.Load(t.Context(), cfg, pin)
 		must(t, e)
 		want(t, set.Commit, pin)
-		r, e := set.For("dev", "research")
+		r, e := set.For("research", "research")
 		must(t, e)
 		return string(r.Instructions)
 	}
@@ -90,6 +90,6 @@ func TestGitReplacementCannotChangePinnedInstructions(t *testing.T) {
 	want(t, strings.TrimSpace(before), "Original instructions.")
 	replacement := commit("Replacement instructions.\n")
 	git("replace", pin, replacement)
-	want(t, git("show", pin+":roles/dev/instructions.md"), "Replacement instructions.")
+	want(t, git("show", pin+":roles/research/instructions.md"), "Replacement instructions.")
 	want(t, load(), before)
 }

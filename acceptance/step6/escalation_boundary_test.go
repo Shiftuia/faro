@@ -43,9 +43,9 @@ func escalationFixture(t *testing.T) *fixture {
 	parent["terminal_outcomes"] = []string{"escalated"}
 
 	cfg := brokerConfig(t, example[contract.Config](t, "config.example"), "none")
-	role := cfg.Roles["dev"]
+	role := cfg.Roles["research"]
 	role.WorkTypes = append(role.WorkTypes, "follow-up")
-	cfg.Roles["dev"] = role
+	cfg.Roles["research"] = role
 	return setupWithDeclarations(t, cfg, map[string][]byte{
 		"research.json": []byte(encoded(t, parent)), "follow-up.json": []byte(encoded(t, child)),
 	})

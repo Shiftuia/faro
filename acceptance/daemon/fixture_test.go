@@ -118,7 +118,7 @@ func (f *fixture) configurePaths() {
 		delete(repo, "live_path")
 	}
 	f.cfg["routing"].(document)["accounts"].([]any)[0].(document)["token_file"] = filepath.Join(f.dir, "state", "account.token")
-	delete(f.cfg["roles"].(document)["dev"].(document), "default_model")
+	delete(f.cfg["roles"].(document)["research"].(document), "default_model")
 	delete(f.cfg["notify"].(document), "discord")
 	f.cfg["maintenance"].(document)["backup_dir"] = filepath.Join(f.dir, "backup")
 }
@@ -134,10 +134,10 @@ func (f *fixture) configureRoles(t *testing.T) {
 	t.Helper()
 	repo := filepath.Join(f.dir, "skills")
 	runGit(t, repo, "init", "--object-format=sha1")
-	role := filepath.Join(repo, "roles", "dev")
+	role := filepath.Join(repo, "roles", "research")
 	must(t, os.MkdirAll(role, 0700))
 	manifest := filepath.Join(role, "role.yaml")
-	const valid = "version: '1'\nid: dev\nstatus: active\ndescription: Fixture role\ninstructions: [instructions.md]\nskills: []\n"
+	const valid = "version: '1'\nid: research\nstatus: active\ndescription: Fixture role\ninstructions: [instructions.md]\nskills: []\n"
 	put(t, manifest, []byte(valid))
 	put(t, filepath.Join(role, "instructions.md"), []byte("Read the fixture; it will never run.\n"))
 	runGit(t, repo, "add", ".")

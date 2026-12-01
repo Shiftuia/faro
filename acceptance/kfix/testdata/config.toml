@@ -52,7 +52,7 @@ live_path = "/faro/live"
 path = "SKILLS_DIR"
 ref = "main"
 
-[roles.dev]
+[roles.research]
 permission_ceiling = ["ro"]
 work_types = ["research"]
 default_model = {cli = "subscription", model = "opus", effort = "high"}

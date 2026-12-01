@@ -162,19 +162,19 @@ func TestPilotPrepProductionServeSymlinkRepoAndToken(t *testing.T) {
 	if cliInfo.Mode()&fs.ModeSymlink != 0 || !cliInfo.IsDir() || cliInfo.Mode().Perm() != 0o700 {
 		t.Errorf("per-run CLI dir %s mode = %v, want real 0700 directory", cliDir, cliInfo.Mode())
 	}
-	for _, s := range testDevSkills {
+	for _, s := range testResearchSkills {
 		got := string(round2Read(t, filepath.Join(skillsDir, s.id, "SKILL.md")))
 		if got != fixtureSkillBody(s.id, "pinned") {
 			t.Errorf("skill %s body mismatch: %q", s.id, got)
 		}
 	}
-	if got := string(round2Read(t, filepath.Join(skillsDir, "github", "references", "details.md"))); got != "Pinned nested reference (pinned).\n" {
-		t.Errorf("nested github reference mismatch: %q", got)
+	if got := string(round2Read(t, filepath.Join(skillsDir, "codebase-inspection", "references", "details.md"))); got != "Pinned nested reference (pinned).\n" {
+		t.Errorf("nested codebase-inspection reference mismatch: %q", got)
 	}
-	if got := string(round2Read(t, filepath.Join(skillsDir, "github", "scripts", "helper.sh"))); got != "#!/bin/sh\necho pinned\n" {
-		t.Errorf("nested github script mismatch: %q", got)
+	if got := string(round2Read(t, filepath.Join(skillsDir, "codebase-inspection", "scripts", "helper.sh"))); got != "#!/bin/sh\necho pinned\n" {
+		t.Errorf("nested codebase-inspection script mismatch: %q", got)
 	}
-	for _, forbidden := range []string{"self-hosted", "software-development", "airtable", "dima-second-brain", "hyperframes"} {
+	for _, forbidden := range []string{"self-hosted", "software-development", "airtable", "host-configuration-ownership", "github", "dima-second-brain", "hyperframes"} {
 		if _, err := os.Lstat(filepath.Join(skillsDir, forbidden)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("unexpected skill entry under %s/%s: %v", skillsDir, forbidden, err)
 		}

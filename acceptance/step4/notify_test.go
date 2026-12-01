@@ -126,7 +126,7 @@ func TestFR27GateNotificationReplay(t *testing.T) {
 	s := snapshot(t)
 	state, env := researchTask(t, s, id(1), "running", "execute")
 	state.Runs = []task.Run{{Record: contract.StageRunRecord{ID: id(2), TaskID: id(1), Stage: "execute", Kind: "execute",
-		State: "running", Attempt: 1, Role: ptr(contract.Key("dev")), Route: route("primary-account"), CreatedAt: at(0), StartedAt: ptr(at(1))}}}
+		State: "running", Attempt: 1, Role: ptr(contract.Key("research")), Route: route("primary-account"), CreatedAt: at(0), StartedAt: ptr(at(1))}}}
 	in := input(88, at(60), "stage_run.ended", contract.EventPayloadStageRunEnded{State: "failed", RunningS: 59,
 		Invocations: []contract.Invocation{}, Failure: &contract.EventPayloadStageRunEndedFailure{Class: "auth", Signature: contract.SHA256(strings.Repeat("a", 64)),
 			ValidatorErrors: []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{}}})

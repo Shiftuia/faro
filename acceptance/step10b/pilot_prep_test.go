@@ -373,7 +373,7 @@ func TestPilotPrepPrepareCreatesCLIDirWithoutTouchingCheckout(t *testing.T) {
 			}
 
 			if !zeroSkills {
-				for _, s := range prodDevSkills {
+				for _, s := range prodResearchSkills {
 					got, err := os.ReadFile(filepath.Join(skillsDir, s.id, "SKILL.md"))
 					if err != nil || string(got) != kfix7SkillBody(s.id, "pinned") {
 						t.Errorf("skill %s under %s = (%q, %v)", s.id, skillsDir, string(got), err)

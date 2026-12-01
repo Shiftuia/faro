@@ -51,7 +51,7 @@ func snapshot(t *testing.T) queue.Snapshot {
 
 func candidate(n, seq int, priority contract.PriorityClass) queue.Task {
 	return queue.Task{ID: id(n), EnqueueSeq: contract.Seq(seq), EnqueuedAt: at(0),
-		PriorityClass: priority, WorkType: "research", Stage: "execute", Role: "dev", Tier: "M"}
+		PriorityClass: priority, WorkType: "research", Stage: "execute", Role: "research", Tier: "M"}
 }
 
 func route(account contract.Key) *contract.Route {

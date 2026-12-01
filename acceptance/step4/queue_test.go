@@ -202,9 +202,9 @@ func TestFR31ExecuteRoute(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := snapshot(t)
-			role := s.Config.Roles["dev"]
+			role := s.Config.Roles["research"]
 			role.DefaultModel = tc.roleModel
-			s.Config.Roles["dev"] = role
+			s.Config.Roles["research"] = role
 			fallback := s.Config.Routing.Table[0].Candidates
 			s.Config.Routing.Table = append(s.Config.Routing.Table,
 				contract.ConfigRoutingTableElem{WorkType: "research", Stage: "execute", Tier: "M",
@@ -276,7 +276,7 @@ func TestFR25RepoLease(t *testing.T) {
 
 	state, env := researchTask(t, s, first.Task.ID, "running", "deliver")
 	source := contract.StageRunRecord{ID: id(33), TaskID: first.Task.ID, Stage: "execute", Kind: "execute", Attempt: 1,
-		State: "succeeded", CreatedAt: at(0), EndedAt: ptr(at(0)), Role: ptr(contract.Key("dev")), Route: route("primary-account"),
+		State: "succeeded", CreatedAt: at(0), EndedAt: ptr(at(0)), Role: ptr(contract.Key("research")), Route: route("primary-account"),
 		ResultSchema: ptr(contract.OutputContractFaroResultResearchV1), RoutingKey: ptr(contract.StageOutcomeDone),
 		Result: ptr(example[contract.StageRunRecordResult](t, "result.research.done"))}
 	waiting := contract.StageRunRecord{ID: id(3), TaskID: first.Task.ID, Stage: "deliver", Kind: "deliver",
@@ -335,9 +335,9 @@ func TestBackoffRetryRequiresPredecessorRoute(t *testing.T) {
 			spare.ID, spare.TokenFile = "spare", "/accounts/spare.token"
 			s.Config.Routing.Accounts = []contract.Account{spare}
 			if source == "role_default" {
-				role := s.Config.Roles["dev"]
+				role := s.Config.Roles["research"]
 				role.DefaultModel = ptr(s.Config.Routing.Table[0].Candidates[0])
-				s.Config.Roles["dev"] = role
+				s.Config.Roles["research"] = role
 			}
 			r := run(1, "execute", "waiting")
 			r.Attempt = 2 // A fresh retry without backoff can use ordinary routing.

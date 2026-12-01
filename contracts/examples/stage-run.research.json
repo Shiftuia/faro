@@ -12,7 +12,7 @@
     "failure_signature": null,
     "stop_cause": null,
     "route": {"cli": "subscription", "model": "primary-model", "effort": "high", "account_id": "primary-account", "source": "routing_table"},
-    "role": "dev",
+    "role": "research",
     "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000009",
     "prompt_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "agent_skills_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

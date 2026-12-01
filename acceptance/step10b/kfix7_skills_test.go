@@ -25,15 +25,19 @@ type prodSkill struct {
 	target string
 }
 
-var prodDevSkills = []prodSkill{
-	{"host-configuration-ownership", "shared/self-hosted/host-configuration-ownership", "self-hosted/host-configuration-ownership"},
-	{"service-architecture", "shared/software-development/service-architecture", "software-development/service-architecture"},
-	{"systematic-debugging", "cli/software-development/systematic-debugging", "software-development/systematic-debugging"},
-	{"test-driven-development", "cli/software-development/test-driven-development", "software-development/test-driven-development"},
+// prodResearchSkills mirrors the real agent-skills roles/research/role.yaml
+// skill list and nested registry target.
+var prodResearchSkills = []prodSkill{
 	{"codebase-inspection", "cli/software-development/codebase-inspection", "software-development/codebase-inspection"},
+}
+
+// prodUnselectedRepoSkills are additional repo-sourced skills in the real
+// agent-skills registry that roles/research does not select.
+var prodUnselectedRepoSkills = []prodSkill{
+	{"host-configuration-ownership", "shared/self-hosted/host-configuration-ownership", "self-hosted/host-configuration-ownership"},
 	{"github", "cli/software-development/github", "software-development/github"},
-	{"node-inspect-debugger", "cli/software-development/node-inspect-debugger", "software-development/node-inspect-debugger"},
-	{"python-debugpy", "cli/software-development/python-debugpy", "software-development/python-debugpy"},
+	{"dima-second-brain", "shared/note-taking/dima-second-brain", "note-taking/dima-second-brain"},
+	{"hyperframes", "vendor/hyperframes", "hyperframes"},
 }
 
 func kfix7Must(t *testing.T, err error) {
@@ -78,27 +82,27 @@ func buildProdSkillsRepo(t *testing.T) (repo, pin string, role roles.Role) {
 	kfix7Git(t, repo, "init", "-b", "main", "--object-format=sha1")
 
 	var roleYAML strings.Builder
-	roleYAML.WriteString("version: \"1\"\nid: dev\nstatus: active\ndescription: \"Production-shaped dev role.\"\ninstructions:\n  - ../shared/charter.md\n  - instructions.md\nskills:\n")
+	roleYAML.WriteString("version: \"1\"\nid: research\nstatus: active\ndescription: \"Read-only research role for Faro research tasks: answers a scoped question about code, docs or systems inside the container, every claim cited, nothing installed or edited.\"\ninstructions:\n  - ../shared/charter.md\n  - instructions.md\nskills:\n")
 	var regYAML strings.Builder
 	regYAML.WriteString("version: \"1\"\nskills:\n")
 	regYAML.WriteString("  airtable:\n    source: bundled:randy/productivity/airtable\n    target: productivity/airtable\n")
 	regYAML.WriteString("  local-only:\n    source: abs:/opt/unselected\n    target: ops/local-only\n")
-	for _, s := range prodDevSkills {
+	for _, s := range prodResearchSkills {
 		fmt.Fprintf(&roleYAML, "  - %s\n", s.id)
 		fmt.Fprintf(&regYAML, "  %s:\n    source: repo:%s\n    target: %s\n", s.id, s.source, s.target)
 		kfix7Write(t, filepath.Join(repo, s.source, "SKILL.md"), []byte(kfix7SkillBody(s.id, "pinned")))
-		if s.id == "github" {
-			kfix7Write(t, filepath.Join(repo, s.source, "references", "issues.md"), []byte("Pinned github issues reference.\n"))
+		if s.id == "codebase-inspection" {
+			kfix7Write(t, filepath.Join(repo, s.source, "references", "issues.md"), []byte("Pinned codebase-inspection reference.\n"))
 			kfix7Write(t, filepath.Join(repo, s.source, "scripts", "helper.sh"), []byte("#!/bin/sh\necho pinned\n"))
 		}
 	}
-	regYAML.WriteString("  dima-second-brain:\n    source: repo:shared/note-taking/dima-second-brain\n    target: note-taking/dima-second-brain\n")
-	regYAML.WriteString("  hyperframes:\n    source: repo:vendor/hyperframes\n    target: hyperframes\n")
-	kfix7Write(t, filepath.Join(repo, "shared", "note-taking", "dima-second-brain", "SKILL.md"), []byte("Unselected nested.\n"))
-	kfix7Write(t, filepath.Join(repo, "vendor", "hyperframes", "SKILL.md"), []byte("Unselected flat.\n"))
+	for _, s := range prodUnselectedRepoSkills {
+		fmt.Fprintf(&regYAML, "  %s:\n    source: repo:%s\n    target: %s\n", s.id, s.source, s.target)
+		kfix7Write(t, filepath.Join(repo, s.source, "SKILL.md"), []byte(kfix7SkillBody(s.id, "pinned")))
+	}
 	kfix7Write(t, filepath.Join(repo, "roles", "shared", "charter.md"), []byte("Pinned shared charter.\n"))
-	kfix7Write(t, filepath.Join(repo, "roles", "dev", "instructions.md"), []byte("Pinned dev instructions.\n"))
-	kfix7Write(t, filepath.Join(repo, "roles", "dev", "role.yaml"), []byte(roleYAML.String()))
+	kfix7Write(t, filepath.Join(repo, "roles", "research", "instructions.md"), []byte("Pinned research instructions.\n"))
+	kfix7Write(t, filepath.Join(repo, "roles", "research", "role.yaml"), []byte(roleYAML.String()))
 	kfix7Write(t, filepath.Join(repo, "skills.yaml"), []byte(regYAML.String()))
 
 	kfix7Git(t, repo, "add", ".")
@@ -109,13 +113,13 @@ func buildProdSkillsRepo(t *testing.T) (repo, pin string, role roles.Role) {
 	// Advance HEAD and dirty the checkout to prove reads come only from pin.
 	kfix7Write(t, filepath.Join(repo, "skills.yaml"), []byte("version: \"1\"\nskills: {}\n"))
 	kfix7Git(t, repo, "commit", "-qam", "clear registry on main")
-	kfix7Write(t, filepath.Join(repo, "shared", "self-hosted", "host-configuration-ownership", "SKILL.md"), []byte("Dirty checkout.\n"))
+	kfix7Write(t, filepath.Join(repo, "cli", "software-development", "codebase-inspection", "SKILL.md"), []byte("Dirty checkout.\n"))
 
 	cfg := contract.Config{
 		Timeouts:    contract.ConfigTimeouts{GitS: 10},
 		AgentSkills: contract.ConfigAgentSkills{Path: contract.AbsPath(repo), Ref: "selected"},
 		Roles: map[string]contract.RoleBridge{
-			"dev": {
+			"research": {
 				PermissionCeiling: []contract.Permission{contract.PermissionRo},
 				WorkTypes:         []contract.Key{"research"},
 			},
@@ -126,14 +130,14 @@ func buildProdSkillsRepo(t *testing.T) (repo, pin string, role roles.Role) {
 	if set.Commit != pin {
 		t.Fatalf("loaded commit = %s, want %s", set.Commit, pin)
 	}
-	role, err = set.For("dev", "research")
+	role, err = set.For("research", "research")
 	kfix7Must(t, err)
 	return repo, pin, role
 }
 
 // Install skills from a production-shaped agent-skills registry (nested targets,
-// real dev role skill list) using each skill id as the directory name under the
-// per-run CLI config dir's skills/ subtree (ADR 0029).
+// real research role skill list) using each skill id as the directory name under
+// the per-run CLI config dir's skills/ subtree (ADR 0029).
 // INV-3
 func TestKfix7InstallSkillsUsesSkillIDWithNestedTargets(t *testing.T) {
 	repo, pin, role := buildProdSkillsRepo(t)
@@ -144,7 +148,7 @@ func TestKfix7InstallSkillsUsesSkillIDWithNestedTargets(t *testing.T) {
 		t.Fatalf("InstallSkills failed on production-shaped nested-target registry: %v", err)
 	}
 	skillsRoot := filepath.Join(dest, "skills")
-	for _, s := range prodDevSkills {
+	for _, s := range prodResearchSkills {
 		got, err := os.ReadFile(filepath.Join(skillsRoot, s.id, "SKILL.md"))
 		if err != nil {
 			t.Fatalf("missing installed skill %s under skills/%s: %v", s.id, s.id, err)
@@ -153,13 +157,13 @@ func TestKfix7InstallSkillsUsesSkillIDWithNestedTargets(t *testing.T) {
 			t.Errorf("skill %s body = %q, want pinned body", s.id, string(got))
 		}
 	}
-	if got, err := os.ReadFile(filepath.Join(skillsRoot, "github", "references", "issues.md")); err != nil || string(got) != "Pinned github issues reference.\n" {
+	if got, err := os.ReadFile(filepath.Join(skillsRoot, "codebase-inspection", "references", "issues.md")); err != nil || string(got) != "Pinned codebase-inspection reference.\n" {
 		t.Errorf("nested reference = (%q, %v)", string(got), err)
 	}
-	if got, err := os.ReadFile(filepath.Join(skillsRoot, "github", "scripts", "helper.sh")); err != nil || string(got) != "#!/bin/sh\necho pinned\n" {
+	if got, err := os.ReadFile(filepath.Join(skillsRoot, "codebase-inspection", "scripts", "helper.sh")); err != nil || string(got) != "#!/bin/sh\necho pinned\n" {
 		t.Errorf("nested script = (%q, %v)", string(got), err)
 	}
-	for _, forbidden := range []string{"self-hosted", "software-development", "airtable", "local-only", "dima-second-brain", "hyperframes"} {
+	for _, forbidden := range []string{"self-hosted", "software-development", "airtable", "local-only", "host-configuration-ownership", "github", "dima-second-brain", "hyperframes"} {
 		if _, err := os.Lstat(filepath.Join(skillsRoot, forbidden)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("unexpected entry under skills/%s: %v", forbidden, err)
 		}
@@ -167,6 +171,26 @@ func TestKfix7InstallSkillsUsesSkillIDWithNestedTargets(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(dest, ".claude")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("InstallSkills unexpectedly created .claude under CLI config dir: %v", err)
 	}
+
+	t.Run("multiple-nested-target-skills", func(t *testing.T) {
+		multiDest := filepath.Join(t.TempDir(), "cli")
+		kfix7Must(t, os.MkdirAll(multiDest, 0o700))
+		multi := roles.Role{Skills: []string{"codebase-inspection", "host-configuration-ownership", "github"}}
+		if err := roles.InstallSkills(t.Context(), repo, pin, multi, multiDest); err != nil {
+			t.Fatalf("InstallSkills failed on multiple nested-target skills: %v", err)
+		}
+		for _, id := range multi.Skills {
+			got, err := os.ReadFile(filepath.Join(multiDest, "skills", id, "SKILL.md"))
+			if err != nil || string(got) != kfix7SkillBody(id, "pinned") {
+				t.Errorf("multi-skill %s = (%q, %v)", id, string(got), err)
+			}
+		}
+		for _, forbidden := range []string{"self-hosted", "software-development"} {
+			if _, err := os.Lstat(filepath.Join(multiDest, "skills", forbidden)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("multi-skill created nested target dir %s: %v", forbidden, err)
+			}
+		}
+	})
 
 	t.Run("rejects-invalid-skill-id", func(t *testing.T) {
 		for _, bad := range []string{"../escape", "nested/id", "..", ""} {
@@ -192,8 +216,8 @@ func buildFlatSkillRepo(t *testing.T) (repo, pin string, role roles.Role) {
 	repo = filepath.Join(t.TempDir(), "agent-skills-flat")
 	kfix7Must(t, os.MkdirAll(repo, 0o700))
 	kfix7Git(t, repo, "init", "-b", "main", "--object-format=sha1")
-	kfix7Write(t, filepath.Join(repo, "roles", "dev", "role.yaml"), []byte("version: \"1\"\nid: dev\nstatus: active\ndescription: \"Flat skill fixture.\"\ninstructions:\n  - instructions.md\nskills:\n  - flat-skill\n"))
-	kfix7Write(t, filepath.Join(repo, "roles", "dev", "instructions.md"), []byte("Pinned flat role instructions.\n"))
+	kfix7Write(t, filepath.Join(repo, "roles", "research", "role.yaml"), []byte("version: \"1\"\nid: research\nstatus: active\ndescription: \"Flat skill fixture.\"\ninstructions:\n  - instructions.md\nskills:\n  - flat-skill\n"))
+	kfix7Write(t, filepath.Join(repo, "roles", "research", "instructions.md"), []byte("Pinned flat role instructions.\n"))
 	kfix7Write(t, filepath.Join(repo, "skills.yaml"), []byte("version: \"1\"\nskills:\n  flat-skill:\n    source: repo:vendor/flat-skill\n    target: flat-skill\n"))
 	kfix7Write(t, filepath.Join(repo, "vendor", "flat-skill", "SKILL.md"), []byte(kfix7SkillBody("flat-skill", "pinned")))
 	kfix7Write(t, filepath.Join(repo, "vendor", "flat-skill", "references", "details.md"), []byte("Pinned nested detail.\n"))
@@ -205,7 +229,7 @@ func buildFlatSkillRepo(t *testing.T) (repo, pin string, role roles.Role) {
 		Timeouts:    contract.ConfigTimeouts{GitS: 10},
 		AgentSkills: contract.ConfigAgentSkills{Path: contract.AbsPath(repo), Ref: contract.Key(pin)},
 		Roles: map[string]contract.RoleBridge{
-			"dev": {
+			"research": {
 				PermissionCeiling: []contract.Permission{contract.PermissionRo},
 				WorkTypes:         []contract.Key{"research"},
 			},
@@ -213,7 +237,7 @@ func buildFlatSkillRepo(t *testing.T) (repo, pin string, role roles.Role) {
 	}
 	set, err := roles.Load(t.Context(), cfg, pin)
 	kfix7Must(t, err)
-	role, err = set.For("dev", "research")
+	role, err = set.For("research", "research")
 	kfix7Must(t, err)
 	return repo, pin, role
 }

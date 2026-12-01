@@ -361,10 +361,10 @@ func TestDeclarationIntakeRules(t *testing.T) {
 	d.Stages[0].TaskMayAdd = []contract.OptionAllowed{}
 	d.Workspace.Many = nil
 	cfg := example[contract.Config](t, "config.example")
-	role := cfg.Roles["dev"]
+	role := cfg.Roles["research"]
 	cfg.Roles["research-only"] = role
 	role.WorkTypes = []contract.Key{"research", "restricted"}
-	cfg.Roles["dev"] = role
+	cfg.Roles["research"] = role
 	f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": raw, "restricted.json": []byte(encoded(t, d))})
 	h := f.handler(f.engine(epoch, nil))
 	s := intake(t, "correctable")
@@ -394,6 +394,7 @@ func TestDeclarationIntakeRules(t *testing.T) {
 
 func TestWebAliasHashesCallerRequest(t *testing.T) {
 	cfg := withGateActors(t, example[contract.Config](t, "config.example"), []string{"reviewer"}, []string{"reviewer"})
+	cfg.Roles["dev"] = cfg.Roles["research"]
 	f := setupWithDeclarations(t, cfg, map[string][]byte{
 		"research.json": file(t, "../internal/fixtures/research-v1.json"),
 	})

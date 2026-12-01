@@ -58,7 +58,7 @@ func TestTOMLConfig(t *testing.T) {
 	equal(t, cfg.Hostres.SessionTtlS, 300)
 	equal(t, cfg.Routing.Accounts[0].ID, "spare")
 	equal(t, cfg.Routing.Table[0].Candidates[0].Model, "sonnet")
-	equal(t, cfg.Roles["dev"].DefaultModel.Model, "opus")
+	equal(t, cfg.Roles["research"].DefaultModel.Model, "opus")
 	// TOML has no null literal. Omission of a nullable setting represents null.
 	for _, line := range []string{`http_listen = {host = "localhost", port = 9100}`, `live_path = "/faro/live"`,
 		`default_model = {cli = "subscription", model = "opus", effort = "high"}`,
@@ -67,7 +67,7 @@ func TestTOMLConfig(t *testing.T) {
 	}
 	cfg, err = load(t, src)
 	check(t, err)
-	if cfg.Server.HTTPListen != nil || cfg.Repos[0].LivePath != nil || cfg.Roles["dev"].DefaultModel != nil || cfg.Notify.Discord != nil {
+	if cfg.Server.HTTPListen != nil || cfg.Repos[0].LivePath != nil || cfg.Roles["research"].DefaultModel != nil || cfg.Notify.Discord != nil {
 		t.Errorf("omitted nullable settings acquired a value")
 	}
 }
@@ -92,8 +92,8 @@ func TestConfigRejectsGitFetchTimeoutOverflow(t *testing.T) {
 func TestConfiguredWorkTypes(t *testing.T) {
 	dir := t.TempDir()
 	decl := string(readFile(t, "../../config/work-types/research.json"))
-	// Change the declaration and stage IDs while preserving their built-in kinds and output contracts.
-	decl = strings.NewReplacer(`"research"`, `"survey"`, `"research.`, `"survey.`,
+	// Change the declaration and stage IDs while preserving their built-in kinds, role and output contracts.
+	decl = strings.NewReplacer(`"name": "research"`, `"name": "survey"`, `"research.`, `"survey.`,
 		`"id": "execute"`, `"id": "collect"`, `"entry": "execute"`, `"entry": "collect"`,
 		`"from": "execute"`, `"from": "collect"`).Replace(decl)
 	writeFile(t, filepath.Join(dir, "survey.json"), decl)
@@ -120,9 +120,9 @@ func TestConfigRejectsMissingStageRole(t *testing.T) {
 	check(t, err)
 
 	// The fixture already contains a valid manifest for the replacement bridge.
-	renamed := replace(t, src, "[roles.dev]", "[roles.unconfigured]")
+	renamed := replace(t, src, "[roles.research]", "[roles.unconfigured]")
 	if _, err := load(t, renamed); err == nil {
-		t.Fatal("config accepted research.execute's missing default role dev")
+		t.Fatal("config accepted research.execute's missing default role research")
 	}
 }
 

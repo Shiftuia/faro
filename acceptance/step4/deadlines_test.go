@@ -23,7 +23,7 @@ func gateDeadline(g contract.GateRecord) queue.GateDeadline {
 func blockedTask(t *testing.T, s queue.Snapshot, g contract.GateRecord) (task.State, task.Env) {
 	t.Helper()
 	state, env := researchTask(t, s, g.TaskID, "blocked", "execute")
-	r := contract.StageRunRecord{ID: *g.StageRunID, TaskID: g.TaskID, Stage: "execute", Kind: "execute", Role: ptr(contract.Key("dev")),
+	r := contract.StageRunRecord{ID: *g.StageRunID, TaskID: g.TaskID, Stage: "execute", Kind: "execute", Role: ptr(contract.Key("research")),
 		State: "failed", Attempt: 1, CreatedAt: at(0), EndedAt: ptr(g.OpenedAt), FailureClass: g.Context.FailureClass,
 		FailureSignature: g.Context.FailureSignature, Invocations: []contract.Invocation{}}
 	state.Runs, state.Gates = []task.Run{{Record: r}}, []contract.GateRecord{g}

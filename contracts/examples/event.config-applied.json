@@ -67,7 +67,7 @@
         ],
         "agent_skills": {"path": "/home/shiftuia/dev/agent-skills", "ref": "main"},
         "work_types_dir": "/home/shiftuia/.config/faro/work-types",
-        "roles": {"dev": {"permission_ceiling": ["ro", "web"], "default_model": null, "work_types": ["research"]}},
+        "roles": {"research": {"permission_ceiling": ["ro", "web"], "default_model": null, "work_types": ["research"]}},
         "routing": {
           "accounts": [{"id": "primary-account", "cli": "subscription", "token_file": "/home/shiftuia/.config/faro/accounts/primary.token", "max_concurrent": 3, "enabled": true}],
           "table": [{"work_type": "*", "stage": "*", "tier": "*", "candidates": [{"cli": "subscription", "model": "primary-model", "effort": "high"}]}]

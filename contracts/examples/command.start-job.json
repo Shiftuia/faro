@@ -41,7 +41,7 @@
             "output_contract": "faro/result.research.v1",
             "output_mode": "native",
             "permissions": ["ro"],
-            "role": "dev",
+            "role": "research",
             "agent_skills_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "work_type": {"name": "research", "version": 1, "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
             "task": {

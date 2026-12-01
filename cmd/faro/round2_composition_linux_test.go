@@ -140,20 +140,20 @@ func (f serveFixture) checkCollectedResearch(t *testing.T, run contract.StageRun
 	}
 	runDir := f.path("runs/runs/" + strings.ReplaceAll(string(run.ID), "-", ""))
 	skillsRoot := filepath.Join(runDir, "cli", "skills")
-	for _, s := range testDevSkills {
+	for _, s := range testResearchSkills {
 		skillDir := filepath.Join(skillsRoot, s.id)
 		if got := string(round2Read(t, filepath.Join(skillDir, "SKILL.md"))); got != fixtureSkillBody(s.id, "pinned") {
 			t.Errorf("skill %s was copied from outside the pinned tree: %q", s.id, got)
 		}
 	}
-	githubDir := filepath.Join(skillsRoot, "github")
-	if got := string(round2Read(t, filepath.Join(githubDir, "references", "details.md"))); got != "Pinned nested reference (pinned).\n" {
+	inspDir := filepath.Join(skillsRoot, "codebase-inspection")
+	if got := string(round2Read(t, filepath.Join(inspDir, "references", "details.md"))); got != "Pinned nested reference (pinned).\n" {
 		t.Errorf("nested skill reference changed or was omitted: %q", got)
 	}
-	if got := string(round2Read(t, filepath.Join(githubDir, "scripts", "helper.sh"))); got != "#!/bin/sh\necho pinned\n" {
+	if got := string(round2Read(t, filepath.Join(inspDir, "scripts", "helper.sh"))); got != "#!/bin/sh\necho pinned\n" {
 		t.Errorf("nested skill script changed or was omitted: %q", got)
 	}
-	for _, forbidden := range []string{"self-hosted", "software-development", "airtable", "dima-second-brain", "hyperframes"} {
+	for _, forbidden := range []string{"self-hosted", "software-development", "airtable", "host-configuration-ownership", "github", "dima-second-brain", "hyperframes"} {
 		if _, err := os.Lstat(filepath.Join(skillsRoot, forbidden)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("Prepare created unexpected skill path %s: %v", forbidden, err)
 		}

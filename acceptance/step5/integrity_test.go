@@ -44,28 +44,28 @@ func requireConflicts(t *testing.T, err error, ids ...int) {
 func TestStartupReferencesInReadTx(t *testing.T) {
 	cfg := startupConfig(t)
 	reader, writer := database(t)
-	dev, gone := contract.Key("dev"), contract.Key("removed")
+	research, gone := contract.Key("research"), contract.Key("removed")
 	primary := contract.TaskRepo{RepoID: "primary", Kind: "primary"}
 	extra := contract.TaskRepo{RepoID: "removed-extra", Kind: "extra"}
 	writeTx(t, writer, func(tx *sql.Tx) {
 		seedWorkType(t, tx)
-		task(t, tx, 10, "queued", &dev, primary)
+		task(t, tx, 10, "queued", &research, primary)
 		task(t, tx, 11, "running", nil)
 		run(t, tx, 20, 11, "waiting", nil, nil) // first attempt, no pin
 		task(t, tx, 12, "cancelled", &gone, primary, extra)
 		run(t, tx, 21, 12, "failed", "retired", at)
 		task(t, tx, 13, "done", &gone, primary, extra)
-		task(t, tx, 14, "blocked", &dev, primary)
+		task(t, tx, 14, "blocked", &research, primary)
 		run(t, tx, 22, 14, "failed", "removed-account", at) // history alone is harmless
 	})
 	check(t, store.ReadTx(t.Context(), reader, func(snapshot *sql.Tx) error {
 		check(t, store.CheckStartup(t.Context(), snapshot, cfg)) // establishes the snapshot
 		writeTx(t, writer, func(tx *sql.Tx) {
 			task(t, tx, 30, "queued", &gone, primary)
-			task(t, tx, 31, "blocked", &dev, primary, extra)
-			task(t, tx, 32, "running", &dev, primary)
+			task(t, tx, 31, "blocked", &research, primary, extra)
+			task(t, tx, 32, "running", &research, primary)
 			run(t, tx, 40, 32, "starting", "retired", nil)
-			task(t, tx, 33, "running", &dev, primary)
+			task(t, tx, 33, "running", &research, primary)
 			run(t, tx, 41, 33, "stopping", "removed-account", nil)
 		})
 		return store.CheckStartup(t.Context(), snapshot, cfg)

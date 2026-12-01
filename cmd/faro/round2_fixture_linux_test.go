@@ -39,17 +39,19 @@ type fixtureSkill struct {
 	target string
 }
 
-// testDevSkills mirrors the real agent-skills dev role skill list and nested
-// registry targets so the composition gate catches registry format mismatches.
-var testDevSkills = []fixtureSkill{
-	{"host-configuration-ownership", "shared/self-hosted/host-configuration-ownership", "self-hosted/host-configuration-ownership"},
-	{"service-architecture", "shared/software-development/service-architecture", "software-development/service-architecture"},
-	{"systematic-debugging", "cli/software-development/systematic-debugging", "software-development/systematic-debugging"},
-	{"test-driven-development", "cli/software-development/test-driven-development", "software-development/test-driven-development"},
+// testResearchSkills mirrors the real agent-skills research role skill list and
+// nested registry target so the composition gate catches registry format mismatches.
+var testResearchSkills = []fixtureSkill{
 	{"codebase-inspection", "cli/software-development/codebase-inspection", "software-development/codebase-inspection"},
+}
+
+// testUnselectedRepoSkills are additional repo-sourced skills present in the
+// real agent-skills registry that the research role does not select.
+var testUnselectedRepoSkills = []fixtureSkill{
+	{"host-configuration-ownership", "shared/self-hosted/host-configuration-ownership", "self-hosted/host-configuration-ownership"},
 	{"github", "cli/software-development/github", "software-development/github"},
-	{"node-inspect-debugger", "cli/software-development/node-inspect-debugger", "software-development/node-inspect-debugger"},
-	{"python-debugpy", "cli/software-development/python-debugpy", "software-development/python-debugpy"},
+	{"dima-second-brain", "shared/note-taking/dima-second-brain", "note-taking/dima-second-brain"},
+	{"hyperframes", "vendor/hyperframes", "hyperframes"},
 }
 
 func fixtureSkillBody(id, tag string) string {
@@ -151,35 +153,35 @@ func (f *serveFixture) prepareGit(t *testing.T) {
 	round2Git(t, skills, "commit", "-qm", "pinned role and registry")
 	f.pin = round2Git(t, skills, "rev-parse", "HEAD")
 	round2Git(t, skills, "branch", "selected", f.pin)
-	round2Write(t, f.path("skills/roles/dev/instructions.md"), []byte("Instructions from newer HEAD.\n"))
+	round2Write(t, f.path("skills/roles/research/instructions.md"), []byte("Instructions from newer HEAD.\n"))
 	round2Write(t, f.path("skills/skills.yaml"), []byte("version: '1'\nskills: {}\n"))
 	round2Git(t, skills, "commit", "-qam", "change role and registry at HEAD")
-	round2Write(t, f.path("skills/shared/self-hosted/host-configuration-ownership/SKILL.md"), []byte("Dirty skill from working tree.\n"))
+	round2Write(t, f.path("skills/cli/software-development/codebase-inspection/SKILL.md"), []byte("Dirty skill from working tree.\n"))
 }
 
 func writeProductionSkillsTree(t *testing.T, skillsDir, charterText, roleText, tag string) {
 	t.Helper()
 	var roleYAML strings.Builder
-	roleYAML.WriteString("version: \"1\"\nid: dev\nstatus: active\ndescription: \"Synthetic dev role matching agent-skills.\"\ninstructions:\n  - ../shared/charter.md\n  - instructions.md\nskills:\n")
+	roleYAML.WriteString("version: \"1\"\nid: research\nstatus: active\ndescription: \"Read-only research role for Faro research tasks: answers a scoped question about code, docs or systems inside the container, every claim cited, nothing installed or edited.\"\ninstructions:\n  - ../shared/charter.md\n  - instructions.md\nskills:\n")
 	var registryYAML strings.Builder
 	registryYAML.WriteString("version: \"1\"\nskills:\n")
 	registryYAML.WriteString("  airtable:\n    source: bundled:randy/productivity/airtable\n    target: productivity/airtable\n")
-	for _, s := range testDevSkills {
+	for _, s := range testResearchSkills {
 		fmt.Fprintf(&roleYAML, "  - %s\n", s.id)
 		fmt.Fprintf(&registryYAML, "  %s:\n    source: repo:%s\n    target: %s\n", s.id, s.source, s.target)
 		round2Write(t, filepath.Join(skillsDir, s.source, "SKILL.md"), []byte(fixtureSkillBody(s.id, tag)))
-		if s.id == "github" {
+		if s.id == "codebase-inspection" {
 			round2Write(t, filepath.Join(skillsDir, s.source, "references", "details.md"), []byte("Pinned nested reference ("+tag+").\n"))
 			round2Write(t, filepath.Join(skillsDir, s.source, "scripts", "helper.sh"), []byte("#!/bin/sh\necho "+tag+"\n"))
 		}
 	}
-	registryYAML.WriteString("  dima-second-brain:\n    source: repo:shared/note-taking/dima-second-brain\n    target: note-taking/dima-second-brain\n")
-	registryYAML.WriteString("  hyperframes:\n    source: repo:vendor/hyperframes\n    target: hyperframes\n")
-	round2Write(t, filepath.Join(skillsDir, "shared", "note-taking", "dima-second-brain", "SKILL.md"), []byte("Unselected nested skill.\n"))
-	round2Write(t, filepath.Join(skillsDir, "vendor", "hyperframes", "SKILL.md"), []byte("Unselected flat skill.\n"))
+	for _, s := range testUnselectedRepoSkills {
+		fmt.Fprintf(&registryYAML, "  %s:\n    source: repo:%s\n    target: %s\n", s.id, s.source, s.target)
+		round2Write(t, filepath.Join(skillsDir, s.source, "SKILL.md"), []byte("Unselected skill "+s.id+".\n"))
+	}
 	round2Write(t, filepath.Join(skillsDir, "roles", "shared", "charter.md"), []byte(charterText+"\n"))
-	round2Write(t, filepath.Join(skillsDir, "roles", "dev", "role.yaml"), []byte(roleYAML.String()))
-	round2Write(t, filepath.Join(skillsDir, "roles", "dev", "instructions.md"), []byte(roleText+"\n"))
+	round2Write(t, filepath.Join(skillsDir, "roles", "research", "role.yaml"), []byte(roleYAML.String()))
+	round2Write(t, filepath.Join(skillsDir, "roles", "research", "instructions.md"), []byte(roleText+"\n"))
 	round2Write(t, filepath.Join(skillsDir, "skills.yaml"), []byte(registryYAML.String()))
 }
 

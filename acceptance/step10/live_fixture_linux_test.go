@@ -124,9 +124,9 @@ func (f *liveFixture) prepareRepos(t *testing.T, denied []string, mode, port str
 	remote := filepath.Join(f.root, "remote")
 	git(t, repo, "clone", "--bare", "--no-hardlinks", ".", remote)
 	git(t, repo, "remote", "add", "origin", remote)
-	role := filepath.Join(skills, "roles", "dev")
+	role := filepath.Join(skills, "roles", "research")
 	must(t, os.MkdirAll(role, 0700))
-	manifest := "version: '1'\nid: dev\nstatus: active\ndescription: Fixture role\ninstructions: [instructions.md]\nskills: []\n"
+	manifest := "version: '1'\nid: research\nstatus: active\ndescription: Fixture role\ninstructions: [instructions.md]\nskills: []\n"
 	must(t, os.WriteFile(filepath.Join(role, "role.yaml"), []byte(manifest), 0600))
 	must(t, os.WriteFile(filepath.Join(role, "instructions.md"), []byte("Run the synthetic probe."), 0600))
 	git(t, skills, "add", ".")

@@ -197,6 +197,7 @@ func newLab(t *testing.T, mode string) *lab {
 		return db
 	}
 	cfg := example[contract.Config](t, "config.example")
+	cfg.Roles["dev"] = cfg.Roles["research"]
 	cfg.Broker = contract.ConfigBroker(mode)
 	cfg.Notify.Discord = nil
 	cfg.Server.RunRoot = contract.AbsPath(dir)

@@ -20,7 +20,7 @@
       "kind": "execute",
       "permissions": ["ro"],
       "task_may_add": [],
-      "role": "dev",
+      "role": "research",
       "role_override": true,
       "resource_profile": "agent",
       "output_contract": "faro/result.research.v1",

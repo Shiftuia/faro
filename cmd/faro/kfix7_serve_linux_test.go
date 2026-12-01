@@ -197,8 +197,8 @@ func TestKfix7StageInstructionsLookup(t *testing.T) {
 
 func commitFlatSkills(t *testing.T, skillsDir, roleText, tag string) string {
 	t.Helper()
-	round2Write(t, filepath.Join(skillsDir, "roles", "dev", "role.yaml"), []byte("version: \"1\"\nid: dev\nstatus: active\ndescription: \"Flat skill fixture.\"\ninstructions:\n  - instructions.md\nskills:\n  - flat-skill\n"))
-	round2Write(t, filepath.Join(skillsDir, "roles", "dev", "instructions.md"), []byte(roleText+"\n"))
+	round2Write(t, filepath.Join(skillsDir, "roles", "research", "role.yaml"), []byte("version: \"1\"\nid: research\nstatus: active\ndescription: \"Flat skill fixture.\"\ninstructions:\n  - instructions.md\nskills:\n  - flat-skill\n"))
+	round2Write(t, filepath.Join(skillsDir, "roles", "research", "instructions.md"), []byte(roleText+"\n"))
 	round2Write(t, filepath.Join(skillsDir, "skills.yaml"), []byte("version: \"1\"\nskills:\n  flat-skill:\n    source: repo:vendor/flat-skill\n    target: flat-skill\n"))
 	round2Write(t, filepath.Join(skillsDir, "vendor", "flat-skill", "SKILL.md"), []byte(fixtureSkillBody("flat-skill", tag)))
 	round2Git(t, skillsDir, "add", ".")

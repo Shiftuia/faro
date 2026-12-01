@@ -220,6 +220,7 @@ func exampleConfig(t *testing.T) contract.Config {
 func newEnv(t *testing.T) task.Env {
 	t.Helper()
 	cfg := exampleConfig(t)
+	cfg.Roles["dev"] = cfg.Roles["research"]
 	var patch struct {
 		Decision []string `json:"decision"`
 		Failure  []string `json:"failure"`

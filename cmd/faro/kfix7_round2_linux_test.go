@@ -746,13 +746,13 @@ func TestKfix7Round2InstructionsRoleIsolationAndOrdering(t *testing.T) {
 		t.Parallel()
 		f := newServeFixture(t)
 		skills := f.path("skills")
-		const roleTextA = "Dev role instructions at commit A before reviewer role existed."
-		const roleTextB = "Dev role instructions at commit B alongside new reviewer role."
+		const roleTextA = "Research role instructions at commit A before reviewer role existed."
+		const roleTextB = "Research role instructions at commit B alongside new reviewer role."
 		commitA := commitFlatSkills(t, skills, roleTextA, "commitA")
 		round2Git(t, skills, "branch", "-f", "selected", commitA)
 
-		// Seed a pending first-attempt start_job for role dev at commit A using
-		// the initial config (which has only dev).
+		// Seed a pending first-attempt start_job for role research at commit A using
+		// the initial config (which has only research).
 		taskID := seedPendingResearchJob(t, f, commitA, nil)
 
 		// Now advance the agent-skills repo to commit B adding a brand-new role

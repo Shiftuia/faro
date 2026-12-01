@@ -171,7 +171,7 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"config.example.json", "/clients/0/actor/kind"},
 	{"config.example.json", "/clients/0/may/0"},
 	{"config.example.json", "/observability/log_level"},
-	{"config.example.json", "/roles/dev/permission_ceiling/0"},
+	{"config.example.json", "/roles/research/permission_ceiling/0"},
 	{"config.example.json", "/routing/table/0/candidates/0/effort"},
 	{"delivery.vault.json", "/status"},
 	{"delivery.vault.json", "/target"},
