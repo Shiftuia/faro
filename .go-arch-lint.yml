@@ -59,6 +59,10 @@ components:
     in: adapters/claude
   adapterHostres:
     in: adapters/hostres
+  adapterPodman:
+    in: adapters/podman
+  internalClaudecli:
+    in: internal/claudecli
   dbMigrations:
     in: db
   storeSqlcgen:
@@ -128,11 +132,28 @@ deps:
     mayDependOn:
       - contract
       - store
+  # internalClaudecli is the Claude CLI's wire protocol shared by every
+  # runner that carries its turns (ADR 0025); importing adapterClaude itself
+  # stays reserved for cmdFaro, so adapterPodman shares the protocol through
+  # this neutral package instead.
+  internalClaudecli:
+    mayDependOn:
+      - contract
+      - contractDecode
+      - contracts
+      - worker
   adapterClaude:
     mayDependOn:
       - contract
       - contractDecode
       - contracts
+      - internalClaudecli
+      - worker
+  adapterPodman:
+    mayDependOn:
+      - contract
+      - contracts
+      - internalClaudecli
       - worker
   adapterHostres:
     deepScan: false
@@ -157,6 +178,7 @@ deps:
     mayDependOn:
       - adapterClaude
       - adapterHostres
+      - adapterPodman
       - api
       - broker
       - cli

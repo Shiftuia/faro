@@ -74,6 +74,11 @@ func (h *handling) prepare(ctx context.Context, job contract.Job) error {
 	if err != nil {
 		return err
 	}
+	// The baseline is taken once the workspace is completely filled, the
+	// pinned role and stage skills loading instructions installs included.
+	if err := h.w.snapshotWorkspace(job); err != nil {
+		return err
+	}
 	if prompt != nil {
 		if err := writeFile(filepath.Join(runDir, promptFile), prompt); err != nil {
 			return err

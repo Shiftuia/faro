@@ -27,7 +27,8 @@ Step 10 replaces linked agent worktrees with independent pinned checkouts and ex
 | `dispatch/runner.go`, `dispatch/serve.go` | `Runner.Send` (a stop cancels the run's in-flight start context) and `Serve`, the loop over due job commands |
 | `cmd/faro/daemon.go` | `runDaemon`: writer, broker, worker and dispatch composed over the host ports |
 | `cmd/faro/payload.go` | `faro worker exec <run dir>`: the payload composed over the Claude runner and core's result rules |
-| `adapters/claude` | the `Process` port for the Claude CLI: `claude.go` (refusals, argv, environment, handle), `process.go` (watchdogs, process group), `stream.go` (every line, blank ones too, goes through the strict decoder; a line longer than 1 MiB is no event), `classify.go`, `cost.go`, `transcript.go` |
+| `adapters/claude` | the `Process` port for the Claude CLI: `claude.go` (the host process, over `internal/claudecli`), `identity.go`, `transcript.go` |
+| `internal/claudecli` | the Claude CLI's argv, stream (every line, blank ones too, goes through the strict decoder; a line longer than 1 MiB is no event), watchdogs and cost accounting, shared with `adapters/podman` (ADR 0025) |
 
 Ports without a real implementation yet: `Systemd`, `Instructions` (`docs/status.md`), so `cmd/faro serve` accepts only the broker `none`. With the stub service manager `runDaemon` runs `runAPI`: startup recovery and the API only, no scheduler, capacity pass or dispatch, so no run is ever created. The full composition runs once real ports are injected (broker `none` itself still grants capacity at once). `runDaemon` fills a missing `Checkout` with `RepoCheckout`. From the module the worker imports only `broker`, `contract` and `contract/decode`; `State` is satisfied by the engine.
 

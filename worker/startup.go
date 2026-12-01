@@ -3,6 +3,7 @@ package worker
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -19,6 +20,11 @@ import (
 // logged and left.
 func (w *Worker) Startup(ctx context.Context) error {
 	w.reconcilePins(ctx)
+	if w.deps.AgentRuntime != nil {
+		if err := w.deps.AgentRuntime.Sweep(ctx, w.containerOwned); err != nil {
+			return err
+		}
+	}
 	runs, err := w.deps.State.EndedRuns(ctx)
 	if err != nil {
 		return err
@@ -65,6 +71,30 @@ func (w *Worker) repairManifest(ctx context.Context, id contract.UUID) error {
 		}
 	}
 	return w.writeManifest(ctx, job)
+}
+
+// containerOwned reports whether a labelled container's run is still alive:
+// false for one this daemon or an earlier generation left behind, which Sweep
+// then removes. A run no longer in the store is not alive; any other read
+// failure fails Startup closed rather than authorize removing a container
+// whose ownership it could not verify (INV-3).
+func (w *Worker) containerOwned(ctx context.Context, run contract.UUID) (bool, error) {
+	record, err := w.deps.State.StageRun(ctx, run)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	switch record.State {
+	case contract.StageRunStateWaiting, contract.StageRunStateStarting,
+		contract.StageRunStateRunning, contract.StageRunStateStopping:
+		return true, nil
+	case contract.StageRunStateSucceeded, contract.StageRunStateFailed, contract.StageRunStateStopped:
+		return false, nil
+	default:
+		return false, errors.New("worker: unknown run state " + string(record.State))
+	}
 }
 
 // sameRecord reports two run records that read the same on the wire.

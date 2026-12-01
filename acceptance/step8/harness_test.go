@@ -153,7 +153,7 @@ func scenarioWithEscalation(t *testing.T, fn func(*lab)) {
 		role := b.cfg.Roles["dev"]
 		role.WorkTypes = append(role.WorkTypes, "follow-up")
 		b.cfg.Roles["dev"] = role
-		raw := read(t, "../../config/work-types/research.json")
+		raw := read(t, "../../acceptance/internal/fixtures/research-v1.json")
 		parent := parse[object](t, raw)
 		child := parse[object](t, raw)
 		child["name"] = "follow-up"
@@ -299,7 +299,7 @@ func setFixtureCheckout(deps *worker.Dependencies, checkout func(context.Context
 func (b *lab) bootWithWorker(deps worker.Dependencies) {
 	b.t.Helper()
 	if _, err := os.Stat(string(b.cfg.WorkTypesDir)); errors.Is(err, os.ErrNotExist) {
-		b.pin(map[string][]byte{"research.json": read(b.t, "../../config/work-types/research.json")})
+		b.pin(map[string][]byte{"research.json": read(b.t, "../../acceptance/internal/fixtures/research-v1.json")})
 	}
 	b.run, b.halt = context.WithCancel(b.t.Context())
 	b.startedSeen = make(chan contract.EventRecord, 8)

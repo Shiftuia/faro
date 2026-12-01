@@ -393,7 +393,10 @@ func TestDeclarationIntakeRules(t *testing.T) {
 }
 
 func TestWebAliasHashesCallerRequest(t *testing.T) {
-	f := setup(t)
+	cfg := withGateActors(t, example[contract.Config](t, "config.example"), []string{"reviewer"}, []string{"reviewer"})
+	f := setupWithDeclarations(t, cfg, map[string][]byte{
+		"research.json": file(t, "../internal/fixtures/research-v1.json"),
+	})
 	e := f.engine(epoch, nil)
 	h := f.handler(e)
 	s := intake(t, "implicit-web")

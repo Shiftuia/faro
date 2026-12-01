@@ -1,4 +1,4 @@
-package claude
+package claudecli
 
 import (
 	"crypto/sha256"
@@ -14,18 +14,18 @@ import (
 	"github.com/Shiftuia/faro/worker"
 )
 
-// The usage windows whose rejection the runner understands. A rejection of any
-// other names no reset it can trust.
+// knownWindows are the usage windows whose rejection this protocol
+// understands. A rejection of any other names no reset it can trust.
 var knownWindows = []string{"five_hour", "seven_day"}
 
-// outcome is what the process came to: the structured candidate of a successful
-// turn, a typed failure, or neither for a successful turn that carries no
-// structured result. A failure the terminal event states, and a success it
-// states, stand whatever ended the process. Without either a watchdog that fired
-// names the failure; a process cut short by the payload's own end has none, as
-// whatever stopped the payload decides; anything else is a protocol error. Exit
-// status and subtype decide nothing.
-func (r *reading) outcome(
+// Outcome is what the process came to: the structured candidate of a
+// successful turn, a typed failure, or neither for a successful turn that
+// carries no structured result. A failure the terminal event states, and a
+// success it states, stand whatever ended the process. Without either a
+// watchdog that fired names the failure; a process cut short by the
+// payload's own end has none, as whatever stopped the payload decides;
+// anything else is a protocol error. Exit status and subtype decide nothing.
+func (r *Reading) Outcome(
 	output contract.OutputContract,
 	run contract.UUID,
 	fired worker.Watchdog,
@@ -72,7 +72,7 @@ func (r *reading) outcome(
 
 // succeeded reports the one shape of success: an explicit false is_error, no API
 // error, the turn not cut short, and a stream that was sound throughout.
-func (r *reading) succeeded(event map[string]json.RawMessage) bool {
+func (r *Reading) succeeded(event map[string]json.RawMessage) bool {
 	reason := event["terminal_reason"]
 	return !r.malformed && string(event["is_error"]) == "false" && absent(event["api_error_status"]) &&
 		(absent(reason) || text(reason) == "completed")
@@ -116,7 +116,7 @@ func apiFailure(event map[string]json.RawMessage) *contract.EventPayloadStageRun
 // rejection is the reset to wait for, the latest among the windows that rejected
 // the turn, and the names of those windows. It is zero without one, and when any
 // of them is unknown or names no reset, which leaves nothing to trust.
-func (r *reading) rejection() (int64, string) {
+func (r *Reading) rejection() (int64, string) {
 	var reset int64
 	var names []string
 	for _, name := range slices.Sorted(maps.Keys(r.limits)) {
@@ -144,7 +144,7 @@ func httpStatus(event map[string]json.RawMessage) *int {
 // errorCode is the most specific error type the terminal event names.
 func errorCode(event map[string]json.RawMessage) *string {
 	for _, member := range []string{"api_error_code", "api_error", "api_error_type"} {
-		if value := text(event[member]); printable(value, 64) {
+		if value := text(event[member]); Printable(value, 64) {
 			return &value
 		}
 	}

@@ -1,15 +1,14 @@
 {
   "schema": "faro.work-type.v1",
   "name": "research",
-  "version": 1,
-  "summary": "Read-only research over 0, 1 or several repos (by repo count) or the web → vault (F-6).",
+  "version": 2,
+  "summary": "Read-only, offline research over 0, 1 or several repos (by repo count) → vault (F-6).",
   "intake": {
     "acceptance_min": 1,
-    "options_allowed": ["web"],
+    "options_allowed": [],
     "aliases": [
       {"name": "research.repo", "repos": "one"},
-      {"name": "research.multi", "repos": "many"},
-      {"name": "research.web", "repos": "zero", "implies_options": ["web"]}
+      {"name": "research.multi", "repos": "many"}
     ]
   },
   "workspace": {"zero": "dir", "one": "ro-main", "many": "ro-main-set"},
@@ -20,7 +19,7 @@
       "id": "execute",
       "kind": "execute",
       "permissions": ["ro"],
-      "task_may_add": ["web"],
+      "task_may_add": [],
       "role": "dev",
       "role_override": true,
       "resource_profile": "agent",

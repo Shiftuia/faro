@@ -1,4 +1,4 @@
-package claude
+package claudecli
 
 import (
 	"math/big"
@@ -16,10 +16,10 @@ const (
 	maxCostPlaces   = 40
 )
 
-// startingCost is what a session had cost before a process, nil when that is
+// StartingCost is what a session had cost before a process, nil when that is
 // unknown. A session that starts has cost nothing; one that is resumed stands at
 // the total the job carries.
-func startingCost(session contract.AgentSpecSession, fresh bool) *big.Rat {
+func StartingCost(session contract.AgentSpecSession, fresh bool) *big.Rat {
 	if fresh {
 		return new(big.Rat)
 	}
@@ -32,11 +32,11 @@ func startingCost(session contract.AgentSpecSession, fresh bool) *big.Rat {
 	return nil
 }
 
-// charge reads the cumulative cost the CLI reported for a session and returns it
+// Charge reads the cumulative cost the CLI reported for a session and returns it
 // with what the process added to it. Both are nil for a total that cannot be
 // read. The change alone is nil when the start is unknown or the total went down:
 // the reader of the records adds the changes up, so none may be a guess.
-func charge(before *big.Rat, literal string) (total, change *contract.Decimal) {
+func Charge(before *big.Rat, literal string) (total, change *contract.Decimal) {
 	now, ok := amount(literal)
 	if !ok {
 		return nil, nil

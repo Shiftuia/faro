@@ -118,6 +118,12 @@ func (h *handling) drainOnce(ctx context.Context) (bool, error) {
 	if !quiet {
 		return false, nil
 	}
+	// A quiet unit outlives the daemon generation that ran its payload, which
+	// would otherwise have closed an isolated agent's container itself: this
+	// drain closes it instead, before quiescence lets capacity go.
+	if err := h.w.closeStaleContainer(ctx, job); err != nil {
+		return false, err
+	}
 	if !now.run.Quiesced {
 		if err := h.reportQuiesced(ctx); err != nil {
 			return false, err
@@ -189,6 +195,15 @@ func (h *handling) halt(ctx context.Context, job contract.Job, status unitStatus
 		return
 	}
 	h.stopUnit(ctx, job)
+}
+
+// closeStaleContainer removes an agent job's container once its unit is
+// confirmed quiet, for an AgentRuntime that isolates it, a no-op otherwise.
+func (w *Worker) closeStaleContainer(ctx context.Context, job contract.Job) error {
+	if w.deps.AgentRuntime == nil || job.Spec.Agent == nil {
+		return nil
+	}
+	return w.deps.AgentRuntime.Close(ctx, job)
 }
 
 // stopUnit reports whether the service manager accepted a stop of the unit.

@@ -52,7 +52,9 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 | `store`, `db` | the only SQLite access; goose migration, sqlc queries, generated `store/internal/sqlcgen` |
 | `engine`, `dispatch`, `api` | the single writer loop; outbox dispatch; the `/v1` write handlers |
 | `broker`, `adapters/hostres` | the resource broker port with `none`, and the hostres adapter |
-| `adapters/claude` | the Claude CLI runner behind the worker's process port |
+| `internal/claudecli` | the Claude CLI's wire protocol (argv, stream, watchdogs, cost), shared by every runner that carries its turns (ADR 0025) |
+| `adapters/claude` | the Claude CLI runner behind the worker's process port, over `internal/claudecli` |
+| `adapters/podman` | the worker's AgentRuntime port: one rootless container per agent run, `internal/claudecli` for its turns, and the trusted model proxy |
 | `worker` | stage runs on the host: prepare (repo checkout included), start, recover, stop, collect, `Exec` |
 | `cli` | HTTP client for reads and task create. Each read sends one GET. |
 | `cmd/faro` | `worker exec`, the client, and the daemon: process lock, config checks, `config.applied`, listeners, peer auth; refuses brokers other than `none` until the host ports exist |

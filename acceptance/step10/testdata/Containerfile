@@ -1,0 +1,5 @@
+ARG BASE
+FROM ${BASE}
+COPY --chmod=0755 probe /usr/local/bin/claude
+ENTRYPOINT ["/usr/bin/tini", "-g", "--"]
+CMD ["/bin/sleep", "infinity"]

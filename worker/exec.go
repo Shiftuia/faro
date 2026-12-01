@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -54,7 +55,36 @@ func (w *Worker) Exec(ctx context.Context, runDir string) error {
 	if err := w.enterPayload(runDir); err != nil {
 		return err
 	}
-	return w.turns(ctx, adapter.Output(job), invocation, contract.Invocation{N: 1, Kind: kind})
+	runner, closeContainer := w.turnRunner(job)
+	if closeContainer != nil {
+		defer func() {
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), containerCloseTimeout)
+			defer cancel()
+			if err := closeContainer(cctx); err != nil {
+				slog.WarnContext(ctx, "worker_container_close_failed", "stage_run_id", string(job.StageRunID), "error", err.Error())
+			}
+		}()
+	}
+	return w.turns(ctx, runner, adapter.Output(job), invocation, contract.Invocation{N: 1, Kind: kind})
+}
+
+// containerCloseTimeout bounds how long ending a run's container may take once
+// its turns are over, whatever the run's own context allowed.
+const containerCloseTimeout = 30 * time.Second
+
+// turnRunnerPort is what turns needs to run one CLI process.
+type turnRunnerPort interface {
+	Run(ctx context.Context, invocation Invocation) (InvocationResult, error)
+}
+
+// turnRunner is the port that runs the job's CLI processes, and, for an agent
+// job the AgentRuntime isolates, what ends its container once they are over.
+// A deliver job always runs directly through Process.
+func (w *Worker) turnRunner(job contract.Job) (turnRunnerPort, func(context.Context) error) {
+	if job.Spec.Agent == nil || w.deps.AgentRuntime == nil {
+		return w.deps.Process, nil
+	}
+	return w.deps.AgentRuntime, func(ctx context.Context) error { return w.deps.AgentRuntime.Close(ctx, job) }
 }
 
 func (w *Worker) runner() string {
@@ -69,6 +99,7 @@ func (w *Worker) runner() string {
 // contract, and the exit record.
 func (w *Worker) turns(
 	ctx context.Context,
+	runner turnRunnerPort,
 	output contract.OutputContract,
 	invocation Invocation,
 	record contract.Invocation,
@@ -85,7 +116,7 @@ func (w *Worker) turns(
 		}
 		invocation.Stdout, invocation.Stderr = files.stdout, files.stderr
 		record.StartedAt = w.timestamp()
-		got, err := w.deps.Process.Run(ctx, invocation)
+		got, err := runner.Run(ctx, invocation)
 		if err != nil {
 			// A stream that could not be kept leaves no evidence to conclude from,
 			// whatever the runner made of it.
@@ -111,6 +142,16 @@ func (w *Worker) turns(
 			return err
 		}
 		out.add(record, got)
+		// A container's own read-only mount is the enforcement; this is the
+		// isolated run's own evidence that it held, checked before any candidate
+		// result, schema-valid or not, is let stand. A job this worker never
+		// snapshotted at Prepare has nothing to check.
+		if clean, err := w.checkoutClean(job); err != nil {
+			return err
+		} else if !clean {
+			out.Failure, out.Interrupted = failure(contract.FailureClassPermissionViolation, "checkout", nil), false
+			return writeJSON(filepath.Join(runDir, exitFile), out)
+		}
 		if ctx.Err() != nil && got.Result == nil && got.Failure == nil {
 			// The payload is being stopped and the process came to nothing: its usage
 			// is kept, and the run ends as one whose payload vanished would.

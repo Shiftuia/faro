@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/internal/claudecli"
 )
 
 const transcriptExt = ".jsonl"
@@ -27,7 +28,7 @@ func transcriptPath(home, workspace, session string) string {
 // job's account and workspace, is ever opened. session is empty when none was.
 func (r *Runner) Transcript(job contract.Job, ref contract.TranscriptRef, session string) *contract.TranscriptRef {
 	agent := job.Spec.Agent
-	if agent == nil || session == "" || !safeHandle(session) {
+	if agent == nil || session == "" || !claudecli.SafeHandle(session) {
 		return nil
 	}
 	path := string(ref.Path)
@@ -57,7 +58,7 @@ func fileSize(path string) int64 {
 // that can be read beneath home, or one that shrank, whose offsets would mean
 // nothing. The file is never copied.
 func transcriptRef(home, path string, before int64) *contract.TranscriptRef {
-	if !printable(path, 4096) {
+	if !claudecli.Printable(path, 4096) {
 		return nil
 	}
 	rel, err := filepath.Rel(home, path)

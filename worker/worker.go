@@ -196,6 +196,25 @@ type TranscriptKeeper interface {
 	Transcript(job contract.Job, ref contract.TranscriptRef, session string) *contract.TranscriptRef
 }
 
+// AgentRuntime isolates every turn of an agent stage run inside its own
+// container (ADR 0026). When set it replaces Process for the run's turns,
+// never for a deliver job: Process still names the host process that entered
+// the payload, and must never be reached for a job an AgentRuntime isolates.
+// Run creates and verifies the run's container, under the granted lease, on
+// its first call for the run and reuses it for a repair; a retry gets a
+// fresh run id and so a fresh container. Close ends and removes the run's
+// container, safe to call even when Run was never invoked for it.
+// Sweep clears every container a current or an earlier daemon generation left
+// whose owner reports it not alive, preserving everything else.
+type AgentRuntime interface {
+	Run(ctx context.Context, invocation Invocation) (InvocationResult, error)
+	Close(ctx context.Context, job contract.Job) error
+	// Sweep lists every container this runtime labelled and asks owned whether
+	// each one's run is still alive: false removes it, an error aborts the sweep
+	// without removing anything an earlier iteration did not already remove.
+	Sweep(ctx context.Context, owned func(ctx context.Context, run contract.UUID) (bool, error)) error
+}
+
 // Dependencies are the ports of a worker and its settings. All ports are
 // required but Runner and Rules, and Exec uses only those two, Process and Now.
 type Dependencies struct {
@@ -203,6 +222,9 @@ type Dependencies struct {
 	Systemd  Systemd
 	Launcher broker.Launcher
 	Process  Process
+	// AgentRuntime isolates an agent stage's turns inside a container; nil runs
+	// them directly through Process, as a deliver job always does.
+	AgentRuntime AgentRuntime
 	// Instructions resolves the pinned role and stage text of an agent job.
 	Instructions func(ctx context.Context, job contract.Job) (role, stage string, err error)
 	// Checkout puts the job's repo checkout, at the commits Prepare pinned, at its

@@ -27,7 +27,6 @@ const repoRoot = "../.."
 var (
 	contractsDir = filepath.Join(repoRoot, "contracts")
 	examplesDir  = filepath.Join(contractsDir, "examples")
-	workTypesDir = filepath.Join(repoRoot, "config", "work-types")
 )
 
 // t0 is the first input time of every world. Scenario times are offsets from it.
@@ -193,11 +192,13 @@ func schemaEnum(t *testing.T, file string, path ...string) []string {
 	return out
 }
 
+const researchFixture = "../internal/fixtures/research-v1.json"
+
 func researchBytes(t *testing.T) []byte {
-	return readFile(t, filepath.Join(workTypesDir, "research.json"))
+	return readFile(t, researchFixture)
 }
 
-// loadResearch loads config/work-types/research.json through the loader.
+// loadResearch exercises the pinned version 1 declaration through the loader.
 func loadResearch(t *testing.T) worktype.Declaration {
 	t.Helper()
 	decls, err := worktype.Load(map[string][]byte{"research.json": researchBytes(t)})

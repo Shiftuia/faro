@@ -1,4 +1,4 @@
-package claude
+package claudecli
 
 import (
 	"bytes"
@@ -16,16 +16,14 @@ import (
 	"github.com/Shiftuia/faro/worker"
 )
 
-const (
-	// maxLineBytes bounds the line that is held to be read as one event: what the
-	// strict decoder takes, so a longer one is no event.
-	maxLineBytes = decode.DefaultMaxMessageBytes
-)
+// maxLineBytes bounds the line that is held to be read as one event: what the
+// strict decoder takes, so a longer one is no event.
+const maxLineBytes = decode.DefaultMaxMessageBytes
 
-// stream takes the CLI's standard output as it arrives: it hands the bytes on as
-// they are, then reads each complete line as one event, and tells the watchdogs
-// when the process last said something.
-type stream struct {
+// Stream takes the CLI's standard output as it arrives: it hands the bytes on
+// as they are, then reads each complete line as one event, and tells the
+// watchdogs when the process last said something.
+type Stream struct {
 	// activity holds a token after an event that moves a deadline.
 	activity chan struct{}
 	// keep takes every byte before it is read.
@@ -36,7 +34,7 @@ type stream struct {
 	// the caller's again once the process has been waited for.
 	line    []byte
 	tooLong bool
-	reading reading
+	reading Reading
 	// began is when the process started, heard when its last typed event arrived
 	// and terminal when its first terminal one did.
 	began    time.Time
@@ -44,22 +42,23 @@ type stream struct {
 	terminal time.Time
 }
 
-func newStream(session string, keep io.Writer) *stream {
-	return &stream{
+// NewStream returns a reader of session's stream, keeping every byte to keep.
+func NewStream(session string, keep io.Writer) *Stream {
+	return &Stream{
 		activity: make(chan struct{}, 1),
 		keep:     keep,
-		reading:  reading{session: session, limits: map[string]window{}, usage: map[string]tokens{}},
+		reading:  Reading{session: session, limits: map[string]window{}, usage: map[string]tokens{}},
 	}
 }
 
-// start sets the clocks of a process that is about to start.
-func (s *stream) start(now time.Time) {
+// Start sets the clocks of a process that is about to start.
+func (s *Stream) Start(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.began, s.heard = now, now
 }
 
-func (s *stream) Write(p []byte) (int, error) {
+func (s *Stream) Write(p []byte) (int, error) {
 	// Bytes that could not be kept are not read either.
 	if n, err := s.keep.Write(p); err != nil {
 		return n, err
@@ -78,9 +77,9 @@ func (s *stream) Write(p []byte) (int, error) {
 	}
 }
 
-// finish reads what the process left without ending its line. Nothing left after
-// a final newline is no line; whitespace is one.
-func (s *stream) finish() {
+// Finish reads what the process left without ending its line. Nothing left
+// after a final newline is no line; whitespace is one.
+func (s *Stream) Finish() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.line) == 0 && !s.tooLong {
@@ -90,7 +89,7 @@ func (s *stream) finish() {
 }
 
 // hold adds to the unfinished line.
-func (s *stream) hold(part []byte) {
+func (s *Stream) hold(part []byte) {
 	if s.tooLong || len(s.line)+len(part) > maxLineBytes {
 		s.tooLong, s.line = true, nil
 		s.reading.malformed = true
@@ -100,7 +99,7 @@ func (s *stream) hold(part []byte) {
 }
 
 // take reads the line held so far, and starts the next.
-func (s *stream) take() {
+func (s *Stream) take() {
 	typed, terminal := s.reading.line(s.line)
 	s.line, s.tooLong = s.line[:0], false
 	if !typed {
@@ -116,15 +115,15 @@ func (s *stream) take() {
 	}
 }
 
-// deadline is when the next watchdog fires, and which: the wall budget, or sooner
-// the silence before the terminal event or the grace after it.
-func (s *stream) deadline(bounds limits) (time.Time, worker.Watchdog) {
+// Deadline is when the next watchdog fires, and which: the wall budget, or
+// sooner the silence before the terminal event or the grace after it.
+func (s *Stream) Deadline(bounds Limits) (time.Time, worker.Watchdog) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	at, cause := s.began.Add(bounds.wall), worker.WatchdogWall
-	next, other := s.heard.Add(bounds.stall), worker.WatchdogStall
+	at, cause := s.began.Add(bounds.Wall), worker.WatchdogWall
+	next, other := s.heard.Add(bounds.Stall), worker.WatchdogStall
 	if !s.terminal.IsZero() {
-		next, other = s.terminal.Add(bounds.exitGrace), worker.WatchdogExitGrace
+		next, other = s.terminal.Add(bounds.ExitGrace), worker.WatchdogExitGrace
 	}
 	if next.Before(at) {
 		return next, other
@@ -132,10 +131,22 @@ func (s *stream) deadline(bounds limits) (time.Time, worker.Watchdog) {
 	return at, cause
 }
 
-// reading is what the events of one process said. Only typed members count: no
+// Activity is a token after every event that moves a deadline, for
+// Supervise's own wait loop.
+func (s *Stream) Activity() <-chan struct{} { return s.activity }
+
+// Reading is this stream's reading of the process's events, once it has
+// ended.
+func (s *Stream) Reading() *Reading {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return &s.reading
+}
+
+// Reading is what the events of one process said. Only typed members count: no
 // text of the CLI or its model decides anything. A line that is refused adds
 // nothing but the mark it leaves.
-type reading struct {
+type Reading struct {
 	session string
 	// malformed marks a stream with a line that is no event, and foreign one with
 	// an event of another session. Neither is ever read as a success.
@@ -161,11 +172,14 @@ type window struct {
 }
 
 // line reads one line. typed reports an event of the protocol, which shows the
-// process is alive, and terminal that it is the one that ends the turn.
-func (r *reading) line(raw []byte) (typed, terminal bool) {
-	// A blank line is a line like any other: the decoder refuses it.
-	// The strict decoder refuses the line before anything, the type included, is
-	// believed; what it refuses leaves only the mark.
+// process is alive, and terminal that it is the one that ends the turn. A
+// line is read at all only once the module's one strict decoder (K-68) has
+// accepted it whole: no non-JSON whitespace (plain ASCII JSON whitespace
+// around it aside), no lone surrogate escape, no duplicate member at any
+// depth, no overlong number, nothing but valid UTF-8. A blank line is a line
+// like any other: the decoder refuses it, and what it refuses leaves only
+// the mark, never a success read around it.
+func (r *Reading) line(raw []byte) (typed, terminal bool) {
 	if _, err := decode.Object(raw); err != nil {
 		r.malformed = true
 		return false, false
@@ -200,7 +214,7 @@ func (r *reading) line(raw []byte) (typed, terminal bool) {
 	return true, false
 }
 
-func (r *reading) rateLimit(info map[string]json.RawMessage) {
+func (r *Reading) rateLimit(info map[string]json.RawMessage) {
 	name := text(info["rateLimitType"])
 	if name == "" {
 		return
@@ -220,11 +234,22 @@ func (r *reading) rateLimit(info map[string]json.RawMessage) {
 	r.warned = append(r.warned, warning)
 }
 
-func (r *reading) warnings() []worker.Warning { return r.warned }
+// Warnings are the usage windows the stream warned about, in the order it
+// first did.
+func (r *Reading) Warnings() []worker.Warning { return r.warned }
+
+// Confirmed reports that an event named the session this reading was built
+// for: the CLI showed that it ran it.
+func (r *Reading) Confirmed() bool { return r.confirmed }
+
+// HasTerminalEvent reports that the stream carried at least one event shaped
+// like this session's terminal one, whether or not it is the one TerminalEvent
+// accepts as deciding the turn.
+func (r *Reading) HasTerminalEvent() bool { return len(r.results) > 0 }
 
 // message takes the usage of an assistant message. One message arrives in several
 // events, each with what it has used so far.
-func (r *reading) message(message map[string]json.RawMessage) {
+func (r *Reading) message(message map[string]json.RawMessage) {
 	if model := text(message["model"]); model != "<synthetic>" {
 		r.reportModel(model)
 	}
@@ -237,13 +262,14 @@ func (r *reading) message(message map[string]json.RawMessage) {
 }
 
 // reportModel keeps the first model the stream names that a record can hold.
-func (r *reading) reportModel(model string) {
-	if r.model == "" && printable(model, 64) && !strings.Contains(model, " ") {
+func (r *Reading) reportModel(model string) {
+	if r.model == "" && Printable(model, 64) && !strings.Contains(model, " ") {
 		r.model = model
 	}
 }
 
-func (r *reading) modelKey() *contract.Key {
+// ModelKey is the first model the stream reported, nil when it named none.
+func (r *Reading) ModelKey() *contract.Key {
 	if r.model == "" {
 		return nil
 	}
@@ -253,7 +279,7 @@ func (r *reading) modelKey() *contract.Key {
 
 // terminalEvent is the event that decides how the turn ended: the only one of a
 // stream in which every session named was this one.
-func (r *reading) terminalEvent() (map[string]json.RawMessage, bool) {
+func (r *Reading) terminalEvent() (map[string]json.RawMessage, bool) {
 	if len(r.results) != 1 || r.foreign {
 		return nil, false
 	}
@@ -338,12 +364,12 @@ func (t tokens) usage(partial bool) contract.Usage {
 	}
 }
 
-// accounting is the usage of the process, and the cumulative cost its terminal
+// Accounting is the usage of the process, and the cumulative cost its terminal
 // event reports for the session, empty without one. The terminal event states the
 // turn's usage; without it the messages seen so far are summed and the sum is
 // marked partial. This session's one terminal event is evidence of what was spent
 // even in a stream that decides nothing.
-func (r *reading) accounting() (contract.Usage, string) {
+func (r *Reading) Accounting() (contract.Usage, string) {
 	var total string
 	if len(r.results) == 1 {
 		event := r.results[0]
@@ -379,8 +405,8 @@ func text(raw json.RawMessage) string {
 
 func absent(raw json.RawMessage) bool { return len(raw) == 0 || string(raw) == "null" }
 
-// printable reports a string of 1 to limit bytes without control characters.
-func printable(s string, limit int) bool {
+// Printable reports a string of 1 to limit bytes without control characters.
+func Printable(s string, limit int) bool {
 	return s != "" && len(s) <= limit && utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool {
 		return r < ' ' || (r >= 0x7f && r <= 0x9f)
 	})

@@ -57,7 +57,7 @@ func newWriterLab(t *testing.T, f fakeCLI, autoDefault bool) *writerLab {
 	must(t, err)
 	must(t, store.MigrateUp(t.Context(), b.db))
 
-	declaration := parseObject(t, read(t, "../../config/work-types/research.json"))
+	declaration := parseObject(t, read(t, "../internal/fixtures/research-v1.json"))
 	declaration["decision_auto_default"] = autoDefault
 	raw := encode(t, declaration)
 	decls, err := worktype.Load(map[string][]byte{"research.json": raw})
@@ -382,7 +382,7 @@ func testStageValidationPolicy(t *testing.T, faro string) {
 				payload := exec.CommandContext(ctx, faro, "worker", "exec", runDir)
 				output, err := payload.CombinedOutput()
 				if err != nil {
-					return fmt.Errorf("production payload: %w\n%s", err, output)
+					return fmt.Errorf("fixture payload: %w\n%s", err, output)
 				}
 				return nil
 			}}

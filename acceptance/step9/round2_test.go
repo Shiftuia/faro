@@ -28,13 +28,13 @@ func testRoundTwo(t *testing.T) {
 	t.Run("cost-uncommitted-turn", testCostUncommittedTurn)
 	t.Run("cost-repair-in-memory", testRepairCostInMemory)
 	t.Run("transcript-at-collection", testTranscriptAtCollection)
-	t.Run("production-payload", func(t *testing.T) {
+	t.Run("payload-process", func(t *testing.T) {
 		faro := filepath.Join(t.TempDir(), "faro")
 		build := exec.CommandContext(t.Context(), "go", "build", "-o", faro, "./cmd/faro")
 		build.Dir = "../.."
 		out, err := build.CombinedOutput()
 		if err != nil {
-			t.Fatalf("build the production payload: %v\n%s", err, out)
+			t.Fatalf("build the fixture payload: %v\n%s", err, out)
 		}
 		t.Run("killed-capture", func(t *testing.T) { testKilledCapture(t, faro) })
 		t.Run("stage-validation-policy", func(t *testing.T) { testStageValidationPolicy(t, faro) })

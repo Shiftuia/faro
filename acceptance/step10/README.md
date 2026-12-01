@@ -1,0 +1,33 @@
+# Step 10 rootless container acceptance
+
+Run `go test -count=1 -v ./acceptance/step10` on Linux. The ordinary suite uses a fake Podman executable, a quiet systemd seam, a real writer with a local broker, local Git repositories and a Unix proxy with an in-memory upstream.
+
+| Criterion | Tests and expected behavior |
+|---|---|
+| AC-1 | `TestContainerLaunchAndRepair` verifies one fresh container for both invocations, a resumed repair and result evidence. `TestContainerRetryStartsFresh` checks the retry uses its own run identity. |
+| AC-2 | `TestContainerLaunchAndRepair` checks attached launch, the isolation flags, a digest pin, bounded tmpfs, the mount allowlist, both identity labels and forced removal before launch. |
+| AC-3 | `TestContainerRefusesUnverifiedIsolation` rejects rootful or unknown runtime facts, an unpinned image, a missing proxy socket, failed cleanup and a misplaced container before running the agent. |
+| AC-4 | `TestStartupSweepsOrphanContainers` clears labelled orphans from current and prior daemons. `TestStartupRefusesUnverifiedContainerOwnership` preserves containers when the ownership lookup fails. |
+| AC-5 | `TestIndependentPinnedCheckout` reads the pin with the source clone absent and checks that its worktree registrations stayed unchanged. `TestReadOnlyCheckoutMutationSettlesPermissionViolation` verifies the committed failure and gate even when the agent returned a valid result (FR-58). |
+| AC-6 | `TestResearchDeclaresNoWeb` checks the declaration. `TestResearchIntakeRefusesWeb` applies it over a stored v1 declaration and verifies both typed refusals at the write API. |
+| AC-7 | `TestModelProxyAllowlist` exchanges bytes with model and OAuth tunnels over Unix and verifies denied requests never reach the upstream dialer. |
+| AC-8 | `TestRealprocContainerLeaseAndIsolation` checks the actual lease unit, init, monitor and probe PIDs, kernel confinement and hidden host paths. |
+| AC-9 | `TestRealprocContainerStopsWithinFiveSeconds` cancels a live task, verifies the unit is empty in under five seconds and observes broker settlement. |
+| AC-10 | `TestRealprocOOMSettlesWithoutSwap` checks a kernel OOM counter, zero lease swap and the committed failed run with settled capacity. |
+
+The ordinary suite overlays only its test binding once the Podman adapter exists. `TestStep10PodmanFixture` checks that the fake executable starts and reports facts without using host Podman. Earlier tests that exercise the web alias or the v1 hash load a frozen declaration.
+
+The [Step 10 round 2 brief](../../docs/status.md#next) lists the added regressions.
+
+## Live Linux gate
+
+Step 10b owns the production composition and the original AC-8 through AC-10 below.
+
+Run `go test -count=1 -tags realproc -run TestRealproc ./acceptance/step10` on the H5 host under a dedicated disposable user with its own Podman storage, hostres credential and no agent CLIs. The suite uses real user systemd, a cgroup-v2 hostres service and the production Faro binary. It creates its own config, Git repositories, Unix sockets and database. Provide these environment settings.
+
+- `FARO_REALPROC=1` enables the host workload.
+- `FARO_REALPROC_BROKER_SOCKET` points to the real hostres Unix socket. `FARO_REALPROC_BROKER_CREDENTIAL_FILE` points to the dedicated Faro tenant credential. The fixture passes the path to Faro.
+- `FARO_REALPROC_BROKER_VERSION` is the installed release, such as `v0.8.0`.
+- `FARO_REALPROC_IMAGE` names the locally provisioned synthetic probe image by digest. Build the static probe from [its source](testdata/probe/main.go) with `CGO_ENABLED=0` and provision it using [the Containerfile](testdata/Containerfile) with the digest-pinned Linux runtime base, which provides `/usr/bin/tini`, a shell and `/bin/sleep`. The probe replaces the runner executable inside the image and uses synthetic inputs. Use this image only under the disposable account.
+
+The OOM case uses the light profile and verifies placement, a 768 MiB memory maximum and zero swap before arming a bounded allocation. A pre-v0.8 lease that permits swap skips this case. On v0.8.0 and later the swap cap is required. All other live checks remain required on either version.

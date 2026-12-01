@@ -282,7 +282,7 @@ func TestDaemonCompositionRestartsAfterSIGTERM(t *testing.T) {
 func daemonLab(t *testing.T) (*lab, *restartSystemd, func(), contract.UUID) {
 	t.Helper()
 	b := newLab(t, "hostres")
-	b.pin(map[string][]byte{"research.json": read(t, "../../config/work-types/research.json")})
+	b.pin(map[string][]byte{"research.json": read(t, "../../acceptance/internal/fixtures/research-v1.json")})
 	b.e = engine.New(b.db, b.cfg, revision, time.Now, nil)
 	task := b.intake("production-daemon-entry")
 	systemd := &restartSystemd{unitFake: b.units}

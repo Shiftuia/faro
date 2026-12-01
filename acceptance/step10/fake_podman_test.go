@@ -1,0 +1,359 @@
+package step10_test
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+const fakeDirEnv = "FARO_STEP10_FAKE_PODMAN_DIR"
+
+var errNoContainer = errors.New("no such container")
+
+type fakePodman struct {
+	root, executable string
+}
+
+func newFakePodman(t *testing.T) fakePodman {
+	t.Helper()
+	root := shortDir(t)
+	executable := filepath.Join(root, "podman")
+	binary, err := os.Executable()
+	must(t, err)
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
+	wrapper := "#!/bin/sh\n" + fakeDirEnv + "=" + quote(root) +
+		" exec " + quote(binary) + " -test.run=TestStep10PodmanFixture -- \"$@\"\n"
+	must(t, os.WriteFile(executable, []byte(wrapper), 0700))
+
+	// A missing or misconfigured fake cannot resolve a real host agent or runtime.
+	t.Setenv("PATH", root)
+	f := fakePodman{root: root, executable: executable}
+	f.put(t, "inventory", "[]")
+	f.put(t, "info", `{"host":{"security":{"rootless":true},"ociRuntime":{"name":"crun"},"cgroupVersion":"v2"}}`)
+	return f
+}
+
+func (f fakePodman) put(t *testing.T, name, content string) {
+	t.Helper()
+	must(t, os.WriteFile(filepath.Join(f.root, name), []byte(content), 0600))
+}
+
+func (f fakePodman) calls(t *testing.T) [][]string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(f.root, "calls"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	must(t, err)
+	if len(raw) == 0 {
+		return nil
+	}
+	var out [][]string
+	for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
+		var args []string
+		must(t, json.Unmarshal([]byte(line), &args))
+		out = append(out, args)
+	}
+	return out
+}
+
+func TestStep10PodmanFixture(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux container command fixture")
+	}
+	at := slices.Index(os.Args, "--")
+	root := os.Getenv(fakeDirEnv)
+	if at < 0 || root == "" {
+		f := newFakePodman(t)
+		cmd := exec.CommandContext(withTimeout(t), f.executable, "info", "--format", "json")
+		out, err := cmd.Output()
+		must(t, err)
+		if !json.Valid(out) || len(f.calls(t)) != 1 {
+			t.Fatalf("fake executable did not record its info call and return JSON: %q", out)
+		}
+		run := func(args ...string) error {
+			return exec.CommandContext(withTimeout(t), f.executable, args...).Run()
+		}
+		if err := run("rm", "-f", "absent"); err == nil {
+			t.Fatal("fake removed an absent container without --ignore")
+		}
+		must(t, run("rm", "-f", "--ignore", "absent"))
+		f.put(t, "running", "present")
+		must(t, run("rm", "-f", "present"))
+		if err := run("rm", "-f", "present"); err == nil {
+			t.Fatal("fake still has the removed container")
+		}
+		return
+	}
+	args := os.Args[at+1:]
+	if err := fakePodmanCall(root, args); err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		if errors.Is(err, errNoContainer) {
+			os.Exit(1)
+		}
+		os.Exit(125)
+	}
+	os.Exit(0)
+}
+
+func fakePodmanCall(root string, args []string) error {
+	log, err := os.OpenFile(filepath.Join(root, "calls"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	encodeErr := json.NewEncoder(log).Encode(args)
+	if err := log.Close(); err != nil {
+		return err
+	}
+	if encodeErr != nil {
+		return encodeErr
+	}
+	if len(args) == 0 {
+		return fmt.Errorf("fixture called without a command")
+	}
+	verb := args[0]
+	if verb == "container" && len(args) > 1 {
+		verb, args = args[1], args[1:]
+	}
+	switch verb {
+	case "info":
+		return fakeOutput(root, "info")
+	case "ps", "list":
+		if !slices.Contains(args, "--all") && !slices.Contains(args, "-a") {
+			_, err := fmt.Fprintln(os.Stdout, "[]")
+			return err
+		}
+		return fakeOutput(root, "inventory")
+	case "inspect":
+		return inspectFakeContainer(root, args[len(args)-1])
+	case "rm", "stop", "kill":
+		return removeFakeContainer(root, args)
+	case "run", "create", "start":
+		return startFakeContainer(root, verb, args)
+	case "exec":
+		return fakeAgentTurn(root, args)
+	case "version", "--version":
+		_, err := fmt.Fprintln(os.Stdout, "podman version 5.7.0")
+		return err
+	default:
+		return fmt.Errorf("unexpected fake Podman command %q", verb)
+	}
+}
+
+func inspectFakeContainer(root, target string) error {
+	inventory, err := fakeListings(root, "inspect-inventory")
+	if os.IsNotExist(err) {
+		inventory, err = fakeListings(root, "inventory")
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range inventory {
+		if entry.ID == target || slices.Contains(entry.Names, target) {
+			return json.NewEncoder(os.Stdout).Encode([]containerInspection{inspectListing(entry)})
+		}
+	}
+	if running, err := os.ReadFile(filepath.Join(root, "running")); err != nil || !matchesFakeContainer(string(running), target) {
+		return errNoContainer
+	}
+	if _, err := os.Stat(filepath.Join(root, "inspection")); err == nil {
+		return fakeOutput(root, "inspection")
+	}
+	return fakeOutput(root, "created-inspection")
+}
+
+func fakeListings(root, file string) ([]listing, error) {
+	raw, err := os.ReadFile(filepath.Join(root, file))
+	if err != nil {
+		return nil, err
+	}
+	var listed []listing
+	err = json.Unmarshal(raw, &listed)
+	return listed, err
+}
+
+func removeFakeContainer(root string, args []string) error {
+	if _, err := os.Stat(filepath.Join(root, "refuse-rm")); err == nil {
+		return fmt.Errorf("fixture refused to remove container")
+	}
+	target := args[len(args)-1]
+	for _, file := range []string{"running", "created"} {
+		path := filepath.Join(root, file)
+		if name, err := os.ReadFile(path); err == nil && matchesFakeContainer(string(name), target) {
+			return os.Remove(path)
+		}
+	}
+	listed, err := fakeListings(root, "inventory")
+	if err != nil {
+		return err
+	}
+	kept := slices.DeleteFunc(listed, func(entry listing) bool {
+		return entry.ID == target || slices.Contains(entry.Names, target)
+	})
+	if len(kept) < len(listed) {
+		raw, err := json.Marshal(kept)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(root, "inventory"), raw, 0600)
+	}
+	if slices.Contains(args, "--ignore") || option(args, "--ignore") == "true" {
+		return nil
+	}
+	return errNoContainer
+}
+
+func startFakeContainer(root, verb string, args []string) error {
+	name := option(args, "--name")
+	if verb == "start" {
+		if _, err := os.Stat(filepath.Join(root, "refuse-start")); err == nil {
+			return errors.New("fixture refused attached start")
+		}
+		created, err := os.ReadFile(filepath.Join(root, "created"))
+		if err != nil || !matchesFakeContainer(string(created), args[len(args)-1]) {
+			return errNoContainer
+		}
+		name = string(created)
+		if err := os.Remove(filepath.Join(root, "created")); err != nil {
+			return err
+		}
+	} else if err := writeFakeInspection(root, name, args); err != nil {
+		return err
+	}
+	if verb == "create" {
+		if err := os.WriteFile(filepath.Join(root, "created"), []byte(name), 0600); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintln(os.Stdout, fakeContainerID(name))
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(root, "running"), []byte(name), 0600); err != nil {
+		return err
+	}
+	if slices.Contains(args, "--detach") || slices.Contains(args, "-d") ||
+		(verb == "start" && !slices.Contains(args, "--attach") && !slices.Contains(args, "-a")) {
+		_, err := fmt.Fprintln(os.Stdout, name)
+		return err
+	}
+	timeout := time.NewTimer(10 * time.Second)
+	defer timeout.Stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-timeout.C:
+			return fmt.Errorf("fixture container was never reaped")
+		case <-tick.C:
+			if _, err := os.Stat(filepath.Join(root, "running")); os.IsNotExist(err) {
+				return nil
+			}
+		}
+	}
+}
+
+func fakeAgentTurn(root string, args []string) error {
+	name, err := os.ReadFile(filepath.Join(root, "running"))
+	if err != nil || len(name) == 0 || !slices.ContainsFunc(args, func(arg string) bool {
+		return matchesFakeContainer(string(name), arg)
+	}) {
+		return fmt.Errorf("agent turn did not target the live fixture container")
+	}
+	if _, err := os.Stat(filepath.Join(root, "mutation")); err == nil {
+		if err := fakeMutate(root); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(root, "mutation-applied"), nil, 0600); err != nil {
+			return err
+		}
+	}
+	turn := "turn-" + strconv.FormatBool(option(args, "--resume") != "")
+	stream, err := os.Open(filepath.Join(root, turn))
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(os.Stdout, stream)
+	if err := errors.Join(copyErr, stream.Close()); err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(root, "stderr")); err == nil {
+		body, err := os.ReadFile(filepath.Join(root, "stderr"))
+		if err != nil {
+			return err
+		}
+		if _, err = os.Stderr.Write(body); err != nil {
+			return err
+		}
+	}
+	if action, err := os.ReadFile(filepath.Join(root, "hold-turn")); err == nil {
+		delay, err := time.ParseDuration(string(action))
+		if err != nil {
+			return err
+		}
+		time.Sleep(delay)
+	}
+	if status, err := os.ReadFile(filepath.Join(root, "exit-code")); err == nil {
+		code, err := strconv.Atoi(string(status))
+		if err != nil {
+			return err
+		}
+		os.Exit(code)
+	}
+	return nil
+}
+
+func matchesFakeContainer(name, target string) bool {
+	return target == name || target == fakeContainerID(name)
+}
+
+func fakeContainerID(name string) string {
+	hex := strings.TrimPrefix(name, "faro-")
+	return hex + hex
+}
+
+func writeFakeInspection(root, name string, args []string) error {
+	entry := listing{ID: fakeContainerID(name), Names: []string{name}, Labels: map[string]string{}}
+	for _, flag := range []string{"--label", "-l"} {
+		for _, value := range values(args, flag) {
+			key, value, _ := strings.Cut(value, "=")
+			entry.Labels[key] = value
+		}
+	}
+	inspected := inspectListing(entry)
+	inspected.State.Pid, inspected.State.Running = 4242, true
+	raw, err := json.Marshal([]containerInspection{inspected})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(root, "created-inspection"), raw, 0600)
+}
+
+func fakeOutput(root, name string) error {
+	raw, err := os.ReadFile(filepath.Join(root, name))
+	if err != nil {
+		return err
+	}
+	_, err = os.Stdout.Write(raw)
+	return err
+}
+
+func option(argv []string, key string) string {
+	for i, arg := range argv {
+		if arg == key && i+1 < len(argv) {
+			return argv[i+1]
+		}
+		if value, ok := strings.CutPrefix(arg, key+"="); ok {
+			return value
+		}
+	}
+	return ""
+}
