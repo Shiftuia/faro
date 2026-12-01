@@ -39,8 +39,13 @@ func (e *Engine) BrokerCursor(ctx context.Context, hostID string) (broker.Cursor
 	}, true, nil
 }
 
-// InitBrokerCursor creates the cursor row of a host seen for the first time.
-func (e *Engine) InitBrokerCursor(ctx context.Context, hostID string, instance contract.UUID) error {
+// InitBrokerCursor creates the cursor row of a host seen for the first time,
+// seeded at seq (default zero). An existing row is left exactly as it was.
+func (e *Engine) InitBrokerCursor(ctx context.Context, hostID string, instance contract.UUID, seq ...contract.Seq) error {
+	var at contract.Seq
+	if len(seq) > 0 {
+		at = seq[0]
+	}
 	return e.commit(ctx, func(w *writer) error {
 		_, err := w.q.BrokerCursor(ctx, hostID)
 		e.observe()
@@ -48,7 +53,7 @@ func (e *Engine) InitBrokerCursor(ctx context.Context, hostID string, instance c
 			return err
 		}
 		return w.q.InitBrokerCursor(ctx, store.InitBrokerCursorParams{
-			HostID: hostID, InstanceID: string(instance), Now: string(e.timestamp()),
+			HostID: hostID, InstanceID: string(instance), Seq: int64(at), Now: string(e.timestamp()),
 		})
 	})
 }

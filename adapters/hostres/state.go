@@ -21,7 +21,10 @@ type State interface {
 	// OpenHostresRuns are the runs whose recorded lease is still watched.
 	OpenHostresRuns(ctx context.Context) ([]Run, error)
 
-	InitHostresCursor(ctx context.Context, hostID string, instance contract.UUID) error
+	// InitHostresCursor creates the cursor row of a host seen for the first
+	// time, seeded at seq so that its past frames are never imported or
+	// notified. An existing row is left exactly as it was.
+	InitHostresCursor(ctx context.Context, hostID string, instance contract.UUID, seq contract.Seq) error
 	SetHostresIntent(ctx context.Context, change IntentChange) (bool, error)
 	// ObserveHostresLease records one view read in history generation gen.
 	ObserveHostresLease(ctx context.Context, hostID string, runID contract.UUID, gen int, observed Observed) error
@@ -58,8 +61,8 @@ func (s journalState) HostresCursor(ctx context.Context, hostID string) (Cursor,
 	return Cursor{HostID: c.HostID, InstanceID: c.InstanceID, Seq: c.Seq, HistoryGen: c.Generation}, found, err
 }
 
-func (s journalState) InitHostresCursor(ctx context.Context, hostID string, instance contract.UUID) error {
-	return s.InitBrokerCursor(ctx, hostID, instance)
+func (s journalState) InitHostresCursor(ctx context.Context, hostID string, instance contract.UUID, seq contract.Seq) error {
+	return s.InitBrokerCursor(ctx, hostID, instance, seq)
 }
 
 func (s journalState) AdvanceHostresCursor(

@@ -58,6 +58,15 @@ type checkoutRecord struct {
 // contracts are read at them.
 type Pins = map[contract.Key]contract.GitSHA
 
+// RepoRemote is one configured repo's clone path and the remote declared for
+// it (ADR 0030): Prepare fetches this URL directly and clones it when the
+// path holds nothing yet, independent of whatever "origin" the clone's own
+// git config happens to name.
+type RepoRemote struct {
+	ClonePath contract.AbsPath
+	Remote    string
+}
+
 // RepoCheckout returns the Checkout of the read-only workspaces: a detached
 // worktree of a repo's clone at the repo's pin, at the workspace itself for one
 // repo and under it, by repo id, for several. It fetches nothing. timeout bounds
@@ -442,6 +451,19 @@ func (w *Worker) pinRepos(ctx context.Context, job contract.Job) (Pins, error) {
 		return nil, errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))
 	}
 	for _, repo := range job.Repos {
+		// A caller that names no declared remote for this repo (every acceptance
+		// fixture built before ADR 0030) keeps the old behavior exactly: fetch
+		// "origin", the clone's own configured remote, and never provision one
+		// from nothing. The daemon always names one for every configured repo.
+		remote := w.deps.Repos[repo.RepoID].Remote
+		if remote != "" {
+			if err := w.ensureClone(ctx, repo, remote); err != nil {
+				w.dropPins(ctx, job, pins)
+				return nil, err
+			}
+		} else {
+			remote = "origin"
+		}
 		ref := pinNamespace + string(job.StageRunID)
 		// The destination must be absent: a ref already there may be symbolic, and a
 		// fetch into it would move what it points at.
@@ -450,7 +472,7 @@ func (w *Worker) pinRepos(ctx context.Context, job contract.Job) (Pins, error) {
 			return nil, err
 		}
 		pins[repo.RepoID] = ""
-		if err := w.fetch(ctx, repo, "+refs/heads/"+string(repo.MainBranch)+":"+ref); err != nil {
+		if err := w.fetch(ctx, repo, remote, "+refs/heads/"+string(repo.MainBranch)+":"+ref); err != nil {
 			w.dropPins(ctx, job, pins)
 			return nil, err
 		}
@@ -525,10 +547,13 @@ func (w *Worker) reconcilePins(ctx context.Context) {
 	}
 }
 
-// fetch updates one ref of the repo's clone from its origin. Fetches of one clone
-// take turns, as two that move one ref can fail each other; the wait for a turn
-// does not count against the fetch's time limit.
-func (w *Worker) fetch(ctx context.Context, repo contract.JobReposElem, refspec string) error {
+// fetch updates one ref of the repo's clone from its declared remote, fetched
+// directly by URL rather than through whatever "origin" the clone's own git
+// config names (ADR 0030, AC-1): the clone's existing refs and origin stay as
+// they were. Fetches of one clone take turns, as two that move one ref can
+// fail each other; the wait for a turn does not count against the fetch's
+// time limit.
+func (w *Worker) fetch(ctx context.Context, repo contract.JobReposElem, remote, refspec string) error {
 	unlock, err := w.fetchTurn(repo.ClonePath).lock(ctx)
 	if err != nil {
 		return err
@@ -541,13 +566,52 @@ func (w *Worker) fetch(ctx context.Context, repo contract.JobReposElem, refspec 
 		defer cancel()
 	}
 	// An empty refmap keeps the clone's own fetch mappings from moving other refs.
-	_, err = runGit(limited, 0, string(repo.ClonePath),
+	_, err = runGitWithHelper(limited, 0, string(repo.ClonePath), w.deps.GitCredentialHelper,
 		"fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-prune", "--no-prune-tags",
-		"--no-write-fetch-head", "--refmap=", "origin", refspec)
+		"--no-write-fetch-head", "--refmap=", "--", remote, refspec)
 	if err != nil && ctx.Err() == nil && errors.Is(limited.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("%w: repo %s: %w", errFetchTimeout, repo.RepoID, err)
 	}
 	return err
+}
+
+// ensureClone creates repo's configured clone from its declared remote when
+// Prepare finds nothing at its path yet (ADR 0030, AC-2). The clone is staged
+// under a run-unique name and moved into place only once complete, so a crash
+// mid-clone never leaves a half-made directory at the configured path, and a
+// retried Prepare that finds one already there clones nothing again.
+func (w *Worker) ensureClone(ctx context.Context, repo contract.JobReposElem, remote string) error {
+	clone := string(repo.ClonePath)
+	unlock, err := w.fetchTurn(repo.ClonePath).lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	switch _, err := os.Stat(filepath.Join(clone, ".git")); {
+	case err == nil:
+		return nil
+	case !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("worker: repo %s: %w", repo.RepoID, err)
+	}
+	parent := filepath.Dir(clone)
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return fmt.Errorf("worker: repo %s: %w", repo.RepoID, err)
+	}
+	suffix := make([]byte, 8)
+	if _, err := rand.Read(suffix); err != nil {
+		return fmt.Errorf("worker: repo %s: %w", repo.RepoID, err)
+	}
+	staging := clone + "-staging-" + hex.EncodeToString(suffix)
+	if _, err := runGitWithHelper(ctx, w.deps.GitTimeout, parent, w.deps.GitCredentialHelper,
+		"clone", "--quiet", "--origin", "origin", "--branch", string(repo.MainBranch), "--", remote, staging); err != nil {
+		_ = os.RemoveAll(staging)
+		return fmt.Errorf("worker: repo %s: %w", repo.RepoID, err)
+	}
+	if err := os.Rename(staging, clone); err != nil {
+		_ = os.RemoveAll(staging)
+		return fmt.Errorf("worker: repo %s: %w", repo.RepoID, err)
+	}
+	return nil
 }
 
 // pinOf is the repo's pin. A repo without one is refused: nothing else may choose
@@ -575,6 +639,15 @@ func treeEntry(
 // runGit runs git in dir with no hooks, no prompt and none of the user's, the
 // system's or the daemon's own git settings. A zero timeout leaves only ctx.
 func runGit(ctx context.Context, timeout time.Duration, dir string, args ...string) ([]byte, error) {
+	return runGitWithHelper(ctx, timeout, dir, "", args...)
+}
+
+// runGitWithHelper is runGit with one addition: a non-empty helper becomes
+// git's only configured credential helper for this call alone (ADR 0030,
+// AC-1), explicit and never combined with any other. Every other call keeps
+// none, so a local operation that carries no credential helper of its own
+// never gains one by inheriting a prior call's configuration.
+func runGitWithHelper(ctx context.Context, timeout time.Duration, dir, helper string, args ...string) ([]byte, error) {
 	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
@@ -583,10 +656,15 @@ func runGit(ctx context.Context, timeout time.Duration, dir string, args ...stri
 	// Replacement refs would substitute other bytes under a commit. The upkeep a
 	// fetch starts would prune registrations of worktrees that are not the run's.
 	// A new worktree's link is moved after git writes it, so it must be absolute.
-	full := append([]string{
+	full := []string{
 		"--no-replace-objects", "-c", "core.hooksPath=" + os.DevNull,
 		"-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "worktree.useRelativePaths=false",
-	}, args...)
+	}
+	if helper != "" {
+		// Cleared first: the explicit helper is the only one git consults.
+		full = append(full, "-c", "credential.helper=", "-c", "credential.helper="+helper)
+	}
+	full = append(full, args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
 	cmd.Dir = dir
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") })

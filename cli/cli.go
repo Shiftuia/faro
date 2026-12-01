@@ -7,11 +7,15 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 
@@ -30,6 +34,8 @@ const usage = `usage: faro <command>
   task list [--state S] [--limit N] [--before-seq N]
   task show ID
   task create          (the task spec as JSON on standard input)
+  task submit SPEC.json|-
+  gate answer GATE-ID OPTION [--reason TEXT]
   stage-run show ID
   queue
   events [--since N] [--task ID] [--limit N]
@@ -48,12 +54,15 @@ type Env struct {
 }
 
 // request is one call and the schema its answer must decode as. A request with
-// post set sends standard input to its path and takes a 200 or 201 answer.
+// post set takes a 200 or 201 answer and sends, in order of precedence: body
+// if set, else the named file if set, else standard input.
 type request struct {
 	path   string
 	query  url.Values
 	schema string
 	post   bool
+	file   string
+	body   []byte
 }
 
 // errUsage marks a command line that is refused before anything is sent.
@@ -90,9 +99,11 @@ func Run(ctx context.Context, args []string, env Env) int {
 }
 
 const (
-	schemaError  = "faro/api-write.v1#/$defs/error"
-	schemaIntake = "faro/api-write.v1#/$defs/intake_response"
-	readSchema   = "faro/api-read.v1#/$defs/"
+	schemaError    = "faro/api-write.v1#/$defs/error"
+	schemaIntake   = "faro/api-write.v1#/$defs/intake_response"
+	schemaAccepted = "faro/api-write.v1#/$defs/accepted"
+	schemaGate     = "faro.gate-answer.v1"
+	readSchema     = "faro/api-read.v1#/$defs/"
 )
 
 func parse(args []string) (request, error) {
@@ -103,6 +114,8 @@ func parse(args []string) (request, error) {
 	switch args[0] {
 	case "task":
 		return parseTask(rest)
+	case "gate":
+		return parseGate(rest)
 	case "stage-run":
 		if len(rest) == 0 || rest[0] != "show" {
 			return request{}, usageErr("stage-run takes the subcommand show")
@@ -137,7 +150,7 @@ func oneArgument(args []string, command string) (string, error) {
 
 func parseTask(args []string) (request, error) {
 	if len(args) == 0 {
-		return request{}, usageErr("task takes the subcommand list, show or create")
+		return request{}, usageErr("task takes the subcommand list, show, create or submit")
 	}
 	switch args[0] {
 	case "create":
@@ -145,6 +158,15 @@ func parseTask(args []string) (request, error) {
 			return request{}, usageErr("task create takes no argument")
 		}
 		return request{path: "/v1/tasks", schema: schemaIntake, post: true}, nil
+	case "submit":
+		if len(args) != 2 || args[1] == "" {
+			return request{}, usageErr("task submit takes one spec path or -")
+		}
+		req := request{path: "/v1/tasks", schema: schemaIntake, post: true}
+		if args[1] != "-" {
+			req.file = args[1]
+		}
+		return req, nil
 	case "show":
 		id, err := oneArgument(args[1:], "task show")
 		return request{path: "/v1/tasks/" + url.PathEscape(id), schema: readSchema + "task_detail"}, err
@@ -168,8 +190,50 @@ func parseTask(args []string) (request, error) {
 		}
 		return request{path: "/v1/tasks", query: query, schema: readSchema + "task_list"}, nil
 	default:
-		return request{}, usageErr("task takes the subcommand list, show or create")
+		return request{}, usageErr("task takes the subcommand list, show, create or submit")
 	}
+}
+
+// parseGate builds the body of a gate answer from the command line: the
+// idempotency key is generated here since the CLI, unlike the pure core,
+// already does its own IO and carries no fencing seq of its own (INV-1 does
+// not apply to this package).
+func parseGate(args []string) (request, error) {
+	if len(args) == 0 || args[0] != "answer" {
+		return request{}, usageErr("gate takes the subcommand answer")
+	}
+	args = args[1:]
+	if len(args) < 2 || args[0] == "" || args[1] == "" {
+		return request{}, usageErr("gate answer takes a gate id and an option")
+	}
+	id, option := args[0], args[1]
+	flags, err := parseFlags(args[2:], "reason")
+	if err != nil {
+		return request{}, err
+	}
+	key, err := randomIdempotencyKey()
+	if err != nil {
+		return request{}, err
+	}
+	answer := map[string]string{"schema": schemaGate, "option": option, "idempotency_key": key}
+	if reason, ok := flags["reason"]; ok {
+		answer["reason"] = reason
+	}
+	body, err := json.Marshal(answer)
+	if err != nil {
+		return request{}, fmt.Errorf("build gate answer: %w", err)
+	}
+	return request{path: "/v1/gates/" + url.PathEscape(id) + "/answer", schema: schemaAccepted, post: true, body: body}, nil
+}
+
+// randomIdempotencyKey is an opaque per-invocation key: repeating one CLI
+// command is a distinct intent, not a retry the server should fold together.
+func randomIdempotencyKey() (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", fmt.Errorf("generate idempotency key: %w", err)
+	}
+	return "cli:" + hex.EncodeToString(raw[:]), nil
 }
 
 func validTaskState(s string) bool {
@@ -319,9 +383,17 @@ func fetch(ctx context.Context, req request, env Env) ([]byte, error) {
 	method, payload := http.MethodGet, io.Reader(nil)
 	if req.post {
 		method = http.MethodPost
-		spec, err := readSpec(env.Stdin)
-		if err != nil {
-			return nil, err
+		spec := req.body
+		if spec == nil {
+			var err error
+			if req.file != "" {
+				spec, err = readSpecFile(req.file)
+			} else {
+				spec, err = readSpec(env.Stdin)
+			}
+			if err != nil {
+				return nil, err
+			}
 		}
 		payload = bytes.NewReader(spec)
 	}
@@ -382,6 +454,24 @@ func readSpec(in io.Reader) ([]byte, error) {
 	}
 	if len(spec) > decode.DefaultMaxMessageBytes {
 		return nil, errors.New("the task spec exceeds the message budget")
+	}
+	return spec, nil
+}
+
+// readSpecFile reads the task spec from the named file, refusing one over the
+// message budget instead of cutting it.
+func readSpecFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
+	defer func() { _ = f.Close() }()
+	spec, err := io.ReadAll(io.LimitReader(f, decode.DefaultMaxMessageBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	if len(spec) > decode.DefaultMaxMessageBytes {
+		return nil, fmt.Errorf("%s exceeds the message budget", path)
 	}
 	return spec, nil
 }

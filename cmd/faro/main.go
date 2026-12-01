@@ -7,38 +7,117 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
-	"slices"
 	"strings"
 	"syscall"
 
 	"github.com/Shiftuia/faro/cli"
 )
 
-// readCommands are the subcommands served by the read client; any other
-// invocation starts the daemon.
-var readCommands = []string{"task", "stage-run", "queue", "events", "insights", "health"}
-
 // localBase is the placeholder host of requests that travel over the Unix socket.
 const localBase = "http://faro"
 
+// command is one entry of commandTable: a complete command path, its help
+// line arguments and whether it always writes over the local Unix socket
+// regardless of FARO_URL.
+type command struct {
+	name  string
+	args  string
+	local bool
+}
+
+// commandTable is the single source for CLI dispatch and help: every
+// production command path the shipped binary accepts.
+func commandTable() []command {
+	return []command{
+		{name: "serve"},
+		{name: "worker exec", args: "<run dir>"},
+		{name: "task create", args: "(the task spec as JSON on standard input)", local: true},
+		{name: "task submit", args: "<spec.json|->", local: true},
+		{name: "task show", args: "<id>"},
+		{name: "task list", args: "[--state S] [--limit N] [--before-seq N]"},
+		{name: "gate answer", args: "<gate-id> <option> [--reason text]", local: true},
+		{name: "stage-run show", args: "<id>"},
+		{name: "queue"},
+		{name: "events", args: "[--since N] [--task ID] [--limit N]"},
+		{name: "insights", args: "cost|time|failure_rate --from T --to T"},
+		{name: "health"},
+	}
+}
+
+func printHelp(w io.Writer) {
+	_, _ = fmt.Fprintln(w, "usage: faro <command>")
+	for _, c := range commandTable() {
+		line := "  faro " + c.name
+		if c.args != "" {
+			line += " " + c.args
+		}
+		_, _ = fmt.Fprintln(w, line)
+	}
+}
+
+// matchCommand finds the command table entry whose name is the longest
+// space-separated prefix of args, and returns the remaining arguments.
+func matchCommand(args []string) (command, []string, bool) {
+	best, bestLen := command{}, -1
+	for _, c := range commandTable() {
+		tokens := strings.Fields(c.name)
+		if len(tokens) <= bestLen || len(tokens) > len(args) {
+			continue
+		}
+		match := true
+		for i, tok := range tokens {
+			if args[i] != tok {
+				match = false
+				break
+			}
+		}
+		if match {
+			best, bestLen = c, len(tokens)
+		}
+	}
+	if bestLen < 0 {
+		return command{}, nil, false
+	}
+	return best, args[bestLen:], true
+}
+
 func main() {
 	args := os.Args[1:]
-	if len(args) > 0 && slices.Contains(readCommands, args[0]) {
-		os.Exit(runClient(args))
+	if len(args) == 0 || args[0] == "help" || args[0] == "--help" {
+		printHelp(os.Stdout)
+		return
 	}
-	if len(args) == 3 && args[0] == "worker" && args[1] == "exec" {
-		os.Exit(runPayload(args[2]))
-	}
-	if len(args) > 1 || (len(args) == 1 && args[0] != "serve") {
-		_, _ = fmt.Fprintln(os.Stderr,
-			"usage: faro serve | faro worker exec <run dir> | faro "+strings.Join(readCommands, "|")+" ...")
+	cmd, rest, ok := matchCommand(args)
+	if !ok {
+		printHelp(os.Stderr)
 		os.Exit(2)
 	}
+	switch cmd.name {
+	case "serve":
+		if len(rest) != 0 {
+			printHelp(os.Stderr)
+			os.Exit(2)
+		}
+		runServe()
+		return
+	case "worker exec":
+		if len(rest) != 1 {
+			printHelp(os.Stderr)
+			os.Exit(2)
+		}
+		os.Exit(runPayload(rest[0]))
+	default:
+		os.Exit(runClient(args, cmd.local))
+	}
+}
+
+func runServe() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := serve(ctx)
 	stop()
@@ -55,12 +134,11 @@ func main() {
 
 // runClient runs one client command against the server named by FARO_URL and
 // FARO_TOKEN or, without them, against the Unix socket of the configured daemon,
-// where the caller is its own user and sends no token. Creating a task is always
-// local: a remote URL selects reads only.
-func runClient(args []string) int {
+// where the caller is its own user and sends no token. A local command (one
+// that writes) is always local: a remote URL selects reads only.
+func runClient(args []string, local bool) int {
 	env := cli.Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
-	creating := len(args) > 1 && args[0] == "task" && args[1] == "create"
-	if base := os.Getenv("FARO_URL"); base != "" && !creating {
+	if base := os.Getenv("FARO_URL"); base != "" && !local {
 		env.Base, env.Token = base, os.Getenv("FARO_TOKEN")
 	} else {
 		socket, err := localSocket()

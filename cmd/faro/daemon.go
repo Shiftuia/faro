@@ -20,6 +20,25 @@ import (
 // need the other, so the writer is built over this and the adapter put in it.
 type port struct{ broker.Broker }
 
+// resolvedLauncher substitutes the daemon's own startup resolution of the
+// hostres executable (ADR 0030, AC-3) for the launcher's own argv[0]: the
+// service manager that runs the unit does not share the daemon's PATH, so
+// the adapter names only "hostres" and leaves resolving it to the caller
+// starting the unit.
+type resolvedLauncher struct {
+	broker.Launcher
+	executable string
+}
+
+func (l resolvedLauncher) Launch(ctx context.Context, run broker.Run, payload []string) (broker.Launch, error) {
+	launch, err := l.Launcher.Launch(ctx, run, payload)
+	if err != nil || l.executable == "" || len(launch.Argv) == 0 {
+		return launch, err
+	}
+	launch.Argv = append([]string{l.executable}, launch.Argv[1:]...)
+	return launch, nil
+}
+
 // loop runs one part of the daemon until its context ends.
 type loop func(context.Context) error
 
@@ -53,7 +72,8 @@ func runDaemon(
 	switch cfg.Broker {
 	case contract.ConfigBrokerHostres:
 		manager := hostres.New(hostres.StateFor(writer), cfg, transport)
-		capacity.Broker, deps.Launcher = manager, manager
+		capacity.Broker = manager
+		deps.Launcher = resolvedLauncher{Launcher: manager, executable: deps.HostresExecutable}
 		loops = append(loops, manager.Run)
 	case contract.ConfigBrokerNone, contract.ConfigBrokerFake:
 		launcher, ok := capacity.Broker.(broker.Launcher)
@@ -73,8 +93,13 @@ func runDaemon(
 	deps.GitTimeout = time.Duration(cfg.Timeouts.GitS) * time.Second
 	deps.GitFetchTimeout = time.Duration(cfg.Timeouts.GitFetchS) * time.Second
 	deps.Clones = nil
+	deps.Repos = make(map[contract.Key]worker.RepoRemote, len(cfg.Repos))
 	for _, repo := range cfg.Repos {
 		deps.Clones = append(deps.Clones, repo.Path)
+		deps.Repos[repo.ID] = worker.RepoRemote{ClonePath: repo.Path, Remote: repo.Remote}
+	}
+	if cfg.Git != nil {
+		deps.GitCredentialHelper = cfg.Git.CredentialHelper
 	}
 	if deps.Checkout == nil {
 		// Every run's workspace is read-only inside its own container, mounted

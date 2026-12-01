@@ -83,6 +83,35 @@ func (m *Manager) stream(ctx context.Context, wg *sync.WaitGroup, gen int) (cons
 	return consumed, lines.Err()
 }
 
+// relevant reports a warning or alert this pilot imports and notifies for
+// (ADR 0030, AC-4): one about a lease Faro currently owns, whatever its kind,
+// or admission-relevant host health that names no lease of its own, such as
+// a writer stall or an enforcement error. An unleased GPU names no lease
+// either, but is outside this CPU pilot (status, "Unleased GPU warnings are
+// outside this CPU pilot"), so it is left to advance the cursor unimported.
+func (m *Manager) relevant(ctx context.Context, kind wire.Kind, leaseID contract.UUID) (bool, error) {
+	if leaseID != "" {
+		_, found, err := m.state.HostresRunByLease(ctx, leaseID)
+		return found, err
+	}
+	switch kind {
+	case wire.KindWriterStall, wire.KindEnforcementError:
+		return true, nil
+	// Every lease-scoped kind is reached through the leaseID branch above, not
+	// here, and a GPU warning is out of this CPU pilot's scope either way
+	// (status, "Unleased GPU warnings are outside this CPU pilot").
+	case wire.KindDaemonStarted, wire.KindGPUUnleasedCleared, wire.KindGPUUnleasedDetected, wire.KindHoldOverdue,
+		wire.KindLeaseCancelled, wire.KindLeaseConfirmDenied, wire.KindLeaseDraining, wire.KindLeaseExpired,
+		wire.KindLeaseGranted, wire.KindLeaseMemThrottled, wire.KindLeaseQueued, wire.KindLeaseRejected,
+		wire.KindLeaseReleased, wire.KindLeaseRevoked, wire.KindLeaseTimedOut, wire.KindLeaseWaitChanged,
+		wire.KindLeaseWaitLong, wire.KindLeaseZombie, wire.KindOrphanSlice, wire.KindReclaimDone,
+		wire.KindSessionClosed, wire.KindSessionExpired, wire.KindSessionOpened, wire.KindSwitchChanged:
+		return false, nil
+	default:
+		return false, nil
+	}
+}
+
 // consume commits one event against cursor, moves cursor to it, and returns the
 // lease it concerns, if any.
 func (m *Manager) consume(
@@ -106,13 +135,19 @@ func (m *Manager) consume(
 	var imported *contract.BrokerEventRef
 	severity := contract.BrokerEventRefSeverity(event.Severity)
 	if severity == contract.BrokerEventRefSeverityWarning || severity == contract.BrokerEventRefSeverityAlert {
-		detail, err := eventDetail(event.Kind, leaseID)
+		relevant, err := m.relevant(ctx, event.Kind, leaseID)
 		if err != nil {
 			return "", err
 		}
-		imported = &contract.BrokerEventRef{
-			HostID: cursor.HostID, InstanceID: instance, EventID: contract.UUID(event.EventID), Seq: seq,
-			Severity: severity, BrokerRef: &detail,
+		if relevant {
+			detail, err := eventDetail(event.Kind, leaseID)
+			if err != nil {
+				return "", err
+			}
+			imported = &contract.BrokerEventRef{
+				HostID: cursor.HostID, InstanceID: instance, EventID: contract.UUID(event.EventID), Seq: seq,
+				Severity: severity, BrokerRef: &detail,
+			}
 		}
 	}
 	advanced, err := m.state.AdvanceHostresCursor(ctx, *cursor, instance, seq, imported)
