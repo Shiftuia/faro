@@ -1,0 +1,642 @@
+package step10b_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Shiftuia/faro/broker"
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/roles"
+	"github.com/Shiftuia/faro/worker"
+)
+
+type prodSkill struct {
+	id     string
+	source string
+	target string
+}
+
+var prodDevSkills = []prodSkill{
+	{"host-configuration-ownership", "shared/self-hosted/host-configuration-ownership", "self-hosted/host-configuration-ownership"},
+	{"service-architecture", "shared/software-development/service-architecture", "software-development/service-architecture"},
+	{"systematic-debugging", "cli/software-development/systematic-debugging", "software-development/systematic-debugging"},
+	{"test-driven-development", "cli/software-development/test-driven-development", "software-development/test-driven-development"},
+	{"codebase-inspection", "cli/software-development/codebase-inspection", "software-development/codebase-inspection"},
+	{"github", "cli/software-development/github", "software-development/github"},
+	{"node-inspect-debugger", "cli/software-development/node-inspect-debugger", "software-development/node-inspect-debugger"},
+	{"python-debugpy", "cli/software-development/python-debugpy", "software-development/python-debugpy"},
+}
+
+func kfix7Must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func kfix7Write(t *testing.T, path string, body []byte) {
+	t.Helper()
+	kfix7Must(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	kfix7Must(t, os.WriteFile(path, body, 0o600))
+}
+
+func kfix7Git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	flags := []string{
+		"-c", "core.hooksPath=/dev/null",
+		"-c", "user.name=fixture",
+		"-c", "user.email=fixture@example.invalid",
+		"-c", "commit.gpgsign=false",
+	}
+	cmd := exec.CommandContext(t.Context(), "git", append(flags, args...)...)
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func kfix7SkillBody(id, tag string) string {
+	return fmt.Sprintf("---\nname: %s\ndescription: Skill %s\n---\nBody for %s (%s).\n", id, id, id, tag)
+}
+
+func buildProdSkillsRepo(t *testing.T) (repo, pin string, role roles.Role) {
+	t.Helper()
+	repo = filepath.Join(t.TempDir(), "agent-skills")
+	kfix7Must(t, os.MkdirAll(repo, 0o700))
+	kfix7Git(t, repo, "init", "-b", "main", "--object-format=sha1")
+
+	var roleYAML strings.Builder
+	roleYAML.WriteString("version: \"1\"\nid: dev\nstatus: active\ndescription: \"Production-shaped dev role.\"\ninstructions:\n  - ../shared/charter.md\n  - instructions.md\nskills:\n")
+	var regYAML strings.Builder
+	regYAML.WriteString("version: \"1\"\nskills:\n")
+	regYAML.WriteString("  airtable:\n    source: bundled:randy/productivity/airtable\n    target: productivity/airtable\n")
+	regYAML.WriteString("  local-only:\n    source: abs:/opt/unselected\n    target: ops/local-only\n")
+	for _, s := range prodDevSkills {
+		fmt.Fprintf(&roleYAML, "  - %s\n", s.id)
+		fmt.Fprintf(&regYAML, "  %s:\n    source: repo:%s\n    target: %s\n", s.id, s.source, s.target)
+		kfix7Write(t, filepath.Join(repo, s.source, "SKILL.md"), []byte(kfix7SkillBody(s.id, "pinned")))
+		if s.id == "github" {
+			kfix7Write(t, filepath.Join(repo, s.source, "references", "issues.md"), []byte("Pinned github issues reference.\n"))
+			kfix7Write(t, filepath.Join(repo, s.source, "scripts", "helper.sh"), []byte("#!/bin/sh\necho pinned\n"))
+		}
+	}
+	regYAML.WriteString("  dima-second-brain:\n    source: repo:shared/note-taking/dima-second-brain\n    target: note-taking/dima-second-brain\n")
+	regYAML.WriteString("  hyperframes:\n    source: repo:vendor/hyperframes\n    target: hyperframes\n")
+	kfix7Write(t, filepath.Join(repo, "shared", "note-taking", "dima-second-brain", "SKILL.md"), []byte("Unselected nested.\n"))
+	kfix7Write(t, filepath.Join(repo, "vendor", "hyperframes", "SKILL.md"), []byte("Unselected flat.\n"))
+	kfix7Write(t, filepath.Join(repo, "roles", "shared", "charter.md"), []byte("Pinned shared charter.\n"))
+	kfix7Write(t, filepath.Join(repo, "roles", "dev", "instructions.md"), []byte("Pinned dev instructions.\n"))
+	kfix7Write(t, filepath.Join(repo, "roles", "dev", "role.yaml"), []byte(roleYAML.String()))
+	kfix7Write(t, filepath.Join(repo, "skills.yaml"), []byte(regYAML.String()))
+
+	kfix7Git(t, repo, "add", ".")
+	kfix7Git(t, repo, "commit", "-qm", "pinned skills")
+	pin = kfix7Git(t, repo, "rev-parse", "HEAD")
+	kfix7Git(t, repo, "branch", "selected", pin)
+
+	// Advance HEAD and dirty the checkout to prove reads come only from pin.
+	kfix7Write(t, filepath.Join(repo, "skills.yaml"), []byte("version: \"1\"\nskills: {}\n"))
+	kfix7Git(t, repo, "commit", "-qam", "clear registry on main")
+	kfix7Write(t, filepath.Join(repo, "shared", "self-hosted", "host-configuration-ownership", "SKILL.md"), []byte("Dirty checkout.\n"))
+
+	cfg := contract.Config{
+		Timeouts:    contract.ConfigTimeouts{GitS: 10},
+		AgentSkills: contract.ConfigAgentSkills{Path: contract.AbsPath(repo), Ref: "selected"},
+		Roles: map[string]contract.RoleBridge{
+			"dev": {
+				PermissionCeiling: []contract.Permission{contract.PermissionRo},
+				WorkTypes:         []contract.Key{"research"},
+			},
+		},
+	}
+	set, err := roles.Load(t.Context(), cfg, "selected")
+	kfix7Must(t, err)
+	if set.Commit != pin {
+		t.Fatalf("loaded commit = %s, want %s", set.Commit, pin)
+	}
+	role, err = set.For("dev", "research")
+	kfix7Must(t, err)
+	return repo, pin, role
+}
+
+// Install skills from a production-shaped agent-skills registry (nested targets,
+// real dev role skill list) using each skill id as the Claude directory name.
+// INV-3
+func TestKfix7InstallSkillsUsesSkillIDWithNestedTargets(t *testing.T) {
+	repo, pin, role := buildProdSkillsRepo(t)
+	dest := filepath.Join(t.TempDir(), "workspace")
+	kfix7Must(t, os.MkdirAll(dest, 0o700))
+
+	if err := roles.InstallSkills(t.Context(), repo, pin, role, dest); err != nil {
+		t.Fatalf("InstallSkills failed on production-shaped nested-target registry: %v", err)
+	}
+	skillsRoot := filepath.Join(dest, ".claude", "skills")
+	for _, s := range prodDevSkills {
+		got, err := os.ReadFile(filepath.Join(skillsRoot, s.id, "SKILL.md"))
+		if err != nil {
+			t.Fatalf("missing installed skill %s under .claude/skills/%s: %v", s.id, s.id, err)
+		}
+		if string(got) != kfix7SkillBody(s.id, "pinned") {
+			t.Errorf("skill %s body = %q, want pinned body", s.id, string(got))
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(skillsRoot, "github", "references", "issues.md")); err != nil || string(got) != "Pinned github issues reference.\n" {
+		t.Errorf("nested reference = (%q, %v)", string(got), err)
+	}
+	if got, err := os.ReadFile(filepath.Join(skillsRoot, "github", "scripts", "helper.sh")); err != nil || string(got) != "#!/bin/sh\necho pinned\n" {
+		t.Errorf("nested script = (%q, %v)", string(got), err)
+	}
+	for _, forbidden := range []string{"self-hosted", "software-development", "airtable", "local-only", "dima-second-brain", "hyperframes"} {
+		if _, err := os.Lstat(filepath.Join(skillsRoot, forbidden)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("unexpected entry under .claude/skills/%s: %v", forbidden, err)
+		}
+	}
+
+	t.Run("rejects-invalid-skill-id", func(t *testing.T) {
+		for _, bad := range []string{"../escape", "nested/id", "..", ""} {
+			badDest := filepath.Join(t.TempDir(), "ws")
+			kfix7Must(t, os.MkdirAll(badDest, 0o700))
+			if err := roles.InstallSkills(t.Context(), repo, pin, roles.Role{Skills: []string{bad}}, badDest); err == nil {
+				t.Errorf("accepted invalid skill id %q", bad)
+			}
+		}
+	})
+
+	t.Run("rejects-selected-bundled-skill", func(t *testing.T) {
+		badDest := filepath.Join(t.TempDir(), "ws")
+		kfix7Must(t, os.MkdirAll(badDest, 0o700))
+		if err := roles.InstallSkills(t.Context(), repo, pin, roles.Role{Skills: []string{"airtable"}}, badDest); err == nil {
+			t.Error("accepted selected bundled skill")
+		}
+	})
+}
+
+func buildFlatSkillRepo(t *testing.T) (repo, pin string, role roles.Role) {
+	t.Helper()
+	repo = filepath.Join(t.TempDir(), "agent-skills-flat")
+	kfix7Must(t, os.MkdirAll(repo, 0o700))
+	kfix7Git(t, repo, "init", "-b", "main", "--object-format=sha1")
+	kfix7Write(t, filepath.Join(repo, "roles", "dev", "role.yaml"), []byte("version: \"1\"\nid: dev\nstatus: active\ndescription: \"Flat skill fixture.\"\ninstructions:\n  - instructions.md\nskills:\n  - flat-skill\n"))
+	kfix7Write(t, filepath.Join(repo, "roles", "dev", "instructions.md"), []byte("Pinned flat role instructions.\n"))
+	kfix7Write(t, filepath.Join(repo, "skills.yaml"), []byte("version: \"1\"\nskills:\n  flat-skill:\n    source: repo:vendor/flat-skill\n    target: flat-skill\n"))
+	kfix7Write(t, filepath.Join(repo, "vendor", "flat-skill", "SKILL.md"), []byte(kfix7SkillBody("flat-skill", "pinned")))
+	kfix7Write(t, filepath.Join(repo, "vendor", "flat-skill", "references", "details.md"), []byte("Pinned nested detail.\n"))
+	kfix7Git(t, repo, "add", ".")
+	kfix7Git(t, repo, "commit", "-qm", "flat skill")
+	pin = kfix7Git(t, repo, "rev-parse", "HEAD")
+
+	cfg := contract.Config{
+		Timeouts:    contract.ConfigTimeouts{GitS: 10},
+		AgentSkills: contract.ConfigAgentSkills{Path: contract.AbsPath(repo), Ref: contract.Key(pin)},
+		Roles: map[string]contract.RoleBridge{
+			"dev": {
+				PermissionCeiling: []contract.Permission{contract.PermissionRo},
+				WorkTypes:         []contract.Key{"research"},
+			},
+		},
+	}
+	set, err := roles.Load(t.Context(), cfg, pin)
+	kfix7Must(t, err)
+	role, err = set.For("dev", "research")
+	kfix7Must(t, err)
+	return repo, pin, role
+}
+
+// Confine skill installation to the owned workspace and refuse destination
+// symlinks and collisions with pre-existing checkout files.
+// INV-3
+func TestKfix7InstallSkillsConfinesWorkspace(t *testing.T) {
+	// Use a flat-target skill so destination symlink and collision checks are
+	// exercised directly, independent of nested-target handling.
+	repo, pin, oneSkill := buildFlatSkillRepo(t)
+
+	type setupFn func(t *testing.T, ws, outside string) (check func(t *testing.T))
+	cases := []struct {
+		name  string
+		setup setupFn
+	}{
+		{
+			name: "claude-dir-symlink",
+			setup: func(t *testing.T, ws, outside string) func(t *testing.T) {
+				kfix7Must(t, os.Symlink(outside, filepath.Join(ws, ".claude")))
+				return func(t *testing.T) { assertDirEmpty(t, outside) }
+			},
+		},
+		{
+			name: "skills-dir-symlink",
+			setup: func(t *testing.T, ws, outside string) func(t *testing.T) {
+				kfix7Must(t, os.MkdirAll(filepath.Join(ws, ".claude"), 0o700))
+				kfix7Must(t, os.Symlink(outside, filepath.Join(ws, ".claude", "skills")))
+				return func(t *testing.T) { assertDirEmpty(t, outside) }
+			},
+		},
+		{
+			name: "skills-dir-internal-symlink",
+			setup: func(t *testing.T, ws, _ string) func(t *testing.T) {
+				agentsSkills := filepath.Join(ws, ".agents", "skills")
+				kfix7Must(t, os.MkdirAll(agentsSkills, 0o700))
+				kfix7Must(t, os.MkdirAll(filepath.Join(ws, ".claude"), 0o700))
+				kfix7Must(t, os.Symlink("../.agents/skills", filepath.Join(ws, ".claude", "skills")))
+				return func(t *testing.T) { assertDirEmpty(t, agentsSkills) }
+			},
+		},
+		{
+			name: "skill-dir-symlink",
+			setup: func(t *testing.T, ws, outside string) func(t *testing.T) {
+				kfix7Must(t, os.MkdirAll(filepath.Join(ws, ".claude", "skills"), 0o700))
+				kfix7Must(t, os.Symlink(outside, filepath.Join(ws, ".claude", "skills", "flat-skill")))
+				return func(t *testing.T) { assertDirEmpty(t, outside) }
+			},
+		},
+		{
+			name: "nested-dir-symlink",
+			setup: func(t *testing.T, ws, outside string) func(t *testing.T) {
+				kfix7Must(t, os.MkdirAll(filepath.Join(ws, ".claude", "skills", "flat-skill"), 0o700))
+				kfix7Must(t, os.Symlink(outside, filepath.Join(ws, ".claude", "skills", "flat-skill", "references")))
+				return func(t *testing.T) { assertDirEmpty(t, outside) }
+			},
+		},
+		{
+			name: "target-file-symlink",
+			setup: func(t *testing.T, ws, outside string) func(t *testing.T) {
+				canary := filepath.Join(outside, "canary.txt")
+				kfix7Write(t, canary, []byte("original outside canary\n"))
+				kfix7Must(t, os.MkdirAll(filepath.Join(ws, ".claude", "skills", "flat-skill"), 0o700))
+				kfix7Must(t, os.Symlink(canary, filepath.Join(ws, ".claude", "skills", "flat-skill", "SKILL.md")))
+				return func(t *testing.T) {
+					got, err := os.ReadFile(canary)
+					kfix7Must(t, err)
+					if string(got) != "original outside canary\n" {
+						t.Errorf("symlink target outside workspace was overwritten: %q", string(got))
+					}
+				}
+			},
+		},
+		{
+			name: "existing-skill-dir-collision",
+			setup: func(t *testing.T, ws, _ string) func(t *testing.T) {
+				existing := filepath.Join(ws, ".claude", "skills", "flat-skill", "repo-owned.txt")
+				kfix7Write(t, existing, []byte("repo owned\n"))
+				return func(t *testing.T) {
+					got, err := os.ReadFile(existing)
+					kfix7Must(t, err)
+					if string(got) != "repo owned\n" {
+						t.Errorf("existing repo file changed: %q", string(got))
+					}
+					if _, err := os.Lstat(filepath.Join(ws, ".claude", "skills", "flat-skill", "SKILL.md")); !errors.Is(err, os.ErrNotExist) {
+						t.Errorf("wrote into colliding skill directory: %v", err)
+					}
+				}
+			},
+		},
+		{
+			name: "existing-file-collision",
+			setup: func(t *testing.T, ws, _ string) func(t *testing.T) {
+				existing := filepath.Join(ws, ".claude", "skills", "flat-skill", "SKILL.md")
+				kfix7Write(t, existing, []byte("checkout skill\n"))
+				return func(t *testing.T) {
+					got, err := os.ReadFile(existing)
+					kfix7Must(t, err)
+					if string(got) != "checkout skill\n" {
+						t.Errorf("colliding file was overwritten: %q", string(got))
+					}
+				}
+			},
+		},
+		{
+			name: "claude-is-regular-file",
+			setup: func(t *testing.T, ws, _ string) func(t *testing.T) {
+				existing := filepath.Join(ws, ".claude")
+				kfix7Write(t, existing, []byte("not a dir\n"))
+				return func(t *testing.T) {
+					got, err := os.ReadFile(existing)
+					kfix7Must(t, err)
+					if string(got) != "not a dir\n" {
+						t.Errorf(".claude file was altered: %q", string(got))
+					}
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			ws := filepath.Join(root, "ws")
+			outside := filepath.Join(root, "outside")
+			kfix7Must(t, os.MkdirAll(ws, 0o700))
+			kfix7Must(t, os.MkdirAll(outside, 0o700))
+			check := tc.setup(t, ws, outside)
+			if err := roles.InstallSkills(t.Context(), repo, pin, oneSkill, ws); err == nil {
+				t.Errorf("%s: InstallSkills succeeded, want refusal", tc.name)
+			}
+			check(t)
+		})
+	}
+
+	t.Run("workspace-root-symlink", func(t *testing.T) {
+		root := t.TempDir()
+		outside := filepath.Join(root, "outside")
+		kfix7Must(t, os.MkdirAll(outside, 0o700))
+		wsLink := filepath.Join(root, "ws-link")
+		kfix7Must(t, os.Symlink(outside, wsLink))
+		if err := roles.InstallSkills(t.Context(), repo, pin, oneSkill, wsLink); err == nil {
+			t.Error("InstallSkills followed symlinked workspace root")
+		}
+		assertDirEmpty(t, outside)
+	})
+
+	t.Run("existing-noncolliding-claude-dir", func(t *testing.T) {
+		ws := filepath.Join(t.TempDir(), "ws")
+		settings := filepath.Join(ws, ".claude", "settings.json")
+		kfix7Write(t, settings, []byte("{}\n"))
+		if err := roles.InstallSkills(t.Context(), repo, pin, oneSkill, ws); err != nil {
+			t.Fatalf("InstallSkills refused non-colliding .claude directory: %v", err)
+		}
+		if got, err := os.ReadFile(settings); err != nil || string(got) != "{}\n" {
+			t.Errorf("existing .claude/settings.json changed: (%q, %v)", string(got), err)
+		}
+	})
+}
+
+func assertDirEmpty(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	kfix7Must(t, err)
+	if len(entries) != 0 {
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Errorf("directory %s was written to: %v", dir, names)
+	}
+}
+
+// End-to-end Prepare over IndependentCheckout + roles.InstallSkills refuses a
+// task repository containing destination symlinks or collisions under .claude/skills.
+// INV-3
+func TestKfix7PrepareRefusesCheckoutSkillSymlink(t *testing.T) {
+	skillsRepo, pin, role := buildFlatSkillRepo(t)
+	cases := []struct {
+		name  string
+		stage func(t *testing.T, repoDir, outsideDir, canary string)
+	}{
+		{
+			name: "skills-dir-symlink-in-repo",
+			stage: func(t *testing.T, repoDir, outsideDir, _ string) {
+				kfix7Must(t, os.MkdirAll(filepath.Join(repoDir, ".claude"), 0o700))
+				kfix7Must(t, os.Symlink(outsideDir, filepath.Join(repoDir, ".claude", "skills")))
+			},
+		},
+		{
+			name: "skill-file-symlink-in-repo",
+			stage: func(t *testing.T, repoDir, _, canary string) {
+				kfix7Must(t, os.MkdirAll(filepath.Join(repoDir, ".claude", "skills", "flat-skill"), 0o700))
+				kfix7Must(t, os.Symlink(canary, filepath.Join(repoDir, ".claude", "skills", "flat-skill", "SKILL.md")))
+			},
+		},
+		{
+			name: "skill-file-collision-in-repo",
+			stage: func(t *testing.T, repoDir, _, _ string) {
+				kfix7Write(t, filepath.Join(repoDir, ".claude", "skills", "flat-skill", "SKILL.md"), []byte("repo collision\n"))
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			outsideDir := filepath.Join(root, "outside")
+			kfix7Must(t, os.MkdirAll(outsideDir, 0o700))
+			canary := filepath.Join(root, "canary.txt")
+			kfix7Write(t, canary, []byte("untouched canary\n"))
+
+			taskRepo := filepath.Join(root, "repo")
+			remote := filepath.Join(root, "remote.git")
+			kfix7Must(t, os.MkdirAll(taskRepo, 0o700))
+			kfix7Git(t, taskRepo, "init", "-b", "main", "--object-format=sha1")
+			kfix7Write(t, filepath.Join(taskRepo, "README.md"), []byte("fixture\n"))
+			tc.stage(t, taskRepo, outsideDir, canary)
+			kfix7Git(t, taskRepo, "add", ".")
+			kfix7Git(t, taskRepo, "commit", "-qm", "adversarial checkout")
+			kfix7Git(t, taskRepo, "clone", "--bare", "--no-hardlinks", ".", remote)
+			kfix7Git(t, taskRepo, "remote", "add", "origin", remote)
+
+			cmd := loadStartCommand(t, root, taskRepo, pin)
+			var payload contract.CommandPayloadStartJob
+			rawPayload, err := json.Marshal(cmd.Payload)
+			kfix7Must(t, err)
+			kfix7Must(t, json.Unmarshal(rawPayload, &payload))
+			job := payload.Job
+
+			state := newKfix7WorkerState(job)
+			w := worker.New(worker.Dependencies{
+				State:   state,
+				Systemd: absentSystemd{},
+				Launcher: noopLauncher{},
+				Checkout: worker.IndependentCheckout(10 * time.Second),
+				Instructions: func(ctx context.Context, j contract.Job) (string, string, error) {
+					if err := roles.InstallSkills(ctx, skillsRepo, pin, role, string(j.Paths.Workspace)); err != nil {
+						return "", "", err
+					}
+					return string(role.Instructions), "stage guidance", nil
+				},
+				GitTimeout:      10 * time.Second,
+				GitFetchTimeout: 10 * time.Second,
+				Now:             func() time.Time { return time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC) },
+				Revision:        contract.GitSHA(strings.Repeat("a", 40)),
+				Executable:      "/nonexistent/faro",
+			})
+
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			if err := w.Handle(ctx, cmd, 1); err != nil {
+				t.Fatalf("Handle returned error: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(string(job.Paths.RunDir), "job.json")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("Prepare published job.json despite adversarial checkout: %v", err)
+			}
+			assertDirEmpty(t, outsideDir)
+			if got, err := os.ReadFile(canary); err != nil || string(got) != "untouched canary\n" {
+				t.Errorf("outside canary was modified: (%q, %v)", string(got), err)
+			}
+			ended := state.endedPayload(t)
+			if ended.State != contract.TerminalStageRunStateFailed || ended.Failure == nil || ended.Failure.Class != contract.FailureClassSpawnError {
+				t.Errorf("expected spawn_error failure from Prepare, got state=%s failure=%+v", ended.State, ended.Failure)
+			}
+		})
+	}
+}
+
+func loadStartCommand(t *testing.T, root, taskRepo, pin string) contract.CommandRecord {
+	t.Helper()
+	raw, err := os.ReadFile("../../contracts/examples/command.start-job.json")
+	kfix7Must(t, err)
+	var box struct {
+		Instance contract.CommandRecord `json:"instance"`
+	}
+	kfix7Must(t, json.Unmarshal(raw, &box))
+	cmd := box.Instance
+	var payload contract.CommandPayloadStartJob
+	pb, err := json.Marshal(cmd.Payload)
+	kfix7Must(t, err)
+	kfix7Must(t, json.Unmarshal(pb, &payload))
+	job := payload.Job
+	job.Paths.RunDir = contract.AbsPath(filepath.Join(root, "runs", "0193a1b2c3d47e5f8a9b000000000002"))
+	job.Paths.Workspace = contract.AbsPath(filepath.Join(root, "ws", "0193a1b2c3d47e5f8a9b000000000002"))
+	job.Paths.TempRoot = contract.AbsPath(filepath.Join(root, "tmp"))
+	job.Repos = []contract.JobReposElem{{
+		RepoID:     "faro",
+		Kind:       contract.RepoKindPrimary,
+		ClonePath:  contract.AbsPath(taskRepo),
+		MainBranch: "main",
+	}}
+	job.Spec.Agent.AccountHome = contract.AbsPath(filepath.Join(root, "account"))
+	job.Spec.Agent.AgentSkillsCommit = contract.GitSHA(pin)
+	job.Spec.Agent.Session.Mode = contract.AgentSpecSessionModeNew
+	job.Spec.Agent.Session.PreviousTotalCostUSD = nil
+	kfix7Must(t, os.MkdirAll(filepath.Join(root, "runs"), 0o700))
+	kfix7Must(t, os.MkdirAll(filepath.Join(root, "ws"), 0o700))
+	kfix7Must(t, os.MkdirAll(filepath.Join(root, "tmp"), 0o700))
+	kfix7Must(t, os.MkdirAll(filepath.Join(root, "account"), 0o700))
+
+	payload.Job = job
+	var m map[string]any
+	pb, err = json.Marshal(payload)
+	kfix7Must(t, err)
+	kfix7Must(t, json.Unmarshal(pb, &m))
+	cmd.Payload = m
+	return cmd
+}
+
+type kfix7WorkerState struct {
+	mu     sync.Mutex
+	job    contract.Job
+	record contract.StageRunRecord
+	run    broker.Run
+	ended  *contract.EventPayloadStageRunEnded
+}
+
+func newKfix7WorkerState(job contract.Job) *kfix7WorkerState {
+	capHeld := broker.Observation{Status: contract.BrokerStatusHeld}
+	return &kfix7WorkerState{
+		job: job,
+		record: contract.StageRunRecord{
+			ID:      job.StageRunID,
+			TaskID:  job.TaskID,
+			Stage:   job.Stage,
+			Kind:    job.Kind,
+			Attempt: job.Attempt,
+			State:   contract.StageRunStateStarting,
+		},
+		run: broker.Run{
+			Job:      &job,
+			State:    contract.StageRunStateStarting,
+			Capacity: &capHeld,
+		},
+	}
+}
+
+func (s *kfix7WorkerState) BrokerRun(context.Context, contract.UUID) (broker.Run, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.run, nil
+}
+
+func (s *kfix7WorkerState) StageRun(context.Context, contract.UUID) (contract.StageRunRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.record, nil
+}
+
+func (s *kfix7WorkerState) Submit(_ context.Context, report contract.EventRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.apply(report)
+	return nil
+}
+
+func (s *kfix7WorkerState) SubmitCompletion(_ context.Context, started, ended contract.EventRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.apply(started)
+	s.apply(ended)
+	return nil
+}
+
+func (s *kfix7WorkerState) apply(report contract.EventRecord) {
+	if report.Kind == contract.EventKindStageRunStarted {
+		ts := report.Ts
+		s.record.StartedAt = &ts
+		s.record.State = contract.StageRunStateRunning
+		s.run.State = contract.StageRunStateRunning
+		return
+	}
+	if report.Kind != contract.EventKindStageRunEnded {
+		return
+	}
+	raw, err := json.Marshal(report.Payload)
+	if err != nil {
+		return
+	}
+	var end contract.EventPayloadStageRunEnded
+	if err := json.Unmarshal(raw, &end); err != nil {
+		return
+	}
+	s.ended = &end
+	switch end.State {
+	case contract.TerminalStageRunStateSucceeded:
+		s.record.State = contract.StageRunStateSucceeded
+	case contract.TerminalStageRunStateStopped:
+		s.record.State = contract.StageRunStateStopped
+	case contract.TerminalStageRunStateFailed:
+		s.record.State = contract.StageRunStateFailed
+	}
+	s.run.State = s.record.State
+}
+
+func (s *kfix7WorkerState) EndedRuns(context.Context) ([]contract.UUID, error) { return nil, nil }
+func (s *kfix7WorkerState) RaiseAlert(context.Context, contract.AlertKind, string) error {
+	return nil
+}
+func (s *kfix7WorkerState) ClearAlert(context.Context, contract.AlertKind, string) error {
+	return nil
+}
+
+func (s *kfix7WorkerState) endedPayload(t *testing.T) contract.EventPayloadStageRunEnded {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended == nil {
+		t.Fatal("worker never submitted stage_run.ended")
+	}
+	return *s.ended
+}
+
+type absentSystemd struct{}
+
+func (absentSystemd) StartTransientUnit(context.Context, worker.UnitSpec) error { return nil }
+func (absentSystemd) ListJobs(context.Context) ([]worker.UnitJob, error)        { return nil, nil }
+func (absentSystemd) GetUnit(context.Context, string) (worker.Unit, error) {
+	return worker.Unit{State: worker.UnitAbsent}, nil
+}
+func (absentSystemd) CancelJob(context.Context, int) error   { return nil }
+func (absentSystemd) StopUnit(context.Context, string) error { return nil }
+
+type noopLauncher struct{}
+
+func (noopLauncher) Launch(_ context.Context, _ broker.Run, payload []string) (broker.Launch, error) {
+	return broker.Launch{Argv: payload}, nil
+}

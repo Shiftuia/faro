@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -31,7 +30,10 @@ func runPayload(runDir string) int {
 	}
 	deps := worker.Dependencies{Process: claude.New(), AgentRuntime: agentRuntime, Now: time.Now, Rules: resultRules}
 	payload := worker.New(deps)
-	if err := payload.Exec(ctx, runDir); err != nil && !errors.Is(err, context.Canceled) {
+	// A clean cancellation is never worth a failed exit or this log line:
+	// Exec returns nil for it, and non-nil only for a failure worth
+	// surfacing, teardown failures included (K-87, kfix7 round 2).
+	if err := payload.Exec(ctx, runDir); err != nil {
 		slog.Error("worker_exec_failed", "error", err.Error())
 		return 1
 	}

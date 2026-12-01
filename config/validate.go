@@ -66,15 +66,35 @@ func validateSemantics(cfg contract.Config) error {
 	if err := validateGitFetchTimeout(cfg.Timeouts.GitFetchS); err != nil {
 		return err
 	}
+	if err := validateSystemdTimeout(cfg.Timeouts.SystemdS); err != nil {
+		return err
+	}
 	return validateWallBudgets(cfg.Limits.WallBudgetS)
+}
+
+// secondsOverflowsDuration reports a count of seconds that converting to a
+// time.Duration in nanoseconds would wrap: silently negative, or small and
+// positive, either way no longer the deadline it named (K-94).
+func secondsOverflowsDuration(seconds int) bool {
+	const maximum = math.MaxInt64 / int64(time.Second)
+	return int64(seconds) > maximum
 }
 
 // validateGitFetchTimeout refuses seconds a time.Duration cannot hold: wrapped
 // negative, they would leave a fetch without a time limit.
 func validateGitFetchTimeout(seconds int) error {
-	const maximum = math.MaxInt64 / int64(time.Second)
-	if int64(seconds) > maximum {
-		return fmt.Errorf("config: timeouts.git_fetch_s = %d exceeds the maximum %d", seconds, maximum)
+	if secondsOverflowsDuration(seconds) {
+		return fmt.Errorf("config: timeouts.git_fetch_s = %d exceeds the maximum %d", seconds, math.MaxInt64/int64(time.Second))
+	}
+	return nil
+}
+
+// validateSystemdTimeout refuses seconds a time.Duration cannot hold: wrapped
+// negative or small and positive, they would leave the systemd D-Bus port's
+// own calls with no real deadline, or the wrong one (K-94).
+func validateSystemdTimeout(seconds int) error {
+	if secondsOverflowsDuration(seconds) {
+		return fmt.Errorf("config: timeouts.systemd_s = %d exceeds the maximum %d", seconds, math.MaxInt64/int64(time.Second))
 	}
 	return nil
 }

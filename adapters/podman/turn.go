@@ -3,6 +3,7 @@ package podman
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"slices"
@@ -62,8 +63,15 @@ func (r *Runtime) runTurn(ctx context.Context, name string, in worker.Invocation
 		// A removal failure here means that confirmation never came, and must
 		// surface rather than be swallowed: it is the one evidence that the
 		// in-container process might still be running.
-		if teardownErr := r.endContainer(name, in.Job.StageRunID); teardownErr != nil && err == nil {
-			err = fmt.Errorf("remove container after interruption: %w", teardownErr)
+		if teardownErr := r.endContainer(name, in.Job.StageRunID); teardownErr != nil {
+			if ctx.Err() != nil {
+				// Returned on its own: joining it onto err, which can be
+				// nothing more than ctx's own error, would let worker.turns
+				// mistake an unconfirmed teardown for a clean cancellation
+				// (K-87, kfix7 round 2).
+				return worker.InvocationResult{}, fmt.Errorf("adapters/podman: remove container after interruption: %w", teardownErr)
+			}
+			err = errors.Join(err, fmt.Errorf("remove container after interruption: %w", teardownErr))
 		}
 	}
 	if err != nil {

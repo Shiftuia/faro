@@ -76,19 +76,15 @@ type roleManifest struct {
 }
 
 // Load resolves ref to a commit in cfg.AgentSkills.Path and validates every
-// configured role's manifest and instruction blobs at that commit.
+// configured role's manifest and instruction blobs at that commit. A caller
+// that prepares one job's own role at its own pinned commit uses LoadRole
+// instead, never this: a job pinned to an older commit must not fail over a
+// role config.toml named only later (K-93, kfix7 round 2).
 func Load(ctx context.Context, cfg contract.Config, ref string) (Set, error) {
-	if cfg.Timeouts.GitS <= 0 {
-		return Set{}, errors.New("roles: invalid timeouts.git_s")
+	repo, gitCtx, cancel, err := loadInputs(ctx, cfg, ref)
+	if err != nil {
+		return Set{}, err
 	}
-	if !validGitRef(ref) {
-		return Set{}, fmt.Errorf("roles: invalid git ref %q", ref)
-	}
-	repo := string(cfg.AgentSkills.Path)
-	if repo == "" || !filepath.IsAbs(repo) {
-		return Set{}, fmt.Errorf("roles: invalid agent_skills.path %q", repo)
-	}
-	gitCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.Timeouts.GitS)*time.Second)
 	defer cancel()
 
 	commit, err := resolveCommit(gitCtx, repo, ref)
@@ -112,6 +108,57 @@ func Load(ctx context.Context, cfg contract.Config, ref string) (Set, error) {
 		}
 	}
 	return Set{Commit: commit, roles: loaded}, nil
+}
+
+// LoadRole resolves ref to a commit in cfg.AgentSkills.Path and validates and
+// returns only roleID's own manifest and instruction blobs there, together
+// with the resolved commit InstallSkills must install its skills at: never
+// another configured role's, so a pending job still prepares at the commit
+// its report recorded regardless of a role config.toml names only later
+// (K-93, kfix7 round 2).
+func LoadRole(ctx context.Context, cfg contract.Config, ref, roleID, workType string) (Role, string, error) {
+	repo, gitCtx, cancel, err := loadInputs(ctx, cfg, ref)
+	if err != nil {
+		return Role{}, "", err
+	}
+	defer cancel()
+
+	bridge, ok := cfg.Roles[roleID]
+	if !ok {
+		return Role{}, "", fmt.Errorf("roles: unknown or unconfigured role %q", roleID)
+	}
+	if !validRoleSegment(roleID) {
+		return Role{}, "", fmt.Errorf("roles: invalid role id %q", roleID)
+	}
+	if !slices.Contains(bridge.WorkTypes, contract.Key(workType)) {
+		return Role{}, "", fmt.Errorf("roles: role %q is not compatible with work type %q", roleID, workType)
+	}
+	commit, err := resolveCommit(gitCtx, repo, ref)
+	if err != nil {
+		return Role{}, "", err
+	}
+	instr, skills, err := loadOneRole(gitCtx, repo, commit, roleID)
+	if err != nil {
+		return Role{}, "", err
+	}
+	return Role{Instructions: instr, Bridge: cloneBridge(bridge), Skills: skills}, commit, nil
+}
+
+// loadInputs validates cfg and ref shared by Load and LoadRole, and returns
+// the bounded context every git call under ref makes.
+func loadInputs(ctx context.Context, cfg contract.Config, ref string) (repo string, gitCtx context.Context, cancel context.CancelFunc, err error) {
+	if cfg.Timeouts.GitS <= 0 {
+		return "", nil, nil, errors.New("roles: invalid timeouts.git_s")
+	}
+	if !validGitRef(ref) {
+		return "", nil, nil, fmt.Errorf("roles: invalid git ref %q", ref)
+	}
+	repo = string(cfg.AgentSkills.Path)
+	if repo == "" || !filepath.IsAbs(repo) {
+		return "", nil, nil, fmt.Errorf("roles: invalid agent_skills.path %q", repo)
+	}
+	gitCtx, cancel = context.WithTimeout(ctx, time.Duration(cfg.Timeouts.GitS)*time.Second)
+	return repo, gitCtx, cancel, nil
 }
 
 // For returns a defensive copy of the validated role if id is configured and

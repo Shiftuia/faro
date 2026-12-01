@@ -26,12 +26,34 @@ import (
 
 const (
 	testCredential  = "round-2-local-fixture"
+	testCharterText = "Shared charter from the pinned commit."
 	testRoleText    = "Read the role instructions from the pinned commit."
-	testSkillText   = "---\nname: fixture-skill\ndescription: Fixture instructions\n---\nRead the pinned skill.\n"
-	testSkillTarget = ".claude/skills/fixture-skill"
 	testDeployment  = "0193a5d0-0001-7000-8000-00000000fa22"
 	testInstance    = "0193a5d0-0001-7000-8000-00000000fa23"
 )
+
+type fixtureSkill struct {
+	id     string
+	source string
+	target string
+}
+
+// testDevSkills mirrors the real agent-skills dev role skill list and nested
+// registry targets so the composition gate catches registry format mismatches.
+var testDevSkills = []fixtureSkill{
+	{"host-configuration-ownership", "shared/self-hosted/host-configuration-ownership", "self-hosted/host-configuration-ownership"},
+	{"service-architecture", "shared/software-development/service-architecture", "software-development/service-architecture"},
+	{"systematic-debugging", "cli/software-development/systematic-debugging", "software-development/systematic-debugging"},
+	{"test-driven-development", "cli/software-development/test-driven-development", "software-development/test-driven-development"},
+	{"codebase-inspection", "cli/software-development/codebase-inspection", "software-development/codebase-inspection"},
+	{"github", "cli/software-development/github", "software-development/github"},
+	{"node-inspect-debugger", "cli/software-development/node-inspect-debugger", "software-development/node-inspect-debugger"},
+	{"python-debugpy", "cli/software-development/python-debugpy", "software-development/python-debugpy"},
+}
+
+func fixtureSkillBody(id, tag string) string {
+	return fmt.Sprintf("---\nname: %s\ndescription: Fixture skill (%s)\n---\nRead the %s skill %s.\n", id, tag, tag, id)
+}
 
 func round2Must(t *testing.T, err error) {
 	t.Helper()
@@ -123,13 +145,7 @@ func (f *serveFixture) prepareGit(t *testing.T) {
 	round2Git(t, repo, "clone", "--bare", "--no-hardlinks", ".", f.path("remote"))
 	round2Git(t, repo, "remote", "add", "origin", f.path("remote"))
 
-	manifest := "version: '1'\nid: dev\nstatus: active\ndescription: Synthetic role\ninstructions: [instructions.md]\nskills: [fixture-skill]\n"
-	round2Write(t, f.path("skills/roles/dev/role.yaml"), []byte(manifest))
-	round2Write(t, f.path("skills/roles/dev/instructions.md"), []byte(testRoleText+"\n"))
-	round2Write(t, f.path("skills/skills.yaml"), []byte("version: '1'\nskills:\n  fixture-skill:\n    source: repo:trees/selected\n    target: fixture-skill\n  unused:\n    source: repo:trees/unused\n    target: unused\n"))
-	round2Write(t, f.path("skills/trees/selected/SKILL.md"), []byte(testSkillText))
-	round2Write(t, f.path("skills/trees/selected/references/details.md"), []byte("Pinned nested reference.\n"))
-	round2Write(t, f.path("skills/trees/unused/SKILL.md"), []byte("Unselected skill.\n"))
+	writeProductionSkillsTree(t, skills, testCharterText, testRoleText, "pinned")
 	round2Git(t, skills, "add", ".")
 	round2Git(t, skills, "commit", "-qm", "pinned role and registry")
 	f.pin = round2Git(t, skills, "rev-parse", "HEAD")
@@ -137,7 +153,33 @@ func (f *serveFixture) prepareGit(t *testing.T) {
 	round2Write(t, f.path("skills/roles/dev/instructions.md"), []byte("Instructions from newer HEAD.\n"))
 	round2Write(t, f.path("skills/skills.yaml"), []byte("version: '1'\nskills: {}\n"))
 	round2Git(t, skills, "commit", "-qam", "change role and registry at HEAD")
-	round2Write(t, f.path("skills/trees/selected/SKILL.md"), []byte("Dirty skill from working tree.\n"))
+	round2Write(t, f.path("skills/shared/self-hosted/host-configuration-ownership/SKILL.md"), []byte("Dirty skill from working tree.\n"))
+}
+
+func writeProductionSkillsTree(t *testing.T, skillsDir, charterText, roleText, tag string) {
+	t.Helper()
+	var roleYAML strings.Builder
+	roleYAML.WriteString("version: \"1\"\nid: dev\nstatus: active\ndescription: \"Synthetic dev role matching agent-skills.\"\ninstructions:\n  - ../shared/charter.md\n  - instructions.md\nskills:\n")
+	var registryYAML strings.Builder
+	registryYAML.WriteString("version: \"1\"\nskills:\n")
+	registryYAML.WriteString("  airtable:\n    source: bundled:randy/productivity/airtable\n    target: productivity/airtable\n")
+	for _, s := range testDevSkills {
+		fmt.Fprintf(&roleYAML, "  - %s\n", s.id)
+		fmt.Fprintf(&registryYAML, "  %s:\n    source: repo:%s\n    target: %s\n", s.id, s.source, s.target)
+		round2Write(t, filepath.Join(skillsDir, s.source, "SKILL.md"), []byte(fixtureSkillBody(s.id, tag)))
+		if s.id == "github" {
+			round2Write(t, filepath.Join(skillsDir, s.source, "references", "details.md"), []byte("Pinned nested reference ("+tag+").\n"))
+			round2Write(t, filepath.Join(skillsDir, s.source, "scripts", "helper.sh"), []byte("#!/bin/sh\necho "+tag+"\n"))
+		}
+	}
+	registryYAML.WriteString("  dima-second-brain:\n    source: repo:shared/note-taking/dima-second-brain\n    target: note-taking/dima-second-brain\n")
+	registryYAML.WriteString("  hyperframes:\n    source: repo:vendor/hyperframes\n    target: hyperframes\n")
+	round2Write(t, filepath.Join(skillsDir, "shared", "note-taking", "dima-second-brain", "SKILL.md"), []byte("Unselected nested skill.\n"))
+	round2Write(t, filepath.Join(skillsDir, "vendor", "hyperframes", "SKILL.md"), []byte("Unselected flat skill.\n"))
+	round2Write(t, filepath.Join(skillsDir, "roles", "shared", "charter.md"), []byte(charterText+"\n"))
+	round2Write(t, filepath.Join(skillsDir, "roles", "dev", "role.yaml"), []byte(roleYAML.String()))
+	round2Write(t, filepath.Join(skillsDir, "roles", "dev", "instructions.md"), []byte(roleText+"\n"))
+	round2Write(t, filepath.Join(skillsDir, "skills.yaml"), []byte(registryYAML.String()))
 }
 
 func (f serveFixture) writeConfig(t *testing.T) {

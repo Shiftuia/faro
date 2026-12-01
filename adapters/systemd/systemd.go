@@ -63,23 +63,59 @@ func (s *Systemd) bound(ctx context.Context) (context.Context, context.CancelFun
 
 // bus dials the session bus on first use, keeping the connection while it
 // stays open, and redials once it is found closed: a replacement user bus
-// after a restart is reached the same way the first one was.
-func (s *Systemd) bus() (*dbus.Conn, error) {
+// after a restart is reached the same way the first one was. The dial itself
+// holds the adapter mutex only long enough to read and, once it returns, to
+// store the connection: a stalled handshake blocks neither another caller's
+// own call nor this one past ctx, which bounds it (K-94).
+//
+// It dials a private connection and authenticates it itself, rather than
+// dbus.ConnectSessionBus's single blocking call, so a wedged Auth or Hello
+// can be aborted: Close unblocks their own blocking reads however long the
+// peer stays silent, so a retry against a wedged bus leaks neither the
+// dialing goroutine nor its socket (kfix7 round 2). The close is disarmed
+// once the handshake confirms, before the connection is cached, so a later
+// call's own ctx ending can never close a connection still shared.
+func (s *Systemd) bus(ctx context.Context) (*dbus.Conn, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.conn != nil && s.conn.Connected() {
-		return s.conn, nil
+		conn := s.conn
+		s.mu.Unlock()
+		return conn, nil
 	}
-	conn, err := dbus.ConnectSessionBus()
+	s.mu.Unlock()
+
+	conn, err := dbus.SessionBusPrivate()
 	if err != nil {
 		return nil, fmt.Errorf("adapters/systemd: connect session bus: %w", err)
 	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	if err := conn.Auth(nil); err != nil {
+		stop()
+		_ = conn.Close()
+		return nil, fmt.Errorf("adapters/systemd: connect session bus: authenticate: %w", err)
+	}
+	if err := conn.Hello(); err != nil {
+		stop()
+		_ = conn.Close()
+		return nil, fmt.Errorf("adapters/systemd: connect session bus: hello: %w", err)
+	}
+	stop()
+
+	s.mu.Lock()
+	if s.conn != nil && s.conn.Connected() {
+		// Another caller dialed and won while this one was also connecting.
+		existing := s.conn
+		s.mu.Unlock()
+		_ = conn.Close()
+		return existing, nil
+	}
 	s.conn = conn
+	s.mu.Unlock()
 	return conn, nil
 }
 
-func (s *Systemd) manager() (dbus.BusObject, error) {
-	conn, err := s.bus()
+func (s *Systemd) manager(ctx context.Context) (dbus.BusObject, error) {
+	conn, err := s.bus(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -117,12 +153,12 @@ func (s *Systemd) StartTransientUnit(ctx context.Context, spec worker.UnitSpec) 
 	if len(spec.Launch.Argv) == 0 {
 		return errors.New("adapters/systemd: start transient unit: empty argv")
 	}
-	manager, err := s.manager()
+	ctx, cancel := s.bound(ctx)
+	defer cancel()
+	manager, err := s.manager(ctx)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := s.bound(ctx)
-	defer cancel()
 	properties := []property{
 		{"Description", dbus.MakeVariant("faro agent run " + spec.Name)},
 		// Only an inactive unit is collected: a failed one stays queryable by
@@ -181,12 +217,12 @@ type listedJob struct {
 
 // ListJobs lists every job the manager has not finished.
 func (s *Systemd) ListJobs(ctx context.Context) ([]worker.UnitJob, error) {
-	manager, err := s.manager()
+	ctx, cancel := s.bound(ctx)
+	defer cancel()
+	manager, err := s.manager(ctx)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := s.bound(ctx)
-	defer cancel()
 	var jobs []listedJob
 	if err := manager.CallWithContext(ctx, managerIface+".ListJobs", 0).Store(&jobs); err != nil {
 		return nil, fmt.Errorf("adapters/systemd: list jobs: %w", err)
@@ -201,12 +237,12 @@ func (s *Systemd) ListJobs(ctx context.Context) ([]worker.UnitJob, error) {
 // GetUnit is one view of name: worker.UnitAbsent, with nothing else set,
 // when the manager does not know it.
 func (s *Systemd) GetUnit(ctx context.Context, name string) (worker.Unit, error) {
-	manager, err := s.manager()
+	ctx, cancel := s.bound(ctx)
+	defer cancel()
+	manager, err := s.manager(ctx)
 	if err != nil {
 		return worker.Unit{}, err
 	}
-	ctx, cancel := s.bound(ctx)
-	defer cancel()
 	var unitPath dbus.ObjectPath
 	call := manager.CallWithContext(ctx, managerIface+".GetUnit", 0, name)
 	if absent(call.Err) {
@@ -215,7 +251,7 @@ func (s *Systemd) GetUnit(ctx context.Context, name string) (worker.Unit, error)
 	if err := call.Store(&unitPath); err != nil {
 		return worker.Unit{}, fmt.Errorf("adapters/systemd: get unit %s: %w", name, err)
 	}
-	conn, err := s.bus()
+	conn, err := s.bus(ctx)
 	if err != nil {
 		return worker.Unit{}, err
 	}
@@ -229,12 +265,12 @@ func (s *Systemd) GetUnit(ctx context.Context, name string) (worker.Unit, error)
 // CancelJob cancels id. A job the manager no longer has is no error: the
 // worker only ever cancels a job ListJobs itself just reported.
 func (s *Systemd) CancelJob(ctx context.Context, id int) error {
-	manager, err := s.manager()
+	ctx, cancel := s.bound(ctx)
+	defer cancel()
+	manager, err := s.manager(ctx)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := s.bound(ctx)
-	defer cancel()
 	call := manager.CallWithContext(ctx, managerIface+".CancelJob", 0, uint32(id))
 	if absent(call.Err) {
 		return nil
@@ -248,12 +284,12 @@ func (s *Systemd) CancelJob(ctx context.Context, id int) error {
 // StopUnit stops name, replacing any job still queued for it. A unit the
 // manager does not know is no error.
 func (s *Systemd) StopUnit(ctx context.Context, name string) error {
-	manager, err := s.manager()
+	ctx, cancel := s.bound(ctx)
+	defer cancel()
+	manager, err := s.manager(ctx)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := s.bound(ctx)
-	defer cancel()
 	var job dbus.ObjectPath
 	call := manager.CallWithContext(ctx, managerIface+".StopUnit", 0, name, "replace")
 	if absent(call.Err) {

@@ -125,8 +125,11 @@ func (f serveFixture) checkCollectedResearch(t *testing.T, run contract.StageRun
 	}
 	prompt := round2Read(t, f.path("model-prompt"))
 	text := string(prompt)
-	stageAt, roleAt, taskAt := strings.Index(text, "# Stage execute"), strings.Index(text, testRoleText), strings.Index(text, "# Task ")
-	if stageAt != 0 || roleAt <= stageAt || taskAt < roleAt+len(testRoleText) || !strings.Contains(text, "Work type research, version 2") ||
+	stageAt := strings.Index(text, "# Stage execute")
+	charterAt := strings.Index(text, testCharterText)
+	roleAt := strings.Index(text, testRoleText)
+	taskAt := strings.Index(text, "# Task ")
+	if stageAt != 0 || charterAt <= stageAt || roleAt <= charterAt || taskAt < roleAt+len(testRoleText) || !strings.Contains(text, "Work type research, version 2") ||
 		!strings.Contains(text[taskAt:], "Synthetic research") || !strings.Contains(text, "AC-1:") || strings.Contains(text, "Instructions from newer HEAD") {
 		t.Errorf("container received a prompt without ordered pinned role, research stage, and task evidence: %q", text)
 	} else if strings.TrimSpace(text[roleAt+len(testRoleText):taskAt]) == "" {
@@ -135,15 +138,24 @@ func (f serveFixture) checkCollectedResearch(t *testing.T, run contract.StageRun
 	if run.PromptSHA256 == nil || string(*run.PromptSHA256) != fmt.Sprintf("%x", sha256.Sum256(prompt)) {
 		t.Error("collected prompt digest does not match the prompt delivered to the model")
 	}
-	skills := filepath.Join(workspace, testSkillTarget)
-	if got := string(round2Read(t, filepath.Join(skills, "SKILL.md"))); got != testSkillText {
-		t.Errorf("skill was copied from outside the pinned tree: %q", got)
+	skillsRoot := filepath.Join(workspace, ".claude", "skills")
+	for _, s := range testDevSkills {
+		skillDir := filepath.Join(skillsRoot, s.id)
+		if got := string(round2Read(t, filepath.Join(skillDir, "SKILL.md"))); got != fixtureSkillBody(s.id, "pinned") {
+			t.Errorf("skill %s was copied from outside the pinned tree: %q", s.id, got)
+		}
 	}
-	if got := string(round2Read(t, filepath.Join(skills, "references", "details.md"))); got != "Pinned nested reference.\n" {
-		t.Errorf("nested skill file changed or was omitted: %q", got)
+	githubDir := filepath.Join(skillsRoot, "github")
+	if got := string(round2Read(t, filepath.Join(githubDir, "references", "details.md"))); got != "Pinned nested reference (pinned).\n" {
+		t.Errorf("nested skill reference changed or was omitted: %q", got)
 	}
-	if _, err := os.Lstat(filepath.Join(workspace, ".claude", "skills", "unused")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("Prepare installed an unselected skill: %v", err)
+	if got := string(round2Read(t, filepath.Join(githubDir, "scripts", "helper.sh"))); got != "#!/bin/sh\necho pinned\n" {
+		t.Errorf("nested skill script changed or was omitted: %q", got)
+	}
+	for _, forbidden := range []string{"self-hosted", "software-development", "airtable", "dima-second-brain", "hyperframes"} {
+		if _, err := os.Lstat(filepath.Join(skillsRoot, forbidden)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("Prepare created unexpected skill path %s: %v", forbidden, err)
+		}
 	}
 	calls := strings.Fields(string(round2Read(t, f.path("podman-calls"))))
 	for _, verb := range []string{"ps", "create", "start", "inspect", "exec", "rm"} {

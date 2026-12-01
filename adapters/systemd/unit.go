@@ -36,13 +36,30 @@ func observeUnit(ctx context.Context, obj dbus.BusObject) (worker.Unit, error) {
 	default:
 		return worker.Unit{}, fmt.Errorf("unknown ActiveState %q", active)
 	}
-	if out.State == worker.UnitActive {
+	switch out.State {
+	case worker.UnitActive:
 		if pid, err := getUint32Property(ctx, obj, serviceIface, "MainPID"); err == nil && pid > 0 {
 			if process, err := processIdentity(int(pid)); err == nil {
 				out.Process = &process
 			}
 		}
-	} else {
+	case worker.UnitFailed:
+		// A failed unit's own exit evidence decides its launcher or timeout
+		// classification; a transient D-Bus error reading it must fail this
+		// observation closed, never stand in as a failure that carries none
+		// of it, so the caller reads it again instead of losing it (K-95).
+		code, err := getInt32Property(ctx, obj, serviceIface, "ExecMainStatus")
+		if err != nil {
+			return worker.Unit{}, fmt.Errorf("failed unit exec main status: %w", err)
+		}
+		c := int(code)
+		out.ExitCode = &c
+		result, err := getStringProperty(ctx, obj, serviceIface, "Result")
+		if err != nil {
+			return worker.Unit{}, fmt.Errorf("failed unit result: %w", err)
+		}
+		out.TimedOut = result == "exceed-runtime-max" || result == "watchdog" || result == "timeout"
+	default:
 		if code, err := getInt32Property(ctx, obj, serviceIface, "ExecMainStatus"); err == nil {
 			c := int(code)
 			out.ExitCode = &c

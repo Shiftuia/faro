@@ -101,6 +101,14 @@ func (h *handling) collect(ctx context.Context, job contract.Job, now view, unit
 			return false, err
 		}
 	}
+	// A normal collection submits the run's end only once its own container is
+	// confirmed gone: a payload that died before closing it, or whose close
+	// failed, leaves no other call to confirm quiescence, and this is the only
+	// path a run that was never stopped collects through (K-87).
+	if err := h.w.closeStaleContainer(ctx, job); err != nil {
+		h.warn(ctx, "worker_container_close_failed", err)
+		return false, nil
+	}
 	end, refused, err := h.read(job, now.record, unit)
 	if err != nil {
 		return false, err

@@ -113,7 +113,7 @@ func serve(ctx context.Context) error {
 
 	deps := worker.Dependencies{
 		Systemd: systemdPort, AgentRuntime: agentRuntime, Process: claude.New(),
-		Instructions: instructionsFor(set, string(cfg.AgentSkills.Path)),
+		Instructions: instructionsFor(cfg, string(cfg.AgentSkills.Path)),
 		Now:          time.Now, Revision: revision(),
 	}
 	deps.Executable, _ = os.Executable()
@@ -277,26 +277,59 @@ func hostFacts(cfg contract.Config, started time.Time) func(context.Context) (ap
 
 func ptr[T any](v T) *T { return &v }
 
-// stageGuidance is every agent prompt's per-stage text, after its role's own
-// instructions, until a stage needs more than this one constant.
-const stageGuidance = "Work strictly within the stage's granted permissions and finish with exactly one result that satisfies its output contract."
+// stageInstructionKey identifies one declared stage whose agent prompt needs
+// guidance of its own, after its role's instructions.
+type stageInstructionKey struct {
+	workType string
+	version  int
+	stage    string
+}
 
-// instructionsFor is the worker's Instructions over set, the role manifests
-// and instruction bytes resolved once, at this process's own configured ref
-// (step 10b finding 1): Prepare looks up the job's role at set's own pinned
-// commit, never a ref that may have moved since, and installs that role's
-// selected skill trees into the workspace's `.claude/skills` from the same
-// commit's root registry before the baseline snapshot.
-func instructionsFor(set roles.Set, repo string) worker.Instructions {
+// stageInstructions holds every (work type, version, stage) tuple's own
+// guidance text. A tuple missing here has none written for it yet, and
+// Prepare must fail rather than let every stage repeat one generic preamble
+// (K-96, INV-3).
+var stageInstructions = map[stageInstructionKey]string{
+	{workType: "research", version: 2, stage: "execute"}: "Investigate the task's acceptance criteria offline and finish with " +
+		"exactly one result that satisfies the execute stage's output contract, within the permissions this run was granted.",
+}
+
+// stageInstructionsFor looks up the guidance text of one declared stage,
+// failing closed on a tuple nothing has written guidance for.
+func stageInstructionsFor(workType string, version int, stage string) (string, error) {
+	text, ok := stageInstructions[stageInstructionKey{workType: workType, version: version, stage: stage}]
+	if !ok {
+		return "", fmt.Errorf("faro: no stage guidance for work type %q version %d stage %q", workType, version, stage)
+	}
+	return text, nil
+}
+
+// instructionsFor is the worker's Instructions over cfg's role manifests and
+// agent-skills repository. Each job resolves its role, its selected skills
+// and its stage guidance at its own job.Spec.Agent.AgentSkillsCommit, never
+// this daemon's own startup ref, which may have moved since the job was
+// created (K-93): a pending job a restart carries forward still prepares at
+// the commit its report recorded, and loads only its own role there, never
+// one a config.toml names only later (K-93, kfix7 round 2). The stage lookup
+// is checked first, before any skill ever reaches the workspace, so an
+// unknown (work_type, version, stage) tuple fails Prepare before InstallSkills
+// writes anything there (K-96, kfix7 round 2). That commit's root
+// `skills.yaml` registry installs the role's selected skill trees into the
+// workspace's `.claude/skills` before the baseline snapshot.
+func instructionsFor(cfg contract.Config, repo string) worker.Instructions {
 	return func(ctx context.Context, job contract.Job) (string, string, error) {
 		agent := job.Spec.Agent
-		role, err := set.For(string(agent.Role), string(agent.WorkType.Name))
+		stage, err := stageInstructionsFor(string(agent.WorkType.Name), agent.WorkType.Version, string(job.Stage))
 		if err != nil {
 			return "", "", err
 		}
-		if err := roles.InstallSkills(ctx, repo, set.Commit, role, string(job.Paths.Workspace)); err != nil {
+		role, commit, err := roles.LoadRole(ctx, cfg, string(agent.AgentSkillsCommit), string(agent.Role), string(agent.WorkType.Name))
+		if err != nil {
 			return "", "", err
 		}
-		return string(role.Instructions), stageGuidance, nil
+		if err := roles.InstallSkills(ctx, repo, commit, role, string(job.Paths.Workspace)); err != nil {
+			return "", "", err
+		}
+		return string(role.Instructions), stage, nil
 	}
 }

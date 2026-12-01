@@ -21,7 +21,7 @@ import (
 // already entered is refused, so that a stage's CLI never starts over for one run,
 // and so is one the worker closed, so that none starts once the run is stopped or
 // concluded.
-func (w *Worker) Exec(ctx context.Context, runDir string) error {
+func (w *Worker) Exec(ctx context.Context, runDir string) (err error) {
 	if own, err := isDir(runDir); err != nil || !own {
 		return errors.Join(errors.New("worker: "+runDir+" is not a directory reached without a link"), err)
 	}
@@ -60,8 +60,12 @@ func (w *Worker) Exec(ctx context.Context, runDir string) error {
 		defer func() {
 			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), containerCloseTimeout)
 			defer cancel()
-			if err := closeContainer(cctx); err != nil {
-				slog.WarnContext(ctx, "worker_container_close_failed", "stage_run_id", string(job.StageRunID), "error", err.Error())
+			// A failed close means the container's end was never confirmed: that
+			// must reach the caller, not just a log line, whatever the turns
+			// themselves left (K-87).
+			if closeErr := closeContainer(cctx); closeErr != nil {
+				slog.WarnContext(ctx, "worker_container_close_failed", "stage_run_id", string(job.StageRunID), "error", closeErr.Error())
+				err = errors.Join(err, closeErr)
 			}
 		}()
 	}
@@ -124,7 +128,21 @@ func (w *Worker) turns(
 				return errors.Join(kept, err)
 			}
 			if ctx.Err() != nil {
-				return ctx.Err()
+				// The invocation ended because its own context did, never because
+				// the runner's own command failed: that is never a typed exit.json
+				// failure. A runner that isolates its turns in a container
+				// confirms this by returning ctx.Err() itself; anything else is a
+				// teardown it could not confirm, which must still reach the
+				// caller rather than be dropped alongside the cancellation (K-87,
+				// kfix7 round 2).
+				out.Interrupted = true
+				if writeErr := writeJSON(filepath.Join(runDir, exitFile), out); writeErr != nil {
+					return writeErr
+				}
+				if errors.Is(err, ctx.Err()) {
+					return nil
+				}
+				return err
 			}
 			class := contract.FailureClassSpawnError
 			if errors.Is(err, ErrRefused) {
@@ -154,12 +172,11 @@ func (w *Worker) turns(
 		}
 		if ctx.Err() != nil && got.Result == nil && got.Failure == nil {
 			// The payload is being stopped and the process came to nothing: its usage
-			// is kept, and the run ends as one whose payload vanished would.
+			// is kept, and the run ends as one whose payload vanished would. The
+			// cancellation itself is never the payload's own failure to report
+			// (kfix7 round 2).
 			out.Interrupted = true
-			if err := writeJSON(filepath.Join(runDir, exitFile), out); err != nil {
-				return err
-			}
-			return ctx.Err()
+			return writeJSON(filepath.Join(runDir, exitFile), out)
 		}
 		result, cause := settle(output, got)
 		if broken := w.rejections(job, got); len(broken) > 0 {

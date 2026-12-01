@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -44,6 +45,13 @@ func hostPorts(cfg contract.Config) (worker.Systemd, worker.AgentRuntime, error)
 	runtime := podman.New(podman.Settings{
 		Image: image, ProxySocket: socket, InstanceID: instance, DeploymentID: deployment,
 	})
+	// A count of seconds time.Duration cannot hold would wrap: silently
+	// negative, or small and positive, either way no longer the deadline
+	// every call this port makes was bound to (K-94).
+	const maxSystemdS = math.MaxInt64 / int64(time.Second)
+	if int64(cfg.Timeouts.SystemdS) > maxSystemdS {
+		return nil, nil, fmt.Errorf("faro: timeouts.systemd_s = %d exceeds the maximum %d", cfg.Timeouts.SystemdS, maxSystemdS)
+	}
 	timeout := time.Duration(cfg.Timeouts.SystemdS) * time.Second
 	return systemd.New(env, timeout), runtime, nil
 }

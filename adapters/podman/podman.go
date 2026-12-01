@@ -161,29 +161,37 @@ func (r *Runtime) launch(ctx context.Context, job contract.Job) (*container, err
 	}
 	pid, err := r.startAttached(ctx, name)
 	if err != nil {
-		r.teardown(name)
+		if teardownErr := r.teardown(name); teardownErr != nil {
+			// A launch that ended with its own context must still surface
+			// a teardown it could not confirm on its own: joining it onto
+			// err, which can be nothing more than ctx's own error, would
+			// let a confirmed cancellation stand in for a container that
+			// might still be running (K-87, kfix7 round 2).
+			return nil, fmt.Errorf("adapters/podman: remove container after cancelled launch: %w", teardownErr)
+		}
 		return nil, err
 	}
 	// Placement is a prerequisite of every launch: without a verifier, or
 	// without a positive host PID to give it, the launch is refused before any
 	// agent command can reach the container (INV-3).
 	if r.settings.VerifyPlacement == nil {
-		r.teardown(name)
-		return nil, errors.New("adapters/podman: no placement verifier configured")
+		return nil, errors.Join(errors.New("adapters/podman: no placement verifier configured"), r.teardown(name))
 	}
 	if err := r.settings.VerifyPlacement(ctx, pid); err != nil {
-		r.teardown(name)
-		return nil, fmt.Errorf("adapters/podman: verify placement: %w", err)
+		return nil, errors.Join(fmt.Errorf("adapters/podman: verify placement: %w", err), r.teardown(name))
 	}
 	return &container{name: name}, nil
 }
 
 // teardown force-removes name with a context of its own: a failed launch's
-// context may already be done.
-func (r *Runtime) teardown(name string) {
+// context may already be done. Its own removal failure is returned rather
+// than swallowed, so a caller can tell a confirmed teardown from one it
+// could not confirm (K-87).
+func (r *Runtime) teardown(name string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_, _ = r.podman(ctx, "rm", "-f", "--ignore", name)
+	_, err := r.podman(ctx, "rm", "-f", "--ignore", name)
+	return err
 }
 
 // startAttached starts name attached in the background and polls its
