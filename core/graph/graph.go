@@ -425,7 +425,7 @@ func validOutcomeCode(o contract.OutcomeCode) bool {
 }
 
 // validKey enforces common.v1#/$defs/key: 1..64 valid UTF-8 runes with no ASCII
-// whitespace or control bytes (0x00..0x20, 0x7F) checked byte by byte (review 0011 R5-6).
+// whitespace or control bytes (0x00..0x20, 0x7F) checked byte by byte.
 func validKey(k contract.Key) bool {
 	s := string(k)
 	if !utf8.ValidString(s) {

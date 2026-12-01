@@ -12,7 +12,7 @@ import (
 // across every daemon generation. A listing is only a candidate: faro.run
 // alone, read from it, decides whether to inspect it at all. Candidate's
 // freshly inspected labels, not the listing's, decide whether it is ever
-// touched, since a container can change between the two (ADR 0026 round 2).
+// touched, since a container can change between the two (ADR 0026).
 // Only one with a well-formed faro.run and faro.instance inspected is asked
 // about through owned, and only its immutable inspected ID, never its name,
 // is ever removed. owned's error, or one inspecting a candidate, aborts the

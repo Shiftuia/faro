@@ -15,7 +15,7 @@ import (
 // Once runs one pass: it selects up to limit pending commands due at now, claims
 // each through the writer with the attempt it saw, and only after a successful
 // claim passes the command and its new attempt to send. A claim that affects no
-// row means the selection went stale (G-2f), so nothing is sent for it.
+// row means the selection went stale, so nothing is sent for it.
 func Once(
 	ctx context.Context,
 	db *sql.DB,

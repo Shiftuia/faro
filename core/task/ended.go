@@ -47,7 +47,7 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 		(s.Task.Record.PendingIntent != nil && *s.Task.Record.PendingIntent == contract.PendingIntentCancel)
 	closeRun := buildCloseRun(in, r.Record.ID)
 
-	// Rule 6 / step 3j (R5-6, review 0012): validate each metadata component independently so a bad
+	// Validate each metadata component independently so a bad
 	// transcript or malformed invocation row never destroys independently valid accounting or metadata.
 	keptInvs, keptTranscript, metaOK := sanitizeTerminalMetadata(p.Invocations, p.Transcript)
 	if !metaOK {
@@ -62,7 +62,7 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 	switch p.State {
 	case contract.TerminalStageRunStateSucceeded:
 		if !validateSucceededResult(stageDef, *p.Result, env) {
-			// Rule 1 (R3-4, R3-10): report does not fit its stage or gate.v1 -> invalid_output path.
+			// A report that does not fit its stage or gate.v1 takes the invalid_output path.
 			recordRunInvalidOutput(&r.Record, in.Event.Ts, p)
 			if recordedCancel {
 				ev := cancelTask(&s, in, contract.StateCauseCancelled, nil, ids)
@@ -80,7 +80,7 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 	case contract.TerminalStageRunStateFailed:
 		class := p.Failure.Class
 		resetsAt := copyPtr(p.Failure.ResetsAt)
-		// Rule 1 (R3-5, R4-4): a limit failure counts as protocol_error unless resets_at > ts.
+		// A limit failure counts as protocol_error unless resets_at > ts.
 		if class == contract.FailureClassLimit {
 			if resetsAt == nil {
 				class = contract.FailureClassProtocolError
@@ -100,7 +100,7 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 		sig := ptr(p.Failure.Signature)
 		if class != p.Failure.Class {
 			// The signature names the worker's limit error, not the protocol error it became; drop it, as the
-			// metadata protocol_error path does (K-6).
+			// metadata protocol_error path does.
 			sig = nil
 		}
 		recordRunFailed(&r.Record, in.Event.Ts, p, class, sig)
@@ -502,7 +502,7 @@ func parseDecisionQuestion(body contract.EventPayloadStageRunEndedResultBody, al
 		return "", nil, "", false
 	}
 	if !spec.AgentDefault {
-		// Rule 8 (R5-10): fixed-default mode supplies the entire option list and default from the generated table.
+		// Fixed-default mode supplies the entire option list and default from the generated table.
 		opts := make([]contract.Option, 0, len(spec.FixedOptions))
 		for _, fo := range spec.FixedOptions {
 			opts = append(opts, contract.Option{
@@ -902,7 +902,7 @@ func matchesRunRef(rec contract.StageRunRecord, ref contract.BrokerRef) bool {
 	if known, ok := knownRunRef(rec); ok {
 		return sameRef(known, ref)
 	}
-	// Rule 7 (R5-4): a first observation is allowed only while the request is still unresolved
+	// A first observation is allowed only while the request is still unresolved
 	// (started_at is null) and the run is starting or stopping.
 	return rec.StartedAt == nil && (rec.State == contract.StageRunStateStarting || rec.State == contract.StageRunStateStopping)
 }

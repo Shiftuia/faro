@@ -234,7 +234,7 @@ func isValidHostPort(hp string) bool {
 }
 
 // isFaroEndpoint checks faro's config.hostres.endpoint forms: `unix:///abs/path`
-// or `http://host:port`, without regex (common.v1#/$defs/endpoint, review 0005 R1-4).
+// or `http://host:port`, without regex (common.v1#/$defs/endpoint).
 func isFaroEndpoint(s string) bool {
 	if !isURI(s) || strings.ContainsAny(s, "?#") {
 		return false

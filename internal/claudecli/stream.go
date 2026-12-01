@@ -173,7 +173,7 @@ type window struct {
 
 // line reads one line. typed reports an event of the protocol, which shows the
 // process is alive, and terminal that it is the one that ends the turn. A
-// line is read at all only once the module's one strict decoder (K-68) has
+// line is read at all only once the module's one strict decoder has
 // accepted it whole: no non-JSON whitespace (plain ASCII JSON whitespace
 // around it aside), no lone surrogate escape, no duplicate member at any
 // depth, no overlong number, nothing but valid UTF-8. A blank line is a line

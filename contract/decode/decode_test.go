@@ -161,7 +161,7 @@ func TestFormats(t *testing.T) {
 }
 
 func TestExactInt64AndIntegralSpellings(t *testing.T) {
-	// R-1 & R-2 regressions: preserve >2^53 exact int64 and accept integral spellings like 60.0 / 6e1.
+	// Regression: preserve >2^53 exact int64 and accept integral spellings like 60.0 / 6e1.
 	const bigSeq = "9007199254740993"
 	in := `{"schema":"faro.api.v1.accepted","event_id":"0193a1b2-c3d4-7e5f-8a9b-000000000400","seq":` + bigSeq + `,"replayed":false}`
 	v, err := Decode("faro/api-write.v1#/$defs/accepted", []byte(in))
@@ -217,7 +217,7 @@ func TestExactDecimalModel(t *testing.T) {
 		if string(raw) != tc.lit {
 			t.Errorf("Marshal(%q) = %s, want %s", tc.lit, raw, tc.lit)
 		}
-		// R2-6 + step 3k: UnmarshalJSON preserves exact literal and canonicalises signed zero to "0".
+		// UnmarshalJSON preserves exact literal and canonicalises signed zero to "0".
 		var got contract.Decimal
 		if err := json.Unmarshal(raw, &got); err != nil {
 			t.Errorf("Unmarshal(%s) failed: %v", raw, err)
@@ -275,7 +275,7 @@ func TestExactDecimalModel(t *testing.T) {
 }
 
 func TestSchemaDocumentsDefensiveCopy(t *testing.T) {
-	// R2-1: SchemaDocuments returns deep copies so caller mutation cannot affect subsequent calls.
+	// SchemaDocuments returns deep copies so caller mutation cannot affect subsequent calls.
 	docs1 := SchemaDocuments()
 	common1, ok := docs1["common.v1.json"].(map[string]any)
 	if !ok {
@@ -296,7 +296,7 @@ func TestSchemaDocumentsDefensiveCopy(t *testing.T) {
 }
 
 func TestTruncationNeverSplitsEscapes(t *testing.T) {
-	// R2-10: truncating escaped segments must never split \xNN, \uNNNN, \UNNNNNNNN, \n, \\, \", or UTF-8 runes.
+	// Truncating escaped segments must never split \xNN, \uNNNN, \UNNNNNNNN, \n, \\, \", or UTF-8 runes.
 	samples := []string{
 		strings.Repeat("\x00", 64),
 		"a" + strings.Repeat("\x00", 64),
@@ -354,7 +354,7 @@ func TestReaderCapAndTrailingControlByte(t *testing.T) {
 	if _, err := DecodeReader("faro/api-write.v1#/$defs/accepted", nil); err == nil {
 		t.Error("DecodeReader accepted nil reader")
 	}
-	// R-8: vertical tab trailing byte must be rejected.
+	// Vertical tab trailing byte must be rejected.
 	if _, err := Decode("faro/api-write.v1#/$defs/accepted", append(bytes.Clone(in), 0x0b)); err == nil {
 		t.Error("accepted trailing 0x0b byte")
 	}
@@ -378,7 +378,7 @@ func loadConfigExample(t *testing.T) map[string]any {
 }
 
 func TestErrorBoundsAndUnwrap(t *testing.T) {
-	// R1-11 segment bound: duplicate key of 64 escaped NUL bytes must escape first and cap
+	// Segment bound: duplicate key of 64 escaped NUL bytes must escape first and cap
 	// the displayed quoted segment at 64 bytes, while keeping total error <= 256 bytes.
 	nulKey := strings.Repeat(`\u0000`, 64)
 	dup := `{"` + nulKey + `":1,"` + nulKey + `":2}`
@@ -402,7 +402,7 @@ func TestErrorBoundsAndUnwrap(t *testing.T) {
 		t.Errorf("duplicate key error len = %d > %d: %s", len(msg), maxErrorTotalBytes, msg)
 	}
 
-	// R1-11 validation path bound: a config role name with literal newlines and >64 bytes
+	// Validation path bound: a config role name with literal newlines and >64 bytes
 	// must be escaped first (no raw newline), capped at 64 bytes per segment, and total <= 256 bytes.
 	cfg := loadConfigExample(t)
 	roles := cfg["roles"].(map[string]any)
@@ -493,7 +493,7 @@ func TestDefaultsAndLimits(t *testing.T) {
 		t.Errorf("RejectIfPaused = true, want default false")
 	}
 
-	// Nonzero schema default (R1-14): config.v1 hostres.session_ttl_s defaults to 300 when omitted.
+	// Nonzero schema default: config.v1 hostres.session_ttl_s defaults to 300 when omitted.
 	cfgMap := loadConfigExample(t)
 	hostresMap := cfgMap["hostres"].(map[string]any)
 	delete(hostresMap, "session_ttl_s")
@@ -510,7 +510,7 @@ func TestDefaultsAndLimits(t *testing.T) {
 		t.Errorf("Hostres.SessionTtlS = %d, want default 300", cfg.Hostres.SessionTtlS)
 	}
 
-	// Faro endpoint forms through config decoder (R1-4).
+	// Faro endpoint forms through config decoder.
 	for _, badEndpoint := range []string{"ftp://host/path", "unix:relative"} {
 		badCfg := loadConfigExample(t)
 		badCfg["hostres"].(map[string]any)["endpoint"] = badEndpoint
@@ -532,7 +532,7 @@ func TestDefaultsAndLimits(t *testing.T) {
 		t.Error("accepted extreme exponent 1e1001")
 	}
 
-	// Explicit nil interface on error (R-10).
+	// Explicit nil interface on error.
 	got, err := Decode("faro/api-write.v1#/$defs/accepted", []byte(`{}`))
 	if err == nil || got != nil {
 		t.Errorf("want (nil, err), got (%T, %v)", got, err)
@@ -540,7 +540,7 @@ func TestDefaultsAndLimits(t *testing.T) {
 }
 
 func TestValidationErrorOrderIsDeterministic(t *testing.T) {
-	// R3-16: multiple independent errors must always report the lexicographically smallest (instance path, keyword).
+	// Multiple independent errors must always report the lexicographically smallest (instance path, keyword).
 	bad := []byte(`{"schema":"faro.api.v1.accepted","event_id":"not-a-uuid","seq":0,"replayed":"nope"}`)
 	var first string
 	for i := range 50 {

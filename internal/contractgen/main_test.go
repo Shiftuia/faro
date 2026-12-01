@@ -83,7 +83,7 @@ func TestCollectPayloadSpecsAndMismatchFailure(t *testing.T) {
 }
 
 func TestNumberSchemaFieldsMapToDecimalWithoutNameMatching(t *testing.T) {
-	// R2-4: synthetic schema with arbitrary field/def names carrying "type": "number" in
+	// Synthetic schema with arbitrary field/def names carrying "type": "number" in
 	// required, optional, ["number", "null"], anyOf, array, map, and $defs positions.
 	synthetic := map[string]map[string]any{
 		"synthetic.v1.json": {
@@ -170,7 +170,7 @@ func TestCollectAndGenerateGateKindsTable(t *testing.T) {
 	if len(specs) != 2 {
 		t.Fatalf("got %d gate kind specs, want 2 (decision, failure)", len(specs))
 	}
-	// R4-6: failure options follow contract order (cancel, retry, extend_budget).
+	// Failure options follow contract order (cancel, retry, extend_budget).
 	var failIDs []string
 	for _, sp := range specs {
 		if sp.Kind == "failure" {
@@ -225,14 +225,14 @@ func TestCollectAndGenerateGateKindsTable(t *testing.T) {
 		t.Error("collectGateKindSpecs accepted unknown gate option effect")
 	}
 
-	// R4-1: unknown member must fail closed.
+	// Unknown member must fail closed.
 	badMember := cloneSchemas()
 	badMember["gate.v1.json"]["x-faro-gate-kinds"].(map[string]any)["failure"].(map[string]any)["options"].(map[string]any)["retry"].(map[string]any)["needs"] = []any{"extend_budget_s"}
 	if _, err := collectGateKindSpecs(badMember, gateRaw); err == nil {
 		t.Error("collectGateKindSpecs accepted unknown option member")
 	}
 
-	// R5-13: duplicate JSON members must fail during schema ingestion.
+	// Duplicate JSON members must fail during schema ingestion.
 	for name, raw := range map[string]string{
 		"duplicate option member": `{"effect": 17, "effect": "resume", "label": "Retry"}`,
 		"escaped duplicate key":   `{"\u0024id": "faro/gate.v1", "$id": "faro/gate.v1"}`,
@@ -242,7 +242,7 @@ func TestCollectAndGenerateGateKindsTable(t *testing.T) {
 		}
 	}
 
-	// Step 3j (review 0012): timed auto-defaults must stop (effect "cancel") and require no human answer values.
+	// Timed auto-defaults must stop (effect "cancel") and require no human answer values.
 	fixedDecision := func(effect string, requires []any) map[string]map[string]any {
 		sc := cloneSchemas()
 		dec := sc["gate.v1.json"]["x-faro-gate-kinds"].(map[string]any)["decision"].(map[string]any)

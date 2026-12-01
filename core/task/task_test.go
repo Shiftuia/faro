@@ -267,7 +267,7 @@ func TestDecisionAutoDefaultSetsDeadlineOnlyForCancelDefault(t *testing.T) {
 		t.Fatalf("decision gate = %+v, want untimed decision gate with agent default go", g)
 	}
 
-	// Step 3j (0011 R5-4): with decision_auto_default=true, agent may select the generated fixed
+	// With decision_auto_default=true, agent may select the generated fixed
 	// stopping cancel default without placing cancel in its own options; system resolves at deadline.
 	out2 := apply(State{}, 1, "2026-11-26T10:00:00Z", contract.EventKindTaskSubmitted, nil, maintainer, contract.EventPayloadTaskSubmitted{
 		Spec: contract.TaskSpec{

@@ -25,8 +25,7 @@ const rejectedKindMaxRunes = 64
 // is an error, since nothing of it was applied. A report that does not belong to
 // the command it names is an error and writes nothing, and so is a run report that
 // the facts at commit no longer allow: its reporter looks again, or yields to the
-// run's stop. An unknown or schema-invalid input appends only its event.rejected
-// (R-6).
+// run's stop. An unknown or schema-invalid input appends only its event.rejected.
 func (e *Engine) Submit(ctx context.Context, input contract.EventRecord) error {
 	in, err := e.readReport(input)
 	if errors.Is(err, errUnreadable) {

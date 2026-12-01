@@ -72,7 +72,7 @@ func (m *Manager) stream(ctx context.Context, wg *sync.WaitGroup, gen int) (cons
 		}
 		data, consumed = nil, true
 		if leaseID != "" {
-			// The event only triggers a read of the lease (L-8).
+			// The event only triggers a read of the lease.
 			wg.Go(func() {
 				if _, err := m.refresh(ctx, gen, leaseID, 0); err != nil {
 					report(ctx, "hostres_trigger_failed", err)

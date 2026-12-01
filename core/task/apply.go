@@ -401,8 +401,8 @@ func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadSta
 			return reject(s, in, ids, contract.RejectReasonInvalidTransition, "retry_after not yet reached"), nil
 		}
 	}
-	// Rule 2 / Rule 7 (R3-6, R4-5, R5-3): validate pinned predecessor identity first so
-	// an inconsistent aggregate fails closed with an error regardless of the proposed route.
+	// Validate pinned predecessor identity first so an inconsistent aggregate fails closed
+	// with an error regardless of the proposed route.
 	pinned, reqRoute, err := requiredRetryRoute(s, rIdx)
 	if err != nil {
 		return Output{}, err
@@ -501,7 +501,7 @@ func requiredRetryRoute(s State, rIdx int) (pinned bool, route *contract.Route, 
 	if cur.Kind != contract.StageKindExecute {
 		return false, nil, nil
 	}
-	// Step 3j/3k (R5-3): a waiting execute run carrying retry_after with no resumed_from
+	// A waiting execute run carrying retry_after with no resumed_from
 	// is a backoff retry and requires its immediately preceding attempt (attempt-1) to be present.
 	if cur.RetryAfter != nil {
 		if rIdx <= 0 {
@@ -563,7 +563,7 @@ func applyStarted(s State, in Input, p contract.EventPayloadStageRunStarted, ids
 	if !validState || r.Record.StartedAt != nil {
 		return reject(s, in, ids, contract.RejectReasonStaleRun, "run does not accept stage_run.started"), nil
 	}
-	// Rule 2 / Rule 7 (R3-2, R5-4): once a run has an observation or a recorded reference,
+	// Once a run has an observation or a recorded reference,
 	// stage_run.started must name that same reservation.
 	if known, ok := knownRunRef(r.Record); ok {
 		if p.BrokerRef == nil || !sameRef(*p.BrokerRef, known) {
@@ -725,7 +725,7 @@ func makeStartJobCommand(
 					Seq:     taskRec.Seq,
 					Title:   taskRec.Spec.Title,
 					BriefMD: taskRec.Spec.BriefMD,
-					// job.v1 requires an array; a nil slice would marshal as null (K-4).
+					// job.v1 requires an array; a nil slice would marshal as null.
 					Acceptance: append([]contract.AcceptanceItem{}, taskRec.Spec.Acceptance...),
 				},
 				Inputs: buildAgentInputs(s, rIdx),
@@ -834,7 +834,7 @@ func buildJobRepos(taskRepos []contract.TaskRepo, cfgRepos []contract.ConfigRepo
 
 // lookupAccountHome resolves the configured credential home for accountID.
 // Account existence is enforced by the step-4/5 config and queue boundary;
-// unknown account IDs remain permissive here for existing step-3 fixtures (review 0017 Finding 3).
+// unknown account IDs remain permissive here for existing step-3 fixtures.
 func lookupAccountHome(accounts []contract.Account, accountID contract.Key) contract.AbsPath {
 	for _, acct := range accounts {
 		if acct.ID == accountID {
@@ -1250,7 +1250,7 @@ func actorAllowedForGate(actor contract.Actor, g *contract.GateRecord, opt contr
 func isASCIIDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // isValidUTCTimestamp checks RFC 3339 UTC syntax with uppercase T/Z, years 0001..9999,
-// and at most 9 fractional digits so wire and typed boundaries share nanosecond precision (R5-9).
+// and at most 9 fractional digits so wire and typed boundaries share nanosecond precision.
 func isValidUTCTimestamp(s string) bool {
 	if len(s) < 20 || s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':' || s[len(s)-1] != 'Z' {
 		return false
@@ -1294,7 +1294,7 @@ func parseUTC(ts contract.Timestamp) (time.Time, error) {
 }
 
 // addSecondsChecked adds non-negative secs to base using checked int64-second bounds
-// and bounded time.Duration steps so arithmetic never overflows or leaves 0001..9999 (R3-14).
+// and bounded time.Duration steps so arithmetic never overflows or leaves the 0001..9999 year range.
 func addSecondsChecked(base time.Time, secs int) (contract.Timestamp, error) {
 	if secs < 0 {
 		return "", errors.New("task: negative duration seconds")
@@ -1333,7 +1333,7 @@ func canonicalizeTimestamp(ts contract.Timestamp) contract.Timestamp {
 }
 
 // canonicalizeCost stores a typed -0 as 0: the cost columns reject a leading
-// '-' (K-5).
+// '-'.
 func canonicalizeCost(c *contract.Decimal) *contract.Decimal {
 	if c != nil && strings.HasPrefix(string(*c), "-") && validNonNegativeDecimal(*c) {
 		return ptr(contract.Decimal("0"))

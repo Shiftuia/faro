@@ -201,7 +201,7 @@ func truncateBytes(s string, maxLen int) string {
 }
 
 // escapeErrorSegment escapes control characters and non-printable bytes in an input-derived
-// segment first, then caps the escaped segment at maxErrorValueBytes (64 bytes, review 0005 R1-11).
+// segment first, then caps the escaped segment at maxErrorValueBytes (64 bytes).
 func escapeErrorSegment(s string) string {
 	quoted := strconv.Quote(s)
 	escaped := quoted[1 : len(quoted)-1]
