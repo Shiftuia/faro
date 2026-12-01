@@ -23,20 +23,20 @@ func transcriptPath(home, workspace, session string) string {
 
 // Transcript reads the record ref points at as it is now, keeping the offsets of
 // what the run appended. The pointer comes from a run directory the CLI's side
-// can write, so only the record of a session of this job's account and workspace
-// is ever opened.
-func (r *Runner) Transcript(job contract.Job, ref contract.TranscriptRef) *contract.TranscriptRef {
+// can write, so only the record of the session the stream confirmed, in this
+// job's account and workspace, is ever opened. session is empty when none was.
+func (r *Runner) Transcript(job contract.Job, ref contract.TranscriptRef, session string) *contract.TranscriptRef {
 	agent := job.Spec.Agent
-	if agent == nil {
+	if agent == nil || session == "" || !safeHandle(session) {
 		return nil
 	}
 	path := string(ref.Path)
-	session := strings.TrimSuffix(filepath.Base(path), transcriptExt)
+	home := string(agent.AccountHome)
 	workspace := filepath.Clean(string(job.Paths.Workspace))
-	if !safeHandle(session) || path != transcriptPath(string(agent.AccountHome), workspace, session) {
+	if path != transcriptPath(home, workspace, session) {
 		return nil
 	}
-	now := transcriptRef(path, int64(ref.OffsetEnd))
+	now := transcriptRef(home, path, int64(ref.OffsetEnd))
 	if now != nil {
 		now.OffsetStart, now.OffsetEnd = ref.OffsetStart, ref.OffsetEnd
 	}
@@ -54,14 +54,30 @@ func fileSize(path string) int64 {
 
 // transcriptRef points at the transcript as it is now, whole, with the bytes
 // added since it was before bytes long. It is nil when there is no regular file
-// that can be read, or one that shrank, whose offsets would mean nothing. The
-// file is never copied.
-func transcriptRef(path string, before int64) *contract.TranscriptRef {
+// that can be read beneath home, or one that shrank, whose offsets would mean
+// nothing. The file is never copied.
+func transcriptRef(home, path string, before int64) *contract.TranscriptRef {
 	if !printable(path, 4096) {
 		return nil
 	}
-	// A link or a pipe put in the file's place is neither followed nor waited on.
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	rel, err := filepath.Rel(home, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil
+	}
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = root.Close() }()
+	// No component of the way is a link: the root keeps a link inside the home,
+	// and this keeps it from redirecting a directory at all.
+	for at := rel; at != "."; at = filepath.Dir(at) {
+		if info, err := root.Lstat(at); err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return nil
+		}
+	}
+	// A pipe put in the file's place is not waited on.
+	file, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil
 	}

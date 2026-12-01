@@ -155,7 +155,25 @@ func (w *Worker) refreshTranscript(job contract.Job, exit *exitRecord) {
 	if !ok || job.Spec.Agent == nil || exit == nil || exit.Transcript == nil {
 		return
 	}
-	exit.Transcript = keeper.Transcript(job, *exit.Transcript)
+	// exit.json is writable by the payload's side, so the pointer and the session
+	// it names are believed only when a valid invocation confirms the session the
+	// writer's job assigned.
+	assigned := job.Spec.Agent.Session.SessionID
+	var session string
+	for _, inv := range exit.Invocations {
+		if inv.N < 1 {
+			exit.Transcript = nil
+			return
+		}
+		if inv.SessionID != nil {
+			session = *inv.SessionID
+		}
+	}
+	if session == "" || session != assigned {
+		exit.Transcript = nil
+		return
+	}
+	exit.Transcript = keeper.Transcript(job, *exit.Transcript, session)
 }
 
 // reportable reports whether an end satisfies the contract of its report.

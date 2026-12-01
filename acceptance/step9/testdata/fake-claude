@@ -38,7 +38,7 @@ if [ -f "$plan.transcript" ] || [ -f "$plan.bind-session" ]; then
     [ -n "$sid" ] && [ -n "${CLAUDE_CONFIG_DIR-}" ] || exit 96
 fi
 if [ -f "$plan.transcript" ]; then
-    mangled=$(printf '%s' "$PWD" | /usr/bin/tr -- '/.' '--')
+    mangled=$(printf '%s' "$PWD" | /usr/bin/tr '/.' '\055\055')
     dir="$CLAUDE_CONFIG_DIR/projects/$mangled"
     /bin/mkdir -p -m 700 "$dir"
     umask 077

@@ -3,7 +3,7 @@
 Faro is the deterministic executor for Dima's AI-agent work: typed tasks run through declared stage graphs on subscription CLIs, with state in its own SQLite store and the capacity of each run taken from a resource broker behind a Faro-owned port. The desired system is `docs/SPEC.md`; current work and gaps are `docs/status.md`; active decisions are `docs/decisions/`. Load a skill below when the task touches its domain.
 
 ## Commands
-- `make check` — the merge gate. Run it before every commit as `GOFLAGS=-count=1 TMPDIR=<short dir> make check`. It regenerates contracts and fails on drift or untracked output, runs doccheck, `go vet`, golangci-lint (with a separate config for the sqlc package), go-arch-lint and `CGO_ENABLED=0 go test ./...`, then prints any hostres checkout drift.
+- `make check` — the merge gate. Run it before every commit as `GOFLAGS="-count=1 -trimpath" TMPDIR=<short dir> make check` with `~/go/bin` on `PATH` (go-arch-lint); on macOS give TMPDIR a resolved path such as `/private/tmp/<dir>` (K-82). It regenerates contracts and fails on drift or untracked output, runs doccheck, `go vet`, golangci-lint (with a separate config for the sqlc package), go-arch-lint and `CGO_ENABLED=0 go test ./...`, then prints any hostres checkout drift.
 - `make contracts` regenerates the models, decoder registry, gate table, profiles, research constraints and wire copy from `contracts/`. `sqlc generate` regenerates `store/internal/sqlcgen` from `db/queries/`. Never edit generated files by hand.
 - `go run ./tools/doccheck` checks only the documentation rules.
 - `go test -short ./acceptance/...` is the quick loop; see the acceptance-tests skill.

@@ -193,6 +193,11 @@ func (u *unitFake) StopUnit(context.Context, string) error               { u.sto
 
 func startWorker(t *testing.T, f fakeCLI, cmd contract.CommandRecord, job contract.Job, units *unitFake) (*worker.Worker, *stateFake, contract.CommandRecord) {
 	t.Helper()
+	return startWorkerWithProcess(t, f, cmd, job, units, bind().process)
+}
+
+func startWorkerWithProcess(t *testing.T, f fakeCLI, cmd contract.CommandRecord, job contract.Job, units *unitFake, process worker.Process) (*worker.Worker, *stateFake, contract.CommandRecord) {
+	t.Helper()
 	launcher := broker.NewNone()
 	obs, err := launcher.Request(t.Context(), broker.Request{RunID: job.StageRunID})
 	must(t, err)
@@ -208,7 +213,7 @@ func startWorker(t *testing.T, f fakeCLI, cmd contract.CommandRecord, job contra
 	}
 	cmd.Payload = parseObject(t, encode(t, map[string]any{"job": job}))
 	w := worker.New(worker.Dependencies{
-		State: state, Systemd: units, Launcher: launcher.(broker.Launcher), Process: bind().process,
+		State: state, Systemd: units, Launcher: launcher.(broker.Launcher), Process: process,
 		Now: time.Now, Executable: filepath.Join(f.root, "faro"), Revision: contract.GitSHA(strings.Repeat("a", 40)),
 		Instructions: func(context.Context, contract.Job) (string, string, error) {
 			return "Pinned role instruction.", "Pinned stage instruction.", nil

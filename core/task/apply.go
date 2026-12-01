@@ -3,6 +3,7 @@ package task
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -889,7 +890,8 @@ func buildAgentSession(s State, run contract.StageRunRecord, ids IDSource) contr
 }
 
 // committedTotal is where a session's cumulative cost stands in the records: at
-// the last total recorded for it, or at zero while a session whose first process
+// the greatest total recorded for it (a lower report is evidence, never a new
+// baseline), or at zero while a session whose first process
 // is recorded has none. A process that left no total is passed over, so what it
 // spent is part of the next change and is neither lost nor counted twice. It is
 // nil when the records do not say.
@@ -905,12 +907,65 @@ func committedTotal(runs []Run, session string) *contract.Decimal {
 				total = ptr(contract.Decimal("0"))
 			}
 			first = false
-			if inv.ReportedTotalCostUSD != nil {
+			if inv.ReportedTotalCostUSD != nil && !lowerTotal(*inv.ReportedTotalCostUSD, total) {
 				total = inv.ReportedTotalCostUSD
 			}
 		}
 	}
 	return copyPtr(total)
+}
+
+// lowerTotal reports that report is below the known total; an unreadable one is
+// not, so the records keep deciding as they did.
+func lowerTotal(report contract.Decimal, known *contract.Decimal) bool {
+	if known == nil {
+		return false
+	}
+	a, okA := magnitude(string(report))
+	b, okB := magnitude(string(*known))
+	return okA && okB && a.less(b)
+}
+
+// size is a non-negative decimal as its significant digits and the power of ten
+// of the first: no integer arithmetic, so no package the pure core may not use.
+type size struct {
+	digits string
+	point  int
+}
+
+// magnitude reads a cost literal the records hold: digits, an optional fraction
+// and an optional exponent.
+func magnitude(literal string) (size, bool) {
+	mantissa, exponent, hasExponent := strings.Cut(strings.ToLower(literal), "e")
+	exp := 0
+	if hasExponent {
+		n, err := strconv.Atoi(exponent)
+		if err != nil {
+			return size{}, false
+		}
+		exp = n
+	}
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := whole + fraction
+	if digits == "" || strings.Trim(digits, "0123456789") != "" {
+		return size{}, false
+	}
+	trimmed := strings.TrimLeft(digits, "0")
+	if trimmed == "" {
+		return size{}, true
+	}
+	lead := len(digits) - len(trimmed)
+	return size{digits: strings.TrimRight(trimmed, "0"), point: exp + len(whole) - lead}, true
+}
+
+func (a size) less(b size) bool {
+	switch {
+	case a.digits == "" || b.digits == "":
+		return a.digits == "" && b.digits != ""
+	case a.point != b.point:
+		return a.point < b.point
+	}
+	return a.digits < b.digits
 }
 
 func buildAgentInputs(s State, rIdx int) contract.AgentSpecInputs {

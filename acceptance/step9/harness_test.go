@@ -33,7 +33,9 @@ type fakeCLI struct {
 
 func fakeClaude(t *testing.T, plans ...replay) fakeCLI {
 	t.Helper()
-	root := t.TempDir()
+	// macOS can put the temporary directory under the /var symlink.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
 	for _, name := range []string{"calls", "plan", "account/projects", "home"} {
 		must(t, os.MkdirAll(filepath.Join(root, name), 0700))
 	}

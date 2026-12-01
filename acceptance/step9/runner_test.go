@@ -29,6 +29,7 @@ type binding struct {
 // TestClaudeRunner substitutes the constructor binding when the adapter exists.
 // This keeps the same port assertions buildable before the implementation lands.
 func TestClaudeRunner(t *testing.T) {
+	requireLinuxRunner(t)
 	withProductionRunner(t, func(t *testing.T) {
 		t.Run("fixtures", testFixtures)
 		t.Run("repair", testRepair)
@@ -40,13 +41,21 @@ func TestClaudeRunner(t *testing.T) {
 }
 
 func TestClaudeRoundTwo(t *testing.T) {
+	requireLinuxRunner(t)
 	withProductionRunner(t, testRoundTwo)
+}
+
+func requireLinuxRunner(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("the original runner scenarios use the Linux payload identity")
+	}
 }
 
 func withProductionRunner(t *testing.T, run func(*testing.T)) {
 	t.Helper()
-	if runtime.GOOS != "linux" {
-		t.Skip("the fake executable and unit scenarios run on Linux")
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("the runner scenarios use a Unix shell and process groups")
 	}
 	if !productionBinding && adapterExists(t) {
 		root, err := filepath.Abs("../..")

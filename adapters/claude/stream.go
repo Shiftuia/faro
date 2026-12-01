@@ -3,7 +3,6 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
 	"math"
 	"strconv"
@@ -13,15 +12,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/worker"
 )
 
 const (
-	// maxDepth bounds the nesting of an event that is checked member by member.
-	maxDepth = 64
-	// maxLineBytes bounds the line that is held to be read as one event, far above
-	// any result; a longer one is no event.
-	maxLineBytes = 32 << 20
+	// maxLineBytes bounds the line that is held to be read as one event: what the
+	// strict decoder takes, so a longer one is no event.
+	maxLineBytes = decode.DefaultMaxMessageBytes
 )
 
 // stream takes the CLI's standard output as it arrives: it hands the bytes on as
@@ -80,10 +78,14 @@ func (s *stream) Write(p []byte) (int, error) {
 	}
 }
 
-// finish reads what the process left without ending its line.
+// finish reads what the process left without ending its line. Nothing left after
+// a final newline is no line; whitespace is one.
 func (s *stream) finish() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(s.line) == 0 && !s.tooLong {
+		return
+	}
 	s.take()
 }
 
@@ -161,15 +163,16 @@ type window struct {
 // line reads one line. typed reports an event of the protocol, which shows the
 // process is alive, and terminal that it is the one that ends the turn.
 func (r *reading) line(raw []byte) (typed, terminal bool) {
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 {
+	// A blank line is a line like any other: the decoder refuses it.
+	// The strict decoder refuses the line before anything, the type included, is
+	// believed; what it refuses leaves only the mark.
+	if _, err := decode.Object(raw); err != nil {
+		r.malformed = true
 		return false, false
 	}
 	event := object(raw)
 	kind := text(event["type"])
-	// A member named twice, at any depth, could read as either value: it is
-	// refused before anything, the type included, is believed.
-	if !utf8.Valid(raw) || kind == "" || !uniqueMembers(raw) {
+	if kind == "" {
 		r.malformed = true
 		return false, false
 	}
@@ -397,48 +400,4 @@ func unixSeconds(raw json.RawMessage) int64 {
 
 func instant(seconds int64) contract.Timestamp {
 	return contract.Timestamp(time.Unix(seconds, 0).UTC().Format(time.RFC3339))
-}
-
-// uniqueMembers reports that no object in raw names a member twice.
-func uniqueMembers(raw []byte) bool {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if unique(dec, 0) != nil {
-		return false
-	}
-	_, err := dec.Token()
-	return errors.Is(err, io.EOF)
-}
-
-func unique(dec *json.Decoder, depth int) error {
-	token, err := dec.Token()
-	if err != nil {
-		return err
-	}
-	open, ok := token.(json.Delim)
-	if !ok {
-		return nil
-	}
-	if depth >= maxDepth {
-		return errors.New("nested too deeply")
-	}
-	seen := map[string]bool{}
-	for dec.More() {
-		if open == '{' {
-			name, err := dec.Token()
-			if err != nil {
-				return err
-			}
-			key, ok := name.(string)
-			if !ok || seen[key] {
-				return errors.New("repeated member")
-			}
-			seen[key] = true
-		}
-		if err := unique(dec, depth+1); err != nil {
-			return err
-		}
-	}
-	_, err = dec.Token()
-	return err
 }

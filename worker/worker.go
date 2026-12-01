@@ -190,9 +190,10 @@ type Process interface {
 // which may still grow after the process has ended.
 type TranscriptKeeper interface {
 	// Transcript reads the record ref points at again, for the job's run: its
-	// digest and size as they are now, with the offsets kept. It is nil when that
-	// record cannot be read any more.
-	Transcript(job contract.Job, ref contract.TranscriptRef) *contract.TranscriptRef
+	// digest and size as they are now, with the offsets kept. session is the one
+	// the run's invocations confirmed, empty when none did. It is nil when that
+	// record is not the session's or cannot be read any more.
+	Transcript(job contract.Job, ref contract.TranscriptRef, session string) *contract.TranscriptRef
 }
 
 // Dependencies are the ports of a worker and its settings. All ports are

@@ -2,6 +2,7 @@ package worker
 
 import (
 	"fmt"
+	"math/big"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
@@ -57,18 +58,27 @@ func repairOf(
 }
 
 // baselineAfter is the cumulative cost that the turn after one of session starts
-// from: the total that turn reported, else where that turn itself started, so
-// that its spend is part of the next change.
+// from: the greater of the total that turn reported and where that turn itself
+// started, so that a lower report never becomes the baseline and its spend is
+// part of the next change.
 func baselineAfter(session contract.AgentSpecSession, total *contract.Decimal) *contract.Decimal {
-	switch {
-	case total != nil:
-		return total
-	case session.Mode == contract.AgentSpecSessionModeNew:
+	start := session.PreviousTotalCostUSD
+	if session.Mode == contract.AgentSpecSessionModeNew {
 		zero := contract.Decimal("0")
-		return &zero
-	default:
-		return session.PreviousTotalCostUSD
+		start = &zero
 	}
+	if total == nil {
+		return start
+	}
+	if start == nil {
+		return total
+	}
+	a, ok := new(big.Rat).SetString(string(*total))
+	b, okStart := new(big.Rat).SetString(string(*start))
+	if ok && okStart && a.Cmp(b) < 0 {
+		return start
+	}
+	return total
 }
 
 // repairPrompt takes the output contract and the validator errors as JSON.

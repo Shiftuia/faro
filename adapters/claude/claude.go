@@ -114,12 +114,12 @@ func (r *Runner) Run(ctx context.Context, in worker.Invocation) (worker.Invocati
 		ModelReported: read.modelKey(),
 		Warnings:      read.warnings(),
 		Watchdog:      fired,
-		Transcript:    transcriptRef(transcript, before),
 	}
 	out.Result, out.Failure = read.outcome(plan.output, in.Job.StageRunID, fired, out.ExitCode, ctx.Err() != nil)
 	// The handle resumes a session only once the CLI has shown that it runs it.
 	if read.confirmed {
 		out.SessionID = &plan.session
+		out.Transcript = transcriptRef(plan.home, transcript, before)
 	}
 	var total string
 	out.Usage, total = read.accounting()
