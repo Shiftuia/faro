@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# go install puts golangci-lint and go-arch-lint here; a non-login shell on macOS does not have it in PATH.
+PATH="$(go env GOPATH)/bin:$PATH"
+
 # Fill the module cache first, so the gate works from a cold one. A download during generation would count as
 # generator output, and tests that run go with GOPROXY=off cannot download at all.
 go mod download

@@ -36,11 +36,10 @@ func OpenReader(ctx context.Context, path string) (*sql.DB, error) {
 	return open(ctx, path, "query_only(1)", "foreign_keys(1)", "busy_timeout("+busyTimeoutMs+")")
 }
 
-// checkExisting refuses a non-empty file whose migration state is not one this
-// build can continue from. A missing or empty file passes: it is the caller's to
-// create. The original is never written: with a journal or WAL beside it, any
-// writable open would recover or checkpoint and remove them, so a private copy is
-// inspected instead, and without them the file opens read-only.
+// checkExisting lets the caller create or initialize a missing or empty file.
+// It classifies every non-empty database on a private copy so SQLite recovery
+// and sidecar creation take place away from the original, even for a cleanly
+// closed WAL database.
 func checkExisting(ctx context.Context, path string) error {
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -52,20 +51,18 @@ func checkExisting(ctx context.Context, path string) error {
 	if info.Size() == 0 {
 		return nil
 	}
-	target, readOnly := path, true
-	if hasRecoveryFiles(path) {
-		dir, err := os.MkdirTemp("", "faro-preflight-")
-		if err != nil {
-			return fmt.Errorf("store: inspect %s: %w", path, err)
-		}
-		defer func() { _ = os.RemoveAll(dir) }()
-		target = filepath.Join(dir, "faro.db")
-		if err := copyRecoveryFiles(path, target); err != nil {
-			return err
-		}
-		readOnly = false
+	// Even a cleanly closed WAL database is inspected as a copy: opening the
+	// original would create and remove sidecars beside it.
+	dir, err := os.MkdirTemp("", "faro-preflight-")
+	if err != nil {
+		return fmt.Errorf("store: inspect %s: %w", path, err)
 	}
-	db, err := openInspect(ctx, target, readOnly)
+	defer func() { _ = os.RemoveAll(dir) }()
+	target := filepath.Join(dir, "faro.db")
+	if err := copyRecoveryFiles(path, target); err != nil {
+		return err
+	}
+	db, err := openInspect(ctx, target, false)
 	if err != nil {
 		return err
 	}
@@ -74,26 +71,61 @@ func checkExisting(ctx context.Context, path string) error {
 	return err
 }
 
-func hasRecoveryFiles(path string) bool {
-	for _, suffix := range []string{"-journal", "-wal"} {
-		if _, err := os.Lstat(path + suffix); err == nil {
-			return true
-		}
-	}
-	return false
+// observed is what identifies a file across the copy: a change in any of it
+// means another process wrote while the snapshot was taken.
+type observed struct {
+	size  int64
+	mtime int64
 }
 
+func observe(path string) (o observed, present bool, err error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return observed{}, false, nil
+	}
+	if err != nil {
+		return observed{}, false, err
+	}
+	if !info.Mode().IsRegular() {
+		return observed{}, true, fmt.Errorf("non-regular sidecar %s", path)
+	}
+	return observed{info.Size(), info.ModTime().UnixNano()}, true, nil
+}
+
+// copyRecoveryFiles copies the database and its journal and WAL into a private
+// directory. A sidecar that is not a regular file, or that changes or vanishes
+// before the copy completes, makes the snapshot untrustworthy and is refused.
 func copyRecoveryFiles(from, to string) error {
-	for _, suffix := range []string{"", "-journal", "-wal"} {
-		raw, err := os.ReadFile(from + suffix)
-		if errors.Is(err, fs.ErrNotExist) && suffix != "" {
+	suffixes := []string{"", "-journal", "-wal"}
+	before := make(map[string]observed, len(suffixes))
+	for _, suffix := range suffixes {
+		o, present, err := observe(from + suffix)
+		if err != nil {
+			return fmt.Errorf("store: inspect %s: sidecar check: %w", from, err)
+		}
+		if !present {
+			if suffix == "" {
+				return fmt.Errorf("store: inspect %s: %w", from, fs.ErrNotExist)
+			}
 			continue
 		}
+		before[suffix] = o
+		raw, err := os.ReadFile(from + suffix)
 		if err != nil {
 			return fmt.Errorf("store: inspect %s: %w", from, err)
 		}
+		if int64(len(raw)) != o.size {
+			return fmt.Errorf("store: inspect %s: sidecar %s changed during the snapshot", from, suffix)
+		}
 		if err := os.WriteFile(to+suffix, raw, 0o600); err != nil {
 			return fmt.Errorf("store: inspect %s: %w", from, err)
+		}
+	}
+	for _, suffix := range suffixes {
+		after, present, err := observe(from + suffix)
+		want, had := before[suffix]
+		if err != nil || present != had || after != want {
+			return fmt.Errorf("store: inspect %s: sidecar %q changed during the snapshot", from, suffix)
 		}
 	}
 	return nil

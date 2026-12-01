@@ -12,7 +12,7 @@ The rules are in `docs/SPEC.md` ("SQLite store and ownership", INV-7, INV-8, INV
 - `store/migrate.go` (`MigrateUp`, `MigrateDown`, fingerprint), `store/startup.go` (`CheckStartup`), `store/tx.go` (`WriteTx`, `ReadTx`), `store/timestamp.go` (`CanonicalTS`), `store/queries.go` and `store/writes.go` (wrappers that canonicalise every timestamp parameter).
 
 ## The fingerprint (ADR 0009)
-- `MigrateUp` on an empty database runs goose and then stamps `PRAGMA user_version` with a hash of every embedded migration's name and bytes. On a non-empty database it only checks the stamp. `CheckStartup` checks it again inside the startup snapshot, before any recovery write.
+- `MigrateUp` on an empty database runs goose and then stamps `PRAGMA user_version` with a hash of every embedded migration's name and bytes. On a non-empty database it only checks the stamp. Goose may run or stamp only when the ledger is absent or holds exactly one applied version-0 row; any other ledger is refused (K-78). Before opening, every non-empty database is classified on a private copy (main file plus WAL), so recovery and sidecars never touch the original (K-79; K-80, K-84, K-85 open). `CheckStartup` checks it again inside the startup snapshot, before any recovery write.
 - Consequence: **any byte change to a migration file, comments included, refuses every database created before it.** Until Ф5 that is allowed (only fresh databases are supported), but do not touch `0001_init.sql` for cosmetic reasons. Its comments still cite retired document sections; leave them until the next real schema change (K-12 in `docs/status.md`).
 - After the first deployment: freeze `0001` and add numbered forward migrations.
 

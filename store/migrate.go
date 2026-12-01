@@ -113,13 +113,14 @@ func classify(ctx context.Context, q queryer) (empty bool, err error) {
 		return false, nil
 	}
 	if ledger != 0 {
-		var applied int
+		var rows, zero int
 		if err := q.QueryRowContext(ctx,
-			"SELECT count(*) FROM goose_db_version WHERE version_id > 0 AND is_applied <> 0").Scan(&applied); err != nil {
+			"SELECT count(*), count(CASE WHEN version_id = 0 AND is_applied = 1 THEN 1 END) FROM goose_db_version").Scan(&rows, &zero); err != nil {
 			return false, fmt.Errorf("store: read migration ledger: %w", err)
 		}
-		if applied != 0 {
-			return false, errors.New("store: migration ledger records applied migrations but the database has no schema")
+		if rows != 1 || zero != 1 {
+			return false, errors.New("store: migration ledger is not a single applied version zero; " +
+				"the database is inconsistent and is refused")
 		}
 	}
 	return true, nil
