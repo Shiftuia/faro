@@ -1,6 +1,20 @@
 # Faro status
 
 ## Next
+**Step 10b round 2.** Fix the seven round 1 findings and require a research result through the production Linux composition before running the H5 gate.
+
+| Finding | Round 2 test and exit evidence |
+|---|---|
+| 1. Instructions | `TestStep10bProductionServeResearch` submits one research task through the shipped `faro serve`. Prepare uses `roles.Set.For` at the job's agent-skills commit, resolves the selected `repo:` trees from the same commit's root skills registry, and installs them under .claude/skills before snapshotting. The test checks the prompt, its digest, the selected skill and a nested reference after the configured ref moves and the checkout is edited. |
+| 2. Checkout and placement | `TestStep10bProductionServeResearch` verifies an independent checkout at the input commit and a typed result after a confirmed grant, unit start, container turn, collection and capacity settlement. Fake user D-Bus, podman, the model executable and the hostres Unix socket supply the external responses. The only build overlay redirects the payload's procfs root. `TestStep10bPayloadRejectsWrongLeasePlacement` requires the exact unit directly inside the slice in the grant handoff before any Podman command. |
+| 3. Image and proxy | `TestStep10bPodmanProxySocketAtCreate` requires the mounted socket as a literal container environment value. `TestStep10bImageReleasePinsAndRefreshHost` pins the resolved Debian OCI index and Claude Code 2.1.332, with the release's refresh endpoint on platform.claude.com. Record the registry and release evidence with the implementation. |
+| 4. Service manager | `TestStep10bSystemdBusLifecycle` uses a private D-Bus and a fake user manager to check the typed launch properties, environment precedence, stop reconciliation, configured timeout, reconnect and retained terminal evidence. |
+| 5. Interrupted turns | `TestStep10bPodmanInterruptedTeardownAndRepair` requires confirmed teardown or a propagated removal error. If exit grace closes a container after a malformed terminal result, preserve its first invocation and record invalid_output without attempting a repair. |
+| 6. Deployment identity | `TestStep10bSweepRejectsInvalidDeployment` refuses invalid IDs before inventory. `TestStep10bDeploymentIDPublication` checks the existing lock, atomic first publication, stable reuse and refusal of a corrupt file. |
+| 7. Documentation | `TestStep10bProductionDocsMatchWiring` checks the known defect status and the affected claims about Linux wiring, D-Bus and lease placement in ADR 0027. |
+
+Run `go test ./cmd/faro -run TestStep10b -count=1`, then run `make check` three times with inherited `TMPDIR` and `GOFLAGS`. Run native and Darwin `go vet ./...` and doccheck. Keep changes outside acceptance, tools, testdata and contracts. Preserve the H5 kill metric and review date below.
+
 1. **Step 10b**. Wire the production Linux composition and run the original Step 10 AC-8 through AC-10 on H5. The Step 10b acceptance README specifies the fixtures and evidence.
 
    | Criterion | Production work and exit evidence |
