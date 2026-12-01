@@ -27,10 +27,12 @@ type Set struct {
 	roles  map[string]Role
 }
 
-// Role is one validated role's ordered instruction bytes paired with its config bridge.
+// Role is one validated role's ordered instruction bytes paired with its config
+// bridge and the names of the skills its manifest selects.
 type Role struct {
 	Instructions []byte
 	Bridge       contract.RoleBridge
+	Skills       []string
 }
 
 type strictString string
@@ -99,13 +101,14 @@ func Load(ctx context.Context, cfg contract.Config, ref string) (Set, error) {
 		if !validRoleSegment(roleID) {
 			return Set{}, fmt.Errorf("roles: invalid role id %q", roleID)
 		}
-		instr, err := loadOneRole(gitCtx, repo, commit, roleID)
+		instr, skills, err := loadOneRole(gitCtx, repo, commit, roleID)
 		if err != nil {
 			return Set{}, err
 		}
 		loaded[roleID] = Role{
 			Instructions: instr,
 			Bridge:       cloneBridge(cfg.Roles[roleID]),
+			Skills:       skills,
 		}
 	}
 	return Set{Commit: commit, roles: loaded}, nil
@@ -124,31 +127,32 @@ func (s Set) For(id, workType string) (Role, error) {
 	return Role{
 		Instructions: bytes.Clone(r.Instructions),
 		Bridge:       cloneBridge(r.Bridge),
+		Skills:       slices.Clone(r.Skills),
 	}, nil
 }
 
-func loadOneRole(ctx context.Context, repo, commit, roleID string) ([]byte, error) {
+func loadOneRole(ctx context.Context, repo, commit, roleID string) ([]byte, []string, error) {
 	manifestPath := path.Join("roles", roleID, "role.yaml")
 	raw, err := readGitBlob(ctx, repo, commit, manifestPath)
 	if err != nil {
-		return nil, fmt.Errorf("roles: read %s at %s: %w", manifestPath, commit, err)
+		return nil, nil, fmt.Errorf("roles: read %s at %s: %w", manifestPath, commit, err)
 	}
 	manifest, err := decodeManifest(raw, roleID)
 	if err != nil {
-		return nil, fmt.Errorf("roles: %s: %w", manifestPath, err)
+		return nil, nil, fmt.Errorf("roles: %s: %w", manifestPath, err)
 	}
 	var buf bytes.Buffer
 	for i, instr := range manifest.Instructions {
 		repoRel, err := resolveInstructionPath(roleID, string(instr))
 		if err != nil {
-			return nil, fmt.Errorf("roles: %s instruction[%d]: %w", roleID, i, err)
+			return nil, nil, fmt.Errorf("roles: %s instruction[%d]: %w", roleID, i, err)
 		}
 		if err := requireRegularFile(ctx, repo, commit, repoRel); err != nil {
-			return nil, fmt.Errorf("roles: %s instruction %q (%s): %w", roleID, instr, repoRel, err)
+			return nil, nil, fmt.Errorf("roles: %s instruction %q (%s): %w", roleID, instr, repoRel, err)
 		}
 		body, err := readGitBlob(ctx, repo, commit, repoRel)
 		if err != nil {
-			return nil, fmt.Errorf("roles: %s read instruction %q (%s): %w", roleID, instr, repoRel, err)
+			return nil, nil, fmt.Errorf("roles: %s read instruction %q (%s): %w", roleID, instr, repoRel, err)
 		}
 		if buf.Len() > 0 && !bytes.HasSuffix(buf.Bytes(), []byte("\n")) {
 			buf.WriteByte('\n')
@@ -158,7 +162,11 @@ func loadOneRole(ctx context.Context, repo, commit, roleID string) ([]byte, erro
 		}
 		buf.Write(body)
 	}
-	return buf.Bytes(), nil
+	skills := make([]string, 0, len(manifest.Skills))
+	for _, s := range manifest.Skills {
+		skills = append(skills, string(s))
+	}
+	return buf.Bytes(), skills, nil
 }
 
 func decodeManifest(raw []byte, wantID string) (roleManifest, error) {

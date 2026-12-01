@@ -24,7 +24,7 @@ func runPayload(runDir string) int {
 	// Per-run container isolation is verified before any podman command can
 	// run: a misconfigured or unplaced payload is refused here, never after
 	// a container has already started (K-90, INV-3).
-	agentRuntime, err := agentContainerRuntime()
+	agentRuntime, err := agentContainerRuntime(runDir)
 	if err != nil {
 		slog.Error("worker_exec_failed", "error", err.Error())
 		return 1

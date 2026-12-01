@@ -20,7 +20,7 @@ func hostPorts(contract.Config) (worker.Systemd, worker.AgentRuntime, error) {
 
 // agentContainerRuntime: no container isolation exists on this platform; the
 // payload runs its CLI directly through Process, exactly as before step 10b.
-func agentContainerRuntime() (worker.AgentRuntime, error) {
+func agentContainerRuntime(string) (worker.AgentRuntime, error) {
 	return nil, nil
 }
 

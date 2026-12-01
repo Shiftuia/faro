@@ -112,8 +112,9 @@ func serve(ctx context.Context) error {
 	defer func() { _ = reader.Close() }()
 
 	deps := worker.Dependencies{
-		Systemd: systemdPort, AgentRuntime: agentRuntime, Process: claude.New(), Instructions: instructionsUnbuilt,
-		Now: time.Now, Revision: revision(),
+		Systemd: systemdPort, AgentRuntime: agentRuntime, Process: claude.New(),
+		Instructions: instructionsFor(set, string(cfg.AgentSkills.Path)),
+		Now:          time.Now, Revision: revision(),
 	}
 	deps.Executable, _ = os.Executable()
 	bodies := make([]engine.WorkTypeBody, 0, len(types))
@@ -275,3 +276,27 @@ func hostFacts(cfg contract.Config, started time.Time) func(context.Context) (ap
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// stageGuidance is every agent prompt's per-stage text, after its role's own
+// instructions, until a stage needs more than this one constant.
+const stageGuidance = "Work strictly within the stage's granted permissions and finish with exactly one result that satisfies its output contract."
+
+// instructionsFor is the worker's Instructions over set, the role manifests
+// and instruction bytes resolved once, at this process's own configured ref
+// (step 10b finding 1): Prepare looks up the job's role at set's own pinned
+// commit, never a ref that may have moved since, and installs that role's
+// selected skill trees into the workspace's `.claude/skills` from the same
+// commit's root registry before the baseline snapshot.
+func instructionsFor(set roles.Set, repo string) worker.Instructions {
+	return func(ctx context.Context, job contract.Job) (string, string, error) {
+		agent := job.Spec.Agent
+		role, err := set.For(string(agent.Role), string(agent.WorkType.Name))
+		if err != nil {
+			return "", "", err
+		}
+		if err := roles.InstallSkills(ctx, repo, set.Commit, role, string(job.Paths.Workspace)); err != nil {
+			return "", "", err
+		}
+		return string(role.Instructions), stageGuidance, nil
+	}
+}

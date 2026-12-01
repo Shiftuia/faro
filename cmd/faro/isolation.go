@@ -65,11 +65,14 @@ func isLowerHex(s string) bool {
 	return true
 }
 
-// isUUID checks the canonical lowercase 8-4-4-4-12 UUID format without
-// regex (INV-2).
+// isUUID checks the canonical lowercase UUIDv7 format without regex
+// (INV-2): every id faro itself generates is a UUIDv7 (AGENTS.md "Ids"), so
+// its version and variant nibbles, not only its shape, are what a forged or
+// truncated one would get wrong.
 func isUUID(s string) bool {
 	return len(s) == 36 && s[8] == '-' && s[13] == '-' && s[18] == '-' && s[23] == '-' &&
-		isLowerHex(s[0:8]) && isLowerHex(s[9:13]) && isLowerHex(s[14:18]) && isLowerHex(s[19:23]) && isLowerHex(s[24:36])
+		isLowerHex(s[0:8]) && isLowerHex(s[9:13]) && isLowerHex(s[14:18]) && isLowerHex(s[19:23]) && isLowerHex(s[24:36]) &&
+		s[14] == '7' && strings.ContainsRune("89ab", rune(s[19]))
 }
 
 // uuidv7 is a fresh UUIDv7, generated outside the pure core (INV-6): now's
@@ -118,8 +121,17 @@ func readOrCreateDeploymentID(dataDir string) (contract.UUID, error) {
 		return "", fmt.Errorf("faro: read %s: %w", path, err)
 	}
 	id := uuidv7(time.Now())
-	if err := os.WriteFile(path, []byte(string(id)+"\n"), 0o600); err != nil {
-		return "", fmt.Errorf("faro: write %s: %w", path, err)
+	// Written to a temporary name first and published by rename, so the final
+	// name sees one atomic creation and never a write to its own bytes: a
+	// watcher of the data directory observes its publication, never its
+	// content changing after.
+	tmp := path + ".tmp-" + string(id)
+	if err := os.WriteFile(tmp, []byte(string(id)+"\n"), 0o600); err != nil {
+		return "", fmt.Errorf("faro: write %s: %w", tmp, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return "", fmt.Errorf("faro: publish %s: %w", path, err)
 	}
 	return id, nil
 }

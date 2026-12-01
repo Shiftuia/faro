@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -42,7 +44,8 @@ func hostPorts(cfg contract.Config) (worker.Systemd, worker.AgentRuntime, error)
 	runtime := podman.New(podman.Settings{
 		Image: image, ProxySocket: socket, InstanceID: instance, DeploymentID: deployment,
 	})
-	return systemd.New(env), runtime, nil
+	timeout := time.Duration(cfg.Timeouts.SystemdS) * time.Second
+	return systemd.New(env, timeout), runtime, nil
 }
 
 // isolationSettings reads and verifies the daemon's own trusted settings:
@@ -67,8 +70,11 @@ func isolationSettings(cfg contract.Config) (image, socket string, instance, dep
 // agentContainerRuntime builds the unit payload's own per-run container
 // isolation (ADR 0026, step 10b AC-3): the trusted settings it was given
 // explicitly, and this process's own verified lease-unit cgroup, read from
-// the kernel rather than trusted from any config alone (K-90).
-func agentContainerRuntime() (worker.AgentRuntime, error) {
+// the kernel rather than trusted from any config or environment claim alone
+// (K-90): its cgroup's own last two path components must be exactly the
+// grant's own lease.json slice and this run's own unit name, never merely a
+// cgroup that looks like some lease unit's.
+func agentContainerRuntime(runDir string) (worker.AgentRuntime, error) {
 	image := os.Getenv(agentImageEnv)
 	if err := verifyAgentImage(image); err != nil {
 		return nil, err
@@ -77,10 +83,21 @@ func agentContainerRuntime() (worker.AgentRuntime, error) {
 	if err := verifyModelProxySocket(socket); err != nil {
 		return nil, err
 	}
+	// Every input below is a prerequisite of a verified placement, and a
+	// missing or malformed one refuses the same way an unplaced cgroup does:
+	// none of them alone, and no environment claim, ever stands for it
+	// (K-90).
+	stageRunID, jobErr := readJobStageRunID(runDir)
+	slice, leaseErr := readGrantedSlice(runDir)
 	proc := os.DirFS("/proc")
-	unitCgroup, err := podman.CurrentCgroup(proc)
-	if err != nil || !grantedLeaseUnit(unitCgroup) {
-		return nil, fmt.Errorf("faro: no verified lease-unit cgroup placement: %v", err)
+	unitCgroup, cgroupErr := podman.CurrentCgroup(proc)
+	switch {
+	case jobErr != nil:
+		return nil, fmt.Errorf("faro: no verified lease-unit cgroup placement: %w", jobErr)
+	case leaseErr != nil:
+		return nil, fmt.Errorf("faro: no verified lease-unit cgroup placement: %w", leaseErr)
+	case cgroupErr != nil || !exactLeasePlacement(unitCgroup, slice, leaseUnitName(stageRunID)):
+		return nil, fmt.Errorf("faro: no verified lease-unit cgroup placement: %v", cgroupErr)
 	}
 	instance := contract.UUID(os.Getenv(daemonInstanceEnv))
 	if !isUUID(string(instance)) {
@@ -96,26 +113,68 @@ func agentContainerRuntime() (worker.AgentRuntime, error) {
 	}), nil
 }
 
-// grantedLeaseUnit reports a cgroup path whose final component is a faro
-// stage-run unit's own name, "faro-R<32 hex>.service" (worker.unitName):
-// this process is its unit's main process, so its own cgroup is that unit's,
-// never a value a config alone names.
-func grantedLeaseUnit(cgroup string) bool {
-	if cgroup == "" || cgroup == "/" {
+// readJobStageRunID is runDir's own job.json stage run id: the kernel truth
+// a placement check is compared against, never the environment's own claim.
+func readJobStageRunID(runDir string) (contract.UUID, error) {
+	raw, err := os.ReadFile(path.Join(runDir, "job.json"))
+	if err != nil {
+		return "", err
+	}
+	var job struct {
+		StageRunID contract.UUID `json:"stage_run_id"`
+	}
+	if err := json.Unmarshal(raw, &job); err != nil {
+		return "", err
+	}
+	if !isUUID(string(job.StageRunID)) {
+		return "", errors.New("job names a malformed stage run id")
+	}
+	return job.StageRunID, nil
+}
+
+// readGrantedSlice is runDir's own lease.json slice: the grant handoff this
+// run's unit was actually started under, never an environment variable's own
+// claim of it (K-90).
+func readGrantedSlice(runDir string) (string, error) {
+	raw, err := os.ReadFile(path.Join(runDir, "lease.json"))
+	if err != nil {
+		return "", err
+	}
+	var ref struct {
+		Slice *string `json:"slice"`
+	}
+	if err := json.Unmarshal(raw, &ref); err != nil {
+		return "", err
+	}
+	if ref.Slice == nil || *ref.Slice == "" {
+		return "", errors.New("lease.json names no granted slice")
+	}
+	return *ref.Slice, nil
+}
+
+// leaseUnitName is the lease unit name of a stage run, "faro-R<32 hex>.service"
+// (worker's own unitName): this process is its unit's main process, so its
+// own cgroup must end in exactly this name directly under the granted slice.
+func leaseUnitName(run contract.UUID) string {
+	return "faro-R" + strings.ReplaceAll(string(run), "-", "") + ".service"
+}
+
+// exactLeasePlacement reports a cgroup whose last two path components are
+// exactly slice then unit, placed there directly by the service manager: not
+// merely contained somewhere under slice, and not under any other slice,
+// whatever an environment variable claims (K-90, K-89).
+func exactLeasePlacement(cgroup, slice, unit string) bool {
+	if cgroup == "" || cgroup == "/" || slice == "" {
 		return false
 	}
-	_, last := path.Split(cgroup)
-	if !strings.HasSuffix(last, ".service") {
-		return false
-	}
-	hex := strings.TrimSuffix(strings.TrimPrefix(last, "faro-R"), ".service")
-	return strings.HasPrefix(last, "faro-R") && len(hex) == 32 && isLowerHex(hex)
+	parts := strings.Split(strings.Trim(cgroup, "/"), "/")
+	return len(parts) >= 2 && parts[len(parts)-1] == unit && parts[len(parts)-2] == slice
 }
 
 // modelProxyAllowlist is the restricted proxy's exact allowed CONNECT
 // targets: the model API and the OAuth token refresh host (Faro status,
 // "the restricted proxy carries model API and OAuth refresh traffic").
-var modelProxyAllowlist = []string{"api.anthropic.com", "console.anthropic.com"}
+var modelProxyAllowlist = []string{"api.anthropic.com", "platform.claude.com"}
 
 // serveModelProxy binds and serves podman.ModelProxy on the configured
 // socket: the daemon's own trusted boundary between a container's mounted
