@@ -15,7 +15,7 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 - **Never open `.env` files or anything under `_secrets`**, and never print tokens or secrets.
 - **The implementing run never edits `acceptance/`.** The acceptance author owns it; report a wrong test with evidence in the step result's `questions`.
 - **Tests and code are written by different model families**, and no family reviews its own code (ADR 0013).
-- **External systems** sit behind a Faro-owned port; core, engine, store, DB, API and schemas speak port words only, and names of people or agents are data (ADR 0015).
+- **External systems** sit behind a Faro-owned port; core, engine, store, DB, API and schemas speak port words only, and names of people or agents are data (ADR 0015). Every replaceable dependency (broker, agent runner, delivery target, execution host, tracker) is a port with a conformance suite and a second adapter in `make check`; a new work type is data, never a core or DDL change (ADR 0030).
 - **Read-only:** shuffler v1 (`~/dev/shuffler`), Hermes (`~/.hermes/kanban.db`), the vendored pin `contracts/hostres/`, and the host (automation Ansible owns host configuration and CLI versions).
 - The pure core imports no IO, clock, randomness or DB (INV-1); only the engine writes the database (INV-9); fail closed on anything unknown (INV-3).
 - A byte change to `db/migrations/0001_init.sql` changes the schema fingerprint and refuses existing databases (ADR 0009): touch it only for a real schema change.
