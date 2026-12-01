@@ -26,6 +26,7 @@ func createArgs(name string, settings Settings, job contract.Job) []string {
 		"--tmpfs", "/tmp:size=512m,mode=1777",
 		"--label", "faro.run=" + string(job.StageRunID),
 		"--label", "faro.instance=" + string(settings.InstanceID),
+		"--label", "faro.deployment=" + string(settings.DeploymentID),
 		"--env", "TMPDIR=/tmp", "--env", "GOTMPDIR=/tmp",
 		"--volume", workspace + ":" + workspace + ":ro",
 	}
