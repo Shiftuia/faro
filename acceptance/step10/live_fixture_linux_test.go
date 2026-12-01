@@ -107,12 +107,9 @@ func (f *liveFixture) prepare(t *testing.T, mode, hostres, credential string) st
 	f.prepareRepos(t, denied, mode, port)
 	f.prepareDeclaration(t)
 	f.writeConfig(t, hostres, credential)
-	// No model credentials or upstream traffic are needed for this probe.
-	socket := filepath.Join(f.root, "model.sock")
-	ln, err := net.Listen("unix", socket)
-	must(t, err)
-	t.Cleanup(func() { must(t, ln.Close()) })
-	return socket
+	// The shipped daemon binds and serves this socket. The synthetic probe
+	// needs neither model credentials nor upstream traffic.
+	return filepath.Join(f.root, "model.sock")
 }
 
 func (f *liveFixture) prepareRepos(t *testing.T, denied []string, mode, port string) {
@@ -148,6 +145,7 @@ func (f *liveFixture) prepareDeclaration(t *testing.T) {
 func (f *liveFixture) writeConfig(t *testing.T, hostres, credential string) {
 	t.Helper()
 	cfg := example[map[string]any](t, "config.example")
+	cfg["broker"] = "hostres"
 	join := func(s string) string { return filepath.Join(f.root, s) }
 	cfg["server"] = map[string]any{
 		"data_dir": join("data"), "state_dir": join("state"), "run_root": join("runs"),

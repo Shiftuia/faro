@@ -60,7 +60,7 @@ func preparedRunFor(t *testing.T, id contract.UUID, attempt int) runFixture {
 	writeJSON(t, filepath.Join(string(job.Paths.RunDir), "job.json"), job)
 	must(t, os.WriteFile(filepath.Join(string(job.Paths.RunDir), "prompt.md"), []byte("Synthetic offline research prompt\n"), 0600))
 	return runFixture{f, job, containerSettings{
-		executable: f.executable, image: image, proxySocket: proxy, instanceID: instanceID,
+		executable: f.executable, image: image, proxySocket: proxy, instanceID: instanceID, deploymentID: deploymentID,
 		verifyPlacement: func(_ context.Context, pid int) error {
 			if pid != 4242 {
 				return errors.New("container PID could not be verified")

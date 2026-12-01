@@ -30,7 +30,7 @@ func testRoundTwo(t *testing.T) {
 	t.Run("transcript-at-collection", testTranscriptAtCollection)
 	t.Run("payload-process", func(t *testing.T) {
 		faro := filepath.Join(t.TempDir(), "faro")
-		build := exec.CommandContext(t.Context(), "go", "build", "-o", faro, "./cmd/faro")
+		build := exec.CommandContext(t.Context(), "go", "build", "-o", faro, "./acceptance/step9/testdata/payload")
 		build.Dir = "../.."
 		out, err := build.CombinedOutput()
 		if err != nil {

@@ -29,9 +29,9 @@ const (
 	contractPkg   = modulePath + "/contract"        // generated types and typed enums
 	decodePkg     = modulePath + "/contract/decode" // the strict decoder registry
 	hostresModule = "github.com/Shiftuia/hostres"
-	hostresPin    = "ce9ce517b7ac79eec000f0b35265a2cc006f01c0"
-	hostresPinTag = "v0.7.0"
-	hostresPinSum = hostresModule + " " + hostresPinTag + " h1:poTSbWX5q7J03xI7KUwP2/Z9UTIDkMNA3a5k3HOdyGE="
+	hostresPin    = "cb1d39798c0ba615d9f4ac192df618a90ca47d06"
+	hostresPinTag = "v0.9.0"
+	hostresPinSum = hostresModule + " " + hostresPinTag + " h1:zGZmHURmT9tL1ckLSKAVg0TgetBVHfJIEL3lcfXSaoQ="
 	hostresIDBase = "https://hostres.invalid/contracts/v1/"
 	faroIDPrefix  = "faro/"
 	maxErrorBytes = 256 // every decoder error message is at most this long

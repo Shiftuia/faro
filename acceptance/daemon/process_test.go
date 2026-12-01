@@ -90,9 +90,9 @@ func command(ctx context.Context, binary string, f *fixture, env []string, args 
 	return cmd
 }
 
-func start(t *testing.T, binary string, f *fixture) *child {
+func start(t *testing.T, binary string, f *fixture, env ...string) *child {
 	t.Helper()
-	p := &child{cmd: command(t.Context(), binary, f, nil, "serve"), done: make(chan struct{})}
+	p := &child{cmd: command(t.Context(), binary, f, env, "serve"), done: make(chan struct{})}
 	p.cmd.Stdout, p.cmd.Stderr = &p.output, &p.output
 	must(t, p.cmd.Start())
 	go func() {

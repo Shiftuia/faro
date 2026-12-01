@@ -15,7 +15,7 @@ Run `go test -count=1 -v ./acceptance/step10` on Linux. The ordinary suite uses 
 | AC-9 | `TestRealprocContainerStopsWithinFiveSeconds` cancels a live task, verifies the unit is empty in under five seconds and observes broker settlement. |
 | AC-10 | `TestRealprocOOMSettlesWithoutSwap` checks a kernel OOM counter, zero lease swap and the committed failed run with settled capacity. |
 
-The ordinary suite overlays only its test binding once the Podman adapter exists. `TestStep10PodmanFixture` checks that the fake executable starts and reports facts without using host Podman. Earlier tests that exercise the web alias or the v1 hash load a frozen declaration.
+The ordinary suite calls the Podman adapter directly. `TestStep10PodmanFixture` checks that the fake executable starts and reports facts without using host Podman. Earlier tests that exercise the web alias or the v1 hash load a frozen declaration.
 
 The [Step 10 round 2 brief](../../docs/status.md#next) lists the added regressions.
 
