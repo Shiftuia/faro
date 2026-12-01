@@ -466,6 +466,9 @@ type Config struct {
 	// Gates corresponds to the JSON schema field "gates".
 	Gates ConfigGates `json:"gates"`
 
+	// Git corresponds to the JSON schema field "git".
+	Git *ConfigGit `json:"git,omitzero"`
+
 	// Hostres corresponds to the JSON schema field "hostres".
 	Hostres *ConfigHostres `json:"hostres,omitzero"`
 
@@ -481,6 +484,9 @@ type Config struct {
 
 	// Observability corresponds to the JSON schema field "observability".
 	Observability ConfigObservability `json:"observability"`
+
+	// Owner corresponds to the JSON schema field "owner".
+	Owner *ConfigOwner `json:"owner,omitzero"`
 
 	// The only source of repo_id → path.
 	Repos []ConfigReposElem `json:"repos"`
@@ -569,6 +575,12 @@ type ConfigGatesDeadlineS struct {
 	Failure int `json:"failure"`
 }
 
+type ConfigGit struct {
+	// Trusted command starting with an absolute executable path, supplied to remote
+	// clone and fetch only. Credentials stay in the helper.
+	CredentialHelper string `json:"credential_helper"`
+}
+
 type ConfigHostres struct {
 	// AlertAfterS corresponds to the JSON schema field "alert_after_s".
 	AlertAfterS int `json:"alert_after_s"`
@@ -578,6 +590,10 @@ type ConfigHostres struct {
 
 	// Endpoint corresponds to the JSON schema field "endpoint".
 	Endpoint Endpoint `json:"endpoint"`
+
+	// Overrides the daemon PATH lookup for the executable used by the service
+	// manager.
+	Executable *AbsPath `json:"executable,omitzero"`
 
 	// SessionTtlS corresponds to the JSON schema field "session_ttl_s".
 	SessionTtlS int `json:"session_ttl_s,omitzero"`
@@ -689,6 +705,11 @@ const ConfigObservabilityLogLevelDebug ConfigObservabilityLogLevel = "debug"
 const ConfigObservabilityLogLevelError ConfigObservabilityLogLevel = "error"
 const ConfigObservabilityLogLevelInfo ConfigObservabilityLogLevel = "info"
 const ConfigObservabilityLogLevelWarn ConfigObservabilityLogLevel = "warn"
+
+type ConfigOwner struct {
+	// Human actor for a Unix socket peer with the daemon's own UID.
+	Actor ActorName `json:"actor"`
+}
 
 type ConfigReposElem struct {
 	// ID corresponds to the JSON schema field "id".

@@ -104,6 +104,30 @@
         }
       }
     },
+    "git": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["credential_helper"],
+      "properties": {
+        "credential_helper": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Trusted command starting with an absolute executable path, supplied to remote clone and fetch only. Credentials stay in the helper."
+        }
+      }
+    },
+    "owner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actor"],
+      "properties": {
+        "actor": {
+          "$ref": "common.v1.json#/$defs/actor_name",
+          "description": "Human actor for a Unix socket peer with the daemon's own UID."
+        }
+      }
+    },
     "hostres": {
       "type": "object",
       "additionalProperties": false,
@@ -116,6 +140,10 @@
         "alert_after_s"
       ],
       "properties": {
+        "executable": {
+          "$ref": "common.v1.json#/$defs/abs_path",
+          "description": "Overrides the daemon PATH lookup for the executable used by the service manager."
+        },
         "endpoint": {
           "$ref": "common.v1.json#/$defs/endpoint"
         },
