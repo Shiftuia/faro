@@ -39,7 +39,7 @@ The rules are in `docs/SPEC.md` ("Adapters", INV-19 to INV-22) and ADR 0006, ADR
 - No `confirmed_at` rules out payload entry. When evidence attributes the exit to the broker, 69 and 2 are `spawn_error` and 77 is `capacity_lost`. A successful confirm can still be followed by an exec failure or a crash before the collector writes.
 
 ## Hostres requirements Faro relies on
-Ids are those of the hostres spec at the pin (`v0.7.0`). A hostres change to any of them is a Faro change too.
+Ids are those of the hostres spec at the pin (`v0.9.0`). A hostres change to any of them is a Faro change too.
 
 | hostres | Faro depends on |
 |---|---|
@@ -57,7 +57,7 @@ Ids are those of the hostres spec at the pin (`v0.7.0`). A hostres change to any
 Faro adds two rules of its own: another contract major than the pin is incompatible (health red, no new request), and Faro never assumes a broker mode.
 
 ## Pin
-- `contracts/hostres/v1/` is vendored byte for byte at the commit in `contracts/hostres/PIN.json` (tag `v0.7.0`, contract content 2.0.0, wire 1.0); never edit it. Re-pin = copy the files, update `PIN.json` (commit, tag, sha256s) and the `go.mod` require in one commit, then run `make check`; `TestHostresCheckoutDrift` compares a local hostres checkout.
+- `contracts/hostres/v1/` is vendored byte for byte at the commit in `contracts/hostres/PIN.json` (tag `v0.9.0`, contract content 2.0.1, wire 1.0); never edit it. Re-pin = copy the files, update `PIN.json` (commit, tag, sha256s) and the `go.mod` require in one commit, then run `make check`; `TestHostresCheckoutDrift` compares a local hostres checkout.
 - Take error statuses (`HTTPStatuses`), the version header, wire version, exit codes and limits from `contractv1`, never from prose. `manager.go` asserts at compile time that Faro's largest wall budget fits `MaxHoldSeconds`.
 - Outbound requests are validated against the pin; inbound data is decoded with the `contractv1` decoders and projected, unknown values becoming `unknown`.
 
