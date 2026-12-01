@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -91,9 +92,13 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return &codedError{codeSchemaInvalid, err}
 	}
-	if cfg.Broker != contract.ConfigBrokerNone {
+	if cfg.Broker != contract.ConfigBrokerNone && cfg.Broker != contract.ConfigBrokerHostres {
 		return errors.New("faro: cannot serve with broker " + string(cfg.Broker) +
-			": the service manager and instruction ports are not built; use broker none")
+			": only none and hostres are built")
+	}
+	systemdPort, agentRuntime, err := hostPorts(cfg)
+	if err != nil {
+		return err
 	}
 
 	if err := os.MkdirAll(string(cfg.Server.RunRoot), 0o700); err != nil {
@@ -107,7 +112,7 @@ func serve(ctx context.Context) error {
 	defer func() { _ = reader.Close() }()
 
 	deps := worker.Dependencies{
-		Systemd: unbuilt{}, Process: claude.New(), Instructions: instructionsUnbuilt,
+		Systemd: systemdPort, AgentRuntime: agentRuntime, Process: claude.New(), Instructions: instructionsUnbuilt,
 		Now: time.Now, Revision: revision(),
 	}
 	deps.Executable, _ = os.Executable()
@@ -130,7 +135,44 @@ func serve(ctx context.Context) error {
 		}
 		return func(ctx context.Context) error { return serveBound(ctx, servers) }, nil
 	}
-	return runDaemon(ctx, db, cfg, contract.GitSHA(set.Commit), nil, deps, open)
+	opens := []serving{open}
+	if agentRuntime != nil {
+		// The trusted boundary between a container's mounted socket and the
+		// model API and OAuth hosts exists only where containers can run
+		// (step 10b AC-2).
+		opens = append(opens, serveModelProxy())
+	}
+	transport, err := hostresTransport(cfg)
+	if err != nil {
+		return err
+	}
+	return runDaemon(ctx, db, cfg, contract.GitSHA(set.Commit), transport, deps, opens...)
+}
+
+// hostresTransport is the real HTTP transport that reaches the broker named
+// by cfg.Hostres.Endpoint: for a unix endpoint, one that dials its socket
+// (step 10b AC-4); for an http endpoint, the Go default. Nil only when
+// broker hostres is never used.
+func hostresTransport(cfg contract.Config) (http.RoundTripper, error) {
+	if cfg.Hostres == nil {
+		return http.DefaultTransport, nil
+	}
+	endpoint := string(cfg.Hostres.Endpoint)
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("faro: hostres.endpoint: %w", err)
+	}
+	switch u.Scheme {
+	case "unix":
+		socket := u.Path
+		return &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		}}, nil
+	case "http":
+		return http.DefaultTransport, nil
+	default:
+		return nil, fmt.Errorf("faro: hostres.endpoint: unsupported scheme %q", u.Scheme)
+	}
 }
 
 // openStore opens the writer's database, creating and migrating it when it is

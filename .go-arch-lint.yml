@@ -21,6 +21,8 @@ vendors:
     in: modernc.org/sqlite
   sysUnix:
     in: golang.org/x/sys/unix
+  godbusDbus:
+    in: github.com/godbus/dbus/v5
 
 components:
   contract:
@@ -61,6 +63,8 @@ components:
     in: adapters/hostres
   adapterPodman:
     in: adapters/podman
+  adapterSystemd:
+    in: adapters/systemd
   internalClaudecli:
     in: internal/claudecli
   dbMigrations:
@@ -155,6 +159,12 @@ deps:
       - contracts
       - internalClaudecli
       - worker
+  adapterSystemd:
+    mayDependOn:
+      - contract
+      - worker
+    canUse:
+      - godbusDbus
   adapterHostres:
     deepScan: false
     mayDependOn:
@@ -179,6 +189,7 @@ deps:
       - adapterClaude
       - adapterHostres
       - adapterPodman
+      - adapterSystemd
       - api
       - broker
       - cli
