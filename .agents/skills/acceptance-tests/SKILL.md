@@ -19,6 +19,7 @@ description: Use when writing, amending, running or debugging the acceptance tes
 | `acceptance/step7` | the hostres adapter: sessions, submit, watcher, reset, SSE | `references/step7.md` |
 | `acceptance/boundary` | broker port boundary: vocabulary, package graph, fake broker, gate actors, escalation | `references/boundary.md` |
 | `acceptance/step8` | the worker: recovery, cancel, capacity loss, ambiguous unit starts, launcher exits | `acceptance/step8/README.md` |
+| `acceptance/step10b` | production Linux composition, image, Unix broker and H5 gate | `references/step10b.md` |
 | `acceptance/step12` | the read API, matched broker wait, decimal sums, R-1, the read CLI | `references/step12.md` |
 
 ## Running

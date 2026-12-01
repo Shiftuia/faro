@@ -149,9 +149,17 @@ func (h *handling) read(
 }
 
 // refreshTranscript replaces the payload's pointer at the CLI's own record,
-// taken when its process ended, by what the runner reads there at collection.
+// taken when its process ended, by what the runner that ran the job reads
+// there at collection: the isolated run's own AgentRuntime, when one isolates
+// it, never the host Process it never reached (K-86).
 func (w *Worker) refreshTranscript(job contract.Job, exit *exitRecord) {
-	keeper, ok := w.deps.Process.(TranscriptKeeper)
+	var keeper TranscriptKeeper
+	var ok bool
+	if job.Spec.Agent != nil && w.deps.AgentRuntime != nil {
+		keeper, ok = w.deps.AgentRuntime.(TranscriptKeeper)
+	} else {
+		keeper, ok = w.deps.Process.(TranscriptKeeper)
+	}
 	if !ok || job.Spec.Agent == nil || exit == nil || exit.Transcript == nil {
 		return
 	}

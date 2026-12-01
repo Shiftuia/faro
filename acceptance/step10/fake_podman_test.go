@@ -136,6 +136,8 @@ func fakePodmanCall(root string, args []string) error {
 		return fakeOutput(root, "inventory")
 	case "inspect":
 		return inspectFakeContainer(root, args[len(args)-1])
+	case "exists":
+		return inspectFakeContainer(root, args[len(args)-1])
 	case "rm", "stop", "kill":
 		return removeFakeContainer(root, args)
 	case "run", "create", "start":
@@ -190,6 +192,11 @@ func removeFakeContainer(root string, args []string) error {
 	for _, file := range []string{"running", "created"} {
 		path := filepath.Join(root, file)
 		if name, err := os.ReadFile(path); err == nil && matchesFakeContainer(string(name), target) {
+			if file == "running" {
+				if err := os.Remove(filepath.Join(root, "in-container-process")); err != nil && !os.IsNotExist(err) {
+					return err
+				}
+			}
 			return os.Remove(path)
 		}
 	}
@@ -276,6 +283,19 @@ func fakeAgentTurn(root string, args []string) error {
 			return err
 		}
 	}
+	if err := fakeTranscript(root); err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(root, "detach-turn")); err == nil {
+		// Like a real Podman exec client, this process can die without
+		// changing the lifecycle of the process the container started.
+		if err := os.WriteFile(filepath.Join(root, "in-container-process"), nil, 0600); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(root, "turn-started"), nil, 0600); err != nil {
+			return err
+		}
+	}
 	turn := "turn-" + strconv.FormatBool(option(args, "--resume") != "")
 	stream, err := os.Open(filepath.Join(root, turn))
 	if err != nil {
@@ -309,6 +329,26 @@ func fakeAgentTurn(root string, args []string) error {
 		os.Exit(code)
 	}
 	return nil
+}
+
+func fakeTranscript(root string) error {
+	path, err := os.ReadFile(filepath.Join(root, "transcript-path"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	file, err := os.OpenFile(string(path), os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		return err
+	}
+	body, err := os.ReadFile(filepath.Join(root, "transcript-append"))
+	if err != nil {
+		return errors.Join(err, file.Close())
+	}
+	_, err = file.Write(body)
+	return errors.Join(err, file.Close())
 }
 
 func matchesFakeContainer(name, target string) bool {

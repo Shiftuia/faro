@@ -26,6 +26,7 @@ func createArgs(name string, settings Settings, job contract.Job) []string {
 		"--tmpfs", "/tmp:size=512m,mode=1777",
 		"--label", "faro.run=" + string(job.StageRunID),
 		"--label", "faro.instance=" + string(settings.InstanceID),
+		"--label", "faro.deployment=" + string(settings.DeploymentID),
 		"--env", "TMPDIR=/tmp", "--env", "GOTMPDIR=/tmp",
 		"--volume", workspace + ":" + workspace + ":ro",
 	}
@@ -33,7 +34,13 @@ func createArgs(name string, settings Settings, job contract.Job) []string {
 		args = append(args, "--volume", string(agent.AccountHome)+":"+string(agent.AccountHome))
 	}
 	if settings.ProxySocket != "" {
-		args = append(args, "--volume", settings.ProxySocket+":"+settings.ProxySocket)
+		args = append(args,
+			"--volume", settings.ProxySocket+":"+settings.ProxySocket,
+			// Literal, never podman's own "--env NAME" host passthrough: the
+			// image's loopback proxy bridge reads this value inside the
+			// container, which inherits no host environment (step 10b AC-2).
+			"--env", "FARO_MODEL_PROXY_SOCKET="+settings.ProxySocket,
+		)
 	}
 	return append(args, settings.Image)
 }

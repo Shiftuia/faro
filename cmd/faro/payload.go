@@ -21,7 +21,16 @@ import (
 func runPayload(runDir string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	payload := worker.New(worker.Dependencies{Process: claude.New(), Now: time.Now, Rules: resultRules})
+	// Per-run container isolation is verified before any podman command can
+	// run: a misconfigured or unplaced payload is refused here, never after
+	// a container has already started (K-90, INV-3).
+	agentRuntime, err := agentContainerRuntime(runDir)
+	if err != nil {
+		slog.Error("worker_exec_failed", "error", err.Error())
+		return 1
+	}
+	deps := worker.Dependencies{Process: claude.New(), AgentRuntime: agentRuntime, Now: time.Now, Rules: resultRules}
+	payload := worker.New(deps)
 	if err := payload.Exec(ctx, runDir); err != nil && !errors.Is(err, context.Canceled) {
 		slog.Error("worker_exec_failed", "error", err.Error())
 		return 1

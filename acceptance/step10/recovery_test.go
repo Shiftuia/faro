@@ -100,7 +100,7 @@ type containerInspection struct {
 func containerListing(run, instance contract.UUID) listing {
 	name := runName(run)
 	return listing{ID: fakeContainerID(name), Names: []string{name}, Labels: map[string]string{
-		"faro.run": string(run), "faro.instance": string(instance),
+		"faro.run": string(run), "faro.instance": string(instance), "faro.deployment": string(deploymentID),
 	}}
 }
 

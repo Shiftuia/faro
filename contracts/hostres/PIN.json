@@ -1,9 +1,9 @@
 {
   "contract": "hostres.v1",
   "source": "github.com/Shiftuia/hostres contracts/v1",
-  "commit": "ce9ce517b7ac79eec000f0b35265a2cc006f01c0",
-  "tag": "v0.7.0",
-  "description": "Vendored hostres.v1 schemas, byte for byte; faro never edits them. Content version 2.0.0, wire header 1.0. Re-vendor = copy the files and update this pin in one commit. Go tests verify every sha256 and compare byte for byte against the pinned hostres module.",
+  "commit": "cb1d39798c0ba615d9f4ac192df618a90ca47d06",
+  "tag": "v0.9.0",
+  "description": "Vendored hostres.v1 schemas, byte for byte; faro never edits them. Content version 2.0.1, wire header 1.0. Re-vendor = copy the files and update this pin in one commit. Go tests verify every sha256 and compare byte for byte against the pinned hostres module.",
   "files": {
     "common.schema.json": "138eec39891d0886101b671e58a3429fd86bc5235610c631cbbce48238df1f65",
     "error.schema.json": "c94c4f624c199790b14fa24b4092b331c40424a4ebea490fc1810b84e8803bb5",
@@ -12,7 +12,7 @@
     "health.schema.json": "04d78a18bce2a6796f4de83cb7a50e8c38b1d7660dd0f56475792877f947add0",
     "heartbeat-request.schema.json": "1c67a30ade788c49af7389c787ca415c05287481287f846cf0ec581d493d5712",
     "heartbeat-response.schema.json": "e35b357b0ac5e3552d36a37993fdb2cd6c490899e6991f21c224d76b4b0a258e",
-    "lease-request.schema.json": "e3a8750464679622099142105dd6e030df61bf037f1f86a601783458d88688eb",
+    "lease-request.schema.json": "22ef39b154c3f74029bc3822fc4f40b64732f52fafefcf8dee89f32e58429399",
     "lease.schema.json": "0f196ffde66032b81f74ad78d169caa1ebe6570c0fabdc0002f84ba844a48515",
     "metrics.schema.json": "0495ffe2181754f90e94a760507e77de09d1cb30379fbbbef29125a550e678e5",
     "release-receipt.schema.json": "65e8cad49889888ea406a7888382d62b69f46df6292206329b4b1dbf22b69cd5",
@@ -24,7 +24,7 @@
     "status.schema.json": "f529ec7b1ac99db86810c7006b6219ba45611e59c4d86b742433fe1b4612c9dc",
     "switch-record.schema.json": "1bdd573825c31ea91e675d5189a968d83527af7ed8b5eeb94524a1d4015a88fb",
     "switch-set.schema.json": "7e221f91058128176b228f82cf51e19292949ebc2f752af1c7ecc913e7631587",
-    "usage-summary.schema.json": "cb432181d4699cf4aa8a43b9024619b37e444f5dfede3457684d1d525f03222c",
+    "usage-summary.schema.json": "ed332a68e38e10827a9630d1500a64026eef6cc2613ebf1064062b8802f0446d",
     "wait-status.schema.json": "39d0b966f826c9fa8e5eb2efe77ba25ef606d70c0590a1239bc04a264ecc99c2"
   }
 }

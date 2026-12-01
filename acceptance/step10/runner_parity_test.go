@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/adapters/claude"
-	"github.com/Shiftuia/faro/adapters/podman"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
 )
@@ -25,10 +24,7 @@ func invocationFor(job contract.Job) worker.Invocation {
 }
 
 func containerRuntime(f runFixture) worker.AgentRuntime {
-	return podman.New(podman.Settings{
-		Executable: f.settings.executable, Image: f.settings.image, InstanceID: f.settings.instanceID,
-		ProxySocket: f.settings.proxySocket, VerifyPlacement: f.settings.verifyPlacement,
-	})
+	return configuredContainerRuntime(f.settings)
 }
 
 func runContainerTurn(t *testing.T, f runFixture, in worker.Invocation) worker.InvocationResult {

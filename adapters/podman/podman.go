@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/internal/claudecli"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -34,6 +35,12 @@ type Settings struct {
 	// InstanceID is this daemon's instance, recorded as the faro.instance label
 	// of every container it starts.
 	InstanceID contract.UUID
+	// DeploymentID is stable across daemon generations of one data directory,
+	// recorded as the faro.deployment label of every container this runtime
+	// starts. Sweep touches only a container whose freshly inspected label
+	// matches it, so a second Faro data directory on the same rootless Podman
+	// never removes the other's live containers (K-89).
+	DeploymentID contract.UUID
 	// ProxySocket is the trusted model proxy's Unix socket, mounted into the
 	// container; refused if it cannot be found.
 	ProxySocket string
@@ -55,6 +62,10 @@ type Runtime struct {
 
 	mu         sync.Mutex
 	containers map[contract.UUID]*container
+	// ended marks a run whose container was force-removed after an
+	// interruption that could not confirm the in-container process had
+	// stopped: no later call may reuse or recreate a container for it (K-87).
+	ended map[contract.UUID]bool
 }
 
 // container is one run's live container.
@@ -66,12 +77,16 @@ var _ worker.AgentRuntime = (*Runtime)(nil)
 
 // New returns the runtime over settings.
 func New(settings Settings) *Runtime {
-	return &Runtime{settings: settings, containers: map[contract.UUID]*container{}}
+	return &Runtime{settings: settings, containers: map[contract.UUID]*container{}, ended: map[contract.UUID]bool{}}
 }
 
 // Run runs one CLI turn of job inside its run's container, creating and
-// verifying it on the run's first turn and reusing it for a repair.
+// verifying it on the run's first turn and reusing it for a repair. A plan
+// refusal is checked before the container is ever touched (K-90, INV-3).
 func (r *Runtime) Run(ctx context.Context, invocation worker.Invocation) (worker.InvocationResult, error) {
+	if _, err := claudecli.Plan(invocation); err != nil {
+		return worker.InvocationResult{}, fmt.Errorf("%w: %w", worker.ErrRefused, err)
+	}
 	c, err := r.ensure(ctx, invocation.Job)
 	if err != nil {
 		return worker.InvocationResult{}, err
@@ -90,7 +105,7 @@ func (r *Runtime) Close(ctx context.Context, job contract.Job) error {
 	r.mu.Lock()
 	delete(r.containers, job.StageRunID)
 	r.mu.Unlock()
-	id, run, valid, err := r.verifiedLabels(ctx, runName(job.StageRunID))
+	id, run, _, valid, err := r.verifiedLabels(ctx, runName(job.StageRunID))
 	if err != nil || !valid || run != string(job.StageRunID) {
 		return nil
 	}
@@ -102,8 +117,12 @@ func (r *Runtime) Close(ctx context.Context, job contract.Job) error {
 
 func (r *Runtime) ensure(ctx context.Context, job contract.Job) (*container, error) {
 	r.mu.Lock()
+	ended := r.ended[job.StageRunID]
 	c, ok := r.containers[job.StageRunID]
 	r.mu.Unlock()
+	if ended {
+		return nil, fmt.Errorf("adapters/podman: %w: the run's container ended after an interruption", worker.ErrRefused)
+	}
 	if ok {
 		return c, nil
 	}
@@ -129,6 +148,9 @@ func (r *Runtime) launch(ctx context.Context, job contract.Job) (*container, err
 	}
 	if err := verifyProxySocket(r.settings.ProxySocket); err != nil {
 		return nil, err
+	}
+	if !isUUID(string(r.settings.DeploymentID)) {
+		return nil, errors.New("adapters/podman: no deployment id configured")
 	}
 	name := runName(job.StageRunID)
 	if _, err := r.podman(ctx, "rm", "-f", "--ignore", name); err != nil {

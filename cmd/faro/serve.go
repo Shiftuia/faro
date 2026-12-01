@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -91,9 +92,13 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return &codedError{codeSchemaInvalid, err}
 	}
-	if cfg.Broker != contract.ConfigBrokerNone {
+	if cfg.Broker != contract.ConfigBrokerNone && cfg.Broker != contract.ConfigBrokerHostres {
 		return errors.New("faro: cannot serve with broker " + string(cfg.Broker) +
-			": the service manager and instruction ports are not built; use broker none")
+			": only none and hostres are built")
+	}
+	systemdPort, agentRuntime, err := hostPorts(cfg)
+	if err != nil {
+		return err
 	}
 
 	if err := os.MkdirAll(string(cfg.Server.RunRoot), 0o700); err != nil {
@@ -107,8 +112,9 @@ func serve(ctx context.Context) error {
 	defer func() { _ = reader.Close() }()
 
 	deps := worker.Dependencies{
-		Systemd: unbuilt{}, Process: claude.New(), Instructions: instructionsUnbuilt,
-		Now: time.Now, Revision: revision(),
+		Systemd: systemdPort, AgentRuntime: agentRuntime, Process: claude.New(),
+		Instructions: instructionsFor(set, string(cfg.AgentSkills.Path)),
+		Now:          time.Now, Revision: revision(),
 	}
 	deps.Executable, _ = os.Executable()
 	bodies := make([]engine.WorkTypeBody, 0, len(types))
@@ -130,7 +136,44 @@ func serve(ctx context.Context) error {
 		}
 		return func(ctx context.Context) error { return serveBound(ctx, servers) }, nil
 	}
-	return runDaemon(ctx, db, cfg, contract.GitSHA(set.Commit), nil, deps, open)
+	opens := []serving{open}
+	if agentRuntime != nil {
+		// The trusted boundary between a container's mounted socket and the
+		// model API and OAuth hosts exists only where containers can run
+		// (step 10b AC-2).
+		opens = append(opens, serveModelProxy())
+	}
+	transport, err := hostresTransport(cfg)
+	if err != nil {
+		return err
+	}
+	return runDaemon(ctx, db, cfg, contract.GitSHA(set.Commit), transport, deps, opens...)
+}
+
+// hostresTransport is the real HTTP transport that reaches the broker named
+// by cfg.Hostres.Endpoint: for a unix endpoint, one that dials its socket
+// (step 10b AC-4); for an http endpoint, the Go default. Nil only when
+// broker hostres is never used.
+func hostresTransport(cfg contract.Config) (http.RoundTripper, error) {
+	if cfg.Hostres == nil {
+		return http.DefaultTransport, nil
+	}
+	endpoint := string(cfg.Hostres.Endpoint)
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("faro: hostres.endpoint: %w", err)
+	}
+	switch u.Scheme {
+	case "unix":
+		socket := u.Path
+		return &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		}}, nil
+	case "http":
+		return http.DefaultTransport, nil
+	default:
+		return nil, fmt.Errorf("faro: hostres.endpoint: unsupported scheme %q", u.Scheme)
+	}
 }
 
 // openStore opens the writer's database, creating and migrating it when it is
@@ -233,3 +276,27 @@ func hostFacts(cfg contract.Config, started time.Time) func(context.Context) (ap
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// stageGuidance is every agent prompt's per-stage text, after its role's own
+// instructions, until a stage needs more than this one constant.
+const stageGuidance = "Work strictly within the stage's granted permissions and finish with exactly one result that satisfies its output contract."
+
+// instructionsFor is the worker's Instructions over set, the role manifests
+// and instruction bytes resolved once, at this process's own configured ref
+// (step 10b finding 1): Prepare looks up the job's role at set's own pinned
+// commit, never a ref that may have moved since, and installs that role's
+// selected skill trees into the workspace's `.claude/skills` from the same
+// commit's root registry before the baseline snapshot.
+func instructionsFor(set roles.Set, repo string) worker.Instructions {
+	return func(ctx context.Context, job contract.Job) (string, string, error) {
+		agent := job.Spec.Agent
+		role, err := set.For(string(agent.Role), string(agent.WorkType.Name))
+		if err != nil {
+			return "", "", err
+		}
+		if err := roles.InstallSkills(ctx, repo, set.Commit, role, string(job.Paths.Workspace)); err != nil {
+			return "", "", err
+		}
+		return string(role.Instructions), stageGuidance, nil
+	}
+}

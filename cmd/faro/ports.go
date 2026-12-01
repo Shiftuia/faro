@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -22,7 +21,3 @@ func (unbuilt) GetUnit(context.Context, string) (worker.Unit, error) {
 }
 func (unbuilt) CancelJob(context.Context, int) error   { return errUnbuilt }
 func (unbuilt) StopUnit(context.Context, string) error { return errUnbuilt }
-
-func instructionsUnbuilt(context.Context, contract.Job) (string, string, error) {
-	return "", "", errUnbuilt
-}
