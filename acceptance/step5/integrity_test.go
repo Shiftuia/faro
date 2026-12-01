@@ -9,18 +9,21 @@ import (
 	"github.com/Shiftuia/faro/store"
 )
 
-const disabledAccount = `
+func disabledAccount(t *testing.T) string {
+	t.Helper()
+	return `
 [[routing.accounts]]
 id = "retired"
 cli = "subscription"
-credential_home = "/faro/retired"
+token_file = "` + writeTokenFile(t, "retired") + `"
 max_concurrent = 1
 enabled = false
 `
+}
 
 func startupConfig(t *testing.T) contract.Config {
 	t.Helper()
-	cfg, err := load(t, toml(t, t.TempDir())+disabledAccount)
+	cfg, err := load(t, toml(t, t.TempDir())+disabledAccount(t))
 	check(t, err)
 	return cfg
 }

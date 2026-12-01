@@ -30,9 +30,10 @@ const (
 	// its failures under, whatever starts the process.
 	Name = "claude"
 	// Subscription is the one credential mode this protocol serves: the
-	// account the CLI is logged in to in the account home.
+	// account named by the run's token file (ADR 0029).
 	Subscription = "subscription"
-	// HomeEnv names the variable that alone says who the CLI is.
+	// HomeEnv names the variable that points the CLI at its per-run config
+	// directory, `<run dir>/cli` (ADR 0029).
 	HomeEnv = "CLAUDE_CONFIG_DIR"
 	maxHandleBytes = 128
 )
@@ -54,8 +55,10 @@ var RuntimeEnv = []string{
 // The binary name and how the process itself is framed, directly or through
 // a container's exec, stay the runner's own.
 type Launch struct {
-	Args      []string
-	Env       []string
+	Args []string
+	Env  []string
+	// Home is `<run dir>/cli`, the run's own per-run CLI config directory
+	// (ADR 0029).
 	Home      string
 	Workspace string
 	// Session is the handle the process is started with; Fresh marks one that
@@ -92,9 +95,10 @@ func Plan(in worker.Invocation) (Launch, error) {
 		return out, err
 	}
 	out.Output = agent.OutputContract
-	out.Home, out.Workspace = string(agent.AccountHome), filepath.Clean(string(in.Job.Paths.Workspace))
+	out.Home = filepath.Join(string(in.Job.Paths.RunDir), "cli")
+	out.Workspace = filepath.Clean(string(in.Job.Paths.Workspace))
 	if !filepath.IsAbs(out.Home) || !filepath.IsAbs(out.Workspace) {
-		return out, fmt.Errorf("account home %q and workspace %q must be absolute", out.Home, out.Workspace)
+		return out, fmt.Errorf("CLI home %q and workspace %q must be absolute", out.Home, out.Workspace)
 	}
 	out.Session = agent.Session.SessionID
 	var selector string
@@ -159,8 +163,9 @@ func WireSchema(output contract.OutputContract) (string, error) {
 }
 
 // Environment is the child's whole environment: the runtime variables the
-// payload has, replaced by those the invocation adds, and the account home,
-// which alone says who the CLI is. One list filters both sources.
+// payload has, replaced by those the invocation adds, and the per-run CLI
+// config directory, which alone says where the CLI keeps its state. One list
+// filters both sources.
 func Environment(added map[string]string, home, workspace string) []string {
 	out := []string{HomeEnv + "=" + home, "PWD=" + workspace}
 	for _, name := range RuntimeEnv {

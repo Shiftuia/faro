@@ -51,7 +51,7 @@ func newWriterLab(t *testing.T, f fakeCLI, autoDefault bool) *writerLab {
 	cfg.Server.TempRoot = contract.AbsPath(filepath.Join(f.root, "tmp"))
 	cfg.Server.WorkspaceRoot = contract.AbsPath(filepath.Join(f.root, "work.space"))
 	cfg.WorkTypesDir = contract.AbsPath(filepath.Join(f.root, "declarations"))
-	cfg.Routing.Accounts[0].CredentialHome = contract.AbsPath(f.home)
+	cfg.Routing.Accounts[0].TokenFile = contract.AbsPath(f.tokenFile)
 	b := &writerLab{t: t, db: pool(), peer: pool(), cfg: cfg, now: time.Unix(1794188340, 0).UTC()}
 	_, err := b.db.Exec("PRAGMA journal_mode=WAL")
 	must(t, err)
@@ -177,7 +177,7 @@ func testWorkerEnvironmentPort(t *testing.T) {
 	b := newWriterLab(t, f, false)
 	cmd, job := b.claim(1, 1)
 	process := observedProcess{bind().process, func(in worker.Invocation) {
-		eq(t, "account home at the process port", in.Job.Spec.Agent.AccountHome, contract.AbsPath(f.home))
+		eq(t, "token file at the process port", in.Job.Spec.Agent.TokenFile, contract.AbsPath(f.tokenFile))
 		for name := range in.Env {
 			if strings.HasPrefix(name, "CLAUDE_") {
 				t.Errorf("worker set adapter-owned environment key %s", name)
@@ -190,7 +190,7 @@ func testWorkerEnvironmentPort(t *testing.T) {
 	f.count(t, 1)
 	record := b.run(job)
 	eq(t, "stage outcome", record.State, contract.StageRunStateSucceeded)
-	eq(t, "adapter's child config directory", string(f.call(t, 1, "home")), f.home)
+	eq(t, "adapter's child config directory", string(f.call(t, 1, "home")), filepath.Join(string(job.Paths.RunDir), "cli"))
 	eq(t, "allowed child temp directory", string(f.call(t, 1, "tmpdir")), string(*record.TempDir))
 }
 

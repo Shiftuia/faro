@@ -182,7 +182,7 @@ func TestStartupRejectsDisabledPinnedAccount(t *testing.T) {
 	f.waiting(t, f.db, 10, "retry", "p2")
 	spare := f.cfg.Routing.Accounts[0]
 	spare.ID = "spare"
-	spare.CredentialHome = "/accounts/spare"
+	spare.TokenFile = "/accounts/spare.token"
 	f.cfg.Routing.Accounts = append(f.cfg.Routing.Accounts, spare)
 	f.cfg.Routing.Accounts[0].Enabled = false
 	err := f.engine(minute, nil).Startup(t.Context())

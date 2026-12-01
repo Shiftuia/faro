@@ -193,6 +193,7 @@ func invocation(t *testing.T, f fakeCLI) worker.Invocation {
 	t.Helper()
 	_, job := jobFixture(t, f, 1)
 	must(t, os.MkdirAll(string(job.Paths.Workspace), 0700))
+	must(t, os.MkdirAll(filepath.Join(string(job.Paths.RunDir), "cli"), 0700))
 	return worker.Invocation{
 		Job:   job,
 		Env:   map[string]string{"TMPDIR": string(job.Paths.TempRoot)},
@@ -231,7 +232,7 @@ func testRunnerIdentity(t *testing.T) {
 			eq(t, "issued handle used at launch", flag(t, args, "--session-id"), *got.session)
 			eq(t, "output mode", flag(t, args, "--output-format"), "stream-json")
 			eq(t, "verbose", slices.Contains(args, "--verbose"), true)
-			eq(t, "config directory", string(f.call(t, 1, "home")), f.home)
+			eq(t, "config directory", string(f.call(t, 1, "home")), filepath.Join(string(in.Job.Paths.RunDir), "cli"))
 			eq(t, "cwd", string(f.call(t, 1, "cwd")), filepath.Clean(string(in.Job.Paths.Workspace)))
 			eq(t, "prompt on stdin", string(f.call(t, 1, "stdin")), string(in.Stdin))
 			schema := parseObject(t, []byte(flag(t, args, "--json-schema")))

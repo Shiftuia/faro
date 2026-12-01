@@ -36,8 +36,10 @@ remote = "/faro/vault-remote"
 main_branch = "main"
 
 [agent_skills]`
+	tokenFile := filepath.Join(t.TempDir(), "spare.token")
+	must(t, os.WriteFile(tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN=step6-fixture-token\n"), 0600))
 	raw := strings.NewReplacer(
-		"WORK_TYPES_DIR", declarations, "SKILLS_DIR", t.TempDir(),
+		"WORK_TYPES_DIR", declarations, "SKILLS_DIR", t.TempDir(), "TOKEN_FILE", tokenFile,
 		`broker = "hostres"`, "broker = "+fmt.Sprintf("%q", selection),
 		"clients = []", client, `id = "primary"`, `id = "hostres"`,
 		"[agent_skills]", deliveryRepo,

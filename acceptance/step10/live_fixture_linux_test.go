@@ -162,7 +162,9 @@ func (f *liveFixture) writeConfig(t *testing.T, hostres, credential string) {
 	repo["path"], repo["remote"], repo["live_path"] = join("repo"), join("remote"), join("live")
 	cfg["repos"] = repos[:1]
 	routing := cfg["routing"].(map[string]any)
-	routing["accounts"].([]any)[0].(map[string]any)["credential_home"] = join("account")
+	tokenFile := join("state/account.token")
+	must(t, os.WriteFile(tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN=step10-probe-placeholder\n"), 0600))
+	routing["accounts"].([]any)[0].(map[string]any)["token_file"] = tokenFile
 	limits := cfg["limits"].(map[string]any)
 	limits["stall_s"], limits["exit_grace_s"], limits["stop_grace_s"] = 90, 30, 60
 	cfg["maintenance"].(map[string]any)["backup_dir"] = join("backup")

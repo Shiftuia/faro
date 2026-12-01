@@ -25,7 +25,7 @@
       "deliver": null,
       "agent": {
         "route": {"cli": "subscription", "model": "primary-model", "effort": "high", "account_id": "primary-account", "source": "routing_table"},
-        "account_home": "/home/shiftuia/.config/faro/accounts/primary",
+        "token_file": "/home/shiftuia/.config/faro/accounts/primary.token",
         "session": {"mode": "new", "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000009"},
         "output_contract": "faro/result.research.v1",
         "output_mode": "native",

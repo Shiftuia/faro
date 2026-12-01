@@ -68,6 +68,7 @@ func newFixture(t *testing.T) *fixture {
 	git, err = filepath.Abs(git)
 	must(t, err)
 	must(t, os.Symlink(git, filepath.Join(root, "bin", "git")))
+	put(t, filepath.Join(root, "state", "account.token"), []byte("CLAUDE_CODE_OAUTH_TOKEN=daemon-fixture-token\n"))
 	f.configurePaths()
 	f.cfg["clients"] = []document{
 		client("reader", readCredential, "read"),
@@ -116,7 +117,7 @@ func (f *fixture) configurePaths() {
 		repo["remote"] = repo["path"]
 		delete(repo, "live_path")
 	}
-	f.cfg["routing"].(document)["accounts"].([]any)[0].(document)["credential_home"] = filepath.Join(f.dir, "account")
+	f.cfg["routing"].(document)["accounts"].([]any)[0].(document)["token_file"] = filepath.Join(f.dir, "state", "account.token")
 	delete(f.cfg["roles"].(document)["dev"].(document), "default_model")
 	delete(f.cfg["notify"].(document), "discord")
 	f.cfg["maintenance"].(document)["backup_dir"] = filepath.Join(f.dir, "backup")

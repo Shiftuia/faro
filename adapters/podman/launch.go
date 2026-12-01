@@ -1,6 +1,8 @@
 package podman
 
 import (
+	"path/filepath"
+
 	"github.com/Shiftuia/faro/contract"
 )
 
@@ -8,11 +10,16 @@ import (
 // job (ADR 0026): crun, no cgroup of its own (it inherits the lease unit's),
 // no network but the model proxy socket, no capability, no new privilege, a
 // read-only pinned image with bounded tmpfs for /tmp, and only the run's
-// checkout, read-only, its account home and the proxy socket mounted. The
-// mount source and destination are the same host path: the runner's own
-// paths, read from the job, stay valid unchanged inside the container.
+// checkout read-only, its own per-run CLI config directory read-write, that
+// directory's `skills` subtree read-only, and the proxy socket mounted. No
+// account home and no token file is ever mounted (ADR 0029): the OAuth token
+// value reaches the container only through podman exec. The mount source
+// and destination are the same host path: the runner's own paths, read from
+// the job, stay valid unchanged inside the container.
 func createArgs(name string, settings Settings, job contract.Job) []string {
 	workspace := string(job.Paths.Workspace)
+	cliDir := filepath.Join(string(job.Paths.RunDir), "cli")
+	skillsDir := filepath.Join(cliDir, "skills")
 	args := []string{
 		"create", "--name", name,
 		"--runtime", "crun", "--cgroups", "disabled", "--network", "none",
@@ -29,9 +36,8 @@ func createArgs(name string, settings Settings, job contract.Job) []string {
 		"--label", "faro.deployment=" + string(settings.DeploymentID),
 		"--env", "TMPDIR=/tmp", "--env", "GOTMPDIR=/tmp",
 		"--volume", workspace + ":" + workspace + ":ro",
-	}
-	if agent := job.Spec.Agent; agent != nil && agent.AccountHome != "" {
-		args = append(args, "--volume", string(agent.AccountHome)+":"+string(agent.AccountHome))
+		"--volume", cliDir + ":" + cliDir,
+		"--volume", skillsDir + ":" + skillsDir + ":ro",
 	}
 	if settings.ProxySocket != "" {
 		args = append(args,

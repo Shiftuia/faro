@@ -1,0 +1,7 @@
+{
+  "schema": "faro/command.v1",
+  "valid": false,
+  "why": "account_home is removed; agent jobs carry token_file and derive <run dir>/cli (ADR 0028, ADR 0029)",
+  "base": "command.start-job.json",
+  "patch": {"payload": {"job": {"spec": {"agent": {"account_home": "/home/shiftuia/.config/faro/accounts/primary"}}}}}
+}

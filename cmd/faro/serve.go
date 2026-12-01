@@ -315,7 +315,8 @@ func stageInstructionsFor(workType string, version int, stage string) (string, e
 // unknown (work_type, version, stage) tuple fails Prepare before InstallSkills
 // writes anything there (K-96, kfix7 round 2). That commit's root
 // `skills.yaml` registry installs the role's selected skill trees into the
-// workspace's `.claude/skills` before the baseline snapshot.
+// run's own per-run CLI config directory, `<run dir>/cli/skills`, never the
+// checkout (ADR 0029), before the baseline snapshot.
 func instructionsFor(cfg contract.Config, repo string) worker.Instructions {
 	return func(ctx context.Context, job contract.Job) (string, string, error) {
 		agent := job.Spec.Agent
@@ -327,7 +328,8 @@ func instructionsFor(cfg contract.Config, repo string) worker.Instructions {
 		if err != nil {
 			return "", "", err
 		}
-		if err := roles.InstallSkills(ctx, repo, commit, role, string(job.Paths.Workspace)); err != nil {
+		cliDir := filepath.Join(string(job.Paths.RunDir), "cli")
+		if err := roles.InstallSkills(ctx, repo, commit, role, cliDir); err != nil {
 			return "", "", err
 		}
 		return string(role.Instructions), stage, nil

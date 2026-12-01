@@ -155,7 +155,7 @@ func testResume(t *testing.T) {
 	job.Attempt = 2
 	job.Spec.Agent.Session = contract.AgentSpecSession{Mode: contract.AgentSpecSessionModeResume, SessionID: sid}
 	mangled := strings.NewReplacer("/", "-", ".", "-").Replace(string(job.Paths.Workspace))
-	path := filepath.Join(f.home, "projects", mangled, sid+".jsonl")
+	path := filepath.Join(string(job.Paths.RunDir), "cli", "projects", mangled, sid+".jsonl")
 	must(t, os.MkdirAll(filepath.Dir(path), 0700))
 	write(t, path, []byte(prefix))
 	_, state, _ = runWorker(t, f, cmd, job, &unitFake{})

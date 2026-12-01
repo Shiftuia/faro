@@ -15,12 +15,12 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// workspaceSnapshotFile records, once a read-only agent workspace is fully
-// filled, including the pinned role and stage skills Prepare installs,
-// every file it left; checked again after the run's turns, it is this
-// worker's own evidence that an isolated run's read-only mount held. A
-// container's own mount is the enforcement; this is defence in depth, and is
-// kept only for a run a container isolates.
+// workspaceSnapshotFile records, once a read-only agent workspace is checked
+// out (role skills live under `<run dir>/cli/skills`, never in the checkout,
+// ADR 0029), every file Prepare left; checked again after the run's turns,
+// it is this worker's own evidence that an isolated run's read-only mount
+// held. A container's own mount is the enforcement; this is defence in depth,
+// and is kept only for a run a container isolates.
 const workspaceSnapshotFile = "workspace-snapshot.json"
 
 // workspaceEntry is one entry of a snapshot, comparable as a whole: any

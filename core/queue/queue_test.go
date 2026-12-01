@@ -15,7 +15,7 @@ func baseConfig() contract.Config {
 		},
 		Routing: contract.ConfigRouting{
 			Accounts: []contract.Account{
-				{ID: "primary-account", CLI: contract.CLISubscription, CredentialHome: "/accounts/max", MaxConcurrent: 2, Enabled: true},
+				{ID: "primary-account", CLI: contract.CLISubscription, TokenFile: "/accounts/max.token", MaxConcurrent: 2, Enabled: true},
 			},
 			Table: []contract.ConfigRoutingTableElem{
 				{WorkType: "*", Stage: "*", Tier: "*", Candidates: []contract.Candidate{

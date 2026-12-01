@@ -83,15 +83,22 @@ func New(settings Settings) *Runtime {
 // Run runs one CLI turn of job inside its run's container, creating and
 // verifying it on the run's first turn and reusing it for a repair. A plan
 // refusal is checked before the container is ever touched (K-90, INV-3).
+// The account's token file is re-validated and read before every turn, this
+// one included, never only once at config load (ADR 0029): a bad token file
+// refuses the turn before podman create or exec ever runs.
 func (r *Runtime) Run(ctx context.Context, invocation worker.Invocation) (worker.InvocationResult, error) {
 	if _, err := claudecli.Plan(invocation); err != nil {
 		return worker.InvocationResult{}, fmt.Errorf("%w: %w", worker.ErrRefused, err)
+	}
+	token, err := claudecli.Token(string(invocation.Job.Spec.Agent.TokenFile))
+	if err != nil {
+		return worker.InvocationResult{}, fmt.Errorf("adapters/podman: %w: %w", worker.ErrRefused, err)
 	}
 	c, err := r.ensure(ctx, invocation.Job)
 	if err != nil {
 		return worker.InvocationResult{}, err
 	}
-	return r.runTurn(ctx, c.name, invocation)
+	return r.runTurn(ctx, c.name, invocation, token)
 }
 
 // Close ends and removes job's run's container by its deterministic name,

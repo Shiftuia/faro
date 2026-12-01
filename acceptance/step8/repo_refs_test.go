@@ -17,8 +17,11 @@ func TestConfigRejectsMainBranchGlobs(t *testing.T) {
 	dir := t.TempDir()
 	workTypes, err := filepath.Abs("../../config/work-types")
 	must(t, err)
+	tokenFile := filepath.Join(dir, "spare.token")
+	must(t, os.WriteFile(tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN=step8-fixture-token\n"), 0600))
 	fixture := strings.NewReplacer(`"WORK_TYPES_DIR"`, fmt.Sprintf("%q", workTypes),
-		`"SKILLS_DIR"`, fmt.Sprintf("%q", dir)).
+		`"SKILLS_DIR"`, fmt.Sprintf("%q", dir),
+		`"TOKEN_FILE"`, fmt.Sprintf("%q", tokenFile)).
 		Replace(string(read(t, "../step5/testdata/config.toml")))
 	const main = `main_branch = "main"`
 	want(t, strings.Count(fixture, main), 1)

@@ -19,9 +19,20 @@ func toml(t *testing.T, skills string) string {
 	return configTOML(t, skills, workTypes)
 }
 
+func writeTokenFile(t *testing.T, name string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name+".token")
+	writeFile(t, path, "CLAUDE_CODE_OAUTH_TOKEN=step5-fixture-"+name+"\n")
+	return path
+}
+
 func configTOML(t *testing.T, skills, workTypes string) string {
 	t.Helper()
-	return strings.NewReplacer("WORK_TYPES_DIR", workTypes, "SKILLS_DIR", skills).Replace(string(readFile(t, "testdata/config.toml")))
+	return strings.NewReplacer(
+		"WORK_TYPES_DIR", workTypes,
+		"SKILLS_DIR", skills,
+		"TOKEN_FILE", writeTokenFile(t, "spare"),
+	).Replace(string(readFile(t, "testdata/config.toml")))
 }
 
 func load(t *testing.T, contents string) (contract.Config, error) {
@@ -126,7 +137,7 @@ func TestConfigFailsClosed(t *testing.T) {
 	for _, v := range []struct{ name, old, new string }{
 		{"float slots", "agent_slots = 1", "agent_slots = 1.5"},
 		{"empty listener", `http_listen = {host = "localhost", port = 9100}`, "http_listen = {}"},
-		{"duplicate account ID", "[[routing.table]]", strings.Replace(disabledAccount, `id = "retired"`, `id = "spare"`, 1) + "\n[[routing.table]]"},
+		{"duplicate account ID", "[[routing.table]]", strings.Replace(disabledAccount(t), `id = "retired"`, `id = "spare"`, 1) + "\n[[routing.table]]"},
 		{"duplicate repo ID", "[agent_skills]", `[[repos]]
 id = "primary"
 path = "/faro/other"

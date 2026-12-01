@@ -132,21 +132,22 @@ func buildProdSkillsRepo(t *testing.T) (repo, pin string, role roles.Role) {
 }
 
 // Install skills from a production-shaped agent-skills registry (nested targets,
-// real dev role skill list) using each skill id as the Claude directory name.
+// real dev role skill list) using each skill id as the directory name under the
+// per-run CLI config dir's skills/ subtree (ADR 0029).
 // INV-3
 func TestKfix7InstallSkillsUsesSkillIDWithNestedTargets(t *testing.T) {
 	repo, pin, role := buildProdSkillsRepo(t)
-	dest := filepath.Join(t.TempDir(), "workspace")
+	dest := filepath.Join(t.TempDir(), "cli")
 	kfix7Must(t, os.MkdirAll(dest, 0o700))
 
 	if err := roles.InstallSkills(t.Context(), repo, pin, role, dest); err != nil {
 		t.Fatalf("InstallSkills failed on production-shaped nested-target registry: %v", err)
 	}
-	skillsRoot := filepath.Join(dest, ".claude", "skills")
+	skillsRoot := filepath.Join(dest, "skills")
 	for _, s := range prodDevSkills {
 		got, err := os.ReadFile(filepath.Join(skillsRoot, s.id, "SKILL.md"))
 		if err != nil {
-			t.Fatalf("missing installed skill %s under .claude/skills/%s: %v", s.id, s.id, err)
+			t.Fatalf("missing installed skill %s under skills/%s: %v", s.id, s.id, err)
 		}
 		if string(got) != kfix7SkillBody(s.id, "pinned") {
 			t.Errorf("skill %s body = %q, want pinned body", s.id, string(got))
@@ -160,8 +161,11 @@ func TestKfix7InstallSkillsUsesSkillIDWithNestedTargets(t *testing.T) {
 	}
 	for _, forbidden := range []string{"self-hosted", "software-development", "airtable", "local-only", "dima-second-brain", "hyperframes"} {
 		if _, err := os.Lstat(filepath.Join(skillsRoot, forbidden)); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("unexpected entry under .claude/skills/%s: %v", forbidden, err)
+			t.Errorf("unexpected entry under skills/%s: %v", forbidden, err)
 		}
+	}
+	if _, err := os.Lstat(filepath.Join(dest, ".claude")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("InstallSkills unexpectedly created .claude under CLI config dir: %v", err)
 	}
 
 	t.Run("rejects-invalid-skill-id", func(t *testing.T) {
@@ -214,88 +218,79 @@ func buildFlatSkillRepo(t *testing.T) (repo, pin string, role roles.Role) {
 	return repo, pin, role
 }
 
-// Confine skill installation to the owned workspace and refuse destination
-// symlinks and collisions with pre-existing checkout files.
+// Confine skill installation to the owned CLI config directory and refuse
+// destination symlinks and collisions under skills/ (ADR 0029).
 // INV-3
 func TestKfix7InstallSkillsConfinesWorkspace(t *testing.T) {
 	// Use a flat-target skill so destination symlink and collision checks are
 	// exercised directly, independent of nested-target handling.
 	repo, pin, oneSkill := buildFlatSkillRepo(t)
 
-	type setupFn func(t *testing.T, ws, outside string) (check func(t *testing.T))
+	type setupFn func(t *testing.T, cliDir, outside string) (check func(t *testing.T))
 	cases := []struct {
 		name  string
 		setup setupFn
 	}{
 		{
-			name: "claude-dir-symlink",
-			setup: func(t *testing.T, ws, outside string) func(t *testing.T) {
-				kfix7Must(t, os.Symlink(outside, filepath.Join(ws, ".claude")))
-				return func(t *testing.T) { assertDirEmpty(t, outside) }
-			},
-		},
-		{
 			name: "skills-dir-symlink",
-			setup: func(t *testing.T, ws, outside string) func(t *testing.T) {
-				kfix7Must(t, os.MkdirAll(filepath.Join(ws, ".claude"), 0o700))
-				kfix7Must(t, os.Symlink(outside, filepath.Join(ws, ".claude", "skills")))
+			setup: func(t *testing.T, cliDir, outside string) func(t *testing.T) {
+				kfix7Must(t, os.Symlink(outside, filepath.Join(cliDir, "skills")))
 				return func(t *testing.T) { assertDirEmpty(t, outside) }
 			},
 		},
 		{
 			name: "skills-dir-internal-symlink",
-			setup: func(t *testing.T, ws, _ string) func(t *testing.T) {
-				agentsSkills := filepath.Join(ws, ".agents", "skills")
-				kfix7Must(t, os.MkdirAll(agentsSkills, 0o700))
-				kfix7Must(t, os.MkdirAll(filepath.Join(ws, ".claude"), 0o700))
-				kfix7Must(t, os.Symlink("../.agents/skills", filepath.Join(ws, ".claude", "skills")))
-				return func(t *testing.T) { assertDirEmpty(t, agentsSkills) }
+			setup: func(t *testing.T, cliDir, _ string) func(t *testing.T) {
+				other := filepath.Join(cliDir, "other")
+				kfix7Must(t, os.MkdirAll(other, 0o700))
+				kfix7Must(t, os.Symlink("other", filepath.Join(cliDir, "skills")))
+				return func(t *testing.T) { assertDirEmpty(t, other) }
 			},
 		},
 		{
 			name: "skill-dir-symlink",
-			setup: func(t *testing.T, ws, outside string) func(t *testing.T) {
-				kfix7Must(t, os.MkdirAll(filepath.Join(ws, ".claude", "skills"), 0o700))
-				kfix7Must(t, os.Symlink(outside, filepath.Join(ws, ".claude", "skills", "flat-skill")))
+			setup: func(t *testing.T, cliDir, outside string) func(t *testing.T) {
+				kfix7Must(t, os.MkdirAll(filepath.Join(cliDir, "skills"), 0o700))
+				kfix7Must(t, os.Symlink(outside, filepath.Join(cliDir, "skills", "flat-skill")))
 				return func(t *testing.T) { assertDirEmpty(t, outside) }
 			},
 		},
 		{
 			name: "nested-dir-symlink",
-			setup: func(t *testing.T, ws, outside string) func(t *testing.T) {
-				kfix7Must(t, os.MkdirAll(filepath.Join(ws, ".claude", "skills", "flat-skill"), 0o700))
-				kfix7Must(t, os.Symlink(outside, filepath.Join(ws, ".claude", "skills", "flat-skill", "references")))
+			setup: func(t *testing.T, cliDir, outside string) func(t *testing.T) {
+				kfix7Must(t, os.MkdirAll(filepath.Join(cliDir, "skills", "flat-skill"), 0o700))
+				kfix7Must(t, os.Symlink(outside, filepath.Join(cliDir, "skills", "flat-skill", "references")))
 				return func(t *testing.T) { assertDirEmpty(t, outside) }
 			},
 		},
 		{
 			name: "target-file-symlink",
-			setup: func(t *testing.T, ws, outside string) func(t *testing.T) {
+			setup: func(t *testing.T, cliDir, outside string) func(t *testing.T) {
 				canary := filepath.Join(outside, "canary.txt")
 				kfix7Write(t, canary, []byte("original outside canary\n"))
-				kfix7Must(t, os.MkdirAll(filepath.Join(ws, ".claude", "skills", "flat-skill"), 0o700))
-				kfix7Must(t, os.Symlink(canary, filepath.Join(ws, ".claude", "skills", "flat-skill", "SKILL.md")))
+				kfix7Must(t, os.MkdirAll(filepath.Join(cliDir, "skills", "flat-skill"), 0o700))
+				kfix7Must(t, os.Symlink(canary, filepath.Join(cliDir, "skills", "flat-skill", "SKILL.md")))
 				return func(t *testing.T) {
 					got, err := os.ReadFile(canary)
 					kfix7Must(t, err)
 					if string(got) != "original outside canary\n" {
-						t.Errorf("symlink target outside workspace was overwritten: %q", string(got))
+						t.Errorf("symlink target outside CLI dir was overwritten: %q", string(got))
 					}
 				}
 			},
 		},
 		{
 			name: "existing-skill-dir-collision",
-			setup: func(t *testing.T, ws, _ string) func(t *testing.T) {
-				existing := filepath.Join(ws, ".claude", "skills", "flat-skill", "repo-owned.txt")
-				kfix7Write(t, existing, []byte("repo owned\n"))
+			setup: func(t *testing.T, cliDir, _ string) func(t *testing.T) {
+				existing := filepath.Join(cliDir, "skills", "flat-skill", "existing.txt")
+				kfix7Write(t, existing, []byte("pre-existing\n"))
 				return func(t *testing.T) {
 					got, err := os.ReadFile(existing)
 					kfix7Must(t, err)
-					if string(got) != "repo owned\n" {
-						t.Errorf("existing repo file changed: %q", string(got))
+					if string(got) != "pre-existing\n" {
+						t.Errorf("existing file changed: %q", string(got))
 					}
-					if _, err := os.Lstat(filepath.Join(ws, ".claude", "skills", "flat-skill", "SKILL.md")); !errors.Is(err, os.ErrNotExist) {
+					if _, err := os.Lstat(filepath.Join(cliDir, "skills", "flat-skill", "SKILL.md")); !errors.Is(err, os.ErrNotExist) {
 						t.Errorf("wrote into colliding skill directory: %v", err)
 					}
 				}
@@ -303,28 +298,28 @@ func TestKfix7InstallSkillsConfinesWorkspace(t *testing.T) {
 		},
 		{
 			name: "existing-file-collision",
-			setup: func(t *testing.T, ws, _ string) func(t *testing.T) {
-				existing := filepath.Join(ws, ".claude", "skills", "flat-skill", "SKILL.md")
-				kfix7Write(t, existing, []byte("checkout skill\n"))
+			setup: func(t *testing.T, cliDir, _ string) func(t *testing.T) {
+				existing := filepath.Join(cliDir, "skills", "flat-skill", "SKILL.md")
+				kfix7Write(t, existing, []byte("pre-existing skill\n"))
 				return func(t *testing.T) {
 					got, err := os.ReadFile(existing)
 					kfix7Must(t, err)
-					if string(got) != "checkout skill\n" {
+					if string(got) != "pre-existing skill\n" {
 						t.Errorf("colliding file was overwritten: %q", string(got))
 					}
 				}
 			},
 		},
 		{
-			name: "claude-is-regular-file",
-			setup: func(t *testing.T, ws, _ string) func(t *testing.T) {
-				existing := filepath.Join(ws, ".claude")
+			name: "skills-is-regular-file",
+			setup: func(t *testing.T, cliDir, _ string) func(t *testing.T) {
+				existing := filepath.Join(cliDir, "skills")
 				kfix7Write(t, existing, []byte("not a dir\n"))
 				return func(t *testing.T) {
 					got, err := os.ReadFile(existing)
 					kfix7Must(t, err)
 					if string(got) != "not a dir\n" {
-						t.Errorf(".claude file was altered: %q", string(got))
+						t.Errorf("skills file was altered: %q", string(got))
 					}
 				}
 			},
@@ -334,39 +329,39 @@ func TestKfix7InstallSkillsConfinesWorkspace(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			ws := filepath.Join(root, "ws")
+			cliDir := filepath.Join(root, "cli")
 			outside := filepath.Join(root, "outside")
-			kfix7Must(t, os.MkdirAll(ws, 0o700))
+			kfix7Must(t, os.MkdirAll(cliDir, 0o700))
 			kfix7Must(t, os.MkdirAll(outside, 0o700))
-			check := tc.setup(t, ws, outside)
-			if err := roles.InstallSkills(t.Context(), repo, pin, oneSkill, ws); err == nil {
+			check := tc.setup(t, cliDir, outside)
+			if err := roles.InstallSkills(t.Context(), repo, pin, oneSkill, cliDir); err == nil {
 				t.Errorf("%s: InstallSkills succeeded, want refusal", tc.name)
 			}
 			check(t)
 		})
 	}
 
-	t.Run("workspace-root-symlink", func(t *testing.T) {
+	t.Run("root-symlink", func(t *testing.T) {
 		root := t.TempDir()
 		outside := filepath.Join(root, "outside")
 		kfix7Must(t, os.MkdirAll(outside, 0o700))
-		wsLink := filepath.Join(root, "ws-link")
-		kfix7Must(t, os.Symlink(outside, wsLink))
-		if err := roles.InstallSkills(t.Context(), repo, pin, oneSkill, wsLink); err == nil {
-			t.Error("InstallSkills followed symlinked workspace root")
+		cliLink := filepath.Join(root, "cli-link")
+		kfix7Must(t, os.Symlink(outside, cliLink))
+		if err := roles.InstallSkills(t.Context(), repo, pin, oneSkill, cliLink); err == nil {
+			t.Error("InstallSkills followed symlinked destination root")
 		}
 		assertDirEmpty(t, outside)
 	})
 
-	t.Run("existing-noncolliding-claude-dir", func(t *testing.T) {
-		ws := filepath.Join(t.TempDir(), "ws")
-		settings := filepath.Join(ws, ".claude", "settings.json")
+	t.Run("existing-noncolliding-cli-dir", func(t *testing.T) {
+		cliDir := filepath.Join(t.TempDir(), "cli")
+		settings := filepath.Join(cliDir, "settings.json")
 		kfix7Write(t, settings, []byte("{}\n"))
-		if err := roles.InstallSkills(t.Context(), repo, pin, oneSkill, ws); err != nil {
-			t.Fatalf("InstallSkills refused non-colliding .claude directory: %v", err)
+		if err := roles.InstallSkills(t.Context(), repo, pin, oneSkill, cliDir); err != nil {
+			t.Fatalf("InstallSkills refused non-colliding CLI dir: %v", err)
 		}
 		if got, err := os.ReadFile(settings); err != nil || string(got) != "{}\n" {
-			t.Errorf("existing .claude/settings.json changed: (%q, %v)", string(got), err)
+			t.Errorf("existing settings.json changed: (%q, %v)", string(got), err)
 		}
 	})
 }
@@ -384,33 +379,34 @@ func assertDirEmpty(t *testing.T, dir string) {
 	}
 }
 
-// End-to-end Prepare over IndependentCheckout + roles.InstallSkills refuses a
-// task repository containing destination symlinks or collisions under .claude/skills.
+// End-to-end Prepare over IndependentCheckout + roles.InstallSkills into the
+// per-run CLI dir refuses symlinks or collisions under <run dir>/cli/skills
+// without writing anything outside the owned run directory (ADR 0029).
 // INV-3
 func TestKfix7PrepareRefusesCheckoutSkillSymlink(t *testing.T) {
 	skillsRepo, pin, role := buildFlatSkillRepo(t)
 	cases := []struct {
 		name  string
-		stage func(t *testing.T, repoDir, outsideDir, canary string)
+		stage func(t *testing.T, cliDir, outsideDir, canary string)
 	}{
 		{
-			name: "skills-dir-symlink-in-repo",
-			stage: func(t *testing.T, repoDir, outsideDir, _ string) {
-				kfix7Must(t, os.MkdirAll(filepath.Join(repoDir, ".claude"), 0o700))
-				kfix7Must(t, os.Symlink(outsideDir, filepath.Join(repoDir, ".claude", "skills")))
+			name: "skills-dir-symlink-in-cli-dir",
+			stage: func(t *testing.T, cliDir, outsideDir, _ string) {
+				kfix7Must(t, os.MkdirAll(cliDir, 0o700))
+				kfix7Must(t, os.Symlink(outsideDir, filepath.Join(cliDir, "skills")))
 			},
 		},
 		{
-			name: "skill-file-symlink-in-repo",
-			stage: func(t *testing.T, repoDir, _, canary string) {
-				kfix7Must(t, os.MkdirAll(filepath.Join(repoDir, ".claude", "skills", "flat-skill"), 0o700))
-				kfix7Must(t, os.Symlink(canary, filepath.Join(repoDir, ".claude", "skills", "flat-skill", "SKILL.md")))
+			name: "skill-file-symlink-in-cli-dir",
+			stage: func(t *testing.T, cliDir, _, canary string) {
+				kfix7Must(t, os.MkdirAll(filepath.Join(cliDir, "skills", "flat-skill"), 0o700))
+				kfix7Must(t, os.Symlink(canary, filepath.Join(cliDir, "skills", "flat-skill", "SKILL.md")))
 			},
 		},
 		{
-			name: "skill-file-collision-in-repo",
-			stage: func(t *testing.T, repoDir, _, _ string) {
-				kfix7Write(t, filepath.Join(repoDir, ".claude", "skills", "flat-skill", "SKILL.md"), []byte("repo collision\n"))
+			name: "skill-file-collision-in-cli-dir",
+			stage: func(t *testing.T, cliDir, _, _ string) {
+				kfix7Write(t, filepath.Join(cliDir, "skills", "flat-skill", "SKILL.md"), []byte("existing collision\n"))
 			},
 		},
 	}
@@ -428,9 +424,8 @@ func TestKfix7PrepareRefusesCheckoutSkillSymlink(t *testing.T) {
 			kfix7Must(t, os.MkdirAll(taskRepo, 0o700))
 			kfix7Git(t, taskRepo, "init", "-b", "main", "--object-format=sha1")
 			kfix7Write(t, filepath.Join(taskRepo, "README.md"), []byte("fixture\n"))
-			tc.stage(t, taskRepo, outsideDir, canary)
 			kfix7Git(t, taskRepo, "add", ".")
-			kfix7Git(t, taskRepo, "commit", "-qm", "adversarial checkout")
+			kfix7Git(t, taskRepo, "commit", "-qm", "fixture checkout")
 			kfix7Git(t, taskRepo, "clone", "--bare", "--no-hardlinks", ".", remote)
 			kfix7Git(t, taskRepo, "remote", "add", "origin", remote)
 
@@ -441,14 +436,17 @@ func TestKfix7PrepareRefusesCheckoutSkillSymlink(t *testing.T) {
 			kfix7Must(t, json.Unmarshal(rawPayload, &payload))
 			job := payload.Job
 
+			cliDir := filepath.Join(string(job.Paths.RunDir), "cli")
+			tc.stage(t, cliDir, outsideDir, canary)
+
 			state := newKfix7WorkerState(job)
 			w := worker.New(worker.Dependencies{
-				State:   state,
-				Systemd: absentSystemd{},
+				State:    state,
+				Systemd:  absentSystemd{},
 				Launcher: noopLauncher{},
 				Checkout: worker.IndependentCheckout(10 * time.Second),
 				Instructions: func(ctx context.Context, j contract.Job) (string, string, error) {
-					if err := roles.InstallSkills(ctx, skillsRepo, pin, role, string(j.Paths.Workspace)); err != nil {
+					if err := roles.InstallSkills(ctx, skillsRepo, pin, role, filepath.Join(string(j.Paths.RunDir), "cli")); err != nil {
 						return "", "", err
 					}
 					return string(role.Instructions), "stage guidance", nil
@@ -503,14 +501,14 @@ func loadStartCommand(t *testing.T, root, taskRepo, pin string) contract.Command
 		ClonePath:  contract.AbsPath(taskRepo),
 		MainBranch: "main",
 	}}
-	job.Spec.Agent.AccountHome = contract.AbsPath(filepath.Join(root, "account"))
+	job.Spec.Agent.TokenFile = contract.AbsPath(filepath.Join(root, "account.token"))
 	job.Spec.Agent.AgentSkillsCommit = contract.GitSHA(pin)
 	job.Spec.Agent.Session.Mode = contract.AgentSpecSessionModeNew
 	job.Spec.Agent.Session.PreviousTotalCostUSD = nil
 	kfix7Must(t, os.MkdirAll(filepath.Join(root, "runs"), 0o700))
 	kfix7Must(t, os.MkdirAll(filepath.Join(root, "ws"), 0o700))
 	kfix7Must(t, os.MkdirAll(filepath.Join(root, "tmp"), 0o700))
-	kfix7Must(t, os.MkdirAll(filepath.Join(root, "account"), 0o700))
+	kfix7Write(t, string(job.Spec.Agent.TokenFile), []byte("CLAUDE_CODE_OAUTH_TOKEN=kfix7-fixture-token\n"))
 
 	payload.Job = job
 	var m map[string]any

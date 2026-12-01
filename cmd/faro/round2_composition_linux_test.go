@@ -138,7 +138,8 @@ func (f serveFixture) checkCollectedResearch(t *testing.T, run contract.StageRun
 	if run.PromptSHA256 == nil || string(*run.PromptSHA256) != fmt.Sprintf("%x", sha256.Sum256(prompt)) {
 		t.Error("collected prompt digest does not match the prompt delivered to the model")
 	}
-	skillsRoot := filepath.Join(workspace, ".claude", "skills")
+	runDir := f.path("runs/runs/" + strings.ReplaceAll(string(run.ID), "-", ""))
+	skillsRoot := filepath.Join(runDir, "cli", "skills")
 	for _, s := range testDevSkills {
 		skillDir := filepath.Join(skillsRoot, s.id)
 		if got := string(round2Read(t, filepath.Join(skillDir, "SKILL.md"))); got != fixtureSkillBody(s.id, "pinned") {
@@ -156,6 +157,9 @@ func (f serveFixture) checkCollectedResearch(t *testing.T, run contract.StageRun
 		if _, err := os.Lstat(filepath.Join(skillsRoot, forbidden)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("Prepare created unexpected skill path %s: %v", forbidden, err)
 		}
+	}
+	if _, err := os.Lstat(filepath.Join(workspace, ".claude")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Prepare wrote .claude into the checkout workspace: %v", err)
 	}
 	calls := strings.Fields(string(round2Read(t, f.path("podman-calls"))))
 	for _, verb := range []string{"ps", "create", "start", "inspect", "exec", "rm"} {

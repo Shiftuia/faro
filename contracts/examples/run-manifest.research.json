@@ -5,7 +5,7 @@
     "schema": "faro.run-manifest.v1",
     "faro_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "written_at": "2026-11-26T10:42:11Z",
-    "cli_home": "/home/shiftuia/.config/faro/accounts/primary",
+    "cli_home": "/home/shiftuia/faro-runs/runs/0193a1b2c3d47e5f8a9b000000000002/cli",
     "stage_run": {
       "id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
       "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
@@ -84,7 +84,7 @@
         }
       ],
       "transcript": {
-        "path": "/home/shiftuia/.config/faro/accounts/primary/projects/-home-shiftuia-faro-ws-0193a1b2c3d47e5f8a9b000000000002/0193a1b2-c3d4-7e5f-8a9b-000000000009.jsonl",
+        "path": "/home/shiftuia/faro-runs/runs/0193a1b2c3d47e5f8a9b000000000002/cli/projects/-home-shiftuia-faro-ws-0193a1b2c3d47e5f8a9b000000000002/0193a1b2-c3d4-7e5f-8a9b-000000000009.jsonl",
         "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "bytes": 1650000,
         "offset_start": 0,

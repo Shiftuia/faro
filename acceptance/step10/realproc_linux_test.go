@@ -98,7 +98,7 @@ func TestRealprocOOMSettlesWithoutSwap(t *testing.T) {
 		t.Fatalf("expected the 768 MiB test lease before arming pressure, got %q", max)
 	}
 	before := memoryCounter(t, live.leaseCG, "oom_kill")
-	must(t, os.WriteFile(filepath.Join(live.fixture.root, "account", "start-oom"), nil, 0600))
+	must(t, os.WriteFile(filepath.Join(live.fixture.root, "runs", "runs", strings.TrimPrefix(runName(live.run), "faro-"), "cli", "start-oom"), nil, 0600))
 	live.awaitOOM(t, before)
 	record := live.settled(t, contract.StageRunStateFailed, 15*time.Second)
 	live.cancel(t)

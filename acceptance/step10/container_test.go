@@ -40,15 +40,16 @@ func preparedRunFor(t *testing.T, id contract.UUID, attempt int) runFixture {
 		Workspace: contract.AbsPath(filepath.Join(root, "work")),
 		TempRoot:  contract.AbsPath(filepath.Join(root, "temp")),
 	}
-	job.Spec.Agent.AccountHome = contract.AbsPath(filepath.Join(root, "account"))
+	job.Spec.Agent.TokenFile = contract.AbsPath(filepath.Join(root, "account.token"))
 	job.Repos[0].ClonePath = contract.AbsPath(filepath.Join(root, "clone"))
 	live := contract.AbsPath(filepath.Join(root, "live"))
 	job.Repos[0].LivePath = &live
 	job.Timeouts = contract.JobTimeouts{WallS: 30, StallS: 10, ExitGraceS: 3, StopGraceS: 1, ResumeMinS: 1}
-	for _, path := range []contract.AbsPath{job.Paths.RunDir, job.Paths.Workspace, job.Paths.TempRoot,
-		job.Spec.Agent.AccountHome, job.Repos[0].ClonePath, live} {
-		must(t, os.MkdirAll(string(path), 0700))
+	for _, path := range []string{string(job.Paths.RunDir), filepath.Join(string(job.Paths.RunDir), "cli", "skills"),
+		string(job.Paths.Workspace), string(job.Paths.TempRoot), string(job.Repos[0].ClonePath), string(live)} {
+		must(t, os.MkdirAll(path, 0700))
 	}
+	must(t, os.WriteFile(string(job.Spec.Agent.TokenFile), []byte("CLAUDE_CODE_OAUTH_TOKEN=step10-fixture-token\n"), 0600))
 	must(t, os.WriteFile(filepath.Join(string(job.Paths.Workspace), ".faro-owner"), []byte(id), 0600))
 	proxy := filepath.Join(root, "proxy.sock")
 	socket, err := net.Listen("unix", proxy)
@@ -286,9 +287,11 @@ func boundedSize(options string) bool {
 
 func checkMounts(t *testing.T, f runFixture, args []string) {
 	t.Helper()
+	cliDir := filepath.Join(string(f.job.Paths.RunDir), "cli")
+	skillsDir := filepath.Join(cliDir, "skills")
 	allowed := map[string]bool{
 		string(f.job.Paths.Workspace): true, f.settings.proxySocket: false,
-		string(f.job.Spec.Agent.AccountHome):                   false,
+		cliDir: false, skillsDir: true,
 		filepath.Join(string(f.job.Paths.RunDir), "prompt.md"): true,
 	}
 	seen := map[string]bool{}
@@ -310,7 +313,7 @@ func checkMounts(t *testing.T, f runFixture, args []string) {
 		src, ro := bindOptions(value)
 		check(src, ro)
 	}
-	for _, source := range []string{string(f.job.Paths.Workspace), f.settings.proxySocket, string(f.job.Spec.Agent.AccountHome)} {
+	for _, source := range []string{string(f.job.Paths.Workspace), f.settings.proxySocket, cliDir, skillsDir} {
 		if !seen[source] {
 			t.Errorf("approved source %q was not mounted", source)
 		}

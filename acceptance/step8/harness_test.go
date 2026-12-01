@@ -204,8 +204,8 @@ func newLab(t *testing.T, mode string) *lab {
 	cfg.Server.WorkspaceRoot = contract.AbsPath(filepath.Join(dir, "workspaces"))
 	cfg.WorkTypesDir = contract.AbsPath(filepath.Join(dir, "declarations"))
 	cfg.Routing.Accounts[0].MaxConcurrent = 2
-	cfg.Routing.Accounts[0].CredentialHome = contract.AbsPath(filepath.Join(dir, "account"))
-	must(t, os.MkdirAll(string(cfg.Routing.Accounts[0].CredentialHome), 0700))
+	cfg.Routing.Accounts[0].TokenFile = contract.AbsPath(filepath.Join(dir, "account.token"))
+	must(t, os.WriteFile(string(cfg.Routing.Accounts[0].TokenFile), []byte("CLAUDE_CODE_OAUTH_TOKEN=step8-fixture-token\n"), 0600))
 	b := &lab{t: t, db: pool(), peer: pool(), cfg: cfg}
 	execSQL(t, b.db, "PRAGMA journal_mode=WAL")
 	must(t, store.MigrateUp(t.Context(), b.db))

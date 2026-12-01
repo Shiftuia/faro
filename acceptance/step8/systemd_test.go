@@ -87,7 +87,7 @@ func (b *lab) invocation(j contract.Job) *invocation {
 		return false
 	})
 	if match.input.Job.Spec.Agent != nil {
-		want(b.t, match.input.Job.Spec.Agent.AccountHome, b.cfg.Routing.Accounts[0].CredentialHome)
+		want(b.t, match.input.Job.Spec.Agent.TokenFile, b.cfg.Routing.Accounts[0].TokenFile)
 	}
 	return match
 }

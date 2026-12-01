@@ -295,13 +295,13 @@ func kfix7AgentJob(t *testing.T, dir string) contract.Job {
 	job.Paths.RunDir = contract.AbsPath(filepath.Join(dir, "run"))
 	job.Paths.Workspace = contract.AbsPath(filepath.Join(dir, "workspace"))
 	job.Paths.TempRoot = contract.AbsPath(filepath.Join(dir, "tmp"))
-	job.Spec.Agent.AccountHome = contract.AbsPath(filepath.Join(dir, "account"))
+	job.Spec.Agent.TokenFile = contract.AbsPath(filepath.Join(dir, "account.token"))
 	job.Spec.Agent.Session.Mode = contract.AgentSpecSessionModeNew
 	job.Spec.Agent.Session.PreviousTotalCostUSD = nil
-	kfix7Must(t, os.MkdirAll(string(job.Paths.RunDir), 0o700))
+	kfix7Must(t, os.MkdirAll(filepath.Join(string(job.Paths.RunDir), "cli", "skills"), 0o700))
 	kfix7Must(t, os.MkdirAll(string(job.Paths.Workspace), 0o700))
 	kfix7Must(t, os.MkdirAll(string(job.Paths.TempRoot), 0o700))
-	kfix7Must(t, os.MkdirAll(string(job.Spec.Agent.AccountHome), 0o700))
+	kfix7Write(t, string(job.Spec.Agent.TokenFile), []byte("CLAUDE_CODE_OAUTH_TOKEN=kfix7-fixture-token\n"))
 	return job
 }
 

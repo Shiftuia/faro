@@ -186,7 +186,7 @@ func admission(t *testing.T, f *fixture, mode string) raceCase {
 		// A free alternative must never take a retry off its original route.
 		spare := f.cfg.Routing.Accounts[0]
 		spare.ID = "spare"
-		spare.CredentialHome = "/accounts/spare"
+		spare.TokenFile = "/accounts/spare.token"
 		f.cfg.Routing.Accounts = append(f.cfg.Routing.Accounts, spare)
 		peer.cfg = f.cfg
 	}

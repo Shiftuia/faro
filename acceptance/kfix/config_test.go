@@ -26,7 +26,11 @@ func loadBudgets(t *testing.T, s, m, l int) (contract.Config, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := strings.NewReplacer("WORK_TYPES_DIR", workTypes, "SKILLS_DIR", t.TempDir()).Replace(string(raw))
+	tokenFile := filepath.Join(t.TempDir(), "spare.token")
+	if err := os.WriteFile(tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN=kfix-fixture-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src := strings.NewReplacer("WORK_TYPES_DIR", workTypes, "SKILLS_DIR", t.TempDir(), "TOKEN_FILE", tokenFile).Replace(string(raw))
 	if strings.Count(src, budgets) != 1 {
 		t.Fatalf("fixture needs exactly one %q", budgets)
 	}

@@ -26,6 +26,11 @@ set -eu
 bin=${0%/*}
 state=${bin%/*}
 printf '%s\n' "$1" >> "$state/podman-calls"
+{
+  printf 'CALL:'
+  for a in "$@"; do printf ' %s' "$a"; done
+  printf '\n'
+} >> "$state/podman-argv"
 case "$1" in
   ps)
     if [ -f "$state/inventory" ]; then /bin/cat "$state/inventory"; else printf '[]\n'; fi;;
@@ -58,16 +63,47 @@ case "$1" in
     [ "$2" = "exists" ] && [ -f "$state/container" ];;
   exec)
     [ -f "$state/running" ]
+    printf '%s\n' "$@" > "$state/exec-args"
     shift
+    workdir=
+    cfgdir=
+    passed_oauth=0
+    oauth_val=
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --interactive|-i) shift;;
-        --env|--workdir|-e|-w) shift 2;;
+        --workdir|-w) workdir="$2"; shift 2;;
+        --workdir=*) workdir="${1#--workdir=}"; shift;;
+        --env|-e)
+          ev="$2"; shift 2
+          case "$ev" in
+            CLAUDE_CONFIG_DIR=*) cfgdir="${ev#CLAUDE_CONFIG_DIR=}";;
+            CLAUDE_CODE_OAUTH_TOKEN) passed_oauth=1; oauth_val="${CLAUDE_CODE_OAUTH_TOKEN-}";;
+            CLAUDE_CODE_OAUTH_TOKEN=*) passed_oauth=1; oauth_val="${ev#CLAUDE_CODE_OAUTH_TOKEN=}";;
+          esac;;
+        --env=*)
+          ev="${1#--env=}"; shift
+          case "$ev" in
+            CLAUDE_CONFIG_DIR=*) cfgdir="${ev#CLAUDE_CONFIG_DIR=}";;
+            CLAUDE_CODE_OAUTH_TOKEN) passed_oauth=1; oauth_val="${CLAUDE_CODE_OAUTH_TOKEN-}";;
+            CLAUDE_CODE_OAUTH_TOKEN=*) passed_oauth=1; oauth_val="${ev#CLAUDE_CODE_OAUTH_TOKEN=}";;
+          esac;;
         *) break;;
       esac
     done
     [ "$1" = "$(/bin/cat "$state/container")" ] && [ "$2" = "claude" ]
     shift 2
+    if [ -n "$workdir" ] && [ -d "$workdir" ]; then cd "$workdir"; fi
+    if [ "$passed_oauth" = 1 ]; then
+      export CLAUDE_CODE_OAUTH_TOKEN="$oauth_val"
+    else
+      unset CLAUDE_CODE_OAUTH_TOKEN || true
+    fi
+    if [ -n "$cfgdir" ]; then
+      export CLAUDE_CONFIG_DIR="$cfgdir"
+    else
+      unset CLAUDE_CONFIG_DIR || true
+    fi
     exec "$bin/model-fixture" "$@";;
   rm)
     if [ -f "$state/work-alive" ] && [ -f "$state/fail-removal" ]; then
@@ -92,8 +128,17 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$session" ]
 printf '%s\n' "$session" >> "$state/model-turns"
+printf '%s' "${CLAUDE_CONFIG_DIR-}" > "$state/model-cli-dir"
+printf '%s' "${CLAUDE_CODE_OAUTH_TOKEN-}" > "$state/model-oauth-token"
 /bin/cat > "$state/model-prompt"
 : > "$state/work-alive"
+if [ -f "$state/write-transcript" ] && [ -n "${CLAUDE_CONFIG_DIR-}" ]; then
+  mangled=$(printf '%s' "$PWD" | /usr/bin/tr '/.' '\055\055')
+  tdir="$CLAUDE_CONFIG_DIR/projects/$mangled"
+  /bin/mkdir -p -m 700 "$tdir"
+  umask 077
+  /bin/cat "$state/write-transcript" >> "$tdir/$session.jsonl"
+fi
 if [ -f "$state/invalid-result" ]; then
   result='{}'
 else

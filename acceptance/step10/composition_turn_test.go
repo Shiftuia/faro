@@ -33,7 +33,7 @@ func checkContainerTranscript(t *testing.T, mode string) {
 	var path string
 	detail := runPreparedResearch(t, f, nil, nil, func(ctx context.Context, w *worker.Worker, job contract.Job) {
 		project := strings.NewReplacer("/", "-", ".", "-").Replace(string(job.Paths.Workspace))
-		path = filepath.Join(string(job.Spec.Agent.AccountHome), "projects", project, job.Spec.Agent.Session.SessionID+".jsonl")
+		path = filepath.Join(string(job.Paths.RunDir), "cli", "projects", project, job.Spec.Agent.Session.SessionID+".jsonl")
 		must(t, os.MkdirAll(filepath.Dir(path), 0700))
 		must(t, os.WriteFile(path, []byte(before), 0600))
 		f.fake.put(t, "transcript-path", path)
@@ -219,11 +219,15 @@ func checkContainerEnvironment(t *testing.T, f runFixture, host map[string]strin
 			}
 		}
 		if args[0] == "exec" {
-			if !hasOption(args, "--env", "CLAUDE_CONFIG_DIR="+string(f.job.Spec.Agent.AccountHome)) || !hasOption(args, "--env", "TMPDIR=/tmp") {
-				t.Error("container turn is missing its account home or bounded temp setting")
+			cliDir := filepath.Join(string(f.job.Paths.RunDir), "cli")
+			if !hasOption(args, "--env", "CLAUDE_CONFIG_DIR="+cliDir) || !hasOption(args, "--env", "TMPDIR=/tmp") {
+				t.Error("container turn is missing its per-run CLI dir or bounded temp setting")
 			}
 			if !hasOption(args, "--env", "HTTPS_PROXY=http://127.0.0.1:8080") {
 				t.Error("container turn is missing the image's loopback HTTPS proxy")
+			}
+			if !hasOption(args, "--env", "CLAUDE_CODE_OAUTH_TOKEN") {
+				t.Error("container turn is missing bare --env CLAUDE_CODE_OAUTH_TOKEN passthrough")
 			}
 		}
 	}

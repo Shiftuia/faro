@@ -14,11 +14,11 @@ import (
 
 const transcriptExt = ".jsonl"
 
-// TranscriptPath is where the CLI keeps its own record of a session: in the
-// account home, in a directory named after the working directory. Both a
-// host process and a container's exec read and append to the same path,
-// since the account home is the same host path inside and outside the
-// container (ADR 0026).
+// TranscriptPath is where the CLI keeps its own record of a session: under
+// the run's per-run CLI directory (`<run dir>/cli`), in a directory named
+// after the working directory. Both a host process and a container's exec
+// read and append to the same path, since `<run dir>/cli` is mounted at the
+// same path inside and outside the container (ADR 0026, ADR 0029).
 func TranscriptPath(home, workspace, session string) string {
 	project := strings.NewReplacer("/", "-", ".", "-").Replace(workspace)
 	return filepath.Join(home, "projects", project, session+transcriptExt)

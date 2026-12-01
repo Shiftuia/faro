@@ -30,7 +30,7 @@ func jobFixture(t *testing.T, f fakeCLI, n int) (contract.CommandRecord, contrac
 		Workspace: contract.AbsPath(filepath.Join(f.root, "work.space", hex)),
 		TempRoot:  contract.AbsPath(filepath.Join(f.root, "tmp")),
 	}
-	job.Spec.Agent.AccountHome = contract.AbsPath(f.home)
+	job.Spec.Agent.TokenFile = contract.AbsPath(f.tokenFile)
 	job.Spec.Agent.Session = contract.AgentSpecSession{Mode: contract.AgentSpecSessionModeNew, SessionID: job.Spec.Agent.Session.SessionID}
 	job.Spec.Agent.DecisionAutoDefault = nil
 	job.WorkspaceKind = contract.WorkspaceKindDir

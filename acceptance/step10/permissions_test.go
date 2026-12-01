@@ -141,7 +141,7 @@ func configureRunRoots(cfg *contract.Config, f runFixture) {
 	cfg.Server.RunRoot = contract.AbsPath(filepath.Join(root, "runs"))
 	cfg.Server.WorkspaceRoot = contract.AbsPath(filepath.Join(root, "workspaces"))
 	cfg.Server.TempRoot = f.job.Paths.TempRoot
-	cfg.Routing.Accounts[0].CredentialHome = f.job.Spec.Agent.AccountHome
+	cfg.Routing.Accounts[0].TokenFile = f.job.Spec.Agent.TokenFile
 	cfg.Broker, cfg.Hostres = contract.ConfigBrokerNone, nil
 }
 

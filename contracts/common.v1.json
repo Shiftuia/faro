@@ -656,7 +656,7 @@
           "maximum": 9223372036854775807
         }
       },
-      "description": "Pointer to the CLI's native transcript in the account home, never a copy; offsets bound what this run appended."
+      "description": "Pointer to the CLI's native transcript under the per-run CLI directory, never a copy; offsets bound what this run appended (ADR 0029)."
     },
     "invocation": {
       "type": "object",

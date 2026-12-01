@@ -28,7 +28,7 @@ type replay struct {
 }
 
 type fakeCLI struct {
-	root, home string
+	root, home, tokenFile string
 }
 
 func fakeClaude(t *testing.T, plans ...replay) fakeCLI {
@@ -39,6 +39,8 @@ func fakeClaude(t *testing.T, plans ...replay) fakeCLI {
 	for _, name := range []string{"calls", "plan", "account/projects", "home"} {
 		must(t, os.MkdirAll(filepath.Join(root, name), 0700))
 	}
+	tokenFile := filepath.Join(root, "account.token")
+	write(t, tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN=step9-fixture-token\n"))
 	for i, p := range plans {
 		prefix := filepath.Join(root, "plan", strconv.Itoa(i+1))
 		write(t, prefix+".stdout", p.stdout)
@@ -65,7 +67,7 @@ func fakeClaude(t *testing.T, plans ...replay) fakeCLI {
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	t.Setenv("ANTHROPIC_AUTH_TOKEN", "")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
-	return fakeCLI{root, filepath.Join(root, "account")}
+	return fakeCLI{root, filepath.Join(root, "account"), tokenFile}
 }
 
 func (f fakeCLI) call(t *testing.T, n int, field string) []byte {

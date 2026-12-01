@@ -140,7 +140,7 @@ func TestQueueContentionWaits(t *testing.T) {
 	f.cfg.Limits.AgentSlots = 3
 	f.cfg.Routing.Accounts[0].MaxConcurrent = 2
 	spare := f.cfg.Routing.Accounts[0]
-	spare.ID, spare.CredentialHome = "spare", "/accounts/spare"
+	spare.ID, spare.TokenFile = "spare", "/accounts/spare.token"
 	f.cfg.Routing.Accounts = append(f.cfg.Routing.Accounts, spare)
 	f.task(t, f.db, 10, "queued", "", "p2", nil, f.decl.Ref)
 	f.waiting(t, f.db, 11, "retry", "p2")

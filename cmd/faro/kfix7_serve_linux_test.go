@@ -70,8 +70,8 @@ func TestKfix7PendingJobUsesJobSkillsCommit(t *testing.T) {
 		if run.PromptSHA256 == nil || string(*run.PromptSHA256) != fmt.Sprintf("%x", sha256.Sum256(prompt)) {
 			t.Error("prompt_sha256 does not match delivered prompt")
 		}
-		workspace := f.path("ws/" + strings.ReplaceAll(string(run.ID), "-", ""))
-		gotSkill := string(round2Read(t, filepath.Join(workspace, ".claude", "skills", "flat-skill", "SKILL.md")))
+		runDir := f.path("runs/runs/" + strings.ReplaceAll(string(run.ID), "-", ""))
+		gotSkill := string(round2Read(t, filepath.Join(runDir, "cli", "skills", "flat-skill", "SKILL.md")))
 		if gotSkill != fixtureSkillBody("flat-skill", "commitA") {
 			t.Errorf("Prepare installed skill from wrong commit: %q", gotSkill)
 		}

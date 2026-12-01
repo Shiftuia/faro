@@ -36,9 +36,6 @@ type Account struct {
 	// CLI corresponds to the JSON schema field "cli".
 	CLI CLI `json:"cli"`
 
-	// The account home the CLI runs with; never a per-run dir.
-	CredentialHome AbsPath `json:"credential_home"`
-
 	// Enabled corresponds to the JSON schema field "enabled".
 	Enabled bool `json:"enabled"`
 
@@ -47,6 +44,10 @@ type Account struct {
 
 	// MaxConcurrent corresponds to the JSON schema field "max_concurrent".
 	MaxConcurrent int `json:"max_concurrent"`
+
+	// Owner-only 0600 regular file holding the account's OAuth token; the file format
+	// is runner-specific (ADR 0029).
+	TokenFile AbsPath `json:"token_file"`
 }
 
 type ActiveStageRunState string
@@ -77,9 +78,6 @@ const ActorKindSystem ActorKind = "system"
 type ActorName string
 
 type AgentSpec struct {
-	// The CLI's configuration directory for this account; never a per-run home.
-	AccountHome AbsPath `json:"account_home"`
-
 	// From config.applied; the prompt is assembled at this commit.
 	AgentSkillsCommit GitSHA `json:"agent_skills_commit"`
 
@@ -110,6 +108,9 @@ type AgentSpec struct {
 
 	// Task corresponds to the JSON schema field "task".
 	Task AgentSpecTask `json:"task"`
+
+	// Path to the account's 0600 token file; never carries the token value.
+	TokenFile AbsPath `json:"token_file"`
 
 	// WorkType corresponds to the JSON schema field "work_type".
 	WorkType WorkTypeRef `json:"work_type"`
@@ -1992,7 +1993,7 @@ type InvocationReportedTotalCostUSD = *Decimal
 // the declaration and config.applied: the worker reads no config and no DB. It
 // does all IO: Recover, Prepare (workspace, run dir, prompt at the agent-skills
 // commit, capacity from the broker), Run, Attach, Stop, Collect. Carries no
-// credential: account_home is a path.
+// credential: token_file is a path.
 type Job struct {
 	// Attempt corresponds to the JSON schema field "attempt".
 	Attempt int `json:"attempt"`
@@ -2511,7 +2512,8 @@ const RouteSourceRoutingTable RouteSource = "routing_table"
 // It is the stage-run read model plus three fields; nothing is duplicated. No
 // message text; never deleted by GC.
 type RunManifest struct {
-	// Account home the CLI ran with; null for faro stages.
+
+	// Per-run CLI config directory the CLI ran with; null for faro stages.
 	CLIHome *AbsPath `json:"cli_home"`
 
 	// FaroRevision corresponds to the JSON schema field "faro_revision".
@@ -2971,8 +2973,8 @@ type TimelineRow struct {
 // comes from seq.
 type Timestamp string
 
-// Pointer to the CLI's native transcript in the account home, never a copy;
-// offsets bound what this run appended.
+// Pointer to the CLI's native transcript under the per-run CLI directory, never a
+// copy; offsets bound what this run appended (ADR 0029).
 type TranscriptRef struct {
 	// Bytes corresponds to the JSON schema field "bytes".
 	Bytes int `json:"bytes"`

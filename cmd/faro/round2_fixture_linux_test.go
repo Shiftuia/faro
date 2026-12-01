@@ -26,6 +26,7 @@ import (
 
 const (
 	testCredential  = "round-2-local-fixture"
+	testOAuthToken  = "round-2-synthetic-oauth-token"
 	testCharterText = "Shared charter from the pinned commit."
 	testRoleText    = "Read the role instructions from the pinned commit."
 	testDeployment  = "0193a5d0-0001-7000-8000-00000000fa22"
@@ -200,7 +201,9 @@ func (f serveFixture) writeConfig(t *testing.T) {
 	repos[0].(map[string]any)["path"] = f.path("repo")
 	repos[0].(map[string]any)["remote"] = f.path("remote")
 	c["repos"] = repos[:1]
-	c["routing"].(map[string]any)["accounts"].([]any)[0].(map[string]any)["credential_home"] = f.path("account")
+	tokenFile := f.path("state/account.token")
+	round2Write(t, tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN="+testOAuthToken+"\n"))
+	c["routing"].(map[string]any)["accounts"].([]any)[0].(map[string]any)["token_file"] = tokenFile
 	c["clients"].([]any)[0].(map[string]any)["token_sha256"] = fmt.Sprintf("%x", sha256.Sum256([]byte(testCredential)))
 	delete(c["notify"].(map[string]any), "discord")
 	c["maintenance"].(map[string]any)["backup_dir"] = f.path("backup")
@@ -337,7 +340,10 @@ func round2Job(t *testing.T, dir string) contract.Job {
 	job.Paths.RunDir = contract.AbsPath(filepath.Join(dir, "run"))
 	job.Paths.Workspace = contract.AbsPath(filepath.Join(dir, "workspace"))
 	job.Paths.TempRoot = contract.AbsPath(filepath.Join(dir, "tmp"))
-	job.Spec.Agent.AccountHome = contract.AbsPath(filepath.Join(dir, "account"))
+	tokenFile := filepath.Join(dir, "account.token")
+	round2Write(t, tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN="+testOAuthToken+"\n"))
+	round2Must(t, os.MkdirAll(filepath.Join(string(job.Paths.RunDir), "cli", "skills"), 0o700))
+	job.Spec.Agent.TokenFile = contract.AbsPath(tokenFile)
 	job.Spec.Agent.Session.Mode = contract.AgentSpecSessionModeNew
 	job.Spec.Agent.Session.PreviousTotalCostUSD = nil
 	return job

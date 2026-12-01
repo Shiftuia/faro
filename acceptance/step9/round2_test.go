@@ -333,9 +333,9 @@ func testTranscriptAtCollection(t *testing.T) {
 	eq(t, "append end", got.OffsetEnd, len(prefix+invocationBytes))
 }
 
-func transcriptFile(f fakeCLI, job contract.Job, session string) string {
+func transcriptFile(_ fakeCLI, job contract.Job, session string) string {
 	project := strings.NewReplacer("/", "-", ".", "-").Replace(string(job.Paths.Workspace))
-	return filepath.Join(f.home, "projects", project, session+".jsonl")
+	return filepath.Join(string(job.Paths.RunDir), "cli", "projects", project, session+".jsonl")
 }
 
 func blockedResult(t *testing.T, raw []byte) []byte {

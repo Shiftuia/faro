@@ -144,7 +144,8 @@ func (w *Worker) writeManifest(ctx context.Context, job contract.Job) error {
 		WrittenAt: w.timestamp(), StageRun: record,
 	}
 	if agent := job.Spec.Agent; agent != nil {
-		manifest.CLIHome = &agent.AccountHome
+		cliHome := contract.AbsPath(filepath.Join(string(job.Paths.RunDir), "cli"))
+		manifest.CLIHome = &cliHome
 	}
 	return writeJSON(filepath.Join(string(job.Paths.RunDir), manifestFile), manifest)
 }

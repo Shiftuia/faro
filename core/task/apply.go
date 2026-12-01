@@ -704,7 +704,7 @@ func makeStartJobCommand(
 		if run.Route == nil || run.Role == nil {
 			return Command{}, errors.New("task: execute run missing route or role")
 		}
-		accountHome := lookupAccountHome(env.Config.Routing.Accounts, run.Route.AccountID)
+		tokenFile := lookupAccountTokenFile(env.Config.Routing.Accounts, run.Route.AccountID)
 		perms, err := buildAgentPermissions(stageDef, taskRec.Spec, *run.Role, env.Config.Roles)
 		if err != nil {
 			return Command{}, err
@@ -713,7 +713,7 @@ func makeStartJobCommand(
 			Type: contract.JobSpecTypeAgent,
 			Agent: &contract.AgentSpec{
 				Route:             *run.Route,
-				AccountHome:       accountHome,
+				TokenFile:         tokenFile,
 				Session:           buildAgentSession(s, run, ids),
 				OutputContract:    stageDef.OutputContract,
 				OutputMode:        contract.OutputModeNative,
@@ -832,13 +832,13 @@ func buildJobRepos(taskRepos []contract.TaskRepo, cfgRepos []contract.ConfigRepo
 	return out, nil
 }
 
-// lookupAccountHome resolves the configured credential home for accountID.
-// Account existence is enforced by the step-4/5 config and queue boundary;
-// unknown account IDs remain permissive here for existing step-3 fixtures.
-func lookupAccountHome(accounts []contract.Account, accountID contract.Key) contract.AbsPath {
+// lookupAccountTokenFile resolves the configured token file path for accountID.
+// Account existence is enforced by the config and queue boundary;
+// unknown account IDs remain permissive here for existing core fixtures.
+func lookupAccountTokenFile(accounts []contract.Account, accountID contract.Key) contract.AbsPath {
 	for _, acct := range accounts {
 		if acct.ID == accountID {
-			return acct.CredentialHome
+			return acct.TokenFile
 		}
 	}
 	return ""

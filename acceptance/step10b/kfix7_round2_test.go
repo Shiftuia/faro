@@ -35,15 +35,15 @@ func TestKfix7Round2InstallSkillsCleansTrailingSlash(t *testing.T) {
 		}
 	})
 
-	t.Run("real-workspace-trailing-slash", func(t *testing.T) {
-		ws := filepath.Join(t.TempDir(), "ws")
-		kfix7Must(t, os.MkdirAll(ws, 0o700))
-		if err := roles.InstallSkills(t.Context(), repo, pin, oneSkill, ws+"/"); err != nil {
-			t.Fatalf("InstallSkills refused real workspace with trailing slash: %v", err)
+	t.Run("real-cli-dir-trailing-slash", func(t *testing.T) {
+		cliDir := filepath.Join(t.TempDir(), "cli")
+		kfix7Must(t, os.MkdirAll(cliDir, 0o700))
+		if err := roles.InstallSkills(t.Context(), repo, pin, oneSkill, cliDir+"/"); err != nil {
+			t.Fatalf("InstallSkills refused real CLI dir with trailing slash: %v", err)
 		}
-		got, err := os.ReadFile(filepath.Join(ws, ".claude", "skills", "flat-skill", "SKILL.md"))
+		got, err := os.ReadFile(filepath.Join(cliDir, "skills", "flat-skill", "SKILL.md"))
 		if err != nil {
-			t.Fatalf("missing installed skill under real workspace: %v", err)
+			t.Fatalf("missing installed skill under real CLI dir: %v", err)
 		}
 		if string(got) != kfix7SkillBody("flat-skill", "pinned") {
 			t.Errorf("installed skill body = %q, want pinned body", string(got))

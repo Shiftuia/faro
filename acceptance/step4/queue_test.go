@@ -117,7 +117,7 @@ func TestFR34PinnedAccountConcurrency(t *testing.T) {
 	s := snapshot(t)
 	s.Config.Routing.Accounts[0].MaxConcurrent = 1
 	spare := s.Config.Routing.Accounts[0]
-	spare.ID, spare.CredentialHome = "spare", "/accounts/spare"
+	spare.ID, spare.TokenFile = "spare", "/accounts/spare.token"
 	s.Config.Routing.Accounts = append(s.Config.Routing.Accounts, spare)
 	r := run(1, "execute", "waiting")
 	r.Attempt, r.RetryAfter, r.Route = 2, ptr(at(30)), route("primary-account")
@@ -162,7 +162,7 @@ func TestFR26UnpinnedAccountLimit(t *testing.T) {
 	s.Config.Limits.AgentSlots = 4
 	s.Config.Routing.Accounts[0].MaxConcurrent = 1
 	spare := s.Config.Routing.Accounts[0]
-	spare.ID, spare.CredentialHome, spare.MaxConcurrent = "spare", "/accounts/spare", 2
+	spare.ID, spare.TokenFile, spare.MaxConcurrent = "spare", "/accounts/spare.token", 2
 	s.Config.Routing.Accounts = append(s.Config.Routing.Accounts, spare)
 	r := run(1, "execute", "waiting")
 	s.Runs[id(1)], s.Runs[id(2)] = r, run(2, "execute", "running")
@@ -313,7 +313,7 @@ func TestX16DisabledAndMissingRetryPin(t *testing.T) {
 	r.Attempt, r.RetryAfter, r.Route = 2, ptr(at(30)), route("disabled")
 	s.Runs[id(1)] = r
 	disabled := s.Config.Routing.Accounts[0]
-	disabled.ID, disabled.Enabled, disabled.CredentialHome = "disabled", false, "/accounts/disabled"
+	disabled.ID, disabled.Enabled, disabled.TokenFile = "disabled", false, "/accounts/disabled.token"
 	for _, name := range []string{"missing", "disabled"} {
 		t.Run(name, func(t *testing.T) {
 			snap := s
@@ -332,7 +332,7 @@ func TestBackoffRetryRequiresPredecessorRoute(t *testing.T) {
 		t.Run(string(source), func(t *testing.T) {
 			s := snapshot(t)
 			spare := s.Config.Routing.Accounts[0]
-			spare.ID, spare.CredentialHome = "spare", "/accounts/spare"
+			spare.ID, spare.TokenFile = "spare", "/accounts/spare.token"
 			s.Config.Routing.Accounts = []contract.Account{spare}
 			if source == "role_default" {
 				role := s.Config.Roles["dev"]

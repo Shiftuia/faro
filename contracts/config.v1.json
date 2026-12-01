@@ -675,7 +675,7 @@
       "required": [
         "id",
         "cli",
-        "credential_home",
+        "token_file",
         "max_concurrent",
         "enabled"
       ],
@@ -686,9 +686,9 @@
         "cli": {
           "$ref": "common.v1.json#/$defs/cli"
         },
-        "credential_home": {
+        "token_file": {
           "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "The account home the CLI runs with; never a per-run dir."
+          "description": "Owner-only 0600 regular file holding the account's OAuth token; the file format is runner-specific (ADR 0029)."
         },
         "max_concurrent": {
           "type": "integer",
@@ -741,6 +741,7 @@
   },
   "x-faro-loader-rules": [
     "every account cli has a table candidate; candidates name a cli that has an enabled account",
-    "no two table rows share (work_type, stage, tier); the */*/* row exists"
+    "no two table rows share (work_type, stage, tier); the */*/* row exists",
+    "every account token_file is an existing owner-only 0600 regular file (no symlink) holding one non-empty token line in the runner's format (ADR 0029)"
   ]
 }

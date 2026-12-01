@@ -8,16 +8,17 @@ import (
 )
 
 // Transcript reads the record ref points at as it is now, keeping the offsets of
-// what the run appended. The pointer comes from a run directory the CLI's side
-// can write, so only the record of the session the stream confirmed, in this
-// job's account and workspace, is ever opened. session is empty when none was.
+// what the run appended. The pointer comes from the run's own per-run CLI
+// config directory, `<run dir>/cli` (ADR 0029), so only the record of the
+// session the stream confirmed, in this job's run and workspace, is ever
+// opened. session is empty when none was.
 func (r *Runner) Transcript(job contract.Job, ref contract.TranscriptRef, session string) *contract.TranscriptRef {
 	agent := job.Spec.Agent
 	if agent == nil || session == "" || !claudecli.SafeHandle(session) {
 		return nil
 	}
 	path := string(ref.Path)
-	home := string(agent.AccountHome)
+	home := filepath.Join(string(job.Paths.RunDir), "cli")
 	workspace := filepath.Clean(string(job.Paths.Workspace))
 	if path != claudecli.TranscriptPath(home, workspace, session) {
 		return nil

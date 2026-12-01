@@ -24,6 +24,9 @@ func TestKfix7ConfigRejectsSystemdTimeoutOverflow(t *testing.T) {
 	kfix7Must(t, err)
 	kfix7Write(t, filepath.Join(typesDir, "research.json"), researchBytes)
 
+	tokenFile := filepath.Join(t.TempDir(), "account.token")
+	kfix7Write(t, tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN=kfix7-fixture-token\n"))
+
 	encodeConfig := func(systemdS int64) []byte {
 		raw, err := os.ReadFile("../../contracts/examples/config.example.json")
 		kfix7Must(t, err)
@@ -33,6 +36,7 @@ func TestKfix7ConfigRejectsSystemdTimeoutOverflow(t *testing.T) {
 		kfix7Must(t, json.Unmarshal(raw, &box))
 		cfg := box.Instance
 		cfg["work_types_dir"] = typesDir
+		cfg["routing"].(map[string]any)["accounts"].([]any)[0].(map[string]any)["token_file"] = tokenFile
 		timeouts := cfg["timeouts"].(map[string]any)
 		timeouts["systemd_s"] = systemdS
 		delete(cfg["notify"].(map[string]any), "discord")

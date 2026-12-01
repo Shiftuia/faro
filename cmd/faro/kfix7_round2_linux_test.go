@@ -835,5 +835,9 @@ func TestKfix7Round2InstructionsRoleIsolationAndOrdering(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(workspace, ".claude")); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("Prepare installed skills into %s/.claude before stage lookup rejected unknown stage tuple: err=%v", workspace, err)
 		}
+		runDir := f.path("runs/runs/" + strings.ReplaceAll(string(run.ID), "-", ""))
+		if _, err := os.Lstat(filepath.Join(runDir, "cli", "skills")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("Prepare installed skills into %s/cli/skills before stage lookup rejected unknown stage tuple: err=%v", runDir, err)
+		}
 	})
 }

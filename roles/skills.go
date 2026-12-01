@@ -30,23 +30,30 @@ type skillsManifest struct {
 }
 
 // InstallSkills copies every file of each of role's selected skills into
-// dest's `.claude/skills/<skill id>`, read from commit's root `skills.yaml`
-// registry rather than any later or locally edited working tree: a role names
-// skills by the same id the registry keys them under, which is also the
-// directory Claude Code's own materializer installs that skill at, regardless
-// of how many path segments the registry's own `target` names (K-91).
+// dest's `skills/<skill id>`, read from commit's root `skills.yaml` registry
+// rather than any later or locally edited working tree: a role names skills
+// by the same id the registry keys them under, which is also the directory
+// Claude Code's own materializer installs that skill at under its config
+// directory, regardless of how many path segments the registry's own
+// `target` names (K-91).
 //
-// Every directory on the way, dest itself included, is confirmed to be a real
-// directory reached without crossing a symlink; dest's own `.claude` and
-// `.claude/skills` may already exist, but a selected skill's own destination
-// directory must not (K-92), since dest can be a workspace an untrusted
-// checkout has already filled (INV-3).
+// dest is the run's own per-run CLI config directory (ADR 0029): made as a
+// real 0700 directory if missing, refused if it is a symlink in that place
+// already. Its own `skills` subdirectory is made the same way, whether or
+// not role selects any skill, so a caller can rely on both existing once
+// this returns without error. A selected skill's own destination directory
+// must not already exist (K-92), since dest can hold an earlier partial
+// attempt's files (INV-3).
 func InstallSkills(ctx context.Context, repo, commit string, role Role, dest string) error {
+	if err := confineRealDir(dest, true); err != nil {
+		return err
+	}
+	skillsRoot := filepath.Join(dest, "skills")
+	if err := confineRealDir(skillsRoot, true); err != nil {
+		return err
+	}
 	if len(role.Skills) == 0 {
 		return nil
-	}
-	if err := confineRoot(dest); err != nil {
-		return err
 	}
 	raw, err := readGitBlob(ctx, repo, commit, "skills.yaml")
 	if err != nil {
@@ -55,14 +62,6 @@ func InstallSkills(ctx context.Context, repo, commit string, role Role, dest str
 	registry, err := decodeSkillsManifest(raw)
 	if err != nil {
 		return fmt.Errorf("roles: skills.yaml: %w", err)
-	}
-	claudeDir := filepath.Join(dest, ".claude")
-	if err := confineRealDir(claudeDir, true); err != nil {
-		return err
-	}
-	skillsRoot := filepath.Join(claudeDir, "skills")
-	if err := confineRealDir(skillsRoot, true); err != nil {
-		return err
 	}
 	for _, name := range role.Skills {
 		if !validRoleSegment(name) {
@@ -94,30 +93,15 @@ func InstallSkills(ctx context.Context, repo, commit string, role Role, dest str
 	return nil
 }
 
-// confineRoot requires path to already exist as a real directory, never
-// following a symlink there. path is cleaned first: os.Lstat on POSIX
-// follows a symlink when the given path carries a trailing slash, which
-// would let a symlinked workspace root pass unnoticed.
-func confineRoot(path string) error {
-	path = filepath.Clean(path)
-	info, err := os.Lstat(path)
-	if err != nil {
-		return fmt.Errorf("roles: workspace %s: %w", path, err)
-	}
-	if info.Mode()&fs.ModeSymlink != 0 {
-		return fmt.Errorf("roles: workspace %s is a symlink", path)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("roles: workspace %s is not a directory", path)
-	}
-	return nil
-}
-
 // confineRealDir requires path to be a real directory, neither a symlink nor
 // any other non-directory entry, making it when it is missing and create is
-// true. A pre-existing real directory is accepted: dest's `.claude` and
-// `.claude/skills` are shared containers, not a single skill's own tree.
+// true. A pre-existing real directory is accepted: dest and its `skills`
+// subdirectory are shared containers, not a single skill's own tree. path is
+// cleaned first: os.Lstat on POSIX follows a symlink when the given path
+// carries a trailing slash, which would let a symlinked destination pass
+// unnoticed.
 func confineRealDir(path string, create bool) error {
+	path = filepath.Clean(path)
 	info, err := os.Lstat(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
