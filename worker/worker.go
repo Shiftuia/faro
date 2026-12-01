@@ -238,13 +238,13 @@ type Dependencies struct {
 	GitFetchTimeout time.Duration
 	// Clones are the configured repos' clones, whose leftover pins Startup removes.
 	Clones []contract.AbsPath
-	// Repos names each configured repo's own declared remote (ADR 0030): what
+	// Repos names each configured repo's own declared remote (ADR 0031): what
 	// Prepare fetches directly by URL and, when the clone path holds nothing
 	// yet, clones from, never reading or depending on whatever "origin" the
 	// clone's own git config happens to name.
 	Repos map[contract.Key]RepoRemote
 	// GitCredentialHelper is the trusted command Faro passes to git's own
-	// credential subsystem, for a remote fetch or clone alone (ADR 0030, AC-1).
+	// credential subsystem, for a remote fetch or clone alone (ADR 0031, AC-1).
 	// Empty supplies none.
 	GitCredentialHelper string
 	Now                 func() time.Time
@@ -253,7 +253,7 @@ type Dependencies struct {
 	// Executable is the faro binary a unit runs.
 	Executable string
 	// HostresExecutable is the daemon's own startup resolution of the hostres
-	// executable (ADR 0030, AC-3): the absolute path substituted for the
+	// executable (ADR 0031, AC-3): the absolute path substituted for the
 	// hostres launcher's own argv[0], which the service manager cannot resolve
 	// on its own PATH. Empty when no unit will ever carry that launcher.
 	HostresExecutable string

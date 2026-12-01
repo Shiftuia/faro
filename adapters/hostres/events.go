@@ -84,7 +84,7 @@ func (m *Manager) stream(ctx context.Context, wg *sync.WaitGroup, gen int) (cons
 }
 
 // relevant reports a warning or alert this pilot imports and notifies for
-// (ADR 0030, AC-4): one about a lease Faro currently owns, whatever its kind,
+// (ADR 0031, AC-4): one about a lease Faro currently owns, whatever its kind,
 // or admission-relevant host health that names no lease of its own, such as
 // a writer stall or an enforcement error. An unleased GPU names no lease
 // either, but is outside this CPU pilot (status, "Unleased GPU warnings are

@@ -21,7 +21,7 @@ import (
 type port struct{ broker.Broker }
 
 // resolvedLauncher substitutes the daemon's own startup resolution of the
-// hostres executable (ADR 0030, AC-3) for the launcher's own argv[0]: the
+// hostres executable (ADR 0031, AC-3) for the launcher's own argv[0]: the
 // service manager that runs the unit does not share the daemon's PATH, so
 // the adapter names only "hostres" and leaves resolving it to the caller
 // starting the unit.

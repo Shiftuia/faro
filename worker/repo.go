@@ -59,7 +59,7 @@ type checkoutRecord struct {
 type Pins = map[contract.Key]contract.GitSHA
 
 // RepoRemote is one configured repo's clone path and the remote declared for
-// it (ADR 0030): Prepare fetches this URL directly and clones it when the
+// it (ADR 0031): Prepare fetches this URL directly and clones it when the
 // path holds nothing yet, independent of whatever "origin" the clone's own
 // git config happens to name.
 type RepoRemote struct {
@@ -452,7 +452,7 @@ func (w *Worker) pinRepos(ctx context.Context, job contract.Job) (Pins, error) {
 	}
 	for _, repo := range job.Repos {
 		// A caller that names no declared remote for this repo (every acceptance
-		// fixture built before ADR 0030) keeps the old behavior exactly: fetch
+		// fixture built before ADR 0031) keeps the old behavior exactly: fetch
 		// "origin", the clone's own configured remote, and never provision one
 		// from nothing. The daemon always names one for every configured repo.
 		remote := w.deps.Repos[repo.RepoID].Remote
@@ -549,7 +549,7 @@ func (w *Worker) reconcilePins(ctx context.Context) {
 
 // fetch updates one ref of the repo's clone from its declared remote, fetched
 // directly by URL rather than through whatever "origin" the clone's own git
-// config names (ADR 0030, AC-1): the clone's existing refs and origin stay as
+// config names (ADR 0031, AC-1): the clone's existing refs and origin stay as
 // they were. Fetches of one clone take turns, as two that move one ref can
 // fail each other; the wait for a turn does not count against the fetch's
 // time limit.
@@ -576,7 +576,7 @@ func (w *Worker) fetch(ctx context.Context, repo contract.JobReposElem, remote, 
 }
 
 // ensureClone creates repo's configured clone from its declared remote when
-// Prepare finds nothing at its path yet (ADR 0030, AC-2). The clone is staged
+// Prepare finds nothing at its path yet (ADR 0031, AC-2). The clone is staged
 // under a run-unique name and moved into place only once complete, so a crash
 // mid-clone never leaves a half-made directory at the configured path, and a
 // retried Prepare that finds one already there clones nothing again.
@@ -643,7 +643,7 @@ func runGit(ctx context.Context, timeout time.Duration, dir string, args ...stri
 }
 
 // runGitWithHelper is runGit with one addition: a non-empty helper becomes
-// git's only configured credential helper for this call alone (ADR 0030,
+// git's only configured credential helper for this call alone (ADR 0031,
 // AC-1), explicit and never combined with any other. Every other call keeps
 // none, so a local operation that carries no credential helper of its own
 // never gains one by inheriting a prior call's configuration.

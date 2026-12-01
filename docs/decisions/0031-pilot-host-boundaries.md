@@ -1,4 +1,4 @@
-# 0030 Pilot host boundaries use explicit config and observed state
+# 0031 Pilot host boundaries use explicit config and observed state
 
 ## Context
 The first deployed research task exposed Git credentials and clone setup, broker event ownership, Unix owner identity, CLI dispatch and the user manager's executable search path.

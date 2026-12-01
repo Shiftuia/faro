@@ -201,7 +201,7 @@ func (m *Manager) health(ctx context.Context) (*wire.Health, error) {
 	return health, nil
 }
 
-// awaitHead is the broker's own current event sequence head (AC-4, ADR 0030):
+// awaitHead is the broker's own current event sequence head (AC-4, ADR 0031):
 // a cursor seeded here starts exactly after it, so a frame at or before it,
 // however relevant, is history from before this deployment and is never
 // imported or notified.

@@ -25,7 +25,7 @@ const peerHeader = "X-Faro-Unix-Peer"
 const shutdownGrace = 3 * time.Second
 
 // defaultOwnerActor is who a verified same-user peer acts as when the
-// configuration names no owner (ADR 0030, AC-5): unchanged from before the
+// configuration names no owner (ADR 0031, AC-5): unchanged from before the
 // owner setting existed.
 const defaultOwnerActor contract.ActorName = "local"
 
