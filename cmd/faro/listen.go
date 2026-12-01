@@ -24,14 +24,22 @@ const peerHeader = "X-Faro-Unix-Peer"
 // shutdownGrace bounds how long a stopping server waits for running requests.
 const shutdownGrace = 3 * time.Second
 
-// owner is the client a verified same-user peer acts as on the Unix socket.
-var owner = contract.ConfigClientsElem{
-	Name:  "local",
-	Actor: contract.Actor{Kind: contract.ActorKindHuman, ID: "local"},
-	May: []contract.ConfigClientsElemMayElem{
-		contract.ConfigClientsElemMayElemRead, contract.ConfigClientsElemMayElemSubmit,
-		contract.ConfigClientsElemMayElemControl, contract.ConfigClientsElemMayElemAnswerGates,
-	},
+// defaultOwnerActor is who a verified same-user peer acts as when the
+// configuration names no owner (ADR 0031): unchanged from before the owner
+// setting existed.
+const defaultOwnerActor contract.ActorName = "local"
+
+// ownerClient is the client a verified same-user peer acts as on the Unix
+// socket, under the configured owner actor.
+func ownerClient(actor contract.ActorName) contract.ConfigClientsElem {
+	return contract.ConfigClientsElem{
+		Name:  contract.Key(actor),
+		Actor: contract.Actor{Kind: contract.ActorKindHuman, ID: string(actor)},
+		May: []contract.ConfigClientsElemMayElem{
+			contract.ConfigClientsElemMayElemRead, contract.ConfigClientsElemMayElemSubmit,
+			contract.ConfigClientsElemMayElemControl, contract.ConfigClientsElemMayElemAnswerGates,
+		},
+	}
 }
 
 // peerKey carries the outcome of reading a connection's peer credentials.
@@ -108,11 +116,11 @@ func listenUnix(path string) (*unixSocket, error) {
 }
 
 // unixServer serves handler to the socket's peers: a peer of the daemon's own
-// user acts as the local owner without a bearer, any other peer is refused. The
-// peer's user id is read from the connection when it is accepted.
-func unixServer(handler http.Handler) *http.Server {
+// user acts as the configured owner actor without a bearer, any other peer is
+// refused. The peer's user id is read from the connection when it is accepted.
+func unixServer(handler http.Handler, actor contract.ActorName) *http.Server {
 	return &http.Server{
-		Handler:           ownerOnly(handler),
+		Handler:           ownerOnly(handler, ownerClient(actor)),
 		ReadHeaderTimeout: 10 * time.Second,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 			conn, ok := c.(*net.UnixConn)
@@ -125,7 +133,7 @@ func unixServer(handler http.Handler) *http.Server {
 	}
 }
 
-func ownerOnly(next http.Handler) http.Handler {
+func ownerOnly(next http.Handler, client contract.ConfigClientsElem) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Del(peerHeader)
 		p, ok := r.Context().Value(peerKey{}).(peer)
@@ -134,7 +142,7 @@ func ownerOnly(next http.Handler) http.Handler {
 			return
 		}
 		r.Header.Set(peerHeader, strconv.FormatUint(uint64(p.uid), 10))
-		next.ServeHTTP(w, r.WithContext(api.WithOwner(r.Context(), owner)))
+		next.ServeHTTP(w, r.WithContext(api.WithOwner(r.Context(), client)))
 	})
 }
 

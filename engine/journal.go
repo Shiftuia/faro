@@ -39,8 +39,13 @@ func (e *Engine) BrokerCursor(ctx context.Context, hostID string) (broker.Cursor
 	}, true, nil
 }
 
-// InitBrokerCursor creates the cursor row of a host seen for the first time.
-func (e *Engine) InitBrokerCursor(ctx context.Context, hostID string, instance contract.UUID) error {
+// InitBrokerCursor creates the cursor row of a host seen for the first time,
+// seeded at seq (default zero). An existing row is left exactly as it was.
+func (e *Engine) InitBrokerCursor(ctx context.Context, hostID string, instance contract.UUID, seq ...contract.Seq) error {
+	var at contract.Seq
+	if len(seq) > 0 {
+		at = seq[0]
+	}
 	return e.commit(ctx, func(w *writer) error {
 		_, err := w.q.BrokerCursor(ctx, hostID)
 		e.observe()
@@ -48,7 +53,7 @@ func (e *Engine) InitBrokerCursor(ctx context.Context, hostID string, instance c
 			return err
 		}
 		return w.q.InitBrokerCursor(ctx, store.InitBrokerCursorParams{
-			HostID: hostID, InstanceID: string(instance), Now: string(e.timestamp()),
+			HostID: hostID, InstanceID: string(instance), Seq: int64(at), Now: string(e.timestamp()),
 		})
 	})
 }
@@ -89,6 +94,29 @@ func openRuns(ctx context.Context, q *store.Queries) ([]broker.Run, error) {
 		runs = append(runs, run.Run)
 	}
 	return runs, nil
+}
+
+// RetainedBrokerRuns returns every run with a reference recorded in generation,
+// open or settled.
+func (e *Engine) RetainedBrokerRuns(ctx context.Context, generation int) ([]broker.Run, error) {
+	var runs []broker.Run
+	err := store.ReadTx(ctx, e.db, func(tx *sql.Tx) error {
+		q := store.New(tx)
+		ids, err := q.RetainedBrokerRuns(ctx, int64(generation))
+		if err != nil {
+			return fmt.Errorf("engine: retained broker runs: %w", err)
+		}
+		runs = make([]broker.Run, 0, len(ids))
+		for _, id := range ids {
+			run, err := loadCapacityRun(ctx, q, contract.UUID(id))
+			if err != nil {
+				return err
+			}
+			runs = append(runs, run.Run)
+		}
+		return nil
+	})
+	return runs, err
 }
 
 // SetBrokerRef binds, moves or clears the reference of a run without an accepted

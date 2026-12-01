@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime/debug"
 	"strconv"
@@ -100,6 +101,10 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	hostresExecutable, err := resolveHostresExecutable(cfg, systemdPort)
+	if err != nil {
+		return err
+	}
 
 	if err := os.MkdirAll(string(cfg.Server.RunRoot), 0o700); err != nil {
 		return fmt.Errorf("create run root: %w", err)
@@ -117,6 +122,7 @@ func serve(ctx context.Context) error {
 		Now:          time.Now, Revision: revision(),
 	}
 	deps.Executable, _ = os.Executable()
+	deps.HostresExecutable = hostresExecutable
 	bodies := make([]engine.WorkTypeBody, 0, len(types))
 	for _, t := range types {
 		bodies = append(bodies, engine.WorkTypeBody{Ref: t.Ref, JSON: t.JSON})
@@ -148,6 +154,28 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	return runDaemon(ctx, db, cfg, contract.GitSHA(set.Commit), transport, deps, opens...)
+}
+
+// resolveHostresExecutable finds the absolute path of the executable the
+// service manager starts under `hostres exec` (ADR 0031): an explicit
+// hostres.executable overrides lookup on the daemon's own PATH, since the
+// unit manager does not share it. Either way the result must name a
+// regular, executable file, never a directory, checked before this process
+// opens its database or any listener. Nil only when no unit will ever carry
+// that launcher: broker none, or a platform with no systemd port built.
+func resolveHostresExecutable(cfg contract.Config, systemdPort worker.Systemd) (string, error) {
+	if _, stub := systemdPort.(unbuilt); stub || cfg.Broker != contract.ConfigBrokerHostres {
+		return "", nil
+	}
+	name := "hostres"
+	if cfg.Hostres != nil && cfg.Hostres.Executable != nil {
+		name = string(*cfg.Hostres.Executable)
+	}
+	resolved, err := exec.LookPath(name)
+	if err != nil {
+		return "", fmt.Errorf("faro: hostres executable %q: %w", name, err)
+	}
+	return resolved, nil
 }
 
 // hostresTransport is the real HTTP transport that reaches the broker named
@@ -218,7 +246,11 @@ func listeners(cfg contract.Config, handler http.Handler) ([]bound, error) {
 		closeAll(servers)
 		return nil, err
 	}
-	return append(servers, bound{server: unixServer(handler), listener: local.UnixListener, socket: local}), nil
+	actor := defaultOwnerActor
+	if cfg.Owner != nil {
+		actor = cfg.Owner.Actor
+	}
+	return append(servers, bound{server: unixServer(handler, actor), listener: local.UnixListener, socket: local}), nil
 }
 
 // checkPlaintextListen refuses a TCP address that is not loopback: the built-in

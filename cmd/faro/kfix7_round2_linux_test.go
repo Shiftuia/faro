@@ -197,7 +197,7 @@ func (m *r2UserManager) StartTransientUnit(name, mode string, properties []busPr
 	if err := confirmFakeGrant(m.t.Context(), m.brokerClient); err != nil {
 		return "/", dbus.MakeFailedError(err)
 	}
-	cgroup := "/user.slice/user-1000.slice/user@1000.service/res.slice/res-faro.slice/" + testSlice + "/" + name
+	cgroup := "/user.slice/user-1000.slice/user@1000.service/res.slice/res-work.slice/" + testSlice + "/" + name
 	if err := fixtureCgroup(m.fixture.root, cgroup); err != nil {
 		return "/", dbus.MakeFailedError(err)
 	}

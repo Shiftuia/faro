@@ -253,6 +253,10 @@ func TestPinnedInboundWarningAndAlertProjections(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			scenario(t, func(t *testing.T, b *lab) {
 				event["host_id"], event["instance_id"], event["seq"] = host, instance, 1
+				if _, leaseScoped := event["lease_id"]; leaseScoped {
+					b.seedView(b.prepare("projection-event"), 50, "granted", 0, 1)
+					event["lease_id"], event["session_id"] = id(50), old
+				}
 				b.start()
 				b.next(events).stream(t, event)
 				b.waitFor("imported warning or alert", func() bool { return b.cursor() == "0/1" })

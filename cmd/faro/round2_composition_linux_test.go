@@ -204,7 +204,7 @@ func (f serveFixture) launchUnit(t *testing.T, manager *fakeUserManager, executa
 		if err := confirmFakeGrant(t.Context(), client); err != nil {
 			return dbus.MakeFailedError(err)
 		}
-		cgroup := "/user.slice/user-1000.slice/user@1000.service/res.slice/res-faro.slice/" + testSlice + "/" + name
+		cgroup := "/user.slice/user-1000.slice/user@1000.service/res.slice/res-work.slice/" + testSlice + "/" + name
 		if err := fixtureCgroup(f.root, cgroup); err != nil {
 			return dbus.MakeFailedError(err)
 		}

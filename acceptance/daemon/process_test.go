@@ -85,7 +85,7 @@ type child struct {
 func command(ctx context.Context, binary string, f *fixture, env []string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir = f.dir
-	cmd.Env = append([]string{"PATH=" + filepath.Join(f.dir, "bin"), "FARO_CONFIG=" + f.configPath}, env...)
+	cmd.Env = append([]string{"PATH=" + filepath.Join(f.dir, "bin"), "FARO_CONFIG=" + f.configPath, "TMPDIR=" + os.TempDir()}, env...)
 	cmd.WaitDelay = time.Second
 	return cmd
 }

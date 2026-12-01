@@ -111,6 +111,14 @@ SELECT id FROM stage_runs
 WHERE broker_ref IS NOT NULL AND broker_settled = 0
 ORDER BY created_seq;
 
+-- name: RetainedBrokerRuns :many
+-- every run with a reference recorded in this history generation, open or settled: unlike
+-- OpenBrokerRuns, a settled lease stays visible so a late-arriving event can still resolve its
+-- ownership, independent of the open-run watcher and the session release scan.
+SELECT id FROM stage_runs
+WHERE broker_ref IS NOT NULL AND broker_generation = sqlc.arg(generation)
+ORDER BY created_seq;
+
 -- name: BrokerCursor :one
 SELECT instance_id, seq, history_gen FROM broker_cursor WHERE host_id = sqlc.arg(host_id);
 

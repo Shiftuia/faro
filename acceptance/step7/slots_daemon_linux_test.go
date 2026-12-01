@@ -64,8 +64,8 @@ type slotsDaemon struct {
 
 func newSlotsDaemon(t *testing.T, binary string) *slotsDaemon {
 	t.Helper()
-	// Some test names and TMPDIRs exceed the Linux Unix-socket path limit.
-	runtimeDir, err := os.MkdirTemp("/tmp", "faro-slots-")
+	// Avoid adding the test name to the short TMPDIR used by the merge gate.
+	runtimeDir, err := os.MkdirTemp("", "faro-slots-")
 	must(t, err)
 	t.Cleanup(func() { must(t, os.RemoveAll(runtimeDir)) })
 	d := &slotsDaemon{binary: binary, configDir: t.TempDir(), runtimeDir: runtimeDir,

@@ -1,0 +1,1 @@
+{"schema": "faro/config.v1", "valid": false, "why": "a configured executable path must be nonempty", "base": "config.example.json", "patch": {"hostres": {"executable": ""}}}

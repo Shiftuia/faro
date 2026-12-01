@@ -68,6 +68,9 @@ func validateSemantics(cfg contract.Config) error {
 	if err := validateIdentities(cfg); err != nil {
 		return err
 	}
+	if err := validateGitCredentialHelper(cfg.Git); err != nil {
+		return err
+	}
 	if err := validateGitFetchTimeout(cfg.Timeouts.GitFetchS); err != nil {
 		return err
 	}
@@ -83,6 +86,20 @@ func validateSemantics(cfg contract.Config) error {
 func secondsOverflowsDuration(seconds int) bool {
 	const maximum = math.MaxInt64 / int64(time.Second)
 	return int64(seconds) > maximum
+}
+
+// validateGitCredentialHelper requires git.credential_helper, when configured,
+// to start with an absolute executable path (ADR 0031): a relative one would
+// resolve against whatever directory git happens to run in.
+func validateGitCredentialHelper(g *contract.ConfigGit) error {
+	if g == nil {
+		return nil
+	}
+	command, _, _ := strings.Cut(g.CredentialHelper, " ")
+	if !filepath.IsAbs(command) {
+		return fmt.Errorf("config: git.credential_helper %q must start with an absolute path", g.CredentialHelper)
+	}
+	return nil
 }
 
 // validateGitFetchTimeout refuses seconds a time.Duration cannot hold: wrapped
@@ -142,6 +159,9 @@ func validatePaths(cfg contract.Config) error {
 		named = append(named,
 			absPath{"hostres.tenant_token_file", h.TenantTokenFile},
 			absPath{"hostres.sessions_file", h.SessionsFile})
+		if h.Executable != nil {
+			named = append(named, absPath{"hostres.executable", *h.Executable})
+		}
 		if unixPath, ok := strings.CutPrefix(string(h.Endpoint), "unix://"); ok && !validAbsPath(contract.AbsPath(unixPath)) {
 			return fmt.Errorf("config: invalid hostres unix endpoint path: %q", h.Endpoint)
 		}

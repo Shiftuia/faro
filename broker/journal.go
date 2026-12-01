@@ -61,7 +61,10 @@ type Loss struct {
 // then, so an answer to an outdated question changes nothing.
 type Journal interface {
 	BrokerCursor(ctx context.Context, hostID string) (Cursor, bool, error)
-	InitBrokerCursor(ctx context.Context, hostID string, instance contract.UUID) error
+	// InitBrokerCursor creates the cursor row of a host seen for the first time,
+	// seeded at seq (default zero) so that frames at or before it are never
+	// later imported or notified. An existing row is left exactly as it was.
+	InitBrokerCursor(ctx context.Context, hostID string, instance contract.UUID, seq ...contract.Seq) error
 	// AdvanceBrokerCursor moves the cursor from what the caller read to one event,
 	// importing it when imported is not nil. It reports false, writing nothing,
 	// when the cursor no longer matches.
@@ -76,6 +79,10 @@ type Journal interface {
 	BrokerRun(ctx context.Context, run contract.UUID) (Run, error)
 	// OpenBrokerRuns are the runs with a reference that may still change.
 	OpenBrokerRuns(ctx context.Context) ([]Run, error)
+	// RetainedBrokerRuns are every run with a reference recorded in generation,
+	// open or settled: unlike OpenBrokerRuns, a settled run stays visible so a
+	// late-arriving event can still resolve its ownership.
+	RetainedBrokerRuns(ctx context.Context, generation int) ([]Run, error)
 	// SetBrokerRef binds, moves or clears the reference of a run without an
 	// accepted observation, in history generation of hostID. change returns the
 	// new reference, empty to clear it, or false to leave it.

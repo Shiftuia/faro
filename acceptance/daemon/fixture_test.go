@@ -43,9 +43,8 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	// A short explicitly created path fits sun_path on both target systems,
-	// even when the test runner supplies a long TMPDIR.
-	root, err := os.MkdirTemp("/tmp", "faro-d-")
+	// Avoid adding the test name to the short TMPDIR used by the merge gate.
+	root, err := os.MkdirTemp("", "faro-d-")
 	must(t, err)
 	t.Cleanup(func() { must(t, os.RemoveAll(root)) })
 	root, err = filepath.EvalSymlinks(root)

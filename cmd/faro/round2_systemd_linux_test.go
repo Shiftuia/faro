@@ -31,7 +31,7 @@ const (
 	testManagerPath dbus.ObjectPath = "/org/freedesktop/systemd1"
 	testJobPath     dbus.ObjectPath = "/org/freedesktop/systemd1/job/1"
 	testUnitPath    dbus.ObjectPath = "/org/freedesktop/systemd1/unit/fixture"
-	testSlice                       = "res-faro-L0193a5d000017000800000000000fa21.slice"
+	testSlice                       = "res-work-L0193a5d000017000800000000000fa21.slice"
 	testImage                       = "localhost/faro-fixture@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 )
 

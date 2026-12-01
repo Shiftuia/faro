@@ -601,6 +601,38 @@ func (q *Queries) ResetBrokerHistory(ctx context.Context, arg ResetBrokerHistory
 	return result.RowsAffected()
 }
 
+const retainedBrokerRuns = `-- name: RetainedBrokerRuns :many
+SELECT id FROM stage_runs
+WHERE broker_ref IS NOT NULL AND broker_generation = ?
+ORDER BY created_seq
+`
+
+// every run with a reference recorded in this history generation, open or settled: unlike
+// OpenBrokerRuns, a settled lease stays visible so a late-arriving event can still resolve its
+// ownership, independent of the open-run watcher and the session release scan.
+func (q *Queries) RetainedBrokerRuns(ctx context.Context, generation int64) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, retainedBrokerRuns, generation)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const switchRows = `-- name: SwitchRows :many
 SELECT s.id, s.kind, s.value_int, s.created_at, s.expires_at, s.superseded_at, e.seq AS set_seq FROM switches s JOIN events e ON e.id = s.set_event_id
 WHERE s.superseded_at IS NULL OR (s.kind = 'pause' AND s.value_int = 1 AND s.superseded_at > CAST(?1 AS TEXT))

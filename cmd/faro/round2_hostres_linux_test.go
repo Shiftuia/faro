@@ -31,13 +31,20 @@ type fakeBrokerSocket struct {
 	mu                  sync.Mutex
 	request             map[string]any
 	confirmed, released bool
+	stream              http.HandlerFunc
+	head                *int
 }
 
 func startRound2Broker(t *testing.T, socket string) {
 	t.Helper()
+	startRound2BrokerWithFeed(t, socket, nil, nil)
+}
+
+func startRound2BrokerWithFeed(t *testing.T, socket string, head *int, stream http.HandlerFunc) {
+	t.Helper()
 	ln, err := net.Listen("unix", socket)
 	round2Must(t, err)
-	fake := &fakeBrokerSocket{t: t, endpoint: "unix://" + socket}
+	fake := &fakeBrokerSocket{t: t, endpoint: "unix://" + socket, stream: stream, head: head}
 	srv := &http.Server{Handler: fake, ReadHeaderTimeout: 2 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { round2Must(t, srv.Close()) })
@@ -52,6 +59,10 @@ func (b *fakeBrokerSocket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet && r.URL.Path == "/v1/events" {
+		if b.stream != nil {
+			b.stream(w, r)
+			return
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
 		_ = http.NewResponseController(w).Flush()
@@ -62,6 +73,17 @@ func (b *fakeBrokerSocket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	switch r.Method + " " + r.URL.Path {
+	case "GET /v1/metrics":
+		classes := map[string]any{}
+		for _, class := range []string{"interactive", "prod", "work", "bg"} {
+			classes[class] = map[string]int{"queued": 0, "charged": 0, "granted": 0, "timed_out": 0}
+		}
+		b.reply(w, http.StatusOK, map[string]any{
+			"host_id": "fixture-host", "mode": "cgroup", "instance_id": testInstance,
+			"started_at": testBrokerTime, "now": testBrokerTime, "last_event_seq": b.head,
+			"classes": classes, "alerts": map[string]int{},
+			"capacity": map[string]any{"cpu_capacity_tokens": 4, "cpu_charged_tokens": 0, "mem_budget_mib": 2048, "mem_charged_mib": 0, "gpu_held": false},
+		})
 	case "GET /v1/health":
 		b.reply(w, http.StatusOK, map[string]any{
 			"status": "ok", "contract_version": map[string]int{"major": 2, "minor": 0, "patch": 1},
@@ -81,6 +103,15 @@ func (b *fakeBrokerSocket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"session_id": testHostresSession, "secret": testHostresSecret, "host_id": "fixture-host",
 			"tenant": "faro", "holder": "faro", "ttl_s": 300, "bind_peer": false, "state": "active",
 			"opened_at": testBrokerTime, "expires_at": "2026-11-26T09:05:00.000Z",
+		})
+	case "POST /v1/sessions/" + testHostresSession + "/heartbeat":
+		if !b.authorized(r) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		b.reply(w, http.StatusOK, map[string]any{
+			"session_id": testHostresSession, "state": "active", "ttl_s": 300,
+			"expires_at": "2026-11-26T09:05:00.000Z", "leases": []any{},
 		})
 	case "POST /v1/leases":
 		var submitted map[string]any

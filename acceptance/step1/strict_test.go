@@ -32,6 +32,7 @@ var openObjects = map[string]string{
 // mapObjects hold data keys (role ids), not member names; renaming a key names another role.
 var mapObjects = map[string]string{
 	"examples/config.example.json":       "/roles",
+	"examples/config.pilot.json":         "/roles",
 	"examples/event.config-applied.json": "/payload/config/roles",
 }
 

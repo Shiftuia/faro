@@ -1,0 +1,12 @@
+{
+  "schema": "faro/config.v1",
+  "valid": true,
+  "base": "config.example.json",
+  "patch": {
+    "git": {"credential_helper": "/usr/local/bin/faro-git-credential"},
+    "owner": {"actor": "dima"},
+    "hostres": {"executable": "/home/shiftuia/.local/bin/hostres"},
+    "clients": [],
+    "gates": {"allowed_actors": {"decision": ["dima"], "failure": ["dima"]}}
+  }
+}

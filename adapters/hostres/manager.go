@@ -135,7 +135,18 @@ func (m *Manager) Run(ctx context.Context) error {
 		return err
 	}
 	m.host = string(health.HostID)
-	if err := m.state.InitHostresCursor(ctx, m.host, contract.UUID(health.InstanceID)); err != nil {
+	// The metrics head is read only to seed a cursor this host has none of yet:
+	// an existing one is never reconsidered, and its own restart never depends
+	// on this call succeeding.
+	var head contract.Seq
+	if _, found, err := m.state.HostresCursor(ctx, m.host); err != nil {
+		return err
+	} else if !found {
+		if head, err = m.awaitHead(ctx); err != nil {
+			return err
+		}
+	}
+	if err := m.state.InitHostresCursor(ctx, m.host, contract.UUID(health.InstanceID), head); err != nil {
 		return fmt.Errorf("hostres: initial cursor: %w", err)
 	}
 	cursor, err := m.cursor(ctx)
@@ -188,6 +199,37 @@ func (m *Manager) health(ctx context.Context) (*wire.Health, error) {
 		return nil, fmt.Errorf("hostres: hostres has contract content major %d, not %d", major, wire.ContractMajor)
 	}
 	return health, nil
+}
+
+// awaitHead is the broker's own current event sequence head (ADR 0031): a
+// cursor seeded here starts exactly after it, so a frame at or before it,
+// however relevant, is history from before this deployment and is never
+// imported or notified.
+func (m *Manager) awaitHead(ctx context.Context) (contract.Seq, error) {
+	var delay time.Duration
+	for {
+		metrics, err := m.metrics(ctx)
+		if err == nil {
+			if metrics.LastEventSeq == nil {
+				return 0, nil
+			}
+			return contract.Seq(*metrics.LastEventSeq), nil
+		}
+		report(ctx, "hostres_metrics_failed", err)
+		delay = nextDelay(delay)
+		if err := pause(ctx, nil, delay); err != nil {
+			return 0, err
+		}
+	}
+}
+
+// metrics asks hostres for its own counters, read here only for the current
+// event sequence head.
+func (m *Manager) metrics(ctx context.Context) (*wire.Metrics, error) {
+	metrics, _, err := send[wire.Metrics](ctx, m, request{
+		method: http.MethodGet, path: "/v1/metrics", reply: "metrics.schema.json",
+	})
+	return metrics, err
 }
 
 // sessionTTL is the lifetime faro asks for a session, within hostres's bounds.

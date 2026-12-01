@@ -18,10 +18,19 @@ type State interface {
 	HostresCursor(ctx context.Context, hostID string) (Cursor, bool, error)
 	HostresRun(ctx context.Context, runID contract.UUID) (Run, error)
 	HostresRunByLease(ctx context.Context, leaseID contract.UUID) (Run, bool, error)
+	// HostresRunRetained resolves the run that recorded leaseID as its lease,
+	// among every reference retained in history generation gen, open or settled
+	// (ADR 0031): it finds a lease's own event regardless of whether the lease
+	// is still watched, independent of OpenHostresRuns and the session release
+	// scan.
+	HostresRunRetained(ctx context.Context, gen int, leaseID contract.UUID) (Run, bool, error)
 	// OpenHostresRuns are the runs whose recorded lease is still watched.
 	OpenHostresRuns(ctx context.Context) ([]Run, error)
 
-	InitHostresCursor(ctx context.Context, hostID string, instance contract.UUID) error
+	// InitHostresCursor creates the cursor row of a host seen for the first
+	// time, seeded at seq so that its past frames are never imported or
+	// notified. An existing row is left exactly as it was.
+	InitHostresCursor(ctx context.Context, hostID string, instance contract.UUID, seq contract.Seq) error
 	SetHostresIntent(ctx context.Context, change IntentChange) (bool, error)
 	// ObserveHostresLease records one view read in history generation gen.
 	ObserveHostresLease(ctx context.Context, hostID string, runID contract.UUID, gen int, observed Observed) error
@@ -58,8 +67,8 @@ func (s journalState) HostresCursor(ctx context.Context, hostID string) (Cursor,
 	return Cursor{HostID: c.HostID, InstanceID: c.InstanceID, Seq: c.Seq, HistoryGen: c.Generation}, found, err
 }
 
-func (s journalState) InitHostresCursor(ctx context.Context, hostID string, instance contract.UUID) error {
-	return s.InitBrokerCursor(ctx, hostID, instance)
+func (s journalState) InitHostresCursor(ctx context.Context, hostID string, instance contract.UUID, seq contract.Seq) error {
+	return s.InitBrokerCursor(ctx, hostID, instance, seq)
 }
 
 func (s journalState) AdvanceHostresCursor(
@@ -109,6 +118,26 @@ func (s journalState) HostresRunByLease(ctx context.Context, leaseID contract.UU
 		if run.LeaseID == leaseID {
 			return run, true, nil
 		}
+	}
+	return Run{}, false, nil
+}
+
+func (s journalState) HostresRunRetained(ctx context.Context, gen int, leaseID contract.UUID) (Run, bool, error) {
+	retained, err := s.RetainedBrokerRuns(ctx, gen)
+	if err != nil {
+		return Run{}, false, err
+	}
+	// The newest run that recorded the lease.
+	for _, raw := range slices.Backward(retained) {
+		kept, err := parseReference(raw.Ref)
+		if err != nil {
+			return Run{}, false, err
+		}
+		if kept.LeaseID != leaseID {
+			continue
+		}
+		run, err := fromBroker(raw)
+		return run, true, err
 	}
 	return Run{}, false, nil
 }
