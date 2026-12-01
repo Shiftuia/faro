@@ -794,10 +794,11 @@ type ConfigServerHTTPListen struct {
 }
 
 type ConfigTimeouts struct {
-	// GitFetchS corresponds to the JSON schema field "git_fetch_s".
+	// Time limit in seconds for each remote Git operation during Prepare, including
+	// initial clone and fetch. Exceeding it fails the run with git_fetch_timeout.
 	GitFetchS int `json:"git_fetch_s"`
 
-	// GitS corresponds to the JSON schema field "git_s".
+	// Time limit in seconds for a local Git operation.
 	GitS int `json:"git_s"`
 
 	// HTTPS corresponds to the JSON schema field "http_s".

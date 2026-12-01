@@ -67,7 +67,7 @@ func round2Must(t *testing.T, err error) {
 
 func round2ShortDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "faro-r2-")
+	dir, err := os.MkdirTemp("", "faro-r2-")
 	round2Must(t, err)
 	t.Cleanup(func() { round2Must(t, os.RemoveAll(dir)) })
 	return dir
@@ -287,7 +287,7 @@ func round2Request(ctx context.Context, client *http.Client, method, endpoint st
 	return resp.StatusCode, raw, err
 }
 
-func (f serveFixture) start(t *testing.T, executable string) {
+func (f serveFixture) start(t *testing.T, executable string) func() {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), executable, "serve")
 	cmd.Env = f.environment()
@@ -303,7 +303,12 @@ func (f serveFixture) start(t *testing.T, executable string) {
 		_ = cmd.Wait()
 		close(done)
 	}()
-	t.Cleanup(func() {
+	stop := func() {
+		select {
+		case <-done:
+			return
+		default:
+		}
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		select {
 		case <-done:
@@ -311,12 +316,14 @@ func (f serveFixture) start(t *testing.T, executable string) {
 			_ = cmd.Process.Kill()
 			<-done
 		}
-	})
+	}
+	t.Cleanup(stop)
+	return stop
 }
 
 func (f serveFixture) environment() []string {
 	return []string{
-		"PATH=" + f.path("bin"), "FARO_CONFIG=" + f.configPath,
+		"PATH=" + f.path("bin"), "FARO_CONFIG=" + f.configPath, "TMPDIR=" + os.TempDir(),
 		"DBUS_SESSION_BUS_ADDRESS=unix:path=" + f.path("bus"),
 		agentImageEnv + "=" + testImage, modelProxySocketEnv + "=" + f.path("model.sock"),
 	}

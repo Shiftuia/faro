@@ -78,7 +78,7 @@ func exampleJob(t *testing.T) contract.Job {
 
 func shortDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "faro-t10-")
+	dir, err := os.MkdirTemp("", "faro-t10-")
 	must(t, err)
 	t.Cleanup(func() { must(t, os.RemoveAll(dir)) })
 	return dir

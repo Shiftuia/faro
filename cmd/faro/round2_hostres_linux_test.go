@@ -104,6 +104,15 @@ func (b *fakeBrokerSocket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"tenant": "faro", "holder": "faro", "ttl_s": 300, "bind_peer": false, "state": "active",
 			"opened_at": testBrokerTime, "expires_at": "2026-11-26T09:05:00.000Z",
 		})
+	case "POST /v1/sessions/" + testHostresSession + "/heartbeat":
+		if !b.authorized(r) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		b.reply(w, http.StatusOK, map[string]any{
+			"session_id": testHostresSession, "state": "active", "ttl_s": 300,
+			"expires_at": "2026-11-26T09:05:00.000Z", "leases": []any{},
+		})
 	case "POST /v1/leases":
 		var submitted map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&submitted); err != nil || submitted["request_id"] == nil || !b.authorized(r) {
