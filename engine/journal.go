@@ -96,6 +96,29 @@ func openRuns(ctx context.Context, q *store.Queries) ([]broker.Run, error) {
 	return runs, nil
 }
 
+// RetainedBrokerRuns returns every run with a reference recorded in generation,
+// open or settled.
+func (e *Engine) RetainedBrokerRuns(ctx context.Context, generation int) ([]broker.Run, error) {
+	var runs []broker.Run
+	err := store.ReadTx(ctx, e.db, func(tx *sql.Tx) error {
+		q := store.New(tx)
+		ids, err := q.RetainedBrokerRuns(ctx, int64(generation))
+		if err != nil {
+			return fmt.Errorf("engine: retained broker runs: %w", err)
+		}
+		runs = make([]broker.Run, 0, len(ids))
+		for _, id := range ids {
+			run, err := loadCapacityRun(ctx, q, contract.UUID(id))
+			if err != nil {
+				return err
+			}
+			runs = append(runs, run.Run)
+		}
+		return nil
+	})
+	return runs, err
+}
+
 // SetBrokerRef binds, moves or clears the reference of a run without an accepted
 // observation. It reports false, writing nothing, when the history moved, the
 // run has an observation, or change declines.

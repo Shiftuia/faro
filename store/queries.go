@@ -220,6 +220,12 @@ func (q *Queries) OpenBrokerRuns(ctx context.Context) ([]string, error) {
 	return q.gen.OpenBrokerRuns(ctx)
 }
 
+// RetainedBrokerRuns returns every run with a reference recorded in generation,
+// open or settled.
+func (q *Queries) RetainedBrokerRuns(ctx context.Context, generation int64) ([]string, error) {
+	return q.gen.RetainedBrokerRuns(ctx, generation)
+}
+
 // BrokerCursor returns the cursor row of a host.
 func (q *Queries) BrokerCursor(ctx context.Context, hostID string) (sqlcgen.BrokerCursorRow, error) {
 	return q.gen.BrokerCursor(ctx, hostID)

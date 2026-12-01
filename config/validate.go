@@ -89,8 +89,8 @@ func secondsOverflowsDuration(seconds int) bool {
 }
 
 // validateGitCredentialHelper requires git.credential_helper, when configured,
-// to start with an absolute executable path (ADR 0031, AC-1): a relative one
-// would resolve against whatever directory git happens to run in.
+// to start with an absolute executable path (ADR 0031): a relative one would
+// resolve against whatever directory git happens to run in.
 func validateGitCredentialHelper(g *contract.ConfigGit) error {
 	if g == nil {
 		return nil

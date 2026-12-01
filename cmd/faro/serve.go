@@ -157,7 +157,7 @@ func serve(ctx context.Context) error {
 }
 
 // resolveHostresExecutable finds the absolute path of the executable the
-// service manager starts under `hostres exec` (ADR 0031, AC-3): an explicit
+// service manager starts under `hostres exec` (ADR 0031): an explicit
 // hostres.executable overrides lookup on the daemon's own PATH, since the
 // unit manager does not share it. Either way the result must name a
 // regular, executable file, never a directory, checked before this process

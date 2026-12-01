@@ -50,15 +50,24 @@ func commandTable() []command {
 	}
 }
 
-func printHelp(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "usage: faro <command>")
+// helpText renders commandTable once, for both top-level help and the usage
+// a client command prints on a syntax error, so neither drifts from the
+// other.
+func helpText() string {
+	var b strings.Builder
+	b.WriteString("usage: faro <command>\n")
 	for _, c := range commandTable() {
 		line := "  faro " + c.name
 		if c.args != "" {
 			line += " " + c.args
 		}
-		_, _ = fmt.Fprintln(w, line)
+		b.WriteString(line + "\n")
 	}
+	return b.String()
+}
+
+func printHelp(w io.Writer) {
+	_, _ = fmt.Fprint(w, helpText())
 }
 
 // matchCommand finds the command table entry whose name is the longest
@@ -137,7 +146,7 @@ func runServe() {
 // where the caller is its own user and sends no token. A local command (one
 // that writes) is always local: a remote URL selects reads only.
 func runClient(args []string, local bool) int {
-	env := cli.Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
+	env := cli.Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Usage: helpText()}
 	if base := os.Getenv("FARO_URL"); base != "" && !local {
 		env.Base, env.Token = base, os.Getenv("FARO_TOKEN")
 	} else {

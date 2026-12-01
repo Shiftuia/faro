@@ -79,6 +79,10 @@ type Journal interface {
 	BrokerRun(ctx context.Context, run contract.UUID) (Run, error)
 	// OpenBrokerRuns are the runs with a reference that may still change.
 	OpenBrokerRuns(ctx context.Context) ([]Run, error)
+	// RetainedBrokerRuns are every run with a reference recorded in generation,
+	// open or settled: unlike OpenBrokerRuns, a settled run stays visible so a
+	// late-arriving event can still resolve its ownership.
+	RetainedBrokerRuns(ctx context.Context, generation int) ([]Run, error)
 	// SetBrokerRef binds, moves or clears the reference of a run without an
 	// accepted observation, in history generation of hostID. change returns the
 	// new reference, empty to clear it, or false to leave it.

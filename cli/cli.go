@@ -30,19 +30,6 @@ const (
 	statusUsage   = 2
 )
 
-const usage = `usage: faro <command>
-  task list [--state S] [--limit N] [--before-seq N]
-  task show ID
-  task create          (the task spec as JSON on standard input)
-  task submit SPEC.json|-
-  gate answer GATE-ID OPTION [--reason TEXT]
-  stage-run show ID
-  queue
-  events [--since N] [--task ID] [--limit N]
-  insights cost|time|failure_rate --from T --to T
-  health
-`
-
 // Env is what a run needs from its surroundings.
 type Env struct {
 	Stdin          io.Reader
@@ -51,6 +38,10 @@ type Env struct {
 	Base, Token string
 	// Transport carries the request; nil means the default transport.
 	Transport http.RoundTripper
+	// Usage is printed, after a diagnostic, on a usage error: the caller's own
+	// command table rendered the same way as its top-level help, so a client
+	// syntax error never drifts from what the binary otherwise advertises.
+	Usage string
 }
 
 // request is one call and the schema its answer must decode as. A request with
@@ -80,7 +71,7 @@ func Run(ctx context.Context, args []string, env Env) int {
 	if err != nil {
 		var u errUsage
 		if errors.As(err, &u) {
-			_, _ = fmt.Fprintf(env.Stderr, "faro: %s\n%s", u.msg, usage)
+			_, _ = fmt.Fprintf(env.Stderr, "faro: %s\n%s", u.msg, env.Usage)
 			return statusUsage
 		}
 		_, _ = fmt.Fprintf(env.Stderr, "faro: %v\n", err)

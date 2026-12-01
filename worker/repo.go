@@ -549,10 +549,10 @@ func (w *Worker) reconcilePins(ctx context.Context) {
 
 // fetch updates one ref of the repo's clone from its declared remote, fetched
 // directly by URL rather than through whatever "origin" the clone's own git
-// config names (ADR 0031, AC-1): the clone's existing refs and origin stay as
-// they were. Fetches of one clone take turns, as two that move one ref can
-// fail each other; the wait for a turn does not count against the fetch's
-// time limit.
+// config names (ADR 0031): the clone's existing refs and origin stay as they
+// were. Fetches of one clone take turns, as two that move one ref can fail
+// each other; the wait for a turn does not count against the fetch's time
+// limit.
 func (w *Worker) fetch(ctx context.Context, repo contract.JobReposElem, remote, refspec string) error {
 	unlock, err := w.fetchTurn(repo.ClonePath).lock(ctx)
 	if err != nil {
@@ -576,10 +576,12 @@ func (w *Worker) fetch(ctx context.Context, repo contract.JobReposElem, remote, 
 }
 
 // ensureClone creates repo's configured clone from its declared remote when
-// Prepare finds nothing at its path yet (ADR 0031, AC-2). The clone is staged
-// under a run-unique name and moved into place only once complete, so a crash
+// Prepare finds nothing at its path yet. The clone is staged under a
+// run-unique name and moved into place only once complete, so a crash
 // mid-clone never leaves a half-made directory at the configured path, and a
-// retried Prepare that finds one already there clones nothing again.
+// retried Prepare that finds one already there clones nothing again. The
+// remote operation shares its time budget and timeout classification with a
+// fetch: a clone that outlives it is removed and reported as such.
 func (w *Worker) ensureClone(ctx context.Context, repo contract.JobReposElem, remote string) error {
 	clone := string(repo.ClonePath)
 	unlock, err := w.fetchTurn(repo.ClonePath).lock(ctx)
@@ -602,9 +604,18 @@ func (w *Worker) ensureClone(ctx context.Context, repo contract.JobReposElem, re
 		return fmt.Errorf("worker: repo %s: %w", repo.RepoID, err)
 	}
 	staging := clone + "-staging-" + hex.EncodeToString(suffix)
-	if _, err := runGitWithHelper(ctx, w.deps.GitTimeout, parent, w.deps.GitCredentialHelper,
+	limited := ctx
+	if w.deps.GitFetchTimeout > 0 {
+		var cancel context.CancelFunc
+		limited, cancel = context.WithTimeout(ctx, w.deps.GitFetchTimeout)
+		defer cancel()
+	}
+	if _, err := runGitWithHelper(limited, 0, parent, w.deps.GitCredentialHelper,
 		"clone", "--quiet", "--origin", "origin", "--branch", string(repo.MainBranch), "--", remote, staging); err != nil {
 		_ = os.RemoveAll(staging)
+		if ctx.Err() == nil && errors.Is(limited.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("%w: repo %s: %w", errFetchTimeout, repo.RepoID, err)
+		}
 		return fmt.Errorf("worker: repo %s: %w", repo.RepoID, err)
 	}
 	if err := os.Rename(staging, clone); err != nil {
@@ -643,10 +654,10 @@ func runGit(ctx context.Context, timeout time.Duration, dir string, args ...stri
 }
 
 // runGitWithHelper is runGit with one addition: a non-empty helper becomes
-// git's only configured credential helper for this call alone (ADR 0031,
-// AC-1), explicit and never combined with any other. Every other call keeps
-// none, so a local operation that carries no credential helper of its own
-// never gains one by inheriting a prior call's configuration.
+// git's only configured credential helper for this call alone (ADR 0031),
+// explicit and never combined with any other. Every other call keeps none,
+// so a local operation that carries no credential helper of its own never
+// gains one by inheriting a prior call's configuration.
 func runGitWithHelper(ctx context.Context, timeout time.Duration, dir, helper string, args ...string) ([]byte, error) {
 	if timeout > 0 {
 		var cancel context.CancelFunc
