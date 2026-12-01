@@ -42,8 +42,8 @@ func (r *Runner) Run(ctx context.Context, in worker.Invocation) (worker.Invocati
 	if err != nil {
 		return worker.InvocationResult{}, fmt.Errorf("claude: %w: %w", worker.ErrRefused, err)
 	}
-	transcript := transcriptPath(plan.Home, plan.Workspace, plan.Session)
-	before := fileSize(transcript)
+	transcript := claudecli.TranscriptPath(plan.Home, plan.Workspace, plan.Session)
+	before := claudecli.FileSize(transcript)
 
 	// A stream without a destination of the invocation is returned whole.
 	var stdout, stderr bytes.Buffer
@@ -83,7 +83,7 @@ func (r *Runner) Run(ctx context.Context, in worker.Invocation) (worker.Invocati
 	if read.Confirmed() {
 		session := plan.Session
 		out.SessionID = &session
-		out.Transcript = transcriptRef(plan.Home, transcript, before)
+		out.Transcript = claudecli.TranscriptRef(plan.Home, transcript, before)
 	}
 	var total string
 	out.Usage, total = read.Accounting()

@@ -5,19 +5,28 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
+	"time"
 
+	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/internal/claudecli"
 	"github.com/Shiftuia/faro/worker"
 )
 
 const turnBinary = "claude"
 
+// loopbackProxy is the HTTPS_PROXY every container turn is given explicitly:
+// the image's own bridge from this loopback address to the trusted model
+// proxy's mounted Unix socket (step 10b AC-2).
+const loopbackProxy = "http://127.0.0.1:8080"
+
 // runTurn runs one CLI turn of job inside name, through podman exec, reading
 // the Claude CLI's stream-json protocol through internal/claudecli, the same
 // shared reader, watchdogs and cost accounting adapters/claude applies on the
-// host (ADR 0025).
+// host (ADR 0025). A plan refusal precedes every container side effect
+// (INV-3); the caller verifies this before the container is ever touched.
 func (r *Runtime) runTurn(ctx context.Context, name string, in worker.Invocation) (worker.InvocationResult, error) {
 	plan, err := claudecli.Plan(in)
 	if err != nil {
@@ -31,6 +40,8 @@ func (r *Runtime) runTurn(ctx context.Context, name string, in worker.Invocation
 	if keepErr == nil {
 		keepErr = &stderrBuf
 	}
+	transcript := claudecli.TranscriptPath(plan.Home, plan.Workspace, plan.Session)
+	before := claudecli.FileSize(transcript)
 	events := claudecli.NewStream(plan.Session, keepOut)
 	args := []string{"exec", "--interactive", "--workdir", plan.Workspace}
 	for _, kv := range containerEnv(plan.Env) {
@@ -44,6 +55,12 @@ func (r *Runtime) runTurn(ctx context.Context, name string, in worker.Invocation
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = plan.Limits.ExitGrace
 	fired, err := claudecli.Supervise(ctx, cmd, events, plan.Limits)
+	if fired != "" || ctx.Err() != nil {
+		// The local exec client is reaped either way; what it started inside the
+		// container is not. Nothing may reuse or recreate this run's container
+		// once an interruption could not confirm that work had stopped (K-87).
+		r.endContainer(name, in.Job.StageRunID)
+	}
 	if err != nil {
 		return worker.InvocationResult{}, fmt.Errorf("adapters/podman: %w", err)
 	}
@@ -62,6 +79,7 @@ func (r *Runtime) runTurn(ctx context.Context, name string, in worker.Invocation
 	if read.Confirmed() {
 		session := plan.Session
 		out.SessionID = &session
+		out.Transcript = claudecli.TranscriptRef(plan.Home, transcript, before)
 	}
 	var total string
 	out.Usage, total = read.Accounting()
@@ -70,15 +88,33 @@ func (r *Runtime) runTurn(ctx context.Context, name string, in worker.Invocation
 }
 
 // containerEnv is the turn's environment inside the container: the shared
-// protocol's own list, with TMPDIR replaced by the container's bounded
-// tmpfs, never the host temp directory the payload's own TMPDIR names.
+// protocol's own entries, but never one of its RuntimeEnv names, which the
+// host runner fills from the payload's own environment (claudecli.Plan):
+// that choice is the image's alone inside a container, never the daemon
+// host's (K-90). TMPDIR is the container's bounded tmpfs, and HTTPS_PROXY the
+// image's own loopback bridge to the trusted model proxy, both explicit and
+// never left to inheritance.
 func containerEnv(planEnv []string) []string {
-	out := make([]string, 0, len(planEnv)+1)
+	out := make([]string, 0, len(planEnv)+2)
 	for _, kv := range planEnv {
-		if name, _, ok := strings.Cut(kv, "="); ok && name == "TMPDIR" {
+		if name, _, ok := strings.Cut(kv, "="); ok && slices.Contains(claudecli.RuntimeEnv, name) {
 			continue
 		}
 		out = append(out, kv)
 	}
-	return append(out, "TMPDIR=/tmp")
+	return append(out, "TMPDIR=/tmp", "HTTPS_PROXY="+loopbackProxy)
+}
+
+// endContainer force-removes name and marks run's container unusable for any
+// further turn: an interruption that could not confirm the in-container
+// process had stopped must not let a repair, or any later call, reuse or
+// recreate it beside it (K-87).
+func (r *Runtime) endContainer(name string, run contract.UUID) {
+	r.mu.Lock()
+	delete(r.containers, run)
+	r.ended[run] = true
+	r.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, _ = r.podman(ctx, "rm", "-f", "--ignore", name)
 }
