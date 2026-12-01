@@ -3,7 +3,9 @@ package podman
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/Shiftuia/faro/contract"
 )
@@ -22,6 +24,9 @@ import (
 // aborts the sweep at once, before removing a container whose ownership it
 // could not verify (INV-3).
 func (r *Runtime) Sweep(ctx context.Context, owned func(context.Context, contract.UUID) (bool, error)) error {
+	if !isUUID(string(r.settings.DeploymentID)) {
+		return errors.New("adapters/podman: sweep: no deployment id configured")
+	}
 	out, err := r.podman(ctx, "ps", "--all", "--format", "json")
 	if err != nil {
 		return fmt.Errorf("adapters/podman: sweep: %w", err)
@@ -93,9 +98,10 @@ func (r *Runtime) verifiedLabels(ctx context.Context, target string) (id, run, d
 	return inspected[0].ID, run, labels["faro.deployment"], valid, nil
 }
 
-// isUUID checks the canonical lowercase 8-4-4-4-12 UUID format without regex
-// (INV-2): a label is data faro itself wrote, so its shape, not its version,
-// is what a forged or truncated one would get wrong.
+// isUUID checks the canonical lowercase UUIDv7 format without regex (INV-2):
+// a label is data faro itself wrote, and every id faro generates is a
+// UUIDv7 (AGENTS.md "Ids"), so its version and variant nibbles, not only its
+// shape, are what a forged or truncated one would get wrong.
 func isUUID(s string) bool {
 	if len(s) != 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' {
 		return false
@@ -109,5 +115,5 @@ func isUUID(s string) bool {
 			return false
 		}
 	}
-	return true
+	return s[14] == '7' && strings.ContainsRune("89ab", rune(s[19]))
 }

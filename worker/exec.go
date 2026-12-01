@@ -170,6 +170,11 @@ func (w *Worker) turns(
 				return err
 			case record.Kind == contract.InvocationKindRepair || record.SessionID == nil:
 				result, cause = nil, invalidOutput(output, got.ExitCode, broken)
+			case got.Watchdog != "":
+				// A fired watchdog already closed this run's container (K-87): no
+				// later call may reuse or recreate it, so a repair here could only
+				// fail; this turn is the run's last.
+				result, cause = nil, invalidOutput(output, got.ExitCode, broken)
 			case closed:
 				// A run being stopped starts no CLI: this turn is its last, as it is.
 			case left <= 0:

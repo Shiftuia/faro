@@ -48,7 +48,7 @@ func observeUnit(ctx context.Context, obj dbus.BusObject) (worker.Unit, error) {
 			out.ExitCode = &c
 		}
 		if result, err := getStringProperty(ctx, obj, serviceIface, "Result"); err == nil {
-			out.TimedOut = result == "exceed-runtime-max" || result == "watchdog"
+			out.TimedOut = result == "exceed-runtime-max" || result == "watchdog" || result == "timeout"
 		}
 	}
 	return out, nil

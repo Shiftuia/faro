@@ -35,6 +35,10 @@ type Systemd struct {
 	// the daemon and deployment IDs (step 10b AC-3). Never left to
 	// inheritance.
 	Env map[string]string
+	// Timeout bounds every D-Bus call this port makes, under whatever
+	// deadline its caller's context already carries (timeouts.systemd_s).
+	// Zero leaves a call bound by the caller's context alone.
+	Timeout time.Duration
 
 	mu   sync.Mutex
 	conn *dbus.Conn
@@ -42,17 +46,28 @@ type Systemd struct {
 
 var _ worker.Systemd = (*Systemd)(nil)
 
-// New returns the port over env, merged into every unit it starts. It dials
-// no bus until first used.
-func New(env map[string]string) *Systemd {
-	return &Systemd{Env: env}
+// New returns the port over env, merged into every unit it starts, and
+// timeout, bounding every D-Bus call. It dials no bus until first used.
+func New(env map[string]string, timeout time.Duration) *Systemd {
+	return &Systemd{Env: env, Timeout: timeout}
 }
 
-// bus dials the session bus on first use and keeps the connection after.
+// bound derives a context from ctx, bounded by s.Timeout when positive, and
+// its cancel func, which every call must defer.
+func (s *Systemd) bound(ctx context.Context) (context.Context, context.CancelFunc) {
+	if s.Timeout <= 0 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, s.Timeout)
+}
+
+// bus dials the session bus on first use, keeping the connection while it
+// stays open, and redials once it is found closed: a replacement user bus
+// after a restart is reached the same way the first one was.
 func (s *Systemd) bus() (*dbus.Conn, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.conn != nil {
+	if s.conn != nil && s.conn.Connected() {
 		return s.conn, nil
 	}
 	conn, err := dbus.ConnectSessionBus()
@@ -106,12 +121,15 @@ func (s *Systemd) StartTransientUnit(ctx context.Context, spec worker.UnitSpec) 
 	if err != nil {
 		return err
 	}
+	ctx, cancel := s.bound(ctx)
+	defer cancel()
 	properties := []property{
 		{"Description", dbus.MakeVariant("faro agent run " + spec.Name)},
-		// The unit is removed from systemd's own bookkeeping once it is over:
-		// faro's own state is authoritative, and GetUnit of an absent one is no
-		// error (worker.UnitAbsent).
-		{"CollectMode", dbus.MakeVariant("inactive-or-failed")},
+		// Only an inactive unit is collected: a failed one stays queryable by
+		// GetUnit until something else removes it, so its own exit evidence
+		// (Result, ExecMainStatus) is never lost to garbage collection before
+		// the worker has read it.
+		{"CollectMode", dbus.MakeVariant("inactive")},
 		{"ExecStart", dbus.MakeVariant([]execStartEntry{{
 			Path: spec.Launch.Argv[0], Argv: spec.Launch.Argv, IgnoreFailure: false,
 		}})},
@@ -167,6 +185,8 @@ func (s *Systemd) ListJobs(ctx context.Context) ([]worker.UnitJob, error) {
 	if err != nil {
 		return nil, err
 	}
+	ctx, cancel := s.bound(ctx)
+	defer cancel()
 	var jobs []listedJob
 	if err := manager.CallWithContext(ctx, managerIface+".ListJobs", 0).Store(&jobs); err != nil {
 		return nil, fmt.Errorf("adapters/systemd: list jobs: %w", err)
@@ -185,6 +205,8 @@ func (s *Systemd) GetUnit(ctx context.Context, name string) (worker.Unit, error)
 	if err != nil {
 		return worker.Unit{}, err
 	}
+	ctx, cancel := s.bound(ctx)
+	defer cancel()
 	var unitPath dbus.ObjectPath
 	call := manager.CallWithContext(ctx, managerIface+".GetUnit", 0, name)
 	if absent(call.Err) {
@@ -211,6 +233,8 @@ func (s *Systemd) CancelJob(ctx context.Context, id int) error {
 	if err != nil {
 		return err
 	}
+	ctx, cancel := s.bound(ctx)
+	defer cancel()
 	call := manager.CallWithContext(ctx, managerIface+".CancelJob", 0, uint32(id))
 	if absent(call.Err) {
 		return nil
@@ -228,6 +252,8 @@ func (s *Systemd) StopUnit(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	ctx, cancel := s.bound(ctx)
+	defer cancel()
 	var job dbus.ObjectPath
 	call := manager.CallWithContext(ctx, managerIface+".StopUnit", 0, name, "replace")
 	if absent(call.Err) {

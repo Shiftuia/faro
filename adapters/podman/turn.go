@@ -59,7 +59,12 @@ func (r *Runtime) runTurn(ctx context.Context, name string, in worker.Invocation
 		// The local exec client is reaped either way; what it started inside the
 		// container is not. Nothing may reuse or recreate this run's container
 		// once an interruption could not confirm that work had stopped (K-87).
-		r.endContainer(name, in.Job.StageRunID)
+		// A removal failure here means that confirmation never came, and must
+		// surface rather than be swallowed: it is the one evidence that the
+		// in-container process might still be running.
+		if teardownErr := r.endContainer(name, in.Job.StageRunID); teardownErr != nil && err == nil {
+			err = fmt.Errorf("remove container after interruption: %w", teardownErr)
+		}
 	}
 	if err != nil {
 		return worker.InvocationResult{}, fmt.Errorf("adapters/podman: %w", err)
@@ -108,13 +113,16 @@ func containerEnv(planEnv []string) []string {
 // endContainer force-removes name and marks run's container unusable for any
 // further turn: an interruption that could not confirm the in-container
 // process had stopped must not let a repair, or any later call, reuse or
-// recreate it beside it (K-87).
-func (r *Runtime) endContainer(name string, run contract.UUID) {
+// recreate it beside it (K-87). Its removal failure is returned rather than
+// swallowed: a caller that cannot confirm the container is gone must not
+// treat the interruption as cleanly closed.
+func (r *Runtime) endContainer(name string, run contract.UUID) error {
 	r.mu.Lock()
 	delete(r.containers, run)
 	r.ended[run] = true
 	r.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_, _ = r.podman(ctx, "rm", "-f", "--ignore", name)
+	_, err := r.podman(ctx, "rm", "-f", "--ignore", name)
+	return err
 }
