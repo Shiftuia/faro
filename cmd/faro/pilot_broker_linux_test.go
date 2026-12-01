@@ -3,8 +3,10 @@
 package main
 
 import (
+	"database/sql"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ const (
 	pilotBrokerHead = 73
 	foreignLease    = "0193a5d0-0001-7000-8000-00000000fa31"
 	foreignSession  = "0193a5d0-0001-7000-8000-00000000fa32"
+	foreignSlice    = "res-work-L0193a5d000017000800000000000fa31.slice"
 )
 
 type pilotBrokerEvent map[string]any
@@ -25,11 +28,7 @@ type pilotBrokerEvent map[string]any
 // from the writer checks the cursor, imports and notifications after the last frame.
 func TestPilotBrokerStartsAtHeadAndFiltersEvents(t *testing.T) {
 	f := newServeFixture(t)
-	f.changePilotConfig(t, func(cfg map[string]any) {
-		cfg["notify"].(map[string]any)["discord"] = map[string]any{
-			"webhook_url_file": f.path("unused-webhook"), "default_target": "fixture",
-		}
-	})
+	f.enablePilotBrokerNotifications(t)
 	var history []pilotBrokerEvent
 	for seq := 1; seq <= pilotBrokerHead; seq++ {
 		history = append(history, pilotThrottle(seq, foreignLease, foreignSession))
@@ -43,8 +42,13 @@ func TestPilotBrokerStartsAtHeadAndFiltersEvents(t *testing.T) {
 		pilotGPUEvent(75),
 		pilotThrottle(76, testHostresLease, testHostresSession),
 		pilotStall(77),
-		pilotThrottle(78, foreignLease, foreignSession),
+		pilotEnforcement(78, "set_property", foreignSlice),
+		pilotEnforcement(79, "set_property", testSlice),
+		pilotEnforcement(80, "start_unit", foreignSlice),
+		pilotEnforcement(81, "stop_unit", foreignSlice),
+		pilotEnforcement(82, "read_cgroup", foreignSlice),
 	}
+	last := afterHead[len(afterHead)-1]["seq"].(int)
 	first := make(chan int, 1)
 	resumed := make(chan int, 1)
 	releaseFrames := make(chan struct{})
@@ -54,7 +58,7 @@ func TestPilotBrokerStartsAtHeadAndFiltersEvents(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 		controller := http.NewResponseController(w)
 		_ = controller.Flush()
-		if since >= 78 {
+		if since >= last {
 			select {
 			case resumed <- since:
 			default:
@@ -137,32 +141,143 @@ func TestPilotBrokerStartsAtHeadAndFiltersEvents(t *testing.T) {
 	close(releaseFrames)
 	select {
 	case since := <-resumed:
-		if since != 78 {
-			t.Errorf("reconnect cursor = %d, want last observed frame 78", since)
+		if since != last {
+			t.Errorf("reconnect cursor = %d, want last observed frame %d", since, last)
 		}
 	case <-time.After(8 * time.Second):
 		t.Fatalf("Faro did not commit and resume through the final ignored event: %s", readOptional(f.path("faro.log")))
 	}
-	var got []int
-	rows, err := db.QueryContext(t.Context(), `SELECT json_extract(payload_json,'$.event.seq') FROM events
+	pilotCheckBrokerImports(t, db, []int{76, 77, 79})
+}
+
+// AC-4 exercises the production reconnect after the broker stream drops while
+// Faro holds a lease. The resumed stream only delivers the warning after a
+// separate reader observes the run's committed settlement and Faro restarts.
+func TestPilotBrokerReconnectImportsSettledLease(t *testing.T) {
+	f := newServeFixture(t)
+	f.enablePilotBrokerNotifications(t)
+	initial := make(chan struct{}, 1)
+	disconnect := make(chan struct{})
+	resume := make(chan struct{}, 1)
+	replay := make(chan struct{})
+	committed := make(chan struct{}, 1)
+	stream := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_ = http.NewResponseController(w).Flush()
+		switch r.URL.Query().Get("since") {
+		case "73":
+			pilotSignal(initial)
+			select {
+			case <-disconnect:
+				pilotWriteEvent(t, w, pilotGPUEvent(74))
+			case <-r.Context().Done():
+			}
+		case "74":
+			pilotSignal(resume)
+			select {
+			case <-replay:
+				pilotWriteEvent(t, w, pilotThrottle(75, testHostresLease, testHostresSession))
+				pilotWriteEvent(t, w, pilotEnforcement(76, "set_property", testSlice))
+				pilotWriteEvent(t, w, pilotThrottle(77, foreignLease, foreignSession))
+			case <-r.Context().Done():
+			}
+		case "77":
+			pilotSignal(committed)
+			<-r.Context().Done()
+		default:
+			t.Errorf("unexpected reconnect cursor %q", r.URL.Query().Get("since"))
+		}
+	}
+	held := make(chan struct{}, 1)
+	finish := make(chan struct{}, 1)
+	defer pilotSignal(finish)
+	client, bin, stop := startPilotResearchWithFeed(t, f, ptr(pilotBrokerHead), stream, func(manager *fakeUserManager, _ string) {
+		start := manager.start
+		manager.start = func(name string, props map[string]dbus.Variant) *dbus.Error {
+			pilotSignal(held)
+			<-finish
+			return start(name, props)
+		}
+	})
+	pilotAwaitBrokerStep(t, initial, "initial stream")
+	task := pilotSubmit(t, client)
+	pilotAwaitBrokerStep(t, held, "held Faro lease")
+	close(disconnect)
+	pilotAwaitBrokerStep(t, resume, "reconnect from committed cursor")
+	pilotSignal(finish)
+	pilotSucceededWorkspace(t, f, client, task)
+
+	db, err := store.OpenReader(t.Context(), f.path("data/faro.db"))
+	round2Must(t, err)
+	t.Cleanup(func() { round2Must(t, db.Close()) })
+	round2Poll(t, "committed settlement of Faro's lease", func() bool {
+		var settled bool
+		err := db.QueryRowContext(t.Context(), `SELECT broker_settled FROM stage_runs
+			WHERE task_id=? AND attempt=1 AND stage='execute' AND broker_ref IS NOT NULL`, task).Scan(&settled)
+		return err == nil && settled
+	})
+	stop()
+	f.start(t, bin)
+	pilotAwaitBrokerStep(t, resume, "fresh daemon to resume the same cursor")
+	close(replay)
+	pilotAwaitBrokerStep(t, committed, "durable cursor beyond delayed warnings")
+	pilotCheckBrokerImports(t, db, []int{75, 76})
+}
+
+func (f serveFixture) enablePilotBrokerNotifications(t *testing.T) {
+	t.Helper()
+	f.changePilotConfig(t, func(cfg map[string]any) {
+		cfg["notify"].(map[string]any)["discord"] = map[string]any{
+			"webhook_url_file": f.path("unused-webhook"), "default_target": "fixture",
+		}
+	})
+}
+
+func pilotSignal(signal chan<- struct{}) {
+	select {
+	case signal <- struct{}{}:
+	default:
+	}
+}
+
+func pilotAwaitBrokerStep(t *testing.T, signal <-chan struct{}, step string) {
+	t.Helper()
+	select {
+	case <-signal:
+	case <-time.After(8 * time.Second):
+		t.Fatalf("timed out waiting for %s", step)
+	}
+}
+
+func pilotCheckBrokerImports(t *testing.T, db *sql.DB, want []int) {
+	t.Helper()
+	got := pilotBrokerSequences(t, db, `SELECT json_extract(payload_json,'$.event.seq') FROM events
 		WHERE kind='broker.event_imported' ORDER BY seq`)
+	if !slices.Equal(got, want) {
+		t.Errorf("imported broker sequences = %v, want %v", got, want)
+	}
+	got = pilotBrokerSequences(t, db, `SELECT json_extract(e.payload_json,'$.event.seq') FROM outbox o
+		JOIN events e ON e.id=o.caused_by_event WHERE e.kind='broker.event_imported'
+		AND o.kind='send_notification' ORDER BY e.seq`)
+	if !slices.Equal(got, want) {
+		t.Errorf("broker notification sequences = %v, want %v", got, want)
+	}
+}
+
+func pilotBrokerSequences(t *testing.T, db *sql.DB, query string) []int {
+	t.Helper()
+	rows, err := db.QueryContext(t.Context(), query)
 	round2Must(t, err)
 	defer func() { round2Must(t, rows.Close()) }()
+	var got []int
 	for rows.Next() {
 		var seq int
 		round2Must(t, rows.Scan(&seq))
 		got = append(got, seq)
 	}
 	round2Must(t, rows.Err())
-	if len(got) != 2 || got[0] != 76 || got[1] != 77 {
-		t.Errorf("imported broker sequences = %v, want only Faro's lease warning and host health [76 77]", got)
-	}
-	var notifications int
-	round2Must(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM outbox o JOIN events e ON e.id=o.caused_by_event
-		WHERE e.kind='broker.event_imported' AND o.kind='send_notification'`).Scan(&notifications))
-	if notifications != 2 {
-		t.Errorf("broker notification commands = %d, want 2", notifications)
-	}
+	return got
 }
 
 func pilotWriteEvent(t *testing.T, w http.ResponseWriter, event pilotBrokerEvent) bool {
@@ -196,4 +311,10 @@ func pilotGPUEvent(seq int) pilotBrokerEvent {
 
 func pilotStall(seq int) pilotBrokerEvent {
 	return pilotEvent(seq, "writer_stall", "warning", map[string]any{"stall_ms": 1700, "sessions_extended": 1})
+}
+
+func pilotEnforcement(seq int, operation, unit string) pilotBrokerEvent {
+	return pilotEvent(seq, "enforcement_error", "alert", map[string]any{
+		"operation": operation, "unit": unit, "dbus_error": "org.freedesktop.DBus.Error.Failed",
+	})
 }

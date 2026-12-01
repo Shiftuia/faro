@@ -2,6 +2,7 @@ package daemon_test
 
 import (
 	"context"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -33,52 +34,18 @@ func TestPilotCLIHelpDoesNotStartDaemon(t *testing.T) {
 // AC-6 walks the production command table, including preexisting commands, and
 // compares its entries against the help printed by the shipped binary.
 func TestPilotCLIHelpFromCommandTable(t *testing.T) {
-	files, err := filepath.Glob("../../cmd/faro/*.go")
-	must(t, err)
-	fs := token.NewFileSet()
-	var names []string
-	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
-		}
-		parsed, err := parser.ParseFile(fs, file, nil, 0)
-		must(t, err)
-		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if ok && fn.Recv == nil && fn.Name.Name == "commandTable" {
-				ast.Inspect(fn.Body, func(n ast.Node) bool {
-					entry, ok := n.(*ast.KeyValueExpr)
-					if !ok {
-						return true
-					}
-					key, ok := entry.Key.(*ast.Ident)
-					if !ok || key.Name != "name" {
-						return true
-					}
-					value, ok := entry.Value.(*ast.BasicLit)
-					if !ok || value.Kind != token.STRING {
-						t.Error("commandTable names must be literal strings")
-						return true
-					}
-					name, err := strconv.Unquote(value.Value)
-					must(t, err)
-					names = append(names, name)
-					return true
-				})
-			}
-		}
-	}
-	if len(names) == 0 {
+	table, _, _ := pilotCommandTable(t)
+	if len(table) == 0 {
 		t.Fatal("production dispatch has no enumerable commandTable")
 	}
-	for _, name := range []string{"serve", "worker exec", "task submit", "task show", "task list", "gate answer",
+	for _, name := range []string{"serve", "worker exec", "task create", "task submit", "task show", "task list", "gate answer",
 		"stage-run show", "queue", "events", "insights", "health"} {
-		if !slices.Contains(names, name) {
+		if !slices.Contains(table, name) {
 			t.Errorf("commandTable omits %q", name)
 		}
 	}
 	help := pilotHelp(t, "help")
-	for _, name := range names {
+	for _, name := range table {
 		if !slices.ContainsFunc(strings.Split(help, "\n"), func(line string) bool {
 			line = strings.TrimSpace(line)
 			line = strings.TrimPrefix(line, "faro ")
@@ -87,6 +54,102 @@ func TestPilotCLIHelpFromCommandTable(t *testing.T) {
 			t.Errorf("help omitted the command table entry %q", name)
 		}
 	}
+}
+
+// AC-6 changes the production table in a build overlay. Top-level help and
+// client syntax errors must both reflect the same change through the binary.
+func TestPilotCLIUsageFromCommandTable(t *testing.T) {
+	_, source, synopsis := pilotCommandTable(t)
+	raw, err := os.ReadFile(source)
+	must(t, err)
+	const probe = "<command-table-fixture>"
+	mutated := string(raw[:synopsis[0]]) + strconv.Quote(probe) + string(raw[synopsis[1]:])
+	dir := t.TempDir()
+	backing, overlay, bin := filepath.Join(dir, "commands.go"), filepath.Join(dir, "overlay.json"), filepath.Join(dir, "faro")
+	put(t, backing, []byte(mutated))
+	put(t, overlay, jsonBytes(t, struct{ Replace map[string]string }{map[string]string{source: backing}}))
+	must(t, buildFaro(bin, "-overlay", overlay))
+
+	f := newFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), exitDeadline)
+	defer cancel()
+	help, err := command(ctx, bin, f, nil, "help").Output()
+	must(t, err)
+	if !strings.Contains(string(help), "task submit "+probe+"\n") {
+		t.Fatalf("help ignored the changed command table synopsis:\n%s", help)
+	}
+	for _, args := range [][]string{{"task", "submit"}, {"gate", "answer"}, {"task", "list", "--limit", "bad"}} {
+		var stderr strings.Builder
+		cmd := command(ctx, bin, f, nil, args...)
+		cmd.Stderr = &stderr
+		stdout, err := cmd.Output()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 2 || len(stdout) != 0 {
+			t.Errorf("faro %v should exit with a usage error on stderr: %v\n%s%s", args, err, stdout, stderr.String())
+		}
+		if !strings.HasSuffix(stderr.String(), string(help)) || stderr.Len() == len(help) {
+			t.Errorf("faro %v should print a diagnostic followed by help from the command table:\n%s", args, stderr.String())
+		}
+	}
+}
+
+func pilotCommandTable(t *testing.T) (names []string, source string, submitSynopsis [2]int) {
+	t.Helper()
+	files, err := filepath.Glob("../../cmd/faro/*.go")
+	must(t, err)
+	fs := token.NewFileSet()
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		parsed, err := parser.ParseFile(fs, file, nil, 0)
+		must(t, err)
+		for _, decl := range parsed.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv != nil || fn.Name.Name != "commandTable" {
+				continue
+			}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				entry, ok := n.(*ast.CompositeLit)
+				if !ok {
+					return true
+				}
+				name, args := pilotCommandField(entry, "name"), pilotCommandField(entry, "args")
+				if name == nil {
+					return true
+				}
+				commandName, err := strconv.Unquote(name.Value)
+				must(t, err)
+				names = append(names, commandName)
+				if commandName == "task submit" && args != nil {
+					source, err = filepath.Abs(file)
+					must(t, err)
+					submitSynopsis = [2]int{fs.Position(args.Pos()).Offset, fs.Position(args.End()).Offset}
+				}
+				return false
+			})
+		}
+	}
+	if source == "" {
+		t.Fatal("commandTable must define a task submit synopsis")
+	}
+	return names, source, submitSynopsis
+}
+
+func pilotCommandField(entry *ast.CompositeLit, field string) *ast.BasicLit {
+	for _, elt := range entry.Elts {
+		pair, ok := elt.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		key, ok := pair.Key.(*ast.Ident)
+		if ok && key.Name == field {
+			if value, ok := pair.Value.(*ast.BasicLit); ok && value.Kind == token.STRING {
+				return value
+			}
+		}
+	}
+	return nil
 }
 
 func pilotHelp(t *testing.T, args ...string) string {

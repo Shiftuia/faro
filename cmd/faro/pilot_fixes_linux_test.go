@@ -146,6 +146,100 @@ func TestPilotGitCreatesMissingClone(t *testing.T) {
 	}
 }
 
+// AC-2 gives first provisioning the same remote budget and failure
+// classification as a fetch, with the local Git budget distinct in each case.
+func TestPilotGitCloneUsesFetchDeadline(t *testing.T) {
+	t.Run("slow-clone-succeeds-past-local-budget", func(t *testing.T) {
+		f := pilotSlowGit(t, "clone", 1, 10)
+		client, _ := startPilotResearch(t, f, nil)
+		f.checkCheckout(t, pilotSucceededWorkspace(t, f, client, pilotSubmit(t, client)))
+		if _, err := os.Stat(f.path("slow-git-target")); err != nil {
+			t.Fatalf("Prepare bypassed the slow remote clone: %v", err)
+		}
+	})
+	t.Run("remote-deadline-classifies-and-cleans-up", func(t *testing.T) {
+		f := pilotSlowGit(t, "clone", 2, 1)
+		client, _ := startPilotResearch(t, f, func(manager *fakeUserManager, _ string) {
+			manager.start = func(string, map[string]dbus.Variant) *dbus.Error {
+				t.Error("Prepare reached systemd after the remote deadline")
+				return dbus.MakeFailedError(errors.New("fixture clone should have timed out"))
+			}
+		})
+		run := pilotFirstFinishedRun(t, client, pilotSubmit(t, client))
+		var class contract.FailureClass
+		if run.FailureClass != nil {
+			class = *run.FailureClass
+		}
+		if run.State != contract.StageRunStateFailed || class != contract.FailureClassGitFetchTimeout {
+			t.Errorf("first run state = %s, failure class = %q, want failed with git_fetch_timeout", run.State, class)
+		}
+		if _, err := os.Stat(f.path("slow-git-target")); err != nil {
+			t.Fatalf("Prepare did not attempt the blocked clone: %v", err)
+		}
+		if _, err := os.Lstat(f.path("repo")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("timed-out clone left a destination: %v", err)
+		}
+		destination := strings.TrimSpace(readOptional(f.path("slow-git-target")))
+		if _, err := os.Lstat(destination); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("timed-out clone left its partial checkout at %s: %v", destination, err)
+		}
+	})
+	t.Run("local-operation-keeps-local-budget", func(t *testing.T) {
+		f := pilotSlowGit(t, "show-ref", 1, 10)
+		client, _ := startPilotResearch(t, f, nil)
+		run := pilotFirstFinishedRun(t, client, pilotSubmit(t, client))
+		if _, err := os.Stat(f.path("slow-git-target")); err != nil {
+			t.Fatalf("Prepare did not attempt the blocked local pin lookup: %v", err)
+		}
+		if run.State != contract.StageRunStateFailed || run.FailureClass == nil ||
+			*run.FailureClass != contract.FailureClassSpawnError {
+			t.Errorf("the local pin lookup must time out as spawn_error under git_s: %s\n%s",
+				run.State, readOptional(f.path("faro.log")))
+		}
+	})
+}
+
+func pilotSlowGit(t *testing.T, verb string, gitSeconds, fetchSeconds int) serveFixture {
+	t.Helper()
+	f := newServeFixture(t)
+	if verb == "clone" {
+		round2Must(t, os.Rename(f.path("repo"), f.path("prior-clone")))
+	}
+	f.changePilotConfig(t, func(cfg map[string]any) {
+		timeouts := cfg["timeouts"].(map[string]any)
+		timeouts["git_s"], timeouts["git_fetch_s"] = gitSeconds, fetchSeconds
+	})
+	git, err := os.Readlink(f.path("bin/git"))
+	round2Must(t, err)
+	round2Must(t, os.Remove(f.path("bin/git")))
+	sleep, err := exec.LookPath("sleep")
+	round2Must(t, err)
+	mkdir, err := exec.LookPath("mkdir")
+	round2Must(t, err)
+	pilotExecutable(t, f.path("bin/git"), fmt.Sprintf(`#!/bin/sh
+root=${0%%/bin/git}
+for arg do
+  case "$arg" in
+    clone|show-ref) verb=$arg ;;
+    %q) remote=1 ;;
+  esac
+done
+if [ "$verb" = %q ] && {
+  { [ "$verb" = clone ] && [ "$remote" = 1 ]; } ||
+  { [ "$verb" = show-ref ] && [ "$PWD" = "$root/repo" ]; }
+}; then
+  printf '%%s\n' "$arg" > "$root/slow-git-target"
+  if [ "$verb" = clone ]; then %q -p -- "$arg" || exit 99; fi
+  %q 3 &
+  child=$!
+  trap 'kill "$child"; wait "$child"; exit 143' TERM
+  wait "$child" || exit 99
+fi
+exec %q "$@"
+`, f.path("remote"), verb, mkdir, sleep, git))
+	return f
+}
+
 // AC-3 inspects the shipped launcher's argv on the private user manager bus.
 // The unit manager does not share the daemon's PATH.
 func TestPilotSystemdExecStartUsesAbsolutePaths(t *testing.T) {
@@ -324,23 +418,29 @@ func pilotExecutable(t *testing.T, path, script string) {
 
 func startPilotResearch(t *testing.T, f serveFixture, setup func(*fakeUserManager, string)) (*http.Client, string) {
 	t.Helper()
+	client, bin, _ := startPilotResearchWithFeed(t, f, nil, nil, setup)
+	return client, bin
+}
+
+func startPilotResearchWithFeed(t *testing.T, f serveFixture, head *int, stream http.HandlerFunc, setup func(*fakeUserManager, string)) (*http.Client, string, func()) {
+	t.Helper()
 	bin := buildRound2Faro(t, f.root)
 	installRound2Podman(t, f.root)
 	round2Write(t, f.path("require-bridge"), nil)
-	startRound2Broker(t, f.path("hostres.sock"))
+	startRound2BrokerWithFeed(t, f.path("hostres.sock"), head, stream)
 	manager := &fakeUserManager{}
 	manager.start = f.launchUnit(t, manager, bin)
 	if setup != nil {
 		setup(manager, bin)
 	}
 	startFixtureBus(t, f.path("bus"), manager)
-	f.start(t, bin)
+	stop := f.start(t, bin)
 	client := round2Client(t, f.path("api/faro.sock"))
 	round2Poll(t, "pilot serve (log at "+f.path("faro.log")+")", func() bool {
 		status, _, err := round2Request(t.Context(), client, http.MethodGet, "/v1/health", nil)
 		return err == nil && status == http.StatusOK
 	})
-	return client, bin
+	return client, bin, stop
 }
 
 func pilotSubmit(t *testing.T, client *http.Client) contract.UUID {
@@ -386,15 +486,7 @@ func pilotRead[T any](t *testing.T, client *http.Client, endpoint string) T {
 
 func pilotSucceededWorkspace(t *testing.T, f serveFixture, client *http.Client, id contract.UUID) string {
 	t.Helper()
-	var run contract.StageRunRecord
-	round2Poll(t, "first pilot run to complete", func() bool {
-		task := pilotRead[contract.TaskDetail](t, client, "/v1/tasks/"+string(id))
-		if len(task.StageRuns) == 0 {
-			return false
-		}
-		run = task.StageRuns[0]
-		return run.State == contract.StageRunStateSucceeded || run.State == contract.StageRunStateFailed
-	})
+	run := pilotFirstFinishedRun(t, client, id)
 	if run.State != contract.StageRunStateSucceeded {
 		failure := "unknown"
 		if run.FailureClass != nil {
@@ -403,6 +495,22 @@ func pilotSucceededWorkspace(t *testing.T, f serveFixture, client *http.Client, 
 		t.Fatalf("production Prepare and run failed (%s):\n%s", failure, readOptional(f.path("faro.log")))
 	}
 	return f.path("ws/" + strings.ReplaceAll(string(run.ID), "-", ""))
+}
+
+func pilotFirstFinishedRun(t *testing.T, client *http.Client, id contract.UUID) contract.StageRunRecord {
+	t.Helper()
+	var run contract.StageRunRecord
+	round2Poll(t, "first pilot run to complete", func() bool {
+		task := pilotRead[contract.TaskDetail](t, client, "/v1/tasks/"+string(id))
+		for _, record := range task.StageRuns {
+			if record.Stage == "execute" && record.Attempt == 1 {
+				run = record
+				return run.State == contract.StageRunStateSucceeded || run.State == contract.StageRunStateFailed
+			}
+		}
+		return false
+	})
+	return run
 }
 
 func pilotDecision(t *testing.T, client *http.Client, id contract.UUID) contract.GateRecord {
