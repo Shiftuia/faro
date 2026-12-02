@@ -82,6 +82,10 @@ func (r *Runner) Run(ctx context.Context, in worker.Invocation) (worker.Invocati
 		Warnings:      read.Warnings(),
 		Watchdog:      fired,
 	}
+	if plan.SessionFallback {
+		fallback := contract.InvocationSessionFallbackSessionMissing
+		out.SessionFallback = &fallback
+	}
 	out.Result, out.Failure = read.Outcome(plan.Output, in.Job.StageRunID, fired, out.ExitCode, ctx.Err() != nil)
 	// The handle resumes a session only once the CLI has shown that it runs it.
 	if read.Confirmed() {

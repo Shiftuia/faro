@@ -1,10 +1,13 @@
 package step10_test
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -275,6 +278,9 @@ func fakeAgentTurn(root string, args []string) error {
 	}) {
 		return fmt.Errorf("agent turn did not target the live fixture container")
 	}
+	if err := fakeProxyProbe(root); err != nil {
+		return err
+	}
 	if _, err := os.Stat(filepath.Join(root, "mutation")); err == nil {
 		if err := fakeMutate(root); err != nil {
 			return err
@@ -396,4 +402,52 @@ func option(argv []string, key string) string {
 		}
 	}
 	return ""
+}
+
+// fakeProxyProbe stands in for the CLI inside the container reaching the model
+// API: when the test names a socket in proxy-probe, it sends one CONNECT per
+// line of proxy-probe-targets through that socket and records each answer's
+// status code, or "unreachable", in proxy-probe-results.
+func fakeProxyProbe(root string) error {
+	socket, err := os.ReadFile(filepath.Join(root, "proxy-probe"))
+	if os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	targets, err := os.ReadFile(filepath.Join(root, "proxy-probe-targets"))
+	if err != nil {
+		return err
+	}
+	var results strings.Builder
+	for target := range strings.FieldsSeq(string(targets)) {
+		results.WriteString(target + " " + connectStatus(string(socket), target) + "\n")
+	}
+	return os.WriteFile(filepath.Join(root, "proxy-probe-results"), []byte(results.String()), 0600)
+}
+
+func connectStatus(socket, target string) string {
+	// The socket's own path can exceed a Unix socket address; its open
+	// directory's /proc descriptor keeps the dialled address short.
+	dir, err := os.Open(filepath.Dir(socket))
+	if err != nil {
+		return "unreachable"
+	}
+	defer func() { _ = dir.Close() }()
+	address := fmt.Sprintf("/proc/self/fd/%d/%s", dir.Fd(), filepath.Base(socket))
+	conn, err := net.DialTimeout("unix", address, 3*time.Second)
+	if err != nil {
+		return "unreachable"
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, target); err != nil {
+		return "unreachable"
+	}
+	reply, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		return "unreachable"
+	}
+	_ = reply.Body.Close()
+	return strconv.Itoa(reply.StatusCode)
 }

@@ -27,9 +27,6 @@ var (
 	errCharged   = errors.New("engine: the run still holds or awaits capacity")
 )
 
-// daemonRestart is the error code of a run lost to a restart of the daemon.
-const daemonRestart = "daemon_restart"
-
 // runReport is a report of a stage run with the facts that decide it.
 type runReport struct {
 	ev  contract.EventRecord
@@ -208,9 +205,9 @@ func lossUnreported(record contract.StageRunRecord, ended contract.EventPayloadS
 }
 
 // classify chooses what an end records. A reported result that does not fit its
-// stage counts for nothing: the run's stop as it is now, or else the restart that
-// ends the run, decides instead. Without either the report stands, and the
-// aggregate records invalid output.
+// stage counts for nothing: the run's stop as it is now decides instead.
+// Without one the report stands, and the aggregate records invalid output,
+// whether or not the run was restarted (X-48).
 func classify(r runReport, ended contract.EventPayloadStageRunEnded) (contract.EventPayloadStageRunEnded, error) {
 	if ended.State != contract.TerminalStageRunStateSucceeded || ended.Result == nil {
 		return ended, nil
@@ -240,11 +237,10 @@ func classify(r runReport, ended contract.EventPayloadStageRunEnded) (contract.E
 		default:
 			return ended, errors.New("engine: unknown stop cause " + string(*cause))
 		}
-	case r.restarted:
-		fail(contract.FailureClassLost)
-		code := daemonRestart
-		out.Failure.ErrorCode = &code
 	default:
+		// X-48: a restarted run's own unfit result is no different from any
+		// other run's: the aggregate records invalid output, never a forced
+		// daemon_restart that would discard a result its own payload produced.
 		return ended, nil
 	}
 	return out, nil

@@ -33,6 +33,13 @@ func FileSize(path string) int64 {
 	return info.Size()
 }
 
+// hasTranscript reports a regular file at the session's own transcript path,
+// never a directory or anything else left in its place.
+func hasTranscript(home, workspace, session string) bool {
+	info, err := os.Lstat(TranscriptPath(home, workspace, session))
+	return err == nil && info.Mode().IsRegular()
+}
+
 // TranscriptRef points at the transcript as it is now, whole, with the bytes
 // added since it was before bytes long. It is nil when there is no regular
 // file that can be read beneath home, or one that shrank, whose offsets

@@ -248,10 +248,12 @@ func (h *handling) awaitsLoss(now view) bool {
 }
 
 // conclude decides how a run whose unit is over ended. A result that fits its
-// stage stands even if the run was being stopped. Without one, a run that a
-// restarted daemon ends is lost. Otherwise a capacity loss decides, then the
-// payload's typed failure, then a cancel, and last what the unit's evidence shows.
-// refused marks a wrapper that refused the reservation before the payload.
+// stage stands even if the run was being stopped. Without one, a restarted
+// run whose payload never entered is lost (X-48); one that did enter is
+// concluded by what it left, the same as any other run's. Otherwise a
+// capacity loss decides, then the payload's typed failure, then a cancel, and
+// last what the unit's evidence shows. refused marks a wrapper that refused
+// the reservation before the payload.
 func conclude(
 	proof evidence,
 	record contract.StageRunRecord,
@@ -287,7 +289,9 @@ func conclude(
 	switch {
 	case proof.result != nil && !proof.corrupt:
 		end.State, end.Result = contract.TerminalStageRunStateSucceeded, proof.result
-	case restarted:
+	case restarted && !proof.entered:
+		// X-48: daemon_restart marks only a run whose payload never entered. One
+		// that did is concluded the same way any other run's evidence would be.
 		fail(contract.FailureClassLost, run)
 		code := daemonRestart
 		end.Failure.ErrorCode = &code

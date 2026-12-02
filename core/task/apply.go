@@ -1149,7 +1149,10 @@ func actorAllowedForGate(actor contract.Actor, g *contract.GateRecord, opt contr
 	case contract.ActorKindHuman:
 		return slices.Contains(g.AllowedActors, contract.ActorName(actor.ID)), nil
 	case contract.ActorKindSystem:
-		if g.Deadline == nil || opt != g.DefaultOption || !isAutoApplicableDefault(g.Kind, g.Options, opt) {
+		// R-8: a failure gate waits for an allowed actor; whatever an older
+		// binary once stored as its deadline decides nothing here.
+		if g.Kind == contract.GateKindFailure ||
+			g.Deadline == nil || opt != g.DefaultOption || !isAutoApplicableDefault(g.Kind, g.Options, opt) {
 			return false, nil
 		}
 		dl, err := parseUTC(*g.Deadline)

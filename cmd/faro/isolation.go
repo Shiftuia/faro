@@ -17,10 +17,9 @@ import (
 // its own container, and passes, with the daemon and deployment IDs, to
 // every unit it starts.
 const (
-	agentImageEnv       = "FARO_AGENT_IMAGE"
-	modelProxySocketEnv = "FARO_MODEL_PROXY_SOCKET"
-	daemonInstanceEnv   = "FARO_DAEMON_INSTANCE_ID"
-	deploymentIDEnv     = "FARO_DEPLOYMENT_ID"
+	agentImageEnv     = "FARO_AGENT_IMAGE"
+	daemonInstanceEnv = "FARO_DAEMON_INSTANCE_ID"
+	deploymentIDEnv   = "FARO_DEPLOYMENT_ID"
 )
 
 // The environment variables every unit carries for a Deliverer adapter's own
@@ -40,22 +39,6 @@ func verifyAgentImage(image string) error {
 	_, digest, ok := strings.Cut(image, "@sha256:")
 	if !ok || len(digest) != 64 || !isLowerHex(digest) {
 		return fmt.Errorf("faro: %s must be pinned by digest: %s", agentImageEnv, image)
-	}
-	return nil
-}
-
-// verifyModelProxySocket refuses a socket path that cannot be found or is
-// not a socket.
-func verifyModelProxySocket(path string) error {
-	if path == "" {
-		return fmt.Errorf("faro: %s is required", modelProxySocketEnv)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return fmt.Errorf("faro: %s: %w", modelProxySocketEnv, err)
-	}
-	if info.Mode()&os.ModeSocket == 0 {
-		return fmt.Errorf("faro: %s is not a socket: %s", modelProxySocketEnv, path)
 	}
 	return nil
 }

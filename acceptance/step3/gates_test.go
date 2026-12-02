@@ -90,9 +90,9 @@ func TestGatesFollowGateKinds(t *testing.T) {
 			t.Fatalf("failure gate options %v default %s actors %v; want %v, %s, %v (x-faro-gate-kinds)",
 				optionMap(g.Options), g.DefaultOption, actorsOf(g), failure.options, failure.deflt, gateActorIDs(t, w.env.Config, "failure"))
 		}
-		want := parseTS(t, res.in.Event.Ts).Add(time.Duration(w.env.Config.Gates.DeadlineS.Failure) * time.Second)
-		if g.Deadline == nil || !parseTS(t, *g.Deadline).Equal(want) {
-			t.Fatalf("failure gate deadline %v, want ts + gates.deadline_s.failure", g.Deadline)
+		// R-8: a failure gate waits for an allowed actor; nothing answers it by time.
+		if g.Deadline != nil {
+			t.Fatalf("failure gate deadline %s, want none", *g.Deadline)
 		}
 		rec := w.lastGate()
 		if rec.State != contract.GateStateOpen || rec.StageRunID == nil || *rec.StageRunID != r || rec.Kind != contract.GateKindFailure {
@@ -230,14 +230,12 @@ func TestGateAnswers(t *testing.T) {
 		w.reject(w.answered(g.ID, "retry", agent), contract.RejectReasonNotAllowedActor)
 		w.reject(w.answered(g.ID, "retry", contract.Actor{Kind: contract.ActorKindExternal, ID: "x"}), contract.RejectReasonNotAllowedActor)
 		w.reject(w.answered(uuid7(nsGateRnd, 7), "retry", reviewer), contract.RejectReasonUnknownEntity)
-		w.reject(w.answered(g.ID, "cancel", system), contract.RejectReasonNotAllowedActor) // before the deadline
-		w.now = parseTS(t, *g.Deadline)
-		w.reject(w.answered(g.ID, "retry", system), contract.RejectReasonNotAllowedActor) // not the default
-		res := w.accept(w.answered(g.ID, "cancel", system))                               // R-8: the default at the deadline
-		w.mustTask(contract.TaskStateCancelled)
-		if c := derivedOf[contract.EventPayloadGateClosed](res.out); len(c) != 1 || !c[0].ByTimeout {
-			t.Fatalf("gate.closed %+v; want by_timeout for the system answer", c)
-		}
+		w.reject(w.answered(g.ID, "cancel", system), contract.RejectReasonNotAllowedActor)
+		// R-8: a failure gate has no deadline, so its default never applies by itself.
+		w.advance(1000 * time.Hour)
+		w.reject(w.answered(g.ID, "cancel", system), contract.RejectReasonNotAllowedActor)
+		w.reject(w.answered(g.ID, "retry", system), contract.RejectReasonNotAllowedActor)
+		w.mustTask(contract.TaskStateBlocked)
 	})
 	t.Run("a decision gate without a deadline never takes a system answer", func(t *testing.T) {
 		w, _, g := decisionWorld(t)

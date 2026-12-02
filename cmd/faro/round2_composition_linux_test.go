@@ -39,11 +39,9 @@ func TestStep10bProductionServeResearch(t *testing.T) {
 		return err == nil && status == http.StatusOK
 	})
 	round2Git(t, f.path("skills"), "branch", "-f", "selected", "main")
-	modelClient := round2Client(t, f.path("model.sock"))
-	status, _, err := round2Request(t.Context(), modelClient, http.MethodConnect, "/blocked.invalid:443", nil)
-	round2Must(t, err)
-	if status != http.StatusForbidden {
-		t.Fatalf("production model proxy did not refuse an external host: HTTP %d", status)
+	// X-49: the run's payload serves its own model proxy; serve binds none.
+	if _, err := os.Lstat(f.path("model.sock")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("production serve bound a model proxy socket: %v", err)
 	}
 	spec := round2Example[map[string]any](t, "task-spec.research")
 	spec["idempotency_key"], spec["title"] = "step10b:production-round2", "Synthetic research"
@@ -187,7 +185,7 @@ func (f serveFixture) launchUnit(t *testing.T, manager *fakeUserManager, executa
 		}
 		env := fixtureEnvironment(props)
 		if env["HOSTRES_SLICE"] != testSlice || props["Slice"].Value() != testSlice ||
-			env["HOSTRES_LEASE"] != testHostresLease || env[agentImageEnv] != testImage || env[modelProxySocketEnv] != f.path("model.sock") {
+			env["HOSTRES_LEASE"] != testHostresLease || env[agentImageEnv] != testImage || env["FARO_MODEL_PROXY_SOCKET"] != "" {
 			return dbus.MakeFailedError(errors.New("production start did not forward the grant and isolation settings"))
 		}
 		raw, err := os.ReadFile(filepath.Join(args[6], "job.json"))
@@ -261,7 +259,7 @@ func readOptional(path string) string {
 func TestStep10bPayloadRejectsWrongLeasePlacement(t *testing.T) {
 	dir := round2ShortDir(t)
 	bin := buildRound2Faro(t, dir)
-	_, socket := round2Runtime(t, dir)
+	round2Runtime(t, dir)
 	job := round2Job(t, dir)
 	job.Spec.Agent.Permissions = []contract.Permission{}
 	runDir := string(job.Paths.RunDir)
@@ -296,7 +294,7 @@ func TestStep10bPayloadRejectsWrongLeasePlacement(t *testing.T) {
 			}
 			cmd := exec.CommandContext(t.Context(), bin, "worker", "exec", runDir)
 			cmd.Env = []string{"PATH=" + filepath.Join(dir, "bin"), agentImageEnv + "=" + testImage,
-				modelProxySocketEnv + "=" + socket, daemonInstanceEnv + "=" + testInstance, deploymentIDEnv + "=" + testDeployment,
+				daemonInstanceEnv + "=" + testInstance, deploymentIDEnv + "=" + testDeployment,
 				"HOSTRES_LEASE=" + testHostresLease, "HOSTRES_SLICE=" + tc.envSlice,
 			}
 			raw, err := cmd.CombinedOutput()

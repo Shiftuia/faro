@@ -207,16 +207,10 @@ func TestRule1LimitWithoutResetIsAProtocolFailure(t *testing.T) {
 // maxTimestamp is the last second the contract's timestamp allows (common.v1: years 0001..9999).
 var maxTimestamp = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
 
-// TestRule1TimestampArithmeticFailsClosed — R3-14: a computed deadline or retry_after outside the contract's range,
-// or an overflow on the way, is an error with a zero Output; it is never wrapped, clamped or stored.
+// TestRule1TimestampArithmeticFailsClosed — R3-14: a computed retry_after outside the contract's range, or an
+// overflow on the way, is an error with a zero Output; it is never wrapped, clamped or stored. A failure gate
+// computes no deadline any more (R-8).
 func TestRule1TimestampArithmeticFailsClosed(t *testing.T) {
-	gate := func(secs int) result {
-		env := newEnv(t)
-		env.Config.Gates.DeadlineS.Failure = secs
-		w := newWorldEnv(t, env)
-		run := w.toRunning()
-		return w.try(w.endedFail(run, contract.FailureClassAuth, w.sig(), nil))
-	}
 	retry := func(secs int) result {
 		env := newEnv(t)
 		env.Config.Retry.TransientBackoffS = []int{secs, 300}
@@ -224,7 +218,7 @@ func TestRule1TimestampArithmeticFailsClosed(t *testing.T) {
 		run := w.toRunning()
 		return w.try(w.endedFail(run, contract.FailureClassTransient, w.sig(), nil))
 	}
-	for name, apply := range map[string]func(int) result{"gate deadline": gate, "retry_after": retry} {
+	for name, apply := range map[string]func(int) result{"retry_after": retry} {
 		t.Run(name, func(t *testing.T) {
 			w0 := newWorld(t)
 			w0.toRunning()
@@ -239,9 +233,7 @@ func TestRule1TimestampArithmeticFailsClosed(t *testing.T) {
 				t.Fatalf("%d s (exactly the last valid second): %v", room, r.err)
 			}
 			var got *contract.Timestamp
-			if g := derivedOf[contract.EventPayloadGateOpened](r.out); len(g) == 1 {
-				got = g[0].Deadline
-			} else if c := derivedOf[contract.EventPayloadStageRunCreated](r.out); len(c) == 1 {
+			if c := derivedOf[contract.EventPayloadStageRunCreated](r.out); len(c) == 1 {
 				got = c[0].RetryAfter
 			}
 			if got == nil || !parseTS(t, *got).Equal(maxTimestamp) {

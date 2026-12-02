@@ -43,11 +43,11 @@ A run's transient unit SHALL start from the grant's placement and environment wi
 - **THEN** it refuses before any container command
 
 ### Requirement: One rootless container per agent run
-Every agent run and its repair SHALL use one fresh rootless Podman container inside the lease unit: non-root, no capabilities, a read-only digest-pinned image, bounded tmpfs, no network but the model proxy (allowlist `api.anthropic.com`, `platform.claude.com`), web tools denied; launch SHALL fail if isolation or placement is unverified.
+Every agent run and its repair SHALL use one fresh rootless Podman container inside the lease unit: non-root, no capabilities, a read-only digest-pinned image, bounded tmpfs, no network but the run's own model proxy (allowlist `api.anthropic.com`, `platform.claude.com`), web tools denied; launch SHALL fail if isolation or placement is unverified.
 
 #### Scenario: Mount allowlist (step10: TestContainerLaunchAndRepair)
 - **WHEN** a run's container starts
-- **THEN** it mounts only the checkout (per stage permission), `<run dir>/cli` read-write with `skills` read-only, and the proxy socket; `job.json`, `result.json`, `exit.json` and `exec.json` stay with the supervisor and travel over the `podman exec` streams
+- **THEN** it mounts only the checkout (per stage permission), `<run dir>/cli` read-write with `skills` read-only, and `<run dir>/model.sock`; `job.json`, `result.json`, `exit.json` and `exec.json` stay with the supervisor and travel over the `podman exec` streams
 
 #### Scenario: Isolation (step10: TestContainerRefusesUnverifiedIsolation, TestModelProxyAllowlist)
 - **WHEN** isolation cannot be verified; a turn reaches another host; Faro restarts with leftover containers
@@ -80,3 +80,11 @@ Faro SHALL delete only inside its own roots, never paths read from tool output, 
 #### Scenario: Confined writes (step10b: TestKfix7ContainerTeardownAndSettlement, TestKfix7InstallSkillsConfinesWorkspace)
 - **WHEN** a container is torn down; a skill would land outside the run dir; a run is read over `/v1`
 - **THEN** only owned paths go; nothing outside is written; the transcript is a path only
+
+### Requirement: The model proxy lives with its run
+The payload SHALL serve its run's model proxy on `<run dir>/model.sock` (`0600`, bound fresh whatever the run dir's path length) from before the container is created until it is closed, so no turn's model path depends on `faro serve`, which SHALL serve no model proxy.
+
+#### Scenario: X-49 proxy without a daemon (step10: TestRunModelProxyServesTheTurnWithoutDaemon; daemon: TestServeHostresOverUnix)
+- **WHEN** a turn runs with no daemon, its socket path longer than a Unix socket address holds, and asks for the model host and another host; the run's container closes; `faro serve` starts
+- **THEN** the run's socket tunnels only the allowlisted host; the socket is gone; no model proxy socket is bound
+- **AND** residual: the container's bridge dials the socket's host path, which must fit a socket address (85 bytes on the host)

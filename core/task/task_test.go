@@ -80,7 +80,7 @@ func testEnv(t *testing.T, autoDefault bool) Env {
 				AllowedActors: contract.ConfigGatesAllowedActors{
 					Decision: []contract.ActorName{"maintainer"},
 					Failure:  []contract.ActorName{"maintainer"},
-				}, DeadlineS: contract.ConfigGatesDeadlineS{Decision: 3600, Failure: 86400}},
+				}, DeadlineS: contract.ConfigGatesDeadlineS{Decision: 3600}},
 			Limits: contract.ConfigLimits{
 				StopGraceS:  30,
 				StallS:      300,

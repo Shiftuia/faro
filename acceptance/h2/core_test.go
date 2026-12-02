@@ -217,20 +217,20 @@ func checkCoreTimestamps(t *testing.T) {
 					}
 					equal(t, "event retry_after matches projection", derived.RetryAfter, out.State.Runs[1].Record.RetryAfter)
 				case contract.EventPayloadGateOpened:
-					if derived.Deadline == nil {
-						t.Fatal("gate has no deadline")
+					// R-8: a failure gate waits for an actor, so it has no deadline.
+					if derived.Deadline != nil {
+						t.Fatalf("failure gate has a deadline %s", *derived.Deadline)
 					}
-					equal(t, "event deadline matches projection", derived.Deadline, out.State.Gates[0].Deadline)
 				}
 			}
 			if class == contract.FailureClassProtocolError {
-				if len(out.State.Gates) != 1 || out.State.Gates[0].Deadline == nil {
-					t.Fatalf("expected a failure gate with a deadline, got %v", out.State.Gates)
+				if len(out.State.Gates) != 1 || out.State.Gates[0].Deadline != nil {
+					t.Fatalf("expected one failure gate without a deadline, got %v", out.State.Gates)
 				}
 				gateRow(t, db, taskID)
 				gate := out.State.Gates[0]
-				execSQL(t, db, "UPDATE gates SET opened_at = ?, deadline = ?, question = ?", gate.OpenedAt, gate.Deadline, gate.Question)
-				equal(t, "deadline", string(*gate.Deadline), "2026-11-27T10:00:04.000000000Z")
+				execSQL(t, db, "UPDATE gates SET opened_at = ?, question = ?", gate.OpenedAt, gate.Question)
+				equal(t, "gate opened_at", string(gate.OpenedAt), "2026-11-26T10:00:04.000000000Z")
 				return
 			}
 			if len(out.State.Runs) != 2 || out.State.Runs[1].Record.RetryAfter == nil {

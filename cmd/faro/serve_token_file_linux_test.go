@@ -185,10 +185,10 @@ func TestProductionServeSymlinkRepoAndToken(t *testing.T) {
 		t.Errorf("manifest cli_home = %v, want %q", manifest.CLIHome, cliDir)
 	}
 
-	// 3. Podman create args: workspace ro, <run dir>/cli rw, <run dir>/cli/skills ro, model.sock rw;
-	//    no account-home, no token_file, no <run dir>, no CLAUDE_CODE_OAUTH_TOKEN in create.
+	// 3. Podman create args: workspace ro, <run dir>/cli rw, <run dir>/cli/skills ro, the run's own
+	//    <run dir>/model.sock rw (X-49); no account-home, no token_file, no <run dir>, no CLAUDE_CODE_OAUTH_TOKEN in create.
 	createArgs := strings.Split(strings.TrimSpace(string(round2Read(t, f.path("create-args")))), "\n")
-	checkPilotPrepCreateArgs(t, createArgs, workspace, cliDir, skillsDir, f.path("model.sock"), tokenFile, f.path("account"), runDir, canaryToken)
+	checkPilotPrepCreateArgs(t, createArgs, workspace, cliDir, skillsDir, filepath.Join(runDir, "model.sock"), tokenFile, f.path("account"), runDir, canaryToken)
 
 	// 4. Podman exec args and in-container env: CLAUDE_CONFIG_DIR=<run dir>/cli, bare --env CLAUDE_CODE_OAUTH_TOKEN,
 	//    container received token from token_file (not poisoned host env).

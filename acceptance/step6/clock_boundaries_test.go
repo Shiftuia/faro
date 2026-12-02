@@ -40,7 +40,7 @@ func TestIntakeBeforeSchedulerReservation(t *testing.T) {
 	} {
 		t.Run(order.name, func(t *testing.T) {
 			f := setup(t)
-			f.failureGate(t, 10)
+			f.deadlineGate(t, 10)
 			const submittedAt = "2026-11-26T00:31:00.000000000Z"
 			now := instant(gateTime)
 			e := engine.New(f.db, f.cfg, commitSHA(), func() time.Time { return now }, nil)
@@ -76,7 +76,7 @@ func TestIntakeBeforeSchedulerReservation(t *testing.T) {
 func TestRunSurvivesCompetingIntake(t *testing.T) {
 	f := setup(t)
 	f.db.SetMaxOpenConns(2)
-	f.failureGate(t, 30)
+	f.deadlineGate(t, 30)
 	body := encoded(t, intake(t, "writer-at-deadline"))
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())

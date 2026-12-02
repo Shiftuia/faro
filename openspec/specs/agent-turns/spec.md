@@ -37,13 +37,17 @@ Every stream line SHALL be checked before dispatch (valid UTF-8, one object with
 - **AND** X-46: an endless writer is bounded only by the wall budget, a full disk ending the run `lost`; a line over 1 MiB is malformed
 
 ### Requirement: Resume only a confirmed session (FR-36)
-A fresh launch SHALL get a candidate session id, and a resume SHALL use only a session id a stream event named and a record durably keeps; the run's `session_id` SHALL come from its last invocation that has one.
+A fresh launch SHALL get a candidate session id, and a resume SHALL use only a session id a stream event named and a record durably keeps; a resume whose session has no transcript in the run's CLI directory SHALL start a fresh session, that invocation `initial` with `session_fallback: session_missing`, and every later turn of the run SHALL count from it; the run's `session_id` SHALL come from its last invocation that has one.
 
 #### Scenario: X-43 confirmed session (step9: TestClaudeRoundTwo; step2: TestAC2ResumeKeepsSession)
 - **WHEN** a retry follows a turn that confirmed its session; one whose CLI never confirmed it
 - **THEN** it resumes that session; it starts a new one
-- **AND** residual: a session named but never kept is resumed into `protocol_error`
 - **AND** X-47 residual: a payload killed before its first `exit.json` leaves no confirmed handle, so that turn's usage is lost
+
+#### Scenario: X-51 missing session starts fresh (step9: TestResumeOfMissingSessionStartsFresh, TestRepairAfterSessionFallbackChargesFromTheFreshSession)
+- **WHEN** a resume finds no transcript of its session; a repair follows that fresh turn
+- **THEN** a fresh session marked `session_missing`, never `protocol_error`; the repair resumes it, charged from its total, never the missing session's
+- **AND** residual: each attempt has its own CLI directory, so a ladder resume starts fresh; `session_fallback` is kept in `exit.json` and the `stage_run.ended` event, not the invocations table; a fallback run records no transcript pointer
 
 ### Requirement: Watchdogs and wall budget (FR-37, FR-38)
 The CLI's spawner SHALL stop it after `stall_s` without a typed event (`stalled`), kill it `exit_grace_s` after its terminal event, and end it when the wall budget, counting only `running` time per tier (`S`, `M`, `L`, at most 604800 s), runs out (`budget_exhausted`), the unit's `RuntimeMaxSec` above their sum.

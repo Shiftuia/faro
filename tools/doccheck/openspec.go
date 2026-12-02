@@ -12,7 +12,7 @@ import (
 const (
 	// specMaxBytes caps the combined size of the capability specs. Raise it
 	// deliberately, in the change whose text needs it.
-	specMaxBytes = 92000
+	specMaxBytes = 94000
 
 	// requirementMaxChars is the OpenSpec strict limit on a requirement's
 	// text (between its heading and its first scenario); detail belongs in

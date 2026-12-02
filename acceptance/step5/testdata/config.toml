@@ -80,7 +80,6 @@ failure = ["maintainer"]
 
 [gates.deadline_s]
 decision = 300
-failure = 600
 
 [maintenance]
 gc_every_s = 600

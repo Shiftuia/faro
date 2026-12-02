@@ -573,22 +573,16 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "decision",
-            "failure"
+            "decision"
           ],
           "properties": {
             "decision": {
               "type": "integer",
               "minimum": 300,
               "maximum": 9223372036854775807
-            },
-            "failure": {
-              "type": "integer",
-              "minimum": 300,
-              "maximum": 9223372036854775807
             }
           },
-          "description": "Deadline of a gate whose default may apply by itself (gates.deadline); other gates have none."
+          "description": "Deadline of a decision gate whose default may apply by itself (gates.deadline); a failure gate has none and waits for an allowed actor."
         }
       }
     },

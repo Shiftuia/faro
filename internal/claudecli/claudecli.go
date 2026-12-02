@@ -66,7 +66,11 @@ type Launch struct {
 	// starts the session.
 	Session string
 	Fresh   bool
-	Output  contract.OutputContract
+	// SessionFallback marks a resume whose session left no transcript in this
+	// run's CLI directory: Session instead names the fresh one Fresh starts
+	// (X-43).
+	SessionFallback bool
+	Output          contract.OutputContract
 	Limits  Limits
 	// CostBefore is what the session had cost already, nil when that is
 	// unknown.
@@ -113,6 +117,18 @@ func Plan(in worker.Invocation) (Launch, error) {
 		}
 	case contract.AgentSpecSessionModeResume:
 		selector = "--resume"
+		// X-43: a retry's run directory is its own, never one an earlier
+		// attempt kept (each attempt has its own), so every invocation of an
+		// attempt beyond the first checks for the transcript the CLI's own
+		// --resume lookup needs, repairs included: a repair resumes the
+		// session the run's own turns so far actually used, fresh-started or
+		// not, which this check is what confirms.
+		if in.Job.Attempt > 1 && !hasTranscript(out.Home, out.Workspace, out.Session) {
+			if out.Session, err = NewHandle(); err != nil {
+				return out, err
+			}
+			selector, out.Fresh, out.SessionFallback = "--session-id", true, true
+		}
 	default:
 		return out, fmt.Errorf("unknown session mode %q", agent.Session.Mode)
 	}

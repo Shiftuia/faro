@@ -3,10 +3,7 @@
 package main
 
 import (
-	"context"
-
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -22,12 +19,4 @@ func hostPorts(contract.Config) (worker.Systemd, worker.AgentRuntime, error) {
 // payload runs its CLI directly through Process.
 func agentContainerRuntime(string) (worker.AgentRuntime, error) {
 	return nil, nil
-}
-
-// serveModelProxy is never reached: hostPorts above never returns a
-// non-nil AgentRuntime on this platform, so the caller never adds this.
-func serveModelProxy() serving {
-	return func(ctx context.Context, _ *engine.Engine) (loop, error) {
-		return func(context.Context) error { <-ctx.Done(); return nil }, nil
-	}
 }

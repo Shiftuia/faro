@@ -27,7 +27,6 @@ import (
 func TestKfix7HostPortsRejectsSystemdTimeoutOverflow(t *testing.T) {
 	maxSec := int(math.MaxInt64 / int64(time.Second))
 	t.Setenv(agentImageEnv, testImage)
-	t.Setenv(modelProxySocketEnv, filepath.Join(t.TempDir(), "model.sock"))
 
 	for _, bad := range []int{maxSec + 1, math.MaxInt64} {
 		cfg := contract.Config{Broker: contract.ConfigBrokerHostres}

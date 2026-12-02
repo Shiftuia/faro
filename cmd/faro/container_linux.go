@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"math"
 	"net"
-	"net/http"
 	"os"
 	"path"
 	"strconv"
@@ -19,7 +18,6 @@ import (
 	"github.com/Shiftuia/faro/adapters/podman"
 	"github.com/Shiftuia/faro/adapters/systemd"
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -34,20 +32,28 @@ func hostPorts(cfg contract.Config) (worker.Systemd, worker.AgentRuntime, error)
 	if cfg.Broker == contract.ConfigBrokerNone {
 		return unbuilt{}, nil, nil
 	}
-	image, socket, instance, deployment, err := isolationSettings(cfg)
+	image := os.Getenv(agentImageEnv)
+	if err := verifyAgentImage(image); err != nil {
+		return nil, nil, err
+	}
+	instance := uuidv7(time.Now())
+	deployment, err := readOrCreateDeploymentID(string(cfg.Server.DataDir))
 	if err != nil {
 		return nil, nil, err
 	}
 	env := map[string]string{
-		agentImageEnv: image, modelProxySocketEnv: socket,
+		agentImageEnv:     image,
 		daemonInstanceEnv: string(instance), deploymentIDEnv: string(deployment),
 		gitSEnv: strconv.Itoa(cfg.Timeouts.GitS), gitFetchSEnv: strconv.Itoa(cfg.Timeouts.GitFetchS),
 	}
 	if cfg.Git != nil {
 		env[gitCredentialHelperEnv] = cfg.Git.CredentialHelper
 	}
+	// This daemon's own runtime never runs a turn (X-49: a run's own payload
+	// serves its proxy), only the startup sweep and a drain's own close: it
+	// names no model proxy socket.
 	runtime := podman.New(podman.Settings{
-		Image: image, ProxySocket: socket, InstanceID: instance, DeploymentID: deployment,
+		Image: image, InstanceID: instance, DeploymentID: deployment,
 	})
 	// A count of seconds time.Duration cannot hold would wrap: silently
 	// negative, or small and positive, either way no longer the deadline
@@ -60,25 +66,6 @@ func hostPorts(cfg contract.Config) (worker.Systemd, worker.AgentRuntime, error)
 	return systemd.New(env, timeout), runtime, nil
 }
 
-// isolationSettings reads and verifies the daemon's own trusted settings:
-// its agent image explicitly and its model proxy socket path (the daemon
-// binds and creates this one itself; serveModelProxy verifies it), its own
-// fresh instance id, and the data directory's persisted deployment id.
-func isolationSettings(cfg contract.Config) (image, socket string, instance, deployment contract.UUID, err error) {
-	image = os.Getenv(agentImageEnv)
-	if err = verifyAgentImage(image); err != nil {
-		return
-	}
-	socket = os.Getenv(modelProxySocketEnv)
-	if socket == "" {
-		err = fmt.Errorf("faro: %s is required", modelProxySocketEnv)
-		return
-	}
-	instance = uuidv7(time.Now())
-	deployment, err = readOrCreateDeploymentID(string(cfg.Server.DataDir))
-	return
-}
-
 // agentContainerRuntime builds the unit payload's own per-run container
 // isolation (ADR 0026): the trusted settings it was given
 // explicitly, and this process's own verified lease-unit cgroup, read from
@@ -89,10 +76,6 @@ func isolationSettings(cfg contract.Config) (image, socket string, instance, dep
 func agentContainerRuntime(runDir string) (worker.AgentRuntime, error) {
 	image := os.Getenv(agentImageEnv)
 	if err := verifyAgentImage(image); err != nil {
-		return nil, err
-	}
-	socket := os.Getenv(modelProxySocketEnv)
-	if err := verifyModelProxySocket(socket); err != nil {
 		return nil, err
 	}
 	// Every input below is a prerequisite of a verified placement, and a
@@ -118,8 +101,13 @@ func agentContainerRuntime(runDir string) (worker.AgentRuntime, error) {
 	if !isUUID(string(deployment)) {
 		return nil, fmt.Errorf("faro: %s names a malformed deployment id", deploymentIDEnv)
 	}
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, address)
+	}
 	return podman.New(podman.Settings{
-		Image: image, ProxySocket: socket, InstanceID: instance, DeploymentID: deployment,
+		Image: image, ProxySocket: path.Join(runDir, "model.sock"),
+		ProxyDial: dial, ProxyAllowed: modelProxyAllowlist,
+		InstanceID: instance, DeploymentID: deployment,
 		VerifyPlacement: podman.LeasePlacementVerifier(proc, unitCgroup),
 	}), nil
 }
@@ -186,26 +174,3 @@ func exactLeasePlacement(cgroup, slice, unit string) bool {
 // targets: the model API and the OAuth token refresh host (Faro status,
 // "the restricted proxy carries model API and OAuth refresh traffic").
 var modelProxyAllowlist = []string{"api.anthropic.com", "platform.claude.com"}
-
-// serveModelProxy binds and serves podman.ModelProxy on the configured
-// socket: the daemon's own trusted boundary between a container's mounted
-// Unix socket and the model API and OAuth hosts, nothing else.
-func serveModelProxy() serving {
-	return func(ctx context.Context, _ *engine.Engine) (loop, error) {
-		socket := os.Getenv(modelProxySocketEnv)
-		if socket == "" {
-			return nil, fmt.Errorf("faro: %s is required", modelProxySocketEnv)
-		}
-		local, err := listenUnix(socket)
-		if err != nil {
-			return nil, err
-		}
-		dial := func(ctx context.Context, network, address string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, address)
-		}
-		server := &http.Server{Handler: podman.ModelProxy(modelProxyAllowlist, dial), ReadHeaderTimeout: 10 * time.Second}
-		return func(ctx context.Context) error {
-			return serveBound(ctx, []bound{{server: server, listener: local.UnixListener, socket: local}})
-		}, nil
-	}
-}

@@ -39,11 +39,15 @@ Under the shipped `agent_default: true` policy a `decision` gate's default SHALL
 - **AND** X-13 residual: with the unshipped `agent_default: false` the wire copy misdescribes `default_option`
 
 ### Requirement: Deadline answers
-A deadline SHALL exist only for an applicable stopping (`cancel`) default needing no human field, and at it a scheduling decision SHALL answer with that default as actor `system`; a gate without one SHALL stay open.
+Only a `decision` gate SHALL have a deadline, and only for an applicable stopping (`cancel`) default needing no human field; at it a scheduling decision SHALL answer with that default as actor `system`; a `failure` gate, or any gate without one, SHALL stay open until an allowed actor answers.
 
 #### Scenario: R-8 deadline while down (step4: TestR8FailureGateTimeout, TestFR66GateWithoutStoppingDeadline)
-- **WHEN** a failure gate's deadline passes while Faro is down; a gate has no stopping default
-- **THEN** the first pass submits `gate.answered(cancel)` by `system`, the task `cancelled`, a second pass answers nothing; it stays open
+- **WHEN** a failure gate opens, possibly with a deadline an older binary stored, and Faro is down for days before the scheduler runs; a gate has no stopping default
+- **THEN** nothing answers the failure gate and the task stays `blocked`; it stays open
+
+#### Scenario: X-53 only decision gates have deadlines (step3: TestGatesFollowGateKinds)
+- **WHEN** a failure gate opens from the ladder; a decision gate's default does not stop
+- **THEN** it has no deadline; it has none either
 
 ### Requirement: Gate answers
 An answer SHALL name an open gate of the task and an offered option from an allowed actor; `resume` SHALL queue the task at the gate's run stage with the answer's `seq` as `enqueue_seq`, and `cancel` SHALL cancel it, closing the gate `resolved`.

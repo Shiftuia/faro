@@ -328,7 +328,7 @@ func (f serveFixture) environment() []string {
 	return []string{
 		"PATH=" + f.path("bin"), "FARO_CONFIG=" + f.configPath, "TMPDIR=" + os.TempDir(),
 		"DBUS_SESSION_BUS_ADDRESS=unix:path=" + f.path("bus"),
-		agentImageEnv + "=" + testImage, modelProxySocketEnv + "=" + f.path("model.sock"),
+		agentImageEnv + "=" + testImage,
 	}
 }
 

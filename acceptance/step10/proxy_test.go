@@ -7,7 +7,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -170,4 +173,67 @@ func probeProxy(t *testing.T, socket, request string, allowed, sendEarly bool, d
 		t.Errorf("unapproved request %q reached upstream %q", request, got)
 	default:
 	}
+}
+
+// X-49. The run's own payload serves its model proxy on `<run dir>/model.sock`:
+// with no daemon anywhere, a turn inside the container tunnels to the model
+// host through that socket and to nothing else, the container mounts exactly
+// that socket, and the socket goes when the run's container is closed. The
+// socket's path is longer than a Unix socket address can hold, as a run dir
+// under a long data or temporary directory makes it: binding and serving it
+// must not depend on that length.
+func TestRunModelProxyServesTheTurnWithoutDaemon(t *testing.T) {
+	withAdapter(t, func(t *testing.T) {
+		requireRunProxySettings(t)
+		f := preparedRun(t)
+		deep := filepath.Join(string(f.job.Paths.RunDir), strings.Repeat("d", 100))
+		must(t, os.Mkdir(deep, 0700))
+		socket := filepath.Join(deep, "model.sock")
+		if len(socket) <= 108 {
+			t.Fatalf("socket path %q fits a Unix socket address; the test needs one that does not", socket)
+		}
+		dials := make(chan string, 8)
+		f.settings.proxySocket, f.settings.proxyAllowed = socket, []string{modelHost, oauthHost}
+		f.settings.proxyDial = func(_ context.Context, _, address string) (net.Conn, error) {
+			dials <- address
+			client, upstream := net.Pipe()
+			_ = upstream.Close()
+			return client, nil
+		}
+		f.fake.put(t, "proxy-probe", socket)
+		f.fake.put(t, "proxy-probe-targets", modelHost+":443\nweb.example.invalid:443\n")
+		run := containerRuntime(f)
+		_, err := run.Run(withTimeout(t), invocationFor(f.job))
+		must(t, err)
+
+		got := string(read(t, filepath.Join(f.fake.root, "proxy-probe-results")))
+		if want := modelHost + ":443 200\nweb.example.invalid:443 403\n"; got != want {
+			t.Errorf("CONNECT answers through the run's socket during the turn:\n%s\nwant:\n%s", got, want)
+		}
+		close(dials)
+		var dialed []string
+		for address := range dials {
+			dialed = append(dialed, address)
+		}
+		if len(dialed) != 1 || dialed[0] != modelHost+":443" {
+			t.Errorf("proxy dialed %q, want only the model host", dialed)
+		}
+		var create []string
+		for _, call := range f.fake.calls(t) {
+			if call[0] == "create" {
+				create = call
+			}
+		}
+		checkMounts(t, f, create)
+		if env := values(create, "--env"); !slices.Contains(env, "FARO_MODEL_PROXY_SOCKET="+socket) {
+			t.Errorf("container environment %q does not name the run's socket", env)
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		must(t, run.Close(ctx, f.job))
+		if _, err := os.Lstat(socket); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the run's model proxy socket outlived its container: %v", err)
+		}
+	})
 }

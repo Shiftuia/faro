@@ -155,11 +155,6 @@ func serve(ctx context.Context) error {
 		return func(ctx context.Context) error { return serveBound(ctx, servers) }, nil
 	}
 	opens := []serving{open}
-	if agentRuntime != nil {
-		// The trusted boundary between a container's mounted socket and the
-		// model API and OAuth hosts exists only where containers can run.
-		opens = append(opens, serveModelProxy())
-	}
 	transport, err := hostresTransport(cfg)
 	if err != nil {
 		return err

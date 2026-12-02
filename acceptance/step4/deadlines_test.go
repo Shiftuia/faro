@@ -15,6 +15,15 @@ func failureGate(t *testing.T) contract.GateRecord {
 	return g
 }
 
+// dueDecisionGate is a decision gate whose stopping default falls due at
+// 00:30, the only gate kind a deadline still answers (R-8).
+func dueDecisionGate(t *testing.T) contract.GateRecord {
+	t.Helper()
+	g := example[contract.GateRecord](t, "gate.decision")
+	g.OpenedAt, g.DefaultOption, g.Deadline = at(0), "cancel", ptr(at(1800))
+	return g
+}
+
 func gateDeadline(g contract.GateRecord) queue.GateDeadline {
 	return queue.GateDeadline{ID: g.ID, TaskID: g.TaskID, Kind: g.Kind,
 		DefaultOption: g.DefaultOption, Deadline: g.Deadline, OpenedSeq: 80}
@@ -39,43 +48,33 @@ func applyTask(t *testing.T, state task.State, in task.Input, env task.Env) task
 	return out
 }
 
-// AC-6 / R-8. Use the timeout proposal unchanged except for writer
-// metadata. Then race the same proposal against a human retry on the open gate.
+// R-8. A failure gate never times out: it waits for an allowed actor. The
+// scheduler never answers one, not even a gate an older binary stored with a
+// deadline, long after it; a system answer of its default is refused; a human
+// retry still applies.
 func TestR8FailureGateTimeout(t *testing.T) {
 	s := snapshot(t)
 	g := failureGate(t)
 	s.OpenGates = []queue.GateDeadline{gateDeadline(g)}
-	s.Now = at(1799)
-	d, _ := evaluate(t, s)
-	if d != nil {
-		t.Fatalf("premature gate answer: %+v", d)
+	s.Now = at(1801 + 30*86400) // a month of downtime past the stored deadline
+	if d, _ := evaluate(t, s); d != nil {
+		t.Fatalf("the scheduler answered a failure gate: %+v", d)
 	}
-	s.Now = at(1801) // first writer snapshot after downtime
-	d, _ = evaluate(t, s)
-	if d == nil {
-		t.Fatal("overdue gate has no proposal")
-	}
-	equal(t, "decision kind", d.Event.Kind, contract.EventKindGateAnswered)
-	equal(t, "system actor", d.Event.Actor.Kind, contract.ActorKindSystem)
-	equal(t, "blocked task", d.Event.TaskID, ptr(g.TaskID))
-	equal(t, "timeout payload", d.Payload, contract.EventPayloadGateAnswered{GateID: g.ID, Option: "cancel"})
-	timeout := *d
-	timeout.Event.Seq, timeout.Event.ID, timeout.Event.Ts = 102, id(102), s.Now
 	state, env := blockedTask(t, s, g)
-	out := applyTask(t, state, timeout, env)
-	equal(t, "task after timeout", out.State.Task.Record.State, contract.TaskStateCancelled)
-	equal(t, "closed gate", out.State.Gates[0].State, contract.GateStateResolved)
+	timeout := input(102, s.Now, "gate.answered", contract.EventPayloadGateAnswered{GateID: g.ID, Option: "cancel"})
+	timeout.Event.TaskID, timeout.Event.Actor = ptr(g.TaskID), contract.Actor{Kind: contract.ActorKindSystem, ID: "core/queue"}
+	refused := applyTask(t, state, timeout, env)
+	equal(t, "task after a system answer", refused.State.Task.Record.State, contract.TaskStateBlocked)
+	equal(t, "gate after a system answer", refused.State.Gates[0].State, contract.GateStateOpen)
+	equal(t, "system answer events", len(refused.Derived), 1)
+	equal(t, "system answer rejected", refused.Derived[0].Payload.(contract.EventPayloadEventRejected).ReasonCode,
+		contract.RejectReasonNotAllowedActor)
 
 	human := input(101, s.Now, "gate.answered", contract.EventPayloadGateAnswered{GateID: g.ID, Option: "retry"})
 	human.Event.TaskID, human.Event.Actor = ptr(g.TaskID), contract.Actor{Kind: "human", ID: "maintainer"}
-	first := applyTask(t, state, human, env)
-	equal(t, "task after operator retry", first.State.Task.Record.State, contract.TaskStateQueued)
-	late := applyTask(t, first.State, timeout, env)
-	equal(t, "stale default preserves human retry", late.State, first.State)
-	equal(t, "stale default commands", len(late.Commands), 0)
-	equal(t, "stale default events", len(late.Derived), 1)
-	equal(t, "stale default rejected", late.Derived[0].Event.Kind, contract.EventKindEventRejected)
-	equal(t, "stale default reason", late.Derived[0].Payload.(contract.EventPayloadEventRejected).ReasonCode, contract.RejectReasonGateClosed)
+	retried := applyTask(t, state, human, env)
+	equal(t, "task after operator retry", retried.State.Task.Record.State, contract.TaskStateQueued)
+	equal(t, "gate after operator retry", retried.State.Gates[0].State, contract.GateStateResolved)
 }
 
 // AC-6 / R-10. The elapsed retry yields no proposal at 00:01. The
@@ -88,7 +87,7 @@ func TestR10ElapsedRetryBehindBusyAccount(t *testing.T) {
 	r.Attempt, r.RetryAfter, r.Route = 2, ptr(at(60)), route("primary-account")
 	s.Runs[id(2)] = r
 	s.Runs[id(3)] = run(3, "execute", "running")
-	g := failureGate(t)
+	g := dueDecisionGate(t)
 	s.OpenGates = []queue.GateDeadline{gateDeadline(g)}
 	s.Now = at(59)
 	d, waits := evaluate(t, s)

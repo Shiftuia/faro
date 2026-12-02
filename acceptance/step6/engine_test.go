@@ -86,7 +86,7 @@ func checkGateDefault(t *testing.T, f *fixture) {
 
 func TestOverdueGateOnRestart(t *testing.T) {
 	f := setup(t)
-	f.failureGate(t, 30)
+	f.deadlineGate(t, 30)
 	e := f.engine("2026-11-26T00:45:00Z", nil)
 	must(t, e.Startup(t.Context()))
 	must(t, e.Schedule(t.Context()))
@@ -99,7 +99,7 @@ func TestElapsedRetrySleepsUntilGate(t *testing.T) {
 	f := setup(t)
 	f.waiting(t, f.db, 10, "retry", "p2")
 	f.waiting(t, f.db, 20, "execute", "p1")
-	f.failureGate(t, 30)
+	f.deadlineGate(t, 30)
 	// Admit the holder while the retry is still in backoff.
 	must(t, f.engine(epoch, nil).Schedule(t.Context()))
 	want(t, scalar[string](t, f.peer, "SELECT account_id FROM stage_runs WHERE id=? AND state='starting'", id(220)), "primary-account")
@@ -146,7 +146,7 @@ func TestElapsedRetrySleepsUntilGate(t *testing.T) {
 func TestCommitWakesIdleRun(t *testing.T) {
 	f := setup(t)
 	// Keep Run asleep on a known future deadline; submit to the same engine.
-	f.failureGate(t, 30)
+	f.deadlineGate(t, 30)
 	want(t, total(t, f, "outbox"), 0)
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())

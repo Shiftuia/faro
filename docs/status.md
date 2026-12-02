@@ -3,7 +3,7 @@
 ## Next
 
 Order agreed with the owner 2026-12-02; each item is one OpenSpec change.
-1. **Work survives failures** (real runs 2026-12-02). A `kill -9` of `faro serve` mid-execute ended the run `lost` instead of collecting it after restart; the retry then resumed a CLI session the lost attempt never kept ("No conversation found", `protocol_error` in 2 s); a refused delivery cannot be re-delivered without a new execute; a failure gate's default `cancel` fired after 10 min with nobody told. Target: the run outlives a daemon restart, a missing session restarts fresh, a failed delivery is retried from the kept result, failure gates wait for the owner.
+1. **Host kill run** (work survives failures landed): roll out through automation Ansible (drop `gates.deadline_s.failure` and the stale `FARO_MODEL_PROXY_SOCKET`), then one real research task survives `kill -9` of `faro serve` mid-execute; record its id here.
 2. **Notifications sent** (FR-68): `faro serve` claims no `send_notification`, so each stays `pending` and no gate or alert reaches the owner.
 3. **Read-only UI** under `/ui/`, embedded by HQ (one screen; HQ side is live).
 4. **Runner port** (A-3): runner identity is data per route; the container runtime names no CLI.
@@ -13,7 +13,7 @@ Order agreed with the owner 2026-12-02; each item is one OpenSpec change.
 8. **Not built, later changes:** drain (`pause` level 2) before a planned restart; `superseded` and `faro task resubmit`; forward migrations at startup; the `cli_untested_version` alert (K-65).
 9. **Acceptance READMEs** still point at retired references (doccheck warns); the acceptance author drops them.
 
-Phase exit: three real research tasks `done(delivered)`, one surviving a daemon kill. 2026-12-02: hostres and video-studio delivered (second-brain `352a8c6`, `a8da2a8`); the faro task failed the kill (item 1).
+Phase exit: three real research tasks `done(delivered)`, one surviving a daemon kill. 2026-12-02: hostres and video-studio delivered (second-brain `352a8c6`, `a8da2a8`); the faro task failed the kill before the fix (item 1).
 
 **Architecture debt** (review 2026-12-02 at f31cf0b; fix with the item that touches it):
 - **A-1** (high): open enums (output contract, routing key, stage kind, failure class, cli, event kind) are DDL CHECKs and a changed fingerprint is refused, so a new work type or outcome forces an epoch reset → reference data (item 5).
@@ -30,6 +30,11 @@ Phase exit: three real research tasks `done(delivered)`, one surviving a daemon 
 - Keep: single-writer pure core, the 3-method broker port behind a Journal, the opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL enum marker test, fail-closed lookups.
 
 ## Known defects
+- **K-112** (low): `refreshTranscript` (`worker/collect.go`) trusts only the job's session, so a run that fell back to a fresh session drops its transcript pointer (the file stays under `<run dir>/cli`).
+- **K-113** (low): `internal/claudecli` decides the session fallback by `Attempt > 1`, not by the session's origin; an attempt-1 repair whose transcript vanished ends `protocol_error`.
+- **K-114** (low): the container's bridge dials `model.sock` at the host path, so a run dir path over ~107 bytes binds but cannot connect (host: 85). Fix: mount at a short fixed path.
+- **K-115** (low): a repair that falls back to a fresh session is recorded `initial` (`worker/exec.go`), so the one-repair stop does not hold until the wall budget.
+- **K-116** (low): `startProxy` leaves the socket file when `chmod` fails after bind, and binds before `chmod 0600` without a `umask 0177`.
 - **K-110** (low): `yamlDoubleQuoted` (`adapters/vault/note.go`) escapes C0 and DEL but writes C1 controls, U+2028/U+2029 and U+FEFF raw. A title containing one lands a note whose front matter strict YAML 1.2 parsers reject; Faro's state stays correct. Fix: escape every rune with `!unicode.IsPrint(r)` as `\uXXXX`.
 - **K-111** (low): `.go-arch-lint.yml` allows `worker/delivertest` from production `cmd/faro` and `adapters/vault`, because go-arch-lint cannot exclude test files without regex; nothing stops the memory deliverer being composed in serve. Fix: a depguard rule with `files: ["!**/*_test.go"]` denying `github.com/Shiftuia/faro/worker/delivertest`.
 - `TestSlotsDaemon` (acceptance/step7) failed once in 45 gate runs under parallel load; isolated runs pass. If it recurs, capture the failing assertion with `-count=50` under the gate lease.

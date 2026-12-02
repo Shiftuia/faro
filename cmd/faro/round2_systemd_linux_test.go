@@ -222,7 +222,6 @@ func fixtureSystemd(t *testing.T, socket string) worker.Systemd {
 	t.Helper()
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+socket)
 	t.Setenv(agentImageEnv, testImage)
-	t.Setenv(modelProxySocketEnv, filepath.Join(t.TempDir(), "model.sock"))
 	cfg := contract.Config{Broker: contract.ConfigBrokerHostres}
 	cfg.Server.DataDir = contract.AbsPath(t.TempDir())
 	cfg.Timeouts.SystemdS = 1
@@ -265,7 +264,7 @@ func testBusTerminal(t *testing.T) {
 	}
 	env := fixtureEnvironment(p)
 	if env["HOSTRES_SLICE"] != slice || env[agentImageEnv] != testImage+"-override" ||
-		env[modelProxySocketEnv] == "" || env[daemonInstanceEnv] == "" || env[deploymentIDEnv] == "" {
+		env["FARO_MODEL_PROXY_SOCKET"] != "" || env[daemonInstanceEnv] == "" || env[deploymentIDEnv] == "" {
 		t.Error("unit environment is missing trusted settings or did not honor the launch override")
 	}
 	observed, err := port.GetUnit(ctx, unit)

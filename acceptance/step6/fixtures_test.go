@@ -224,25 +224,43 @@ func (f *fixture) waiting(t *testing.T, db sqlWriter, n int, mode, priority stri
  VALUES(?,?,?,?,?,?,'waiting',?,?,?)`, id(n+200), id(n), stage, stage, attempt, created(t, db, n, n+200, stage, attempt, retry), epoch, retry, role)
 }
 
+// failureGate opens a failure gate of task n as Faro writes one: without a
+// deadline (R-8).
 func (f *fixture) failureGate(t *testing.T, n int) {
+	t.Helper()
+	g := example[contract.GateRecord](t, "gate.failure")
+	f.openGate(t, n, g, nil)
+	write(t, f.db, "UPDATE stage_runs SET failure_class=?, failure_signature=? WHERE id=?",
+		g.Context.FailureClass, g.Context.FailureSignature, id(n+100))
+}
+
+// deadlineGate opens a decision gate of task n whose stopping default
+// `cancel` falls due at gateTime, the only gate a deadline applies to (R-8).
+func (f *fixture) deadlineGate(t *testing.T, n int) {
+	t.Helper()
+	g := example[contract.GateRecord](t, "gate.decision")
+	g.DefaultOption = "cancel"
+	deadline := gateTime
+	f.openGate(t, n, g, &deadline)
+}
+
+func (f *fixture) openGate(t *testing.T, n int, g contract.GateRecord, deadline *string) {
 	t.Helper()
 	f.waiting(t, f.db, n, "retry", "p2")
 	write(t, f.db, "DELETE FROM stage_runs WHERE id=?", id(n+200))
 	write(t, f.db, "UPDATE tasks SET state='blocked' WHERE id=?", id(n))
-	g := example[contract.GateRecord](t, "gate.failure")
 	g.ID = contract.UUID(id(n + 300))
 	g.TaskID = contract.UUID(id(n))
 	rid := contract.UUID(id(n + 100))
 	g.StageRunID = &rid
 	g.Context.StageRunID = &rid
-	write(t, f.db, "UPDATE stage_runs SET failure_class=?, failure_signature=? WHERE id=?", g.Context.FailureClass, g.Context.FailureSignature, rid)
 	opened := id(n + 400)
 	actors := []string{f.cfg.Clients[0].Actor.ID}
-	payload := map[string]any{"gate_id": g.ID, "kind": g.Kind, "options": g.Options, "context": g.Context, "allowed_actors": actors, "deadline": gateTime, "default_option": g.DefaultOption, "question": g.Question}
+	payload := map[string]any{"gate_id": g.ID, "kind": g.Kind, "options": g.Options, "context": g.Context, "allowed_actors": actors, "deadline": deadline, "default_option": g.DefaultOption, "question": g.Question}
 	write(t, f.db, `INSERT INTO events(id,ts,kind,task_id,stage_run_id,actor_kind,actor_id,causation_kind,causation_id,payload_json)
  VALUES(?,?,'gate.opened',?,?,'system','engine','event',?,?)`, opened, epoch, id(n), rid, id(n+1000), encoded(t, payload))
 	write(t, f.db, `INSERT INTO gates(id,task_id,stage_run_id,kind,state,question,options_json,default_option,deadline,allowed_actors_json,context_json,opened_event_id,opened_at)
- VALUES(?,?,?,'failure','open',?,?,'cancel',?,?,?,?,?)`, g.ID, id(n), rid, g.Question, encoded(t, g.Options), gateTime, encoded(t, actors), encoded(t, g.Context), opened, epoch)
+ VALUES(?,?,?,?,'open',?,?,?,?,?,?,?,?)`, g.ID, id(n), rid, g.Kind, g.Question, encoded(t, g.Options), g.DefaultOption, deadline, encoded(t, actors), encoded(t, g.Context), opened, epoch)
 }
 
 func commitSHA() contract.GitSHA { return contract.GitSHA(strings.Repeat("a", 40)) }

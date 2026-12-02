@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"reflect"
+	"testing"
 
 	"github.com/Shiftuia/faro/adapters/podman"
 	"github.com/Shiftuia/faro/worker"
@@ -19,7 +20,36 @@ func configuredContainerRuntime(s containerSettings) *podman.Runtime {
 	if field := reflect.ValueOf(&settings).Elem().FieldByName("DeploymentID"); field.IsValid() {
 		field.SetString(string(s.deploymentID))
 	}
+	// Likewise the run's own model proxy settings (X-49); requireRunProxySettings
+	// fails the tests that need them while they are absent.
+	if s.proxyDial != nil {
+		setSetting(&settings, "ProxyDial", s.proxyDial)
+		setSetting(&settings, "ProxyAllowed", s.proxyAllowed)
+	}
 	return podman.New(settings)
+}
+
+func setSetting(settings *podman.Settings, name string, value any) {
+	field := reflect.ValueOf(settings).Elem().FieldByName(name)
+	if v := reflect.ValueOf(value); field.IsValid() && v.Type().AssignableTo(field.Type()) {
+		field.Set(v)
+	}
+}
+
+// requireRunProxySettings fails a test whose runtime must serve its run's own
+// model proxy, while podman.Settings cannot carry the proxy's dialer and
+// allowlist.
+func requireRunProxySettings(t *testing.T) {
+	t.Helper()
+	settings := reflect.TypeFor[podman.Settings]()
+	dial, hasDial := settings.FieldByName("ProxyDial")
+	allowed, hasAllowed := settings.FieldByName("ProxyAllowed")
+	if !hasDial || !hasAllowed ||
+		dial.Type != reflect.TypeFor[func(context.Context, string, string) (net.Conn, error)]() ||
+		allowed.Type != reflect.TypeFor[[]string]() {
+		t.Fatal("podman.Settings has no ProxyDial func(ctx, network, address) (net.Conn, error) and ProxyAllowed []string: " +
+			"the payload cannot serve its run's own model proxy")
+	}
 }
 
 func containerWorker(s containerSettings, deps worker.Dependencies) *worker.Worker {

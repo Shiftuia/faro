@@ -20,7 +20,8 @@ import (
 
 const fixtureTenantToken = "11112222333344445555666677778888"
 
-// Step 10b AC-2 and AC-4. The shipped command owns both Unix HTTP boundaries.
+// Step 10b AC-2 and AC-4, X-49. The shipped command speaks to hostres over its
+// Unix socket and serves no model proxy of its own.
 func TestServeHostresOverUnix(t *testing.T) {
 	f := newFixture(t)
 	socket := filepath.Join(f.dir, "hostres.sock")
@@ -54,15 +55,11 @@ func TestServeHostresOverUnix(t *testing.T) {
 		_, err := os.Stat(sessions)
 		return err == nil
 	})
-	client := unixClient(t, model)
-	p.await(t, "the daemon's model proxy on the configured Unix socket", func(ctx context.Context) bool {
-		reply, err := request(t, ctx, client, http.MethodConnect, "http://127.0.0.1:1", "", nil)
-		if err != nil {
-			return false
-		}
-		response(t, reply, nil, http.StatusForbidden)
-		return true
-	})
+	// X-49: each run's payload serves its own model proxy, so the daemon binds
+	// none, even where its unit still names the retired socket setting.
+	if _, err := os.Lstat(model); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("faro serve bound a model proxy socket at %s: %v", model, err)
+	}
 	p.terminate(t)
 }
 

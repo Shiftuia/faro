@@ -144,6 +144,15 @@ type deliverFake struct {
 	memory *delivertest.Memory
 	mu     sync.Mutex
 	held   map[string]chan struct{}
+	// refuse, when set, is the next delivery's rejection, shaped as the vault
+	// adapter reports a server refusal: nothing written.
+	refuse contract.DeliveryRejection
+}
+
+func (d *deliverFake) refuseNext(why contract.DeliveryRejection) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.refuse = why
 }
 
 func (d *deliverFake) Deliver(ctx context.Context, req worker.DeliverRequest) (worker.DeliverOutcome, error) {
@@ -153,6 +162,16 @@ func (d *deliverFake) Deliver(ctx context.Context, req worker.DeliverRequest) (w
 	d.mu.Unlock()
 	select {
 	case <-release:
+		d.mu.Lock()
+		why := d.refuse
+		d.refuse = ""
+		d.mu.Unlock()
+		if why != "" {
+			return worker.DeliverOutcome{Result: &contract.DeliveryResult{
+				Target: req.Spec.Target, Status: contract.DeliveryStatusRejected, Rejection: &why,
+				FrontMatterErrors: []contract.DeliveryResultFrontMatterErrorsElem{},
+			}}, nil
+		}
 		return d.memory.Deliver(ctx, req)
 	case <-ctx.Done():
 		return worker.DeliverOutcome{}, ctx.Err()

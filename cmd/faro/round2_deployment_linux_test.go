@@ -19,7 +19,6 @@ func TestStep10bDeploymentIDPublication(t *testing.T) {
 		f := newServeFixture(t)
 		t.Setenv("FARO_CONFIG", f.configPath)
 		t.Setenv(agentImageEnv, testImage)
-		t.Setenv(modelProxySocketEnv, f.path("model.sock"))
 		dir := f.path("data")
 		cfg := contract.Config{}
 		cfg.Server.DataDir, cfg.Server.UnixSocket = contract.AbsPath(dir), contract.AbsPath(f.path("api/faro.sock"))

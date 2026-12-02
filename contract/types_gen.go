@@ -550,8 +550,8 @@ type ConfigGates struct {
 	// opened with.
 	AllowedActors ConfigGatesAllowedActors `json:"allowed_actors"`
 
-	// Deadline of a gate whose default may apply by itself (gates.deadline); other
-	// gates have none.
+	// Deadline of a decision gate whose default may apply by itself (gates.deadline);
+	// a failure gate has none and waits for an allowed actor.
 	DeadlineS ConfigGatesDeadlineS `json:"deadline_s"`
 }
 
@@ -565,14 +565,11 @@ type ConfigGatesAllowedActors struct {
 	Failure []ActorName `json:"failure"`
 }
 
-// Deadline of a gate whose default may apply by itself (gates.deadline); other
-// gates have none.
+// Deadline of a decision gate whose default may apply by itself (gates.deadline);
+// a failure gate has none and waits for an allowed actor.
 type ConfigGatesDeadlineS struct {
 	// Decision corresponds to the JSON schema field "decision".
 	Decision int `json:"decision"`
-
-	// Failure corresponds to the JSON schema field "failure".
-	Failure int `json:"failure"`
 }
 
 type ConfigGit struct {
@@ -1988,6 +1985,12 @@ type Invocation struct {
 	// unknown.
 	ReportedTotalCostUSD InvocationReportedTotalCostUSD `json:"reported_total_cost_usd,omitzero"`
 
+	// Why an invocation the job asked to resume started a fresh session instead:
+	// session_missing, no transcript of the session in this run's CLI directory.
+	// Absent on every other invocation; kept in exit.json and the stage_run.ended
+	// event, not the invocations table.
+	SessionFallback *InvocationSessionFallback `json:"session_fallback,omitzero"`
+
 	SessionID *string `json:"session_id"`
 
 	// StartedAt corresponds to the JSON schema field "started_at".
@@ -2016,6 +2019,10 @@ const InvocationKindResume InvocationKind = "resume"
 // gets its baseline from this committed record, even when this turn's delta was
 // unknown.
 type InvocationReportedTotalCostUSD = *Decimal
+
+type InvocationSessionFallback string
+
+const InvocationSessionFallbackSessionMissing InvocationSessionFallback = "session_missing"
 
 // One stage run with every input the worker needs resolved by core from the task,
 // the declaration and config.applied: the worker reads no config and no DB. It

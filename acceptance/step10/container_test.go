@@ -127,6 +127,9 @@ func TestContainerRetryStartsFresh(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		retry := contract.UUID("0193a1b2-c3d4-7e5f-8a9b-000000000022")
 		f := preparedRunFor(t, retry, 2)
+		// The predecessor confirmed no session; a retry asked to resume one
+		// this run's CLI directory does not hold would start fresh (X-51).
+		f.job.Spec.Agent.Session.Mode = contract.AgentSpecSessionModeNew
 		got := runContainerTurn(t, f, invocationFor(f.job))
 		if got.Result == nil || got.Failure != nil {
 			t.Fatalf("fresh retry did not complete: %+v", got.Failure)

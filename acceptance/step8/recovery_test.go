@@ -11,37 +11,34 @@ import (
 	"github.com/Shiftuia/faro/worker"
 )
 
-// K-45, G-1b, ADR 0018. Once recovery has rejected the unreadable result
-// and stopped the unit, the same read error cannot hold the run or its grant.
-func TestRestartLosesRunAndReleasesCapacityWithUnreadableResult(t *testing.T) {
+// K-45, X-38, ADR 0018. A unit that went quiet while its daemon could not read
+// the run dir is drained by the successor: the unreadable result is ruled out
+// once, the run ends by its own typed failure and its capacity is released.
+func TestRestartReleasesQuietUnitWithUnreadableResult(t *testing.T) {
 	scenario(t, "fake", func(b *lab) {
 		t := b.t
 		j := b.start(b.intake("restart-persistent-result-error"), "execute")
 		b.started(j, false, true, 1)
-		b.invocation(j)
-		want(t, b.capacity(j).Capacity.Status, contract.BrokerStatusHeld)
-		b.shutdown()
-
 		// Reading a directory as a file fails even when running as root.
 		result := b.file(j, "result.json")
 		must(t, os.Mkdir(result, 0700))
+		b.interrupt(j)
+		b.waitInactive(j)
+		// X-35: the first daemon cannot read the run dir and holds the run.
+		b.noEnd(j)
+		want(t, b.capacity(j).Capacity.Status, contract.BrokerStatusHeld)
+		b.shutdown()
+
 		b.boot()
 		b.redispatch(j.StageRunID)
-		b.until("StopUnit for the old unit", func() bool { return b.units.stopped(j) })
-		b.noEnd(j)
-		want(t, b.countEvent(j, "stage_run.unit_quiesced"), 0)
-		want(t, b.fake.Releases[j.StageRunID], 0)
-
-		b.interrupt(j)
-		b.until("recorded quiescence", func() bool { return b.countEvent(j, "stage_run.unit_quiesced") == 1 })
-		b.until("lost terminal event and release with result.json still unreadable", func() bool {
+		b.until("terminal event and release with result.json still unreadable", func() bool {
 			return b.countEvent(j, "stage_run.ended") == 1 && b.fake.Releases[j.StageRunID] == 1
 		})
-		b.terminal(j, "failed", "lost")
+		b.terminal(j, "failed", "protocol_error")
 		b.quiescencePrecedesEnd(j)
 		b.settled(j, "released")
-		want(t, scalar[string](t, b.peer, `SELECT json_extract(payload_json,'$.failure.error_code')
-FROM events WHERE stage_run_id=? AND kind='stage_run.ended'`, j.StageRunID), "daemon_restart")
+		want(t, scalar[string](t, b.peer, `SELECT coalesce(json_extract(payload_json,'$.failure.error_code'),'')
+FROM events WHERE stage_run_id=? AND kind='stage_run.ended'`, j.StageRunID), "")
 		info, err := os.Stat(result)
 		must(t, err)
 		want(t, info.IsDir(), true)
@@ -50,8 +47,9 @@ FROM events WHERE stage_run_id=? AND kind='stage_run.ended'`, j.StageRunID), "da
 	})
 }
 
-// K-39, G-1b, ADR 0018. A filesystem read error during startup must not
-// postpone stopping the live unit left by the previous daemon.
+// K-39, X-48. A restarted daemon follows a live unit instead of
+// stopping it; the owner's cancel then stops it at once, and a filesystem read
+// error never postpones that stop.
 func TestRestartStopsLiveUnitWhileResultIsUnreadable(t *testing.T) {
 	scenario(t, "none", func(b *lab) {
 		t := b.t
@@ -59,47 +57,32 @@ func TestRestartStopsLiveUnitWhileResultIsUnreadable(t *testing.T) {
 		b.started(j, false, true, 1)
 		b.invocation(j)
 		b.shutdown()
-		want(t, b.units.live(unitName(j)), true)
 		// A directory produces a read error even when this test runs as root.
 		path := b.file(j, "result.json")
 		must(t, os.Mkdir(path, 0700))
-		before := b.units.callCounts()
-		stopCalls := make(chan unitCallCounts, 1)
-		b.units.setBeforeStop(func(context.Context, string) error {
-			select {
-			case stopCalls <- b.units.callCounts():
-			default:
-			}
-			return nil
-		})
 		b.boot()
 		b.redispatch(j.StageRunID)
 		want(t, b.attempts(j, "start_job"), 2)
-		if !b.units.stopped(j) {
-			t.Fatal("restart deferred StopUnit after the result.json read error")
-		}
-		atStop := <-stopCalls
-		if atStop.lookups != before.lookups || atStop.lists != before.lists {
-			t.Errorf("restart probed systemd before StopUnit after the result.json read error: GetUnit +%d, ListJobs +%d",
-				atStop.lookups-before.lookups, atStop.lists-before.lists)
-		}
+		b.pump()
+		want(t, b.units.stopped(j), false)
 		want(t, b.units.live(unitName(j)), true)
-		want(t, b.countEvent(j, "stage_run.unit_quiesced"), 0)
-		b.noEnd(j)
 
+		b.cancel(j.TaskID)
+		b.stop(j)
+		b.until("StopUnit for the cancelled live unit", func() bool { return b.units.stopped(j) })
+		b.noEnd(j)
 		must(t, os.Remove(path))
 		b.interrupt(j)
-		b.terminal(j, "failed", "lost")
+		b.cancelled(j, "stopped", "", 1)
 		b.quiescencePrecedesEnd(j)
-		want(t, scalar[string](t, b.peer, `SELECT json_extract(payload_json,'$.failure.error_code')
-FROM events WHERE stage_run_id=? AND kind='stage_run.ended'`, j.StageRunID), "daemon_restart")
 		want(t, b.units.callCounts().starts, 1)
 		want(t, b.process.count(), 1)
 	})
 }
 
-// K-39, G-1b, ADR 0018. GetUnit can report absent while a start is queued.
-// On a read error the replacement must stop that start before probing.
+// K-39, G-1c, ADR 0018. GetUnit can report absent while a start is queued.
+// A unit that is not active is drained: on a read error the replacement still
+// stops that start, without listing jobs, before it ends the run.
 func TestRestartReplacesQueuedStartWhileResultIsUnreadable(t *testing.T) {
 	scenario(t, "none", func(b *lab) {
 		t := b.t
@@ -130,9 +113,9 @@ func TestRestartReplacesQueuedStartWhileResultIsUnreadable(t *testing.T) {
 		b.redispatch(j.StageRunID)
 		want(t, b.attempts(j, "start_job"), 2)
 		during := b.units.callCounts()
-		if !b.units.stopped(j) || during.lookups != before.lookups || during.lists != before.lists {
-			t.Fatalf("restart must issue StopUnit before probing a queued start: stopped=%t, GetUnit +%d, ListJobs +%d",
-				b.units.stopped(j), during.lookups-before.lookups, during.lists-before.lists)
+		if !b.units.stopped(j) || during.lists != before.lists {
+			t.Fatalf("restart must stop a queued start it cannot see without listing jobs: stopped=%t, ListJobs +%d",
+				b.units.stopped(j), during.lists-before.lists)
 		}
 		want(t, b.units.live(unitName(j)), true)
 		want(t, b.countEvent(j, "stage_run.unit_quiesced"), 0)

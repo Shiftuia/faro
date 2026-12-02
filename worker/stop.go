@@ -8,8 +8,9 @@ import (
 )
 
 // A run is drained when no unit may carry it on: by its stop, and by a later
-// attempt of its start, which only a restarted daemon dispatches. Nothing of a
-// dead daemon's work is attached to or submitted again; a result it left is
+// attempt of its start, which only a restarted daemon dispatches, when that
+// attempt finds no active unit to follow instead (X-48). Nothing of a dead
+// daemon's work is attached to or submitted again; a result it left is
 // collected.
 
 // stop ends a run's unit and reports its end. It closes the spawn mutex, so that

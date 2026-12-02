@@ -82,11 +82,18 @@ A quiet unit SHALL be collected first match: a `result.json` fitting its stage; 
 - **AND** X-35: an unusable run dir is retried with backoff after the unit stops, holding capacity until usable
 
 ### Requirement: Crash-only daemon start
-A later `start_job` attempt SHALL close the run dir and look for a complete valid result before stopping anything; otherwise it SHALL stop the unit, await inactivity, record a due `started` and `unit_quiesced` and end `failed(lost)` with `daemon_restart`, retrying in a fresh workspace; only the stop of a unit this process submitted SHALL list jobs.
+A later `start_job` attempt SHALL follow a unit it finds active to its own end, never stopping it, closing its run dir or listing jobs, recording a due `started(recovered)`; a unit not active SHALL have its run dir closed and its unit stopped, a result found first collected; either SHALL end by collection precedence, `failed(lost)` with `daemon_restart` only when the payload never entered.
 
 #### Scenario: G-1a, G-1b, G-1c, G-1d and G-1g (step8: TestProductionEntrypointRunsWorkerLifecycle, TestRestartStopsLiveUnitWhileResultIsUnreadable)
-- **WHEN** a fast unit exited before `started`; a live unit has no result; a grant file has no submission; the payload began and vanished
-- **THEN** `started(recovered)` + `ended(succeeded)`, one CLI run; stop, `ended(failed: lost, daemon_restart)`, release, attempt 2; never submitted; `lost` + attempt 2 in one transaction, never two live units
-- **AND** X-36, X-40: a result found before stopping is collected, even after an earlier daemon died
-- **AND** X-38 residual: a typed failure in `exit.json` is not collected, so the retry meets it again
+- **WHEN** a fast unit exited before `started`; a live unit has no result yet, then the owner cancels; a grant file has no submission; the payload began and vanished
+- **THEN** `started(recovered)` + `ended(succeeded)`, one CLI run; followed, then stopped at once by a cancel despite a read error; never submitted; `lost` by its own evidence + attempt 2 in one transaction, never two live units
+- **AND** X-36, X-38, X-40: a result or typed failure found is collected, even after an earlier daemon died
 - **AND** X-39 residual: a dead daemon's late start can run a unit that exits at once after release
+
+#### Scenario: X-48 a turn outlives the daemon (step8: TestRestartFollowsLiveUnitToItsOwnSuccess, TestRestartCollectsLiveUnitFailureByItsOwnExit)
+- **WHEN** `faro serve` dies mid-turn and restarts while the unit runs; the turn then ends with a result; with a typed failure
+- **THEN** no `StopUnit`, no job listing, no `closed.json` while it runs, one unit and one CLI run; `succeeded`; that failure class, never `lost`
+
+#### Scenario: X-52 a queued start is replaced (step8: TestRestartReplacesQueuedStartWhileResultIsUnreadable)
+- **WHEN** a restart finds no active unit, the dead daemon's start still queued, its result unreadable
+- **THEN** the queued start is replaced by a stop without listing jobs, and the never-entered run ends `lost` with `daemon_restart` + attempt 2 in one transaction

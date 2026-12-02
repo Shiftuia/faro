@@ -14,8 +14,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -43,8 +46,16 @@ type Settings struct {
 	// never removes the other's live containers.
 	DeploymentID contract.UUID
 	// ProxySocket is the trusted model proxy's Unix socket, mounted into the
-	// container; refused if it cannot be found.
+	// container. With no ProxyDial it must already exist, and is refused if it
+	// cannot be found; with one the runtime binds it fresh (X-49), refusing an
+	// existing path, and removes it at Close.
 	ProxySocket string
+	// ProxyDial and ProxyAllowed, together, make the runtime serve its own
+	// ModelProxy on ProxySocket, from its first Run until Close, for a run
+	// whose turn has no daemon to serve one for it (X-49). Nil leaves
+	// ProxySocket to be served by something else, verified only to exist.
+	ProxyDial    func(ctx context.Context, network, address string) (net.Conn, error)
+	ProxyAllowed []string
 	// VerifyPlacement checks that the container's host PID sits under the run's
 	// granted lease. A nil VerifyPlacement refuses the launch.
 	VerifyPlacement func(ctx context.Context, pid int) error
@@ -67,6 +78,15 @@ type Runtime struct {
 	// interruption that could not confirm the in-container process had
 	// stopped: no later call may reuse or recreate a container for it.
 	ended map[contract.UUID]bool
+	// proxy is this runtime's own served model proxy (X-49), nil until its
+	// first Run starts it; Close stops it and removes its socket.
+	proxy *proxyServer
+}
+
+// proxyServer is the runtime's own bound ModelProxy, serving ProxySocket.
+type proxyServer struct {
+	listener net.Listener
+	server   *http.Server
 }
 
 // container is one run's live container.
@@ -112,7 +132,12 @@ func (r *Runtime) Run(ctx context.Context, invocation worker.Invocation) (worker
 func (r *Runtime) Close(ctx context.Context, job contract.Job) error {
 	r.mu.Lock()
 	delete(r.containers, job.StageRunID)
+	proxy := r.proxy
+	r.proxy = nil
 	r.mu.Unlock()
+	if proxy != nil {
+		defer r.stopProxy(proxy)
+	}
 	id, run, _, valid, err := r.verifiedLabels(ctx, runName(job.StageRunID))
 	if err != nil || !valid || run != string(job.StageRunID) {
 		return nil
@@ -121,6 +146,16 @@ func (r *Runtime) Close(ctx context.Context, job contract.Job) error {
 		return fmt.Errorf("adapters/podman: close: %w", err)
 	}
 	return nil
+}
+
+// stopProxy shuts down the runtime's own served model proxy and removes its
+// socket (X-49): the run's whole proxy access surface, gone with its run.
+func (r *Runtime) stopProxy(proxy *proxyServer) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = proxy.server.Shutdown(ctx)
+	_ = proxy.listener.Close()
+	_ = os.Remove(r.settings.ProxySocket)
 }
 
 func (r *Runtime) ensure(ctx context.Context, job contract.Job) (*container, error) {
@@ -154,7 +189,11 @@ func (r *Runtime) launch(ctx context.Context, job contract.Job) (*container, err
 	if err := verifyImagePin(r.settings.Image); err != nil {
 		return nil, err
 	}
-	if err := verifyProxySocket(r.settings.ProxySocket); err != nil {
+	if r.settings.ProxyDial != nil {
+		if err := r.startProxy(); err != nil {
+			return nil, err
+		}
+	} else if err := verifyProxySocket(r.settings.ProxySocket); err != nil {
 		return nil, err
 	}
 	if !isUUID(string(r.settings.DeploymentID)) {
@@ -189,6 +228,45 @@ func (r *Runtime) launch(ctx context.Context, job contract.Job) (*container, err
 		return nil, errors.Join(fmt.Errorf("adapters/podman: verify placement: %w", err), r.teardown(name))
 	}
 	return &container{name: name}, nil
+}
+
+// startProxy binds this runtime's own ProxySocket fresh, refusing an existing
+// path, and serves ModelProxy on it from before any container of this
+// runtime is created until Close (X-49): once per runtime, since one run's
+// payload process serves only its own run. A Unix socket address holds about
+// 108 bytes, which a run dir's own path can exceed, so the bind goes through
+// an open descriptor of the socket's directory instead of the full path
+// (X-49); ProxySocket itself still names the real path for the mount, the
+// chmod and the removal at Close.
+func (r *Runtime) startProxy() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.proxy != nil {
+		return nil
+	}
+	dir, err := os.Open(filepath.Dir(r.settings.ProxySocket))
+	if err != nil {
+		return fmt.Errorf("adapters/podman: open model proxy socket directory: %w", err)
+	}
+	defer func() { _ = dir.Close() }()
+	ln, err := net.Listen("unix", fmt.Sprintf("/proc/self/fd/%d/%s", dir.Fd(), filepath.Base(r.settings.ProxySocket)))
+	if err != nil {
+		return fmt.Errorf("adapters/podman: bind model proxy socket: %w", err)
+	}
+	if unix, ok := ln.(*net.UnixListener); ok {
+		// The listener's own name is descriptor-relative and gone with dir;
+		// Close must never try to unlink it. The real path is removed at
+		// Close by name, through stopProxy.
+		unix.SetUnlinkOnClose(false)
+	}
+	if err := os.Chmod(r.settings.ProxySocket, 0o600); err != nil {
+		_ = ln.Close()
+		return fmt.Errorf("adapters/podman: chmod model proxy socket: %w", err)
+	}
+	server := &http.Server{Handler: ModelProxy(r.settings.ProxyAllowed, r.settings.ProxyDial), ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = server.Serve(ln) }()
+	r.proxy = &proxyServer{listener: ln, server: server}
+	return nil
 }
 
 // teardown force-removes name with a context of its own: a failed launch's

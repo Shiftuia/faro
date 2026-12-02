@@ -16,41 +16,54 @@ import (
 	"github.com/Shiftuia/faro/worker"
 )
 
-// AC-1, AC-6, G-1a, G-1g. The replacement daemon collects the result
-// whether or not the original start reached the writer. The result can
-// survive on disk on its own because the payload publishes it first.
+// AC-1, AC-6, G-1a, G-1b, G-1g, X-48. The replacement daemon collects the
+// result whether or not the original start reached the writer. The result can
+// survive on disk on its own because the payload publishes it first. A unit
+// still live at the restart is followed, never stopped, to its own result.
 func TestDaemonCompositionCollectsResultOnStartup(t *testing.T) {
-	for _, mode := range []string{"running", "starting-result-without-exit"} {
+	for _, mode := range []string{"running", "starting-result-without-exit", "live-at-restart", "live-before-started"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				b, systemd, boot, task := daemonLab(t)
 				defer b.close()
 				starting := mode == "starting-result-without-exit"
-				b.units.setBadProbe(starting)
+				live := mode == "live-at-restart" || mode == "live-before-started"
+				b.units.setBadProbe(starting || mode == "live-before-started")
 				boot()
 				b.until("hostres event subscriber", func() bool { return b.server.subscriptionCount() > 0 })
 				j := daemonJob(b, task, "execute", 1)
-				if !starting {
+				if mode != "live-before-started" && !starting {
 					b.started(j, false, true, 1)
 					b.units.setBadProbe(true)
 				}
-				b.finish(j)
-				b.waitInactive(j)
-				result := read(t, b.file(j, "result.json"))
+				var result []byte
+				if live {
+					b.invocation(j)
+				} else {
+					b.finish(j)
+					b.waitInactive(j)
+					result = read(t, b.file(j, "result.json"))
+				}
 				if starting {
 					must(t, os.Remove(b.file(j, "exit.json")))
+				}
+				if starting || mode == "live-before-started" {
 					want(t, b.state(j), "starting")
 					want(t, b.countEvent(j, "stage_run.started"), 0)
 				} else {
 					want(t, b.state(j), "running")
 				}
 				b.noEnd(j)
+				want(t, b.units.live(unitName(j)), live)
 				b.shutdown()
 
-				systemd.restart(j, starting)
+				// Job listing stays down for a live unit: following it needs none.
+				systemd.restart(j, starting || live)
 				b.units.setBeforeStop(func(ctx context.Context, name string) error {
 					if name == unitName(j) {
-						if b.countEvent(j, "stage_run.ended") == 0 {
+						if live {
+							t.Error("the restarted daemon stopped a live unit")
+						} else if b.countEvent(j, "stage_run.ended") == 0 {
 							t.Error("StopUnit was called before the pre-crash result was collected")
 						}
 						<-ctx.Done()
@@ -59,13 +72,29 @@ func TestDaemonCompositionCollectsResultOnStartup(t *testing.T) {
 					return nil
 				})
 				boot()
-				b.until("complete pre-crash result to commit while StopUnit cannot return", func() bool {
+				if live {
+					b.until("the restarted start following the live unit", func() bool { return b.attempts(j, "start_job") == 2 })
+					advance(30 * time.Second)
+					b.pump()
+					want(t, b.units.live(unitName(j)), true)
+					_, err := os.Stat(b.file(j, "closed.json"))
+					want(t, errors.Is(err, os.ErrNotExist), true)
+					want(t, b.countEvent(j, "stage_run.unit_quiesced"), 0)
+					want(t, b.capacity(j).Capacity.Status, contract.BrokerStatusHeld)
+					b.noEnd(j)
+					b.finish(j)
+					b.waitInactive(j)
+					result = read(t, b.file(j, "result.json"))
+				}
+				b.until("complete result to commit while StopUnit cannot return", func() bool {
 					return b.countEvent(j, "stage_run.ended") != 0
 				})
 				b.terminal(j, "succeeded", "")
 				b.hasResult(j)
 				b.settled(j, "released")
 				b.manifest(j, "succeeded")
+				want(t, systemd.failedJobLists(), 0)
+				want(t, b.countEvent(j, "stage_run.started"), 1)
 				want(t, string(read(t, b.file(j, "result.json"))), string(result))
 				want(t, scalar[int](t, b.peer, "SELECT count(*) FROM stage_runs WHERE task_id=? AND stage='execute'", task), 1)
 				if !starting {
@@ -86,64 +115,50 @@ func TestDaemonCompositionCollectsResultOnStartup(t *testing.T) {
 	}
 }
 
-// AC-1, G-1d, G-1g. A missing, incomplete, or semantically invalid result
-// takes the crash-only path. A stop request alone does not prove quiescence.
-// INV-13
+// AC-1, G-1c, G-1d, INV-13. A run whose unit is not active at the restart is
+// drained and retried in a fresh workspace: a grant with no submission ends
+// lost with daemon_restart, a payload that began and vanished ends lost by its
+// own evidence. A stop request alone does not prove quiescence.
 func TestDaemonCompositionStopsAndRetriesOnStartup(t *testing.T) {
-	for _, mode := range []string{"live-no-result", "live-partial-result", "live-before-started", "prepared-before-submission", "absent", "invalid-result", "result-in-restart-grace"} {
+	for _, mode := range []string{"prepared-before-submission", "vanished"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				b, systemd, boot, task := daemonLab(t)
 				defer b.close()
 				prepared := mode == "prepared-before-submission"
-				beforeStarted := mode == "live-before-started"
-				b.units.setBadProbe(beforeStarted)
 				if prepared {
 					systemd.beforeSubmit = make(chan struct{}, 1)
 				}
 				boot()
 				j := daemonJob(b, task, "execute", 1)
-				switch {
-				case prepared:
+				if prepared {
 					b.until("prepared grant before systemd submission", func() bool { return len(systemd.beforeSubmit) == 1 })
 					want(t, b.units.callCounts().starts, 0)
 					want(t, b.capacity(j).Capacity.Status, contract.BrokerStatusHeld)
 					b.noPayload(j)
-				case beforeStarted:
-					b.invocation(j)
-				default:
+					want(t, b.state(j), "starting")
+					want(t, b.countEvent(j, "stage_run.started"), 0)
+				} else {
 					b.invocation(j)
 					b.started(j, false, true, 1)
 					b.units.setBadProbe(true)
-				}
-				if prepared || beforeStarted {
-					want(t, b.state(j), "starting")
-					want(t, b.countEvent(j, "stage_run.started"), 0)
 				}
 				workspaceFile := filepath.Join(string(j.Paths.Workspace), "crash-evidence.txt")
 				const evidence = "work left by the interrupted run"
 				must(t, os.WriteFile(workspaceFile, []byte(evidence), 0600))
 				jobFile := read(t, b.file(j, "job.json"))
-				switch mode {
-				case "live-partial-result":
-					must(t, os.WriteFile(b.file(j, "result.json"), []byte(`{"schema":`), 0600))
-				case "invalid-result":
-					b.invocation(j).answer <- worker.InvocationResult{
-						TerminalEvent: true, Result: invalidBlockedResult(t), Usage: processUsage,
-					}
-					b.waitInactive(j)
-					_ = read(t, b.file(j, "result.json"))
-				case "absent":
+				if !prepared {
 					b.interrupt(j)
 					b.waitInactive(j)
 					b.units.settle(j, "absent")
+					// The payload vanished before its exit record.
+					must(t, os.Remove(b.file(j, "exit.json")))
 				}
 				b.noEnd(j)
-				live := b.units.live(unitName(j))
-				want(t, live, !prepared && mode != "absent" && mode != "invalid-result")
+				want(t, b.units.live(unitName(j)), false)
 				b.shutdown()
 
-				systemd.restart(j, mode == "live-no-result" || mode == "result-in-restart-grace")
+				systemd.restart(j, false)
 				commits := b.watchCommits(j)
 				b.server.setBeforeRelease(func() {
 					if got := b.countEvent(j, "stage_run.unit_quiesced"); got != 1 {
@@ -151,27 +166,14 @@ func TestDaemonCompositionStopsAndRetriesOnStartup(t *testing.T) {
 					}
 				})
 				boot()
-				if live {
-					b.until("startup StopUnit for the old run", func() bool { return b.units.stopped(j) })
-					time.Sleep(2 * time.Second)
-					want(t, b.units.live(unitName(j)), true)
-					want(t, b.countEvent(j, "stage_run.unit_quiesced"), 0)
-					want(t, b.capacity(j).Capacity.Status, contract.BrokerStatusHeld)
-					want(t, b.server.releaseCount(), 0)
-					b.noEnd(j)
-					want(t, scalar[int](t, b.peer, "SELECT count(*) FROM stage_runs WHERE task_id=?", task), 1)
-					if mode == "result-in-restart-grace" {
-						b.finish(j)
-						b.waitInactive(j)
-					} else {
-						b.interrupt(j)
-					}
-				}
 
 				b.terminal(j, "failed", "lost")
-				want(t, scalar[string](t, b.peer, `SELECT coalesce(json_extract(payload_json, '$.failure.reason'),
-json_extract(payload_json, '$.reason'), json_extract(payload_json, '$.failure.error_code'), '')
-FROM events WHERE stage_run_id=? AND kind='stage_run.ended'`, j.StageRunID), "daemon_restart")
+				code := ""
+				if prepared {
+					code = "daemon_restart"
+				}
+				want(t, scalar[string](t, b.peer, `SELECT coalesce(json_extract(payload_json, '$.failure.error_code'), '')
+FROM events WHERE stage_run_id=? AND kind='stage_run.ended'`, j.StageRunID), code)
 				b.quiescencePrecedesEnd(j)
 				b.settled(j, "released")
 				want(t, b.server.releaseCount(), 1)
@@ -189,10 +191,6 @@ FROM events WHERE stage_run_id=? AND kind='stage_run.ended'`, j.StageRunID), "da
 				want(t, errors.Is(err, os.ErrNotExist), true)
 				want(t, string(read(t, workspaceFile)), evidence)
 				want(t, string(read(t, b.file(j, "job.json"))), string(jobFile))
-				if mode == "result-in-restart-grace" {
-					result := example[contract.EventRecord](t, "event.stage-run-ended-succeeded").Payload["result"]
-					equalJSON(t, read(t, b.file(j, "result.json")), encode(t, result))
-				}
 				starts := 2
 				if prepared {
 					starts = 1

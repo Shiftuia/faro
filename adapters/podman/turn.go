@@ -95,6 +95,10 @@ func (r *Runtime) runTurn(ctx context.Context, name string, in worker.Invocation
 		Warnings:      read.Warnings(),
 		Watchdog:      fired,
 	}
+	if plan.SessionFallback {
+		fallback := contract.InvocationSessionFallbackSessionMissing
+		out.SessionFallback = &fallback
+	}
 	out.Result, out.Failure = read.Outcome(plan.Output, in.Job.StageRunID, fired, out.ExitCode, ctx.Err() != nil)
 	if read.Confirmed() {
 		session := plan.Session

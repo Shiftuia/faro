@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"runtime"
 	"strings"
@@ -26,6 +27,10 @@ type containerSettings struct {
 	executable, image, proxySocket string
 	instanceID, deploymentID       contract.UUID
 	verifyPlacement                func(context.Context, int) error
+	// proxyDial and proxyAllowed, when set, make the runtime serve the run's
+	// own model proxy on proxySocket (X-49).
+	proxyDial    func(context.Context, string, string) (net.Conn, error)
+	proxyAllowed []string
 }
 
 func withAdapter(t *testing.T, test func(*testing.T)) {

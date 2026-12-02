@@ -213,6 +213,11 @@ func (w *Worker) turns(
 		record.EndedAt, record.ExitCode = &ended, &code
 		record.TerminalEvent, record.Usage, record.ModelReported = got.TerminalEvent, got.Usage, got.ModelReported
 		record.SessionID, record.ReportedTotalCostUSD = got.SessionID, got.ReportedTotalCostUSD
+		if got.SessionFallback != nil {
+			// X-43: a resume that found no kept transcript started fresh; the
+			// record says so as the initial session it actually is.
+			record.Kind, record.SessionFallback = contract.InvocationKindInitial, got.SessionFallback
+		}
 		// The raw bytes are on disk before anything is made of them.
 		if record.Stdout, record.Stderr, err = files.finish(got.Stdout, got.Stderr); err != nil {
 			return err
@@ -260,6 +265,15 @@ func (w *Worker) turns(
 					return err
 				}
 				session, total := *record.SessionID, record.ReportedTotalCostUSD
+				if record.SessionFallback != nil {
+					// The turn being repaired started the fresh session this
+					// record names, never the one its job asked to resume: the
+					// repair's own baseline must count from that fresh session,
+					// not the missing one's reported total (X-51).
+					agent := *invocation.Job.Spec.Agent
+					agent.Session = contract.AgentSpecSession{Mode: contract.AgentSpecSessionModeNew, SessionID: session}
+					invocation.Job.Spec.Agent = &agent
+				}
 				if invocation, err = repairOf(invocation, session, total, broken, left); err != nil {
 					return err
 				}

@@ -101,7 +101,7 @@
     "failure": {
       "agent_default": false,
       "default": "cancel",
-      "deadline": "config gates.deadline_s.failure",
+      "deadline": "none: waits for an allowed actor",
       "options": {
         "cancel": {"effect": "cancel", "label": "Cancel"},
         "retry": {"effect": "resume", "label": "Retry"},

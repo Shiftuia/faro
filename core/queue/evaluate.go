@@ -299,7 +299,9 @@ func parseGates(in []GateDeadline) ([]parsedGate, error) {
 			return nil, errors.New("queue: unknown gate kind " + string(g.Kind))
 		}
 		var dl *time.Time
-		if g.Deadline != nil {
+		// R-8: a failure gate waits for an allowed actor; a deadline an older
+		// binary once stored on one decides nothing here.
+		if g.Deadline != nil && g.Kind != contract.GateKindFailure {
 			if !isAutoApplicableGateDefault(g.Kind, g.DefaultOption) {
 				return nil, errors.New("queue: gate deadline set on non-stopping default option")
 			}

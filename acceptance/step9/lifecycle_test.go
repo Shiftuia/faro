@@ -258,11 +258,13 @@ func testWatchdogs(t *testing.T) {
 func recoverStalled(t *testing.T, f fakeCLI, cmd contract.CommandRecord, job contract.Job) {
 	t.Helper()
 	// Give a fresh collector the same on-disk evidence with no applied end.
+	// X-38: the typed failure the payload left is collected, not replaced by
+	// the restart.
 	units := &unitFake{}
 	units.view.State = "inactive"
 	w, state, cmd := startWorker(t, f, cmd, job, units)
 	must(t, w.Handle(f.testContext(t), cmd, 2))
-	checkOutcome(t, job, state.end, contract.FailureClassLost)
+	checkOutcome(t, job, state.end, contract.FailureClassStalled)
 	eq(t, "restart drained previous unit", units.stops, 1)
 	eq(t, "restart launched no unit", units.starts, 0)
 	f.count(t, 1)

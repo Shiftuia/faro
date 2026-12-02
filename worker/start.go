@@ -50,7 +50,8 @@ func decodeAs[T any](schema string, raw []byte) (T, error) {
 
 // start prepares the run, waits for its capacity, starts its unit and follows it
 // to its end. A later attempt starts nothing: the daemon that claimed the run
-// died, so the run is collected or drained.
+// died, so the run is followed to its own end if its unit is still active
+// (X-48), or else drained.
 func (h *handling) start(ctx context.Context) error {
 	job, err := startJob(h.cmd)
 	if err != nil {
@@ -68,7 +69,7 @@ func (h *handling) start(ctx context.Context) error {
 		return h.w.writeManifest(ctx, job)
 	}
 	if h.attempt > 1 {
-		return h.drain(ctx)
+		return h.followOrDrain(ctx, job)
 	}
 	if !now.run.Accepts() {
 		// The run's stop, or its next observation, takes it from here.
@@ -220,6 +221,17 @@ func (h *handling) followOnce(ctx context.Context, job contract.Job) (bool, erro
 	if now.record.State == contract.StageRunStateStopping {
 		return true, nil
 	}
+	// A unit GetUnit alone already shows active needs no job listing: that is
+	// only ever needed to tell a start still queued from one truly absent.
+	switch unit, ok := h.probeUnit(ctx, job); {
+	case !ok:
+		return false, nil
+	case unit.State == UnitActive:
+		if now.record.StartedAt == nil && now.resolved() {
+			return false, h.reportStarted(ctx, job, now, unit.Process, false)
+		}
+		return false, nil
+	}
 	status, ok := h.probe(ctx, job)
 	switch {
 	case !ok:
@@ -231,4 +243,100 @@ func (h *handling) followOnce(ctx context.Context, job contract.Job) (bool, erro
 	default:
 		return false, nil
 	}
+}
+
+// followOrDrain decides a restarted start of an existing run by its unit's own
+// liveness, read with GetUnit alone: one found active is followed to its own
+// end, never stopped or listed (X-48); otherwise today's drain takes over.
+func (h *handling) followOrDrain(ctx context.Context, job contract.Job) error {
+	for {
+		unit, ok := h.probeUnit(ctx, job)
+		if !ok {
+			if err := pause(ctx, pollInterval); err != nil {
+				return err
+			}
+			continue
+		}
+		if unit.State == UnitActive {
+			return h.followLive(ctx, job)
+		}
+		return h.drain(ctx)
+	}
+}
+
+// followLive watches a unit a restarted daemon found live until it is over,
+// never stopping it, listing its jobs or closing its run directory itself: its
+// own natural end is what the drain path would otherwise have to force.
+func (h *handling) followLive(ctx context.Context, job contract.Job) error {
+	delay := pollInterval
+	for {
+		done, err := h.followLiveOnce(ctx, job)
+		switch {
+		case done:
+			return err
+		case err != nil:
+			h.warn(ctx, "worker_follow_failed", err)
+			delay = min(2*delay, maxDelay)
+		default:
+			delay = pollInterval
+		}
+		if err := pause(ctx, delay); err != nil {
+			return err
+		}
+	}
+}
+
+func (h *handling) followLiveOnce(ctx context.Context, job contract.Job) (bool, error) {
+	now, err := h.view(ctx)
+	if err != nil {
+		return false, err
+	}
+	over, err := now.over()
+	if err != nil {
+		return false, err
+	}
+	if over {
+		return true, h.w.writeManifest(ctx, job)
+	}
+	if now.record.State == contract.StageRunStateStopping {
+		// The run's stop owns its completion from here: this follow has nothing
+		// left to do, and must never stop the unit itself.
+		return true, nil
+	}
+	unit, ok := h.probeUnit(ctx, job)
+	if !ok {
+		return false, nil
+	}
+	if unit.State == UnitActive {
+		if now.record.StartedAt == nil && now.resolved() {
+			return false, h.reportStarted(ctx, job, now, unit.Process, true)
+		}
+		return false, nil
+	}
+	// The unit's own natural end, confirmed live until now, is proof enough on
+	// its own: nothing here was ever stopped first, so a result this run's own
+	// evidence shows is never ruled out the way a drain's unreadable one is.
+	if h.found == nil {
+		found := true
+		h.found = &found
+	}
+	// The unit is no longer active: its own quiescence is recorded before the
+	// result its evidence shows is collected, the same proof a drain's own
+	// stop would otherwise have to produce.
+	if !now.run.Quiesced {
+		// A followed unit outlives the daemon generation that ran its payload,
+		// which would otherwise have closed an isolated agent's container
+		// itself: this close happens here too, before quiescence lets
+		// capacity go, the same as a drain's own (X-48).
+		if err := h.w.closeStaleContainer(ctx, job); err != nil {
+			return false, err
+		}
+		if err := h.reportQuiesced(ctx); err != nil {
+			return false, err
+		}
+		if now, err = h.view(ctx); err != nil || !now.run.Quiesced {
+			return false, err
+		}
+	}
+	return h.collect(ctx, job, now, unit)
 }

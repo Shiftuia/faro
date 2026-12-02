@@ -740,6 +740,12 @@
           "minimum": 0,
           "description": "The runner's cumulative cost for the confirmed session. The next resumed turn gets its baseline from this committed record, even when this turn's delta was unknown."
         },
+        "session_fallback": {
+          "enum": [
+            "session_missing"
+          ],
+          "description": "Why an invocation the job asked to resume started a fresh session instead: session_missing, no transcript of the session in this run's CLI directory. Absent on every other invocation; kept in exit.json and the stage_run.ended event, not the invocations table."
+        },
         "stdout": {
           "$ref": "#/$defs/file_ref"
         },

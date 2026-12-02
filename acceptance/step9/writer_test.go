@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -233,7 +234,11 @@ func testConfirmedSession(t *testing.T) {
 		unit := &unitFake{}
 		must(t, b.worker(b.engine, unit, bind().process).Handle(f.testContext(t), cmd, 1))
 		must(t, unit.err)
-		eq(t, "retry CLI resume selector", flag(t, f.argv(t, 2), "--resume"), confirmed)
+		// X-51: the retry's own CLI directory holds no transcript of that
+		// session, so its CLI starts a fresh one instead of a failing resume.
+		argv := f.argv(t, 2)
+		eq(t, "retry CLI resumes no missing session", slices.Contains(argv, "--resume"), false)
+		eq(t, "retry CLI starts a fresh session", flag(t, argv, "--session-id") != confirmed, true)
 		eq(t, "retry outcome", b.run(retry).State, contract.StageRunStateSucceeded)
 	})
 	t.Run("early-failure-leaves-no-handle", func(t *testing.T) {
@@ -338,6 +343,10 @@ func testCostWriterRecovery(t *testing.T) {
 	b.checkChargeRows(1)
 	checkNoAccountWrites(t, f)
 
+	// X-38: the restart collected the run's own rate limit, so its retry
+	// waits for the reset like any other.
+	eq(t, "recovered failure class", record.FailureClass != nil && *record.FailureClass == contract.FailureClassLimit, true)
+	b.now = b.now.Add(2 * time.Minute)
 	must(t, b.engine.ReconcileCapacity(t.Context()))
 	cmd, retry := b.claim(2, 1)
 	base := retry.Spec.Agent.Session.PreviousTotalCostUSD
@@ -355,9 +364,12 @@ func testCostWriterRecovery(t *testing.T) {
 	b.checkChargeRows(2)
 	firstCost, secondCost := b.run(job).Invocations[0], b.run(retry).Invocations[0]
 	eq(t, "recovered first delta exists", firstCost.Usage.CostUSD != nil, true)
-	eq(t, "resumed delta exists", secondCost.Usage.CostUSD != nil, true)
+	eq(t, "retry delta exists", secondCost.Usage.CostUSD != nil, true)
 	eq(t, "first delta persisted once", string(*firstCost.Usage.CostUSD), "0.08004")
-	checkCost(t, secondCost.Usage, 4, 74, "0.0031504")
+	// X-51: the retry's CLI directory lacks the session, so the retry starts
+	// fresh and its whole reported total is its own spend.
+	eq(t, "retry started fresh", slices.Contains(f.argv(t, 2), "--resume"), false)
+	checkCost(t, secondCost.Usage, 4, 74, "0.0831904")
 	checkReportedTotal(t, secondCost, "0.0831904")
 	checkNoAccountWrites(t, f)
 }

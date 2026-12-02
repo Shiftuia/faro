@@ -595,11 +595,10 @@ func openFailureGate(
 	if !isAutoApplicableDefault(contract.GateKindFailure, opts, spec.DefaultOption) {
 		return Output{}, errors.New("task: failure gate default is not a stopping auto-default")
 	}
-	dl, err := addSecondsChecked(inTS, env.Config.Gates.DeadlineS.Failure)
-	if err != nil {
-		return Output{}, err
-	}
-	return appendGate(s, in, runID, contract.GateKindFailure, question, opts, spec.DefaultOption, &dl, ctx, env, ids, closeRun)
+	// R-8: a failure gate waits for an allowed actor; it never gets a
+	// deadline, so neither the scheduler nor a system actor's answer can ever
+	// apply its default by itself.
+	return appendGate(s, in, runID, contract.GateKindFailure, question, opts, spec.DefaultOption, nil, ctx, env, ids, closeRun)
 }
 
 // gateAllowedActors is the configured list of actors who may answer a gate of

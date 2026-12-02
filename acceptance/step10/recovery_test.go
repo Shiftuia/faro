@@ -190,8 +190,9 @@ func requireInspectedRemoval(t *testing.T, calls [][]string, target listing) {
 	}
 }
 
-// Round 2 AC-4. Recovery keeps a stale container while its unit can still run
-// and removes it before a quiescence report permits the capacity to be released.
+// Round 2 AC-4, X-48. Recovery keeps a stale container while its unit can
+// still run, follows that active unit without stopping it, and removes the
+// container before a quiescence report permits the capacity to be released.
 func TestRestartSweepsContainerAfterUnitQuiescence(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		f := preparedRun(t)
@@ -213,8 +214,9 @@ func TestRestartSweepsContainerAfterUnitQuiescence(t *testing.T) {
 			t.Error("startup removed a container belonging to an active run")
 		}
 		must(t, w.Handle(ctx, cmd, 2))
-		if units.stops == 0 || !state.run.Quiesced || state.record.State != contract.StageRunStateFailed {
-			t.Errorf("restart did not stop the unit, report quiescence, and end the lost run")
+		if units.stops != 0 || !state.run.Quiesced || state.record.State != contract.StageRunStateFailed {
+			t.Errorf("restart must follow the active unit without stopping it (StopUnit %d), then report quiescence and end the lost run",
+				units.stops)
 		}
 	})
 }

@@ -182,6 +182,9 @@ type InvocationResult struct {
 	// Transcript points at the CLI's own record of the session, nil when there is
 	// none; its offsets bound what this process appended.
 	Transcript *contract.TranscriptRef
+	// SessionFallback marks a resume the runner started fresh for lack of a
+	// kept transcript, nil otherwise (X-43).
+	SessionFallback *contract.InvocationSessionFallback
 }
 
 // Process is the worker's port to the processes inside a unit.

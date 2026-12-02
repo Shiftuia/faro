@@ -49,3 +49,10 @@ On a non-fast-forward the adapter SHALL fetch, recommit onto the new tip and rew
 - **WHEN** `main` moves before one push; before four
 - **THEN** the race is absorbed; `rejected(push_raced)`
 - **AND** residual: a refusal with no porcelain ref line is probed as ambiguous and ends `push_raced`; local IO faults end `lost` instead of `spawn_error`
+
+### Requirement: A refused delivery is retried from the kept result
+A `failure` gate opened by a deliver run SHALL offer `retry`, and its answer SHALL create only a new deliver attempt whose job carries the same latest succeeded result; no execute run SHALL be created.
+
+#### Scenario: X-50 retry delivery (step8: TestDeliverRetryReusesKeptResult)
+- **WHEN** a research task's delivery is `rejected(push_refused)` and the owner answers the failure gate `retry`
+- **THEN** deliver attempt 2 carries the execute result verbatim, the task ends `done(delivered)`, one execute run and one CLI run
