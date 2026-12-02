@@ -3,7 +3,7 @@
 ## Next
 
 Order agreed with the owner 2026-12-02; each item is one OpenSpec change.
-1. **Host kill run** (work survives failures landed): roll out through automation Ansible (drop `gates.deadline_s.failure` and the stale `FARO_MODEL_PROXY_SOCKET`), then one real research task survives `kill -9` of `faro serve` mid-execute; record its id here.
+1. **Host kill run: done** (v0.5.1, 2026-12-03): task `01a238d9-8ca3-7323-8f0b-2cdcae549054`, `kill -9` of `faro serve` 90 s into execute; attempt 1 lived on and delivered (second-brain 6f1c4cd).
 2. **Notifications on the host** (FR-68, A-10): the Notifier port is built; kill metric 2026-12-16: a real gate reaches the owner and `faro gate answer` works; record it here.
 3. **Read-only UI** under `/ui/`, embedded by HQ (one screen; HQ side is live).
 4. **Runner port** (A-3): runner identity is data per route; the container runtime names no CLI.
