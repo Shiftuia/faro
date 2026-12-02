@@ -37,25 +37,3 @@ func TestStep10bImageReleasePinsAndRefreshHost(t *testing.T) {
 		t.Errorf("production proxy allowlist = %v, want only the model API and release %s refresh host %s", got, version, oauth)
 	}
 }
-
-func TestStep10bProductionDocsMatchWiring(t *testing.T) {
-	status := string(round2Read(t, "../../docs/status.md"))
-	adr := string(round2Read(t, "../../docs/decisions/0027-systemd-dbus-adapter-and-production-wiring.md"))
-	for _, stale := range []string{
-		"K-86, K-87, K-89 and K-90 are fixed by Step 10b",
-		"The shipped `faro serve` runs the API-only composition",
-		"the instruction loader (not built)",
-	} {
-		if strings.Contains(status, stale) {
-			t.Errorf("status still contains the round 1 claim %q", stale)
-		}
-	}
-	for _, stale := range []string{"the only maintained pure-Go", "exercised only by the `realproc`-tagged H5 gate", "console.anthropic.com"} {
-		if strings.Contains(adr, stale) {
-			t.Errorf("ADR 0027 still contains the round 1 claim %q", stale)
-		}
-	}
-	if !strings.Contains(adr, "/proc/self/cgroup") || !strings.Contains(adr, "lease.json") {
-		t.Error("ADR 0027 must describe the kernel placement and confirmed lease handoff evidence")
-	}
-}

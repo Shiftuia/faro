@@ -4,7 +4,7 @@ description: Use when changing a JSON Schema under contracts/, an example, the O
 ---
 # Contracts and code generation
 
-The rules are in `docs/SPEC.md` ("Contracts, codegen and strict decoding", INV-4, INV-5, INV-8) and ADR 0003 and ADR 0004.
+The rules are in `docs/SPEC.md` ("Contracts, codegen and strict decoding", INV-4, INV-5, INV-8, NFR-23) and ADR 0004.
 
 ## Files
 | schema | what |
@@ -25,7 +25,7 @@ The rules are in `docs/SPEC.md` ("Contracts, codegen and strict decoding", INV-4
 ## Workflow
 1. Edit the schema (and `contracts/examples/`; every new shape needs a valid example, and a constraint needs an `*.invalid.json` one).
 2. `make contracts` regenerates `contract/types_gen.go`, `contract/gate_kinds_gen.go`, `contract/resource_profiles_gen.go`, `contract/decode/registry_gen.go`, `core/task/research_constraints_gen.go` and `contracts/wire/result.research.v1.json`. It must print nothing. Commit the outputs; `make check` fails on any diff or untracked output.
-3. A new enum value lands with the migration that widens its `CHECK` and every switch (`exhaustive` ignores `default`). Within `v1` only additive changes; removing, retyping or tightening is a new major.
+3. A new enum value lands with the migration that widens its `CHECK` and every switch (`exhaustive` ignores `default`). Within `v1` only additive changes; removing, retyping or tightening is a breaking change (`docs/SPEC.md` "Upgrades", ADR 0028).
 4. Schema `description` text becomes Go doc comments in `contract/types_gen.go`: write it as a why, without document sections or retired ids (the comment rules of `AGENTS.md`).
 
 ## Rules
@@ -39,7 +39,7 @@ The rules are in `docs/SPEC.md` ("Contracts, codegen and strict decoding", INV-4
 - `contracts/hostres/` is the vendored pin: never edit it (see the hostres-adapter skill).
 
 ## Sources for the agent-facing profile
-Claude structured outputs (<https://platform.claude.com/docs/en/build-with-claude/structured-outputs>), Claude Code headless (<https://code.claude.com/docs/en/headless>) and OpenAI structured outputs (<https://developers.openai.com/api/docs/guides/structured-outputs>), read 2026-11-26. Assumed and pinned by the step-2 fixtures: Claude Code does not enforce `format`; a run without valid output has no `structured_output` and is `invalid_output`.
+Claude structured outputs (<https://platform.claude.com/docs/en/build-with-claude/structured-outputs>), Claude Code headless (<https://code.claude.com/docs/en/headless>) and OpenAI structured outputs (<https://developers.openai.com/api/docs/guides/structured-outputs>). Assumed and pinned by the recorded CLI fixtures: Claude Code does not enforce `format`; a run without valid output has no `structured_output` and is `invalid_output`.
 
 ## Tests
 `acceptance/step1/` (registry, round trip, strictness, schema rules, wire copies, pin, generated code is current), `acceptance/h2/` (generator parity), `internal/contractgen/main_test.go`.

@@ -39,7 +39,7 @@ type agentFieldConstraint struct {
 }
 
 // researchAgentFieldConstraints is the single source of truth for every value constraint
-// core/task enforces on agent-supplied string fields of faro/result.research.v1 (step 3l, Rule 1').
+// core/task enforces on agent-supplied string fields of faro/result.research.v1.
 // From this table contractgen generates both:
 //   - core/task/research_constraints_gen.go (the core validators); and
 //   - the field descriptions in contracts/wire/result.research.v1.json.

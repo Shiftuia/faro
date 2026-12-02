@@ -1,9 +1,9 @@
 // Package systemd is the worker's production Systemd port on Linux: the
 // user service manager over D-Bus, behind the portable runtime contract
-// keyed by run id (ADR 0025; step 10b owns this adapter). It connects to the
+// keyed by run id (ADR 0025). It connects to the
 // session bus lazily, on the first call that actually needs it, never at
 // construction: a daemon that never schedules a unit must not depend on the
-// bus being up (step 10b AC-4).
+// bus being up.
 package systemd
 
 import (
@@ -32,7 +32,7 @@ type Systemd struct {
 	// Env is merged into every unit's own Environment, under what the unit's
 	// own Launch.Env already names: settings the daemon holds and the unit's
 	// payload needs explicitly, its agent image and model proxy socket, and
-	// the daemon and deployment IDs (step 10b AC-3). Never left to
+	// the daemon and deployment IDs. Never left to
 	// inheritance.
 	Env map[string]string
 	// Timeout bounds every D-Bus call this port makes, under whatever
@@ -66,15 +66,17 @@ func (s *Systemd) bound(ctx context.Context) (context.Context, context.CancelFun
 // after a restart is reached the same way the first one was. The dial itself
 // holds the adapter mutex only long enough to read and, once it returns, to
 // store the connection: a stalled handshake blocks neither another caller's
-// own call nor this one past ctx, which bounds it (K-94).
+// own call nor this one past ctx, which bounds it.
 //
 // It dials a private connection and authenticates it itself, rather than
 // dbus.ConnectSessionBus's single blocking call, so a wedged Auth or Hello
 // can be aborted: Close unblocks their own blocking reads however long the
 // peer stays silent, so a retry against a wedged bus leaks neither the
-// dialing goroutine nor its socket (kfix7 round 2). The close is disarmed
-// once the handshake confirms, before the connection is cached, so a later
-// call's own ctx ending can never close a connection still shared.
+// dialing goroutine nor its socket. The close is disarmed once the handshake
+// confirms, before the connection is cached, so a later call's own ctx ending
+// does not close a connection still shared. The disarm's result is not
+// checked: a deadline landing between Hello and the disarm can still close the
+// connection just cached, which costs one transient error and leaks nothing.
 func (s *Systemd) bus(ctx context.Context) (*dbus.Conn, error) {
 	s.mu.Lock()
 	if s.conn != nil && s.conn.Connected() {

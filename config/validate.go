@@ -82,7 +82,7 @@ func validateSemantics(cfg contract.Config) error {
 
 // secondsOverflowsDuration reports a count of seconds that converting to a
 // time.Duration in nanoseconds would wrap: silently negative, or small and
-// positive, either way no longer the deadline it named (K-94).
+// positive, either way no longer the deadline it named.
 func secondsOverflowsDuration(seconds int) bool {
 	const maximum = math.MaxInt64 / int64(time.Second)
 	return int64(seconds) > maximum
@@ -113,7 +113,7 @@ func validateGitFetchTimeout(seconds int) error {
 
 // validateSystemdTimeout refuses seconds a time.Duration cannot hold: wrapped
 // negative or small and positive, they would leave the systemd D-Bus port's
-// own calls with no real deadline, or the wrong one (K-94).
+// own calls with no real deadline, or the wrong one.
 func validateSystemdTimeout(seconds int) error {
 	if secondsOverflowsDuration(seconds) {
 		return fmt.Errorf("config: timeouts.systemd_s = %d exceeds the maximum %d", seconds, math.MaxInt64/int64(time.Second))

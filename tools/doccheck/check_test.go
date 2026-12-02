@@ -28,11 +28,8 @@ Two writers raced.
 ## Decision
 One writer.
 
-## Consequences
-Serialized writes.
-
-## Status
-Active
+## Why not the alternative
+Two writers split replay and ownership.
 `
 
 const goodSkill = `---
@@ -123,19 +120,30 @@ func TestRules(t *testing.T) {
 		{"agents budget", func(m map[string]string) { m["AGENTS.md"] = strings.Repeat("x\n", 101) }, false, "AGENTS.md: 101 lines, budget 100"},
 		{"readme budget", func(m map[string]string) { m["README.md"] = strings.Repeat("x\n", 31) }, false, "README.md: 31 lines, budget 30"},
 		{"spec budget", func(m map[string]string) { m["docs/SPEC.md"] = goodSpec + strings.Repeat("y", specMaxBytes) }, false, "docs/SPEC.md: "},
-		{"adr budget", func(m map[string]string) {
-			m["docs/decisions/0001-one-writer.md"] = goodADR + strings.Repeat("z\n", 20)
-		}, false, "budget 25"},
+		{"status byte budget", func(m map[string]string) {
+			m["docs/status.md"] += "- " + strings.Repeat("a", statusMaxBytes) + "\n"
+		}, false, "docs/status.md: "},
+		{"adr non-blank line budget", func(m map[string]string) {
+			m["docs/decisions/0001-one-writer.md"] = goodADR + strings.Repeat("z\n", 10)
+		}, false, "non-blank lines, budget 15"},
+		{"adr byte budget", func(m map[string]string) {
+			m["docs/decisions/0001-one-writer.md"] = goodADR + strings.Repeat("a", adrMaxBytes) + "\n"
+		}, false, "bytes, budget 1000"},
 		{"adr section", func(m map[string]string) {
-			m["docs/decisions/0001-one-writer.md"] = strings.Replace(goodADR, "## Consequences", "## Outcome", 1)
-		}, false, "missing section ## Consequences"},
-		{"adr status", func(m map[string]string) {
-			m["docs/decisions/0001-one-writer.md"] = strings.Replace(goodADR, "Active", "Accepted", 1)
-		}, false, "status must be Active"},
-		{"superseded adr", func(m map[string]string) {
-			m["docs/decisions/0009-replacement.md"] = goodADR
-			m["docs/decisions/0001-one-writer.md"] = strings.Replace(goodADR, "Active", "Superseded by 0009", 1)
-		}, false, "status must be Active"},
+			m["docs/decisions/0001-one-writer.md"] = strings.Replace(goodADR, "## Why not the alternative", "## Consequences", 1)
+		}, false, "sections"},
+		{"adr extra status section", func(m map[string]string) {
+			m["docs/decisions/0001-one-writer.md"] = goodADR + "\n## Status\nActive\n"
+		}, false, "sections"},
+		{"adr wrong section order", func(m map[string]string) {
+			m["docs/decisions/0001-one-writer.md"] = "# 0001 One writer\n\n## Decision\nOne.\n\n## Context\nTwo.\n\n## Why not the alternative\nSplit.\n"
+		}, false, "sections"},
+		{"adr empty section", func(m map[string]string) {
+			m["docs/decisions/0001-one-writer.md"] = "# 0001 One writer\n\n## Context\nTwo.\n\n## Decision\n\n## Why not the alternative\nSplit.\n"
+		}, false, "section ## Decision is empty"},
+		{"adr subsection", func(m map[string]string) {
+			m["docs/decisions/0001-one-writer.md"] = goodADR + "### Extra\nText.\n"
+		}, false, "subsection \"Extra\""},
 		{"duplicate adr number", func(m map[string]string) { m["docs/decisions/0001-again.md"] = goodADR }, false, "ADR number 0001 is also used"},
 		{"skill budget", func(m map[string]string) {
 			m[".agents/skills/recovery/SKILL.md"] = goodSkill + strings.Repeat("w\n", 300)
@@ -190,6 +198,11 @@ func TestRules(t *testing.T) {
 		{"comment requirement", func(m map[string]string) { m["engine/x.go"] = "package engine\n\n// Implements FR-1.\n" }, false, "comment cites FR-1"},
 		{"comment nfr", func(m map[string]string) { m["engine/x.go"] = "package engine\n\n// Implements NFR-2.\n" }, false, "comment cites NFR-2"},
 		{"comment spec", func(m map[string]string) { m["engine/x.go"] = "package engine\n\n// As the SPEC says.\n" }, false, "comment cites SPEC"},
+		{"comment defect id", func(m map[string]string) { m["engine/x.go"] = "package engine\n\n// Guard against race (K-87).\n" }, false, "comment cites K-87"},
+		{"comment ac id", func(m map[string]string) { m["engine/x.go"] = "package engine\n\n// Bound handshake (step 10b AC-3).\n" }, false, "comment cites AC-3"},
+		{"comment kfix tag", func(m map[string]string) { m["engine/x.go"] = "package engine\n\n// Closed in kfix7.\n" }, false, "comment cites kfix"},
+		{"comment round number", func(m map[string]string) { m["engine/x.go"] = "package engine\n\n// Fixed in round 2.\n" }, false, "comment cites round 2"},
+		{"comment round uppercase", func(m map[string]string) { m["engine/x.go"] = "package engine\n\n// Fixed in Round 3.\n" }, false, "comment cites round 3"},
 		{"uncovered invariant", func(m map[string]string) { m["docs/SPEC.md"] += "- **INV-2** Two.\n" }, false, "INV-2 is not cited by any test function"},
 		{"invariant only in a string", func(m map[string]string) {
 			m["acceptance/step1/a_test.go"] = "package step1\n\nvar s = \"INV-1\"\n"
@@ -205,8 +218,8 @@ func TestRules(t *testing.T) {
 			m["docs/status.md"] += "- FR-9\n"
 		}, false, "cites FR-9, which is not defined"},
 		{"adr heading only in a fence", func(m map[string]string) {
-			m["docs/decisions/0001-one-writer.md"] = strings.Replace(goodADR, "## Consequences", "```\n## Consequences\n```", 1)
-		}, false, "missing section ## Consequences"},
+			m["docs/decisions/0001-one-writer.md"] = strings.Replace(goodADR, "## Why not the alternative", "```\n## Why not the alternative\n```", 1)
+		}, false, "sections"},
 		{"path under a deleted directory", func(m map[string]string) { m["README.md"] += "See `gone/x.go`.\n" }, false, "`gone/x.go` does not exist"},
 		{"reference-style link", func(m map[string]string) { m["README.md"] += "See [arch].\n\n[arch]: docs/ARCHITECTURE.md\n" }, false, "link target docs/ARCHITECTURE.md does not exist"},
 		{"local fragment", func(m map[string]string) { m["README.md"] += "See [below](#usage).\n" }, false, "link fragment #usage has no matching heading in README.md"},
@@ -432,6 +445,15 @@ func TestValidFormsPass(t *testing.T) {
 		},
 		"quoted skill name": func(m map[string]string) {
 			m[".agents/skills/null/SKILL.md"] = strings.Replace(goodSkill, "name: recovery", "name: \"null\"", 1)
+		},
+		"adr blank lines do not count toward 15 non-blank budget": func(m map[string]string) {
+			m["docs/decisions/0001-one-writer.md"] = "# 0001 One writer\n\n\n## Context\n\nLine 1.\n\nLine 2.\n\n## Decision\n\nLine 3.\n\n## Why not the alternative\n\nLine 4.\n\n\n"
+		},
+		"allowed comment ids and around phrasing in non-test go": func(m map[string]string) {
+			m["engine/x.go"] = "package engine\n\n// Enforces INV-1, ADR 0001, and S-1 in around 2 ms (round-trip).\n"
+		},
+		"process ids allowed in test files": func(m map[string]string) {
+			m["engine/x_test.go"] = "package engine\n\n// Regression for K-87, kfix7 round 2, AC-3.\n"
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

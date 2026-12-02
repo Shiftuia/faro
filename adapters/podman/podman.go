@@ -39,7 +39,7 @@ type Settings struct {
 	// recorded as the faro.deployment label of every container this runtime
 	// starts. Sweep touches only a container whose freshly inspected label
 	// matches it, so a second Faro data directory on the same rootless Podman
-	// never removes the other's live containers (K-89).
+	// never removes the other's live containers.
 	DeploymentID contract.UUID
 	// ProxySocket is the trusted model proxy's Unix socket, mounted into the
 	// container; refused if it cannot be found.
@@ -64,7 +64,7 @@ type Runtime struct {
 	containers map[contract.UUID]*container
 	// ended marks a run whose container was force-removed after an
 	// interruption that could not confirm the in-container process had
-	// stopped: no later call may reuse or recreate a container for it (K-87).
+	// stopped: no later call may reuse or recreate a container for it.
 	ended map[contract.UUID]bool
 }
 
@@ -82,7 +82,7 @@ func New(settings Settings) *Runtime {
 
 // Run runs one CLI turn of job inside its run's container, creating and
 // verifying it on the run's first turn and reusing it for a repair. A plan
-// refusal is checked before the container is ever touched (K-90, INV-3).
+// refusal is checked before the container is ever touched (INV-3).
 // The account's token file is re-validated and read before every turn, this
 // one included, never only once at config load (ADR 0029): a bad token file
 // refuses the turn before podman create or exec ever runs.
@@ -173,7 +173,7 @@ func (r *Runtime) launch(ctx context.Context, job contract.Job) (*container, err
 			// a teardown it could not confirm on its own: joining it onto
 			// err, which can be nothing more than ctx's own error, would
 			// let a confirmed cancellation stand in for a container that
-			// might still be running (K-87, kfix7 round 2).
+			// might still be running.
 			return nil, fmt.Errorf("adapters/podman: remove container after cancelled launch: %w", teardownErr)
 		}
 		return nil, err
@@ -193,7 +193,7 @@ func (r *Runtime) launch(ctx context.Context, job contract.Job) (*container, err
 // teardown force-removes name with a context of its own: a failed launch's
 // context may already be done. Its own removal failure is returned rather
 // than swallowed, so a caller can tell a confirmed teardown from one it
-// could not confirm (K-87).
+// could not confirm.
 func (r *Runtime) teardown(name string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

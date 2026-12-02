@@ -1,13 +1,10 @@
-# 0005 Deadlines live on their owners
+# 0005 Deadlines live on their owners; the worker owns run effects
 
 ## Context
-A separate timers table duplicated durable deadlines and invited cancellation races. Daemon-owned stdout pipes and watchdogs tied payloads to Faro restarts. Copying transcripts doubled storage, and per-run CLI homes broke resume.
+A separate timer table duplicated durable deadlines and invited cancellation races, and daemon-owned pipes and watchdogs tied payloads to the daemon's survival.
 
 ## Decision
-Deadlines live on `gates.deadline`, `switches.expires_at`, `stage_runs.retry_after` and `outbox.not_before`. The engine owns capacity through the broker port. The worker owns watchdogs, raw streams and the transcript pointer. After restart the worker collects or drains under ADR 0018.
+Deadlines live on `gates.deadline`, `switches.expires_at`, `stage_runs.retry_after` and `outbox.not_before`. The engine owns capacity through the broker port. The worker owns watchdogs, raw streams and the transcript pointer, and after a restart collects or drains under ADR 0018.
 
-## Consequences
-A missed wake-up delays a level-triggered decision. The watchdogs and raw streams survive loss of the daemon.
-
-## Status
-Active
+## Why not the alternative
+A central timer ledger and daemon-owned supervision duplicate authority: two records of one deadline can disagree, and a daemon crash would kill or orphan the work it supervises.

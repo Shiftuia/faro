@@ -12,7 +12,7 @@ import (
 // LeasePlacementVerifier checks, from the kernel's own facts, that pid's
 // cgroup v2 membership is the broker's granted lease unit itself or a
 // descendant of it on a path-component boundary: the production seam of
-// Settings.VerifyPlacement (step 10b AC-3). proc is the host's procfs;
+// Settings.VerifyPlacement. proc is the host's procfs;
 // unitCgroup is this process's own granted lease unit, read from the kernel
 // before any container is ever touched, never a value a config alone names.
 func LeasePlacementVerifier(proc fs.FS, unitCgroup string) func(context.Context, int) error {
@@ -50,7 +50,7 @@ func cgroupV2Membership(proc fs.FS, pid int) (string, error) {
 
 // CurrentCgroup is this process's own cgroup v2 membership, read from proc's
 // self/cgroup: the kernel fact a unit payload trusts for its own placement,
-// never a value a config alone names (step 10b AC-3, K-90).
+// never a value a config alone names.
 func CurrentCgroup(proc fs.FS) (string, error) {
 	raw, err := fs.ReadFile(proc, "self/cgroup")
 	if err != nil {

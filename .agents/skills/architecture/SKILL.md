@@ -4,7 +4,7 @@ description: Use when adding or moving a package, changing who may import whom, 
 ---
 # Architecture
 
-The rules are in `docs/SPEC.md` ("Components and boundaries", "Resource broker (port)", "Adapters") and ADR 0015. This skill is the working map.
+The rules are in `docs/SPEC.md` ("Components and boundaries", "Ports and adapters", "Resource broker (port)", "Adapters") and ADR 0030. This skill is the working map.
 
 ## Layer map
 | Layer | Packages | May import, inside the module |
@@ -17,6 +17,7 @@ The rules are in `docs/SPEC.md` ("Components and boundaries", "Resource broker (
 | Storage | `store`, `db` | `contract`; only `store` touches SQLite |
 | Edges | `api`, `dispatch`, `config`, `roles`, `worktype` | see `.go-arch-lint.yml` |
 | Worker | `worker` | `broker`, `contract`, `contract/decode`; the engine reaches it only through its `State` interface |
+| Shared protocol | `internal/claudecli` | `contract` and what `.go-arch-lint.yml` lists |
 | Adapters | `adapters/<system>` | its port (`broker`, or `worker` for a CLI runner), `config`, `contract`, `contracts`, `contract/decode`, the system's modules |
 | Client | `cli` | `contract`, `contract/decode`; it speaks HTTP and never imports `engine`, `store` or `api` |
 | Composition | `cmd/faro` | everything; the only importer of adapters (go-arch-lint lists what it uses today) |
@@ -24,12 +25,13 @@ The rules are in `docs/SPEC.md` ("Components and boundaries", "Resource broker (
 ## External systems only behind a Faro-owned port
 Faro must keep working when an external system is replaced by another one, or by nothing.
 
-- A port is a small package in Faro's words (`broker`; the worker's `Process` is the port of a CLI runner, `adapters/claude`): typed Faro values, Faro statuses and reasons, Faro errors. What only one system understands crosses it as an opaque document that only its adapter reads (`broker_ref`).
+- Faro's ports are Broker (`broker`), Runner (the worker's `Process` and `AgentRuntime`, implemented by `adapters/claude` and `adapters/podman`), Deliverer (not built; vault delivery is its first adapter) and ExecutionHost (the worker's `Systemd`, implemented by `adapters/systemd`).
+- A port is a small package or interface in Faro's words: typed Faro values, Faro statuses and reasons, Faro errors. What only one system understands crosses it as an opaque document that only its adapter reads (`broker_ref`).
 - The adapter alone imports the system's modules and maps its states, errors and identifiers to the port's. Statuses, exit codes, versions and limits come from the system's exports, never from copies of its prose.
 - Engine, core, store, DB, API and schemas speak port words only: no field, column, enum value, alert kind or message names a system or its concepts. The config selector and an adapter's settings table are the exception.
 - A rule specific to one system (how it detects a restored database, say) is adapter behaviour that reports through the port.
-- Prove the port with a second implementation that shares no code with the first (the fake in the boundary acceptance), and give "none" an implementation where the system is optional (`broker.NewNone`).
-- An adapter that follows its system on its own writes through a journal interface the port declares and the engine implements, with every read/apply boundary fenced (ADR 0010).
+- Prove the port with one conformance suite that every adapter passes and a second implementation that shares no code with the first (the fake in the boundary acceptance), and give "none" an implementation where the system is optional (`broker.NewNone`). Today only the broker port has both (`acceptance/step7/broker_port_test.go` runs hostres, the fake and `none`); the other ports are Next in `docs/status.md`.
+- An adapter that follows its system on its own writes through a journal interface the port declares and the engine implements, with every read/apply boundary fenced (ADR 0001).
 - Names of people and agents are data from config or from the caller, never code, schema or DDL.
 
 ## Enforcement

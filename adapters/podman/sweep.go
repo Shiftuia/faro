@@ -20,7 +20,7 @@ import (
 // through owned, and only its immutable inspected ID, never its name, is
 // ever removed: a foreign or unscoped container, from another data directory
 // on the same rootless Podman or from before this label existed, is
-// preserved untouched (K-89). owned's error, or one inspecting a candidate,
+// preserved untouched. owned's error, or one inspecting a candidate,
 // aborts the sweep at once, before removing a container whose ownership it
 // could not verify (INV-3).
 func (r *Runtime) Sweep(ctx context.Context, owned func(context.Context, contract.UUID) (bool, error)) error {
@@ -74,7 +74,7 @@ func (r *Runtime) Sweep(ctx context.Context, owned func(context.Context, contrac
 // not any earlier listing, shows a well-formed faro.run and faro.instance.
 // deployment is returned whether or not it is well-formed, or empty when the
 // label is absent entirely (a container from before it existed): Sweep alone
-// decides what to make of it (K-89); Close, the only other caller, does not.
+// decides what to make of it; Close, the only other caller, does not.
 func (r *Runtime) verifiedLabels(ctx context.Context, target string) (id, run, deployment string, valid bool, err error) {
 	out, err := r.podman(ctx, "inspect", "--format", "json", target)
 	if err != nil {

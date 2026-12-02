@@ -44,7 +44,7 @@ func createArgs(name string, settings Settings, job contract.Job) []string {
 			"--volume", settings.ProxySocket+":"+settings.ProxySocket,
 			// Literal, never podman's own "--env NAME" host passthrough: the
 			// image's loopback proxy bridge reads this value inside the
-			// container, which inherits no host environment (step 10b AC-2).
+			// container, which inherits no host environment.
 			"--env", "FARO_MODEL_PROXY_SOCKET="+settings.ProxySocket,
 		)
 	}

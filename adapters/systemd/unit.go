@@ -47,7 +47,7 @@ func observeUnit(ctx context.Context, obj dbus.BusObject) (worker.Unit, error) {
 		// A failed unit's own exit evidence decides its launcher or timeout
 		// classification; a transient D-Bus error reading it must fail this
 		// observation closed, never stand in as a failure that carries none
-		// of it, so the caller reads it again instead of losing it (K-95).
+		// of it, so the caller reads it again instead of losing it.
 		code, err := getInt32Property(ctx, obj, serviceIface, "ExecMainStatus")
 		if err != nil {
 			return worker.Unit{}, fmt.Errorf("failed unit exec main status: %w", err)

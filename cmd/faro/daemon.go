@@ -105,7 +105,7 @@ func runDaemon(
 		// Every run's workspace is read-only inside its own container, mounted
 		// from a host path a linked worktree would still register against its
 		// source clone: the independent checkout reads at its pin with that
-		// clone absent or moved (ADR 0026, step 10b finding 2).
+		// clone absent or moved (ADR 0026).
 		deps.Checkout = worker.IndependentCheckout(deps.GitTimeout)
 	}
 	jobs := worker.New(deps)

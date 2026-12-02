@@ -4,7 +4,7 @@ description: Use when writing, amending, running or debugging the acceptance tes
 ---
 # Acceptance tests
 
-`acceptance/<step>/` defines "done" for each delivery step and stays as regression tests. Their author is separate from the implementer (ADR 0013): an implementing run never edits `acceptance/`; if a test looks wrong it reports the evidence in the step result's `questions`. A test comment "AC-n", "rule n" or "pinned" refers to that step's reference file:
+`acceptance/<step>/` defines "done" for each delivery step and stays as regression tests; the directory keeps its step name after the step ships. Their author is separate from the implementer (ADR 0013): an implementing run never edits `acceptance/`; if a test looks wrong it reports the evidence in the step result's `questions`. A test comment "AC-n", "rule n" or "pinned" refers to that step's reference file:
 
 | Suite | Covers | Reference |
 |---|---|---|
@@ -32,10 +32,16 @@ description: Use when writing, amending, running or debugging the acceptance tes
 ## Harness rules
 - No network, no regex, no real clock outcome. Time is the input's `ts` in pure tests, an injected `now` in store and engine tests, and Go's virtual clock (`testing/synctest`) where goroutines wait.
 - SQLite is file-backed WAL with foreign keys on, migrated by the real migration; a second, independent pool observes committed state ("the peer").
-- Read/apply boundaries are probed at the real boundary in both commit orders: SQLite commit, row-change and authorizer hooks, the engine's `afterRead` observer, held HTTP requests and bodies in the fake broker transport. A probe that only runs sequentially does not count (ADR 0010).
+- Read/apply boundaries are probed at the real boundary in both commit orders: SQLite commit, row-change and authorizer hooks, the engine's `afterRead` observer, held HTTP requests and bodies in the fake broker transport. A probe that only runs sequentially does not count (ADR 0001).
 - Every git-creating test isolates git: `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, `core.hooksPath=/dev/null`, through one shared helper.
 - Fixtures come from `contracts/examples/` and `config/work-types/`; results and records are validated against their schemas; oracles compute the expected state from the before-state and the input.
 - Real workloads and real systemd (agent CLIs, transient units, a broker's launcher against a real broker) run only under the `realproc` build tag (steps 10 and 14). Ordinary acceptance tests may launch `git` and other local tooling subprocesses, including a private slots broker on Linux. Isolate git as NFR-8 requires.
+
+## Fakes, time and budget
+- A fake of an external protocol replays a capture recorded from the real producer; the brief names the capture command (NFR-8). Hand-built protocol fakes in older suites predate this rule.
+- Drive simulated time and wait on committed outcomes; wall time is only a liveness bound through one shared helper.
+- Name tests by observable behaviour and test that behaviour directly; never assert documentation text.
+- Keep test code proportionate to the code it covers, and add a structural test only for a failure class that recurs.
 
 ## Writing a new step's tests
 - Start from the brief's numbered acceptance criteria; write tests that fail until the code exists and compile them against a stub of the public API in a scratch module under `$TMPDIR`.

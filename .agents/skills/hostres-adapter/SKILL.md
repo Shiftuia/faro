@@ -4,7 +4,7 @@ description: Use when changing or debugging adapters/hostres or anything that ta
 ---
 # The hostres adapter
 
-The rules are in `docs/SPEC.md` ("Adapters", INV-19 to INV-22) and ADR 0006, ADR 0007, ADR 0008 and ADR 0015. This skill is the working map. The port itself is the resource-broker skill.
+The rules are in `docs/SPEC.md` ("Adapters", INV-19 to INV-22) and ADR 0006, ADR 0008, ADR 0030 and ADR 0031. This skill is the working map. The port itself is the resource-broker skill.
 
 ## Shape
 - `hostres.Manager` (`adapters/hostres/manager.go`) owns the sessions file, the session keeper and heartbeat, `Handle` for `start_job` and `stop_job`, the watcher and the event subscriber. `adapters/hostres/port.go` implements `broker.Broker` on the same durable facts.
@@ -25,16 +25,16 @@ The rules are in `docs/SPEC.md` ("Adapters", INV-19 to INV-22) and ADR 0006, ADR
 - `lease.json` has two writers. `accept` (`reference.go`), on every view the engine keeps from the watcher or `reconcileIntent`, **creates** the file when the run has a job and it does not name that lease in that session yet, whatever the view's state. Only the grant handoff (`ConfirmCapacity`, one writer transaction re-checking the run) **replaces** it, from a grant this process read in the current history from the current session, with the run re-checked after its outage alert is cleared (`awaitGrant` in `intent.go`).
 - A crash between committing a view and `accept` creating the file (X-22) may leave no `lease.json`; a start that ends on a lost lease must accept that.
 - The reset is done by the session keeper alone: withhold secrets and cancel admitted requests first, then reset through the journal, then drop all sessions and open a fresh one. A late reply, signal or event of an old generation must change nothing.
-- Two `/v1/health` samples, two jobs. `fetch` (`project.go`) asks health just before every lease read and labels the view with that `instance_id`, so the label is never later than the broker that answered. On a lower `rev` than stored, the watcher (`watch.go`) takes a second sample after the reply and resets only when it differs from the previous accepted view’s label or, for an unlabeled view, the startup instance. A restart between a sample and its read can only cause a needless reset, never hide a rollback (K-13). Audit both samples when this branch changes (ADR 0010).
+- Two `/v1/health` samples, two jobs. `fetch` (`project.go`) asks health just before every lease read and labels the view with that `instance_id`, so the label is never later than the broker that answered. On a lower `rev` than stored, the watcher (`watch.go`) takes a second sample after the reply and resets only when it differs from the previous accepted view’s label or, for an unlabeled view, the startup instance. A restart between a sample and its read can only cause a needless reset, never hide a rollback. Audit both samples when this branch changes (ADR 0001).
 
 ## Sessions and timing
 - Tenant `faro`. The session request asks for TTL `session_ttl_s` (config default 300; the contract's `DefaultTTLSeconds` when a typed config leaves it 0), and `Run` refuses one outside `MinTTLSeconds` to `MaxTTLSeconds` before anything is sent. The config schema repeats those bounds because a JSON schema cannot import them: check it at a re-pin. Heartbeat every third of the TTL the reply grants, on the injected clock; resume with the stored pair. Consider a longer TTL only if measured self-deploys exceed 300 s.
 - Old credentials stay after a session ends, for lookups and terminal reads.
-- Events: `(host_id, event_id)` makes an import idempotent; the cursor `(instance_id, seq)` commits with it; `410 cursor_unknown` means a reset and a re-read from `since=0`.
+- Events: the first cursor starts at the broker's head, so history from before Faro's first subscription notifies nothing; every frame advances the cursor. Only warnings and alerts about Faro's own leases or admission-relevant host conditions import (ADR 0031). `(host_id, event_id)` makes an import idempotent; the cursor `(instance_id, seq)` commits with it; `410 cursor_unknown` means a reset and a re-read from `since=0`. Lease-specific `enforcement_error` events carry no lease id at the pin, so the adapter attributes them by slice name.
 - Faro has no fallback path: while the broker is down it waits and starts nothing.
 
 ## Launcher
-- `Manager.Launch` (`launcher.go`) is the worker's only way in. It forgets the kept grant, reads the lease anew, hands the grant off (`lease.json`) and returns `hostres exec -- <payload>` with the grant's environment and slice; no grant to hand out is `broker.ErrUnavailable`. The worker never calls `Handle`, which stays for the step 7 suite (ADR 0018).
+- `Manager.Launch` (`launcher.go`) is the worker's only way in. It forgets the kept grant, reads the lease anew, hands the grant off (`lease.json`) and returns `<hostres> exec -- <payload>` with the grant's environment and slice, `<hostres>` being the absolute executable the daemon resolved and checked at startup; no grant to hand out is `broker.ErrUnavailable`. The worker never calls `Handle`, which stays for the step 7 suite (ADR 0018).
 - Exit codes are the module's `ExitLeaseLost` (77, the broker denied the lease), `ExitUnavailable` (69) and `ExitUsage` (2, failure before exec). A payload can return the same numbers, so read lease and unit evidence (`exec.json`, exit evidence, `confirmed_at`).
 - No `confirmed_at` rules out payload entry. When evidence attributes the exit to the broker, 69 and 2 are `spawn_error` and 77 is `capacity_lost`. A successful confirm can still be followed by an exec failure or a crash before the collector writes.
 

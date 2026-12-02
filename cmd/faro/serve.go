@@ -149,8 +149,7 @@ func serve(ctx context.Context) error {
 	opens := []serving{open}
 	if agentRuntime != nil {
 		// The trusted boundary between a container's mounted socket and the
-		// model API and OAuth hosts exists only where containers can run
-		// (step 10b AC-2).
+		// model API and OAuth hosts exists only where containers can run.
 		opens = append(opens, serveModelProxy())
 	}
 	transport, err := hostresTransport(cfg)
@@ -198,8 +197,8 @@ func resolveOwnExecutable() (string, error) {
 }
 
 // hostresTransport is the real HTTP transport that reaches the broker named
-// by cfg.Hostres.Endpoint: for a unix endpoint, one that dials its socket
-// (step 10b AC-4); for an http endpoint, the Go default. Nil only when
+// by cfg.Hostres.Endpoint: for a unix endpoint, one that dials its
+// socket; for an http endpoint, the Go default. Nil only when
 // broker hostres is never used.
 func hostresTransport(cfg contract.Config) (http.RoundTripper, error) {
 	if cfg.Hostres == nil {
@@ -339,7 +338,7 @@ type stageInstructionKey struct {
 // stageInstructions holds every (work type, version, stage) tuple's own
 // guidance text. A tuple missing here has none written for it yet, and
 // Prepare must fail rather than let every stage repeat one generic preamble
-// (K-96, INV-3).
+// (INV-3).
 var stageInstructions = map[stageInstructionKey]string{
 	{workType: "research", version: 2, stage: "execute"}: "Investigate the task's acceptance criteria offline and finish with " +
 		"exactly one result that satisfies the execute stage's output contract, within the permissions this run was granted.",
@@ -359,12 +358,12 @@ func stageInstructionsFor(workType string, version int, stage string) (string, e
 // agent-skills repository. Each job resolves its role, its selected skills
 // and its stage guidance at its own job.Spec.Agent.AgentSkillsCommit, never
 // this daemon's own startup ref, which may have moved since the job was
-// created (K-93): a pending job a restart carries forward still prepares at
+// created: a pending job a restart carries forward still prepares at
 // the commit its report recorded, and loads only its own role there, never
-// one a config.toml names only later (K-93, kfix7 round 2). The stage lookup
+// one a config.toml names only later. The stage lookup
 // is checked first, before any skill ever reaches the workspace, so an
 // unknown (work_type, version, stage) tuple fails Prepare before InstallSkills
-// writes anything there (K-96, kfix7 round 2). That commit's root
+// writes anything there. That commit's root
 // `skills.yaml` registry installs the role's selected skill trees into the
 // run's own per-run CLI config directory, `<run dir>/cli/skills`, never the
 // checkout (ADR 0029), before the baseline snapshot.

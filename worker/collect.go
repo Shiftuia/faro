@@ -104,7 +104,7 @@ func (h *handling) collect(ctx context.Context, job contract.Job, now view, unit
 	// A normal collection submits the run's end only once its own container is
 	// confirmed gone: a payload that died before closing it, or whose close
 	// failed, leaves no other call to confirm quiescence, and this is the only
-	// path a run that was never stopped collects through (K-87).
+	// path a run that was never stopped collects through.
 	if err := h.w.closeStaleContainer(ctx, job); err != nil {
 		h.warn(ctx, "worker_container_close_failed", err)
 		return false, nil
@@ -159,7 +159,7 @@ func (h *handling) read(
 // refreshTranscript replaces the payload's pointer at the CLI's own record,
 // taken when its process ended, by what the runner that ran the job reads
 // there at collection: the isolated run's own AgentRuntime, when one isolates
-// it, never the host Process it never reached (K-86).
+// it, never the host Process it never reached.
 func (w *Worker) refreshTranscript(job contract.Job, exit *exitRecord) {
 	var keeper TranscriptKeeper
 	var ok bool

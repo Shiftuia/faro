@@ -11,7 +11,7 @@ import (
 var _ worker.TranscriptKeeper = (*Runtime)(nil)
 
 // Transcript reads the record ref points at as it is now, keeping the offsets
-// of what the run appended (K-86). The run's own per-run CLI config directory
+// of what the run appended. The run's own per-run CLI config directory
 // is the same host path inside and outside the container (ADR 0029), so
 // collection reads it exactly as adapters/claude does for a host run: only
 // the record of the session the stream confirmed, in this job's run and

@@ -22,7 +22,7 @@ func runPayload(runDir string) int {
 	defer stop()
 	// Per-run container isolation is verified before any podman command can
 	// run: a misconfigured or unplaced payload is refused here, never after
-	// a container has already started (K-90, INV-3).
+	// a container has already started (INV-3).
 	agentRuntime, err := agentContainerRuntime(runDir)
 	if err != nil {
 		slog.Error("worker_exec_failed", "error", err.Error())
@@ -32,7 +32,7 @@ func runPayload(runDir string) int {
 	payload := worker.New(deps)
 	// A clean cancellation is never worth a failed exit or this log line:
 	// Exec returns nil for it, and non-nil only for a failure worth
-	// surfacing, teardown failures included (K-87, kfix7 round 2).
+	// surfacing, teardown failures included.
 	if err := payload.Exec(ctx, runDir); err != nil {
 		slog.Error("worker_exec_failed", "error", err.Error())
 		return 1

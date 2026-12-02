@@ -99,8 +99,8 @@ type Systemd interface {
 }
 
 // Invocation is one CLI process to run for a job. Env holds what faro itself adds
-// to the process's environment; what a CLI needs besides, the account home of the
-// job included, is its runner's to set.
+// to the process's environment; anything else a CLI needs is its runner's to set
+// (there is no per-account home, ADR 0029).
 type Invocation struct {
 	Job   contract.Job
 	Env   map[string]string

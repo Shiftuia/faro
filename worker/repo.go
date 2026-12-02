@@ -451,10 +451,9 @@ func (w *Worker) pinRepos(ctx context.Context, job contract.Job) (Pins, error) {
 		return nil, errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))
 	}
 	for _, repo := range job.Repos {
-		// A caller that names no declared remote for this repo (every acceptance
-		// fixture built before ADR 0031) keeps the old behavior exactly: fetch
-		// "origin", the clone's own configured remote, and never provision one
-		// from nothing. The daemon always names one for every configured repo.
+		// A caller without a declared remote for this repo fetches the clone's
+		// own "origin" and never provisions a clone from nothing. The daemon
+		// always supplies a declared remote.
 		remote := w.deps.Repos[repo.RepoID].Remote
 		if remote != "" {
 			if err := w.ensureClone(ctx, repo, remote); err != nil {

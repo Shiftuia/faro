@@ -83,15 +83,15 @@ func (m *Manager) stream(ctx context.Context, wg *sync.WaitGroup, gen int) (cons
 	return consumed, lines.Err()
 }
 
-// relevant reports a warning or alert this pilot imports and notifies for
+// relevant reports a warning or alert Faro imports and notifies for
 // (ADR 0031): one about a lease Faro currently owns, whatever its kind,
 // resolved against every reference retained in the history generation being
 // consumed, open or settled, independent of the open-run watcher and the
 // session release scan; or admission-relevant host health that names no
 // lease of its own, such as a writer stall or an enforcement_error whose unit
 // does not itself name a lease's cgroup slice. An unleased GPU names no lease
-// either, but is outside this CPU pilot (status, "Unleased GPU warnings are
-// outside this CPU pilot"), so it is left to advance the cursor unimported.
+// either, but Faro's runs take no GPU, so it is left to advance the cursor
+// unimported.
 func (m *Manager) relevant(ctx context.Context, gen int, event *wire.EventRecord) (bool, error) {
 	var leaseID contract.UUID
 	if event.LeaseID != nil {
@@ -112,8 +112,7 @@ func (m *Manager) relevant(ctx context.Context, gen int, event *wire.EventRecord
 	case wire.KindEnforcementError, wire.KindWriterStall:
 		return true, nil
 	// Every lease-scoped kind is reached through the leaseID branch above, not
-	// here, and a GPU warning is out of this CPU pilot's scope either way
-	// (status, "Unleased GPU warnings are outside this CPU pilot").
+	// here, and a GPU warning never concerns Faro's runs, which take no GPU.
 	case wire.KindDaemonStarted, wire.KindGPUUnleasedCleared, wire.KindGPUUnleasedDetected, wire.KindHoldOverdue,
 		wire.KindLeaseCancelled, wire.KindLeaseConfirmDenied, wire.KindLeaseDraining, wire.KindLeaseExpired,
 		wire.KindLeaseGranted, wire.KindLeaseMemThrottled, wire.KindLeaseQueued, wire.KindLeaseRejected,

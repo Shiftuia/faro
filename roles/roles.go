@@ -79,7 +79,7 @@ type roleManifest struct {
 // configured role's manifest and instruction blobs at that commit. A caller
 // that prepares one job's own role at its own pinned commit uses LoadRole
 // instead, never this: a job pinned to an older commit must not fail over a
-// role config.toml named only later (K-93, kfix7 round 2).
+// role config.toml named only later.
 func Load(ctx context.Context, cfg contract.Config, ref string) (Set, error) {
 	repo, gitCtx, cancel, err := loadInputs(ctx, cfg, ref)
 	if err != nil {
@@ -114,8 +114,7 @@ func Load(ctx context.Context, cfg contract.Config, ref string) (Set, error) {
 // returns only roleID's own manifest and instruction blobs there, together
 // with the resolved commit InstallSkills must install its skills at: never
 // another configured role's, so a pending job still prepares at the commit
-// its report recorded regardless of a role config.toml names only later
-// (K-93, kfix7 round 2).
+// its report recorded regardless of a role config.toml names only later.
 func LoadRole(ctx context.Context, cfg contract.Config, ref, roleID, workType string) (Role, string, error) {
 	repo, gitCtx, cancel, err := loadInputs(ctx, cfg, ref)
 	if err != nil {

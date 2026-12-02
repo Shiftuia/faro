@@ -22,8 +22,12 @@ import (
 // bytes) plus 10 %. Raise it deliberately, in the commit whose text needs it.
 const specMaxBytes = 90419
 
+// statusMaxBytes is ≈60% of the status file's pre-cleanup size (22311 bytes).
+const statusMaxBytes = 13500
+
 const (
-	adrMaxLines              = 25
+	adrMaxNonBlankLines      = 15
+	adrMaxBytes              = 1000
 	skillMaxLines            = 300
 	acceptanceReadmeMaxLines = 60
 	skillsLink               = ".claude/skills"
@@ -41,6 +45,8 @@ var lineBudgets = map[string]int{
 var requiredDocs = []string{"AGENTS.md", "CLAUDE.md", "README.md", "docs/SPEC.md", "docs/status.md"}
 
 var statusSections = []string{"Next", "Known defects", "Not verified"}
+
+var adrSections = []string{"Context", "Decision", "Why not the alternative"}
 
 // Go comments point at stable ids, never at document paths, sections or the
 // retired documents.
@@ -156,6 +162,16 @@ func countLines(s string) int {
 	return n
 }
 
+func countNonBlankLines(s string) int {
+	n := 0
+	for _, l := range strings.Split(s, "\n") {
+		if strings.TrimSpace(l) != "" {
+			n++
+		}
+	}
+	return n
+}
+
 func (r *repo) markdown() []string {
 	var out []string
 	for _, f := range r.files {
@@ -239,19 +255,28 @@ func (r *repo) checkBudgets() {
 			r.addf("docs/SPEC.md: %d bytes, budget %d", n, specMaxBytes)
 		}
 	}
+	if r.tracked["docs/status.md"] {
+		if n := len(r.read("docs/status.md")); n > statusMaxBytes {
+			r.addf("docs/status.md: %d bytes, budget %d", n, statusMaxBytes)
+		}
+	}
 	for _, f := range r.markdown() {
-		max := 0
 		switch {
 		case isADR(f):
-			max = adrMaxLines
+			text := r.read(f)
+			if n := countNonBlankLines(text); n > adrMaxNonBlankLines {
+				r.addf("%s: %d non-blank lines, budget %d", f, n, adrMaxNonBlankLines)
+			}
+			if n := len(text); n > adrMaxBytes {
+				r.addf("%s: %d bytes, budget %d", f, n, adrMaxBytes)
+			}
 		case strings.HasSuffix(f, "/SKILL.md"):
-			max = skillMaxLines
+			if n := countLines(r.read(f)); n > skillMaxLines {
+				r.addf("%s: %d lines, budget %d", f, n, skillMaxLines)
+			}
 		case strings.HasPrefix(f, "acceptance/"):
-			max = acceptanceReadmeMaxLines
-		}
-		if max > 0 {
-			if n := countLines(r.read(f)); n > max {
-				r.addf("%s: %d lines, budget %d", f, n, max)
+			if n := countLines(r.read(f)); n > acceptanceReadmeMaxLines {
+				r.addf("%s: %d lines, budget %d", f, n, acceptanceReadmeMaxLines)
 			}
 		}
 	}
@@ -273,35 +298,46 @@ func (r *repo) adrNumbers() map[string]string {
 }
 
 func (r *repo) checkADRs() {
+	type heading struct {
+		name string
+		line int
+	}
 	for _, f := range r.files {
 		if !isADR(f) {
 			continue
 		}
 		lines := unfenced(r.read(f))
-		seen := map[string]int{}
+		var headings []heading
 		for i, l := range lines {
 			if strings.HasPrefix(l, "## ") {
-				seen[strings.TrimSpace(l[3:])] = i
+				headings = append(headings, heading{name: strings.TrimSpace(l[3:]), line: i})
+			} else if strings.HasPrefix(l, "### ") {
+				r.addf("%s: subsection %q; keep only the sections %s", f, strings.TrimSpace(l[4:]), strings.Join(adrSections, ", "))
 			}
 		}
-		for _, h := range []string{"Context", "Decision", "Consequences", "Status"} {
-			if _, ok := seen[h]; !ok {
-				r.addf("%s: missing section ## %s", f, h)
-			}
+		got := make([]string, len(headings))
+		for i, h := range headings {
+			got[i] = h.name
 		}
-		i, ok := seen["Status"]
-		if !ok {
+		if strings.Join(got, "\n") != strings.Join(adrSections, "\n") {
+			r.addf("%s: sections %q, want exactly %q", f, got, adrSections)
 			continue
 		}
-		status := ""
-		for _, l := range lines[i+1:] {
-			if t := strings.TrimSpace(l); t != "" {
-				status = t
-				break
+		for i, h := range headings {
+			end := len(lines)
+			if i+1 < len(headings) {
+				end = headings[i+1].line
 			}
-		}
-		if status != "Active" {
-			r.addf("%s: status must be Active, got %q", f, status)
+			hasBody := false
+			for _, l := range lines[h.line+1 : end] {
+				if strings.TrimSpace(l) != "" {
+					hasBody = true
+					break
+				}
+			}
+			if !hasBody {
+				r.addf("%s: section ## %s is empty", f, h.name)
+			}
 		}
 	}
 }
@@ -970,11 +1006,56 @@ func (r *repo) goComments(f string) []comment {
 	}
 }
 
+func isTestGoFile(f string) bool {
+	return strings.HasSuffix(f, "_test.go") || strings.HasPrefix(f, "acceptance/")
+}
+
+// hasProcessToken reports whether text contains a case-insensitive token
+// opening with kw at a word boundary.
+func hasProcessToken(text, kw string) bool {
+	lower := strings.ToLower(text)
+	for i := 0; ; {
+		j := strings.Index(lower[i:], kw)
+		if j < 0 {
+			return false
+		}
+		at := i + j
+		if at == 0 || !isAlnum(lower[at-1]) {
+			return true
+		}
+		i = at + len(kw)
+	}
+}
+
+// roundCitations returns every case-insensitive "round <digits>" token in text.
+func roundCitations(text string) []string {
+	lower := strings.ToLower(text)
+	var out []string
+	const kw = "round "
+	for i := 0; ; {
+		j := strings.Index(lower[i:], kw)
+		if j < 0 {
+			return out
+		}
+		at := i + j
+		end := at + len(kw)
+		k := end
+		for k < len(lower) && lower[k] >= '0' && lower[k] <= '9' {
+			k++
+		}
+		if k > end && (at == 0 || !isAlnum(lower[at-1])) && (k == len(lower) || !isAlnum(lower[k])) {
+			out = append(out, lower[at:k])
+		}
+		i = end
+	}
+}
+
 func (r *repo) checkGoComments() {
 	for _, f := range r.files {
 		if !strings.HasSuffix(f, ".go") {
 			continue
 		}
+		nonTest := !isTestGoFile(f)
 		for _, c := range r.goComments(f) {
 			var bad []string
 			for _, s := range forbiddenInComments {
@@ -993,8 +1074,23 @@ func (r *repo) checkGoComments() {
 					bad = append(bad, ids[0])
 				}
 			}
+			// Process ids (defect ids, acceptance-criterion ids, hotfix labels,
+			// review round numbers) never belong in non-test code comments.
+			if nonTest {
+				for _, p := range []string{"K-", "AC-"} {
+					if ids := citations(c.text, p); len(ids) > 0 {
+						bad = append(bad, ids[0])
+					}
+				}
+				if hasProcessToken(c.text, "kfix") {
+					bad = append(bad, "kfix")
+				}
+				if ids := roundCitations(c.text); len(ids) > 0 {
+					bad = append(bad, ids[0])
+				}
+			}
 			if len(bad) > 0 {
-				r.addf("%s:%d: comment cites %s; comments explain why and may cite only INV-n, scenario ids, X-n or ADR NNNN", f, c.line, strings.Join(bad, ", "))
+				r.addf("%s:%d: comment cites %s; comments explain why and may cite only INV-n, ADR NNNN, S-n, scenario ids or X-n", f, c.line, strings.Join(bad, ", "))
 			}
 		}
 	}

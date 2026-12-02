@@ -292,29 +292,6 @@ func TestAC6Readme(t *testing.T) {
 	}
 }
 
-// AC-7: Step 2 has landed and is absent from the Next list.
-func TestAC7StatusNext(t *testing.T) {
-	_, plan := section(t, read(t, "../../docs/SPEC.md"), "Delivery plan")
-	var stepLanded bool
-	for _, row := range strings.Split(plan, "\n") {
-		if strings.HasPrefix(row, "| 2 ") {
-			stepLanded = strings.HasSuffix(row, "| landed |")
-			break
-		}
-	}
-	if !stepLanded {
-		t.Error("docs/SPEC.md Delivery plan must record step 2 as landed")
-	}
-	_, next := section(t, read(t, "../../docs/status.md"), "Next")
-	for _, row := range strings.Split(next, "\n") {
-		item := strings.TrimLeft(strings.ToLower(row), "0123456789. *\t-")
-		words := strings.Fields(item)
-		if len(words) >= 2 && words[0] == "step" && strings.TrimRight(words[1], "*:.") == "2" {
-			t.Error("docs/status.md Next still lists step 2")
-		}
-	}
-}
-
 // rawLines splits a stream into newline-terminated lines and a trailing
 // unterminated tail (empty when the stream ends with a newline).
 func rawLines(raw string) (lines []string, tail string) {

@@ -62,7 +62,7 @@ func (w *Worker) Exec(ctx context.Context, runDir string) (err error) {
 			defer cancel()
 			// A failed close means the container's end was never confirmed: that
 			// must reach the caller, not just a log line, whatever the turns
-			// themselves left (K-87).
+			// themselves left.
 			if closeErr := closeContainer(cctx); closeErr != nil {
 				slog.WarnContext(ctx, "worker_container_close_failed", "stage_run_id", string(job.StageRunID), "error", closeErr.Error())
 				err = errors.Join(err, closeErr)
@@ -133,8 +133,7 @@ func (w *Worker) turns(
 				// failure. A runner that isolates its turns in a container
 				// confirms this by returning ctx.Err() itself; anything else is a
 				// teardown it could not confirm, which must still reach the
-				// caller rather than be dropped alongside the cancellation (K-87,
-				// kfix7 round 2).
+				// caller rather than be dropped alongside the cancellation.
 				out.Interrupted = true
 				if writeErr := writeJSON(filepath.Join(runDir, exitFile), out); writeErr != nil {
 					return writeErr
@@ -173,8 +172,7 @@ func (w *Worker) turns(
 		if ctx.Err() != nil && got.Result == nil && got.Failure == nil {
 			// The payload is being stopped and the process came to nothing: its usage
 			// is kept, and the run ends as one whose payload vanished would. The
-			// cancellation itself is never the payload's own failure to report
-			// (kfix7 round 2).
+			// cancellation itself is never the payload's own failure to report.
 			out.Interrupted = true
 			return writeJSON(filepath.Join(runDir, exitFile), out)
 		}
@@ -188,7 +186,7 @@ func (w *Worker) turns(
 			case record.Kind == contract.InvocationKindRepair || record.SessionID == nil:
 				result, cause = nil, invalidOutput(output, got.ExitCode, broken)
 			case got.Watchdog != "":
-				// A fired watchdog already closed this run's container (K-87): no
+				// A fired watchdog already closed this run's container: no
 				// later call may reuse or recreate it, so a repair here could only
 				// fail; this turn is the run's last.
 				result, cause = nil, invalidOutput(output, got.ExitCode, broken)

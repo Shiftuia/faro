@@ -16,9 +16,9 @@ import (
 )
 
 // skillEntry is one root registry entry: where a skill's tree lives in the
-// agent-skills repo. Target is decoded and validated non-empty, but, per
-// K-91, InstallSkills installs under the registry key (the skill id)
-// instead, never Target.
+// agent-skills repo. Target is decoded and validated non-empty, but
+// InstallSkills installs under the registry key (the skill id) instead,
+// never Target.
 type skillEntry struct {
 	Source strictString `yaml:"source"`
 	Target strictString `yaml:"target"`
@@ -35,14 +35,14 @@ type skillsManifest struct {
 // by the same id the registry keys them under, which is also the directory
 // Claude Code's own materializer installs that skill at under its config
 // directory, regardless of how many path segments the registry's own
-// `target` names (K-91).
+// `target` names.
 //
 // dest is the run's own per-run CLI config directory (ADR 0029): made as a
 // real 0700 directory if missing, refused if it is a symlink in that place
 // already. Its own `skills` subdirectory is made the same way, whether or
 // not role selects any skill, so a caller can rely on both existing once
 // this returns without error. A selected skill's own destination directory
-// must not already exist (K-92), since dest can hold an earlier partial
+// must not already exist, since dest can hold an earlier partial
 // attempt's files (INV-3).
 func InstallSkills(ctx context.Context, repo, commit string, role Role, dest string) error {
 	if err := confineRealDir(dest, true); err != nil {

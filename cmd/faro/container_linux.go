@@ -25,11 +25,10 @@ import (
 // hostPorts builds the daemon's own worker ports: the user-systemd service
 // manager, given the trusted settings every unit it starts also needs
 // explicitly, and the per-run rootless container isolation this process
-// itself uses only for startup sweep and stop (step 10b AC-3, AC-4): the
+// itself uses only for startup sweep and stop: the
 // daemon never runs an agent turn itself, so its own Runtime needs no
 // placement verifier. Broker none never admits a run, so nothing reaches
-// either port: the unbuilt stub keeps serve to reads and intake alone,
-// exactly as before step 10b.
+// either port: the unbuilt stub keeps serve to reads and intake alone.
 func hostPorts(cfg contract.Config) (worker.Systemd, worker.AgentRuntime, error) {
 	if cfg.Broker == contract.ConfigBrokerNone {
 		return unbuilt{}, nil, nil
@@ -47,7 +46,7 @@ func hostPorts(cfg contract.Config) (worker.Systemd, worker.AgentRuntime, error)
 	})
 	// A count of seconds time.Duration cannot hold would wrap: silently
 	// negative, or small and positive, either way no longer the deadline
-	// every call this port makes was bound to (K-94).
+	// every call this port makes was bound to.
 	const maxSystemdS = math.MaxInt64 / int64(time.Second)
 	if int64(cfg.Timeouts.SystemdS) > maxSystemdS {
 		return nil, nil, fmt.Errorf("faro: timeouts.systemd_s = %d exceeds the maximum %d", cfg.Timeouts.SystemdS, maxSystemdS)
@@ -76,10 +75,10 @@ func isolationSettings(cfg contract.Config) (image, socket string, instance, dep
 }
 
 // agentContainerRuntime builds the unit payload's own per-run container
-// isolation (ADR 0026, step 10b AC-3): the trusted settings it was given
+// isolation (ADR 0026): the trusted settings it was given
 // explicitly, and this process's own verified lease-unit cgroup, read from
-// the kernel rather than trusted from any config or environment claim alone
-// (K-90): its cgroup's own last two path components must be exactly the
+// the kernel rather than trusted from any config or environment claim
+// alone: its cgroup's own last two path components must be exactly the
 // grant's own lease.json slice and this run's own unit name, never merely a
 // cgroup that looks like some lease unit's.
 func agentContainerRuntime(runDir string) (worker.AgentRuntime, error) {
@@ -93,8 +92,7 @@ func agentContainerRuntime(runDir string) (worker.AgentRuntime, error) {
 	}
 	// Every input below is a prerequisite of a verified placement, and a
 	// missing or malformed one refuses the same way an unplaced cgroup does:
-	// none of them alone, and no environment claim, ever stands for it
-	// (K-90).
+	// none of them alone, and no environment claim, ever stands for it.
 	stageRunID, jobErr := readJobStageRunID(runDir)
 	slice, leaseErr := readGrantedSlice(runDir)
 	proc := os.DirFS("/proc")
@@ -142,7 +140,7 @@ func readJobStageRunID(runDir string) (contract.UUID, error) {
 
 // readGrantedSlice is runDir's own lease.json slice: the grant handoff this
 // run's unit was actually started under, never an environment variable's own
-// claim of it (K-90).
+// claim of it.
 func readGrantedSlice(runDir string) (string, error) {
 	raw, err := os.ReadFile(path.Join(runDir, "lease.json"))
 	if err != nil {
@@ -170,7 +168,7 @@ func leaseUnitName(run contract.UUID) string {
 // exactLeasePlacement reports a cgroup whose last two path components are
 // exactly slice then unit, placed there directly by the service manager: not
 // merely contained somewhere under slice, and not under any other slice,
-// whatever an environment variable claims (K-90, K-89).
+// whatever an environment variable claims.
 func exactLeasePlacement(cgroup, slice, unit string) bool {
 	if cgroup == "" || cgroup == "/" || slice == "" {
 		return false
@@ -186,8 +184,7 @@ var modelProxyAllowlist = []string{"api.anthropic.com", "platform.claude.com"}
 
 // serveModelProxy binds and serves podman.ModelProxy on the configured
 // socket: the daemon's own trusted boundary between a container's mounted
-// Unix socket and the model API and OAuth hosts, nothing else (step 10b
-// AC-2).
+// Unix socket and the model API and OAuth hosts, nothing else.
 func serveModelProxy() serving {
 	return func(ctx context.Context, _ *engine.Engine) (loop, error) {
 		socket := os.Getenv(modelProxySocketEnv)

@@ -15,7 +15,7 @@ import (
 
 // The environment variables the daemon reads to isolate every agent run in
 // its own container, and passes, with the daemon and deployment IDs, to
-// every unit it starts (step 10b AC-3).
+// every unit it starts.
 const (
 	agentImageEnv       = "FARO_AGENT_IMAGE"
 	modelProxySocketEnv = "FARO_MODEL_PROXY_SOCKET"
@@ -105,7 +105,7 @@ func uuidv7(now time.Time) contract.UUID {
 const deploymentFile = "deployment-id"
 
 // readOrCreateDeploymentID is this data directory's stable deployment id,
-// persisted across daemon generations (step 10b AC-3, K-89): read if
+// persisted across daemon generations: read if
 // present, generated fresh and written once otherwise.
 func readOrCreateDeploymentID(dataDir string) (contract.UUID, error) {
 	path := filepath.Join(dataDir, deploymentFile)

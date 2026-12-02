@@ -7,11 +7,19 @@ description: Use when changing work-type declarations or the loader, stage graph
 The rules are in `docs/SPEC.md` ("Task lifecycle", "Gates and notifications", "Work types, roles and research", "Scheduling, capacity, routing and retries", INV-12 to INV-15). The pinned semantics of `core/task` (rejection precedence, transition rows, the oracle) are in the acceptance-tests skill, `.agents/skills/acceptance-tests/references/step3.md`.
 
 ## Pieces
-- `config/work-types/research.json`: the only Ф3 declaration. The pilot’s execute stage is read-only and has no Internet access. A new work type built from existing stage kinds is a new file only; a new stage kind needs an enum value and a `StageAdapter`.
+- `config/work-types/research.json`: the only Ф3 declaration. Its execute stage uses the read-only `research` role and has no Internet access. FR-13 is the target (a work type is a declaration, result schema, role and tests); today a new result schema still needs generator and core wiring, and DDL enums name it, until the data-only work types item in `docs/status.md` lands. A new stage kind needs an enum value and a `StageAdapter`.
 - `worktype.Load(files)` (`worktype/load.go`): strict byte decoding through `contract/decode`, `graph.New` per declaration, the two cross-file rules (alias names unique; file name = name), and `Ref.SHA256` over RFC 8785 canonical JSON (`worktype/canonical.go`). It does no IO.
 - `core/graph`: per-declaration loader rules and graph evaluation (`Entry`, `Stage`, `Next`, `DecisionAutoDefault`, `Interruptible`). A gate edge is accepted only from an outcome that carries its kind's context: `decision` from (`result.research.v1`, `blocked`), `failure` from (`delivery.v1`, `rejected`).
 - `core/task.Apply(state, input, env, ids)`: the task aggregate (task, runs, gates) for `task.submitted`, `task.cancelled`, `task.claimed`, `gate.answered`, `stage_run.admitted`, `stage_run.started`, `stage_run.ended`, `stage_run.capacity_observed`. Any other kind, a payload of the wrong Go type, a foreign `task_id` or an unknown enum anywhere in the state is an error with exactly `task.Output{}`.
 - `Apply` in `core/ops`: switches, alerts and maintenance completions. `Evaluate` in `core/queue`: the one decision and the wait map. `notify.For`: notification commands.
+
+## Signatures
+```go
+func task.Apply(s State, in Input, env Env, ids IDSource) (Output, error) // core/task
+func ops.Apply(s State, in task.Input, matched *contract.CommandPayloadRunMaintenance, cfg contract.Config, ids task.IDSource) (Output, error) // core/ops
+func queue.Evaluate(s Snapshot) (*Decision, WaitMap, error) // core/queue
+func notify.For(in contract.EventRecord, derived []contract.EventRecord, target string, nextID func() contract.UUID) []contract.CommandRecord
+```
 
 ## Rules that are easy to break
 - A refused input returns the state unchanged plus exactly one `event.rejected`; outputs never alias inputs.

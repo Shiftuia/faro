@@ -1,13 +1,10 @@
-# 0011 Simplest fix first; two review rounds per step
+# 0011 Simplest fix, fix by consequence, two review rounds
 
 ## Context
-Paper hardening before step 4 added machinery per finding and did not converge; review rounds kept finding defects in the machinery itself.
+Hardening by adding machinery per finding did not converge: each fix opened a new race, and rare findings got bespoke recovery code.
 
 ## Decision
-Before adding a mechanism, check whether an existing primitive closes the finding: an idempotent retry, crash-only restart, a fail-closed boundary or an existing lookup. A new mechanism needs a written reason why none does; reviewers propose the simplest fix, remove redundant machinery and rank their findings. Every step gets at most two review rounds (one review and one verification; design-only rounds count). Remaining material risk goes to the failure register, `docs/status.md` or Dima.
+Reuse an existing primitive (idempotent retry, crash-only restart, a fail-closed check, a lookup) before adding a mechanism. Fix silent corruption however rare; meet a rare environment failure with crash-only restart and an odd input with one fail-closed check. A finding names its reachable actor or input under the single-user threat model and whether it blocks the phase exit. A step gets at most two review rounds; residue goes to `docs/status.md`. A class repeated in two consecutive rounds or fix chains stops patching for a design review.
 
-## Consequences
-Steps merge with recorded residue instead of open-ended rounds; the residue is visible in status.
-
-## Status
-Active
+## Why not the alternative
+Open-ended patch rounds cost more than the rare defects they chase and hide the same hazard behind more machinery.

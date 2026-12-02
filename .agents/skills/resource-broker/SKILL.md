@@ -4,7 +4,7 @@ description: Use when changing or debugging the broker port, the none broker or 
 ---
 # Resource broker port
 
-The rules are in `docs/SPEC.md` ("Resource broker (port)", INV-18 to INV-22) and ADR 0008, ADR 0010 and ADR 0015. This skill is the working map.
+The rules are in `docs/SPEC.md` ("Resource broker (port)", INV-18 to INV-22) and ADR 0001, ADR 0008 and ADR 0030. This skill is the working map.
 
 ## Shape
 | File | Holds |
@@ -16,7 +16,7 @@ The rules are in `docs/SPEC.md` ("Resource broker (port)", INV-18 to INV-22) and
 | `engine/journal.go` | the journal writes, event import, the history reset |
 | `core/task/ended.go` | `applyCapacityObserved`: which observation is kept and when it stops a run |
 
-`engine.New` wires `broker.Local(cfg.Broker)`: `none` or `fake`, nothing for a broker outside the process. The composition root wires such an adapter with `engine.NewWithBroker`. `Engine.Run` repeats the pass in its own goroutine whenever a broker is wired, every second (the first after one, which gives a recovered start's dispatch a head start and guarantees no order) and at once when capacity may be given back; without one `ReconcileCapacity` fails. `core/queue` derives `broker_unavailable` (request unanswered) and `broker_waiting` (starting, reservation waiting) from the stored columns. A broker change on a populated database is unsupported (X-28).
+`engine.New` wires `broker.Local(cfg.Broker)`: `none` or `fake`, nothing for a broker outside the process. The composition root wires such an adapter with `engine.NewWithBroker`. `Engine.Run` repeats the pass in its own goroutine whenever a broker is wired, every second (the first after one, which gives a recovered start's dispatch a head start and guarantees no order) and at once when capacity may be given back; without one `ReconcileCapacity` fails. `core/queue` derives `broker_unavailable` (request unanswered) and `broker_waiting` (starting, reservation waiting) from the stored columns. Changing brokers requires a drain with every reservation settled (X-28).
 
 ## Two ways to drive a broker
 - The pass: `ReconcileCapacity` calls the port for every run that needs capacity or still holds some. The fake and `none` are driven this way.
@@ -34,8 +34,8 @@ The rules are in `docs/SPEC.md` ("Resource broker (port)", INV-18 to INV-22) and
 - History reset: one transaction raises the generation, settles every open run with what the adapter says is left of it, ends a still-starting run that never had an observation as `capacity_lost` (a signature per loss, so the breaker does not fire) and raises `broker_history_reset`.
 
 ## Alerts and columns
-- `broker_unreachable` and `broker_contract` have the stage-run id as subject, `broker_history_reset` `<host_id>:<generation>`; `broker_session_lost` is declared and nothing raises it. Clearing the last two kinds that are not outages belongs to step 13.
-- `stage_runs.broker_*` and `broker_cursor`: owners in the table of `docs/SPEC.md`. `rescan_needed` and its queries stay because `acceptance/h2` pins them; the reset sets and clears it in one transaction.
+- `broker_unreachable` and `broker_contract` have the stage-run id as subject, `broker_history_reset` `<host_id>:<generation>`; `broker_session_lost` is declared and nothing raises it. Nothing clears `broker_contract` or `broker_history_reset` automatically yet.
+- `stage_runs.broker_*` and `broker_cursor`: owners in the column ownership table of the store-and-migrations skill. `rescan_needed` and its queries stay because `acceptance/h2` pins them; the reset sets and clears it in one transaction.
 
 ## Adding a broker
 Add `adapters/<name>`, add its value to the config `broker` enum and its settings table, and follow the architecture skill. Nothing in core, engine, store or the DB should change.
