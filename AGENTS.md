@@ -3,9 +3,9 @@
 Faro is the deterministic executor for Dima's AI-agent work: typed tasks run through declared stage graphs on subscription CLIs, with its own SQLite state and each run's capacity from a broker behind a Faro-owned port. Behaviour is `openspec/specs/` (the only source of truth); decisions in force are `openspec/decisions.md`; next work, known defects and unverified behaviour are `docs/status.md`.
 
 ## Commands
-- `make check` is the merge gate: contract and sqlc drift, doccheck, `openspec validate --all --strict`, the preview of every open change, vet, golangci-lint, go-arch-lint, `CGO_ENABLED=0 go test ./...`, hostres drift. Run `GOFLAGS="-count=1 -trimpath" TMPDIR=<short dir> make check` with `~/go/bin` on `PATH`; green is three green runs in a row.
+- `make check` is the merge gate: contract and sqlc drift, doccheck, vet, golangci-lint, go-arch-lint, `CGO_ENABLED=0 go test ./...`, hostres drift. Run `GOFLAGS="-count=1 -trimpath" TMPDIR=<short dir> make check` with `~/go/bin` on `PATH`; green is three green runs in a row.
 - `make contracts` regenerates from `contracts/`; `sqlc generate` regenerates `store/internal/sqlcgen`. Never edit generated files.
-- `go run ./tools/doccheck` checks the documentation rules.
+- `go run github.com/Shiftuia/doccheck@v1.0.0` checks the documentation rules and previews every open change.
 - `go test -short ./acceptance/...` is the quick loop. A hostres re-pin copies `contracts/hostres/` and updates `PIN.json` and `go.mod` in one commit.
 - Diagnose with `faro health`, `faro queue`, `faro task show <id>`, the run dir (`exec.json`, `exit.json`, `inv-<n>.stdout`) and `journalctl --user`.
 
@@ -23,7 +23,7 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 
 ## Change flow
 1. Write `openspec/changes/<id>/proposal.md` and one delta per touched capability, keeping ids.
-2. Run `scripts/openspec-preview.sh <id>`; only a clean result (budget, requirement length, ids, strict validation) goes on to code.
+2. Run `go run github.com/Shiftuia/doccheck@v1.0.0 preview <id>`; only a clean result (budget, requirement length, ids, strict validation) goes on to code.
 3. The brief carries numbered `AC-n` and the invariants; a separate run writes acceptance tests; a cross-family gate checks spec and tests; then contracts, DDL and logic.
 4. At merge, archive into `openspec/specs/` and delete the change folder; never commit OpenSpec's archive folder.
 
@@ -41,7 +41,7 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 | `worker`, `worker/delivertest`, `gitx` | stage runs on the host; the Deliverer suite; hardened git |
 | `internal/claudecli`, `adapters/claude`, `adapters/podman`, `adapters/systemd`, `adapters/vault` | the CLI protocol and the runner, container, service-manager and Deliverer adapters |
 | `cmd/faro` | `faro serve`, client commands, `worker exec`; composes the adapters |
-| `acceptance/<step>`, `tools`, `scripts` | acceptance suites; doccheck and archcheck; `check.sh` |
+| `acceptance/<step>`, `tools`, `scripts` | acceptance suites; `archcheck`; `check.sh` |
 
 ## Traps
 - Any byte change to an applied migration, comments included, refuses every existing database.

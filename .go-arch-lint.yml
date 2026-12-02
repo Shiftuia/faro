@@ -85,8 +85,6 @@ components:
     in: roles
   contractgen:
     in: internal/contractgen
-  doccheck:
-    in: tools/doccheck
 
 deps:
   contractDecode:

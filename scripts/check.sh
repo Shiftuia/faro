@@ -40,22 +40,12 @@ if [[ "$(sqlc version 2>&1)" != "$sqlc_version" ]]; then
 fi
 sqlc diff
 
-# Documentation rules (allowlist, budgets, references, ids, named tests, comment rules, invariant coverage).
-go run ./tools/doccheck
+DOCCHECK_VERSION=v1.0.0
 
-# The capability specs validate strictly, and every open change is previewed: archived in a scratch copy and
-# checked, so a delta that would break the specs fails here and not at its merge.
-if ! command -v openspec >/dev/null; then
-  echo "FAIL: the openspec CLI is required on PATH" >&2
-  exit 1
-fi
-openspec validate --all --strict --no-interactive >/dev/null
-for change_dir in openspec/changes/*/; do
-  [[ -d "$change_dir" ]] || continue
-  change="$(basename "$change_dir")"
-  [[ "$change" == archive ]] && continue
-  scripts/openspec-preview.sh "$change"
-done
+# Documentation rules (allowlist, budgets, references, ids, named tests, comment rules, invariant coverage),
+# plus every open change previewed: archived in a scratch copy and checked, so a delta that would break the
+# specs fails here and not at its merge.
+GOPRIVATE='github.com/Shiftuia/*' go run "github.com/Shiftuia/doccheck@$DOCCHECK_VERSION"
 
 go vet ./...
 # Only the sqlc output may leave (*sql.Rows).Close unchecked. Path exclusions in golangci-lint are regular
