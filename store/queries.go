@@ -317,6 +317,45 @@ func (q *Queries) LastMaintenance(ctx context.Context) ([]sqlcgen.LastMaintenanc
 	return q.gen.LastMaintenance(ctx)
 }
 
+// DueNotifications returns the pending send_notification rows due at or before now, in seq order.
+func (q *Queries) DueNotifications(ctx context.Context, now string) ([]sqlcgen.DueNotificationsRow, error) {
+	ts, err := CanonicalTS(now)
+	if err != nil {
+		return nil, err
+	}
+	return q.gen.DueNotifications(ctx, ts)
+}
+
+// LastSentNotificationAt returns the last done send of each notification template.
+func (q *Queries) LastSentNotificationAt(ctx context.Context) ([]sqlcgen.LastSentNotificationAtRow, error) {
+	return q.gen.LastSentNotificationAt(ctx)
+}
+
+// NotificationGate returns the gate and task facts a gate_opened notification renders.
+func (q *Queries) NotificationGate(ctx context.Context, eventID string) (sqlcgen.NotificationGateRow, error) {
+	return q.gen.NotificationGate(ctx, eventID)
+}
+
+// NotificationEvent returns the kind and payload of a notification's about_event.
+func (q *Queries) NotificationEvent(ctx context.Context, id string) (sqlcgen.NotificationEventRow, error) {
+	return q.gen.NotificationEvent(ctx, id)
+}
+
+// AlertByID returns an alert's kind, subject and severity.
+func (q *Queries) AlertByID(ctx context.Context, id string) (sqlcgen.AlertByIDRow, error) {
+	return q.gen.AlertByID(ctx, id)
+}
+
+// NotificationBacklog returns the pending send_notification count and the oldest one's created_at.
+func (q *Queries) NotificationBacklog(ctx context.Context) (sqlcgen.NotificationBacklogRow, error) {
+	return q.gen.NotificationBacklog(ctx)
+}
+
+// LastNotificationResult returns the latest send_notification command.finished.
+func (q *Queries) LastNotificationResult(ctx context.Context) (sqlcgen.LastNotificationResultRow, error) {
+	return q.gen.LastNotificationResult(ctx)
+}
+
 // SchemaVersion reports the applied migration version and whether the database
 // carries this build's schema fingerprint.
 func SchemaVersion(ctx context.Context, tx DBTX) (int, bool, error) {

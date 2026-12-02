@@ -41,6 +41,7 @@ func TestRunnerOwnsTokenFileValidation(t *testing.T) {
 		cfg["work_types_dir"] = shipped.WorkTypesDir(t)
 		cfg["routing"].(map[string]any)["accounts"] = accounts
 		delete(cfg["notify"].(map[string]any), "discord")
+		delete(cfg["notify"].(map[string]any), "target")
 		var out bytes.Buffer
 		kfix7Must(t, toml.NewEncoder(&out).Encode(stripNullsAndInts(cfg)))
 		p := filepath.Join(t.TempDir(), "config.toml")

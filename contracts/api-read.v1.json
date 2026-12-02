@@ -849,7 +849,8 @@
         "maintenance",
         "switches",
         "open_alerts",
-        "broker_warnings_24h"
+        "broker_warnings_24h",
+        "notifications"
       ],
       "properties": {
         "schema": {
@@ -1128,6 +1129,66 @@
           "minimum": 0,
           "maximum": 9223372036854775807,
           "description": "Imported one-shot broker warnings/alerts in the last 24 h; informational, never yellow by itself."
+        },
+        "notifications": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "pending",
+            "oldest_pending_s",
+            "last_error"
+          ],
+          "properties": {
+            "pending": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807,
+              "description": "Open send_notification rows, due or not."
+            },
+            "oldest_pending_s": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9223372036854775807
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Age of the oldest open row since its created_at; null with none."
+            },
+            "last_error": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "at"
+                  ],
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "timeout",
+                        "unavailable",
+                        "rejected",
+                        "internal"
+                      ]
+                    },
+                    "at": {
+                      "$ref": "common.v1.json#/$defs/timestamp"
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The error of the latest send_notification command.finished when it failed; null when it succeeded or none exists."
+            }
+          },
+          "description": "The notification backlog; a failing target also opens notification_failed."
         }
       },
       "description": "red: DB check failed, the broker unreachable past its alert delay, or an incompatible broker; yellow: any open alert (stateful conditions only)."

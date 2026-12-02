@@ -93,6 +93,41 @@ WHERE e.kind = 'command.finished' AND json_extract(e.payload_json, '$.kind') = '
                   WHERE r.causation_id = e.id AND r.causation_kind = 'event' AND r.kind = 'event.rejected')
 GROUP BY json_extract(e.payload_json, '$.result.kind');
 
+-- name: NotificationGate :one
+-- The gate and task facts a gate_opened notification renders, read fresh: the
+-- gate itself does not change once open, and a retry renders it again.
+SELECT g.id, g.task_id, t.title AS task_title, g.kind, g.question, g.options_json, g.default_option, g.context_json,
+       coalesce(s.stage, '') AS stage
+FROM gates g
+JOIN tasks t ON t.id = g.task_id
+LEFT JOIN stage_runs s ON s.id = g.stage_run_id
+WHERE g.opened_event_id = sqlc.arg(event_id);
+
+-- name: NotificationEvent :one
+-- The about_event of a non-gate notification: alert.raised, alert.cleared,
+-- broker.event_imported or switch.set.
+SELECT kind, payload_json FROM events WHERE id = sqlc.arg(id);
+
+-- name: AlertByID :one
+-- An alert's condition, read to render a cleared notification, whose own
+-- payload carries only the alert id.
+SELECT kind, subject, severity FROM alerts WHERE id = sqlc.arg(id);
+
+-- name: NotificationBacklog :one
+-- Open send_notification rows, due or not, and the oldest one's created_at,
+-- for health's backlog.
+SELECT (SELECT count(*) FROM outbox o1 WHERE o1.kind = 'send_notification' AND o1.state = 'pending') AS pending,
+       (SELECT min(o2.created_at) FROM outbox o2 WHERE o2.kind = 'send_notification' AND o2.state = 'pending') AS oldest_created_at;
+
+-- name: LastNotificationResult :one
+-- The latest send_notification command.finished, win or lose, for health's last_error.
+SELECT CAST(json_extract(e.payload_json, '$.ok') AS INTEGER) AS ok,
+       CAST(json_extract(e.payload_json, '$.error.code') AS TEXT) AS code,
+       CAST(e.ts AS TEXT) AS at
+FROM events e
+WHERE e.kind = 'command.finished' AND json_extract(e.payload_json, '$.kind') = 'send_notification'
+ORDER BY e.seq DESC LIMIT 1;
+
 -- name: InsightCost :many
 -- return per-invocation rows with raw cost_usd text for exact decimal aggregation in Go. A run without invocation
 -- is one row whose invocation_n is NULL, so a missing usage stays distinguishable from a zero one.

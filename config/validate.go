@@ -72,6 +72,9 @@ func validateSemantics(cfg contract.Config) error {
 	if err := validateSystemdTimeout(cfg.Timeouts.SystemdS); err != nil {
 		return err
 	}
+	if err := validateNotify(cfg.Notify); err != nil {
+		return err
+	}
 	return validateWallBudgets(cfg.Limits.WallBudgetS)
 }
 
@@ -129,6 +132,16 @@ func validateWallBudgets(b contract.ConfigLimitsWallBudgetS) error {
 		if tier.v > MaxWallBudgetS {
 			return fmt.Errorf("config: limits.wall_budget_s.%s = %d exceeds the maximum %d", tier.name, tier.v, MaxWallBudgetS)
 		}
+	}
+	return nil
+}
+
+// validateNotify requires notify.target and its adapter to be both set or
+// both null: a target without an adapter would queue messages nothing sends,
+// and an adapter without a target would never be given one.
+func validateNotify(n contract.ConfigNotify) error {
+	if (n.Target != nil) != (n.Discord != nil) {
+		return fmt.Errorf("config: notify.target and an adapter must both be set or both be null")
 	}
 	return nil
 }

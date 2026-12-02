@@ -498,39 +498,51 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
+        "target",
         "discord",
         "per_kind_min_interval_s"
       ],
+      "description": "target and one adapter's settings are both set or both null; null turns notifications off.",
       "properties": {
+        "target": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The destination name every send_notification carries."
+        },
         "discord": {
           "anyOf": [
             {
               "type": "object",
               "additionalProperties": false,
               "required": [
-                "webhook_url_file",
-                "default_target"
+                "webhook_url_file"
               ],
               "properties": {
                 "webhook_url_file": {
-                  "$ref": "common.v1.json#/$defs/abs_path"
-                },
-                "default_target": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 128
+                  "$ref": "common.v1.json#/$defs/abs_path",
+                  "description": "A secret: one absolute http or https URL, read at startup, never logged or recorded."
                 }
               }
             },
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Settings of the Notifier adapter that posts to a chat webhook; selects it."
         },
         "per_kind_min_interval_s": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854775807,
+          "description": "A notification of a template other than gate_opened waits this long after the last sent one of its template; 0 never waits."
         }
       }
     },

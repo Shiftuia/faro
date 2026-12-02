@@ -65,7 +65,7 @@
         "may": ["read", "submit", "answer_gates", "control"]
       }
     ],
-    "notify": {"discord": {"webhook_url_file": "/home/shiftuia/.config/faro/discord-webhook", "default_target": "faro-gates"}, "per_kind_min_interval_s": 600},
+    "notify": {"target": "faro-gates", "discord": {"webhook_url_file": "/home/shiftuia/.config/faro/discord-webhook"}, "per_kind_min_interval_s": 600},
     "gates": {"allowed_actors": {"decision": ["maintainer", "reviewer"], "failure": ["maintainer", "reviewer"]}, "deadline_s": {"decision": 86400}},
     "maintenance": {
       "gc_every_s": 3600,

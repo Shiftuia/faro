@@ -71,11 +71,15 @@ Tokens and `cost_usd` SHALL be summed exactly in Go per run, stage, task and ins
 - **THEN** the defined figures; `422 schema_invalid`; `404 not_found`
 
 ### Requirement: Health (FR-80)
-`GET /v1/health` SHALL report database, engine lag, due outbox rows, next deadline, switches, broker (reachable, compatible, health, detail), runner CLI versions, disk, last GC and backup, open alerts and `broker_warnings_24h`: red for a failed schema check or a bad broker, yellow for an open alert, else green; a missing host fact SHALL be `internal`.
+`GET /v1/health` SHALL report database, engine lag, due outbox rows, next deadline, switches, broker (reachable, compatible, health, detail), runner CLI versions, disk, last GC and backup, open alerts, `broker_warnings_24h` and the notification backlog: red for a failed schema check or a bad broker, yellow for an open alert, else green; a missing host fact SHALL be `internal`.
 
 #### Scenario: Health report (step12: TestHealthIdleDatabase, TestHealthAlertsStatusAndWarnings)
 - **WHEN** health is read idle, with an open alert, with broker warnings, without a host fact
 - **THEN** green; yellow; warnings never colour it; `internal`
+
+#### Scenario: Backlog (daemon: TestServeReportsFailingNotifications)
+- **WHEN** every send fails
+- **THEN** the backlog, its last error and an alert; the webhook in no log, event or answer
 
 ### Requirement: Alerts (FR-81)
 Health degradations SHALL raise and clear typed alerts through `notify`, open alerts unique by `(kind, subject)` and cleared only by an open alert id; broker outage and contract alerts take the run id as subject, `broker_history_reset` `<host_id>:<history_gen>`.

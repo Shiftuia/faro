@@ -353,6 +353,29 @@ func Health(
 				out.Maintenance.LastBackupAt = &at
 			}
 		}
+		backlog, err := w.q.NotificationBacklog(ctx)
+		if err != nil {
+			return err
+		}
+		out.Notifications.Pending = int(backlog.Pending)
+		if oldest, ok := backlog.OldestCreatedAt.(string); ok {
+			since, err := time.Parse(time.RFC3339Nano, oldest)
+			if err != nil {
+				return fmt.Errorf("oldest pending send_notification row: %w", err)
+			}
+			age := max(int(parsed.Sub(since)/time.Second), 0)
+			out.Notifications.OldestPendingS = &age
+		}
+		last, err := w.q.LastNotificationResult(ctx)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return err
+		case last.Ok == 0:
+			out.Notifications.LastError = &contract.HealthNotificationsLastError{
+				At: contract.Timestamp(last.At), Code: contract.HealthNotificationsLastErrorCode(last.Code),
+			}
+		}
 		return nil
 	})
 	if err != nil {

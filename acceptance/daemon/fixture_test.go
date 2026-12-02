@@ -120,6 +120,7 @@ func (f *fixture) configurePaths() {
 	f.cfg["routing"].(document)["accounts"].([]any)[0].(document)["token_file"] = filepath.Join(f.dir, "state", "account.token")
 	delete(f.cfg["roles"].(document)["research"].(document), "default_model")
 	delete(f.cfg["notify"].(document), "discord")
+	delete(f.cfg["notify"].(document), "target")
 	f.cfg["maintenance"].(document)["backup_dir"] = filepath.Join(f.dir, "backup")
 }
 

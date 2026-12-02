@@ -97,8 +97,8 @@ func (w *writer) appendCommands(
 		}
 	}
 	var target string
-	if discord := w.e.cfg.Notify.Discord; discord != nil {
-		target = discord.DefaultTarget
+	if w.e.cfg.Notify.Target != nil {
+		target = *w.e.cfg.Notify.Target
 	}
 	for _, c := range notify.For(in, derived, target, ids.Next) {
 		if err := w.insertCommand(ctx, c, c.Payload); err != nil {
@@ -231,7 +231,7 @@ func (w *writer) applyOps(
 	ev contract.EventRecord,
 	payload any,
 	state ops.State,
-	matched *contract.CommandPayloadRunMaintenance,
+	matched any,
 	accepted func() error,
 ) (outcome, error) {
 	ids, err := w.appendInput(ctx, &ev, payload)

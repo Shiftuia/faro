@@ -48,7 +48,7 @@ func newWriterLab(t *testing.T, f fakeCLI, autoDefault bool) *writerLab {
 		return db
 	}
 	cfg := example[contract.Config](t, "config.example")
-	cfg.Broker, cfg.Hostres, cfg.Notify.Discord = contract.ConfigBrokerNone, nil, nil
+	cfg.Broker, cfg.Hostres, cfg.Notify.Target, cfg.Notify.Discord = contract.ConfigBrokerNone, nil, nil, nil
 	cfg.Server.RunRoot = contract.AbsPath(f.root)
 	cfg.Server.TempRoot = contract.AbsPath(filepath.Join(f.root, "tmp"))
 	cfg.Server.WorkspaceRoot = contract.AbsPath(filepath.Join(f.root, "work.space"))

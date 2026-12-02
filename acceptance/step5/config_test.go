@@ -61,13 +61,25 @@ func TestTOMLConfig(t *testing.T) {
 	// TOML has no null literal. Omission of a nullable setting represents null.
 	for _, line := range []string{`http_listen = {host = "localhost", port = 9100}`, `live_path = "/faro/live"`,
 		`default_model = {cli = "subscription", model = "opus", effort = "high"}`,
-		`discord = {webhook_url_file = "/faro/discord", default_target = "faro"}`} {
+		`target = "faro"`, `discord = {webhook_url_file = "/faro/discord"}`} {
 		src = replace(t, src, line, "")
 	}
 	cfg, err = load(t, src)
 	check(t, err)
-	if cfg.Server.HTTPListen != nil || cfg.Repos[0].LivePath != nil || cfg.Roles["research"].DefaultModel != nil || cfg.Notify.Discord != nil {
+	if cfg.Server.HTTPListen != nil || cfg.Repos[0].LivePath != nil || cfg.Roles["research"].DefaultModel != nil ||
+		cfg.Notify.Target != nil || cfg.Notify.Discord != nil {
 		t.Errorf("omitted nullable settings acquired a value")
+	}
+}
+
+// A notification target without an adapter would queue messages nothing
+// sends, and an adapter without a target would never be given one.
+func TestConfigPairsNotifyTargetWithAdapter(t *testing.T) {
+	src := toml(t, t.TempDir())
+	for _, line := range []string{`target = "faro"`, `discord = {webhook_url_file = "/faro/discord"}`} {
+		if _, err := load(t, replace(t, src, line, "")); err == nil {
+			t.Errorf("config without %s loaded", line)
+		}
 	}
 }
 

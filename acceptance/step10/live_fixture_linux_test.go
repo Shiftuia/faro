@@ -171,6 +171,7 @@ func (f *liveFixture) writeConfig(t *testing.T, hostres, credential string) {
 	limits["stall_s"], limits["exit_grace_s"], limits["stop_grace_s"] = 90, 30, 60
 	cfg["maintenance"].(map[string]any)["backup_dir"] = join("backup")
 	delete(cfg["notify"].(map[string]any), "discord")
+	delete(cfg["notify"].(map[string]any), "target")
 	var data bytes.Buffer
 	must(t, toml.NewEncoder(&data).Encode(tomlConfig(cfg)))
 	must(t, os.WriteFile(f.config, data.Bytes(), 0600))

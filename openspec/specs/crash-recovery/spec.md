@@ -6,11 +6,16 @@ How each side effect survives `kill -9` and races: intent and probe, outbox clai
 ## Requirements
 
 ### Requirement: Intent, probe, one event (INV-16, NFR-11)
-Every side effect SHALL follow intent, probe, one event (durable intent first, an ambiguous outcome probed, one event recording it), so `kill -9` never duplicates a state-mutating effect and a restart retries what it cannot collect; notifications, once sent, alone are at least once, each attempt recorded by `command.finished`.
+Every side effect SHALL follow intent, probe, one event (durable intent first, an ambiguous outcome probed, one event recording it), so `kill -9` never duplicates a state-mutating effect and a restart retries what it cannot collect; a notification's claim is its intent and its `command.finished` follows the send, so a crash never loses one.
 
 #### Scenario: Recovery table (daemon: TestServeSIGTERMAndRestart; step8: TestProductionEntrypointRunsWorkerLifecycle)
 - **WHEN** Faro is killed around a capacity request, unit start, cancel in `starting`, capacity loss or vault push
 - **THEN** its intent (`broker_pending`, `start_job` with `job.json` and `exec.json`, `stop_job`, `stopping(capacity_lost)`, `intent.json`) is probed and one event follows
+
+#### Scenario: Notification across a kill (daemon: TestServeDeliversNotificationAcrossKill)
+- **WHEN** `faro serve` dies after claiming a gate's notification, before or during its send
+- **THEN** the restart sends it and records one `command.finished`
+- **AND** X-54 residual: a death after the send and before its record sends that message once more
 
 ### Requirement: Outbox claims (INV-17)
 Startup SHALL requeue `dispatched` commands to `pending` keeping `attempts`; dispatch SHALL claim `pending` rows only, re-checking `not_before`, the seen attempt and, for `start_job`, a `starting` or `running` run with no `stop_job`; a `stop_job` SHALL never wait behind its run's `start_job`.

@@ -87,14 +87,59 @@ func TestH6ScheduledMaintenanceCadence(t *testing.T) {
 			})
 		}
 	}
-	t.Run("send_notification", func(t *testing.T) {
-		in := completionInput(t, 303, contract.EventPayloadCommandFinished{
-			CommandID: id(3), Kind: "send_notification", Ok: true,
-			Result: contract.NotificationResult{Adapter: "discord", MessageRef: ptr("message-3")},
+}
+
+// A failed send queues the same notification again at the backoff step of its
+// failure count, the last step repeating; a sent or refused one is finished.
+func TestFailedNotificationQueuesItsRetry(t *testing.T) {
+	cfg := snapshot(t).Config
+	cfg.Retry.TransientBackoffS = []int{60, 300}
+	stored := contract.CommandPayloadSendNotification{NotificationID: id(9), Target: "faro-gates",
+		Template: "gate_opened", AboutEventID: id(8)}
+	failed := func(code contract.EventPayloadCommandFinishedErrorCode) contract.EventPayloadCommandFinished {
+		return contract.EventPayloadCommandFinished{CommandID: id(3), Kind: "send_notification",
+			Error: &contract.EventPayloadCommandFinishedError{Code: code, Retryable: code != "rejected"}}
+	}
+	for _, tc := range []struct {
+		name      string
+		finished  contract.EventPayloadCommandFinished
+		before    int
+		notBefore int
+	}{
+		{"sent", contract.EventPayloadCommandFinished{CommandID: id(3), Kind: "send_notification", Ok: true,
+			Result: contract.NotificationResult{MessageRef: ptr("message-3")}}, 0, -1},
+		{"refused", failed("rejected"), 0, -1},
+		{"first failure", failed("unavailable"), 0, 713 + 60},
+		{"second failure", failed("timeout"), 1, 713 + 300},
+		{"later failure", failed("internal"), 4, 713 + 300},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			matched := stored
+			matched.FailedSends = tc.before
+			in := completionInput(t, 303, tc.finished)
+			out, err := ops.Apply(ops.State{}, in, &matched, cfg, &ids{41000})
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireAccepted(t, out)
+			if tc.notBefore < 0 {
+				equal(t, "commands after a finished notification", len(out.Commands), 0)
+				return
+			}
+			equal(t, "retries", len(out.Commands), 1)
+			retry := out.Commands[0]
+			requireCommandEnvelope(t, retry.Record, in.Event)
+			equal(t, "retry kind", retry.Record.Kind, contract.CommandKindSendNotification)
+			equal(t, "retry due", retry.Record.NotBefore, ptr(at(tc.notBefore)))
+			want := stored
+			want.FailedSends = tc.before + 1
+			equal(t, "retry payload", encoded(t, retry.Payload), encoded(t, want))
 		})
-		out := applyOps(t, ops.State{}, in, cfg, &ids{41000})
-		requireAccepted(t, out)
-		equal(t, "commands after notification completion", len(out.Commands), 0)
+	}
+	t.Run("without its stored payload", func(t *testing.T) {
+		if _, err := ops.Apply(ops.State{}, completionInput(t, 303, failed("unavailable")), nil, cfg, &ids{41000}); err == nil {
+			t.Fatal("a send_notification result without its command's payload was applied")
+		}
 	})
 }
 
@@ -219,7 +264,7 @@ func TestR11StaleSwitchExpiry(t *testing.T) {
 	requireAccepted(t, out)
 	equal(t, "ops expiry commands", len(out.Commands), 0)
 	cmds := notifications(t, fresh, out.Derived, s.Config, source)
-	requireNotification(t, cmds, fresh.Event, "switch_expired", fresh.Event.ID, s.Config.Notify.Discord.DefaultTarget)
+	requireNotification(t, cmds, fresh.Event, "switch_expired", fresh.Event.ID, target(s.Config))
 	s.Switches = out.State.Switches
 	s.Queued = []queue.Task{candidate(1, 1, "p2")}
 	d, waits = evaluate(t, s)

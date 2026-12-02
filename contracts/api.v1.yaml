@@ -4,7 +4,7 @@ info:
   version: v1
   description: |
     ADR-0002 §7–§8. Bodies are the JSON Schemas in this directory (single source). Reads serve the CLI and the
-    read-only HQ tasks panel; writes serve the CLI (unix socket, local user → actor) and the Discord adapter (bearer
+    read-only HQ tasks panel; writes serve the CLI (unix socket, local user → actor) and external clients (bearer
     token → actor, config `clients`). Every write carries an idempotency key and returns the input event the engine
     appended. Ids are UUIDv7; cursors are writer seqs. Errors are api-write.v1 `error` with the status in its
     `x-faro-http-status` table. Transcripts and raw CLI logs are never served. Ф3 has 11 operations; later phases add
@@ -82,7 +82,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/uuidId'}]
     post:
       operationId: answerGate
-      description: CLI and Discord adapter (Q4). The authenticated actor must be allowed for the gate.
+      description: CLI and external clients (Q4). The authenticated actor must be allowed for the gate.
       requestBody: {required: true, content: {application/json: {schema: {$ref: './gate.v1.json#/$defs/answer_request'}}}}
       responses:
         '200': {$ref: '#/components/responses/Accepted'}

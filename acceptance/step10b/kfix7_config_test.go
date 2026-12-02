@@ -28,6 +28,7 @@ func TestKfix7ConfigRejectsSystemdTimeoutOverflow(t *testing.T) {
 		timeouts := cfg["timeouts"].(map[string]any)
 		timeouts["systemd_s"] = systemdS
 		delete(cfg["notify"].(map[string]any), "discord")
+		delete(cfg["notify"].(map[string]any), "target")
 		var out bytes.Buffer
 		kfix7Must(t, toml.NewEncoder(&out).Encode(stripNullsAndInts(cfg)))
 		return out.Bytes()

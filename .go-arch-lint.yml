@@ -59,6 +59,8 @@ components:
     in: cmd/faro
   worktype:
     in: worktype
+  adapterDiscord:
+    in: adapters/discord
   adapterClaude:
     in: adapters/claude
   adapterHostres:
@@ -136,9 +138,15 @@ deps:
       - contractDecode
       - engine
       - worktype
+  # *engine.Engine reaches dispatch only through the NotifyWriter interface the
+  # composition root wires it behind; deep scan reads that wiring as an edge
+  # into engine, the same shape as the broker's, so it is off here too.
   dispatch:
+    deepScan: false
     mayDependOn:
       - contract
+      - contractDecode
+      - notify
       - store
   # internalClaudecli is the Claude CLI's wire protocol shared by every
   # runner that carries its turns; importing adapterClaude itself
@@ -150,6 +158,10 @@ deps:
       - contractDecode
       - contracts
       - worker
+  adapterDiscord:
+    mayDependOn:
+      - contract
+      - notify
   adapterClaude:
     mayDependOn:
       - contract
@@ -207,6 +219,7 @@ deps:
   cmdFaro:
     mayDependOn:
       - adapterClaude
+      - adapterDiscord
       - adapterHostres
       - adapterPodman
       - adapterSystemd

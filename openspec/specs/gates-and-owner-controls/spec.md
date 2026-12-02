@@ -72,9 +72,30 @@ Every switch SHALL store actor, reason and optional `expires_at`; expiry SHALL r
 - **AND** X-19 residual: after a clock rollback `core/ops` rejects an already-due expiry the queue proposes, loudly
 
 ### Requirement: Notifications (FR-68)
-Gate openings, accepted alert changes, imported broker warnings and switch expiry SHALL produce `send_notification` commands built by pure `notify.For` from the input's timestamp, id and the shared id cursor; operator switch writes, rejected inputs and an empty target SHALL produce none.
+Gate openings, accepted alert changes, imported broker warnings and switch expiry SHALL produce `send_notification` commands built by pure `notify.For` from the input's timestamp, id and the shared id cursor, naming `notify.target` and no adapter; operator switch writes, rejected inputs and no target SHALL produce none.
 
 #### Scenario: Notification inputs (step4: TestFR68NotificationInputs, TestFR68AlertLifecycle)
 - **WHEN** each kind of input applies; an operator sets a switch; an input is rejected
 - **THEN** one deterministic command each; none
-- **AND** today `faro serve` claims no `send_notification`: each stays `pending`, nothing is sent
+
+### Requirement: Notification messages
+`faro serve` SHALL send each due `send_notification`, one at a time in `seq` order, through the configured Notifier adapter as one message of at most 2,000 characters mentioning no one: a gate's task title, stage, kind, question, options, default, failure class and source and `faro gate answer <gate-id> <option>` per option; an alert's kind, subject and severity.
+
+#### Scenario: Messages (step6: TestGateNotificationMessage, TestAlertNotificationMessages; daemon: TestServeSendsGateNotificationOnce)
+- **WHEN** a failure gate's notification is due, also with a 4,000-character question; an alert is raised, then cleared
+- **THEN** one message and one `command.finished` with its reference; the question cut on a character, every answer kept; each state
+
+#### Scenario: Adapter (step6: TestNotifierAdapterPostsWithoutSecrets)
+- **WHEN** the webhook answers 2xx, 400, 503 or too late
+- **THEN** its message id; `rejected`; `unavailable`; `timeout`, never naming the webhook
+
+### Requirement: Notification retries and rate limit
+A failed send SHALL close its command `failed` and, unless the message was refused (`rejected`), queue it again for the same task after the `retry.transient_backoff_s` step of its failure count; a third failure in a row or a refusal SHALL raise `notification_failed` for the target, the next sent message clearing it; a template other than `gate_opened` SHALL wait `notify.per_kind_min_interval_s` after its last sent message.
+
+#### Scenario: Retry and alert (step6: TestNotificationFailureRetriesThenAlerts, TestRefusedNotificationIsNotRetried, TestFailedGateNotificationKeepsItsTask)
+- **WHEN** sends fail three times, then succeed; a message is refused
+- **THEN** retries after 60 s and 300 s, each with the task, the third failure alerts, the success clears; no retry, an alert at once
+
+#### Scenario: Rate limit (step6: TestNotificationRateLimitPerKind, TestNotificationRateLimitWithinOnePass)
+- **WHEN** a second alert falls due inside the interval, also in the same pass as the first; a gate opens meanwhile
+- **THEN** it stays unclaimed until the interval passes; the gate is sent at once

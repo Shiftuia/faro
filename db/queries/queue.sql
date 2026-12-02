@@ -180,3 +180,19 @@ SELECT EXISTS (SELECT 1 FROM events r
 FROM events e
 WHERE e.causation_kind = 'command' AND e.causation_id = sqlc.arg(command_id)
   AND e.kind = sqlc.arg(kind) AND e.causation_attempt = sqlc.arg(attempt);
+
+-- name: DueNotifications :many
+-- The due send_notification rows in seq order; rows are read in full before
+-- any claim, so no read holds a connection the writer needs.
+SELECT seq, id, task_id, attempts, payload_json FROM outbox
+WHERE kind = 'send_notification' AND state = 'pending'
+  AND (not_before IS NULL OR not_before <= CAST(sqlc.arg(now) AS TEXT))
+ORDER BY seq;
+
+-- name: LastSentNotificationAt :many
+-- The last done send of each template: the rate limit's basis (gate_opened is
+-- exempt in Go).
+SELECT CAST(json_extract(o.payload_json, '$.template') AS TEXT) AS template, CAST(max(e.ts) AS TEXT) AS at
+FROM outbox o JOIN events e ON e.id = o.result_event_id
+WHERE o.kind = 'send_notification' AND o.state = 'done'
+GROUP BY json_extract(o.payload_json, '$.template');

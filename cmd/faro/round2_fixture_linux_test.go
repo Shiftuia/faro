@@ -213,6 +213,7 @@ func (f serveFixture) writeConfig(t *testing.T) {
 	c["routing"].(map[string]any)["accounts"].([]any)[0].(map[string]any)["token_file"] = tokenFile
 	c["clients"].([]any)[0].(map[string]any)["token_sha256"] = fmt.Sprintf("%x", sha256.Sum256([]byte(testCredential)))
 	delete(c["notify"].(map[string]any), "discord")
+	delete(c["notify"].(map[string]any), "target")
 	c["maintenance"].(map[string]any)["backup_dir"] = f.path("backup")
 	var out bytes.Buffer
 	round2Must(t, toml.NewEncoder(&out).Encode(round2TOML(c)))

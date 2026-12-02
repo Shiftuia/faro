@@ -1,6 +1,7 @@
 # Acceptance tests: Ф3 step 6 (`0006-engine-intake`)
 
 The engine single-transaction loop, startup requeue, dispatch and the authenticated write API.
+`notifications_test.go` sends notifications through the Notifier port on a fake clock with a recording fake (messages, retries and their alert, the per-template rate limit) and checks the webhook adapter against a local HTTP server.
 
 **The implementing run must not edit `acceptance/`.** If a test looks wrong, report it with evidence.
 

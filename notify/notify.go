@@ -83,7 +83,6 @@ func buildCommand(
 		CausedByEvent: in.ID,
 		Payload: contract.CommandRecordPayload{
 			"notification_id": string(notifID),
-			"adapter":         string(contract.CommandPayloadSendNotificationAdapterDiscord),
 			"target":          target,
 			"template":        string(template),
 			"about_event_id":  string(aboutEventID),

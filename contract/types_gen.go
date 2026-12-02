@@ -357,27 +357,32 @@ const CommandPayloadRunMaintenanceTriggerOperator CommandPayloadRunMaintenanceTr
 const CommandPayloadRunMaintenanceTriggerPreMigration CommandPayloadRunMaintenanceTrigger = "pre_migration"
 const CommandPayloadRunMaintenanceTriggerSchedule CommandPayloadRunMaintenanceTrigger = "schedule"
 
-// Built by the pure notify.For(input, derived). At-least-once.
+// Built by the pure notify.For(input, derived), or by core/ops as the retry of
+// a failed send with not_before = command.finished.ts + backoff. Sent once per
+// claimed attempt, claim first and command.finished after the send, so a crash
+// between the two sends it again.
 type CommandPayloadSendNotification struct {
 	// The event rendered; gate and alert ids are read from it.
 	AboutEventID UUID `json:"about_event_id"`
 
-	// Adapter corresponds to the JSON schema field "adapter".
-	Adapter CommandPayloadSendNotificationAdapter `json:"adapter"`
+	// Ignored: written only by builds before the Notifier port, whose queued rows
+	// still decode. Remove with the next schema break.
+	Adapter *Key `json:"adapter,omitzero"`
 
-	// NotificationID corresponds to the JSON schema field "notification_id".
+	// Failed sends of this notification before this command: picks the retry backoff
+	// step and the notification_failed alert.
+	FailedSends int `json:"failed_sends,omitzero"`
+
+	// One notification: kept by every retry of it.
 	NotificationID UUID `json:"notification_id"`
 
-	// Target corresponds to the JSON schema field "target".
+	// notify.target when the command was built; the configured Notifier adapter sends
+	// it.
 	Target string `json:"target"`
 
 	// Template corresponds to the JSON schema field "template".
 	Template NotificationTemplate `json:"template"`
 }
-
-type CommandPayloadSendNotificationAdapter string
-
-const CommandPayloadSendNotificationAdapterDiscord CommandPayloadSendNotificationAdapter = "discord"
 
 // Run one stage run through the Worker. A later attempt recovers before it
 // relaunches.
@@ -479,7 +484,8 @@ type Config struct {
 	// of the previous scheduled run_maintenance of that kind; no timer rows.
 	Maintenance ConfigMaintenance `json:"maintenance"`
 
-	// Notify corresponds to the JSON schema field "notify".
+	// target and one adapter's settings are both set or both null; null turns
+	// notifications off.
 	Notify ConfigNotify `json:"notify"`
 
 	// Observability corresponds to the JSON schema field "observability".
@@ -666,19 +672,25 @@ type ConfigMaintenance struct {
 	WorkspaceRetentionDays int `json:"workspace_retention_days"`
 }
 
+// target and one adapter's settings are both set or both null; null turns
+// notifications off.
 type ConfigNotify struct {
+
+	// Settings of the Notifier adapter that posts to a chat webhook; selects it.
 	Discord *ConfigNotifyDiscord `json:"discord"`
 
-	// PerKindMinIntervalS corresponds to the JSON schema field
-	// "per_kind_min_interval_s".
+	// A notification of a template other than gate_opened waits this long after the
+	// last sent one of its template; 0 never waits.
 	PerKindMinIntervalS int `json:"per_kind_min_interval_s"`
+
+	// The destination name every send_notification carries.
+	Target *string `json:"target"`
 }
 
+// Settings of the Notifier adapter that posts to a chat webhook; selects it.
 type ConfigNotifyDiscord struct {
-	// DefaultTarget corresponds to the JSON schema field "default_target".
-	DefaultTarget string `json:"default_target"`
-
-	// WebhookURLFile corresponds to the JSON schema field "webhook_url_file".
+	// A secret: one absolute http or https URL, read at startup, never logged or
+	// recorded.
 	WebhookURLFile AbsPath `json:"webhook_url_file"`
 }
 
@@ -1739,6 +1751,9 @@ type Health struct {
 	// Maintenance corresponds to the JSON schema field "maintenance".
 	Maintenance HealthMaintenance `json:"maintenance"`
 
+	// The notification backlog; a failing target also opens notification_failed.
+	Notifications HealthNotifications `json:"notifications"`
+
 	// OpenAlerts corresponds to the JSON schema field "open_alerts".
 	OpenAlerts []HealthOpenAlertsElem `json:"open_alerts"`
 
@@ -1820,6 +1835,36 @@ type HealthMaintenance struct {
 
 	LastGCAt *Timestamp `json:"last_gc_at"`
 }
+
+// The notification backlog; a failing target also opens notification_failed.
+type HealthNotifications struct {
+	// The error of the latest send_notification command.finished when it failed;
+	// null when it succeeded or none exists.
+	LastError *HealthNotificationsLastError `json:"last_error"`
+
+	// Age of the oldest open row since its created_at; null with none.
+	OldestPendingS *int `json:"oldest_pending_s"`
+
+	// Open send_notification rows, due or not.
+	Pending int `json:"pending"`
+}
+
+// The error of the latest send_notification command.finished when it failed;
+// null when it succeeded or none exists.
+type HealthNotificationsLastError struct {
+	// At corresponds to the JSON schema field "at".
+	At Timestamp `json:"at"`
+
+	// Code corresponds to the JSON schema field "code".
+	Code HealthNotificationsLastErrorCode `json:"code"`
+}
+
+type HealthNotificationsLastErrorCode string
+
+const HealthNotificationsLastErrorCodeInternal HealthNotificationsLastErrorCode = "internal"
+const HealthNotificationsLastErrorCodeRejected HealthNotificationsLastErrorCode = "rejected"
+const HealthNotificationsLastErrorCodeTimeout HealthNotificationsLastErrorCode = "timeout"
+const HealthNotificationsLastErrorCodeUnavailable HealthNotificationsLastErrorCode = "unavailable"
 
 type HealthOpenAlertsElem struct {
 	// ID corresponds to the JSON schema field "id".
@@ -2190,15 +2235,9 @@ type MaintenanceResultGC struct {
 }
 
 type NotificationResult struct {
-	// Adapter corresponds to the JSON schema field "adapter".
-	Adapter NotificationResultAdapter `json:"adapter"`
-
+	// The adapter's id of the sent message, null when it gives none.
 	MessageRef *string `json:"message_ref"`
 }
-
-type NotificationResultAdapter string
-
-const NotificationResultAdapterDiscord NotificationResultAdapter = "discord"
 
 type NotificationTemplate string
 

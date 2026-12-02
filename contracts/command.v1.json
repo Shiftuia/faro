@@ -222,24 +222,24 @@
         "additionalProperties": false,
         "required": [
           "notification_id",
-          "adapter",
           "target",
           "template",
           "about_event_id"
         ],
         "properties": {
           "notification_id": {
-            "$ref": "common.v1.json#/$defs/uuid"
+            "$ref": "common.v1.json#/$defs/uuid",
+            "description": "One notification: kept by every retry of it."
           },
           "adapter": {
-            "enum": [
-              "discord"
-            ]
+            "$ref": "common.v1.json#/$defs/key",
+            "description": "Ignored: written only by builds before the Notifier port, whose queued rows still decode. Remove with the next schema break."
           },
           "target": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "notify.target when the command was built; the configured Notifier adapter sends it."
           },
           "template": {
             "$ref": "common.v1.json#/$defs/notification_template"
@@ -247,9 +247,16 @@
           "about_event_id": {
             "$ref": "common.v1.json#/$defs/uuid",
             "description": "The event rendered; gate and alert ids are read from it."
+          },
+          "failed_sends": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9223372036854775807,
+            "default": 0,
+            "description": "Failed sends of this notification before this command: picks the retry backoff step and the notification_failed alert."
           }
         },
-        "description": "Built by the pure notify.For(input, derived). At-least-once."
+        "description": "Built by the pure notify.For(input, derived), or by core/ops as the retry of a failed send with not_before = command.finished.ts + backoff. Sent once per claimed attempt, claim first and command.finished after the send, so a crash between the two sends it again."
       }
     }
   }

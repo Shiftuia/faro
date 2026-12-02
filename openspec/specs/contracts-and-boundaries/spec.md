@@ -55,11 +55,11 @@ The module SHALL import no `regexp` (tests and tools included), schemas SHALL us
 - **THEN** no forbidden package or time symbol appears
 
 ### Requirement: Ports, not tools
-Faro SHALL own the Broker, Runner, Deliverer and ExecutionHost ports in its own words: only an adapter names its tool and imports its modules, core, engine, store, DB, API and schemas speak port words, people and agents are data, and each port SHALL have a second adapter, a fake being enough; the Broker (`TestBrokerPortLifecycle`) and the Deliverer (`worker/delivertest`) have conformance suites today.
+Faro SHALL own the Broker, Runner, Deliverer, Notifier and ExecutionHost ports in its own words: only an adapter names its tool and imports its modules, core, engine, store, DB, API and schemas speak port words, people and agents are data, and each port SHALL have a second adapter, a fake being enough; the Broker (`TestBrokerPortLifecycle`) and the Deliverer (`worker/delivertest`) have conformance suites today.
 
 #### Scenario: Boundaries (boundary: TestFaroVocabulary; archcheck: TestFaroLayers)
-- **WHEN** Go, SQL, schemas and kinds are scanned; the package graph is checked against an invalid fixture
-- **THEN** no tool or person name outside its adapter; the expected violations fire
+- **WHEN** Go, SQL, schemas and kinds are scanned, `notify` and `dispatch` included; the package graph is checked against an invalid fixture
+- **THEN** no broker, notifier or person name outside its adapter or config; the expected violations fire
 
 ### Requirement: Exhaustive switches (NFR-7)
 `exhaustive` with `default-signifies-exhaustive: false` SHALL pass on every state and kind switch.

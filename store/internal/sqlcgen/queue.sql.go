@@ -280,6 +280,52 @@ func (q *Queries) DispatchableCommands(ctx context.Context, arg DispatchableComm
 	return items, nil
 }
 
+const dueNotifications = `-- name: DueNotifications :many
+SELECT seq, id, task_id, attempts, payload_json FROM outbox
+WHERE kind = 'send_notification' AND state = 'pending'
+  AND (not_before IS NULL OR not_before <= CAST(?1 AS TEXT))
+ORDER BY seq
+`
+
+type DueNotificationsRow struct {
+	Seq         int64
+	ID          string
+	TaskID      sql.NullString
+	Attempts    int64
+	PayloadJson string
+}
+
+// The due send_notification rows in seq order; rows are read in full before
+// any claim, so no read holds a connection the writer needs.
+func (q *Queries) DueNotifications(ctx context.Context, now string) ([]DueNotificationsRow, error) {
+	rows, err := q.db.QueryContext(ctx, dueNotifications, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DueNotificationsRow{}
+	for rows.Next() {
+		var i DueNotificationsRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.ID,
+			&i.TaskID,
+			&i.Attempts,
+			&i.PayloadJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const eventByIdempotencyKey = `-- name: EventByIdempotencyKey :one
 SELECT e.id, e.seq, e.kind, e.task_id, e.payload_json, r.payload_json AS rejected_payload_json
 FROM events e
@@ -341,6 +387,43 @@ func (q *Queries) InitBrokerCursor(ctx context.Context, arg InitBrokerCursorPara
 		arg.Now,
 	)
 	return err
+}
+
+const lastSentNotificationAt = `-- name: LastSentNotificationAt :many
+SELECT CAST(json_extract(o.payload_json, '$.template') AS TEXT) AS template, CAST(max(e.ts) AS TEXT) AS at
+FROM outbox o JOIN events e ON e.id = o.result_event_id
+WHERE o.kind = 'send_notification' AND o.state = 'done'
+GROUP BY json_extract(o.payload_json, '$.template')
+`
+
+type LastSentNotificationAtRow struct {
+	Template string
+	At       string
+}
+
+// The last done send of each template: the rate limit's basis (gate_opened is
+// exempt in Go).
+func (q *Queries) LastSentNotificationAt(ctx context.Context) ([]LastSentNotificationAtRow, error) {
+	rows, err := q.db.QueryContext(ctx, lastSentNotificationAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LastSentNotificationAtRow{}
+	for rows.Next() {
+		var i LastSentNotificationAtRow
+		if err := rows.Scan(&i.Template, &i.At); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const markBrokerRescanComplete = `-- name: MarkBrokerRescanComplete :execrows

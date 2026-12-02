@@ -28,7 +28,15 @@ func notifications(t *testing.T, in task.Input, derived []task.Derived, cfg cont
 		d.Event.Seq = in.Event.Seq + contract.Seq(i+1) // The writer appends derived rows in order.
 		events = append(events, record(d.Event, d.Payload))
 	}
-	return notify.For(record(in.Event, in.Payload), events, cfg.Notify.Discord.DefaultTarget, source.Next)
+	return notify.For(record(in.Event, in.Payload), events, target(cfg), source.Next)
+}
+
+// target is the configured notification target, "" when notifications are off.
+func target(cfg contract.Config) string {
+	if cfg.Notify.Target == nil {
+		return ""
+	}
+	return *cfg.Notify.Target
 }
 
 func requireNotification(t *testing.T, cmds []contract.CommandRecord, in contract.EventRecord, template contract.NotificationTemplate, about contract.UUID, target string) contract.CommandPayloadSendNotification {
@@ -42,6 +50,19 @@ func requireNotification(t *testing.T, cmds []contract.CommandRecord, in contrac
 		t.Fatal(err)
 	}
 	n := *wire.(*contract.CommandPayloadSendNotification)
+	// The command names where it goes, never which tool sends it.
+	var members map[string]any
+	if err := json.Unmarshal([]byte(encoded(t, cmds[0].Payload)), &members); err != nil {
+		t.Fatal(err)
+	}
+	for member := range members {
+		switch member {
+		case "notification_id", "target", "template", "about_event_id", "failed_sends":
+		default:
+			t.Errorf("notification payload carries %q", member)
+		}
+	}
+	equal(t, "first send", n.FailedSends, 0)
 	equal(t, "notification template", n.Template, template)
 	equal(t, "event to render", n.AboutEventID, about)
 	equal(t, "notification target", n.Target, target)
@@ -49,11 +70,11 @@ func requireNotification(t *testing.T, cmds []contract.CommandRecord, in contrac
 }
 
 // AC-12. The imported event is already a writer record. The same
-// otherwise-notifiable input produces no command when Discord is disabled.
+// otherwise-notifiable input produces no command without a target.
 func TestFR68NotificationInputs(t *testing.T) {
 	cfg := snapshot(t).Config
 	imported := example[contract.EventRecord](t, "event.broker-event-imported")
-	for _, target := range []string{cfg.Notify.Discord.DefaultTarget, ""} {
+	for _, target := range []string{target(cfg), ""} {
 		cmds := notify.For(imported, nil, target, (&ids{50000}).Next)
 		if target == "" {
 			equal(t, "disabled notifications", len(cmds), 0)
@@ -71,7 +92,7 @@ func TestFR68NotificationInputs(t *testing.T) {
 // AC-12. Preserve other open alerts on every transition.
 func TestFR68AlertLifecycle(t *testing.T) {
 	cfg := snapshot(t).Config
-	cfg.Notify.Discord.DefaultTarget = "ops"
+	cfg.Notify.Target = ptr("ops")
 	other := contract.EventPayloadAlertRaised{AlertID: id(2), Kind: "disk_low", Severity: "warning", Subject: "data"}
 	state := ops.State{Alerts: map[contract.UUID]contract.EventPayloadAlertRaised{other.AlertID: other}}
 	alert := contract.EventPayloadAlertRaised{AlertID: id(1), Kind: "broker_unreachable", Severity: "alert", Subject: "capacity-service"}
@@ -104,7 +125,7 @@ func TestFR68AlertLifecycle(t *testing.T) {
 			continue
 		}
 		requireAccepted(t, out)
-		requireNotification(t, cmds, in.Event, "alert", in.Event.ID, cfg.Notify.Discord.DefaultTarget)
+		requireNotification(t, cmds, in.Event, "alert", in.Event.ID, "ops")
 		equal(t, "other alert", out.State.Alerts[other.AlertID], other)
 		if in.Event.Kind == "alert.raised" {
 			p := in.Payload.(contract.EventPayloadAlertRaised)
@@ -149,7 +170,7 @@ func TestFR27GateNotificationReplay(t *testing.T) {
 		}
 		lastAggregateID := source.n
 		cmds := notifications(t, in, out.Derived, s.Config, source)
-		n := requireNotification(t, cmds, in.Event, "gate_opened", opened, s.Config.Notify.Discord.DefaultTarget)
+		n := requireNotification(t, cmds, in.Event, "gate_opened", opened, target(s.Config))
 		freshIDs := make(map[contract.UUID]bool)
 		for i := lastAggregateID + 1; i <= source.n; i++ {
 			freshIDs[id(i)] = true

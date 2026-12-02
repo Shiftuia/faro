@@ -48,12 +48,12 @@ type Output struct {
 }
 
 // Apply applies one ops-owned input event purely and deterministically.
-// The writer supplies the matched outbox row's maintenance payload on run_maintenance completion
-// and nil for unrelated inputs.
+// The writer supplies the matched outbox row's command payload on command.finished
+// (*contract.CommandPayloadRunMaintenance or *contract.CommandPayloadSendNotification) and nil for unrelated inputs.
 func Apply(
 	s State,
 	in task.Input,
-	matched *contract.CommandPayloadRunMaintenance,
+	matched any,
 	cfg contract.Config,
 	ids task.IDSource,
 ) (Output, error) {
@@ -258,7 +258,7 @@ func applyCommandFinished(
 	in task.Input,
 	inTS time.Time,
 	p contract.EventPayloadCommandFinished,
-	matched *contract.CommandPayloadRunMaintenance,
+	matched any,
 	cfg contract.Config,
 	ids task.IDSource,
 ) (Output, error) {
@@ -273,18 +273,62 @@ func applyCommandFinished(
 	}
 	switch p.Kind {
 	case contract.EventPayloadCommandFinishedKindSendNotification:
-		if matched != nil {
-			return Output{}, errors.New("ops: matched maintenance payload supplied for send_notification")
+		m, ok := matched.(*contract.CommandPayloadSendNotification)
+		if !ok || m == nil {
+			return Output{}, errors.New("ops: missing matched send_notification payload for command.finished")
 		}
-		return Output{State: s}, nil
+		return finishNotification(s, in, inTS, p, *m, cfg, ids)
 	case contract.EventPayloadCommandFinishedKindRunMaintenance:
-		if matched == nil {
+		m, ok := matched.(*contract.CommandPayloadRunMaintenance)
+		if !ok || m == nil {
 			return Output{}, errors.New("ops: missing matched maintenance payload for run_maintenance")
 		}
-		return finishMaintenance(s, in, inTS, *matched, cfg, ids)
+		return finishMaintenance(s, in, inTS, *m, cfg, ids)
 	default:
 		return Output{}, errors.New("ops: unknown command.finished kind " + string(p.Kind))
 	}
+}
+
+// finishNotification queues the same notification again at the backoff step of
+// its failure count, the last step repeating, unless the send succeeded or the
+// adapter refused the message itself (no amount of retrying changes a refusal).
+func finishNotification(
+	s State,
+	in task.Input,
+	inTS time.Time,
+	p contract.EventPayloadCommandFinished,
+	matched contract.CommandPayloadSendNotification,
+	cfg contract.Config,
+	ids task.IDSource,
+) (Output, error) {
+	if p.Ok || p.Error.Code == contract.EventPayloadCommandFinishedErrorCodeRejected {
+		return Output{State: s}, nil
+	}
+	steps := cfg.Retry.TransientBackoffS
+	if len(steps) == 0 {
+		return Output{}, errors.New("ops: retry.transient_backoff_s must not be empty")
+	}
+	step := steps[min(matched.FailedSends, len(steps)-1)]
+	notBefore, err := addSecondsChecked(inTS, step)
+	if err != nil {
+		return Output{}, err
+	}
+	retry := matched
+	retry.FailedSends++
+	cmd := task.Command{
+		Record: contract.CommandRecord{
+			Schema:        "faro.command.v1",
+			ID:            ids.Next(),
+			Seq:           0,
+			Kind:          contract.CommandKindSendNotification,
+			CreatedAt:     in.Event.Ts,
+			NotBefore:     &notBefore,
+			TaskID:        copyPtr(in.Event.TaskID),
+			CausedByEvent: in.Event.ID,
+		},
+		Payload: retry,
+	}
+	return Output{State: s, Commands: []task.Command{cmd}}, nil
 }
 
 func finishMaintenance(

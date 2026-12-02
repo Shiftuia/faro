@@ -179,6 +179,9 @@ func injectOmittedNulls(root map[string]any) {
 		if _, exists := notify["discord"]; !exists {
 			notify["discord"] = nil
 		}
+		if _, exists := notify["target"]; !exists {
+			notify["target"] = nil
+		}
 	}
 }
 

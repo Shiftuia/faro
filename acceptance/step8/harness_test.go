@@ -199,7 +199,7 @@ func newLab(t *testing.T, mode string) *lab {
 	}
 	cfg := example[contract.Config](t, "config.example")
 	cfg.Broker = contract.ConfigBroker(mode)
-	cfg.Notify.Discord = nil
+	cfg.Notify.Target, cfg.Notify.Discord = nil, nil
 	cfg.Server.RunRoot = contract.AbsPath(dir)
 	cfg.Server.TempRoot = contract.AbsPath(tempRoot)
 	cfg.Server.WorkspaceRoot = contract.AbsPath(filepath.Join(dir, "workspaces"))

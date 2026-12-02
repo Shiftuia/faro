@@ -20,6 +20,7 @@
     "maintenance": {"last_gc_at": "2026-11-26T10:00:00Z", "last_backup_at": "2026-11-26T10:00:00Z"},
     "switches": {"paused": false, "agent_slots": 3},
     "open_alerts": [],
-    "broker_warnings_24h": 2
+    "broker_warnings_24h": 2,
+    "notifications": {"pending": 1, "oldest_pending_s": 4, "last_error": null}
   }
 }

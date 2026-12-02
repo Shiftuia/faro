@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
 
+	"github.com/Shiftuia/faro/adapters/discord"
 	"github.com/Shiftuia/faro/adapters/hostres"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
@@ -15,6 +17,20 @@ import (
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/worker"
 )
+
+// buildNotifier composes the configured Notifier adapter, refusing an
+// unreadable or invalid webhook file before anything starts (INV-3); nil with
+// no error when notify.target is null.
+func buildNotifier(cfg contract.Config) (dispatch.Notifier, error) {
+	if cfg.Notify.Discord == nil {
+		return nil, nil
+	}
+	n, err := discord.New(string(cfg.Notify.Discord.WebhookURLFile), time.Duration(cfg.Timeouts.HTTPS)*time.Second)
+	if err != nil {
+		return nil, &codedError{codeSchemaInvalid, fmt.Errorf("notify.discord.webhook_url_file: %w", err)}
+	}
+	return n, nil
+}
 
 // port stands for the broker an adapter provides: the writer and the adapter each
 // need the other, so the writer is built over this and the adapter put in it.
@@ -47,9 +63,16 @@ func runDaemon(
 		// No unit can run, so nothing may be scheduled, given capacity or dispatched.
 		return runAPI(ctx, db, cfg, skillsCommit, deps.Now, open)
 	}
+	notifier, err := buildNotifier(cfg)
+	if err != nil {
+		return err
+	}
 	capacity := &port{broker.Local(cfg.Broker)}
 	writer := engine.NewWithBroker(db, cfg, skillsCommit, deps.Now, nil, capacity)
 	loops := []loop{writer.Run}
+	if notifier != nil {
+		loops = append(loops, dispatch.NewNotifications(db, writer, notifier, cfg, deps.Now).Serve)
+	}
 	switch cfg.Broker {
 	case contract.ConfigBrokerHostres:
 		manager := hostres.New(hostres.StateFor(writer), cfg, transport)
@@ -119,11 +142,18 @@ func runAPI(
 	now func() time.Time,
 	open []serving,
 ) error {
+	notifier, err := buildNotifier(cfg)
+	if err != nil {
+		return err
+	}
 	writer := engine.New(db, cfg, skillsCommit, now, nil)
 	if err := writer.Startup(ctx); err != nil {
 		return err
 	}
-	loops := make([]loop, 0, len(open))
+	loops := make([]loop, 0, len(open)+1)
+	if notifier != nil {
+		loops = append(loops, dispatch.NewNotifications(db, writer, notifier, cfg, now).Serve)
+	}
 	for _, bind := range open {
 		serve, err := bind(ctx, writer)
 		if err != nil {

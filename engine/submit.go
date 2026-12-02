@@ -267,8 +267,10 @@ func (w *writer) prepareReport(
 	if !ok {
 		return w.prepareRunReport(ctx, ev, payload, cmd)
 	}
-	var matched *contract.CommandPayloadRunMaintenance
-	if contract.CommandKind(cmd.Kind) == contract.CommandKindRunMaintenance {
+	var matched any
+	var notification *contract.CommandPayloadSendNotification
+	switch {
+	case contract.CommandKind(cmd.Kind) == contract.CommandKindRunMaintenance:
 		m, err := decodeStored[contract.CommandPayloadRunMaintenance](
 			"faro/command.v1#/$defs/payload/run_maintenance", []byte(cmd.PayloadJson))
 		if err != nil {
@@ -281,6 +283,13 @@ func (w *writer) prepareReport(
 				" expects a result of maintenance kind " + string(m.Kind))
 		}
 		matched = &m
+	case contract.CommandKind(cmd.Kind) == contract.CommandKindSendNotification:
+		m, err := decodeStored[contract.CommandPayloadSendNotification](
+			"faro/command.v1#/$defs/payload/send_notification", []byte(cmd.PayloadJson))
+		if err != nil {
+			return nil, err
+		}
+		matched, notification = &m, &m
 	}
 	switches, err := w.switches(ctx, activeSwitchesOnly)
 	if err != nil {
@@ -302,6 +311,31 @@ func (w *writer) prepareReport(
 		return oneRow(n, err, "command "+string(*ev.CausationID))
 	}
 	return func() (outcome, error) {
-		return w.applyOps(ctx, ev, finished, ops.State{Switches: switches}, matched, closeCommand)
+		out, err := w.applyOps(ctx, ev, finished, ops.State{Switches: switches}, matched, closeCommand)
+		if err != nil || out.rejected != nil || notification == nil {
+			return out, err
+		}
+		if alertErr := w.reportNotificationHealth(ctx, finished, *notification); alertErr != nil {
+			return outcome{}, alertErr
+		}
+		return out, nil
 	}, nil
+}
+
+// reportNotificationHealth raises or clears notification_failed for the
+// target in the same transaction as the command.finished it follows: a third
+// failure in a row or a refusal raises it, and the next sent message clears it.
+func (w *writer) reportNotificationHealth(
+	ctx context.Context,
+	finished contract.EventPayloadCommandFinished,
+	notification contract.CommandPayloadSendNotification,
+) error {
+	if finished.Ok {
+		return w.clearAlert(ctx, contract.AlertKindNotificationFailed, notification.Target)
+	}
+	refused := finished.Error.Code == contract.EventPayloadCommandFinishedErrorCodeRejected
+	if refused || notification.FailedSends+1 >= 3 {
+		return w.raiseAlert(ctx, contract.AlertKindNotificationFailed, notification.Target)
+	}
+	return nil
 }

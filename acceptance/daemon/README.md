@@ -15,6 +15,7 @@ Git is the only executable on the daemon fixture’s PATH.
 | AC-7 | TestServeRejectsForeignUnixPeer | An injected different UID cannot read or submit over the real socket, even with a valid bearer and a forged peer header. | FR-2, API auth and OpenAPI peer scheme |
 | AC-8 | TestServeTCPBearer, TestServeUnixOnlyInstances | Configured TCP checks bearer tokens and permissions for reads and writes, works with the read CLI, and closes on shutdown. Two Unix-only instances coexist. | FR-74, FR-75, API auth and config listener |
 | AC-9 | TestServeCLIRoundTrip | Unix CLI create, list, show, queue, events, insights and health reach the daemon. An unknown run yields a typed error. Invalid and offline creates fail. | FR-1, FR-2, FR-74, FR-76, FR-80, API reads |
+| Notifications | TestServeSendsGateNotificationOnce, TestServeDeliversNotificationAcrossKill, TestServeReportsFailingNotifications | A seeded gate reaches a local webhook once with its answer commands; a daemon killed after the claim or during the send leaves it to the next one (one extra post when killed mid-send); failing sends show in health and raise `notification_failed`, and the webhook address appears nowhere. | FR-68, FR-80, INV-16 |
 | AC-10 | TestServeSIGTERMAndRestart | SIGTERM exits cleanly, the old listener closes, and a second real process serves the same data directory and socket. | NFR-9, FR-74, Startup and this step’s SIGTERM requirement |
 
 The Basis column cites the [specification](../../docs/SPEC.md), the configured

@@ -71,7 +71,8 @@ tier = "*"
 candidates = [{cli = "subscription", model = "sonnet", effort = "medium"}]
 
 [notify]
-discord = {webhook_url_file = "/faro/discord", default_target = "faro"}
+target = "faro"
+discord = {webhook_url_file = "/faro/discord"}
 per_kind_min_interval_s = 60
 
 [gates.allowed_actors]

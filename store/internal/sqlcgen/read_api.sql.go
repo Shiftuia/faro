@@ -10,6 +10,25 @@ import (
 	"database/sql"
 )
 
+const alertByID = `-- name: AlertByID :one
+SELECT kind, subject, severity FROM alerts WHERE id = ?1
+`
+
+type AlertByIDRow struct {
+	Kind     string
+	Subject  string
+	Severity string
+}
+
+// An alert's condition, read to render a cleared notification, whose own
+// payload carries only the alert id.
+func (q *Queries) AlertByID(ctx context.Context, id string) (AlertByIDRow, error) {
+	row := q.db.QueryRowContext(ctx, alertByID, id)
+	var i AlertByIDRow
+	err := row.Scan(&i.Kind, &i.Subject, &i.Severity)
+	return i, err
+}
+
 const eventsSince = `-- name: EventsSince :many
 SELECT seq, id, ts, kind, task_id, stage_run_id, actor_kind, actor_id, causation_id, causation_kind, causation_attempt, idempotency_key, payload_json FROM events
 WHERE seq > ?1 AND (task_id = ?2 OR ?2 IS NULL)
@@ -490,6 +509,29 @@ func (q *Queries) LastMaintenance(ctx context.Context) ([]LastMaintenanceRow, er
 	return items, nil
 }
 
+const lastNotificationResult = `-- name: LastNotificationResult :one
+SELECT CAST(json_extract(e.payload_json, '$.ok') AS INTEGER) AS ok,
+       CAST(json_extract(e.payload_json, '$.error.code') AS TEXT) AS code,
+       CAST(e.ts AS TEXT) AS at
+FROM events e
+WHERE e.kind = 'command.finished' AND json_extract(e.payload_json, '$.kind') = 'send_notification'
+ORDER BY e.seq DESC LIMIT 1
+`
+
+type LastNotificationResultRow struct {
+	Ok   int64
+	Code string
+	At   string
+}
+
+// The latest send_notification command.finished, win or lose, for health's last_error.
+func (q *Queries) LastNotificationResult(ctx context.Context) (LastNotificationResultRow, error) {
+	row := q.db.QueryRowContext(ctx, lastNotificationResult)
+	var i LastNotificationResultRow
+	err := row.Scan(&i.Ok, &i.Code, &i.At)
+	return i, err
+}
+
 const listTasks = `-- name: ListTasks :many
 
 SELECT t.id, t.seq, t.title, w.name AS work_type, t.state, t.priority_class, t.tier, t.primary_repo, t.current_stage,
@@ -563,6 +605,83 @@ func (q *Queries) ListTasks(ctx context.Context, arg ListTasksParams) ([]ListTas
 		return nil, err
 	}
 	return items, nil
+}
+
+const notificationBacklog = `-- name: NotificationBacklog :one
+SELECT (SELECT count(*) FROM outbox o1 WHERE o1.kind = 'send_notification' AND o1.state = 'pending') AS pending,
+       (SELECT min(o2.created_at) FROM outbox o2 WHERE o2.kind = 'send_notification' AND o2.state = 'pending') AS oldest_created_at
+`
+
+type NotificationBacklogRow struct {
+	Pending         int64
+	OldestCreatedAt interface{}
+}
+
+// Open send_notification rows, due or not, and the oldest one's created_at,
+// for health's backlog.
+func (q *Queries) NotificationBacklog(ctx context.Context) (NotificationBacklogRow, error) {
+	row := q.db.QueryRowContext(ctx, notificationBacklog)
+	var i NotificationBacklogRow
+	err := row.Scan(&i.Pending, &i.OldestCreatedAt)
+	return i, err
+}
+
+const notificationEvent = `-- name: NotificationEvent :one
+SELECT kind, payload_json FROM events WHERE id = ?1
+`
+
+type NotificationEventRow struct {
+	Kind        string
+	PayloadJson string
+}
+
+// The about_event of a non-gate notification: alert.raised, alert.cleared,
+// broker.event_imported or switch.set.
+func (q *Queries) NotificationEvent(ctx context.Context, id string) (NotificationEventRow, error) {
+	row := q.db.QueryRowContext(ctx, notificationEvent, id)
+	var i NotificationEventRow
+	err := row.Scan(&i.Kind, &i.PayloadJson)
+	return i, err
+}
+
+const notificationGate = `-- name: NotificationGate :one
+SELECT g.id, g.task_id, t.title AS task_title, g.kind, g.question, g.options_json, g.default_option, g.context_json,
+       coalesce(s.stage, '') AS stage
+FROM gates g
+JOIN tasks t ON t.id = g.task_id
+LEFT JOIN stage_runs s ON s.id = g.stage_run_id
+WHERE g.opened_event_id = ?1
+`
+
+type NotificationGateRow struct {
+	ID            string
+	TaskID        string
+	TaskTitle     string
+	Kind          string
+	Question      string
+	OptionsJson   string
+	DefaultOption string
+	ContextJson   string
+	Stage         string
+}
+
+// The gate and task facts a gate_opened notification renders, read fresh: the
+// gate itself does not change once open, and a retry renders it again.
+func (q *Queries) NotificationGate(ctx context.Context, eventID string) (NotificationGateRow, error) {
+	row := q.db.QueryRowContext(ctx, notificationGate, eventID)
+	var i NotificationGateRow
+	err := row.Scan(
+		&i.ID,
+		&i.TaskID,
+		&i.TaskTitle,
+		&i.Kind,
+		&i.Question,
+		&i.OptionsJson,
+		&i.DefaultOption,
+		&i.ContextJson,
+		&i.Stage,
+	)
+	return i, err
 }
 
 const openAlerts = `-- name: OpenAlerts :many

@@ -39,14 +39,14 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 | `engine`, `dispatch`, `api`, `cli` | the single writer; outbox dispatch; `/v1` handlers; the HTTP client |
 | `broker`, `adapters/hostres` | the broker port with `none` and `fake`; the hostres adapter |
 | `worker`, `worker/delivertest`, `gitx` | stage runs on the host; the Deliverer suite; hardened git |
-| `internal/claudecli`, `adapters/claude`, `adapters/podman`, `adapters/systemd`, `adapters/vault` | the CLI protocol and the runner, container, service-manager and Deliverer adapters |
+| `internal/claudecli`, `adapters/claude`, `adapters/podman`, `adapters/systemd`, `adapters/vault`, `adapters/discord` | the CLI protocol; runner, container, service-manager, Deliverer, Notifier |
 | `cmd/faro` | `faro serve`, client commands, `worker exec`; composes the adapters |
 | `acceptance/<step>`, `tools`, `scripts` | acceptance suites; `archcheck`; `check.sh` |
 
 ## Traps
 - Any byte change to an applied migration, comments included, refuses every existing database.
 - sqlc copies query comments into Go: keep `queue.sql` ASCII-only, qualify columns, cast where it would emit `interface{}`.
-- go-arch-lint deep scan is off for `engine` and `adapterHostres`; the vocabulary test splits identifiers (`HostresRef` matches).
+- go-arch-lint deep scan is off for `engine`/`dispatch`/`adapterHostres`; vocabulary test splits identifiers (`HostresRef` matches).
 - `ConfirmCapacity` and `HoldOpenBrokerRuns` callbacks run inside a writer transaction: keep them short, never call the engine.
 - In run dirs never `MkdirAll`; never `git worktree repair` or `prune`; `runGit` ends git with SIGTERM to free locks.
 - `RepoCheckout` is test-only; production uses `IndependentCheckout`. A `Systemd` fake answers probes after every earlier submission; its `StopUnit` replaces a queued start and accepts an unknown unit.

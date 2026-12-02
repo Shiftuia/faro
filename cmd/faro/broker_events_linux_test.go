@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"testing"
@@ -227,10 +228,12 @@ func TestBrokerReconnectImportsSettledLease(t *testing.T) {
 
 func (f serveFixture) enablePilotBrokerNotifications(t *testing.T) {
 	t.Helper()
+	// Nothing listens at the webhook: the commands are what this test reads.
+	round2Must(t, os.WriteFile(f.path("unused-webhook"), []byte("http://127.0.0.1:9/unused\n"), 0600))
 	f.changePilotConfig(t, func(cfg map[string]any) {
-		cfg["notify"].(map[string]any)["discord"] = map[string]any{
-			"webhook_url_file": f.path("unused-webhook"), "default_target": "fixture",
-		}
+		notify := cfg["notify"].(map[string]any)
+		notify["target"] = "fixture"
+		notify["discord"] = map[string]any{"webhook_url_file": f.path("unused-webhook")}
 	})
 }
 

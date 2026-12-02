@@ -29,6 +29,10 @@ var brokerWords = []string{
 	"grant preparing", "gpu lock delay", "client release", "session expired",
 }
 
+// notifierWords name the chat tool and its transport; only the Notifier
+// adapter and configuration may use them.
+var notifierWords = []string{"discord", "webhook", "webhooks", "allowed mentions"}
+
 var actorNames = []string{
 	"dima", "randy", "agy", "antigravity", "claude", "codex", "gemini", "hermes",
 }
@@ -203,12 +207,13 @@ func scanVocabulary(base string, scope vocabularyScope) ([]string, error) {
 }
 
 // TestFaroVocabulary covers public schemas, including their shared definitions,
-// plus every Go and SQL surface crossed by a capacity observation.
+// plus every Go and SQL surface crossed by a capacity observation or a
+// notification on its way to the Notifier port.
 func TestFaroVocabulary(t *testing.T) {
-	terms := slices.Concat(brokerWords, actorNames)
+	terms := slices.Concat(brokerWords, notifierWords, actorNames)
 	for _, scope := range []vocabularyScope{
 		{"core", ".go", terms}, {"engine", ".go", terms}, {"store", ".go", terms},
-		{"api", ".go", terms},
+		{"api", ".go", terms}, {"notify", ".go", terms}, {"dispatch", ".go", terms},
 		{"db", ".sql", terms}, {"contracts", ".json", terms}, {"contracts", ".yaml", terms},
 	} {
 		t.Run(scope.dir+scope.extension, func(t *testing.T) {
@@ -301,7 +306,7 @@ func TestAlertAndEventKinds(t *testing.T) {
 		{"event_kind", "event.v1.json", "kind"},
 	} {
 		t.Run(enum.name, func(t *testing.T) {
-			terms := slices.Concat(brokerWords, actorNames)
+			terms := slices.Concat(brokerWords, notifierWords, actorNames)
 			for _, value := range readEnum(t, enum.file, "$defs", enum.definition, "enum") {
 				if found := forbiddenTerms(value, terms); len(found) > 0 {
 					t.Errorf("%s %q contains %q", enum.name, value, found)
@@ -312,12 +317,14 @@ func TestAlertAndEventKinds(t *testing.T) {
 }
 
 func TestVocabularyMatcher(t *testing.T) {
-	terms := slices.Concat(brokerWords, actorNames)
+	terms := slices.Concat(brokerWords, notifierWords, actorNames)
 	for _, tc := range []struct {
 		source string
 		want   []string
 	}{
 		{"HostresLeaseRef with leaseID and cgroup", []string{"hostres", "lease id", "cgroup"}},
+		{"cfg.Notify.Discord.WebhookURLFile, allowed_mentions", []string{"discord", "webhook", "allowed mentions"}},
+		{"notification_target, send_notification, Notifier.Send", nil},
 		{"mem_high memory.high ALLOW_DIMA CLIGemini", []string{"mem high", "memory high", "dima", "gemini"}},
 		{"slices.Clone(), release_id, repo_lease_fencing_token, bogusagy", nil},
 		{"broker_ref, actor, capacity_lost, held, waiting, ended", nil},

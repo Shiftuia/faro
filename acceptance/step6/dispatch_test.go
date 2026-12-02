@@ -208,7 +208,7 @@ func TestMismatchedCommandReport(t *testing.T) {
 				r.Payload["command_id"] = cmd
 			case "command-kind":
 				r.Payload["kind"] = "send_notification"
-				r.Payload["result"] = object{"adapter": "discord", "message_ref": nil}
+				r.Payload["result"] = object{"message_ref": nil}
 			case "stage-run":
 				// The reported run really exists but belongs to a different command.
 				f.cfg.Routing.Accounts[0].MaxConcurrent = 2

@@ -1921,15 +1921,9 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "adapter",
         "message_ref"
       ],
       "properties": {
-        "adapter": {
-          "enum": [
-            "discord"
-          ]
-        },
         "message_ref": {
           "anyOf": [
             {
@@ -1940,7 +1934,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "The adapter's id of the sent message, null when it gives none."
         }
       }
     }
