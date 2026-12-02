@@ -193,6 +193,11 @@ func TestServeSendsGateNotificationOnce(t *testing.T) {
 	requireGateMessage(t, h.next(t), g)
 	peer := f.openDB(t, "ro")
 	p.awaitCommand(t, peer, "done")
+	// Host 2026-12-03: a successful send has no error code, and health answered 500.
+	health := readDocument(t, "health", f.cliOK(t, nil, nil, "health")).(*contract.Health)
+	if health.Notifications.LastError != nil {
+		t.Errorf("health last_error after a successful send = %+v", health.Notifications.LastError)
+	}
 	p.terminate(t)
 	want(t, "recorded sends", finishedAttempts(t, peer), "1:1:1001")
 	want(t, "posts", h.count(), 1)

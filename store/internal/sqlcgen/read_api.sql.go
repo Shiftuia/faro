@@ -511,7 +511,7 @@ func (q *Queries) LastMaintenance(ctx context.Context) ([]LastMaintenanceRow, er
 
 const lastNotificationResult = `-- name: LastNotificationResult :one
 SELECT CAST(json_extract(e.payload_json, '$.ok') AS INTEGER) AS ok,
-       CAST(json_extract(e.payload_json, '$.error.code') AS TEXT) AS code,
+       CAST(coalesce(json_extract(e.payload_json, '$.error.code'), '') AS TEXT) AS code,
        CAST(e.ts AS TEXT) AS at
 FROM events e
 WHERE e.kind = 'command.finished' AND json_extract(e.payload_json, '$.kind') = 'send_notification'
