@@ -202,11 +202,14 @@ func (f serveFixture) writeConfig(t *testing.T) {
 	c["agent_skills"] = map[string]any{"path": f.path("skills"), "ref": "selected"}
 	c["work_types_dir"] = f.path("types")
 	// research v3's deliver stage needs a configured second-brain repo too,
-	// or serve refuses its deliver_repo at startup; its path and remote go
-	// unused here since no test in this fixture exercises delivery.
+	// or serve refuses its deliver_repo at startup; its remote goes unused
+	// here since no test in this fixture exercises delivery. Its path stays
+	// inside the fixture: serve reconciles worker pins in every configured
+	// clone, and the example's path is the host's real clone.
 	repos := c["repos"].([]any)
 	repos[0].(map[string]any)["path"] = f.path("repo")
 	repos[0].(map[string]any)["remote"] = f.path("remote")
+	repos[1].(map[string]any)["path"] = f.path("second-brain")
 	c["repos"] = repos[:2]
 	tokenFile := f.path("state/account.token")
 	round2Write(t, tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN="+testOAuthToken+"\n"))
@@ -256,9 +259,7 @@ func buildRound2Faro(t *testing.T, dir string) string {
 	overlay := filepath.Join(dir, "overlay.json")
 	round2Write(t, overlay, round2JSON(t, map[string]any{"Replace": map[string]string{file: overlaySource}}))
 	bin := filepath.Join(dir, "faro")
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "go", "build", "-overlay", overlay, "-o", bin, ".")
+	cmd := exec.CommandContext(liveContext(t), "go", "build", "-overlay", overlay, "-o", bin, ".")
 	cmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off", "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build shipped faro with fixture procfs: %v\n%s", err, out)
@@ -272,7 +273,7 @@ func round2Client(t *testing.T, socket string) *http.Client {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	}}
 	t.Cleanup(tr.CloseIdleConnections)
-	return &http.Client{Transport: tr, Timeout: 2 * time.Second}
+	return &http.Client{Transport: tr, Timeout: liveWait(t)}
 }
 
 func round2Request(ctx context.Context, client *http.Client, method, endpoint string, payload []byte) (int, []byte, error) {
@@ -314,9 +315,11 @@ func (f serveFixture) start(t *testing.T, executable string) func() {
 		default:
 		}
 		_ = cmd.Process.Signal(syscall.SIGTERM)
+		// A kill only frees a daemon that ignores SIGTERM; killing a slow
+		// graceful stop would leave its run dirs half torn down.
 		select {
 		case <-done:
-		case <-time.After(3 * time.Second):
+		case <-time.After(liveWait(t)):
 			_ = cmd.Process.Kill()
 			<-done
 		}
@@ -330,21 +333,6 @@ func (f serveFixture) environment() []string {
 		"PATH=" + f.path("bin"), "FARO_CONFIG=" + f.configPath, "TMPDIR=" + os.TempDir(),
 		"DBUS_SESSION_BUS_ADDRESS=unix:path=" + f.path("bus"),
 		agentImageEnv + "=" + testImage,
-	}
-}
-
-func round2Poll(t *testing.T, name string, probe func() bool) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-	defer cancel()
-	ticker := time.NewTicker(15 * time.Millisecond)
-	defer ticker.Stop()
-	for !probe() {
-		select {
-		case <-ctx.Done():
-			t.Fatalf("timed out waiting for %s", name)
-		case <-ticker.C:
-		}
 	}
 }
 

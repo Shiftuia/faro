@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
 )
@@ -108,7 +109,7 @@ func checkInterruptedContainerTurn(t *testing.T, mode string) {
 	defer cancel()
 	runtime := containerRuntime(f)
 	t.Cleanup(func() {
-		cleanup, end := context.WithTimeout(context.Background(), 3*time.Second)
+		cleanup, end := livewait.Detached(t)
 		defer end()
 		must(t, runtime.Close(cleanup, f.job))
 	})

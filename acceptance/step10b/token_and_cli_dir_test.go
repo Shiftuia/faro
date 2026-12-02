@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/adapters/claude"
 	"github.com/Shiftuia/faro/adapters/podman"
@@ -305,7 +306,7 @@ func TestPrepareCreatesCLIDirWithoutTouchingCheckout(t *testing.T) {
 				State:    state,
 				Systemd:  absentSystemd{},
 				Launcher: noopLauncher{},
-				Checkout: worker.IndependentCheckout(10 * time.Second),
+				Checkout: worker.IndependentCheckout(livewait.Bound(t)),
 				Repos:    map[contract.Key]worker.RepoRemote{job.Repos[0].RepoID: {ClonePath: job.Repos[0].ClonePath, Remote: remote}},
 				Instructions: func(ctx context.Context, j contract.Job) (string, string, error) {
 					if err := roles.InstallSkills(ctx, skillsRepo, pin, role, filepath.Join(string(j.Paths.RunDir), "cli")); err != nil {
@@ -313,16 +314,14 @@ func TestPrepareCreatesCLIDirWithoutTouchingCheckout(t *testing.T) {
 					}
 					return string(role.Instructions), "stage guidance", nil
 				},
-				GitTimeout:      10 * time.Second,
-				GitFetchTimeout: 10 * time.Second,
+				GitTimeout:      livewait.Bound(t),
+				GitFetchTimeout: livewait.Bound(t),
 				Now:             func() time.Time { return time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC) },
 				Revision:        contract.GitSHA(strings.Repeat("a", 40)),
 				Executable:      "/nonexistent/faro",
 			})
 
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
-			if err := w.Handle(ctx, cmd, 1); err != nil {
+			if err := w.Handle(livewait.Context(t), cmd, 1); err != nil {
 				t.Fatalf("Handle returned error: %v", err)
 			}
 
@@ -532,7 +531,7 @@ esac
 		kfix7Write(t, tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN="+canaryToken+"\n"))
 
 		t.Cleanup(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			ctx, cancel := livewait.Detached(t)
 			defer cancel()
 			_ = rt.Close(ctx, job)
 		})

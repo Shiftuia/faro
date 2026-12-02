@@ -218,13 +218,15 @@ func TestStep10bSystemdBusLifecycle(t *testing.T) {
 	t.Run("reconnect", testBusReconnect)
 }
 
-func fixtureSystemd(t *testing.T, socket string) worker.Systemd {
+// fixtureSystemd composes the shipped adapter with timeouts.systemd_s; only a
+// test of that timeout passes a short one.
+func fixtureSystemd(t *testing.T, socket string, systemdS int) worker.Systemd {
 	t.Helper()
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+socket)
 	t.Setenv(agentImageEnv, testImage)
 	cfg := contract.Config{Broker: contract.ConfigBrokerHostres}
 	cfg.Server.DataDir = contract.AbsPath(t.TempDir())
-	cfg.Timeouts.SystemdS = 1
+	cfg.Timeouts.SystemdS = systemdS
 	port, _, err := hostPorts(cfg)
 	round2Must(t, err)
 	return port
@@ -243,9 +245,8 @@ func testBusTerminal(t *testing.T) {
 		start: func(_ string, p map[string]dbus.Variant) *dbus.Error { props <- p; return nil },
 	}
 	startFixtureBus(t, socket, manager)
-	port := fixtureSystemd(t, socket)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
+	port := fixtureSystemd(t, socket, int(liveWait(t)/time.Second))
+	ctx := liveContext(t)
 	round2Must(t, port.StartTransientUnit(ctx, worker.UnitSpec{
 		Name: unit, Launch: broker.Launch{Argv: argv, Slice: &slice, Env: map[string]string{
 			"HOSTRES_SLICE": slice, agentImageEnv: testImage + "-override",
@@ -301,8 +302,10 @@ func testBusTimeout(t *testing.T) {
 	hold := make(chan struct{})
 	defer close(hold)
 	startFixtureBus(t, socket, &fakeUserManager{holdList: hold})
-	port := fixtureSystemd(t, socket)
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	port := fixtureSystemd(t, socket, 1)
+	// The caller deadline is the behaviour bound: 5x timeouts.systemd_s, so
+	// only an adapter that ignores its own timeout reaches it.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	_, err := port.ListJobs(ctx)
 	if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
@@ -313,9 +316,8 @@ func testBusTimeout(t *testing.T) {
 func testBusReconnect(t *testing.T) {
 	socket := filepath.Join(round2ShortDir(t), "bus")
 	stop := startFixtureBus(t, socket, &fakeUserManager{})
-	port := fixtureSystemd(t, socket)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
+	port := fixtureSystemd(t, socket, int(liveWait(t)/time.Second))
+	ctx := liveContext(t)
 	_, err := port.ListJobs(ctx)
 	round2Must(t, err)
 	stop()

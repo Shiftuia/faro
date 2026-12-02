@@ -415,10 +415,8 @@ func TestContainerRequiresVerifiedPlacement(t *testing.T) {
 				case "attached-start-failed":
 					f.fake.put(t, "refuse-start", "")
 				}
-				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-				defer cancel()
 				runtime := containerRuntime(f)
-				_, err := runtime.Run(ctx, invocationFor(f.job))
+				_, err := runtime.Run(withTimeout(t), invocationFor(f.job))
 				if err == nil {
 					t.Errorf("container allowed a turn with %s", name)
 				}

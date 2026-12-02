@@ -6,8 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/contract"
 )
 
@@ -23,7 +23,7 @@ func TestContainerSweepUsesDeploymentLabel(t *testing.T) {
 		var finished bool
 		t.Cleanup(func() {
 			if !finished {
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				ctx, cancel := livewait.Detached(t)
 				defer cancel()
 				must(t, turnRuntime.Close(ctx, job))
 			}

@@ -300,21 +300,6 @@ func countNonEmptyLines(path string) int {
 	return len(strings.Fields(string(raw)))
 }
 
-func r2Poll(t *testing.T, name string, probe func() bool) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-	ticker := time.NewTicker(15 * time.Millisecond)
-	defer ticker.Stop()
-	for !probe() {
-		select {
-		case <-ctx.Done():
-			t.Fatalf("timed out waiting for %s", name)
-		case <-ticker.C:
-		}
-	}
-}
-
 // The end of a worker turn is a typed outcome rather than an error tree: every
 // combination of {cancelled during setup, cancelled during turn, normal end} x
 // {teardown confirmed, teardown failed} must produce the exact exit.json,
@@ -386,7 +371,7 @@ func TestKfix7Round2TurnEndMatrix(t *testing.T) {
 
 			f.start(t, bin)
 			client := round2Client(t, f.path("api/faro.sock"))
-			r2Poll(t, "shipped serve listeners", func() bool {
+			eventually(t, "shipped serve listeners", func() bool {
 				status, _, err := round2Request(t.Context(), client, http.MethodGet, "/v1/health", nil)
 				return err == nil && status == http.StatusOK
 			})
@@ -409,7 +394,7 @@ func TestKfix7Round2TurnEndMatrix(t *testing.T) {
 				if tc.phase == "turn" {
 					marker = f.path("in-turn")
 				}
-				r2Poll(t, "payload reaching "+tc.phase, func() bool {
+				eventually(t, "payload reaching "+tc.phase, func() bool {
 					_, err := os.Stat(marker)
 					return err == nil
 				})
@@ -425,12 +410,9 @@ func TestKfix7Round2TurnEndMatrix(t *testing.T) {
 				}
 			}
 
-			select {
-			case <-manager.exited:
-			case <-time.After(15 * time.Second):
-				t.Fatalf("timed out waiting for payload exit\ndaemon: %s\npayload: %s",
-					readOptional(f.path("faro.log")), readOptional(f.path("payload.log")))
-			}
+			received(t, manager.exited, "payload exit", func() string {
+				return "daemon: " + readOptional(f.path("faro.log")) + "\npayload: " + readOptional(f.path("payload.log"))
+			})
 
 			manager.mu.Lock()
 			gotExitCode := manager.exitCode
@@ -452,7 +434,7 @@ func TestKfix7Round2TurnEndMatrix(t *testing.T) {
 			if tc.teardownFailed {
 				// Confirm the daemon retries container close and does not settle the
 				// run while container removal is still failing.
-				r2Poll(t, "daemon retry of failed container close", func() bool {
+				eventually(t, "daemon retry of failed container close", func() bool {
 					return countNonEmptyLines(f.path("rm-failures")) > failuresAtExit
 				})
 				detail := fetchTaskDetail(t, client, created.TaskID)
@@ -468,7 +450,7 @@ func TestKfix7Round2TurnEndMatrix(t *testing.T) {
 
 			var detail contract.TaskDetail
 			var run contract.StageRunRecord
-			r2Poll(t, "terminal settled stage run", func() bool {
+			eventually(t, "terminal settled stage run", func() bool {
 				status, raw, err := round2Request(t.Context(), client, http.MethodGet, "/v1/tasks/"+string(created.TaskID), nil)
 				if err != nil || status != http.StatusOK {
 					return false
@@ -592,7 +574,7 @@ func TestKfix7Round2SystemdHandshakeNoResourceLeak(t *testing.T) {
 
 			// Warm up once so any one-time runtime goroutines are already created.
 			callOnce()
-			waitForWedgedDrain(bus, 1, 200*time.Millisecond)
+			waitForWedgedDrain(t, bus, 1)
 			baseGoroutines := runtime.NumGoroutine()
 			baseFDs := countSelfFDs(t)
 
@@ -600,13 +582,17 @@ func TestKfix7Round2SystemdHandshakeNoResourceLeak(t *testing.T) {
 			for range retries {
 				callOnce()
 			}
-			// Give just-unblocked goroutines and peer EOF readers a brief moment to exit.
-			waitForWedgedDrain(bus, 1+retries, time.Second)
+			// Give just-unblocked goroutines and peer EOF readers time to exit.
+			waitForWedgedDrain(t, bus, 1+retries)
 
 			accepted := bus.accepted.Load()
 			closed := bus.closed.Load()
-			afterGoroutines := runtime.NumGoroutine()
-			afterFDs := countSelfFDs(t)
+			// A leak never drains; a slow exit on a busy host does.
+			var afterGoroutines, afterFDs int
+			eventually(t, "goroutines and FDs to drain after wedged retries", func() bool {
+				afterGoroutines, afterFDs = runtime.NumGoroutine(), countSelfFDs(t)
+				return afterGoroutines-baseGoroutines <= 8 && afterFDs-baseFDs <= 6
+			})
 
 			if accepted < retries {
 				t.Fatalf("wedged bus only observed %d connections across %d retries", accepted, retries)
@@ -718,15 +704,12 @@ func (b *wedgedHandshakeBus) close() {
 	})
 }
 
-func waitForWedgedDrain(bus *wedgedHandshakeBus, wantClosed int64, limit time.Duration) {
-	deadline := time.Now().Add(limit)
-	for time.Now().Before(deadline) {
-		if bus.closed.Load() >= wantClosed {
-			time.Sleep(25 * time.Millisecond) //nolint:forbidigo // real goroutines and FDs need real time to exit
-			return
-		}
-		time.Sleep(15 * time.Millisecond) //nolint:forbidigo // polls a real socket peer within a real-time limit
-	}
+func waitForWedgedDrain(t *testing.T, bus *wedgedHandshakeBus, wantClosed int64) {
+	t.Helper()
+	eventually(t, fmt.Sprintf("%d client closes on the wedged bus", wantClosed), func() bool {
+		return bus.closed.Load() >= wantClosed
+	})
+	time.Sleep(25 * time.Millisecond) //nolint:forbidigo // real goroutines and FDs need real time to exit
 }
 
 func countSelfFDs(t *testing.T) int {
@@ -778,7 +761,7 @@ func TestKfix7Round2InstructionsRoleIsolationAndOrdering(t *testing.T) {
 
 		f.start(t, bin)
 		client := round2Client(t, f.path("api/faro.sock"))
-		r2Poll(t, "shipped serve listeners", func() bool {
+		eventually(t, "shipped serve listeners", func() bool {
 			status, _, err := round2Request(t.Context(), client, http.MethodGet, "/v1/health", nil)
 			return err == nil && status == http.StatusOK
 		})
@@ -822,7 +805,7 @@ func TestKfix7Round2InstructionsRoleIsolationAndOrdering(t *testing.T) {
 
 		f.start(t, bin)
 		client := round2Client(t, f.path("api/faro.sock"))
-		r2Poll(t, "shipped serve listeners", func() bool {
+		eventually(t, "shipped serve listeners", func() bool {
 			status, _, err := round2Request(t.Context(), client, http.MethodGet, "/v1/health", nil)
 			return err == nil && status == http.StatusOK
 		})

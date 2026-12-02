@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/Shiftuia/faro/store"
 	"github.com/godbus/dbus/v5"
@@ -112,41 +111,28 @@ func TestBrokerStartsAtHeadAndFiltersEvents(t *testing.T) {
 	startFixtureBus(t, f.path("bus"), manager)
 	f.start(t, bin)
 	client := round2Client(t, f.path("api/faro.sock"))
-	round2Poll(t, "pilot broker composition", func() bool {
+	eventually(t, "pilot broker composition", func() bool {
 		status, _, err := round2Request(t.Context(), client, http.MethodGet, "/v1/health", nil)
 		return err == nil && status == http.StatusOK
 	})
-	select {
-	case since := <-first:
-		if since != pilotBrokerHead {
-			t.Errorf("first SSE cursor = %d, want broker head %d (73 historical events)", since, pilotBrokerHead)
-		}
-	case <-time.After(8 * time.Second):
-		t.Fatalf("no initial SSE request: %s", readOptional(f.path("faro.log")))
+	faroLog := func() string { return readOptional(f.path("faro.log")) }
+	if since := received(t, first, "the initial SSE request", faroLog); since != pilotBrokerHead {
+		t.Errorf("first SSE cursor = %d, want broker head %d (73 historical events)", since, pilotBrokerHead)
 	}
 
 	db, err := store.OpenReader(t.Context(), f.path("data/faro.db"))
 	round2Must(t, err)
 	t.Cleanup(func() { round2Must(t, db.Close()) })
-	round2Poll(t, "persisted head cursor", func() bool {
+	eventually(t, "persisted head cursor", func() bool {
 		var cursor int
 		return db.QueryRowContext(t.Context(), "SELECT seq FROM broker_cursor WHERE host_id='fixture-host'").Scan(&cursor) == nil && cursor == pilotBrokerHead
 	})
 
 	pilotSubmit(t, client)
-	select {
-	case <-startedUnit:
-	case <-time.After(8 * time.Second):
-		t.Fatalf("Faro did not acquire the lease used for the live warning: %s", readOptional(f.path("faro.log")))
-	}
+	received(t, startedUnit, "Faro to acquire the lease used for the live warning", faroLog)
 	close(releaseFrames)
-	select {
-	case since := <-resumed:
-		if since != last {
-			t.Errorf("reconnect cursor = %d, want last observed frame %d", since, last)
-		}
-	case <-time.After(8 * time.Second):
-		t.Fatalf("Faro did not commit and resume through the final ignored event: %s", readOptional(f.path("faro.log")))
+	if since := received(t, resumed, "Faro to commit and resume through the final ignored event", faroLog); since != last {
+		t.Errorf("reconnect cursor = %d, want last observed frame %d", since, last)
 	}
 	pilotCheckBrokerImports(t, db, []int{76, 77, 79})
 }
@@ -212,7 +198,7 @@ func TestBrokerReconnectImportsSettledLease(t *testing.T) {
 	db, err := store.OpenReader(t.Context(), f.path("data/faro.db"))
 	round2Must(t, err)
 	t.Cleanup(func() { round2Must(t, db.Close()) })
-	round2Poll(t, "committed settlement of Faro's lease", func() bool {
+	eventually(t, "committed settlement of Faro's lease", func() bool {
 		var settled bool
 		err := db.QueryRowContext(t.Context(), `SELECT broker_settled FROM stage_runs
 			WHERE task_id=? AND attempt=1 AND stage='execute' AND broker_ref IS NOT NULL`, task).Scan(&settled)
@@ -246,11 +232,7 @@ func pilotSignal(signal chan<- struct{}) {
 
 func pilotAwaitBrokerStep(t *testing.T, signal <-chan struct{}, step string) {
 	t.Helper()
-	select {
-	case <-signal:
-	case <-time.After(8 * time.Second):
-		t.Fatalf("timed out waiting for %s", step)
-	}
+	received(t, signal, step, nil)
 }
 
 func pilotCheckBrokerImports(t *testing.T, db *sql.DB, want []int) {

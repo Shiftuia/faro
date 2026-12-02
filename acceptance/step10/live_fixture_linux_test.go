@@ -21,6 +21,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 )
 
@@ -222,20 +223,20 @@ func (f *liveFixture) serve(t *testing.T, image, proxy string) {
 			if err != nil {
 				t.Errorf("production Faro shutdown: %v", err)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(livewait.Bound(t)):
 			_ = daemon.Process.Kill()
 			err := <-done
-			t.Errorf("production Faro did not shut down within five seconds, forced exit: %v", err)
+			t.Errorf("production Faro did not shut down within %s, forced exit: %v", livewait.Bound(t), err)
 		}
 	})
-	awaitLive(t, "production API to bind", 20*time.Second, func() bool {
+	livewait.Until(t, "production API to bind", func() bool {
 		select {
 		case err := <-done:
 			exited = true
 			t.Fatalf("production Faro exited before serving: %v", err)
 		default:
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		ctx, cancel := context.WithTimeout(t.Context(), livewait.Bound(t))
 		defer cancel()
 		res, err := f.exchange(ctx, http.MethodGet, "/v1/queue", nil)
 		if err != nil {

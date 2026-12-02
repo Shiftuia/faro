@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/adapters/discord"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/dispatch"
@@ -336,7 +337,11 @@ func TestNotifierAdapterPostsWithoutSecrets(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "webhook")
 	address := server.URL + "/api/webhooks/1/" + webhookSecret
 	must(t, os.WriteFile(file, []byte(address+"\n"), 0600))
-	adapter, err := discord.New(file, 200*time.Millisecond)
+	// Only the "too late" case is about the send timeout; every other answer
+	// must arrive, so it gets the shared liveness bound.
+	adapter, err := discord.New(file, livewait.Bound(t))
+	must(t, err)
+	late, err := discord.New(file, 200*time.Millisecond)
 	must(t, err)
 	m := notify.Message{ID: contract.UUID(id(1)), Target: "faro-gates", Kind: contract.NotificationTemplateAlert,
 		Title: "Alert disk_low", Body: "@everyone subject run-root"}
@@ -391,7 +396,11 @@ func TestNotifierAdapterPostsWithoutSecrets(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			answers.Store(&tc.answer)
-			_, err := adapter.Send(t.Context(), m)
+			sender := adapter
+			if tc.code == "timeout" {
+				sender = late
+			}
+			_, err := sender.Send(t.Context(), m)
 			var failure *notify.Failure
 			if !errors.As(err, &failure) || failure.Code != tc.code {
 				t.Fatalf("send error %v, want code %s", err, tc.code)

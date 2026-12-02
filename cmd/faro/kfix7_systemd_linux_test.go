@@ -49,6 +49,8 @@ func TestKfix7SystemdBusHandshakeBounded(t *testing.T) {
 
 		t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+socket)
 		port := systemd.New(nil, 250*time.Millisecond)
+		// The caller deadline is the behaviour bound: 20x timeouts.systemd_s,
+		// so only a handshake the adapter does not bound reaches it.
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 
@@ -57,17 +59,12 @@ func TestKfix7SystemdBusHandshakeBounded(t *testing.T) {
 			_, err := port.ListJobs(ctx)
 			done <- err
 		}()
-		select {
-		case err := <-done:
-			if err == nil {
-				t.Fatal("ListJobs succeeded against a stalled bus handshake")
-			}
-			if ctx.Err() != nil {
-				t.Errorf("stalled bus handshake outlived caller context instead of systemd timeout: %v", err)
-			}
-		case <-time.After(1500 * time.Millisecond):
-			stalled.close()
-			t.Fatalf("initial D-Bus handshake blocked past timeouts.systemd_s (250ms); after close: %v", <-done)
+		err := received(t, done, "ListJobs against a stalled bus handshake", nil)
+		if err == nil {
+			t.Fatal("ListJobs succeeded against a stalled bus handshake")
+		}
+		if ctx.Err() != nil {
+			t.Errorf("initial D-Bus handshake blocked past timeouts.systemd_s (250ms) until the caller deadline: %v", err)
 		}
 	})
 
@@ -87,12 +84,7 @@ func TestKfix7SystemdBusHandshakeBounded(t *testing.T) {
 			firstDone <- err
 		}()
 		// Wait until the first caller has connected to the stalled socket.
-		select {
-		case <-stalled.accepted:
-		case <-time.After(time.Second):
-			stalled.close()
-			t.Fatalf("first caller never connected to stalled bus; after close: %v", <-firstDone)
-		}
+		received(t, stalled.accepted, "the first caller to connect to the stalled bus", nil)
 
 		ctx2, cancel2 := context.WithTimeout(t.Context(), 250*time.Millisecond)
 		defer cancel2()
@@ -100,18 +92,23 @@ func TestKfix7SystemdBusHandshakeBounded(t *testing.T) {
 		go func() {
 			secondDone <- port.StopUnit(ctx2, "faro-R0193a5d000017000800000000000fa22.service")
 		}()
+		// Order, not wall time, is the behaviour: the first caller holds the
+		// stalled handshake for its 3s systemd timeout, 12x the second caller's
+		// deadline, so a StopUnit queued behind that mutex ends after it.
 		select {
 		case err := <-secondDone:
 			if err == nil {
 				t.Error("StopUnit succeeded against a stalled bus")
 			}
-		case <-time.After(1200 * time.Millisecond):
+		case err1 := <-firstDone:
 			stalled.close()
-			err2, err1 := <-secondDone, <-firstDone
-			t.Fatalf("concurrent StopUnit blocked past its 250ms caller deadline behind stalled handshake mutex (stop=%v list=%v)", err2, err1)
+			t.Fatalf("concurrent StopUnit blocked past its 250ms caller deadline behind stalled handshake mutex (list=%v stop=%v)",
+				err1, received(t, secondDone, "the blocked StopUnit", nil))
+		case <-time.After(liveWait(t)):
+			t.Fatal("neither caller returned from the stalled bus")
 		}
 		stalled.close()
-		if err1 := <-firstDone; err1 == nil {
+		if err1 := received(t, firstDone, "the first caller to return", nil); err1 == nil {
 			t.Error("first caller succeeded against a stalled bus")
 		}
 	})
@@ -122,6 +119,7 @@ func TestKfix7SystemdBusHandshakeBounded(t *testing.T) {
 		t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+socket)
 		port := systemd.New(nil, 250*time.Millisecond)
 
+		// As in initial-handshake-timeout: 20x timeouts.systemd_s.
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 		if _, err := port.ListJobs(ctx); err != nil {
@@ -148,14 +146,12 @@ func TestKfix7SystemdBusHandshakeBounded(t *testing.T) {
 			}
 			done <- err
 		}()
-		select {
-		case err := <-done:
-			if err == nil {
-				t.Fatal("StopUnit succeeded against a stalled replacement bus")
-			}
-		case <-time.After(1500 * time.Millisecond):
-			stalled.close()
-			t.Fatalf("replacement D-Bus handshake blocked past timeouts.systemd_s (250ms); after close: %v", <-done)
+		err := received(t, done, "StopUnit against a stalled replacement bus", nil)
+		if err == nil {
+			t.Fatal("StopUnit succeeded against a stalled replacement bus")
+		}
+		if ctx.Err() != nil {
+			t.Errorf("replacement D-Bus handshake blocked past timeouts.systemd_s (250ms) until the caller deadline: %v", err)
 		}
 	})
 }
@@ -218,7 +214,7 @@ func TestKfix7SystemdGetUnitFailsOnIncompleteFailedObservation(t *testing.T) {
 		}
 		startCustomBus(t, socket, mgr)
 		t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+socket)
-		port := systemd.New(nil, 2*time.Second)
+		port := systemd.New(nil, liveWait(t))
 
 		got, err := port.GetUnit(t.Context(), unit)
 		if err == nil {
@@ -234,7 +230,7 @@ func TestKfix7SystemdGetUnitFailsOnIncompleteFailedObservation(t *testing.T) {
 		}
 		startCustomBus(t, socket, mgr)
 		t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+socket)
-		port := systemd.New(nil, 2*time.Second)
+		port := systemd.New(nil, liveWait(t))
 
 		got, err := port.GetUnit(t.Context(), unit)
 		if err == nil {
@@ -251,7 +247,7 @@ func TestKfix7SystemdGetUnitFailsOnIncompleteFailedObservation(t *testing.T) {
 		}
 		startCustomBus(t, socket, mgr)
 		t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+socket)
-		port := systemd.New(nil, 2*time.Second)
+		port := systemd.New(nil, liveWait(t))
 
 		var got worker.Unit
 		var lastErr error

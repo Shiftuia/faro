@@ -49,7 +49,7 @@ func TestKfix7PendingJobUsesJobSkillsCommit(t *testing.T) {
 
 		f.start(t, bin)
 		client := round2Client(t, f.path("api/faro.sock"))
-		round2Poll(t, "shipped serve listeners", func() bool {
+		eventually(t, "shipped serve listeners", func() bool {
 			status, _, err := round2Request(t.Context(), client, http.MethodGet, "/v1/health", nil)
 			return err == nil && status == http.StatusOK
 		})
@@ -98,7 +98,7 @@ func TestKfix7PendingJobUsesJobSkillsCommit(t *testing.T) {
 
 		f.start(t, bin)
 		client := round2Client(t, f.path("api/faro.sock"))
-		round2Poll(t, "shipped serve listeners", func() bool {
+		eventually(t, "shipped serve listeners", func() bool {
 			status, _, err := round2Request(t.Context(), client, http.MethodGet, "/v1/health", nil)
 			return err == nil && status == http.StatusOK
 		})
@@ -138,7 +138,7 @@ func TestKfix7StageInstructionsLookup(t *testing.T) {
 		taskID := seedPendingResearchJob(t, f, pin, nil)
 		f.start(t, bin)
 		client := round2Client(t, f.path("api/faro.sock"))
-		round2Poll(t, "shipped serve listeners", func() bool {
+		eventually(t, "shipped serve listeners", func() bool {
 			status, _, err := round2Request(t.Context(), client, http.MethodGet, "/v1/health", nil)
 			return err == nil && status == http.StatusOK
 		})
@@ -180,7 +180,7 @@ func TestKfix7StageInstructionsLookup(t *testing.T) {
 
 		f.start(t, bin)
 		client := round2Client(t, f.path("api/faro.sock"))
-		round2Poll(t, "shipped serve listeners", func() bool {
+		eventually(t, "shipped serve listeners", func() bool {
 			status, _, err := round2Request(t.Context(), client, http.MethodGet, "/v1/health", nil)
 			return err == nil && status == http.StatusOK
 		})
@@ -253,7 +253,7 @@ func seedPendingResearchJob(t *testing.T, f serveFixture, skillsCommit string, m
 func waitForFirstExecuteRun(t *testing.T, client *http.Client, taskID contract.UUID) contract.StageRunRecord {
 	t.Helper()
 	var run contract.StageRunRecord
-	round2Poll(t, "first execute run completion", func() bool {
+	eventually(t, "first execute run completion", func() bool {
 		status, raw, err := round2Request(t.Context(), client, http.MethodGet, "/v1/tasks/"+string(taskID), nil)
 		if err != nil || status != http.StatusOK {
 			return false

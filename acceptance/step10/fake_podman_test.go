@@ -17,11 +17,22 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 )
 
 const fakeDirEnv = "FARO_STEP10_FAKE_PODMAN_DIR"
 
 var errNoContainer = errors.New("no such container")
+
+// fakeLiveBound is the shared liveness bound inside the fake podman process,
+// which has no test to fail; a bad override falls back to the default.
+func fakeLiveBound() time.Duration {
+	if bound, err := livewait.FromEnv(); err == nil {
+		return bound
+	}
+	return livewait.DefaultSeconds * time.Second
+}
 
 type fakePodman struct {
 	root, executable string
@@ -255,7 +266,7 @@ func startFakeContainer(root, verb string, args []string) error {
 		_, err := fmt.Fprintln(os.Stdout, name)
 		return err
 	}
-	timeout := time.NewTimer(10 * time.Second)
+	timeout := time.NewTimer(fakeLiveBound())
 	defer timeout.Stop()
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
@@ -435,12 +446,12 @@ func connectStatus(socket, target string) string {
 	}
 	defer func() { _ = dir.Close() }()
 	address := fmt.Sprintf("/proc/self/fd/%d/%s", dir.Fd(), filepath.Base(socket))
-	conn, err := net.DialTimeout("unix", address, 3*time.Second)
+	conn, err := net.DialTimeout("unix", address, fakeLiveBound())
 	if err != nil {
 		return "unreachable"
 	}
 	defer func() { _ = conn.Close() }()
-	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(fakeLiveBound()))
 	if _, err := fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, target); err != nil {
 		return "unreachable"
 	}

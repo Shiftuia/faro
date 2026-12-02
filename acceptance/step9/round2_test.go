@@ -13,8 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/contract"
 )
 
@@ -136,15 +136,11 @@ func testKilledCapture(t *testing.T, faro string) {
 		}{{"inv-1.stdout", stdout}, {"inv-1.stderr", stderr}}
 		// Poll the output for asynchronous pipe draining. The fake stays held
 		// throughout, so the deadline only bounds a failing assertion.
-		deadline := time.Now().Add(time.Second)
-		for time.Now().Before(deadline) {
+		livewait.Poll(t.Context(), livewait.Bound(t), func() bool {
 			a, _ := os.ReadFile(filepath.Join(runDir, streams[0].name))
 			b, _ := os.ReadFile(filepath.Join(runDir, streams[1].name))
-			if bytes.Equal(a, stdout) && bytes.Equal(b, stderr) {
-				break
-			}
-			time.Sleep(5 * time.Millisecond) //nolint:forbidigo // polls a real process's pipe drain within a real-time limit
-		}
+			return bytes.Equal(a, stdout) && bytes.Equal(b, stderr)
+		})
 		must(t, payload.Process.Kill())
 		var exit *exec.ExitError
 		if err := payload.Wait(); !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
@@ -168,17 +164,13 @@ func testKilledCapture(t *testing.T, faro string) {
 
 func waitForFile(t *testing.T, path string) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for {
+	livewait.Until(t, "fake CLI synchronization file "+filepath.Base(path), func() bool {
 		_, err := os.Stat(path)
-		if err == nil {
-			return
-		}
-		if !errors.Is(err, fs.ErrNotExist) || time.Now().After(deadline) {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("waiting for fake CLI synchronization file %s: %v", filepath.Base(path), err)
 		}
-		time.Sleep(5 * time.Millisecond) //nolint:forbidigo // polls a real child process's file within a real-time limit
-	}
+		return err == nil
+	})
 }
 
 // AC-5. An explicit exact decimal baseline works with an empty account home.

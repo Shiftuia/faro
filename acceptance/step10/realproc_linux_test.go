@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/contract"
 )
 
@@ -64,7 +65,7 @@ func TestRealprocContainerLeaseAndIsolation(t *testing.T) {
 		t.Errorf("unexpected mount and temp behavior: %+v", probe)
 	}
 	live.cancel(t)
-	live.settled(t, contract.StageRunStateStopped, 10*time.Second)
+	live.settled(t, contract.StageRunStateStopped)
 	live.awaitContainerRemoved(t)
 }
 
@@ -74,13 +75,15 @@ func TestRealprocContainerStopsWithinFiveSeconds(t *testing.T) {
 	if live.report.PID1 != "tini" {
 		t.Fatalf("stop probe PID 1 is %q, want tini", live.report.PID1)
 	}
+	// The five seconds are the behaviour under test (AC-9), so this wait alone
+	// keeps a real-time bound.
 	began := time.Now()
 	live.cancel(t)
 	live.awaitNoContainerProcesses(t, 5*time.Second-time.Since(began))
 	if elapsed := time.Since(began); elapsed >= 5*time.Second {
 		t.Errorf("container stopped after %s, want less than 5s", elapsed)
 	}
-	live.settled(t, contract.StageRunStateStopped, 10*time.Second)
+	live.settled(t, contract.StageRunStateStopped)
 	live.awaitContainerRemoved(t)
 }
 
@@ -100,12 +103,12 @@ func TestRealprocOOMSettlesWithoutSwap(t *testing.T) {
 	before := memoryCounter(t, live.leaseCG, "oom_kill")
 	must(t, os.WriteFile(filepath.Join(live.fixture.root, "runs", "runs", strings.TrimPrefix(runName(live.run), "faro-"), "cli", "start-oom"), nil, 0600))
 	live.awaitOOM(t, before)
-	record := live.settled(t, contract.StageRunStateFailed, 15*time.Second)
+	record := live.settled(t, contract.StageRunStateFailed)
 	live.cancel(t)
 	if record.Result != nil {
 		t.Errorf("OOM run retained a success result: %+v", record)
 	}
-	live.awaitNoContainerProcesses(t, 5*time.Second)
+	live.awaitNoContainerProcesses(t, livewait.Bound(t))
 	live.awaitContainerRemoved(t)
 }
 
@@ -122,8 +125,8 @@ func launchProbe(t *testing.T, mode string) liveRun {
 		t.Fatal("daemon accepted the probe without returning a task id")
 	}
 	live := liveRun{fixture: f, task: reply.TaskID}
-	t.Cleanup(func() { live.cleanup() })
-	awaitLive(t, "a running probe with a held broker reservation", 40*time.Second, func() bool {
+	t.Cleanup(func() { live.cleanup(t) })
+	livewait.Until(t, "a running probe with a held broker reservation", func() bool {
 		detail := live.detail(t)
 		for _, run := range detail.StageRuns {
 			if run.Stage == "execute" && run.State == contract.StageRunStateFailed {
@@ -230,7 +233,7 @@ func parseMemoryCounter(raw, name string) (int, error) {
 
 func (l liveRun) awaitOOM(t *testing.T, before int) {
 	t.Helper()
-	awaitLive(t, "a new lease cgroup OOM kill", 20*time.Second, func() bool {
+	livewait.Until(t, "a new lease cgroup OOM kill", func() bool {
 		path := filepath.Join("/sys/fs/cgroup", l.leaseCG)
 		raw, err := os.ReadFile(filepath.Join(path, "memory.events"))
 		if errors.Is(err, os.ErrNotExist) {
@@ -251,7 +254,7 @@ func (l liveRun) awaitOOM(t *testing.T, before int) {
 
 func (l liveRun) awaitNoContainerProcesses(t *testing.T, within time.Duration) {
 	t.Helper()
-	awaitLive(t, "an empty or removed lease unit", within, func() bool {
+	empty := livewait.Poll(t.Context(), within, func() bool {
 		raw, err := os.ReadFile(filepath.Join("/sys/fs/cgroup", l.unitCG, "cgroup.events"))
 		if errors.Is(err, os.ErrNotExist) {
 			return true
@@ -259,12 +262,15 @@ func (l liveRun) awaitNoContainerProcesses(t *testing.T, within time.Duration) {
 		must(t, err)
 		return slices.Contains(strings.Split(string(raw), "\n"), "populated 0")
 	})
+	if !empty {
+		t.Fatalf("did not observe an empty or removed lease unit within %s", within)
+	}
 }
 
 func (l liveRun) awaitContainerRemoved(t *testing.T) {
 	t.Helper()
-	awaitLive(t, "removal of the stopped container record", 5*time.Second, func() bool {
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	livewait.Until(t, "removal of the stopped container record", func() bool {
+		ctx, cancel := context.WithTimeout(t.Context(), livewait.Bound(t))
 		defer cancel()
 		err := exec.CommandContext(ctx, "podman", "container", "exists", runName(l.run)).Run()
 		if err == nil {
@@ -279,10 +285,10 @@ func (l liveRun) awaitContainerRemoved(t *testing.T) {
 	})
 }
 
-func (l liveRun) settled(t *testing.T, state contract.StageRunState, within time.Duration) contract.StageRunRecord {
+func (l liveRun) settled(t *testing.T, state contract.StageRunState) contract.StageRunRecord {
 	t.Helper()
 	var record contract.StageRunRecord
-	awaitLive(t, "a terminal run with settled capacity", within, func() bool {
+	livewait.Until(t, "a terminal run with settled capacity", func() bool {
 		l.fixture.request(t, http.MethodGet, "/v1/stage-runs/"+string(l.run), nil, http.StatusOK, &record)
 		return record.State == state && record.Capacity != nil && record.Capacity.Settled &&
 			record.Capacity.Status != contract.BrokerStatusHeld && record.EndedAt != nil
@@ -307,31 +313,17 @@ func (l liveRun) detail(t *testing.T) contract.TaskDetail {
 	return detail
 }
 
-func awaitLive(t *testing.T, name string, within time.Duration, probe func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(within)
-	for time.Now().Before(deadline) {
-		if probe() {
-			return
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	t.Fatalf("did not observe %s within %s", name, within)
-}
-
 func commandOutput(t *testing.T, binary string, args ...string) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
-	defer cancel()
-	raw, err := exec.CommandContext(ctx, binary, args...).Output()
+	raw, err := exec.CommandContext(livewait.Context(t), binary, args...).Output()
 	if err != nil {
 		t.Fatalf("%s %s: %v", binary, args[0], err)
 	}
 	return strings.TrimSpace(string(raw))
 }
 
-func (l liveRun) cleanup() {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func (l liveRun) cleanup(t *testing.T) {
+	ctx, cancel := livewait.Detached(t)
 	defer cancel()
 	res, err := l.fixture.exchange(ctx, http.MethodPost, "/v1/tasks/"+string(l.task)+"/cancel", cancelRequest(l.task))
 	if err == nil {
@@ -363,7 +355,7 @@ func (l liveRun) removeProbeContainer(ctx context.Context, run contract.UUID) {
 
 func (f *liveFixture) request(t *testing.T, method, path string, body any, status int, out any) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), livewait.Bound(t))
 	defer cancel()
 	res, err := f.exchange(ctx, method, path, body)
 	must(t, err)

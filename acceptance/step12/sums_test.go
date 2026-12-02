@@ -6,7 +6,8 @@ import (
 	"net/http/httptest"
 	"runtime"
 	"testing"
-	"time"
+
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 )
 
 // TestExactDecimalSums pins AC-7: costs are added as exact decimals in Go
@@ -144,12 +145,7 @@ func readGuarded(t *testing.T, h http.Handler, path string) *httptest.ResponseRe
 	runtime.ReadMemStats(&before)
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() { done <- get(t, h, path, token) }()
-	var w *httptest.ResponseRecorder
-	select {
-	case w = <-done:
-	case <-time.After(20 * time.Second):
-		t.Fatalf("GET %s stalled", path)
-	}
+	w := livewait.Recv(t, done, "GET "+path+" (stalled?)", nil)
 	runtime.ReadMemStats(&after)
 	if grown := after.TotalAlloc - before.TotalAlloc; grown > 256<<20 {
 		t.Fatalf("GET %s allocated %d MiB", path, grown>>20)

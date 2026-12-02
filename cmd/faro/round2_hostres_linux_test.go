@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"sync"
 	"testing"
-	"time"
 )
 
 const (
@@ -45,7 +44,7 @@ func startRound2BrokerWithFeed(t *testing.T, socket string, head *int, stream ht
 	ln, err := net.Listen("unix", socket)
 	round2Must(t, err)
 	fake := &fakeBrokerSocket{t: t, endpoint: "unix://" + socket, stream: stream, head: head}
-	srv := &http.Server{Handler: fake, ReadHeaderTimeout: 2 * time.Second}
+	srv := &http.Server{Handler: fake, ReadHeaderTimeout: liveWait(t)}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { round2Must(t, srv.Close()) })
 }

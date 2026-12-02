@@ -62,8 +62,10 @@ case "$(/bin/cat "$plan.action")" in
         ;;
     stall|exit_grace) exec /bin/sleep 8 ;;
     wall)
+        # 15 s of heartbeats outlast a 3 s wall budget 5x, so a late
+        # watchdog on a busy host cannot let the turn end on its own.
         i=0
-        while [ "$i" -lt 32 ]; do
+        while [ "$i" -lt 120 ]; do
             /bin/cat "$plan.heartbeat"
             /bin/sleep 0.125
             i=$((i + 1))

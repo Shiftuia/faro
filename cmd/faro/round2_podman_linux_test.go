@@ -196,7 +196,7 @@ func TestStep10bPodmanProxySocketAtCreate(t *testing.T) {
 	runtime, socket := round2Runtime(t, dir)
 	job := round2Job(t, dir)
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), liveWait(t))
 		defer cancel()
 		round2Must(t, runtime.Close(ctx, job))
 	})

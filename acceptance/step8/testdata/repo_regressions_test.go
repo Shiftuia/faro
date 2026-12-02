@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	faro "github.com/Shiftuia/faro/cmd/faro"
 	"github.com/Shiftuia/faro/contract"
@@ -139,14 +140,15 @@ func TestDaemonReportsGitFetchTimeout(t *testing.T) {
 	t.Setenv("FARO_TEST_BLOCK_FETCH", clone)
 	b := newLab(t, "none")
 	defer b.units.killPayload()
+	// A live subprocess blocks synctest's clock. Use the real deadline and an
+	// outer context shorter than git_s so the generic timeout cannot pass.
+	bound := livewait.Bound(t)
 	b.cfg.Timeouts.GitFetchS = 1
-	b.cfg.Timeouts.GitS = 60
+	b.cfg.Timeouts.GitS = 2 * int(bound/time.Second)
 	task := seedRepoDaemon(b, repo, "fetch-deadline")
 	deps := repoDaemonPorts(b)
 	b.units.execPayload = worker.New(deps).Exec
-	// A live subprocess blocks synctest's clock. Use the real deadline and an
-	// outer context shorter than git_s so the generic timeout cannot pass.
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), bound)
 	done := make(chan error, 1)
 	go func() { done <- faro.Step8RunDaemon(ctx, b.db, b.cfg, revision, nil, deps) }()
 	defer func() {

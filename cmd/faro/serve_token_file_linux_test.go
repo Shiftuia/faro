@@ -4,7 +4,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -27,12 +26,13 @@ import (
 )
 
 // Production serve composition for pilot prep (ADR 0029):
-// - a fixture repo tracking `.claude/skills -> ../.agents/skills` succeeds with zero checkout writes;
-// - Prepare owns `<run dir>/cli` (0700), materializes role skills into `<run dir>/cli/skills/<id>`,
-//   mounts `<run dir>/cli` rw and `<run dir>/cli/skills` ro, and never mounts an account home or token file;
-// - `CLAUDE_CODE_OAUTH_TOKEN` reaches the container from the account's 0600 token file (beating any
-//   poisoned host env var) and never leaks into argv, create args, systemd env, logs, run dir, events or API;
-// - the native transcript is collected from `<run dir>/cli/projects/<mangled workspace>/<session>.jsonl`.
+//   - a fixture repo tracking `.claude/skills -> ../.agents/skills` succeeds with zero checkout writes;
+//   - Prepare owns `<run dir>/cli` (0700), materializes role skills into `<run dir>/cli/skills/<id>`,
+//     mounts `<run dir>/cli` rw and `<run dir>/cli/skills` ro, and never mounts an account home or token file;
+//   - `CLAUDE_CODE_OAUTH_TOKEN` reaches the container from the account's 0600 token file (beating any
+//     poisoned host env var) and never leaks into argv, create args, systemd env, logs, run dir, events or API;
+//   - the native transcript is collected from `<run dir>/cli/projects/<mangled workspace>/<session>.jsonl`.
+//
 // INV-3
 func TestProductionServeSymlinkRepoAndToken(t *testing.T) {
 	const (
@@ -95,14 +95,14 @@ func TestProductionServeSymlinkRepoAndToken(t *testing.T) {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		select {
 		case <-done:
-		case <-time.After(3 * time.Second):
+		case <-time.After(liveWait(t)):
 			_ = cmd.Process.Kill()
 			<-done
 		}
 	})
 
 	client := round2Client(t, f.path("api/faro.sock"))
-	round2Poll(t, "shipped serve listeners", func() bool {
+	eventually(t, "shipped serve listeners", func() bool {
 		status, _, err := round2Request(t.Context(), client, http.MethodGet, "/v1/health", nil)
 		return err == nil && status == http.StatusOK
 	})
@@ -444,9 +444,7 @@ func TestServeRefusesBadTokenFile(t *testing.T) {
 			tokenFile := f.path("state/account.token")
 			tc.setup(t, f, tokenFile)
 
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, bin, "serve")
+			cmd := exec.CommandContext(liveContext(t), bin, "serve")
 			cmd.Env = f.environment()
 			out, err := cmd.CombinedOutput()
 			if err == nil {

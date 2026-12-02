@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Shiftuia/faro/contract"
 )
@@ -154,7 +153,7 @@ func pilotCommandField(entry *ast.CompositeLit, field string) *ast.BasicLit {
 
 func pilotHelp(t *testing.T, args ...string) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), exitDeadline)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, faroBinary, args...)
 	cmd.Env = []string{"FARO_CONFIG=" + filepath.Join(t.TempDir(), "absent.toml")}

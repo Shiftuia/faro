@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	leases "github.com/Shiftuia/faro/adapters/hostres"
 	"github.com/Shiftuia/faro/broker"
@@ -30,8 +31,7 @@ const hostresModule = "github.com/Shiftuia/hostres"
 
 func buildSlotsDaemon(t *testing.T) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
+	ctx := livewait.Context(t)
 	run := func(dir string, args ...string) string {
 		t.Helper()
 		cmd := osexec.CommandContext(ctx, "go", args...)
@@ -126,7 +126,7 @@ func (d *slotsDaemon) start(t *testing.T) (string, func()) {
 			if err != nil {
 				t.Errorf("slots daemon exit: %v\n%s", err, read(t, logPath))
 			}
-		case <-time.After(7 * time.Second):
+		case <-time.After(livewait.Bound(t)):
 			killErr := cmd.Process.Kill()
 			waitErr := <-done
 			t.Errorf("slots daemon did not shut down on SIGTERM: kill=%v wait=%v\n%s", killErr, waitErr, read(t, logPath))
@@ -137,14 +137,14 @@ func (d *slotsDaemon) start(t *testing.T) (string, func()) {
 	t.Cleanup(stop)
 	must(t, closeErr)
 
-	client := &http.Client{Transport: d.client, Timeout: time.Second}
+	client := &http.Client{Transport: d.client, Timeout: livewait.Bound(t)}
 	var health struct {
 		Status     string
 		Mode       string
 		Instance   string `json:"instance_id"`
 		Recovering bool
 	}
-	if !awaitSlots(t.Context(), func(ctx context.Context) bool {
+	if !awaitSlots(t, func(ctx context.Context) bool {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://hostres/v1/health", nil)
 		must(t, err)
 		resp, err := client.Do(req)
@@ -163,7 +163,7 @@ func (d *slotsDaemon) start(t *testing.T) (string, func()) {
 
 func slotsHTTP[T any](t *testing.T, transport http.RoundTripper, method, path, secret, body string, status int) T {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), livewait.Bound(t))
 	defer cancel()
 	var payload io.Reader
 	if body != "" {
@@ -188,8 +188,9 @@ func slotsHTTP[T any](t *testing.T, transport http.RoundTripper, method, path, s
 	return reply
 }
 
-func awaitSlots(parent context.Context, ready func(context.Context) bool) bool {
-	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
+func awaitSlots(t *testing.T, ready func(context.Context) bool) bool {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), livewait.Bound(t))
 	defer cancel()
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
@@ -205,21 +206,12 @@ func awaitSlots(parent context.Context, ready func(context.Context) bool) bool {
 
 func slotsWait(t *testing.T, what string, ready func() bool) {
 	t.Helper()
-	if !awaitSlots(t.Context(), func(context.Context) bool { return ready() }) {
-		t.Fatalf("timed out waiting for %s", what)
-	}
+	livewait.Until(t, what, ready)
 }
 
 func slotsReceive[T any](t *testing.T, what string, ch <-chan T) T {
 	t.Helper()
-	select {
-	case got := <-ch:
-		return got
-	case <-time.After(12 * time.Second):
-		t.Fatalf("timed out waiting for %s", what)
-		var zero T
-		return zero
-	}
+	return livewait.Recv(t, ch, what, nil)
 }
 
 type slotsHarness struct {
@@ -302,7 +294,7 @@ func (s *slotsHarness) intercept(fn roundTrip) { s.hook.Store(&fn) }
 
 func (s *slotsHarness) pass(t *testing.T) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), livewait.Bound(t))
 	defer cancel()
 	err := s.engine.ReconcileCapacity(ctx)
 	if err != nil && !errors.Is(err, broker.ErrUnavailable) {

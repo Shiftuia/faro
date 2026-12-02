@@ -4,7 +4,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,7 +15,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/BurntSushi/toml"
 	"github.com/Shiftuia/faro/contract"
@@ -52,8 +50,7 @@ func TestGitCredentialHelperOnlyForRemoteAccess(t *testing.T) {
 			cfg["git"] = map[string]any{"credential_helper": "gh auth git-credential"}
 		})
 		bin := buildRound2Faro(t, bad.root)
-		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-		defer cancel()
+		ctx := liveContext(t)
 		cmd := exec.CommandContext(ctx, bin, "serve")
 		cmd.Env = bad.environment()
 		raw, err := cmd.CombinedOutput()
@@ -149,8 +146,11 @@ func TestGitCreatesMissingClone(t *testing.T) {
 // AC-2 gives first provisioning the same remote budget and failure
 // classification as a fetch, with the local Git budget distinct in each case.
 func TestGitCloneUsesFetchDeadline(t *testing.T) {
+	// Each budget that must hold is 5x the blocked operation, and each blocked
+	// operation that must be cut is 5x its budget, so host load cannot swap
+	// which side wins.
 	t.Run("slow-clone-succeeds-past-local-budget", func(t *testing.T) {
-		f := pilotSlowGit(t, "clone", 1, 10)
+		f := pilotSlowGit(t, "clone", 1, 15, 3)
 		client, _ := startPilotResearch(t, f, nil)
 		f.checkCheckout(t, pilotSucceededWorkspace(t, f, client, pilotSubmit(t, client)))
 		if _, err := os.Stat(f.path("slow-git-target")); err != nil {
@@ -158,7 +158,7 @@ func TestGitCloneUsesFetchDeadline(t *testing.T) {
 		}
 	})
 	t.Run("remote-deadline-classifies-and-cleans-up", func(t *testing.T) {
-		f := pilotSlowGit(t, "clone", 2, 1)
+		f := pilotSlowGit(t, "clone", 25, 1, 5)
 		client, _ := startPilotResearch(t, f, func(manager *fakeUserManager, _ string) {
 			manager.start = func(string, map[string]dbus.Variant) *dbus.Error {
 				t.Error("Prepare reached systemd after the remote deadline")
@@ -185,7 +185,7 @@ func TestGitCloneUsesFetchDeadline(t *testing.T) {
 		}
 	})
 	t.Run("local-operation-keeps-local-budget", func(t *testing.T) {
-		f := pilotSlowGit(t, "show-ref", 1, 10)
+		f := pilotSlowGit(t, "show-ref", 1, 25, 5)
 		client, _ := startPilotResearch(t, f, nil)
 		run := pilotFirstFinishedRun(t, client, pilotSubmit(t, client))
 		if _, err := os.Stat(f.path("slow-git-target")); err != nil {
@@ -199,7 +199,7 @@ func TestGitCloneUsesFetchDeadline(t *testing.T) {
 	})
 }
 
-func pilotSlowGit(t *testing.T, verb string, gitSeconds, fetchSeconds int) serveFixture {
+func pilotSlowGit(t *testing.T, verb string, gitSeconds, fetchSeconds, blockSeconds int) serveFixture {
 	t.Helper()
 	f := newServeFixture(t)
 	if verb == "clone" {
@@ -230,13 +230,13 @@ if [ "$verb" = %q ] && {
 }; then
   printf '%%s\n' "$arg" > "$root/slow-git-target"
   if [ "$verb" = clone ]; then %q -p -- "$arg" || exit 99; fi
-  %q 3 &
+  %q %d &
   child=$!
   trap 'kill "$child"; wait "$child"; exit 143' TERM
   wait "$child" || exit 99
 fi
 exec %q "$@"
-`, f.path("remote"), verb, mkdir, sleep, git))
+`, f.path("remote"), verb, mkdir, sleep, blockSeconds, git))
 	return f
 }
 
@@ -283,18 +283,14 @@ func pilotCheckExecStart(t *testing.T, configured bool) {
 		}
 	})
 	pilotSubmit(t, client)
-	select {
-	case got := <-seen:
-		round2Must(t, got.err)
-		if !filepath.IsAbs(got.argv[0]) {
-			t.Fatalf("%s: status=203/EXEC; production ExecStart=%q", got.name, got.argv)
-		}
-		if len(got.argv) != 7 || !filepath.IsAbs(got.argv[3]) ||
-			!slices.Equal(got.argv[:6], []string{want, "exec", "--", bin, "worker", "exec"}) {
-			t.Errorf("production ExecStart = %q, want the configured broker executable and absolute Faro payload", got.argv)
-		}
-	case <-time.After(8 * time.Second):
-		t.Fatalf("no production ExecStart: %s", readOptional(f.path("faro.log")))
+	got := received(t, seen, "a production ExecStart", func() string { return readOptional(f.path("faro.log")) })
+	round2Must(t, got.err)
+	if !filepath.IsAbs(got.argv[0]) {
+		t.Fatalf("%s: status=203/EXEC; production ExecStart=%q", got.name, got.argv)
+	}
+	if len(got.argv) != 7 || !filepath.IsAbs(got.argv[3]) ||
+		!slices.Equal(got.argv[:6], []string{want, "exec", "--", bin, "worker", "exec"}) {
+		t.Errorf("production ExecStart = %q, want the configured broker executable and absolute Faro payload", got.argv)
 	}
 }
 
@@ -324,8 +320,7 @@ func TestServeRejectsUnusableHostresExecutable(t *testing.T) {
 					cfg["hostres"].(map[string]any)["executable"] = override
 				})
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-			defer cancel()
+			ctx := liveContext(t)
 			cmd := exec.CommandContext(ctx, bin, "serve")
 			cmd.Env = f.environment()
 			raw, err := cmd.CombinedOutput()
@@ -436,7 +431,7 @@ func startPilotResearchWithFeed(t *testing.T, f serveFixture, head *int, stream 
 	startFixtureBus(t, f.path("bus"), manager)
 	stop := f.start(t, bin)
 	client := round2Client(t, f.path("api/faro.sock"))
-	round2Poll(t, "pilot serve (log at "+f.path("faro.log")+")", func() bool {
+	eventually(t, "pilot serve (log at "+f.path("faro.log")+")", func() bool {
 		status, _, err := round2Request(t.Context(), client, http.MethodGet, "/v1/health", nil)
 		return err == nil && status == http.StatusOK
 	})
@@ -500,7 +495,7 @@ func pilotSucceededWorkspace(t *testing.T, f serveFixture, client *http.Client, 
 func pilotFirstFinishedRun(t *testing.T, client *http.Client, id contract.UUID) contract.StageRunRecord {
 	t.Helper()
 	var run contract.StageRunRecord
-	round2Poll(t, "first pilot run to complete", func() bool {
+	eventually(t, "first pilot run to complete", func() bool {
 		task := pilotRead[contract.TaskDetail](t, client, "/v1/tasks/"+string(id))
 		for _, record := range task.StageRuns {
 			if record.Stage == "execute" && record.Attempt == 1 {
@@ -516,7 +511,7 @@ func pilotFirstFinishedRun(t *testing.T, client *http.Client, id contract.UUID) 
 func pilotDecision(t *testing.T, client *http.Client, id contract.UUID) contract.GateRecord {
 	t.Helper()
 	var gate contract.GateRecord
-	round2Poll(t, "the research decision gate", func() bool {
+	eventually(t, "the research decision gate", func() bool {
 		task := pilotRead[contract.TaskDetail](t, client, "/v1/tasks/"+string(id))
 		for _, record := range task.Gates {
 			if record.Kind == contract.GateKindDecision && record.State == contract.GateStateOpen {

@@ -34,7 +34,7 @@ func TestStep10bProductionServeResearch(t *testing.T) {
 
 	f.start(t, bin)
 	client := round2Client(t, f.path("api/faro.sock"))
-	round2Poll(t, "shipped serve listeners", func() bool {
+	eventually(t, "shipped serve listeners", func() bool {
 		status, _, err := round2Request(t.Context(), client, http.MethodGet, "/v1/health", nil)
 		return err == nil && status == http.StatusOK
 	})
@@ -59,7 +59,7 @@ func TestStep10bProductionServeResearch(t *testing.T) {
 	}
 
 	var run contract.StageRunRecord
-	round2Poll(t, "first research run collection", func() bool {
+	eventually(t, "first research run collection", func() bool {
 		status, raw, err := round2Request(t.Context(), client, http.MethodGet, "/v1/tasks/"+string(reply.TaskID), nil)
 		if err != nil || status != http.StatusOK {
 			return false

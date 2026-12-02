@@ -13,8 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 )
@@ -88,11 +88,11 @@ func (f fakeCLI) count(t *testing.T, want int) {
 	eq(t, "CLI invocation count", len(got), want)
 }
 
+// testContext bounds a fake CLI turn the test only needs to end; watchdogs
+// under test run on the job's own timeouts.
 func (f fakeCLI) testContext(t *testing.T) context.Context {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
-	t.Cleanup(cancel)
-	return ctx
+	return livewait.Context(t)
 }
 
 // AC-1. The PATH fake is executable and can deliver the fixture bytes and status.

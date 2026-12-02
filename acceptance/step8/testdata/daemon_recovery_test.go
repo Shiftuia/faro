@@ -16,8 +16,7 @@ import (
 // K-63. A failure in the worker's startup read must occur before the bind
 // callback. Retain the writer's startup schema and requeue path.
 func TestWorkerRecoveryPrecedesBind(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
+	ctx := liveContext(t)
 	db, err := store.OpenWriter(ctx, filepath.Join(t.TempDir(), "faro.db"))
 	if err != nil {
 		t.Fatal(err)

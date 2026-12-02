@@ -2,7 +2,6 @@ package step10_test
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"io"
@@ -13,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/adapters/claude"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
@@ -31,7 +31,7 @@ func runContainerTurn(t *testing.T, f runFixture, in worker.Invocation) worker.I
 	t.Helper()
 	run := containerRuntime(f)
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := livewait.Detached(t)
 		defer cancel()
 		must(t, run.Close(ctx, in.Job))
 	})
@@ -246,7 +246,9 @@ func TestClaudeWatchdogParity(t *testing.T) {
 				f := preparedRun(t)
 				job := &f.job
 				job.Timeouts.WallS, job.Timeouts.StallS, job.Timeouts.ExitGraceS = 5, 1, 1
-				replay := streamReplay{hold: 3 * time.Second}
+				// The held process outlasts the watchdog under test 5x, so host
+				// load cannot let it end on its own first.
+				replay := streamReplay{hold: 5 * time.Second}
 				var wantClass contract.FailureClass
 				switch want {
 				case worker.WatchdogStall:

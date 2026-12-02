@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/adapters/podman"
 	"github.com/Shiftuia/faro/contract"
@@ -243,9 +244,7 @@ func TestKfix7ContainerTeardownAndSettlement(t *testing.T) {
 				Executable:   "/nonexistent/faro",
 			})
 
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-			defer cancel()
-			if err := w.Handle(ctx, cmd, 1); err != nil {
+			if err := w.Handle(livewait.Context(t), cmd, 1); err != nil {
 				t.Fatalf("Handle returned error: %v", err)
 			}
 			if closeAttempts.Load() < 3 {

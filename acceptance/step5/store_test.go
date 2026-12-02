@@ -1,14 +1,13 @@
 package step5_test
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/store"
 	"github.com/pressly/goose/v3"
 )
@@ -55,8 +54,7 @@ func TestGooseRoundTrip(t *testing.T) {
 // INV-10
 func TestReadTxSnapshot(t *testing.T) {
 	reader, writer := database(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
+	ctx := livewait.Context(t)
 	seedWorkType(t, writer)
 	task(t, writer, 11, "queued", nil)
 	visit := func(tx *sql.Tx, want int) {

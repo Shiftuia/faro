@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
@@ -469,23 +470,21 @@ func TestKfix7PrepareRefusesCheckoutSkillSymlink(t *testing.T) {
 				State:    state,
 				Systemd:  absentSystemd{},
 				Launcher: noopLauncher{},
-				Checkout: worker.IndependentCheckout(10 * time.Second),
+				Checkout: worker.IndependentCheckout(livewait.Bound(t)),
 				Instructions: func(ctx context.Context, j contract.Job) (string, string, error) {
 					if err := roles.InstallSkills(ctx, skillsRepo, pin, role, filepath.Join(string(j.Paths.RunDir), "cli")); err != nil {
 						return "", "", err
 					}
 					return string(role.Instructions), "stage guidance", nil
 				},
-				GitTimeout:      10 * time.Second,
-				GitFetchTimeout: 10 * time.Second,
+				GitTimeout:      livewait.Bound(t),
+				GitFetchTimeout: livewait.Bound(t),
 				Now:             func() time.Time { return time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC) },
 				Revision:        contract.GitSHA(strings.Repeat("a", 40)),
 				Executable:      "/nonexistent/faro",
 			})
 
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
-			if err := w.Handle(ctx, cmd, 1); err != nil {
+			if err := w.Handle(livewait.Context(t), cmd, 1); err != nil {
 				t.Fatalf("Handle returned error: %v", err)
 			}
 			if _, err := os.Stat(filepath.Join(string(job.Paths.RunDir), "job.json")); !errors.Is(err, os.ErrNotExist) {

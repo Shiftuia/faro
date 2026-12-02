@@ -9,8 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
@@ -41,11 +41,10 @@ func withAdapter(t *testing.T, test func(*testing.T)) {
 	test(t)
 }
 
+// withTimeout bounds calls and child processes the test only needs to end.
 func withTimeout(t *testing.T) context.Context {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
-	t.Cleanup(cancel)
-	return ctx
+	return livewait.Context(t)
 }
 
 func must(t *testing.T, err error) {

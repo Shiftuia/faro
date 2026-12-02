@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 )
 
 const modelHost = "model.example.invalid"
@@ -47,12 +49,13 @@ func TestModelProxyAllowlist(t *testing.T) {
 
 func startModelProxy(t *testing.T, dials chan<- string) string {
 	t.Helper()
+	bound := livewait.Bound(t)
 	handler := modelProxy([]string{modelHost, oauthHost}, func(_ context.Context, _, address string) (net.Conn, error) {
 		dials <- address
 		client, server := net.Pipe()
 		go func() {
 			defer func() { _ = server.Close() }()
-			_ = server.SetDeadline(time.Now().Add(3 * time.Second))
+			_ = server.SetDeadline(time.Now().Add(bound))
 			var b [4]byte
 			if _, err := io.ReadFull(server, b[:]); err == nil && string(b[:]) == "ping" {
 				_, _ = server.Write([]byte("pong"))
@@ -68,7 +71,7 @@ func serveUnixProxy(t *testing.T, handler http.Handler) string {
 	addr := filepath.Join(shortDir(t), "proxy.sock")
 	ln, err := net.Listen("unix", addr)
 	must(t, err)
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: 3 * time.Second}
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: livewait.Bound(t)}
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(ln) }()
 	t.Cleanup(func() {
@@ -98,10 +101,10 @@ func TestModelProxyTunnelLifecycle(t *testing.T) {
 				}()
 				return proxy, nil
 			})
-			conn, err := net.DialTimeout("unix", serveUnixProxy(t, handler), 2*time.Second)
+			conn, err := net.DialTimeout("unix", serveUnixProxy(t, handler), livewait.Bound(t))
 			must(t, err)
 			t.Cleanup(func() { must(t, conn.Close()) })
-			must(t, conn.SetDeadline(time.Now().Add(2*time.Second)))
+			must(t, conn.SetDeadline(time.Now().Add(livewait.Bound(t))))
 			_, err = io.WriteString(conn, "CONNECT "+modelHost+":443 HTTP/1.1\r\nHost: "+modelHost+":443\r\n\r\n")
 			must(t, err)
 			reader := bufio.NewReader(conn)
@@ -125,10 +128,10 @@ func TestModelProxyTunnelLifecycle(t *testing.T) {
 
 func probeProxy(t *testing.T, socket, request string, allowed, sendEarly bool, dials <-chan string) {
 	t.Helper()
-	conn, err := net.DialTimeout("unix", socket, 3*time.Second)
+	conn, err := net.DialTimeout("unix", socket, livewait.Bound(t))
 	must(t, err)
 	defer func() { must(t, conn.Close()) }()
-	must(t, conn.SetDeadline(time.Now().Add(3*time.Second)))
+	must(t, conn.SetDeadline(time.Now().Add(livewait.Bound(t))))
 	header := request + " HTTP/1.1\r\nHost: " + modelHost + ":443\r\n\r\n"
 	if sendEarly {
 		header += "ping"
@@ -229,7 +232,7 @@ func TestRunModelProxyServesTheTurnWithoutDaemon(t *testing.T) {
 			t.Errorf("container environment %q does not name the run's socket", env)
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := livewait.Detached(t)
 		defer cancel()
 		must(t, run.Close(ctx, f.job))
 		if _, err := os.Lstat(socket); !errors.Is(err, os.ErrNotExist) {

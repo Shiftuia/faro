@@ -16,13 +16,14 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 )
 
-const (
-	startDeadline = 10 * time.Second
-	exitDeadline  = 5 * time.Second
-	ioDeadline    = 2 * time.Second
-)
+// Every real-time wait in this suite only bounds liveness: a start, an exit or
+// one I/O step. The names keep the call sites readable; runSuite gives all of
+// them the shared livewait bound.
+var startDeadline, exitDeadline, ioDeadline time.Duration
 
 var faroBinary string
 
@@ -31,6 +32,12 @@ func TestMain(m *testing.M) {
 }
 
 func runSuite(m *testing.M) int {
+	bound, err := livewait.FromEnv()
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	startDeadline, exitDeadline, ioDeadline = bound, bound, bound
 	dir, err := os.MkdirTemp("", "faro-daemon-build-")
 	if err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err)

@@ -15,8 +15,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 )
@@ -307,7 +307,7 @@ func testSlotsReset(t *testing.T, d *slotsDaemon) {
 	held := s.prepare(t, "slots-reset-held")
 	// Drive startup through transient unavailability until the grant is committed.
 	var passErr error
-	if !awaitSlots(t.Context(), func(ctx context.Context) bool {
+	if !awaitSlots(t, func(ctx context.Context) bool {
 		passErr = s.engine.ReconcileCapacity(ctx)
 		if ctx.Err() != nil {
 			return false
@@ -375,7 +375,7 @@ func testSlotsReset(t *testing.T, d *slotsDaemon) {
 		}
 		return resp, nil
 	})
-	passCtx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	passCtx, cancel := context.WithTimeout(t.Context(), livewait.Bound(t))
 	defer cancel()
 	late := make(chan error, 1)
 	go func() { late <- s.engine.ReconcileCapacity(passCtx) }()
