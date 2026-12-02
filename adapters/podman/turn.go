@@ -19,11 +19,6 @@ import (
 
 const turnBinary = "claude"
 
-// oauthTokenEnv is the variable the account's token file value is delivered
-// under, by bare `--env` passthrough on podman exec alone, never on podman
-// create or in any argv (ADR 0029).
-const oauthTokenEnv = "CLAUDE_CODE_OAUTH_TOKEN"
-
 // loopbackProxy is the HTTPS_PROXY every container turn is given explicitly:
 // the image's own bridge from this loopback address to the trusted model
 // proxy's mounted Unix socket.
@@ -34,7 +29,7 @@ const loopbackProxy = "http://127.0.0.1:8080"
 // shared reader, watchdogs and cost accounting adapters/claude applies on the
 // host (ADR 0025). A plan refusal precedes every container side effect
 // (INV-3); the caller verifies this before the container is ever touched.
-func (r *Runtime) runTurn(ctx context.Context, name string, in worker.Invocation, token string) (worker.InvocationResult, error) {
+func (r *Runtime) runTurn(ctx context.Context, name string, in worker.Invocation, secrets []worker.Secret) (worker.InvocationResult, error) {
 	plan, err := claudecli.Plan(in)
 	if err != nil {
 		return worker.InvocationResult{}, fmt.Errorf("%w: %w", worker.ErrRefused, err)
@@ -54,10 +49,12 @@ func (r *Runtime) runTurn(ctx context.Context, name string, in worker.Invocation
 	for _, kv := range containerEnv(plan.Env) {
 		args = append(args, "--env", kv)
 	}
-	// Bare, never "=<value>": podman reads the name from its own process
-	// environment (cmd.Env below) and passes it through, so the token value
-	// never appears in this argv (ADR 0029).
-	args = append(args, "--env", oauthTokenEnv)
+	for _, s := range secrets {
+		// Bare, never "=<value>": podman reads the name from its own process
+		// environment (cmd.Env below) and passes it through, so no secret
+		// value ever appears in this argv (ADR 0029).
+		args = append(args, "--env", s.Name)
+	}
 	args = append(args, name, turnBinary)
 	args = append(args, plan.Args...)
 	cmd := exec.Command(r.settings.executable(), args...)
@@ -65,7 +62,7 @@ func (r *Runtime) runTurn(ctx context.Context, name string, in worker.Invocation
 	cmd.Stdout, cmd.Stderr = events, keepErr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = plan.Limits.ExitGrace
-	cmd.Env = execEnv(token)
+	cmd.Env = execEnv(secrets)
 	fired, err := claudecli.Supervise(ctx, cmd, events, plan.Limits)
 	if fired != "" || ctx.Err() != nil {
 		// The local exec client is reaped either way; what it started inside the
@@ -129,20 +126,27 @@ func containerEnv(planEnv []string) []string {
 }
 
 // execEnv is the podman exec subprocess's own environment: the caller's,
-// with any ambient CLAUDE_CODE_OAUTH_TOKEN replaced by token, the value this
-// turn validated from the account's token file, so podman's bare --env
+// with any ambient value of a secret's name replaced by the value this turn
+// validated from the account's token file, so podman's bare --env
 // passthrough forwards the right value into the container regardless of
 // what a poisoned host variable carried (ADR 0029).
-func execEnv(token string) []string {
+func execEnv(secrets []worker.Secret) []string {
+	named := make(map[string]bool, len(secrets))
+	for _, s := range secrets {
+		named[s.Name] = true
+	}
 	ambient := os.Environ()
-	out := make([]string, 0, len(ambient)+1)
+	out := make([]string, 0, len(ambient)+len(secrets))
 	for _, kv := range ambient {
-		if name, _, ok := strings.Cut(kv, "="); ok && name == oauthTokenEnv {
+		if name, _, ok := strings.Cut(kv, "="); ok && named[name] {
 			continue
 		}
 		out = append(out, kv)
 	}
-	return append(out, oauthTokenEnv+"="+token)
+	for _, s := range secrets {
+		out = append(out, s.Name+"="+s.Value)
+	}
+	return out
 }
 
 // endContainer force-removes name and marks run's container unusable for any

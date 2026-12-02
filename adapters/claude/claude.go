@@ -34,6 +34,10 @@ var (
 // New returns the runner.
 func New() *Runner { return &Runner{} }
 
+// Secrets re-exports internal/claudecli's own validation of an account's
+// token file (ADR 0029, ADR 0030): the runner alone owns that contract.
+func Secrets(path string) ([]worker.Secret, error) { return claudecli.Secrets(path) }
+
 // Run runs one CLI process to its end under the job's watchdogs. A runner
 // identity, credential mode or job this runner does not serve is refused with
 // worker.ErrRefused before any process starts.

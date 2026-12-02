@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"slices"
 
 	"github.com/Shiftuia/faro/broker"
@@ -12,6 +13,23 @@ import (
 )
 
 var _ broker.Launcher = (*Manager)(nil)
+
+// ResolveExecutable finds the absolute path of the executable the service
+// manager starts under `hostres exec` (ADR 0031): an explicit
+// hostres.executable overrides lookup on the daemon's own PATH, since the
+// unit manager does not share it. Either way the result must name a
+// regular, executable file, never a directory.
+func ResolveExecutable(cfg contract.Config) (string, error) {
+	name := "hostres"
+	if cfg.Hostres != nil && cfg.Hostres.Executable != nil {
+		name = string(*cfg.Hostres.Executable)
+	}
+	resolved, err := exec.LookPath(name)
+	if err != nil {
+		return "", fmt.Errorf("hostres: executable %q: %w", name, err)
+	}
+	return resolved, nil
+}
 
 // launcherExits is what the exit status of `hostres exec` means while the payload
 // was never entered. A payload can exit with the same numbers, so they say nothing
@@ -32,6 +50,9 @@ func launcherExits() map[int]contract.FailureClass {
 // broker.ErrUnavailable when there is no such grant to hand out now.
 func (m *Manager) Launch(ctx context.Context, run broker.Run, payload []string) (broker.Launch, error) {
 	var none broker.Launch
+	if m.executableErr != nil {
+		return none, m.executableErr
+	}
 	unavailable := func(cause error) error {
 		return fmt.Errorf("%w: no grant to start run %s: %w", broker.ErrUnavailable, run.ID, cause)
 	}
@@ -70,9 +91,8 @@ func (m *Manager) Launch(ctx context.Context, run broker.Run, payload []string) 
 	if !handed {
 		return none, unavailable(errors.New("hostres: the run no longer accepts the grant"))
 	}
-	// The binary name is resolved where the unit is started.
 	return broker.Launch{
-		Argv:  slices.Concat([]string{"hostres", "exec", "--"}, payload),
+		Argv:  slices.Concat([]string{m.executable, "exec", "--"}, payload),
 		Env:   kept.env,
 		Slice: ref.Slice,
 		Exits: launcherExits(),

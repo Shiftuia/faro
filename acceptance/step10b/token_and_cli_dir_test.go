@@ -18,6 +18,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/adapters/claude"
 	"github.com/Shiftuia/faro/adapters/podman"
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
@@ -25,12 +26,13 @@ import (
 	"github.com/Shiftuia/faro/worker"
 )
 
-// Config loading enforces the account token_file contract: owner-only 0600
-// regular file (no symlink) with one `CLAUDE_CODE_OAUTH_TOKEN=<value>` line,
-// never echoing token bytes in errors, and rejecting removed credential_home
-// (ADR 0028, ADR 0029).
+// The runner owns the account token_file contract (ADR 0029, ADR 0030):
+// owner-only 0600 regular file (no symlink) with one
+// `CLAUDE_CODE_OAUTH_TOKEN=<value>` line, never echoing token bytes in errors.
+// Config loading checks only that the path is absolute and still rejects the
+// removed credential_home (ADR 0028).
 // INV-3
-func TestConfigTokenFileValidation(t *testing.T) {
+func TestRunnerOwnsTokenFileValidation(t *testing.T) {
 	const leakCanary = "pilot-prep-config-canary-5b8d10e4"
 
 	writeConfig := func(t *testing.T, accounts []map[string]any) string {
@@ -56,23 +58,29 @@ func TestConfigTokenFileValidation(t *testing.T) {
 		}
 	}
 
-	t.Run("valid-with-trailing-newline", func(t *testing.T) {
-		tok := filepath.Join(t.TempDir(), "primary.token")
-		kfix7Write(t, tok, []byte("CLAUDE_CODE_OAUTH_TOKEN="+leakCanary+"\n"))
+	for name, body := range map[string]string{
+		"valid-with-trailing-newline":    "CLAUDE_CODE_OAUTH_TOKEN=" + leakCanary + "\n",
+		"valid-without-trailing-newline": "CLAUDE_CODE_OAUTH_TOKEN=" + leakCanary,
+	} {
+		t.Run(name, func(t *testing.T) {
+			tok := filepath.Join(t.TempDir(), "primary.token")
+			kfix7Write(t, tok, []byte(body))
+			got, err := claude.Secrets(tok)
+			want := []worker.Secret{{Name: "CLAUDE_CODE_OAUTH_TOKEN", Value: leakCanary}}
+			if err != nil || !slices.Equal(got, want) {
+				t.Fatalf("valid 0600 token_file: secrets %v, err %v", len(got), err)
+			}
+		})
+	}
+
+	t.Run("config-load-leaves-the-file-to-the-runner", func(t *testing.T) {
+		tok := filepath.Join(t.TempDir(), "not-yet-written.token")
 		cfg, err := config.Load(writeConfig(t, []map[string]any{primaryAccount(tok)}))
 		if err != nil {
-			t.Fatalf("valid 0600 token_file rejected: %v", err)
+			t.Fatalf("config.Load checked the token file itself: %v", err)
 		}
 		if string(cfg.Routing.Accounts[0].TokenFile) != tok {
 			t.Errorf("loaded token_file = %q, want %q", cfg.Routing.Accounts[0].TokenFile, tok)
-		}
-	})
-
-	t.Run("valid-without-trailing-newline", func(t *testing.T) {
-		tok := filepath.Join(t.TempDir(), "primary.token")
-		kfix7Write(t, tok, []byte("CLAUDE_CODE_OAUTH_TOKEN="+leakCanary))
-		if _, err := config.Load(writeConfig(t, []map[string]any{primaryAccount(tok)})); err != nil {
-			t.Fatalf("valid single-line token_file without trailing newline rejected: %v", err)
 		}
 	})
 
@@ -225,15 +233,15 @@ func TestConfigTokenFileValidation(t *testing.T) {
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {
 			tok := tc.setup(t, t.TempDir())
-			_, err := config.Load(writeConfig(t, []map[string]any{primaryAccount(tok)}))
-			if err == nil {
-				t.Fatalf("config.Load accepted bad token file (%s)", tc.name)
+			secrets, err := claude.Secrets(tok)
+			if err == nil || secrets != nil {
+				t.Fatalf("the runner accepted bad token file (%s): %d secrets", tc.name, len(secrets))
 			}
 			if !strings.Contains(err.Error(), "token_file") {
 				t.Errorf("error does not name token_file: %v", err)
 			}
 			if strings.Contains(err.Error(), leakCanary) {
-				t.Errorf("config.Load error leaked token value: %v", err)
+				t.Errorf("the runner's error leaked token value: %v", err)
 			}
 		})
 	}
@@ -250,30 +258,6 @@ func TestConfigTokenFileValidation(t *testing.T) {
 		}
 		if _, err := config.Load(writeConfig(t, []map[string]any{acct})); err == nil {
 			t.Fatal("config.Load accepted removed credential_home field")
-		}
-	})
-
-	t.Run("disabled-account-bad-token-file-rejected", func(t *testing.T) {
-		dir := t.TempDir()
-		goodTok := filepath.Join(dir, "good.token")
-		kfix7Write(t, goodTok, []byte("CLAUDE_CODE_OAUTH_TOKEN="+leakCanary+"\n"))
-		badTok := filepath.Join(dir, "missing-retired.token")
-		accounts := []map[string]any{
-			primaryAccount(goodTok),
-			{
-				"id":             "retired",
-				"cli":            "subscription",
-				"token_file":     badTok,
-				"max_concurrent": int64(1),
-				"enabled":        false,
-			},
-		}
-		_, err := config.Load(writeConfig(t, accounts))
-		if err == nil {
-			t.Fatal("config.Load accepted disabled account with missing token_file")
-		}
-		if !strings.Contains(err.Error(), "token_file") {
-			t.Errorf("error does not name token_file: %v", err)
 		}
 	})
 }

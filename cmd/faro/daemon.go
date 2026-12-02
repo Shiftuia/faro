@@ -20,25 +20,6 @@ import (
 // need the other, so the writer is built over this and the adapter put in it.
 type port struct{ broker.Broker }
 
-// resolvedLauncher substitutes the daemon's own startup resolution of the
-// hostres executable (ADR 0031) for the launcher's own argv[0]: the
-// service manager that runs the unit does not share the daemon's PATH, so
-// the adapter names only "hostres" and leaves resolving it to the caller
-// starting the unit.
-type resolvedLauncher struct {
-	broker.Launcher
-	executable string
-}
-
-func (l resolvedLauncher) Launch(ctx context.Context, run broker.Run, payload []string) (broker.Launch, error) {
-	launch, err := l.Launcher.Launch(ctx, run, payload)
-	if err != nil || l.executable == "" || len(launch.Argv) == 0 {
-		return launch, err
-	}
-	launch.Argv = append([]string{l.executable}, launch.Argv[1:]...)
-	return launch, nil
-}
-
 // loop runs one part of the daemon until its context ends.
 type loop func(context.Context) error
 
@@ -73,7 +54,7 @@ func runDaemon(
 	case contract.ConfigBrokerHostres:
 		manager := hostres.New(hostres.StateFor(writer), cfg, transport)
 		capacity.Broker = manager
-		deps.Launcher = resolvedLauncher{Launcher: manager, executable: deps.HostresExecutable}
+		deps.Launcher = manager
 		loops = append(loops, manager.Run)
 	case contract.ConfigBrokerNone, contract.ConfigBrokerFake:
 		launcher, ok := capacity.Broker.(broker.Launcher)

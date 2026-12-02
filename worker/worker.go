@@ -98,6 +98,15 @@ type Systemd interface {
 	StopUnit(ctx context.Context, name string) error
 }
 
+// Secret is one named credential a runner reads from its own account file and
+// hands to a child process by name only in any argv, never by value (ADR
+// 0029): a container runtime passes it through a bare `--env <Name>` and its
+// own process environment, never create args.
+type Secret struct {
+	Name  string
+	Value string
+}
+
 // Invocation is one CLI process to run for a job. Env holds what faro itself adds
 // to the process's environment; anything else a CLI needs is its runner's to set
 // (there is no per-account home, ADR 0029).
@@ -252,11 +261,6 @@ type Dependencies struct {
 	Revision contract.GitSHA
 	// Executable is the faro binary a unit runs.
 	Executable string
-	// HostresExecutable is the daemon's own startup resolution of the hostres
-	// executable (ADR 0031): the absolute path substituted for the
-	// hostres launcher's own argv[0], which the service manager cannot resolve
-	// on its own PATH. Empty when no unit will ever carry that launcher.
-	HostresExecutable string
 	// Runner names the runner of agent jobs; empty is the default one.
 	Runner string
 	// Rules lists where a result body that satisfies its schema still breaks its

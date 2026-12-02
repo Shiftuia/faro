@@ -377,14 +377,16 @@ func checkNoSecretLeak(
 	}
 }
 
-// Shipped `faro serve` refuses bad account token files at config load before
-// binding sockets or touching the database, and never echoes secret bytes.
+// Shipped `faro serve` refuses a bad token file of any account, a disabled one
+// included, through the runner's own check before binding sockets or touching
+// the database, as schema_invalid naming the account and never echoing secret bytes.
 // INV-3
 func TestServeRefusesBadTokenFile(t *testing.T) {
 	const leakCanary = "serve-bad-token-canary-9a4e21b0"
 	cases := []struct {
-		name  string
-		setup func(t *testing.T, f serveFixture, tokenFile string)
+		name    string
+		account int
+		setup   func(t *testing.T, f serveFixture, tokenFile string)
 	}{
 		{
 			name: "missing",
@@ -419,6 +421,18 @@ func TestServeRefusesBadTokenFile(t *testing.T) {
 				round2Write(t, tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN="+leakCanary+"\nCLAUDE_CODE_OAUTH_TOKEN=second\n"))
 			},
 		},
+		{
+			name: "disabled-account-missing", account: 1,
+			setup: func(t *testing.T, f serveFixture, _ string) {
+				f.changePilotConfig(t, func(cfg map[string]any) {
+					routing := cfg["routing"].(map[string]any)
+					routing["accounts"] = append(routing["accounts"].([]map[string]any), map[string]any{
+						"id": "retired", "cli": "subscription", "token_file": f.path("state/retired.token"),
+						"max_concurrent": 1, "enabled": false,
+					})
+				})
+			},
+		},
 	}
 
 	dir := round2ShortDir(t)
@@ -438,8 +452,9 @@ func TestServeRefusesBadTokenFile(t *testing.T) {
 			if err == nil {
 				t.Fatalf("faro serve accepted bad token file (%s)", tc.name)
 			}
-			if !strings.Contains(string(out), "token_file") {
-				t.Errorf("error output does not name token_file: %s", out)
+			field := fmt.Sprintf("routing.accounts[%d].token_file", tc.account)
+			if !strings.Contains(string(out), "schema_invalid") || !strings.Contains(string(out), field) {
+				t.Errorf("error output is not schema_invalid naming %s: %s", field, out)
 			}
 			if strings.Contains(string(out), leakCanary) {
 				t.Errorf("error output leaked token value: %s", out)

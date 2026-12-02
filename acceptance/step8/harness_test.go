@@ -216,6 +216,10 @@ func newLab(t *testing.T, mode string) *lab {
 		b.cfg.Hostres.TimeoutS = 2
 		b.cfg.Hostres.AlertAfterS = 3
 		must(t, os.WriteFile(string(b.cfg.Hostres.TenantTokenFile), []byte(fixtureSecret), 0600))
+		// The adapter resolves its own executable; the unit fake checks argv[0].
+		executable := contract.AbsPath(filepath.Join(dir, "hostres"))
+		must(t, os.WriteFile(string(executable), []byte("#!/bin/sh\nexit 70\n"), 0700))
+		b.cfg.Hostres.Executable = &executable
 		b.server = newWireServer(b)
 	case "fake":
 		b.cfg.Hostres = nil
@@ -230,6 +234,9 @@ func newLab(t *testing.T, mode string) *lab {
 	b.process = &processFake{t: t}
 	payload, killPayload := context.WithCancel(t.Context())
 	b.units = &unitFake{t: t, payload: payload, killPayload: killPayload, server: b.server, peer: b.peer, units: make(map[string]*fakeUnit)}
+	if b.cfg.Hostres != nil && b.cfg.Hostres.Executable != nil {
+		b.units.launcher = string(*b.cfg.Hostres.Executable)
+	}
 	return b
 }
 

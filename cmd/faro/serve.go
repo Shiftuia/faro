@@ -9,13 +9,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime/debug"
 	"strconv"
 	"time"
 
 	"github.com/Shiftuia/faro/adapters/claude"
+	"github.com/Shiftuia/faro/adapters/hostres"
 	"github.com/Shiftuia/faro/api"
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
@@ -79,6 +79,9 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return &codedError{codeSchemaInvalid, err}
 	}
+	if err := checkAccountTokenFiles(cfg); err != nil {
+		return &codedError{codeSchemaInvalid, err}
+	}
 	if err := checkPlaintextListen(cfg); err != nil {
 		return err
 	}
@@ -101,8 +104,7 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	hostresExecutable, err := resolveHostresExecutable(cfg, systemdPort)
-	if err != nil {
+	if err := checkHostresExecutable(cfg, systemdPort); err != nil {
 		return err
 	}
 	executable, err := resolveOwnExecutable()
@@ -126,7 +128,6 @@ func serve(ctx context.Context) error {
 		Now:          time.Now, Revision: revision(),
 	}
 	deps.Executable = executable
-	deps.HostresExecutable = hostresExecutable
 	bodies := make([]engine.WorkTypeBody, 0, len(types))
 	for _, t := range types {
 		bodies = append(bodies, engine.WorkTypeBody{Ref: t.Ref, JSON: t.JSON})
@@ -159,26 +160,29 @@ func serve(ctx context.Context) error {
 	return runDaemon(ctx, db, cfg, contract.GitSHA(set.Commit), transport, deps, opens...)
 }
 
-// resolveHostresExecutable finds the absolute path of the executable the
-// service manager starts under `hostres exec` (ADR 0031): an explicit
-// hostres.executable overrides lookup on the daemon's own PATH, since the
-// unit manager does not share it. Either way the result must name a
-// regular, executable file, never a directory, checked before this process
-// opens its database or any listener. Nil only when no unit will ever carry
-// that launcher: broker none, or a platform with no systemd port built.
-func resolveHostresExecutable(cfg contract.Config, systemdPort worker.Systemd) (string, error) {
+// checkHostresExecutable refuses at startup through the broker adapter's own
+// resolution (ADR 0031), before this process opens its database or any
+// listener. Skipped where no unit will ever carry that launcher: broker
+// none, or a platform with no systemd port built.
+func checkHostresExecutable(cfg contract.Config, systemdPort worker.Systemd) error {
 	if _, stub := systemdPort.(unbuilt); stub || cfg.Broker != contract.ConfigBrokerHostres {
-		return "", nil
+		return nil
 	}
-	name := "hostres"
-	if cfg.Hostres != nil && cfg.Hostres.Executable != nil {
-		name = string(*cfg.Hostres.Executable)
+	_, err := hostres.ResolveExecutable(cfg)
+	return err
+}
+
+// checkAccountTokenFiles validates every account's token file, a disabled
+// one included, through the runner's own check (ADR 0029, ADR 0030) before
+// this process opens its database or any listener. The error never names
+// the token value.
+func checkAccountTokenFiles(cfg contract.Config) error {
+	for i, a := range cfg.Routing.Accounts {
+		if _, err := claude.Secrets(string(a.TokenFile)); err != nil {
+			return fmt.Errorf("config: routing.accounts[%d].token_file: %w", i, err)
+		}
 	}
-	resolved, err := exec.LookPath(name)
-	if err != nil {
-		return "", fmt.Errorf("faro: hostres executable %q: %w", name, err)
-	}
-	return resolved, nil
+	return nil
 }
 
 // resolveOwnExecutable finds this process's own executable path (ADR 0031):

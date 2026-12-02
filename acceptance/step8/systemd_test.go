@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -146,6 +147,7 @@ type unitFake struct {
 	killPayload context.CancelFunc
 	peer        *sql.DB
 	server      *wireServer
+	launcher    string // the broker executable a unit must start, when the broker wraps the payload
 	execPayload func(context.Context, string) error
 	units       map[string]*fakeUnit
 	mu          sync.Mutex
@@ -210,6 +212,9 @@ func (s *unitFake) checkUnit(spec worker.UnitSpec) contract.Job {
 	argv := spec.Launch.Argv
 	if len(argv) < 4 {
 		t.Fatalf("unit argv is incomplete: %v", argv)
+	}
+	if s.launcher != "" && !slices.Equal(argv[:3], []string{s.launcher, "exec", "--"}) {
+		t.Errorf("unit argv %q does not start the configured broker executable %s", argv, s.launcher)
 	}
 	tail := argv[len(argv)-4:]
 	want(t, filepath.Base(tail[0]), "faro")

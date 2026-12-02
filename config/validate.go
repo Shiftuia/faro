@@ -1,11 +1,9 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"math"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -60,9 +58,6 @@ func validLowerHex64(s string) bool {
 
 func validateSemantics(cfg contract.Config) error {
 	if err := validatePaths(cfg); err != nil {
-		return err
-	}
-	if err := validateTokenFiles(cfg); err != nil {
 		return err
 	}
 	if err := validateIdentities(cfg); err != nil {
@@ -186,52 +181,6 @@ func validatePaths(cfg contract.Config) error {
 		if !validAbsPath(a.TokenFile) {
 			return fmt.Errorf("config: invalid absolute path for routing.accounts[%d].token_file: %q", i, a.TokenFile)
 		}
-	}
-	return nil
-}
-
-// oauthTokenKey is the one line a token file holds, "<oauthTokenKey>=<value>".
-const oauthTokenKey = "CLAUDE_CODE_OAUTH_TOKEN"
-
-// validateTokenFiles requires every account's token_file, a disabled
-// account's included, to be an existing owner-only 0600 regular file, never
-// a symlink, holding exactly one CLAUDE_CODE_OAUTH_TOKEN=<value> line with a
-// value that carries no surrounding whitespace (ADR 0029). The token value
-// is read here but never named in an error.
-func validateTokenFiles(cfg contract.Config) error {
-	for i, a := range cfg.Routing.Accounts {
-		if err := validateTokenFile(string(a.TokenFile)); err != nil {
-			return fmt.Errorf("config: routing.accounts[%d].token_file: %w", i, err)
-		}
-	}
-	return nil
-}
-
-func validateTokenFile(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return errors.New("token_file " + path + " does not exist")
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("token_file " + path + " is a symlink")
-	}
-	if !info.Mode().IsRegular() {
-		return errors.New("token_file " + path + " is not a regular file")
-	}
-	if info.Mode().Perm() != 0o600 {
-		return errors.New("token_file " + path + " must be mode 0600")
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return errors.New("token_file " + path + " cannot be read")
-	}
-	content := strings.TrimSuffix(string(raw), "\n")
-	if content == "" || strings.Contains(content, "\n") {
-		return errors.New("token_file " + path + " must hold exactly one line")
-	}
-	key, value, ok := strings.Cut(content, "=")
-	if !ok || key != oauthTokenKey || value == "" || strings.TrimSpace(value) != value {
-		return errors.New("token_file " + path + " must hold " + oauthTokenKey + "=<value>")
 	}
 	return nil
 }

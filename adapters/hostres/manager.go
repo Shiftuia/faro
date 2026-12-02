@@ -41,6 +41,14 @@ type Manager struct {
 	configured bool
 	transport  http.RoundTripper
 	base       string
+	// executable and executableErr are the broker launcher's own argv[0],
+	// resolved once here at construction (ADR 0031): the absolute path of the
+	// binary the service manager starts under `hostres exec`, since it does
+	// not share this process's PATH. Launch returns executableErr, before any
+	// lease work, rather than hand out a grant no unit could ever start
+	// (INV-3).
+	executable    string
+	executableErr error
 
 	// host, and instance (the broker instance the cursor held when Run started,
 	// the source of a lease projection that names none), are written before the
@@ -94,26 +102,29 @@ func New(state State, cfg contract.Config, transport http.RoundTripper) *Manager
 	if endpoint := string(settings.Endpoint); strings.HasPrefix(endpoint, "http://") {
 		base = strings.TrimSuffix(endpoint, "/")
 	}
+	executable, executableErr := ResolveExecutable(cfg)
 	return &Manager{
-		state:      state,
-		cfg:        settings,
-		configured: cfg.Hostres != nil,
-		transport:  transport,
-		base:       base,
-		ready:      make(chan struct{}),
-		rotate:     make(chan struct{}, 1),
-		rollback:   make(chan int, 1),
-		changed:    make(chan struct{}),
-		dead:       map[contract.UUID]bool{},
-		holds:      map[contract.UUID]int{},
-		admitted:   map[uint64]context.CancelCauseFunc{},
-		waits:      map[contract.UUID]contract.WaitKind{},
-		owner:      make(chan struct{}, 1),
-		grants:     map[contract.UUID]grant{},
-		pulls:      map[contract.UUID]*outage{},
-		answered:   map[contract.UUID]int{},
-		down:       map[contract.UUID]time.Time{},
-		up:         map[contract.UUID]bool{},
+		state:         state,
+		cfg:           settings,
+		configured:    cfg.Hostres != nil,
+		transport:     transport,
+		base:          base,
+		executable:    executable,
+		executableErr: executableErr,
+		ready:         make(chan struct{}),
+		rotate:        make(chan struct{}, 1),
+		rollback:      make(chan int, 1),
+		changed:       make(chan struct{}),
+		dead:          map[contract.UUID]bool{},
+		holds:         map[contract.UUID]int{},
+		admitted:      map[uint64]context.CancelCauseFunc{},
+		waits:         map[contract.UUID]contract.WaitKind{},
+		owner:         make(chan struct{}, 1),
+		grants:        map[contract.UUID]grant{},
+		pulls:         map[contract.UUID]*outage{},
+		answered:      map[contract.UUID]int{},
+		down:          map[contract.UUID]time.Time{},
+		up:            map[contract.UUID]bool{},
 	}
 }
 

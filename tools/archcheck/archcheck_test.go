@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -40,10 +41,13 @@ var restrictedImports = []struct {
 }
 
 type listedPackage struct {
-	ImportPath string
-	Standard   bool
-	Imports    []string
-	Deps       []string
+	ImportPath     string
+	Dir            string
+	Standard       bool
+	Imports        []string
+	Deps           []string
+	GoFiles        []string
+	IgnoredGoFiles []string
 }
 
 func under(path, prefix string) bool {
@@ -153,5 +157,46 @@ func TestLayerFixture(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("violations = %q, want %q", got, want)
+	}
+}
+
+// adapterNames are tool names that only their adapter may spell (ADR 0030):
+// the runner owns its secret names and the broker adapter its executable, so
+// neither reaches a package that composes or configures them generically.
+var adapterNames = []struct{ from, name string }{
+	{faro + "/config", "CLAUDE_"},
+	{faro + "/adapters/podman", "CLAUDE_"},
+	{faro + "/worker", "hostres"},
+}
+
+// TestAdapterNamesStayInTheirAdapter reads every production file of each
+// package, whatever its build constraints, comments included.
+func TestAdapterNamesStayInTheirAdapter(t *testing.T) {
+	packages := listPackages(t, "../..")
+	for _, rule := range adapterNames {
+		files := 0
+		for path, pkg := range packages {
+			if !under(path, rule.from) {
+				continue
+			}
+			for _, name := range slices.Concat(pkg.GoFiles, pkg.IgnoredGoFiles) {
+				if strings.HasSuffix(name, "_test.go") {
+					continue
+				}
+				files++
+				source, err := os.ReadFile(filepath.Join(pkg.Dir, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for i, line := range strings.Split(string(source), "\n") {
+					if strings.Contains(strings.ToLower(line), strings.ToLower(rule.name)) {
+						t.Errorf("%s/%s:%d names %q, which belongs to its adapter", path, name, i+1, rule.name)
+					}
+				}
+			}
+		}
+		if files == 0 {
+			t.Errorf("go list found no production files under %s", rule.from)
+		}
 	}
 }

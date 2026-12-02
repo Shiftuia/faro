@@ -3,13 +3,12 @@
 ## Next
 
 1. **Recorded captures.** Replace the hand-built hostres events in `cmd/faro/broker_events_linux_test.go` and the hand-built CLI stream with the pilot's recorded captures (test half).
-2. **Seam leaks.** The hostres adapter resolves its own executable (drop `resolvedLauncher` and `worker.Dependencies.HostresExecutable`); the runner owns its secret names and the token-file validator (no `CLAUDE_` in `config` or `adapters/podman`).
-3. **Deliverer port.** Vault delivery as the first Deliverer adapter, the target named by the declaration (ADR 0030). Pass each source checkout's pinned revision in the research prompt (the agent image has no Git). Move executable resolution into `adapters/hostres` and the token into the runner. Then run a real task through delivery and record the evidence below.
-4. **Runner port.** Runner identity is data; the container runtime names no CLI.
-5. **Data-only work types.** A second work type with its own result schema touches only config, contracts, a role and tests: no core or DDL change.
-6. **K-98.** One typed turn-end outcome and a container probe `absent|present|unknown`, pinned by a structural test.
-7. **Deletions.** Broker history rollback (ADR 0008, INV-21; a reservation the broker no longer knows becomes `lost` and retries), the startup database copy, the in-engine maintenance scheduler (an external timer replaces it), the vendored hostres schemas and `PIN.json` (`go.mod` is the pin), and Faro's own hostres HTTP client if the hostres client fits.
-8. **Then** three real research tasks through delivery, one with a daemon kill, visible in the read-only UI (ADR 0022); then Ф4 `dev.repo-lite` (branch, `make check`, human merge); then ops and the integrated kill matrix.
+2. **Deliverer port.** Vault delivery as the first Deliverer adapter, the target named by the declaration (ADR 0030). Pass each source checkout's pinned revision in the research prompt (the agent image has no Git). Then run a real task through delivery and record the evidence below.
+3. **Runner port.** Runner identity is data; the container runtime names no CLI.
+4. **Data-only work types.** A second work type with its own result schema touches only config, contracts, a role and tests: no core or DDL change.
+5. **K-98.** One typed turn-end outcome and a container probe `absent|present|unknown`, pinned by a structural test.
+6. **Deletions.** Broker history rollback (ADR 0008, INV-21; a reservation the broker no longer knows becomes `lost` and retries), the startup database copy, the in-engine maintenance scheduler (an external timer replaces it), the vendored hostres schemas and `PIN.json` (`go.mod` is the pin), and Faro's own hostres HTTP client if the hostres client fits.
+7. **Then** three real research tasks through delivery, one with a daemon kill, visible in the read-only UI (ADR 0022); then Ф4 `dev.repo-lite` (branch, `make check`, human merge); then ops and the integrated kill matrix.
 
 Pilot checkpoint (NFR-10), 2026-12-08: pause rollout if a foreign broker event queues a notification, or a host run shows a lease escape, a cancellation taking 5 s or more, or an OOM leaving swap or orphans. Unscheduled: a controlled fetch tool for research web access; nightly Go fuzzing of decoders, config and core transitions.
 
