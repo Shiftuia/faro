@@ -46,6 +46,14 @@ type Cursor struct {
 	Generation int
 }
 
+// RetainedRef is one run's retained broker reference: the stage run id and its
+// raw reference, carrying none of the task, outbox or capacity state a full
+// Run joins in (ADR 0031).
+type RetainedRef struct {
+	StageRunID contract.UUID
+	Ref        contract.BrokerRef
+}
+
 // Loss says what a rolled back broker history leaves of one run.
 type Loss struct {
 	// Report is the lost reservation, nil when none was ever observed: the
@@ -79,10 +87,11 @@ type Journal interface {
 	BrokerRun(ctx context.Context, run contract.UUID) (Run, error)
 	// OpenBrokerRuns are the runs with a reference that may still change.
 	OpenBrokerRuns(ctx context.Context) ([]Run, error)
-	// RetainedBrokerRuns are every run with a reference recorded in generation,
-	// open or settled: unlike OpenBrokerRuns, a settled run stays visible so a
-	// late-arriving event can still resolve its ownership.
-	RetainedBrokerRuns(ctx context.Context, generation int) ([]Run, error)
+	// RetainedBrokerRuns are the ref-only records of every run with a reference
+	// recorded in generation, open or settled: unlike OpenBrokerRuns, a settled
+	// run stays visible so a late-arriving event can still resolve its
+	// ownership.
+	RetainedBrokerRuns(ctx context.Context, generation int) ([]RetainedRef, error)
 	// SetBrokerRef binds, moves or clears the reference of a run without an
 	// accepted observation, in history generation of hostID. change returns the
 	// new reference, empty to clear it, or false to leave it.

@@ -127,7 +127,8 @@ func (s journalState) HostresRunRetained(ctx context.Context, gen int, leaseID c
 	if err != nil {
 		return Run{}, false, err
 	}
-	// The newest run that recorded the lease.
+	// The newest run that recorded the lease. Resolved from the retained
+	// reference alone (ADR 0031): no start_job or capacity state is decoded.
 	for _, raw := range slices.Backward(retained) {
 		kept, err := parseReference(raw.Ref)
 		if err != nil {
@@ -136,8 +137,10 @@ func (s journalState) HostresRunRetained(ctx context.Context, gen int, leaseID c
 		if kept.LeaseID != leaseID {
 			continue
 		}
-		run, err := fromBroker(raw)
-		return run, true, err
+		return Run{
+			StageRunID: raw.StageRunID, SessionID: kept.SessionID, RequestID: kept.RequestID,
+			LeaseID: kept.LeaseID, Lease: kept.View, LeaseGen: gen, ref: raw.Ref,
+		}, true, nil
 	}
 	return Run{}, false, nil
 }

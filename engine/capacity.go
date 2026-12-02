@@ -83,13 +83,13 @@ func loadCapacityRun(ctx context.Context, q *store.Queries, runID contract.UUID)
 		run.Ref = ref
 	}
 	if row.StartPayloadJson.Valid {
+		run.RequestID = contract.UUID(row.StartCommandID.String)
 		start, err := decodeStored[contract.CommandPayloadStartJob](
 			"faro/command.v1#/$defs/payload/start_job", []byte(row.StartPayloadJson.String))
 		if err != nil {
 			return none, err
 		}
 		run.Job = &start.Job
-		run.RequestID = contract.UUID(row.StartCommandID.String)
 	}
 	return run, nil
 }

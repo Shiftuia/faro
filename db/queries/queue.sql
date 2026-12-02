@@ -112,10 +112,11 @@ WHERE broker_ref IS NOT NULL AND broker_settled = 0
 ORDER BY created_seq;
 
 -- name: RetainedBrokerRuns :many
--- every run with a reference recorded in this history generation, open or settled: unlike
+-- every run's id and raw reference recorded in this history generation, open or settled: unlike
 -- OpenBrokerRuns, a settled lease stays visible so a late-arriving event can still resolve its
--- ownership, independent of the open-run watcher and the session release scan.
-SELECT id FROM stage_runs
+-- ownership, independent of the open-run watcher and the session release scan. A single-table
+-- reference read: ownership never needs the task, outbox or event state a full broker.Run joins.
+SELECT id, broker_ref FROM stage_runs
 WHERE broker_ref IS NOT NULL AND broker_generation = sqlc.arg(generation)
 ORDER BY created_seq;
 

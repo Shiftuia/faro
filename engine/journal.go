@@ -96,27 +96,27 @@ func openRuns(ctx context.Context, q *store.Queries) ([]broker.Run, error) {
 	return runs, nil
 }
 
-// RetainedBrokerRuns returns every run with a reference recorded in generation,
-// open or settled.
-func (e *Engine) RetainedBrokerRuns(ctx context.Context, generation int) ([]broker.Run, error) {
-	var runs []broker.Run
+// RetainedBrokerRuns returns the ref-only record of every run with a reference
+// recorded in generation, open or settled, without loading full broker.Run
+// state or decoding any stored observation or start job (ADR 0031).
+func (e *Engine) RetainedBrokerRuns(ctx context.Context, generation int) ([]broker.RetainedRef, error) {
+	var refs []broker.RetainedRef
 	err := store.ReadTx(ctx, e.db, func(tx *sql.Tx) error {
-		q := store.New(tx)
-		ids, err := q.RetainedBrokerRuns(ctx, int64(generation))
+		rows, err := store.New(tx).RetainedBrokerRuns(ctx, int64(generation))
 		if err != nil {
 			return fmt.Errorf("engine: retained broker runs: %w", err)
 		}
-		runs = make([]broker.Run, 0, len(ids))
-		for _, id := range ids {
-			run, err := loadCapacityRun(ctx, q, contract.UUID(id))
+		refs = make([]broker.RetainedRef, 0, len(rows))
+		for _, row := range rows {
+			ref, err := storedRef(row.BrokerRef.String)
 			if err != nil {
-				return err
+				return fmt.Errorf("engine: retained broker runs: %w", err)
 			}
-			runs = append(runs, run.Run)
+			refs = append(refs, broker.RetainedRef{StageRunID: contract.UUID(row.ID), Ref: ref})
 		}
 		return nil
 	})
-	return runs, err
+	return refs, err
 }
 
 // SetBrokerRef binds, moves or clears the reference of a run without an accepted

@@ -105,6 +105,10 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	executable, err := resolveOwnExecutable()
+	if err != nil {
+		return err
+	}
 
 	if err := os.MkdirAll(string(cfg.Server.RunRoot), 0o700); err != nil {
 		return fmt.Errorf("create run root: %w", err)
@@ -121,7 +125,7 @@ func serve(ctx context.Context) error {
 		Instructions: instructionsFor(cfg, string(cfg.AgentSkills.Path)),
 		Now:          time.Now, Revision: revision(),
 	}
-	deps.Executable, _ = os.Executable()
+	deps.Executable = executable
 	deps.HostresExecutable = hostresExecutable
 	bodies := make([]engine.WorkTypeBody, 0, len(types))
 	for _, t := range types {
@@ -176,6 +180,21 @@ func resolveHostresExecutable(cfg contract.Config, systemdPort worker.Systemd) (
 		return "", fmt.Errorf("faro: hostres executable %q: %w", name, err)
 	}
 	return resolved, nil
+}
+
+// resolveOwnExecutable finds this process's own executable path (ADR 0031):
+// the daemon resolves and validates it before opening its database or any
+// listener, so a resolution error, or a relative or empty path, refuses
+// startup rather than entrust worker units to an unresolved path later.
+func resolveOwnExecutable() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("faro: resolve own executable: %w", err)
+	}
+	if exe == "" || !filepath.IsAbs(exe) {
+		return "", fmt.Errorf("faro: own executable path %q is not absolute", exe)
+	}
+	return exe, nil
 }
 
 // hostresTransport is the real HTTP transport that reaches the broker named

@@ -602,27 +602,33 @@ func (q *Queries) ResetBrokerHistory(ctx context.Context, arg ResetBrokerHistory
 }
 
 const retainedBrokerRuns = `-- name: RetainedBrokerRuns :many
-SELECT id FROM stage_runs
-WHERE broker_ref IS NOT NULL AND broker_generation = ?
+SELECT id, broker_ref FROM stage_runs
+WHERE broker_ref IS NOT NULL AND broker_generation = ?1
 ORDER BY created_seq
 `
 
-// every run with a reference recorded in this history generation, open or settled: unlike
+type RetainedBrokerRunsRow struct {
+	ID        string
+	BrokerRef sql.NullString
+}
+
+// every run's id and raw reference recorded in this history generation, open or settled: unlike
 // OpenBrokerRuns, a settled lease stays visible so a late-arriving event can still resolve its
-// ownership, independent of the open-run watcher and the session release scan.
-func (q *Queries) RetainedBrokerRuns(ctx context.Context, generation int64) ([]string, error) {
+// ownership, independent of the open-run watcher and the session release scan. A single-table
+// reference read: ownership never needs the task, outbox or event state a full broker.Run joins.
+func (q *Queries) RetainedBrokerRuns(ctx context.Context, generation sql.NullInt64) ([]RetainedBrokerRunsRow, error) {
 	rows, err := q.db.QueryContext(ctx, retainedBrokerRuns, generation)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []RetainedBrokerRunsRow{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var i RetainedBrokerRunsRow
+		if err := rows.Scan(&i.ID, &i.BrokerRef); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
