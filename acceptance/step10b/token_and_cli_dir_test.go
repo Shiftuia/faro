@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/adapters/podman"
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
@@ -29,24 +30,13 @@ import (
 // never echoing token bytes in errors, and rejecting removed credential_home
 // (ADR 0028, ADR 0029).
 // INV-3
-func TestPilotPrepConfigTokenFileValidation(t *testing.T) {
+func TestConfigTokenFileValidation(t *testing.T) {
 	const leakCanary = "pilot-prep-config-canary-5b8d10e4"
-
-	typesDir := filepath.Join(t.TempDir(), "types")
-	researchBytes, err := os.ReadFile("../../config/work-types/research.json")
-	kfix7Must(t, err)
-	kfix7Write(t, filepath.Join(typesDir, "research.json"), researchBytes)
 
 	writeConfig := func(t *testing.T, accounts []map[string]any) string {
 		t.Helper()
-		raw, err := os.ReadFile("../../contracts/examples/config.example.json")
-		kfix7Must(t, err)
-		var box struct {
-			Instance map[string]any `json:"instance"`
-		}
-		kfix7Must(t, json.Unmarshal(raw, &box))
-		cfg := box.Instance
-		cfg["work_types_dir"] = typesDir
+		cfg := shipped.Instance[map[string]any](t, "config.example")
+		cfg["work_types_dir"] = shipped.WorkTypesDir(t)
 		cfg["routing"].(map[string]any)["accounts"] = accounts
 		delete(cfg["notify"].(map[string]any), "discord")
 		var out bytes.Buffer
@@ -293,7 +283,7 @@ func TestPilotPrepConfigTokenFileValidation(t *testing.T) {
 // into a repo checkout that tracks `.claude/skills -> ../.agents/skills`,
 // and records `<run dir>/cli` as `cli_home` in `manifest.json` (ADR 0029).
 // INV-3
-func TestPilotPrepPrepareCreatesCLIDirWithoutTouchingCheckout(t *testing.T) {
+func TestPrepareCreatesCLIDirWithoutTouchingCheckout(t *testing.T) {
 	skillsRepo, pin, prodRole := buildProdSkillsRepo(t)
 
 	for _, zeroSkills := range []bool{false, true} {
@@ -317,7 +307,6 @@ func TestPilotPrepPrepareCreatesCLIDirWithoutTouchingCheckout(t *testing.T) {
 			kfix7Git(t, taskRepo, "add", ".")
 			kfix7Git(t, taskRepo, "commit", "-qm", "repo with tracked .claude/skills symlink")
 			kfix7Git(t, taskRepo, "clone", "--bare", "--no-hardlinks", ".", remote)
-			kfix7Git(t, taskRepo, "remote", "add", "origin", remote)
 
 			cmd := loadStartCommand(t, root, taskRepo, pin)
 			var payload contract.CommandPayloadStartJob
@@ -332,6 +321,7 @@ func TestPilotPrepPrepareCreatesCLIDirWithoutTouchingCheckout(t *testing.T) {
 				Systemd:  absentSystemd{},
 				Launcher: noopLauncher{},
 				Checkout: worker.IndependentCheckout(10 * time.Second),
+				Repos:    map[contract.Key]worker.RepoRemote{job.Repos[0].RepoID: {ClonePath: job.Repos[0].ClonePath, Remote: remote}},
 				Instructions: func(ctx context.Context, j contract.Job) (string, string, error) {
 					if err := roles.InstallSkills(ctx, skillsRepo, pin, role, filepath.Join(string(j.Paths.RunDir), "cli")); err != nil {
 						return "", "", err
@@ -410,7 +400,7 @@ func TestPilotPrepPrepareCreatesCLIDirWithoutTouchingCheckout(t *testing.T) {
 // token file (never in create args or any argv), re-validates the token file
 // before launching, and collects transcripts from `<run dir>/cli` (ADR 0029).
 // INV-3
-func TestPilotPrepRuntimeTokenAndPerRunCLIDir(t *testing.T) {
+func TestRuntimeTokenAndPerRunCLIDir(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux container runtime test")
 	}
@@ -517,14 +507,8 @@ esac
 		wrapper := filepath.Join(stateDir, "podman")
 		kfix7Write(t, wrapper, []byte("#!/bin/sh\nexec '"+inner+"' '"+stateDir+"' \"$@\"\n"))
 		kfix7Must(t, os.Chmod(wrapper, 0o700))
-		rawEx, err := os.ReadFile("../../contracts/examples/result.research.done.json")
-		kfix7Must(t, err)
-		var box struct {
-			Instance json.RawMessage `json:"instance"`
-		}
-		kfix7Must(t, json.Unmarshal(rawEx, &box))
 		var compact bytes.Buffer
-		kfix7Must(t, json.Compact(&compact, box.Instance))
+		kfix7Must(t, json.Compact(&compact, shipped.Instance[json.RawMessage](t, "result.research.done")))
 		kfix7Write(t, filepath.Join(stateDir, "result"), compact.Bytes())
 		return wrapper
 	}
@@ -656,7 +640,7 @@ esac
 	})
 
 	for _, tc := range []struct {
-		name  string
+		name       string
 		breakToken func(t *testing.T, dir, tokenFile string)
 	}{
 		{

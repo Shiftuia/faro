@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
@@ -36,7 +37,7 @@ func capacity(t *testing.T, f *fixture, run contract.UUID) string {
 // worker settlement, and retry through a broker with no hostres protocol.
 func TestCapacityLossAndRecovery(t *testing.T) {
 	cfg := brokerConfig(t, example[contract.Config](t, "config.example"), "fake")
-	f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": file(t, "../../config/work-types/research.json")})
+	f := setupWithDeclarations(t, cfg, shipped.WorkTypes(t))
 	now := instant(epoch)
 	b := brokertest.NewFake("waiting")
 	e := f.brokerEngine(func() time.Time { return now }, b)
@@ -100,7 +101,7 @@ func TestCapacityLossAndRecovery(t *testing.T) {
 // must also prove quiescence before the waiting reservation can be released.
 func TestCancelWhileCapacityWaits(t *testing.T) {
 	cfg := brokerConfig(t, example[contract.Config](t, "config.example"), "fake")
-	f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": file(t, "../../config/work-types/research.json")})
+	f := setupWithDeclarations(t, cfg, shipped.WorkTypes(t))
 	b := brokertest.NewFake("waiting")
 	e := f.brokerEngine(func() time.Time { return instant(epoch) }, b)
 	task := contract.UUID(request(t, f.handler(e), "/v1/tasks", token, intake(t, "cancel-waiting"), 201, "")["task_id"].(string))
@@ -187,7 +188,7 @@ func TestNoneCapacityIsUnlimited(t *testing.T) {
 
 func TestCapacityRequestReplayAfterLostReply(t *testing.T) {
 	cfg := brokerConfig(t, example[contract.Config](t, "config.example"), "fake")
-	f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": file(t, "../../config/work-types/research.json")})
+	f := setupWithDeclarations(t, cfg, shipped.WorkTypes(t))
 	b := brokertest.NewFake("held")
 	b.LoseFirstReply = true
 	clock := func() time.Time { return instant(epoch) }

@@ -32,6 +32,14 @@ if [[ -n "$untracked" ]]; then
   exit 1
 fi
 
+# store/internal/sqlcgen is the pinned sqlc's output for db/queries: a hand edit or a stale binding is drift.
+sqlc_version=v1.31.1
+if [[ "$(sqlc version 2>&1)" != "$sqlc_version" ]]; then
+  echo "FAIL: sqlc $sqlc_version is required on PATH" >&2
+  exit 1
+fi
+sqlc diff
+
 # Documentation rules (allowlist, budgets, references, ids, comment rules, invariant coverage, symlink).
 go run ./tools/doccheck
 

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/store"
 	_ "modernc.org/sqlite"
@@ -104,7 +105,7 @@ func seedWorkType(t *testing.T, db executor) {
 	t.Helper()
 	event(t, db, 1, "config.applied", at, "{}")
 	exec(t, db, `INSERT INTO work_types(sha256,name,version,declaration_json,applied_event_id)
-		VALUES(?, 'research', 1, ?, ?)`, strings.Repeat("a", 64), string(readFile(t, "../../config/work-types/research.json")), id(1))
+		VALUES(?, 'research', 1, ?, ?)`, strings.Repeat("a", 64), string(shipped.WorkType(t, "research")), id(1))
 }
 
 func task(t *testing.T, db executor, n int, state string, role *contract.Key, repos ...contract.TaskRepo) {

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
 	wire "github.com/Shiftuia/hostres/contractv1"
@@ -18,11 +19,8 @@ const maxHoldS = wire.MaxHoldSeconds
 
 func loadBudgets(t *testing.T, s, m, l int) (contract.Config, error) {
 	t.Helper()
-	workTypes, err := filepath.Abs("../../config/work-types")
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile("testdata/config.toml")
+	workTypes := shipped.WorkTypesDir(t)
+	raw, err := os.ReadFile("../step5/testdata/config.toml")
 	if err != nil {
 		t.Fatal(err)
 	}

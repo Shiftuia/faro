@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
 )
@@ -64,12 +64,7 @@ func writeJSON(t *testing.T, path string, value any) {
 	must(t, os.WriteFile(path, raw, 0600))
 }
 
-func example[T any](t *testing.T, name string) T {
-	t.Helper()
-	var envelope struct{ Instance T }
-	must(t, json.Unmarshal(read(t, filepath.Join("..", "..", "contracts", "examples", name+".json")), &envelope))
-	return envelope.Instance
-}
+func example[T any](t *testing.T, name string) T { return shipped.Instance[T](t, name) }
 
 func exampleJob(t *testing.T) contract.Job {
 	t.Helper()

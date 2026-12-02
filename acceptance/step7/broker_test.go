@@ -243,6 +243,12 @@ func (b *lab) exchange(r *http.Request) (*http.Response, error) {
 		return nil, r.Context().Err()
 	}
 }
+
+// advance moves the synctest bubble's virtual clock.
+func advance(d time.Duration) {
+	time.Sleep(d) //nolint:forbidigo // the bubble's clock: no real time passes
+}
+
 func (b *lab) pump() {
 	b.t.Helper()
 	for {
@@ -345,7 +351,7 @@ func (b *lab) nextWhere(desc string, match func(*call) bool) *call {
 			b.t.Fatalf("Run returned %v while waiting for %s", err, desc)
 		default:
 		}
-		time.Sleep(time.Second)
+		advance(time.Second)
 	}
 	b.t.Fatalf("missing broker call %s", desc)
 	return nil
@@ -428,7 +434,7 @@ func (b *lab) waitFor(desc string, ok func() bool) {
 		if ok() {
 			return
 		}
-		time.Sleep(time.Second)
+		advance(time.Second)
 	}
 	b.t.Fatal("timed out waiting for " + desc)
 }

@@ -70,9 +70,9 @@ type Loss struct {
 type Journal interface {
 	BrokerCursor(ctx context.Context, hostID string) (Cursor, bool, error)
 	// InitBrokerCursor creates the cursor row of a host seen for the first time,
-	// seeded at seq (default zero) so that frames at or before it are never
-	// later imported or notified. An existing row is left exactly as it was.
-	InitBrokerCursor(ctx context.Context, hostID string, instance contract.UUID, seq ...contract.Seq) error
+	// seeded at seq so that frames at or before it are never later imported or
+	// notified. An existing row is left exactly as it was.
+	InitBrokerCursor(ctx context.Context, hostID string, instance contract.UUID, seq contract.Seq) error
 	// AdvanceBrokerCursor moves the cursor from what the caller read to one event,
 	// importing it when imported is not nil. It reports false, writing nothing,
 	// when the cursor no longer matches.

@@ -2,7 +2,7 @@
 
 ## Next
 
-1. **Cleanup.** Ban wall-clock sleeps in tests without a regex lint exclusion (NFR-19); check sqlc drift with `sqlc diff` in `scripts/check.sh`; delete the fixture-compatibility branches (the undeclared-remote fallback in `worker/repo.go`, the variadic `InitBrokerCursor`); replace over-pinned regression tests with behaviour tests; build fixtures through one shared builder from the shipped declaration and replay recorded host captures (the pilot's broker events and CLI stream).
+1. **Recorded captures.** Replace the hand-built hostres events in `cmd/faro/broker_events_linux_test.go` and the hand-built CLI stream with the pilot's recorded captures (test half).
 2. **Seam leaks.** The hostres adapter resolves its own executable (drop `resolvedLauncher` and `worker.Dependencies.HostresExecutable`); the runner owns its secret names and the token-file validator (no `CLAUDE_` in `config` or `adapters/podman`).
 3. **Deliverer port.** Vault delivery as the first Deliverer adapter, the target named by the declaration (ADR 0030). Pass each source checkout's pinned revision in the research prompt (the agent image has no Git). Move executable resolution into `adapters/hostres` and the token into the runner. Then run a real task through delivery and record the evidence below.
 4. **Runner port.** Runner identity is data; the container runtime names no CLI.
@@ -22,8 +22,8 @@ Pilot checkpoint (NFR-10), 2026-12-08: pause rollout if a foreign broker event q
 - **Slice-name inference** (low, open dependency): the hostres adapter infers the lease of an `enforcement_error` from the slice name (`adapters/hostres/events.go`); it drops that once hostres puts `lease_id` on the event.
 - **K-100** (low): `roles.InstallSkills` with an empty destination targets the working directory (`roles/skills.go`); production always passes an absolute path.
 - **K-88** (low): `podman.Runtime.Close` treats any inspect failure as an absent container, and a container vanishing between `ps` and `inspect` aborts the startup sweep.
-- **K-2** (minor): nothing creates the first scheduled `run_maintenance`, so scheduled GC and backups never start. Removed with the in-engine scheduler (Next 6).
-- **K-10, K-11, K-13** (rollback machinery, removed in Next 6): a live broker database restore can stall reconciliation in `starting`, reset history needlessly, or leave one lease until its session TTL. Stop Faro before restoring its broker.
+- **K-2** (minor): nothing creates the first scheduled `run_maintenance`, so scheduled GC and backups never start. Removed with the in-engine scheduler (Next: Deletions).
+- **K-10, K-11, K-13** (rollback machinery, removed by Next: Deletions): a live broker database restore can stall reconciliation in `starting`, reset history needlessly, or leave one lease until its session TTL. Stop Faro before restoring its broker.
 - **K-12** (minor): comments in `db/migrations/0001_init.sql` cite retired ids; its bytes feed the schema fingerprint (INV-23), so they change only with a real schema change.
 - **K-14** (minor, tooling): doccheck misses a split reference under three-digit numbered lists and rejects literal Markdown link delimiters in prose.
 - **K-16** (minor, tests): L-8 ordering checks assert before Faro applies the reply (`acceptance/step7/slots_paths_linux_test.go`).
@@ -52,7 +52,7 @@ Closed as won't fix:
 - K-77 (pin cleanup worded as guaranteed): closed; the docs now say best effort.
 - K-80 (preflight accepts a WAL changed by a foreign writer): outside the single-user threat model.
 - K-84 (a foreign writer changes the database between preflight and open): outside the single-user threat model.
-- K-85 (preflight copies the whole database): outside the single-user threat model; the copy goes with Next 6.
+- K-85 (preflight copies the whole database): outside the single-user threat model; the copy goes with Next: Deletions.
 
 ## Not verified
 `make check` runs the daemon with temporary SQLite databases and Git repositories, fake D-Bus, Podman and process ports, and on Linux a private slots broker built from the pinned module. It runs without `realproc`.
@@ -71,6 +71,6 @@ Pilot evidence (2026-12-02, Faro v0.2.0, hostres v0.10.0): task `01a23482-7a4d-7
 | Maintenance, health and alerts | R-4, R-5, R-7; a backup restored with integrity and event-count checks | ops |
 | Read API and CLI over many real runs | the 7 reads and the CLI on a populated database; R-1 | ops |
 | Integrated kill matrix | P-2: every scenario rerun on the host | kill matrix |
-| Ф3 exit and the read-only UI (not built) | three real research tasks through delivery, one with a daemon restart, shown in the UI | after Next 6 |
+| Ф3 exit and the read-only UI (not built) | three real research tasks through delivery, one with a daemon restart, shown in the UI | after Next: Deletions |
 | Decision-gate deadline overflow (checked addition, no test) | a decision-gate case in `acceptance/step3/review0007_test.go` | acceptance author |
 | Skills symlink in each CLI | each CLI started at the root lists `.agents/skills` | unassigned |

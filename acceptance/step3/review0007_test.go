@@ -6,7 +6,9 @@ package step3_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -676,23 +678,37 @@ func TestRule5GateEdgeNeedsItsContext(t *testing.T) {
 	}
 }
 
-// TestRule5ContentHashIsJCS — R3-13: the declaration hash is SHA-256 over RFC 8785 (JCS). Known answers computed
-// independently (sorted members, no whitespace, ES6 numbers): research.json as committed, and with version 1000000,
-// spelled 1000000 or 1000000.0 (JCS serialises both as 1000000).
+// TestRule5ContentHashIsJCS — R3-13: the declaration hash is SHA-256 over RFC 8785 (JCS). The known answer is
+// computed independently: for a document of strings and integer literals, encoding/json with sorted members and no
+// HTML escaping writes the JCS form. With version 1000000 spelled 1000000.0 or 1e6 JCS still writes 1000000.
 func TestRule5ContentHashIsJCS(t *testing.T) {
-	const (
-		researchJCS = "acedd0cf9ca9ce42b9f926ce03c3b61b803349cb3b69fea21f4a0d737d468d79"
-		millionJCS  = "a60432df655f7b4c9093f1e282be81907ad63c6f3981e0ee12027f986860d653"
-	)
-	if got := loadResearch(t).Ref.SHA256; got != researchJCS {
-		t.Errorf("research.json sha256 %s, want %s (RFC 8785)", got, researchJCS)
+	jcs := func(src []byte) contract.SHA256 {
+		t.Helper()
+		dec := json.NewDecoder(bytes.NewReader(src))
+		dec.UseNumber()
+		var doc any
+		if err := dec.Decode(&doc); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		enc := json.NewEncoder(&out)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(doc); err != nil {
+			t.Fatal(err)
+		}
+		return contract.SHA256(fmt.Sprintf("%x", sha256.Sum256(bytes.TrimSuffix(out.Bytes(), []byte("\n")))))
 	}
 	src := researchBytes(t)
-	if !bytes.Contains(src, []byte(`"version": 1,`)) {
+	if got, want := loadResearch(t).Ref.SHA256, jcs(src); got != want {
+		t.Errorf("research.json sha256 %s, want %s (RFC 8785)", got, want)
+	}
+	version := []byte(fmt.Sprintf(`"version": %d,`, loadResearch(t).Ref.Version))
+	if !bytes.Contains(src, version) {
 		t.Fatal("research.json changed layout; update the test")
 	}
+	millionJCS := jcs(bytes.Replace(src, version, []byte(`"version": 1000000,`), 1))
 	for _, spelling := range []string{"1000000", "1000000.0", "1e6", "1000000.000"} {
-		b := bytes.Replace(src, []byte(`"version": 1,`), []byte(`"version": `+spelling+`,`), 1)
+		b := bytes.Replace(src, version, []byte(`"version": `+spelling+`,`), 1)
 		decls, err := worktype.Load(map[string][]byte{"research.json": b})
 		if err != nil {
 			t.Fatalf("version %s: %v", spelling, err)

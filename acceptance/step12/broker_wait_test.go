@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/api"
 	"github.com/Shiftuia/faro/contract"
 )
@@ -56,7 +57,7 @@ func waitsOf(t *testing.T, doc object, key string) []object {
 // the wait itself never depends on it.
 func TestBrokerWaitMatchesReservation(t *testing.T) {
 	cfg := brokerConfig(t, example[contract.Config](t, "config.example"), "fake")
-	f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": file(t, "../../config/work-types/research.json")})
+	f := setupWithDeclarations(t, cfg, shipped.WorkTypes(t))
 	b := brokertest.NewFake("waiting")
 	task, run, ref := waitingRun(t, f, b, "waits-matched")
 	// A stored wait duration must not be mistaken for a live sample.
@@ -114,7 +115,7 @@ func TestBrokerWaitMatchesReservation(t *testing.T) {
 // `broker_unavailable`, which carries no sample.
 func TestBrokerWaitEndsWithTheReservationWait(t *testing.T) {
 	cfg := brokerConfig(t, example[contract.Config](t, "config.example"), "fake")
-	f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": file(t, "../../config/work-types/research.json")})
+	f := setupWithDeclarations(t, cfg, shipped.WorkTypes(t))
 	b := brokertest.NewFake("waiting")
 	task, run, ref := waitingRun(t, f, b, "waits-ending")
 	src := &sampleSource{samples: map[contract.UUID]api.BrokerSample{run: {Run: run, Ref: ref, Wait: map[string]any{"position": 1}}}}
@@ -129,7 +130,7 @@ func TestBrokerWaitEndsWithTheReservationWait(t *testing.T) {
 
 	lost := brokertest.NewFake("held")
 	lost.LoseFirstReply = true
-	f2 := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": file(t, "../../config/work-types/research.json")})
+	f2 := setupWithDeclarations(t, cfg, shipped.WorkTypes(t))
 	e := f2.brokerEngine(at(epoch), lost)
 	task2 := submit(t, f2.writes(e), "waits-unavailable")
 	must(t, e.Schedule(t.Context()))

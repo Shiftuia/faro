@@ -8,15 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
 )
 
 func toml(t *testing.T, skills string) string {
 	t.Helper()
-	workTypes, err := filepath.Abs("../../config/work-types")
-	check(t, err)
-	return configTOML(t, skills, workTypes)
+	return configTOML(t, skills, shipped.WorkTypesDir(t))
 }
 
 func writeTokenFile(t *testing.T, name string) string {
@@ -91,7 +90,7 @@ func TestConfigRejectsGitFetchTimeoutOverflow(t *testing.T) {
 
 func TestConfiguredWorkTypes(t *testing.T) {
 	dir := t.TempDir()
-	decl := string(readFile(t, "../../config/work-types/research.json"))
+	decl := string(shipped.WorkType(t, "research"))
 	// Change the declaration and stage IDs while preserving their built-in kinds, role and output contracts.
 	decl = strings.NewReplacer(`"name": "research"`, `"name": "survey"`, `"research.`, `"survey.`,
 		`"id": "execute"`, `"id": "collect"`, `"entry": "execute"`, `"entry": "collect"`,

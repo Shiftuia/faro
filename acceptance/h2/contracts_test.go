@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 )
@@ -127,7 +128,7 @@ func checkVersionBound(t *testing.T) {
 		path      []string
 		doc       map[string]any
 	}{
-		{"work-type", "faro/work-type.v1", readJSON[map[string]any](t, repoFile(t, "config/work-types/research.json")),
+		{"work-type", "faro/work-type.v1", readJSON[map[string]any](t, shipped.WorkType(t, "research")),
 			[]string{"properties", "version", "maximum"}, nil},
 		{"common", "faro/event.v1", submitted, []string{"$defs", "work_type_ref", "properties", "version", "maximum"}, ref},
 	} {

@@ -143,7 +143,7 @@ func testKilledCapture(t *testing.T, faro string) {
 			if bytes.Equal(a, stdout) && bytes.Equal(b, stderr) {
 				break
 			}
-			time.Sleep(5 * time.Millisecond)
+			time.Sleep(5 * time.Millisecond) //nolint:forbidigo // polls a real process's pipe drain within a real-time limit
 		}
 		must(t, payload.Process.Kill())
 		var exit *exec.ExitError
@@ -177,7 +177,7 @@ func waitForFile(t *testing.T, path string) {
 		if !errors.Is(err, fs.ErrNotExist) || time.Now().After(deadline) {
 			t.Fatalf("waiting for fake CLI synchronization file %s: %v", filepath.Base(path), err)
 		}
-		time.Sleep(5 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond) //nolint:forbidigo // polls a real child process's file within a real-time limit
 	}
 }
 

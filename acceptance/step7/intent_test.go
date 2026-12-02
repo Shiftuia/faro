@@ -23,10 +23,10 @@ func TestSessionsResumeAndRetire(t *testing.T) {
 		opens := b.count("/v1/sessions")
 		beat := "/v1/sessions/" + old + "/heartbeat"
 		base := b.count(beat)
-		time.Sleep(30*time.Second - time.Nanosecond)
+		advance(30*time.Second - time.Nanosecond)
 		b.pump()
 		equal(t, b.count(beat), base)
-		time.Sleep(time.Nanosecond)
+		advance(time.Nanosecond)
 		b.pump()
 		equal(t, b.count(beat), base+1)
 		b.stop()
@@ -144,7 +144,7 @@ func TestUnboundedSubmitReplay(t *testing.T) {
 			// Heartbeats continue to succeed while the submit endpoint is unavailable.
 			b.pump()
 			for range 30 {
-				time.Sleep(time.Second)
+				advance(time.Second)
 				b.pump()
 				if time.Since(outage) < time.Duration(b.cfg.Hostres.AlertAfterS)*time.Second {
 					equal(t, value[int](t, b.peer, "SELECT count(*) FROM alerts WHERE kind='broker_unreachable'"), 0)
@@ -473,7 +473,7 @@ func TestCorruptSessionsFile(t *testing.T) {
 				t.Fatal("startup reported success with corrupt sessions file")
 			}
 		default:
-			time.Sleep(time.Duration(b.ttl) * time.Second)
+			advance(time.Duration(b.ttl) * time.Second)
 			b.pump()
 		}
 		equal(t, b.opens, 0)

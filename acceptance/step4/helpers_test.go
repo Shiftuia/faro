@@ -3,12 +3,12 @@ package step4_test
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"reflect"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/core/ops"
@@ -31,18 +31,7 @@ func at(seconds int) contract.Timestamp {
 	return contract.Timestamp(t.Format("2006-01-02T15:04:05.000000000Z"))
 }
 
-func example[T any](t *testing.T, name string) T {
-	t.Helper()
-	b, err := os.ReadFile("../../contracts/examples/" + name + ".json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var wrapped struct{ Instance T }
-	if err := json.Unmarshal(b, &wrapped); err != nil {
-		t.Fatal(err)
-	}
-	return wrapped.Instance
-}
+func example[T any](t *testing.T, name string) T { return shipped.Instance[T](t, name) }
 
 func snapshot(t *testing.T) queue.Snapshot {
 	t.Helper()
@@ -201,11 +190,7 @@ func setSwitch(t *testing.T, s *queue.Snapshot, in task.Input) {
 
 func researchTask(t *testing.T, s queue.Snapshot, taskID contract.UUID, state contract.TaskState, stage contract.Key) (task.State, task.Env) {
 	t.Helper()
-	b, err := os.ReadFile("../../config/work-types/research.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	decls, err := worktype.Load(map[string][]byte{"research.json": b})
+	decls, err := worktype.Load(shipped.WorkTypes(t))
 	if err != nil {
 		t.Fatal(err)
 	}

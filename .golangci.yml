@@ -6,6 +6,7 @@ linters:
     - depguard
     - errcheck
     - exhaustive
+    - forbidigo
     - govet
     - staticcheck
   settings:
@@ -74,6 +75,12 @@ linters:
               desc: "contract types must not import contract/decode"
     exhaustive:
       default-signifies-exhaustive: false
+    forbidigo:
+      # Tests drive simulated time and wait on committed outcomes. Inside a synctest bubble the package's
+      # advance helper is the one place that moves the virtual clock.
+      forbid:
+        - pattern: ^time\.Sleep$
+          msg: "wait on a committed outcome or advance the injected clock; a real-time bound needs a nolint reason"
     staticcheck:
       checks:
         - all

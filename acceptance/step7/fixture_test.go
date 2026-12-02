@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/dispatch"
 	"github.com/Shiftuia/faro/engine"
@@ -43,12 +44,7 @@ func read(t *testing.T, path string) []byte {
 	must(t, err)
 	return b
 }
-func example[T any](t *testing.T, name string) T {
-	t.Helper()
-	var doc struct{ Instance T }
-	must(t, json.Unmarshal(read(t, "../../contracts/examples/"+name+".json"), &doc))
-	return doc.Instance
-}
+func example[T any](t *testing.T, name string) T { return shipped.Instance[T](t, name) }
 func encode(t *testing.T, v any) string {
 	t.Helper()
 	b, err := json.Marshal(v)
@@ -96,7 +92,7 @@ func setup(t *testing.T, now func() time.Time) *fixture {
 
 func setupWithMigration(t *testing.T, now func() time.Time, migrate func(context.Context, *sql.DB) error) *fixture {
 	t.Helper()
-	return setupWithDeclaration(t, now, migrate, read(t, "../../config/work-types/research.json"))
+	return setupWithDeclaration(t, now, migrate, shipped.WorkType(t, "research"))
 }
 
 func setupWithDeclaration(t *testing.T, now func() time.Time, migrate func(context.Context, *sql.DB) error, raw []byte) *fixture {

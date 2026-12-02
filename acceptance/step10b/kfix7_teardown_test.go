@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/adapters/podman"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
@@ -263,13 +264,7 @@ func TestKfix7ContainerTeardownAndSettlement(t *testing.T) {
 
 func loadResearchDoneBody(t *testing.T) []byte {
 	t.Helper()
-	raw, err := os.ReadFile("../../contracts/examples/result.research.done.json")
-	kfix7Must(t, err)
-	var box struct {
-		Instance json.RawMessage `json:"instance"`
-	}
-	kfix7Must(t, json.Unmarshal(raw, &box))
-	return box.Instance
+	return shipped.Instance[json.RawMessage](t, "result.research.done")
 }
 
 func mustJSON(t *testing.T, v any) []byte {
@@ -281,17 +276,9 @@ func mustJSON(t *testing.T, v any) []byte {
 
 func kfix7AgentJob(t *testing.T, dir string) contract.Job {
 	t.Helper()
-	raw, err := os.ReadFile("../../contracts/examples/command.start-job.json")
-	kfix7Must(t, err)
-	var box struct {
-		Instance struct {
-			Payload struct {
-				Job contract.Job `json:"job"`
-			} `json:"payload"`
-		} `json:"instance"`
-	}
-	kfix7Must(t, json.Unmarshal(raw, &box))
-	job := box.Instance.Payload.Job
+	job := shipped.Instance[struct {
+		Payload contract.CommandPayloadStartJob
+	}](t, "command.start-job").Payload.Job
 	job.Paths.RunDir = contract.AbsPath(filepath.Join(dir, "run"))
 	job.Paths.Workspace = contract.AbsPath(filepath.Join(dir, "workspace"))
 	job.Paths.TempRoot = contract.AbsPath(filepath.Join(dir, "tmp"))

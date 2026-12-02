@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
@@ -59,7 +60,7 @@ func newFixture(t *testing.T) *fixture {
 	for _, dir := range []string{"api", "data", "state", "runs", "workspaces", "tmp", "skills", "types", "inputs", "notes", "account", "backup", "bin"} {
 		must(t, os.Mkdir(filepath.Join(root, dir), 0700))
 	}
-	f.declaration = readFile(t, "../../config/work-types/research.json")
+	f.declaration = shipped.WorkType(t, "research")
 	put(t, filepath.Join(root, "types", "research.json"), f.declaration)
 	f.configureRoles(t)
 	git, err := exec.LookPath("git")
@@ -248,12 +249,7 @@ func execSQL(t *testing.T, db *sql.DB, query string, args ...any) {
 	must(t, err)
 }
 
-func example[T any](t *testing.T, name string) T {
-	t.Helper()
-	var doc struct{ Instance T }
-	must(t, json.Unmarshal(readFile(t, "../../contracts/examples/"+name+".json"), &doc))
-	return doc.Instance
-}
+func example[T any](t *testing.T, name string) T { return shipped.Instance[T](t, name) }
 
 func readFile(t *testing.T, path string) []byte {
 	t.Helper()

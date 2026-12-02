@@ -19,7 +19,7 @@ import (
 )
 
 // AC-6 checks that top-level help works with no daemon or config to read.
-func TestPilotCLIHelpDoesNotStartDaemon(t *testing.T) {
+func TestCLIHelpDoesNotStartDaemon(t *testing.T) {
 	for _, args := range [][]string{nil, {"help"}, {"--help"}} {
 		name := strings.Join(args, " ")
 		if name == "" {
@@ -33,7 +33,7 @@ func TestPilotCLIHelpDoesNotStartDaemon(t *testing.T) {
 
 // AC-6 walks the production command table, including preexisting commands, and
 // compares its entries against the help printed by the shipped binary.
-func TestPilotCLIHelpFromCommandTable(t *testing.T) {
+func TestCLIHelpFromCommandTable(t *testing.T) {
 	table, _, _ := pilotCommandTable(t)
 	if len(table) == 0 {
 		t.Fatal("production dispatch has no enumerable commandTable")
@@ -58,7 +58,7 @@ func TestPilotCLIHelpFromCommandTable(t *testing.T) {
 
 // AC-6 changes the production table in a build overlay. Top-level help and
 // client syntax errors must both reflect the same change through the binary.
-func TestPilotCLIUsageFromCommandTable(t *testing.T) {
+func TestCLIUsageFromCommandTable(t *testing.T) {
 	_, source, synopsis := pilotCommandTable(t)
 	raw, err := os.ReadFile(source)
 	must(t, err)
@@ -167,7 +167,7 @@ func pilotHelp(t *testing.T, args ...string) string {
 
 // AC-6 goes through the Unix socket with both spec sources, then reads the
 // created tasks through the shipped show and list commands.
-func TestPilotCLITaskSubmitFromFileAndStdin(t *testing.T) {
+func TestCLITaskSubmitFromFileAndStdin(t *testing.T) {
 	f := newFixture(t)
 	p := start(t, faroBinary, f)
 	p.awaitUnix(t, f.socket)

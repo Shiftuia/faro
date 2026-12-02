@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/core/graph"
@@ -192,13 +193,9 @@ func schemaEnum(t *testing.T, file string, path ...string) []string {
 	return out
 }
 
-const researchFixture = "../internal/fixtures/research-v1.json"
+func researchBytes(t *testing.T) []byte { return shipped.WorkType(t, "research") }
 
-func researchBytes(t *testing.T) []byte {
-	return readFile(t, researchFixture)
-}
-
-// loadResearch exercises the pinned version 1 declaration through the loader.
+// loadResearch exercises the shipped declaration through the loader.
 func loadResearch(t *testing.T) worktype.Declaration {
 	t.Helper()
 	decls, err := worktype.Load(map[string][]byte{"research.json": researchBytes(t)})

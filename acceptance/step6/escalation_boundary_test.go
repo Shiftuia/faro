@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/api"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
@@ -18,7 +19,7 @@ const escalationReason = "The findings require a follow-up investigation."
 
 func escalationFixture(t *testing.T) *fixture {
 	t.Helper()
-	raw := file(t, "../../config/work-types/research.json")
+	raw := shipped.WorkType(t, "research")
 	var child, parent object
 	must(t, json.Unmarshal(raw, &child))
 	must(t, json.Unmarshal(raw, &parent))

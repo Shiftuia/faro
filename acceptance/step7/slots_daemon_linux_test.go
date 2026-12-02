@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	leases "github.com/Shiftuia/faro/adapters/hostres"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
@@ -233,7 +234,7 @@ func newSlotsHarness(t *testing.T, daemon *slotsDaemon) *slotsHarness {
 	// The worker is modeled by event reports. Use the light profile to keep
 	// real admission assertions independent of multi-GiB agent reservations.
 	var research contract.WorkType
-	must(t, json.Unmarshal(read(t, "../../config/work-types/research.json"), &research))
+	must(t, json.Unmarshal(shipped.WorkType(t, "research"), &research))
 	entry := slices.IndexFunc(research.Stages, func(stage contract.WorkTypeStage) bool { return stage.ID == research.Entry })
 	if entry == -1 {
 		t.Fatal("research fixture is missing its entry stage")

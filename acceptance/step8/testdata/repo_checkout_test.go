@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	faro "github.com/Shiftuia/faro/cmd/faro"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
@@ -23,7 +24,7 @@ func TestDaemonRepoCheckout(t *testing.T) {
 		b := newLab(t, "none")
 		defer b.close()
 		b.cfg.Repos[0] = repo
-		b.pin(map[string][]byte{"research.json": read(t, "../../config/work-types/research.json")})
+		b.pin(shipped.WorkTypes(t))
 		b.e = engine.New(b.db, b.cfg, revision, time.Now, nil)
 		task := b.intakeWithRepos("prepare-pinned-repo", "research.repo", primaryRepo())
 		must(t, b.e.Schedule(t.Context()))

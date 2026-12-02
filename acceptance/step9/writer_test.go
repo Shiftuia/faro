@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
@@ -46,7 +47,6 @@ func newWriterLab(t *testing.T, f fakeCLI, autoDefault bool) *writerLab {
 		return db
 	}
 	cfg := example[contract.Config](t, "config.example")
-	cfg.Roles["dev"] = cfg.Roles["research"]
 	cfg.Broker, cfg.Hostres, cfg.Notify.Discord = contract.ConfigBrokerNone, nil, nil
 	cfg.Server.RunRoot = contract.AbsPath(f.root)
 	cfg.Server.TempRoot = contract.AbsPath(filepath.Join(f.root, "tmp"))
@@ -58,7 +58,7 @@ func newWriterLab(t *testing.T, f fakeCLI, autoDefault bool) *writerLab {
 	must(t, err)
 	must(t, store.MigrateUp(t.Context(), b.db))
 
-	declaration := parseObject(t, read(t, "../internal/fixtures/research-v1.json"))
+	declaration := parseObject(t, shipped.WorkType(t, "research"))
 	declaration["decision_auto_default"] = autoDefault
 	raw := encode(t, declaration)
 	decls, err := worktype.Load(map[string][]byte{"research.json": raw})
@@ -66,7 +66,7 @@ func newWriterLab(t *testing.T, f fakeCLI, autoDefault bool) *writerLab {
 	b.restart()
 	must(t, b.engine.ApplyConfig(t.Context(), writerRevision, []engine.WorkTypeBody{{Ref: decls[0].Ref, JSON: raw}}))
 	spec := example[contract.TaskSpec](t, "task-spec.research")
-	spec.WorkType, spec.Repos = "research.web", []contract.TaskRepo{}
+	spec.WorkType, spec.Repos = "research", []contract.TaskRepo{}
 	got, err := b.engine.CreateTask(t.Context(), cfg.Clients[0].Actor, spec, hash(encode(t, spec)))
 	must(t, err)
 	b.task = got.TaskID

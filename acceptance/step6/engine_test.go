@@ -124,11 +124,11 @@ func TestElapsedRetrySleepsUntilGate(t *testing.T) {
 		if n < 1 || n > 12 {
 			t.Fatalf("idle evaluations at 00:01: %d", n)
 		}
-		time.Sleep(29*time.Minute - time.Nanosecond)
+		advance(29*time.Minute - time.Nanosecond)
 		synctest.Wait()
 		want(t, reads.Load(), n)
 		want(t, scalar[string](t, f.peer, "SELECT state FROM gates WHERE id=?", id(330)), "open")
-		time.Sleep(time.Nanosecond)
+		advance(time.Nanosecond)
 		synctest.Wait()
 		checkGateDefault(t, f)
 		if reads.Load() > 12 {

@@ -134,7 +134,7 @@ func TestSubmittedJobActivatesBeforeStopDispatch(t *testing.T) {
 				if order == "cancel-first" {
 					b.interrupt(j)
 					b.waitInactive(j)
-					time.Sleep(time.Second)
+					advance(time.Second)
 					b.stopping(j, "cancel")
 					want(t, b.commandState(j, "stop_job"), "pending")
 					want(t, b.capacity(j).Capacity.Status, contract.BrokerStatusHeld)

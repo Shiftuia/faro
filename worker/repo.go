@@ -451,17 +451,14 @@ func (w *Worker) pinRepos(ctx context.Context, job contract.Job) (Pins, error) {
 		return nil, errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))
 	}
 	for _, repo := range job.Repos {
-		// A caller without a declared remote for this repo fetches the clone's
-		// own "origin" and never provisions a clone from nothing. The daemon
-		// always supplies a declared remote.
 		remote := w.deps.Repos[repo.RepoID].Remote
-		if remote != "" {
-			if err := w.ensureClone(ctx, repo, remote); err != nil {
-				w.dropPins(ctx, job, pins)
-				return nil, err
-			}
-		} else {
-			remote = "origin"
+		if remote == "" {
+			w.dropPins(ctx, job, pins)
+			return nil, errors.New("worker: repo " + string(repo.RepoID) + " has no declared remote")
+		}
+		if err := w.ensureClone(ctx, repo, remote); err != nil {
+			w.dropPins(ctx, job, pins)
+			return nil, err
 		}
 		ref := pinNamespace + string(job.StageRunID)
 		// The destination must be absent: a ref already there may be symbolic, and a

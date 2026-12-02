@@ -26,7 +26,7 @@ type pilotBrokerEvent map[string]any
 
 // AC-4 and INV-22 use the pinned metrics and SSE wire shapes. A reader separate
 // from the writer checks the cursor, imports and notifications after the last frame.
-func TestPilotBrokerStartsAtHeadAndFiltersEvents(t *testing.T) {
+func TestBrokerStartsAtHeadAndFiltersEvents(t *testing.T) {
 	f := newServeFixture(t)
 	f.enablePilotBrokerNotifications(t)
 	var history []pilotBrokerEvent
@@ -153,7 +153,7 @@ func TestPilotBrokerStartsAtHeadAndFiltersEvents(t *testing.T) {
 // AC-4 exercises the production reconnect after the broker stream drops while
 // Faro holds a lease. The resumed stream only delivers the warning after a
 // separate reader observes the run's committed settlement and Faro restarts.
-func TestPilotBrokerReconnectImportsSettledLease(t *testing.T) {
+func TestBrokerReconnectImportsSettledLease(t *testing.T) {
 	f := newServeFixture(t)
 	f.enablePilotBrokerNotifications(t)
 	initial := make(chan struct{}, 1)

@@ -90,7 +90,7 @@ func TestCancelQueuedReservation(t *testing.T) {
 		b.server.mu.Lock()
 		b.server.initial = "granted"
 		b.server.mu.Unlock()
-		time.Sleep(16 * time.Second)
+		advance(16 * time.Second)
 		b.pump()
 		want(t, b.units.callCounts().starts, 0)
 		b.noPayload(j)

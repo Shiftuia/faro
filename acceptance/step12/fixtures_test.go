@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/store"
 	"github.com/Shiftuia/faro/worktype"
@@ -55,12 +56,7 @@ func file(t *testing.T, path string) []byte {
 	return b
 }
 
-func example[T any](t *testing.T, name string) T {
-	t.Helper()
-	var doc struct{ Instance T }
-	must(t, json.Unmarshal(file(t, "../../contracts/examples/"+name+".json"), &doc))
-	return doc.Instance
-}
+func example[T any](t *testing.T, name string) T { return shipped.Instance[T](t, name) }
 
 func encoded(t *testing.T, v any) string {
 	t.Helper()
@@ -114,7 +110,7 @@ func setup(t *testing.T) *fixture {
 	t.Helper()
 	cfg := withGateActors(t, example[contract.Config](t, "config.example"), []string{"reviewer"}, []string{"reviewer"})
 	return setupWithDeclarations(t, cfg, map[string][]byte{
-		"research.json": file(t, "../../config/work-types/research.json"),
+		"research.json": shipped.WorkType(t, "research"),
 	})
 }
 

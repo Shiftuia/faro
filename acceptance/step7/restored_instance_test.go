@@ -49,7 +49,7 @@ func TestRestoredBrokerAfterCursorRebindAndFaroRestart(t *testing.T) {
 		poll.json(t, http.StatusOK, "lease", b.view(cmd, 50, old, "expired", 3))
 		b.pump()
 		if b.historyGen() == 0 {
-			time.Sleep(time.Second)
+			advance(time.Second)
 			b.pump()
 		}
 		if b.historyGen() == 0 {

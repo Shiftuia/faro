@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 )
 
@@ -136,12 +137,7 @@ func fixture(t *testing.T, name string) []byte {
 	return read(t, filepath.Join("..", "..", "testdata", "claude", name+".stdout.jsonl"))
 }
 
-func example[T any](t *testing.T, name string) T {
-	t.Helper()
-	var e struct{ Instance T }
-	must(t, json.Unmarshal(read(t, filepath.Join("..", "..", "contracts", "examples", name+".json")), &e))
-	return e.Instance
-}
+func example[T any](t *testing.T, name string) T { return shipped.Instance[T](t, name) }
 
 func read(t *testing.T, path string) []byte {
 	t.Helper()

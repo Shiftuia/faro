@@ -1,0 +1,93 @@
+// Package shipped builds acceptance fixtures from what the repository ships: the work-type declarations under
+// config/work-types and the documents under contracts/examples. A data change is then made once, in the shipped file.
+package shipped
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/worker"
+)
+
+// Root is the module root, found from the test's working directory.
+func Root(t testing.TB) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		} else if !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("no go.mod above the test's working directory")
+		}
+		dir = parent
+	}
+}
+
+// Read returns a shipped file by its path from the module root.
+func Read(t testing.TB, path string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(Root(t), filepath.FromSlash(path)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// Instance decodes the instance of the example contracts/examples/<name>.json.
+func Instance[T any](t testing.TB, name string) T {
+	t.Helper()
+	var doc struct{ Instance T }
+	if err := json.Unmarshal(Read(t, "contracts/examples/"+name+".json"), &doc); err != nil {
+		t.Fatalf("example %s: %v", name, err)
+	}
+	return doc.Instance
+}
+
+// WorkTypesDir is the absolute path of the shipped work-type declarations.
+func WorkTypesDir(t testing.TB) string {
+	t.Helper()
+	return filepath.Join(Root(t), "config", "work-types")
+}
+
+// WorkType is the shipped declaration config/work-types/<name>.json.
+func WorkType(t testing.TB, name string) []byte {
+	t.Helper()
+	return Read(t, "config/work-types/"+name+".json")
+}
+
+// WorkTypes are every shipped declaration, keyed by file name as the loader takes them.
+func WorkTypes(t testing.TB) map[string][]byte {
+	t.Helper()
+	entries, err := os.ReadDir(WorkTypesDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := make(map[string][]byte, len(entries))
+	for _, entry := range entries {
+		if name, ok := strings.CutSuffix(entry.Name(), ".json"); ok && entry.Type().IsRegular() {
+			files[entry.Name()] = WorkType(t, name)
+		}
+	}
+	return files
+}
+
+// Remotes hands a worker each configured repo's declared remote, as the daemon does (ADR 0031).
+func Remotes(cfg contract.Config) map[contract.Key]worker.RepoRemote {
+	remotes := make(map[contract.Key]worker.RepoRemote, len(cfg.Repos))
+	for _, repo := range cfg.Repos {
+		remotes[repo.ID] = worker.RepoRemote{ClonePath: repo.Path, Remote: repo.Remote}
+	}
+	return remotes
+}

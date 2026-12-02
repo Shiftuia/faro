@@ -2,14 +2,13 @@ package step10b_test
 
 import (
 	"bytes"
-	"encoding/json"
 	"math"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/config"
 )
 
@@ -19,23 +18,12 @@ import (
 func TestKfix7ConfigRejectsSystemdTimeoutOverflow(t *testing.T) {
 	maxSec := math.MaxInt64 / int64(time.Second)
 
-	typesDir := filepath.Join(t.TempDir(), "types")
-	researchBytes, err := os.ReadFile("../../config/work-types/research.json")
-	kfix7Must(t, err)
-	kfix7Write(t, filepath.Join(typesDir, "research.json"), researchBytes)
-
 	tokenFile := filepath.Join(t.TempDir(), "account.token")
 	kfix7Write(t, tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN=kfix7-fixture-token\n"))
 
 	encodeConfig := func(systemdS int64) []byte {
-		raw, err := os.ReadFile("../../contracts/examples/config.example.json")
-		kfix7Must(t, err)
-		var box struct {
-			Instance map[string]any `json:"instance"`
-		}
-		kfix7Must(t, json.Unmarshal(raw, &box))
-		cfg := box.Instance
-		cfg["work_types_dir"] = typesDir
+		cfg := shipped.Instance[map[string]any](t, "config.example")
+		cfg["work_types_dir"] = shipped.WorkTypesDir(t)
 		cfg["routing"].(map[string]any)["accounts"].([]any)[0].(map[string]any)["token_file"] = tokenFile
 		timeouts := cfg["timeouts"].(map[string]any)
 		timeouts["systemd_s"] = systemdS

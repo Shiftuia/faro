@@ -25,7 +25,7 @@ import (
 
 // AC-1 exercises isolated Git over the production worker and a simulated HTTPS
 // transport. The command invoked by Git's credential subsystem is the canary.
-func TestPilotGitCredentialHelperOnlyForRemoteAccess(t *testing.T) {
+func TestGitCredentialHelperOnlyForRemoteAccess(t *testing.T) {
 	const remote = "https://github.com/Shiftuia/faro-pilot-fixture.git"
 	f := newServeFixture(t)
 	f.changePilotConfig(t, func(cfg map[string]any) {
@@ -119,7 +119,7 @@ exec "$real" -c "url.file://$root/remote.insteadOf=$remote" "$@"
 }
 
 // AC-1 distinguishes the declared remote from an origin that fetches a different commit.
-func TestPilotGitFetchUsesConfiguredRemote(t *testing.T) {
+func TestGitFetchUsesConfiguredRemote(t *testing.T) {
 	f := newServeFixture(t)
 	repo := f.path("repo")
 	round2Write(t, f.path("repo/fixture.txt"), []byte("Unrelated origin evidence.\n"))
@@ -135,7 +135,7 @@ func TestPilotGitFetchUsesConfiguredRemote(t *testing.T) {
 }
 
 // AC-2 exercises a configured path with no clone at daemon startup.
-func TestPilotGitCreatesMissingClone(t *testing.T) {
+func TestGitCreatesMissingClone(t *testing.T) {
 	f := newServeFixture(t)
 	round2Must(t, os.Rename(f.path("repo"), f.path("prior-clone")))
 	client, _ := startPilotResearch(t, f, nil)
@@ -148,7 +148,7 @@ func TestPilotGitCreatesMissingClone(t *testing.T) {
 
 // AC-2 gives first provisioning the same remote budget and failure
 // classification as a fetch, with the local Git budget distinct in each case.
-func TestPilotGitCloneUsesFetchDeadline(t *testing.T) {
+func TestGitCloneUsesFetchDeadline(t *testing.T) {
 	t.Run("slow-clone-succeeds-past-local-budget", func(t *testing.T) {
 		f := pilotSlowGit(t, "clone", 1, 10)
 		client, _ := startPilotResearch(t, f, nil)
@@ -242,7 +242,7 @@ exec %q "$@"
 
 // AC-3 inspects the shipped launcher's argv on the private user manager bus.
 // The unit manager does not share the daemon's PATH.
-func TestPilotSystemdExecStartUsesAbsolutePaths(t *testing.T) {
+func TestSystemdExecStartUsesAbsolutePaths(t *testing.T) {
 	for _, source := range []string{"daemon-PATH", "configured-override"} {
 		t.Run(source, func(t *testing.T) {
 			pilotCheckExecStart(t, source == "configured-override")
@@ -299,7 +299,7 @@ func pilotCheckExecStart(t *testing.T, configured bool) {
 }
 
 // AC-3 checks startup refusal before Faro opens its database or API listener.
-func TestPilotServeRejectsUnusableHostresExecutable(t *testing.T) {
+func TestServeRejectsUnusableHostresExecutable(t *testing.T) {
 	bin := buildRound2Faro(t, round2ShortDir(t))
 	for _, tc := range []string{"missing-on-PATH", "relative-override", "missing-override", "nonexecutable-override", "directory-override"} {
 		t.Run(tc, func(t *testing.T) {
@@ -345,7 +345,7 @@ func TestPilotServeRejectsUnusableHostresExecutable(t *testing.T) {
 
 // AC-5 uses actual same-UID credentials, an empty bearer-client list and a gate
 // whose allowed actor list contains only the configured owner.
-func TestPilotOwnerAnswersGateViaUnix(t *testing.T) {
+func TestOwnerAnswersGateViaUnix(t *testing.T) {
 	f := newServeFixture(t)
 	f.changePilotConfig(t, func(cfg map[string]any) {
 		cfg["clients"] = []any{}
@@ -370,7 +370,7 @@ func TestPilotOwnerAnswersGateViaUnix(t *testing.T) {
 }
 
 // AC-6 sends a gate answer through the shipped CLI and the real Unix socket.
-func TestPilotCLIGateAnswer(t *testing.T) {
+func TestCLIGateAnswer(t *testing.T) {
 	f := newServeFixture(t)
 	f.changePilotConfig(t, func(cfg map[string]any) {
 		cfg["owner"] = map[string]any{"actor": "dima"}

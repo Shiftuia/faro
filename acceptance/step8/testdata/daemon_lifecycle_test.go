@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	faro "github.com/Shiftuia/faro/cmd/faro"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
@@ -282,7 +283,7 @@ func TestDaemonCompositionRestartsAfterSIGTERM(t *testing.T) {
 func daemonLab(t *testing.T) (*lab, *restartSystemd, func(), contract.UUID) {
 	t.Helper()
 	b := newLab(t, "hostres")
-	b.pin(map[string][]byte{"research.json": read(t, "../../acceptance/internal/fixtures/research-v1.json")})
+	b.pin(shipped.WorkTypes(t))
 	b.e = engine.New(b.db, b.cfg, revision, time.Now, nil)
 	task := b.intake("production-daemon-entry")
 	systemd := &restartSystemd{unitFake: b.units}

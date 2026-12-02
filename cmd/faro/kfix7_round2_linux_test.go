@@ -514,9 +514,9 @@ func checkExitJSON(t *testing.T, runDir, phase string, teardownFailed bool) {
 	}
 	round2Must(t, err)
 	var exit struct {
-		Interrupted bool                                      `json:"interrupted"`
+		Interrupted bool                                       `json:"interrupted"`
 		Failure     *contract.EventPayloadStageRunEndedFailure `json:"failure"`
-		Invocations []contract.Invocation                     `json:"invocations"`
+		Invocations []contract.Invocation                      `json:"invocations"`
 	}
 	round2Must(t, json.Unmarshal(raw, &exit))
 	if exit.Failure != nil {
@@ -568,8 +568,8 @@ func fetchTaskDetail(t *testing.T, client *http.Client, taskID contract.UUID) co
 // INV-3
 func TestKfix7Round2SystemdHandshakeNoResourceLeak(t *testing.T) {
 	for _, mode := range []struct {
-		name           string
-		completeSASL   bool
+		name         string
+		completeSASL bool
 	}{
 		{name: "wedged-during-auth", completeSASL: false},
 		{name: "wedged-during-hello", completeSASL: true},
@@ -722,10 +722,10 @@ func waitForWedgedDrain(bus *wedgedHandshakeBus, wantClosed int64, limit time.Du
 	deadline := time.Now().Add(limit)
 	for time.Now().Before(deadline) {
 		if bus.closed.Load() >= wantClosed {
-			time.Sleep(25 * time.Millisecond)
+			time.Sleep(25 * time.Millisecond) //nolint:forbidigo // real goroutines and FDs need real time to exit
 			return
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(15 * time.Millisecond) //nolint:forbidigo // polls a real socket peer within a real-time limit
 	}
 }
 

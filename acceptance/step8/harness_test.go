@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	host "github.com/Shiftuia/faro/adapters/hostres"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
@@ -80,10 +81,7 @@ func parse[T any](t *testing.T, raw []byte) T {
 	return v
 }
 
-func example[T any](t *testing.T, name string) T {
-	t.Helper()
-	return parse[struct{ Instance T }](t, read(t, "../../contracts/examples/"+name+".json")).Instance
-}
+func example[T any](t *testing.T, name string) T { return shipped.Instance[T](t, name) }
 
 func hash(raw []byte) contract.SHA256 {
 	return contract.SHA256(fmt.Sprintf("%x", sha256.Sum256(raw)))
@@ -150,10 +148,10 @@ func scenarioWithEscalation(t *testing.T, fn func(*lab)) {
 	synctest.Test(t, func(t *testing.T) {
 		b := newLab(t, "none")
 		defer b.close()
-		role := b.cfg.Roles["dev"]
+		role := b.cfg.Roles["research"]
 		role.WorkTypes = append(role.WorkTypes, "follow-up")
-		b.cfg.Roles["dev"] = role
-		raw := read(t, "../../acceptance/internal/fixtures/research-v1.json")
+		b.cfg.Roles["research"] = role
+		raw := shipped.WorkType(t, "research")
 		parent := parse[object](t, raw)
 		child := parse[object](t, raw)
 		child["name"] = "follow-up"
@@ -197,7 +195,6 @@ func newLab(t *testing.T, mode string) *lab {
 		return db
 	}
 	cfg := example[contract.Config](t, "config.example")
-	cfg.Roles["dev"] = cfg.Roles["research"]
 	cfg.Broker = contract.ConfigBroker(mode)
 	cfg.Notify.Discord = nil
 	cfg.Server.RunRoot = contract.AbsPath(dir)
@@ -300,7 +297,7 @@ func setFixtureCheckout(deps *worker.Dependencies, checkout func(context.Context
 func (b *lab) bootWithWorker(deps worker.Dependencies) {
 	b.t.Helper()
 	if _, err := os.Stat(string(b.cfg.WorkTypesDir)); errors.Is(err, os.ErrNotExist) {
-		b.pin(map[string][]byte{"research.json": read(b.t, "../../acceptance/internal/fixtures/research-v1.json")})
+		b.pin(shipped.WorkTypes(b.t))
 	}
 	b.run, b.halt = context.WithCancel(b.t.Context())
 	b.startedSeen = make(chan contract.EventRecord, 8)
@@ -327,6 +324,7 @@ func (b *lab) bootWithWorker(deps worker.Dependencies) {
 		return roleText, stageText, nil
 	}
 	deps.Now, deps.Revision, deps.Executable = time.Now, revision, "faro"
+	deps.Repos = shipped.Remotes(b.cfg)
 	w := worker.New(deps)
 	b.worker = w
 	if startup, ok := any(w).(interface{ Startup(context.Context) error }); ok {
@@ -400,6 +398,11 @@ func (l *launchBarrier) Launch(ctx context.Context, run broker.Run, argv []strin
 
 func (b *lab) pump() { synctest.Wait() }
 
+// advance moves the synctest bubble's virtual clock.
+func advance(d time.Duration) {
+	time.Sleep(d) //nolint:forbidigo // the bubble's clock: no real time passes
+}
+
 func (b *lab) until(what string, predicate func() bool) {
 	b.t.Helper()
 	for range 241 {
@@ -407,14 +410,14 @@ func (b *lab) until(what string, predicate func() bool) {
 		if predicate() {
 			return
 		}
-		time.Sleep(time.Second)
+		advance(time.Second)
 	}
 	b.t.Fatal("timed out waiting for " + what)
 }
 
 func (b *lab) intake(key string) contract.UUID {
 	b.t.Helper()
-	return b.intakeWithRepos(key, "research.web", []contract.TaskRepo{})
+	return b.intakeWithRepos(key, "research", []contract.TaskRepo{})
 }
 
 func (b *lab) intakeWithRepos(key string, workType contract.Key, repos []contract.TaskRepo) contract.UUID {

@@ -140,7 +140,7 @@ func TestHistoryRollbackLosesEveryLease(t *testing.T) {
 				post = b.next(submit)
 				b.checkSubmit(post, retry, fresh, nextSecret)
 
-				time.Sleep(8 * time.Second) // Span heartbeat and watcher turns.
+				advance(8 * time.Second) // Span heartbeat and watcher turns.
 				b.pump()
 				b.checkNoAbandonedRequests(affected, retired, retiredSecret)
 				equal(t, b.historyGen(), 1)

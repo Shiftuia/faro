@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 )
@@ -30,7 +31,7 @@ func TestGateActorsFromConfig(t *testing.T) {
 		t.Run(tc.kind, func(t *testing.T) {
 			cfg := brokerConfig(t, example[contract.Config](t, "config.example"), "none")
 			cfg = withGateActors(t, cfg, []string{decider}, []string{responder})
-			f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": file(t, "../../config/work-types/research.json")})
+			f := setupWithDeclarations(t, cfg, shipped.WorkTypes(t))
 			for i, actor := range []string{decider, responder} {
 				client := f.cfg.Clients[0]
 				client.Name = contract.Key([]string{"decider", "responder"}[i])

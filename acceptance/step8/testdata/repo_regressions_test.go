@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	faro "github.com/Shiftuia/faro/cmd/faro"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
@@ -230,7 +231,7 @@ func TestDaemonReconcilesLeftoverPins(t *testing.T) {
 func seedRepoDaemon(b *lab, repo contract.ConfigReposElem, key string) contract.UUID {
 	b.t.Helper()
 	b.cfg.Repos[0] = repo
-	b.pin(map[string][]byte{"research.json": read(b.t, "../../config/work-types/research.json")})
+	b.pin(shipped.WorkTypes(b.t))
 	b.e = engine.New(b.db, b.cfg, revision, time.Now, nil)
 	return b.intakeWithRepos(key, "research.repo", primaryRepo())
 }

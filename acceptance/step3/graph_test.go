@@ -75,13 +75,13 @@ func TestInterruptibleFollowsTheSchema(t *testing.T) {
 // accepts what Load accepts.
 func TestLoader(t *testing.T) {
 	d := loadResearch(t)
-	if d.Ref.Name != "research" || d.Ref.Version != 1 || d.Decl.Name != "research" || d.Decl.Entry != "execute" {
+	want := decodeAs[contract.WorkType](t, "faro/work-type.v1", researchBytes(t))
+	if d.Ref.Name != "research" || d.Ref.Version != want.Version || d.Decl.Name != "research" || d.Decl.Entry != "execute" {
 		t.Fatalf("ref %+v, decl %s/%s", d.Ref, d.Decl.Name, d.Decl.Entry)
 	}
 	if !isLowerHex(string(d.Ref.SHA256), 64) {
 		t.Fatalf("sha256 %q is not 64 lowercase hex", d.Ref.SHA256)
 	}
-	want := decodeAs[contract.WorkType](t, "faro/work-type.v1", researchBytes(t))
 	if !jsonEqual(t, d.Decl, want) {
 		t.Fatal("Decl differs from the strictly decoded file")
 	}
@@ -148,11 +148,12 @@ func TestLoaderRef(t *testing.T) {
 	if load(compact) != base || load(indented) != base {
 		t.Fatal("whitespace or member order changed the declaration sha256 (FR-12: a content hash)")
 	}
-	d["version"] = 2
-	if v2 := load(mustJSON(t, d)); v2 == base {
+	version := d["version"]
+	d["version"] = version.(float64) + 1
+	if next := load(mustJSON(t, d)); next == base {
 		t.Fatal("a new version has the same sha256")
 	}
-	d["version"] = 1
+	d["version"] = version
 	d["summary"] = "Another summary."
 	if load(mustJSON(t, d)) == base {
 		t.Fatal("a changed summary has the same sha256")
@@ -205,7 +206,7 @@ func TestLoaderRejects(t *testing.T) {
 			d["terminal_outcomes"] = []any{"delivered", "cancelled"}
 		},
 		"alias names a null workspace slot": func(d map[string]any) {
-			d["workspace"].(map[string]any)["zero"] = nil
+			d["workspace"].(map[string]any)["one"] = nil
 		},
 		"unreachable stage": func(d map[string]any) {
 			extra := deepCopyJSON(stageAt(d, 1)).(map[string]any)

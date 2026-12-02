@@ -204,6 +204,8 @@ func runDaemonOverlay(t *testing.T, root, dir, testName string, extraFiles ...st
 	add("step8_fake_broker_test.go", bytes.Replace(fake, []byte("package brokertest"), []byte("package main_test"), 1))
 	metrics := read(t, "../internal/brokertest/metrics.go")
 	add("step8_metrics_broker_test.go", bytes.Replace(metrics, []byte("package brokertest"), []byte("package main_test"), 1))
+	builder := read(t, "../internal/shipped/shipped.go")
+	add("step8_shipped_test.go", bytes.Replace(builder, []byte("package shipped"), []byte("package main_test"), 1))
 	files := []string{
 		"cancel_test.go", "commits_test.go", "harness_test.go",
 		"hostres_test.go", "lifecycle_test.go", "recovery_test.go", "systemd_test.go",
@@ -214,6 +216,8 @@ func runDaemonOverlay(t *testing.T, root, dir, testName string, extraFiles ...st
 		raw := bytes.Replace(read(t, file), []byte("package step8_test"), []byte("package main_test"), 1)
 		raw = bytes.Replace(raw, []byte("\n\t\""+faroImport+"acceptance/internal/brokertest\""), nil, 1)
 		raw = bytes.ReplaceAll(raw, []byte("brokertest."), nil)
+		raw = bytes.Replace(raw, []byte("\n\t\""+faroImport+"acceptance/internal/shipped\""), nil, 1)
+		raw = bytes.ReplaceAll(raw, []byte("shipped."), nil)
 		raw = bytes.ReplaceAll(raw, []byte("../step7/testdata/"), []byte("../../acceptance/step7/testdata/"))
 		add(name, raw)
 	}

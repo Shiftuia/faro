@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/roles"
@@ -504,13 +505,7 @@ func TestKfix7PrepareRefusesCheckoutSkillSymlink(t *testing.T) {
 
 func loadStartCommand(t *testing.T, root, taskRepo, pin string) contract.CommandRecord {
 	t.Helper()
-	raw, err := os.ReadFile("../../contracts/examples/command.start-job.json")
-	kfix7Must(t, err)
-	var box struct {
-		Instance contract.CommandRecord `json:"instance"`
-	}
-	kfix7Must(t, json.Unmarshal(raw, &box))
-	cmd := box.Instance
+	cmd := shipped.Instance[contract.CommandRecord](t, "command.start-job")
 	var payload contract.CommandPayloadStartJob
 	pb, err := json.Marshal(cmd.Payload)
 	kfix7Must(t, err)

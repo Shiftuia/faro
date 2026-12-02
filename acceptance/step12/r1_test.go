@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
 )
@@ -35,7 +36,7 @@ func TestR1CancelDuringLimitBackoff(t *testing.T) {
 func exerciseLimitBackoff(t *testing.T, cancelRetry bool) {
 	t.Helper()
 	cfg := brokerConfig(t, example[contract.Config](t, "config.example"), "fake")
-	f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": file(t, "../../config/work-types/research.json")})
+	f := setupWithDeclarations(t, cfg, shipped.WorkTypes(t))
 	now := instant(epoch)
 	clock := func() time.Time { return now }
 	e := f.brokerEngine(clock, brokertest.NewFake("held"))

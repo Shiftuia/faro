@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
@@ -58,7 +59,7 @@ func TestConfiguredBrokerRunsLifecycle(t *testing.T) {
 	for _, selection := range []string{"none", "fake"} {
 		t.Run(selection, func(t *testing.T) {
 			cfg := loadBrokerSelection(t, selection)
-			f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": file(t, "../../config/work-types/research.json")})
+			f := setupWithDeclarations(t, cfg, shipped.WorkTypes(t))
 			synctest.Test(t, func(t *testing.T) {
 				start := time.Now()
 				clock := func() time.Time { return instant(epoch).Add(time.Since(start)) }
@@ -72,7 +73,7 @@ func TestConfiguredBrokerRunsLifecycle(t *testing.T) {
 				task := contract.UUID(request(t, h, "/v1/tasks", token, intake(t, "configured-broker"), 201, "")["task_id"].(string))
 				await := func(desc string, ready func() bool) {
 					t.Helper()
-					for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
+					for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); advance(time.Second) {
 						synctest.Wait()
 						select {
 						case err := <-done:
@@ -119,7 +120,7 @@ func TestConfiguredBrokerRunsLifecycle(t *testing.T) {
 				startReport.Payload["session_id"] = session
 				must(t, e.Submit(t.Context(), startReport))
 				want(t, scalar[string](t, f.peer, "SELECT state FROM stage_runs WHERE id=?", run), "running")
-				time.Sleep(time.Minute)
+				advance(time.Minute)
 				end := endedReport(t, task, run, cmd, session, "done")
 				end.Ts = contract.Timestamp(clock().Format(time.RFC3339Nano))
 				invocation := end.Payload["invocations"].([]any)[0].(object)

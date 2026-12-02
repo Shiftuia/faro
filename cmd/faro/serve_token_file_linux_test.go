@@ -34,7 +34,7 @@ import (
 //   poisoned host env var) and never leaks into argv, create args, systemd env, logs, run dir, events or API;
 // - the native transcript is collected from `<run dir>/cli/projects/<mangled workspace>/<session>.jsonl`.
 // INV-3
-func TestPilotPrepProductionServeSymlinkRepoAndToken(t *testing.T) {
+func TestProductionServeSymlinkRepoAndToken(t *testing.T) {
 	const (
 		canaryToken     = "pilot-prep-canary-oauth-7f3c91a2"
 		poisonHostToken = "poisoned-host-oauth-must-not-win"
@@ -380,7 +380,7 @@ func checkNoSecretLeak(
 // Shipped `faro serve` refuses bad account token files at config load before
 // binding sockets or touching the database, and never echoes secret bytes.
 // INV-3
-func TestPilotPrepServeRefusesBadTokenFile(t *testing.T) {
+func TestServeRefusesBadTokenFile(t *testing.T) {
 	const leakCanary = "serve-bad-token-canary-9a4e21b0"
 	cases := []struct {
 		name  string

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/api"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
@@ -351,7 +352,7 @@ func TestGateAndSwitchReplayIdentity(t *testing.T) {
 }
 
 func TestDeclarationIntakeRules(t *testing.T) {
-	raw := file(t, "../../config/work-types/research.json")
+	raw := shipped.WorkType(t, "research")
 	var d contract.WorkType
 	must(t, json.Unmarshal(raw, &d))
 	d.Name = "restricted"
@@ -394,10 +395,13 @@ func TestDeclarationIntakeRules(t *testing.T) {
 
 func TestWebAliasHashesCallerRequest(t *testing.T) {
 	cfg := withGateActors(t, example[contract.Config](t, "config.example"), []string{"reviewer"}, []string{"reviewer"})
-	cfg.Roles["dev"] = cfg.Roles["research"]
-	f := setupWithDeclarations(t, cfg, map[string][]byte{
-		"research.json": file(t, "../internal/fixtures/research-v1.json"),
-	})
+	var d contract.WorkType
+	must(t, json.Unmarshal(shipped.WorkType(t, "research"), &d))
+	d.Intake.OptionsAllowed = []contract.OptionAllowed{"web"}
+	d.Intake.Aliases = append(d.Intake.Aliases,
+		contract.WorkTypeIntakeAliasesElem{Name: "research.web", Repos: "zero", ImpliesOptions: []contract.OptionAllowed{"web"}})
+	d.Stages[0].TaskMayAdd = []contract.OptionAllowed{"web"}
+	f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": []byte(encoded(t, d))})
 	e := f.engine(epoch, nil)
 	h := f.handler(e)
 	s := intake(t, "implicit-web")

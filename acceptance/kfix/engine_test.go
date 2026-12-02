@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/api"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
@@ -43,10 +44,7 @@ func scalar[T any](t *testing.T, db *sql.DB, q string, args ...any) T {
 	return v
 }
 
-func example[T any](t *testing.T, name string) T {
-	t.Helper()
-	return readJSON[T](t, instance(t, name))
-}
+func example[T any](t *testing.T, name string) T { return shipped.Instance[T](t, name) }
 
 func pool(t *testing.T, path string) *sql.DB {
 	t.Helper()
@@ -70,7 +68,7 @@ func newEngineFixture(t *testing.T) *engineFixture {
 	must(t, store.MigrateUp(t.Context(), f.db))
 	f.cfg.WorkTypesDir = contract.AbsPath(filepath.Join(t.TempDir(), "declarations"))
 	must(t, os.Mkdir(string(f.cfg.WorkTypesDir), 0o700))
-	files := map[string][]byte{"research.json": repoFile(t, "config/work-types/research.json")}
+	files := shipped.WorkTypes(t)
 	for name, raw := range files {
 		must(t, os.WriteFile(filepath.Join(string(f.cfg.WorkTypesDir), name), raw, 0o600))
 	}

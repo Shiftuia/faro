@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 )
 
 type liveFixture struct {
@@ -136,7 +138,7 @@ func (f *liveFixture) prepareRepos(t *testing.T, denied []string, mode, port str
 func (f *liveFixture) prepareDeclaration(t *testing.T) {
 	t.Helper()
 	var decl map[string]any
-	must(t, json.Unmarshal(read(t, researchFile), &decl))
+	must(t, json.Unmarshal(shipped.WorkType(t, "research"), &decl))
 	stages := decl["stages"].([]any)
 	stages[0].(map[string]any)["resource_profile"] = "light"
 	writeJSON(t, filepath.Join(f.root, "types", "research.json"), decl)

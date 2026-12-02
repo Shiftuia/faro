@@ -39,7 +39,7 @@ func TestRecoveryFencesStoredGrant(t *testing.T) {
 				b.finished(original, "granted")
 				b.stop()
 
-				time.Sleep(301 * time.Second)
+				advance(301 * time.Second)
 				b.ended = true
 				b.holdHeartbeat = boundary == "first-heartbeat"
 				must(t, b.engine.Startup(t.Context()))

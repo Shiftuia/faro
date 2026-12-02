@@ -32,7 +32,7 @@ func TestStartReportRequiresAdoptedBrokerReference(t *testing.T) {
 			claimed, err := e.ClaimCommandAttempt(t.Context(), string(cmd), 0, epoch)
 			must(t, err)
 			want(t, claimed, int64(1))
-			must(t, e.InitBrokerCursor(t.Context(), host, contract.UUID(id(700))))
+			must(t, e.InitBrokerCursor(t.Context(), host, contract.UUID(id(700)), 0))
 			observe := func(key contract.IdempotencyKey, ref string, version int) {
 				t.Helper()
 				must(t, e.ObserveCapacity(t.Context(), host, 0, run, key, func(broker.Run) (broker.Observation, bool, error) {

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/store"
 	"github.com/Shiftuia/faro/worktype"
@@ -39,6 +40,11 @@ func want[T comparable](t *testing.T, got, expected T) {
 	}
 }
 
+// advance moves a synctest bubble's virtual clock.
+func advance(d time.Duration) {
+	time.Sleep(d) //nolint:forbidigo // the bubble's clock: no real time passes
+}
+
 func id(n int) string { return fmt.Sprintf("0193a1b2-0000-7000-8000-%012x", n) }
 func instant(s string) time.Time {
 	v, err := time.Parse(time.RFC3339Nano, s)
@@ -55,12 +61,7 @@ func file(t *testing.T, path string) []byte {
 	return b
 }
 
-func example[T any](t *testing.T, name string) T {
-	t.Helper()
-	var doc struct{ Instance T }
-	must(t, json.Unmarshal(file(t, "../../contracts/examples/"+name+".json"), &doc))
-	return doc.Instance
-}
+func example[T any](t *testing.T, name string) T { return shipped.Instance[T](t, name) }
 
 func encoded(t *testing.T, v any) string {
 	t.Helper()
@@ -112,7 +113,7 @@ func setup(t *testing.T) *fixture {
 	t.Helper()
 	cfg := withGateActors(t, example[contract.Config](t, "config.example"), []string{"reviewer"}, []string{"reviewer"})
 	return setupWithDeclarations(t, cfg, map[string][]byte{
-		"research.json": file(t, "../../config/work-types/research.json"),
+		"research.json": shipped.WorkType(t, "research"),
 	})
 }
 

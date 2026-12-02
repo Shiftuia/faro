@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/dispatch"
@@ -82,7 +83,7 @@ func runPreparedResearch(t *testing.T, f runFixture, repo *contract.ConfigReposE
 		task.Repos = []contract.TaskRepo{{Kind: contract.RepoKindPrimary, RepoID: repo.ID}}
 	}
 	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)
-	applyResearch(t, writer, read(t, researchFile))
+	applyResearch(t, writer, shipped.WorkType(t, "research"))
 	reply, err := writer.CreateTask(ctx, contract.Actor{Kind: "human", ID: "reviewer"}, task, contract.SHA256(strings.Repeat("b", 64)))
 	must(t, err)
 	must(t, writer.Schedule(ctx))
@@ -95,6 +96,7 @@ func runPreparedResearch(t *testing.T, f runFixture, repo *contract.ConfigReposE
 	w := containerWorker(f.settings, worker.Dependencies{
 		State: writer, Systemd: units, Launcher: local.(broker.Launcher), Process: forbiddenHostProcess{},
 		Now: fixtureClock, Revision: rev, Executable: "/fixture/faro", Instructions: instructions, Checkout: pinnedCheckout,
+		Repos: shipped.Remotes(cfg),
 	})
 	units.start = func(ctx context.Context, spec worker.UnitSpec) {
 		dir := spec.Launch.Argv[len(spec.Launch.Argv)-1]
@@ -133,7 +135,7 @@ func integrityRepo(t *testing.T) (string, contract.ConfigReposElem) {
 	git(t, source, "add", "trusted.txt", "link")
 	git(t, source, "commit", "-qm", "fixture pin")
 	git(t, root, "clone", source, "clone")
-	return binary, contract.ConfigReposElem{ID: "fixture", MainBranch: "main", Remote: "origin", Path: contract.AbsPath(filepath.Join(root, "clone"))}
+	return binary, contract.ConfigReposElem{ID: "fixture", MainBranch: "main", Remote: source, Path: contract.AbsPath(filepath.Join(root, "clone"))}
 }
 
 func configureRunRoots(cfg *contract.Config, f runFixture) {

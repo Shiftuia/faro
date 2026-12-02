@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
@@ -24,7 +25,7 @@ func TestIntakeThroughRunEnd(t *testing.T) {
 		for _, outcome := range []string{"done", "blocked", "cancelled"} {
 			t.Run(mode.kind+"/"+outcome, func(t *testing.T) {
 				cfg := brokerConfig(t, example[contract.Config](t, "config.example"), mode.kind)
-				f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": file(t, "../../config/work-types/research.json")})
+				f := setupWithDeclarations(t, cfg, shipped.WorkTypes(t))
 				now := instant(epoch)
 				b := mode.open()
 				e := f.brokerEngine(func() time.Time { return now }, b)

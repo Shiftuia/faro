@@ -116,7 +116,7 @@ func TestRunSurvivesCompetingIntake(t *testing.T) {
 				t.Fatal("intake did not reach its reserved transaction")
 			}
 			// The deadline wakes Run while the HTTP writer still holds its reservation.
-			time.Sleep(time.Nanosecond)
+			advance(time.Nanosecond)
 			synctest.Wait()
 			select {
 			case err := <-done:
@@ -129,7 +129,7 @@ func TestRunSurvivesCompetingIntake(t *testing.T) {
 			t.Fatalf("intake returned %d: %s", reply.Code, reply.Body)
 		}
 		// Let SQLite's busy retry wake if Run could open a second connection.
-		time.Sleep(20 * time.Millisecond)
+		advance(20 * time.Millisecond)
 		synctest.Wait()
 		checkGateDefault(t, f)
 		want(t, scalar[int](t, f.peer, `SELECT count(*) FROM outbox o JOIN tasks t ON t.id=o.task_id

@@ -319,7 +319,7 @@ func fakeAgentTurn(root string, args []string) error {
 		if err != nil {
 			return err
 		}
-		time.Sleep(delay)
+		time.Sleep(delay) //nolint:forbidigo // the fake podman process holds its turn for a real duration
 	}
 	if status, err := os.ReadFile(filepath.Join(root, "exit-code")); err == nil {
 		code, err := strconv.Atoi(string(status))

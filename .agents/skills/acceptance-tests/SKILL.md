@@ -34,12 +34,12 @@ description: Use when writing, amending, running or debugging the acceptance tes
 - SQLite is file-backed WAL with foreign keys on, migrated by the real migration; a second, independent pool observes committed state ("the peer").
 - Read/apply boundaries are probed at the real boundary in both commit orders: SQLite commit, row-change and authorizer hooks, the engine's `afterRead` observer, held HTTP requests and bodies in the fake broker transport. A probe that only runs sequentially does not count (ADR 0001).
 - Every git-creating test isolates git: `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, `core.hooksPath=/dev/null`, through one shared helper.
-- Fixtures come from `contracts/examples/` and `config/work-types/`; results and records are validated against their schemas; oracles compute the expected state from the before-state and the input.
+- Fixtures come from `contracts/examples/` and `config/work-types/` through the one builder `acceptance/internal/shipped` (`Instance`, `WorkType`, `WorkTypes`, `WorkTypesDir`, and `Remotes` for a worker's declared remotes); derive a variant in the test instead of keeping a copy, so a data change touches only the shipped file. Results and records are validated against their schemas; oracles compute the expected state from the before-state and the input.
 - Real workloads and real systemd (agent CLIs, transient units, a broker's launcher against a real broker) run only under the `realproc` build tag (steps 10 and 14). Ordinary acceptance tests may launch `git` and other local tooling subprocesses, including a private slots broker on Linux. Isolate git as NFR-8 requires.
 
 ## Fakes, time and budget
 - A fake of an external protocol replays a capture recorded from the real producer; the brief names the capture command (NFR-8). Hand-built protocol fakes in older suites predate this rule.
-- Drive simulated time and wait on committed outcomes; wall time is only a liveness bound through one shared helper.
+- Drive simulated time and wait on committed outcomes; wall time is only a liveness bound through one shared helper. forbidigo bans `time.Sleep`: a synctest suite moves its virtual clock through its package's `advance` helper, and a real-time bound on a real process carries a `//nolint:forbidigo` reason.
 - Name tests by observable behaviour and test that behaviour directly; never assert documentation text.
 - Keep test code proportionate to the code it covers, and add a structural test only for a failure class that recurs.
 

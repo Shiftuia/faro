@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/core/task"
@@ -36,7 +37,7 @@ type taskFixture struct {
 
 func newTaskFixture(t *testing.T) *taskFixture {
 	t.Helper()
-	decls, err := worktype.Load(map[string][]byte{"research.json": repoFile(t, "config/work-types/research.json")})
+	decls, err := worktype.Load(shipped.WorkTypes(t))
 	if err != nil || len(decls) != 1 {
 		t.Fatalf("load research declaration: %v", err)
 	}

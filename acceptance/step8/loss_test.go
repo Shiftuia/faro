@@ -59,7 +59,7 @@ func TestGraceResultCompletesClaimedCapacityStop(t *testing.T) {
 		commits := b.watchCommits(j)
 		b.finish(j)
 		b.waitInactive(j)
-		time.Sleep(time.Second)
+		advance(time.Second)
 		b.noEnd(j)
 		want(t, b.commandState(j, "stop_job"), "pending")
 		stop := b.stop(j)
@@ -164,7 +164,7 @@ func TestSettledCapacitySurvivesEndAndReplay(t *testing.T) {
 		// settled reply committed. Deliver them at the writer boundary,
 		// even if the engine's pass has stopped polling this run.
 		const host = "test-broker"
-		must(t, b.e.InitBrokerCursor(b.t.Context(), host, id(900)))
+		must(t, b.e.InitBrokerCursor(b.t.Context(), host, id(900), 0))
 		replay := func(key contract.IdempotencyKey, previous broker.Observation) {
 			t.Helper()
 			must(t, b.e.ObserveCapacity(b.t.Context(), host, 0, j.StageRunID, key,

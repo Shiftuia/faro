@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/api"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
@@ -22,11 +23,10 @@ import (
 )
 
 const fixtureCredential = "step10-acceptance-fixture"
-const researchFile = "../../config/work-types/research.json"
 
 // AC-6. Intake and all stage ceilings of the shipped research declaration are offline.
 func TestResearchDeclaresNoWeb(t *testing.T) {
-	decls, err := worktype.Load(map[string][]byte{"research.json": read(t, researchFile)})
+	decls, err := worktype.Load(map[string][]byte{"research.json": shipped.WorkType(t, "research")})
 	must(t, err)
 	research := decls[0].Decl
 	if research.Version <= 1 {
@@ -99,8 +99,7 @@ func researchIntake(t *testing.T) (*sql.DB, http.Handler) {
 	cfg.Clients[0].May = []contract.ConfigClientsElemMayElem{contract.ConfigClientsElemMayElemSubmit}
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	writer := engine.New(db, cfg, rev, fixtureClock, nil)
-	applyResearch(t, writer, read(t, "../internal/fixtures/research-v1.json"))
-	applyResearch(t, writer, read(t, researchFile))
+	applyResearch(t, writer, shipped.WorkType(t, "research"))
 	return db, api.NewWriteHandler(writer, cfg)
 }
 

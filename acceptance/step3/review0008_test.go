@@ -341,7 +341,7 @@ func generatedCode(t *testing.T, gate []byte, mustSucceed bool) []byte {
 	return b.Bytes()
 }
 
-// copyTree copies tracked files and the declaration fixture used by nested tests.
+// copyTree copies the tracked files nested tests build from.
 func copyTree(t *testing.T) string {
 	t.Helper()
 	root, err := filepath.Abs(repoRoot)
@@ -381,13 +381,6 @@ func copyTree(t *testing.T) string {
 		if err := errors.Join(cerr, out.Close()); err != nil {
 			t.Fatal(err)
 		}
-	}
-	fixture := filepath.Join(dir, "acceptance", "step3", researchFixture)
-	if err := os.MkdirAll(filepath.Dir(fixture), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(fixture, researchBytes(t), 0o644); err != nil {
-		t.Fatal(err)
 	}
 	return dir
 }
