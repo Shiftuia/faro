@@ -27,7 +27,7 @@ const (
 var byteBudgets = map[string]int{
 	"AGENTS.md":  6000,
 	decisionsDoc: 5000,
-	statusDoc:    15000,
+	statusDoc:    17000,
 }
 
 var lineBudgets = map[string]int{

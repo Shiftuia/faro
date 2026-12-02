@@ -2,22 +2,32 @@
 
 ## Next
 
-1. **Recorded captures.** Replace the hand-built hostres events in `cmd/faro/broker_events_linux_test.go` and the hand-built CLI stream with the pilot's recorded captures (test half).
-2. **Runner port.** Runner identity is data; the container runtime names no CLI.
-3. **Data-only work types.** A second work type with its own result schema touches only config, contracts, a role and tests: no core or DDL change (the target of FR-13).
-4. **K-98.** One typed turn-end outcome and a container probe `absent|present|unknown`, pinned by a structural test.
-5. **Deletions.** Broker history rollback (INV-21; a reservation the broker no longer knows becomes `lost` and retries), the startup database copy, the in-engine maintenance scheduler (an external timer replaces it), the vendored hostres schemas and `PIN.json` (`go.mod` is the pin), and Faro's own hostres HTTP client if the hostres client fits.
-6. **Then** three real research tasks through delivery, one with a daemon kill, visible in the read-only UI (ADR 0022); then `dev.repo-lite` (branch, `make check`, human merge); then ops and the integrated kill matrix. Kill metric: no real research task is `done(delivered)` by 2026-12-04. Needs the owner's `second-brain` `faro-contract.toml` on origin/main; record the first real task's id and `ref@commit` here once it lands.
-7. **Not built, each a future OpenSpec change:**
-   - drain (`pause` level 2) before a planned restart: admission stops too, the deploy waits for no active run (at most 30 min), then clears it; a broker contract major rolls out by draining Faro and upgrading both;
-   - `superseded` for a queued task pinned to a retired work-type version, and `faro task resubmit`; finished history stays read-only and a reader shows an unknown result shape as raw JSON;
-   - forward migrations applied at startup (today a changed fingerprint is refused);
-   - the read-only UI under `/ui/`, embedded by HQ;
-   - the `cli_untested_version` alert from a runner CLI version (K-65);
-   - sending `send_notification` (FR-68): `faro serve` claims none, so each stays `pending` and no gate or alert reaches the owner.
-8. **Acceptance READMEs** still point at the retired specification and skills references (doccheck warns); the acceptance author drops those pointers, as each pinned rule now lives in a spec scenario.
+Order agreed with the owner 2026-12-02; each item is one OpenSpec change.
+1. **Work survives failures** (real runs 2026-12-02). A `kill -9` of `faro serve` mid-execute ended the run `lost` instead of collecting it after restart; the retry then resumed a CLI session the lost attempt never kept ("No conversation found", `protocol_error` in 2 s); a refused delivery cannot be re-delivered without a new execute; a failure gate's default `cancel` fired after 10 min with nobody told. Target: the run outlives a daemon restart, a missing session restarts fresh, a failed delivery is retried from the kept result, failure gates wait for the owner.
+2. **Notifications sent** (FR-68): `faro serve` claims no `send_notification`, so each stays `pending` and no gate or alert reaches the owner.
+3. **Read-only UI** under `/ui/`, embedded by HQ (one screen; HQ side is live).
+4. **Runner port** (A-3): runner identity is data per route; the container runtime names no CLI.
+5. **Data-only work types** (A-1, A-2, A-4–A-7, A-11): a second work type touches only config, contracts, a role and tests (FR-13). Open enums leave DDL CHECKs; the owner approved one schema break with a wiped database and no migration code (2026-12-02).
+6. **`dev.repo-lite`** (branch, `make check`, human merge); then ops and the integrated kill matrix.
+7. **Cleanup:** recorded captures for hostres events and the CLI stream (test half); K-98 (typed turn-end outcome, container probe `absent|present|unknown`); deletions: broker history rollback (INV-21), the startup database copy, the in-engine maintenance scheduler, vendored hostres schemas and `PIN.json`, Faro's own hostres HTTP client if the hostres client fits.
+8. **Not built, later changes:** drain (`pause` level 2) before a planned restart; `superseded` and `faro task resubmit`; forward migrations at startup; the `cli_untested_version` alert (K-65).
+9. **Acceptance READMEs** still point at retired references (doccheck warns); the acceptance author drops them.
 
-Pilot checkpoint, 2026-12-08: pause rollout if a foreign broker event queues a notification, or a host run shows a lease escape, a cancellation taking 5 s or more, or an OOM leaving swap or orphans. Unscheduled: a controlled fetch tool for research web access; nightly Go fuzzing of decoders, config and core transitions.
+Phase exit: three real research tasks `done(delivered)`, one surviving a daemon kill. 2026-12-02: hostres and video-studio delivered (second-brain `352a8c6`, `a8da2a8`); the faro task failed the kill (item 1).
+
+**Architecture debt** (review 2026-12-02 at f31cf0b; fix with the item that touches it):
+- **A-1** (high): open enums (output contract, routing key, stage kind, failure class, cli, event kind) are DDL CHECKs and a changed fingerprint is refused, so a new work type or outcome forces an epoch reset → reference data (item 5).
+- **A-2** (high): core hard-codes the research result contract (graph allows only research on execute, hand-written body validator, research-only codegen table); the result is validated twice, by worker and core → result schema named by the declaration, validated once.
+- **A-3** (high): no Runner port: podman runtime hard-codes `claude`/claudecli, the worker defaults to claude, the runner is per process not per route → item 4.
+- **A-4** (high): stage kind decides the resource model (execute: slot and route, no repo lease; deliver: the reverse), so an agent stage needing a repo lease (`dev.repo-lite`) cannot be declared → declared resource needs per stage.
+- **A-5** (high): outcome and routing-key rules live in five places (schema enum, `x-faro-outcomes`, a copy in `core/graph`, a DDL CHECK, the status==routing_key check in worker and core) → generate from the schema.
+- **A-6** (high): stage guidance is a Go map keyed by (work type, version, stage), so a declaration bump fails Prepare until a new binary → guidance in the declaration.
+- **A-7** (high): `delivery.v1` is git/vault-shaped with rejections validated in core; the vault adapter decodes only research; startup does not check that a target accepts the source contract → port-level delivery result, startup compatibility check.
+- **A-8** (medium): the `web` permission is granted and announced but the container has no network, and the integrity check runs only for exactly `[ro]` → refuse `web` until a fetch tool exists.
+- **A-9** (medium): the retry ladder (failure class → action) is a switch in core; config holds only numbers → ladder as config data.
+- **A-10** (medium): the notifier is wired to Discord inside `notify` and the engine → a Notifier port (item 2).
+- **A-11** (medium): the vocabulary test does not scan `worker` nor forbid work-type or deliverer names; 79 of 187 acceptance files assume research → extend the test with item 5.
+- Keep: single-writer pure core, the 3-method broker port behind a Journal, the opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL enum marker test, fail-closed lookups.
 
 ## Known defects
 - **K-110** (low): `yamlDoubleQuoted` (`adapters/vault/note.go`) escapes C0 and DEL but writes C1 controls, U+2028/U+2029 and U+FEFF raw. A title containing one lands a note whose front matter strict YAML 1.2 parsers reject; Faro's state stays correct. Fix: escape every rune with `!unicode.IsPrint(r)` as `\uXXXX`.

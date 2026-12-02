@@ -109,7 +109,7 @@ func TestRules(t *testing.T) {
 		{"agents lines", func(m map[string]string) { m["AGENTS.md"] = strings.Repeat("x\n", 101) }, "AGENTS.md: 101 lines, budget 100"},
 		{"agents bytes", func(m map[string]string) { m["AGENTS.md"] = strings.Repeat("x", 6001) }, "AGENTS.md: 6001 bytes, budget 6000"},
 		{"decisions bytes", func(m map[string]string) { m[decisionsDoc] += strings.Repeat("y", 5000) }, "openspec/decisions.md: "},
-		{"status bytes", func(m map[string]string) { m[statusDoc] += "- " + strings.Repeat("a", 15000) + "\n" }, "docs/status.md: "},
+		{"status bytes", func(m map[string]string) { m[statusDoc] += "- " + strings.Repeat("a", 17000) + "\n" }, "docs/status.md: "},
 		{"spec budget", func(m map[string]string) {
 			m[spec] = strings.Replace(goodSpec, "A demo capability.", strings.Repeat("z", specMaxBytes), 1)
 		}, "openspec/specs: "},
