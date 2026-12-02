@@ -143,7 +143,7 @@ deps:
       - contract
       - store
   # internalClaudecli is the Claude CLI's wire protocol shared by every
-  # runner that carries its turns (ADR 0025); importing adapterClaude itself
+  # runner that carries its turns; importing adapterClaude itself
   # stays reserved for cmdFaro, so adapterPodman shares the protocol through
   # this neutral package instead.
   internalClaudecli:
@@ -252,8 +252,5 @@ deps:
   roles:
     mayDependOn:
       - contract
-    canUse:
-      - yaml
-  doccheck:
     canUse:
       - yaml

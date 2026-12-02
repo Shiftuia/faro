@@ -1,0 +1,28 @@
+schema: spec-driven
+
+context: |
+  Faro is the deterministic executor for the owner's AI-agent work: typed
+  tasks run through declared stage graphs on subscription CLIs. One Go binary
+  (faro serve, the client commands, faro worker exec) keeps all state in its
+  own SQLite store behind a single writer, takes each run's capacity from a
+  resource broker behind a Faro-owned port, runs every agent turn in a
+  rootless container inside its lease and delivers results through a
+  Deliverer port. Acceptance tests are the truth; a scenario names the tests
+  that pin it as (package: TestName).
+  Threat model: a single-user host; the host OS, operator, Faro daemon and
+  model proxy are trusted; agent processes run inside the per-run container.
+  Out of scope: multi-tenancy, cloud sandboxes, speculative merge pipelines, a
+  workflow-engine UI or hand-moved board, free or OpenRouter models for real
+  work, preemption and GPU yield, EASY backfill, weighted-random routing, a
+  unified session format before the raw corpus exists, and designing a
+  phase's schemas before it starts.
+
+rules:
+  specs:
+    - A requirement is one behaviour in one short SHALL statement (under 500 characters); details go in its WHEN/THEN scenarios, each naming existing tests as (package: TestName).
+    - Specs state what code and tests do today; unbuilt behaviour goes to docs/status.md Next, and an accepted gap is an AND residual clause.
+    - Do not restate what a schema, openspec/decisions.md or AGENTS.md already owns; cite it.
+    - Keep stable ids (INV-n, FR-n, NFR-n, scenario ids, X-n) on the requirement or scenario they describe; never renumber or reuse one.
+    - Every behaviour change is a delta under openspec/changes/<id>/; run scripts/openspec-preview.sh <id> before writing code, so the archived result is checked against the byte budget, requirement length and strict validation; archive at merge and never commit openspec/changes/archive.
+    - docs/status.md names results (a requirement or a behaviour), never a change folder.
+    - No placeholder Purpose text and no person or agent names.

@@ -14,56 +14,52 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"gopkg.in/yaml.v3"
 )
 
-// specMaxBytes is the spec's size when the layout migration landed (82199
-// bytes) plus 10 %. Raise it deliberately, in the commit whose text needs it.
-const specMaxBytes = 90419
-
-// statusMaxBytes is ≈60% of the status file's pre-cleanup size (22311 bytes).
-const statusMaxBytes = 13500
-
 const (
-	adrMaxNonBlankLines      = 15
-	adrMaxBytes              = 1000
-	skillMaxLines            = 300
 	acceptanceReadmeMaxLines = 60
-	skillsLink               = ".claude/skills"
-	skillsLinkTarget         = "../.agents/skills"
-	registerDir              = ".agents/skills/failure-triage/"
+	decisionsDoc             = "openspec/decisions.md"
+	statusDoc                = "docs/status.md"
 	vendoredDir              = "contracts/hostres/"
 )
 
-var lineBudgets = map[string]int{
-	"AGENTS.md":      100,
-	"README.md":      30,
-	"docs/status.md": 150,
+// Byte budgets of the agent-facing documents read on every task.
+var byteBudgets = map[string]int{
+	"AGENTS.md":  6000,
+	decisionsDoc: 5000,
+	statusDoc:    15000,
 }
 
-var requiredDocs = []string{"AGENTS.md", "CLAUDE.md", "README.md", "docs/SPEC.md", "docs/status.md"}
+var lineBudgets = map[string]int{
+	"AGENTS.md": 100,
+	"README.md": 30,
+	statusDoc:   150,
+}
+
+var requiredDocs = []string{"AGENTS.md", "CLAUDE.md", "README.md", statusDoc, decisionsDoc, openspecConfig}
 
 var statusSections = []string{"Next", "Known defects", "Not verified"}
 
-var adrSections = []string{"Context", "Decision", "Why not the alternative"}
+// Retired homes of documentation: behaviour lives only in the capability specs
+// and decisions only in the decision log, so neither the old specification,
+// ADR files nor repo skills (and their symlink) may come back, tracked or not.
+var retiredPaths = []string{"docs/SPEC.md", "docs/decisions", ".agents/skills", ".claude/skills"}
 
 // Go comments point at stable ids, never at document paths, sections or the
 // retired documents.
 var forbiddenInComments = []string{
-	"docs/", "SPEC", "§", "decisions.md", "ARCHITECTURE", "INVARIANTS", "exotic-failures", "specs/",
+	"docs/", "SPEC", "§", "decisions.md", "ARCHITECTURE", "INVARIANTS", "exotic-failures", "specs/", "openspec/",
 }
 
-// Ids checked in every text file: they are defined in the spec.
+// Requirement ids are defined by requirement headings and checked in every
+// text file.
 var specPrefixes = []string{"INV-", "FR-", "NFR-"}
 
-// Scenario ids (G-1a, L-3b, R-9, P-1) and register ids (X-n) are checked in
-// Markdown and Go comments only. The frozen migration and old config comments
-// still carry review-finding ids of the same shape, and their bytes are kept.
+// Scenario ids (G-1a, L-3b, R-9, P-1) and residual ids (X-n) are defined by
+// scenario headings and AND clauses, and checked in Markdown and Go comments
+// only: the frozen migration and old config comments still carry review ids
+// of the same shape, and their bytes are kept.
 var scenarioPrefixes = []string{"G-", "L-", "R-", "P-", "X-"}
-
-// Ids the spec defines; X-n rows live in the failure register.
-var defined = []string{"INV-", "FR-", "NFR-", "G-", "L-", "R-", "P-"}
 
 // Non-Go files whose text is scanned for id citations.
 var textExtensions = map[string]bool{
@@ -76,66 +72,78 @@ var extensionlessFiles = map[string]bool{
 	"Makefile": true, "Dockerfile": true, "LICENSE": true, "CODEOWNERS": true, "Containerfile": true,
 }
 
-// LinkEntry is what the git index records for the skills symlink: its mode and,
-// for a symlink (mode 120000), the target stored as its blob. The work tree can
-// hold a symlink while the index holds a regular file, and a commit takes the
-// index.
-type LinkEntry struct {
-	Mode   string
-	Target string
-}
-
 type repo struct {
 	root     string
-	link     LinkEntry
 	files    []string
 	tracked  map[string]bool
 	dirs     map[string]bool
 	top      map[string]bool
+	basename map[string]bool
+	suffixes map[string]bool
 	cache    map[string]string
 	problems []string
+	warnings []string
 }
 
-// Check runs every rule against the files of the git index (slash-separated,
-// relative to root) and returns the problems found, sorted. link is the index
-// entry of the skills symlink.
-func Check(root string, files []string, link LinkEntry) []string {
+func newRepo(root string, files []string) *repo {
 	r := &repo{
-		root:    root,
-		link:    link,
-		files:   append([]string(nil), files...),
-		tracked: map[string]bool{},
-		dirs:    map[string]bool{},
-		top:     map[string]bool{},
-		cache:   map[string]string{},
+		root:     root,
+		files:    append([]string(nil), files...),
+		tracked:  map[string]bool{},
+		dirs:     map[string]bool{},
+		top:      map[string]bool{},
+		basename: map[string]bool{},
+		suffixes: map[string]bool{},
+		cache:    map[string]string{},
 	}
 	sort.Strings(r.files)
 	for _, f := range r.files {
 		r.tracked[f] = true
 		r.top[strings.SplitN(f, "/", 2)[0]] = true
+		r.basename[path.Base(f)] = true
 		for d := path.Dir(f); d != "."; d = path.Dir(d) {
 			r.dirs[d] = true
 		}
 	}
+	for _, p := range append(append([]string(nil), r.files...), sortedKeys(r.dirs)...) {
+		for i := 0; i < len(p); i++ {
+			if p[i] == '/' {
+				r.suffixes[p[i+1:]] = true
+			}
+		}
+	}
+	return r
+}
+
+// Check runs every rule against the files of the git index (slash-separated,
+// relative to root) and returns the problems found and the warnings, sorted.
+func Check(root string, files []string) (problems, warnings []string) {
+	r := newRepo(root, files)
 	r.checkRequired()
 	r.checkAllowlist()
+	r.checkRetired()
+	r.checkOpenSpec()
 	r.checkBudgets()
-	r.checkADRs()
-	r.checkSkills()
 	r.checkStatus()
 	r.checkFences()
 	r.checkReferences()
 	defs := r.definitions()
 	r.checkCitations(defs)
+	r.checkPreservedIDs()
+	r.checkTestNames()
 	r.checkGoComments()
 	r.checkInvariantCoverage(defs)
-	r.checkSkillsLink()
 	sort.Strings(r.problems)
-	return r.problems
+	sort.Strings(r.warnings)
+	return r.problems, r.warnings
 }
 
 func (r *repo) addf(format string, args ...any) {
 	r.problems = append(r.problems, fmt.Sprintf(format, args...))
+}
+
+func (r *repo) warnf(format string, args ...any) {
+	r.warnings = append(r.warnings, fmt.Sprintf(format, args...))
 }
 
 func (r *repo) read(name string) string {
@@ -162,16 +170,6 @@ func countLines(s string) int {
 	return n
 }
 
-func countNonBlankLines(s string) int {
-	n := 0
-	for _, l := range strings.Split(s, "\n") {
-		if strings.TrimSpace(l) != "" {
-			n++
-		}
-	}
-	return n
-}
-
 func (r *repo) markdown() []string {
 	var out []string
 	for _, f := range r.files {
@@ -193,51 +191,55 @@ func (r *repo) checkRequired() {
 	}
 }
 
-func isADR(p string) bool {
-	dir, base := path.Split(p)
-	if dir != "docs/decisions/" || !strings.HasSuffix(base, ".md") || len(base) < len("0000-x.md") {
-		return false
-	}
-	for _, c := range base[:4] {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	if base[4] != '-' {
-		return false
-	}
-	for _, c := range strings.TrimSuffix(base[5:], ".md") {
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
-			return false
-		}
-	}
-	return true
+func isAcceptanceReadme(p string) bool {
+	parts := strings.Split(p, "/")
+	return len(parts) == 3 && parts[0] == "acceptance" && parts[2] == "README.md"
 }
 
 func allowedMarkdown(p string) bool {
 	switch p {
-	case "AGENTS.md", "CLAUDE.md", "README.md", "docs/SPEC.md", "docs/status.md":
+	case "AGENTS.md", "CLAUDE.md", "README.md", statusDoc, decisionsDoc:
 		return true
 	}
-	if isADR(p) {
-		return true
-	}
-	parts := strings.Split(p, "/")
-	switch {
-	case len(parts) == 4 && parts[0] == ".agents" && parts[1] == "skills" && parts[3] == "SKILL.md":
-		return true
-	case len(parts) == 5 && parts[0] == ".agents" && parts[1] == "skills" && parts[3] == "references":
-		return true
-	case len(parts) == 3 && parts[0] == "acceptance" && parts[2] == "README.md":
-		return true
-	}
-	return false
+	return isCapabilitySpec(p) || isOpenSpecChangeMarkdown(p) || isAcceptanceReadme(p)
 }
 
 func (r *repo) checkAllowlist() {
 	for _, f := range r.files {
-		if strings.HasSuffix(f, ".md") && !allowedMarkdown(f) {
+		if strings.HasSuffix(f, ".md") && !allowedMarkdown(f) && !underRetired(f) {
 			r.addf("%s: Markdown outside the allowed tree (AGENTS.md lists it); fold it into an allowed document or delete it", f)
+		}
+	}
+}
+
+func underRetired(p string) bool {
+	for _, rp := range retiredPaths {
+		if p == rp || strings.HasPrefix(p, rp+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// checkRetired fails on any tracked file under a retired path and on the path
+// itself in the work tree, so an untracked skills directory or symlink that
+// agent tooling would still load is caught too.
+func (r *repo) checkRetired() {
+	for _, p := range retiredPaths {
+		found := r.tracked[p]
+		for _, f := range r.files {
+			if strings.HasPrefix(f, p+"/") {
+				found = true
+				break
+			}
+		}
+		if !found {
+			if _, err := os.Lstat(filepath.Join(r.root, filepath.FromSlash(p))); err == nil {
+				found = true
+			}
+		}
+		if found {
+			r.addf("%s: retired; behaviour lives in openspec/specs/<capability>/spec.md and decisions in %s", p, decisionsDoc)
 		}
 	}
 }
@@ -250,31 +252,15 @@ func (r *repo) checkBudgets() {
 			}
 		}
 	}
-	if r.tracked["docs/SPEC.md"] {
-		if n := len(r.read("docs/SPEC.md")); n > specMaxBytes {
-			r.addf("docs/SPEC.md: %d bytes, budget %d", n, specMaxBytes)
-		}
-	}
-	if r.tracked["docs/status.md"] {
-		if n := len(r.read("docs/status.md")); n > statusMaxBytes {
-			r.addf("docs/status.md: %d bytes, budget %d", n, statusMaxBytes)
+	for f, max := range byteBudgets {
+		if r.tracked[f] {
+			if n := len(r.read(f)); n > max {
+				r.addf("%s: %d bytes, budget %d", f, n, max)
+			}
 		}
 	}
 	for _, f := range r.markdown() {
-		switch {
-		case isADR(f):
-			text := r.read(f)
-			if n := countNonBlankLines(text); n > adrMaxNonBlankLines {
-				r.addf("%s: %d non-blank lines, budget %d", f, n, adrMaxNonBlankLines)
-			}
-			if n := len(text); n > adrMaxBytes {
-				r.addf("%s: %d bytes, budget %d", f, n, adrMaxBytes)
-			}
-		case strings.HasSuffix(f, "/SKILL.md"):
-			if n := countLines(r.read(f)); n > skillMaxLines {
-				r.addf("%s: %d lines, budget %d", f, n, skillMaxLines)
-			}
-		case strings.HasPrefix(f, "acceptance/"):
+		if isAcceptanceReadme(f) {
 			if n := countLines(r.read(f)); n > acceptanceReadmeMaxLines {
 				r.addf("%s: %d lines, budget %d", f, n, acceptanceReadmeMaxLines)
 			}
@@ -282,207 +268,27 @@ func (r *repo) checkBudgets() {
 	}
 }
 
-// adrNumbers maps each ADR number to its file.
-func (r *repo) adrNumbers() map[string]string {
-	out := map[string]string{}
-	for _, f := range r.files {
-		if isADR(f) {
-			n := path.Base(f)[:4]
-			if prev, dup := out[n]; dup {
-				r.addf("%s: ADR number %s is also used by %s", f, n, prev)
-			}
-			out[n] = f
-		}
-	}
-	return out
-}
-
-func (r *repo) checkADRs() {
-	type heading struct {
-		name string
-		line int
-	}
-	for _, f := range r.files {
-		if !isADR(f) {
-			continue
-		}
-		lines := unfenced(r.read(f))
-		var headings []heading
-		for i, l := range lines {
-			if strings.HasPrefix(l, "## ") {
-				headings = append(headings, heading{name: strings.TrimSpace(l[3:]), line: i})
-			} else if strings.HasPrefix(l, "### ") {
-				r.addf("%s: subsection %q; keep only the sections %s", f, strings.TrimSpace(l[4:]), strings.Join(adrSections, ", "))
-			}
-		}
-		got := make([]string, len(headings))
-		for i, h := range headings {
-			got[i] = h.name
-		}
-		if strings.Join(got, "\n") != strings.Join(adrSections, "\n") {
-			r.addf("%s: sections %q, want exactly %q", f, got, adrSections)
-			continue
-		}
-		for i, h := range headings {
-			end := len(lines)
-			if i+1 < len(headings) {
-				end = headings[i+1].line
-			}
-			hasBody := false
-			for _, l := range lines[h.line+1 : end] {
-				if strings.TrimSpace(l) != "" {
-					hasBody = true
-					break
-				}
-			}
-			if !hasBody {
-				r.addf("%s: section ## %s is empty", f, h.name)
-			}
-		}
-	}
-}
-
-func (r *repo) checkSkills() {
-	for _, f := range r.files {
-		parts := strings.Split(f, "/")
-		if len(parts) != 4 || parts[0] != ".agents" || parts[1] != "skills" || parts[3] != "SKILL.md" {
-			continue
-		}
-		text := r.read(f)
-		if !strings.HasPrefix(text, "---\n") {
-			r.addf("%s: must start with --- frontmatter", f)
-			continue
-		}
-		front, _, ok := strings.Cut(text[4:], "\n---\n")
-		if !ok {
-			r.addf("%s: unterminated frontmatter", f)
-			continue
-		}
-		keys := map[string]string{}
-		for _, l := range strings.Split(front, "\n") {
-			k, v, err := frontmatterLine(l)
-			if err != "" {
-				r.addf("%s: frontmatter line %q: %s", f, l, err)
-				continue
-			}
-			if _, dup := keys[k]; dup {
-				r.addf("%s: frontmatter key %q appears twice", f, k)
-			}
-			keys[k] = v
-		}
-		if len(keys) != 2 || keys["name"] == "" || keys["description"] == "" {
-			r.addf("%s: frontmatter must hold exactly name and description", f)
-		}
-		r.checkFrontmatterYAML(f, front, keys)
-		if keys["name"] != parts[2] {
-			r.addf("%s: name %q must equal the directory name %q", f, keys["name"], parts[2])
-		}
-		if !strings.HasPrefix(keys["description"], "Use when ") {
-			r.addf("%s: description must start \"Use when \"", f)
-		}
-	}
-}
-
-// checkFrontmatterYAML decodes the frontmatter as a skill loader does and
-// requires a mapping whose every value is a string scalar equal to the value
-// the line rules read. A plain null, true or 123 passes the line rules but
-// decodes as another type, so the loader would not see the name or description.
-func (r *repo) checkFrontmatterYAML(f, front string, keys map[string]string) {
-	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(front), &doc); err != nil {
-		r.addf("%s: frontmatter is not valid YAML: %v", f, err)
-		return
-	}
-	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		r.addf("%s: frontmatter must be one YAML mapping", f)
-		return
-	}
-	m := doc.Content[0].Content
-	for i := 0; i+1 < len(m); i += 2 {
-		k, v := m[i], m[i+1]
-		if v.Kind != yaml.ScalarNode || v.Tag != "!!str" {
-			r.addf("%s: frontmatter %s must be a YAML string, got %s; quote it", f, k.Value, v.Tag)
-			continue
-		}
-		if want, ok := keys[k.Value]; ok && v.Value != want {
-			r.addf("%s: frontmatter %s reads %q in YAML, not %q", f, k.Value, v.Value, want)
-		}
-	}
-}
-
-// frontmatterLine parses one "key: value" line of skill frontmatter under the
-// YAML rules a skill loader applies, and returns the problem, if any. Only the
-// flat subset skills need is accepted: an unindented key, then a plain,
-// single-quoted or double-quoted scalar on the same line. A plain scalar
-// containing ": " or " #", or opening with an indicator, does not parse as one
-// string in YAML, so the loader would drop the skill or read a different value.
-func frontmatterLine(l string) (key, value, problem string) {
-	k, v, ok := strings.Cut(l, ":")
-	if !ok {
-		return "", "", "not key: value"
-	}
-	if k == "" || strings.TrimSpace(k) != k {
-		return "", "", "key must be unindented and non-empty"
-	}
-	for _, c := range k {
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' && c != '-' {
-			return "", "", "key must be lowercase letters, digits, - or _"
-		}
-	}
-	if v != "" && v[0] != ' ' {
-		return "", "", "a space must follow the key's colon"
-	}
-	v = strings.TrimSpace(v)
-	if strings.ContainsRune(v, '\t') {
-		return "", "", "tab in value"
-	}
-	switch {
-	case v == "":
-		return k, "", ""
-	case v[0] == '"':
-		inner := v[1:]
-		if len(v) < 2 || !strings.HasSuffix(inner, `"`) {
-			return "", "", "unterminated double-quoted value"
-		}
-		inner = strings.TrimSuffix(inner, `"`)
-		if strings.ContainsAny(inner, "\"\\") {
-			return "", "", "double-quoted value may not contain quotes or backslashes"
-		}
-		return k, inner, ""
-	case v[0] == '\'':
-		inner := v[1:]
-		if len(v) < 2 || !strings.HasSuffix(inner, "'") {
-			return "", "", "unterminated single-quoted value"
-		}
-		inner = strings.TrimSuffix(inner, "'")
-		if strings.Contains(strings.ReplaceAll(inner, "''", ""), "'") {
-			return "", "", "a quote inside a single-quoted value must be doubled"
-		}
-		return k, strings.ReplaceAll(inner, "''", "'"), ""
-	case strings.ContainsRune("-?:,[]{}#&*!|>%@`", rune(v[0])):
-		return "", "", "plain value starts with a YAML indicator; quote it"
-	case strings.Contains(v, ": ") || strings.HasSuffix(v, ":"):
-		return "", "", "plain value contains \": \"; quote it or use a comma"
-	case strings.Contains(v, " #"):
-		return "", "", "plain value contains \" #\", which starts a YAML comment; quote it"
-	}
-	return k, v, ""
-}
-
+// checkStatus keeps the three sections and names results, never the change
+// folder that produced them: a change folder is deleted when it is archived.
 func (r *repo) checkStatus() {
-	if !r.tracked["docs/status.md"] {
+	if !r.tracked[statusDoc] {
 		return
 	}
+	text := r.read(statusDoc)
 	var got []string
-	for _, l := range unfenced(r.read("docs/status.md")) {
-		if strings.HasPrefix(l, "## ") {
+	for i, l := range unfenced(text) {
+		switch {
+		case strings.HasPrefix(l, "## "):
 			got = append(got, strings.TrimSpace(l[3:]))
-		} else if strings.HasPrefix(l, "### ") {
-			r.addf("docs/status.md: subsection %q; keep only the sections %s", strings.TrimSpace(l[4:]), strings.Join(statusSections, ", "))
+		case strings.HasPrefix(l, "### "):
+			r.addf("%s: subsection %q; keep only the sections %s", statusDoc, strings.TrimSpace(l[4:]), strings.Join(statusSections, ", "))
+		}
+		if strings.Contains(l, "openspec/changes/") {
+			r.addf("%s:%d: names a change folder; name the result (a requirement or a behaviour) instead", statusDoc, i+1)
 		}
 	}
 	if strings.Join(got, "\n") != strings.Join(statusSections, "\n") {
-		r.addf("docs/status.md: sections %q, want exactly %q", got, statusSections)
+		r.addf("%s: sections %q, want exactly %q", statusDoc, got, statusSections)
 	}
 }
 
@@ -519,8 +325,7 @@ func fenceCloses(l string, marker byte, n int) bool {
 
 // unfenced returns the lines of a Markdown text with every fenced block line,
 // fences included, blanked, so examples inside a fence never count as
-// definitions, headings, references or links. Line numbers are kept. A fence
-// closes only on its own marker character with at least its opening length.
+// definitions, headings, references or links. Line numbers are kept.
 func unfenced(text string) []string {
 	lines, _ := fenceScan(text)
 	return lines
@@ -556,7 +361,6 @@ func fenceScan(text string) ([]string, int) {
 				lines[i] = ""
 				continue
 			}
-			// The quote holding the fence ended on this line, and the fence with it.
 			open = 0
 		}
 		if m, k, ok := fenceOpen(body); ok {
@@ -623,10 +427,9 @@ func refDefinition(l string) (target string, ok, split bool) {
 }
 
 // links returns the targets of inline Markdown links and of reference-style
-// link definitions ("[label]: target"), with their lines, and the lines of
-// definitions and inline destinations split across lines, which CommonMark
-// allows but this check does not follow. Code spans and fenced blocks are not
-// links; blockquote markers are stripped first.
+// link definitions, with their lines, and the lines of definitions and inline
+// destinations split across lines. Code spans and fenced blocks are not links;
+// blockquote markers are stripped first.
 func links(text string) (targets []string, lines []int, splitRefs, splitInline []int) {
 	for i, l := range unfenced(text) {
 		_, l = unquote(l)
@@ -724,8 +527,8 @@ var checkedExtensions = map[string]bool{
 // returns it normalized. A span is a repo path when it has no spaces or
 // placeholder characters and either starts with a top-level tracked name
 // followed by a slash, or is a relative path with a slash ending in a checked
-// file extension or a known extensionless file name, or names a Markdown or a
-// known extensionless file.
+// file extension, a known extensionless file name or a tracked file's base
+// name, or names a Markdown or a known extensionless file.
 func (r *repo) repoPath(s string) (string, bool) {
 	if s == "" || strings.ContainsAny(s, " \t<>*{}$~|=\"'()[],;?#@") || strings.Contains(s, "://") {
 		return "", false
@@ -745,7 +548,7 @@ func (r *repo) repoPath(s string) (string, bool) {
 	if hasSlash && r.top[first] {
 		return s, true
 	}
-	if hasSlash && first != "" && first != ".." && (checkedExtensions[path.Ext(s)] || extensionlessFiles[base]) {
+	if hasSlash && first != "" && first != ".." && (checkedExtensions[path.Ext(s)] || extensionlessFiles[base] || r.basename[base]) {
 		return s, true
 	}
 	if !hasSlash && (strings.HasSuffix(s, ".md") || extensionlessFiles[s]) {
@@ -754,16 +557,19 @@ func (r *repo) repoPath(s string) (string, bool) {
 	return "", false
 }
 
-func digits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, c := range s {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	return true
+// resolves reports whether a relative path names a tracked file or directory
+// the way Go import paths and repo paths are read: from the repository root,
+// from the citing document's directory, or as the tail of a deeper path (a
+// spec may name `static/x.js` for `ui/static/x.js`).
+func (r *repo) resolves(p, from string) bool {
+	return r.exists(p) || r.exists(path.Join(path.Dir(from), p)) || r.suffixes[p]
+}
+
+// stale reports whether a missing target of an acceptance README is a retired
+// document: the acceptance author owns those READMEs, so the reference is a
+// warning for them, not a failure of this run.
+func stale(f, target string) bool {
+	return isAcceptanceReadme(f) && (underRetired(target) || underRetired(path.Clean(path.Join(path.Dir(f), target))))
 }
 
 func (r *repo) checkReferences() {
@@ -771,9 +577,12 @@ func (r *repo) checkReferences() {
 		text := r.read(f)
 		spans, lines := codeSpans(text)
 		for i, s := range spans {
-			// A path resolves from the repository root or, as a skill's
-			// `references/…` does, from the document's own directory.
-			if p, ok := r.repoPath(s); ok && !r.exists(p) && !r.exists(path.Join(path.Dir(f), p)) {
+			p, ok := r.repoPath(s)
+			switch {
+			case !ok || r.resolves(p, f):
+			case stale(f, p):
+				r.warnf("%s:%d: `%s` is retired; the acceptance author updates this README", f, lines[i], s)
+			default:
 				r.addf("%s:%d: `%s` does not exist in the repository", f, lines[i], s)
 			}
 		}
@@ -793,7 +602,11 @@ func (r *repo) checkReferences() {
 			if file != "" {
 				p = path.Clean(path.Join(path.Dir(f), file))
 				if !r.exists(p) {
-					r.addf("%s:%d: link target %s does not exist", f, tl[i], file)
+					if stale(f, file) {
+						r.warnf("%s:%d: link target %s is retired; the acceptance author updates this README", f, tl[i], file)
+					} else {
+						r.addf("%s:%d: link target %s does not exist", f, tl[i], file)
+					}
 					continue
 				}
 			}
@@ -802,6 +615,18 @@ func (r *repo) checkReferences() {
 			}
 		}
 	}
+}
+
+func digits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func isAlnum(b byte) bool {
@@ -854,16 +679,6 @@ func citationsAt(text, prefix string) []citation {
 // which Faro's documents cite when they map a dependency; it is not Faro's.
 const siblingQualifier = "hostres "
 
-// isID reports whether s is exactly one id with one of the prefixes.
-func isID(s string, prefixes []string) bool {
-	for _, p := range prefixes {
-		if c := citations(s, p); len(c) == 1 && c[0] == s {
-			return true
-		}
-	}
-	return false
-}
-
 // adrCitations returns every "ADR NNNN" in text as the four-digit number.
 func adrCitations(text string) []string {
 	var out []string
@@ -880,44 +695,97 @@ func adrCitations(text string) []string {
 	}
 }
 
-// definitions collects the ids the spec defines (list items that open with a
-// bold id, "- **INV-4** ...") and the failure register rows of the
-// failure-triage skill ("| X-3 | ..."). A bold list item that opens with
-// anything but one id defines nothing, and one whose bold never closes is a
-// problem: Markdown would not render it as a definition.
+// ids returns the ids of every prefix in text, skipping a sibling's.
+func ids(text string, prefixes []string) []string {
+	var out []string
+	for _, p := range prefixes {
+		for _, c := range citationsAt(text, p) {
+			if !strings.HasSuffix(text[:c.at], siblingQualifier) {
+				out = append(out, c.id)
+			}
+		}
+	}
+	return out
+}
+
+// isScenarioAnd reports whether a line is a scenario's AND bullet, where an
+// accepted residual (X-n) or a scenario not yet pinned is recorded.
+func isScenarioAnd(l string) bool {
+	t := strings.TrimLeft(l, " \t")
+	return strings.HasPrefix(t, "- **AND**") || strings.HasPrefix(t, "* **AND**")
+}
+
+// definitions collects the ids the documents define: requirement headings of
+// the capability specs define INV-n, FR-n and NFR-n (once across the specs;
+// a change delta's headings define them too, as a delta repeats what it
+// modifies), scenario headings and AND clauses define scenario and residual
+// ids, the decision log defines its entries' ADR numbers and lists the
+// obsolete ids, and the obsolete ids resolve too.
 func (r *repo) definitions() map[string]bool {
 	defs := map[string]bool{}
+	where := map[string]string{}
 	define := func(f string, line int, id string) {
-		if defs[id] {
-			r.addf("%s:%d: %s is defined twice", f, line, id)
+		at := fmt.Sprintf("%s:%d", f, line)
+		if prev, dup := where[id]; dup && prev != at {
+			r.addf("%s: %s is defined twice (also %s)", at, id, prev)
 		}
+		where[id] = at
 		defs[id] = true
 	}
-	if r.tracked["docs/SPEC.md"] {
-		for i, l := range unfenced(r.read("docs/SPEC.md")) {
-			if strings.HasPrefix(l, "- **") {
-				id, _, closed := strings.Cut(l[len("- **"):], "**")
-				switch {
-				case !closed:
-					r.addf("docs/SPEC.md:%d: bold list item never closes its **", i+1)
-				case isID(id, defined):
-					define("docs/SPEC.md", i+1, id)
+	for _, f := range r.files {
+		spec, delta := isCapabilitySpec(f), isOpenSpecChangeMarkdown(f)
+		if !spec && !delta {
+			continue
+		}
+		for i, l := range unfenced(r.read(f)) {
+			switch {
+			case strings.HasPrefix(l, "### Requirement:"):
+				for _, id := range ids(l, specPrefixes) {
+					if spec {
+						define(f, i+1, id)
+					} else {
+						defs[id] = true
+					}
+				}
+			case strings.HasPrefix(l, "#### Scenario:") || isScenarioAnd(l):
+				for _, id := range ids(l, scenarioPrefixes) {
+					if spec {
+						define(f, i+1, id)
+					} else {
+						defs[id] = true
+					}
 				}
 			}
 		}
 	}
-	for _, f := range r.markdown() {
-		if !strings.HasPrefix(f, registerDir) {
-			continue
+	if r.tracked[decisionsDoc] {
+		text := r.read(decisionsDoc)
+		for _, n := range adrCitations(text) {
+			defs["ADR "+n] = true
 		}
-		for i, l := range unfenced(r.read(f)) {
-			if strings.HasPrefix(l, "| X-") {
-				id, _, _ := strings.Cut(l[len("| "):], " ")
-				define(f, i+1, id)
-			}
+		for _, id := range r.obsoleteIDs() {
+			defs[id] = true
 		}
 	}
 	return defs
+}
+
+// obsoleteMarker opens the decision log's line of obsolete ids.
+const obsoleteMarker = "Obsolete ids:"
+
+// obsoleteIDs returns the ids listed after the obsolete-ids marker of the
+// decision log, up to the end of its line.
+func (r *repo) obsoleteIDs() []string {
+	if !r.tracked[decisionsDoc] {
+		return nil
+	}
+	var out []string
+	for _, l := range unfenced(r.read(decisionsDoc)) {
+		if _, rest, ok := strings.Cut(l, obsoleteMarker); ok {
+			out = append(out, ids(rest, specPrefixes)...)
+		}
+	}
+	return out
 }
 
 // citingTexts returns, for every file that can cite ids, the text to scan:
@@ -934,8 +802,9 @@ func (r *repo) citingTexts() map[string]string {
 			}
 			out[f] = b.String()
 		case textExtensions[path.Ext(f)] || path.Base(f) == "Makefile":
-			// The vendored hostres contract cites hostres's own ids.
-			if strings.HasPrefix(f, vendoredDir) || strings.HasSuffix(f, ".md") && !allowedMarkdown(f) {
+			// The vendored hostres contract cites hostres's own ids, and
+			// testdata holds captured documents, not citations.
+			if strings.HasPrefix(f, vendoredDir) || underTestdata(f) || strings.HasSuffix(f, ".md") && !allowedMarkdown(f) {
 				continue
 			}
 			out[f] = r.read(f)
@@ -944,8 +813,11 @@ func (r *repo) citingTexts() map[string]string {
 	return out
 }
 
+func underTestdata(f string) bool {
+	return strings.HasPrefix(f, "testdata/") || strings.Contains(f, "/testdata/")
+}
+
 func (r *repo) checkCitations(defs map[string]bool) {
-	adrs := r.adrNumbers()
 	texts := r.citingTexts()
 	for _, f := range r.files {
 		text, ok := texts[f]
@@ -957,21 +829,19 @@ func (r *repo) checkCitations(defs map[string]bool) {
 			prefixes = append(append([]string(nil), specPrefixes...), scenarioPrefixes...)
 		}
 		missing := map[string]bool{}
-		for _, p := range prefixes {
-			for _, c := range citationsAt(text, p) {
-				if !defs[c.id] && !strings.HasSuffix(text[:c.at], siblingQualifier) {
-					missing[c.id] = true
-				}
+		for _, id := range ids(text, prefixes) {
+			if !defs[id] {
+				missing[id] = true
 			}
 		}
 		for _, n := range adrCitations(text) {
-			if _, ok := adrs[n]; !ok {
+			if !defs["ADR "+n] {
 				missing["ADR "+n] = true
 			}
 		}
 		if strings.HasSuffix(f, ".md") {
 			for _, id := range citations(text, "D-") {
-				r.addf("%s: cites retired decision id %s; cite an ADR or state the rule", f, id)
+				r.addf("%s: cites retired decision id %s; state the rule or name its entry in %s", f, id, decisionsDoc)
 			}
 			if ids := citations(text, "ADR-"); len(ids) > 0 {
 				r.addf("%s: cites %s; write ADR NNNN", f, ids[0])
@@ -1067,8 +937,8 @@ func (r *repo) checkGoComments() {
 				bad = append(bad, "a decision id")
 			}
 			// Requirement ids (FR-n, and NFR-n, which contains it) stay in the
-			// spec; a comment cites an invariant or an ADR instead. ADR-NNNN
-			// was the retired ADR series.
+			// specs; a comment cites an invariant or a decision entry instead.
+			// ADR-NNNN was the retired ADR series.
 			for _, p := range []string{"FR-", "NFR-", "ADR-"} {
 				if ids := citations(c.text, p); len(ids) > 0 {
 					bad = append(bad, ids[0])
@@ -1090,7 +960,7 @@ func (r *repo) checkGoComments() {
 				}
 			}
 			if len(bad) > 0 {
-				r.addf("%s:%d: comment cites %s; comments explain why and may cite only INV-n, ADR NNNN, S-n, scenario ids or X-n", f, c.line, strings.Join(bad, ", "))
+				r.addf("%s:%d: comment cites %s; comments explain why and may cite only INV-n, ADR NNNN, scenario ids or X-n", f, c.line, strings.Join(bad, ", "))
 			}
 		}
 	}
@@ -1151,6 +1021,24 @@ func testingName(file *ast.File) string {
 	return ""
 }
 
+// testFuncs parses one _test.go file and returns its test functions.
+func (r *repo) testFuncs(f string) []*ast.FuncDecl {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, f, r.read(f), parser.ParseComments)
+	if err != nil {
+		r.addf("%s: %v", f, err)
+		return nil
+	}
+	testing := testingName(file)
+	var out []*ast.FuncDecl
+	for _, d := range file.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok && isTestFunc(fn, testing) {
+			out = append(out, fn)
+		}
+	}
+	return out
+}
+
 // testCitations returns the invariants cited in the doc comment or body of a
 // test function of a _test.go file. A citation elsewhere in the file, such as
 // the package comment or a helper, proves nothing by itself, and neither does
@@ -1187,21 +1075,29 @@ func (r *repo) testCitations(f string) []string {
 // skips testdata, "_" and "." directories and nested modules, and the gate
 // runs with the default build tags and CGO_ENABLED=0.
 func (r *repo) gateBuilds(f string) bool {
-	dir := path.Dir(f)
-	for d := dir; d != "."; d = path.Dir(d) {
-		b := path.Base(d)
-		if b == "testdata" || strings.HasPrefix(b, "_") || strings.HasPrefix(b, ".") || r.tracked[d+"/go.mod"] {
-			return false
-		}
+	if !inModule(r, f) {
+		return false
 	}
 	ctxt := build.Default
 	ctxt.CgoEnabled = false
-	ok, err := ctxt.MatchFile(filepath.Join(r.root, filepath.FromSlash(dir)), path.Base(f))
+	ok, err := ctxt.MatchFile(filepath.Join(r.root, filepath.FromSlash(path.Dir(f))), path.Base(f))
 	if err != nil {
 		r.addf("%s: %v", f, err)
 		return false
 	}
 	return ok
+}
+
+// inModule reports whether the go tool sees a file as part of this module's
+// packages: not under testdata, "_" or "." directories or a nested module.
+func inModule(r *repo, f string) bool {
+	for d := path.Dir(f); d != "."; d = path.Dir(d) {
+		b := path.Base(d)
+		if b == "testdata" || strings.HasPrefix(b, "_") || strings.HasPrefix(b, ".") || r.tracked[d+"/go.mod"] {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *repo) checkInvariantCoverage(defs map[string]bool) {
@@ -1216,36 +1112,8 @@ func (r *repo) checkInvariantCoverage(defs map[string]bool) {
 	}
 	for _, id := range sortedKeys(defs) {
 		if strings.HasPrefix(id, "INV-") && !cited[id] {
-			r.addf("docs/SPEC.md: %s is not cited by any test function make check runs; add // %s to the doc comment or body of a test that proves it", id, id)
+			r.addf("openspec/specs: %s is not cited by any test function make check runs; add // %s to the doc comment or body of a test that proves it", id, id)
 		}
-	}
-}
-
-func (r *repo) checkSkillsLink() {
-	switch {
-	case !r.tracked[skillsLink]:
-		r.addf("%s: not tracked by git; commit the symlink", skillsLink)
-	case r.link.Mode != "120000":
-		r.addf("%s: the index records mode %s, not a symlink (120000); stage the symlink", skillsLink, r.link.Mode)
-	case r.link.Target != skillsLinkTarget:
-		r.addf("%s: the index records target %q, want %s; stage the symlink", skillsLink, r.link.Target, skillsLinkTarget)
-	}
-	name := filepath.Join(r.root, filepath.FromSlash(skillsLink))
-	fi, err := os.Lstat(name)
-	if err != nil {
-		r.addf("%s: missing; it must be a symlink to %s", skillsLink, skillsLinkTarget)
-		return
-	}
-	if fi.Mode()&os.ModeSymlink == 0 {
-		r.addf("%s: must be a symlink to %s", skillsLink, skillsLinkTarget)
-		return
-	}
-	if target, err := os.Readlink(name); err != nil || target != skillsLinkTarget {
-		r.addf("%s: points to %q, want %s", skillsLink, target, skillsLinkTarget)
-		return
-	}
-	if fi, err := os.Stat(name); err != nil || !fi.IsDir() {
-		r.addf("%s: does not resolve to a directory", skillsLink)
 	}
 }
 

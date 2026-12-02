@@ -1,0 +1,85 @@
+# queue-and-scheduling
+
+## Purpose
+How the writer picks the next claim or admission from one snapshot: order, slots, routes, the repo lease, waits, deadlines.
+
+## Requirements
+
+### Requirement: Priority, FIFO and aging (FR-22)
+Claims and waiting agent runs SHALL compete in one order, priority class (`p1`, `p2`, `p3`) then FIFO by `enqueue_seq`, with aging raising a waiter one class per `aging_s`, never into `p1`.
+
+#### Scenario: Order (step4: TestFR22PriorityFIFOAndAging, TestFR22QueuedClaimOrder)
+- **WHEN** tasks of several classes and ages wait beside a waiting agent run
+- **THEN** the effective class decides, then the writer's enqueue seq; aging stops at `p2`
+
+### Requirement: Agent slots (FR-23)
+No claim or agent admission SHALL make active agent runs exceed effective `agent_slots` (config `1..64`, switch `0..64`, `null` = config); a limit at or below use SHALL block new agent work while active runs drain, and `deliver` stages SHALL take no slot and continue even at `0`.
+
+#### Scenario: Slots drain down (step4: TestFR23AgentSlotsDrainDown, TestFR23RandomSlotSequences)
+- **WHEN** a slot override falls below use; random override sequences run; a value outside `0..64` is set
+- **THEN** an `agent_slots` wait while deliveries go on; never above the limit; refused
+
+### Requirement: No preemption
+No switch, limit or decision SHALL stop an active run; each SHALL only withhold new claims or admissions.
+
+#### Scenario: Limits never stop runs (step4: TestFR76PauseStopsClaims, TestFR23AgentSlotsDrainDown)
+- **WHEN** pause or a slot cut commits while runs are active
+- **THEN** the runs continue and only new work waits
+
+### Requirement: Repo lease (FR-25)
+At most one run per repo SHALL hold its repo lease (a `deliver` on its declaration's `deliver_repo`), fenced by the admitting envelope `seq`; a deliver admit SHALL require that lease and a null route, and a result for a non-holder or older attempt SHALL be rejected.
+
+#### Scenario: One holder (step4: TestFR25RepoLease; step3: TestRule2DeliverTakesItsRepoLease)
+- **WHEN** two deliveries target one repo; a deliver admit carries a route or another repo
+- **THEN** the second shows `repo_lease` until the first ends; `invalid_transition`
+
+### Requirement: Typed waits (FR-26)
+Every queued task and active run SHALL expose typed waits (`paused`, `priority`, `agent_slots`, `account_busy`, `retry_backoff`, `repo_lease`, `broker_unavailable`, `broker_waiting`) from one snapshot by the same `queue.Evaluate` that schedules.
+
+#### Scenario: One evaluator (step12: TestQueueAgreesWithTaskDetail, TestQueueContentionWaits)
+- **WHEN** queue and task detail are read for contended work
+- **THEN** the same waits; an unanswered request shows `broker_unavailable`, a waiting reservation `broker_waiting`
+- **AND** `broker_waiting` carries the adapter's opaque live sample only while it names the run's current reservation, else null, never stored columns (TestBrokerWaitMatchesReservation)
+
+### Requirement: Wait splits from durable rows (FR-91)
+`task.claimed` and `stage_run.admitted` SHALL record `waited_s` split into `paused_s`, `retry_backoff_s` and `contention_s` from durable rows only: a claim counts its overlap with past pause rows, an admission zero pause, and broker wait comes from the settled observation.
+
+#### Scenario: Attribution (step4: TestFR91DurablePauseAttribution, TestR10RetryDeadlineWithFreeAccount)
+- **WHEN** a claim waited through a past pause; an admission waited out a backoff behind a busy account
+- **THEN** the overlap counts for the claim only; the full backoff and contention split is recorded
+
+### Requirement: Deterministic decisions (FR-27)
+The same snapshot SHALL give the same decision and waits whatever the map insertion order, and derived ids SHALL follow INV-6.
+
+#### Scenario: Replay (step4: TestFR27DeterministicReplay, TestFR27GateNotificationReplay)
+- **WHEN** one snapshot is evaluated with shuffled maps; a gate notification is replayed
+- **THEN** identical decisions, waits, ids and bytes
+
+### Requirement: Routing table (FR-31)
+Routing `(work_type × stage × tier) → ordered candidates` SHALL resolve by most specific match, needing a `*/*/*` fallback and an enabled account per candidate CLI, an unknown selector, duplicate triple or tie failing load and evaluation; an unpinned execute run SHALL use its role's default model, else the first eligible candidate.
+
+#### Scenario: Routes (step4: TestFR31ExecuteRoute, TestFR31AmbiguousRoutingRows)
+- **WHEN** rows overlap, tie or lack a fallback; an execute run is admitted
+- **THEN** load and evaluation fail; the most specific row and the role's model decide
+
+### Requirement: Stored route and busy accounts (FR-34)
+The resolved `(cli, model, effort, account_id)` SHALL be stored on the run, and a full account SHALL block only its own waiters (`account_busy`).
+
+#### Scenario: Account concurrency (step4: TestFR34PinnedAccountConcurrency, TestX16DisabledAndMissingRetryPin)
+- **WHEN** a pinned account is full; a retry pin names a missing or disabled account
+- **THEN** that waiter shows `account_busy` while others proceed; refused, even with a spare for the same CLI
+- **AND** X-16 residual: `core/task` given an unknown `route.account_id` directly emits an empty `token_file`
+
+### Requirement: One decision per transaction
+Each scheduling iteration SHALL be one `BEGIN IMMEDIATE` transaction that samples `now`, reads a fresh snapshot and applies one decision through its aggregate, carrying nothing across transactions; a decision the aggregate rejects SHALL roll back and stop `Run` rather than spin.
+
+#### Scenario: Writer reservation (step6: TestOneTransactionPerDecision, TestIntakeBeforeSchedulerReservation)
+- **WHEN** a claim, admission or idle evaluation races intake, a cancel or a slot cut in either commit order
+- **THEN** each decision sees only facts committed before its own reservation
+
+### Requirement: Deadlines on their owners (FR-105)
+Deadlines SHALL live on `gates.deadline`, `switches.expires_at`, `stage_runs.retry_after` and `outbox.not_before`, with no timer table; the writer SHALL drain due work to a fixed point, then sleep until the earliest deadline strictly after `now`, woken at once by any committed input.
+
+#### Scenario: R-10 elapsed retry behind a busy account (step4: TestR10ElapsedRetryBehindBusyAccount; step6: TestElapsedRetrySleepsUntilGate)
+- **WHEN** a retry's `retry_after` passed behind a busy account and a gate deadline lies later; an input commits while idle
+- **THEN** no decision at the retry deadline, the engine sleeps until the gate and closes it while the retry keeps `retry_after`; it wakes at the same virtual instant

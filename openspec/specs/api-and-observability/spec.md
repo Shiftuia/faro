@@ -1,0 +1,92 @@
+# api-and-observability
+
+## Purpose
+The `/v1` write and read API and its callers, the CLI, health, alerts, insights and logs.
+
+## Requirements
+
+### Requirement: Validated intake (FR-1, FR-2)
+`faro task create`, `faro task submit` and `POST /v1/tasks` SHALL validate a `task-spec.v1` by one path, a spec failing the schema or the declaration's intake rules getting typed `422` errors, storing nothing and consuming no key; the CLI SHALL write only through this API on the Unix socket.
+
+#### Scenario: Intake (step6: TestFreshIntakeValidation, TestDeclarationIntakeRules)
+- **WHEN** a spec breaks the schema or an intake rule; the CLI submits with `FARO_URL` set
+- **THEN** `422`, the key unused; the write goes over the Unix socket
+
+### Requirement: One idempotency namespace (INV-11, FR-3)
+One `(actor, idempotency_key)` namespace SHALL span the four writes, resolved in the write transaction before admission rules: intake compares `submit_sha256` (RFC 8785 of the caller's request), other writes their caller-supplied identity; a match SHALL return the original outcome, a different request `409 idempotency_conflict`.
+
+#### Scenario: Replay matrix (step6: TestUnifiedWriteReplay, TestGateAndSwitchReplayIdentity)
+- **WHEN** each write replays after success and after a domain rejection; a key is reused on another endpoint; a cancel fails mid-transaction
+- **THEN** `200` or the mapped error again, unaffected by a later pause; `409`; all rolled back, key free
+- **AND** X-20 residual: a task under the 1 MiB caller limit that serializes larger fails on replay and scheduling
+
+### Requirement: Rejection mapping
+Domain rejections SHALL map to statuses from `api-write.v1`: `unknown_entity` → `404 unknown_task` or `404 not_found`, `invalid_transition`, `gate_closed`, `paused` and `idempotency_conflict` → `409`, `not_allowed_actor` → `403`, `unknown_option` and `schema_invalid` → `422`; a replayed rejection SHALL never be `200`.
+
+#### Scenario: Mapped errors (step6: TestRejectedWriteReplay, TestGateDomainErrorsKeepTheirKeys)
+- **WHEN** each rejection occurs and is replayed
+- **THEN** its status and code, the key consumed; a body failing its schema is `422` before the engine, no key used
+
+### Requirement: Callers and permissions
+A same-UID Unix peer without `Authorization` SHALL act as the configured owner with every permission; a header SHALL be exactly one valid bearer, another UID SHALL get 403, each write SHALL need its permission (intake `submit`, answers `answer_gates`, cancel and switches `control`), the socket SHALL be `0600` in a private directory, and loopback TCP SHALL take bearer clients alone.
+
+#### Scenario: Listeners (daemon: TestServeRejectsForeignUnixPeer, TestServeRejectsEmptyAndRepeatedAuthorization)
+- **WHEN** another UID, a forged or repeated header, a bearer without the permission, or a wildcard TCP bind arrives
+- **THEN** 403; refused; 403; startup refuses
+
+### Requirement: Reads and paging (FR-74)
+The versioned `/v1` API SHALL serve seven read routes (tasks, a task, a stage run, the queue, events `since=`, insights, health), each answer schema-valid and keyset-paged on writer `seq`; a malformed, unknown or repeated query parameter or bad bound SHALL be `422 schema_invalid`, an unknown id `404`.
+
+#### Scenario: Read routes (step12: TestReadAuthAndSchemas, TestTaskListKeyset)
+- **WHEN** each route is read with and without a `read` bearer; pages are walked while tasks arrive; a query is malformed
+- **THEN** 401, 403 or a valid answer, health needing no credential; no gap or repeat; `422`
+
+### Requirement: Read-answer budget
+A read answer SHALL be at most 64 MiB (`decode.MaxReadAnswerBytes`), one constant for server and client: an events page SHALL end early where the next event would not fit, the reader continuing from `last_seq`, and the read client SHALL follow no redirect.
+
+#### Scenario: Large pages (step12: TestEventsPageLimits, TestCLIAcceptsLargeEventsPage)
+- **WHEN** events exceed one budget; the server redirects
+- **THEN** the page ends early and paging continues; the CLI refuses
+- **AND** residual: other answers are built whole before the cap applies
+
+### Requirement: Timeline from events (FR-71)
+A task's stage timeline (states, run time, wait time per run) SHALL be computed from events only.
+
+#### Scenario: Timeline (step12: TestTotalsRunningOnce)
+- **WHEN** a task with several runs and invocations is read
+- **THEN** each run's timeline row and the totals agree
+
+### Requirement: Exact totals (FR-72)
+Tokens and `cost_usd` SHALL be summed exactly in Go per run, stage, task and insight (all NULL → null, NULL beside a number adds nothing, partial stays `partial: true`, `running_s` once per run), the adder bounding the exponent before expanding digits and failing `internal` past 32 characters.
+
+#### Scenario: X-18 sums (step12: TestExactDecimalSums, TestCostNullAndPartial)
+- **WHEN** costs in any notation, nulls, partial usage and a 32-character huge exponent are summed
+- **THEN** exact sums; null; partial kept; the read ends at once within an allocation budget
+
+### Requirement: Insights (FR-73)
+`GET /v1/insights/{cost,time,failure_rate}` SHALL answer over a closed `from`/`to` window compared as instants: cost per work type and stage, time with nearest-rank p50 and p90 and settled broker wait, each claim or admit decision counted once, and failure rate per stage kind and class.
+
+#### Scenario: Insight queries (step12: TestInsightTimePercentileRanks, TestInsightFailureRate)
+- **WHEN** each insight is read; bounds are missing or reversed; another name is asked
+- **THEN** the defined figures; `422 schema_invalid`; `404 not_found`
+
+### Requirement: Health (FR-80)
+`GET /v1/health` SHALL report database, engine lag, due outbox rows, next deadline, switches, broker (reachable, compatible, health, detail), runner CLI versions, disk, last GC and backup, open alerts and `broker_warnings_24h`: red for a failed schema check or a bad broker, yellow for an open alert, else green; a missing host fact SHALL be `internal`.
+
+#### Scenario: Health report (step12: TestHealthIdleDatabase, TestHealthAlertsStatusAndWarnings)
+- **WHEN** health is read idle, with an open alert, with broker warnings, without a host fact
+- **THEN** green; yellow; warnings never colour it; `internal`
+
+### Requirement: Alerts (FR-81)
+Health degradations SHALL raise and clear typed alerts through `notify`, open alerts unique by `(kind, subject)` and cleared only by an open alert id; broker outage and contract alerts take the run id as subject, `broker_history_reset` `<host_id>:<history_gen>`.
+
+#### Scenario: Alert lifecycle (step4: TestFR68AlertLifecycle; boundary: TestAlertAndEventKinds)
+- **WHEN** an alert is raised twice; cleared by a closed id; kinds are inspected
+- **THEN** one open alert; refused; kinds speak port words only
+
+### Requirement: CLI and logs (FR-90)
+One command table SHALL drive the CLI's dispatch and help, only `faro serve` starting the daemon, reads going to `FARO_URL` with `FARO_TOKEN` when set, else the socket; logs SHALL be JSON lines on stderr with `ts`, `level`, a fixed `msg` code and the `seq`, `task_id`, `stage_run_id` or `command_id` they concern.
+
+#### Scenario: CLI (daemon: TestCLIHelpDoesNotStartDaemon, TestServeTypesEarlyConfigRefusals)
+- **WHEN** bare `faro` runs; startup refuses its config; the server errs
+- **THEN** help, no daemon; a typed `msg` code; the code on stderr, status 1, no token leaked; a usage error sends nothing, status 2

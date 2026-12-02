@@ -4,9 +4,9 @@ Faro is the deterministic executor for Dima's AI-agent work. It runs typed tasks
 
 The name comes from the faro shuffle, the perfectly deterministic riffle shuffle.
 
-- [Specification](docs/SPEC.md): desired behaviour, invariants, design, requirements and acceptance scenarios.
+- [Specs](openspec/specs/): behaviour, one capability per directory, each requirement with the scenarios and tests that pin it.
+- [Decisions](openspec/decisions.md): the decisions in force and the alternatives they reject.
 - [Status](docs/status.md): what is next, known defects and what is not verified yet.
-- [Decisions](docs/decisions/): the active decisions and the alternatives they reject.
-- [Contributor and agent guide](AGENTS.md): commands, hard rules, package map and skills.
+- [Contributor and agent guide](AGENTS.md): commands, rules, change flow, package map and traps.
 
 Regenerate contract code with `make contracts` and verify everything with `make check`.

@@ -1,5 +1,6 @@
 // Package claudecli is the Claude CLI's wire protocol shared by every runner
-// that carries its turns, on the host or inside a container (ADR 0025): the
+// that carries its turns, on the host or inside a container, held once so the
+// two runners cannot disagree on one stream: the
 // command line and environment of one process, the typed stream-json events
 // it emits, the watchdogs over it, and the cumulative-cost accounting its
 // terminal event feeds. It holds a result against nothing but the CLI's own

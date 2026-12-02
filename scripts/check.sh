@@ -40,8 +40,22 @@ if [[ "$(sqlc version 2>&1)" != "$sqlc_version" ]]; then
 fi
 sqlc diff
 
-# Documentation rules (allowlist, budgets, references, ids, comment rules, invariant coverage, symlink).
+# Documentation rules (allowlist, budgets, references, ids, named tests, comment rules, invariant coverage).
 go run ./tools/doccheck
+
+# The capability specs validate strictly, and every open change is previewed: archived in a scratch copy and
+# checked, so a delta that would break the specs fails here and not at its merge.
+if ! command -v openspec >/dev/null; then
+  echo "FAIL: the openspec CLI is required on PATH" >&2
+  exit 1
+fi
+openspec validate --all --strict --no-interactive >/dev/null
+for change_dir in openspec/changes/*/; do
+  [[ -d "$change_dir" ]] || continue
+  change="$(basename "$change_dir")"
+  [[ "$change" == archive ]] && continue
+  scripts/openspec-preview.sh "$change"
+done
 
 go vet ./...
 # Only the sqlc output may leave (*sql.Rows).Close unchecked. Path exclusions in golangci-lint are regular

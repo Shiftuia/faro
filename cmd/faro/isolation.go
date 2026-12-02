@@ -74,7 +74,7 @@ func isLowerHex(s string) bool {
 }
 
 // isUUID checks the canonical lowercase UUIDv7 format without regex
-// (INV-2): every id faro itself generates is a UUIDv7 (AGENTS.md "Ids"), so
+// (INV-2): every id faro itself generates is a UUIDv7 (INV-6), so
 // its version and variant nibbles, not only its shape, are what a forged or
 // truncated one would get wrong.
 func isUUID(s string) bool {

@@ -1,0 +1,76 @@
+# agent-turns
+
+## Purpose
+One agent CLI turn behind the Runner port: credentials, stream decoding, classification, repair, watchdogs, cost.
+
+## Requirements
+
+### Requirement: Official CLIs on subscription credentials (FR-28)
+Agents SHALL run only through official CLIs on subscription credentials from the runner's owner-only `token_file`, validated when `faro serve` starts and before each turn, its value reaching only that turn's `podman exec` environment; Faro SHALL never pin or install CLI versions.
+
+#### Scenario: Token file (step10b: TestRunnerOwnsTokenFileValidation, TestRuntimeTokenAndPerRunCLIDir)
+- **WHEN** the token file is missing, group-readable or replaced between turns; a turn launches
+- **THEN** startup or that turn fails first; the token is on `podman exec`'s environment only, never in `podman create`, argv or a file
+- **AND** from the host environment the CLI child gets only `RuntimeEnv` names (the container adds `PWD`, `CLAUDE_CONFIG_DIR`, `TMPDIR` and the proxy's `HTTPS_PROXY`); `RuntimeEnv` admits no name that can carry a credential
+
+### Requirement: Native structured output and one repair (FR-29)
+The CLI SHALL use its native schema flag (`--json-schema`, `stream-json`), Faro SHALL validate the candidate against the stage schema and rules, and a refusal SHALL get one repair turn resuming the confirmed session with typed errors, a second refusal ending `invalid_output`.
+
+#### Scenario: Repair (step10: TestContainerLaunchAndRepair; step9: TestClaudeRunner)
+- **WHEN** a candidate is missing or breaks the schema; the repair succeeds; it fails again
+- **THEN** one `repair` invocation in the same container; `result.json`; `invalid_output`, no `result.json`
+- **AND** no repair once `closed.json` exists or the wall budget is spent
+
+### Requirement: Typed terminal fields classify (FR-30)
+Only typed terminal-event fields SHALL classify a turn: a success or typed `auth` or `limit` stands whatever ended the process; else a stall is `stalled`, the wall budget `budget_exhausted`, anything else `protocol_error`; without a terminal event, stream usage SHALL be summed with `partial: true`.
+
+#### Scenario: Classifier (step2: TestAC11Classifier, TestPart2FiveHour429)
+- **WHEN** recorded streams end in success, 401, a five-hour 429, a malformed line or a truncation
+- **THEN** `succeeded`, `auth`, `limit` with `resets_at`, `protocol_error`, partial usage
+
+### Requirement: Strict stream lines
+Every stream line SHALL be checked before dispatch (valid UTF-8, one object with a `type`, no duplicate member, this session's `session_id`, at most 1 MiB); a refused line SHALL add no result, usage or confirmation, a non-event line SHALL forbid success and another session's every terminal outcome.
+
+#### Scenario: Lexemes (step9: TestClaudeStreamStrictLexical, TestClaudeRejectsInvalidStreamLexemes)
+- **WHEN** duplicate members, invalid escapes or a foreign session arrive, on the host and in a container
+- **THEN** the same refusals and outcomes in both
+- **AND** X-46: an endless writer is bounded only by the wall budget, a full disk ending the run `lost`; a line over 1 MiB is malformed
+
+### Requirement: Resume only a confirmed session (FR-36)
+A fresh launch SHALL get a candidate session id, and a resume SHALL use only a session id a stream event named and a record durably keeps; the run's `session_id` SHALL come from its last invocation that has one.
+
+#### Scenario: X-43 confirmed session (step9: TestClaudeRoundTwo; step2: TestAC2ResumeKeepsSession)
+- **WHEN** a retry follows a turn that confirmed its session; one whose CLI never confirmed it
+- **THEN** it resumes that session; it starts a new one
+- **AND** residual: a session named but never kept is resumed into `protocol_error`
+- **AND** X-47 residual: a payload killed before its first `exit.json` leaves no confirmed handle, so that turn's usage is lost
+
+### Requirement: Watchdogs and wall budget (FR-37, FR-38)
+The CLI's spawner SHALL stop it after `stall_s` without a typed event (`stalled`), kill it `exit_grace_s` after its terminal event, and end it when the wall budget, counting only `running` time per tier (`S`, `M`, `L`, at most 604800 s), runs out (`budget_exhausted`), the unit's `RuntimeMaxSec` above their sum.
+
+#### Scenario: L-4 stall (step10: TestClaudeWatchdogParity, TestContainerExitGraceDoesNotResume)
+- **WHEN** the CLI goes silent; outlives its terminal event; a tier exceeds 604800 s
+- **THEN** `exit.json {watchdog: stall}`, `failed(stalled)`, across a restart `lost`; killed, no repair; load fails
+- **AND** X-45 residual: a descendant leaving the process group outlives the CLI until the unit ends
+
+### Requirement: Raw streams and transcript pointer (FR-95, FR-96)
+Each invocation's stdout and stderr SHALL be written byte for byte to `inv-<n>.std{out,err}` (`0600`) as they arrive; each run SHALL record a pointer `{path, sha256, bytes, offset_start, offset_end}` to the native transcript under `<run dir>/cli`, never a copy, re-read at collection and `null` when gone, shrunk, linked or another session's.
+
+#### Scenario: Capture and provenance (step2: TestAC9Killed; step9: TestTranscriptCollectionChecksProvenance)
+- **WHEN** a payload is killed mid-stream; the transcript is linked or names another session
+- **THEN** both prefixes stay on disk; the pointer is `null`
+- **AND** residual: two invocations sharing one `n` still authorize the transcript read
+
+### Requirement: Usage and cost per invocation (FR-98)
+Usage SHALL be stored per invocation with the CLI's reported model, `cost_usd` being the change of the CLI's cumulative total from the greatest total committed for the session (zero for a new one), with `reported_total_cost_usd`; a lower report SHALL be evidence with a null change, and signed zero `0`.
+
+#### Scenario: X-44 and X-10 cost baseline (step9: TestCostBaselineNeverRegresses; kfix: TestNegativeZeroCostRecordedAsZero)
+- **WHEN** a resume reports a lower total; a turn's commit is lost; a cost is `-0`
+- **THEN** the baseline never falls; the next recorded change carries the lost spend (none without a later turn); `"0"`
+
+### Requirement: Replay corpus (NFR-18)
+Recorded raw CLI streams SHALL form a replay corpus that pins classification, and a fake of the CLI SHALL replay a capture from the real producer.
+
+#### Scenario: Fixtures (step2: TestAC5Sanitized, TestAC6Readme)
+- **WHEN** the fixtures under `testdata/claude/` are replayed
+- **THEN** each is sanitized, has recorded provenance and classifies as recorded

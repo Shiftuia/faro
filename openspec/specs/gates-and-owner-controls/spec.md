@@ -1,0 +1,76 @@
+# gates-and-owner-controls
+
+## Purpose
+Typed human stops and the owner's controls: gates, answers, deadlines, switches and their notifications.
+
+## Requirements
+
+### Requirement: One open gate, opened by a typed input (INV-15)
+A task SHALL have at most one open gate, `decision` (an agent's `blocked` result) or `failure` (an exhausted ladder, the breaker or a delivery rejection), opened only from a typed input, never inferred from prose.
+
+#### Scenario: Gate kinds (step3: TestGatesFollowGateKinds, TestRule5DecisionGateFromGateKinds)
+- **WHEN** an agent reports `blocked`; a stage fails past its ladder
+- **THEN** one `decision` gate with the agent's question and options; one `failure` gate with its context and run id; the task is `blocked`
+
+### Requirement: Gate content (FR-66)
+A gate SHALL carry a question (1..4000 characters), options (ids 1..64, labels 1..200), a default, actors, context and an optional deadline, with option semantics only from the generated `x-faro-gate-kinds` table: `failure` lists the contract's options in order, `decision` the agent's (key-rule ids, never a fixed id) then the fixed ones.
+
+#### Scenario: Options from the table (step3: TestR42AgentOptionIDsAreKeys, TestR43AgentOptionCannotTakeAFixedID)
+- **WHEN** gates are built; an agent option id has whitespace or equals a fixed id; a core file holds an option literal
+- **THEN** options, labels and effects equal the table; `invalid_output`; the source check fails
+
+#### Scenario: extend_budget (step3: TestExtendBudgetReachesTheResumedRun, TestRule1GateAnswerPairsOptionAndValue)
+- **WHEN** a `failure` gate is answered `extend_budget` with `extend_budget_s` 60..86400; another option carries the value
+- **THEN** the resumed run gets the extension; `schema_invalid`, the gate stays open
+
+### Requirement: Allowed actors from config
+A gate's actors SHALL come from config `gates.allowed_actors.{decision,failure}` (names under the `actor-name` rule), stored on the gate at opening, and a human answer from anyone else SHALL be `not_allowed_actor`; no actor name SHALL appear in code, schema or DDL.
+
+#### Scenario: Actors (step6: TestGateActorsFromConfig; step5: TestConfiguredGateActorNameBounds)
+- **WHEN** a configured and an unconfigured actor answer real gates; a configured name breaks the rule
+- **THEN** only the configured answer applies; config load fails
+
+### Requirement: Decision default policy
+Under the shipped `agent_default: true` policy a `decision` gate's default SHALL be one of the agent's options, and only a declaration with `decision_auto_default: true` (`research`: `false`) MAY set a `cancel` default outside them; a timed default SHALL only stop.
+
+#### Scenario: X-8 policy (step3: TestAgentDefaultMustNameAnAgentOption, TestShippedDecisionPolicyCanTimeOut)
+- **WHEN** an agent default names no own option; the table gives a timed default a `resume` effect or `requires`
+- **THEN** `invalid_output`; `make contracts` fails and core never auto-resumes
+- **AND** X-13 residual: with the unshipped `agent_default: false` the wire copy misdescribes `default_option`
+
+### Requirement: Deadline answers
+A deadline SHALL exist only for an applicable stopping (`cancel`) default needing no human field, and at it a scheduling decision SHALL answer with that default as actor `system`; a gate without one SHALL stay open.
+
+#### Scenario: R-8 deadline while down (step4: TestR8FailureGateTimeout, TestFR66GateWithoutStoppingDeadline)
+- **WHEN** a failure gate's deadline passes while Faro is down; a gate has no stopping default
+- **THEN** the first pass submits `gate.answered(cancel)` by `system`, the task `cancelled`, a second pass answers nothing; it stays open
+
+### Requirement: Gate answers
+An answer SHALL name an open gate of the task and an offered option from an allowed actor; `resume` SHALL queue the task at the gate's run stage with the answer's `seq` as `enqueue_seq`, and `cancel` SHALL cancel it, closing the gate `resolved`.
+
+#### Scenario: Answers (step3: TestGateAnswers, TestGateResumeReentersQueueInWriterOrder)
+- **WHEN** an answer names a closed gate, an unknown option or comes from another actor; a valid `resume` arrives
+- **THEN** `gate_closed`, `unknown_option`, `not_allowed_actor`, each keeping its key; `queued` at the gate's stage
+
+### Requirement: Pause levels (INV-14, FR-76)
+The `pause` switch SHALL be 0 (off) or 1, which blocks new claims only, still admitting waiting runs of running tasks; queued tasks SHALL show `paused`, and intake SHALL queue while paused unless a fresh key sets `reject_if_paused`.
+
+#### Scenario: Pause (step4: TestFR76PauseStopsClaims, TestFR23SwitchValueBounds)
+- **WHEN** pause 1 commits; a waiting run is due; a fresh intake sets `reject_if_paused`; an earlier intake replays; pause 2 is set
+- **THEN** no claim, a `paused` wait; admitted; `409 paused`, nothing stored; the original `200`; refused
+
+### Requirement: Switch expiry (FR-84)
+Every switch SHALL store actor, reason and optional `expires_at`; expiry SHALL revert to the default through `switch.set {cause: expired, expires_set_seq}`, applied only while that row is active and due, and notify; a replacement earlier than the active switch's creation SHALL be `invalid_transition`.
+
+#### Scenario: R-11 stale expiry (step4: TestR11StaleSwitchExpiry, TestSwitchReplacementCannotPredateCreation)
+- **WHEN** an expiry names a replaced row; a replacement predates the active switch; a slot override expires
+- **THEN** `event.rejected(invalid_transition)`, the newer row stays; refused (the same timestamp succeeds); config slots return with one notification
+- **AND** X-19 residual: after a clock rollback `core/ops` rejects an already-due expiry the queue proposes, loudly
+
+### Requirement: Notifications (FR-68)
+Gate openings, accepted alert changes, imported broker warnings and switch expiry SHALL produce `send_notification` commands built by pure `notify.For` from the input's timestamp, id and the shared id cursor; operator switch writes, rejected inputs and an empty target SHALL produce none.
+
+#### Scenario: Notification inputs (step4: TestFR68NotificationInputs, TestFR68AlertLifecycle)
+- **WHEN** each kind of input applies; an operator sets a switch; an input is rejected
+- **THEN** one deterministic command each; none
+- **AND** today `faro serve` claims no `send_notification`: each stays `pending`, nothing is sent

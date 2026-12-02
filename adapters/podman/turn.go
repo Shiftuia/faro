@@ -27,7 +27,7 @@ const loopbackProxy = "http://127.0.0.1:8080"
 // runTurn runs one CLI turn of job inside name, through podman exec, reading
 // the Claude CLI's stream-json protocol through internal/claudecli, the same
 // shared reader, watchdogs and cost accounting adapters/claude applies on the
-// host (ADR 0025). A plan refusal precedes every container side effect
+// host. A plan refusal precedes every container side effect
 // (INV-3); the caller verifies this before the container is ever touched.
 func (r *Runtime) runTurn(ctx context.Context, name string, in worker.Invocation, secrets []worker.Secret) (worker.InvocationResult, error) {
 	plan, err := claudecli.Plan(in)

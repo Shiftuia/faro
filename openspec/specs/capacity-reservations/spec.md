@@ -1,0 +1,100 @@
+# capacity-reservations
+
+## Purpose
+Each stage run's capacity from a broker through Faro's port: request, observation, release, loss, history reset.
+
+## Requirements
+
+### Requirement: Whole need, held before start (FR-40)
+Every stage run SHALL take its whole need from the broker through the port and start its unit, and an agent's container inside it, only while the broker confirms the reservation held; a lost reservation stays charged as the broker defines while Faro stops the unit.
+
+#### Scenario: Lifecycle over every broker (step7: TestBrokerPortLifecycle; step6: TestConfiguredBrokerRunsLifecycle)
+- **WHEN** one task runs end to end over hostres, the fake and `none`
+- **THEN** each start follows a held observation, each end releases; `none` holds every request at once
+
+### Requirement: Broker selection
+Config key `broker` SHALL select `none` (serve schedules nothing) or an adapter wired by the composition root (`fake` loads but `faro serve` refuses it); changing brokers SHALL need a drain with every reservation settled, as no reference passes between brokers.
+
+#### Scenario: Selection (step5: TestBrokerNoneLoadsWithoutAdapterSettings; daemon: TestServeNoneLeavesWorkQueued)
+- **WHEN** `broker = "none"` loads without adapter settings; `faro serve` runs with it
+- **THEN** it loads; intake and reads are served, nothing is scheduled
+- **AND** X-28: another broker over unsettled reservations is unsupported; those runs are never released
+
+### Requirement: Durable request intent (INV-19, FR-99)
+A request SHALL be identified by the run and its `start_job` id, marked `broker_pending` before the first send and repeated under that identity after any error or restart until answered, even once the run no longer wants it; a run SHALL execute at most once.
+
+#### Scenario: Lost reply (step6: TestCapacityRequestReplayAfterLostReply; step7: TestRunEndingBeforeBrokerIntentClearsPendingRequest)
+- **WHEN** a request's reply is lost; the run ends before any intent
+- **THEN** the replay returns the same reservation, one run starts; the mark clears with nothing requested
+
+### Requirement: Only confirmed, current answers decide (INV-20)
+Only a reply with the status the broker's contract gives it and a decoded body, asked in the current history generation, SHALL decide, applied only while the run's reference is the one asked about and the version is higher; the port SHALL return anything else as an error.
+
+#### Scenario: Unconfirmed answers (step7: TestSubmitRetriesMismatchedDefinitiveStatus, TestAbandonedHistoryInputsAtWriterReservation)
+- **WHEN** a code arrives under a status the contract does not give it; an old history's answer reaches the writer
+- **THEN** the call is retried; nothing changes
+
+### Requirement: Port calls and the opaque reference
+`Request`, `Observe` and `Release` SHALL return a confirmed observation with the reference to use next, or an error (`ErrUnavailable` when nothing was decided); `broker_ref` SHALL be a JSON object only the adapter reads, stored byte for byte; `ErrRefused` SHALL end the unstarted run `failed(spawn_error)`, settled.
+
+#### Scenario: Reference and refusal (step1: TestBrokerReferenceKeepsExactBytes; step7: TestDefinitiveSubmitRefusalThroughPortIsSpawnError)
+- **WHEN** a reference round-trips; a submit is definitively refused; `stage_run.started` names a reference neither current nor adopted
+- **THEN** exact bytes; `spawn_error` with one signature; `invalid_transition`
+- **AND** a repeat under which nothing was held answers `ended`, settled, with no reference
+
+### Requirement: Launcher exits (FR-109)
+Launcher exits SHALL map to `capacity_lost` for a refused reservation (77) and `spawn_error` for an unavailable broker (69) or a bad invocation (2), never `lost`, releasing the reservation, when lease and unit evidence attribute the exit to the launcher.
+
+#### Scenario: L-5 and R-3 (step8: TestLauncherRefusalWithoutPayload, TestPayloadExitCodesDoNotImpersonateLauncher)
+- **WHEN** the launcher refuses a stale grant; reports an unavailable broker; the payload itself exits 77 or 69
+- **THEN** no `exec.json`, `failed(capacity_lost)`, no CLI; `failed(spawn_error)`, released; the payload's own failure
+
+### Requirement: Release after quiescence
+The engine's pass SHALL request for a claimed, unstarted start, observe open reservations and release one only once its run is over or its `stopping` unit is recorded quiet (`stage_run.unit_quiesced`), repeating every second and when capacity may free.
+
+#### Scenario: Stop release (step7: TestStopEndRequiresQuiescenceWithSettledCapacity; step8: TestRestartLateGrantWaitsForDurableQuiescence)
+- **WHEN** a stop is claimed while the unit may run; a late grant reaches a run a restart is stopping
+- **THEN** capacity stays charged until `unit_quiesced` commits
+
+### Requirement: Settle rule (INV-22, FR-93)
+A run SHALL store its latest accepted observation, ordered by `(generation, version)` and fenced against `broker_cursor.history_gen`, a terminal run keeping a settled one; a first observation SHALL be accepted only while the start is unresolved, later ones only for the same reference.
+
+#### Scenario: L-6 and the settle cases (step3: TestScenarioL6LeaseViewWhileStopping, TestScenarioR9SettleRule)
+- **WHEN** a settled observation arrives in `stopping`, then `ended`; a replay or lower version; the first of a new generation
+- **THEN** stored and kept by the end, with usage and `waited_ms`; ignored; stored whatever its version
+
+### Requirement: A lost reservation stops the run (FR-101)
+In `starting` or `running`, an observation `lost` for any reason but `released` SHALL put the run in `stopping(capacity_lost)` with one `stop_job`, and no new attempt SHALL start until the old unit is inactive.
+
+#### Scenario: L-1, L-2 and L-7 (step8: TestCapacityLossStopsBeforeRetry, TestCapacityLossFencesStaleTerminalReport)
+- **WHEN** the broker expires or revokes a running reservation; a crash follows the SIGTERM; Faro releases its own
+- **THEN** one stop, `ended(failed: capacity_lost)` only after unit inactivity, then attempt 2; one terminal event; settled, no stop
+
+### Requirement: Broker unavailable (FR-41)
+While the broker is unavailable no new run SHALL start: an unanswered request keeps its run's state with a `broker_unavailable` wait and a `broker_unreachable` alert after `alert_after_s`, running units continue, and Faro SHALL never fall back to another broker or mode.
+
+#### Scenario: Outage (step7: TestQueuedWatcherOutageAndRecovery, TestStaleOutageRaiseCannotReopenClearedAlert)
+- **WHEN** the broker stops answering and comes back
+- **THEN** waits and one alert while down; the next definitive answer clears it for good
+
+### Requirement: Fenced journal writes
+An adapter that follows its broker SHALL write through `broker.Journal`, every write comparing what the caller observed (history generation, reference, cursor) in one `BEGIN IMMEDIATE` transaction and changing nothing when it moved.
+
+#### Scenario: Fenced cursor (h2: TestH2_AC_7_FencedBrokerCursorAndDurableRescan, TestH2_AC_6_OpenCapacityAndPartialIndex)
+- **WHEN** a cursor advance or observation races a reset or a newer write
+- **THEN** the stale write changes nothing
+
+### Requirement: History reset (INV-21)
+A broker history rollback SHALL, in one transaction, raise `history_gen`, reset the cursor, settle every open reservation as lost (a recorded cancel still wins), end every unanswered request's `starting` run `failed(capacity_lost)` and raise one `broker_history_reset`; nothing of the old history SHALL act again.
+
+#### Scenario: R-9 rollback (step7: TestHistoryRollbackLosesEveryLease, TestResetCancelsPausedCommandAdmission)
+- **WHEN** a rollback is confirmed with holding, waiting and unanswered runs
+- **THEN** each takes the `capacity_lost` path with at most one ladder retry; old-credential requests are cancelled first; a late old reply hands off nothing
+
+### Requirement: Adapter boundary (FR-104)
+An adapter SHALL validate what it sends against its broker's pinned contract, and inbound data SHALL reach Faro only as the port's typed observation, event reference and opaque wait sample, unknown values becoming `unknown`.
+
+#### Scenario: Projections (step7: TestPinnedInboundCapacityProjections, TestFutureMinorInboundCapacityProjections)
+- **WHEN** every pinned lease, wait and event example and a later minor's state arrive
+- **THEN** port values; an unknown state is `lost(unknown)`, unsettled
+- **AND** X-27: that lease is neither watched nor released, so it stays charged until Faro's session ends

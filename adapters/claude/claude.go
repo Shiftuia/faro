@@ -1,5 +1,5 @@
 // Package claude runs Claude CLI processes directly on the host, behind the
-// worker's Process port (ADR 0025): it frames internal/claudecli's shared
+// worker's Process port: it frames internal/claudecli's shared
 // command line and stream protocol as one host process, under the same
 // watchdogs and cost accounting adapters/podman applies inside a container.
 package claude

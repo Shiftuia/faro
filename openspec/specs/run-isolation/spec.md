@@ -1,0 +1,82 @@
+# run-isolation
+
+## Purpose
+Where a stage run executes: its job and run files, pinned checkout, unit in its lease, rootless container, cleanup.
+
+## Requirements
+
+### Requirement: A serialisable job (FR-87)
+A stage run SHALL be a `job.v1` document carrying every worker input, and the worker SHALL read no config and no database while executing it.
+
+#### Scenario: Complete job (kfix: TestStartJobNilAcceptanceIsEmptyArray, TestStartJobAcceptanceCopiedWithoutAliasing)
+- **WHEN** a start job is built for a spec with no acceptance list; with one
+- **THEN** it decodes as `faro/job.v1` with `[]`; a copy sharing nothing with the spec
+
+### Requirement: Run paths and ownership
+Paths SHALL derive from the stage-run id `<hex>` (32 hex digits): `run_root/runs/<hex>/` (`0700`), `workspace_root/<hex>/`, unit `faro-R<hex>.service`, `TMPDIR` `<temp_root>/t<8 hex>` with a `.faro-owner` marker; Prepare SHALL refuse links but directly under `/`, make levels one at a time and never replace another run's marker.
+
+#### Scenario: R-7 and links (step8: TestPrepareRefusesSymlinkedAncestors, TestPrepareClaimsWorkspaceBeforeJobPublication)
+- **WHEN** an ancestor is a link; a crash follows the temp dir and marker but precedes `job.json`; inode pressure meets another run's fallback
+- **THEN** `spawn_error`; attempt 2 reuses the dir; the foreign dir is left alone
+- **AND** X-32: a crash between a temp dir and its marker leaves an empty unowned dir
+
+### Requirement: Run files written atomically (NFR-13, FR-97)
+Every file another process reads SHALL be written by temp file and rename (fsync for intents and credentials); `job.json` SHALL be written last under the spawn mutex, and `faro.run-manifest.v1` at collection, at the terminal state and by startup when missing or stale, with no message text.
+
+#### Scenario: X-30 manifests (step8: TestStartupRepairsTerminalManifest, TestStartupRepairsTerminalManifestWithHeldCapacity)
+- **WHEN** the daemon died between a run's end and its manifest; capacity settled after the end
+- **THEN** startup rewrites the manifest from the whole run record
+
+### Requirement: A fresh checkout at a run-private pin
+Outside a `dir` workspace Prepare SHALL fetch each declared remote and branch into `refs/faro/pin/<run id>` (over `git_fetch_s`: `git_fetch_timeout`), cloning a missing source, and give every attempt a fresh independent checkout at that pin, a `dir` one only ensuring each clone; Git SHALL read no user or system config, hooks or prompts, and only clone and fetch get the configured credential helper.
+
+#### Scenario: Pins (step8: TestPrepareFetchesPrivatePinWithoutMovingCloneRefs, TestPrepareRefusesSymbolicPin)
+- **WHEN** a clone has pruning, mappings or a symbolic pin; a fetch exceeds its limit; Prepare exits
+- **THEN** no other ref or `FETCH_HEAD` moves, a symbolic pin is refused; `git_fetch_timeout`; the pin is dropped, best effort, and startup sweeps leftovers
+- **AND** X-41 residual: a fetch killed mid-update leaves a ref lock that fails later fetches of that clone
+
+### Requirement: The unit inside its lease
+A run's transient unit SHALL start from the grant's placement and environment with `TimeoutStopSec=stop_grace_s` and `RuntimeMaxSec`, each executable an absolute path checked at startup; supervisor, Git, delivery, broker calls and result validation SHALL stay on the host.
+
+#### Scenario: Placement (step10: TestProductionLeasePlacementVerifier, TestLeasePlacementCases)
+- **WHEN** the payload's cgroup, slice or unit name differs from the grant
+- **THEN** it refuses before any container command
+
+### Requirement: One rootless container per agent run
+Every agent run and its repair SHALL use one fresh rootless Podman container inside the lease unit: non-root, no capabilities, a read-only digest-pinned image, bounded tmpfs, no network but the model proxy (allowlist `api.anthropic.com`, `platform.claude.com`), web tools denied; launch SHALL fail if isolation or placement is unverified.
+
+#### Scenario: Mount allowlist (step10: TestContainerLaunchAndRepair)
+- **WHEN** a run's container starts
+- **THEN** it mounts only the checkout (per stage permission), `<run dir>/cli` read-write with `skills` read-only, and the proxy socket; `job.json`, `result.json`, `exit.json` and `exec.json` stay with the supervisor and travel over the `podman exec` streams
+
+#### Scenario: Isolation (step10: TestContainerRefusesUnverifiedIsolation, TestModelProxyAllowlist)
+- **WHEN** isolation cannot be verified; a turn reaches another host; Faro restarts with leftover containers
+- **THEN** launch fails; refused; only this deployment's containers of quiet runs are removed
+
+### Requirement: A private CLI directory per run
+Each run SHALL get `<run dir>/cli` (`0700`) as the CLI's config directory, each selected skill installed read-only from the pinned commit's `skills.yaml` into `cli/skills/<skill id>`; no account home SHALL be mounted and nothing installed into the checkout.
+
+#### Scenario: Skills (step10b: TestPrepareCreatesCLIDirWithoutTouchingCheckout, TestKfix7InstallSkillsUsesSkillIDWithNestedTargets)
+- **WHEN** a checkout tracks a skills symlink; a skill's target nests; a symlink sits in the skills tree
+- **THEN** the checkout is untouched; the skill lands under its id; refused
+
+### Requirement: Read-only checkouts (FR-58)
+Read-only stages SHALL mount their checkouts read-only, live checkouts SHALL stay outside the container, and a detected write to the run checkout SHALL end the run `permission_violation`.
+
+#### Scenario: Integrity (step10: TestReadOnlyCheckoutMutationSettlesPermissionViolation)
+- **WHEN** a run's checkout changes during its turns
+- **THEN** `failed(permission_violation)` and a `failure` gate
+
+### Requirement: Retention and GC (FR-83, NFR-22)
+Events, runs, invocations and manifests SHALL be kept; on the operator's external schedule GC SHALL remove raw CLI logs after `cli_log_retention_days` (≥ 30), run dirs and workspaces after retention unless capacity is open or unanswered, dirs whose `.faro-owner` names a terminal run, and `deliveries/<hex>` once its task ends.
+
+#### Scenario: Startup sweeps (step10: TestStartupSweepsOnlyInspectedOwnedContainers, TestStartupRefusesUnverifiedContainerOwnership)
+- **WHEN** startup finds containers it cannot prove its own
+- **THEN** it removes none of them
+
+### Requirement: Faro-owned roots and private records (NFR-14, NFR-21)
+Faro SHALL delete only inside its own roots, never paths read from tool output, and never mount or write a host CLI account home; transcripts and raw CLI logs SHALL be `0600` in `0700` directories and never served by the API, UI or notifications.
+
+#### Scenario: Confined writes (step10b: TestKfix7ContainerTeardownAndSettlement, TestKfix7InstallSkillsConfinesWorkspace)
+- **WHEN** a container is torn down; a skill would land outside the run dir; a run is read over `/v1`
+- **THEN** only owned paths go; nothing outside is written; the transcript is a path only

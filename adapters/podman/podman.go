@@ -4,7 +4,8 @@
 // Unix socket to the trusted model proxy, and bounded tmpfs for /tmp. It sits
 // behind the worker's AgentRuntime port and runs the Claude CLI through
 // podman exec instead of directly on the host, sharing internal/claudecli's
-// command line and stream-json protocol with the host runner (ADR 0025).
+// command line and stream-json protocol with the host runner, so the two
+// cannot disagree on one stream.
 package podman
 
 import (

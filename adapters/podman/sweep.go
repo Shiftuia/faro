@@ -100,7 +100,7 @@ func (r *Runtime) verifiedLabels(ctx context.Context, target string) (id, run, d
 
 // isUUID checks the canonical lowercase UUIDv7 format without regex (INV-2):
 // a label is data faro itself wrote, and every id faro generates is a
-// UUIDv7 (AGENTS.md "Ids"), so its version and variant nibbles, not only its
+// UUIDv7 (INV-6), so its version and variant nibbles, not only its
 // shape, are what a forged or truncated one would get wrong.
 func isUUID(s string) bool {
 	if len(s) != 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' {

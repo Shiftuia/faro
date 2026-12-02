@@ -1,6 +1,6 @@
 // Package systemd is the worker's production Systemd port on Linux: the
 // user service manager over D-Bus, behind the portable runtime contract
-// keyed by run id (ADR 0025). It connects to the
+// keyed by run id. It connects to the
 // session bus lazily, on the first call that actually needs it, never at
 // construction: a daemon that never schedules a unit must not depend on the
 // bus being up.
