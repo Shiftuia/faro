@@ -70,7 +70,7 @@ func (h *handling) prepare(ctx context.Context, job contract.Job) error {
 	if _, err := tempDir(job); err != nil {
 		return err
 	}
-	prompt, err := adapter.Prompt(ctx, job, h.w.deps.Instructions)
+	prompt, err := adapter.Prompt(ctx, job, h.w.deps.Instructions, pins)
 	if err != nil {
 		return err
 	}
@@ -110,12 +110,26 @@ func (h *handling) publishJob(ctx context.Context, runDir string, raw []byte) er
 }
 
 // prepareWorkspace claims the workspace, fills it and returns the pins it was
-// filled at, which the repo contracts are read at too.
+// filled at, which the repo contracts are read at too. A dir workspace (a
+// deliver job) builds no checkout; it only makes sure its target's clone
+// exists, which its Deliverer fetches and reads at its own pin.
 func (h *handling) prepareWorkspace(ctx context.Context, job contract.Job) (Pins, error) {
 	switch job.WorkspaceKind {
 	case contract.WorkspaceKindDir:
-		return nil, claimWorkspace(job)
-	case contract.WorkspaceKindRoMain, contract.WorkspaceKindRoMainSet, contract.WorkspaceKindWorktree:
+		if err := claimWorkspace(job); err != nil {
+			return nil, err
+		}
+		for _, repo := range job.Repos {
+			remote := h.w.deps.Repos[repo.RepoID].Remote
+			if remote == "" {
+				return nil, errors.New("worker: repo " + string(repo.RepoID) + " has no declared remote")
+			}
+			if err := h.w.ensureClone(ctx, repo, remote); err != nil {
+				return nil, err
+			}
+		}
+		return nil, nil
+	case contract.WorkspaceKindRoMain, contract.WorkspaceKindRoMainSet:
 		if err := claimWorkspace(job); err != nil {
 			return nil, err
 		}

@@ -292,8 +292,10 @@ func TestFR25RepoLease(t *testing.T) {
 	job := c.Payload.(contract.CommandPayloadStartJob).Job
 	equal(t, "job run", job.StageRunID, held.ID)
 	equal(t, "job fence", job.FencingToken, held.RepoLeaseFencingToken)
-	equal(t, "vault target", job.Spec.Deliver.Vault.RepoID, contract.Key("second-brain"))
-	first.State, first.RepoID = contract.ActiveStageRunState(held.State), job.Spec.Deliver.Vault.RepoID
+	equal(t, "deliver repo", job.Spec.Deliver.RepoID, contract.Key("second-brain"))
+	equal(t, "deliver workspace", job.WorkspaceKind, contract.WorkspaceKindDir)
+	equal(t, "delivered run", job.Spec.Deliver.SourceStageRunID, source.ID)
+	first.State, first.RepoID = contract.ActiveStageRunState(held.State), job.Spec.Deliver.RepoID
 	s.Runs[held.ID] = first
 	d, waits = evaluate(t, s)
 	if d != nil {

@@ -3,5 +3,5 @@
   "valid": false,
   "why": "core computes no note path; the worker builds it (G-14)",
   "base": "job.deliver-vault.json",
-  "patch": {"spec": {"deliver": {"vault": {"note_path": "notes/2026-11-26-x-42.md"}}}}
+  "patch": {"spec": {"deliver": {"note_path": "notes/2026-11-26-x-42.md"}}}
 }

@@ -167,8 +167,9 @@ func validateStage(s contract.WorkTypeStage) error {
 		if s.OutputContract != contract.OutputContractFaroDeliveryV1 {
 			return errors.New("graph: deliver stage " + string(s.ID) + " has disallowed output contract")
 		}
-		if s.Params.DeliverTarget != nil && !validDeliverTarget(*s.Params.DeliverTarget) {
-			return errors.New("graph: unknown deliver_target")
+		if s.Params.DeliverTarget == nil || !validKey(*s.Params.DeliverTarget) ||
+			s.Params.DeliverRepo == nil || !validKey(*s.Params.DeliverRepo) {
+			return errors.New("graph: deliver stage " + string(s.ID) + " requires deliver_target and deliver_repo")
 		}
 		if len(s.Permissions) > 0 || s.Role != nil || s.RoleOverride {
 			return errors.New("graph: deliver stage " + string(s.ID) + " forbids permissions, role, and role_override")
@@ -386,15 +387,6 @@ func validPermission(p contract.Permission) bool {
 	}
 }
 
-func validDeliverTarget(t contract.DeliverTarget) bool {
-	switch t {
-	case contract.DeliverTargetVault:
-		return true
-	default:
-		return false
-	}
-}
-
 func validGateKind(k contract.GateKind) bool {
 	switch k {
 	case contract.GateKindDecision, contract.GateKindFailure:
@@ -459,6 +451,10 @@ func cloneStage(s contract.WorkTypeStage) contract.WorkTypeStage {
 	if s.Params.DeliverTarget != nil {
 		dt := *s.Params.DeliverTarget
 		out.Params.DeliverTarget = &dt
+	}
+	if s.Params.DeliverRepo != nil {
+		dr := *s.Params.DeliverRepo
+		out.Params.DeliverRepo = &dr
 	}
 	return out
 }

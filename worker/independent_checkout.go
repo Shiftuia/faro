@@ -57,7 +57,7 @@ func (c *independentCheckout) run(ctx context.Context, job contract.Job, pins Pi
 			}
 		}
 		return nil
-	case contract.WorkspaceKindDir, contract.WorkspaceKindWorktree:
+	case contract.WorkspaceKindDir:
 		return errors.New("worker: no repo checkout is built for a " + string(job.WorkspaceKind) + " workspace")
 	default:
 		return errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,6 +41,10 @@ func hostPorts(cfg contract.Config) (worker.Systemd, worker.AgentRuntime, error)
 	env := map[string]string{
 		agentImageEnv: image, modelProxySocketEnv: socket,
 		daemonInstanceEnv: string(instance), deploymentIDEnv: string(deployment),
+		gitSEnv: strconv.Itoa(cfg.Timeouts.GitS), gitFetchSEnv: strconv.Itoa(cfg.Timeouts.GitFetchS),
+	}
+	if cfg.Git != nil {
+		env[gitCredentialHelperEnv] = cfg.Git.CredentialHelper
 	}
 	runtime := podman.New(podman.Settings{
 		Image: image, ProxySocket: socket, InstanceID: instance, DeploymentID: deployment,

@@ -189,6 +189,12 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 	if !ok || statusStr != string(res.RoutingKey) {
 		return false
 	}
+	if stageDef.Kind == contract.StageKindDeliver {
+		targetStr, ok := res.Body["target"].(string)
+		if !ok || stageDef.Params.DeliverTarget == nil || targetStr != string(*stageDef.Params.DeliverTarget) {
+			return false
+		}
+	}
 	if to.Gate != nil {
 		switch *to.Gate {
 		case contract.GateKindDecision:

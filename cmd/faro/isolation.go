@@ -23,6 +23,14 @@ const (
 	deploymentIDEnv     = "FARO_DEPLOYMENT_ID"
 )
 
+// The environment variables every unit carries for a Deliverer adapter's own
+// settings (ADR 0031): the unit payload reads no config.
+const (
+	gitCredentialHelperEnv = "FARO_GIT_CREDENTIAL_HELPER"
+	gitSEnv                = "FARO_GIT_S"
+	gitFetchSEnv           = "FARO_GIT_FETCH_S"
+)
+
 // verifyAgentImage refuses an image that is not pinned by digest, naming the
 // environment variable a misconfiguration names.
 func verifyAgentImage(image string) error {

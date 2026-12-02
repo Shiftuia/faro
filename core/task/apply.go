@@ -15,7 +15,6 @@ const (
 	extendBudgetMinS   = 60
 	extendBudgetMaxS   = 86400
 	maxDurationStepS   = 1_000_000_000 // 1e9 s = 1e18 ns, strictly below math.MaxInt64 ns
-	vaultRepoID        = contract.Key("second-brain")
 	canonicalUTCLayout = "2006-01-02T15:04:05.000000000Z"
 )
 
@@ -456,15 +455,10 @@ func DeliveryRepoID(stageDef contract.WorkTypeStage) (contract.Key, error) {
 }
 
 func deliveryTargetRepoID(stageDef contract.WorkTypeStage) (contract.Key, error) {
-	if stageDef.Params.DeliverTarget == nil {
-		return vaultRepoID, nil
+	if stageDef.Params.DeliverRepo == nil {
+		return "", errors.New("task: deliver stage declares no deliver_repo")
 	}
-	switch *stageDef.Params.DeliverTarget {
-	case contract.DeliverTargetVault:
-		return vaultRepoID, nil
-	default:
-		return "", errors.New("task: unknown deliver_target " + string(*stageDef.Params.DeliverTarget))
-	}
+	return *stageDef.Params.DeliverRepo, nil
 }
 
 // RetryRoute returns the route a waiting execute run must keep, nil when it is not
@@ -745,22 +739,15 @@ func makeStartJobCommand(
 		if err != nil {
 			return Command{}, err
 		}
-		wsKind = contract.WorkspaceKindWorktree
-		target := contract.DeliverTargetVault
-		if stageDef.Params.DeliverTarget != nil {
-			target = *stageDef.Params.DeliverTarget
+		wsKind = contract.WorkspaceKindDir
+		if stageDef.Params.DeliverTarget == nil {
+			return Command{}, errors.New("task: deliver stage declares no deliver_target")
 		}
-		vault, err := buildDeliverVault(s, targetRepo, env)
+		deliver, err := buildDeliverSpec(s, *stageDef.Params.DeliverTarget, targetRepo, env)
 		if err != nil {
 			return Command{}, err
 		}
-		spec = contract.JobSpec{
-			Type: contract.JobSpecTypeDeliver,
-			Deliver: &contract.DeliverSpec{
-				Target: target,
-				Vault:  *vault,
-			},
-		}
+		spec = contract.JobSpec{Type: contract.JobSpecTypeDeliver, Deliver: deliver}
 	default:
 		return Command{}, errors.New("task: unknown stage kind " + string(run.Kind))
 	}
@@ -994,20 +981,23 @@ func buildAgentInputs(s State, rIdx int) contract.AgentSpecInputs {
 	return inputs
 }
 
-func buildDeliverVault(s State, repoID contract.Key, env Env) (*contract.DeliverSpecVault, error) {
+// buildDeliverSpec builds the generic deliver job spec: the stored result of
+// the latest succeeded non-deliver run, copied verbatim, for target's adapter
+// to put at repoID.
+func buildDeliverSpec(s State, target, repoID contract.Key, env Env) (*contract.DeliverSpec, error) {
 	var srcRun *contract.StageRunRecord
 	for i := len(s.Runs) - 1; i >= 0; i-- {
 		rec := &s.Runs[i].Record
-		if rec.Kind == contract.StageKindExecute && rec.State == contract.StageRunStateSucceeded &&
-			rec.ResultSchema != nil && *rec.ResultSchema == contract.OutputContractFaroResultResearchV1 && rec.Result != nil {
+		if rec.Kind != contract.StageKindDeliver && rec.State == contract.StageRunStateSucceeded &&
+			rec.ResultSchema != nil && rec.RoutingKey != nil && rec.Result != nil {
 			srcRun = rec
 			break
 		}
 	}
 	if srcRun == nil {
-		return nil, errors.New("task: deliver stage missing succeeded research result")
+		return nil, errors.New("task: deliver stage missing a succeeded non-deliver result")
 	}
-	research, err := mapToResultResearch(map[string]any(*srcRun.Result))
+	remote, err := repoRemote(env.Config.Repos, repoID)
 	if err != nil {
 		return nil, err
 	}
@@ -1015,105 +1005,32 @@ func buildDeliverVault(s State, repoID contract.Key, env Env) (*contract.Deliver
 	if err != nil {
 		return nil, err
 	}
-	return &contract.DeliverSpecVault{
+	return &contract.DeliverSpec{
+		Target:           target,
 		RepoID:           repoID,
+		Remote:           remote,
 		SourceStageRunID: srcRun.ID,
-		Research:         research,
-		DeliveryDir:      joinAbsPath(env.Config.Server.RunRoot, "deliveries/"+hex32(s.Task.Record.ID)),
-		TaskSeq:          s.Task.Record.Seq,
-		Title:            s.Task.Record.Spec.Title,
-		Created:          formatUTC(createdTS),
+		Result: contract.DeliverSpecResult{
+			Schema:     *srcRun.ResultSchema,
+			RoutingKey: *srcRun.RoutingKey,
+			Body:       contract.DeliverSpecResultBody(cloneMap(map[string]any(*srcRun.Result))),
+		},
+		DeliveryDir: joinAbsPath(env.Config.Server.RunRoot, "deliveries/"+hex32(s.Task.Record.ID)),
+		TaskSeq:     s.Task.Record.Seq,
+		Title:       s.Task.Record.Spec.Title,
+		Created:     formatUTC(createdTS),
 	}, nil
 }
 
-func mapToResultResearch(body map[string]any) (contract.ResultResearch, error) {
-	statusStr, ok1 := body["status"].(string)
-	title, ok2 := body["title"].(string)
-	summary, ok3 := body["summary"].(string)
-	docMD, ok4 := body["document_md"].(string)
-	if !ok1 || !ok2 || !ok3 || !ok4 {
-		return contract.ResultResearch{}, errors.New("task: malformed research result header")
-	}
-	rawSources, ok := extractObjectSlice(body["sources"])
-	if !ok {
-		return contract.ResultResearch{}, errors.New("task: malformed research result sources")
-	}
-	sources := make([]contract.ResultResearchSourcesElem, 0, len(rawSources))
-	for _, sm := range rawSources {
-		kindStr, okK := sm["kind"].(string)
-		refStr, okR := sm["ref"].(string)
-		noteStr, okN := sm["note"].(string)
-		if !okK || !okR || !okN {
-			return contract.ResultResearch{}, errors.New("task: malformed research source entry")
-		}
-		sources = append(sources, contract.ResultResearchSourcesElem{
-			Kind: contract.ResultResearchSourcesElemKind(kindStr),
-			Ref:  refStr,
-			Note: noteStr,
-		})
-	}
-	rawFindings, ok := extractObjectSlice(body["findings"])
-	if !ok {
-		return contract.ResultResearch{}, errors.New("task: malformed research result findings")
-	}
-	findings := make([]contract.ResultResearchFindingsElem, 0, len(rawFindings))
-	for _, fm := range rawFindings {
-		fStr, okF := fm["finding"].(string)
-		eStr, okE := fm["evidence"].(string)
-		cStr, okC := fm["confidence"].(string)
-		if !okF || !okE || !okC {
-			return contract.ResultResearch{}, errors.New("task: malformed research finding entry")
-		}
-		findings = append(findings, contract.ResultResearchFindingsElem{
-			Finding:    fStr,
-			Evidence:   eStr,
-			Confidence: contract.ResultResearchFindingsElemConfidence(cStr),
-		})
-	}
-	openQs, ok := extractStringSlice(body["open_questions"])
-	if !ok {
-		return contract.ResultResearch{}, errors.New("task: malformed research open_questions")
-	}
-	if openQs == nil {
-		openQs = []string{}
-	}
-	var question *contract.Question
-	if qVal := body["question"]; qVal != nil {
-		qMap, ok := qVal.(map[string]any)
-		if !ok {
-			return contract.ResultResearch{}, errors.New("task: malformed research question")
-		}
-		qText, okT := qMap["text"].(string)
-		defOpt, okD := qMap["default_option"].(string)
-		rawOpts, okO := extractObjectSlice(qMap["options"])
-		if !okT || !okD || !okO {
-			return contract.ResultResearch{}, errors.New("task: malformed research question fields")
-		}
-		opts := make([]contract.QuestionOptionsElem, 0, len(rawOpts))
-		for _, om := range rawOpts {
-			id, okI := om["id"].(string)
-			label, okL := om["label"].(string)
-			if !okI || !okL {
-				return contract.ResultResearch{}, errors.New("task: malformed research question option")
-			}
-			opts = append(opts, contract.QuestionOptionsElem{ID: id, Label: label})
-		}
-		question = &contract.Question{
-			Text:          qText,
-			Options:       opts,
-			DefaultOption: defOpt,
+// repoRemote is the registry's declared remote of repoID (ADR 0031): the
+// unit payload reads no config.
+func repoRemote(cfgRepos []contract.ConfigReposElem, repoID contract.Key) (string, error) {
+	for _, r := range cfgRepos {
+		if r.ID == repoID {
+			return r.Remote, nil
 		}
 	}
-	return contract.ResultResearch{
-		Status:        contract.ResultResearchStatus(statusStr),
-		Title:         title,
-		Summary:       summary,
-		DocumentMD:    docMD,
-		Sources:       sources,
-		Findings:      findings,
-		OpenQuestions: openQs,
-		Question:      question,
-	}, nil
+	return "", errors.New("task: repo " + string(repoID) + " not in config")
 }
 
 func wallBudgetForTier(b contract.ConfigLimitsWallBudgetS, tier contract.Tier) (int, error) {

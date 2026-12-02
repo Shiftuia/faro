@@ -116,7 +116,7 @@
           }
         }
       },
-      "description": "The task's repos (execute) or the vault repo (deliver), from the registry."
+      "description": "The task's repos (execute) or the deliver_repo (deliver), from the registry."
     },
     "workspace_kind": {
       "$ref": "common.v1.json#/$defs/workspace_kind"
@@ -394,56 +394,74 @@
       "additionalProperties": false,
       "required": [
         "target",
-        "vault"
+        "repo_id",
+        "remote",
+        "source_stage_run_id",
+        "result",
+        "delivery_dir",
+        "task_seq",
+        "title",
+        "created"
       ],
       "properties": {
         "target": {
-          "$ref": "common.v1.json#/$defs/deliver_target"
+          "$ref": "common.v1.json#/$defs/deliver_target",
+          "description": "The declaration's deliver_target: the key of the Deliverer that carries this job."
         },
-        "vault": {
+        "repo_id": {
+          "$ref": "common.v1.json#/$defs/repo_id",
+          "description": "The declaration's deliver_repo; the run holds its lease."
+        },
+        "remote": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "The registry's declared remote of repo_id (ADR 0031); the unit payload reads no config."
+        },
+        "source_stage_run_id": {
+          "$ref": "common.v1.json#/$defs/stage_run_id",
+          "description": "The latest succeeded non-deliver run, whose result is delivered."
+        },
+        "result": {
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "repo_id",
-            "source_stage_run_id",
-            "research",
-            "delivery_dir",
-            "task_seq",
-            "title",
-            "created"
+            "schema",
+            "routing_key",
+            "body"
           ],
           "properties": {
-            "repo_id": {
-              "$ref": "common.v1.json#/$defs/repo_id"
+            "schema": {
+              "$ref": "common.v1.json#/$defs/output_contract"
             },
-            "source_stage_run_id": {
-              "$ref": "common.v1.json#/$defs/stage_run_id",
-              "description": "The succeeded execute run whose result is delivered."
+            "routing_key": {
+              "$ref": "common.v1.json#/$defs/stage_outcome"
             },
-            "research": {
-              "$ref": "result.research.v1.json",
-              "description": "That run's validated result, copied by core from stage_runs.result_json (kept forever), so GC of the execute run dir cannot remove a pending delivery's input."
-            },
-            "delivery_dir": {
-              "$ref": "common.v1.json#/$defs/abs_path",
-              "description": "<run_root>/deliveries/<32 hex of task id>: one dir per logical delivery, shared by every deliver stage run of the task. Holds intent.json; the first resolved path in it is reused by every later attempt. GC removes it only once the task is terminal."
-            },
-            "task_seq": {
-              "$ref": "common.v1.json#/$defs/seq"
-            },
-            "title": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 200
-            },
-            "created": {
-              "$ref": "common.v1.json#/$defs/timestamp",
-              "description": "= task created_at (ts of task.submitted): front-matter `created` and the file date, the same on every attempt."
+            "body": {
+              "type": "object",
+              "description": "Validated against schema by core when it was stored; the adapter strict-decodes the schemas it renders and refuses any other."
             }
           },
-          "description": "Inputs only; core computes no path. If delivery_dir/intent.json exists, the worker takes the path from it and never re-reads notes_dir. Otherwise it builds `<notes_dir>/<created date>-<slug(title)>-<task_seq>.md` with notes_dir from origin/main's faro-contract.toml and records it in intent.json before the first push. It reports the path as delivery.v1 `ref`."
+          "description": "That run's stored result, copied verbatim by core from stage_runs, so GC of its run dir cannot remove a pending delivery's input."
+        },
+        "delivery_dir": {
+          "$ref": "common.v1.json#/$defs/abs_path",
+          "description": "<run_root>/deliveries/<32 hex of task id>: one dir per logical delivery, shared by every deliver stage run of the task. Holds the adapter's intent; the first resolved place in it is reused by every later attempt. GC removes it only once the task is terminal."
+        },
+        "task_seq": {
+          "$ref": "common.v1.json#/$defs/seq"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "created": {
+          "$ref": "common.v1.json#/$defs/timestamp",
+          "description": "= task created_at (ts of task.submitted): the same on every attempt."
         }
-      }
+      },
+      "description": "Inputs only; core computes no place. The Deliverer named by target resolves where the result goes, records it under delivery_dir before it writes, and reports it as delivery.v1 ref."
     }
   }
 }

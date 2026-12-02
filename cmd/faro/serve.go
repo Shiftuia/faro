@@ -82,6 +82,13 @@ func serve(ctx context.Context) error {
 	if err := checkAccountTokenFiles(cfg); err != nil {
 		return &codedError{codeSchemaInvalid, err}
 	}
+	deliverers, err := buildDeliverers()
+	if err != nil {
+		return &codedError{codeSchemaInvalid, err}
+	}
+	if err := checkDeliverDeclarations(cfg, types, deliverers); err != nil {
+		return &codedError{codeSchemaInvalid, err}
+	}
 	if err := checkPlaintextListen(cfg); err != nil {
 		return err
 	}
@@ -170,6 +177,38 @@ func checkHostresExecutable(cfg contract.Config, systemdPort worker.Systemd) err
 	}
 	_, err := hostres.ResolveExecutable(cfg)
 	return err
+}
+
+// checkDeliverDeclarations refuses at startup a deliver stage whose
+// deliver_target names no key of deliverers, or whose deliver_repo names no
+// configured repo, before this process opens its database or any listener
+// (INV-3): a runtime protocol_error is the last resort, never the first
+// check. deliverers is the one registry buildDeliverers returns, so an
+// adapter added there is admitted here with nothing else to keep in step
+// (ADR 0030).
+func checkDeliverDeclarations(cfg contract.Config, types []config.WorkType, deliverers map[contract.Key]worker.Deliverer) error {
+	configuredRepos := make(map[contract.Key]bool, len(cfg.Repos))
+	for _, r := range cfg.Repos {
+		configuredRepos[r.ID] = true
+	}
+	for _, t := range types {
+		for _, s := range t.Decl.Stages {
+			if s.Kind != contract.StageKindDeliver {
+				continue
+			}
+			if s.Params.DeliverTarget != nil {
+				if _, ok := deliverers[*s.Params.DeliverTarget]; !ok {
+					return fmt.Errorf("faro: work type %q stage %q names unbuilt deliver_target %q",
+						t.Ref.Name, s.ID, *s.Params.DeliverTarget)
+				}
+			}
+			if s.Params.DeliverRepo != nil && !configuredRepos[*s.Params.DeliverRepo] {
+				return fmt.Errorf("faro: work type %q stage %q names unconfigured deliver_repo %q",
+					t.Ref.Name, s.ID, *s.Params.DeliverRepo)
+			}
+		}
+	}
+	return nil
 }
 
 // checkAccountTokenFiles validates every account's token file, a disabled
@@ -344,7 +383,7 @@ type stageInstructionKey struct {
 // Prepare must fail rather than let every stage repeat one generic preamble
 // (INV-3).
 var stageInstructions = map[stageInstructionKey]string{
-	{workType: "research", version: 2, stage: "execute"}: "Investigate the task's acceptance criteria offline and finish with " +
+	{workType: "research", version: 3, stage: "execute"}: "Investigate the task's acceptance criteria offline and finish with " +
 		"exactly one result that satisfies the execute stage's output contract, within the permissions this run was granted.",
 }
 

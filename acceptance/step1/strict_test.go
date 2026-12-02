@@ -25,6 +25,7 @@ const unknownMember = "x_unknown_acceptance"
 // enclosing record. The transport envelope treats the body as data.
 var openObjects = map[string]string{
 	"examples/event.stage-run-ended-succeeded.json": "/payload/result/body",
+	"examples/job.deliver-vault.json":               "/spec/deliver/result/body",
 	"examples/run-manifest.research.json":           "/stage_run/result",
 	"examples/stage-run.research.json":              "/result",
 }
@@ -175,7 +176,6 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"config.example.json", "/roles/research/permission_ceiling/0"},
 	{"config.example.json", "/routing/table/0/candidates/0/effort"},
 	{"delivery.vault.json", "/status"},
-	{"delivery.vault.json", "/target"},
 	{"event.command-finished-gc.json", "/causation_kind"},
 	{"event.command-finished-gc.json", "/payload/kind"},
 	{"event.command-finished-gc.json", "/payload/result/kind"},
@@ -206,10 +206,8 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"gate.failure.json", "/options/1/id"},
 	{"stage-run.research.json", "/capacity/reason"},
 	{"stage-run.research.json", "/capacity/status"},
-	{"job.deliver-vault.json", "/spec/deliver/target"},
-	{"job.deliver-vault.json", "/spec/deliver/vault/research/findings/0/confidence"},
-	{"job.deliver-vault.json", "/spec/deliver/vault/research/sources/0/kind"},
-	{"job.deliver-vault.json", "/spec/deliver/vault/research/status"},
+	{"job.deliver-vault.json", "/spec/deliver/result/routing_key"},
+	{"job.deliver-vault.json", "/spec/deliver/result/schema"},
 	{"job.deliver-vault.json", "/workspace_kind"},
 	{"result.research.done.json", "/findings/0/confidence"},
 	{"result.research.done.json", "/sources/0/kind"},

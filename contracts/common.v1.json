@@ -259,12 +259,11 @@
     },
     "workspace_kind": {
       "enum": [
-        "worktree",
         "ro-main",
         "ro-main-set",
         "dir"
       ],
-      "description": "worktree: the vault lane's deliver checkout; the others are read-only agent workspaces by repo count."
+      "description": "Read-only agent workspaces by repo count; dir also serves a deliver stage, which builds no checkout."
     },
     "resource_class": {
       "enum": [
@@ -325,9 +324,8 @@
       "description": "Global in Ф3. pause: 1 = no claims, 0 = off; agent_slots: capacity override."
     },
     "deliver_target": {
-      "enum": [
-        "vault"
-      ]
+      "$ref": "#/$defs/key",
+      "description": "The Deliverer adapter a deliver stage names; opaque to core, resolved by the unit payload's adapter registry."
     },
     "alert_kind": {
       "enum": [

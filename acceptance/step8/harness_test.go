@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -25,6 +26,7 @@ import (
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/store"
 	"github.com/Shiftuia/faro/worker"
+	"github.com/Shiftuia/faro/worker/delivertest"
 	"github.com/Shiftuia/faro/worktype"
 	_ "modernc.org/sqlite"
 )
@@ -131,6 +133,7 @@ type lab struct {
 	beforeEnd       func(context.Context, contract.EventRecord) error
 	afterEnd        func(context.Context, contract.EventRecord) error
 	instructions    func(context.Context, contract.Job) (string, string, error)
+	deliverer       *deliverFake
 }
 
 func scenario(t *testing.T, mode string, fn func(*lab)) {
@@ -204,6 +207,19 @@ func newLab(t *testing.T, mode string) *lab {
 	cfg.Routing.Accounts[0].MaxConcurrent = 2
 	cfg.Routing.Accounts[0].TokenFile = contract.AbsPath(filepath.Join(dir, "account.token"))
 	must(t, os.WriteFile(string(cfg.Routing.Accounts[0].TokenFile), []byte("CLAUDE_CODE_OAUTH_TOKEN=step8-fixture-token\n"), 0600))
+	// A deliver run's Prepare makes sure its target's clone exists. The lab's
+	// is local, so no run reaches a configured network remote.
+	for i, repo := range cfg.Repos {
+		if repo.ID == "second-brain" {
+			clone := filepath.Join(dir, "second-brain")
+			init := exec.Command("git", "init", "-q", "-b", "main", clone)
+			init.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+			if raw, err := init.CombinedOutput(); err != nil {
+				t.Fatalf("git init: %v\n%s", err, raw)
+			}
+			cfg.Repos[i].Path, cfg.Repos[i].Remote = contract.AbsPath(clone), clone
+		}
+	}
 	b := &lab{t: t, db: pool(), peer: pool(), cfg: cfg}
 	execSQL(t, b.db, "PRAGMA journal_mode=WAL")
 	must(t, store.MigrateUp(t.Context(), b.db))
@@ -232,6 +248,7 @@ func newLab(t *testing.T, mode string) *lab {
 		t.Fatalf("unknown fixture broker %q", mode)
 	}
 	b.process = &processFake{t: t}
+	b.deliverer = &deliverFake{memory: delivertest.NewMemory(), held: map[string]chan struct{}{}}
 	payload, killPayload := context.WithCancel(t.Context())
 	b.units = &unitFake{t: t, payload: payload, killPayload: killPayload, server: b.server, peer: b.peer, units: make(map[string]*fakeUnit)}
 	if b.cfg.Hostres != nil && b.cfg.Hostres.Executable != nil {
@@ -324,6 +341,7 @@ func (b *lab) bootWithWorker(deps worker.Dependencies) {
 	b.launchCancelled = make(chan struct{}, 8)
 	deps.State, deps.Systemd = &workerState{Engine: b.e, b: b}, b.units
 	deps.Launcher, deps.Process = &launchBarrier{Launcher: launcher, b: b}, b.process
+	deps.Deliverers = map[contract.Key]worker.Deliverer{"vault": b.deliverer}
 	deps.Instructions = func(ctx context.Context, job contract.Job) (string, string, error) {
 		if b.instructions != nil {
 			return b.instructions(ctx, job)

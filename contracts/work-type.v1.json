@@ -233,7 +233,11 @@
           "properties": {
             "deliver_target": {
               "$ref": "common.v1.json#/$defs/deliver_target",
-              "description": "deliver only."
+              "description": "deliver only, required there: the Deliverer adapter."
+            },
+            "deliver_repo": {
+              "$ref": "common.v1.json#/$defs/repo_id",
+              "description": "deliver only, required there: the configured repo the delivery writes to and whose lease it holds."
             }
           }
         }
@@ -353,7 +357,8 @@
   "x-faro-params-by-kind": {
     "execute": [],
     "deliver": [
-      "deliver_target"
+      "deliver_target",
+      "deliver_repo"
     ]
   },
   "x-faro-interruptible": {

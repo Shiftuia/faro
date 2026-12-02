@@ -196,6 +196,8 @@ func TestLoaderRejects(t *testing.T) {
 		"param of another kind": func(d map[string]any) {
 			stageAt(d, 0)["params"] = map[string]any{"deliver_target": "vault"}
 		},
+		"deliver stage without a repo":    func(d map[string]any) { stageAt(d, 1)["params"] = map[string]any{"deliver_target": "vault"} },
+		"deliver stage without a target":  func(d map[string]any) { stageAt(d, 1)["params"] = map[string]any{"deliver_repo": "second-brain"} },
 		"agent stage without a role":      func(d map[string]any) { stageAt(d, 0)["role"] = nil },
 		"agent stage without permissions": func(d map[string]any) { stageAt(d, 0)["permissions"] = []any{} },
 		"faro stage with permissions":     func(d map[string]any) { stageAt(d, 1)["permissions"] = []any{"ro"} },

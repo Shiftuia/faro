@@ -118,7 +118,7 @@ func finishDelivery(t *testing.T, f *fixture, e *engine.Engine, b broker.Broker,
 		want(t, c.Kind, contract.CommandKindStartJob)
 		want(t, *c.StageRunID, run)
 		want(t, attempt, int64(1))
-		want(t, scalar[string](t, f.peer, `SELECT json_extract(payload_json,'$.job.spec.deliver.vault.source_stage_run_id')
+		want(t, scalar[string](t, f.peer, `SELECT json_extract(payload_json,'$.job.spec.deliver.source_stage_run_id')
 			FROM outbox WHERE id=?`, c.ID), string(source))
 		cmd = c.ID
 		return nil

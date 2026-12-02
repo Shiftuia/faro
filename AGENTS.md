@@ -59,9 +59,11 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 | `adapters/claude` | the Claude CLI runner behind the worker's process port |
 | `adapters/podman` | the worker's AgentRuntime port: one rootless container per agent run and the trusted model proxy |
 | `adapters/systemd` | the worker's service-manager port over the user D-Bus session bus |
-| `worker` | stage runs on the host: prepare (repo checkout included), start, recover, stop, collect, `Exec` |
+| `gitx` | the hardened git runner (stdlib only), shared by `worker` and `adapters/vault` |
+| `adapters/vault` | the Deliverer port's vault adapter: commit and push with no working tree, reconciled by probing before a retry |
+| `worker` | stage runs on the host: prepare (repo checkout included), start, recover, stop, collect, `Exec`; hands a deliver job to its Deliverer |
 | `cli` | HTTP client behind one command table: reads, `task submit`/`create` and `gate answer` (writes always over the Unix socket) |
-| `cmd/faro` | explicit `faro serve` (process lock, config checks, `config.applied`, listeners, peer auth), the client commands and `worker exec`. On Linux with broker `hostres` it composes the systemd, Podman and hostres adapters and schedules runs; broker `none` or another platform serves intake and reads only |
+| `cmd/faro` | explicit `faro serve` (process lock, config checks, `config.applied`, listeners, peer auth), the client commands and `worker exec`. On Linux with broker `hostres` it composes the systemd, Podman and hostres adapters and schedules runs; broker `none` or another platform serves intake and reads only. Every build composes `adapters/vault` under key `vault` |
 | `acceptance/<step>` | acceptance suites, named after the step that introduced them |
 | `scripts`, `tools/doccheck`, `tools/archcheck` | `check.sh`; the documentation and package-graph checks |
 

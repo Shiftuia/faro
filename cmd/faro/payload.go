@@ -2,13 +2,16 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/Shiftuia/faro/adapters/claude"
+	"github.com/Shiftuia/faro/adapters/vault"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/task"
 	"github.com/Shiftuia/faro/worker"
@@ -28,7 +31,14 @@ func runPayload(runDir string) int {
 		slog.Error("worker_exec_failed", "error", err.Error())
 		return 1
 	}
-	deps := worker.Dependencies{Process: claude.New(), AgentRuntime: agentRuntime, Now: time.Now, Rules: resultRules}
+	deliverers, err := buildDeliverers()
+	if err != nil {
+		slog.Error("worker_exec_failed", "error", err.Error())
+		return 1
+	}
+	deps := worker.Dependencies{
+		Process: claude.New(), AgentRuntime: agentRuntime, Now: time.Now, Rules: resultRules, Deliverers: deliverers,
+	}
 	payload := worker.New(deps)
 	// A clean cancellation is never worth a failed exit or this log line:
 	// Exec returns nil for it, and non-nil only for a failure worth
@@ -38,6 +48,41 @@ func runPayload(runDir string) int {
 		return 1
 	}
 	return 0
+}
+
+// buildDeliverers is the payload's own registry of Deliverer adapters, by the
+// key a declaration's deliver_target may name (ADR 0030). Every adapter's
+// trusted settings come through the unit environment (ADR 0031): a deliver
+// job reads no config.
+func buildDeliverers() (map[contract.Key]worker.Deliverer, error) {
+	gitS, err := envSeconds(gitSEnv)
+	if err != nil {
+		return nil, err
+	}
+	gitFetchS, err := envSeconds(gitFetchSEnv)
+	if err != nil {
+		return nil, err
+	}
+	settings := vault.Settings{
+		CredentialHelper: os.Getenv(gitCredentialHelperEnv),
+		GitTimeout:       time.Duration(gitS) * time.Second,
+		FetchTimeout:     time.Duration(gitFetchS) * time.Second,
+	}
+	return map[contract.Key]worker.Deliverer{"vault": vault.New(settings)}, nil
+}
+
+// envSeconds reads a seconds count from the named environment variable, zero
+// (no timeout, only ctx) when it is unset.
+func envSeconds(name string) (int, error) {
+	v := os.Getenv(name)
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, fmt.Errorf("faro: %s: %w", name, err)
+	}
+	return n, nil
 }
 
 // resultRules are the rules of an output contract that its schema does not state,

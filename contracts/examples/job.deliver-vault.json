@@ -24,32 +24,53 @@
         "live_path": "/home/shiftuia/second-brain"
       }
     ],
-    "workspace_kind": "worktree",
+    "workspace_kind": "dir",
     "resource_profile": "light",
-    "timeouts": {"wall_s": 3600, "stall_s": 900, "exit_grace_s": 30, "stop_grace_s": 60, "resume_min_s": 60},
+    "timeouts": {
+      "wall_s": 3600,
+      "stall_s": 900,
+      "exit_grace_s": 30,
+      "stop_grace_s": 60,
+      "resume_min_s": 60
+    },
     "spec": {
       "type": "deliver",
       "agent": null,
       "deliver": {
         "target": "vault",
-        "vault": {
-          "repo_id": "second-brain",
-          "source_stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
-          "research": {
+        "repo_id": "second-brain",
+        "remote": "git@github.com:Shiftuia/second-brain.git",
+        "source_stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+        "result": {
+          "schema": "faro/result.research.v1",
+          "routing_key": "done",
+          "body": {
             "status": "done",
             "title": "hostres reclaim after restart",
             "summary": "Reclaim runs in two phases. Leases survive a daemon restart.",
             "document_md": "# Reclaim\n\n1. Phase A ...",
-            "sources": [{"kind": "repo_path", "ref": "docs/adr/0001-hostres-architecture.md", "note": "§8"}],
-            "findings": [{"finding": "No grant before phase B commits.", "evidence": "§8", "confidence": "high"}],
+            "sources": [
+              {
+                "kind": "repo_path",
+                "ref": "docs/adr/0001-hostres-architecture.md",
+                "note": "§8"
+              }
+            ],
+            "findings": [
+              {
+                "finding": "No grant before phase B commits.",
+                "evidence": "§8",
+                "confidence": "high"
+              }
+            ],
             "open_questions": [],
             "question": null
-          },
-          "delivery_dir": "/home/shiftuia/faro-runs/deliveries/0193a1b2c3d47e5f8a9b000000000001",
-          "task_seq": 42,
-          "title": "How does hostres reclaim leases after a restart?",
-          "created": "2026-11-26T10:00:00Z"
-        }
+          }
+        },
+        "delivery_dir": "/home/shiftuia/faro-runs/deliveries/0193a1b2c3d47e5f8a9b000000000001",
+        "task_seq": 42,
+        "title": "How does hostres reclaim leases after a restart?",
+        "created": "2026-11-26T10:00:00Z"
       }
     }
   }

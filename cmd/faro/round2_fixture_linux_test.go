@@ -201,10 +201,13 @@ func (f serveFixture) writeConfig(t *testing.T) {
 	round2Write(t, f.path("state/broker-credential"), []byte(testHostresToken+"\n"))
 	c["agent_skills"] = map[string]any{"path": f.path("skills"), "ref": "selected"}
 	c["work_types_dir"] = f.path("types")
+	// research v3's deliver stage needs a configured second-brain repo too,
+	// or serve refuses its deliver_repo at startup; its path and remote go
+	// unused here since no test in this fixture exercises delivery.
 	repos := c["repos"].([]any)
 	repos[0].(map[string]any)["path"] = f.path("repo")
 	repos[0].(map[string]any)["remote"] = f.path("remote")
-	c["repos"] = repos[:1]
+	c["repos"] = repos[:2]
 	tokenFile := f.path("state/account.token")
 	round2Write(t, tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN="+testOAuthToken+"\n"))
 	c["routing"].(map[string]any)["accounts"].([]any)[0].(map[string]any)["token_file"] = tokenFile

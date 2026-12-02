@@ -232,8 +232,12 @@ type Dependencies struct {
 	Launcher broker.Launcher
 	Process  Process
 	// AgentRuntime isolates an agent stage's turns inside a container; nil runs
-	// them directly through Process, as a deliver job always does.
+	// them directly through Process. A deliver job reaches neither: Exec hands
+	// it straight to Deliverers.
 	AgentRuntime AgentRuntime
+	// Deliverers are the Deliverer ports of a deliver job, by its declaration's
+	// deliver_target (ADR 0030): the payload's own registry.
+	Deliverers map[contract.Key]Deliverer
 	// Instructions resolves the pinned role and stage text of an agent job.
 	Instructions func(ctx context.Context, job contract.Job) (role, stage string, err error)
 	// Checkout puts the job's repo checkout, at the commits Prepare pinned, at its

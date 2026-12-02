@@ -1,7 +1,7 @@
 {
   "schema": "faro.work-type.v1",
   "name": "research",
-  "version": 2,
+  "version": 3,
   "summary": "Read-only, offline research over 0, 1 or several repos (by repo count) → vault (F-6).",
   "intake": {
     "acceptance_min": 1,
@@ -35,7 +35,7 @@
       "role_override": false,
       "resource_profile": "light",
       "output_contract": "faro/delivery.v1",
-      "params": {"deliver_target": "vault"}
+      "params": {"deliver_target": "vault", "deliver_repo": "second-brain"}
     }
   ],
   "entry": "execute",

@@ -1,0 +1,200 @@
+---
+title: "How does a hostres lease go from request to release?"
+created: 2026-12-02
+updated: 2026-12-02
+type: research
+status: draft
+review: unreviewed
+source: faro task 158
+---
+
+# How a hostres lease goes from request to release
+
+Scope: `docs/SPEC.md`, `db/migrations/0001_init.sql` and `0002_events_notable_time.sql`, and the single writer (`daemon/writer.go`, `daemon/writer_cgroup.go`). A few call sites were followed into `daemon/http.go`, `daemon/peer_linux.go`, `daemon/writer_stall.go` and `policy/pass.go`. Every finding comes from reading the code; I ran nothing. Line numbers refer to the checkout as read on 2026-12-02. `git` is not installed in this container, so I cannot cite a commit SHA.
+
+## 1. The state model and the tables involved
+
+- **States.** `leases.state` is one of `queued, granted, draining, released, expired, cancelled, timed_out, rejected, revoked` (`db/migrations/0001_init.sql:84-86`). A lease is *charged* (holds capacity) while it is `granted` or `draining` (`docs/SPEC.md:9`, `daemon/writer_cgroup.go:186-189`).
+- **Rules the database enforces:**
+  - `end_reason` is NULL only in `queued` and `granted` (`0001_init.sql:124`).
+  - `ended_at_ms` is NULL only in `queued`, `granted` and `draining` (`:125`).
+  - `wait_mark_boot_ms` is set exactly when the lease is `queued` (`:126`).
+  - `draining` stores the *pending* end reason (`client_release`, `session_closed` or `session_expired`) (`:145`).
+  - `expired` allows only `session_expired` or `host_reboot` (`:147`); `released` allows only `client_release` or `session_closed` (`:146`).
+- **Tables a transition writes:**
+  - `leases`: one row per request; the same row later carries the grant (`0001_init.sql:65-152`).
+  - `lease_waits`: per-reason wait time, written as an UPSERT that adds to the existing value (`0001_init.sql:162-170`; `db/queries/queries.sql:70-73`).
+  - `usage_receipts`: one row per lease that was ever granted, written with its terminal state (`0001_init.sql:172-192`).
+  - `events`: append-only; an UPDATE trigger aborts any change (`0001_init.sql:195-234`). Lease events must carry both `lease_id` and `session_id` (`:212-216`). Migration 0002 only adds an index (`0002_events_notable_time.sql:4`).
+  - `slice_preparations` (in-flight cgroup grant holds) and `orphan_slices` (`0001_init.sql:264-280`).
+- **Common mechanics.** Every event goes through `insertEventTx`, which inserts the `events` row with a fixed severity in the caller's transaction (`daemon/writer.go:3898-3937`). Every state-changing UPDATE also does `rev = rev + 1`, for example `writer.go:3169`, `writer.go:3430` and `writer_cgroup.go:448`.
+
+## 2. Submit: `POST /v1/leases` → `rejected` or `queued`
+
+The handler is `handleSubmitLease` (`daemon/writer.go:2206`).
+
+1. **Authentication and replay check, in a read-only transaction.**
+   - An unknown secret gives 401 (`writer.go:2262-2263`).
+   - An ended session gives `410 session_ended` (`writer.go:2265-2276`).
+   - If the session's TTL has elapsed, the writer first persists `sessions.pending_end_reason='ttl_elapsed'` and then answers 410 (`writer.go:2277-2287`, `1763-1792`).
+   - Same `request_id` with a different body gives `409 idempotency_conflict`. Same body gives the current view with 200, or repeats the 422 for a rejected lease (`writer.go:2288-2307`).
+   - None of these paths writes a lease row.
+2. **Admission → `rejected`.** If `policy.Admit` refuses the request (`writer.go:2347`), the writer inserts the row directly as `state='rejected'` with `end_reason` set to `infeasible` or `class_not_allowed` and sets `ended_at_ms` (`writer.go:2349-2367`). It writes one `lease_rejected` event with `waited_ms=0` (`writer.go:2373-2384`) and replies `422 lease_rejected` (`writer.go:2467-2476`). No `lease_waits` row is written.
+3. **Enqueue → `queued`.**
+   - The writer inserts the row as `state='queued'` with `wait_mark_boot_ms = now` on the boot clock (`writer.go:2389-2407`) and writes one `lease_queued` event (`writer.go:2411-2420`).
+   - In the **same transaction** it runs a scheduler pass (`writer.go:2422`), so a request that fits can be granted (slots mode) or picked for preparation (cgroup mode) before the reply.
+   - Reply: `201` with the view (`writer.go:2480`). In cgroup mode, if this lease was picked for preparation, the reply waits on the preparation result instead (`writer.go:2454-2459`, `2477-2479`).
+
+## 3. While `queued`
+
+All of this happens inside `runPassTxWithData` (`writer.go:3311`), which runs on enqueue, release, lease end, switch change and timers.
+
+- **Wait change** (no state change).
+  - Only when the published (reason, resource, blocked_by) set changes, the writer folds the elapsed time into `lease_waits` under the previous reason (`writer.go:3475-3484`).
+  - It updates `wait_mark_boot_ms` and `published_reasons_json` and bumps `rev` (`writer.go:3489-3493`), then writes `lease_wait_changed` (`writer.go:3504-3506`).
+  - Spec basis: FR-36 and FR-39 (`docs/SPEC.md:186`, `:189`).
+- **`queued → timed_out(wait_timeout)`.**
+  - The writer folds the wait (`writer.go:3353-3362`), then runs `UPDATE … state='timed_out', end_reason='wait_timeout'`, which clears the mark and stores `final_wait_json` (`writer.go:3376-3381`).
+  - It writes a final `lease_wait_changed` if the reasons differ from the last published set (`writer.go:3384-3388`), then `lease_timed_out` (`writer.go:3393-3404`).
+  - A try-once preparation that fails is routed here through `prepFailedLeaseID` (`writer_cgroup.go:1577-1579`, `1618`).
+- **Warning `lease_wait_long`** (once per lease). The writer sets `wait_long_alerted_at_ms` and emits the event (`writer.go:3556-3582`).
+
+## 4. `queued → granted`
+
+### Slots mode
+- The policy marks the lease granted directly (`policy/pass.go:297-299`, `:356-360`).
+- The writer folds the wait (`writer.go:3414-3423`) and runs `UPDATE … state='granted', granted_at_ms, granted_boot_ms, mode`, which clears the wait mark (`writer.go:3425-3430`).
+- It writes `lease_granted` with `waited_ms` and `wait_ms_by_reason` (`writer.go:3443-3454`).
+
+### Cgroup mode (two steps; the row stays `queued` until the grant commits, `0001_init.sql:67`)
+
+**a. Preparation picked.**
+- The policy chooses one `Prepare` lease, and only when no other preparation or cleanup hold exists (`policy/pass.go:300-302`, `:337-338`).
+- The writer records the in-memory `activePrep` and **upserts a `slice_preparations` row** for the slice (`writer.go:3509-3536`). This durable hold keeps the full need charged (INV-7, `docs/SPEC.md:21`).
+- No event is written at this step.
+
+**b. D-Bus work outside the writer.** `launchPrepIfPending` starts `runGrantPrep` on a goroutine (`writer_cgroup.go:279-307`). The worker reports back with `cmdFinishPrep` (`daemon/cgroup_worker.go:1358`).
+
+**c. Final writer recheck and commit** (`handleFinishPrep`, `writer_cgroup.go:1271`).
+- The writer reads `cgroup.events`, effective limits and directory identity in its own transaction (`writer_cgroup.go:1315-1320`).
+- It checks the session is alive, the lease is still queued and the request still fits (`writer_cgroup.go:1337-1340`, `1359-1387`).
+- **On success it commits, in one transaction:**
+  - the wait fold (`writer_cgroup.go:1403-1416`);
+  - `UPDATE … state='granted', mode='cgroup', cpu_weight, mem_high_mib, mem_max_mib, verified_epoch, cgroup_dev/ino, mem_*_baseline` (`writer_cgroup.go:1424-1435`);
+  - deletion of the `slice_preparations` row (`writer_cgroup.go:1436`), and of a matching `orphan_slices` row if one existed (`:1439-1445`);
+  - the `lease_granted` event (`writer_cgroup.go:1483-1494`).
+- **On failure the lease stays `queued`:**
+  - A populated or unreadable slice turns the preparation into a **charged `orphan_slices` row** plus an `orphan_slice` event (`writer_cgroup.go:1511-1552`).
+  - An empty or uncertain slice keeps the `slice_preparations` row under a cleanup hold (`writer_cgroup.go:1558-1570`).
+  - A confirmed-absent slice only deletes the preparation row (`writer_cgroup.go:1553-1557`).
+  - A non-abort failure schedules `retry_at_boot_ms = now + 5 s` (`writer_cgroup.go:1581-1588`) and writes one `enforcement_error` event (`writer_cgroup.go:1595-1601`).
+
+## 5. While `granted` (no state changes)
+
+- **Confirm** (`handleConfirmLease`, `writer.go:2741`).
+  - Cgroup mode requires the caller inside the slice; otherwise `403 not_placed` (`writer.go:2794-2802`). It also requires `verified_epoch` from the current start; otherwise `503`, with no event (`writer.go:2804-2812`).
+  - On the first success: `UPDATE leases SET confirmed_at_ms, rev=rev+1` (`writer.go:2843-2847`).
+  - Every denial writes `lease_confirm_denied` (`writer.go:2888-2917`). Confirm on a `queued` or `draining` lease gives `409 invalid_transition`; on an ended lease, its tombstone (`writer.go:2873-2885`).
+- **Warning `hold_overdue`** (once, after `max_hold_s`). The writer sets `hold_overdue_alerted_at_ms` and emits the event (`writer.go:3583-3605`).
+
+## 6. Release: `POST /v1/leases/{id}/release`
+
+- **Recovery gate.** In cgroup mode the HTTP layer waits for phase B before entering the writer (`daemon/http.go:851-858`, `499-534`). The writer also answers 503 while it is recovering (`writer.go:2484-2492`).
+- **Replays commit nothing.** Repeats of `cancelled(client_cancel)`, `released(client_release)` or `draining(client_release)` return a receipt with `replay=true` (`writer.go:2519-2584`). A lease that is `draining` for a session reason gives `409 invalid_transition` (`writer.go:2585-2591`). Any other ended lease gives its tombstone (`writer.go:2592-2593`).
+
+The release paths:
+
+- **`queued → cancelled(client_cancel)`** via `endQueuedLeaseTx` (`writer.go:2634-2652`). That helper:
+  - folds the exit wait into `lease_waits` (`writer.go:3149-3162`);
+  - runs `UPDATE … state, end_reason, outcome, ended_at_ms`, clearing the wait mark, published reasons and retry deadline (`writer.go:3167-3172`);
+  - writes `lease_cancelled` (`lease_revoked` when the target state is `revoked`) (`writer.go:3178-3192`).
+- **`granted → draining`** (cgroup mode; the slice is populated, or `cgroup.events` cannot be read).
+  - The writer first samples the slice (`writer.go:2619-2622`; sampler at `writer_cgroup.go:85-156`).
+  - It may persist `counters_lost` (`writer.go:2656-2661`), then calls `transitionToDrainingTx`: `UPDATE … state='draining', end_reason=<pending reason>, outcome` (`writer_cgroup.go:447-452`) and a `lease_draining` event (`writer_cgroup.go:465-475`).
+  - The receipt state is `draining` with `usage: null` (`writer.go:2669-2679`).
+  - **The charge is kept.**
+- **`granted → released(client_release)`** (cgroup mode, slice empty or definitively absent). `endGrantedLeaseWithObservationTx` → `endGrantedLeaseWithUsageTx` (`writer.go:2682-2686`) commits, together:
+  - `UPDATE … state, end_reason, outcome, ended_at_ms` (`writer_cgroup.go:546-551`);
+  - an `INSERT usage_receipts` with the measured counters (`writer_cgroup.go:552`);
+  - `lease_released`, `lease_expired` or `lease_revoked` with `usage` (`writer_cgroup.go:564-590`);
+  - a one-time `lease_mem_throttled` if `memory.events` grew past the baseline (`writer_cgroup.go:509-515`).
+  - After the commit, an empty slice gets `StopUnit` (`writer.go:2686`, `2734-2736`).
+- **Slots mode `granted → released`.** `endGrantedLeaseTx` writes the UPDATE (`writer.go:3219-3224`), a receipt with `measured=0` and `held_ms` from the boot clock (`writer.go:3207-3214`, `3225-3232`), and the event with `usage` (`writer.go:3245-3264`).
+- After any release that frees a charge, a pass runs in the same transaction (`writer.go:2716-2720`), so a waiter can be granted in that tick.
+
+## 7. `draining → terminal`
+
+- **Drain completion.** Steady state reads one slice per writer turn (`handleSteadyLease`, `writer_cgroup.go:2040`). When D-Bus says the unit is inactive and cgroupfs says absent, or the slice is active but re-sampled empty, the writer calls `releaseDrain` (`writer_cgroup.go:2060-2076`).
+- `releaseDrain` maps the stored pending reason to the final state: `session_expired → expired`, otherwise `released` (`drainingFinalState`, `writer_cgroup.go:593-599`). It then commits the same UPDATE, receipt and event bundle as above, plus a pass (`writer_cgroup.go:1990-2008`), and stops the slice after the commit if it was empty (`writer_cgroup.go:2021-2024`).
+- **Warning `lease_zombie`** (once, after `drain_alert_s`). The writer sets `zombie_alerted_at_ms` and emits the event (`writer.go:3606-3628`). Nothing is killed (INV-8, `docs/SPEC.md:22`).
+- **Operator revoke** (`handleRevokeLease`, `writer.go:2993`):
+  - `queued → revoked(operator_revoke)` through `endQueuedLeaseTx` (`writer.go:3061-3063`);
+  - `draining → revoked` with a receipt (`writer.go:3065-3074`);
+  - `granted` is refused with `409 invalid_transition` (`writer.go:3019-3026`).
+
+## 8. What happens to a granted lease when its session expires (AC-2)
+
+**How expiry is detected.**
+- Session deadlines live in writer memory as boot-clock milliseconds, set on open and on each heartbeat (`writer.go:1965`, `2051`).
+- A writer stall over 1 s pushes every deadline out by the stall (`daemon/writer_stall.go:36`, `:52`).
+- A heartbeat or submit that arrives after the deadline first persists `sessions.pending_end_reason='ttl_elapsed'`, then answers `410 session_ended` (`writer.go:2008-2017`, `2277-2287`, `1763-1792`).
+- When a bound peer process exits, the writer persists `pending_end_reason='peer_exited'`, or `ttl_elapsed` if the deadline had already passed (`daemon/peer_linux.go:71-84`).
+
+**The expiry commit** (due work in `runDueWorkIfNeeded`, `writer.go:1424`).
+1. **Gate.** In cgroup mode nothing expires while the daemon is still recovering (before phase B). Slots mode is not gated (`writer.go:1492`). Sessions are processed in deadline order, then by id (`writer.go:1504-1509`).
+2. **Session row.** `UPDATE sessions SET state='expired', end_reason=<pending or ttl_elapsed>, pending_end_reason=NULL, ended_at_ms` (`writer.go:1526-1537`), plus one `session_expired` event (`writer.go:1538-1546`).
+3. **Queued leases** of that session go to `cancelled(session_expired)` via `endQueuedLeaseTx` (lease_waits fold, UPDATE, `lease_cancelled` event) (`writer.go:1557-1561`).
+4. **Granted lease, slots mode.** It becomes `expired(session_expired)` at once through `endGrantedLeaseTx`: a `measured=0` receipt, then `lease_expired` with `usage` (`writer.go:1579-1582`). If it held the GPU and `gpu_lock_delay_s > 0`, a boot-clock lock delay is set (`writer.go:1583-1589`) and persisted in `daemon_starts.gpu_lock_delay_until_boot_ms` (`writer.go:1604-1615`). The payload may keep running unseen (`docs/SPEC.md:52`).
+5. **Granted lease, cgroup mode** (`endOrDrainCgroupLeaseTx`, `writer_cgroup.go:635-664`). The writer samples the slice in the same transaction:
+   - **Populated or unknown** → `transitionToDrainingTx` with pending reason `session_expired` (`writer_cgroup.go:648-655`). The row becomes `state='draining', end_reason='session_expired'` and gets a `lease_draining` event. **The charge stays held.**
+   - **Empty or definitively absent** → `expired(session_expired)` with a terminal receipt and `lease_expired` carrying `usage` (`writer_cgroup.go:657`). An empty slice is queued for `StopUnit` after the commit (`writer_cgroup.go:660-662`; `writer.go:1678-1680`).
+   - **Only one slice is read per commit.** A session's additional granted leases are deferred (`writer.go:1563-1568`). Each is finished in its own later commit by `finishDeferredSessionLease` (`writer.go:1681-1685`; `writer_cgroup.go:670-728`). That function rechecks that the lease is still `granted` and uses no outcome for an expiry (`writer_cgroup.go:666-669`, `688`).
+6. **Later, from `draining`.** When steady state sees the slice empty or absent, `releaseDrain` ends the lease `expired(session_expired)` with a receipt and `usage`, frees the charge, and runs a pass (`writer_cgroup.go:2060-2070`, `593-599`, `1990-2008`). FR-17 and S-2b describe the same behaviour (`docs/SPEC.md:167`, `:275`).
+7. **Client-visible effects while draining.**
+   - Release answers `409 invalid_transition`, because the drain is for a session reason (`writer.go:2585-2591`).
+   - Confirm answers `409` and records `lease_confirm_denied` (`writer.go:2874-2885`).
+   - The ended session's secret can still read the lease (FR-25, `docs/SPEC.md:177`).
+8. **A lease already draining for `client_release`** is not touched by the expiry. The switch has no case for `draining` (`writer.go:1555-1593`).
+   - *Inference (high confidence):* it keeps `end_reason='client_release'` and ends `released` when the slice empties, because `drainingFinalState` maps only `session_expired` to `expired` (`writer_cgroup.go:593-599`).
+9. **Crash in the middle of a multi-lease expiry.** A granted lease whose session is no longer active is finished by steady state through `finishEndedSessionLease`. That path chooses `expired(session_expired)`, or `released(session_closed)` if the session was closed (`writer_cgroup.go:2051-2058`, `2085-2109`).
+10. **Restart.**
+    - A same-boot restart honours a stored `pending_end_reason` and never revives the session (`writer.go:902-908`).
+    - In cgroup mode, a peer found dead at restart is recorded as pending `peer_exited` and handled after phase B (`writer.go:910-920`).
+    - On a new boot or a user-manager reset, charged leases become `expired(host_reboot)` with a reset receipt (event at `writer.go:886-898`; FR-61 at `docs/SPEC.md:211`).
+
+## Summary table
+
+| Transition | Code | Rows written | Event(s) |
+|---|---|---|---|
+| (new) → rejected | `writer.go:2347-2387` | INSERT leases | `lease_rejected` |
+| (new) → queued | `writer.go:2389-2420` | INSERT leases | `lease_queued` |
+| queued (wait change) | `writer.go:3464-3507` | UPSERT lease_waits, UPDATE leases | `lease_wait_changed` |
+| queued → timed_out | `writer.go:3346-3405` | lease_waits, UPDATE leases | `lease_wait_changed`?, `lease_timed_out` |
+| queued → granted (slots) | `writer.go:3408-3455` | lease_waits, UPDATE leases | `lease_granted` |
+| queued (+prep hold, cgroup) | `writer.go:3509-3536` | UPSERT slice_preparations | none |
+| queued → granted (cgroup) | `writer_cgroup.go:1389-1496` | lease_waits, UPDATE leases, DELETE slice_preparations (+orphan_slices) | `lease_granted` |
+| prep failure (stays queued) | `writer_cgroup.go:1497-1603` | orphan_slices / slice_preparations, retry_at_boot_ms | `orphan_slice`?, `enforcement_error` |
+| granted (confirm) | `writer.go:2843-2847` | UPDATE confirmed_at_ms | (`lease_confirm_denied` on denial) |
+| queued → cancelled | `writer.go:3125-3193` | lease_waits, UPDATE leases | `lease_cancelled` |
+| granted → draining | `writer_cgroup.go:433-476` | UPDATE leases | `lease_draining` |
+| granted/draining → released/expired/revoked (cgroup) | `writer_cgroup.go:519-591` | UPDATE leases, INSERT usage_receipts | `lease_released` / `lease_expired` / `lease_revoked` (+`lease_mem_throttled`?) |
+| granted/draining → terminal (slots) | `writer.go:3195-3265` | UPDATE leases, INSERT usage_receipts (measured=0) | as above |
+| queued → revoked | `writer.go:3061-3063` | lease_waits, UPDATE leases | `lease_revoked` |
+
+## Limits
+
+- Everything here comes from reading the code; I ran no tests. Runtime ordering between worker goroutines and the writer is described as the code shows it, not observed.
+- I did not read the bodies of `policy.Pass` and `policy.ExitFold` beyond the grant/prepare split, or the whole of `handleCloseSession`. Session close follows the same pattern with `session_closed` and `released` (`writer.go:2108`, `2135-2163`).
+
+## Sources
+
+- repo_path: docs/SPEC.md — Invariants INV-7, INV-8, INV-15; FR-10 to FR-27, FR-39, FR-48, FR-49, FR-61, FR-63; the S-2 scenarios
+- repo_path: db/migrations/0001_init.sql — leases, lease_waits, usage_receipts, events, slice_preparations and orphan_slices DDL and their state CHECK constraints
+- repo_path: db/migrations/0002_events_notable_time.sql — Adds only an index; no effect on the lifecycle
+- repo_path: db/queries/queries.sql — AddLeaseWait UPSERT (lines 70-73)
+- repo_path: daemon/writer.go — Submit, pass, release, confirm, revoke, endQueuedLeaseTx, endGrantedLeaseTx, due-work session expiry, phase A
+- repo_path: daemon/writer_cgroup.go — transitionToDrainingTx, endGrantedLeaseWithUsageTx, endOrDrainCgroupLeaseTx, finishDeferredSessionLease, handleFinishPrep, releaseDrain, handleSteadyLease
+- repo_path: daemon/http.go — waitForPhaseB gate for release, close and revoke
+- repo_path: daemon/peer_linux.go — Peer exit persists a pending session end
+- repo_path: daemon/writer_stall.go — Writer stall extends session deadlines
+- repo_path: policy/pass.go — Slots grant vs cgroup Prepare pick

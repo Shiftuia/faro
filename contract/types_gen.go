@@ -835,44 +835,36 @@ const ContextSourceAgentBlocked ContextSource = "agent_blocked"
 const ContextSourceDeliver ContextSource = "deliver"
 const ContextSourceRetryLadder ContextSource = "retry_ladder"
 
+// Inputs only; core computes no place. The Deliverer named by target resolves
+// where the result goes, records it under delivery_dir before it writes, and
+// reports it as delivery.v1 ref.
 type DeliverSpec struct {
-	// Target corresponds to the JSON schema field "target".
-	Target DeliverTarget `json:"target"`
-
-	// Inputs only; core computes no path. If delivery_dir/intent.json exists, the
-	// worker takes the path from it and never re-reads notes_dir. Otherwise it builds
-	// `<notes_dir>/<created date>-<slug(title)>-<task_seq>.md` with notes_dir from
-	// origin/main's faro-contract.toml and records it in intent.json before the first
-	// push. It reports the path as delivery.v1 `ref`.
-	Vault DeliverSpecVault `json:"vault"`
-}
-
-// Inputs only; core computes no path. If delivery_dir/intent.json exists, the
-// worker takes the path from it and never re-reads notes_dir. Otherwise it builds
-// `<notes_dir>/<created date>-<slug(title)>-<task_seq>.md` with notes_dir from
-// origin/main's faro-contract.toml and records it in intent.json before the first
-// push. It reports the path as delivery.v1 `ref`.
-type DeliverSpecVault struct {
-	// = task created_at (ts of task.submitted): front-matter `created` and the file
-	// date, the same on every attempt.
+	// = task created_at (ts of task.submitted): the same on every attempt.
 	Created Timestamp `json:"created"`
 
 	// <run_root>/deliveries/<32 hex of task id>: one dir per logical delivery, shared
-	// by every deliver stage run of the task. Holds intent.json; the first resolved
-	// path in it is reused by every later attempt. GC removes it only once the task
-	// is terminal.
+	// by every deliver stage run of the task. Holds the adapter's intent; the first
+	// resolved place in it is reused by every later attempt. GC removes it only once
+	// the task is terminal.
 	DeliveryDir AbsPath `json:"delivery_dir"`
 
-	// RepoID corresponds to the JSON schema field "repo_id".
+	// The registry's declared remote of repo_id (ADR 0031); the unit payload reads no
+	// config.
+	Remote string `json:"remote"`
+
+	// The declaration's deliver_repo; the run holds its lease.
 	RepoID Key `json:"repo_id"`
 
-	// That run's validated result, copied by core from stage_runs.result_json (kept
-	// forever), so GC of the execute run dir cannot remove a pending delivery's
-	// input.
-	Research ResultResearch `json:"research"`
+	// That run's stored result, copied verbatim by core from stage_runs, so GC of its
+	// run dir cannot remove a pending delivery's input.
+	Result DeliverSpecResult `json:"result"`
 
-	// The succeeded execute run whose result is delivered.
+	// The latest succeeded non-deliver run, whose result is delivered.
 	SourceStageRunID UUID `json:"source_stage_run_id"`
+
+	// The declaration's deliver_target: the key of the Deliverer that carries this
+	// job.
+	Target Key `json:"target"`
 
 	// TaskSeq corresponds to the JSON schema field "task_seq".
 	TaskSeq Seq `json:"task_seq"`
@@ -881,9 +873,23 @@ type DeliverSpecVault struct {
 	Title string `json:"title"`
 }
 
-type DeliverTarget string
+// That run's stored result, copied verbatim by core from stage_runs, so GC of its
+// run dir cannot remove a pending delivery's input.
+type DeliverSpecResult struct {
+	// Validated against schema by core when it was stored; the adapter strict-decodes
+	// the schemas it renders and refuses any other.
+	Body DeliverSpecResultBody `json:"body"`
 
-const DeliverTargetVault DeliverTarget = "vault"
+	// RoutingKey corresponds to the JSON schema field "routing_key".
+	RoutingKey StageOutcome `json:"routing_key"`
+
+	// Schema corresponds to the JSON schema field "schema".
+	Schema OutputContract `json:"schema"`
+}
+
+// Validated against schema by core when it was stored; the adapter strict-decodes
+// the schemas it renders and refuses any other.
+type DeliverSpecResultBody map[string]interface{}
 
 type DeliveryRejection string
 
@@ -927,7 +933,7 @@ type DeliveryResult struct {
 	Status DeliveryStatus `json:"status"`
 
 	// Target corresponds to the JSON schema field "target".
-	Target DeliverTarget `json:"target"`
+	Target Key `json:"target"`
 }
 
 type DeliveryResultFrontMatterErrorsElem struct {
@@ -2033,7 +2039,7 @@ type Job struct {
 	// Paths corresponds to the JSON schema field "paths".
 	Paths JobPaths `json:"paths"`
 
-	// The task's repos (execute) or the vault repo (deliver), from the registry.
+	// The task's repos (execute) or the deliver_repo (deliver), from the registry.
 	Repos []JobReposElem `json:"repos"`
 
 	// The capacity the run needs, taken from its declaration stage; the broker
@@ -3207,8 +3213,12 @@ type WorkTypeStage struct {
 }
 
 type WorkTypeStageParams struct {
-	// deliver only.
-	DeliverTarget *DeliverTarget `json:"deliver_target,omitzero"`
+	// deliver only, required there: the configured repo the delivery writes to and
+	// whose lease it holds.
+	DeliverRepo *Key `json:"deliver_repo,omitzero"`
+
+	// deliver only, required there: the Deliverer adapter.
+	DeliverTarget *Key `json:"deliver_target,omitzero"`
 }
 
 // Agent workspace kind by repo count (0, 1, ≥2); null = rejected at intake.
@@ -3225,7 +3235,6 @@ type WorkspaceKind string
 const WorkspaceKindDir WorkspaceKind = "dir"
 const WorkspaceKindRoMain WorkspaceKind = "ro-main"
 const WorkspaceKindRoMainSet WorkspaceKind = "ro-main-set"
-const WorkspaceKindWorktree WorkspaceKind = "worktree"
 
 // Decimal preserves a schema-validated JSON number literal verbatim and marshals as a JSON number.
 type Decimal string

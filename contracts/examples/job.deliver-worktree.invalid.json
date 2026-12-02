@@ -1,0 +1,7 @@
+{
+  "schema": "faro/job.v1",
+  "valid": false,
+  "why": "a deliver stage builds no checkout: the Deliverer writes through the target repo's clone, so worktree is no workspace kind",
+  "base": "job.deliver-vault.json",
+  "patch": {"workspace_kind": "worktree"}
+}

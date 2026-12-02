@@ -8,7 +8,7 @@ import (
 
 func TestGateEdgeRequiresMatchingOutcomeContext(t *testing.T) {
 	role := contract.Key("dev")
-	deliverTarget := contract.DeliverTargetVault
+	deliverTarget, deliverRepo := contract.Key("vault"), contract.Key("second-brain")
 	dir := contract.WorkspaceKindDir
 	execStage := contract.Key("execute")
 	delStage := contract.Key("deliver")
@@ -40,7 +40,7 @@ func TestGateEdgeRequiresMatchingOutcomeContext(t *testing.T) {
 					Kind:            contract.StageKindDeliver,
 					ResourceProfile: contract.ResourceClassLight,
 					OutputContract:  contract.OutputContractFaroDeliveryV1,
-					Params:          contract.WorkTypeStageParams{DeliverTarget: &deliverTarget},
+					Params:          contract.WorkTypeStageParams{DeliverTarget: &deliverTarget, DeliverRepo: &deliverRepo},
 				},
 			},
 			Edges: []contract.Edge{

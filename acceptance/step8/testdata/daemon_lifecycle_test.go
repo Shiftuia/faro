@@ -78,7 +78,8 @@ func TestDaemonCompositionCollectsResultOnStartup(t *testing.T) {
 				b.settled(delivery, "released")
 				want(t, b.server.releaseCount(), 2)
 				want(t, b.units.callCounts().starts, 2)
-				want(t, b.process.count(), 2)
+				want(t, b.process.count(), 1)
+				want(t, b.deliverer.memory.Writes(), 1)
 				want(t, scalar[string](t, b.peer, "SELECT state FROM tasks WHERE id=?", task), "done")
 			})
 		})
@@ -289,6 +290,7 @@ func daemonLab(t *testing.T) (*lab, *restartSystemd, func(), contract.UUID) {
 	systemd := &restartSystemd{unitFake: b.units}
 	deps := worker.Dependencies{
 		Systemd: systemd, Process: b.process, Now: time.Now, Revision: revision, Executable: "faro",
+		Deliverers: map[contract.Key]worker.Deliverer{"vault": b.deliverer},
 		Instructions: func(context.Context, contract.Job) (string, string, error) {
 			return roleText, stageText, nil
 		},

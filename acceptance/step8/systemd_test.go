@@ -15,6 +15,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/worker"
+	"github.com/Shiftuia/faro/worker/delivertest"
 )
 
 var identity = contract.EventPayloadStageRunStartedProcess{
@@ -99,19 +100,24 @@ func (b *lab) interrupt(j contract.Job) {
 	b.pump()
 }
 
+// finish lets a run's turn end with a valid result; a deliver run instead
+// reaches its Deliverer, never the agent process.
 func (b *lab) finish(j contract.Job) {
 	b.t.Helper()
-	var result *contract.EventPayloadStageRunEndedResult
 	if j.Kind == contract.StageKindDeliver {
-		result = &contract.EventPayloadStageRunEndedResult{
-			Schema: "faro/delivery.v1", RoutingKey: "delivered",
-			Body: example[object](b.t, "delivery.vault"),
-		}
-	} else {
-		event := example[contract.EventRecord](b.t, "event.stage-run-ended-succeeded")
-		r := parse[contract.EventPayloadStageRunEnded](b.t, encode(b.t, event.Payload))
-		result = r.Result
+		var release chan struct{}
+		b.until("delivery of "+string(j.StageRunID), func() bool {
+			b.deliverer.mu.Lock()
+			defer b.deliverer.mu.Unlock()
+			release = b.deliverer.held[string(j.Paths.Workspace)]
+			return release != nil
+		})
+		close(release)
+		b.pump()
+		return
 	}
+	event := example[contract.EventRecord](b.t, "event.stage-run-ended-succeeded")
+	result := parse[contract.EventPayloadStageRunEnded](b.t, encode(b.t, event.Payload)).Result
 	b.invocation(j).answer <- worker.InvocationResult{
 		TerminalEvent: true, Stdout: []byte(stdout), Stderr: []byte(stderr),
 		Result: result, Usage: processUsage, ModelReported: &reportedModel,
@@ -130,6 +136,27 @@ func (b *lab) failInvocation(j contract.Job, exitCode int) {
 		Failure: failure, Usage: processUsage, ModelReported: &reportedModel,
 	}
 	b.pump()
+}
+
+// deliverFake holds each delivery until the test finishes its run, then
+// delivers through the in-memory Deliverer. A run's scratch is its workspace.
+type deliverFake struct {
+	memory *delivertest.Memory
+	mu     sync.Mutex
+	held   map[string]chan struct{}
+}
+
+func (d *deliverFake) Deliver(ctx context.Context, req worker.DeliverRequest) (worker.DeliverOutcome, error) {
+	release := make(chan struct{})
+	d.mu.Lock()
+	d.held[req.Scratch] = release
+	d.mu.Unlock()
+	select {
+	case <-release:
+		return d.memory.Deliver(ctx, req)
+	case <-ctx.Done():
+		return worker.DeliverOutcome{}, ctx.Err()
+	}
 }
 
 type fakeUnit struct {

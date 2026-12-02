@@ -9,19 +9,18 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/BurntSushi/toml"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
+	"github.com/Shiftuia/faro/gitx"
 )
 
 // repoContractFile is a repo's own declaration, at its root.
@@ -110,7 +109,7 @@ func (c *checkout) run(ctx context.Context, job contract.Job, pins Pins) error {
 			}
 		}
 		return nil
-	case contract.WorkspaceKindDir, contract.WorkspaceKindWorktree:
+	case contract.WorkspaceKindDir:
 		return errors.New("worker: no repo checkout is built for a " + string(job.WorkspaceKind) + " workspace")
 	default:
 		return errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))
@@ -303,12 +302,12 @@ func resolve(dir, path string) string {
 }
 
 // chooseTempRoot reads the declarations of an execute job's repos and records
-// where the primary repo wants the run's temp directory. A vault checkout's
-// declaration belongs to its delivery.
+// where the primary repo wants the run's temp directory. A deliver job's
+// target declaration belongs to its own delivery, never to this.
 func (h *handling) chooseTempRoot(ctx context.Context, job contract.Job, pins Pins) error {
 	switch job.WorkspaceKind {
 	case contract.WorkspaceKindRoMain, contract.WorkspaceKindRoMainSet:
-	case contract.WorkspaceKindDir, contract.WorkspaceKindWorktree:
+	case contract.WorkspaceKindDir:
 		return nil
 	default:
 		return errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))
@@ -317,7 +316,11 @@ func (h *handling) chooseTempRoot(ctx context.Context, job contract.Job, pins Pi
 	chosen := false
 	// Every declaration is checked, whichever of them is applied.
 	for _, repo := range job.Repos {
-		declared, err := readRepoContract(ctx, h.w.deps.GitTimeout, repo, pins)
+		pin, err := pinOf(pins, repo)
+		if err != nil {
+			return err
+		}
+		declared, err := ReadRepoContract(ctx, h.w.deps.GitTimeout, repo, pin)
 		if err != nil {
 			return err
 		}
@@ -347,21 +350,17 @@ func tempRoot(job contract.Job) (string, error) {
 	return filepath.Join(base, string(record.Root)), nil
 }
 
-// readRepoContract reads a repo's declaration at its pin of origin main, never
-// from a working tree, so that a task cannot loosen its own rules. A repo without
-// one declares nothing and returns nil.
-func readRepoContract(
+// ReadRepoContract reads a repo's declaration at commit, never from a working
+// tree, so that a task cannot loosen its own rules. A repo without one
+// declares nothing and returns nil. A Deliverer adapter reads its own
+// target's repo contract through this the same way Prepare does.
+func ReadRepoContract(
 	ctx context.Context,
 	timeout time.Duration,
 	repo contract.JobReposElem,
-	pins Pins,
+	commit contract.GitSHA,
 ) (*contract.RepoContract, error) {
-	pin, err := pinOf(pins, repo)
-	if err != nil {
-		return nil, err
-	}
-	commit := string(pin)
-	entry, err := treeEntry(ctx, timeout, repo, commit, repoContractFile)
+	entry, err := treeEntry(ctx, timeout, repo, string(commit), repoContractFile)
 	if err != nil || entry == "" {
 		return nil, err
 	}
@@ -440,12 +439,13 @@ func plainTOML(value any) bool {
 }
 
 // pinRepos fetches the main branch of each repo of a read-only workspace and then
-// pins the commit it names. A vault checkout fetches as part of its delivery.
+// pins the commit it names. A deliver job's Deliverer fetches as part of its own
+// delivery, outside Prepare.
 func (w *Worker) pinRepos(ctx context.Context, job contract.Job) (Pins, error) {
 	pins := Pins{}
 	switch job.WorkspaceKind {
 	case contract.WorkspaceKindRoMain, contract.WorkspaceKindRoMainSet:
-	case contract.WorkspaceKindDir, contract.WorkspaceKindWorktree:
+	case contract.WorkspaceKindDir:
 		return pins, nil
 	default:
 		return nil, errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))
@@ -643,8 +643,8 @@ func treeEntry(
 	return string(raw), err
 }
 
-// runGit runs git in dir with no hooks, no prompt and none of the user's, the
-// system's or the daemon's own git settings. A zero timeout leaves only ctx.
+// runGit runs git in dir with the hardened settings of gitx (ADR 0031). A zero
+// timeout leaves only ctx.
 func runGit(ctx context.Context, timeout time.Duration, dir string, args ...string) ([]byte, error) {
 	return runGitWithHelper(ctx, timeout, dir, "", args...)
 }
@@ -655,36 +655,9 @@ func runGit(ctx context.Context, timeout time.Duration, dir string, args ...stri
 // so a local operation that carries no credential helper of its own never
 // gains one by inheriting a prior call's configuration.
 func runGitWithHelper(ctx context.Context, timeout time.Duration, dir, helper string, args ...string) ([]byte, error) {
-	if timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, timeout)
-		defer cancel()
+	out, err := gitx.Run(ctx, gitx.Options{Timeout: timeout, Helper: helper}, dir, args...)
+	if err != nil {
+		return nil, err
 	}
-	// Replacement refs would substitute other bytes under a commit. The upkeep a
-	// fetch starts would prune registrations of worktrees that are not the run's.
-	// A new worktree's link is moved after git writes it, so it must be absolute.
-	full := []string{
-		"--no-replace-objects", "-c", "core.hooksPath=" + os.DevNull,
-		"-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "worktree.useRelativePaths=false",
-	}
-	if helper != "" {
-		// Cleared first: the explicit helper is the only one git consults.
-		full = append(full, "-c", "credential.helper=", "-c", "credential.helper="+helper)
-	}
-	full = append(full, args...)
-	cmd := exec.CommandContext(ctx, "git", full...)
-	cmd.Dir = dir
-	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") })
-	cmd.Env = append(env, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0")
-	// Asked to end, git removes its lock files. A killed one leaves them, and a
-	// ref's lock stops every later fetch.
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	// A git that does not end, or a child that outlives it, must not hold the call.
-	cmd.WaitDelay = time.Second
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("worker: git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
-	}
-	return stdout.Bytes(), nil
+	return out, nil
 }

@@ -51,6 +51,8 @@ components:
     in: dispatch
   worker:
     in: worker
+  workerDelivertest:
+    in: worker/delivertest
   cli:
     in: cli
   cmdFaro:
@@ -65,6 +67,10 @@ components:
     in: adapters/podman
   adapterSystemd:
     in: adapters/systemd
+  adapterVault:
+    in: adapters/vault
+  gitx:
+    in: gitx
   internalClaudecli:
     in: internal/claudecli
   dbMigrations:
@@ -165,6 +171,13 @@ deps:
       - worker
     canUse:
       - godbusDbus
+  adapterVault:
+    mayDependOn:
+      - contract
+      - contractDecode
+      - gitx
+      - worker
+      - workerDelivertest
   adapterHostres:
     deepScan: false
     mayDependOn:
@@ -178,8 +191,17 @@ deps:
       - broker
       - contract
       - contractDecode
+      - gitx
     canUse:
       - toml
+  # The conformance suite every Deliverer adapter passes (ADR 0030) and its
+  # in-memory adapter: test-only, so it sits outside worker itself.
+  workerDelivertest:
+    mayDependOn:
+      - contract
+      - contractDecode
+      - worker
+      - workerDelivertest
   cli:
     mayDependOn:
       - contract
@@ -190,6 +212,7 @@ deps:
       - adapterHostres
       - adapterPodman
       - adapterSystemd
+      - adapterVault
       - api
       - broker
       - cli
@@ -201,6 +224,7 @@ deps:
       - roles
       - store
       - worker
+      - workerDelivertest
     canUse:
       - sysUnix
       - toml

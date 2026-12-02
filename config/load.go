@@ -24,10 +24,12 @@ func Load(path string) (contract.Config, error) {
 	return cfg, err
 }
 
-// WorkType is one declaration file as loaded: its pinned identity and its bytes.
+// WorkType is one declaration file as loaded: its pinned identity, its bytes
+// and the declaration itself, already validated.
 type WorkType struct {
 	Ref  contract.WorkTypeRef
 	JSON []byte
+	Decl contract.WorkType
 }
 
 // LoadWithTypes is Load that also returns the declarations it validated, read
@@ -83,7 +85,7 @@ func LoadDataWithTypes(path string, data []byte) (contract.Config, []WorkType, e
 	}
 	types := make([]WorkType, 0, len(decls))
 	for _, d := range decls {
-		types = append(types, WorkType{Ref: d.Ref, JSON: files[string(d.Decl.Name)+".json"]})
+		types = append(types, WorkType{Ref: d.Ref, JSON: files[string(d.Decl.Name)+".json"], Decl: d.Decl})
 	}
 	return cfg, types, nil
 }

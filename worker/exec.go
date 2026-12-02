@@ -40,6 +40,12 @@ func (w *Worker) Exec(ctx context.Context, runDir string) (err error) {
 	if err != nil {
 		return err
 	}
+	if err := w.enterPayload(runDir); err != nil {
+		return err
+	}
+	if job.Kind == contract.StageKindDeliver {
+		return w.execDeliver(ctx, job)
+	}
 	invocation, err := invocationOf(job)
 	if err != nil {
 		return err
@@ -50,9 +56,6 @@ func (w *Worker) Exec(ctx context.Context, runDir string) (err error) {
 	}
 	kind, err := adapter.Kind(job)
 	if err != nil {
-		return err
-	}
-	if err := w.enterPayload(runDir); err != nil {
 		return err
 	}
 	runner, closeContainer := w.turnRunner(job)
@@ -76,6 +79,62 @@ func (w *Worker) Exec(ctx context.Context, runDir string) (err error) {
 // its turns are over, whatever the run's own context allowed.
 const containerCloseTimeout = 30 * time.Second
 
+// execDeliver hands a deliver job to the Deliverer its declaration names,
+// with the job's one repo and the run's own workspace, and writes what it
+// decided: result.json a delivery.v1 result with routing_key = status, or
+// exit.json a typed failure. Neither file holds an invocation: no CLI
+// process ever runs for this job.
+func (w *Worker) execDeliver(ctx context.Context, job contract.Job) error {
+	runDir := string(job.Paths.RunDir)
+	out := exitRecord{Invocations: []contract.Invocation{}}
+	spec := job.Spec.Deliver
+	deliverer, ok := w.deps.Deliverers[spec.Target]
+	if !ok {
+		out.Failure = failure(contract.FailureClassProtocolError, "deliverer", nil)
+		return writeJSON(filepath.Join(runDir, exitFile), out)
+	}
+	repo, ok := deliverRepo(job)
+	if !ok {
+		out.Failure = failure(contract.FailureClassProtocolError, "repo", nil)
+		return writeJSON(filepath.Join(runDir, exitFile), out)
+	}
+	outcome, err := deliverer.Deliver(ctx, DeliverRequest{Spec: *spec, Repo: repo, Scratch: string(job.Paths.Workspace)})
+	if err != nil {
+		// Nothing was decided: the run's own ctx ended.
+		out.Interrupted = true
+		return writeJSON(filepath.Join(runDir, exitFile), out)
+	}
+	if outcome.Result != nil {
+		raw, err := encode(outcome.Result)
+		if err != nil {
+			return err
+		}
+		var body contract.EventPayloadStageRunEndedResultBody
+		if err := parse(raw, &body); err != nil {
+			return err
+		}
+		result := contract.EventPayloadStageRunEndedResult{
+			Schema: contract.OutputContractFaroDeliveryV1, RoutingKey: contract.StageOutcome(outcome.Result.Status), Body: body,
+		}
+		if err := writeJSON(filepath.Join(runDir, resultFile), result); err != nil {
+			return err
+		}
+	} else {
+		out.Failure = failure(outcome.Failure, "deliver", nil)
+	}
+	return writeJSON(filepath.Join(runDir, exitFile), out)
+}
+
+// deliverRepo is a deliver job's one repo, at its declaration's deliver_repo.
+func deliverRepo(job contract.Job) (contract.JobReposElem, bool) {
+	for _, repo := range job.Repos {
+		if repo.RepoID == job.Spec.Deliver.RepoID {
+			return repo, true
+		}
+	}
+	return contract.JobReposElem{}, false
+}
+
 // turnRunnerPort is what turns needs to run one CLI process.
 type turnRunnerPort interface {
 	Run(ctx context.Context, invocation Invocation) (InvocationResult, error)
@@ -83,7 +142,7 @@ type turnRunnerPort interface {
 
 // turnRunner is the port that runs the job's CLI processes, and, for an agent
 // job the AgentRuntime isolates, what ends its container once they are over.
-// A deliver job always runs directly through Process.
+// Exec never calls this for a deliver job.
 func (w *Worker) turnRunner(job contract.Job) (turnRunnerPort, func(context.Context) error) {
 	if job.Spec.Agent == nil || w.deps.AgentRuntime == nil {
 		return w.deps.Process, nil

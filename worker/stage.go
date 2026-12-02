@@ -13,7 +13,9 @@ import (
 // needs one.
 type StageAdapter interface {
 	// Prompt assembles what the stage's CLI reads, nil for a stage without one.
-	Prompt(ctx context.Context, job contract.Job, instructions Instructions) ([]byte, error)
+	// pins is the job's own Prepare, by repo id: a resumed or retried run gets
+	// a new Prepare and new pins.
+	Prompt(ctx context.Context, job contract.Job, instructions Instructions, pins Pins) ([]byte, error)
 	// Output names the contract the stage's result satisfies.
 	Output(job contract.Job) contract.OutputContract
 	// Kind is the kind of the job's first invocation.
@@ -45,8 +47,9 @@ func adapterFor(job contract.Job) (StageAdapter, error) {
 type agentStage struct{}
 
 // Prompt keeps one order: the stage preamble, the role's instructions, the
-// stage's, the task with its acceptance criteria, and the typed stage inputs.
-func (agentStage) Prompt(ctx context.Context, job contract.Job, instructions Instructions) ([]byte, error) {
+// stage's, the task with its acceptance criteria, the typed stage inputs and,
+// for a job with repos, the commit each one is pinned to.
+func (agentStage) Prompt(ctx context.Context, job contract.Job, instructions Instructions, pins Pins) ([]byte, error) {
 	agent := job.Spec.Agent
 	role, stage, err := instructions(ctx, job)
 	if err != nil {
@@ -70,6 +73,18 @@ func (agentStage) Prompt(ctx context.Context, job contract.Job, instructions Ins
 		fmt.Fprintf(&b, "AC-%d: %s\n", item.N, item.Text)
 	}
 	fmt.Fprintf(&b, "\n## Stage inputs\n\n```json\n%s\n```\n", inputs)
+	if len(job.Repos) > 0 {
+		b.WriteString("\n## Repositories\n\n")
+		for _, repo := range job.Repos {
+			mount := "`.`"
+			if len(job.Repos) > 1 {
+				mount = "`" + string(repo.RepoID) + "/`"
+			}
+			pin := pins[repo.RepoID]
+			fmt.Fprintf(&b, "- `%s` at `%s` (branch `%s`), mounted at %s; cite as `%s@%s:<path>:<line>`.\n",
+				repo.RepoID, pin, repo.MainBranch, mount, repo.RepoID, pin)
+		}
+	}
 	return []byte(b.String()), nil
 }
 
@@ -91,7 +106,7 @@ func (agentStage) Kind(job contract.Job) (contract.InvocationKind, error) {
 // deliverStage delivers an earlier result; it reads no prompt.
 type deliverStage struct{}
 
-func (deliverStage) Prompt(context.Context, contract.Job, Instructions) ([]byte, error) {
+func (deliverStage) Prompt(context.Context, contract.Job, Instructions, Pins) ([]byte, error) {
 	return nil, nil
 }
 

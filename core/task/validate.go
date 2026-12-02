@@ -571,15 +571,6 @@ func validResearchConfidence(c contract.ResultResearchFindingsElemConfidence) bo
 	}
 }
 
-func validDeliverTarget(t contract.DeliverTarget) bool {
-	switch t {
-	case contract.DeliverTargetVault:
-		return true
-	default:
-		return false
-	}
-}
-
 func validDeliveryStatus(s contract.DeliveryStatus) bool {
 	switch s {
 	case contract.DeliveryStatusDelivered, contract.DeliveryStatusRejected:
@@ -986,7 +977,7 @@ func validateDeliveryResultBody(body map[string]any) error {
 		return errors.New("task: delivery.v1 requires exactly 8 properties")
 	}
 	targetStr, ok := body["target"].(string)
-	if !ok || !validDeliverTarget(contract.DeliverTarget(targetStr)) {
+	if !ok || targetStr == "" {
 		return errors.New("task: invalid delivery.v1 target")
 	}
 	statusStr, ok := body["status"].(string)
