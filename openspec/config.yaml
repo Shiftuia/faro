@@ -23,6 +23,6 @@ rules:
     - Specs state what code and tests do today; unbuilt behaviour goes to docs/status.md Next, and an accepted gap is an AND residual clause.
     - Do not restate what a schema, openspec/decisions.md or AGENTS.md already owns; cite it.
     - Keep stable ids (INV-n, FR-n, NFR-n, scenario ids, X-n) on the requirement or scenario they describe; never renumber or reuse one.
-    - Every behaviour change is a delta under openspec/changes/<id>/; run go run github.com/Shiftuia/doccheck@v1.0.0 preview <id> before writing code, so the archived result is checked against the byte budget, requirement length and strict validation; archive at merge and never commit openspec/changes/archive.
+    - Every behaviour change is a delta under openspec/changes/<id>/; run go run github.com/Shiftuia/doccheck@v1.2.0 preview <id> before writing code, so the archived result is checked against the byte budget, requirement length and strict validation; archive at merge and never commit openspec/changes/archive.
     - docs/status.md names results (a requirement or a behaviour), never a change folder.
     - No placeholder Purpose text and no person or agent names.
