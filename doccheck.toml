@@ -9,7 +9,7 @@ readme_lines = 30
 status_bytes = 17000
 status_lines = 150
 decisions_bytes = 5000
-specs_total_bytes = 98769
+specs_total_bytes = 99447
 requirement_chars = 500
 
 [[budgets.paths]]

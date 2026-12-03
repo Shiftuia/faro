@@ -70,6 +70,10 @@ While the broker is unavailable no new run SHALL start: an unanswered request ke
 - **WHEN** the broker stops answering and comes back
 - **THEN** waits and one alert while down; the next definitive answer clears it for good
 
+#### Scenario: Quiet pending request (step12: TestPendingRequestWarnsOnceAfterThreshold, TestFailingCapacityPassStillWarns)
+- **WHEN** the broker leaves a run's request unconfirmed; a run's exchange fails another way
+- **THEN** the run waits on the broker, no log line for 15 minutes, then one WARN naming the run; a WARN on that pass
+
 ### Requirement: Adapter boundary (FR-104)
 An adapter SHALL validate what it sends against its broker's pinned contract, and inbound data SHALL reach Faro only as the port's typed observation, event reference and opaque wait sample, unknown values becoming `unknown`.
 

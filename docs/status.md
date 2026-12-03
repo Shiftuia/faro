@@ -5,6 +5,7 @@
 Order agreed with the owner 2026-12-02; each item is one OpenSpec change.
 2. **Notifications on the host** (FR-68, A-10): the Notifier port is built; kill metric 2026-12-16: a real gate reaches the owner and `faro gate answer` works; record it here.
 3. **Read-only UI** under `/ui/` (built 2026-12-03): verify on the host through HQ.
+   - Compact screen, quiet pass (2026-12-03). Check: one-line header, "as of" never future, `$0.00`; a pending hostres request logs nothing, one WARN after 15 min.
 4. **Operator maintenance trigger** (FR-82, FR-83; code lands): `faro maintenance gc|backup` posts the trigger, waits and exits on the result; the daemon runs it and checks a backup restores. Kill metric by the checkpoint, 2026-12-10: a systemd user timer on the host runs both, each exits 0, `faro health` shows both times and a copy restores. Otherwise revert the executors and keep backups as an Ansible `sqlite3 .backup` job. The Ansible timer is the host step; record it here.
 5. **Data-only work types** (A-1, A-2, A-4–A-7, A-11): a second work type touches only config, contracts, a role and tests (FR-13); the owner approved one schema break (2026-12-02). Six changes, checkpoint 2026-12-23, kill metric: C1–C3 merged and a real research task delivered on an epoch-2 database.
    - C1 done (2026-12-03): escalation, broker history rollback (now fail closed, INV-21) and the in-engine scheduler deleted; no wipe. Host check after apply: no `parent_task_id`/`escalation` rows, no nonzero `history_gen`.
@@ -35,6 +36,7 @@ Phase exit met 2026-12-03: research delivered for hostres, video-studio (`352a8c
 - Keep: single-writer pure core, the 3-method broker port behind a Journal, the opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL enum marker test, fail-closed lookups.
 
 ## Known defects
+- **K-136** (low): `/ui/` shows a null `cost_usd` as `$0.00` (`ui/format.go`).
 - **K-134** (medium, before item 6): one failed removal (a 0555 Go module cache in a workspace) makes every later `faro maintenance gc` fail at once (`maintenance/gc.go`); fix: continue past it, fail with counts, `chmod u+w` before removal.
 - **K-135** (low): a backup killed mid `VACUUM INTO` leaves `.faro-backup.tmp-<ns>` in `backup_dir` forever.
 - **K-132** (low): after a broker history regression an in-flight heartbeat is not cancelled; a halt racing `keepSession` can still send one heartbeat or save one session (`adapters/hostres/sessions.go`).

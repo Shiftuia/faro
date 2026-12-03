@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -19,6 +20,11 @@ const canonicalUTCLayout = "2006-01-02T15:04:05.000000000Z"
 // capacityInterval bounds how late Run's capacity pass sees a claimed start or a
 // change on the broker's side; neither wakes the engine.
 const capacityInterval = time.Second
+
+// capacityQuietWindow is how long a request the broker has not yet confirmed
+// stays unlogged: that is normal waiting, not a failure. A request still
+// unresolved past it gets one WARN naming its run, never a repeat of it.
+const capacityQuietWindow = 15 * time.Minute
 
 // Engine is Faro's single writer. Every input it applies reads its facts, runs
 // the owning pure aggregate and persists state, derived events and outbox rows
@@ -39,6 +45,12 @@ type Engine struct {
 	// due one "capacity may be given back" signal for its capacity pass.
 	wake chan struct{}
 	due  chan struct{}
+	// quietMu guards unresolvedSince and warnedUnresolved, the capacity pass's
+	// per-run memory of how long a request has stayed unconfirmed and whether
+	// that has already been warned about.
+	quietMu          sync.Mutex
+	unresolvedSince  map[string]time.Time
+	warnedUnresolved map[string]bool
 }
 
 // New binds an engine to a migrated database, the applied configuration and its
@@ -169,8 +181,82 @@ func (e *Engine) driveCapacity(ctx context.Context) {
 		case <-ticker.C:
 		case <-e.due:
 		}
-		if err := e.ReconcileCapacity(ctx); err != nil && ctx.Err() == nil {
+		e.capacityPass(ctx)
+	}
+}
+
+// capacityPass runs one pass and logs it: a request the broker has not yet
+// confirmed is quiet until capacityQuietWindow, then warned once; any other
+// failure of a run's exchange, or of the pass itself, warns at once.
+func (e *Engine) capacityPass(ctx context.Context) {
+	outcomes, err := e.reconcilePass(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
 			slog.WarnContext(ctx, "capacity_pass_failed", "error", err.Error())
+		}
+		return
+	}
+	seen := make(map[string]bool, len(outcomes))
+	now := e.now()
+	for _, o := range outcomes {
+		seen[string(o.runID)] = true
+		switch {
+		case o.err == nil:
+			e.forgetUnresolved(o.runID)
+		case errors.Is(o.err, broker.ErrUnavailable):
+			e.warnIfUnresolvedTooLong(ctx, o.runID, now)
+		default:
+			e.forgetUnresolved(o.runID)
+			slog.WarnContext(ctx, "capacity_pass_failed", "run", string(o.runID), "error", o.err.Error())
+		}
+	}
+	e.forgetRunsNotSeen(seen)
+}
+
+// warnIfUnresolvedTooLong tracks the instant a run's request was first found
+// unresolved and warns once it has stayed that way past capacityQuietWindow;
+// a run already warned about never warns again until it resolves.
+func (e *Engine) warnIfUnresolvedTooLong(ctx context.Context, runID contract.UUID, now time.Time) {
+	e.quietMu.Lock()
+	defer e.quietMu.Unlock()
+	since, tracked := e.unresolvedSince[string(runID)]
+	if !tracked {
+		if e.unresolvedSince == nil {
+			e.unresolvedSince = map[string]time.Time{}
+		}
+		e.unresolvedSince[string(runID)] = now
+		return
+	}
+	if e.warnedUnresolved[string(runID)] || now.Sub(since) < capacityQuietWindow {
+		return
+	}
+	if e.warnedUnresolved == nil {
+		e.warnedUnresolved = map[string]bool{}
+	}
+	e.warnedUnresolved[string(runID)] = true
+	slog.WarnContext(ctx, "capacity_request_unresolved", "run", string(runID), "waited", now.Sub(since).String())
+}
+
+// forgetUnresolved drops a run's quiet-window memory once its request is no
+// longer unresolved, so a later run of this capacity pass that falls
+// unresolved again starts its own window rather than reusing a stale one.
+func (e *Engine) forgetUnresolved(runID contract.UUID) {
+	e.quietMu.Lock()
+	defer e.quietMu.Unlock()
+	delete(e.unresolvedSince, string(runID))
+	delete(e.warnedUnresolved, string(runID))
+}
+
+// forgetRunsNotSeen drops the quiet-window memory of any run the latest pass
+// no longer named, so a run that leaves the capacity work set is not tracked
+// forever.
+func (e *Engine) forgetRunsNotSeen(seen map[string]bool) {
+	e.quietMu.Lock()
+	defer e.quietMu.Unlock()
+	for id := range e.unresolvedSince {
+		if !seen[id] {
+			delete(e.unresolvedSince, id)
+			delete(e.warnedUnresolved, id)
 		}
 	}
 }

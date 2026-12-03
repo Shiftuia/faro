@@ -207,8 +207,34 @@ func (w *writer) applyRun(
 // run's unit is recorded quiet. A failed exchange leaves its run for the next
 // pass.
 func (e *Engine) ReconcileCapacity(ctx context.Context) error {
+	outcomes, err := e.reconcilePass(ctx)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, o := range outcomes {
+		if o.err != nil {
+			failures = append(failures, fmt.Errorf("engine: capacity of run %s: %w", o.runID, o.err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+// capacityOutcome is one run's exchange with the broker during a capacity
+// pass: err is nil on success, errors.Is(err, broker.ErrUnavailable) for a
+// request the broker has not yet confirmed, anything else for a failure.
+type capacityOutcome struct {
+	runID contract.UUID
+	err   error
+}
+
+// reconcilePass runs the exchange over every run that needs capacity or
+// still holds some, keeping each one's outcome rather than only the fact that
+// something failed: the capacity pass tells a request still unresolved,
+// which is normal waiting, from a run whose exchange actually failed.
+func (e *Engine) reconcilePass(ctx context.Context) ([]capacityOutcome, error) {
 	if e.broker == nil {
-		return errors.New("engine: no broker is wired")
+		return nil, errors.New("engine: no broker is wired")
 	}
 	var ids []string
 	err := store.ReadTx(ctx, e.db, func(tx *sql.Tx) error {
@@ -217,18 +243,16 @@ func (e *Engine) ReconcileCapacity(ctx context.Context) error {
 		return err
 	})
 	if err != nil {
-		return fmt.Errorf("engine: capacity work: %w", err)
+		return nil, fmt.Errorf("engine: capacity work: %w", err)
 	}
-	var failures []error
+	outcomes := make([]capacityOutcome, 0, len(ids))
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
-			return err
+			return outcomes, err
 		}
-		if err := e.reconcileRun(ctx, contract.UUID(id)); err != nil {
-			failures = append(failures, fmt.Errorf("engine: capacity of run %s: %w", id, err))
-		}
+		outcomes = append(outcomes, capacityOutcome{runID: contract.UUID(id), err: e.reconcileRun(ctx, contract.UUID(id))})
 	}
-	return errors.Join(failures...)
+	return outcomes, nil
 }
 
 func (e *Engine) reconcileRun(ctx context.Context, runID contract.UUID) error {

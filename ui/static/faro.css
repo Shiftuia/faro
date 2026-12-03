@@ -5,6 +5,7 @@
   --lime: #C6F433;
   --good: #146F46;
   --bad: #B7364A;
+  --warn: #B07C00;
   --wait: #475467;
   --line: color-mix(in srgb, var(--ink) 14%, var(--paper));
   --card: color-mix(in srgb, white 55%, var(--paper));
@@ -68,3 +69,16 @@ a { color: var(--ink); text-decoration: underline; }
 .chip-allowed_warning { background: #fdf3dc; color: #8a4b02; }
 .chip-rejected { background: #fbe6e9; color: var(--bad); }
 .chip-unknown { background: var(--line); color: var(--wait); }
+
+.dot {
+  display: inline-block;
+  width: 0.55em;
+  height: 0.55em;
+  margin-right: 0.3rem;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+
+.dot-green { background: var(--good); }
+.dot-yellow { background: var(--warn); }
+.dot-red { background: var(--bad); }

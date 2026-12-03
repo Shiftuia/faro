@@ -114,7 +114,7 @@ func buildHealth(h contract.Health, fail *readFailure, now time.Time) healthView
 		AgentSlots: itoa(h.Switches.AgentSlots), Paused: h.Switches.Paused,
 		Broker: brokerText(h.Broker), EngineLagMs: h.Engine.LagMs,
 	}
-	v.AsOf, v.AsOfTitle = stamp(now, h.CheckedAt)
+	v.AsOf, v.AsOfTitle = asOf(now, h.CheckedAt)
 	for _, a := range h.OpenAlerts {
 		v.OpenAlerts = append(v.OpenAlerts, string(a.Kind)+": "+string(a.Subject))
 	}
@@ -271,10 +271,11 @@ func buildAccounts(q contract.Queue, fail *readFailure, now time.Time) accountsV
 }
 
 func usageCost(u contract.Usage) string {
-	if u.CostUSD == nil {
-		return "0"
+	raw := "0"
+	if u.CostUSD != nil {
+		raw = string(*u.CostUSD)
 	}
-	return string(*u.CostUSD)
+	return dollars(raw)
 }
 
 func chipOf(w contract.LimitWindow, now time.Time) chip {

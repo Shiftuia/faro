@@ -111,3 +111,7 @@ The `/ui/` pages SHALL be HTML built only from strictly decoded in-process `/v1`
 - **WHEN** each state, wait, gate and window; no read bearer; prefixed links; any read fails
 - **THEN** its block, by title, first wait inline, `faro gate answer` lines; 401 or 403; all 200; errors only in their blocks
 - **AND** residual: an unknown wait kind fails its whole read (INV-3)
+
+#### Scenario: Compact screen (step12: TestUIHealthIsOneHeaderLine, TestUIAsOfIsNeverInTheFuture, TestUIMoneyIsDollarsWithCents)
+- **WHEN** the screen shows health, open alerts and costs
+- **THEN** one header line led by a status dot, "paused" only while paused, alerts as kind and subject; "as of" never in the future; `$` with two decimals
