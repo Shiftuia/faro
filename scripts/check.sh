@@ -40,7 +40,7 @@ if [[ "$(sqlc version 2>&1)" != "$sqlc_version" ]]; then
 fi
 sqlc diff
 
-DOCCHECK_VERSION=v1.0.0
+DOCCHECK_VERSION=v1.2.0
 
 # Documentation rules (allowlist, budgets, references, ids, named tests, comment rules, invariant coverage),
 # plus every open change previewed: archived in a scratch copy and checked, so a delta that would break the
