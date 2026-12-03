@@ -134,8 +134,10 @@ func validateStageRunRecord(rec contract.StageRunRecord, g *graph.Graph) error {
 	}
 	if rec.Result != nil {
 		// An agent result's fields are the worker's to check, once; core re-checks only the
-		// envelope it reads, below. delivery.v1 is faro's own and stays fully checked here.
-		if *rec.ResultSchema == contract.OutputContractFaroDeliveryV1 {
+		// envelope it reads, below. A deliver run's result is faro's own and stays fully checked
+		// here by its stage kind, never by its schema id, so a stored delivery.v1 record (X-57)
+		// validates exactly as a delivery.v2 one does.
+		if rec.Kind == contract.StageKindDeliver {
 			if err := validateDeliveryResultBody(map[string]any(*rec.Result)); err != nil {
 				return err
 			}
@@ -145,7 +147,7 @@ func validateStageRunRecord(rec contract.StageRunRecord, g *graph.Graph) error {
 			if !ok || statusStr != string(*rec.RoutingKey) {
 				return errors.New("task: stored result status does not match routing_key")
 			}
-			if *rec.ResultSchema != contract.OutputContractFaroDeliveryV1 && g != nil {
+			if rec.Kind != contract.StageKindDeliver && g != nil {
 				if to, ok := g.Next(rec.Stage, *rec.RoutingKey); ok {
 					body := contract.EventPayloadStageRunEndedResultBody(*rec.Result)
 					if !validEnvelopeQuestion(body, to.Gate, g.DecisionAutoDefault()) {
@@ -255,7 +257,7 @@ func validateGateRecord(g contract.GateRecord) error {
 	if g.Context.FailureClass != nil && !validFailureClass(*g.Context.FailureClass) {
 		return errors.New("task: unknown gate context failure_class " + string(*g.Context.FailureClass))
 	}
-	if g.Context.DeliveryRejection != nil && !validDeliveryRejection(*g.Context.DeliveryRejection) {
+	if g.Context.DeliveryRejection != nil && !validKey(string(*g.Context.DeliveryRejection)) {
 		return errors.New("task: unknown gate context delivery_rejection " + string(*g.Context.DeliveryRejection))
 	}
 	if g.Answer != nil {
@@ -523,29 +525,9 @@ func validStageOutcome(o contract.StageOutcome) bool {
 	return validKey(string(o))
 }
 
-func validDeliveryRejection(r contract.DeliveryRejection) bool {
-	switch r {
-	case contract.DeliveryRejectionFrontMatterInvalid, contract.DeliveryRejectionPathExists,
-		contract.DeliveryRejectionPushRaced, contract.DeliveryRejectionPushRefused:
-		return true
-	default:
-		return false
-	}
-}
-
 func validDeliveryStatus(s contract.DeliveryStatus) bool {
 	switch s {
 	case contract.DeliveryStatusDelivered, contract.DeliveryStatusRejected:
-		return true
-	default:
-		return false
-	}
-}
-
-func validFrontMatterProblem(p contract.DeliveryResultFrontMatterErrorsElemProblem) bool {
-	switch p {
-	case contract.DeliveryResultFrontMatterErrorsElemProblemMissing,
-		contract.DeliveryResultFrontMatterErrorsElemProblemInvalidValue:
 		return true
 	default:
 		return false
@@ -803,67 +785,34 @@ func sanitizeTerminalMetadata(
 	return keptInvs, keptTranscript, allValid
 }
 
+// validateDeliveryResultBody is core's delivery.v2 envelope check (X-55): target is a non-empty
+// key, status is open, and the status decides what else must be present: ref and commit on
+// delivered, a rejection under the key rule on rejected. detail, recovered and anything else a
+// stored delivery.v1 record still carries (its own blob, front_matter_errors) are the adapter's
+// words and are never read here, so a v1 record validates exactly as a v2 one does (X-57).
 func validateDeliveryResultBody(body map[string]any) error {
-	if len(body) != 8 {
-		return errors.New("task: delivery.v1 requires exactly 8 properties")
-	}
 	targetStr, ok := body["target"].(string)
 	if !ok || targetStr == "" {
-		return errors.New("task: invalid delivery.v1 target")
+		return errors.New("task: invalid delivery target")
 	}
 	statusStr, ok := body["status"].(string)
 	if !ok || !validDeliveryStatus(contract.DeliveryStatus(statusStr)) {
-		return errors.New("task: invalid delivery.v1 status")
+		return errors.New("task: invalid delivery status")
 	}
-	refVal, hasRef := body["ref"]
-	if !hasRef {
-		return errors.New("task: missing delivery.v1 ref")
-	}
-	if refVal != nil {
-		refStr, ok := refVal.(string)
+	switch contract.DeliveryStatus(statusStr) {
+	case contract.DeliveryStatusDelivered:
+		refStr, ok := body["ref"].(string)
 		if !ok || !validAgentText(refStr, false) || !runeLenInRange(refStr, 1, deliveryRefPathMaxRunes) {
-			return errors.New("task: invalid delivery.v1 ref")
+			return errors.New("task: invalid delivery ref")
 		}
-	}
-	for _, shaKey := range []string{"commit", "blob"} {
-		val, exists := body[shaKey]
-		if !exists {
-			return errors.New("task: missing delivery.v1 " + shaKey)
+		commitStr, ok := body["commit"].(string)
+		if !ok || !isLowerHexString(commitStr, 40) {
+			return errors.New("task: invalid delivery commit")
 		}
-		if val != nil {
-			s, ok := val.(string)
-			if !ok || !isLowerHexString(s, 40) {
-				return errors.New("task: invalid delivery.v1 " + shaKey)
-			}
-		}
-	}
-	if _, ok := body["recovered"].(bool); !ok {
-		return errors.New("task: invalid delivery.v1 recovered")
-	}
-	rejVal, hasRej := body["rejection"]
-	if !hasRej {
-		return errors.New("task: missing delivery.v1 rejection")
-	}
-	if rejVal != nil {
-		rejStr, ok := rejVal.(string)
-		if !ok || !validDeliveryRejection(contract.DeliveryRejection(rejStr)) {
-			return errors.New("task: invalid delivery.v1 rejection")
-		}
-	} else if contract.DeliveryStatus(statusStr) == contract.DeliveryStatusRejected {
-		return errors.New("task: delivery.v1 rejection required when status=rejected")
-	}
-	fmErrs, ok := extractObjectSlice(body["front_matter_errors"])
-	if !ok {
-		return errors.New("task: invalid delivery.v1 front_matter_errors")
-	}
-	for _, item := range fmErrs {
-		if len(item) != 2 {
-			return errors.New("task: invalid delivery.v1 front_matter_errors entry")
-		}
-		fieldStr, ok1 := item["field"].(string)
-		probStr, ok2 := item["problem"].(string)
-		if !ok1 || !ok2 || !validKey(fieldStr) || !validFrontMatterProblem(contract.DeliveryResultFrontMatterErrorsElemProblem(probStr)) {
-			return errors.New("task: invalid delivery.v1 front_matter_errors item")
+	case contract.DeliveryStatusRejected:
+		rejStr, ok := body["rejection"].(string)
+		if !ok || !validKey(rejStr) {
+			return errors.New("task: invalid delivery rejection")
 		}
 	}
 	return nil

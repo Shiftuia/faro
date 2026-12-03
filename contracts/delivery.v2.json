@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/delivery.v2",
+  "title": "Stage result: deliver",
+  "description": "The Deliverer port's typed answer, stored by the worker as a deliver run's result; produced by faro, never by an agent. Routing key: status. delivered carries ref and commit (the task outcome is ref@commit), rejection null; rejected carries a rejection key the adapter declares, ref and commit null, recovered false. A failed delivery is no result: the run ends with a failure class. Core reads target, status, ref, commit and rejection; detail is the adapter's own and core never reads it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["target", "status", "ref", "commit", "recovered", "rejection", "detail"],
+  "properties": {
+    "target": {"$ref": "common.v1.json#/$defs/deliver_target"},
+    "status": {"$ref": "#/$defs/status"},
+    "ref": {
+      "anyOf": [{"type": "string", "minLength": 1, "maxLength": 471}, {"type": "null"}],
+      "description": "Where the delivery landed, in the adapter's words (a note path, a branch ref); bounded to 471 characters so ref@sha always fits outcome.delivery_ref (512). Null when rejected."
+    },
+    "commit": {
+      "anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}],
+      "description": "The commit the delivery wrote or found; the same on every attempt of one delivery dir. Null when rejected."
+    },
+    "recovered": {"type": "boolean", "description": "true when an earlier attempt had already landed this delivery and nothing was written now; false when rejected."},
+    "rejection": {
+      "anyOf": [{"$ref": "common.v1.json#/$defs/key"}, {"type": "null"}],
+      "description": "One of the rejection keys the adapter declares through the port; null when delivered. Opens the failure gate as its context's delivery_rejection."
+    },
+    "detail": {
+      "anyOf": [{"type": "object"}, {"type": "null"}],
+      "description": "Adapter-owned facts about this delivery (a blob id, front matter problems); opaque to core."
+    }
+  },
+  "$defs": {
+    "status": {"enum": ["delivered", "rejected"]}
+  }
+}

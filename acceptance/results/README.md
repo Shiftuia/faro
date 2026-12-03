@@ -21,7 +21,7 @@
 - `graph.New(decl, []graph.Result)` and `(*graph.Graph).Result(stage)
   (graph.Result, bool)`, where `graph.Result` is `{ID contract.OutputContract,
   SHA256 contract.SHA256, Schema string, Wire string, RoutingKeys
-  []contract.StageOutcome, Question bool}`. `delivery.v1` stays built in.
+  []contract.StageOutcome, Question bool}`. `delivery.v2` stays built in.
 - `engine.WorkTypeBody.Schemas []*resultschema.Schema` is registered by
   `ApplyConfig`.
 - `job.Spec.Agent.Result` (`contract.AgentSpecResult{ID, SHA256, Schema,

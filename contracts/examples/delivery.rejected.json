@@ -1,0 +1,13 @@
+{
+  "schema": "faro/delivery.v2",
+  "valid": true,
+  "instance": {
+    "target": "local-branch",
+    "status": "rejected",
+    "ref": null,
+    "commit": null,
+    "recovered": false,
+    "rejection": "branch_exists",
+    "detail": null
+  }
+}

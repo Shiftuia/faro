@@ -368,7 +368,7 @@ func (o *oracle) checkRunFields(r contract.StageRunRecord) {
 	if r.Result != nil {
 		if r.ResultSchema == nil {
 			o.errorf("run %s#%d stored a result without its schema", r.Stage, r.Attempt)
-		} else if *r.ResultSchema == contract.OutputContractFaroDeliveryV1 {
+		} else if *r.ResultSchema == contract.OutputContractFaroDeliveryV2 {
 			if err := validate(string(*r.ResultSchema), *r.Result); err != nil {
 				o.errorf("run %s#%d: stored result violates %s: %v", r.Stage, r.Attempt, *r.ResultSchema, err)
 			}

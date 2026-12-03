@@ -133,7 +133,7 @@ func TestConfiguredBrokerRunsLifecycle(t *testing.T) {
 				end.ID = contract.UUID(id(555))
 				end.TaskID, end.StageRunID, end.CausationID = &task, &delivery, &deliveryCmd
 				end.Ts = contract.Timestamp(clock().Format(time.RFC3339Nano))
-				end.Payload["result"] = object{"schema": "faro/delivery.v1", "body": example[object](t, "delivery.vault"), "routing_key": "delivered", "tree_sha": nil}
+				end.Payload["result"] = object{"schema": "faro/delivery.v2", "body": example[object](t, "delivery.delivered"), "routing_key": "delivered", "tree_sha": nil}
 				end.Payload["invocations"], end.Payload["transcript"], end.Payload["running_s"] = []object{}, nil, 0
 				must(t, e.Submit(t.Context(), end))
 				await("delivery capacity release", func() bool { return capacity(t, f, delivery) == "ended" })

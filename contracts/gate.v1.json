@@ -80,7 +80,7 @@
         "failure_class": {"$ref": "common.v1.json#/$defs/failure_class"},
         "failure_signature": {"$ref": "common.v1.json#/$defs/sha256"},
         "stage_run_id": {"$ref": "common.v1.json#/$defs/uuid"},
-        "delivery_rejection": {"$ref": "delivery.v1.json#/$defs/rejection"}
+        "delivery_rejection": {"$ref": "common.v1.json#/$defs/key", "description": "The rejection key a Deliverer declared and reported (delivery.v2 rejection); core keeps no list of them."}
       },
       "description": "Typed facts that opened the gate; the question is display only."
     },

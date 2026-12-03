@@ -494,6 +494,7 @@
         "source_stage_run_id",
         "result",
         "delivery_dir",
+        "task_id",
         "task_seq",
         "title",
         "created"
@@ -543,6 +544,10 @@
           "$ref": "common.v1.json#/$defs/abs_path",
           "description": "<run_root>/deliveries/<32 hex of task id>: one dir per logical delivery, shared by every deliver stage run of the task. Holds the adapter's intent; the first resolved place in it is reused by every later attempt. GC removes it only once the task is terminal."
         },
+        "task_id": {
+          "$ref": "common.v1.json#/$defs/task_id",
+          "description": "The task this delivery belongs to: unique across databases, so a place an adapter names from it (a branch carrying the id's tail) cannot collide after a wipe."
+        },
         "task_seq": {
           "$ref": "common.v1.json#/$defs/seq"
         },
@@ -556,7 +561,7 @@
           "description": "= task created_at (ts of task.submitted): the same on every attempt."
         }
       },
-      "description": "Inputs only; core computes no place. The Deliverer named by target resolves where the result goes, records it under delivery_dir before it writes, and reports it as delivery.v1 ref."
+      "description": "Inputs only; core computes no place. The Deliverer named by target resolves where the result goes, records it under delivery_dir before it writes, and reports it as the delivery.v2 ref."
     }
   }
 }

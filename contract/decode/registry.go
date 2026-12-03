@@ -33,17 +33,17 @@ func makeBoundedDecoder[T any](schemaKey string) boundedDecoder {
 
 var staticDecoders = map[string]boundedDecoder{
 	// Root object schemas (12)
-	"faro/command.v1":         makeBoundedDecoder[contract.CommandRecord]("faro/command.v1"),
-	"faro/config.v1":          makeBoundedDecoder[contract.Config]("faro/config.v1"),
-	"faro/delivery.v1":        makeBoundedDecoder[contract.DeliveryResult]("faro/delivery.v1"),
-	"faro/event.v1":           makeBoundedDecoder[contract.EventRecord]("faro/event.v1"),
-	"faro/gate.v1":            makeBoundedDecoder[contract.GateRecord]("faro/gate.v1"),
-	"faro/job.v1":             makeBoundedDecoder[contract.Job]("faro/job.v1"),
-	"faro/repo-contract.v1":   makeBoundedDecoder[contract.RepoContract]("faro/repo-contract.v1"),
-	"faro/run-manifest.v1":    makeBoundedDecoder[contract.RunManifest]("faro/run-manifest.v1"),
-	"faro/stage-run.v1":       makeBoundedDecoder[contract.StageRunRecord]("faro/stage-run.v1"),
-	"faro/task-spec.v1":       makeBoundedDecoder[contract.TaskSpec]("faro/task-spec.v1"),
-	"faro/work-type.v2":       makeBoundedDecoder[contract.WorkType]("faro/work-type.v2"),
+	"faro/command.v1":       makeBoundedDecoder[contract.CommandRecord]("faro/command.v1"),
+	"faro/config.v1":        makeBoundedDecoder[contract.Config]("faro/config.v1"),
+	"faro/delivery.v2":      makeBoundedDecoder[contract.DeliveryResult]("faro/delivery.v2"),
+	"faro/event.v1":         makeBoundedDecoder[contract.EventRecord]("faro/event.v1"),
+	"faro/gate.v1":          makeBoundedDecoder[contract.GateRecord]("faro/gate.v1"),
+	"faro/job.v1":           makeBoundedDecoder[contract.Job]("faro/job.v1"),
+	"faro/repo-contract.v1": makeBoundedDecoder[contract.RepoContract]("faro/repo-contract.v1"),
+	"faro/run-manifest.v1":  makeBoundedDecoder[contract.RunManifest]("faro/run-manifest.v1"),
+	"faro/stage-run.v1":     makeBoundedDecoder[contract.StageRunRecord]("faro/stage-run.v1"),
+	"faro/task-spec.v1":     makeBoundedDecoder[contract.TaskSpec]("faro/task-spec.v1"),
+	"faro/work-type.v2":     makeBoundedDecoder[contract.WorkType]("faro/work-type.v2"),
 
 	// api-read.v1 $defs (7)
 	"faro/api-read.v1#/$defs/events_page":         makeBoundedDecoder[contract.EventsPage]("faro/api-read.v1#/$defs/events_page"),

@@ -68,6 +68,7 @@
           }
         },
         "delivery_dir": "/home/shiftuia/faro-runs/deliveries/0193a1b2c3d47e5f8a9b000000000001",
+        "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
         "task_seq": 42,
         "title": "How does hostres reclaim leases after a restart?",
         "created": "2026-11-26T10:00:00Z"

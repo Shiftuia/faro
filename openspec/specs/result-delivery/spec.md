@@ -6,11 +6,11 @@ How a deliver stage puts the latest succeeded result at its target through the D
 ## Requirements
 
 ### Requirement: The Deliverer takes a deliver job (FR-65)
-`worker.Exec` SHALL hand a deliver job to the Deliverer its stage's `deliver.target` names in the payload registry, never to an agent runner; the run SHALL hold its declared repo lease with a `dir` workspace, and its job SHALL carry its stage input (the newest succeeded result of an `input_from` stage) verbatim, which the Deliverer decodes with its own types, and the repo's declared remote.
+`worker.Exec` SHALL hand a deliver job to the Deliverer its stage's `deliver.target` names in the payload registry, never to an agent runner; the run SHALL hold its declared repo lease with a `dir` workspace, and its job SHALL carry its stage input (the newest succeeded result of an `input_from` stage) verbatim, which the Deliverer decodes with its own types, the repo's declared remote and the task's id, seq, title and creation time.
 
 #### Scenario: G-3f stored result (step8: TestResearchTaskEndsDeliveredThroughItsDeliverer; delivertest: TestMemoryPassesTheDelivererSuite)
 - **WHEN** a research task's execute run dir is already collected when `deliver` runs
-- **THEN** the deliver job carries the stored result, the task ends `done(delivered)` with `ref@commit` as its outcome, and the in-memory adapter passes the same suite
+- **THEN** the deliver job carries the stored result and the task's id, the task ends `done(delivered)` with `ref@commit` as its outcome, and the in-memory adapter passes the same suite
 
 ### Requirement: Preflight mutates nothing remote
 Before any push the vault adapter SHALL read and validate `origin/main:faro-contract.toml` (invalid → `failed(protocol_error)`), validate the candidate `ref` (at most 471 characters so `path@sha` fits 512) and the agent text (invalid → `failed(invalid_output)`), and validate the front matter (invalid → `rejected(front_matter_invalid)`).
@@ -63,3 +63,46 @@ Before it opens its database, `faro serve` SHALL refuse to start when a deliver 
 #### Scenario: Startup check (faro: TestServeAdmitsExactlyTheRegistrysDeliverTargets, TestServeRefusesStageNeedsItsAdaptersReject; vault: TestVaultCheckStageAcceptsOnlyWhatItRenders)
 - **WHEN** a deliver stage names an unbuilt target, an unconfigured lease repo, vault params, or an input stage whose schema vault cannot render
 - **THEN** startup fails naming the work type, stage and the refused need; vault refuses each such check and accepts research's
+
+#### Scenario: Any Deliverer's input check (faro: TestServeRefusesADeliverStageWhoseInputItsDelivererCannotTake)
+- **WHEN** a branch-shaped Deliverer taking only a check verdict is fed research, then a check
+- **THEN** startup refuses the first naming the work type and stage, and admits the second
+
+### Requirement: The Deliverer answers with a typed result
+A Deliverer SHALL answer a delivery with exactly one of `delivered {ref, commit, recovered, detail}`, `rejected {reason, detail}` naming a reason it declares under the key rule (nothing written), or `failed {class}`; the worker SHALL store the first two as `faro/delivery.v2` with routing key `status`, and end any other answer (an undeclared reason, none or two set, a ref outside 1..471 characters, no 40-hex commit) `failed(protocol_error)`, storing nothing.
+
+#### Scenario: X-56 undeclared rejection (step8: TestUndeclaredRejectionEndsTheDeliveryProtocolError, TestResearchTaskEndsDeliveredThroughItsDeliverer)
+- **WHEN** a Deliverer rejects for a reason it does not declare; a delivery lands
+- **THEN** the run ends `failed(protocol_error)` with no result and the ladder opens a `failure` gate; the run stores `delivery.v2` with the adapter's detail whole
+
+### Requirement: Core routes a delivery by its envelope
+Of a `delivery.v2` result core SHALL read only the target (its stage's), `status` as the routing key, `ref` and `commit` on `delivered` (the outcome `ref@commit`) and, on `rejected`, a `rejection` under the key rule, which opens the `failure` gate with that key as `delivery_rejection` and the question `deliver rejected: <key>`; core SHALL keep no list of rejection values and never read `detail`.
+
+#### Scenario: X-55 any declared rejection (step3: TestCoreRoutesAnyRejectionKeyToAFailureGate; step8: TestDeclaredRejectionOpensAFailureGateNamingIt)
+- **WHEN** a delivery is rejected for a key no Faro code names, with any detail; for a reason with a space, none or over 64 bytes; naming another target
+- **THEN** one `failure` gate whose context and question name the key, the task `blocked`; each of the others ends `invalid_output`
+
+#### Scenario: Outcome reference (step3: TestDeliveryOutcomeReferenceUsesCharacterBound)
+- **WHEN** a delivered `ref` has 471 characters; 472; a `ref` or `commit` is null
+- **THEN** the outcome is the 512-character `ref@commit`; each of the others ends `invalid_output` with no outcome
+
+### Requirement: Deliverers are adapters behind one suite
+Every Deliverer SHALL pass the `worker/delivertest` suite: its declared rejections are distinct keys and it accepts its own source; a first delivery lands once; a replay of one delivery dir writes nothing and is `recovered`; an occupied place is a declared rejection writing nothing; an unreachable target fails `spawn_error` or `git_fetch_timeout` unwritten; a reply lost at the write is `failed(unreconciled)` and the retry recovers; races apply where others write the place.
+
+#### Scenario: One suite, any shape (vault: TestVaultPassesTheDelivererSuite; delivertest: TestMemoryPassesTheDelivererSuite, TestBranchShapedDelivererPassesTheDelivererSuite)
+- **WHEN** the vault, the in-memory notes branch and a branch-shaped fake (one create-only `refs/heads/faro/<seq>-<task id tail>` per task, rejection `branch_exists`, no races) run the suite
+- **THEN** each passes, so a local-branch or forge Deliverer is one more adapter behind the port, not a change to it
+
+### Requirement: The vault declares its rejections
+The vault adapter SHALL declare exactly `front_matter_invalid`, `path_exists`, `push_refused` and `push_raced`, put the note's blob in a delivered `detail` and the front matter problems in a `front_matter_invalid` one, and keep its notes, commits, outcomes and gate questions as under `delivery.v1`.
+
+#### Scenario: Same vault behaviour (vault: TestVaultDeclaresItsFormerRejections, TestNoteNameAndFrontMatter, TestPilotResultRendersTheGoldenNote)
+- **WHEN** the vault's rejections are listed; a front matter key is missing or a status unknown; the pilot's result is delivered
+- **THEN** the four keys; `rejected(front_matter_invalid)` naming each field in `detail`, nothing written; the golden note, its blob in `detail`
+
+### Requirement: delivery.v1 history stays readable
+A stored `faro/delivery.v1` result and a gate whose `delivery_rejection` holds one of its values SHALL stay valid history that core loads and answers like any other, a retry creating the next deliver attempt; no build SHALL write `delivery.v1`, and `delivery.v2` SHALL be registered as reference rows with no DDL change.
+
+#### Scenario: X-57 a pre-v2 database (step3: TestStoredDeliveryV1HistoryStaysValid)
+- **WHEN** a deliver run's stored result is `delivery.v1` `rejected(push_refused)` and its failure gate is answered `retry`
+- **THEN** the answer applies and deliver attempt 2 is created

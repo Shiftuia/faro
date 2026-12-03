@@ -144,12 +144,16 @@ type deliverFake struct {
 	memory *delivertest.Memory
 	mu     sync.Mutex
 	held   map[string]chan struct{}
-	// refuse, when set, is the next delivery's rejection, shaped as the vault
-	// adapter reports a server refusal: nothing written.
-	refuse contract.DeliveryRejection
+	// refuse, when set, is the next delivery's rejection reason, declared or
+	// not: nothing written.
+	refuse contract.Key
 }
 
-func (d *deliverFake) refuseNext(why contract.DeliveryRejection) {
+// fakeRejections are the reasons deliverFake declares beyond the in-memory
+// Deliverer's own: a server refusal, and one no Faro code has ever named.
+var fakeRejections = []contract.Key{"push_refused", "branch_exists"}
+
+func (d *deliverFake) refuseNext(why contract.Key) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.refuse = why
@@ -158,6 +162,10 @@ func (d *deliverFake) refuseNext(why contract.DeliveryRejection) {
 // CheckStage accepts every stage, as the in-memory Deliverer it wraps does.
 func (d *deliverFake) CheckStage(params contract.StageDeliverParams, sources []contract.OutputContract) error {
 	return d.memory.CheckStage(params, sources)
+}
+
+func (d *deliverFake) Rejections() []contract.Key {
+	return append(d.memory.Rejections(), fakeRejections...)
 }
 
 func (d *deliverFake) Deliver(ctx context.Context, req worker.DeliverRequest) (worker.DeliverOutcome, error) {
@@ -172,10 +180,8 @@ func (d *deliverFake) Deliver(ctx context.Context, req worker.DeliverRequest) (w
 		d.refuse = ""
 		d.mu.Unlock()
 		if why != "" {
-			return worker.DeliverOutcome{Result: &contract.DeliveryResult{
-				Target: req.Spec.Target, Status: contract.DeliveryStatusRejected, Rejection: &why,
-				FrontMatterErrors: []contract.DeliveryResultFrontMatterErrorsElem{},
-			}}, nil
+			return worker.DeliverOutcome{Rejected: &worker.Rejected{Reason: why,
+				Detail: contract.DeliveryResultDetail{"said": "refused by the fake"}}}, nil
 		}
 		return d.memory.Deliver(ctx, req)
 	case <-ctx.Done():

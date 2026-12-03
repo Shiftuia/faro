@@ -132,11 +132,11 @@ func finishDelivery(t *testing.T, f *fixture, e *engine.Engine, b broker.Broker,
 		want(t, fake.Requests[run].Capacity, contract.JobCapacity{Key: "light", CPUTokens: 1, MemMiB: 512})
 		want(t, fake.Requests[run].RequestID, cmd)
 	}
-	body := example[object](t, "delivery.vault")
+	body := example[object](t, "delivery.delivered")
 	r := example[contract.EventRecord](t, "event.stage-run-ended-succeeded")
 	r.ID = contract.UUID(id(555))
 	r.TaskID, r.StageRunID, r.CausationID, r.Ts = &task, &run, &cmd, minute
-	r.Payload["result"] = object{"schema": "faro/delivery.v1", "body": body, "routing_key": "delivered", "tree_sha": nil}
+	r.Payload["result"] = object{"schema": "faro/delivery.v2", "body": body, "routing_key": "delivered", "tree_sha": nil}
 	r.Payload["invocations"], r.Payload["transcript"], r.Payload["running_s"] = []object{}, nil, 0
 	must(t, e.Submit(t.Context(), r))
 	must(t, e.ReconcileCapacity(t.Context()))

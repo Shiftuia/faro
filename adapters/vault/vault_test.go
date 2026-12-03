@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -33,9 +34,10 @@ func TestVaultPassesTheDelivererSuite(t *testing.T) {
 }
 
 // Note names follow the zero-regex slug of the vault lane, and front matter is
-// checked against the vault contract before anything is pushed.
+// checked against the vault contract before anything is pushed: a problem is
+// the declared rejection front_matter_invalid, naming each field in its detail.
 func TestNoteNameAndFrontMatter(t *testing.T) {
-	type problems = []contract.DeliveryResultFrontMatterErrorsElem
+	type problems = []any
 	for _, tt := range []struct {
 		title, declaration, ref, line string
 		problems                      problems
@@ -47,28 +49,48 @@ func TestNoteNameAndFrontMatter(t *testing.T) {
 		{title: `Say "hi" \ bye`, ref: "say-hi-bye", line: `title: "Say \"hi\" \\ bye"`},
 		{title: "One\n---\nevil: x\tend", ref: "one-evil-x-end", line: `title: "One\n---\nevil: x\tend"`},
 		{title: "Missing key", declaration: strings.Replace(declaration, `"source"]`, `"source", "direction"]`, 1),
-			problems: problems{{Field: "direction", Problem: contract.DeliveryResultFrontMatterErrorsElemProblemMissing}}},
+			problems: problems{map[string]any{"field": "direction", "problem": "missing"}}},
 		{title: "Unknown status", declaration: strings.Replace(declaration, `["draft", "reviewed"]`, `["reviewed"]`, 1),
-			problems: problems{{Field: "status", Problem: contract.DeliveryResultFrontMatterErrorsElemProblemInvalidValue}}},
+			problems: problems{map[string]any{"field": "status", "problem": "invalid_value"}}},
 	} {
 		t.Run(tt.title, func(t *testing.T) {
 			a, h := newHarness(t, cmp.Or(tt.declaration, declaration))
 			req := delivertest.Request(t, h, 7, tt.title)
 			if tt.problems != nil {
-				r := delivertest.Deliver(t, a, req).Result
-				if r == nil || r.Rejection == nil || *r.Rejection != contract.DeliveryRejectionFrontMatterInvalid ||
-					!reflect.DeepEqual(r.FrontMatterErrors, tt.problems) || h.Writes() != 0 {
-					t.Fatalf("got %+v after %d writes, want rejected(front_matter_invalid) with %+v", r, h.Writes(), tt.problems)
+				r := delivertest.Rejected(t, a, req, "front_matter_invalid")
+				if got := roundTrip(t, r.Detail)["front_matter_errors"]; !reflect.DeepEqual(got, tt.problems) || h.Writes() != 0 {
+					t.Fatalf("detail %v after %d writes, want front_matter_errors %v and nothing written", r.Detail, h.Writes(), tt.problems)
 				}
 				return
 			}
 			ref := "inbox/2026-12-02-" + tt.ref + "-7.md"
 			got := delivertest.Delivered(t, a, req, false)
-			if note := h.out(h.store(), "cat-file", "blob", "main:"+ref); *got.Ref != ref || !bytes.Contains(note, []byte("\n"+tt.line+"\n")) {
-				t.Fatalf("ref %s, want %s with the line %q:\n%s", *got.Ref, ref, tt.line, note)
+			if note := h.out(h.store(), "cat-file", "blob", "main:"+ref); got.Ref != ref || !bytes.Contains(note, []byte("\n"+tt.line+"\n")) {
+				t.Fatalf("ref %s, want %s with the line %q:\n%s", got.Ref, ref, tt.line, note)
 			}
 		})
 	}
+}
+
+// The vault declares exactly the rejections it reported under delivery.v1, so a failure gate names the same
+// cause as before.
+func TestVaultDeclaresItsFormerRejections(t *testing.T) {
+	got := slices.Sorted(slices.Values(New(Settings{}).Rejections()))
+	want := []contract.Key{"front_matter_invalid", "path_exists", "push_raced", "push_refused"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Rejections() = %v, want %v", got, want)
+	}
+}
+
+// roundTrip is detail as the worker stores it: encoded, then decoded as plain JSON.
+func roundTrip(t *testing.T, detail contract.DeliveryResultDetail) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(detail)
+	var out map[string]any
+	if err := cmp.Or(err, json.Unmarshal(raw, &out)); err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 // The pilot's real execute result (task 01a23482, captured read-only from the
@@ -85,11 +107,12 @@ func TestPilotResultRendersTheGoldenNote(t *testing.T) {
 	const ref = "inbox/2026-12-02-how-does-a-hostres-lease-go-from-request-to-release-158.md"
 	golden, err := os.ReadFile("testdata/pilot-01a23482.note")
 	note := h.out(h.store(), "cat-file", "blob", "main:"+ref)
-	if err != nil || *got.Ref != ref || !bytes.Equal(note, golden) {
-		t.Fatalf("delivered %s (%v):\n%s\nwant %s:\n%s", *got.Ref, err, note, ref, golden)
+	if err != nil || got.Ref != ref || !bytes.Equal(note, golden) {
+		t.Fatalf("delivered %s (%v):\n%s\nwant %s:\n%s", got.Ref, err, note, ref, golden)
 	}
-	if abs, err := filepath.Abs("testdata/pilot-01a23482.note"); err != nil || h.git(h.store(), "hash-object", "--", abs) != string(*got.Blob) {
-		t.Fatalf("blob %s is not the golden note's (%v)", *got.Blob, err)
+	// The blob moved from delivery.v1's own member into the adapter's detail, unchanged.
+	if abs, err := filepath.Abs("testdata/pilot-01a23482.note"); err != nil || h.git(h.store(), "hash-object", "--", abs) != roundTrip(t, got.Detail)["blob"] {
+		t.Fatalf("detail %v does not name the golden note's blob (%v)", got.Detail, err)
 	}
 }
 
@@ -137,17 +160,19 @@ func (h *harness) Holds(ref string) bool {
 }
 
 // Occupy lands another note at req's place through a second adapter.
-func (h *harness) Occupy(t *testing.T, req worker.DeliverRequest) {
+func (h *harness) Occupy(t *testing.T, req worker.DeliverRequest) contract.Key {
 	other := req
 	other.Spec.DeliveryDir, other.Scratch = contract.AbsPath(t.TempDir()), t.TempDir()
 	other.Spec.Result.Body = maps.Clone(req.Spec.Result.Body)
 	other.Spec.Result.Body["document_md"] = "Another writer's note.\n"
 	delivertest.Delivered(t, New(Settings{}), other, false)
 	h.own++
+	return "path_exists"
 }
 
-func (h *harness) Advance(n int) { h.advance = n }
-func (h *harness) CutAtWrite()   { h.cutAtWrite = true }
+func (h *harness) Advance(n int)       { h.advance = n }
+func (h *harness) Raced() contract.Key { return "push_raced" }
+func (h *harness) CutAtWrite()         { h.cutAtWrite = true }
 
 func (h *harness) Cut(down bool) {
 	if down == h.down {

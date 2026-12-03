@@ -1,0 +1,7 @@
+{
+  "schema": "faro/delivery.v2",
+  "valid": false,
+  "why": "a failed delivery is no result: the run ends with a failure class and stores none",
+  "base": "delivery.rejected.json",
+  "patch": {"status": "failed"}
+}

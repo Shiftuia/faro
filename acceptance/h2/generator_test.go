@@ -22,7 +22,7 @@ func checkGateGenerator(t *testing.T) {
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build contractgen: %v\n%s", err, output)
 	}
-	paths, err := filepath.Glob("../../contracts/*.v1.json")
+	paths, err := filepath.Glob("../../contracts/*.v?.json")
 	if err != nil {
 		t.Fatal(err)
 	}

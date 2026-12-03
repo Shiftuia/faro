@@ -1,14 +1,13 @@
 {
-  "schema": "faro/delivery.v1",
+  "schema": "faro/delivery.v2",
   "valid": true,
   "instance": {
     "target": "vault",
     "status": "delivered",
     "ref": "notes/2026-11-26-how-does-hostres-reclaim-42.md",
     "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "blob": "cccccccccccccccccccccccccccccccccccccccc",
     "recovered": false,
     "rejection": null,
-    "front_matter_errors": []
+    "detail": {"blob": "cccccccccccccccccccccccccccccccccccccccc"}
   }
 }

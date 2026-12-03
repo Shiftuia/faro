@@ -128,12 +128,12 @@ func researchBody(blocked bool) map[string]any {
 	return body
 }
 
-func deliveryBody(rejection contract.DeliveryRejection) map[string]any {
+// deliveryBody is a delivery.v2 body from the shipped vault target: delivered, or rejected for the given key.
+func deliveryBody(rejection contract.Key) map[string]any {
 	body := map[string]any{"target": "vault", "status": "delivered", "ref": "notes/2026-11-26-how-does-hostres-reclaim-42.md",
-		"commit": strings.Repeat("a", 40), "blob": strings.Repeat("c", 40), "recovered": false, "rejection": nil,
-		"front_matter_errors": []any{}}
+		"commit": strings.Repeat("a", 40), "recovered": false, "rejection": nil, "detail": map[string]any{"blob": strings.Repeat("c", 40)}}
 	if rejection != "" {
-		body["status"], body["ref"], body["commit"], body["blob"] = "rejected", nil, nil, nil
+		body["status"], body["ref"], body["commit"], body["detail"] = "rejected", nil, nil, nil
 		body["rejection"] = string(rejection)
 	}
 	return body
@@ -148,9 +148,9 @@ func (w *world) endedOK(run contract.UUID, key contract.StageOutcome) task.Input
 		res.Schema = shipped.ResearchSchema
 		res.Body = researchBody(key == contract.StageOutcomeBlocked)
 	case contract.StageOutcomeDelivered:
-		res.Schema, res.Body = contract.OutputContractFaroDeliveryV1, deliveryBody("")
+		res.Schema, res.Body = contract.OutputContractFaroDeliveryV2, deliveryBody("")
 	case contract.StageOutcomeRejected:
-		res.Schema, res.Body = contract.OutputContractFaroDeliveryV1, deliveryBody(contract.DeliveryRejectionPathExists)
+		res.Schema, res.Body = contract.OutputContractFaroDeliveryV2, deliveryBody("path_exists")
 	case contract.StageOutcomePassed, contract.StageOutcomeFailed:
 		w.t.Fatalf("no research stage routes %s", key)
 	}

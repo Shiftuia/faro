@@ -193,7 +193,7 @@ func TestLoaderRejects(t *testing.T) {
 		},
 		"producible outcome without an edge": func(d map[string]any) { d["edges"] = edges(d)[:1] },
 		"contract not allowed for the kind": func(d map[string]any) {
-			agentOf(d)["result_schema"] = "faro/delivery.v1"
+			agentOf(d)["result_schema"] = "faro/delivery.v2"
 		},
 		"sub-object of another kind": func(d map[string]any) {
 			stageAt(d, 0)["deliver"] = map[string]any{"target": "vault", "params": map[string]any{}}

@@ -1086,6 +1086,7 @@ func buildDeliverSpec(s State, target, repoID contract.Key, inputFrom []contract
 			Body:       contract.DeliverSpecResultBody(cloneMap(map[string]any(*srcRun.Result))),
 		},
 		DeliveryDir: joinAbsPath(env.Config.Server.RunRoot, "deliveries/"+hex32(s.Task.Record.ID)),
+		TaskID:      s.Task.Record.ID,
 		TaskSeq:     s.Task.Record.Seq,
 		Title:       s.Task.Record.Spec.Title,
 		Created:     formatUTC(createdTS),

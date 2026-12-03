@@ -25,7 +25,7 @@ func TestPersistableResultBodies(t *testing.T) {
 		{"unknown delivery target", func(b map[string]any) { b["target"] = "future" }, contract.StageOutcomeDelivered},
 		{"bad commit", func(b map[string]any) { b["commit"] = "a" }, contract.StageOutcomeDelivered},
 		{"null delivery rejection", func(b map[string]any) { b["rejection"] = nil }, contract.StageOutcomeRejected},
-		{"unknown delivery rejection", func(b map[string]any) { b["rejection"] = "future" }, contract.StageOutcomeRejected},
+		{"delivery rejection that is no key", func(b map[string]any) { b["rejection"] = "path exists" }, contract.StageOutcomeRejected},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld(t)
@@ -227,18 +227,16 @@ func TestDeliveryOutcomeReferenceUsesCharacterBound(t *testing.T) {
 	}{
 		{"within bound", one + "/" + two, commit, ptr(one + "/" + two + "@" + commit)},
 		{"exact bound", maxPath, commit, ptr(maxPath + "@" + commit)},
-		{"null path", nil, commit, nil},
-		{"null commit", one, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld(t)
 			_, run := w.toDeliverRunning()
 			body := deliveryBody("")
 			body["ref"], body["commit"] = tc.ref, tc.commit
-			if err := validate("faro/delivery.v1", body); err != nil {
+			if err := validate("faro/delivery.v2", body); err != nil {
 				t.Fatalf("delivery fixture: %v", err)
 			}
-			res := w.accept(w.endedWith(run, contract.OutputContractFaroDeliveryV1, contract.StageOutcomeDelivered, body))
+			res := w.accept(w.endedWith(run, contract.OutputContractFaroDeliveryV2, contract.StageOutcomeDelivered, body))
 			w.mustTask(contract.TaskStateDone)
 			want := &contract.Outcome{Code: contract.OutcomeCodeDelivered, DeliveryRef: tc.want}
 			changes := derivedOf[contract.EventPayloadTaskStateChanged](res.out)
@@ -248,22 +246,22 @@ func TestDeliveryOutcomeReferenceUsesCharacterBound(t *testing.T) {
 			}
 		})
 	}
+	// delivery.v2 delivered always names its place: a missing ref or commit no longer ends done with a null outcome.
 	for _, tc := range []struct {
-		name   string
-		commit any
+		name        string
+		ref, commit any
 	}{
-		{"over bound", commit},
-		{"over bound with null commit", nil},
+		{"over bound", maxPath + "z", commit},
+		{"over bound with null commit", maxPath + "z", nil},
+		{"null path", nil, commit},
+		{"null commit", one, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld(t)
 			_, run := w.toDeliverRunning()
 			body := deliveryBody("")
-			body["ref"], body["commit"] = maxPath+"z", tc.commit
-			if err := validate("faro/delivery.v1", body); err == nil {
-				t.Error("delivery.v1 accepted a 472-character path")
-			}
-			in := w.endedWith(run, contract.OutputContractFaroDeliveryV1, contract.StageOutcomeDelivered, body)
+			body["ref"], body["commit"] = tc.ref, tc.commit
+			in := w.endedWith(run, contract.OutputContractFaroDeliveryV2, contract.StageOutcomeDelivered, body)
 			expectValidEnvelope(t, in)
 			res := w.accept(in)
 			mustInvalidOutputPath(t, w, res, run)

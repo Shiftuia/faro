@@ -175,8 +175,9 @@ func ResultFits(g *graph.Graph, stage contract.Key, res contract.EventPayloadSta
 
 // validateSucceededResult is the envelope check (X-3): the stage's schema id, an edge for the
 // routing key, a body status equal to it and, exactly on a decision edge, a valid envelope
-// question. It reads nothing else of an agent's body; delivery.v1 is faro's own and is checked in
-// full, as before.
+// question. It reads nothing else of an agent's body; a fresh deliver result is always
+// delivery.v2 and is checked in full, as before (a stored delivery.v1 result stays valid history
+// under validateStageRunRecord, X-57).
 func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.EventPayloadStageRunEndedResult, env Env) bool {
 	switch stageDef.Kind {
 	case contract.StageKindExecute:
@@ -184,7 +185,7 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 			return false
 		}
 	case contract.StageKindDeliver:
-		if res.Schema != contract.OutputContractFaroDeliveryV1 {
+		if res.Schema != contract.OutputContractFaroDeliveryV2 {
 			return false
 		}
 	case contract.StageKindCheck:
@@ -215,7 +216,7 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 			switch *to.Gate {
 			case contract.GateKindFailure:
 				rejStr, ok := res.Body["rejection"].(string)
-				return ok && validDeliveryRejection(contract.DeliveryRejection(rejStr))
+				return ok && validKey(rejStr)
 			case contract.GateKindDecision:
 				return false
 			default:
@@ -383,7 +384,7 @@ func followSuccessEdge(
 }
 
 func deliveryRefFromResult(res contract.EventPayloadStageRunEndedResult) (*string, error) {
-	if res.Schema != contract.OutputContractFaroDeliveryV1 {
+	if res.Schema != contract.OutputContractFaroDeliveryV2 {
 		return nil, nil
 	}
 	ref, ok1 := res.Body["ref"].(string)
@@ -414,8 +415,8 @@ func openGateFromResult(
 		return openDecisionGate(s, in, inTS, runID, res.Body, env, ids, closeRun)
 	case contract.GateKindFailure:
 		rejStr, _ := res.Body["rejection"].(string)
-		rej := contract.DeliveryRejection(rejStr)
-		if !validDeliveryRejection(rej) {
+		rej := contract.Key(rejStr)
+		if !validKey(rejStr) {
 			return Output{}, errors.New("task: invalid delivery rejection " + rejStr)
 		}
 		ctx := contract.Context{

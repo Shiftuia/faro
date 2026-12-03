@@ -597,33 +597,4 @@ func TestStep3kRulesUnit(t *testing.T) {
 			}
 		}
 	})
-
-	t.Run("delivery.v1 path bound is 471 runes so path@sha fits 512", func(t *testing.T) {
-		sha40 := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-		okBody := map[string]any{
-			"target":              "vault",
-			"status":              "delivered",
-			"ref":                 strings.Repeat("д", 471),
-			"commit":              sha40,
-			"blob":                sha40,
-			"recovered":           false,
-			"rejection":           nil,
-			"front_matter_errors": []any{},
-		}
-		if err := validateDeliveryResultBody(okBody); err != nil {
-			t.Fatalf("471-rune delivery ref rejected: %v", err)
-		}
-		gotRef, err := deliveryRefFromResult(contract.EventPayloadStageRunEndedResult{
-			Schema: contract.OutputContractFaroDeliveryV1,
-			Body:   okBody,
-		})
-		if err != nil || gotRef == nil || len([]rune(*gotRef)) != 512 {
-			t.Fatalf("deliveryRefFromResult(471) = (%v, %v), want 512-rune ref", gotRef, err)
-		}
-		badBody := cloneMap(okBody)
-		badBody["ref"] = strings.Repeat("д", 472)
-		if err := validateDeliveryResultBody(badBody); err == nil {
-			t.Error("472-rune delivery ref accepted")
-		}
-	})
 }

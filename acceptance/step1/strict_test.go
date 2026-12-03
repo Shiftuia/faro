@@ -24,6 +24,8 @@ const unknownMember = "x_unknown_acceptance"
 // These example objects contain a typed result whose schema is named by the
 // enclosing record. The transport envelope treats the body as data.
 var openObjects = map[string]string{
+	"examples/delivery.delivered.json":              "/detail",
+	"examples/delivery.recovered.json":              "/detail",
 	"examples/event.stage-run-ended-succeeded.json": "/payload/result/body",
 	"examples/job.deliver-vault.json":               "/spec/deliver/result/body",
 	"examples/run-manifest.research.json":           "/stage_run/result",
@@ -171,7 +173,7 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"config.example.json", "/clients/0/may/0"},
 	{"config.example.json", "/observability/log_level"},
 	{"config.example.json", "/roles/research/permission_ceiling/0"},
-	{"delivery.vault.json", "/status"},
+	{"delivery.delivered.json", "/status"},
 	{"event.command-finished-gc.json", "/causation_kind"},
 	{"event.command-finished-gc.json", "/payload/kind"},
 	{"event.command-finished-gc.json", "/payload/result/kind"},

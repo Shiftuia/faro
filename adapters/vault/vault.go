@@ -121,7 +121,7 @@ func (a *Adapter) Deliver(ctx context.Context, req worker.DeliverRequest) (worke
 
 	note, problems := renderNote(research, spec, *declared.Vault)
 	if len(problems) > 0 {
-		return rejectedOutcome(spec.Target, contract.DeliveryRejectionFrontMatterInvalid, problems), nil
+		return rejectedOutcome(RejectionFrontMatterInvalid, problems), nil
 	}
 
 	blob, err := a.hashObject(ctx, clone, req.Scratch, note)
@@ -139,9 +139,9 @@ func (a *Adapter) Deliver(ctx context.Context, req worker.DeliverRequest) (worke
 		}
 		switch {
 		case landed:
-			return deliveredOutcome(spec.Target, path, blob, in.Commit, true), nil
+			return deliveredOutcome(path, blob, in.Commit, true), nil
 		case occupiedOther:
-			return rejectedOutcome(spec.Target, contract.DeliveryRejectionPathExists, nil), nil
+			return rejectedOutcome(RejectionPathExists, nil), nil
 		}
 		// Written to intent.json but never confirmed pushed: push it now.
 		return a.resolve(ctx, req, clone, spec, mainBranch, scratchRef, dir, path, blob, in.Commit)
@@ -152,7 +152,7 @@ func (a *Adapter) Deliver(ctx context.Context, req worker.DeliverRequest) (worke
 		return worker.DeliverOutcome{}, err
 	}
 	if existing != "" && existing != blob {
-		return rejectedOutcome(spec.Target, contract.DeliveryRejectionPathExists, nil), nil
+		return rejectedOutcome(RejectionPathExists, nil), nil
 	}
 
 	commit, err := a.buildCommit(ctx, clone, req.Scratch, tip, path, blob)
@@ -186,7 +186,7 @@ func (a *Adapter) resolve(
 			return worker.DeliverOutcome{}, err
 		}
 		if pushed {
-			return deliveredOutcome(spec.Target, path, blob, commit, false), nil
+			return deliveredOutcome(path, blob, commit, false), nil
 		}
 		switch {
 		case strings.Contains(out, "[rejected]") && strings.Contains(out, "non-fast-forward"):
@@ -209,7 +209,7 @@ func (a *Adapter) resolve(
 			}
 			commit = newCommit
 		case strings.Contains(out, "[remote rejected]"):
-			return rejectedOutcome(spec.Target, contract.DeliveryRejectionPushRefused, nil), nil
+			return rejectedOutcome(RejectionPushRefused, nil), nil
 		default:
 			newTip, _, ferr := a.fetch(ctx, clone, spec.Remote, mainBranch, scratchRef)
 			if ferr != nil {
@@ -224,9 +224,9 @@ func (a *Adapter) resolve(
 			}
 			switch {
 			case landed:
-				return deliveredOutcome(spec.Target, path, blob, commit, true), nil
+				return deliveredOutcome(path, blob, commit, true), nil
 			case occupiedOther:
-				return rejectedOutcome(spec.Target, contract.DeliveryRejectionPathExists, nil), nil
+				return rejectedOutcome(RejectionPathExists, nil), nil
 			}
 			newCommit, err := a.buildCommit(ctx, clone, req.Scratch, newTip, path, blob)
 			if err != nil {
@@ -241,7 +241,7 @@ func (a *Adapter) resolve(
 			commit = newCommit
 		}
 	}
-	return rejectedOutcome(spec.Target, contract.DeliveryRejectionPushRaced, nil), nil
+	return rejectedOutcome(RejectionPushRaced, nil), nil
 }
 
 // reconciled checks a tip against a built delivery: landed when commit is an
@@ -509,25 +509,35 @@ func writeIntent(dir string, in intent) error {
 	return errors.Join(syncErr, f.Close())
 }
 
-func deliveredOutcome(target contract.Key, path, blob, commit string, recovered bool) worker.DeliverOutcome {
-	b, c := contract.GitSHA(blob), contract.GitSHA(commit)
-	return worker.DeliverOutcome{Result: &contract.DeliveryResult{
-		Target: target, Status: contract.DeliveryStatusDelivered, Ref: &path, Blob: &b, Commit: &c,
-		Recovered: recovered, FrontMatterErrors: []contract.DeliveryResultFrontMatterErrorsElem{},
+// The vault's declared rejections: the same four it reported under delivery.v1, so a
+// failure gate still names the same cause.
+const (
+	RejectionFrontMatterInvalid contract.Key = "front_matter_invalid"
+	RejectionPathExists         contract.Key = "path_exists"
+	RejectionPushRaced          contract.Key = "push_raced"
+	RejectionPushRefused        contract.Key = "push_refused"
+)
+
+// Rejections declares every reason a vault delivery may be rejected for.
+func (a *Adapter) Rejections() []contract.Key {
+	return []contract.Key{RejectionFrontMatterInvalid, RejectionPathExists, RejectionPushRaced, RejectionPushRefused}
+}
+
+func deliveredOutcome(path, blob, commit string, recovered bool) worker.DeliverOutcome {
+	return worker.DeliverOutcome{Delivered: &worker.Delivered{
+		Ref: path, Commit: contract.GitSHA(commit), Recovered: recovered,
+		Detail: contract.DeliveryResultDetail{"blob": blob},
 	}}
 }
 
-func rejectedOutcome(
-	target contract.Key,
-	why contract.DeliveryRejection,
-	problems []contract.DeliveryResultFrontMatterErrorsElem,
-) worker.DeliverOutcome {
-	if problems == nil {
-		problems = []contract.DeliveryResultFrontMatterErrorsElem{}
+// rejectedOutcome reports why, with problems (front matter's own fields and problems) as detail
+// when non-nil, and no detail otherwise.
+func rejectedOutcome(why contract.Key, problems []map[string]any) worker.DeliverOutcome {
+	var detail contract.DeliveryResultDetail
+	if problems != nil {
+		detail = contract.DeliveryResultDetail{"front_matter_errors": problems}
 	}
-	return worker.DeliverOutcome{Result: &contract.DeliveryResult{
-		Target: target, Status: contract.DeliveryStatusRejected, Rejection: &why, FrontMatterErrors: problems,
-	}}
+	return worker.DeliverOutcome{Rejected: &worker.Rejected{Reason: why, Detail: detail}}
 }
 
 func failedOutcome(class contract.FailureClass) worker.DeliverOutcome {

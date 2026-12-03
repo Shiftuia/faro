@@ -30,6 +30,7 @@ func TestResearchTaskEndsDeliveredThroughItsDeliverer(t *testing.T) {
 		want(t, spec.RepoID, contract.Key("second-brain"))
 		want(t, spec.Remote, b.cfg.Repos[1].Remote)
 		want(t, spec.SourceStageRunID, j.StageRunID)
+		want(t, spec.TaskID, task)
 		want(t, spec.Result.Schema, shipped.ResearchSchema)
 		equalJSON(t, encode(t, spec.Result.Body),
 			[]byte(scalar[string](t, b.peer, "SELECT result_json FROM stage_runs WHERE id=?", j.StageRunID)))
@@ -40,6 +41,10 @@ func TestResearchTaskEndsDeliveredThroughItsDeliverer(t *testing.T) {
 
 		want(t, b.process.count(), 1)
 		want(t, b.deliverer.memory.Writes(), 1)
+		// The port's typed answer is stored as delivery.v2: the adapter's detail kept whole, no rejection.
+		want(t, scalar[string](t, b.peer, `SELECT result_schema || ' ' || routing_key || ' ' || json_extract(result_json,'$.target') || ' ' ||
+json_extract(result_json,'$.recovered') || ' ' || json_type(result_json,'$.rejection') || ' ' || length(json_extract(result_json,'$.detail.blob'))
+FROM stage_runs WHERE id=?`, d.StageRunID), "faro/delivery.v2 delivered vault 0 null 40")
 		ref := scalar[string](t, b.peer, "SELECT json_extract(result_json,'$.ref') || '@' || json_extract(result_json,'$.commit') FROM stage_runs WHERE id=?", d.StageRunID)
 		want(t, scalar[string](t, b.peer, "SELECT state || ':' || outcome_code FROM tasks WHERE id=?", task), "done:delivered")
 		want(t, scalar[string](t, b.peer, "SELECT json_extract(outcome_json,'$.delivery_ref') FROM tasks WHERE id=?", task), ref)

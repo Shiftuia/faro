@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
@@ -90,7 +91,7 @@ const containerCloseTimeout = 30 * time.Second
 
 // execDeliver hands a deliver job to the Deliverer its declaration names,
 // with the job's one repo and the run's own workspace, and writes what it
-// decided: result.json a delivery.v1 result with routing_key = status, or
+// decided: result.json a delivery.v2 result with routing_key = status, or
 // exit.json a typed failure. Neither file holds an invocation: no CLI
 // process ever runs for this job.
 func (w *Worker) execDeliver(ctx context.Context, job contract.Job) error {
@@ -113,25 +114,85 @@ func (w *Worker) execDeliver(ctx context.Context, job contract.Job) error {
 		out.Interrupted = true
 		return writeJSON(filepath.Join(runDir, exitFile), out)
 	}
-	if outcome.Result != nil {
-		raw, err := encode(outcome.Result)
-		if err != nil {
-			return err
-		}
-		var body contract.EventPayloadStageRunEndedResultBody
-		if err := parse(raw, &body); err != nil {
-			return err
-		}
+	switch body, ok := deliveryResultBody(spec.Target, deliverer.Rejections(), outcome); {
+	case !ok:
+		// An undeclared reason, an outcome with none or two parts set, or a malformed
+		// ref/commit: nothing a Deliverer may say, so nothing is stored (X-56).
+		out.Failure = failure(contract.FailureClassProtocolError, "deliver", nil)
+	case body != nil:
 		result := contract.EventPayloadStageRunEndedResult{
-			Schema: contract.OutputContractFaroDeliveryV1, RoutingKey: contract.StageOutcome(outcome.Result.Status), Body: body,
+			Schema: contract.OutputContractFaroDeliveryV2, RoutingKey: contract.StageOutcome(body["status"].(string)), Body: body,
 		}
 		if err := writeJSON(filepath.Join(runDir, resultFile), result); err != nil {
 			return err
 		}
-	} else {
+	default:
 		out.Failure = failure(outcome.Failure, "deliver", nil)
 	}
 	return writeJSON(filepath.Join(runDir, exitFile), out)
+}
+
+// deliverRefMaxRunes bounds a delivered ref so ref@sha always fits outcome.delivery_ref (512: path
+// + "@" + 40-char git_sha).
+const deliverRefMaxRunes = 512 - 1 - 40
+
+// deliveryResultBody turns outcome into a delivery.v2 result body for target, declared's the
+// Deliverer's own rejection keys. ok is false for a malformed outcome (X-56): none or two of
+// Delivered, Rejected and Failure set, an undeclared rejection, a ref outside 1..471 characters or
+// a commit that is no 40-hex SHA. A nil body with ok true is a plain Failure: the retry ladder
+// decides, and nothing is stored.
+func deliveryResultBody(
+	target contract.Key,
+	declared []contract.Key,
+	outcome DeliverOutcome,
+) (contract.EventPayloadStageRunEndedResultBody, bool) {
+	set := 0
+	for _, is := range [3]bool{outcome.Delivered != nil, outcome.Rejected != nil, outcome.Failure != ""} {
+		if is {
+			set++
+		}
+	}
+	if set != 1 {
+		return nil, false
+	}
+	switch {
+	case outcome.Delivered != nil:
+		d := outcome.Delivered
+		if d.Ref == "" || utf8.RuneCountInString(d.Ref) > deliverRefMaxRunes || !validGitSHA(string(d.Commit)) {
+			return nil, false
+		}
+		return contract.EventPayloadStageRunEndedResultBody{
+			"target": string(target), "status": string(contract.StageOutcomeDelivered),
+			"ref": d.Ref, "commit": string(d.Commit), "recovered": d.Recovered,
+			"rejection": nil, "detail": d.Detail,
+		}, true
+	case outcome.Rejected != nil:
+		r := outcome.Rejected
+		if !slices.Contains(declared, r.Reason) {
+			return nil, false
+		}
+		return contract.EventPayloadStageRunEndedResultBody{
+			"target": string(target), "status": string(contract.StageOutcomeRejected),
+			"ref": nil, "commit": nil, "recovered": false,
+			"rejection": string(r.Reason), "detail": r.Detail,
+		}, true
+	default:
+		return nil, true
+	}
+}
+
+// validGitSHA is common.v1's git_sha rule: exactly 40 lowercase hex digits.
+func validGitSHA(s string) bool {
+	if len(s) != 40 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // deliverRepo is a deliver job's one repo, at its declaration's deliver_repo.
@@ -423,7 +484,7 @@ func fits(job contract.Job, result contract.EventPayloadStageRunEndedResult) boo
 // agent text rule and, for an agent job, the envelope's own semantic rules (option uniqueness,
 // default_option membership) under the stage's decision policy, or routes by another status than
 // its body states. An agent job checks once against job.Spec.Agent.Result, the schema its start
-// job carried; a deliver job's delivery.v1 is faro's own and stays checked through the decoder
+// job carried; a deliver job's delivery.v2 is faro's own and stays checked through the decoder
 // registry, as before.
 func schemaViolations(
 	job contract.Job,
@@ -449,7 +510,7 @@ func schemaViolations(
 			return broken
 		}
 	} else {
-		if result.Schema != contract.OutputContractFaroDeliveryV1 {
+		if result.Schema != contract.OutputContractFaroDeliveryV2 {
 			return broken("", "$schema")
 		}
 		if _, err := decode.Decode(string(result.Schema), body); err != nil {

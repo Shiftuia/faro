@@ -109,3 +109,18 @@ func TestServeRefusesStageNeedsItsAdaptersReject(t *testing.T) {
 		t.Fatalf("checkStageNeeds refused research's own needs: %v", err)
 	}
 }
+
+// The startup check asks whichever Deliverer the stage names, not the vault's rules: a branch-shaped Deliverer that
+// takes only a check verdict refuses a deliver stage fed by research and admits one fed by a check.
+func TestServeRefusesADeliverStageWhoseInputItsDelivererCannotTake(t *testing.T) {
+	registry := map[contract.Key]worker.Deliverer{"branch": delivertest.NewBranch()}
+	cfg := contract.Config{Repos: []contract.ConfigReposElem{{ID: "notes"}}}
+	err := checkStageNeeds(cfg, stageNeeds{target: "branch", repo: "notes"}.types(), registry)
+	if err == nil || !strings.Contains(err.Error(), "research") || !strings.Contains(err.Error(), "deliver") {
+		t.Fatalf("checkStageNeeds = %v, want a refusal naming research and stage deliver", err)
+	}
+	fed := stageNeeds{target: "branch", repo: "notes", schema: delivertest.BranchSource}
+	if err := checkStageNeeds(cfg, fed.types(), registry); err != nil {
+		t.Fatalf("checkStageNeeds refused a check verdict the Deliverer takes: %v", err)
+	}
+}

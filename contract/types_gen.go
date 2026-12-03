@@ -870,8 +870,9 @@ type ConfigTimeouts struct {
 
 // Typed facts that opened the gate; the question is display only.
 type Context struct {
-	// DeliveryRejection corresponds to the JSON schema field "delivery_rejection".
-	DeliveryRejection *DeliveryRejection `json:"delivery_rejection,omitzero"`
+	// The rejection key a Deliverer declared and reported (delivery.v2 rejection);
+	// core keeps no list of them.
+	DeliveryRejection *Key `json:"delivery_rejection,omitzero"`
 
 	// FailureClass corresponds to the JSON schema field "failure_class".
 	FailureClass *FailureClass `json:"failure_class,omitzero"`
@@ -894,7 +895,7 @@ const ContextSourceRetryLadder ContextSource = "retry_ladder"
 
 // Inputs only; core computes no place. The Deliverer named by target resolves
 // where the result goes, records it under delivery_dir before it writes, and
-// reports it as delivery.v1 ref.
+// reports it as the delivery.v2 ref.
 type DeliverSpec struct {
 	// = task created_at (ts of task.submitted): the same on every attempt.
 	Created Timestamp `json:"created"`
@@ -924,6 +925,11 @@ type DeliverSpec struct {
 	// job.
 	Target Key `json:"target"`
 
+	// The task this delivery belongs to: unique across databases, so a place an
+	// adapter names from it (a branch carrying the id's tail) cannot collide after a
+	// wipe.
+	TaskID UUID `json:"task_id"`
+
 	// TaskSeq corresponds to the JSON schema field "task_seq".
 	TaskSeq Seq `json:"task_seq"`
 
@@ -949,43 +955,34 @@ type DeliverSpecResult struct {
 // the schemas it renders and refuses any other.
 type DeliverSpecResultBody map[string]interface{}
 
-type DeliveryRejection string
-
-const DeliveryRejectionFrontMatterInvalid DeliveryRejection = "front_matter_invalid"
-const DeliveryRejectionPathExists DeliveryRejection = "path_exists"
-const DeliveryRejectionPushRaced DeliveryRejection = "push_raced"
-const DeliveryRejectionPushRefused DeliveryRejection = "push_refused"
-
-// Vault lane. Produced by faro, never by an agent (not agent-facing). Routing key:
-// status. A vault push uses `git push --porcelain`; a non-fast-forward (main
-// moved) is retried up to 3 times inside the stage, then `push_raced`; a server
-// refusal is `push_refused`. Recovery: intent.json {ref, expected_old, commit,
-// path, blob} is written before the push; after any ambiguous outcome faro fetches
-// and probes before it pushes again. `path_exists` means the path holds a
-// different blob.
+// The Deliverer port's typed answer, stored by the worker as a deliver run's
+// result; produced by faro, never by an agent. Routing key: status. delivered
+// carries ref and commit (the task outcome is ref@commit), rejection null;
+// rejected carries a rejection key the adapter declares, ref and commit null,
+// recovered false. A failed delivery is no result: the run ends with a failure
+// class. Core reads target, status, ref, commit and rejection; detail is the
+// adapter's own and core never reads it.
 type DeliveryResult struct {
-	// vault: git blob id of the note bytes; with `ref` it identifies this delivery
-	// across attempts.
-	Blob *GitSHA `json:"blob"`
-
-	// vault: the commit this delivery pushed, recorded in the run dir's intent.json
-	// before the push; after an ambiguous push it is the same SHA, found reachable
-	// from origin/main.
+	// The commit the delivery wrote or found; the same on every attempt of one
+	// delivery dir. Null when rejected.
 	Commit *GitSHA `json:"commit"`
 
-	// FrontMatterErrors corresponds to the JSON schema field "front_matter_errors".
-	FrontMatterErrors []DeliveryResultFrontMatterErrorsElem `json:"front_matter_errors"`
+	// Adapter-owned facts about this delivery (a blob id, front matter problems);
+	// opaque to core.
+	Detail DeliveryResultDetail `json:"detail"`
 
-	// true when the push had already landed (intent commit reachable, or the path
-	// holds this blob) and nothing was pushed now.
+	// true when an earlier attempt had already landed this delivery and nothing was
+	// written now; false when rejected.
 	Recovered bool `json:"recovered"`
 
-	// vault: repo-relative note path, built by the worker from job inputs and
-	// notes_dir; bounded to 471 characters so path@sha always fits
-	// outcome.delivery_ref (512).
+	// Where the delivery landed, in the adapter's words (a note path, a branch
+	// ref); bounded to 471 characters so ref@sha always fits outcome.delivery_ref
+	// (512). Null when rejected.
 	Ref *string `json:"ref"`
 
-	Rejection *DeliveryRejection `json:"rejection"`
+	// One of the rejection keys the adapter declares through the port; null when
+	// delivered. Opens the failure gate as its context's delivery_rejection.
+	Rejection *Key `json:"rejection"`
 
 	// Status corresponds to the JSON schema field "status".
 	Status DeliveryStatus `json:"status"`
@@ -994,18 +991,9 @@ type DeliveryResult struct {
 	Target Key `json:"target"`
 }
 
-type DeliveryResultFrontMatterErrorsElem struct {
-	// Field corresponds to the JSON schema field "field".
-	Field Key `json:"field"`
-
-	// Problem corresponds to the JSON schema field "problem".
-	Problem DeliveryResultFrontMatterErrorsElemProblem `json:"problem"`
-}
-
-type DeliveryResultFrontMatterErrorsElemProblem string
-
-const DeliveryResultFrontMatterErrorsElemProblemInvalidValue DeliveryResultFrontMatterErrorsElemProblem = "invalid_value"
-const DeliveryResultFrontMatterErrorsElemProblemMissing DeliveryResultFrontMatterErrorsElemProblem = "missing"
+// Adapter-owned facts about this delivery (a blob id, front matter problems);
+// opaque to core.
+type DeliveryResultDetail map[string]interface{}
 
 type DeliveryStatus string
 
@@ -2394,7 +2382,7 @@ type Outcome struct {
 	// Code corresponds to the JSON schema field "code".
 	Code OutcomeCode `json:"code"`
 
-	// Vault path@sha.
+	// The delivery's ref@commit (delivery.v2).
 	DeliveryRef *string `json:"delivery_ref"`
 
 	// Gate whose option ended the task, if any.
@@ -2408,7 +2396,7 @@ const OutcomeCodeDelivered OutcomeCode = "delivered"
 
 type OutputContract string
 
-const OutputContractFaroDeliveryV1 OutputContract = "faro/delivery.v1"
+const OutputContractFaroDeliveryV2 OutputContract = "faro/delivery.v2"
 
 type OutputMode string
 

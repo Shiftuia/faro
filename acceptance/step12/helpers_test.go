@@ -354,7 +354,7 @@ func (f *fixture) seedRun(t *testing.T, s runSeed) {
 		cause = "cancel"
 	case "succeeded":
 		if s.stage == "deliver" {
-			result, schema, routing = encoded(t, example[map[string]any](t, "delivery.vault")), "faro/delivery.v1", "delivered"
+			result, schema, routing = encoded(t, example[map[string]any](t, "delivery.delivered")), "faro/delivery.v2", "delivered"
 		} else {
 			result, schema, routing = encoded(t, shipped.ResearchDone[map[string]any](t)), "faro/result.research.v2", "done"
 		}

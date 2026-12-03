@@ -1,0 +1,1 @@
+{"schema": "faro/delivery.v2", "valid": true, "base": "delivery.delivered.json", "patch": {"recovered": true}}

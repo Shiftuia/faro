@@ -48,12 +48,13 @@ func validRelPath(p string) bool {
 
 // renderNote builds a vault note's bytes from research and spec, and the
 // front-matter problems of vaultCfg against them. A non-empty problems list
-// means note is empty: the delivery is rejected, nothing built.
+// means note is empty: the delivery is rejected, nothing built. problems is
+// the adapter's own detail: core never reads it.
 func renderNote(
 	research researchResult,
 	spec contract.DeliverSpec,
 	vaultCfg contract.RepoContractVault,
-) ([]byte, []contract.DeliveryResultFrontMatterErrorsElem) {
+) ([]byte, []map[string]any) {
 	date := createdDate(spec.Created)
 	fields := map[string]string{
 		"title":   yamlDoubleQuoted(spec.Title),
@@ -64,19 +65,15 @@ func renderNote(
 		"review":  "unreviewed",
 		"source":  "faro task " + strconv.Itoa(int(spec.TaskSeq)),
 	}
-	var problems []contract.DeliveryResultFrontMatterErrorsElem
+	var problems []map[string]any
 	for _, key := range vaultCfg.RequiredFrontMatter {
 		k := string(key)
 		if _, ok := fields[k]; !ok {
-			problems = append(problems, contract.DeliveryResultFrontMatterErrorsElem{
-				Field: key, Problem: contract.DeliveryResultFrontMatterErrorsElemProblemMissing,
-			})
+			problems = append(problems, map[string]any{"field": k, "problem": "missing"})
 			continue
 		}
 		if k == "status" && !slicesContainsString(vaultCfg.StatusValues, "draft") {
-			problems = append(problems, contract.DeliveryResultFrontMatterErrorsElem{
-				Field: key, Problem: contract.DeliveryResultFrontMatterErrorsElemProblemInvalidValue,
-			})
+			problems = append(problems, map[string]any{"field": k, "problem": "invalid_value"})
 		}
 	}
 	if len(problems) > 0 {

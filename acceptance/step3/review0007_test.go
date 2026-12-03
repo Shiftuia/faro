@@ -110,7 +110,7 @@ func mustInvalidOutputPath(t *testing.T, w *world, r result, run contract.UUID) 
 // routing key one the stage produces, and the body's typed status the routing key; otherwise the run takes the
 // invalid_output path, also under a recorded cancel (which still wins for the task).
 func TestRule1ResultMatchesStageContractAndRoutingKey(t *testing.T) {
-	research, delivery := shipped.ResearchSchema, contract.OutputContractFaroDeliveryV1
+	research, delivery := shipped.ResearchSchema, contract.OutputContractFaroDeliveryV2
 	cases := []struct {
 		name    string
 		deliver bool
@@ -122,7 +122,7 @@ func TestRule1ResultMatchesStageContractAndRoutingKey(t *testing.T) {
 		{"execute: key blocked, body done", false, research, contract.StageOutcomeBlocked, researchBody(false)},
 		{"execute: delivery schema", false, delivery, contract.StageOutcomeDelivered, deliveryBody("")},
 		{"execute: delivery schema, research key and body", false, delivery, contract.StageOutcomeDone, researchBody(false)},
-		{"deliver: key delivered, body rejected", true, delivery, contract.StageOutcomeDelivered, deliveryBody(contract.DeliveryRejectionPathExists)},
+		{"deliver: key delivered, body rejected", true, delivery, contract.StageOutcomeDelivered, deliveryBody("path_exists")},
 		{"deliver: key rejected, body delivered", true, delivery, contract.StageOutcomeRejected, deliveryBody("")},
 		{"deliver: research schema", true, research, contract.StageOutcomeDone, researchBody(false)},
 	}
@@ -639,7 +639,7 @@ func TestRule5GateKindTableIsGenerated(t *testing.T) {
 }
 
 // TestRule5GateEdgeNeedsItsContext — R3-11: a gate edge is loadable only from an outcome that carries what its kind
-// needs: decision ⇐ (result.research.v1, blocked) [the agent's question]; failure ⇐ (delivery.v1, rejected) [the
+// needs: decision ⇐ (result.research.v1, blocked) [the agent's question]; failure ⇐ (delivery.v2, rejected) [the
 // delivery rejection]. Both the loader and graph.New refuse the other pairings.
 func TestRule5GateEdgeNeedsItsContext(t *testing.T) {
 	setTarget := func(from, on, gate string) func(d map[string]any) {

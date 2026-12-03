@@ -539,7 +539,7 @@ func checkBuiltCapabilities(decl contract.WorkType) error {
 	return nil
 }
 
-// producibleOutcomes is a stage's result schema's status enum (execute) or delivery.v1's fixed
+// producibleOutcomes is a stage's result schema's status enum (execute) or delivery.v2's fixed
 // routing keys (deliver): the outcomes an edge from s may name.
 func producibleOutcomes(s contract.WorkTypeStage, stageResults map[contract.Key]Result) ([]contract.StageOutcome, error) {
 	switch s.Kind {

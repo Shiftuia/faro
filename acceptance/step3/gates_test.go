@@ -106,7 +106,7 @@ func TestGatesFollowGateKinds(t *testing.T) {
 		w.mustTask(contract.TaskStateBlocked)
 		g := derivedOf[contract.EventPayloadGateOpened](res.out)
 		if len(g) != 1 || g[0].Kind != contract.GateKindFailure || g[0].Context.Source != contract.ContextSourceDeliver ||
-			g[0].Context.DeliveryRejection == nil || *g[0].Context.DeliveryRejection != contract.DeliveryRejectionPathExists ||
+			g[0].Context.DeliveryRejection == nil || *g[0].Context.DeliveryRejection != "path_exists" ||
 			g[0].Context.StageRunID == nil || *g[0].Context.StageRunID != d || !jsonEqual(t, optionMap(g[0].Options), failure.options) {
 			t.Fatalf("want a failure gate with context {deliver, path_exists, the run} (G-3d), got %+v", g)
 		}

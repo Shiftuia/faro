@@ -112,10 +112,10 @@ func TestCollectedResultMustFitStageBeforeStopPrecedence(t *testing.T) {
 					result := event.Payload["result"].(object)
 					switch corrupt {
 					case "wrong-schema":
-						body := example[object](t, "delivery.vault")
-						_, err := decode.Decode("faro/delivery.v1", encode(t, body))
+						body := example[object](t, "delivery.delivered")
+						_, err := decode.Decode("faro/delivery.v2", encode(t, body))
 						must(t, err)
-						result = object{"schema": "faro/delivery.v1", "routing_key": "delivered", "body": body}
+						result = object{"schema": "faro/delivery.v2", "routing_key": "delivered", "body": body}
 					case "bad-body":
 						delete(result["body"].(object), "status")
 					case "bad-envelope":

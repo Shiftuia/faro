@@ -15,7 +15,9 @@ decisions_bytes = 5000
 # permission rule, a lease on any kind and the startup stage check, each with its scenario; nothing restated.
 # C5 (preview-work-types-and-images) adds preview status with its intake refusal and health listing, the shipped
 # dev.repo-lite graph, the startup image inventory, --pull=never and the work-type vocabulary rule.
-specs_total_bytes = 119000
+# C6 (port-level-delivery-result) adds the typed delivery result, core's delivery envelope, the one conformance suite
+# for every Deliverer, the vault's declared rejections and the delivery.v1 history rule, each with its scenario.
+specs_total_bytes = 124000
 requirement_chars = 500
 
 [[budgets.paths]]

@@ -13,8 +13,16 @@ import (
 	"github.com/Shiftuia/faro/worker"
 )
 
-// Memory is an in-memory Deliverer and its own Target. It keeps one intent per
-// delivery dir, so a replay probes before it writes, as the port requires.
+// Rejections the Memory adapter declares: its place holds other content, or
+// four writers in a row moved its branch first.
+const (
+	MemoryPathExists contract.Key = "path_exists"
+	MemoryPushRaced  contract.Key = "push_raced"
+)
+
+// Memory is an in-memory Deliverer and its own Target, shaped like notes on a
+// shared branch. It keeps one intent per delivery dir, so a replay probes
+// before it writes, as the port requires.
 type Memory struct {
 	mu              sync.Mutex
 	head            string
@@ -35,6 +43,10 @@ func NewMemory() *Memory {
 // adapter might.
 func (m *Memory) CheckStage(contract.StageDeliverParams, []contract.OutputContract) error { return nil }
 
+func (m *Memory) Rejections() []contract.Key {
+	return []contract.Key{MemoryPathExists, MemoryPushRaced}
+}
+
 // Deliver puts the result at a place named by the task's creation date and seq.
 func (m *Memory) Deliver(ctx context.Context, req worker.DeliverRequest) (worker.DeliverOutcome, error) {
 	m.mu.Lock()
@@ -53,9 +65,9 @@ func (m *Memory) Deliver(ctx context.Context, req worker.DeliverRequest) (worker
 		in = intent{ref: place(spec), blob: digest(string(raw), spec.Title)}
 	}
 	if held, ok := m.places[in.ref]; found && (m.commits[in.commit] || held == in.blob) {
-		return outcome(spec, in, true, ""), nil
+		return delivered(in, true), nil
 	} else if ok && held != in.blob {
-		return outcome(spec, in, false, contract.DeliveryRejectionPathExists), nil
+		return rejected(MemoryPathExists), nil
 	}
 	for range 4 {
 		in.commit = digest(m.head, in.blob, in.ref)
@@ -71,9 +83,9 @@ func (m *Memory) Deliver(ctx context.Context, req worker.DeliverRequest) (worker
 			m.cut, m.down = false, true
 			return worker.DeliverOutcome{Failure: contract.FailureClassUnreconciled}, nil
 		}
-		return outcome(spec, in, false, ""), nil
+		return delivered(in, false), nil
 	}
-	return outcome(spec, in, false, contract.DeliveryRejectionPushRaced), nil
+	return rejected(MemoryPushRaced), nil
 }
 
 func (m *Memory) Aim(req worker.DeliverRequest) worker.DeliverRequest {
@@ -85,14 +97,16 @@ func (m *Memory) Aim(req worker.DeliverRequest) worker.DeliverRequest {
 func (m *Memory) Writes() int           { m.mu.Lock(); defer m.mu.Unlock(); return m.writes }
 func (m *Memory) Holds(ref string) bool { m.mu.Lock(); defer m.mu.Unlock(); return m.places[ref] != "" }
 func (m *Memory) Advance(n int)         { m.mu.Lock(); defer m.mu.Unlock(); m.advance = n }
+func (m *Memory) Raced() contract.Key   { return MemoryPushRaced }
 func (m *Memory) Cut(down bool)         { m.mu.Lock(); defer m.mu.Unlock(); m.down = down }
 func (m *Memory) CutAtWrite()           { m.mu.Lock(); defer m.mu.Unlock(); m.cut = true }
 
-func (m *Memory) Occupy(_ *testing.T, req worker.DeliverRequest) {
+func (m *Memory) Occupy(_ *testing.T, req worker.DeliverRequest) contract.Key {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.places[place(req.Spec)] = digest("other content")
 	m.move("occupy")
+	return MemoryPathExists
 }
 
 func (m *Memory) move(why string) {
@@ -104,21 +118,13 @@ func place(spec contract.DeliverSpec) string {
 	return "notes/" + string(spec.Created)[:10] + "-" + strconv.FormatInt(int64(spec.TaskSeq), 10) + ".md"
 }
 
-func outcome(spec contract.DeliverSpec, in intent, recovered bool, why contract.DeliveryRejection) worker.DeliverOutcome {
-	r := &contract.DeliveryResult{Target: spec.Target, Status: contract.DeliveryStatusDelivered, Ref: &in.ref,
-		Blob: sha(in.blob), Commit: sha(in.commit), Recovered: recovered, FrontMatterErrors: []contract.DeliveryResultFrontMatterErrorsElem{}}
-	if why != "" {
-		r.Status, r.Rejection = contract.DeliveryStatusRejected, &why
-	}
-	return worker.DeliverOutcome{Result: r}
+func delivered(in intent, recovered bool) worker.DeliverOutcome {
+	return worker.DeliverOutcome{Delivered: &worker.Delivered{Ref: in.ref, Commit: contract.GitSHA(in.commit), Recovered: recovered,
+		Detail: contract.DeliveryResultDetail{"blob": in.blob}}}
 }
 
-func sha(s string) *contract.GitSHA {
-	if s == "" {
-		return nil
-	}
-	v := contract.GitSHA(s)
-	return &v
+func rejected(why contract.Key) worker.DeliverOutcome {
+	return worker.DeliverOutcome{Rejected: &worker.Rejected{Reason: why}}
 }
 
 func digest(parts ...string) string {

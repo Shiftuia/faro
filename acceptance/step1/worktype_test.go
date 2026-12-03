@@ -148,11 +148,11 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 const checkOutcomes = "check: passed, failed"
 
 // stageContract is the contract a stage's outcomes come from: an execute stage's agent result schema, a deliver
-// stage's delivery.v1, a check stage's fixed pair.
+// stage's delivery.v2, a check stage's fixed pair.
 func stageContract(s map[string]any) string {
 	switch s["kind"] {
 	case "deliver":
-		return "faro/delivery.v1"
+		return "faro/delivery.v2"
 	case "check":
 		return checkOutcomes
 	}
@@ -161,7 +161,7 @@ func stageContract(s map[string]any) string {
 	return id
 }
 
-// stageOutcomes maps each output contract the stages name to its routing keys: Faro's delivery.v1 from contracts/,
+// stageOutcomes maps each output contract the stages name to its routing keys: Faro's delivery.v2 from contracts/,
 // an execute stage's result schema from config/work-types/schemas/<id minus faro/>.json. A contract with no such
 // file maps to nil.
 func stageOutcomes(stages map[string]map[string]any) map[string][]string {
@@ -177,8 +177,8 @@ func stageOutcomes(stages map[string]map[string]any) map[string][]string {
 			continue
 		}
 		path := filepath.Join(workTypesDir, "schemas", name+".json")
-		if id == "faro/delivery.v1" {
-			path = filepath.Join(contractsDir, "delivery.v1.json")
+		if id == "faro/delivery.v2" {
+			path = filepath.Join(contractsDir, "delivery.v2.json")
 		}
 		raw, err := os.ReadFile(path)
 		if err != nil {

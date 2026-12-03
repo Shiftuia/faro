@@ -37,7 +37,7 @@ const (
 var rootTypeNames = map[string]string{
 	"command.v1.json":         "CommandRecord",
 	"config.v1.json":          "Config",
-	"delivery.v1.json":        "DeliveryResult",
+	"delivery.v2.json":        "DeliveryResult",
 	"event.v1.json":           "EventRecord",
 	"gate.v1.json":            "GateRecord",
 	"job.v1.json":             "Job",
@@ -530,23 +530,14 @@ func stageSchema(name string, orig map[string]any) map[string]any {
 		rewriteLocalRefs(doc, map[string]string{
 			"#/$defs/kind": "#/$defs/command_kind",
 		})
-	case "delivery.v1.json":
+	case "delivery.v2.json":
 		defs := doc["$defs"].(map[string]any)
 		if s, ok := defs["status"]; ok {
 			defs["delivery_status"] = s
 			delete(defs, "status")
 		}
-		if r, ok := defs["rejection"]; ok {
-			defs["delivery_rejection"] = r
-			delete(defs, "rejection")
-		}
 		rewriteLocalRefs(doc, map[string]string{
-			"#/$defs/status":    "#/$defs/delivery_status",
-			"#/$defs/rejection": "#/$defs/delivery_rejection",
-		})
-	case "gate.v1.json":
-		rewriteLocalRefs(doc, map[string]string{
-			"delivery.v1.json#/$defs/rejection": "delivery.v1.json#/$defs/delivery_rejection",
+			"#/$defs/status": "#/$defs/delivery_status",
 		})
 	case "api-read.v1.json":
 		defs := doc["$defs"].(map[string]any)
