@@ -1,7 +1,10 @@
 package resultschema
 
 import (
+	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -85,85 +88,92 @@ func questionSemanticViolations(q map[string]any, decisionAutoDefault bool) []co
 	return out
 }
 
-// walkTextRule applies the agent text rule to every string the schema node describes, recursing
-// through properties, items and anyOf branches (a nullable field's own shape, outside the
-// envelope's "question" carve-out); a property named "question" routes to walkQuestionText, the
-// envelope's own fixed shape.
+// walkTextRule applies the agent text rule (X-7) to every string the decoded body holds, object
+// member names included, with "block" as the baseline whatever the schema says: a string no
+// schema node describes, such as an element of an array without items, still gets checked. A
+// string node's x-faro-text only tightens it for the strings that node describes: schema is the
+// result schema node body corresponds to (nil once the schema stops describing the shape), and
+// resolveNode narrows it to the anyOf branch body's own JSON type matches before each recursion. A
+// member named "question" is walked like any other member: Parse already resolved a declared
+// question's $ref to the envelope's own object shape (resolveQuestionRefs), so its x-faro-text
+// annotations apply through the same recursion; undeclared, it gets the open-string baseline like
+// any value no schema node describes. Object members are visited in sorted order so one body
+// yields its violations in one order on every run.
 func walkTextRule(schema map[string]any, body any, path string, out *[]contract.EventPayloadStageRunEndedFailureValidatorErrorsElem) {
-	if schema == nil {
+	node := resolveNode(schema, body)
+	switch v := body.(type) {
+	case nil:
 		return
-	}
-	if branches, ok := schema["anyOf"].([]any); ok {
-		for _, b := range branches {
-			if branch, ok := b.(map[string]any); ok {
-				walkTextRule(branch, body, path, out)
-			}
+	case string:
+		rule := "block"
+		if t, _ := node["type"].(string); t == "string" {
+			rule = textRuleOf(node)
 		}
-		return
-	}
-	if t, _ := schema["type"].(string); t == "string" {
-		if str, ok := body.(string); ok && !validAgentText(str, textRuleOf(schema)) {
+		if !validAgentText(v, rule) {
 			*out = append(*out, violation(path, "x-faro-text"))
 		}
-		return
-	}
-	if items, ok := schema["items"].(map[string]any); ok {
-		arr, _ := body.([]any)
-		for i, elem := range arr {
+	case []any:
+		items, _ := node["items"].(map[string]any)
+		for i, elem := range v {
 			walkTextRule(items, elem, path+"/"+strconv.Itoa(i), out)
 		}
-		return
-	}
-	if props, ok := schema["properties"].(map[string]any); ok {
-		obj, _ := body.(map[string]any)
-		for name, rawChild := range props {
-			child, ok := rawChild.(map[string]any)
-			if !ok {
-				continue
+	case map[string]any:
+		props, _ := node["properties"].(map[string]any)
+		for _, name := range slices.Sorted(maps.Keys(v)) {
+			val := v[name]
+			childPath := path + "/" + escapeJSONPointerSeg(name)
+			if !validAgentText(name, "block") {
+				*out = append(*out, violation(childPath, "x-faro-text"))
 			}
-			val, present := obj[name]
-			if !present {
-				continue
-			}
-			childPath := path + "/" + name
-			if name == "question" {
-				if val != nil {
-					walkQuestionText(val, childPath, out)
-				}
-				continue
-			}
+			child, _ := props[name].(map[string]any)
 			walkTextRule(child, val, childPath, out)
 		}
 	}
 }
 
-// walkQuestionText applies the envelope question's own fixed text rules: text is block, option id
-// is key, option label is line, default_option is line.
-func walkQuestionText(val any, path string, out *[]contract.EventPayloadStageRunEndedFailureValidatorErrorsElem) {
-	q, ok := val.(map[string]any)
+// resolveNode is the result schema node that describes body: schema itself when it does not name
+// anyOf, the branch whose own "type" matches body's JSON type when it does (a nullable field's own
+// shape), or nil once no branch matches or schema is nil (the body holds a string no schema node
+// describes). checkKeywordProfile's load-time anyOf rule (profile.go) is why a type match finds
+// this one node: an anyOf node carries no type or x-faro-text of its own, and its branches each
+// name one JSON type no other branch names, so at most one branch's type can ever equal body's.
+func resolveNode(schema map[string]any, body any) map[string]any {
+	if schema == nil {
+		return nil
+	}
+	branches, ok := schema["anyOf"].([]any)
 	if !ok {
-		return
+		return schema
 	}
-	if text, ok := q["text"].(string); ok && !validAgentText(text, "block") {
-		*out = append(*out, violation(path+"/text", "x-faro-text"))
-	}
-	if opts, ok := q["options"].([]any); ok {
-		for i, o := range opts {
-			om, ok := o.(map[string]any)
-			if !ok {
-				continue
-			}
-			optPath := path + "/options/" + strconv.Itoa(i)
-			if id, ok := om["id"].(string); ok && !validAgentText(id, "key") {
-				*out = append(*out, violation(optPath+"/id", "x-faro-text"))
-			}
-			if label, ok := om["label"].(string); ok && !validAgentText(label, "line") {
-				*out = append(*out, violation(optPath+"/label", "x-faro-text"))
+	kind := jsonKind(body)
+	for _, b := range branches {
+		if branch, ok := b.(map[string]any); ok {
+			if t, _ := branch["type"].(string); t == kind {
+				return branch
 			}
 		}
 	}
-	if def, ok := q["default_option"].(string); ok && !validAgentText(def, "line") {
-		*out = append(*out, violation(path+"/default_option", "x-faro-text"))
+	return nil
+}
+
+// jsonKind is the JSON Schema type name of a value decodeBody produced: "null", "string",
+// "boolean", "number", "object" or "array".
+func jsonKind(v any) string {
+	switch v.(type) {
+	case nil:
+		return "null"
+	case string:
+		return "string"
+	case bool:
+		return "boolean"
+	case json.Number:
+		return "number"
+	case map[string]any:
+		return "object"
+	case []any:
+		return "array"
+	default:
+		return ""
 	}
 }
 
@@ -205,11 +215,16 @@ func formatInstanceLocation(loc []string) string {
 	var b strings.Builder
 	for _, seg := range loc {
 		b.WriteByte('/')
-		seg = strings.ReplaceAll(seg, "~", "~0")
-		seg = strings.ReplaceAll(seg, "/", "~1")
-		b.WriteString(seg)
+		b.WriteString(escapeJSONPointerSeg(seg))
 	}
 	return b.String()
+}
+
+// escapeJSONPointerSeg escapes one JSON Pointer (RFC 6901) reference token.
+func escapeJSONPointerSeg(seg string) string {
+	seg = strings.ReplaceAll(seg, "~", "~0")
+	seg = strings.ReplaceAll(seg, "/", "~1")
+	return seg
 }
 
 func validationErrorKeyword(ve *jsonschema.ValidationError) string {

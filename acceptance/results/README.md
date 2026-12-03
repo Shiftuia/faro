@@ -34,6 +34,16 @@
   file is the wire copy generated for research v1 before C3, with
   only the root description changed.
 - The agent text rule holds on `testdata/second`, a work type no Go code names.
+- It holds on every string a body holds, member names included, even where no
+  schema node describes it (an array without `items`); research results fit.
+- `x-faro-text` on a node whose `type` is not `string` fails the load, naming
+  the file and the node's escaped JSON pointer.
+- An `anyOf` fails the load, naming the file, `anyOf` and the pointer, unless
+  its node has no `type` or rule of its own and its branches each name one
+  distinct JSON type (integer and number count as one) without a nested `anyOf`.
+- A member named `question` gets the envelope's text rules only where the
+  schema declares the question; anywhere else its strings get the baseline.
+- One body yields its violations in one order on every run.
 - An unknown, misnamed, unnamed or unloadable schema fails the load.
 - An execute stage's outcomes come from its schema.
 - The bundle hash covers the schemas.

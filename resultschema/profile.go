@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 
 	"github.com/Shiftuia/faro/contract"
 )
@@ -25,15 +26,28 @@ var validTextRuleNames = map[string]bool{"line": true, "block": true, "key": tru
 
 // checkKeywordProfile recursively verifies every schema node in doc uses only allowedKeywords,
 // that an object-shaped node closes with additionalProperties: false, and that x-faro-text, where
-// present, names a known rule. A property literally named "question" is excluded from the generic
-// walk: checkQuestionShape alone decides whether it may carry the envelope's.
-func checkKeywordProfile(node map[string]any) error {
+// present, names a known rule and sits on a node whose type is exactly "string" (X-7: on any other
+// node it would describe no string, so the rule it names would silently not apply). path is node's
+// own JSON pointer from the document root, named in a misplaced x-faro-text's error. A property
+// literally named "question" is excluded from the generic walk: checkQuestionShape alone decides
+// whether it may carry the envelope's.
+func checkKeywordProfile(node map[string]any, path string) error {
 	for _, k := range slices.Sorted(maps.Keys(node)) {
 		if !allowedKeywords[k] {
 			return fmt.Errorf("unknown keyword %q", k)
 		}
 	}
-	if _, hasAnyOf := node["anyOf"]; !hasAnyOf {
+	if _, hasAnyOf := node["anyOf"]; hasAnyOf {
+		// resolveNode picks the one branch whose own type matches a value's JSON type; a
+		// type or x-faro-text on the anyOf node itself would leave two nodes claiming the
+		// same string.
+		if _, ok := node["type"]; ok {
+			return fmt.Errorf("anyOf: has its own type (%s)", path)
+		}
+		if _, ok := node["x-faro-text"]; ok {
+			return fmt.Errorf("anyOf: has its own x-faro-text (%s)", path)
+		}
+	} else {
 		// The text rule reads a node's one type; a list of types or none at all
 		// would leave a string unchecked.
 		if t, ok := node["type"].(string); !ok || t == "" {
@@ -50,6 +64,9 @@ func checkKeywordProfile(node map[string]any) error {
 		s, isStr := v.(string)
 		if !isStr || !validTextRuleNames[s] {
 			return errors.New(`unknown keyword "x-faro-text"`)
+		}
+		if t, _ := node["type"].(string); t != "string" {
+			return fmt.Errorf("x-faro-text: not on a string node (%s)", path)
 		}
 	}
 	if raw, ok := node["properties"]; ok {
@@ -68,7 +85,7 @@ func checkKeywordProfile(node map[string]any) error {
 				}
 				continue
 			}
-			if err := checkKeywordProfile(child); err != nil {
+			if err := checkKeywordProfile(child, path+"/properties/"+escapeJSONPointerSeg(name)); err != nil {
 				return err
 			}
 		}
@@ -83,7 +100,7 @@ func checkKeywordProfile(node map[string]any) error {
 			if !isMapChild {
 				return fmt.Errorf("unknown keyword %q", name)
 			}
-			if err := checkKeywordProfile(child); err != nil {
+			if err := checkKeywordProfile(child, path+"/$defs/"+escapeJSONPointerSeg(name)); err != nil {
 				return err
 			}
 		}
@@ -93,7 +110,7 @@ func checkKeywordProfile(node map[string]any) error {
 		if !isMap {
 			return errors.New(`unknown keyword "items"`)
 		}
-		if err := checkKeywordProfile(items); err != nil {
+		if err := checkKeywordProfile(items, path+"/items"); err != nil {
 			return err
 		}
 	}
@@ -102,14 +119,28 @@ func checkKeywordProfile(node map[string]any) error {
 		if !isList {
 			return errors.New(`unknown keyword "anyOf"`)
 		}
-		for _, b := range list {
+		seen := make(map[string]bool, len(list))
+		for i, b := range list {
 			branch, isMap := b.(map[string]any)
 			if !isMap {
 				return errors.New(`unknown keyword "anyOf"`)
 			}
-			if err := checkKeywordProfile(branch); err != nil {
+			branchPath := path + "/anyOf/" + strconv.Itoa(i)
+			if _, nested := branch["anyOf"]; nested {
+				return fmt.Errorf("anyOf: a branch has its own anyOf (%s)", branchPath)
+			}
+			if err := checkKeywordProfile(branch, branchPath); err != nil {
 				return err
 			}
+			branchType, _ := branch["type"].(string)
+			norm := branchType
+			if norm == "integer" {
+				norm = "number"
+			}
+			if seen[norm] {
+				return fmt.Errorf("anyOf: branch type %q repeated (%s)", branchType, path)
+			}
+			seen[norm] = true
 		}
 	}
 	return nil

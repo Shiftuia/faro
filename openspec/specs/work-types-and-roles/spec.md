@@ -103,8 +103,8 @@ The worker SHALL assemble the prompt in fixed order (stage preamble, role instru
 Each `work_types_dir/schemas/<name>.json` SHALL load at startup as the result schema `faro/<name>`, using only the agent keywords (no `pattern`, `format` or `oneOf`), its root `status` a string enum and an optional `question` the envelope's; its wire copy SHALL be derived at load. A malformed, misnamed or unnamed schema, or a declaration naming a missing one, SHALL stop startup.
 
 #### Scenario: Schema load (results: TestResultSchemaProfileAtLoad, TestUnknownResultSchemaFailsTheLoad, TestResearchWireIsTheGolden)
-- **WHEN** a schema uses a refused keyword or a node without one `type`, lacks the `status` enum, names another `$id` or no declaration names it; a declaration names an absent schema; research's schema loads
-- **THEN** the load fails naming the file or id; it fails naming the id; its wire equals the recorded golden
+- **WHEN** a schema uses a refused keyword, a node without one `type`, an `anyOf` other than untyped over branches of distinct single types, or `x-faro-text` on a node not of type `string`, lacks the `status` enum, names another `$id` or no declaration names it; a declaration names an absent schema; research's schema loads
+- **THEN** the load fails naming the file or id (and the JSON pointer of a misplaced `x-faro-text` or `anyOf`); it fails naming the id; its wire equals the recorded golden
 
 ### Requirement: Agent text rule
 Every string an agent result holds SHALL be valid UTF-8 without NUL, C0, DEL or C1 controls, its schema's `x-faro-text` choosing `block` (the default: tab, newline and carriage return allowed), `line` (none of them) or `key` (the `common.v1` key rule), lengths counted in characters and the rule checked byte by byte, never by regex.

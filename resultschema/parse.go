@@ -77,7 +77,7 @@ func Parse(file string, raw []byte) (*Schema, error) {
 	if t, _ := doc["type"].(string); t != "object" {
 		return nil, fmt.Errorf("resultschema: %s: root type must be %q", file, "object")
 	}
-	if err := checkKeywordProfile(doc); err != nil {
+	if err := checkKeywordProfile(doc, ""); err != nil {
 		return nil, fmt.Errorf("resultschema: %s: %w", file, err)
 	}
 	routingKeys, err := statusRoutingKeys(doc)
@@ -102,16 +102,62 @@ func Parse(file string, raw []byte) (*Schema, error) {
 	props, _ := doc["properties"].(map[string]any)
 	_, hasQuestion := props["question"]
 
+	walkDoc, err := resolveQuestionRefs(doc)
+	if err != nil {
+		return nil, fmt.Errorf("resultschema: %s: %w", file, err)
+	}
+
 	return &Schema{
 		id:          contract.OutputContract(id),
 		sum:         contract.SHA256(hex.EncodeToString(sum[:])),
 		raw:         append([]byte(nil), raw...),
-		doc:         doc,
+		doc:         walkDoc,
 		wire:        wire,
 		routingKeys: routingKeys,
 		hasQuestion: hasQuestion,
 		compiled:    compiled,
 	}, nil
+}
+
+// resolveQuestionRefs returns a deep copy of doc with every node of exactly {"$ref":
+// envelopeQuestionRef} replaced by the envelope's own $defs/question, object type and x-faro-text
+// annotations included. checkKeywordProfile already confirmed every such $ref sits exactly where
+// checkQuestionShape allows it, so the instance walk (X-7) can treat a declared question like any
+// other property, matching its one object branch by type the same way resolveNode matches any
+// other anyOf.
+func resolveQuestionRefs(doc map[string]any) (map[string]any, error) {
+	envelope, err := envelopeDoc()
+	if err != nil {
+		return nil, err
+	}
+	defs, _ := envelope["$defs"].(map[string]any)
+	q, ok := defs["question"].(map[string]any)
+	if !ok {
+		return nil, errors.New(envelopeFile + ": missing $defs/question")
+	}
+	return inlineQuestionRef(doc, q).(map[string]any), nil
+}
+
+func inlineQuestionRef(node any, replacement map[string]any) any {
+	switch v := node.(type) {
+	case map[string]any:
+		if ref, ok := v["$ref"].(string); ok && ref == envelopeQuestionRef {
+			return cloneJSON(replacement)
+		}
+		out := make(map[string]any, len(v))
+		for k, val := range v {
+			out[k] = inlineQuestionRef(val, replacement)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, val := range v {
+			out[i] = inlineQuestionRef(val, replacement)
+		}
+		return out
+	default:
+		return node
+	}
 }
 
 // parseStrictJSON decodes one JSON value, rejecting a duplicate member name at any nesting level

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/resultschema"
 )
@@ -92,6 +93,8 @@ func TestResultSchemaProfileAtLoad(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a text rule off a string", misplacedTextRule)
+	t.Run("an anyOf that names no one node", ambiguousAnyOf)
 	t.Run("a file named for another id", func(t *testing.T) {
 		if _, err := resultschema.Parse("result.triage.v2.json", good); err == nil || !strings.Contains(err.Error(), triageID) {
 			t.Fatalf("Parse of %s under another name = %v, want a refusal naming %s", triageID, err, triageID)
@@ -191,6 +194,7 @@ func TestAgentTextRuleOnAnySchema(t *testing.T) {
 		})
 	}
 	t.Run("nullable and nested strings", nullableAndNestedText)
+	t.Run("strings the schema leaves open", openStringsText)
 	for name, raw := range map[string][]byte{
 		"invalid UTF-8":     []byte(`{"status":"accepted","label":"ok","reason":"a` + "\xff" + `b","tags":[],"question":null}`),
 		"an unknown member": body(func(b map[string]any) { b["extra"] = true }),
@@ -217,16 +221,33 @@ func nullableAndNestedText(t *testing.T) {
 			"type": "object", "additionalProperties": false, "required": []any{"what"},
 			"properties": map[string]any{"what": map[string]any{"type": "string", "x-faro-text": "line"}},
 		}}
-		d["required"] = append(d["required"].([]any), "note", "steps")
+		props["lines"] = map[string]any{"type": "array", "items": map[string]any{"anyOf": []any{
+			map[string]any{"type": "string", "x-faro-text": "line"}, map[string]any{"type": "null"},
+		}}}
+		props["owner"] = map[string]any{"anyOf": []any{
+			map[string]any{
+				"type": "object", "additionalProperties": false, "required": []any{"by"},
+				"properties": map[string]any{"by": map[string]any{"type": "string", "x-faro-text": "key"}},
+			},
+			map[string]any{"type": "null"},
+		}}
+		d["required"] = append(d["required"].([]any), "note", "steps", "lines", "owner")
 	})
 	s, err := resultschema.Parse(triageFile, raw)
 	must(t, err)
-	body := func(note any, step string) []byte {
+	body := func(note any, step string, edit ...func(map[string]any)) []byte {
 		b := map[string]any{"status": "accepted", "label": "ok", "reason": "Fine.", "tags": []any{}, "question": nil,
-			"note": note, "steps": []any{map[string]any{"what": step}}}
+			"note": note, "steps": []any{map[string]any{"what": step}}, "lines": []any{"One.", nil}, "owner": nil}
+		for _, e := range edit {
+			e(b)
+		}
 		out, err := json.Marshal(b)
 		must(t, err)
 		return out
+	}
+	lines := func(l ...any) func(map[string]any) { return func(b map[string]any) { b["lines"] = l } }
+	owner := func(by string) func(map[string]any) {
+		return func(b map[string]any) { b["owner"] = map[string]any{"by": by} }
 	}
 	for _, tc := range []struct {
 		name string
@@ -235,9 +256,14 @@ func nullableAndNestedText(t *testing.T) {
 	}{
 		{"fits with a null note", body(nil, "Read."), ""},
 		{"fits with a note", body("One line.", "Read."), ""},
+		{"fits with an owner", body(nil, "Read.", owner("dima")), ""},
 		{"newline in the nullable line", body("a\nb", "Read."), "/note"},
+		{"tab in the nullable line", body("a\tb", "Read."), "/note"},
+		{"carriage return in the nullable line", body("a\rb", "Read."), "/note"},
 		{"escape in the nullable line", body("a\x1bb", "Read."), "/note"},
 		{"newline in a nested line", body(nil, "a\nb"), "/steps/0/what"},
+		{"tab in a nullable line inside an array", body(nil, "Read.", lines(nil, "a\tb")), "/lines/1"},
+		{"space in a key inside a nullable object", body(nil, "Read.", owner("two words")), "/owner/by"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			broken := s.Validate(tc.body, false)
@@ -274,5 +300,243 @@ func TestASchemaHasOneBodyCheck(t *testing.T) {
 	}
 	if !slices.Equal(checks, []string{"Validate"}) {
 		t.Fatalf("methods of resultschema.Schema that take a body: %v, want only Validate", checks)
+	}
+}
+
+// The text rule is a rule over every string the body holds, not over the strings a schema node happens to
+// describe: an array without items lets the agent put any value there, and each string in it, at any depth,
+// object member names included, still gets the block baseline. X-7
+func openStringsText(t *testing.T) {
+	raw := edited(t, second(t)[triageSchema], func(d map[string]any) {
+		object(t, d["properties"])["notes"] = map[string]any{"type": "array"}
+		d["required"] = append(d["required"].([]any), "notes")
+	})
+	s, err := resultschema.Parse(triageFile, raw)
+	must(t, err)
+	body := func(notes ...any) []byte {
+		b := map[string]any{"status": "accepted", "label": "ok", "reason": "Fine.", "tags": []any{}, "question": nil,
+			"notes": notes}
+		out, err := json.Marshal(b)
+		must(t, err)
+		return out
+	}
+	for _, tc := range []struct {
+		name string
+		body []byte
+		path string // the violation's path, or a prefix of it for a member name; "" when the body fits
+	}{
+		{"fits", body("Plain.", 1, true, nil, map[string]any{"k": "v"}, []any{"x"}), ""},
+		{"block allows tab and line breaks", body("a\tb\r\nc"), ""},
+		{"NUL in an element", body("a\x00b"), "/notes/0"},
+		{"escape in a later element", body("ok", "a\x1bb"), "/notes/1"},
+		{"DEL in an element", body("a\x7fb"), "/notes/0"},
+		{"C1 in an element", body("a\u0085b"), "/notes/0"},
+		{"C1 in a nested array", body([]any{"ok", "a\u009bb"}), "/notes/0/1"},
+		{"NUL in a member of an element", body(map[string]any{"k": "a\x00b"}), "/notes/0/k"},
+		{"NUL in a member name", body(map[string]any{"a\x00b": 1}), "/notes/0"},
+		{"C1 in a nested member name", body(map[string]any{"k": map[string]any{"a\u0085": "v"}}), "/notes/0/k"},
+		// A member the agent names "question" is the envelope's question only where the schema declares one.
+		{"NUL in a string named question", body(map[string]any{"question": "a\x00b"}), "/notes/0/question"},
+		{"escape in an object named question", body(map[string]any{"question": map[string]any{"x": "\x1b"}}), "/notes/0/question/x"},
+		{"C1 in a member name under question", body(map[string]any{"question": map[string]any{"text": "ok", "a\u0085": 1}}), "/notes/0/question"},
+		{"NUL in a question text that is a list", body(map[string]any{"question": map[string]any{"text": []any{"a\x00"}}}), "/notes/0/question/text"},
+		{"escape in an unknown option member", body(map[string]any{"question": map[string]any{
+			"text": "ok", "options": []any{map[string]any{"id": "go", "label": "Go", "x": "a\x1b"}}, "default_option": "go",
+		}}), "/notes/0/question/options/0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			broken := s.Validate(tc.body, false)
+			if tc.path == "" {
+				if len(broken) > 0 {
+					t.Fatalf("a fitting body was refused: %v", broken)
+				}
+				return
+			}
+			if !slices.ContainsFunc(broken, func(v contract.EventPayloadStageRunEndedFailureValidatorErrorsElem) bool {
+				return strings.HasPrefix(v.Path, tc.path) && v.Keyword == "x-faro-text"
+			}) {
+				t.Fatalf("violations %v, want x-faro-text at %s", broken, tc.path)
+			}
+		})
+	}
+	// The violations land in the stage_run_ended event, so one body yields them in one order on every run.
+	t.Run("violations in a stable order", func(t *testing.T) {
+		many := map[string]any{}
+		for i, name := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+			many[name] = string(rune(i + 1))
+		}
+		raw := body(many)
+		first := s.Validate(raw, false)
+		if len(first) != len(many) {
+			t.Fatalf("violations %v, want one per member", first)
+		}
+		for range 32 {
+			if again := s.Validate(raw, false); !slices.Equal(again, first) {
+				t.Fatalf("one body gave violations %v, then %v", first, again)
+			}
+		}
+	})
+}
+
+// x-faro-text names the rule of a string node. On any other node it would describe no string, so the owner's
+// rule would silently not apply: the load refuses it, naming the file and the node's JSON pointer.
+func misplacedTextRule(t *testing.T) {
+	good := second(t)[triageSchema]
+	for _, tc := range []struct {
+		name, pointer string
+		node          map[string]any
+	}{
+		{"on a nullable wrapper", "/properties/extra", map[string]any{
+			"anyOf": []any{map[string]any{"type": "string"}, map[string]any{"type": "null"}}, "x-faro-text": "line",
+		}},
+		{"on the null branch", "/properties/extra/anyOf/1", map[string]any{
+			"anyOf": []any{map[string]any{"type": "string"}, map[string]any{"type": "null", "x-faro-text": "line"}},
+		}},
+		{"on an array", "/properties/extra", map[string]any{
+			"type": "array", "items": map[string]any{"type": "string"}, "x-faro-text": "key",
+		}},
+		{"on an object in an array, even the default", "/properties/extra/items", map[string]any{
+			"type": "array", "items": map[string]any{
+				"type": "object", "additionalProperties": false, "required": []any{"what"}, "x-faro-text": "block",
+				"properties": map[string]any{"what": map[string]any{"type": "string"}},
+			},
+		}},
+		{"on an integer", "/properties/extra", map[string]any{"type": "integer", "x-faro-text": "block"}},
+		{"under a member whose name needs escaping", "/properties/extra/items/properties/a~1b~0c", map[string]any{
+			"type": "array", "items": map[string]any{
+				"type": "object", "additionalProperties": false, "required": []any{"a/b~c"},
+				"properties": map[string]any{"a/b~c": map[string]any{"type": "boolean", "x-faro-text": "line"}},
+			},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := resultschema.Parse(triageFile, withExtra(t, good, tc.node))
+			if err == nil {
+				t.Fatalf("Parse accepted x-faro-text %s", tc.name)
+			}
+			for _, want := range []string{triageFile, "x-faro-text", tc.pointer} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("Parse error %q does not name %s", err, want)
+				}
+			}
+		})
+	}
+}
+
+// The text rule reads the one node a string belongs to. An anyOf leaves that node unique only when the node
+// carrying it has no type or rule of its own and every branch names one JSON type no other branch names
+// (integer and number count as one, since a whole number fits both) without an anyOf of its own. Any other
+// anyOf would let a string the owner ruled `line` be read under some other node, so the load refuses it, naming
+// the file, anyOf and the node's JSON pointer. A nullable string, object or array still loads.
+func ambiguousAnyOf(t *testing.T) {
+	good := second(t)[triageSchema]
+	str := func(rule string) map[string]any {
+		n := map[string]any{"type": "string"}
+		if rule != "" {
+			n["x-faro-text"] = rule
+		}
+		return n
+	}
+	null := map[string]any{"type": "null"}
+	for _, tc := range []struct {
+		name, pointer string
+		node          map[string]any
+	}{
+		{"two string branches", "/properties/extra", map[string]any{"anyOf": []any{
+			map[string]any{"type": "string", "enum": []any{"a", "b"}}, str("line"), null,
+		}}},
+		{"two null branches", "/properties/extra", map[string]any{"anyOf": []any{str("line"), null, null}}},
+		{"an integer and a number branch", "/properties/extra", map[string]any{"anyOf": []any{
+			map[string]any{"type": "integer"}, map[string]any{"type": "number"},
+		}}},
+		{"an anyOf in a branch", "/properties/extra", map[string]any{"anyOf": []any{
+			map[string]any{"anyOf": []any{str("line"), null}}, null,
+		}}},
+		{"a type beside anyOf", "/properties/extra", map[string]any{
+			"type": "string", "x-faro-text": "line", "anyOf": []any{str("")},
+		}},
+		{"two string branches in items", "/properties/extra/items", map[string]any{
+			"type": "array", "items": map[string]any{"anyOf": []any{str("key"), str("line")}},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := resultschema.Parse(triageFile, withExtra(t, good, tc.node))
+			if err == nil {
+				t.Fatalf("Parse accepted %s", tc.name)
+			}
+			for _, want := range []string{triageFile, "anyOf", tc.pointer} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("Parse error %q does not name %s", err, want)
+				}
+			}
+		})
+	}
+	t.Run("distinct branches load", func(t *testing.T) {
+		node := map[string]any{"anyOf": []any{
+			str("line"), map[string]any{"type": "array", "items": str("key")}, map[string]any{"type": "integer"}, null,
+		}}
+		if _, err := resultschema.Parse(triageFile, withExtra(t, good, node)); err != nil {
+			t.Fatalf("Parse refused an anyOf of distinct single-typed branches: %v", err)
+		}
+	})
+}
+
+// withExtra is the triage schema with node as one more required member, extra.
+func withExtra(t *testing.T, good []byte, node map[string]any) []byte {
+	t.Helper()
+	return edited(t, good, func(d map[string]any) {
+		object(t, d["properties"])["extra"] = node
+		d["required"] = append(d["required"].([]any), "extra")
+	})
+}
+
+// Research's shipped schema keeps loading and its results keep fitting under the one text rule: block members
+// keep tabs and line breaks, line members refuse them, and every string refuses control characters. X-7
+func TestResearchResultsStillFit(t *testing.T) {
+	s := parseResearch(t)
+	body := func(edit func(map[string]any)) []byte {
+		b := shipped.ResearchDone[map[string]any](t)
+		if edit != nil {
+			edit(b)
+		}
+		raw, err := json.Marshal(b)
+		must(t, err)
+		return raw
+	}
+	finding := func(b map[string]any) map[string]any { return object(t, b["findings"].([]any)[0]) }
+	for _, tc := range []struct {
+		name string
+		body []byte
+		path string // "" when the body fits
+	}{
+		{"done", body(nil), ""},
+		{"blocked with a question", body(func(b map[string]any) {
+			b["status"] = "blocked"
+			b["question"] = map[string]any{"text": "Continue?\nOr stop.", "options": []any{
+				map[string]any{"id": "go", "label": "Go"}, map[string]any{"id": "stop", "label": "Stop here"},
+			}, "default_option": "go"}
+		}), ""},
+		{"a document with tabs, CRLF and Unicode", body(func(b map[string]any) {
+			b["document_md"] = "# Заголовок\r\n\n\tcode ✓\n"
+			b["open_questions"] = []any{"Why?\nBecause."}
+		}), ""},
+		{"newline in the title", body(func(b map[string]any) { b["title"] = "a\nb" }), "/title"},
+		{"C1 in a finding", body(func(b map[string]any) { finding(b)["evidence"] = "a\u0085b" }), "/findings/0/evidence"},
+		{"NUL in an open question", body(func(b map[string]any) { b["open_questions"] = []any{"a\x00"} }), "/open_questions/0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			broken := s.Validate(tc.body, false)
+			if tc.path == "" {
+				if len(broken) > 0 {
+					t.Fatalf("a fitting research result was refused: %v", broken)
+				}
+				return
+			}
+			if !slices.ContainsFunc(broken, func(v contract.EventPayloadStageRunEndedFailureValidatorErrorsElem) bool {
+				return v.Path == tc.path && v.Keyword == "x-faro-text"
+			}) {
+				t.Fatalf("violations %v, want x-faro-text at %s", broken, tc.path)
+			}
+		})
 	}
 }
