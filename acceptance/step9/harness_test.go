@@ -42,21 +42,9 @@ func fakeClaude(t *testing.T, plans ...replay) fakeCLI {
 	}
 	tokenFile := filepath.Join(root, "account.token")
 	write(t, tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN=step9-fixture-token\n"))
+	f := fakeCLI{root, filepath.Join(root, "account"), tokenFile}
 	for i, p := range plans {
-		prefix := filepath.Join(root, "plan", strconv.Itoa(i+1))
-		write(t, prefix+".stdout", p.stdout)
-		write(t, prefix+".stderr", p.stderr)
-		write(t, prefix+".exit", []byte(strconv.Itoa(p.code)))
-		write(t, prefix+".action", []byte(p.action))
-		if p.heartbeat != nil {
-			write(t, prefix+".heartbeat", p.heartbeat)
-		}
-		if p.bindSession {
-			write(t, prefix+".bind-session", nil)
-		}
-		if p.transcript != "" {
-			write(t, prefix+".transcript", []byte(p.transcript))
-		}
+		f.plan(t, i+1, p)
 	}
 	write(t, filepath.Join(root, "claude"), read(t, "testdata/fake-claude"))
 	must(t, os.Chmod(filepath.Join(root, "claude"), 0700))
@@ -68,7 +56,26 @@ func fakeClaude(t *testing.T, plans ...replay) fakeCLI {
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	t.Setenv("ANTHROPIC_AUTH_TOKEN", "")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
-	return fakeCLI{root, filepath.Join(root, "account"), tokenFile}
+	return f
+}
+
+// plan scripts the fake's nth process.
+func (f fakeCLI) plan(t *testing.T, n int, p replay) {
+	t.Helper()
+	prefix := filepath.Join(f.root, "plan", strconv.Itoa(n))
+	write(t, prefix+".stdout", p.stdout)
+	write(t, prefix+".stderr", p.stderr)
+	write(t, prefix+".exit", []byte(strconv.Itoa(p.code)))
+	write(t, prefix+".action", []byte(p.action))
+	if p.heartbeat != nil {
+		write(t, prefix+".heartbeat", p.heartbeat)
+	}
+	if p.bindSession {
+		write(t, prefix+".bind-session", nil)
+	}
+	if p.transcript != "" {
+		write(t, prefix+".transcript", []byte(p.transcript))
+	}
 }
 
 func (f fakeCLI) call(t *testing.T, n int, field string) []byte {

@@ -198,6 +198,14 @@ func startWorker(t *testing.T, f fakeCLI, cmd contract.CommandRecord, job contra
 
 func startWorkerWithProcess(t *testing.T, f fakeCLI, cmd contract.CommandRecord, job contract.Job, units *unitFake, process worker.Process) (*worker.Worker, *stateFake, contract.CommandRecord) {
 	t.Helper()
+	return startWorkerWith(t, f, cmd, job, units, process, bind().runners)
+}
+
+func startWorkerWith(
+	t *testing.T, f fakeCLI, cmd contract.CommandRecord, job contract.Job, units *unitFake,
+	process worker.Process, runners map[contract.CLI]worker.Runner,
+) (*worker.Worker, *stateFake, contract.CommandRecord) {
+	t.Helper()
 	launcher := broker.NewNone()
 	obs, err := launcher.Request(t.Context(), broker.Request{RunID: job.StageRunID})
 	must(t, err)
@@ -213,7 +221,7 @@ func startWorkerWithProcess(t *testing.T, f fakeCLI, cmd contract.CommandRecord,
 	}
 	cmd.Payload = parseObject(t, encode(t, map[string]any{"job": job}))
 	w := worker.New(worker.Dependencies{
-		State: state, Systemd: units, Launcher: launcher.(broker.Launcher), Process: process,
+		State: state, Systemd: units, Launcher: launcher.(broker.Launcher), Process: process, Runners: runners,
 		Now: time.Now, Executable: filepath.Join(f.root, "faro"), Revision: contract.GitSHA(strings.Repeat("a", 40)),
 		Instructions: func(context.Context, contract.Job) (string, string, error) {
 			return "Pinned role instruction.", "Pinned stage instruction.", nil

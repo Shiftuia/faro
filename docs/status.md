@@ -3,22 +3,20 @@
 ## Next
 
 Order agreed with the owner 2026-12-02; each item is one OpenSpec change.
-1. **Host kill run: done** (v0.5.1, 2026-12-03): task `01a238d9-8ca3-7323-8f0b-2cdcae549054`, `kill -9` of `faro serve` 90 s into execute; attempt 1 lived on and delivered (second-brain 6f1c4cd).
 2. **Notifications on the host** (FR-68, A-10): the Notifier port is built; kill metric 2026-12-16: a real gate reaches the owner and `faro gate answer` works; record it here.
 3. **Read-only UI** under `/ui/` (built 2026-12-03): verify on the host through HQ.
-4. **Runner port** (A-3): runner identity is data per route; the container runtime names no CLI.
 5. **Data-only work types** (A-1, A-2, A-4–A-7, A-11): a second work type touches only config, contracts, a role and tests (FR-13). Open enums leave DDL CHECKs; the owner approved one schema break with a wiped database and no migration code (2026-12-02).
 6. **`dev.repo-lite`** (branch, `make check`, human merge); then ops and the integrated kill matrix.
 7. **Cleanup:** recorded captures for hostres events and the CLI stream (test half); K-98 (typed turn-end outcome, container probe `absent|present|unknown`); deletions: broker history rollback (INV-21), the startup database copy, the in-engine maintenance scheduler, vendored hostres schemas and `PIN.json`, Faro's own hostres HTTP client if it fits.
 8. **Not built, later changes:** drain (`pause` level 2) before a planned restart; `superseded` and `faro task resubmit`; forward migrations at startup; the `cli_untested_version` alert (K-65).
 9. **Acceptance READMEs** still point at retired references (doccheck warns); the acceptance author drops them.
 
-Phase exit: three real research tasks `done(delivered)`, one surviving a daemon kill. 2026-12-02: hostres and video-studio delivered (second-brain `352a8c6`, `a8da2a8`); the faro task failed the kill before the fix (item 1).
+Phase exit met 2026-12-03: research delivered for hostres, video-studio (`352a8c6`, `a8da2a8`) and faro, the last surviving `kill -9` of `faro serve` (task `01a238d9-8ca3-7323-8f0b-2cdcae549054`, `6f1c4cd`).
 
 **Architecture debt** (review 2026-12-02 at f31cf0b; fix with the item that touches it):
 - **A-1** (high): open enums (output contract, routing key, stage kind, failure class, cli, event kind) are DDL CHECKs and a changed fingerprint is refused, so a new work type or outcome forces an epoch reset → reference data (item 5).
 - **A-2** (high): core hard-codes the research result contract (graph allows only research on execute, hand-written body validator, research-only codegen table); the result is validated twice, by worker and core → result schema named by the declaration, validated once.
-- **A-3** (high): no Runner port: podman runtime hard-codes `claude`/claudecli, the worker defaults to claude, the runner is per process not per route → item 4.
+- **A-3** (high, code lands): podman hard-coded `claude` → a per-route Runner port selects it; close with item 4.
 - **A-4** (high): stage kind decides the resource model (execute: slot and route, no repo lease; deliver: the reverse), so an agent stage needing a repo lease (`dev.repo-lite`) cannot be declared → declared resource needs per stage.
 - **A-5** (high): outcome and routing-key rules live in five places (schema enum, `x-faro-outcomes`, a copy in `core/graph`, a DDL CHECK, the status==routing_key check in worker and core) → generate from the schema.
 - **A-6** (high): stage guidance is a Go map keyed by (work type, version, stage), so a declaration bump fails Prepare until a new binary → guidance in the declaration.
@@ -30,6 +28,10 @@ Phase exit: three real research tasks `done(delivered)`, one surviving a daemon 
 - Keep: single-writer pure core, the 3-method broker port behind a Journal, the opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL enum marker test, fail-closed lookups.
 
 ## Known defects
+- **K-128** (low): `worker.Turn.Run` does not document that an error result still carries a fired `Watchdog`; a second runner dropping it leaves the container reusable.
+- **K-129** (low, docs): agent-turns FR-28 still names `RuntimeEnv` and says only the container adds `PWD`/`CLAUDE_CONFIG_DIR`.
+- **K-130** (low): `worker` is ~4.3k non-test lines, over the 2000-line package limit; split with item 5 or 7.
+- **K-131** (low): a `crypto/rand` failure in claudecli's `newHandle` ends `spawn_error`, not `protocol_error`.
 - **K-127** (low): a failed `/ui/` per-task read names no task and drops a waiting run's row.
 - **K-125** (low): a history reset no longer drops a lease-read failure still in flight (`adapters/hostres` `unreadable` checks only `newestRead`), so a run being torn down after a broker restore can show `broker_unavailable` until its next command answer. Fix: also compare `m.resets`.
 - **K-117** (low): a render or `Submit` error after a notification's claim leaves the row `dispatched` until restart (`dispatch/notifications.go`); health counts only `pending`.
@@ -39,7 +41,7 @@ Phase exit: three real research tasks `done(delivered)`, one surviving a daemon 
 - **K-121** (low): a gate notification retried after the gate closed still shows answer commands; `faro gate answer` refuses visibly.
 - **K-123** (low, design): rate-limited rows queue and never coalesce (one per template per `per_kind_min_interval_s`); sustained broker warnings or a flapping alert arrive hours late. Coalesce if seen.
 - **K-112** (low): `refreshTranscript` (`worker/collect.go`) trusts only the job's session, so a run that fell back to a fresh session drops its transcript pointer (the file stays under `<run dir>/cli`).
-- **K-113** (low): `internal/claudecli` decides the session fallback by `Attempt > 1`, not by the session's origin; an attempt-1 repair whose transcript vanished ends `protocol_error`.
+- **K-113** (low): `adapters/claudecli` decides the session fallback by `Attempt > 1`, not by the session's origin; an attempt-1 repair whose transcript vanished ends `protocol_error`. A fix also changes the fake runner in `worker/runnertest`, which copies the `Attempt > 1` rule.
 - **K-114** (low): the container's bridge dials `model.sock` at the host path, so a run dir path over ~107 bytes binds but cannot connect (host: 85). Fix: mount at a short fixed path.
 - **K-115** (low): a repair that falls back to a fresh session is recorded `initial` (`worker/exec.go`), so the one-repair stop does not hold until the wall budget.
 - **K-116** (low): `startProxy` leaves the socket file when `chmod` fails after bind, and binds before `chmod 0600` without a `umask 0177`.
@@ -62,7 +64,7 @@ Phase exit: three real research tasks `done(delivered)`, one surviving a daemon 
 - **K-12** (minor): comments in `db/migrations/0001_init.sql` cite retired ids; its bytes feed the schema fingerprint (INV-23), so they change only with a real schema change.
 - **K-14** (minor, tooling): doccheck misses a split reference under three-digit numbered lists and rejects literal Markdown link delimiters in prose.
 - **K-18** (minor, tests): killing the test process can orphan its slots daemon (no parent-death signal).
-- **K-31** (minor, tooling): go-arch-lint deep scanning is off for `engine`, `dispatch` and `adapterHostres` (`.go-arch-lint.yml`); archcheck still applies.
+- **K-31** (minor, tooling): go-arch-lint deep scanning is off for `engine`, `dispatch`, `adapterHostres` and `worker` (`.go-arch-lint.yml`); archcheck still applies.
 - **K-36** (minor): the writer accepts a stop's `stage_run.started` naming no reference while the run's request is unanswered (`engine/transitions.go`), against G-2b; an acceptance test expects it. Fix in an acceptance run.
 - **K-43** (minor): a repo contract's `env` is schema-checked only and never reaches the run (`worker/repo.go`).
 - **K-48** (medium): read answers are capped at 64 MiB only when sent; the events batch and other documents are built whole first (`engine/read_lists.go`, `api/read.go`).
@@ -84,7 +86,6 @@ Closed as won't fix: K-30 (stale), K-70, K-71, K-80, K-84 and K-85 (outside the 
 ## Not verified
 `make check` runs the daemon with temporary SQLite databases and Git repositories, fake D-Bus, Podman and process ports, and on Linux a private slots broker built from the pinned module. It runs without `realproc`.
 
-Pilot evidence (2026-12-02, v0.2.0, hostres v0.10.0): task `01a23482-7a4d-72d5-b1ce-0d4d9c819135` ran `execute` for real (lease, transient unit, rootless container behind the model proxy, Claude CLI, credential-helper fetch, pinned role; 203 s, 3.4 GB, $1.78, 19 KB cited result); deliver was not built then.
 
 | Behaviour | What proves it | Owner |
 |---|---|---|

@@ -85,3 +85,26 @@ func TranscriptRef(home, path string, before int64) *contract.TranscriptRef {
 		Bytes: int(n), OffsetStart: int(before), OffsetEnd: int(n),
 	}
 }
+
+// Transcript reads the record ref points at as it is now, keeping the offsets
+// of what the run appended. The run's own per-run CLI config directory is the
+// same host path inside and outside a container (ADR 0029), so only the
+// record of the session the stream confirmed, in this job's run and
+// workspace, is ever opened. session is empty when none was.
+func (r *Runner) Transcript(job contract.Job, ref contract.TranscriptRef, session string) *contract.TranscriptRef {
+	agent := job.Spec.Agent
+	if agent == nil || session == "" || !safeHandle(session) {
+		return nil
+	}
+	path := string(ref.Path)
+	home := filepath.Join(string(job.Paths.RunDir), "cli")
+	workspace := filepath.Clean(string(job.Paths.Workspace))
+	if path != TranscriptPath(home, workspace, session) {
+		return nil
+	}
+	now := TranscriptRef(home, path, int64(ref.OffsetEnd))
+	if now != nil {
+		now.OffsetStart, now.OffsetEnd = ref.OffsetStart, ref.OffsetEnd
+	}
+	return now
+}

@@ -111,7 +111,7 @@ WHERE r.task_id = ? AND r.stage = 'execute' AND r.attempt = ? AND o.kind = 'star
 func (b *writerLab) worker(state worker.State, units *unitFake, process worker.Process) *worker.Worker {
 	b.t.Helper()
 	w := worker.New(worker.Dependencies{
-		State: state, Systemd: units, Launcher: b.capacity.(broker.Launcher), Process: process,
+		State: state, Systemd: units, Launcher: b.capacity.(broker.Launcher), Process: process, Runners: bind().runners,
 		Now: func() time.Time { return b.now }, Revision: writerRevision, Executable: "faro",
 		Instructions: func(context.Context, contract.Job) (string, string, error) {
 			return "Pinned role.", "Pinned stage.", nil
@@ -261,7 +261,7 @@ func testConfirmedSession(t *testing.T) {
 	t.Run("process-without-session-evidence", func(t *testing.T) {
 		f := fakeClaude(t, replay{code: 1, stderr: []byte("exited before emitting an event\n")})
 		in := invocation(t, f)
-		got, err := bind().run(f.testContext(t), in, "claude", "subscription")
+		got, err := bind().run(f.testContext(t), in)
 		must(t, err)
 		f.count(t, 1)
 		eq(t, "empty event stream has a protocol failure", got.Failure != nil && got.Failure.Class == contract.FailureClassProtocolError, true)

@@ -241,6 +241,7 @@ func seedRepoDaemon(b *lab, repo contract.ConfigReposElem, key string) contract.
 func repoDaemonPorts(b *lab) worker.Dependencies {
 	return worker.Dependencies{
 		Systemd: b.units, Process: b.process, Now: time.Now, Revision: revision, Executable: "faro",
+		Runners: step8Runners(b.t),
 		Instructions: func(context.Context, contract.Job) (string, string, error) {
 			return roleText, stageText, nil
 		},

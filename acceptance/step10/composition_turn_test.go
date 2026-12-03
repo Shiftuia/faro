@@ -233,25 +233,3 @@ func checkContainerEnvironment(t *testing.T, f runFixture, host map[string]strin
 		}
 	}
 }
-
-// Step 10b AC-2. A plan refusal must precede every container side effect.
-// INV-3
-func TestContainerRefusedInvocationStartsNothing(t *testing.T) {
-	withAdapter(t, func(t *testing.T) {
-		f := preparedRun(t)
-		in := invocationFor(f.job)
-		in.RunnerID = "unsupported"
-		_, err := containerRuntime(f).Run(withTimeout(t), in)
-		t.Cleanup(func() {
-			if sawPodmanVerb(f.fake.calls(t), "create", "run", "start") {
-				must(t, fakePodmanCall(f.fake.root, []string{"rm", "--ignore", runName(f.job.StageRunID)}))
-			}
-		})
-		if !errors.Is(err, worker.ErrRefused) {
-			t.Errorf("unsupported runner should cause a typed refusal, got %v", err)
-		}
-		if sawPodmanVerb(f.fake.calls(t), "create", "run", "start", "exec") {
-			t.Error("refused invocation started a container or an agent turn")
-		}
-	})
-}

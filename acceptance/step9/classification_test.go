@@ -82,7 +82,7 @@ func checkFixture(t *testing.T, row fixtureCase, input replay) {
 	if row.name == "resume-ok" {
 		in.Job.Spec.Agent.Session.Mode = contract.AgentSpecSessionModeResume
 	}
-	got, err := bind().run(f.testContext(t), in, "claude", "subscription")
+	got, err := bind().run(f.testContext(t), in)
 	must(t, err)
 	f.count(t, 1)
 	eq(t, "exit code", got.ExitCode, row.code)
@@ -201,29 +201,24 @@ func invocation(t *testing.T, f fakeCLI) worker.Invocation {
 	}
 }
 
-// AC-7. Runner selection and credential policy must reject independently.
+// AC-7. The host process runs only the runner the invocation names, and the
+// Claude runner launches its own command line.
 func testRunnerIdentity(t *testing.T) {
-	for _, row := range []struct{ name, runner, mode string }{
-		{"supported", "claude", "subscription"},
-		{"credential-mode-as-runner", "subscription", "subscription"},
-		{"runner-as-credential-mode", "claude", "claude"},
-	} {
-		t.Run(row.name, func(t *testing.T) {
+	for _, name := range []string{"supported", "no-runner"} {
+		t.Run(name, func(t *testing.T) {
 			input := withSession(fixture(t, "structured-ok"), "a1", "__FARO_SESSION__")
 			f := fakeClaude(t, replay{stdout: input, bindSession: true})
 			in := invocation(t, f)
 			in.Job.Spec.Agent.Session.SessionID = ""
-			got, err := bind().run(f.testContext(t), in, row.runner, row.mode)
-			if errors.Is(err, errRunnerUnavailable) {
-				t.Fatal(err)
-			}
-			if row.name != "supported" {
-				if err == nil && (got.Failure == nil || got.Failure.Class != contract.FailureClassProtocolError) {
-					t.Fatal("unsupported runner or credential mode was accepted")
+			if name == "no-runner" {
+				_, err := bind().process.Run(f.testContext(t), in)
+				if !errors.Is(err, worker.ErrRefused) {
+					t.Fatalf("an invocation naming no runner = %v, want ErrRefused", err)
 				}
 				f.count(t, 0)
 				return
 			}
+			got, err := bind().run(f.testContext(t), in)
 			must(t, err)
 			f.count(t, 1)
 			args := f.argv(t, 1)

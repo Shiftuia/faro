@@ -63,9 +63,9 @@ func TestKfix7Round2WorkerExecCancelDuringSetup(t *testing.T) {
 		}
 		kfix7Must(t, err)
 		var exit struct {
-			Interrupted bool                                      `json:"interrupted"`
+			Interrupted bool                                       `json:"interrupted"`
 			Failure     *contract.EventPayloadStageRunEndedFailure `json:"failure"`
-			Invocations []contract.Invocation                     `json:"invocations"`
+			Invocations []contract.Invocation                      `json:"invocations"`
 		}
 		kfix7Must(t, json.Unmarshal(raw, &exit))
 		if exit.Failure != nil {
@@ -98,6 +98,7 @@ func TestKfix7Round2WorkerExecCancelDuringSetup(t *testing.T) {
 		w := worker.New(worker.Dependencies{
 			Process:      fakeProcess{},
 			AgentRuntime: rt,
+			Runners:      kfix7Runners(),
 			Now:          func() time.Time { return time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC) },
 		})
 		_ = w.Exec(ctx, runDir)
@@ -125,6 +126,7 @@ func TestKfix7Round2WorkerExecCancelDuringSetup(t *testing.T) {
 		w := worker.New(worker.Dependencies{
 			Process:      fakeProcess{},
 			AgentRuntime: rt,
+			Runners:      kfix7Runners(),
 			Now:          func() time.Time { return time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC) },
 		})
 		err := w.Exec(ctx, runDir)

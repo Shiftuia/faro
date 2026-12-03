@@ -288,7 +288,7 @@ func daemonLab(t *testing.T) (*lab, *restartSystemd, func(), contract.UUID) {
 	systemd := &restartSystemd{unitFake: b.units}
 	deps := worker.Dependencies{
 		Systemd: systemd, Process: b.process, Now: time.Now, Revision: revision, Executable: "faro",
-		Deliverers: map[contract.Key]worker.Deliverer{"vault": b.deliverer},
+		Deliverers: map[contract.Key]worker.Deliverer{"vault": b.deliverer}, Runners: step8Runners(b.t),
 		Instructions: func(context.Context, contract.Job) (string, string, error) {
 			return roleText, stageText, nil
 		},

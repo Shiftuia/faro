@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Shiftuia/faro/adapters/claude"
 	"github.com/Shiftuia/faro/adapters/podman"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
@@ -188,7 +187,7 @@ func round2Runtime(t *testing.T, dir string) (*podman.Runtime, string) {
 }
 
 func round2Invocation(job contract.Job) worker.Invocation {
-	return worker.Invocation{Job: job, RunnerID: "claude", CredentialMode: "subscription", Stdin: []byte("Fixture prompt.\n")}
+	return worker.Invocation{Job: job, Runner: buildRunners()[job.Spec.Agent.Route.CLI], Stdin: []byte("Fixture prompt.\n")}
 }
 
 func TestStep10bPodmanProxySocketAtCreate(t *testing.T) {
@@ -250,7 +249,7 @@ func TestStep10bPodmanInterruptedTeardownAndRepair(t *testing.T) {
 		round2Write(t, filepath.Join(dir, "invalid-result"), nil)
 		round2Write(t, filepath.Join(dir, "hold-after-terminal"), nil)
 		w := worker.New(worker.Dependencies{
-			Process: claude.New(), AgentRuntime: runtime, Now: time.Now, Rules: resultRules,
+			Process: worker.HostProcess{}, AgentRuntime: runtime, Runners: buildRunners(), Now: time.Now, Rules: resultRules,
 		})
 		err := w.Exec(t.Context(), runDir)
 		var exit struct {

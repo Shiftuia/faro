@@ -86,7 +86,7 @@ func testStrictStream(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			f := fakeClaude(t, replay{stdout: row.raw})
 			in := invocation(t, f)
-			got, err := bind().run(f.testContext(t), in, "claude", "subscription")
+			got, err := bind().run(f.testContext(t), in)
 			must(t, err)
 			if got.Failure == nil || got.Failure.Class != contract.FailureClassProtocolError || got.Result != nil {
 				t.Error("stream failed to reject a duplicate member or foreign session")
@@ -103,7 +103,7 @@ func testStrictStream(t *testing.T) {
 		f := fakeClaude(t, replay{stdout: append(bytes.Clone(init), '\n'), heartbeat: assistant, action: "wall"})
 		in := invocation(t, f)
 		in.Job.Timeouts.WallS, in.Job.Timeouts.StallS = 3, 1
-		got, err := bind().run(f.testContext(t), in, "claude", "subscription")
+		got, err := bind().run(f.testContext(t), in)
 		must(t, err)
 		eq(t, "watchdog with only foreign activity", got.Watchdog, "stall")
 		eq(t, "foreign activity contributed no tokens", got.Usage.InputTokens, 0)
@@ -228,12 +228,12 @@ func testCostUncommittedTurn(t *testing.T) {
 	in.Job.Spec.Agent.Session = contract.AgentSpecSession{
 		Mode: contract.AgentSpecSessionModeResume, SessionID: initialSession, PreviousTotalCostUSD: decimalPointer("0.08004"),
 	}
-	_, err := bind().run(f.testContext(t), in, "claude", "subscription")
+	_, err := bind().run(f.testContext(t), in)
 	must(t, err)
 	f.count(t, 1)
 	retry := invocation(t, f)
 	retry.Job.Spec.Agent.Session = in.Job.Spec.Agent.Session
-	got, err := bind().run(f.testContext(t), retry, "claude", "subscription")
+	got, err := bind().run(f.testContext(t), retry)
 	must(t, err)
 	f.count(t, 2)
 	checkNoAccountWrites(t, f)

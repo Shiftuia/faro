@@ -179,24 +179,68 @@ func TestAdapterNamesStayInTheirAdapter(t *testing.T) {
 			if !under(path, rule.from) {
 				continue
 			}
-			for _, name := range slices.Concat(pkg.GoFiles, pkg.IgnoredGoFiles) {
-				if strings.HasSuffix(name, "_test.go") {
-					continue
-				}
-				files++
-				source, err := os.ReadFile(filepath.Join(pkg.Dir, name))
-				if err != nil {
-					t.Fatal(err)
-				}
-				for i, line := range strings.Split(string(source), "\n") {
-					if strings.Contains(strings.ToLower(line), strings.ToLower(rule.name)) {
-						t.Errorf("%s/%s:%d names %q, which belongs to its adapter", path, name, i+1, rule.name)
-					}
-				}
-			}
+			files += scanNames(t, path, pkg, []string{rule.name})
 		}
 		if files == 0 {
 			t.Errorf("go list found no production files under %s", rule.from)
 		}
 	}
+}
+
+// cliNames name the agent CLI and its vendor. Only the CLI's Runner adapter
+// and the composition root that registers it by route cli may spell them
+// (ADR 0030): the worker, the container runtime and every other package
+// reach the CLI through the Runner port.
+var cliNames = []string{"claude", "anthropic"}
+
+// cliNameOwners may name the CLI. Test-only trees are not production.
+var cliNameOwners = []string{faro + "/adapters/claudecli", faro + "/cmd/faro", faro + "/acceptance", faro + "/tools"}
+
+// TestCLINamesStayInTheRunnerAdapter reads every production file of the
+// module outside the Runner adapter and the composition root, whatever its
+// build constraints, comments included.
+func TestCLINamesStayInTheRunnerAdapter(t *testing.T) {
+	packages := listPackages(t, "../..")
+	scanned := map[string]bool{}
+	for path, pkg := range packages {
+		if pkg.Standard || !under(path, faro) || allowed(path, cliNameOwners) {
+			continue
+		}
+		if scanNames(t, path, pkg, cliNames) > 0 {
+			scanned[path] = true
+		}
+	}
+	for _, want := range []string{faro + "/worker", faro + "/adapters/podman", faro + "/roles", faro + "/adapters/systemd"} {
+		if !scanned[want] {
+			t.Errorf("go list found no production files of %s", want)
+		}
+	}
+	if _, ok := packages[faro+"/internal/claudecli"]; ok {
+		t.Error(faro + "/internal/claudecli still exists: the Claude CLI is the Runner adapter " + faro + "/adapters/claudecli")
+	}
+}
+
+// scanNames reports each line of pkg's production files that names one of
+// names, case-insensitively, and returns how many files it read.
+func scanNames(t *testing.T, path string, pkg listedPackage, names []string) int {
+	t.Helper()
+	files := 0
+	for _, file := range slices.Concat(pkg.GoFiles, pkg.IgnoredGoFiles) {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		files++
+		source, err := os.ReadFile(filepath.Join(pkg.Dir, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(strings.ToLower(string(source)), "\n") {
+			for _, name := range names {
+				if strings.Contains(line, strings.ToLower(name)) {
+					t.Errorf("%s/%s:%d names %q, which belongs to its adapter", path, file, i+1, name)
+				}
+			}
+		}
+	}
+	return files
 }

@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Shiftuia/faro/adapters/claude"
 	"github.com/Shiftuia/faro/adapters/hostres"
 	"github.com/Shiftuia/faro/api"
 	"github.com/Shiftuia/faro/config"
@@ -79,7 +78,8 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return &codedError{codeSchemaInvalid, err}
 	}
-	if err := checkAccountTokenFiles(cfg); err != nil {
+	runners := buildRunners()
+	if err := checkRunners(cfg, runners); err != nil {
 		return &codedError{codeSchemaInvalid, err}
 	}
 	deliverers, err := buildDeliverers()
@@ -130,7 +130,7 @@ func serve(ctx context.Context) error {
 	defer func() { _ = reader.Close() }()
 
 	deps := worker.Dependencies{
-		Systemd: systemdPort, AgentRuntime: agentRuntime, Process: claude.New(),
+		Systemd: systemdPort, AgentRuntime: agentRuntime, Process: worker.HostProcess{}, Runners: runners,
 		Instructions: instructionsFor(cfg, string(cfg.AgentSkills.Path)),
 		Now:          time.Now, Revision: revision(),
 	}
@@ -201,19 +201,6 @@ func checkDeliverDeclarations(cfg contract.Config, types []config.WorkType, deli
 				return fmt.Errorf("faro: work type %q stage %q names unconfigured deliver_repo %q",
 					t.Ref.Name, s.ID, *s.Params.DeliverRepo)
 			}
-		}
-	}
-	return nil
-}
-
-// checkAccountTokenFiles validates every account's token file, a disabled
-// one included, through the runner's own check (ADR 0029, ADR 0030) before
-// this process opens its database or any listener. The error never names
-// the token value.
-func checkAccountTokenFiles(cfg contract.Config) error {
-	for i, a := range cfg.Routing.Accounts {
-		if _, err := claude.Secrets(string(a.TokenFile)); err != nil {
-			return fmt.Errorf("config: routing.accounts[%d].token_file: %w", i, err)
 		}
 	}
 	return nil

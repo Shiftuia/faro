@@ -28,7 +28,7 @@ func TestClaudeStreamDecodesBlankLines(t *testing.T) {
 			t.Run(row.name, func(t *testing.T) {
 				raw := row.prefix + string(valid) + row.suffix
 				f := fakeClaude(t, replay{stdout: []byte(raw)})
-				got, err := bind().run(f.testContext(t), invocation(t, f), "claude", "subscription")
+				got, err := bind().run(f.testContext(t), invocation(t, f))
 				must(t, err)
 				if row.malformed {
 					if got.Failure == nil || got.Failure.Class != contract.FailureClassProtocolError || got.Result != nil {
@@ -73,7 +73,7 @@ func testMalformedLineWithValidResult(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			raw := append([]byte(row.line+"\n"), valid...)
 			f := fakeClaude(t, replay{stdout: raw})
-			got, err := bind().run(f.testContext(t), invocation(t, f), "claude", "subscription")
+			got, err := bind().run(f.testContext(t), invocation(t, f))
 			must(t, err)
 			if got.Failure == nil || got.Failure.Class != contract.FailureClassProtocolError || got.Result != nil {
 				t.Error("stream with a refused line and a valid current-session result must end with protocol_error and no candidate")
@@ -95,7 +95,7 @@ func testMalformedTerminal(t *testing.T) {
 		`","is_error":true,"terminal_reason":"api_error","api_error_status":401,"total_cost_usd":0.08,` +
 		`"usage":{"input_tokens":23,"output_tokens":42},"ignored":"\uD800"}` + "\n")
 	f := fakeClaude(t, replay{stdout: raw, code: 1})
-	got, err := bind().run(f.testContext(t), invocation(t, f), "claude", "subscription")
+	got, err := bind().run(f.testContext(t), invocation(t, f))
 	must(t, err)
 	if got.Failure == nil || got.Failure.Class != contract.FailureClassProtocolError || got.Result != nil {
 		t.Errorf("malformed terminal claimed a typed outcome: failure = %+v", got.Failure)
@@ -117,7 +117,7 @@ func testMalformedHeartbeat(t *testing.T) {
 	f := fakeClaude(t, replay{heartbeat: heartbeat, action: "wall"})
 	in := invocation(t, f)
 	in.Job.Timeouts.WallS, in.Job.Timeouts.StallS = 3, 1
-	got, err := bind().run(f.testContext(t), in, "claude", "subscription")
+	got, err := bind().run(f.testContext(t), in)
 	must(t, err)
 	if got.Watchdog != "stall" || got.Failure == nil || got.Failure.Class != contract.FailureClassStalled {
 		t.Errorf("malformed heartbeats kept the runner alive: watchdog = %q, want stall", got.Watchdog)

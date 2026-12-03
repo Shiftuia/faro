@@ -10,7 +10,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Shiftuia/faro/adapters/claude"
 	"github.com/Shiftuia/faro/adapters/vault"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/task"
@@ -37,7 +36,8 @@ func runPayload(runDir string) int {
 		return 1
 	}
 	deps := worker.Dependencies{
-		Process: claude.New(), AgentRuntime: agentRuntime, Now: time.Now, Rules: resultRules, Deliverers: deliverers,
+		Process: worker.HostProcess{}, AgentRuntime: agentRuntime, Now: time.Now, Rules: resultRules, Deliverers: deliverers,
+		Runners: buildRunners(),
 	}
 	payload := worker.New(deps)
 	// A clean cancellation is never worth a failed exit or this log line:

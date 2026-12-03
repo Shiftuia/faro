@@ -2,10 +2,9 @@
 // rootless Podman container (ADR 0026): verified placement under the broker's
 // lease, a read-only digest-pinned image, no capabilities, no network but a
 // Unix socket to the trusted model proxy, and bounded tmpfs for /tmp. It sits
-// behind the worker's AgentRuntime port and runs the Claude CLI through
-// podman exec instead of directly on the host, sharing internal/claudecli's
-// command line and stream-json protocol with the host runner, so the two
-// cannot disagree on one stream.
+// behind the worker's AgentRuntime port and runs its invocation's own Runner
+// through podman exec, framing whatever command, environment and secret that
+// Runner plans: it names no CLI of its own.
 package podman
 
 import (
@@ -24,7 +23,6 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/faro/internal/claudecli"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -102,16 +100,21 @@ func New(settings Settings) *Runtime {
 }
 
 // Run runs one CLI turn of job inside its run's container, creating and
-// verifying it on the run's first turn and reusing it for a repair. A plan
-// refusal is checked before the container is ever touched (INV-3).
-// The account's token file is re-validated and read before every turn, this
-// one included, never only once at startup (ADR 0029): a bad token file
-// refuses the turn before podman create or exec ever runs.
+// verifying it on the run's first turn and reusing it for a repair. A nil
+// runner, a Turn refusal and a Secrets error are all checked before the
+// container is ever touched (INV-3). The account's token file is
+// re-validated and read before every turn, this one included, never only
+// once at startup (ADR 0029): a bad token file refuses the turn before
+// podman create or exec ever runs.
 func (r *Runtime) Run(ctx context.Context, invocation worker.Invocation) (worker.InvocationResult, error) {
-	if _, err := claudecli.Plan(invocation); err != nil {
-		return worker.InvocationResult{}, fmt.Errorf("%w: %w", worker.ErrRefused, err)
+	if invocation.Runner == nil {
+		return worker.InvocationResult{}, fmt.Errorf("adapters/podman: %w: no runner", worker.ErrRefused)
 	}
-	secrets, err := claudecli.Secrets(string(invocation.Job.Spec.Agent.TokenFile))
+	turn, err := invocation.Runner.Turn(invocation)
+	if err != nil {
+		return worker.InvocationResult{}, err
+	}
+	secrets, err := invocation.Runner.Secrets(string(invocation.Job.Spec.Agent.TokenFile))
 	if err != nil {
 		return worker.InvocationResult{}, fmt.Errorf("adapters/podman: %w: %w", worker.ErrRefused, err)
 	}
@@ -119,7 +122,7 @@ func (r *Runtime) Run(ctx context.Context, invocation worker.Invocation) (worker
 	if err != nil {
 		return worker.InvocationResult{}, err
 	}
-	return r.runTurn(ctx, c.name, invocation, secrets)
+	return r.runTurn(ctx, c.name, invocation.Job.StageRunID, turn, secrets)
 }
 
 // Close ends and removes job's run's container by its deterministic name,

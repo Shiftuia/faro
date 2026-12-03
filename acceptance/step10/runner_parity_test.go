@@ -13,14 +13,13 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/livewait"
-	"github.com/Shiftuia/faro/adapters/claude"
+	"github.com/Shiftuia/faro/adapters/claudecli"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
 )
 
 func invocationFor(job contract.Job) worker.Invocation {
-	return worker.Invocation{Job: job, RunnerID: "claude", CredentialMode: "subscription",
-		Stdin: []byte("Offline synthetic fixture\n")}
+	return worker.Invocation{Job: job, Runner: claudecli.New(), Stdin: []byte("Offline synthetic fixture\n")}
 }
 
 func containerRuntime(f runFixture) worker.AgentRuntime {
@@ -88,7 +87,7 @@ func replayOnAdapters(t *testing.T, f runFixture, replay streamReplay) (worker.I
 	in := invocationFor(f.job)
 	hostOut, containerOut := sha256.New(), sha256.New()
 	in.Stdout = hostOut
-	hostResult, err := claude.New().Run(withTimeout(t), in)
+	hostResult, err := worker.HostProcess{}.Run(withTimeout(t), in)
 	must(t, err)
 	in.Stdout = containerOut
 	containerResult := runContainerTurn(t, f, in)

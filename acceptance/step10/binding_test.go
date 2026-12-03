@@ -7,7 +7,9 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/Shiftuia/faro/adapters/claudecli"
 	"github.com/Shiftuia/faro/adapters/podman"
+	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -54,6 +56,9 @@ func requireRunProxySettings(t *testing.T) {
 
 func containerWorker(s containerSettings, deps worker.Dependencies) *worker.Worker {
 	deps.AgentRuntime = configuredContainerRuntime(s)
+	if deps.Runners == nil {
+		deps.Runners = map[contract.CLI]worker.Runner{contract.CLISubscription: claudecli.New()}
+	}
 	return worker.New(deps)
 }
 

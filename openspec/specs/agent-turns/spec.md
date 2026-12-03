@@ -85,3 +85,10 @@ Each usage window a run's CLI streams report SHALL reach `stage_run.ended` once,
 #### Scenario: Windows (step9: TestRunEndsWithEveryLimitWindow, TestRunWithoutLimitEventsReportsNoWindows)
 - **WHEN** a turn and its repair report windows in any status; none are reported
 - **THEN** each once with its last state; none
+
+### Requirement: The Runner port
+Each turn SHALL run through the Runner its route's `cli` selects from one registry, which plans the process and reads its stream, the host or container framing it naming no CLI; a `cli` without a runner SHALL stop startup.
+
+#### Scenario: Runners (step9: TestClaudeCLIPassesTheRunnerSuite, TestFakeRunnerPassesTheRunnerSuite, TestJobWithoutItsRunnerStartsNoProcess; step10: TestContainerRunsTheRunnersOwnCommand; faro: TestServeAdmitsExactlyTheRegistrysRunners; archcheck: TestCLINamesStayInTheRunnerAdapter)
+- **WHEN** both runners meet success, typed failures, a warning, a broken stream, silence and a missing session; a container runs another runner; a `cli` has no runner
+- **THEN** the same typed results; that runner's command; startup fails, a job naming it ends `protocol_error` with no process

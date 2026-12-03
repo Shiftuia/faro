@@ -33,7 +33,7 @@ type skillsManifest struct {
 // dest's `skills/<skill id>`, read from commit's root `skills.yaml` registry
 // rather than any later or locally edited working tree: a role names skills
 // by the same id the registry keys them under, which is also the directory
-// Claude Code's own materializer installs that skill at under its config
+// the agent CLI's own materializer installs that skill at under its config
 // directory, regardless of how many path segments the registry's own
 // `target` names.
 //

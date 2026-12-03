@@ -27,6 +27,7 @@ import (
 	"github.com/Shiftuia/faro/store"
 	"github.com/Shiftuia/faro/worker"
 	"github.com/Shiftuia/faro/worker/delivertest"
+	"github.com/Shiftuia/faro/worker/runnertest"
 	"github.com/Shiftuia/faro/worktype"
 	_ "modernc.org/sqlite"
 )
@@ -342,6 +343,7 @@ func (b *lab) bootWithWorker(deps worker.Dependencies) {
 	deps.State, deps.Systemd = &workerState{Engine: b.e, b: b}, b.units
 	deps.Launcher, deps.Process = &launchBarrier{Launcher: launcher, b: b}, b.process
 	deps.Deliverers = map[contract.Key]worker.Deliverer{"vault": b.deliverer}
+	deps.Runners = step8Runners(b.t)
 	deps.Instructions = func(ctx context.Context, job contract.Job) (string, string, error) {
 		if b.instructions != nil {
 			return b.instructions(ctx, job)
@@ -364,6 +366,12 @@ func (b *lab) bootWithWorker(deps worker.Dependencies) {
 		b.background("manager", b.manager.Run)
 	}
 	b.pump()
+}
+
+// step8Runners is the payload's runner registry. The fake process answers
+// every turn itself, so the runner it names never starts a process.
+func step8Runners(t *testing.T) map[contract.CLI]worker.Runner {
+	return map[contract.CLI]worker.Runner{contract.CLISubscription: runnertest.NewFake(t)}
 }
 
 func (b *lab) background(name string, run func(context.Context) error) {

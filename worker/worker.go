@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os/exec"
 	"sync"
 	"time"
 
@@ -119,10 +120,9 @@ type Invocation struct {
 	// before it has written it there.
 	Stdout io.Writer
 	Stderr io.Writer
-	// RunnerID names the runner the process is for and CredentialMode how it
-	// authenticates. A runner checks each on its own.
-	RunnerID       string
-	CredentialMode string
+	// Runner is the Runner the route's cli selected from the payload's registry
+	// (ADR 0030); nil refuses the job before any process starts.
+	Runner Runner
 	// Wall is what is left of the run's wall budget for this process; zero is the
 	// job's whole budget.
 	Wall time.Duration
@@ -149,9 +149,6 @@ type Warning struct {
 // ErrRefused marks an invocation a runner will not launch: no CLI process ran,
 // and the same job would be refused again.
 var ErrRefused = errors.New("worker: the runner refuses the invocation")
-
-// defaultRunner is the runner of an agent job when the dependencies name none.
-const defaultRunner = "claude"
 
 // InvocationResult is what a finished CLI process left. Result and Failure come
 // from the typed terminal event; at most one is set. A terminal event with
@@ -201,14 +198,39 @@ type Process interface {
 	Run(ctx context.Context, invocation Invocation) (InvocationResult, error)
 }
 
-// TranscriptKeeper is a Process whose CLI keeps its own record of a session,
-// which may still grow after the process has ended.
-type TranscriptKeeper interface {
+// Runner is the worker's port to one agent CLI (ADR 0030), selected per route
+// by its cli from the payload's own registry: it validates its account's
+// token file, plans a turn and, at collection, re-reads its transcript. It
+// names no process framing of its own: the host or container that carries the
+// turn alone starts and watches the process Turn plans.
+type Runner interface {
+	// Secrets validates and reads an account's token file, never by value in
+	// any later argv (ADR 0029).
+	Secrets(tokenFile string) ([]Secret, error)
+	// Turn plans one CLI process for in, or refuses it with ErrRefused before
+	// any process starts.
+	Turn(in Invocation) (Turn, error)
 	// Transcript reads the record ref points at again, for the job's run: its
 	// digest and size as they are now, with the offsets kept. session is the one
 	// the run's invocations confirmed, empty when none did. It is nil when that
 	// record is not the session's or cannot be read any more.
 	Transcript(job contract.Job, ref contract.TranscriptRef, session string) *contract.TranscriptRef
+}
+
+// Turn is one CLI process a Runner has planned, framed by whatever host its
+// invocation runs on.
+type Turn interface {
+	// Command is the CLI argv, binary first, resolved on the PATH where it runs.
+	Command() []string
+	// Env holds what the turn sets itself.
+	Env() []string
+	// Inherit names variables taken from the host, never a secret's name.
+	Inherit() []string
+	Workspace() string
+	// Run sets cmd's stdin, stdout, stderr, process group and WaitDelay,
+	// supervises it under the job's watchdogs and returns what the process left.
+	// cmd's path, args, env and dir are the host's to set, before Run is called.
+	Run(ctx context.Context, cmd *exec.Cmd) (InvocationResult, error)
 }
 
 // AgentRuntime isolates every turn of an agent stage run inside its own
@@ -231,7 +253,7 @@ type AgentRuntime interface {
 }
 
 // Dependencies are the ports of a worker and its settings. All ports are
-// required but Runner and Rules, and Exec uses only those two, Process and Now.
+// required but Runners and Rules, and Exec uses only those two, Process and Now.
 type Dependencies struct {
 	State    State
 	Systemd  Systemd
@@ -271,8 +293,9 @@ type Dependencies struct {
 	Revision contract.GitSHA
 	// Executable is the faro binary a unit runs.
 	Executable string
-	// Runner names the runner of agent jobs; empty is the default one.
-	Runner string
+	// Runners is the payload's one registry of Runner adapters by route cli
+	// (ADR 0030): a cli absent here refuses the job before any process starts.
+	Runners map[contract.CLI]Runner
 	// Rules lists where a result body that satisfies its schema still breaks its
 	// output contract under the stage's policy on a decision that cancels by
 	// itself. Nil leaves those rules to the writer alone.

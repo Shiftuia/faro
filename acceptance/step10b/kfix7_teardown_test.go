@@ -16,6 +16,7 @@ import (
 
 	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/adapters/claudecli"
 	"github.com/Shiftuia/faro/adapters/podman"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
@@ -106,7 +107,7 @@ func TestKfix7ContainerTeardownAndSettlement(t *testing.T) {
 		})
 
 		job := kfix7AgentJob(t, dir)
-		inv := worker.Invocation{Job: job, RunnerID: "claude", CredentialMode: "subscription", Stdin: []byte("prompt\n")}
+		inv := worker.Invocation{Job: job, Runner: claudecli.New(), Stdin: []byte("prompt\n")}
 		// First turn creates and caches the run container without interrupting it.
 		if _, err := rt.Run(t.Context(), inv); err != nil {
 			t.Fatalf("initial turn failed: %v", err)
@@ -145,6 +146,7 @@ func TestKfix7ContainerTeardownAndSettlement(t *testing.T) {
 		w := worker.New(worker.Dependencies{
 			Process:      fakeProcess{},
 			AgentRuntime: rt,
+			Runners:      kfix7Runners(),
 			Now:          func() time.Time { return time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC) },
 		})
 		err := w.Exec(ctx, runDir)
@@ -182,6 +184,7 @@ func TestKfix7ContainerTeardownAndSettlement(t *testing.T) {
 		w := worker.New(worker.Dependencies{
 			Process:      fakeProcess{},
 			AgentRuntime: rt,
+			Runners:      kfix7Runners(),
 			Now:          func() time.Time { return time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC) },
 		})
 		err := w.Exec(t.Context(), runDir)
@@ -238,6 +241,7 @@ func TestKfix7ContainerTeardownAndSettlement(t *testing.T) {
 				Systemd:      sys,
 				Launcher:     noopLauncher{},
 				AgentRuntime: rt,
+				Runners:      kfix7Runners(),
 				Instructions: func(context.Context, contract.Job) (string, string, error) { return "role", "stage", nil },
 				Now:          time.Now,
 				Revision:     contract.GitSHA(strings.Repeat("a", 40)),
@@ -299,6 +303,12 @@ func (fakeProcess) Identity() (contract.EventPayloadStageRunStartedProcess, erro
 
 func (fakeProcess) Run(context.Context, worker.Invocation) (worker.InvocationResult, error) {
 	return worker.InvocationResult{}, errors.New("unexpected host Process.Run")
+}
+
+// kfix7Runners is the payload's runner registry; the fake runtimes here never
+// start the runner's process.
+func kfix7Runners() map[contract.CLI]worker.Runner {
+	return map[contract.CLI]worker.Runner{contract.CLISubscription: claudecli.New()}
 }
 
 type fakeAgentRuntime struct {

@@ -1,0 +1,32 @@
+package main
+
+import (
+	"fmt"
+
+	"github.com/Shiftuia/faro/adapters/claudecli"
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/worker"
+)
+
+// buildRunners is the payload's one registry of Runner adapters by route cli
+// (ADR 0030), for both faro serve and faro worker exec.
+func buildRunners() map[contract.CLI]worker.Runner {
+	return map[contract.CLI]worker.Runner{contract.CLISubscription: claudecli.New()}
+}
+
+// checkRunners refuses at startup an account whose cli names no runner in
+// runners, and validates every other account's token file, a disabled one
+// included, through that runner (ADR 0029, ADR 0030), before this process
+// opens its database or any listener. The error never names the token value.
+func checkRunners(cfg contract.Config, runners map[contract.CLI]worker.Runner) error {
+	for i, a := range cfg.Routing.Accounts {
+		runner, ok := runners[a.CLI]
+		if !ok {
+			return fmt.Errorf("config: routing.accounts[%d].cli: no runner for %q", i, a.CLI)
+		}
+		if _, err := runner.Secrets(string(a.TokenFile)); err != nil {
+			return fmt.Errorf("config: routing.accounts[%d].token_file: %w", i, err)
+		}
+	}
+	return nil
+}

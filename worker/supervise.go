@@ -1,4 +1,4 @@
-package claudecli
+package worker
 
 import (
 	"context"
@@ -7,8 +7,6 @@ import (
 	"os/exec"
 	"syscall"
 	"time"
-
-	"github.com/Shiftuia/faro/worker"
 )
 
 // Limits are the watchdogs of one CLI process.
@@ -19,15 +17,24 @@ type Limits struct {
 	Wall, Stall, ExitGrace, StopGrace time.Duration
 }
 
+// Clock lets Supervise learn a process's watchdogs from its own stream: Start
+// marks when it began, Deadline is when the next watchdog fires and which, and
+// Activity is a token after every event that moves a deadline.
+type Clock interface {
+	Start(now time.Time)
+	Deadline(bounds Limits) (time.Time, Watchdog)
+	Activity() <-chan struct{}
+}
+
 // Supervise runs cmd to its end and ends it, with everything in its process
 // group, when a watchdog fires or ctx ends. It returns the watchdog that did. An
 // error means there is no finished process to report on: none was started, or it
 // could not be waited for. A process that was started is reaped either way.
-func Supervise(ctx context.Context, cmd *exec.Cmd, events *Stream, bounds Limits) (worker.Watchdog, error) {
+func Supervise(ctx context.Context, cmd *exec.Cmd, clock Clock, bounds Limits) (Watchdog, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	events.Start(time.Now())
+	clock.Start(time.Now())
 	if err := cmd.Start(); err != nil {
 		return "", err
 	}
@@ -35,7 +42,7 @@ func Supervise(ctx context.Context, cmd *exec.Cmd, events *Stream, bounds Limits
 	go func() { done <- cmd.Wait() }()
 	group := cmd.Process.Pid
 	for {
-		at, cause := events.Deadline(bounds)
+		at, cause := clock.Deadline(bounds)
 		if !time.Now().Before(at) {
 			select {
 			case err := <-done:
@@ -54,7 +61,7 @@ func Supervise(ctx context.Context, cmd *exec.Cmd, events *Stream, bounds Limits
 			// half of it is kept for writing down what the process left.
 			timer.Stop()
 			return "", ended(group, stop(group, done, bounds.StopGrace/2))
-		case <-events.Activity():
+		case <-clock.Activity():
 			timer.Stop()
 		case <-timer.C:
 		}

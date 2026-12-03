@@ -11,18 +11,13 @@ import (
 // oauthTokenKey is the one line a token file holds, "<oauthTokenKey>=<value>".
 const oauthTokenKey = "CLAUDE_CODE_OAUTH_TOKEN"
 
-// SecretNames names every secret Secrets reads from an account's token file.
-func SecretNames() []string {
-	return []string{oauthTokenKey}
-}
-
 // Secrets validates and reads one account's token file (ADR 0029): an existing
 // owner-only 0600 regular file, never a symlink, holding exactly one
 // CLAUDE_CODE_OAUTH_TOKEN=<value> line with a value that carries no
 // surrounding whitespace. Checked again before every container turn, never
 // only once at startup, so a file edited or swapped out after the daemon
 // started is never trusted stale. The returned error never names the value.
-func Secrets(path string) ([]worker.Secret, error) {
+func (r *Runner) Secrets(path string) ([]worker.Secret, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, fmt.Errorf("token_file %s does not exist", path)

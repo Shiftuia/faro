@@ -19,7 +19,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
-	"github.com/Shiftuia/faro/adapters/claude"
+	"github.com/Shiftuia/faro/adapters/claudecli"
 	"github.com/Shiftuia/faro/adapters/podman"
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
@@ -67,7 +67,7 @@ func TestRunnerOwnsTokenFileValidation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tok := filepath.Join(t.TempDir(), "primary.token")
 			kfix7Write(t, tok, []byte(body))
-			got, err := claude.Secrets(tok)
+			got, err := claudecli.New().Secrets(tok)
 			want := []worker.Secret{{Name: "CLAUDE_CODE_OAUTH_TOKEN", Value: leakCanary}}
 			if err != nil || !slices.Equal(got, want) {
 				t.Fatalf("valid 0600 token_file: secrets %v, err %v", len(got), err)
@@ -235,7 +235,7 @@ func TestRunnerOwnsTokenFileValidation(t *testing.T) {
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {
 			tok := tc.setup(t, t.TempDir())
-			secrets, err := claude.Secrets(tok)
+			secrets, err := claudecli.New().Secrets(tok)
 			if err == nil || secrets != nil {
 				t.Fatalf("the runner accepted bad token file (%s): %d secrets", tc.name, len(secrets))
 			}
@@ -537,7 +537,7 @@ esac
 		})
 
 		got, err := rt.Run(t.Context(), worker.Invocation{
-			Job: job, RunnerID: "claude", CredentialMode: "subscription", Stdin: []byte("Prompt.\n"),
+			Job: job, Runner: claudecli.New(), Stdin: []byte("Prompt.\n"),
 		})
 		if err != nil {
 			t.Fatalf("Runtime.Run failed: %v", err)
@@ -601,16 +601,18 @@ esac
 			t.Errorf("container CLAUDE_CODE_OAUTH_TOKEN = %q, want token from token_file", string(seenOAuth))
 		}
 
-		// Verify transcript was collected from <run dir>/cli and refreshed by TranscriptKeeper.
+		// Verify transcript was collected from <run dir>/cli and is re-read by
+		// the runner, whatever ran its process.
+		runner := claudecli.New()
 		mangled := strings.NewReplacer("/", "-", ".", "-").Replace(workspace)
 		wantPath := filepath.Join(cliDir, "projects", mangled, job.Spec.Agent.Session.SessionID+".jsonl")
 		wantSum := fmt.Sprintf("%x", sha256.Sum256([]byte(transcriptBody)))
 		if got.Transcript == nil || string(got.Transcript.Path) != wantPath || string(got.Transcript.SHA256) != wantSum {
 			t.Fatalf("turn transcript = %+v, want path=%s sha256=%s", got.Transcript, wantPath, wantSum)
 		}
-		refreshed := rt.Transcript(job, *got.Transcript, job.Spec.Agent.Session.SessionID)
+		refreshed := runner.Transcript(job, *got.Transcript, job.Spec.Agent.Session.SessionID)
 		if refreshed == nil || *refreshed != *got.Transcript {
-			t.Errorf("Runtime.Transcript refresh = %+v, want %+v", refreshed, got.Transcript)
+			t.Errorf("Runner.Transcript refresh = %+v, want %+v", refreshed, got.Transcript)
 		}
 
 		// Symlink swap under <run dir>/cli is still refused at collection.
@@ -618,8 +620,8 @@ esac
 		kfix7Write(t, outside, []byte(transcriptBody))
 		kfix7Must(t, os.Remove(wantPath))
 		kfix7Must(t, os.Symlink(outside, wantPath))
-		if swapped := rt.Transcript(job, *got.Transcript, job.Spec.Agent.Session.SessionID); swapped != nil {
-			t.Errorf("Runtime.Transcript trusted symlink-swapped file: %+v", swapped)
+		if swapped := runner.Transcript(job, *got.Transcript, job.Spec.Agent.Session.SessionID); swapped != nil {
+			t.Errorf("Runner.Transcript trusted symlink-swapped file: %+v", swapped)
 		}
 	})
 
@@ -658,7 +660,7 @@ esac
 			tc.breakToken(t, dir, tokenFile)
 
 			_, err := rt.Run(t.Context(), worker.Invocation{
-				Job: job, RunnerID: "claude", CredentialMode: "subscription", Stdin: []byte("Prompt.\n"),
+				Job: job, Runner: claudecli.New(), Stdin: []byte("Prompt.\n"),
 			})
 			if err == nil {
 				t.Fatalf("Runtime.Run accepted bad token file (%s)", tc.name)

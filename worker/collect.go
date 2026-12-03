@@ -157,18 +157,16 @@ func (h *handling) read(
 }
 
 // refreshTranscript replaces the payload's pointer at the CLI's own record,
-// taken when its process ended, by what the runner that ran the job reads
-// there at collection: the isolated run's own AgentRuntime, when one isolates
-// it, never the host Process it never reached.
+// taken when its process ended, by what the route's own Runner reads there at
+// collection: the same lookup Exec used, so a registry with no runner for the
+// route's cli leaves no pointer either.
 func (w *Worker) refreshTranscript(job contract.Job, exit *exitRecord) {
-	var keeper TranscriptKeeper
-	var ok bool
-	if job.Spec.Agent != nil && w.deps.AgentRuntime != nil {
-		keeper, ok = w.deps.AgentRuntime.(TranscriptKeeper)
-	} else {
-		keeper, ok = w.deps.Process.(TranscriptKeeper)
+	if job.Spec.Agent == nil || exit == nil || exit.Transcript == nil {
+		return
 	}
-	if !ok || job.Spec.Agent == nil || exit == nil || exit.Transcript == nil {
+	runner, ok := w.deps.Runners[job.Spec.Agent.Route.CLI]
+	if !ok {
+		exit.Transcript = nil
 		return
 	}
 	// exit.json is writable by the payload's side, so the pointer and the session
@@ -189,7 +187,7 @@ func (w *Worker) refreshTranscript(job contract.Job, exit *exitRecord) {
 		exit.Transcript = nil
 		return
 	}
-	exit.Transcript = keeper.Transcript(job, *exit.Transcript, session)
+	exit.Transcript = runner.Transcript(job, *exit.Transcript, session)
 }
 
 // reportable reports whether an end satisfies the contract of its report.

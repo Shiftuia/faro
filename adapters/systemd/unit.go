@@ -117,8 +117,8 @@ func getInt32Property(ctx context.Context, obj dbus.BusObject, iface, name strin
 }
 
 // processIdentity names pid: its start time in clock ticks since boot, and
-// the boot, read from the kernel exactly as adapters/claude reads them for
-// the payload's own process, but for an arbitrary pid instead of self.
+// the boot, read from the kernel exactly as worker.HostProcess reads them
+// for the payload's own process, but for an arbitrary pid instead of self.
 func processIdentity(pid int) (contract.EventPayloadStageRunStartedProcess, error) {
 	var out contract.EventPayloadStageRunStartedProcess
 	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")

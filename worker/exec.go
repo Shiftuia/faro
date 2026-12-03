@@ -51,8 +51,14 @@ func (w *Worker) Exec(ctx context.Context, runDir string) (err error) {
 		return err
 	}
 	if agent := job.Spec.Agent; agent != nil {
-		// The route says how the run authenticates, never which runner carries it.
-		invocation.RunnerID, invocation.CredentialMode = w.runner(), string(agent.Route.CLI)
+		cliRunner, ok := w.deps.Runners[agent.Route.CLI]
+		if !ok {
+			// INV-3: a cli the payload's registry has no runner for ends
+			// protocol_error before any process starts.
+			out := exitRecord{Invocations: []contract.Invocation{}, Failure: failure(contract.FailureClassProtocolError, "runner", nil)}
+			return writeJSON(filepath.Join(runDir, exitFile), out)
+		}
+		invocation.Runner = cliRunner
 	}
 	kind, err := adapter.Kind(job)
 	if err != nil {
@@ -148,13 +154,6 @@ func (w *Worker) turnRunner(job contract.Job) (turnRunnerPort, func(context.Cont
 		return w.deps.Process, nil
 	}
 	return w.deps.AgentRuntime, func(ctx context.Context) error { return w.deps.AgentRuntime.Close(ctx, job) }
-}
-
-func (w *Worker) runner() string {
-	if w.deps.Runner != "" {
-		return w.deps.Runner
-	}
-	return defaultRunner
 }
 
 // turns runs the CLI processes of an entered payload, record naming the first, and

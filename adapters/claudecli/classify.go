@@ -172,7 +172,7 @@ func sign(
 	exit int,
 	details ...string,
 ) *contract.EventPayloadStageRunEndedFailure {
-	sum := sha256.Sum256([]byte(Name + ":" + strings.Join(details, ":")))
+	sum := sha256.Sum256([]byte(name + ":" + strings.Join(details, ":")))
 	exited := contract.Int64(exit)
 	failed.Signature, failed.ExitCode = contract.SHA256(hex.EncodeToString(sum[:])), &exited
 	failed.ValidatorErrors = []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{}

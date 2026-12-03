@@ -23,7 +23,7 @@ func TestClaudeRejectsInvalidStreamLexemes(t *testing.T) {
 				in := invocation(t, f)
 				in.Job.Spec.Agent.Session.SessionID = initialSession
 				for _, alone := range []bool{false, true} {
-					got, err := bind().run(f.testContext(t), in, "claude", "subscription")
+					got, err := bind().run(f.testContext(t), in)
 					must(t, err)
 					if got.Result != nil || got.Failure == nil || got.Failure.Class != contract.FailureClassProtocolError {
 						t.Errorf("lexically invalid event allowed success: alone=%t candidate=%t failure=%+v", alone, got.Result != nil, got.Failure)

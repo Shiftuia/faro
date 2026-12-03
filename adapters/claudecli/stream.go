@@ -42,6 +42,8 @@ type Stream struct {
 	terminal time.Time
 }
 
+var _ worker.Clock = (*Stream)(nil)
+
 // NewStream returns a reader of session's stream, keeping every byte to keep.
 func NewStream(session string, keep io.Writer) *Stream {
 	return &Stream{
@@ -119,7 +121,7 @@ func (s *Stream) take() {
 
 // Deadline is when the next watchdog fires, and which: the wall budget, or
 // sooner the silence before the terminal event or the grace after it.
-func (s *Stream) Deadline(bounds Limits) (time.Time, worker.Watchdog) {
+func (s *Stream) Deadline(bounds worker.Limits) (time.Time, worker.Watchdog) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	at, cause := s.began.Add(bounds.Wall), worker.WatchdogWall

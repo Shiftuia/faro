@@ -23,12 +23,7 @@ func TestTranscriptCollectionRequiresValidAssignedSession(t *testing.T) {
 				cmd, job := jobFixture(t, f, 1)
 				assigned := job.Spec.Agent.Session.SessionID
 				path := transcriptFile(f, job, assigned)
-				process := bind().process
-				reader, ok := process.(worker.TranscriptKeeper)
-				if !ok {
-					t.Fatal("runner does not implement TranscriptKeeper")
-				}
-				keeper := &observedTranscriptKeeper{Process: process, keeper: reader}
+				keeper := &observedRunner{Runner: bind().runners[contract.CLISubscription]}
 				units := &unitFake{}
 				units.payload = func(ctx context.Context, runDir string) error {
 					if err := units.worker.Exec(ctx, runDir); err != nil {
@@ -56,7 +51,8 @@ func TestTranscriptCollectionRequiresValidAssignedSession(t *testing.T) {
 					write(t, exitPath, encode(t, exit))
 					return nil
 				}
-				w, state, cmd := startWorkerWithProcess(t, f, cmd, job, units, keeper)
+				w, state, cmd := startWorkerWith(t, f, cmd, job, units, bind().process,
+					map[contract.CLI]worker.Runner{contract.CLISubscription: keeper})
 				must(t, w.Handle(f.testContext(t), cmd, 1))
 				must(t, units.err)
 				eq(t, "unit starts", units.starts, 1)
@@ -76,15 +72,15 @@ func TestTranscriptCollectionRequiresValidAssignedSession(t *testing.T) {
 	})
 }
 
-// Observe a completed read even if the worker later discards the end report.
-type observedTranscriptKeeper struct {
-	worker.Process
-	keeper worker.TranscriptKeeper
+// Observe a completed read even if the worker later discards the end report:
+// collection reads the transcript through the job's runner.
+type observedRunner struct {
+	worker.Runner
 	opened *contract.TranscriptRef
 }
 
-func (p *observedTranscriptKeeper) Transcript(job contract.Job, ref contract.TranscriptRef, session string) *contract.TranscriptRef {
-	got := p.keeper.Transcript(job, ref, session)
+func (p *observedRunner) Transcript(job contract.Job, ref contract.TranscriptRef, session string) *contract.TranscriptRef {
+	got := p.Runner.Transcript(job, ref, session)
 	if got != nil {
 		p.opened = got
 	}

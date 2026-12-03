@@ -53,6 +53,8 @@ components:
     in: worker
   workerDelivertest:
     in: worker/delivertest
+  workerRunnertest:
+    in: worker/runnertest
   cli:
     in: cli
   cmdFaro:
@@ -61,8 +63,8 @@ components:
     in: worktype
   adapterDiscord:
     in: adapters/discord
-  adapterClaude:
-    in: adapters/claude
+  adapterClaudecli:
+    in: adapters/claudecli
   adapterHostres:
     in: adapters/hostres
   adapterPodman:
@@ -73,8 +75,6 @@ components:
     in: adapters/vault
   gitx:
     in: gitx
-  internalClaudecli:
-    in: internal/claudecli
   dbMigrations:
     in: db
   storeSqlcgen:
@@ -150,32 +150,22 @@ deps:
       - contractDecode
       - notify
       - store
-  # internalClaudecli is the Claude CLI's wire protocol shared by every
-  # runner that carries its turns; importing adapterClaude itself
-  # stays reserved for cmdFaro, so adapterPodman shares the protocol through
-  # this neutral package instead.
-  internalClaudecli:
-    mayDependOn:
-      - contract
-      - contractDecode
-      - contracts
-      - worker
   adapterDiscord:
     mayDependOn:
       - contract
       - notify
-  adapterClaude:
+  # adapterClaudecli is the Runner adapter of the Claude CLI (ADR 0030): the
+  # only package that names it, and the only one cmdFaro wires it through.
+  adapterClaudecli:
     mayDependOn:
       - contract
       - contractDecode
       - contracts
-      - internalClaudecli
       - worker
   adapterPodman:
     mayDependOn:
       - contract
       - contracts
-      - internalClaudecli
       - worker
   adapterSystemd:
     mayDependOn:
@@ -198,7 +188,12 @@ deps:
       - contract
     canUse:
       - hostresContract
+  # Supervise takes worker's own Clock interface, which adapterClaudecli's
+  # Stream and workerRunnertest's fake stream each implement: deep scan reads
+  # that as an injection edge into worker, the same shape as the broker's, so
+  # it is off here too.
   worker:
+    deepScan: false
     mayDependOn:
       - broker
       - contract
@@ -214,6 +209,12 @@ deps:
       - contractDecode
       - worker
       - workerDelivertest
+  # The conformance suite every Runner adapter passes (ADR 0030) and its fake
+  # runner: test-only, so it sits outside worker itself.
+  workerRunnertest:
+    mayDependOn:
+      - contract
+      - worker
   cli:
     mayDependOn:
       - contract
@@ -224,7 +225,7 @@ deps:
       - contractDecode
   cmdFaro:
     mayDependOn:
-      - adapterClaude
+      - adapterClaudecli
       - adapterDiscord
       - adapterHostres
       - adapterPodman
