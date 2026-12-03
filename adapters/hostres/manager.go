@@ -85,6 +85,12 @@ type Manager struct {
 	// history resets; see mark.
 	answered map[contract.UUID]int
 	resets   int
+	// sent counts, per run, the lease reads refresh has sent; see send.
+	sent map[contract.UUID]int
+	// newestRead is, per run, the highest sent count among its answered lease
+	// reads (L-8): a failed read is stale only against an answer to a
+	// read sent after it, so a slower older read's late answer must not hide it.
+	newestRead map[contract.UUID]int
 	// down is when a run's lease reads began to fail.
 	down map[contract.UUID]time.Time
 	// up marks a run whose latest lease read was answered and closed its alert.
@@ -123,6 +129,8 @@ func New(state State, cfg contract.Config, transport http.RoundTripper) *Manager
 		grants:        map[contract.UUID]grant{},
 		pulls:         map[contract.UUID]*outage{},
 		answered:      map[contract.UUID]int{},
+		sent:          map[contract.UUID]int{},
+		newestRead:    map[contract.UUID]int{},
 		down:          map[contract.UUID]time.Time{},
 		up:            map[contract.UUID]bool{},
 	}

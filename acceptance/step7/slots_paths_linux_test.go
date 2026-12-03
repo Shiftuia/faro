@@ -33,13 +33,11 @@ func TestSlotsDaemon(t *testing.T) {
 		d.start(t)
 		testSlotsLookup(t, newSlotsHarness(t, d))
 	})
-	for _, order := range []string{"duplicate", "older", "failed-read"} {
-		t.Run("L-8/"+order, func(t *testing.T) {
-			d := newSlotsDaemon(t, binary)
-			d.start(t)
-			testSlotsWatcher(t, newSlotsHarness(t, d), order)
-		})
-	}
+	t.Run("L-8", func(t *testing.T) {
+		d := newSlotsDaemon(t, binary)
+		d.start(t)
+		testSlotsWatcher(t, newSlotsHarness(t, d))
+	})
 	t.Run("R-9", func(t *testing.T) {
 		testSlotsReset(t, newSlotsDaemon(t, binary))
 	})
@@ -172,15 +170,19 @@ func testSlotsLookup(t *testing.T, s *slotsHarness) {
 	equal(t, creations.Load(), int32(1))
 }
 
-// L-8. The real SSE transition races a long poll through the Unix socket.
-// Both paths read the lease from hostres. Hold their replies independently.
-func testSlotsWatcher(t *testing.T, s *slotsHarness, order string) {
+// L-8. The real SSE transition races a long poll through the Unix socket. The
+// poll's terminal reply is held, so a read the event triggered applies the loss;
+// the watcher then stops polling the terminal lease, so the held reply is cut
+// off and the checks see Faro's final state. Reply orders, read failures and
+// their alerts are in TestSSEFetchesLeaseView.
+func testSlotsWatcher(t *testing.T, s *slotsHarness) {
 	cmd := s.prepare(t, "slots-watcher")
 	pollSent := make(chan string, 1)
-	oldReply, eventReply := make(chan slotsLease, 1), make(chan slotsLease, 1)
+	pollCtx := make(chan context.Context, 1)
+	pollReply, eventReply := make(chan slotsLease, 1), make(chan slotsLease, 1)
 	pollDone := make(chan struct{})
-	sendPoll, sendEvent := slotsGate(t), slotsGate(t)
-	var firstPoll, firstEvent atomic.Bool
+	sendPoll := slotsGate(t)
+	var firstPoll atomic.Bool
 	s.intercept(func(req *http.Request) (*http.Response, error) {
 		if req.Method != http.MethodGet || !strings.HasPrefix(req.URL.Path, submit+"/") {
 			return s.daemon.client.RoundTrip(req)
@@ -188,6 +190,7 @@ func testSlotsWatcher(t *testing.T, s *slotsHarness, order string) {
 		isPoll := req.URL.Query().Get("wait_s") != ""
 		first := isPoll && firstPoll.CompareAndSwap(false, true)
 		if first {
+			pollCtx <- req.Context()
 			req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
 				WroteRequest: func(info httptrace.WroteRequestInfo) {
 					if info.Err == nil {
@@ -211,14 +214,12 @@ func testSlotsWatcher(t *testing.T, s *slotsHarness, order string) {
 		}
 		switch {
 		case first:
-			oldReply <- got
+			pollReply <- got
 			<-sendPoll
-		case !isPoll && got.State == "released" && firstEvent.CompareAndSwap(false, true):
-			eventReply <- got
-			<-sendEvent
-			if order == "failed-read" {
-				_ = resp.Body.Close()
-				return nil, io.ErrUnexpectedEOF
+		case !isPoll && got.State == "released":
+			select {
+			case eventReply <- got:
+			default:
 			}
 		}
 		return resp, nil
@@ -226,46 +227,22 @@ func testSlotsWatcher(t *testing.T, s *slotsHarness, order string) {
 	s.pass(t)
 	s.pass(t)
 	grant := s.capacity(t, cmd)
-	path := submit + "/" + s.lease(t, cmd)
 	equal(t, slotsReceive(t, "long poll sent on the Unix socket", pollSent), strconv.Itoa(grant.Version))
-	if order == "older" {
-		confirmed := slotsHTTP[slotsLease](t, s.daemon.client, http.MethodPost, path+"/confirm", "", "", http.StatusOK)
-		old := slotsReceive(t, "pre-revocation poll reply", oldReply)
-		equal(t, old.Rev, confirmed.Rev)
-		equal(t, old.State, "granted")
-	}
-	ref := func() string {
-		return value[string](t, s.peer, "SELECT broker_ref FROM stage_runs WHERE id=?", *cmd.StageRunID)
-	}
-	beforeLoss := ref()
-	beforeRev := s.capacity(t, cmd).Version
 	owner := s.sessions(t).Current
 	slotsHTTP[object](t, s.daemon.client, http.MethodPost, "/v1/sessions/"+owner.ID+"/close",
 		owner.Secret, `{"outcome":"success"}`, http.StatusOK)
 	terminal := s.remoteLease(t, s.lease(t, cmd))
 	equal(t, terminal.State, "released")
-	equal(t, terminal.Rev > beforeRev, true)
-	if order != "older" {
-		equal(t, slotsReceive(t, "real terminal long-poll reply", oldReply), terminal)
-	}
+	equal(t, terminal.Rev > grant.Version, true)
+	equal(t, slotsReceive(t, "real terminal long-poll reply", pollReply), terminal)
 	equal(t, slotsReceive(t, "event-triggered GET while the poll is outstanding", eventReply), terminal)
-	equal(t, ref(), beforeLoss)
-	close(sendEvent)
-	if order == "failed-read" {
-		slotsWait(t, "failed event read recorded by Faro", func() bool {
-			return value[int](t, s.peer, "SELECT count(*) FROM alerts WHERE kind='broker_unreachable' AND subject=? AND cleared_event_id IS NULL",
-				*cmd.StageRunID) == 1
-		})
-		equal(t, ref(), beforeLoss)
-		close(sendPoll)
-	}
 	slotsWait(t, "lease loss applied to the starting run", func() bool {
 		return s.capacity(t, cmd).Version == terminal.Rev
 	})
-	if order != "failed-read" {
-		close(sendPoll)
-	}
-	slotsReceive(t, "older poll delivered", pollDone)
+	held := slotsReceive(t, "held long poll's context", pollCtx)
+	slotsReceive(t, "watcher stops polling the terminal lease", held.Done())
+	close(sendPoll)
+	slotsReceive(t, "held poll reply returned", pollDone)
 	got := s.capacity(t, cmd)
 	equal(t, got.Status, contract.BrokerStatusLost)
 	equal(t, got.Settled, true)

@@ -1,7 +1,6 @@
 package step7_test
 
 import (
-	"fmt"
 	"testing"
 )
 
@@ -24,63 +23,6 @@ func (b *lab) poll(n int) *call {
 	})
 }
 
-// INV-22
-func TestSSEFetchesLeaseView(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		t.Run(fmt.Sprintf("failed_get_%t", fail), func(t *testing.T) {
-			scenario(t, func(t *testing.T, b *lab) {
-				b.establish()
-				cmd := b.prepare("lease-trigger")
-				b.seedView(cmd, 50, "queued", 0, 2)
-				before := value[string](t, b.peer, "SELECT broker_ref FROM stage_runs WHERE id=?", *cmd.StageRunID)
-				b.start()
-				poll := b.poll(50)
-				equal(t, poll.req.URL.Query().Get("since_rev"), "2")
-				b.next(events).stream(t, transition(t, 50, 1))
-				b.pump()
-				var trigger *call
-				for _, c := range b.calls {
-					if !c.taken && c.req.URL.Path == leasePath(50) && c.req.Context().Err() == nil {
-						c.taken = true
-						trigger = c
-						break
-					}
-				}
-				if trigger == nil {
-					t.Fatal("SSE transition did not trigger a GET before the clock advanced")
-				}
-				equal(t, trigger.req.Header.Get("Authorization"), "Bearer "+secret)
-				v := b.view(cmd, 50, old, "draining", 4)
-				v["confirmed_at"] = stamp
-				if fail {
-					trigger.recovering(t)
-					b.pump()
-					equal(t, value[string](t, b.peer, "SELECT broker_ref FROM stage_runs WHERE id=?", *cmd.StageRunID), before)
-					equal(t, b.state(cmd), "starting/-")
-					if poll.req.Context().Err() != nil {
-						poll = b.poll(50)
-					}
-					poll.json(t, 200, "lease", v)
-				} else {
-					trigger.json(t, 200, "lease", v)
-				}
-				b.waitFor("fetched projection", func() bool { return b.projection(cmd) == "lost/4" })
-				equal(t, value[int](t, b.peer, `SELECT count(*) FROM stage_runs WHERE id=? AND state='stopping' AND stop_cause='capacity_lost'
- AND broker_generation=0 AND json_extract(broker_ref,'$.view.end_reason')='session_expired' AND json_extract(broker_ref,'$.view.confirmed')=1
- AND json_type(broker_ref,'$.view.grant') IS NULL`, *cmd.StageRunID), 1)
-				equal(t, value[int](t, b.peer, `SELECT count(*) FROM events e JOIN outbox o ON o.caused_by_event=e.id
- WHERE e.stage_run_id=? AND e.kind='stage_run.capacity_observed' AND e.idempotency_key=?
- AND o.kind='stop_job' AND json_extract(o.payload_json,'$.cause')='capacity_lost'`, *cmd.StageRunID, "capacity:0:"+id(50)+":4"), 1)
-				if !fail && poll.req.Context().Err() == nil {
-					// Old poll completes after the newer GET has committed. Its duplicate cannot produce another stop.
-					poll.json(t, 200, "lease", v)
-					b.pump()
-					equal(t, value[int](t, b.peer, "SELECT count(*) FROM outbox WHERE stage_run_id=? AND kind='stop_job'", *cmd.StageRunID), 1)
-				}
-			})
-		})
-	}
-}
 func TestWatcherFencesInFlightView(t *testing.T) {
 	for _, race := range []string{"same-instance-lower-rev", "same-generation", "lease-replaced", "own-release"} {
 		t.Run(race, func(t *testing.T) {

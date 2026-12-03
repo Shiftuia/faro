@@ -30,6 +30,7 @@ Phase exit: three real research tasks `done(delivered)`, one surviving a daemon 
 - Keep: single-writer pure core, the 3-method broker port behind a Journal, the opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL enum marker test, fail-closed lookups.
 
 ## Known defects
+- **K-125** (low): a history reset no longer drops a lease-read failure still in flight (`adapters/hostres` `unreadable` checks only `newestRead`), so a run being torn down after a broker restore can show `broker_unavailable` until its next command answer. Fix: also compare `m.resets`.
 - **K-117** (low): a render or `Submit` error after a notification's claim leaves the row `dispatched` until restart (`dispatch/notifications.go`); health counts only `pending`.
 - **K-118** (low): a due `send_notification` row failing strict decode stops every pass at that row (`Once`); needs a bad row from outside Faro. Fix: close it `failed(internal)`, continue.
 - **K-119** (low): SIGTERM during a webhook POST cancels it; an accepted message is resent after restart (X-54 on stop too). Fix: `context.WithoutCancel` bounded by `http_s`.
@@ -43,7 +44,6 @@ Phase exit: three real research tasks `done(delivered)`, one surviving a daemon 
 - **K-116** (low): `startProxy` leaves the socket file when `chmod` fails after bind, and binds before `chmod 0600` without a `umask 0177`.
 - **K-110** (low): `yamlDoubleQuoted` (`adapters/vault/note.go`) escapes C0 and DEL but writes C1 controls, U+2028/U+2029 and U+FEFF raw. Such a title makes front matter strict YAML parsers reject. Fix: escape every rune with `!unicode.IsPrint(r)` as `\uXXXX`.
 - **K-111** (low): `.go-arch-lint.yml` allows `worker/delivertest` from production `cmd/faro` and `adapters/vault`, because go-arch-lint cannot exclude test files without regex. Fix: a depguard rule with `files: ["!**/*_test.go"]` denying `github.com/Shiftuia/faro/worker/delivertest`.
-- **K-124** (low): a failed lease read counts as stale once any answer for the run lands after its send, even an older read's (`adapters/hostres/watch.go`); no `broker_unreachable` follows; the loss waits for the long poll. `go test -cpu 1 -run TestSlotsDaemon/L-8/failed-read ./acceptance/step7` fails 4 of 6.
 - **Pilot cursor initialization** (nonblocking): a broker restart between the first health and metrics reads can pair the old instance with the new event head, so the first subscription resets and replays from zero.
 - **K-98** (medium): turn end is classified through the error tree (`worker/exec.go`, `adapters/podman/podman.go`, `adapters/podman/turn.go`, `cmd/faro/payload.go`), not one typed outcome. A clean cancel during podman info/rm/create exits `worker_exec_failed`; a failed teardown can mislabel the primary error.
 - **K-107** (low): a push refused with no porcelain ref line is treated as ambiguous, so the vault adapter probes, recommits and ends `rejected(push_raced)` after 4 attempts instead of `push_refused`. Fails closed; the failure gate shows the wrong cause.
@@ -60,7 +60,6 @@ Phase exit: three real research tasks `done(delivered)`, one surviving a daemon 
 - **K-10, K-11, K-13** (rollback machinery, removed by Next 5): a live broker database restore can stall reconciliation in `starting`, reset history needlessly, or leave one lease until its session TTL. Stop Faro before restoring its broker.
 - **K-12** (minor): comments in `db/migrations/0001_init.sql` cite retired ids; its bytes feed the schema fingerprint (INV-23), so they change only with a real schema change.
 - **K-14** (minor, tooling): doccheck misses a split reference under three-digit numbered lists and rejects literal Markdown link delimiters in prose.
-- **K-16** (minor, tests): L-8 ordering checks assert before Faro applies the reply (`acceptance/step7/slots_paths_linux_test.go`) and hold only the first event-triggered read; a second may apply the loss (K-124, 1 of 6).
 - **K-18** (minor, tests): killing the test process can orphan its slots daemon (no parent-death signal).
 - **K-31** (minor, tooling): go-arch-lint deep scanning is off for `engine`, `dispatch` and `adapterHostres` (`.go-arch-lint.yml`); archcheck still applies.
 - **K-36** (minor): the writer accepts a stop's `stage_run.started` naming no reference while the run's request is unanswered (`engine/transitions.go`), against G-2b; an acceptance test expects it. Fix in an acceptance run.

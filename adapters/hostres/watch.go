@@ -74,7 +74,7 @@ func (m *Manager) refresh(
 			query.Set("since_rev", strconv.Itoa(stored))
 		}
 	}
-	seen := m.mark(run.StageRunID)
+	seq := m.send(run.StageRunID)
 	got, err := m.read(ctx, run, query, wait)
 	switch {
 	case answered(err, wire.ErrorCodeUnknownLease), errors.Is(err, errContradiction):
@@ -82,7 +82,7 @@ func (m *Manager) refresh(
 	case errors.Is(err, errStale):
 		return false, err
 	case err != nil:
-		return false, errors.Join(err, m.unreadable(ctx, run.StageRunID, seen))
+		return false, errors.Join(err, m.unreadable(ctx, run.StageRunID, seq))
 	case got.lease.Rev < stored:
 		// Revisions only grow within one history. From the broker instance the
 		// stored view came from, a lower one is a stale answer and changes nothing.
@@ -104,7 +104,7 @@ func (m *Manager) refresh(
 			return false, err
 		}
 	}
-	return advanced, m.readable(ctx, run.StageRunID)
+	return advanced, m.readable(ctx, run.StageRunID, seq)
 }
 
 // terminal reports a view that is no longer watched. A lease lost to a history

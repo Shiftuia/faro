@@ -29,6 +29,16 @@ func (m *Manager) mark(run contract.UUID) int {
 	return m.answered[run] + m.resets
 }
 
+// send assigns the next lease read of a run its send order, used by unreadable
+// and readable to tell a read's failure from a read sent after it answering
+// first (L-8).
+func (m *Manager) send(run contract.UUID) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sent[run]++
+	return m.sent[run]
+}
+
 // outage tracks how long one command has gone without a definitive answer.
 type outage struct {
 	m   *Manager
@@ -96,11 +106,13 @@ func (m *Manager) alertOutage(ctx context.Context, run contract.UUID, since time
 	return m.state.RaiseAlert(ctx, contract.AlertKindBrokerUnreachable, string(run))
 }
 
-// unreadable counts a failed read of a run's recorded lease, sent at mark seen,
+// unreadable counts a failed read of a run's recorded lease, sent at order seq,
 // into the run's outage: any wait of the run shows broker_unavailable, and
 // broker_unreachable follows once the configured time has passed. A read cut off
-// by ctx is not a failure.
-func (m *Manager) unreadable(ctx context.Context, run contract.UUID, seen int) error {
+// by ctx is not a failure. It is stale, and counts nothing, once a read sent
+// after it has already been answered (L-8): an answer to a read sent
+// before it is no evidence about it.
+func (m *Manager) unreadable(ctx context.Context, run contract.UUID, seq int) error {
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -110,7 +122,7 @@ func (m *Manager) unreadable(ctx context.Context, run contract.UUID, seen int) e
 	}
 	defer release()
 	m.mu.Lock()
-	if m.answered[run]+m.resets != seen {
+	if m.newestRead[run] > seq {
 		m.mu.Unlock()
 		return nil
 	}
@@ -124,10 +136,10 @@ func (m *Manager) unreadable(ctx context.Context, run contract.UUID, seen int) e
 	return m.alertOutage(ctx, run, since)
 }
 
-// readable ends a run's read outage after an answered read of its lease. The alert
-// is closed on the first answer after a failure, and on the first of this
-// process; later answers leave a command's own alert alone.
-func (m *Manager) readable(ctx context.Context, run contract.UUID) error {
+// readable ends a run's read outage after an answered read of its lease, sent at
+// order seq. The alert is closed on the first answer after a failure, and on the
+// first of this process; later answers leave a command's own alert alone.
+func (m *Manager) readable(ctx context.Context, run contract.UUID, seq int) error {
 	release, err := m.own(ctx)
 	if err != nil {
 		return err
@@ -136,6 +148,9 @@ func (m *Manager) readable(ctx context.Context, run contract.UUID) error {
 	m.mu.Lock()
 	up := m.up[run]
 	m.answered[run]++
+	if seq > m.newestRead[run] {
+		m.newestRead[run] = seq
+	}
 	delete(m.down, run)
 	m.mu.Unlock()
 	if up {
