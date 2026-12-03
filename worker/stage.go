@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 // StageAdapter holds what differs between the stage kinds of a job. A new kind
@@ -15,13 +16,13 @@ type StageAdapter interface {
 	// Prompt assembles what the stage's CLI reads, nil for a stage without one.
 	// pins is the job's own Prepare, by repo id: a resumed or retried run gets
 	// a new Prepare and new pins.
-	Prompt(ctx context.Context, job contract.Job, instructions Instructions, pins Pins) ([]byte, error)
+	Prompt(ctx context.Context, job contract.Job, instructions Instructions, pins prepare.Pins) ([]byte, error)
 	// Kind is the kind of the job's first invocation.
 	Kind(job contract.Job) (contract.InvocationKind, error)
 }
 
-// Instructions resolves the pinned role and stage text of an agent job.
-type Instructions func(ctx context.Context, job contract.Job) (role, stage string, err error)
+// Instructions resolves the pinned role text of an agent job.
+type Instructions func(ctx context.Context, job contract.Job) (role string, err error)
 
 // adapterFor returns the adapter of a job whose spec matches its kind.
 func adapterFor(job contract.Job) (StageAdapter, error) {
@@ -47,9 +48,9 @@ type agentStage struct{}
 // Prompt keeps one order: the stage preamble, the role's instructions, the
 // stage's, the task with its acceptance criteria, the typed stage inputs and,
 // for a job with repos, the commit each one is pinned to.
-func (agentStage) Prompt(ctx context.Context, job contract.Job, instructions Instructions, pins Pins) ([]byte, error) {
+func (agentStage) Prompt(ctx context.Context, job contract.Job, instructions Instructions, pins prepare.Pins) ([]byte, error) {
 	agent := job.Spec.Agent
-	role, stage, err := instructions(ctx, job)
+	role, err := instructions(ctx, job)
 	if err != nil {
 		return nil, fmt.Errorf("worker: instructions of role %s: %w", agent.Role, err)
 	}
@@ -65,7 +66,7 @@ func (agentStage) Prompt(ctx context.Context, job contract.Job, instructions Ins
 	fmt.Fprintf(&b, "# Stage %s\n\nWork type %s, version %d, attempt %d. Permissions: %s.\n",
 		job.Stage, agent.WorkType.Name, agent.WorkType.Version, job.Attempt, strings.Join(permissions, ", "))
 	fmt.Fprintf(&b, "Finish with exactly one result that satisfies the output contract %s.\n\n", agent.Result.ID)
-	fmt.Fprintf(&b, "%s\n\n%s\n\n", role, stage)
+	fmt.Fprintf(&b, "%s\n\n%s\n\n", role, agent.Guidance)
 	fmt.Fprintf(&b, "# Task %d: %s\n\n%s\n\n## Acceptance criteria\n\n", agent.Task.Seq, agent.Task.Title, agent.Task.BriefMD)
 	for _, item := range agent.Task.Acceptance {
 		fmt.Fprintf(&b, "AC-%d: %s\n", item.N, item.Text)
@@ -100,7 +101,7 @@ func (agentStage) Kind(job contract.Job) (contract.InvocationKind, error) {
 // deliverStage delivers an earlier result; it reads no prompt.
 type deliverStage struct{}
 
-func (deliverStage) Prompt(context.Context, contract.Job, Instructions, Pins) ([]byte, error) {
+func (deliverStage) Prompt(context.Context, contract.Job, Instructions, prepare.Pins) ([]byte, error) {
 	return nil, nil
 }
 

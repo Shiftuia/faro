@@ -117,9 +117,8 @@ func TestKfix7PendingJobUsesJobSkillsCommit(t *testing.T) {
 	})
 }
 
-// Stage instructions must be looked up by (work_type, version, stage) rather
-// than returning one catch-all constant that repeats the generic preamble.
-// INV-3
+// Stage instructions are the stage's own text, not one catch-all constant that
+// repeats the generic preamble.
 func TestKfix7StageInstructionsLookup(t *testing.T) {
 	t.Run("research-v2-execute-not-duplicate-preamble", func(t *testing.T) {
 		f := newServeFixture(t)
@@ -160,14 +159,18 @@ func TestKfix7StageInstructionsLookup(t *testing.T) {
 		}
 	})
 
-	t.Run("unknown-work-type-version-fails-prepare", func(t *testing.T) {
+	// A work type is data (ADR 0030): a declaration version no binary has seen still runs, and its stage text is
+	// the job's guidance, so nothing keyed by (work type, version, stage) can fail Prepare.
+	t.Run("guidance-comes-from-the-job", func(t *testing.T) {
 		f := newServeFixture(t)
 		skills := f.path("skills")
 		pin := commitFlatSkills(t, skills, testRoleText, "stage-lookup")
 		round2Git(t, skills, "branch", "-f", "selected", pin)
 
+		const guidance = "Fixture guidance carried only by the start job."
 		taskID := seedPendingResearchJob(t, f, pin, func(job *contract.Job) {
 			job.Spec.Agent.WorkType.Version = 99
+			job.Spec.Agent.Guidance = guidance
 		})
 
 		bin := buildRound2Faro(t, f.root)
@@ -186,11 +189,18 @@ func TestKfix7StageInstructionsLookup(t *testing.T) {
 		})
 
 		run := waitForFirstExecuteRun(t, client, taskID)
-		if run.State != contract.StageRunStateFailed || run.FailureClass == nil || *run.FailureClass != contract.FailureClassSpawnError {
-			t.Fatalf("unknown (work_type, version, stage) must fail Prepare with spawn_error, got state=%s failure=%v", run.State, run.FailureClass)
+		if run.State != contract.StageRunStateSucceeded {
+			t.Fatalf("a job of an unseen declaration version failed: state=%s failure=%v\ndaemon: %s",
+				run.State, run.FailureClass, round2Read(t, f.path("faro.log")))
 		}
-		if _, err := os.Stat(f.path("model-turns")); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("model turn ran despite unknown stage lookup: %v", err)
+		text := string(round2Read(t, f.path("model-prompt")))
+		roleAt := strings.Index(text, testRoleText)
+		taskAt := strings.Index(text, "# Task ")
+		if roleAt < 0 || taskAt <= roleAt+len(testRoleText) {
+			t.Fatalf("prompt missing role or task section:\n%s", text)
+		}
+		if stageText := strings.TrimSpace(text[roleAt+len(testRoleText) : taskAt]); stageText != guidance {
+			t.Errorf("stage text between role and task = %q, want the job's guidance %q", stageText, guidance)
 		}
 	})
 }

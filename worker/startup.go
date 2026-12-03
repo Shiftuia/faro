@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 // Startup writes again the manifest of every run that is over and whose manifest
@@ -48,7 +49,7 @@ func (w *Worker) repairManifest(ctx context.Context, id contract.UUID) error {
 		return err
 	}
 	job := *run.Job
-	if own, err := hasRunDir(job); err != nil || !own {
+	if own, err := prepare.HasRunDir(job); err != nil || !own {
 		return err
 	}
 	raw, err := os.ReadFile(filepath.Join(string(job.Paths.RunDir), manifestFile))

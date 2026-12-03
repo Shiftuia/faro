@@ -32,17 +32,12 @@ func hostPorts(cfg contract.Config) (worker.Systemd, worker.AgentRuntime, error)
 	if cfg.Broker == contract.ConfigBrokerNone {
 		return unbuilt{}, nil, nil
 	}
-	image := os.Getenv(agentImageEnv)
-	if err := verifyAgentImage(image); err != nil {
-		return nil, nil, err
-	}
 	instance := uuidv7(time.Now())
 	deployment, err := readOrCreateDeploymentID(string(cfg.Server.DataDir))
 	if err != nil {
 		return nil, nil, err
 	}
 	env := map[string]string{
-		agentImageEnv:     image,
 		daemonInstanceEnv: string(instance), deploymentIDEnv: string(deployment),
 		gitSEnv: strconv.Itoa(cfg.Timeouts.GitS), gitFetchSEnv: strconv.Itoa(cfg.Timeouts.GitFetchS),
 	}
@@ -53,7 +48,7 @@ func hostPorts(cfg contract.Config) (worker.Systemd, worker.AgentRuntime, error)
 	// serves its proxy), only the startup sweep and a drain's own close: it
 	// names no model proxy socket.
 	runtime := podman.New(podman.Settings{
-		Image: image, InstanceID: instance, DeploymentID: deployment,
+		InstanceID: instance, DeploymentID: deployment,
 	})
 	// A count of seconds time.Duration cannot hold would wrap: silently
 	// negative, or small and positive, either way no longer the deadline
@@ -74,10 +69,6 @@ func hostPorts(cfg contract.Config) (worker.Systemd, worker.AgentRuntime, error)
 // grant's own lease.json slice and this run's own unit name, never merely a
 // cgroup that looks like some lease unit's.
 func agentContainerRuntime(runDir string) (worker.AgentRuntime, error) {
-	image := os.Getenv(agentImageEnv)
-	if err := verifyAgentImage(image); err != nil {
-		return nil, err
-	}
 	// Every input below is a prerequisite of a verified placement, and a
 	// missing or malformed one refuses the same way an unplaced cgroup does:
 	// none of them alone, and no environment claim, ever stands for it.
@@ -105,7 +96,7 @@ func agentContainerRuntime(runDir string) (worker.AgentRuntime, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, address)
 	}
 	return podman.New(podman.Settings{
-		Image: image, ProxySocket: path.Join(runDir, "model.sock"),
+		ProxySocket: path.Join(runDir, "model.sock"),
 		ProxyDial: dial, ProxyAllowed: modelProxyAllowlist,
 		InstanceID: instance, DeploymentID: deployment,
 		VerifyPlacement: podman.LeasePlacementVerifier(proc, unitCgroup),

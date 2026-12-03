@@ -1,4 +1,4 @@
-package worker
+package prepare
 
 import (
 	"context"
@@ -32,24 +32,24 @@ type independentCheckout struct {
 
 func (c *independentCheckout) run(ctx context.Context, job contract.Job, pins Pins) error {
 	// A checkout discards what it finds at its paths, so they must be the run's.
-	if err := ownsWorkspace(job); err != nil {
+	if err := OwnsWorkspace(job); err != nil {
 		return err
 	}
 	workspace, run := string(job.Paths.Workspace), string(job.StageRunID)
 	switch job.WorkspaceKind {
 	case contract.WorkspaceKindRoMain:
 		if len(job.Repos) != 1 {
-			return errors.New("worker: a ro-main workspace takes exactly one repo")
+			return errors.New("worker/prepare: a ro-main workspace takes exactly one repo")
 		}
 		return c.attach(ctx, job.Repos[0], pins, workspace, run)
 	case contract.WorkspaceKindRoMainSet:
 		for _, repo := range job.Repos {
 			name := string(repo.RepoID)
 			if name != filepath.Base(name) || !filepath.IsLocal(name) || name == "." || name == ownerFile {
-				return errors.New("worker: repo id " + name + " cannot name a directory")
+				return errors.New("worker/prepare: repo id " + name + " cannot name a directory")
 			}
 			target := filepath.Join(workspace, name)
-			if err := ownDirs(workspace, target); err != nil {
+			if err := OwnDirs(workspace, target); err != nil {
 				return err
 			}
 			if err := c.attach(ctx, repo, pins, target, run); err != nil {
@@ -57,10 +57,10 @@ func (c *independentCheckout) run(ctx context.Context, job contract.Job, pins Pi
 			}
 		}
 		return nil
-	case contract.WorkspaceKindDir:
-		return errors.New("worker: no repo checkout is built for a " + string(job.WorkspaceKind) + " workspace")
+	case contract.WorkspaceKindDir, contract.WorkspaceKindRwMain:
+		return errors.New("worker/prepare: no repo checkout is built for a " + string(job.WorkspaceKind) + " workspace")
 	default:
-		return errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))
+		return errors.New("worker/prepare: unknown workspace kind " + string(job.WorkspaceKind))
 	}
 }
 
@@ -84,22 +84,22 @@ func (c *independentCheckout) attach(
 		return err
 	}
 	if marker != "" {
-		return errors.New("worker: repo " + string(repo.RepoID) + " tracks " + ownerFile)
+		return errors.New("worker/prepare: repo " + string(repo.RepoID) + " tracks " + ownerFile)
 	}
 	at, err := filepath.EvalSymlinks(target)
 	if err != nil {
-		return fmt.Errorf("worker: checkout: %w", err)
+		return fmt.Errorf("worker/prepare: checkout: %w", err)
 	}
 	if err := discard(at); err != nil {
 		return err
 	}
 	suffix := make([]byte, 8)
 	if _, err := rand.Read(suffix); err != nil {
-		return fmt.Errorf("worker: checkout: %w", err)
+		return fmt.Errorf("worker/prepare: checkout: %w", err)
 	}
 	staging := filepath.Join(at, "faro-stage-"+strings.ReplaceAll(run, "-", "")+"-"+hex.EncodeToString(suffix))
 	if err := os.Mkdir(staging, 0o700); err != nil {
-		return fmt.Errorf("worker: checkout: %w", err)
+		return fmt.Errorf("worker/prepare: checkout: %w", err)
 	}
 	// --no-hardlinks and --dissociate: an independent copy of every object this
 	// pin needs, never a hardlink or an alternate into the clone's own object
@@ -113,15 +113,15 @@ func (c *independentCheckout) attach(
 	}
 	entries, err := os.ReadDir(staging)
 	if err != nil {
-		return fmt.Errorf("worker: checkout: %w", err)
+		return fmt.Errorf("worker/prepare: checkout: %w", err)
 	}
 	for _, entry := range entries {
 		if err := os.Rename(filepath.Join(staging, entry.Name()), filepath.Join(at, entry.Name())); err != nil {
-			return fmt.Errorf("worker: checkout: %w", err)
+			return fmt.Errorf("worker/prepare: checkout: %w", err)
 		}
 	}
 	if err := os.Remove(staging); err != nil {
-		return fmt.Errorf("worker: checkout: %w", err)
+		return fmt.Errorf("worker/prepare: checkout: %w", err)
 	}
 	return nil
 }

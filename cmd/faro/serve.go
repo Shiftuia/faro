@@ -23,6 +23,7 @@ import (
 	"github.com/Shiftuia/faro/roles"
 	"github.com/Shiftuia/faro/store"
 	"github.com/Shiftuia/faro/worker"
+	"github.com/Shiftuia/faro/worker/prepare"
 	"golang.org/x/sys/unix"
 )
 
@@ -87,7 +88,7 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return &codedError{codeSchemaInvalid, err}
 	}
-	if err := checkDeliverDeclarations(cfg, types, deliverers); err != nil {
+	if err := checkStageNeeds(cfg, types, deliverers); err != nil {
 		return &codedError{codeSchemaInvalid, err}
 	}
 	if err := checkPlaintextListen(cfg); err != nil {
@@ -175,32 +176,55 @@ func checkHostresExecutable(cfg contract.Config, systemdPort worker.Systemd) err
 	return err
 }
 
-// checkDeliverDeclarations refuses at startup a deliver stage whose
-// deliver_target names no key of deliverers, or whose deliver_repo names no
-// configured repo, before this process opens its database or any listener
-// (INV-3): a runtime protocol_error is the last resort, never the first
-// check. deliverers is the one registry buildDeliverers returns, so an
-// adapter added there is admitted here with nothing else to keep in step
-// (ADR 0030).
-func checkDeliverDeclarations(cfg contract.Config, types []config.WorkType, deliverers map[contract.Key]worker.Deliverer) error {
+// checkStageNeeds refuses at startup, before this process opens its database or any listener
+// (INV-3), a stage whose declared needs this build cannot carry: a deliver stage naming no key of
+// deliverers, or whose Deliverer refuses its params or the result schemas of the stages its
+// input_from lists; an agent stage's workspace kind refusing its params; and, on any stage kind, a
+// from-config repo_lease naming a repo the config does not hold. deliverers is the one registry
+// buildDeliverers returns, so an adapter added there is admitted here with nothing else to keep in
+// step (ADR 0030).
+func checkStageNeeds(cfg contract.Config, types []config.WorkType, deliverers map[contract.Key]worker.Deliverer) error {
 	configuredRepos := make(map[contract.Key]bool, len(cfg.Repos))
 	for _, r := range cfg.Repos {
 		configuredRepos[r.ID] = true
 	}
 	for _, t := range types {
+		byID := make(map[contract.Key]contract.WorkTypeStage, len(t.Decl.Stages))
 		for _, s := range t.Decl.Stages {
-			if s.Kind != contract.StageKindDeliver {
-				continue
+			byID[s.ID] = s
+		}
+		for _, s := range t.Decl.Stages {
+			if s.RepoLease != nil && s.RepoLease.From == contract.StageRepoLeaseFromConfig &&
+				s.RepoLease.RepoID != nil && !configuredRepos[*s.RepoLease.RepoID] {
+				return fmt.Errorf("faro: work type %q stage %q leases unconfigured repo %q",
+					t.Ref.Name, s.ID, *s.RepoLease.RepoID)
 			}
-			if s.Params.DeliverTarget != nil {
-				if _, ok := deliverers[*s.Params.DeliverTarget]; !ok {
-					return fmt.Errorf("faro: work type %q stage %q names unbuilt deliver_target %q",
-						t.Ref.Name, s.ID, *s.Params.DeliverTarget)
+			if s.Agent != nil {
+				for _, kind := range []*contract.WorkspaceKind{s.Agent.Workspace.Zero, s.Agent.Workspace.One, s.Agent.Workspace.Many} {
+					if kind == nil {
+						continue
+					}
+					if err := prepare.CheckParams(*kind, s.Agent.Params); err != nil {
+						return fmt.Errorf("faro: work type %q stage %q: %w", t.Ref.Name, s.ID, err)
+					}
 				}
 			}
-			if s.Params.DeliverRepo != nil && !configuredRepos[*s.Params.DeliverRepo] {
-				return fmt.Errorf("faro: work type %q stage %q names unconfigured deliver_repo %q",
-					t.Ref.Name, s.ID, *s.Params.DeliverRepo)
+			if s.Deliver == nil {
+				continue
+			}
+			deliverer, ok := deliverers[s.Deliver.Target]
+			if !ok {
+				return fmt.Errorf("faro: work type %q stage %q names unbuilt deliver target %q",
+					t.Ref.Name, s.ID, s.Deliver.Target)
+			}
+			sources := make([]contract.OutputContract, 0, len(s.InputFrom))
+			for _, from := range s.InputFrom {
+				if src, ok := byID[from]; ok && src.Agent != nil {
+					sources = append(sources, src.Agent.ResultSchema)
+				}
+			}
+			if err := deliverer.CheckStage(s.Deliver.Params, sources); err != nil {
+				return fmt.Errorf("faro: work type %q stage %q: %w", t.Ref.Name, s.ID, err)
 			}
 		}
 	}
@@ -353,63 +377,30 @@ func hostFacts(cfg contract.Config, started time.Time) func(context.Context) (ap
 
 func ptr[T any](v T) *T { return &v }
 
-// stageInstructionKey identifies one declared stage whose agent prompt needs
-// guidance of its own, after its role's instructions.
-type stageInstructionKey struct {
-	workType string
-	version  int
-	stage    string
-}
-
-// stageInstructions holds every (work type, version, stage) tuple's own
-// guidance text. A tuple missing here has none written for it yet, and
-// Prepare must fail rather than let every stage repeat one generic preamble
-// (INV-3).
-var stageInstructions = map[stageInstructionKey]string{
-	{workType: "research", version: 3, stage: "execute"}: "Investigate the task's acceptance criteria offline and finish with " +
-		"exactly one result that satisfies the execute stage's output contract, within the permissions this run was granted.",
-	{workType: "research", version: 4, stage: "execute"}: "Investigate the task's acceptance criteria offline and finish with " +
-		"exactly one result that satisfies the execute stage's output contract, within the permissions this run was granted.",
-}
-
-// stageInstructionsFor looks up the guidance text of one declared stage,
-// failing closed on a tuple nothing has written guidance for.
-func stageInstructionsFor(workType string, version int, stage string) (string, error) {
-	text, ok := stageInstructions[stageInstructionKey{workType: workType, version: version, stage: stage}]
-	if !ok {
-		return "", fmt.Errorf("faro: no stage guidance for work type %q version %d stage %q", workType, version, stage)
-	}
-	return text, nil
-}
-
 // instructionsFor is the worker's Instructions over cfg's role manifests and
-// agent-skills repository. Each job resolves its role, its selected skills
-// and its stage guidance at its own job.Spec.Agent.AgentSkillsCommit, never
-// this daemon's own startup ref, which may have moved since the job was
-// created: a pending job a restart carries forward still prepares at
-// the commit its report recorded, and loads only its own role there, never
-// one a config.toml names only later. The stage lookup
-// is checked first, before any skill ever reaches the workspace, so an
-// unknown (work_type, version, stage) tuple fails Prepare before InstallSkills
-// writes anything there. That commit's root
-// `skills.yaml` registry installs the role's selected skill trees into the
-// run's own per-run CLI config directory, `<run dir>/cli/skills`, never the
-// checkout (ADR 0029), before the baseline snapshot.
+// agent-skills repository. Each job resolves its role and its selected skills
+// at its own job.Spec.Agent.AgentSkillsCommit, never this daemon's own startup
+// ref, which may have moved since the job was created: a pending job a
+// restart carries forward still prepares at the commit its report recorded,
+// and loads only its own role there, never one a config.toml names only
+// later. The stage's own guidance is the job's own
+// Spec.Agent.Guidance, from its pinned declaration, carried in the start job
+// (so a declaration bump cannot fail Prepare for want of a binary that knows
+// it). That commit's root `skills.yaml` registry installs the role's
+// selected skill trees into the run's own per-run CLI config directory,
+// `<run dir>/cli/skills`, never the checkout (ADR 0029), before the baseline
+// snapshot.
 func instructionsFor(cfg contract.Config, repo string) worker.Instructions {
-	return func(ctx context.Context, job contract.Job) (string, string, error) {
+	return func(ctx context.Context, job contract.Job) (string, error) {
 		agent := job.Spec.Agent
-		stage, err := stageInstructionsFor(string(agent.WorkType.Name), agent.WorkType.Version, string(job.Stage))
-		if err != nil {
-			return "", "", err
-		}
 		role, commit, err := roles.LoadRole(ctx, cfg, string(agent.AgentSkillsCommit), string(agent.Role), string(agent.WorkType.Name))
 		if err != nil {
-			return "", "", err
+			return "", err
 		}
 		cliDir := filepath.Join(string(job.Paths.RunDir), "cli")
 		if err := roles.InstallSkills(ctx, repo, commit, role, cliDir); err != nil {
-			return "", "", err
+			return "", err
 		}
-		return string(role.Instructions), stage, nil
+		return string(role.Instructions), nil
 	}
 }

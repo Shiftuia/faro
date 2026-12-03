@@ -2,10 +2,7 @@ package h2_test
 
 import (
 	"database/sql"
-	"go/parser"
-	"go/token"
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -252,29 +249,18 @@ func checkCoreTimestamps(t *testing.T) {
 }
 
 func TestH2_AC_3_ResourceProfilesAndCompleteJob(t *testing.T) {
-	t.Run("contract and generated profiles", func(t *testing.T) {
-		profiles, _ := field(schema(t, "work-type"), "x-faro-resource-profiles").(map[string]any)
-		for _, name := range []string{"agent", "light"} {
-			if _, ok := profiles[name]; !ok {
-				t.Errorf("missing resource profile %s", name)
+	t.Run("capacity is a config row the job carries", func(t *testing.T) {
+		required, _ := field(schema(t, "job"), "required").([]any)
+		if !slices.Contains(required, any("capacity")) || slices.Contains(required, any("resource_profile")) {
+			t.Errorf("job.v1 required = %v, want capacity and no resource_profile", required)
+		}
+		for _, member := range []string{"key", "cpu_tokens", "mem_mib"} {
+			if field(schema(t, "job"), "properties", "capacity", "properties", member) == nil {
+				t.Errorf("job.v1 capacity has no %s", member)
 			}
 		}
-		rel := "contract/resource_profiles_gen.go"
-		src, err := os.ReadFile(filepath.Join("../..", rel))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(src), "Code generated") {
-			t.Errorf("%s is missing its generated marker", rel)
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), rel, src, parser.ImportsOnly)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, imp := range file.Imports {
-			if !strings.Contains(strings.SplitN(strings.Trim(imp.Path.Value, `"`), "/", 2)[0], ".") {
-				t.Errorf("resource profiles imported %s, want zero standard-library imports", imp.Path.Value)
-			}
+		if field(schema(t, "work-type"), "x-faro-resource-profiles") != nil {
+			t.Error("work-type.v2 still names built-in resource profiles")
 		}
 	})
 	t.Run("temp root ownership", func(t *testing.T) {
@@ -297,7 +283,7 @@ func TestH2_AC_3_ResourceProfilesAndCompleteJob(t *testing.T) {
 			equal(t, "job kind", string(job.Kind), kind)
 			equal(t, "job spec type", string(job.Spec.Type), specType)
 			equal(t, "job temp root", job.Paths.TempRoot, f.env.Config.Server.TempRoot)
-			equal(t, "broker resource profile", field(wire, "resource_profile"), profile)
+			equal(t, "capacity key", field(wire, "capacity", "key"), profile)
 			if len(job.Repos) == 0 || job.Paths.RunDir == "" || job.Paths.Workspace == "" {
 				t.Errorf("%s job has empty repo or path fields", kind)
 			}

@@ -15,7 +15,7 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
-	"github.com/Shiftuia/faro/worker"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 const extraRepoID = contract.Key("supporting")
@@ -153,8 +153,8 @@ func TestPrepareRetryUsesFreshCheckout(t *testing.T) {
 				b := newLab(t, "none")
 				defer b.close()
 				b.cfg.Repos[0] = repo
-				b.instructions = func(context.Context, contract.Job) (string, string, error) {
-					return "", "", errors.New("stop Prepare after checkout")
+				b.instructions = func(context.Context, contract.Job) (string, error) {
+					return "", errors.New("stop Prepare after checkout")
 				}
 				b.bootWithRepoCheckout()
 				first := b.start(b.intakeWithRepos("retry-repo-checkout", "research.repo", primaryRepo()), "execute")
@@ -371,11 +371,11 @@ func TestPrepareRetryUsesFreshStagingAfterInterruptedAdd(t *testing.T) {
 	const crashFixture = "FARO_TEST_CRASH_WORKTREE_FIXTURE"
 	type fixture struct {
 		Job  contract.Job
-		Pins worker.Pins
+		Pins prepare.Pins
 	}
 	if path := os.Getenv(crashFixture); path != "" {
 		f := parse[fixture](t, read(t, path))
-		err := worker.RepoCheckout(0)(t.Context(), f.Job, f.Pins)
+		err := prepare.RepoCheckout(0)(t.Context(), f.Job, f.Pins)
 		t.Fatalf("fixture checkout returned before the crash: %v", err)
 	}
 
@@ -390,7 +390,7 @@ func TestPrepareRetryUsesFreshStagingAfterInterruptedAdd(t *testing.T) {
 		job := repoRetryBeforePrepare(b, repo, "retry-interrupted-add")
 		claimCheckoutResidue(t, job)
 		input := filepath.Join(t.TempDir(), "checkout-fixture.json")
-		raw := encode(t, fixture{Job: job, Pins: worker.Pins{repo.ID: contract.GitSHA(pin)}})
+		raw := encode(t, fixture{Job: job, Pins: prepare.Pins{repo.ID: contract.GitSHA(pin)}})
 		must(t, os.WriteFile(input, raw, 0600))
 		// Kill only the fixture child, after real Git has returned successfully
 		// and before the checkout can record or clean up what Git created.
@@ -495,8 +495,8 @@ func TestPrepareRetryRequiresRegistrationOwnership(t *testing.T) {
 func repoRetryBeforePrepare(b *lab, repo contract.ConfigReposElem, key string) contract.Job {
 	b.t.Helper()
 	b.cfg.Repos[0] = repo
-	b.instructions = func(context.Context, contract.Job) (string, string, error) {
-		return "", "", errors.New("stop Prepare after checkout")
+	b.instructions = func(context.Context, contract.Job) (string, error) {
+		return "", errors.New("stop Prepare after checkout")
 	}
 	b.bootWithRepoCheckout()
 	first := b.start(b.intakeWithRepos(key, "research.repo", primaryRepo()), "execute")
@@ -521,7 +521,7 @@ func prepareOwnedResidue(t *testing.T, job contract.Job, repo contract.ConfigRep
 	t.Helper()
 	// A separate checkout instance leaves the same on-disk evidence as an
 	// interrupted Prepare, without dispatching the retry or publishing job.json.
-	must(t, worker.RepoCheckout(0)(t.Context(), job, worker.Pins{repo.ID: contract.GitSHA(pin)}))
+	must(t, prepare.RepoCheckout(0)(t.Context(), job, prepare.Pins{repo.ID: contract.GitSHA(pin)}))
 	return gitPrepare(t, string(job.Paths.Workspace), "rev-parse", "--absolute-git-dir")
 }
 

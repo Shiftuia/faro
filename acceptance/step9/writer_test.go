@@ -113,8 +113,8 @@ func (b *writerLab) worker(state worker.State, units *unitFake, process worker.P
 	w := worker.New(worker.Dependencies{
 		State: state, Systemd: units, Launcher: b.capacity.(broker.Launcher), Process: process, Runners: bind().runners,
 		Now: func() time.Time { return b.now }, Revision: writerRevision, Executable: "faro",
-		Instructions: func(context.Context, contract.Job) (string, string, error) {
-			return "Pinned role.", "Pinned stage.", nil
+		Instructions: func(context.Context, contract.Job) (string, error) {
+			return "Pinned role.", nil
 		},
 	})
 	units.worker = w

@@ -6,7 +6,7 @@ How a deliver stage puts the latest succeeded result at its target through the D
 ## Requirements
 
 ### Requirement: The Deliverer takes a deliver job (FR-65)
-`worker.Exec` SHALL hand a deliver job to the Deliverer its `deliver_target` key names in the payload registry, never to an agent runner; the run SHALL hold its `deliver_repo`'s repo lease in the `light` profile, with a `dir` workspace, and its job SHALL carry the latest succeeded non-deliver result verbatim, which the Deliverer decodes with its own types, and the repo's declared remote.
+`worker.Exec` SHALL hand a deliver job to the Deliverer its stage's `deliver.target` names in the payload registry, never to an agent runner; the run SHALL hold its declared repo lease with a `dir` workspace, and its job SHALL carry its stage input (the newest succeeded result of an `input_from` stage) verbatim, which the Deliverer decodes with its own types, and the repo's declared remote.
 
 #### Scenario: G-3f stored result (step8: TestResearchTaskEndsDeliveredThroughItsDeliverer; delivertest: TestMemoryPassesTheDelivererSuite)
 - **WHEN** a research task's execute run dir is already collected when `deliver` runs
@@ -56,3 +56,10 @@ A `failure` gate opened by a deliver run SHALL offer `retry`, and its answer SHA
 #### Scenario: X-50 retry delivery (step8: TestDeliverRetryReusesKeptResult)
 - **WHEN** a research task's delivery is `rejected(push_refused)` and the owner answers the failure gate `retry`
 - **THEN** deliver attempt 2 carries the execute result verbatim, the task ends `done(delivered)`, one execute run and one CLI run
+
+### Requirement: A Deliverer checks its stages at startup
+Before it opens its database, `faro serve` SHALL refuse to start when a deliver stage names a target the payload registry lacks, a lease repo config lacks, or params or source schemas (those of its `input_from` stages) its Deliverer's `CheckStage` refuses; the vault adapter SHALL accept only empty params and research results.
+
+#### Scenario: Startup check (faro: TestServeAdmitsExactlyTheRegistrysDeliverTargets, TestServeRefusesStageNeedsItsAdaptersReject; vault: TestVaultCheckStageAcceptsOnlyWhatItRenders)
+- **WHEN** a deliver stage names an unbuilt target, an unconfigured lease repo, vault params, or an input stage whose schema vault cannot render
+- **THEN** startup fails naming the work type, stage and the refused need; vault refuses each such check and accepts research's

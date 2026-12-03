@@ -98,7 +98,6 @@ func TestKfix7ContainerTeardownAndSettlement(t *testing.T) {
 		t.Cleanup(func() { _ = ln.Close() })
 
 		rt := podman.New(podman.Settings{
-			Image:           "localhost/faro-fixture@sha256:" + strings.Repeat("a", 64),
 			Executable:      podmanPath,
 			ProxySocket:     socket,
 			InstanceID:      "0193a5d0-0001-7000-8000-00000000fa23",
@@ -242,7 +241,7 @@ func TestKfix7ContainerTeardownAndSettlement(t *testing.T) {
 				Launcher:     noopLauncher{},
 				AgentRuntime: rt,
 				Runners:      kfix7Runners(),
-				Instructions: func(context.Context, contract.Job) (string, string, error) { return "role", "stage", nil },
+				Instructions: func(context.Context, contract.Job) (string, error) { return "role", nil },
 				Now:          time.Now,
 				Revision:     contract.GitSHA(strings.Repeat("a", 40)),
 				Executable:   "/nonexistent/faro",

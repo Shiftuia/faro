@@ -85,6 +85,9 @@ func LoadDataWithTypes(path string, data []byte) (contract.Config, []WorkType, e
 	if err := validateRolesAndRouting(cfg, decls); err != nil {
 		return contract.Config{}, nil, err
 	}
+	if err := validateStageNeeds(cfg, decls); err != nil {
+		return contract.Config{}, nil, err
+	}
 	types := make([]WorkType, 0, len(decls))
 	for _, d := range decls {
 		types = append(types, WorkType{Ref: d.Ref, JSON: files[string(d.Decl.Name)+".json"], Decl: d.Decl, Schemas: d.Schemas})

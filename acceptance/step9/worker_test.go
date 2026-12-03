@@ -224,8 +224,8 @@ func startWorkerWith(
 	w := worker.New(worker.Dependencies{
 		State: state, Systemd: units, Launcher: launcher.(broker.Launcher), Process: process, Runners: runners,
 		Now: time.Now, Executable: filepath.Join(f.root, "faro"), Revision: contract.GitSHA(strings.Repeat("a", 40)),
-		Instructions: func(context.Context, contract.Job) (string, string, error) {
-			return "Pinned role instruction.", "Pinned stage instruction.", nil
+		Instructions: func(context.Context, contract.Job) (string, error) {
+			return "Pinned role instruction.", nil
 		},
 	})
 	units.worker = w

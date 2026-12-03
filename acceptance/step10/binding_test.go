@@ -11,11 +11,12 @@ import (
 	"github.com/Shiftuia/faro/adapters/podman"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 func configuredContainerRuntime(s containerSettings) *podman.Runtime {
 	settings := podman.Settings{
-		Executable: s.executable, Image: s.image, InstanceID: s.instanceID,
+		Executable: s.executable, InstanceID: s.instanceID,
 		ProxySocket: s.proxySocket, VerifyPlacement: s.verifyPlacement,
 	}
 	// The pre-implementation suite still compiles while the deployment setting is absent.
@@ -66,4 +67,4 @@ func modelProxy(allowed []string, dial func(context.Context, string, string) (ne
 	return podman.ModelProxy(allowed, dial)
 }
 
-var pinnedCheckout = worker.IndependentCheckout(0)
+var pinnedCheckout = prepare.IndependentCheckout(0)

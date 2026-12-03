@@ -30,11 +30,11 @@ var openObjects = map[string]string{
 	"examples/stage-run.research.json":              "/result",
 }
 
-// mapObjects hold data keys (role ids), not member names; renaming a key names another role.
-var mapObjects = map[string]string{
-	"examples/config.example.json":       "/roles",
-	"examples/config.pilot.json":         "/roles",
-	"examples/event.config-applied.json": "/payload/config/roles",
+// mapObjects hold data keys (role, capacity and image ids), not member names; renaming a key names another row.
+var mapObjects = map[string][]string{
+	"examples/config.example.json":       {"/roles", "/capacity", "/images"},
+	"examples/config.pilot.json":         {"/roles", "/capacity", "/images"},
+	"examples/event.config-applied.json": {"/payload/config/roles", "/payload/config/capacity", "/payload/config/images"},
 }
 
 func under(ptr, prefix string) bool {
@@ -46,7 +46,9 @@ func openValue(doc, ptr string) bool {
 		return true
 	}
 	path := ptr + "/"
-	return strings.Contains(path, "/broker_ref/") || strings.Contains(path, "/capacity/ref/")
+	// A declaration stage's params belong to the workspace kind or Deliverer that reads them, not to the schema.
+	return strings.Contains(path, "/broker_ref/") || strings.Contains(path, "/capacity/ref/") ||
+		strings.HasPrefix(doc, "config/work-types/") && strings.Contains(path, "/params/")
 }
 
 func TestBrokerReferenceRoundTripsOpaqueJSON(t *testing.T) {
@@ -117,7 +119,7 @@ func TestMemberNamesAreCaseSensitive(t *testing.T) {
 			var ptrs []string
 			objectPointers(d.instance, "", &ptrs)
 			for _, ptr := range ptrs {
-				if openValue(d.id, ptr) || (ptr == mapObjects[d.id] && mapObjects[d.id] != "") {
+				if openValue(d.id, ptr) || slices.Contains(mapObjects[d.id], ptr) {
 					continue
 				}
 				obj, _ := getPointer(d.instance, ptr)
@@ -157,7 +159,6 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"command.run-maintenance-gc.json", "/payload/kind"},
 	{"command.run-maintenance-gc.json", "/payload/trigger"},
 	{"command.start-job.json", "/payload/job/kind"},
-	{"command.start-job.json", "/payload/job/resource_profile"},
 	{"command.start-job.json", "/payload/job/repos/0/kind"},
 	{"command.start-job.json", "/payload/job/spec/agent/output_mode"},
 	{"command.start-job.json", "/payload/job/spec/agent/permissions/0"},

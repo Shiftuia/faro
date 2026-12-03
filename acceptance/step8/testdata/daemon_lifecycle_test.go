@@ -289,8 +289,8 @@ func daemonLab(t *testing.T) (*lab, *restartSystemd, func(), contract.UUID) {
 	deps := worker.Dependencies{
 		Systemd: systemd, Process: b.process, Now: time.Now, Revision: revision, Executable: "faro",
 		Deliverers: map[contract.Key]worker.Deliverer{"vault": b.deliverer}, Runners: step8Runners(b.t),
-		Instructions: func(context.Context, contract.Job) (string, string, error) {
-			return roleText, stageText, nil
+		Instructions: func(context.Context, contract.Job) (string, error) {
+			return roleText, nil
 		},
 	}
 	setFixtureCheckout(&deps, func(_ context.Context, j contract.Job, _ repoPins) error {

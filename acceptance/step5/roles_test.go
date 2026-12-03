@@ -109,7 +109,7 @@ func TestRolesAtAppliedCommit(t *testing.T) {
 		t.Errorf("moved ref instructions = %q", newRole.Instructions)
 	}
 	role.Instructions[0] ^= 1
-	role.Bridge.PermissionCeiling[0] = "web"
+	role.Bridge.PermissionCeiling[0] = "rw"
 	role.Bridge.WorkTypes[0] = "other"
 	role.Bridge.DefaultModel.Model = "changed"
 	oldRole, err := pinned.For("research", "research")

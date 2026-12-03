@@ -70,7 +70,7 @@ func (w *writer) declaration(ctx context.Context, sha string) (declaration, erro
 	if err != nil {
 		return declaration{}, fmt.Errorf("engine: work type %s: %w", sha, err)
 	}
-	decl, err := decodeStored[contract.WorkType]("faro/work-type.v1", []byte(raw))
+	decl, err := decodeStored[contract.WorkType]("faro/work-type.v2", []byte(raw))
 	if err != nil {
 		return declaration{}, err
 	}
@@ -91,13 +91,13 @@ func (w *writer) stageResults(ctx context.Context, decl contract.WorkType) ([]gr
 	seen := make(map[contract.OutputContract]bool, len(decl.Stages))
 	var results []graph.Result
 	for _, stage := range decl.Stages {
-		if stage.Kind != contract.StageKindExecute || seen[stage.OutputContract] {
+		if stage.Kind != contract.StageKindExecute || stage.Agent == nil || seen[stage.Agent.ResultSchema] {
 			continue
 		}
-		seen[stage.OutputContract] = true
-		row, err := w.q.ResultSchemaByID(ctx, string(stage.OutputContract))
+		seen[stage.Agent.ResultSchema] = true
+		row, err := w.q.ResultSchemaByID(ctx, string(stage.Agent.ResultSchema))
 		if err != nil {
-			return nil, fmt.Errorf("result schema %s: %w", stage.OutputContract, err)
+			return nil, fmt.Errorf("result schema %s: %w", stage.Agent.ResultSchema, err)
 		}
 		name, ok := strings.CutPrefix(row.ID, "faro/")
 		if !ok {
@@ -492,19 +492,21 @@ func queueRun(agg aggregate, row store.ActiveStageRunsRow) (queue.Run, error) {
 			run.Route = route
 		}
 	case contract.StageKindDeliver:
-		if run.RepoID == "" {
-			stage, ok := agg.graph.Stage(rec.Stage)
-			if !ok {
-				return queue.Run{}, errors.New("stage not in graph")
-			}
-			repo, err := task.DeliveryRepoID(stage)
-			if err != nil {
-				return queue.Run{}, err
-			}
-			run.RepoID = repo
-		}
 	default:
 		return queue.Run{}, errors.New("unknown stage kind " + string(rec.Kind))
+	}
+	if run.RepoID == "" {
+		stage, ok := agg.graph.Stage(rec.Stage)
+		if !ok {
+			return queue.Run{}, errors.New("stage not in graph")
+		}
+		repo, needed, err := task.RequiredRepoLease(stage, owner.Spec.Repos)
+		if err != nil {
+			return queue.Run{}, err
+		}
+		if needed {
+			run.RepoID = repo
+		}
 	}
 	return run, nil
 }

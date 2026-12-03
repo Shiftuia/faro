@@ -55,6 +55,8 @@ components:
     in: worker/delivertest
   workerRunnertest:
     in: worker/runnertest
+  workerPrepare:
+    in: worker/prepare
   cli:
     in: cli
   cmdFaro:
@@ -202,6 +204,7 @@ deps:
       - gitx
       - worker
       - workerDelivertest
+      - workerPrepare
   adapterHostres:
     deepScan: false
     mayDependOn:
@@ -222,6 +225,17 @@ deps:
       - contractDecode
       - gitx
       - resultschema
+      - workerPrepare
+    canUse:
+      - toml
+  # worker's own Prepare half: repo checkout, pins, the repo contract, workspace and temp
+  # directories, and the read-only integrity snapshot. It is worker's dependency, never the
+  # reverse.
+  workerPrepare:
+    mayDependOn:
+      - contract
+      - contractDecode
+      - gitx
     canUse:
       - toml
   # The conformance suite every Deliverer adapter passes (ADR 0030) and its
@@ -238,6 +252,7 @@ deps:
     mayDependOn:
       - contract
       - worker
+      - workerPrepare
   cli:
     mayDependOn:
       - contract
@@ -269,6 +284,7 @@ deps:
       - ui
       - worker
       - workerDelivertest
+      - workerPrepare
     canUse:
       - sysUnix
       - toml

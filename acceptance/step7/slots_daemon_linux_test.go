@@ -231,7 +231,7 @@ func newSlotsHarness(t *testing.T, daemon *slotsDaemon) *slotsHarness {
 	if entry == -1 {
 		t.Fatal("research fixture is missing its entry stage")
 	}
-	research.Stages[entry].ResourceProfile = contract.ResourceClassLight
+	research.Stages[entry].Capacity = "light"
 	s := &slotsHarness{fixture: setupWithDeclaration(t, time.Now, store.MigrateUp, []byte(encode(t, research))), daemon: daemon}
 	s.cfg.Hostres.Endpoint = contract.Endpoint("unix://" + filepath.Join(daemon.runtimeDir, "hostres", "hostres.sock"))
 	s.cfg.Hostres.TimeoutS = 2

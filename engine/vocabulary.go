@@ -111,7 +111,7 @@ func (w *writer) diffVocabulary(ctx context.Context, types []WorkTypeBody) (voca
 
 	outcomes := []string{"cancelled"}
 	for _, t := range types {
-		decl, err := decodeStored[contract.WorkType]("faro/work-type.v1", t.JSON)
+		decl, err := decodeStored[contract.WorkType]("faro/work-type.v2", t.JSON)
 		if err != nil {
 			return v, fmt.Errorf("engine: work type %s v%d: %w", t.Ref.Name, t.Ref.Version, err)
 		}

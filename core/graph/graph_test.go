@@ -28,29 +28,28 @@ func TestGateEdgeRequiresMatchingOutcomeContext(t *testing.T) {
 
 	baseDecl := func() contract.WorkType {
 		return contract.WorkType{
-			Schema:           "faro.work-type.v1",
+			Schema:           "faro.work-type.v2",
 			Name:             "research",
 			Version:          1,
 			Summary:          "test",
+			Intake:           contract.WorkTypeIntake{Repos: []contract.RepoCount{contract.RepoCountZero}, Aliases: []contract.WorkTypeIntakeAliasesElem{}},
 			GateKinds:        []contract.GateKind{decGate, failGate},
-			Workspace:        contract.WorkTypeWorkspace{Zero: &dir},
 			Entry:            execStage,
 			TerminalOutcomes: []contract.OutcomeCode{delivered},
 			Stages: []contract.WorkTypeStage{
 				{
-					ID:              execStage,
-					Kind:            contract.StageKindExecute,
-					Permissions:     []contract.Permission{contract.PermissionRo},
-					Role:            &role,
-					ResourceProfile: contract.ResourceClassAgent,
-					OutputContract:  "faro/result.test.v1",
+					ID: execStage, Kind: contract.StageKindExecute, Capacity: "agent", InputFrom: []contract.Key{},
+					Agent: &contract.StageAgent{
+						Role: role, Permissions: []contract.Permission{contract.PermissionRo},
+						Workspace: contract.StageAgentWorkspace{Zero: &dir}, Image: "agent",
+						ResultSchema: "faro/result.test.v1", Guidance: "Test the stage.", Params: contract.StageAgentParams{},
+					},
 				},
 				{
-					ID:              delStage,
-					Kind:            contract.StageKindDeliver,
-					ResourceProfile: contract.ResourceClassLight,
-					OutputContract:  contract.OutputContractFaroDeliveryV1,
-					Params:          contract.WorkTypeStageParams{DeliverTarget: &deliverTarget, DeliverRepo: &deliverRepo},
+					ID: delStage, Kind: contract.StageKindDeliver, Capacity: "light",
+					RepoLease: &contract.StageRepoLease{From: contract.StageRepoLeaseFromConfig, RepoID: &deliverRepo},
+					InputFrom: []contract.Key{execStage},
+					Deliver:   &contract.StageDeliver{Target: deliverTarget, Params: contract.StageDeliverParams{}},
 				},
 			},
 			Edges: []contract.Edge{

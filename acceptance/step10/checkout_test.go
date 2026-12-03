@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/faro/worker"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 // AC-5. The checkout is pinned, has separate object storage and leaves clone administration alone.
@@ -35,7 +35,7 @@ func TestIndependentPinnedCheckout(t *testing.T) {
 		job.Paths.Workspace, job.Paths.RunDir = contract.AbsPath(work), contract.AbsPath(runDir)
 		owner := filepath.Join(work, ".faro-owner")
 		must(t, os.WriteFile(owner, []byte(job.StageRunID), 0600))
-		must(t, pinnedCheckout(t.Context(), job, worker.Pins{job.Repos[0].RepoID: contract.GitSHA(pin)}))
+		must(t, pinnedCheckout(t.Context(), job, prepare.Pins{job.Repos[0].RepoID: contract.GitSHA(pin)}))
 		if got := string(read(t, filepath.Join(work, "pinned.txt"))); got != "pinned version" {
 			t.Errorf("checked out %q from moving main instead of the pin", got)
 		}
@@ -105,7 +105,7 @@ func TestIndependentCheckoutDissociatesAlternates(t *testing.T) {
 		job.Repos[0].ClonePath = contract.AbsPath(clone)
 		job.Paths.Workspace, job.Paths.RunDir = contract.AbsPath(work), contract.AbsPath(runDir)
 		must(t, os.WriteFile(filepath.Join(work, ".faro-owner"), []byte(job.StageRunID), 0600))
-		must(t, pinnedCheckout(t.Context(), job, worker.Pins{job.Repos[0].RepoID: contract.GitSHA(pin)}))
+		must(t, pinnedCheckout(t.Context(), job, prepare.Pins{job.Repos[0].RepoID: contract.GitSHA(pin)}))
 		for _, dir := range []string{upstream, clone} {
 			must(t, os.Rename(dir, dir+"-parked"))
 		}

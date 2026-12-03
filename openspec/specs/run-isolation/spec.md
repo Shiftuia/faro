@@ -43,7 +43,7 @@ A run's transient unit SHALL start from the grant's placement and environment wi
 - **THEN** it refuses before any container command
 
 ### Requirement: One rootless container per agent run
-Every agent run and its repair SHALL use one fresh rootless Podman container inside the lease unit: non-root, no capabilities, a read-only digest-pinned image, bounded tmpfs, no network but the run's own model proxy (allowlist `api.anthropic.com`, `platform.claude.com`), web tools denied; launch SHALL fail if isolation or placement is unverified.
+Every agent run and its repair SHALL use one fresh rootless Podman container inside the lease unit: non-root, no capabilities, a read-only image the job names (its stage's `[images.<key>]` row, pinned by digest), bounded tmpfs, no network but the run's own model proxy (allowlist `api.anthropic.com`, `platform.claude.com`), web tools denied; launch SHALL fail if isolation or placement is unverified.
 
 #### Scenario: Mount allowlist (step10: TestContainerLaunchAndRepair)
 - **WHEN** a run's container starts
@@ -52,6 +52,10 @@ Every agent run and its repair SHALL use one fresh rootless Podman container ins
 #### Scenario: Isolation (step10: TestContainerRefusesUnverifiedIsolation, TestModelProxyAllowlist)
 - **WHEN** isolation cannot be verified; a turn reaches another host; Faro restarts with leftover containers
 - **THEN** launch fails; refused; only this deployment's quiet runs' containers go
+
+#### Scenario: The job's image (step10: TestContainerLaunchesTheJobsImage)
+- **WHEN** two jobs name different digest-pinned images; a job's image is not pinned by digest
+- **THEN** each container launches its own job's image; launch fails before any container command
 
 ### Requirement: A private CLI directory per run
 Each run SHALL get `<run dir>/cli` (`0700`) as the CLI's config directory, each selected skill installed read-only from the pinned commit's `skills.yaml` into `cli/skills/<skill id>`; no account home SHALL be mounted and nothing installed into the checkout.

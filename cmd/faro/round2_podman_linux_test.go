@@ -175,7 +175,7 @@ func round2Runtime(t *testing.T, dir string) (*podman.Runtime, string) {
 	round2Must(t, err)
 	t.Cleanup(func() { round2Must(t, listener.Close()) })
 	return podman.New(podman.Settings{
-		Image: testImage, Executable: installRound2Podman(t, dir), ProxySocket: socket,
+		Executable: installRound2Podman(t, dir), ProxySocket: socket,
 		InstanceID: testInstance, DeploymentID: testDeployment,
 		VerifyPlacement: func(_ context.Context, pid int) error {
 			if pid != 4242 {

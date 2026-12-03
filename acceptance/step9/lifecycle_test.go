@@ -194,7 +194,7 @@ func testPrompt(t *testing.T) {
 	eq(t, "started prompt hash exists", state.record.PromptSHA256 != nil, true)
 	eq(t, "started prompt hash", *state.record.PromptSHA256, hash(prompt))
 	unread := string(prompt)
-	for _, item := range []string{"# Stage execute", "Pinned role instruction.", "Pinned stage instruction.",
+	for _, item := range []string{"# Stage execute", "Pinned role instruction.", job.Spec.Agent.Guidance,
 		job.Spec.Agent.Task.BriefMD, job.Spec.Agent.Task.Acceptance[0].Text, "previous_failure", "transient"} {
 		_, rest, found := strings.Cut(unread, item)
 		eq(t, "ordered prompt fragment "+item, found, true)

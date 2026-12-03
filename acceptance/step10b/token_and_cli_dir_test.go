@@ -25,6 +25,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/roles"
 	"github.com/Shiftuia/faro/worker"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 // The runner owns the account token_file contract (ADR 0029, ADR 0030):
@@ -306,13 +307,13 @@ func TestPrepareCreatesCLIDirWithoutTouchingCheckout(t *testing.T) {
 				State:    state,
 				Systemd:  absentSystemd{},
 				Launcher: noopLauncher{},
-				Checkout: worker.IndependentCheckout(livewait.Bound(t)),
-				Repos:    map[contract.Key]worker.RepoRemote{job.Repos[0].RepoID: {ClonePath: job.Repos[0].ClonePath, Remote: remote}},
-				Instructions: func(ctx context.Context, j contract.Job) (string, string, error) {
+				Checkout: prepare.IndependentCheckout(livewait.Bound(t)),
+				Repos:    map[contract.Key]prepare.RepoRemote{job.Repos[0].RepoID: {ClonePath: job.Repos[0].ClonePath, Remote: remote}},
+				Instructions: func(ctx context.Context, j contract.Job) (string, error) {
 					if err := roles.InstallSkills(ctx, skillsRepo, pin, role, filepath.Join(string(j.Paths.RunDir), "cli")); err != nil {
-						return "", "", err
+						return "", err
 					}
-					return string(role.Instructions), "stage guidance", nil
+					return string(role.Instructions), nil
 				},
 				GitTimeout:      livewait.Bound(t),
 				GitFetchTimeout: livewait.Bound(t),
@@ -392,7 +393,6 @@ func TestRuntimeTokenAndPerRunCLIDir(t *testing.T) {
 		canaryToken     = "pilot-prep-runtime-canary-c4e190f3"
 		poisonHostToken = "pilot-prep-poison-host-token"
 		transcriptBody  = "{\"type\":\"assistant\",\"text\":\"runtime-transcript\"}\n"
-		image           = "localhost/faro-agent@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 		instanceID      = contract.UUID("0193a5d0-0001-7000-8000-00000000fa41")
 		deploymentID    = contract.UUID("0193a5d0-0001-7000-8000-00000000fa42")
 	)
@@ -509,7 +509,6 @@ esac
 		t.Cleanup(func() { _ = ln.Close() })
 		return podman.New(podman.Settings{
 			Executable:   makeFakePodman(t, stateDir),
-			Image:        image,
 			ProxySocket:  sock,
 			InstanceID:   instanceID,
 			DeploymentID: deploymentID,

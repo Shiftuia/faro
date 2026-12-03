@@ -34,31 +34,29 @@ func testGraph(t *testing.T, autoDefault bool) *graph.Graph {
 	delivered := contract.OutcomeCodeDelivered
 
 	decl := contract.WorkType{
-		Schema:              "faro.work-type.v1",
+		Schema:              "faro.work-type.v2",
 		Name:                "research",
 		Version:             1,
 		Summary:             "test research",
 		DecisionAutoDefault: autoDefault,
+		Intake:              contract.WorkTypeIntake{Repos: []contract.RepoCount{contract.RepoCountZero}, Aliases: []contract.WorkTypeIntakeAliasesElem{}},
 		GateKinds:           []contract.GateKind{contract.GateKindDecision, contract.GateKindFailure},
-		Workspace:           contract.WorkTypeWorkspace{Zero: &dir},
 		Entry:               execStage,
 		TerminalOutcomes:    []contract.OutcomeCode{delivered},
 		Stages: []contract.WorkTypeStage{
 			{
-				ID:              execStage,
-				Kind:            contract.StageKindExecute,
-				Permissions:     []contract.Permission{contract.PermissionRo},
-				Role:            &role,
-				RoleOverride:    true,
-				ResourceProfile: contract.ResourceClassAgent,
-				OutputContract:  testResult,
+				ID: execStage, Kind: contract.StageKindExecute, Capacity: "agent", InputFrom: []contract.Key{},
+				Agent: &contract.StageAgent{
+					Role: role, RoleOverride: true, Permissions: []contract.Permission{contract.PermissionRo},
+					Workspace: contract.StageAgentWorkspace{Zero: &dir}, Image: "agent",
+					ResultSchema: testResult, Guidance: "Test the stage.", Params: contract.StageAgentParams{},
+				},
 			},
 			{
-				ID:              delStage,
-				Kind:            contract.StageKindDeliver,
-				ResourceProfile: contract.ResourceClassLight,
-				OutputContract:  contract.OutputContractFaroDeliveryV1,
-				Params:          contract.WorkTypeStageParams{DeliverTarget: &deliverTarget, DeliverRepo: &deliverRepo},
+				ID: delStage, Kind: contract.StageKindDeliver, Capacity: "light",
+				RepoLease: &contract.StageRepoLease{From: contract.StageRepoLeaseFromConfig, RepoID: &deliverRepo},
+				InputFrom: []contract.Key{execStage},
+				Deliver:   &contract.StageDeliver{Target: deliverTarget, Params: contract.StageDeliverParams{}},
 			},
 		},
 		Edges: []contract.Edge{
@@ -99,9 +97,14 @@ func testEnv(t *testing.T, autoDefault bool) Env {
 				ResumeAttempts:    2,
 				TransientBackoffS: []int{60, 300},
 			},
+			Capacity: contract.ConfigCapacity{
+				"agent": {CPUTokens: 1, MemMiB: 3072},
+				"light": {CPUTokens: 1, MemMiB: 512},
+			},
+			Images: contract.ConfigImages{"agent": {Ref: "localhost/faro-agent@sha256:" + strings.Repeat("c", 64)}},
 			Roles: contract.ConfigRoles{
 				"dev": {
-					PermissionCeiling: []contract.Permission{contract.PermissionRo, contract.PermissionWeb},
+					PermissionCeiling: []contract.Permission{contract.PermissionRo},
 					WorkTypes:         []contract.Key{"research"},
 				},
 			},

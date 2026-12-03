@@ -155,6 +155,11 @@ func (d *deliverFake) refuseNext(why contract.DeliveryRejection) {
 	d.refuse = why
 }
 
+// CheckStage accepts every stage, as the in-memory Deliverer it wraps does.
+func (d *deliverFake) CheckStage(params contract.StageDeliverParams, sources []contract.OutputContract) error {
+	return d.memory.CheckStage(params, sources)
+}
+
 func (d *deliverFake) Deliver(ctx context.Context, req worker.DeliverRequest) (worker.DeliverOutcome, error) {
 	release := make(chan struct{})
 	d.mu.Lock()

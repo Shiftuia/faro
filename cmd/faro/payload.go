@@ -50,7 +50,7 @@ func runPayload(runDir string) int {
 }
 
 // buildDeliverers is the payload's own registry of Deliverer adapters, by the
-// key a declaration's deliver_target may name (ADR 0030). Every adapter's
+// key a declaration's deliver stage's target may name (ADR 0030). Every adapter's
 // trusted settings come through the unit environment (ADR 0031): a deliver
 // job reads no config.
 func buildDeliverers() (map[contract.Key]worker.Deliverer, error) {

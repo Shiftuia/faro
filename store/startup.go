@@ -158,14 +158,11 @@ func (idx startupIndex) pinnedRoleConflicts(declJSON, taskRole, workType string)
 	}
 	var conflicts []string
 	for _, stage := range decl.Stages {
-		if stage.Kind != contract.StageKindExecute {
+		if stage.Kind != contract.StageKindExecute || stage.Agent == nil {
 			continue
 		}
-		var role string
-		if stage.Role != nil {
-			role = string(*stage.Role)
-		}
-		if stage.RoleOverride && taskRole != "" {
+		role := string(stage.Agent.Role)
+		if stage.Agent.RoleOverride && taskRole != "" {
 			role = taskRole
 		}
 		if msg := idx.roleConflict(role, workType); msg != "" {

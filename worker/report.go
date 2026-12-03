@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 func (w *Worker) timestamp() contract.Timestamp {
@@ -43,7 +44,7 @@ func (h *handling) startedReport(
 	process *contract.EventPayloadStageRunStartedProcess,
 	recovered bool,
 ) (contract.EventRecord, error) {
-	temp, err := tempDir(job)
+	temp, err := prepare.TempDir(job)
 	if err != nil {
 		return contract.EventRecord{}, err
 	}
@@ -132,7 +133,7 @@ func (h *handling) reportStarted(
 // writeManifest writes the run's read model beside its files. A run without a run
 // directory has none.
 func (w *Worker) writeManifest(ctx context.Context, job contract.Job) error {
-	if own, err := hasRunDir(job); err != nil || !own {
+	if own, err := prepare.HasRunDir(job); err != nil || !own {
 		return err
 	}
 	record, err := w.deps.State.StageRun(ctx, job.StageRunID)

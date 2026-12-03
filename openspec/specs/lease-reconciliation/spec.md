@@ -13,11 +13,15 @@ The adapter SHALL speak the hostres contract of the version `go.mod` requires, a
 - **THEN** they agree byte for byte; no session opens and no lease is read or submitted
 
 ### Requirement: Reference and status mapping
-`broker_ref` SHALL be `{request_id, session_id, request, lease_id, seq, slice, view}`, the stored request replayed unchanged; profiles map to class `work`, GPU `none`, `agent` 1 token 3072 MiB, `light` 1 and 512; only the adapter SHALL map `queued` → `waiting`, `granted` → `held`, draining or terminal → `lost` with its reason (`client_release` → `ended(released)`).
+`broker_ref` SHALL be `{request_id, session_id, request, lease_id, seq, slice, view}`, the stored request replayed unchanged; a request SHALL take `cpu_tokens` and `mem_mib` from the start job's capacity, class `work`, GPU `none`; only the adapter SHALL map `queued` → `waiting`, `granted` → `held`, draining or terminal → `lost` with its reason (`client_release` → `ended(released)`).
 
 #### Scenario: Reference fields (step3: TestCapacityReferenceIncludesEveryOpaqueField; step7: TestWatcherKeepsTerminalAccountingInAdapterReference)
 - **WHEN** a lease is followed to its end
 - **THEN** every field and the terminal accounting stay in the opaque reference
+
+#### Scenario: Declared capacity (step7: TestDeclaredCapacityReachesTheHostresRequest)
+- **WHEN** config gives the `agent` capacity row 2 tokens and 6144 MiB and a research task's execute run is requested
+- **THEN** its start job and its lease request carry exactly those numbers
 
 ### Requirement: Sessions file and keeper
 The sessions file (`{current, retiring[], history_gen}`, `0600`, temp + rename + fsync) SHALL keep the session, heartbeated every third of the granted TTL and resumed with the stored pair; an ended session SHALL retire until no submit or reference needs it, and a corrupt file SHALL fail closed.

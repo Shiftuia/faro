@@ -14,6 +14,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/resultschema"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 // Exec is the payload of a unit: it runs the CLI of the job in runDir, once and,
@@ -24,7 +25,7 @@ import (
 // and so is one the worker closed, so that none starts once the run is stopped or
 // concluded.
 func (w *Worker) Exec(ctx context.Context, runDir string) (err error) {
-	if own, err := isDir(runDir); err != nil || !own {
+	if own, err := prepare.IsDir(runDir); err != nil || !own {
 		return errors.Join(errors.New("worker: "+runDir+" is not a directory reached without a link"), err)
 	}
 	raw, err := os.ReadFile(filepath.Join(runDir, jobFile))
@@ -227,7 +228,7 @@ func (w *Worker) turns(
 		// isolated run's own evidence that it held, checked before any candidate
 		// result, schema-valid or not, is let stand. A job this worker never
 		// snapshotted at Prepare has nothing to check.
-		if clean, err := w.checkoutClean(job); err != nil {
+		if clean, err := prepare.CheckoutClean(job, isolatedReadOnly(w.deps.AgentRuntime, job)); err != nil {
 			return err
 		} else if !clean {
 			out.Failure, out.Interrupted = failure(contract.FailureClassPermissionViolation, "checkout", nil), false
@@ -324,7 +325,7 @@ func (r *exitRecord) add(record contract.Invocation, got InvocationResult) {
 
 func invocationOf(job contract.Job) (Invocation, error) {
 	out := Invocation{Job: job}
-	temp, err := tempDir(job)
+	temp, err := prepare.TempDir(job)
 	if err != nil {
 		return out, err
 	}

@@ -45,7 +45,7 @@ var rootTypeNames = map[string]string{
 	"run-manifest.v1.json":  "RunManifest",
 	"stage-run.v1.json":       "StageRunRecord",
 	"task-spec.v1.json":       "TaskSpec",
-	"work-type.v1.json":       "WorkType",
+	"work-type.v2.json":       "WorkType",
 }
 
 var capitalizations = []string{
@@ -235,10 +235,6 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	profileSpecs, err := collectResourceProfileSpecs(schemas)
-	if err != nil {
-		return err
-	}
 	vocabTables, err := collectVocabularyTables(schemas)
 	if err != nil {
 		return err
@@ -261,9 +257,6 @@ func run() error {
 	if err := writeGateKindsTable(gateSpecs, filepath.Join("contract", "gate_kinds_gen.go")); err != nil {
 		return err
 	}
-	if err := writeResourceProfilesTable(profileSpecs, filepath.Join("contract", "resource_profiles_gen.go")); err != nil {
-		return err
-	}
 	if err := writeVocabularyTables(vocabTables, resultSchemas, filepath.Join("contract", "vocabulary_gen.go")); err != nil {
 		return err
 	}
@@ -277,7 +270,7 @@ func loadFaroSchemas(dir string) (map[string]map[string]any, error) {
 	}
 	out := make(map[string]map[string]any)
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".v1.json") {
+		if e.IsDir() || !isFaroSchemaFile(e.Name()) {
 			continue
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
@@ -291,9 +284,15 @@ func loadFaroSchemas(dir string) (map[string]map[string]any, error) {
 		out[e.Name()] = doc
 	}
 	if len(out) == 0 {
-		return nil, errors.New("no *.v1.json schemas found in contracts/")
+		return nil, errors.New("no *.v1.json or *.v2.json schemas found in contracts/")
 	}
 	return out, nil
+}
+
+// isFaroSchemaFile reports whether name is a versioned faro contract schema (*.v1.json or
+// *.v2.json); a declaration's own capability may move to v2 while every other contract stays v1.
+func isFaroSchemaFile(name string) bool {
+	return strings.HasSuffix(name, ".v1.json") || strings.HasSuffix(name, ".v2.json")
 }
 
 // parseStrictJSONObject decodes one JSON object with UseNumber while rejecting duplicate
@@ -561,7 +560,7 @@ func stageSchema(name string, orig map[string]any) map[string]any {
 			// event.v1's payload defs are flattened above.
 			"event.v1.json#/$defs/payload/command_finished": "event.v1.json#/$defs/event_payload_command_finished",
 		})
-	case "work-type.v1.json":
+	case "work-type.v2.json":
 		defs := doc["$defs"].(map[string]any)
 		// Rename stage -> work_type_stage to avoid Stage + kind colliding with common.v1 stage_kind.
 		if s, ok := defs["stage"]; ok {
@@ -1470,94 +1469,6 @@ func writeGateKindsTable(specs []gateKindSpec, dstPath string) error {
 	}
 	buf.WriteString("\tdefault:\n")
 	buf.WriteString("\t\treturn GateKindSpec{}, false\n")
-	buf.WriteString("\t}\n")
-	buf.WriteString("}\n")
-
-	formatted, err := format.Source(buf.Bytes())
-	if err != nil {
-		return fmt.Errorf("format %s: %w", dstPath, err)
-	}
-	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(dstPath, formatted, 0o644)
-}
-
-type resourceProfileSpec struct {
-	Profile     string
-	Description string
-}
-
-// collectResourceProfileSpecs checks that x-faro-resource-profiles describes
-// exactly the resource classes. What a class costs is each broker adapter's own.
-func collectResourceProfileSpecs(schemas map[string]map[string]any) ([]resourceProfileSpec, error) {
-	commonDoc, ok := schemas["common.v1.json"]
-	if !ok {
-		return nil, errors.New("missing schema common.v1.json")
-	}
-	wtDoc, ok := schemas["work-type.v1.json"]
-	if !ok {
-		return nil, errors.New("missing schema work-type.v1.json")
-	}
-	commonDefs, ok := commonDoc["$defs"].(map[string]any)
-	if !ok {
-		return nil, errors.New("common.v1.json: missing $defs")
-	}
-	resourceClasses, err := stringEnumSet(commonDefs, "resource_class")
-	if err != nil {
-		return nil, fmt.Errorf("common.v1.json: %w", err)
-	}
-	rawProfiles, ok := wtDoc["x-faro-resource-profiles"].(map[string]any)
-	if !ok || len(rawProfiles) == 0 {
-		return nil, errors.New("work-type.v1.json: missing or empty x-faro-resource-profiles")
-	}
-	for _, name := range slices.Sorted(maps.Keys(resourceClasses)) {
-		if _, exists := rawProfiles[name]; !exists {
-			return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles missing resource_class %q", name)
-		}
-	}
-	specs := make([]resourceProfileSpec, 0, len(rawProfiles))
-	for _, name := range slices.Sorted(maps.Keys(rawProfiles)) {
-		if !resourceClasses[name] {
-			return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles has unknown profile %q", name)
-		}
-		entry, ok := rawProfiles[name].(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles.%s is not an object", name)
-		}
-		for k := range entry {
-			if k != "description" {
-				return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles.%s has unknown member %q", name, k)
-			}
-		}
-		description, ok := entry["description"].(string)
-		if !ok || description == "" {
-			return nil, fmt.Errorf("work-type.v1.json: x-faro-resource-profiles.%s.description must be text", name)
-		}
-		specs = append(specs, resourceProfileSpec{Profile: name, Description: description})
-	}
-	return specs, nil
-}
-
-func writeResourceProfilesTable(specs []resourceProfileSpec, dstPath string) error {
-	var buf bytes.Buffer
-	buf.WriteString("// Code generated by internal/contractgen from contracts/work-type.v1.json (x-faro-resource-profiles); DO NOT EDIT.\n\n")
-	buf.WriteString("package contract\n\n")
-	buf.WriteString("// ResourceProfileSpec describes one resource profile of work-type.v1 x-faro-resource-profiles.\n")
-	buf.WriteString("type ResourceProfileSpec struct {\n")
-	buf.WriteString("\tProfile     ResourceClass\n")
-	buf.WriteString("\tDescription string\n")
-	buf.WriteString("}\n\n")
-	buf.WriteString("// ResourceProfileTable returns the ResourceProfileSpec generated from work-type.v1 x-faro-resource-profiles.\n")
-	buf.WriteString("func ResourceProfileTable(profile ResourceClass) (ResourceProfileSpec, bool) {\n")
-	buf.WriteString("\tswitch profile {\n")
-	for _, sp := range specs {
-		profileConst := enumConstName("ResourceClass", sp.Profile)
-		fmt.Fprintf(&buf, "\tcase %s:\n", profileConst)
-		fmt.Fprintf(&buf, "\t\treturn ResourceProfileSpec{Profile: %s, Description: %q}, true\n", profileConst, sp.Description)
-	}
-	buf.WriteString("\tdefault:\n")
-	buf.WriteString("\t\treturn ResourceProfileSpec{}, false\n")
 	buf.WriteString("\t}\n")
 	buf.WriteString("}\n")
 

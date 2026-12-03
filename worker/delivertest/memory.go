@@ -31,6 +31,10 @@ func NewMemory() *Memory {
 	return &Memory{commits: map[string]bool{}, places: map[string]string{}, intents: map[contract.AbsPath]intent{}}
 }
 
+// CheckStage accepts any params and source, as a test double need not refuse anything the real
+// adapter might.
+func (m *Memory) CheckStage(contract.StageDeliverParams, []contract.OutputContract) error { return nil }
+
 // Deliver puts the result at a place named by the task's creation date and seq.
 func (m *Memory) Deliver(ctx context.Context, req worker.DeliverRequest) (worker.DeliverOutcome, error) {
 	m.mu.Lock()

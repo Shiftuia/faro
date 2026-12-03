@@ -27,6 +27,7 @@ import (
 
 type liveFixture struct {
 	root, socket, config string
+	image                string
 	client               *http.Client
 	swapCap              bool
 }
@@ -48,7 +49,7 @@ func newLiveFixture(t *testing.T, mode string) *liveFixture {
 	hostres := requiredEnv(t, "FARO_REALPROC_BROKER_SOCKET")
 	credential := requiredEnv(t, "FARO_REALPROC_BROKER_CREDENTIAL_FILE")
 	version := requiredEnv(t, "FARO_REALPROC_BROKER_VERSION")
-	f := &liveFixture{root: shortDir(t), swapCap: swapCapable(t, version)}
+	f := &liveFixture{root: shortDir(t), image: image, swapCap: swapCapable(t, version)}
 	f.socket, f.config = filepath.Join(f.root, "api", "faro.sock"), filepath.Join(f.root, "config.toml")
 	for _, dir := range []string{"api", "data", "state", "runs", "workspaces", "temp", "types", "skills", "repo", "live", "account", "backup"} {
 		must(t, os.Mkdir(filepath.Join(f.root, dir), 0700))
@@ -61,7 +62,7 @@ func newLiveFixture(t *testing.T, mode string) *liveFixture {
 		},
 		DisableKeepAlives: true,
 	}}
-	f.serve(t, image, proxy)
+	f.serve(t, proxy)
 	return f
 }
 
@@ -141,7 +142,7 @@ func (f *liveFixture) prepareDeclaration(t *testing.T) {
 	var decl map[string]any
 	must(t, json.Unmarshal(shipped.WorkType(t, "research"), &decl))
 	stages := decl["stages"].([]any)
-	stages[0].(map[string]any)["resource_profile"] = "light"
+	stages[0].(map[string]any)["capacity"] = "light"
 	writeJSON(t, filepath.Join(f.root, "types", "research.json"), decl)
 	shipped.WriteWorkTypes(t, filepath.Join(f.root, "types"), shipped.Schemas(t))
 }
@@ -161,6 +162,7 @@ func (f *liveFixture) writeConfig(t *testing.T, hostres, credential string) {
 	host["tenant_token_file"], host["sessions_file"] = credential, join("state/sessions.json")
 	cfg["agent_skills"] = map[string]any{"path": join("skills"), "ref": "main"}
 	cfg["work_types_dir"] = join("types")
+	cfg["images"] = map[string]any{"agent": map[string]any{"ref": f.image}}
 	repos := cfg["repos"].([]any)
 	repo := repos[0].(map[string]any)
 	repo["path"], repo["remote"], repo["live_path"] = join("repo"), join("remote"), join("live")
@@ -199,7 +201,7 @@ func tomlConfig(value any) any {
 	return value
 }
 
-func (f *liveFixture) serve(t *testing.T, image, proxy string) {
+func (f *liveFixture) serve(t *testing.T, proxy string) {
 	t.Helper()
 	binary := filepath.Join(f.root, "faro")
 	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "./cmd/faro")
@@ -209,7 +211,7 @@ func (f *liveFixture) serve(t *testing.T, image, proxy string) {
 		t.Fatalf("build production Faro: %v\n%s", err, out)
 	}
 	daemon := exec.Command(binary, "serve")
-	daemon.Env = append(os.Environ(), "FARO_CONFIG="+f.config, "FARO_AGENT_IMAGE="+image, "FARO_MODEL_PROXY_SOCKET="+proxy)
+	daemon.Env = append(os.Environ(), "FARO_CONFIG="+f.config, "FARO_MODEL_PROXY_SOCKET="+proxy)
 	must(t, daemon.Start())
 	done := make(chan error, 1)
 	go func() { done <- daemon.Wait() }()

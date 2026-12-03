@@ -193,15 +193,7 @@ func leaseRequest(run broker.Run, requestID string) (*wire.LeaseRequest, error) 
 	if run.Job == nil {
 		return nil, errors.New("hostres: run " + string(run.ID) + " has no start_job")
 	}
-	var cpuTokens, memMiB int
-	switch run.Job.ResourceProfile {
-	case contract.ResourceClassAgent:
-		cpuTokens, memMiB = 1, 3072
-	case contract.ResourceClassLight:
-		cpuTokens, memMiB = 1, 512
-	default:
-		return nil, errors.New("hostres: unknown resource profile " + string(run.Job.ResourceProfile))
-	}
+	cpuTokens, memMiB := run.Job.Capacity.CPUTokens, run.Job.Capacity.MemMiB
 	hold := run.Job.Timeouts.WallS
 	label := wire.Label("faro task " + strconv.Itoa(int(run.TaskSeq)) + " " + string(run.Job.Stage))
 	return &wire.LeaseRequest{

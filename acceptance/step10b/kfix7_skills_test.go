@@ -19,6 +19,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/roles"
 	"github.com/Shiftuia/faro/worker"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 type prodSkill struct {
@@ -470,12 +471,12 @@ func TestKfix7PrepareRefusesCheckoutSkillSymlink(t *testing.T) {
 				State:    state,
 				Systemd:  absentSystemd{},
 				Launcher: noopLauncher{},
-				Checkout: worker.IndependentCheckout(livewait.Bound(t)),
-				Instructions: func(ctx context.Context, j contract.Job) (string, string, error) {
+				Checkout: prepare.IndependentCheckout(livewait.Bound(t)),
+				Instructions: func(ctx context.Context, j contract.Job) (string, error) {
 					if err := roles.InstallSkills(ctx, skillsRepo, pin, role, filepath.Join(string(j.Paths.RunDir), "cli")); err != nil {
-						return "", "", err
+						return "", err
 					}
-					return string(role.Instructions), "stage guidance", nil
+					return string(role.Instructions), nil
 				},
 				GitTimeout:      livewait.Bound(t),
 				GitFetchTimeout: livewait.Bound(t),

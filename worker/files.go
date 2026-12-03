@@ -25,8 +25,6 @@ const (
 	exitFile     = "exit.json"
 	manifestFile = "manifest.json"
 	closedFile   = "closed.json"
-	tempFile     = "temp.json"
-	checkoutFile = "checkout.json"
 )
 
 // stagedPrefix starts the name of a file that is still being written.

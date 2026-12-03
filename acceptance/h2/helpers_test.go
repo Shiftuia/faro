@@ -64,7 +64,11 @@ func jsonBytes(t *testing.T, value any) []byte {
 
 func schema(t *testing.T, file string) map[string]any {
 	t.Helper()
-	return readJSON[map[string]any](t, repoFile(t, "contracts/"+file+".v1.json"))
+	name := file + ".v1.json"
+	if file == "work-type" {
+		name = "work-type.v2.json"
+	}
+	return readJSON[map[string]any](t, repoFile(t, "contracts/"+name))
 }
 
 func field(doc any, keys ...string) any {

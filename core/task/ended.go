@@ -178,7 +178,16 @@ func ResultFits(g *graph.Graph, stage contract.Key, res contract.EventPayloadSta
 // question. It reads nothing else of an agent's body; delivery.v1 is faro's own and is checked in
 // full, as before.
 func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.EventPayloadStageRunEndedResult, env Env) bool {
-	if res.Schema != stageDef.OutputContract {
+	switch stageDef.Kind {
+	case contract.StageKindExecute:
+		if stageDef.Agent == nil || res.Schema != stageDef.Agent.ResultSchema {
+			return false
+		}
+	case contract.StageKindDeliver:
+		if res.Schema != contract.OutputContractFaroDeliveryV1 {
+			return false
+		}
+	default:
 		return false
 	}
 	to, ok := env.Graph.Next(stageDef.ID, res.RoutingKey)
@@ -194,7 +203,7 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 		return validEnvelopeQuestion(res.Body, to.Gate, env.Graph.DecisionAutoDefault())
 	case contract.StageKindDeliver:
 		targetStr, ok := res.Body["target"].(string)
-		if !ok || stageDef.Params.DeliverTarget == nil || targetStr != string(*stageDef.Params.DeliverTarget) {
+		if !ok || stageDef.Deliver == nil || targetStr != string(stageDef.Deliver.Target) {
 			return false
 		}
 		if err := validateDeliveryResultBody(map[string]any(res.Body)); err != nil {

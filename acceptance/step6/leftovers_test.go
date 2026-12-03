@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,9 +27,10 @@ func TestQueuedPinnedExecuteRole(t *testing.T) {
 			f := setup(t)
 			d := f.decl.Decl
 			d.Version++
-			missing := contract.Key("retired")
-			d.Stages[0].Role = &missing
-			d.Stages[0].RoleOverride = tt.override
+			agent := *d.Stages[0].Agent
+			agent.Role, agent.RoleOverride = "retired", tt.override
+			d.Stages = slices.Clone(d.Stages)
+			d.Stages[0].Agent = &agent
 			ds, e := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": []byte(encoded(t, d))}))
 			must(t, e)
 			f.pin(t, f.db, ds[0])

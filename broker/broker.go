@@ -25,7 +25,7 @@ type Request struct {
 	// RequestID is the id of the run's start command. With RunID it identifies
 	// the request: a repeat returns the same reservation and never a second one.
 	RequestID contract.UUID
-	Profile   contract.ResourceClass
+	Capacity  contract.JobCapacity
 }
 
 // Launch is how the unit of a held run starts: the command line, with whatever

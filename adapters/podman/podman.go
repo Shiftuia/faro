@@ -32,8 +32,6 @@ import (
 type Settings struct {
 	// Executable is the podman binary; empty means "podman" resolved on PATH.
 	Executable string
-	// Image is the agent runner image, refused unless pinned by digest.
-	Image string
 	// InstanceID is this daemon's instance, recorded as the faro.instance label
 	// of every container it starts.
 	InstanceID contract.UUID
@@ -189,7 +187,10 @@ func (r *Runtime) launch(ctx context.Context, job contract.Job) (*container, err
 	if err := r.verifyHost(ctx); err != nil {
 		return nil, err
 	}
-	if err := verifyImagePin(r.settings.Image); err != nil {
+	if job.Spec.Agent == nil {
+		return nil, errors.New("adapters/podman: an isolated run needs an agent spec")
+	}
+	if err := verifyImagePin(job.Spec.Agent.Image); err != nil {
 		return nil, err
 	}
 	if r.settings.ProxyDial != nil {

@@ -1,55 +1,119 @@
 {
-  "schema": "faro/work-type.v1",
+  "schema": "faro/work-type.v2",
   "valid": false,
   "why": "version 2^53 (9007199254740992) exceeds the RFC 8785 safe integer bound 9007199254740991",
   "instance": {
-    "schema": "faro.work-type.v1",
+    "schema": "faro.work-type.v2",
     "name": "research",
     "version": 9007199254740992,
-    "summary": "Read-only research over 0, 1 or several repos (by repo count) or the web → vault (F-6).",
+    "summary": "Read-only, offline research over 0, 1 or several repos (by repo count) → vault (F-6).",
     "intake": {
       "acceptance_min": 1,
-      "options_allowed": ["web"],
+      "repos": [
+        "zero",
+        "one",
+        "many"
+      ],
       "aliases": [
-        {"name": "research.repo", "repos": "one"},
-        {"name": "research.multi", "repos": "many"},
-        {"name": "research.web", "repos": "zero", "implies_options": ["web"]}
+        {
+          "name": "research.repo",
+          "repos": "one"
+        },
+        {
+          "name": "research.multi",
+          "repos": "many"
+        }
       ]
     },
-    "workspace": {"zero": "dir", "one": "ro-main", "many": "ro-main-set"},
-    "gate_kinds": ["decision", "failure"],
+    "gate_kinds": [
+      "decision",
+      "failure"
+    ],
     "decision_auto_default": false,
     "stages": [
       {
         "id": "execute",
         "kind": "execute",
-        "permissions": ["ro"],
-        "task_may_add": ["web"],
-        "role": "dev",
-        "role_override": true,
-        "resource_profile": "agent",
-        "output_contract": "faro/result.research.v2",
-        "params": {}
+        "capacity": "agent",
+        "repo_lease": null,
+        "input_from": [],
+        "agent": {
+          "role": "research",
+          "role_override": true,
+          "permissions": [
+            "ro"
+          ],
+          "workspace": {
+            "zero": "dir",
+            "one": "ro-main",
+            "many": "ro-main-set"
+          },
+          "image": "agent",
+          "result_schema": "faro/result.research.v2",
+          "guidance": "Investigate the task's acceptance criteria offline and finish with exactly one result that satisfies the execute stage's output contract, within the permissions this run was granted.",
+          "params": {}
+        },
+        "deliver": null
       },
       {
         "id": "deliver",
         "kind": "deliver",
-        "permissions": [],
-        "task_may_add": [],
-        "role": null,
-        "role_override": false,
-        "resource_profile": "light",
-        "output_contract": "faro/delivery.v1",
-        "params": {"deliver_target": "vault"}
+        "capacity": "light",
+        "repo_lease": {
+          "from": "config",
+          "repo_id": "second-brain"
+        },
+        "input_from": [
+          "execute"
+        ],
+        "agent": null,
+        "deliver": {
+          "target": "vault",
+          "params": {}
+        }
       }
     ],
     "entry": "execute",
     "edges": [
-      {"from": "execute", "on": "done", "to": {"stage": "deliver", "gate": null, "end": null}},
-      {"from": "execute", "on": "blocked", "to": {"stage": null, "gate": "decision", "end": null}},
-      {"from": "deliver", "on": "delivered", "to": {"stage": null, "gate": null, "end": "delivered"}},
-      {"from": "deliver", "on": "rejected", "to": {"stage": null, "gate": "failure", "end": null}}
+      {
+        "from": "execute",
+        "on": "done",
+        "to": {
+          "stage": "deliver",
+          "gate": null,
+          "end": null
+        }
+      },
+      {
+        "from": "execute",
+        "on": "blocked",
+        "to": {
+          "stage": null,
+          "gate": "decision",
+          "end": null
+        }
+      },
+      {
+        "from": "deliver",
+        "on": "delivered",
+        "to": {
+          "stage": null,
+          "gate": null,
+          "end": "delivered"
+        }
+      },
+      {
+        "from": "deliver",
+        "on": "rejected",
+        "to": {
+          "stage": null,
+          "gate": "failure",
+          "end": null
+        }
+      }
     ],
-    "terminal_outcomes": ["delivered"]
+    "terminal_outcomes": [
+      "delivered"
+    ]
   }
 }

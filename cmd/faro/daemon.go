@@ -17,6 +17,7 @@ import (
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/maintenance"
 	"github.com/Shiftuia/faro/worker"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 // buildNotifier composes the configured Notifier adapter, refusing an
@@ -98,10 +99,10 @@ func runDaemon(
 	deps.GitTimeout = time.Duration(cfg.Timeouts.GitS) * time.Second
 	deps.GitFetchTimeout = time.Duration(cfg.Timeouts.GitFetchS) * time.Second
 	deps.Clones = nil
-	deps.Repos = make(map[contract.Key]worker.RepoRemote, len(cfg.Repos))
+	deps.Repos = make(map[contract.Key]prepare.RepoRemote, len(cfg.Repos))
 	for _, repo := range cfg.Repos {
 		deps.Clones = append(deps.Clones, repo.Path)
-		deps.Repos[repo.ID] = worker.RepoRemote{ClonePath: repo.Path, Remote: repo.Remote}
+		deps.Repos[repo.ID] = prepare.RepoRemote{ClonePath: repo.Path, Remote: repo.Remote}
 	}
 	if cfg.Git != nil {
 		deps.GitCredentialHelper = cfg.Git.CredentialHelper
@@ -111,7 +112,7 @@ func runDaemon(
 		// from a host path a linked worktree would still register against its
 		// source clone: the independent checkout reads at its pin with that
 		// clone absent or moved (ADR 0026).
-		deps.Checkout = worker.IndependentCheckout(deps.GitTimeout)
+		deps.Checkout = prepare.IndependentCheckout(deps.GitTimeout)
 	}
 	jobs := worker.New(deps)
 	if err := jobs.Startup(ctx); err != nil {

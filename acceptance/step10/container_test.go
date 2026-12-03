@@ -42,6 +42,7 @@ func preparedRunFor(t *testing.T, id contract.UUID, attempt int) runFixture {
 		TempRoot:  contract.AbsPath(filepath.Join(root, "temp")),
 	}
 	job.Spec.Agent.TokenFile = contract.AbsPath(filepath.Join(root, "account.token"))
+	job.Spec.Agent.Image = image
 	job.Repos[0].ClonePath = contract.AbsPath(filepath.Join(root, "clone"))
 	live := contract.AbsPath(filepath.Join(root, "live"))
 	job.Repos[0].LivePath = &live
@@ -62,7 +63,7 @@ func preparedRunFor(t *testing.T, id contract.UUID, attempt int) runFixture {
 	writeJSON(t, filepath.Join(string(job.Paths.RunDir), "job.json"), job)
 	must(t, os.WriteFile(filepath.Join(string(job.Paths.RunDir), "prompt.md"), []byte("Synthetic offline research prompt\n"), 0600))
 	return runFixture{f, job, containerSettings{
-		executable: f.executable, image: image, proxySocket: proxy, instanceID: instanceID, deploymentID: deploymentID,
+		executable: f.executable, proxySocket: proxy, instanceID: instanceID, deploymentID: deploymentID,
 		verifyPlacement: func(_ context.Context, pid int) error {
 			if pid != 4242 {
 				return errors.New("container PID could not be verified")
@@ -375,7 +376,8 @@ func breakIsolation(t *testing.T, f *runFixture, condition string) {
 	case "invalid-info":
 		f.fake.put(t, "info", `{"host":{"security":{},"ociRuntime":{"name":"crun"},"cgroupVersion":"v2"}}`)
 	case "unpinned-image":
-		f.settings.image = "localhost/faro-fixture:latest"
+		f.job.Spec.Agent.Image = "localhost/faro-fixture:latest"
+		writeJSON(t, filepath.Join(string(f.job.Paths.RunDir), "job.json"), f.job)
 	case "missing-proxy":
 		f.settings.proxySocket += ".absent"
 	case "wrong-cgroup":
@@ -529,3 +531,39 @@ func checkWebToolsDenied(t *testing.T, turn int, args []string) {
 }
 
 func webToolSeparator(r rune) bool { return r == ',' || r == ' ' }
+
+// The container image is the job's: two runs whose jobs name different digest-pinned images each create their
+// container from their own, and a job naming an image by tag is refused before any container command.
+func TestContainerLaunchesTheJobsImage(t *testing.T) {
+	withAdapter(t, func(t *testing.T) {
+		other := "localhost/faro-other@sha256:" + strings.Repeat("f", 64)
+		for n, want := range []string{image, other} {
+			f := preparedRunFor(t, contract.UUID("0193a1b2-c3d4-7e5f-8a9b-00000000003"+strconv.Itoa(n)), 1)
+			f.job.Spec.Agent.Image = want
+			writeJSON(t, filepath.Join(string(f.job.Paths.RunDir), "job.json"), f.job)
+			_ = f.execute(t)
+			var created []string
+			for _, call := range f.fake.calls(t) {
+				if args := normalizeArgs(call); args[0] == "run" || args[0] == "create" {
+					created = args
+				}
+			}
+			if created == nil {
+				t.Fatalf("job %d: no container was created", n)
+			}
+			for _, img := range []string{image, other} {
+				if slices.Contains(created, img) != (img == want) {
+					t.Errorf("job %d naming %s created %q", n, want, created)
+				}
+			}
+		}
+		f := preparedRun(t)
+		breakIsolation(t, &f, "unpinned-image")
+		if err := f.execute(t); err == nil {
+			t.Fatal("a job naming an image by tag launched")
+		}
+		if sawPodmanVerb(f.fake.calls(t), "create", "run", "start", "exec") {
+			t.Error("a job naming an image by tag reached a container command")
+		}
+	})
+}

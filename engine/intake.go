@@ -152,8 +152,7 @@ func (w *writer) admitIntake(
 	if !found {
 		return none, decl, refuse(contract.ErrorCodeUnknownWorkType, "unknown work type"), nil
 	}
-	expanded := expandAlias(spec, alias)
-	if refusal := w.checkSpec(expanded, ref.Name, decl, alias); refusal != nil {
+	if refusal := w.checkSpec(spec, ref.Name, decl, alias); refusal != nil {
 		return none, decl, refusal, nil
 	}
 	if spec.RerunOfTaskID != nil {
@@ -172,17 +171,7 @@ func (w *writer) admitIntake(
 			}
 		}
 	}
-	return contract.EventPayloadTaskSubmitted{Spec: expanded, WorkType: ref, SubmitSHA256: submit}, decl, nil, nil
-}
-
-// expandAlias adds the options an intake alias implies.
-func expandAlias(spec contract.TaskSpec, alias *contract.WorkTypeIntakeAliasesElem) contract.TaskSpec {
-	if alias == nil || !slices.Contains(alias.ImpliesOptions, contract.OptionAllowedWeb) {
-		return spec
-	}
-	web := true
-	spec.Options = &contract.TaskSpecOptions{Web: &web}
-	return spec
+	return contract.EventPayloadTaskSubmitted{Spec: spec, WorkType: ref, SubmitSHA256: submit}, decl, nil, nil
 }
 
 // checkSpec applies the semantic rules of task-spec.v1, the declaration's intake
@@ -224,12 +213,12 @@ func (w *writer) checkSpec(
 			return refuse(contract.ErrorCodeUnknownRepo, "unknown repo "+string(repo.RepoID))
 		}
 	}
-	if _, ok := decl.graph.WorkspaceKind(len(spec.Repos)); !ok || !aliasAllows(alias, len(spec.Repos)) {
+	count := repoCountFor(len(spec.Repos))
+	if !decl.graph.AcceptsRepoCount(count) || !aliasAllows(alias, count) {
 		return refuse(contract.ErrorCodeRepoCount, "the work type does not take this number of repos")
 	}
-	if spec.Options != nil && spec.Options.Web != nil && *spec.Options.Web &&
-		!slices.Contains(decl.decl.Intake.OptionsAllowed, contract.OptionAllowedWeb) {
-		return refuse(contract.ErrorCodeOptionNotAllowed, "the work type does not allow web")
+	if spec.Options != nil && spec.Options.Web != nil && *spec.Options.Web {
+		return refuse(contract.ErrorCodeOptionNotAllowed, "web is not yet built")
 	}
 	if spec.Role != nil {
 		bridge, ok := w.e.cfg.Roles[string(*spec.Role)]
@@ -239,22 +228,36 @@ func (w *writer) checkSpec(
 		if !slices.Contains(bridge.WorkTypes, workType) {
 			return refuse(contract.ErrorCodeRoleIncompatible, "the role does not allow this work type")
 		}
+		for _, stage := range decl.decl.Stages {
+			if stage.Agent == nil || !stage.Agent.RoleOverride {
+				continue
+			}
+			for _, p := range stage.Agent.Permissions {
+				if !slices.Contains(bridge.PermissionCeiling, p) {
+					return refuse(contract.ErrorCodeRoleIncompatible, "the role's ceiling lacks a permission of stage "+string(stage.ID))
+				}
+			}
+		}
 	}
 	return nil
 }
 
-func aliasAllows(alias *contract.WorkTypeIntakeAliasesElem, repos int) bool {
+// repoCountFor maps a task's repo count to the common.v1 repo_count enum: zero, one, or many
+// (two or more).
+func repoCountFor(n int) contract.RepoCount {
+	switch n {
+	case 0:
+		return contract.RepoCountZero
+	case 1:
+		return contract.RepoCountOne
+	default:
+		return contract.RepoCountMany
+	}
+}
+
+func aliasAllows(alias *contract.WorkTypeIntakeAliasesElem, count contract.RepoCount) bool {
 	if alias == nil {
 		return true
 	}
-	switch alias.Repos {
-	case contract.WorkTypeIntakeAliasesElemReposZero:
-		return repos == 0
-	case contract.WorkTypeIntakeAliasesElemReposOne:
-		return repos == 1
-	case contract.WorkTypeIntakeAliasesElemReposMany:
-		return repos > 1
-	default:
-		return false
-	}
+	return alias.Repos == count
 }

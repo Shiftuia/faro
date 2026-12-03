@@ -31,7 +31,7 @@ type Declaration struct {
 	Schemas []*resultschema.Schema
 }
 
-// Load decodes every declaration file strictly against faro/work-type.v1 and every
+// Load decodes every declaration file strictly against faro/work-type.v2 and every
 // "schemas/<file>" entry as a result schema, validates each declaration with graph.New plus the
 // filename and cross-file alias rules, and returns declarations sorted by name. A schema no
 // declaration names, a declaration naming one absent, and any single-declaration or alias rule
@@ -141,12 +141,12 @@ func resultsFor(decl contract.WorkType, schemas map[string]*resultschema.Schema)
 	seen := make(map[contract.OutputContract]bool)
 	var list []*resultschema.Schema
 	for _, stage := range decl.Stages {
-		if stage.Kind != contract.StageKindExecute {
+		if stage.Kind != contract.StageKindExecute || stage.Agent == nil {
 			continue
 		}
-		s, ok := byID[stage.OutputContract]
+		s, ok := byID[stage.Agent.ResultSchema]
 		if !ok {
-			return nil, nil, errors.New(string(stage.OutputContract) + " is not a loaded result schema")
+			return nil, nil, errors.New(string(stage.Agent.ResultSchema) + " is not a loaded result schema")
 		}
 		if !seen[s.ID()] {
 			seen[s.ID()] = true
@@ -189,7 +189,7 @@ func bundleSHA256(declaration []byte, schemas []*resultschema.Schema) (contract.
 }
 
 func decodeOne(fileName string, data []byte) (contract.WorkType, error) {
-	v, err := decode.Decode("faro/work-type.v1", data)
+	v, err := decode.Decode("faro/work-type.v2", data)
 	if err != nil {
 		return contract.WorkType{}, errors.New("worktype: " + fileName + ": " + err.Error())
 	}

@@ -665,7 +665,7 @@ func TestRule5GateEdgeNeedsItsContext(t *testing.T) {
 			t.Fatal(err)
 		}
 		edit(d)
-		decl := decodeAs[contract.WorkType](t, "faro/work-type.v1", mustJSON(t, d))
+		decl := decodeAs[contract.WorkType](t, "faro/work-type.v2", mustJSON(t, d))
 		if _, err := graph.New(decl, researchResults(t)); err == nil {
 			t.Errorf("%s: graph.New accepts it", name)
 		}
@@ -731,7 +731,7 @@ func TestRule5ContentHashIsJCS(t *testing.T) {
 func TestRule5LoaderDiagnosticsAreStable(t *testing.T) {
 	src := researchBytes(t)
 	b := bytes.Replace(src, []byte(`"decision_auto_default": false`), []byte(`"decision_auto_default": "no"`), 1)
-	b = bytes.Replace(b, []byte(`"resource_profile": "light"`), []byte(`"resource_profile": "heavy"`), 1)
+	b = bytes.Replace(b, []byte(`"from": "config"`), []byte(`"from": "heavy"`), 1)
 	if bytes.Equal(b, src) || bytes.Count(b, []byte(`"no"`)) != 1 || !bytes.Contains(b, []byte("heavy")) {
 		t.Fatal("research.json changed layout; update the test")
 	}

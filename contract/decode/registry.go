@@ -43,7 +43,7 @@ var staticDecoders = map[string]boundedDecoder{
 	"faro/run-manifest.v1":    makeBoundedDecoder[contract.RunManifest]("faro/run-manifest.v1"),
 	"faro/stage-run.v1":       makeBoundedDecoder[contract.StageRunRecord]("faro/stage-run.v1"),
 	"faro/task-spec.v1":       makeBoundedDecoder[contract.TaskSpec]("faro/task-spec.v1"),
-	"faro/work-type.v1":       makeBoundedDecoder[contract.WorkType]("faro/work-type.v1"),
+	"faro/work-type.v2":       makeBoundedDecoder[contract.WorkType]("faro/work-type.v2"),
 
 	// api-read.v1 $defs (7)
 	"faro/api-read.v1#/$defs/events_page":         makeBoundedDecoder[contract.EventsPage]("faro/api-read.v1#/$defs/events_page"),

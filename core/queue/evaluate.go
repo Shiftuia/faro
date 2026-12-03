@@ -39,7 +39,7 @@ type Run struct {
 	CreatedAt  contract.Timestamp
 	Route      *contract.Route
 	RetryAfter *contract.Timestamp
-	RepoID     contract.Key // requested or held repo lease, empty for execute
+	RepoID     contract.Key // requested or held repo lease the stage declares, any kind; empty when it declares none
 	// Capacity is the latest observed status of the run's reservation, nil before
 	// the first one, and RequestPending marks a request not answered yet.
 	Capacity       *contract.BrokerStatus
@@ -371,9 +371,6 @@ func parseRuns(in map[contract.UUID]Run) ([]indexedRun, error) {
 func validateRunFields(r Run) error {
 	switch r.Kind {
 	case contract.StageKindExecute:
-		if r.RepoID != "" {
-			return errors.New("queue: execute run must not carry repo_id")
-		}
 		if r.Route != nil {
 			if err := validateRouteEnums(*r.Route); err != nil {
 				return err
@@ -578,7 +575,7 @@ func buildWaitingRunItem(
 			Holders: []contract.UUID{},
 		})
 	}
-	if ir.run.Kind == contract.StageKindDeliver {
+	if ir.run.RepoID != "" {
 		if holders := repoHolders[ir.run.RepoID]; len(holders) > 0 {
 			waits = append(waits, contract.Wait{
 				Kind:    contract.WaitKindRepoLease,
@@ -647,9 +644,21 @@ func selectWorkAndWaits(
 		case workAdmitExecute:
 			agentRank++
 			route := pickVirtualRoute(item.routeOptions, remAcctSlots)
-			if remAgentSlots > 0 && route != nil {
+			repoID := item.run.run.RepoID
+			repoFree := true
+			if repoID != "" {
+				free, initialized := remRepoFree[repoID]
+				if !initialized {
+					free = len(repoHolders[repoID]) == 0
+				}
+				repoFree = free
+			}
+			if remAgentSlots > 0 && route != nil && repoFree {
 				remAgentSlots--
 				remAcctSlots[route.AccountID]--
+				if repoID != "" {
+					remRepoFree[repoID] = false
+				}
 				if winner == nil {
 					winner = buildAdmitDecision(item, route, now, nowTS)
 				}
@@ -705,7 +714,7 @@ func buildClaimDecision(item workItem, switches []parsedSwitch, now time.Time, n
 func buildAdmitDecision(item workItem, route *contract.Route, now time.Time, nowTS contract.Timestamp) *Decision {
 	waitedS, split := admitWaitSplit(item.run.createdAt, item.run.retryAfter, now)
 	var repoLease *contract.EventPayloadStageRunAdmittedRepoLease
-	if item.kind == workAdmitDeliver {
+	if item.run.run.RepoID != "" {
 		repoLease = &contract.EventPayloadStageRunAdmittedRepoLease{RepoID: item.run.run.RepoID}
 	}
 	return &Decision{

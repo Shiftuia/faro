@@ -11,6 +11,7 @@ import (
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 // startJob decodes the job of a start command, failing closed.
@@ -83,7 +84,7 @@ func (h *handling) start(ctx context.Context) error {
 			return nil
 		}
 		h.warn(ctx, "worker_prepare_failed", err)
-		h.badContract = errors.Is(err, errRepoContract)
+		h.badContract = errors.Is(err, prepare.ErrRepoContract)
 		h.fetchTimedOut = errors.Is(err, errFetchTimeout)
 		// No unit exists, so following the run ends it: as protocol_error for a
 		// repo contract that cannot be applied, as git_fetch_timeout for a fetch
@@ -138,7 +139,7 @@ func (h *handling) launch(ctx context.Context, job contract.Job, run broker.Run)
 	if err := writeJSON(filepath.Join(runDir, launchFile), launchRecord{Exits: launch.Exits}); err != nil {
 		return UnitSpec{}, err
 	}
-	temp, err := tempDir(job)
+	temp, err := prepare.TempDir(job)
 	if err != nil {
 		return UnitSpec{}, err
 	}

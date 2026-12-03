@@ -28,7 +28,7 @@
         },
         "repos": [{"repo_id": "hostres", "kind": "primary", "clone_path": "/home/shiftuia/faro-repos/hostres", "main_branch": "main", "live_path": null}],
         "workspace_kind": "ro-main",
-        "resource_profile": "agent",
+        "capacity": {"key": "agent", "cpu_tokens": 1, "mem_mib": 3072},
         "timeouts": {"wall_s": 3600, "stall_s": 900, "exit_grace_s": 30, "stop_grace_s": 60, "resume_min_s": 60},
         "spec": {
           "type": "agent",
@@ -42,6 +42,8 @@
             "output_mode": "native",
             "permissions": ["ro"],
             "role": "research",
+            "image": "localhost/faro-agent@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "guidance": "Investigate the task's acceptance criteria offline and finish with exactly one result that satisfies the execute stage's output contract, within the permissions this run was granted.",
             "agent_skills_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "work_type": {"name": "research", "version": 1, "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
             "task": {
@@ -50,7 +52,7 @@
               "brief_md": "Read §8.",
               "acceptance": [{"n": 1, "text": "The note names every reclaim step with its table."}]
             },
-            "inputs": {"gate_answer": null, "extend_budget_s": null, "previous_failure": null}
+            "inputs": {"gate_answer": null, "extend_budget_s": null, "previous_failure": null, "stage_result": null}
           }
         }
       }

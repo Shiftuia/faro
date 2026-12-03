@@ -18,7 +18,6 @@ func TestStep10bDeploymentIDPublication(t *testing.T) {
 	t.Run("locked-atomic-and-stable", func(t *testing.T) {
 		f := newServeFixture(t)
 		t.Setenv("FARO_CONFIG", f.configPath)
-		t.Setenv(agentImageEnv, testImage)
 		dir := f.path("data")
 		cfg := contract.Config{}
 		cfg.Server.DataDir, cfg.Server.UnixSocket = contract.AbsPath(dir), contract.AbsPath(f.path("api/faro.sock"))

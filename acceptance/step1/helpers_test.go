@@ -657,7 +657,7 @@ func validDocuments(t *testing.T) []document {
 		}
 	}
 	for _, name := range workTypeFiles(t) {
-		out = append(out, document{"config/work-types/" + name, "faro/work-type.v1", mustReadJSONFile(t, filepath.Join(workTypesDir, name))})
+		out = append(out, document{"config/work-types/" + name, "faro/work-type.v2", mustReadJSONFile(t, filepath.Join(workTypesDir, name))})
 	}
 	return out
 }

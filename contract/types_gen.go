@@ -85,16 +85,25 @@ type AgentSpec struct {
 	// default. Absent means disabled for older jobs.
 	DecisionAutoDefault *bool `json:"decision_auto_default,omitzero"`
 
+	// The stage's guidance from its pinned declaration; the prompt puts it after the
+	// role's instructions.
+	Guidance string `json:"guidance"`
+
+	// The digest-pinned reference of the stage's [images.<key>] config row, resolved
+	// by core when the job is built; the container runtime launches it.
+	Image string `json:"image"`
+
 	// Inputs corresponds to the JSON schema field "inputs".
 	Inputs AgentSpecInputs `json:"inputs"`
 
 	// OutputMode corresponds to the JSON schema field "output_mode".
 	OutputMode OutputMode `json:"output_mode"`
 
-	// Effective: stage ∩ role ceiling.
+	// The stage's declared permissions, each within the run role's ceiling (checked
+	// at config load and intake).
 	Permissions []Permission `json:"permissions"`
 
-	// The stage's result schema, named by its declaration's output_contract.
+	// The stage's result schema, named by its declaration's agent.result_schema.
 	Result AgentSpecResult `json:"result"`
 
 	// Role corresponds to the JSON schema field "role".
@@ -122,6 +131,11 @@ type AgentSpecInputs struct {
 	GateAnswer *AgentSpecInputsGateAnswer `json:"gate_answer"`
 
 	PreviousFailure *FailureClass `json:"previous_failure"`
+
+	// The stage's input: the stored result of the newest succeeded run of a stage
+	// its input_from lists; null when none has one, and the run starts from its
+	// repos' pins.
+	StageResult *StageResult `json:"stage_result"`
 }
 
 type AgentSpecInputsGateAnswer struct {
@@ -131,7 +145,7 @@ type AgentSpecInputsGateAnswer struct {
 	Reason *ReasonText `json:"reason"`
 }
 
-// The stage's result schema, named by its declaration's output_contract.
+// The stage's result schema, named by its declaration's agent.result_schema.
 type AgentSpecResult struct {
 	// ID corresponds to the JSON schema field "id".
 	ID OutputContract `json:"id"`
@@ -348,6 +362,14 @@ type Candidate struct {
 	Model Key `json:"model"`
 }
 
+type CapacityRow struct {
+	// CPUTokens corresponds to the JSON schema field "cpu_tokens".
+	CPUTokens int `json:"cpu_tokens"`
+
+	// MemMiB corresponds to the JSON schema field "mem_mib".
+	MemMiB int `json:"mem_mib"`
+}
+
 type CommandKind string
 
 const CommandKindRunMaintenance CommandKind = "run_maintenance"
@@ -472,6 +494,10 @@ type Config struct {
 	// and needs no settings; fake is a second in-process broker for tests.
 	Broker ConfigBroker `json:"broker"`
 
+	// `[capacity.<key>]`: the whole need a stage declaring the key takes from the
+	// broker. The key follows the common key rule; every declared key needs a row.
+	Capacity ConfigCapacity `json:"capacity"`
+
 	// Clients corresponds to the JSON schema field "clients".
 	Clients []ConfigClientsElem `json:"clients"`
 
@@ -486,6 +512,10 @@ type Config struct {
 
 	// Hostres corresponds to the JSON schema field "hostres".
 	Hostres *ConfigHostres `json:"hostres,omitzero"`
+
+	// `[images.<key>]`: the container image an agent stage declaring the key runs.
+	// The key follows the common key rule; every declared key needs a row.
+	Images ConfigImages `json:"images"`
 
 	// Limits corresponds to the JSON schema field "limits".
 	Limits ConfigLimits `json:"limits"`
@@ -539,6 +569,10 @@ type ConfigBroker string
 const ConfigBrokerFake ConfigBroker = "fake"
 const ConfigBrokerHostres ConfigBroker = "hostres"
 const ConfigBrokerNone ConfigBroker = "none"
+
+// `[capacity.<key>]`: the whole need a stage declaring the key takes from the
+// broker. The key follows the common key rule; every declared key needs a row.
+type ConfigCapacity map[string]CapacityRow
 
 type ConfigClientsElem struct {
 	// Actor corresponds to the JSON schema field "actor".
@@ -620,6 +654,10 @@ type ConfigHostres struct {
 	// TimeoutS corresponds to the JSON schema field "timeout_s".
 	TimeoutS int `json:"timeout_s"`
 }
+
+// `[images.<key>]`: the container image an agent stage declaring the key runs. The
+// key follows the common key rule; every declared key needs a row.
+type ConfigImages map[string]ImageRow
 
 type ConfigLimits struct {
 	// AgentSlots corresponds to the JSON schema field "agent_slots".
@@ -871,17 +909,18 @@ type DeliverSpec struct {
 	// config.
 	Remote string `json:"remote"`
 
-	// The declaration's deliver_repo; the run holds its lease.
+	// The repo of the stage's repo_lease; the run holds its lease.
 	RepoID Key `json:"repo_id"`
 
 	// That run's stored result, copied verbatim by core from stage_runs, so GC of its
 	// run dir cannot remove a pending delivery's input.
 	Result DeliverSpecResult `json:"result"`
 
-	// The latest succeeded non-deliver run, whose result is delivered.
+	// The newest succeeded run of a stage the deliver stage's input_from lists, whose
+	// result is delivered.
 	SourceStageRunID UUID `json:"source_stage_run_id"`
 
-	// The declaration's deliver_target: the key of the Deliverer that carries this
+	// The declaration's deliver.target: the key of the Deliverer that carries this
 	// job.
 	Target Key `json:"target"`
 
@@ -1892,6 +1931,11 @@ type HealthSwitches struct {
 // Unique per actor; opaque.
 type IdempotencyKey string
 
+type ImageRow struct {
+	// <name>@sha256:<64 lowercase hex>: pinned by digest, checked at load.
+	Ref string `json:"ref"`
+}
+
 // Saved read queries: cost and time per work type × stage, failure rate per stage
 // kind × class.
 type Insight struct {
@@ -2055,6 +2099,11 @@ type Job struct {
 	// Attempt corresponds to the JSON schema field "attempt".
 	Attempt int `json:"attempt"`
 
+	// The whole need of the run: its stage's [capacity.<key>] config row, resolved by
+	// core when the job is built. The broker adapter turns it into its own request,
+	// whose identity is the start_job command id.
+	Capacity JobCapacity `json:"capacity"`
+
 	// Repo lease token = seq of the admitting event; guards faro's acceptance of
 	// results, not git push.
 	FencingToken *Seq `json:"fencing_token"`
@@ -2068,13 +2117,9 @@ type Job struct {
 	// Paths corresponds to the JSON schema field "paths".
 	Paths JobPaths `json:"paths"`
 
-	// The task's repos (execute) or the deliver_repo (deliver), from the registry.
+	// The task's repos (execute) or the repo of the stage's repo_lease (deliver),
+	// from the registry.
 	Repos []JobReposElem `json:"repos"`
-
-	// The capacity the run needs, taken from its declaration stage; the broker
-	// adapter turns it into its own request, whose identity is the start_job command
-	// id.
-	ResourceProfile ResourceClass `json:"resource_profile"`
 
 	// Schema corresponds to the JSON schema field "schema".
 	Schema string `json:"schema"`
@@ -2096,6 +2141,20 @@ type Job struct {
 
 	// WorkspaceKind corresponds to the JSON schema field "workspace_kind".
 	WorkspaceKind WorkspaceKind `json:"workspace_kind"`
+}
+
+// The whole need of the run: its stage's [capacity.<key>] config row, resolved by
+// core when the job is built. The broker adapter turns it into its own request,
+// whose identity is the start_job command id.
+type JobCapacity struct {
+	// CPUTokens corresponds to the JSON schema field "cpu_tokens".
+	CPUTokens int `json:"cpu_tokens"`
+
+	// The stage's declared capacity key.
+	Key Key `json:"key"`
+
+	// MemMiB corresponds to the JSON schema field "mem_mib".
+	MemMiB int `json:"mem_mib"`
 }
 
 type JobPaths struct {
@@ -2299,10 +2358,6 @@ type Option struct {
 	Label Label `json:"label"`
 }
 
-type OptionAllowed string
-
-const OptionAllowedWeb OptionAllowed = "web"
-
 type OptionsFailure string
 
 const OptionsFailureCancel OptionsFailure = "cancel"
@@ -2341,7 +2396,7 @@ const PendingIntentCancel PendingIntent = "cancel"
 type Permission string
 
 const PermissionRo Permission = "ro"
-const PermissionWeb Permission = "web"
+const PermissionRw Permission = "rw"
 
 type PriorityClass string
 
@@ -2546,15 +2601,16 @@ type RepoContractVault struct {
 	StatusValues []string `json:"status_values"`
 }
 
+type RepoCount string
+
+const RepoCountMany RepoCount = "many"
+const RepoCountOne RepoCount = "one"
+const RepoCountZero RepoCount = "zero"
+
 type RepoKind string
 
 const RepoKindExtra RepoKind = "extra"
 const RepoKindPrimary RepoKind = "primary"
-
-type ResourceClass string
-
-const ResourceClassAgent ResourceClass = "agent"
-const ResourceClassLight ResourceClass = "light"
 
 // `[roles.<id>]`: facts agent-skills role.yaml lacks. A role without an entry
 // cannot be used.
@@ -2620,6 +2676,61 @@ type SHA256 string
 // cursors and fencing tokens.
 type Seq int
 
+type StageAgent struct {
+	// The stage's own prompt text, after the role's instructions; carried in the
+	// start job.
+	Guidance string `json:"guidance"`
+
+	// A config [images.<key>] row: the digest-pinned image the stage's container
+	// runs. Never a digest here.
+	Image Key `json:"image"`
+
+	// Opaque to core; checked at startup by the workspace kind that owns them.
+	Params StageAgentParams `json:"params"`
+
+	// Granted as declared: each must be within the role's ceiling (config load) and
+	// the task role's (intake).
+	Permissions []Permission `json:"permissions"`
+
+	// A result schema loaded from work_types_dir/schemas; its status enum is the
+	// stage's outcomes.
+	ResultSchema OutputContract `json:"result_schema"`
+
+	// Role corresponds to the JSON schema field "role".
+	Role Key `json:"role"`
+
+	// May task.role replace the role.
+	RoleOverride bool `json:"role_override"`
+
+	// Workspace kind by the task's repo count; a slot is non-null exactly when intake
+	// accepts its count.
+	Workspace StageAgentWorkspace `json:"workspace"`
+}
+
+// Opaque to core; checked at startup by the workspace kind that owns them.
+type StageAgentParams map[string]interface{}
+
+// Workspace kind by the task's repo count; a slot is non-null exactly when intake
+// accepts its count.
+type StageAgentWorkspace struct {
+	Many *WorkspaceKind `json:"many"`
+
+	One *WorkspaceKind `json:"one"`
+
+	Zero *WorkspaceKind `json:"zero"`
+}
+
+type StageDeliver struct {
+	// Opaque to core; checked at startup by the Deliverer target names.
+	Params StageDeliverParams `json:"params"`
+
+	// Target corresponds to the JSON schema field "target".
+	Target Key `json:"target"`
+}
+
+// Opaque to core; checked at startup by the Deliverer target names.
+type StageDeliverParams map[string]interface{}
+
 type StageKind string
 
 const StageKindDeliver StageKind = "deliver"
@@ -2631,6 +2742,39 @@ const StageOutcomeBlocked StageOutcome = "blocked"
 const StageOutcomeDelivered StageOutcome = "delivered"
 const StageOutcomeDone StageOutcome = "done"
 const StageOutcomeRejected StageOutcome = "rejected"
+
+type StageRepoLease struct {
+	// task_primary: the task's primary repo (repo_id null); config: the configured
+	// repo repo_id names.
+	From StageRepoLeaseFrom `json:"from"`
+
+	RepoID *Key `json:"repo_id"`
+}
+
+type StageRepoLeaseFrom string
+
+const StageRepoLeaseFromConfig StageRepoLeaseFrom = "config"
+const StageRepoLeaseFromTaskPrimary StageRepoLeaseFrom = "task_primary"
+
+type StageResult struct {
+	// The stored result, copied verbatim from stage_runs.
+	Body StageResultBody `json:"body"`
+
+	// RoutingKey corresponds to the JSON schema field "routing_key".
+	RoutingKey StageOutcome `json:"routing_key"`
+
+	// Schema corresponds to the JSON schema field "schema".
+	Schema OutputContract `json:"schema"`
+
+	// Stage corresponds to the JSON schema field "stage".
+	Stage Key `json:"stage"`
+
+	// StageRunID corresponds to the JSON schema field "stage_run_id".
+	StageRunID UUID `json:"stage_run_id"`
+}
+
+// The stored result, copied verbatim from stage_runs.
+type StageResultBody map[string]interface{}
 
 // One attempt of one stage: GET /v1/stage-runs/{id}, and embedded whole in the run
 // manifest. `result` is valid against `result_schema`. failure_class iff failed;
@@ -3176,11 +3320,13 @@ type WaitSplit struct {
 	RetryBackoffS int `json:"retry_backoff_s"`
 }
 
-// One file per type in config/work-types/. The schema checks shape; the loader
-// (and Go contract tests) also checks `x-faro-loader-rules`. Any failure stops
-// startup.
+// One file per type in work_types_dir. Each stage declares what it needs:
+// capacity, an optional repo lease, its input stages and the one sub-object its
+// kind owns. The schema checks shape; the loader also checks
+// `x-faro-loader-rules`, and config load checks the keys that name config rows.
+// Any failure stops startup.
 type WorkType struct {
-	// May a decision gate apply its default (cancel) at its deadline (Q3).
+	// May a decision gate apply its default (cancel) at its deadline.
 	DecisionAutoDefault bool `json:"decision_auto_default"`
 
 	// Edges corresponds to the JSON schema field "edges".
@@ -3212,38 +3358,27 @@ type WorkType struct {
 
 	// Version corresponds to the JSON schema field "version".
 	Version int `json:"version"`
-
-	// Agent workspace kind by repo count (0, 1, ≥2); null = rejected at intake.
-	Workspace WorkTypeWorkspace `json:"workspace"`
 }
 
 type WorkTypeIntake struct {
 	// AcceptanceMin corresponds to the JSON schema field "acceptance_min".
 	AcceptanceMin int `json:"acceptance_min"`
 
-	// Intake names with a fixed repo count (research.repo/multi/web → research).
+	// Intake names with a fixed repo count (research.repo, research.multi →
+	// research).
 	Aliases []WorkTypeIntakeAliasesElem `json:"aliases"`
 
-	// OptionsAllowed corresponds to the JSON schema field "options_allowed".
-	OptionsAllowed []OptionAllowed `json:"options_allowed"`
+	// The repo counts intake accepts: zero, one, many (two or more).
+	Repos []RepoCount `json:"repos"`
 }
 
 type WorkTypeIntakeAliasesElem struct {
-	// ImpliesOptions corresponds to the JSON schema field "implies_options".
-	ImpliesOptions []OptionAllowed `json:"implies_options,omitzero"`
-
 	// Name corresponds to the JSON schema field "name".
 	Name Key `json:"name"`
 
 	// Repos corresponds to the JSON schema field "repos".
-	Repos WorkTypeIntakeAliasesElemRepos `json:"repos"`
+	Repos RepoCount `json:"repos"`
 }
-
-type WorkTypeIntakeAliasesElemRepos string
-
-const WorkTypeIntakeAliasesElemReposMany WorkTypeIntakeAliasesElemRepos = "many"
-const WorkTypeIntakeAliasesElemReposOne WorkTypeIntakeAliasesElemRepos = "one"
-const WorkTypeIntakeAliasesElemReposZero WorkTypeIntakeAliasesElemRepos = "zero"
 
 type WorkTypeRef struct {
 	// Name corresponds to the JSON schema field "name".
@@ -3257,49 +3392,29 @@ type WorkTypeRef struct {
 }
 
 type WorkTypeStage struct {
+	// The sub-object of kind execute.
+	Agent *StageAgent `json:"agent"`
+
+	// A config [capacity.<key>] row: the whole need the broker reserves for one run
+	// of the stage.
+	Capacity Key `json:"capacity"`
+
+	// The sub-object of kind deliver.
+	Deliver *StageDeliver `json:"deliver"`
+
 	// ID corresponds to the JSON schema field "id".
 	ID Key `json:"id"`
+
+	// Ordered stage ids: the stage's input is the newest recorded output of a listed
+	// stage, else the run's pin.
+	InputFrom []Key `json:"input_from"`
 
 	// Kind corresponds to the JSON schema field "kind".
 	Kind StageKind `json:"kind"`
 
-	// OutputContract corresponds to the JSON schema field "output_contract".
-	OutputContract OutputContract `json:"output_contract"`
-
-	// Params corresponds to the JSON schema field "params".
-	Params WorkTypeStageParams `json:"params"`
-
-	// Agent stages only; effective = this ∩ role ceiling.
-	Permissions []Permission `json:"permissions"`
-
-	// ResourceProfile corresponds to the JSON schema field "resource_profile".
-	ResourceProfile ResourceClass `json:"resource_profile"`
-
-	Role *Key `json:"role"`
-
-	// May task.role replace it; execute only.
-	RoleOverride bool `json:"role_override"`
-
-	// TaskMayAdd corresponds to the JSON schema field "task_may_add".
-	TaskMayAdd []OptionAllowed `json:"task_may_add"`
-}
-
-type WorkTypeStageParams struct {
-	// deliver only, required there: the configured repo the delivery writes to and
-	// whose lease it holds.
-	DeliverRepo *Key `json:"deliver_repo,omitzero"`
-
-	// deliver only, required there: the Deliverer adapter.
-	DeliverTarget *Key `json:"deliver_target,omitzero"`
-}
-
-// Agent workspace kind by repo count (0, 1, ≥2); null = rejected at intake.
-type WorkTypeWorkspace struct {
-	Many *WorkspaceKind `json:"many"`
-
-	One *WorkspaceKind `json:"one"`
-
-	Zero *WorkspaceKind `json:"zero"`
+	// The repo whose lease a run of the stage holds, on any stage kind; null takes
+	// none.
+	RepoLease *StageRepoLease `json:"repo_lease"`
 }
 
 type WorkspaceKind string
@@ -3307,6 +3422,7 @@ type WorkspaceKind string
 const WorkspaceKindDir WorkspaceKind = "dir"
 const WorkspaceKindRoMain WorkspaceKind = "ro-main"
 const WorkspaceKindRoMainSet WorkspaceKind = "ro-main-set"
+const WorkspaceKindRwMain WorkspaceKind = "rw-main"
 
 // Decimal preserves a schema-validated JSON number literal verbatim and marshals as a JSON number.
 type Decimal string

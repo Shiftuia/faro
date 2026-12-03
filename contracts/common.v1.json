@@ -270,22 +270,18 @@
     "permission": {
       "enum": [
         "ro",
-        "web"
-      ]
+        "rw"
+      ],
+      "description": "ro: read-only workspace; rw: a writable checkout, declarable and refused at load until it is built."
     },
     "workspace_kind": {
       "enum": [
         "ro-main",
         "ro-main-set",
-        "dir"
+        "dir",
+        "rw-main"
       ],
-      "description": "Read-only agent workspaces by repo count; dir also serves a deliver stage, which builds no checkout."
-    },
-    "resource_class": {
-      "enum": [
-        "agent",
-        "light"
-      ]
+      "description": "Agent workspaces by repo count; dir also serves a deliver stage, which builds no checkout. rw-main (a writable fresh checkout) is declarable and refused at load until it is built."
     },
     "output_mode": {
       "enum": [

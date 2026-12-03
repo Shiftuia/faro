@@ -19,7 +19,20 @@ import (
 	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/gitx"
 	"github.com/Shiftuia/faro/worker"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
+
+// CheckStage refuses a deliver stage whose params or sources the vault adapter cannot carry: it
+// takes no params of its own and renders research results alone.
+func (a *Adapter) CheckStage(params contract.StageDeliverParams, sources []contract.OutputContract) error {
+	if len(params) > 0 {
+		return errors.New("vault: deliver stage params must be empty")
+	}
+	if len(sources) != 1 || sources[0] != researchSchema {
+		return errors.New("vault: deliver stage sources must be exactly " + string(researchSchema))
+	}
+	return nil
+}
 
 // Settings are the adapter's trusted inputs, carried to the unit through its
 // environment (ADR 0031): a non-empty CredentialHelper is git's only
@@ -82,7 +95,7 @@ func (a *Adapter) Deliver(ctx context.Context, req worker.DeliverRequest) (worke
 		return failedOutcome(class), nil
 	}
 
-	declared, err := worker.ReadRepoContract(ctx, a.settings.GitTimeout, req.Repo, contract.GitSHA(tip))
+	declared, err := prepare.ReadRepoContract(ctx, a.settings.GitTimeout, req.Repo, contract.GitSHA(tip))
 	if err != nil {
 		if ctx.Err() != nil {
 			return worker.DeliverOutcome{}, ctx.Err()

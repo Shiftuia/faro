@@ -357,10 +357,9 @@ func TestDeclarationIntakeRules(t *testing.T) {
 	must(t, json.Unmarshal(raw, &d))
 	d.Name = "restricted"
 	d.Intake.AcceptanceMin = 2
-	d.Intake.OptionsAllowed = []contract.OptionAllowed{}
+	d.Intake.Repos = []contract.RepoCount{contract.RepoCountZero, contract.RepoCountOne}
 	d.Intake.Aliases = []contract.WorkTypeIntakeAliasesElem{}
-	d.Stages[0].TaskMayAdd = []contract.OptionAllowed{}
-	d.Workspace.Many = nil
+	d.Stages[0].Agent.Workspace.Many = nil
 	cfg := example[contract.Config](t, "config.example")
 	role := cfg.Roles["research"]
 	cfg.Roles["research-only"] = role
@@ -393,27 +392,20 @@ func TestDeclarationIntakeRules(t *testing.T) {
 	request(t, h, "/v1/tasks", token, s, 201, "")
 }
 
-func TestWebAliasHashesCallerRequest(t *testing.T) {
+// An alias expands to its work type while submit_sha256 hashes the caller's own request, so a replay of the same
+// request answers the stored task and a changed one is an idempotency conflict.
+func TestAliasHashesCallerRequest(t *testing.T) {
 	cfg := withGateActors(t, example[contract.Config](t, "config.example"), []string{"reviewer"}, []string{"reviewer"})
-	var d contract.WorkType
-	must(t, json.Unmarshal(shipped.WorkType(t, "research"), &d))
-	d.Intake.OptionsAllowed = []contract.OptionAllowed{"web"}
-	d.Intake.Aliases = append(d.Intake.Aliases,
-		contract.WorkTypeIntakeAliasesElem{Name: "research.web", Repos: "zero", ImpliesOptions: []contract.OptionAllowed{"web"}})
-	d.Stages[0].TaskMayAdd = []contract.OptionAllowed{"web"}
-	f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": []byte(encoded(t, d))})
+	f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": shipped.WorkType(t, "research")})
 	e := f.engine(epoch, nil)
 	h := f.handler(e)
-	s := intake(t, "implicit-web")
-	s["work_type"], s["repos"] = "research.web", []object{}
+	s := intake(t, "alias-repo")
+	s["work_type"], s["repos"] = "research.repo", []object{{"repo_id": "hostres", "kind": "primary"}}
 	r := request(t, h, "/v1/tasks", token, s, 201, "")
 	want(t, r["submit_sha256"], any(string(digest(encoded(t, s)))))
 	want(t, r["work_type"].(object)["name"], any("research"))
 	replay := request(t, h, "/v1/tasks", token, s, 200, "")
 	want(t, replay["task_id"], r["task_id"])
-	s["options"] = object{"web": true}
+	s["acceptance"] = []object{{"n": 1, "text": "Another criterion"}}
 	request(t, h, "/v1/tasks", token, s, 409, "idempotency_conflict")
-	must(t, e.Schedule(t.Context()))
-	want(t, scalar[int](t, f.peer, `SELECT count(*) FROM outbox o, json_each(o.payload_json,'$.job.spec.agent.permissions') p
-		WHERE o.task_id=? AND o.kind='start_job' AND json_extract(o.payload_json,'$.job.workspace_kind')='dir' AND p.value='web'`, r["task_id"]), 1)
 }

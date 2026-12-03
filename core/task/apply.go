@@ -410,23 +410,26 @@ func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadSta
 		return Output{}, errors.New("task: stage " + string(r.Record.Stage) + " not in graph")
 	}
 	switch r.Record.Kind {
-	case contract.StageKindExecute:
-		if p.Route == nil {
-			return reject(s, in, ids, contract.RejectReasonInvalidTransition, "execute requires route"), nil
-		}
-	case contract.StageKindDeliver:
-		if p.Route != nil {
-			return reject(s, in, ids, contract.RejectReasonInvalidTransition, "deliver forbids route"), nil
-		}
-		wantRepo, err := deliveryTargetRepoID(stageDef)
-		if err != nil {
-			return Output{}, err
-		}
-		if p.RepoLease == nil || p.RepoLease.RepoID != wantRepo {
-			return reject(s, in, ids, contract.RejectReasonInvalidTransition, "deliver requires target repo_lease"), nil
-		}
+	case contract.StageKindExecute, contract.StageKindDeliver:
 	default:
 		return Output{}, errors.New("task: unknown stage kind " + string(r.Record.Kind))
+	}
+	if stageDef.Agent != nil {
+		if p.Route == nil {
+			return reject(s, in, ids, contract.RejectReasonInvalidTransition, "stage requires route"), nil
+		}
+	} else if p.Route != nil {
+		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "stage forbids route"), nil
+	}
+	wantRepo, leaseNeeded, err := requiredRepoLease(stageDef, s.Task.Record.Spec.Repos)
+	if err != nil {
+		return Output{}, err
+	}
+	switch {
+	case leaseNeeded && (p.RepoLease == nil || p.RepoLease.RepoID != wantRepo):
+		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "stage requires its declared repo_lease"), nil
+	case !leaseNeeded && p.RepoLease != nil:
+		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "stage forbids repo_lease"), nil
 	}
 	if pinned && !sameRouteIdentity(p.Route, reqRoute) {
 		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "retry admission must keep predecessor route"), nil
@@ -448,16 +451,33 @@ func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadSta
 	return Output{State: s, Commands: []Command{cmd}}, nil
 }
 
-// DeliveryRepoID names the repo whose lease a deliver stage needs.
-func DeliveryRepoID(stageDef contract.WorkTypeStage) (contract.Key, error) {
-	return deliveryTargetRepoID(stageDef)
+// RequiredRepoLease names the repo whose lease stageDef's run holds, and whether it declares one
+// at all: task_primary resolves against the task's own repos, config against the stage's named
+// repo. A stage declaring no repo_lease reports ok=false.
+func RequiredRepoLease(stageDef contract.WorkTypeStage, taskRepos []contract.TaskRepo) (contract.Key, bool, error) {
+	return requiredRepoLease(stageDef, taskRepos)
 }
 
-func deliveryTargetRepoID(stageDef contract.WorkTypeStage) (contract.Key, error) {
-	if stageDef.Params.DeliverRepo == nil {
-		return "", errors.New("task: deliver stage declares no deliver_repo")
+func requiredRepoLease(stageDef contract.WorkTypeStage, taskRepos []contract.TaskRepo) (contract.Key, bool, error) {
+	if stageDef.RepoLease == nil {
+		return "", false, nil
 	}
-	return *stageDef.Params.DeliverRepo, nil
+	switch stageDef.RepoLease.From {
+	case contract.StageRepoLeaseFromConfig:
+		if stageDef.RepoLease.RepoID == nil {
+			return "", false, errors.New("task: stage " + string(stageDef.ID) + " repo_lease from config names no repo")
+		}
+		return *stageDef.RepoLease.RepoID, true, nil
+	case contract.StageRepoLeaseFromTaskPrimary:
+		for _, r := range taskRepos {
+			if r.Kind == contract.RepoKindPrimary {
+				return r.RepoID, true, nil
+			}
+		}
+		return "", false, errors.New("task: stage " + string(stageDef.ID) + " leases the task's primary repo but the task has none")
+	default:
+		return "", false, errors.New("task: stage " + string(stageDef.ID) + " names unknown repo_lease.from " + string(stageDef.RepoLease.From))
+	}
 }
 
 // RetryRoute returns the route a waiting execute run must keep, nil when it is not
@@ -654,22 +674,13 @@ func makeStartJobCommand(
 ) (Command, error) {
 	taskRec := s.Task.Record
 	run := s.Runs[rIdx].Record
-	wallS, err := wallBudgetForTier(env.Config.Limits.WallBudgetS, taskRec.Spec.Tier)
+	timeouts, err := startJobTimeouts(env, taskRec.Spec.Tier)
 	if err != nil {
 		return Command{}, err
 	}
-	timeouts := contract.JobTimeouts{
-		WallS:      wallS,
-		StallS:     env.Config.Limits.StallS,
-		ExitGraceS: env.Config.Limits.ExitGraceS,
-		StopGraceS: env.Config.Limits.StopGraceS,
-		ResumeMinS: env.Config.Limits.ResumeMinS,
-	}
-	if timeouts.WallS < 1 || timeouts.StallS < 1 || timeouts.ExitGraceS < 1 || timeouts.StopGraceS < 1 || timeouts.ResumeMinS < 1 {
-		return Command{}, errors.New("task: start_job timeouts must all be >= 1")
-	}
-	if _, ok := contract.ResourceProfileTable(stageDef.ResourceProfile); !ok {
-		return Command{}, errors.New("task: unknown resource profile " + string(stageDef.ResourceProfile))
+	capacity, err := startJobCapacity(env, stageDef.Capacity)
+	if err != nil {
+		return Command{}, err
 	}
 	cmdID := ids.Next()
 	runHex := hex32(run.ID)
@@ -685,93 +696,31 @@ func makeStartJobCommand(
 
 	switch run.Kind {
 	case contract.StageKindExecute:
-		repos, err = buildJobRepos(taskRec.Spec.Repos, env.Config.Repos)
-		if err != nil {
-			return Command{}, err
-		}
-		var hasWS bool
-		wsKind, hasWS = env.Graph.WorkspaceKind(len(taskRec.Spec.Repos))
-		if !hasWS {
-			return Command{}, errors.New("task: declaration forbids task repo count")
-		}
-		if run.Route == nil || run.Role == nil {
-			return Command{}, errors.New("task: execute run missing route or role")
-		}
-		tokenFile := lookupAccountTokenFile(env.Config.Routing.Accounts, run.Route.AccountID)
-		perms, err := buildAgentPermissions(stageDef, taskRec.Spec, *run.Role, env.Config.Roles)
-		if err != nil {
-			return Command{}, err
-		}
-		result, ok := env.Graph.Result(stageDef.ID)
-		if !ok {
-			return Command{}, errors.New("task: stage " + string(stageDef.ID) + " has no result schema")
-		}
-		spec = contract.JobSpec{
-			Type: contract.JobSpecTypeAgent,
-			Agent: &contract.AgentSpec{
-				Route:     *run.Route,
-				TokenFile: tokenFile,
-				Session:   buildAgentSession(s, run, ids),
-				Result: contract.AgentSpecResult{
-					ID: result.ID, SHA256: result.SHA256, Schema: result.Schema, Wire: result.Wire,
-				},
-				OutputMode:  contract.OutputModeNative,
-				Permissions: perms,
-				Role:              *run.Role,
-				AgentSkillsCommit: env.AgentSkillsCommit,
-				WorkType:          taskRec.WorkType,
-				Task: contract.AgentSpecTask{
-					Seq:     taskRec.Seq,
-					Title:   taskRec.Spec.Title,
-					BriefMD: taskRec.Spec.BriefMD,
-					// job.v1 requires an array; a nil slice would marshal as null.
-					Acceptance: append([]contract.AcceptanceItem{}, taskRec.Spec.Acceptance...),
-				},
-				Inputs: buildAgentInputs(s, rIdx),
-
-				DecisionAutoDefault: ptr(env.Graph.DecisionAutoDefault()),
-			},
-		}
+		repos, wsKind, spec, err = buildExecuteJob(s, rIdx, stageDef, env, ids)
 	case contract.StageKindDeliver:
-		targetRepo, err := deliveryTargetRepoID(stageDef)
-		if err != nil {
-			return Command{}, err
-		}
-		if repoLease != nil {
-			targetRepo = repoLease.RepoID
-		}
-		repos, err = buildJobRepos([]contract.TaskRepo{{RepoID: targetRepo, Kind: contract.RepoKindPrimary}}, env.Config.Repos)
-		if err != nil {
-			return Command{}, err
-		}
-		wsKind = contract.WorkspaceKindDir
-		if stageDef.Params.DeliverTarget == nil {
-			return Command{}, errors.New("task: deliver stage declares no deliver_target")
-		}
-		deliver, err := buildDeliverSpec(s, *stageDef.Params.DeliverTarget, targetRepo, env)
-		if err != nil {
-			return Command{}, err
-		}
-		spec = contract.JobSpec{Type: contract.JobSpecTypeDeliver, Deliver: deliver}
+		repos, wsKind, spec, err = buildDeliverJob(s, stageDef, repoLease, taskRec, env)
 	default:
-		return Command{}, errors.New("task: unknown stage kind " + string(run.Kind))
+		err = errors.New("task: unknown stage kind " + string(run.Kind))
+	}
+	if err != nil {
+		return Command{}, err
 	}
 
 	job := contract.Job{
-		Schema:          "faro.job.v1",
-		StageRunID:      run.ID,
-		TaskID:          run.TaskID,
-		Stage:           run.Stage,
-		Kind:            run.Kind,
-		Attempt:         run.Attempt,
-		Interruptible:   graph.Interruptible(run.Kind),
-		FencingToken:    copyPtr(run.RepoLeaseFencingToken),
-		Paths:           paths,
-		Repos:           repos,
-		WorkspaceKind:   wsKind,
-		ResourceProfile: stageDef.ResourceProfile,
-		Timeouts:        timeouts,
-		Spec:            spec,
+		Schema:        "faro.job.v1",
+		StageRunID:    run.ID,
+		TaskID:        run.TaskID,
+		Stage:         run.Stage,
+		Kind:          run.Kind,
+		Attempt:       run.Attempt,
+		Interruptible: graph.Interruptible(run.Kind),
+		FencingToken:  copyPtr(run.RepoLeaseFencingToken),
+		Paths:         paths,
+		Repos:         repos,
+		WorkspaceKind: wsKind,
+		Capacity:      capacity,
+		Timeouts:      timeouts,
+		Spec:          spec,
 	}
 	return Command{
 		Record: contract.CommandRecord{
@@ -786,6 +735,128 @@ func makeStartJobCommand(
 		},
 		Payload: contract.CommandPayloadStartJob{Job: job},
 	}, nil
+}
+
+// startJobTimeouts resolves the job's timeouts from the tier's wall budget and the
+// configured limits, refusing any that could not bound a real wait.
+func startJobTimeouts(env Env, tier contract.Tier) (contract.JobTimeouts, error) {
+	wallS, err := wallBudgetForTier(env.Config.Limits.WallBudgetS, tier)
+	if err != nil {
+		return contract.JobTimeouts{}, err
+	}
+	timeouts := contract.JobTimeouts{
+		WallS:      wallS,
+		StallS:     env.Config.Limits.StallS,
+		ExitGraceS: env.Config.Limits.ExitGraceS,
+		StopGraceS: env.Config.Limits.StopGraceS,
+		ResumeMinS: env.Config.Limits.ResumeMinS,
+	}
+	if timeouts.WallS < 1 || timeouts.StallS < 1 || timeouts.ExitGraceS < 1 || timeouts.StopGraceS < 1 || timeouts.ResumeMinS < 1 {
+		return contract.JobTimeouts{}, errors.New("task: start_job timeouts must all be >= 1")
+	}
+	return timeouts, nil
+}
+
+// startJobCapacity resolves a stage's declared capacity key into the job's whole
+// need, config having already refused an unconfigured key at load.
+func startJobCapacity(env Env, key contract.Key) (contract.JobCapacity, error) {
+	capRow, ok := env.Config.Capacity[string(key)]
+	if !ok {
+		return contract.JobCapacity{}, errors.New("task: unknown capacity key " + string(key))
+	}
+	return contract.JobCapacity{Key: key, CPUTokens: capRow.CPUTokens, MemMiB: capRow.MemMiB}, nil
+}
+
+// buildExecuteJob builds the repos, workspace kind and agent spec for an execute stage run.
+func buildExecuteJob(
+	s State, rIdx int, stageDef contract.WorkTypeStage, env Env, ids IDSource,
+) ([]contract.JobReposElem, contract.WorkspaceKind, contract.JobSpec, error) {
+	taskRec := s.Task.Record
+	run := s.Runs[rIdx].Record
+	if stageDef.Agent == nil {
+		return nil, "", contract.JobSpec{}, errors.New("task: execute stage " + string(stageDef.ID) + " has no agent sub-object")
+	}
+	repos, err := buildJobRepos(taskRec.Spec.Repos, env.Config.Repos)
+	if err != nil {
+		return nil, "", contract.JobSpec{}, err
+	}
+	wsKind, hasWS := env.Graph.WorkspaceKind(stageDef.ID, len(taskRec.Spec.Repos))
+	if !hasWS {
+		return nil, "", contract.JobSpec{}, errors.New("task: declaration forbids task repo count")
+	}
+	if run.Route == nil || run.Role == nil {
+		return nil, "", contract.JobSpec{}, errors.New("task: execute run missing route or role")
+	}
+	if _, ok := env.Config.Roles[string(*run.Role)]; !ok {
+		return nil, "", contract.JobSpec{}, errors.New("task: role " + string(*run.Role) + " not in config")
+	}
+	tokenFile := lookupAccountTokenFile(env.Config.Routing.Accounts, run.Route.AccountID)
+	imgRow, ok := env.Config.Images[string(stageDef.Agent.Image)]
+	if !ok {
+		return nil, "", contract.JobSpec{}, errors.New("task: unknown image key " + string(stageDef.Agent.Image))
+	}
+	result, ok := env.Graph.Result(stageDef.ID)
+	if !ok {
+		return nil, "", contract.JobSpec{}, errors.New("task: stage " + string(stageDef.ID) + " has no result schema")
+	}
+	spec := contract.JobSpec{
+		Type: contract.JobSpecTypeAgent,
+		Agent: &contract.AgentSpec{
+			Route:     *run.Route,
+			TokenFile: tokenFile,
+			Session:   buildAgentSession(s, run, ids),
+			Result: contract.AgentSpecResult{
+				ID: result.ID, SHA256: result.SHA256, Schema: result.Schema, Wire: result.Wire,
+			},
+			OutputMode:        contract.OutputModeNative,
+			Permissions:       slices.Clone(stageDef.Agent.Permissions),
+			Role:              *run.Role,
+			Image:             imgRow.Ref,
+			Guidance:          stageDef.Agent.Guidance,
+			AgentSkillsCommit: env.AgentSkillsCommit,
+			WorkType:          taskRec.WorkType,
+			Task: contract.AgentSpecTask{
+				Seq:     taskRec.Seq,
+				Title:   taskRec.Spec.Title,
+				BriefMD: taskRec.Spec.BriefMD,
+				// job.v1 requires an array; a nil slice would marshal as null.
+				Acceptance: append([]contract.AcceptanceItem{}, taskRec.Spec.Acceptance...),
+			},
+			Inputs: buildAgentInputs(s, rIdx, stageDef.InputFrom),
+
+			DecisionAutoDefault: ptr(env.Graph.DecisionAutoDefault()),
+		},
+	}
+	return repos, wsKind, spec, nil
+}
+
+// buildDeliverJob builds the repos, workspace kind and deliver spec for a deliver stage run.
+func buildDeliverJob(
+	s State, stageDef contract.WorkTypeStage, repoLease *contract.EventPayloadStageRunAdmittedRepoLease,
+	taskRec contract.TaskRecord, env Env,
+) ([]contract.JobReposElem, contract.WorkspaceKind, contract.JobSpec, error) {
+	if stageDef.Deliver == nil {
+		return nil, "", contract.JobSpec{}, errors.New("task: deliver stage " + string(stageDef.ID) + " has no deliver sub-object")
+	}
+	targetRepo, leaseNeeded, err := requiredRepoLease(stageDef, taskRec.Spec.Repos)
+	if err != nil {
+		return nil, "", contract.JobSpec{}, err
+	}
+	if !leaseNeeded {
+		return nil, "", contract.JobSpec{}, errors.New("task: deliver stage " + string(stageDef.ID) + " declares no repo_lease")
+	}
+	if repoLease != nil {
+		targetRepo = repoLease.RepoID
+	}
+	repos, err := buildJobRepos([]contract.TaskRepo{{RepoID: targetRepo, Kind: contract.RepoKindPrimary}}, env.Config.Repos)
+	if err != nil {
+		return nil, "", contract.JobSpec{}, err
+	}
+	deliver, err := buildDeliverSpec(s, stageDef.Deliver.Target, targetRepo, stageDef.InputFrom, env)
+	if err != nil {
+		return nil, "", contract.JobSpec{}, err
+	}
+	return repos, contract.WorkspaceKindDir, contract.JobSpec{Type: contract.JobSpecTypeDeliver, Deliver: deliver}, nil
 }
 
 func hex32(id contract.UUID) string {
@@ -834,31 +905,6 @@ func lookupAccountTokenFile(accounts []contract.Account, accountID contract.Key)
 		}
 	}
 	return ""
-}
-
-func buildAgentPermissions(stageDef contract.WorkTypeStage, spec contract.TaskSpec, role contract.Key, roles contract.ConfigRoles) ([]contract.Permission, error) {
-	rb, ok := roles[string(role)]
-	if !ok {
-		return nil, errors.New("task: role " + string(role) + " not in config")
-	}
-	requested := make([]contract.Permission, 0, len(stageDef.Permissions)+1)
-	for _, p := range stageDef.Permissions {
-		if !slices.Contains(requested, p) {
-			requested = append(requested, p)
-		}
-	}
-	if spec.Options != nil && spec.Options.Web != nil && *spec.Options.Web &&
-		slices.Contains(stageDef.TaskMayAdd, contract.OptionAllowedWeb) &&
-		!slices.Contains(requested, contract.PermissionWeb) {
-		requested = append(requested, contract.PermissionWeb)
-	}
-	out := make([]contract.Permission, 0, len(requested))
-	for _, p := range requested {
-		if slices.Contains(rb.PermissionCeiling, p) {
-			out = append(out, p)
-		}
-	}
-	return out, nil
 }
 
 // buildAgentSession resumes the session its predecessor's runner confirmed.
@@ -960,7 +1006,26 @@ func (a size) less(b size) bool {
 	return a.digits < b.digits
 }
 
-func buildAgentInputs(s State, rIdx int) contract.AgentSpecInputs {
+// latestSucceededAmong is the newest succeeded run of a stage inputFrom lists, else nil: the one
+// selection rule input_from serves for both an agent stage's stage_result and a deliver stage's
+// source.
+func latestSucceededAmong(runs []Run, inputFrom []contract.Key) *contract.StageRunRecord {
+	if len(inputFrom) == 0 {
+		return nil
+	}
+	for i := len(runs) - 1; i >= 0; i-- {
+		rec := &runs[i].Record
+		if !slices.Contains(inputFrom, rec.Stage) {
+			continue
+		}
+		if rec.State == contract.StageRunStateSucceeded && rec.ResultSchema != nil && rec.RoutingKey != nil && rec.Result != nil {
+			return rec
+		}
+	}
+	return nil
+}
+
+func buildAgentInputs(s State, rIdx int, inputFrom []contract.Key) contract.AgentSpecInputs {
 	var inputs contract.AgentSpecInputs
 	cur := s.Runs[rIdx].Record
 	if rIdx > 0 {
@@ -982,24 +1047,21 @@ func buildAgentInputs(s State, rIdx int) contract.AgentSpecInputs {
 			}
 		}
 	}
+	if src := latestSucceededAmong(s.Runs, inputFrom); src != nil {
+		inputs.StageResult = &contract.StageResult{
+			Stage: src.Stage, StageRunID: src.ID, Schema: *src.ResultSchema, RoutingKey: *src.RoutingKey,
+			Body: contract.StageResultBody(cloneMap(map[string]any(*src.Result))),
+		}
+	}
 	return inputs
 }
 
-// buildDeliverSpec builds the generic deliver job spec: the stored result of
-// the latest succeeded non-deliver run, copied verbatim, for target's adapter
-// to put at repoID.
-func buildDeliverSpec(s State, target, repoID contract.Key, env Env) (*contract.DeliverSpec, error) {
-	var srcRun *contract.StageRunRecord
-	for i := len(s.Runs) - 1; i >= 0; i-- {
-		rec := &s.Runs[i].Record
-		if rec.Kind != contract.StageKindDeliver && rec.State == contract.StageRunStateSucceeded &&
-			rec.ResultSchema != nil && rec.RoutingKey != nil && rec.Result != nil {
-			srcRun = rec
-			break
-		}
-	}
+// buildDeliverSpec builds the generic deliver job spec: the stored result of the newest succeeded
+// run of a stage inputFrom lists, copied verbatim, for target's adapter to put at repoID.
+func buildDeliverSpec(s State, target, repoID contract.Key, inputFrom []contract.Key, env Env) (*contract.DeliverSpec, error) {
+	srcRun := latestSucceededAmong(s.Runs, inputFrom)
 	if srcRun == nil {
-		return nil, errors.New("task: deliver stage missing a succeeded non-deliver result")
+		return nil, errors.New("task: deliver stage missing a succeeded input_from result")
 	}
 	remote, err := repoRemote(env.Config.Repos, repoID)
 	if err != nil {
@@ -1089,13 +1151,13 @@ func newStageRun(
 }
 
 func resolveStageRole(stageDef contract.WorkTypeStage, taskRole *contract.Key) *contract.Key {
-	if stageDef.Kind != contract.StageKindExecute {
+	if stageDef.Agent == nil {
 		return nil
 	}
-	if stageDef.RoleOverride && taskRole != nil {
+	if stageDef.Agent.RoleOverride && taskRole != nil {
 		return copyPtr(taskRole)
 	}
-	return copyPtr(stageDef.Role)
+	return ptr(stageDef.Agent.Role)
 }
 
 func cancelTask(s *State, in Input, cause contract.StateCause, gateID *contract.UUID, ids IDSource) Derived {

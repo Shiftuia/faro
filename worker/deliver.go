@@ -11,6 +11,9 @@ import (
 // it writes (ADR 0030).
 type Deliverer interface {
 	Deliver(ctx context.Context, req DeliverRequest) (DeliverOutcome, error)
+	// CheckStage refuses a deliver stage's declared params or source result schemas this
+	// Deliverer cannot carry, checked once at faro serve startup before the database opens.
+	CheckStage(params contract.StageDeliverParams, sources []contract.OutputContract) error
 }
 
 // DeliverRequest is what a deliver job hands to the Deliverer its stage's

@@ -16,6 +16,7 @@ import (
 
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 const (
@@ -264,14 +265,15 @@ type Dependencies struct {
 	// it straight to Deliverers.
 	AgentRuntime AgentRuntime
 	// Deliverers are the Deliverer ports of a deliver job, by its declaration's
-	// deliver_target (ADR 0030): the payload's own registry.
+	// deliver stage's target (ADR 0030): the payload's own registry.
 	Deliverers map[contract.Key]Deliverer
-	// Instructions resolves the pinned role and stage text of an agent job.
-	Instructions func(ctx context.Context, job contract.Job) (role, stage string, err error)
+	// Instructions resolves the pinned role text of an agent job; the stage's own text is the
+	// job's own Spec.Agent.Guidance, carried in the start job.
+	Instructions func(ctx context.Context, job contract.Job) (role string, err error)
 	// Checkout puts the job's repo checkout, at the commits Prepare pinned, at its
 	// workspace path, which is the run's alone. The directory is there, holding the
 	// run's owner file, which stays. What an earlier call left there is not reused.
-	Checkout func(ctx context.Context, job contract.Job, pins Pins) error
+	Checkout func(ctx context.Context, job contract.Job, pins prepare.Pins) error
 	// GitTimeout bounds each git call that reads a repo's pin or contract, and
 	// GitFetchTimeout each fetch into a clone; zero leaves only the handler's
 	// context.
@@ -283,7 +285,7 @@ type Dependencies struct {
 	// Prepare fetches directly by URL and, when the clone path holds nothing
 	// yet, clones from, never reading or depending on whatever "origin" the
 	// clone's own git config happens to name.
-	Repos map[contract.Key]RepoRemote
+	Repos map[contract.Key]prepare.RepoRemote
 	// GitCredentialHelper is the trusted command Faro passes to git's own
 	// credential subsystem, for a remote fetch or clone alone (ADR 0031).
 	// Empty supplies none.

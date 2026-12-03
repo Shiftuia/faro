@@ -111,10 +111,10 @@ func TestPrepareClaimsWorkspaceBeforeJobPublication(t *testing.T) {
 	scenario(t, "none", func(b *lab) {
 		t := b.t
 		entered := make(chan struct{}, 1)
-		b.instructions = func(ctx context.Context, _ contract.Job) (string, string, error) {
+		b.instructions = func(ctx context.Context, _ contract.Job) (string, error) {
 			entered <- struct{}{}
 			<-ctx.Done()
-			return "", "", ctx.Err()
+			return "", ctx.Err()
 		}
 		j := b.start(b.intake("crash-during-prepare"), "execute")
 		b.until("instructions requested with workspace prepared", func() bool { return len(entered) == 1 })

@@ -13,7 +13,7 @@ Claims and waiting agent runs SHALL compete in one order, priority class (`p1`, 
 - **THEN** the effective class decides, then the writer's enqueue seq; aging stops at `p2`
 
 ### Requirement: Agent slots (FR-23)
-No claim or agent admission SHALL make active agent runs exceed effective `agent_slots` (config `1..64`, switch `0..64`, `null` = config); a limit at or below use SHALL block new agent work while active runs drain, and `deliver` stages SHALL take no slot and continue even at `0`.
+No claim or agent admission SHALL make active agent runs exceed effective `agent_slots` (config `1..64`, switch `0..64`, `null` = config); a limit at or below use SHALL block new agent work while active runs drain, and a stage without an `agent` sub-object SHALL take no slot and continue even at `0`.
 
 #### Scenario: Slots drain down (step4: TestFR23AgentSlotsDrainDown, TestFR23RandomSlotSequences)
 - **WHEN** a slot override falls below use; random override sequences run; a value outside `0..64` is set
@@ -27,11 +27,15 @@ No switch, limit or decision SHALL stop an active run; each SHALL only withhold 
 - **THEN** the runs continue and only new work waits
 
 ### Requirement: Repo lease (FR-25)
-At most one run per repo SHALL hold its repo lease (a `deliver` on its declaration's `deliver_repo`), fenced by the admitting envelope `seq`; a deliver admit SHALL require that lease and a null route, and a result for a non-holder or older attempt SHALL be rejected.
+At most one run per repo SHALL hold its repo lease, taken by a run of any kind whose stage declares a `repo_lease` (the task's primary repo, or a configured one) and fenced by the admitting envelope `seq`; an admit SHALL carry that lease exactly when declared and a route exactly when the stage has an agent, and a result for a non-holder or older attempt SHALL be rejected.
 
 #### Scenario: One holder (step4: TestFR25RepoLease; step3: TestRule2DeliverTakesItsRepoLease)
 - **WHEN** two deliveries target one repo; a deliver admit carries a route or another repo
 - **THEN** the second shows `repo_lease` until the first ends; `invalid_transition`
+
+#### Scenario: A lease on an agent stage (step4: TestFR25ExecuteStageWaitsForItsDeclaredLease; step3: TestExecuteStageHoldsItsDeclaredRepoLease)
+- **WHEN** an execute stage declares a `task_primary` lease while another run holds that repo; it is admitted without the lease, or with it
+- **THEN** it shows `repo_lease` naming the holder until that run ends; `invalid_transition`; the run and its job carry the admitting `seq` as fencing token, and its end frees the repo
 
 ### Requirement: Typed waits (FR-26)
 Every queued task and active run SHALL expose typed waits (`paused`, `priority`, `agent_slots`, `account_busy`, `retry_backoff`, `repo_lease`, `broker_unavailable`, `broker_waiting`) from one snapshot by the same `queue.Evaluate` that schedules.

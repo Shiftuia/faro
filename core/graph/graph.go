@@ -31,13 +31,13 @@ type Result struct {
 type Graph struct {
 	entry               contract.Key
 	decisionAutoDefault bool
-	workspace           contract.WorkTypeWorkspace
+	repos               map[contract.RepoCount]bool
 	stages              map[contract.Key]contract.WorkTypeStage
 	edges               map[edgeKey]contract.EdgeTo
 	results             map[contract.Key]Result
 }
 
-// Interruptible reports work-type.v1 x-faro-interruptible (execute true, deliver false).
+// Interruptible reports work-type.v2 x-faro-interruptible (execute true, deliver false).
 func Interruptible(kind contract.StageKind) bool {
 	switch kind {
 	case contract.StageKindExecute:
@@ -49,7 +49,7 @@ func Interruptible(kind contract.StageKind) bool {
 	}
 }
 
-// New validates decl against every single-declaration x-faro-loader-rule of work-type.v1,
+// New validates decl against every single-declaration x-faro-loader-rule of work-type.v2,
 // resolving each execute stage's outcomes and envelope question from results (an execute stage
 // naming a schema absent from results fails), and returns an immutable Graph.
 func New(decl contract.WorkType, results []Result) (*Graph, error) {
@@ -59,16 +59,26 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 	if !validKey(decl.Entry) {
 		return nil, errors.New("graph: invalid entry stage key " + string(decl.Entry))
 	}
+	repos, err := buildRepoCounts(decl.Intake.Repos)
+	if err != nil {
+		return nil, err
+	}
 	byID := make(map[contract.OutputContract]Result, len(results))
 	for _, r := range results {
 		byID[r.ID] = r
 	}
-	stages, stageResults, err := buildStages(decl.Stages, byID)
+	stages, stageResults, err := buildStages(decl.Stages, byID, repos)
 	if err != nil {
 		return nil, err
 	}
 	if _, ok := stages[decl.Entry]; !ok {
 		return nil, errors.New("graph: entry stage does not exist")
+	}
+	if err := checkInputFrom(decl.Stages, stages); err != nil {
+		return nil, err
+	}
+	if err := checkRepoLeases(decl.Stages, repos); err != nil {
+		return nil, err
 	}
 	gateKinds, err := buildGateKinds(decl.GateKinds)
 	if err != nil {
@@ -87,13 +97,13 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 	if err := checkTerminalOutcomes(decl.TerminalOutcomes, ends); err != nil {
 		return nil, err
 	}
-	if err := checkAliases(decl.Intake.Aliases, decl.Workspace); err != nil {
+	if err := checkAliases(decl.Intake.Aliases, repos); err != nil {
 		return nil, err
 	}
 	return &Graph{
 		entry:               decl.Entry,
 		decisionAutoDefault: decl.DecisionAutoDefault,
-		workspace:           cloneWorkspace(decl.Workspace),
+		repos:               repos,
 		stages:              stages,
 		edges:               edges,
 		results:             stageResults,
@@ -113,16 +123,24 @@ func (g *Graph) Entry() contract.Key { return g.entry }
 // DecisionAutoDefault reports whether decision gates may apply a cancel default at deadline.
 func (g *Graph) DecisionAutoDefault() bool { return g.decisionAutoDefault }
 
-// WorkspaceKind returns the declared agent workspace kind for repoCount (0, 1, or >=2).
-func (g *Graph) WorkspaceKind(repoCount int) (contract.WorkspaceKind, bool) {
+// AcceptsRepoCount reports whether intake.repos lists count.
+func (g *Graph) AcceptsRepoCount(count contract.RepoCount) bool { return g.repos[count] }
+
+// WorkspaceKind returns stage's declared agent workspace kind for repoCount (0, 1, or >=2); false
+// when stage has no agent sub-object or that slot is null.
+func (g *Graph) WorkspaceKind(stage contract.Key, repoCount int) (contract.WorkspaceKind, bool) {
+	s, ok := g.stages[stage]
+	if !ok || s.Agent == nil {
+		return "", false
+	}
 	var ptr *contract.WorkspaceKind
 	switch {
 	case repoCount == 0:
-		ptr = g.workspace.Zero
+		ptr = s.Agent.Workspace.Zero
 	case repoCount == 1:
-		ptr = g.workspace.One
+		ptr = s.Agent.Workspace.One
 	case repoCount > 1:
-		ptr = g.workspace.Many
+		ptr = s.Agent.Workspace.Many
 	default:
 		return "", false
 	}
@@ -150,9 +168,24 @@ func (g *Graph) Next(from contract.Key, on contract.StageOutcome) (contract.Edge
 	return cloneEdgeTo(to), true
 }
 
+func buildRepoCounts(list []contract.RepoCount) (map[contract.RepoCount]bool, error) {
+	out := make(map[contract.RepoCount]bool, len(list))
+	for _, c := range list {
+		if !validRepoCount(c) {
+			return nil, errors.New("graph: unknown repo count " + string(c))
+		}
+		if out[c] {
+			return nil, errors.New("graph: duplicate intake repo count " + string(c))
+		}
+		out[c] = true
+	}
+	return out, nil
+}
+
 func buildStages(
 	list []contract.WorkTypeStage,
 	byID map[contract.OutputContract]Result,
+	repos map[contract.RepoCount]bool,
 ) (map[contract.Key]contract.WorkTypeStage, map[contract.Key]Result, error) {
 	if len(list) == 0 {
 		return nil, nil, errors.New("graph: declaration has no stages")
@@ -166,7 +199,7 @@ func buildStages(
 		if _, dup := stages[s.ID]; dup {
 			return nil, nil, errors.New("graph: duplicate stage id " + string(s.ID))
 		}
-		if err := validateStage(s, byID, stageResults); err != nil {
+		if err := validateStage(s, byID, stageResults, repos); err != nil {
 			return nil, nil, err
 		}
 		stages[s.ID] = cloneStage(s)
@@ -174,38 +207,130 @@ func buildStages(
 	return stages, stageResults, nil
 }
 
-func validateStage(s contract.WorkTypeStage, byID map[contract.OutputContract]Result, stageResults map[contract.Key]Result) error {
-	for _, p := range s.Permissions {
-		if !validPermission(p) {
-			return errors.New("graph: unknown permission " + string(p))
-		}
+func validateStage(
+	s contract.WorkTypeStage,
+	byID map[contract.OutputContract]Result,
+	stageResults map[contract.Key]Result,
+	repos map[contract.RepoCount]bool,
+) error {
+	if !validKey(s.Capacity) {
+		return errors.New("graph: stage " + string(s.ID) + " has invalid capacity key")
 	}
 	switch s.Kind {
 	case contract.StageKindExecute:
-		r, ok := byID[s.OutputContract]
-		if !ok {
-			return errors.New("graph: execute stage " + string(s.ID) + " names an unloaded result schema " + string(s.OutputContract))
+		if s.Agent == nil || s.Deliver != nil {
+			return errors.New("graph: execute stage " + string(s.ID) + " must set agent alone")
 		}
-		stageResults[s.ID] = r
-		if s.Params.DeliverTarget != nil {
-			return errors.New("graph: execute stage " + string(s.ID) + " cannot set deliver_target")
-		}
-		if s.Role == nil || !validKey(*s.Role) || len(s.Permissions) == 0 {
-			return errors.New("graph: execute stage " + string(s.ID) + " requires valid role and permissions")
+		if err := validateAgent(s, byID, stageResults, repos); err != nil {
+			return err
 		}
 	case contract.StageKindDeliver:
-		if s.OutputContract != contract.OutputContractFaroDeliveryV1 {
-			return errors.New("graph: deliver stage " + string(s.ID) + " has disallowed output contract")
+		if s.Deliver == nil || s.Agent != nil {
+			return errors.New("graph: deliver stage " + string(s.ID) + " must set deliver alone")
 		}
-		if s.Params.DeliverTarget == nil || !validKey(*s.Params.DeliverTarget) ||
-			s.Params.DeliverRepo == nil || !validKey(*s.Params.DeliverRepo) {
-			return errors.New("graph: deliver stage " + string(s.ID) + " requires deliver_target and deliver_repo")
+		if !validKey(s.Deliver.Target) {
+			return errors.New("graph: deliver stage " + string(s.ID) + " has invalid target key")
 		}
-		if len(s.Permissions) > 0 || s.Role != nil || s.RoleOverride {
-			return errors.New("graph: deliver stage " + string(s.ID) + " forbids permissions, role, and role_override")
+		if s.RepoLease == nil {
+			return errors.New("graph: deliver stage " + string(s.ID) + " has no repo_lease")
+		}
+		if len(s.InputFrom) == 0 {
+			return errors.New("graph: deliver stage " + string(s.ID) + " lists no input_from")
 		}
 	default:
 		return errors.New("graph: unknown stage kind " + string(s.Kind))
+	}
+	return nil
+}
+
+func validateAgent(
+	s contract.WorkTypeStage,
+	byID map[contract.OutputContract]Result,
+	stageResults map[contract.Key]Result,
+	repos map[contract.RepoCount]bool,
+) error {
+	a := s.Agent
+	if !validKey(a.Role) {
+		return errors.New("graph: execute stage " + string(s.ID) + " has invalid role key")
+	}
+	if !validKey(a.Image) {
+		return errors.New("graph: execute stage " + string(s.ID) + " has invalid image key")
+	}
+	for _, p := range a.Permissions {
+		switch p {
+		case contract.PermissionRo:
+		case contract.PermissionRw:
+			return errors.New("graph: stage " + string(s.ID) + " declares permission rw, not yet built")
+		default:
+			return errors.New("graph: stage " + string(s.ID) + " names unknown permission " + string(p))
+		}
+	}
+	for count, kind := range map[contract.RepoCount]*contract.WorkspaceKind{
+		contract.RepoCountZero: a.Workspace.Zero,
+		contract.RepoCountOne:  a.Workspace.One,
+		contract.RepoCountMany: a.Workspace.Many,
+	} {
+		if (kind != nil) != repos[count] {
+			return errors.New("graph: stage " + string(s.ID) + " workspace slot " + string(count) + " disagrees with intake.repos")
+		}
+		if kind != nil {
+			if *kind == contract.WorkspaceKindRwMain {
+				return errors.New("graph: stage " + string(s.ID) + " declares workspace rw-main, not yet built")
+			}
+			if !validWorkspaceKind(*kind) {
+				return errors.New("graph: stage " + string(s.ID) + " names unknown workspace kind " + string(*kind))
+			}
+		}
+	}
+	r, ok := byID[a.ResultSchema]
+	if !ok {
+		return errors.New("graph: execute stage " + string(s.ID) + " names an unloaded result schema " + string(a.ResultSchema))
+	}
+	stageResults[s.ID] = r
+	return nil
+}
+
+func checkInputFrom(list []contract.WorkTypeStage, stages map[contract.Key]contract.WorkTypeStage) error {
+	for _, s := range list {
+		seen := make(map[contract.Key]bool, len(s.InputFrom))
+		for _, from := range s.InputFrom {
+			if seen[from] {
+				return errors.New("graph: stage " + string(s.ID) + " input_from lists " + string(from) + " twice")
+			}
+			seen[from] = true
+			target, ok := stages[from]
+			if !ok {
+				return errors.New("graph: stage " + string(s.ID) + " input_from names unknown stage " + string(from))
+			}
+			if target.Kind != contract.StageKindExecute {
+				return errors.New("graph: stage " + string(s.ID) + " input_from names non-execute stage " + string(from))
+			}
+		}
+	}
+	return nil
+}
+
+func checkRepoLeases(list []contract.WorkTypeStage, repos map[contract.RepoCount]bool) error {
+	for _, s := range list {
+		if s.RepoLease == nil {
+			continue
+		}
+		rl := s.RepoLease
+		switch rl.From {
+		case contract.StageRepoLeaseFromTaskPrimary:
+			if rl.RepoID != nil {
+				return errors.New("graph: stage " + string(s.ID) + " repo_lease from task_primary names a repo")
+			}
+			if repos[contract.RepoCountZero] {
+				return errors.New("graph: stage " + string(s.ID) + " repo_lease from task_primary needs intake.repos without zero")
+			}
+		case contract.StageRepoLeaseFromConfig:
+			if rl.RepoID == nil || !validKey(*rl.RepoID) {
+				return errors.New("graph: stage " + string(s.ID) + " repo_lease from config names no repo")
+			}
+		default:
+			return errors.New("graph: stage " + string(s.ID) + " names unknown repo_lease.from " + string(rl.From))
+		}
 	}
 	return nil
 }
@@ -338,7 +463,7 @@ func checkTerminalOutcomes(declared []contract.OutcomeCode, ends map[contract.Ou
 	return nil
 }
 
-func checkAliases(aliases []contract.WorkTypeIntakeAliasesElem, ws contract.WorkTypeWorkspace) error {
+func checkAliases(aliases []contract.WorkTypeIntakeAliasesElem, repos map[contract.RepoCount]bool) error {
 	seen := make(map[contract.Key]bool, len(aliases))
 	for _, a := range aliases {
 		if !validKey(a.Name) {
@@ -348,19 +473,11 @@ func checkAliases(aliases []contract.WorkTypeIntakeAliasesElem, ws contract.Work
 			return errors.New("graph: duplicate alias " + string(a.Name))
 		}
 		seen[a.Name] = true
-		var allowed bool
-		switch a.Repos {
-		case contract.WorkTypeIntakeAliasesElemReposZero:
-			allowed = ws.Zero != nil
-		case contract.WorkTypeIntakeAliasesElemReposOne:
-			allowed = ws.One != nil
-		case contract.WorkTypeIntakeAliasesElemReposMany:
-			allowed = ws.Many != nil
-		default:
-			return errors.New("graph: unknown alias repos slot " + string(a.Repos))
+		if !validRepoCount(a.Repos) {
+			return errors.New("graph: alias " + string(a.Name) + " names unknown repos slot " + string(a.Repos))
 		}
-		if !allowed {
-			return errors.New("graph: alias " + string(a.Name) + " targets null workspace slot")
+		if !repos[a.Repos] {
+			return errors.New("graph: alias " + string(a.Name) + " targets a repo count intake.repos does not take")
 		}
 	}
 	return nil
@@ -397,9 +514,18 @@ func countTargets(to contract.EdgeTo) int {
 	return n
 }
 
-func validPermission(p contract.Permission) bool {
-	switch p {
-	case contract.PermissionRo, contract.PermissionWeb:
+func validRepoCount(c contract.RepoCount) bool {
+	switch c {
+	case contract.RepoCountZero, contract.RepoCountOne, contract.RepoCountMany:
+		return true
+	default:
+		return false
+	}
+}
+
+func validWorkspaceKind(k contract.WorkspaceKind) bool {
+	switch k {
+	case contract.WorkspaceKindDir, contract.WorkspaceKindRoMain, contract.WorkspaceKindRoMainSet, contract.WorkspaceKindRwMain:
 		return true
 	default:
 		return false
@@ -454,40 +580,59 @@ func validKey(k contract.Key) bool {
 
 func cloneStage(s contract.WorkTypeStage) contract.WorkTypeStage {
 	out := s
-	if s.Permissions != nil {
-		out.Permissions = slices.Clone(s.Permissions)
+	if s.InputFrom != nil {
+		out.InputFrom = slices.Clone(s.InputFrom)
 	}
-	if s.TaskMayAdd != nil {
-		out.TaskMayAdd = slices.Clone(s.TaskMayAdd)
+	if s.RepoLease != nil {
+		rl := *s.RepoLease
+		rl.RepoID = copyPtr(s.RepoLease.RepoID)
+		out.RepoLease = &rl
 	}
-	if s.Role != nil {
-		r := *s.Role
-		out.Role = &r
+	if s.Agent != nil {
+		a := *s.Agent
+		a.Permissions = slices.Clone(s.Agent.Permissions)
+		a.Workspace = contract.StageAgentWorkspace{
+			Zero: copyPtr(s.Agent.Workspace.Zero),
+			One:  copyPtr(s.Agent.Workspace.One),
+			Many: copyPtr(s.Agent.Workspace.Many),
+		}
+		a.Params = cloneParams(s.Agent.Params)
+		out.Agent = &a
 	}
-	if s.Params.DeliverTarget != nil {
-		dt := *s.Params.DeliverTarget
-		out.Params.DeliverTarget = &dt
-	}
-	if s.Params.DeliverRepo != nil {
-		dr := *s.Params.DeliverRepo
-		out.Params.DeliverRepo = &dr
+	if s.Deliver != nil {
+		d := *s.Deliver
+		d.Params = cloneDeliverParams(s.Deliver.Params)
+		out.Deliver = &d
 	}
 	return out
 }
 
-func cloneWorkspace(ws contract.WorkTypeWorkspace) contract.WorkTypeWorkspace {
-	var out contract.WorkTypeWorkspace
-	if ws.Zero != nil {
-		v := *ws.Zero
-		out.Zero = &v
+func copyPtr[T any](p *T) *T {
+	if p == nil {
+		return nil
 	}
-	if ws.One != nil {
-		v := *ws.One
-		out.One = &v
+	v := *p
+	return &v
+}
+
+func cloneParams(p contract.StageAgentParams) contract.StageAgentParams {
+	if p == nil {
+		return nil
 	}
-	if ws.Many != nil {
-		v := *ws.Many
-		out.Many = &v
+	out := make(contract.StageAgentParams, len(p))
+	for k, v := range p {
+		out[k] = v
+	}
+	return out
+}
+
+func cloneDeliverParams(p contract.StageDeliverParams) contract.StageDeliverParams {
+	if p == nil {
+		return nil
+	}
+	out := make(contract.StageDeliverParams, len(p))
+	for k, v := range p {
+		out[k] = v
 	}
 	return out
 }

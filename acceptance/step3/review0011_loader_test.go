@@ -31,7 +31,7 @@ func TestWorkTypeStageKeysUseCommonRule(t *testing.T) {
 	} {
 		for _, old := range []string{"execute", "deliver"} {
 			t.Run(old+"/"+tc.name, func(t *testing.T) {
-				d := decodeAs[contract.WorkType](t, "faro/work-type.v1", researchBytes(t))
+				d := decodeAs[contract.WorkType](t, "faro/work-type.v2", researchBytes(t))
 				from, to := contract.Key(old), contract.Key(tc.id)
 				if d.Entry == from {
 					d.Entry = to
@@ -39,6 +39,11 @@ func TestWorkTypeStageKeysUseCommonRule(t *testing.T) {
 				for i := range d.Stages {
 					if d.Stages[i].ID == from {
 						d.Stages[i].ID = to
+					}
+					for j, input := range d.Stages[i].InputFrom {
+						if input == from {
+							d.Stages[i].InputFrom[j] = to
+						}
 					}
 				}
 				for i := range d.Edges {

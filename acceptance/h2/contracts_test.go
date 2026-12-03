@@ -126,7 +126,7 @@ func checkVersionBound(t *testing.T) {
 		path      []string
 		doc       map[string]any
 	}{
-		{"work-type", "faro/work-type.v1", readJSON[map[string]any](t, shipped.WorkType(t, "research")),
+		{"work-type", "faro/work-type.v2", readJSON[map[string]any](t, shipped.WorkType(t, "research")),
 			[]string{"properties", "version", "maximum"}, nil},
 		{"common", "faro/event.v1", submitted, []string{"$defs", "work_type_ref", "properties", "version", "maximum"}, ref},
 	} {
@@ -156,7 +156,7 @@ func checkVersionBound(t *testing.T) {
 	var hasExample bool
 	for _, path := range examples {
 		doc := readJSON[map[string]any](t, repoFile(t, "contracts/examples/"+filepath.Base(path)))
-		if doc["schema"] == "faro/work-type.v1" && doc["valid"] == false &&
+		if doc["schema"] == "faro/work-type.v2" && doc["valid"] == false &&
 			(field(doc, "instance", "version") == float64(boundary+1) || field(doc, "patch", "version") == float64(boundary+1)) {
 			hasExample = true
 		}

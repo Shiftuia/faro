@@ -27,6 +27,7 @@ import (
 	"github.com/Shiftuia/faro/store"
 	"github.com/Shiftuia/faro/worker"
 	"github.com/Shiftuia/faro/worker/delivertest"
+	"github.com/Shiftuia/faro/worker/prepare"
 	"github.com/Shiftuia/faro/worker/runnertest"
 	"github.com/Shiftuia/faro/worktype"
 	_ "modernc.org/sqlite"
@@ -36,7 +37,6 @@ type object = map[string]any
 
 const revision = contract.GitSHA("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 const roleText = "Use the pinned role instructions."
-const stageText = "Use the pinned stage instructions."
 
 func must(t *testing.T, err error) {
 	t.Helper()
@@ -133,7 +133,7 @@ type lab struct {
 	resumeStarted   <-chan struct{}
 	beforeEnd       func(context.Context, contract.EventRecord) error
 	afterEnd        func(context.Context, contract.EventRecord) error
-	instructions    func(context.Context, contract.Job) (string, string, error)
+	instructions    func(context.Context, contract.Job) (string, error)
 	deliverer       *deliverFake
 }
 
@@ -266,7 +266,7 @@ func (b *lab) bootWithCheckout(checkout func(context.Context, contract.Job) erro
 
 func (b *lab) bootWithRepoCheckout() {
 	b.t.Helper()
-	b.bootWithWorker(worker.Dependencies{Checkout: worker.RepoCheckout(0)})
+	b.bootWithWorker(worker.Dependencies{Checkout: prepare.RepoCheckout(0)})
 }
 
 type repoPins = map[contract.Key]contract.GitSHA
@@ -310,11 +310,11 @@ func (b *lab) bootWithWorker(deps worker.Dependencies) {
 	deps.Launcher, deps.Process = &launchBarrier{Launcher: launcher, b: b}, b.process
 	deps.Deliverers = map[contract.Key]worker.Deliverer{"vault": b.deliverer}
 	deps.Runners = step8Runners(b.t)
-	deps.Instructions = func(ctx context.Context, job contract.Job) (string, string, error) {
+	deps.Instructions = func(ctx context.Context, job contract.Job) (string, error) {
 		if b.instructions != nil {
 			return b.instructions(ctx, job)
 		}
-		return roleText, stageText, nil
+		return roleText, nil
 	}
 	deps.Now, deps.Revision, deps.Executable = time.Now, revision, "faro"
 	deps.Repos = shipped.Remotes(b.cfg)

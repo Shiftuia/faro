@@ -17,7 +17,6 @@ import (
 // its own container, and passes, with the daemon and deployment IDs, to
 // every unit it starts.
 const (
-	agentImageEnv     = "FARO_AGENT_IMAGE"
 	daemonInstanceEnv = "FARO_DAEMON_INSTANCE_ID"
 	deploymentIDEnv   = "FARO_DEPLOYMENT_ID"
 )
@@ -29,19 +28,6 @@ const (
 	gitSEnv                = "FARO_GIT_S"
 	gitFetchSEnv           = "FARO_GIT_FETCH_S"
 )
-
-// verifyAgentImage refuses an image that is not pinned by digest, naming the
-// environment variable a misconfiguration names.
-func verifyAgentImage(image string) error {
-	if image == "" {
-		return fmt.Errorf("faro: %s is required", agentImageEnv)
-	}
-	_, digest, ok := strings.Cut(image, "@sha256:")
-	if !ok || len(digest) != 64 || !isLowerHex(digest) {
-		return fmt.Errorf("faro: %s must be pinned by digest: %s", agentImageEnv, image)
-	}
-	return nil
-}
 
 func isLowerHex(s string) bool {
 	if s == "" {

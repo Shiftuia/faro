@@ -44,9 +44,9 @@ func TestReadOnlyCheckoutIntegrity(t *testing.T) {
 				must(t, os.Symlink(gitPath, filepath.Join(f.fake.root, "git")))
 				var instructions worker.Instructions
 				if mode == "trusted-skills" {
-					instructions = func(_ context.Context, job contract.Job) (string, string, error) {
+					instructions = func(_ context.Context, job contract.Job) (string, error) {
 						err := os.WriteFile(filepath.Join(string(job.Paths.Workspace), "role-skill.md"), []byte("Pinned role skill"), 0600)
-						return "Fixture role", "Fixture stage", err
+						return "Fixture role", err
 					}
 				}
 				detail := runPreparedResearch(t, f, &repo, instructions, func(ctx context.Context, w *worker.Worker, job contract.Job) {
@@ -88,8 +88,8 @@ func runPreparedResearch(t *testing.T, f runFixture, repo *contract.ConfigReposE
 	must(t, err)
 	must(t, writer.Schedule(ctx))
 	if instructions == nil {
-		instructions = func(context.Context, contract.Job) (string, string, error) {
-			return "Fixture role", "Fixture stage", nil
+		instructions = func(context.Context, contract.Job) (string, error) {
+			return "Fixture role", nil
 		}
 	}
 	units := &quietUnit{}
@@ -145,6 +145,8 @@ func configureRunRoots(cfg *contract.Config, f runFixture) {
 	cfg.Server.TempRoot = f.job.Paths.TempRoot
 	cfg.Routing.Accounts[0].TokenFile = f.job.Spec.Agent.TokenFile
 	cfg.Broker, cfg.Hostres = contract.ConfigBrokerNone, nil
+	// The launched image is the configured row the stage names, so the container checks see the fixture's.
+	cfg.Images = contract.ConfigImages{"agent": {Ref: image}}
 }
 
 func checkPermissionFailure(t *testing.T, detail contract.TaskDetail) {

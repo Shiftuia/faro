@@ -483,13 +483,10 @@ func (b *lab) expectedSubmit(cmd contract.CommandRecord) object {
 	t := b.t
 	t.Helper()
 	job := cmd.Payload["job"].(object)
-	// Both profiles preserve their existing resource allocations at the adapter.
-	memMiB := 3072
-	if job["kind"] == "deliver" {
-		memMiB = 512
-	}
+	// The request takes the job's capacity row as it is, whatever the stage's kind.
+	capacity := job["capacity"].(object)
 	seq := value[int64](t, b.peer, "SELECT seq FROM tasks WHERE id=?", *cmd.TaskID)
-	return object{"request_id": string(cmd.ID), "class": "work", "cpu_tokens": 1, "mem_mib": memMiB,
+	return object{"request_id": string(cmd.ID), "class": "work", "cpu_tokens": capacity["cpu_tokens"], "mem_mib": capacity["mem_mib"],
 		"gpu": "none", "wait_timeout_s": nil, "max_hold_s": job["timeouts"].(object)["wall_s"],
 		"holder_label": fmt.Sprintf("faro task %d %s", seq, job["stage"])}
 }

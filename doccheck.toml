@@ -11,7 +11,9 @@ status_lines = 150
 decisions_bytes = 5000
 # C3 (result-schemas-from-declarations) adds the result-schema and agent-text requirements, no duplicate text,
 # and a scenario pinning that a stopping run's result is checked like any other (review round 1).
-specs_total_bytes = 108500
+# C4 (stage-needs-declaration-v2) adds declared stage needs: capacity and image rows, stage input, the subset
+# permission rule, a lease on any kind and the startup stage check, each with its scenario; nothing restated.
+specs_total_bytes = 114500
 requirement_chars = 500
 
 [[budgets.paths]]

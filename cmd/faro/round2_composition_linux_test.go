@@ -127,7 +127,7 @@ func (f serveFixture) checkCollectedResearch(t *testing.T, run contract.StageRun
 	charterAt := strings.Index(text, testCharterText)
 	roleAt := strings.Index(text, testRoleText)
 	taskAt := strings.Index(text, "# Task ")
-	if stageAt != 0 || charterAt <= stageAt || roleAt <= charterAt || taskAt < roleAt+len(testRoleText) || !strings.Contains(text, "Work type research, version 4") ||
+	if stageAt != 0 || charterAt <= stageAt || roleAt <= charterAt || taskAt < roleAt+len(testRoleText) || !strings.Contains(text, "Work type research, version 5") ||
 		!strings.Contains(text[taskAt:], "Synthetic research") || !strings.Contains(text, "AC-1:") || strings.Contains(text, "Instructions from newer HEAD") {
 		t.Errorf("container received a prompt without ordered pinned role, research stage, and task evidence: %q", text)
 	} else if strings.TrimSpace(text[roleAt+len(testRoleText):taskAt]) == "" {
@@ -185,7 +185,7 @@ func (f serveFixture) launchUnit(t *testing.T, manager *fakeUserManager, executa
 		}
 		env := fixtureEnvironment(props)
 		if env["HOSTRES_SLICE"] != testSlice || props["Slice"].Value() != testSlice ||
-			env["HOSTRES_LEASE"] != testHostresLease || env[agentImageEnv] != testImage || env["FARO_MODEL_PROXY_SOCKET"] != "" {
+			env["HOSTRES_LEASE"] != testHostresLease || env["FARO_MODEL_PROXY_SOCKET"] != "" {
 			return dbus.MakeFailedError(errors.New("production start did not forward the grant and isolation settings"))
 		}
 		raw, err := os.ReadFile(filepath.Join(args[6], "job.json"))
@@ -293,7 +293,7 @@ func TestStep10bPayloadRejectsWrongLeasePlacement(t *testing.T) {
 				round2Write(t, filepath.Join(dir, "proc", "4242", "cgroup"), []byte("0::/user.slice/foreign.slice/"+unit+"\n"))
 			}
 			cmd := exec.CommandContext(t.Context(), bin, "worker", "exec", runDir)
-			cmd.Env = []string{"PATH=" + filepath.Join(dir, "bin"), agentImageEnv + "=" + testImage,
+			cmd.Env = []string{"PATH=" + filepath.Join(dir, "bin"),
 				daemonInstanceEnv + "=" + testInstance, deploymentIDEnv + "=" + testDeployment,
 				"HOSTRES_LEASE=" + testHostresLease, "HOSTRES_SLICE=" + tc.envSlice,
 			}

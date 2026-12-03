@@ -107,7 +107,7 @@ func TestConfiguredWorkTypes(t *testing.T) {
 	// Change the declaration and stage IDs while preserving their built-in kinds, role and output contracts.
 	decl = strings.NewReplacer(`"name": "research"`, `"name": "survey"`, `"research.`, `"survey.`,
 		`"id": "execute"`, `"id": "collect"`, `"entry": "execute"`, `"entry": "collect"`,
-		`"from": "execute"`, `"from": "collect"`).Replace(decl)
+		`"from": "execute"`, `"from": "collect"`, `"input_from": ["execute"]`, `"input_from": ["collect"]`).Replace(decl)
 	writeFile(t, filepath.Join(dir, "survey.json"), decl)
 	shipped.WriteWorkTypes(t, dir, shipped.Schemas(t))
 	src := replace(t, configTOML(t, t.TempDir(), dir), `work_types = ["research"]`, `work_types = ["survey"]`) +

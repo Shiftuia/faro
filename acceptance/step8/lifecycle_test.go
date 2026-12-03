@@ -35,7 +35,7 @@ func TestWorkerLifecycleAcrossBrokers(t *testing.T) {
 					t.Fatal("prompt omitted the stage preamble before role instructions")
 				}
 				offset := 0
-				for _, part := range []string{roleText, stageText, j.Spec.Agent.Task.BriefMD, "AC-1", j.Spec.Agent.Task.Acceptance[0].Text} {
+				for _, part := range []string{roleText, j.Spec.Agent.Guidance, j.Spec.Agent.Task.BriefMD, "AC-1", j.Spec.Agent.Task.Acceptance[0].Text} {
 					position := strings.Index(prompt[offset:], part)
 					if position < 0 {
 						t.Fatalf("prompt is missing ordered part %q", part)
@@ -61,7 +61,7 @@ func TestWorkerLifecycleAcrossBrokers(t *testing.T) {
 				}
 
 				deliver := b.start(task, "deliver")
-				want(t, deliver.ResourceProfile, contract.ResourceClassLight)
+				want(t, deliver.Capacity.Key, contract.Key("light"))
 				b.started(deliver, false, true, 1)
 				b.cancel(task)
 				b.finish(deliver)
@@ -120,7 +120,7 @@ func (b *lab) logs(j contract.Job) {
 	want(b.t, inv.Stdout.SHA256, hash([]byte(stdout)))
 	want(b.t, inv.Stderr.SHA256, hash([]byte(stderr)))
 	raw := string(read(b.t, b.file(j, "manifest.json")))
-	for _, text := range []string{roleText, stageText, strings.TrimSpace(stdout), strings.TrimSpace(stderr)} {
+	for _, text := range []string{roleText, j.Spec.Agent.Guidance, strings.TrimSpace(stdout), strings.TrimSpace(stderr)} {
 		if strings.Contains(raw, text) {
 			b.t.Fatalf("manifest embeds message text %q", text)
 		}

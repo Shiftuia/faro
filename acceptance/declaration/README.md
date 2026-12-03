@@ -1,0 +1,46 @@
+# Declaration v2 acceptance
+
+## Assumed API
+
+- `contracts/work-type.v2.json` is generated into `contract.WorkType` with
+  `Intake.Repos []contract.RepoCount` and `contract.WorkTypeStage{ID, Kind,
+  Capacity, RepoLease *StageRepoLease, InputFrom, Agent *StageAgent, Deliver
+  *StageDeliver}`; `StageAgent{Role, RoleOverride, Permissions, Workspace,
+  Image, ResultSchema, Guidance, Params}`; `StageDeliver{Target, Params}`.
+  The decoder key is `faro/work-type.v2`.
+- `job.v1`: `Job.Capacity contract.JobCapacity{Key, CPUTokens, MemMiB}`,
+  `AgentSpec.Image`, `AgentSpec.Guidance`, `AgentSpecInputs.StageResult
+  *contract.StageResult`. `config.v1`: `Config.Capacity` (`CapacityRow`) and
+  `Config.Images` (`ImageRow{Ref}`).
+- `worktype.Load` and `graph.Graph.Stage` as today; a not-yet-built need fails
+  the load with an error holding the stage id and `not yet`.
+- `config.Load` refuses a declared capacity or image key without a row, an
+  image `ref` not `<name>@sha256:<64 hex>`, and a stage permission outside its
+  role's ceiling, naming the key, ref, or stage and permission.
+- `broker.Request.Capacity contract.JobCapacity` replaces `Profile`.
+- `worker.Instructions` returns the role text only; the prompt takes
+  `job.Spec.Agent.Guidance`. `worker.Deliverer` gains `CheckStage(params
+  contract.StageDeliverParams, sources []contract.OutputContract) error`.
+- worker/prepare exports `Pins`, `RepoRemote`, `IndependentCheckout`,
+  `RepoCheckout`, `ReadRepoContract` and `CheckParams`.
+- `podman.Settings` has no `Image`; a run launches its job's image.
+- `cmd/faro`: `checkStageNeeds(cfg, types, deliverers) error`.
+- `resultschema.Parse` refuses an `anyOf` node holding any keyword but
+  `anyOf`, `description` and `title`, naming the file, `anyOf`, the keyword
+  and the node's JSON pointer.
+
+## Acceptance
+
+- The shipped research v5 declares each stage's needs as data.
+- Each stage-need loader rule refuses its breaker, naming the stage or alias;
+  a lease of the task's primary repo on an agent stage loads.
+- `rw` and `rw-main` decode and fail the load as not yet built.
+
+The other tests of this change live beside the harness they reuse: step3
+(start jobs, `input_from`, a lease on an agent stage), step4 (the queue
+wait), step5 (config keys and the ceiling), step7 (the hostres request),
+step8 (guidance), step10 (intake ceiling, the job's image), results (K-144),
+`adapters/vault` and `cmd/faro` (startup stage check).
+
+Run `go test -short ./acceptance/declaration`. Before the code lands the
+package does not build: `contract` still holds work-type v1.

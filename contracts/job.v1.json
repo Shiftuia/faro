@@ -17,7 +17,7 @@
     "paths",
     "repos",
     "workspace_kind",
-    "resource_profile",
+    "capacity",
     "timeouts",
     "spec"
   ],
@@ -116,14 +116,36 @@
           }
         }
       },
-      "description": "The task's repos (execute) or the deliver_repo (deliver), from the registry."
+      "description": "The task's repos (execute) or the repo of the stage's repo_lease (deliver), from the registry."
     },
     "workspace_kind": {
       "$ref": "common.v1.json#/$defs/workspace_kind"
     },
-    "resource_profile": {
-      "$ref": "common.v1.json#/$defs/resource_class",
-      "description": "The capacity the run needs, taken from its declaration stage; the broker adapter turns it into its own request, whose identity is the start_job command id."
+    "capacity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "cpu_tokens",
+        "mem_mib"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "common.v1.json#/$defs/key",
+          "description": "The stage's declared capacity key."
+        },
+        "cpu_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "mem_mib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576
+        }
+      },
+      "description": "The whole need of the run: its stage's [capacity.<key>] config row, resolved by core when the job is built. The broker adapter turns it into its own request, whose identity is the start_job command id."
     },
     "timeouts": {
       "type": "object",
@@ -203,6 +225,35 @@
     }
   },
   "$defs": {
+    "stage_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "stage_run_id",
+        "schema",
+        "routing_key",
+        "body"
+      ],
+      "properties": {
+        "stage": {
+          "$ref": "common.v1.json#/$defs/stage_id"
+        },
+        "stage_run_id": {
+          "$ref": "common.v1.json#/$defs/stage_run_id"
+        },
+        "schema": {
+          "$ref": "common.v1.json#/$defs/output_contract"
+        },
+        "routing_key": {
+          "$ref": "common.v1.json#/$defs/stage_outcome"
+        },
+        "body": {
+          "type": "object",
+          "description": "The stored result, copied verbatim from stage_runs."
+        }
+      }
+    },
     "agent_spec": {
       "type": "object",
       "additionalProperties": false,
@@ -214,6 +265,8 @@
         "output_mode",
         "permissions",
         "role",
+        "image",
+        "guidance",
         "agent_skills_commit",
         "work_type",
         "task",
@@ -288,7 +341,7 @@
               "description": "The agent-facing copy derived from schema when it was loaded (envelope inlined, schema-only keywords stripped); the runner hands it to the CLI's native schema flag."
             }
           },
-          "description": "The stage's result schema, named by its declaration's output_contract."
+          "description": "The stage's result schema, named by its declaration's agent.result_schema."
         },
         "output_mode": {
           "$ref": "common.v1.json#/$defs/output_mode"
@@ -299,10 +352,22 @@
             "$ref": "common.v1.json#/$defs/permission"
           },
           "uniqueItems": true,
-          "description": "Effective: stage ∩ role ceiling."
+          "description": "The stage's declared permissions, each within the run role's ceiling (checked at config load and intake)."
         },
         "role": {
           "$ref": "common.v1.json#/$defs/role_id"
+        },
+        "image": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "The digest-pinned reference of the stage's [images.<key>] config row, resolved by core when the job is built; the container runtime launches it."
+        },
+        "guidance": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "description": "The stage's guidance from its pinned declaration; the prompt puts it after the role's instructions."
         },
         "agent_skills_commit": {
           "$ref": "common.v1.json#/$defs/git_sha",
@@ -348,7 +413,8 @@
           "required": [
             "gate_answer",
             "extend_budget_s",
-            "previous_failure"
+            "previous_failure",
+            "stage_result"
           ],
           "properties": {
             "gate_answer": {
@@ -402,6 +468,17 @@
                   "type": "null"
                 }
               ]
+            },
+            "stage_result": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/stage_result"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The stage's input: the stored result of the newest succeeded run of a stage its input_from lists; null when none has one, and the run starts from its repos' pins."
             }
           }
         }
@@ -424,11 +501,11 @@
       "properties": {
         "target": {
           "$ref": "common.v1.json#/$defs/deliver_target",
-          "description": "The declaration's deliver_target: the key of the Deliverer that carries this job."
+          "description": "The declaration's deliver.target: the key of the Deliverer that carries this job."
         },
         "repo_id": {
           "$ref": "common.v1.json#/$defs/repo_id",
-          "description": "The declaration's deliver_repo; the run holds its lease."
+          "description": "The repo of the stage's repo_lease; the run holds its lease."
         },
         "remote": {
           "type": "string",
@@ -438,7 +515,7 @@
         },
         "source_stage_run_id": {
           "$ref": "common.v1.json#/$defs/stage_run_id",
-          "description": "The latest succeeded non-deliver run, whose result is delivered."
+          "description": "The newest succeeded run of a stage the deliver stage's input_from lists, whose result is delivered."
         },
         "result": {
           "type": "object",

@@ -307,19 +307,89 @@ func validateRolesAndRouting(cfg contract.Config, decls []worktype.Declaration) 
 func validateStageRoles(cfg contract.Config, decls []worktype.Declaration) error {
 	for _, d := range decls {
 		for _, s := range d.Decl.Stages {
-			if s.Role == nil {
+			if s.Agent == nil {
 				continue
 			}
-			bridge, ok := cfg.Roles[string(*s.Role)]
+			role := s.Agent.Role
+			bridge, ok := cfg.Roles[string(role)]
 			if !ok {
-				return fmt.Errorf("config: work type %q stage %q names unconfigured role %q", d.Ref.Name, s.ID, *s.Role)
+				return fmt.Errorf("config: work type %q stage %q names unconfigured role %q", d.Ref.Name, s.ID, role)
 			}
 			if !slices.ContainsFunc(bridge.WorkTypes, func(wt contract.Key) bool { return string(wt) == string(d.Ref.Name) }) {
-				return fmt.Errorf("config: work type %q stage %q role %q does not list that work type", d.Ref.Name, s.ID, *s.Role)
+				return fmt.Errorf("config: work type %q stage %q role %q does not list that work type", d.Ref.Name, s.ID, role)
 			}
 		}
 	}
 	return nil
+}
+
+// validateStageNeeds requires every declared capacity and image key to name a config row, every
+// capacity and image row (named by a stage or not) to have a key following the key rule and, for an
+// image, a digest-pinned reference, and every agent stage's declared permissions to lie within its
+// role's ceiling (subset, not intersection): config never narrows what a declaration grants.
+func validateStageNeeds(cfg contract.Config, decls []worktype.Declaration) error {
+	if err := validateCapacityAndImageRows(cfg); err != nil {
+		return err
+	}
+	for _, d := range decls {
+		for _, s := range d.Decl.Stages {
+			if err := validateStageCapacityAndImage(cfg, d, s); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// validateCapacityAndImageRows checks every `[capacity.*]` and `[images.*]` row, named by a stage or
+// not: a key breaking the key rule, or an image reference not pinned by digest, fails the load before
+// any declaration is consulted.
+func validateCapacityAndImageRows(cfg contract.Config) error {
+	for _, key := range slices.Sorted(maps.Keys(cfg.Capacity)) {
+		if !validKey(key) {
+			return fmt.Errorf("config: invalid capacity key %q", key)
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(cfg.Images)) {
+		if !validKey(key) {
+			return fmt.Errorf("config: invalid image key %q", key)
+		}
+		if ref := cfg.Images[key].Ref; !validImageDigestRef(ref) {
+			return fmt.Errorf("config: images.%s.ref %q is not pinned by digest", key, ref)
+		}
+	}
+	return nil
+}
+
+// validateStageCapacityAndImage requires one stage's declared capacity and (for an agent stage) image
+// key to each name a config row, and its declared permissions to lie within its role's ceiling.
+func validateStageCapacityAndImage(cfg contract.Config, d worktype.Declaration, s contract.WorkTypeStage) error {
+	if _, ok := cfg.Capacity[string(s.Capacity)]; !ok {
+		return fmt.Errorf("config: work type %q stage %q names unconfigured capacity key %q", d.Ref.Name, s.ID, s.Capacity)
+	}
+	if s.Agent == nil {
+		return nil
+	}
+	if _, ok := cfg.Images[string(s.Agent.Image)]; !ok {
+		return fmt.Errorf("config: work type %q stage %q names unconfigured image key %q", d.Ref.Name, s.ID, s.Agent.Image)
+	}
+	bridge, ok := cfg.Roles[string(s.Agent.Role)]
+	if !ok {
+		return nil // validateStageRoles already refuses an unconfigured role.
+	}
+	for _, p := range s.Agent.Permissions {
+		if !slices.Contains(bridge.PermissionCeiling, p) {
+			return fmt.Errorf("config: work type %q stage %q permission %q is outside role %q's ceiling",
+				d.Ref.Name, s.ID, p, s.Agent.Role)
+		}
+	}
+	return nil
+}
+
+// validImageDigestRef enforces config.v1 image_row.ref: <name>@sha256:<64 lowercase hex>.
+func validImageDigestRef(ref string) bool {
+	name, digest, ok := strings.Cut(ref, "@sha256:")
+	return ok && name != "" && validLowerHex64(digest)
 }
 
 func validateRoutingTable(

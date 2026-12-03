@@ -129,7 +129,7 @@ func finishDelivery(t *testing.T, f *fixture, e *engine.Engine, b broker.Broker,
 	must(t, e.ReconcileCapacity(t.Context()))
 	want(t, capacity(t, f, run), "held")
 	if fake, ok := b.(*brokertest.Fake); ok {
-		want(t, fake.Requests[run].Profile, contract.ResourceClassLight)
+		want(t, fake.Requests[run].Capacity, contract.JobCapacity{Key: "light", CPUTokens: 1, MemMiB: 512})
 		want(t, fake.Requests[run].RequestID, cmd)
 	}
 	body := example[object](t, "delivery.vault")

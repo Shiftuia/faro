@@ -1,7 +1,7 @@
 package step3_test
 
 // core/graph and the work-type loader. The loader parses only from bytes (core does no IO): it decodes each file
-// strictly, applies the x-faro-loader-rules of work-type.v1, and pins name, version and a content hash.
+// strictly, applies the x-faro-loader-rules of work-type.v2, and pins name, version and a content hash.
 // These tests port step 1's TestWorkTypeGraphRulesBite breakers to the real loader and add one per rule.
 
 import (
@@ -56,10 +56,10 @@ func TestGraph(t *testing.T) {
 	}
 }
 
-// TestInterruptibleFollowsTheSchema: graph.Interruptible is work-type.v1 x-faro-interruptible for every stage kind of
+// TestInterruptibleFollowsTheSchema: graph.Interruptible is work-type.v2 x-faro-interruptible for every stage kind of
 // the contract.
 func TestInterruptibleFollowsTheSchema(t *testing.T) {
-	table, _ := schemaJSON(t, "work-type.v1.json")["x-faro-interruptible"].(map[string]any)
+	table, _ := schemaJSON(t, "work-type.v2.json")["x-faro-interruptible"].(map[string]any)
 	for _, k := range schemaEnum(t, "common.v1.json", "$defs", "stage_kind") {
 		want, ok := table[k].(bool)
 		if !ok {
@@ -76,7 +76,7 @@ func TestInterruptibleFollowsTheSchema(t *testing.T) {
 // accepts what Load accepts.
 func TestLoader(t *testing.T) {
 	d := loadResearch(t)
-	want := decodeAs[contract.WorkType](t, "faro/work-type.v1", researchBytes(t))
+	want := decodeAs[contract.WorkType](t, "faro/work-type.v2", researchBytes(t))
 	if d.Ref.Name != "research" || d.Ref.Version != want.Version || d.Decl.Name != "research" || d.Decl.Entry != "execute" {
 		t.Fatalf("ref %+v, decl %s/%s", d.Ref, d.Decl.Name, d.Decl.Entry)
 	}
@@ -161,13 +161,14 @@ func TestLoaderRef(t *testing.T) {
 	}
 }
 
-// TestLoaderRejects: every x-faro-loader-rule of work-type.v1 has a breaker the loader refuses, and graph.New refuses
+// TestLoaderRejects: every x-faro-loader-rule of work-type.v2 has a breaker the loader refuses, and graph.New refuses
 // the per-declaration ones too; strict decoding refuses malformed files.
 func TestLoaderRejects(t *testing.T) {
 	edge := func(from, on string, stage, gate, end any) map[string]any {
 		return map[string]any{"from": from, "on": on, "to": map[string]any{"stage": stage, "gate": gate, "end": end}}
 	}
 	stageAt := func(d map[string]any, i int) map[string]any { return d["stages"].([]any)[i].(map[string]any) }
+	agentOf := func(d map[string]any) map[string]any { return stageAt(d, 0)["agent"].(map[string]any) }
 	edges := func(d map[string]any) []any { return d["edges"].([]any) }
 	breakers := map[string]func(d map[string]any){
 		"duplicate stage id": func(d map[string]any) {
@@ -192,24 +193,23 @@ func TestLoaderRejects(t *testing.T) {
 		},
 		"producible outcome without an edge": func(d map[string]any) { d["edges"] = edges(d)[:1] },
 		"contract not allowed for the kind": func(d map[string]any) {
-			stageAt(d, 0)["output_contract"] = "faro/delivery.v1"
+			agentOf(d)["result_schema"] = "faro/delivery.v1"
 		},
-		"param of another kind": func(d map[string]any) {
-			stageAt(d, 0)["params"] = map[string]any{"deliver_target": "vault"}
+		"sub-object of another kind": func(d map[string]any) {
+			stageAt(d, 0)["deliver"] = map[string]any{"target": "vault", "params": map[string]any{}}
 		},
-		"deliver stage without a repo":    func(d map[string]any) { stageAt(d, 1)["params"] = map[string]any{"deliver_target": "vault"} },
-		"deliver stage without a target":  func(d map[string]any) { stageAt(d, 1)["params"] = map[string]any{"deliver_repo": "second-brain"} },
-		"agent stage without a role":      func(d map[string]any) { stageAt(d, 0)["role"] = nil },
-		"agent stage without permissions": func(d map[string]any) { stageAt(d, 0)["permissions"] = []any{} },
-		"faro stage with permissions":     func(d map[string]any) { stageAt(d, 1)["permissions"] = []any{"ro"} },
-		"faro stage with a role":          func(d map[string]any) { stageAt(d, 1)["role"] = "dev" },
-		"role_override on a faro stage":   func(d map[string]any) { stageAt(d, 1)["role_override"] = true },
+		"deliver stage without a lease":   func(d map[string]any) { stageAt(d, 1)["repo_lease"] = nil },
+		"deliver stage without a target":  func(d map[string]any) { stageAt(d, 1)["deliver"] = nil },
+		"agent stage without a role":      func(d map[string]any) { agentOf(d)["role"] = nil },
+		"agent stage without permissions": func(d map[string]any) { agentOf(d)["permissions"] = []any{} },
+		"faro stage with an agent":        func(d map[string]any) { stageAt(d, 1)["agent"] = deepCopyJSON(agentOf(d)) },
 		"gate kind not in gate_kinds":     func(d map[string]any) { d["gate_kinds"] = []any{"failure"} },
 		"terminal_outcomes differ from the ends": func(d map[string]any) {
 			d["terminal_outcomes"] = []any{"delivered", "cancelled"}
 		},
-		"alias names a null workspace slot": func(d map[string]any) {
-			d["workspace"].(map[string]any)["one"] = nil
+		"alias names a count intake refuses": func(d map[string]any) {
+			d["intake"].(map[string]any)["repos"] = []any{"zero", "many"}
+			agentOf(d)["workspace"].(map[string]any)["one"] = nil
 		},
 		"unreachable stage": func(d map[string]any) {
 			extra := deepCopyJSON(stageAt(d, 1)).(map[string]any)
@@ -230,7 +230,7 @@ func TestLoaderRejects(t *testing.T) {
 			if _, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": b})); err == nil {
 				t.Fatalf("Load accepts a declaration with %s", what)
 			}
-			if v, err := decode.DecodeWithLimit("faro/work-type.v1", b, 0); err == nil {
+			if v, err := decode.DecodeWithLimit("faro/work-type.v2", b, 0); err == nil {
 				decl, ok := v.(contract.WorkType)
 				if p, isPtr := v.(*contract.WorkType); isPtr {
 					decl, ok = *p, true
@@ -257,8 +257,8 @@ func TestLoaderRejects(t *testing.T) {
 		"not JSON":                             {"research.json": research[:len(research)/2]},
 		"duplicate member":                     {"research.json": bytes.Replace(research, []byte(`"entry": "execute"`), []byte(`"entry": "execute", "entry": "deliver"`), 1)},
 		"member in another case":               {"research.json": bytes.Replace(research, []byte(`"entry"`), []byte(`"Entry"`), 1)},
-		"enum value outside the contract":      {"research.json": bytes.Replace(research, []byte(`"resource_profile": "light"`), []byte(`"resource_profile": "heavy"`), 1)},
-		"schema of another document":           {"research.json": bytes.Replace(research, []byte(`"faro.work-type.v1"`), []byte(`"faro.work-type.v2"`), 1)},
+		"enum value outside the contract":      {"research.json": bytes.Replace(research, []byte(`"from": "config"`), []byte(`"from": "elsewhere"`), 1)},
+		"schema of another document":           {"research.json": bytes.Replace(research, []byte(`"faro.work-type.v2"`), []byte(`"faro.work-type.v1"`), 1)},
 		"trailing bytes after the declaration": {"research.json": append(slices.Clone(research), []byte(" {}")...)},
 	}
 	for what, set := range files {
@@ -273,7 +273,7 @@ func TestLoaderRejects(t *testing.T) {
 			}
 		})
 	}
-	if !strings.Contains(string(research), `"entry": "execute"`) || !strings.Contains(string(research), `"resource_profile": "light"`) {
+	if !strings.Contains(string(research), `"entry": "execute"`) || !strings.Contains(string(research), `"from": "config"`) {
 		t.Fatal("research.json changed layout; update the byte breakers")
 	}
 }
@@ -311,7 +311,7 @@ func TestEscalateEdgeFailsLoad(t *testing.T) {
 			if _, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": b})); err == nil {
 				t.Fatal("Load accepts a declaration with an escalate edge")
 			}
-			if _, err := decode.DecodeWithLimit("faro/work-type.v1", b, 0); err == nil {
+			if _, err := decode.DecodeWithLimit("faro/work-type.v2", b, 0); err == nil {
 				t.Fatal("the work-type schema accepts an escalate edge")
 			}
 		})

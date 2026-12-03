@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 // daemonRestart is the error code of a run lost to a restart of the daemon.
@@ -38,7 +39,7 @@ type evidence struct {
 // result, so that one already ruled out cannot hold the run's end back.
 func readEvidence(job contract.Job, wantResult bool) (evidence, error) {
 	var out evidence
-	if own, err := hasRunDir(job); err != nil || !own {
+	if own, err := prepare.HasRunDir(job); err != nil || !own {
 		return out, err
 	}
 	dir := string(job.Paths.RunDir)

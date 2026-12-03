@@ -37,111 +37,169 @@ func checkKeywordProfile(node map[string]any, path string) error {
 			return fmt.Errorf("unknown keyword %q", k)
 		}
 	}
-	if _, hasAnyOf := node["anyOf"]; hasAnyOf {
-		// resolveNode picks the one branch whose own type matches a value's JSON type; a
-		// type or x-faro-text on the anyOf node itself would leave two nodes claiming the
-		// same string.
-		if _, ok := node["type"]; ok {
-			return fmt.Errorf("anyOf: has its own type (%s)", path)
-		}
-		if _, ok := node["x-faro-text"]; ok {
-			return fmt.Errorf("anyOf: has its own x-faro-text (%s)", path)
-		}
-	} else {
+	if err := checkAnyOfNode(node, path); err != nil {
+		return err
+	}
+	if _, hasAnyOf := node["anyOf"]; !hasAnyOf {
 		// The text rule reads a node's one type; a list of types or none at all
 		// would leave a string unchecked.
 		if t, ok := node["type"].(string); !ok || t == "" {
 			return errors.New(`"type" must be exactly one string`)
 		}
 	}
-	if isObjectNode(node) {
-		b, isBool := node["additionalProperties"].(bool)
-		if !isBool || b {
-			return errors.New(`unknown keyword "additionalProperties"`)
+	if err := checkAdditionalProperties(node); err != nil {
+		return err
+	}
+	if err := checkTextRuleKeyword(node, path); err != nil {
+		return err
+	}
+	if err := checkPropertiesKeyword(node, path); err != nil {
+		return err
+	}
+	if err := checkDefsKeyword(node, path); err != nil {
+		return err
+	}
+	if err := checkItemsKeyword(node, path); err != nil {
+		return err
+	}
+	return checkAnyOfBranches(node, path)
+}
+
+// checkAnyOfNode refuses any keyword beside anyOf but description and title: resolveNode picks the
+// one branch whose own type matches a value's JSON type, so anything else on the anyOf node
+// itself, a type or x-faro-text of its own, a bound or an items/properties meant for its branches,
+// would apply to no branch the text rule reads.
+func checkAnyOfNode(node map[string]any, path string) error {
+	if _, hasAnyOf := node["anyOf"]; !hasAnyOf {
+		return nil
+	}
+	for _, k := range slices.Sorted(maps.Keys(node)) {
+		switch k {
+		case "anyOf", "description", "title":
+		default:
+			return fmt.Errorf("anyOf: has its own %s (%s)", k, path)
 		}
 	}
-	if v, ok := node["x-faro-text"]; ok {
-		s, isStr := v.(string)
-		if !isStr || !validTextRuleNames[s] {
-			return errors.New(`unknown keyword "x-faro-text"`)
-		}
-		if t, _ := node["type"].(string); t != "string" {
-			return fmt.Errorf("x-faro-text: not on a string node (%s)", path)
-		}
+	return nil
+}
+
+func checkAdditionalProperties(node map[string]any) error {
+	if !isObjectNode(node) {
+		return nil
 	}
-	if raw, ok := node["properties"]; ok {
-		props, isMap := raw.(map[string]any)
-		if !isMap {
-			return errors.New(`unknown keyword "properties"`)
+	b, isBool := node["additionalProperties"].(bool)
+	if !isBool || b {
+		return errors.New(`unknown keyword "additionalProperties"`)
+	}
+	return nil
+}
+
+func checkTextRuleKeyword(node map[string]any, path string) error {
+	v, ok := node["x-faro-text"]
+	if !ok {
+		return nil
+	}
+	s, isStr := v.(string)
+	if !isStr || !validTextRuleNames[s] {
+		return errors.New(`unknown keyword "x-faro-text"`)
+	}
+	if t, _ := node["type"].(string); t != "string" {
+		return fmt.Errorf("x-faro-text: not on a string node (%s)", path)
+	}
+	return nil
+}
+
+func checkPropertiesKeyword(node map[string]any, path string) error {
+	raw, ok := node["properties"]
+	if !ok {
+		return nil
+	}
+	props, isMap := raw.(map[string]any)
+	if !isMap {
+		return errors.New(`unknown keyword "properties"`)
+	}
+	for _, name := range slices.Sorted(maps.Keys(props)) {
+		child, isMapChild := props[name].(map[string]any)
+		if !isMapChild {
+			return fmt.Errorf("unknown keyword %q", name)
 		}
-		for _, name := range slices.Sorted(maps.Keys(props)) {
-			child, isMapChild := props[name].(map[string]any)
-			if !isMapChild {
-				return fmt.Errorf("unknown keyword %q", name)
-			}
-			if name == "question" {
-				if err := checkQuestionShape(child); err != nil {
-					return err
-				}
-				continue
-			}
-			if err := checkKeywordProfile(child, path+"/properties/"+escapeJSONPointerSeg(name)); err != nil {
+		if name == "question" {
+			if err := checkQuestionShape(child); err != nil {
 				return err
 			}
+			continue
 		}
-	}
-	if raw, ok := node["$defs"]; ok {
-		defs, isMap := raw.(map[string]any)
-		if !isMap {
-			return errors.New(`unknown keyword "$defs"`)
-		}
-		for _, name := range slices.Sorted(maps.Keys(defs)) {
-			child, isMapChild := defs[name].(map[string]any)
-			if !isMapChild {
-				return fmt.Errorf("unknown keyword %q", name)
-			}
-			if err := checkKeywordProfile(child, path+"/$defs/"+escapeJSONPointerSeg(name)); err != nil {
-				return err
-			}
-		}
-	}
-	if raw, ok := node["items"]; ok {
-		items, isMap := raw.(map[string]any)
-		if !isMap {
-			return errors.New(`unknown keyword "items"`)
-		}
-		if err := checkKeywordProfile(items, path+"/items"); err != nil {
+		if err := checkKeywordProfile(child, path+"/properties/"+escapeJSONPointerSeg(name)); err != nil {
 			return err
 		}
 	}
-	if raw, ok := node["anyOf"]; ok {
-		list, isList := raw.([]any)
-		if !isList {
+	return nil
+}
+
+func checkDefsKeyword(node map[string]any, path string) error {
+	raw, ok := node["$defs"]
+	if !ok {
+		return nil
+	}
+	defs, isMap := raw.(map[string]any)
+	if !isMap {
+		return errors.New(`unknown keyword "$defs"`)
+	}
+	for _, name := range slices.Sorted(maps.Keys(defs)) {
+		child, isMapChild := defs[name].(map[string]any)
+		if !isMapChild {
+			return fmt.Errorf("unknown keyword %q", name)
+		}
+		if err := checkKeywordProfile(child, path+"/$defs/"+escapeJSONPointerSeg(name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkItemsKeyword(node map[string]any, path string) error {
+	raw, ok := node["items"]
+	if !ok {
+		return nil
+	}
+	items, isMap := raw.(map[string]any)
+	if !isMap {
+		return errors.New(`unknown keyword "items"`)
+	}
+	return checkKeywordProfile(items, path+"/items")
+}
+
+func checkAnyOfBranches(node map[string]any, path string) error {
+	raw, ok := node["anyOf"]
+	if !ok {
+		return nil
+	}
+	list, isList := raw.([]any)
+	if !isList {
+		return errors.New(`unknown keyword "anyOf"`)
+	}
+	seen := make(map[string]bool, len(list))
+	for i, b := range list {
+		branch, isMap := b.(map[string]any)
+		if !isMap {
 			return errors.New(`unknown keyword "anyOf"`)
 		}
-		seen := make(map[string]bool, len(list))
-		for i, b := range list {
-			branch, isMap := b.(map[string]any)
-			if !isMap {
-				return errors.New(`unknown keyword "anyOf"`)
-			}
-			branchPath := path + "/anyOf/" + strconv.Itoa(i)
-			if _, nested := branch["anyOf"]; nested {
-				return fmt.Errorf("anyOf: a branch has its own anyOf (%s)", branchPath)
-			}
-			if err := checkKeywordProfile(branch, branchPath); err != nil {
-				return err
-			}
-			branchType, _ := branch["type"].(string)
-			norm := branchType
-			if norm == "integer" {
-				norm = "number"
-			}
-			if seen[norm] {
-				return fmt.Errorf("anyOf: branch type %q repeated (%s)", branchType, path)
-			}
-			seen[norm] = true
+		branchPath := path + "/anyOf/" + strconv.Itoa(i)
+		if _, nested := branch["anyOf"]; nested {
+			return fmt.Errorf("anyOf: a branch has its own anyOf (%s)", branchPath)
 		}
+		if err := checkKeywordProfile(branch, branchPath); err != nil {
+			return err
+		}
+		branchType, _ := branch["type"].(string)
+		norm := branchType
+		if norm == "integer" {
+			norm = "number"
+		}
+		if seen[norm] {
+			return fmt.Errorf("anyOf: branch type %q repeated (%s)", branchType, path)
+		}
+		seen[norm] = true
 	}
 	return nil
 }

@@ -95,6 +95,7 @@ func TestResultSchemaProfileAtLoad(t *testing.T) {
 	}
 	t.Run("a text rule off a string", misplacedTextRule)
 	t.Run("an anyOf that names no one node", ambiguousAnyOf)
+	t.Run("an anyOf node with keywords of its own", anyOfExtras)
 	t.Run("a file named for another id", func(t *testing.T) {
 		if _, err := resultschema.Parse("result.triage.v2.json", good); err == nil || !strings.Contains(err.Error(), triageID) {
 			t.Fatalf("Parse of %s under another name = %v, want a refusal naming %s", triageID, err, triageID)
@@ -477,6 +478,47 @@ func ambiguousAnyOf(t *testing.T) {
 		}}
 		if _, err := resultschema.Parse(triageFile, withExtra(t, good, node)); err != nil {
 			t.Fatalf("Parse refused an anyOf of distinct single-typed branches: %v", err)
+		}
+	})
+}
+
+// An anyOf node holds only anyOf, description and title: any keyword beside them (items or properties for its
+// branches, a bound or enum) would apply to no branch the text rule reads, so the load refuses it, naming the file,
+// anyOf, the keyword and the node's JSON pointer.
+func anyOfExtras(t *testing.T) {
+	good := second(t)[triageSchema]
+	str := map[string]any{"type": "string"}
+	null := map[string]any{"type": "null"}
+	for _, keyword := range []string{"items", "properties", "enum", "maxLength", "required"} {
+		t.Run(keyword, func(t *testing.T) {
+			node := map[string]any{"anyOf": []any{str, null}}
+			switch keyword {
+			case "items":
+				node[keyword] = map[string]any{"type": "string", "x-faro-text": "line"}
+			case "properties":
+				node[keyword] = map[string]any{"what": map[string]any{"type": "string", "x-faro-text": "line"}}
+			case "enum":
+				node[keyword] = []any{"a"}
+			case "maxLength":
+				node[keyword] = 3
+			case "required":
+				node[keyword] = []any{"what"}
+			}
+			_, err := resultschema.Parse(triageFile, withExtra(t, good, node))
+			if err == nil {
+				t.Fatalf("Parse accepted %s beside anyOf", keyword)
+			}
+			for _, want := range []string{triageFile, "anyOf", keyword, "/properties/extra"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("Parse error %q does not name %s", err, want)
+				}
+			}
+		})
+	}
+	t.Run("description and title load", func(t *testing.T) {
+		node := map[string]any{"anyOf": []any{str, null}, "description": "An optional note.", "title": "Note"}
+		if _, err := resultschema.Parse(triageFile, withExtra(t, good, node)); err != nil {
+			t.Fatalf("Parse refused an anyOf with a description and title: %v", err)
 		}
 	})
 }

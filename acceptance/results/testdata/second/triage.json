@@ -1,34 +1,38 @@
 {
-  "schema": "faro.work-type.v1",
+  "schema": "faro.work-type.v2",
   "name": "triage",
   "version": 1,
   "summary": "Sort one request offline into accepted, rejected or unclear (acceptance fixture: a second work type as data).",
-  "intake": {"acceptance_min": 1, "options_allowed": [], "aliases": []},
-  "workspace": {"zero": "dir", "one": null, "many": null},
+  "intake": {"acceptance_min": 1, "repos": ["zero"], "aliases": []},
   "gate_kinds": ["decision", "failure"],
   "decision_auto_default": false,
   "stages": [
     {
       "id": "sort",
       "kind": "execute",
-      "permissions": ["ro"],
-      "task_may_add": [],
-      "role": "research",
-      "role_override": false,
-      "resource_profile": "agent",
-      "output_contract": "faro/result.triage.v1",
-      "params": {}
+      "capacity": "agent",
+      "repo_lease": null,
+      "input_from": [],
+      "agent": {
+        "role": "research",
+        "role_override": false,
+        "permissions": ["ro"],
+        "workspace": {"zero": "dir", "one": null, "many": null},
+        "image": "agent",
+        "result_schema": "faro/result.triage.v1",
+        "guidance": "Sort the request into accepted, rejected or unclear and finish with exactly one result.",
+        "params": {}
+      },
+      "deliver": null
     },
     {
       "id": "deliver",
       "kind": "deliver",
-      "permissions": [],
-      "task_may_add": [],
-      "role": null,
-      "role_override": false,
-      "resource_profile": "light",
-      "output_contract": "faro/delivery.v1",
-      "params": {"deliver_target": "vault", "deliver_repo": "second-brain"}
+      "capacity": "light",
+      "repo_lease": {"from": "config", "repo_id": "second-brain"},
+      "input_from": ["sort"],
+      "agent": null,
+      "deliver": {"target": "vault", "params": {}}
     }
   ],
   "entry": "sort",

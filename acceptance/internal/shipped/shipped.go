@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/faro/worker"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 // Root is the module root, found from the test's working directory.
@@ -85,10 +85,10 @@ func WorkTypes(t testing.TB) map[string][]byte {
 }
 
 // Remotes hands a worker each configured repo's declared remote, as the daemon does (ADR 0031).
-func Remotes(cfg contract.Config) map[contract.Key]worker.RepoRemote {
-	remotes := make(map[contract.Key]worker.RepoRemote, len(cfg.Repos))
+func Remotes(cfg contract.Config) map[contract.Key]prepare.RepoRemote {
+	remotes := make(map[contract.Key]prepare.RepoRemote, len(cfg.Repos))
 	for _, repo := range cfg.Repos {
-		remotes[repo.ID] = worker.RepoRemote{ClonePath: repo.Path, Remote: repo.Remote}
+		remotes[repo.ID] = prepare.RepoRemote{ClonePath: repo.Path, Remote: repo.Remote}
 	}
 	return remotes
 }

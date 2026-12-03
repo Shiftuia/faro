@@ -40,8 +40,8 @@ func TestDaemonRepoCheckout(t *testing.T) {
 		deps := worker.Dependencies{
 			Systemd: b.units, Process: b.process, Now: time.Now, Revision: revision, Executable: "faro",
 			Runners: step8Runners(b.t),
-			Instructions: func(context.Context, contract.Job) (string, string, error) {
-				return roleText, stageText, nil
+			Instructions: func(context.Context, contract.Job) (string, error) {
+				return roleText, nil
 			},
 		}
 		b.units.execPayload = worker.New(deps).Exec

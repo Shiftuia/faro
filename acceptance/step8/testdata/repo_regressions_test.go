@@ -200,8 +200,8 @@ func TestDaemonReconcilesLeftoverPins(t *testing.T) {
 		b := newLab(t, "none")
 		defer b.close()
 		b.cfg.Repos[0] = repo
-		b.instructions = func(context.Context, contract.Job) (string, string, error) {
-			return "", "", errors.New("end Prepare after checkout")
+		b.instructions = func(context.Context, contract.Job) (string, error) {
+			return "", errors.New("end Prepare after checkout")
 		}
 		b.bootWithRepoCheckout()
 		job := b.start(b.intakeWithRepos("leftover-pin", "research.repo", primaryRepo()), "execute")
@@ -242,8 +242,8 @@ func repoDaemonPorts(b *lab) worker.Dependencies {
 	return worker.Dependencies{
 		Systemd: b.units, Process: b.process, Now: time.Now, Revision: revision, Executable: "faro",
 		Runners: step8Runners(b.t),
-		Instructions: func(context.Context, contract.Job) (string, string, error) {
-			return roleText, stageText, nil
+		Instructions: func(context.Context, contract.Job) (string, error) {
+			return roleText, nil
 		},
 	}
 }

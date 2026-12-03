@@ -1,0 +1,415 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/work-type.v2",
+  "title": "Work-type declaration",
+  "description": "One file per type in work_types_dir. Each stage declares what it needs: capacity, an optional repo lease, its input stages and the one sub-object its kind owns. The schema checks shape; the loader also checks `x-faro-loader-rules`, and config load checks the keys that name config rows. Any failure stops startup.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "name",
+    "version",
+    "summary",
+    "intake",
+    "gate_kinds",
+    "decision_auto_default",
+    "stages",
+    "entry",
+    "edges",
+    "terminal_outcomes"
+  ],
+  "properties": {
+    "schema": {
+      "const": "faro.work-type.v2"
+    },
+    "name": {
+      "$ref": "common.v1.json#/$defs/work_type_name"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "intake": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "acceptance_min",
+        "repos",
+        "aliases"
+      ],
+      "properties": {
+        "acceptance_min": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 50
+        },
+        "repos": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/repo_count"
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "The repo counts intake accepts: zero, one, many (two or more)."
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "repos"
+            ],
+            "properties": {
+              "name": {
+                "$ref": "common.v1.json#/$defs/work_type_name"
+              },
+              "repos": {
+                "$ref": "#/$defs/repo_count"
+              }
+            }
+          },
+          "description": "Intake names with a fixed repo count (research.repo, research.multi → research)."
+        }
+      }
+    },
+    "gate_kinds": {
+      "type": "array",
+      "items": {
+        "$ref": "common.v1.json#/$defs/gate_kind"
+      },
+      "uniqueItems": true
+    },
+    "decision_auto_default": {
+      "type": "boolean",
+      "description": "May a decision gate apply its default (cancel) at its deadline."
+    },
+    "stages": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/stage"
+      },
+      "minItems": 1
+    },
+    "entry": {
+      "$ref": "common.v1.json#/$defs/stage_id"
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/edge"
+      },
+      "minItems": 1
+    },
+    "terminal_outcomes": {
+      "type": "array",
+      "items": {
+        "$ref": "common.v1.json#/$defs/outcome_code"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    }
+  },
+  "$defs": {
+    "repo_count": {
+      "enum": [
+        "zero",
+        "one",
+        "many"
+      ]
+    },
+    "stage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "capacity",
+        "repo_lease",
+        "input_from",
+        "agent",
+        "deliver"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.v1.json#/$defs/stage_id"
+        },
+        "kind": {
+          "$ref": "common.v1.json#/$defs/stage_kind"
+        },
+        "capacity": {
+          "$ref": "common.v1.json#/$defs/key",
+          "description": "A config [capacity.<key>] row: the whole need the broker reserves for one run of the stage."
+        },
+        "repo_lease": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/stage_repo_lease"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The repo whose lease a run of the stage holds, on any stage kind; null takes none."
+        },
+        "input_from": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/stage_id"
+          },
+          "uniqueItems": true,
+          "description": "Ordered stage ids: the stage's input is the newest recorded output of a listed stage, else the run's pin."
+        },
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/stage_agent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The sub-object of kind execute."
+        },
+        "deliver": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/stage_deliver"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The sub-object of kind deliver."
+        }
+      }
+    },
+    "stage_repo_lease": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "repo_id"
+      ],
+      "properties": {
+        "from": {
+          "enum": [
+            "task_primary",
+            "config"
+          ],
+          "description": "task_primary: the task's primary repo (repo_id null); config: the configured repo repo_id names."
+        },
+        "repo_id": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/repo_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "stage_agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "role_override",
+        "permissions",
+        "workspace",
+        "image",
+        "result_schema",
+        "guidance",
+        "params"
+      ],
+      "properties": {
+        "role": {
+          "$ref": "common.v1.json#/$defs/role_id"
+        },
+        "role_override": {
+          "type": "boolean",
+          "description": "May task.role replace the role."
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/permission"
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Granted as declared: each must be within the role's ceiling (config load) and the task role's (intake)."
+        },
+        "workspace": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "zero",
+            "one",
+            "many"
+          ],
+          "properties": {
+            "zero": {
+              "anyOf": [
+                {
+                  "$ref": "common.v1.json#/$defs/workspace_kind"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "one": {
+              "anyOf": [
+                {
+                  "$ref": "common.v1.json#/$defs/workspace_kind"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "many": {
+              "anyOf": [
+                {
+                  "$ref": "common.v1.json#/$defs/workspace_kind"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "description": "Workspace kind by the task's repo count; a slot is non-null exactly when intake accepts its count."
+        },
+        "image": {
+          "$ref": "common.v1.json#/$defs/key",
+          "description": "A config [images.<key>] row: the digest-pinned image the stage's container runs. Never a digest here."
+        },
+        "result_schema": {
+          "$ref": "common.v1.json#/$defs/output_contract",
+          "description": "A result schema loaded from work_types_dir/schemas; its status enum is the stage's outcomes."
+        },
+        "guidance": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "description": "The stage's own prompt text, after the role's instructions; carried in the start job."
+        },
+        "params": {
+          "type": "object",
+          "description": "Opaque to core; checked at startup by the workspace kind that owns them."
+        }
+      }
+    },
+    "stage_deliver": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "params"
+      ],
+      "properties": {
+        "target": {
+          "$ref": "common.v1.json#/$defs/deliver_target"
+        },
+        "params": {
+          "type": "object",
+          "description": "Opaque to core; checked at startup by the Deliverer target names."
+        }
+      }
+    },
+    "edge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "on",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "common.v1.json#/$defs/stage_id"
+        },
+        "on": {
+          "$ref": "common.v1.json#/$defs/stage_outcome"
+        },
+        "to": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stage",
+            "gate",
+            "end"
+          ],
+          "properties": {
+            "stage": {
+              "anyOf": [
+                {
+                  "$ref": "common.v1.json#/$defs/stage_id"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "gate": {
+              "anyOf": [
+                {
+                  "$ref": "common.v1.json#/$defs/gate_kind"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "end": {
+              "anyOf": [
+                {
+                  "$ref": "common.v1.json#/$defs/outcome_code"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "description": "Tagged object: exactly one of stage, gate, end is non-null (semantic rule)."
+        }
+      }
+    }
+  },
+  "x-faro-interruptible": {
+    "description": "A cancel stops an interruptible run at once; on a non-interruptible running one it is recorded as tasks.pending_intent and applied at the stage boundary. A waiting run of any kind is cancelled at once.",
+    "execute": true,
+    "deliver": false
+  },
+  "x-faro-stage-objects": {
+    "description": "The one sub-object each stage kind owns; a stage sets its kind's and leaves every other null.",
+    "execute": "agent",
+    "deliver": "deliver"
+  },
+  "x-faro-loader-rules": [
+    "stage ids are unique; entry and every edge target stage exist; every stage is reachable from entry",
+    "exactly one of to.stage, to.gate, to.end is non-null",
+    "a stage sets the sub-object its kind owns (x-faro-stage-objects) and leaves every other null",
+    "edge `on` is producible by the from-stage (an execute stage's result schema status enum; a deliver stage's delivered or rejected); (from, on) is unique; every producible outcome has an edge",
+    "an execute stage's result_schema is a schema loaded from work_types_dir/schemas",
+    "a decision gate edge leaves an outcome of a result schema carrying the envelope question; a failure gate edge leaves a deliver stage's rejected",
+    "gate targets use kinds listed in gate_kinds",
+    "terminal_outcomes equals the set of end outcomes in the graph",
+    "an agent stage's workspace slot is non-null exactly when intake.repos lists its count; an alias names a listed count; alias names are unique across declarations",
+    "input_from lists existing execute stages, each once; a deliver stage lists at least one",
+    "repo_lease from task_primary has a null repo_id and needs intake.repos without zero; from config names a repo_id; a deliver stage has a repo_lease",
+    "permission rw and workspace kind rw-main are declarable but not yet built: a stage naming either fails the load with a not-yet reason",
+    "config load: capacity and image name config rows; each permission is within the role's ceiling. Serve startup: a from-config repo_lease names a configured repo, deliver.target a built Deliverer that accepts its params and sources, and a workspace kind accepts its agent params"
+  ]
+}

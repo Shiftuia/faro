@@ -52,7 +52,7 @@ func TestCapacityLossAndRecovery(t *testing.T) {
 	want(t, capacity(t, f, run), "waiting")
 	want(t, b.Requests[run].RunID, run)
 	want(t, b.Requests[run].RequestID, cmd)
-	want(t, b.Requests[run].Profile, contract.ResourceClassAgent)
+	want(t, b.Requests[run].Capacity, contract.JobCapacity{Key: "agent", CPUTokens: 1, MemMiB: 3072})
 	want(t, scalar[string](t, f.peer, "SELECT broker_ref FROM stage_runs WHERE id=?", run), string(b.Views[run].Ref))
 	waiting := b.Views[run]
 	start := startedReport(t, f, task, run, cmd)
@@ -170,8 +170,8 @@ AND kind='stage_run.unit_quiesced' AND causation_kind='command' AND causation_id
 
 func TestNoneCapacityIsUnlimited(t *testing.T) {
 	b := broker.NewNone()
-	first := broker.Request{RunID: contract.UUID(id(80)), RequestID: contract.UUID(id(81)), Profile: contract.ResourceClassAgent}
-	second := broker.Request{RunID: contract.UUID(id(82)), RequestID: contract.UUID(id(83)), Profile: contract.ResourceClassAgent}
+	first := broker.Request{RunID: contract.UUID(id(80)), RequestID: contract.UUID(id(81)), Capacity: contract.JobCapacity{Key: "agent", CPUTokens: 1, MemMiB: 3072}}
+	second := broker.Request{RunID: contract.UUID(id(82)), RequestID: contract.UUID(id(83)), Capacity: contract.JobCapacity{Key: "agent", CPUTokens: 1, MemMiB: 3072}}
 	firstView, err := b.Request(t.Context(), first)
 	must(t, err)
 	secondView, err := b.Request(t.Context(), second)

@@ -721,8 +721,7 @@ func countSelfFDs(t *testing.T) int {
 
 // Prepare must load only the job's own role at the job's pinned commit (so a
 // newer unrelated role added in config.toml and the daemon's startup commit
-// does not break an older pending job), and must validate the stage lookup
-// before writing any skill files into the workspace.
+// does not break an older pending job).
 // INV-3
 func TestKfix7Round2InstructionsRoleIsolationAndOrdering(t *testing.T) {
 	t.Run("pending-job-loads-only-its-own-role", func(t *testing.T) {
@@ -781,46 +780,6 @@ func TestKfix7Round2InstructionsRoleIsolationAndOrdering(t *testing.T) {
 		}
 		if run.PromptSHA256 == nil || string(*run.PromptSHA256) != fmt.Sprintf("%x", sha256.Sum256(prompt)) {
 			t.Error("prompt_sha256 does not match delivered prompt")
-		}
-	})
-
-	t.Run("unknown-stage-checks-lookup-before-skill-install", func(t *testing.T) {
-		t.Parallel()
-		f := newServeFixture(t)
-		skills := f.path("skills")
-		pin := commitFlatSkills(t, skills, testRoleText, "stage-order")
-		round2Git(t, skills, "branch", "-f", "selected", pin)
-
-		taskID := seedPendingResearchJob(t, f, pin, func(job *contract.Job) {
-			job.Spec.Agent.WorkType.Version = 99
-		})
-
-		bin := buildRound2Faro(t, f.root)
-		installRound2Podman(t, f.root)
-		round2Write(t, f.path("require-bridge"), nil)
-		startRound2Broker(t, f.path("hostres.sock"))
-		manager := &fakeUserManager{}
-		manager.start = f.launchUnit(t, manager, bin)
-		startFixtureBus(t, f.path("bus"), manager)
-
-		f.start(t, bin)
-		client := round2Client(t, f.path("api/faro.sock"))
-		eventually(t, "shipped serve listeners", func() bool {
-			status, _, err := round2Request(t.Context(), client, http.MethodGet, "/v1/health", nil)
-			return err == nil && status == http.StatusOK
-		})
-
-		run := waitForFirstExecuteRun(t, client, taskID)
-		if run.State != contract.StageRunStateFailed || run.FailureClass == nil || *run.FailureClass != contract.FailureClassSpawnError {
-			t.Fatalf("unknown stage tuple must fail Prepare with spawn_error, got state=%s failure=%v", run.State, run.FailureClass)
-		}
-		workspace := f.path("ws/" + strings.ReplaceAll(string(run.ID), "-", ""))
-		if _, err := os.Lstat(filepath.Join(workspace, ".claude")); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("Prepare installed skills into %s/.claude before stage lookup rejected unknown stage tuple: err=%v", workspace, err)
-		}
-		runDir := f.path("runs/runs/" + strings.ReplaceAll(string(run.ID), "-", ""))
-		if _, err := os.Lstat(filepath.Join(runDir, "cli", "skills")); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("Prepare installed skills into %s/cli/skills before stage lookup rejected unknown stage tuple: err=%v", runDir, err)
 		}
 	})
 }

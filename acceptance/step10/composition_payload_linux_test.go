@@ -9,8 +9,8 @@ import (
 	"testing"
 )
 
-// Step 10b AC-3. The shipped unit payload must read the isolation settings
-// and fail closed on missing trusted placement, even with a valid job.json.
+// The shipped unit payload fails closed on missing trusted placement, even with a valid job.json naming a pinned
+// image; the image comes from the job, so no environment setting can be missing.
 // INV-3
 func TestPayloadAgentIsolationSettings(t *testing.T) {
 	binary := filepath.Join(shortDir(t), "faro")
@@ -22,7 +22,7 @@ func TestPayloadAgentIsolationSettings(t *testing.T) {
 	}
 	// The payload serves its run's own model proxy (X-49), so no proxy socket
 	// setting exists to be missing.
-	for _, name := range []string{"missing-image", "unpinned-image", "missing-placement"} {
+	for _, name := range []string{"missing-placement"} {
 		t.Run(name, func(t *testing.T) { checkPayloadRefusal(t, binary, name) })
 	}
 }
@@ -30,17 +30,10 @@ func TestPayloadAgentIsolationSettings(t *testing.T) {
 func checkPayloadRefusal(t *testing.T, binary, name string) {
 	t.Helper()
 	f := preparedRun(t)
-	pin := f.settings.image
 	want := "placement"
-	switch name {
-	case "missing-image":
-		pin, want = "", "FARO_AGENT_IMAGE"
-	case "unpinned-image":
-		pin, want = "localhost/faro:latest", "FARO_AGENT_IMAGE"
-	}
 	cmd := exec.CommandContext(withTimeout(t), binary, "worker", "exec", string(f.job.Paths.RunDir))
 	// Only fake Podman is on PATH, and there is no granted lease unit.
-	cmd.Env = []string{"PATH=" + f.fake.root, "FARO_AGENT_IMAGE=" + pin}
+	cmd.Env = []string{"PATH=" + f.fake.root}
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() <= 0 || !strings.Contains(string(out), want) {

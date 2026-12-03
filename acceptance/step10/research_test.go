@@ -24,7 +24,8 @@ import (
 
 const fixtureCredential = "step10-acceptance-fixture"
 
-// AC-6. Intake and all stage ceilings of the shipped research declaration are offline.
+// Intake and every stage of the shipped research declaration are offline: no alias implies web, and every agent
+// stage is granted read-only access alone.
 func TestResearchDeclaresNoWeb(t *testing.T) {
 	decls, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": shipped.WorkType(t, "research")}))
 	must(t, err)
@@ -32,17 +33,14 @@ func TestResearchDeclaresNoWeb(t *testing.T) {
 	if research.Version <= 1 {
 		t.Error("offline declaration must advance the pinned research version")
 	}
-	if slices.Contains(research.Intake.OptionsAllowed, "web") {
-		t.Error("research intake still permits the web option")
-	}
 	for _, alias := range research.Intake.Aliases {
-		if alias.Name == "research.web" || slices.Contains(alias.ImpliesOptions, "web") {
+		if alias.Name == "research.web" {
 			t.Errorf("research still exposes a web alias: %+v", alias)
 		}
 	}
 	for _, stage := range research.Stages {
-		if slices.Contains(stage.Permissions, "web") || slices.Contains(stage.TaskMayAdd, "web") {
-			t.Errorf("research stage %q still allows web", stage.ID)
+		if stage.Agent != nil && !slices.Equal(stage.Agent.Permissions, []contract.Permission{contract.PermissionRo}) {
+			t.Errorf("research stage %q is granted %v, want read-only alone", stage.ID, stage.Agent.Permissions)
 		}
 	}
 }
@@ -78,6 +76,32 @@ func TestResearchIntakeRefusesWeb(t *testing.T) {
 	}
 }
 
+// A task role replacing an overridable stage's role must hold every permission the stage declares in its ceiling:
+// the permission is never narrowed to what the role allows. Intake refuses it and stores nothing.
+func TestRoleOverrideOutsideCeilingIsRefusedAtIntake(t *testing.T) {
+	db, handler := researchIntakeWith(t, func(cfg *contract.Config) {
+		cfg.Roles["writer"] = contract.RoleBridge{
+			PermissionCeiling: []contract.Permission{contract.PermissionRw},
+			WorkTypes:         []contract.Key{"research"},
+		}
+	})
+	spec := example[map[string]any](t, "task-spec.research")
+	spec["role"], spec["idempotency_key"] = "writer", "step10:writer"
+	reply := postTask(t, handler, spec)
+	if reply.Code != http.StatusUnprocessableEntity || !strings.Contains(reply.Body.String(), `"code":"role_incompatible"`) {
+		t.Fatalf("override by a role without ro returned %d %s, expected 422 role_incompatible", reply.Code, reply.Body)
+	}
+	var tasks int
+	must(t, db.QueryRowContext(t.Context(), "SELECT count(*) FROM tasks").Scan(&tasks))
+	if tasks != 0 {
+		t.Errorf("refused override persisted %d tasks", tasks)
+	}
+	spec["role"], spec["idempotency_key"] = "research", "step10:research"
+	if reply := postTask(t, handler, spec); reply.Code != http.StatusCreated {
+		t.Errorf("override by the stage's own role returned %d %s", reply.Code, reply.Body)
+	}
+}
+
 func migratedResearchDB(t *testing.T) *sql.DB {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "faro.db") + "?_pragma=foreign_keys(1)"
@@ -93,8 +117,15 @@ func migratedResearchDB(t *testing.T) *sql.DB {
 
 func researchIntake(t *testing.T) (*sql.DB, http.Handler) {
 	t.Helper()
+	return researchIntakeWith(t, func(*contract.Config) {})
+}
+
+// researchIntakeWith is researchIntake over the example config after edit changes it.
+func researchIntakeWith(t *testing.T, edit func(*contract.Config)) (*sql.DB, http.Handler) {
+	t.Helper()
 	db := migratedResearchDB(t)
 	cfg := example[contract.Config](t, "config.example")
+	edit(&cfg)
 	cfg.Clients[0].TokenSHA256 = contract.SHA256(fmt.Sprintf("%x", sha256.Sum256([]byte(fixtureCredential))))
 	cfg.Clients[0].May = []contract.ConfigClientsElemMayElem{contract.ConfigClientsElemMayElemSubmit}
 	rev := contract.GitSHA(strings.Repeat("a", 40))

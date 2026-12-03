@@ -32,7 +32,6 @@ const (
 	testJobPath     dbus.ObjectPath = "/org/freedesktop/systemd1/job/1"
 	testUnitPath    dbus.ObjectPath = "/org/freedesktop/systemd1/unit/fixture"
 	testSlice                       = "res-work-L0193a5d000017000800000000000fa21.slice"
-	testImage                       = "localhost/faro-fixture@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 )
 
 type busProperty struct {
@@ -223,7 +222,6 @@ func TestStep10bSystemdBusLifecycle(t *testing.T) {
 func fixtureSystemd(t *testing.T, socket string, systemdS int) worker.Systemd {
 	t.Helper()
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+socket)
-	t.Setenv(agentImageEnv, testImage)
 	cfg := contract.Config{Broker: contract.ConfigBrokerHostres}
 	cfg.Server.DataDir = contract.AbsPath(t.TempDir())
 	cfg.Timeouts.SystemdS = systemdS
@@ -249,7 +247,7 @@ func testBusTerminal(t *testing.T) {
 	ctx := liveContext(t)
 	round2Must(t, port.StartTransientUnit(ctx, worker.UnitSpec{
 		Name: unit, Launch: broker.Launch{Argv: argv, Slice: &slice, Env: map[string]string{
-			"HOSTRES_SLICE": slice, agentImageEnv: testImage + "-override",
+			"HOSTRES_SLICE": slice, gitSEnv: "17",
 		}},
 		RuntimeMax: 7 * time.Second, StopGrace: 2 * time.Second,
 	}))
@@ -264,7 +262,7 @@ func testBusTerminal(t *testing.T) {
 		}
 	}
 	env := fixtureEnvironment(p)
-	if env["HOSTRES_SLICE"] != slice || env[agentImageEnv] != testImage+"-override" ||
+	if env["HOSTRES_SLICE"] != slice || env[gitSEnv] != "17" ||
 		env["FARO_MODEL_PROXY_SOCKET"] != "" || env[daemonInstanceEnv] == "" || env[deploymentIDEnv] == "" {
 		t.Error("unit environment is missing trusted settings or did not honor the launch override")
 	}

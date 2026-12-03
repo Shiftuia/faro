@@ -41,7 +41,6 @@ func TestServeHostresOverUnix(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(f.dir, "bin", "hostres"), []byte("#!/bin/sh\nexit 97\n"), 0700))
 	open := serveFixtureHostres(t, socket)
 	p := start(t, faroBinary, f,
-		"FARO_AGENT_IMAGE=localhost/faro@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		"FARO_MODEL_PROXY_SOCKET="+model,
 		"DBUS_SESSION_BUS_ADDRESS=unix:path="+filepath.Join(f.dir, "no-user-bus.sock"),
 	)

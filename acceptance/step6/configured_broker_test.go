@@ -109,7 +109,7 @@ func TestConfiguredBrokerRunsLifecycle(t *testing.T) {
 				}
 
 				run, cmd := claim("execute")
-				local, err := broker.NewNone().Request(t.Context(), broker.Request{RunID: run, RequestID: cmd, Profile: contract.ResourceClassAgent})
+				local, err := broker.NewNone().Request(t.Context(), broker.Request{RunID: run, RequestID: cmd, Capacity: contract.JobCapacity{Key: "agent", CPUTokens: 1, MemMiB: 3072}})
 				must(t, err)
 				ref := scalar[string](t, f.peer, "SELECT broker_ref FROM stage_runs WHERE id=?", run)
 				// A selector that always wires the unlimited broker cannot pass both cases.

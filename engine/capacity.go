@@ -299,7 +299,7 @@ func (e *Engine) requestCapacity(ctx context.Context, run capacityRun) error {
 		}
 	}
 	observed, err := e.broker.Request(ctx, broker.Request{
-		RunID: run.ID, RequestID: run.RequestID, Profile: run.Job.ResourceProfile,
+		RunID: run.ID, RequestID: run.RequestID, Capacity: run.Job.Capacity,
 	})
 	if errors.Is(err, broker.ErrRefused) {
 		return e.recordRefusal(ctx, run.ID, run.Ref)

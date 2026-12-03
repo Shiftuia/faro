@@ -48,5 +48,8 @@ func createArgs(name string, settings Settings, job contract.Job) []string {
 			"--env", "FARO_MODEL_PROXY_SOCKET="+settings.ProxySocket,
 		)
 	}
-	return append(args, settings.Image)
+	if job.Spec.Agent != nil {
+		return append(args, job.Spec.Agent.Image)
+	}
+	return args
 }

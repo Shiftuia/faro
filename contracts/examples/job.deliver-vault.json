@@ -25,7 +25,7 @@
       }
     ],
     "workspace_kind": "dir",
-    "resource_profile": "light",
+    "capacity": {"key": "light", "cpu_tokens": 1, "mem_mib": 512},
     "timeouts": {
       "wall_s": 3600,
       "stall_s": 900,

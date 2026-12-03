@@ -7,13 +7,14 @@ import (
 
 	"github.com/Shiftuia/faro/adapters/podman"
 	"github.com/Shiftuia/faro/worker"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 const productionBinding = true
 
 func containerWorker(s containerSettings, deps worker.Dependencies) *worker.Worker {
 	deps.AgentRuntime = podman.New(podman.Settings{
-		Executable: s.executable, Image: s.image, InstanceID: s.instanceID,
+		Executable: s.executable, InstanceID: s.instanceID,
 		ProxySocket: s.proxySocket, VerifyPlacement: s.verifyPlacement,
 	})
 	return worker.New(deps)
@@ -23,4 +24,4 @@ func modelProxy(allowed []string, dial func(context.Context, string, string) (ne
 	return podman.ModelProxy(allowed, dial)
 }
 
-var pinnedCheckout = worker.IndependentCheckout(0)
+var pinnedCheckout = prepare.IndependentCheckout(0)

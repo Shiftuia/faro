@@ -2,7 +2,7 @@ package acceptance_test
 
 // Work-type declarations (validate_contracts.py check 4): every file in config/work-types/ passes its strict decoder
 // (TestValidDocumentsDecodeAndRoundTrip) and the loader's graph rules below, which use the x-faro-* tables of
-// work-type.v1 and, for a stage's outcomes, the status enum of the result schema it names.
+// work-type.v2 and, for a stage's outcomes, the status enum of the result schema it names.
 
 import (
 	"encoding/json"
@@ -77,38 +77,37 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 		if end, ok := strOrNil(to["end"]); ok {
 			ends[end] = true
 		}
-		contract, _ := src["output_contract"].(string)
-		if !slices.Contains(outcomes[contract], on) {
+		if !slices.Contains(outcomes[stageContract(src)], on) {
 			errs = append(errs, "edge "+from+"/"+on+": outcome not producible")
 		}
 	}
-	byKindParams := object(wt["x-faro-params-by-kind"])
+	owned := object(wt["x-faro-stage-objects"])
+	repoCounts, _ := stringList(dig(d, "intake", "repos"))
 	for _, sid := range slices.Sorted(maps.Keys(stages)) {
 		s := stages[sid]
-		contract, _ := s["output_contract"].(string)
+		contract := stageContract(s)
 		kind, _ := s["kind"].(string)
 		for _, o := range outcomes[contract] {
 			if !seen[edgeKey{sid, o}] {
 				errs = append(errs, "stage "+sid+": no edge for "+o)
 			}
 		}
-		if outcomes[contract] == nil || (kind == "deliver") != (contract == "faro/delivery.v1") {
-			errs = append(errs, "stage "+sid+": contract "+contract+" not allowed for kind "+kind)
+		if outcomes[contract] == nil {
+			errs = append(errs, "stage "+sid+": contract "+contract+" names no outcomes")
 		}
-		params, _ := stringList(byKindParams[kind])
-		for p := range object(s["params"]) {
-			if !slices.Contains(params, p) {
-				errs = append(errs, "stage "+sid+": param "+p+" does not belong to kind "+kind)
+		own, _ := owned[kind].(string)
+		for _, sub := range []string{"agent", "deliver"} {
+			if (s[sub] != nil) != (sub == own) {
+				errs = append(errs, "stage "+sid+": kind "+kind+" owns "+own+", not "+sub)
 			}
 		}
-		perms, _ := s["permissions"].([]any)
-		override, _ := s["role_override"].(bool)
-		if kind == "execute" {
-			if s["role"] == nil || len(perms) == 0 {
-				errs = append(errs, "stage "+sid+": agent stage without role or permissions")
+		if agent, ok := s["agent"].(map[string]any); ok {
+			workspace := object(agent["workspace"])
+			for _, count := range []string{"zero", "one", "many"} {
+				if (workspace[count] != nil) != slices.Contains(repoCounts, count) {
+					errs = append(errs, "stage "+sid+": workspace slot "+count+" disagrees with intake.repos")
+				}
 			}
-		} else if len(perms) > 0 || s["role"] != nil || override {
-			errs = append(errs, "stage "+sid+": faro stage with permissions or role")
 		}
 	}
 	reach := map[string]bool{}
@@ -130,13 +129,12 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 	if !slices.Equal(slices.Sorted(slices.Values(terminal)), slices.Sorted(maps.Keys(ends))) {
 		errs = append(errs, "terminal_outcomes differ from the reachable ends")
 	}
-	workspace := object(d["workspace"])
 	aliases, _ := dig(d, "intake", "aliases").([]any)
 	for _, a := range aliases {
 		repos, _ := object(a)["repos"].(string)
-		if workspace[repos] == nil {
+		if !slices.Contains(repoCounts, repos) {
 			name, _ := object(a)["name"].(string)
-			errs = append(errs, "alias "+name+": repo count "+repos+" not allowed by workspace")
+			errs = append(errs, "alias "+name+": repo count "+repos+" not taken by intake")
 		}
 	}
 	if name, _ := d["name"].(string); fname != name+".json" {
@@ -145,13 +143,24 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 	return errs
 }
 
+// stageContract is the contract a stage's outcomes come from: an execute stage's agent result schema, a deliver
+// stage's delivery.v1.
+func stageContract(s map[string]any) string {
+	if s["kind"] == "deliver" {
+		return "faro/delivery.v1"
+	}
+	agent, _ := s["agent"].(map[string]any)
+	id, _ := agent["result_schema"].(string)
+	return id
+}
+
 // stageOutcomes maps each output contract the stages name to its routing keys: Faro's delivery.v1 from contracts/,
 // an execute stage's result schema from config/work-types/schemas/<id minus faro/>.json. A contract with no such
 // file maps to nil.
 func stageOutcomes(stages map[string]map[string]any) map[string][]string {
 	out := map[string][]string{}
 	for _, s := range stages {
-		id, _ := s["output_contract"].(string)
+		id := stageContract(s)
 		name, ok := strings.CutPrefix(id, "faro/")
 		if !ok {
 			continue
@@ -178,11 +187,11 @@ func stageOutcomes(stages map[string]map[string]any) map[string][]string {
 }
 
 // TestWorkTypeGraphRules: every declaration's stage graph is sound (one target per edge, every producible outcome
-// routed, contracts and params allowed for the stage kind, agent stages with role and permissions, every stage
-// reachable, terminal outcomes = reachable ends, aliases allowed by the workspace, file name = name), and alias names
+// routed, each stage holding exactly its kind's sub-object, workspace slots matching intake.repos, every stage
+// reachable, terminal outcomes = reachable ends, aliases naming counts intake takes, file name = name), and alias names
 // are unique across declarations.
 func TestWorkTypeGraphRules(t *testing.T) {
-	wt := object(loadSchemas(t)["work-type.v1.json"])
+	wt := object(loadSchemas(t)["work-type.v2.json"])
 	aliasOwner := map[string]string{}
 	for _, name := range workTypeFiles(t) {
 		d := object(mustReadJSONFile(t, filepath.Join(workTypesDir, name)))
@@ -206,7 +215,7 @@ func TestWorkTypeGraphRules(t *testing.T) {
 // TestWorkTypeGraphRulesBite feeds the rules broken copies of the research declaration, so the port above cannot
 // pass vacuously.
 func TestWorkTypeGraphRulesBite(t *testing.T) {
-	wt := object(loadSchemas(t)["work-type.v1.json"])
+	wt := object(loadSchemas(t)["work-type.v2.json"])
 	good := object(mustReadJSONFile(t, filepath.Join(workTypesDir, "research.json")))
 	if errs := workTypeErrors(wt, good, "research.json"); len(errs) > 0 {
 		t.Fatalf("research.json fails the rules: %v", errs)
