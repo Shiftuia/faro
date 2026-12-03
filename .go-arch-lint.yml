@@ -49,6 +49,8 @@ components:
     in: api
   dispatch:
     in: dispatch
+  maintenance:
+    in: maintenance
   worker:
     in: worker
   workerDelivertest:
@@ -150,6 +152,16 @@ deps:
       - contractDecode
       - notify
       - store
+  # The Runner adapter of GC and backups: it returns dispatch.MaintenanceFailure
+  # (the same shape adapterDiscord returns notify.Failure) so dispatch can map
+  # its own failures to the command.finished error.
+  maintenance:
+    mayDependOn:
+      - contract
+      - dispatch
+      - store
+    canUse:
+      - sqlite
   adapterDiscord:
     mayDependOn:
       - contract
@@ -239,6 +251,7 @@ deps:
       - coreTask
       - dispatch
       - engine
+      - maintenance
       - roles
       - store
       - ui

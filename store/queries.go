@@ -317,6 +317,34 @@ func (q *Queries) LastSentNotificationAt(ctx context.Context) ([]sqlcgen.LastSen
 	return q.gen.LastSentNotificationAt(ctx)
 }
 
+// DueMaintenance returns the pending run_maintenance rows due at or before now, in seq order.
+func (q *Queries) DueMaintenance(ctx context.Context, now string) ([]sqlcgen.DueMaintenanceRow, error) {
+	ts, err := CanonicalTS(now)
+	if err != nil {
+		return nil, err
+	}
+	return q.gen.DueMaintenance(ctx, ts)
+}
+
+// MaintenanceCommand returns one run_maintenance command with its closing payload, if any.
+func (q *Queries) MaintenanceCommand(ctx context.Context, id string) (sqlcgen.MaintenanceCommandRow, error) {
+	return q.gen.MaintenanceCommand(ctx, id)
+}
+
+// EventCountUpTo returns the live event count up to a backup copy's own maximum seq.
+func (q *Queries) EventCountUpTo(ctx context.Context, maxSeq int64) (int64, error) {
+	return q.gen.EventCountUpTo(ctx, maxSeq)
+}
+
+// TerminalRunsEndedBefore returns terminal runs that ended before the given time.
+func (q *Queries) TerminalRunsEndedBefore(ctx context.Context, before string) ([]sqlcgen.TerminalRunsEndedBeforeRow, error) {
+	ts, err := CanonicalTS(before)
+	if err != nil {
+		return nil, err
+	}
+	return q.gen.TerminalRunsEndedBefore(ctx, ts)
+}
+
 // NotificationGate returns the gate and task facts a gate_opened notification renders.
 func (q *Queries) NotificationGate(ctx context.Context, eventID string) (sqlcgen.NotificationGateRow, error) {
 	return q.gen.NotificationGate(ctx, eventID)

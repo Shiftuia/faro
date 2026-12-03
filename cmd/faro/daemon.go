@@ -15,6 +15,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/dispatch"
 	"github.com/Shiftuia/faro/engine"
+	"github.com/Shiftuia/faro/maintenance"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -69,7 +70,7 @@ func runDaemon(
 	}
 	capacity := &port{broker.Local(cfg.Broker)}
 	writer := engine.NewWithBroker(db, cfg, skillsCommit, deps.Now, nil, capacity)
-	loops := []loop{writer.Run}
+	loops := []loop{writer.Run, dispatch.NewMaintenance(db, writer, maintenance.New(db, cfg, deps.Now), deps.Now).Serve}
 	if notifier != nil {
 		loops = append(loops, dispatch.NewNotifications(db, writer, notifier, cfg, deps.Now).Serve)
 	}
@@ -150,7 +151,8 @@ func runAPI(
 	if err := writer.Startup(ctx); err != nil {
 		return err
 	}
-	loops := make([]loop, 0, len(open)+1)
+	loops := make([]loop, 0, len(open)+2)
+	loops = append(loops, dispatch.NewMaintenance(db, writer, maintenance.New(db, cfg, now), now).Serve)
 	if notifier != nil {
 		loops = append(loops, dispatch.NewNotifications(db, writer, notifier, cfg, now).Serve)
 	}

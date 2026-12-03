@@ -47,6 +47,8 @@ func commandTable() []command {
 		{name: "events", args: "[--since N] [--task ID] [--limit N]"},
 		{name: "insights", args: "cost|time|failure_rate --from T --to T"},
 		{name: "health"},
+		{name: "maintenance gc", args: "[--wait-s N]", local: true},
+		{name: "maintenance backup", args: "[--wait-s N]", local: true},
 	}
 }
 

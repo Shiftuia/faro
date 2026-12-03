@@ -166,6 +166,17 @@ func (q *Queries) GateTaskID(ctx context.Context, id string) (string, error) {
 	return q.gen.GateTaskID(ctx, id)
 }
 
+// LatestConfigAppliedEventID returns the id of the config.applied in force.
+func (q *Queries) LatestConfigAppliedEventID(ctx context.Context) (string, error) {
+	return q.gen.LatestConfigAppliedEventID(ctx)
+}
+
+// OpenOperatorMaintenanceCommand returns the oldest open run_maintenance row
+// an operator queued of kind.
+func (q *Queries) OpenOperatorMaintenanceCommand(ctx context.Context, kind string) (sqlcgen.OpenOperatorMaintenanceCommandRow, error) {
+	return q.gen.OpenOperatorMaintenanceCommand(ctx, kind)
+}
+
 // InsertCommand appends a pending outbox row.
 func (q *Queries) InsertCommand(ctx context.Context, arg InsertCommandParams) error {
 	if err := canonical(&arg.CreatedAt); err != nil {

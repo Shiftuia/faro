@@ -46,20 +46,22 @@ var staticDecoders = map[string]boundedDecoder{
 	"faro/task-spec.v1":       makeBoundedDecoder[contract.TaskSpec]("faro/task-spec.v1"),
 	"faro/work-type.v1":       makeBoundedDecoder[contract.WorkType]("faro/work-type.v1"),
 
-	// api-read.v1 $defs (6)
-	"faro/api-read.v1#/$defs/events_page": makeBoundedDecoder[contract.EventsPage]("faro/api-read.v1#/$defs/events_page"),
-	"faro/api-read.v1#/$defs/health":      makeBoundedDecoder[contract.Health]("faro/api-read.v1#/$defs/health"),
-	"faro/api-read.v1#/$defs/insight":     makeBoundedDecoder[contract.Insight]("faro/api-read.v1#/$defs/insight"),
-	"faro/api-read.v1#/$defs/queue":       makeBoundedDecoder[contract.Queue]("faro/api-read.v1#/$defs/queue"),
-	"faro/api-read.v1#/$defs/task_detail": makeBoundedDecoder[contract.TaskDetail]("faro/api-read.v1#/$defs/task_detail"),
-	"faro/api-read.v1#/$defs/task_list":   makeBoundedDecoder[contract.TaskList]("faro/api-read.v1#/$defs/task_list"),
+	// api-read.v1 $defs (7)
+	"faro/api-read.v1#/$defs/events_page":         makeBoundedDecoder[contract.EventsPage]("faro/api-read.v1#/$defs/events_page"),
+	"faro/api-read.v1#/$defs/health":              makeBoundedDecoder[contract.Health]("faro/api-read.v1#/$defs/health"),
+	"faro/api-read.v1#/$defs/insight":             makeBoundedDecoder[contract.Insight]("faro/api-read.v1#/$defs/insight"),
+	"faro/api-read.v1#/$defs/maintenance_command": makeBoundedDecoder[contract.MaintenanceCommand]("faro/api-read.v1#/$defs/maintenance_command"),
+	"faro/api-read.v1#/$defs/queue":               makeBoundedDecoder[contract.Queue]("faro/api-read.v1#/$defs/queue"),
+	"faro/api-read.v1#/$defs/task_detail":         makeBoundedDecoder[contract.TaskDetail]("faro/api-read.v1#/$defs/task_detail"),
+	"faro/api-read.v1#/$defs/task_list":           makeBoundedDecoder[contract.TaskList]("faro/api-read.v1#/$defs/task_list"),
 
-	// api-write.v1 $defs (5)
-	"faro/api-write.v1#/$defs/accepted":        makeBoundedDecoder[contract.Accepted]("faro/api-write.v1#/$defs/accepted"),
-	"faro/api-write.v1#/$defs/cancel_request":  makeBoundedDecoder[contract.CancelRequest]("faro/api-write.v1#/$defs/cancel_request"),
-	"faro/api-write.v1#/$defs/error":           makeBoundedDecoder[contract.Error]("faro/api-write.v1#/$defs/error"),
-	"faro/api-write.v1#/$defs/intake_response": makeBoundedDecoder[contract.IntakeResponse]("faro/api-write.v1#/$defs/intake_response"),
-	"faro/api-write.v1#/$defs/switch_request":  makeBoundedDecoder[contract.SwitchRequest]("faro/api-write.v1#/$defs/switch_request"),
+	// api-write.v1 $defs (6)
+	"faro/api-write.v1#/$defs/accepted":            makeBoundedDecoder[contract.Accepted]("faro/api-write.v1#/$defs/accepted"),
+	"faro/api-write.v1#/$defs/cancel_request":      makeBoundedDecoder[contract.CancelRequest]("faro/api-write.v1#/$defs/cancel_request"),
+	"faro/api-write.v1#/$defs/error":               makeBoundedDecoder[contract.Error]("faro/api-write.v1#/$defs/error"),
+	"faro/api-write.v1#/$defs/intake_response":     makeBoundedDecoder[contract.IntakeResponse]("faro/api-write.v1#/$defs/intake_response"),
+	"faro/api-write.v1#/$defs/maintenance_request": makeBoundedDecoder[contract.MaintenanceRequest]("faro/api-write.v1#/$defs/maintenance_request"),
+	"faro/api-write.v1#/$defs/switch_request":      makeBoundedDecoder[contract.SwitchRequest]("faro/api-write.v1#/$defs/switch_request"),
 
 	// gate.v1 $defs (1)
 	"faro/gate.v1#/$defs/answer_request": makeBoundedDecoder[contract.AnswerRequest]("faro/gate.v1#/$defs/answer_request"),
@@ -127,13 +129,14 @@ const MaxReadAnswerBytes = 64 << 20
 
 // readAnswers are the schemas a /v1 read answers with.
 var readAnswers = map[string]bool{
-	"faro/api-read.v1#/$defs/events_page": true,
-	"faro/api-read.v1#/$defs/health":      true,
-	"faro/api-read.v1#/$defs/insight":     true,
-	"faro/api-read.v1#/$defs/queue":       true,
-	"faro/api-read.v1#/$defs/task_detail": true,
-	"faro/api-read.v1#/$defs/task_list":   true,
-	"faro/stage-run.v1":                   true,
+	"faro/api-read.v1#/$defs/events_page":         true,
+	"faro/api-read.v1#/$defs/health":              true,
+	"faro/api-read.v1#/$defs/insight":             true,
+	"faro/api-read.v1#/$defs/maintenance_command": true,
+	"faro/api-read.v1#/$defs/queue":               true,
+	"faro/api-read.v1#/$defs/task_detail":         true,
+	"faro/api-read.v1#/$defs/task_list":           true,
+	"faro/stage-run.v1":                           true,
 }
 
 // DecodeReadAnswer strictly decodes the answer of a /v1 read, of at most

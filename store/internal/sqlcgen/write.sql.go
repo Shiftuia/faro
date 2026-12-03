@@ -155,6 +155,19 @@ func (q *Queries) EndedJobRuns(ctx context.Context) ([]string, error) {
 	return items, nil
 }
 
+const eventCountUpTo = `-- name: EventCountUpTo :one
+SELECT count(*) FROM events WHERE seq <= ?1
+`
+
+// The live event count up to a backup copy's own maximum seq: its restore
+// check, since a write mid-copy would otherwise go unnoticed.
+func (q *Queries) EventCountUpTo(ctx context.Context, maxSeq int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, eventCountUpTo, maxSeq)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const eventPayload = `-- name: EventPayload :one
 SELECT payload_json FROM events WHERE id = ?1
 `
@@ -624,6 +637,19 @@ func (q *Queries) LatestConfigApplied(ctx context.Context) (string, error) {
 	return payload_json, err
 }
 
+const latestConfigAppliedEventID = `-- name: LatestConfigAppliedEventID :one
+SELECT id FROM events WHERE kind = 'config.applied' ORDER BY seq DESC LIMIT 1
+`
+
+// The config.applied in force: a maintenance trigger's caused_by_event, since
+// no event records the trigger itself.
+func (q *Queries) LatestConfigAppliedEventID(ctx context.Context) (string, error) {
+	row := q.db.QueryRowContext(ctx, latestConfigAppliedEventID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const observedBrokerRefs = `-- name: ObservedBrokerRefs :many
 SELECT CAST(json_extract(e.payload_json, '$.generation') AS INTEGER) AS generation,
        CAST(json_extract(e.payload_json, '$.capacity.version') AS INTEGER) AS version,
@@ -664,6 +690,31 @@ func (q *Queries) ObservedBrokerRefs(ctx context.Context, stageRunID sql.NullStr
 		return nil, err
 	}
 	return items, nil
+}
+
+const openOperatorMaintenanceCommand = `-- name: OpenOperatorMaintenanceCommand :one
+SELECT id, state, created_at FROM outbox
+WHERE kind = 'run_maintenance' AND state IN ('pending', 'dispatched') -- enum: local
+  AND json_extract(payload_json, '$.kind') = ?1
+  AND json_extract(payload_json, '$.trigger') = 'operator'
+ORDER BY seq LIMIT 1
+`
+
+type OpenOperatorMaintenanceCommandRow struct {
+	ID        string
+	State     string
+	CreatedAt string
+}
+
+// The oldest open (pending or dispatched) run_maintenance row an operator
+// queued of kind: a trigger reuses it instead of queuing another while it
+// stays open. A row an older binary's scheduler left (trigger schedule) is
+// never returned.
+func (q *Queries) OpenOperatorMaintenanceCommand(ctx context.Context, kind string) (OpenOperatorMaintenanceCommandRow, error) {
+	row := q.db.QueryRowContext(ctx, openOperatorMaintenanceCommand, kind)
+	var i OpenOperatorMaintenanceCommandRow
+	err := row.Scan(&i.ID, &i.State, &i.CreatedAt)
+	return i, err
 }
 
 const rebindBrokerInstance = `-- name: RebindBrokerInstance :execrows
@@ -805,6 +856,52 @@ func (q *Queries) TaskExists(ctx context.Context, id string) (bool, error) {
 	var found bool
 	err := row.Scan(&found)
 	return found, err
+}
+
+const terminalRunsEndedBefore = `-- name: TerminalRunsEndedBefore :many
+SELECT id, run_dir, workspace_path, temp_dir, ended_at FROM stage_runs
+WHERE state IN ('succeeded', 'failed', 'stopped') -- enum: common.v1.json#/$defs/terminal_stage_run_state
+  AND ended_at IS NOT NULL AND ended_at < CAST(?1 AS TEXT)
+ORDER BY created_seq
+`
+
+type TerminalRunsEndedBeforeRow struct {
+	ID            string
+	RunDir        sql.NullString
+	WorkspacePath sql.NullString
+	TempDir       sql.NullString
+	EndedAt       sql.NullString
+}
+
+// Terminal runs old enough for GC to look at; their own ended_at decides, per
+// retention, whether their raw CLI logs, workspace and temp dir go.
+func (q *Queries) TerminalRunsEndedBefore(ctx context.Context, before string) ([]TerminalRunsEndedBeforeRow, error) {
+	rows, err := q.db.QueryContext(ctx, terminalRunsEndedBefore, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TerminalRunsEndedBeforeRow{}
+	for rows.Next() {
+		var i TerminalRunsEndedBeforeRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunDir,
+			&i.WorkspacePath,
+			&i.TempDir,
+			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateGate = `-- name: UpdateGate :execrows

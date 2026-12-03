@@ -18,6 +18,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
@@ -67,6 +68,9 @@ func usageErr(format string, args ...any) error { return errUsage{fmt.Sprintf(fo
 // server's document was printed, 1 for a server or transport failure, 2 for a
 // usage error, which sends nothing.
 func Run(ctx context.Context, args []string, env Env) int {
+	if len(args) > 0 && args[0] == "maintenance" {
+		return runMaintenance(ctx, args[1:], env)
+	}
 	req, err := parse(args)
 	if err != nil {
 		var u errUsage
@@ -90,12 +94,21 @@ func Run(ctx context.Context, args []string, env Env) int {
 }
 
 const (
-	schemaError    = "faro/api-write.v1#/$defs/error"
-	schemaIntake   = "faro/api-write.v1#/$defs/intake_response"
-	schemaAccepted = "faro/api-write.v1#/$defs/accepted"
-	schemaGate     = "faro.gate-answer.v1"
-	readSchema     = "faro/api-read.v1#/$defs/"
+	schemaError       = "faro/api-write.v1#/$defs/error"
+	schemaIntake      = "faro/api-write.v1#/$defs/intake_response"
+	schemaAccepted    = "faro/api-write.v1#/$defs/accepted"
+	schemaGate        = "faro.gate-answer.v1"
+	readSchema        = "faro/api-read.v1#/$defs/"
+	schemaMaintenance = readSchema + "maintenance_command"
 )
+
+// defaultMaintenanceWaitS is --wait-s's default: the longest a timer unit
+// should ever wait for one backup or GC.
+const defaultMaintenanceWaitS = 3600
+
+// maintenancePollInterval bounds how late the CLI sees a command that
+// finished while it waited.
+const maintenancePollInterval = time.Second
 
 func parse(args []string) (request, error) {
 	if len(args) == 0 {
@@ -465,6 +478,111 @@ func readSpecFile(path string) ([]byte, error) {
 		return nil, fmt.Errorf("%s exceeds the message budget", path)
 	}
 	return spec, nil
+}
+
+// runMaintenance posts the operator's trigger over the Unix socket, then
+// polls the command it names about once a second until it ends or N seconds
+// pass, printing the final document and exiting 0 only when it is done.
+func runMaintenance(ctx context.Context, args []string, env Env) int {
+	kind, waitS, err := parseMaintenance(args)
+	if err != nil {
+		var u errUsage
+		if errors.As(err, &u) {
+			_, _ = fmt.Fprintf(env.Stderr, "faro: %s\n%s", u.msg, env.Usage)
+			return statusUsage
+		}
+		_, _ = fmt.Fprintf(env.Stderr, "faro: %v\n", err)
+		return statusFailure
+	}
+	body := []byte(`{"schema":"faro.api.v1.maintenance_request","kind":"` + kind + `"}`)
+	raw, err := fetch(ctx, request{path: "/v1/maintenance", schema: schemaMaintenance, post: true, body: body}, env)
+	if err != nil {
+		_, _ = fmt.Fprintf(env.Stderr, "faro: %v\n", err)
+		return statusFailure
+	}
+	doc, err := decodeMaintenanceCommand(raw)
+	if err != nil {
+		_, _ = fmt.Fprintf(env.Stderr, "faro: %v\n", err)
+		return statusFailure
+	}
+	deadline := time.Now().Add(time.Duration(waitS) * time.Second)
+	ticker := time.NewTicker(maintenancePollInterval)
+	defer ticker.Stop()
+	for maintenanceOpen(doc.State) {
+		if !time.Now().Before(deadline) {
+			_, _ = fmt.Fprintf(env.Stderr, "faro: maintenance %s did not finish within %ds: %s is %s\n",
+				kind, waitS, doc.CommandID, doc.State)
+			return statusFailure
+		}
+		select {
+		case <-ctx.Done():
+			_, _ = fmt.Fprintf(env.Stderr, "faro: %v\n", ctx.Err())
+			return statusFailure
+		case <-ticker.C:
+		}
+		path := "/v1/maintenance/" + url.PathEscape(string(doc.CommandID))
+		if raw, err = fetch(ctx, request{path: path, schema: schemaMaintenance}, env); err != nil {
+			_, _ = fmt.Fprintf(env.Stderr, "faro: %v\n", err)
+			return statusFailure
+		}
+		if doc, err = decodeMaintenanceCommand(raw); err != nil {
+			_, _ = fmt.Fprintf(env.Stderr, "faro: %v\n", err)
+			return statusFailure
+		}
+	}
+	if _, err := env.Stdout.Write(raw); err != nil {
+		_, _ = fmt.Fprintf(env.Stderr, "faro: write output: %v\n", err)
+		return statusFailure
+	}
+	if doc.State == contract.MaintenanceCommandStateDone {
+		return statusOK
+	}
+	var code, detail string
+	if doc.Finished != nil && doc.Finished.Error != nil {
+		code = string(doc.Finished.Error.Code)
+		if doc.Finished.Error.Detail != nil {
+			detail = string(*doc.Finished.Error.Detail)
+		}
+	}
+	_, _ = fmt.Fprintf(env.Stderr, "faro: maintenance %s failed: %s: %s\n", kind, code, detail)
+	return statusFailure
+}
+
+// parseMaintenance reads the kind and the --wait-s flag of one maintenance
+// command line: gc or backup, and a positive integer wait, 3600 by default.
+func parseMaintenance(args []string) (kind string, waitS int, err error) {
+	if len(args) == 0 || (args[0] != "gc" && args[0] != "backup") {
+		return "", 0, usageErr("maintenance takes the subcommand gc or backup")
+	}
+	kind = args[0]
+	flags, err := parseFlags(args[1:], "wait-s")
+	if err != nil {
+		return "", 0, err
+	}
+	waitS = defaultMaintenanceWaitS
+	if value, ok := flags["wait-s"]; ok {
+		n, convErr := strconv.ParseUint(value, 10, 31)
+		if convErr != nil || n == 0 {
+			return "", 0, usageErr("--wait-s is a positive integer")
+		}
+		waitS = int(n)
+	}
+	return kind, waitS, nil
+}
+
+// maintenanceOpen reports a command still pending or dispatched.
+func maintenanceOpen(s contract.MaintenanceCommandState) bool {
+	return s == contract.MaintenanceCommandStatePending || s == contract.MaintenanceCommandStateDispatched
+}
+
+// decodeMaintenanceCommand reads the fields the wait loop needs from a
+// maintenance_command document fetch already validated against its schema.
+func decodeMaintenanceCommand(raw []byte) (contract.MaintenanceCommand, error) {
+	var doc contract.MaintenanceCommand
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return contract.MaintenanceCommand{}, fmt.Errorf("decode maintenance command: %w", err)
+	}
+	return doc, nil
 }
 
 func serverError(status int, body []byte) error {

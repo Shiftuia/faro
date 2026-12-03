@@ -1445,7 +1445,7 @@
             }
           }
         ],
-        "description": "Result of run_maintenance or send_notification. core/ops then emits the next run_maintenance of that kind with not_before = ts + interval."
+        "description": "Result of run_maintenance or send_notification. It closes the command; core/ops queues the retry of a failed send and no successor of a maintenance."
       },
       "config_applied": {
         "type": "object",

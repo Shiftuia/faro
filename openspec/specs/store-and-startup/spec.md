@@ -78,10 +78,10 @@ Startup SHALL refuse, naming every conflict: another schema; a non-terminal task
 - **WHEN** an unknown kind; invalid UTF-8 in a result; a maintenance success for another kind
 - **THEN** one `event.rejected {rejected_kind, schema_invalid}`, no outbox row; `invalid_output`, the text never stored; refused
 
-### Requirement: Maintenance only from an operator timer (FR-82)
-Online backup and GC SHALL run only on an operator-owned timer outside Faro, backup daily and before each migration with a restore check of integrity and event count; Faro SHALL create no `run_maintenance` command itself.
+### Requirement: Maintenance from the operator's timer (FR-82)
+Backup and GC SHALL run only from `faro maintenance backup|gc` on an operator's timer, waiting for its kind's one open command, exiting 1 on error; a backup SHALL pass a restore check (integrity, event count) and keep `backup_keep` copies; Faro SHALL queue no `run_maintenance`.
 
-#### Scenario: No in-engine schedule (step4: TestNoMaintenanceWithoutAnOperator; step12: TestHealthMaintenanceTimes)
-- **WHEN** a maintenance command of any trigger, including one an older binary scheduled, finishes
-- **THEN** no successor is created; health shows the last GC and backup
-- **AND** residual: no backup runs until the external timer exists
+#### Scenario: Trigger (step4: TestNoMaintenanceWithoutAnOperator; step12: TestHealthMaintenanceTimes, TestTriggerReusesTheOpenCommand, TestTriggerNeedsControl; daemon: TestBackupFromTheCLI, TestFailedBackupFailsTheCLI)
+- **WHEN** a kind is triggered while open, then after; by a read-only client; with a bad backup dir; any maintenance ends
+- **THEN** the open one, then a new one; `forbidden`; exit 1, `unavailable`; no successor; health shows it
+- **AND** residual: a trigger has no event

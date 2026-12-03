@@ -1108,8 +1108,8 @@ type EventPayloadBrokerEventImported struct {
 	Event BrokerEventRef `json:"event"`
 }
 
-// Result of run_maintenance or send_notification. core/ops then emits the next
-// run_maintenance of that kind with not_before = ts + interval.
+// Result of run_maintenance or send_notification. It closes the command;
+// core/ops queues the retry of a failed send and no successor of a maintenance.
 type EventPayloadCommandFinished struct {
 	// CommandID corresponds to the JSON schema field "command_id".
 	CommandID UUID `json:"command_id"`
@@ -2167,10 +2167,54 @@ const LimitWindowStatusAllowed LimitWindowStatus = "allowed"
 const LimitWindowStatusAllowedWarning LimitWindowStatus = "allowed_warning"
 const LimitWindowStatusRejected LimitWindowStatus = "rejected"
 
+// One run_maintenance command: GET /v1/maintenance/{id}, and the answer of POST
+// /v1/maintenance (201 when the request queued it, 200 when it is the open one of
+// that kind an operator queued earlier).
+type MaintenanceCommand struct {
+	// CommandID corresponds to the JSON schema field "command_id".
+	CommandID UUID `json:"command_id"`
+
+	// CreatedAt corresponds to the JSON schema field "created_at".
+	CreatedAt Timestamp `json:"created_at"`
+
+	// The payload of the command.finished that closed the command; null while it is
+	// open.
+	Finished *EventPayloadCommandFinished `json:"finished"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind MaintenanceKind `json:"kind"`
+
+	// Schema corresponds to the JSON schema field "schema".
+	Schema string `json:"schema"`
+
+	// The state of the command's outbox row; done and failed carry the
+	// command.finished that closed it.
+	State MaintenanceCommandState `json:"state"`
+}
+
+type MaintenanceCommandState string
+
+const MaintenanceCommandStateCancelled MaintenanceCommandState = "cancelled"
+const MaintenanceCommandStateDispatched MaintenanceCommandState = "dispatched"
+const MaintenanceCommandStateDone MaintenanceCommandState = "done"
+const MaintenanceCommandStateFailed MaintenanceCommandState = "failed"
+const MaintenanceCommandStatePending MaintenanceCommandState = "pending"
+
 type MaintenanceKind string
 
 const MaintenanceKindBackup MaintenanceKind = "backup"
 const MaintenanceKindGC MaintenanceKind = "gc"
+
+// POST /v1/maintenance, the operator's trigger (needs control). It carries no
+// idempotency key: while a command of that kind an operator queued is open, the
+// request returns it instead of queueing another.
+type MaintenanceRequest struct {
+	// Kind corresponds to the JSON schema field "kind".
+	Kind MaintenanceKind `json:"kind"`
+
+	// Schema corresponds to the JSON schema field "schema".
+	Schema string `json:"schema"`
+}
 
 type MaintenanceResult struct {
 	Backup *MaintenanceResultBackup `json:"backup"`

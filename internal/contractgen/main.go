@@ -650,6 +650,8 @@ func stageSchema(name string, orig map[string]any) map[string]any {
 		}
 		rewriteLocalRefs(doc, map[string]string{
 			"#/$defs/task": "#/$defs/task_record",
+			// event.v1's payload defs are flattened above.
+			"event.v1.json#/$defs/payload/command_finished": "event.v1.json#/$defs/event_payload_command_finished",
 		})
 	case "work-type.v1.json":
 		defs := doc["$defs"].(map[string]any)

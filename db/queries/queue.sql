@@ -171,3 +171,11 @@ SELECT CAST(json_extract(o.payload_json, '$.template') AS TEXT) AS template, CAS
 FROM outbox o JOIN events e ON e.id = o.result_event_id
 WHERE o.kind = 'send_notification' AND o.state = 'done'
 GROUP BY json_extract(o.payload_json, '$.template');
+
+-- name: DueMaintenance :many
+-- The pending run_maintenance rows in seq order, operator-triggered or left by
+-- an older binary's scheduler: both run just the same.
+SELECT seq, id, attempts, payload_json FROM outbox
+WHERE kind = 'run_maintenance' AND state = 'pending'
+  AND (not_before IS NULL OR not_before <= CAST(sqlc.arg(now) AS TEXT))
+ORDER BY seq;

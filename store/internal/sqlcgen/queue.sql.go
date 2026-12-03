@@ -280,6 +280,50 @@ func (q *Queries) DispatchableCommands(ctx context.Context, arg DispatchableComm
 	return items, nil
 }
 
+const dueMaintenance = `-- name: DueMaintenance :many
+SELECT seq, id, attempts, payload_json FROM outbox
+WHERE kind = 'run_maintenance' AND state = 'pending'
+  AND (not_before IS NULL OR not_before <= CAST(?1 AS TEXT))
+ORDER BY seq
+`
+
+type DueMaintenanceRow struct {
+	Seq         int64
+	ID          string
+	Attempts    int64
+	PayloadJson string
+}
+
+// The pending run_maintenance rows in seq order, operator-triggered or left by
+// an older binary's scheduler: both run just the same.
+func (q *Queries) DueMaintenance(ctx context.Context, now string) ([]DueMaintenanceRow, error) {
+	rows, err := q.db.QueryContext(ctx, dueMaintenance, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DueMaintenanceRow{}
+	for rows.Next() {
+		var i DueMaintenanceRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.ID,
+			&i.Attempts,
+			&i.PayloadJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const dueNotifications = `-- name: DueNotifications :many
 SELECT seq, id, task_id, attempts, payload_json FROM outbox
 WHERE kind = 'send_notification' AND state = 'pending'

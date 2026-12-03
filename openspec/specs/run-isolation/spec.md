@@ -47,11 +47,11 @@ Every agent run and its repair SHALL use one fresh rootless Podman container ins
 
 #### Scenario: Mount allowlist (step10: TestContainerLaunchAndRepair)
 - **WHEN** a run's container starts
-- **THEN** it mounts only the checkout (per stage permission), `<run dir>/cli` read-write with `skills` read-only, and `<run dir>/model.sock`; `job.json`, `result.json`, `exit.json` and `exec.json` stay with the supervisor and travel over the `podman exec` streams
+- **THEN** it mounts only the checkout (per stage permission), `<run dir>/cli` read-write with `skills` read-only, and `<run dir>/model.sock`; `job.json`, `result.json`, `exit.json` and `exec.json` go only over `podman exec`
 
 #### Scenario: Isolation (step10: TestContainerRefusesUnverifiedIsolation, TestModelProxyAllowlist)
 - **WHEN** isolation cannot be verified; a turn reaches another host; Faro restarts with leftover containers
-- **THEN** launch fails; refused; only this deployment's containers of quiet runs are removed
+- **THEN** launch fails; refused; only this deployment's quiet runs' containers go
 
 ### Requirement: A private CLI directory per run
 Each run SHALL get `<run dir>/cli` (`0700`) as the CLI's config directory, each selected skill installed read-only from the pinned commit's `skills.yaml` into `cli/skills/<skill id>`; no account home SHALL be mounted and nothing installed into the checkout.
@@ -68,11 +68,15 @@ Read-only stages SHALL mount their checkouts read-only, live checkouts SHALL sta
 - **THEN** `failed(permission_violation)` and a `failure` gate
 
 ### Requirement: Retention and GC (FR-83, NFR-22)
-Events, runs, invocations and manifests SHALL be kept; on the operator's external schedule GC SHALL remove raw CLI logs after `cli_log_retention_days` (≥ 30), run dirs and workspaces after retention unless capacity is open or unanswered, dirs whose `.faro-owner` names a terminal run, and `deliveries/<hex>` once its task ends.
+Events, runs, invocations and manifests SHALL be kept; GC SHALL remove raw CLI logs of runs ended over `cli_log_retention_days` (≥ 30) ago, and dirs whose `.faro-owner` names a run ended over `workspace_retention_days` ago.
 
 #### Scenario: Startup sweeps (step10: TestStartupSweepsOnlyInspectedOwnedContainers, TestStartupRefusesUnverifiedContainerOwnership)
 - **WHEN** startup finds containers it cannot prove its own
 - **THEN** it removes none of them
+
+#### Scenario: GC (daemon: TestGCFromTheCLI)
+- **WHEN** runs ended inside and past each retention; another run's temp dir
+- **THEN** only expired logs and owned dirs go
 
 ### Requirement: Faro-owned roots and private records (NFR-14, NFR-21)
 Faro SHALL delete only inside its own roots, never paths read from tool output, and never mount or write a host CLI account home; transcripts and raw CLI logs SHALL be `0600` in `0700` directories and never served by the API, UI or notifications.
@@ -82,9 +86,9 @@ Faro SHALL delete only inside its own roots, never paths read from tool output, 
 - **THEN** only owned paths go; nothing outside is written; the transcript is a path only
 
 ### Requirement: The model proxy lives with its run
-The payload SHALL serve its run's model proxy on `<run dir>/model.sock` (`0600`, bound fresh whatever the run dir's path length) from before the container is created until it is closed, so no turn's model path depends on `faro serve`, which SHALL serve no model proxy.
+The payload SHALL serve its run's model proxy on `<run dir>/model.sock` (`0600`, bound fresh whatever the run dir's path length) from before the container exists until it closes, so no turn's model path depends on `faro serve`, which SHALL serve none.
 
 #### Scenario: X-49 proxy without a daemon (step10: TestRunModelProxyServesTheTurnWithoutDaemon; daemon: TestServeHostresOverUnix)
-- **WHEN** a turn runs with no daemon, its socket path longer than a Unix socket address holds, and asks for the model host and another host; the run's container closes; `faro serve` starts
-- **THEN** the run's socket tunnels only the allowlisted host; the socket is gone; no model proxy socket is bound
-- **AND** residual: the container's bridge dials the socket's host path, which must fit a socket address (85 bytes on the host)
+- **WHEN** a turn runs with no daemon and a socket path too long for an address, asking for the model host and another; its container closes; `faro serve` starts
+- **THEN** only the allowlisted host is tunnelled; the socket is gone; `faro serve` binds none
+- **AND** residual: the container's bridge dials the host path, which must fit an address (85 bytes on the host)

@@ -1264,6 +1264,29 @@
         }
       },
       "description": "red: DB check failed, the broker unreachable past its alert delay, or an incompatible broker; yellow: any open alert (stateful conditions only)."
+    },
+    "maintenance_command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "command_id", "kind", "state", "created_at", "finished"],
+      "properties": {
+        "schema": {"const": "faro.api.v1.maintenance_command"},
+        "command_id": {"$ref": "common.v1.json#/$defs/uuid"},
+        "kind": {"$ref": "common.v1.json#/$defs/maintenance_kind"},
+        "state": {
+          "enum": ["pending", "dispatched", "done", "failed", "cancelled"],
+          "description": "The state of the command's outbox row; done and failed carry the command.finished that closed it."
+        },
+        "created_at": {"$ref": "common.v1.json#/$defs/timestamp"},
+        "finished": {
+          "anyOf": [
+            {"$ref": "event.v1.json#/$defs/payload/command_finished"},
+            {"type": "null"}
+          ],
+          "description": "The payload of the command.finished that closed the command; null while it is open."
+        }
+      },
+      "description": "One run_maintenance command: GET /v1/maintenance/{id}, and the answer of POST /v1/maintenance (201 when the request queued it, 200 when it is the open one of that kind an operator queued earlier)."
     }
   }
 }

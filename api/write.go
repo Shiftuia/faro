@@ -37,6 +37,7 @@ func NewWriteHandler(e *engine.Engine, cfg contract.Config) http.Handler {
 		{"POST /v1/tasks/{id}/cancel", contract.ConfigClientsElemMayElemControl, cancelTask(e)},
 		{"POST /v1/gates/{id}/answer", contract.ConfigClientsElemMayElemAnswerGates, answerGate(e)},
 		{"POST /v1/switches", contract.ConfigClientsElemMayElemControl, setSwitch(e)},
+		{"POST /v1/maintenance", contract.ConfigClientsElemMayElemControl, requestMaintenance(e)},
 	}
 	mux := http.NewServeMux()
 	for _, route := range routes {
@@ -117,6 +118,24 @@ func setSwitch(e *engine.Engine) write {
 		}
 		reply, err := e.SetSwitch(ctx, actor, req)
 		return http.StatusOK, reply, err
+	}
+}
+
+func requestMaintenance(e *engine.Engine) write {
+	return func(ctx context.Context, actor contract.Actor, _ contract.UUID, body []byte) (int, any, error) {
+		req, err := request[contract.MaintenanceRequest]("faro/api-write.v1#/$defs/maintenance_request", body)
+		if err != nil {
+			return 0, nil, err
+		}
+		doc, reused, err := e.RequestMaintenance(ctx, actor, req.Kind)
+		if err != nil {
+			return 0, nil, err
+		}
+		status := http.StatusCreated
+		if reused {
+			status = http.StatusOK
+		}
+		return status, doc, nil
 	}
 }
 

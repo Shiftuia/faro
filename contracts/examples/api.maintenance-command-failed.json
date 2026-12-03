@@ -1,0 +1,18 @@
+{
+  "schema": "faro/api-read.v1#/$defs/maintenance_command",
+  "valid": true,
+  "instance": {
+    "schema": "faro.api.v1.maintenance_command",
+    "command_id": "0193a1b2-c3d4-7e5f-8a9b-000000000022",
+    "kind": "backup",
+    "state": "failed",
+    "created_at": "2026-11-26T03:00:00Z",
+    "finished": {
+      "command_id": "0193a1b2-c3d4-7e5f-8a9b-000000000022",
+      "kind": "run_maintenance",
+      "ok": false,
+      "result": null,
+      "error": {"code": "unavailable", "retryable": true, "detail": "backup_dir is not a directory"}
+    }
+  }
+}

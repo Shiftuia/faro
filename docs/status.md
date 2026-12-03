@@ -5,16 +5,17 @@
 Order agreed with the owner 2026-12-02; each item is one OpenSpec change.
 2. **Notifications on the host** (FR-68, A-10): the Notifier port is built; kill metric 2026-12-16: a real gate reaches the owner and `faro gate answer` works; record it here.
 3. **Read-only UI** under `/ui/` (built 2026-12-03): verify on the host through HQ.
+4. **Operator maintenance trigger** (FR-82, FR-83; code lands): `faro maintenance gc|backup` posts the trigger, waits and exits on the result; the daemon runs it and checks a backup restores. Kill metric by the checkpoint, 2026-12-10: a systemd user timer on the host runs both, each exits 0, `faro health` shows both times and a copy restores. Otherwise revert the executors and keep backups as an Ansible `sqlite3 .backup` job. The Ansible timer is the host step; record it here.
 5. **Data-only work types** (A-1, A-2, A-4–A-7, A-11): a second work type touches only config, contracts, a role and tests (FR-13); the owner approved one schema break (2026-12-02). Six changes, checkpoint 2026-12-23, kill metric: C1–C3 merged and a real research task delivered on an epoch-2 database.
    - C1 done (2026-12-03): escalation, broker history rollback (now fail closed, INV-21) and the in-engine scheduler deleted; no wipe. Host check after apply: no `parent_task_id`/`escalation` rows, no nonzero `history_gen`.
-   - C2: the one schema break: open enums become reference tables, a Faro-owned forward migration runner, no startup copy (A-1, K-12).
+   - C2: the one schema break: open enums become reference tables, a Faro-owned forward migration runner, no startup copy (A-1, K-12); an input event for the operator's maintenance trigger (FR-82 residual).
    - C3: result schemas named by the declaration, validated once by the worker (A-2, A-5).
    - C4: declaration v2 with declared stage needs, capacity keys and guidance in the job; `worker` split (A-4, A-6, A-8, K-130).
    - C5: an image registry and `preview` work types with capability gaps; `dev.repo-lite` v1 ships as preview (A-11).
    - C6: a port-level delivery result with adapter-declared rejections (A-7).
 6. **`dev.repo-lite`** (branch, `make check`, human merge); then ops and the integrated kill matrix.
 7. **Cleanup:** recorded captures for hostres events and the CLI stream (test half); K-98 (typed turn-end outcome, container probe `absent|present|unknown`); deletions: vendored hostres schemas and `PIN.json`, Faro's own hostres HTTP client if it fits.
-8. **Not built, later changes:** drain (`pause` level 2) before a planned restart; `superseded` and `faro task resubmit`; the `cli_untested_version` alert (K-65).
+8. **Not built, later changes:** drain (`pause` level 2) before a planned restart; `superseded` and `faro task resubmit`; the `cli_untested_version` alert (K-65); GC trimming run dirs after `run_dir_retention_days` and removing `deliveries/<hex>` once its task ends (FR-83).
 9. **Acceptance READMEs** still point at retired references (doccheck warns); the acceptance author drops them.
 
 Phase exit met 2026-12-03: research delivered for hostres, video-studio (`352a8c6`, `a8da2a8`) and faro, the last surviving `kill -9` of `faro serve` (task `01a238d9-8ca3-7323-8f0b-2cdcae549054`, `6f1c4cd`).
@@ -34,10 +35,11 @@ Phase exit met 2026-12-03: research delivered for hostres, video-studio (`352a8c
 - Keep: single-writer pure core, the 3-method broker port behind a Journal, the opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL enum marker test, fail-closed lookups.
 
 ## Known defects
+- **K-134** (medium, before item 6): one failed removal (a 0555 Go module cache in a workspace) makes every later `faro maintenance gc` fail at once (`maintenance/gc.go`); fix: continue past it, fail with counts, `chmod u+w` before removal.
+- **K-135** (low): a backup killed mid `VACUUM INTO` leaves `.faro-backup.tmp-<ns>` in `backup_dir` forever.
 - **K-132** (low): after a broker history regression an in-flight heartbeat is not cancelled; a halt racing `keepSession` can still send one heartbeat or save one session (`adapters/hostres/sessions.go`).
 - **K-133** (low): after a halt each watched lease's poller logs `hostres_watch_failed` every 8 s until restart; `hold`'s refusal should surface as `errHalted`.
 - **K-129** (low, docs): agent-turns FR-28 still names `RuntimeEnv` and says only the container adds `PWD`/`CLAUDE_CONFIG_DIR`.
-- **K-130** (low): `worker` is ~4.3k non-test lines, over the 2000-line package limit; split with item 5 or 7.
 - **K-127** (low): a failed `/ui/` per-task read names no task and drops a waiting run's row.
 - **K-117** (low): a render or `Submit` error after a notification's claim leaves the row `dispatched` until restart (`dispatch/notifications.go`); health counts only `pending`.
 - **K-119** (low): SIGTERM during a webhook POST cancels it; an accepted message is resent after restart (X-54 on stop too). Fix: `context.WithoutCancel` bounded by `http_s`.
@@ -49,7 +51,6 @@ Phase exit met 2026-12-03: research delivered for hostres, video-studio (`352a8c
 - **K-114** (low): the container's bridge dials `model.sock` at the host path, so a run dir path over ~107 bytes binds but cannot connect (host: 85). Fix: mount at a short fixed path.
 - **K-115** (low): a repair that falls back to a fresh session is recorded `initial` (`worker/exec.go`), so the one-repair stop does not hold until the wall budget.
 - **K-110** (low): `yamlDoubleQuoted` (`adapters/vault/note.go`) escapes C0 and DEL but writes C1 controls, U+2028/U+2029 and U+FEFF raw. Such a title makes front matter strict YAML parsers reject. Fix: escape every rune with `!unicode.IsPrint(r)` as `\uXXXX`.
-- **K-111** (low): `.go-arch-lint.yml` allows `worker/delivertest` from production `cmd/faro` and `adapters/vault`, because go-arch-lint cannot exclude test files without regex. Fix: a depguard rule with `files: ["!**/*_test.go"]` denying `github.com/Shiftuia/faro/worker/delivertest`.
 - **Pilot cursor initialization** (nonblocking): a broker restart between the first health and metrics reads can pair the old instance with the new event head, so the first subscription resets and replays from zero.
 - **K-98** (medium): turn end is classified through the error tree (`worker/exec.go`, `adapters/podman/podman.go`, `adapters/podman/turn.go`, `cmd/faro/payload.go`), not one typed outcome. A clean cancel during podman info/rm/create exits `worker_exec_failed`; a failed teardown can mislabel the primary error.
 - **K-107** (low): a push refused with no porcelain ref line is treated as ambiguous, so the vault adapter probes, recommits and ends `rejected(push_raced)` after 4 attempts instead of `push_refused`. Fails closed; the failure gate shows the wrong cause.

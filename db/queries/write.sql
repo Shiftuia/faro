@@ -15,6 +15,24 @@ SELECT payload_json FROM events WHERE id = sqlc.arg(id);
 -- name: LatestConfigApplied :one
 SELECT payload_json FROM events WHERE kind = 'config.applied' ORDER BY seq DESC LIMIT 1;
 
+-- name: LatestConfigAppliedEventID :one
+-- The config.applied in force: a maintenance trigger's caused_by_event, since
+-- no event records the trigger itself.
+SELECT id FROM events WHERE kind = 'config.applied' ORDER BY seq DESC LIMIT 1;
+
+-- name: EventCountUpTo :one
+-- The live event count up to a backup copy's own maximum seq: its restore
+-- check, since a write mid-copy would otherwise go unnoticed.
+SELECT count(*) FROM events WHERE seq <= sqlc.arg(max_seq);
+
+-- name: TerminalRunsEndedBefore :many
+-- Terminal runs old enough for GC to look at; their own ended_at decides, per
+-- retention, whether their raw CLI logs, workspace and temp dir go.
+SELECT id, run_dir, workspace_path, temp_dir, ended_at FROM stage_runs
+WHERE state IN ('succeeded', 'failed', 'stopped') -- enum: common.v1.json#/$defs/terminal_stage_run_state
+  AND ended_at IS NOT NULL AND ended_at < CAST(sqlc.arg(before) AS TEXT)
+ORDER BY created_seq;
+
 -- name: WorkTypeBySHA :one
 SELECT declaration_json FROM work_types WHERE sha256 = sqlc.arg(sha256);
 
@@ -146,6 +164,17 @@ VALUES (sqlc.arg(id), sqlc.arg(kind), sqlc.narg(task_id), sqlc.narg(stage_run_id
 
 -- name: GetCommand :one
 SELECT kind, state, attempts, task_id, stage_run_id, payload_json FROM outbox WHERE id = sqlc.arg(id);
+
+-- name: OpenOperatorMaintenanceCommand :one
+-- The oldest open (pending or dispatched) run_maintenance row an operator
+-- queued of kind: a trigger reuses it instead of queuing another while it
+-- stays open. A row an older binary's scheduler left (trigger schedule) is
+-- never returned.
+SELECT id, state, created_at FROM outbox
+WHERE kind = 'run_maintenance' AND state IN ('pending', 'dispatched') -- enum: local
+  AND json_extract(payload_json, '$.kind') = sqlc.arg(kind)
+  AND json_extract(payload_json, '$.trigger') = 'operator'
+ORDER BY seq LIMIT 1;
 
 -- name: FinishCommand :execrows
 -- Fenced on the reported attempt: only the current open attempt can close its command.

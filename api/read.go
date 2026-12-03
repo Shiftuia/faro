@@ -71,6 +71,7 @@ func NewReadHandlerWith(db *sql.DB, cfg contract.Config, deps ReadDeps) http.Han
 	mux.HandleFunc("GET /v1/tasks", r.authorized(r.listTasks))
 	mux.HandleFunc("GET /v1/tasks/{id}", r.authorized(r.taskDetail))
 	mux.HandleFunc("GET /v1/stage-runs/{id}", r.authorized(r.stageRun))
+	mux.HandleFunc("GET /v1/maintenance/{id}", r.authorized(r.maintenanceCommand))
 	mux.HandleFunc("GET /v1/queue", r.authorized(r.queue))
 	mux.HandleFunc("GET /v1/events", r.authorized(r.events))
 	mux.HandleFunc("GET /v1/insights/{name}", r.authorized(r.insight))
@@ -147,6 +148,21 @@ func (r reader) stageRun(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	answer(w, req, run)
+}
+
+func (r reader) maintenanceCommand(w http.ResponseWriter, req *http.Request) {
+	// An id of no run_maintenance command, well formed or not, is simply unknown.
+	id := contract.UUID(req.PathValue("id"))
+	doc, found, err := engine.MaintenanceCommandRead(req.Context(), r.db, id)
+	if err != nil {
+		fail(w, req, err)
+		return
+	}
+	if !found {
+		fail(w, req, &engine.Refusal{Code: contract.ErrorCodeNotFound, Detail: "unknown maintenance command"})
+		return
+	}
+	answer(w, req, doc)
 }
 
 func (r reader) queue(w http.ResponseWriter, req *http.Request) {

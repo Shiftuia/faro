@@ -140,6 +140,16 @@ SELECT kind, subject, severity FROM alerts WHERE id = sqlc.arg(id);
 SELECT (SELECT count(*) FROM outbox o1 WHERE o1.kind = 'send_notification' AND o1.state = 'pending') AS pending,
        (SELECT min(o2.created_at) FROM outbox o2 WHERE o2.kind = 'send_notification' AND o2.state = 'pending') AS oldest_created_at;
 
+-- name: MaintenanceCommand :one
+-- One run_maintenance command for GET /v1/maintenance/{id}: its envelope and
+-- the command.finished payload that closed it, if any. No row for an id of
+-- another kind.
+SELECT o.state, o.created_at, CAST(json_extract(o.payload_json, '$.kind') AS TEXT) AS kind,
+       e.payload_json AS finished_payload_json
+FROM outbox o
+LEFT JOIN events e ON e.id = o.result_event_id
+WHERE o.id = sqlc.arg(id) AND o.kind = 'run_maintenance';
+
 -- name: LastNotificationResult :one
 -- The latest send_notification command.finished, win or lose, for health's last_error.
 SELECT CAST(json_extract(e.payload_json, '$.ok') AS INTEGER) AS ok,

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/api-write.v1",
   "title": "/v1 write API: requests and responses",
-  "description": "Every write of the CLI and external systems. The actor is the authenticated client's. Each request carries an idempotency key unique per actor. Task create = task-spec.v1; gate answer = gate.v1#/$defs/answer_request.",
+  "description": "Every write of the CLI and external systems. The actor is the authenticated client's. Each request but a maintenance request carries an idempotency key unique per actor. Task create = task-spec.v1; gate answer = gate.v1#/$defs/answer_request.",
   "$defs": {
     "intake_response": {
       "type": "object",
@@ -43,6 +43,16 @@
         "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"}
       },
       "description": "POST /v1/switches; clearing is setting the default."
+    },
+    "maintenance_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "kind"],
+      "properties": {
+        "schema": {"const": "faro.api.v1.maintenance_request"},
+        "kind": {"$ref": "common.v1.json#/$defs/maintenance_kind"}
+      },
+      "description": "POST /v1/maintenance, the operator's trigger (needs control). It carries no idempotency key: while a command of that kind an operator queued is open, the request returns it instead of queueing another."
     },
     "accepted": {
       "type": "object",
