@@ -84,12 +84,6 @@ SET state = CASE WHEN id = sqlc.arg(reporting_command_id) THEN 'done' ELSE 'canc
     done_at = CAST(sqlc.arg(now) AS TEXT)
 WHERE stage_run_id = sqlc.arg(stage_run_id) AND state IN ('pending', 'dispatched'); -- enum: local
 
--- name: OpenMaintenance :many
--- core/ops keeps exactly one open scheduled run_maintenance per kind.
-SELECT id, CAST(json_extract(payload_json, '$.kind') AS TEXT) AS kind, not_before FROM outbox
-WHERE kind = 'run_maintenance' AND json_extract(payload_json, '$.trigger') = 'schedule'
-  AND state IN ('pending', 'dispatched') ORDER BY seq; -- enum: local
-
 -- name: UpdateStageRunCapacity :execrows
 -- aggregate-driven persistence of core/task.Apply's accepted capacity observation (works before
 -- stage_run.started and preserves settled observations on terminal runs via single-owner core/task state).
@@ -137,25 +131,6 @@ WHERE host_id = sqlc.arg(host_id)
   AND rescan_needed = 0
   AND instance_id = sqlc.arg(instance_id)
   AND seq < sqlc.arg(seq);
-
--- name: ResetBrokerHistory :execrows
--- generation-fenced start of the next history. The engine settles the old history's reservations in the same
--- transaction and clears rescan_needed there too.
-UPDATE broker_cursor
-SET instance_id = sqlc.arg(instance_id),
-    seq = 0,
-    history_gen = history_gen + 1,
-    rescan_needed = 1,
-    updated_at = CAST(sqlc.arg(now) AS TEXT)
-WHERE host_id = sqlc.arg(host_id)
-  AND history_gen = sqlc.arg(expected_gen);
-
--- name: MarkBrokerRescanComplete :execrows
--- clear rescan_needed only for the matching history generation; it never survives a reset transaction.
-UPDATE broker_cursor
-SET rescan_needed = 0, updated_at = CAST(sqlc.arg(now) AS TEXT)
-WHERE host_id = sqlc.arg(host_id)
-  AND history_gen = sqlc.arg(history_gen);
 
 -- name: TaskByIdempotencyKey :one
 -- intake replay compares the hash of the original submission.

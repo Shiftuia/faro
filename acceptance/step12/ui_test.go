@@ -128,13 +128,13 @@ func (f *fixture) decisionGate(t *testing.T, n int) contract.GateRecord {
 	return g
 }
 
-// gatesFixture holds a failure gate (task 20), a decision gate (task 30), an
-// escalated task (40) and a delivered one (60).
+// gatesFixture holds a failure gate (task 20), a decision gate (task 30), a
+// task cancelled after a failed run (40) and a delivered one (60).
 func gatesFixture(t *testing.T) *fixture {
 	f := setup(t)
 	f.failureGate(t, 20)
 	f.decisionGate(t, 30)
-	f.closedTask(t, 40, "execute", "failed", "auth", "escalated", "escalated")
+	f.closedTask(t, 40, "execute", "failed", "auth", "cancelled", "cancelled")
 	f.closedTask(t, 60, "deliver", "succeeded", "", "done", "delivered")
 	return f
 }
@@ -289,9 +289,9 @@ func TestUIScreenShowsEveryBlock(t *testing.T) {
 			shows(t, gates, "faro gate answer "+id(320)+" "+string(o.ID))
 		}
 		failed := section(t, body, "failed")
-		shows(t, failed, taskLink(20), "execute", "lost", taskLink(40), "auth")
-		hides(t, failed, taskLink(30), taskLink(60))
-		shows(t, section(t, body, "recent"), taskLink(60), "done", "delivered", taskLink(40), "escalated", taskLink(30), "blocked")
+		shows(t, failed, taskLink(20), "execute", "lost")
+		hides(t, failed, taskLink(30), taskLink(40), taskLink(60))
+		shows(t, section(t, body, "recent"), taskLink(60), "done", "delivered", taskLink(40), "cancelled", taskLink(30), "blocked")
 		shows(t, section(t, body, "running"), "Nothing running.")
 		shows(t, section(t, body, "waiting"), "Nothing waiting.")
 	})
@@ -547,8 +547,8 @@ func TestUIDetailReadErrors(t *testing.T) {
 	}{
 		{"failure gate refused", gatesFixture, detail(20), refused, []string{"gates", "failed"},
 			map[string]string{"recent": taskLink(20)}, []string{"internal", "500"}},
-		{"escalated undecodable", gatesFixture, detail(40), undecodable, []string{"failed"},
-			map[string]string{"gates": taskLink(20), "recent": taskLink(40)}, []string{unknownFormat}},
+		{"failure gate undecodable", gatesFixture, detail(20), undecodable, []string{"gates", "failed"},
+			map[string]string{"recent": taskLink(20)}, []string{unknownFormat}},
 		{"retry refused", queueFixture, detail(13), refused, []string{"waiting"},
 			map[string]string{"running": taskLink(14), "recent": taskLink(13)}, []string{"internal", "500"}},
 	} {
@@ -606,7 +606,7 @@ func TestUITaskTitlesAreLinkText(t *testing.T) {
 	}
 	body := page(t, f.screen(at(minute)), "/ui/", http.StatusOK)
 	for block, tasks := range map[string][]int{
-		"running": {14}, "waiting": {10, 11}, "gates": {20, 30}, "failed": {20, 40}, "recent": {10, 11, 14, 20, 30, 40, 60},
+		"running": {14}, "waiting": {10, 11}, "gates": {20, 30}, "failed": {20}, "recent": {10, 11, 14, 20, 30, 40, 60},
 	} {
 		markup := section(t, body, block)
 		for _, n := range tasks {

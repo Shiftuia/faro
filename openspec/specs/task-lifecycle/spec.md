@@ -6,14 +6,14 @@ The pure state machines of a task and its stage runs: transitions, cancellation,
 ## Requirements
 
 ### Requirement: Task and run states
-A task SHALL be `queued`, `running`, `blocked`, `done`, `cancelled` or `escalated`, a stage run `waiting`, `starting`, `running`, `stopping`, `succeeded`, `failed` or `stopped`; a `running` task SHALL have exactly one non-terminal run, the last; waits SHALL be computed, never states, with no triage state or automatic reclaim.
+A task SHALL be `queued`, `running`, `blocked`, `done` or `cancelled` (nothing writes the stored enum's `escalated`), a stage run `waiting`, `starting`, `running`, `stopping`, `succeeded`, `failed` or `stopped`; a `running` task SHALL have exactly one non-terminal run, the last; waits SHALL be computed, never states, with no triage state or automatic reclaim.
 
 #### Scenario: Property oracle (step3: TestRandomSequences, TestDeterminism)
 - **WHEN** seeded random input sequences run through `task.Apply`
 - **THEN** after every transition a rejection changes nothing; terminal tasks and runs absorb all but a capacity observation; `blocked` iff one open gate; `stop_job` iff a run entered `stopping` from `starting` or `running`; an error comes with exactly `task.Output{}`
 
 ### Requirement: Transition table
-Each input SHALL apply only from its table state and guard: a claim creates a `waiting` run at `current_stage`; a successful end follows its `(stage, routing_key)` edge to a run, `done(delivered)`, an escalation or a gate; a terminal task SHALL refuse every input with `event.rejected(invalid_transition)`.
+Each input SHALL apply only from its table state and guard: a claim creates a `waiting` run at `current_stage`; a successful end follows its `(stage, routing_key)` edge to a run, `done(delivered)` or a gate; a terminal task SHALL refuse every input with `event.rejected(invalid_transition)`.
 
 #### Scenario: Rows and refusals (step3: TestTransitionTable, TestEveryPairIsClassified)
 - **WHEN** each row's input meets its guard; an input breaks it; a foreign kind, payload type or `task_id` arrives
@@ -74,12 +74,3 @@ A `succeeded` report whose result schema, routing key, body `status` or decision
 - **WHEN** invocations share an `n`, offsets are reversed, a transcript path is relative or a cost passes 32 characters
 - **THEN** each bad component is dropped, valid ones kept, the run `failed(protocol_error)` unless a cancel wins
 - **AND** X-14 residual: the step 3 oracle lets either conflicting duplicate-`n` row survive
-
-### Requirement: Escalation (FR-110)
-An `escalate {work_type, reason}` edge SHALL make the parent `escalated` and submit one child in the same transaction (key `escalation:<parent>`) with the target's current declaration, `parent_task_id` and `spec.escalation {reason, last_result}`; a task SHALL never change work type, and a rerun SHALL be a new intake naming `rerun_of_task_id`.
-
-#### Scenario: Child and links (step6: TestEscalationCommit; step8: TestEscalatedChildPromptCarriesTypedInput)
-- **WHEN** a run escalates; a fault hits either write; the report replays; a rerun names an escalated task
-- **THEN** one child whose prompt carries the escalation; both roll back; still one child; the rerun names the child as `parent_task_id`, a caller's own `escalation` being `schema_invalid`
-- **AND** X-26 residual: a target gone or incompatible at report time fails the whole report until fixed or cancelled
-- **AND** X-31 residual: an escalated spec near 1 MiB makes a `start_job` over the decode cap

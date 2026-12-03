@@ -368,11 +368,10 @@ func maintenance(t *testing.T, f *fixture) raceCase {
 			if first {
 				current = 2
 			}
-			want(t, scalar[int](t, f.peer, `SELECT count(*) FROM outbox old JOIN events e ON e.id=old.result_event_id JOIN outbox next ON next.caused_by_event=e.id
-  WHERE old.id=? AND old.state='done' AND old.attempts=? AND e.kind='command.finished' AND e.causation_id=old.id AND e.causation_attempt=old.attempts
-  AND next.kind='run_maintenance' AND next.state='pending' AND json_extract(next.payload_json,'$.kind')='gc'
-  AND json_extract(next.payload_json,'$.trigger')='schedule' AND next.not_before=?`, id(80), current, "2026-11-26T01:01:00.000000000Z"), 1)
-			want(t, total(t, f, "outbox"), 2)
+			want(t, scalar[int](t, f.peer, `SELECT count(*) FROM outbox old JOIN events e ON e.id=old.result_event_id
+  WHERE old.id=? AND old.state='done' AND old.attempts=? AND e.kind='command.finished' AND e.causation_id=old.id AND e.causation_attempt=old.attempts`,
+				id(80), current), 1)
+			want(t, total(t, f, "outbox"), 1)
 		}}
 }
 

@@ -1,22 +1,15 @@
 package step7_test
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptrace"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 
-	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 )
@@ -37,9 +30,6 @@ func TestSlotsDaemon(t *testing.T) {
 		d := newSlotsDaemon(t, binary)
 		d.start(t)
 		testSlotsWatcher(t, newSlotsHarness(t, d))
-	})
-	t.Run("R-9", func(t *testing.T) {
-		testSlotsReset(t, newSlotsDaemon(t, binary))
 	})
 }
 
@@ -272,156 +262,4 @@ func slotsGate(t *testing.T) chan struct{} {
 func (s *slotsHarness) historyGen(t *testing.T) int {
 	t.Helper()
 	return value[int](t, s.peer, "SELECT history_gen FROM broker_cursor WHERE host_id=?", host)
-}
-
-// R-9. Replace the real broker's DB while a grant reply is in flight.
-// The lost cursor must reset the held lease, queued lease and submit intent.
-func testSlotsReset(t *testing.T, d *slotsDaemon) {
-	oldInstance, stop := d.start(t)
-	s := newSlotsHarness(t, d)
-	old := s.sessions(t).Current
-	s.switchCPU(t, 2)
-	held := s.prepare(t, "slots-reset-held")
-	// Drive startup through transient unavailability until the grant is committed.
-	var passErr error
-	if !awaitSlots(t, func(ctx context.Context) bool {
-		passErr = s.engine.ReconcileCapacity(ctx)
-		if ctx.Err() != nil {
-			return false
-		}
-		if passErr != nil && !errors.Is(passErr, broker.ErrUnavailable) {
-			t.Fatal(passErr)
-		}
-		return value[int](t, s.peer, "SELECT count(*) FROM stage_runs WHERE id=? AND broker_status=?",
-			*held.StageRunID, contract.BrokerStatusHeld) == 1
-	}) {
-		t.Fatalf("timed out waiting for the first held lease, last capacity pass: %v", passErr)
-	}
-	s.reportStarted(t, held)
-
-	pending := s.prepare(t, "slots-reset-unanswered")
-	s.pass(t)
-	releaseGrant := slotsGate(t)
-	oldGrant := make(chan slotsLease, 1)
-	cursorRejected, replayed := make(chan string, 1), make(chan string, 1)
-	var holdGrant, restarting, resetComplete atomic.Bool
-	s.intercept(func(req *http.Request) (*http.Response, error) {
-		usesOld := req.Header.Get("Authorization") == "Bearer "+old.Secret
-		if resetComplete.Load() && usesOld {
-			t.Error("adapter sent a request with abandoned credentials after reset")
-		}
-		resp, err := d.client.RoundTrip(req)
-		if err != nil {
-			return nil, err
-		}
-		switch {
-		case req.Method == http.MethodPost && req.URL.Path == submit && resp.StatusCode == http.StatusCreated &&
-			holdGrant.CompareAndSwap(false, true):
-			got, err := slotsBuffer(resp)
-			if err != nil {
-				_ = resp.Body.Close()
-				return nil, err
-			}
-			oldGrant <- got
-			<-releaseGrant
-		case restarting.Load() && usesOld && resp.StatusCode >= 400:
-			// The same empty DB can also be detected by a lease read. Isolate
-			// cursor rollback so the test proves the subscriber drove the reset.
-			_ = resp.Body.Close()
-			return nil, io.ErrUnexpectedEOF
-		case restarting.Load() && req.URL.Path == events:
-			since := req.URL.Query().Get("since")
-			if resp.StatusCode == http.StatusGone {
-				var gone struct{ Code string }
-				raw, err := io.ReadAll(resp.Body)
-				err = errors.Join(err, resp.Body.Close(), json.Unmarshal(raw, &gone))
-				if err != nil || gone.Code != "cursor_unknown" {
-					return nil, fmt.Errorf("expected cursor_unknown from the fresh slots daemon: %v", err)
-				}
-				resp.Body = io.NopCloser(bytes.NewReader(raw))
-				select {
-				case cursorRejected <- since:
-				default:
-				}
-			} else if resp.StatusCode == http.StatusOK && since == "0" {
-				select {
-				case replayed <- since:
-				default:
-				}
-			}
-		}
-		return resp, nil
-	})
-	passCtx, cancel := context.WithTimeout(t.Context(), livewait.Bound(t))
-	defer cancel()
-	late := make(chan error, 1)
-	go func() { late <- s.engine.ReconcileCapacity(passCtx) }()
-	grant := slotsReceive(t, "old daemon's withheld grant", oldGrant)
-	equal(t, grant.State, "granted")
-
-	queued := s.prepare(t, "slots-reset-queued")
-	request := broker.Request{RunID: *queued.StageRunID, RequestID: queued.ID, Profile: contract.ResourceClassLight}
-	_, err := s.port.Request(t.Context(), request)
-	equal(t, errors.Is(err, broker.ErrUnavailable), true)
-	waiting, err := s.port.Request(t.Context(), request)
-	must(t, err)
-	equal(t, waiting.Status, contract.BrokerStatusWaiting)
-	equal(t, value[int](t, s.peer, "SELECT broker_status IS NULL AND broker_pending=1 FROM stage_runs WHERE id=?", *pending.StageRunID), 1)
-	slotsWait(t, "a committed cursor in the old daemon", func() bool {
-		return value[int](t, s.peer, "SELECT seq FROM broker_cursor WHERE host_id=?", host) > 1
-	})
-	s.auditResetCommits(t, 3)
-
-	restarting.Store(true)
-	stop()
-	newInstance, _ := d.start(t)
-	equal(t, newInstance != oldInstance, true)
-	equal(t, slotsReceive(t, "old cursor rejected by fresh daemon", cursorRejected) != "0", true)
-	freshSession := s.waitSession(t, old.ID)
-	resetComplete.Store(true)
-	equal(t, slotsReceive(t, "new event stream from sequence zero", replayed), "0")
-	slotsWait(t, "new instance's events committed", func() bool {
-		return value[int](t, s.peer, "SELECT count(*) FROM broker_cursor WHERE host_id=? AND instance_id=? AND seq>0", host, newInstance) == 1
-	})
-	equal(t, s.historyGen(t), 1)
-	for _, cmd := range []contract.CommandRecord{held, queued} {
-		lost := s.capacity(t, cmd)
-		equal(t, lost.Status, contract.BrokerStatusLost)
-		equal(t, lost.Settled, true)
-		equal(t, value[string](t, s.peer, "SELECT state||'/'||stop_cause FROM stage_runs WHERE id=?", *cmd.StageRunID),
-			"stopping/capacity_lost")
-	}
-	equal(t, s.state(t, pending), "failed/capacity_lost")
-	close(releaseGrant)
-	if err := slotsReceive(t, "late submit pass", late); err != nil && !errors.Is(err, broker.ErrUnavailable) {
-		t.Fatal(err)
-	}
-	equal(t, s.state(t, pending), "failed/capacity_lost")
-	equal(t, value[int](t, s.peer, "SELECT broker_ref IS NULL AND broker_pending=0 FROM stage_runs WHERE id=?", *pending.StageRunID), 1)
-	_, err = os.Stat(filepath.Join(runDir(pending), "lease.json"))
-	equal(t, errors.Is(err, os.ErrNotExist), true)
-
-	stops := s.claimResetCommands(t, contract.CommandKindStopJob)
-	equal(t, len(stops), 2)
-	for _, cmd := range stops {
-		s.reportCapacityLost(t, cmd)
-	}
-	must(t, s.engine.Schedule(t.Context()))
-	retries := s.claimResetCommands(t, contract.CommandKindStartJob)
-	equal(t, len(retries), 3)
-	for _, cmd := range []contract.CommandRecord{held, queued, pending} {
-		equal(t, s.state(t, cmd), "failed/capacity_lost")
-		equal(t, value[int](t, s.peer, "SELECT count(*) FROM stage_runs WHERE task_id=?", *cmd.TaskID), 2)
-	}
-	_, err = s.port.Request(t.Context(), broker.Request{RunID: *retries[0].StageRunID, RequestID: retries[0].ID, Profile: contract.ResourceClassLight})
-	equal(t, errors.Is(err, broker.ErrUnavailable), true)
-	retry, err := s.port.Request(t.Context(), broker.Request{RunID: *retries[0].StageRunID, RequestID: retries[0].ID, Profile: contract.ResourceClassLight})
-	must(t, err)
-	equal(t, retry.Status, contract.BrokerStatusHeld)
-	view := slotsHTTP[slotsLease](t, d.client, http.MethodGet, "/v1/sessions/"+freshSession.ID+"/lease?request_id="+string(retries[0].ID),
-		freshSession.Secret, "", http.StatusOK)
-	equal(t, view.ID, s.lease(t, retries[0]))
-	equal(t, view.ID != grant.ID && view.ID != s.lease(t, held) && view.ID != s.lease(t, queued), true)
-	equal(t, s.historyGen(t), 1)
-	equal(t, value[int](t, s.peer, "SELECT count(*) FROM alerts WHERE kind='broker_history_reset'"), 1)
 }

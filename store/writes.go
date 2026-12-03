@@ -15,8 +15,6 @@ type (
 	InsertAlertParams          = sqlcgen.InsertAlertParams
 	SetBrokerPendingParams     = sqlcgen.SetBrokerPendingParams
 	ObservedBrokerRefsRow      = sqlcgen.ObservedBrokerRefsRow
-	EscalationRerunLinkParams  = sqlcgen.EscalationRerunLinkParams
-	EscalationRerunLinkRow     = sqlcgen.EscalationRerunLinkRow
 	SwapBrokerRefParams        = sqlcgen.SwapBrokerRefParams
 	RebindBrokerInstanceParams = sqlcgen.RebindBrokerInstanceParams
 	EventByIdempotencyKeyRow   = sqlcgen.EventByIdempotencyKeyRow
@@ -239,15 +237,6 @@ func (q *Queries) ObservedBrokerRefs(
 // refused for good.
 func (q *Queries) SettleRefusedRequest(ctx context.Context, id string) (int64, error) {
 	return q.gen.SettleRefusedRequest(ctx, id)
-}
-
-// EscalationRerunLink says whether a rerun task escalated and whether the named
-// parent is the child of that escalation.
-func (q *Queries) EscalationRerunLink(
-	ctx context.Context,
-	arg EscalationRerunLinkParams,
-) (EscalationRerunLinkRow, error) {
-	return q.gen.EscalationRerunLink(ctx, arg)
 }
 
 // SetBrokerPending sets or clears the mark of an unanswered capacity request.

@@ -283,7 +283,7 @@ func applyCommandFinished(
 		if !ok || m == nil {
 			return Output{}, errors.New("ops: missing matched maintenance payload for run_maintenance")
 		}
-		return finishMaintenance(s, in, inTS, *m, cfg, ids)
+		return finishMaintenance(s, *m)
 	default:
 		return Output{}, errors.New("ops: unknown command.finished kind " + string(p.Kind))
 	}
@@ -331,53 +331,24 @@ func finishNotification(
 	return Output{State: s, Commands: []task.Command{cmd}}, nil
 }
 
+// finishMaintenance schedules no successor: maintenance runs only on an
+// operator-owned timer outside Faro.
 func finishMaintenance(
 	s State,
-	in task.Input,
-	inTS time.Time,
 	matched contract.CommandPayloadRunMaintenance,
-	cfg contract.Config,
-	ids task.IDSource,
 ) (Output, error) {
-	var interval int
 	switch matched.Kind {
-	case contract.MaintenanceKindGC:
-		interval = cfg.Maintenance.GCEveryS
-	case contract.MaintenanceKindBackup:
-		interval = cfg.Maintenance.BackupEveryS
+	case contract.MaintenanceKindGC, contract.MaintenanceKindBackup:
 	default:
 		return Output{}, errors.New("ops: unknown maintenance kind " + string(matched.Kind))
 	}
 	switch matched.Trigger {
-	case contract.CommandPayloadRunMaintenanceTriggerOperator, contract.CommandPayloadRunMaintenanceTriggerPreMigration:
-		return Output{State: s}, nil
-	case contract.CommandPayloadRunMaintenanceTriggerSchedule:
-		if interval < 1 {
-			return Output{}, errors.New("ops: maintenance interval must be >= 1")
-		}
-		notBefore, err := addSecondsChecked(inTS, interval)
-		if err != nil {
-			return Output{}, err
-		}
-		cmd := task.Command{
-			Record: contract.CommandRecord{
-				Schema:        "faro.command.v1",
-				ID:            ids.Next(),
-				Seq:           0,
-				Kind:          contract.CommandKindRunMaintenance,
-				CreatedAt:     in.Event.Ts,
-				NotBefore:     &notBefore,
-				CausedByEvent: in.Event.ID,
-			},
-			Payload: contract.CommandPayloadRunMaintenance{
-				Kind:    matched.Kind,
-				Trigger: contract.CommandPayloadRunMaintenanceTriggerSchedule,
-			},
-		}
-		return Output{State: s, Commands: []task.Command{cmd}}, nil
+	case contract.CommandPayloadRunMaintenanceTriggerOperator, contract.CommandPayloadRunMaintenanceTriggerPreMigration,
+		contract.CommandPayloadRunMaintenanceTriggerSchedule:
 	default:
 		return Output{}, errors.New("ops: unknown maintenance trigger " + string(matched.Trigger))
 	}
+	return Output{State: s}, nil
 }
 
 func reject(s State, in task.Input, ids task.IDSource, reason contract.RejectReason, detail string) Output {

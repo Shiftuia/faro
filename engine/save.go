@@ -127,7 +127,7 @@ func (w *writer) saveTaskRow(ctx context.Context, before aggregate, after task.T
 			EnqueueSeq:     int64(after.EnqueueSeq),
 			CreatedAt:      string(rec.CreatedAt),
 			UpdatedAt:      string(rec.UpdatedAt),
-			ParentTaskID:   nullable(rec.ParentTaskID),
+			ParentTaskID:   sql.NullString{},
 			RerunOfTaskID:  nullable(rec.RerunOfTaskID),
 		})
 		if err != nil {

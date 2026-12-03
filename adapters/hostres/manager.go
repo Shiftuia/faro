@@ -1,7 +1,8 @@
 // Package hostres is faro's adapter for the hostres broker: it implements the
 // broker port, and keeps the faro session and its secrets, submit
-// reconciliation, the lease watcher, history reset and the event subscriber.
-// Everything hostres-specific about a run is kept in the run's broker reference.
+// reconciliation, the lease watcher, the fail-closed halt on a detected broker
+// history regression (INV-21) and the event subscriber. Everything
+// hostres-specific about a run is kept in the run's broker reference.
 package hostres
 
 import (
@@ -33,6 +34,9 @@ const _ = uint(wire.MaxHoldSeconds - config.MaxWallBudgetS)
 // errStale ends work that belongs to a history or a cursor that has moved on.
 var errStale = errors.New("hostres: the observed history moved on")
 
+// errHalted ends work attempted after a detected broker history regression.
+var errHalted = errors.New("hostres: halted after a broker history regression")
+
 // Manager owns the sessions file and every conversation with one hostres broker.
 type Manager struct {
 	state State
@@ -58,8 +62,9 @@ type Manager struct {
 	ready    chan struct{}
 	// rotate holds at most one pending "the current session ended" signal.
 	rotate chan struct{}
-	// rollback holds at most one history generation seen to be rolled back.
-	rollback chan int
+	// halted closes once a detected broker history regression stops every
+	// further exchange with hostres for the rest of this Run.
+	halted chan struct{}
 	// owner holds one token while a change about a run is made (see own).
 	owner chan struct{}
 
@@ -70,8 +75,6 @@ type Manager struct {
 	dead    map[contract.UUID]bool
 	holds   map[contract.UUID]int
 	waits   map[contract.UUID]contract.WaitKind
-	// fenced withholds every secret while a history reset commits.
-	fenced bool
 	// admitted cancels, per outstanding hold, the context its requests are sent
 	// under; admissions numbers the holds.
 	admitted   map[uint64]context.CancelCauseFunc
@@ -81,10 +84,8 @@ type Manager struct {
 	// pulls keeps, per run, the outage of the calls made through the broker port,
 	// which each make one step.
 	pulls map[contract.UUID]*outage
-	// answered counts, per run, the broker's answers about it, and resets the
-	// history resets; see mark.
+	// answered counts, per run, the broker's answers about it; see mark.
 	answered map[contract.UUID]int
-	resets   int
 	// sent counts, per run, the lease reads refresh has sent; see send.
 	sent map[contract.UUID]int
 	// newestRead is, per run, the highest sent count among its answered lease
@@ -119,7 +120,7 @@ func New(state State, cfg contract.Config, transport http.RoundTripper) *Manager
 		executableErr: executableErr,
 		ready:         make(chan struct{}),
 		rotate:        make(chan struct{}, 1),
-		rollback:      make(chan int, 1),
+		halted:        make(chan struct{}),
 		changed:       make(chan struct{}),
 		dead:          map[contract.UUID]bool{},
 		holds:         map[contract.UUID]int{},
@@ -136,9 +137,10 @@ func New(state State, cfg contract.Config, transport http.RoundTripper) *Manager
 	}
 }
 
-// Run keeps the session alive, resets a rolled-back history, watches open leases
-// and follows the event stream until ctx ends. A corrupt sessions file stops it
-// before anything is sent. It is called once.
+// Run keeps the session alive, watches open leases and follows the event stream
+// until ctx ends. A detected broker history regression (INV-21) halts every
+// further exchange with hostres for the rest of this Run. A corrupt sessions
+// file stops it before anything is sent. It is called once.
 func (m *Manager) Run(ctx context.Context) error {
 	if !m.configured {
 		return errors.New("hostres: the config has no hostres settings")
@@ -379,6 +381,45 @@ func (m *Manager) setWait(run contract.UUID, kind contract.WaitKind) {
 	m.waits[run] = kind
 }
 
+// isHalted reports whether a detected broker history regression has stopped
+// every further exchange with hostres for the rest of this Run.
+func (m *Manager) isHalted() bool {
+	select {
+	case <-m.halted:
+		return true
+	default:
+		return false
+	}
+}
+
+// halt raises one broker_contract alert about the host and stops every further
+// exchange with hostres for the rest of this Run (INV-21): nothing more is
+// settled, released, replaced, handed off, submitted or opened, and the engine
+// sees broker.ErrUnavailable from every port call. It also ends what is
+// already on the wire: it closes halted and cancels every admitted context
+// with cause errHalted, both under the lock hold itself checks, so no request
+// can be admitted between the two. A repeat call changes nothing.
+func (m *Manager) halt(ctx context.Context) error {
+	if m.isHalted() {
+		return nil
+	}
+	if err := m.state.RaiseAlert(ctx, contract.AlertKindBrokerContract, m.host); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	select {
+	case <-m.halted:
+		return nil
+	default:
+		close(m.halted)
+	}
+	for _, cancel := range m.admitted {
+		cancel(errHalted)
+	}
+	return nil
+}
+
 // pause sleeps for d, or until changed closes; it fails only when ctx ends.
 func pause(ctx context.Context, changed <-chan struct{}, d time.Duration) error {
 	timer := time.NewTimer(d)
@@ -395,9 +436,10 @@ func nextDelay(previous time.Duration) time.Duration {
 	return min(max(2*previous, time.Second), maxDelay)
 }
 
-// report logs a failure that will be retried; ending ctx is not one.
+// report logs a failure that will be retried; ending ctx, and a halt already
+// reported through its own alert, are not failures.
 func report(ctx context.Context, code string, err error) {
-	if ctx.Err() == nil && !errors.Is(err, errStale) {
+	if ctx.Err() == nil && !errors.Is(err, errStale) && !errors.Is(err, errHalted) {
 		slog.WarnContext(ctx, code, "error", err.Error())
 	}
 }

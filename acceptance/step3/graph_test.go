@@ -283,3 +283,36 @@ func deepCopyJSON(v any) any {
 	_ = json.Unmarshal(b, &c)
 	return c
 }
+
+// TestEscalateEdgeFailsLoad: no work type escalates, so a declaration naming an
+// escalate target, even a null one, fails load and so stops startup.
+func TestEscalateEdgeFailsLoad(t *testing.T) {
+	for name, target := range map[string]any{
+		"escalate target": map[string]any{"work_type": "research", "reason": "The findings need a follow-up."},
+		"null escalate":   nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var d map[string]any
+			if err := json.Unmarshal(researchBytes(t), &d); err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range d["edges"].([]any) {
+				edge := item.(map[string]any)
+				if edge["from"] == "execute" && edge["on"] == "done" {
+					to := edge["to"].(map[string]any)
+					if target != nil {
+						to["stage"] = nil
+					}
+					to["escalate"] = target
+				}
+			}
+			b := mustJSON(t, d)
+			if _, err := worktype.Load(map[string][]byte{"research.json": b}); err == nil {
+				t.Fatal("Load accepts a declaration with an escalate edge")
+			}
+			if _, err := decode.DecodeWithLimit("faro/work-type.v1", b, 0); err == nil {
+				t.Fatal("the work-type schema accepts an escalate edge")
+			}
+		})
+	}
+}

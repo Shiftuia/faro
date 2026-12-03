@@ -19,17 +19,12 @@ func (s *server) screen(w http.ResponseWriter, r *http.Request) {
 	}
 	health, hFail := fetch[contract.Health](ctx, s.reads, auth, "/v1/health", schemaHealth)
 	blocked, blFail := fetch[contract.TaskList](ctx, s.reads, auth, "/v1/tasks?state=blocked&limit=100", schemaTaskList)
-	escalated, esFail := fetch[contract.TaskList](ctx, s.reads, auth, "/v1/tasks?state=escalated&limit=10", schemaTaskList)
 	recent, reFail := fetch[contract.TaskList](ctx, s.reads, auth, "/v1/tasks?limit=20", schemaTaskList)
 
 	now := screenNow(queue, qFail)
 	blockedDetails := map[string]detailResult{}
 	if blFail == nil {
 		blockedDetails = loadDetails(ctx, s.reads, auth, taskIDs(blocked.Items))
-	}
-	escalatedDetails := map[string]detailResult{}
-	if esFail == nil {
-		escalatedDetails = loadDetails(ctx, s.reads, auth, taskIDs(escalated.Items))
 	}
 	waitingDetails := map[string]detailResult{}
 	if qFail == nil {
@@ -41,7 +36,7 @@ func (s *server) screen(w http.ResponseWriter, r *http.Request) {
 		Running:  buildRunning(queue, qFail, now),
 		Waiting:  buildWaiting(queue, qFail, waitingDetails, now),
 		Gates:    buildGates(blocked, blFail, blockedDetails, now),
-		Failed:   buildFailed(blocked, blFail, blockedDetails, escalated, esFail, escalatedDetails, now),
+		Failed:   buildFailed(blocked, blFail, blockedDetails, now),
 		Recent:   buildRecent(recent, reFail, now),
 		Accounts: buildAccounts(queue, qFail, now),
 	}
@@ -342,14 +337,10 @@ func gateRowOf(taskID contract.UUID, title string, g contract.GateRecord, now ti
 
 func buildFailed(
 	blocked contract.TaskList, blFail *readFailure, blockedDetails map[string]detailResult,
-	escalated contract.TaskList, esFail *readFailure, escalatedDetails map[string]detailResult,
 	now time.Time,
 ) failedView {
 	if blFail != nil {
 		return failedView{Error: blFail.message}
-	}
-	if esFail != nil {
-		return failedView{Error: esFail.message}
 	}
 	v := failedView{}
 	for _, t := range blocked.Items {
@@ -369,14 +360,6 @@ func buildFailed(
 			continue
 		}
 		v.Rows = append(v.Rows, failureGateRowOf(t.ID, t.Title, gate, result.detail, now))
-	}
-	for _, t := range escalated.Items {
-		result := escalatedDetails[string(t.ID)]
-		if result.fail != nil {
-			v.Errors = append(v.Errors, result.fail.message)
-			continue
-		}
-		v.Rows = append(v.Rows, escalatedRowOf(t.ID, t.Title, result.detail, now))
 	}
 	return v
 }
@@ -400,23 +383,4 @@ func stageOf(runs []contract.StageRunRecord, id *contract.UUID) string {
 		}
 	}
 	return ""
-}
-
-func escalatedRowOf(taskID contract.UUID, title string, detail contract.TaskDetail, now time.Time) failedRow {
-	row := failedRow{TaskID: string(taskID), Title: title, WhenLabel: "closed"}
-	if last := lastRun(detail.StageRuns); last != nil {
-		row.Stage = string(last.Stage)
-		if last.FailureClass != nil {
-			row.Class = string(*last.FailureClass)
-		}
-	}
-	row.When, row.WhenTitle = stampPtr(now, detail.Task.ClosedAt)
-	return row
-}
-
-func lastRun(runs []contract.StageRunRecord) *contract.StageRunRecord {
-	if len(runs) == 0 {
-		return nil
-	}
-	return &runs[len(runs)-1]
 }

@@ -652,7 +652,7 @@
             "$ref": "common.v1.json#/$defs/sha256"
           }
         },
-        "description": "Creates a queued task. Its seq becomes tasks.seq and enqueue_seq; its ts becomes created_at (the note date). An escalation appends one (actor system) in the transaction of the parent's stage_run.ended."
+        "description": "Creates a queued task. Its seq becomes tasks.seq and enqueue_seq; its ts becomes created_at (the note date)."
       },
       "task_cancelled": {
         "type": "object",
@@ -1286,7 +1286,7 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9223372036854775807,
-            "description": "The broker history generation the view was read in; an adapter raises it when the broker's history rolls back, which loses every reservation of the previous generation."
+            "description": "The broker history generation the view was read in; always 0, as no adapter resets a broker history."
           },
           "capacity": {
             "$ref": "common.v1.json#/$defs/broker_observation"

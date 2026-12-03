@@ -54,7 +54,9 @@ func (m *Manager) loadSessions() error {
 		return errors.New("hostres: corrupt sessions file: trailing data")
 	}
 	saved := append(slices.Clone(file.Retiring), file.Current)
-	// A history reset leaves no session at all until the next one opens.
+	// A file saved by a version that still reset a broker history on a
+	// regression, rather than halting, can leave no current session until the
+	// next one opens.
 	if file.HistoryGen > 0 && file.Current == (session{}) {
 		saved = file.Retiring
 	}
@@ -69,8 +71,9 @@ func (m *Manager) loadSessions() error {
 	return nil
 }
 
-// adopt abandons the sessions of a history that ended before gen: a reset
-// committed and the process stopped before it replaced the file.
+// adopt abandons the sessions of a history that ended before gen: a version
+// that still reset broker history committed the change and the process
+// stopped before it replaced the file.
 func (m *Manager) adopt(gen int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -79,52 +82,6 @@ func (m *Manager) adopt(gen int) error {
 	}
 	m.file.HistoryGen = gen
 	return nil
-}
-
-// reset ends history gen unless it already ended: the engine loses its leases and
-// intents, and every session is abandoned, secret and all, so nothing of it can be
-// addressed again. Only the session keeper calls it, so no session opens meanwhile.
-func (m *Manager) reset(ctx context.Context, gen int) error {
-	cursor, err := m.cursor(ctx)
-	if err != nil || cursor.HistoryGen != gen {
-		return err
-	}
-	// The reset changes every affected run: nothing decided about one before it
-	// can be written after it.
-	release, err := m.own(ctx)
-	if err != nil {
-		return err
-	}
-	defer release()
-	// From before the commit until the sessions are gone, no secret is handed out
-	// and no request admitted earlier can still be sent.
-	m.fence(true)
-	defer m.notify()
-	defer m.fence(false)
-	if err := m.state.ResetHostresHistory(ctx, m.host, gen); err != nil {
-		return err
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.resets++
-	clear(m.down)
-	clear(m.up)
-	m.file = sessionsFile{HistoryGen: gen + 1}
-	return m.save(m.file)
-}
-
-// fence closes or reopens request admission. Closing it cancels every request
-// context admitted so far before it returns.
-func (m *Manager) fence(on bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.fenced = on
-	if !on {
-		return
-	}
-	for _, cancel := range m.admitted {
-		cancel(errStale)
-	}
 }
 
 // save replaces the sessions file and then the in-memory copy; mu is held.
@@ -184,16 +141,23 @@ func (m *Manager) live(id contract.UUID) bool {
 }
 
 // hold returns the secret of a session and keeps it in the file until release.
-// A request carrying the secret is sent under admitted, a child of ctx that a
-// history reset cancels before it commits.
+// A request carrying the secret is sent under admitted, a child of ctx that
+// halt cancels before it commits. It admits nothing once halted, checked
+// under the same lock halt itself closes and cancels under, so no request can
+// be admitted between the two.
 func (m *Manager) hold(
 	ctx context.Context,
 	id contract.UUID,
 ) (admitted context.Context, secret string, release func(), ok bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	select {
+	case <-m.halted:
+		return ctx, "", nil, false
+	default:
+	}
 	for _, s := range append(slices.Clone(m.file.Retiring), m.file.Current) {
-		if s.ID != id || id == "" || m.fenced {
+		if s.ID != id || id == "" {
 			continue
 		}
 		admitted, cancel := context.WithCancelCause(ctx)
@@ -214,11 +178,11 @@ func (m *Manager) hold(
 	return ctx, "", nil, false
 }
 
-// cutOff turns the failure of a request that a history reset cancelled into
-// errStale: it says nothing about the broker.
+// cutOff turns the failure of a request that halt cancelled into errHalted: it
+// says nothing about the broker.
 func cutOff(admitted context.Context, err error) error {
-	if err != nil && errors.Is(context.Cause(admitted), errStale) {
-		return errStale
+	if err != nil && errors.Is(context.Cause(admitted), errHalted) {
+		return errHalted
 	}
 	return err
 }
@@ -234,32 +198,42 @@ func (m *Manager) endSession(id contract.UUID) {
 	}
 }
 
-// keepSession resumes or opens the session, heartbeats it every TTL/3 and opens
-// a successor when it ends or a history reset abandons it. A transient failure
-// retries with the same secret.
+// keepSession resumes or opens the session and heartbeats it every TTL/3. A
+// transient failure retries with the same secret. It stops opening or
+// heartbeating anything once a detected broker history regression halts the
+// manager (INV-21), for the rest of this Run.
 func (m *Manager) keepSession(ctx context.Context) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	var interval, delay time.Duration
 	ready := false
+	giveUp := func() bool {
+		if !m.isHalted() {
+			return false
+		}
+		if !ready {
+			ready = true
+			close(m.ready)
+		}
+		return true
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case gen := <-m.rollback:
-			if err := m.reset(ctx, gen); err != nil {
-				report(ctx, "hostres_reset_failed", err)
-			}
-			if _, ok := m.currentSession(); ok {
-				continue
-			}
 		case <-m.rotate:
 			if _, ok := m.currentSession(); ok {
 				continue
 			}
 		case <-timer.C:
 		}
+		if giveUp() {
+			return
+		}
 		ttl, err := m.renew(ctx)
+		if giveUp() {
+			return
+		}
 		switch {
 		case err == nil:
 			interval, delay = time.Duration(ttl)*time.Second/3, 0
@@ -289,8 +263,7 @@ func (m *Manager) renew(ctx context.Context) (int, error) {
 	if !ok {
 		return m.open(ctx)
 	}
-	cursor, err := m.cursor(ctx)
-	if err != nil {
+	if _, err := m.cursor(ctx); err != nil {
 		return 0, err
 	}
 	reply, _, err := send[wire.HeartbeatResponse](ctx, m, request{
@@ -302,11 +275,8 @@ func (m *Manager) renew(ctx context.Context) (int, error) {
 		return 0, errSessionEnded
 	}
 	if answered(err, wire.ErrorCodeUnknownSession) {
-		// hostres has lost a session faro holds: a history rollback.
-		if err := m.reset(ctx, cursor.HistoryGen); err != nil {
-			return 0, err
-		}
-		return 0, errSessionEnded
+		// hostres has lost a session faro holds: a broker history regression.
+		return 0, m.halt(ctx)
 	}
 	if err != nil {
 		return 0, err

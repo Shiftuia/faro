@@ -17,14 +17,17 @@ import (
 // lease.json is created if it does not name this lease yet. A late or outdated
 // view changes neither.
 func (m *Manager) accept(ctx context.Context, run Run, gen int, got answer) error {
+	if m.isHalted() {
+		return nil
+	}
 	// observe wakes waiters at the write; they are woken again once the grant is
 	// remembered.
 	defer m.notify()
 	if err := m.observe(ctx, run.StageRunID, gen, got); err != nil {
 		return err
 	}
-	// The check below and the write share the owner, so no reset or handoff comes
-	// between them.
+	// The check below and the write share the owner, so no handoff comes between
+	// them.
 	release, err := m.own(ctx)
 	if err != nil {
 		return err
@@ -96,6 +99,9 @@ func (m *Manager) handOff(
 	runDir string,
 	ref LeaseRef,
 ) (bool, error) {
+	if m.isHalted() {
+		return false, nil
+	}
 	release, err := m.own(ctx)
 	if err != nil {
 		return false, err

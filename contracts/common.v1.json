@@ -341,7 +341,7 @@
         "outbox_stuck",
         "disk_low"
       ],
-      "description": "Stateful conditions: each is raised and cleared by the health checker, except that the broker adapter raises the broker alerts; broker_history_reset opens once per rolled-back history, subject `<host_id>:<new generation>`. One-shot broker warnings are not alerts (broker.event_imported)."
+      "description": "Stateful conditions: each is raised and cleared by the health checker, except that the broker adapter raises the broker alerts; a detected broker history regression raises broker_contract with the host id as subject; nothing raises broker_history_reset any more. One-shot broker warnings are not alerts (broker.event_imported)."
     },
     "invocation_kind": {
       "enum": [

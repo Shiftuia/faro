@@ -22,8 +22,6 @@ type (
 	EventsSinceParams              = sqlcgen.EventsSinceParams
 	InitBrokerCursorParams         = sqlcgen.InitBrokerCursorParams
 	ListTasksParams                = sqlcgen.ListTasksParams
-	MarkBrokerRescanCompleteParams = sqlcgen.MarkBrokerRescanCompleteParams
-	ResetBrokerHistoryParams       = sqlcgen.ResetBrokerHistoryParams
 	TaskByIdempotencyKeyParams     = sqlcgen.TaskByIdempotencyKeyParams
 	UpdateStageRunCapacityParams   = sqlcgen.UpdateStageRunCapacityParams
 )
@@ -166,26 +164,6 @@ func (q *Queries) AdvanceBrokerCursor(ctx context.Context, arg AdvanceBrokerCurs
 	return q.gen.AdvanceBrokerCursor(ctx, arg)
 }
 
-// ResetBrokerHistory performs a fenced broker history reset using canonical updated_at.
-func (q *Queries) ResetBrokerHistory(ctx context.Context, arg ResetBrokerHistoryParams) (int64, error) {
-	ts, err := CanonicalTS(arg.Now)
-	if err != nil {
-		return 0, err
-	}
-	arg.Now = ts
-	return q.gen.ResetBrokerHistory(ctx, arg)
-}
-
-// MarkBrokerRescanComplete clears rescan_needed using canonical updated_at.
-func (q *Queries) MarkBrokerRescanComplete(ctx context.Context, arg MarkBrokerRescanCompleteParams) (int64, error) {
-	ts, err := CanonicalTS(arg.Now)
-	if err != nil {
-		return 0, err
-	}
-	arg.Now = ts
-	return q.gen.MarkBrokerRescanComplete(ctx, arg)
-}
-
 // QueuedTasks returns claim candidates in base order.
 func (q *Queries) QueuedTasks(ctx context.Context) ([]sqlcgen.QueuedTasksRow, error) {
 	return q.gen.QueuedTasks(ctx)
@@ -204,11 +182,6 @@ func (q *Queries) OpenGateDeadlines(ctx context.Context) ([]sqlcgen.OpenGateDead
 // RequeueDispatchedCommands returns interrupted dispatched commands to pending.
 func (q *Queries) RequeueDispatchedCommands(ctx context.Context) error {
 	return q.gen.RequeueDispatchedCommands(ctx)
-}
-
-// OpenMaintenance returns open scheduled maintenance commands.
-func (q *Queries) OpenMaintenance(ctx context.Context) ([]sqlcgen.OpenMaintenanceRow, error) {
-	return q.gen.OpenMaintenance(ctx)
 }
 
 // UpdateStageRunCapacity persists a run's accepted capacity observation.

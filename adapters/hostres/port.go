@@ -18,6 +18,9 @@ var _ broker.Broker = (*Manager)(nil)
 
 // Request submits or replays the run's lease request.
 func (m *Manager) Request(ctx context.Context, request broker.Request) (broker.Observation, error) {
+	if m.isHalted() {
+		return broker.Observation{}, broker.ErrUnavailable
+	}
 	run, err := m.state.HostresRun(ctx, request.RunID)
 	if err != nil {
 		return broker.Observation{}, err
@@ -33,6 +36,9 @@ func (m *Manager) Request(ctx context.Context, request broker.Request) (broker.O
 
 // Observe reads the run's lease now, or carries an unresolved request on.
 func (m *Manager) Observe(ctx context.Context, runID contract.UUID, _ contract.BrokerRef) (broker.Observation, error) {
+	if m.isHalted() {
+		return broker.Observation{}, broker.ErrUnavailable
+	}
 	run, err := m.state.HostresRun(ctx, runID)
 	if err != nil {
 		return broker.Observation{}, err
@@ -62,6 +68,9 @@ func (m *Manager) Observe(ctx context.Context, runID contract.UUID, _ contract.B
 
 // Release abandons the run's lease or request.
 func (m *Manager) Release(ctx context.Context, runID contract.UUID, ref contract.BrokerRef) (broker.Observation, error) {
+	if m.isHalted() {
+		return broker.Observation{}, broker.ErrUnavailable
+	}
 	run, err := m.state.HostresRun(ctx, runID)
 	if err != nil {
 		return broker.Observation{}, err

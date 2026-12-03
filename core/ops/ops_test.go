@@ -72,26 +72,6 @@ func TestApplyFailClosedBoundaries(t *testing.T) {
 		}
 	})
 
-	t.Run("timestamp overflow on scheduled maintenance", func(t *testing.T) {
-		ev := baseEvent
-		ev.Ts = "9999-12-31T23:59:59Z"
-		ev.Kind = contract.EventKindCommandFinished
-		ids := seqIDs(10)
-		in := task.Input{Event: ev, Payload: contract.EventPayloadCommandFinished{
-			CommandID: "0193a1b2-0000-7000-8000-000000000020",
-			Kind:      contract.EventPayloadCommandFinishedKindRunMaintenance,
-			Ok:        true,
-			Result:    contract.MaintenanceResult{Kind: contract.MaintenanceKindGC},
-		}}
-		matched := &contract.CommandPayloadRunMaintenance{
-			Kind:    contract.MaintenanceKindGC,
-			Trigger: contract.CommandPayloadRunMaintenanceTriggerSchedule,
-		}
-		if out, err := Apply(State{}, in, matched, testCfg(), &ids); err == nil || len(out.Commands) != 0 {
-			t.Fatalf("expected overflow error, got out=%+v err=%v", out, err)
-		}
-	})
-
 	t.Run("command.finished ok=true with error rejected", func(t *testing.T) {
 		ev := baseEvent
 		ev.Kind = contract.EventKindCommandFinished

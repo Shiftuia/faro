@@ -153,8 +153,7 @@ func (r reference) encode() (contract.BrokerRef, error) {
 	return contract.BrokerRef(raw), nil
 }
 
-// watched reports whether a lease is still polled: one not terminal. A lease lost
-// to a history rollback is unknown and is not watched either.
+// watched reports whether a lease is still polled: one not terminal.
 func watched(view *LeaseView) bool { return view == nil || !terminal(view.State) }
 
 // needed reports whether faro still has to ask hostres about the reference: an

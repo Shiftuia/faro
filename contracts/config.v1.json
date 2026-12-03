@@ -647,7 +647,7 @@
           "description": "Raw stdout/stderr; manifests are never deleted."
         }
       },
-      "description": "The next scheduled gc or backup is due `*_every_s` after `command.finished.ts` of the previous scheduled run_maintenance of that kind; no timer rows."
+      "description": "Faro schedules no maintenance: an operator-owned timer outside it runs GC and backups. Nothing reads `gc_every_s` or `backup_every_s`."
     },
     "observability": {
       "type": "object",

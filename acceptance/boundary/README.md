@@ -31,11 +31,8 @@
 - The hostres transport tests use `github.com/Shiftuia/faro/adapters/hostres`,
   the existing manager surface, and `hostres.StateFor(*engine.Engine) hostres.State`.
   Hostres wire views, session and request IDs are private to its opaque blob.
-- A declaration edge can target `to.escalate` with `work_type` and `reason`.
-  The child is inserted with `parent_task_id` and `spec.escalation` containing
-  `reason` and `last_result` (the full typed result). `api.NewReadHandler(db, cfg)`
-  serves task detail. Its task record exposes `parent_task_id` and
-  `rerun_of_task_id`. Explicit reruns supply both IDs in ordinary task intake.
+- `api.NewReadHandler(db, cfg)` serves task detail. Its task record exposes
+  `rerun_of_task_id`, which an explicit rerun supplies in ordinary task intake.
 
 ## Acceptance and expected red tests
 
@@ -46,8 +43,7 @@
 - AC-3. The Step 6 lifecycle runs with the independent fake and none. The
   fake drives ambiguous reply replay, waiting cancellation and capacity loss.
 - AC-4. Real decision and failure gates enforce their configured actors.
-- AC-5. Escalation rolls back both writes at either fault point, creates
-  one child on replay and exposes the links through task detail.
+- AC-5. A rerun links its earlier task through task detail.
 
 Run `go test -short ./acceptance/... ./tools/archcheck`. At the prior revision,
 architecture and vocabulary fail on existing dependencies and terms. Step 1

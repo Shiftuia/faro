@@ -6,11 +6,15 @@ The `/v1` write and read API and its callers, the CLI, health, alerts, insights 
 ## Requirements
 
 ### Requirement: Validated intake (FR-1, FR-2)
-`faro task create`, `faro task submit` and `POST /v1/tasks` SHALL validate a `task-spec.v1` by one path, a spec failing the schema or the declaration's intake rules getting typed `422` errors, storing nothing and consuming no key; the CLI SHALL write only through this API on the Unix socket.
+`faro task create`, `faro task submit` and `POST /v1/tasks` SHALL validate a `task-spec.v1` by one path, a spec failing the schema or the declaration's intake rules getting typed `422` errors and an unknown `rerun_of_task_id` `404 unknown_task`, storing nothing and consuming no key; the CLI SHALL write only through this API on the Unix socket.
 
 #### Scenario: Intake (step6: TestFreshIntakeValidation, TestDeclarationIntakeRules)
 - **WHEN** a spec breaks the schema or an intake rule; the CLI submits with `FARO_URL` set
 - **THEN** `422`, the key unused; the write goes over the Unix socket
+
+#### Scenario: Rerun link (step6: TestRerunLinksItsEarlierTask)
+- **WHEN** a rerun names a known or an unknown task; a spec names `parent_task_id` or `escalation`
+- **THEN** the link in task detail, else `404 unknown_task`; `422 schema_invalid`, nothing stored
 
 ### Requirement: One idempotency namespace (INV-11, FR-3)
 One `(actor, idempotency_key)` namespace SHALL span the four writes, resolved in the write transaction before admission rules: intake compares `submit_sha256` (RFC 8785 of the caller's request), other writes their caller-supplied identity; a match SHALL return the original outcome, a different request `409 idempotency_conflict`.
@@ -87,7 +91,7 @@ Tokens and `cost_usd` SHALL be summed exactly in Go per run, stage, task and ins
 - **THEN** the backlog, its last error and an alert; the webhook in no log, event or answer
 
 ### Requirement: Alerts (FR-81)
-Health degradations SHALL raise and clear typed alerts through `notify`, open alerts unique by `(kind, subject)` and cleared only by an open alert id; broker outage and contract alerts take the run id as subject, `broker_history_reset` `<host_id>:<history_gen>`.
+Health degradations SHALL raise and clear typed alerts through `notify`, open alerts unique by `(kind, subject)` and cleared only by an open alert id; broker outage and contract alerts take the run id as subject, a history regression's `broker_contract` the host id.
 
 #### Scenario: Alert lifecycle (step4: TestFR68AlertLifecycle; boundary: TestAlertAndEventKinds)
 - **WHEN** an alert is raised twice; cleared by a closed id; kinds are inspected

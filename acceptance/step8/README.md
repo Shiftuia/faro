@@ -7,7 +7,7 @@
 - `worker.New(worker.Dependencies)` returns a worker with `Handle(ctx, contract.CommandRecord, attempt int64) error` and `Exec(ctx, runDir string) error`. `State` provides durable run reads, event reports and alerts through the engine. The state read exposes whether a missing reference still has a pending request. `Now`, `Revision` and `Executable` are injected.
 - `Dependencies.Systemd` provides `StartTransientUnit(ctx, UnitSpec) error`, `ListJobs(ctx) ([]UnitJob, error)`, `GetUnit(ctx, name) (Unit, error)`, `CancelJob(ctx, id int) error` and `StopUnit(ctx, name) error`. `UnitSpec` carries `Name`, `Launch`, `StopGrace` and `RuntimeMax` as durations. `UnitJob` carries `ID`, `Unit` and `Kind`. `Unit` carries `State` (active, inactive, failed, absent), nullable `Process` and `ExitCode`.
 - `Dependencies.Process` provides `Identity() (contract.EventPayloadStageRunStartedProcess, error)` and `Run(ctx, Invocation) (InvocationResult, error)`. `Invocation` carries the typed `Job`, `Env` and `Stdin`. `InvocationResult` supplies raw `Stdout` and `Stderr`, `ExitCode`, `TerminalEvent`, `Usage`, nullable `ModelReported` and either a typed `Result` or `Failure`. The typed result replaces the later runner's CLI decoding at this boundary.
-- `Dependencies.Instructions(ctx, job) (role, stage string, err error)` resolves pinned text. `Dependencies.Checkout(ctx, job, pins) error` checks out the supplied repo commits at the workspace path. Prepare owns run, workspace and temp paths, prompt assembly and file publication. Typed input in the child prompt includes the complete escalation object as JSON.
+- `Dependencies.Instructions(ctx, job) (role, stage string, err error)` resolves pinned text. `Dependencies.Checkout(ctx, job, pins) error` checks out the supplied repo commits at the workspace path. Prepare owns run, workspace and temp paths, prompt assembly and file publication.
 - `dispatch.NewRunner(handle)` returns a dispatcher with `Send(ctx, cmd, attempt) error` for commands claimed by `dispatch.Once`. A stop dispatch cancels the current start context for its run. The daemon lifetime is separate from that of a unit payload.
 
 ## Coverage
@@ -20,7 +20,6 @@
 | AC-4 | G-2g covers same-daemon ambiguous starts and unavailable liveness reads. Startup can stop a unit and prove inactivity while job listing is unavailable. |
 | AC-5 | L-1, L-3, L-3b, L-5, L-6, L-7 and R-3 check inactivity, retry, grace, stop-command closure, launcher exits and settled usage (FR-45, FR-93, FR-101, FR-106, FR-107, FR-109). |
 | AC-6 | One worker lifecycle across the hostres manager, the independent fake and none checks port-driven acquisition, started references, prompt and run-file evidence, delivery, interruptible stop and release (FR-21, FR-40, FR-87, FR-95, FR-97, FR-98, FR-104). |
-| AC-7 | An escalated child receives the reason and full typed prior result in its prompt (FR-21, FR-110). |
 
 Lifecycle cases use a freshly migrated WAL database, a separate read connection, and virtual time. The fake systemd service models start jobs and units. The process fake supplies CLI output at the executor boundary. The hostres transport validates pinned request and response shapes and models launcher confirmation.
 

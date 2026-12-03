@@ -126,7 +126,6 @@
         "created_at",
         "updated_at",
         "closed_at",
-        "parent_task_id",
         "rerun_of_task_id"
       ],
       "properties": {
@@ -200,17 +199,6 @@
               "type": "null"
             }
           ]
-        },
-        "parent_task_id": {
-          "anyOf": [
-            {
-              "$ref": "common.v1.json#/$defs/task_id"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The task this one follows."
         },
         "rerun_of_task_id": {
           "anyOf": [

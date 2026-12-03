@@ -107,6 +107,8 @@ func (m *Manager) startStep(
 		return OutcomeTerminal, nil
 	case !accepts(run):
 		return "", ErrInterrupted
+	case m.isHalted():
+		return "", o.wait(ctx, errHalted)
 	case !m.isReady():
 		return "", o.wait(ctx, errNoSession)
 	case run.LeaseID != "":
@@ -226,7 +228,7 @@ func (m *Manager) settle(ctx context.Context, o *outage, gen int, err error) (Ou
 	case errors.Is(err, errSessionEnded):
 		return "", nil
 	case errors.Is(err, errStale):
-		// A history reset cut the request off; the run is read again after it.
+		// The history moved on under the probe; the run is read again after it.
 		return "", pause(ctx, nil, syncInterval)
 	case definitive(err):
 		// The intent stays: until the run records its outcome, it is what keeps a
@@ -255,7 +257,7 @@ func (m *Manager) recorded(ctx context.Context, o *outage) error {
 }
 
 // rejected records a refusal received in history gen; one that arrives after the
-// history was reset changes nothing.
+// cursor has moved to another generation changes nothing.
 func (m *Manager) rejected(ctx context.Context, o *outage, gen int) (Outcome, error) {
 	release, err := m.own(ctx)
 	if err != nil {
@@ -283,6 +285,8 @@ func (m *Manager) stopStep(
 		return m.abandon(ctx, o, run)
 	case run.RequestID == "":
 		return OutcomeAbsent, nil
+	case m.isHalted():
+		return "", o.wait(ctx, errHalted)
 	case !m.isReady():
 		return "", o.wait(ctx, errNoSession)
 	}
@@ -305,7 +309,10 @@ func (m *Manager) abandon(ctx context.Context, o *outage, run Run) (Outcome, err
 		}
 		return OutcomeTerminal, nil
 	}
-	if !m.isReady() {
+	switch {
+	case m.isHalted():
+		return "", o.wait(ctx, errHalted)
+	case !m.isReady():
 		return "", o.wait(ctx, errNoSession)
 	}
 	if !m.live(run.SessionID) {
@@ -326,10 +333,8 @@ func (m *Manager) abandon(ctx context.Context, o *outage, run Run) (Outcome, err
 		m.endSession(run.SessionID)
 		return "", nil
 	case answered(err, wire.ErrorCodeUnknownLease):
-		// A recorded lease is missing: a history rollback, whose reset leaves this
-		// stop nothing to release.
-		m.rolledBack(cursor.HistoryGen)
-		return "", o.wait(ctx, err)
+		// A recorded lease is missing: a broker history regression (INV-21).
+		return "", m.halt(ctx)
 	case endedOtherwise(err):
 		return OutcomeTerminal, nil
 	case definitive(err):

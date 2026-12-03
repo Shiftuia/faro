@@ -78,10 +78,10 @@ Startup SHALL refuse, naming every conflict: another schema; a non-terminal task
 - **WHEN** an unknown kind; invalid UTF-8 in a result; a maintenance success for another kind
 - **THEN** one `event.rejected {rejected_kind, schema_invalid}`, no outbox row; `invalid_output`, the text never stored; refused
 
-### Requirement: Backups by an external timer (FR-82)
-Online backup and GC SHALL be scheduled by an operator-owned timer outside Faro, backup daily and before each migration with a restore check of integrity and event count; the in-engine maintenance chain is legacy, kept until its removal.
+### Requirement: Maintenance only from an operator timer (FR-82)
+Online backup and GC SHALL run only on an operator-owned timer outside Faro, backup daily and before each migration with a restore check of integrity and event count; Faro SHALL create no `run_maintenance` command itself.
 
-#### Scenario: Legacy chain (step4: TestH6ScheduledMaintenanceCadence; step12: TestHealthMaintenanceTimes)
-- **WHEN** a scheduled maintenance command finishes
-- **THEN** one successor is anchored at completion; health shows the last GC and backup
-- **AND** residual: nothing seeds the first scheduled row, so no backup runs until the external timer exists
+#### Scenario: No in-engine schedule (step4: TestNoMaintenanceWithoutAnOperator; step12: TestHealthMaintenanceTimes)
+- **WHEN** a maintenance command of any trigger, including one an older binary scheduled, finishes
+- **THEN** no successor is created; health shows the last GC and backup
+- **AND** residual: no backup runs until the external timer exists

@@ -63,19 +63,12 @@ type CloseRun struct {
 	ReportingCommandID *contract.UUID
 }
 
-// Escalate directs the writer to create the task an escalation links to the one
-// that just ended, in the same transaction.
-type Escalate struct {
-	Spec contract.TaskSpec
-}
-
 // Output is the complete deterministic result of Apply.
 type Output struct {
 	State    State
 	Derived  []Derived
 	Commands []Command
 	CloseRun *CloseRun
-	Escalate *Escalate
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -112,7 +105,6 @@ func cloneState(s State) State {
 func cloneTask(t Task) Task {
 	rec := t.Record
 	rec.ClosedAt = copyPtr(rec.ClosedAt)
-	rec.ParentTaskID = copyPtr(rec.ParentTaskID)
 	rec.RerunOfTaskID = copyPtr(rec.RerunOfTaskID)
 	rec.CurrentStage = copyPtr(rec.CurrentStage)
 	rec.Outcome = cloneOutcome(rec.Outcome)
@@ -134,20 +126,8 @@ func cloneTaskSpec(spec contract.TaskSpec) contract.TaskSpec {
 		opts := contract.TaskSpecOptions{Web: copyPtr(spec.Options.Web)}
 		out.Options = &opts
 	}
-	out.ParentTaskID = copyPtr(spec.ParentTaskID)
 	out.RerunOfTaskID = copyPtr(spec.RerunOfTaskID)
-	out.Escalation = cloneEscalation(spec.Escalation)
 	return out
-}
-
-func cloneEscalation(in *contract.Escalation) *contract.Escalation {
-	if in == nil {
-		return nil
-	}
-	e := *in
-	e.LastResult.Body = contract.EscalationLastResultBody(cloneMap(map[string]any(e.LastResult.Body)))
-	e.LastResult.TreeSHA = copyPtr(e.LastResult.TreeSHA)
-	return &e
 }
 
 func cloneOutcome(o *contract.Outcome) *contract.Outcome {

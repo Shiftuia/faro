@@ -6,11 +6,15 @@ What a work type, a role and a repo contract define, how each is validated and p
 ## Requirements
 
 ### Requirement: Declarations validated at startup (FR-11)
-Every declaration in `config/work-types/` SHALL validate against `work-type.v1` and the loader rules (reachable stages, known outcomes, an edge per outcome, aliases unique, file name = name, keys under the `common.v1` key rule, a gate edge only from an outcome carrying its kind's context, valid escalation targets), and an invalid one SHALL stop startup.
+Every declaration in `config/work-types/` SHALL validate against `work-type.v1` and the loader rules (reachable stages, known outcomes, an edge per outcome, aliases unique, file name = name, keys under the `common.v1` key rule, a gate edge only from an outcome carrying its kind's context, no `escalate` edge), and an invalid one SHALL stop startup.
 
 #### Scenario: X-1 loader rules (step3: TestLoaderRejects, TestRule5GateEdgeNeedsItsContext)
-- **WHEN** a declaration breaks one rule; an escalation target is unknown, takes less than its source or closes a cycle; an integer passes 2^53-1
+- **WHEN** a declaration breaks one rule; an integer passes 2^53-1
 - **THEN** the load fails naming the first error in `(instance path, keyword)` order, and startup stops
+
+#### Scenario: No escalation (step3: TestEscalateEdgeFailsLoad)
+- **WHEN** an edge names an `escalate` target, or a null one
+- **THEN** the schema refuses it and the load fails
 
 ### Requirement: A task pins its declaration (FR-12)
 A task SHALL pin its work type's name, version and the SHA-256 of the declaration's RFC 8785 canonical JSON at intake, unaffected by later declaration changes.
@@ -54,13 +58,6 @@ A stage's effective permission SHALL be its work-type permission (`ro`, `web`) i
 - **WHEN** a research turn launches
 - **THEN** web tools are denied, the checkout is read-only and nothing else of the host is writable
 
-### Requirement: Prompt assembly (FR-21)
-The worker SHALL assemble the prompt in fixed order (stage preamble, role instructions, stage instructions, task brief and `AC-n` list, typed stage inputs, each checkout's pinned commit), store its SHA-256 and the agent-skills commit on the run, and resolve text at the job's own commit and `(work_type, version, stage)`, failing closed without guidance.
-
-#### Scenario: Prompt contents (step8: TestPromptNamesEachRepoAtItsPinnedCommit, TestEscalatedChildPromptCarriesTypedInput)
-- **WHEN** a run with several repos, a gate answer or an escalation is prepared after the daemon's ref moved
-- **THEN** each repo appears at its pinned commit, typed inputs are present, the text is the job's commit's
-
 ### Requirement: Workspaces by repo count
 A stage SHALL get a `dir`, `ro-main` or `ro-main-set` workspace for 0, 1 or 2+ repos, each checkout independent, pinned and read-only for read-only stages; a deliver stage's workspace SHALL be `dir`, its Deliverer working in the target's clone.
 
@@ -82,3 +79,10 @@ Faro code SHALL hold no repo-specific rule; per-repo behaviour SHALL come from `
 - **WHEN** the contract names a temp root; the contract blob is oversized or invalid
 - **THEN** the run uses it; `protocol_error` before the blob is read
 - **AND** residual: the contract's `env` is schema-checked only and never reaches the run
+
+### Requirement: Prompt in fixed order (FR-21)
+The worker SHALL assemble the prompt in fixed order (stage preamble, role instructions, stage instructions, task brief and `AC-n` list, typed stage inputs, each checkout's pinned commit), store its SHA-256 and the agent-skills commit on the run, and resolve text at the job's own commit and `(work_type, version, stage)`, failing closed without guidance.
+
+#### Scenario: Prompt contents (step8: TestPromptNamesEachRepoAtItsPinnedCommit, TestWorkerLifecycleAcrossBrokers)
+- **WHEN** a run with a repo is prepared after the daemon's ref moved
+- **THEN** the parts come in order, the repo at its pinned commit after the typed inputs, the text the job's commit's

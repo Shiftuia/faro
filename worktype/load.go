@@ -75,73 +75,7 @@ func Load(files map[string][]byte) ([]Declaration, error) {
 	slices.SortFunc(decls, func(a, b Declaration) int {
 		return strings.Compare(string(a.Ref.Name), string(b.Ref.Name))
 	})
-	if err := checkEscalations(decls); err != nil {
-		return nil, err
-	}
 	return decls, nil
-}
-
-// checkEscalations validates the edges that create a task of another work type.
-// The target is loaded and takes whatever the source accepted at intake, so the
-// linked task can always be created. Escalations form no cycle: each one creates
-// a task without a person asking for it.
-func checkEscalations(decls []Declaration) error {
-	byName := make(map[contract.Key]contract.WorkType, len(decls))
-	for _, d := range decls {
-		byName[d.Decl.Name] = d.Decl
-	}
-	// done marks a work type whose escalations are known to end.
-	done, open := map[contract.Key]bool{}, map[contract.Key]bool{}
-	var visit func(source contract.WorkType) error
-	visit = func(source contract.WorkType) error {
-		if done[source.Name] {
-			return nil
-		}
-		if open[source.Name] {
-			return errors.New("worktype: escalations form a cycle through " + string(source.Name))
-		}
-		open[source.Name] = true
-		for _, e := range source.Edges {
-			if e.To.Escalate == nil {
-				continue
-			}
-			name := e.To.Escalate.WorkType
-			target, ok := byName[name]
-			if !ok {
-				return errors.New("worktype: " + string(source.Name) + " escalates to unknown work type " + string(name))
-			}
-			if !takesAll(target, source) {
-				return errors.New("worktype: " + string(name) + " does not take every task " + string(source.Name) + " can escalate")
-			}
-			if err := visit(target); err != nil {
-				return err
-			}
-		}
-		done[source.Name] = true
-		return nil
-	}
-	for _, d := range decls {
-		if err := visit(d.Decl); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// takesAll reports whether target accepts every repo count, option and number of
-// acceptance items that source accepts.
-func takesAll(target, source contract.WorkType) bool {
-	slot := func(from, to *contract.WorkspaceKind) bool { return from == nil || to != nil }
-	if !slot(source.Workspace.Zero, target.Workspace.Zero) || !slot(source.Workspace.One, target.Workspace.One) ||
-		!slot(source.Workspace.Many, target.Workspace.Many) {
-		return false
-	}
-	for _, option := range source.Intake.OptionsAllowed {
-		if !slices.Contains(target.Intake.OptionsAllowed, option) {
-			return false
-		}
-	}
-	return target.Intake.AcceptanceMin <= source.Intake.AcceptanceMin
 }
 
 func decodeOne(fileName string, data []byte) (contract.WorkType, error) {

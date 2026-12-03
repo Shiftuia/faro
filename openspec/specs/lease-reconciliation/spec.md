@@ -56,14 +56,6 @@ Only the watcher SHALL long-poll a recorded lease, and an event SHALL only trigg
 - **WHEN** an event about a run races a long poll; an older poll's duplicate reply arrives; a relevant one-shot warning arrives
 - **THEN** the read view is stored, a lost one stopping a `starting` run once; no second stop; one import and notification, `broker_warnings_24h` up
 
-### Requirement: History-reset triggers
-The session keeper alone SHALL reset, after withholding secrets and cancelling admitted requests, on `410 cursor_unknown`, a lower `rev` then a health instance unlike the view's label, `404 unknown_lease` for a recorded lease, a lease answered under another session or request, or `404 unknown_session` on heartbeat.
-
-#### Scenario: R-4 broker restore (step7: TestSubscriberFencesAndRollback, TestRestoredBrokerAfterCursorRebindAndFaroRestart)
-- **WHEN** the broker's database is restored; the broker restarts with an open stream
-- **THEN** a reset, events re-read and deduplicated, health yellow, never cleared; the cursor rebinds without a reset
-- **AND** X-25 residual: a restore keeping the cursor but not Faro's session answers 401, no trigger, so runs stall loudly
-
 ### Requirement: Launcher command
 `Launch` SHALL read the lease anew, hand the grant off and return `<hostres> exec -- <payload>` with the grant's slice and environment through the executable resolved at startup; no grant SHALL be `ErrUnavailable`.
 
@@ -77,3 +69,11 @@ Host runs against a broker SHALL start only after it passes its acceptance gates
 #### Scenario: P-1 prerequisite (step1: TestHostresCheckoutDrift; kfix: TestCheckScriptPrintsHostresDrift)
 - **WHEN** a local hostres checkout differs from the pin
 - **THEN** `make check` prints the drift line, neither failing nor skipping silently
+
+### Requirement: History-regression triggers
+The adapter SHALL take as a history regression `410 cursor_unknown`, a lower `rev` then a health instance unlike the view's label, `404 unknown_lease` for a recorded lease, a lease answered under another session or request, or `404 unknown_session` on heartbeat, and fail closed (INV-21); a broker restart keeping its history SHALL only rebind the cursor.
+
+#### Scenario: R-4 broker restore (step7: TestHistoryRegressionFailsClosed, TestRestoredBrokerAfterCursorRebindAndFaroRestart, TestSubscriberFencesAndRollback)
+- **WHEN** each trigger answers; the broker restarts with an open stream; after a Faro restart a restored broker answers a lower `rev`
+- **THEN** one `broker_contract` alert, nothing settled; the cursor rebinds with no alert; one alert, the run still holds its lease
+- **AND** X-25 residual: a restore keeping the cursor but not Faro's session answers 401, no trigger, so runs stall loudly

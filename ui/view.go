@@ -157,7 +157,7 @@ type taskWaitRow struct{ Text string }
 type taskView struct {
 	Error                                      string
 	ID, Title, State, Outcome, Stage, WorkType string
-	ParentTaskID, RerunOfTaskID                string
+	RerunOfTaskID                              string
 	Created, Updated, Closed                   string
 	Timeline                                   timelineView
 	Gates                                      gatesView

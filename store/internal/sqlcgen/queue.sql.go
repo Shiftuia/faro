@@ -426,28 +426,6 @@ func (q *Queries) LastSentNotificationAt(ctx context.Context) ([]LastSentNotific
 	return items, nil
 }
 
-const markBrokerRescanComplete = `-- name: MarkBrokerRescanComplete :execrows
-UPDATE broker_cursor
-SET rescan_needed = 0, updated_at = CAST(?1 AS TEXT)
-WHERE host_id = ?2
-  AND history_gen = ?3
-`
-
-type MarkBrokerRescanCompleteParams struct {
-	Now        string
-	HostID     string
-	HistoryGen int64
-}
-
-// clear rescan_needed only for the matching history generation; it never survives a reset transaction.
-func (q *Queries) MarkBrokerRescanComplete(ctx context.Context, arg MarkBrokerRescanCompleteParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, markBrokerRescanComplete, arg.Now, arg.HostID, arg.HistoryGen)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const nextDeadline = `-- name: NextDeadline :one
 SELECT min(d) AS next_at FROM (
   SELECT min(g.deadline) AS d FROM gates g WHERE g.state = 'open' AND g.deadline > CAST(?1 AS TEXT)
@@ -545,44 +523,6 @@ func (q *Queries) OpenGateDeadlines(ctx context.Context) ([]OpenGateDeadlinesRow
 	return items, nil
 }
 
-const openMaintenance = `-- name: OpenMaintenance :many
-
-SELECT id, CAST(json_extract(payload_json, '$.kind') AS TEXT) AS kind, not_before FROM outbox
-WHERE kind = 'run_maintenance' AND json_extract(payload_json, '$.trigger') = 'schedule'
-  AND state IN ('pending', 'dispatched') ORDER BY seq
-`
-
-type OpenMaintenanceRow struct {
-	ID        string
-	Kind      string
-	NotBefore sql.NullString
-}
-
-// enum: local
-// core/ops keeps exactly one open scheduled run_maintenance per kind.
-func (q *Queries) OpenMaintenance(ctx context.Context) ([]OpenMaintenanceRow, error) {
-	rows, err := q.db.QueryContext(ctx, openMaintenance)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []OpenMaintenanceRow{}
-	for rows.Next() {
-		var i OpenMaintenanceRow
-		if err := rows.Scan(&i.ID, &i.Kind, &i.NotBefore); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const queuedTasks = `-- name: QueuedTasks :many
 
 SELECT id, seq, priority_class, tier, enqueued_at, enqueue_seq, work_type_sha256, role, current_stage, primary_repo
@@ -649,39 +589,6 @@ UPDATE outbox SET state = 'pending' WHERE state = 'dispatched'
 func (q *Queries) RequeueDispatchedCommands(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, requeueDispatchedCommands)
 	return err
-}
-
-const resetBrokerHistory = `-- name: ResetBrokerHistory :execrows
-UPDATE broker_cursor
-SET instance_id = ?1,
-    seq = 0,
-    history_gen = history_gen + 1,
-    rescan_needed = 1,
-    updated_at = CAST(?2 AS TEXT)
-WHERE host_id = ?3
-  AND history_gen = ?4
-`
-
-type ResetBrokerHistoryParams struct {
-	InstanceID  string
-	Now         string
-	HostID      string
-	ExpectedGen int64
-}
-
-// generation-fenced start of the next history. The engine settles the old history's reservations in the same
-// transaction and clears rescan_needed there too.
-func (q *Queries) ResetBrokerHistory(ctx context.Context, arg ResetBrokerHistoryParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, resetBrokerHistory,
-		arg.InstanceID,
-		arg.Now,
-		arg.HostID,
-		arg.ExpectedGen,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
 }
 
 const retainedBrokerRuns = `-- name: RetainedBrokerRuns :many

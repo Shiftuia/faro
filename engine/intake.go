@@ -8,7 +8,6 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/task"
-	"github.com/Shiftuia/faro/store"
 )
 
 // CreateTask applies a schema-validated intake request whose canonical form hashes
@@ -154,28 +153,16 @@ func (w *writer) admitIntake(
 		return none, decl, refuse(contract.ErrorCodeUnknownWorkType, "unknown work type"), nil
 	}
 	expanded := expandAlias(spec, alias)
-	if spec.Escalation != nil {
-		return none, decl, refuse(contract.ErrorCodeSchemaInvalid, "only faro sets escalation"), nil
-	}
 	if refusal := w.checkSpec(expanded, ref.Name, decl, alias); refusal != nil {
 		return none, decl, refusal, nil
 	}
-	for _, linked := range []*contract.UUID{spec.ParentTaskID, spec.RerunOfTaskID} {
-		if linked == nil {
-			continue
-		}
-		found, err := w.q.TaskExists(ctx, string(*linked))
+	if spec.RerunOfTaskID != nil {
+		found, err := w.q.TaskExists(ctx, string(*spec.RerunOfTaskID))
 		if err != nil {
-			return none, decl, nil, fmt.Errorf("engine: linked task %s: %w", *linked, err)
+			return none, decl, nil, fmt.Errorf("engine: linked task %s: %w", *spec.RerunOfTaskID, err)
 		}
 		if !found {
-			return none, decl, refuse(contract.ErrorCodeUnknownTask, "unknown linked task "+string(*linked)), nil
-		}
-	}
-	if spec.RerunOfTaskID != nil {
-		refusal, err := w.checkRerun(ctx, *spec.RerunOfTaskID, spec.ParentTaskID)
-		if err != nil || refusal != nil {
-			return none, decl, refusal, err
+			return none, decl, refuse(contract.ErrorCodeUnknownTask, "unknown linked task "+string(*spec.RerunOfTaskID)), nil
 		}
 	}
 	if spec.RejectIfPaused {
@@ -186,22 +173,6 @@ func (w *writer) admitIntake(
 		}
 	}
 	return contract.EventPayloadTaskSubmitted{Spec: expanded, WorkType: ref, SubmitSHA256: submit}, decl, nil, nil
-}
-
-// checkRerun refuses a rerun of an escalated task that does not also link to the
-// task the escalation created: the chain would lose that step.
-func (w *writer) checkRerun(ctx context.Context, rerunOf contract.UUID, parent *contract.UUID) (*Refusal, error) {
-	link, err := w.q.EscalationRerunLink(ctx, store.EscalationRerunLinkParams{
-		RerunOfID: string(rerunOf), ChildID: nullable(parent),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("engine: rerun of task %s: %w", rerunOf, err)
-	}
-	if link.Escalated == 1 && link.Linked == 0 {
-		return refuse(contract.ErrorCodeSchemaInvalid,
-			"a rerun of an escalated task names the task its escalation created as parent_task_id"), nil
-	}
-	return nil, nil
 }
 
 // expandAlias adds the options an intake alias implies.

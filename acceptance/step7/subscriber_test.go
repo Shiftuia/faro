@@ -52,24 +52,11 @@ func TestSubscriberCursorAndImport(t *testing.T) {
 		stream = b.next(events)
 		equal(t, stream.req.URL.Query().Get("since"), "3")
 		equal(t, stream.req.URL.Query().Get("instance"), instance)
-		// A restored history reassigns seqs while preserving event identities.
-		nextInstance := id(20)
-		b.status["instance_id"], b.health["instance_id"] = nextInstance, nextInstance
-		stream.json(t, 410, "error", object{"code": "cursor_unknown", "message": "restored"})
-		restored := b.next(events)
-		equal(t, restored.req.URL.Query().Get("since"), "0")
-		equal(t, b.cursor(), "1/0")
-		w, a, i := warning(4), alert(5), info(6)
-		for _, e := range []object{w, a, i} {
-			e["instance_id"] = nextInstance
-		}
-		restored.stream(t, w, a, i)
-		b.waitFor("replayed stream", func() bool { return b.cursor() == "1/6" })
+		// A replayed event identity imports nothing twice.
+		stream.stream(t, warning(4), alert(5), info(6))
+		b.waitFor("resumed stream", func() bool { return b.cursor() == "0/6" })
 		equal(t, b.imports(), 2)
 		equal(t, b.notifications(), 2)
-		resumed := b.next(events)
-		equal(t, resumed.req.URL.Query().Get("since"), "6")
-		equal(t, resumed.req.URL.Query().Get("instance"), nextInstance)
 	})
 }
 func TestSubscriberFencesAndRollback(t *testing.T) {

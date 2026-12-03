@@ -39,7 +39,6 @@ func buildTask(detail contract.TaskDetail) taskView {
 	v.Created = absolute(detail.Task.CreatedAt)
 	v.Updated = absolute(detail.Task.UpdatedAt)
 	v.Closed = absolutePtr(detail.Task.ClosedAt)
-	v.ParentTaskID = uuidOrEmpty(detail.Task.ParentTaskID)
 	v.RerunOfTaskID = uuidOrEmpty(detail.Task.RerunOfTaskID)
 	v.Timeline = buildTimeline(detail.Timeline)
 	v.Gates = buildTaskGates(detail.Gates)

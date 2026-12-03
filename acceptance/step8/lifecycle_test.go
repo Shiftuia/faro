@@ -1,7 +1,6 @@
 package step8_test
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -126,42 +125,4 @@ func (b *lab) logs(j contract.Job) {
 			b.t.Fatalf("manifest embeds message text %q", text)
 		}
 	}
-}
-
-// An escalated child uses its persisted typed escalation input in Prepare
-// and that same prompt enters the process port.
-func TestEscalatedChildPromptCarriesTypedInput(t *testing.T) {
-	scenarioWithEscalation(t, func(b *lab) {
-		parent := b.intake("parent-escalates")
-		j := b.start(parent, "execute")
-		b.started(j, false, true, 1)
-		b.finish(j)
-		b.terminal(j, "succeeded", "")
-		want(t, scalar[string](t, b.peer, "SELECT state FROM tasks WHERE id=?", parent), "escalated")
-		child := scalar[contract.UUID](t, b.peer, "SELECT id FROM tasks WHERE parent_task_id=?", parent)
-		escalation := scalar[string](t, b.peer, "SELECT json_extract(spec_json,'$.escalation') FROM tasks WHERE id=?", child)
-		j = b.start(child, "execute")
-		b.started(j, false, true, 1)
-		prompt := string(read(t, b.file(j, "prompt.md")))
-		if !containsJSON(t, prompt, escalation) {
-			t.Fatal("child prompt omitted spec.escalation with the full typed last result")
-		}
-		b.finish(j)
-		b.terminal(j, "succeeded", "")
-	})
-}
-
-func containsJSON(t *testing.T, text, expected string) bool {
-	t.Helper()
-	want := string(encode(t, parse[any](t, []byte(expected))))
-	for i, char := range text {
-		if char != '{' {
-			continue
-		}
-		var decoded any
-		if err := json.NewDecoder(strings.NewReader(text[i:])).Decode(&decoded); err == nil && string(encode(t, decoded)) == want {
-			return true
-		}
-	}
-	return false
 }

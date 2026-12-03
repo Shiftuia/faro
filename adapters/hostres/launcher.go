@@ -70,8 +70,8 @@ func (m *Manager) Launch(ctx context.Context, run broker.Run, payload []string) 
 	if err != nil {
 		return none, err
 	}
-	// Only a grant read from here on counts: a read that finds a rolled-back
-	// history keeps none.
+	// Only a grant read from here on counts: a read that finds the manager
+	// halted keeps none.
 	m.forgetGrant(run.ID)
 	if _, err := m.refresh(ctx, cursor.HistoryGen, stored.LeaseID, 0); err != nil {
 		return none, unavailable(err)

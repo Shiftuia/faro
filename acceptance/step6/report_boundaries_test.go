@@ -35,13 +35,12 @@ func TestMaintenanceResultMustMatchStoredKind(t *testing.T) {
 		},
 	}
 	must(t, e.Submit(t.Context(), report))
-	want(t, total(t, f, "outbox"), commandCount+1)
+	// Faro schedules no successor: maintenance runs only on an operator's trigger.
+	want(t, total(t, f, "outbox"), commandCount)
 	want(t, scalar[int](t, f.peer, `SELECT count(*) FROM outbox o JOIN events e ON e.id=o.result_event_id
-		JOIN outbox next ON next.caused_by_event=e.id
 		WHERE o.id=? AND o.state='done' AND o.attempts=1 AND e.kind='command.finished' AND e.causation_id=o.id
 		AND e.causation_attempt=o.attempts AND json_extract(e.payload_json,'$.result.kind')='backup'
-		AND next.kind='run_maintenance' AND next.state='pending' AND json_extract(next.payload_json,'$.kind')='backup'
-		AND json_extract(next.payload_json,'$.trigger')='schedule' AND next.not_before='2026-11-27T00:01:00.000000000Z'`, id(80)), 1)
+		AND NOT EXISTS (SELECT 1 FROM outbox next WHERE next.caused_by_event=e.id)`, id(80)), 1)
 }
 
 func TestLastMaintenanceIgnoresRejectedSuccess(t *testing.T) {
@@ -60,12 +59,10 @@ func TestLastMaintenanceIgnoresRejectedSuccess(t *testing.T) {
 			if tc.previous != "" {
 				report.Ts = epoch
 				must(t, e.Submit(t.Context(), report))
-				successor := scalar[contract.UUID](t, f.peer, "SELECT id FROM outbox WHERE kind='run_maintenance' AND state='pending'")
-				n, err := e.ClaimCommandAttempt(t.Context(), string(successor), 0, later)
-				must(t, err)
-				want(t, n, int64(1))
-				report.CausationID = &successor
-				report.Payload["command_id"] = successor
+				f.maint(t, 81, "dispatched", 1)
+				next := contract.UUID(id(81))
+				report.CausationID = &next
+				report.Payload["command_id"] = next
 			}
 			command := string(*report.CausationID)
 			must(t, e.Startup(t.Context()))

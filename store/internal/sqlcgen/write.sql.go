@@ -155,31 +155,6 @@ func (q *Queries) EndedJobRuns(ctx context.Context) ([]string, error) {
 	return items, nil
 }
 
-const escalationRerunLink = `-- name: EscalationRerunLink :one
-SELECT CAST(t.state = 'escalated' AS INTEGER) AS escalated, -- enum: local
-       CAST(EXISTS (SELECT 1 FROM tasks c WHERE c.id = ?1 AND c.parent_task_id = t.id
-                    AND json_extract(c.spec_json, '$.escalation') IS NOT NULL) AS INTEGER) AS linked
-FROM tasks t WHERE t.id = ?2
-`
-
-type EscalationRerunLinkParams struct {
-	ChildID   sql.NullString
-	RerunOfID string
-}
-
-type EscalationRerunLinkRow struct {
-	Escalated int64
-	Linked    int64
-}
-
-// whether the task a rerun names ended by escalating, and whether child_id is the task that escalation created.
-func (q *Queries) EscalationRerunLink(ctx context.Context, arg EscalationRerunLinkParams) (EscalationRerunLinkRow, error) {
-	row := q.db.QueryRowContext(ctx, escalationRerunLink, arg.ChildID, arg.RerunOfID)
-	var i EscalationRerunLinkRow
-	err := row.Scan(&i.Escalated, &i.Linked)
-	return i, err
-}
-
 const eventPayload = `-- name: EventPayload :one
 SELECT payload_json FROM events WHERE id = ?1
 `

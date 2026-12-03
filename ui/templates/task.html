@@ -22,7 +22,6 @@
 <tr><td>created</td><td>{{.Created}}</td></tr>
 <tr><td>updated</td><td>{{.Updated}}</td></tr>
 <tr><td>closed</td><td>{{.Closed}}</td></tr>
-{{if .ParentTaskID}}<tr><td>parent</td><td><a href="../tasks/{{.ParentTaskID}}">{{.ParentTaskID}}</a></td></tr>{{end}}
 {{if .RerunOfTaskID}}<tr><td>rerun of</td><td><a href="../tasks/{{.RerunOfTaskID}}">{{.RerunOfTaskID}}</a></td></tr>{{end}}
 </table>
 {{end}}

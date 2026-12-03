@@ -40,51 +40,29 @@ func completionInput(t *testing.T, seq int, p contract.EventPayloadCommandFinish
 	return in
 }
 
-// AC-7. The writer supplies the payload of the completed
-// command. A failed finish has no result from which to infer the kind.
-func TestH6ScheduledMaintenanceCadence(t *testing.T) {
+// Faro schedules no maintenance of its own: a finished run_maintenance of any
+// kind, outcome or trigger, including a schedule an older binary left behind,
+// is accepted and emits no command.
+func TestNoMaintenanceWithoutAnOperator(t *testing.T) {
 	cfg := snapshot(t).Config
+	triggers := []contract.CommandPayloadRunMaintenanceTrigger{
+		contract.CommandPayloadRunMaintenanceTriggerSchedule,
+		contract.CommandPayloadRunMaintenanceTriggerOperator,
+		contract.CommandPayloadRunMaintenanceTriggerPreMigration,
+	}
 	for _, kind := range []contract.MaintenanceKind{"gc", "backup"} {
 		for _, ok := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s/ok=%t", kind, ok), func(t *testing.T) {
-				periodic := contract.CommandPayloadRunMaintenance{Kind: kind, Trigger: "schedule"}
-				trigger := contract.CommandPayloadRunMaintenanceTriggerOperator
-				if kind == "backup" {
-					trigger = "pre_migration"
-				}
-				adHoc := contract.CommandPayloadRunMaintenance{Kind: kind, Trigger: trigger}
-				out, err := ops.Apply(ops.State{}, finished(t, 301, id(2), kind, ok), &adHoc, cfg, &ids{40000})
-				if err != nil {
-					t.Fatal(err)
-				}
-				requireAccepted(t, out)
-				for _, c := range out.Commands {
-					if c.Record.Kind == "run_maintenance" {
-						t.Fatalf("%s completion emitted %+v", trigger, c)
+			for _, trigger := range triggers {
+				t.Run(fmt.Sprintf("%s/%s/ok=%t", kind, trigger, ok), func(t *testing.T) {
+					stored := contract.CommandPayloadRunMaintenance{Kind: kind, Trigger: trigger}
+					out, err := ops.Apply(ops.State{}, finished(t, 302, id(1), kind, ok), &stored, cfg, &ids{41000})
+					if err != nil {
+						t.Fatal(err)
 					}
-				}
-				in := finished(t, 302, id(1), kind, ok)
-				out, err = ops.Apply(out.State, in, &periodic, cfg, &ids{41000})
-				if err != nil {
-					t.Fatal(err)
-				}
-				requireAccepted(t, out)
-				var successors []task.Command
-				for _, c := range out.Commands {
-					if c.Record.Kind == "run_maintenance" {
-						successors = append(successors, c)
-					}
-				}
-				equal(t, "scheduled successors", len(successors), 1)
-				c := successors[0]
-				equal(t, "successor payload", c.Payload, periodic)
-				interval := cfg.Maintenance.GCEveryS
-				if kind == "backup" {
-					interval = cfg.Maintenance.BackupEveryS
-				}
-				equal(t, "next due from finish ts", c.Record.NotBefore, ptr(at(713+interval)))
-				requireCommandEnvelope(t, c.Record, in.Event)
-			})
+					requireAccepted(t, out)
+					equal(t, "commands after a finished maintenance", len(out.Commands), 0)
+				})
+			}
 		}
 	}
 }

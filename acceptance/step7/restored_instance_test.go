@@ -3,9 +3,6 @@ package step7_test
 import (
 	"net/http"
 	"testing"
-	"time"
-
-	"github.com/Shiftuia/faro/contract"
 )
 
 func TestRestoredBrokerAfterCursorRebindAndFaroRestart(t *testing.T) {
@@ -37,7 +34,7 @@ func TestRestoredBrokerAfterCursorRebindAndFaroRestart(t *testing.T) {
 		b.waitFor("restored instance cursor", func() bool { return b.cursor() == "0/22" })
 		equal(t, b.projection(cmd), "held/7")
 		equal(t, b.state(cmd), "running/-")
-		equal(t, b.resetAlerts(), 0)
+		equal(t, value[int](t, b.peer, "SELECT count(*) FROM alerts"), 0)
 		b.stop()
 
 		b.start()
@@ -47,19 +44,16 @@ func TestRestoredBrokerAfterCursorRebindAndFaroRestart(t *testing.T) {
 		poll := b.poll(50)
 		equal(t, poll.req.URL.Query().Get("since_rev"), "7")
 		poll.json(t, http.StatusOK, "lease", b.view(cmd, 50, old, "expired", 3))
-		b.pump()
-		if b.historyGen() == 0 {
-			advance(time.Second)
-			b.pump()
-		}
-		if b.historyGen() == 0 {
-			t.Fatalf("lower revision from restored broker left run %s with projection %s", b.state(cmd), b.projection(cmd))
-		}
-		equal(t, b.cursor(), "1/0")
-		equal(t, b.projection(cmd), "lost/7")
-		equal(t, b.lostRuns(), 1)
-		equal(t, b.resetAlerts(), 1)
-		b.waitFor("fresh session after restore", func() bool { return b.sessions(t).Current.ID == fresh })
-		b.finishLostRuns([]contract.CommandRecord{cmd})
+		// A lower revision from another broker instance than the view's is a
+		// history regression: it fails closed and the run keeps its lease.
+		b.waitFor("broker_contract alert about the host", func() bool {
+			return value[int](t, b.peer, "SELECT count(*) FROM alerts WHERE kind='broker_contract' AND subject=?", host) == 1
+		})
+		equal(t, b.cursor(), "0/22")
+		equal(t, b.projection(cmd), "held/7")
+		equal(t, b.state(cmd), "running/-")
+		equal(t, b.lostRuns(), 0)
+		equal(t, b.historyGen(), 0)
+		equal(t, b.sessions(t).Current, session{old, secret})
 	})
 }

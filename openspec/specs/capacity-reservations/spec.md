@@ -27,13 +27,6 @@ A request SHALL be identified by the run and its `start_job` id, marked `broker_
 - **WHEN** a request's reply is lost; the run ends before any intent
 - **THEN** the replay returns the same reservation, one run starts; the mark clears with nothing requested
 
-### Requirement: Only confirmed, current answers decide (INV-20)
-Only a reply with the status the broker's contract gives it and a decoded body, asked in the current history generation, SHALL decide, applied only while the run's reference is the one asked about and the version is higher; the port SHALL return anything else as an error.
-
-#### Scenario: Unconfirmed answers (step7: TestSubmitRetriesMismatchedDefinitiveStatus, TestAbandonedHistoryInputsAtWriterReservation)
-- **WHEN** a code arrives under a status the contract does not give it; an old history's answer reaches the writer
-- **THEN** the call is retried; nothing changes
-
 ### Requirement: Port calls and the opaque reference
 `Request`, `Observe` and `Release` SHALL return a confirmed observation with the reference to use next, or an error (`ErrUnavailable` when nothing was decided); `broker_ref` SHALL be a JSON object only the adapter reads, stored byte for byte; `ErrRefused` SHALL end the unstarted run `failed(spawn_error)`, settled.
 
@@ -77,20 +70,6 @@ While the broker is unavailable no new run SHALL start: an unanswered request ke
 - **WHEN** the broker stops answering and comes back
 - **THEN** waits and one alert while down; the next definitive answer clears it for good
 
-### Requirement: Fenced journal writes
-An adapter that follows its broker SHALL write through `broker.Journal`, every write comparing what the caller observed (history generation, reference, cursor) in one `BEGIN IMMEDIATE` transaction and changing nothing when it moved.
-
-#### Scenario: Fenced cursor (h2: TestH2_AC_7_FencedBrokerCursorAndDurableRescan, TestH2_AC_6_OpenCapacityAndPartialIndex)
-- **WHEN** a cursor advance or observation races a reset or a newer write
-- **THEN** the stale write changes nothing
-
-### Requirement: History reset (INV-21)
-A broker history rollback SHALL, in one transaction, raise `history_gen`, reset the cursor, settle every open reservation as lost (a recorded cancel still wins), end every unanswered request's `starting` run `failed(capacity_lost)` and raise one `broker_history_reset`; nothing of the old history SHALL act again.
-
-#### Scenario: R-9 rollback (step7: TestHistoryRollbackLosesEveryLease, TestResetCancelsPausedCommandAdmission)
-- **WHEN** a rollback is confirmed with holding, waiting and unanswered runs
-- **THEN** each takes the `capacity_lost` path with at most one ladder retry; old-credential requests are cancelled first; a late old reply hands off nothing
-
 ### Requirement: Adapter boundary (FR-104)
 An adapter SHALL validate what it sends against its broker's pinned contract, and inbound data SHALL reach Faro only as the port's typed observation, event reference and opaque wait sample, unknown values becoming `unknown`.
 
@@ -98,3 +77,29 @@ An adapter SHALL validate what it sends against its broker's pinned contract, an
 - **WHEN** every pinned lease, wait and event example and a later minor's state arrive
 - **THEN** port values; an unknown state is `lost(unknown)`, unsettled
 - **AND** X-27: that lease is neither watched nor released, so it stays charged until Faro's session ends
+
+### Requirement: Only confirmed answers decide (INV-20)
+Only a reply with the status the broker's contract gives it and a decoded body SHALL decide, applied only while the run's reference is the one asked about and the version is higher; the port SHALL return anything else as an error.
+
+#### Scenario: Unconfirmed answers (step7: TestSubmitRetriesMismatchedDefinitiveStatus, TestWatcherFencesInFlightView)
+- **WHEN** a code arrives under a status the contract does not give it; a lower or replaced view reaches the writer
+- **THEN** the call is retried; nothing changes
+
+### Requirement: Journal writes are fenced
+An adapter that follows its broker SHALL write through `broker.Journal`, every write comparing what the caller observed (history generation, reference, cursor) in one `BEGIN IMMEDIATE` transaction and changing nothing when it moved.
+
+#### Scenario: Fenced cursor (h2: TestH2_AC_7_FencedBrokerCursor, TestH2_AC_6_OpenCapacityAndPartialIndex)
+- **WHEN** a cursor advance or observation races a newer write
+- **THEN** the stale write changes nothing
+
+### Requirement: History regression fails closed (INV-21)
+A broker history regression the adapter detects SHALL raise one `broker_contract` alert with the host id as subject and stop the adapter until Faro restarts: it SHALL cancel every request already sent, send none carrying a session secret, and settle, release, replace, hand off or import nothing more and open no session, so every run keeps its state and waits (FR-41); `history_gen` and `broker_generation` stay 0.
+
+#### Scenario: R-9 fail closed (step7: TestHistoryRegressionFailsClosed)
+- **WHEN** a regression is detected with a holding, a waiting and an unanswered run, and a grant answers afterwards
+- **THEN** one alert; each run keeps its state and observation, no stop, retry, session, import or `lease.json`
+- **AND** residual: nothing recovers by itself; the operator stops Faro before restoring its broker
+
+#### Scenario: In-flight requests end (step7: TestHistoryRegressionCancelsInFlightRequests)
+- **WHEN** a submit, a release, a lookup and a lease read are in flight at the regression
+- **THEN** each is cancelled; no later request carries a session secret

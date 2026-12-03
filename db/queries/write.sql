@@ -210,13 +210,6 @@ ORDER BY e.seq;
 UPDATE stage_runs SET broker_pending = 0, broker_settled = 1
 WHERE id = sqlc.arg(id) AND broker_status IS NULL;
 
--- name: EscalationRerunLink :one
--- whether the task a rerun names ended by escalating, and whether child_id is the task that escalation created.
-SELECT CAST(t.state = 'escalated' AS INTEGER) AS escalated, -- enum: local
-       CAST(EXISTS (SELECT 1 FROM tasks c WHERE c.id = sqlc.narg(child_id) AND c.parent_task_id = t.id
-                    AND json_extract(c.spec_json, '$.escalation') IS NOT NULL) AS INTEGER) AS linked
-FROM tasks t WHERE t.id = sqlc.arg(rerun_of_id);
-
 -- name: SetBrokerPending :execrows
 -- marks, before the request is sent, that a run may hold a reservation faro has no reference to; or clears the mark.
 UPDATE stage_runs SET broker_pending = sqlc.arg(pending) WHERE id = sqlc.arg(id);

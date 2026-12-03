@@ -137,7 +137,6 @@ func applySubmitted(s State, in Input, p contract.EventPayloadTaskSubmitted, ids
 			WorkType:               p.WorkType,
 			SubmitSHA256:           p.SubmitSHA256,
 			Source:                 in.Event.Actor,
-			ParentTaskID:           copyPtr(p.Spec.ParentTaskID),
 			RerunOfTaskID:          copyPtr(p.Spec.RerunOfTaskID),
 			State:                  contract.TaskStateQueued,
 			EffectivePriorityClass: p.Spec.PriorityClass,
@@ -956,8 +955,7 @@ func (a size) less(b size) bool {
 }
 
 func buildAgentInputs(s State, rIdx int) contract.AgentSpecInputs {
-	// The worker reads no database, so the job carries what led to this task.
-	inputs := contract.AgentSpecInputs{Escalation: cloneEscalation(s.Task.Record.Spec.Escalation)}
+	var inputs contract.AgentSpecInputs
 	cur := s.Runs[rIdx].Record
 	if rIdx > 0 {
 		prev := s.Runs[rIdx-1].Record

@@ -9,9 +9,6 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// maxReasonRunes is common.v1 reason_text's maximum.
-const maxReasonRunes = 2000
-
 type edgeKey struct {
 	from contract.Key
 	on   contract.StageOutcome
@@ -246,18 +243,9 @@ func buildEdges(
 				return nil, nil, nil, errors.New("graph: unknown outcome code " + string(*e.To.End))
 			}
 			if *e.To.End == contract.OutcomeCodeEscalated {
-				return nil, nil, nil, errors.New("graph: only an escalation ends a task as escalated")
+				return nil, nil, nil, errors.New("graph: outcome " + string(*e.To.End) + " is not one a declaration may end with")
 			}
 			ends[*e.To.End] = true
-		}
-		if e.To.Escalate != nil {
-			if !validKey(e.To.Escalate.WorkType) {
-				return nil, nil, nil, errors.New("graph: invalid escalation work type " + string(e.To.Escalate.WorkType))
-			}
-			if n := utf8.RuneCountInString(string(e.To.Escalate.Reason)); n < 1 || n > maxReasonRunes {
-				return nil, nil, nil, errors.New("graph: escalation reason must be 1 to 2000 characters")
-			}
-			ends[contract.OutcomeCodeEscalated] = true
 		}
 		edges[k] = cloneEdgeTo(e.To)
 	}
@@ -370,9 +358,6 @@ func countTargets(to contract.EdgeTo) int {
 		n++
 	}
 	if to.End != nil {
-		n++
-	}
-	if to.Escalate != nil {
 		n++
 	}
 	return n
@@ -489,10 +474,6 @@ func cloneEdgeTo(to contract.EdgeTo) contract.EdgeTo {
 	if to.End != nil {
 		v := *to.End
 		out.End = &v
-	}
-	if to.Escalate != nil {
-		v := *to.Escalate
-		out.Escalate = &v
 	}
 	return out
 }

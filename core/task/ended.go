@@ -348,59 +348,7 @@ func followSuccessEdge(
 	if to.Gate != nil {
 		return openGateFromResult(s, in, inTS, ended.ID, *to.Gate, res, env, ids, closeRun)
 	}
-	if to.Escalate != nil {
-		return escalateTask(s, in, *to.Escalate, res, ids, closeRun), nil
-	}
 	return Output{}, errors.New("task: edge has no target")
-}
-
-// escalationKeyPrefix names the one task an escalating task can create.
-const escalationKeyPrefix = "escalation:"
-
-// escalateTask ends the task as escalated and describes the task that follows it:
-// the same request under the target work type, carrying why it escalated and the
-// result that led there. The ended task keeps its work type.
-func escalateTask(
-	s State,
-	in Input,
-	target contract.EscalateTarget,
-	res contract.EventPayloadStageRunEndedResult,
-	ids IDSource,
-	closeRun *CloseRun,
-) Output {
-	from := s.Task.Record.State
-	outcome := &contract.Outcome{Code: contract.OutcomeCodeEscalated}
-	s.Task.Record.State = contract.TaskStateEscalated
-	s.Task.Record.PendingIntent = nil
-	s.Task.Record.Outcome = outcome
-	s.Task.Record.ClosedAt = ptr(in.Event.Ts)
-	s.Task.Record.UpdatedAt = in.Event.Ts
-	ev := makeDerived(in, ids, contract.EventKindTaskStateChanged, nil, contract.EventPayloadTaskStateChanged{
-		From:    &from,
-		To:      contract.TaskStateEscalated,
-		Cause:   contract.StateCauseGraphEnd,
-		Outcome: cloneOutcome(outcome),
-	})
-
-	parent := s.Task.Record.ID
-	spec := cloneTaskSpec(s.Task.Record.Spec)
-	spec.WorkType = target.WorkType
-	spec.IdempotencyKey = contract.IdempotencyKey(escalationKeyPrefix + string(parent))
-	// The parent's role override and pause preference belong to its own intake.
-	spec.Role = nil
-	spec.RejectIfPaused = false
-	spec.RerunOfTaskID = nil
-	spec.ParentTaskID = ptr(parent)
-	spec.Escalation = &contract.Escalation{
-		Reason: target.Reason,
-		LastResult: contract.EscalationLastResult{
-			Schema:     res.Schema,
-			Body:       contract.EscalationLastResultBody(cloneMap(map[string]any(res.Body))),
-			RoutingKey: res.RoutingKey,
-			TreeSHA:    copyPtr(res.TreeSHA),
-		},
-	}
-	return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun, Escalate: &Escalate{Spec: spec}}
 }
 
 func deliveryRefFromResult(res contract.EventPayloadStageRunEndedResult) (*string, error) {

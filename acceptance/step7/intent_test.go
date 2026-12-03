@@ -194,7 +194,7 @@ func (f *fixture) cancel(t *testing.T, cmd contract.CommandRecord) contract.Comm
 
 // INV-19
 func TestEndedSessionLookup(t *testing.T) {
-	for _, outcome := range []string{"grant-after-404", "terminal", "stop-after-404", "wrong-404", "stale-404", "cancel-at-404"} {
+	for _, outcome := range []string{"grant-after-404", "terminal", "stop-after-404", "wrong-404", "cancel-at-404"} {
 		t.Run(outcome, func(t *testing.T) {
 			scenario(t, func(t *testing.T, b *lab) {
 				cmd := b.prepare(outcome)
@@ -210,15 +210,7 @@ func TestEndedSessionLookup(t *testing.T) {
 				b.checkLookup(c, cmd)
 				equal(t, b.submitsWith(nextSecret), 0)
 				switch outcome {
-				case "grant-after-404", "stale-404":
-					if outcome == "stale-404" {
-						// The lookup was issued in g. Commit a restored history while the reply is outstanding.
-						exec(t, b.peer, "UPDATE broker_cursor SET history_gen=history_gen+1,seq=0 WHERE host_id=?", host)
-						c.unknown(t)
-						c = b.next(lookup())
-						b.checkLookup(c, cmd)
-						equal(t, b.submitsWith(nextSecret), 0)
-					}
+				case "grant-after-404":
 					c.unknown(t)
 					p := b.next(submit)
 					b.checkSubmit(p, cmd, fresh, nextSecret)

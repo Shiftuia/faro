@@ -8,9 +8,9 @@ import (
 )
 
 // own makes the caller the single owner, until release, of what this process
-// changes about runs: their lease.json, their hostres alerts and the history
-// reset. Such a change is decided and applied under it. One owner serves every
-// run, as the engine's writer does; the holder never waits for the broker.
+// changes about runs: their lease.json and their hostres alerts. Such a
+// change is decided and applied under it. One owner serves every run, as the
+// engine's writer does; the holder never waits for the broker.
 func (m *Manager) own(ctx context.Context) (release func(), err error) {
 	select {
 	case m.owner <- struct{}{}:
@@ -20,13 +20,13 @@ func (m *Manager) own(ctx context.Context) (release func(), err error) {
 	}
 }
 
-// mark stamps what is known about a run: it moves with every broker answer about
-// the run and every history reset. A failure of a call sent at an older mark is
-// evidence of nothing.
+// mark stamps what is known about a run: it moves with every broker answer
+// about the run. A failure of a call sent at an older mark is evidence of
+// nothing.
 func (m *Manager) mark(run contract.UUID) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.answered[run] + m.resets
+	return m.answered[run]
 }
 
 // send assigns the next lease read of a run its send order, used by unreadable

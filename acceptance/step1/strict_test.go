@@ -42,7 +42,7 @@ func under(ptr, prefix string) bool {
 }
 
 func openValue(doc, ptr string) bool {
-	if under(ptr, openObjects[doc]) || strings.Contains(ptr+"/", "/escalation/last_result/body/") {
+	if under(ptr, openObjects[doc]) {
 		return true
 	}
 	path := ptr + "/"

@@ -75,7 +75,6 @@ type call struct {
 	body   string
 	answer chan reply
 	taken  bool
-	gen    int
 }
 
 func (c *call) json(t *testing.T, code int, schema string, payload object) {
@@ -124,7 +123,6 @@ type lab struct {
 	ttl            int
 	status, health object
 	holdHeartbeat  bool
-	traceHistory   bool
 }
 
 func scenario(t *testing.T, fn func(*testing.T, *lab)) {
@@ -215,12 +213,6 @@ func (b *lab) exchange(r *http.Request) (*http.Response, error) {
 		}
 	}
 	c := &call{req: r, body: string(body), answer: make(chan reply, 1)}
-	if b.traceHistory {
-		const query = "SELECT coalesce(max(history_gen),0) FROM broker_cursor"
-		if err := b.peer.QueryRowContext(r.Context(), query).Scan(&c.gen); err != nil {
-			return nil, err
-		}
-	}
 	select {
 	case b.arrivals <- c:
 	case <-r.Context().Done():

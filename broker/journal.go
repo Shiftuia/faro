@@ -42,7 +42,9 @@ type Cursor struct {
 	HostID     string
 	InstanceID contract.UUID
 	Seq        contract.Seq
-	// Generation counts the broker histories faro has seen rolled back.
+	// Generation is the broker history generation the cursor was read in; it
+	// stays 0 until the schema break (a detected regression halts the manager
+	// instead of changing it).
 	Generation int
 }
 
@@ -52,15 +54,6 @@ type Cursor struct {
 type RetainedRef struct {
 	StageRunID contract.UUID
 	Ref        contract.BrokerRef
-}
-
-// Loss says what a rolled back broker history leaves of one run.
-type Loss struct {
-	// Report is the lost reservation, nil when none was ever observed: the
-	// request itself is then abandoned.
-	Report *Observation
-	// Key identifies the report, so that it is recorded once.
-	Key contract.IdempotencyKey
 }
 
 // Journal is the durable side of an adapter that follows its broker on its own,
@@ -121,16 +114,6 @@ type Journal interface {
 		accepted func(Run) bool,
 		publish func() error,
 	) (bool, error)
-	// ResetBrokerHistory ends generation observed of hostID in one transaction:
-	// every open run gets what lose says is left of it, runs that never held
-	// anything and are still starting end as capacity_lost, and the reset alert
-	// opens. A generation already left behind changes nothing.
-	ResetBrokerHistory(
-		ctx context.Context,
-		hostID string,
-		observed int,
-		lose func(Run) (Loss, bool, error),
-	) error
 	// HoldOpenBrokerRuns runs use on the open runs inside a writer transaction, so
 	// that no new run can come to depend on anything use gives up.
 	HoldOpenBrokerRuns(ctx context.Context, use func([]Run) error) error

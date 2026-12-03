@@ -117,10 +117,6 @@ type AgentSpec struct {
 }
 
 type AgentSpecInputs struct {
-	// The task's spec.escalation: why its parent escalated and the result that led
-	// there. Absent or null for a task no escalation created.
-	Escalation *Escalation `json:"escalation,omitzero"`
-
 	ExtendBudgetS *int `json:"extend_budget_s"`
 
 	GateAnswer *AgentSpecInputsGateAnswer `json:"gate_answer"`
@@ -480,8 +476,8 @@ type Config struct {
 	// Limits corresponds to the JSON schema field "limits".
 	Limits ConfigLimits `json:"limits"`
 
-	// The next scheduled gc or backup is due `*_every_s` after `command.finished.ts`
-	// of the previous scheduled run_maintenance of that kind; no timer rows.
+	// Faro schedules no maintenance: an operator-owned timer outside it runs GC and
+	// backups. Nothing reads `gc_every_s` or `backup_every_s`.
 	Maintenance ConfigMaintenance `json:"maintenance"`
 
 	// target and one adapter's settings are both set or both null; null turns
@@ -645,8 +641,8 @@ type ConfigLimitsWallBudgetS struct {
 	S int `json:"S"`
 }
 
-// The next scheduled gc or backup is due `*_every_s` after `command.finished.ts`
-// of the previous scheduled run_maintenance of that kind; no timer rows.
+// Faro schedules no maintenance: an operator-owned timer outside it runs GC and
+// backups. Nothing reads `gc_every_s` or `backup_every_s`.
 type ConfigMaintenance struct {
 	// BackupDir corresponds to the JSON schema field "backup_dir".
 	BackupDir AbsPath `json:"backup_dir"`
@@ -970,18 +966,13 @@ type Edge struct {
 	// On corresponds to the JSON schema field "on".
 	On StageOutcome `json:"on"`
 
-	// Tagged object: exactly one of stage, gate, end, escalate is non-null (semantic
-	// rule).
+	// Tagged object: exactly one of stage, gate, end is non-null (semantic rule).
 	To EdgeTo `json:"to"`
 }
 
-// Tagged object: exactly one of stage, gate, end, escalate is non-null (semantic
-// rule).
+// Tagged object: exactly one of stage, gate, end is non-null (semantic rule).
 type EdgeTo struct {
 	End *OutcomeCode `json:"end"`
-
-	// Escalate corresponds to the JSON schema field "escalate".
-	Escalate *EscalateTarget `json:"escalate,omitzero"`
 
 	Gate *GateKind `json:"gate"`
 
@@ -1050,40 +1041,6 @@ type ErrorDetailsElem struct {
 	// JSON pointer into the request.
 	Path string `json:"path"`
 }
-
-// The task ends escalated and faro creates a new task of this work type, linked to
-// it.
-type EscalateTarget struct {
-	// Reason corresponds to the JSON schema field "reason".
-	Reason ReasonText `json:"reason"`
-
-	// WorkType corresponds to the JSON schema field "work_type".
-	WorkType Key `json:"work_type"`
-}
-
-type Escalation struct {
-	// The parent's last typed stage result, as it was reported.
-	LastResult EscalationLastResult `json:"last_result"`
-
-	// Reason corresponds to the JSON schema field "reason".
-	Reason ReasonText `json:"reason"`
-}
-
-// The parent's last typed stage result, as it was reported.
-type EscalationLastResult struct {
-	// Body corresponds to the JSON schema field "body".
-	Body EscalationLastResultBody `json:"body"`
-
-	// RoutingKey corresponds to the JSON schema field "routing_key".
-	RoutingKey StageOutcome `json:"routing_key"`
-
-	// Schema corresponds to the JSON schema field "schema".
-	Schema OutputContract `json:"schema"`
-
-	TreeSHA *GitSHA `json:"tree_sha"`
-}
-
-type EscalationLastResultBody map[string]interface{}
 
 type EventDerivedKind string
 
@@ -1313,9 +1270,8 @@ type EventPayloadStageRunCapacityObserved struct {
 	// Capacity corresponds to the JSON schema field "capacity".
 	Capacity BrokerObservation `json:"capacity"`
 
-	// The broker history generation the view was read in; an adapter raises it when
-	// the broker's history rolls back, which loses every reservation of the previous
-	// generation.
+	// The broker history generation the view was read in; always 0, as no adapter
+	// resets a broker history.
 	Generation int `json:"generation"`
 }
 
@@ -1567,8 +1523,7 @@ type EventPayloadTaskStateChanged struct {
 }
 
 // Creates a queued task. Its seq becomes tasks.seq and enqueue_seq; its ts
-// becomes created_at (the note date). An escalation appends one (actor system)
-// in the transaction of the parent's stage_run.ended.
+// becomes created_at (the note date).
 type EventPayloadTaskSubmitted struct {
 	// Spec corresponds to the JSON schema field "spec".
 	Spec TaskSpec `json:"spec"`
@@ -2897,9 +2852,6 @@ type TaskRecord struct {
 
 	Outcome *Outcome `json:"outcome"`
 
-	// The task this one follows.
-	ParentTaskID *UUID `json:"parent_task_id"`
-
 	PendingIntent *PendingIntent `json:"pending_intent"`
 
 	// The earlier task this one runs again.
@@ -2947,19 +2899,11 @@ type TaskSpec struct {
 	// Prose for the agent only. No faro decision reads it.
 	BriefMD string `json:"brief_md"`
 
-	// Set by faro alone on the task an escalation creates; intake refuses it from a
-	// client.
-	Escalation *Escalation `json:"escalation,omitzero"`
-
 	// IdempotencyKey corresponds to the JSON schema field "idempotency_key".
 	IdempotencyKey IdempotencyKey `json:"idempotency_key"`
 
 	// Options corresponds to the JSON schema field "options".
 	Options *TaskSpecOptions `json:"options,omitzero"`
-
-	// The task this one follows. faro sets it on an escalation; an explicit rerun
-	// names it too.
-	ParentTaskID *UUID `json:"parent_task_id,omitzero"`
 
 	// PriorityClass corresponds to the JSON schema field "priority_class".
 	PriorityClass PriorityClass `json:"priority_class"`

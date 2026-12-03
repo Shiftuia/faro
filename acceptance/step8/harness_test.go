@@ -147,40 +147,6 @@ func scenario(t *testing.T, mode string, fn func(*lab)) {
 	})
 }
 
-func scenarioWithEscalation(t *testing.T, fn func(*lab)) {
-	t.Helper()
-	synctest.Test(t, func(t *testing.T) {
-		b := newLab(t, "none")
-		defer b.close()
-		role := b.cfg.Roles["research"]
-		role.WorkTypes = append(role.WorkTypes, "follow-up")
-		b.cfg.Roles["research"] = role
-		raw := shipped.WorkType(t, "research")
-		parent := parse[object](t, raw)
-		child := parse[object](t, raw)
-		child["name"] = "follow-up"
-		child["intake"].(object)["aliases"] = []object{}
-		parent["stages"] = parent["stages"].([]any)[:1]
-		parent["terminal_outcomes"] = []string{"escalated"}
-		var edges []any
-		for _, item := range parent["edges"].([]any) {
-			edge := item.(object)
-			if edge["from"] != "execute" {
-				continue
-			}
-			if edge["on"] == "done" {
-				edge["to"] = object{"stage": nil, "gate": nil, "end": nil,
-					"escalate": object{"work_type": "follow-up", "reason": "Investigate the follow-up evidence."}}
-			}
-			edges = append(edges, edge)
-		}
-		parent["edges"] = edges
-		b.pin(map[string][]byte{"research.json": encode(t, parent), "follow-up.json": encode(t, child)})
-		b.boot()
-		fn(b)
-	})
-}
-
 func newLab(t *testing.T, mode string) *lab {
 	t.Helper()
 	// The worker checks every configured path component before writing files.

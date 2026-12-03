@@ -180,10 +180,9 @@ func TestFailedMaintenanceAndDuplicateReport(t *testing.T) {
 	r.Payload["error"] = object{"code": "unavailable", "retryable": true, "detail": "backup disk offline"}
 	must(t, e.Submit(t.Context(), r))
 	want(t, scalar[int](t, f.peer, `SELECT count(*) FROM outbox o JOIN events e ON e.id=o.result_event_id
-		JOIN outbox next ON next.caused_by_event=e.id WHERE o.id=? AND o.state='failed' AND e.kind='command.finished'
+		WHERE o.id=? AND o.state='failed' AND e.kind='command.finished'
 		AND e.causation_id=o.id AND e.causation_attempt=o.attempts AND json_extract(e.payload_json,'$.ok')=0
-		AND next.kind=o.kind AND next.state='pending' AND json_extract(next.payload_json,'$.kind')='gc'
-		AND json_extract(next.payload_json,'$.trigger')='schedule' AND next.not_before=?`, id(80), "2026-11-26T01:01:00.000000000Z"), 1)
+		AND NOT EXISTS (SELECT 1 FROM outbox next WHERE next.caused_by_event=e.id)`, id(80)), 1)
 	events, commands := total(t, f, "events"), total(t, f, "outbox")
 	// Replay identity is the command/kind/attempt, even in a fresh envelope.
 	r.ID = contract.UUID(id(888))

@@ -44,8 +44,9 @@ func (m *Manager) poll(ctx context.Context, gen int, leaseID contract.UUID) {
 // refresh reads one recorded lease and applies the answer in history gen; a
 // positive wait long-polls past the stored revision. A lease hostres no longer
 // knows, an answer that contradicts the record, or a revision below the stored
-// one from another broker instance than the stored view's is a history rollback.
-// advanced reports a revision above the stored one.
+// one from another broker instance than the stored view's is a broker history
+// regression (INV-21), which halts the manager instead. advanced reports a
+// revision above the stored one.
 func (m *Manager) refresh(
 	ctx context.Context,
 	gen int,
@@ -78,7 +79,7 @@ func (m *Manager) refresh(
 	got, err := m.read(ctx, run, query, wait)
 	switch {
 	case answered(err, wire.ErrorCodeUnknownLease), errors.Is(err, errContradiction):
-		m.rolledBack(gen)
+		return false, m.halt(ctx)
 	case errors.Is(err, errStale):
 		return false, err
 	case err != nil:
@@ -96,7 +97,7 @@ func (m *Manager) refresh(
 			source = run.Lease.InstanceID
 		}
 		if contract.UUID(health.InstanceID) != source {
-			m.rolledBack(gen)
+			return false, m.halt(ctx)
 		}
 	default:
 		advanced = stored >= 0 && got.lease.Rev > stored
@@ -107,8 +108,7 @@ func (m *Manager) refresh(
 	return advanced, m.readable(ctx, run.StageRunID, seq)
 }
 
-// terminal reports a view that is no longer watched. A lease lost to a history
-// rollback is stored as unknown and is not watched either.
+// terminal reports a view that is no longer watched.
 func terminal(state wire.LeaseState) bool {
 	return !waiting(state) && state != wire.LeaseStateDraining
 }
@@ -145,13 +145,4 @@ func (m *Manager) observe(ctx context.Context, runID contract.UUID, gen int, got
 	defer m.notify()
 	return m.state.ObserveHostresLease(ctx, m.host, runID, gen,
 		Observed{Lease: got.lease, Seq: got.seq, Slice: got.slice})
-}
-
-// rolledBack asks the session keeper to end history gen. Whoever saw the rollback
-// sees it again on its next call, so a request that finds one pending is dropped.
-func (m *Manager) rolledBack(gen int) {
-	select {
-	case m.rollback <- gen:
-	default:
-	}
 }

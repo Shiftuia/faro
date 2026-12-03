@@ -2,12 +2,9 @@ package engine
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"strconv"
 
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
@@ -271,9 +268,9 @@ func (w *writer) moveCursor(
 }
 
 // ConfirmCapacity runs publish if accepted holds for the run, inside the writer
-// transaction that read it: no cancel, history reset or newer observation can
-// commit between the check and the end of publish. It reports whether publish
-// ran and succeeded.
+// transaction that read it: no cancel or newer observation can commit between
+// the check and the end of publish. It reports whether publish ran and
+// succeeded.
 func (e *Engine) ConfirmCapacity(
 	ctx context.Context,
 	runID contract.UUID,
@@ -294,100 +291,6 @@ func (e *Engine) ConfirmCapacity(
 		return publish()
 	})
 	return confirmed && err == nil, err
-}
-
-// ResetBrokerHistory ends history observed of a host after a rollback seen in it.
-// One transaction starts the next generation, settles every open run as lose
-// says, requeueing their runs through the normal retry ladder, and raises
-// broker_history_reset. A generation already left behind changes nothing.
-func (e *Engine) ResetBrokerHistory(
-	ctx context.Context,
-	hostID string,
-	observed int,
-	lose func(broker.Run) (broker.Loss, bool, error),
-) error {
-	return e.commit(ctx, func(w *writer) error {
-		cursor, err := w.q.BrokerCursor(ctx, hostID)
-		if err != nil {
-			return fmt.Errorf("engine: broker cursor: %w", err)
-		}
-		e.observe()
-		if int(cursor.HistoryGen) != observed {
-			return nil
-		}
-		gen, now := observed+1, string(e.timestamp())
-		n, err := w.q.ResetBrokerHistory(ctx, store.ResetBrokerHistoryParams{
-			HostID: hostID, InstanceID: cursor.InstanceID, ExpectedGen: int64(observed), Now: now,
-		})
-		if err := oneRow(n, err, "broker history of "+hostID); err != nil {
-			return err
-		}
-		// Nothing of the old history is read again, so no rescan is ever due.
-		n, err = w.q.MarkBrokerRescanComplete(ctx, store.MarkBrokerRescanCompleteParams{
-			HostID: hostID, HistoryGen: int64(gen), Now: now,
-		})
-		if err := oneRow(n, err, "broker history of "+hostID); err != nil {
-			return err
-		}
-		open, err := openRuns(ctx, w.q)
-		if err != nil {
-			return err
-		}
-		for _, run := range open {
-			loss, affected, err := lose(run)
-			if err != nil {
-				return err
-			}
-			if !affected {
-				continue
-			}
-			if err := w.loseRun(ctx, run, gen, loss); err != nil {
-				return err
-			}
-		}
-		return w.raiseAlert(ctx, contract.AlertKindBrokerHistoryReset, hostID+":"+strconv.Itoa(gen))
-	})
-}
-
-// loseRun settles what a run holds or awaits in the history before gen. A
-// reported loss stops a starting or running holder as capacity_lost and ends the
-// watch. A request that was never observed is abandoned: a start still waiting on
-// it never held capacity, hence has no unit, and ends here as capacity_lost. A
-// stopping run keeps its stop, which finds nothing to release.
-func (w *writer) loseRun(ctx context.Context, run broker.Run, gen int, loss broker.Loss) error {
-	// Nothing asks the broker about this again, so an outage about it ends here.
-	if err := w.clearAlert(ctx, contract.AlertKindBrokerUnreachable, string(run.ID)); err != nil {
-		return err
-	}
-	if loss.Report != nil {
-		_, found, err := w.prior(ctx, systemActor, loss.Key)
-		if err != nil || found {
-			return err
-		}
-		return w.observeCapacity(ctx, run, gen, loss.Key, *loss.Report)
-	}
-	if err := w.swapRef(ctx, run, nil); err != nil {
-		return err
-	}
-	n, err := w.q.SetBrokerPending(ctx, store.SetBrokerPendingParams{ID: string(run.ID)})
-	if err := oneRow(n, err, "request of run "+string(run.ID)); err != nil {
-		return err
-	}
-	if run.State != contract.StageRunStateStarting {
-		return nil
-	}
-	// The signature differs per loss, so repeated resets never trip the
-	// same-failure breaker.
-	sum := sha256.Sum256([]byte("broker_history_reset:" + strconv.Itoa(gen) + ":" + string(run.ID)))
-	return w.applyRun(ctx, run, contract.EventRecord{Kind: contract.EventKindStageRunEnded},
-		contract.EventPayloadStageRunEnded{
-			State: contract.TerminalStageRunStateFailed,
-			Failure: &contract.EventPayloadStageRunEndedFailure{
-				Class: contract.FailureClassCapacityLost, Signature: contract.SHA256(hex.EncodeToString(sum[:])),
-				ValidatorErrors: []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{},
-			},
-			Invocations: []contract.Invocation{},
-		}, nil)
 }
 
 // HoldOpenBrokerRuns passes use the open runs. use runs inside the writer

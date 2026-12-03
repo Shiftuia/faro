@@ -41,9 +41,6 @@ type State interface {
 		seq contract.Seq,
 		imported *contract.BrokerEventRef,
 	) (bool, error)
-	// ResetHostresHistory loses every lease and intent of history observedGen and
-	// starts the next one.
-	ResetHostresHistory(ctx context.Context, hostID string, observedGen int) error
 	// HandOffHostresGrant runs publish while no write can change whether the run
 	// accepts this grant, and reports whether it did.
 	HandOffHostresGrant(
@@ -232,36 +229,6 @@ func viewKey(gen int, view LeaseView) contract.IdempotencyKey {
 		revision = "not_found"
 	}
 	return contract.IdempotencyKey("capacity:" + strconv.Itoa(gen) + ":" + string(view.LeaseID) + ":" + revision)
-}
-
-// ResetHostresHistory applies the rollback rule: every lease and intent of the
-// ended history is lost. A recorded lease is reported lost through the port, its
-// state unknown; an intent with no lease is abandoned.
-func (s journalState) ResetHostresHistory(ctx context.Context, hostID string, observedGen int) error {
-	return s.ResetBrokerHistory(ctx, hostID, observedGen,
-		func(current broker.Run) (broker.Loss, bool, error) {
-			kept, err := parseReference(current.Ref)
-			if err != nil || !kept.needed() {
-				return broker.Loss{}, false, err
-			}
-			if kept.LeaseID == "" {
-				return broker.Loss{}, true, nil
-			}
-			lost := LeaseView{LeaseID: kept.LeaseID, SessionID: kept.SessionID, WaitMsByReason: map[string]int{}}
-			if kept.View != nil {
-				lost = *kept.View
-			}
-			lost.State = stateUnknown
-			kept.View = &lost
-			ref, err := kept.encode()
-			if err != nil {
-				return broker.Loss{}, false, err
-			}
-			report := observation(ref, lost)
-			// Nothing of the old history is read again.
-			report.Settled = true
-			return broker.Loss{Report: &report, Key: viewKey(observedGen+1, lost)}, true, nil
-		})
 }
 
 func (s journalState) HandOffHostresGrant(

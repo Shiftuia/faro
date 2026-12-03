@@ -110,7 +110,6 @@ func (w *writer) loadTask(ctx context.Context, id string) (aggregate, error) {
 		State:                  contract.TaskState(row.State),
 		EffectivePriorityClass: contract.PriorityClass(row.PriorityClass),
 		CurrentStage:           optional[contract.Key](row.CurrentStage),
-		ParentTaskID:           optional[contract.UUID](row.ParentTaskID),
 		RerunOfTaskID:          optional[contract.UUID](row.RerunOfTaskID),
 		PendingIntent:          optional[contract.PendingIntent](row.PendingIntent),
 		CreatedAt:              contract.Timestamp(row.CreatedAt),

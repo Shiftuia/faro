@@ -34,6 +34,9 @@ func (m *Manager) subscribe(ctx context.Context, wg *sync.WaitGroup, gen int) {
 
 // stream reads one connection, committing each complete frame as it arrives.
 func (m *Manager) stream(ctx context.Context, wg *sync.WaitGroup, gen int) (consumed bool, err error) {
+	if m.isHalted() {
+		return false, nil
+	}
 	cursor, err := m.cursor(ctx)
 	if err != nil {
 		return false, err
@@ -47,8 +50,7 @@ func (m *Manager) stream(ctx context.Context, wg *sync.WaitGroup, gen int) (cons
 	}
 	body, closeBody, err := m.openStream(ctx, request{method: http.MethodGet, path: "/v1/events", query: query})
 	if answered(err, wire.ErrorCodeCursorUnknown) {
-		m.rolledBack(gen)
-		return false, nil
+		return false, m.halt(ctx)
 	}
 	if err != nil {
 		return false, err
@@ -157,6 +159,9 @@ func (m *Manager) consume(
 	cursor *Cursor,
 	data []byte,
 ) (contract.UUID, error) {
+	if m.isHalted() {
+		return "", nil
+	}
 	decoded, err := wire.DecodeLenient("event.schema.json", data)
 	if err != nil {
 		return "", err
