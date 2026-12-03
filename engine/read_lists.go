@@ -469,6 +469,9 @@ func Health(
 		if out.Switches, err = w.effectiveSwitches(ctx); err != nil {
 			return err
 		}
+		if out.WorkTypes, err = w.appliedWorkTypes(ctx); err != nil {
+			return err
+		}
 		alerts, err := w.q.OpenAlerts(ctx)
 		if err != nil {
 			return err
@@ -527,6 +530,34 @@ func Health(
 	case len(out.OpenAlerts) > 0:
 		out.Status = contract.HealthStatusYellow
 	}
+	return out, nil
+}
+
+// appliedWorkTypes lists every work type of the latest config.applied, by name, sorted by name: a
+// preview's status and gaps are read from its stored declaration like any other.
+func (w *writer) appliedWorkTypes(ctx context.Context) ([]contract.HealthWorkTypesElem, error) {
+	raw, err := w.q.LatestConfigApplied(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("engine: applied config: %w", err)
+	}
+	var applied struct {
+		WorkTypes []contract.WorkTypeRef `json:"work_types"`
+	}
+	if err := json.Unmarshal([]byte(raw), &applied); err != nil {
+		return nil, fmt.Errorf("engine: applied config: %w", err)
+	}
+	out := make([]contract.HealthWorkTypesElem, 0, len(applied.WorkTypes))
+	for _, ref := range applied.WorkTypes {
+		decl, err := w.declaration(ctx, string(ref.SHA256))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, contract.HealthWorkTypesElem{
+			Name: decl.decl.Name, Version: decl.decl.Version,
+			Status: contract.HealthWorkTypesElemStatus(decl.decl.Status), Gaps: decl.decl.Gaps,
+		})
+	}
+	slices.SortFunc(out, func(a, b contract.HealthWorkTypesElem) int { return strings.Compare(string(a.Name), string(b.Name)) })
 	return out, nil
 }
 

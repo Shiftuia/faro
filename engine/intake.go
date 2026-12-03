@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/task"
@@ -152,6 +153,9 @@ func (w *writer) admitIntake(
 	if !found {
 		return none, decl, refuse(contract.ErrorCodeUnknownWorkType, "unknown work type"), nil
 	}
+	if decl.decl.Status == contract.WorkTypeStatusPreview {
+		return none, decl, refusePreview(ref.Name, decl.decl.Gaps), nil
+	}
 	if refusal := w.checkSpec(spec, ref.Name, decl, alias); refusal != nil {
 		return none, decl, refusal, nil
 	}
@@ -253,6 +257,21 @@ func repoCountFor(n int) contract.RepoCount {
 	default:
 		return contract.RepoCountMany
 	}
+}
+
+// refusePreview is intake's 409 work_type_preview: one detail per gap, in the declaration's own
+// order (path /work_type, keyword gap, the gap as message); the message also names the gaps so a
+// plain `faro submit` shows them without reading the details.
+func refusePreview(name contract.Key, gaps []contract.Key) *Refusal {
+	details := make([]contract.ErrorDetailsElem, 0, len(gaps))
+	names := make([]string, 0, len(gaps))
+	for _, gap := range gaps {
+		details = append(details, contract.ErrorDetailsElem{Path: "/work_type", Keyword: "gap", Message: string(gap)})
+		names = append(names, string(gap))
+	}
+	r := refuse(contract.ErrorCodeWorkTypePreview, "work type "+string(name)+" is a preview: "+strings.Join(names, ", "))
+	r.Details = details
+	return r
 }
 
 func aliasAllows(alias *contract.WorkTypeIntakeAliasesElem, count contract.RepoCount) bool {

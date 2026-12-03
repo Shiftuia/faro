@@ -379,6 +379,8 @@ func validStageKind(k contract.StageKind) bool {
 	switch k {
 	case contract.StageKindExecute, contract.StageKindDeliver:
 		return true
+	case contract.StageKindCheck:
+		return false
 	default:
 		return false
 	}

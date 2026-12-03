@@ -43,7 +43,7 @@ A run's transient unit SHALL start from the grant's placement and environment wi
 - **THEN** it refuses before any container command
 
 ### Requirement: One rootless container per agent run
-Every agent run and its repair SHALL use one fresh rootless Podman container inside the lease unit: non-root, no capabilities, a read-only image the job names (its stage's `[images.<key>]` row, pinned by digest), bounded tmpfs, no network but the run's own model proxy (allowlist `api.anthropic.com`, `platform.claude.com`), web tools denied; launch SHALL fail if isolation or placement is unverified.
+Every agent run and its repair SHALL use one fresh rootless Podman container inside the lease unit: non-root, no capabilities, a read-only image the job names (its stage's `[images.<key>]` row, pinned by digest) and never pulled (`--pull=never`), bounded tmpfs, no network but the run's own model proxy (allowlist `api.anthropic.com`, `platform.claude.com`), web tools denied; launch SHALL fail if isolation or placement is unverified.
 
 #### Scenario: Mount allowlist (step10: TestContainerLaunchAndRepair)
 - **WHEN** a run's container starts
@@ -56,6 +56,10 @@ Every agent run and its repair SHALL use one fresh rootless Podman container ins
 #### Scenario: The job's image (step10: TestContainerLaunchesTheJobsImage)
 - **WHEN** two jobs name different digest-pinned images; a job's image is not pinned by digest
 - **THEN** each container launches its own job's image; launch fails before any container command
+
+#### Scenario: Never pulled (step10: TestContainerNeverPulls)
+- **WHEN** a run's container is created
+- **THEN** its `create` or `run` passes `--pull=never`
 
 ### Requirement: A private CLI directory per run
 Each run SHALL get `<run dir>/cli` (`0700`) as the CLI's config directory, each selected skill installed read-only from the pinned commit's `skills.yaml` into `cli/skills/<skill id>`; no account home SHALL be mounted and nothing installed into the checkout.
@@ -96,3 +100,10 @@ The payload SHALL serve its run's model proxy on `<run dir>/model.sock` (`0600`,
 - **WHEN** a turn runs with no daemon and a socket path too long for an address, asking for the model host and another; its container closes; `faro serve` starts
 - **THEN** only the allowlisted host is tunnelled; the socket is gone; `faro serve` binds none
 - **AND** residual: the container's bridge dials the host path, which must fit an address (85 bytes on the host)
+
+### Requirement: Local images verified at startup
+On every start a daemon with a broker SHALL run `podman image exists <ref>` for each `[images.<key>]` row, named by a stage or not, before serving intake; a missing image or a failed probe SHALL stop startup naming the key and ref. Faro SHALL never pull or build an image: Ansible provides each digest, and a start job carries its stage's resolved digest-pinned ref.
+
+#### Scenario: Image inventory (daemon: TestServeVerifiesEveryConfiguredImage)
+- **WHEN** every configured image exists; then a row no stage names has no image
+- **THEN** each ref is probed once and the daemon serves; startup refuses naming that key and ref, and no socket appears

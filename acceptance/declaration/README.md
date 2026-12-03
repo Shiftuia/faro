@@ -42,5 +42,15 @@ wait), step5 (config keys and the ceiling), step7 (the hostres request),
 step8 (guidance), step10 (intake ceiling, the job's image), results (K-144),
 `adapters/vault` and `cmd/faro` (startup stage check).
 
-Run `go test -short ./acceptance/declaration`. Before the code lands the
-package does not build: `contract` still holds work-type v1.
+Preview work types (C5) assume `WorkType.Status` (default `active`),
+`WorkType.Gaps` and `WorkTypeStage.Check *StageCheck{Image, Params}`, with
+`StageKindCheck`, `StageOutcomePassed` and `StageOutcomeFailed`.
+`worktype.Load` refuses an active declaration naming a gap with an error
+holding the type and its first gap. It refuses an unbuilt capability with
+the stage id and `not yet`. It loads a preview. The shipped files sit under
+`acceptance/internal/shipped`: `WorkTypes` and `Schemas` hold research
+alone, `AllWorkTypes` and `AllSchemas` every shipped file. The other C5
+tests are in step5 (config), daemon (health, UI, intake, image probe),
+step10 (`--pull=never`) and boundary (vocabulary).
+
+Run `go test -short ./acceptance/declaration`.

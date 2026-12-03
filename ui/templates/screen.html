@@ -17,6 +17,7 @@
 broker {{.Health.Broker}} &middot; lag {{.Health.EngineLagMs}}ms &middot; slots {{.Health.AgentSlots}} &middot;
 as of <span title="{{.Health.AsOfTitle}}">{{.Health.AsOf}}</span></p>
 {{if .Health.OpenAlerts}}<p class="health-alerts">{{range $i, $a := .Health.OpenAlerts}}{{if $i}} &middot; {{end}}{{$a}}{{end}}</p>{{end}}
+{{if .Health.Previews}}<p class="health-previews">{{range $i, $p := .Health.Previews}}{{if $i}} &middot; {{end}}{{$p}}{{end}}</p>{{end}}
 {{end}}
 </section>
 

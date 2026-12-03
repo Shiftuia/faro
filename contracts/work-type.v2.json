@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/work-type.v2",
   "title": "Work-type declaration",
-  "description": "One file per type in work_types_dir. Each stage declares what it needs: capacity, an optional repo lease, its input stages and the one sub-object its kind owns. The schema checks shape; the loader also checks `x-faro-loader-rules`, and config load checks the keys that name config rows. Any failure stops startup.",
+  "description": "One file per type in work_types_dir. Each stage declares what it needs: capacity, an optional repo lease, its input stages and the one sub-object its kind owns. A preview declaration names the gaps that keep it from running, and intake refuses its tasks. The schema checks shape; the loader also checks `x-faro-loader-rules`, and config load checks the keys that name config rows. Any failure stops startup.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -34,6 +34,24 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 300
+    },
+    "status": {
+      "enum": [
+        "active",
+        "preview"
+      ],
+      "default": "active",
+      "description": "active: runnable, so every capability its stages need is built and configured; preview: loaded and listed, and intake refuses every submission naming its gaps."
+    },
+    "gaps": {
+      "type": "array",
+      "items": {
+        "$ref": "common.v1.json#/$defs/key"
+      },
+      "maxItems": 32,
+      "uniqueItems": true,
+      "default": [],
+      "description": "Named capabilities a preview still lacks, in the author's order; empty exactly when status is active."
     },
     "intake": {
       "type": "object",
@@ -188,6 +206,17 @@
             }
           ],
           "description": "The sub-object of kind deliver."
+        },
+        "check": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/stage_check"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The sub-object of kind check; omitted means null."
         }
       }
     },
@@ -327,6 +356,24 @@
         }
       }
     },
+    "stage_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "image",
+        "params"
+      ],
+      "properties": {
+        "image": {
+          "$ref": "common.v1.json#/$defs/key",
+          "description": "A config [images.<key>] row the check's container runs; the key repo-toolchain is reserved for the repo contract's toolchain."
+        },
+        "params": {
+          "type": "object",
+          "description": "Opaque to core; checked at startup by the check kind once it is built."
+        }
+      }
+    },
     "edge": {
       "type": "object",
       "additionalProperties": false,
@@ -390,26 +437,29 @@
   "x-faro-interruptible": {
     "description": "A cancel stops an interruptible run at once; on a non-interruptible running one it is recorded as tasks.pending_intent and applied at the stage boundary. A waiting run of any kind is cancelled at once.",
     "execute": true,
-    "deliver": false
+    "deliver": false,
+    "check": true
   },
   "x-faro-stage-objects": {
     "description": "The one sub-object each stage kind owns; a stage sets its kind's and leaves every other null.",
     "execute": "agent",
-    "deliver": "deliver"
+    "deliver": "deliver",
+    "check": "check"
   },
   "x-faro-loader-rules": [
     "stage ids are unique; entry and every edge target stage exist; every stage is reachable from entry",
     "exactly one of to.stage, to.gate, to.end is non-null",
     "a stage sets the sub-object its kind owns (x-faro-stage-objects) and leaves every other null",
-    "edge `on` is producible by the from-stage (an execute stage's result schema status enum; a deliver stage's delivered or rejected); (from, on) is unique; every producible outcome has an edge",
+    "edge `on` is producible by the from-stage (an execute stage's result schema status enum; a deliver stage's delivered or rejected; a check stage's passed or failed); (from, on) is unique; every producible outcome has an edge",
     "an execute stage's result_schema is a schema loaded from work_types_dir/schemas",
-    "a decision gate edge leaves an outcome of a result schema carrying the envelope question; a failure gate edge leaves a deliver stage's rejected",
+    "a decision gate edge leaves an outcome of a result schema carrying the envelope question; a failure gate edge leaves a deliver stage's rejected or a check stage's failed",
     "gate targets use kinds listed in gate_kinds",
     "terminal_outcomes equals the set of end outcomes in the graph",
     "an agent stage's workspace slot is non-null exactly when intake.repos lists its count; an alias names a listed count; alias names are unique across declarations",
-    "input_from lists existing execute stages, each once; a deliver stage lists at least one",
+    "input_from lists existing execute or check stages, each once; a deliver or check stage lists at least one",
     "repo_lease from task_primary has a null repo_id and needs intake.repos without zero; from config names a repo_id; a deliver stage has a repo_lease",
-    "permission rw and workspace kind rw-main are declarable but not yet built: a stage naming either fails the load with a not-yet reason",
-    "config load: capacity and image name config rows; each permission is within the role's ceiling. Serve startup: a from-config repo_lease names a configured repo, deliver.target a built Deliverer that accepts its params and sources, and a workspace kind accepts its agent params"
+    "status active names no gaps; status preview names at least one",
+    "not yet built: permission rw, workspace kind rw-main, stage kind check and image key repo-toolchain. An active declaration naming one fails the load naming the stage and the capability; a preview loads",
+    "config load, active declarations only: capacity and image name config rows; each permission is within the role's ceiling. Serve startup, active declarations only: a from-config repo_lease names a configured repo, deliver.target a built Deliverer that accepts its params and sources, and a workspace kind accepts its agent params"
   ]
 }

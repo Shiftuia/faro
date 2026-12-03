@@ -37,10 +37,12 @@ type Graph struct {
 	results             map[contract.Key]Result
 }
 
-// Interruptible reports work-type.v2 x-faro-interruptible (execute true, deliver false).
+// Interruptible reports work-type.v2 x-faro-interruptible (execute true, deliver false, check true).
 func Interruptible(kind contract.StageKind) bool {
 	switch kind {
 	case contract.StageKindExecute:
+		return true
+	case contract.StageKindCheck:
 		return true
 	case contract.StageKindDeliver:
 		return false
@@ -98,6 +100,9 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 		return nil, err
 	}
 	if err := checkAliases(decl.Intake.Aliases, repos); err != nil {
+		return nil, err
+	}
+	if err := checkStatusAndCapabilities(decl); err != nil {
 		return nil, err
 	}
 	return &Graph{
@@ -218,14 +223,14 @@ func validateStage(
 	}
 	switch s.Kind {
 	case contract.StageKindExecute:
-		if s.Agent == nil || s.Deliver != nil {
+		if s.Agent == nil || s.Deliver != nil || s.Check != nil {
 			return errors.New("graph: execute stage " + string(s.ID) + " must set agent alone")
 		}
 		if err := validateAgent(s, byID, stageResults, repos); err != nil {
 			return err
 		}
 	case contract.StageKindDeliver:
-		if s.Deliver == nil || s.Agent != nil {
+		if s.Deliver == nil || s.Agent != nil || s.Check != nil {
 			return errors.New("graph: deliver stage " + string(s.ID) + " must set deliver alone")
 		}
 		if !validKey(s.Deliver.Target) {
@@ -236,6 +241,16 @@ func validateStage(
 		}
 		if len(s.InputFrom) == 0 {
 			return errors.New("graph: deliver stage " + string(s.ID) + " lists no input_from")
+		}
+	case contract.StageKindCheck:
+		if s.Check == nil || s.Agent != nil || s.Deliver != nil {
+			return errors.New("graph: check stage " + string(s.ID) + " must set check alone")
+		}
+		if !validKey(s.Check.Image) {
+			return errors.New("graph: check stage " + string(s.ID) + " has invalid image key")
+		}
+		if len(s.InputFrom) == 0 {
+			return errors.New("graph: check stage " + string(s.ID) + " lists no input_from")
 		}
 	default:
 		return errors.New("graph: unknown stage kind " + string(s.Kind))
@@ -258,9 +273,7 @@ func validateAgent(
 	}
 	for _, p := range a.Permissions {
 		switch p {
-		case contract.PermissionRo:
-		case contract.PermissionRw:
-			return errors.New("graph: stage " + string(s.ID) + " declares permission rw, not yet built")
+		case contract.PermissionRo, contract.PermissionRw:
 		default:
 			return errors.New("graph: stage " + string(s.ID) + " names unknown permission " + string(p))
 		}
@@ -273,13 +286,8 @@ func validateAgent(
 		if (kind != nil) != repos[count] {
 			return errors.New("graph: stage " + string(s.ID) + " workspace slot " + string(count) + " disagrees with intake.repos")
 		}
-		if kind != nil {
-			if *kind == contract.WorkspaceKindRwMain {
-				return errors.New("graph: stage " + string(s.ID) + " declares workspace rw-main, not yet built")
-			}
-			if !validWorkspaceKind(*kind) {
-				return errors.New("graph: stage " + string(s.ID) + " names unknown workspace kind " + string(*kind))
-			}
+		if kind != nil && !validWorkspaceKind(*kind) {
+			return errors.New("graph: stage " + string(s.ID) + " names unknown workspace kind " + string(*kind))
 		}
 	}
 	r, ok := byID[a.ResultSchema]
@@ -302,7 +310,7 @@ func checkInputFrom(list []contract.WorkTypeStage, stages map[contract.Key]contr
 			if !ok {
 				return errors.New("graph: stage " + string(s.ID) + " input_from names unknown stage " + string(from))
 			}
-			if target.Kind != contract.StageKindExecute {
+			if target.Kind != contract.StageKindExecute && target.Kind != contract.StageKindCheck {
 				return errors.New("graph: stage " + string(s.ID) + " input_from names non-execute stage " + string(from))
 			}
 		}
@@ -483,6 +491,54 @@ func checkAliases(aliases []contract.WorkTypeIntakeAliasesElem, repos map[contra
 	return nil
 }
 
+// unbuiltImageKey is reserved for the repo contract's toolchain image (work-type.v2): not yet built.
+const unbuiltImageKey = contract.Key("repo-toolchain")
+
+// checkStatusAndCapabilities applies work-type.v2's status/gaps rule before the capability check:
+// an active declaration names no gap and no stage needing a capability Faro has not built
+// (permission rw, workspace kind rw-main, stage kind check, image key repo-toolchain); a preview
+// names at least one gap and skips the capability check entirely, so it loads before the code
+// that runs it.
+func checkStatusAndCapabilities(decl contract.WorkType) error {
+	switch decl.Status {
+	case contract.WorkTypeStatusPreview:
+		if len(decl.Gaps) == 0 {
+			return errors.New("graph: preview work type " + string(decl.Name) + " names no gap")
+		}
+		return nil
+	case contract.WorkTypeStatusActive, "":
+		if len(decl.Gaps) > 0 {
+			return errors.New("graph: work type " + string(decl.Name) + " is active but names gap " + string(decl.Gaps[0]))
+		}
+		return checkBuiltCapabilities(decl)
+	default:
+		return errors.New("graph: work type " + string(decl.Name) + " has unknown status " + string(decl.Status))
+	}
+}
+
+func checkBuiltCapabilities(decl contract.WorkType) error {
+	for _, s := range decl.Stages {
+		if s.Kind == contract.StageKindCheck {
+			return errors.New("graph: stage " + string(s.ID) + " declares stage kind check, not yet built")
+		}
+		if s.Agent == nil {
+			continue
+		}
+		if slices.Contains(s.Agent.Permissions, contract.PermissionRw) {
+			return errors.New("graph: stage " + string(s.ID) + " declares permission rw, not yet built")
+		}
+		for _, kind := range []*contract.WorkspaceKind{s.Agent.Workspace.Zero, s.Agent.Workspace.One, s.Agent.Workspace.Many} {
+			if kind != nil && *kind == contract.WorkspaceKindRwMain {
+				return errors.New("graph: stage " + string(s.ID) + " declares workspace rw-main, not yet built")
+			}
+		}
+		if s.Agent.Image == unbuiltImageKey {
+			return errors.New("graph: stage " + string(s.ID) + " declares image repo-toolchain, not yet built")
+		}
+	}
+	return nil
+}
+
 // producibleOutcomes is a stage's result schema's status enum (execute) or delivery.v1's fixed
 // routing keys (deliver): the outcomes an edge from s may name.
 func producibleOutcomes(s contract.WorkTypeStage, stageResults map[contract.Key]Result) ([]contract.StageOutcome, error) {
@@ -495,6 +551,8 @@ func producibleOutcomes(s contract.WorkTypeStage, stageResults map[contract.Key]
 		return r.RoutingKeys, nil
 	case contract.StageKindDeliver:
 		return []contract.StageOutcome{contract.StageOutcomeDelivered, contract.StageOutcomeRejected}, nil
+	case contract.StageKindCheck:
+		return []contract.StageOutcome{contract.StageOutcomePassed, contract.StageOutcomeFailed}, nil
 	default:
 		return nil, errors.New("graph: unknown stage kind " + string(s.Kind))
 	}
@@ -542,7 +600,8 @@ func validGateKind(k contract.GateKind) bool {
 }
 
 // gateEdgeHasContext requires a decision gate edge to leave an execute stage whose result schema
-// carries the envelope's question, and a failure gate edge to leave a deliver stage's rejected.
+// carries the envelope's question, and a failure gate edge to leave a deliver stage's rejected or
+// a check stage's failed.
 func gateEdgeHasContext(kind contract.GateKind, s contract.WorkTypeStage, stageResults map[contract.Key]Result, on contract.StageOutcome) bool {
 	switch kind {
 	case contract.GateKindDecision:
@@ -552,7 +611,16 @@ func gateEdgeHasContext(kind contract.GateKind, s contract.WorkTypeStage, stageR
 		r, ok := stageResults[s.ID]
 		return ok && r.Question
 	case contract.GateKindFailure:
-		return s.Kind == contract.StageKindDeliver && on == contract.StageOutcomeRejected
+		switch s.Kind {
+		case contract.StageKindDeliver:
+			return on == contract.StageOutcomeRejected
+		case contract.StageKindCheck:
+			return on == contract.StageOutcomeFailed
+		case contract.StageKindExecute:
+			return false
+		default:
+			return false
+		}
 	default:
 		return false
 	}

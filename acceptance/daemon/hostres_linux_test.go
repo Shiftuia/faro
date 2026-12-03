@@ -36,8 +36,8 @@ func TestServeHostresOverUnix(t *testing.T) {
 		"session_ttl_s": 300, "timeout_s": 2, "alert_after_s": 120,
 	}
 	f.writeConfig(t)
-	// A fresh store has no unit to recover. Limit Podman to an empty inventory.
-	must(t, os.WriteFile(filepath.Join(f.dir, "bin", "podman"), []byte("#!/bin/sh\n[ \"$1\" = ps ] || exit 125\nprintf '[]\\n'\n"), 0700))
+	// A fresh store has no unit to recover. Limit Podman to an empty inventory and every configured image present.
+	must(t, os.WriteFile(filepath.Join(f.dir, "bin", "podman"), []byte("#!/bin/sh\n[ \"$1 $2\" = \"image exists\" ] && exit 0\n[ \"$1\" = ps ] || exit 125\nprintf '[]\\n'\n"), 0700))
 	must(t, os.WriteFile(filepath.Join(f.dir, "bin", "hostres"), []byte("#!/bin/sh\nexit 97\n"), 0700))
 	open := serveFixtureHostres(t, socket)
 	p := start(t, faroBinary, f,

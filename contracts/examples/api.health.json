@@ -21,6 +21,10 @@
     "switches": {"paused": false, "agent_slots": 3},
     "open_alerts": [],
     "broker_warnings_24h": 2,
-    "notifications": {"pending": 1, "oldest_pending_s": 4, "last_error": null}
+    "notifications": {"pending": 1, "oldest_pending_s": 4, "last_error": null},
+    "work_types": [
+      {"name": "dev.repo-lite", "version": 1, "status": "preview", "gaps": ["rw-workspace", "harvest", "check-stage", "local-branch-delivery"]},
+      {"name": "research", "version": 5, "status": "active", "gaps": []}
+    ]
   }
 }

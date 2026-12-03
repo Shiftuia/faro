@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/adapters/hostres"
+	"github.com/Shiftuia/faro/adapters/podman"
 	"github.com/Shiftuia/faro/api"
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
@@ -116,6 +117,9 @@ func serve(ctx context.Context) error {
 	if err := checkHostresExecutable(cfg, systemdPort); err != nil {
 		return err
 	}
+	if err := checkConfiguredImages(ctx, cfg); err != nil {
+		return err
+	}
 	executable, err := resolveOwnExecutable()
 	if err != nil {
 		return err
@@ -176,6 +180,17 @@ func checkHostresExecutable(cfg contract.Config, systemdPort worker.Systemd) err
 	return err
 }
 
+// checkConfiguredImages refuses at startup, before this process opens its database or any
+// listener (INV-3), a daemon with a broker whose configured image row cannot be verified present
+// on the host, naming its key and ref; Faro never pulls or builds one. A broker none daemon
+// probes nothing, since it never starts a container.
+func checkConfiguredImages(ctx context.Context, cfg contract.Config) error {
+	if cfg.Broker == contract.ConfigBrokerNone {
+		return nil
+	}
+	return podman.VerifyImages(ctx, "", cfg.Images)
+}
+
 // checkStageNeeds refuses at startup, before this process opens its database or any listener
 // (INV-3), a stage whose declared needs this build cannot carry: a deliver stage naming no key of
 // deliverers, or whose Deliverer refuses its params or the result schemas of the stages its
@@ -189,6 +204,9 @@ func checkStageNeeds(cfg contract.Config, types []config.WorkType, deliverers ma
 		configuredRepos[r.ID] = true
 	}
 	for _, t := range types {
+		if t.Decl.Status == contract.WorkTypeStatusPreview {
+			continue
+		}
 		byID := make(map[contract.Key]contract.WorkTypeStage, len(t.Decl.Stages))
 		for _, s := range t.Decl.Stages {
 			byID[s.ID] = s

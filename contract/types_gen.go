@@ -1048,7 +1048,9 @@ type Endpoint string
 // (task.cancelled) or 404 not_found (gate.answered); invalid_transition -> 409
 // invalid_transition; not_allowed_actor -> 403 not_allowed_actor; gate_closed ->
 // 409 gate_closed; unknown_option -> 422 unknown_option; schema_invalid -> 422
-// schema_invalid; paused -> 409 paused.
+// schema_invalid; paused -> 409 paused. Intake refuses a preview work type with
+// 409 work_type_preview and one detail per named gap, in the declaration's order:
+// path /work_type, keyword gap, the gap as message.
 type Error struct {
 	// Code corresponds to the JSON schema field "code".
 	Code ErrorCode `json:"code"`
@@ -1083,6 +1085,7 @@ const ErrorCodeUnknownRepo ErrorCode = "unknown_repo"
 const ErrorCodeUnknownRole ErrorCode = "unknown_role"
 const ErrorCodeUnknownTask ErrorCode = "unknown_task"
 const ErrorCodeUnknownWorkType ErrorCode = "unknown_work_type"
+const ErrorCodeWorkTypePreview ErrorCode = "work_type_preview"
 
 type ErrorDetailsElem struct {
 	// Keyword corresponds to the JSON schema field "keyword".
@@ -1787,6 +1790,10 @@ type Health struct {
 
 	// Switches corresponds to the JSON schema field "switches".
 	Switches HealthSwitches `json:"switches"`
+
+	// Every work type of the latest config.applied, by name; a preview never colours
+	// health.
+	WorkTypes []HealthWorkTypesElem `json:"work_types"`
 }
 
 type HealthBroker struct {
@@ -1927,6 +1934,25 @@ type HealthSwitches struct {
 	// Paused corresponds to the JSON schema field "paused".
 	Paused bool `json:"paused"`
 }
+
+type HealthWorkTypesElem struct {
+	// A preview's named gaps in its declaration's order; empty for an active type.
+	Gaps []Key `json:"gaps"`
+
+	// Name corresponds to the JSON schema field "name".
+	Name Key `json:"name"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status HealthWorkTypesElemStatus `json:"status"`
+
+	// Version corresponds to the JSON schema field "version".
+	Version int `json:"version"`
+}
+
+type HealthWorkTypesElemStatus string
+
+const HealthWorkTypesElemStatusActive HealthWorkTypesElemStatus = "active"
+const HealthWorkTypesElemStatusPreview HealthWorkTypesElemStatus = "preview"
 
 // Unique per actor; opaque.
 type IdempotencyKey string
@@ -2720,6 +2746,18 @@ type StageAgentWorkspace struct {
 	Zero *WorkspaceKind `json:"zero"`
 }
 
+type StageCheck struct {
+	// A config [images.<key>] row the check's container runs; the key repo-toolchain
+	// is reserved for the repo contract's toolchain.
+	Image Key `json:"image"`
+
+	// Opaque to core; checked at startup by the check kind once it is built.
+	Params StageCheckParams `json:"params"`
+}
+
+// Opaque to core; checked at startup by the check kind once it is built.
+type StageCheckParams map[string]interface{}
+
 type StageDeliver struct {
 	// Opaque to core; checked at startup by the Deliverer target names.
 	Params StageDeliverParams `json:"params"`
@@ -2733,6 +2771,7 @@ type StageDeliverParams map[string]interface{}
 
 type StageKind string
 
+const StageKindCheck StageKind = "check"
 const StageKindDeliver StageKind = "deliver"
 const StageKindExecute StageKind = "execute"
 
@@ -2741,6 +2780,8 @@ type StageOutcome string
 const StageOutcomeBlocked StageOutcome = "blocked"
 const StageOutcomeDelivered StageOutcome = "delivered"
 const StageOutcomeDone StageOutcome = "done"
+const StageOutcomeFailed StageOutcome = "failed"
+const StageOutcomePassed StageOutcome = "passed"
 const StageOutcomeRejected StageOutcome = "rejected"
 
 type StageRepoLease struct {
@@ -3322,7 +3363,8 @@ type WaitSplit struct {
 
 // One file per type in work_types_dir. Each stage declares what it needs:
 // capacity, an optional repo lease, its input stages and the one sub-object its
-// kind owns. The schema checks shape; the loader also checks
+// kind owns. A preview declaration names the gaps that keep it from running, and
+// intake refuses its tasks. The schema checks shape; the loader also checks
 // `x-faro-loader-rules`, and config load checks the keys that name config rows.
 // Any failure stops startup.
 type WorkType struct {
@@ -3334,6 +3376,10 @@ type WorkType struct {
 
 	// Entry corresponds to the JSON schema field "entry".
 	Entry Key `json:"entry"`
+
+	// Named capabilities a preview still lacks, in the author's order; empty exactly
+	// when status is active.
+	Gaps []Key `json:"gaps,omitzero"`
 
 	// GateKinds corresponds to the JSON schema field "gate_kinds".
 	GateKinds []GateKind `json:"gate_kinds"`
@@ -3349,6 +3395,11 @@ type WorkType struct {
 
 	// Stages corresponds to the JSON schema field "stages".
 	Stages []WorkTypeStage `json:"stages"`
+
+	// active: runnable, so every capability its stages need is built and configured;
+	// preview: loaded and listed, and intake refuses every submission naming its
+	// gaps.
+	Status WorkTypeStatus `json:"status,omitzero"`
 
 	// Summary corresponds to the JSON schema field "summary".
 	Summary string `json:"summary"`
@@ -3399,6 +3450,9 @@ type WorkTypeStage struct {
 	// of the stage.
 	Capacity Key `json:"capacity"`
 
+	// The sub-object of kind check; omitted means null.
+	Check *StageCheck `json:"check,omitzero"`
+
 	// The sub-object of kind deliver.
 	Deliver *StageDeliver `json:"deliver"`
 
@@ -3416,6 +3470,11 @@ type WorkTypeStage struct {
 	// none.
 	RepoLease *StageRepoLease `json:"repo_lease"`
 }
+
+type WorkTypeStatus string
+
+const WorkTypeStatusActive WorkTypeStatus = "active"
+const WorkTypeStatusPreview WorkTypeStatus = "preview"
 
 type WorkspaceKind string
 

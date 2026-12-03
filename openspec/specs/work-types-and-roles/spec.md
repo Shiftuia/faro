@@ -21,12 +21,16 @@ Every declaration in `work_types_dir` SHALL validate against `work-type.v2` and 
 - **THEN** each load fails naming the stage
 
 #### Scenario: Stage needs (declaration: TestLoaderRefusesEachStageNeedRule)
-- **WHEN** a stage sets another kind's sub-object or lacks its own; `input_from` names a missing, deliver or repeated stage, or a deliver stage lists none; a `task_primary` lease names a repo or meets an intake taking zero repos; a `config` lease names none; a deliver stage has no lease; a workspace slot disagrees with `intake.repos`; an alias names a count intake does not take
+- **WHEN** a stage sets another kind's sub-object or lacks its own; `input_from` names a missing, deliver or repeated stage, or a deliver or check stage lists none; a `task_primary` lease names a repo or meets an intake taking zero repos; a `config` lease names none; a deliver stage has no lease; a workspace slot disagrees with `intake.repos`; an alias names a count intake does not take
 - **THEN** each load fails naming the stage or alias
 
 #### Scenario: Declarable, not yet built (declaration: TestWritableWorkspaceIsDeclarableButNotYetBuilt)
 - **WHEN** a stage declares permission `rw` or workspace kind `rw-main`
 - **THEN** the declaration decodes, and the load fails naming the stage and that it is not yet built
+
+#### Scenario: Unbuilt capabilities load as a preview (declaration: TestUnbuiltCapabilitiesLoadOnlyAsPreview)
+- **WHEN** an active stage declares permission `rw`, workspace kind `rw-main`, kind `check` or image key `repo-toolchain`; the same declaration is a preview
+- **THEN** the load fails naming the stage and that it is not yet built; it loads
 
 ### Requirement: A task pins its declaration (FR-12)
 A task SHALL pin its work type's name, version and bundle hash at intake, unaffected by later declaration or schema changes: the SHA-256 of the RFC 8785 canonical JSON of `{"declaration": D, "result_schemas": {id: sha256}}`, each id a result schema its stages name and each sha256 that schema's canonical digest.
@@ -40,7 +44,7 @@ A task SHALL pin its work type's name, version and bundle hash at intake, unaffe
 - **THEN** its hash changes, and equals the bundle formula
 
 ### Requirement: A new work type is data (FR-13)
-A new work type SHALL need only a declaration, its result schema file, a role, config rows for any new capacity or image key, and tests, with no Go, contract or DDL change: its outcomes and schema ids become reference rows at the next start, and each stage declares its own needs and guidance.
+A new work type SHALL need only a declaration, its result schema file, a role, config rows for any new capacity or image key, and tests, with no Go, contract or DDL change: its outcomes and schema ids become reference rows at the next start, and each stage declares its own needs and guidance; a type needing a capability Faro has not built ships as a preview naming its gaps.
 
 #### Scenario: Configured work types (step5: TestConfiguredWorkTypes, TestConfigRejectsMissingStageRole)
 - **WHEN** the configured declarations load; a stage names a role without a bridge listing the work type
@@ -98,7 +102,7 @@ An agent stage SHALL declare its workspace kind per repo count, `dir`, `ro-main`
 - **THEN** `faro serve` refuses to start naming the stage
 
 ### Requirement: Declared capacity
-Each stage SHALL name a capacity key, resolved through its `[capacity.<key>]` config row into the start job as `{key, cpu_tokens, mem_mib}`, the whole need with the wall budget as longest hold, mapped to resources only by the broker adapter; an agent stage SHALL name an image key resolved the same way through `[images.<key>]`; an unknown key SHALL fail config load.
+Each stage SHALL name a capacity key, resolved through its `[capacity.<key>]` config row into the start job as `{key, cpu_tokens, mem_mib}`, the whole need with the wall budget as longest hold, mapped to resources only by the broker adapter; an agent stage SHALL name an image key resolved the same way through `[images.<key>]`; an unknown key on an active declaration SHALL fail config load.
 
 #### Scenario: Profiles in the job (h2: TestH2_AC_3_ResourceProfilesAndCompleteJob)
 - **WHEN** a start job is built for each stage kind
@@ -151,3 +155,25 @@ A stage's input SHALL be the stored result of the newest succeeded run of a stag
 #### Scenario: Newest listed result (step3: TestInputFromPicksTheNewestListedResult)
 - **WHEN** a stage lists a stage that has not succeeded; a deliver stage lists two stages that both succeeded, the second listed first
 - **THEN** its job carries no input; its source is the run that succeeded last, whatever the list order
+
+### Requirement: Preview work types
+A declaration SHALL be `active` (the default) naming no gap, or `preview` naming at least one. A preview SHALL pass every structural, graph and schema rule, skip the binding checks (role bridge and ceiling, capacity and image rows, Deliverer and params, routing coverage) while config knows its name and stages, be applied like any declaration and never run. An active declaration needing a capability Faro has not built SHALL stop startup naming the stage and the capability.
+
+#### Scenario: Status rules (declaration: TestDeclarationStatusRules)
+- **WHEN** a preview turns active with its gaps, or without them while its stages need unbuilt capabilities; a preview names no gap; an active declaration names one; a built type is a preview
+- **THEN** each but the last fails naming the type with its first gap, or the stage; it loads as a preview
+
+#### Scenario: Preview bindings (step5: TestConfigLoadsAPreviewWithoutItsBindings)
+- **WHEN** config lacks the role, capacity and image rows only a preview names
+- **THEN** config loads with the preview and its gaps; the same declaration made active fails
+
+#### Scenario: Bindings staged early (step5: TestConfigAcceptsBindingsStagedForAPreview)
+- **WHEN** a role bridge lists a preview; routing rows name it, its stage, or only its stage; a row names a stage it lacks
+- **THEN** config loads; the last fails naming the stage
+
+### Requirement: The dev.repo-lite preview
+`dev.repo-lite` v1 SHALL ship as a preview (gaps `rw-workspace`, `harvest`, `check-stage`, `local-branch-delivery`) for one repo: `implement` (role `dev`, `rw` on `rw-main`, input from itself, `faro/result.dev.v1`), then `check` (input from `implement`), both on image key `repo-toolchain`, then `deliver` (target `local-branch`, leasing the primary repo, input from `check`), ending `checked`.
+
+#### Scenario: Development graph (declaration: TestDevRepoLiteShipsAsPreview)
+- **WHEN** the shipped declarations load
+- **THEN** `implement` `done` goes to `check`, `blocked` to a decision gate; `check` `passed` to `deliver`, `failed` to a failure gate; `deliver` `delivered` ends `checked`, `rejected` opens a failure gate; capacities `agent-build`, `check`, `light`

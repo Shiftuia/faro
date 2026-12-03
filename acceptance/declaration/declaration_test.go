@@ -131,6 +131,27 @@ func TestLoaderRefusesEachStageNeedRule(t *testing.T) {
 			intake(d)["repos"] = []any{"zero", "one"}
 			workspace(t, d)["many"] = nil
 		}},
+		// A check stage's structure holds for a preview too, so these edits make research one first.
+		{name: "check without input", mention: "check", edit: func(d doc) {
+			previewWithCheck(t, d)
+			stage(t, d, "check")["input_from"] = []any{}
+		}},
+		{name: "check also sets agent", mention: "check", edit: func(d doc) {
+			previewWithCheck(t, d)
+			stage(t, d, "check")["agent"] = copyJSON(t, agent(t, d))
+		}},
+		{name: "check without check", mention: "check", edit: func(d doc) {
+			previewWithCheck(t, d)
+			stage(t, d, "check")["check"] = nil
+		}},
+		{name: "execute also sets check", mention: "execute", edit: func(d doc) {
+			previewWithCheck(t, d)
+			stage(t, d, "execute")["check"] = doc{"image": "agent", "params": doc{}}
+		}},
+		{name: "deliver input from a check stage", loads: true, edit: func(d doc) {
+			previewWithCheck(t, d)
+			stage(t, d, "deliver")["input_from"] = []any{"check"}
+		}},
 		{name: "agent stage leasing the task's primary repo", loads: true, edit: func(d doc) {
 			oneRepoOnly(d)
 			stage(t, d, "execute")["repo_lease"] = doc{"from": "task_primary", "repo_id": nil}

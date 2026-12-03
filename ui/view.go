@@ -20,6 +20,7 @@ type healthView struct {
 	Broker      string
 	EngineLagMs int
 	OpenAlerts  []string
+	Previews    []string
 }
 
 // waitItem is a row's wait text: its first wait, relative to now, with every

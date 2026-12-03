@@ -922,7 +922,8 @@
         "switches",
         "open_alerts",
         "broker_warnings_24h",
-        "notifications"
+        "notifications",
+        "work_types"
       ],
       "properties": {
         "schema": {
@@ -1263,6 +1264,44 @@
             }
           },
           "description": "The notification backlog; a failing target also opens notification_failed."
+        },
+        "work_types": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "version",
+              "status",
+              "gaps"
+            ],
+            "properties": {
+              "name": {
+                "$ref": "common.v1.json#/$defs/work_type_name"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "status": {
+                "enum": [
+                  "active",
+                  "preview"
+                ]
+              },
+              "gaps": {
+                "type": "array",
+                "items": {
+                  "$ref": "common.v1.json#/$defs/key"
+                },
+                "maxItems": 32,
+                "description": "A preview's named gaps in its declaration's order; empty for an active type."
+              }
+            }
+          },
+          "description": "Every work type of the latest config.applied, by name; a preview never colours health."
         }
       },
       "description": "red: DB check failed, the broker unreachable past its alert delay, or an incompatible broker; yellow: any open alert (stateful conditions only)."

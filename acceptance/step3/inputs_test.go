@@ -151,6 +151,8 @@ func (w *world) endedOK(run contract.UUID, key contract.StageOutcome) task.Input
 		res.Schema, res.Body = contract.OutputContractFaroDeliveryV1, deliveryBody("")
 	case contract.StageOutcomeRejected:
 		res.Schema, res.Body = contract.OutputContractFaroDeliveryV1, deliveryBody(contract.DeliveryRejectionPathExists)
+	case contract.StageOutcomePassed, contract.StageOutcomeFailed:
+		w.t.Fatalf("no research stage routes %s", key)
 	}
 	p := contract.EventPayloadStageRunEnded{State: contract.TerminalStageRunStateSucceeded, Result: res,
 		RunningS: 300, Invocations: []contract.Invocation{}}

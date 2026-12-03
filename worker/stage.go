@@ -37,6 +37,8 @@ func adapterFor(job contract.Job) (StageAdapter, error) {
 			return nil, errors.New("worker: a deliver job needs a deliver spec alone")
 		}
 		return deliverStage{}, nil
+	case contract.StageKindCheck:
+		return nil, errors.New("worker: stage kind check is not yet built")
 	default:
 		return nil, errors.New("worker: unknown stage kind " + string(job.Kind))
 	}

@@ -115,3 +115,10 @@ The `/ui/` pages SHALL be HTML built only from strictly decoded in-process `/v1`
 #### Scenario: Compact screen (step12: TestUIHealthIsOneHeaderLine, TestUIAsOfIsNeverInTheFuture, TestUIMoneyIsDollarsWithCents)
 - **WHEN** the screen shows health, open alerts and costs
 - **THEN** one header line led by a status dot, "paused" only while paused, alerts as kind and subject; "as of" never in the future; `$` with two decimals
+
+### Requirement: Previews are listed and refused
+Health SHALL list each work type of the latest `config.applied` by name with its version, status and gaps, a preview never colouring it, and the UI screen SHALL show each preview with its gaps. Intake SHALL refuse a task naming a preview or its alias with `409 work_type_preview`, one detail per gap in the declaration's order, storing nothing and consuming no key.
+
+#### Scenario: Preview visible, never run (daemon: TestServeListsAPreviewAndRefusesItsTasks)
+- **WHEN** the shipped research and `dev.repo-lite` are applied; a valid `dev.repo-lite` task is submitted twice with one key
+- **THEN** health is green and lists both, the UI shows the preview's gaps; both answers are `409 work_type_preview` with the four gaps, and no task exists

@@ -13,7 +13,9 @@ decisions_bytes = 5000
 # and a scenario pinning that a stopping run's result is checked like any other (review round 1).
 # C4 (stage-needs-declaration-v2) adds declared stage needs: capacity and image rows, stage input, the subset
 # permission rule, a lease on any kind and the startup stage check, each with its scenario; nothing restated.
-specs_total_bytes = 114500
+# C5 (preview-work-types-and-images) adds preview status with its intake refusal and health listing, the shipped
+# dev.repo-lite graph, the startup image inventory, --pull=never and the work-type vocabulary rule.
+specs_total_bytes = 119000
 requirement_chars = 500
 
 [[budgets.paths]]

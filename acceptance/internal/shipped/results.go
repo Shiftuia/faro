@@ -39,8 +39,39 @@ func ResearchDone[T any](t testing.TB) T {
 // schemasDir is the shipped result schemas' directory under config/work-types.
 const schemasDir = "schemas"
 
-// Schemas are the shipped result schemas, keyed "schemas/<file>" as the work-type loader takes them.
+// Schemas are the shipped result schemas the research declaration names, keyed "schemas/<file>" as the work-type
+// loader takes them. The loader refuses a schema no declaration names, so a fixture holding research alone takes
+// these; AllSchemas are every shipped one.
 func Schemas(t testing.TB) map[string][]byte {
+	t.Helper()
+	var decl struct {
+		Stages []struct {
+			Agent *struct {
+				ResultSchema string `json:"result_schema"`
+			} `json:"agent"`
+		} `json:"stages"`
+	}
+	if err := json.Unmarshal(WorkType(t, "research"), &decl); err != nil {
+		t.Fatalf("research declaration: %v", err)
+	}
+	all := AllSchemas(t)
+	files := make(map[string][]byte)
+	for _, s := range decl.Stages {
+		if s.Agent == nil {
+			continue
+		}
+		key := path.Join(schemasDir, strings.TrimPrefix(s.Agent.ResultSchema, "faro/")+".json")
+		raw, ok := all[key]
+		if !ok {
+			t.Fatalf("research names %s, which is not shipped", s.Agent.ResultSchema)
+		}
+		files[key] = raw
+	}
+	return files
+}
+
+// AllSchemas are every shipped result schema, keyed "schemas/<file>".
+func AllSchemas(t testing.TB) map[string][]byte {
 	t.Helper()
 	dir := filepath.Join(WorkTypesDir(t), schemasDir)
 	entries, err := os.ReadDir(dir)

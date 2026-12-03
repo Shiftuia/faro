@@ -96,7 +96,7 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 			errs = append(errs, "stage "+sid+": contract "+contract+" names no outcomes")
 		}
 		own, _ := owned[kind].(string)
-		for _, sub := range []string{"agent", "deliver"} {
+		for _, sub := range []string{"agent", "deliver", "check"} {
 			if (s[sub] != nil) != (sub == own) {
 				errs = append(errs, "stage "+sid+": kind "+kind+" owns "+own+", not "+sub)
 			}
@@ -143,11 +143,18 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 	return errs
 }
 
+// checkOutcomes stands for the fixed outcomes of a check stage (work-type.v2 loader rules), which no contract file
+// holds yet.
+const checkOutcomes = "check: passed, failed"
+
 // stageContract is the contract a stage's outcomes come from: an execute stage's agent result schema, a deliver
-// stage's delivery.v1.
+// stage's delivery.v1, a check stage's fixed pair.
 func stageContract(s map[string]any) string {
-	if s["kind"] == "deliver" {
+	switch s["kind"] {
+	case "deliver":
 		return "faro/delivery.v1"
+	case "check":
+		return checkOutcomes
 	}
 	agent, _ := s["agent"].(map[string]any)
 	id, _ := agent["result_schema"].(string)
@@ -161,6 +168,10 @@ func stageOutcomes(stages map[string]map[string]any) map[string][]string {
 	out := map[string][]string{}
 	for _, s := range stages {
 		id := stageContract(s)
+		if id == checkOutcomes {
+			out[id] = []string{"passed", "failed"}
+			continue
+		}
 		name, ok := strings.CutPrefix(id, "faro/")
 		if !ok {
 			continue

@@ -387,6 +387,8 @@ func validateRunFields(r Run) error {
 		if r.RepoID == "" {
 			return errors.New("queue: deliver run missing repo_id")
 		}
+	case contract.StageKindCheck:
+		return errors.New("queue: stage kind check is not yet built")
 	}
 	return nil
 }
@@ -566,6 +568,8 @@ func buildWaitingRunItem(
 		}
 	case contract.StageKindDeliver:
 		item.kind = workAdmitDeliver
+	case contract.StageKindCheck:
+		return workItem{}, errors.New("queue: stage kind check is not yet built")
 	}
 	if ir.retryAfter != nil && now.Before(*ir.retryAfter) {
 		ts := formatUTC(*ir.retryAfter)
@@ -837,6 +841,8 @@ func validStageKind(k contract.StageKind) bool {
 	switch k {
 	case contract.StageKindExecute, contract.StageKindDeliver:
 		return true
+	case contract.StageKindCheck:
+		return false
 	default:
 		return false
 	}

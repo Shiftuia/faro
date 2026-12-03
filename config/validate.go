@@ -249,8 +249,12 @@ func validateIdentities(cfg contract.Config) error {
 }
 
 func validateRolesAndRouting(cfg contract.Config, decls []worktype.Declaration) error {
+	// A preview's name and stages are known to config like any declaration's, so a role bridge
+	// or routing row may name them before it turns active; only the coverage requirement below
+	// (every tier routed, since a preview never runs) skips a preview's stages.
 	wtStages := make(map[string]map[string]bool, len(decls))
 	allStages := make(map[string]bool)
+	previewWT := make(map[string]bool, len(decls))
 	for _, d := range decls {
 		stages := make(map[string]bool, len(d.Decl.Stages))
 		for _, s := range d.Decl.Stages {
@@ -258,6 +262,9 @@ func validateRolesAndRouting(cfg contract.Config, decls []worktype.Declaration) 
 			allStages[string(s.ID)] = true
 		}
 		wtStages[string(d.Ref.Name)] = stages
+		if d.Decl.Status == contract.WorkTypeStatusPreview {
+			previewWT[string(d.Ref.Name)] = true
+		}
 	}
 
 	enabledCLI := make(map[contract.CLI]bool)
@@ -299,13 +306,17 @@ func validateRolesAndRouting(cfg contract.Config, decls []worktype.Declaration) 
 		return err
 	}
 
-	return validateRoutingTable(cfg.Routing.Table, wtStages, allStages, accountCLI, enabledCLI)
+	return validateRoutingTable(cfg.Routing.Table, wtStages, allStages, previewWT, accountCLI, enabledCLI)
 }
 
 // validateStageRoles requires every role a stage declares to have a bridge that
 // lists the declaring work type, so a run never inherits a role it cannot use.
+// A preview never runs, so its stages are skipped.
 func validateStageRoles(cfg contract.Config, decls []worktype.Declaration) error {
 	for _, d := range decls {
+		if d.Decl.Status == contract.WorkTypeStatusPreview {
+			continue
+		}
 		for _, s := range d.Decl.Stages {
 			if s.Agent == nil {
 				continue
@@ -332,6 +343,9 @@ func validateStageNeeds(cfg contract.Config, decls []worktype.Declaration) error
 		return err
 	}
 	for _, d := range decls {
+		if d.Decl.Status == contract.WorkTypeStatusPreview {
+			continue
+		}
 		for _, s := range d.Decl.Stages {
 			if err := validateStageCapacityAndImage(cfg, d, s); err != nil {
 				return err
@@ -396,6 +410,7 @@ func validateRoutingTable(
 	table []contract.ConfigRoutingTableElem,
 	wtStages map[string]map[string]bool,
 	allStages map[string]bool,
+	previewWT map[string]bool,
 	accountCLI, enabledCLI map[contract.CLI]bool,
 ) error {
 	seenTriple := make(map[[3]string]bool, len(table))
@@ -455,6 +470,9 @@ func validateRoutingTable(
 
 	tiers := []contract.Tier{contract.TierS, contract.TierM, contract.TierL}
 	for _, wt := range slices.Sorted(maps.Keys(wtStages)) {
+		if previewWT[wt] {
+			continue
+		}
 		for _, stage := range slices.Sorted(maps.Keys(wtStages[wt])) {
 			for _, tier := range tiers {
 				if err := checkUniqueRoutingMatch(table, wt, stage, string(tier)); err != nil {

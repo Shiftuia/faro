@@ -67,15 +67,24 @@ func WorkType(t testing.TB, name string) []byte {
 	return Read(t, "config/work-types/"+name+".json")
 }
 
-// WorkTypes are every shipped declaration and result schema, keyed as the loader takes them: "<name>.json" and
-// "schemas/<file>".
+// WorkTypes are the shipped research declaration and the result schemas it names, keyed as the loader takes them:
+// "research.json" and "schemas/<file>". Most fixtures need exactly the one active type; AllWorkTypes adds the
+// shipped previews.
 func WorkTypes(t testing.TB) map[string][]byte {
+	t.Helper()
+	files := Schemas(t)
+	files["research.json"] = WorkType(t, "research")
+	return files
+}
+
+// AllWorkTypes are every shipped declaration and result schema, keyed as the loader takes them.
+func AllWorkTypes(t testing.TB) map[string][]byte {
 	t.Helper()
 	entries, err := os.ReadDir(WorkTypesDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := Schemas(t)
+	files := AllSchemas(t)
 	for _, entry := range entries {
 		if name, ok := strings.CutSuffix(entry.Name(), ".json"); ok && entry.Type().IsRegular() {
 			files[entry.Name()] = WorkType(t, name)

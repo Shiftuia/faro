@@ -58,7 +58,7 @@ func (s *Schema) HasQuestion() bool { return s.hasQuestion }
 // Parse loads a result schema file (work_types_dir/schemas/<file>), checking it uses only the
 // agent keyword profile, closes every object, names a status enum as its routing keys and, where
 // it names a "question" property, embeds the envelope's exactly. file names the bytes
-// ("result.research.v2.json"); its $id must be "faro/" + file minus ".json".
+// ("result.<work-type>.v1.json"); its $id must be "faro/" + file minus ".json".
 func Parse(file string, raw []byte) (*Schema, error) {
 	v, err := parseStrictJSON(raw)
 	if err != nil {

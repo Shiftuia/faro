@@ -96,3 +96,10 @@ Faro SHALL build as one static binary (`CGO_ENABLED=0`) for `linux/amd64` and `l
 #### Scenario: Module (step1: TestGoModule, TestMakeTargets)
 - **WHEN** the module and its targets are inspected
 - **THEN** one module, one binary, no cgo
+
+### Requirement: Work-type names stay data
+A work type's name and aliases, its delivery targets and the repos it leases by id SHALL appear only in declarations, config, adapters and the composition root, never in the production Go of generic packages.
+
+#### Scenario: Work-type vocabulary (boundary: TestWorkTypeVocabulary)
+- **WHEN** the production Go of core, engine, store, api, dispatch, notify, ui, cli, resultschema and worker with its subpackages (the conformance kits aside) is scanned for every shipped declaration's names
+- **THEN** none appears

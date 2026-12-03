@@ -1,0 +1,102 @@
+package step5_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/config"
+	"github.com/Shiftuia/faro/contract"
+)
+
+// surveyTypesDir is a work_types_dir holding research and a copy named survey whose agent stage needs a role, a
+// capacity row and an image row config lacks, with the given status and gaps.
+func surveyTypesDir(t *testing.T, status string, gaps []string) string {
+	t.Helper()
+	var d map[string]any
+	if err := json.Unmarshal(shipped.WorkType(t, "research"), &d); err != nil {
+		t.Fatal(err)
+	}
+	d["name"], d["status"], d["gaps"] = "survey", status, gaps
+	d["intake"].(map[string]any)["aliases"] = []any{}
+	execute := d["stages"].([]any)[0].(map[string]any)
+	execute["capacity"] = "agent-build"
+	a := execute["agent"].(map[string]any)
+	a["role"], a["image"] = "dev", "agent-go"
+	raw, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	shipped.WriteWorkTypes(t, dir, shipped.WithSchemas(t, map[string][]byte{
+		"survey.json": raw, "research.json": shipped.WorkType(t, "research"),
+	}))
+	return dir
+}
+
+func loadWithTypes(t *testing.T, contents string) ([]config.WorkType, error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeFile(t, path, contents)
+	_, types, err := config.LoadWithTypes(path)
+	return types, err
+}
+
+// Config checks a declaration's bindings (role bridge, capacity and image rows) only when it is active: the
+// shipped dev.repo-lite preview loads although config holds none of its rows, and a type needing rows config lacks
+// loads as a preview but fails as active, naming what is missing.
+func TestConfigLoadsAPreviewWithoutItsBindings(t *testing.T) {
+	skills := t.TempDir()
+	types, err := loadWithTypes(t, toml(t, skills))
+	check(t, err)
+	i := slices.IndexFunc(types, func(w config.WorkType) bool { return w.Ref.Name == "dev.repo-lite" })
+	if i < 0 {
+		t.Fatalf("config loaded %d work types without the shipped dev.repo-lite preview", len(types))
+	}
+	equal(t, types[i].Decl.Status, contract.WorkTypeStatusPreview)
+	equal(t, len(types[i].Decl.Gaps), 4)
+
+	types, err = loadWithTypes(t, configTOML(t, skills, surveyTypesDir(t, "preview", []string{"dev-role"})))
+	check(t, err)
+	equal(t, len(types), 2)
+	_, err = loadWithTypes(t, configTOML(t, skills, surveyTypesDir(t, "active", []string{})))
+	if err == nil || !strings.Contains(err.Error(), "survey") {
+		t.Fatalf("load with an active survey lacking its rows = %v, want a refusal naming survey", err)
+	}
+}
+
+// Config may stage the bindings a preview needs before it turns active: a preview's name and stages are as known
+// to config as an active type's, so a role bridge listing it and routing rows naming it or its stages load. A row
+// naming a stage the preview lacks, or a bridge naming no declared type, still fails.
+func TestConfigAcceptsBindingsStagedForAPreview(t *testing.T) {
+	base := toml(t, t.TempDir())
+	bridge := func(workType string) string {
+		return fmt.Sprintf("\n[roles.dev]\npermission_ceiling = [\"ro\", \"rw\"]\nwork_types = [%q]\n", workType)
+	}
+	for _, v := range []struct {
+		name, src string
+		refusal   string // empty: the config loads; otherwise a word the load error names
+	}{
+		{"role bridge listing the preview", base + bridge("dev.repo-lite"), ""},
+		{"routing row naming the preview", base + routeRow("dev.repo-lite", "*", "*"), ""},
+		{"routing row naming a preview stage", base + routeRow("dev.repo-lite", "implement", "M"), ""},
+		{"wildcard row naming a stage only a preview has", base + routeRow("*", "implement", "*"), ""},
+		{"bridge and rows staged together", base + bridge("dev.repo-lite") +
+			routeRow("dev.repo-lite", "implement", "*") + routeRow("dev.repo-lite", "check", "*"), ""},
+		{"routing row naming a stage the preview lacks", base + routeRow("dev.repo-lite", "execute", "*"), "execute"},
+		{"role bridge naming no declared type", base + bridge("dev.repo-full"), "dev.repo-full"},
+	} {
+		t.Run(v.name, func(t *testing.T) {
+			_, err := load(t, v.src)
+			if v.refusal == "" {
+				check(t, err)
+			} else if err == nil || !strings.Contains(err.Error(), v.refusal) {
+				t.Fatalf("load error = %v, want a refusal naming %q", err, v.refusal)
+			}
+		})
+	}
+}

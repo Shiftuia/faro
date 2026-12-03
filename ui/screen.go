@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
@@ -117,6 +118,16 @@ func buildHealth(h contract.Health, fail *readFailure, now time.Time) healthView
 	v.AsOf, v.AsOfTitle = asOf(now, h.CheckedAt)
 	for _, a := range h.OpenAlerts {
 		v.OpenAlerts = append(v.OpenAlerts, string(a.Kind)+": "+string(a.Subject))
+	}
+	for _, wt := range h.WorkTypes {
+		if wt.Status != contract.HealthWorkTypesElemStatusPreview {
+			continue
+		}
+		gaps := make([]string, len(wt.Gaps))
+		for i, g := range wt.Gaps {
+			gaps[i] = string(g)
+		}
+		v.Previews = append(v.Previews, string(wt.Name)+" v"+itoa(wt.Version)+" preview: "+strings.Join(gaps, ", "))
 	}
 	return v
 }

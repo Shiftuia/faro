@@ -204,8 +204,10 @@
       "x-faro-ref": "ref_stage_kinds",
       "enum": [
         "execute",
-        "deliver"
-      ]
+        "deliver",
+        "check"
+      ],
+      "description": "check: a non-agent stage that runs the repo's own check on an input commit; declarable, and refused at load on an active declaration until it is built."
     },
     "stage_run_state": {
       "enum": [
@@ -308,9 +310,11 @@
         "done",
         "blocked",
         "delivered",
-        "rejected"
+        "rejected",
+        "passed",
+        "failed"
       ],
-      "description": "Open: a routing key the reference data registers for its result schema (the schema's status enum); the key rule applies."
+      "description": "Open: a routing key the reference data registers for its result schema (the schema's status enum); the key rule applies. passed and failed are a check stage's outcomes."
     },
     "gate_kind": {
       "enum": [

@@ -110,6 +110,8 @@ case "$1" in
       exit 79
     fi
     /bin/rm -f "$state/running" "$state/container" "$state/work-alive";;
+  image)
+    [ "$2" = exists ];;
   *) exit 125;;
 esac
 `

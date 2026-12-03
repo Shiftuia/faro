@@ -492,6 +492,8 @@ func queueRun(agg aggregate, row store.ActiveStageRunsRow) (queue.Run, error) {
 			run.Route = route
 		}
 	case contract.StageKindDeliver:
+	case contract.StageKindCheck:
+		return queue.Run{}, errors.New("stage kind " + string(rec.Kind) + " is not yet built")
 	default:
 		return queue.Run{}, errors.New("unknown stage kind " + string(rec.Kind))
 	}

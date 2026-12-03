@@ -411,6 +411,8 @@ func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadSta
 	}
 	switch r.Record.Kind {
 	case contract.StageKindExecute, contract.StageKindDeliver:
+	case contract.StageKindCheck:
+		return Output{}, errors.New("task: stage kind check is not yet built")
 	default:
 		return Output{}, errors.New("task: unknown stage kind " + string(r.Record.Kind))
 	}
@@ -699,6 +701,8 @@ func makeStartJobCommand(
 		repos, wsKind, spec, err = buildExecuteJob(s, rIdx, stageDef, env, ids)
 	case contract.StageKindDeliver:
 		repos, wsKind, spec, err = buildDeliverJob(s, stageDef, repoLease, taskRec, env)
+	case contract.StageKindCheck:
+		err = errors.New("task: stage kind check is not yet built")
 	default:
 		err = errors.New("task: unknown stage kind " + string(run.Kind))
 	}

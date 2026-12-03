@@ -68,6 +68,7 @@ var KnownFailureClassValues = []FailureClass{
 
 // KnownStageKindValues is every StageKind this build knows (ref_stage_kinds): the reference data engine.ApplyConfig registers.
 var KnownStageKindValues = []StageKind{
+	StageKind("check"),
 	StageKind("deliver"),
 	StageKind("execute"),
 }

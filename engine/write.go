@@ -14,8 +14,9 @@ import (
 // Refusal is a write the engine did not accept, carrying the api-write.v1 code the
 // caller receives. Any other error of a write method is an internal failure.
 type Refusal struct {
-	Code   contract.ErrorCode
-	Detail string
+	Code    contract.ErrorCode
+	Detail  string
+	Details []contract.ErrorDetailsElem
 }
 
 func (r *Refusal) Error() string { return string(r.Code) + ": " + r.Detail }

@@ -7,7 +7,7 @@ import (
 
 // wireAllowedKeywords is what an agent-facing wire copy may carry: inside the agent-CLI-and-OpenAI
 // structured-output subset (moved unchanged from internal/contractgen, which generated this for
-// research alone before C3).
+// one work type's schema alone before C3).
 var wireAllowedKeywords = map[string]bool{
 	"type": true, "properties": true, "required": true, "additionalProperties": true,
 	"items": true, "minItems": true, "enum": true, "anyOf": true, "$defs": true,

@@ -21,7 +21,7 @@ func createArgs(name string, settings Settings, job contract.Job) []string {
 	cliDir := filepath.Join(string(job.Paths.RunDir), "cli")
 	skillsDir := filepath.Join(cliDir, "skills")
 	args := []string{
-		"create", "--name", name,
+		"create", "--name", name, "--pull", "never",
 		"--runtime", "crun", "--cgroups", "disabled", "--network", "none",
 		"--userns", "keep-id", "--cap-drop", "all",
 		"--security-opt", "no-new-privileges",

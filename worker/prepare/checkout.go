@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -350,6 +351,26 @@ func TempRoot(job contract.Job) (string, error) {
 	return filepath.Join(base, string(record.Root)), nil
 }
 
+// backfillNullableMembers sets an explicit null in table for every pointer-typed, non-test field of
+// contract.RepoContract absent from it, so a kept-generic caller never hardcodes which members a
+// future contract version makes nullable.
+func backfillNullableMembers(table map[string]any) {
+	t := reflect.TypeFor[contract.RepoContract]()
+	for i := range t.NumField() {
+		field := t.Field(i)
+		if field.Type.Kind() != reflect.Pointer {
+			continue
+		}
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if name == "" {
+			continue
+		}
+		if _, ok := table[name]; !ok {
+			table[name] = nil
+		}
+	}
+}
+
 // ReadRepoContract reads a repo's declaration at commit, never from a working
 // tree, so that a task cannot loosen its own rules. A repo without one
 // declares nothing and returns nil. A Deliverer adapter reads its own
@@ -392,12 +413,8 @@ func ReadRepoContract(
 	if !plainTOML(table) {
 		return nil, invalid("holds a value that is not a string, an array or a table")
 	}
-	// TOML has no null: an omitted nullable member is one.
-	for _, member := range []string{"temp_root", "vault"} {
-		if _, ok := table[member]; !ok {
-			table[member] = nil
-		}
-	}
+	// TOML has no null: an omitted nullable member of the contract is one.
+	backfillNullableMembers(table)
 	document, err := encode(table)
 	if err != nil {
 		return nil, err

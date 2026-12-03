@@ -187,6 +187,8 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 		if res.Schema != contract.OutputContractFaroDeliveryV1 {
 			return false
 		}
+	case contract.StageKindCheck:
+		return false
 	default:
 		return false
 	}
@@ -221,6 +223,8 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 			}
 		}
 		return true
+	case contract.StageKindCheck:
+		return false
 	default:
 		return false
 	}
@@ -757,6 +761,8 @@ func sessionLossAction(kind contract.StageKind, n, resumeAttempts int) (doRetry,
 		return false, false, nil
 	case contract.StageKindDeliver:
 		return n == 1, false, nil
+	case contract.StageKindCheck:
+		return false, false, errors.New("task: stage kind check is not yet built")
 	default:
 		return false, false, errors.New("task: unknown stage kind " + string(kind))
 	}

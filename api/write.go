@@ -177,11 +177,15 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 		slog.ErrorContext(r.Context(), "write failed", "path", r.URL.Path, "error", err)
 		refusal = &engine.Refusal{Code: contract.ErrorCodeInternal, Detail: "internal error"}
 	}
+	details := refusal.Details
+	if details == nil {
+		details = []contract.ErrorDetailsElem{}
+	}
 	respond(w, r, status(refusal.Code), contract.Error{
 		Schema:  "faro.api.v1.error",
 		Code:    refusal.Code,
 		Message: refusal.Detail,
-		Details: []contract.ErrorDetailsElem{},
+		Details: details,
 	})
 }
 
@@ -195,7 +199,7 @@ func status(code contract.ErrorCode) int {
 	case contract.ErrorCodeUnknownTask, contract.ErrorCodeNotFound:
 		return http.StatusNotFound
 	case contract.ErrorCodeIdempotencyConflict, contract.ErrorCodePaused, contract.ErrorCodeInvalidTransition,
-		contract.ErrorCodeGateClosed:
+		contract.ErrorCodeGateClosed, contract.ErrorCodeWorkTypePreview:
 		return http.StatusConflict
 	case contract.ErrorCodeNotAllowedActor, contract.ErrorCodeForbidden:
 		return http.StatusForbidden
