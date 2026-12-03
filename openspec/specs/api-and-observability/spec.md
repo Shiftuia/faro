@@ -21,7 +21,7 @@ One `(actor, idempotency_key)` namespace SHALL span the four writes, resolved in
 - **AND** X-20 residual: a task under the 1 MiB caller limit that serializes larger fails on replay and scheduling
 
 ### Requirement: Rejection mapping
-Domain rejections SHALL map to statuses from `api-write.v1`: `unknown_entity` → `404 unknown_task` or `404 not_found`, `invalid_transition`, `gate_closed`, `paused` and `idempotency_conflict` → `409`, `not_allowed_actor` → `403`, `unknown_option` and `schema_invalid` → `422`; a replayed rejection SHALL never be `200`.
+Domain rejections SHALL map to the codes and statuses the `api-write.v1` `error` lists, `idempotency_conflict` → `409`; a replayed rejection SHALL never be `200`.
 
 #### Scenario: Mapped errors (step6: TestRejectedWriteReplay, TestGateDomainErrorsKeepTheirKeys)
 - **WHEN** each rejection occurs and is replayed
@@ -35,11 +35,16 @@ A same-UID Unix peer without `Authorization` SHALL act as the configured owner w
 - **THEN** 403; refused; 403; startup refuses
 
 ### Requirement: Reads and paging (FR-74)
-The versioned `/v1` API SHALL serve seven read routes (tasks, a task, a stage run, the queue, events `since=`, insights, health), each answer schema-valid and keyset-paged on writer `seq`; a malformed, unknown or repeated query parameter or bad bound SHALL be `422 schema_invalid`, an unknown id `404`.
+The versioned `/v1` API SHALL serve seven read routes (tasks, a task, a stage run, the queue with every configured account, events `since=`, insights, health), each answer schema-valid and keyset-paged on writer `seq`; a malformed, unknown or repeated query parameter or bad bound SHALL be `422 schema_invalid`, an unknown id `404`.
 
 #### Scenario: Read routes (step12: TestReadAuthAndSchemas, TestTaskListKeyset)
 - **WHEN** each route is read with and without a `read` bearer; pages are walked while tasks arrive; a query is malformed
 - **THEN** 401, 403 or a valid answer, health needing no credential; no gap or repeat; `422`
+
+#### Scenario: Accounts (step12: TestQueueAccounts, TestEndedRunWindowsReachTheQueue, TestHugeExponentCost)
+- **WHEN** accounts ran inside and outside the last 24 h and 7 d and reported windows or none
+- **THEN** config order, holders, usage per window, the latest reported windows
+- **AND** residual: an unwritable account sum refuses the queue
 
 ### Requirement: Read-answer budget
 A read answer SHALL be at most 64 MiB (`decode.MaxReadAnswerBytes`), one constant for server and client: an events page SHALL end early where the next event would not fit, the reader continuing from `last_seq`, and the read client SHALL follow no redirect.
@@ -71,7 +76,7 @@ Tokens and `cost_usd` SHALL be summed exactly in Go per run, stage, task and ins
 - **THEN** the defined figures; `422 schema_invalid`; `404 not_found`
 
 ### Requirement: Health (FR-80)
-`GET /v1/health` SHALL report database, engine lag, due outbox rows, next deadline, switches, broker (reachable, compatible, health, detail), runner CLI versions, disk, last GC and backup, open alerts, `broker_warnings_24h` and the notification backlog: red for a failed schema check or a bad broker, yellow for an open alert, else green; a missing host fact SHALL be `internal`.
+`GET /v1/health` SHALL answer the `api-read.v1` `health` document: red for a failed schema check or a bad broker, yellow for an open alert, else green; a missing host fact SHALL be `internal`.
 
 #### Scenario: Health report (step12: TestHealthIdleDatabase, TestHealthAlertsStatusAndWarnings)
 - **WHEN** health is read idle, with an open alert, with broker warnings, without a host fact
@@ -94,3 +99,11 @@ One command table SHALL drive the CLI's dispatch and help, only `faro serve` sta
 #### Scenario: CLI (daemon: TestCLIHelpDoesNotStartDaemon, TestServeTypesEarlyConfigRefusals)
 - **WHEN** bare `faro` runs; startup refuses its config; the server errs
 - **THEN** help, no daemon; a typed `msg` code; the code on stderr, status 1, no token leaked; a usage error sends nothing, status 2
+
+### Requirement: Read-only UI
+The `/ui/` pages SHALL be HTML built only from strictly decoded in-process `/v1` reads under the caller's `Authorization` (ADR 0022), with no script, form or write, only relative links, `script-src 'none'` and `frame-ancestors 'self'`; a failed read SHALL show its error in its blocks, never empty rows or zero cost.
+
+#### Scenario: Pages (step12: TestUIScreenShowsEveryBlock, TestUITaskPage, TestUITaskTitlesAreLinkText, TestUIAccountWindows, TestUIPagesAreInert, TestUILinksResolveUnderAPrefix, TestUIRefusesCallersWithoutRead, TestUIBlockErrors, TestUIDetailReadErrors; daemon: TestServeUIAuth)
+- **WHEN** each state, wait, gate and window; no read bearer; prefixed links; any read fails
+- **THEN** its block, by title, first wait inline, `faro gate answer` lines; 401 or 403; all 200; errors only in their blocks
+- **AND** residual: an unknown wait kind fails its whole read (INV-3)

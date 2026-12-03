@@ -1,0 +1,112 @@
+package ui
+
+import (
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/Shiftuia/faro/contract"
+)
+
+// waitLabel is one typed wait, split into the part of its line that never
+// changes and the timestamp it names, if any.
+type waitLabel struct {
+	Prefix string
+	At     contract.Timestamp
+}
+
+// renderWait is the one renderer for every typed wait. Its default case
+// labels an unknown kind with the kind's own name rather than guessing at a
+// line for it; the strict decoder should already have refused that kind
+// upstream, so this is a fallback, not the normal path for one.
+func renderWait(w contract.Wait) waitLabel {
+	switch w.Kind {
+	case contract.WaitKindPaused:
+		at := timestampOrZero(w.Until)
+		if at == "" {
+			return waitLabel{Prefix: "paused"}
+		}
+		return waitLabel{Prefix: "paused until", At: at}
+	case contract.WaitKindPriority:
+		n := 0
+		if w.Position != nil {
+			n = *w.Position
+		}
+		return waitLabel{Prefix: "#" + strconv.Itoa(n) + " in queue"}
+	case contract.WaitKindAgentSlots:
+		return waitLabel{Prefix: "all slots busy (" + runsCount(len(w.Holders)) + ")"}
+	case contract.WaitKindAccountBusy:
+		return waitLabel{Prefix: "account busy (" + runsCount(len(w.Holders)) + ")"}
+	case contract.WaitKindRetryBackoff:
+		return waitLabel{Prefix: "retry at", At: timestampOrZero(w.Until)}
+	case contract.WaitKindRepoLease:
+		return waitLabel{Prefix: "repo held (" + runsCount(len(w.Holders)) + ")"}
+	case contract.WaitKindBrokerUnavailable:
+		return waitLabel{Prefix: "no answer from host broker"}
+	case contract.WaitKindBrokerWaiting:
+		return waitLabel{Prefix: "waiting for host capacity"}
+	default:
+		return waitLabel{Prefix: string(w.Kind)}
+	}
+}
+
+func runsCount(n int) string { return strconv.Itoa(n) + " runs" }
+
+func timestampOrZero(ts *contract.Timestamp) contract.Timestamp {
+	if ts == nil {
+		return ""
+	}
+	return *ts
+}
+
+// Relative is the wait's text and title attribute on the screen: the time
+// named, if any, relative to now, with the exact UTC value kept for the
+// title so the owner can always see what it answers against.
+func (w waitLabel) Relative(now time.Time) (text, title string) {
+	if w.At == "" {
+		return w.Prefix, ""
+	}
+	at, err := time.Parse(time.RFC3339Nano, string(w.At))
+	if err != nil {
+		return w.Prefix, ""
+	}
+	return w.Prefix + " " + relative(now, at), string(w.At)
+}
+
+// Absolute is the wait's text on the task page: the UTC value outright.
+func (w waitLabel) Absolute() string {
+	if w.At == "" {
+		return w.Prefix
+	}
+	return w.Prefix + " " + string(w.At)
+}
+
+// relative is a coarse human distance between now and at: "in 2h" or "3m ago".
+func relative(now, at time.Time) string {
+	d := at.Sub(now)
+	future := d > 0
+	if !future {
+		d = -d
+	}
+	label := roughDuration(d)
+	if future {
+		return "in " + label
+	}
+	if d < time.Minute {
+		return "just now"
+	}
+	return label + " ago"
+}
+
+func roughDuration(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d/time.Second))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh", int(d/time.Hour))
+	default:
+		return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
+	}
+}

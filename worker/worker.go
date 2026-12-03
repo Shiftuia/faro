@@ -177,6 +177,9 @@ type InvocationResult struct {
 	// runner works out.
 	ReportedTotalCostUSD *contract.Decimal
 	Warnings             []Warning
+	// LimitWindows are the usage windows the CLI stream reported, last state per
+	// name, in first-seen order.
+	LimitWindows []contract.LimitWindow
 	// Watchdog is empty for a process that ended by itself.
 	Watchdog Watchdog
 	// Transcript points at the CLI's own record of the session, nil when there is

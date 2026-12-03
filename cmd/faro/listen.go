@@ -16,6 +16,7 @@ import (
 
 	"github.com/Shiftuia/faro/api"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/ui"
 )
 
 // peerHeader is set by the server from the connection and never read from a client.
@@ -151,11 +152,13 @@ func tcpServer(handler http.Handler) *http.Server {
 	return &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 }
 
-// routes serves the reads with the read database and the writes with the writer.
+// routes serves the reads with the read database, the writes with the writer,
+// and the read-only owner screen over the same reads.
 func routes(read, write http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /v1/", read)
 	mux.Handle("POST /v1/", write)
+	mux.Handle("GET /ui/", ui.New(read))
 	return mux
 }
 

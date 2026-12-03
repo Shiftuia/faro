@@ -7,6 +7,7 @@ sql:
       - "db/queries/write.sql"
     schema:
       - "db/migrations/0001_init.sql"
+      - "db/migrations/0002_limit_windows.sql"
     gen:
       go:
         package: "sqlcgen"

@@ -621,6 +621,53 @@
       },
       "description": "A file under the run root, e.g. `runs/<hex>/inv-1.stdout`."
     },
+    "limit_window_status": {
+      "enum": [
+        "allowed",
+        "allowed_warning",
+        "rejected"
+      ],
+      "description": "The CLI's state of one usage window."
+    },
+    "limit_window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "window",
+        "status",
+        "resets_at"
+      ],
+      "properties": {
+        "window": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The CLI's own name of the window, kept verbatim: lowercase ASCII letters, digits and `_` only (byte loop); the runner drops an entry with any other name."
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/limit_window_status"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null when the CLI reported a status this build does not know."
+        },
+        "resets_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "description": "The last state of one usage window a run's CLI stream reported. Shown to the owner only; no decision reads it."
+    },
     "transcript_ref": {
       "type": "object",
       "additionalProperties": false,

@@ -443,7 +443,8 @@
         "schema",
         "computed_at",
         "tasks",
-        "stage_runs"
+        "stage_runs",
+        "accounts"
       ],
       "properties": {
         "schema": {
@@ -568,8 +569,91 @@
             }
           },
           "description": "Every active stage run (waiting, starting, running, stopping), so a task in retry backoff is visible."
+        },
+        "accounts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/queue_account"
+          },
+          "description": "Every configured account, enabled or not, in config order."
         }
       }
+    },
+    "queue_account": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "account_id",
+        "cli",
+        "enabled",
+        "max_concurrent",
+        "active_runs",
+        "usage_24h",
+        "usage_7d",
+        "windows",
+        "windows_observed_at",
+        "windows_stage_run_id"
+      ],
+      "properties": {
+        "account_id": {
+          "$ref": "common.v1.json#/$defs/account_id"
+        },
+        "cli": {
+          "$ref": "common.v1.json#/$defs/cli"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "max_concurrent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "active_runs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807,
+          "description": "The active runs counted against max_concurrent, the holders an account_busy wait names."
+        },
+        "usage_24h": {
+          "$ref": "common.v1.json#/$defs/usage",
+          "description": "Summed exactly over the invocations that ended in [computed_at - 24 h, computed_at) of runs routed to this account; zero rows sum to zero."
+        },
+        "usage_7d": {
+          "$ref": "common.v1.json#/$defs/usage",
+          "description": "As usage_24h over [computed_at - 7 d, computed_at)."
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/limit_window"
+          },
+          "description": "The limit_windows of this account's latest ended run (by seq) that reported any; empty when none did."
+        },
+        "windows_observed_at": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "That run's ended_at; null when windows is empty."
+        },
+        "windows_stage_run_id": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/stage_run_id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "That run; null when windows is empty."
+        }
+      },
+      "description": "One configured account as the queue sees it: capacity in use, recent spend and the CLI's last reported usage windows."
     },
     "events_page": {
       "type": "object",

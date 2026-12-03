@@ -189,17 +189,19 @@ func TestHugeExponentCost(t *testing.T) {
 			wantLiteralOrRefusal(t, readGuarded(t, h, taskPath), taskPath, schemaTask, literal, totalCost)
 			wantLiteralOrRefusal(t, readGuarded(t, h, runPath), runPath, schemaStageRun, literal, runCost)
 
+			// The queue sums every account's last 24 h and 7 d, which here hold the ordinary cost beside the
+			// literal: a sum no 32-character literal can write, so the whole queue read is refused.
 			for _, path := range []string{
 				"/v1/tasks/" + string(mixed),
 				"/v1/stage-runs/" + string(mixedRuns[0]),
 				insightPath("cost", windowFrom, windowTo),
+				"/v1/queue",
 			} {
 				wantReadError(t, readGuarded(t, h, path), path, http.StatusInternalServerError, "internal")
 			}
 
 			read(t, h, "/v1/tasks/"+string(ordinary), schemaTask)
 			read(t, h, "/v1/tasks", schemaTaskList)
-			read(t, h, "/v1/queue", schemaQueue)
 		})
 	}
 }

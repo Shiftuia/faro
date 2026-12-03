@@ -44,3 +44,6 @@ func Run(ctx context.Context, args []string, env Env) (status int)
 - Host facts, broker samples and the clock reach the handler through `ReadDeps`; how the daemon fills them is not pinned. Health status: any open alert is yellow, an incompatible or unreachable broker is red.
 - Percentiles are nearest rank. An insight sum that is one huge exponent literal may be served as that literal or refused with `internal`; a sum that cannot be written in 32 characters is refused.
 - Query errors are `422 schema_invalid`; unknown ids `404` (`unknown_task` for tasks, `not_found` otherwise).
+
+## Read-only UI and queue accounts
+`ui_test.go` and `accounts_test.go` compile against package `ui`: `func New(reads http.Handler) http.Handler`, serving `/ui/`, `/ui/tasks/{id}` and `/ui/static/faro.css` over the read handler. They read the markup through block ids, chip classes and fixed texts listed in the change's Coder brief, never exact bytes or CSS. An unknown wait kind is a decode refusal of the whole queue read (INV-3), so the test expects that error in the queue's blocks, not the raw kind. Every task link's text is the task's title; a wait line is the first wait, with every wait in its `title`. A queue whose account usage sums to a cost no 32-character literal can write is refused with `internal` (X-18), like any other such sum.

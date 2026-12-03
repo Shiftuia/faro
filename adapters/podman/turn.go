@@ -93,6 +93,7 @@ func (r *Runtime) runTurn(ctx context.Context, name string, in worker.Invocation
 		TerminalEvent: read.HasTerminalEvent(),
 		ModelReported: read.ModelKey(),
 		Warnings:      read.Warnings(),
+		LimitWindows:  read.LimitWindows(),
 		Watchdog:      fired,
 	}
 	if plan.SessionFallback {

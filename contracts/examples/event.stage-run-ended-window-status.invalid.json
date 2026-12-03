@@ -1,0 +1,13 @@
+{
+  "schema": "faro/event.v1",
+  "valid": false,
+  "why": "a window status this build does not know is recorded null by the runner, never as text",
+  "base": "event.stage-run-ended-failed-limit.json",
+  "patch": {
+    "payload": {
+      "limit_windows": [
+        {"window": "five_hour", "status": "exhausted", "resets_at": null}
+      ]
+    }
+  }
+}

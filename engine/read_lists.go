@@ -109,7 +109,10 @@ func Queue(
 		if out.Tasks, err = w.queuedTasks(ctx, now, waits); err != nil {
 			return err
 		}
-		out.StageRuns, err = w.activeRuns(ctx, waits)
+		if out.StageRuns, err = w.activeRuns(ctx, waits); err != nil {
+			return err
+		}
+		out.Accounts, err = w.queueAccounts(ctx, now, snapshot)
 		return err
 	})
 	if err != nil {
@@ -201,6 +204,142 @@ func (w *writer) activeRuns(ctx context.Context, waits queue.WaitMap) ([]contrac
 			State: contract.ActiveStageRunState(rec.State), Since: since, RunningS: rec.RunningS, Route: rec.Route,
 			BrokerRef: rec.BrokerRef, UsageSoFar: rec.Usage, Waits: w.liveWaits(ctx, waits[rec.ID], rec),
 		})
+	}
+	return out, nil
+}
+
+// queueAccounts reads every configured account in config order, with the
+// runs holding it, its exact usage over the last 24 h and 7 d, and the usage
+// windows of its latest ended run that reported any.
+func (w *writer) queueAccounts(ctx context.Context, now contract.Timestamp, snapshot queue.Snapshot) ([]contract.QueueAccount, error) {
+	parsed, err := time.Parse(time.RFC3339Nano, string(now))
+	if err != nil {
+		return nil, fmt.Errorf("engine: queue accounts time: %w", err)
+	}
+	since24h := parsed.Add(-24 * time.Hour).UTC().Format(canonicalUTCLayout)
+	since7d := parsed.Add(-7 * 24 * time.Hour).UTC().Format(canonicalUTCLayout)
+	usage24h, usage7d, err := w.accountUsage(ctx, since24h, since7d, now)
+	if err != nil {
+		return nil, err
+	}
+	windows, err := w.accountWindows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	holders := accountHolders(snapshot)
+	out := make([]contract.QueueAccount, 0, len(w.e.cfg.Routing.Accounts))
+	for _, a := range w.e.cfg.Routing.Accounts {
+		u24, err := usage24h[a.ID].orZero()
+		if err != nil {
+			return nil, err
+		}
+		u7, err := usage7d[a.ID].orZero()
+		if err != nil {
+			return nil, err
+		}
+		acc := contract.QueueAccount{
+			AccountID: a.ID, CLI: a.CLI, Enabled: a.Enabled, MaxConcurrent: a.MaxConcurrent,
+			ActiveRuns: holders[a.ID], Usage24H: u24, Usage7D: u7, Windows: []contract.LimitWindow{},
+		}
+		if w, ok := windows[a.ID]; ok {
+			acc.Windows, acc.WindowsObservedAt, acc.WindowsStageRunID = w.windows, &w.endedAt, &w.runID
+		}
+		out = append(out, acc)
+	}
+	return out, nil
+}
+
+// accountHolders counts the active (non-waiting) execute runs routed to each
+// account: the holders an account_busy wait would name.
+func accountHolders(snapshot queue.Snapshot) map[contract.Key]int {
+	out := map[contract.Key]int{}
+	for _, run := range snapshot.Runs {
+		if run.State == contract.ActiveStageRunStateWaiting || run.Kind != contract.StageKindExecute || run.Route == nil {
+			continue
+		}
+		out[run.Route.AccountID]++
+	}
+	return out
+}
+
+// accountUsage sums the usage of every account-routed invocation that ended
+// in the 7-day window exactly in Go (decimal literals, not floats), the 24 h
+// sum over the invocations of that same set whose end also falls in the
+// shorter window.
+func (w *writer) accountUsage(
+	ctx context.Context, since24h, since7d string, computedAt contract.Timestamp,
+) (usage24h, usage7d map[contract.Key]*usageSum, err error) {
+	rows, err := w.q.AccountInvocationUsage(ctx, store.AccountInvocationUsageParams{Since7d: since7d, ComputedAt: string(computedAt)})
+	if err != nil {
+		return nil, nil, fmt.Errorf("engine: account invocation usage: %w", err)
+	}
+	usage24h, usage7d = map[contract.Key]*usageSum{}, map[contract.Key]*usageSum{}
+	for _, r := range rows {
+		if !r.AccountID.Valid {
+			continue
+		}
+		acct := contract.Key(r.AccountID.String)
+		usage := contract.Usage{
+			InputTokens: int(r.InputTokens), OutputTokens: int(r.OutputTokens),
+			CacheReadTokens: int(r.CacheReadTokens), CacheWriteTokens: int(r.CacheWriteTokens),
+			ReasoningTokens: optionalInt[int](r.ReasoningTokens), CostUSD: optional[contract.Decimal](r.CostUsd),
+			Partial: r.UsagePartial == 1,
+		}
+		if usage7d[acct] == nil {
+			usage7d[acct] = &usageSum{}
+		}
+		if err := usage7d[acct].add(usage); err != nil {
+			return nil, nil, err
+		}
+		if !r.EndedAt.Valid || r.EndedAt.String < since24h {
+			continue
+		}
+		if usage24h[acct] == nil {
+			usage24h[acct] = &usageSum{}
+		}
+		if err := usage24h[acct].add(usage); err != nil {
+			return nil, nil, err
+		}
+	}
+	return usage24h, usage7d, nil
+}
+
+// orZero reports the sum's usage, zero with cost 0 for an account no
+// invocation of the window matched.
+func (s *usageSum) orZero() (contract.Usage, error) {
+	if s == nil {
+		zero := contract.Decimal("0")
+		return contract.Usage{CostUSD: &zero}, nil
+	}
+	return s.usage()
+}
+
+// accountWindow is one account's latest reported usage windows.
+type accountWindow struct {
+	windows []contract.LimitWindow
+	endedAt contract.Timestamp
+	runID   contract.UUID
+}
+
+// accountWindows reads each account's latest ended run, by created_seq, that
+// reported any usage windows.
+func (w *writer) accountWindows(ctx context.Context) (map[contract.Key]accountWindow, error) {
+	rows, err := w.q.AccountLatestWindows(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("engine: account latest windows: %w", err)
+	}
+	out := make(map[contract.Key]accountWindow, len(rows))
+	for _, r := range rows {
+		if !r.AccountID.Valid || !r.EndedAt.Valid || !r.LimitWindowsJson.Valid {
+			continue
+		}
+		var windows []contract.LimitWindow
+		if err := json.Unmarshal([]byte(r.LimitWindowsJson.String), &windows); err != nil {
+			return nil, fmt.Errorf("engine: account %s windows: %w", r.AccountID.String, err)
+		}
+		out[contract.Key(r.AccountID.String)] = accountWindow{
+			windows: windows, endedAt: contract.Timestamp(r.EndedAt.String), runID: contract.UUID(r.ID),
+		}
 	}
 	return out, nil
 }

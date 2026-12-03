@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -31,7 +32,9 @@ func TestHealthReport(t *testing.T) {
 	want(t, doc["revision"], any(string(commitSHA())))
 	db := doc["db"].(object)
 	want(t, db["ok"], any(true))
-	want(t, integer(t, db["schema_version"]), 1)
+	migrations, err := filepath.Glob("../../db/migrations/*.sql")
+	must(t, err)
+	want(t, integer(t, db["schema_version"]), len(migrations)) // numbered 0001.. without a gap (step1)
 	want(t, integer(t, db["event_count"]), total(t, f, "events"))
 	want(t, integer(t, db["last_seq"]), scalar[int](t, f.peer, "SELECT max(seq) FROM events"))
 

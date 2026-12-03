@@ -57,9 +57,10 @@ type exitRecord struct {
 	Invocations []contract.Invocation                      `json:"invocations"`
 	Failure     *contract.EventPayloadStageRunEndedFailure `json:"failure"`
 	// Watchdog is why the payload ended a CLI process itself, if it did.
-	Watchdog   Watchdog                `json:"watchdog,omitempty"`
-	Warnings   []Warning               `json:"warnings,omitempty"`
-	Transcript *contract.TranscriptRef `json:"transcript,omitempty"`
+	Watchdog     Watchdog                `json:"watchdog,omitempty"`
+	Warnings     []Warning               `json:"warnings,omitempty"`
+	LimitWindows []contract.LimitWindow  `json:"limit_windows,omitempty"`
+	Transcript   *contract.TranscriptRef `json:"transcript,omitempty"`
 	// Interrupted marks the record of a payload that came to no outcome: one that
 	// was stopped, or one still in a repair turn. Its run ends as a vanished
 	// payload's does, with the usage here.

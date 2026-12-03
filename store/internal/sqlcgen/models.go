@@ -162,6 +162,7 @@ type StageRun struct {
 	ResultJson            sql.NullString
 	RoutingKey            sql.NullString
 	TreeSha               sql.NullString
+	LimitWindowsJson      sql.NullString
 }
 
 type Switch struct {

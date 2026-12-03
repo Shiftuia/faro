@@ -17,14 +17,31 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const migrationRel = "db/migrations/0001_init.sql"
+// migrationFiles are the repository paths of db/migrations/*.sql in the order goose applies them.
+func migrationFiles(t *testing.T) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(repoRoot, "db", "migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".sql") {
+			out = append(out, "db/migrations/"+e.Name())
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("no db/migrations/*.sql")
+	}
+	return out
+}
 
 // goosePart returns the Up or Down part of a goose migration without its `-- +goose` lines.
-func goosePart(t *testing.T, text string, up bool) string {
+func goosePart(t *testing.T, rel string, up bool) string {
 	t.Helper()
-	before, after, found := strings.Cut(text, "-- +goose Down")
+	before, after, found := strings.Cut(string(readRepoFile(t, rel)), "-- +goose Down")
 	if !found {
-		t.Fatalf("%s has no -- +goose Down", migrationRel)
+		t.Fatalf("%s has no -- +goose Down", rel)
 	}
 	body := before
 	if !up {
@@ -50,15 +67,20 @@ func openMemDB(t *testing.T) *sql.DB {
 	return db
 }
 
-// loadMigration returns an in-memory database with the Up part applied.
+// loadMigration returns an in-memory database with every migration's Up part applied in order, and those parts
+// joined.
 func loadMigration(t *testing.T) (*sql.DB, string) {
 	t.Helper()
-	up := goosePart(t, string(readRepoFile(t, migrationRel)), true)
 	db := openMemDB(t)
-	if _, err := db.Exec(up); err != nil {
-		t.Fatalf("%s Up does not load into SQLite: %v", migrationRel, err)
+	var ups []string
+	for _, rel := range migrationFiles(t) {
+		up := goosePart(t, rel, true)
+		if _, err := db.Exec(up); err != nil {
+			t.Fatalf("%s Up does not load into SQLite: %v", rel, err)
+		}
+		ups = append(ups, up)
 	}
-	return db, up
+	return db, strings.Join(ups, "\n")
 }
 
 func queryStrings(t *testing.T, db *sql.DB, q string, args ...any) []string {
@@ -189,7 +211,7 @@ func markerEnum(schemas map[string]any, marker string) ([]string, error) {
 	return nil, fmt.Errorf("%s: $ref chain too long", marker)
 }
 
-// TestMigrationLoadsAndMatchesTheContract: 0001_init.sql Up loads into an empty SQLite database; every enum-like
+// TestMigrationLoadsAndMatchesTheContract: every migration's Up, in order, loads into an empty SQLite database; every enum-like
 // IN list carries an `-- enum:` marker ("local" or a schema pointer) and a schema marker's values equal the schema
 // enum; every `*_json TEXT` column has json_valid and a `schema:` comment; a column checked against a schema enum in
 // one table is checked in every table that has it; integrity and foreign-key checks pass.
@@ -209,19 +231,19 @@ func TestMigrationLoadsAndMatchesTheContract(t *testing.T) {
 	for _, l := range lists {
 		switch l.marker {
 		case "":
-			t.Errorf("0001:%d: IN list on %s without an `-- enum:` marker", l.line, l.column)
+			t.Errorf("Up:%d: IN list on %s without an `-- enum:` marker", l.line, l.column)
 		case "local":
 		default:
 			enumCols[l.column] = true
 			want, err := markerEnum(schemas, l.marker)
 			if err != nil {
-				t.Errorf("0001:%d: marker %s does not resolve: %v", l.line, l.marker, err)
+				t.Errorf("Up:%d: marker %s does not resolve: %v", l.line, l.marker, err)
 				continue
 			}
 			got := slices.Sorted(slices.Values(l.values))
 			slices.Sort(want)
 			if !slices.Equal(got, want) {
-				t.Errorf("0001:%d: %s IN %v differs from %s %v", l.line, l.column, got, l.marker, want)
+				t.Errorf("Up:%d: %s IN %v differs from %s %v", l.line, l.column, got, l.marker, want)
 			}
 		}
 	}
@@ -230,7 +252,7 @@ func TestMigrationLoadsAndMatchesTheContract(t *testing.T) {
 		if strings.Contains(line, "_json ") && strings.Contains(line, " TEXT") {
 			jsonCols++
 			if !strings.Contains(line, "schema:") || !strings.Contains(line, "json_valid") {
-				t.Errorf("0001: JSON column without a `schema:` comment or json_valid: %s", strings.TrimSpace(line))
+				t.Errorf("Up: JSON column without a `schema:` comment or json_valid: %s", strings.TrimSpace(line))
 			}
 		}
 	}
@@ -258,11 +280,13 @@ func TestMigrationLoadsAndMatchesTheContract(t *testing.T) {
 	_ = rows.Close()
 }
 
-// TestMigrationDownDropsEverything: Up then Down leaves no table or index.
+// TestMigrationDownDropsEverything: every Up, then every Down in reverse order, leaves no table or index.
 func TestMigrationDownDropsEverything(t *testing.T) {
 	db, _ := loadMigration(t)
-	if _, err := db.Exec(goosePart(t, string(readRepoFile(t, migrationRel)), false)); err != nil {
-		t.Fatalf("Down fails: %v", err)
+	for _, rel := range slices.Backward(migrationFiles(t)) {
+		if _, err := db.Exec(goosePart(t, rel, false)); err != nil {
+			t.Fatalf("%s Down fails: %v", rel, err)
+		}
 	}
 	if left := queryStrings(t, db, "SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%'"); len(left) > 0 {
 		t.Errorf("Down leaves %v", left)

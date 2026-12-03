@@ -47,7 +47,9 @@ func NewStream(session string, keep io.Writer) *Stream {
 	return &Stream{
 		activity: make(chan struct{}, 1),
 		keep:     keep,
-		reading:  Reading{session: session, limits: map[string]window{}, usage: map[string]tokens{}},
+		reading: Reading{
+			session: session, limits: map[string]window{}, usage: map[string]tokens{}, windowIndex: map[string]int{},
+		},
 	}
 }
 
@@ -163,6 +165,11 @@ type Reading struct {
 	model  string
 	// usage is each message's, as far as the stream showed it.
 	usage map[string]tokens
+	// windows is every usage window with a name the runner can keep verbatim:
+	// last state per name, in first-seen order. windowIndex is each name's
+	// position in windows.
+	windows     []contract.LimitWindow
+	windowIndex map[string]int
 }
 
 // window is the state of one usage window; reset is zero when the event named none.
@@ -221,6 +228,15 @@ func (r *Reading) rateLimit(info map[string]json.RawMessage) {
 	}
 	state := window{status: text(info["status"]), reset: unixSeconds(info["resetsAt"])}
 	r.limits[name] = state
+	if validLimitWindowName(name) {
+		entry := contract.LimitWindow{Window: name, Status: limitWindowStatus(state.status), ResetsAt: limitWindowReset(state.reset)}
+		if i, ok := r.windowIndex[name]; ok {
+			r.windows[i] = entry
+		} else {
+			r.windowIndex[name] = len(r.windows)
+			r.windows = append(r.windows, entry)
+		}
+	}
 	if state.status != "allowed_warning" || state.reset == 0 {
 		return
 	}
@@ -233,6 +249,49 @@ func (r *Reading) rateLimit(info map[string]json.RawMessage) {
 	}
 	r.warned = append(r.warned, warning)
 }
+
+// validLimitWindowName reports a name the runner can keep verbatim: 1 to 64
+// bytes, each a lowercase ASCII letter, digit or underscore.
+func validLimitWindowName(name string) bool {
+	if name == "" || len(name) > 64 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		valid := c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_'
+		if !valid {
+			return false
+		}
+	}
+	return true
+}
+
+// limitWindowStatus reads a rate_limit_event status, nil for any value this
+// build does not know.
+func limitWindowStatus(status string) *contract.LimitWindowStatus {
+	switch contract.LimitWindowStatus(status) {
+	case contract.LimitWindowStatusAllowed, contract.LimitWindowStatusAllowedWarning, contract.LimitWindowStatusRejected:
+		known := contract.LimitWindowStatus(status)
+		return &known
+	default:
+		return nil
+	}
+}
+
+// limitWindowReset turns a reset read as whole seconds into the contract's
+// timestamp, nil for one the event named none.
+func limitWindowReset(seconds int64) *contract.Timestamp {
+	if seconds == 0 {
+		return nil
+	}
+	at := instant(seconds)
+	return &at
+}
+
+// LimitWindows are the usage windows this stream reported, each with its
+// last state, in first-seen order; a name the runner could not keep
+// verbatim is dropped.
+func (r *Reading) LimitWindows() []contract.LimitWindow { return r.windows }
 
 // Warnings are the usage windows the stream warned about, in the order it
 // first did.

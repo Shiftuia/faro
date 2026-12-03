@@ -17,11 +17,17 @@ func TestGooseRoundTrip(t *testing.T) {
 	tables := []string{"events", "outbox", "work_types", "tasks", "stage_runs", "invocations", "gates", "switches", "alerts", "broker_cursor"}
 	ledger, err := goose.NewProvider(goose.DialectSQLite3, db, os.DirFS("../../db/migrations"))
 	check(t, err)
+	sources := ledger.ListSources()
+	if len(sources) == 0 {
+		t.Fatal("no migrations")
+	}
+	latest := sources[len(sources)-1].Version
+	// assertSchema(1) expects every migration applied and each table once; assertSchema(0) none.
 	assertSchema := func(want int) {
 		t.Helper()
 		v, err := ledger.GetDBVersion(t.Context())
 		check(t, err)
-		equal(t, v, int64(want))
+		equal(t, v, latest*int64(want))
 		for _, name := range tables {
 			var count int
 			check(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM pragma_table_list

@@ -20,6 +20,23 @@
         "usage_so_far": null,
         "waits": [{"kind": "retry_backoff", "until": "2026-11-26T15:00:00Z", "switch_id": null, "holders": [], "position": null, "broker": null}]
       }
+    ],
+    "accounts": [
+      {
+        "account_id": "primary-account",
+        "cli": "subscription",
+        "enabled": true,
+        "max_concurrent": 1,
+        "active_runs": 0,
+        "usage_24h": {"input_tokens": 10, "output_tokens": 5, "cache_read_tokens": 2, "cache_write_tokens": 1, "reasoning_tokens": null, "cost_usd": 1.25, "partial": false},
+        "usage_7d": {"input_tokens": 10, "output_tokens": 5, "cache_read_tokens": 2, "cache_write_tokens": 1, "reasoning_tokens": null, "cost_usd": 1.25, "partial": false},
+        "windows": [
+          {"window": "five_hour", "status": "rejected", "resets_at": "2026-11-26T15:00:00Z"},
+          {"window": "seven_day", "status": "allowed", "resets_at": "2026-11-30T00:00:00Z"}
+        ],
+        "windows_observed_at": "2026-11-26T09:59:00Z",
+        "windows_stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000011"
+      }
     ]
   }
 }

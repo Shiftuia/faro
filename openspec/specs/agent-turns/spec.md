@@ -58,7 +58,7 @@ The CLI's spawner SHALL stop it after `stall_s` without a typed event (`stalled`
 - **AND** X-45 residual: a descendant leaving the process group outlives the CLI until the unit ends
 
 ### Requirement: Raw streams and transcript pointer (FR-95, FR-96)
-Each invocation's stdout and stderr SHALL be written byte for byte to `inv-<n>.std{out,err}` (`0600`) as they arrive; each run SHALL record a pointer `{path, sha256, bytes, offset_start, offset_end}` to the native transcript under `<run dir>/cli`, never a copy, re-read at collection and `null` when gone, shrunk, linked or another session's.
+Each invocation's stdout and stderr SHALL be written byte for byte to `inv-<n>.std{out,err}` (`0600`) as they arrive; each run SHALL record a `transcript_ref` to the native transcript under `<run dir>/cli`, never a copy, re-read at collection and `null` when gone, shrunk, linked or another session's.
 
 #### Scenario: Capture and provenance (step2: TestAC9Killed; step9: TestTranscriptCollectionChecksProvenance)
 - **WHEN** a payload is killed mid-stream; the transcript is linked or names another session
@@ -78,3 +78,10 @@ Recorded raw CLI streams SHALL form a replay corpus that pins classification, an
 #### Scenario: Fixtures (step2: TestAC5Sanitized, TestAC6Readme)
 - **WHEN** the fixtures under `testdata/claude/` are replayed
 - **THEN** each is sanitized, has recorded provenance and classifies as recorded
+
+### Requirement: Usage windows
+Each usage window a run's CLI streams report SHALL reach `stage_run.ended` once, in first-seen order with its last state, an unknown status null and an invalid name dropped.
+
+#### Scenario: Windows (step9: TestRunEndsWithEveryLimitWindow, TestRunWithoutLimitEventsReportsNoWindows)
+- **WHEN** a turn and its repair report windows in any status; none are reported
+- **THEN** each once with its last state; none

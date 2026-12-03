@@ -1204,6 +1204,13 @@
                 "type": "null"
               }
             ]
+          },
+          "limit_windows": {
+            "type": "array",
+            "items": {
+              "$ref": "common.v1.json#/$defs/limit_window"
+            },
+            "description": "Every usage window the run's CLI streams reported, each with its last state, in first-seen order and at most once per name. Absent or empty: none reported."
           }
         },
         "allOf": [

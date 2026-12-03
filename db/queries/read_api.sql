@@ -70,6 +70,27 @@ FROM stage_runs s JOIN tasks t ON t.id = s.task_id
 WHERE s.state IN ('waiting', 'starting', 'running', 'stopping') -- enum: common.v1.json#/$defs/active_stage_run_state
 ORDER BY s.created_seq;
 
+-- name: AccountInvocationUsage :many
+-- Every invocation of a run routed to a configured account that ended in the
+-- queue's 7-day usage window; the queue read sums 24 h and 7 d usage per
+-- account exactly in Go, the 24 h window being filtered from this same set
+-- by its own cutoff.
+SELECT s.account_id AS account_id, i.ended_at AS ended_at, i.input_tokens AS input_tokens, i.output_tokens AS output_tokens,
+       i.cache_read_tokens AS cache_read_tokens, i.cache_write_tokens AS cache_write_tokens,
+       i.reasoning_tokens AS reasoning_tokens, i.cost_usd AS cost_usd, i.usage_partial AS usage_partial
+FROM invocations i JOIN stage_runs s ON s.id = i.stage_run_id
+WHERE s.account_id IS NOT NULL AND i.ended_at IS NOT NULL
+  AND i.ended_at >= CAST(sqlc.arg(since_7d) AS TEXT) AND i.ended_at < CAST(sqlc.arg(computed_at) AS TEXT);
+
+-- name: AccountLatestWindows :many
+-- Each configured account's latest ended run, by created_seq, that reported
+-- any usage windows.
+SELECT s.account_id AS account_id, s.id AS id, s.ended_at AS ended_at, s.limit_windows_json AS limit_windows_json
+FROM stage_runs s
+WHERE s.account_id IS NOT NULL AND s.limit_windows_json IS NOT NULL
+  AND s.created_seq = (SELECT max(o.created_seq) FROM stage_runs o
+                        WHERE o.account_id = s.account_id AND o.limit_windows_json IS NOT NULL);
+
 -- name: EventsSince :many
 SELECT * FROM events
 WHERE seq > sqlc.arg(since) AND (task_id = sqlc.narg(task_id) OR sqlc.narg(task_id) IS NULL)

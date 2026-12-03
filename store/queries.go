@@ -14,6 +14,7 @@ type DBTX = sqlcgen.DBTX
 // Parameter types of the queries that take a struct. Optional filters are
 // nullable: the zero value means "no filter".
 type (
+	AccountInvocationUsageParams   = sqlcgen.AccountInvocationUsageParams
 	AdvanceBrokerCursorParams      = sqlcgen.AdvanceBrokerCursorParams
 	CloseRunCommandsParams         = sqlcgen.CloseRunCommandsParams
 	CommandResultParams            = sqlcgen.CommandResultParams
@@ -300,6 +301,18 @@ func (q *Queries) QueuedSummaries(ctx context.Context) ([]sqlcgen.QueuedSummarie
 // QueueRuns returns every active run for the queue view.
 func (q *Queries) QueueRuns(ctx context.Context) ([]sqlcgen.QueueRunsRow, error) {
 	return q.gen.QueueRuns(ctx)
+}
+
+// AccountInvocationUsage returns every invocation of an account-routed run
+// that ended in the queue's 7-day usage window.
+func (q *Queries) AccountInvocationUsage(ctx context.Context, arg AccountInvocationUsageParams) ([]sqlcgen.AccountInvocationUsageRow, error) {
+	return q.gen.AccountInvocationUsage(ctx, arg)
+}
+
+// AccountLatestWindows returns each account's latest ended run that reported
+// any usage windows.
+func (q *Queries) AccountLatestWindows(ctx context.Context) ([]sqlcgen.AccountLatestWindowsRow, error) {
+	return q.gen.AccountLatestWindows(ctx)
 }
 
 // EventsSince returns a keyset page of events after a sequence.

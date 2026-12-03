@@ -10,6 +10,114 @@ import (
 	"database/sql"
 )
 
+const accountInvocationUsage = `-- name: AccountInvocationUsage :many
+SELECT s.account_id AS account_id, i.ended_at AS ended_at, i.input_tokens AS input_tokens, i.output_tokens AS output_tokens,
+       i.cache_read_tokens AS cache_read_tokens, i.cache_write_tokens AS cache_write_tokens,
+       i.reasoning_tokens AS reasoning_tokens, i.cost_usd AS cost_usd, i.usage_partial AS usage_partial
+FROM invocations i JOIN stage_runs s ON s.id = i.stage_run_id
+WHERE s.account_id IS NOT NULL AND i.ended_at IS NOT NULL
+  AND i.ended_at >= CAST(?1 AS TEXT) AND i.ended_at < CAST(?2 AS TEXT)
+`
+
+type AccountInvocationUsageParams struct {
+	Since7d    string
+	ComputedAt string
+}
+
+type AccountInvocationUsageRow struct {
+	AccountID        sql.NullString
+	EndedAt          sql.NullString
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
+	ReasoningTokens  sql.NullInt64
+	CostUsd          sql.NullString
+	UsagePartial     int64
+}
+
+// Every invocation of a run routed to a configured account that ended in the
+// queue's 7-day usage window; the queue read sums 24 h and 7 d usage per
+// account exactly in Go, the 24 h window being filtered from this same set
+// by its own cutoff.
+func (q *Queries) AccountInvocationUsage(ctx context.Context, arg AccountInvocationUsageParams) ([]AccountInvocationUsageRow, error) {
+	rows, err := q.db.QueryContext(ctx, accountInvocationUsage, arg.Since7d, arg.ComputedAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AccountInvocationUsageRow{}
+	for rows.Next() {
+		var i AccountInvocationUsageRow
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.EndedAt,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.CacheReadTokens,
+			&i.CacheWriteTokens,
+			&i.ReasoningTokens,
+			&i.CostUsd,
+			&i.UsagePartial,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const accountLatestWindows = `-- name: AccountLatestWindows :many
+SELECT s.account_id AS account_id, s.id AS id, s.ended_at AS ended_at, s.limit_windows_json AS limit_windows_json
+FROM stage_runs s
+WHERE s.account_id IS NOT NULL AND s.limit_windows_json IS NOT NULL
+  AND s.created_seq = (SELECT max(o.created_seq) FROM stage_runs o
+                        WHERE o.account_id = s.account_id AND o.limit_windows_json IS NOT NULL)
+`
+
+type AccountLatestWindowsRow struct {
+	AccountID        sql.NullString
+	ID               string
+	EndedAt          sql.NullString
+	LimitWindowsJson sql.NullString
+}
+
+// Each configured account's latest ended run, by created_seq, that reported
+// any usage windows.
+func (q *Queries) AccountLatestWindows(ctx context.Context) ([]AccountLatestWindowsRow, error) {
+	rows, err := q.db.QueryContext(ctx, accountLatestWindows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AccountLatestWindowsRow{}
+	for rows.Next() {
+		var i AccountLatestWindowsRow
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.ID,
+			&i.EndedAt,
+			&i.LimitWindowsJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const alertByID = `-- name: AlertByID :one
 SELECT kind, subject, severity FROM alerts WHERE id = ?1
 `
@@ -79,7 +187,7 @@ func (q *Queries) EventsSince(ctx context.Context, arg EventsSinceParams) ([]Eve
 }
 
 const getStageRun = `-- name: GetStageRun :one
-SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_generation, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha FROM stage_runs WHERE id = ?1
+SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_generation, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha, limit_windows_json FROM stage_runs WHERE id = ?1
 `
 
 func (q *Queries) GetStageRun(ctx context.Context, id string) (StageRun, error) {
@@ -140,6 +248,7 @@ func (q *Queries) GetStageRun(ctx context.Context, id string) (StageRun, error) 
 		&i.ResultJson,
 		&i.RoutingKey,
 		&i.TreeSha,
+		&i.LimitWindowsJson,
 	)
 	return i, err
 }
@@ -1013,7 +1122,7 @@ func (q *Queries) TaskInvocations(ctx context.Context, taskID string) ([]Invocat
 }
 
 const taskStageRuns = `-- name: TaskStageRuns :many
-SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_generation, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha FROM stage_runs WHERE task_id = ?1 ORDER BY created_seq
+SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_generation, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha, limit_windows_json FROM stage_runs WHERE task_id = ?1 ORDER BY created_seq
 `
 
 func (q *Queries) TaskStageRuns(ctx context.Context, taskID string) ([]StageRun, error) {
@@ -1080,6 +1189,7 @@ func (q *Queries) TaskStageRuns(ctx context.Context, taskID string) ([]StageRun,
 			&i.ResultJson,
 			&i.RoutingKey,
 			&i.TreeSha,
+			&i.LimitWindowsJson,
 		); err != nil {
 			return nil, err
 		}

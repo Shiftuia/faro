@@ -289,23 +289,89 @@ func TestEveryIntegerHasMaximum(t *testing.T) {
 }
 
 // TestNoFuturePhaseMachinery: contracts, declarations and DDL hold only the current phase: no contracts/next,
-// db/queries/next or config/work-types/next, and db/migrations holds only 0001_init.sql.
+// db/queries/next or config/work-types/next, and db/migrations holds forward migrations numbered 0001, 0002, ...
+// without a gap, each declaring the current phase.
 func TestNoFuturePhaseMachinery(t *testing.T) {
 	for _, d := range []string{"contracts/next", "db/queries/next", "config/work-types/next"} {
 		if _, err := os.Stat(filepath.Join(repoRoot, d)); err == nil {
 			t.Errorf("%s exists (future-phase machinery, G-16)", d)
 		}
 	}
-	entries, err := os.ReadDir(filepath.Join(repoRoot, "db", "migrations"))
-	if err != nil {
+	for i, rel := range migrationFiles(t) {
+		name := filepath.Base(rel)
+		if prefix := fmt.Sprintf("%04d_", i+1); !strings.HasPrefix(name, prefix) {
+			t.Errorf("migration %d is %s, want a name starting %s", i+1, name, prefix)
+		}
+		if !slices.Contains(strings.Split(string(readRepoFile(t, rel)), "\n"), "-- phase: F3") {
+			t.Errorf("%s does not declare `-- phase: F3`", name)
+		}
+	}
+}
+
+// citesProcessID reports the first process id in comment: an AC-n or K-n token, or the id of an open change.
+// sqlc copies query comments into Go, and an applied migration's bytes can never change, so neither may carry
+// an id that is gone once the change merges.
+func citesProcessID(comment string, changes []string) string {
+	for _, prefix := range []string{"AC-", "K-"} {
+		for from := 0; ; {
+			at := strings.Index(comment[from:], prefix)
+			if at < 0 {
+				break
+			}
+			at += from
+			from = at + len(prefix)
+			before := at == 0 || !isIdentByte(comment[at-1])
+			if before && from < len(comment) && comment[from] >= '0' && comment[from] <= '9' {
+				return prefix + string(comment[from])
+			}
+		}
+	}
+	for _, change := range changes {
+		if strings.Contains(comment, change) {
+			return change
+		}
+	}
+	return ""
+}
+
+// TestSQLCommentsCiteNoProcessIDs: no comment in db/migrations or db/queries cites a criterion (AC-n), a known
+// defect (K-n) or an open change id; doccheck reads only Go and Markdown, so this is the SQL side of its rule.
+func TestSQLCommentsCiteNoProcessIDs(t *testing.T) {
+	var changes []string
+	entries, err := os.ReadDir(filepath.Join(repoRoot, "openspec", "changes"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
-	var names []string
 	for _, e := range entries {
-		names = append(names, e.Name())
+		if e.IsDir() && e.Name() != "archive" {
+			changes = append(changes, e.Name())
+		}
 	}
-	if !slices.Equal(names, []string{"0001_init.sql"}) {
-		t.Errorf("db/migrations = %v, want only 0001_init.sql", names)
+	files := migrationFiles(t)
+	queries, err := filepath.Glob(filepath.Join(repoRoot, "db", "queries", "*.sql"))
+	if err != nil || len(queries) == 0 {
+		t.Fatalf("no db/queries/*.sql (%v)", err)
+	}
+	for _, q := range queries {
+		files = append(files, "db/queries/"+filepath.Base(q))
+	}
+	for _, rel := range files {
+		for n, line := range strings.Split(string(readRepoFile(t, rel)), "\n") {
+			_, comment, found := strings.Cut(line, "--")
+			if !found {
+				continue
+			}
+			if id := citesProcessID(comment, changes); id != "" {
+				t.Errorf("%s:%d: comment cites %s; say what the schema or query does instead", rel, n+1, id)
+			}
+		}
+	}
+	for comment, want := range map[string]string{
+		"x (AC-7).": "AC-7", "K-12 race": "K-1", "TRACK-2 and AC-x": "", "read-only-ui: adds": "read-only-ui",
+	} {
+		if got := citesProcessID(comment, []string{"read-only-ui"}); got != want {
+			t.Errorf("citesProcessID(%q) = %q, want %q", comment, got, want)
+		}
 	}
 }
 

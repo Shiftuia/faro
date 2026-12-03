@@ -87,6 +87,8 @@ components:
     in: roles
   contractgen:
     in: internal/contractgen
+  ui:
+    in: ui
 
 deps:
   contractDecode:
@@ -216,6 +218,10 @@ deps:
     mayDependOn:
       - contract
       - contractDecode
+  ui:
+    mayDependOn:
+      - contract
+      - contractDecode
   cmdFaro:
     mayDependOn:
       - adapterClaude
@@ -234,6 +240,7 @@ deps:
       - engine
       - roles
       - store
+      - ui
       - worker
       - workerDelivertest
     canUse:

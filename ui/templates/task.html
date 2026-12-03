@@ -1,0 +1,81 @@
+{{define "task.html"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="10">
+<title>Faro task {{.ID}}</title>
+<link rel="stylesheet" href="../static/faro.css">
+</head>
+<body>
+<p><a href="../">back to the screen</a></p>
+
+<section id="task">
+<h2>Task {{.ID}}</h2>
+{{if .Error}}<p class="error">{{.Error}}</p>
+{{else}}
+<table>
+<tr><td>title</td><td>{{.Title}}</td></tr>
+<tr><td>state</td><td>{{.State}}</td></tr>
+<tr><td>outcome</td><td>{{.Outcome}}</td></tr>
+<tr><td>stage</td><td>{{.Stage}}</td></tr>
+<tr><td>work type</td><td>{{.WorkType}}</td></tr>
+<tr><td>created</td><td>{{.Created}}</td></tr>
+<tr><td>updated</td><td>{{.Updated}}</td></tr>
+<tr><td>closed</td><td>{{.Closed}}</td></tr>
+{{if .ParentTaskID}}<tr><td>parent</td><td><a href="../tasks/{{.ParentTaskID}}">{{.ParentTaskID}}</a></td></tr>{{end}}
+{{if .RerunOfTaskID}}<tr><td>rerun of</td><td><a href="../tasks/{{.RerunOfTaskID}}">{{.RerunOfTaskID}}</a></td></tr>{{end}}
+</table>
+{{end}}
+</section>
+
+<section id="timeline">
+<h2>Timeline</h2>
+{{if .Error}}<p class="error">{{.Error}}</p>
+{{else}}
+<table>
+<tr><th>stage</th><th>attempt</th><th>state</th><th>created</th><th>started</th><th>ended</th><th>waited</th><th>running</th><th>outcome</th><th>cost</th></tr>
+{{range .Timeline.Rows}}<tr>
+<td>{{.Stage}}</td><td>{{.Attempt}}</td><td>{{.State}}</td>
+<td>{{.Created}}</td><td>{{.Started}}</td><td>{{.Ended}}</td>
+<td>{{.WaitedS}}s</td><td>{{.RunningS}}s</td><td>{{.Outcome}}</td><td>{{.Cost}}</td>
+</tr>{{end}}
+</table>
+{{end}}
+</section>
+
+<section id="gates">
+<h2>Gates</h2>
+{{if .Error}}<p class="error">{{.Error}}</p>
+{{else if not .Gates.Rows}}<p>No gates.</p>
+{{else}}{{range .Gates.Rows}}<div class="gate">
+<span class="gate-kind">{{.Kind}}</span>
+<span class="gate-state">{{.State}}</span>
+<p>{{.Question}}</p>
+{{if .Deadline}}<p>deadline: {{.Deadline}}</p>{{end}}
+{{range .Options}}<div class="option">{{.Text}} ({{.Label}})</div>{{end}}
+</div>{{end}}
+{{end}}
+</section>
+
+<section id="waits">
+<h2>Waits</h2>
+{{if .Error}}<p class="error">{{.Error}}</p>
+{{else if not .Waits}}<p>No waits.</p>
+{{else}}<ul>{{range .Waits}}<li>{{.Text}}</li>{{end}}</ul>{{end}}
+</section>
+
+<section id="totals">
+<h2>Totals</h2>
+{{if .Error}}<p class="error">{{.Error}}</p>
+{{else}}
+<table>
+<tr><td>running</td><td>{{.TotalsRunningS}}s</td></tr>
+<tr><td>waited</td><td>{{.TotalsWaitedS}}s</td></tr>
+<tr><td>cost</td><td>{{.TotalsCost}}</td></tr>
+</table>
+{{end}}
+</section>
+
+</body>
+</html>
+{{end}}

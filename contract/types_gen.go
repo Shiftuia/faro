@@ -1373,6 +1373,10 @@ type EventPayloadStageRunEnded struct {
 	// Invocations corresponds to the JSON schema field "invocations".
 	Invocations []Invocation `json:"invocations"`
 
+	// Every usage window the run's CLI streams reported, each with its last state, in
+	// first-seen order and at most once per name. Absent or empty: none reported.
+	LimitWindows []LimitWindow `json:"limit_windows,omitzero"`
+
 	Result *EventPayloadStageRunEndedResult `json:"result"`
 
 	// Time in `running` only.
@@ -2189,6 +2193,25 @@ type Key string
 // Display text; never parsed.
 type Label string
 
+// The last state of one usage window a run's CLI stream reported. Shown to the
+// owner only; no decision reads it.
+type LimitWindow struct {
+	ResetsAt *Timestamp `json:"resets_at"`
+
+	// null when the CLI reported a status this build does not know.
+	Status *LimitWindowStatus `json:"status"`
+
+	// The CLI's own name of the window, kept verbatim: lowercase ASCII letters,
+	// digits and `_` only (byte loop); the runner drops an entry with any other name.
+	Window string `json:"window"`
+}
+
+type LimitWindowStatus string
+
+const LimitWindowStatusAllowed LimitWindowStatus = "allowed"
+const LimitWindowStatusAllowedWarning LimitWindowStatus = "allowed_warning"
+const LimitWindowStatusRejected LimitWindowStatus = "rejected"
+
 type MaintenanceKind string
 
 const MaintenanceKindBackup MaintenanceKind = "backup"
@@ -2337,6 +2360,9 @@ type QuestionOptionsElem struct {
 }
 
 type Queue struct {
+	// Every configured account, enabled or not, in config order.
+	Accounts []QueueAccount `json:"accounts"`
+
 	// ComputedAt corresponds to the JSON schema field "computed_at".
 	ComputedAt Timestamp `json:"computed_at"`
 
@@ -2349,6 +2375,43 @@ type Queue struct {
 
 	// Tasks corresponds to the JSON schema field "tasks".
 	Tasks []QueueTasksElem `json:"tasks"`
+}
+
+// One configured account as the queue sees it: capacity in use, recent spend and
+// the CLI's last reported usage windows.
+type QueueAccount struct {
+	// AccountID corresponds to the JSON schema field "account_id".
+	AccountID Key `json:"account_id"`
+
+	// The active runs counted against max_concurrent, the holders an account_busy
+	// wait names.
+	ActiveRuns int `json:"active_runs"`
+
+	// CLI corresponds to the JSON schema field "cli".
+	CLI CLI `json:"cli"`
+
+	// Enabled corresponds to the JSON schema field "enabled".
+	Enabled bool `json:"enabled"`
+
+	// MaxConcurrent corresponds to the JSON schema field "max_concurrent".
+	MaxConcurrent int `json:"max_concurrent"`
+
+	// Summed exactly over the invocations that ended in [computed_at - 24 h,
+	// computed_at) of runs routed to this account; zero rows sum to zero.
+	Usage24H Usage `json:"usage_24h"`
+
+	// As usage_24h over [computed_at - 7 d, computed_at).
+	Usage7D Usage `json:"usage_7d"`
+
+	// The limit_windows of this account's latest ended run (by seq) that reported
+	// any; empty when none did.
+	Windows []LimitWindow `json:"windows"`
+
+	// That run's ended_at; null when windows is empty.
+	WindowsObservedAt *Timestamp `json:"windows_observed_at"`
+
+	// That run; null when windows is empty.
+	WindowsStageRunID *UUID `json:"windows_stage_run_id"`
 }
 
 type QueueStageRunsElem struct {

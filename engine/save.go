@@ -237,6 +237,14 @@ func (w *writer) updateRun(ctx context.Context, rec contract.StageRunRecord, in 
 		}
 		arg.ResultJson = sql.NullString{String: string(raw), Valid: true}
 	}
+	if ended, ok := in.Payload.(contract.EventPayloadStageRunEnded); ok && in.Event.StageRunID != nil &&
+		*in.Event.StageRunID == rec.ID && len(ended.LimitWindows) > 0 {
+		raw, err := json.Marshal(ended.LimitWindows)
+		if err != nil {
+			return fmt.Errorf("engine: encode limit windows: %w", err)
+		}
+		arg.LimitWindowsJson = sql.NullString{String: string(raw), Valid: true}
+	}
 	n, err := w.q.UpdateStageRun(ctx, arg)
 	return oneRow(n, err, "run "+string(rec.ID))
 }

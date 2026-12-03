@@ -302,6 +302,15 @@ func (r *exitRecord) add(record contract.Invocation, got InvocationResult) {
 			return old.Window == warning.Window
 		}), warning)
 	}
+	for _, reported := range got.LimitWindows {
+		if i := slices.IndexFunc(r.LimitWindows, func(old contract.LimitWindow) bool {
+			return old.Window == reported.Window
+		}); i >= 0 {
+			r.LimitWindows[i] = reported
+		} else {
+			r.LimitWindows = append(r.LimitWindows, reported)
+		}
+	}
 	// The pointer at collection is the last process's, from where the run's first
 	// one found the file.
 	next := got.Transcript

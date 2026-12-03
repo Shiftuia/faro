@@ -80,6 +80,7 @@ func (r *Runner) Run(ctx context.Context, in worker.Invocation) (worker.Invocati
 		TerminalEvent: read.HasTerminalEvent(),
 		ModelReported: read.ModelKey(),
 		Warnings:      read.Warnings(),
+		LimitWindows:  read.LimitWindows(),
 		Watchdog:      fired,
 	}
 	if plan.SessionFallback {

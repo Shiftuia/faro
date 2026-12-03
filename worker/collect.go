@@ -266,6 +266,7 @@ func conclude(
 			end.Invocations = proof.exit.Invocations
 		}
 		end.Transcript = proof.exit.Transcript
+		end.LimitWindows = proof.exit.LimitWindows
 	}
 	if end.RunningS, err = runningSeconds(end.Invocations); err != nil {
 		proof.corrupt, end.Invocations, end.Transcript = true, []contract.Invocation{}, nil

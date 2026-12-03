@@ -5,7 +5,7 @@
 Order agreed with the owner 2026-12-02; each item is one OpenSpec change.
 1. **Host kill run: done** (v0.5.1, 2026-12-03): task `01a238d9-8ca3-7323-8f0b-2cdcae549054`, `kill -9` of `faro serve` 90 s into execute; attempt 1 lived on and delivered (second-brain 6f1c4cd).
 2. **Notifications on the host** (FR-68, A-10): the Notifier port is built; kill metric 2026-12-16: a real gate reaches the owner and `faro gate answer` works; record it here.
-3. **Read-only UI** under `/ui/`, embedded by HQ (one screen; HQ side is live).
+3. **Read-only UI** under `/ui/` (built 2026-12-03): verify on the host through HQ.
 4. **Runner port** (A-3): runner identity is data per route; the container runtime names no CLI.
 5. **Data-only work types** (A-1, A-2, A-4–A-7, A-11): a second work type touches only config, contracts, a role and tests (FR-13). Open enums leave DDL CHECKs; the owner approved one schema break with a wiped database and no migration code (2026-12-02).
 6. **`dev.repo-lite`** (branch, `make check`, human merge); then ops and the integrated kill matrix.
@@ -30,6 +30,7 @@ Phase exit: three real research tasks `done(delivered)`, one surviving a daemon 
 - Keep: single-writer pure core, the 3-method broker port behind a Journal, the opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL enum marker test, fail-closed lookups.
 
 ## Known defects
+- **K-127** (low): a failed `/ui/` per-task read names no task and drops a waiting run's row.
 - **K-125** (low): a history reset no longer drops a lease-read failure still in flight (`adapters/hostres` `unreadable` checks only `newestRead`), so a run being torn down after a broker restore can show `broker_unavailable` until its next command answer. Fix: also compare `m.resets`.
 - **K-117** (low): a render or `Submit` error after a notification's claim leaves the row `dispatched` until restart (`dispatch/notifications.go`); health counts only `pending`.
 - **K-118** (low): a due `send_notification` row failing strict decode stops every pass at that row (`Once`); needs a bad row from outside Faro. Fix: close it `failed(internal)`, continue.
@@ -76,6 +77,7 @@ Phase exit: three real research tasks `done(delivered)`, one surviving a daemon 
 - **K-75** (medium): a `git fetch` can outlive a daemon-only kill and write its pin after the next startup sweep.
 - **K-76** (medium): two repo ids sharing one clone path collide on the run's pin ref.
 - **K-82** (low, tests): `TestPrepareRetryUsesFreshCheckout/stale-registration` compares paths literally and fails on macOS; use a resolved `TMPDIR` such as `/private/tmp/<dir>`.
+- **K-126** (low): `engine.accountHolders` and `core/queue`'s `collectHolders` count holders twice; they can diverge.
 
 Closed as won't fix: K-30 (stale), K-70, K-71, K-80, K-84 and K-85 (outside the single-user threat model; the copy goes with Next 5), K-77 (pin cleanup is worded best effort).
 
@@ -95,5 +97,5 @@ Pilot evidence (2026-12-02, v0.2.0, hostres v0.10.0): task `01a23482-7a4d-72d5-b
 | Maintenance, health and alerts | R-4, R-5, R-7; a backup restored with integrity and event-count checks | ops |
 | Read API and CLI over many real runs | the 7 reads and the CLI on a populated database; R-1 | ops |
 | Integrated kill matrix | every scenario rerun on the host | kill matrix |
-| Exit gate and the read-only UI (not built) | three real research tasks through delivery, one with a daemon restart, shown in the UI | after Next 5 |
+| Exit gate and the read-only UI (built 2026-12-03, not host-verified) | three real research tasks through delivery, one with a daemon restart, shown in the UI | after Next 5 |
 | Decision-gate deadline overflow (checked addition, no test) | a decision-gate case in `acceptance/step3/review0007_test.go` | acceptance author |
