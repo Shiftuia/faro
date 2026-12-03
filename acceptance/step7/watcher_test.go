@@ -29,17 +29,17 @@ func TestWatcherFencesInFlightView(t *testing.T) {
 			scenario(t, func(t *testing.T, b *lab) {
 				b.establish()
 				cmd := b.prepare("watch-race")
-				b.seedView(cmd, 50, "granted", 0, 2)
+				b.seedView(cmd, 50, "granted", 2)
 				b.start()
 				c := b.poll(50)
 				switch race {
 				case "same-instance-lower-rev":
 					c.json(t, 200, "lease", b.view(cmd, 50, old, "granted", 1))
 				case "same-generation":
-					b.seedView(cmd, 50, "granted", 0, 5)
+					b.seedView(cmd, 50, "granted", 5)
 					c.json(t, 200, "lease", b.view(cmd, 50, old, "draining", 4))
 				case "lease-replaced":
-					b.seedView(cmd, 51, "granted", 0, 2)
+					b.seedView(cmd, 51, "granted", 2)
 					c.json(t, 200, "lease", b.view(cmd, 50, old, "expired", 9))
 				case "own-release":
 					c.json(t, 200, "lease", b.view(cmd, 50, old, "released", 3))
@@ -50,13 +50,13 @@ func TestWatcherFencesInFlightView(t *testing.T) {
 				equal(t, value[int](t, b.peer, "SELECT count(*) FROM outbox WHERE kind='stop_job' AND stage_run_id=?", *cmd.StageRunID), 0)
 				switch race {
 				case "same-instance-lower-rev":
-					equal(t, b.cursor(), "0/0")
+					equal(t, b.cursor(), "0")
 					equal(t, b.projection(cmd), "held/2")
 				case "same-generation":
-					b.seedView(cmd, 50, "granted", 0, 5)
+					b.seedView(cmd, 50, "granted", 5)
 					c.json(t, 200, "lease", b.view(cmd, 50, old, "draining", 4))
 				case "lease-replaced":
-					b.seedView(cmd, 51, "granted", 0, 2)
+					b.seedView(cmd, 51, "granted", 2)
 					c.json(t, 200, "lease", b.view(cmd, 50, old, "expired", 9))
 				case "own-release":
 					c.json(t, 200, "lease", b.view(cmd, 50, old, "released", 3))
@@ -83,7 +83,7 @@ func TestWatcherProjectsFutureEnum(t *testing.T) {
 	scenario(t, func(t *testing.T, b *lab) {
 		b.establish()
 		cmd := b.prepare("minor-extension")
-		b.seedView(cmd, 50, "granted", 0, 2)
+		b.seedView(cmd, 50, "granted", 2)
 		b.start()
 		poll := b.poll(50)
 		// Simulate a later minor version. Only the broker's new value is outside the pin.
@@ -122,7 +122,7 @@ func TestWatcherKeepsTerminalAccountingInAdapterReference(t *testing.T) {
 	scenario(t, func(t *testing.T, b *lab) {
 		b.establish()
 		cmd := b.prepare("terminal-accounting")
-		b.seedView(cmd, 50, "granted", 0, 2)
+		b.seedView(cmd, 50, "granted", 2)
 		b.start()
 		poll := b.poll(50)
 		view := b.view(cmd, 50, old, "expired", 3)

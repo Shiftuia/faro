@@ -357,7 +357,7 @@ func TestH2_AC_8_CapacityProjectionBeforeStartedAndTerminalPreservation(t *testi
 		equal(t, "pre-start rows", count, int64(1))
 		equal(t, "stored capacity", capacityRow(t, db, active.ID), map[string]any{
 			"broker_ref": string(view.Ref), "broker_status": "waiting", "broker_reason": nil,
-			"broker_generation": int64(gen), "broker_version": int64(view.Version),
+			"broker_version": int64(view.Version),
 		})
 	})
 	t.Run("R-9c terminal view", func(t *testing.T) {
@@ -386,10 +386,10 @@ func TestH2_AC_8_CapacityProjectionBeforeStartedAndTerminalPreservation(t *testi
 		taskID := taskRow(t, db)
 		rec := recorded.State.Runs[0].Record
 		execSQL(t, db, `INSERT INTO stage_runs (id, task_id, stage, kind, attempt, state, created_seq, created_at, ended_at,
-			result_schema, result_json, routing_key, broker_ref, broker_status, broker_reason, broker_generation, broker_version, broker_settled)
-			VALUES (?, ?, 'execute', 'execute', 1, 'succeeded', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+			result_schema, result_json, routing_key, broker_ref, broker_status, broker_reason, broker_version, broker_settled)
+			VALUES (?, ?, 'execute', 'execute', 1, 'succeeded', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
 			run, taskID, at, nextNS, rec.ResultSchema, string(jsonBytes(t, rec.Result)), rec.RoutingKey,
-			string(terminal.Ref), terminal.Status, terminal.Reason, 4, terminal.Version)
+			string(terminal.Ref), terminal.Status, terminal.Reason, terminal.Version)
 		before := capacityRow(t, db, run)
 		q, _ := namedSQL(t, "queue", "UpdateStageRunCapacity")
 		aggregate := out.State.Runs[0]
@@ -400,7 +400,7 @@ func TestH2_AC_8_CapacityProjectionBeforeStartedAndTerminalPreservation(t *testi
 
 func capacityRow(t *testing.T, db *sql.DB, run contract.UUID) map[string]any {
 	t.Helper()
-	return oneRow(t, readRows(t, db, `SELECT broker_ref, broker_status, broker_reason, broker_generation, broker_version
+	return oneRow(t, readRows(t, db, `SELECT broker_ref, broker_status, broker_reason, broker_version
 		FROM stage_runs WHERE id=?`, run))
 }
 
@@ -412,6 +412,6 @@ func updateCapacity(t *testing.T, db *sql.DB, query string, run contract.UUID, g
 	}
 	return execSQL(t, db, query, sql.Named("id", run),
 		sql.Named("broker_ref", string(view.Ref)), sql.Named("broker_status", view.Status), sql.Named("broker_reason", view.Reason),
-		sql.Named("broker_generation", generation), sql.Named("broker_version", view.Version), sql.Named("broker_settled", view.Settled),
+		sql.Named("broker_version", view.Version), sql.Named("broker_settled", view.Settled),
 		sql.Named("broker_usage", usage), sql.Named("broker_waited_ms", view.WaitedMs))
 }

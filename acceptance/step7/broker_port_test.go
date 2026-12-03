@@ -425,6 +425,6 @@ func TestHealthRequiresCompatibleContentMajor(t *testing.T) {
 		version["minor"] = wire.ContractMinor + 1
 		b.next(events)
 		equal(t, b.opens, 1)
-		equal(t, b.cursor(), "0/0")
+		equal(t, b.cursor(), "0")
 	})
 }

@@ -191,7 +191,7 @@ func TestReleaseTombstoneRequiresDecoded410(t *testing.T) {
 			scenario(t, func(t *testing.T, b *lab) {
 				b.establish()
 				cmd := b.prepare("unconfirmed-release-tombstone")
-				b.seedView(cmd, 50, "granted", 0, 2)
+				b.seedView(cmd, 50, "granted", 2)
 				stop := b.cancelTask(cmd)
 				b.start()
 				b.next(events)
@@ -209,7 +209,7 @@ func TestReleaseTombstoneRequiresDecoded410(t *testing.T) {
 				b.unresolved(done)
 				b.confirmRelease(b.next(path), 50, secret)
 				b.finished(done, "released")
-				equal(t, b.cursor(), "0/0")
+				equal(t, b.cursor(), "0")
 			})
 		})
 	}

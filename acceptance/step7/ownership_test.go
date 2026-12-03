@@ -60,7 +60,7 @@ func TestCancelAfterHandoffReadsEligibility(t *testing.T) {
 	scenario(t, func(t *testing.T, b *lab) {
 		b.establish()
 		cmd := b.prepare("cancel-after-eligibility-read")
-		b.seedView(cmd, 50, "granted", 0, 2)
+		b.seedView(cmd, 50, "granted", 2)
 		returnRead := make(chan struct{})
 		port := handoffBoundary{
 			State:      leases.StateFor(b.engine),
@@ -133,7 +133,7 @@ func TestStaleOutageRaiseCannotReopenClearedAlert(t *testing.T) {
 		b.establish()
 		b.cfg.Hostres.AlertAfterS = 1
 		cmd := b.prepare("late-outage-raise")
-		b.seedView(cmd, 50, "queued", 0, 2)
+		b.seedView(cmd, 50, "queued", 2)
 		const kind = contract.AlertKindBrokerUnreachable
 		raising, proceed := make(chan struct{}, 1), make(chan struct{})
 		b.startWithState(alertBoundary{State: leases.StateFor(b.engine), beforeRaise: func(ctx context.Context, alert contract.AlertKind, subject string) error {

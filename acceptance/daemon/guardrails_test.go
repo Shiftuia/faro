@@ -1,9 +1,11 @@
 package daemon_test
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
-	"database/sql"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -229,47 +231,54 @@ func TestServeTypesEarlyConfigRefusals(t *testing.T) {
 	}
 }
 
-// K-62 and INV-23. An ordinary SQLite file from another schema is evidence to
-// preserve. Check rollback journal mode and the absence of Goose before serve.
+// K-62 and INV-23. A SQLite file without the epoch-2 mark is evidence to
+// preserve: an ordinary foreign file in rollback journal mode and the recorded
+// epoch-1 database (WAL mode, cleanly closed) are refused naming the runbook,
+// with no byte and no sidecar changed.
 func TestServePreservesIncompatibleSQLiteFile(t *testing.T) {
-	f := newFixture(t)
-	db := f.openDB(t, "rwc")
-	execSQL(t, db, "CREATE TABLE sentinel (value TEXT NOT NULL)")
-	execSQL(t, db, "INSERT INTO sentinel VALUES ('foreign schema')")
-	var mode string
-	must(t, db.QueryRowContext(t.Context(), "PRAGMA journal_mode=DELETE").Scan(&mode))
-	if mode != "delete" {
-		t.Fatalf("fixture journal mode = %s, want delete", mode)
+	for name, seed := range map[string]func(t *testing.T, f *fixture){
+		"foreign_schema": func(t *testing.T, f *fixture) {
+			db := f.openDB(t, "rwc")
+			execSQL(t, db, "CREATE TABLE sentinel (value TEXT NOT NULL)")
+			execSQL(t, db, "INSERT INTO sentinel VALUES ('foreign schema')")
+			var mode string
+			must(t, db.QueryRowContext(t.Context(), "PRAGMA journal_mode=DELETE").Scan(&mode))
+			if mode != "delete" {
+				t.Fatalf("fixture journal mode = %s, want delete", mode)
+			}
+			must(t, db.Close())
+		},
+		"epoch_1": func(t *testing.T, f *fixture) {
+			put(t, filepath.Join(f.data, "faro.db"), gunzip(t, readFile(t, "../epoch2/testdata/epoch1.db.gz")))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			seed(t, f)
+			path := filepath.Join(f.data, "faro.db")
+			before := snapshot(t, f.data)
+			stale := staleSocket(t, f.socket)
+			p := start(t, faroBinary, f)
+			if awaitStartOutcome(t, p, f.socket) {
+				p.terminate(t)
+				t.Error("daemon accepted a database without the epoch-2 mark")
+			} else if diagnostic := p.refuse(t, exitDeadline); !strings.Contains(strings.ToLower(diagnostic), "runbook") {
+				t.Errorf("expected a refusal naming the runbook, got:\n%s", diagnostic)
+			}
+			assertUnchanged(t, before, snapshot(t, f.data))
+			for _, suffix := range []string{"-journal", "-wal", "-shm"} {
+				assertMissing(t, path+suffix)
+			}
+			sameSocket(t, f.socket, stale)
+		})
 	}
-	must(t, db.Close())
+}
 
-	path := filepath.Join(f.data, "faro.db")
-	before := snapshot(t, path)
-	stale := staleSocket(t, f.socket)
-	p := start(t, faroBinary, f)
-	if awaitStartOutcome(t, p, f.socket) {
-		p.terminate(t)
-		t.Error("daemon accepted a nonempty database with a foreign schema")
-	} else {
-		diagnostic := p.refuse(t, exitDeadline)
-		if !strings.Contains(strings.ToLower(diagnostic), "fingerprint") {
-			t.Errorf("expected a schema fingerprint refusal, got:\n%s", diagnostic)
-		}
-	}
-	assertUnchanged(t, before, snapshot(t, path))
-	for _, suffix := range []string{"-journal", "-wal", "-shm"} {
-		assertMissing(t, path+suffix)
-	}
-
-	peer := f.openDB(t, "ro")
-	must(t, peer.QueryRowContext(t.Context(), "PRAGMA journal_mode").Scan(&mode))
-	if mode != "delete" {
-		t.Errorf("refused startup changed the SQLite journal mode to %s", mode)
-	}
-	var table string
-	err := peer.QueryRowContext(t.Context(), "SELECT name FROM sqlite_schema WHERE name='goose_db_version'").Scan(&table)
-	if !errors.Is(err, sql.ErrNoRows) {
-		t.Errorf("refused startup left Goose table %q, lookup error = %v", table, err)
-	}
-	sameSocket(t, f.socket, stale)
+func gunzip(t *testing.T, compressed []byte) []byte {
+	t.Helper()
+	r, err := gzip.NewReader(bytes.NewReader(compressed))
+	must(t, err)
+	raw, err := io.ReadAll(r)
+	must(t, err)
+	return raw
 }

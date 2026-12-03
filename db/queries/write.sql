@@ -46,13 +46,12 @@ ON CONFLICT (sha256) DO NOTHING;
 -- name: InsertTask :exec
 INSERT INTO tasks (id, seq, source_kind, source_id, idempotency_key, submit_sha256, spec_json, title, work_type_sha256,
                    priority_class, tier, role, primary_repo, state, current_stage, enqueued_at, enqueue_seq,
-                   created_at, updated_at, parent_task_id, rerun_of_task_id)
+                   created_at, updated_at, rerun_of_task_id)
 VALUES (sqlc.arg(id), sqlc.arg(seq), sqlc.arg(source_kind), sqlc.arg(source_id), sqlc.arg(idempotency_key),
         sqlc.arg(submit_sha256), sqlc.arg(spec_json), sqlc.arg(title), sqlc.arg(work_type_sha256),
         sqlc.arg(priority_class), sqlc.arg(tier), sqlc.narg(role), sqlc.narg(primary_repo), sqlc.arg(state),
         sqlc.narg(current_stage), CAST(sqlc.arg(enqueued_at) AS TEXT), sqlc.arg(enqueue_seq),
-        CAST(sqlc.arg(created_at) AS TEXT), CAST(sqlc.arg(updated_at) AS TEXT),
-        sqlc.narg(parent_task_id), sqlc.narg(rerun_of_task_id));
+        CAST(sqlc.arg(created_at) AS TEXT), CAST(sqlc.arg(updated_at) AS TEXT), sqlc.narg(rerun_of_task_id));
 
 -- name: TaskExists :one
 SELECT EXISTS (SELECT 1 FROM tasks WHERE id = sqlc.arg(id)) AS found;
@@ -195,7 +194,7 @@ UPDATE switches SET superseded_at = CAST(sqlc.arg(now) AS TEXT) WHERE id = sqlc.
 -- One run's capacity columns, its task seq, its start_job (id, attempts, payload), whether a stop was requested and
 -- whether its unit was recorded quiet.
 SELECT s.id, s.task_id, t.seq AS task_seq, s.state, s.started_at, s.broker_ref, s.broker_pending, s.broker_status, s.broker_reason,
-       s.broker_generation, s.broker_version, s.broker_settled, s.broker_waited_ms, s.broker_usage,
+       s.broker_version, s.broker_settled, s.broker_waited_ms, s.broker_usage,
        o.id AS start_command_id, o.attempts AS start_attempts, o.payload_json AS start_payload_json,
        EXISTS (SELECT 1 FROM outbox x WHERE x.stage_run_id = s.id AND x.kind = 'stop_job') AS stop_requested,
        EXISTS (SELECT 1 FROM events q WHERE q.stage_run_id = s.id AND q.kind = 'stage_run.unit_quiesced'
@@ -255,7 +254,6 @@ WHERE id = sqlc.arg(id) AND broker_ref IS sqlc.narg(previous);
 UPDATE broker_cursor
 SET instance_id = sqlc.arg(instance_id)
 WHERE host_id = sqlc.arg(host_id)
-  AND history_gen = sqlc.arg(history_gen)
   AND instance_id = sqlc.arg(previous_instance_id)
   AND seq = sqlc.arg(previous_seq);
 

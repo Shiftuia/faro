@@ -179,7 +179,12 @@ func dig(v any, path ...string) any {
 // schemaEnum returns the string enum at a path of a contract file (sorted).
 func schemaEnum(t *testing.T, file string, path ...string) []string {
 	t.Helper()
-	list, ok := dig(schemaJSON(t, file), path...).(map[string]any)["enum"].([]any)
+	def := dig(schemaJSON(t, file), path...).(map[string]any)
+	list, ok := def["enum"].([]any)
+	if !ok {
+		// An open vocabulary: the values core knows.
+		list, ok = def["x-faro-known"].([]any)
+	}
 	if !ok {
 		t.Fatalf("%s %v: no enum", file, path)
 	}

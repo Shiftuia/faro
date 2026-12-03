@@ -136,23 +136,25 @@
         "running",
         "blocked",
         "done",
-        "cancelled",
-        "escalated"
+        "cancelled"
       ]
     },
     "terminal_task_state": {
       "enum": [
         "done",
-        "cancelled",
-        "escalated"
+        "cancelled"
       ]
     },
     "outcome_code": {
-      "enum": [
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "x-faro-ref": "ref_outcome_codes",
+      "x-faro-known": [
         "delivered",
-        "cancelled",
-        "escalated"
-      ]
+        "cancelled"
+      ],
+      "description": "Open: a key the reference data registers (cancelled by Faro, every other one by a declaration's terminal_outcomes); the key rule applies."
     },
     "priority_class": {
       "enum": [
@@ -169,19 +171,28 @@
       ]
     },
     "cli": {
-      "enum": [
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "x-faro-ref": "ref_clis",
+      "x-faro-known": [
         "subscription"
       ],
-      "description": "The subscription CLI runner; the runner maps it to a binary."
+      "description": "Open: the Runner registry's key for a CLI runner, registered from the configured accounts; the runner maps it to a binary. The key rule applies."
     },
     "effort": {
-      "enum": [
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "x-faro-ref": "ref_efforts",
+      "x-faro-known": [
         "low",
         "medium",
         "high",
         "xhigh",
         "max"
-      ]
+      ],
+      "description": "Open: a key the reference data registers; config load refuses one it does not know. The key rule applies."
     },
     "repo_kind": {
       "enum": [
@@ -190,6 +201,7 @@
       ]
     },
     "stage_kind": {
+      "x-faro-ref": "ref_stage_kinds",
       "enum": [
         "execute",
         "deliver"
@@ -222,7 +234,11 @@
       ]
     },
     "failure_class": {
-      "enum": [
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "x-faro-ref": "ref_failure_classes",
+      "x-faro-known": [
         "limit",
         "auth",
         "transient",
@@ -237,7 +253,7 @@
         "permission_violation",
         "unreconciled"
       ],
-      "description": "unreconciled: a side effect may have happened and its probe cannot decide; always a failure gate."
+      "description": "Open: a key the reference data registers. unreconciled: a side effect may have happened and its probe cannot decide; always a failure gate. The key rule applies."
     },
     "stop_cause": {
       "enum": [
@@ -278,18 +294,28 @@
       ]
     },
     "output_contract": {
-      "enum": [
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "x-faro-ref": "result_schemas",
+      "x-faro-known": [
         "faro/result.research.v1",
         "faro/delivery.v1"
-      ]
+      ],
+      "description": "Open: a result schema id the reference data registers with its bytes; the key rule applies."
     },
     "stage_outcome": {
-      "enum": [
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "x-faro-ref": "result_routing_keys",
+      "x-faro-known": [
         "done",
         "blocked",
         "delivered",
         "rejected"
-      ]
+      ],
+      "description": "Open: a routing key the reference data registers for its result schema (the schema's status enum); the key rule applies."
     },
     "gate_kind": {
       "enum": [
@@ -328,11 +354,14 @@
       "description": "The Deliverer adapter a deliver stage names; opaque to core, resolved by the unit payload's adapter registry."
     },
     "alert_kind": {
-      "enum": [
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "x-faro-ref": "ref_alert_kinds",
+      "x-faro-known": [
         "broker_unreachable",
         "broker_contract",
         "broker_session_lost",
-        "broker_history_reset",
         "maintenance_failed",
         "notification_failed",
         "liveness_query_failed",
@@ -341,7 +370,7 @@
         "outbox_stuck",
         "disk_low"
       ],
-      "description": "Stateful conditions: each is raised and cleared by the health checker, except that the broker adapter raises the broker alerts; a detected broker history regression raises broker_contract with the host id as subject; nothing raises broker_history_reset any more. One-shot broker warnings are not alerts (broker.event_imported)."
+      "description": "Stateful conditions: each is raised and cleared by the health checker, except that the broker adapter raises the broker alerts; a detected broker history regression raises broker_contract with the host id as subject. Open: a key the reference data registers from the build. One-shot broker warnings are not alerts (broker.event_imported)."
     },
     "invocation_kind": {
       "enum": [

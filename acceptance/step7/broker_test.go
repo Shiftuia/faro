@@ -444,10 +444,10 @@ func (b *lab) finished(done <-chan handled, want leases.Outcome) {
 	})
 }
 func (b *lab) cursor() string {
-	return value[string](b.t, b.peer, "SELECT history_gen||'/'||seq FROM broker_cursor WHERE host_id=?", host)
+	return value[string](b.t, b.peer, "SELECT CAST(seq AS TEXT) FROM broker_cursor WHERE host_id=?", host)
 }
-func (b *lab) seedCursor(gen, seq int) {
-	exec(b.t, b.peer, "INSERT INTO broker_cursor (host_id,instance_id,seq,history_gen,updated_at) VALUES(?,?,?,?,?)", host, instance, seq, gen, stamp)
+func (b *lab) seedCursor(seq int) {
+	exec(b.t, b.peer, "INSERT INTO broker_cursor (host_id,instance_id,seq,updated_at) VALUES(?,?,?,?)", host, instance, seq, stamp)
 }
 func (b *lab) prepare(key string) contract.CommandRecord {
 	b.t.Helper()
@@ -534,7 +534,7 @@ func (b *lab) view(cmd contract.CommandRecord, n int, sid, state string, rev int
 // The transport suite knows the adapter's private blob and can seed a
 // recorded snapshot before a rollback. The public projection is asserted
 // separately through broker_status and broker_version.
-func (b *lab) seedView(cmd contract.CommandRecord, n int, state string, gen, rev int) {
+func (b *lab) seedView(cmd contract.CommandRecord, n int, state string, rev int) {
 	view := object{"lease_id": id(n), "session_id": old, "state": state, "rev": rev,
 		"confirmed": false, "end_reason": nil, "waited_ms": nil, "wait_ms_by_reason": object{}, "usage": nil,
 		"instance_id": b.health["instance_id"]}
@@ -556,8 +556,8 @@ func (b *lab) seedView(cmd contract.CommandRecord, n int, state string, gen, rev
 		view["end_reason"] = "client_release"
 	}
 	ref := object{"request_id": cmd.ID, "session_id": old, "lease_id": id(n), "view": view}
-	exec(b.t, b.peer, `UPDATE stage_runs SET broker_ref=?,broker_status=?,broker_reason=?,broker_generation=?,broker_version=?,broker_settled=? WHERE id=?`,
-		encode(b.t, ref), status, reason, gen, rev, settled, *cmd.StageRunID)
+	exec(b.t, b.peer, `UPDATE stage_runs SET broker_ref=?,broker_status=?,broker_reason=?,broker_version=?,broker_settled=? WHERE id=?`,
+		encode(b.t, ref), status, reason, rev, settled, *cmd.StageRunID)
 }
 
 func (b *lab) confirmRelease(c *call, n int, key string) {

@@ -14,16 +14,27 @@ type DBTX = sqlcgen.DBTX
 // Parameter types of the queries that take a struct. Optional filters are
 // nullable: the zero value means "no filter".
 type (
-	AccountInvocationUsageParams   = sqlcgen.AccountInvocationUsageParams
-	AdvanceBrokerCursorParams      = sqlcgen.AdvanceBrokerCursorParams
-	CloseRunCommandsParams         = sqlcgen.CloseRunCommandsParams
-	CommandResultParams            = sqlcgen.CommandResultParams
-	EventByIdempotencyKeyParams    = sqlcgen.EventByIdempotencyKeyParams
-	EventsSinceParams              = sqlcgen.EventsSinceParams
-	InitBrokerCursorParams         = sqlcgen.InitBrokerCursorParams
-	ListTasksParams                = sqlcgen.ListTasksParams
-	TaskByIdempotencyKeyParams     = sqlcgen.TaskByIdempotencyKeyParams
-	UpdateStageRunCapacityParams   = sqlcgen.UpdateStageRunCapacityParams
+	AccountInvocationUsageParams     = sqlcgen.AccountInvocationUsageParams
+	AdvanceBrokerCursorParams        = sqlcgen.AdvanceBrokerCursorParams
+	CloseRunCommandsParams           = sqlcgen.CloseRunCommandsParams
+	CommandResultParams              = sqlcgen.CommandResultParams
+	EventByIdempotencyKeyParams      = sqlcgen.EventByIdempotencyKeyParams
+	EventsSinceParams                = sqlcgen.EventsSinceParams
+	InitBrokerCursorParams           = sqlcgen.InitBrokerCursorParams
+	InsertRefAlertKindParams         = sqlcgen.InsertRefAlertKindParams
+	InsertRefCLIParams               = sqlcgen.InsertRefCLIParams
+	InsertRefEffortParams            = sqlcgen.InsertRefEffortParams
+	InsertRefEventKindParams         = sqlcgen.InsertRefEventKindParams
+	InsertRefFailureClassParams      = sqlcgen.InsertRefFailureClassParams
+	InsertRefOutcomeCodeParams       = sqlcgen.InsertRefOutcomeCodeParams
+	InsertRefStageKindParams         = sqlcgen.InsertRefStageKindParams
+	InsertResultRoutingKeyParams     = sqlcgen.InsertResultRoutingKeyParams
+	InsertResultSchemaParams         = sqlcgen.InsertResultSchemaParams
+	ListTasksParams                  = sqlcgen.ListTasksParams
+	ResultRoutingKeyRegisteredParams = sqlcgen.ResultRoutingKeyRegisteredParams
+	ResultSchemaDigestsRow           = sqlcgen.ResultSchemaDigestsRow
+	TaskByIdempotencyKeyParams       = sqlcgen.TaskByIdempotencyKeyParams
+	UpdateStageRunCapacityParams     = sqlcgen.UpdateStageRunCapacityParams
 )
 
 // Queries exposes all sqlc-bound queries while enforcing CanonicalTS on every
@@ -194,10 +205,101 @@ func (q *Queries) OpenBrokerRuns(ctx context.Context) ([]string, error) {
 	return q.gen.OpenBrokerRuns(ctx)
 }
 
-// RetainedBrokerRuns returns every run's id and raw reference recorded in
-// generation, open or settled.
-func (q *Queries) RetainedBrokerRuns(ctx context.Context, generation int64) ([]sqlcgen.RetainedBrokerRunsRow, error) {
-	return q.gen.RetainedBrokerRuns(ctx, sql.NullInt64{Int64: generation, Valid: true})
+// RetainedBrokerRuns returns every run's id and raw reference ever recorded,
+// open or settled.
+func (q *Queries) RetainedBrokerRuns(ctx context.Context) ([]sqlcgen.RetainedBrokerRunsRow, error) {
+	return q.gen.RetainedBrokerRuns(ctx)
+}
+
+// RefEventKinds returns every registered event kind.
+func (q *Queries) RefEventKinds(ctx context.Context) ([]string, error) {
+	return q.gen.RefEventKinds(ctx)
+}
+
+// InsertRefEventKind registers one event kind.
+func (q *Queries) InsertRefEventKind(ctx context.Context, arg InsertRefEventKindParams) error {
+	return q.gen.InsertRefEventKind(ctx, arg)
+}
+
+// RefAlertKinds returns every registered alert kind.
+func (q *Queries) RefAlertKinds(ctx context.Context) ([]string, error) {
+	return q.gen.RefAlertKinds(ctx)
+}
+
+// InsertRefAlertKind registers one alert kind.
+func (q *Queries) InsertRefAlertKind(ctx context.Context, arg InsertRefAlertKindParams) error {
+	return q.gen.InsertRefAlertKind(ctx, arg)
+}
+
+// RefStageKinds returns every registered stage kind.
+func (q *Queries) RefStageKinds(ctx context.Context) ([]string, error) {
+	return q.gen.RefStageKinds(ctx)
+}
+
+// InsertRefStageKind registers one stage kind.
+func (q *Queries) InsertRefStageKind(ctx context.Context, arg InsertRefStageKindParams) error {
+	return q.gen.InsertRefStageKind(ctx, arg)
+}
+
+// RefFailureClasses returns every registered failure class.
+func (q *Queries) RefFailureClasses(ctx context.Context) ([]string, error) {
+	return q.gen.RefFailureClasses(ctx)
+}
+
+// InsertRefFailureClass registers one failure class.
+func (q *Queries) InsertRefFailureClass(ctx context.Context, arg InsertRefFailureClassParams) error {
+	return q.gen.InsertRefFailureClass(ctx, arg)
+}
+
+// RefCLIs returns every registered CLI.
+func (q *Queries) RefCLIs(ctx context.Context) ([]string, error) { return q.gen.RefCLIs(ctx) }
+
+// InsertRefCLI registers one CLI.
+func (q *Queries) InsertRefCLI(ctx context.Context, arg InsertRefCLIParams) error {
+	return q.gen.InsertRefCLI(ctx, arg)
+}
+
+// RefEfforts returns every registered effort.
+func (q *Queries) RefEfforts(ctx context.Context) ([]string, error) { return q.gen.RefEfforts(ctx) }
+
+// InsertRefEffort registers one effort.
+func (q *Queries) InsertRefEffort(ctx context.Context, arg InsertRefEffortParams) error {
+	return q.gen.InsertRefEffort(ctx, arg)
+}
+
+// RefOutcomeCodes returns every registered outcome code.
+func (q *Queries) RefOutcomeCodes(ctx context.Context) ([]string, error) {
+	return q.gen.RefOutcomeCodes(ctx)
+}
+
+// InsertRefOutcomeCode registers one outcome code.
+func (q *Queries) InsertRefOutcomeCode(ctx context.Context, arg InsertRefOutcomeCodeParams) error {
+	return q.gen.InsertRefOutcomeCode(ctx, arg)
+}
+
+// ResultSchemaDigests returns every registered result schema's id and sha256.
+func (q *Queries) ResultSchemaDigests(ctx context.Context) ([]ResultSchemaDigestsRow, error) {
+	return q.gen.ResultSchemaDigests(ctx)
+}
+
+// InsertResultSchema registers one result schema.
+func (q *Queries) InsertResultSchema(ctx context.Context, arg InsertResultSchemaParams) error {
+	return q.gen.InsertResultSchema(ctx, arg)
+}
+
+// InsertResultRoutingKey registers one result schema's routing key.
+func (q *Queries) InsertResultRoutingKey(ctx context.Context, arg InsertResultRoutingKeyParams) error {
+	return q.gen.InsertResultRoutingKey(ctx, arg)
+}
+
+// FailureClassRegistered reports whether value is a registered failure class.
+func (q *Queries) FailureClassRegistered(ctx context.Context, value string) (bool, error) {
+	return q.gen.FailureClassRegistered(ctx, value)
+}
+
+// ResultRoutingKeyRegistered reports whether key is registered for schemaID.
+func (q *Queries) ResultRoutingKeyRegistered(ctx context.Context, arg ResultRoutingKeyRegisteredParams) (bool, error) {
+	return q.gen.ResultRoutingKeyRegistered(ctx, arg)
 }
 
 // BrokerCursor returns the cursor row of a host.
@@ -370,13 +472,22 @@ func (q *Queries) LastNotificationResult(ctx context.Context) (sqlcgen.LastNotif
 	return q.gen.LastNotificationResult(ctx)
 }
 
-// SchemaVersion reports the applied migration version and whether the database
-// carries this build's schema fingerprint.
+// SchemaVersion reports how many of this build's forward migrations the
+// database has applied, and whether its fingerprint is this build's full
+// one, fp(n).
 func SchemaVersion(ctx context.Context, tx DBTX) (int, bool, error) {
-	var version int64
-	row := tx.QueryRowContext(ctx, "SELECT coalesce(max(version_id), 0) FROM goose_db_version WHERE is_applied = 1")
-	if err := row.Scan(&version); err != nil {
+	files, err := migrationFiles(shippedMigrations())
+	if err != nil {
+		return 0, false, err
+	}
+	version, _, _, err := schemaState(ctx, tx)
+	if err != nil {
 		return 0, false, fmt.Errorf("store: schema version: %w", err)
 	}
-	return int(version), checkSchema(ctx, tx) == nil, nil
+	for k := len(files); k >= 0; k-- {
+		if int64(fingerprintPrefix(files, k)) == version {
+			return k, k == len(files), nil
+		}
+	}
+	return 0, false, nil
 }

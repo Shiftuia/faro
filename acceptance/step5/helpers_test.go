@@ -80,6 +80,7 @@ func database(t *testing.T) (reader, writer *sql.DB) {
 	reader, writer = connect(t, path), connect(t, path)
 	exec(t, writer, "PRAGMA journal_mode=WAL")
 	check(t, store.MigrateUp(t.Context(), writer))
+	shipped.SeedVocabulary(t, writer)
 	return reader, writer
 }
 

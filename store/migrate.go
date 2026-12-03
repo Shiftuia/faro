@@ -8,149 +8,198 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
 	"strconv"
 
 	"github.com/Shiftuia/faro/db"
-	"github.com/pressly/goose/v3"
 )
 
-func newMigrator(dbHandle *sql.DB) (*goose.Provider, error) {
-	p, err := goose.NewProvider(goose.DialectSQLite3, dbHandle, db.Migrations())
-	if err != nil {
-		return nil, fmt.Errorf("store: init goose provider: %w", err)
-	}
-	return p, nil
+// applicationID marks a database from epoch 2 on: "FARO" as a big-endian uint32.
+const applicationID uint32 = 0x4641524F
+
+// shippedMigrations is db.Migrations(), named so Migrate and MigrateUp can
+// take a parameter named db without shadowing the db package.
+func shippedMigrations() fs.FS { return db.Migrations() }
+
+// migrationFile is one forward migration: its file name and bytes.
+type migrationFile struct {
+	name string
+	data []byte
 }
 
-// MigrateUp creates the embedded schema in an empty database and stamps it with
-// the schema's fingerprint. A database created before is only checked: until the
-// first deployment there is no upgrade path, so one with another schema is
-// refused with its schema untouched.
-func MigrateUp(ctx context.Context, db *sql.DB) error {
-	empty, err := classify(ctx, db)
+// migrationFiles reads every *.sql file of set, sorted by name: fp(k) and the
+// order migrations apply both depend on it.
+func migrationFiles(set fs.FS) ([]migrationFile, error) {
+	entries, err := fs.ReadDir(set, ".")
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("store: list migrations: %w", err)
 	}
-	if !empty {
-		return nil
+	var out []migrationFile
+	for _, e := range entries {
+		if e.IsDir() || filepath.Ext(e.Name()) != ".sql" {
+			continue
+		}
+		data, err := fs.ReadFile(set, e.Name())
+		if err != nil {
+			return nil, fmt.Errorf("store: read migration %s: %w", e.Name(), err)
+		}
+		out = append(out, migrationFile{name: e.Name(), data: data})
 	}
-	p, err := newMigrator(db)
-	if err != nil {
-		return err
-	}
-	want, err := schemaFingerprint()
-	if err != nil {
-		return err
-	}
-	if _, err := p.Up(ctx); err != nil {
-		return fmt.Errorf("store: migrate up: %w", err)
-	}
-	// A stop before this write leaves an unstamped database, which is refused.
-	if _, err := db.ExecContext(ctx, "PRAGMA user_version = "+strconv.FormatUint(uint64(want), 10)); err != nil {
-		return fmt.Errorf("store: stamp schema fingerprint: %w", err)
-	}
-	return nil
+	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
+	return out, nil
 }
 
-// schemaFingerprint identifies the embedded schema: a hash of every migration's
-// name and bytes, cut to a positive value of SQLite's user_version, which is 0 in
-// a database nothing stamped.
-func schemaFingerprint() (uint32, error) {
-	files := db.Migrations()
-	entries, err := fs.ReadDir(files, ".")
-	if err != nil {
-		return 0, fmt.Errorf("store: list migrations: %w", err)
+// fingerprintPrefix is fp(k): 0 for k == 0, since an empty database carries no
+// fingerprint and 0 stays reserved for it. Otherwise it is the SHA-256 of
+// each file's name, a NUL and the SHA-256 of its bytes, chained through
+// files[:k] in order, then hashed again and cut to a positive (always odd)
+// uint32.
+func fingerprintPrefix(files []migrationFile, k int) uint32 {
+	if k == 0 {
+		return 0
 	}
 	var all []byte
-	for _, entry := range entries {
-		raw, err := fs.ReadFile(files, entry.Name())
-		if err != nil {
-			return 0, fmt.Errorf("store: read migration %s: %w", entry.Name(), err)
-		}
-		sum := sha256.Sum256(raw)
-		all = append(all, entry.Name()...)
+	for _, f := range files[:k] {
+		sum := sha256.Sum256(f.data)
+		all = append(all, f.name...)
 		all = append(all, 0)
 		all = append(all, sum[:]...)
 	}
 	sum := sha256.Sum256(all)
-	return binary.BigEndian.Uint32(sum[:])>>1 | 1, nil
+	return binary.BigEndian.Uint32(sum[:])>>1 | 1
 }
 
-type queryer interface {
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
-
-// classify is the one judgement of a database's migration state, shared by the
-// startup preflight and MigrateUp. It reports whether the schema is empty and so
-// may be migrated; a database with objects must carry this build's fingerprint.
-// An empty one needs user_version zero or this build's fingerprint, and a Goose
-// ledger that is absent or at version zero, whatever else it holds is foreign.
-func classify(ctx context.Context, q queryer) (empty bool, err error) {
-	want, err := schemaFingerprint()
-	if err != nil {
-		return false, err
+// schemaState reads a database's stamped fingerprint, its application id and
+// whether its schema holds any object besides SQLite's own.
+func schemaState(ctx context.Context, q DBTX) (version, appID int64, objects int, err error) {
+	if err := q.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return 0, 0, 0, fmt.Errorf("store: read schema fingerprint: %w", err)
 	}
-	var got int64
-	if err := q.QueryRowContext(ctx, "PRAGMA user_version").Scan(&got); err != nil {
-		return false, fmt.Errorf("store: read schema fingerprint: %w", err)
+	if err := q.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil {
+		return 0, 0, 0, fmt.Errorf("store: read application id: %w", err)
 	}
-	if got != 0 && got != int64(want) {
-		return false, fmt.Errorf("store: database schema fingerprint %d differs from this build's %d; "+
-			"only a database created by this build's migrations is supported", got, want)
-	}
-	// Goose creates its table on first contact, so it is not an object of the schema.
-	var objects, ledger int
 	if err := q.QueryRowContext(ctx,
-		"SELECT count(CASE WHEN name <> 'goose_db_version' AND substr(name, 1, 7) <> 'sqlite_' THEN 1 END), "+
-			"count(CASE WHEN name = 'goose_db_version' THEN 1 END) FROM sqlite_schema").Scan(&objects, &ledger); err != nil {
-		return false, fmt.Errorf("store: read schema: %w", err)
+		"SELECT count(CASE WHEN substr(name, 1, 7) <> 'sqlite_' THEN 1 END) FROM sqlite_schema").Scan(&objects); err != nil {
+		return 0, 0, 0, fmt.Errorf("store: read schema: %w", err)
 	}
-	if objects != 0 {
-		if got != int64(want) {
-			return false, fmt.Errorf("store: database schema fingerprint %d differs from this build's %d; "+
-				"only a database created by this build's migrations is supported", got, want)
-		}
-		return false, nil
-	}
-	if ledger != 0 {
-		var rows, zero int
-		if err := q.QueryRowContext(ctx,
-			"SELECT count(*), count(CASE WHEN version_id = 0 AND is_applied = 1 THEN 1 END) FROM goose_db_version").Scan(&rows, &zero); err != nil {
-			return false, fmt.Errorf("store: read migration ledger: %w", err)
-		}
-		if rows != 1 || zero != 1 {
-			return false, errors.New("store: migration ledger is not a single applied version zero; " +
-				"the database is inconsistent and is refused")
-		}
-	}
-	return true, nil
+	return version, appID, objects, nil
 }
 
-// MigrateDown reverts all embedded SQLite migrations down to version 0.
-func MigrateDown(ctx context.Context, db *sql.DB) error {
-	p, err := newMigrator(db)
+// Migrate applies the pending forward migrations of set to db, in name order
+// (INV-23). A fresh, empty file gets every migration with no copy: there is
+// nothing yet to keep. A file that already holds a schema is copied into
+// backupDir first, restore-checked, before any migration commits; backupDir
+// is required whenever that file is non-empty and a migration is pending. A
+// stamped fingerprint that is not one of this build's own prefixes is
+// refused untouched. Each migration runs in its own transaction, stamping
+// PRAGMA user_version with its own fingerprint (and, for the very first
+// migration of an empty file, PRAGMA application_id too), so a stop between
+// migrations resumes exactly where it left off.
+func Migrate(ctx context.Context, db *sql.DB, set fs.FS, backupDir string) error {
+	files, err := migrationFiles(set)
 	if err != nil {
 		return err
 	}
-	if _, err := p.DownTo(ctx, 0); err != nil {
-		return fmt.Errorf("store: migrate down: %w", err)
+	version, appID, objects, err := schemaState(ctx, db)
+	if err != nil {
+		return err
+	}
+	k := -1
+	for i := 0; i <= len(files); i++ {
+		// fp(0) is the reserved sentinel 0: it names a database truly empty of
+		// Faro's own history, never one merely unstamped under a mark already set.
+		if i == 0 && appID != 0 {
+			continue
+		}
+		if int64(fingerprintPrefix(files, i)) == version {
+			k = i
+			break
+		}
+	}
+	if k < 0 {
+		return fmt.Errorf("store: database fingerprint %d is no prefix of this build's %d migrations", version, len(files))
+	}
+	if k == len(files) {
+		return nil
+	}
+	if objects != 0 {
+		if backupDir == "" {
+			return errors.New("store: a pending migration on a database that holds a schema needs a backup directory")
+		}
+		target := filepath.Join(backupDir, "pre-migrate-"+strconv.FormatUint(uint64(fingerprintPrefix(files, k)), 10)+".db")
+		if _, err := BackupInto(ctx, db, target); err != nil {
+			return err
+		}
+		if err := os.Chmod(target, 0o600); err != nil {
+			return fmt.Errorf("store: chmod pre-migration copy %s: %w", target, err)
+		}
+	}
+	for i := k + 1; i <= len(files); i++ {
+		if err := applyMigration(ctx, db, files, i); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-// checkSchema refuses a database whose stored fingerprint is not the embedded one.
-func checkSchema(ctx context.Context, q queryer) error {
-	want, err := schemaFingerprint()
+// applyMigration runs files[i-1] in one transaction, stamping its fingerprint
+// (and, only for i == 1, the application id).
+func applyMigration(ctx context.Context, db *sql.DB, files []migrationFile, i int) error {
+	name := files[i-1].name
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin migration %s: %w", name, err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+		}
+	}()
+	if _, err := tx.ExecContext(ctx, string(files[i-1].data)); err != nil {
+		return fmt.Errorf("store: apply migration %s: %w", name, err)
+	}
+	if i == 1 {
+		if _, err := tx.ExecContext(ctx, "PRAGMA application_id = "+strconv.FormatUint(uint64(applicationID), 10)); err != nil {
+			return fmt.Errorf("store: stamp application id: %w", err)
+		}
+	}
+	fp := fingerprintPrefix(files, i)
+	if _, err := tx.ExecContext(ctx, "PRAGMA user_version = "+strconv.FormatUint(uint64(fp), 10)); err != nil {
+		return fmt.Errorf("store: stamp schema fingerprint of %s: %w", name, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit migration %s: %w", name, err)
+	}
+	committed = true
+	return nil
+}
+
+// MigrateUp applies every migration this build ships to an empty database,
+// and otherwise only checks that db already carries this build's own
+// fingerprint: with no backup directory, a pending migration on a database
+// that already holds a schema is refused (Migrate needs one to copy first).
+func MigrateUp(ctx context.Context, db *sql.DB) error {
+	return Migrate(ctx, db, shippedMigrations(), "")
+}
+
+// checkSchema refuses a database whose stamped fingerprint is not this
+// build's full one, fp(n).
+func checkSchema(ctx context.Context, q DBTX) error {
+	files, err := migrationFiles(shippedMigrations())
 	if err != nil {
 		return err
 	}
-	var got int64
-	if err := q.QueryRowContext(ctx, "PRAGMA user_version").Scan(&got); err != nil {
-		return fmt.Errorf("store: read schema fingerprint: %w", err)
+	version, _, _, err := schemaState(ctx, q)
+	if err != nil {
+		return err
 	}
-	if got != int64(want) {
+	want := fingerprintPrefix(files, len(files))
+	if version != int64(want) {
 		return fmt.Errorf("store: database schema fingerprint %d differs from this build's %d; "+
-			"only a database created by this build's migrations is supported", got, want)
+			"only a database created by this build's migrations is supported", version, want)
 	}
 	return nil
 }

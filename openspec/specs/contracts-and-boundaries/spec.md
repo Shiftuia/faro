@@ -20,21 +20,29 @@ Inbound bytes SHALL decode as exactly one JSON object with no unknown member at 
 - **THEN** refused with the smallest `(instance path, keyword)` error; signed zero becomes `0` and defaults apply before typed population
 
 ### Requirement: Fail closed (INV-3, NFR-4)
-An unknown enum value (nested included), config key, CLI shape or corrupt loaded state SHALL stop that decision with an error and never take a default, a pure aggregate returning exactly `(Output{}, err)`.
+An unknown enum value (nested included), config key, CLI shape or corrupt loaded state SHALL stop that decision with an error and never take a default, a pure aggregate returning exactly `(Output{}, err)`; an open vocabulary value (`x-faro-ref`) SHALL decode as a key and be refused where it enters when no reference row holds it.
 
 #### Scenario: Unknown values (step1: TestUnknownEnumValuesRejected; step3: TestRule4NestedEnumsFailClosed)
 - **WHEN** an unknown enum hides anywhere in an input or loaded state
 - **THEN** an error and no output
 
+#### Scenario: Open vocabularies (step1: TestOpenVocabulariesDecodeAsKeys)
+- **WHEN** an open member carries a key no build knows; one longer than a key
+- **THEN** it decodes, for intake and the store to refuse; refused
+
 ### Requirement: Schema profiles and formats
-Records SHALL use draft 2020-12 with per-kind `if/then` and tagged nullable unions, never `oneOf`; agent-facing schemas SHALL stay in the Claude ∩ OpenAI structured-output subset, bounds generated from `internal/contractgen/agent_constraints.go`; formats (`uuidv7`, `date-time`, `actor-name`, `faro-endpoint` and more) SHALL be checked in Go.
+Records SHALL use draft 2020-12 with per-kind `if/then` and tagged nullable unions, never `oneOf`; agent-facing schemas SHALL stay in the Claude ∩ OpenAI structured-output subset, bounds generated from `internal/contractgen/agent_constraints.go`; formats (`uuidv7`, `date-time`, `actor-name`, `faro-endpoint` and more) SHALL be checked in Go; the generator SHALL depend on no package holding its own output.
 
 #### Scenario: X-6 profiles (step1: TestAgentFacingProfile, TestWireDiffRejectsUnbackedLengthBounds)
 - **WHEN** an agent schema leaves the subset; a full schema has an unbacked length bound or an integer without maximum; a schema file repeats a member
 - **THEN** generation or the test fails
 
+#### Scenario: Generator independence (step1: TestGeneratorDependsOnNoPackageItGenerates)
+- **WHEN** the generator's dependency closure is listed
+- **THEN** no package in it holds a file the generator writes, so a removed or renamed def regenerates without a hand edit
+
 ### Requirement: Only the current phase is designed (NFR-23)
-Contracts, declarations and DDL SHALL hold only what has a caller now; within `v1` changes SHALL be additive (an optional input field once its reader ships, a response field, a `$def`), and a new enum value SHALL land with its types, its widened `CHECK` and every switch.
+Contracts, declarations and DDL SHALL hold only what has a caller now; within `v1` changes SHALL be additive (an optional input field once its reader ships, a response field, a `$def`), a new value of a closed enum SHALL land with its types, its widened `CHECK` and every switch, and a new value of an open vocabulary SHALL be a reference row, with no DDL.
 
 #### Scenario: No future machinery (step1: TestNoFuturePhaseMachinery, TestFaroSchemasOwnTheirVocabulary)
 - **WHEN** schemas are scanned for later-phase kinds or overlays
@@ -66,7 +74,7 @@ Faro SHALL own the Broker, Runner, Deliverer, Notifier and ExecutionHost ports i
 
 #### Scenario: Lint config (step1: TestLintConfig, TestSchemaEnumsAreTypedConstants)
 - **WHEN** the lint configuration and enum types are checked
-- **THEN** every enum is a typed constant set and the rule is on
+- **THEN** every enum, and every open vocabulary's core-known values (`x-faro-known`), is a typed constant set and the rule is on
 
 ### Requirement: No decision from free text (NFR-1)
 No decision SHALL read a prose field, and tool output SHALL be parsed only from machine formats (JSON, `--porcelain`, `-z`, JUnit XML).

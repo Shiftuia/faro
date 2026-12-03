@@ -24,7 +24,7 @@ A task SHALL pin its work type's name, version and the SHA-256 of the declaratio
 - **THEN** the same hash; the queued task keeps its pinned version and execute role
 
 ### Requirement: A new work type is data (FR-13)
-A new work type SHALL need only a declaration, a result schema, a role and tests, contract generation supplying its validator; not yet: the DDL result-schema enum and `core/task` name `research`'s schemas.
+A new work type SHALL need only a declaration, a result schema, a role and tests, contract generation supplying its validator, its outcomes and schema ids becoming reference rows at the next start; not yet: `core/task` names `research`'s schemas.
 
 #### Scenario: Configured work types (step5: TestConfiguredWorkTypes, TestConfigRejectsMissingStageRole)
 - **WHEN** the configured declarations load; a stage names a role without a bridge listing the work type

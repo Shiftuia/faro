@@ -33,7 +33,7 @@ func TestSubscriberCursorAndImport(t *testing.T) {
 		b.start()
 		stream := b.next(events)
 		stream.stream(t, warning(1), alert(2), info(3))
-		b.waitFor("info cursor", func() bool { return b.cursor() == "0/3" })
+		b.waitFor("info cursor", func() bool { return b.cursor() == "3" })
 		equal(t, b.imports(), 2)
 		equal(t, b.notifications(), 2)
 		for _, tc := range []struct {
@@ -54,7 +54,7 @@ func TestSubscriberCursorAndImport(t *testing.T) {
 		equal(t, stream.req.URL.Query().Get("instance"), instance)
 		// A replayed event identity imports nothing twice.
 		stream.stream(t, warning(4), alert(5), info(6))
-		b.waitFor("resumed stream", func() bool { return b.cursor() == "0/6" })
+		b.waitFor("resumed stream", func() bool { return b.cursor() == "6" })
 		equal(t, b.imports(), 2)
 		equal(t, b.notifications(), 2)
 	})
@@ -63,7 +63,7 @@ func TestSubscriberFencesAndRollback(t *testing.T) {
 	for _, race := range []string{"instance", "seq", "cursor-abort", "notification-abort"} {
 		t.Run(race, func(t *testing.T) {
 			scenario(t, func(t *testing.T, b *lab) {
-				b.seedCursor(0, 2)
+				b.seedCursor(2)
 				b.start()
 				stream := b.next(events)
 				equal(t, stream.req.URL.Query().Get("since"), "2")
@@ -104,7 +104,7 @@ func TestSubscriberFencesAndRollback(t *testing.T) {
 					replay := b.next(events)
 					equal(t, replay.req.URL.Query().Get("since"), "2")
 					replay.stream(t, warning(3))
-					b.waitFor("atomic import", func() bool { return b.cursor() == "0/3" })
+					b.waitFor("atomic import", func() bool { return b.cursor() == "3" })
 					equal(t, b.imports(), 1)
 					equal(t, b.notifications(), 1)
 				}
@@ -114,7 +114,7 @@ func TestSubscriberFencesAndRollback(t *testing.T) {
 }
 func TestOpenStreamAcrossBrokerRestart(t *testing.T) {
 	scenario(t, func(t *testing.T, b *lab) {
-		b.seedCursor(0, 2)
+		b.seedCursor(2)
 		// This database retained event 2, written by the previous daemon.
 		restarted := id(21)
 		b.health["instance_id"], b.status["instance_id"] = restarted, restarted
@@ -129,7 +129,7 @@ func TestOpenStreamAcrossBrokerRestart(t *testing.T) {
 		defer func() { _ = reader.Close(); _ = writer.Close() }()
 		stream.answer <- reply{code: 200, kind: "text/event-stream", stream: reader}
 		go func() { _, _ = io.WriteString(writer, frame) }()
-		b.waitFor("new instance cursor before stream EOF", func() bool { return b.cursor() == "0/3" })
+		b.waitFor("new instance cursor before stream EOF", func() bool { return b.cursor() == "3" })
 		equal(t, value[string](t, b.peer, "SELECT instance_id FROM broker_cursor WHERE host_id=?", host), restarted)
 		equal(t, b.imports(), 1)
 		equal(t, b.notifications(), 1)

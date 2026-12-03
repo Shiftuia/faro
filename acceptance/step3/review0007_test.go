@@ -443,8 +443,9 @@ func TestRule3OwnReleaseDoesNotStop(t *testing.T) {
 
 // ---------------------------------------------------------------- rule 4: inputs validated, outputs never alias
 
-// TestRule4NestedEnumsFailClosed — R3-12: an unknown value of any enum anywhere in the stored state (not only the
-// lifecycle states) is an error with exactly task.Output{} (checked by the oracle), whatever the input.
+// TestRule4NestedEnumsFailClosed — R3-12: an unknown value of any closed enum, or a malformed key of an open
+// vocabulary, anywhere in the stored state (not only the lifecycle states) is an error with exactly task.Output{}
+// (checked by the oracle), whatever the input. Whether a well-formed open value is registered is the store's check.
 // INV-3
 func TestRule4NestedEnumsFailClosed(t *testing.T) {
 	byName := map[string]fixture{}
@@ -456,12 +457,12 @@ func TestRule4NestedEnumsFailClosed(t *testing.T) {
 		what    string
 		edit    func(s *task.State)
 	}{
-		{"exec-retry-waiting", "run failure_class", func(s *task.State) { s.Runs[0].Record.FailureClass = ptr(contract.FailureClass("future_class")) }},
+		{"exec-retry-waiting", "run failure_class", func(s *task.State) { s.Runs[0].Record.FailureClass = ptr(contract.FailureClass("")) }},
 		{"blocked-failure", "gate option effect", func(s *task.State) { s.Gates[0].Options[1].Effect = "explode" }},
 		{"blocked-failure", "gate allowed actor", func(s *task.State) { s.Gates[0].AllowedActors[0] = "robot/admin" }},
 		{"blocked-failure", "gate context source", func(s *task.State) { s.Gates[0].Context.Source = "oracle" }},
 		{"blocked-failure", "gate context failure_class", func(s *task.State) {
-			s.Gates[0].Context.FailureClass = ptr(contract.FailureClass("future_class"))
+			s.Gates[0].Context.FailureClass = ptr(contract.FailureClass("future class"))
 		}},
 		{"blocked-failure", "gate kind", func(s *task.State) { s.Gates[0].Kind = "approval" }},
 		{"queued", "task tier", func(s *task.State) { s.Task.Record.Spec.Tier = "XL" }},
@@ -469,19 +470,19 @@ func TestRule4NestedEnumsFailClosed(t *testing.T) {
 		{"queued", "task source actor", func(s *task.State) { s.Task.Record.Source.Kind = "robot" }},
 		{"queued", "task repo kind", func(s *task.State) { s.Task.Record.Spec.Repos[0].Kind = "mirror" }},
 		{"exec-stopping-cancel", "run stop_cause", func(s *task.State) { s.Runs[0].Record.StopCause = ptr(contract.StopCause("panic")) }},
-		{"deliver-waiting", "run routing_key", func(s *task.State) { s.Runs[0].Record.RoutingKey = ptr(contract.StageOutcome("maybe")) }},
+		{"deliver-waiting", "run routing_key", func(s *task.State) { s.Runs[0].Record.RoutingKey = ptr(contract.StageOutcome("may\tbe")) }},
 		{"deliver-waiting", "run result_schema", func(s *task.State) {
-			s.Runs[0].Record.ResultSchema = ptr(contract.OutputContract("faro/other.v1"))
+			s.Runs[0].Record.ResultSchema = ptr(contract.OutputContract("faro/other v1"))
 		}},
 		{"exec-stopping-lost", "lease state", func(s *task.State) { s.Runs[0].Record.Capacity.Status = "melted" }},
 		{"exec-stopping-lost", "lease end_reason", func(s *task.State) {
 			s.Runs[0].Record.Capacity.Reason = ptr(contract.BrokerReason("gremlins"))
 		}},
-		{"exec-running", "route effort", func(s *task.State) { s.Runs[0].Record.Route.Effort = "ludicrous" }},
-		{"exec-running", "route cli", func(s *task.State) { s.Runs[0].Record.Route.CLI = "unknown-cli" }},
+		{"exec-running", "route effort", func(s *task.State) { s.Runs[0].Record.Route.Effort = "" }},
+		{"exec-running", "route cli", func(s *task.State) { s.Runs[0].Record.Route.CLI = "unknown cli" }},
 		{"exec-running", "run kind", func(s *task.State) { s.Runs[0].Record.Kind = "review" }},
 		{"deliver-pending-cancel", "pending_intent", func(s *task.State) { s.Task.Record.PendingIntent = ptr(contract.PendingIntent("pause")) }},
-		{"done", "outcome code", func(s *task.State) { s.Task.Record.Outcome.Code = "abandoned" }},
+		{"done", "outcome code", func(s *task.State) { s.Task.Record.Outcome.Code = "aban\x00doned" }},
 	}
 	for _, m := range mutations {
 		t.Run(m.what, func(t *testing.T) {
@@ -500,7 +501,7 @@ func TestRule4NestedEnumsFailClosed(t *testing.T) {
 			}
 			for _, in := range inputs {
 				if r := w.try(in); r.err == nil {
-					t.Errorf("%s with an unknown %s: no error (%s)", in.Event.Kind, m.what, describe(r.in, r.out))
+					t.Errorf("%s with an invalid %s: no error (%s)", in.Event.Kind, m.what, describe(r.in, r.out))
 				}
 			}
 		})

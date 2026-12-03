@@ -143,7 +143,7 @@ func TestTaskListPageLimits(t *testing.T) {
 func TestTaskListFilterAndGate(t *testing.T) {
 	f := listFixture(t)
 	h := f.reads(at(minute))
-	for state, n := range map[string]int{"queued": 3, "running": 1, "blocked": 1, "done": 0, "cancelled": 0, "escalated": 0} {
+	for state, n := range map[string]int{"queued": 3, "running": 1, "blocked": 1, "done": 0, "cancelled": 0} {
 		page := read(t, h, "/v1/tasks?state="+state, schemaTaskList)
 		want(t, len(summaries(t, page)), n)
 		for _, s := range summaries(t, page) {

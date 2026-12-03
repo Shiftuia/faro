@@ -190,6 +190,7 @@ func newLab(t *testing.T, mode string) *lab {
 	b := &lab{t: t, db: pool(), peer: pool(), cfg: cfg}
 	execSQL(t, b.db, "PRAGMA journal_mode=WAL")
 	must(t, store.MigrateUp(t.Context(), b.db))
+	shipped.SeedVocabulary(t, b.db)
 	switch mode {
 	case "hostres":
 		b.cfg.Hostres.SessionsFile = contract.AbsPath(filepath.Join(dir, "sessions.json"))

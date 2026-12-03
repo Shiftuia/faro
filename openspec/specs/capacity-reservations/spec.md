@@ -50,7 +50,7 @@ The engine's pass SHALL request for a claimed, unstarted start, observe open res
 - **THEN** capacity stays charged until `unit_quiesced` commits
 
 ### Requirement: Settle rule (INV-22, FR-93)
-A run SHALL store its latest accepted observation, ordered by `(generation, version)` and fenced against `broker_cursor.history_gen`, a terminal run keeping a settled one; a first observation SHALL be accepted only while the start is unresolved, later ones only for the same reference.
+A run SHALL store its latest accepted observation, ordered by `(generation, version)` with the generation always 0 and never stored, a terminal run keeping a settled one; a first observation SHALL be accepted only while the start is unresolved, later ones only for the same reference.
 
 #### Scenario: L-6 and the settle cases (step3: TestScenarioL6LeaseViewWhileStopping, TestScenarioR9SettleRule)
 - **WHEN** a settled observation arrives in `stopping`, then `ended`; a replay or lower version; the first of a new generation
@@ -90,14 +90,14 @@ Only a reply with the status the broker's contract gives it and a decoded body S
 - **THEN** the call is retried; nothing changes
 
 ### Requirement: Journal writes are fenced
-An adapter that follows its broker SHALL write through `broker.Journal`, every write comparing what the caller observed (history generation, reference, cursor) in one `BEGIN IMMEDIATE` transaction and changing nothing when it moved.
+An adapter that follows its broker SHALL write through `broker.Journal`, every write comparing what the caller observed (reference, cursor) in one `BEGIN IMMEDIATE` transaction and changing nothing when it moved.
 
 #### Scenario: Fenced cursor (h2: TestH2_AC_7_FencedBrokerCursor, TestH2_AC_6_OpenCapacityAndPartialIndex)
 - **WHEN** a cursor advance or observation races a newer write
 - **THEN** the stale write changes nothing
 
 ### Requirement: History regression fails closed (INV-21)
-A broker history regression the adapter detects SHALL raise one `broker_contract` alert with the host id as subject and stop the adapter until Faro restarts: it SHALL cancel every request already sent, send none carrying a session secret, and settle, release, replace, hand off or import nothing more and open no session, so every run keeps its state and waits (FR-41); `history_gen` and `broker_generation` stay 0.
+A broker history regression the adapter detects SHALL raise one `broker_contract` alert with the host id as subject and stop the adapter until Faro restarts: it SHALL cancel every request already sent, send none carrying a session secret, and settle, release, replace, hand off or import nothing more and open no session, so every run keeps its state and waits (FR-41).
 
 #### Scenario: R-9 fail closed (step7: TestHistoryRegressionFailsClosed)
 - **WHEN** a regression is detected with a holding, a waiting and an unanswered run, and a grant answers afterwards

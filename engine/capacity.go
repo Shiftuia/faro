@@ -67,7 +67,6 @@ func loadCapacityRun(ctx context.Context, q *store.Queries, runID contract.UUID)
 			TaskSeq:       contract.Seq(row.TaskSeq),
 			State:         contract.StageRunState(row.State),
 			Capacity:      observation,
-			Generation:    int(row.BrokerGeneration.Int64),
 			Pending:       row.BrokerPending == 1,
 			StopRequested: row.StopRequested,
 			Quiesced:      row.Quiesced,

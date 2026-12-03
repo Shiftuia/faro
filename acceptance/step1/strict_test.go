@@ -145,7 +145,6 @@ func TestMemberNamesAreCaseSensitive(t *testing.T) {
 var enumLeaves = []struct{ file, ptr string }{
 	{"api.error-conflict.json", "/code"},
 	{"api.health.json", "/status"},
-	{"api.health.json", "/runners/0/cli"},
 	{"api.health.json", "/broker/health"},
 	{"api.intake-response.json", "/state"},
 	{"api.queue-retry-backoff.json", "/stage_runs/0/kind"},
@@ -160,11 +159,8 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"command.start-job.json", "/payload/job/kind"},
 	{"command.start-job.json", "/payload/job/resource_profile"},
 	{"command.start-job.json", "/payload/job/repos/0/kind"},
-	{"command.start-job.json", "/payload/job/spec/agent/output_contract"},
 	{"command.start-job.json", "/payload/job/spec/agent/output_mode"},
 	{"command.start-job.json", "/payload/job/spec/agent/permissions/0"},
-	{"command.start-job.json", "/payload/job/spec/agent/route/cli"},
-	{"command.start-job.json", "/payload/job/spec/agent/route/effort"},
 	{"command.start-job.json", "/payload/job/spec/agent/route/source"},
 	{"command.start-job.json", "/payload/job/spec/agent/session/mode"},
 	{"command.start-job.json", "/payload/job/spec/type"},
@@ -174,19 +170,15 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"config.example.json", "/clients/0/may/0"},
 	{"config.example.json", "/observability/log_level"},
 	{"config.example.json", "/roles/research/permission_ceiling/0"},
-	{"config.example.json", "/routing/table/0/candidates/0/effort"},
 	{"delivery.vault.json", "/status"},
 	{"event.command-finished-gc.json", "/causation_kind"},
 	{"event.command-finished-gc.json", "/payload/kind"},
 	{"event.command-finished-gc.json", "/payload/result/kind"},
 	{"event.event-rejected-unknown-kind.json", "/payload/reason_code"},
 	{"event.broker-event-imported.json", "/payload/event/severity"},
-	{"event.stage-run-created-retry.json", "/payload/inputs/previous_failure"},
 	{"event.stage-run-created-retry.json", "/payload/kind"},
-	{"event.stage-run-ended-failed-limit.json", "/payload/failure/class"},
 	{"event.stage-run-ended-failed-limit.json", "/payload/invocations/0/kind"},
 	{"event.stage-run-ended-failed-limit.json", "/payload/state"},
-	{"event.stage-run-ended-succeeded.json", "/payload/result/routing_key"},
 	{"event.stage-run-capacity-observed.json", "/payload/capacity/reason"},
 	{"event.stage-run-capacity-observed.json", "/payload/capacity/status"},
 	{"event.switch-set-expired.json", "/payload/cause"},
@@ -194,7 +186,6 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"event.task-state-changed.json", "/kind"},
 	{"event.task-state-changed.json", "/payload/cause"},
 	{"event.task-state-changed.json", "/payload/from"},
-	{"event.task-state-changed.json", "/payload/outcome/code"},
 	{"event.task-state-changed.json", "/payload/to"},
 	{"event.task-submitted.json", "/actor/kind"},
 	{"event.task-submitted.json", "/payload/spec/priority_class"},
@@ -202,23 +193,57 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"gate.decision.json", "/kind"},
 	{"gate.decision.json", "/options/0/effect"},
 	{"gate.decision.json", "/state"},
-	{"gate.failure.json", "/context/failure_class"},
 	{"gate.failure.json", "/options/1/id"},
 	{"stage-run.research.json", "/capacity/reason"},
 	{"stage-run.research.json", "/capacity/status"},
-	{"job.deliver-vault.json", "/spec/deliver/result/routing_key"},
-	{"job.deliver-vault.json", "/spec/deliver/result/schema"},
 	{"job.deliver-vault.json", "/workspace_kind"},
 	{"result.research.done.json", "/findings/0/confidence"},
 	{"result.research.done.json", "/sources/0/kind"},
 	{"result.research.done.json", "/status"},
-	{"run-manifest.research.json", "/stage_run/result_schema"},
 	{"run-manifest.research.json", "/stage_run/state"},
 	{"stage-run.research.json", "/invocations/0/kind"},
 	{"stage-run.research.json", "/route/source"},
-	{"stage-run.research.json", "/routing_key"},
 	{"stage-run.waiting-retry.json", "/state"},
 	{"task-spec.research.json", "/repos/0/kind"},
+}
+
+// openLeaves are members whose vocabulary is open (x-faro-ref): a key the reference data registers, so
+// decoding takes any key and the store, config load or intake refuses an unregistered one.
+var openLeaves = []struct{ file, ptr string }{
+	{"api.health.json", "/runners/0/cli"},
+	{"command.start-job.json", "/payload/job/spec/agent/output_contract"},
+	{"command.start-job.json", "/payload/job/spec/agent/route/cli"},
+	{"command.start-job.json", "/payload/job/spec/agent/route/effort"},
+	{"config.example.json", "/routing/table/0/candidates/0/effort"},
+	{"event.stage-run-created-retry.json", "/payload/inputs/previous_failure"},
+	{"event.stage-run-ended-failed-limit.json", "/payload/failure/class"},
+	{"event.stage-run-ended-succeeded.json", "/payload/result/routing_key"},
+	{"event.task-state-changed.json", "/payload/outcome/code"},
+	{"gate.failure.json", "/context/failure_class"},
+	{"job.deliver-vault.json", "/spec/deliver/result/routing_key"},
+	{"job.deliver-vault.json", "/spec/deliver/result/schema"},
+	{"run-manifest.research.json", "/stage_run/result_schema"},
+	{"stage-run.research.json", "/routing_key"},
+}
+
+// TestOpenVocabulariesDecodeAsKeys: an open member decodes with a value no build knows, and still refuses one
+// longer than a key.
+// INV-3
+func TestOpenVocabulariesDecodeAsKeys(t *testing.T) {
+	for _, row := range openLeaves {
+		t.Run(row.file+"#"+row.ptr, func(t *testing.T) {
+			ex := exampleNamed(t, row.file)
+			for value, accepted := range map[string]bool{"zz_not_registered": true, strings.Repeat("k", 65): false} {
+				doc := deepCopy(ex.instance)
+				if _, err := setPointer(doc, row.ptr, value); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := decoderFor(t, ex.schema)(mustMarshal(t, doc)); (err == nil) != accepted {
+					t.Errorf("value of %d bytes: decode error %v, want accepted %t", len(value), err, accepted)
+				}
+			}
+		})
+	}
 }
 
 // TestUnknownEnumValuesRejected replaces enum values with one outside the enum.

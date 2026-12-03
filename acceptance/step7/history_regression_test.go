@@ -31,9 +31,9 @@ func TestHistoryRegressionFailsClosed(t *testing.T) {
 				must(t, os.WriteFile(string(b.cfg.Hostres.SessionsFile), []byte(encode(t, saved)), 0600))
 
 				holding, queued, intent := b.prepare("holding"), b.prepare("queued"), b.prepare("intent")
-				b.seedView(holding, 50, "granted", 0, 7)
+				b.seedView(holding, 50, "granted", 7)
 				b.reportStarted(t, holding)
-				b.seedView(queued, 51, "queued", 0, 4)
+				b.seedView(queued, 51, "queued", 4)
 				exec(t, b.peer, `UPDATE stage_runs SET broker_ref=json_set(broker_ref,'$.session_id',?,'$.view.session_id',?) WHERE id=?`,
 					retired, retired, *queued.StageRunID)
 				exec(t, b.peer, "UPDATE broker_cursor SET seq=21 WHERE host_id=?", host)
@@ -55,7 +55,7 @@ func TestHistoryRegressionFailsClosed(t *testing.T) {
 					frame := info(22)
 					frame["instance_id"] = nextInstance
 					stream.stream(t, frame)
-					b.waitFor("new instance cursor", func() bool { return b.cursor() == "0/22" })
+					b.waitFor("new instance cursor", func() bool { return b.cursor() == "22" })
 					poll.json(t, http.StatusOK, "lease", b.view(holding, 50, old, "granted", 2))
 				case "recorded-lease-missing":
 					poll.unknown(t)
@@ -82,8 +82,7 @@ func TestHistoryRegressionFailsClosed(t *testing.T) {
 				b.stopped(opens)
 
 				equal(t, b.cursor(), cursor)
-				equal(t, b.historyGen(), 0)
-				equal(t, value[int](t, b.peer, "SELECT count(*) FROM alerts WHERE kind IN ('broker_contract','broker_history_reset')"), 1)
+				equal(t, value[int](t, b.peer, "SELECT count(*) FROM alerts WHERE kind='broker_contract'"), 1)
 				equal(t, b.lostRuns(), 0)
 				equal(t, b.state(holding), "running/-")
 				equal(t, b.projection(holding), "held/7")
@@ -115,7 +114,7 @@ func TestHistoryRegressionCancelsInFlightRequests(t *testing.T) {
 		must(t, os.WriteFile(string(b.cfg.Hostres.SessionsFile), []byte(encode(t, saved)), 0600))
 
 		releasing, looking, starting := b.prepare("releasing"), b.prepare("looking"), b.prepare("starting")
-		b.seedView(releasing, 51, "granted", 0, 7)
+		b.seedView(releasing, 51, "granted", 7)
 		b.intent(looking, retired)
 
 		b.start()
@@ -186,10 +185,6 @@ func (b *lab) stopped(opens int) {
 	equal(t, b.opens, opens)
 	equal(t, b.count(submit), submits)
 	equal(t, b.imports(), 0)
-}
-
-func (b *lab) historyGen() int {
-	return value[int](b.t, b.peer, "SELECT history_gen FROM broker_cursor WHERE host_id=?", host)
 }
 
 func (b *lab) lostRuns() int {

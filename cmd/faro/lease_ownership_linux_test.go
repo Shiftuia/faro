@@ -22,7 +22,6 @@ func TestLeaseEventResolvesRunWhoseStoredJobNoLongerDecodes(t *testing.T) {
 	round2Must(t, err)
 	t.Cleanup(func() { round2Must(t, db.Close()) })
 
-	const gen = 1
 	lease := contract.UUID("0193a5d0-0001-7000-8000-0000000000aa")
 	var run contract.UUID
 	var command string
@@ -31,8 +30,8 @@ func TestLeaseEventResolvesRunWhoseStoredJobNoLongerDecodes(t *testing.T) {
 	ref := round2JSON(t, map[string]any{"lease_id": lease, "session_id": testHostresSession, "request_id": command})
 	round2Must(t, store.WriteTx(ctx, db, func(tx store.DBTX) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE stage_runs SET broker_ref = ?, broker_status = 'ended',
-			broker_reason = 'released', broker_generation = ?, broker_version = 1, broker_settled = 1 WHERE id = ?`,
-			string(ref), gen, run); err != nil {
+			broker_reason = 'released', broker_version = 1, broker_settled = 1 WHERE id = ?`,
+			string(ref), run); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE outbox SET payload_json = json_set(
@@ -45,7 +44,7 @@ func TestLeaseEventResolvesRunWhoseStoredJobNoLongerDecodes(t *testing.T) {
 	if _, err := writer.BrokerRun(ctx, run); err == nil {
 		t.Fatal("the stored start_job with account_home still decodes, so this run proves nothing")
 	}
-	got, found, err := hostres.StateFor(writer).HostresRunRetained(ctx, gen, lease)
+	got, found, err := hostres.StateFor(writer).HostresRunRetained(ctx, lease)
 	round2Must(t, err)
 	if !found || got.StageRunID != run || got.LeaseID != lease || got.SessionID != testHostresSession || got.RequestID != command {
 		t.Errorf("lease %s resolved to (found=%t run=%s lease=%s session=%s request=%s), want run %s",

@@ -554,7 +554,106 @@
     }
   ],
   "$defs": {
+    "vocabulary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_kinds",
+        "alert_kinds",
+        "stage_kinds",
+        "failure_classes",
+        "clis",
+        "efforts",
+        "outcome_codes",
+        "result_schemas"
+      ],
+      "properties": {
+        "event_kinds": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/key"
+          },
+          "description": "Event kinds of this build."
+        },
+        "alert_kinds": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/key"
+          },
+          "description": "Alert kinds of this build."
+        },
+        "stage_kinds": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/key"
+          },
+          "description": "Stage kinds of this build."
+        },
+        "failure_classes": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/key"
+          },
+          "description": "Failure classes of this build."
+        },
+        "clis": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/key"
+          },
+          "description": "CLIs of the configured accounts."
+        },
+        "efforts": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/key"
+          },
+          "description": "Efforts of this build."
+        },
+        "outcome_codes": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/key"
+          },
+          "description": "Terminal outcomes: cancelled and every loaded declaration's terminal_outcomes."
+        },
+        "result_schemas": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/registered_result_schema"
+          },
+          "description": "Result schemas registered with their bytes' digest and routing keys."
+        }
+      },
+      "description": "Open vocabularies by domain, each value a reference row (a ref_* table, result_schemas, result_routing_keys). Rows are inserted, never updated or deleted."
+    },
+    "registered_result_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "sha256",
+        "routing_keys"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.v1.json#/$defs/output_contract"
+        },
+        "sha256": {
+          "$ref": "common.v1.json#/$defs/sha256",
+          "description": "SHA-256 of the schema's canonical JSON (JCS) bytes; a registered id with other bytes refuses startup."
+        },
+        "routing_keys": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/stage_outcome"
+          },
+          "description": "The schema's status enum."
+        }
+      }
+    },
     "kind": {
+      "x-faro-ref": "ref_event_kinds",
       "enum": [
         "task.submitted",
         "task.cancelled",
@@ -1455,7 +1554,8 @@
           "config",
           "faro_revision",
           "agent_skills_commit",
-          "work_types"
+          "work_types",
+          "vocabulary"
         ],
         "properties": {
           "config_sha256": {
@@ -1477,6 +1577,10 @@
               "$ref": "common.v1.json#/$defs/work_type_ref"
             },
             "description": "The declarations loaded (their bodies go to work_types rows)."
+          },
+          "vocabulary": {
+            "$ref": "#/$defs/vocabulary",
+            "description": "The reference values this event registered, each now a row whose added_seq is this event's seq; empty lists when it registered none."
           }
         }
       },

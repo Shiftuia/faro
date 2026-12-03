@@ -44,13 +44,25 @@ func (e *Engine) ApplyConfig(ctx context.Context, revision contract.GitSHA, type
 	}
 	return e.commit(ctx, func(w *writer) error {
 		same, err := w.sameConfigApplied(ctx, payload)
-		if err != nil || same {
+		if err != nil {
 			return err
 		}
+		vocab, err := w.diffVocabulary(ctx, types)
+		if err != nil {
+			return err
+		}
+		if same && !vocab.changed() {
+			return nil
+		}
+		payload.Vocabulary = vocab.payload()
 		ev := contract.EventRecord{
 			ID: w.e.newID(), Ts: w.e.timestamp(), Kind: contract.EventKindConfigApplied, Actor: systemActor,
 		}
-		if _, err := w.insertEvent(ctx, ev, payload); err != nil {
+		seq, err := w.insertEvent(ctx, ev, payload)
+		if err != nil {
+			return err
+		}
+		if err := w.registerVocabulary(ctx, vocab, seq); err != nil {
 			return err
 		}
 		for _, t := range types {

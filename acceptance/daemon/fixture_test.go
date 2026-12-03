@@ -193,6 +193,7 @@ func (f *fixture) seedDB(t *testing.T) (*sql.DB, contract.Config) {
 	db := f.openDB(t, "rwc")
 	execSQL(t, db, "PRAGMA journal_mode=WAL")
 	must(t, store.MigrateUp(t.Context(), db))
+	shipped.SeedVocabulary(t, db)
 	decls, err := worktype.Load(map[string][]byte{"research.json": f.declaration})
 	must(t, err)
 	decl := decls[0]
@@ -215,10 +216,13 @@ const (
 
 func seedInterrupted(t *testing.T, db *sql.DB) {
 	t.Helper()
-	// A future-dated command cannot be reclaimed by ordinary dispatch after startup.
+	// A future-dated command cannot be reclaimed by ordinary dispatch after startup; only a notification may
+	// carry not_before.
+	payload := `{"notification_id":"0193a1b2-0000-7000-8000-000000000003","target":"faro-gates",` +
+		`"template":"gate_opened","about_event_id":"` + appliedEvent + `"}`
 	execSQL(t, db, `INSERT INTO outbox(id,kind,state,attempts,caused_by_event,payload_json,created_at,not_before,dispatched_at)
-		VALUES(?,'run_maintenance','dispatched',3,?,'{"kind":"backup","trigger":"operator"}',?,?,?)`,
-		interruptedCommand, appliedEvent, fixtureTime, "2099-01-01T00:00:00.000000000Z", fixtureTime)
+		VALUES(?,'send_notification','dispatched',3,?,?,?,?,?)`,
+		interruptedCommand, appliedEvent, payload, fixtureTime, "2099-01-01T00:00:00.000000000Z", fixtureTime)
 }
 
 func seedTask(t *testing.T, db *sql.DB, cfg contract.Config, pin string) contract.UUID {

@@ -343,8 +343,7 @@ func finishMaintenance(
 		return Output{}, errors.New("ops: unknown maintenance kind " + string(matched.Kind))
 	}
 	switch matched.Trigger {
-	case contract.CommandPayloadRunMaintenanceTriggerOperator, contract.CommandPayloadRunMaintenanceTriggerPreMigration,
-		contract.CommandPayloadRunMaintenanceTriggerSchedule:
+	case contract.CommandPayloadRunMaintenanceTriggerOperator:
 	default:
 		return Output{}, errors.New("ops: unknown maintenance trigger " + string(matched.Trigger))
 	}

@@ -8,7 +8,7 @@ import (
 	"github.com/Shiftuia/faro/contract/decode"
 )
 
-const scheduleGC = `{"kind":"gc","trigger":"schedule"}`
+const operatorGC = `{"kind":"gc","trigger":"operator"}`
 
 // INV-8
 func TestH2_AC_2_ExactCostUSDStorage(t *testing.T) {
@@ -105,7 +105,7 @@ func TestH2_AC_4_PendingOnlyDispatchAndStartupRequeue(t *testing.T) {
 	equal(t, "remaining live commands", oneRow(t, readRows(t, db, "SELECT count(*) AS n FROM outbox WHERE state = 'dispatched'"))["n"], int64(0))
 }
 
-func TestH2_AC_5_MaintenanceCadenceAndDeferredCommands(t *testing.T) {
+func TestH2_AC_5_DeferredCommands(t *testing.T) {
 	t.Run("not_before on the wire", func(t *testing.T) {
 		desc, _ := field(schema(t, "command"), "properties", "not_before", "description").(string)
 		if strings.Contains(desc, "run_maintenance only") {
@@ -123,19 +123,14 @@ func TestH2_AC_5_MaintenanceCadenceAndDeferredCommands(t *testing.T) {
 			}
 		}
 	})
-	t.Run("partial uniqueness and query", func(t *testing.T) {
+	// With no in-engine scheduler, only a notification's backoff defers a command.
+	t.Run("only a notification is deferred", func(t *testing.T) {
 		db := database(t)
 		eventRow(t, db, 1, "config.applied", at, "{}")
-		// Rows an older binary scheduled stay valid in the epoch-1 schema.
-		schedule := commandRow(t, db, 3, "run_maintenance", "pending", nil, 0, nextNS, scheduleGC)
-		commandRow(t, db, 4, "run_maintenance", "dispatched", nil, 1, nextNS, `{"kind":"backup","trigger":"schedule"}`)
-		commandRow(t, db, 5, "run_maintenance", "pending", nil, 0, nil, `{"kind":"gc","trigger":"operator"}`)
-		commandRow(t, db, 6, "run_maintenance", "pending", nil, 0, nil, `{"kind":"backup","trigger":"pre_migration"}`)
-		expectConstraint(t, db, uniqueConstraint, insertCommand, uuid(7), "run_maintenance", nil, uuid(1), scheduleGC, "dispatched", 1, at, nextNS)
-		execSQL(t, db, "UPDATE outbox SET state = 'done', done_at = ? WHERE id = ?", nextNS, schedule)
-		commandRow(t, db, 8, "run_maintenance", "pending", nil, 0, nextNS, scheduleGC)
-		commandRow(t, db, 9, "send_notification", "pending", nil, 0, nextNS, "{}")
-		expectConstraint(t, db, checkConstraint, insertCommand, uuid(10), "start_job", nil, uuid(1), "{}", "pending", 0, at, nextNS)
+		commandRow(t, db, 3, "run_maintenance", "pending", nil, 0, nil, operatorGC)
+		commandRow(t, db, 4, "send_notification", "pending", nil, 0, nextNS, "{}")
+		expectConstraint(t, db, checkConstraint, insertCommand, uuid(5), "run_maintenance", nil, uuid(1), operatorGC, "pending", 0, at, nextNS)
+		expectConstraint(t, db, checkConstraint, insertCommand, uuid(6), "start_job", nil, uuid(1), "{}", "pending", 0, at, nextNS)
 	})
 }
 
@@ -158,7 +153,7 @@ func TestH2_AC_6_OpenCapacityAndPartialIndex(t *testing.T) {
 		}
 		run := runRow(t, db, 10+i, task, runState, endedAt)
 		ref := string(jsonBytes(t, map[string]any{"ticket": i}))
-		execSQL(t, db, "UPDATE stage_runs SET broker_ref=?,broker_status=?,broker_settled=?,broker_generation=0,broker_version=1 WHERE id=?",
+		execSQL(t, db, "UPDATE stage_runs SET broker_ref=?,broker_status=?,broker_settled=?,broker_version=1 WHERE id=?",
 			ref, tc.status, tc.settled, run)
 		if tc.open {
 			open = append(open, run)
@@ -189,16 +184,14 @@ func TestH2_AC_7_FencedBrokerCursor(t *testing.T) {
 	}
 	advance, mode := namedSQL(t, "queue", "AdvanceBrokerCursor")
 	equal(t, "AdvanceBrokerCursor sqlc mode", mode, ":execrows")
-	// No adapter resets a broker history, so every write is in generation 0.
-	advanceTo := func(gen int, instance string, seq int) int64 {
+	advanceTo := func(instance string, seq int) int64 {
 		return execSQL(t, db, advance, sql.Named("host_id", host), sql.Named("instance_id", instance),
-			sql.Named("seq", seq), sql.Named("history_gen", gen), sql.Named("now", nextNS), sql.Named("updated_at", nextNS))
+			sql.Named("seq", seq), sql.Named("now", nextNS), sql.Named("updated_at", nextNS))
 	}
-	equal(t, "fresh advance", advanceTo(0, current, 13), int64(1))
-	equal(t, "other generation advance", advanceTo(1, current, 14), int64(0))
-	equal(t, "mismatched instance advance", advanceTo(0, other, 14), int64(0))
-	equal(t, "equal seq advance", advanceTo(0, current, 13), int64(0))
-	equal(t, "lower seq advance", advanceTo(0, current, 12), int64(0))
-	row := oneRow(t, readRows(t, db, "SELECT instance_id, seq, history_gen FROM broker_cursor WHERE host_id = ?", host))
-	equal(t, "cursor after blocked advances", row, map[string]any{"instance_id": current, "seq": int64(13), "history_gen": int64(0)})
+	equal(t, "fresh advance", advanceTo(current, 13), int64(1))
+	equal(t, "mismatched instance advance", advanceTo(other, 14), int64(0))
+	equal(t, "equal seq advance", advanceTo(current, 13), int64(0))
+	equal(t, "lower seq advance", advanceTo(current, 12), int64(0))
+	row := oneRow(t, readRows(t, db, "SELECT instance_id, seq FROM broker_cursor WHERE host_id = ?", host))
+	equal(t, "cursor after blocked advances", row, map[string]any{"instance_id": current, "seq": int64(13)})
 }

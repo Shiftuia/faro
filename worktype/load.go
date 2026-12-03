@@ -13,6 +13,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/core/graph"
+	"github.com/Shiftuia/faro/jcs"
 )
 
 // Declaration is one validated work-type declaration with its pinned reference and graph.
@@ -56,7 +57,7 @@ func Load(files map[string][]byte) ([]Declaration, error) {
 			seenAliases[a.Name] = fileName
 		}
 
-		canon, err := canonicalJSON(data)
+		canon, err := jcs.CanonicalJSON(data)
 		if err != nil {
 			return nil, errors.New("worktype: " + fileName + ": " + err.Error())
 		}

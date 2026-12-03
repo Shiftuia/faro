@@ -6,6 +6,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +24,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Shiftuia/faro/jcs"
 )
 
 const (
@@ -251,6 +255,18 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	vocabTables, err := collectVocabularyTables(schemas)
+	if err != nil {
+		return err
+	}
+	commonDefs, ok := schemas["common.v1.json"]["$defs"].(map[string]any)
+	if !ok {
+		return errors.New("common.v1.json: missing $defs")
+	}
+	resultSchemas, err := collectKnownResultSchemas(commonDefs)
+	if err != nil {
+		return err
+	}
 	if err := validateResearchConstraintTable(schemas); err != nil {
 		return err
 	}
@@ -268,6 +284,9 @@ func run() error {
 		return err
 	}
 	if err := writeResourceProfilesTable(profileSpecs, filepath.Join("contract", "resource_profiles_gen.go")); err != nil {
+		return err
+	}
+	if err := writeVocabularyTables(vocabTables, resultSchemas, filepath.Join("contract", "vocabulary_gen.go")); err != nil {
 		return err
 	}
 	return generatePayloadRegistry(payloadSpecs, payloadTypes, filepath.Join("contract", "decode", "registry_gen.go"))
@@ -727,6 +746,16 @@ func normalizeForCodegen(node any, mapLevel bool) {
 			delete(v, "type")
 			delete(v, "minimum")
 			delete(v, "maximum")
+		}
+		// An open vocabulary (x-faro-known, no enum) still gets a named Go type and
+		// a typed constant per known value, exactly as a closed enum would: stage
+		// the known values as its enum for go-jsonschema. Decoding stays open
+		// (the real schema file it validates against has no enum); only this
+		// staged copy, fed to the type generator, carries one.
+		if known, ok := v["x-faro-known"].([]any); ok && len(known) > 0 {
+			if _, hasEnum := v["enum"]; !hasEnum {
+				v["enum"] = append([]any{}, known...)
+			}
 		}
 		if _, hasType := v["type"]; !hasType {
 			if isStringEnum(v) {
@@ -1643,6 +1672,225 @@ func writeResourceProfilesTable(specs []resourceProfileSpec, dstPath string) err
 	buf.WriteString("\t}\n")
 	buf.WriteString("}\n")
 
+	formatted, err := format.Source(buf.Bytes())
+	if err != nil {
+		return fmt.Errorf("format %s: %w", dstPath, err)
+	}
+	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(dstPath, formatted, 0o644)
+}
+
+// vocabularyTable is the x-faro-ref table a known reference column names; its
+// values are the def's enum, its x-faro-known, or both, deduplicated.
+type vocabularyTable struct {
+	table  string
+	goType string
+	values []string
+}
+
+// knownVocabularyTypes names the Go type contractgen (via go-jsonschema) gives
+// each x-faro-ref def whose values are this build's own, not a dynamic
+// source (ref_clis: the configured accounts; ref_outcome_codes: cancelled
+// plus each loaded declaration's terminal_outcomes).
+var knownVocabularyTypes = map[string]string{
+	"ref_event_kinds":     "EventKind",
+	"ref_alert_kinds":     "AlertKind",
+	"ref_stage_kinds":     "StageKind",
+	"ref_failure_classes": "FailureClass",
+	"ref_efforts":         "Effort",
+}
+
+// collectVocabularyTables reads every x-faro-ref def of common.v1.json and
+// event.v1.json whose table is in knownVocabularyTypes, plus output_contract's
+// x-faro-known result schema ids.
+func collectVocabularyTables(schemas map[string]map[string]any) ([]vocabularyTable, error) {
+	var out []vocabularyTable
+	seen := map[string]bool{}
+	scan := func(file, name string, def map[string]any) error {
+		ref, _ := def["x-faro-ref"].(string)
+		if ref == "" {
+			return nil
+		}
+		goType, known := knownVocabularyTypes[ref]
+		if !known {
+			return nil
+		}
+		if seen[ref] {
+			return fmt.Errorf("%s: $defs/%s: table %s named by more than one def", file, name, ref)
+		}
+		seen[ref] = true
+		var values []string
+		if enum, ok := def["enum"].([]any); ok {
+			for _, v := range enum {
+				if s, ok := v.(string); ok {
+					values = append(values, s)
+				}
+			}
+		}
+		if known, ok := def["x-faro-known"].([]any); ok {
+			for _, v := range known {
+				if s, ok := v.(string); ok {
+					values = append(values, s)
+				}
+			}
+		}
+		if len(values) == 0 {
+			return fmt.Errorf("%s: $defs/%s: x-faro-ref %s has no values", file, name, ref)
+		}
+		slices.Sort(values)
+		out = append(out, vocabularyTable{table: ref, goType: goType, values: slices.Compact(values)})
+		return nil
+	}
+	commonDefs, ok := schemas["common.v1.json"]["$defs"].(map[string]any)
+	if !ok {
+		return nil, errors.New("common.v1.json: missing $defs")
+	}
+	for _, name := range slices.Sorted(maps.Keys(commonDefs)) {
+		def, ok := commonDefs[name].(map[string]any)
+		if !ok {
+			continue
+		}
+		if err := scan("common.v1.json", name, def); err != nil {
+			return nil, err
+		}
+	}
+	eventDefs, ok := schemas["event.v1.json"]["$defs"].(map[string]any)
+	if !ok {
+		return nil, errors.New("event.v1.json: missing $defs")
+	}
+	kindDef, ok := eventDefs["kind"].(map[string]any)
+	if !ok {
+		return nil, errors.New("event.v1.json: missing $defs/kind")
+	}
+	if err := scan("event.v1.json", "kind", kindDef); err != nil {
+		return nil, err
+	}
+	if len(out) != len(knownVocabularyTypes) {
+		return nil, fmt.Errorf("found %d of %d known vocabulary tables", len(out), len(knownVocabularyTypes))
+	}
+	slices.SortFunc(out, func(a, b vocabularyTable) int { return strings.Compare(a.table, b.table) })
+	return out, nil
+}
+
+// knownResultSchema is one output_contract id this build knows, with what
+// the reference data registers for it precomputed so engine (which must not
+// import worktype or contracts) needs none of this at runtime.
+type knownResultSchema struct {
+	id          string
+	sha256      string
+	json        string
+	routingKeys []string
+}
+
+// collectKnownResultSchemas reads common.v1.json#/$defs/output_contract's
+// x-faro-known result schema ids, and for each the SHA-256 of its own
+// schema file's canonical JSON (JCS) bytes and its status enum (the
+// registered routing keys).
+func collectKnownResultSchemas(commonDefs map[string]any) ([]knownResultSchema, error) {
+	outputContract, ok := commonDefs["output_contract"].(map[string]any)
+	if !ok {
+		return nil, errors.New("common.v1.json: missing $defs/output_contract")
+	}
+	var ids []string
+	known, _ := outputContract["x-faro-known"].([]any)
+	for _, v := range known {
+		if s, ok := v.(string); ok {
+			ids = append(ids, s)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, errors.New("common.v1.json: $defs/output_contract has no x-faro-known result schema ids")
+	}
+	slices.Sort(ids)
+	out := make([]knownResultSchema, 0, len(ids))
+	for _, id := range ids {
+		name, ok := strings.CutPrefix(id, "faro/")
+		if !ok {
+			return nil, fmt.Errorf("result schema id %q has no faro/ prefix", id)
+		}
+		raw, err := os.ReadFile(filepath.Join("contracts", name+".json"))
+		if err != nil {
+			return nil, err
+		}
+		canonical, err := jcs.CanonicalJSON(raw)
+		if err != nil {
+			return nil, fmt.Errorf("canonicalize result schema %s: %w", id, err)
+		}
+		sum := sha256.Sum256(canonical)
+		keys, err := resultSchemaRoutingKeys(raw)
+		if err != nil {
+			return nil, fmt.Errorf("result schema %s: %w", id, err)
+		}
+		out = append(out, knownResultSchema{id: id, sha256: hex.EncodeToString(sum[:]), json: string(raw), routingKeys: keys})
+	}
+	return out, nil
+}
+
+// resultSchemaRoutingKeys reads a result schema's status enum, following one
+// local $ref, as its registered routing keys.
+func resultSchemaRoutingKeys(raw []byte) ([]string, error) {
+	type enum struct {
+		Ref  string   `json:"$ref"`
+		Enum []string `json:"enum"`
+	}
+	var doc struct {
+		Properties struct{ Status enum } `json:"properties"`
+		Defs       map[string]enum       `json:"$defs"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	keys := doc.Properties.Status.Enum
+	if local, ok := strings.CutPrefix(doc.Properties.Status.Ref, "#/$defs/"); ok {
+		keys = doc.Defs[local].Enum
+	}
+	if len(keys) == 0 {
+		return nil, errors.New("no status enum")
+	}
+	return keys, nil
+}
+
+// writeVocabularyTables emits one Known<Type>s slice per vocabularyTable, each
+// a literal conversion of its values so the generated file does not depend
+// on the enum constant names go-jsonschema happens to choose, plus
+// KnownResultSchemas with each schema's precomputed digest and routing keys.
+func writeVocabularyTables(tables []vocabularyTable, schemas []knownResultSchema, dstPath string) error {
+	var buf bytes.Buffer
+	buf.WriteString("// Code generated by internal/contractgen from common.v1.json and event.v1.json (x-faro-ref, x-faro-known); DO NOT EDIT.\n\n")
+	buf.WriteString("package contract\n\n")
+	for _, t := range tables {
+		fmt.Fprintf(&buf, "// Known%sValues is every %s this build knows (%s): the reference data engine.ApplyConfig registers.\n",
+			t.goType, t.goType, t.table)
+		fmt.Fprintf(&buf, "var Known%sValues = []%s{\n", t.goType, t.goType)
+		for _, v := range t.values {
+			fmt.Fprintf(&buf, "\t%s(%q),\n", t.goType, v)
+		}
+		buf.WriteString("}\n\n")
+	}
+	buf.WriteString("// KnownResultSchema is one output_contract id this build knows, with what the\n")
+	buf.WriteString("// reference data registers for it (result_schemas, result_routing_keys).\n")
+	buf.WriteString("type KnownResultSchema struct {\n")
+	buf.WriteString("\tID          OutputContract\n")
+	buf.WriteString("\tSHA256      SHA256\n")
+	buf.WriteString("\tJSON        string\n")
+	buf.WriteString("\tRoutingKeys []StageOutcome\n")
+	buf.WriteString("}\n\n")
+	buf.WriteString("// KnownResultSchemas is every result schema this build knows (result_schemas): the\n")
+	buf.WriteString("// reference data engine.ApplyConfig registers.\n")
+	buf.WriteString("var KnownResultSchemas = []KnownResultSchema{\n")
+	for _, s := range schemas {
+		fmt.Fprintf(&buf, "\t{ID: %q, SHA256: %q, JSON: %q, RoutingKeys: []StageOutcome{", s.id, s.sha256, s.json)
+		for i, k := range s.routingKeys {
+			if i > 0 {
+				buf.WriteString(", ")
+			}
+			fmt.Fprintf(&buf, "%q", k)
+		}
+		buf.WriteString("}},\n")
+	}
+	buf.WriteString("}\n")
 	formatted, err := format.Source(buf.Bytes())
 	if err != nil {
 		return fmt.Errorf("format %s: %w", dstPath, err)

@@ -42,27 +42,54 @@ Every schema `number` SHALL be an exact `contract.Decimal`, and `invocations.cos
 - **AND** X-17: DDL checks cannot see NUL or `NaN` in text; only the Go codecs write those columns
 
 ### Requirement: One writer per column group (NFR-3)
-The schema SHALL be relational with no key-value table, every enum column SHALL carry a `CHECK` equal to its contract enum, and each column group SHALL have exactly one writer.
+The schema SHALL be relational with no key-value table, every closed enum column SHALL carry a `CHECK` equal to its contract enum and every open vocabulary column a foreign key to the reference table its contract names (`x-faro-ref`), and each column group SHALL have exactly one writer.
 
 #### Scenario: Parity (h2: TestH2_AC_10_SchemaSQLParityAndStep3CarryOvers; step1: TestMigrationLoadsAndMatchesTheContract)
 - **WHEN** migration, queries and contract enums are compared
-- **THEN** every `-- enum:` marker matches; only `store` holds the generated handle
+- **THEN** every `-- enum:` marker matches its closed enum and every `-- ref:` marker its reference table; only `store` holds the generated handle
 
-### Requirement: Schema fingerprint (INV-23)
-Only a database whose `PRAGMA user_version` matches the fingerprint of the embedded migrations (names and bytes) SHALL start; a missing or different fingerprint or an inconsistent goose ledger SHALL be refused before any recovery write, so a schema change is a new forward migration.
+#### Scenario: Unregistered values (epoch2: TestReferenceKeysRefuseUnregisteredValues)
+- **WHEN** a row names an event kind, alert kind, stage kind, failure class, CLI, effort, outcome code, result schema or routing key no reference row holds, or the task state `escalated`
+- **THEN** the store refuses it
 
-#### Scenario: Refusals (step7: TestStartupChecksSchemaAtGooseVersionOne; daemon: TestServePreservesIncompatibleSQLiteFile)
-- **WHEN** a database from another build, an empty one or one at goose version 0 opens
-- **THEN** refused, the file untouched; migrated and stamped
-- **AND** startup classifies a non-empty database on a private copy first (TestKfix6PreflightRejectsChangingSidecar)
+### Requirement: Forward migrations (INV-23)
+Startup SHALL apply the build's pending migrations (`db/migrations/NNNN_<name>.sql`, forward only) in order, each in one transaction that stamps `user_version` with the applied prefix's fingerprint, after one restore-checked copy into `maintenance.backup_dir`; before any write it SHALL refuse a file without the epoch-2 mark (`application_id` "FARO"), naming the runbook, and one whose fingerprint is no prefix of the build's.
+
+#### Scenario: Fresh and migrated (epoch2: TestFreshDatabaseIsEpochTwo, TestAdditiveMigrationRunsOnceAfterABackup, TestInterruptedMigrationLeavesThePreviousSchema, TestPendingMigrationNeedsABackupDirectory)
+- **WHEN** an empty file starts; a test-only migration is pending; the next start; a migration fails after its first statement; no backup directory is given
+- **THEN** every migration and the mark, no copy; one copy of the old database, then the migration; nothing; the previous schema and fingerprint, and the next start resumes there; refused, untouched
+
+#### Scenario: Refusals (epoch2: TestUnknownFingerprintIsRefusedUntouched, TestPreEpochDatabaseIsRefusedNamingTheRunbook; daemon: TestServePreservesIncompatibleSQLiteFile, TestEmptySQLiteRequiresValidMigrationState, TestServeChecksStoreBeforeRequeue)
+- **WHEN** an applied migration was edited; a newer build migrated the file; an epoch-1, foreign or unstamped file opens
+- **THEN** refused, the file and its sidecars byte-identical; the epoch refusal carries the runbook itself (stop, move the database and run roots aside, start)
+- **AND** residual: a foreign file left mid-write (a hot journal or an uncheckpointed WAL) may be recovered by the check's read, now that no private copy is taken (single-user threat model)
+
+### Requirement: Reference data
+Open vocabularies (event, alert and stage kinds, failure classes, CLIs, efforts, outcome codes, result schema ids with their routing keys) SHALL be reference rows, inserted and never updated or deleted, registered in the `config.applied` transaction from the build, the configured accounts and the loaded declarations; a value new to the database SHALL record one `config.applied` listing it, and a known result schema id with other bytes SHALL refuse startup.
+
+#### Scenario: Registration (epoch2: TestFirstStartRegistersTheVocabulary, TestOnlyANewValueRecordsAConfigApplied, TestNewBuildVocabularyRecordsAConfigApplied)
+- **WHEN** a database starts for the first time; restarts unchanged; then a config names a new CLI, or the build knows a value the database lacks
+- **THEN** each value is a row stamped with that `config.applied` and listed in it; nothing is written; one `config.applied` lists only the new value
+
+#### Scenario: Pinned schema bytes (epoch2: TestResultSchemaWithOtherBytesRefusesStartup)
+- **WHEN** a registered result schema id has other bytes than the build's
+- **THEN** startup is refused naming the id, nothing written
 
 ### Requirement: Strict config (FR-75)
-Config with an unknown key, a type error, a duplicate identity or an invalid path, key or digest SHALL fail load and stop startup; `broker` and `gates.allowed_actors` are required, an adapter's settings exactly when selected; after the startup checks and before any claim one `config.applied` SHALL record config, skills commit and declarations.
+Config with an unknown key, a type error, a duplicate identity, an invalid path, key or digest, or an effort the build does not know SHALL fail load and stop startup; a CLI is a key the Runner registry admits at startup; `broker` and `gates.allowed_actors` are required, an adapter's settings exactly when selected; after the startup checks and before any claim one `config.applied` SHALL record config, skills commit and declarations.
 
 #### Scenario: Load (step5: TestTOMLConfig, TestConfigFailsClosed)
 - **WHEN** each kind of bad config loads; a valid one starts twice unchanged
 - **THEN** load fails naming the field; one `config.applied`, not repeated
 - **AND** X-42 residual: `timeouts.git_s` is not range-checked, so a huge value wraps
+
+#### Scenario: Unknown effort (step5: TestConfigRejectsAnUnknownEffortAtEverySite)
+- **WHEN** a role's default model, or any routing candidate, names an effort the build does not know
+- **THEN** load fails, before any admission could write it
+
+#### Scenario: Open CLI (step5: TestConfigLoadLeavesTheCLIToTheRunnerRegistry; faro: TestServeAdmitsExactlyTheRegistrysRunners)
+- **WHEN** every CLI of a valid config is renamed; an account names a CLI the registry has no runner for
+- **THEN** load succeeds; startup refuses it
 
 ### Requirement: Startup integrity checks
 Startup SHALL refuse, naming every conflict: another schema; a non-terminal task with an unconfigured role or repo or no `repos`; a queued task whose pinned declaration cannot resolve its role; an active execute run with a bad role or, unless waiting, no account; a route-pinned run on a missing or disabled account; a corrupt backoff retry.
@@ -72,11 +99,15 @@ Startup SHALL refuse, naming every conflict: another schema; a non-terminal task
 - **THEN** startup refuses before requeue or serving, naming all; delivery runs and unpinned retries are exempt from account rules
 
 ### Requirement: Internal inputs
-`Submit` SHALL take `stage_run.started`, `stage_run.unit_quiesced`, `stage_run.ended` and `command.finished`, checking strings for UTF-8 before the first marshal (a bad result body ends the run `invalid_output`, other bad text is `schema_invalid`); an unknown input kind SHALL append only `event.rejected`.
+`Submit` SHALL take `stage_run.started`, `stage_run.unit_quiesced`, `stage_run.ended` and `command.finished`, checking strings for UTF-8 before the first marshal (a bad result body ends the run `invalid_output`, other bad text is `schema_invalid`); an unknown input kind, or a report naming a failure class, result schema or routing key no reference row holds, SHALL append only `event.rejected`.
 
 #### Scenario: R-6 unknown input (step6: TestUnknownInput, TestSubmitValidatesOriginalResultText)
 - **WHEN** an unknown kind; invalid UTF-8 in a result; a maintenance success for another kind
 - **THEN** one `event.rejected {rejected_kind, schema_invalid}`, no outbox row; `invalid_output`, the text never stored; refused
+
+#### Scenario: Unregistered report values (step6: TestUnregisteredVocabularyIsRejectedAtSubmit)
+- **WHEN** a run's end report names an unregistered failure class or routing key
+- **THEN** one `event.rejected {stage_run.ended, schema_invalid}`; the run stays `running` and its command attempt open
 
 ### Requirement: Maintenance from the operator's timer (FR-82)
 Backup and GC SHALL run only from `faro maintenance backup|gc` on an operator's timer, waiting for its kind's one open command, exiting 1 on error; a backup SHALL pass a restore check (integrity, event count) and keep `backup_keep` copies; Faro SHALL queue no `run_maintenance`.

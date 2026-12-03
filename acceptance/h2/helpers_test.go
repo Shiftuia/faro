@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"modernc.org/sqlite"
 )
 
@@ -128,11 +129,7 @@ func namedSQL(t *testing.T, file, name string) (statement, mode string) {
 
 func migration(t *testing.T) string {
 	t.Helper()
-	up, _, ok := strings.Cut(string(repoFile(t, "db/migrations/0001_init.sql")), "-- +goose Down")
-	if !ok {
-		t.Fatal("missing goose Down marker")
-	}
-	return up
+	return string(repoFile(t, "db/migrations/0001_init.sql"))
 }
 
 func openDB(t *testing.T, path string) *sql.DB {
@@ -151,6 +148,7 @@ func database(t *testing.T) *sql.DB {
 	t.Helper()
 	db := openDB(t, ":memory:")
 	execSQL(t, db, migration(t))
+	shipped.SeedVocabulary(t, db)
 	return db
 }
 

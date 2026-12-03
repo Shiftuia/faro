@@ -239,12 +239,6 @@ func buildEdges(
 			}
 		}
 		if e.To.End != nil {
-			if !validOutcomeCode(*e.To.End) {
-				return nil, nil, nil, errors.New("graph: unknown outcome code " + string(*e.To.End))
-			}
-			if *e.To.End == contract.OutcomeCodeEscalated {
-				return nil, nil, nil, errors.New("graph: outcome " + string(*e.To.End) + " is not one a declaration may end with")
-			}
 			ends[*e.To.End] = true
 		}
 		edges[k] = cloneEdgeTo(e.To)
@@ -291,8 +285,8 @@ func checkTerminalOutcomes(declared []contract.OutcomeCode, ends map[contract.Ou
 	}
 	declSet := make(map[contract.OutcomeCode]bool, len(declared))
 	for _, o := range declared {
-		if !validOutcomeCode(o) {
-			return errors.New("graph: unknown terminal outcome " + string(o))
+		if !validKey(contract.Key(o)) {
+			return errors.New("graph: invalid terminal outcome " + string(o))
 		}
 		if declSet[o] {
 			return errors.New("graph: duplicate terminal outcome " + string(o))
@@ -387,15 +381,6 @@ func gateEdgeHasContext(kind contract.GateKind, out contract.OutputContract, on 
 		return out == contract.OutputContractFaroResultResearchV1 && on == contract.StageOutcomeBlocked
 	case contract.GateKindFailure:
 		return out == contract.OutputContractFaroDeliveryV1 && on == contract.StageOutcomeRejected
-	default:
-		return false
-	}
-}
-
-func validOutcomeCode(o contract.OutcomeCode) bool {
-	switch o {
-	case contract.OutcomeCodeDelivered, contract.OutcomeCodeCancelled, contract.OutcomeCodeEscalated:
-		return true
 	default:
 		return false
 	}

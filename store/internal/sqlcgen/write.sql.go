@@ -12,7 +12,7 @@ import (
 
 const brokerRun = `-- name: BrokerRun :one
 SELECT s.id, s.task_id, t.seq AS task_seq, s.state, s.started_at, s.broker_ref, s.broker_pending, s.broker_status, s.broker_reason,
-       s.broker_generation, s.broker_version, s.broker_settled, s.broker_waited_ms, s.broker_usage,
+       s.broker_version, s.broker_settled, s.broker_waited_ms, s.broker_usage,
        o.id AS start_command_id, o.attempts AS start_attempts, o.payload_json AS start_payload_json,
        EXISTS (SELECT 1 FROM outbox x WHERE x.stage_run_id = s.id AND x.kind = 'stop_job') AS stop_requested,
        EXISTS (SELECT 1 FROM events q WHERE q.stage_run_id = s.id AND q.kind = 'stage_run.unit_quiesced'
@@ -34,7 +34,6 @@ type BrokerRunRow struct {
 	BrokerPending    int64
 	BrokerStatus     sql.NullString
 	BrokerReason     sql.NullString
-	BrokerGeneration sql.NullInt64
 	BrokerVersion    sql.NullInt64
 	BrokerSettled    int64
 	BrokerWaitedMs   sql.NullInt64
@@ -61,7 +60,6 @@ func (q *Queries) BrokerRun(ctx context.Context, id string) (BrokerRunRow, error
 		&i.BrokerPending,
 		&i.BrokerStatus,
 		&i.BrokerReason,
-		&i.BrokerGeneration,
 		&i.BrokerVersion,
 		&i.BrokerSettled,
 		&i.BrokerWaitedMs,
@@ -539,13 +537,12 @@ func (q *Queries) InsertSwitch(ctx context.Context, arg InsertSwitchParams) erro
 const insertTask = `-- name: InsertTask :exec
 INSERT INTO tasks (id, seq, source_kind, source_id, idempotency_key, submit_sha256, spec_json, title, work_type_sha256,
                    priority_class, tier, role, primary_repo, state, current_stage, enqueued_at, enqueue_seq,
-                   created_at, updated_at, parent_task_id, rerun_of_task_id)
+                   created_at, updated_at, rerun_of_task_id)
 VALUES (?1, ?2, ?3, ?4, ?5,
         ?6, ?7, ?8, ?9,
         ?10, ?11, ?12, ?13, ?14,
         ?15, CAST(?16 AS TEXT), ?17,
-        CAST(?18 AS TEXT), CAST(?19 AS TEXT),
-        ?20, ?21)
+        CAST(?18 AS TEXT), CAST(?19 AS TEXT), ?20)
 `
 
 type InsertTaskParams struct {
@@ -568,7 +565,6 @@ type InsertTaskParams struct {
 	EnqueueSeq     int64
 	CreatedAt      string
 	UpdatedAt      string
-	ParentTaskID   sql.NullString
 	RerunOfTaskID  sql.NullString
 }
 
@@ -593,7 +589,6 @@ func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) error {
 		arg.EnqueueSeq,
 		arg.CreatedAt,
 		arg.UpdatedAt,
-		arg.ParentTaskID,
 		arg.RerunOfTaskID,
 	)
 	return err
@@ -721,15 +716,13 @@ const rebindBrokerInstance = `-- name: RebindBrokerInstance :execrows
 UPDATE broker_cursor
 SET instance_id = ?1
 WHERE host_id = ?2
-  AND history_gen = ?3
-  AND instance_id = ?4
-  AND seq = ?5
+  AND instance_id = ?3
+  AND seq = ?4
 `
 
 type RebindBrokerInstanceParams struct {
 	InstanceID         string
 	HostID             string
-	HistoryGen         int64
 	PreviousInstanceID string
 	PreviousSeq        int64
 }
@@ -740,7 +733,6 @@ func (q *Queries) RebindBrokerInstance(ctx context.Context, arg RebindBrokerInst
 	result, err := q.db.ExecContext(ctx, rebindBrokerInstance,
 		arg.InstanceID,
 		arg.HostID,
-		arg.HistoryGen,
 		arg.PreviousInstanceID,
 		arg.PreviousSeq,
 	)

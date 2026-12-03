@@ -46,12 +46,12 @@ func TestNativeEventKindStaysInOpaqueBrokerDetail(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			scenario(t, func(t *testing.T, b *lab) {
 				if tc.name == "warning-with-reservation" {
-					b.seedView(b.prepare("public-event"), 50, "granted", 0, 1)
+					b.seedView(b.prepare("public-event"), 50, "granted", 1)
 					tc.doc["lease_id"], tc.doc["session_id"] = id(50), old
 				}
 				b.start()
 				b.next(events).stream(t, tc.doc)
-				b.waitFor("public broker event", func() bool { return b.cursor() == "0/1" })
+				b.waitFor("public broker event", func() bool { return b.cursor() == "1" })
 				equal(t, b.imports(), 1)
 				equal(t, b.notifications(), 1)
 				kind := tc.doc["kind"].(string)

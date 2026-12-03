@@ -193,7 +193,7 @@ func applyCancelled(s State, in Input, _ contract.EventPayloadTaskCancelled, env
 		return reject(s, in, ids, contract.RejectReasonUnknownEntity, "task does not exist"), nil
 	}
 	switch s.Task.Record.State {
-	case contract.TaskStateDone, contract.TaskStateCancelled, contract.TaskStateEscalated:
+	case contract.TaskStateDone, contract.TaskStateCancelled:
 		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "task is already terminal"), nil
 	case contract.TaskStateQueued:
 		ev := cancelTask(&s, in, contract.StateCauseCancelled, nil, ids)

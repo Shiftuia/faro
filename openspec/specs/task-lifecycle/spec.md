@@ -6,7 +6,7 @@ The pure state machines of a task and its stage runs: transitions, cancellation,
 ## Requirements
 
 ### Requirement: Task and run states
-A task SHALL be `queued`, `running`, `blocked`, `done` or `cancelled` (nothing writes the stored enum's `escalated`), a stage run `waiting`, `starting`, `running`, `stopping`, `succeeded`, `failed` or `stopped`; a `running` task SHALL have exactly one non-terminal run, the last; waits SHALL be computed, never states, with no triage state or automatic reclaim.
+A task SHALL be `queued`, `running`, `blocked`, `done` or `cancelled`, a stage run `waiting`, `starting`, `running`, `stopping`, `succeeded`, `failed` or `stopped`; a `running` task SHALL have exactly one non-terminal run, the last; waits SHALL be computed, never states, with no triage state or automatic reclaim.
 
 #### Scenario: Property oracle (step3: TestRandomSequences, TestDeterminism)
 - **WHEN** seeded random input sequences run through `task.Apply`

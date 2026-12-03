@@ -45,9 +45,9 @@ func insightFixture(t *testing.T) *fixture {
 	f.seedRun(t, runSeed{n: 101, task: 10, attempt: 2, stage: "execute", state: "succeeded", runningS: 20,
 		ended: plus(2 * time.Hour), invs: costs("0.7")})
 	write(t, f.db, `UPDATE stage_runs SET broker_ref='{"reservation":"settled"}', broker_status='ended',
-		broker_reason='released', broker_generation=0, broker_version=2, broker_settled=1, broker_waited_ms=1500 WHERE id=?`, id(100))
+		broker_reason='released', broker_version=2, broker_settled=1, broker_waited_ms=1500 WHERE id=?`, id(100))
 	write(t, f.db, `UPDATE stage_runs SET broker_ref='{"reservation":"unsettled"}', broker_status='held',
-		broker_generation=0, broker_version=1, broker_settled=0, broker_waited_ms=500 WHERE id=?`, id(101))
+		broker_version=1, broker_settled=0, broker_waited_ms=500 WHERE id=?`, id(101))
 	f.seedRun(t, runSeed{n: 110, task: 11, attempt: 1, stage: "execute", state: "failed", failure: "limit", runningS: 30, ended: plus(3 * time.Hour)})
 	f.seedRun(t, runSeed{n: 111, task: 11, attempt: 1, stage: "deliver", state: "succeeded", runningS: 5, ended: plus(3 * time.Hour)})
 	f.seedRun(t, runSeed{n: 120, task: 12, attempt: 1, stage: "execute", state: "failed", failure: "transient", runningS: 999,

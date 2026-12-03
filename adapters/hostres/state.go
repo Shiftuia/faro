@@ -19,11 +19,10 @@ type State interface {
 	HostresRun(ctx context.Context, runID contract.UUID) (Run, error)
 	HostresRunByLease(ctx context.Context, leaseID contract.UUID) (Run, bool, error)
 	// HostresRunRetained resolves the run that recorded leaseID as its lease,
-	// among every reference retained in history generation gen, open or settled
-	// (ADR 0031): it finds a lease's own event regardless of whether the lease
-	// is still watched, independent of OpenHostresRuns and the session release
-	// scan.
-	HostresRunRetained(ctx context.Context, gen int, leaseID contract.UUID) (Run, bool, error)
+	// among every reference ever retained, open or settled (ADR 0031): it
+	// finds a lease's own event regardless of whether the lease is still
+	// watched, independent of OpenHostresRuns and the session release scan.
+	HostresRunRetained(ctx context.Context, leaseID contract.UUID) (Run, bool, error)
 	// OpenHostresRuns are the runs whose recorded lease is still watched.
 	OpenHostresRuns(ctx context.Context) ([]Run, error)
 
@@ -119,8 +118,8 @@ func (s journalState) HostresRunByLease(ctx context.Context, leaseID contract.UU
 	return Run{}, false, nil
 }
 
-func (s journalState) HostresRunRetained(ctx context.Context, gen int, leaseID contract.UUID) (Run, bool, error) {
-	retained, err := s.RetainedBrokerRuns(ctx, gen)
+func (s journalState) HostresRunRetained(ctx context.Context, leaseID contract.UUID) (Run, bool, error) {
+	retained, err := s.RetainedBrokerRuns(ctx)
 	if err != nil {
 		return Run{}, false, err
 	}
@@ -136,7 +135,7 @@ func (s journalState) HostresRunRetained(ctx context.Context, gen int, leaseID c
 		}
 		return Run{
 			StageRunID: raw.StageRunID, SessionID: kept.SessionID, RequestID: kept.RequestID,
-			LeaseID: kept.LeaseID, Lease: kept.View, LeaseGen: gen, ref: raw.Ref,
+			LeaseID: kept.LeaseID, Lease: kept.View, ref: raw.Ref,
 		}, true, nil
 	}
 	return Run{}, false, nil

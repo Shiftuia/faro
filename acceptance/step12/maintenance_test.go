@@ -77,10 +77,9 @@ func finishMaintenance(t *testing.T, e *engine.Engine, id string, result object)
 // run_maintenance with trigger operator, caused by the config.applied in force;
 // while it is open, pending or dispatched, a trigger of that kind returns it,
 // even two at once; once its command.finished closes it, the next trigger queues
-// a new one. A command an older binary scheduled is never returned.
+// a new one.
 func TestTriggerReusesTheOpenCommand(t *testing.T) {
 	f := setup(t)
-	f.maint(t, 80, "pending", 0) // gc, trigger schedule
 	e := f.engine(at(minute))
 	w, r := f.writes(e), f.reads(at(minute))
 
@@ -103,7 +102,6 @@ func TestTriggerReusesTheOpenCommand(t *testing.T) {
 	backup := numbers(t, bodies[0]).(object)["command_id"].(string)
 	want(t, numbers(t, bodies[1]).(object)["command_id"].(string), backup)
 	want(t, operatorCommands(t, f), strings.Join([]string{
-		id(80) + " gc schedule pending " + id(1),
 		gc + " gc operator pending " + id(1),
 		backup + " backup operator pending " + id(1),
 	}, "\n"))
@@ -121,7 +119,7 @@ func TestTriggerReusesTheOpenCommand(t *testing.T) {
 	want(t, encoded(t, done["finished"]), encoded(t, object{"command_id": gc, "kind": "run_maintenance", "ok": true,
 		"result": gcResult, "error": nil}))
 	next := requestMaintenance(t, w, "gc", http.StatusCreated)["command_id"].(string)
-	if next == gc || next == id(80) {
+	if next == gc {
 		t.Fatalf("a gc trigger after the last one finished returned %s, want a new command", next)
 	}
 	want(t, strings.Count(operatorCommands(t, f), " gc operator "), 2)

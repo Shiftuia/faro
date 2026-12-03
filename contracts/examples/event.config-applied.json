@@ -99,7 +99,19 @@
       },
       "faro_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "agent_skills_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "work_types": [{"name": "research", "version": 1, "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]
+      "work_types": [{"name": "research", "version": 1, "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}],
+      "vocabulary": {
+        "event_kinds": ["config.applied", "task.submitted"],
+        "alert_kinds": ["broker_contract"],
+        "stage_kinds": ["execute", "deliver"],
+        "failure_classes": ["limit", "transient"],
+        "clis": ["subscription"],
+        "efforts": ["high"],
+        "outcome_codes": ["cancelled", "delivered"],
+        "result_schemas": [
+          {"id": "faro/result.research.v1", "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "routing_keys": ["done", "blocked"]}
+        ]
+      }
     }
   }
 }

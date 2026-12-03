@@ -66,6 +66,7 @@ func newEngineFixture(t *testing.T) *engineFixture {
 	f := &engineFixture{db: pool(t, path), peer: pool(t, path), cfg: example[contract.Config](t, "config.example")}
 	exec(t, f.db, "PRAGMA journal_mode=WAL")
 	must(t, store.MigrateUp(t.Context(), f.db))
+	shipped.SeedVocabulary(t, f.db)
 	f.cfg.WorkTypesDir = contract.AbsPath(filepath.Join(t.TempDir(), "declarations"))
 	must(t, os.Mkdir(string(f.cfg.WorkTypesDir), 0o700))
 	files := shipped.WorkTypes(t)

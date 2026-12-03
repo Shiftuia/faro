@@ -42,7 +42,7 @@
           "type": "null"
         }
       ],
-      "description": "run_maintenance and send_notification only: not dispatched before this (the gc/backup cadence and notification backoff live on the command, no timer rows)."
+      "description": "send_notification only: not dispatched before this (the notification backoff lives on the command, no timer rows)."
     },
     "task_id": {
       "anyOf": [
@@ -209,8 +209,6 @@
           },
           "trigger": {
             "enum": [
-              "schedule",
-              "pre_migration",
               "operator"
             ]
           }

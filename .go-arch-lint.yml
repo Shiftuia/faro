@@ -11,8 +11,6 @@ vendors:
     in: github.com/santhosh-tekuri/jsonschema/v6
   hostresContract:
     in: github.com/Shiftuia/hostres/contractv1
-  goose:
-    in: github.com/pressly/goose/v3
   toml:
     in: github.com/BurntSushi/toml
   yaml:
@@ -89,6 +87,8 @@ components:
     in: roles
   contractgen:
     in: internal/contractgen
+  jcs:
+    in: jcs
   ui:
     in: ui
 
@@ -249,6 +249,7 @@ deps:
       - config
       - contract
       - coreTask
+      - dbMigrations
       - dispatch
       - engine
       - maintenance
@@ -266,13 +267,13 @@ deps:
       - contract
       - contractDecode
       - coreGraph
+      - jcs
   store:
     mayDependOn:
       - contract
       - dbMigrations
       - storeSqlcgen
     canUse:
-      - goose
       - sqlite
   config:
     mayDependOn:
@@ -286,3 +287,8 @@ deps:
       - contract
     canUse:
       - yaml
+  # The generator writes contract, contract/decode and contracts/wire: depending on
+  # any of them would make its own output part of the graph it must run from.
+  contractgen:
+    mayDependOn:
+      - jcs

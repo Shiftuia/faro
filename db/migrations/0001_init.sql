@@ -1,22 +1,20 @@
--- faro schema, Ф3 (walking skeleton); see docs/ARCHITECTURE.md §3. Later phases add their own migration when they start.
--- phase: F3
--- Rules: one writer (the engine). Every enum column has a CHECK whose `-- enum:` marker names the schema enum it
--- mirrors (`local` = a DB-only set). JSON columns hold schema-validated documents, each with a `schema:` comment and
--- json_valid(). No LIKE/GLOB/regex. Ids are UUIDv7 text (36); order is the writer's integer seq (ADR-0001 §2).
--- Deadlines live on their owners (gates.deadline, switches.expires_at, stage_runs.retry_after, outbox.not_before);
--- there is no timer table.
+-- faro schema, epoch 2 (ADR 0028): plain forward SQL, applied by store.Migrate. Every closed state machine keeps
+-- its CHECK with an `-- enum:` marker naming the schema enum it mirrors (`local` = a DB-only set). An open
+-- vocabulary column is a foreign key to its reference table, marked `-- ref: <schema def>`; engine.ApplyConfig
+-- registers its rows. JSON columns hold schema-validated documents, each with a `schema:`
+-- comment and json_valid(). No LIKE/GLOB/regex. Ids are UUIDv7 text (36); order is the writer's integer seq.
+-- Deadlines live on their owners (gates.deadline, switches.expires_at, stage_runs.retry_after,
+-- outbox.not_before); there is no timer table.
 
--- +goose Up
-
--- events: append-only. seq orders everything (cursor, FIFO ties, fencing); id is identity only.
+-- events: append-only. seq orders everything (cursor, FIFO ties, fencing); id is identity only. kind is closed
+-- (the event.v1 enum) but also names its reference table, registered at every start, so a later change can turn it
+-- open without another schema break; DEFERRABLE because the registering transaction may insert both the row and
+-- its own config.applied event of that kind.
 CREATE TABLE events (
   seq              INTEGER PRIMARY KEY AUTOINCREMENT,
   id               TEXT NOT NULL UNIQUE CHECK (length(id) = 36),
   ts               TEXT NOT NULL CHECK (length(ts) = 30 AND substr(ts, 11, 1) = 'T' AND substr(ts, 20, 1) = '.' AND substr(ts, 30, 1) = 'Z'),
-  kind             TEXT NOT NULL CHECK (kind IN ('task.submitted', 'task.cancelled', 'gate.answered', 'switch.set', 'task.claimed',
-                     'stage_run.admitted', 'stage_run.started', 'stage_run.ended', 'stage_run.capacity_observed',
-                     'stage_run.unit_quiesced', 'command.finished', 'config.applied', 'alert.raised', 'alert.cleared', 'broker.event_imported', 'task.state_changed',
-                     'stage_run.created', 'gate.opened', 'gate.closed', 'event.rejected')), -- enum: event.v1.json#/$defs/kind
+  kind             TEXT NOT NULL REFERENCES ref_event_kinds (value) DEFERRABLE INITIALLY DEFERRED, -- ref: event.v1.json#/$defs/kind
   task_id          TEXT,
   stage_run_id     TEXT,
   actor_kind       TEXT NOT NULL CHECK (actor_kind IN ('human', 'agent', 'system', 'external')), -- enum: common.v1.json#/$defs/actor_kind
@@ -38,9 +36,65 @@ CREATE INDEX events_run_capacity ON events (stage_run_id, seq) WHERE kind = 'sta
 -- Capacity is given back, and a stop completes, only after this fact.
 CREATE INDEX events_run_quiesced ON events (stage_run_id) WHERE kind = 'stage_run.unit_quiesced';
 
+-- Reference data (INV-23): one row per open vocabulary value, inserted once in the config.applied transaction and
+-- never updated or deleted. value is the key itself; added_seq is that event's seq (fixtures use origin 'fixture'
+-- and an added_seq of their choosing; origin otherwise names what registered the row).
+CREATE TABLE ref_event_kinds (
+  value            TEXT PRIMARY KEY,
+  origin           TEXT NOT NULL,
+  added_seq        INTEGER NOT NULL CHECK (added_seq >= 1)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE ref_alert_kinds (
+  value            TEXT PRIMARY KEY,
+  origin           TEXT NOT NULL,
+  added_seq        INTEGER NOT NULL CHECK (added_seq >= 1)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE ref_stage_kinds (
+  value            TEXT PRIMARY KEY,
+  origin           TEXT NOT NULL,
+  added_seq        INTEGER NOT NULL CHECK (added_seq >= 1)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE ref_failure_classes (
+  value            TEXT PRIMARY KEY,
+  origin           TEXT NOT NULL,
+  added_seq        INTEGER NOT NULL CHECK (added_seq >= 1)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE ref_clis (
+  value            TEXT PRIMARY KEY,
+  origin           TEXT NOT NULL,
+  added_seq        INTEGER NOT NULL CHECK (added_seq >= 1)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE ref_efforts (
+  value            TEXT PRIMARY KEY,
+  origin           TEXT NOT NULL,
+  added_seq        INTEGER NOT NULL CHECK (added_seq >= 1)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE ref_outcome_codes (
+  value            TEXT PRIMARY KEY,
+  origin           TEXT NOT NULL,
+  added_seq        INTEGER NOT NULL CHECK (added_seq >= 1)
+) STRICT, WITHOUT ROWID;
+
+-- result_schemas: one row per output_contract id, pinned to the SHA-256 of its schema's canonical JSON (JCS); a
+-- registered id with other bytes refuses startup. result_routing_keys is the schema's status enum, scoped to its
+-- schema so a routing key registered for one schema never validates another's stage_runs.routing_key.
+CREATE TABLE result_schemas (
+  id               TEXT PRIMARY KEY,
+  sha256           TEXT NOT NULL CHECK (length(sha256) = 64),
+  schema_json      TEXT NOT NULL CHECK (json_valid(schema_json)), -- schema: the registered result schema's own document
+  origin           TEXT NOT NULL,
+  added_seq        INTEGER NOT NULL CHECK (added_seq >= 1)
+) STRICT;
+CREATE TABLE result_routing_keys (
+  schema_id        TEXT NOT NULL REFERENCES result_schemas (id),
+  key              TEXT NOT NULL,
+  PRIMARY KEY (schema_id, key)
+) STRICT, WITHOUT ROWID;
+
 -- outbox: serial per stage_run_id in seq order, except stop_job (X-2); each attempt is claimed through the writer
 -- before IO (X-1). A run's stage_run.ended closes every open row of that run: the reporting one done, the others
--- cancelled by that event (G-1). not_before: run_maintenance is not dispatched earlier (interval from config).
+-- cancelled by that event (G-1). not_before: send_notification is not dispatched earlier (the backoff lives on the
+-- command, no timer rows).
 CREATE TABLE outbox (
   seq              INTEGER PRIMARY KEY AUTOINCREMENT,
   id               TEXT NOT NULL UNIQUE CHECK (length(id) = 36),
@@ -59,10 +113,9 @@ CREATE TABLE outbox (
   cancelled_by_event TEXT REFERENCES events (id) DEFERRABLE INITIALLY DEFERRED,
   CHECK ((state IN ('done', 'failed', 'cancelled')) = (done_at IS NOT NULL)), -- enum: local
   CHECK ((state = 'cancelled') = (cancelled_by_event IS NOT NULL)),
-  CHECK (not_before IS NULL OR kind IN ('run_maintenance', 'send_notification')) -- enum: local
+  CHECK (not_before IS NULL OR kind = 'send_notification')
 ) STRICT;
 CREATE INDEX outbox_open ON outbox (stage_run_id, seq) WHERE state IN ('pending', 'dispatched'); -- enum: local
-CREATE UNIQUE INDEX outbox_open_scheduled_maint ON outbox (json_extract(payload_json, '$.kind')) WHERE kind = 'run_maintenance' AND json_extract(payload_json, '$.trigger') = 'schedule' AND state IN ('pending', 'dispatched'); -- enum: local
 
 -- work_types: tasks pin a declaration by sha (FR-12). Accounts and repos stay in memory (config.applied).
 CREATE TABLE work_types (
@@ -90,9 +143,9 @@ CREATE TABLE tasks (
   tier             TEXT NOT NULL CHECK (tier IN ('S', 'M', 'L')), -- enum: common.v1.json#/$defs/tier
   role             TEXT,
   primary_repo     TEXT CHECK (length(primary_repo) BETWEEN 1 AND 64),
-  state            TEXT NOT NULL CHECK (state IN ('queued', 'running', 'blocked', 'done', 'cancelled', 'escalated')), -- enum: common.v1.json#/$defs/task_state
+  state            TEXT NOT NULL CHECK (state IN ('queued', 'running', 'blocked', 'done', 'cancelled')), -- enum: common.v1.json#/$defs/task_state
   pending_intent   TEXT CHECK (pending_intent IN ('cancel')), -- enum: common.v1.json#/$defs/pending_intent
-  outcome_code     TEXT CHECK (outcome_code IN ('delivered', 'cancelled', 'escalated')), -- enum: common.v1.json#/$defs/outcome_code
+  outcome_code     TEXT REFERENCES ref_outcome_codes (value), -- ref: common.v1.json#/$defs/outcome_code
   outcome_json     TEXT CHECK (json_valid(outcome_json)), -- schema: faro/common.v1#/$defs/outcome
   current_stage    TEXT,
   enqueued_at      TEXT NOT NULL CHECK (length(enqueued_at) = 30 AND substr(enqueued_at, 11, 1) = 'T' AND substr(enqueued_at, 20, 1) = '.' AND substr(enqueued_at, 30, 1) = 'Z'),
@@ -100,12 +153,11 @@ CREATE TABLE tasks (
   created_at       TEXT NOT NULL CHECK (length(created_at) = 30 AND substr(created_at, 11, 1) = 'T' AND substr(created_at, 20, 1) = '.' AND substr(created_at, 30, 1) = 'Z'),
   updated_at       TEXT NOT NULL CHECK (length(updated_at) = 30 AND substr(updated_at, 11, 1) = 'T' AND substr(updated_at, 20, 1) = '.' AND substr(updated_at, 30, 1) = 'Z'),
   closed_at        TEXT CHECK (closed_at IS NULL OR (length(closed_at) = 30 AND substr(closed_at, 11, 1) = 'T' AND substr(closed_at, 20, 1) = '.' AND substr(closed_at, 30, 1) = 'Z')),
-  -- The chain of linked tasks: an escalation's parent, and the task an explicit rerun repeats.
-  parent_task_id   TEXT REFERENCES tasks (id),
+  -- rerun_of_task_id: the task an explicit rerun repeats.
   rerun_of_task_id TEXT REFERENCES tasks (id),
   UNIQUE (source_kind, source_id, idempotency_key),
-  CHECK ((state IN ('done', 'cancelled', 'escalated')) = (closed_at IS NOT NULL)), -- enum: common.v1.json#/$defs/terminal_task_state
-  CHECK ((state IN ('done', 'cancelled', 'escalated')) = (outcome_code IS NOT NULL)), -- enum: common.v1.json#/$defs/terminal_task_state
+  CHECK ((state IN ('done', 'cancelled')) = (closed_at IS NOT NULL)), -- enum: common.v1.json#/$defs/terminal_task_state
+  CHECK ((state IN ('done', 'cancelled')) = (outcome_code IS NOT NULL)), -- enum: common.v1.json#/$defs/terminal_task_state
   CHECK ((outcome_code IS NULL) = (outcome_json IS NULL))
 ) STRICT;
 CREATE INDEX tasks_queue ON tasks (priority_class, enqueue_seq) WHERE state = 'queued';
@@ -117,18 +169,17 @@ CREATE TABLE stage_runs (
   id               TEXT PRIMARY KEY CHECK (length(id) = 36),
   task_id          TEXT NOT NULL REFERENCES tasks (id),
   stage            TEXT NOT NULL,
-  kind             TEXT NOT NULL CHECK (kind IN ('execute', 'deliver')), -- enum: common.v1.json#/$defs/stage_kind
+  kind             TEXT NOT NULL REFERENCES ref_stage_kinds (value), -- ref: common.v1.json#/$defs/stage_kind
   attempt          INTEGER NOT NULL CHECK (attempt >= 1),
   state            TEXT NOT NULL CHECK (state IN ('waiting', 'starting', 'running', 'stopping', 'succeeded', 'failed', 'stopped')), -- enum: common.v1.json#/$defs/stage_run_state
   created_seq      INTEGER NOT NULL UNIQUE CHECK (created_seq >= 1),
   retry_after      TEXT CHECK (retry_after IS NULL OR (length(retry_after) = 30 AND substr(retry_after, 11, 1) = 'T' AND substr(retry_after, 20, 1) = '.' AND substr(retry_after, 30, 1) = 'Z')),
-  failure_class    TEXT CHECK (failure_class IN ('limit', 'auth', 'transient', 'stalled', 'lost', 'spawn_error', 'git_fetch_timeout', 'capacity_lost', 'budget_exhausted',
-                     'invalid_output', 'protocol_error', 'permission_violation', 'unreconciled')), -- enum: common.v1.json#/$defs/failure_class
+  failure_class    TEXT REFERENCES ref_failure_classes (value), -- ref: common.v1.json#/$defs/failure_class
   failure_signature TEXT CHECK (length(failure_signature) = 64),
   stop_cause       TEXT CHECK (stop_cause IN ('cancel', 'capacity_lost')), -- enum: common.v1.json#/$defs/stop_cause
-  resolved_cli     TEXT CHECK (resolved_cli IN ('subscription')), -- enum: common.v1.json#/$defs/cli
+  resolved_cli     TEXT REFERENCES ref_clis (value), -- ref: common.v1.json#/$defs/cli
   resolved_model   TEXT,
-  resolved_effort  TEXT CHECK (resolved_effort IN ('low', 'medium', 'high', 'xhigh', 'max')), -- enum: common.v1.json#/$defs/effort
+  resolved_effort  TEXT REFERENCES ref_efforts (value), -- ref: common.v1.json#/$defs/effort
   account_id       TEXT,
   route_source     TEXT CHECK (route_source IN ('role_default', 'routing_table', 'resume')), -- enum: common.v1.json#/$defs/route_source
   role             TEXT,
@@ -146,12 +197,12 @@ CREATE TABLE stage_runs (
   boot_id          TEXT CHECK (length(boot_id) = 36),
   -- Capacity from the resource broker. broker_ref is the adapter's own reference, never interpreted here; the other
   -- columns are the latest accepted observation. broker_pending is set before a request is sent and cleared once a
-  -- reference is stored or the request is settled, so an unanswered request is repeated, never forgotten.
+  -- reference is stored or the request is settled, so an unanswered request is repeated, never forgotten. The
+  -- broker history generation is always 0 and is never stored (INV-21); a regression halts the import instead.
   broker_ref       TEXT CHECK (json_valid(broker_ref)), -- schema: faro/common.v1#/$defs/broker_ref
   broker_pending   INTEGER NOT NULL DEFAULT 0 CHECK (broker_pending IN (0, 1)),
   broker_status    TEXT CHECK (broker_status IN ('waiting', 'held', 'lost', 'ended')), -- enum: common.v1.json#/$defs/broker_status
   broker_reason    TEXT CHECK (broker_reason IN ('released', 'cancelled', 'expired', 'timeout', 'revoked', 'denied', 'unknown')), -- enum: common.v1.json#/$defs/broker_reason
-  broker_generation INTEGER CHECK (broker_generation >= 0), -- broker history generation of the stored observation
   broker_version   INTEGER CHECK (broker_version >= 0),
   broker_settled   INTEGER NOT NULL DEFAULT 0 CHECK (broker_settled IN (0, 1)),
   broker_waited_ms INTEGER CHECK (broker_waited_ms >= 0),
@@ -168,10 +219,11 @@ CREATE TABLE stage_runs (
   transcript_bytes INTEGER CHECK (transcript_bytes >= 0),
   transcript_offset_start INTEGER CHECK (transcript_offset_start >= 0),
   transcript_offset_end INTEGER CHECK (transcript_offset_end >= transcript_offset_start),
-  result_schema    TEXT CHECK (result_schema IN ('faro/result.research.v1', 'faro/delivery.v1')), -- enum: common.v1.json#/$defs/output_contract
+  result_schema    TEXT REFERENCES result_schemas (id), -- ref: common.v1.json#/$defs/output_contract
   result_json      TEXT CHECK (json_valid(result_json)), -- schema: the $id in result_schema
-  routing_key      TEXT CHECK (routing_key IN ('done', 'blocked', 'delivered', 'rejected')), -- enum: common.v1.json#/$defs/stage_outcome
+  routing_key      TEXT, -- ref: common.v1.json#/$defs/stage_outcome
   tree_sha         TEXT CHECK (length(tree_sha) = 40),
+  limit_windows_json TEXT CHECK (json_valid(limit_windows_json)), -- schema: faro/event.v1#/$defs/payload/stage_run_ended/properties/limit_windows
   UNIQUE (task_id, stage, attempt),
   CHECK ((state = 'failed') = (failure_class IS NOT NULL)),
   CHECK (state <> 'stopped' OR stop_cause = 'cancel'),
@@ -180,8 +232,9 @@ CREATE TABLE stage_runs (
   CHECK ((state IN ('succeeded', 'failed', 'stopped')) = (ended_at IS NOT NULL)), -- enum: common.v1.json#/$defs/terminal_stage_run_state
   CHECK ((resolved_cli IS NULL) = (account_id IS NULL)),
   CHECK ((repo_lease_repo_id IS NULL) = (repo_lease_fencing_token IS NULL)),
-  CHECK (broker_status IS NULL OR (broker_ref IS NOT NULL AND broker_generation IS NOT NULL AND broker_version IS NOT NULL)),
-  CHECK (broker_reason IS NULL OR broker_status IS NOT NULL)
+  CHECK (broker_status IS NULL OR (broker_ref IS NOT NULL AND broker_version IS NOT NULL)),
+  CHECK (broker_reason IS NULL OR broker_status IS NOT NULL),
+  FOREIGN KEY (result_schema, routing_key) REFERENCES result_routing_keys (schema_id, key)
 ) STRICT;
 CREATE INDEX stage_runs_task ON stage_runs (task_id, created_seq);
 CREATE INDEX stage_runs_active ON stage_runs (state, created_seq) WHERE state IN ('waiting', 'starting', 'running', 'stopping'); -- enum: common.v1.json#/$defs/active_stage_run_state
@@ -265,9 +318,7 @@ CREATE UNIQUE INDEX switches_active ON switches (kind) WHERE superseded_at IS NU
 -- alerts: stateful conditions of the health checker and of the broker adapter, each raised and cleared (G-13).
 CREATE TABLE alerts (
   id               TEXT PRIMARY KEY CHECK (length(id) = 36),
-  kind             TEXT NOT NULL CHECK (kind IN ('broker_unreachable', 'broker_contract', 'broker_session_lost', 'broker_history_reset',
-                     'maintenance_failed', 'notification_failed', 'liveness_query_failed', 'cli_untested_version', 'engine_lag',
-                     'outbox_stuck', 'disk_low')), -- enum: common.v1.json#/$defs/alert_kind
+  kind             TEXT NOT NULL REFERENCES ref_alert_kinds (value), -- ref: common.v1.json#/$defs/alert_kind
   subject          TEXT NOT NULL CHECK (length(subject) BETWEEN 1 AND 256 AND instr(subject, char(0)) = 0),
   severity         TEXT NOT NULL CHECK (severity IN ('warning', 'alert')), -- enum: event.v1.json#/$defs/payload/alert_raised/properties/severity
   raised_event_id  TEXT NOT NULL UNIQUE REFERENCES events (id) DEFERRABLE INITIALLY DEFERRED,
@@ -276,26 +327,10 @@ CREATE TABLE alerts (
 CREATE UNIQUE INDEX alerts_open ON alerts (kind, subject) WHERE cleared_event_id IS NULL;
 
 -- broker_cursor: a broker adapter's event resume point (G-13), owned by the engine; set in the transaction of each
--- import (broker.event_imported) and by informational events without one. A detected history rollback sets seq = 0,
--- raises history_gen and settles every reservation of the old history in one transaction. rescan_needed is 0 after
--- every commit: nothing re-reads an abandoned history.
+-- import (broker.event_imported) and by informational events without one.
 CREATE TABLE broker_cursor (
   host_id          TEXT PRIMARY KEY CHECK (length(host_id) BETWEEN 1 AND 63),
   instance_id      TEXT NOT NULL CHECK (length(instance_id) = 36),
   seq              INTEGER NOT NULL CHECK (seq >= 0),
-  history_gen      INTEGER NOT NULL DEFAULT 0 CHECK (history_gen >= 0),
-  rescan_needed    INTEGER NOT NULL DEFAULT 0 CHECK (rescan_needed IN (0, 1)),
   updated_at       TEXT NOT NULL CHECK (length(updated_at) = 30 AND substr(updated_at, 11, 1) = 'T' AND substr(updated_at, 20, 1) = '.' AND substr(updated_at, 30, 1) = 'Z')
 ) STRICT;
-
--- +goose Down
-DROP TABLE broker_cursor;
-DROP TABLE alerts;
-DROP TABLE switches;
-DROP TABLE gates;
-DROP TABLE invocations;
-DROP TABLE outbox;
-DROP TABLE stage_runs;
-DROP TABLE tasks;
-DROP TABLE work_types;
-DROP TABLE events;

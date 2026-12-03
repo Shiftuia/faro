@@ -328,7 +328,7 @@ func answer(w http.ResponseWriter, req *http.Request, doc any) {
 var (
 	taskStates = []contract.TaskState{
 		contract.TaskStateQueued, contract.TaskStateRunning, contract.TaskStateBlocked,
-		contract.TaskStateDone, contract.TaskStateCancelled, contract.TaskStateEscalated,
+		contract.TaskStateDone, contract.TaskStateCancelled,
 	}
 	insightNames = []contract.InsightName{contract.InsightNameCost, contract.InsightNameTime, contract.InsightNameFailureRate}
 )

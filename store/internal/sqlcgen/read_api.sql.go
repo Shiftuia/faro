@@ -187,7 +187,7 @@ func (q *Queries) EventsSince(ctx context.Context, arg EventsSinceParams) ([]Eve
 }
 
 const getStageRun = `-- name: GetStageRun :one
-SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_generation, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha, limit_windows_json FROM stage_runs WHERE id = ?1
+SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha, limit_windows_json FROM stage_runs WHERE id = ?1
 `
 
 func (q *Queries) GetStageRun(ctx context.Context, id string) (StageRun, error) {
@@ -227,7 +227,6 @@ func (q *Queries) GetStageRun(ctx context.Context, id string) (StageRun, error) 
 		&i.BrokerPending,
 		&i.BrokerStatus,
 		&i.BrokerReason,
-		&i.BrokerGeneration,
 		&i.BrokerVersion,
 		&i.BrokerSettled,
 		&i.BrokerWaitedMs,
@@ -254,7 +253,7 @@ func (q *Queries) GetStageRun(ctx context.Context, id string) (StageRun, error) 
 }
 
 const getTask = `-- name: GetTask :one
-SELECT t.id, t.seq, t.source_kind, t.source_id, t.idempotency_key, t.submit_sha256, t.spec_json, t.title, t.work_type_sha256, t.priority_class, t.tier, t.role, t.primary_repo, t.state, t.pending_intent, t.outcome_code, t.outcome_json, t.current_stage, t.enqueued_at, t.enqueue_seq, t.created_at, t.updated_at, t.closed_at, t.parent_task_id, t.rerun_of_task_id, w.name AS work_type_name, w.version AS work_type_version
+SELECT t.id, t.seq, t.source_kind, t.source_id, t.idempotency_key, t.submit_sha256, t.spec_json, t.title, t.work_type_sha256, t.priority_class, t.tier, t.role, t.primary_repo, t.state, t.pending_intent, t.outcome_code, t.outcome_json, t.current_stage, t.enqueued_at, t.enqueue_seq, t.created_at, t.updated_at, t.closed_at, t.rerun_of_task_id, w.name AS work_type_name, w.version AS work_type_version
 FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256 WHERE t.id = ?1
 `
 
@@ -282,7 +281,6 @@ type GetTaskRow struct {
 	CreatedAt       string
 	UpdatedAt       string
 	ClosedAt        sql.NullString
-	ParentTaskID    sql.NullString
 	RerunOfTaskID   sql.NullString
 	WorkTypeName    string
 	WorkTypeVersion int64
@@ -315,7 +313,6 @@ func (q *Queries) GetTask(ctx context.Context, id string) (GetTaskRow, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ClosedAt,
-		&i.ParentTaskID,
 		&i.RerunOfTaskID,
 		&i.WorkTypeName,
 		&i.WorkTypeVersion,
@@ -1152,7 +1149,7 @@ func (q *Queries) TaskInvocations(ctx context.Context, taskID string) ([]Invocat
 }
 
 const taskStageRuns = `-- name: TaskStageRuns :many
-SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_generation, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha, limit_windows_json FROM stage_runs WHERE task_id = ?1 ORDER BY created_seq
+SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha, limit_windows_json FROM stage_runs WHERE task_id = ?1 ORDER BY created_seq
 `
 
 func (q *Queries) TaskStageRuns(ctx context.Context, taskID string) ([]StageRun, error) {
@@ -1198,7 +1195,6 @@ func (q *Queries) TaskStageRuns(ctx context.Context, taskID string) ([]StageRun,
 			&i.BrokerPending,
 			&i.BrokerStatus,
 			&i.BrokerReason,
-			&i.BrokerGeneration,
 			&i.BrokerVersion,
 			&i.BrokerSettled,
 			&i.BrokerWaitedMs,

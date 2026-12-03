@@ -32,7 +32,7 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 
 | Path | What it is |
 |---|---|
-| `contracts`, `contract`, `contract/decode`, `internal/contractgen` | schemas; generated models; strict decoders; the generator |
+| `contracts`, `contract`, `contract/decode`, `internal/contractgen`, `jcs` | schemas; generated models; strict decoders; the generator; RFC 8785 canonical JSON (stdlib leaf) |
 | `core/task`, `core/ops`, `core/queue`, `core/graph`, `notify` | the pure core |
 | `worktype`, `config`, `roles` | declarations; strict TOML config; role manifests at the pinned commit |
 | `store`, `db` | the only SQLite access; migrations and queries |

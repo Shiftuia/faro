@@ -1,9 +1,9 @@
 package acceptance_test
 
-// DDL and query checks that replace checks 6 and 7 of scripts/validate_contracts.py: the migration loads into an
-// empty SQLite database, every enum-like `IN (...)` list carries an `-- enum:` marker equal to its schema enum, JSON
-// columns name their schema, Down drops everything, and every query compiles against the schema. SQL text is
-// scanned with strings functions only.
+// DDL and query checks: the forward migrations load into an empty SQLite database in order, every enum-like
+// `IN (...)` list of a closed set carries an `-- enum:` marker equal to its schema enum, every open vocabulary column
+// carries a `-- ref:` marker and a foreign key to the reference table its schema names, JSON columns name their
+// schema, and every query compiles against the schema. SQL text is scanned with strings functions only.
 
 import (
 	"database/sql"
@@ -17,7 +17,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// migrationFiles are the repository paths of db/migrations/*.sql in the order goose applies them.
+// migrationFiles are the repository paths of db/migrations/*.sql in the order they apply.
 func migrationFiles(t *testing.T) []string {
 	t.Helper()
 	entries, err := os.ReadDir(filepath.Join(repoRoot, "db", "migrations"))
@@ -36,26 +36,6 @@ func migrationFiles(t *testing.T) []string {
 	return out
 }
 
-// goosePart returns the Up or Down part of a goose migration without its `-- +goose` lines.
-func goosePart(t *testing.T, rel string, up bool) string {
-	t.Helper()
-	before, after, found := strings.Cut(string(readRepoFile(t, rel)), "-- +goose Down")
-	if !found {
-		t.Fatalf("%s has no -- +goose Down", rel)
-	}
-	body := before
-	if !up {
-		body = after
-	}
-	var out []string
-	for line := range strings.SplitSeq(body, "\n") {
-		if !strings.HasPrefix(strings.TrimSpace(line), "-- +goose") {
-			out = append(out, line)
-		}
-	}
-	return strings.Join(out, "\n")
-}
-
 func openMemDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db, err := sql.Open("sqlite", ":memory:")
@@ -67,16 +47,15 @@ func openMemDB(t *testing.T) *sql.DB {
 	return db
 }
 
-// loadMigration returns an in-memory database with every migration's Up part applied in order, and those parts
-// joined.
+// loadMigration returns an in-memory database with every migration applied in order, and their text joined.
 func loadMigration(t *testing.T) (*sql.DB, string) {
 	t.Helper()
 	db := openMemDB(t)
 	var ups []string
 	for _, rel := range migrationFiles(t) {
-		up := goosePart(t, rel, true)
+		up := string(readRepoFile(t, rel))
 		if _, err := db.Exec(up); err != nil {
-			t.Fatalf("%s Up does not load into SQLite: %v", rel, err)
+			t.Fatalf("%s does not load into SQLite: %v", rel, err)
 		}
 		ups = append(ups, up)
 	}
@@ -170,6 +149,53 @@ func inLists(text string) []inList {
 	}
 }
 
+// markerDef resolves a marker ("common.v1.json#/$defs/task_state") to its schema object.
+func markerDef(schemas map[string]any, marker string) (map[string]any, error) {
+	file, ptr, _ := strings.Cut(marker, "#")
+	doc, ok := schemas[file]
+	if !ok {
+		return nil, fmt.Errorf("no schema file %s", file)
+	}
+	node, err := getPointer(doc, ptr)
+	if err != nil {
+		return nil, err
+	}
+	if m := object(node); m != nil {
+		return m, nil
+	}
+	return nil, fmt.Errorf("%s is not a schema object", marker)
+}
+
+// refMarkers maps each column of one table's DDL that carries a `-- ref:` marker to the marker.
+func refMarkers(ddl string) map[string]string {
+	out := map[string]string{}
+	for line := range strings.SplitSeq(ddl, "\n") {
+		_, m, ok := strings.Cut(line, "-- ref:")
+		fields := strings.Fields(line)
+		if ok && len(fields) > 0 {
+			if f := strings.Fields(m); len(f) > 0 {
+				out[fields[0]] = f[0]
+			}
+		}
+	}
+	return out
+}
+
+// checksList reports a `col IN (` in ddl for exactly that column, not one whose name ends with it.
+func checksList(ddl, col string) bool {
+	for at := 0; ; {
+		k := strings.Index(ddl[at:], col+" IN (")
+		if k < 0 {
+			return false
+		}
+		k += at
+		if k == 0 || !isIdentByte(ddl[k-1]) {
+			return true
+		}
+		at = k + 1
+	}
+}
+
 // markerEnum resolves an `-- enum:` marker ("common.v1.json#/$defs/task_state") to its enum values without null,
 // following $refs.
 func markerEnum(schemas map[string]any, marker string) ([]string, error) {
@@ -211,17 +237,56 @@ func markerEnum(schemas map[string]any, marker string) ([]string, error) {
 	return nil, fmt.Errorf("%s: $ref chain too long", marker)
 }
 
-// TestMigrationLoadsAndMatchesTheContract: every migration's Up, in order, loads into an empty SQLite database; every enum-like
-// IN list carries an `-- enum:` marker ("local" or a schema pointer) and a schema marker's values equal the schema
-// enum; every `*_json TEXT` column has json_valid and a `schema:` comment; a column checked against a schema enum in
-// one table is checked in every table that has it; integrity and foreign-key checks pass.
+// TestMigrationLoadsAndMatchesTheContract: every migration, in order, loads into an empty SQLite database; every
+// enum-like IN list carries an `-- enum:` marker ("local" or a schema pointer to a closed enum) and a schema marker's
+// values equal the schema enum; every open column carries a `-- ref:` marker whose schema names its reference table
+// (x-faro-ref) and a foreign key to that table, never a CHECK list; every reference table is used; every `*_json
+// TEXT` column has json_valid and a `schema:` comment; a column checked against a schema enum in one table is checked
+// in every table that has it unless open there; what epoch 2 deleted is gone; integrity and foreign-key checks pass.
 func TestMigrationLoadsAndMatchesTheContract(t *testing.T) {
 	db, up := loadMigration(t)
 	schemas := loadSchemas(t)
 	tables := queryStrings(t, db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
-	want := []string{"alerts", "broker_cursor", "events", "gates", "invocations", "outbox", "stage_runs", "switches", "tasks", "work_types"}
+	refTables := []string{"ref_alert_kinds", "ref_clis", "ref_efforts", "ref_event_kinds", "ref_failure_classes",
+		"ref_outcome_codes", "ref_stage_kinds", "result_routing_keys", "result_schemas"}
+	want := slices.Sorted(slices.Values(append([]string{"alerts", "broker_cursor", "events", "gates", "invocations",
+		"outbox", "stage_runs", "switches", "tasks", "work_types"}, refTables...)))
 	if !slices.Equal(tables, want) {
-		t.Errorf("tables = %v, want the 10 Ф3 tables %v (docs/ARCHITECTURE.md §3)", tables, want)
+		t.Errorf("tables = %v, want %v", tables, want)
+	}
+	for _, gone := range []string{"+goose", "escalated", "parent_task_id", "broker_generation", "history_gen",
+		"rescan_needed", "outbox_open_scheduled_maint", "broker_history_reset", "'schedule'"} {
+		if strings.Contains(up, gone) {
+			t.Errorf("the migrations still mention %s", gone)
+		}
+	}
+	usedRefs := map[string]bool{}
+	for _, table := range tables {
+		ddl := queryStrings(t, db, "SELECT sql FROM sqlite_master WHERE name = ?", table)[0]
+		for col, marker := range refMarkers(ddl) {
+			def, err := markerDef(schemas, marker)
+			if err != nil {
+				t.Errorf("%s.%s: ref marker %s does not resolve: %v", table, col, marker, err)
+				continue
+			}
+			ref, _ := def["x-faro-ref"].(string)
+			if ref == "" {
+				t.Errorf("%s.%s: %s names no reference table (x-faro-ref)", table, col, marker)
+				continue
+			}
+			usedRefs[ref] = true
+			if !strings.Contains(ddl, "REFERENCES "+ref+" ") && !strings.Contains(ddl, "REFERENCES "+ref+"(") {
+				t.Errorf("%s.%s: no foreign key to %s", table, col, ref)
+			}
+			if checksList(ddl, col) {
+				t.Errorf("%s.%s is open but keeps a CHECK list", table, col)
+			}
+		}
+	}
+	for _, ref := range refTables {
+		if !usedRefs[ref] {
+			t.Errorf("no column refers to %s", ref)
+		}
 	}
 	lists := inLists(up)
 	if len(lists) < 20 {
@@ -235,6 +300,10 @@ func TestMigrationLoadsAndMatchesTheContract(t *testing.T) {
 		case "local":
 		default:
 			enumCols[l.column] = true
+			if def, err := markerDef(schemas, l.marker); err == nil && def["x-faro-ref"] != nil && def["enum"] == nil {
+				t.Errorf("Up:%d: %s is open (x-faro-ref) but checked as an enum", l.line, l.marker)
+				continue
+			}
 			want, err := markerEnum(schemas, l.marker)
 			if err != nil {
 				t.Errorf("Up:%d: marker %s does not resolve: %v", l.line, l.marker, err)
@@ -261,8 +330,9 @@ func TestMigrationLoadsAndMatchesTheContract(t *testing.T) {
 	}
 	for _, table := range tables {
 		ddl := queryStrings(t, db, "SELECT sql FROM sqlite_master WHERE name = ?", table)[0]
+		open := refMarkers(ddl)
 		for _, col := range queryStrings(t, db, "SELECT name FROM pragma_table_info(?)", table) {
-			if enumCols[col] && !strings.Contains(ddl, col+" IN (") {
+			if enumCols[col] && open[col] == "" && !checksList(ddl, col) {
 				t.Errorf("%s.%s is an enum column elsewhere but has no CHECK here", table, col)
 			}
 		}
@@ -278,19 +348,6 @@ func TestMigrationLoadsAndMatchesTheContract(t *testing.T) {
 		t.Error("foreign_key_check reports violations")
 	}
 	_ = rows.Close()
-}
-
-// TestMigrationDownDropsEverything: every Up, then every Down in reverse order, leaves no table or index.
-func TestMigrationDownDropsEverything(t *testing.T) {
-	db, _ := loadMigration(t)
-	for _, rel := range slices.Backward(migrationFiles(t)) {
-		if _, err := db.Exec(goosePart(t, rel, false)); err != nil {
-			t.Fatalf("%s Down fails: %v", rel, err)
-		}
-	}
-	if left := queryStrings(t, db, "SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%'"); len(left) > 0 {
-		t.Errorf("Down leaves %v", left)
-	}
 }
 
 // sqlcParams replaces every `sqlc.<fn>(name)` with the named parameter `:name`.

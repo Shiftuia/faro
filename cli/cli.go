@@ -243,7 +243,7 @@ func randomIdempotencyKey() (string, error) {
 func validTaskState(s string) bool {
 	switch contract.TaskState(s) {
 	case contract.TaskStateQueued, contract.TaskStateRunning, contract.TaskStateBlocked,
-		contract.TaskStateDone, contract.TaskStateCancelled, contract.TaskStateEscalated:
+		contract.TaskStateDone, contract.TaskStateCancelled:
 		return true
 	}
 	return false

@@ -348,8 +348,7 @@ func TestEveryPairIsClassified(t *testing.T) {
 		}
 	}
 	for _, s := range append([]string{"absent"}, schemaEnum(t, "common.v1.json", "$defs", "task_state")...) {
-		// The stored enum keeps escalated until the schema break; no input reaches it.
-		if !taskStates[s] && s != string(contract.TaskStateEscalated) {
+		if !taskStates[s] {
 			t.Errorf("no fixture reaches task state %s", s)
 		}
 	}

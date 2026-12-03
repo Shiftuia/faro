@@ -1,4 +1,4 @@
-// Package db embeds Faro's SQLite goose migration files.
+// Package db embeds Faro's SQLite forward migration files.
 package db
 
 import (

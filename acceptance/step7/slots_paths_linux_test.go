@@ -242,7 +242,6 @@ func testSlotsWatcher(t *testing.T, s *slotsHarness) {
 	equal(t, value[int](t, s.peer, `SELECT count(*) FROM outbox WHERE stage_run_id=? AND kind='stop_job'`, *cmd.StageRunID), 1)
 	equal(t, value[int](t, s.peer, `SELECT count(*) FROM events WHERE stage_run_id=? AND kind='stage_run.capacity_observed'
 		AND json_extract(payload_json,'$.capacity.version')=?`, *cmd.StageRunID, terminal.Rev), 1)
-	equal(t, s.historyGen(t), 0)
 }
 
 func slotsGate(t *testing.T) chan struct{} {
@@ -257,9 +256,4 @@ func slotsGate(t *testing.T) chan struct{} {
 		}
 	})
 	return ch
-}
-
-func (s *slotsHarness) historyGen(t *testing.T) int {
-	t.Helper()
-	return value[int](t, s.peer, "SELECT history_gen FROM broker_cursor WHERE host_id=?", host)
 }

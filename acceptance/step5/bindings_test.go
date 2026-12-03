@@ -92,10 +92,7 @@ func TestGateDeadlineSQLProjection(t *testing.T) {
 		t.Fatal("missing OpenGateDeadlines query")
 	}
 	stmt, _, _ := strings.Cut(body, "\n-- name:")
-	up, _, ok := strings.Cut(string(migration), "-- +goose Down")
-	if !ok {
-		t.Fatal("missing goose Down marker")
-	}
+	up := string(migration)
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatal(err)

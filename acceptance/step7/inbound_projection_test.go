@@ -254,12 +254,12 @@ func TestPinnedInboundWarningAndAlertProjections(t *testing.T) {
 			scenario(t, func(t *testing.T, b *lab) {
 				event["host_id"], event["instance_id"], event["seq"] = host, instance, 1
 				if _, leaseScoped := event["lease_id"]; leaseScoped {
-					b.seedView(b.prepare("projection-event"), 50, "granted", 0, 1)
+					b.seedView(b.prepare("projection-event"), 50, "granted", 1)
 					event["lease_id"], event["session_id"] = id(50), old
 				}
 				b.start()
 				b.next(events).stream(t, event)
-				b.waitFor("imported warning or alert", func() bool { return b.cursor() == "0/1" })
+				b.waitFor("imported warning or alert", func() bool { return b.cursor() == "1" })
 				equal(t, b.imports(), 1)
 				equal(t, b.notifications(), 1)
 				raw := value[string](t, b.peer, "SELECT payload_json FROM events WHERE kind='broker.event_imported'")

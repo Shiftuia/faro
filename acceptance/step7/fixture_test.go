@@ -108,6 +108,7 @@ func setupWithDeclaration(t *testing.T, now func() time.Time, migrate func(conte
 	f := &fixture{db: open(), peer: open(), cfg: example[contract.Config](t, "config.example")}
 	exec(t, f.db, "PRAGMA journal_mode=WAL")
 	must(t, migrate(t.Context(), f.db))
+	shipped.SeedVocabulary(t, f.db)
 	f.cfg.Server.RunRoot = contract.AbsPath(dir)
 	f.cfg.Server.WorkspaceRoot = contract.AbsPath(filepath.Join(dir, "ws"))
 	f.cfg.Server.TempRoot = contract.AbsPath(dir)

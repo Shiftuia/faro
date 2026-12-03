@@ -329,7 +329,7 @@ func TestRotationDuringOutstandingSubmit(t *testing.T) {
 		b.checkSubmit(late, cmd, old, secret)
 		// Another recovery has already stored the terminal view. Only an active
 		// submit can now keep this session while the heartbeat replaces its file entry.
-		b.seedView(cmd, 50, "expired", 0, 7)
+		b.seedView(cmd, 50, "expired", 7)
 		ref := leases.LeaseRef{SessionID: contract.UUID(old), RequestID: string(cmd.ID), LeaseID: contract.UUID(id(50)), Seq: 47}
 		writeLeaseRef(t, cmd, ref)
 		before := string(read(t, runDir(cmd)+"/lease.json"))

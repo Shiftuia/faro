@@ -18,6 +18,7 @@ import (
 	"github.com/Shiftuia/faro/api"
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/db"
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/roles"
 	"github.com/Shiftuia/faro/store"
@@ -255,7 +256,7 @@ func openStore(ctx context.Context, cfg contract.Config) (writer, reader *sql.DB
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := store.MigrateUp(ctx, writer); err != nil {
+	if err := store.Migrate(ctx, writer, db.Migrations(), string(cfg.Maintenance.BackupDir)); err != nil {
 		_ = writer.Close()
 		return nil, nil, err
 	}

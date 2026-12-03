@@ -121,6 +121,7 @@ func setupWithDeclarations(t *testing.T, cfg contract.Config, files map[string][
 	f.reader = queryOnly(t, path)
 	write(t, f.db, "PRAGMA journal_mode=WAL")
 	must(t, store.MigrateUp(t.Context(), f.db))
+	shipped.SeedVocabulary(t, f.db)
 	f.cfg.WorkTypesDir = contract.AbsPath(filepath.Join(t.TempDir(), "declarations"))
 	must(t, os.Mkdir(string(f.cfg.WorkTypesDir), 0700))
 	for name, raw := range files {
@@ -257,5 +258,5 @@ func queryOnly(t *testing.T, path string) *sql.DB {
 func (f *fixture) maint(t *testing.T, n int, state string, attempts int) {
 	t.Helper()
 	write(t, f.db, `INSERT INTO outbox(id,kind,state,attempts,caused_by_event,payload_json,created_at,dispatched_at)
- VALUES(?,'run_maintenance',?,?,?,'{"kind":"gc","trigger":"schedule"}',?,CASE WHEN ?='dispatched' THEN ? END)`, id(n), state, attempts, id(1), epoch, state, epoch)
+ VALUES(?,'run_maintenance',?,?,?,'{"kind":"gc","trigger":"operator"}',?,CASE WHEN ?='dispatched' THEN ? END)`, id(n), state, attempts, id(1), epoch, state, epoch)
 }

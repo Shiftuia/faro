@@ -41,15 +41,10 @@ func completionInput(t *testing.T, seq int, p contract.EventPayloadCommandFinish
 }
 
 // Faro schedules no maintenance of its own: a finished run_maintenance of any
-// kind, outcome or trigger, including a schedule an older binary left behind,
-// is accepted and emits no command.
+// kind and outcome is accepted and emits no command.
 func TestNoMaintenanceWithoutAnOperator(t *testing.T) {
 	cfg := snapshot(t).Config
-	triggers := []contract.CommandPayloadRunMaintenanceTrigger{
-		contract.CommandPayloadRunMaintenanceTriggerSchedule,
-		contract.CommandPayloadRunMaintenanceTriggerOperator,
-		contract.CommandPayloadRunMaintenanceTriggerPreMigration,
-	}
+	triggers := []contract.CommandPayloadRunMaintenanceTrigger{contract.CommandPayloadRunMaintenanceTriggerOperator}
 	for _, kind := range []contract.MaintenanceKind{"gc", "backup"} {
 		for _, ok := range []bool{true, false} {
 			for _, trigger := range triggers {

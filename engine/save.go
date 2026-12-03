@@ -127,7 +127,6 @@ func (w *writer) saveTaskRow(ctx context.Context, before aggregate, after task.T
 			EnqueueSeq:     int64(after.EnqueueSeq),
 			CreatedAt:      string(rec.CreatedAt),
 			UpdatedAt:      string(rec.UpdatedAt),
-			ParentTaskID:   sql.NullString{},
 			RerunOfTaskID:  nullable(rec.RerunOfTaskID),
 		})
 		if err != nil {
@@ -261,15 +260,14 @@ func (w *writer) updateRunCapacity(ctx context.Context, run task.Run) error {
 		usage = sql.NullString{String: string(raw), Valid: true}
 	}
 	n, err := w.q.UpdateStageRunCapacity(ctx, store.UpdateStageRunCapacityParams{
-		ID:               string(run.Record.ID),
-		BrokerRef:        nullableRef(observed.Ref),
-		BrokerStatus:     nullable(&observed.Status),
-		BrokerReason:     nullable(observed.Reason),
-		BrokerGeneration: sql.NullInt64{Int64: int64(run.CapacityGen), Valid: true},
-		BrokerVersion:    sql.NullInt64{Int64: int64(observed.Version), Valid: true},
-		BrokerSettled:    flag(observed.Settled),
-		BrokerUsage:      usage,
-		BrokerWaitedMs:   nullableInt(observed.WaitedMs),
+		ID:             string(run.Record.ID),
+		BrokerRef:      nullableRef(observed.Ref),
+		BrokerStatus:   nullable(&observed.Status),
+		BrokerReason:   nullable(observed.Reason),
+		BrokerVersion:  sql.NullInt64{Int64: int64(observed.Version), Valid: true},
+		BrokerSettled:  flag(observed.Settled),
+		BrokerUsage:    usage,
+		BrokerWaitedMs: nullableInt(observed.WaitedMs),
 	})
 	return oneRow(n, err, "capacity of run "+string(run.Record.ID))
 }

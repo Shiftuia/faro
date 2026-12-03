@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/ops"
@@ -860,22 +861,36 @@ func validTier(t contract.Tier) bool {
 	}
 }
 
+// validCLI enforces common.v1 $defs/cli: open, the key rule applies. Whether
+// c has a runner is config's job.
 func validCLI(c contract.CLI) bool {
-	switch c {
-	case contract.CLISubscription:
-		return true
-	default:
-		return false
-	}
+	return validKey(string(c))
 }
 
+// validEffort enforces common.v1 $defs/effort: open, the key rule applies.
+// Whether e is one this build knows is config's job.
 func validEffort(e contract.Effort) bool {
-	switch e {
-	case contract.EffortLow, contract.EffortMedium, contract.EffortHigh, contract.EffortXhigh, contract.EffortMax:
-		return true
-	default:
+	return validKey(string(e))
+}
+
+// validKey enforces common.v1 $defs/key: 1..64 valid UTF-8 runes with no
+// ASCII whitespace or control bytes (0x00..0x20, 0x7F), checked byte by byte
+// (no regex, INV-2).
+func validKey(s string) bool {
+	if !utf8.ValidString(s) {
 		return false
 	}
+	n := utf8.RuneCountInString(s)
+	if n < 1 || n > 64 {
+		return false
+	}
+	for i := range len(s) {
+		b := s[i]
+		if b <= 0x20 || b == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func validRouteSource(s contract.RouteSource) bool {

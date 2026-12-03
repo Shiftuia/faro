@@ -169,7 +169,6 @@ type AgentSpecTask struct {
 type AlertKind string
 
 const AlertKindBrokerContract AlertKind = "broker_contract"
-const AlertKindBrokerHistoryReset AlertKind = "broker_history_reset"
 const AlertKindBrokerSessionLost AlertKind = "broker_session_lost"
 const AlertKindBrokerUnreachable AlertKind = "broker_unreachable"
 const AlertKindCLIUntestedVersion AlertKind = "cli_untested_version"
@@ -350,8 +349,6 @@ type CommandPayloadRunMaintenance struct {
 type CommandPayloadRunMaintenanceTrigger string
 
 const CommandPayloadRunMaintenanceTriggerOperator CommandPayloadRunMaintenanceTrigger = "operator"
-const CommandPayloadRunMaintenanceTriggerPreMigration CommandPayloadRunMaintenanceTrigger = "pre_migration"
-const CommandPayloadRunMaintenanceTriggerSchedule CommandPayloadRunMaintenanceTrigger = "schedule"
 
 // Built by the pure notify.For(input, derived), or by core/ops as the retry of
 // a failed send with not_before = command.finished.ts + backoff. Sent once per
@@ -424,9 +421,8 @@ type CommandRecord struct {
 	// Kind corresponds to the JSON schema field "kind".
 	Kind CommandKind `json:"kind"`
 
-	// run_maintenance and send_notification only: not dispatched before this (the
-	// gc/backup cadence and notification backoff live on the command, no timer
-	// rows).
+	// send_notification only: not dispatched before this (the notification backoff
+	// lives on the command, no timer rows).
 	NotBefore *Timestamp `json:"not_before"`
 
 	// Payload corresponds to the JSON schema field "payload".
@@ -1162,6 +1158,10 @@ type EventPayloadConfigApplied struct {
 	// FaroRevision corresponds to the JSON schema field "faro_revision".
 	FaroRevision GitSHA `json:"faro_revision"`
 
+	// The reference values this event registered, each now a row whose added_seq is
+	// this event's seq; empty lists when it registered none.
+	Vocabulary Vocabulary `json:"vocabulary"`
+
 	// The declarations loaded (their bodies go to work_types rows).
 	WorkTypes []WorkTypeRef `json:"work_types"`
 }
@@ -1763,10 +1763,10 @@ type HealthDB struct {
 
 	LastSeq *Seq `json:"last_seq"`
 
-	// Ok corresponds to the JSON schema field "ok".
+	// The database carries the fingerprint of every migration this build ships.
 	Ok bool `json:"ok"`
 
-	// SchemaVersion corresponds to the JSON schema field "schema_version".
+	// How many of this build's forward migrations the database has applied.
 	SchemaVersion int `json:"schema_version"`
 }
 
@@ -2306,7 +2306,6 @@ type OutcomeCode string
 
 const OutcomeCodeCancelled OutcomeCode = "cancelled"
 const OutcomeCodeDelivered OutcomeCode = "delivered"
-const OutcomeCodeEscalated OutcomeCode = "escalated"
 
 type OutputContract string
 
@@ -2461,6 +2460,18 @@ type QueueTasksElem struct {
 
 // Human reason; display and audit only.
 type ReasonText string
+
+type RegisteredResultSchema struct {
+	// ID corresponds to the JSON schema field "id".
+	ID OutputContract `json:"id"`
+
+	// The schema's status enum.
+	RoutingKeys []StageOutcome `json:"routing_keys"`
+
+	// SHA-256 of the schema's canonical JSON (JCS) bytes; a registered id with other
+	// bytes refuses startup.
+	SHA256 SHA256 `json:"sha256"`
+}
 
 type RejectReason string
 
@@ -2987,7 +2998,6 @@ type TaskState string
 const TaskStateBlocked TaskState = "blocked"
 const TaskStateCancelled TaskState = "cancelled"
 const TaskStateDone TaskState = "done"
-const TaskStateEscalated TaskState = "escalated"
 const TaskStateQueued TaskState = "queued"
 const TaskStateRunning TaskState = "running"
 
@@ -3048,7 +3058,6 @@ type TerminalTaskState string
 
 const TerminalTaskStateCancelled TerminalTaskState = "cancelled"
 const TerminalTaskStateDone TerminalTaskState = "done"
-const TerminalTaskStateEscalated TerminalTaskState = "escalated"
 
 type Tier string
 
@@ -3147,6 +3156,35 @@ type Usage struct {
 type UsageCostUSD = *Decimal
 
 type UsageReasoningTokens *int
+
+// Open vocabularies by domain, each value a reference row (a ref_* table,
+// result_schemas, result_routing_keys). Rows are inserted, never updated or
+// deleted.
+type Vocabulary struct {
+	// Alert kinds of this build.
+	AlertKinds []Key `json:"alert_kinds"`
+
+	// CLIs of the configured accounts.
+	Clis []Key `json:"clis"`
+
+	// Efforts of this build.
+	Efforts []Key `json:"efforts"`
+
+	// Event kinds of this build.
+	EventKinds []Key `json:"event_kinds"`
+
+	// Failure classes of this build.
+	FailureClasses []Key `json:"failure_classes"`
+
+	// Terminal outcomes: cancelled and every loaded declaration's terminal_outcomes.
+	OutcomeCodes []Key `json:"outcome_codes"`
+
+	// Result schemas registered with their bytes' digest and routing keys.
+	ResultSchemas []RegisteredResultSchema `json:"result_schemas"`
+
+	// Stage kinds of this build.
+	StageKinds []Key `json:"stage_kinds"`
+}
 
 // Why a queued task or a waiting/starting run does not proceed, computed from the
 // live snapshot at read time, never stored, in precedence order. A flat record:

@@ -25,7 +25,7 @@ func newLeaseRace(t *testing.T, b *lab) *leaseRace {
 	// once, so whether a failure counted is visible without moving the clock.
 	b.cfg.Hostres.AlertAfterS = 0
 	r := &leaseRace{lab: b, cmd: b.prepare("lease-trigger")}
-	b.seedView(r.cmd, 50, "queued", 0, 2)
+	b.seedView(r.cmd, 50, "queued", 2)
 	r.before = r.ref()
 	b.start()
 	r.poll = b.poll(50)
@@ -94,13 +94,12 @@ func (r *leaseRace) lostOnce() {
 	t.Helper()
 	equal(t, r.projection(r.cmd), "lost/4")
 	equal(t, value[int](t, r.peer, `SELECT count(*) FROM stage_runs WHERE id=? AND state='stopping' AND stop_cause='capacity_lost'
- AND broker_generation=0 AND json_extract(broker_ref,'$.view.end_reason')='session_expired' AND json_extract(broker_ref,'$.view.confirmed')=1
+ AND json_extract(broker_ref,'$.view.end_reason')='session_expired' AND json_extract(broker_ref,'$.view.confirmed')=1
  AND json_type(broker_ref,'$.view.grant') IS NULL`, *r.cmd.StageRunID), 1)
 	equal(t, value[int](t, r.peer, `SELECT count(*) FROM events e JOIN outbox o ON o.caused_by_event=e.id
  WHERE e.stage_run_id=? AND e.kind='stage_run.capacity_observed' AND e.idempotency_key=?
  AND o.kind='stop_job' AND json_extract(o.payload_json,'$.cause')='capacity_lost'`, *r.cmd.StageRunID, "capacity:0:"+id(50)+":4"), 1)
 	equal(t, value[int](t, r.peer, "SELECT count(*) FROM outbox WHERE stage_run_id=? AND kind='stop_job'", *r.cmd.StageRunID), 1)
-	equal(t, value[int](t, r.peer, "SELECT history_gen FROM broker_cursor WHERE host_id=?", host), 0)
 }
 
 // livePoll is the precondition of a late poll reply: a draining lease is

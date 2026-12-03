@@ -281,7 +281,7 @@ func validateGateRecord(g contract.GateRecord) error {
 
 func isTerminalTask(s contract.TaskState) bool {
 	switch s {
-	case contract.TaskStateDone, contract.TaskStateCancelled, contract.TaskStateEscalated:
+	case contract.TaskStateDone, contract.TaskStateCancelled:
 		return true
 	case contract.TaskStateQueued, contract.TaskStateRunning, contract.TaskStateBlocked:
 		return false
@@ -304,7 +304,7 @@ func isTerminalRun(s contract.StageRunState) bool {
 func validTaskState(s contract.TaskState) bool {
 	switch s {
 	case contract.TaskStateQueued, contract.TaskStateRunning, contract.TaskStateBlocked,
-		contract.TaskStateDone, contract.TaskStateCancelled, contract.TaskStateEscalated:
+		contract.TaskStateDone, contract.TaskStateCancelled:
 		return true
 	default:
 		return false
@@ -347,13 +347,10 @@ func validRepoKind(k contract.RepoKind) bool {
 	}
 }
 
+// validOutcomeCode enforces common.v1 $defs/outcome_code: open, the key rule
+// applies. Whether c is actually registered is the store's job (INV-23).
 func validOutcomeCode(c contract.OutcomeCode) bool {
-	switch c {
-	case contract.OutcomeCodeDelivered, contract.OutcomeCodeCancelled, contract.OutcomeCodeEscalated:
-		return true
-	default:
-		return false
-	}
+	return validKey(string(c))
 }
 
 func validRunState(s contract.StageRunState) bool {
@@ -385,22 +382,16 @@ func validStopCause(c contract.StopCause) bool {
 	}
 }
 
+// validCLI enforces common.v1 $defs/cli: open, the key rule applies. Whether c
+// has a runner is config's job.
 func validCLI(c contract.CLI) bool {
-	switch c {
-	case contract.CLISubscription:
-		return true
-	default:
-		return false
-	}
+	return validKey(string(c))
 }
 
+// validEffort enforces common.v1 $defs/effort: open, the key rule applies.
+// Whether e is one this build knows is config's job.
 func validEffort(e contract.Effort) bool {
-	switch e {
-	case contract.EffortLow, contract.EffortMedium, contract.EffortHigh, contract.EffortXhigh, contract.EffortMax:
-		return true
-	default:
-		return false
-	}
+	return validKey(string(e))
 }
 
 func validRouteSource(s contract.RouteSource) bool {
@@ -412,13 +403,10 @@ func validRouteSource(s contract.RouteSource) bool {
 	}
 }
 
+// validOutputContract enforces common.v1 $defs/output_contract: open, the key
+// rule applies. Whether c is a registered result schema id is the store's job.
 func validOutputContract(c contract.OutputContract) bool {
-	switch c {
-	case contract.OutputContractFaroResultResearchV1, contract.OutputContractFaroDeliveryV1:
-		return true
-	default:
-		return false
-	}
+	return validKey(string(c))
 }
 
 func validInvocationKind(k contract.InvocationKind) bool {
@@ -489,16 +477,10 @@ func validActorKind(k contract.ActorKind) bool {
 	}
 }
 
+// validFailureClass enforces common.v1 $defs/failure_class: open, the key
+// rule applies. Whether c is registered is the store's job.
 func validFailureClass(c contract.FailureClass) bool {
-	switch c {
-	case contract.FailureClassLimit, contract.FailureClassAuth, contract.FailureClassTransient,
-		contract.FailureClassStalled, contract.FailureClassLost, contract.FailureClassSpawnError,
-		contract.FailureClassGitFetchTimeout, contract.FailureClassCapacityLost, contract.FailureClassBudgetExhausted, contract.FailureClassInvalidOutput,
-		contract.FailureClassProtocolError, contract.FailureClassPermissionViolation, contract.FailureClassUnreconciled:
-		return true
-	default:
-		return false
-	}
+	return validKey(string(c))
 }
 
 func validBrokerStatus(s contract.BrokerStatus) bool {
@@ -521,14 +503,11 @@ func validBrokerReason(r contract.BrokerReason) bool {
 	}
 }
 
+// validStageOutcome enforces common.v1 $defs/stage_outcome: open, the key
+// rule applies. Whether o is a routing key registered for its result schema
+// is the store's job.
 func validStageOutcome(o contract.StageOutcome) bool {
-	switch o {
-	case contract.StageOutcomeDone, contract.StageOutcomeBlocked,
-		contract.StageOutcomeDelivered, contract.StageOutcomeRejected:
-		return true
-	default:
-		return false
-	}
+	return validKey(string(o))
 }
 
 func validDeliveryRejection(r contract.DeliveryRejection) bool {

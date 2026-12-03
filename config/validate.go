@@ -289,6 +289,9 @@ func validateRolesAndRouting(cfg contract.Config, decls []worktype.Declaration) 
 			if !enabledCLI[bridge.DefaultModel.CLI] {
 				return fmt.Errorf("config: role %q default_model cli %q has no enabled account", roleID, bridge.DefaultModel.CLI)
 			}
+			if !slices.Contains(contract.KnownEffortValues, bridge.DefaultModel.Effort) {
+				return fmt.Errorf("config: role %q default_model effort %q is not one this build knows", roleID, bridge.DefaultModel.Effort)
+			}
 		}
 	}
 
@@ -364,6 +367,9 @@ func validateRoutingTable(
 			}
 			if !enabledCLI[c.CLI] {
 				return fmt.Errorf("config: routing.table[%d] candidate cli %q has no enabled account", i, c.CLI)
+			}
+			if !slices.Contains(contract.KnownEffortValues, c.Effort) {
+				return fmt.Errorf("config: routing.table[%d] candidate effort %q is not one this build knows", i, c.Effort)
 			}
 			candidateCLI[c.CLI] = true
 		}

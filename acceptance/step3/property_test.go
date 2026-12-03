@@ -226,7 +226,7 @@ func (w *world) progress(r *rand.Rand, classes []contract.FailureClass) (task.In
 			}
 		case contract.StageRunStateSucceeded, contract.StageRunStateFailed, contract.StageRunStateStopped:
 		}
-	case contract.TaskStateDone, contract.TaskStateCancelled, contract.TaskStateEscalated:
+	case contract.TaskStateDone, contract.TaskStateCancelled:
 	}
 	return task.Input{}, false
 }

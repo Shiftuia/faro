@@ -32,7 +32,6 @@ func (e *Engine) BrokerCursor(ctx context.Context, hostID string) (broker.Cursor
 		HostID:     hostID,
 		InstanceID: contract.UUID(row.InstanceID),
 		Seq:        contract.Seq(row.Seq),
-		Generation: int(row.HistoryGen),
 	}, true, nil
 }
 
@@ -89,13 +88,13 @@ func openRuns(ctx context.Context, q *store.Queries) ([]broker.Run, error) {
 	return runs, nil
 }
 
-// RetainedBrokerRuns returns the ref-only record of every run with a reference
-// recorded in generation, open or settled, without loading full broker.Run
+// RetainedBrokerRuns returns the ref-only record of every run with a
+// reference ever recorded, open or settled, without loading full broker.Run
 // state or decoding any stored observation or start job (ADR 0031).
-func (e *Engine) RetainedBrokerRuns(ctx context.Context, generation int) ([]broker.RetainedRef, error) {
+func (e *Engine) RetainedBrokerRuns(ctx context.Context) ([]broker.RetainedRef, error) {
 	var refs []broker.RetainedRef
 	err := store.ReadTx(ctx, e.db, func(tx *sql.Tx) error {
-		rows, err := store.New(tx).RetainedBrokerRuns(ctx, int64(generation))
+		rows, err := store.New(tx).RetainedBrokerRuns(ctx)
 		if err != nil {
 			return fmt.Errorf("engine: retained broker runs: %w", err)
 		}
@@ -113,8 +112,8 @@ func (e *Engine) RetainedBrokerRuns(ctx context.Context, generation int) ([]brok
 }
 
 // SetBrokerRef binds, moves or clears the reference of a run without an accepted
-// observation. It reports false, writing nothing, when the history moved, the
-// run has an observation, or change declines.
+// observation. It reports false, writing nothing, when the run has an
+// observation, or change declines.
 func (e *Engine) SetBrokerRef(
 	ctx context.Context,
 	hostID string,
@@ -124,8 +123,7 @@ func (e *Engine) SetBrokerRef(
 ) (bool, error) {
 	changed := false
 	err := e.commit(ctx, func(w *writer) error {
-		cursor, err := w.q.BrokerCursor(ctx, hostID)
-		if err != nil {
+		if _, err := w.q.BrokerCursor(ctx, hostID); err != nil {
 			return fmt.Errorf("engine: broker cursor: %w", err)
 		}
 		run, err := loadCapacityRun(ctx, w.q, runID)
@@ -133,7 +131,7 @@ func (e *Engine) SetBrokerRef(
 			return err
 		}
 		e.observe()
-		if int(cursor.HistoryGen) != generation || run.Capacity != nil {
+		if run.Capacity != nil {
 			return nil
 		}
 		ref, ok := change(run.Run)
@@ -157,8 +155,7 @@ func (w *writer) swapRef(ctx context.Context, run broker.Run, ref contract.Broke
 }
 
 // ObserveCapacity applies the observation report returns as
-// stage_run.capacity_observed. One read in another history, or already recorded
-// under key, changes nothing.
+// stage_run.capacity_observed. Already recorded under key changes nothing.
 func (e *Engine) ObserveCapacity(
 	ctx context.Context,
 	hostID string,
@@ -168,15 +165,14 @@ func (e *Engine) ObserveCapacity(
 	report func(broker.Run) (broker.Observation, bool, error),
 ) error {
 	return e.commit(ctx, func(w *writer) error {
-		cursor, err := w.q.BrokerCursor(ctx, hostID)
-		if err != nil {
+		if _, err := w.q.BrokerCursor(ctx, hostID); err != nil {
 			return fmt.Errorf("engine: broker cursor: %w", err)
 		}
 		_, found, err := w.prior(ctx, systemActor, key)
 		if err != nil {
 			return err
 		}
-		if int(cursor.HistoryGen) != generation || found {
+		if found {
 			e.observe()
 			return nil
 		}
@@ -245,7 +241,7 @@ func (w *writer) moveCursor(
 	// The rebind runs even for an unchanged instance: it compares what the
 	// subscriber observed.
 	n, err := w.q.RebindBrokerInstance(ctx, store.RebindBrokerInstanceParams{
-		HostID: from.HostID, HistoryGen: int64(from.Generation), InstanceID: string(instance),
+		HostID: from.HostID, InstanceID: string(instance),
 		PreviousInstanceID: string(from.InstanceID), PreviousSeq: int64(from.Seq),
 	})
 	if err != nil {
@@ -255,7 +251,7 @@ func (w *writer) moveCursor(
 		return errStaleCursor
 	}
 	n, err = w.q.AdvanceBrokerCursor(ctx, store.AdvanceBrokerCursorParams{
-		HostID: from.HostID, HistoryGen: int64(from.Generation), InstanceID: string(instance), Seq: int64(seq),
+		HostID: from.HostID, InstanceID: string(instance), Seq: int64(seq),
 		Now: string(w.e.timestamp()),
 	})
 	if err != nil {

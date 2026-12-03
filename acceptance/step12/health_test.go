@@ -22,7 +22,7 @@ func TestHealthReport(t *testing.T) {
 	f.failureGate(t, 12) // its deadline is gateTime, the next wake-up
 	f.maint(t, 80, "pending", 0)
 	write(t, f.db, `INSERT INTO outbox(id,kind,state,attempts,caused_by_event,payload_json,created_at,not_before)
- VALUES(?,'run_maintenance','pending',0,?,'{"kind":"backup","trigger":"schedule"}',?,?)`, id(82), id(1), epoch, "2026-11-26T09:00:00.000000000Z")
+ VALUES(?,'send_notification','pending',0,?,'{}',?,?)`, id(82), id(1), epoch, "2026-11-26T09:00:00.000000000Z")
 	h := f.reads(at(minute))
 	doc := read(t, h, "/v1/health", schemaHealth)
 

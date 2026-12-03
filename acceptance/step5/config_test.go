@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -172,7 +173,6 @@ permissions = ["ro"]`},
 		{"slot range", "agent_slots = 1", "agent_slots = 0"},
 		{"missing endpoint", `endpoint = "unix:///faro/hostres.sock"`, ""},
 		{"missing boolean", "enabled = true", ""},
-		{"unknown CLI", `cli = "subscription", model = "sonnet"`, `cli = "other", model = "sonnet"`},
 		{"invalid role ceiling", `permission_ceiling = ["ro"]`, `permission_ceiling = ["sudo"]`},
 		{"duplicate key", "config_version = 1", "config_version = 1\nconfig_version = 1"},
 	} {
@@ -182,6 +182,43 @@ permissions = ["ro"]`},
 			}
 		})
 	}
+}
+
+// INV-3: effort is an open key in the contracts, so decoding takes any value; config load refuses one outside the
+// build's known efforts wherever the config names an effort (a role's default model and every routing candidate),
+// before the store's reference rows would refuse it at the first admission.
+func TestConfigRejectsAnUnknownEffortAtEverySite(t *testing.T) {
+	base := toml(t, t.TempDir())
+	_, err := load(t, base)
+	check(t, err)
+	const site = `effort = "`
+	parts := strings.Split(base, site)
+	if len(parts) < 3 {
+		t.Fatalf("fixture names %d efforts, want a default model and a routing candidate", len(parts)-1)
+	}
+	for i := 1; i < len(parts); i++ {
+		_, rest, _ := strings.Cut(parts[i], `"`)
+		mutated := slices.Clone(parts)
+		mutated[i] = `ultra"` + rest
+		t.Run(fmt.Sprintf("effort site %d", i), func(t *testing.T) {
+			if _, err := load(t, strings.Join(mutated, site)); err == nil {
+				t.Fatalf("config with effort ultra at site %d accepted", i)
+			}
+		})
+	}
+}
+
+// the CLI vocabulary is open: config load takes any CLI key, and the Runner registry refuses one it has no
+// runner for at startup (cmd/faro: TestServeAdmitsExactlyTheRegistrysRunners).
+func TestConfigLoadLeavesTheCLIToTheRunnerRegistry(t *testing.T) {
+	src := toml(t, t.TempDir())
+	if !strings.Contains(src, `cli = "subscription"`) {
+		t.Fatal("fixture names no subscription CLI")
+	}
+	cfg, err := load(t, strings.ReplaceAll(src, `cli = "subscription"`, `cli = "other"`))
+	check(t, err)
+	equal(t, string(cfg.Routing.Accounts[0].CLI), "other")
+	equal(t, string(cfg.Routing.Table[0].Candidates[0].CLI), "other")
 }
 
 func TestConfigRejectsSharedClientDigest(t *testing.T) {

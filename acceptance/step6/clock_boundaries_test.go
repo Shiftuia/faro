@@ -151,8 +151,11 @@ func TestDispatchClaimUsesReservedTime(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := setup(t)
-			f.maint(t, 80, "pending", 0)
-			write(t, f.db, "UPDATE outbox SET not_before=? WHERE id=?", minute, id(80))
+			// Only a notification is deferred (not_before); this retry is due at minute.
+			payload := object{"notification_id": id(81), "target": *f.cfg.Notify.Target,
+				"template": "gate_opened", "about_event_id": id(1)}
+			write(t, f.db, `INSERT INTO outbox(id,kind,caused_by_event,payload_json,state,created_at,not_before)
+ VALUES(?,'send_notification',?,?,'pending',?,?)`, id(80), id(1), encoded(t, payload), epoch, minute)
 			now := instant(minute)
 			e := engine.New(f.db, f.cfg, commitSHA(), func() time.Time { return now }, nil)
 			beforeBegin(t, f.db, func() { now = instant(tc.reservedAt) })

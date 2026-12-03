@@ -45,7 +45,7 @@ func (f *fixture) start(t *testing.T) (*engine.Engine, string) {
 func (f *fixture) maint(t *testing.T, n int, state string, attempts int) {
 	t.Helper()
 	write(t, f.db, `INSERT INTO outbox(id,kind,state,attempts,caused_by_event,payload_json,created_at,dispatched_at)
- VALUES(?,'run_maintenance',?,?,?,'{"kind":"gc","trigger":"schedule"}',?,CASE WHEN ?='dispatched' THEN ? END)`, id(n), state, attempts, id(1), epoch, state, epoch)
+ VALUES(?,'run_maintenance',?,?,?,'{"kind":"gc","trigger":"operator"}',?,CASE WHEN ?='dispatched' THEN ? END)`, id(n), state, attempts, id(1), epoch, state, epoch)
 }
 
 // INV-17

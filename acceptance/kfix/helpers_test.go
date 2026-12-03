@@ -237,11 +237,8 @@ func openDB(t *testing.T) *sql.DB {
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = db.Close() })
 	exec(t, db, "PRAGMA foreign_keys = ON")
-	up, _, ok := strings.Cut(string(repoFile(t, "db/migrations/0001_init.sql")), "-- +goose Down")
-	if !ok {
-		t.Fatal("missing goose Down marker")
-	}
-	exec(t, db, up)
+	exec(t, db, string(repoFile(t, "db/migrations/0001_init.sql")))
+	shipped.SeedVocabulary(t, db)
 	return db
 }
 

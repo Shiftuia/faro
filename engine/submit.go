@@ -27,7 +27,7 @@ const rejectedKindMaxRunes = 64
 // the facts at commit no longer allow: its reporter looks again, or yields to the
 // run's stop. An unknown or schema-invalid input appends only its event.rejected.
 func (e *Engine) Submit(ctx context.Context, input contract.EventRecord) error {
-	in, err := e.readReport(input)
+	in, err := e.readReport(ctx, input)
 	if errors.Is(err, errUnreadable) {
 		return e.rejectUnreadable(ctx, in.ev)
 	}
@@ -56,7 +56,7 @@ func (e *Engine) SubmitCompletion(ctx context.Context, started, ended contract.E
 	reports := []contract.EventRecord{started, ended}
 	read := make([]readInput, len(reports))
 	for i, report := range reports {
-		in, err := e.readReport(report)
+		in, err := e.readReport(ctx, report)
 		if errors.Is(err, errUnreadable) {
 			return e.rejectUnreadable(ctx, in.ev)
 		}
@@ -94,7 +94,7 @@ type readInput struct {
 
 // readReport gives a report its identity and decodes it strictly. An unreadable
 // one comes back as it was, with errUnreadable.
-func (e *Engine) readReport(input contract.EventRecord) (readInput, error) {
+func (e *Engine) readReport(ctx context.Context, input contract.EventRecord) (readInput, error) {
 	input.ID = e.newID()
 	input.Seq = 1 // a placeholder for validation; the append assigns the real one
 	input.IdempotencyKey = nil
@@ -114,12 +114,52 @@ func (e *Engine) readReport(input contract.EventRecord) (readInput, error) {
 	if err != nil {
 		return readInput{}, err
 	}
+	registered, err := e.vocabularyRegistered(ctx, payload)
+	if err != nil {
+		return readInput{}, err
+	}
+	if !registered {
+		return readInput{ev: input}, errUnreadable
+	}
 	ts, err := store.CanonicalTS(string(ev.Ts))
 	if err != nil {
 		return readInput{}, err
 	}
 	ev.Ts = contract.Timestamp(ts)
 	return readInput{ev: ev, payload: payload}, nil
+}
+
+// vocabularyRegistered reports whether a stage_run.ended report's failure
+// class and result routing key (for its schema) are registered: a decoded
+// end report naming neither is schema-invalid exactly as a decode failure
+// is, before the vocabulary ever opens (INV-3).
+func (e *Engine) vocabularyRegistered(ctx context.Context, payload any) (bool, error) {
+	ended, ok := payload.(contract.EventPayloadStageRunEnded)
+	if !ok {
+		return true, nil
+	}
+	q := store.New(e.db)
+	if ended.Failure != nil {
+		ok, err := q.FailureClassRegistered(ctx, string(ended.Failure.Class))
+		if err != nil {
+			return false, fmt.Errorf("engine: failure class %s: %w", ended.Failure.Class, err)
+		}
+		if !ok {
+			return false, nil
+		}
+	}
+	if ended.Result != nil {
+		ok, err := q.ResultRoutingKeyRegistered(ctx, store.ResultRoutingKeyRegisteredParams{
+			SchemaID: string(ended.Result.Schema), Key: string(ended.Result.RoutingKey),
+		})
+		if err != nil {
+			return false, fmt.Errorf("engine: routing key %s of %s: %w", ended.Result.RoutingKey, ended.Result.Schema, err)
+		}
+		if !ok {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // reportPayload decodes the typed payload of a supported internal input.

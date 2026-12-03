@@ -258,7 +258,8 @@ func (w *writer) loadRuns(ctx context.Context, taskID string) ([]task.Run, error
 			}
 			rec.Invocations = append(rec.Invocations, inv)
 		}
-		runs = append(runs, task.Run{Record: rec, CapacityGen: int(r.BrokerGeneration.Int64)})
+		// The broker history generation is always 0 and is never stored (INV-21).
+		runs = append(runs, task.Run{Record: rec})
 	}
 	return runs, nil
 }

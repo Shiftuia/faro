@@ -3,13 +3,13 @@ retired = ["docs/SPEC.md", "docs/decisions", ".agents/skills", ".claude/skills"]
 markdown_allow = ["acceptance/*/README.md"]
 
 [budgets]
-agents_bytes = 6000
+agents_bytes = 6200
 agents_lines = 100
 readme_lines = 30
-status_bytes = 17000
+status_bytes = 20500
 status_lines = 150
 decisions_bytes = 5000
-specs_total_bytes = 99447
+specs_total_bytes = 104000
 requirement_chars = 500
 
 [[budgets.paths]]

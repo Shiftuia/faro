@@ -81,9 +81,7 @@ const advanceBrokerCursor = `-- name: AdvanceBrokerCursor :execrows
 UPDATE broker_cursor
 SET seq = ?1, updated_at = CAST(?2 AS TEXT)
 WHERE host_id = ?3
-  AND history_gen = ?4
-  AND rescan_needed = 0
-  AND instance_id = ?5
+  AND instance_id = ?4
   AND seq < ?1
 `
 
@@ -91,17 +89,15 @@ type AdvanceBrokerCursorParams struct {
 	Seq        int64
 	Now        string
 	HostID     string
-	HistoryGen int64
 	InstanceID string
 }
 
-// generation-, rescan-, instance-, and monotonic-seq-fenced update; 0 rows stops stale subscribers.
+// instance- and monotonic-seq-fenced update; 0 rows stops stale subscribers.
 func (q *Queries) AdvanceBrokerCursor(ctx context.Context, arg AdvanceBrokerCursorParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, advanceBrokerCursor,
 		arg.Seq,
 		arg.Now,
 		arg.HostID,
-		arg.HistoryGen,
 		arg.InstanceID,
 	)
 	if err != nil {
@@ -111,19 +107,18 @@ func (q *Queries) AdvanceBrokerCursor(ctx context.Context, arg AdvanceBrokerCurs
 }
 
 const brokerCursor = `-- name: BrokerCursor :one
-SELECT instance_id, seq, history_gen FROM broker_cursor WHERE host_id = ?1
+SELECT instance_id, seq FROM broker_cursor WHERE host_id = ?1
 `
 
 type BrokerCursorRow struct {
 	InstanceID string
 	Seq        int64
-	HistoryGen int64
 }
 
 func (q *Queries) BrokerCursor(ctx context.Context, hostID string) (BrokerCursorRow, error) {
 	row := q.db.QueryRowContext(ctx, brokerCursor, hostID)
 	var i BrokerCursorRow
-	err := row.Scan(&i.InstanceID, &i.Seq, &i.HistoryGen)
+	err := row.Scan(&i.InstanceID, &i.Seq)
 	return i, err
 }
 
@@ -411,8 +406,8 @@ func (q *Queries) EventByIdempotencyKey(ctx context.Context, arg EventByIdempote
 }
 
 const initBrokerCursor = `-- name: InitBrokerCursor :exec
-INSERT INTO broker_cursor (host_id, instance_id, seq, history_gen, rescan_needed, updated_at)
-VALUES (?1, ?2, ?3, 0, 0, CAST(?4 AS TEXT))
+INSERT INTO broker_cursor (host_id, instance_id, seq, updated_at)
+VALUES (?1, ?2, ?3, CAST(?4 AS TEXT))
 `
 
 type InitBrokerCursorParams struct {
@@ -637,7 +632,7 @@ func (q *Queries) RequeueDispatchedCommands(ctx context.Context) error {
 
 const retainedBrokerRuns = `-- name: RetainedBrokerRuns :many
 SELECT id, broker_ref FROM stage_runs
-WHERE broker_ref IS NOT NULL AND broker_generation = ?1
+WHERE broker_ref IS NOT NULL
 ORDER BY created_seq
 `
 
@@ -646,12 +641,12 @@ type RetainedBrokerRunsRow struct {
 	BrokerRef sql.NullString
 }
 
-// every run's id and raw reference recorded in this history generation, open or settled: unlike
+// every run's id and raw reference ever recorded, open or settled: unlike
 // OpenBrokerRuns, a settled lease stays visible so a late-arriving event can still resolve its
 // ownership, independent of the open-run watcher and the session release scan. A single-table
 // reference read: ownership never needs the task, outbox or event state a full broker.Run joins.
-func (q *Queries) RetainedBrokerRuns(ctx context.Context, generation sql.NullInt64) ([]RetainedBrokerRunsRow, error) {
-	rows, err := q.db.QueryContext(ctx, retainedBrokerRuns, generation)
+func (q *Queries) RetainedBrokerRuns(ctx context.Context) ([]RetainedBrokerRunsRow, error) {
+	rows, err := q.db.QueryContext(ctx, retainedBrokerRuns)
 	if err != nil {
 		return nil, err
 	}
@@ -759,25 +754,23 @@ UPDATE stage_runs
 SET broker_ref = ?1,
     broker_status = ?2,
     broker_reason = ?3,
-    broker_generation = ?4,
-    broker_version = ?5,
-    broker_settled = ?6,
-    broker_usage = ?7,
-    broker_waited_ms = ?8,
+    broker_version = ?4,
+    broker_settled = ?5,
+    broker_usage = ?6,
+    broker_waited_ms = ?7,
     broker_pending = 0
-WHERE id = ?9
+WHERE id = ?8
 `
 
 type UpdateStageRunCapacityParams struct {
-	BrokerRef        sql.NullString
-	BrokerStatus     sql.NullString
-	BrokerReason     sql.NullString
-	BrokerGeneration sql.NullInt64
-	BrokerVersion    sql.NullInt64
-	BrokerSettled    int64
-	BrokerUsage      sql.NullString
-	BrokerWaitedMs   sql.NullInt64
-	ID               string
+	BrokerRef      sql.NullString
+	BrokerStatus   sql.NullString
+	BrokerReason   sql.NullString
+	BrokerVersion  sql.NullInt64
+	BrokerSettled  int64
+	BrokerUsage    sql.NullString
+	BrokerWaitedMs sql.NullInt64
+	ID             string
 }
 
 // enum: local
@@ -788,7 +781,6 @@ func (q *Queries) UpdateStageRunCapacity(ctx context.Context, arg UpdateStageRun
 		arg.BrokerRef,
 		arg.BrokerStatus,
 		arg.BrokerReason,
-		arg.BrokerGeneration,
 		arg.BrokerVersion,
 		arg.BrokerSettled,
 		arg.BrokerUsage,

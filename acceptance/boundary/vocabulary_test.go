@@ -299,15 +299,16 @@ func readEnum(t *testing.T, file string, keys ...string) []string {
 	return values
 }
 
-// TestAlertAndEventKinds checks decoded enum values, including JSON escapes.
+// TestAlertAndEventKinds checks decoded enum values, including JSON escapes; an
+// open vocabulary is checked on the values the build knows.
 func TestAlertAndEventKinds(t *testing.T) {
-	for _, enum := range []struct{ name, file, definition string }{
-		{"alert_kind", "common.v1.json", "alert_kind"},
-		{"event_kind", "event.v1.json", "kind"},
+	for _, enum := range []struct{ name, file, definition, member string }{
+		{"alert_kind", "common.v1.json", "alert_kind", "x-faro-known"},
+		{"event_kind", "event.v1.json", "kind", "enum"},
 	} {
 		t.Run(enum.name, func(t *testing.T) {
 			terms := slices.Concat(brokerWords, notifierWords, actorNames)
-			for _, value := range readEnum(t, enum.file, "$defs", enum.definition, "enum") {
+			for _, value := range readEnum(t, enum.file, "$defs", enum.definition, enum.member) {
 				if found := forbiddenTerms(value, terms); len(found) > 0 {
 					t.Errorf("%s %q contains %q", enum.name, value, found)
 				}

@@ -3,11 +3,11 @@ package step3_test
 import (
 	"database/sql"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	_ "modernc.org/sqlite"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 )
 
@@ -146,10 +146,7 @@ func TestTerminalTranscriptPathFitsMigration(t *testing.T) {
 func persistTerminalRun(t *testing.T, rec contract.StageRunRecord) {
 	t.Helper()
 	src := readFile(t, filepath.Join(repoRoot, "db", "migrations", "0001_init.sql"))
-	up, _, ok := strings.Cut(string(src), "-- +goose Down")
-	if !ok {
-		t.Fatal("initial migration is missing its Down marker")
-	}
+	up := string(src)
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -160,6 +157,7 @@ func persistTerminalRun(t *testing.T, rec contract.StageRunRecord) {
 	if _, err := db.ExecContext(ctx, "PRAGMA foreign_keys = ON;\n"+up); err != nil {
 		t.Fatalf("apply initial migration: %v", err)
 	}
+	shipped.SeedVocabulary(t, db)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)

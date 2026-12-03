@@ -18,12 +18,10 @@ type Alert struct {
 }
 
 type BrokerCursor struct {
-	HostID       string
-	InstanceID   string
-	Seq          int64
-	HistoryGen   int64
-	RescanNeeded int64
-	UpdatedAt    string
+	HostID     string
+	InstanceID string
+	Seq        int64
+	UpdatedAt  string
 }
 
 type Event struct {
@@ -107,6 +105,61 @@ type Outbox struct {
 	CancelledByEvent sql.NullString
 }
 
+type RefAlertKind struct {
+	Value    string
+	Origin   string
+	AddedSeq int64
+}
+
+type RefCli struct {
+	Value    string
+	Origin   string
+	AddedSeq int64
+}
+
+type RefEffort struct {
+	Value    string
+	Origin   string
+	AddedSeq int64
+}
+
+type RefEventKind struct {
+	Value    string
+	Origin   string
+	AddedSeq int64
+}
+
+type RefFailureClass struct {
+	Value    string
+	Origin   string
+	AddedSeq int64
+}
+
+type RefOutcomeCode struct {
+	Value    string
+	Origin   string
+	AddedSeq int64
+}
+
+type RefStageKind struct {
+	Value    string
+	Origin   string
+	AddedSeq int64
+}
+
+type ResultRoutingKey struct {
+	SchemaID string
+	Key      string
+}
+
+type ResultSchema struct {
+	ID         string
+	Sha256     string
+	SchemaJson string
+	Origin     string
+	AddedSeq   int64
+}
+
 type StageRun struct {
 	ID                    string
 	TaskID                string
@@ -141,7 +194,6 @@ type StageRun struct {
 	BrokerPending         int64
 	BrokerStatus          sql.NullString
 	BrokerReason          sql.NullString
-	BrokerGeneration      sql.NullInt64
 	BrokerVersion         sql.NullInt64
 	BrokerSettled         int64
 	BrokerWaitedMs        sql.NullInt64
@@ -203,7 +255,6 @@ type Task struct {
 	CreatedAt      string
 	UpdatedAt      string
 	ClosedAt       sql.NullString
-	ParentTaskID   sql.NullString
 	RerunOfTaskID  sql.NullString
 }
 

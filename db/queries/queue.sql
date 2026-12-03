@@ -91,7 +91,6 @@ UPDATE stage_runs
 SET broker_ref = sqlc.arg(broker_ref),
     broker_status = sqlc.arg(broker_status),
     broker_reason = sqlc.arg(broker_reason),
-    broker_generation = sqlc.arg(broker_generation),
     broker_version = sqlc.arg(broker_version),
     broker_settled = sqlc.arg(broker_settled),
     broker_usage = sqlc.arg(broker_usage),
@@ -106,29 +105,27 @@ WHERE broker_ref IS NOT NULL AND broker_settled = 0
 ORDER BY created_seq;
 
 -- name: RetainedBrokerRuns :many
--- every run's id and raw reference recorded in this history generation, open or settled: unlike
+-- every run's id and raw reference ever recorded, open or settled: unlike
 -- OpenBrokerRuns, a settled lease stays visible so a late-arriving event can still resolve its
 -- ownership, independent of the open-run watcher and the session release scan. A single-table
 -- reference read: ownership never needs the task, outbox or event state a full broker.Run joins.
 SELECT id, broker_ref FROM stage_runs
-WHERE broker_ref IS NOT NULL AND broker_generation = sqlc.arg(generation)
+WHERE broker_ref IS NOT NULL
 ORDER BY created_seq;
 
 -- name: BrokerCursor :one
-SELECT instance_id, seq, history_gen FROM broker_cursor WHERE host_id = sqlc.arg(host_id);
+SELECT instance_id, seq FROM broker_cursor WHERE host_id = sqlc.arg(host_id);
 
 -- name: InitBrokerCursor :exec
 -- initial cursor row creation before fenced advances.
-INSERT INTO broker_cursor (host_id, instance_id, seq, history_gen, rescan_needed, updated_at)
-VALUES (sqlc.arg(host_id), sqlc.arg(instance_id), sqlc.arg(seq), 0, 0, CAST(sqlc.arg(now) AS TEXT));
+INSERT INTO broker_cursor (host_id, instance_id, seq, updated_at)
+VALUES (sqlc.arg(host_id), sqlc.arg(instance_id), sqlc.arg(seq), CAST(sqlc.arg(now) AS TEXT));
 
 -- name: AdvanceBrokerCursor :execrows
--- generation-, rescan-, instance-, and monotonic-seq-fenced update; 0 rows stops stale subscribers.
+-- instance- and monotonic-seq-fenced update; 0 rows stops stale subscribers.
 UPDATE broker_cursor
 SET seq = sqlc.arg(seq), updated_at = CAST(sqlc.arg(now) AS TEXT)
 WHERE host_id = sqlc.arg(host_id)
-  AND history_gen = sqlc.arg(history_gen)
-  AND rescan_needed = 0
   AND instance_id = sqlc.arg(instance_id)
   AND seq < sqlc.arg(seq);
 

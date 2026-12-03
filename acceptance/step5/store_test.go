@@ -3,59 +3,11 @@ package step5_test
 import (
 	"database/sql"
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/store"
-	"github.com/pressly/goose/v3"
 )
-
-func TestGooseRoundTrip(t *testing.T) {
-	db := connect(t, filepath.Join(t.TempDir(), "migration.db"))
-	tables := []string{"events", "outbox", "work_types", "tasks", "stage_runs", "invocations", "gates", "switches", "alerts", "broker_cursor"}
-	ledger, err := goose.NewProvider(goose.DialectSQLite3, db, os.DirFS("../../db/migrations"))
-	check(t, err)
-	sources := ledger.ListSources()
-	if len(sources) == 0 {
-		t.Fatal("no migrations")
-	}
-	latest := sources[len(sources)-1].Version
-	// assertSchema(1) expects every migration applied and each table once; assertSchema(0) none.
-	assertSchema := func(want int) {
-		t.Helper()
-		v, err := ledger.GetDBVersion(t.Context())
-		check(t, err)
-		equal(t, v, latest*int64(want))
-		for _, name := range tables {
-			var count int
-			check(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM pragma_table_list
-				WHERE schema='main' AND type='table' AND strict=1 AND name=?`, name).Scan(&count))
-			if count != want {
-				t.Errorf("%s: found %d STRICT tables, want %d", name, count, want)
-			}
-			if want == 0 {
-				check(t, db.QueryRowContext(t.Context(), "SELECT count(*) FROM sqlite_schema WHERE name=?", name).Scan(&count))
-				equal(t, count, 0)
-			}
-		}
-	}
-	check(t, store.MigrateUp(t.Context(), db))
-	assertSchema(1)
-	writeTx(t, db, func(tx *sql.Tx) { seedStartCommand(t, tx) })
-	check(t, store.MigrateUp(t.Context(), db))
-	var count int
-	check(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM outbox
-		WHERE id=? AND kind='start_job' AND task_id=? AND stage_run_id=?`, id(30), id(10), id(20)).Scan(&count))
-	equal(t, count, 1)
-	check(t, store.MigrateDown(t.Context(), db))
-	assertSchema(0)
-	check(t, store.MigrateUp(t.Context(), db))
-	assertSchema(1)
-	check(t, db.QueryRowContext(t.Context(), "SELECT count(*) FROM events").Scan(&count))
-	equal(t, count, 0)
-}
 
 // INV-10
 func TestReadTxSnapshot(t *testing.T) {

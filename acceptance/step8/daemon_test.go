@@ -206,6 +206,8 @@ func runDaemonOverlay(t *testing.T, root, dir, testName string, extraFiles ...st
 	add("step8_metrics_broker_test.go", bytes.Replace(metrics, []byte("package brokertest"), []byte("package main_test"), 1))
 	builder := read(t, "../internal/shipped/shipped.go")
 	add("step8_shipped_test.go", bytes.Replace(builder, []byte("package shipped"), []byte("package main_test"), 1))
+	vocabulary := read(t, "../internal/shipped/vocabulary.go")
+	add("step8_vocabulary_test.go", bytes.Replace(vocabulary, []byte("package shipped"), []byte("package main_test"), 1))
 	waits := read(t, "../internal/livewait/livewait.go")
 	add("step8_livewait_test.go", bytes.Replace(waits, []byte("package livewait"), []byte("package main_test"), 1))
 	files := []string{
