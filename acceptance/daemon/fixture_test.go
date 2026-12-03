@@ -62,6 +62,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.declaration = shipped.WorkType(t, "research")
 	put(t, filepath.Join(root, "types", "research.json"), f.declaration)
+	shipped.WriteWorkTypes(t, filepath.Join(root, "types"), shipped.Schemas(t))
 	f.configureRoles(t)
 	git, err := exec.LookPath("git")
 	must(t, err)
@@ -194,7 +195,7 @@ func (f *fixture) seedDB(t *testing.T) (*sql.DB, contract.Config) {
 	execSQL(t, db, "PRAGMA journal_mode=WAL")
 	must(t, store.MigrateUp(t.Context(), db))
 	shipped.SeedVocabulary(t, db)
-	decls, err := worktype.Load(map[string][]byte{"research.json": f.declaration})
+	decls, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": f.declaration}))
 	must(t, err)
 	decl := decls[0]
 	payload := contract.EventPayloadConfigApplied{

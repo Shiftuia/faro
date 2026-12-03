@@ -107,7 +107,9 @@ func TestSubmitValidatesOriginalResultText(t *testing.T) {
 	}{
 		{"invalid-document", "# Reclaim / Восстановление\n\nLiteral replacement rune: \xff\n", nil, true},
 		{"invalid-typed-slice", validDocument, []string{"Valid question?", "Bad byte: \xff"}, true},
-		{"invalid-control-character", "# Notes\nBad byte: \x00\n", nil, true},
+		// The agent-text rule is the worker's (X-3, X-7): core reads only the envelope, so a NUL in a fitting body
+		// reported straight to the writer is stored as sent.
+		{"control-character-past-the-worker", "# Notes\nBad byte: \x00\n", nil, false},
 		{"valid-unicode", validDocument, nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -702,15 +702,21 @@ func makeStartJobCommand(
 		if err != nil {
 			return Command{}, err
 		}
+		result, ok := env.Graph.Result(stageDef.ID)
+		if !ok {
+			return Command{}, errors.New("task: stage " + string(stageDef.ID) + " has no result schema")
+		}
 		spec = contract.JobSpec{
 			Type: contract.JobSpecTypeAgent,
 			Agent: &contract.AgentSpec{
-				Route:             *run.Route,
-				TokenFile:         tokenFile,
-				Session:           buildAgentSession(s, run, ids),
-				OutputContract:    stageDef.OutputContract,
-				OutputMode:        contract.OutputModeNative,
-				Permissions:       perms,
+				Route:     *run.Route,
+				TokenFile: tokenFile,
+				Session:   buildAgentSession(s, run, ids),
+				Result: contract.AgentSpecResult{
+					ID: result.ID, SHA256: result.SHA256, Schema: result.Schema, Wire: result.Wire,
+				},
+				OutputMode:  contract.OutputModeNative,
+				Permissions: perms,
 				Role:              *run.Role,
 				AgentSkillsCommit: env.AgentSkillsCommit,
 				WorkType:          taskRec.WorkType,

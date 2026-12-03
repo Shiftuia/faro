@@ -2,9 +2,6 @@ package h2_test
 
 import (
 	"database/sql"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +9,7 @@ import (
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
+	"github.com/Shiftuia/faro/resultschema"
 )
 
 func TestH2_AC_9_UnifiedIdempotencyLookupAndRejectionMapping(t *testing.T) {
@@ -170,14 +168,20 @@ func checkVersionBound(t *testing.T) {
 
 func blockedResult(t *testing.T) map[string]any {
 	t.Helper()
-	body := readJSON[map[string]any](t, instance(t, "result.research.done"))
+	body := shipped.ResearchDone[map[string]any](t)
 	body["status"] = "blocked"
 	body["question"] = map[string]any{"text": "Continue?", "options": []any{map[string]any{"id": "go", "label": "Go"}}, "default_option": "go"}
 	return body
 }
 
+// checkResearchLengthKeywords: the envelope's question bounds, as the shipped research schema names them, are
+// enforced in Unicode characters by the loaded schema.
 func checkResearchLengthKeywords(t *testing.T) {
-	questionSchema := field(schema(t, "result.research"), "$defs", "question", "properties")
+	questionSchema := field(schema(t, "result-envelope"), "$defs", "question", "properties")
+	research, err := resultschema.Parse("result.research.v2.json", shipped.Schemas(t)["schemas/result.research.v2.json"])
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, p := range []struct {
 		name string
 		max  int
@@ -199,9 +203,9 @@ func checkResearchLengthKeywords(t *testing.T) {
 			q := body["question"].(map[string]any)
 			for _, n := range []int{0, 1, p.max, p.max + 1} {
 				p.edit(q, strings.Repeat("я", n))
-				_, err := decode.DecodeWithLimit("faro/result.research.v1", jsonBytes(t, body), 0)
-				if inBounds := n >= 1 && n <= p.max; inBounds != (err == nil) {
-					t.Errorf("strict schema at %d Unicode characters (bounds 1..%d): %v", n, p.max, err)
+				broken := research.Validate(jsonBytes(t, body), false)
+				if inBounds := n >= 1 && n <= p.max; inBounds != (len(broken) == 0) {
+					t.Errorf("research schema at %d Unicode characters (bounds 1..%d): %v", n, p.max, broken)
 				}
 			}
 		})
@@ -240,70 +244,4 @@ func checkDecisionOptionRelationships(t *testing.T) {
 			}
 		})
 	}
-	t.Run("generated owner", checkGeneratedDecisionRelationships)
-}
-
-// Both core paths already call generated per-string validators on HEAD. Require a
-// shared generated call that receives the option collection, so those calls alone
-// cannot satisfy the relationship checks.
-func checkGeneratedDecisionRelationships(t *testing.T) {
-	functions := map[string]*ast.FuncDecl{}
-	generated := map[string]bool{}
-	files, err := filepath.Glob("../../core/task/*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range files {
-		base := filepath.Base(file)
-		if strings.HasSuffix(base, "_test.go") {
-			continue
-		}
-		node, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, decl := range node.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil {
-				functions[fn.Name.Name] = fn
-				generated[fn.Name.Name] = strings.HasSuffix(base, "_gen.go")
-			}
-		}
-	}
-	trace := func(root string) map[string]bool {
-		t.Helper()
-		seen := map[string]bool{}
-		var visit func(string)
-		visit = func(name string) {
-			fn := functions[name]
-			if fn == nil || seen[name] {
-				return
-			}
-			seen[name] = true
-			if generated[name] {
-				return
-			}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if call, ok := n.(*ast.CallExpr); ok {
-					if id, ok := call.Fun.(*ast.Ident); ok {
-						visit(id.Name)
-					}
-				}
-				return true
-			})
-		}
-		visit(root)
-		return seen
-	}
-	result, decision := trace("validateResearchResultBody"), trace("parseDecisionQuestion")
-	for name := range result {
-		if decision[name] && generated[name] {
-			for _, param := range functions[name].Type.Params.List {
-				switch param.Type.(type) {
-				case *ast.MapType, *ast.ArrayType:
-					return
-				}
-			}
-		}
-	}
-	t.Error("result validation and decision parsing lack a shared generated validator for option relationships")
 }

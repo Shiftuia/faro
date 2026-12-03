@@ -41,7 +41,6 @@ var (
 	contractsDir = filepath.Join(repoRoot, "contracts")
 	examplesDir  = filepath.Join(contractsDir, "examples")
 	vendoredDir  = filepath.Join(contractsDir, "hostres", "v1")
-	wireDir      = filepath.Join(contractsDir, "wire")
 	workTypesDir = filepath.Join(repoRoot, "config", "work-types")
 )
 

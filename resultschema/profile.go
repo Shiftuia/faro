@@ -1,0 +1,207 @@
+package resultschema
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+
+	"github.com/Shiftuia/faro/contract"
+)
+
+// allowedKeywords is the agent keyword profile: every keyword a result schema node (root, a
+// property, an items schema, a $defs entry, an anyOf branch) may use. Anything else, including
+// pattern, format, oneOf, not, patternProperties and a bare $ref, refuses the load (INV-2: no
+// pattern or format, which would need a regex to check at runtime).
+var allowedKeywords = map[string]bool{
+	"$schema": true, "$id": true, "title": true, "description": true,
+	"type": true, "additionalProperties": true, "required": true,
+	"properties": true, "$defs": true, "enum": true, "items": true,
+	"minItems": true, "maxItems": true, "minLength": true, "maxLength": true,
+	"x-faro-text": true, "anyOf": true,
+}
+
+var validTextRuleNames = map[string]bool{"line": true, "block": true, "key": true}
+
+// checkKeywordProfile recursively verifies every schema node in doc uses only allowedKeywords,
+// that an object-shaped node closes with additionalProperties: false, and that x-faro-text, where
+// present, names a known rule. A property literally named "question" is excluded from the generic
+// walk: checkQuestionShape alone decides whether it may carry the envelope's.
+func checkKeywordProfile(node map[string]any) error {
+	for _, k := range slices.Sorted(maps.Keys(node)) {
+		if !allowedKeywords[k] {
+			return fmt.Errorf("unknown keyword %q", k)
+		}
+	}
+	if _, hasAnyOf := node["anyOf"]; !hasAnyOf {
+		// The text rule reads a node's one type; a list of types or none at all
+		// would leave a string unchecked.
+		if t, ok := node["type"].(string); !ok || t == "" {
+			return errors.New(`"type" must be exactly one string`)
+		}
+	}
+	if isObjectNode(node) {
+		b, isBool := node["additionalProperties"].(bool)
+		if !isBool || b {
+			return errors.New(`unknown keyword "additionalProperties"`)
+		}
+	}
+	if v, ok := node["x-faro-text"]; ok {
+		s, isStr := v.(string)
+		if !isStr || !validTextRuleNames[s] {
+			return errors.New(`unknown keyword "x-faro-text"`)
+		}
+	}
+	if raw, ok := node["properties"]; ok {
+		props, isMap := raw.(map[string]any)
+		if !isMap {
+			return errors.New(`unknown keyword "properties"`)
+		}
+		for _, name := range slices.Sorted(maps.Keys(props)) {
+			child, isMapChild := props[name].(map[string]any)
+			if !isMapChild {
+				return fmt.Errorf("unknown keyword %q", name)
+			}
+			if name == "question" {
+				if err := checkQuestionShape(child); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := checkKeywordProfile(child); err != nil {
+				return err
+			}
+		}
+	}
+	if raw, ok := node["$defs"]; ok {
+		defs, isMap := raw.(map[string]any)
+		if !isMap {
+			return errors.New(`unknown keyword "$defs"`)
+		}
+		for _, name := range slices.Sorted(maps.Keys(defs)) {
+			child, isMapChild := defs[name].(map[string]any)
+			if !isMapChild {
+				return fmt.Errorf("unknown keyword %q", name)
+			}
+			if err := checkKeywordProfile(child); err != nil {
+				return err
+			}
+		}
+	}
+	if raw, ok := node["items"]; ok {
+		items, isMap := raw.(map[string]any)
+		if !isMap {
+			return errors.New(`unknown keyword "items"`)
+		}
+		if err := checkKeywordProfile(items); err != nil {
+			return err
+		}
+	}
+	if raw, ok := node["anyOf"]; ok {
+		list, isList := raw.([]any)
+		if !isList {
+			return errors.New(`unknown keyword "anyOf"`)
+		}
+		for _, b := range list {
+			branch, isMap := b.(map[string]any)
+			if !isMap {
+				return errors.New(`unknown keyword "anyOf"`)
+			}
+			if err := checkKeywordProfile(branch); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// isObjectNode reports a schema node whose instance is a JSON object: either stated so, or
+// implied by declaring properties.
+func isObjectNode(node map[string]any) bool {
+	if t, _ := node["type"].(string); t == "object" {
+		return true
+	}
+	return node["properties"] != nil
+}
+
+// checkQuestionShape decides whether a property literally named "question" may embed the
+// envelope's: exactly {"anyOf": [{"$ref": envelopeQuestionRef}, {"type": "null"}]}, nothing else.
+// A keyword this profile never allows at all (oneOf, say) is named as itself; a bare $ref to the
+// right target, syntactically sound but unable to be null, is a question-shape defect instead.
+func checkQuestionShape(q map[string]any) error {
+	for k := range q {
+		switch k {
+		case "anyOf", "description":
+			continue
+		case "$ref":
+			return errors.New("question: must allow null (wrap $ref in anyOf with a null branch)")
+		default:
+			return fmt.Errorf("unknown keyword %q", k)
+		}
+	}
+	v, ok := q["anyOf"]
+	if !ok {
+		return errors.New("question: must allow null (wrap $ref in anyOf with a null branch)")
+	}
+	return checkQuestionAnyOf(v)
+}
+
+func checkQuestionAnyOf(v any) error {
+	branches, ok := v.([]any)
+	if !ok || len(branches) != 2 {
+		return errors.New("question: anyOf must have exactly 2 branches")
+	}
+	hasRef, hasNull := false, false
+	for _, b := range branches {
+		bm, ok := b.(map[string]any)
+		if !ok || len(bm) != 1 {
+			continue
+		}
+		if ref, ok := bm["$ref"].(string); ok && ref == envelopeQuestionRef {
+			hasRef = true
+		}
+		if t, ok := bm["type"].(string); ok && t == "null" {
+			hasNull = true
+		}
+	}
+	if !hasRef || !hasNull {
+		return fmt.Errorf("question: anyOf must reference %s and allow null", envelopeQuestionRef)
+	}
+	return nil
+}
+
+// statusRoutingKeys requires the root to name "status" in required, as a string enum of valid
+// keys, and returns the enum's values in declared order: the stage's routing keys.
+func statusRoutingKeys(doc map[string]any) ([]contract.StageOutcome, error) {
+	req, _ := doc["required"].([]any)
+	required := false
+	for _, r := range req {
+		if s, ok := r.(string); ok && s == "status" {
+			required = true
+		}
+	}
+	if !required {
+		return nil, errors.New("status: must be required")
+	}
+	props, _ := doc["properties"].(map[string]any)
+	statusNode, ok := props["status"].(map[string]any)
+	if !ok {
+		return nil, errors.New("status: missing properties.status")
+	}
+	if t, _ := statusNode["type"].(string); t != "string" {
+		return nil, errors.New("status: must be type string")
+	}
+	rawEnum, ok := statusNode["enum"].([]any)
+	if !ok || len(rawEnum) == 0 {
+		return nil, errors.New("status: must declare a non-empty enum")
+	}
+	keys := make([]contract.StageOutcome, 0, len(rawEnum))
+	for _, v := range rawEnum {
+		s, ok := v.(string)
+		if !ok || !validKey(s) {
+			return nil, fmt.Errorf("status: enum value %v is not a valid key", v)
+		}
+		keys = append(keys, contract.StageOutcome(s))
+	}
+	return keys, nil
+}

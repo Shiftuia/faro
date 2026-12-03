@@ -42,7 +42,7 @@
         "remote": "git@github.com:Shiftuia/second-brain.git",
         "source_stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
         "result": {
-          "schema": "faro/result.research.v1",
+          "schema": "faro/result.research.v2",
           "routing_key": "done",
           "body": {
             "status": "done",

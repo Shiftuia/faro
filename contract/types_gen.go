@@ -88,14 +88,14 @@ type AgentSpec struct {
 	// Inputs corresponds to the JSON schema field "inputs".
 	Inputs AgentSpecInputs `json:"inputs"`
 
-	// OutputContract corresponds to the JSON schema field "output_contract".
-	OutputContract OutputContract `json:"output_contract"`
-
 	// OutputMode corresponds to the JSON schema field "output_mode".
 	OutputMode OutputMode `json:"output_mode"`
 
 	// Effective: stage ∩ role ceiling.
 	Permissions []Permission `json:"permissions"`
+
+	// The stage's result schema, named by its declaration's output_contract.
+	Result AgentSpecResult `json:"result"`
 
 	// Role corresponds to the JSON schema field "role".
 	Role Key `json:"role"`
@@ -129,6 +129,24 @@ type AgentSpecInputsGateAnswer struct {
 	Option Key `json:"option"`
 
 	Reason *ReasonText `json:"reason"`
+}
+
+// The stage's result schema, named by its declaration's output_contract.
+type AgentSpecResult struct {
+	// ID corresponds to the JSON schema field "id".
+	ID OutputContract `json:"id"`
+
+	// The result schema's registered bytes (result_schemas.schema_json). The worker
+	// validates the body against it, its agent-text rules and the envelope, once.
+	Schema string `json:"schema"`
+
+	// Of the schema's RFC 8785 canonical JSON, as result_schemas registers it.
+	SHA256 SHA256 `json:"sha256"`
+
+	// The agent-facing copy derived from schema when it was loaded (envelope inlined,
+	// schema-only keywords stripped); the runner hands it to the CLI's native schema
+	// flag.
+	Wire string `json:"wire"`
 }
 
 type AgentSpecSession struct {
@@ -2310,7 +2328,6 @@ const OutcomeCodeDelivered OutcomeCode = "delivered"
 type OutputContract string
 
 const OutputContractFaroDeliveryV1 OutputContract = "faro/delivery.v1"
-const OutputContractFaroResultResearchV1 OutputContract = "faro/result.research.v1"
 
 type OutputMode string
 
@@ -2538,86 +2555,6 @@ type ResourceClass string
 
 const ResourceClassAgent ResourceClass = "agent"
 const ResourceClassLight ResourceClass = "light"
-
-// Routing key: status (done | blocked). done → deliver; the vault lane writes
-// `document_md` with faro-generated front-matter. Agent-facing profile
-// (contracts/README.md): the codegen wire copy (contracts/wire/, Ф3 codegen step)
-// is what the CLI receives.
-type ResultResearch struct {
-	// The full document body in markdown, without front-matter. Valid UTF-8 with no
-	// control characters (NUL, C0, DEL, C1) except tab (\t), newline (\n), and
-	// carriage return (\r).
-	DocumentMD string `json:"document_md"`
-
-	// Findings corresponds to the JSON schema field "findings".
-	Findings []ResultResearchFindingsElem `json:"findings"`
-
-	// OpenQuestions corresponds to the JSON schema field "open_questions".
-	OpenQuestions []string `json:"open_questions"`
-
-	// Required when status=blocked, else null (semantic rule).
-	Question *Question `json:"question"`
-
-	// Sources corresponds to the JSON schema field "sources".
-	Sources []ResultResearchSourcesElem `json:"sources"`
-
-	// Status corresponds to the JSON schema field "status".
-	Status ResultResearchStatus `json:"status"`
-
-	// Two to five sentences; used in notifications. Valid UTF-8 with no control
-	// characters (NUL, C0, DEL, C1) except tab (\t), newline (\n), and carriage
-	// return (\r).
-	Summary string `json:"summary"`
-
-	// Valid UTF-8 with no control characters (NUL, C0, DEL, C1; no tab, newline, or
-	// carriage return).
-	Title string `json:"title"`
-}
-
-type ResultResearchFindingsElem struct {
-	// Confidence corresponds to the JSON schema field "confidence".
-	Confidence ResultResearchFindingsElemConfidence `json:"confidence"`
-
-	// Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\t),
-	// newline (\n), and carriage return (\r).
-	Evidence string `json:"evidence"`
-
-	// Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\t),
-	// newline (\n), and carriage return (\r).
-	Finding string `json:"finding"`
-}
-
-type ResultResearchFindingsElemConfidence string
-
-const ResultResearchFindingsElemConfidenceHigh ResultResearchFindingsElemConfidence = "high"
-const ResultResearchFindingsElemConfidenceLow ResultResearchFindingsElemConfidence = "low"
-const ResultResearchFindingsElemConfidenceMedium ResultResearchFindingsElemConfidence = "medium"
-
-type ResultResearchSourcesElem struct {
-	// Kind corresponds to the JSON schema field "kind".
-	Kind ResultResearchSourcesElemKind `json:"kind"`
-
-	// Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\t),
-	// newline (\n), and carriage return (\r).
-	Note string `json:"note"`
-
-	// Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\t),
-	// newline (\n), and carriage return (\r).
-	Ref string `json:"ref"`
-}
-
-type ResultResearchSourcesElemKind string
-
-const ResultResearchSourcesElemKindAPI ResultResearchSourcesElemKind = "api"
-const ResultResearchSourcesElemKindCommand ResultResearchSourcesElemKind = "command"
-const ResultResearchSourcesElemKindRepoPath ResultResearchSourcesElemKind = "repo_path"
-const ResultResearchSourcesElemKindURL ResultResearchSourcesElemKind = "url"
-const ResultResearchSourcesElemKindVaultNote ResultResearchSourcesElemKind = "vault_note"
-
-type ResultResearchStatus string
-
-const ResultResearchStatusBlocked ResultResearchStatus = "blocked"
-const ResultResearchStatusDone ResultResearchStatus = "done"
 
 // `[roles.<id>]`: facts agent-skills role.yaml lacks. A role without an entry
 // cannot be used.

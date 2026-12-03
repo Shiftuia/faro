@@ -253,7 +253,7 @@ type AgentRuntime interface {
 }
 
 // Dependencies are the ports of a worker and its settings. All ports are
-// required but Runners and Rules, and Exec uses only those two, Process and Now.
+// required but Runners, and Exec uses only that one, Process and Now.
 type Dependencies struct {
 	State    State
 	Systemd  Systemd
@@ -296,12 +296,6 @@ type Dependencies struct {
 	// Runners is the payload's one registry of Runner adapters by route cli
 	// (ADR 0030): a cli absent here refuses the job before any process starts.
 	Runners map[contract.CLI]Runner
-	// Rules lists where a result body that satisfies its schema still breaks its
-	// output contract under the stage's policy on a decision that cancels by
-	// itself. Nil leaves those rules to the writer alone.
-	Rules func(
-		output contract.OutputContract, body map[string]any, decisionAutoDefault bool,
-	) []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem
 }
 
 // Worker executes job commands on this host.

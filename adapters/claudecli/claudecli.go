@@ -8,12 +8,6 @@
 package claudecli
 
 import (
-	"bytes"
-	"encoding/json"
-	"fmt"
-
-	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/faro/contracts"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -49,30 +43,3 @@ var _ worker.Runner = (*Runner)(nil)
 
 // New returns the runner.
 func New() *Runner { return &Runner{} }
-
-// WireSchema is the agent-facing copy of an output contract's schema, on one
-// line.
-func WireSchema(output contract.OutputContract) (string, error) {
-	var file string
-	switch output {
-	case contract.OutputContractFaroResultResearchV1:
-		file = "wire/result.research.v1.json"
-	case contract.OutputContractFaroDeliveryV1:
-		return "", fmt.Errorf("faro produces %s itself: no agent answers with it", output)
-	default:
-		return "", fmt.Errorf("unknown output contract %q", output)
-	}
-	raw, err := contracts.Wire.ReadFile(file)
-	if err != nil {
-		return "", err
-	}
-	return compact(raw)
-}
-
-func compact(raw []byte) (string, error) {
-	var out bytes.Buffer
-	if err := json.Compact(&out, raw); err != nil {
-		return "", err
-	}
-	return out.String(), nil
-}

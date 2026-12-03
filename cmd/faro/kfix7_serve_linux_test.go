@@ -221,7 +221,7 @@ func seedPendingResearchJob(t *testing.T, f serveFixture, skillsCommit string, m
 	round2Must(t, writer.Startup(t.Context()))
 	bodies := make([]engine.WorkTypeBody, 0, len(types))
 	for _, wt := range types {
-		bodies = append(bodies, engine.WorkTypeBody{Ref: wt.Ref, JSON: wt.JSON})
+		bodies = append(bodies, engine.WorkTypeBody{Ref: wt.Ref, JSON: wt.JSON, Schemas: wt.Schemas})
 	}
 	round2Must(t, writer.ApplyConfig(t.Context(), zeroRevision, bodies))
 

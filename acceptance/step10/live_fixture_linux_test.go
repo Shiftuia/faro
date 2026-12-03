@@ -143,6 +143,7 @@ func (f *liveFixture) prepareDeclaration(t *testing.T) {
 	stages := decl["stages"].([]any)
 	stages[0].(map[string]any)["resource_profile"] = "light"
 	writeJSON(t, filepath.Join(f.root, "types", "research.json"), decl)
+	shipped.WriteWorkTypes(t, filepath.Join(f.root, "types"), shipped.Schemas(t))
 }
 
 func (f *liveFixture) writeConfig(t *testing.T, hostres, credential string) {

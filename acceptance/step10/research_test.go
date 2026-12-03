@@ -26,7 +26,7 @@ const fixtureCredential = "step10-acceptance-fixture"
 
 // AC-6. Intake and all stage ceilings of the shipped research declaration are offline.
 func TestResearchDeclaresNoWeb(t *testing.T) {
-	decls, err := worktype.Load(map[string][]byte{"research.json": shipped.WorkType(t, "research")})
+	decls, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": shipped.WorkType(t, "research")}))
 	must(t, err)
 	research := decls[0].Decl
 	if research.Version <= 1 {
@@ -108,9 +108,9 @@ func fixtureClock() time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, time.U
 func applyResearch(t *testing.T, writer *engine.Engine, raw []byte) {
 	t.Helper()
 	rev := contract.GitSHA(strings.Repeat("a", 40))
-	decls, err := worktype.Load(map[string][]byte{"research.json": raw})
+	decls, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": raw}))
 	must(t, err)
-	must(t, writer.ApplyConfig(t.Context(), rev, []engine.WorkTypeBody{{Ref: decls[0].Ref, JSON: raw}}))
+	must(t, writer.ApplyConfig(t.Context(), rev, []engine.WorkTypeBody{{Ref: decls[0].Ref, JSON: raw, Schemas: decls[0].Schemas}}))
 }
 
 func postTask(t *testing.T, handler http.Handler, spec map[string]any) *httptest.ResponseRecorder {

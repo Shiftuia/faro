@@ -197,9 +197,6 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"stage-run.research.json", "/capacity/reason"},
 	{"stage-run.research.json", "/capacity/status"},
 	{"job.deliver-vault.json", "/workspace_kind"},
-	{"result.research.done.json", "/findings/0/confidence"},
-	{"result.research.done.json", "/sources/0/kind"},
-	{"result.research.done.json", "/status"},
 	{"run-manifest.research.json", "/stage_run/state"},
 	{"stage-run.research.json", "/invocations/0/kind"},
 	{"stage-run.research.json", "/route/source"},
@@ -211,7 +208,7 @@ var enumLeaves = []struct{ file, ptr string }{
 // decoding takes any key and the store, config load or intake refuses an unregistered one.
 var openLeaves = []struct{ file, ptr string }{
 	{"api.health.json", "/runners/0/cli"},
-	{"command.start-job.json", "/payload/job/spec/agent/output_contract"},
+	{"command.start-job.json", "/payload/job/spec/agent/result/id"},
 	{"command.start-job.json", "/payload/job/spec/agent/route/cli"},
 	{"command.start-job.json", "/payload/job/spec/agent/route/effort"},
 	{"config.example.json", "/routing/table/0/candidates/0/effort"},
@@ -321,7 +318,6 @@ var formatAndBoundRows = []struct{ file, ptr, value, why string }{
 	{"api.switch-pause.json", "/value", `65`, "switch value maximum 64"},
 	{"stage-run.research.json", "/capacity/version", `-1`, "version minimum 0"},
 	{"stage-run.research.json", "/capacity/settled", `1`, "boolean, not integer"},
-	{"result.research.done.json", "/sources", `null`, "sources is required and not nullable"},
 }
 
 // TestFormatAndBoundViolationsRejected checks the formats (uuid, date-time, hostname, uri), consts, lengths,

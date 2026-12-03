@@ -203,8 +203,8 @@ func (f *Fake) Turn(in worker.Invocation) (worker.Turn, error) {
 	if agent == nil {
 		return nil, fmt.Errorf("runnertest: %w: a %s job has no agent", worker.ErrRefused, in.Job.Kind)
 	}
-	if agent.OutputMode != contract.OutputModeNative || agent.OutputContract != contract.OutputContractFaroResultResearchV1 {
-		return nil, fmt.Errorf("runnertest: %w: unsupported output %q/%q", worker.ErrRefused, agent.OutputMode, agent.OutputContract)
+	if agent.OutputMode != contract.OutputModeNative {
+		return nil, fmt.Errorf("runnertest: %w: unsupported output mode %q", worker.ErrRefused, agent.OutputMode)
 	}
 	home := filepath.Join(string(in.Job.Paths.RunDir), "cli")
 	workspace := filepath.Clean(string(in.Job.Paths.Workspace))
@@ -233,6 +233,7 @@ func (f *Fake) Turn(in worker.Invocation) (worker.Turn, error) {
 	return &fakeTurn{
 		script: f.script, session: session, home: home, workspace: workspace,
 		sessionFallback: sessionFallback,
+		output:          agent.Result.ID,
 		limits:          fakeLimits(in),
 		stdin:           in.Stdin, stdout: in.Stdout, stderr: in.Stderr,
 		transcriptBefore: fakeTranscriptSize(fakeTranscriptPath(home, session)),
@@ -261,6 +262,7 @@ type fakeTurn struct {
 	session          string
 	home, workspace  string
 	sessionFallback  bool
+	output           contract.OutputContract
 	limits           worker.Limits
 	stdin            []byte
 	stdout, stderr   io.Writer
@@ -307,7 +309,7 @@ func (t *fakeTurn) Run(ctx context.Context, cmd *exec.Cmd) (worker.InvocationRes
 		fallback := contract.InvocationSessionFallbackSessionMissing
 		out.SessionFallback = &fallback
 	}
-	out.Result, out.Failure = read.outcome(fired, out.ExitCode, ctx.Err() != nil)
+	out.Result, out.Failure = read.outcome(t.output, fired, out.ExitCode, ctx.Err() != nil)
 	if read.confirmed {
 		session := t.session
 		out.SessionID = &session

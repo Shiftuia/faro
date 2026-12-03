@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/roles"
 	"github.com/Shiftuia/faro/store"
@@ -28,7 +29,7 @@ func TestQueuedPinnedExecuteRole(t *testing.T) {
 			missing := contract.Key("retired")
 			d.Stages[0].Role = &missing
 			d.Stages[0].RoleOverride = tt.override
-			ds, e := worktype.Load(map[string][]byte{"research.json": []byte(encoded(t, d))})
+			ds, e := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": []byte(encoded(t, d))}))
 			must(t, e)
 			f.pin(t, f.db, ds[0])
 			var role *contract.Key

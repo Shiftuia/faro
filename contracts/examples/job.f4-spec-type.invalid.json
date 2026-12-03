@@ -27,7 +27,7 @@
         "route": {"cli": "subscription", "model": "primary-model", "effort": "high", "account_id": "primary-account", "source": "routing_table"},
         "token_file": "/home/shiftuia/.config/faro/accounts/primary.token",
         "session": {"mode": "new", "session_id": "0193a1b2-c3d4-7e5f-8a9b-000000000009"},
-        "output_contract": "faro/result.research.v1",
+        "result": {"id": "faro/result.research.v2", "sha256": "b158d4a71b5bdfa0df3a95d5f90eb123880d63c7ad721ddbd981942c8689e33f", "schema": "{}", "wire": "{}"},
         "output_mode": "native",
         "permissions": ["ro"],
         "role": "dev",

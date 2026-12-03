@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/core/graph"
@@ -85,7 +86,7 @@ func TestLoader(t *testing.T) {
 	if !jsonEqual(t, d.Decl, want) {
 		t.Fatal("Decl differs from the strictly decoded file")
 	}
-	if _, err := graph.New(want); err != nil {
+	if _, err := graph.New(want, researchResults(t)); err != nil {
 		t.Fatalf("graph.New(research) = %v", err)
 	}
 
@@ -95,7 +96,7 @@ func TestLoader(t *testing.T) {
 	}
 	other["name"] = "alpha"
 	other["intake"].(map[string]any)["aliases"] = []any{map[string]any{"name": "alpha.one", "repos": "one"}}
-	decls, err := worktype.Load(map[string][]byte{"research.json": researchBytes(t), "alpha.json": mustJSON(t, other)})
+	decls, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": researchBytes(t), "alpha.json": mustJSON(t, other)}))
 	if err != nil {
 		t.Fatalf("Load(research, alpha): %v", err)
 	}
@@ -131,7 +132,7 @@ func TestLoaderRef(t *testing.T) {
 	}
 	load := func(b []byte) contract.SHA256 {
 		t.Helper()
-		decls, err := worktype.Load(map[string][]byte{"research.json": b})
+		decls, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": b}))
 		if err != nil {
 			t.Fatalf("Load: %v", err)
 		}
@@ -226,7 +227,7 @@ func TestLoaderRejects(t *testing.T) {
 			}
 			brk(d)
 			b := mustJSON(t, d)
-			if _, err := worktype.Load(map[string][]byte{"research.json": b}); err == nil {
+			if _, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": b})); err == nil {
 				t.Fatalf("Load accepts a declaration with %s", what)
 			}
 			if v, err := decode.DecodeWithLimit("faro/work-type.v1", b, 0); err == nil {
@@ -235,7 +236,7 @@ func TestLoaderRejects(t *testing.T) {
 					decl, ok = *p, true
 				}
 				if ok {
-					if _, err := graph.New(decl); err == nil {
+					if _, err := graph.New(decl, researchResults(t)); err == nil {
 						t.Fatalf("graph.New accepts a declaration with %s", what)
 					}
 				}
@@ -307,7 +308,7 @@ func TestEscalateEdgeFailsLoad(t *testing.T) {
 				}
 			}
 			b := mustJSON(t, d)
-			if _, err := worktype.Load(map[string][]byte{"research.json": b}); err == nil {
+			if _, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": b})); err == nil {
 				t.Fatal("Load accepts a declaration with an escalate edge")
 			}
 			if _, err := decode.DecodeWithLimit("faro/work-type.v1", b, 0); err == nil {

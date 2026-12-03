@@ -14,6 +14,19 @@ type edgeKey struct {
 	on   contract.StageOutcome
 }
 
+// Result is an execute stage's result schema, as the declaration load or a stored registration
+// resolved it: its identity, the routing keys an edge may name for it (its schema's status enum)
+// and whether it carries the envelope's question. Schema and Wire are its registered bytes and
+// derived agent-facing copy, passed through to a stage's start job unread by the graph itself.
+type Result struct {
+	ID          contract.OutputContract
+	SHA256      contract.SHA256
+	Schema      string
+	Wire        string
+	RoutingKeys []contract.StageOutcome
+	Question    bool
+}
+
 // Graph is a validated, immutable stage graph for one work-type declaration.
 type Graph struct {
 	entry               contract.Key
@@ -21,6 +34,7 @@ type Graph struct {
 	workspace           contract.WorkTypeWorkspace
 	stages              map[contract.Key]contract.WorkTypeStage
 	edges               map[edgeKey]contract.EdgeTo
+	results             map[contract.Key]Result
 }
 
 // Interruptible reports work-type.v1 x-faro-interruptible (execute true, deliver false).
@@ -35,16 +49,21 @@ func Interruptible(kind contract.StageKind) bool {
 	}
 }
 
-// New validates decl against every single-declaration x-faro-loader-rule of work-type.v1
-// and returns an immutable Graph.
-func New(decl contract.WorkType) (*Graph, error) {
+// New validates decl against every single-declaration x-faro-loader-rule of work-type.v1,
+// resolving each execute stage's outcomes and envelope question from results (an execute stage
+// naming a schema absent from results fails), and returns an immutable Graph.
+func New(decl contract.WorkType, results []Result) (*Graph, error) {
 	if !validKey(decl.Name) {
 		return nil, errors.New("graph: invalid work-type name " + string(decl.Name))
 	}
 	if !validKey(decl.Entry) {
 		return nil, errors.New("graph: invalid entry stage key " + string(decl.Entry))
 	}
-	stages, err := buildStages(decl.Stages)
+	byID := make(map[contract.OutputContract]Result, len(results))
+	for _, r := range results {
+		byID[r.ID] = r
+	}
+	stages, stageResults, err := buildStages(decl.Stages, byID)
 	if err != nil {
 		return nil, err
 	}
@@ -55,11 +74,11 @@ func New(decl contract.WorkType) (*Graph, error) {
 	if err != nil {
 		return nil, err
 	}
-	edges, nexts, ends, err := buildEdges(decl.Edges, stages, gateKinds)
+	edges, nexts, ends, err := buildEdges(decl.Edges, stages, stageResults, gateKinds)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkCompleteness(decl.Stages, edges); err != nil {
+	if err := checkCompleteness(decl.Stages, edges, stageResults); err != nil {
 		return nil, err
 	}
 	if err := checkReachable(decl.Entry, stages, nexts); err != nil {
@@ -77,7 +96,15 @@ func New(decl contract.WorkType) (*Graph, error) {
 		workspace:           cloneWorkspace(decl.Workspace),
 		stages:              stages,
 		edges:               edges,
+		results:             stageResults,
 	}, nil
+}
+
+// Result returns stage's result schema and whether it exists: always for an execute stage,
+// never for a deliver one.
+func (g *Graph) Result(stage contract.Key) (Result, bool) {
+	r, ok := g.results[stage]
+	return r, ok
 }
 
 // Entry returns the graph's entry stage id.
@@ -123,27 +150,31 @@ func (g *Graph) Next(from contract.Key, on contract.StageOutcome) (contract.Edge
 	return cloneEdgeTo(to), true
 }
 
-func buildStages(list []contract.WorkTypeStage) (map[contract.Key]contract.WorkTypeStage, error) {
+func buildStages(
+	list []contract.WorkTypeStage,
+	byID map[contract.OutputContract]Result,
+) (map[contract.Key]contract.WorkTypeStage, map[contract.Key]Result, error) {
 	if len(list) == 0 {
-		return nil, errors.New("graph: declaration has no stages")
+		return nil, nil, errors.New("graph: declaration has no stages")
 	}
 	stages := make(map[contract.Key]contract.WorkTypeStage, len(list))
+	stageResults := make(map[contract.Key]Result, len(list))
 	for _, s := range list {
 		if !validKey(s.ID) {
-			return nil, errors.New("graph: invalid stage id " + string(s.ID))
+			return nil, nil, errors.New("graph: invalid stage id " + string(s.ID))
 		}
 		if _, dup := stages[s.ID]; dup {
-			return nil, errors.New("graph: duplicate stage id " + string(s.ID))
+			return nil, nil, errors.New("graph: duplicate stage id " + string(s.ID))
 		}
-		if err := validateStage(s); err != nil {
-			return nil, err
+		if err := validateStage(s, byID, stageResults); err != nil {
+			return nil, nil, err
 		}
 		stages[s.ID] = cloneStage(s)
 	}
-	return stages, nil
+	return stages, stageResults, nil
 }
 
-func validateStage(s contract.WorkTypeStage) error {
+func validateStage(s contract.WorkTypeStage, byID map[contract.OutputContract]Result, stageResults map[contract.Key]Result) error {
 	for _, p := range s.Permissions {
 		if !validPermission(p) {
 			return errors.New("graph: unknown permission " + string(p))
@@ -151,9 +182,11 @@ func validateStage(s contract.WorkTypeStage) error {
 	}
 	switch s.Kind {
 	case contract.StageKindExecute:
-		if s.OutputContract != contract.OutputContractFaroResultResearchV1 {
-			return errors.New("graph: execute stage " + string(s.ID) + " has disallowed output contract")
+		r, ok := byID[s.OutputContract]
+		if !ok {
+			return errors.New("graph: execute stage " + string(s.ID) + " names an unloaded result schema " + string(s.OutputContract))
 		}
+		stageResults[s.ID] = r
 		if s.Params.DeliverTarget != nil {
 			return errors.New("graph: execute stage " + string(s.ID) + " cannot set deliver_target")
 		}
@@ -194,6 +227,7 @@ func buildGateKinds(list []contract.GateKind) (map[contract.GateKind]bool, error
 func buildEdges(
 	list []contract.Edge,
 	stages map[contract.Key]contract.WorkTypeStage,
+	stageResults map[contract.Key]Result,
 	gateKinds map[contract.GateKind]bool,
 ) (map[edgeKey]contract.EdgeTo, map[contract.Key][]contract.Key, map[contract.OutcomeCode]bool, error) {
 	edges := make(map[edgeKey]contract.EdgeTo, len(list))
@@ -217,7 +251,7 @@ func buildEdges(
 		if _, dup := edges[k]; dup {
 			return nil, nil, nil, errors.New("graph: duplicate edge " + string(e.From) + "/" + string(e.On))
 		}
-		producible, err := producibleOutcomes(src.OutputContract)
+		producible, err := producibleOutcomes(src, stageResults)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -234,7 +268,7 @@ func buildEdges(
 			if !gateKinds[*e.To.Gate] {
 				return nil, nil, nil, errors.New("graph: edge to unlisted gate kind " + string(*e.To.Gate))
 			}
-			if !gateEdgeHasContext(*e.To.Gate, src.OutputContract, e.On) {
+			if !gateEdgeHasContext(*e.To.Gate, src, stageResults, e.On) {
 				return nil, nil, nil, errors.New("graph: edge " + string(e.From) + "/" + string(e.On) + " does not provide context for gate kind " + string(*e.To.Gate))
 			}
 		}
@@ -246,9 +280,9 @@ func buildEdges(
 	return edges, nexts, ends, nil
 }
 
-func checkCompleteness(stages []contract.WorkTypeStage, edges map[edgeKey]contract.EdgeTo) error {
+func checkCompleteness(stages []contract.WorkTypeStage, edges map[edgeKey]contract.EdgeTo, stageResults map[contract.Key]Result) error {
 	for _, s := range stages {
-		producible, err := producibleOutcomes(s.OutputContract)
+		producible, err := producibleOutcomes(s, stageResults)
 		if err != nil {
 			return err
 		}
@@ -332,14 +366,20 @@ func checkAliases(aliases []contract.WorkTypeIntakeAliasesElem, ws contract.Work
 	return nil
 }
 
-func producibleOutcomes(c contract.OutputContract) ([]contract.StageOutcome, error) {
-	switch c {
-	case contract.OutputContractFaroResultResearchV1:
-		return []contract.StageOutcome{contract.StageOutcomeDone, contract.StageOutcomeBlocked}, nil
-	case contract.OutputContractFaroDeliveryV1:
+// producibleOutcomes is a stage's result schema's status enum (execute) or delivery.v1's fixed
+// routing keys (deliver): the outcomes an edge from s may name.
+func producibleOutcomes(s contract.WorkTypeStage, stageResults map[contract.Key]Result) ([]contract.StageOutcome, error) {
+	switch s.Kind {
+	case contract.StageKindExecute:
+		r, ok := stageResults[s.ID]
+		if !ok {
+			return nil, errors.New("graph: stage " + string(s.ID) + " has no resolved result schema")
+		}
+		return r.RoutingKeys, nil
+	case contract.StageKindDeliver:
 		return []contract.StageOutcome{contract.StageOutcomeDelivered, contract.StageOutcomeRejected}, nil
 	default:
-		return nil, errors.New("graph: unknown output contract " + string(c))
+		return nil, errors.New("graph: unknown stage kind " + string(s.Kind))
 	}
 }
 
@@ -375,12 +415,18 @@ func validGateKind(k contract.GateKind) bool {
 	}
 }
 
-func gateEdgeHasContext(kind contract.GateKind, out contract.OutputContract, on contract.StageOutcome) bool {
+// gateEdgeHasContext requires a decision gate edge to leave an execute stage whose result schema
+// carries the envelope's question, and a failure gate edge to leave a deliver stage's rejected.
+func gateEdgeHasContext(kind contract.GateKind, s contract.WorkTypeStage, stageResults map[contract.Key]Result, on contract.StageOutcome) bool {
 	switch kind {
 	case contract.GateKindDecision:
-		return out == contract.OutputContractFaroResultResearchV1 && on == contract.StageOutcomeBlocked
+		if s.Kind != contract.StageKindExecute {
+			return false
+		}
+		r, ok := stageResults[s.ID]
+		return ok && r.Question
 	case contract.GateKindFailure:
-		return out == contract.OutputContractFaroDeliveryV1 && on == contract.StageOutcomeRejected
+		return s.Kind == contract.StageKindDeliver && on == contract.StageOutcomeRejected
 	default:
 		return false
 	}

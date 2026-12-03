@@ -11,14 +11,16 @@ import (
 	"slices"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/resultschema"
 	"github.com/Shiftuia/faro/store"
 )
 
-// WorkTypeBody is one loaded declaration: its pinned identity and the bytes the
-// work_types row keeps.
+// WorkTypeBody is one loaded declaration: its pinned identity, the bytes the work_types row
+// keeps, and the result schemas its stages name.
 type WorkTypeBody struct {
-	Ref  contract.WorkTypeRef
-	JSON []byte
+	Ref     contract.WorkTypeRef
+	JSON    []byte
+	Schemas []*resultschema.Schema
 }
 
 // ApplyConfig records the configuration this process runs on as a config.applied

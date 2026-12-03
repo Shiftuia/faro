@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worktype"
 )
@@ -48,7 +49,7 @@ func TestWorkTypeStageKeysUseCommonRule(t *testing.T) {
 						d.Edges[i].To.Stage = ptr(to)
 					}
 				}
-				loaded, err := worktype.Load(map[string][]byte{"research.json": mustJSON(t, d)})
+				loaded, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": mustJSON(t, d)}))
 				if !tc.valid {
 					if err == nil || len(loaded) != 0 {
 						t.Fatal("loader accepted a fully connected graph with an invalid stage key")

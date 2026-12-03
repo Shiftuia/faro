@@ -91,12 +91,21 @@ components:
     in: jcs
   ui:
     in: ui
+  resultschema:
+    in: resultschema
 
 deps:
   contractDecode:
     mayDependOn:
       - contract
       - contracts
+    canUse:
+      - jsonschema
+  resultschema:
+    mayDependOn:
+      - contract
+      - contracts
+      - jcs
     canUse:
       - jsonschema
   broker:
@@ -136,6 +145,7 @@ deps:
       - coreQueue
       - notify
       - store
+      - resultschema
   api:
     mayDependOn:
       - contract
@@ -211,6 +221,7 @@ deps:
       - contract
       - contractDecode
       - gitx
+      - resultschema
     canUse:
       - toml
   # The conformance suite every Deliverer adapter passes (ADR 0030) and its
@@ -268,6 +279,7 @@ deps:
       - contractDecode
       - coreGraph
       - jcs
+      - resultschema
   store:
     mayDependOn:
       - contract
@@ -280,6 +292,7 @@ deps:
       - contract
       - contractDecode
       - worktype
+      - resultschema
     canUse:
       - toml
   roles:

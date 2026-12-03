@@ -67,14 +67,15 @@ func WorkType(t testing.TB, name string) []byte {
 	return Read(t, "config/work-types/"+name+".json")
 }
 
-// WorkTypes are every shipped declaration, keyed by file name as the loader takes them.
+// WorkTypes are every shipped declaration and result schema, keyed as the loader takes them: "<name>.json" and
+// "schemas/<file>".
 func WorkTypes(t testing.TB) map[string][]byte {
 	t.Helper()
 	entries, err := os.ReadDir(WorkTypesDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := make(map[string][]byte, len(entries))
+	files := Schemas(t)
 	for _, entry := range entries {
 		if name, ok := strings.CutSuffix(entry.Name(), ".json"); ok && entry.Type().IsRegular() {
 			files[entry.Name()] = WorkType(t, name)

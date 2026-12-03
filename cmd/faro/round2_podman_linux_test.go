@@ -158,7 +158,7 @@ func installRound2Podman(t *testing.T, dir string) string {
 	round2Must(t, os.WriteFile(path, []byte(fakePodmanProgram), 0700))
 	round2Must(t, os.WriteFile(filepath.Join(bin, "model-fixture"), []byte(fakeModelProgram), 0700))
 	t.Cleanup(func() { round2Must(t, os.RemoveAll(filepath.Join(dir, "running"))) })
-	result := round2Example[map[string]any](t, "result.research.done")
+	result := round2ResearchDone(t)
 	result["status"] = "blocked"
 	result["question"] = map[string]any{
 		"text": "Which source should be used next?", "default_option": "read-local",
@@ -249,7 +249,7 @@ func TestStep10bPodmanInterruptedTeardownAndRepair(t *testing.T) {
 		round2Write(t, filepath.Join(dir, "invalid-result"), nil)
 		round2Write(t, filepath.Join(dir, "hold-after-terminal"), nil)
 		w := worker.New(worker.Dependencies{
-			Process: worker.HostProcess{}, AgentRuntime: runtime, Runners: buildRunners(), Now: time.Now, Rules: resultRules,
+			Process: worker.HostProcess{}, AgentRuntime: runtime, Runners: buildRunners(), Now: time.Now,
 		})
 		err := w.Exec(t.Context(), runDir)
 		var exit struct {

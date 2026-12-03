@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 )
 
@@ -130,11 +131,8 @@ func TestTypedResultBodiesHaveValueSemantics(t *testing.T) {
 			case "findings":
 				body[field] = []map[string]any{body[field].([]any)[0].(map[string]any)}
 			}
-			if err := validate("faro/result.research.v1", body); err != nil {
-				t.Fatal(err)
-			}
 			before := mustJSON(t, body)
-			w.accept(w.endedWith(run, contract.OutputContractFaroResultResearchV1, contract.StageOutcomeDone, body))
+			w.accept(w.endedWith(run, shipped.ResearchSchema, contract.StageOutcomeDone, body))
 			if r := w.run(run); r.Result == nil || string(mustJSON(t, *r.Result)) != string(before) {
 				t.Fatal("successful report lost data from its typed body")
 			}

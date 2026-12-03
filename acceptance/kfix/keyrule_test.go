@@ -39,6 +39,30 @@ func funcSource(t *testing.T, path, name string) string {
 	return ""
 }
 
+// generatedFuncSource is the source of the function name defined in the one generated file of dir (a *_gen.go
+// file) that defines it.
+func generatedFuncSource(t *testing.T, dir, name string) string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join("../..", dir, "*_gen.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []string
+	for _, f := range files {
+		rel := filepath.ToSlash(filepath.Join(dir, filepath.Base(f)))
+		_, file := parseSrc(t, rel)
+		for _, decl := range file.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == name {
+				found = append(found, rel)
+			}
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("generated files of %s defining %s = %v, want one", dir, name, found)
+	}
+	return funcSource(t, found[0], name)
+}
+
 // AC-6: the key rule's byte test is written once. The generator also holds a copy as a string literal that it
 // emits into core/task, so this is a plain text count over every non-generated, non-test source file of
 // internal/contractgen and core/task rather than an AST walk.
@@ -68,10 +92,11 @@ func TestKeyRuleHasOneHandwrittenSource(t *testing.T) {
 	}
 }
 
-// AC-6: core/task's generated validKey is emitted from the single source, byte for byte.
+// AC-6: core/task's generated validKey (the envelope question's option ids) is emitted from the single source,
+// byte for byte.
 func TestGeneratedValidKeyMatchesSource(t *testing.T) {
 	src := funcSource(t, "internal/contractgen/keyrule.go", "validKey")
-	gen := funcSource(t, "core/task/research_constraints_gen.go", "validKey")
+	gen := generatedFuncSource(t, "core/task", "validKey")
 	if src != gen {
 		t.Errorf("generated validKey differs from the generator's single source:\n--- source\n%s\n--- generated\n%s", src, gen)
 	}
@@ -86,7 +111,7 @@ func TestContractKeyIsSharedRulePlusAngleBan(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	core := strings.Replace(funcSource(t, "core/task/research_constraints_gen.go", "validKey"), "func validKey(", "func coreKey(", 1)
+	core := strings.Replace(generatedFuncSource(t, "core/task", "validKey"), "func validKey(", "func coreKey(", 1)
 	contractKey := funcSource(t, "internal/contractgen/main.go", "validContractKey")
 	var shared string
 	if raw, err := os.ReadFile("../../internal/contractgen/keyrule.go"); err == nil {

@@ -16,19 +16,22 @@ import (
 // ResultSchema is one result schema as the reference data registers it.
 type ResultSchema struct {
 	ID          string
+	Origin      string // build: Faro's own, under contracts/; declaration: under config/work-types/schemas
 	SHA256      string // of the schema file's canonical JSON bytes
 	JSON        []byte
 	RoutingKeys []string // the schema's status enum
 }
 
 // Vocabulary is the reference data the shipped contracts declare: for each reference table named by an
-// x-faro-ref, the def's enum or x-faro-known values, and every result schema output_contract knows.
+// x-faro-ref, the def's enum or x-faro-known values, every result schema output_contract knows and every
+// shipped declaration's result schema.
 type Vocabulary struct {
 	Values  map[string][]string
 	Schemas []ResultSchema
 }
 
-// BuildVocabulary reads the vocabulary from contracts/common.v1.json and contracts/event.v1.json.
+// BuildVocabulary reads the vocabulary from contracts/common.v1.json and contracts/event.v1.json, and the result
+// schemas under config/work-types/schemas.
 func BuildVocabulary(t testing.TB) Vocabulary {
 	t.Helper()
 	v := Vocabulary{Values: map[string][]string{}}
@@ -60,18 +63,23 @@ func BuildVocabulary(t testing.TB) Vocabulary {
 		t.Fatalf("contracts name %d reference tables and %d result schemas; want 7 and some", len(v.Values), len(known))
 	}
 	for _, id := range known {
-		v.Schemas = append(v.Schemas, resultSchema(t, id))
+		v.Schemas = append(v.Schemas, resultSchema(t, id, "contracts/", "build"))
 	}
+	for name := range Schemas(t) {
+		id := "faro/" + strings.TrimSuffix(strings.TrimPrefix(name, schemasDir+"/"), ".json")
+		v.Schemas = append(v.Schemas, resultSchema(t, id, "config/work-types/schemas/", "declaration"))
+	}
+	slices.SortFunc(v.Schemas, func(a, b ResultSchema) int { return strings.Compare(a.ID, b.ID) })
 	return v
 }
 
-func resultSchema(t testing.TB, id string) ResultSchema {
+func resultSchema(t testing.TB, id, dir, origin string) ResultSchema {
 	t.Helper()
 	name, ok := strings.CutPrefix(id, "faro/")
 	if !ok {
 		t.Fatalf("result schema id %q has no faro/ prefix", id)
 	}
-	raw := Read(t, "contracts/"+name+".json")
+	raw := Read(t, dir+name+".json")
 	canonical, err := worktype.CanonicalJSON(raw)
 	if err != nil {
 		t.Fatalf("%s: %v", id, err)
@@ -95,7 +103,7 @@ func resultSchema(t testing.TB, id string) ResultSchema {
 	if len(keys) == 0 {
 		t.Fatalf("%s has no status enum", id)
 	}
-	return ResultSchema{ID: id, SHA256: hex.EncodeToString(sum[:]), JSON: raw, RoutingKeys: keys}
+	return ResultSchema{ID: id, Origin: origin, SHA256: hex.EncodeToString(sum[:]), JSON: raw, RoutingKeys: keys}
 }
 
 // Execer is a database or transaction a fixture writes through.

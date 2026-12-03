@@ -66,7 +66,7 @@ func TestIntakeThroughRunEnd(t *testing.T) {
 				WHERE e.kind='stage_run.ended' AND e.task_id=? AND e.stage_run_id=? AND e.causation_kind='command'
 				AND e.causation_id=o.id AND e.causation_attempt=o.attempts AND o.id=? AND o.state='done'`, task, run, reporter).Scan(&endID, &ts))
 				want(t, scalar[int](t, f.peer, `SELECT count(*) FROM stage_runs r JOIN invocations i ON i.stage_run_id=r.id
-				WHERE r.id=? AND r.state='succeeded' AND r.running_s=60 AND r.result_schema='faro/result.research.v1'
+				WHERE r.id=? AND r.state='succeeded' AND r.running_s=60 AND r.result_schema='faro/result.research.v2'
 				AND json_extract(r.result_json,'$.title')=? AND i.event_id=? AND i.n=1 AND i.cost_usd='0.91' AND i.output_tokens=3400`,
 					run, expectedTitle, endID), 1)
 				must(t, e.ReconcileCapacity(t.Context()))

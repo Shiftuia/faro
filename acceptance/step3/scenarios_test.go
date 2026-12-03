@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/task"
 )
@@ -192,7 +193,7 @@ func TestScenarioL3bRecordedCancelWins(t *testing.T) {
 		run := w.run(r1)
 		if run.State != contract.StageRunStateSucceeded || run.Result == nil || run.RoutingKey == nil ||
 			*run.RoutingKey != contract.StageOutcomeDone || run.ResultSchema == nil ||
-			*run.ResultSchema != contract.OutputContractFaroResultResearchV1 {
+			*run.ResultSchema != shipped.ResearchSchema {
 			t.Fatalf("the result is not stored on R: %+v", run)
 		}
 		if !jsonEqual(t, map[string]any(*run.Result), researchBody(false)) {

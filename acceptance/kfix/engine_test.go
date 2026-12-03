@@ -70,9 +70,7 @@ func newEngineFixture(t *testing.T) *engineFixture {
 	f.cfg.WorkTypesDir = contract.AbsPath(filepath.Join(t.TempDir(), "declarations"))
 	must(t, os.Mkdir(string(f.cfg.WorkTypesDir), 0o700))
 	files := shipped.WorkTypes(t)
-	for name, raw := range files {
-		must(t, os.WriteFile(filepath.Join(string(f.cfg.WorkTypesDir), name), raw, 0o600))
-	}
+	shipped.WriteWorkTypes(t, string(f.cfg.WorkTypesDir), files)
 	decls, err := worktype.Load(files)
 	must(t, err)
 	f.cfg.Clients[0].TokenSHA256 = digestOf(bearer)

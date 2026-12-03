@@ -28,7 +28,7 @@
         "role": "dev",
         "role_override": true,
         "resource_profile": "agent",
-        "output_contract": "faro/result.research.v1",
+        "output_contract": "faro/result.research.v2",
         "params": {}
       },
       {

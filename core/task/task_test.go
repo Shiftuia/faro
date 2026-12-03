@@ -11,6 +11,10 @@ import (
 
 type seqIDs struct{ n int }
 
+// testResult is the result schema of the test graph's execute stage: core reads only its id, routing keys and
+// whether it carries the envelope question.
+const testResult = contract.OutputContract("faro/result.test.v1")
+
 func (s *seqIDs) Next() contract.UUID {
 	s.n++
 	hex := strconv.FormatInt(int64(s.n), 16)
@@ -47,7 +51,7 @@ func testGraph(t *testing.T, autoDefault bool) *graph.Graph {
 				Role:            &role,
 				RoleOverride:    true,
 				ResourceProfile: contract.ResourceClassAgent,
-				OutputContract:  contract.OutputContractFaroResultResearchV1,
+				OutputContract:  testResult,
 			},
 			{
 				ID:              delStage,
@@ -64,7 +68,10 @@ func testGraph(t *testing.T, autoDefault bool) *graph.Graph {
 			{From: delStage, On: contract.StageOutcomeRejected, To: contract.EdgeTo{Gate: &failGate}},
 		},
 	}
-	g, err := graph.New(decl)
+	g, err := graph.New(decl, []graph.Result{{
+		ID: testResult, SHA256: contract.SHA256(strings.Repeat("e", 64)), Schema: `{}`, Wire: `{}`,
+		RoutingKeys: []contract.StageOutcome{contract.StageOutcomeDone, contract.StageOutcomeBlocked}, Question: true,
+	}})
 	if err != nil {
 		t.Fatalf("graph.New: %v", err)
 	}
@@ -244,7 +251,7 @@ func TestDecisionAutoDefaultSetsDeadlineOnlyForCancelDefault(t *testing.T) {
 		State:       contract.TerminalStageRunStateSucceeded,
 		Invocations: []contract.Invocation{},
 		Result: &contract.EventPayloadStageRunEndedResult{
-			Schema:     contract.OutputContractFaroResultResearchV1,
+			Schema:     testResult,
 			RoutingKey: contract.StageOutcomeBlocked,
 			Body: contract.EventPayloadStageRunEndedResultBody{
 				"status":         "blocked",
@@ -289,7 +296,7 @@ func TestDecisionAutoDefaultSetsDeadlineOnlyForCancelDefault(t *testing.T) {
 		State:       contract.TerminalStageRunStateSucceeded,
 		Invocations: []contract.Invocation{},
 		Result: &contract.EventPayloadStageRunEndedResult{
-			Schema:     contract.OutputContractFaroResultResearchV1,
+			Schema:     testResult,
 			RoutingKey: contract.StageOutcomeBlocked,
 			Body: contract.EventPayloadStageRunEndedResultBody{
 				"status":         "blocked",
@@ -412,7 +419,7 @@ func TestStep3jPrinciplesUnit(t *testing.T) {
 				Invocations: []contract.Invocation{inv1},
 				Transcript:  &contract.TranscriptRef{Path: "transcript.jsonl", SHA256: sha, Bytes: 10, OffsetStart: 0, OffsetEnd: 10},
 				Result: &contract.EventPayloadStageRunEndedResult{
-					Schema: contract.OutputContractFaroResultResearchV1, RoutingKey: contract.StageOutcomeDone, Body: validDocBody(),
+					Schema: testResult, RoutingKey: contract.StageOutcomeDone, Body: validDocBody(),
 				},
 			},
 		}, env, ids)
@@ -443,7 +450,7 @@ func TestStep3jPrinciplesUnit(t *testing.T) {
 				Invocations: []contract.Invocation{inv1, inv2, inv1},
 				Transcript:  tr,
 				Result: &contract.EventPayloadStageRunEndedResult{
-					Schema: contract.OutputContractFaroResultResearchV1, RoutingKey: contract.StageOutcomeDone, Body: validDocBody(),
+					Schema: testResult, RoutingKey: contract.StageOutcomeDone, Body: validDocBody(),
 				},
 			},
 		}, env, ids)
@@ -459,7 +466,7 @@ func TestStep3jPrinciplesUnit(t *testing.T) {
 		}
 	})
 
-	t.Run("stored invalid UTF-8 fails closed deterministically", func(t *testing.T) {
+	t.Run("stored envelope mismatch fails closed deterministically", func(t *testing.T) {
 		s, taskID, runID, ids := setupRunning(t)
 		out, err := Apply(s, Input{
 			Event: contract.EventRecord{
@@ -470,14 +477,14 @@ func TestStep3jPrinciplesUnit(t *testing.T) {
 				State:       contract.TerminalStageRunStateSucceeded,
 				Invocations: []contract.Invocation{},
 				Result: &contract.EventPayloadStageRunEndedResult{
-					Schema: contract.OutputContractFaroResultResearchV1, RoutingKey: contract.StageOutcomeDone, Body: validDocBody(),
+					Schema: testResult, RoutingKey: contract.StageOutcomeDone, Body: validDocBody(),
 				},
 			},
 		}, env, ids)
 		if err != nil {
 			t.Fatalf("Apply: %v", err)
 		}
-		(*out.State.Runs[0].Record.Result)["document_md"] = "Before \xff after"
+		(*out.State.Runs[0].Record.Result)["status"] = "blocked"
 		delivID := out.State.Runs[1].Record.ID
 		badOut, badErr := Apply(out.State, Input{
 			Event: contract.EventRecord{
@@ -489,7 +496,7 @@ func TestStep3jPrinciplesUnit(t *testing.T) {
 			},
 		}, env, ids)
 		if badErr == nil || len(badOut.Derived) != 0 || badOut.State.Task != nil {
-			t.Fatalf("want fail-closed error and zero Output on stored invalid UTF-8, got err=%v out=%+v", badErr, badOut)
+			t.Fatalf("want fail-closed error and zero Output on a stored status other than its routing key, got err=%v out=%+v", badErr, badOut)
 		}
 	})
 

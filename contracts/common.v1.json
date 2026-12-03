@@ -299,10 +299,9 @@
       "maxLength": 64,
       "x-faro-ref": "result_schemas",
       "x-faro-known": [
-        "faro/result.research.v1",
         "faro/delivery.v1"
       ],
-      "description": "Open: a result schema id the reference data registers with its bytes; the key rule applies."
+      "description": "Open: a result schema id the reference data registers with its bytes; the key rule applies. Faro's own schemas are known to the build; an agent stage's comes from work_types_dir/schemas."
     },
     "stage_outcome": {
       "type": "string",

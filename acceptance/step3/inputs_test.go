@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/task"
 )
@@ -144,7 +145,7 @@ func (w *world) endedOK(run contract.UUID, key contract.StageOutcome) task.Input
 	res := &contract.EventPayloadStageRunEndedResult{RoutingKey: key, TreeSHA: nil}
 	switch key {
 	case contract.StageOutcomeDone, contract.StageOutcomeBlocked:
-		res.Schema = contract.OutputContractFaroResultResearchV1
+		res.Schema = shipped.ResearchSchema
 		res.Body = researchBody(key == contract.StageOutcomeBlocked)
 	case contract.StageOutcomeDelivered:
 		res.Schema, res.Body = contract.OutputContractFaroDeliveryV1, deliveryBody("")

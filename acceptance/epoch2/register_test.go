@@ -34,11 +34,11 @@ func newRegistry(t *testing.T) *registry {
 	t.Cleanup(func() { _ = w.Close() })
 	must(t, store.MigrateUp(t.Context(), w))
 	r := &registry{db: w, cfg: shipped.Instance[contract.Config](t, "config.example")}
-	files := map[string][]byte{"research.json": shipped.WorkType(t, "research")}
+	files := shipped.WorkTypes(t)
 	decls, err := worktype.Load(files)
 	must(t, err)
 	for _, d := range decls {
-		r.types = append(r.types, engine.WorkTypeBody{Ref: d.Ref, JSON: files[string(d.Ref.Name)+".json"]})
+		r.types = append(r.types, engine.WorkTypeBody{Ref: d.Ref, JSON: files[string(d.Ref.Name)+".json"], Schemas: d.Schemas})
 	}
 	return r
 }

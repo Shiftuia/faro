@@ -41,9 +41,8 @@ var rootTypeNames = map[string]string{
 	"event.v1.json":           "EventRecord",
 	"gate.v1.json":            "GateRecord",
 	"job.v1.json":             "Job",
-	"repo-contract.v1.json":   "RepoContract",
-	"result.research.v1.json": "ResultResearch",
-	"run-manifest.v1.json":    "RunManifest",
+	"repo-contract.v1.json": "RepoContract",
+	"run-manifest.v1.json":  "RunManifest",
 	"stage-run.v1.json":       "StageRunRecord",
 	"task-spec.v1.json":       "TaskSpec",
 	"work-type.v1.json":       "WorkType",
@@ -52,21 +51,6 @@ var rootTypeNames = map[string]string{
 var capitalizations = []string{
 	"ID", "URL", "HTTP", "CLI", "API", "DB", "GC", "SHA", "SHA256",
 	"UUID", "GPU", "CPU", "MiB", "USD", "MD", "JSON", "AC", "P50", "P90",
-}
-
-var wireAllowedKeywords = map[string]bool{
-	"type":                 true,
-	"properties":           true,
-	"required":             true,
-	"additionalProperties": true,
-	"items":                true,
-	"minItems":             true,
-	"enum":                 true,
-	"anyOf":                true,
-	"$defs":                true,
-	"$ref":                 true,
-	"format":               true,
-	"description":          true,
 }
 
 type payloadSpec struct {
@@ -267,13 +251,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if err := validateResearchConstraintTable(schemas); err != nil {
-		return err
-	}
-	if err := generateWireCopies(schemas, gateSpecs, autoDefaultOptions, filepath.Join("contracts", "wire")); err != nil {
-		return err
-	}
-	if err := writeResearchConstraintsCore(gateSpecs, autoDefaultOptions, filepath.Join("core", "task", "research_constraints_gen.go")); err != nil {
+	if err := writeEnvelopeValidatorCore(gateSpecs, autoDefaultOptions, filepath.Join("core", "task", "envelope_validator_gen.go")); err != nil {
 		return err
 	}
 	payloadTypes, err := generateModels(schemas)
@@ -457,95 +435,6 @@ func collectPayloadSpecs(schemas map[string]map[string]any) ([]payloadSpec, erro
 	return specs, nil
 }
 
-// ---------------------------------------------------------------- wire copies
-
-func generateWireCopies(
-	schemas map[string]map[string]any,
-	gateSpecs []gateKindSpec,
-	autoDefaultOptions map[string]bool,
-	wireDir string,
-) error {
-	if err := os.MkdirAll(wireDir, 0o755); err != nil {
-		return err
-	}
-	keep := make(map[string]bool)
-	for _, name := range slices.Sorted(maps.Keys(schemas)) {
-		doc := schemas[name]
-		if af, ok := doc["x-faro-agent-facing"].(bool); !ok || !af {
-			continue
-		}
-		keep[name] = true
-		stripped := stripWireSchema(doc, false).(map[string]any)
-		if name == "result.research.v1.json" {
-			if err := applyResearchConstraintsToWireSchema(stripped, gateSpecs, autoDefaultOptions); err != nil {
-				return err
-			}
-		}
-		data, err := json.MarshalIndent(stripped, "", "  ")
-		if err != nil {
-			return fmt.Errorf("marshal wire %s: %w", name, err)
-		}
-		data = append(data, '\n')
-		if err := os.WriteFile(filepath.Join(wireDir, name), data, 0o644); err != nil {
-			return err
-		}
-	}
-	entries, err := os.ReadDir(wireDir)
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		if !e.IsDir() && !keep[e.Name()] {
-			if err := os.Remove(filepath.Join(wireDir, e.Name())); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func stripWireSchema(node any, mapLevel bool) any {
-	switch v := node.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(v))
-		if mapLevel {
-			for k, val := range v {
-				out[k] = stripWireSchema(val, false)
-			}
-			return out
-		}
-		for k, val := range v {
-			if !wireAllowedKeywords[k] {
-				continue
-			}
-			switch k {
-			case "properties", "$defs":
-				out[k] = stripWireSchema(val, true)
-			case "items", "additionalProperties":
-				out[k] = stripWireSchema(val, false)
-			case "anyOf":
-				if list, ok := val.([]any); ok {
-					cp := make([]any, len(list))
-					for i, item := range list {
-						cp[i] = stripWireSchema(item, false)
-					}
-					out[k] = cp
-				}
-			default:
-				out[k] = val
-			}
-		}
-		return out
-	case []any:
-		out := make([]any, len(v))
-		for i, item := range v {
-			out[i] = stripWireSchema(item, false)
-		}
-		return out
-	default:
-		return node
-	}
-}
 
 // ---------------------------------------------------------------- staging + go-jsonschema
 

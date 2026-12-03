@@ -220,7 +220,7 @@ func resetTimestamp(field string) (*contract.Timestamp, bool) {
 // classification: only its own terminal fields, or a fired watchdog, ever
 // decide it.
 func (r *fakeReading) outcome(
-	fired worker.Watchdog, exit int, interrupted bool,
+	output contract.OutputContract, fired worker.Watchdog, exit int, interrupted bool,
 ) (*contract.EventPayloadStageRunEndedResult, *contract.EventPayloadStageRunEndedFailure) {
 	if r.terminalSeen && !r.malformed {
 		if r.failClass != "" {
@@ -232,7 +232,7 @@ func (r *fakeReading) outcome(
 			return nil, failed
 		}
 		return &contract.EventPayloadStageRunEndedResult{
-			Schema: contract.OutputContractFaroResultResearchV1,
+			Schema: output,
 			Body:   map[string]any{"status": r.resultStatus}, RoutingKey: contract.StageOutcome(r.resultStatus),
 		}, nil
 	}

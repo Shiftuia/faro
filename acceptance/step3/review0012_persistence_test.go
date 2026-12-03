@@ -11,27 +11,14 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
+// Core still checks the strings it reads: an envelope question's and a delivery's. An agent body's other strings
+// are the worker's to check, once.
 func TestAgentResultStringsAreValidated(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		key  contract.StageOutcome
 		edit func(map[string]any)
 	}{
-		{"typed document with invalid UTF-8", contract.StageOutcomeDone, func(b map[string]any) {
-			b["document_md"] = "# Notes\nBad byte: \xff"
-		}},
-		{"research summary with DEL", contract.StageOutcomeDone, func(b map[string]any) {
-			b["summary"] = "A summary\x7f with a control character."
-		}},
-		{"research source note with NUL", contract.StageOutcomeDone, func(b map[string]any) {
-			b["sources"].([]any)[0].(map[string]any)["note"] = "Read \x00 section 8."
-		}},
-		{"research finding evidence with escape", contract.StageOutcomeDone, func(b map[string]any) {
-			b["findings"].([]any)[0].(map[string]any)["evidence"] = "Line \x1b 4."
-		}},
-		{"typed open question with NUL", contract.StageOutcomeDone, func(b map[string]any) {
-			b["open_questions"] = []string{"Open\x00 question?"}
-		}},
 		{"decision question with bell", contract.StageOutcomeBlocked, func(b map[string]any) {
 			b["question"].(map[string]any)["text"] = "Which one\x07?"
 		}},
@@ -85,24 +72,6 @@ func TestAgentResultStringsAreValidated(t *testing.T) {
 			t.Fatalf("wanted the original Markdown in a successful run, got %+v", rec)
 		}
 	})
-}
-
-func TestStoredResultWithInvalidTextFailsClosed(t *testing.T) {
-	for _, tc := range []struct{ name, document string }{
-		{"invalid UTF-8", "Before \xff after"},
-		{"embedded NUL", "Before \x00 after"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			w := newWorld(t)
-			run := w.toRunning()
-			w.accept(w.endedOK(run, contract.StageOutcomeDone))
-			(*w.find(run).Result)["document_md"] = tc.document
-			// Pass the typed aggregate directly. A JSON round-trip would replace the invalid UTF-8.
-			if res := w.try(w.admitted(w.last(), true)); res.err == nil {
-				t.Fatal("Apply accepted a stored result with invalid document text")
-			}
-		})
-	}
 }
 
 func TestTerminalTranscriptPathFitsMigration(t *testing.T) {

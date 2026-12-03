@@ -138,7 +138,7 @@ func installR2Podman(t *testing.T, dir string) {
 		_ = os.Remove(filepath.Join(dir, "hold-setup"))
 		_ = os.Remove(filepath.Join(dir, "fail-removal"))
 	})
-	result := round2Example[map[string]any](t, "result.research.done")
+	result := round2ResearchDone(t)
 	result["status"] = "blocked"
 	result["question"] = map[string]any{
 		"text": "Which source should be used next?", "default_option": "read-local",

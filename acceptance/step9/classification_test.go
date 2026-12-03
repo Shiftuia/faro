@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
 )
@@ -58,7 +59,7 @@ func testFixtures(t *testing.T) {
 	}
 	t.Run("warning-with-structured-output", func(t *testing.T) {
 		raw := changeResult(t, fixture(t, "v1-seven-day-warning-ok"), func(event map[string]json.RawMessage) {
-			event["structured_output"] = example[json.RawMessage](t, "result.research.done")
+			event["structured_output"] = shipped.ResearchDone[json.RawMessage](t)
 		})
 		checkFixture(t, fixtureCase{sid: "b5", terminal: true, body: true, warning: 1793844000}, replay{stdout: raw})
 	})
@@ -231,8 +232,8 @@ func testRunnerIdentity(t *testing.T) {
 			eq(t, "cwd", string(f.call(t, 1, "cwd")), filepath.Clean(string(in.Job.Paths.Workspace)))
 			eq(t, "prompt on stdin", string(f.call(t, 1, "stdin")), string(in.Stdin))
 			schema := parseObject(t, []byte(flag(t, args, "--json-schema")))
-			wire := parseObject(t, read(t, "../../contracts/wire/result.research.v1.json"))
-			eq(t, "native schema is the research wire", string(encode(t, schema)), string(encode(t, wire)))
+			wire := parseObject(t, []byte(in.Job.Spec.Agent.Result.Wire))
+			eq(t, "native schema is the job's wire", string(encode(t, schema)), string(encode(t, wire)))
 			if slices.Contains(args, "--resume") {
 				t.Fatal("fresh launch also used --resume")
 			}

@@ -60,7 +60,7 @@ func TestReferenceKeysRefuseUnregisteredValues(t *testing.T) {
 	}
 	must(t, task(10, "running", ""))
 	must(t, failed(20, "execute", "limit", "subscription", "high"))
-	must(t, succeeded(31, "faro/result.research.v1", "done"))
+	must(t, succeeded(31, "faro/result.research.v2", "done"))
 	must(t, task(11, "done", "delivered"))
 	must(t, exec(`INSERT INTO alerts (id, kind, subject, severity, raised_event_id) VALUES (?, 'broker_contract', 'host', 'alert', ?)`, uuid(40), uuid(1)))
 
@@ -78,7 +78,7 @@ func TestReferenceKeysRefuseUnregisteredValues(t *testing.T) {
 		"cli":                           func() error { return failed(23, "execute", "limit", "zz-cli", "high") },
 		"effort":                        func() error { return failed(24, "execute", "limit", "subscription", "ultra") },
 		"result schema":                 func() error { return succeeded(32, "faro/result.zz.v1", "done") },
-		"routing key of another schema": func() error { return succeeded(33, "faro/result.research.v1", "delivered") },
+		"routing key of another schema": func() error { return succeeded(33, "faro/result.research.v2", "delivered") },
 		"outcome code":                  func() error { return task(12, "done", "zz_outcome") },
 		"escalated state":               func() error { return task(13, "escalated", "cancelled") },
 		"escalated outcome":             func() error { return task(14, "cancelled", "escalated") },

@@ -1,0 +1,43 @@
+{
+  "schema": "faro.work-type.v1",
+  "name": "triage",
+  "version": 1,
+  "summary": "Sort one request offline into accepted, rejected or unclear (acceptance fixture: a second work type as data).",
+  "intake": {"acceptance_min": 1, "options_allowed": [], "aliases": []},
+  "workspace": {"zero": "dir", "one": null, "many": null},
+  "gate_kinds": ["decision", "failure"],
+  "decision_auto_default": false,
+  "stages": [
+    {
+      "id": "sort",
+      "kind": "execute",
+      "permissions": ["ro"],
+      "task_may_add": [],
+      "role": "research",
+      "role_override": false,
+      "resource_profile": "agent",
+      "output_contract": "faro/result.triage.v1",
+      "params": {}
+    },
+    {
+      "id": "deliver",
+      "kind": "deliver",
+      "permissions": [],
+      "task_may_add": [],
+      "role": null,
+      "role_override": false,
+      "resource_profile": "light",
+      "output_contract": "faro/delivery.v1",
+      "params": {"deliver_target": "vault", "deliver_repo": "second-brain"}
+    }
+  ],
+  "entry": "sort",
+  "edges": [
+    {"from": "sort", "on": "accepted", "to": {"stage": "deliver", "gate": null, "end": null}},
+    {"from": "sort", "on": "rejected", "to": {"stage": null, "gate": null, "end": "rejected"}},
+    {"from": "sort", "on": "unclear", "to": {"stage": null, "gate": "decision", "end": null}},
+    {"from": "deliver", "on": "delivered", "to": {"stage": null, "gate": null, "end": "delivered"}},
+    {"from": "deliver", "on": "rejected", "to": {"stage": null, "gate": "failure", "end": null}}
+  ],
+  "terminal_outcomes": ["delivered", "rejected"]
+}

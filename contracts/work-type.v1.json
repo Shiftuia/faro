@@ -308,25 +308,6 @@
       ]
     }
   },
-  "x-faro-outcomes": {
-    "description": "Routing keys a stage can produce, by output contract. Every one needs an edge.",
-    "faro/result.research.v1": [
-      "done",
-      "blocked"
-    ],
-    "faro/delivery.v1": [
-      "delivered",
-      "rejected"
-    ]
-  },
-  "x-faro-output-contract-by-kind": {
-    "execute": [
-      "faro/result.research.v1"
-    ],
-    "deliver": [
-      "faro/delivery.v1"
-    ]
-  },
   "x-faro-params-by-kind": {
     "execute": [],
     "deliver": [
@@ -350,8 +331,9 @@
   "x-faro-loader-rules": [
     "stage ids are unique; entry and every edge target stage exist; every stage is reachable from entry",
     "exactly one of to.stage, to.gate, to.end is non-null",
-    "edge `on` is producible by the from-stage (x-faro-outcomes); (from, on) is unique; every producible outcome has an edge",
-    "output_contract and params keys are allowed for the stage kind",
+    "edge `on` is producible by the from-stage (an execute stage's result schema status enum; a deliver stage's delivered or rejected); (from, on) is unique; every producible outcome has an edge",
+    "an execute stage names a result schema loaded from work_types_dir/schemas; a deliver stage names faro/delivery.v1; params keys are allowed for the stage kind",
+    "a decision gate edge leaves an outcome of a result schema carrying the envelope question; a failure gate edge leaves a deliver stage's rejected",
     "agent stages (execute) have a role and non-empty permissions; faro stages have permissions [] and role null; role_override only on execute",
     "gate targets use kinds listed in gate_kinds",
     "terminal_outcomes equals the set of end outcomes in the graph",

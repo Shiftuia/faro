@@ -138,7 +138,7 @@ func serve(ctx context.Context) error {
 	deps.Executable = executable
 	bodies := make([]engine.WorkTypeBody, 0, len(types))
 	for _, t := range types {
-		bodies = append(bodies, engine.WorkTypeBody{Ref: t.Ref, JSON: t.JSON})
+		bodies = append(bodies, engine.WorkTypeBody{Ref: t.Ref, JSON: t.JSON, Schemas: t.Schemas})
 	}
 	started := time.Now()
 	open := func(ctx context.Context, writer *engine.Engine) (loop, error) {
@@ -367,6 +367,8 @@ type stageInstructionKey struct {
 // (INV-3).
 var stageInstructions = map[stageInstructionKey]string{
 	{workType: "research", version: 3, stage: "execute"}: "Investigate the task's acceptance criteria offline and finish with " +
+		"exactly one result that satisfies the execute stage's output contract, within the permissions this run was granted.",
+	{workType: "research", version: 4, stage: "execute"}: "Investigate the task's acceptance criteria offline and finish with " +
 		"exactly one result that satisfies the execute stage's output contract, within the permissions this run was granted.",
 }
 

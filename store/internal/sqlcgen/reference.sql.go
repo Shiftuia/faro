@@ -373,6 +373,23 @@ func (q *Queries) ResultRoutingKeyRegistered(ctx context.Context, arg ResultRout
 	return found, err
 }
 
+const resultSchemaByID = `-- name: ResultSchemaByID :one
+SELECT id, sha256, schema_json FROM result_schemas WHERE id = ?1
+`
+
+type ResultSchemaByIDRow struct {
+	ID         string
+	Sha256     string
+	SchemaJson string
+}
+
+func (q *Queries) ResultSchemaByID(ctx context.Context, id string) (ResultSchemaByIDRow, error) {
+	row := q.db.QueryRowContext(ctx, resultSchemaByID, id)
+	var i ResultSchemaByIDRow
+	err := row.Scan(&i.ID, &i.Sha256, &i.SchemaJson)
+	return i, err
+}
+
 const resultSchemaDigests = `-- name: ResultSchemaDigests :many
 SELECT id, sha256 FROM result_schemas
 `

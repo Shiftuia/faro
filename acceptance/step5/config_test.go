@@ -109,6 +109,7 @@ func TestConfiguredWorkTypes(t *testing.T) {
 		`"id": "execute"`, `"id": "collect"`, `"entry": "execute"`, `"entry": "collect"`,
 		`"from": "execute"`, `"from": "collect"`).Replace(decl)
 	writeFile(t, filepath.Join(dir, "survey.json"), decl)
+	shipped.WriteWorkTypes(t, dir, shipped.Schemas(t))
 	src := replace(t, configTOML(t, t.TempDir(), dir), `work_types = ["research"]`, `work_types = ["survey"]`) +
 		routeRow("survey", "collect", "*")
 	_, err := load(t, src)

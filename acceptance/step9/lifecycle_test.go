@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 )
 
@@ -124,8 +125,8 @@ func checkOutcome(t *testing.T, job contract.Job, end contract.EventPayloadStage
 	}
 	eq(t, "terminal state", end.State, contract.TerminalStageRunStateSucceeded)
 	eq(t, "successful result present", end.Result != nil && end.Failure == nil, true)
-	eq(t, "result schema", end.Result.Schema, contract.OutputContractFaroResultResearchV1)
-	wantBody := parseObject(t, example[json.RawMessage](t, "result.research.done"))
+	eq(t, "result schema", end.Result.Schema, shipped.ResearchSchema)
+	wantBody := parseObject(t, shipped.ResearchDone[json.RawMessage](t))
 	eq(t, "result body", string(encode(t, end.Result.Body)), string(encode(t, wantBody)))
 }
 

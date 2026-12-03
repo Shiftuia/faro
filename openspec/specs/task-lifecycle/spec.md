@@ -63,12 +63,12 @@ The same `(stage, failure_class, signature)` twice in a row SHALL open a `failur
 - **THEN** a `failure` gate; the ladder starts over
 - **AND** a capacity loss or vanished payload signs its own run; a repeated launcher exit signs its code
 
-### Requirement: Unfit reports end invalid_output
-A `succeeded` report whose result schema, routing key, body `status` or decision question does not fit its stage SHALL end the run `failed(invalid_output)` with a `failure` gate unless a recorded cancel wins, and SHALL never be rejected, as the worker sends one terminal report.
+### Requirement: An unfit envelope ends invalid_output
+A `succeeded` report SHALL fit its stage's envelope (the stage's result schema id, an edge for its routing key, a body `status` equal to the key, and a valid envelope question exactly on a decision edge), core reading nothing else of an agent's body; an unfit one SHALL end the run `failed(invalid_output)` with a `failure` gate unless a recorded cancel wins, never rejected, as the worker sends one terminal report.
 
-#### Scenario: X-3 and X-7 unfit results (step3: TestRule1ResultMatchesStageContractAndRoutingKey, TestAgentResultStringsAreValidated)
-- **WHEN** a result breaks its schema, key or question bounds; agent text holds invalid UTF-8, NUL, C0, DEL or C1
-- **THEN** `invalid_output`, independent usage kept; a malformed stored body fails closed on reload
+#### Scenario: X-3 unfit envelopes (step3: TestRule1ResultMatchesStageContractAndRoutingKey, TestCoreReadsOnlyTheEnvelope)
+- **WHEN** a result names another schema, a key without an edge or another `status`; a decision edge's question is missing or breaks its bounds; a non-decision edge carries one; a fitting envelope wraps fields its schema forbids
+- **THEN** `invalid_output`, independent usage kept; the fitting envelope is accepted; a malformed stored body fails closed on reload
 
 #### Scenario: X-5 terminal metadata (step3: TestTerminalMetadataIsPersistable; kfix: TestOverLongCostIsProtocolError)
 - **WHEN** invocations share an `n`, offsets are reversed, a transcript path is relative or a cost passes 32 characters

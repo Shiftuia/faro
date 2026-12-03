@@ -62,10 +62,10 @@ func newWriterLab(t *testing.T, f fakeCLI, autoDefault bool) *writerLab {
 	declaration := parseObject(t, shipped.WorkType(t, "research"))
 	declaration["decision_auto_default"] = autoDefault
 	raw := encode(t, declaration)
-	decls, err := worktype.Load(map[string][]byte{"research.json": raw})
+	decls, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": raw}))
 	must(t, err)
 	b.restart()
-	must(t, b.engine.ApplyConfig(t.Context(), writerRevision, []engine.WorkTypeBody{{Ref: decls[0].Ref, JSON: raw}}))
+	must(t, b.engine.ApplyConfig(t.Context(), writerRevision, []engine.WorkTypeBody{{Ref: decls[0].Ref, JSON: raw, Schemas: decls[0].Schemas}}))
 	spec := example[contract.TaskSpec](t, "task-spec.research")
 	spec.WorkType, spec.Repos = "research", []contract.TaskRepo{}
 	got, err := b.engine.CreateTask(t.Context(), cfg.Clients[0].Actor, spec, hash(encode(t, spec)))

@@ -83,10 +83,12 @@ func TestFastExitCommitsStartedWithCompletion(t *testing.T) {
 }
 
 // G-2d, L-3. An invalid on-disk result cannot outrank the recorded stop.
-// Exercise a wrong contract, an invalid body, and an invalid result envelope.
+// Exercise a wrong contract, an invalid body, an invalid result envelope, and
+// bodies that fit the schema's shape but break the agent text rule or the
+// envelope's question rules: collection checks what the worker checks.
 func TestCollectedResultMustFitStageBeforeStopPrecedence(t *testing.T) {
 	for _, cause := range []string{"cancel", "capacity_lost"} {
-		for _, corrupt := range []string{"wrong-schema", "bad-body", "bad-envelope", "mismatched-routing-key"} {
+		for _, corrupt := range []string{"wrong-schema", "bad-body", "bad-envelope", "mismatched-routing-key", "text-rule", "question"} {
 			t.Run(cause+"/"+corrupt, func(t *testing.T) {
 				scenario(t, "hostres", func(b *lab) {
 					t := b.t
@@ -120,6 +122,10 @@ func TestCollectedResultMustFitStageBeforeStopPrecedence(t *testing.T) {
 						delete(result, "routing_key")
 					case "mismatched-routing-key":
 						result["routing_key"] = "blocked"
+					case "text-rule":
+						result = parse[object](t, encode(t, textRuleBreakingResult(t)))
+					case "question":
+						result = parse[object](t, encode(t, invalidBlockedResult(t)))
 					}
 					must(t, os.WriteFile(b.file(j, "result.json"), encode(t, result), 0600))
 					b.interrupt(j)
@@ -146,64 +152,86 @@ func TestCollectedResultMustFitStageBeforeStopPrecedence(t *testing.T) {
 	}
 }
 
-// L-3, L-3b. A blocked result can satisfy the schema while naming a default
-// option the stage cannot use. The writer classifies it using the stop facts
-// at commit, including a cancel that arrives while the stop's report is held.
-func TestWriterClassifiesSemanticallyInvalidGraceResult(t *testing.T) {
+// L-3, L-3b, X-7. A grace turn's result is checked once, as any turn's is:
+// its schema, the agent text rule and the envelope's question rules. A stopping
+// run takes no repair, so a result that breaks the text rule or names a default
+// option the stage cannot use is no result: the report carries none and the
+// stop decides, including a cancel that arrives while the report is held.
+func TestGraceResultIsCheckedOnce(t *testing.T) {
 	for _, mode := range []string{"cancel", "capacity_lost", "loss-then-cancel"} {
-		t.Run(mode, func(t *testing.T) {
-			scenario(t, "hostres", func(b *lab) {
-				t := b.t
-				seen := make(chan contract.EventRecord, 1)
-				resume := make(chan struct{})
-				b.beforeEnd = holdFirstEnd(seen, resume)
-				j := b.start(b.intake("semantic-grace-result"), "execute")
-				b.started(j, false, true, 1)
-				if mode == "cancel" {
-					b.cancel(j.TaskID)
-					b.stopping(j, "cancel")
-				} else {
-					b.server.endAll("revoked", "operator_revoke")
-					b.until("capacity loss", func() bool { return b.state(j) == "stopping" })
-					b.stopping(j, "capacity_lost")
-				}
-				stop := b.stop(j)
-				b.until("stop reached the running unit", func() bool { return b.units.stopped(j) })
-
-				result := invalidBlockedResult(t)
-				b.invocation(j).answer <- worker.InvocationResult{
-					TerminalEvent: true, Result: result, Usage: processUsage,
-					Stdout: []byte(stdout), Stderr: []byte(stderr),
-				}
-				report := b.waitTerminalReport(seen)
-				want(t, *report.CausationID, stop.ID)
-				checkReportShape(t, report, "stage_run_ended")
-				equalJSON(t, encode(t, report.Payload["result"]), encode(t, result))
-				b.noEnd(j)
-				if mode == "loss-then-cancel" {
-					b.cancel(j.TaskID)
-					b.stopping(j, "cancel")
-				}
-				close(resume)
-
-				state, failure := "stopped", ""
-				if mode == "capacity_lost" {
-					state, failure = "failed", "capacity_lost"
-					b.terminal(j, state, failure)
-					b.retry(j, stop.ID)
-				} else {
-					b.cancelled(j, state, failure, 1)
-				}
-				want(t, b.terminalCommand(j), stop.ID)
-				want(t, b.commandState(j, "start_job"), "cancelled")
-				want(t, b.commandState(j, "stop_job"), "done")
-				want(t, scalar[bool](t, b.peer, "SELECT result_json IS NULL FROM stage_runs WHERE id=?", j.StageRunID), true)
-				want(t, scalar[int](t, b.peer, "SELECT count(*) FROM invocations WHERE stage_run_id=?", j.StageRunID), 1)
-				want(t, scalar[int](t, b.peer, "SELECT count(*) FROM gates WHERE task_id=?", j.TaskID), 0)
-				want(t, scalar[int](t, b.peer, `SELECT count(*) FROM events WHERE stage_run_id=? AND kind='stage_run.ended'
-AND json_extract(payload_json, '$.state')=? AND coalesce(json_extract(payload_json, '$.failure.class'), '')=?
-AND json_type(payload_json, '$.result')='null'`, j.StageRunID, state, failure), 1)
+		for _, miss := range []string{"text-rule", "question"} {
+			t.Run(mode+"/"+miss, func(t *testing.T) {
+				graceResultIsCheckedOnce(t, mode, miss)
 			})
-		})
+		}
 	}
+}
+
+func graceResultIsCheckedOnce(t *testing.T, mode, miss string) {
+	scenario(t, "hostres", func(b *lab) {
+		t := b.t
+		seen := make(chan contract.EventRecord, 1)
+		resume := make(chan struct{})
+		b.beforeEnd = holdFirstEnd(seen, resume)
+		j := b.start(b.intake("grace-result-"+miss), "execute")
+		b.started(j, false, true, 1)
+		if mode == "cancel" {
+			b.cancel(j.TaskID)
+			b.stopping(j, "cancel")
+		} else {
+			b.server.endAll("revoked", "operator_revoke")
+			b.until("capacity loss", func() bool { return b.state(j) == "stopping" })
+			b.stopping(j, "capacity_lost")
+		}
+		stop := b.stop(j)
+		b.until("stop reached the running unit", func() bool { return b.units.stopped(j) })
+
+		result, path, keyword := invalidBlockedResult(t), "/question/default_option", "enum"
+		if miss == "text-rule" {
+			result, path, keyword = textRuleBreakingResult(t), "/title", "x-faro-text"
+		}
+		// The Claude runner names the session it ran, so only the closed run
+		// directory stops a repair here.
+		session := "0193a1b2-0000-7000-8000-0000000000aa"
+		b.invocation(j).answer <- worker.InvocationResult{
+			TerminalEvent: true, Result: result, Usage: processUsage, SessionID: &session,
+			Stdout: []byte(stdout), Stderr: []byte(stderr),
+		}
+		report := b.waitTerminalReport(seen)
+		want(t, *report.CausationID, stop.ID)
+		checkReportShape(t, report, "stage_run_ended")
+		want(t, report.Payload["result"], nil)
+		want(t, report.Payload["state"], any("failed"))
+		reported := report.Payload["failure"].(object)
+		if mode == "cancel" {
+			// The payload's typed failure precedes a cancel stop in collection.
+			want(t, reported["class"], any("invalid_output"))
+			equalJSON(t, encode(t, reported["validator_errors"]), encode(t, []object{{"path": path, "keyword": keyword}}))
+		} else {
+			want(t, reported["class"], any("capacity_lost"))
+		}
+		b.noEnd(j)
+		if mode == "loss-then-cancel" {
+			b.cancel(j.TaskID)
+			b.stopping(j, "cancel")
+		}
+		close(resume)
+
+		failure := reported["class"].(string)
+		if mode == "capacity_lost" {
+			b.terminal(j, "failed", failure)
+			b.retry(j, stop.ID)
+		} else {
+			b.cancelled(j, "failed", failure, 1)
+		}
+		want(t, b.terminalCommand(j), stop.ID)
+		want(t, b.commandState(j, "start_job"), "cancelled")
+		want(t, b.commandState(j, "stop_job"), "done")
+		want(t, scalar[bool](t, b.peer, "SELECT result_json IS NULL FROM stage_runs WHERE id=?", j.StageRunID), true)
+		want(t, scalar[int](t, b.peer, "SELECT count(*) FROM invocations WHERE stage_run_id=?", j.StageRunID), 1)
+		want(t, scalar[int](t, b.peer, "SELECT count(*) FROM gates WHERE task_id=?", j.TaskID), 0)
+		want(t, scalar[int](t, b.peer, `SELECT count(*) FROM events WHERE stage_run_id=? AND kind='stage_run.ended'
+AND json_extract(payload_json, '$.state')=? AND coalesce(json_extract(payload_json, '$.failure.class'), '')=?
+AND json_type(payload_json, '$.result')='null'`, j.StageRunID, "failed", failure), 1)
+	})
 }

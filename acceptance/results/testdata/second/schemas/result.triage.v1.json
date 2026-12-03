@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/result.triage.v1",
+  "title": "Stage result: triage sort",
+  "description": "Routing key: status (accepted | rejected | unclear). unclear asks the owner.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "label", "reason", "tags", "question"],
+  "properties": {
+    "status": {"type": "string", "enum": ["accepted", "rejected", "unclear"]},
+    "label": {"type": "string", "minLength": 1, "maxLength": 8, "x-faro-text": "line", "description": "One short line."},
+    "reason": {"type": "string", "description": "Why, in prose."},
+    "tags": {"type": "array", "maxItems": 3, "items": {"type": "string", "x-faro-text": "key"}},
+    "question": {"anyOf": [{"$ref": "faro/result-envelope.v1#/$defs/question"}, {"type": "null"}]}
+  }
+}

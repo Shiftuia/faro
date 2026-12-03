@@ -255,25 +255,58 @@ func (a *Adapter) reconciled(ctx context.Context, clone, tip, path, blob, commit
 	return false, existing != "", nil
 }
 
-// decodeResearch strict-decodes spec's result body against the one schema
-// this adapter renders; any other is a protocol error.
-func decodeResearch(spec contract.DeliverSpec) (contract.ResultResearch, error) {
-	if spec.Result.Schema != contract.OutputContractFaroResultResearchV1 {
-		return contract.ResultResearch{}, errUnsupportedSchema
+// researchSchema is the one agent result schema this adapter renders; any other is a protocol
+// error (A-2: the vault adapter decodes its own input with private types, never core's).
+const researchSchema = contract.OutputContract("faro/result.research.v2")
+
+// researchResult is the private shape this adapter reads of a research result: only what
+// renderNote needs.
+type researchResult struct {
+	DocumentMD string
+	Sources    []researchSource
+}
+
+type researchSource struct {
+	Kind, Ref, Note string
+}
+
+// decodeResearch strict-decodes spec's result body against the one schema this adapter renders;
+// any other is a protocol error.
+func decodeResearch(spec contract.DeliverSpec) (researchResult, error) {
+	if spec.Result.Schema != researchSchema {
+		return researchResult{}, errUnsupportedSchema
 	}
 	raw, err := json.Marshal(spec.Result.Body)
 	if err != nil {
-		return contract.ResultResearch{}, err
+		return researchResult{}, err
 	}
-	v, err := decode.Decode("faro/result.research.v1", raw)
+	body, err := decode.Object(raw)
 	if err != nil {
-		return contract.ResultResearch{}, err
+		return researchResult{}, err
 	}
-	research, ok := v.(*contract.ResultResearch)
-	if !ok || research == nil {
-		return contract.ResultResearch{}, errUnsupportedSchema
+	docMD, ok := body["document_md"].(string)
+	if !ok {
+		return researchResult{}, errUnsupportedSchema
 	}
-	return *research, nil
+	rawSources, ok := body["sources"].([]any)
+	if !ok {
+		return researchResult{}, errUnsupportedSchema
+	}
+	sources := make([]researchSource, 0, len(rawSources))
+	for _, item := range rawSources {
+		m, ok := item.(map[string]any)
+		if !ok {
+			return researchResult{}, errUnsupportedSchema
+		}
+		kind, ok1 := m["kind"].(string)
+		ref, ok2 := m["ref"].(string)
+		note, ok3 := m["note"].(string)
+		if !ok1 || !ok2 || !ok3 {
+			return researchResult{}, errUnsupportedSchema
+		}
+		sources = append(sources, researchSource{Kind: kind, Ref: ref, Note: note})
+	}
+	return researchResult{DocumentMD: docMD, Sources: sources}, nil
 }
 
 var errUnsupportedSchema = errors.New("vault: unsupported deliver spec result schema")

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/result.research.v2",
+  "title": "Stage result: research execute",
+  "description": "Routing key: status (done | blocked). done → deliver; the vault lane writes `document_md` with faro-generated front matter.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "title", "summary", "document_md", "sources", "findings", "open_questions", "question"],
+  "properties": {
+    "status": {"type": "string", "enum": ["done", "blocked"]},
+    "title": {"type": "string", "x-faro-text": "line", "description": "Valid UTF-8 with no control characters (NUL, C0, DEL, C1; no tab, newline, or carriage return)."},
+    "summary": {"type": "string", "x-faro-text": "block", "description": "Two to five sentences; used in notifications. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."},
+    "document_md": {"type": "string", "x-faro-text": "block", "description": "The full document body in markdown, without front-matter. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."},
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "ref", "note"],
+        "properties": {
+          "kind": {"type": "string", "enum": ["url", "repo_path", "command", "vault_note", "api"]},
+          "ref": {"type": "string", "x-faro-text": "block", "description": "Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."},
+          "note": {"type": "string", "x-faro-text": "block", "description": "Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."}
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["finding", "evidence", "confidence"],
+        "properties": {
+          "finding": {"type": "string", "x-faro-text": "block", "description": "Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."},
+          "evidence": {"type": "string", "x-faro-text": "block", "description": "Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."},
+          "confidence": {"type": "string", "enum": ["high", "medium", "low"]}
+        }
+      }
+    },
+    "open_questions": {"type": "array", "items": {"type": "string", "x-faro-text": "block", "description": "Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."}},
+    "question": {
+      "anyOf": [{"$ref": "faro/result-envelope.v1#/$defs/question"}, {"type": "null"}],
+      "description": "Required when status=blocked, else null (semantic rule)."
+    }
+  }
+}

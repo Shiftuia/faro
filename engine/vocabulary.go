@@ -19,8 +19,8 @@ type vocabulary struct {
 
 // newResultSchema is one result schema this start found unregistered.
 type newResultSchema struct {
-	id, sha256, json string
-	routingKeys      []string
+	id, sha256, json, origin string
+	routingKeys              []string
 }
 
 func (v vocabulary) changed() bool {
@@ -126,7 +126,7 @@ func (w *writer) diffVocabulary(ctx context.Context, types []WorkTypeBody) (voca
 		return v, err
 	}
 
-	v.schemas, err = w.diffResultSchemas(ctx)
+	v.schemas, err = w.diffResultSchemas(ctx, types)
 	return v, err
 }
 
@@ -163,12 +163,11 @@ func newValues(ctx context.Context, already func(context.Context) ([]string, err
 	return out, nil
 }
 
-// diffResultSchemas reads every registered result schema's digest and
-// reports, for each this build knows (contract.KnownResultSchemas, precomputed
-// by the generator so this needs no schema file of its own), either that it
-// is new or that its registered bytes still match; a registered id whose
-// bytes differ is a refusal naming it.
-func (w *writer) diffResultSchemas(ctx context.Context) ([]newResultSchema, error) {
+// diffResultSchemas reads every registered result schema's digest and reports, for each this
+// build knows (contract.KnownResultSchemas) and each a loaded declaration names (origin
+// declaration), either that it is new or that its registered bytes still match; a registered id
+// whose bytes differ, from either source, is a refusal naming it.
+func (w *writer) diffResultSchemas(ctx context.Context, types []WorkTypeBody) ([]newResultSchema, error) {
 	rows, err := w.q.ResultSchemaDigests(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("engine: read result schemas: %w", err)
@@ -177,15 +176,36 @@ func (w *writer) diffResultSchemas(ctx context.Context) ([]newResultSchema, erro
 	for _, r := range rows {
 		registered[r.ID] = r.Sha256
 	}
+	seen := make(map[string]string, len(rows))
 	var out []newResultSchema
-	for _, s := range contract.KnownResultSchemas {
-		if existing, ok := registered[string(s.ID)]; ok {
-			if existing != string(s.SHA256) {
-				return nil, fmt.Errorf("engine: registered result schema %s has other bytes", s.ID)
+	add := func(id, sha256, json, origin string, routingKeys []string) error {
+		if prev, dup := seen[id]; dup {
+			if prev != sha256 {
+				return fmt.Errorf("engine: result schema %s named with other bytes by another declaration", id)
 			}
-			continue
+			return nil
 		}
-		out = append(out, newResultSchema{id: string(s.ID), sha256: string(s.SHA256), json: s.JSON, routingKeys: keyed(s.RoutingKeys)})
+		seen[id] = sha256
+		if existing, ok := registered[id]; ok {
+			if existing != sha256 {
+				return fmt.Errorf("engine: registered result schema %s has other bytes", id)
+			}
+			return nil
+		}
+		out = append(out, newResultSchema{id: id, sha256: sha256, json: json, origin: origin, routingKeys: routingKeys})
+		return nil
+	}
+	for _, s := range contract.KnownResultSchemas {
+		if err := add(string(s.ID), string(s.SHA256), s.JSON, "build", keyed(s.RoutingKeys)); err != nil {
+			return nil, err
+		}
+	}
+	for _, t := range types {
+		for _, s := range t.Schemas {
+			if err := add(string(s.ID()), string(s.SHA256()), string(s.JSON()), "declaration", keyed(s.RoutingKeys())); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return out, nil
 }
@@ -234,7 +254,7 @@ func (w *writer) registerVocabulary(ctx context.Context, v vocabulary, seq contr
 	}
 	for _, s := range v.schemas {
 		if err := w.q.InsertResultSchema(ctx, store.InsertResultSchemaParams{
-			ID: s.id, Sha256: s.sha256, SchemaJson: s.json, Origin: "build", AddedSeq: added,
+			ID: s.id, Sha256: s.sha256, SchemaJson: s.json, Origin: s.origin, AddedSeq: added,
 		}); err != nil {
 			return fmt.Errorf("engine: register result schema %s: %w", s.id, err)
 		}

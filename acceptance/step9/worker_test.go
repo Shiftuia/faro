@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
@@ -48,7 +49,7 @@ func withSession(raw []byte, sentinel, session string) []byte {
 
 func research(t *testing.T, raw []byte) []byte {
 	return changeResult(t, raw, func(event map[string]json.RawMessage) {
-		event["structured_output"] = example[json.RawMessage](t, "result.research.done")
+		event["structured_output"] = shipped.ResearchDone[json.RawMessage](t)
 	})
 }
 

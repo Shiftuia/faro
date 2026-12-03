@@ -50,7 +50,7 @@ func validRelPath(p string) bool {
 // front-matter problems of vaultCfg against them. A non-empty problems list
 // means note is empty: the delivery is rejected, nothing built.
 func renderNote(
-	research contract.ResultResearch,
+	research researchResult,
 	spec contract.DeliverSpec,
 	vaultCfg contract.RepoContractVault,
 ) ([]byte, []contract.DeliveryResultFrontMatterErrorsElem) {
@@ -101,10 +101,10 @@ func renderNote(
 	return []byte(b.String()), nil
 }
 
-func renderSources(sources []contract.ResultResearchSourcesElem) string {
+func renderSources(sources []researchSource) string {
 	lines := make([]string, 0, len(sources))
 	for _, s := range sources {
-		lines = append(lines, "- "+string(s.Kind)+": "+s.Ref+" — "+s.Note)
+		lines = append(lines, "- "+s.Kind+": "+s.Ref+" — "+s.Note)
 	}
 	return strings.Join(lines, "\n")
 }

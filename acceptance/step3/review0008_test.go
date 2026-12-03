@@ -21,6 +21,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 )
 
@@ -401,7 +402,7 @@ func TestR42AgentOptionIDsAreKeys(t *testing.T) {
 		t.Run("accepted/"+name, func(t *testing.T) {
 			w := newWorld(t)
 			run := w.toRunning()
-			res := w.accept(w.endedWith(run, contract.OutputContractFaroResultResearchV1, contract.StageOutcomeBlocked, body))
+			res := w.accept(w.endedWith(run, shipped.ResearchSchema, contract.StageOutcomeBlocked, body))
 			if g := derivedOf[contract.EventPayloadGateOpened](res.out); len(g) != 1 || g[0].Kind != contract.GateKindDecision {
 				t.Fatalf("want a decision gate, got %s", describe(res.in, res.out))
 			}
@@ -428,7 +429,7 @@ func TestR42AgentOptionIDsAreKeys(t *testing.T) {
 		t.Run("invalid_output/"+name, func(t *testing.T) {
 			w := newWorld(t)
 			run := w.toRunning()
-			res := w.accept(w.endedWith(run, contract.OutputContractFaroResultResearchV1, contract.StageOutcomeBlocked, body))
+			res := w.accept(w.endedWith(run, shipped.ResearchSchema, contract.StageOutcomeBlocked, body))
 			mustInvalidOutputPath(t, w, res, run)
 		})
 	}
@@ -450,7 +451,7 @@ func TestR43AgentOptionCannotTakeAFixedID(t *testing.T) {
 			w := newWorld(t)
 			run := w.toRunning()
 			body := blockedBody("Which?", deflt, [2]string{"keep", "Keep"}, [2]string{o.id, "The agent's own " + o.id})
-			res := w.accept(w.endedWith(run, contract.OutputContractFaroResultResearchV1, contract.StageOutcomeBlocked, body))
+			res := w.accept(w.endedWith(run, shipped.ResearchSchema, contract.StageOutcomeBlocked, body))
 			mustInvalidOutputPath(t, w, res, run)
 		}
 	}

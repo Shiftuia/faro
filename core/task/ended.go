@@ -173,6 +173,10 @@ func ResultFits(g *graph.Graph, stage contract.Key, res contract.EventPayloadSta
 	return validateSucceededResult(stageDef, res, Env{Graph: g}), nil
 }
 
+// validateSucceededResult is the envelope check (X-3): the stage's schema id, an edge for the
+// routing key, a body status equal to it and, exactly on a decision edge, a valid envelope
+// question. It reads nothing else of an agent's body; delivery.v1 is faro's own and is checked in
+// full, as before.
 func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.EventPayloadStageRunEndedResult, env Env) bool {
 	if res.Schema != stageDef.OutputContract {
 		return false
@@ -181,33 +185,47 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 	if !ok {
 		return false
 	}
-	allowFixedAutoDefault := env.Graph.DecisionAutoDefault()
-	if err := validateResultBody(res.Schema, map[string]any(res.Body), allowFixedAutoDefault); err != nil {
-		return false
-	}
 	statusStr, ok := res.Body["status"].(string)
 	if !ok || statusStr != string(res.RoutingKey) {
 		return false
 	}
-	if stageDef.Kind == contract.StageKindDeliver {
+	switch stageDef.Kind {
+	case contract.StageKindExecute:
+		return validEnvelopeQuestion(res.Body, to.Gate, env.Graph.DecisionAutoDefault())
+	case contract.StageKindDeliver:
 		targetStr, ok := res.Body["target"].(string)
 		if !ok || stageDef.Params.DeliverTarget == nil || targetStr != string(*stageDef.Params.DeliverTarget) {
 			return false
 		}
-	}
-	if to.Gate != nil {
-		switch *to.Gate {
-		case contract.GateKindDecision:
-			_, _, _, ok := parseDecisionQuestion(res.Body, allowFixedAutoDefault)
-			return ok
-		case contract.GateKindFailure:
-			rejStr, ok := res.Body["rejection"].(string)
-			return ok && validDeliveryRejection(contract.DeliveryRejection(rejStr))
-		default:
+		if err := validateDeliveryResultBody(map[string]any(res.Body)); err != nil {
 			return false
 		}
+		if to.Gate != nil {
+			switch *to.Gate {
+			case contract.GateKindFailure:
+				rejStr, ok := res.Body["rejection"].(string)
+				return ok && validDeliveryRejection(contract.DeliveryRejection(rejStr))
+			case contract.GateKindDecision:
+				return false
+			default:
+				return false
+			}
+		}
+		return true
+	default:
+		return false
 	}
-	return true
+}
+
+// validEnvelopeQuestion requires the envelope question to be present and valid exactly on an edge
+// to a decision gate, and absent (null, or the member missing) on every other edge.
+func validEnvelopeQuestion(body contract.EventPayloadStageRunEndedResultBody, gate *contract.GateKind, allowFixedAutoDefault bool) bool {
+	isDecision := gate != nil && *gate == contract.GateKindDecision
+	if !isDecision {
+		return body["question"] == nil
+	}
+	_, _, _, ok := parseEnvelopeQuestion(body, allowFixedAutoDefault)
+	return ok
 }
 
 func recordRunCommon(rec *contract.StageRunRecord, ts contract.Timestamp, p contract.EventPayloadStageRunEnded) {
@@ -411,7 +429,11 @@ func isAutoApplicableDefault(kind contract.GateKind, opts []contract.Option, def
 	return err == nil && !needsExt
 }
 
-func parseDecisionQuestion(body contract.EventPayloadStageRunEndedResultBody, allowFixedAutoDefault bool) (string, []contract.Option, contract.Key, bool) {
+// parseEnvelopeQuestion decodes and validates the envelope question of an agent body (the
+// generated envelope-question validator), returning its text, resolved options (agent-supplied
+// when the decision gate's table says agent_default, else the gate's own fixed table) and default
+// option.
+func parseEnvelopeQuestion(body contract.EventPayloadStageRunEndedResultBody, allowFixedAutoDefault bool) (string, []contract.Option, contract.Key, bool) {
 	spec, ok := contract.GateKindTable(contract.GateKindDecision)
 	if !ok {
 		return "", nil, "", false
@@ -421,11 +443,11 @@ func parseDecisionQuestion(body contract.EventPayloadStageRunEndedResultBody, al
 		return "", nil, "", false
 	}
 	qText, ok := qMap["text"].(string)
-	if !ok || !validResearchQuestionText(qText) {
+	if !ok || !validQuestionText(qText) {
 		return "", nil, "", false
 	}
 	defStr, ok := qMap["default_option"].(string)
-	if !ok || !validResearchQuestionDefaultOption(defStr) {
+	if !ok || !validQuestionDefaultOption(defStr) {
 		return "", nil, "", false
 	}
 	rawOpts, ok := extractObjectSlice(qMap["options"])
@@ -440,7 +462,7 @@ func parseDecisionQuestion(body contract.EventPayloadStageRunEndedResultBody, al
 		}
 		id, ok1 := om["id"].(string)
 		label, ok2 := om["label"].(string)
-		if !ok1 || !ok2 || !validResearchQuestionOptionID(id) || !validResearchQuestionOptionLabel(label) {
+		if !ok1 || !ok2 || !validQuestionOptionID(id) || !validQuestionOptionLabel(label) {
 			return "", nil, "", false
 		}
 		optionIDs = append(optionIDs, id)
@@ -452,7 +474,7 @@ func parseDecisionQuestion(body contract.EventPayloadStageRunEndedResultBody, al
 			})
 		}
 	}
-	if !validResearchQuestionOptions(optionIDs, defStr, allowFixedAutoDefault) {
+	if !validQuestionOptions(optionIDs, defStr, allowFixedAutoDefault) {
 		return "", nil, "", false
 	}
 	if !spec.AgentDefault {
@@ -498,7 +520,7 @@ func openDecisionGate(
 	closeRun *CloseRun,
 ) (Output, error) {
 	allowFixedAutoDefault := env.Graph.DecisionAutoDefault()
-	qText, opts, defOpt, ok := parseDecisionQuestion(body, allowFixedAutoDefault)
+	qText, opts, defOpt, ok := parseEnvelopeQuestion(body, allowFixedAutoDefault)
 	if !ok {
 		return Output{}, errors.New("task: invalid decision question")
 	}

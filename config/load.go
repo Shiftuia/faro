@@ -13,6 +13,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
+	"github.com/Shiftuia/faro/resultschema"
 	"github.com/Shiftuia/faro/worktype"
 )
 
@@ -24,12 +25,13 @@ func Load(path string) (contract.Config, error) {
 	return cfg, err
 }
 
-// WorkType is one declaration file as loaded: its pinned identity, its bytes
-// and the declaration itself, already validated.
+// WorkType is one declaration file as loaded: its pinned identity, its bytes, the declaration
+// itself and the result schemas it names, all already validated.
 type WorkType struct {
-	Ref  contract.WorkTypeRef
-	JSON []byte
-	Decl contract.WorkType
+	Ref     contract.WorkTypeRef
+	JSON    []byte
+	Decl    contract.WorkType
+	Schemas []*resultschema.Schema
 }
 
 // LoadWithTypes is Load that also returns the declarations it validated, read
@@ -85,7 +87,7 @@ func LoadDataWithTypes(path string, data []byte) (contract.Config, []WorkType, e
 	}
 	types := make([]WorkType, 0, len(decls))
 	for _, d := range decls {
-		types = append(types, WorkType{Ref: d.Ref, JSON: files[string(d.Decl.Name)+".json"], Decl: d.Decl})
+		types = append(types, WorkType{Ref: d.Ref, JSON: files[string(d.Decl.Name)+".json"], Decl: d.Decl, Schemas: d.Schemas})
 	}
 	return cfg, types, nil
 }
@@ -203,6 +205,20 @@ func loadWorkTypesDir(dir string) ([]worktype.Declaration, map[string][]byte, er
 	}
 	if len(files) == 0 {
 		return nil, nil, fmt.Errorf("config: no work-type declarations found in %s", dir)
+	}
+	schemaEntries, err := os.ReadDir(filepath.Join(dir, "schemas"))
+	if err != nil {
+		return nil, nil, fmt.Errorf("config: read %s/schemas: %w", dir, err)
+	}
+	for _, e := range schemaEntries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, "schemas", e.Name()))
+		if err != nil {
+			return nil, nil, fmt.Errorf("config: read result schema %s: %w", e.Name(), err)
+		}
+		files["schemas/"+e.Name()] = b
 	}
 	decls, err := worktype.Load(files)
 	if err != nil {

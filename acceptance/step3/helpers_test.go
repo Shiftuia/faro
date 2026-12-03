@@ -203,7 +203,7 @@ func researchBytes(t *testing.T) []byte { return shipped.WorkType(t, "research")
 // loadResearch exercises the shipped declaration through the loader.
 func loadResearch(t *testing.T) worktype.Declaration {
 	t.Helper()
-	decls, err := worktype.Load(map[string][]byte{"research.json": researchBytes(t)})
+	decls, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": researchBytes(t)}))
 	if err != nil {
 		t.Fatalf("worktype.Load(research.json): %v", err)
 	}
@@ -211,6 +211,16 @@ func loadResearch(t *testing.T) worktype.Declaration {
 		t.Fatalf("worktype.Load returned %d declarations (graph %v)", len(decls), decls)
 	}
 	return decls[0]
+}
+
+// researchResults are the result schemas the shipped research graph holds, as graph.New takes them.
+func researchResults(t *testing.T) []graph.Result {
+	t.Helper()
+	r, ok := loadResearch(t).Graph.Result("execute")
+	if !ok {
+		t.Fatal("the research graph holds no result schema for execute")
+	}
+	return []graph.Result{r}
 }
 
 func exampleConfig(t *testing.T) contract.Config {
@@ -244,7 +254,7 @@ func declarationWith(t *testing.T, edit func(d map[string]any)) (*graph.Graph, e
 		t.Fatal(err)
 	}
 	edit(d)
-	decls, err := worktype.Load(map[string][]byte{"research.json": mustJSON(t, d)})
+	decls, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": mustJSON(t, d)}))
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/result-envelope.v1",
+  "title": "Result envelope",
+  "description": "What core reads of an agent result besides its schema id: the routing key in `status` and, on an edge to a decision gate, the `question`. A result schema in work_types_dir/schemas names the question by `{\"anyOf\": [{\"$ref\": \"faro/result-envelope.v1#/$defs/question\"}, {\"type\": \"null\"}]}`; the agent-facing wire copy inlines it as `#/$defs/question`. x-faro-text is the agent-text rule of a string: line, block (the default) or key.",
+  "$defs": {
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "options", "default_option"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1, "maxLength": 4000, "x-faro-text": "block", "description": "Length 1..4000 Unicode characters. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."},
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label"],
+            "properties": {
+              "id": {"type": "string", "minLength": 1, "maxLength": 64, "x-faro-text": "key", "description": "Opaque option id. Length 1..64 Unicode characters. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) or ASCII whitespace. Must be unique and must not use reserved fixed gate option ids (cancel)."},
+              "label": {"type": "string", "minLength": 1, "maxLength": 200, "x-faro-text": "line", "description": "Length 1..200 Unicode characters. Valid UTF-8 with no control characters (NUL, C0, DEL, C1; no tab, newline, or carriage return)."}
+            }
+          },
+          "minItems": 1
+        },
+        "default_option": {"type": "string", "x-faro-text": "line", "description": "Must be one of options[].id, or cancel (without listing cancel in options) when decision_auto_default is enabled. Valid UTF-8 with no control characters (NUL, C0, DEL, C1; no tab, newline, or carriage return)."}
+      }
+    }
+  },
+  "x-faro-semantic-rules": [
+    "option ids are unique and none is a fixed gate option id (gate.v1 x-faro-gate-kinds, today cancel)",
+    "default_option is one of options[].id, or cancel when the stage's decision_auto_default is enabled",
+    "question is non-null exactly when the routing key's edge leads to a decision gate"
+  ]
+}

@@ -54,12 +54,8 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	if agent.OutputMode != contract.OutputModeNative {
 		return nil, fmt.Errorf("adapters/claudecli: %w: unsupported output mode %q", worker.ErrRefused, agent.OutputMode)
 	}
-	schema, err := WireSchema(agent.OutputContract)
-	if err != nil {
-		return nil, fmt.Errorf("adapters/claudecli: %w: %w", worker.ErrRefused, err)
-	}
 	t := &turn{
-		output: agent.OutputContract, stageRunID: in.Job.StageRunID,
+		output: agent.Result.ID, stageRunID: in.Job.StageRunID,
 		home:      filepath.Join(string(in.Job.Paths.RunDir), "cli"),
 		workspace: filepath.Clean(string(in.Job.Paths.Workspace)),
 		stdin:     in.Stdin, stdout: in.Stdout, stderr: in.Stderr,
@@ -70,6 +66,7 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	t.session = agent.Session.SessionID
 	var selector string
 	var fresh bool
+	var err error
 	switch agent.Session.Mode {
 	case contract.AgentSpecSessionModeNew:
 		selector, fresh = "--session-id", true
@@ -103,7 +100,7 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	}
 	t.costBefore = StartingCost(agent.Session, fresh)
 	t.args = []string{
-		"-p", "--output-format", "stream-json", "--verbose", "--json-schema", schema,
+		"-p", "--output-format", "stream-json", "--verbose", "--json-schema", agent.Result.Wire,
 		"--model", string(agent.Route.Model), "--effort", string(agent.Route.Effort),
 		"--disallowedTools", deniedTools,
 		selector, t.session,

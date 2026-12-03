@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worktype"
@@ -99,7 +100,7 @@ func TestServeAppliesConfiguration(t *testing.T) {
 	f := newFixture(t)
 	expected, err := config.Load(f.configPath)
 	must(t, err)
-	decls, err := worktype.Load(map[string][]byte{"research.json": f.declaration})
+	decls, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": f.declaration}))
 	must(t, err)
 
 	p := start(t, faroBinary, f)
@@ -124,7 +125,7 @@ func TestServeAppliesConfiguration(t *testing.T) {
 	if storedID != id {
 		t.Errorf("declaration applied_event_id = %s, want %s", storedID, id)
 	}
-	stored, err := worktype.Load(map[string][]byte{"research.json": []byte(body)})
+	stored, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": []byte(body)}))
 	must(t, err)
 	if stored[0].Ref != decls[0].Ref {
 		t.Error("stored declaration does not match the loaded research declaration")

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/livewait"
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/adapters/claudecli"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
@@ -127,7 +128,7 @@ func TestClaudeStreamParity(t *testing.T) {
 					last := bytes.LastIndexByte(raw, '\n')
 					var event map[string]json.RawMessage
 					must(t, json.Unmarshal(raw[last+1:], &event))
-					event["structured_output"] = example[json.RawMessage](t, "result.research.done")
+					event["structured_output"] = shipped.ResearchDone[json.RawMessage](t)
 					terminal, err := json.Marshal(event)
 					must(t, err)
 					replay.stdout = append(append(raw[:last+1:last+1], terminal...), '\n')

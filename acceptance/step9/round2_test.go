@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/Shiftuia/faro/acceptance/internal/livewait"
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 )
 
@@ -339,7 +340,7 @@ func blockedResult(t *testing.T, raw []byte) []byte {
 
 func blockedBody(t *testing.T) map[string]any {
 	t.Helper()
-	body := parseObject(t, example[json.RawMessage](t, "result.research.done"))
+	body := parseObject(t, shipped.ResearchDone[json.RawMessage](t))
 	body["status"] = "blocked"
 	body["question"] = map[string]any{
 		"text": "Which direction should the research take?", "default_option": "cancel",

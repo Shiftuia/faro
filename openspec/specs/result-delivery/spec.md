@@ -6,7 +6,7 @@ How a deliver stage puts the latest succeeded result at its target through the D
 ## Requirements
 
 ### Requirement: The Deliverer takes a deliver job (FR-65)
-`worker.Exec` SHALL hand a deliver job to the Deliverer its `deliver_target` key names in the payload registry, never to an agent runner; the run SHALL hold its `deliver_repo`'s repo lease in the `light` profile, with a `dir` workspace, and its job SHALL carry the latest succeeded non-deliver result verbatim and the repo's declared remote.
+`worker.Exec` SHALL hand a deliver job to the Deliverer its `deliver_target` key names in the payload registry, never to an agent runner; the run SHALL hold its `deliver_repo`'s repo lease in the `light` profile, with a `dir` workspace, and its job SHALL carry the latest succeeded non-deliver result verbatim, which the Deliverer decodes with its own types, and the repo's declared remote.
 
 #### Scenario: G-3f stored result (step8: TestResearchTaskEndsDeliveredThroughItsDeliverer; delivertest: TestMemoryPassesTheDelivererSuite)
 - **WHEN** a research task's execute run dir is already collected when `deliver` runs

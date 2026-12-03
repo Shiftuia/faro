@@ -492,7 +492,7 @@ esac
 		kfix7Write(t, wrapper, []byte("#!/bin/sh\nexec '"+inner+"' '"+stateDir+"' \"$@\"\n"))
 		kfix7Must(t, os.Chmod(wrapper, 0o700))
 		var compact bytes.Buffer
-		kfix7Must(t, json.Compact(&compact, shipped.Instance[json.RawMessage](t, "result.research.done")))
+		kfix7Must(t, json.Compact(&compact, shipped.ResearchDone[json.RawMessage](t)))
 		kfix7Write(t, filepath.Join(stateDir, "result"), compact.Bytes())
 		return wrapper
 	}

@@ -74,7 +74,7 @@ func readEvidence(job contract.Job, wantResult bool) (evidence, error) {
 		return out, err
 	} else if found {
 		// A file that does not satisfy the stage's contract is no result.
-		if adapter, err := adapterFor(job); err == nil && fits(adapter.Output(job), result) {
+		if _, err := adapterFor(job); err == nil && fits(job, result) {
 			out.result = &result
 		} else {
 			out.misfit = true

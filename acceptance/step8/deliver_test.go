@@ -5,6 +5,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 )
 
@@ -29,7 +30,7 @@ func TestResearchTaskEndsDeliveredThroughItsDeliverer(t *testing.T) {
 		want(t, spec.RepoID, contract.Key("second-brain"))
 		want(t, spec.Remote, b.cfg.Repos[1].Remote)
 		want(t, spec.SourceStageRunID, j.StageRunID)
-		want(t, spec.Result.Schema, contract.OutputContractFaroResultResearchV1)
+		want(t, spec.Result.Schema, shipped.ResearchSchema)
 		equalJSON(t, encode(t, spec.Result.Body),
 			[]byte(scalar[string](t, b.peer, "SELECT result_json FROM stage_runs WHERE id=?", j.StageRunID)))
 		b.started(d, false, true, 1)

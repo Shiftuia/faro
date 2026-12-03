@@ -90,7 +90,7 @@
         "offset_start": 0,
         "offset_end": 1650000
       },
-      "result_schema": "faro/result.research.v1",
+      "result_schema": "faro/result.research.v2",
       "result": {
         "status": "done",
         "title": "hostres reclaim after restart",

@@ -43,6 +43,11 @@ const (
 	Hang Behaviour = "hang"
 )
 
+// conformanceSchema is the result schema id every conformance job carries: this suite checks the
+// Runner port alone, which reads and reports an output contract id without ever loading a schema
+// by it.
+const conformanceSchema = contract.OutputContract("faro/result.research.v2")
+
 // CLI is a test's hold on the agent CLI a runner's turns start.
 type CLI interface {
 	// Script makes the next turn processes behave as given, one each, in order.
@@ -196,7 +201,7 @@ func (s suite) stall(t *testing.T) {
 func (s suite) refused(t *testing.T) {
 	r, cli := s.newPair(t)
 	job := agentJob(t, cli)
-	job.Spec.Agent.OutputContract = contract.OutputContractFaroDeliveryV1
+	job.Spec.Agent.OutputMode = contract.OutputModeFile
 	cli.Script(t, Succeed)
 	in := invocation(job, r, nil)
 	_, err := r.Turn(in)
@@ -273,7 +278,10 @@ func agentJob(t *testing.T, cli CLI) contract.Job {
 		Timeouts: contract.JobTimeouts{WallS: 60, StallS: 30, ExitGraceS: 5, StopGraceS: 1, ResumeMinS: 1},
 		Spec: contract.JobSpec{Type: contract.JobSpecTypeAgent, Agent: &contract.AgentSpec{
 			Role: "research", Permissions: []contract.Permission{contract.PermissionRo},
-			OutputMode: contract.OutputModeNative, OutputContract: contract.OutputContractFaroResultResearchV1,
+			OutputMode: contract.OutputModeNative,
+			Result: contract.AgentSpecResult{
+				ID: conformanceSchema, SHA256: contract.SHA256(strings.Repeat("a", 64)), Schema: "{}", Wire: "{}",
+			},
 			Route: contract.Route{AccountID: "conformance", CLI: contract.CLISubscription, Model: "conformance-model",
 				Effort: contract.EffortHigh, Source: contract.RouteSourceRoutingTable},
 			Session:   contract.AgentSpecSession{Mode: contract.AgentSpecSessionModeNew, SessionID: firstSession},
@@ -301,7 +309,7 @@ func succeeded(t *testing.T, got worker.InvocationResult) {
 	if got.Result == nil {
 		t.Fatal("no candidate")
 	}
-	check(t, got.Result.Schema == contract.OutputContractFaroResultResearchV1 && got.Result.RoutingKey == contract.StageOutcomeDone,
+	check(t, got.Result.Schema == conformanceSchema && got.Result.RoutingKey == contract.StageOutcomeDone,
 		"candidate %s routed %q, want research routed done", got.Result.Schema, got.Result.RoutingKey)
 }
 

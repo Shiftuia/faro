@@ -12,7 +12,6 @@ import (
 
 	"github.com/Shiftuia/faro/adapters/vault"
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/faro/core/task"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -36,7 +35,7 @@ func runPayload(runDir string) int {
 		return 1
 	}
 	deps := worker.Dependencies{
-		Process: worker.HostProcess{}, AgentRuntime: agentRuntime, Now: time.Now, Rules: resultRules, Deliverers: deliverers,
+		Process: worker.HostProcess{}, AgentRuntime: agentRuntime, Now: time.Now, Deliverers: deliverers,
 		Runners: buildRunners(),
 	}
 	payload := worker.New(deps)
@@ -83,15 +82,4 @@ func envSeconds(name string) (int, error) {
 		return 0, fmt.Errorf("faro: %s: %w", name, err)
 	}
 	return n, nil
-}
-
-// resultRules are the rules of an output contract that its schema does not state,
-// which a payload checks before it asks for a repair, under the policy its job
-// carries from the declaration the writer checks the result against.
-func resultRules(
-	output contract.OutputContract,
-	body map[string]any,
-	decisionAutoDefault bool,
-) []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem {
-	return task.ResultViolations(output, body, decisionAutoDefault)
 }

@@ -118,8 +118,9 @@ func setupWithDeclaration(t *testing.T, now func() time.Time, migrate func(conte
 	must(t, os.WriteFile(string(f.cfg.Hostres.TenantTokenFile), []byte(tenantToken), 0600))
 	f.cfg.WorkTypesDir = contract.AbsPath(filepath.Join(dir, "declarations"))
 	must(t, os.Mkdir(string(f.cfg.WorkTypesDir), 0700))
-	must(t, os.WriteFile(filepath.Join(string(f.cfg.WorkTypesDir), "research.json"), raw, 0600))
-	ds, err := worktype.Load(map[string][]byte{"research.json": raw})
+	files := shipped.WithSchemas(t, map[string][]byte{"research.json": raw})
+	shipped.WriteWorkTypes(t, string(f.cfg.WorkTypesDir), files)
+	ds, err := worktype.Load(files)
 	must(t, err)
 	d := ds[0]
 	payload := example[contract.EventRecord](t, "event.config-applied").Payload

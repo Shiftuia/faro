@@ -2,10 +2,10 @@ package task
 
 import (
 	"errors"
-	"slices"
 	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/graph"
 )
 
 const (
@@ -19,7 +19,6 @@ func validateState(s State, env Env) error {
 			return err
 		}
 	}
-	allowFixedAutoDefault := env.Graph != nil && env.Graph.DecisionAutoDefault()
 	expectedAttempt := make(map[contract.Key]int)
 	for _, r := range s.Runs {
 		wantAttempt := expectedAttempt[r.Record.Stage] + 1
@@ -27,7 +26,7 @@ func validateState(s State, env Env) error {
 			return errors.New("task: corrupted attempt sequence for stage " + string(r.Record.Stage))
 		}
 		expectedAttempt[r.Record.Stage] = wantAttempt
-		if err := validateStageRunRecord(r.Record, allowFixedAutoDefault); err != nil {
+		if err := validateStageRunRecord(r.Record, env.Graph); err != nil {
 			return err
 		}
 	}
@@ -101,7 +100,7 @@ func validateTaskSpecEnums(spec contract.TaskSpec) error {
 	return nil
 }
 
-func validateStageRunRecord(rec contract.StageRunRecord, allowFixedAutoDefault bool) error {
+func validateStageRunRecord(rec contract.StageRunRecord, g *graph.Graph) error {
 	if !validRunState(rec.State) {
 		return errors.New("task: unknown run state " + string(rec.State))
 	}
@@ -134,13 +133,25 @@ func validateStageRunRecord(rec contract.StageRunRecord, allowFixedAutoDefault b
 		return errors.New("task: result and result_schema must both be set or both nil")
 	}
 	if rec.Result != nil {
-		if err := validateResultBody(*rec.ResultSchema, map[string]any(*rec.Result), allowFixedAutoDefault); err != nil {
-			return err
+		// An agent result's fields are the worker's to check, once; core re-checks only the
+		// envelope it reads, below. delivery.v1 is faro's own and stays fully checked here.
+		if *rec.ResultSchema == contract.OutputContractFaroDeliveryV1 {
+			if err := validateDeliveryResultBody(map[string]any(*rec.Result)); err != nil {
+				return err
+			}
 		}
 		if rec.RoutingKey != nil {
 			statusStr, ok := (*rec.Result)["status"].(string)
 			if !ok || statusStr != string(*rec.RoutingKey) {
 				return errors.New("task: stored result status does not match routing_key")
+			}
+			if *rec.ResultSchema != contract.OutputContractFaroDeliveryV1 && g != nil {
+				if to, ok := g.Next(rec.Stage, *rec.RoutingKey); ok {
+					body := contract.EventPayloadStageRunEndedResultBody(*rec.Result)
+					if !validEnvelopeQuestion(body, to.Gate, g.DecisionAutoDefault()) {
+						return errors.New("task: stored result question does not fit its edge")
+					}
+				}
 			}
 		}
 	}
@@ -520,36 +531,6 @@ func validDeliveryRejection(r contract.DeliveryRejection) bool {
 	}
 }
 
-func validResearchStatus(s contract.ResultResearchStatus) bool {
-	switch s {
-	case contract.ResultResearchStatusDone, contract.ResultResearchStatusBlocked:
-		return true
-	default:
-		return false
-	}
-}
-
-func validResearchSourceKind(k contract.ResultResearchSourcesElemKind) bool {
-	switch k {
-	case contract.ResultResearchSourcesElemKindAPI, contract.ResultResearchSourcesElemKindCommand,
-		contract.ResultResearchSourcesElemKindRepoPath, contract.ResultResearchSourcesElemKindURL,
-		contract.ResultResearchSourcesElemKindVaultNote:
-		return true
-	default:
-		return false
-	}
-}
-
-func validResearchConfidence(c contract.ResultResearchFindingsElemConfidence) bool {
-	switch c {
-	case contract.ResultResearchFindingsElemConfidenceHigh, contract.ResultResearchFindingsElemConfidenceMedium,
-		contract.ResultResearchFindingsElemConfidenceLow:
-		return true
-	default:
-		return false
-	}
-}
-
 func validDeliveryStatus(s contract.DeliveryStatus) bool {
 	switch s {
 	case contract.DeliveryStatusDelivered, contract.DeliveryStatusRejected:
@@ -818,137 +799,6 @@ func sanitizeTerminalMetadata(
 		}
 	}
 	return keptInvs, keptTranscript, allValid
-}
-
-// validateResultBody enforces the declared output contract schema and semantic rules
-// inside the pure core without encoding/json or reflect.
-func validateResultBody(schema contract.OutputContract, body map[string]any, allowFixedAutoDefault bool) error {
-	if body == nil {
-		return errors.New("task: nil result body")
-	}
-	switch schema {
-	case contract.OutputContractFaroResultResearchV1:
-		return validateResearchResultBody(body, allowFixedAutoDefault)
-	case contract.OutputContractFaroDeliveryV1:
-		return validateDeliveryResultBody(body)
-	default:
-		return errors.New("task: unknown result schema " + string(schema))
-	}
-}
-
-func validateResearchResultBody(body map[string]any, allowFixedAutoDefault bool) error {
-	if len(body) != 8 {
-		return brokenResult("", "required", "task: result.research.v1 requires exactly 8 properties")
-	}
-	statusStr, ok := body["status"].(string)
-	if !ok || !validResearchStatus(contract.ResultResearchStatus(statusStr)) {
-		return brokenResult("/status", "enum", "task: invalid result.research.v1 status")
-	}
-	titleStr, ok := body["title"].(string)
-	if !ok || !validResearchTitle(titleStr) {
-		return brokenResult("/title", ruleText, "task: invalid result.research.v1 title")
-	}
-	summaryStr, ok := body["summary"].(string)
-	if !ok || !validResearchSummary(summaryStr) {
-		return brokenResult("/summary", ruleText, "task: invalid result.research.v1 summary")
-	}
-	docStr, ok := body["document_md"].(string)
-	if !ok || !validResearchDocumentMD(docStr) {
-		return brokenResult("/document_md", ruleText, "task: invalid result.research.v1 document_md")
-	}
-	sources, ok := extractObjectSlice(body["sources"])
-	if !ok {
-		return brokenResult("/sources", "type", "task: invalid result.research.v1 sources")
-	}
-	for i, src := range sources {
-		if len(src) != 3 {
-			return brokenResult(itemPath("/sources", i), "required", "task: invalid result.research.v1 source object")
-		}
-		kindStr, ok1 := src["kind"].(string)
-		refStr, ok2 := src["ref"].(string)
-		noteStr, ok3 := src["note"].(string)
-		if !ok1 || !ok2 || !ok3 ||
-			!validResearchSourceKind(contract.ResultResearchSourcesElemKind(kindStr)) ||
-			!validResearchSourceRef(refStr) || !validResearchSourceNote(noteStr) {
-			return brokenResult(itemPath("/sources", i), ruleText, "task: invalid result.research.v1 source entry")
-		}
-	}
-	findings, ok := extractObjectSlice(body["findings"])
-	if !ok {
-		return brokenResult("/findings", "type", "task: invalid result.research.v1 findings")
-	}
-	for i, f := range findings {
-		if len(f) != 3 {
-			return brokenResult(itemPath("/findings", i), "required", "task: invalid result.research.v1 finding object")
-		}
-		findingStr, ok1 := f["finding"].(string)
-		evidenceStr, ok2 := f["evidence"].(string)
-		confStr, ok3 := f["confidence"].(string)
-		if !ok1 || !ok2 || !ok3 ||
-			!validResearchFinding(findingStr) || !validResearchFindingEvidence(evidenceStr) ||
-			!validResearchConfidence(contract.ResultResearchFindingsElemConfidence(confStr)) {
-			return brokenResult(itemPath("/findings", i), ruleText, "task: invalid result.research.v1 finding entry")
-		}
-	}
-	openQs, ok := extractStringSlice(body["open_questions"])
-	if !ok {
-		return brokenResult("/open_questions", "type", "task: invalid result.research.v1 open_questions")
-	}
-	for i, oq := range openQs {
-		if !validResearchOpenQuestion(oq) {
-			return brokenResult(itemPath("/open_questions", i), ruleText, "task: invalid result.research.v1 open_questions entry")
-		}
-	}
-	qVal, hasQuestion := body["question"]
-	if !hasQuestion {
-		return brokenResult("", "required", "task: missing result.research.v1 question")
-	}
-	switch contract.ResultResearchStatus(statusStr) {
-	case contract.ResultResearchStatusDone:
-		if qVal != nil {
-			return brokenResult("/question", ruleQuestion, "task: result.research.v1 question must be null when status=done")
-		}
-	case contract.ResultResearchStatusBlocked:
-		qMap, ok := qVal.(map[string]any)
-		if !ok || qMap == nil || len(qMap) != 3 {
-			return brokenResult("/question", ruleQuestion, "task: result.research.v1 question required when status=blocked")
-		}
-		qText, ok := qMap["text"].(string)
-		if !ok || !validResearchQuestionText(qText) {
-			return brokenResult("/question/text", ruleText, "task: invalid result.research.v1 question.text")
-		}
-		defOpt, ok := qMap["default_option"].(string)
-		if !ok || !validResearchQuestionDefaultOption(defOpt) {
-			return brokenResult("/question/default_option", ruleText, "task: invalid result.research.v1 question.default_option")
-		}
-		opts, ok := extractObjectSlice(qMap["options"])
-		if !ok || len(opts) == 0 {
-			return brokenResult("/question/options", "minItems", "task: invalid result.research.v1 question.options")
-		}
-		optionIDs := make([]string, 0, len(opts))
-		for i, om := range opts {
-			if len(om) != 2 {
-				return brokenResult(itemPath("/question/options", i), "required", "task: invalid result.research.v1 question option object")
-			}
-			id, ok1 := om["id"].(string)
-			label, ok2 := om["label"].(string)
-			if !ok1 || !ok2 || !validResearchQuestionOptionID(id) || !validResearchQuestionOptionLabel(label) {
-				return brokenResult(itemPath("/question/options", i), ruleText, "task: invalid result.research.v1 question option")
-			}
-			optionIDs = append(optionIDs, id)
-		}
-		if !validResearchQuestionOptions(optionIDs, defOpt, allowFixedAutoDefault) {
-			path, rule := "/question/default_option", "enum"
-			for i, id := range optionIDs {
-				if slices.Contains(optionIDs[:i], id) {
-					path, rule = itemPath("/question/options", i)+"/id", "uniqueItems"
-					break
-				}
-			}
-			return brokenResult(path, rule, "task: invalid result.research.v1 question option relationships")
-		}
-	}
-	return nil
 }
 
 func validateDeliveryResultBody(body map[string]any) error {

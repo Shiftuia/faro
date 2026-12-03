@@ -2,10 +2,12 @@ package acceptance_test
 
 // Work-type declarations (validate_contracts.py check 4): every file in config/work-types/ passes its strict decoder
 // (TestValidDocumentsDecodeAndRoundTrip) and the loader's graph rules below, which use the x-faro-* tables of
-// work-type.v1.
+// work-type.v1 and, for a stage's outcomes, the status enum of the result schema it names.
 
 import (
+	"encoding/json"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -34,7 +36,7 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 		errs = append(errs, "entry is not a stage")
 	}
 	gateKinds, _ := stringList(d["gate_kinds"])
-	outcomes := object(wt["x-faro-outcomes"])
+	outcomes := stageOutcomes(stages)
 	type edgeKey struct{ from, on string }
 	seen := map[edgeKey]bool{}
 	nexts := map[string][]string{}
@@ -76,25 +78,21 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 			ends[end] = true
 		}
 		contract, _ := src["output_contract"].(string)
-		producible, _ := stringList(outcomes[contract])
-		if !slices.Contains(producible, on) {
+		if !slices.Contains(outcomes[contract], on) {
 			errs = append(errs, "edge "+from+"/"+on+": outcome not producible")
 		}
 	}
-	byKindContract := object(wt["x-faro-output-contract-by-kind"])
 	byKindParams := object(wt["x-faro-params-by-kind"])
 	for _, sid := range slices.Sorted(maps.Keys(stages)) {
 		s := stages[sid]
 		contract, _ := s["output_contract"].(string)
 		kind, _ := s["kind"].(string)
-		producible, _ := stringList(outcomes[contract])
-		for _, o := range producible {
+		for _, o := range outcomes[contract] {
 			if !seen[edgeKey{sid, o}] {
 				errs = append(errs, "stage "+sid+": no edge for "+o)
 			}
 		}
-		allowed, _ := stringList(byKindContract[kind])
-		if !slices.Contains(allowed, contract) {
+		if outcomes[contract] == nil || (kind == "deliver") != (contract == "faro/delivery.v1") {
 			errs = append(errs, "stage "+sid+": contract "+contract+" not allowed for kind "+kind)
 		}
 		params, _ := stringList(byKindParams[kind])
@@ -145,6 +143,38 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 		errs = append(errs, "file name != name "+name)
 	}
 	return errs
+}
+
+// stageOutcomes maps each output contract the stages name to its routing keys: Faro's delivery.v1 from contracts/,
+// an execute stage's result schema from config/work-types/schemas/<id minus faro/>.json. A contract with no such
+// file maps to nil.
+func stageOutcomes(stages map[string]map[string]any) map[string][]string {
+	out := map[string][]string{}
+	for _, s := range stages {
+		id, _ := s["output_contract"].(string)
+		name, ok := strings.CutPrefix(id, "faro/")
+		if !ok {
+			continue
+		}
+		path := filepath.Join(workTypesDir, "schemas", name+".json")
+		if id == "faro/delivery.v1" {
+			path = filepath.Join(contractsDir, "delivery.v1.json")
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var doc map[string]any
+		if json.Unmarshal(raw, &doc) != nil {
+			continue
+		}
+		status := object(dig(doc, "properties", "status"))
+		if ref, _ := status["$ref"].(string); strings.HasPrefix(ref, "#/$defs/") {
+			status = object(dig(doc, "$defs", strings.TrimPrefix(ref, "#/$defs/")))
+		}
+		out[id], _ = stringList(status["enum"])
+	}
+	return out
 }
 
 // TestWorkTypeGraphRules: every declaration's stage graph is sound (one target per edge, every producible outcome

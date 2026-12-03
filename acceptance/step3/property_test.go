@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/task"
 	"github.com/Shiftuia/faro/worktype"
@@ -350,7 +351,7 @@ func TestDeterminism(t *testing.T) {
 		}
 	}
 
-	files := map[string][]byte{"research.json": researchBytes(t)}
+	files := shipped.WithSchemas(t, map[string][]byte{"research.json": researchBytes(t)})
 	var second map[string]any
 	if err := json.Unmarshal(researchBytes(t), &second); err != nil {
 		t.Fatal(err)

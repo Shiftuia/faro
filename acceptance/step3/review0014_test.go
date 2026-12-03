@@ -13,13 +13,14 @@ import (
 	"testing"
 	"unicode"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/faro/contract/decode"
 )
 
-// Step 3l, amended rule 1':
-// AC-1: The generated wire descriptions tell the agent the value rules for each affected field.
-// AC-2: Core turns violations into invalid_output even when the report envelope is valid.
+// Step 3l, amended rule 1' as C3 leaves it:
+// AC-1: The derived wire descriptions tell the agent the value rules for each affected field.
+// AC-2: The research schema (the worker's single check) refuses each violation; core turns a violation into
+// invalid_output only in the envelope question, the one part of an agent body it reads.
 // AC-3: Core accepts and preserves values on the allowed side of the same rules.
 func TestAgentFacingResearchConstraints(t *testing.T) {
 	wire, wireSchema := researchWireSchema(t)
@@ -30,21 +31,25 @@ func TestAgentFacingResearchConstraints(t *testing.T) {
 	}
 	env.Graph = g
 
-	check := func(t *testing.T, body map[string]any, valid bool) {
+	research := researchResultSchema(t)
+	check := func(t *testing.T, body map[string]any, valid, envelope bool) {
 		t.Helper()
+		if broken := research.Validate(mustJSON(t, body), true); valid != (len(broken) == 0) {
+			t.Fatalf("research schema: valid %v, violations %v", valid, broken)
+		}
 		if valid {
 			if err := wireSchema.Validate(body); err != nil {
 				t.Fatalf("wire schema rejected valid result: %v", err)
 			}
-			if _, err := decode.Decode("faro/result.research.v1", mustJSON(t, body)); err != nil {
-				t.Fatalf("full research decoder rejected valid result: %v", err)
-			}
+		}
+		if !valid && !envelope {
+			return // core never reads this field
 		}
 
 		w := newWorldEnv(t, env)
 		run := w.toRunning()
 		key := contract.StageOutcome(body["status"].(string))
-		in := w.endedWith(run, contract.OutputContractFaroResultResearchV1, key, body)
+		in := w.endedWith(run, shipped.ResearchSchema, key, body)
 		expectValidEnvelope(t, in)
 		res := w.accept(in)
 		if !valid {
@@ -115,6 +120,7 @@ func TestAgentFacingResearchConstraints(t *testing.T) {
 				requireResearchDescription(t, desc, "carriage return", `\r`)
 			}
 
+			envelope := strings.HasPrefix(field.name, "question.")
 			body := func(s string) map[string]any {
 				b := researchBody(false)
 				if strings.HasPrefix(field.name, "question.") {
@@ -129,10 +135,10 @@ func TestAgentFacingResearchConstraints(t *testing.T) {
 				{"DEL", "до\x7fпосле"},
 				{"C1", "до\u0085после"},
 			} {
-				t.Run(sample.name, func(t *testing.T) { check(t, body(sample.value), false) })
+				t.Run(sample.name, func(t *testing.T) { check(t, body(sample.value), false, envelope) })
 			}
 			t.Run("tab and line breaks", func(t *testing.T) {
-				check(t, body("до\t\r\nпосле"), field.multiline)
+				check(t, body("до\t\r\nпосле"), field.multiline, envelope)
 			})
 		})
 	}
@@ -164,7 +170,7 @@ func TestAgentFacingResearchConstraints(t *testing.T) {
 				{"maximum", limit.maxRunes, true}, {"above maximum", limit.maxRunes + 1, false},
 			} {
 				t.Run(sample.name, func(t *testing.T) {
-					check(t, limit.body(strings.Repeat("д", sample.runes)), sample.valid)
+					check(t, limit.body(strings.Repeat("д", sample.runes)), sample.valid, true)
 				})
 			}
 		})
@@ -180,7 +186,7 @@ func TestAgentFacingResearchConstraints(t *testing.T) {
 			{"go", true}, {"continue research", false}, {"go-ahead.v1_x", true}, {"go\u00a0ahead", true},
 		} {
 			t.Run(sample.id, func(t *testing.T) {
-				check(t, blockedBody(question, "cancel", [2]string{sample.id, "Go"}), sample.valid)
+				check(t, blockedBody(question, "cancel", [2]string{sample.id, "Go"}), sample.valid, true)
 			})
 		}
 		for _, option := range gateKinds(t)["decision"].options {
@@ -188,30 +194,25 @@ func TestAgentFacingResearchConstraints(t *testing.T) {
 				requireResearchDescription(t, desc, "reserved", "fixed")
 				requireResearchDescription(t, desc, option.id)
 				fixed := blockedBody(question, "cancel", [2]string{"go", "Go"}, [2]string{option.id, "Reserved"})
-				check(t, fixed, false)
-				check(t, blockedBody(question, "cancel", [2]string{option.id + "-later", "Go"}), true)
+				check(t, fixed, false, true)
+				check(t, blockedBody(question, "cancel", [2]string{option.id + "-later", "Go"}), true, true)
 			})
 		}
 	})
 }
 
-// AC-4: Editing the fixed option policy once changes both the wire guidance and
-// core's reserved-ID checks. In particular, the old ID can become an agent option.
+// AC-4: Editing the fixed option policy once changes core's reserved-ID checks. In particular, the old ID can
+// become an agent option.
 func TestResearchReservedIDsFollowRegeneratedPolicy(t *testing.T) {
 	const probe = "FARO_STEP3_RESERVED_ID_PROBE"
 	const reserved = "stop-research"
 	if os.Getenv(probe) == "1" {
-		wire, _ := researchWireSchema(t)
-		desc := researchConstraintDescription(wire, "question.options[].id",
-			"$defs", "question", "properties", "options", "items", "properties", "id")
-		requireResearchDescription(t, desc, "reserved", "fixed")
-		requireResearchDescription(t, desc, reserved)
 		for _, id := range []string{reserved, "cancel"} {
 			t.Run(id, func(t *testing.T) {
 				w := newWorld(t)
 				run := w.toRunning()
 				body := blockedBody("Continue?", "go", [2]string{"go", "Go"}, [2]string{id, "Alternative"})
-				in := w.endedWith(run, contract.OutputContractFaroResultResearchV1, contract.StageOutcomeBlocked, body)
+				in := w.endedWith(run, shipped.ResearchSchema, contract.StageOutcomeBlocked, body)
 				expectValidEnvelope(t, in)
 				res := w.accept(in)
 				if id == reserved {

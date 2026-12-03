@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -346,7 +345,15 @@ func invalidBlockedResult(t *testing.T) *contract.EventPayloadStageRunEndedResul
 		"text": "Which source?", "options": []object{{"id": "docs", "label": "Documentation"}},
 		"default_option": "absent",
 	}
-	_, err := decode.Decode("faro/result.research.v1", encode(t, result.Body))
-	must(t, err)
+	return result
+}
+
+// textRuleBreakingResult routes done and fits research's JSON Schema, but its
+// title, a line under the agent text rule, holds a line break.
+func textRuleBreakingResult(t *testing.T) *contract.EventPayloadStageRunEndedResult {
+	t.Helper()
+	event := example[contract.EventRecord](t, "event.stage-run-ended-succeeded")
+	result := parse[contract.EventPayloadStageRunEnded](t, encode(t, event.Payload)).Result
+	result.Body["title"] = "hostres reclaim\nafter restart"
 	return result
 }

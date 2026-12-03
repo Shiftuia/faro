@@ -15,6 +15,7 @@ import (
 	"github.com/Shiftuia/faro/core/ops"
 	"github.com/Shiftuia/faro/core/queue"
 	"github.com/Shiftuia/faro/core/task"
+	"github.com/Shiftuia/faro/resultschema"
 	"github.com/Shiftuia/faro/store"
 )
 
@@ -73,11 +74,45 @@ func (w *writer) declaration(ctx context.Context, sha string) (declaration, erro
 	if err != nil {
 		return declaration{}, err
 	}
-	g, err := graph.New(decl)
+	results, err := w.stageResults(ctx, decl)
+	if err != nil {
+		return declaration{}, fmt.Errorf("engine: work type %s: %w", sha, err)
+	}
+	g, err := graph.New(decl, results)
 	if err != nil {
 		return declaration{}, fmt.Errorf("engine: work type %s: %w", sha, err)
 	}
 	return declaration{decl: decl, graph: g}, nil
+}
+
+// stageResults reads the registered result schema of every execute stage decl names, re-deriving
+// each one's agent-facing wire from its registered bytes so the graph never stores it twice.
+func (w *writer) stageResults(ctx context.Context, decl contract.WorkType) ([]graph.Result, error) {
+	seen := make(map[contract.OutputContract]bool, len(decl.Stages))
+	var results []graph.Result
+	for _, stage := range decl.Stages {
+		if stage.Kind != contract.StageKindExecute || seen[stage.OutputContract] {
+			continue
+		}
+		seen[stage.OutputContract] = true
+		row, err := w.q.ResultSchemaByID(ctx, string(stage.OutputContract))
+		if err != nil {
+			return nil, fmt.Errorf("result schema %s: %w", stage.OutputContract, err)
+		}
+		name, ok := strings.CutPrefix(row.ID, "faro/")
+		if !ok {
+			return nil, fmt.Errorf("result schema %s: id has no faro/ prefix", row.ID)
+		}
+		s, err := resultschema.Parse(name+".json", []byte(row.SchemaJson))
+		if err != nil {
+			return nil, fmt.Errorf("result schema %s: %w", row.ID, err)
+		}
+		results = append(results, graph.Result{
+			ID: s.ID(), SHA256: s.SHA256(), Schema: string(s.JSON()), Wire: string(s.Wire()),
+			RoutingKeys: s.RoutingKeys(), Question: s.HasQuestion(),
+		})
+	}
+	return results, nil
 }
 
 func (w *writer) loadTask(ctx context.Context, id string) (aggregate, error) {

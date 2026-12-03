@@ -29,7 +29,7 @@ func Request(t *testing.T, target Target, seq int64, title string) worker.Delive
 		"sources": []any{map[string]any{"kind": "repo_path", "ref": "docs/SPEC.md", "note": "Vault delivery"}}}
 	return target.Aim(worker.DeliverRequest{Scratch: t.TempDir(), Spec: contract.DeliverSpec{
 		SourceStageRunID: "0193a1b2-c3d4-7e5f-8a9b-000000000002", DeliveryDir: contract.AbsPath(t.TempDir()),
-		Result:  contract.DeliverSpecResult{Schema: contract.OutputContractFaroResultResearchV1, RoutingKey: contract.StageOutcomeDone, Body: body},
+		Result:  contract.DeliverSpecResult{Schema: contract.OutputContract("faro/result.research.v2"), RoutingKey: contract.StageOutcomeDone, Body: body},
 		TaskSeq: contract.Seq(seq), Title: title, Created: "2026-12-02T02:08:15.949110333Z"}})
 }
 

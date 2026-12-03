@@ -30,6 +30,8 @@ var layers = []layerRule{
 	{from: faro + "/core", allow: []string{faro + "/core", faro + "/contract", faro + "/broker"}, closure: true},
 	{from: faro + "/engine", allow: []string{
 		faro + "/engine", faro + "/core", faro + "/contract", faro + "/broker", faro + "/store", faro + "/notify",
+		// A declaration's result schemas are parsed once at config load; the engine registers and rebuilds them.
+		faro + "/resultschema",
 	}},
 }
 

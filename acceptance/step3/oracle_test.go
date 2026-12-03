@@ -368,8 +368,13 @@ func (o *oracle) checkRunFields(r contract.StageRunRecord) {
 	if r.Result != nil {
 		if r.ResultSchema == nil {
 			o.errorf("run %s#%d stored a result without its schema", r.Stage, r.Attempt)
-		} else if err := validate(string(*r.ResultSchema), *r.Result); err != nil {
-			o.errorf("run %s#%d: stored result violates %s: %v", r.Stage, r.Attempt, *r.ResultSchema, err)
+		} else if *r.ResultSchema == contract.OutputContractFaroDeliveryV1 {
+			if err := validate(string(*r.ResultSchema), *r.Result); err != nil {
+				o.errorf("run %s#%d: stored result violates %s: %v", r.Stage, r.Attempt, *r.ResultSchema, err)
+			}
+		} else if status, _ := (*r.Result)["status"].(string); r.RoutingKey == nil || status != string(*r.RoutingKey) {
+			// An agent's body was validated once, by the worker; core keeps it under a fitting envelope.
+			o.errorf("run %s#%d: stored agent result's status %q is not its routing key", r.Stage, r.Attempt, status)
 		}
 	}
 	numbers := make(map[int]bool, len(r.Invocations))

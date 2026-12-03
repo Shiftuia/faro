@@ -282,6 +282,11 @@ func (q *Queries) ResultSchemaDigests(ctx context.Context) ([]ResultSchemaDigest
 	return q.gen.ResultSchemaDigests(ctx)
 }
 
+// ResultSchemaByID returns one registered result schema's id, sha256 and bytes.
+func (q *Queries) ResultSchemaByID(ctx context.Context, id string) (sqlcgen.ResultSchemaByIDRow, error) {
+	return q.gen.ResultSchemaByID(ctx, id)
+}
+
 // InsertResultSchema registers one result schema.
 func (q *Queries) InsertResultSchema(ctx context.Context, arg InsertResultSchemaParams) error {
 	return q.gen.InsertResultSchema(ctx, arg)

@@ -48,6 +48,9 @@ INSERT INTO ref_outcome_codes (value, origin, added_seq) VALUES (sqlc.arg(value)
 -- name: ResultSchemaDigests :many
 SELECT id, sha256 FROM result_schemas;
 
+-- name: ResultSchemaByID :one
+SELECT id, sha256, schema_json FROM result_schemas WHERE id = sqlc.arg(id);
+
 -- name: InsertResultSchema :exec
 INSERT INTO result_schemas (id, sha256, schema_json, origin, added_seq)
 VALUES (sqlc.arg(id), sqlc.arg(sha256), sqlc.arg(schema_json), sqlc.arg(origin), sqlc.arg(added_seq));

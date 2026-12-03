@@ -2,6 +2,7 @@ package step3_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/task"
+	"github.com/Shiftuia/faro/resultschema"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -35,7 +38,7 @@ func TestAgentDefaultMustNameAnAgentOption(t *testing.T) {
 			w := newWorldEnv(t, env)
 			run := w.toRunning()
 			body := blockedBody("Which?", tc.def, [2]string{"continue", "Continue"})
-			res := w.accept(w.endedWith(run, contract.OutputContractFaroResultResearchV1, contract.StageOutcomeBlocked, body))
+			res := w.accept(w.endedWith(run, shipped.ResearchSchema, contract.StageOutcomeBlocked, body))
 			if tc.def != "continue" {
 				mustInvalidOutputPath(t, w, res, run)
 				return
@@ -171,12 +174,12 @@ func TestShippedDecisionPolicyCanTimeOut(t *testing.T) {
 	body := blockedBody(question, "cancel", [2]string{"go", "Go"})
 	wire, wireSchema := researchWireSchema(t)
 	if err := wireSchema.Validate(body); err != nil {
-		t.Fatalf("blocked result fixture does not fit the generated wire schema: %v", err)
+		t.Fatalf("blocked result fixture does not fit the derived wire schema: %v", err)
 	}
-	in := w.endedWith(run, contract.OutputContractFaroResultResearchV1, contract.StageOutcomeBlocked, body)
+	in := w.endedWith(run, shipped.ResearchSchema, contract.StageOutcomeBlocked, body)
 	expectValidEnvelope(t, in)
-	if err := validate("faro/result.research.v1", body); err != nil {
-		t.Fatalf("blocked result fixture does not fit the full research schema: %v", err)
+	if broken := researchResultSchema(t).Validate(mustJSON(t, body), true); len(broken) > 0 {
+		t.Fatalf("blocked result fixture does not fit the full research schema: %v", broken)
 	}
 	res := w.accept(in)
 	w.mustTask(contract.TaskStateBlocked)
@@ -203,15 +206,30 @@ func TestShippedDecisionPolicyCanTimeOut(t *testing.T) {
 		return strings.Contains(optionRule, s)
 	})
 	if !strings.Contains(rule, "decision_auto_default") || !strings.Contains(rule, "cancel") || !conditional || !outsideOptions {
-		t.Errorf("generated wire contract must describe the conditional fixed cancel default outside the agent options; default_option: %q, options[].id: %q",
+		t.Errorf("derived wire contract must describe the conditional fixed cancel default outside the agent options; default_option: %q, options[].id: %q",
 			defaultRule, idRule)
 	}
 }
 
+// researchResultSchema is the shipped research result schema as the config load parses it.
+func researchResultSchema(t *testing.T) *resultschema.Schema {
+	t.Helper()
+	const file = "result.research.v2.json"
+	schema, err := resultschema.Parse(file, shipped.Schemas(t)["schemas/"+file])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+// researchWireSchema is the wire copy the research schema derives at load, compiled.
 func researchWireSchema(t *testing.T) (map[string]any, *jsonschema.Schema) {
 	t.Helper()
-	wire := schemaJSON(t, filepath.Join("wire", "result.research.v1.json"))
-	const wireID = "https://faro.invalid/wire/result.research.v1.json"
+	var wire map[string]any
+	if err := json.Unmarshal(researchResultSchema(t).Wire(), &wire); err != nil {
+		t.Fatal(err)
+	}
+	const wireID = "https://faro.invalid/wire/result.research.v2.json"
 	compiler := jsonschema.NewCompiler()
 	compiler.AssertFormat()
 	if err := compiler.AddResource(wireID, wire); err != nil {

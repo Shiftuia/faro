@@ -12,7 +12,6 @@ import (
 
 	"github.com/Shiftuia/faro/adapters/claudecli"
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/faro/core/task"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -23,7 +22,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	payload := worker.New(worker.Dependencies{
-		Process: worker.HostProcess{}, Now: time.Now, Rules: task.ResultViolations,
+		Process: worker.HostProcess{}, Now: time.Now,
 		Runners: map[contract.CLI]worker.Runner{contract.CLISubscription: claudecli.New()},
 	})
 	if err := payload.Exec(ctx, os.Args[3]); err != nil && !errors.Is(err, context.Canceled) {

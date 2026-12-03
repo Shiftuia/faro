@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
 )
@@ -78,7 +79,7 @@ func agentTurn(t *testing.T, job contract.Job, valid bool) []byte {
 	var terminal map[string]json.RawMessage
 	must(t, json.Unmarshal(lines[len(lines)-1], &terminal))
 	if valid {
-		terminal["structured_output"] = example[json.RawMessage](t, "result.research.done")
+		terminal["structured_output"] = shipped.ResearchDone[json.RawMessage](t)
 	}
 	body, err := json.Marshal(terminal)
 	must(t, err)

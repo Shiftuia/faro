@@ -93,6 +93,23 @@ func round2JSON(t *testing.T, value any) []byte {
 	return data
 }
 
+// round2ResearchDone is a research result that fits faro/result.research.v2 and routes done.
+func round2ResearchDone(t *testing.T) map[string]any {
+	t.Helper()
+	var body map[string]any
+	round2Must(t, json.Unmarshal([]byte(`{
+		"status": "done",
+		"title": "hostres reclaim after restart",
+		"summary": "Reclaim runs in two phases. Leases survive a daemon restart.",
+		"document_md": "# Reclaim\n\n1. Phase A ...",
+		"sources": [{"kind": "repo_path", "ref": "docs/adr/0001-hostres-architecture.md", "note": "§8"}],
+		"findings": [{"finding": "No grant before phase B commits.", "evidence": "§8", "confidence": "high"}],
+		"open_questions": [],
+		"question": null
+	}`), &body))
+	return body
+}
+
 func round2Example[T any](t *testing.T, name string) T {
 	t.Helper()
 	var box struct{ Instance T }
@@ -132,6 +149,9 @@ func newServeFixture(t *testing.T) serveFixture {
 	f.prepareGit(t)
 	f.writeConfig(t)
 	round2Write(t, f.path("types/research.json"), round2Read(t, "../../config/work-types/research.json"))
+	round2Must(t, os.MkdirAll(f.path("types/schemas"), 0o700))
+	round2Write(t, f.path("types/schemas/result.research.v2.json"),
+		round2Read(t, "../../config/work-types/schemas/result.research.v2.json"))
 	return f
 }
 

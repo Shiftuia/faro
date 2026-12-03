@@ -109,7 +109,7 @@ func (f serveFixture) checkCheckout(t *testing.T, workspace string) {
 
 func (f serveFixture) checkCollectedResearch(t *testing.T, run contract.StageRunRecord, workspace string) {
 	t.Helper()
-	if run.ResultSchema == nil || *run.ResultSchema != contract.OutputContractFaroResultResearchV1 ||
+	if run.ResultSchema == nil || *run.ResultSchema != "faro/result.research.v2" ||
 		run.Result == nil || (*run.Result)["status"] != "blocked" || (*run.Result)["title"] != "hostres reclaim after restart" ||
 		run.RoutingKey == nil || string(*run.RoutingKey) != "blocked" {
 		t.Errorf("committed result does not preserve the model's typed research result: %+v", run)
@@ -127,7 +127,7 @@ func (f serveFixture) checkCollectedResearch(t *testing.T, run contract.StageRun
 	charterAt := strings.Index(text, testCharterText)
 	roleAt := strings.Index(text, testRoleText)
 	taskAt := strings.Index(text, "# Task ")
-	if stageAt != 0 || charterAt <= stageAt || roleAt <= charterAt || taskAt < roleAt+len(testRoleText) || !strings.Contains(text, "Work type research, version 3") ||
+	if stageAt != 0 || charterAt <= stageAt || roleAt <= charterAt || taskAt < roleAt+len(testRoleText) || !strings.Contains(text, "Work type research, version 4") ||
 		!strings.Contains(text[taskAt:], "Synthetic research") || !strings.Contains(text, "AC-1:") || strings.Contains(text, "Instructions from newer HEAD") {
 		t.Errorf("container received a prompt without ordered pinned role, research stage, and task evidence: %q", text)
 	} else if strings.TrimSpace(text[roleAt+len(testRoleText):taskAt]) == "" {

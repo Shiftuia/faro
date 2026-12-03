@@ -9,7 +9,9 @@ readme_lines = 30
 status_bytes = 20500
 status_lines = 150
 decisions_bytes = 5000
-specs_total_bytes = 104000
+# C3 (result-schemas-from-declarations) adds the result-schema and agent-text requirements, no duplicate text,
+# and a scenario pinning that a stopping run's result is checked like any other (review round 1).
+specs_total_bytes = 108500
 requirement_chars = 500
 
 [[budgets.paths]]

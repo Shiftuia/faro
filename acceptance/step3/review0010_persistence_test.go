@@ -6,20 +6,19 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/task"
 )
 
+// An agent body is judged by its envelope only (the worker validated the rest); a delivery body still by its own
+// rules.
 func TestPersistableResultBodies(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		edit func(map[string]any)
 		key  contract.StageOutcome
 	}{
-		{"only status", func(b map[string]any) { clear(b); b["status"] = "done" }, contract.StageOutcomeDone},
-		{"unknown source kind", func(b map[string]any) { b["sources"].([]any)[0].(map[string]any)["kind"] = "future" }, contract.StageOutcomeDone},
-		{"null required list", func(b map[string]any) { b["findings"] = nil }, contract.StageOutcomeDone},
-		{"unknown member", func(b map[string]any) { b["extra"] = true }, contract.StageOutcomeDone},
 		{"question on done", func(b map[string]any) { b["question"] = researchBody(true)["question"] }, contract.StageOutcomeDone},
 		{"null question on blocked", func(b map[string]any) { b["question"] = nil }, contract.StageOutcomeBlocked},
 		{"missing delivery target", func(b map[string]any) { delete(b, "target") }, contract.StageOutcomeDelivered},
@@ -69,10 +68,7 @@ func TestMalformedStoredResultFailsClosed(t *testing.T) {
 		name string
 		edit func(contract.StageRunRecordResult)
 	}{
-		{"finding confidence", func(b contract.StageRunRecordResult) {
-			b["findings"].([]any)[0].(map[string]any)["confidence"] = "future"
-		}},
-		{"source kind", func(b contract.StageRunRecordResult) { b["sources"].([]any)[0].(map[string]any)["kind"] = "future" }},
+		{"status other than the routing key", func(b contract.StageRunRecordResult) { b["status"] = "blocked" }},
 		{"question on done", func(b contract.StageRunRecordResult) { b["question"] = researchBody(true)["question"] }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -203,7 +199,7 @@ func TestDecisionQuestionMustBePersistable(t *testing.T) {
 			w := newWorld(t)
 			run := w.toRunning()
 			body := blockedBody(tc.question, "go", [2]string{"go", "Go"})
-			res := w.accept(w.endedWith(run, contract.OutputContractFaroResultResearchV1, contract.StageOutcomeBlocked, body))
+			res := w.accept(w.endedWith(run, shipped.ResearchSchema, contract.StageOutcomeBlocked, body))
 			if strings.ContainsRune(tc.question, 0) {
 				mustInvalidOutputPath(t, w, res, run)
 			} else if gate := w.openGate(); gate == nil || gate.Question != tc.question {

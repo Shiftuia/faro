@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/graph"
 	"github.com/Shiftuia/faro/core/task"
@@ -109,7 +110,7 @@ func mustInvalidOutputPath(t *testing.T, w *world, r result, run contract.UUID) 
 // routing key one the stage produces, and the body's typed status the routing key; otherwise the run takes the
 // invalid_output path, also under a recorded cancel (which still wins for the task).
 func TestRule1ResultMatchesStageContractAndRoutingKey(t *testing.T) {
-	research, delivery := contract.OutputContractFaroResultResearchV1, contract.OutputContractFaroDeliveryV1
+	research, delivery := shipped.ResearchSchema, contract.OutputContractFaroDeliveryV1
 	cases := []struct {
 		name    string
 		deliver bool
@@ -160,7 +161,7 @@ func TestRule1DecisionGateFitsTheContract(t *testing.T) {
 	t.Run("boundary values pass through", func(t *testing.T) {
 		w := newWorld(t)
 		run := w.toRunning()
-		res := w.accept(w.endedWith(run, contract.OutputContractFaroResultResearchV1, contract.StageOutcomeBlocked,
+		res := w.accept(w.endedWith(run, shipped.ResearchSchema, contract.StageOutcomeBlocked,
 			blockedBody(text4000, id64, [2]string{id64, label200}, [2]string{"b", "B"})))
 		g := derivedOf[contract.EventPayloadGateOpened](res.out)
 		if len(g) != 1 || g[0].Question != text4000 || g[0].DefaultOption != contract.Key(id64) ||
@@ -187,7 +188,7 @@ func TestRule1DecisionGateFitsTheContract(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
 			run := w.toRunning()
-			res := w.accept(w.endedWith(run, contract.OutputContractFaroResultResearchV1, contract.StageOutcomeBlocked, body))
+			res := w.accept(w.endedWith(run, shipped.ResearchSchema, contract.StageOutcomeBlocked, body))
 			mustInvalidOutputPath(t, w, res, run)
 		})
 	}
@@ -665,17 +666,18 @@ func TestRule5GateEdgeNeedsItsContext(t *testing.T) {
 		}
 		edit(d)
 		decl := decodeAs[contract.WorkType](t, "faro/work-type.v1", mustJSON(t, d))
-		if _, err := graph.New(decl); err == nil {
+		if _, err := graph.New(decl, researchResults(t)); err == nil {
 			t.Errorf("%s: graph.New accepts it", name)
 		}
 	}
 }
 
-// TestRule5ContentHashIsJCS — R3-13: the declaration hash is SHA-256 over RFC 8785 (JCS). The known answer is
-// computed independently: for a document of strings and integer literals, encoding/json with sorted members and no
-// HTML escaping writes the JCS form. With version 1000000 spelled 1000000.0 or 1e6 JCS still writes 1000000.
+// TestRule5ContentHashIsJCS — R3-13: the declaration hash is SHA-256 over RFC 8785 (JCS) of the bundle
+// {"declaration": D, "result_schemas": {id: sha256 of the schema's JCS}}. The known answer is computed
+// independently: for a document of strings and integer literals, encoding/json with sorted members and no HTML
+// escaping writes the JCS form. With version 1000000 spelled 1000000.0 or 1e6 JCS still writes 1000000.
 func TestRule5ContentHashIsJCS(t *testing.T) {
-	jcs := func(src []byte) contract.SHA256 {
+	parse := func(src []byte) any {
 		t.Helper()
 		dec := json.NewDecoder(bytes.NewReader(src))
 		dec.UseNumber()
@@ -683,13 +685,25 @@ func TestRule5ContentHashIsJCS(t *testing.T) {
 		if err := dec.Decode(&doc); err != nil {
 			t.Fatal(err)
 		}
+		return doc
+	}
+	digest := func(doc any) string {
+		t.Helper()
 		var out bytes.Buffer
 		enc := json.NewEncoder(&out)
 		enc.SetEscapeHTML(false)
 		if err := enc.Encode(doc); err != nil {
 			t.Fatal(err)
 		}
-		return contract.SHA256(fmt.Sprintf("%x", sha256.Sum256(bytes.TrimSuffix(out.Bytes(), []byte("\n")))))
+		return fmt.Sprintf("%x", sha256.Sum256(bytes.TrimSuffix(out.Bytes(), []byte("\n"))))
+	}
+	schema := digest(parse(shipped.Schemas(t)["schemas/result.research.v2.json"]))
+	jcs := func(src []byte) contract.SHA256 {
+		t.Helper()
+		return contract.SHA256(digest(map[string]any{
+			"declaration":    parse(src),
+			"result_schemas": map[string]any{string(shipped.ResearchSchema): schema},
+		}))
 	}
 	src := researchBytes(t)
 	if got, want := loadResearch(t).Ref.SHA256, jcs(src); got != want {
@@ -702,7 +716,7 @@ func TestRule5ContentHashIsJCS(t *testing.T) {
 	millionJCS := jcs(bytes.Replace(src, version, []byte(`"version": 1000000,`), 1))
 	for _, spelling := range []string{"1000000", "1000000.0", "1e6", "1000000.000"} {
 		b := bytes.Replace(src, version, []byte(`"version": `+spelling+`,`), 1)
-		decls, err := worktype.Load(map[string][]byte{"research.json": b})
+		decls, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": b}))
 		if err != nil {
 			t.Fatalf("version %s: %v", spelling, err)
 		}
@@ -723,7 +737,7 @@ func TestRule5LoaderDiagnosticsAreStable(t *testing.T) {
 	}
 	var first string
 	for i := 0; i < 50; i++ {
-		_, err := worktype.Load(map[string][]byte{"research.json": b})
+		_, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": b}))
 		if err == nil {
 			t.Fatal("Load accepts a declaration with two schema errors")
 		}

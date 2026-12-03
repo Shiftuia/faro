@@ -8,10 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
+	"github.com/Shiftuia/faro/resultschema"
 )
 
 // Exec is the payload of a unit: it runs the CLI of the job in runDir, once and,
@@ -78,7 +80,7 @@ func (w *Worker) Exec(ctx context.Context, runDir string) (err error) {
 			}
 		}()
 	}
-	return w.turns(ctx, runner, adapter.Output(job), invocation, contract.Invocation{N: 1, Kind: kind})
+	return w.turns(ctx, runner, invocation, contract.Invocation{N: 1, Kind: kind})
 }
 
 // containerCloseTimeout bounds how long ending a run's container may take once
@@ -162,7 +164,6 @@ func (w *Worker) turnRunner(job contract.Job) (turnRunnerPort, func(context.Cont
 func (w *Worker) turns(
 	ctx context.Context,
 	runner turnRunnerPort,
-	output contract.OutputContract,
 	invocation Invocation,
 	record contract.Invocation,
 ) error {
@@ -239,7 +240,7 @@ func (w *Worker) turns(
 			out.Interrupted = true
 			return writeJSON(filepath.Join(runDir, exitFile), out)
 		}
-		result, cause := settle(output, got)
+		result, cause := settle(job, got)
 		if broken := w.rejections(job, got); len(broken) > 0 {
 			left := budget - w.deps.Now().Sub(began)
 			closed, err := exists(filepath.Join(runDir, closedFile))
@@ -247,12 +248,12 @@ func (w *Worker) turns(
 			case err != nil:
 				return err
 			case record.Kind == contract.InvocationKindRepair || record.SessionID == nil:
-				result, cause = nil, invalidOutput(output, got.ExitCode, broken)
+				result, cause = nil, invalidOutput(job.Spec.Agent.Result.ID, got.ExitCode, broken)
 			case got.Watchdog != "":
 				// A fired watchdog already closed this run's container: no
 				// later call may reuse or recreate it, so a repair here could only
 				// fail; this turn is the run's last.
-				result, cause = nil, invalidOutput(output, got.ExitCode, broken)
+				result, cause = nil, invalidOutput(job.Spec.Agent.Result.ID, got.ExitCode, broken)
 			case closed:
 				// A run being stopped starts no CLI: this turn is its last, as it is.
 			case left <= 0:
@@ -382,7 +383,7 @@ func (w *Worker) closeEntry(job contract.Job) error {
 // settle takes the typed outcome of a CLI process: its failure, or its result if
 // it satisfies the stage's schema. Neither means the process reported nothing.
 func settle(
-	output contract.OutputContract,
+	job contract.Job,
 	got InvocationResult,
 ) (*contract.EventPayloadStageRunEndedResult, *contract.EventPayloadStageRunEndedFailure) {
 	if got.Failure != nil {
@@ -395,8 +396,8 @@ func settle(
 	if got.Result == nil || !got.TerminalEvent {
 		return nil, nil
 	}
-	if broken := schemaViolations(output, *got.Result); len(broken) > 0 {
-		return nil, invalidOutput(output, got.ExitCode, broken)
+	if broken := schemaViolations(job, *got.Result); len(broken) > 0 {
+		return nil, invalidOutput(job.Spec.Agent.Result.ID, got.ExitCode, broken)
 	}
 	return got.Result, nil
 }
@@ -411,41 +412,65 @@ func invalidOutput(
 	return out
 }
 
-// fits reports whether a result satisfies the output contract of its stage and
+// fits reports whether a result satisfies the schema of its job's stage and
 // routes by the status its body states.
-func fits(output contract.OutputContract, result contract.EventPayloadStageRunEndedResult) bool {
-	return len(schemaViolations(output, result)) == 0
+func fits(job contract.Job, result contract.EventPayloadStageRunEndedResult) bool {
+	return len(schemaViolations(job, result)) == 0
 }
 
-// schemaViolations lists where a result breaks the schema of the stage's output
-// contract, or routes by another status than its body states.
+// schemaViolations lists everywhere a result breaks its stage's contract: its schema's shape, the
+// agent text rule and, for an agent job, the envelope's own semantic rules (option uniqueness,
+// default_option membership) under the stage's decision policy, or routes by another status than
+// its body states. An agent job checks once against job.Spec.Agent.Result, the schema its start
+// job carried; a deliver job's delivery.v1 is faro's own and stays checked through the decoder
+// registry, as before.
 func schemaViolations(
-	output contract.OutputContract,
+	job contract.Job,
 	result contract.EventPayloadStageRunEndedResult,
 ) []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem {
 	broken := func(path, keyword string) []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem {
 		return []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{{Path: path, Keyword: keyword}}
 	}
-	if result.Schema != output {
-		return broken("", "$schema")
-	}
 	body, err := encode(result.Body)
 	if err != nil {
 		return broken("", "format")
 	}
-	if _, err := decode.Decode(string(output), body); err != nil {
-		var out []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem
-		for _, v := range decode.Violations(err) {
-			out = append(out, broken(v.Path, v.Keyword)...)
+	if agent := job.Spec.Agent; agent != nil {
+		if result.Schema != agent.Result.ID {
+			return broken("", "$schema")
 		}
-		if len(out) == 0 {
-			// Refused before the schema looked: too large, or no strict JSON.
+		sch, err := resultschema.Parse(schemaFileName(agent.Result.ID), []byte(agent.Result.Schema))
+		if err != nil {
 			return broken("", "format")
 		}
-		return out
+		policy := agent.DecisionAutoDefault
+		if broken := sch.Validate(body, policy != nil && *policy); len(broken) > 0 {
+			return broken
+		}
+	} else {
+		if result.Schema != contract.OutputContractFaroDeliveryV1 {
+			return broken("", "$schema")
+		}
+		if _, err := decode.Decode(string(result.Schema), body); err != nil {
+			var out []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem
+			for _, v := range decode.Violations(err) {
+				out = append(out, broken(v.Path, v.Keyword)...)
+			}
+			if len(out) == 0 {
+				// Refused before the schema looked: too large, or no strict JSON.
+				return broken("", "format")
+			}
+			return out
+		}
 	}
 	if status, ok := result.Body["status"].(string); !ok || status != string(result.RoutingKey) {
 		return broken("/status", "const")
 	}
 	return nil
+}
+
+// schemaFileName is the file name a result schema's id names (work_types_dir/schemas/<file>),
+// which resultschema.Parse checks the id against.
+func schemaFileName(id contract.OutputContract) string {
+	return strings.TrimPrefix(string(id), "faro/") + ".json"
 }

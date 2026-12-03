@@ -173,7 +173,7 @@ func TestKfix7ContainerTeardownAndSettlement(t *testing.T) {
 					TerminalEvent: true,
 					SessionID:     &sess,
 					Result: &contract.EventPayloadStageRunEndedResult{
-						Schema:     contract.OutputContractFaroResultResearchV1,
+						Schema:     shipped.ResearchSchema,
 						RoutingKey: "done",
 						Body:       body,
 					},
@@ -267,7 +267,7 @@ func TestKfix7ContainerTeardownAndSettlement(t *testing.T) {
 
 func loadResearchDoneBody(t *testing.T) []byte {
 	t.Helper()
-	return shipped.Instance[json.RawMessage](t, "result.research.done")
+	return shipped.ResearchDone[json.RawMessage](t)
 }
 
 func mustJSON(t *testing.T, v any) []byte {
@@ -369,7 +369,7 @@ func (f *finishingSystemd) StartTransientUnit(_ context.Context, _ worker.UnitSp
 		return err
 	}
 	res := contract.EventPayloadStageRunEndedResult{
-		Schema:     contract.OutputContractFaroResultResearchV1,
+		Schema:     shipped.ResearchSchema,
 		RoutingKey: "done",
 		Body:       body,
 	}

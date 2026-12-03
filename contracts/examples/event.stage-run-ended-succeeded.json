@@ -17,7 +17,7 @@
     "payload": {
       "state": "succeeded",
       "result": {
-        "schema": "faro/result.research.v1",
+        "schema": "faro/result.research.v2",
         "body": {
           "status": "done",
           "title": "hostres reclaim after restart",

@@ -228,9 +228,8 @@ func newLab(t *testing.T, mode string) *lab {
 func (b *lab) pin(files map[string][]byte) {
 	b.t.Helper()
 	must(b.t, os.Mkdir(string(b.cfg.WorkTypesDir), 0700))
-	for name, raw := range files {
-		must(b.t, os.WriteFile(filepath.Join(string(b.cfg.WorkTypesDir), name), raw, 0600))
-	}
+	files = shipped.WithSchemas(b.t, files)
+	shipped.WriteWorkTypes(b.t, string(b.cfg.WorkTypesDir), files)
 	decls, err := worktype.Load(files)
 	must(b.t, err)
 	refs := make([]contract.WorkTypeRef, 0, len(decls))

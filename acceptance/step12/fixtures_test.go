@@ -124,9 +124,8 @@ func setupWithDeclarations(t *testing.T, cfg contract.Config, files map[string][
 	shipped.SeedVocabulary(t, f.db)
 	f.cfg.WorkTypesDir = contract.AbsPath(filepath.Join(t.TempDir(), "declarations"))
 	must(t, os.Mkdir(string(f.cfg.WorkTypesDir), 0700))
-	for name, raw := range files {
-		must(t, os.WriteFile(filepath.Join(string(f.cfg.WorkTypesDir), name), raw, 0600))
-	}
+	files = shipped.WithSchemas(t, files)
+	shipped.WriteWorkTypes(t, string(f.cfg.WorkTypesDir), files)
 	ds, e := worktype.Load(files)
 	must(t, e)
 	var refs []contract.WorkTypeRef
@@ -206,8 +205,8 @@ func (f *fixture) waiting(t *testing.T, db sqlWriter, n int, mode, priority stri
 		if mode == "vault" {
 			final = "succeeded"
 			failure = nil
-			result = encoded(t, example[map[string]any](t, "result.research.done"))
-			schema = "faro/result.research.v1"
+			result = encoded(t, shipped.ResearchDone[map[string]any](t))
+			schema = "faro/result.research.v2"
 			routing = "done"
 		} else {
 			attempt = 2

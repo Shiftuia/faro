@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/core/queue"
@@ -277,8 +278,8 @@ func TestFR25RepoLease(t *testing.T) {
 	state, env := researchTask(t, s, first.Task.ID, "running", "deliver")
 	source := contract.StageRunRecord{ID: id(33), TaskID: first.Task.ID, Stage: "execute", Kind: "execute", Attempt: 1,
 		State: "succeeded", CreatedAt: at(0), EndedAt: ptr(at(0)), Role: ptr(contract.Key("research")), Route: route("primary-account"),
-		ResultSchema: ptr(contract.OutputContractFaroResultResearchV1), RoutingKey: ptr(contract.StageOutcomeDone),
-		Result: ptr(example[contract.StageRunRecordResult](t, "result.research.done"))}
+		ResultSchema: ptr(shipped.ResearchSchema), RoutingKey: ptr(contract.StageOutcomeDone),
+		Result: ptr(shipped.ResearchDone[contract.StageRunRecordResult](t))}
 	waiting := contract.StageRunRecord{ID: id(3), TaskID: first.Task.ID, Stage: "deliver", Kind: "deliver",
 		State: "waiting", Attempt: 1, CreatedAt: first.CreatedAt}
 	state.Runs = []task.Run{{Record: source}, {Record: waiting}}

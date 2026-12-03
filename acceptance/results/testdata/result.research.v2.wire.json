@@ -43,7 +43,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "Routing key: status (done | blocked). done → deliver; the vault lane writes `document_md` with faro-generated front-matter. Agent-facing profile (contracts/README.md): the codegen wire copy (contracts/wire/, Ф3 codegen step) is what the CLI receives.",
+  "description": "Routing key: status (done | blocked). done → deliver; the vault lane writes `document_md` with faro-generated front matter.",
   "properties": {
     "document_md": {
       "description": "The full document body in markdown, without front-matter. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r).",

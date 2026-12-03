@@ -22,12 +22,7 @@ func (w *Worker) rejections(
 	if got.Result == nil {
 		return []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{{Keyword: "required"}}
 	}
-	output := job.Spec.Agent.OutputContract
-	if broken := schemaViolations(output, *got.Result); len(broken) > 0 || w.deps.Rules == nil {
-		return broken
-	}
-	policy := job.Spec.Agent.DecisionAutoDefault
-	return w.deps.Rules(output, got.Result.Body, policy != nil && *policy)
+	return schemaViolations(job, *got.Result)
 }
 
 // repairOf is the invocation that asks the session of a rejected turn, resumed,
@@ -53,7 +48,7 @@ func repairOf(
 	next := rejected
 	next.Job.Spec.Agent = &agent
 	next.Wall = left
-	next.Stdin = fmt.Appendf(nil, repairPrompt, agent.OutputContract, list)
+	next.Stdin = fmt.Appendf(nil, repairPrompt, agent.Result.ID, list)
 	return next, nil
 }
 

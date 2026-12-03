@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/api"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
@@ -355,7 +356,7 @@ func (f *fixture) seedRun(t *testing.T, s runSeed) {
 		if s.stage == "deliver" {
 			result, schema, routing = encoded(t, example[map[string]any](t, "delivery.vault")), "faro/delivery.v1", "delivered"
 		} else {
-			result, schema, routing = encoded(t, example[map[string]any](t, "result.research.done")), "faro/result.research.v1", "done"
+			result, schema, routing = encoded(t, shipped.ResearchDone[map[string]any](t)), "faro/result.research.v2", "done"
 		}
 	}
 	if terminal || s.routed {

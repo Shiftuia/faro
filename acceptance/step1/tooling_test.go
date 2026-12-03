@@ -272,15 +272,16 @@ func TestContractPackageHasGeneratedCode(t *testing.T) {
 }
 
 // generatedDirs are the outputs of `make contracts` that must be committed and current.
-var generatedDirs = []string{"contract/", "contracts/wire/"}
+var generatedDirs = []string{"contract/"}
 
-// requiredOutputs must be tracked in git: the generated types and the wire copy (review 0005 R1-7).
-var requiredOutputs = []string{"contract/types_gen.go", "contracts/wire/result.research.v1.json"}
+// requiredOutputs must be tracked in git: the generated types (review 0005 R1-7). An agent's wire copy is derived
+// at load from its result schema, so no wire file is generated.
+var requiredOutputs = []string{"contract/types_gen.go"}
 
-// TestGeneratedCodeIsCurrent simulates a clean checkout. It requires that contract/types_gen.go and the wire copy are
-// tracked and that contract/ and contracts/wire/ hold no untracked (or ignored) file. It then copies the tracked files
+// TestGeneratedCodeIsCurrent simulates a clean checkout. It requires that contract/types_gen.go is tracked and that
+// contract/ holds no untracked (or ignored) file. It then copies the tracked files
 // only (work-tree contents; no .git) into a temporary directory, runs `make -s contracts` there offline, and requires
-// no output at all (zero generator warnings) and contract/ and contracts/wire/ byte-identical to the tracked files:
+// no output at all (zero generator warnings) and contract/ byte-identical to the tracked files:
 // no file changed, created or removed. Skipped with -short.
 // INV-5
 func TestGeneratedCodeIsCurrent(t *testing.T) {
@@ -313,7 +314,7 @@ func TestGeneratedCodeIsCurrent(t *testing.T) {
 			t.Errorf("%s is not tracked; a clean checkout would lack it (commit the generated output)", rel)
 		}
 	}
-	others := exec.Command("git", "ls-files", "-z", "--others", "--", "contract", "contracts/wire")
+	others := exec.Command("git", "ls-files", "-z", "--others", "--", "contract")
 	others.Dir = root
 	if out, err := others.Output(); err != nil {
 		t.Fatalf("git ls-files --others: %v", err)
