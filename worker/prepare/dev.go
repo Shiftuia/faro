@@ -123,9 +123,14 @@ func ResolveCheck(
 	if err != nil {
 		return "", contract.CheckSpec{}, fmt.Errorf("worker/prepare: repo %s: %w: %w", repoID, ErrDevSettings, err)
 	}
-	scratch := settings.ScratchMiB
+	scratch, toolchain := settings.ScratchMiB, settings.Toolchain
 	dev.ScratchMiB = &scratch
+	dev.Toolchain = &toolchain
 	dev.CheckArgv = append([]string{}, settings.Check.Argv...)
+	// The check's clone is writable whole (work-types-and-roles: "Published settings"):
+	// dev.Protected is provenance alone here, and dev.ReadOnly, which actually restricts the
+	// mount, stays empty.
+	dev.Protected = slices.Concat(slices.Clone(FloorProtectedPaths), settings.ProtectedPaths)
 	return ref, contract.CheckSpec{Env: env, TimeoutS: &timeoutS, OutputBytes: &outputBytes}, nil
 }
 
