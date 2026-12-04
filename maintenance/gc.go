@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -13,8 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/gitx"
@@ -64,14 +60,10 @@ func (m *Maintenance) gc(ctx context.Context) (*contract.MaintenanceResultGC, er
 				failed++
 				slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", dir, "error", nerr.Error())
 			} else {
-				n, freed, nFailed, err := removeRawLogs(ctx, m.runRoot, dir, names)
+				n, freed, nFailed := removeRawLogs(ctx, dir, names)
 				result.CLILogsRemoved += n
 				result.BytesFreed += freed
 				failed += nFailed
-				if err != nil {
-					failed++
-					slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", dir, "error", err.Error())
-				}
 			}
 		}
 		if !endedAt.Before(wsCutoff) {
@@ -172,277 +164,117 @@ func recordedLogNames(ctx context.Context, db *sql.DB, runID string) ([]string, 
 	return names, nil
 }
 
-// removeRawLogs deletes each of names, the regular files of dir's recorded
-// invocations (walked from root so a link at dir, or above it, is never
-// followed), counting each removed file and its bytes freed. A dir a link
-// blocks, or that does not exist, is skipped like any other candidate GC
-// decided against from its own records; a named file already gone is the
-// same, not a failure. One file GC cannot remove stops nothing else in dir:
-// every other raw log is still tried, each failure counted and logged by its
-// own path. Nothing else in dir, the manifest and exit code included, is
-// touched.
-func removeRawLogs(ctx context.Context, root, dir string, names []string) (count, bytesFreed, failed int, err error) {
-	dirFd, parentFd, _, ok, err := walkNoLinks(root, dir)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	if !ok {
-		return 0, 0, 0, nil
-	}
-	defer func() { _ = unix.Close(parentFd) }()
-	defer func() { _ = unix.Close(dirFd) }()
+// removeRawLogs removes each of names, the regular files of dir's recorded
+// invocations, counting each removed file and its bytes freed. A named file
+// already gone, or not a regular file, is no failure. One file GC cannot
+// remove stops nothing else: every other raw log is still tried, each
+// failure counted and logged by its own path. Nothing else in dir, the
+// manifest and exit code included, is touched.
+func removeRawLogs(ctx context.Context, dir string, names []string) (count, bytesFreed, failed int) {
 	for _, name := range names {
 		path := filepath.Join(dir, name)
-		var st unix.Stat_t
-		if err := unix.Fstatat(dirFd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
+		info, err := os.Lstat(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			continue
+		case err != nil:
 			failed++
 			slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", path, "error", err.Error())
 			continue
-		}
-		if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		case !info.Mode().IsRegular():
 			continue
 		}
-		if err := unix.Unlinkat(dirFd, name, 0); err != nil {
+		if err := os.Remove(path); err != nil {
 			failed++
 			slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", path, "error", err.Error())
 			continue
 		}
 		count++
-		bytesFreed += int(st.Size)
+		bytesFreed += int(info.Size())
 	}
-	return count, bytesFreed, failed, nil
+	return count, bytesFreed, failed
 }
 
-// removeOwnedDir removes path when it is a real directory inside root,
-// walked there without following a link at any component, whose
-// .faro-owner holds exactly runID, and reports whether it did. A path
-// outside root, blocked by a link, not a directory, or owned by another run
-// (or unclaimed) is left alone.
+// underRoot reports path, cleaned, lying lexically under root, cleaned:
+// never root itself and never reached through a "..", so a moved root or a
+// hand-edited record is left alone rather than treated as GC's own.
+func underRoot(root, path string) bool {
+	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(path))
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// readOwner returns the run dir's .faro-owner names, empty when it holds
+// none or that entry is not a plain file: a marker GC cannot read as a
+// regular file is the same as no marker, and the directory it might have
+// named is left alone.
+func readOwner(dir string) (string, error) {
+	path := filepath.Join(dir, ownerFile)
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(data)), nil
+}
+
+// removeOwnedDir removes path when it lies under root and is a real
+// directory whose .faro-owner holds exactly runID, and reports whether it
+// did. A path outside root, not a directory, or owned by another run (or
+// unclaimed) is left alone, counted neither removed nor failed.
 func removeOwnedDir(path, root, runID string) (bool, error) {
-	dirFd, parentFd, leaf, ok, err := walkNoLinks(root, path)
+	if !underRoot(root, path) {
+		return false, nil
+	}
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	if !ok {
+	if !info.IsDir() {
 		return false, nil
 	}
-	defer func() { _ = unix.Close(parentFd) }()
-	owner, err := readOwner(dirFd)
+	owner, err := readOwner(path)
 	if err != nil {
-		_ = unix.Close(dirFd)
 		return false, err
 	}
 	if owner != runID {
-		_ = unix.Close(dirFd)
 		return false, nil
 	}
-	if err := removeReadOnlyTree(dirFd, parentFd, leaf); err != nil {
+	if err := removeTree(path); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
-// openRootNoLinks opens root, which must be absolute, by walking there from /
-// component by component through openat with O_NOFOLLOW, so a symlink
-// anywhere in root's own path, not just its final component, is never
-// followed; open(root, O_NOFOLLOW) alone would still follow one at any
-// component but the last. Unlike a candidate walkNoLinks later finds blocked,
-// a link in the configured root itself is never "nothing there": the caller
-// reports it as a failed removal.
-func openRootNoLinks(root string) (int, error) {
-	fd, err := unix.Open("/", unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return -1, fmt.Errorf("maintenance: open /: %w", err)
-	}
-	trimmed := strings.Trim(filepath.Clean(root), string(filepath.Separator))
-	for _, seg := range strings.Split(trimmed, string(filepath.Separator)) {
-		if seg == "" {
-			continue
-		}
-		child, oerr := unix.Openat(fd, seg, unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		_ = unix.Close(fd)
-		if oerr != nil {
-			return -1, fmt.Errorf("maintenance: root %s: %w", root, oerr)
-		}
-		fd = child
-	}
-	return fd, nil
-}
-
-// walkNoLinks opens path, known to lie under root, by walking there
-// component by component through openat with O_NOFOLLOW from root alone, so
-// a symlink anywhere between root and path, including at path itself, is
-// never followed. ok is false, with no error, when a link, a
-// missing component or a non-directory blocks the walk below root: GC then
-// leaves path exactly as it found it, the same as if nothing were there; root
-// itself unreachable without following a link is a different thing and comes
-// back as a non-nil err instead. parentFd is the open directory
-// holding path's own entry, kept open so the entry can later be removed by
-// that same descriptor rather than a second path-based lookup a symlink
-// swapped in between could redirect; the caller closes both fds.
-func walkNoLinks(root, path string) (dirFd, parentFd int, leaf string, ok bool, err error) {
-	rel, err := filepath.Rel(root, path)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return -1, -1, "", false, nil
-	}
-	fd, err := openRootNoLinks(root)
-	if err != nil {
-		return -1, -1, "", false, err
-	}
-	segments := strings.Split(rel, string(filepath.Separator))
-	parent := fd
-	for i, seg := range segments {
-		childFd, oerr := unix.Openat(parent, seg, unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		if oerr != nil {
-			_ = unix.Close(parent)
-			if blocked(oerr) {
-				return -1, -1, "", false, nil
-			}
-			return -1, -1, "", false, oerr
-		}
-		if i == len(segments)-1 {
-			return childFd, parent, seg, true, nil
-		}
-		_ = unix.Close(parent)
-		parent = childFd
-	}
-	return -1, -1, "", false, nil
-}
-
-// blocked reports a walkNoLinks step GC treats as the path simply not being
-// there: a symlink in its way, a missing component, or one that is not a
-// directory.
-func blocked(err error) bool {
-	return errors.Is(err, unix.ELOOP) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENOTDIR)
-}
-
-// removeReadOnlyTree removes everything under the directory open as fd
-// (such as a Go module cache: 0555 directories, 0444 files) and then fd
-// itself, named leaf in parentFd. It opens each directory it descends into
-// O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC and adds only the owner's write bit
-// (fchmod, immune to the path being replaced afterward) before touching its
-// entries, so a read-only tree still comes out and a directory GC keeps
-// never loses any bit but that one. A child directory is opened
-// through openat on its parent's own descriptor, never by reconstructing a
-// path, so a directory entry is never followed even if it is replaced by a
-// symlink between the readdir and the descent; a plain file or symlink entry
-// is unlinked directly, which likewise never follows it. One entry
-// removeReadOnlyTree cannot remove or recurse into stops nothing else in its
-// directory: every sibling is still tried, and the first error is what it
-// returns.
-//
-// fd's own .faro-owner is never removed until a trial removal of fd itself
-// shows the parent will let it go: only then does fd hold nothing else, so
-// the directory and its marker go together, and a parent GC cannot write to
-// never loses a marker for a directory that is still there.
-func removeReadOnlyTree(fd, parentFd int, leaf string) error {
-	f := os.NewFile(uintptr(fd), leaf)
-	defer func() { _ = f.Close() }()
-	if err := addOwnerWrite(fd); err != nil {
-		return err
-	}
-	if err := emptyDir(f, fd, true); err != nil {
-		return err
-	}
-	switch err := unix.Unlinkat(parentFd, leaf, unix.AT_REMOVEDIR); {
-	case err == nil:
-		return nil
-	case errors.Is(err, unix.ENOTEMPTY) || errors.Is(err, unix.EEXIST):
-		if err := unix.Unlinkat(fd, ownerFile, 0); err != nil && !errors.Is(err, fs.ErrNotExist) {
+// removeTree removes everything under path (such as a Go module cache: 0555
+// directories, 0444 files) and then path itself, adding the owner's write
+// bit to every directory it holds before any entry is removed, without
+// following a link anywhere in the tree: WalkDir never descends into one,
+// and the removal that follows never resolves one either.
+func removeTree(path string) error {
+	err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
 			return err
 		}
-		return unix.Unlinkat(parentFd, leaf, unix.AT_REMOVEDIR)
-	default:
-		return err
-	}
-}
-
-// emptyDir removes every entry of the directory open as f (descriptor fd),
-// skipping its own .faro-owner when top (removeReadOnlyTree removes that one
-// only once fd itself is otherwise ready to go); a directory or file of that
-// name found deeper, top false, is ordinary. It continues past a
-// failed entry to try every other one, returning the first error it met.
-func emptyDir(f *os.File, fd int, top bool) error {
-	entries, err := f.ReadDir(-1)
-	if err != nil {
-		return err
-	}
-	var firstErr error
-	for _, e := range entries {
-		if top && e.Name() == ownerFile {
-			continue
+		info, err := d.Info()
+		if err != nil {
+			return err
 		}
-		if err := removeTreeEntry(fd, e); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	return firstErr
-}
-
-// removeTreeEntry removes one directory entry held open as parentFd, through
-// openat/unlinkat on that descriptor alone: a real subdirectory is opened,
-// given the owner's write bit and emptied before its own entry is removed;
-// anything else, a symlink included, is unlinked directly without ever being
-// followed.
-func removeTreeEntry(parentFd int, e fs.DirEntry) error {
-	if !e.IsDir() {
-		return unix.Unlinkat(parentFd, e.Name(), 0)
-	}
-	childFd, err := unix.Openat(parentFd, e.Name(), unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		return os.Chmod(p, info.Mode().Perm()|0o200)
+	})
 	if err != nil {
 		return err
 	}
-	f := os.NewFile(uintptr(childFd), e.Name())
-	defer func() { _ = f.Close() }()
-	if err := addOwnerWrite(childFd); err != nil {
-		return err
-	}
-	if err := emptyDir(f, childFd, false); err != nil {
-		return err
-	}
-	return unix.Unlinkat(parentFd, e.Name(), unix.AT_REMOVEDIR)
-}
-
-// addOwnerWrite adds the owner's write bit to the directory open as fd,
-// keeping every other bit: a directory GC cannot fully empty, and so
-// keeps, differs from before only by that one bit.
-func addOwnerWrite(fd int) error {
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
-		return err
-	}
-	return unix.Fchmod(fd, uint32(st.Mode&0o7777)|0o200)
-}
-
-// readOwner returns the run the directory open as fd's .faro-owner names,
-// empty when it holds none or that entry is itself a link: GC never follows
-// one, so a marker it cannot read as a plain file is the same as no
-// marker at all, and the directory it might have named is left alone.
-// O_NONBLOCK keeps a marker an agent replaced with a named pipe, not just a
-// link to one, from ever blocking this open on a writer that never comes.
-func readOwner(fd int) (string, error) {
-	ownerFd, err := unix.Openat(fd, ownerFile, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ELOOP) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	f := os.NewFile(uintptr(ownerFd), ownerFile)
-	defer func() { _ = f.Close() }()
-	var st unix.Stat_t
-	if err := unix.Fstat(ownerFd, &st); err != nil {
-		return "", err
-	}
-	if st.Mode&unix.S_IFMT != unix.S_IFREG {
-		return "", nil
-	}
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(data)), nil
+	return os.RemoveAll(path)
 }

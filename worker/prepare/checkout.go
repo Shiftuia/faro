@@ -43,9 +43,12 @@ const registrationOwnerFile = "faro-owner"
 var ErrRepoContract = errors.New("worker/prepare: invalid repo contract")
 
 // tempRecord keeps, for every later reader of the run directory, where under the
-// job's temp root Prepare put the run's temp directory: origin main may move.
+// job's temp root Prepare put the run's temp directory (origin main may move),
+// and, once TempDir has made it, its own path: a fresh MkdirTemp name cannot be
+// derived again.
 type tempRecord struct {
 	Root contract.RelPath `json:"root"`
+	Dir  string           `json:"dir,omitempty"`
 }
 
 // checkoutRecord keeps, by repo id, the name of the registration Prepare made in
@@ -102,8 +105,8 @@ func (c *checkout) run(ctx context.Context, job contract.Job, pins Pins) error {
 				return errors.New("worker/prepare: repo id " + name + " cannot name a directory")
 			}
 			target := filepath.Join(workspace, name)
-			if err := OwnDirs(workspace, target); err != nil {
-				return err
+			if err := os.MkdirAll(target, 0o700); err != nil {
+				return fmt.Errorf("worker/prepare: directory: %w", err)
 			}
 			if err := c.attach(ctx, repo, pins, target, run, string(job.Paths.RunDir)); err != nil {
 				return err

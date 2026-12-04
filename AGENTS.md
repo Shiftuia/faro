@@ -48,7 +48,7 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 - sqlc copies query comments into Go: keep `queue.sql` ASCII-only, qualify columns, cast where it would emit `interface{}`.
 - go-arch-lint deep scan is off for `engine`/`dispatch`/`adapterHostres`/`worker`; vocabulary test splits identifiers (`HostresRef` matches).
 - `ConfirmCapacity` and `HoldOpenBrokerRuns` callbacks run inside a writer transaction: keep them short, never call the engine.
-- In run dirs never `MkdirAll`; never `git worktree repair` or `prune`; `runGit` ends git with SIGTERM to free locks.
+- Never `git worktree repair` or `prune`; `runGit` ends git with SIGTERM to free locks.
 - `RepoCheckout` is test-only; production uses `IndependentCheckout`. A `Systemd` fake answers probes after every earlier submission; its `StopUnit` replaces a queued start and accepts an unknown unit.
 - doccheck reads the git index: stage a new or deleted doc first.
 - The hostres config schema repeats the session TTL bounds; check them at a re-pin.

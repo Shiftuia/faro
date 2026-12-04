@@ -41,9 +41,6 @@ Phase exit met 2026-12-03: research delivered for hostres, video-studio (`352a8c
 - **K-170** (low): an rw-main run ignores the repo contract's `temp_root` (`ChooseTempRoot` returns early).
 - **K-171** (low): the rw prompt's Repositories line labels a checkout taken from a `base_branch` or an earlier output as on the main branch.
 - **K-172** (low): a daemon killed between committing a run's failed or stopped end and `deleteOutRefs` removing its out ref leaves the ref until the task closes and GC's own sweep prunes it.
-- **K-164** (low): with `run_root` behind a symlink GC reports `unavailable` and counts one failure per expired run, not per log.
-- **K-165** (low): GC opens every ancestor of a Faro root for reading, so a search-only ancestor makes it fail `EACCES`.
-- **K-166** (low): a `<run dir>/tmp` that Prepare placed outside `temp_root` (full temp fs) is never collected or counted.
 - **K-167** (low, docs): a changed config plus an occupied HTTP port commits `config.applied` before the bind fails; the `serve` comment overpromises.
 - **K-162** (low): a daemon stopped between unlinking a workspace's `.faro-owner` and its directory leaves it unmarked; GC then skips it.
 - **K-163** (low): `removals_failed` counts raw logs singly, a tree once (its first error logged); unrecorded invocations' logs stay until run dirs are trimmed.

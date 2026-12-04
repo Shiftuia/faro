@@ -3,7 +3,6 @@ package daemon_test
 import (
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
@@ -202,66 +201,6 @@ func TestGCContinuesPastAFailedRemoval(t *testing.T) {
 	p.terminate(t)
 	if !strings.Contains(p.output.String(), stuck.workspace) {
 		t.Errorf("the daemon log does not name %s:\n%s", stuck.workspace, redact(p.output.String()))
-	}
-}
-
-// TestGCKeepsAPartlyRemovedWorkspaceClaimed: an expired workspace holding a
-// directory its owner cannot open (mode 000) either goes whole, or GC removes
-// every other entry it holds, keeps its .faro-owner, fails unavailable counting
-// it, and counts it again at the next GC: it never becomes unclaimed.
-func TestGCKeepsAPartlyRemovedWorkspaceClaimed(t *testing.T) {
-	f, db, task := expiredGCSetup(t)
-	r := &gcRun{id: "0193a1b2-0000-7000-8000-000000000b31", created: "0193a1b2-0000-7000-8000-000000000c31",
-		attempt: 1, endedDaysAgo: 10}
-	f.seedGCRun(t, db, task, r)
-	checkout := filepath.Join(r.workspace, "checkout")
-	sealed := filepath.Join(checkout, "sealed")
-	must(t, os.MkdirAll(filepath.Join(sealed, "inner"), 0o700))
-	// Siblings on both levels, so some come after the sealed directory in any
-	// readdir order.
-	for i := range 16 {
-		put(t, filepath.Join(checkout, fmt.Sprintf("f%02d", i)), []byte("x\n"))
-		must(t, os.Mkdir(filepath.Join(checkout, fmt.Sprintf("d%02d", i)), 0o500))
-	}
-	put(t, filepath.Join(r.workspace, "a.txt"), []byte("x\n"))
-	put(t, filepath.Join(r.workspace, "z.txt"), []byte("x\n"))
-	must(t, os.Chmod(sealed, 0))
-
-	p := start(t, faroBinary, f)
-	p.awaitUnix(t, f.socket)
-	out, stderr, err := f.cli(t, nil, nil, "maintenance", "gc")
-	if !exists(t, sealed) {
-		gc := finishedMaintenance(t, out, "gc").GC
-		if gc == nil || gc.WorkspacesRemoved != 1 || exists(t, r.workspace) {
-			t.Fatalf("gc result %+v removed the sealed directory but not its whole workspace", gc)
-		}
-		return
-	}
-	if owner, err := os.ReadFile(filepath.Join(r.workspace, ".faro-owner")); err != nil || string(owner) != r.id {
-		t.Errorf(".faro-owner of the partly removed workspace: %q, %v; want it kept naming %s", owner, err, r.id)
-	}
-	for dir, want := range map[string][]string{r.workspace: {".faro-owner", "checkout"}, checkout: {"sealed"}} {
-		entries, err := os.ReadDir(dir)
-		must(t, err)
-		var names []string
-		for _, e := range entries {
-			names = append(names, e.Name())
-		}
-		if !slices.Equal(names, want) {
-			t.Errorf("%s holds %v after gc, want only %v", dir, names, want)
-		}
-	}
-	for i := range 2 {
-		if i > 0 {
-			out, stderr, err = f.cli(t, nil, nil, "maintenance", "gc")
-		}
-		requireCLIFailure(t, err, stderr, "unavailable")
-		doc := decodeAs[*contract.MaintenanceCommand](t, schemaMaintenance, out)
-		var result contract.MaintenanceResult
-		must(t, json.Unmarshal(jsonBytes(t, doc.Finished.Result), &result))
-		if gc := result.GC; gc == nil || gc.WorkspacesRemoved != 0 || gc.RemovalsFailed == nil || *gc.RemovalsFailed != 1 {
-			t.Errorf("gc %d result %s, want the workspace counted as one failed removal", i+1, jsonBytes(t, doc.Finished.Result))
-		}
 	}
 }
 

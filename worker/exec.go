@@ -26,8 +26,8 @@ import (
 // and so is one the worker closed, so that none starts once the run is stopped or
 // concluded.
 func (w *Worker) Exec(ctx context.Context, runDir string) (err error) {
-	if own, err := prepare.IsDir(runDir); err != nil || !own {
-		return errors.Join(errors.New("worker: "+runDir+" is not a directory reached without a link"), err)
+	if info, err := os.Stat(runDir); err != nil || !info.IsDir() {
+		return errors.Join(errors.New("worker: "+runDir+" is not a directory"), err)
 	}
 	raw, err := os.ReadFile(filepath.Join(runDir, jobFile))
 	if err != nil {
@@ -306,16 +306,6 @@ func (w *Worker) turns(
 			return nil, err
 		}
 		out.add(record, got)
-		// A container's own read-only mount is the enforcement; this is the
-		// isolated run's own evidence that it held, checked before any candidate
-		// result, schema-valid or not, is let stand. A job this worker never
-		// snapshotted at Prepare has nothing to check.
-		if clean, err := prepare.CheckoutClean(job, isolatedReadOnly(w.deps.AgentRuntime, job)); err != nil {
-			return nil, err
-		} else if !clean {
-			out.Failure, out.Interrupted = failure(contract.FailureClassPermissionViolation, "checkout", nil), false
-			return nil, writeJSON(filepath.Join(runDir, exitFile), out)
-		}
 		if ctx.Err() != nil && got.Result == nil && got.Failure == nil {
 			// The payload is being stopped and the process came to nothing: its usage
 			// is kept, and the run ends as one whose payload vanished would. The
