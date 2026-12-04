@@ -219,8 +219,10 @@ func checkConfiguredImages(ctx context.Context, cfg contract.Config) error {
 // there is admitted here with nothing else to keep in step (ADR 0030).
 func checkStageNeeds(cfg contract.Config, types []config.WorkType, deliverers map[contract.Key]worker.Deliverer) error {
 	configuredRepos := make(map[contract.Key]bool, len(cfg.Repos))
+	reposByID := make(map[contract.Key]contract.ConfigReposElem, len(cfg.Repos))
 	for _, r := range cfg.Repos {
 		configuredRepos[r.ID] = true
+		reposByID[r.ID] = r
 	}
 	for _, t := range types {
 		if t.Decl.Status == contract.WorkTypeStatusPreview {
@@ -272,9 +274,41 @@ func checkStageNeeds(cfg contract.Config, types []config.WorkType, deliverers ma
 			if err := deliverer.CheckStage(s.Deliver.Params, sources); err != nil {
 				return fmt.Errorf("faro: work type %q stage %q: %w", t.Ref.Name, s.ID, err)
 			}
+			if checker, ok := deliverer.(worker.RepoChecker); ok {
+				for _, repo := range leasableRepos(s.RepoLease, reposByID, cfg.Repos) {
+					if err := checker.CheckRepo(repo); err != nil {
+						return fmt.Errorf("faro: work type %q stage %q repo %q: %w", t.Ref.Name, s.ID, repo.ID, err)
+					}
+				}
+			}
 		}
 	}
 	return nil
+}
+
+// leasableRepos is the configured repo (or repos) an active deliver stage's repo_lease may hand a
+// job: the one named repo for a config lease, or every configured repo for a task_primary lease,
+// since any of them could be the task's primary.
+func leasableRepos(
+	lease *contract.StageRepoLease, byID map[contract.Key]contract.ConfigReposElem, all []contract.ConfigReposElem,
+) []contract.ConfigReposElem {
+	if lease == nil {
+		return nil
+	}
+	switch lease.From {
+	case contract.StageRepoLeaseFromConfig:
+		if lease.RepoID == nil {
+			return nil
+		}
+		if repo, ok := byID[*lease.RepoID]; ok {
+			return []contract.ConfigReposElem{repo}
+		}
+		return nil
+	case contract.StageRepoLeaseFromTaskPrimary:
+		return all
+	default:
+		return nil
+	}
 }
 
 // resolveOwnExecutable finds this process's own executable path (ADR 0031):

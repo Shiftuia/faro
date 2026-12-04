@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/adapters/gitleaks"
+	"github.com/Shiftuia/faro/adapters/localbranch"
 	"github.com/Shiftuia/faro/adapters/vault"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/harvest"
@@ -87,7 +88,10 @@ func buildDeliverers() (map[contract.Key]worker.Deliverer, error) {
 		GitTimeout:       time.Duration(gitS) * time.Second,
 		FetchTimeout:     time.Duration(gitFetchS) * time.Second,
 	}
-	return map[contract.Key]worker.Deliverer{"vault": vault.New(settings)}, nil
+	return map[contract.Key]worker.Deliverer{
+		"vault":        vault.New(settings),
+		"local-branch": localbranch.New(localbranch.Settings{GitTimeout: time.Duration(gitS) * time.Second}),
+	}, nil
 }
 
 // buildSecretScanner is the payload's own harvest.SecretScanner, over FARO_GITLEAKS (ADR 0031):
