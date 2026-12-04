@@ -67,7 +67,10 @@ func TestServeAdmitsTheShippedDevRepoLiteOnlyWithALocalClone(t *testing.T) {
 	if err := checkStageNeeds(configWith(checkout(t)), types, built); err != nil {
 		t.Fatalf("checkStageNeeds refused the shipped declarations with a local clone per repo: %v", err)
 	}
-	for name, live := range map[string]*contract.AbsPath{"no live path": nil, "a missing path": &missing, "a plain directory": &plain} {
+	if err := checkStageNeeds(configWith(nil), types, built); err != nil {
+		t.Fatalf("checkStageNeeds refused a repo with no live path, which is no dev target: %v", err)
+	}
+	for name, live := range map[string]*contract.AbsPath{"a missing path": &missing, "a plain directory": &plain} {
 		t.Run(name, func(t *testing.T) {
 			err := checkStageNeeds(configWith(live), types, built)
 			for _, word := range []string{"dev.repo-lite", "deliver", "doccheck"} {

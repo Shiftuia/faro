@@ -52,11 +52,11 @@ func (a *Adapter) CheckStage(params contract.StageDeliverParams, sources []contr
 	return nil
 }
 
-// CheckRepo refuses a repo this adapter could never deliver into: one with no live_path, a path
-// that does not exist, or a directory that is no git checkout.
+// CheckRepo refuses a repo whose live_path names no git checkout. A repo with no live_path is
+// not a dev target: startup accepts it, and a delivery into it fails as a protocol error.
 func (a *Adapter) CheckRepo(repo contract.ConfigReposElem) error {
 	if repo.LivePath == nil {
-		return fmt.Errorf("local-branch: repo %q has no live_path", repo.ID)
+		return nil
 	}
 	if _, err := os.Stat(filepath.Join(string(*repo.LivePath), ".git")); err != nil {
 		return fmt.Errorf("local-branch: repo %q live_path %q is not a git checkout: %w", repo.ID, *repo.LivePath, err)

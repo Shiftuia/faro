@@ -152,11 +152,13 @@ func TestCheckStageAndRepoNeeds(t *testing.T) {
 		}
 		return r
 	}
-	if err := a.CheckRepo(repo(&h.live)); err != nil {
-		t.Fatalf("CheckRepo refused a local clone: %v", err)
+	for name, live := range map[string]*string{"local clone": &h.live, "no live path": nil} {
+		if err := a.CheckRepo(repo(live)); err != nil {
+			t.Fatalf("CheckRepo refused %s: %v", name, err)
+		}
 	}
 	missing, plain := filepath.Join(t.TempDir(), "missing"), t.TempDir()
-	for name, live := range map[string]*string{"no live path": nil, "missing path": &missing, "plain directory": &plain} {
+	for name, live := range map[string]*string{"missing path": &missing, "plain directory": &plain} {
 		if err := a.CheckRepo(repo(live)); err == nil || !strings.Contains(err.Error(), "doccheck") {
 			t.Errorf("%s: CheckRepo = %v, want a refusal naming the repo", name, err)
 		}

@@ -26,9 +26,9 @@ A delivered local branch SHALL carry ref `faro/<seq>-<tail>` and commit C, so th
 - **THEN** the first detail's `sensitive` lists both paths in trailer order; the second's is empty
 
 ### Requirement: Repo needs at startup
-A Deliverer MAY refuse a repo through the port's `CheckRepo`. Before it opens its database, `faro serve` SHALL ask it about every configured repo an active deliver stage can lease: a `config` lease's repo, or every configured repo for a `task_primary` lease. Serve SHALL refuse to start naming the work type, the stage and the repo. `local-branch` SHALL refuse a null `live_path` and a path that is not an existing git checkout.
+A Deliverer MAY refuse a repo through the port's `CheckRepo`. Before it opens its database, `faro serve` SHALL ask it about every configured repo an active deliver stage can lease: a `config` lease's repo, or every configured repo for a `task_primary` lease. Serve SHALL refuse to start naming the work type, the stage and the repo. `local-branch` SHALL admit a repo with a null `live_path` (not a dev target; a delivery into it fails as `protocol_error`) and SHALL refuse a `live_path` that is not an existing git checkout.
 
 #### Scenario: A local clone per repo (localbranch: TestCheckStageAndRepoNeeds; faro: TestServeAdmitsTheShippedDevRepoLiteOnlyWithALocalClone; daemon: TestServeAppliesTheShippedDevRepoLiteOverItsReleasedVersion)
-- **WHEN** the shipped `dev.repo-lite` meets config whose every repo has a git checkout as `live_path`; one repo has none; one names a missing path or a plain directory
-- **THEN** startup admits the first; each other refuses naming `dev.repo-lite`, `deliver` and the repo
+- **WHEN** the shipped `dev.repo-lite` meets config whose repos have a git checkout or no `live_path`; one repo names a missing path or a plain directory
+- **THEN** startup admits the first; the other refuses naming `dev.repo-lite`, `deliver` and the repo
 

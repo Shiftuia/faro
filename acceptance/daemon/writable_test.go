@@ -98,12 +98,12 @@ func TestServeAppliesTheShippedDevRepoLiteOverItsReleasedVersion(t *testing.T) {
 	f.bindDevRepoLite(t)
 	notes := f.cfg["repos"].([]any)[1].(document)
 	live := notes["live_path"]
-	delete(notes, "live_path")
+	notes["live_path"] = t.TempDir()
 	f.writeConfig(t)
 	refusal := start(t, faroBinary, f).refuse(t, exitDeadline)
 	for _, word := range []string{"dev.repo-lite", "deliver", notes["id"].(string)} {
 		if !strings.Contains(refusal, word) {
-			t.Fatalf("startup without a live path for %s refused with %q, want it naming %s", notes["id"], refusal, word)
+			t.Fatalf("startup with a live path that is no checkout for %s refused with %q, want it naming %s", notes["id"], refusal, word)
 		}
 	}
 
