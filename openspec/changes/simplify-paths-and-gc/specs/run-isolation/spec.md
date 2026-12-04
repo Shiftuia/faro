@@ -36,10 +36,6 @@ Read-only stages SHALL mount their checkouts read-only, the only guard, and live
 ### Requirement: Retention and GC from the records (FR-83, NFR-22)
 Events, runs, invocations and manifests SHALL be kept. From its records GC SHALL remove raw CLI logs of runs ended over `cli_log_retention_days` (≥ 30) ago, and each workspace and temp dir of a run ended over `workspace_retention_days` ago lexically under its resolved root whose `.faro-owner` names the run, read-only ones included; a failed removal SHALL NOT stop the others, and GC then fails `unavailable` with its counts.
 
-#### Scenario: Startup sweeps (step10: TestStartupSweepsOnlyInspectedOwnedContainers, TestStartupRefusesUnverifiedContainerOwnership)
-- **WHEN** startup finds containers it cannot prove its own
-- **THEN** it removes none of them
-
 #### Scenario: GC (daemon: TestGCFromTheCLI)
 - **WHEN** runs ended inside and past each retention; another run's temp dir
 - **THEN** only expired logs and owned dirs go

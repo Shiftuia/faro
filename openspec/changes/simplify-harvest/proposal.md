@@ -81,3 +81,5 @@ Must not:
 - Archive this change.
 
 Done when plain `make check` is green three runs in a row. Commit in logical pieces and push.
+
+**Edited before archive (2026-12-04):** `simplify-containers` re-adds *One rootless container per agent run* with the mount allowlist below, so this change no longer modifies it.

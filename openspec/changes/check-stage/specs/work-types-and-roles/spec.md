@@ -1,12 +1,5 @@
 ## ADDED Requirements
 
-### Requirement: Stage network
-A stage SHALL declare its container's network as `network`, `none` when omitted or `open`, and only an execute or check stage SHALL declare `open`; core SHALL copy it into the stage's start jobs, and a declaration omitting it SHALL keep its bundle digest.
-
-#### Scenario: Declared network (declaration: TestStageNetworkIsDeclaredAndDefaultsToNone)
-- **WHEN** the shipped declarations load; a deliver stage declares `open`; a stage declares `web`
-- **THEN** research's stages and `dev.repo-lite`'s `deliver` take `none`, its `implement` and `check` `open`; each other load fails naming the stage or `network`
-
 ### Requirement: The check stage
 A `check` stage SHALL take no agent, route or slot and run its repo contract's `[dev.check]` `argv` once on a fresh clone of the output commit its `input_from`, only `rw-main` execute stages, recorded, storing `faro/result.check.v1`: `passed` exactly when the command exits 0 within `timeout_s`, else `failed`, a verdict its edges route. A check that never ran SHALL end with a failure class and no result: `toolchain_missing`, `spawn_error` or `protocol_error`.
 
@@ -97,7 +90,7 @@ A declaration SHALL be `active` (the default) naming no gap, or `preview` naming
 - **THEN** config loads; the last fails naming the stage
 
 ### Requirement: The dev.repo-lite preview
-`dev.repo-lite` v4 SHALL ship as a preview (gap `local-branch-delivery`) for one repo: `implement` (role `dev`, `rw` on `rw-main`, input from itself, `faro/result.dev.v1`), then `check` (input from `implement`), both on image key `repo-toolchain` with network `open`, then `deliver` (target `local-branch`, leasing the primary repo, input from `check`), ending `checked`.
+`dev.repo-lite` v4 SHALL ship as a preview (gap `local-branch-delivery`) for one repo: `implement` (role `dev`, `rw` on `rw-main`, input from itself, `faro/result.dev.v1`), then `check` (input from `implement`), both on image key `repo-toolchain`, then `deliver` (target `local-branch`, leasing the primary repo, input from `check`), ending `checked`.
 
 #### Scenario: Development graph (declaration: TestDevRepoLiteShipsAsPreview)
 - **WHEN** the shipped declarations load
