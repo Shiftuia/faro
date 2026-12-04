@@ -212,10 +212,10 @@ func checkConfiguredImages(ctx context.Context, cfg contract.Config) error {
 // checkStageNeeds refuses at startup, before this process opens its database or any listener
 // (INV-3), a stage whose declared needs this build cannot carry: a deliver stage naming no key of
 // deliverers, or whose Deliverer refuses its params or the result schemas of the stages its
-// input_from lists; an agent stage's workspace kind refusing its params; and, on any stage kind, a
-// from-config repo_lease naming a repo the config does not hold. deliverers is the one registry
-// buildDeliverers returns, so an adapter added there is admitted here with nothing else to keep in
-// step (ADR 0030).
+// input_from lists; an agent stage's workspace kind refusing its params; a check stage's
+// non-empty params; and, on any stage kind, a from-config repo_lease naming a repo the config
+// does not hold. deliverers is the one registry buildDeliverers returns, so an adapter added
+// there is admitted here with nothing else to keep in step (ADR 0030).
 func checkStageNeeds(cfg contract.Config, types []config.WorkType, deliverers map[contract.Key]worker.Deliverer) error {
 	configuredRepos := make(map[contract.Key]bool, len(cfg.Repos))
 	for _, r := range cfg.Repos {
@@ -244,6 +244,9 @@ func checkStageNeeds(cfg contract.Config, types []config.WorkType, deliverers ma
 						return fmt.Errorf("faro: work type %q stage %q: %w", t.Ref.Name, s.ID, err)
 					}
 				}
+			}
+			if s.Check != nil && len(s.Check.Params) > 0 {
+				return fmt.Errorf("faro: work type %q stage %q: check takes no params", t.Ref.Name, s.ID)
 			}
 			if s.Deliver == nil {
 				continue

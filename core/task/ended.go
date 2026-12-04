@@ -3,6 +3,8 @@ package task
 import (
 	"errors"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -189,7 +191,9 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 			return false
 		}
 	case contract.StageKindCheck:
-		return false
+		if stageDef.Check == nil || res.Schema != contract.OutputContractFaroResultCheckV1 {
+			return false
+		}
 	default:
 		return false
 	}
@@ -225,7 +229,9 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 		}
 		return true
 	case contract.StageKindCheck:
-		return false
+		// The body is faro's own, built by the worker, never an agent's or a Deliverer's: no
+		// decision edge is possible, and the edge/status check above already covers it.
+		return true
 	default:
 		return false
 	}
@@ -381,9 +387,63 @@ func followSuccessEdge(
 		return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}, nil
 	}
 	if to.Gate != nil {
-		return openGateFromResult(s, in, inTS, ended.ID, *to.Gate, res, env, ids, closeRun)
+		return openGateFromResult(s, in, inTS, ended.ID, ended.Stage, *to.Gate, res, env, ids, closeRun)
 	}
 	return Output{}, errors.New("task: edge has no target")
+}
+
+// questionMaxRunes is gate.v1's question bound (gates-and-owner-controls: "A failed check").
+const questionMaxRunes = 4000
+
+// checkFailureQuestion names stage and its check's own exit, then as many of tail's trailing
+// lines as fit the question's bound.
+func checkFailureQuestion(stage contract.Key, body contract.EventPayloadStageRunEndedResultBody, tail string) string {
+	head := string(stage) + " failed its check (" + checkExitDescription(body) + "):\n\n"
+	return head + trailingLines(tail, questionMaxRunes-utf8.RuneCountInString(head))
+}
+
+// checkExitDescription reads a stored check result's own exit facts: a timeout, else a signal's
+// name, else the command's exit code.
+func checkExitDescription(body contract.EventPayloadStageRunEndedResultBody) string {
+	if timedOut, _ := body["timed_out"].(bool); timedOut {
+		return "timeout"
+	}
+	if sig, ok := body["signal"].(string); ok && sig != "" {
+		return "signal " + sig
+	}
+	if code, ok := body["exit_code"].(float64); ok {
+		return "exit " + strconv.Itoa(int(code))
+	}
+	return "no exit code"
+}
+
+// trailingLines is text's own trailing lines that together fit maxRunes, whole wherever they can
+// be, cut to a rune boundary from its very end when even the last line alone does not fit.
+func trailingLines(text string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	lines := strings.Split(text, "\n")
+	kept, used := 0, 0
+	for i := len(lines) - 1; i >= 0; i-- {
+		add := utf8.RuneCountInString(lines[i])
+		if kept > 0 {
+			add++ // the newline joining it to what is already kept
+		}
+		if used+add > maxRunes {
+			break
+		}
+		used += add
+		kept++
+	}
+	if kept == 0 {
+		runes := []rune(lines[len(lines)-1])
+		if len(runes) > maxRunes {
+			runes = runes[len(runes)-maxRunes:]
+		}
+		return string(runes)
+	}
+	return strings.Join(lines[len(lines)-kept:], "\n")
 }
 
 func deliveryRefFromResult(res contract.EventPayloadStageRunEndedResult) (*string, error) {
@@ -407,6 +467,7 @@ func openGateFromResult(
 	in Input,
 	inTS time.Time,
 	runID contract.UUID,
+	stage contract.Key,
 	kind contract.GateKind,
 	res contract.EventPayloadStageRunEndedResult,
 	env Env,
@@ -417,18 +478,31 @@ func openGateFromResult(
 	case contract.GateKindDecision:
 		return openDecisionGate(s, in, inTS, runID, res.Body, env, ids, closeRun)
 	case contract.GateKindFailure:
-		rejStr, _ := res.Body["rejection"].(string)
-		rej := contract.Key(rejStr)
-		if !validKey(rejStr) {
-			return Output{}, errors.New("task: invalid delivery rejection " + rejStr)
+		switch res.Schema {
+		case contract.OutputContractFaroDeliveryV2:
+			rejStr, _ := res.Body["rejection"].(string)
+			rej := contract.Key(rejStr)
+			if !validKey(rejStr) {
+				return Output{}, errors.New("task: invalid delivery rejection " + rejStr)
+			}
+			ctx := contract.Context{
+				Source:            contract.ContextSourceDeliver,
+				DeliveryRejection: &rej,
+				StageRunID:        ptr(runID),
+			}
+			question := "deliver rejected: " + string(rej)
+			return openFailureGate(s, in, inTS, runID, question, ctx, env, ids, closeRun)
+		case contract.OutputContractFaroResultCheckV1:
+			tail, _ := res.Body["log_tail"].(string)
+			ctx := contract.Context{
+				Source:     contract.ContextSourceCheck,
+				LogTail:    &tail,
+				StageRunID: ptr(runID),
+			}
+			return openFailureGate(s, in, inTS, runID, checkFailureQuestion(stage, res.Body, tail), ctx, env, ids, closeRun)
+		default:
+			return Output{}, errors.New("task: gate kind failure names an unsupported result schema " + string(res.Schema))
 		}
-		ctx := contract.Context{
-			Source:            contract.ContextSourceDeliver,
-			DeliveryRejection: &rej,
-			StageRunID:        ptr(runID),
-		}
-		question := "deliver rejected: " + string(rej)
-		return openFailureGate(s, in, inTS, runID, question, ctx, env, ids, closeRun)
 	default:
 		return Output{}, errors.New("task: unknown gate kind " + string(kind))
 	}
@@ -764,10 +838,8 @@ func sessionLossAction(kind contract.StageKind, n, resumeAttempts int) (doRetry,
 			return true, false, nil
 		}
 		return false, false, nil
-	case contract.StageKindDeliver:
+	case contract.StageKindDeliver, contract.StageKindCheck:
 		return n == 1, false, nil
-	case contract.StageKindCheck:
-		return false, false, errors.New("task: stage kind check is not yet built")
 	default:
 		return false, false, errors.New("task: unknown stage kind " + string(kind))
 	}
