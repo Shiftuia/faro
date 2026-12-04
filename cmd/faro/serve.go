@@ -258,8 +258,14 @@ func checkStageNeeds(cfg contract.Config, types []config.WorkType, deliverers ma
 			}
 			sources := make([]contract.OutputContract, 0, len(s.InputFrom))
 			for _, from := range s.InputFrom {
-				if src, ok := byID[from]; ok && src.Agent != nil {
+				src, ok := byID[from]
+				switch {
+				case !ok:
+					continue
+				case src.Agent != nil:
 					sources = append(sources, src.Agent.ResultSchema)
+				case src.Check != nil:
+					sources = append(sources, contract.OutputContractFaroResultCheckV1)
 				}
 			}
 			if err := deliverer.CheckStage(s.Deliver.Params, sources); err != nil {
