@@ -2,22 +2,18 @@
 #
 # Pinned by digest, never a floating tag: the Ansible change that provisions
 # H5 resolves and refreshes this digest when it rebuilds the image. tini is
-# PID 1 so every podman exec turn is reaped correctly; the entrypoint script
-# it supervises keeps the loopback-to-socket model proxy bridge (127.0.0.1:8080)
-# running for the whole life of the container, across every turn.
+# PID 1 so every podman exec turn is reaped correctly; it supervises an idle
+# command, since the container runs only through podman exec.
 FROM docker.io/library/debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS agent
 
 ARG CLAUDE_CODE_VERSION=2.1.332
 ARG TINI_VERSION=0.19.0
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl gnupg nodejs npm tini socat \
+    && apt-get install -y --no-install-recommends ca-certificates curl gnupg nodejs npm tini \
     && npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
     && apt-get purge -y curl gnupg \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-COPY entrypoint.sh /usr/local/bin/faro-agent-entrypoint
-RUN chmod 0755 /usr/local/bin/faro-agent-entrypoint
-
-ENTRYPOINT ["/usr/bin/tini", "-s", "--", "/usr/local/bin/faro-agent-entrypoint"]
+ENTRYPOINT ["/usr/bin/tini", "-s", "--", "sleep", "infinity"]
