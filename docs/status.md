@@ -35,10 +35,6 @@ Phase exit met 2026-12-03: research delivered for hostres, video-studio (`352a8c
 - Keep: single-writer pure core, the 3-method broker port behind a Journal, the opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL enum marker test, fail-closed lookups.
 
 ## Known defects
-- **K-183** (low): an unreadable file whose name holds a credential reaches the worker log through the open error, before the scanner runs (rest of K-176).
-- **K-184** (low): a tracked directory replaced by an ignored symlink to an ignored copy can hide a changed protected child from the ancestor check (rest of K-174).
-- **K-180** (low): a directory replaced by one file counts its children twice against `max_changed_files`; one git process per file runs before the count limit.
-- **K-181** (low): scan copies left by a kill mid-scan or a failed removal outlive retention; GC never sweeps them.
 - **K-182** (low): a refusal path over 512 characters breaks the end report's contract; collection records `protocol_error`.
 - **K-168** (low): `pinRwMain` leaves its private refs on a failed Prepare (a missing `base_branch`) until the next startup sweep; a successful rw Prepare drops an unsuffixed pin it never made; with no `base_branch` it fetches main twice, so an owner push between the fetches can split pin and checkout.
 - **K-169** (low): a writable checkout's `.faro-owner` marker sits inside the rw mount; an agent cleaning untracked files deletes it and GC skips the expired clone.

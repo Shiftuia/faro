@@ -1090,13 +1090,12 @@ type DevSpec struct {
 	// the repo contract's toolchain key through it, as the worker reads no config.
 	Images DevSpecImages `json:"images"`
 
-	// Empty in the start job. Published: Faro's floor, then the contract's
-	// protected_paths, as written.
+	// Empty in the start job. Published: the main branch contract's protected_paths
+	// alone, as written; the harvest refuses a change to them.
 	Protected []RelPath `json:"protected"`
 
-	// Empty in the start job. Published: every path of the checkout a protected entry
-	// matches, outermost only, no link and not the checkout's own .git; the container
-	// mounts each read-only.
+	// Always empty: the container mounts the whole checkout writable, with no
+	// read-only path beneath it.
 	ReadOnly []RelPath `json:"read_only"`
 
 	// null in the start job. Published: the contract's scratch_mib, the size of the
