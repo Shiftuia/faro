@@ -119,9 +119,10 @@ func (r *Runtime) execCheckCommand(ctx context.Context, name string, job contrac
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
 		exitCode, signal := checkExit(exitErr)
-		// podman exec itself, not the contained command, exits 126 (found but not
-		// executable) or 127 (not found): that is a launch failure, never a verdict.
-		if signal == nil && exitCode != nil && (*exitCode == 126 || *exitCode == 127) {
+		// podman exec itself, not the contained command, exits 125 (podman's own error),
+		// 126 (found but not executable) or 127 (not found): that is a launch failure,
+		// never a verdict.
+		if signal == nil && exitCode != nil && (*exitCode == 125 || *exitCode == 126 || *exitCode == 127) {
 			return worker.CommandResult{}, fmt.Errorf("adapters/podman: check exec: launch failed: exit %d", *exitCode)
 		}
 		return worker.CommandResult{ExitCode: exitCode, Signal: signal}, nil
@@ -130,12 +131,17 @@ func (r *Runtime) execCheckCommand(ctx context.Context, name string, job contrac
 }
 
 // checkExit is the exec client's own exit, as faro/result.check.v1 holds it: a signal's name, by
-// signal.String(), or else the process's own exit code, never both.
+// signal.String(), or else the process's own exit code, never both. An exit of 128+n is the shell
+// convention for a command that a signal n killed, so it is reported as that signal too.
 func checkExit(exitErr *exec.ExitError) (*int64, *string) {
 	if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {
 		name := status.Signal().String()
 		return nil, &name
 	}
 	code := int64(exitErr.ExitCode())
+	if code >= 129 {
+		name := syscall.Signal(code - 128).String()
+		return nil, &name
+	}
 	return &code, nil
 }

@@ -16,7 +16,9 @@ import (
 // is ever mounted (ADR 0029): the OAuth token value reaches the container
 // only through podman exec. The mount source and destination are the same
 // host path: the runner's own paths, read from the job, stay valid unchanged
-// inside the container.
+// inside the container. The entrypoint is Faro's own tini supervising an idle
+// command, like checkCreateArgs: the image's own ENTRYPOINT never decides
+// whether the container starts.
 func createArgs(name string, job contract.Job) []string {
 	workspace := string(job.Paths.Workspace)
 	cliDir := filepath.Join(string(job.Paths.RunDir), "cli")
@@ -32,6 +34,7 @@ func createArgs(name string, job contract.Job) []string {
 		"--read-only-tmpfs=false",
 		"--tmpfs", "/tmp:size=512m,mode=1777",
 		"--env", "TMPDIR=/tmp", "--env", "GOTMPDIR=/tmp",
+		"--entrypoint", checkEntrypoint,
 	}
 	workspaceMode := "ro"
 	if job.WorkspaceKind == contract.WorkspaceKindRwMain {
@@ -48,7 +51,7 @@ func createArgs(name string, job contract.Job) []string {
 		}
 	}
 	if job.Spec.Agent != nil {
-		return append(args, job.Spec.Agent.Image)
+		return append(append(args, job.Spec.Agent.Image), checkEntrypointArgs...)
 	}
 	return args
 }
