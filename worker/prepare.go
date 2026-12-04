@@ -30,8 +30,8 @@ func isPrepared(job contract.Job) (bool, error) {
 // is, so the prompt a run started with never changes.
 func (h *handling) prepare(ctx context.Context, job contract.Job) error {
 	runDir := string(job.Paths.RunDir)
-	if err := prepare.OwnDirs(filepath.Dir(runDir), runDir); err != nil {
-		return err
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
+		return fmt.Errorf("worker: run directory: %w", err)
 	}
 	if err := os.Chmod(runDir, 0o700); err != nil {
 		return fmt.Errorf("worker: run directory: %w", err)
@@ -64,11 +64,6 @@ func (h *handling) prepare(ctx context.Context, job contract.Job) error {
 	}
 	prompt, err := adapter.Prompt(ctx, job, h.w.deps.Instructions, pins)
 	if err != nil {
-		return err
-	}
-	// The baseline is taken once the workspace is completely filled and the
-	// pinned role and stage instructions are resolved.
-	if err := prepare.SnapshotWorkspace(job, isolatedReadOnly(h.w.deps.AgentRuntime, job)); err != nil {
 		return err
 	}
 	if prompt != nil {

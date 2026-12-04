@@ -16,31 +16,9 @@ import (
 // harvest and Prepare agree on the one file enumeration and staging both leave out.
 const ownerFile = harvest.OwnerFile
 
-// IsDir reports a directory that is really at path: neither a missing path, nor a
-// link to a directory, nor one reached through a link.
-func IsDir(path string) (bool, error) { return realDir(filepath.Clean(path), false) }
-
-// realDir walks a clean path from the root, since a link anywhere on the way puts
-// what is written under it somewhere else. A link directly under the root is the
-// exception: that is the operating system's own layout. With create it makes the
-// missing levels one at a time, so that nothing is made behind a link.
-func realDir(path string, create bool) (bool, error) {
-	parent := filepath.Dir(path)
-	if parent == path {
-		return true, nil
-	}
-	if own, err := realDir(parent, create); err != nil || !own {
-		return false, err
-	}
-	info, err := os.Lstat(path)
-	if create && errors.Is(err, fs.ErrNotExist) {
-		if err = os.Mkdir(path, 0o700); err == nil || errors.Is(err, fs.ErrExist) {
-			info, err = os.Lstat(path)
-		}
-	}
-	if err == nil && info.Mode()&fs.ModeSymlink != 0 && filepath.Dir(parent) == parent {
-		info, err = os.Stat(path)
-	}
+// isDir reports a directory at path, false for one missing.
+func isDir(path string) (bool, error) {
+	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
@@ -50,37 +28,10 @@ func realDir(path string, create bool) (bool, error) {
 	return info.IsDir(), nil
 }
 
-// areDirs reports that every one of paths is a directory.
-func areDirs(paths ...string) (bool, error) {
-	for _, path := range paths {
-		if own, err := IsDir(path); err != nil || !own {
-			return false, err
-		}
-	}
-	return true, nil
-}
-
-// OwnDirs makes the missing ones of dirs, outermost first, and refuses anything
-// else in their place or above them, a link above all: faro writes only into
-// directories that really are where a job names them.
-func OwnDirs(dirs ...string) error {
-	for _, dir := range dirs {
-		own, err := realDir(filepath.Clean(dir), true)
-		if err != nil {
-			return fmt.Errorf("worker/prepare: directory: %w", err)
-		}
-		if !own {
-			return errors.New("worker/prepare: " + dir + " is not a directory reached without a link")
-		}
-	}
-	return nil
-}
-
-// HasRunDir reports that the run directory and the one holding it are there as
-// directories. Nothing is read from or written into any other.
+// HasRunDir reports that the run directory is there as a directory. Nothing
+// is read from or written into any other.
 func HasRunDir(job contract.Job) (bool, error) {
-	runDir := string(job.Paths.RunDir)
-	return areDirs(filepath.Dir(runDir), runDir)
+	return isDir(string(job.Paths.RunDir))
 }
 
 // ClaimWorkspace makes the job's workspace and marks it as the run's before
@@ -88,8 +39,8 @@ func HasRunDir(job contract.Job) (bool, error) {
 // that another run owns, or that holds files nobody claimed, is refused.
 func ClaimWorkspace(job contract.Job) error {
 	workspace, run := string(job.Paths.Workspace), string(job.StageRunID)
-	if err := OwnDirs(filepath.Dir(workspace), workspace); err != nil {
-		return err
+	if err := os.MkdirAll(workspace, 0o700); err != nil {
+		return fmt.Errorf("worker/prepare: workspace: %w", err)
 	}
 	owner, err := readOwner(workspace)
 	switch {
@@ -116,7 +67,7 @@ func ClaimWorkspace(job contract.Job) error {
 // OwnsWorkspace checks that the workspace is still the run's own.
 func OwnsWorkspace(job contract.Job) error {
 	workspace, run := string(job.Paths.Workspace), string(job.StageRunID)
-	own, err := areDirs(filepath.Dir(workspace), workspace)
+	own, err := isDir(workspace)
 	if err != nil {
 		return err
 	}
