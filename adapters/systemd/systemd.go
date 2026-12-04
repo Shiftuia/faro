@@ -31,9 +31,8 @@ const (
 type Systemd struct {
 	// Env is merged into every unit's own Environment, under what the unit's
 	// own Launch.Env already names: settings the daemon holds and the unit's
-	// payload needs explicitly, its agent image and model proxy socket, and
-	// the daemon and deployment IDs. Never left to
-	// inheritance.
+	// payload needs explicitly, the git timeouts, its credential helper and
+	// the gitleaks path. Never left to inheritance.
 	Env map[string]string
 	// Timeout bounds every D-Bus call this port makes, under whatever
 	// deadline its caller's context already carries (timeouts.systemd_s).

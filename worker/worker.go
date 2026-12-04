@@ -249,9 +249,10 @@ type Turn interface {
 type AgentRuntime interface {
 	Run(ctx context.Context, invocation Invocation) (InvocationResult, error)
 	Close(ctx context.Context, job contract.Job) error
-	// Sweep lists every container this runtime labelled and asks owned whether
-	// each one's run is still alive: false removes it, an error aborts the sweep
-	// without removing anything an earlier iteration did not already remove.
+	// Sweep lists every container this runtime named for a run and asks owned
+	// whether each one's run is still alive: false removes it, an error aborts
+	// the sweep without removing anything an earlier iteration did not already
+	// remove.
 	Sweep(ctx context.Context, owned func(ctx context.Context, run contract.UUID) (bool, error)) error
 }
 

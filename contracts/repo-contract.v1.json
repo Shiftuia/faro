@@ -55,7 +55,7 @@
           "items": {"$ref": "common.v1.json#/$defs/rel_path"},
           "maxItems": 256,
           "uniqueItems": true,
-          "description": "Added to Faro's floor, never replacing it. An entry without / matches every path holding it as a component; an entry with / names the path from the repo root and everything below it, a trailing / allowed. Matched component by component after splitting on /. Every component is non-empty and neither . nor .. (semantic rule): any other spelling, a leading ./ or a doubled /, fails the contract."
+          "description": "The repo's own list, carried as is: Faro adds nothing to it. An entry without / matches every path holding it as a component; an entry with / names the path from the repo root and everything below it, a trailing / allowed. Matched component by component after splitting on /. Every component is non-empty and neither . nor .. (semantic rule): any other spelling, a leading ./ or a doubled /, fails the contract."
         },
         "scratch_mib": {"type": "integer", "minimum": 64, "maximum": 65536, "description": "Size of an rw run's /scratch tmpfs, charged to the run's memory: scratch_mib + 512 must stay below the stage capacity's mem_mib."},
         "check": {

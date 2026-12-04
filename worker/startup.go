@@ -74,7 +74,7 @@ func (w *Worker) repairManifest(ctx context.Context, id contract.UUID) error {
 	return w.writeManifest(ctx, job)
 }
 
-// containerOwned reports whether a labelled container's run is still alive:
+// containerOwned reports whether a named container's run is still alive:
 // false for one this daemon or an earlier generation left behind, which Sweep
 // then removes. A run no longer in the store is not alive; any other read
 // failure fails Startup closed rather than authorize removing a container

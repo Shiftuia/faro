@@ -60,7 +60,7 @@ func (refusingRunner) Turn(worker.Invocation) (worker.Turn, error) {
 
 // The container runtime frames whatever command, environment and secret the
 // invocation's runner plans: it names no CLI of its own and adds only the
-// container's temp dir and the model proxy bridge.
+// container's temp dir.
 func TestContainerRunsTheRunnersOwnCommand(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		f := preparedRun(t)

@@ -727,9 +727,8 @@ type ConfigGit struct {
 // stage needs this table. Core copies the limits and min_free_mib, with their
 // defaults, into each rw-main start job.
 type ConfigHarvest struct {
-	// The gitleaks executable that scans every changed file, link target, path and
-	// the commit message before anything is written to the clone; passed to the
-	// payload in its unit environment.
+	// The gitleaks executable that scans the harvest's built commit and its message;
+	// passed to the payload in its unit environment.
 	Gitleaks AbsPath `json:"gitleaks"`
 
 	// Most bytes of changed files and link targets together; 0 or absent is the
@@ -1130,12 +1129,12 @@ type DevSettings struct {
 	// Check corresponds to the JSON schema field "check".
 	Check DevSettingsCheck `json:"check"`
 
-	// Added to Faro's floor, never replacing it. An entry without / matches every
-	// path holding it as a component; an entry with / names the path from the repo
-	// root and everything below it, a trailing / allowed. Matched component by
-	// component after splitting on /. Every component is non-empty and neither . nor
-	// .. (semantic rule): any other spelling, a leading ./ or a doubled /, fails the
-	// contract.
+	// The repo's own list, carried as is: Faro adds nothing to it. An entry without /
+	// matches every path holding it as a component; an entry with / names the path
+	// from the repo root and everything below it, a trailing / allowed. Matched
+	// component by component after splitting on /. Every component is non-empty and
+	// neither . nor .. (semantic rule): any other spelling, a leading ./ or a doubled
+	// /, fails the contract.
 	ProtectedPaths []RelPath `json:"protected_paths"`
 
 	// Size of an rw run's /scratch tmpfs, charged to the run's memory: scratch_mib +

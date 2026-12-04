@@ -131,7 +131,7 @@
       "properties": {
         "gitleaks": {
           "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "The gitleaks executable that scans every changed file, link target, path and the commit message before anything is written to the clone; passed to the payload in its unit environment."
+          "description": "The gitleaks executable that scans the harvest's built commit and its message; passed to the payload in its unit environment."
         },
         "max_changed_files": {
           "type": "integer",
