@@ -76,7 +76,7 @@ Read-only stages SHALL mount their checkouts read-only, live checkouts SHALL sta
 - **THEN** `failed(permission_violation)` and a `failure` gate
 
 ### Requirement: Retention and GC (FR-83, NFR-22)
-Events, runs, invocations and manifests SHALL be kept; GC SHALL remove raw CLI logs of runs ended over `cli_log_retention_days` (≥ 30) ago, and dirs whose `.faro-owner` names a run ended over `workspace_retention_days` ago.
+Events, runs, invocations and manifests SHALL be kept; GC SHALL remove raw CLI logs of runs ended over `cli_log_retention_days` (≥ 30) ago, and dirs whose `.faro-owner` names a run ended over `workspace_retention_days` ago, read-only ones included, following no link and changing nothing outside them; a failed removal SHALL NOT stop the others, and GC then fails `unavailable` with its counts.
 
 #### Scenario: Startup sweeps (step10: TestStartupSweepsOnlyInspectedOwnedContainers, TestStartupRefusesUnverifiedContainerOwnership)
 - **WHEN** startup finds containers it cannot prove its own
@@ -85,6 +85,18 @@ Events, runs, invocations and manifests SHALL be kept; GC SHALL remove raw CLI l
 #### Scenario: GC (daemon: TestGCFromTheCLI)
 - **WHEN** runs ended inside and past each retention; another run's temp dir
 - **THEN** only expired logs and owned dirs go
+
+#### Scenario: Read-only trees (daemon: TestGCRemovesReadOnlyTreesWithoutFollowingLinks)
+- **WHEN** an expired workspace and temp dir hold `0555` directories and `0444` files, with links to a directory and a file outside them and to nothing
+- **THEN** both go; every link target keeps its content and mode
+
+#### Scenario: A failed removal (daemon: TestGCContinuesPastAFailedRemoval)
+- **WHEN** one expired workspace cannot be unlinked from its parent
+- **THEN** every other expired log and dir goes and the parent keeps its mode; the command fails `unavailable`, its result counting what went and one failed removal; the daemon log names the path
+
+#### Scenario: A partly removed workspace (daemon: TestGCKeepsAPartlyRemovedWorkspaceClaimed)
+- **WHEN** a workspace holds a dir its owner cannot open
+- **THEN** it goes whole, or all else goes and `.faro-owner` stays, each GC counting it
 
 ### Requirement: Faro-owned roots and private records (NFR-14, NFR-21)
 Faro SHALL delete only inside its own roots, never paths read from tool output, and never mount or write a host CLI account home; transcripts and raw CLI logs SHALL be `0600` in `0700` directories and never served by the API, UI or notifications.

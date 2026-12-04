@@ -1,0 +1,7 @@
+{
+  "schema": "faro/event.v1",
+  "valid": true,
+  "why": "a gc result an older build stored, before removals_failed existed, stays valid",
+  "base": "event.command-finished-gc.json",
+  "patch": {"payload": {"result": {"gc": {"removals_failed": null}}}}
+}

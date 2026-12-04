@@ -47,11 +47,14 @@ func (m *Maintenance) Run(ctx context.Context, payload contract.CommandPayloadRu
 		}
 		return contract.MaintenanceResult{Kind: contract.MaintenanceKindBackup, Backup: &result}, nil
 	case contract.MaintenanceKindGC:
+		// A failed gc still names what it removed before the path that stopped it:
+		// the caller may record this result alongside the error. A nil result means
+		// gc failed before it had anything to report.
 		result, err := m.gc(ctx)
-		if err != nil {
+		if result == nil {
 			return contract.MaintenanceResult{}, err
 		}
-		return contract.MaintenanceResult{Kind: contract.MaintenanceKindGC, GC: &result}, nil
+		return contract.MaintenanceResult{Kind: contract.MaintenanceKindGC, GC: result}, err
 	default:
 		return contract.MaintenanceResult{}, unavailable("unknown_kind")
 	}

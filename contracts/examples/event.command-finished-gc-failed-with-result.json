@@ -1,0 +1,8 @@
+{
+  "schema": "faro/event.v1",
+  "valid": true,
+  "why": "a gc that could not remove a path fails and still carries what it removed",
+  "base": "event.command-finished-gc.json",
+  "patch": {"payload": {"ok": false, "error": {"code": "unavailable", "retryable": false, "detail": "removal_failed"},
+    "result": {"gc": {"removals_failed": 1}}}}
+}

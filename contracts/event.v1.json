@@ -1496,9 +1496,6 @@
             },
             "else": {
               "properties": {
-                "result": {
-                  "type": "null"
-                },
                 "error": {
                   "type": "object"
                 }
@@ -1539,6 +1536,51 @@
               "properties": {
                 "result": {
                   "$ref": "#/$defs/notification_result"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "send_notification"
+                },
+                "ok": {
+                  "const": false
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "result": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "run_maintenance"
+                },
+                "ok": {
+                  "const": false
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "result": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "#/$defs/maintenance_result"
+                    }
+                  ]
                 }
               }
             }
@@ -1983,6 +2025,12 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9223372036854775807
+                },
+                "removals_failed": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9223372036854775807,
+                  "description": "A raw log, workspace or temp dir GC could not remove; counted, never retried within the run."
                 }
               }
             },

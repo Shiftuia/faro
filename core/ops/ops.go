@@ -268,8 +268,13 @@ func applyCommandFinished(
 	if p.Ok && (p.Result == nil || p.Error != nil) {
 		return reject(s, in, ids, contract.RejectReasonSchemaInvalid, "ok=true requires result and null error"), nil
 	}
-	if !p.Ok && (p.Result != nil || p.Error == nil) {
-		return reject(s, in, ids, contract.RejectReasonSchemaInvalid, "ok=false requires error and null result"), nil
+	if !p.Ok && p.Error == nil {
+		return reject(s, in, ids, contract.RejectReasonSchemaInvalid, "ok=false requires a non-null error"), nil
+	}
+	// A failed run_maintenance may still carry the result its Runner built before
+	// the path that stopped it; a failed send carries none.
+	if !p.Ok && p.Result != nil && p.Kind != contract.EventPayloadCommandFinishedKindRunMaintenance {
+		return reject(s, in, ids, contract.RejectReasonSchemaInvalid, "ok=false requires null result outside run_maintenance"), nil
 	}
 	switch p.Kind {
 	case contract.EventPayloadCommandFinishedKindSendNotification:

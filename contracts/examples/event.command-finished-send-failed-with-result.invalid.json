@@ -1,0 +1,8 @@
+{
+  "schema": "faro/event.v1",
+  "valid": false,
+  "why": "only a failed run_maintenance may carry a result",
+  "base": "event.command-finished-gc.json",
+  "patch": {"payload": {"kind": "send_notification", "ok": false,
+    "error": {"code": "unavailable", "retryable": true, "detail": null}}}
+}

@@ -145,11 +145,17 @@ func serve(ctx context.Context) error {
 	for _, t := range types {
 		bodies = append(bodies, engine.WorkTypeBody{Ref: t.Ref, JSON: t.JSON, Schemas: t.Schemas})
 	}
+	// The startup integrity check (INV-23) comes before any write; only then do
+	// the build's reference rows register, before the recovery runDaemon's own
+	// writer performs needs any of them.
+	if err := checkStartupIntegrity(ctx, db, cfg); err != nil {
+		return err
+	}
+	if err := registerVocabulary(ctx, db, cfg, contract.GitSHA(set.Commit), bodies); err != nil {
+		return err
+	}
 	started := time.Now()
 	open := func(ctx context.Context, writer *engine.Engine) (loop, error) {
-		if err := writer.ApplyConfig(ctx, revision(), bodies); err != nil {
-			return nil, err
-		}
 		handler := routes(
 			api.NewReadHandlerWith(reader, cfg, api.ReadDeps{Host: hostFacts(cfg, started)}),
 			api.NewWriteHandler(writer, cfg),

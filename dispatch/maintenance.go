@@ -121,9 +121,13 @@ func (s *Maintenance) runClaimed(
 	finished := contract.EventPayloadCommandFinished{
 		CommandID: contract.UUID(id), Kind: contract.EventPayloadCommandFinishedKindRunMaintenance,
 	}
+	// A Runner may return a partial result alongside its error: kept here so a
+	// failed gc's command.finished still names what it removed.
+	if result.Kind != "" {
+		finished.Result = result
+	}
 	if runErr == nil {
 		finished.Ok = true
-		finished.Result = result
 	} else {
 		finished.Error = maintenanceCommandErrorOf(runErr)
 	}

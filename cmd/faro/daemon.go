@@ -16,9 +16,35 @@ import (
 	"github.com/Shiftuia/faro/dispatch"
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/maintenance"
+	"github.com/Shiftuia/faro/store"
 	"github.com/Shiftuia/faro/worker"
 	"github.com/Shiftuia/faro/worker/prepare"
 )
+
+// checkStartupIntegrity runs the same read-only check Engine.Startup opens
+// with (INV-23), so a refusal comes before registerVocabulary (called next,
+// by the caller) writes anything: an incompatible task or a mismatched
+// fingerprint must leave the database and the socket exactly as they were.
+func checkStartupIntegrity(ctx context.Context, db *sql.DB, cfg contract.Config) error {
+	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
+		return store.CheckStartup(ctx, tx, cfg)
+	})
+	if err != nil {
+		return fmt.Errorf("engine: startup: %w", err)
+	}
+	return nil
+}
+
+// registerVocabulary runs ApplyConfig over a writer of its own, before
+// runDaemon builds the real one: the build's reference rows then register in
+// the config.applied transaction before Engine.Startup's own recovery ever
+// runs, without runDaemon or Engine.Startup needing to know about work-type
+// bodies.
+func registerVocabulary(
+	ctx context.Context, db *sql.DB, cfg contract.Config, skillsCommit contract.GitSHA, bodies []engine.WorkTypeBody,
+) error {
+	return engine.New(db, cfg, skillsCommit, time.Now, nil).ApplyConfig(ctx, revision(), bodies)
+}
 
 // buildNotifier composes the configured Notifier adapter, refusing an
 // unreadable or invalid webhook file before anything starts (INV-3); nil with
@@ -91,7 +117,10 @@ func runDaemon(
 		return errors.New("faro: unknown broker " + string(cfg.Broker))
 	}
 	// Recovery comes before anything is scheduled, dispatched or served, and the
-	// worker's own read of ended runs before a listener is bound.
+	// worker's own read of ended runs before a listener is bound. The caller
+	// already checked startup integrity and registered the build's reference
+	// rows over a writer of its own, before this one existed, so recovery here
+	// finds every value it needs.
 	if err := writer.Startup(ctx); err != nil {
 		return err
 	}
@@ -149,6 +178,8 @@ func runAPI(
 		return err
 	}
 	writer := engine.New(db, cfg, skillsCommit, now, nil)
+	// The caller already checked startup integrity and registered the build's
+	// reference rows over a writer of its own; see runDaemon.
 	if err := writer.Startup(ctx); err != nil {
 		return err
 	}

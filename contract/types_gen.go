@@ -2337,6 +2337,10 @@ type MaintenanceResultGC struct {
 	// CLILogsRemoved corresponds to the JSON schema field "cli_logs_removed".
 	CLILogsRemoved int `json:"cli_logs_removed"`
 
+	// A raw log, workspace or temp dir GC could not remove; counted, never retried
+	// within the run.
+	RemovalsFailed *int `json:"removals_failed,omitzero"`
+
 	// RunDirsTrimmed corresponds to the JSON schema field "run_dirs_trimmed".
 	RunDirsTrimmed int `json:"run_dirs_trimmed"`
 

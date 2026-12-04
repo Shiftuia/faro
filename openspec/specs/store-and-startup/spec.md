@@ -65,7 +65,7 @@ Startup SHALL apply the build's pending migrations (`db/migrations/NNNN_<name>.s
 - **AND** residual: a foreign file left mid-write (a hot journal or an uncheckpointed WAL) may be recovered by the check's read, now that no private copy is taken (single-user threat model)
 
 ### Requirement: Reference data
-Open vocabularies (event, alert and stage kinds, failure classes, CLIs, efforts, outcome codes, result schema ids with their routing keys) SHALL be reference rows, inserted and never updated or deleted, registered in the `config.applied` transaction from the build, the configured accounts and the loaded declarations; a value new to the database SHALL record one `config.applied` listing it, and a known result schema id with other bytes SHALL refuse startup.
+Open vocabularies (event, alert and stage kinds, failure classes, CLIs, efforts, outcome codes, result schema ids with their routing keys) SHALL be reference rows, inserted and never updated or deleted, registered in the `config.applied` transaction, before any startup recovery, from the build, the configured accounts and the loaded declarations; a value new to the database SHALL record one `config.applied` listing it, and a known result schema id with other bytes SHALL refuse startup.
 
 #### Scenario: Registration (epoch2: TestFirstStartRegistersTheVocabulary, TestOnlyANewValueRecordsAConfigApplied, TestNewBuildVocabularyRecordsAConfigApplied)
 - **WHEN** a database starts for the first time; restarts unchanged; then a config names a new CLI, or the build knows a value the database lacks
@@ -74,6 +74,10 @@ Open vocabularies (event, alert and stage kinds, failure classes, CLIs, efforts,
 #### Scenario: Pinned schema bytes (epoch2: TestResultSchemaWithOtherBytesRefusesStartup)
 - **WHEN** a registered result schema id has other bytes than the build's
 - **THEN** startup is refused naming the id, nothing written
+
+#### Scenario: Registration before recovery (daemon: TestServeRegistersVocabularyBeforeRecovery)
+- **WHEN** the build knows a failure class the database lacks and recovery, requeueing a `dispatched` command, needs it; a result schema id has other bytes; on brokers `none` and `hostres`
+- **THEN** the class is registered first and the daemon serves; startup is refused with the command still `dispatched`
 
 ### Requirement: Strict config (FR-75)
 Config with an unknown key, a type error, a duplicate identity, an invalid path, key or digest, or an effort the build does not know SHALL fail load and stop startup; a CLI is a key the Runner registry admits at startup; `broker` and `gates.allowed_actors` are required, an adapter's settings exactly when selected; after the startup checks and before any claim one `config.applied` SHALL record config, skills commit and declarations.

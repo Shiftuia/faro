@@ -17,6 +17,8 @@ Git is the only executable on the daemon fixture’s PATH.
 | AC-9 | TestServeCLIRoundTrip | Unix CLI create, list, show, queue, events, insights and health reach the daemon. An unknown run yields a typed error. Invalid and offline creates fail. | FR-1, FR-2, FR-74, FR-76, FR-80, API reads |
 | Notifications | TestServeSendsGateNotificationOnce, TestServeDeliversNotificationAcrossKill, TestServeReportsFailingNotifications | A seeded gate reaches a local webhook once with its answer commands; a daemon killed after the claim or during the send leaves it to the next one (one extra post when killed mid-send); failing sends show in health and raise `notification_failed`, and the webhook address appears nowhere. | FR-68, FR-80, INV-16 |
 | AC-10 | TestServeSIGTERMAndRestart | SIGTERM exits cleanly, the old listener closes, and a second real process serves the same data directory and socket. | NFR-9, FR-74, Startup and this step’s SIGTERM requirement |
+| GC walk | TestGCRemovesReadOnlyTreesWithoutFollowingLinks, TestGCContinuesPastAFailedRemoval, TestGCKeepsAPartlyRemovedWorkspaceClaimed, TestOlderGCResultStaysReadable | `0555` trees go, no link is followed or its target changed; one unremovable workspace stops nothing, its parent keeps its mode, the CLI exits 1 `unavailable` and the failed command's result counts what went and `removals_failed`; the daemon log names the path. A `000` directory inside a workspace either goes with it, or every other entry goes and `.faro-owner` stays, so each later GC counts it again. A gc result stored without `removals_failed` still reads. | Retention and GC, NFR-23 |
+| Registration first | TestServeRegistersVocabularyBeforeRecovery | On brokers `none` and `hostres`, a failure class the database lacks is registered before the requeue (a trigger stands for recovery needing it); a schema conflict refuses with the command still `dispatched`. | Reference data |
 
 The Basis column cites the [specification](../../docs/SPEC.md), the configured
 [server paths](../../contracts/config.v1.json) and the [API contract](../../contracts/api.v1.yaml).
@@ -45,3 +47,6 @@ Each Go test comment names its matching criterion.
   test pauses before accepting work. Health is checked against its schema.
   Worker execution, production port opening, systemd and real resource brokers
   are outside this suite.
+- A GC that fails a removal finishes `ok: false`, `unavailable`, and still carries
+  its `maintenance_result`; `gc.removals_failed` counts the paths it could not
+  remove (optional in the schema, so older results stay valid).

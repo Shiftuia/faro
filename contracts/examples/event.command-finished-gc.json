@@ -22,7 +22,7 @@
       "result": {
         "kind": "gc",
         "backup": null,
-        "gc": {"cli_logs_removed": 4, "run_dirs_trimmed": 0, "workspaces_removed": 3, "temp_dirs_removed": 2, "bytes_freed": 73400320}
+        "gc": {"cli_logs_removed": 4, "run_dirs_trimmed": 0, "workspaces_removed": 3, "temp_dirs_removed": 2, "bytes_freed": 73400320, "removals_failed": 0}
       }
     }
   }
