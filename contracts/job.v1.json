@@ -315,7 +315,7 @@
             "$ref": "common.v1.json#/$defs/rel_path"
           },
           "maxItems": 512,
-          "description": "Empty in the start job. Published: Faro's floor, then the contract's protected_paths, as written."
+          "description": "Empty in the start job. Published: the main branch contract's protected_paths alone, as written; the harvest refuses a change to them."
         },
         "read_only": {
           "type": "array",
@@ -323,7 +323,7 @@
             "$ref": "common.v1.json#/$defs/rel_path"
           },
           "maxItems": 65536,
-          "description": "Empty in the start job. Published: every path of the checkout a protected entry matches, outermost only, no link and not the checkout's own .git; the container mounts each read-only."
+          "description": "Always empty: the container mounts the whole checkout writable, with no read-only path beneath it."
         },
         "scratch_mib": {
           "anyOf": [

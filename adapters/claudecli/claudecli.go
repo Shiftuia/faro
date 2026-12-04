@@ -8,7 +8,6 @@
 package claudecli
 
 import (
-	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -48,9 +47,3 @@ var _ worker.Runner = (*Runner)(nil)
 
 // New returns the runner.
 func New() *Runner { return &Runner{} }
-
-// ProtectedPaths is the CLI's own per-repo settings a writable checkout protects, added to
-// Faro's floor before the repo contract's own.
-func (r *Runner) ProtectedPaths() []contract.RelPath {
-	return []contract.RelPath{".claude/", ".mcp.json"}
-}

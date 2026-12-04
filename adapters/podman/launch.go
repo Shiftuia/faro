@@ -47,10 +47,6 @@ func createArgs(name string, settings Settings, job contract.Job) []string {
 		"--volume", skillsDir+":"+skillsDir+":ro",
 	)
 	if job.WorkspaceKind == contract.WorkspaceKindRwMain && job.Dev != nil {
-		for _, rel := range job.Dev.ReadOnly {
-			mount := filepath.Join(workspace, string(rel))
-			args = append(args, "--volume", mount+":"+mount+":ro")
-		}
 		if job.Dev.ScratchMiB != nil {
 			args = append(args, "--tmpfs", fmt.Sprintf("/scratch:size=%dm,mode=1777", *job.Dev.ScratchMiB))
 		}

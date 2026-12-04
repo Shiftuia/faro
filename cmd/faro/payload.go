@@ -46,6 +46,7 @@ func runPayload(runDir string) int {
 	deps := worker.Dependencies{
 		Process: worker.HostProcess{}, AgentRuntime: agentRuntime, Now: time.Now, Deliverers: deliverers,
 		Runners: buildRunners(), SecretScanner: buildSecretScanner(), GitTimeout: time.Duration(gitS) * time.Second,
+		SensitivePaths: sensitivePaths,
 	}
 	payload := worker.New(deps)
 	// A clean cancellation is never worth a failed exit or this log line:
@@ -56,6 +57,12 @@ func runPayload(runDir string) int {
 		return 1
 	}
 	return 0
+}
+
+// sensitivePaths are Faro's own sensitive entries, then the Claude CLI's (ADR 0030): named in a
+// harvest commit's Faro-Sensitive trailers, never refused.
+var sensitivePaths = []contract.RelPath{
+	".github/", ".gitattributes", ".gitmodules", ".envrc", ".vscode/", ".devcontainer/", ".claude/", ".mcp.json",
 }
 
 // buildDeliverers is the payload's own registry of Deliverer adapters, by the

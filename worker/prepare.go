@@ -138,8 +138,7 @@ func (h *handling) prepareWorkspace(ctx context.Context, job contract.Job) (prep
 		if len(job.Repos) != 1 || job.Spec.Agent == nil || job.Dev == nil {
 			return nil, errors.New("worker: an rw-main job needs exactly one repo, an agent spec and a dev block")
 		}
-		runner, ok := h.w.deps.Runners[job.Spec.Agent.Route.CLI]
-		if !ok {
+		if _, ok := h.w.deps.Runners[job.Spec.Agent.Route.CLI]; !ok {
 			return nil, errors.New("worker: no runner for cli " + string(job.Spec.Agent.Route.CLI))
 		}
 		if err := prepare.ClaimWorkspace(job); err != nil {
@@ -159,7 +158,7 @@ func (h *handling) prepareWorkspace(ctx context.Context, job contract.Job) (prep
 		if err != nil {
 			return nil, err
 		}
-		image, err := prepare.ResolveDev(repo.RepoID, job.Dev, declared, job.Capacity.MemMiB, runner.ProtectedPaths())
+		image, err := prepare.ResolveDev(repo.RepoID, job.Dev, declared, job.Capacity.MemMiB)
 		if err != nil {
 			return nil, err
 		}
@@ -168,11 +167,7 @@ func (h *handling) prepareWorkspace(ctx context.Context, job contract.Job) (prep
 		if err := h.w.deps.Checkout(ctx, job, maps.Clone(pins)); err != nil {
 			return pins, fmt.Errorf("worker: checkout: %w", err)
 		}
-		readOnly, err := prepare.ProtectedReadOnly(string(job.Paths.Workspace), job.Dev.Protected)
-		if err != nil {
-			return pins, err
-		}
-		job.Dev.ReadOnly = append([]contract.RelPath{}, readOnly...)
+		job.Dev.ReadOnly = []contract.RelPath{}
 		return pins, prepare.OwnsWorkspace(job)
 	default:
 		return nil, errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))

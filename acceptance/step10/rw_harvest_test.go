@@ -263,8 +263,61 @@ func TestRwRunWithoutAScannerRecordsNothing(t *testing.T) {
 	})
 }
 
-// A payload that wrote its out ref and then failed (here a protected change the harvest refuses, after a ref a
-// lost payload would have left) has no output: its ref goes once the failed end is committed.
+// A sensitive change is the agent's work like any other: the run succeeds, and its commit names the path for the
+// owner who merges it.
+func TestRwRunNamesItsChangedSensitivePaths(t *testing.T) {
+	withAdapter(t, func(t *testing.T) {
+		repo := devFixtureRepo(t)
+		gitPath := lookGit(t)
+		f := preparedRun(t)
+		withGit(t, f, gitPath)
+		out := runDev(t, f, devRun{repo: repo, memMiB: 4096, edit: func(t *testing.T, ws string) {
+			writeTree(t, ws, map[string]string{".github/workflows/ci.yml": "on: [push, pull_request]\n", "src/main.go": "package main // changed\n"})
+		}})
+		succeededOnce(t, out.detail)
+		o := out.detail.StageRuns[0].Output
+		if o == nil {
+			t.Fatal("the succeeded run recorded no output")
+		}
+		commit, route := string(o.Commit), out.published.Spec.Agent.Route
+		equal(t, "out ref", refIn(t, repo.Path, outRefOf(out.published.StageRunID)), commit)
+		equal(t, "changed paths", changedPaths(t, repo.Path, string(o.Base), commit), ".github/workflows/ci.yml\nsrc/main.go")
+		trailers := "\nFaro-Code: " + string(route.CLI) + "/" + string(route.Model) + "\nFaro-Sensitive: .github/workflows/ci.yml"
+		if msg := git(t, string(repo.Path), "log", "-1", "--format=%B", commit); !strings.HasSuffix(msg, trailers) {
+			t.Errorf("message %q, want it to end %q", msg, trailers)
+		}
+	})
+}
+
+// A key in the agent's work is never recorded: the run fails and leaves no out ref.
+func TestRwRunLeakingAKeyRecordsNothing(t *testing.T) {
+	withAdapter(t, func(t *testing.T) {
+		repo := devFixtureRepo(t)
+		gitPath := lookGit(t)
+		f := preparedRun(t)
+		withGit(t, f, gitPath)
+		body := strings.Repeat("MIIEpAIBAAKCAQEA1c7fakeFAKEfake0123456789abcdefABCDEF", 2)[:64]
+		out := runDev(t, f, devRun{repo: repo, memMiB: 4096, edit: func(t *testing.T, ws string) {
+			writeTree(t, ws, map[string]string{"notes/key.pem": "-----BEGIN RSA PRIVATE KEY-----\n" + body + "\n" + body +
+				"\n-----END RSA PRIVATE KEY-----\n"})
+		}})
+		runs := out.detail.StageRuns
+		if len(runs) == 0 || runs[0].State != contract.StageRunStateFailed ||
+			optional(runs[0].FailureClass) != string(contract.FailureClassSecretInOutput) {
+			t.Fatalf("runs %q, want the first failed(secret_in_output)", ended(runs))
+		}
+		for _, r := range runs {
+			if r.Output != nil {
+				t.Errorf("run %s(%s) recorded output %+v", r.State, optional(r.FailureClass), *r.Output)
+			}
+		}
+		equal(t, "out refs", outRefs(t, repo.Path), "")
+	})
+}
+
+// A payload that wrote its out ref and then failed (here a change under a path the contract protects, which the
+// harvest refuses, after a ref a lost payload would have left) has no output: its ref goes once the failed end is
+// committed.
 func TestRwOutRefGoesWithAFailedEnd(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		repo := devFixtureRepo(t)
@@ -273,7 +326,7 @@ func TestRwOutRefGoesWithAFailedEnd(t *testing.T) {
 		withGit(t, f, gitPath)
 		out := runDev(t, f, devRun{repo: repo, memMiB: 4096,
 			edit: func(t *testing.T, ws string) {
-				writeTree(t, ws, map[string]string{".github/workflows/ci.yml": "on: [push, pull_request]\n"})
+				writeTree(t, ws, map[string]string{"docs/guide.md": "rewritten\n"})
 			},
 			beforeExec: func(t *testing.T, job contract.Job, _ worker.Dependencies) {
 				git(t, string(repo.Path), "update-ref", outRefOf(job.StageRunID), git(t, string(repo.Path), "rev-parse", "HEAD"))

@@ -95,9 +95,9 @@ func (w *Worker) harvestRequest(
 		Clone: string(repo.ClonePath), Workspace: string(job.Paths.Workspace),
 		Scratch: filepath.Join(string(job.Paths.RunDir), "harvest"),
 		Base:    *job.Dev.Base, Run: job.StageRunID,
-		Protected: job.Dev.Protected,
-		Limits:    harvest.Limits{MaxChangedFiles: h.MaxChangedFiles, MaxChangedBytes: h.MaxChangedBytes, MaxFileBytes: h.MaxFileBytes},
-		Author:    h.Author, When: w.deps.Now(), Message: message,
+		Protected: job.Dev.Protected, Sensitive: w.deps.SensitivePaths,
+		Limits: harvest.Limits{MaxChangedFiles: h.MaxChangedFiles, MaxChangedBytes: h.MaxChangedBytes, MaxFileBytes: h.MaxFileBytes},
+		Author: h.Author, When: w.deps.Now(), Message: message,
 		RequireChange: result.RoutingKey == contract.StageOutcomeDone,
 		Scanner:       w.deps.SecretScanner, GitTimeout: w.deps.GitTimeout,
 	}, nil

@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/Shiftuia/faro/acceptance/internal/livewait"
@@ -46,7 +45,6 @@ func TestHarvestRecordsOneCommitOnACreateOnlyOutRef(t *testing.T) {
 	must(t, os.Remove(filepath.Join(f.ws, "src", "old.txt")))
 	refsBefore := git(t, f.clone, "for-each-ref", "--format=%(refname) %(objectname)")
 	indexBefore := sha256.Sum256(read(t, filepath.Join(f.ws, ".git", "index")))
-	before := objects(t, f.clone)
 	req := f.request(t)
 	rec := &recorder{inner: req.Scanner, clone: f.clone, t: t}
 	req.Scanner = rec
@@ -72,8 +70,8 @@ func TestHarvestRecordsOneCommitOnACreateOnlyOutRef(t *testing.T) {
 	if !slices.Equal(meta, want) {
 		t.Errorf("author, committer and dates %q, want %q", meta, want)
 	}
-	if msg := git(t, f.clone, "log", "-1", "--format=%B", commit); msg != strings.TrimSpace(req.Message) {
-		t.Errorf("message %q, want %q", msg, req.Message)
+	if msg := git(t, f.clone, "log", "-1", "--format=%B", commit); msg != strings.TrimSpace(message) {
+		t.Errorf("message %q, want %q", msg, message)
 	}
 
 	tree := treeOf(t, f.clone, commit)
@@ -97,7 +95,16 @@ func TestHarvestRecordsOneCommitOnACreateOnlyOutRef(t *testing.T) {
 	if sha256.Sum256(read(t, filepath.Join(f.ws, ".git", "index"))) != indexBefore {
 		t.Error("the harvest wrote the workspace's own index")
 	}
-	scannedEverything(t, rec, before, req.Message)
+	// The scan reads the commit itself, in Faro's clone, before anything references it.
+	wantScan := scanned{repo: f.clone, base: f.base, commit: out.Commit, message: strings.TrimSpace(message)}
+	if len(rec.calls) != 1 {
+		t.Fatalf("scans %+v, want one", rec.calls)
+	}
+	got := rec.calls[0]
+	got.repo, got.message = filepath.Clean(got.repo), strings.TrimSpace(got.message)
+	if got != wantScan {
+		t.Errorf("scan %+v, want %+v with no out ref yet", got, wantScan)
+	}
 
 	t.Run("an existing out ref is never moved", func(t *testing.T) {
 		f := newFixture(t, nil)
@@ -132,53 +139,16 @@ func TestHarvestRecordsOneCommitOnACreateOnlyOutRef(t *testing.T) {
 	})
 }
 
-// scannedEverything requires one scan, before any object was written, of each added or changed file's bytes and
-// link target, every changed path and the message.
-func scannedEverything(t *testing.T, rec *recorder, before int, message string) {
-	t.Helper()
-	if len(rec.objectsAtScans) == 0 || slices.Max(rec.objectsAtScans) != before {
-		t.Errorf("object counts at the scans %v, want every scan before any write (%d)", rec.objectsAtScans, before)
-	}
-	seen := map[harvest.ItemKind]map[string]string{}
-	for _, item := range rec.items {
-		if seen[item.Kind] == nil {
-			seen[item.Kind] = map[string]string{}
-		}
-		seen[item.Kind][item.Path] += string(item.Data)
-	}
-	for path, data := range map[string]string{
-		"src/main.go": "package main\n\nfunc main() {}\n", "src/new.go": "package main\n\nvar added = 1\n", "bin/run.sh": "#!/bin/sh\nexit 0\n",
-	} {
-		if seen[harvest.ItemContent][path] != data {
-			t.Errorf("content scanned for %s = %q, want %q", path, seen[harvest.ItemContent][path], data)
-		}
-	}
-	if seen[harvest.ItemLinkTarget]["src/link"] != "main.go" {
-		t.Errorf("link targets scanned %q, want src/link's main.go", seen[harvest.ItemLinkTarget])
-	}
-	paths := strings.Split(seen[harvest.ItemPath][""], "\n")
-	for _, path := range []string{"src/main.go", "src/new.go", "src/link", "bin/run.sh"} {
-		if !slices.Contains(paths, path) {
-			t.Errorf("changed paths scanned %q lack %s", paths, path)
-		}
-	}
-	for _, never := range []string{"debug.log", ownerMarker} {
-		if slices.Contains(paths, never) {
-			t.Errorf("%s's path was scanned as a change", never)
-		}
-	}
-	if seen[harvest.ItemMessage][""] != message {
-		t.Errorf("message scanned %q, want %q", seen[harvest.ItemMessage][""], message)
-	}
-}
-
 func TestHarvestOfAnUnchangedTree(t *testing.T) {
 	t.Run("done", func(t *testing.T) {
 		f := newFixture(t, nil)
 		writeFiles(t, f.ws, map[string]string{"debug.log": "ignored\n"})
 		before := objects(t, f.clone)
-		_, err := harvest.Harvest(livewait.Context(t), f.request(t))
-		_ = refusedWithNothingWritten(t, f, before, err, contract.FailureClassHarvestRefused, "no_change")
+		out, err := harvest.Harvest(livewait.Context(t), f.request(t))
+		_ = refused(t, f, out, err, contract.FailureClassHarvestRefused, "no_change")
+		if after := objects(t, f.clone); after != before {
+			t.Errorf("an unchanged tree left %d objects in the clone, %d before", after, before)
+		}
 	})
 	t.Run("blocked", func(t *testing.T) {
 		f := newFixture(t, nil)
@@ -192,120 +162,6 @@ func TestHarvestOfAnUnchangedTree(t *testing.T) {
 			t.Errorf("an unchanged blocked tree left %s at %s", outRef, got)
 		}
 	})
-}
-
-func TestHarvestRefusesAChangedProtectedPath(t *testing.T) {
-	for _, tc := range []struct {
-		name, path string
-		extra      map[string]string
-		edit       func(t *testing.T, ws string)
-	}{
-		{"under a protected prefix", "docs/guide.md", nil, func(t *testing.T, ws string) {
-			must(t, os.WriteFile(filepath.Join(ws, "docs", "guide.md"), []byte("rewritten\n"), 0o644))
-		}},
-		{"a new floor path", ".github/workflows/deploy.yml", nil, func(t *testing.T, ws string) {
-			must(t, os.WriteFile(filepath.Join(ws, ".github", "workflows", "deploy.yml"), []byte("on: push\n"), 0o644))
-		}},
-		{"a nested component match", "pkg/x/testdata/case.txt", nil, func(t *testing.T, ws string) {
-			must(t, os.WriteFile(filepath.Join(ws, "pkg", "x", "testdata", "case.txt"), []byte("edited\n"), 0o644))
-		}},
-		{"a renamed parent", "docs/guide.md", nil, func(t *testing.T, ws string) {
-			must(t, os.Rename(filepath.Join(ws, "docs"), filepath.Join(ws, "manual")))
-		}},
-		// Through the link git still reads pkg/x/testdata/case.txt unchanged, yet recording the tree drops it.
-		{"a parent replaced by a link", "pkg/x/testdata/case.txt", map[string]string{"pkg/y/testdata/case.txt": "case\n"},
-			func(t *testing.T, ws string) {
-				must(t, os.RemoveAll(filepath.Join(ws, "pkg", "x")))
-				must(t, os.Symlink("y", filepath.Join(ws, "pkg", "x")))
-			}},
-		// The agent also ignores the link: git's listing of untracked paths then never names pkg/x, yet staging the
-		// tree still drops every path the index tracked below it.
-		{"a parent replaced by an ignored link", "pkg/x/testdata/case.txt", map[string]string{"pkg/y/testdata/case.txt": "case\n"},
-			func(t *testing.T, ws string) {
-				must(t, os.RemoveAll(filepath.Join(ws, "pkg", "x")))
-				must(t, os.Symlink("y", filepath.Join(ws, "pkg", "x")))
-				writeFiles(t, ws, map[string]string{".gitignore": "*.log\npkg/x\n"})
-			}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t, tc.extra)
-			writeFiles(t, f.ws, map[string]string{"src/main.go": "package main // allowed\n"})
-			tc.edit(t, f.ws)
-			before := objects(t, f.clone)
-			_, err := harvest.Harvest(livewait.Context(t), f.request(t))
-			r := refusedWithNothingWritten(t, f, before, err, contract.FailureClassPermissionViolation, "protected")
-			if r.Path != tc.path {
-				t.Errorf("refusal names %q, want %q", r.Path, tc.path)
-			}
-		})
-	}
-
-	// An entry spelled with a slash is anchored at the root: a namesake deeper in the tree is ordinary work.
-	t.Run("a nested namesake of an anchored entry", func(t *testing.T) {
-		f := newFixture(t, map[string]string{"pkg/docs/guide.md": "nested\n"})
-		writeFiles(t, f.ws, map[string]string{"pkg/docs/guide.md": "nested, edited\n"})
-		out, err := harvest.Harvest(livewait.Context(t), f.request(t))
-		if err != nil || out == nil {
-			t.Fatalf("harvest of pkg/docs/guide.md under the entry docs/ = %+v, %v; want it recorded", out, err)
-		}
-	})
-}
-
-func TestHarvestRefusesNestedRepositoriesGitDirsEscapingLinksAndSpecialFiles(t *testing.T) {
-	nested := func(t *testing.T, dir string) {
-		writeFiles(t, dir, map[string]string{"lib.go": "package lib\n"})
-		git(t, dir, "init", "-q")
-		git(t, dir, "add", "-A")
-		git(t, dir, "commit", "-qm", "nested")
-	}
-	for _, tc := range []struct {
-		name, reason, path string
-		extra              map[string]string
-		edit               func(t *testing.T, ws string)
-	}{
-		{"nested repository", "gitlink", "vendor/sub", nil, func(t *testing.T, ws string) {
-			nested(t, filepath.Join(ws, "vendor", "sub"))
-		}},
-		// The checkout leaves a tracked gitlink an empty directory; filling it moves the gitlink.
-		{"a tracked gitlink moved", "gitlink", "vendor/lib", map[string]string{"vendor/lib": "=>" + strings.Repeat("1", 40)},
-			func(t *testing.T, ws string) { nested(t, filepath.Join(ws, "vendor", "lib")) }},
-		// A tracked regular file replaced by a checkout of its own: staging would record a gitlink there.
-		{"a tracked file replaced by a nested repository", "gitlink", "src/old.txt", nil, func(t *testing.T, ws string) {
-			must(t, os.Remove(filepath.Join(ws, "src", "old.txt")))
-			nested(t, filepath.Join(ws, "src", "old.txt"))
-		}},
-		{"a tracked file replaced by an ignored nested repository", "gitlink", "src/old.txt", nil, func(t *testing.T, ws string) {
-			must(t, os.Remove(filepath.Join(ws, "src", "old.txt")))
-			nested(t, filepath.Join(ws, "src", "old.txt"))
-			writeFiles(t, ws, map[string]string{".gitignore": "*.log\nold.txt\n"})
-		}},
-		{"git dir below the root", "git_dir", "sub/.GIT/config", nil, func(t *testing.T, ws string) {
-			writeFiles(t, ws, map[string]string{"sub/.GIT/config": "[core]\n\tfsmonitor = /bin/true\n"})
-		}},
-		{"absolute link", "link", "etc", nil, func(t *testing.T, ws string) {
-			writeFiles(t, ws, map[string]string{"etc": "->/etc/hostname"})
-		}},
-		{"link out of the tree", "link", "src/up", nil, func(t *testing.T, ws string) {
-			writeFiles(t, ws, map[string]string{"src/up": "->../../outside"})
-		}},
-		{"named pipe at a tracked path", "mode", "src/old.txt", nil, func(t *testing.T, ws string) {
-			path := filepath.Join(ws, "src", "old.txt")
-			must(t, os.Remove(path))
-			must(t, syscall.Mkfifo(path, 0o644))
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t, tc.extra)
-			writeFiles(t, f.ws, map[string]string{"src/main.go": "package main // allowed\n"})
-			tc.edit(t, f.ws)
-			before := objects(t, f.clone)
-			_, err := harvest.Harvest(livewait.Context(t), f.request(t))
-			r := refusedWithNothingWritten(t, f, before, err, contract.FailureClassHarvestRefused, tc.reason)
-			if strings.TrimSuffix(r.Path, "/") != tc.path {
-				t.Errorf("refusal names %q, want %q", r.Path, tc.path)
-			}
-		})
-	}
 }
 
 func TestHarvestLimitsStopBeforeAnyObjectIsWritten(t *testing.T) {
@@ -327,44 +183,136 @@ func TestHarvestLimitsStopBeforeAnyObjectIsWritten(t *testing.T) {
 			req := f.request(t)
 			req.Limits = tc.limits
 			before := objects(t, f.clone)
-			_, err := harvest.Harvest(livewait.Context(t), req)
-			_ = refusedWithNothingWritten(t, f, before, err, contract.FailureClassHarvestRefused, "limit")
+			out, err := harvest.Harvest(livewait.Context(t), req)
+			_ = refused(t, f, out, err, contract.FailureClassHarvestRefused, "limit")
+			if after := objects(t, f.clone); after != before {
+				t.Errorf("the clone holds %d objects after a limit refusal, %d before", after, before)
+			}
 		})
 	}
 }
 
-// privateKey is a key-shaped fake in gitleaks' own fixture style: a PEM block with a 64-character body line, no
-// real key. oneLine joins it without line breaks, as a path component can hold it.
-func privateKey(oneLine bool) (string, string) {
-	body := strings.Repeat("MIIEpAIBAAKCAQEA1c7fakeFAKEfake0123456789abcdefABCDEF", 2)[:64]
-	sep := "\n"
-	if oneLine {
-		sep = ""
+func TestHarvestRefusesGitlinks(t *testing.T) {
+	nested := func(t *testing.T, dir string) {
+		writeFiles(t, dir, map[string]string{"lib.go": "package lib\n"})
+		git(t, dir, "init", "-q")
+		git(t, dir, "add", "-A")
+		git(t, dir, "commit", "-qm", "nested")
 	}
-	return "-----BEGIN RSA PRIVATE KEY-----" + sep + body + sep + body + sep + "-----END RSA PRIVATE KEY-----", body
+	for _, tc := range []struct {
+		name, path string
+		extra      map[string]string
+		edit       func(t *testing.T, ws string)
+	}{
+		{"a nested repository", "vendor/sub", nil, func(t *testing.T, ws string) {
+			nested(t, filepath.Join(ws, "vendor", "sub"))
+		}},
+		// The checkout leaves a tracked gitlink an empty directory; filling it moves the gitlink.
+		{"a tracked gitlink moved", "vendor/lib", map[string]string{"vendor/lib": "=>" + strings.Repeat("1", 40)},
+			func(t *testing.T, ws string) { nested(t, filepath.Join(ws, "vendor", "lib")) }},
+		{"a tracked file replaced by a nested repository", "src/old.txt", nil, func(t *testing.T, ws string) {
+			must(t, os.Remove(filepath.Join(ws, "src", "old.txt")))
+			nested(t, filepath.Join(ws, "src", "old.txt"))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, tc.extra)
+			writeFiles(t, f.ws, map[string]string{"src/main.go": "package main // allowed\n"})
+			tc.edit(t, f.ws)
+			out, err := harvest.Harvest(livewait.Context(t), f.request(t))
+			r := refused(t, f, out, err, contract.FailureClassHarvestRefused, "gitlink")
+			if strings.TrimSuffix(r.Path, "/") != tc.path {
+				t.Errorf("refusal names %q, want %q", r.Path, tc.path)
+			}
+		})
+	}
 }
 
-func TestHarvestRefusesASecretInContentPathOrMessage(t *testing.T) {
-	block, body := privateKey(false)
-	line, _ := privateKey(true)
+func TestHarvestRefusesAChangedProtectedPath(t *testing.T) {
+	for _, tc := range []struct {
+		name, path string
+		edit       func(t *testing.T, ws string)
+	}{
+		{"under a protected prefix", "docs/guide.md", func(t *testing.T, ws string) {
+			writeFiles(t, ws, map[string]string{"docs/guide.md": "rewritten\n"})
+		}},
+		{"a nested component match", "pkg/x/testdata/case.txt", func(t *testing.T, ws string) {
+			writeFiles(t, ws, map[string]string{"pkg/x/testdata/case.txt": "edited\n"})
+		}},
+		// Recording the rename deletes the protected guide at its old path.
+		{"a renamed parent", "docs/guide.md", func(t *testing.T, ws string) {
+			must(t, os.Rename(filepath.Join(ws, "docs"), filepath.Join(ws, "manual")))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, nil)
+			writeFiles(t, f.ws, map[string]string{"src/main.go": "package main // allowed\n"})
+			tc.edit(t, f.ws)
+			out, err := harvest.Harvest(livewait.Context(t), f.request(t))
+			r := refused(t, f, out, err, contract.FailureClassPermissionViolation, "protected")
+			if r.Path != tc.path {
+				t.Errorf("refusal names %q, want %q", r.Path, tc.path)
+			}
+		})
+	}
+
+	// An entry spelled with a slash is anchored at the root: a namesake deeper in the tree is ordinary work.
+	t.Run("a nested namesake of an anchored entry", func(t *testing.T) {
+		f := newFixture(t, map[string]string{"pkg/docs/guide.md": "nested\n"})
+		writeFiles(t, f.ws, map[string]string{"pkg/docs/guide.md": "nested, edited\n"})
+		out, err := harvest.Harvest(livewait.Context(t), f.request(t))
+		if err != nil || out == nil {
+			t.Fatalf("harvest of pkg/docs/guide.md under the entry docs/ = %+v, %v; want it recorded", out, err)
+		}
+	})
+}
+
+func TestHarvestNamesChangedSensitivePaths(t *testing.T) {
+	f := newFixture(t, nil)
+	writeFiles(t, f.ws, map[string]string{
+		".github/workflows/ci.yml": "on: [push, pull_request]\n",
+		"tools/.envrc":             "export FIXTURE=1\n",
+		"src/main.go":              "package main // changed\n",
+	})
+	out, err := harvest.Harvest(livewait.Context(t), f.request(t))
+	must(t, err)
+	if out == nil {
+		t.Fatal("a tree changing sensitive paths recorded no output")
+	}
+	commit := string(out.Commit)
+	equalText(t, "out ref", ref(t, f.clone, outRef), commit)
+	want := strings.TrimSpace(message + "Faro-Sensitive: .github/workflows/ci.yml\nFaro-Sensitive: tools/.envrc\n")
+	equalText(t, "message", git(t, f.clone, "log", "-1", "--format=%B", commit), want)
+	tree := treeOf(t, f.clone, commit)
+	for path, data := range map[string]string{
+		".github/workflows/ci.yml": "on: [push, pull_request]", "tools/.envrc": "export FIXTURE=1", "src/main.go": "package main // changed",
+	} {
+		equalText(t, path, tree[path].data, data)
+	}
+}
+
+// privateKey is a key-shaped fake in gitleaks' own fixture style: a PEM block with a 64-character body line, no
+// real key.
+func privateKey() (string, string) {
+	body := strings.Repeat("MIIEpAIBAAKCAQEA1c7fakeFAKEfake0123456789abcdefABCDEF", 2)[:64]
+	return "-----BEGIN RSA PRIVATE KEY-----\n" + body + "\n" + body + "\n-----END RSA PRIVATE KEY-----", body
+}
+
+func TestHarvestRefusesASecretInContentOrMessage(t *testing.T) {
+	block, body := privateKey()
 	for _, tc := range []struct {
 		name string
-		kind harvest.ItemKind
-		path string
 		edit func(t *testing.T, f fixture, req *harvest.Request)
 	}{
-		{"content", harvest.ItemContent, "notes/key.pem", func(t *testing.T, f fixture, _ *harvest.Request) {
+		{"content", func(t *testing.T, f fixture, _ *harvest.Request) {
 			writeFiles(t, f.ws, map[string]string{"notes/key.pem": block + "\n"})
 		}},
-		{"path", harvest.ItemPath, "", func(t *testing.T, f fixture, _ *harvest.Request) {
-			writeFiles(t, f.ws, map[string]string{"notes/" + line: "harmless\n"})
+		// gitleaks git reads patches only: the message needs its own scan.
+		{"message", func(_ *testing.T, _ fixture, req *harvest.Request) {
+			req.Message = "Fixture change\n\n" + block + "\n\nFaro-Run: " + string(run) + "\n"
 		}},
-		{"message", harvest.ItemMessage, "", func(_ *testing.T, _ fixture, req *harvest.Request) {
-			req.Message = "Fixture change\n\n" + block + "\n"
-		}},
-		// Either finding may come first; neither may name the path, which holds the key.
-		{"content under a path holding a key", "", "", func(t *testing.T, f fixture, _ *harvest.Request) {
-			writeFiles(t, f.ws, map[string]string{"notes/" + line: block + "\n"})
+		{"the adapter's leak code", func(t *testing.T, _ fixture, req *harvest.Request) {
+			req.Scanner = gitleaks.New(fakeGitleaks(t, "FOUND"))
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -372,75 +320,16 @@ func TestHarvestRefusesASecretInContentPathOrMessage(t *testing.T) {
 			writeFiles(t, f.ws, map[string]string{"src/main.go": "package main // allowed\n"})
 			req := f.request(t)
 			tc.edit(t, f, &req)
-			before := objects(t, f.clone)
-			_, err := harvest.Harvest(livewait.Context(t), req)
-			r := refusedWithNothingWritten(t, f, before, err, contract.FailureClassSecretInOutput, "private-key")
-			if tc.kind != "" && (r.Item != tc.kind || r.Path != tc.path) {
-				t.Errorf("finding in %s at %q, want %s at %q", r.Item, r.Path, tc.kind, tc.path)
-			}
+			out, err := harvest.Harvest(livewait.Context(t), req)
+			r := refused(t, f, out, err, contract.FailureClassSecretInOutput, "secret")
 			if strings.Contains(err.Error(), body) || strings.Contains(r.Path, body) {
 				t.Error("the refusal repeats the key")
 			}
-			noFileHolds(t, f.run, body)
-		})
-	}
-}
-
-// A path is the agent's own choice, and the worker records a refusal's path in the run's end report: a refusal that
-// names a path holding a key would publish the key the scan exists to stop. Whatever check stops such a tree, by its
-// own class or as secret_in_output once the paths are scanned first, its refusal never repeats the key.
-func TestHarvestRefusalNeverRepeatsAKeyInAPath(t *testing.T) {
-	line, body := privateKey(true)
-	for _, tc := range []struct {
-		name   string
-		class  contract.FailureClass
-		reason string
-		edit   func(t *testing.T, ws string)
-	}{
-		{"an oversized file", contract.FailureClassHarvestRefused, "limit", func(t *testing.T, ws string) {
-			writeFiles(t, ws, map[string]string{"notes/" + line: strings.Repeat("x", 4096)})
-		}},
-		{"a new file under a protected directory", contract.FailureClassPermissionViolation, "protected", func(t *testing.T, ws string) {
-			writeFiles(t, ws, map[string]string{"docs/" + line: "harmless\n"})
-		}},
-		{"a link out of the tree", contract.FailureClassHarvestRefused, "link", func(t *testing.T, ws string) {
-			writeFiles(t, ws, map[string]string{"notes/" + line: "->/etc/hostname"})
-		}},
-		{"a git dir below the root", contract.FailureClassHarvestRefused, "git_dir", func(t *testing.T, ws string) {
-			writeFiles(t, ws, map[string]string{"sub/.GIT/" + line: "harmless\n"})
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t, nil)
-			writeFiles(t, f.ws, map[string]string{"src/main.go": "package main // allowed\n"})
-			tc.edit(t, f.ws)
-			req := f.request(t)
-			req.Limits.MaxFileBytes = 1024
-			before := objects(t, f.clone)
-			_, err := harvest.Harvest(livewait.Context(t), req)
-			r := refusal(t, err)
-			own := r.Class == tc.class && r.Reason == tc.reason
-			if !own && r.Class != contract.FailureClassSecretInOutput {
-				t.Errorf("refusal %s(%s), want %s(%s) or secret_in_output", r.Class, r.Reason, tc.class, tc.reason)
-			}
-			if strings.Contains(err.Error(), body) || strings.Contains(r.Path, body) || strings.Contains(r.Reason, body) {
-				t.Errorf("the refusal repeats the key held in the path: %q", r.Path)
-			}
-			if after := objects(t, f.clone); after != before {
-				t.Errorf("the clone holds %d objects after a refusal, %d before", after, before)
-			}
-			if got := ref(t, f.clone, outRef); got != "" {
-				t.Errorf("a refused harvest left %s at %s", outRef, got)
-			}
-			noFileHolds(t, f.run, body)
 		})
 	}
 }
 
 func TestHarvestFailsLoudlyWithoutAWorkingScanner(t *testing.T) {
-	finding := func(rule, file string) string {
-		return `[{"RuleID": "` + rule + `", "File": "` + file + `", "Match": "REDACTED", "Secret": "REDACTED"}]`
-	}
 	for _, tc := range []struct {
 		name    string
 		scanner harvest.SecretScanner
@@ -449,23 +338,10 @@ func TestHarvestFailsLoudlyWithoutAWorkingScanner(t *testing.T) {
 	}{
 		{"no scanner", nil, nil},
 		{"missing executable", gitleaks.New(filepath.Join(t.TempDir(), "absent", "gitleaks")), nil},
-		{"unexpected exit", gitleaks.New(fakeGitleaks(t, "[]", "3")), nil},
-		{"clean exit without a report", gitleaks.New(fakeGitleaks(t, "", "0")), nil},
-		// Only a present, empty findings array is clean: JSON null names no findings array at all.
-		{"clean exit with a null report", gitleaks.New(fakeGitleaks(t, "null", "0")), nil},
-		{"clean exit with a finding", gitleaks.New(fakeGitleaks(t, finding("private-key", "SCAN/0"), "0")), nil},
-		{"findings exit with an empty report", gitleaks.New(fakeGitleaks(t, "[]", "FOUND")), nil},
-		{"findings exit with an unreadable report", gitleaks.New(fakeGitleaks(t, "[{", "FOUND")), nil},
-		{"a finding naming no scanned item", gitleaks.New(fakeGitleaks(t, finding("private-key", "SCAN/99"), "FOUND")), nil},
-		{"a finding without a rule", gitleaks.New(fakeGitleaks(t, finding("", "SCAN/0"), "FOUND")), nil},
-		// A finding names an item only by the exact numbered file the scan wrote for it.
-		{"a finding outside the scan directory", gitleaks.New(fakeGitleaks(t, finding("private-key", "/elsewhere/0"), "FOUND")), nil},
-		{"a finding beside the scan directory", gitleaks.New(fakeGitleaks(t, finding("private-key", "SCAN/../0"), "FOUND")), nil},
-		{"a finding under a scanned item", gitleaks.New(fakeGitleaks(t, finding("private-key", "SCAN/sub/0"), "FOUND")), nil},
-		{"a finding naming a file the scan never wrote", gitleaks.New(fakeGitleaks(t, finding("private-key", "SCAN/00"), "FOUND")), nil},
-		{"a port answer naming no item", answering{{Rule: "private-key", Item: 99}}, nil},
-		{"a port answer naming a negative item", answering{{Rule: "private-key", Item: -1}}, nil},
-		{"a port answer without a rule", answering{{Rule: "", Item: 0}}, nil},
+		{"unexpected exit", gitleaks.New(fakeGitleaks(t, "3")), nil},
+		// Faro names its own leak code, so gitleaks' default one means something else answered.
+		{"gitleaks' default leak code", gitleaks.New(fakeGitleaks(t, "1")), nil},
+		{"a failing port", failing{}, nil},
 		// Faro never creates a missing run directory: the scratch path's parent must already be there.
 		{"scratch outside an existing run directory", nil, func(f fixture) string {
 			return filepath.Join(f.run, "absent", "harvest")
@@ -480,14 +356,10 @@ func TestHarvestFailsLoudlyWithoutAWorkingScanner(t *testing.T) {
 			} else {
 				req.Scanner = tc.scanner
 			}
-			before := objects(t, f.clone)
 			out, err := harvest.Harvest(livewait.Context(t), req)
 			var r *harvest.Refusal
 			if err == nil || out != nil || errors.As(err, &r) {
 				t.Fatalf("harvest = %+v, %v; want an error that is no refusal", out, err)
-			}
-			if after := objects(t, f.clone); after != before {
-				t.Errorf("the clone holds %d objects after a failed scan, %d before", after, before)
 			}
 			if got := ref(t, f.clone, outRef); got != "" {
 				t.Errorf("a failed scan left %s at %s", outRef, got)
@@ -534,9 +406,9 @@ func TestHarvestRunsNothingTheWorkspaceGitConfigNames(t *testing.T) {
 	}
 }
 
-func read(t *testing.T, path string) []byte {
+func equalText(t *testing.T, what, got, want string) {
 	t.Helper()
-	raw, err := os.ReadFile(path)
-	must(t, err)
-	return raw
+	if got != want {
+		t.Errorf("%s = %q, want %q", what, got, want)
+	}
 }

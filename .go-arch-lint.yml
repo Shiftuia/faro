@@ -142,6 +142,7 @@ deps:
       - gitx
   adapterGitleaks:
     mayDependOn:
+      - contract
       - harvest
   # The composition root injects the writer into the adapter and the adapter into
   # the writer, each behind a port of broker. Deep scan reads such an injection as
