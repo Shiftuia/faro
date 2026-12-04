@@ -55,6 +55,6 @@ alone, `AllWorkTypes` and `AllSchemas` every shipped file. The other C5
 tests are in step5 (config), daemon (health, UI, intake, image probe),
 step10 (`--pull=never`) and boundary (vocabulary).
 
-The check stage (E5) assumes `WorkTypeStage.Network *contract.StageNetwork` (`none`, `open`; nil means none). `worktype.Load` loads an active check stage whose input stages are `rw-main` execute stages and refuses any other input, naming the check stage; it refuses `open` on a deliver stage, naming it. The shipped `dev.repo-lite` is v4 with the one gap `local-branch-delivery`; its v3 digest joins `testdata/released.json`. Its other tests are in step10 (`check_test.go`).
+The check stage (E5) assumes `WorkTypeStage.Network *contract.StageNetwork` (`none`, `open`; nil means none). `worktype.Load` loads an active check stage whose input stages are `rw-main` execute stages and refuses any other input, naming the check stage; it refuses `open` on a deliver stage, naming it. Its other tests are in step10 (`check_test.go`). With E6 (`local-branch-delivery`) the shipped `dev.repo-lite` is v5, active with no gap; the preview tests take `shipped.DevPreview`, a copy naming the gap `later`, and config fixtures without dev bindings take `shipped.PreviewWorkTypesDir`.
 
 Run `go test -short ./acceptance/declaration`.

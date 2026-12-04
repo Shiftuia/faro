@@ -16,7 +16,7 @@ import (
 
 func toml(t *testing.T, skills string) string {
 	t.Helper()
-	return configTOML(t, skills, shipped.WorkTypesDir(t))
+	return configTOML(t, skills, shipped.PreviewWorkTypesDir(t))
 }
 
 func writeTokenFile(t *testing.T, name string) string {

@@ -9,14 +9,14 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/config"
 )
 
 // K-53. The branch setting names one branch, including when it contains slashes.
 func TestConfigRejectsMainBranchGlobs(t *testing.T) {
 	dir := t.TempDir()
-	workTypes, err := filepath.Abs("../../config/work-types")
-	must(t, err)
+	workTypes := shipped.PreviewWorkTypesDir(t)
 	tokenFile := filepath.Join(dir, "spare.token")
 	must(t, os.WriteFile(tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN=step8-fixture-token\n"), 0600))
 	fixture := strings.NewReplacer(`"WORK_TYPES_DIR"`, fmt.Sprintf("%q", workTypes),
