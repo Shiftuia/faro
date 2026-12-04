@@ -16,13 +16,11 @@ import (
 
 const devSchemaFile = "schemas/result.dev.v1.json"
 
-var devGaps = []contract.Key{"local-branch-delivery"}
-
-// devRepoLite is the shipped dev.repo-lite declaration as a generic JSON document, a fresh copy on every call.
-func devRepoLite(t testing.TB) map[string]any {
+// devPreview is the shipped dev.repo-lite made a preview naming the gap "later", a fresh copy on every call.
+func devPreview(t testing.TB) map[string]any {
 	t.Helper()
 	var d map[string]any
-	must(t, json.Unmarshal(shipped.WorkType(t, "dev.repo-lite"), &d))
+	must(t, json.Unmarshal(shipped.DevPreview(t), &d))
 	return d
 }
 
@@ -98,10 +96,10 @@ func wantEdge(t testing.TB, d worktype.Declaration, from contract.Key, on contra
 	}
 }
 
-// The shipped dev.repo-lite loads beside research as a preview naming its one gap, with item 6's graph: an
-// agent writing a fresh checkout of the task's one repo, a check of its output, and a local branch for the human
-// merge, all on the repo's toolchain image. Research stays active with no gap.
-func TestDevRepoLiteShipsAsPreview(t *testing.T) {
+// The shipped dev.repo-lite loads beside research as an active type naming no gap, its last one built, with item 6's
+// graph: an agent writing a fresh checkout of the task's one repo, a check of its output, and a local branch for
+// the human merge, all on the repo's toolchain image. Research stays active with no gap.
+func TestDevRepoLiteShipsActive(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
 	research := named(t, decls, "research")
@@ -109,11 +107,9 @@ func TestDevRepoLiteShipsAsPreview(t *testing.T) {
 	equal(t, "research gaps", len(research.Decl.Gaps), 0)
 
 	dev := named(t, decls, "dev.repo-lite")
-	equal(t, "version", dev.Ref.Version, 4)
-	equal(t, "status", dev.Decl.Status, contract.WorkTypeStatusPreview)
-	if !slices.Equal(dev.Decl.Gaps, devGaps) {
-		t.Fatalf("gaps %v, want %v", dev.Decl.Gaps, devGaps)
-	}
+	equal(t, "version", dev.Ref.Version, 5)
+	equal(t, "status", dev.Decl.Status, contract.WorkTypeStatusActive)
+	equal(t, "gaps", len(dev.Decl.Gaps), 0)
 	if !slices.Equal(dev.Decl.Intake.Repos, []contract.RepoCount{contract.RepoCountOne}) {
 		t.Fatalf("intake repos %v, want one", dev.Decl.Intake.Repos)
 	}
@@ -172,17 +168,16 @@ func TestDeclarationStatusRules(t *testing.T) {
 		base     func(testing.TB) map[string]any
 		edit     func(d map[string]any)
 		mentions []string
-		// active is a declaration the loader takes as active: all it still lacks is its Deliverer, which serve's
-		// startup check refuses.
+		// active is a declaration the loader takes as active.
 		active bool
 	}{
-		{name: "preview turned active with its gaps", base: devRepoLite, mentions: []string{"dev.repo-lite", "local-branch-delivery"},
+		{name: "preview turned active with its gaps", base: devPreview, mentions: []string{"dev.repo-lite", "later"},
 			edit: func(d map[string]any) { d["status"] = "active" }},
-		{name: "preview turned active without its gaps", base: devRepoLite, active: true,
+		{name: "preview turned active without its gaps", base: devPreview, active: true,
 			edit: func(d map[string]any) { d["status"] = "active"; delete(d, "gaps") }},
-		{name: "preview naming no gap", base: devRepoLite, mentions: []string{"dev.repo-lite", "gap"},
+		{name: "preview naming no gap", base: devPreview, mentions: []string{"dev.repo-lite", "gap"},
 			edit: func(d map[string]any) { d["gaps"] = []any{} }},
-		{name: "gap named twice", base: devRepoLite, mentions: []string{"gaps"},
+		{name: "gap named twice", base: devPreview, mentions: []string{"gaps"},
 			edit: func(d map[string]any) { d["gaps"] = []any{"harvest", "harvest"} }},
 		{name: "active declaration naming a gap", base: research, mentions: []string{"research", "later"},
 			edit: func(d map[string]any) { d["status"] = "active"; d["gaps"] = []any{"later"} }},

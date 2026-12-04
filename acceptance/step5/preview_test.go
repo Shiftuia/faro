@@ -132,8 +132,8 @@ func loadWithTypes(t *testing.T, contents string) ([]config.WorkType, error) {
 	return types, err
 }
 
-// Config checks a declaration's bindings (role bridge, capacity and image rows) only when it is active: the
-// shipped dev.repo-lite preview loads although config holds none of its rows, and a type needing rows config lacks
+// Config checks a declaration's bindings (role bridge, capacity and image rows) only when it is active:
+// dev.repo-lite made a preview loads although config holds none of its rows, and a type needing rows config lacks
 // loads as a preview but fails as active, naming what is missing.
 func TestConfigLoadsAPreviewWithoutItsBindings(t *testing.T) {
 	skills := t.TempDir()
@@ -141,7 +141,7 @@ func TestConfigLoadsAPreviewWithoutItsBindings(t *testing.T) {
 	check(t, err)
 	i := slices.IndexFunc(types, func(w config.WorkType) bool { return w.Ref.Name == "dev.repo-lite" })
 	if i < 0 {
-		t.Fatalf("config loaded %d work types without the shipped dev.repo-lite preview", len(types))
+		t.Fatalf("config loaded %d work types without the dev.repo-lite preview", len(types))
 	}
 	equal(t, types[i].Decl.Status, contract.WorkTypeStatusPreview)
 	equal(t, len(types[i].Decl.Gaps), 1)

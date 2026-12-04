@@ -21,8 +21,7 @@ import (
 
 func loadBrokerSelection(t *testing.T, selection string) contract.Config {
 	t.Helper()
-	declarations, err := filepath.Abs("../../config/work-types")
-	must(t, err)
+	declarations := shipped.PreviewWorkTypesDir(t)
 	base := string(file(t, "../step5/testdata/config.toml"))
 	start := strings.Index(base, "[hostres]\n")
 	end := strings.Index(base, "[limits]\n")

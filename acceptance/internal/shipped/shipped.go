@@ -67,9 +67,38 @@ func WorkType(t testing.TB, name string) []byte {
 	return Read(t, "config/work-types/"+name+".json")
 }
 
+// DevPreview is the shipped dev.repo-lite turned into a preview naming the one gap "later": a preview for the tests
+// of previews, which no longer ship one.
+func DevPreview(t testing.TB) []byte {
+	t.Helper()
+	var d map[string]any
+	if err := json.Unmarshal(WorkType(t, "dev.repo-lite"), &d); err != nil {
+		t.Fatal(err)
+	}
+	d["status"], d["gaps"] = "preview", []any{"later"}
+	raw, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// PreviewWorkTypesDir is a fresh work_types_dir holding research, DevPreview as dev.repo-lite and every shipped
+// result schema: the shipped set with dev.repo-lite still a preview, for a config fixture that holds research's
+// bindings alone.
+func PreviewWorkTypesDir(t testing.TB) string {
+	t.Helper()
+	files := AllSchemas(t)
+	files["research.json"] = WorkType(t, "research")
+	files["dev.repo-lite.json"] = DevPreview(t)
+	dir := t.TempDir()
+	WriteWorkTypes(t, dir, files)
+	return dir
+}
+
 // WorkTypes are the shipped research declaration and the result schemas it names, keyed as the loader takes them:
-// "research.json" and "schemas/<file>". Most fixtures need exactly the one active type; AllWorkTypes adds the
-// shipped previews.
+// "research.json" and "schemas/<file>". Most fixtures need exactly the one type whose bindings they hold;
+// AllWorkTypes adds dev.repo-lite.
 func WorkTypes(t testing.TB) map[string][]byte {
 	t.Helper()
 	files := Schemas(t)

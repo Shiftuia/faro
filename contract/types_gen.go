@@ -891,7 +891,8 @@ type ConfigReposElem struct {
 	// ID corresponds to the JSON schema field "id".
 	ID Key `json:"id"`
 
-	// Live checkout; agents get it read-only at most.
+	// The owner's own checkout of the repo: agents get it read-only at most, and a
+	// local-branch delivery creates its faro/* branch there.
 	LivePath *AbsPath `json:"live_path"`
 
 	// MainBranch corresponds to the JSON schema field "main_branch".

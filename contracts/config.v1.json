@@ -396,7 +396,7 @@
                 "type": "null"
               }
             ],
-            "description": "Live checkout; agents get it read-only at most."
+            "description": "The owner's own checkout of the repo: agents get it read-only at most, and a local-branch delivery creates its faro/* branch there."
           }
         }
       },

@@ -39,7 +39,7 @@ func TestRunnerOwnsTokenFileValidation(t *testing.T) {
 	writeConfig := func(t *testing.T, accounts []map[string]any) string {
 		t.Helper()
 		cfg := shipped.Instance[map[string]any](t, "config.example")
-		cfg["work_types_dir"] = shipped.WorkTypesDir(t)
+		cfg["work_types_dir"] = shipped.PreviewWorkTypesDir(t)
 		cfg["routing"].(map[string]any)["accounts"] = accounts
 		delete(cfg["notify"].(map[string]any), "discord")
 		delete(cfg["notify"].(map[string]any), "target")

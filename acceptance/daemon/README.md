@@ -54,6 +54,6 @@ Each Go test comment names its matching criterion.
 - A GC that fails a removal finishes `ok: false`, `unavailable`, and still carries
   its `maintenance_result`; `gc.removals_failed` counts the paths it could not
   remove (optional in the schema, so older results stay valid).
-- `writable_test.go` (E3): a restart over the released `dev.repo-lite` v1
-  (`testdata/released/`) registers the shipped version beside it, and an
-  active `rw-main` type with empty params passes every startup check.
+- `writable_test.go` (E3, E6): a restart over the released `dev.repo-lite` v1 (`testdata/released/`) registers
+  the shipped active version beside it once every repo has a `live_path` clone (refused naming the repo without
+  one), and an active `rw-main` type with empty params passes every startup check.
