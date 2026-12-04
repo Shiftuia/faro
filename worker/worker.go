@@ -269,6 +269,9 @@ type Dependencies struct {
 	// them directly through Process. A deliver job reaches neither: Exec hands
 	// it straight to Deliverers.
 	AgentRuntime AgentRuntime
+	// Sandbox runs a check job's one command inside its own container; nil fails every check
+	// run spawn_error before any container.
+	Sandbox Sandbox
 	// Deliverers are the Deliverer ports of a deliver job, by its declaration's
 	// deliver stage's target (ADR 0030): the payload's own registry.
 	Deliverers map[contract.Key]Deliverer

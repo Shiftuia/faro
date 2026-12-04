@@ -65,6 +65,110 @@ func ResolveDev(
 	return ref, nil
 }
 
+// checkToolchainImageKey is work-type.v2's reserved image key: worker/prepare cannot import
+// core/graph (ADR layering), so it names the same reserved word graph.ReservedToolchainImageKey
+// does, literally.
+const checkToolchainImageKey = "repo-toolchain"
+
+// Defaults of a repo contract's [dev.check] table, applied when timeout_s or output_bytes is
+// absent (run-isolation: "Check output and time").
+const (
+	checkDefaultTimeoutS    = 1800
+	checkDefaultOutputBytes = 16 * 1024 * 1024
+)
+
+// ResolveCheck fills dev's scratch_mib from declared's [dev] table and, when image names the
+// reserved toolchain key, resolves it through dev.Images too; it returns that image ref and the
+// check's published spec from [dev.check] (env, timeout_s and output_bytes, their defaults
+// applied) for the caller to copy onto job.Spec.Check, and fills dev.CheckArgv. It fails closed,
+// before any container, each refusal naming repoID and its condition: without declared.Dev,
+// ErrDevSettings; scratch_mib + 512 not below memMiB, ErrDevSettings; a reserved toolchain key
+// dev.Images lacks, ErrToolchainMissing; a duplicate or malformed env name, ErrDevSettings; a
+// timeout_s not below wallS, ErrDevSettings.
+func ResolveCheck(
+	repoID contract.Key, dev *contract.DevSpec, declared *contract.RepoContract, memMiB, wallS int, image string,
+) (string, contract.CheckSpec, error) {
+	if declared == nil || declared.Dev == nil {
+		return "", contract.CheckSpec{}, fmt.Errorf("worker/prepare: repo %s names no [dev] table: %w", repoID, ErrDevSettings)
+	}
+	settings := declared.Dev
+	if settings.ScratchMiB+512 >= memMiB {
+		return "", contract.CheckSpec{}, fmt.Errorf("worker/prepare: repo %s scratch_mib %d leaves no room in %d MiB: %w",
+			repoID, settings.ScratchMiB, memMiB, ErrDevSettings)
+	}
+	ref := image
+	if image == checkToolchainImageKey {
+		r, ok := dev.Images[string(settings.Toolchain)]
+		if !ok {
+			return "", contract.CheckSpec{}, fmt.Errorf(
+				"worker/prepare: repo %s names toolchain %q, which config declares no [images.<key>] row for: %w",
+				repoID, settings.Toolchain, ErrToolchainMissing)
+		}
+		ref = r
+	}
+	timeoutS := checkDefaultTimeoutS
+	if settings.Check.TimeoutS != nil {
+		timeoutS = *settings.Check.TimeoutS
+	}
+	if timeoutS >= wallS {
+		return "", contract.CheckSpec{}, fmt.Errorf(
+			"worker/prepare: repo %s check timeout_s %d is not below the run's wall budget %d: %w",
+			repoID, timeoutS, wallS, ErrDevSettings)
+	}
+	outputBytes := checkDefaultOutputBytes
+	if settings.Check.OutputBytes != nil {
+		outputBytes = *settings.Check.OutputBytes
+	}
+	env, err := checkEnv(settings.Check.Env)
+	if err != nil {
+		return "", contract.CheckSpec{}, fmt.Errorf("worker/prepare: repo %s: %w: %w", repoID, ErrDevSettings, err)
+	}
+	scratch := settings.ScratchMiB
+	dev.ScratchMiB = &scratch
+	dev.CheckArgv = append([]string{}, settings.Check.Argv...)
+	return ref, contract.CheckSpec{Env: env, TimeoutS: &timeoutS, OutputBytes: &outputBytes}, nil
+}
+
+// checkEnv turns declared's [dev.check] env into the job's own CheckSpecEnvElem list, refusing a
+// name that is not ASCII letters, digits and underscore not starting with a digit, a duplicate
+// name, or a value holding NUL.
+func checkEnv(declared []contract.EnvVar) ([]contract.CheckSpecEnvElem, error) {
+	seen := make(map[string]bool, len(declared))
+	out := make([]contract.CheckSpecEnvElem, 0, len(declared))
+	for _, e := range declared {
+		if !validEnvName(e.Name) {
+			return nil, errors.New("invalid env name " + e.Name)
+		}
+		if seen[e.Name] {
+			return nil, errors.New("duplicate env name " + e.Name)
+		}
+		if strings.ContainsRune(e.Value, 0) {
+			return nil, errors.New("env " + e.Name + " value holds NUL")
+		}
+		seen[e.Name] = true
+		out = append(out, contract.CheckSpecEnvElem(e))
+	}
+	return out, nil
+}
+
+// validEnvName enforces repo-contract.v1's env_var.name: ASCII letters, digits and underscore,
+// not starting with a digit (a byte loop, INV-2).
+func validEnvName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		switch {
+		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c == '_':
+		case c >= '0' && c <= '9' && i > 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // firstUnmatchableProtectedPath returns the first entry of protected whose path, split on "/"
 // after one allowed trailing "/", holds an empty, "." or ".." component: no checkout path ever
 // has one, so such an entry would be listed to the agent and left writable. It returns "" when

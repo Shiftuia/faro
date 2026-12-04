@@ -39,7 +39,10 @@ func adapterFor(job contract.Job) (StageAdapter, error) {
 		}
 		return deliverStage{}, nil
 	case contract.StageKindCheck:
-		return nil, errors.New("worker: stage kind check is not yet built")
+		if job.Spec.Check == nil || job.Spec.Agent != nil || job.Spec.Deliver != nil {
+			return nil, errors.New("worker: a check job needs a check spec alone")
+		}
+		return checkStage{}, nil
 	default:
 		return nil, errors.New("worker: unknown stage kind " + string(job.Kind))
 	}
@@ -155,5 +158,16 @@ func (deliverStage) Prompt(context.Context, contract.Job, Instructions, prepare.
 }
 
 func (deliverStage) Kind(contract.Job) (contract.InvocationKind, error) {
+	return contract.InvocationKindInitial, nil
+}
+
+// checkStage runs the repo contract's own check once; it reads no prompt.
+type checkStage struct{}
+
+func (checkStage) Prompt(context.Context, contract.Job, Instructions, prepare.Pins) ([]byte, error) {
+	return nil, nil
+}
+
+func (checkStage) Kind(contract.Job) (contract.InvocationKind, error) {
 	return contract.InvocationKindInitial, nil
 }
