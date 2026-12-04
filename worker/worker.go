@@ -218,9 +218,6 @@ type Runner interface {
 	// the run's invocations confirmed, empty when none did. It is nil when that
 	// record is not the session's or cannot be read any more.
 	Transcript(job contract.Job, ref contract.TranscriptRef, session string) *contract.TranscriptRef
-	// ProtectedPaths is the CLI's own per-repo settings a writable checkout
-	// protects, added to Faro's floor before the repo contract's own.
-	ProtectedPaths() []contract.RelPath
 }
 
 // Turn is one CLI process a Runner has planned, framed by whatever host its
@@ -306,6 +303,9 @@ type Dependencies struct {
 	// SecretScanner scans an rw-main run's harvest before anything is written to its clone; nil
 	// makes every rw-main run's harvest fail loudly.
 	SecretScanner harvest.SecretScanner
+	// SensitivePaths are the harvest's own sensitive entries: Faro's, then its CLI registry's,
+	// named in a harvest commit's Faro-Sensitive trailers, never refused.
+	SensitivePaths []contract.RelPath
 	// CloneLocks serializes this worker's own fetches, checkouts and pin removals against
 	// maintenance's GC, one clone at a time: cmd/faro composes the same registry into both.
 	CloneLocks *gitx.CloneLocks

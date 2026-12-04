@@ -1,6 +1,6 @@
 // Package harvest turns a writable checkout's tree into one commit on its run's own out ref
-// (run-isolation: "The harvest of a writable tree"). Its checks run first, over a copy and the
-// checkout's own metadata alone: nothing is written to the clone until they pass. It depends on
+// (run-isolation: "The harvest of a writable tree"). What git itself would record when the tree is
+// staged is what is checked: no ancestor, link or mode classification of its own. It depends on
 // nothing but gitx, contract and the standard library.
 package harvest
 
@@ -8,10 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -22,9 +19,9 @@ import (
 )
 
 // OwnerFile is Prepare's own marker, naming the run a workspace belongs to (worker/prepare's
-// ClaimWorkspace): never the agent's work, so the harvest leaves it out of enumeration, items and
-// staging (run-isolation: "Prepare's .faro-owner is never the agent's work"). Exported so
-// worker/prepare names the same file.
+// ClaimWorkspace): never the agent's work, so the harvest leaves it out of enumeration and staging
+// (run-isolation: "Prepare's .faro-owner is never the agent's work"). Exported so worker/prepare
+// names the same file.
 const OwnerFile = ".faro-owner"
 
 // ownerPathspec excludes the root OwnerFile alone, never a same-named path elsewhere in the tree.
@@ -40,14 +37,15 @@ type Limits struct {
 // Request is one harvest: Clone is the repo's configured clone, holding the objects and refs a
 // harvest writes (its git dir is <Clone>/.git); Workspace is the run's own independent checkout,
 // read as data only, at Base. Scratch does not exist yet; Harvest creates it 0700 for the scratch
-// index and the scanner's own copies. Message is the commit message, used close to verbatim.
-// RequireChange refuses an unchanged tree instead of returning a nil Output. GitTimeout bounds
-// each git call; zero leaves only ctx.
+// index. Message is the commit message, used close to verbatim but for a Faro-Sensitive trailer
+// per Sensitive path the commit changes. RequireChange refuses an unchanged tree instead of
+// returning a nil Output. GitTimeout bounds each git call; zero leaves only ctx.
 type Request struct {
 	Clone, Workspace, Scratch string
 	Base                      contract.GitSHA
 	Run                       contract.UUID
 	Protected                 []contract.RelPath
+	Sensitive                 []contract.RelPath
 	Limits                    Limits
 	Author                    contract.GitIdentity
 	When                      time.Time
@@ -64,46 +62,21 @@ type Output struct {
 	Ref          string
 }
 
-// ItemKind names what a scanned Item holds.
-type ItemKind string
-
-const (
-	ItemContent    ItemKind = "content"
-	ItemLinkTarget ItemKind = "link_target"
-	ItemPath       ItemKind = "path"
-	ItemMessage    ItemKind = "message"
-)
-
-// Item is one thing a SecretScanner reads: a changed file's bytes, a changed link's target, the
-// one ItemPath item (every changed path, one per line, Path empty) or the one ItemMessage item
-// (Path empty).
-type Item struct {
-	Kind ItemKind
-	Path string
-	Data []byte
-}
-
-// Finding names a rule a SecretScanner's report matched, by the index of items it was given.
-type Finding struct {
-	Rule string
-	Item int
-}
-
-// SecretScanner scans every item of a harvest once, before anything is written to the clone.
+// SecretScanner scans a harvest's commit, written but not yet referenced, and its message, before
+// anything points at it.
 type SecretScanner interface {
-	Scan(ctx context.Context, scratch string, items []Item) ([]Finding, error)
+	Scan(ctx context.Context, repo string, base, commit contract.GitSHA, message string) (leaked bool, err error)
 }
 
-// Refusal is the error of every harvest a check stopped before anything was written. Reason is
-// "no_change", "limit", "gitlink", "git_dir", "link", "mode" (class harvest_refused), "protected"
-// (permission_violation) or a gitleaks rule id (secret_in_output). Item and Path, set only for a
-// secret_in_output refusal, name the finding's item; Path is empty for an ItemPath or ItemMessage
-// finding, and this type's Error never repeats a scanned secret.
+// Refusal is the error of every harvest a check stopped. Reason is "no_change", "limit" or
+// "gitlink" (class harvest_refused), "protected" (permission_violation) or "secret"
+// (secret_in_output). Path, empty for "no_change" and a tree-wide "limit", names the offending
+// path; a secret refusal never names one, since the path it would name is the agent's own choice
+// and could itself hold the secret.
 type Refusal struct {
 	Class  contract.FailureClass
 	Reason string
 	Path   string
-	Item   ItemKind
 }
 
 func (r *Refusal) Error() string {
@@ -121,7 +94,10 @@ func refuseHarvest(reason, path string) error {
 
 // Harvest turns req's workspace tree into one commit on refs/faro/out/<req.Run, 32 hex> of
 // req.Clone, created only: an existing out ref is never moved. It returns a nil Output with a nil
-// error for an unchanged tree when !req.RequireChange; every other refusal is a *Refusal.
+// error for an unchanged tree when !req.RequireChange; every other refusal is a *Refusal. Before
+// writing any object it refuses a tree changing more paths or bytes than req.Limits allow; once
+// staged, it refuses a gitlink or a protected path the staged tree records, over the diff against
+// req.Base; its scanner then reads the written commit, not yet referenced, and its message.
 func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if req.Scanner == nil {
 		return nil, errors.New("harvest: no secret scanner configured")
@@ -133,84 +109,54 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if _, err := g.run(ctx, "read-tree", string(req.Base)); err != nil {
 		return nil, fmt.Errorf("harvest: read-tree: %w", err)
 	}
-	changes, err := changedPaths(ctx, g, req.Workspace)
+	changes, err := changedPaths(ctx, g)
 	if err != nil {
 		return nil, err
-	}
-	modes, err := indexModes(ctx, g)
-	if err != nil {
-		return nil, err
-	}
-	changes, err = classify(ctx, g, changes, req.Workspace, modes)
-	if err != nil {
-		return nil, wrapPathRefusal(ctx, req, err)
 	}
 	if err := checkLimits(changes, req.Limits); err != nil {
-		return nil, wrapPathRefusal(ctx, req, err)
+		return nil, err
 	}
-	if err := checkProtected(changes, req.Protected); err != nil {
-		return nil, wrapPathRefusal(ctx, req, err)
-	}
-	items, err := readItems(changes, req)
+	tree, err := stage(ctx, g)
 	if err != nil {
 		return nil, err
 	}
-	findings, err := req.Scanner.Scan(ctx, req.Scratch, items)
+	baseTreeRaw, err := g.run(ctx, "rev-parse", string(req.Base)+"^{tree}")
+	if err != nil {
+		return nil, fmt.Errorf("harvest: base tree: %w", err)
+	}
+	if tree == contract.GitSHA(strings.TrimSpace(string(baseTreeRaw))) {
+		if req.RequireChange {
+			return nil, refuseHarvest("no_change", "")
+		}
+		return nil, nil
+	}
+	diff, err := diffTree(ctx, g, req.Base, tree)
+	if err != nil {
+		return nil, err
+	}
+	if path, ok := firstGitlink(diff); ok {
+		return nil, refuseHarvest("gitlink", path)
+	}
+	if path, ok := firstMatch(diff, req.Protected); ok {
+		return nil, refuse(contract.FailureClassPermissionViolation, "protected", path)
+	}
+	message := req.Message + sensitiveTrailers(diff, req.Sensitive)
+	commit, err := commitTree(ctx, g, req, tree, message)
+	if err != nil {
+		return nil, err
+	}
+	leaked, err := req.Scanner.Scan(ctx, req.Clone, req.Base, commit, message)
 	if err != nil {
 		return nil, fmt.Errorf("harvest: scan: %w", err)
 	}
-	if err := validateFindings(findings, len(items)); err != nil {
+	if leaked {
+		return nil, refuse(contract.FailureClassSecretInOutput, "secret", "")
+	}
+	ref, err := createRef(ctx, g, req.Run, commit)
+	if err != nil {
 		return nil, err
 	}
-	if len(findings) > 0 {
-		primary := items[findings[0].Item]
-		path := primary.Path
-		// A secret in the path listing itself means some changed path's own spelling is the
-		// secret: no finding may then name a path, since the one holding it is unknown and any
-		// other would still repeat it verbatim.
-		for _, f := range findings {
-			if items[f.Item].Kind == ItemPath {
-				path = ""
-				break
-			}
-		}
-		return nil, &Refusal{Class: contract.FailureClassSecretInOutput, Reason: findings[0].Rule, Path: path, Item: primary.Kind}
-	}
-	return commit(ctx, g, req, changes)
-}
-
-// validateFindings rejects a Finding with an empty rule or an item index out of range as an
-// error, never a refusal: the port's own answer is checked the same way Harvest checks the
-// gitleaks adapter's (run-isolation: "The harvest checks the port's answer the same way").
-func validateFindings(findings []Finding, itemCount int) error {
-	for _, f := range findings {
-		if f.Rule == "" || f.Item < 0 || f.Item >= itemCount {
-			return fmt.Errorf("harvest: scan: invalid finding %+v", f)
-		}
-	}
-	return nil
-}
-
-// wrapPathRefusal confirms a refusal's own path holds no secret before it can reach the end
-// report's validator_errors: a changed path is the agent's own choice, and naming it unscanned
-// could publish whatever secret its own spelling held (run-isolation: "A refusal never repeats a
-// secret"). A non-refusal error, or a refusal with no path to check, passes through unchanged.
-func wrapPathRefusal(ctx context.Context, req Request, err error) error {
-	var r *Refusal
-	if !errors.As(err, &r) || r.Path == "" {
-		return err
-	}
-	findings, scanErr := req.Scanner.Scan(ctx, req.Scratch, []Item{{Kind: ItemPath, Data: []byte(r.Path)}})
-	if scanErr != nil {
-		return fmt.Errorf("harvest: scan: %w", scanErr)
-	}
-	if verifyErr := validateFindings(findings, 1); verifyErr != nil {
-		return verifyErr
-	}
-	if len(findings) > 0 {
-		return &Refusal{Class: contract.FailureClassSecretInOutput, Reason: findings[0].Rule, Item: ItemPath}
-	}
-	return err
+	return &Output{Commit: commit, Tree: tree, Ref: ref}, nil
 }
 
 // gitRunner runs git of req over its scratch index, with none of the workspace's own
@@ -228,20 +174,15 @@ func (g gitRunner) run(ctx context.Context, args ...string) ([]byte, error) {
 	return gitx.Run(ctx, gitx.Options{Timeout: g.req.GitTimeout, Env: g.env}, g.req.Workspace, full...)
 }
 
-// change is one path ls-files reported, classified by classify.
+// change is one path ls-files reported before any write, with its current size for the limits.
 type change struct {
-	// raw is ls-files' own string, a trailing "/" marking a gitlink; path is raw without it.
-	raw, path  string
-	components []string
-	// kind is 'd' (deletion), 'f' (regular file) or 'l' (symlink); zero until classify runs.
-	kind   byte
-	target string
-	size   int64
+	path string
+	size int64
 }
 
 // changedPaths reads the scratch index's own view of the workspace: every path added, modified or
-// deleted since req.Base, deduplicated.
-func changedPaths(ctx context.Context, g gitRunner, workspace string) ([]change, error) {
+// deleted since req.Base, deduplicated, with its current on-disk size (zero for a deletion).
+func changedPaths(ctx context.Context, g gitRunner) ([]change, error) {
 	raw, err := g.run(ctx, "ls-files", "-z", "--others", "--exclude-standard", "--modified", "--deleted", "--", ".", ownerPathspec)
 	if err != nil {
 		return nil, fmt.Errorf("harvest: ls-files: %w", err)
@@ -253,165 +194,27 @@ func changedPaths(ctx context.Context, g gitRunner, workspace string) ([]change,
 			continue
 		}
 		seen[p] = true
-		path := strings.TrimSuffix(p, "/")
-		out = append(out, change{raw: p, path: path, components: strings.Split(path, "/")})
-	}
-	return out, nil
-}
-
-// indexModes is the scratch index's own mode by path, read once: "160000" marks a path the index
-// already tracks as a gitlink, whatever classify later lstats there.
-func indexModes(ctx context.Context, g gitRunner) (map[string]string, error) {
-	raw, err := g.run(ctx, "ls-files", "-z", "--cached", "--stage")
-	if err != nil {
-		return nil, fmt.Errorf("harvest: ls-files --stage: %w", err)
-	}
-	modes := map[string]string{}
-	for _, line := range strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00") {
-		meta, path, ok := strings.Cut(line, "\t")
-		if !ok {
-			continue
-		}
-		if fields := strings.Fields(meta); len(fields) > 0 {
-			modes[path] = fields[0]
-		}
-	}
-	return modes, nil
-}
-
-// classify fills each listed change's kind, failing closed on the first one that is a nested
-// repository, a tracked gitlink, a path under a .git component, an escaping link or a special
-// file (run-isolation: "the harvest of a writable tree"), and returns changes extended with a
-// deletion for every tracked path a replaced directory's link or file now hides (run-isolation:
-// "What git would record is what is checked").
-func classify(ctx context.Context, g gitRunner, changes []change, workspace string, modes map[string]string) ([]change, error) {
-	var hidden []change
-	seen := map[string]bool{}
-	for i := range changes {
-		c := &changes[i]
-		seen[c.path] = true
-		if strings.HasSuffix(c.raw, "/") || modes[c.path] == "160000" {
-			return nil, refuseHarvest("gitlink", c.path)
-		}
-		if hasGitComponent(c.components) {
-			return nil, refuseHarvest("git_dir", c.path)
-		}
-		if err := classifyOne(c, workspace); err != nil {
-			return nil, err
-		}
-		if c.kind != 'l' && c.kind != 'f' {
-			continue
-		}
-		below, err := trackedBelow(ctx, g, c.path)
+		size, err := sizeOf(filepath.Join(g.req.Workspace, filepath.FromSlash(p)))
 		if err != nil {
 			return nil, err
 		}
-		for _, path := range below {
-			if seen[path] {
-				continue
-			}
-			seen[path] = true
-			hidden = append(hidden, change{raw: path, path: path, components: strings.Split(path, "/"), kind: 'd'})
-		}
-	}
-	// git's own listing can omit a changed ancestor entirely once it is ignored (ls-files reads a
-	// tracked path through a parent that became a link, misses one under a parent that became a
-	// file, and omits an ignored path): staging drops every tracked path below such an ancestor
-	// regardless, so every one of them is checked here even when nothing named the ancestor itself.
-	for trackedPath := range modes {
-		if seen[trackedPath] {
-			continue
-		}
-		if ancestorHidesPath(workspace, trackedPath) {
-			seen[trackedPath] = true
-			hidden = append(hidden, change{raw: trackedPath, path: trackedPath, components: strings.Split(trackedPath, "/"), kind: 'd'})
-		}
-	}
-	return append(changes, hidden...), nil
-}
-
-// ancestorHidesPath reports whether any proper ancestor directory of p, under workspace, is no
-// longer a real directory on disk.
-func ancestorHidesPath(workspace, p string) bool {
-	for dir := path.Dir(p); dir != "." && dir != "/"; dir = path.Dir(dir) {
-		info, err := os.Lstat(filepath.Join(workspace, filepath.FromSlash(dir)))
-		if err != nil || !info.IsDir() {
-			return true
-		}
-	}
-	return false
-}
-
-// trackedBelow is every path the scratch index still tracks under path (a trailing "/" scopes
-// ls-files to path's own subtree, never a same-named sibling), read only when classifyOne found a
-// link or a regular file there: a directory keeps whatever it tracked.
-func trackedBelow(ctx context.Context, g gitRunner, path string) ([]string, error) {
-	raw, err := g.run(ctx, "ls-files", "-z", "--cached", "--", path+"/")
-	if err != nil {
-		return nil, fmt.Errorf("harvest: %s: %w", path, err)
-	}
-	var out []string
-	for _, p := range strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00") {
-		if p != "" {
-			out = append(out, p)
-		}
+		out = append(out, change{path: p, size: size})
 	}
 	return out, nil
 }
 
-func classifyOne(c *change, workspace string) error {
-	full := filepath.Join(workspace, filepath.FromSlash(c.path))
+// sizeOf is full's own size on disk, without following a final symlink, zero for a path no longer
+// there (deleted, or hidden behind an ancestor a later change replaced).
+func sizeOf(full string) (int64, error) {
 	info, err := os.Lstat(full)
 	switch {
-	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
-		c.kind = 'd'
-		return nil
+	case errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
+		return 0, nil
 	case err != nil:
-		return fmt.Errorf("harvest: %s: %w", c.path, err)
-	case info.IsDir():
-		// A tracked file now a directory of its own: if staging would record a gitlink there
-		// (it has its own .git), that is the change kept, never a plain deletion.
-		if _, err := os.Lstat(filepath.Join(full, ".git")); err == nil {
-			return refuseHarvest("gitlink", c.path)
-		}
-		c.kind = 'd'
-		return nil
-	case info.Mode()&fs.ModeSymlink != 0:
-		target, err := os.Readlink(full)
-		if err != nil {
-			return fmt.Errorf("harvest: %s: %w", c.path, err)
-		}
-		if escapesTree(c.path, target) {
-			return refuseHarvest("link", c.path)
-		}
-		c.kind, c.target, c.size = 'l', target, int64(len(target))
-		return nil
-	case info.Mode().IsRegular():
-		c.kind, c.size = 'f', info.Size()
-		return nil
+		return 0, fmt.Errorf("harvest: %s: %w", full, err)
 	default:
-		return refuseHarvest("mode", c.path)
+		return info.Size(), nil
 	}
-}
-
-// hasGitComponent reports whether any of components case-insensitively equals ".git".
-func hasGitComponent(components []string) bool {
-	for _, c := range components {
-		if strings.EqualFold(c, ".git") {
-			return true
-		}
-	}
-	return false
-}
-
-// escapesTree reports whether a symlink at relPath pointing at target, absolute or relative,
-// resolves outside the tree after lexical cleaning from the link's own directory.
-func escapesTree(relPath, target string) bool {
-	if path.IsAbs(target) {
-		return true
-	}
-	joined := path.Clean(path.Join(path.Dir(relPath), target))
-	return joined == ".." || strings.HasPrefix(joined, "../")
 }
 
 func checkLimits(changes []change, limits Limits) error {
@@ -431,109 +234,115 @@ func checkLimits(changes []change, limits Limits) error {
 	return nil
 }
 
-func checkProtected(changes []change, protected []contract.RelPath) error {
-	for _, c := range changes {
-		if protectedMatch(protected, c.components) {
-			return refuse(contract.FailureClassPermissionViolation, "protected", c.path)
-		}
+// stage records every change the workspace holds against req.Base's tree, the owner marker aside,
+// and returns the resulting tree.
+func stage(ctx context.Context, g gitRunner) (contract.GitSHA, error) {
+	if _, err := g.run(ctx, "add", "--all", "--", ".", ownerPathspec); err != nil {
+		return "", fmt.Errorf("harvest: add: %w", err)
 	}
-	return nil
+	raw, err := g.run(ctx, "write-tree")
+	if err != nil {
+		return "", fmt.Errorf("harvest: write-tree: %w", err)
+	}
+	return contract.GitSHA(strings.TrimSpace(string(raw))), nil
 }
 
-// protectedMatch reports whether any prefix of components, at any depth, matches a protected
-// entry: a nested match (a protected directory holding the changed path) refuses the same as a
-// direct one.
-func protectedMatch(protected []contract.RelPath, components []string) bool {
+// diffEntry is one line of `diff-tree --raw` between req.Base and the staged tree.
+type diffEntry struct {
+	path       string
+	newMode    string
+	components []string
+}
+
+// diffTree is what the staged tree changes against base, in git's own path order: what staging
+// would actually record, hidden deletions behind a replaced ancestor included, with no classifying
+// pass of its own (run-isolation: "What git would record is what is checked").
+func diffTree(ctx context.Context, g gitRunner, base, tree contract.GitSHA) ([]diffEntry, error) {
+	raw, err := g.run(ctx, "diff-tree", "-r", "-z", "--raw", string(base), string(tree))
+	if err != nil {
+		return nil, fmt.Errorf("harvest: diff-tree: %w", err)
+	}
+	parts := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
+	var out []diffEntry
+	for i := 0; i+1 < len(parts); i += 2 {
+		fields := strings.Fields(parts[i])
+		if len(fields) < 5 {
+			continue
+		}
+		path := parts[i+1]
+		out = append(out, diffEntry{path: path, newMode: fields[1], components: strings.Split(path, "/")})
+	}
+	return out, nil
+}
+
+// firstGitlink is the first entry diff recorded at mode 160000 (a nested repository, a filled
+// gitlink or a tracked path a nested repository now replaces), in git's own order.
+func firstGitlink(diff []diffEntry) (string, bool) {
+	for _, e := range diff {
+		if e.newMode == "160000" {
+			return e.path, true
+		}
+	}
+	return "", false
+}
+
+// firstMatch is the first entry diff changes that matches one of entries, in git's own order.
+func firstMatch(diff []diffEntry, entries []contract.RelPath) (string, bool) {
+	for _, e := range diff {
+		if matchesAny(entries, e.components) {
+			return e.path, true
+		}
+	}
+	return "", false
+}
+
+// matchesAny reports whether components matches any of entries, the any-prefix rule
+// MatchesAnyProtected names, at any depth: a nested match (an entry holding the changed path, or
+// the changed path itself) counts the same as a direct one.
+func matchesAny(entries []contract.RelPath, components []string) bool {
 	for k := 1; k <= len(components); k++ {
-		if MatchesAnyProtected(protected, components[:k]) {
+		if MatchesAnyProtected(entries, components[:k]) {
 			return true
 		}
 	}
 	return false
 }
 
-// readItems reads every added or changed file's bytes and link target by fd, without following a
-// link, size rechecked against what classify saw; builds the one ItemPath and ItemMessage items.
-func readItems(changes []change, req Request) ([]Item, error) {
-	var items []Item
-	var paths []string
-	for _, c := range changes {
-		paths = append(paths, c.path)
-		switch c.kind {
-		case 'f':
-			data, err := readRegular(filepath.Join(req.Workspace, filepath.FromSlash(c.path)), c.size)
-			if err != nil {
-				return nil, err
-			}
-			items = append(items, Item{Kind: ItemContent, Path: c.path, Data: data})
-		case 'l':
-			items = append(items, Item{Kind: ItemLinkTarget, Path: c.path, Data: []byte(c.target)})
+// sensitiveTrailers is one "Faro-Sensitive: <path>" line per entry diff changes that matches
+// sensitive, in git's own path order.
+func sensitiveTrailers(diff []diffEntry, sensitive []contract.RelPath) string {
+	var b strings.Builder
+	for _, e := range diff {
+		if matchesAny(sensitive, e.components) {
+			b.WriteString("Faro-Sensitive: " + e.path + "\n")
 		}
 	}
-	items = append(items, Item{Kind: ItemPath, Data: []byte(strings.Join(paths, "\n"))})
-	items = append(items, Item{Kind: ItemMessage, Data: []byte(req.Message)})
-	return items, nil
+	return b.String()
 }
 
-// readRegular reads full by fd, never following a link at its final component, failing if its
-// size no longer matches wantSize.
-func readRegular(full string, wantSize int64) ([]byte, error) {
-	f, err := os.OpenFile(full, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		return nil, fmt.Errorf("harvest: %s: %w", full, err)
-	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("harvest: %s: %w", full, err)
-	}
-	if info.Size() != wantSize {
-		return nil, fmt.Errorf("harvest: %s changed size during the harvest", full)
-	}
-	data := make([]byte, info.Size())
-	if _, err := io.ReadFull(f, data); err != nil {
-		return nil, fmt.Errorf("harvest: %s: %w", full, err)
-	}
-	return data, nil
-}
-
-// commit adds every change to the scratch index and writes the tree, the commit and the out ref,
-// skipping the write for an unchanged tree unless req.RequireChange refuses it.
-func commit(ctx context.Context, g gitRunner, req Request, changes []change) (*Output, error) {
-	if _, err := g.run(ctx, "add", "--all", "--", ".", ownerPathspec); err != nil {
-		return nil, fmt.Errorf("harvest: add: %w", err)
-	}
-	treeRaw, err := g.run(ctx, "write-tree")
-	if err != nil {
-		return nil, fmt.Errorf("harvest: write-tree: %w", err)
-	}
-	tree := contract.GitSHA(strings.TrimSpace(string(treeRaw)))
-	baseTreeRaw, err := g.run(ctx, "rev-parse", string(req.Base)+"^{tree}")
-	if err != nil {
-		return nil, fmt.Errorf("harvest: base tree: %w", err)
-	}
-	if tree == contract.GitSHA(strings.TrimSpace(string(baseTreeRaw))) {
-		if req.RequireChange {
-			return nil, refuseHarvest("no_change", "")
-		}
-		return nil, nil
-	}
-	ref := "refs/faro/out/" + strings.ReplaceAll(string(req.Run), "-", "")
-	commitEnv := append([]string{}, g.env...)
+// commitTree writes tree as a commit of req.Base, with req.Author and req.When as both author and
+// committer and message verbatim.
+func commitTree(ctx context.Context, g gitRunner, req Request, tree contract.GitSHA, message string) (contract.GitSHA, error) {
+	env := append([]string{}, g.env...)
 	stamp := fmt.Sprintf("@%d +0000", req.When.Unix())
-	commitEnv = append(commitEnv,
+	env = append(env,
 		"GIT_AUTHOR_NAME="+req.Author.Name, "GIT_AUTHOR_EMAIL="+req.Author.Email, "GIT_AUTHOR_DATE="+stamp,
 		"GIT_COMMITTER_NAME="+req.Author.Name, "GIT_COMMITTER_EMAIL="+req.Author.Email, "GIT_COMMITTER_DATE="+stamp,
 	)
-	commitRaw, err := gitx.Run(ctx, gitx.Options{Timeout: req.GitTimeout, Env: commitEnv}, req.Workspace,
-		"--git-dir="+filepath.Join(req.Clone, ".git"), "commit-tree", string(tree), "-p", string(req.Base), "-m", req.Message)
+	raw, err := gitx.Run(ctx, gitx.Options{Timeout: req.GitTimeout, Env: env}, req.Workspace,
+		"--git-dir="+filepath.Join(req.Clone, ".git"), "commit-tree", string(tree), "-p", string(req.Base), "-m", message)
 	if err != nil {
-		return nil, fmt.Errorf("harvest: commit-tree: %w", err)
+		return "", fmt.Errorf("harvest: commit-tree: %w", err)
 	}
-	commitSHA := contract.GitSHA(strings.TrimSpace(string(commitRaw)))
+	return contract.GitSHA(strings.TrimSpace(string(raw))), nil
+}
+
+// createRef creates refs/faro/out/<run, 32 hex> at commit, failing if it already exists.
+func createRef(ctx context.Context, g gitRunner, run contract.UUID, commit contract.GitSHA) (string, error) {
+	ref := "refs/faro/out/" + strings.ReplaceAll(string(run), "-", "")
 	zero := strings.Repeat("0", 40)
-	if _, err := g.run(ctx, "update-ref", ref, string(commitSHA), zero); err != nil {
-		return nil, fmt.Errorf("harvest: update-ref: %w", err)
+	if _, err := g.run(ctx, "update-ref", ref, string(commit), zero); err != nil {
+		return "", fmt.Errorf("harvest: update-ref: %w", err)
 	}
-	return &Output{Commit: commitSHA, Tree: tree, Ref: ref}, nil
+	return ref, nil
 }
