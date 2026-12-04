@@ -411,6 +411,11 @@ func checkExitDescription(body contract.EventPayloadStageRunEndedResultBody) str
 	if sig, ok := body["signal"].(string); ok && sig != "" {
 		return "signal " + sig
 	}
+	// A stored result's exit_code decodes as encoding/json.Number (core imports neither, INV-1),
+	// whose own String is its literal decimal text; a plain float64 stays read too.
+	if n, ok := body["exit_code"].(interface{ String() string }); ok {
+		return "exit " + n.String()
+	}
 	if code, ok := body["exit_code"].(float64); ok {
 		return "exit " + strconv.Itoa(int(code))
 	}
@@ -423,7 +428,9 @@ func trailingLines(text string, maxRunes int) string {
 	if maxRunes <= 0 {
 		return ""
 	}
-	lines := strings.Split(text, "\n")
+	// A log's own trailing newline splits into a final empty line, which would otherwise consume
+	// the kept budget and crowd out the real last line's own fallback trim.
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 	kept, used := 0, 0
 	for i := len(lines) - 1; i >= 0; i-- {
 		add := utf8.RuneCountInString(lines[i])
