@@ -269,6 +269,7 @@ func recordRunSucceeded(rec *contract.StageRunRecord, ts contract.Timestamp, p c
 	rec.Result = &body
 	rec.RoutingKey = ptr(p.Result.RoutingKey)
 	rec.TreeSHA = copyPtr(p.Result.TreeSHA)
+	rec.Output = copyPtr(p.Result.Output)
 }
 
 func recordRunFailed(
@@ -293,6 +294,7 @@ func recordRunInvalidOutput(rec *contract.StageRunRecord, ts contract.Timestamp,
 	rec.Result = nil
 	rec.RoutingKey = nil
 	rec.TreeSHA = nil
+	rec.Output = nil
 }
 
 func recordRunProtocolError(
@@ -314,6 +316,7 @@ func recordRunProtocolError(
 	rec.Result = nil
 	rec.RoutingKey = nil
 	rec.TreeSHA = nil
+	rec.Output = nil
 }
 
 func recordRunStopped(rec *contract.StageRunRecord, ts contract.Timestamp, p contract.EventPayloadStageRunEnded) {
@@ -734,7 +737,8 @@ func applyRetryLadder(
 		}
 		return retry(nil, nil), nil
 	case contract.FailureClassAuth, contract.FailureClassBudgetExhausted, contract.FailureClassInvalidOutput,
-		contract.FailureClassProtocolError, contract.FailureClassPermissionViolation, contract.FailureClassUnreconciled:
+		contract.FailureClassProtocolError, contract.FailureClassPermissionViolation, contract.FailureClassUnreconciled,
+		contract.FailureClassToolchainMissing:
 		return gateOut()
 	default:
 		return Output{}, errors.New("task: unknown failure class " + string(class))
@@ -824,7 +828,7 @@ func isSessionLoss(c contract.FailureClass) bool {
 		return true
 	case contract.FailureClassLimit, contract.FailureClassAuth, contract.FailureClassTransient,
 		contract.FailureClassBudgetExhausted, contract.FailureClassInvalidOutput, contract.FailureClassProtocolError,
-		contract.FailureClassPermissionViolation, contract.FailureClassUnreconciled:
+		contract.FailureClassPermissionViolation, contract.FailureClassUnreconciled, contract.FailureClassToolchainMissing:
 		return false
 	default:
 		return false

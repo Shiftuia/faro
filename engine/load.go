@@ -262,6 +262,13 @@ func (w *writer) loadRuns(ctx context.Context, taskID string) ([]task.Run, error
 			}
 			rec.Result = &body
 		}
+		if r.OutputJson.Valid {
+			var output contract.StageOutput
+			if err := json.Unmarshal([]byte(r.OutputJson.String), &output); err != nil {
+				return nil, fmt.Errorf("engine: run %s output: %w", r.ID, err)
+			}
+			rec.Output = &output
+		}
 		for _, i := range invocations {
 			if i.StageRunID != r.ID {
 				continue

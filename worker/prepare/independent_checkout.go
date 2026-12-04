@@ -57,7 +57,12 @@ func (c *independentCheckout) run(ctx context.Context, job contract.Job, pins Pi
 			}
 		}
 		return nil
-	case contract.WorkspaceKindDir, contract.WorkspaceKindRwMain:
+	case contract.WorkspaceKindRwMain:
+		if len(job.Repos) != 1 {
+			return errors.New("worker/prepare: an rw-main workspace takes exactly one repo")
+		}
+		return c.attach(ctx, job.Repos[0], pins, workspace, run)
+	case contract.WorkspaceKindDir:
 		return errors.New("worker/prepare: no repo checkout is built for a " + string(job.WorkspaceKind) + " workspace")
 	default:
 		return errors.New("worker/prepare: unknown workspace kind " + string(job.WorkspaceKind))

@@ -253,9 +253,10 @@
         "invalid_output",
         "protocol_error",
         "permission_violation",
-        "unreconciled"
+        "unreconciled",
+        "toolchain_missing"
       ],
-      "description": "Open: a key the reference data registers. unreconciled: a side effect may have happened and its probe cannot decide; always a failure gate. The key rule applies."
+      "description": "Open: a key the reference data registers. unreconciled: a side effect may have happened and its probe cannot decide; always a failure gate. toolchain_missing: the repo contract's [dev] toolchain names no config [images.<key>] row. The key rule applies."
     },
     "stop_cause": {
       "enum": [
@@ -274,7 +275,7 @@
         "ro",
         "rw"
       ],
-      "description": "ro: read-only workspace; rw: a writable checkout, declarable and refused at load until it is built."
+      "description": "ro: read-only workspace; rw: the run's own fresh rw-main checkout, writable inside its container."
     },
     "workspace_kind": {
       "enum": [
@@ -283,7 +284,7 @@
         "dir",
         "rw-main"
       ],
-      "description": "Agent workspaces by repo count; dir also serves a deliver stage, which builds no checkout. rw-main (a writable fresh checkout) is declarable and refused at load until it is built."
+      "description": "Agent workspaces by repo count; dir also serves a deliver stage, which builds no checkout. rw-main: one repo's fresh independent clone, writable by an rw stage."
     },
     "output_mode": {
       "enum": [
@@ -531,8 +532,42 @@
         },
         "kind": {
           "$ref": "#/$defs/repo_kind"
+        },
+        "base_branch": {
+          "$ref": "#/$defs/key",
+          "description": "The branch an rw-main run checks out when its stage has no recorded output yet, instead of the repo's main_branch; only on the primary repo of a work type with an rw-main stage (semantic rule). The repo contract is still read at main_branch."
         }
       }
+    },
+    "stage_output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repo_id",
+        "base",
+        "commit",
+        "ref"
+      ],
+      "properties": {
+        "repo_id": {
+          "$ref": "#/$defs/repo_id"
+        },
+        "base": {
+          "$ref": "#/$defs/git_sha",
+          "description": "The commit the run's checkout started at."
+        },
+        "commit": {
+          "$ref": "#/$defs/git_sha",
+          "description": "The commit Faro built from the run's tree, in the repo's clone."
+        },
+        "ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "The clone's ref holding commit."
+        }
+      },
+      "description": "What an rw-main run recorded; a later run of a stage listing it in input_from starts from commit."
     },
     "outcome": {
       "type": "object",

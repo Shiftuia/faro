@@ -34,7 +34,11 @@
 - The shipped research v5 declares each stage's needs as data.
 - Each stage-need loader rule refuses its breaker, naming the stage or alias;
   a lease of the task's primary repo on an agent stage loads.
-- `rw` and `rw-main` decode and fail the load as not yet built.
+- An agent stage's `rw`, `rw-main` and image key `repo-toolchain` load
+  only together, `rw-main` in slot `one` with the other slots null (E3); a
+  refusal names the stage.
+- A shipped declaration keeps the bundle digest released under its name and
+  version (`testdata/released.json`); a changed one takes a new version.
 
 The other tests of this change live beside the harness they reuse: step3
 (start jobs, `input_from`, a lease on an agent stage), step4 (the queue

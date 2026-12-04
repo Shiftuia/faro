@@ -119,7 +119,11 @@ func cloneTaskSpec(spec contract.TaskSpec) contract.TaskSpec {
 		out.Acceptance = slices.Clone(spec.Acceptance)
 	}
 	if spec.Repos != nil {
-		out.Repos = slices.Clone(spec.Repos)
+		out.Repos = make([]contract.TaskRepo, len(spec.Repos))
+		for i, r := range spec.Repos {
+			r.BaseBranch = copyPtr(r.BaseBranch)
+			out.Repos[i] = r
+		}
 	}
 	out.Role = copyPtr(spec.Role)
 	if spec.Options != nil {
@@ -151,6 +155,7 @@ func cloneRun(r Run) Run {
 	rec.BrokerRef = cloneRef(rec.BrokerRef)
 	rec.Invocations = cloneInvocations(rec.Invocations)
 	rec.Capacity = cloneObservation(rec.Capacity)
+	rec.Output = copyPtr(rec.Output)
 	rec.PromptSHA256 = copyPtr(rec.PromptSHA256)
 	rec.RepoLeaseFencingToken = copyPtr(rec.RepoLeaseFencingToken)
 	if rec.Result != nil {

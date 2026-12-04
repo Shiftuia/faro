@@ -69,6 +69,74 @@ func (w *Worker) pinRepos(ctx context.Context, job contract.Job) (prepare.Pins, 
 	return pins, nil
 }
 
+// rwMainRef names one of the two private pin refs an rw-main Prepare may hold for its repo: the
+// main branch, always, since its contract is read there, never at the task's base; the checkout,
+// only when the job's checkout carries no commit of its own.
+func rwMainRef(run contract.UUID, part string) string {
+	return pinNamespace + string(run) + "-" + part
+}
+
+// pinRwMain fetches the repo's main branch, always, so Prepare reads its contract there, never at
+// the task's base. When the job's checkout carries no commit it also fetches the task's
+// base_branch (the main branch when none) for the checkout itself; a job whose checkout already
+// names a commit (an earlier run's harvested output) fetches nothing more, since that commit
+// already lives in the repo's clone. It returns the main branch's pin, the checkout's own commit,
+// and every ref it made, for the caller to remove once Prepare is done with them.
+func (w *Worker) pinRwMain(
+	ctx context.Context, job contract.Job, repo contract.JobReposElem,
+) (mainPin, checkoutCommit contract.GitSHA, refs []string, err error) {
+	remote := w.deps.Repos[repo.RepoID].Remote
+	if remote == "" {
+		return "", "", nil, errors.New("worker: repo " + string(repo.RepoID) + " has no declared remote")
+	}
+	if err := w.ensureClone(ctx, repo, remote); err != nil {
+		return "", "", nil, err
+	}
+	fetchPin := func(branch contract.Key, part string) (contract.GitSHA, error) {
+		ref := rwMainRef(job.StageRunID, part)
+		if err := w.requireAbsent(ctx, repo, ref); err != nil {
+			return "", err
+		}
+		refs = append(refs, ref)
+		if err := w.fetch(ctx, repo, remote, "+refs/heads/"+string(branch)+":"+ref); err != nil {
+			return "", err
+		}
+		raw, err := runGit(ctx, w.deps.GitTimeout, string(repo.ClonePath), "show-ref", "--verify", "--hash", ref)
+		if err != nil {
+			return "", err
+		}
+		return contract.GitSHA(strings.TrimSpace(string(raw))), nil
+	}
+	if mainPin, err = fetchPin(repo.MainBranch, "main"); err != nil {
+		return "", "", refs, err
+	}
+	if repo.Checkout != nil {
+		return mainPin, repo.Checkout.Commit, refs, nil
+	}
+	base := repo.MainBranch
+	if repo.BaseBranch != nil {
+		base = *repo.BaseBranch
+	}
+	checkoutCommit, err = fetchPin(base, "checkout")
+	return mainPin, checkoutCommit, refs, err
+}
+
+// dropRwMainPins removes every ref pinRwMain made, whatever became of the run's context.
+func (w *Worker) dropRwMainPins(ctx context.Context, repo contract.JobReposElem, refs []string) {
+	ctx = context.WithoutCancel(ctx)
+	for _, ref := range refs {
+		unlock, err := w.fetchTurn(repo.ClonePath).lock(ctx)
+		if err != nil {
+			continue
+		}
+		_, err = runGit(ctx, w.deps.GitTimeout, string(repo.ClonePath), "update-ref", "--no-deref", "-d", ref)
+		unlock()
+		if err != nil {
+			slog.WarnContext(ctx, "worker_pin_removal_failed", "repo_id", string(repo.RepoID), "error", err.Error())
+		}
+	}
+}
+
 // requireAbsent refuses a destination that exists in any form, a symbolic ref
 // and a dangling one included.
 func (w *Worker) requireAbsent(ctx context.Context, repo contract.JobReposElem, ref string) error {

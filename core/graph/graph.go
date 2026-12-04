@@ -290,11 +290,31 @@ func validateAgent(
 			return errors.New("graph: stage " + string(s.ID) + " names unknown workspace kind " + string(*kind))
 		}
 	}
+	if err := checkRwPairing(s, a); err != nil {
+		return err
+	}
 	r, ok := byID[a.ResultSchema]
 	if !ok {
 		return errors.New("graph: execute stage " + string(s.ID) + " names an unloaded result schema " + string(a.ResultSchema))
 	}
 	stageResults[s.ID] = r
+	return nil
+}
+
+// checkRwPairing enforces the x-faro-loader-rule "rw, rw-main and repo-toolchain come only
+// together": a stage naming any of permission rw, workspace rw-main in slot one, or image
+// repo-toolchain takes all three, with workspace slots zero and many both null.
+func checkRwPairing(s contract.WorkTypeStage, a *contract.StageAgent) error {
+	hasRw := slices.Contains(a.Permissions, contract.PermissionRw)
+	oneIsRwMain := a.Workspace.One != nil && *a.Workspace.One == contract.WorkspaceKindRwMain
+	isToolchain := a.Image == unbuiltImageKey
+	if !hasRw && !oneIsRwMain && !isToolchain {
+		return nil
+	}
+	if !hasRw || !oneIsRwMain || !isToolchain || a.Workspace.Zero != nil || a.Workspace.Many != nil {
+		return errors.New("graph: stage " + string(s.ID) +
+			" pairs permission rw, workspace rw-main and image repo-toolchain only together, with workspace slots zero and many null")
+	}
 	return nil
 }
 
@@ -491,14 +511,16 @@ func checkAliases(aliases []contract.WorkTypeIntakeAliasesElem, repos map[contra
 	return nil
 }
 
-// unbuiltImageKey is reserved for the repo contract's toolchain image (work-type.v2): not yet built.
-const unbuiltImageKey = contract.Key("repo-toolchain")
+// ReservedToolchainImageKey is reserved for the repo contract's toolchain image (work-type.v2),
+// resolved by the repo contract rather than a config row.
+const ReservedToolchainImageKey = contract.Key("repo-toolchain")
+
+const unbuiltImageKey = ReservedToolchainImageKey
 
 // checkStatusAndCapabilities applies work-type.v2's status/gaps rule before the capability check:
-// an active declaration names no gap and no stage needing a capability Faro has not built
-// (permission rw, workspace kind rw-main, stage kind check, image key repo-toolchain); a preview
-// names at least one gap and skips the capability check entirely, so it loads before the code
-// that runs it.
+// an active declaration names no gap and no stage needing a capability Faro has not built (stage
+// kind check); a preview names at least one gap and skips the capability check entirely, so it
+// loads before the code that runs it.
 func checkStatusAndCapabilities(decl contract.WorkType) error {
 	switch decl.Status {
 	case contract.WorkTypeStatusPreview:
@@ -520,20 +542,6 @@ func checkBuiltCapabilities(decl contract.WorkType) error {
 	for _, s := range decl.Stages {
 		if s.Kind == contract.StageKindCheck {
 			return errors.New("graph: stage " + string(s.ID) + " declares stage kind check, not yet built")
-		}
-		if s.Agent == nil {
-			continue
-		}
-		if slices.Contains(s.Agent.Permissions, contract.PermissionRw) {
-			return errors.New("graph: stage " + string(s.ID) + " declares permission rw, not yet built")
-		}
-		for _, kind := range []*contract.WorkspaceKind{s.Agent.Workspace.Zero, s.Agent.Workspace.One, s.Agent.Workspace.Many} {
-			if kind != nil && *kind == contract.WorkspaceKindRwMain {
-				return errors.New("graph: stage " + string(s.ID) + " declares workspace rw-main, not yet built")
-			}
-		}
-		if s.Agent.Image == unbuiltImageKey {
-			return errors.New("graph: stage " + string(s.ID) + " declares image repo-toolchain, not yet built")
 		}
 	}
 	return nil

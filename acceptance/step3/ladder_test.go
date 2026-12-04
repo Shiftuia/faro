@@ -128,6 +128,7 @@ func TestRetryLadder(t *testing.T) {
 		contract.FailureClassAuth:            "gate", contract.FailureClassBudgetExhausted: "gate",
 		contract.FailureClassInvalidOutput: "gate", contract.FailureClassProtocolError: "gate",
 		contract.FailureClassPermissionViolation: "gate", contract.FailureClassUnreconciled: "gate",
+		contract.FailureClassToolchainMissing: "gate",
 	}
 	for _, c := range schemaEnum(t, "common.v1.json", "$defs", "failure_class") {
 		if group[contract.FailureClass(c)] == "" {

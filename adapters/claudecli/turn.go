@@ -102,9 +102,13 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	t.args = []string{
 		"-p", "--output-format", "stream-json", "--verbose", "--json-schema", agent.Result.Wire,
 		"--model", string(agent.Route.Model), "--effort", string(agent.Route.Effort),
-		"--disallowedTools", deniedTools,
-		selector, t.session,
 	}
+	// A writable (rw-main) turn pre-approves edits and shell inside the container, the run's own
+	// isolation boundary (ADR 0026): the CLI never bypasses permissions on its own.
+	if in.Job.WorkspaceKind == contract.WorkspaceKindRwMain {
+		t.args = append(t.args, "--allowedTools", writableTools, "--strict-mcp-config")
+	}
+	t.args = append(t.args, "--disallowedTools", deniedTools, selector, t.session)
 	t.env = []string{homeEnv + "=" + t.home, "PWD=" + t.workspace}
 	seconds := func(n int) time.Duration { return time.Duration(n) * time.Second }
 	timeouts := in.Job.Timeouts

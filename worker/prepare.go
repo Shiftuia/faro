@@ -135,7 +135,41 @@ func (h *handling) prepareWorkspace(ctx context.Context, job contract.Job) (prep
 		}
 		return pins, prepare.OwnsWorkspace(job)
 	case contract.WorkspaceKindRwMain:
-		return nil, errors.New("worker: no workspace is built for a " + string(job.WorkspaceKind) + " kind")
+		if len(job.Repos) != 1 || job.Spec.Agent == nil || job.Dev == nil {
+			return nil, errors.New("worker: an rw-main job needs exactly one repo, an agent spec and a dev block")
+		}
+		runner, ok := h.w.deps.Runners[job.Spec.Agent.Route.CLI]
+		if !ok {
+			return nil, errors.New("worker: no runner for cli " + string(job.Spec.Agent.Route.CLI))
+		}
+		if err := prepare.ClaimWorkspace(job); err != nil {
+			return nil, err
+		}
+		repo := job.Repos[0]
+		mainPin, checkoutCommit, refs, err := h.w.pinRwMain(ctx, job, repo)
+		if err != nil {
+			return nil, err
+		}
+		defer h.w.dropRwMainPins(ctx, repo, refs)
+		declared, err := prepare.ReadRepoContract(ctx, h.w.deps.GitTimeout, repo, mainPin)
+		if err != nil {
+			return nil, err
+		}
+		image, err := prepare.ResolveDev(repo.RepoID, job.Dev, declared, job.Capacity.MemMiB, runner.ProtectedPaths())
+		if err != nil {
+			return nil, err
+		}
+		job.Spec.Agent.Image = image
+		pins := prepare.Pins{repo.RepoID: checkoutCommit}
+		if err := h.w.deps.Checkout(ctx, job, maps.Clone(pins)); err != nil {
+			return pins, fmt.Errorf("worker: checkout: %w", err)
+		}
+		readOnly, err := prepare.ProtectedReadOnly(string(job.Paths.Workspace), job.Dev.Protected)
+		if err != nil {
+			return pins, err
+		}
+		job.Dev.ReadOnly = append([]contract.RelPath{}, readOnly...)
+		return pins, prepare.OwnsWorkspace(job)
 	default:
 		return nil, errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))
 	}

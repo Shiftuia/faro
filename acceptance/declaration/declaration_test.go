@@ -172,25 +172,62 @@ func TestLoaderRefusesEachStageNeedRule(t *testing.T) {
 	}
 }
 
-// The writable workspace kind and permission item 6 builds are part of the format already, so a declaration naming
-// them decodes; the loader refuses it, naming the stage and saying it is not built yet, rather than run it read-only.
-func TestWritableWorkspaceIsDeclarableButNotYetBuilt(t *testing.T) {
-	for name, edit := range map[string]func(t *testing.T, d map[string]any){
-		"permission rw": func(t *testing.T, d map[string]any) { agent(t, d)["permissions"] = []any{"rw"} },
-		"workspace rw-main": func(t *testing.T, d map[string]any) {
-			workspace(t, d)["one"] = "rw-main"
-		},
+// writable makes research's execute stage an rw stage on rw-main for one repo, on the repo's toolchain image.
+func writable(t testing.TB, d map[string]any) {
+	t.Helper()
+	intake(d)["repos"], intake(d)["aliases"] = []any{"one"}, []any{}
+	a := agent(t, d)
+	a["permissions"], a["image"] = []any{"rw"}, "repo-toolchain"
+	a["workspace"] = map[string]any{"zero": nil, "one": "rw-main", "many": nil}
+}
+
+// The writable workspace is built: an active rw stage on rw-main for one repo, on the reserved toolchain image, loads.
+// rw, rw-main and the toolchain image come only together and only for one repo, so no stage writes a checkout
+// read-only runs share, and every writable job carries the dev block its Prepare needs.
+func TestLoaderPairsRwWithTheRwMainWorkspace(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(t testing.TB, d map[string]any)
+	}{
+		{"rw on ro-main", func(t testing.TB, d map[string]any) { workspace(t, d)["one"] = "ro-main" }},
+		{"rw-main with ro alone", func(t testing.TB, d map[string]any) { agent(t, d)["permissions"] = []any{"ro"} }},
+		{"rw-main in the zero slot", func(t testing.TB, d map[string]any) {
+			intake(d)["repos"] = []any{"zero", "one"}
+			workspace(t, d)["zero"] = "rw-main"
+		}},
+		{"rw-main in the many slot", func(t testing.TB, d map[string]any) {
+			intake(d)["repos"] = []any{"one", "many"}
+			workspace(t, d)["many"] = "rw-main"
+		}},
+		{"rw-main beside a read-only many slot", func(t testing.TB, d map[string]any) {
+			intake(d)["repos"] = []any{"one", "many"}
+			workspace(t, d)["many"] = "ro-main-set"
+		}},
+		{"rw-main beside a dir zero slot", func(t testing.TB, d map[string]any) {
+			intake(d)["repos"] = []any{"zero", "one"}
+			workspace(t, d)["zero"] = "dir"
+		}},
+		{"rw-main on a config image", func(t testing.TB, d map[string]any) { agent(t, d)["image"] = "agent" }},
+		{"toolchain image on ro-main", func(t testing.TB, d map[string]any) {
+			agent(t, d)["permissions"] = []any{"ro"}
+			workspace(t, d)["one"] = "ro-main"
+		}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			d := research(t)
-			edit(t, d)
+			writable(t, d)
+			tc.edit(t, d)
 			if _, err := decode.Decode("faro/work-type.v2", encode(t, d)); err != nil {
-				t.Fatalf("the format refuses %s: %v", name, err)
+				t.Fatalf("the format refuses %s: %v", tc.name, err)
 			}
-			_, err := load(t, d)
-			if err == nil || !strings.Contains(err.Error(), "execute") || !strings.Contains(err.Error(), "not yet") {
-				t.Fatalf("load = %v, want a refusal naming stage execute as not yet built", err)
+			if _, err := load(t, d); err == nil || !strings.Contains(err.Error(), "execute") {
+				t.Fatalf("load = %v, want a refusal naming stage execute", err)
 			}
 		})
 	}
+	d := research(t)
+	writable(t, d)
+	decls, err := load(t, d)
+	must(t, err)
+	equal(t, "status", decls[0].Decl.Status, contract.WorkTypeStatusActive)
 }

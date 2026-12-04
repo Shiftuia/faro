@@ -12,5 +12,7 @@ go test ./acceptance/step3/ -run 'TestRandomSequences/seed=17'   # replay one se
 ```
 No network and no regex; databases and repositories live in `t.TempDir()`.
 
+E3 (`rw_output_test.go`): an `rw-main` stage's start job carries `repos[0].base_branch` and every configured image in `dev.images`. Its `repos[0].checkout` is the newest listed run's recorded `output`, which core keeps on the run from `stage_run.ended`.
+
 ## Rules
 The acceptance criteria and pinned rules (cited in the tests as AC-n, rule n or a scenario id) are in `.agents/skills/acceptance-tests/references/step3.md`; the shared harness rules are in that skill.

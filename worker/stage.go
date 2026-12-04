@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -86,7 +87,53 @@ func (agentStage) Prompt(ctx context.Context, job contract.Job, instructions Ins
 				repo.RepoID, pin, repo.MainBranch, mount, repo.RepoID, pin)
 		}
 	}
+	if job.Dev != nil {
+		if err := devPrompt(&b, job, pins); err != nil {
+			return nil, err
+		}
+	}
 	return []byte(b.String()), nil
+}
+
+// devPrompt renders an rw-main job's checkout, its protected and read-only paths and its check,
+// from the published job alone. The checkout's commit and source name the run its output
+// continues (checkout.from_run), else the task's base branch, else the main branch; its own .git
+// is never listed read-only, since Prepare mounts the whole checkout writable; the check argv is
+// one compact JSON array, never joined with spaces.
+func devPrompt(b *strings.Builder, job contract.Job, pins prepare.Pins) error {
+	repo := job.Repos[0]
+	commit := pins[repo.RepoID]
+	var source string
+	switch {
+	case repo.Checkout != nil:
+		source = "the run " + string(repo.Checkout.FromRun) + "'s recorded output"
+	case repo.BaseBranch != nil:
+		source = "the base branch " + string(*repo.BaseBranch)
+	default:
+		source = "the main branch " + string(repo.MainBranch)
+	}
+	fmt.Fprintf(b, "\n## Checkout\n\nYour checkout is at commit `%s`, from %s. Its own `.git` is writable.\n", commit, source)
+	b.WriteString("\n## Protected paths\n\nThese paths are mounted read-only; changes to them fail the run:\n\n")
+	for _, p := range job.Dev.Protected {
+		if p == ".git" {
+			continue // writable in the container; Faro never records it (see Checkout)
+		}
+		fmt.Fprintf(b, "- `%s`\n", p)
+	}
+	if len(job.Dev.ReadOnly) > 0 {
+		b.WriteString("\nThese checkout paths matched one and are mounted read-only:\n\n")
+		for _, p := range job.Dev.ReadOnly {
+			fmt.Fprintf(b, "- `%s`\n", p)
+		}
+	}
+	if len(job.Dev.CheckArgv) > 0 {
+		argv, err := json.Marshal(job.Dev.CheckArgv)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(b, "\n## Check\n\nRun the repository's own check until it passes: `%s`.\n", argv)
+	}
+	return nil
 }
 
 func (agentStage) Kind(job contract.Job) (contract.InvocationKind, error) {

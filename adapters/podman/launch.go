@@ -1,6 +1,7 @@
 package podman
 
 import (
+	"fmt"
 	"path/filepath"
 
 	"github.com/Shiftuia/faro/contract"
@@ -35,9 +36,24 @@ func createArgs(name string, settings Settings, job contract.Job) []string {
 		"--label", "faro.instance=" + string(settings.InstanceID),
 		"--label", "faro.deployment=" + string(settings.DeploymentID),
 		"--env", "TMPDIR=/tmp", "--env", "GOTMPDIR=/tmp",
-		"--volume", workspace + ":" + workspace + ":ro",
-		"--volume", cliDir + ":" + cliDir,
-		"--volume", skillsDir + ":" + skillsDir + ":ro",
+	}
+	workspaceMode := "ro"
+	if job.WorkspaceKind == contract.WorkspaceKindRwMain {
+		workspaceMode = "rw"
+	}
+	args = append(args,
+		"--volume", workspace+":"+workspace+":"+workspaceMode,
+		"--volume", cliDir+":"+cliDir,
+		"--volume", skillsDir+":"+skillsDir+":ro",
+	)
+	if job.WorkspaceKind == contract.WorkspaceKindRwMain && job.Dev != nil {
+		for _, rel := range job.Dev.ReadOnly {
+			mount := filepath.Join(workspace, string(rel))
+			args = append(args, "--volume", mount+":"+mount+":ro")
+		}
+		if job.Dev.ScratchMiB != nil {
+			args = append(args, "--tmpfs", fmt.Sprintf("/scratch:size=%dm,mode=1777", *job.Dev.ScratchMiB))
+		}
 	}
 	if settings.ProxySocket != "" {
 		args = append(args,

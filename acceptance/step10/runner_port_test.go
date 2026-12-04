@@ -36,6 +36,9 @@ func (otherRunner) Transcript(contract.Job, contract.TranscriptRef, string) *con
 	return nil
 }
 
+// ProtectedPaths is the other CLI's own per-repo settings a writable checkout protects.
+func (otherRunner) ProtectedPaths() []contract.RelPath { return []contract.RelPath{".other-cli/"} }
+
 type otherTurn struct{ workspace string }
 
 func (otherTurn) Command() []string   { return []string{"other-cli", "--answer-format", "faro-lines"} }

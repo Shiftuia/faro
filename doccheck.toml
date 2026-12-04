@@ -6,7 +6,9 @@ markdown_allow = ["acceptance/*/README.md"]
 agents_bytes = 6200
 agents_lines = 100
 readme_lines = 30
-status_bytes = 20500
+# E3 adds item 6's writable-workspace line (written, code next, the host capture it needs). Its review
+# round 2 adds the eight fixed findings and three new non-blocking known defects.
+status_bytes = 22200
 status_lines = 150
 decisions_bytes = 5000
 # C3 (result-schemas-from-declarations) adds the result-schema and agent-text requirements, no duplicate text,
@@ -19,7 +21,11 @@ decisions_bytes = 5000
 # for every Deliverer, the vault's declared rejections and the delivery.v1 history rule, each with its scenario.
 # E1 (dev-prerequisites) adds GC of read-only trees past a failed removal, and registration before recovery,
 # each with its scenario.
-specs_total_bytes = 125400
+# E3 (writable-workspace) adds the rw-main checkout, the protected paths and their mounts, the repo contract's dev
+# settings, writable turns and the stage output a checkout starts from, each with its scenario; FR-11 is re-added
+# under a new heading because OpenSpec cannot drop one of its scenarios in place. Its review round adds the writable
+# stage at startup, the stored output, released declaration versions, protected path matching and the writable prompt.
+specs_total_bytes = 134500
 requirement_chars = 500
 
 [[budgets.paths]]

@@ -382,6 +382,8 @@ func TestDeclarationIntakeRules(t *testing.T) {
 		{"acceptance", []object{{"n": 1, "text": "One criterion is too few"}}, ""},
 		{"acceptance", []object{{"n": 1, "text": "First"}, {"n": 3, "text": "Missing AC-2"}}, ""},
 		{"repos", []object{{"repo_id": "hostres", "kind": "extra"}}, ""},
+		// A base branch only means something to a writable checkout, which this type has none of.
+		{"repos", []object{{"repo_id": "hostres", "kind": "primary", "base_branch": "feature"}}, "option_not_allowed"},
 	} {
 		bad := maps.Clone(s)
 		bad[tc.k] = tc.v

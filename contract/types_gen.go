@@ -90,7 +90,9 @@ type AgentSpec struct {
 	Guidance string `json:"guidance"`
 
 	// The digest-pinned reference of the stage's [images.<key>] config row, resolved
-	// by core when the job is built; the container runtime launches it.
+	// by core when the job is built; the container runtime launches it. For the
+	// reserved key repo-toolchain the start job holds that key, and Prepare publishes
+	// the ref the repo contract's toolchain resolves to through dev.images.
 	Image string `json:"image"`
 
 	// Inputs corresponds to the JSON schema field "inputs".
@@ -1000,6 +1002,68 @@ type DeliveryStatus string
 const DeliveryStatusDelivered DeliveryStatus = "delivered"
 const DeliveryStatusRejected DeliveryStatus = "rejected"
 
+// What [dev] holds. scratch_mib is the one integer a repo contract has, so its
+// TOML integers are taken.
+type DevSettings struct {
+	// Check corresponds to the JSON schema field "check".
+	Check DevSettingsCheck `json:"check"`
+
+	// Added to Faro's floor, never replacing it. An entry without / matches every
+	// path holding it as a component; an entry with / names the path from the repo
+	// root and everything below it, a trailing / allowed. Matched component by
+	// component after splitting on /. Every component is non-empty and neither . nor
+	// .. (semantic rule): any other spelling, a leading ./ or a doubled /, fails the
+	// contract.
+	ProtectedPaths []RelPath `json:"protected_paths"`
+
+	// Size of an rw run's /scratch tmpfs, charged to the run's memory: scratch_mib +
+	// 512 must stay below the stage capacity's mem_mib.
+	ScratchMiB int `json:"scratch_mib"`
+
+	// A config [images.<key>] key: the image this repo's rw-main runs launch. The
+	// repo names a key, never an image reference; Faro's config maps it to a digest.
+	Toolchain Key `json:"toolchain"`
+}
+
+type DevSettingsCheck struct {
+	// The repo's own check as an argv, never a shell string; argv[0] resolves inside
+	// the toolchain image.
+	Argv []string `json:"argv"`
+}
+
+// Core fills images; Prepare reads the rest from the repo contract at the main
+// branch's pin and publishes it in job.json.
+type DevSpec struct {
+	// Empty in the start job. Published: the contract's [dev.check] argv, which the
+	// prompt names.
+	CheckArgv []string `json:"check_argv"`
+
+	// Every config [images.<key>] row's ref by key, copied by core: Prepare resolves
+	// the repo contract's toolchain key through it, as the worker reads no config.
+	Images DevSpecImages `json:"images"`
+
+	// Empty in the start job. Published: Faro's floor, then the contract's
+	// protected_paths, as written.
+	Protected []RelPath `json:"protected"`
+
+	// Empty in the start job. Published: every path of the checkout a protected entry
+	// matches, outermost only, no link and not the checkout's own .git; the container
+	// mounts each read-only.
+	ReadOnly []RelPath `json:"read_only"`
+
+	// null in the start job. Published: the contract's scratch_mib, the size of the
+	// container's /scratch tmpfs.
+	ScratchMiB *int `json:"scratch_mib"`
+
+	// null in the start job. The job Prepare publishes names the main branch
+	// contract's [dev] toolchain key, and agent_spec.image holds its ref.
+	Toolchain *Key `json:"toolchain"`
+}
+
+// Every config [images.<key>] row's ref by key, copied by core: Prepare resolves
+// the repo contract's toolchain key through it, as the worker reads no config.
+type DevSpecImages map[string]string
+
 type Edge struct {
 	// From corresponds to the JSON schema field "from".
 	From Key `json:"from"`
@@ -1428,6 +1492,10 @@ type EventPayloadStageRunEndedResult struct {
 	// Body corresponds to the JSON schema field "body".
 	Body EventPayloadStageRunEndedResultBody `json:"body"`
 
+	// What an rw-main run recorded; absent or null for any other run, so stored
+	// events still decode.
+	Output *StageOutput `json:"output,omitzero"`
+
 	// RoutingKey corresponds to the JSON schema field "routing_key".
 	RoutingKey StageOutcome `json:"routing_key"`
 
@@ -1655,6 +1723,7 @@ const FailureClassPermissionViolation FailureClass = "permission_violation"
 const FailureClassProtocolError FailureClass = "protocol_error"
 const FailureClassSpawnError FailureClass = "spawn_error"
 const FailureClassStalled FailureClass = "stalled"
+const FailureClassToolchainMissing FailureClass = "toolchain_missing"
 const FailureClassTransient FailureClass = "transient"
 const FailureClassUnreconciled FailureClass = "unreconciled"
 
@@ -2118,6 +2187,9 @@ type Job struct {
 	// whose identity is the start_job command id.
 	Capacity JobCapacity `json:"capacity"`
 
+	// Set exactly on an rw-main agent job (semantic rule); absent or null otherwise.
+	Dev *DevSpec `json:"dev,omitzero"`
+
 	// Repo lease token = seq of the admitting event; guards faro's acceptance of
 	// results, not git push.
 	FencingToken *Seq `json:"fencing_token"`
@@ -2185,6 +2257,16 @@ type JobPaths struct {
 }
 
 type JobReposElem struct {
+	// The task's base_branch of this repo; absent or null means main_branch. Prepare
+	// pins it for an rw-main checkout that has no checkout commit; the repo contract
+	// stays main_branch's.
+	BaseBranch *Key `json:"base_branch,omitzero"`
+
+	// rw-main only: the output commit of the newest succeeded run of a stage the
+	// stage's input_from lists that recorded one; absent or null, the run starts at
+	// its pin.
+	Checkout *JobReposElemCheckout `json:"checkout,omitzero"`
+
 	// ClonePath corresponds to the JSON schema field "clone_path".
 	ClonePath AbsPath `json:"clone_path"`
 
@@ -2198,6 +2280,17 @@ type JobReposElem struct {
 
 	// RepoID corresponds to the JSON schema field "repo_id".
 	RepoID Key `json:"repo_id"`
+}
+
+// rw-main only: the output commit of the newest succeeded run of a stage the
+// stage's input_from lists that recorded one; absent or null, the run starts at
+// its pin.
+type JobReposElemCheckout struct {
+	// Commit corresponds to the JSON schema field "commit".
+	Commit GitSHA `json:"commit"`
+
+	// FromRun corresponds to the JSON schema field "from_run".
+	FromRun UUID `json:"from_run"`
 }
 
 // Tagged object: exactly the field named by type is non-null (semantic rule).
@@ -2579,11 +2672,16 @@ const RejectReasonUnknownOption RejectReason = "unknown_option"
 type RelPath string
 
 // Per-repo declaration, read from origin/main's copy so a task cannot loosen its
-// own rules. Ф3 uses env, temp_root and vault; checks, land and deploy steps are
-// designed in Ф4. Unknown keys are an error.
+// own rules. Ф3 uses env, temp_root and vault; dev serves rw-main runs. Unknown
+// keys are an error.
 type RepoContract struct {
 	// Contract corresponds to the JSON schema field "contract".
 	Contract string `json:"contract"`
+
+	// Development settings of rw-main runs, read at the main branch's pin, never at
+	// the task's base. TOML has no null: an omitted [dev] is null, and an rw-main run
+	// of the repo then fails protocol_error.
+	Dev *DevSettings `json:"dev,omitzero"`
 
 	// Env corresponds to the JSON schema field "env".
 	Env []RepoContractEnvElem `json:"env"`
@@ -2776,6 +2874,22 @@ const StageOutcomeFailed StageOutcome = "failed"
 const StageOutcomePassed StageOutcome = "passed"
 const StageOutcomeRejected StageOutcome = "rejected"
 
+// What an rw-main run recorded; a later run of a stage listing it in input_from
+// starts from commit.
+type StageOutput struct {
+	// The commit the run's checkout started at.
+	Base GitSHA `json:"base"`
+
+	// The commit Faro built from the run's tree, in the repo's clone.
+	Commit GitSHA `json:"commit"`
+
+	// The clone's ref holding commit.
+	Ref string `json:"ref"`
+
+	// RepoID corresponds to the JSON schema field "repo_id".
+	RepoID Key `json:"repo_id"`
+}
+
 type StageRepoLease struct {
 	// task_primary: the task's primary repo (repo_id null); config: the configured
 	// repo repo_id names.
@@ -2850,6 +2964,10 @@ type StageRunRecord struct {
 
 	// Kind corresponds to the JSON schema field "kind".
 	Kind StageKind `json:"kind"`
+
+	// The output its stage_run.ended result recorded (rw-main runs); absent or null
+	// for every other run.
+	Output *StageOutput `json:"output,omitzero"`
 
 	PromptSHA256 *SHA256 `json:"prompt_sha256"`
 
@@ -3049,6 +3167,12 @@ type TaskRecord struct {
 }
 
 type TaskRepo struct {
+	// The branch an rw-main run checks out when its stage has no recorded output yet,
+	// instead of the repo's main_branch; only on the primary repo of a work type with
+	// an rw-main stage (semantic rule). The repo contract is still read at
+	// main_branch.
+	BaseBranch *Key `json:"base_branch,omitzero"`
+
 	// Kind corresponds to the JSON schema field "kind".
 	Kind RepoKind `json:"kind"`
 

@@ -1,9 +1,9 @@
 {
   "schema": "faro.work-type.v2",
   "name": "dev.repo-lite",
-  "version": 1,
+  "version": 2,
   "status": "preview",
-  "gaps": ["rw-workspace", "harvest", "check-stage", "local-branch-delivery"],
+  "gaps": ["harvest", "check-stage", "local-branch-delivery"],
   "summary": "One change to one repo: an agent edits a fresh checkout, Faro records and checks the tree, then writes a local faro/* branch for a human merge.",
   "intake": {
     "acceptance_min": 1,

@@ -16,7 +16,7 @@ import (
 
 const devSchemaFile = "schemas/result.dev.v1.json"
 
-var devGaps = []contract.Key{"rw-workspace", "harvest", "check-stage", "local-branch-delivery"}
+var devGaps = []contract.Key{"harvest", "check-stage", "local-branch-delivery"}
 
 // devRepoLite is the shipped dev.repo-lite declaration as a generic JSON document, a fresh copy on every call.
 func devRepoLite(t testing.TB) map[string]any {
@@ -97,7 +97,7 @@ func wantEdge(t testing.TB, d worktype.Declaration, from contract.Key, on contra
 	}
 }
 
-// The shipped dev.repo-lite loads beside research as a preview naming its four gaps, with item 6's graph: an
+// The shipped dev.repo-lite loads beside research as a preview naming its three gaps, with item 6's graph: an
 // agent writing a fresh checkout of the task's one repo, a check of its output, and a local branch for the human
 // merge, all on the repo's toolchain image. Research stays active with no gap.
 func TestDevRepoLiteShipsAsPreview(t *testing.T) {
@@ -108,7 +108,7 @@ func TestDevRepoLiteShipsAsPreview(t *testing.T) {
 	equal(t, "research gaps", len(research.Decl.Gaps), 0)
 
 	dev := named(t, decls, "dev.repo-lite")
-	equal(t, "version", dev.Ref.Version, 1)
+	equal(t, "version", dev.Ref.Version, 2)
 	equal(t, "status", dev.Decl.Status, contract.WorkTypeStatusPreview)
 	if !slices.Equal(dev.Decl.Gaps, devGaps) {
 		t.Fatalf("gaps %v, want %v", dev.Decl.Gaps, devGaps)
@@ -172,9 +172,9 @@ func TestDeclarationStatusRules(t *testing.T) {
 		edit     func(d map[string]any)
 		mentions []string
 	}{
-		{name: "preview turned active with its gaps", base: devRepoLite, mentions: []string{"dev.repo-lite", "rw-workspace"},
+		{name: "preview turned active with its gaps", base: devRepoLite, mentions: []string{"dev.repo-lite", "harvest"},
 			edit: func(d map[string]any) { d["status"] = "active" }},
-		{name: "preview turned active without its gaps", base: devRepoLite, mentions: []string{"implement", "not yet"},
+		{name: "preview turned active without its gaps", base: devRepoLite, mentions: []string{"check", "not yet"},
 			edit: func(d map[string]any) { d["status"] = "active"; delete(d, "gaps") }},
 		{name: "preview naming no gap", base: devRepoLite, mentions: []string{"dev.repo-lite", "gap"},
 			edit: func(d map[string]any) { d["gaps"] = []any{} }},
@@ -209,17 +209,14 @@ func TestDeclarationStatusRules(t *testing.T) {
 	}
 }
 
-// Each capability item 6 builds is part of the format already: an active stage needing one fails the load naming
-// the stage and saying it is not built yet; the same declaration as a preview loads, so it can ship before the
-// code that runs it.
+// Each capability item 6 has not built yet is part of the format already: an active stage needing one fails the
+// load naming the stage and saying it is not built yet; the same declaration as a preview loads, so it can ship
+// before the code that runs it. The writable workspace is built (TestLoaderPairsRwWithTheRwMainWorkspace).
 func TestUnbuiltCapabilitiesLoadOnlyAsPreview(t *testing.T) {
 	for _, tc := range []struct {
 		name, stage string
 		edit        func(t testing.TB, d map[string]any)
 	}{
-		{"permission rw", "execute", func(t testing.TB, d map[string]any) { agent(t, d)["permissions"] = []any{"rw"} }},
-		{"workspace rw-main", "execute", func(t testing.TB, d map[string]any) { workspace(t, d)["one"] = "rw-main" }},
-		{"image repo-toolchain", "execute", func(t testing.TB, d map[string]any) { agent(t, d)["image"] = "repo-toolchain" }},
 		{"stage kind check", "check", withCheckStage},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

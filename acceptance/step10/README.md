@@ -15,6 +15,10 @@ Run `go test -count=1 -v ./acceptance/step10` on Linux. The ordinary suite uses 
 | AC-9 | `TestRealprocContainerStopsWithinFiveSeconds` cancels a live task, verifies the unit is empty in under five seconds and observes broker settlement. |
 | AC-10 | `TestRealprocOOMSettlesWithoutSwap` checks a kernel OOM counter, zero lease swap and the committed failed run with settled capacity. |
 
+`rw_test.go` (E3, `writable-workspace`) runs an active one-stage copy of `dev.repo-lite` through the writer, `worker.Handle` with `prepare.IndependentCheckout` and the fake Podman, on local Git repos. It assumes the generated `contract.Job.Dev` (`DevSpec`), `JobReposElem.BaseBranch` and `Checkout`, `TaskRepo.BaseBranch` and `FailureClassToolchainMissing`. Prepare publishes the resolved toolchain ref in `agent_spec.image` and fills `dev`. The launch reads its mounts from the published job. A test edits the start job's `repos[0].checkout` in flight, standing in for core's choice (step3 pins that).
+
+Its review round assumes `worker.Runner` gains `ProtectedPaths() []contract.RelPath`, the CLI's own entries the job lists after Faro's floor. The worker's `worker_prepare_failed` warning names the repo and the `[dev]` condition. `rw_store_test.go` submits the worker's reports itself, an output included, to show the output kept in the database.
+
 The ordinary suite calls the Podman adapter directly. `TestStep10PodmanFixture` checks that the fake executable starts and reports facts without using host Podman. Earlier tests that exercise the web alias or the v1 hash load a frozen declaration.
 
 The [Step 10 round 2 brief](../../docs/status.md#next) lists the added regressions.

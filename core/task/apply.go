@@ -695,10 +695,11 @@ func makeStartJobCommand(
 	var repos []contract.JobReposElem
 	var wsKind contract.WorkspaceKind
 	var spec contract.JobSpec
+	var dev *contract.DevSpec
 
 	switch run.Kind {
 	case contract.StageKindExecute:
-		repos, wsKind, spec, err = buildExecuteJob(s, rIdx, stageDef, env, ids)
+		repos, wsKind, spec, dev, err = buildExecuteJob(s, rIdx, stageDef, env, ids)
 	case contract.StageKindDeliver:
 		repos, wsKind, spec, err = buildDeliverJob(s, stageDef, repoLease, taskRec, env)
 	case contract.StageKindCheck:
@@ -725,6 +726,7 @@ func makeStartJobCommand(
 		Capacity:      capacity,
 		Timeouts:      timeouts,
 		Spec:          spec,
+		Dev:           dev,
 	}
 	return Command{
 		Record: contract.CommandRecord{
@@ -771,37 +773,58 @@ func startJobCapacity(env Env, key contract.Key) (contract.JobCapacity, error) {
 	return contract.JobCapacity{Key: key, CPUTokens: capRow.CPUTokens, MemMiB: capRow.MemMiB}, nil
 }
 
-// buildExecuteJob builds the repos, workspace kind and agent spec for an execute stage run.
+// buildExecuteJob builds the repos, workspace kind, agent spec and (for an rw-main stage) the
+// start job's dev block for an execute stage run.
 func buildExecuteJob(
 	s State, rIdx int, stageDef contract.WorkTypeStage, env Env, ids IDSource,
-) ([]contract.JobReposElem, contract.WorkspaceKind, contract.JobSpec, error) {
+) ([]contract.JobReposElem, contract.WorkspaceKind, contract.JobSpec, *contract.DevSpec, error) {
 	taskRec := s.Task.Record
 	run := s.Runs[rIdx].Record
 	if stageDef.Agent == nil {
-		return nil, "", contract.JobSpec{}, errors.New("task: execute stage " + string(stageDef.ID) + " has no agent sub-object")
+		return nil, "", contract.JobSpec{}, nil, errors.New("task: execute stage " + string(stageDef.ID) + " has no agent sub-object")
 	}
 	repos, err := buildJobRepos(taskRec.Spec.Repos, env.Config.Repos)
 	if err != nil {
-		return nil, "", contract.JobSpec{}, err
+		return nil, "", contract.JobSpec{}, nil, err
 	}
 	wsKind, hasWS := env.Graph.WorkspaceKind(stageDef.ID, len(taskRec.Spec.Repos))
 	if !hasWS {
-		return nil, "", contract.JobSpec{}, errors.New("task: declaration forbids task repo count")
+		return nil, "", contract.JobSpec{}, nil, errors.New("task: declaration forbids task repo count")
 	}
 	if run.Route == nil || run.Role == nil {
-		return nil, "", contract.JobSpec{}, errors.New("task: execute run missing route or role")
+		return nil, "", contract.JobSpec{}, nil, errors.New("task: execute run missing route or role")
 	}
 	if _, ok := env.Config.Roles[string(*run.Role)]; !ok {
-		return nil, "", contract.JobSpec{}, errors.New("task: role " + string(*run.Role) + " not in config")
+		return nil, "", contract.JobSpec{}, nil, errors.New("task: role " + string(*run.Role) + " not in config")
 	}
 	tokenFile := lookupAccountTokenFile(env.Config.Routing.Accounts, run.Route.AccountID)
-	imgRow, ok := env.Config.Images[string(stageDef.Agent.Image)]
-	if !ok {
-		return nil, "", contract.JobSpec{}, errors.New("task: unknown image key " + string(stageDef.Agent.Image))
+	imageRef := string(stageDef.Agent.Image)
+	var dev *contract.DevSpec
+	if stageDef.Agent.Image == graph.ReservedToolchainImageKey {
+		if wsKind != contract.WorkspaceKindRwMain {
+			return nil, "", contract.JobSpec{}, nil, errors.New("task: image repo-toolchain outside workspace rw-main")
+		}
+		dev = &contract.DevSpec{
+			Images:    buildDevImages(env.Config.Images),
+			CheckArgv: []string{},
+			Protected: []contract.RelPath{},
+			ReadOnly:  []contract.RelPath{},
+		}
+	} else {
+		imgRow, ok := env.Config.Images[string(stageDef.Agent.Image)]
+		if !ok {
+			return nil, "", contract.JobSpec{}, nil, errors.New("task: unknown image key " + string(stageDef.Agent.Image))
+		}
+		imageRef = imgRow.Ref
+	}
+	if wsKind == contract.WorkspaceKindRwMain && len(repos) == 1 {
+		if src := latestOutputAmong(s.Runs, stageDef.InputFrom); src != nil {
+			repos[0].Checkout = &contract.JobReposElemCheckout{Commit: src.Output.Commit, FromRun: src.ID}
+		}
 	}
 	result, ok := env.Graph.Result(stageDef.ID)
 	if !ok {
-		return nil, "", contract.JobSpec{}, errors.New("task: stage " + string(stageDef.ID) + " has no result schema")
+		return nil, "", contract.JobSpec{}, nil, errors.New("task: stage " + string(stageDef.ID) + " has no result schema")
 	}
 	spec := contract.JobSpec{
 		Type: contract.JobSpecTypeAgent,
@@ -815,7 +838,7 @@ func buildExecuteJob(
 			OutputMode:        contract.OutputModeNative,
 			Permissions:       slices.Clone(stageDef.Agent.Permissions),
 			Role:              *run.Role,
-			Image:             imgRow.Ref,
+			Image:             imageRef,
 			Guidance:          stageDef.Agent.Guidance,
 			AgentSkillsCommit: env.AgentSkillsCommit,
 			WorkType:          taskRec.WorkType,
@@ -831,7 +854,7 @@ func buildExecuteJob(
 			DecisionAutoDefault: ptr(env.Graph.DecisionAutoDefault()),
 		},
 	}
-	return repos, wsKind, spec, nil
+	return repos, wsKind, spec, dev, nil
 }
 
 // buildDeliverJob builds the repos, workspace kind and deliver spec for a deliver stage run.
@@ -894,6 +917,7 @@ func buildJobRepos(taskRepos []contract.TaskRepo, cfgRepos []contract.ConfigRepo
 			ClonePath:  found.Path,
 			MainBranch: found.MainBranch,
 			LivePath:   copyPtr(found.LivePath),
+			BaseBranch: copyPtr(tr.BaseBranch),
 		})
 	}
 	return out, nil
@@ -1027,6 +1051,35 @@ func latestSucceededAmong(runs []Run, inputFrom []contract.Key) *contract.StageR
 		}
 	}
 	return nil
+}
+
+// latestOutputAmong is latestSucceededAmong's counterpart for an rw-main checkout: the newest
+// succeeded run of a stage inputFrom lists that recorded an output, skipping any newer succeeded
+// run of that stage which recorded none.
+func latestOutputAmong(runs []Run, inputFrom []contract.Key) *contract.StageRunRecord {
+	if len(inputFrom) == 0 {
+		return nil
+	}
+	for i := len(runs) - 1; i >= 0; i-- {
+		rec := &runs[i].Record
+		if !slices.Contains(inputFrom, rec.Stage) {
+			continue
+		}
+		if rec.State == contract.StageRunStateSucceeded && rec.Output != nil {
+			return rec
+		}
+	}
+	return nil
+}
+
+// buildDevImages copies every configured [images.<key>] row's ref by key into the start job, since
+// the worker reads no config: Prepare resolves the repo contract's toolchain key through it.
+func buildDevImages(images contract.ConfigImages) contract.DevSpecImages {
+	out := make(contract.DevSpecImages, len(images))
+	for key, row := range images {
+		out[key] = row.Ref
+	}
+	return out
 }
 
 func buildAgentInputs(s State, rIdx int, inputFrom []contract.Key) contract.AgentSpecInputs {

@@ -38,6 +38,38 @@ func surveyTypesDir(t *testing.T, status string, gaps []string) string {
 	return dir
 }
 
+// The reserved image key repo-toolchain names no config row: an active rw stage on rw-main resolves it through the
+// repo contract at run time, so config loads without an [images.repo-toolchain] row; its role still needs rw.
+func TestConfigLoadsAnRwStageWithoutAToolchainRow(t *testing.T) {
+	var d map[string]any
+	if err := json.Unmarshal(shipped.WorkType(t, "research"), &d); err != nil {
+		t.Fatal(err)
+	}
+	d["name"] = "survey"
+	d["intake"].(map[string]any)["repos"], d["intake"].(map[string]any)["aliases"] = []any{"one"}, []any{}
+	a := d["stages"].([]any)[0].(map[string]any)["agent"].(map[string]any)
+	a["role"], a["image"], a["permissions"] = "dev", "repo-toolchain", []any{"rw"}
+	a["workspace"] = map[string]any{"zero": nil, "one": "rw-main", "many": nil}
+	raw, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	shipped.WriteWorkTypes(t, dir, shipped.WithSchemas(t, map[string][]byte{
+		"survey.json": raw, "research.json": shipped.WorkType(t, "research"),
+	}))
+	base := configTOML(t, t.TempDir(), dir)
+	bridge := func(ceiling string) string {
+		return "\n[roles.dev]\npermission_ceiling = " + ceiling + "\nwork_types = [\"survey\"]\n"
+	}
+	types, err := loadWithTypes(t, base+bridge(`["ro", "rw"]`))
+	check(t, err)
+	equal(t, len(types), 2)
+	if _, err := loadWithTypes(t, base+bridge(`["ro"]`)); err == nil || !strings.Contains(err.Error(), "rw") {
+		t.Fatalf("load with a dev ceiling lacking rw = %v, want a refusal naming rw", err)
+	}
+}
+
 func loadWithTypes(t *testing.T, contents string) ([]config.WorkType, error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.toml")
@@ -58,7 +90,7 @@ func TestConfigLoadsAPreviewWithoutItsBindings(t *testing.T) {
 		t.Fatalf("config loaded %d work types without the shipped dev.repo-lite preview", len(types))
 	}
 	equal(t, types[i].Decl.Status, contract.WorkTypeStatusPreview)
-	equal(t, len(types[i].Decl.Gaps), 4)
+	equal(t, len(types[i].Decl.Gaps), 3)
 
 	types, err = loadWithTypes(t, configTOML(t, skills, surveyTypesDir(t, "preview", []string{"dev-role"})))
 	check(t, err)

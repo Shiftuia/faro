@@ -437,7 +437,7 @@ func ReadRepoContract(
 func plainTOML(value any) bool {
 	notPlain := func(item any) bool { return !plainTOML(item) }
 	switch v := value.(type) {
-	case string:
+	case string, int64:
 		return true
 	case []any:
 		return !slices.ContainsFunc(v, notPlain)

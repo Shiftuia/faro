@@ -8,6 +8,7 @@
 package claudecli
 
 import (
+	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -29,6 +30,10 @@ const (
 // nothing a job states can turn them back on.
 const deniedTools = "WebSearch,WebFetch"
 
+// writableTools are pre-approved on an rw-main turn alone: Bash, Edit and Write, the edits the
+// container's isolation bounds rather than an interactive permission prompt (ADR 0026).
+const writableTools = "Bash,Edit,Write"
+
 // runtimeEnv names all a subscription child takes from the host: what a
 // program needs to run, and nothing that can carry a credential or choose a
 // provider. It is every turn's Inherit.
@@ -43,3 +48,9 @@ var _ worker.Runner = (*Runner)(nil)
 
 // New returns the runner.
 func New() *Runner { return &Runner{} }
+
+// ProtectedPaths is the CLI's own per-repo settings a writable checkout protects, added to
+// Faro's floor before the repo contract's own.
+func (r *Runner) ProtectedPaths() []contract.RelPath {
+	return []contract.RelPath{".claude/", ".mcp.json"}
+}

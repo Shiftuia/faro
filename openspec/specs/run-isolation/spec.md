@@ -47,7 +47,7 @@ Every agent run and its repair SHALL use one fresh rootless Podman container ins
 
 #### Scenario: Mount allowlist (step10: TestContainerLaunchAndRepair)
 - **WHEN** a run's container starts
-- **THEN** it mounts only the checkout (per stage permission), `<run dir>/cli` read-write with `skills` read-only, and `<run dir>/model.sock`; `job.json`, `result.json`, `exit.json` and `exec.json` go only over `podman exec`
+- **THEN** it mounts only the checkout (per stage permission, an `rw` run's protected paths read-only beneath it), `<run dir>/cli` read-write with `skills` read-only, and `<run dir>/model.sock`; `job.json`, `result.json`, `exit.json` and `exec.json` go only over `podman exec`
 
 #### Scenario: Isolation (step10: TestContainerRefusesUnverifiedIsolation, TestModelProxyAllowlist)
 - **WHEN** isolation cannot be verified; a turn reaches another host; Faro restarts with leftover containers
@@ -119,3 +119,29 @@ On every start a daemon with a broker SHALL run `podman image exists <ref>` for 
 #### Scenario: Image inventory (daemon: TestServeVerifiesEveryConfiguredImage)
 - **WHEN** every configured image exists; then a row no stage names has no image
 - **THEN** each ref is probed once and the daemon serves; startup refuses naming that key and ref, and no socket appears
+
+### Requirement: The rw-main checkout
+An `rw-main` run's Prepare SHALL make a fresh independent clone of the repo's clone at the job's checkout commit, else at its pin of the task's `base_branch` (the main branch when none), and SHALL refuse with `protocol_error`, before any container, a `[dev]` `scratch_mib` whose sum with the 512 MiB of `/tmp` is not below the job's `mem_mib`.
+
+#### Scenario: Checkout commit, else the base pin (step10: TestRwCheckoutClonesTheJobCheckoutElseTheBasePin)
+- **WHEN** a job names a checkout commit held only by the clone's `refs/faro/out/<run>`; a job names none on a task with a `base_branch`
+- **THEN** the workspace is a clone detached at that commit; at the base branch's pin; neither shares objects with the clone
+
+#### Scenario: Room for scratch (step10: TestRwScratchMustStayBelowTheCapacity)
+- **WHEN** `scratch_mib` plus 512 equals the stage capacity's `mem_mib`
+- **THEN** `failed(protocol_error)`, the warning naming the repo and `scratch_mib`, and no container is created
+
+### Requirement: Protected paths of a writable checkout
+An `rw` run's protected paths SHALL be Faro's floor (`.git`, `faro-contract.toml`, `.github/`, `.gitattributes`, `.gitmodules`, `.lfsconfig`, `.envrc`, `.vscode/`, `.devcontainer/`), then its CLI's own as its Runner names them (Claude: `.claude/`, `.mcp.json`), then the contract's. Its container SHALL mount the checkout read-write, `.git` included, each match present read-only and `/scratch` as tmpfs.
+
+#### Scenario: Mount plan (step10: TestRwTurnMountsTheCheckoutWritableAndProtectedPathsReadOnly)
+- **WHEN** an `rw` turn launches on a checkout holding floor and contract entries at its root, a component entry nested twice, one match inside another and a protected link
+- **THEN** the checkout is mounted writable and the published job lists each outermost match, each with one `:ro` volume, none for the inner match, the link or the checkout's `.git`; `/scratch` is a tmpfs of `scratch_mib` with mode `1777`; `--pull=never`
+- **AND** X-58 residual: a write that renames a protected path's parent escapes its mount; E4's harvest check refuses it, and until then nothing leaves the host
+
+### Requirement: Protected path matching
+A protected entry without `/` SHALL match any path component and one with `/` its path from the root and all below, split on `/`, never a regex; a contract entry with an empty, `.` or `..` component SHALL end the run `protocol_error` before any container, so no listed entry goes unmatched.
+
+#### Scenario: Unmatchable spelling (step10: TestRwRunRefusesAnUnmatchableProtectedPath)
+- **WHEN** the main branch's contract protects `./docs/`; an entry with an empty component
+- **THEN** `failed(protocol_error)`, the warning naming the repo, and no container is created

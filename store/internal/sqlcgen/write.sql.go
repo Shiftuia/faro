@@ -1001,8 +1001,9 @@ SET state = ?1,
     result_json = ?31,
     routing_key = ?32,
     tree_sha = ?33,
-    limit_windows_json = coalesce(?34, limit_windows_json)
-WHERE id = ?35
+    output_json = ?34,
+    limit_windows_json = coalesce(?35, limit_windows_json)
+WHERE id = ?36
 `
 
 type UpdateStageRunParams struct {
@@ -1039,6 +1040,7 @@ type UpdateStageRunParams struct {
 	ResultJson            sql.NullString
 	RoutingKey            sql.NullString
 	TreeSha               sql.NullString
+	OutputJson            sql.NullString
 	LimitWindowsJson      sql.NullString
 	ID                    string
 }
@@ -1080,6 +1082,7 @@ func (q *Queries) UpdateStageRun(ctx context.Context, arg UpdateStageRunParams) 
 		arg.ResultJson,
 		arg.RoutingKey,
 		arg.TreeSha,
+		arg.OutputJson,
 		arg.LimitWindowsJson,
 		arg.ID,
 	)

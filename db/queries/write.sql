@@ -119,6 +119,7 @@ SET state = sqlc.arg(state),
     result_json = sqlc.narg(result_json),
     routing_key = sqlc.narg(routing_key),
     tree_sha = sqlc.narg(tree_sha),
+    output_json = sqlc.narg(output_json),
     limit_windows_json = coalesce(sqlc.narg(limit_windows_json), limit_windows_json)
 WHERE id = sqlc.arg(id);
 

@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -243,6 +247,73 @@ func scanNames(t *testing.T, path string, pkg listedPackage, names []string) int
 				}
 			}
 		}
+		for _, hit := range splitNames(t, file, source, names) {
+			t.Errorf("%s/%s:%s, which belongs to its adapter", path, file, hit)
+		}
 	}
 	return files
+}
+
+// splitNames reports each concatenation of string literals in source whose
+// folded value names one of names, case-insensitively: a name split across
+// literals is still that name.
+func splitNames(t *testing.T, file string, source []byte, names []string) []string {
+	t.Helper()
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, file, source, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatalf("parse %s: %v", file, err)
+	}
+	var hits []string
+	ast.Inspect(parsed, func(n ast.Node) bool {
+		sum, ok := n.(*ast.BinaryExpr)
+		if !ok || sum.Op != token.ADD {
+			return true
+		}
+		folded, ok := foldString(sum)
+		if !ok {
+			return true
+		}
+		for _, name := range names {
+			if strings.Contains(strings.ToLower(folded), strings.ToLower(name)) {
+				hits = append(hits, fmt.Sprintf("%d spells %q across literals", fset.Position(sum.Pos()).Line, name))
+			}
+		}
+		// The operands are part of this sum: one report per concatenation.
+		return false
+	})
+	return hits
+}
+
+// foldString is the value of a constant string expression built from
+// literals, parentheses and +.
+func foldString(e ast.Expr) (string, bool) {
+	switch e := e.(type) {
+	case *ast.BasicLit:
+		if e.Kind != token.STRING {
+			return "", false
+		}
+		s, err := strconv.Unquote(e.Value)
+		return s, err == nil
+	case *ast.ParenExpr:
+		return foldString(e.X)
+	case *ast.BinaryExpr:
+		if e.Op != token.ADD {
+			return "", false
+		}
+		x, okX := foldString(e.X)
+		y, okY := foldString(e.Y)
+		return x + y, okX && okY
+	default:
+		return "", false
+	}
+}
+
+// The name scan sees through a literal split to dodge it.
+func TestNameScanFoldsSplitLiterals(t *testing.T) {
+	src := []byte("package p\n\nconst dir = \".cla\" + (\"ude\" + \"/\")\n\nvar ok = \"cl\" + \"aim\"\n")
+	hits := splitNames(t, "p.go", src, cliNames)
+	if len(hits) != 1 || !strings.HasPrefix(hits[0], "3 ") {
+		t.Fatalf("split names %q, want one on line 3", hits)
+	}
 }

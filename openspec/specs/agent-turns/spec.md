@@ -100,3 +100,18 @@ Each turn SHALL run through the Runner its route's `cli` selects from one regist
 #### Scenario: Runners (step9: TestClaudeCLIPassesTheRunnerSuite, TestFakeRunnerPassesTheRunnerSuite, TestJobWithoutItsRunnerStartsNoProcess; step10: TestContainerRunsTheRunnersOwnCommand; faro: TestServeAdmitsExactlyTheRegistrysRunners; archcheck: TestCLINamesStayInTheRunnerAdapter)
 - **WHEN** both runners meet success, typed failures, a warning, a broken stream, silence and a missing session; a container runs another runner; a `cli` has no runner
 - **THEN** the same typed results; that runner's command; startup fails, a job naming it ends `protocol_error` with no process
+
+### Requirement: Writable turns
+A turn of an `rw` run SHALL run the CLI non-interactively with `Bash`, `Edit` and `Write` pre-approved, no MCP server it was not given and web tools denied, never bypassing permissions: the container is the boundary (ADR 0026). An `ro` turn SHALL keep its arguments.
+
+#### Scenario: Writable turn replay (step9: TestClaudeRunnerReplaysAWritableTurn)
+- **WHEN** the Claude runner plans an `rw` turn over a recorded tool-use capture, then an `ro` turn of the same job
+- **THEN** the `rw` command has `--allowedTools` with `Bash`, `Edit` and `Write`, `--strict-mcp-config`, `WebSearch` and `WebFetch` denied and no permission bypass, and classifies as success with its candidate; the `ro` command has neither flag
+- **AND** X-59 residual: the replayed capture is `tool-use-ok` (`--allowedTools Read`); the `rw` flags meet the installed CLI first in the first real run, recorded in `docs/status.md`
+
+### Requirement: The writable prompt
+An `rw-main` run's prompt SHALL name its checkout's commit and source (the base branch, or the run whose output it continues), its protected entries, the matches mounted read-only and its contract's check argv as one compact JSON array, never calling the checkout's `.git` read-only.
+
+#### Scenario: Prompt names the rules (step10: TestRwTurnMountsTheCheckoutWritableAndProtectedPathsReadOnly, TestRwCheckoutClonesTheJobCheckoutElseTheBasePin)
+- **WHEN** an `rw-main` run is prepared from a run's output; from a base branch; with a check argument holding a space
+- **THEN** its prompt names every protected entry, every read-only match and the argv as one JSON array; the commit and that run; the commit and that branch

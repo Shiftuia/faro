@@ -22,6 +22,10 @@ import (
 // work_types_dir/schemas/<file> reaches it.
 const schemasPrefix = "schemas/"
 
+// ReservedToolchainImageKey names no config row: an rw-main agent stage's config.images
+// resolves through the repo contract instead.
+const ReservedToolchainImageKey = graph.ReservedToolchainImageKey
+
 // Declaration is one validated work-type declaration with its pinned reference, graph and the
 // result schemas its stages name.
 type Declaration struct {

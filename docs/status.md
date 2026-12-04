@@ -15,6 +15,7 @@ Order agreed with the owner 2026-12-02; each item is one OpenSpec change.
    - C6 (`port-level-delivery-result`) landed 2026-12-04: typed outcome, declared rejections, stored `faro/delivery.v2`; `delivery.v1` history stays valid (X-57). `make check` green x3. Not done: a real task delivered on the host.
 6. **`dev.repo-lite`** (branch, `make check`, human merge); then ops and the integrated kill matrix.
    - E1 done 2026-12-04 (`dev-prerequisites`, `gc-hardening`): GC selects from the database, walks by fd from its own root without following links, removes 0555 trees, continues and counts each failure (K-134, K-155..K-161); reference rows register after startup checks, before recovery (K-137).
+   - E3 (`writable-workspace`) code landed 2026-12-04: `rw`/`rw-main` built (loader pairing all three of permission, workspace and image together, rw Prepare, the rw mount plan, the Claude runner's rw flags, the published job's dev block and prompt). A cross-family review round 1 found eight blocking defects; round 2 (2026-12-04) fixed all eight (the released version, startup taking `rw-main`'s empty params, the run's stored output, the loader's one pairing rule, protected-path spelling, the CLI-name split literal moved off `worker` onto the Runner's own `ProtectedPaths`, the rendered prompt, and diagnostics naming the repo). `dev.repo-lite` keeps only its remaining three gaps. `make check` is green except `TestServeStartsAnActiveRwMainType`, a wrong test that hardcodes `dev.repo-lite`'s pre-bump version 1 (reported, not fixed here). Not done: a real `rw` task on the host (X-59).
 7. **Cleanup:** recorded captures for hostres events and the CLI stream (test half); K-98 (typed turn-end outcome, container probe `absent|present|unknown`); deletions: vendored hostres schemas and `PIN.json`, Faro's own hostres HTTP client if it fits.
 8. **Not built, later changes:** drain (`pause` level 2) before a planned restart; `superseded` and `faro task resubmit`; the `cli_untested_version` alert (K-65); GC trimming run dirs after `run_dir_retention_days` and removing `deliveries/<hex>` once its task ends (FR-83).
 9. **Acceptance READMEs** still point at retired refs (doccheck warns); the acceptance author drops them.
@@ -33,6 +34,10 @@ Phase exit met 2026-12-03: research delivered for hostres, video-studio (`352a8c
 - Keep: single-writer pure core, the 3-method broker port behind a Journal, the opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL enum marker test, fail-closed lookups.
 
 ## Known defects
+- **K-168** (low): `pinRwMain` leaves its private refs on a failed Prepare (a missing `base_branch`) until the next startup sweep; a successful rw Prepare drops an unsuffixed pin it never made; with no `base_branch` it fetches main twice, so an owner push between the fetches can split pin and checkout.
+- **K-169** (low): a writable checkout's `.faro-owner` marker sits inside the rw mount; an agent cleaning untracked files deletes it and GC skips the expired clone.
+- **K-170** (low): an rw-main run ignores the repo contract's `temp_root` (`ChooseTempRoot` returns early).
+- **K-171** (low): the rw prompt's Repositories line labels a checkout taken from a `base_branch` or an earlier output as on the main branch.
 - **K-164** (low): with `run_root` behind a symlink GC reports `unavailable` and counts one failure per expired run, not per log.
 - **K-165** (low): GC opens every ancestor of a Faro root for reading, so a search-only ancestor makes it fail `EACCES`.
 - **K-166** (low): a `<run dir>/tmp` that Prepare placed outside `temp_root` (full temp fs) is never collected or counted.

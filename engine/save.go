@@ -207,6 +207,13 @@ func (w *writer) updateRun(ctx context.Context, rec contract.StageRunRecord, in 
 		RoutingKey:            nullable(rec.RoutingKey),
 		TreeSha:               nullable(rec.TreeSHA),
 	}
+	if rec.Output != nil {
+		raw, err := json.Marshal(rec.Output)
+		if err != nil {
+			return fmt.Errorf("engine: encode output: %w", err)
+		}
+		arg.OutputJson = sql.NullString{String: string(raw), Valid: true}
+	}
 	if route := rec.Route; route != nil {
 		arg.ResolvedCli = nullable(&route.CLI)
 		arg.ResolvedModel = nullable(&route.Model)

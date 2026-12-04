@@ -18,4 +18,6 @@ The fake `claude` is the only executable on the test PATH. It replays verbatim f
 
 The recorded seven-day warning has no structured body. The exact replay pins the warning and the missing candidate. A second replay adds the valid research body to the terminal event and pins the warning alongside success. The fake's append behavior pins Faro's pointer accounting. Real transcript append behavior remains a host verification item.
 
+E3 adds `writable_turn_test.go`: an `rw` job's turn replays the real `tool-use-ok` capture. The runner adds `--allowedTools` with `Bash`, `Edit` and `Write` and `--strict-mcp-config`, and an `ro` turn keeps today's argv. No rw capture exists yet; the first real run records one (`scripts/sanitize-claude-fixture.py`).
+
 The pre-implementation binding returns a missing-runner error. Once the adapter package exists, the suite uses a Go overlay for its constructor binding and runs the same assertions against the production port.

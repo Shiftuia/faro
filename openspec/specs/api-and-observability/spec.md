@@ -6,10 +6,10 @@ The `/v1` write and read API and its callers, the CLI, health, alerts, insights 
 ## Requirements
 
 ### Requirement: Validated intake (FR-1, FR-2)
-`faro task create`, `faro task submit` and `POST /v1/tasks` SHALL validate a `task-spec.v1` by one path, a spec failing the schema or the declaration's intake rules getting typed `422` errors and an unknown `rerun_of_task_id` `404 unknown_task`, storing nothing and consuming no key; the CLI SHALL write only through this API on the Unix socket.
+`faro task create`, `faro task submit` and `POST /v1/tasks` SHALL validate a `task-spec.v1` by one path, a spec failing the schema or the declaration's intake rules (a repo's `base_branch` only on the primary repo of a type with an `rw-main` stage) getting typed `422` errors and an unknown `rerun_of_task_id` `404 unknown_task`, storing nothing and consuming no key; the CLI SHALL write only through this API on the Unix socket.
 
 #### Scenario: Intake (step6: TestFreshIntakeValidation, TestDeclarationIntakeRules)
-- **WHEN** a spec breaks the schema or an intake rule; the CLI submits with `FARO_URL` set
+- **WHEN** a spec breaks the schema or an intake rule, a `base_branch` included; the CLI submits with `FARO_URL` set
 - **THEN** `422`, the key unused; the write goes over the Unix socket
 
 #### Scenario: Rerun link (step6: TestRerunLinksItsEarlierTask)

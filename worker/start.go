@@ -84,11 +84,13 @@ func (h *handling) start(ctx context.Context) error {
 			return nil
 		}
 		h.warn(ctx, "worker_prepare_failed", err)
-		h.badContract = errors.Is(err, prepare.ErrRepoContract)
+		h.badContract = errors.Is(err, prepare.ErrRepoContract) || errors.Is(err, prepare.ErrDevSettings)
 		h.fetchTimedOut = errors.Is(err, errFetchTimeout)
+		h.toolchainMissing = errors.Is(err, prepare.ErrToolchainMissing)
 		// No unit exists, so following the run ends it: as protocol_error for a
-		// repo contract that cannot be applied, as git_fetch_timeout for a fetch
-		// that took too long, else as spawn_error.
+		// repo contract that cannot be applied or an unresolvable dev block, as
+		// toolchain_missing for an rw-main run whose toolchain key config lacks, as
+		// git_fetch_timeout for a fetch that took too long, else as spawn_error.
 		return h.follow(ctx, job)
 	}
 	submitted, err := h.spawn(ctx, job)

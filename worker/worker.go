@@ -216,6 +216,9 @@ type Runner interface {
 	// the run's invocations confirmed, empty when none did. It is nil when that
 	// record is not the session's or cannot be read any more.
 	Transcript(job contract.Job, ref contract.TranscriptRef, session string) *contract.TranscriptRef
+	// ProtectedPaths is the CLI's own per-repo settings a writable checkout
+	// protects, added to Faro's floor before the repo contract's own.
+	ProtectedPaths() []contract.RelPath
 }
 
 // Turn is one CLI process a Runner has planned, framed by whatever host its
@@ -362,9 +365,11 @@ type handling struct {
 	found    *bool
 	mustStop bool
 	// badContract marks a start whose Prepare met a repo contract it cannot apply,
-	// and fetchTimedOut one whose fetch outlived its time limit.
-	badContract   bool
-	fetchTimedOut bool
+	// fetchTimedOut one whose fetch outlived its time limit, and toolchainMissing
+	// an rw-main start whose [dev] toolchain key config has no row for.
+	badContract      bool
+	fetchTimedOut    bool
+	toolchainMissing bool
 }
 
 // restarted reports a later attempt of a start, which only a restarted daemon

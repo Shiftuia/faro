@@ -216,6 +216,9 @@ func (w *writer) checkSpec(
 		if !slices.ContainsFunc(w.e.cfg.Repos, func(r contract.ConfigReposElem) bool { return r.ID == repo.RepoID }) {
 			return refuse(contract.ErrorCodeUnknownRepo, "unknown repo "+string(repo.RepoID))
 		}
+		if repo.BaseBranch != nil && (repo.Kind != contract.RepoKindPrimary || !declHasRwMainStage(decl.decl)) {
+			return refuse(contract.ErrorCodeOptionNotAllowed, "base_branch is only allowed on the primary repo of a work type with an rw-main stage")
+		}
 	}
 	count := repoCountFor(len(spec.Repos))
 	if !decl.graph.AcceptsRepoCount(count) || !aliasAllows(alias, count) {
@@ -272,6 +275,17 @@ func refusePreview(name contract.Key, gaps []contract.Key) *Refusal {
 	r := refuse(contract.ErrorCodeWorkTypePreview, "work type "+string(name)+" is a preview: "+strings.Join(names, ", "))
 	r.Details = details
 	return r
+}
+
+// declHasRwMainStage reports whether decl declares an agent stage whose one-repo workspace slot
+// is rw-main: the only stage kind a task's base_branch means anything to.
+func declHasRwMainStage(decl contract.WorkType) bool {
+	for _, s := range decl.Stages {
+		if s.Agent != nil && s.Agent.Workspace.One != nil && *s.Agent.Workspace.One == contract.WorkspaceKindRwMain {
+			return true
+		}
+	}
+	return false
 }
 
 func aliasAllows(alias *contract.WorkTypeIntakeAliasesElem, count contract.RepoCount) bool {

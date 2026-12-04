@@ -1172,6 +1172,17 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "output": {
+                    "anyOf": [
+                      {
+                        "$ref": "common.v1.json#/$defs/stage_output"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "What an rw-main run recorded; absent or null for any other run, so stored events still decode."
                   }
                 }
               },

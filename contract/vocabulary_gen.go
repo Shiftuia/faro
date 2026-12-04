@@ -62,6 +62,7 @@ var KnownFailureClassValues = []FailureClass{
 	FailureClass("protocol_error"),
 	FailureClass("spawn_error"),
 	FailureClass("stalled"),
+	FailureClass("toolchain_missing"),
 	FailureClass("transient"),
 	FailureClass("unreconciled"),
 }

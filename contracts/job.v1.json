@@ -113,6 +113,41 @@
                 "type": "null"
               }
             ]
+          },
+          "base_branch": {
+            "anyOf": [
+              {
+                "$ref": "common.v1.json#/$defs/key"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The task's base_branch of this repo; absent or null means main_branch. Prepare pins it for an rw-main checkout that has no checkout commit; the repo contract stays main_branch's."
+          },
+          "checkout": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "commit",
+                  "from_run"
+                ],
+                "properties": {
+                  "commit": {
+                    "$ref": "common.v1.json#/$defs/git_sha"
+                  },
+                  "from_run": {
+                    "$ref": "common.v1.json#/$defs/stage_run_id"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "rw-main only: the output commit of the newest succeeded run of a stage the stage's input_from lists that recorded one; absent or null, the run starts at its pin."
           }
         }
       },
@@ -222,9 +257,98 @@
         }
       },
       "description": "Tagged object: exactly the field named by type is non-null (semantic rule)."
+    },
+    "dev": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/dev_spec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Set exactly on an rw-main agent job (semantic rule); absent or null otherwise."
     }
   },
   "$defs": {
+    "dev_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "images",
+        "toolchain",
+        "protected",
+        "read_only",
+        "scratch_mib",
+        "check_argv"
+      ],
+      "properties": {
+        "images": {
+          "type": "object",
+          "propertyNames": {
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "description": "Every config [images.<key>] row's ref by key, copied by core: Prepare resolves the repo contract's toolchain key through it, as the worker reads no config."
+        },
+        "toolchain": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/key"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null in the start job. The job Prepare publishes names the main branch contract's [dev] toolchain key, and agent_spec.image holds its ref."
+        },
+        "protected": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/rel_path"
+          },
+          "maxItems": 512,
+          "description": "Empty in the start job. Published: Faro's floor, then the contract's protected_paths, as written."
+        },
+        "read_only": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/rel_path"
+          },
+          "maxItems": 65536,
+          "description": "Empty in the start job. Published: every path of the checkout a protected entry matches, outermost only, no link and not the checkout's own .git; the container mounts each read-only."
+        },
+        "scratch_mib": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 64,
+              "maximum": 65536
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null in the start job. Published: the contract's scratch_mib, the size of the container's /scratch tmpfs."
+        },
+        "check_argv": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "maxItems": 64,
+          "description": "Empty in the start job. Published: the contract's [dev.check] argv, which the prompt names."
+        }
+      },
+      "description": "Core fills images; Prepare reads the rest from the repo contract at the main branch's pin and publishes it in job.json."
+    },
     "stage_result": {
       "type": "object",
       "additionalProperties": false,
@@ -361,7 +485,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 512,
-          "description": "The digest-pinned reference of the stage's [images.<key>] config row, resolved by core when the job is built; the container runtime launches it."
+          "description": "The digest-pinned reference of the stage's [images.<key>] config row, resolved by core when the job is built; the container runtime launches it. For the reserved key repo-toolchain the start job holds that key, and Prepare publishes the ref the repo contract's toolchain resolves to through dev.images."
         },
         "guidance": {
           "type": "string",

@@ -33,6 +33,9 @@ type evidence struct {
 	misfit  bool
 	// fetchTimedOut reports a Prepare whose fetch outlived its time limit.
 	fetchTimedOut bool
+	// toolchainMissing reports an rw-main Prepare whose [dev] toolchain key config
+	// has no row for.
+	toolchainMissing bool
 }
 
 // readEvidence reads a run directory. Without wantResult it does not touch the
@@ -147,6 +150,7 @@ func (h *handling) read(
 	// understood.
 	proof.corrupt = proof.corrupt || h.badContract
 	proof.fetchTimedOut = h.fetchTimedOut
+	proof.toolchainMissing = h.toolchainMissing
 	h.w.refreshTranscript(job, proof.exit)
 	end, refused, err = conclude(proof, record, unit, restarted)
 	if err == nil && !reportable(end) {
@@ -307,6 +311,8 @@ func conclude(
 		// One signature, as a spawn that fails the same way twice: the breaker stops
 		// a remote that stays silent.
 		fail(contract.FailureClassGitFetchTimeout, "")
+	case proof.toolchainMissing:
+		fail(contract.FailureClassToolchainMissing, "")
 	case proof.corrupt || proof.misfit:
 		fail(contract.FailureClassProtocolError, "")
 	case proof.entered && (proof.exit == nil || proof.exit.Interrupted):

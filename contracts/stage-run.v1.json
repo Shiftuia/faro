@@ -341,6 +341,17 @@
         }
       ]
     },
+    "output": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/stage_output"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The output its stage_run.ended result recorded (rw-main runs); absent or null for every other run."
+    },
     "resumed_from": {
       "anyOf": [
         {
