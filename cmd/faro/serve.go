@@ -95,6 +95,15 @@ func serve(ctx context.Context) error {
 	if err := checkPlaintextListen(cfg); err != nil {
 		return err
 	}
+	// The one read of the webhook file, before registerVocabulary writes
+	// anything (matching every other check in this block): runDaemon and
+	// runAPI never rebuild it, so a webhook_url_file replaced after this start
+	// cannot split what this process validated from what it dispatches
+	// through.
+	notifier, err := buildNotifier(cfg)
+	if err != nil {
+		return err
+	}
 	// Another configuration may name another lock file and still the same data
 	// directory or socket, so those are held too before anything is changed.
 	owned, err := lockResources(cfg)
@@ -167,6 +176,9 @@ func serve(ctx context.Context) error {
 		return func(ctx context.Context) error { return serveBound(ctx, servers) }, nil
 	}
 	opens := []serving{open}
+	if notify := notifyServing(db, cfg, notifier, deps.Now); notify != nil {
+		opens = append(opens, notify)
+	}
 	transport, err := hostresTransport(cfg)
 	if err != nil {
 		return err

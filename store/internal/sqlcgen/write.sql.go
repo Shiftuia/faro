@@ -801,6 +801,36 @@ func (q *Queries) SettleRefusedRequest(ctx context.Context, id string) (int64, e
 	return result.RowsAffected()
 }
 
+const stageRunInvocationNumbers = `-- name: StageRunInvocationNumbers :many
+SELECT n FROM invocations WHERE stage_run_id = ?1 ORDER BY n
+`
+
+// The invocations GC itself recorded for one run: each n names its own raw
+// CLI log pair, inv-<n>.std{out,err}, the only source GC trusts for what a
+// run dir's raw logs may be removed.
+func (q *Queries) StageRunInvocationNumbers(ctx context.Context, stageRunID string) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, stageRunInvocationNumbers, stageRunID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var n int64
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		items = append(items, n)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const supersedeSwitch = `-- name: SupersedeSwitch :execrows
 UPDATE switches SET superseded_at = CAST(?1 AS TEXT) WHERE id = ?2 AND superseded_at IS NULL
 `

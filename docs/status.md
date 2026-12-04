@@ -14,7 +14,7 @@ Order agreed with the owner 2026-12-02; each item is one OpenSpec change.
    - C5 done 2026-12-04: preview `status`/`gaps` (intake `409 work_type_preview`, health and `/ui/` list previews), `dev.repo-lite` loads as a preview, configured images probed at start, `--pull=never`. A-11 closed. Host check: `faro health` lists `dev.repo-lite`.
    - C6 (`port-level-delivery-result`) landed 2026-12-04: typed outcome, declared rejections, stored `faro/delivery.v2`; `delivery.v1` history stays valid (X-57). `make check` green x3. Not done: a real task delivered on the host.
 6. **`dev.repo-lite`** (branch, `make check`, human merge); then ops and the integrated kill matrix.
-   - E1 done 2026-12-04 (`dev-prerequisites`): GC walks by file descriptor (`O_NOFOLLOW`, `openat`), removes 0555 trees, continues past a failed removal and fails with counts (K-134); reference rows register before recovery (K-137).
+   - E1 done 2026-12-04 (`dev-prerequisites`, `gc-hardening`): GC selects from the database, walks by fd from its own root without following links, removes 0555 trees, continues and counts each failure (K-134, K-155..K-161); reference rows register after startup checks, before recovery (K-137).
 7. **Cleanup:** recorded captures for hostres events and the CLI stream (test half); K-98 (typed turn-end outcome, container probe `absent|present|unknown`); deletions: vendored hostres schemas and `PIN.json`, Faro's own hostres HTTP client if it fits.
 8. **Not built, later changes:** drain (`pause` level 2) before a planned restart; `superseded` and `faro task resubmit`; the `cli_untested_version` alert (K-65); GC trimming run dirs after `run_dir_retention_days` and removing `deliveries/<hex>` once its task ends (FR-83).
 9. **Acceptance READMEs** still point at retired refs (doccheck warns); the acceptance author drops them.
@@ -33,12 +33,12 @@ Phase exit met 2026-12-03: research delivered for hostres, video-studio (`352a8c
 - Keep: single-writer pure core, the 3-method broker port behind a Journal, the opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL enum marker test, fail-closed lookups.
 
 ## Known defects
-- **K-155** (low): `registerVocabulary` runs before `buildNotifier` checks the webhook file, so a startup refused for a bad webhook leaves a `config.applied` event for a config that never ran; order: notifier and store checks, then registration, then recovery.
-- **K-156** (low): `removeRawLogs` (`maintenance/gc.go`) stops at the first failed unlink in a run dir and counts the dir once; continue per file and count each.
-- **K-157** (low): GC of a workspace under a 0555 parent unlinks `.faro-owner` before the final removal fails; later GCs skip the orphan silently.
-- **K-158** (low): a nested directory named `.faro-owner` in a checkout fails every GC (marker matched at every depth).
-- **K-159** (low): GC sets surviving directories to 0700 instead of adding u+w.
-- **K-160** (low): raw-log cleanup and the `.faro-owner` read follow a symlink at the run dir or marker path.
+- **K-164** (low): with `run_root` behind a symlink GC reports `unavailable` and counts one failure per expired run, not per log.
+- **K-165** (low): GC opens every ancestor of a Faro root for reading, so a search-only ancestor makes it fail `EACCES`.
+- **K-166** (low): a `<run dir>/tmp` that Prepare placed outside `temp_root` (full temp fs) is never collected or counted.
+- **K-167** (low, docs): a changed config plus an occupied HTTP port commits `config.applied` before the bind fails; the `serve` comment overpromises.
+- **K-162** (low): a daemon stopped between unlinking a workspace's `.faro-owner` and its directory leaves it unmarked; GC then skips it.
+- **K-163** (low): `removals_failed` counts raw logs singly, a tree once (its first error logged); unrecorded invocations' logs stay until run dirs are trimmed.
 - **K-146** (low): serve's image probe (`podman image exists`, `adapters/podman/images.go`) has no timeout; a wedged rootless podman hangs startup.
 - **K-147** (low, dev hosts): the image check is not gated on a built systemd port like the hostres check; serving on macOS with `[images.*]` is refused.
 - **K-148** (low, before the next repo-contract version): `backfillNullableMembers` (`worker/prepare/checkout.go`) nulls every pointer member, including a future non-nullable one.

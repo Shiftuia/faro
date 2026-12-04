@@ -60,6 +60,19 @@ func buildNotifier(cfg contract.Config) (dispatch.Notifier, error) {
 	return n, nil
 }
 
+// notifyServing is the serving that dispatches notifications over the
+// daemon's own writer once it exists; nil when notifier is nil, the one
+// result of the caller's single buildNotifier call, so a daemon with no
+// notify.target configured adds nothing here, same as before.
+func notifyServing(db *sql.DB, cfg contract.Config, notifier dispatch.Notifier, now func() time.Time) serving {
+	if notifier == nil {
+		return nil
+	}
+	return func(ctx context.Context, writer *engine.Engine) (loop, error) {
+		return dispatch.NewNotifications(db, writer, notifier, cfg, now).Serve, nil
+	}
+}
+
 // port stands for the broker an adapter provides: the writer and the adapter each
 // need the other, so the writer is built over this and the adapter put in it.
 type port struct{ broker.Broker }
@@ -68,8 +81,9 @@ type port struct{ broker.Broker }
 type loop func(context.Context) error
 
 // serving is what the process adds once recovery has committed and before
-// anything is dispatched: it applies the configuration and opens the listeners,
-// and returns the loop that serves them. An error stops the start.
+// anything is dispatched: each one builds on the writer to add one thing the
+// daemon runs alongside it, such as the listeners or the notifications
+// dispatch loop, and returns the loop that runs it. An error stops the start.
 type serving func(ctx context.Context, writer *engine.Engine) (loop, error)
 
 // runDaemon composes the writer, the configured broker, the worker and dispatch
@@ -91,16 +105,9 @@ func runDaemon(
 		// No unit can run, so nothing may be scheduled, given capacity or dispatched.
 		return runAPI(ctx, db, cfg, skillsCommit, deps.Now, open)
 	}
-	notifier, err := buildNotifier(cfg)
-	if err != nil {
-		return err
-	}
 	capacity := &port{broker.Local(cfg.Broker)}
 	writer := engine.NewWithBroker(db, cfg, skillsCommit, deps.Now, nil, capacity)
 	loops := []loop{writer.Run, dispatch.NewMaintenance(db, writer, maintenance.New(db, cfg, deps.Now), deps.Now).Serve}
-	if notifier != nil {
-		loops = append(loops, dispatch.NewNotifications(db, writer, notifier, cfg, deps.Now).Serve)
-	}
 	switch cfg.Broker {
 	case contract.ConfigBrokerHostres:
 		manager := hostres.New(hostres.StateFor(writer), cfg, transport)
@@ -173,21 +180,14 @@ func runAPI(
 	now func() time.Time,
 	open []serving,
 ) error {
-	notifier, err := buildNotifier(cfg)
-	if err != nil {
-		return err
-	}
 	writer := engine.New(db, cfg, skillsCommit, now, nil)
 	// The caller already checked startup integrity and registered the build's
 	// reference rows over a writer of its own; see runDaemon.
 	if err := writer.Startup(ctx); err != nil {
 		return err
 	}
-	loops := make([]loop, 0, len(open)+2)
+	loops := make([]loop, 0, len(open)+1)
 	loops = append(loops, dispatch.NewMaintenance(db, writer, maintenance.New(db, cfg, now), now).Serve)
-	if notifier != nil {
-		loops = append(loops, dispatch.NewNotifications(db, writer, notifier, cfg, now).Serve)
-	}
 	for _, bind := range open {
 		serve, err := bind(ctx, writer)
 		if err != nil {

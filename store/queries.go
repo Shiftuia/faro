@@ -452,6 +452,12 @@ func (q *Queries) TerminalRunsEndedBefore(ctx context.Context, before string) ([
 	return q.gen.TerminalRunsEndedBefore(ctx, ts)
 }
 
+// StageRunInvocationNumbers returns a run's recorded invocation numbers, each
+// naming its own raw CLI log pair inv-<n>.std{out,err}.
+func (q *Queries) StageRunInvocationNumbers(ctx context.Context, stageRunID string) ([]int64, error) {
+	return q.gen.StageRunInvocationNumbers(ctx, stageRunID)
+}
+
 // NotificationGate returns the gate and task facts a gate_opened notification renders.
 func (q *Queries) NotificationGate(ctx context.Context, eventID string) (sqlcgen.NotificationGateRow, error) {
 	return q.gen.NotificationGate(ctx, eventID)

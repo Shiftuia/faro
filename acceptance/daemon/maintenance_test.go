@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -175,13 +176,15 @@ func TestFailedBackupFailsTheCLI(t *testing.T) {
 type gcRun struct {
 	id, created              string
 	attempt, endedDaysAgo    int
+	invocations              int // recorded CLI processes; 0 means 1
 	foreignTemp              bool
 	runDir, workspace, tempD string
 }
 
-// seedGCRun stores a failed run of task that ended days ago, with a run dir
-// holding its manifest and raw CLI logs, and a workspace and temp dir that
-// carry its ownership marker (the temp dir another run's, if foreignTemp).
+// seedGCRun stores a failed run of task that ended days ago, with its recorded
+// invocations and a run dir holding its manifest and each invocation's raw CLI
+// logs, and a workspace and temp dir that carry its ownership marker (the temp
+// dir another run's, if foreignTemp).
 func (f *fixture) seedGCRun(t *testing.T, db *sql.DB, task contract.UUID, r *gcRun) {
 	t.Helper()
 	hex := strings.ReplaceAll(r.id, "-", "")
@@ -191,9 +194,14 @@ func (f *fixture) seedGCRun(t *testing.T, db *sql.DB, task contract.UUID, r *gcR
 	for _, dir := range []string{r.runDir, filepath.Join(r.workspace, "checkout"), r.tempD} {
 		must(t, os.MkdirAll(dir, 0o700))
 	}
-	for name, body := range map[string]string{"manifest.json": "{}\n", "exit.json": "{}\n",
-		"inv-1.stdout": strings.Repeat("raw stdout\n", 64), "inv-1.stderr": "raw stderr\n"} {
+	for name, body := range map[string]string{"manifest.json": "{}\n", "exit.json": "{}\n"} {
 		put(t, filepath.Join(r.runDir, name), []byte(body))
+	}
+	invocations := max(r.invocations, 1)
+	for n := 1; n <= invocations; n++ {
+		prefix := filepath.Join(r.runDir, "inv-"+strconv.Itoa(n))
+		put(t, prefix+".stdout", []byte(strings.Repeat("raw stdout\n", 64)))
+		put(t, prefix+".stderr", []byte("raw stderr\n"))
 	}
 	put(t, filepath.Join(r.workspace, "checkout", "README.md"), []byte("checked out\n"))
 	put(t, filepath.Join(r.workspace, ".faro-owner"), []byte(r.id))
@@ -212,6 +220,17 @@ func (f *fixture) seedGCRun(t *testing.T, db *sql.DB, task contract.UUID, r *gcR
 		VALUES(?,?,'execute','execute',?,(SELECT seq FROM events WHERE id=?),'failed',?,?,'transient',
 		'research','subscription','pinned-model','high','routing_table','primary-account',?,?,?)`,
 		r.id, task, r.attempt, r.created, fixtureTime, ended, "runs/"+hex, r.workspace, r.tempD)
+	digest := strings.Repeat("a", 64)
+	for n := 1; n <= invocations; n++ {
+		kind := "initial"
+		if n > 1 {
+			kind = "repair"
+		}
+		execSQL(t, db, `INSERT INTO invocations(stage_run_id,n,kind,started_at,ended_at,terminal_event,input_tokens,
+			output_tokens,cache_read_tokens,cache_write_tokens,usage_partial,stdout_sha256,stdout_bytes,stderr_sha256,
+			stderr_bytes,event_id) VALUES(?,?,?,?,?,1,0,0,0,0,0,?,0,?,0,?)`,
+			r.id, n, kind, fixtureTime, ended, digest, digest, r.created)
+	}
 }
 
 func exists(t *testing.T, path string) bool {

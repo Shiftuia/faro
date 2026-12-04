@@ -33,6 +33,12 @@ WHERE state IN ('succeeded', 'failed', 'stopped') -- enum: common.v1.json#/$defs
   AND ended_at IS NOT NULL AND ended_at < CAST(sqlc.arg(before) AS TEXT)
 ORDER BY created_seq;
 
+-- name: StageRunInvocationNumbers :many
+-- The invocations GC itself recorded for one run: each n names its own raw
+-- CLI log pair, inv-<n>.std{out,err}, the only source GC trusts for what a
+-- run dir's raw logs may be removed.
+SELECT n FROM invocations WHERE stage_run_id = sqlc.arg(stage_run_id) ORDER BY n;
+
 -- name: WorkTypeBySHA :one
 SELECT declaration_json FROM work_types WHERE sha256 = sqlc.arg(sha256);
 

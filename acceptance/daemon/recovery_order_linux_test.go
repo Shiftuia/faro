@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"database/sql"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -10,6 +11,59 @@ import (
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 )
+
+// TestRefusedNotifierRegistersNothing: startup checks come before
+// registration. Turning notifications on with a missing or malformed webhook
+// file, against a database lacking a failure class this build adds, refuses
+// startup on brokers none and hostres naming the setting, and leaves no new
+// event, no config.applied, the class unregistered and the interrupted command
+// still dispatched.
+func TestRefusedNotifierRegistersNothing(t *testing.T) {
+	for _, broker := range []string{"none", "hostres"} {
+		for _, webhook := range []string{"missing", "malformed"} {
+			t.Run(broker+"/"+webhook, func(t *testing.T) {
+				f := newFixture(t)
+				var env []string
+				if broker == "hostres" {
+					env = useFixtureHostres(t, f)
+				}
+				db, _ := f.seedDB(t)
+				seedInterrupted(t, db)
+				execSQL(t, db, "DELETE FROM ref_failure_classes WHERE value = ?", newClass)
+				file := filepath.Join(f.dir, "state", "webhook")
+				if webhook == "malformed" {
+					put(t, file, []byte("not a webhook address\n"))
+				}
+				f.cfg["notify"] = document{"target": "faro-gates", "discord": document{"webhook_url_file": file},
+					"per_kind_min_interval_s": int64(0)}
+				f.writeConfig(t)
+				eventsBefore, appliedBefore := countEvents(t, db), countApplied(t, db)
+				got := start(t, faroBinary, f, env...).refuse(t, exitDeadline)
+				requireDiagnosticCode(t, got, "schema_invalid")
+				if !strings.Contains(got, "webhook_url_file") {
+					t.Errorf("startup refusal should name webhook_url_file, got:\n%s", got)
+				}
+				peer := f.openDB(t, "ro")
+				if countEvents(t, peer) != eventsBefore || countApplied(t, peer) != appliedBefore {
+					t.Error("refused startup appended events")
+				}
+				var registered int
+				must(t, peer.QueryRowContext(t.Context(), "SELECT count(*) FROM ref_failure_classes WHERE value = ?", newClass).Scan(&registered))
+				if registered != 0 {
+					t.Errorf("refused startup registered %s", newClass)
+				}
+				checkInterrupted(t, peer, "dispatched")
+			})
+		}
+	}
+}
+
+func countApplied(t *testing.T, db *sql.DB) int {
+	t.Helper()
+	var count int
+	must(t, db.QueryRowContext(t.Context(), "SELECT count(*) FROM events WHERE kind = 'config.applied'").Scan(&count))
+	return count
+}
 
 // newClass is a failure class of this build that the seeded database lacks, as
 // one written by an older build would.
