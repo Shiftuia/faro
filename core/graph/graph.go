@@ -221,6 +221,9 @@ func validateStage(
 	if !validKey(s.Capacity) {
 		return errors.New("graph: stage " + string(s.ID) + " has invalid capacity key")
 	}
+	if err := validateNetwork(s); err != nil {
+		return err
+	}
 	switch s.Kind {
 	case contract.StageKindExecute:
 		if s.Agent == nil || s.Deliver != nil || s.Check != nil {
@@ -256,6 +259,25 @@ func validateStage(
 		return errors.New("graph: unknown stage kind " + string(s.Kind))
 	}
 	return nil
+}
+
+// validateNetwork enforces the loader rule "network open only on an execute or check stage":
+// none or omitted takes any stage, open only one that runs in a container.
+func validateNetwork(s contract.WorkTypeStage) error {
+	if s.Network == nil {
+		return nil
+	}
+	switch *s.Network {
+	case contract.StageNetworkNone:
+		return nil
+	case contract.StageNetworkOpen:
+		if s.Kind != contract.StageKindExecute && s.Kind != contract.StageKindCheck {
+			return errors.New("graph: stage " + string(s.ID) + " declares network open outside execute or check")
+		}
+		return nil
+	default:
+		return errors.New("graph: stage " + string(s.ID) + " names unknown network " + string(*s.Network))
+	}
 }
 
 func validateAgent(
@@ -330,7 +352,15 @@ func checkInputFrom(list []contract.WorkTypeStage, stages map[contract.Key]contr
 			if !ok {
 				return errors.New("graph: stage " + string(s.ID) + " input_from names unknown stage " + string(from))
 			}
-			if target.Kind != contract.StageKindExecute && target.Kind != contract.StageKindCheck {
+			switch {
+			case s.Kind == contract.StageKindCheck:
+				// A check stage takes input only from an rw-main execute stage, the stages that
+				// record an output commit (work-types-and-roles: "Check inputs").
+				if target.Kind != contract.StageKindExecute || target.Agent == nil ||
+					target.Agent.Workspace.One == nil || *target.Agent.Workspace.One != contract.WorkspaceKindRwMain {
+					return errors.New("graph: check stage " + string(s.ID) + " input_from names non-rw-main stage " + string(from))
+				}
+			case target.Kind != contract.StageKindExecute && target.Kind != contract.StageKindCheck:
 				return errors.New("graph: stage " + string(s.ID) + " input_from names non-execute stage " + string(from))
 			}
 		}
@@ -517,10 +547,8 @@ const ReservedToolchainImageKey = contract.Key("repo-toolchain")
 
 const unbuiltImageKey = ReservedToolchainImageKey
 
-// checkStatusAndCapabilities applies work-type.v2's status/gaps rule before the capability check:
-// an active declaration names no gap and no stage needing a capability Faro has not built (stage
-// kind check); a preview names at least one gap and skips the capability check entirely, so it
-// loads before the code that runs it.
+// checkStatusAndCapabilities applies work-type.v2's status/gaps rule: an active declaration names
+// no gap; a preview names at least one.
 func checkStatusAndCapabilities(decl contract.WorkType) error {
 	switch decl.Status {
 	case contract.WorkTypeStatusPreview:
@@ -532,19 +560,10 @@ func checkStatusAndCapabilities(decl contract.WorkType) error {
 		if len(decl.Gaps) > 0 {
 			return errors.New("graph: work type " + string(decl.Name) + " is active but names gap " + string(decl.Gaps[0]))
 		}
-		return checkBuiltCapabilities(decl)
+		return nil
 	default:
 		return errors.New("graph: work type " + string(decl.Name) + " has unknown status " + string(decl.Status))
 	}
-}
-
-func checkBuiltCapabilities(decl contract.WorkType) error {
-	for _, s := range decl.Stages {
-		if s.Kind == contract.StageKindCheck {
-			return errors.New("graph: stage " + string(s.ID) + " declares stage kind check, not yet built")
-		}
-	}
-	return nil
 }
 
 // producibleOutcomes is a stage's result schema's status enum (execute) or delivery.v2's fixed

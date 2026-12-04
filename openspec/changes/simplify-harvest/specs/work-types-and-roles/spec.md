@@ -12,7 +12,7 @@ A run SHALL get exactly its stage's declared permissions, each within its role's
 - **THEN** config load fails naming the stage and permission; intake answers `role_incompatible`, nothing stored
 
 #### Scenario: Writable checkout only (step10: TestRwTurnMountsTheWholeCheckoutWritable)
-- **WHEN** an `rw` turn launches
+- **WHEN** an `rw` turn of a stage declaring no network launches
 - **THEN** its own fresh checkout is the only writable host path besides its CLI directory, and the model proxy its only network
 
 ## REMOVED Requirements

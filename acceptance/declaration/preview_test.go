@@ -16,7 +16,7 @@ import (
 
 const devSchemaFile = "schemas/result.dev.v1.json"
 
-var devGaps = []contract.Key{"check-stage", "local-branch-delivery"}
+var devGaps = []contract.Key{"local-branch-delivery"}
 
 // devRepoLite is the shipped dev.repo-lite declaration as a generic JSON document, a fresh copy on every call.
 func devRepoLite(t testing.TB) map[string]any {
@@ -41,10 +41,11 @@ func preview(d map[string]any) {
 	d["gaps"] = []any{"later"}
 }
 
-// withCheckStage puts a check stage between research's execute and deliver stages: execute's done enters it,
-// passed enters deliver and failed opens a failure gate.
+// withCheckStage makes research's execute stage writable and puts a check stage between it and deliver: execute's
+// done enters it, passed enters deliver and failed opens a failure gate.
 func withCheckStage(t testing.TB, d map[string]any) {
 	t.Helper()
+	writable(t, d)
 	d["stages"] = append(d["stages"].([]any), map[string]any{
 		"id": "check", "kind": "check", "capacity": "check", "repo_lease": nil, "input_from": []any{"execute"},
 		"agent": nil, "deliver": nil, "check": map[string]any{"image": "agent", "params": map[string]any{}},
@@ -97,9 +98,10 @@ func wantEdge(t testing.TB, d worktype.Declaration, from contract.Key, on contra
 	}
 }
 
-// The shipped dev.repo-lite loads beside research as a preview naming its two gaps, with item 6's graph: an
+// The shipped dev.repo-lite loads beside research as a preview naming its one gap, with item 6's graph: an
 // agent writing a fresh checkout of the task's one repo, a check of its output, and a local branch for the human
-// merge, all on the repo's toolchain image. Research stays active with no gap.
+// merge, all on the repo's toolchain image, the agent and the check on the open network. Research stays active with
+// no gap.
 func TestDevRepoLiteShipsAsPreview(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
@@ -108,7 +110,7 @@ func TestDevRepoLiteShipsAsPreview(t *testing.T) {
 	equal(t, "research gaps", len(research.Decl.Gaps), 0)
 
 	dev := named(t, decls, "dev.repo-lite")
-	equal(t, "version", dev.Ref.Version, 3)
+	equal(t, "version", dev.Ref.Version, 4)
 	equal(t, "status", dev.Decl.Status, contract.WorkTypeStatusPreview)
 	if !slices.Equal(dev.Decl.Gaps, devGaps) {
 		t.Fatalf("gaps %v, want %v", dev.Decl.Gaps, devGaps)
@@ -145,6 +147,12 @@ func TestDevRepoLiteShipsAsPreview(t *testing.T) {
 		t.Fatalf("check %+v, want a check sub-object alone taking implement's output", check)
 	}
 	equal(t, "check image", check.Check.Image, contract.Key("repo-toolchain"))
+	for _, s := range []contract.Key{"implement", "check"} {
+		if got := networkOf(t, dev, s); got != contract.StageNetworkOpen {
+			t.Errorf("%s network %s, want open", s, got)
+		}
+	}
+	equal(t, "deliver network", networkOf(t, dev, "deliver"), contract.StageNetworkNone)
 
 	deliver, _ := dev.Graph.Stage("deliver")
 	equal(t, "deliver capacity", deliver.Capacity, contract.Key("light"))
@@ -171,10 +179,13 @@ func TestDeclarationStatusRules(t *testing.T) {
 		base     func(testing.TB) map[string]any
 		edit     func(d map[string]any)
 		mentions []string
+		// active is a declaration the loader takes as active: all it still lacks is its Deliverer, which serve's
+		// startup check refuses.
+		active bool
 	}{
-		{name: "preview turned active with its gaps", base: devRepoLite, mentions: []string{"dev.repo-lite", "check-stage"},
+		{name: "preview turned active with its gaps", base: devRepoLite, mentions: []string{"dev.repo-lite", "local-branch-delivery"},
 			edit: func(d map[string]any) { d["status"] = "active" }},
-		{name: "preview turned active without its gaps", base: devRepoLite, mentions: []string{"check", "not yet"},
+		{name: "preview turned active without its gaps", base: devRepoLite, active: true,
 			edit: func(d map[string]any) { d["status"] = "active"; delete(d, "gaps") }},
 		{name: "preview naming no gap", base: devRepoLite, mentions: []string{"dev.repo-lite", "gap"},
 			edit: func(d map[string]any) { d["gaps"] = []any{} }},
@@ -192,6 +203,11 @@ func TestDeclarationStatusRules(t *testing.T) {
 				loader = loadDev
 			}
 			decls, err := loader(t, d)
+			if tc.active {
+				must(t, err)
+				equal(t, "status", decls[0].Decl.Status, contract.WorkTypeStatusActive)
+				return
+			}
 			if tc.mentions == nil {
 				must(t, err)
 				equal(t, "status", decls[0].Decl.Status, contract.WorkTypeStatusPreview)
@@ -209,27 +225,70 @@ func TestDeclarationStatusRules(t *testing.T) {
 	}
 }
 
-// Each capability item 6 has not built yet is part of the format already: an active stage needing one fails the
-// load naming the stage and saying it is not built yet; the same declaration as a preview loads, so it can ship
-// before the code that runs it. The writable workspace is built (TestLoaderPairsRwWithTheRwMainWorkspace).
-func TestUnbuiltCapabilitiesLoadOnlyAsPreview(t *testing.T) {
+// The check kind is built: an active declaration whose check stage takes an rw-main stage's output loads, while a
+// check of a read-only stage, which records no commit, fails the load naming the check stage. INV-3
+func TestCheckStageLoadsActiveOnAWritableInput(t *testing.T) {
+	d := research(t)
+	withCheckStage(t, d)
+	decls, err := load(t, d)
+	must(t, err)
+	equal(t, "status", decls[0].Decl.Status, contract.WorkTypeStatusActive)
+	if check, ok := decls[0].Graph.Stage("check"); !ok || check.Kind != contract.StageKindCheck {
+		t.Fatalf("check stage %+v, want kind check", check)
+	}
+
+	d = research(t)
+	withCheckStage(t, d)
+	a := agent(t, d)
+	a["permissions"], a["image"] = []any{"ro"}, "agent"
+	a["workspace"] = map[string]any{"zero": nil, "one": "ro-main", "many": nil}
+	if _, err := load(t, d); err == nil || !strings.Contains(err.Error(), "check") {
+		t.Fatalf("load = %v, want a refusal naming the check stage of a read-only input", err)
+	}
+}
+
+// networkOf is stage id's declared network, none when the declaration omits it.
+func networkOf(t testing.TB, d worktype.Declaration, id contract.Key) contract.StageNetwork {
+	t.Helper()
+	s, ok := d.Graph.Stage(id)
+	if !ok {
+		t.Fatalf("no stage %s", id)
+	}
+	if s.Network == nil {
+		return contract.StageNetworkNone
+	}
+	return *s.Network
+}
+
+// A stage declares the network its container gets, none when it says nothing: research, which predates the key,
+// keeps its released digest (TestShippedDeclarationsKeepTheirReleasedDigests) and stays off the network. Only a
+// stage that runs a container may ask for the open network. INV-3
+func TestStageNetworkIsDeclaredAndDefaultsToNone(t *testing.T) {
+	decls, err := worktype.Load(shipped.AllWorkTypes(t))
+	must(t, err)
+	r := named(t, decls, "research")
+	for _, id := range []contract.Key{"execute", "deliver"} {
+		equal(t, string(id)+" network", networkOf(t, r, id), contract.StageNetworkNone)
+	}
+
 	for _, tc := range []struct {
-		name, stage string
-		edit        func(t testing.TB, d map[string]any)
+		name, mention string
+		edit          func(d map[string]any)
 	}{
-		{"stage kind check", "check", withCheckStage},
+		{"deliver on the open network", "deliver", func(d map[string]any) { stage(t, d, "deliver")["network"] = "open" }},
+		{"a network value the schema lacks", "network", func(d map[string]any) { stage(t, d, "execute")["network"] = "web" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := research(t)
-			tc.edit(t, d)
-			_, err := load(t, d)
-			if err == nil || !strings.Contains(err.Error(), tc.stage) || !strings.Contains(err.Error(), "not yet") {
-				t.Fatalf("active load = %v, want a refusal naming stage %s as not yet built", err, tc.stage)
+			tc.edit(d)
+			if _, err := load(t, d); err == nil || !strings.Contains(err.Error(), tc.mention) {
+				t.Fatalf("load = %v, want a refusal naming %s", err, tc.mention)
 			}
-			preview(d)
-			decls, err := load(t, d)
-			must(t, err)
-			equal(t, "status", decls[0].Decl.Status, contract.WorkTypeStatusPreview)
 		})
 	}
+	d := research(t)
+	stage(t, d, "execute")["network"] = "open"
+	decls, err = load(t, d)
+	must(t, err)
+	equal(t, "execute network", networkOf(t, decls[0], "execute"), contract.StageNetworkOpen)
 }

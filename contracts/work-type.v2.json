@@ -185,6 +185,10 @@
           "uniqueItems": true,
           "description": "Ordered stage ids: the stage's input is the newest recorded output of a listed stage, else the run's pin."
         },
+        "network": {
+          "$ref": "common.v1.json#/$defs/stage_network",
+          "description": "The network a run's container gets; omitted means none. Only an execute or check stage, which run in a container, may declare open."
+        },
         "agent": {
           "anyOf": [
             {
@@ -370,7 +374,7 @@
         },
         "params": {
           "type": "object",
-          "description": "Opaque to core; checked at startup by the check kind once it is built."
+          "description": "Opaque to core; the check kind takes none: serve startup refuses a non-empty object on an active declaration."
         }
       }
     },
@@ -456,11 +460,11 @@
     "gate targets use kinds listed in gate_kinds",
     "terminal_outcomes equals the set of end outcomes in the graph",
     "an agent stage's workspace slot is non-null exactly when intake.repos lists its count; an alias names a listed count; alias names are unique across declarations",
-    "input_from lists existing execute or check stages, each once; a deliver or check stage lists at least one",
+    "input_from lists existing execute or check stages, each once; a deliver or check stage lists at least one; a check stage lists only execute stages whose workspace slot one is rw-main, the stages that record an output commit",
+    "network open only on an execute or check stage",
     "repo_lease from task_primary has a null repo_id and needs intake.repos without zero; from config names a repo_id; a deliver stage has a repo_lease",
     "status active names no gaps; status preview names at least one",
     "an agent stage declaring permission rw, workspace kind rw-main or image key repo-toolchain declares all three, with rw-main in slot one and slots zero and many null",
-    "not yet built: stage kind check. An active declaration naming one fails the load naming the stage and the capability; a preview loads",
     "config load, active declarations only: capacity and image name config rows; each permission is within the role's ceiling. Serve startup, active declarations only: a from-config repo_lease names a configured repo, deliver.target a built Deliverer that accepts its params and sources, and a workspace kind accepts its agent params"
   ]
 }

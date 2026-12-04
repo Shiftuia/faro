@@ -15,7 +15,7 @@ import (
 
 const devSchemaFile = "schemas/result.dev.v1.json"
 
-var devGaps = []string{"check-stage", "local-branch-delivery"}
+var devGaps = []string{"local-branch-delivery"}
 
 // The shipped dev.repo-lite preview is applied beside research: health lists both without changing colour, the
 // screen shows the preview's gaps, and intake refuses its task with those gaps, twice under one key, storing nothing.
@@ -56,7 +56,7 @@ func TestServeListsAPreviewAndRefusesItsTasks(t *testing.T) {
 	for _, w := range health.WorkTypes {
 		listed = append(listed, row{w.Name, w.Status, w.Version, w.Gaps})
 	}
-	want := []row{{"dev.repo-lite", "preview", 3, devGaps}, {"research", "active", 5, []string{}}}
+	want := []row{{"dev.repo-lite", "preview", 4, devGaps}, {"research", "active", 5, []string{}}}
 	if !reflect.DeepEqual(listed, want) {
 		t.Errorf("health work types %+v, want %+v", listed, want)
 	}

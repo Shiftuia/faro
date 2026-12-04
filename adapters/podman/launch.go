@@ -23,7 +23,7 @@ func createArgs(name string, settings Settings, job contract.Job) []string {
 	skillsDir := filepath.Join(cliDir, "skills")
 	args := []string{
 		"create", "--name", name, "--pull", "never",
-		"--runtime", "crun", "--cgroups", "disabled", "--network", "none",
+		"--runtime", "crun", "--cgroups", "disabled",
 		"--userns", "keep-id", "--cap-drop", "all",
 		"--security-opt", "no-new-privileges",
 		"--read-only",
@@ -37,6 +37,7 @@ func createArgs(name string, settings Settings, job contract.Job) []string {
 		"--label", "faro.deployment=" + string(settings.DeploymentID),
 		"--env", "TMPDIR=/tmp", "--env", "GOTMPDIR=/tmp",
 	}
+	args = append(args, networkArgs(job.Network)...)
 	workspaceMode := "ro"
 	if job.WorkspaceKind == contract.WorkspaceKindRwMain {
 		workspaceMode = "rw"
@@ -64,4 +65,13 @@ func createArgs(name string, settings Settings, job contract.Job) []string {
 		return append(args, job.Spec.Agent.Image)
 	}
 	return args
+}
+
+// networkArgs is --network none exactly when network is absent or none (run-isolation: "The
+// declared network"); open omits it, giving Podman's ordinary rootless network instead.
+func networkArgs(network *contract.StageNetwork) []string {
+	if network == nil || *network == contract.StageNetworkNone {
+		return []string{"--network", "none"}
+	}
+	return nil
 }

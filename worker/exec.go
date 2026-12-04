@@ -50,6 +50,9 @@ func (w *Worker) Exec(ctx context.Context, runDir string) (err error) {
 	if job.Kind == contract.StageKindDeliver {
 		return w.execDeliver(ctx, job)
 	}
+	if job.Kind == contract.StageKindCheck {
+		return w.execCheck(ctx, job)
+	}
 	invocation, err := invocationOf(job)
 	if err != nil {
 		return err
@@ -513,7 +516,9 @@ func schemaViolations(
 	if err != nil {
 		return broken("", "format")
 	}
-	if agent := job.Spec.Agent; agent != nil {
+	switch {
+	case job.Spec.Agent != nil:
+		agent := job.Spec.Agent
 		if result.Schema != agent.Result.ID {
 			return broken("", "$schema")
 		}
@@ -530,7 +535,23 @@ func schemaViolations(
 				return broken
 			}
 		}
-	} else {
+	case job.Spec.Check != nil:
+		// Faro's own, built by the worker, never an agent's: decoded strictly here, the same as a
+		// deliver job's own result, so a malformed envelope never reaches recovery as a verdict.
+		if result.Schema != contract.OutputContractFaroResultCheckV1 {
+			return broken("", "$schema")
+		}
+		if _, err := decode.Decode(string(result.Schema), body); err != nil {
+			var out []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem
+			for _, v := range decode.Violations(err) {
+				out = append(out, broken(v.Path, v.Keyword)...)
+			}
+			if len(out) == 0 {
+				return broken("", "format")
+			}
+			return out
+		}
+	default:
 		if result.Schema != contract.OutputContractFaroDeliveryV2 {
 			return broken("", "$schema")
 		}

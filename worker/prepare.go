@@ -130,11 +130,8 @@ func (h *handling) prepareWorkspace(ctx context.Context, job contract.Job) (prep
 		}
 		return pins, prepare.OwnsWorkspace(job)
 	case contract.WorkspaceKindRwMain:
-		if len(job.Repos) != 1 || job.Spec.Agent == nil || job.Dev == nil {
-			return nil, errors.New("worker: an rw-main job needs exactly one repo, an agent spec and a dev block")
-		}
-		if _, ok := h.w.deps.Runners[job.Spec.Agent.Route.CLI]; !ok {
-			return nil, errors.New("worker: no runner for cli " + string(job.Spec.Agent.Route.CLI))
+		if len(job.Repos) != 1 || job.Dev == nil {
+			return nil, errors.New("worker: an rw-main job needs exactly one repo and a dev block")
 		}
 		if err := prepare.ClaimWorkspace(job); err != nil {
 			return nil, err
@@ -143,28 +140,79 @@ func (h *handling) prepareWorkspace(ctx context.Context, job contract.Job) (prep
 			return nil, err
 		}
 		repo := job.Repos[0]
-		mainPin, checkoutCommit, refs, err := h.w.pinRwMain(ctx, job, repo)
-		if err != nil {
-			return nil, err
+		switch {
+		case job.Spec.Agent != nil && job.Spec.Check == nil:
+			return h.prepareRwMainAgent(ctx, job, repo)
+		case job.Spec.Check != nil && job.Spec.Agent == nil:
+			return h.prepareRwMainCheck(ctx, job, repo)
+		default:
+			return nil, errors.New("worker: an rw-main job needs an agent spec or a check spec alone")
 		}
-		defer h.w.dropRwMainPins(ctx, repo, refs)
-		job.Dev.Base = &checkoutCommit
-		declared, err := prepare.ReadRepoContract(ctx, h.w.deps.GitTimeout, repo, mainPin)
-		if err != nil {
-			return nil, err
-		}
-		image, err := prepare.ResolveDev(repo.RepoID, job.Dev, declared, job.Capacity.MemMiB)
-		if err != nil {
-			return nil, err
-		}
-		job.Spec.Agent.Image = image
-		pins := prepare.Pins{repo.RepoID: checkoutCommit}
-		if err := h.w.deps.Checkout(ctx, job, maps.Clone(pins)); err != nil {
-			return pins, fmt.Errorf("worker: checkout: %w", err)
-		}
-		job.Dev.ReadOnly = []contract.RelPath{}
-		return pins, prepare.OwnsWorkspace(job)
 	default:
 		return nil, errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))
 	}
+}
+
+// prepareRwMainAgent fetches the main branch's contract, resolves it as the agent's dev settings
+// and clones the task's or the newest output's commit, writable whole (work-types-and-roles:
+// "Writable checkout only").
+func (h *handling) prepareRwMainAgent(ctx context.Context, job contract.Job, repo contract.JobReposElem) (prepare.Pins, error) {
+	if _, ok := h.w.deps.Runners[job.Spec.Agent.Route.CLI]; !ok {
+		return nil, errors.New("worker: no runner for cli " + string(job.Spec.Agent.Route.CLI))
+	}
+	mainPin, checkoutCommit, refs, err := h.w.pinRwMain(ctx, job, repo)
+	if err != nil {
+		return nil, err
+	}
+	defer h.w.dropRwMainPins(ctx, repo, refs)
+	job.Dev.Base = &checkoutCommit
+	declared, err := prepare.ReadRepoContract(ctx, h.w.deps.GitTimeout, repo, mainPin)
+	if err != nil {
+		return nil, err
+	}
+	image, err := prepare.ResolveDev(repo.RepoID, job.Dev, declared, job.Capacity.MemMiB)
+	if err != nil {
+		return nil, err
+	}
+	job.Spec.Agent.Image = image
+	pins := prepare.Pins{repo.RepoID: checkoutCommit}
+	if err := h.w.deps.Checkout(ctx, job, maps.Clone(pins)); err != nil {
+		return pins, fmt.Errorf("worker: checkout: %w", err)
+	}
+	job.Dev.ReadOnly = []contract.RelPath{}
+	return pins, prepare.OwnsWorkspace(job)
+}
+
+// prepareRwMainCheck requires the job's own checkout commit, never falling back to a branch pin
+// the way an agent's does (work-types-and-roles: "The check stage"), fetches the main branch's
+// contract and resolves it as the check's published spec, and clones that commit fresh, writable
+// whole (run-isolation: "One container per check run").
+func (h *handling) prepareRwMainCheck(ctx context.Context, job contract.Job, repo contract.JobReposElem) (prepare.Pins, error) {
+	if repo.Checkout == nil {
+		return nil, fmt.Errorf("worker: check of repo %s names no checkout commit: %w", repo.RepoID, prepare.ErrDevSettings)
+	}
+	mainPin, checkoutCommit, refs, err := h.w.pinRwMain(ctx, job, repo)
+	if err != nil {
+		return nil, err
+	}
+	defer h.w.dropRwMainPins(ctx, repo, refs)
+	job.Dev.Base = &checkoutCommit
+	declared, err := prepare.ReadRepoContract(ctx, h.w.deps.GitTimeout, repo, mainPin)
+	if err != nil {
+		return nil, err
+	}
+	image, spec, err := prepare.ResolveCheck(
+		repo.RepoID, job.Dev, declared, job.Capacity.MemMiB, job.Timeouts.WallS, job.Spec.Check.Image)
+	if err != nil {
+		return nil, err
+	}
+	job.Spec.Check.Image = image
+	job.Spec.Check.Env = spec.Env
+	job.Spec.Check.TimeoutS = spec.TimeoutS
+	job.Spec.Check.OutputBytes = spec.OutputBytes
+	pins := prepare.Pins{repo.RepoID: checkoutCommit}
+	if err := h.w.deps.Checkout(ctx, job, maps.Clone(pins)); err != nil {
+		return pins, fmt.Errorf("worker: checkout: %w", err)
+	}
+	return pins, prepare.OwnsWorkspace(job)
 }

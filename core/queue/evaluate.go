@@ -91,6 +91,7 @@ const (
 	workClaim workKind = iota
 	workAdmitExecute
 	workAdmitDeliver
+	workAdmitCheck
 )
 
 type workItem struct {
@@ -388,7 +389,9 @@ func validateRunFields(r Run) error {
 			return errors.New("queue: deliver run missing repo_id")
 		}
 	case contract.StageKindCheck:
-		return errors.New("queue: stage kind check is not yet built")
+		if r.Route != nil {
+			return errors.New("queue: check run must not carry route")
+		}
 	}
 	return nil
 }
@@ -569,7 +572,7 @@ func buildWaitingRunItem(
 	case contract.StageKindDeliver:
 		item.kind = workAdmitDeliver
 	case contract.StageKindCheck:
-		return workItem{}, errors.New("queue: stage kind check is not yet built")
+		item.kind = workAdmitCheck
 	}
 	if ir.retryAfter != nil && now.Before(*ir.retryAfter) {
 		ts := formatUTC(*ir.retryAfter)
@@ -668,6 +671,12 @@ func selectWorkAndWaits(
 				}
 			} else {
 				waits[item.entityID] = []contract.Wait{priorityWait(agentRank)}
+			}
+		case workAdmitCheck:
+			// A check holds no route, account or repo lease (work-types-and-roles: "The check
+			// stage"): nothing here ever makes it wait.
+			if winner == nil {
+				winner = buildAdmitDecision(item, nil, now, nowTS)
 			}
 		case workAdmitDeliver:
 			repoID := item.run.run.RepoID
@@ -839,10 +848,8 @@ func validGateKind(k contract.GateKind) bool {
 
 func validStageKind(k contract.StageKind) bool {
 	switch k {
-	case contract.StageKindExecute, contract.StageKindDeliver:
+	case contract.StageKindExecute, contract.StageKindDeliver, contract.StageKindCheck:
 		return true
-	case contract.StageKindCheck:
-		return false
 	default:
 		return false
 	}

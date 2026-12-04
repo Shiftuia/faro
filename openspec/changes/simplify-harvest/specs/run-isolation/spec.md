@@ -44,7 +44,7 @@ The harvest SHALL scan its commit, written but not yet referenced, through a `Se
 ## MODIFIED Requirements
 
 ### Requirement: One rootless container per agent run
-Every agent run and its repair SHALL use one fresh rootless Podman container inside the lease unit: non-root, no capabilities, a read-only image the job names (its stage's `[images.<key>]` row, pinned by digest) and never pulled (`--pull=never`), bounded tmpfs, no network but the run's own model proxy (allowlist `api.anthropic.com`, `platform.claude.com`), web tools denied; launch SHALL fail if isolation or placement is unverified.
+Every agent run and its repair SHALL use one fresh rootless Podman container inside the lease unit: non-root, no capabilities, a read-only image the job names (its stage's `[images.<key>]` row, pinned by digest) and never pulled (`--pull=never`), bounded tmpfs, the run's own model proxy (allowlist `api.anthropic.com`, `platform.claude.com`) and, on an `open` stage only, Podman's ordinary rootless network, web tools denied; launch SHALL fail if isolation or placement is unverified.
 
 #### Scenario: Mount allowlist (step10: TestContainerLaunchAndRepair)
 - **WHEN** a run's container starts
@@ -61,6 +61,10 @@ Every agent run and its repair SHALL use one fresh rootless Podman container ins
 #### Scenario: Never pulled (step10: TestContainerNeverPulls)
 - **WHEN** a run's container is created
 - **THEN** its `create` or `run` passes `--pull=never`
+
+#### Scenario: The declared network (step10: TestContainerNetworkFollowsTheDeclaredStage)
+- **WHEN** `implement` and `check` both declare `open`; both omit `network`
+- **THEN** neither container is created with `--network none`, and the agent's keeps its model socket; both are
 
 ### Requirement: The harvest of a writable tree
 After an `rw-main` run's last valid turn (`done` or `blocked`, its question as its route's decision rules require) and its container's removal, the payload SHALL record the tree as at most one commit on `refs/faro/out/<run hex>`, created only, through git with Faro's clone as git dir, a scratch index and the checkout as work tree, never reading the workspace's `.git`; the run's end SHALL carry its output `{repo_id, base, commit, ref}`.

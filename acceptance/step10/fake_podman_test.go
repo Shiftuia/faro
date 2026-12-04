@@ -166,6 +166,9 @@ func fakePodmanCall(root string, args []string) error {
 	case "run", "create", "start":
 		return startFakeContainer(root, verb, args)
 	case "exec":
+		if slices.Contains(args, checkArgv[0]) {
+			return fakeCheckCommand(root, args)
+		}
 		if err := fakeAgentTurn(root, args); err != nil {
 			return err
 		}
@@ -346,6 +349,57 @@ func fakeAgentTurn(root string, args []string) error {
 		time.Sleep(delay) //nolint:forbidigo // the fake podman process holds its turn for a real duration
 	}
 	if status, err := os.ReadFile(filepath.Join(root, "exit-code")); err == nil {
+		code, err := strconv.Atoi(string(status))
+		if err != nil {
+			return err
+		}
+		os.Exit(code)
+	}
+	return nil
+}
+
+// fakeCheckCommand stands in for a repo's check inside the live container: it writes check-stderr to stderr, then
+// check-stdout to stdout; with check-hang it runs until its container is removed or it is killed; otherwise it
+// exits with check-exit, 0 when absent.
+func fakeCheckCommand(root string, args []string) error {
+	name, err := os.ReadFile(filepath.Join(root, "running"))
+	if err != nil || len(name) == 0 || !slices.ContainsFunc(args, func(arg string) bool {
+		return matchesFakeContainer(string(name), arg)
+	}) {
+		return fmt.Errorf("check command did not target the live fixture container")
+	}
+	for _, stream := range []struct {
+		file string
+		out  *os.File
+	}{{"check-stderr", os.Stderr}, {"check-stdout", os.Stdout}} {
+		body, err := os.ReadFile(filepath.Join(root, stream.file))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := stream.out.Write(body); err != nil {
+			return err
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "check-hang")); err == nil {
+		timeout := time.NewTimer(fakeLiveBound())
+		defer timeout.Stop()
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-timeout.C:
+				return errors.New("fixture check was never ended")
+			case <-tick.C:
+				if _, err := os.Stat(filepath.Join(root, "running")); os.IsNotExist(err) {
+					os.Exit(137)
+				}
+			}
+		}
+	}
+	if status, err := os.ReadFile(filepath.Join(root, "check-exit")); err == nil {
 		code, err := strconv.Atoi(string(status))
 		if err != nil {
 			return err

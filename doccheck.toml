@@ -8,8 +8,10 @@ agents_lines = 100
 readme_lines = 30
 # E3 adds item 6's writable-workspace line (written, code next, the host capture it needs). Its review
 # round 2 adds the eight fixed findings and three new non-blocking known defects. E4's review round 2 adds its
-# defects (six blocking, which leave once fixed, and three low) and X-60's Not verified row.
-status_bytes = 23900
+# defects (six blocking, which leave once fixed, and three low) and X-60's Not verified row. E5 adds its own
+# landed line, three new known defects (K-185..K-187) and a Not verified row for a real check on the host. E5's
+# fix pass widens its landed line and adds K-188.
+status_bytes = 26000
 status_lines = 150
 decisions_bytes = 5000
 # C3 (result-schemas-from-declarations) adds the result-schema and agent-text requirements, no duplicate text,
@@ -35,7 +37,10 @@ decisions_bytes = 5000
 # deciding an out ref's removal.
 # S3 (simplify-paths-and-gc) re-adds run paths, read-only checkouts and GC under new headings, as OpenSpec cannot
 # drop a scenario in place: roots resolved at load, a temp dir's loud failure and a path outside its root at GC.
-specs_total_bytes = 145200
+# E5 (check-stage) adds the stage network, the check stage with its verdicts and the failures that are none, its
+# repo contract settings, its container, its output and time, and a failed check's gate, each with its scenario;
+# FR-11 is re-added under a new heading without the scenario on unbuilt capabilities, as E3 did.
+specs_total_bytes = 150800
 requirement_chars = 500
 
 [[budgets.paths]]

@@ -1,0 +1,148 @@
+package podman
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"syscall"
+	"time"
+
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/worker"
+)
+
+// checkEntrypoint overrides the toolchain image's own, untrusted entrypoint with tini supervising
+// an idle command as PID 1: the check's argv reaches the container only through podman exec, and
+// the image's own ENTRYPOINT/CMD, arbitrary and never the agent's, would otherwise decide whether
+// the container even starts (run-isolation: "Faro's own init as entrypoint"). Without tini as PID
+// 1, a check that starts background helpers leaves orphaned children unreaped.
+const checkEntrypoint = "/usr/bin/tini"
+
+// checkEntrypointArgs follow checkEntrypoint as the container's CMD: tini's "--" separator, then
+// the idle command it supervises.
+var checkEntrypointArgs = []string{"--", "sleep", "infinity"}
+
+var _ worker.Sandbox = (*Runtime)(nil)
+
+// RunCommand runs one check command inside its own fresh container (run-isolation: "One container
+// per check run"): create, start it attached, verify its placement, run the argv once through
+// podman exec with spec.Output as its combined stdout and stderr, then always remove the
+// container, whatever became of the command.
+func (r *Runtime) RunCommand(ctx context.Context, spec worker.CommandSpec) (worker.CommandResult, error) {
+	job := spec.Job
+	if job.Spec.Check == nil {
+		return worker.CommandResult{}, errors.New("adapters/podman: a check run needs a check spec")
+	}
+	if err := r.verifyHost(ctx); err != nil {
+		return worker.CommandResult{}, err
+	}
+	if err := verifyImagePin(job.Spec.Check.Image); err != nil {
+		return worker.CommandResult{}, err
+	}
+	if !isUUID(string(r.settings.DeploymentID)) {
+		return worker.CommandResult{}, errors.New("adapters/podman: no deployment id configured")
+	}
+	name := runName(job.StageRunID)
+	if _, err := r.podman(ctx, "rm", "-f", "--ignore", name); err != nil {
+		return worker.CommandResult{}, fmt.Errorf("adapters/podman: remove stale container: %w", err)
+	}
+	if _, err := r.podman(ctx, checkCreateArgs(name, r.settings, job)...); err != nil {
+		return worker.CommandResult{}, fmt.Errorf("adapters/podman: create check container: %w", err)
+	}
+	// The container's end is confirmed, never assumed (run-isolation): every exit of this
+	// function, whatever the command left, tears it down.
+	defer func() { _ = r.teardown(name) }()
+	pid, err := r.startAttached(ctx, name)
+	if err != nil {
+		return worker.CommandResult{}, err
+	}
+	if r.settings.VerifyPlacement == nil {
+		return worker.CommandResult{}, errors.New("adapters/podman: no placement verifier configured")
+	}
+	if err := r.settings.VerifyPlacement(ctx, pid); err != nil {
+		return worker.CommandResult{}, fmt.Errorf("adapters/podman: verify placement: %w", err)
+	}
+	return r.execCheckCommand(ctx, name, job, spec.Output)
+}
+
+// checkCreateArgs is the podman create command of a fresh, confined check container
+// (run-isolation: "One container per check run"): crun, no cgroup of its own, no capability, no
+// new privilege, a read-only pinned toolchain image with bounded tmpfs for /tmp and /scratch, only
+// the checkout mounted, writable whole, and Faro's own idle entrypoint. No proxy, no CLI directory
+// and no Faro variable ever reaches it (run-isolation: "Nothing to reach the model").
+func checkCreateArgs(name string, settings Settings, job contract.Job) []string {
+	workspace := string(job.Paths.Workspace)
+	args := []string{
+		"create", "--name", name, "--pull", "never",
+		"--runtime", "crun", "--cgroups", "disabled",
+		"--userns", "keep-id", "--cap-drop", "all",
+		"--security-opt", "no-new-privileges",
+		"--read-only",
+		"--http-proxy=false", "--read-only-tmpfs=false",
+		"--tmpfs", "/tmp:size=512m,mode=1777",
+		"--label", "faro.run=" + string(job.StageRunID),
+		"--label", "faro.instance=" + string(settings.InstanceID),
+		"--label", "faro.deployment=" + string(settings.DeploymentID),
+		"--entrypoint", checkEntrypoint,
+		"--volume", workspace + ":" + workspace + ":rw",
+	}
+	args = append(args, networkArgs(job.Network)...)
+	if job.Dev != nil && job.Dev.ScratchMiB != nil {
+		args = append(args, "--tmpfs", fmt.Sprintf("/scratch:size=%dm,mode=1777", *job.Dev.ScratchMiB))
+	}
+	return append(append(args, job.Spec.Check.Image), checkEntrypointArgs...)
+}
+
+// execCheckCommand runs job's check argv once by podman exec, bounded by its own timeout_s
+// (run-isolation: "Check output and time"): past it this ends the exec client, and the deferred
+// teardown in RunCommand removes the container. The exec passes only TMPDIR and the contract's
+// own env, each a literal NAME=value, and ends with the argv.
+func (r *Runtime) execCheckCommand(ctx context.Context, name string, job contract.Job, output io.Writer) (worker.CommandResult, error) {
+	spec := job.Spec.Check
+	execCtx, cancel := context.WithTimeout(ctx, time.Duration(*spec.TimeoutS)*time.Second)
+	defer cancel()
+	args := []string{"exec", "--workdir", string(job.Paths.Workspace), "--env", "TMPDIR=/tmp"}
+	for _, e := range spec.Env {
+		args = append(args, "--env", e.Name+"="+e.Value)
+	}
+	args = append(args, name)
+	args = append(args, job.Dev.CheckArgv...)
+	cmd := exec.CommandContext(execCtx, r.settings.executable(), args...)
+	cmd.Stdout, cmd.Stderr = output, output
+	err := cmd.Run()
+	if execCtx.Err() != nil && ctx.Err() == nil {
+		// The exec client is reaped; the deferred teardown in RunCommand ends the container.
+		return worker.CommandResult{TimedOut: true}, nil
+	}
+	if ctx.Err() != nil {
+		return worker.CommandResult{}, ctx.Err()
+	}
+	if err == nil {
+		code := int64(0)
+		return worker.CommandResult{ExitCode: &code}, nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		exitCode, signal := checkExit(exitErr)
+		// podman exec itself, not the contained command, exits 126 (found but not
+		// executable) or 127 (not found): that is a launch failure, never a verdict.
+		if signal == nil && exitCode != nil && (*exitCode == 126 || *exitCode == 127) {
+			return worker.CommandResult{}, fmt.Errorf("adapters/podman: check exec: launch failed: exit %d", *exitCode)
+		}
+		return worker.CommandResult{ExitCode: exitCode, Signal: signal}, nil
+	}
+	return worker.CommandResult{}, fmt.Errorf("adapters/podman: check exec: %w", err)
+}
+
+// checkExit is the exec client's own exit, as faro/result.check.v1 holds it: a signal's name, by
+// signal.String(), or else the process's own exit code, never both.
+func checkExit(exitErr *exec.ExitError) (*int64, *string) {
+	if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		name := status.Signal().String()
+		return nil, &name
+	}
+	code := int64(exitErr.ExitCode())
+	return &code, nil
+}

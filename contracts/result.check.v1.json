@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/result.check.v1",
+  "title": "Stage result: check",
+  "description": "A check run's verdict, stored by the worker as the run's result; produced by faro, never by an agent. Routing key: status. passed exactly when the command exited 0 before timeout_s; a non-zero exit, a signal or the timeout is failed, a verdict like any other. A check that never ran (a missing toolchain, a container that cannot start) is no result: the run ends with a failure class. Core reads status, commit and log_tail.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "commit", "image", "argv", "exit_code", "signal", "timed_out", "output_bytes", "truncated", "log_tail"],
+  "properties": {
+    "status": {"$ref": "#/$defs/check_status"},
+    "commit": {"$ref": "common.v1.json#/$defs/git_sha", "description": "The commit the check ran on: its input stage's recorded output, checked out fresh. A later stage taking this result as input takes this commit."},
+    "image": {"type": "string", "minLength": 1, "maxLength": 512, "description": "The digest-pinned image reference the container ran."},
+    "argv": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1, "maxLength": 4096},
+      "minItems": 1,
+      "maxItems": 64,
+      "description": "The repo contract's [dev.check] argv as run, never a shell string."
+    },
+    "exit_code": {"anyOf": [{"$ref": "common.v1.json#/$defs/int64"}, {"type": "null"}], "description": "The command's exit status as the container runtime reported it; null when it ended by a signal or timed out."},
+    "signal": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 32}, {"type": "null"}], "description": "The signal that ended the command, by name; null otherwise."},
+    "timed_out": {"type": "boolean", "description": "true when timeout_s ran out and Faro ended the command."},
+    "output_bytes": {"type": "integer", "minimum": 0, "maximum": 9007199254740991, "description": "Every byte the command wrote to stdout and stderr together, counted past the cap."},
+    "truncated": {"type": "boolean", "description": "true when output_bytes passed the contract's cap, so the run's check.log holds only the first cap bytes."},
+    "log_tail": {"type": "string", "maxLength": 16384, "description": "The last bytes of the whole output, at most 16384 once sanitised: valid UTF-8 in which every invalid sequence and every control character but tab and newline (C0, DEL, C1) became U+FFFD, starting on a character boundary."}
+  },
+  "$defs": {
+    "check_status": {"enum": ["passed", "failed"]}
+  }
+}

@@ -57,6 +57,8 @@ components:
     in: worker/runnertest
   workerPrepare:
     in: worker/prepare
+  workerCheckresult:
+    in: worker/checkresult
   cli:
     in: cli
   cmdFaro:
@@ -241,6 +243,7 @@ deps:
       - harvest
       - resultschema
       - workerPrepare
+      - workerCheckresult
     canUse:
       - toml
   # worker's own Prepare half: repo checkout, pins, the repo contract, workspace and temp
@@ -254,6 +257,11 @@ deps:
       - harvest
     canUse:
       - toml
+  # A check run's capped writer, tail sanitiser and result body (K-130): worker's dependency,
+  # never the reverse, and never worker/prepare's.
+  workerCheckresult:
+    mayDependOn:
+      - contract
   # The conformance suite every Deliverer adapter passes (ADR 0030) and its
   # in-memory adapter: test-only, so it sits outside worker itself.
   workerDelivertest:

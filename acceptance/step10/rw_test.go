@@ -89,8 +89,8 @@ func commitFiles(t *testing.T, dir string, files map[string]string, message stri
 	git(t, dir, "commit", "-qm", message)
 }
 
-// devDeclaration is the shipped dev.repo-lite reduced to its implement stage, active: done ends checked, blocked
-// opens a decision gate.
+// devDeclaration is the shipped dev.repo-lite reduced to its implement stage, active, declaring no network: done
+// ends checked, blocked opens a decision gate.
 func devDeclaration(t *testing.T) []byte {
 	t.Helper()
 	var d map[string]any
@@ -98,6 +98,7 @@ func devDeclaration(t *testing.T) []byte {
 	d["name"], d["status"] = devProbe, "active"
 	delete(d, "gaps")
 	d["stages"] = d["stages"].([]any)[:1]
+	delete(d["stages"].([]any)[0].(map[string]any), "network")
 	to := func(gate, end any) map[string]any { return map[string]any{"stage": nil, "gate": gate, "end": end} }
 	d["edges"] = []any{
 		map[string]any{"from": "implement", "on": "done", "to": to(nil, "checked")},
@@ -234,9 +235,14 @@ func withDev(t *testing.T, cfg *contract.Config, repo contract.ConfigReposElem, 
 // submitDev applies the dev probe declaration, submits its task on repo (from base when not nil) and schedules it.
 func submitDev(t *testing.T, writer *engine.Engine, repo contract.Key, base *contract.Key) contract.IntakeResponse {
 	t.Helper()
+	return submitDeclared(t, writer, devDeclaration(t), repo, base)
+}
+
+// submitDeclared is submitDev for raw, a declaration named devProbe.
+func submitDeclared(t *testing.T, writer *engine.Engine, raw []byte, repo contract.Key, base *contract.Key) contract.IntakeResponse {
+	t.Helper()
 	ctx := t.Context()
 	rev := contract.GitSHA(strings.Repeat("a", 40))
-	raw := devDeclaration(t)
 	decls, err := worktype.Load(map[string][]byte{devProbe + ".json": raw, devSchemaFile: shipped.AllSchemas(t)[devSchemaFile]})
 	must(t, err)
 	must(t, writer.ApplyConfig(ctx, rev, []engine.WorkTypeBody{{Ref: decls[0].Ref, JSON: raw, Schemas: decls[0].Schemas}}))
