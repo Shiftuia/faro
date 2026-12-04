@@ -546,10 +546,20 @@ func schemaViolations(
 			}
 		}
 	case job.Spec.Check != nil:
-		// Faro's own, built by the worker, never an agent's: only its schema id is checked here,
-		// the same as a deliver job's own result.
+		// Faro's own, built by the worker, never an agent's: decoded strictly here, the same as a
+		// deliver job's own result, so a malformed envelope never reaches recovery as a verdict.
 		if result.Schema != contract.OutputContractFaroResultCheckV1 {
 			return broken("", "$schema")
+		}
+		if _, err := decode.Decode(string(result.Schema), body); err != nil {
+			var out []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem
+			for _, v := range decode.Violations(err) {
+				out = append(out, broken(v.Path, v.Keyword)...)
+			}
+			if len(out) == 0 {
+				return broken("", "format")
+			}
+			return out
 		}
 	default:
 		if result.Schema != contract.OutputContractFaroDeliveryV2 {
