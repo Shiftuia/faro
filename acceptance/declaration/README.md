@@ -37,8 +37,7 @@
 - An agent stage's `rw`, `rw-main` and image key `repo-toolchain` load
   only together, `rw-main` in slot `one` with the other slots null (E3); a
   refusal names the stage.
-- A shipped declaration keeps the bundle digest released under its name and
-  version (`testdata/released.json`); a changed one takes a new version.
+- A shipped declaration keeps the bundle digest released under its name and version (`testdata/released.json`); a changed one takes a new version.
 
 The other tests of this change live beside the harness they reuse: step3
 (start jobs, `input_from`, a lease on an agent stage), step4 (the queue
@@ -50,11 +49,12 @@ Preview work types (C5) assume `WorkType.Status` (default `active`),
 `WorkType.Gaps` and `WorkTypeStage.Check *StageCheck{Image, Params}`, with
 `StageKindCheck`, `StageOutcomePassed` and `StageOutcomeFailed`.
 `worktype.Load` refuses an active declaration naming a gap with an error
-holding the type and its first gap. It refuses an unbuilt capability with
-the stage id and `not yet`. It loads a preview. The shipped files sit under
+holding the type and its first gap. It loads a preview. The shipped files sit under
 `acceptance/internal/shipped`: `WorkTypes` and `Schemas` hold research
 alone, `AllWorkTypes` and `AllSchemas` every shipped file. The other C5
 tests are in step5 (config), daemon (health, UI, intake, image probe),
 step10 (`--pull=never`) and boundary (vocabulary).
+
+The check stage (E5) assumes `WorkTypeStage.Network *contract.StageNetwork` (`none`, `open`; nil means none). `worktype.Load` loads an active check stage whose input stages are `rw-main` execute stages and refuses any other input, naming the check stage; it refuses `open` on a deliver stage, naming it. The shipped `dev.repo-lite` is v4 with the one gap `local-branch-delivery`; its v3 digest joins `testdata/released.json`. Its other tests are in step10 (`check_test.go`).
 
 Run `go test -short ./acceptance/declaration`.

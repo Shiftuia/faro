@@ -144,7 +144,7 @@ func TestConfigLoadsAPreviewWithoutItsBindings(t *testing.T) {
 		t.Fatalf("config loaded %d work types without the shipped dev.repo-lite preview", len(types))
 	}
 	equal(t, types[i].Decl.Status, contract.WorkTypeStatusPreview)
-	equal(t, len(types[i].Decl.Gaps), 2)
+	equal(t, len(types[i].Decl.Gaps), 1)
 
 	types, err = loadWithTypes(t, configTOML(t, skills, surveyTypesDir(t, "preview", []string{"dev-role"})))
 	check(t, err)
