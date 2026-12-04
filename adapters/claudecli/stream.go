@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"math"
 	"strconv"
 	"strings"
@@ -15,6 +16,11 @@ import (
 	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/worker"
 )
+
+// claudeStreamLineSkipped is the WARN message for a stream line this reading skipped: one it
+// could not read as an event, or an event that may not decide anything about a session that is
+// not its own. It carries only a reason, never the line's own bytes, which may hold anything.
+const claudeStreamLineSkipped = "claude_stream_line_skipped"
 
 // maxLineBytes bounds the line that is held to be read as one event: what the
 // strict decoder takes, so a longer one is no event.
@@ -92,11 +98,12 @@ func (s *Stream) Finish() {
 	s.take()
 }
 
-// hold adds to the unfinished line.
+// hold adds to the unfinished line. One too long to hold is dropped for memory safety: nothing of
+// it survives for take to read, so it is skipped exactly like any other line this reading cannot
+// decode.
 func (s *Stream) hold(part []byte) {
 	if s.tooLong || len(s.line)+len(part) > maxLineBytes {
 		s.tooLong, s.line = true, nil
-		s.reading.malformed = true
 		return
 	}
 	s.line = append(s.line, part...)
@@ -152,8 +159,10 @@ func (s *Stream) Reading() *Reading {
 // nothing but the mark it leaves.
 type Reading struct {
 	session string
-	// malformed marks a stream with a line that is no event, and foreign one with
-	// an event of another session. Neither is ever read as a success.
+	// malformed marks a stream whose terminal event the strict decoder refused, or whose refused
+	// line reads, the lenient way, as a result; foreign one with a result naming another session,
+	// or naming none. Neither is ever read as a success. Every other unreadable or foreign line is
+	// only skipped, with a warning: it decides nothing either way.
 	malformed bool
 	foreign   bool
 	// confirmed marks that an event named this session: the CLI runs it.
@@ -182,27 +191,40 @@ type window struct {
 
 // line reads one line. typed reports an event of the protocol, which shows the
 // process is alive, and terminal that it is the one that ends the turn. A
-// line is read at all only once the module's one strict decoder has
-// accepted it whole: no non-JSON whitespace (plain ASCII JSON whitespace
+// line is read as an event at all only once the module's one strict decoder
+// has accepted it whole: no non-JSON whitespace (plain ASCII JSON whitespace
 // around it aside), no lone surrogate escape, no duplicate member at any
 // depth, no overlong number, nothing but valid UTF-8. A blank line is a line
-// like any other: the decoder refuses it, and what it refuses leaves only
-// the mark, never a success read around it.
+// like any other: the decoder refuses it too. A line the strict decoder
+// refuses still forbids success when it reads, the lenient way, as a
+// result, since a refused terminal event must never be mistaken for none at
+// all; any other refused line is skipped, with a warning, and decides
+// nothing. The same goes for an event naming another session's id, or none
+// at all for a result: a result still forbids success, anything else is
+// skipped. Neither path ever reads the line's own bytes into a log.
 func (r *Reading) line(raw []byte) (typed, terminal bool) {
 	if _, err := decode.Object(raw); err != nil {
-		r.malformed = true
+		if lenientType(raw) == "result" {
+			r.malformed = true
+		} else {
+			slog.Warn(claudeStreamLineSkipped, "reason", "refused")
+		}
 		return false, false
 	}
 	event := object(raw)
 	kind := text(event["type"])
 	if kind == "" {
-		r.malformed = true
+		slog.Warn(claudeStreamLineSkipped, "reason", "no_type")
 		return false, false
 	}
 	// Whatever its type, an event that names a session must name this one, and the
 	// terminal one must name it.
 	session, named := event["session_id"]
 	if (named && text(session) != r.session) || (!named && kind == "result") {
+		if kind != "result" {
+			slog.Warn(claudeStreamLineSkipped, "reason", "foreign_session")
+			return false, false
+		}
 		r.foreign = true
 		return false, false
 	}
@@ -444,6 +466,19 @@ func (r *Reading) Accounting() (contract.Usage, string) {
 		sum = sum.plus(used)
 	}
 	return sum.usage(true), total
+}
+
+// lenientType reads a refused line's "type" member the lenient way, encoding/json alone, only to
+// tell a refused result from everything else: a refused result still forbids success, and nothing
+// else about a refused line's bytes is ever read.
+func lenientType(raw []byte) string {
+	var probe struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(raw, &probe) != nil {
+		return ""
+	}
+	return probe.Type
 }
 
 // object reads a JSON object by its members' exact names, nil for anything else.

@@ -66,7 +66,8 @@ func testCredentialEnvironment(t *testing.T) {
 	}))
 }
 
-// AC-1. Reject malformed or foreign events before dispatch or accounting.
+// AC-1. Malformed or foreign events are skipped before dispatch or accounting: a valid terminal event after them
+// still decides, and their usage never counts.
 // INV-3
 func testStrictStream(t *testing.T) {
 	const foreign = "00000000-0000-4000-8000-0000000000a2"
@@ -89,13 +90,20 @@ func testStrictStream(t *testing.T) {
 			in := invocation(t, f)
 			got, err := bind().run(f.testContext(t), in)
 			must(t, err)
+			if row.name != "foreign-assistant-before-partial-end" {
+				if got.Failure != nil || got.Result == nil {
+					t.Errorf("a skipped line before a valid terminal: failure %+v, candidate %t; want success", got.Failure, got.Result != nil)
+				}
+				if got.Usage.InputTokens >= 991 || got.Usage.OutputTokens >= 997 {
+					t.Errorf("a foreign event's usage counted: %+v", got.Usage)
+				}
+				return
+			}
 			if got.Failure == nil || got.Failure.Class != contract.FailureClassProtocolError || got.Result != nil {
-				t.Error("stream failed to reject a duplicate member or foreign session")
+				t.Error("a partial stream with a foreign event must end protocol_error")
 			}
-			if row.name == "foreign-assistant-before-partial-end" {
-				eq(t, "local partial input tokens", got.Usage.InputTokens, 2)
-				eq(t, "local partial output tokens", got.Usage.OutputTokens, 8)
-			}
+			eq(t, "local partial input tokens", got.Usage.InputTokens, 2)
+			eq(t, "local partial output tokens", got.Usage.OutputTokens, 8)
 		})
 	}
 	t.Run("foreign-events-do-not-extend-stall-deadline", func(t *testing.T) {

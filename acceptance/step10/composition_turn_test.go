@@ -185,7 +185,7 @@ func TestContainerExitGraceDoesNotResume(t *testing.T) {
 }
 
 // Step 10b AC-2. Variable values chosen by the daemon's host stay out of the
-// image's environment. The account, temp and proxy settings still reach it.
+// image's environment. The account and temp settings still reach it, and no proxy does.
 func TestContainerTurnEnvironmentIsExplicit(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		f := preparedRun(t)
@@ -224,8 +224,10 @@ func checkContainerEnvironment(t *testing.T, f runFixture, host map[string]strin
 			if !hasOption(args, "--env", "CLAUDE_CONFIG_DIR="+cliDir) || !hasOption(args, "--env", "TMPDIR=/tmp") {
 				t.Error("container turn is missing its per-run CLI dir or bounded temp setting")
 			}
-			if !hasOption(args, "--env", "HTTPS_PROXY=http://127.0.0.1:8080") {
-				t.Error("container turn is missing the image's loopback HTTPS proxy")
+			for _, env := range values(args, "--env") {
+				if name, _, _ := strings.Cut(env, "="); strings.HasSuffix(strings.ToLower(name), "_proxy") {
+					t.Errorf("container turn names a proxy %q: the CLI reaches the model API over the default network", env)
+				}
 			}
 			if !hasOption(args, "--env", "CLAUDE_CODE_OAUTH_TOKEN") {
 				t.Error("container turn is missing bare --env CLAUDE_CODE_OAUTH_TOKEN passthrough")

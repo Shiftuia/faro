@@ -13,11 +13,6 @@ import (
 	"github.com/Shiftuia/faro/worker"
 )
 
-// loopbackProxy is the HTTPS_PROXY every container turn is given explicitly:
-// the image's own bridge from this loopback address to the trusted model
-// proxy's mounted Unix socket.
-const loopbackProxy = "http://127.0.0.1:8080"
-
 // runTurn runs one CLI turn of run inside name, through podman exec, framing
 // whatever command and environment turn plans: the container runtime names
 // no CLI of its own. A refusal precedes every container side effect (INV-3);
@@ -29,7 +24,7 @@ func (r *Runtime) runTurn(
 	for _, kv := range turn.Env() {
 		args = append(args, "--env", kv)
 	}
-	args = append(args, "--env", "TMPDIR=/tmp", "--env", "HTTPS_PROXY="+loopbackProxy)
+	args = append(args, "--env", "TMPDIR=/tmp")
 	for _, s := range secrets {
 		// Bare, never "=<value>": podman reads the name from its own process
 		// environment (cmd.Env below) and passes it through, so no secret

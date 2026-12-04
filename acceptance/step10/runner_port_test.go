@@ -36,9 +36,6 @@ func (otherRunner) Transcript(contract.Job, contract.TranscriptRef, string) *con
 	return nil
 }
 
-// ProtectedPaths is the other CLI's own per-repo settings a writable checkout protects.
-func (otherRunner) ProtectedPaths() []contract.RelPath { return []contract.RelPath{".other-cli/"} }
-
 type otherTurn struct{ workspace string }
 
 func (otherTurn) Command() []string   { return []string{"other-cli", "--answer-format", "faro-lines"} }
@@ -63,7 +60,7 @@ func (refusingRunner) Turn(worker.Invocation) (worker.Turn, error) {
 
 // The container runtime frames whatever command, environment and secret the
 // invocation's runner plans: it names no CLI of its own and adds only the
-// container's temp dir and the model proxy bridge.
+// container's temp dir.
 func TestContainerRunsTheRunnersOwnCommand(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		f := preparedRun(t)
@@ -90,7 +87,7 @@ func TestContainerRunsTheRunnersOwnCommand(t *testing.T) {
 			t.Errorf("exec workdir %q, want the turn's workspace", option(args, "--workdir"))
 		}
 		env := values(args, "--env")
-		for _, want := range []string{"OTHER_CLI_STATE=/run/other-cli", "TMPDIR=/tmp", "HTTPS_PROXY=http://127.0.0.1:8080", otherSecretName} {
+		for _, want := range []string{"OTHER_CLI_STATE=/run/other-cli", "TMPDIR=/tmp", otherSecretName} {
 			if !slices.Contains(env, want) {
 				t.Errorf("exec env %q lacks %s", env, want)
 			}

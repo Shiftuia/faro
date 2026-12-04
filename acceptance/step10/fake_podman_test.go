@@ -1,13 +1,10 @@
 package step10_test
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -160,12 +157,19 @@ func fakePodmanCall(root string, args []string) error {
 		}
 		return inspectFakeContainer(root, args[len(args)-1])
 	case "exists":
+		// exists-fails: "container exists" answers neither present (0) nor absent (1).
+		if _, err := os.Stat(filepath.Join(root, "exists-fails")); err == nil {
+			return errors.New("fixture: podman container exists failed")
+		}
 		return inspectFakeContainer(root, args[len(args)-1])
 	case "rm", "stop", "kill":
 		return removeFakeContainer(root, args)
 	case "run", "create", "start":
 		return startFakeContainer(root, verb, args)
 	case "exec":
+		if slices.Contains(args, checkArgv[0]) {
+			return fakeCheckCommand(root, args)
+		}
 		if err := fakeAgentTurn(root, args); err != nil {
 			return err
 		}
@@ -216,6 +220,10 @@ func fakeListings(root, file string) ([]listing, error) {
 func removeFakeContainer(root string, args []string) error {
 	if _, err := os.Stat(filepath.Join(root, "refuse-rm")); err == nil {
 		return fmt.Errorf("fixture refused to remove container")
+	}
+	// rm-noop: the removal answers success and removes nothing.
+	if _, err := os.Stat(filepath.Join(root, "rm-noop")); err == nil {
+		return nil
 	}
 	target := args[len(args)-1]
 	for _, file := range []string{"running", "created"} {
@@ -304,17 +312,6 @@ func fakeAgentTurn(root string, args []string) error {
 	}) {
 		return fmt.Errorf("agent turn did not target the live fixture container")
 	}
-	if err := fakeProxyProbe(root); err != nil {
-		return err
-	}
-	if _, err := os.Stat(filepath.Join(root, "mutation")); err == nil {
-		if err := fakeMutate(root); err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(root, "mutation-applied"), nil, 0600); err != nil {
-			return err
-		}
-	}
 	if err := fakeTranscript(root); err != nil {
 		return err
 	}
@@ -354,6 +351,57 @@ func fakeAgentTurn(root string, args []string) error {
 		time.Sleep(delay) //nolint:forbidigo // the fake podman process holds its turn for a real duration
 	}
 	if status, err := os.ReadFile(filepath.Join(root, "exit-code")); err == nil {
+		code, err := strconv.Atoi(string(status))
+		if err != nil {
+			return err
+		}
+		os.Exit(code)
+	}
+	return nil
+}
+
+// fakeCheckCommand stands in for a repo's check inside the live container: it writes check-stderr to stderr, then
+// check-stdout to stdout; with check-hang it runs until its container is removed or it is killed; otherwise it
+// exits with check-exit, 0 when absent.
+func fakeCheckCommand(root string, args []string) error {
+	name, err := os.ReadFile(filepath.Join(root, "running"))
+	if err != nil || len(name) == 0 || !slices.ContainsFunc(args, func(arg string) bool {
+		return matchesFakeContainer(string(name), arg)
+	}) {
+		return fmt.Errorf("check command did not target the live fixture container")
+	}
+	for _, stream := range []struct {
+		file string
+		out  *os.File
+	}{{"check-stderr", os.Stderr}, {"check-stdout", os.Stdout}} {
+		body, err := os.ReadFile(filepath.Join(root, stream.file))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := stream.out.Write(body); err != nil {
+			return err
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "check-hang")); err == nil {
+		timeout := time.NewTimer(fakeLiveBound())
+		defer timeout.Stop()
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-timeout.C:
+				return errors.New("fixture check was never ended")
+			case <-tick.C:
+				if _, err := os.Stat(filepath.Join(root, "running")); os.IsNotExist(err) {
+					os.Exit(137)
+				}
+			}
+		}
+	}
+	if status, err := os.ReadFile(filepath.Join(root, "check-exit")); err == nil {
 		code, err := strconv.Atoi(string(status))
 		if err != nil {
 			return err
@@ -428,52 +476,4 @@ func option(argv []string, key string) string {
 		}
 	}
 	return ""
-}
-
-// fakeProxyProbe stands in for the CLI inside the container reaching the model
-// API: when the test names a socket in proxy-probe, it sends one CONNECT per
-// line of proxy-probe-targets through that socket and records each answer's
-// status code, or "unreachable", in proxy-probe-results.
-func fakeProxyProbe(root string) error {
-	socket, err := os.ReadFile(filepath.Join(root, "proxy-probe"))
-	if os.IsNotExist(err) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	targets, err := os.ReadFile(filepath.Join(root, "proxy-probe-targets"))
-	if err != nil {
-		return err
-	}
-	var results strings.Builder
-	for target := range strings.FieldsSeq(string(targets)) {
-		results.WriteString(target + " " + connectStatus(string(socket), target) + "\n")
-	}
-	return os.WriteFile(filepath.Join(root, "proxy-probe-results"), []byte(results.String()), 0600)
-}
-
-func connectStatus(socket, target string) string {
-	// The socket's own path can exceed a Unix socket address; its open
-	// directory's /proc descriptor keeps the dialled address short.
-	dir, err := os.Open(filepath.Dir(socket))
-	if err != nil {
-		return "unreachable"
-	}
-	defer func() { _ = dir.Close() }()
-	address := fmt.Sprintf("/proc/self/fd/%d/%s", dir.Fd(), filepath.Base(socket))
-	conn, err := net.DialTimeout("unix", address, fakeLiveBound())
-	if err != nil {
-		return "unreachable"
-	}
-	defer func() { _ = conn.Close() }()
-	_ = conn.SetDeadline(time.Now().Add(fakeLiveBound()))
-	if _, err := fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, target); err != nil {
-		return "unreachable"
-	}
-	reply, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
-	if err != nil {
-		return "unreachable"
-	}
-	_ = reply.Body.Close()
-	return strconv.Itoa(reply.StatusCode)
 }

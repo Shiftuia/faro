@@ -1,9 +1,8 @@
 package step10_test
 
 // Writable (rw-main) runs end to end on the fake Podman: the writer builds the start job, Prepare clones the repo
-// and reads [dev] from the main branch's contract, and the container mounts the checkout writable with every
-// protected path present read-only. A missing [dev], an unknown toolchain or no room for /scratch starts no
-// container.
+// and reads [dev] from the main branch's contract, and the container mounts the whole checkout writable. A missing
+// [dev], an unknown toolchain or no room for /scratch starts no container.
 
 import (
 	"bytes"
@@ -37,10 +36,10 @@ const (
 	devSchemaFile  = "schemas/result.dev.v1.json"
 )
 
-// floor is Faro's own protected paths and then the Claude CLI's, as its Runner names them, in the order the
-// published job lists them before the contract's.
-var floor = []contract.RelPath{".git", "faro-contract.toml", ".github/", ".gitattributes", ".gitmodules", ".lfsconfig",
-	".envrc", ".vscode/", ".devcontainer/", ".claude/", ".mcp.json"}
+// sensitive is Faro's sensitive entries and then the Claude CLI's, as the payload's composition hands them to the
+// worker.
+var sensitive = []contract.RelPath{".github/", ".gitattributes", ".gitmodules", ".envrc", ".vscode/", ".devcontainer/",
+	".claude/", ".mcp.json"}
 
 // checkArgv is the fixture contract's check, one argument holding a space.
 var checkArgv = []string{"./scripts/verify.sh", "--suite", "two words"}
@@ -161,7 +160,8 @@ func runDev(t *testing.T, f runFixture, run devRun) devOutcome {
 	deps := worker.Dependencies{
 		State: writer, Systemd: units, Launcher: local.(broker.Launcher), Process: forbiddenHostProcess{},
 		Now: fixtureClock, Revision: rev, Executable: "/fixture/faro", Checkout: pinnedCheckout, Repos: shipped.Remotes(cfg),
-		Instructions: func(context.Context, contract.Job) (string, error) { return "Fixture role", nil },
+		Instructions:   func(context.Context, contract.Job) (string, error) { return "Fixture role", nil },
+		SensitivePaths: sensitive,
 	}
 	if !run.noScanner {
 		deps.SecretScanner = gitleaks.New(string(cfg.Harvest.Gitleaks))
@@ -234,9 +234,14 @@ func withDev(t *testing.T, cfg *contract.Config, repo contract.ConfigReposElem, 
 // submitDev applies the dev probe declaration, submits its task on repo (from base when not nil) and schedules it.
 func submitDev(t *testing.T, writer *engine.Engine, repo contract.Key, base *contract.Key) contract.IntakeResponse {
 	t.Helper()
+	return submitDeclared(t, writer, devDeclaration(t), repo, base)
+}
+
+// submitDeclared is submitDev for raw, a declaration named devProbe.
+func submitDeclared(t *testing.T, writer *engine.Engine, raw []byte, repo contract.Key, base *contract.Key) contract.IntakeResponse {
+	t.Helper()
 	ctx := t.Context()
 	rev := contract.GitSHA(strings.Repeat("a", 40))
-	raw := devDeclaration(t)
 	decls, err := worktype.Load(map[string][]byte{devProbe + ".json": raw, devSchemaFile: shipped.AllSchemas(t)[devSchemaFile]})
 	must(t, err)
 	must(t, writer.ApplyConfig(ctx, rev, []engine.WorkTypeBody{{Ref: decls[0].Ref, JSON: raw, Schemas: decls[0].Schemas}}))
@@ -344,19 +349,16 @@ func failedBeforeAnyContainer(t *testing.T, f runFixture, out devOutcome, class 
 	}
 }
 
-func TestRwTurnMountsTheCheckoutWritableAndProtectedPathsReadOnly(t *testing.T) {
+func TestRwTurnMountsTheWholeCheckoutWritable(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		gitPath := lookGit(t)
 		repo := devRepo(t, map[string]string{
-			"faro-contract.toml":                     devContract(devTable("build", `["testdata", "docs/"]`, "1024")),
-			".github/workflows/ci.yml":               "on: push\n",
-			".envrc":                                 "->/etc/hostname",
-			"docs/guide.md":                          "guide\n",
-			"testdata/root.txt":                      "root\n",
-			"pkg/x/testdata/case.txt":                "case\n",
-			"pkg/x/testdata/inner/testdata/deep.txt": "deep\n",
-			"pkg/docs/notes.md":                      "a namesake of the anchored docs/\n",
-			"src/main.go":                            "package main\n",
+			"faro-contract.toml":       devContract(devTable("build", `["testdata", "docs/"]`, "1024")),
+			".github/workflows/ci.yml": "on: push\n",
+			"docs/guide.md":            "guide\n",
+			"testdata/root.txt":        "root\n",
+			"pkg/x/testdata/case.txt":  "case\n",
+			"src/main.go":              "package main\n",
 		}, nil)
 		f := preparedRun(t)
 		withGit(t, f, gitPath)
@@ -370,17 +372,11 @@ func TestRwTurnMountsTheCheckoutWritableAndProtectedPathsReadOnly(t *testing.T) 
 		if job.Dev.Toolchain == nil || *job.Dev.Toolchain != "build" {
 			t.Fatalf("toolchain %v, want the contract's build", job.Dev.Toolchain)
 		}
-		if want := append(slices.Clone(floor), "testdata", "docs/"); !slices.Equal(job.Dev.Protected, want) {
-			t.Fatalf("protected %q, want the floor then the contract's %q", job.Dev.Protected, want)
+		if want := []contract.RelPath{"testdata", "docs/"}; !slices.Equal(job.Dev.Protected, want) {
+			t.Fatalf("protected %q, want the contract's %q alone", job.Dev.Protected, want)
 		}
-		readOnly := []string{".github", "docs", "faro-contract.toml", "pkg/x/testdata", "testdata"}
-		var published []string
-		for _, p := range job.Dev.ReadOnly {
-			published = append(published, filepath.Clean(string(p)))
-		}
-		slices.Sort(published)
-		if !slices.Equal(published, readOnly) {
-			t.Fatalf("read-only paths %q, want the outermost matches %q", published, readOnly)
+		if len(job.Dev.ReadOnly) != 0 {
+			t.Fatalf("read-only paths %q, want none", job.Dev.ReadOnly)
 		}
 
 		args := created(t, f)
@@ -393,35 +389,26 @@ func TestRwTurnMountsTheCheckoutWritableAndProtectedPathsReadOnly(t *testing.T) 
 		for src, ro := range mounts {
 			rel, err := filepath.Rel(ws, src)
 			switch {
-			case !ro && src != ws && src != cliDir && src != f.settings.proxySocket:
-				t.Errorf("writable mount %q beyond the checkout, its CLI directory and the proxy socket", src)
-			case ro && err == nil && filepath.IsLocal(rel) && !slices.Contains(readOnly, rel):
-				t.Errorf("read-only mount %q inside the checkout matches no outermost protected path", rel)
+			case !ro && src != ws && src != cliDir:
+				t.Errorf("writable mount %q beyond the checkout and its CLI directory", src)
+			case src != ws && err == nil && filepath.IsLocal(rel):
+				t.Errorf("mount %q beneath the checkout", rel)
 			}
 		}
 		if ro, ok := mounts[ws]; !ok || ro {
 			t.Errorf("checkout mount %v (read-only %v), want it writable", ok, ro)
 		}
-		for _, rel := range readOnly {
-			if !mounts[filepath.Join(ws, rel)] {
-				t.Errorf("protected %s has no read-only volume", rel)
-			}
-		}
-		for _, rel := range []string{".git", ".envrc", "pkg/x/testdata/inner/testdata", "pkg/docs"} {
-			if _, ok := mounts[filepath.Join(ws, rel)]; ok {
-				t.Errorf("%s got its own volume", rel)
-			}
-		}
 		if !hasOption(args, "--tmpfs", "/scratch:size=1024m,mode=1777", "/scratch:mode=1777,size=1024m") {
 			t.Errorf("tmpfs %q, want /scratch of 1024m with mode 1777", values(args, "--tmpfs"))
 		}
-		if !hasOption(args, "--pull", "never") || option(args, "--network") != "none" || !slices.Contains(args, toolchainImage) {
-			t.Errorf("container %q, want --pull=never, no network and the toolchain image", args)
+		if !hasOption(args, "--pull", "never") || !slices.Contains(args, toolchainImage) {
+			t.Errorf("container %q, want --pull=never and the toolchain image", args)
 		}
+		checkDefaultNetwork(t, args)
 
 		argv, err := json.Marshal(checkArgv)
 		must(t, err)
-		promptNames(t, *job, append(append(slices.Clone(job.Dev.Protected), job.Dev.ReadOnly...), contract.RelPath(argv))...)
+		promptNames(t, *job, append(slices.Clone(job.Dev.Protected), contract.RelPath(argv))...)
 	})
 }
 
@@ -498,27 +485,6 @@ func TestRwScratchMustStayBelowTheCapacity(t *testing.T) {
 		failedBeforeAnyContainer(t, f, runDev(t, f, devRun{repo: repo, memMiB: 1536}), contract.FailureClassProtocolError)
 		warnedAbout(t, warnings, string(repo.ID), "scratch_mib")
 	})
-}
-
-// A protected entry the walk could never match, since a checkout path has no empty or "." component, would be
-// listed to the agent and left writable: the contract fails instead.
-func TestRwRunRefusesAnUnmatchableProtectedPath(t *testing.T) {
-	for _, entry := range []string{"./docs/", "docs//guide.md"} {
-		t.Run(entry, func(t *testing.T) {
-			withAdapter(t, func(t *testing.T) {
-				gitPath := lookGit(t)
-				repo := devRepo(t, map[string]string{
-					"faro-contract.toml": devContract(devTable("build", `["`+entry+`"]`, "1024")),
-					"docs/guide.md":      "guide\n",
-				}, nil)
-				f := preparedRun(t)
-				withGit(t, f, gitPath)
-				warnings := captureWarnings(t)
-				failedBeforeAnyContainer(t, f, runDev(t, f, devRun{repo: repo, memMiB: 4096}), contract.FailureClassProtocolError)
-				warnedAbout(t, warnings, string(repo.ID))
-			})
-		})
-	}
 }
 
 func TestRwCheckoutClonesTheJobCheckoutElseTheBasePin(t *testing.T) {

@@ -32,7 +32,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": [],
-      "properties": {"web": {"type": "boolean", "description": "Add `web` to the execute stage if the declaration allows it."}}
+      "properties": {"web": {"type": "boolean", "description": "Asks for web: accepted only when an agent stage of the work type declares permission web, which grants it; refused option_not_allowed otherwise."}}
     },
     "rerun_of_task_id": {"$ref": "common.v1.json#/$defs/task_id", "description": "The earlier task this one runs again."}
   }

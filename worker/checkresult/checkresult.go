@@ -1,0 +1,162 @@
+// Package checkresult holds the half of stage kind check that needs nothing beyond the standard
+// library and contract, apart from worker itself: the capped combined-output writer, its
+// sanitised tail, and the faro/result.check.v1 value and body a check run's exit builds.
+package checkresult
+
+import (
+	"encoding/json"
+	"io"
+	"strings"
+	"sync"
+	"unicode/utf8"
+
+	"github.com/Shiftuia/faro/contract"
+)
+
+// TailBytes bounds log_tail (run-isolation: "Check output and time").
+const TailBytes = 16384
+
+// Writer caps what it writes to dst at limit bytes, reading and counting every byte past it so the
+// command it drains from never blocks, and keeps the whole stream's last TailBytes bytes for Tail.
+// Safe for concurrent writes, since a command's combined stdout and stderr each copy into it on
+// their own goroutine.
+type Writer struct {
+	mu      sync.Mutex
+	dst     io.Writer
+	limit   int
+	written int
+	total   int
+	ring    []byte
+}
+
+// NewWriter returns a Writer over dst, capped at limit bytes.
+func NewWriter(dst io.Writer, limit int) *Writer {
+	return &Writer{dst: dst, limit: limit}
+}
+
+func (w *Writer) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.total += len(p)
+	w.appendRing(p)
+	var err error
+	if w.written < w.limit {
+		take := w.limit - w.written
+		if take > len(p) {
+			take = len(p)
+		}
+		var n int
+		n, err = w.dst.Write(p[:take])
+		w.written += n
+	}
+	return len(p), err
+}
+
+// appendRing keeps the stream's own last TailBytes bytes, whatever w.limit cuts off.
+func (w *Writer) appendRing(p []byte) {
+	if len(p) >= TailBytes {
+		w.ring = append([]byte{}, p[len(p)-TailBytes:]...)
+		return
+	}
+	w.ring = append(w.ring, p...)
+	if len(w.ring) > TailBytes {
+		w.ring = append([]byte{}, w.ring[len(w.ring)-TailBytes:]...)
+	}
+}
+
+// Len is every byte written to the stream, counted past the cap.
+func (w *Writer) Len() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.total
+}
+
+// Truncated reports whether the stream passed the cap.
+func (w *Writer) Truncated() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.total > w.limit
+}
+
+// Tail is the sanitised last bytes of the whole stream.
+func (w *Writer) Tail() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return sanitise(w.ring)
+}
+
+// sanitise returns raw's valid, control-free UTF-8: every invalid byte sequence and every control
+// rune but tab and newline (C0, DEL, C1) becomes one U+FFFD, cut to at most TailBytes bytes from
+// its start so what remains ends on a character boundary and keeps raw's own tail.
+func sanitise(raw []byte) string {
+	var b strings.Builder
+	for i := 0; i < len(raw); {
+		r, size := utf8.DecodeRune(raw[i:])
+		switch {
+		case r == utf8.RuneError && size <= 1:
+			b.WriteRune(utf8.RuneError)
+			i++
+		case r == '\t' || r == '\n':
+			b.WriteRune(r)
+			i += size
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f):
+			b.WriteRune(utf8.RuneError)
+			i += size
+		default:
+			b.WriteRune(r)
+			i += size
+		}
+	}
+	s := b.String()
+	if len(s) <= TailBytes {
+		return s
+	}
+	cut := len(s) - TailBytes
+	for cut < len(s) && !utf8.RuneStart(s[cut]) {
+		cut++
+	}
+	return s[cut:]
+}
+
+// Result builds a check run's faro/result.check.v1 value from job's published settings (argv,
+// image, commit) and its command's own exit: passed exactly when exitCode is 0 and neither signal
+// nor timedOut, else failed.
+func Result(
+	job contract.Job, exitCode *int64, signal *string, timedOut bool, outputBytes int, truncated bool, tail string,
+) contract.CheckResult {
+	status := contract.CheckStatusPassed
+	if timedOut || signal != nil || exitCode == nil || *exitCode != 0 {
+		status = contract.CheckStatusFailed
+	}
+	var code *contract.Int64
+	if exitCode != nil {
+		c := contract.Int64(*exitCode)
+		code = &c
+	}
+	return contract.CheckResult{
+		Argv:        append([]string{}, job.Dev.CheckArgv...),
+		Commit:      job.Repos[0].Checkout.Commit,
+		ExitCode:    code,
+		Image:       job.Spec.Check.Image,
+		LogTail:     tail,
+		OutputBytes: outputBytes,
+		Signal:      signal,
+		Status:      status,
+		TimedOut:    timedOut,
+		Truncated:   truncated,
+	}
+}
+
+// Body is result re-encoded as the generic map the event pipeline carries, its status the routing
+// key an edge names.
+func Body(result contract.CheckResult) (contract.EventPayloadStageRunEndedResultBody, error) {
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return nil, err
+	}
+	var body map[string]any
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, err
+	}
+	return contract.EventPayloadStageRunEndedResultBody(body), nil
+}

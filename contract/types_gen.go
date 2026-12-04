@@ -378,6 +378,84 @@ type CapacityRow struct {
 	MemMiB int `json:"mem_mib"`
 }
 
+// A check run's verdict, stored by the worker as the run's result; produced by
+// faro, never by an agent. Routing key: status. passed exactly when the command
+// exited 0 before timeout_s; a non-zero exit, a signal or the timeout is failed, a
+// verdict like any other. A check that never ran (a missing toolchain, a container
+// that cannot start) is no result: the run ends with a failure class. Core reads
+// status, commit and log_tail.
+type CheckResult struct {
+	// The repo contract's [dev.check] argv as run, never a shell string.
+	Argv []string `json:"argv"`
+
+	// The commit the check ran on: its input stage's recorded output, checked out
+	// fresh. A later stage taking this result as input takes this commit.
+	Commit GitSHA `json:"commit"`
+
+	// The command's exit status as the container runtime reported it; null when it
+	// ended by a signal or timed out.
+	ExitCode *Int64 `json:"exit_code"`
+
+	// The digest-pinned image reference the container ran.
+	Image string `json:"image"`
+
+	// The last bytes of the whole output, at most 16384 once sanitised: valid UTF-8
+	// in which every invalid sequence and every control character but tab and newline
+	// (C0, DEL, C1) became U+FFFD, starting on a character boundary.
+	LogTail string `json:"log_tail"`
+
+	// Every byte the command wrote to stdout and stderr together, counted past the
+	// cap.
+	OutputBytes int `json:"output_bytes"`
+
+	// The signal that ended the command, by name; null otherwise.
+	Signal *string `json:"signal"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status CheckStatus `json:"status"`
+
+	// true when timeout_s ran out and Faro ended the command.
+	TimedOut bool `json:"timed_out"`
+
+	// true when output_bytes passed the contract's cap, so the run's check.log holds
+	// only the first cap bytes.
+	Truncated bool `json:"truncated"`
+}
+
+// A check job's own part. The argv is dev.check_argv; the commit is
+// repos[0].checkout.commit, which a check job always carries.
+type CheckSpec struct {
+	// Empty in the start job. Published: the contract's [dev.check] env, each given
+	// to the command literally.
+	Env []CheckSpecEnvElem `json:"env"`
+
+	// As agent_spec.image: the digest-pinned ref of the check's [images.<key>] row,
+	// or in the start job the reserved key repo-toolchain, which Prepare publishes
+	// resolved through dev.images from the repo contract's toolchain.
+	Image string `json:"image"`
+
+	// null in the start job. Published: the contract's [dev.check] output_bytes,
+	// 16777216 when absent.
+	OutputBytes *int `json:"output_bytes"`
+
+	// null in the start job. Published: the contract's [dev.check] timeout_s, 1800
+	// when absent.
+	TimeoutS *int `json:"timeout_s"`
+}
+
+type CheckSpecEnvElem struct {
+	// Name corresponds to the JSON schema field "name".
+	Name string `json:"name"`
+
+	// Value corresponds to the JSON schema field "value".
+	Value string `json:"value"`
+}
+
+type CheckStatus string
+
+const CheckStatusFailed CheckStatus = "failed"
+const CheckStatusPassed CheckStatus = "passed"
+
 type CommandKind string
 
 const CommandKindRunMaintenance CommandKind = "run_maintenance"
@@ -649,9 +727,8 @@ type ConfigGit struct {
 // stage needs this table. Core copies the limits and min_free_mib, with their
 // defaults, into each rw-main start job.
 type ConfigHarvest struct {
-	// The gitleaks executable that scans every changed file, link target, path and
-	// the commit message before anything is written to the clone; passed to the
-	// payload in its unit environment.
+	// The gitleaks executable that scans the harvest's built commit and its message;
+	// passed to the payload in its unit environment.
 	Gitleaks AbsPath `json:"gitleaks"`
 
 	// Most bytes of changed files and link targets together; 0 or absent is the
@@ -813,7 +890,8 @@ type ConfigReposElem struct {
 	// ID corresponds to the JSON schema field "id".
 	ID Key `json:"id"`
 
-	// Live checkout; agents get it read-only at most.
+	// The owner's own checkout of the repo: agents get it read-only at most, and a
+	// local-branch delivery creates its faro/* branch there.
 	LivePath *AbsPath `json:"live_path"`
 
 	// MainBranch corresponds to the JSON schema field "main_branch".
@@ -921,6 +999,9 @@ type Context struct {
 	// FailureSignature corresponds to the JSON schema field "failure_signature".
 	FailureSignature *SHA256 `json:"failure_signature,omitzero"`
 
+	// source check: the failed check result's log_tail, as stored.
+	LogTail *string `json:"log_tail,omitzero"`
+
 	// Source corresponds to the JSON schema field "source".
 	Source ContextSource `json:"source"`
 
@@ -931,6 +1012,7 @@ type Context struct {
 type ContextSource string
 
 const ContextSourceAgentBlocked ContextSource = "agent_blocked"
+const ContextSourceCheck ContextSource = "check"
 const ContextSourceDeliver ContextSource = "deliver"
 const ContextSourceRetryLadder ContextSource = "retry_ladder"
 
@@ -1041,18 +1123,18 @@ type DeliveryStatus string
 const DeliveryStatusDelivered DeliveryStatus = "delivered"
 const DeliveryStatusRejected DeliveryStatus = "rejected"
 
-// What [dev] holds. scratch_mib is the one integer a repo contract has, so its
-// TOML integers are taken.
+// What [dev] holds. scratch_mib, timeout_s and output_bytes are a repo contract's
+// integers, so its TOML integers are taken.
 type DevSettings struct {
 	// Check corresponds to the JSON schema field "check".
 	Check DevSettingsCheck `json:"check"`
 
-	// Added to Faro's floor, never replacing it. An entry without / matches every
-	// path holding it as a component; an entry with / names the path from the repo
-	// root and everything below it, a trailing / allowed. Matched component by
-	// component after splitting on /. Every component is non-empty and neither . nor
-	// .. (semantic rule): any other spelling, a leading ./ or a doubled /, fails the
-	// contract.
+	// The repo's own list, carried as is: Faro adds nothing to it. An entry without /
+	// matches every path holding it as a component; an entry with / names the path
+	// from the repo root and everything below it, a trailing / allowed. Matched
+	// component by component after splitting on /. Every component is non-empty and
+	// neither . nor .. (semantic rule): any other spelling, a leading ./ or a doubled
+	// /, fails the contract.
 	ProtectedPaths []RelPath `json:"protected_paths"`
 
 	// Size of an rw run's /scratch tmpfs, charged to the run's memory: scratch_mib +
@@ -1068,6 +1150,21 @@ type DevSettingsCheck struct {
 	// The repo's own check as an argv, never a shell string; argv[0] resolves inside
 	// the toolchain image.
 	Argv []string `json:"argv"`
+
+	// Variables the check command gets besides Faro's TMPDIR, given literally; names
+	// unique (semantic rule). The check container holds no credential, so no name is
+	// refused.
+	Env []EnvVar `json:"env,omitzero"`
+
+	// Bytes of stdout and stderr together kept in the run's check.log; the rest is
+	// read and counted, never stored. Absent means 16777216.
+	OutputBytes *int `json:"output_bytes,omitzero"`
+
+	// Wall time of the check command; past it Faro ends the command and the verdict
+	// is failed. Absent means 1800. It must stay below the run's wall budget (the
+	// task tier's): Prepare refuses one that does not, protocol_error before any
+	// container.
+	TimeoutS *int `json:"timeout_s,omitzero"`
 }
 
 // Core fills images and harvest; Prepare reads the rest from the repo contract at
@@ -1090,13 +1187,12 @@ type DevSpec struct {
 	// the repo contract's toolchain key through it, as the worker reads no config.
 	Images DevSpecImages `json:"images"`
 
-	// Empty in the start job. Published: Faro's floor, then the contract's
-	// protected_paths, as written.
+	// Empty in the start job. Published: the main branch contract's protected_paths
+	// alone, as written; the harvest refuses a change to them.
 	Protected []RelPath `json:"protected"`
 
-	// Empty in the start job. Published: every path of the checkout a protected entry
-	// matches, outermost only, no link and not the checkout's own .git; the container
-	// mounts each read-only.
+	// Always empty: the container mounts the whole checkout writable, with no
+	// read-only path beneath it.
 	ReadOnly []RelPath `json:"read_only"`
 
 	// null in the start job. Published: the contract's scratch_mib, the size of the
@@ -1142,6 +1238,15 @@ const EffortXhigh Effort = "xhigh"
 
 // `unix:///abs/path` or `http://host:port`.
 type Endpoint string
+
+type EnvVar struct {
+	// ASCII letters, digits and underscore, not starting with a digit (semantic rule,
+	// a byte loop).
+	Name string `json:"name"`
+
+	// Holds no NUL (semantic rule).
+	Value string `json:"value"`
+}
 
 // Error reply for /v1 write endpoints. Derived event.rejected reason_code maps to
 // error.code and HTTP status as: unknown_entity -> 404 unknown_task
@@ -2266,7 +2371,9 @@ type Job struct {
 	// whose identity is the start_job command id.
 	Capacity JobCapacity `json:"capacity"`
 
-	// Set exactly on an rw-main agent job (semantic rule); absent or null otherwise.
+	// Set exactly on an rw-main job, agent or check (semantic rule); absent or null
+	// otherwise. A check job's checkout is repos[0].checkout, its input commit; its
+	// published read_only stays empty, as the check mounts its tree writable whole.
 	Dev *DevSpec `json:"dev,omitzero"`
 
 	// Repo lease token = seq of the admitting event; guards faro's acceptance of
@@ -2282,8 +2389,8 @@ type Job struct {
 	// Paths corresponds to the JSON schema field "paths".
 	Paths JobPaths `json:"paths"`
 
-	// The task's repos (execute) or the repo of the stage's repo_lease (deliver),
-	// from the registry.
+	// The task's repos (execute, check) or the repo of the stage's repo_lease
+	// (deliver), from the registry.
 	Repos []JobReposElem `json:"repos"`
 
 	// Schema corresponds to the JSON schema field "schema".
@@ -2343,7 +2450,8 @@ type JobReposElem struct {
 
 	// rw-main only: the output commit of the newest succeeded run of a stage the
 	// stage's input_from lists that recorded one; absent or null, the run starts at
-	// its pin.
+	// its pin. A check job needs it: without one the run ends protocol_error before
+	// any container.
 	Checkout *JobReposElemCheckout `json:"checkout,omitzero"`
 
 	// ClonePath corresponds to the JSON schema field "clone_path".
@@ -2363,7 +2471,8 @@ type JobReposElem struct {
 
 // rw-main only: the output commit of the newest succeeded run of a stage the
 // stage's input_from lists that recorded one; absent or null, the run starts at
-// its pin.
+// its pin. A check job needs it: without one the run ends protocol_error before
+// any container.
 type JobReposElemCheckout struct {
 	// Commit corresponds to the JSON schema field "commit".
 	Commit GitSHA `json:"commit"`
@@ -2376,6 +2485,9 @@ type JobReposElemCheckout struct {
 type JobSpec struct {
 	Agent *AgentSpec `json:"agent"`
 
+	// Absent means null.
+	Check *CheckSpec `json:"check,omitzero"`
+
 	Deliver *DeliverSpec `json:"deliver"`
 
 	// Type corresponds to the JSON schema field "type".
@@ -2385,6 +2497,7 @@ type JobSpec struct {
 type JobSpecType string
 
 const JobSpecTypeAgent JobSpecType = "agent"
+const JobSpecTypeCheck JobSpecType = "check"
 const JobSpecTypeDeliver JobSpecType = "deliver"
 
 type JobTimeouts struct {
@@ -2573,6 +2686,7 @@ const OutcomeCodeDelivered OutcomeCode = "delivered"
 type OutputContract string
 
 const OutputContractFaroDeliveryV2 OutputContract = "faro/delivery.v2"
+const OutputContractFaroResultCheckV1 OutputContract = "faro/result.check.v1"
 
 type OutputMode string
 
@@ -2587,6 +2701,7 @@ type Permission string
 
 const PermissionRo Permission = "ro"
 const PermissionRw Permission = "rw"
+const PermissionWeb Permission = "web"
 
 type PriorityClass string
 
@@ -2920,11 +3035,13 @@ type StageCheck struct {
 	// is reserved for the repo contract's toolchain.
 	Image Key `json:"image"`
 
-	// Opaque to core; checked at startup by the check kind once it is built.
+	// Opaque to core; the check kind takes none: serve startup refuses a non-empty
+	// object on an active declaration.
 	Params StageCheckParams `json:"params"`
 }
 
-// Opaque to core; checked at startup by the check kind once it is built.
+// Opaque to core; the check kind takes none: serve startup refuses a non-empty
+// object on an active declaration.
 type StageCheckParams map[string]interface{}
 
 type StageDeliver struct {
@@ -3306,7 +3423,8 @@ type TaskSpec struct {
 }
 
 type TaskSpecOptions struct {
-	// Add `web` to the execute stage if the declaration allows it.
+	// Asks for web: accepted only when an agent stage of the work type declares
+	// permission web, which grants it; refused option_not_allowed otherwise.
 	Web *bool `json:"web,omitzero"`
 }
 

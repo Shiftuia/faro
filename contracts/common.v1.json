@@ -207,7 +207,7 @@
         "deliver",
         "check"
       ],
-      "description": "check: a non-agent stage that runs the repo's own check on an input commit; declarable, and refused at load on an active declaration until it is built."
+      "description": "check: a non-agent stage that runs the repo contract's [dev.check] argv in one container on the commit its input stage recorded, and routes on its exit: passed or failed."
     },
     "stage_run_state": {
       "enum": [
@@ -258,7 +258,7 @@
         "harvest_refused",
         "secret_in_output"
       ],
-      "description": "Open: a key the reference data registers. unreconciled: a side effect may have happened and its probe cannot decide; always a failure gate. toolchain_missing: the repo contract's [dev] toolchain names no config [images.<key>] row. harvest_refused: an rw-main run's tree breaks a harvest rule (limit, no_change, gitlink, git_dir, link, mode). secret_in_output: the secret scanner found a secret in a changed file, link target, path or the commit message. The key rule applies."
+      "description": "Open: a key the reference data registers. unreconciled: a side effect may have happened and its probe cannot decide; always a failure gate. toolchain_missing: the repo contract's [dev] toolchain names no config [images.<key>] row (an rw-main or check run). harvest_refused: an rw-main run's tree breaks a harvest rule (limit, no_change, gitlink, git_dir, link, mode). secret_in_output: the secret scanner found a secret in a changed file, link target, path or the commit message. The key rule applies."
     },
     "stop_cause": {
       "enum": [
@@ -275,9 +275,10 @@
     "permission": {
       "enum": [
         "ro",
-        "rw"
+        "rw",
+        "web"
       ],
-      "description": "ro: read-only workspace; rw: the run's own fresh rw-main checkout, writable inside its container."
+      "description": "ro: read-only workspace; rw: the run's own fresh rw-main checkout, writable inside its container; web: the CLI's own web tools, pre-approved for each turn."
     },
     "workspace_kind": {
       "enum": [
@@ -300,7 +301,8 @@
       "maxLength": 64,
       "x-faro-ref": "result_schemas",
       "x-faro-known": [
-        "faro/delivery.v2"
+        "faro/delivery.v2",
+        "faro/result.check.v1"
       ],
       "description": "Open: a result schema id the reference data registers with its bytes; the key rule applies. Faro's own schemas are known to the build; an agent stage's comes from work_types_dir/schemas."
     },

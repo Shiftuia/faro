@@ -23,7 +23,7 @@ func TestKfix7ConfigRejectsSystemdTimeoutOverflow(t *testing.T) {
 
 	encodeConfig := func(systemdS int64) []byte {
 		cfg := shipped.Instance[map[string]any](t, "config.example")
-		cfg["work_types_dir"] = shipped.WorkTypesDir(t)
+		cfg["work_types_dir"] = shipped.PreviewWorkTypesDir(t)
 		cfg["routing"].(map[string]any)["accounts"].([]any)[0].(map[string]any)["token_file"] = tokenFile
 		timeouts := cfg["timeouts"].(map[string]any)
 		timeouts["systemd_s"] = systemdS

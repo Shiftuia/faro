@@ -410,9 +410,7 @@ func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadSta
 		return Output{}, errors.New("task: stage " + string(r.Record.Stage) + " not in graph")
 	}
 	switch r.Record.Kind {
-	case contract.StageKindExecute, contract.StageKindDeliver:
-	case contract.StageKindCheck:
-		return Output{}, errors.New("task: stage kind check is not yet built")
+	case contract.StageKindExecute, contract.StageKindDeliver, contract.StageKindCheck:
 	default:
 		return Output{}, errors.New("task: unknown stage kind " + string(r.Record.Kind))
 	}
@@ -703,7 +701,7 @@ func makeStartJobCommand(
 	case contract.StageKindDeliver:
 		repos, wsKind, spec, err = buildDeliverJob(s, stageDef, repoLease, taskRec, env)
 	case contract.StageKindCheck:
-		err = errors.New("task: stage kind check is not yet built")
+		repos, wsKind, spec, dev, err = buildCheckJob(s, stageDef, env)
 	default:
 		err = errors.New("task: unknown stage kind " + string(run.Kind))
 	}
@@ -905,6 +903,46 @@ func buildDeliverJob(
 		return nil, "", contract.JobSpec{}, err
 	}
 	return repos, contract.WorkspaceKindDir, contract.JobSpec{Type: contract.JobSpecTypeDeliver, Deliver: deliver}, nil
+}
+
+// buildCheckJob builds the repos, workspace kind, check spec and dev block of a check stage run
+// (work-types-and-roles: "The check stage"): workspace rw-main, always, with the newest succeeded
+// input_from run's output as its checkout, and dev filled the same way an rw-main agent job's is,
+// by the reserved toolchain key or the stage's own declared image.
+func buildCheckJob(
+	s State, stageDef contract.WorkTypeStage, env Env,
+) ([]contract.JobReposElem, contract.WorkspaceKind, contract.JobSpec, *contract.DevSpec, error) {
+	taskRec := s.Task.Record
+	if stageDef.Check == nil {
+		return nil, "", contract.JobSpec{}, nil, errors.New("task: check stage " + string(stageDef.ID) + " has no check sub-object")
+	}
+	repos, err := buildJobRepos(taskRec.Spec.Repos, env.Config.Repos)
+	if err != nil {
+		return nil, "", contract.JobSpec{}, nil, err
+	}
+	imageRef := string(stageDef.Check.Image)
+	if stageDef.Check.Image != graph.ReservedToolchainImageKey {
+		imgRow, ok := env.Config.Images[string(stageDef.Check.Image)]
+		if !ok {
+			return nil, "", contract.JobSpec{}, nil, errors.New("task: unknown image key " + string(stageDef.Check.Image))
+		}
+		imageRef = imgRow.Ref
+	}
+	harvest, err := buildDevHarvest(env.Config)
+	if err != nil {
+		return nil, "", contract.JobSpec{}, nil, err
+	}
+	dev := &contract.DevSpec{
+		Images: buildDevImages(env.Config.Images), CheckArgv: []string{},
+		Protected: []contract.RelPath{}, ReadOnly: []contract.RelPath{}, Harvest: harvest,
+	}
+	if len(repos) == 1 {
+		if src := latestOutputAmong(s.Runs, stageDef.InputFrom); src != nil {
+			repos[0].Checkout = &contract.JobReposElemCheckout{Commit: src.Output.Commit, FromRun: src.ID}
+		}
+	}
+	spec := contract.JobSpec{Type: contract.JobSpecTypeCheck, Check: &contract.CheckSpec{Image: imageRef, Env: []contract.CheckSpecEnvElem{}}}
+	return repos, contract.WorkspaceKindRwMain, spec, dev, nil
 }
 
 func hex32(id contract.UUID) string {

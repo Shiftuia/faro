@@ -16,13 +16,11 @@ import (
 
 const devSchemaFile = "schemas/result.dev.v1.json"
 
-var devGaps = []contract.Key{"check-stage", "local-branch-delivery"}
-
-// devRepoLite is the shipped dev.repo-lite declaration as a generic JSON document, a fresh copy on every call.
-func devRepoLite(t testing.TB) map[string]any {
+// devPreview is the shipped dev.repo-lite made a preview naming the gap "later", a fresh copy on every call.
+func devPreview(t testing.TB) map[string]any {
 	t.Helper()
 	var d map[string]any
-	must(t, json.Unmarshal(shipped.WorkType(t, "dev.repo-lite"), &d))
+	must(t, json.Unmarshal(shipped.DevPreview(t), &d))
 	return d
 }
 
@@ -41,10 +39,11 @@ func preview(d map[string]any) {
 	d["gaps"] = []any{"later"}
 }
 
-// withCheckStage puts a check stage between research's execute and deliver stages: execute's done enters it,
-// passed enters deliver and failed opens a failure gate.
+// withCheckStage makes research's execute stage writable and puts a check stage between it and deliver: execute's
+// done enters it, passed enters deliver and failed opens a failure gate.
 func withCheckStage(t testing.TB, d map[string]any) {
 	t.Helper()
+	writable(t, d)
 	d["stages"] = append(d["stages"].([]any), map[string]any{
 		"id": "check", "kind": "check", "capacity": "check", "repo_lease": nil, "input_from": []any{"execute"},
 		"agent": nil, "deliver": nil, "check": map[string]any{"image": "agent", "params": map[string]any{}},
@@ -97,10 +96,10 @@ func wantEdge(t testing.TB, d worktype.Declaration, from contract.Key, on contra
 	}
 }
 
-// The shipped dev.repo-lite loads beside research as a preview naming its two gaps, with item 6's graph: an
-// agent writing a fresh checkout of the task's one repo, a check of its output, and a local branch for the human
-// merge, all on the repo's toolchain image. Research stays active with no gap.
-func TestDevRepoLiteShipsAsPreview(t *testing.T) {
+// The shipped dev.repo-lite loads beside research as an active type naming no gap, its last one built, with item 6's
+// graph: an agent writing a fresh checkout of the task's one repo, a check of its output, and a local branch for
+// the human merge, all on the repo's toolchain image. Research stays active with no gap.
+func TestDevRepoLiteShipsActive(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
 	research := named(t, decls, "research")
@@ -108,11 +107,9 @@ func TestDevRepoLiteShipsAsPreview(t *testing.T) {
 	equal(t, "research gaps", len(research.Decl.Gaps), 0)
 
 	dev := named(t, decls, "dev.repo-lite")
-	equal(t, "version", dev.Ref.Version, 3)
-	equal(t, "status", dev.Decl.Status, contract.WorkTypeStatusPreview)
-	if !slices.Equal(dev.Decl.Gaps, devGaps) {
-		t.Fatalf("gaps %v, want %v", dev.Decl.Gaps, devGaps)
-	}
+	equal(t, "version", dev.Ref.Version, 5)
+	equal(t, "status", dev.Decl.Status, contract.WorkTypeStatusActive)
+	equal(t, "gaps", len(dev.Decl.Gaps), 0)
 	if !slices.Equal(dev.Decl.Intake.Repos, []contract.RepoCount{contract.RepoCountOne}) {
 		t.Fatalf("intake repos %v, want one", dev.Decl.Intake.Repos)
 	}
@@ -171,14 +168,16 @@ func TestDeclarationStatusRules(t *testing.T) {
 		base     func(testing.TB) map[string]any
 		edit     func(d map[string]any)
 		mentions []string
+		// active is a declaration the loader takes as active.
+		active bool
 	}{
-		{name: "preview turned active with its gaps", base: devRepoLite, mentions: []string{"dev.repo-lite", "check-stage"},
+		{name: "preview turned active with its gaps", base: devPreview, mentions: []string{"dev.repo-lite", "later"},
 			edit: func(d map[string]any) { d["status"] = "active" }},
-		{name: "preview turned active without its gaps", base: devRepoLite, mentions: []string{"check", "not yet"},
+		{name: "preview turned active without its gaps", base: devPreview, active: true,
 			edit: func(d map[string]any) { d["status"] = "active"; delete(d, "gaps") }},
-		{name: "preview naming no gap", base: devRepoLite, mentions: []string{"dev.repo-lite", "gap"},
+		{name: "preview naming no gap", base: devPreview, mentions: []string{"dev.repo-lite", "gap"},
 			edit: func(d map[string]any) { d["gaps"] = []any{} }},
-		{name: "gap named twice", base: devRepoLite, mentions: []string{"gaps"},
+		{name: "gap named twice", base: devPreview, mentions: []string{"gaps"},
 			edit: func(d map[string]any) { d["gaps"] = []any{"harvest", "harvest"} }},
 		{name: "active declaration naming a gap", base: research, mentions: []string{"research", "later"},
 			edit: func(d map[string]any) { d["status"] = "active"; d["gaps"] = []any{"later"} }},
@@ -192,6 +191,11 @@ func TestDeclarationStatusRules(t *testing.T) {
 				loader = loadDev
 			}
 			decls, err := loader(t, d)
+			if tc.active {
+				must(t, err)
+				equal(t, "status", decls[0].Decl.Status, contract.WorkTypeStatusActive)
+				return
+			}
 			if tc.mentions == nil {
 				must(t, err)
 				equal(t, "status", decls[0].Decl.Status, contract.WorkTypeStatusPreview)
@@ -209,27 +213,24 @@ func TestDeclarationStatusRules(t *testing.T) {
 	}
 }
 
-// Each capability item 6 has not built yet is part of the format already: an active stage needing one fails the
-// load naming the stage and saying it is not built yet; the same declaration as a preview loads, so it can ship
-// before the code that runs it. The writable workspace is built (TestLoaderPairsRwWithTheRwMainWorkspace).
-func TestUnbuiltCapabilitiesLoadOnlyAsPreview(t *testing.T) {
-	for _, tc := range []struct {
-		name, stage string
-		edit        func(t testing.TB, d map[string]any)
-	}{
-		{"stage kind check", "check", withCheckStage},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			d := research(t)
-			tc.edit(t, d)
-			_, err := load(t, d)
-			if err == nil || !strings.Contains(err.Error(), tc.stage) || !strings.Contains(err.Error(), "not yet") {
-				t.Fatalf("active load = %v, want a refusal naming stage %s as not yet built", err, tc.stage)
-			}
-			preview(d)
-			decls, err := load(t, d)
-			must(t, err)
-			equal(t, "status", decls[0].Decl.Status, contract.WorkTypeStatusPreview)
-		})
+// The check kind is built: an active declaration whose check stage takes an rw-main stage's output loads, while a
+// check of a read-only stage, which records no commit, fails the load naming the check stage. INV-3
+func TestCheckStageLoadsActiveOnAWritableInput(t *testing.T) {
+	d := research(t)
+	withCheckStage(t, d)
+	decls, err := load(t, d)
+	must(t, err)
+	equal(t, "status", decls[0].Decl.Status, contract.WorkTypeStatusActive)
+	if check, ok := decls[0].Graph.Stage("check"); !ok || check.Kind != contract.StageKindCheck {
+		t.Fatalf("check stage %+v, want kind check", check)
+	}
+
+	d = research(t)
+	withCheckStage(t, d)
+	a := agent(t, d)
+	a["permissions"], a["image"] = []any{"ro"}, "agent"
+	a["workspace"] = map[string]any{"zero": nil, "one": "ro-main", "many": nil}
+	if _, err := load(t, d); err == nil || !strings.Contains(err.Error(), "check") {
+		t.Fatalf("load = %v, want a refusal naming the check stage of a read-only input", err)
 	}
 }

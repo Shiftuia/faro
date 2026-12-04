@@ -196,9 +196,6 @@ func (f *Fake) Transcript(job contract.Job, ref contract.TranscriptRef, session 
 	return now
 }
 
-// ProtectedPaths is the fake CLI's own per-repo settings a writable checkout protects.
-func (f *Fake) ProtectedPaths() []contract.RelPath { return []contract.RelPath{".fake-runner/"} }
-
 // Turn plans in's CLI process, or says why it will not start one. Refused
 // before any process starts.
 func (f *Fake) Turn(in worker.Invocation) (worker.Turn, error) {

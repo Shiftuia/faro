@@ -57,6 +57,8 @@ components:
     in: worker/runnertest
   workerPrepare:
     in: worker/prepare
+  workerCheckresult:
+    in: worker/checkresult
   cli:
     in: cli
   cmdFaro:
@@ -75,6 +77,8 @@ components:
     in: adapters/systemd
   adapterVault:
     in: adapters/vault
+  adapterLocalbranch:
+    in: adapters/localbranch
   gitx:
     in: gitx
   harvest:
@@ -142,6 +146,7 @@ deps:
       - gitx
   adapterGitleaks:
     mayDependOn:
+      - contract
       - harvest
   # The composition root injects the writer into the adapter and the adapter into
   # the writer, each behind a port of broker. Deep scan reads such an injection as
@@ -218,6 +223,13 @@ deps:
       - worker
       - workerDelivertest
       - workerPrepare
+  adapterLocalbranch:
+    mayDependOn:
+      - contract
+      - contractDecode
+      - gitx
+      - worker
+      - workerDelivertest
   adapterHostres:
     deepScan: false
     mayDependOn:
@@ -240,6 +252,7 @@ deps:
       - harvest
       - resultschema
       - workerPrepare
+      - workerCheckresult
     canUse:
       - toml
   # worker's own Prepare half: repo checkout, pins, the repo contract, workspace and temp
@@ -253,6 +266,11 @@ deps:
       - harvest
     canUse:
       - toml
+  # A check run's capped writer, tail sanitiser and result body (K-130): worker's dependency,
+  # never the reverse, and never worker/prepare's.
+  workerCheckresult:
+    mayDependOn:
+      - contract
   # The conformance suite every Deliverer adapter passes (ADR 0030) and its
   # in-memory adapter: test-only, so it sits outside worker itself.
   workerDelivertest:
@@ -282,6 +300,7 @@ deps:
       - adapterDiscord
       - adapterGitleaks
       - adapterHostres
+      - adapterLocalbranch
       - adapterPodman
       - adapterSystemd
       - adapterVault

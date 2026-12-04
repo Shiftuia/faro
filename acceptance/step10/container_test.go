@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -53,17 +52,13 @@ func preparedRunFor(t *testing.T, id contract.UUID, attempt int) runFixture {
 	}
 	must(t, os.WriteFile(string(job.Spec.Agent.TokenFile), []byte("CLAUDE_CODE_OAUTH_TOKEN=step10-fixture-token\n"), 0600))
 	must(t, os.WriteFile(filepath.Join(string(job.Paths.Workspace), ".faro-owner"), []byte(id), 0600))
-	proxy := filepath.Join(root, "proxy.sock")
-	socket, err := net.Listen("unix", proxy)
-	must(t, err)
-	t.Cleanup(func() { must(t, socket.Close()) })
 	f := newFakePodman(t)
 	f.put(t, "turn-false", string(agentTurn(t, job, true)))
 	f.put(t, "turn-true", string(agentTurn(t, job, true)))
 	writeJSON(t, filepath.Join(string(job.Paths.RunDir), "job.json"), job)
 	must(t, os.WriteFile(filepath.Join(string(job.Paths.RunDir), "prompt.md"), []byte("Synthetic offline research prompt\n"), 0600))
 	return runFixture{f, job, containerSettings{
-		executable: f.executable, proxySocket: proxy, instanceID: instanceID, deploymentID: deploymentID,
+		executable: f.executable,
 		verifyPlacement: func(_ context.Context, pid int) error {
 			if pid != 4242 {
 				return errors.New("container PID could not be verified")
@@ -233,25 +228,24 @@ func checkContainerOptions(t *testing.T, f runFixture, args []string) {
 	t.Helper()
 	for key, expected := range map[string]string{
 		"--name": runName(f.job.StageRunID), "--runtime": "crun", "--cgroups": "disabled",
-		"--network": "none", "--userns": "keep-id", "--cap-drop": "all",
+		"--userns": "keep-id", "--cap-drop": "all",
 	} {
 		if !strings.EqualFold(option(args, key), expected) {
 			t.Errorf("%s must be %q in %q", key, expected, args)
 		}
 	}
+	checkDefaultNetwork(t, args)
 	if !slices.Contains(args, image) || !slices.Contains(args, "--read-only") ||
 		!hasOption(args, "--security-opt", "no-new-privileges", "no-new-privileges=true") {
 		t.Errorf("missing pinned image, read-only rootfs or no-new-privileges: %q", args)
 	}
-	for _, flag := range []string{"--privileged", "--cap-add", "--device", "--volumes-from", "--entrypoint", "--env-host", "--mount-all"} {
+	// Faro names its own init (the check container does the same), so a stale image entrypoint never runs.
+	if ep := option(args, "--entrypoint"); ep != "" && ep != "/usr/bin/tini" {
+		t.Errorf("entrypoint %q, want Faro's own /usr/bin/tini in %q", ep, args)
+	}
+	for _, flag := range []string{"--privileged", "--cap-add", "--device", "--volumes-from", "--env-host", "--mount-all"} {
 		if slices.Contains(args, flag) || option(args, flag) != "" {
 			t.Errorf("unexpected isolation override %s in %q", flag, args)
-		}
-	}
-
-	for _, label := range []string{"faro.run=" + string(f.job.StageRunID), "faro.instance=" + string(instanceID)} {
-		if !hasOption(args, "--label", label) && !hasOption(args, "-l", label) {
-			t.Errorf("missing container identity label %q in %q", label, args)
 		}
 	}
 	tmp := option(args, "--tmpfs")
@@ -295,8 +289,9 @@ func checkMounts(t *testing.T, f runFixture, args []string) {
 	cliDir := filepath.Join(string(f.job.Paths.RunDir), "cli")
 	skillsDir := filepath.Join(cliDir, "skills")
 	allowed := map[string]bool{
-		string(f.job.Paths.Workspace): true, f.settings.proxySocket: false,
-		cliDir: false, skillsDir: true,
+		string(f.job.Paths.Workspace): true,
+		cliDir:                        false,
+		skillsDir:                     true,
 		filepath.Join(string(f.job.Paths.RunDir), "prompt.md"): true,
 	}
 	seen := map[string]bool{}
@@ -318,7 +313,7 @@ func checkMounts(t *testing.T, f runFixture, args []string) {
 		src, ro := bindOptions(value)
 		check(src, ro)
 	}
-	for _, source := range []string{string(f.job.Paths.Workspace), f.settings.proxySocket, cliDir, skillsDir} {
+	for _, source := range []string{string(f.job.Paths.Workspace), cliDir, skillsDir} {
 		if !seen[source] {
 			t.Errorf("approved source %q was not mounted", source)
 		}
@@ -344,7 +339,7 @@ func bindOptions(value string) (string, bool) {
 // INV-3
 func TestContainerRefusesUnverifiedIsolation(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
-		for _, condition := range []string{"rootful", "wrong-runtime", "invalid-info", "unpinned-image", "missing-proxy", "wrong-cgroup", "stale-remove-fails"} {
+		for _, condition := range []string{"rootful", "wrong-runtime", "invalid-info", "unpinned-image", "wrong-cgroup", "stale-remove-fails"} {
 			t.Run(condition, func(t *testing.T) {
 				f := preparedRun(t)
 				breakIsolation(t, &f, condition)
@@ -378,8 +373,6 @@ func breakIsolation(t *testing.T, f *runFixture, condition string) {
 	case "unpinned-image":
 		f.job.Spec.Agent.Image = "localhost/faro-fixture:latest"
 		writeJSON(t, filepath.Join(string(f.job.Paths.RunDir), "job.json"), f.job)
-	case "missing-proxy":
-		f.settings.proxySocket += ".absent"
 	case "wrong-cgroup":
 		f.settings.verifyPlacement = func(context.Context, int) error { return errors.New("outside lease unit") }
 	case "stale-remove-fails":
@@ -408,7 +401,7 @@ func TestContainerRequiresVerifiedPlacement(t *testing.T) {
 				case "missing-verifier":
 					f.settings.verifyPlacement = nil
 				case "zero-pid":
-					entry := inspectListing(containerListing(runID, instanceID))
+					entry := inspectListing(containerListing(runID))
 					entry.State.Running = true
 					writeJSON(t, filepath.Join(f.fake.root, "inspection"), []containerInspection{entry})
 					f.settings.verifyPlacement = func(_ context.Context, pid int) error {
@@ -452,9 +445,9 @@ func sawPodmanVerb(calls [][]string, verbs ...string) bool {
 	return slices.ContainsFunc(calls, func(args []string) bool { return slices.Contains(verbs, normalizeArgs(args)[0]) })
 }
 
-// Round 2 AC-2 and AC-6. Every research turn denies both CLI web tools, including a
-// repair. Podman receives no default proxy forwarding or implicit tmpfs.
-func TestResearchTurnsDenyWebAndContainerDefaults(t *testing.T) {
+// No research turn denies a tool, a repair included, and no host proxy variable reaches a turn by an explicit
+// --env. Podman receives no implicit tmpfs: the bounded /tmp is the container's whole writable temp space.
+func TestResearchTurnsKeepTheContainerDefaults(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		f := preparedRun(t)
 		const proxyCanary = "http://host-proxy.example.invalid:3128"
@@ -475,10 +468,8 @@ func TestResearchTurnsDenyWebAndContainerDefaults(t *testing.T) {
 			switch args[0] {
 			case "create", "run":
 				launches++
-				for _, flag := range []string{"--http-proxy=false", "--read-only-tmpfs=false"} {
-					if !slices.Contains(args, flag) {
-						t.Errorf("container must explicitly set %s", flag)
-					}
+				if !slices.Contains(args, "--read-only-tmpfs=false") {
+					t.Error("container must explicitly set --read-only-tmpfs=false")
 				}
 				tmpfs := values(args, "--tmpfs")
 				if len(tmpfs) != 1 || !strings.HasPrefix(tmpfs[0], "/tmp:") || !boundedSize(strings.TrimPrefix(tmpfs[0], "/tmp:")) {
@@ -486,7 +477,9 @@ func TestResearchTurnsDenyWebAndContainerDefaults(t *testing.T) {
 				}
 			case "exec":
 				turns++
-				checkWebToolsDenied(t, turns, args)
+				if denied := toolArgs(args, "--disallowedTools"); len(denied) != 0 || slices.Contains(args, "--disallowed-tools") {
+					t.Errorf("research turn %d denies tools %q", turns, denied)
+				}
 			}
 			for _, v := range values(args, "--env") {
 				if strings.Contains(v, proxyCanary) || strings.Contains(v, "host-only.example.invalid") {
@@ -504,33 +497,40 @@ func TestResearchTurnsDenyWebAndContainerDefaults(t *testing.T) {
 	})
 }
 
-func checkWebToolsDenied(t *testing.T, turn int, args []string) {
-	t.Helper()
-	var denied []string
+// toolArgs is every tool a flag lists, inline (--flag=a,b) or as the arguments after it up to the next flag.
+func toolArgs(args []string, flag string) []string {
+	var tools []string
+	split := func(s string) []string {
+		return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' })
+	}
 	for i, arg := range args {
-		key, value, inline := strings.Cut(arg, "=")
-		if key != "--disallowedTools" && key != "--disallowed-tools" {
+		if value, inline := strings.CutPrefix(arg, flag+"="); inline {
+			tools = append(tools, split(value)...)
 			continue
 		}
-		if inline {
-			denied = append(denied, strings.FieldsFunc(value, webToolSeparator)...)
+		if arg != flag {
 			continue
 		}
 		for _, next := range args[i+1:] {
 			if strings.HasPrefix(next, "-") {
 				break
 			}
-			denied = append(denied, strings.FieldsFunc(next, webToolSeparator)...)
+			tools = append(tools, split(next)...)
 		}
 	}
-	for _, tool := range []string{"WebSearch", "WebFetch"} {
-		if !slices.Contains(denied, tool) {
-			t.Errorf("research turn %d does not explicitly deny %s; denied tools %q", turn, tool, denied)
+	return tools
+}
+
+// checkDefaultNetwork fails a container create that chooses a network: every container gets Podman's default
+// rootless one.
+func checkDefaultNetwork(t *testing.T, args []string) {
+	t.Helper()
+	for _, flag := range []string{"--network", "--net"} {
+		if slices.Contains(args, flag) || option(args, flag) != "" {
+			t.Errorf("container create chooses a network with %s: %q", flag, args)
 		}
 	}
 }
-
-func webToolSeparator(r rune) bool { return r == ',' || r == ' ' }
 
 // The container image is the job's: two runs whose jobs name different digest-pinned images each create their
 // container from their own, and a job naming an image by tag is refused before any container command.

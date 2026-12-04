@@ -19,7 +19,7 @@ const maxHoldS = wire.MaxHoldSeconds
 
 func loadBudgets(t *testing.T, s, m, l int) (contract.Config, error) {
 	t.Helper()
-	workTypes := shipped.WorkTypesDir(t)
+	workTypes := shipped.PreviewWorkTypesDir(t)
 	raw, err := os.ReadFile("../step5/testdata/config.toml")
 	if err != nil {
 		t.Fatal(err)

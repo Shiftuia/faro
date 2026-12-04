@@ -20,14 +20,12 @@ import (
 
 const fixtureTenantToken = "11112222333344445555666677778888"
 
-// Step 10b AC-2 and AC-4, X-49. The shipped command speaks to hostres over its
-// Unix socket and serves no model proxy of its own.
+// Step 10b AC-2 and AC-4. The shipped command speaks to hostres over its Unix socket.
 func TestServeHostresOverUnix(t *testing.T) {
 	f := newFixture(t)
 	socket := filepath.Join(f.dir, "hostres.sock")
 	credential := filepath.Join(f.dir, "state", "broker-credential")
 	sessions := filepath.Join(f.dir, "state", "hostres-sessions.json")
-	model := filepath.Join(f.dir, "model.sock")
 	put(t, credential, []byte(fixtureTenantToken+"\n"))
 	f.cfg["broker"] = "hostres"
 	f.cfg["hostres"] = document{
@@ -41,7 +39,6 @@ func TestServeHostresOverUnix(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(f.dir, "bin", "hostres"), []byte("#!/bin/sh\nexit 97\n"), 0700))
 	open := serveFixtureHostres(t, socket)
 	p := start(t, faroBinary, f,
-		"FARO_MODEL_PROXY_SOCKET="+model,
 		"DBUS_SESSION_BUS_ADDRESS=unix:path="+filepath.Join(f.dir, "no-user-bus.sock"),
 	)
 	p.awaitUnix(t, f.socket)
@@ -54,11 +51,6 @@ func TestServeHostresOverUnix(t *testing.T) {
 		_, err := os.Stat(sessions)
 		return err == nil
 	})
-	// X-49: each run's payload serves its own model proxy, so the daemon binds
-	// none, even where its unit still names the retired socket setting.
-	if _, err := os.Lstat(model); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("faro serve bound a model proxy socket at %s: %v", model, err)
-	}
 	p.terminate(t)
 }
 

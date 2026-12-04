@@ -15,14 +15,19 @@ import (
 
 const devSchemaFile = "schemas/result.dev.v1.json"
 
-var devGaps = []string{"check-stage", "local-branch-delivery"}
+var devGaps = []string{"later"}
 
-// The shipped dev.repo-lite preview is applied beside research: health lists both without changing colour, the
-// screen shows the preview's gaps, and intake refuses its task with those gaps, twice under one key, storing nothing.
+// dev.repo-lite made a preview is applied beside research: health lists both without changing colour, the screen
+// shows the preview's gaps, and intake refuses its task with those gaps, twice under one key, storing nothing.
 func TestServeListsAPreviewAndRefusesItsTasks(t *testing.T) {
 	f := newFixture(t)
+	preview := shipped.DevPreview(t)
+	var decl struct {
+		Version int `json:"version"`
+	}
+	must(t, json.Unmarshal(preview, &decl))
 	shipped.WriteWorkTypes(t, filepath.Join(f.dir, "types"), map[string][]byte{
-		"dev.repo-lite.json": shipped.WorkType(t, "dev.repo-lite"),
+		"dev.repo-lite.json": preview,
 		devSchemaFile:        shipped.AllSchemas(t)[devSchemaFile],
 	})
 	address := configureTCP(t, f)
@@ -56,7 +61,7 @@ func TestServeListsAPreviewAndRefusesItsTasks(t *testing.T) {
 	for _, w := range health.WorkTypes {
 		listed = append(listed, row{w.Name, w.Status, w.Version, w.Gaps})
 	}
-	want := []row{{"dev.repo-lite", "preview", 3, devGaps}, {"research", "active", 5, []string{}}}
+	want := []row{{"dev.repo-lite", "preview", decl.Version, devGaps}, {"research", "active", 5, []string{}}}
 	if !reflect.DeepEqual(listed, want) {
 		t.Errorf("health work types %+v, want %+v", listed, want)
 	}

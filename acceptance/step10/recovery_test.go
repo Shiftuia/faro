@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -33,50 +32,39 @@ func (s sweepState) StageRun(_ context.Context, id contract.UUID) (contract.Stag
 	return contract.StageRunRecord{}, sql.ErrNoRows
 }
 
-// AC-4. Sweep daemon generations and preserve active owners and other workloads.
-func TestStartupSweepsOrphanContainers(t *testing.T) {
+// Startup removes by name each faro-<32 hex> container, stopped ones included, whose run the database does not
+// hold live, and leaves a live run's, a faro- name holding no run id and every other container. Nothing is
+// inspected: the name is the run. A run it cannot read fails startup before any removal (INV-3).
+func TestStartupSweepRemovesOnlyStaleRunContainers(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		f := preparedRun(t)
-		terminal := contract.UUID("0193a1b2-c3d4-7e5f-8a9b-000000000003")
-		activeOld := contract.UUID("0193a1b2-c3d4-7e5f-8a9b-000000000005")
+		failed := contract.UUID("0193a1b2-c3d4-7e5f-8a9b-000000000003")
+		stopping := contract.UUID("0193a1b2-c3d4-7e5f-8a9b-000000000005")
 		unknown := contract.UUID("0193a1b2-c3d4-7e5f-8a9b-000000000006")
-		olderDaemon := contract.UUID("0193a1b2-c3d4-7e5f-8a9b-000000000010")
-		fakeInventory(t, f.fake, []listing{
-			containerListing(runID, instanceID), containerListing(terminal, instanceID),
-			containerListing(unknown, olderDaemon), containerListing(activeOld, olderDaemon),
-			{ID: strings.Repeat("d", 64), Names: []string{"unrelated"}, Labels: map[string]string{}},
-		})
+		inventory := []listing{
+			containerListing(runID), containerListing(failed), containerListing(stopping), containerListing(unknown),
+			{ID: strings.Repeat("d", 64), Names: []string{"faro-scratch"}},
+			{ID: strings.Repeat("e", 64), Names: []string{"unrelated"}},
+		}
+		fakeInventory(t, f.fake, inventory)
 		state := sweepState{runs: map[contract.UUID]contract.StageRunState{
-			runID: contract.StageRunStateRunning, activeOld: contract.StageRunStateStopping,
-			terminal: contract.StageRunStateFailed,
+			runID: contract.StageRunStateRunning, stopping: contract.StageRunStateStopping,
+			failed: contract.StageRunStateFailed,
 		}}
-		w := containerWorker(f.settings, worker.Dependencies{State: state})
-		must(t, w.Startup(withTimeout(t)))
-		checkSweep(t, f.fake.calls(t), runName(terminal), runName(unknown))
+		must(t, containerWorker(f.settings, worker.Dependencies{State: state}).Startup(withTimeout(t)))
+		checkSweep(t, f.fake.calls(t), runName(failed), runName(unknown))
+		if sawPodmanVerb(f.fake.calls(t), "inspect") {
+			t.Error("the sweep inspected a container: its name alone names the run")
+		}
 
 		f.fake.put(t, "calls", "")
-		state.runs[activeOld] = contract.StageRunStateStopped
-		fakeInventory(t, f.fake, []listing{containerListing(runID, instanceID), containerListing(activeOld, olderDaemon)})
-		must(t, w.Startup(withTimeout(t)))
-		checkSweep(t, f.fake.calls(t), runName(activeOld))
-	})
-}
-
-// AC-4. An unknown ownership result cannot authorize a destructive sweep.
-// INV-3
-func TestStartupRefusesUnverifiedContainerOwnership(t *testing.T) {
-	withAdapter(t, func(t *testing.T) {
-		f := preparedRun(t)
-		fakeInventory(t, f.fake, []listing{containerListing(runID, instanceID)})
-		state := sweepState{err: errors.New("fixture state read failed")}
-		w := containerWorker(f.settings, worker.Dependencies{State: state})
-		if err := w.Startup(withTimeout(t)); err == nil {
-			t.Error("startup succeeded without verifying container ownership")
+		fakeInventory(t, f.fake, inventory)
+		state.err = errors.New("fixture state read failed")
+		if err := containerWorker(f.settings, worker.Dependencies{State: state}).Startup(withTimeout(t)); err == nil {
+			t.Error("startup succeeded without reading the runs its containers name")
 		}
-		for _, args := range f.fake.calls(t) {
-			if normalizeArgs(args)[0] == "rm" {
-				t.Errorf("removed a container with an unknown owner: %q", args)
-			}
+		if sawPodmanVerb(f.fake.calls(t), "rm") {
+			t.Error("startup removed a container whose run it could not read")
 		}
 	})
 }
@@ -97,11 +85,10 @@ type containerInspection struct {
 	}
 }
 
-func containerListing(run, instance contract.UUID) listing {
+// containerListing is run's container as Podman lists it: its name and ID, no label.
+func containerListing(run contract.UUID) listing {
 	name := runName(run)
-	return listing{ID: fakeContainerID(name), Names: []string{name}, Labels: map[string]string{
-		"faro.run": string(run), "faro.instance": string(instance), "faro.deployment": string(deploymentID),
-	}}
+	return listing{ID: fakeContainerID(name), Names: []string{name}}
 }
 
 func inspectListing(entry listing) containerInspection {
@@ -118,6 +105,7 @@ func fakeInventory(t *testing.T, f fakePodman, inventory []listing) {
 	writeJSON(t, f.root+"/inventory", inventory)
 }
 
+// checkSweep requires that the only removals are forced ones of exactly the wanted names.
 func checkSweep(t *testing.T, calls [][]string, wanted ...string) {
 	t.Helper()
 	var removed []string
@@ -126,17 +114,12 @@ func checkSweep(t *testing.T, calls [][]string, wanted ...string) {
 		if args[0] != "rm" {
 			continue
 		}
-		matched := false
-		for _, name := range wanted {
-			hex := strings.TrimPrefix(name, "faro-")
-			if forcedRemove(args, name) || forcedRemove(args, hex+hex) {
-				matched = true
-				removed = append(removed, name)
-			}
+		at := slices.IndexFunc(wanted, func(name string) bool { return forcedRemove(args, name) })
+		if at < 0 {
+			t.Errorf("removed a container outside the stale set, by ID or without force: %q", args)
+			continue
 		}
-		if !matched {
-			t.Errorf("removed a container outside the orphan set or without force: %q", args)
-		}
+		removed = append(removed, wanted[at])
 	}
 	slices.Sort(removed)
 	slices.Sort(wanted)
@@ -145,48 +128,21 @@ func checkSweep(t *testing.T, calls [][]string, wanted ...string) {
 	}
 }
 
-// Round 2 AC-4. A listing is only a candidate for removal. Inspect it,
-// require both valid labels, then remove the verified immutable ID.
-func TestStartupSweepsOnlyInspectedOwnedContainers(t *testing.T) {
-	withAdapter(t, func(t *testing.T) {
-		f := preparedRun(t)
-		orphan := containerListing(runID, instanceID)
-		missingInstance := containerListing("0193a1b2-c3d4-7e5f-8a9b-000000000003", instanceID)
-		delete(missingInstance.Labels, "faro.instance")
-		invalidInstance := containerListing("0193a1b2-c3d4-7e5f-8a9b-000000000004", "not-an-instance-id")
-		invalidRun := containerListing("0193a1b2-c3d4-7e5f-8a9b-000000000005", instanceID)
-		invalidRun.Labels["faro.run"] = "not-a-run-id"
-		changed := containerListing("0193a1b2-c3d4-7e5f-8a9b-000000000006", instanceID)
-		fakeInventory(t, f.fake, []listing{orphan, missingInstance, invalidInstance, invalidRun, changed})
-		changed.Labels = map[string]string{"faro.run": changed.Labels["faro.run"]}
-		writeJSON(t, filepath.Join(f.fake.root, "inspect-inventory"), []listing{orphan, missingInstance, invalidInstance, invalidRun, changed})
-
-		w := containerWorker(f.settings, worker.Dependencies{State: sweepState{}})
-		must(t, w.Startup(withTimeout(t)))
-		requireInspectedRemoval(t, f.fake.calls(t), orphan)
-	})
-}
-
-func requireInspectedRemoval(t *testing.T, calls [][]string, target listing) {
+// requireRemovalByName requires exactly one forced removal, of target's name.
+func requireRemovalByName(t *testing.T, calls [][]string, target listing) {
 	t.Helper()
-	inspected, removed := false, 0
+	removed := 0
 	for _, call := range calls {
-		args := normalizeArgs(call)
-		switch args[0] {
-		case "inspect":
-			if slices.Contains(args, target.ID) || slices.Contains(args, target.Names[0]) {
-				inspected = true
-			}
-		case "rm":
-			if !inspected || !forcedRemove(args, target.ID) {
-				t.Errorf("expected removal of %s only after inspection, got %q", target.ID, args)
+		if args := normalizeArgs(call); args[0] == "rm" {
+			if !forcedRemove(args, target.Names[0]) {
+				t.Errorf("expected the forced removal of %s by name, got %q", target.Names[0], args)
 				continue
 			}
 			removed++
 		}
 	}
 	if removed != 1 {
-		t.Errorf("removed the inspected container by ID %d times, want once", removed)
+		t.Errorf("removed %s %d times, want once", target.Names[0], removed)
 	}
 }
 
@@ -196,7 +152,7 @@ func requireInspectedRemoval(t *testing.T, calls [][]string, target listing) {
 func TestRestartSweepsContainerAfterUnitQuiescence(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		f := preparedRun(t)
-		orphan := containerListing(runID, "0193a1b2-c3d4-7e5f-8a9b-000000000007")
+		orphan := containerListing(runID)
 		fakeInventory(t, f.fake, []listing{orphan})
 		cmd := example[contract.CommandRecord](t, "command.start-job")
 		cmd.Payload = contract.CommandRecordPayload{"job": f.job}
@@ -275,7 +231,7 @@ func (s *recoveringState) Submit(_ context.Context, report contract.EventRecord)
 		if s.unit.probes < 2 {
 			s.t.Error("reported unit quiescence before observing a quiet unit")
 		}
-		requireInspectedRemoval(s.t, s.fake.calls(s.t), s.stale)
+		requireRemovalByName(s.t, s.fake.calls(s.t), s.stale)
 		listed, err := fakeListings(s.fake.root, "inventory")
 		must(s.t, err)
 		if slices.ContainsFunc(listed, func(entry listing) bool { return entry.ID == s.stale.ID }) {

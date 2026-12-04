@@ -57,7 +57,9 @@ func claudeTurn(t *testing.T, behaviour runnertest.Behaviour) replay {
 	case runnertest.Limit:
 		return replay{stdout: sessionBound(t, "v1-five-hour-429"), bindSession: true, code: 1}
 	case runnertest.Malformed:
-		return replay{stdout: sessionBound(t, "malformed-midstream"), bindSession: true}
+		// The capture up to its terminal event: a truncated line among events, and no terminal event after it.
+		raw := bytes.TrimSuffix(sessionBound(t, "malformed-midstream"), []byte("\n"))
+		return replay{stdout: raw[:bytes.LastIndexByte(raw, '\n')+1], bindSession: true}
 	case runnertest.Truncate:
 		return replay{stdout: sessionBound(t, "truncated"), bindSession: true}
 	case runnertest.Hang:

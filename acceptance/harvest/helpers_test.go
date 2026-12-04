@@ -28,9 +28,15 @@ var when = time.Date(2026, 12, 4, 10, 30, 0, 0, time.UTC)
 
 var author = contract.GitIdentity{Name: "Faro Harvest", Email: "faro@example.invalid"}
 
-// protected is Faro's floor, the Claude CLI's entries and a contract's two: a component and a prefix.
-var protected = []contract.RelPath{".git", "faro-contract.toml", ".github/", ".gitattributes", ".gitmodules",
-	".lfsconfig", ".envrc", ".vscode/", ".devcontainer/", ".claude/", ".mcp.json", "testdata", "docs/"}
+// message is the commit message the worker hands the harvest: it always ends in its own trailer block.
+const message = "Fixture change\n\nChanged the fixture.\n\nFaro-Run: " + string(run) + "\n"
+
+// protected is a repo contract's own entries: a component and a prefix anchored at the root.
+var protected = []contract.RelPath{"testdata", "docs/"}
+
+// sensitive is Faro's sensitive entries, then the Claude CLI's.
+var sensitive = []contract.RelPath{".github/", ".gitattributes", ".gitmodules", ".envrc", ".vscode/", ".devcontainer/",
+	".claude/", ".mcp.json"}
 
 // baseFiles is the checkout commit's tree; a value starting "->" is a link to the rest.
 var baseFiles = map[string]string{
@@ -90,9 +96,10 @@ func newFixture(t *testing.T, extra map[string]string) fixture {
 func (f fixture) request(t *testing.T) harvest.Request {
 	t.Helper()
 	return harvest.Request{
-		Clone: f.clone, Workspace: f.ws, Scratch: f.scratch, Base: f.base, Run: run, Protected: protected,
+		Clone: f.clone, Workspace: f.ws, Scratch: f.scratch, Base: f.base, Run: run,
+		Protected: protected, Sensitive: sensitive,
 		Limits: harvest.Limits{MaxChangedFiles: 400, MaxChangedBytes: 8388608, MaxFileBytes: 2097152},
-		Author: author, When: when, Message: "Fixture change\n\nChanged the fixture.\n", RequireChange: true,
+		Author: author, When: when, Message: message, RequireChange: true,
 		Scanner: gitleaks.New(gitleaksPath(t)), GitTimeout: livewait.Bound(t),
 	}
 }
@@ -169,25 +176,18 @@ func ref(t *testing.T, clone, name string) string {
 	return git(t, clone, "for-each-ref", "--format=%(objectname)", name)
 }
 
-func refusal(t *testing.T, err error) *harvest.Refusal {
+// refused requires err to be a refusal of class and reason, with no output and no out ref in the clone.
+func refused(t *testing.T, f fixture, out *harvest.Output, err error, class contract.FailureClass, reason string) *harvest.Refusal {
 	t.Helper()
 	var r *harvest.Refusal
 	if !errors.As(err, &r) {
-		t.Fatalf("harvest error %v, want a refusal", err)
+		t.Fatalf("harvest = %+v, %v; want a refusal %s(%s)", out, err, class, reason)
 	}
-	return r
-}
-
-// refusedWithNothingWritten requires err to be a refusal of class and reason, and the clone to have gained no
-// object and no out ref.
-func refusedWithNothingWritten(t *testing.T, f fixture, before int, err error, class contract.FailureClass, reason string) *harvest.Refusal {
-	t.Helper()
-	r := refusal(t, err)
 	if r.Class != class || r.Reason != reason {
 		t.Errorf("refusal %s(%s) at %q, want %s(%s)", r.Class, r.Reason, r.Path, class, reason)
 	}
-	if after := objects(t, f.clone); after != before {
-		t.Errorf("the clone holds %d objects after a refusal, %d before", after, before)
+	if out != nil {
+		t.Errorf("a refused harvest returned output %+v", out)
 	}
 	if got := ref(t, f.clone, outRef); got != "" {
 		t.Errorf("a refused harvest left %s at %s", outRef, got)
@@ -195,56 +195,51 @@ func refusedWithNothingWritten(t *testing.T, f fixture, before int, err error, c
 	return r
 }
 
-// recorder passes every scan to its scanner, keeping the items and the clone's object count at the scan.
+// scanned is one call a recorder saw, with whether the out ref existed at that moment.
+type scanned struct {
+	repo         string
+	base, commit contract.GitSHA
+	message      string
+	refAtScan    string
+}
+
+// recorder passes every scan to its scanner, keeping what it was asked and the out ref at the scan.
 type recorder struct {
-	inner          harvest.SecretScanner
-	clone          string
-	t              *testing.T
-	items          []harvest.Item
-	objectsAtScans []int
+	inner harvest.SecretScanner
+	clone string
+	t     *testing.T
+	calls []scanned
 }
 
-func (r *recorder) Scan(ctx context.Context, scratch string, items []harvest.Item) ([]harvest.Finding, error) {
-	r.items = append(r.items, items...)
-	r.objectsAtScans = append(r.objectsAtScans, objects(r.t, r.clone))
-	return r.inner.Scan(ctx, scratch, items)
+func (r *recorder) Scan(ctx context.Context, repo string, base, commit contract.GitSHA, msg string) (bool, error) {
+	r.calls = append(r.calls, scanned{repo: repo, base: base, commit: commit, message: msg, refAtScan: ref(r.t, r.clone, outRef)})
+	return r.inner.Scan(ctx, repo, base, commit, msg)
 }
 
-// noFileHolds fails when any file under dir, the run's own directory, still holds secret.
-func noFileHolds(t *testing.T, dir, secret string) {
-	t.Helper()
-	must(t, filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-		if err != nil || !d.Type().IsRegular() {
-			return err
-		}
-		if raw := read(t, path); bytes.Contains(raw, []byte(secret)) {
-			t.Errorf("%s still holds the secret after the harvest", path)
-		}
-		return nil
-	}))
+// failing is a SecretScanner whose every scan fails.
+type failing struct{}
+
+func (failing) Scan(context.Context, string, contract.GitSHA, contract.GitSHA, string) (bool, error) {
+	return false, errors.New("scanner unavailable")
 }
 
-// fakeGitleaks is an executable standing in for gitleaks: it writes report (if not "") to the path given after
-// --report-path, the token SCAN replaced by the scanned directory, and exits with code, the token FOUND
-// standing for the code given after --exit-code.
-func fakeGitleaks(t *testing.T, report, code string) string {
+// fakeGitleaks is an executable standing in for gitleaks that exits with code, the token FOUND standing for the
+// code given after --exit-code.
+func fakeGitleaks(t *testing.T, code string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "gitleaks")
-	script := "#!/bin/sh\nscan=$2\nwhile [ $# -gt 0 ]; do\n\tcase \"$1\" in\n\t--report-path) report=$2 ;;\n" +
-		"\t--exit-code) found=$2 ;;\n\tesac\n\tshift\ndone\n"
-	if report != "" {
-		script += "cat > \"$report\" <<EOF\n" + strings.ReplaceAll(report, "SCAN", "$scan") + "\nEOF\n"
-	}
-	script += "exit " + strings.ReplaceAll(code, "FOUND", "$found") + "\n"
+	script := "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n\tcase \"$1\" in\n\t--exit-code) found=$2 ;;\n" +
+		"\t--exit-code=*) found=${1#--exit-code=} ;;\n\tesac\n\tshift\ndone\n" +
+		"cat >/dev/null\nexit " + strings.ReplaceAll(code, "FOUND", "$found") + "\n"
 	must(t, os.WriteFile(path, []byte(script), 0o755))
 	return path
 }
 
-// answering is a SecretScanner that reports findings whatever it is given.
-type answering []harvest.Finding
-
-func (a answering) Scan(context.Context, string, []harvest.Item) ([]harvest.Finding, error) {
-	return a, nil
+func read(t *testing.T, path string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	must(t, err)
+	return raw
 }
 
 func must(t *testing.T, err error) {

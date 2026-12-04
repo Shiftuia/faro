@@ -218,9 +218,6 @@ type Runner interface {
 	// the run's invocations confirmed, empty when none did. It is nil when that
 	// record is not the session's or cannot be read any more.
 	Transcript(job contract.Job, ref contract.TranscriptRef, session string) *contract.TranscriptRef
-	// ProtectedPaths is the CLI's own per-repo settings a writable checkout
-	// protects, added to Faro's floor before the repo contract's own.
-	ProtectedPaths() []contract.RelPath
 }
 
 // Turn is one CLI process a Runner has planned, framed by whatever host its
@@ -252,9 +249,10 @@ type Turn interface {
 type AgentRuntime interface {
 	Run(ctx context.Context, invocation Invocation) (InvocationResult, error)
 	Close(ctx context.Context, job contract.Job) error
-	// Sweep lists every container this runtime labelled and asks owned whether
-	// each one's run is still alive: false removes it, an error aborts the sweep
-	// without removing anything an earlier iteration did not already remove.
+	// Sweep lists every container this runtime named for a run and asks owned
+	// whether each one's run is still alive: false removes it, an error aborts
+	// the sweep without removing anything an earlier iteration did not already
+	// remove.
 	Sweep(ctx context.Context, owned func(ctx context.Context, run contract.UUID) (bool, error)) error
 }
 
@@ -269,6 +267,9 @@ type Dependencies struct {
 	// them directly through Process. A deliver job reaches neither: Exec hands
 	// it straight to Deliverers.
 	AgentRuntime AgentRuntime
+	// Sandbox runs a check job's one command inside its own container; nil fails every check
+	// run spawn_error before any container.
+	Sandbox Sandbox
 	// Deliverers are the Deliverer ports of a deliver job, by its declaration's
 	// deliver stage's target (ADR 0030): the payload's own registry.
 	Deliverers map[contract.Key]Deliverer
@@ -306,6 +307,9 @@ type Dependencies struct {
 	// SecretScanner scans an rw-main run's harvest before anything is written to its clone; nil
 	// makes every rw-main run's harvest fail loudly.
 	SecretScanner harvest.SecretScanner
+	// SensitivePaths are the harvest's own sensitive entries: Faro's, then its CLI registry's,
+	// named in a harvest commit's Faro-Sensitive trailers, never refused.
+	SensitivePaths []contract.RelPath
 	// CloneLocks serializes this worker's own fetches, checkouts and pin removals against
 	// maintenance's GC, one clone at a time: cmd/faro composes the same registry into both.
 	CloneLocks *gitx.CloneLocks

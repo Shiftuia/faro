@@ -60,7 +60,6 @@ func TestProductionServeSymlinkRepoAndToken(t *testing.T) {
 
 	bin := buildRound2Faro(t, f.root)
 	installRound2Podman(t, f.root)
-	round2Write(t, f.path("require-bridge"), nil)
 	startRound2Broker(t, f.path("hostres.sock"))
 
 	var (
@@ -185,10 +184,10 @@ func TestProductionServeSymlinkRepoAndToken(t *testing.T) {
 		t.Errorf("manifest cli_home = %v, want %q", manifest.CLIHome, cliDir)
 	}
 
-	// 3. Podman create args: workspace ro, <run dir>/cli rw, <run dir>/cli/skills ro, the run's own
-	//    <run dir>/model.sock rw (X-49); no account-home, no token_file, no <run dir>, no CLAUDE_CODE_OAUTH_TOKEN in create.
+	// 3. Podman create args: workspace ro, <run dir>/cli rw, <run dir>/cli/skills ro; no model socket, no account-home,
+	//    no token_file, no <run dir>, no CLAUDE_CODE_OAUTH_TOKEN in create.
 	createArgs := strings.Split(strings.TrimSpace(string(round2Read(t, f.path("create-args")))), "\n")
-	checkPilotPrepCreateArgs(t, createArgs, workspace, cliDir, skillsDir, filepath.Join(runDir, "model.sock"), tokenFile, f.path("account"), runDir, canaryToken)
+	checkPilotPrepCreateArgs(t, createArgs, workspace, cliDir, skillsDir, tokenFile, f.path("account"), runDir, canaryToken)
 
 	// 4. Podman exec args and in-container env: CLAUDE_CONFIG_DIR=<run dir>/cli, bare --env CLAUDE_CODE_OAUTH_TOKEN,
 	//    container received token from token_file (not poisoned host env).
@@ -229,7 +228,7 @@ func TestProductionServeSymlinkRepoAndToken(t *testing.T) {
 func checkPilotPrepCreateArgs(
 	t *testing.T,
 	args []string,
-	workspace, cliDir, skillsDir, proxySocket, tokenFile, accountDir, runDir, canaryToken string,
+	workspace, cliDir, skillsDir, tokenFile, accountDir, runDir, canaryToken string,
 ) {
 	t.Helper()
 	for _, arg := range args {
@@ -264,10 +263,9 @@ func checkPilotPrepCreateArgs(
 		mounts = append(mounts, mountInfo{src: parts[0], dst: parts[1], ro: ro})
 	}
 	wantMounts := map[string]bool{
-		workspace:   true,
-		cliDir:      false,
-		skillsDir:   true,
-		proxySocket: false,
+		workspace: true,
+		cliDir:    false,
+		skillsDir: true,
 	}
 	seen := map[string]bool{}
 	for _, m := range mounts {

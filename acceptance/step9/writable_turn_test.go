@@ -8,9 +8,9 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// An rw turn runs non-interactively with edits and shell pre-approved, no MCP server it was not given and web tools
-// still denied, never bypassing permissions: the container is the boundary (ADR 0026), and a tool a CLI update adds
-// stays refused. The replayed stream is the recorded tool-use capture. An ro turn of the same job keeps its arguments.
+// An rw turn runs non-interactively with edits and shell pre-approved and no MCP server it was not given, never
+// bypassing permissions and denying no tool: the container is the boundary (ADR 0026). The replayed stream is the
+// recorded tool-use capture. An ro turn of the same job keeps its arguments.
 func TestClaudeRunnerReplaysAWritableTurn(t *testing.T) {
 	requireLinuxRunner(t)
 	withProductionRunner(t, func(t *testing.T) {
@@ -34,9 +34,8 @@ func TestClaudeRunnerReplaysAWritableTurn(t *testing.T) {
 		if !slices.Contains(rw, "--strict-mcp-config") {
 			t.Errorf("rw turn without --strict-mcp-config: %q", rw)
 		}
-		denied := toolList(rw, "--disallowedTools")
-		if !slices.Contains(denied, "WebSearch") || !slices.Contains(denied, "WebFetch") {
-			t.Errorf("rw turn denies %q, want WebSearch and WebFetch", denied)
+		if denied := toolList(rw, "--disallowedTools"); len(denied) != 0 {
+			t.Errorf("rw turn denies %q, want no denied tool", denied)
 		}
 		for _, arg := range rw {
 			if strings.Contains(arg, "dangerously") || strings.Contains(arg, "bypassPermissions") {
@@ -50,6 +49,46 @@ func TestClaudeRunnerReplaysAWritableTurn(t *testing.T) {
 		must(t, err)
 		if ro := withoutSchema(f.argv(t, 2)); len(toolList(ro, "--allowedTools")) != 0 || slices.Contains(ro, "--strict-mcp-config") {
 			t.Errorf("ro turn took the rw arguments: %q", ro)
+		}
+	})
+}
+
+// A stage declaring web pre-approves the CLI's own web tools on its turns, beside rw's edits when it holds both; a
+// stage without web names neither web tool. No turn denies a tool.
+func TestClaudeRunnerPreapprovesWebForAWebStage(t *testing.T) {
+	requireLinuxRunner(t)
+	withProductionRunner(t, func(t *testing.T) {
+		capture := research(t, forSession(fixture(t, "structured-ok"), "a1"))
+		f := fakeClaude(t, replay{stdout: capture}, replay{stdout: capture}, replay{stdout: capture})
+		for n, permissions := range [][]contract.Permission{
+			{contract.PermissionRo, contract.PermissionWeb},
+			{contract.PermissionRw, contract.PermissionWeb},
+			{contract.PermissionRo},
+		} {
+			in := invocation(t, f)
+			in.Job.Spec.Agent.Permissions = permissions
+			if slices.Contains(permissions, contract.PermissionRw) {
+				in.Job.WorkspaceKind = contract.WorkspaceKindRwMain
+			}
+			got, err := bind().run(f.testContext(t), in)
+			must(t, err)
+			if got.Failure != nil || got.Result == nil {
+				t.Fatalf("%v turn: failure %v, candidate %t", permissions, got.Failure, got.Result != nil)
+			}
+			argv := withoutSchema(f.argv(t, n+1))
+			allowed := toolList(argv, "--allowedTools")
+			web := slices.Contains(permissions, contract.PermissionWeb)
+			for _, tool := range []string{"WebSearch", "WebFetch"} {
+				if slices.Contains(allowed, tool) != web {
+					t.Errorf("%v turn pre-approves %q: %s named %t, want %t", permissions, allowed, tool, !web, web)
+				}
+			}
+			if slices.Contains(permissions, contract.PermissionRw) && !slices.Contains(allowed, "Edit") {
+				t.Errorf("%v turn lost rw's pre-approved edits: %q", permissions, allowed)
+			}
+			if denied := toolList(argv, "--disallowedTools"); len(denied) != 0 {
+				t.Errorf("%v turn denies %q", permissions, denied)
+			}
 		}
 	})
 }

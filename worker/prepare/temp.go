@@ -1,79 +1,62 @@
 package prepare
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"io/fs"
+	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
-	"syscall"
 
 	"github.com/Shiftuia/faro/contract"
 )
 
-// tempNames is how many names of other runs a temp directory may collide with.
-const tempNames = 16
-
-// TempDir returns the run's temp directory, making it on first use: a short path
-// on disk under the run's temp root, so that Unix sockets fit, owned through a
-// file naming the run. A root out of inodes puts it in the run directory instead.
+// TempDir returns the run's temp directory, making it on first use with
+// os.MkdirTemp under the run's temp root (a short path on disk, so Unix
+// sockets fit), owned through a file naming the run and recorded beside the
+// run's temp-root choice (tempFile), so a later read of a prepared run finds
+// the same directory. A root that refuses a new directory fails outright:
+// nothing stands in for it.
 func TempDir(job contract.Job) (string, error) {
 	id := string(job.StageRunID)
-	fallback := filepath.Join(string(job.Paths.RunDir), "tmp")
-	if owned, err := ownsTemp(fallback, id); err != nil || owned {
-		return fallback, err
+	path := filepath.Join(string(job.Paths.RunDir), tempFile)
+	var record tempRecord
+	found, err := readJSON(path, &record)
+	if err != nil {
+		return "", err
+	}
+	if found && record.Dir != "" {
+		owned, err := ownsTemp(record.Dir, id)
+		if err != nil {
+			return "", err
+		}
+		if !owned {
+			return "", errors.New("worker/prepare: temp directory " + record.Dir + " is not run " + id + "'s")
+		}
+		return record.Dir, nil
 	}
 	root, err := TempRoot(job)
 	if err != nil {
 		return "", err
 	}
-	if err := OwnDirs(root); err != nil {
-		return "", errors.New("worker/prepare: temp root: " + err.Error())
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", fmt.Errorf("worker/prepare: temp root: %w", err)
 	}
-	for n := range tempNames {
-		sum := sha256.Sum256([]byte(id + strconv.Itoa(n)))
-		path := filepath.Join(root, "t"+hex.EncodeToString(sum[:4]))
-		err := os.Mkdir(path, 0o700)
-		switch {
-		case err == nil:
-			return path, claim(path, id)
-		case errors.Is(err, syscall.ENOSPC):
-			return fallback, claimFallback(fallback, id)
-		case !errors.Is(err, fs.ErrExist):
-			return "", errors.New("worker/prepare: temp directory: " + err.Error())
-		}
-		if owned, err := ownsTemp(path, id); err != nil || owned {
-			return path, err
-		}
+	dir, err := os.MkdirTemp(root, "t")
+	if err != nil {
+		return "", fmt.Errorf("worker/prepare: temp directory: %w", err)
 	}
-	return "", errors.New("worker/prepare: no free temp directory for run " + id)
+	if err := claim(dir, id); err != nil {
+		return "", err
+	}
+	record.Dir = dir
+	return dir, writeJSON(path, record)
 }
 
 // ownsTemp reports a directory at path that the run owns.
 func ownsTemp(path, run string) (bool, error) {
-	if own, err := IsDir(path); err != nil || !own {
+	own, err := isDir(path)
+	if err != nil || !own {
 		return false, err
 	}
 	owner, err := readOwner(path)
 	return owner == run, err
-}
-
-// claimFallback takes the temp directory inside the run directory, unless
-// another run's marker is in it.
-func claimFallback(path, run string) error {
-	if err := OwnDirs(path); err != nil {
-		return errors.New("worker/prepare: temp directory: " + err.Error())
-	}
-	switch owner, err := readOwner(path); {
-	case err != nil:
-		return err
-	case owner == run:
-		return nil
-	case owner != "":
-		return errors.New("worker/prepare: temp directory " + path + " belongs to run " + owner)
-	default:
-		return claim(path, run)
-	}
 }

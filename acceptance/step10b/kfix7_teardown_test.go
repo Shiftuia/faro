@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,12 +29,7 @@ case "$1" in
   info) printf '{"host":{"security":{"rootless":true},"ociRuntime":{"name":"crun"},"cgroupVersion":"v2"}}\n';;
   create)
     [ "${2:-}" = "--name" ]
-    printf '%s\n' "$3" > "$state/container"
-    for arg do
-      case "$arg" in
-        faro.run=*) printf '%s\n' "${arg#*=}" > "$state/container-run";;
-      esac
-    done;;
+    printf '%s\n' "$3" > "$state/container";;
   start)
     : > "$state/running"
     while [ -f "$state/running" ]; do /bin/sleep 0.02; done;;
@@ -43,7 +37,7 @@ case "$1" in
     [ -f "$state/container" ] || exit 1
     running=false
     if [ -f "$state/running" ]; then running=true; fi
-    printf '[{"Id":"fixture-cid","State":{"Running":%s,"Pid":4242},"Config":{"Labels":{"faro.run":"%s","faro.instance":"0193a5d0-0001-7000-8000-00000000fa23"}}}]\n' "$running" "$(/bin/cat "$state/container-run")";;
+    printf '[{"Id":"fixture-cid","State":{"Running":%s,"Pid":4242},"Config":{"Labels":{}}}]\n' "$running";;
   exec)
     [ -f "$state/running" ]
     shift
@@ -92,16 +86,8 @@ func TestKfix7ContainerTeardownAndSettlement(t *testing.T) {
 		kfix7Must(t, os.WriteFile(podmanPath, []byte(kfix7FakePodman), 0o700))
 		kfix7Write(t, filepath.Join(dir, "result.json"), loadResearchDoneBody(t))
 
-		socket := filepath.Join(dir, "m.sock")
-		ln, err := net.Listen("unix", socket)
-		kfix7Must(t, err)
-		t.Cleanup(func() { _ = ln.Close() })
-
 		rt := podman.New(podman.Settings{
 			Executable:      podmanPath,
-			ProxySocket:     socket,
-			InstanceID:      "0193a5d0-0001-7000-8000-00000000fa23",
-			DeploymentID:    "0193a5d0-0001-7000-8000-00000000fa22",
 			VerifyPlacement: func(context.Context, int) error { return nil },
 		})
 

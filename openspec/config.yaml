@@ -9,8 +9,8 @@ context: |
   rootless container inside its lease and delivers results through a
   Deliverer port. Acceptance tests are the truth; a scenario names the tests
   that pin it as (package: TestName).
-  Threat model: a single-user host; the host OS, operator, Faro daemon and
-  model proxy are trusted; agent processes run inside the per-run container.
+  Threat model: a single-user host; the host OS, operator and Faro daemon are
+  trusted; agent processes run inside the per-run container.
   Out of scope: multi-tenancy, cloud sandboxes, speculative merge pipelines, a
   workflow-engine UI or hand-moved board, free or OpenRouter models for real
   work, preemption and GPU yield, EASY backfill, weighted-random routing, a

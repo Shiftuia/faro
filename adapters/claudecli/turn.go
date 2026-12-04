@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -104,11 +105,21 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 		"--model", string(agent.Route.Model), "--effort", string(agent.Route.Effort),
 	}
 	// A writable (rw-main) turn pre-approves edits and shell inside the container, the run's own
-	// isolation boundary (ADR 0026): the CLI never bypasses permissions on its own.
+	// isolation boundary (ADR 0026): the CLI never bypasses permissions on its own. A stage
+	// declaring permission web pre-approves the CLI's own web tools the same way, beside rw's when
+	// both apply. No turn denies a tool.
+	var allowed []string
 	if in.Job.WorkspaceKind == contract.WorkspaceKindRwMain {
-		t.args = append(t.args, "--allowedTools", writableTools, "--strict-mcp-config")
+		allowed = append(allowed, writableTools)
+		t.args = append(t.args, "--strict-mcp-config")
 	}
-	t.args = append(t.args, "--disallowedTools", deniedTools, selector, t.session)
+	if slices.Contains(agent.Permissions, contract.PermissionWeb) {
+		allowed = append(allowed, webTools)
+	}
+	if len(allowed) > 0 {
+		t.args = append(t.args, "--allowedTools", strings.Join(allowed, ","))
+	}
+	t.args = append(t.args, selector, t.session)
 	t.env = []string{homeEnv + "=" + t.home, "PWD=" + t.workspace}
 	seconds := func(n int) time.Duration { return time.Duration(n) * time.Second }
 	timeouts := in.Job.Timeouts

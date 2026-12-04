@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
@@ -38,8 +39,42 @@ func listsType(types []listedType, want listedType) bool {
 	return false
 }
 
+// bindDevRepoLite gives the fixture what the shipped dev.repo-lite needs to run: the dev role at a new agent-skills
+// pin, its bridge, its capacity rows, the harvest's scanner and identity, and the owner's own clone of every repo as
+// its live path.
+func (f *fixture) bindDevRepoLite(t *testing.T) {
+	t.Helper()
+	skills := filepath.Join(f.dir, "skills")
+	role := filepath.Join(skills, "roles", "dev")
+	must(t, os.MkdirAll(role, 0o700))
+	put(t, filepath.Join(role, "role.yaml"),
+		[]byte("version: '1'\nid: dev\nstatus: active\ndescription: Fixture role\ninstructions: [instructions.md]\nskills: []\n"))
+	put(t, filepath.Join(role, "instructions.md"), []byte("Change the fixture; it will never run.\n"))
+	// The checkout holds research's active manifest, so the new pin has both roles active.
+	runGit(t, skills, "add", "roles")
+	runGit(t, skills, "commit", "-qm", "dev role")
+	f.cfg["agent_skills"].(document)["ref"] = runGit(t, skills, "rev-parse", "HEAD")
+	f.cfg["roles"].(document)["dev"] = document{"permission_ceiling": []any{"ro", "rw"}, "work_types": []any{"dev.repo-lite"}}
+	capacity := f.cfg["capacity"].(document)
+	capacity["agent-build"] = document{"cpu_tokens": int64(1), "mem_mib": int64(4096)}
+	capacity["check"] = document{"cpu_tokens": int64(1), "mem_mib": int64(2048)}
+	f.cfg["git"] = document{"credential_helper": "/usr/bin/false",
+		"author": document{"name": "Faro Harvest", "email": "faro@example.invalid"}}
+	f.cfg["harvest"] = document{"gitleaks": gitleaksPath(t)}
+	for _, r := range f.cfg["repos"].([]any) {
+		repo := r.(document)
+		live := filepath.Join(f.dir, "live-"+repo["id"].(string))
+		runGit(t, f.dir, "init", "-q", live)
+		repo["live_path"] = live
+	}
+	f.writeConfig(t)
+}
+
 // An installation that applied the released dev.repo-lite v1 keeps that row: restarting on the shipped declaration
 // registers it beside the released one rather than refusing startup over a changed bundle under the same version.
+// The shipped one is active and delivers into the owner's own clone of the task's repo, so serve refuses it while a
+// configured repo has no live path, naming the type, its deliver stage and the repo, and starts once every repo has
+// one.
 func TestServeAppliesTheShippedDevRepoLiteOverItsReleasedVersion(t *testing.T) {
 	f := newFixture(t)
 	types := filepath.Join(f.dir, "types")
@@ -60,11 +95,25 @@ func TestServeAppliesTheShippedDevRepoLiteOverItsReleasedVersion(t *testing.T) {
 	}
 	must(t, json.Unmarshal(shipped.WorkType(t, "dev.repo-lite"), &current))
 	put(t, filepath.Join(types, "dev.repo-lite.json"), shipped.WorkType(t, "dev.repo-lite"))
+	f.bindDevRepoLite(t)
+	notes := f.cfg["repos"].([]any)[1].(document)
+	live := notes["live_path"]
+	notes["live_path"] = t.TempDir()
+	f.writeConfig(t)
+	refusal := start(t, faroBinary, f).refuse(t, exitDeadline)
+	for _, word := range []string{"dev.repo-lite", "deliver", notes["id"].(string)} {
+		if !strings.Contains(refusal, word) {
+			t.Fatalf("startup with a live path that is no checkout for %s refused with %q, want it naming %s", notes["id"], refusal, word)
+		}
+	}
+
+	notes["live_path"] = live
+	f.writeConfig(t)
 	again := start(t, faroBinary, f)
 	again.awaitUnix(t, f.socket)
 	status, listed := healthTypes(t, f)
-	if status != "green" || !listsType(listed, listedType{"dev.repo-lite", current.Version, "preview"}) {
-		t.Fatalf("health %s listing %+v, want green with the shipped dev.repo-lite v%d", status, listed, current.Version)
+	if status != "green" || !listsType(listed, listedType{"dev.repo-lite", current.Version, "active"}) {
+		t.Fatalf("health %s listing %+v, want green with the shipped dev.repo-lite v%d active", status, listed, current.Version)
 	}
 	again.terminate(t)
 }

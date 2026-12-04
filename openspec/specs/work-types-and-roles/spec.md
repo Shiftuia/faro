@@ -35,11 +35,11 @@ A new execution primitive SHALL need an enum value and a `StageAdapter` in `work
 - **THEN** the lint fails
 
 ### Requirement: The research work type (FR-15)
-`research` v5 (aliases `research.repo`, one repo; `research.multi`, two or more) SHALL run `execute` (capacity `agent`, image `agent`) with the read-only `research` role and result schema `faro/result.research.v2` (`done` → `deliver`, `blocked` → `decision` gate), then `deliver` (capacity `light`) to target `vault` holding the lease of configured repo `second-brain`, input from `execute` (`delivered` → `done(delivered)`, `rejected` → `failure` gate), with no Internet access.
+`research` v5 (aliases `research.repo`, one repo; `research.multi`, two or more) SHALL run `execute` (capacity `agent`, image `agent`) with the read-only `research` role and result schema `faro/result.research.v2` (`done` → `deliver`, `blocked` → `decision` gate), then `deliver` (capacity `light`) to target `vault` holding the lease of configured repo `second-brain`, input from `execute` (`delivered` → `done(delivered)`, `rejected` → `failure` gate); its stages declare no `web`.
 
 #### Scenario: Research declaration (step10: TestResearchDeclaresNoWeb, TestResearchIntakeRefusesWeb)
 - **WHEN** the shipped declaration loads; a spec asks for web access; an alias is submitted
-- **THEN** no stage can be granted web; intake refuses it; the alias expands while `submit_sha256` hashes the caller's request
+- **THEN** each agent stage is granted `ro` alone; intake refuses the web option, as no stage declares `web`; the alias expands while `submit_sha256` hashes the caller's request
 
 #### Scenario: Declared needs (declaration: TestResearchDeclaresItsStageNeeds)
 - **WHEN** the shipped declaration loads
@@ -51,21 +51,6 @@ A role SHALL be `roles/<id>/role.yaml` and its ordered instruction files read by
 #### Scenario: Role loading (step5: TestRolesAtAppliedCommit, TestRoleManifestValidationAtLoad)
 - **WHEN** the ref moves or the worktree is dirty; a manifest breaks a rule; a replacement object targets an instruction
 - **THEN** bytes still come from the pinned commit; the load fails; the pinned bytes stand
-
-### Requirement: Effective stage permission (FR-20)
-A run SHALL get exactly its stage's declared permissions, each within its role's ceiling: a stage permission outside the ceiling SHALL fail config load and a task role whose ceiling lacks one SHALL be refused at intake (`role_incompatible`); `ro` reads its checkouts, `rw` writes only its run's fresh `rw-main` checkout, whose writes leave the host only as a commit Faro builds; no agent stage SHALL get push, deploy, container mutations, sudo or writes to a live checkout.
-
-#### Scenario: Read-only research turns (step10: TestResearchTurnsDenyWebAndContainerDefaults, TestPayloadAgentIsolationSettings)
-- **WHEN** a research turn launches
-- **THEN** web tools are denied, the checkout is read-only and nothing else of the host is writable
-
-#### Scenario: Ceiling is a subset check (step5: TestConfigRefusesPermissionOutsideRoleCeiling; step10: TestRoleOverrideOutsideCeilingIsRefusedAtIntake)
-- **WHEN** a role's ceiling lacks a permission its stage declares; a task names such a role for a stage allowing the override
-- **THEN** config load fails naming the stage and permission; intake answers `role_incompatible`, nothing stored
-
-#### Scenario: Writable checkout only (step10: TestRwTurnMountsTheCheckoutWritableAndProtectedPathsReadOnly)
-- **WHEN** an `rw` turn launches
-- **THEN** its own fresh checkout is the only writable host path besides its CLI directory, and the model proxy its only network
 
 ### Requirement: Workspaces by repo count
 An agent stage SHALL declare its workspace kind per repo count, `dir`, `ro-main` or `ro-main-set` for 0, 1 or 2+ repos or `rw-main` for one, a slot non-null exactly when `intake.repos` takes its count, each checkout independent, pinned and read-only but `rw-main`'s; a deliver stage's workspace SHALL be `dir`, its Deliverer working in the target's clone.
@@ -83,7 +68,7 @@ An agent stage SHALL declare its workspace kind per repo count, `dir`, `ro-main`
 - **THEN** `faro serve` starts and health lists the type active
 
 ### Requirement: Declared capacity
-Each stage SHALL name a capacity key, resolved through its `[capacity.<key>]` config row into the start job as `{key, cpu_tokens, mem_mib}`, the whole need with the wall budget as longest hold, mapped to resources only by the broker adapter; an agent stage SHALL name an image key resolved the same way through `[images.<key>]`, but for the reserved `repo-toolchain`, which the repo contract resolves; an unknown key on an active declaration SHALL fail config load.
+Each stage SHALL name a capacity key, resolved through its `[capacity.<key>]` config row into the start job as `{key, cpu_tokens, mem_mib}`, the whole need with the wall budget as longest hold, mapped to resources only by the broker adapter; an agent or check stage SHALL name an image key resolved the same way through `[images.<key>]`, but for the reserved `repo-toolchain`, which the repo contract resolves; an unknown key on an active declaration SHALL fail config load.
 
 #### Scenario: Profiles in the job (h2: TestH2_AC_3_ResourceProfilesAndCompleteJob)
 - **WHEN** a start job is built for each stage kind
@@ -153,8 +138,8 @@ A stage's input SHALL be the stored result of the newest succeeded run of a stag
 A declaration SHALL be `active` (the default) naming no gap, or `preview` naming at least one. A preview SHALL pass every structural, graph and schema rule, skip the binding checks (role bridge and ceiling, capacity and image rows, Deliverer and params, routing coverage) while config knows its name and stages, be applied like any declaration and never run. An active declaration needing a capability Faro has not built SHALL stop startup naming the stage and the capability.
 
 #### Scenario: Status rules (declaration: TestDeclarationStatusRules)
-- **WHEN** a preview turns active with its gaps, or without them while its stages need unbuilt capabilities; a preview names no gap; an active declaration names one; a built type is a preview
-- **THEN** each but the last fails naming the type with its first gap, or the stage; it loads as a preview
+- **WHEN** a preview copy of `dev.repo-lite` turns active with its gap; without it; a preview names no gap; an active declaration names one; a built type is a preview
+- **THEN** the first fails naming the type and its gap; the second loads active; the next two fail naming the type; the last loads as a preview
 
 #### Scenario: Preview bindings (step5: TestConfigLoadsAPreviewWithoutItsBindings)
 - **WHEN** config lacks the role, capacity and image rows only a preview names
@@ -164,18 +149,55 @@ A declaration SHALL be `active` (the default) naming no gap, or `preview` naming
 - **WHEN** a role bridge lists a preview; routing rows name it, its stage, or only its stage; a row names a stage it lacks
 - **THEN** config loads; the last fails naming the stage
 
-### Requirement: The dev.repo-lite preview
-`dev.repo-lite` v3 SHALL ship as a preview (gaps `check-stage`, `local-branch-delivery`) for one repo: `implement` (role `dev`, `rw` on `rw-main`, input from itself, `faro/result.dev.v1`), then `check` (input from `implement`), both on image key `repo-toolchain`, then `deliver` (target `local-branch`, leasing the primary repo, input from `check`), ending `checked`.
+### Requirement: The repo contract's dev settings
+An `rw-main` run SHALL take its toolchain, protected paths, `/scratch` size and check argv from `[dev]` of `faro-contract.toml` at its pin of the main branch, never the task's base; the toolchain SHALL be a config `[images.<key>]` key whose ref the published job records. Without `[dev]` the run SHALL end `protocol_error`, and with a key config lacks `toolchain_missing`, before any container, the worker's warning naming the repo and the condition.
 
-#### Scenario: Development graph (declaration: TestDevRepoLiteShipsAsPreview)
-- **WHEN** the shipped declarations load
-- **THEN** `implement` `done` goes to `check`, `blocked` to a decision gate; `check` `passed` to `deliver`, `failed` to a failure gate; `deliver` `delivered` ends `checked`, `rejected` opens a failure gate; capacities `agent-build`, `check`, `light`
+#### Scenario: The main branch decides (step10: TestRwRunReadsDevFromTheMainBranch)
+- **WHEN** the task's `base_branch` holds a contract naming another toolchain and other protected paths
+- **THEN** the container runs the main branch's toolchain image, the job records its key, its paths are protected, and the checkout holds the base branch's files
 
-#### Scenario: Released versions stay (declaration: TestShippedDeclarationsKeepTheirReleasedDigests; daemon: TestServeAppliesTheShippedDevRepoLiteOverItsReleasedVersion)
-- **WHEN** a shipped declaration has a released name and version; a database applied the released `dev.repo-lite` v1 and `faro serve` restarts on the shipped one
-- **THEN** its bundle digest is the released one; startup succeeds and health lists the shipped version
+#### Scenario: Missing dev or toolchain (step10: TestRwRunWithoutDevOrToolchainStartsNoContainer)
+- **WHEN** the main branch's contract lacks `[dev]`; names a toolchain key config lacks
+- **THEN** `failed(protocol_error)`, the warning naming the repo and `[dev]`; `failed(toolchain_missing)` and a failure gate; neither creates a container
 
-### Requirement: Declarations checked at startup (FR-11)
+### Requirement: Harvest settings for writable stages
+Config load SHALL refuse an active declaration with an `rw` stage, naming the stage and the missing key, unless config has `[harvest]` with an absolute, clean `gitleaks` path and `[git] author` holding no `<`, `>`, NUL or line break, and SHALL default each harvest limit and `min_free_mib` absent or 0; core SHALL copy those values and the author into every `rw-main` start job, never inventing one.
+
+#### Scenario: Settings required (step5: TestConfigRefusesAnRwStageWithoutHarvestSettings; daemon: TestServeStartsAnActiveRwMainType)
+- **WHEN** an active `rw` stage meets a config without `[harvest]`; without `[git] author`; with a `gitleaks` name found on PATH; with an author whose name holds `<` or whose email a line break; with both, the limits left out or 0
+- **THEN** each of the first two fails naming the stage and `harvest` or `author`, the next ones naming `gitleaks` or `author`; the last loads with limits 400 paths, 8 MiB, 2 MiB and a 2048 MiB floor, and `faro serve` starts green
+
+### Requirement: The check stage
+A `check` stage SHALL take no agent, route or slot and run its repo contract's `[dev.check]` `argv` once on a fresh clone of the output commit its `input_from`, only `rw-main` execute stages, recorded, storing `faro/result.check.v1`: `passed` exactly when the command exits 0 within `timeout_s`, else `failed`, a verdict its edges route. A check that never ran SHALL end with a failure class and no result: `toolchain_missing`, `spawn_error` or `protocol_error`.
+
+#### Scenario: A passing check (step10: TestCheckRunOnTheImplementOutputRoutesPassed)
+- **WHEN** an `implement` run records an output and the check command exits 0
+- **THEN** the check run succeeds with `passed`, the output's commit, the toolchain image, the argv, exit code 0 and no timeout; its checkout is an independent clone at that commit; the task takes the `passed` edge
+
+#### Scenario: A failing check (step10: TestCheckFailureOpensAFailureGateWithTheLogTail)
+- **WHEN** the check command prints and exits 3
+- **THEN** the check run succeeds with `failed`, exit code 3 and the output's tail, and the task takes the `failed` edge to a failure gate
+
+#### Scenario: A timeout (step10: TestCheckTimeoutIsAFailedVerdict)
+- **WHEN** the check command runs past `timeout_s`
+- **THEN** the run succeeds with `failed`, `timed_out` true and no exit code, the container is removed, and a failure gate opens
+
+#### Scenario: A check that never ran (step10: TestCheckThatCannotStartIsAFailureNotAVerdict)
+- **WHEN** the job's images lack the contract's toolchain; the container cannot start; the job carries no checkout commit; `timeout_s` is not below the run's wall budget
+- **THEN** `failed(toolchain_missing)`; `failed(spawn_error)`; `failed(protocol_error)` twice; none stores a result, and only the second creates a check container
+
+#### Scenario: Check inputs (declaration: TestCheckStageLoadsActiveOnAWritableInput)
+- **WHEN** an active declaration's check stage takes the output of an `rw-main` execute stage; of a read-only one
+- **THEN** it loads; the load fails naming the check stage
+
+### Requirement: Check settings from the repo contract
+A check run SHALL read its toolchain and `[dev.check]` from `faro-contract.toml` at its pin of the main branch: `argv`, `timeout_s` (1..14400, default 1800), `output_bytes` (1024..64 MiB, default 16 MiB) and `env` (unique names of ASCII letters, digits and underscore, values given literally). A `timeout_s` not below the run's wall budget SHALL end the run `protocol_error` before any container.
+
+#### Scenario: Published settings (step10: TestCheckRunOnTheImplementOutputRoutesPassed)
+- **WHEN** the main branch's contract names the argv and an env list and omits `timeout_s` and `output_bytes`
+- **THEN** the published job carries the toolchain's ref, the argv, that env, 1800 and 16777216
+
+### Requirement: Declarations validated at startup (FR-11)
 Every declaration in `work_types_dir` SHALL validate against `work-type.v2` and its `x-faro-loader-rules` (reachable stages, a kind's own sub-object only, outcomes from the result schema, an edge per outcome, aliases unique, file name = name, keys under the `common.v1` key rule, a gate edge only from an outcome carrying its kind's context, no `escalate` edge, an agent stage's `rw`, `rw-main` and `repo-toolchain` all together for one repo), and an invalid one SHALL stop startup.
 
 #### Scenario: X-1 loader rules (step3: TestLoaderRejects, TestRule5GateEdgeNeedsItsContext)
@@ -198,24 +220,35 @@ Every declaration in `work_types_dir` SHALL validate against `work-type.v2` and 
 - **WHEN** an active stage declares `rw` on `ro-main`; `rw-main` with `ro` alone; `rw-main` in a zero or many slot; `rw-main` in slot one beside a `dir` zero or `ro-main-set` many slot; image `repo-toolchain` on `ro-main`; `rw` on `rw-main` with a config image; `rw` on `rw-main` for one repo with image `repo-toolchain`
 - **THEN** each but the last fails naming the stage; the last loads active
 
-#### Scenario: Unbuilt capabilities load as a preview (declaration: TestUnbuiltCapabilitiesLoadOnlyAsPreview)
-- **WHEN** an active declaration has a stage of kind `check`; the same declaration is a preview
-- **THEN** the load fails naming the stage and that it is not yet built; it loads
+### Requirement: Stage permissions within the role's ceiling (FR-20)
+A run SHALL get exactly its stage's declared permissions, each within its role's ceiling: a stage permission outside the ceiling SHALL fail config load and a task role whose ceiling lacks one SHALL be refused at intake (`role_incompatible`); `ro` reads its checkouts, `rw` writes only its run's fresh `rw-main` checkout, whose writes leave the host only as a commit Faro builds; no agent stage SHALL get push, deploy, container mutations, sudo or writes to a live checkout.
 
-### Requirement: The repo contract's dev settings
-An `rw-main` run SHALL take its toolchain, protected paths, `/scratch` size and check argv from `[dev]` of `faro-contract.toml` at its pin of the main branch, never the task's base; the toolchain SHALL be a config `[images.<key>]` key whose ref the published job records. Without `[dev]` the run SHALL end `protocol_error`, and with a key config lacks `toolchain_missing`, before any container, the worker's warning naming the repo and the condition.
+#### Scenario: Read-only research turns (step10: TestResearchTurnsKeepTheContainerDefaults, TestPayloadAgentIsolationSettings)
+- **WHEN** a research turn launches
+- **THEN** no tool is denied, the checkout is read-only and nothing else of the host is writable
 
-#### Scenario: The main branch decides (step10: TestRwRunReadsDevFromTheMainBranch)
-- **WHEN** the task's `base_branch` holds a contract naming another toolchain and other protected paths
-- **THEN** the container runs the main branch's toolchain image, the job records its key, its paths are protected, and the checkout holds the base branch's files
+#### Scenario: Ceiling is a subset check (step5: TestConfigRefusesPermissionOutsideRoleCeiling; step10: TestRoleOverrideOutsideCeilingIsRefusedAtIntake)
+- **WHEN** a role's ceiling lacks a permission its stage declares; a task names such a role for a stage allowing the override
+- **THEN** config load fails naming the stage and permission; intake answers `role_incompatible`, nothing stored
 
-#### Scenario: Missing dev or toolchain (step10: TestRwRunWithoutDevOrToolchainStartsNoContainer)
-- **WHEN** the main branch's contract lacks `[dev]`; names a toolchain key config lacks
-- **THEN** `failed(protocol_error)`, the warning naming the repo and `[dev]`; `failed(toolchain_missing)` and a failure gate; neither creates a container
+#### Scenario: Writable checkout only (step10: TestRwTurnMountsTheWholeCheckoutWritable)
+- **WHEN** an `rw` turn launches
+- **THEN** its own fresh checkout is the only writable host path besides its CLI directory
 
-### Requirement: Harvest settings for writable stages
-Config load SHALL refuse an active declaration with an `rw` stage, naming the stage and the missing key, unless config has `[harvest]` with an absolute, clean `gitleaks` path and `[git] author` holding no `<`, `>`, NUL or line break, and SHALL default each harvest limit and `min_free_mib` absent or 0; core SHALL copy those values and the author into every `rw-main` start job, never inventing one.
+### Requirement: Web is a declared permission
+An agent stage MAY declare permission `web`, within its role's ceiling like any permission, and each of its turns SHALL pre-approve the CLI's own web tools; no turn SHALL deny a tool. A task's `options.web` SHALL be accepted only for a work type with an agent stage declaring `web`, and refused `option_not_allowed` otherwise.
 
-#### Scenario: Settings required (step5: TestConfigRefusesAnRwStageWithoutHarvestSettings; daemon: TestServeStartsAnActiveRwMainType)
-- **WHEN** an active `rw` stage meets a config without `[harvest]`; without `[git] author`; with a `gitleaks` name found on PATH; with an author whose name holds `<` or whose email a line break; with both, the limits left out or 0
-- **THEN** each of the first two fails naming the stage and `harvest` or `author`, the next ones naming `gitleaks` or `author`; the last loads with limits 400 paths, 8 MiB, 2 MiB and a 2048 MiB floor, and `faro serve` starts green
+#### Scenario: A web stage (step10: TestAStageMayDeclareWeb; step9: TestClaudeRunnerPreapprovesWebForAWebStage)
+- **WHEN** a copy of research whose `execute` declares `ro` and `web` is applied and a task asks for web; its turn is planned; a turn of a stage without `web` is planned
+- **THEN** the declaration loads and the task is stored; `--allowedTools` names `WebSearch` and `WebFetch` and nothing is denied; neither web tool is named
+
+### Requirement: The dev.repo-lite work type
+`dev.repo-lite` v5 SHALL ship `active`, naming no gap, for one repo: `implement` (role `dev`, `rw` on `rw-main`, input from itself, `faro/result.dev.v1`), then `check` (input from `implement`), both on image key `repo-toolchain`, then `deliver` (target `local-branch`, leasing the primary repo, input from `check`), ending `checked` with the outcome `faro/<seq>-<tail>@<commit>`.
+
+#### Scenario: Development graph (declaration: TestDevRepoLiteShipsActive)
+- **WHEN** the shipped declarations load
+- **THEN** `implement` `done` goes to `check`, `blocked` to a decision gate; `check` `passed` to `deliver`, `failed` to a failure gate; `deliver` `delivered` ends `checked`, `rejected` opens a failure gate; capacities `agent-build`, `check`, `light`
+
+#### Scenario: Released versions stay (declaration: TestShippedDeclarationsKeepTheirReleasedDigests; daemon: TestServeAppliesTheShippedDevRepoLiteOverItsReleasedVersion)
+- **WHEN** a shipped declaration has a released name and version; a database applied the released `dev.repo-lite` v1 and `faro serve` restarts on the shipped one with its bindings and a local clone per repo
+- **THEN** its bundle digest is the released one; startup succeeds and health lists the shipped version active

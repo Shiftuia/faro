@@ -39,7 +39,10 @@ func adapterFor(job contract.Job) (StageAdapter, error) {
 		}
 		return deliverStage{}, nil
 	case contract.StageKindCheck:
-		return nil, errors.New("worker: stage kind check is not yet built")
+		if job.Spec.Check == nil || job.Spec.Agent != nil || job.Spec.Deliver != nil {
+			return nil, errors.New("worker: a check job needs a check spec alone")
+		}
+		return checkStage{}, nil
 	default:
 		return nil, errors.New("worker: unknown stage kind " + string(job.Kind))
 	}
@@ -95,11 +98,10 @@ func (agentStage) Prompt(ctx context.Context, job contract.Job, instructions Ins
 	return []byte(b.String()), nil
 }
 
-// devPrompt renders an rw-main job's checkout, its protected and read-only paths and its check,
-// from the published job alone. The checkout's commit and source name the run its output
-// continues (checkout.from_run), else the task's base branch, else the main branch; its own .git
-// is never listed read-only, since Prepare mounts the whole checkout writable; the check argv is
-// one compact JSON array, never joined with spaces.
+// devPrompt renders an rw-main job's checkout, its protected paths and its check, from the
+// published job alone. The checkout's commit and source name the run its output continues
+// (checkout.from_run), else the task's base branch, else the main branch; the check argv is one
+// compact JSON array, never joined with spaces.
 func devPrompt(b *strings.Builder, job contract.Job, pins prepare.Pins) error {
 	repo := job.Repos[0]
 	commit := pins[repo.RepoID]
@@ -112,19 +114,10 @@ func devPrompt(b *strings.Builder, job contract.Job, pins prepare.Pins) error {
 	default:
 		source = "the main branch " + string(repo.MainBranch)
 	}
-	fmt.Fprintf(b, "\n## Checkout\n\nYour checkout is at commit `%s`, from %s. Its own `.git` is writable.\n", commit, source)
-	b.WriteString("\n## Protected paths\n\nThese paths are mounted read-only; changes to them fail the run:\n\n")
+	fmt.Fprintf(b, "\n## Checkout\n\nYour checkout is at commit `%s`, from %s. The whole checkout, its own `.git` included, is writable.\n", commit, source)
+	b.WriteString("\n## Protected paths\n\nChanging any of these paths fails the run:\n\n")
 	for _, p := range job.Dev.Protected {
-		if p == ".git" {
-			continue // writable in the container; Faro never records it (see Checkout)
-		}
 		fmt.Fprintf(b, "- `%s`\n", p)
-	}
-	if len(job.Dev.ReadOnly) > 0 {
-		b.WriteString("\nThese checkout paths matched one and are mounted read-only:\n\n")
-		for _, p := range job.Dev.ReadOnly {
-			fmt.Fprintf(b, "- `%s`\n", p)
-		}
 	}
 	if len(job.Dev.CheckArgv) > 0 {
 		argv, err := json.Marshal(job.Dev.CheckArgv)
@@ -155,5 +148,16 @@ func (deliverStage) Prompt(context.Context, contract.Job, Instructions, prepare.
 }
 
 func (deliverStage) Kind(contract.Job) (contract.InvocationKind, error) {
+	return contract.InvocationKindInitial, nil
+}
+
+// checkStage runs the repo contract's own check once; it reads no prompt.
+type checkStage struct{}
+
+func (checkStage) Prompt(context.Context, contract.Job, Instructions, prepare.Pins) ([]byte, error) {
+	return nil, nil
+}
+
+func (checkStage) Kind(contract.Job) (contract.InvocationKind, error) {
 	return contract.InvocationKindInitial, nil
 }

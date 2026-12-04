@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/adapters/gitleaks"
+	"github.com/Shiftuia/faro/adapters/localbranch"
 	"github.com/Shiftuia/faro/adapters/vault"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/harvest"
@@ -43,9 +44,14 @@ func runPayload(runDir string) int {
 		slog.Error("worker_exec_failed", "error", err.Error())
 		return 1
 	}
+	// The same placement-verified runtime serves both ports: *podman.Runtime
+	// implements worker.Sandbox too, and a nil AgentRuntime (no container
+	// isolation on this platform) carries no Sandbox either.
+	sandbox, _ := agentRuntime.(worker.Sandbox)
 	deps := worker.Dependencies{
-		Process: worker.HostProcess{}, AgentRuntime: agentRuntime, Now: time.Now, Deliverers: deliverers,
+		Process: worker.HostProcess{}, AgentRuntime: agentRuntime, Sandbox: sandbox, Now: time.Now, Deliverers: deliverers,
 		Runners: buildRunners(), SecretScanner: buildSecretScanner(), GitTimeout: time.Duration(gitS) * time.Second,
+		SensitivePaths: sensitivePaths,
 	}
 	payload := worker.New(deps)
 	// A clean cancellation is never worth a failed exit or this log line:
@@ -56,6 +62,12 @@ func runPayload(runDir string) int {
 		return 1
 	}
 	return 0
+}
+
+// sensitivePaths are Faro's own sensitive entries, then the Claude CLI's (ADR 0030): named in a
+// harvest commit's Faro-Sensitive trailers, never refused.
+var sensitivePaths = []contract.RelPath{
+	".github/", ".gitattributes", ".gitmodules", ".envrc", ".vscode/", ".devcontainer/", ".claude/", ".mcp.json",
 }
 
 // buildDeliverers is the payload's own registry of Deliverer adapters, by the
@@ -76,7 +88,10 @@ func buildDeliverers() (map[contract.Key]worker.Deliverer, error) {
 		GitTimeout:       time.Duration(gitS) * time.Second,
 		FetchTimeout:     time.Duration(gitFetchS) * time.Second,
 	}
-	return map[contract.Key]worker.Deliverer{"vault": vault.New(settings)}, nil
+	return map[contract.Key]worker.Deliverer{
+		"vault":        vault.New(settings),
+		"local-branch": localbranch.New(localbranch.Settings{GitTimeout: time.Duration(gitS) * time.Second}),
+	}, nil
 }
 
 // buildSecretScanner is the payload's own harvest.SecretScanner, over FARO_GITLEAKS (ADR 0031):

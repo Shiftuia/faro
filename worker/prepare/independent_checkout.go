@@ -49,8 +49,8 @@ func (c *independentCheckout) run(ctx context.Context, job contract.Job, pins Pi
 				return errors.New("worker/prepare: repo id " + name + " cannot name a directory")
 			}
 			target := filepath.Join(workspace, name)
-			if err := OwnDirs(workspace, target); err != nil {
-				return err
+			if err := os.MkdirAll(target, 0o700); err != nil {
+				return fmt.Errorf("worker/prepare: directory: %w", err)
 			}
 			if err := c.attach(ctx, repo, pins, target, run); err != nil {
 				return err

@@ -1,0 +1,17 @@
+{
+  "schema": "faro/result.check.v1",
+  "valid": true,
+  "why": "A timeout is a failed verdict: no exit code, the command ended by Faro.",
+  "instance": {
+    "status": "failed",
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "image": "localhost/faro-toolchain@sha256:7777777777777777777777777777777777777777777777777777777777777777",
+    "argv": ["make", "check"],
+    "exit_code": null,
+    "signal": "KILL",
+    "timed_out": true,
+    "output_bytes": 20000000,
+    "truncated": true,
+    "log_tail": "=== RUN   TestSlow\n�[31mstill running�[0m\n"
+  }
+}

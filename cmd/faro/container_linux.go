@@ -3,12 +3,10 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
-	"net"
 	"os"
 	"path"
 	"strconv"
@@ -32,13 +30,7 @@ func hostPorts(cfg contract.Config) (worker.Systemd, worker.AgentRuntime, error)
 	if cfg.Broker == contract.ConfigBrokerNone {
 		return unbuilt{}, nil, nil
 	}
-	instance := uuidv7(time.Now())
-	deployment, err := readOrCreateDeploymentID(string(cfg.Server.DataDir))
-	if err != nil {
-		return nil, nil, err
-	}
 	env := map[string]string{
-		daemonInstanceEnv: string(instance), deploymentIDEnv: string(deployment),
 		gitSEnv: strconv.Itoa(cfg.Timeouts.GitS), gitFetchSEnv: strconv.Itoa(cfg.Timeouts.GitFetchS),
 	}
 	if cfg.Git != nil {
@@ -47,12 +39,9 @@ func hostPorts(cfg contract.Config) (worker.Systemd, worker.AgentRuntime, error)
 	if cfg.Harvest != nil {
 		env[gitleaksEnv] = string(cfg.Harvest.Gitleaks)
 	}
-	// This daemon's own runtime never runs a turn (X-49: a run's own payload
-	// serves its proxy), only the startup sweep and a drain's own close: it
-	// names no model proxy socket.
-	runtime := podman.New(podman.Settings{
-		InstanceID: instance, DeploymentID: deployment,
-	})
+	// This daemon's own runtime never runs a turn, only the startup sweep and a drain's own close:
+	// it needs no placement verifier.
+	runtime := podman.New(podman.Settings{})
 	// A count of seconds time.Duration cannot hold would wrap: silently
 	// negative, or small and positive, either way no longer the deadline
 	// every call this port makes was bound to.
@@ -87,21 +76,7 @@ func agentContainerRuntime(runDir string) (worker.AgentRuntime, error) {
 	case cgroupErr != nil || !exactLeasePlacement(unitCgroup, slice, leaseUnitName(stageRunID)):
 		return nil, fmt.Errorf("faro: no verified lease-unit cgroup placement: %v", cgroupErr)
 	}
-	instance := contract.UUID(os.Getenv(daemonInstanceEnv))
-	if !isUUID(string(instance)) {
-		return nil, fmt.Errorf("faro: %s names a malformed daemon instance id", daemonInstanceEnv)
-	}
-	deployment := contract.UUID(os.Getenv(deploymentIDEnv))
-	if !isUUID(string(deployment)) {
-		return nil, fmt.Errorf("faro: %s names a malformed deployment id", deploymentIDEnv)
-	}
-	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, network, address)
-	}
 	return podman.New(podman.Settings{
-		ProxySocket: path.Join(runDir, "model.sock"),
-		ProxyDial: dial, ProxyAllowed: modelProxyAllowlist,
-		InstanceID: instance, DeploymentID: deployment,
 		VerifyPlacement: podman.LeasePlacementVerifier(proc, unitCgroup),
 	}), nil
 }
@@ -163,8 +138,3 @@ func exactLeasePlacement(cgroup, slice, unit string) bool {
 	parts := strings.Split(strings.Trim(cgroup, "/"), "/")
 	return len(parts) >= 2 && parts[len(parts)-1] == unit && parts[len(parts)-2] == slice
 }
-
-// modelProxyAllowlist is the restricted proxy's exact allowed CONNECT
-// targets: the model API and the OAuth token refresh host (Faro status,
-// "the restricted proxy carries model API and OAuth refresh traffic").
-var modelProxyAllowlist = []string{"api.anthropic.com", "platform.claude.com"}

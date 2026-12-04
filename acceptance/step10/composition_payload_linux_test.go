@@ -20,8 +20,6 @@ func TestPayloadAgentIsolationSettings(t *testing.T) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build shipped payload: %v\n%s", err, out)
 	}
-	// The payload serves its run's own model proxy (X-49), so no proxy socket
-	// setting exists to be missing.
 	for _, name := range []string{"missing-placement"} {
 		t.Run(name, func(t *testing.T) { checkPayloadRefusal(t, binary, name) })
 	}

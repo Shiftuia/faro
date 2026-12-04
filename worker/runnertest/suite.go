@@ -35,7 +35,8 @@ const (
 	// Limit ends with a terminal event of a rejected `five_hour` window and
 	// that window's reset (HTTP 429).
 	Limit Behaviour = "limit"
-	// Malformed writes a line that is no event among its events.
+	// Malformed writes a line that is no event among its events and ends without a terminal event: a
+	// skipped line never stands in for one.
 	Malformed Behaviour = "malformed"
 	// Truncate reports usage and exits without a terminal event.
 	Truncate Behaviour = "truncate"

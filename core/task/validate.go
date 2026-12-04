@@ -379,10 +379,8 @@ func validRunState(s contract.StageRunState) bool {
 
 func validStageKind(k contract.StageKind) bool {
 	switch k {
-	case contract.StageKindExecute, contract.StageKindDeliver:
+	case contract.StageKindExecute, contract.StageKindDeliver, contract.StageKindCheck:
 		return true
-	case contract.StageKindCheck:
-		return false
 	default:
 		return false
 	}
@@ -475,7 +473,8 @@ func validGateAllowedActor(a contract.ActorName) bool {
 
 func validContextSource(s contract.ContextSource) bool {
 	switch s {
-	case contract.ContextSourceAgentBlocked, contract.ContextSourceRetryLadder, contract.ContextSourceDeliver:
+	case contract.ContextSourceAgentBlocked, contract.ContextSourceRetryLadder, contract.ContextSourceDeliver,
+		contract.ContextSourceCheck:
 		return true
 	default:
 		return false

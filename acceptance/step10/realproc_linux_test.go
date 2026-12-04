@@ -58,7 +58,9 @@ func TestRealprocContainerLeaseAndIsolation(t *testing.T) {
 	if err != nil || caps != 0 || probe.NoNewPrivileges != "1" {
 		t.Errorf("unexpected effective capabilities or privilege policy: %q / %q", probe.CapEff, probe.NoNewPrivileges)
 	}
-	if len(probe.Visible) != 0 || !slices.Equal(probe.Interfaces, []string{"lo"}) || probe.HostNetwork {
+	// Podman's default rootless network adds an interface beside the container's own loopback, which is not the
+	// host's.
+	if len(probe.Visible) != 0 || !slices.Contains(probe.Interfaces, "lo") || len(probe.Interfaces) < 2 || probe.HostNetwork {
 		t.Errorf("host visibility %q, network interfaces %q, host loopback %v", probe.Visible, probe.Interfaces, probe.HostNetwork)
 	}
 	if !probe.WorkspaceRO || !probe.RootfsRO || !probe.Tmpfs || probe.Tmpdir != "/tmp" || probe.Gotmpdir != "/tmp" {
