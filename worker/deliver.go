@@ -23,6 +23,13 @@ type Deliverer interface {
 	Rejections() []contract.Key
 }
 
+// RepoChecker is a Deliverer that needs something of a repo it may write to, checked once at
+// faro serve startup, before the database opens, for every repo an active deliver stage can
+// lease (ADR 0030).
+type RepoChecker interface {
+	CheckRepo(repo contract.ConfigReposElem) error
+}
+
 // DeliverRequest is what a deliver job hands to the Deliverer its stage's
 // declaration names.
 type DeliverRequest struct {
