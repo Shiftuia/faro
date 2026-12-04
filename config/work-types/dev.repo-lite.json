@@ -18,7 +18,6 @@
       "kind": "execute",
       "capacity": "agent-build",
       "repo_lease": null,
-      "network": "open",
       "input_from": ["implement"],
       "agent": {
         "role": "dev",
@@ -38,7 +37,6 @@
       "kind": "check",
       "capacity": "check",
       "repo_lease": null,
-      "network": "open",
       "input_from": ["implement"],
       "agent": null,
       "deliver": null,

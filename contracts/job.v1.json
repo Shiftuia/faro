@@ -270,10 +270,6 @@
       },
       "description": "Tagged object: exactly the field named by type is non-null (semantic rule)."
     },
-    "network": {
-      "$ref": "common.v1.json#/$defs/stage_network",
-      "description": "The stage's declared network, copied by core into execute and check jobs; absent means none. The container runtime gives none no network but an agent's model proxy socket, and open Podman's ordinary rootless network as well."
-    },
     "dev": {
       "anyOf": [
         {

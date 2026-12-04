@@ -2386,11 +2386,6 @@ type Job struct {
 	// Kind corresponds to the JSON schema field "kind".
 	Kind StageKind `json:"kind"`
 
-	// The stage's declared network, copied by core into execute and check jobs;
-	// absent means none. The container runtime gives none no network but an agent's
-	// model proxy socket, and open Podman's ordinary rootless network as well.
-	Network *StageNetwork `json:"network,omitzero"`
-
 	// Paths corresponds to the JSON schema field "paths".
 	Paths JobPaths `json:"paths"`
 
@@ -2706,6 +2701,7 @@ type Permission string
 
 const PermissionRo Permission = "ro"
 const PermissionRw Permission = "rw"
+const PermissionWeb Permission = "web"
 
 type PriorityClass string
 
@@ -3064,11 +3060,6 @@ type StageKind string
 const StageKindCheck StageKind = "check"
 const StageKindDeliver StageKind = "deliver"
 const StageKindExecute StageKind = "execute"
-
-type StageNetwork string
-
-const StageNetworkNone StageNetwork = "none"
-const StageNetworkOpen StageNetwork = "open"
 
 type StageOutcome string
 
@@ -3432,7 +3423,8 @@ type TaskSpec struct {
 }
 
 type TaskSpecOptions struct {
-	// Add `web` to the execute stage if the declaration allows it.
+	// Asks for web: accepted only when an agent stage of the work type declares
+	// permission web, which grants it; refused option_not_allowed otherwise.
 	Web *bool `json:"web,omitzero"`
 }
 
@@ -3786,10 +3778,6 @@ type WorkTypeStage struct {
 
 	// Kind corresponds to the JSON schema field "kind".
 	Kind StageKind `json:"kind"`
-
-	// The network a run's container gets; omitted means none. Only an execute or
-	// check stage, which run in a container, may declare open.
-	Network *StageNetwork `json:"network,omitzero"`
 
 	// The repo whose lease a run of the stage holds, on any stage kind; null takes
 	// none.
