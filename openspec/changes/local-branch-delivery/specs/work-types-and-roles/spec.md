@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: The dev.repo-lite work type
-`dev.repo-lite` v5 SHALL ship `active`, naming no gap, for one repo: `implement` (role `dev`, `rw` on `rw-main`, input from itself, `faro/result.dev.v1`), then `check` (input from `implement`), both on image key `repo-toolchain` with network `open`, then `deliver` (target `local-branch`, leasing the primary repo, input from `check`), ending `checked` with the outcome `faro/<seq>-<tail>@<commit>`.
+`dev.repo-lite` v5 SHALL ship `active`, naming no gap, for one repo: `implement` (role `dev`, `rw` on `rw-main`, input from itself, `faro/result.dev.v1`), then `check` (input from `implement`), both on image key `repo-toolchain`, then `deliver` (target `local-branch`, leasing the primary repo, input from `check`), ending `checked` with the outcome `faro/<seq>-<tail>@<commit>`.
 
 #### Scenario: Development graph (declaration: TestDevRepoLiteShipsActive)
 - **WHEN** the shipped declarations load

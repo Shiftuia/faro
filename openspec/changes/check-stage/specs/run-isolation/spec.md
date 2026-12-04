@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: One container per check run
-A check run SHALL use one fresh rootless container under the agent run's naming, placement check, `Close` and sweep, Podman's default network, its toolchain image never pulled and Faro's own init as entrypoint, with no model socket, proxy or secret, its fresh checkout writable whole, `/tmp` and `/scratch` tmpfs, and run `argv` there by one `podman exec` given only `TMPDIR` and the contract's `env`, each literally.
+A check run SHALL use one fresh rootless container under the agent run's naming and placement check, removed by name, best effort, and swept at startup, Podman's default network, its toolchain image never pulled and Faro's own init as entrypoint, with no model socket, proxy or secret, its fresh checkout writable whole, `/tmp` and `/scratch` tmpfs, and run `argv` there by one `podman exec` given only `TMPDIR` and the contract's `env`, each literally.
 
 #### Scenario: Nothing to reach the model (step10: TestCheckContainerHoldsNoModelSocketOrSecret)
 - **WHEN** a check runs for a contract with an env list, its payload's own environment holding the model token and Faro's variables
