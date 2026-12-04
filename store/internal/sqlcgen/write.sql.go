@@ -742,6 +742,40 @@ func (q *Queries) RebindBrokerInstance(ctx context.Context, arg RebindBrokerInst
 	return result.RowsAffected()
 }
 
+const runsOfTasksClosedBefore = `-- name: RunsOfTasksClosedBefore :many
+SELECT stage_runs.id FROM stage_runs
+JOIN tasks ON tasks.id = stage_runs.task_id
+WHERE tasks.closed_at IS NOT NULL AND tasks.closed_at < CAST(?1 AS TEXT)
+ORDER BY stage_runs.created_seq
+`
+
+// Runs of a task that closed before the given time, for GC's out-ref sweep: a
+// task's own closed_at decides, never a run's own ended_at, since a task
+// closed after its last run's own retention window has already passed still
+// keeps the out ref until its task closes.
+func (q *Queries) RunsOfTasksClosedBefore(ctx context.Context, before string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, runsOfTasksClosedBefore, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setBrokerPending = `-- name: SetBrokerPending :execrows
 UPDATE stage_runs SET broker_pending = ?1 WHERE id = ?2
 `

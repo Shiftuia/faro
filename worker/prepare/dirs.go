@@ -9,10 +9,12 @@ import (
 	"strings"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/harvest"
 )
 
-// ownerFile names the run a workspace or temp directory belongs to.
-const ownerFile = ".faro-owner"
+// ownerFile names the run a workspace or temp directory belongs to: harvest.OwnerFile, so the
+// harvest and Prepare agree on the one file enumeration and staging both leave out.
+const ownerFile = harvest.OwnerFile
 
 // IsDir reports a directory that is really at path: neither a missing path, nor a
 // link to a directory, nor one reached through a link.

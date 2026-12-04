@@ -7,8 +7,9 @@ agents_bytes = 6200
 agents_lines = 100
 readme_lines = 30
 # E3 adds item 6's writable-workspace line (written, code next, the host capture it needs). Its review
-# round 2 adds the eight fixed findings and three new non-blocking known defects.
-status_bytes = 22200
+# round 2 adds the eight fixed findings and three new non-blocking known defects. E4's review round 2 adds its
+# defects (six blocking, which leave once fixed, and three low) and X-60's Not verified row.
+status_bytes = 23900
 status_lines = 150
 decisions_bytes = 5000
 # C3 (result-schemas-from-declarations) adds the result-schema and agent-text requirements, no duplicate text,
@@ -25,7 +26,14 @@ decisions_bytes = 5000
 # settings, writable turns and the stage output a checkout starts from, each with its scenario; FR-11 is re-added
 # under a new heading because OpenSpec cannot drop one of its scenarios in place. Its review round adds the writable
 # stage at startup, the stored output, released declaration versions, protected path matching and the writable prompt.
-specs_total_bytes = 134500
+# E4 (harvest-to-out-ref) adds the harvest (one commit, its checks before any write, the loud scanner), out refs
+# with their run and GC, the free-space floor and the harvest settings, each with its scenario; X-58 closes. Its
+# review round adds what the harvest starts from (the checkout commit, the container's confirmed end, the owner
+# marker), the paths a link or file hides, the scanner's consistent report, an unreadable clone at GC and the
+# checked settings, each with its scenario. Its fix pass adds a blocked result its route refuses, Close's own
+# answers, a key in any refused path, an exact scanner verdict, the job's decision keys and the writer's end
+# deciding an out ref's removal.
+specs_total_bytes = 144800
 requirement_chars = 500
 
 [[budgets.paths]]

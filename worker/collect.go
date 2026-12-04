@@ -235,6 +235,12 @@ func (h *handling) reportEnd(
 		// A rejected report leaves the run to be looked at again.
 		return false, err
 	}
+	// The writer's own committed state, reread here, decides this: it can downgrade what the
+	// worker reported (an invalid result ending invalid_output, for one), and only the state that
+	// actually landed may ever cost the run its out ref.
+	if now.record.State == contract.StageRunStateFailed || now.record.State == contract.StageRunStateStopped {
+		h.w.deleteOutRefs(ctx, job)
+	}
 	return true, h.w.writeManifest(ctx, job)
 }
 

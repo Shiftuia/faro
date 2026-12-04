@@ -33,6 +33,16 @@ WHERE state IN ('succeeded', 'failed', 'stopped') -- enum: common.v1.json#/$defs
   AND ended_at IS NOT NULL AND ended_at < CAST(sqlc.arg(before) AS TEXT)
 ORDER BY created_seq;
 
+-- name: RunsOfTasksClosedBefore :many
+-- Runs of a task that closed before the given time, for GC's out-ref sweep: a
+-- task's own closed_at decides, never a run's own ended_at, since a task
+-- closed after its last run's own retention window has already passed still
+-- keeps the out ref until its task closes.
+SELECT stage_runs.id FROM stage_runs
+JOIN tasks ON tasks.id = stage_runs.task_id
+WHERE tasks.closed_at IS NOT NULL AND tasks.closed_at < CAST(sqlc.arg(before) AS TEXT)
+ORDER BY stage_runs.created_seq;
+
 -- name: StageRunInvocationNumbers :many
 -- The invocations GC itself recorded for one run: each n names its own raw
 -- CLI log pair, inv-<n>.std{out,err}, the only source GC trusts for what a

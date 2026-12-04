@@ -16,6 +16,8 @@ import (
 
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/gitx"
+	"github.com/Shiftuia/faro/harvest"
 	"github.com/Shiftuia/faro/worker/prepare"
 )
 
@@ -301,6 +303,12 @@ type Dependencies struct {
 	// Runners is the payload's one registry of Runner adapters by route cli
 	// (ADR 0030): a cli absent here refuses the job before any process starts.
 	Runners map[contract.CLI]Runner
+	// SecretScanner scans an rw-main run's harvest before anything is written to its clone; nil
+	// makes every rw-main run's harvest fail loudly.
+	SecretScanner harvest.SecretScanner
+	// CloneLocks serializes this worker's own fetches, checkouts and pin removals against
+	// maintenance's GC, one clone at a time: cmd/faro composes the same registry into both.
+	CloneLocks *gitx.CloneLocks
 }
 
 // Worker executes job commands on this host.
@@ -309,13 +317,16 @@ type Worker struct {
 
 	mu     sync.Mutex
 	fences map[contract.UUID]*fence
-	// fetching holds, per clone, the turn of its fetches.
-	fetching map[contract.AbsPath]turn
 }
 
-// New returns a worker over its ports.
+// New returns a worker over its ports. A nil deps.CloneLocks, a caller that shares no registry
+// with maintenance, gets one of its own: a worker alone still serializes its own fetches,
+// checkouts and pin removals.
 func New(deps Dependencies) *Worker {
-	return &Worker{deps: deps, fences: map[contract.UUID]*fence{}, fetching: map[contract.AbsPath]turn{}}
+	if deps.CloneLocks == nil {
+		deps.CloneLocks = gitx.NewCloneLocks()
+	}
+	return &Worker{deps: deps, fences: map[contract.UUID]*fence{}}
 }
 
 // Handle carries one claimed attempt of a start_job or stop_job until its run is
@@ -448,13 +459,11 @@ func (t turn) lock(ctx context.Context) (unlock func(), err error) {
 	}
 }
 
-func (w *Worker) fetchTurn(clone contract.AbsPath) turn {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.fetching[clone] == nil {
-		w.fetching[clone] = newTurn()
-	}
-	return w.fetching[clone]
+// fetchLock takes clone's own turn in the registry fetches, checkouts, pin removals and
+// maintenance's GC all share, so a prune never runs while one of them is still writing the same
+// clone, and the reverse.
+func (w *Worker) fetchLock(ctx context.Context, clone contract.AbsPath) (unlock func(), err error) {
+	return w.deps.CloneLocks.Lock(ctx, string(clone))
 }
 
 // fence is the spawn mutex of one run: it orders the check and submission of the

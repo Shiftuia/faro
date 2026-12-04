@@ -280,7 +280,9 @@
         "protected",
         "read_only",
         "scratch_mib",
-        "check_argv"
+        "check_argv",
+        "harvest",
+        "base"
       ],
       "properties": {
         "images": {
@@ -345,9 +347,60 @@
           },
           "maxItems": 64,
           "description": "Empty in the start job. Published: the contract's [dev.check] argv, which the prompt names."
+        },
+        "harvest": {
+          "$ref": "#/$defs/harvest_spec"
+        },
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/git_sha"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null in the start job. Published: the commit Prepare checked out, before any container starts; the harvest's base and its output's, never read from the checkout's own .git, which the agent can rewrite."
         }
       },
-      "description": "Core fills images; Prepare reads the rest from the repo contract at the main branch's pin and publishes it in job.json."
+      "description": "Core fills images and harvest; Prepare reads the rest from the repo contract at the main branch's pin, adds the checkout commit as base, and publishes it in job.json."
+    },
+    "harvest_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_changed_files",
+        "max_changed_bytes",
+        "max_file_bytes",
+        "min_free_mib",
+        "author"
+      ],
+      "properties": {
+        "max_changed_files": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000
+        },
+        "max_changed_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 67108864
+        },
+        "max_file_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16777216
+        },
+        "min_free_mib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16777216
+        },
+        "author": {
+          "$ref": "common.v1.json#/$defs/git_identity"
+        }
+      },
+      "description": "Config [harvest] limits and min_free_mib with their defaults applied, and [git] author, copied by core: the worker reads no config."
     },
     "stage_result": {
       "type": "object",
@@ -463,6 +516,15 @@
               "minLength": 2,
               "maxLength": 262144,
               "description": "The agent-facing copy derived from schema when it was loaded (envelope inlined, schema-only keywords stripped); the runner hands it to the CLI's native schema flag."
+            },
+            "decision_keys": {
+              "type": "array",
+              "items": {
+                "$ref": "common.v1.json#/$defs/stage_outcome"
+              },
+              "uniqueItems": true,
+              "maxItems": 64,
+              "description": "The stage's routing keys whose edge opens a decision gate, from its pinned declaration: the worker requires the envelope's question on exactly these, as core does, before a result is held or harvested. Absent for jobs built before it; the worker then leaves the edge check to core."
             }
           },
           "description": "The stage's result schema, named by its declaration's agent.result_schema."

@@ -16,7 +16,7 @@ import (
 
 const devSchemaFile = "schemas/result.dev.v1.json"
 
-var devGaps = []contract.Key{"harvest", "check-stage", "local-branch-delivery"}
+var devGaps = []contract.Key{"check-stage", "local-branch-delivery"}
 
 // devRepoLite is the shipped dev.repo-lite declaration as a generic JSON document, a fresh copy on every call.
 func devRepoLite(t testing.TB) map[string]any {
@@ -97,7 +97,7 @@ func wantEdge(t testing.TB, d worktype.Declaration, from contract.Key, on contra
 	}
 }
 
-// The shipped dev.repo-lite loads beside research as a preview naming its three gaps, with item 6's graph: an
+// The shipped dev.repo-lite loads beside research as a preview naming its two gaps, with item 6's graph: an
 // agent writing a fresh checkout of the task's one repo, a check of its output, and a local branch for the human
 // merge, all on the repo's toolchain image. Research stays active with no gap.
 func TestDevRepoLiteShipsAsPreview(t *testing.T) {
@@ -108,7 +108,7 @@ func TestDevRepoLiteShipsAsPreview(t *testing.T) {
 	equal(t, "research gaps", len(research.Decl.Gaps), 0)
 
 	dev := named(t, decls, "dev.repo-lite")
-	equal(t, "version", dev.Ref.Version, 2)
+	equal(t, "version", dev.Ref.Version, 3)
 	equal(t, "status", dev.Decl.Status, contract.WorkTypeStatusPreview)
 	if !slices.Equal(dev.Decl.Gaps, devGaps) {
 		t.Fatalf("gaps %v, want %v", dev.Decl.Gaps, devGaps)
@@ -172,7 +172,7 @@ func TestDeclarationStatusRules(t *testing.T) {
 		edit     func(d map[string]any)
 		mentions []string
 	}{
-		{name: "preview turned active with its gaps", base: devRepoLite, mentions: []string{"dev.repo-lite", "harvest"},
+		{name: "preview turned active with its gaps", base: devRepoLite, mentions: []string{"dev.repo-lite", "check-stage"},
 			edit: func(d map[string]any) { d["status"] = "active" }},
 		{name: "preview turned active without its gaps", base: devRepoLite, mentions: []string{"check", "not yet"},
 			edit: func(d map[string]any) { d["status"] = "active"; delete(d, "gaps") }},

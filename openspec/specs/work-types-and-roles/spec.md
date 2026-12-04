@@ -165,7 +165,7 @@ A declaration SHALL be `active` (the default) naming no gap, or `preview` naming
 - **THEN** config loads; the last fails naming the stage
 
 ### Requirement: The dev.repo-lite preview
-`dev.repo-lite` v2 SHALL ship as a preview (gaps `harvest`, `check-stage`, `local-branch-delivery`) for one repo: `implement` (role `dev`, `rw` on `rw-main`, input from itself, `faro/result.dev.v1`), then `check` (input from `implement`), both on image key `repo-toolchain`, then `deliver` (target `local-branch`, leasing the primary repo, input from `check`), ending `checked`.
+`dev.repo-lite` v3 SHALL ship as a preview (gaps `check-stage`, `local-branch-delivery`) for one repo: `implement` (role `dev`, `rw` on `rw-main`, input from itself, `faro/result.dev.v1`), then `check` (input from `implement`), both on image key `repo-toolchain`, then `deliver` (target `local-branch`, leasing the primary repo, input from `check`), ending `checked`.
 
 #### Scenario: Development graph (declaration: TestDevRepoLiteShipsAsPreview)
 - **WHEN** the shipped declarations load
@@ -212,3 +212,10 @@ An `rw-main` run SHALL take its toolchain, protected paths, `/scratch` size and 
 #### Scenario: Missing dev or toolchain (step10: TestRwRunWithoutDevOrToolchainStartsNoContainer)
 - **WHEN** the main branch's contract lacks `[dev]`; names a toolchain key config lacks
 - **THEN** `failed(protocol_error)`, the warning naming the repo and `[dev]`; `failed(toolchain_missing)` and a failure gate; neither creates a container
+
+### Requirement: Harvest settings for writable stages
+Config load SHALL refuse an active declaration with an `rw` stage, naming the stage and the missing key, unless config has `[harvest]` with an absolute, clean `gitleaks` path and `[git] author` holding no `<`, `>`, NUL or line break, and SHALL default each harvest limit and `min_free_mib` absent or 0; core SHALL copy those values and the author into every `rw-main` start job, never inventing one.
+
+#### Scenario: Settings required (step5: TestConfigRefusesAnRwStageWithoutHarvestSettings; daemon: TestServeStartsAnActiveRwMainType)
+- **WHEN** an active `rw` stage meets a config without `[harvest]`; without `[git] author`; with a `gitleaks` name found on PATH; with an author whose name holds `<` or whose email a line break; with both, the limits left out or 0
+- **THEN** each of the first two fails naming the stage and `harvest` or `author`, the next ones naming `gitleaks` or `author`; the last loads with limits 400 paths, 8 MiB, 2 MiB and a 2048 MiB floor, and `faro serve` starts green

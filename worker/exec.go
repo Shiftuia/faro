@@ -69,7 +69,17 @@ func (w *Worker) Exec(ctx context.Context, runDir string) (err error) {
 		return err
 	}
 	runner, closeContainer := w.turnRunner(job)
+	var pending *pendingHarvest
 	if closeContainer != nil {
+		// Registered before the close below, so it runs after it (LIFO): an rw-main
+		// job's done or blocked result is harvested only once the container's end is
+		// confirmed, never before (run-isolation: "checks that run before anything is
+		// written to the shared clone").
+		defer func() {
+			if pending != nil && err == nil {
+				err = w.finishHarvest(ctx, job, pending)
+			}
+		}()
 		defer func() {
 			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), containerCloseTimeout)
 			defer cancel()
@@ -82,7 +92,15 @@ func (w *Worker) Exec(ctx context.Context, runDir string) (err error) {
 			}
 		}()
 	}
-	return w.turns(ctx, runner, invocation, contract.Invocation{N: 1, Kind: kind})
+	pending, err = w.turns(ctx, runner, invocation, contract.Invocation{N: 1, Kind: kind})
+	return err
+}
+
+// pendingHarvest is an rw-main job's done or blocked result, held by turns until its container
+// has closed: Exec harvests and writes it only then, never before.
+type pendingHarvest struct {
+	result *contract.EventPayloadStageRunEndedResult
+	out    exitRecord
 }
 
 // containerCloseTimeout bounds how long ending a run's container may take once
@@ -220,15 +238,18 @@ func (w *Worker) turnRunner(job contract.Job) (turnRunnerPort, func(context.Cont
 	return w.deps.AgentRuntime, func(ctx context.Context) error { return w.deps.AgentRuntime.Close(ctx, job) }
 }
 
-// turns runs the CLI processes of an entered payload, record naming the first, and
-// writes what they left: their raw streams, the result if one fits the stage's
-// contract, and the exit record.
+// turns runs the CLI processes of an entered payload, record naming the first, and writes what
+// they left: their raw streams, the result if one fits the stage's contract, and the exit record.
+// For an rw-main job (job.Dev != nil) whose last turn settles a result that fits the stage, it
+// writes nothing of that turn and returns it as a *pendingHarvest instead: Exec harvests and
+// writes it once the container has closed. Every other outcome, rw-main or not, is written here
+// as it always was, and this returns (nil, err).
 func (w *Worker) turns(
 	ctx context.Context,
 	runner turnRunnerPort,
 	invocation Invocation,
 	record contract.Invocation,
-) error {
+) (*pendingHarvest, error) {
 	job := invocation.Job
 	runDir := string(job.Paths.RunDir)
 	out := exitRecord{Invocations: []contract.Invocation{}}
@@ -237,7 +258,7 @@ func (w *Worker) turns(
 	for {
 		files, err := openStreams(runDir, record.N)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		invocation.Stdout, invocation.Stderr = files.stdout, files.stderr
 		record.StartedAt = w.timestamp()
@@ -246,7 +267,7 @@ func (w *Worker) turns(
 			// A stream that could not be kept leaves no evidence to conclude from,
 			// whatever the runner made of it.
 			if kept := files.close(); kept != nil {
-				return errors.Join(kept, err)
+				return nil, errors.Join(kept, err)
 			}
 			if ctx.Err() != nil {
 				// The invocation ended because its own context did, never because
@@ -257,19 +278,19 @@ func (w *Worker) turns(
 				// caller rather than be dropped alongside the cancellation.
 				out.Interrupted = true
 				if writeErr := writeJSON(filepath.Join(runDir, exitFile), out); writeErr != nil {
-					return writeErr
+					return nil, writeErr
 				}
 				if errors.Is(err, ctx.Err()) {
-					return nil
+					return nil, nil
 				}
-				return err
+				return nil, err
 			}
 			class := contract.FailureClassSpawnError
 			if errors.Is(err, ErrRefused) {
 				class = contract.FailureClassProtocolError
 			}
 			out.Failure, out.Interrupted = failure(class, "process", nil), false
-			return errors.Join(err, writeJSON(filepath.Join(runDir, exitFile), out))
+			return nil, errors.Join(err, writeJSON(filepath.Join(runDir, exitFile), out))
 		}
 		ended, code := w.timestamp(), contract.Int64(got.ExitCode)
 		record.EndedAt, record.ExitCode = &ended, &code
@@ -282,7 +303,7 @@ func (w *Worker) turns(
 		}
 		// The raw bytes are on disk before anything is made of them.
 		if record.Stdout, record.Stderr, err = files.finish(got.Stdout, got.Stderr); err != nil {
-			return err
+			return nil, err
 		}
 		out.add(record, got)
 		// A container's own read-only mount is the enforcement; this is the
@@ -290,17 +311,17 @@ func (w *Worker) turns(
 		// result, schema-valid or not, is let stand. A job this worker never
 		// snapshotted at Prepare has nothing to check.
 		if clean, err := prepare.CheckoutClean(job, isolatedReadOnly(w.deps.AgentRuntime, job)); err != nil {
-			return err
+			return nil, err
 		} else if !clean {
 			out.Failure, out.Interrupted = failure(contract.FailureClassPermissionViolation, "checkout", nil), false
-			return writeJSON(filepath.Join(runDir, exitFile), out)
+			return nil, writeJSON(filepath.Join(runDir, exitFile), out)
 		}
 		if ctx.Err() != nil && got.Result == nil && got.Failure == nil {
 			// The payload is being stopped and the process came to nothing: its usage
 			// is kept, and the run ends as one whose payload vanished would. The
 			// cancellation itself is never the payload's own failure to report.
 			out.Interrupted = true
-			return writeJSON(filepath.Join(runDir, exitFile), out)
+			return nil, writeJSON(filepath.Join(runDir, exitFile), out)
 		}
 		result, cause := settle(job, got)
 		if broken := w.rejections(job, got); len(broken) > 0 {
@@ -308,7 +329,7 @@ func (w *Worker) turns(
 			closed, err := exists(filepath.Join(runDir, closedFile))
 			switch {
 			case err != nil:
-				return err
+				return nil, err
 			case record.Kind == contract.InvocationKindRepair || record.SessionID == nil:
 				result, cause = nil, invalidOutput(job.Spec.Agent.Result.ID, got.ExitCode, broken)
 			case got.Watchdog != "":
@@ -324,7 +345,7 @@ func (w *Worker) turns(
 			default:
 				out.Interrupted = true
 				if err := writeJSON(filepath.Join(runDir, exitFile), out); err != nil {
-					return err
+					return nil, err
 				}
 				session, total := *record.SessionID, record.ReportedTotalCostUSD
 				if record.SessionFallback != nil {
@@ -337,19 +358,24 @@ func (w *Worker) turns(
 					invocation.Job.Spec.Agent = &agent
 				}
 				if invocation, err = repairOf(invocation, session, total, broken, left); err != nil {
-					return err
+					return nil, err
 				}
 				record = contract.Invocation{N: record.N + 1, Kind: contract.InvocationKindRepair}
 				continue
 			}
 		}
+		out.Failure, out.Interrupted = cause, false
+		if result != nil && job.Dev != nil {
+			// Held until the container closes (run-isolation): Exec harvests and
+			// writes result.json and exit.json only then.
+			return &pendingHarvest{result: result, out: out}, nil
+		}
 		if result != nil {
 			if err := writeJSON(filepath.Join(runDir, resultFile), result); err != nil {
-				return err
+				return nil, err
 			}
 		}
-		out.Failure, out.Interrupted = cause, false
-		return writeJSON(filepath.Join(runDir, exitFile), out)
+		return nil, writeJSON(filepath.Join(runDir, exitFile), out)
 	}
 }
 
@@ -509,6 +535,11 @@ func schemaViolations(
 		if broken := sch.Validate(body, policy != nil && *policy); len(broken) > 0 {
 			return broken
 		}
+		if agent.Result.DecisionKeys != nil {
+			if broken := decisionQuestionViolations(result, agent.Result.DecisionKeys); len(broken) > 0 {
+				return broken
+			}
+		}
 	} else {
 		if result.Schema != contract.OutputContractFaroDeliveryV2 {
 			return broken("", "$schema")
@@ -529,6 +560,20 @@ func schemaViolations(
 		return broken("/status", "const")
 	}
 	return nil
+}
+
+// decisionQuestionViolations requires the envelope question present exactly when result's own
+// routing key is one of decisionKeys and absent (null or missing) on every other, the worker's
+// own copy of core's validEnvelopeQuestion rule, checked from the job's pinned keys since the
+// worker has no graph of its own to ask.
+func decisionQuestionViolations(
+	result contract.EventPayloadStageRunEndedResult, decisionKeys []contract.StageOutcome,
+) []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem {
+	wantsQuestion := slices.Contains(decisionKeys, result.RoutingKey)
+	if wantsQuestion == (result.Body["question"] != nil) {
+		return nil
+	}
+	return []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{{Path: "/question", Keyword: "required"}}
 }
 
 // schemaFileName is the file name a result schema's id names (work_types_dir/schemas/<file>),

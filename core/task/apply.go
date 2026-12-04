@@ -804,11 +804,16 @@ func buildExecuteJob(
 		if wsKind != contract.WorkspaceKindRwMain {
 			return nil, "", contract.JobSpec{}, nil, errors.New("task: image repo-toolchain outside workspace rw-main")
 		}
+		harvest, err := buildDevHarvest(env.Config)
+		if err != nil {
+			return nil, "", contract.JobSpec{}, nil, err
+		}
 		dev = &contract.DevSpec{
 			Images:    buildDevImages(env.Config.Images),
 			CheckArgv: []string{},
 			Protected: []contract.RelPath{},
 			ReadOnly:  []contract.RelPath{},
+			Harvest:   harvest,
 		}
 	} else {
 		imgRow, ok := env.Config.Images[string(stageDef.Agent.Image)]
@@ -834,6 +839,7 @@ func buildExecuteJob(
 			Session:   buildAgentSession(s, run, ids),
 			Result: contract.AgentSpecResult{
 				ID: result.ID, SHA256: result.SHA256, Schema: result.Schema, Wire: result.Wire,
+				DecisionKeys: decisionKeysOf(env, stageDef.ID, result.RoutingKeys),
 			},
 			OutputMode:        contract.OutputModeNative,
 			Permissions:       slices.Clone(stageDef.Agent.Permissions),
@@ -855,6 +861,21 @@ func buildExecuteJob(
 		},
 	}
 	return repos, wsKind, spec, dev, nil
+}
+
+// decisionKeysOf is stage's own routing keys, among keys, whose edge opens a decision gate: the
+// worker checks the envelope's question against exactly these (job.v1 agent_spec.result's own
+// doc), since it has no graph of its own to ask.
+func decisionKeysOf(env Env, stage contract.Key, keys []contract.StageOutcome) []contract.StageOutcome {
+	// Never nil: a stage with no decision edge still gets the empty array, distinct from the
+	// field's own absence on a job built before it existed.
+	out := []contract.StageOutcome{}
+	for _, key := range keys {
+		if to, ok := env.Graph.Next(stage, key); ok && to.Gate != nil && *to.Gate == contract.GateKindDecision {
+			out = append(out, key)
+		}
+	}
+	return out
 }
 
 // buildDeliverJob builds the repos, workspace kind and deliver spec for a deliver stage run.
@@ -1080,6 +1101,24 @@ func buildDevImages(images contract.ConfigImages) contract.DevSpecImages {
 		out[key] = row.Ref
 	}
 	return out
+}
+
+// buildDevHarvest copies config's [harvest] limits, free-space floor and [git].author into the
+// start job: config.Load already refuses an active rw stage's config without either and applies
+// [harvest]'s defaults, so core never defaults or invents a value of its own.
+func buildDevHarvest(cfg contract.Config) (contract.HarvestSpec, error) {
+	if cfg.Harvest == nil {
+		return contract.HarvestSpec{}, errors.New("task: config carries no [harvest] for an active rw stage")
+	}
+	if cfg.Git == nil || cfg.Git.Author == nil {
+		return contract.HarvestSpec{}, errors.New("task: config carries no [git].author for an active rw stage")
+	}
+	h := cfg.Harvest
+	return contract.HarvestSpec{
+		Author:          *cfg.Git.Author,
+		MaxChangedFiles: h.MaxChangedFiles, MaxChangedBytes: h.MaxChangedBytes,
+		MaxFileBytes: h.MaxFileBytes, MinFreeMiB: h.MinFreeMiB,
+	}, nil
 }
 
 func buildAgentInputs(s State, rIdx int, inputFrom []contract.Key) contract.AgentSpecInputs {

@@ -402,6 +402,80 @@ func validateStageCapacityAndImage(cfg contract.Config, d worktype.Declaration, 
 	return nil
 }
 
+// The defaults of [harvest]'s own limits and free-space floor, applied to a zero or absent field
+// (run-isolation: "Config's [harvest] table").
+const (
+	defaultMaxChangedFiles = 400
+	defaultMaxChangedBytes = 8388608
+	defaultMaxFileBytes    = 2097152
+	defaultMinFreeMiB      = 2048
+)
+
+// validateAndDefaultHarvest requires [harvest] and [git].author for every active declaration
+// with a stage holding permission rw, naming the stage and what is missing, and fills cfg.Harvest's
+// zero or absent fields with their defaults.
+func validateAndDefaultHarvest(cfg contract.Config, decls []worktype.Declaration) (contract.Config, error) {
+	if err := requireHarvestSettings(cfg, decls); err != nil {
+		return cfg, err
+	}
+	if cfg.Harvest != nil {
+		h := *cfg.Harvest
+		if h.MaxChangedFiles == 0 {
+			h.MaxChangedFiles = defaultMaxChangedFiles
+		}
+		if h.MaxChangedBytes == 0 {
+			h.MaxChangedBytes = defaultMaxChangedBytes
+		}
+		if h.MaxFileBytes == 0 {
+			h.MaxFileBytes = defaultMaxFileBytes
+		}
+		if h.MinFreeMiB == 0 {
+			h.MinFreeMiB = defaultMinFreeMiB
+		}
+		cfg.Harvest = &h
+	}
+	return cfg, nil
+}
+
+// requireHarvestSettings refuses config without [harvest] or [git].author for an active
+// declaration's stage holding permission rw, naming the stage and whichever is missing or
+// invalid: harvest.gitleaks must be an abs_path and git.author a git_identity, checked here, at
+// config load, as common.v1's git_identity describes.
+func requireHarvestSettings(cfg contract.Config, decls []worktype.Declaration) error {
+	for _, d := range decls {
+		if d.Decl.Status == contract.WorkTypeStatusPreview {
+			continue
+		}
+		for _, s := range d.Decl.Stages {
+			if s.Agent == nil || !slices.Contains(s.Agent.Permissions, contract.PermissionRw) {
+				continue
+			}
+			if cfg.Harvest == nil {
+				return fmt.Errorf("config: work type %q stage %q needs harvest, which config does not configure", d.Ref.Name, s.ID)
+			}
+			if !validAbsPath(cfg.Harvest.Gitleaks) {
+				return fmt.Errorf("config: work type %q stage %q names a harvest.gitleaks that is not an absolute, clean path: %q",
+					d.Ref.Name, s.ID, cfg.Harvest.Gitleaks)
+			}
+			if cfg.Git == nil || cfg.Git.Author == nil {
+				return fmt.Errorf("config: work type %q stage %q needs author, which config does not configure", d.Ref.Name, s.ID)
+			}
+			if !validGitIdentity(*cfg.Git.Author) {
+				return fmt.Errorf("config: work type %q stage %q names a git.author holding <, >, NUL or a line break", d.Ref.Name, s.ID)
+			}
+		}
+	}
+	return nil
+}
+
+// validGitIdentity requires neither member of id to hold '<', '>', NUL or a line break
+// (common.v1's git_identity: either would let a forged trailer or header escape the commit
+// metadata it is placed in).
+func validGitIdentity(id contract.GitIdentity) bool {
+	const delimiters = "<>\r\n\x00"
+	return !strings.ContainsAny(id.Name, delimiters) && !strings.ContainsAny(id.Email, delimiters)
+}
+
 // validImageDigestRef enforces config.v1 image_row.ref: <name>@sha256:<64 lowercase hex>.
 func validImageDigestRef(ref string) bool {
 	name, digest, ok := strings.Cut(ref, "@sha256:")

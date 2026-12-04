@@ -458,6 +458,16 @@ func (q *Queries) StageRunInvocationNumbers(ctx context.Context, stageRunID stri
 	return q.gen.StageRunInvocationNumbers(ctx, stageRunID)
 }
 
+// RunsOfTasksClosedBefore returns the runs of a task that closed before the given time, for GC's
+// out-ref sweep.
+func (q *Queries) RunsOfTasksClosedBefore(ctx context.Context, before string) ([]string, error) {
+	ts, err := CanonicalTS(before)
+	if err != nil {
+		return nil, err
+	}
+	return q.gen.RunsOfTasksClosedBefore(ctx, ts)
+}
+
 // NotificationGate returns the gate and task facts a gate_opened notification renders.
 func (q *Queries) NotificationGate(ctx context.Context, eventID string) (sqlcgen.NotificationGateRow, error) {
 	return q.gen.NotificationGate(ctx, eventID)

@@ -94,6 +94,10 @@ func TestServeStartsAnActiveRwMainType(t *testing.T) {
 	role["permission_ceiling"] = []any{"ro", "rw"}
 	role["work_types"] = append(role["work_types"].([]any), "dev.rw-probe")
 	f.cfg["capacity"].(document)[implement["capacity"].(string)] = document{"cpu_tokens": int64(1), "mem_mib": int64(4096)}
+	// E4: an active rw stage records its tree through gitleaks under Faro's own identity.
+	f.cfg["git"] = document{"credential_helper": "/usr/bin/false",
+		"author": document{"name": "Faro Harvest", "email": "faro@example.invalid"}}
+	f.cfg["harvest"] = document{"gitleaks": gitleaksPath(t)}
 	f.writeConfig(t)
 
 	p := start(t, faroBinary, f)

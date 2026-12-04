@@ -116,6 +116,50 @@
           "minLength": 1,
           "maxLength": 4096,
           "description": "Trusted command starting with an absolute executable path, supplied to remote clone and fetch only. Credentials stay in the helper."
+        },
+        "author": {
+          "$ref": "common.v1.json#/$defs/git_identity",
+          "description": "Author and committer of every commit Faro builds from an rw-main run's tree; an active declaration with an rw stage needs it."
+        }
+      }
+    },
+    "harvest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gitleaks"],
+      "description": "How an rw-main run's tree becomes a commit. An active declaration with an rw stage needs this table. Core copies the limits and min_free_mib, with their defaults, into each rw-main start job.",
+      "properties": {
+        "gitleaks": {
+          "$ref": "common.v1.json#/$defs/abs_path",
+          "description": "The gitleaks executable that scans every changed file, link target, path and the commit message before anything is written to the clone; passed to the payload in its unit environment."
+        },
+        "max_changed_files": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2000,
+          "default": 400,
+          "description": "Most paths a harvest records; 0 or absent is the default."
+        },
+        "max_changed_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 67108864,
+          "default": 8388608,
+          "description": "Most bytes of changed files and link targets together; 0 or absent is the default."
+        },
+        "max_file_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16777216,
+          "default": 2097152,
+          "description": "Largest changed file or link target; 0 or absent is the default."
+        },
+        "min_free_mib": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16777216,
+          "default": 2048,
+          "description": "Free space workspace_root must have before an rw-main Prepare clones; less ends the run spawn_error. 0 or absent is the default."
         }
       }
     },

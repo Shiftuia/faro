@@ -738,7 +738,7 @@ func applyRetryLadder(
 		return retry(nil, nil), nil
 	case contract.FailureClassAuth, contract.FailureClassBudgetExhausted, contract.FailureClassInvalidOutput,
 		contract.FailureClassProtocolError, contract.FailureClassPermissionViolation, contract.FailureClassUnreconciled,
-		contract.FailureClassToolchainMissing:
+		contract.FailureClassToolchainMissing, contract.FailureClassHarvestRefused, contract.FailureClassSecretInOutput:
 		return gateOut()
 	default:
 		return Output{}, errors.New("task: unknown failure class " + string(class))
@@ -828,7 +828,8 @@ func isSessionLoss(c contract.FailureClass) bool {
 		return true
 	case contract.FailureClassLimit, contract.FailureClassAuth, contract.FailureClassTransient,
 		contract.FailureClassBudgetExhausted, contract.FailureClassInvalidOutput, contract.FailureClassProtocolError,
-		contract.FailureClassPermissionViolation, contract.FailureClassUnreconciled, contract.FailureClassToolchainMissing:
+		contract.FailureClassPermissionViolation, contract.FailureClassUnreconciled, contract.FailureClassToolchainMissing,
+		contract.FailureClassHarvestRefused, contract.FailureClassSecretInOutput:
 		return false
 	default:
 		return false

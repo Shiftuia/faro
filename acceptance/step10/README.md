@@ -19,6 +19,12 @@ Run `go test -count=1 -v ./acceptance/step10` on Linux. The ordinary suite uses 
 
 Its review round assumes `worker.Runner` gains `ProtectedPaths() []contract.RelPath`, the CLI's own entries the job lists after Faro's floor. The worker's `worker_prepare_failed` warning names the repo and the `[dev]` condition. `rw_store_test.go` submits the worker's reports itself, an output included, to show the output kept in the database.
 
+`rw_harvest_test.go` (E4, `harvest-to-out-ref`) runs the payload's harvest: before the payload, the test writes the agent's work into the checkout (by default `notes/change.txt`, so a `done` result has a change). It assumes `worker.Dependencies.SecretScanner` (the gitleaks adapter's `New` over the host's gitleaks, found as in `acceptance/harvest`), config `[harvest]` and `[git] author` copied into `job.Dev.Harvest`, and the run's out ref `refs/faro/out/<32 hex>` in the repo's clone. A restart is a second `worker.New` over the same dependencies with the clone listed, calling `Startup` while the run is live.
+
+Its review round adds: the agent commits in, or moves the `HEAD` of, the workspace's `.git` (the base stays the checkout commit); a done run that changes nothing but Prepare's `.faro-owner` fails `harvest_refused`; the fake Podman's `unconfirmed-close` file makes every `inspect`, `exists`, `rm`, `stop` and `kill` after the first turn fail as a timeout would (`devRun.execMayFail` keeps the payload's error). The fixture's `[harvest]` carries the limits config load would default, as core copies them without defaulting again.
+
+Its fix pass adds: `close_test.go` calls `Runtime.Close` on a container the fake reports present with this run's labels, none, no `faro.instance` or another run's, and with the fake's `inspect-absent` file (inspect exits 1 while `container exists` finds it). `devRun.result` replaces members of the agent's result body (a `blocked` result with a null question); `devRun.state` stands between the worker and the writer (`disagreeingState` turns a succeeded end's status from `done` to `blocked`, so the writer records `failed(invalid_output)`). The unconfirmed-close test lifts the fault once the payload has returned, so collection can end the run.
+
 The ordinary suite calls the Podman adapter directly. `TestStep10PodmanFixture` checks that the fake executable starts and reports facts without using host Podman. Earlier tests that exercise the web alias or the v1 hash load a frozen declaration.
 
 The [Step 10 round 2 brief](../../docs/status.md#next) lists the added regressions.

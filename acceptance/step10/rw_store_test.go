@@ -59,7 +59,7 @@ func TestRwOutputSurvivesTheStoreAndSeedsTheResume(t *testing.T) {
 	repo := contract.ConfigReposElem{ID: "fixture", MainBranch: "main", Remote: filepath.Join(root, "origin"),
 		Path: contract.AbsPath(filepath.Join(root, "clone"))}
 	cfg := example[contract.Config](t, "config.example")
-	withDev(&cfg, repo, 4096)
+	withDev(t, &cfg, repo, 4096)
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	writer := engine.New(db, cfg, rev, fixtureClock, nil)
 	reply := submitDev(t, writer, repo.ID, nil)

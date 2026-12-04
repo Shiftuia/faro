@@ -10,8 +10,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Shiftuia/faro/adapters/gitleaks"
 	"github.com/Shiftuia/faro/adapters/vault"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/harvest"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -34,9 +36,16 @@ func runPayload(runDir string) int {
 		slog.Error("worker_exec_failed", "error", err.Error())
 		return 1
 	}
+	// FARO_GIT_S bounds the harvest's own git calls too: the payload reads no config, so the
+	// unit environment is the only source for either.
+	gitS, err := envSeconds(gitSEnv)
+	if err != nil {
+		slog.Error("worker_exec_failed", "error", err.Error())
+		return 1
+	}
 	deps := worker.Dependencies{
 		Process: worker.HostProcess{}, AgentRuntime: agentRuntime, Now: time.Now, Deliverers: deliverers,
-		Runners: buildRunners(),
+		Runners: buildRunners(), SecretScanner: buildSecretScanner(), GitTimeout: time.Duration(gitS) * time.Second,
 	}
 	payload := worker.New(deps)
 	// A clean cancellation is never worth a failed exit or this log line:
@@ -68,6 +77,16 @@ func buildDeliverers() (map[contract.Key]worker.Deliverer, error) {
 		FetchTimeout:     time.Duration(gitFetchS) * time.Second,
 	}
 	return map[contract.Key]worker.Deliverer{"vault": vault.New(settings)}, nil
+}
+
+// buildSecretScanner is the payload's own harvest.SecretScanner, over FARO_GITLEAKS (ADR 0031):
+// unset leaves nil, which makes every rw-main run's harvest fail loudly rather than skip the scan.
+func buildSecretScanner() harvest.SecretScanner {
+	binary := os.Getenv(gitleaksEnv)
+	if binary == "" {
+		return nil
+	}
+	return gitleaks.New(binary)
 }
 
 // envSeconds reads a seconds count from the named environment variable, zero

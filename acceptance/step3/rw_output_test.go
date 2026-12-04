@@ -14,10 +14,11 @@ import (
 )
 
 // writableEnv is research with its execute stage an rw stage on rw-main for one repo, on the repo's toolchain image,
-// listing itself in input_from: a decision gate's resume continues from the stage's own output.
+// listing itself in input_from: a decision gate's resume continues from the stage's own output. Its config carries
+// the [harvest] table and commit author config load requires of an active rw stage, limits already defaulted.
 func writableEnv(t *testing.T) task.Env {
 	t.Helper()
-	return envWith(t, func(d map[string]any) {
+	env := envWith(t, func(d map[string]any) {
 		intake := d["intake"].(map[string]any)
 		intake["repos"], intake["aliases"] = []any{"one"}, []any{}
 		execute := stageNamed(t, d, "execute")
@@ -26,6 +27,11 @@ func writableEnv(t *testing.T) task.Env {
 		a["permissions"], a["image"] = []any{"rw"}, "repo-toolchain"
 		a["workspace"] = map[string]any{"zero": nil, "one": "rw-main", "many": nil}
 	})
+	env.Config.Harvest = &contract.ConfigHarvest{Gitleaks: "/usr/local/bin/gitleaks",
+		MaxChangedFiles: 400, MaxChangedBytes: 8388608, MaxFileBytes: 2097152, MinFreeMiB: 2048}
+	env.Config.Git = &contract.ConfigGit{CredentialHelper: "/bin/false",
+		Author: &contract.GitIdentity{Name: "Faro Harvest", Email: "faro@example.invalid"}}
+	return env
 }
 
 // submittedOnBase is the task submission with one primary repo naming a base branch.
@@ -56,6 +62,26 @@ func (w *world) resumeExecute() (contract.UUID, contract.Job) {
 	run := w.last()
 	w.advance(time.Second)
 	return run, startJob(w.t, w.accept(w.admitted(run, false)))
+}
+
+// The start job names the routing keys whose edge opens a decision gate, read from the pinned declaration (research's
+// execute: blocked), so the worker requires the question on exactly those before it holds or harvests a result.
+func TestStartJobNamesTheStagesDecisionKeys(t *testing.T) {
+	for name, env := range map[string]task.Env{"research": newEnv(t), "writable": writableEnv(t)} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorldEnv(t, env)
+			w.accept(w.submittedOnBase("feature/tests"))
+			w.advance(time.Second)
+			w.accept(w.claimed("execute"))
+			run := w.last()
+			w.advance(time.Second)
+			job := startJob(t, w.accept(w.admitted(run, false)))
+			got := job.Spec.Agent.Result.DecisionKeys
+			if len(got) != 1 || got[0] != contract.StageOutcomeBlocked {
+				t.Fatalf("decision keys %q, want [blocked]", got)
+			}
+		})
+	}
 }
 
 func TestRwCheckoutStartsFromTheNewestListedOutput(t *testing.T) {

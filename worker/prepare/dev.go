@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/harvest"
 )
 
 // ErrDevSettings marks an rw-main run whose main branch contract cannot resolve a dev run: no
@@ -100,7 +101,7 @@ func ProtectedReadOnly(workspace string, protected []contract.RelPath) ([]contra
 				continue
 			}
 			isLink := entry.Type()&fs.ModeSymlink != 0
-			if !isLink && matchesAny(protected, path) {
+			if !isLink && harvest.MatchesAnyProtected(protected, path) {
 				out = append(out, contract.RelPath(strings.Join(path, "/")))
 				continue
 			}
@@ -116,26 +117,4 @@ func ProtectedReadOnly(workspace string, protected []contract.RelPath) ([]contra
 		return nil, err
 	}
 	return out, nil
-}
-
-func matchesAny(protected []contract.RelPath, components []string) bool {
-	for _, entry := range protected {
-		if matchesProtected(entry, components) {
-			return true
-		}
-	}
-	return false
-}
-
-// matchesProtected applies run-isolation's protected-path rule to one entry: an entry without "/"
-// matches components' own last element; one with "/" (a trailing "/" allowed) matches components
-// exactly, anchored at the root.
-func matchesProtected(entry contract.RelPath, components []string) bool {
-	s := string(entry)
-	anchored := strings.Contains(s, "/")
-	s = strings.TrimSuffix(s, "/")
-	if !anchored {
-		return len(components) > 0 && components[len(components)-1] == s
-	}
-	return slices.Equal(components, strings.Split(s, "/"))
 }

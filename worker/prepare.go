@@ -145,12 +145,16 @@ func (h *handling) prepareWorkspace(ctx context.Context, job contract.Job) (prep
 		if err := prepare.ClaimWorkspace(job); err != nil {
 			return nil, err
 		}
+		if err := prepare.CheckFreeSpace(string(job.Paths.Workspace), job.Dev.Harvest.MinFreeMiB); err != nil {
+			return nil, err
+		}
 		repo := job.Repos[0]
 		mainPin, checkoutCommit, refs, err := h.w.pinRwMain(ctx, job, repo)
 		if err != nil {
 			return nil, err
 		}
 		defer h.w.dropRwMainPins(ctx, repo, refs)
+		job.Dev.Base = &checkoutCommit
 		declared, err := prepare.ReadRepoContract(ctx, h.w.deps.GitTimeout, repo, mainPin)
 		if err != nil {
 			return nil, err

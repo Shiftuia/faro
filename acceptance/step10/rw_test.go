@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/adapters/gitleaks"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/dispatch"
@@ -114,11 +116,29 @@ type devRun struct {
 	memMiB int
 	// startJob, when set, edits the start job's payload before the worker handles it.
 	startJob func(job map[string]any)
+	// edit is the agent's work on the checkout before the payload runs; nil adds notes/change.txt, so a done
+	// result has a change to harvest.
+	edit func(t *testing.T, ws string)
+	// beforeExec and afterExec run around the payload with the published job and the worker's dependencies.
+	beforeExec, afterExec func(t *testing.T, job contract.Job, deps worker.Dependencies)
+	// noScanner leaves the payload without a secret scanner; minFreeMiB, when set, is config's free-space floor.
+	noScanner  bool
+	minFreeMiB int
+	// execMayFail keeps the payload's own error in the outcome instead of failing the test.
+	execMayFail bool
+	// result, when set, replaces members of the agent's done result body (both turns, a repair's included).
+	result map[string]any
+	// state, when set, stands between the worker and the writer.
+	state func(worker.State) worker.State
 }
 
 type devOutcome struct {
 	detail    contract.TaskDetail
 	published *contract.Job
+	// workspaceRoot is config's workspace_root.
+	workspaceRoot string
+	// execErr is the payload's error when devRun.execMayFail.
+	execErr error
 }
 
 func runDev(t *testing.T, f runFixture, run devRun) devOutcome {
@@ -127,28 +147,52 @@ func runDev(t *testing.T, f runFixture, run devRun) devOutcome {
 	db := migratedResearchDB(t)
 	cfg := example[contract.Config](t, "config.example")
 	configureRunRoots(&cfg, f)
-	withDev(&cfg, run.repo, run.memMiB)
+	withDev(t, &cfg, run.repo, run.memMiB)
+	if run.minFreeMiB != 0 {
+		cfg.Harvest.MinFreeMiB = run.minFreeMiB
+	}
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
 	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)
 	reply := submitDev(t, writer, run.repo.ID, run.base)
 
-	var out devOutcome
+	out := devOutcome{workspaceRoot: string(cfg.Server.WorkspaceRoot)}
 	units := &quietUnit{}
-	w := containerWorker(f.settings, worker.Dependencies{
+	deps := worker.Dependencies{
 		State: writer, Systemd: units, Launcher: local.(broker.Launcher), Process: forbiddenHostProcess{},
 		Now: fixtureClock, Revision: rev, Executable: "/fixture/faro", Checkout: pinnedCheckout, Repos: shipped.Remotes(cfg),
 		Instructions: func(context.Context, contract.Job) (string, error) { return "Fixture role", nil },
-	})
+	}
+	if !run.noScanner {
+		deps.SecretScanner = gitleaks.New(string(cfg.Harvest.Gitleaks))
+	}
+	if run.state != nil {
+		deps.State = run.state(writer)
+	}
+	w := containerWorker(f.settings, deps)
 	units.start = func(ctx context.Context, spec worker.UnitSpec) {
 		dir := spec.Launch.Argv[len(spec.Launch.Argv)-1]
 		var job contract.Job
 		must(t, json.Unmarshal(read(t, filepath.Join(dir, "job.json")), &job))
 		out.published = &job
-		f.fake.put(t, "turn-false", string(devTurn(t, job)))
-		f.fake.put(t, "turn-true", string(devTurn(t, job)))
+		f.fake.put(t, "turn-false", string(devTurn(t, job, run.result)))
+		f.fake.put(t, "turn-true", string(devTurn(t, job, run.result)))
 		f.fake.put(t, "running", runName(job.StageRunID))
-		must(t, w.Exec(ctx, string(job.Paths.RunDir)))
+		edit := run.edit
+		if edit == nil {
+			edit = addNote
+		}
+		edit(t, string(job.Paths.Workspace))
+		if run.beforeExec != nil {
+			run.beforeExec(t, job, deps)
+		}
+		out.execErr = w.Exec(ctx, string(job.Paths.RunDir))
+		if !run.execMayFail {
+			must(t, out.execErr)
+		}
+		if run.afterExec != nil {
+			run.afterExec(t, job, deps)
+		}
 	}
 	stamp, err := store.CanonicalTS(fixtureClock().Format(time.RFC3339Nano))
 	must(t, err)
@@ -173,8 +217,13 @@ func runDev(t *testing.T, f runFixture, run devRun) devOutcome {
 	return out
 }
 
-// withDev gives cfg the dev role, the build toolchain row, the stage's capacity and repo alone.
-func withDev(cfg *contract.Config, repo contract.ConfigReposElem, memMiB int) {
+// withDev gives cfg the dev role, the build toolchain row, the stage's capacity, repo alone, the host's gitleaks
+// and Faro's commit identity.
+func withDev(t *testing.T, cfg *contract.Config, repo contract.ConfigReposElem, memMiB int) {
+	// The limits and floor as config load leaves them: core copies them, it never defaults them again.
+	cfg.Harvest = &contract.ConfigHarvest{Gitleaks: contract.AbsPath(gitleaksPath(t)),
+		MaxChangedFiles: 400, MaxChangedBytes: 8388608, MaxFileBytes: 2097152, MinFreeMiB: 2048}
+	cfg.Git = &contract.ConfigGit{CredentialHelper: "/bin/false", Author: &faroAuthor}
 	cfg.Images["build"] = contract.ImageRow{Ref: toolchainImage}
 	cfg.Capacity["agent-build"] = contract.CapacityRow{CPUTokens: 1, MemMiB: memMiB}
 	cfg.Roles["dev"] = contract.RoleBridge{PermissionCeiling: []contract.Permission{contract.PermissionRo, contract.PermissionRw},
@@ -200,15 +249,18 @@ func submitDev(t *testing.T, writer *engine.Engine, repo contract.Key, base *con
 	return reply
 }
 
-// devTurn is the recorded structured-ok terminal event carrying a done dev result for job's session.
-func devTurn(t *testing.T, job contract.Job) []byte {
+// devTurn is the recorded structured-ok terminal event carrying a done dev result for job's session, the members
+// of result replacing its own.
+func devTurn(t *testing.T, job contract.Job, result map[string]any) []byte {
 	t.Helper()
 	raw := read(t, "../../testdata/claude/structured-ok.stdout.jsonl")
 	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
 	var terminal map[string]json.RawMessage
 	must(t, json.Unmarshal([]byte(lines[len(lines)-1]), &terminal))
-	body, err := json.Marshal(map[string]any{"status": "done", "title": "Fixture change",
-		"summary": "Changed the fixture.", "changes_md": "One change.", "checks": []any{}, "question": nil})
+	fields := map[string]any{"status": "done", "title": "Fixture change",
+		"summary": "Changed the fixture.", "changes_md": "One change.", "checks": []any{}, "question": nil}
+	maps.Copy(fields, result)
+	body, err := json.Marshal(fields)
 	must(t, err)
 	terminal["structured_output"] = body
 	line, err := json.Marshal(terminal)
@@ -303,6 +355,7 @@ func TestRwTurnMountsTheCheckoutWritableAndProtectedPathsReadOnly(t *testing.T) 
 			"testdata/root.txt":                      "root\n",
 			"pkg/x/testdata/case.txt":                "case\n",
 			"pkg/x/testdata/inner/testdata/deep.txt": "deep\n",
+			"pkg/docs/notes.md":                      "a namesake of the anchored docs/\n",
 			"src/main.go":                            "package main\n",
 		}, nil)
 		f := preparedRun(t)
@@ -354,7 +407,7 @@ func TestRwTurnMountsTheCheckoutWritableAndProtectedPathsReadOnly(t *testing.T) 
 				t.Errorf("protected %s has no read-only volume", rel)
 			}
 		}
-		for _, rel := range []string{".git", ".envrc", "pkg/x/testdata/inner/testdata"} {
+		for _, rel := range []string{".git", ".envrc", "pkg/x/testdata/inner/testdata", "pkg/docs"} {
 			if _, ok := mounts[filepath.Join(ws, rel)]; ok {
 				t.Errorf("%s got its own volume", rel)
 			}

@@ -125,7 +125,7 @@ func (w *Worker) pinRwMain(
 func (w *Worker) dropRwMainPins(ctx context.Context, repo contract.JobReposElem, refs []string) {
 	ctx = context.WithoutCancel(ctx)
 	for _, ref := range refs {
-		unlock, err := w.fetchTurn(repo.ClonePath).lock(ctx)
+		unlock, err := w.fetchLock(ctx, repo.ClonePath)
 		if err != nil {
 			continue
 		}
@@ -163,7 +163,7 @@ func (w *Worker) dropPins(ctx context.Context, job contract.Job, pins prepare.Pi
 		if _, ok := pins[repo.RepoID]; !ok {
 			continue
 		}
-		unlock, err := w.fetchTurn(repo.ClonePath).lock(ctx)
+		unlock, err := w.fetchLock(ctx, repo.ClonePath)
 		if err != nil {
 			continue
 		}
@@ -204,7 +204,7 @@ func (w *Worker) reconcilePins(ctx context.Context) {
 // each other; the wait for a turn does not count against the fetch's time
 // limit.
 func (w *Worker) fetch(ctx context.Context, repo contract.JobReposElem, remote, refspec string) error {
-	unlock, err := w.fetchTurn(repo.ClonePath).lock(ctx)
+	unlock, err := w.fetchLock(ctx, repo.ClonePath)
 	if err != nil {
 		return err
 	}
@@ -234,7 +234,7 @@ func (w *Worker) fetch(ctx context.Context, repo contract.JobReposElem, remote, 
 // fetch: a clone that outlives it is removed and reported as such.
 func (w *Worker) ensureClone(ctx context.Context, repo contract.JobReposElem, remote string) error {
 	clone := string(repo.ClonePath)
-	unlock, err := w.fetchTurn(repo.ClonePath).lock(ctx)
+	unlock, err := w.fetchLock(ctx, repo.ClonePath)
 	if err != nil {
 		return err
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/dispatch"
 	"github.com/Shiftuia/faro/engine"
+	"github.com/Shiftuia/faro/gitx"
 	"github.com/Shiftuia/faro/maintenance"
 	"github.com/Shiftuia/faro/store"
 	"github.com/Shiftuia/faro/worker"
@@ -107,7 +108,10 @@ func runDaemon(
 	}
 	capacity := &port{broker.Local(cfg.Broker)}
 	writer := engine.NewWithBroker(db, cfg, skillsCommit, deps.Now, nil, capacity)
-	loops := []loop{writer.Run, dispatch.NewMaintenance(db, writer, maintenance.New(db, cfg, deps.Now), deps.Now).Serve}
+	// The worker and GC share one clone-lock registry: a prune never runs while the worker is
+	// still fetching, checking out or removing a pin of the same clone.
+	deps.CloneLocks = gitx.NewCloneLocks()
+	loops := []loop{writer.Run, dispatch.NewMaintenance(db, writer, maintenance.New(db, cfg, deps.Now, deps.CloneLocks), deps.Now).Serve}
 	switch cfg.Broker {
 	case contract.ConfigBrokerHostres:
 		manager := hostres.New(hostres.StateFor(writer), cfg, transport)
@@ -187,7 +191,7 @@ func runAPI(
 		return err
 	}
 	loops := make([]loop, 0, len(open)+1)
-	loops = append(loops, dispatch.NewMaintenance(db, writer, maintenance.New(db, cfg, now), now).Serve)
+	loops = append(loops, dispatch.NewMaintenance(db, writer, maintenance.New(db, cfg, now, nil), now).Serve)
 	for _, bind := range open {
 		serve, err := bind(ctx, writer)
 		if err != nil {

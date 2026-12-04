@@ -139,6 +139,11 @@ func fakePodmanCall(root string, args []string) error {
 	if verb == "container" && len(args) > 1 {
 		verb, args = args[1], args[1:]
 	}
+	// unconfirmed-close: once a turn has run, nothing can confirm or bring about the container's end, as when
+	// Podman times out; never an answer that the container is absent.
+	if _, err := os.Stat(filepath.Join(root, "turned")); err == nil && slices.Contains([]string{"inspect", "exists", "rm", "stop", "kill"}, verb) {
+		return fmt.Errorf("fixture: podman %s timed out", verb)
+	}
 	switch verb {
 	case "info":
 		return fakeOutput(root, "info")
@@ -149,6 +154,10 @@ func fakePodmanCall(root string, args []string) error {
 		}
 		return fakeOutput(root, "inventory")
 	case "inspect":
+		// inspect-absent: inspect exits 1 as for no such container, while "container exists" still finds it.
+		if _, err := os.Stat(filepath.Join(root, "inspect-absent")); err == nil {
+			return errNoContainer
+		}
 		return inspectFakeContainer(root, args[len(args)-1])
 	case "exists":
 		return inspectFakeContainer(root, args[len(args)-1])
@@ -157,7 +166,13 @@ func fakePodmanCall(root string, args []string) error {
 	case "run", "create", "start":
 		return startFakeContainer(root, verb, args)
 	case "exec":
-		return fakeAgentTurn(root, args)
+		if err := fakeAgentTurn(root, args); err != nil {
+			return err
+		}
+		if _, err := os.Stat(filepath.Join(root, "unconfirmed-close")); err == nil {
+			return os.WriteFile(filepath.Join(root, "turned"), nil, 0600)
+		}
+		return nil
 	case "version", "--version":
 		_, err := fmt.Fprintln(os.Stdout, "podman version 5.7.0")
 		return err

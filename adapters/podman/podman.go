@@ -126,10 +126,13 @@ func (r *Runtime) Run(ctx context.Context, invocation worker.Invocation) (worker
 // Close ends and removes job's run's container by its deterministic name,
 // whether or not this process's Run ever created it: a run a dead daemon
 // generation left behind is closed exactly the same way a restart's drain
-// does (ADR 0026). It inspects the name first and removes only the
-// verified immutable ID of a container whose freshly inspected faro.run label
-// is this run's own; one already gone, or one whose labels no longer verify,
-// leaves nothing more to do.
+// does (ADR 0026). It returns nil only when Podman itself says the container
+// is absent (container exists exit 1, or inspect's no-such-container answer)
+// or after removing the verified immutable ID of a container whose freshly
+// inspected faro.run label is this run's own; any other exists or inspect
+// failure, which confirms nothing, is an error (run-isolation: "The
+// container's end is confirmed, never assumed"), so the harvest a failure
+// here would gate never starts.
 func (r *Runtime) Close(ctx context.Context, job contract.Job) error {
 	r.mu.Lock()
 	delete(r.containers, job.StageRunID)
@@ -139,14 +142,56 @@ func (r *Runtime) Close(ctx context.Context, job contract.Job) error {
 	if proxy != nil {
 		defer r.stopProxy(proxy)
 	}
-	id, run, _, valid, err := r.verifiedLabels(ctx, runName(job.StageRunID))
-	if err != nil || !valid || run != string(job.StageRunID) {
+	name := runName(job.StageRunID)
+	exists, err := r.containerExists(ctx, name)
+	if err != nil {
+		return fmt.Errorf("adapters/podman: close: %w", err)
+	}
+	if !exists {
 		return nil
+	}
+	id, run, _, valid, err := r.verifiedLabels(ctx, name)
+	if err != nil {
+		// An inspect that finds nothing confirms nothing on its own: "container exists" already
+		// found the container present, so only a repeated "container exists" absent resolves the
+		// contradiction in the container's favour.
+		if podmanAbsent(err) {
+			if stillExists, existsErr := r.containerExists(ctx, name); existsErr == nil && !stillExists {
+				return nil
+			}
+		}
+		return fmt.Errorf("adapters/podman: close: %w", err)
+	}
+	if !valid || run != string(job.StageRunID) {
+		return fmt.Errorf("adapters/podman: close: %s carries no valid faro.run and faro.instance labels for this run", name)
 	}
 	if _, err := r.podman(ctx, "rm", "-f", "--ignore", id); err != nil {
 		return fmt.Errorf("adapters/podman: close: %w", err)
 	}
 	return nil
+}
+
+// containerExists reports whether Podman's own "container exists" answers present for name:
+// exit 0 is present, exit 1 is absent (podman's own documented contract), and any other exit or
+// process failure confirms nothing.
+func (r *Runtime) containerExists(ctx context.Context, name string) (bool, error) {
+	_, err := r.podman(ctx, "container", "exists", name)
+	switch {
+	case err == nil:
+		return true, nil
+	case podmanAbsent(err):
+		return false, nil
+	default:
+		return false, err
+	}
+}
+
+// podmanAbsent reports whether err is podman's own exit code 1, the status both "container
+// exists" and inspect use for a container that is not there; any other exit, or a process
+// failure that never reached podman's own exit status, is not.
+func podmanAbsent(err error) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == 1
 }
 
 // stopProxy shuts down the runtime's own served model proxy and removes its

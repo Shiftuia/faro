@@ -77,6 +77,10 @@ components:
     in: adapters/vault
   gitx:
     in: gitx
+  harvest:
+    in: harvest
+  adapterGitleaks:
+    in: adapters/gitleaks
   dbMigrations:
     in: db
   storeSqlcgen:
@@ -132,6 +136,13 @@ deps:
   notify:
     mayDependOn:
       - contract
+  harvest:
+    mayDependOn:
+      - contract
+      - gitx
+  adapterGitleaks:
+    mayDependOn:
+      - harvest
   # The composition root injects the writer into the adapter and the adapter into
   # the writer, each behind a port of broker. Deep scan reads such an injection as
   # an edge between the two, so it is off for both; their imports stay checked.
@@ -171,6 +182,7 @@ deps:
     mayDependOn:
       - contract
       - dispatch
+      - gitx
       - store
     canUse:
       - sqlite
@@ -225,6 +237,7 @@ deps:
       - contract
       - contractDecode
       - gitx
+      - harvest
       - resultschema
       - workerPrepare
     canUse:
@@ -237,6 +250,7 @@ deps:
       - contract
       - contractDecode
       - gitx
+      - harvest
     canUse:
       - toml
   # The conformance suite every Deliverer adapter passes (ADR 0030) and its
@@ -266,6 +280,7 @@ deps:
     mayDependOn:
       - adapterClaudecli
       - adapterDiscord
+      - adapterGitleaks
       - adapterHostres
       - adapterPodman
       - adapterSystemd
@@ -279,6 +294,8 @@ deps:
       - dbMigrations
       - dispatch
       - engine
+      - gitx
+      - harvest
       - maintenance
       - roles
       - store

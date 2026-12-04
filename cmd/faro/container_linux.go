@@ -44,6 +44,9 @@ func hostPorts(cfg contract.Config) (worker.Systemd, worker.AgentRuntime, error)
 	if cfg.Git != nil {
 		env[gitCredentialHelperEnv] = cfg.Git.CredentialHelper
 	}
+	if cfg.Harvest != nil {
+		env[gitleaksEnv] = string(cfg.Harvest.Gitleaks)
+	}
 	// This daemon's own runtime never runs a turn (X-49: a run's own payload
 	// serves its proxy), only the startup sweep and a drain's own close: it
 	// names no model proxy socket.

@@ -254,9 +254,11 @@
         "protocol_error",
         "permission_violation",
         "unreconciled",
-        "toolchain_missing"
+        "toolchain_missing",
+        "harvest_refused",
+        "secret_in_output"
       ],
-      "description": "Open: a key the reference data registers. unreconciled: a side effect may have happened and its probe cannot decide; always a failure gate. toolchain_missing: the repo contract's [dev] toolchain names no config [images.<key>] row. The key rule applies."
+      "description": "Open: a key the reference data registers. unreconciled: a side effect may have happened and its probe cannot decide; always a failure gate. toolchain_missing: the repo contract's [dev] toolchain names no config [images.<key>] row. harvest_refused: an rw-main run's tree breaks a harvest rule (limit, no_change, gitlink, git_dir, link, mode). secret_in_output: the secret scanner found a secret in a changed file, link target, path or the commit message. The key rule applies."
     },
     "stop_cause": {
       "enum": [
@@ -538,6 +540,27 @@
           "description": "The branch an rw-main run checks out when its stage has no recorded output yet, instead of the repo's main_branch; only on the primary repo of a work type with an rw-main stage (semantic rule). The repo contract is still read at main_branch."
         }
       }
+    },
+    "git_identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "email"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254
+        }
+      },
+      "description": "A git author: neither member holds <, >, NUL or a line break (semantic rule, checked at config load)."
     },
     "stage_output": {
       "type": "object",

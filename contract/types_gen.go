@@ -149,6 +149,12 @@ type AgentSpecInputsGateAnswer struct {
 
 // The stage's result schema, named by its declaration's agent.result_schema.
 type AgentSpecResult struct {
+	// The stage's routing keys whose edge opens a decision gate, from its pinned
+	// declaration: the worker requires the envelope's question on exactly these, as
+	// core does, before a result is held or harvested. Absent for jobs built before
+	// it; the worker then leaves the edge check to core.
+	DecisionKeys []StageOutcome `json:"decision_keys,omitzero"`
+
 	// ID corresponds to the JSON schema field "id".
 	ID OutputContract `json:"id"`
 
@@ -512,6 +518,11 @@ type Config struct {
 	// Git corresponds to the JSON schema field "git".
 	Git *ConfigGit `json:"git,omitzero"`
 
+	// How an rw-main run's tree becomes a commit. An active declaration with an rw
+	// stage needs this table. Core copies the limits and min_free_mib, with their
+	// defaults, into each rw-main start job.
+	Harvest *ConfigHarvest `json:"harvest,omitzero"`
+
 	// Hostres corresponds to the JSON schema field "hostres".
 	Hostres *ConfigHostres `json:"hostres,omitzero"`
 
@@ -625,9 +636,37 @@ type ConfigGatesDeadlineS struct {
 }
 
 type ConfigGit struct {
+	// Author and committer of every commit Faro builds from an rw-main run's tree; an
+	// active declaration with an rw stage needs it.
+	Author *GitIdentity `json:"author,omitzero"`
+
 	// Trusted command starting with an absolute executable path, supplied to remote
 	// clone and fetch only. Credentials stay in the helper.
 	CredentialHelper string `json:"credential_helper"`
+}
+
+// How an rw-main run's tree becomes a commit. An active declaration with an rw
+// stage needs this table. Core copies the limits and min_free_mib, with their
+// defaults, into each rw-main start job.
+type ConfigHarvest struct {
+	// The gitleaks executable that scans every changed file, link target, path and
+	// the commit message before anything is written to the clone; passed to the
+	// payload in its unit environment.
+	Gitleaks AbsPath `json:"gitleaks"`
+
+	// Most bytes of changed files and link targets together; 0 or absent is the
+	// default.
+	MaxChangedBytes int `json:"max_changed_bytes,omitzero"`
+
+	// Most paths a harvest records; 0 or absent is the default.
+	MaxChangedFiles int `json:"max_changed_files,omitzero"`
+
+	// Largest changed file or link target; 0 or absent is the default.
+	MaxFileBytes int `json:"max_file_bytes,omitzero"`
+
+	// Free space workspace_root must have before an rw-main Prepare clones; less ends
+	// the run spawn_error. 0 or absent is the default.
+	MinFreeMiB int `json:"min_free_mib,omitzero"`
 }
 
 type ConfigHostres struct {
@@ -1031,12 +1070,21 @@ type DevSettingsCheck struct {
 	Argv []string `json:"argv"`
 }
 
-// Core fills images; Prepare reads the rest from the repo contract at the main
-// branch's pin and publishes it in job.json.
+// Core fills images and harvest; Prepare reads the rest from the repo contract at
+// the main branch's pin, adds the checkout commit as base, and publishes it in
+// job.json.
 type DevSpec struct {
+	// null in the start job. Published: the commit Prepare checked out, before any
+	// container starts; the harvest's base and its output's, never read from the
+	// checkout's own .git, which the agent can rewrite.
+	Base *GitSHA `json:"base"`
+
 	// Empty in the start job. Published: the contract's [dev.check] argv, which the
 	// prompt names.
 	CheckArgv []string `json:"check_argv"`
+
+	// Harvest corresponds to the JSON schema field "harvest".
+	Harvest HarvestSpec `json:"harvest"`
 
 	// Every config [images.<key>] row's ref by key, copied by core: Prepare resolves
 	// the repo contract's toolchain key through it, as the worker reads no config.
@@ -1716,11 +1764,13 @@ const FailureClassAuth FailureClass = "auth"
 const FailureClassBudgetExhausted FailureClass = "budget_exhausted"
 const FailureClassCapacityLost FailureClass = "capacity_lost"
 const FailureClassGitFetchTimeout FailureClass = "git_fetch_timeout"
+const FailureClassHarvestRefused FailureClass = "harvest_refused"
 const FailureClassInvalidOutput FailureClass = "invalid_output"
 const FailureClassLimit FailureClass = "limit"
 const FailureClassLost FailureClass = "lost"
 const FailureClassPermissionViolation FailureClass = "permission_violation"
 const FailureClassProtocolError FailureClass = "protocol_error"
+const FailureClassSecretInOutput FailureClass = "secret_in_output"
 const FailureClassSpawnError FailureClass = "spawn_error"
 const FailureClassStalled FailureClass = "stalled"
 const FailureClassToolchainMissing FailureClass = "toolchain_missing"
@@ -1799,8 +1849,37 @@ const GateStateCancelled GateState = "cancelled"
 const GateStateOpen GateState = "open"
 const GateStateResolved GateState = "resolved"
 
+// A git author: neither member holds <, >, NUL or a line break (semantic rule,
+// checked at config load).
+type GitIdentity struct {
+	// Email corresponds to the JSON schema field "email".
+	Email string `json:"email"`
+
+	// Name corresponds to the JSON schema field "name".
+	Name string `json:"name"`
+}
+
 // Lowercase hex (semantic rule).
 type GitSHA string
+
+// Config [harvest] limits and min_free_mib with their defaults applied, and [git]
+// author, copied by core: the worker reads no config.
+type HarvestSpec struct {
+	// Author corresponds to the JSON schema field "author".
+	Author GitIdentity `json:"author"`
+
+	// MaxChangedBytes corresponds to the JSON schema field "max_changed_bytes".
+	MaxChangedBytes int `json:"max_changed_bytes"`
+
+	// MaxChangedFiles corresponds to the JSON schema field "max_changed_files".
+	MaxChangedFiles int `json:"max_changed_files"`
+
+	// MaxFileBytes corresponds to the JSON schema field "max_file_bytes".
+	MaxFileBytes int `json:"max_file_bytes"`
+
+	// MinFreeMiB corresponds to the JSON schema field "min_free_mib".
+	MinFreeMiB int `json:"min_free_mib"`
+}
 
 // red: DB check failed, the broker unreachable past its alert delay, or an
 // incompatible broker; yellow: any open alert (stateful conditions only).

@@ -29,6 +29,10 @@ const (
 	gitFetchSEnv           = "FARO_GIT_FETCH_S"
 )
 
+// gitleaksEnv carries [harvest].gitleaks to the unit payload (ADR 0031): an rw-main run's harvest
+// reads no config. Unset makes the payload's harvest fail loudly (no scanner).
+const gitleaksEnv = "FARO_GITLEAKS"
+
 func isLowerHex(s string) bool {
 	if s == "" {
 		return false
