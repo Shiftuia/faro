@@ -11,7 +11,7 @@ Agents SHALL run only through official CLIs on subscription credentials from the
 #### Scenario: Token file (step10b: TestRunnerOwnsTokenFileValidation, TestRuntimeTokenAndPerRunCLIDir)
 - **WHEN** the token file is missing, group-readable or replaced between turns; a turn launches
 - **THEN** startup or that turn fails first; the token is on `podman exec`'s environment only, never in `podman create`, argv or a file
-- **AND** from the host environment the CLI child gets only `RuntimeEnv` names (the container adds `PWD`, `CLAUDE_CONFIG_DIR`, `TMPDIR` and the proxy's `HTTPS_PROXY`); `RuntimeEnv` admits no name that can carry a credential
+- **AND** from the host environment the CLI child gets only `RuntimeEnv` names (the container adds `PWD`, `CLAUDE_CONFIG_DIR` and `TMPDIR`); `RuntimeEnv` admits no name that can carry a credential
 
 ### Requirement: Native structured output and one repair (FR-29)
 The CLI SHALL get the job's derived wire copy through its native schema flag (`--json-schema`, `stream-json`); the worker alone SHALL validate the candidate, once, against the job's result schema, its agent text rule and the envelope, and a refusal SHALL get one repair turn resuming the confirmed session with typed errors, a second refusal ending `invalid_output`.
@@ -35,14 +35,6 @@ Only typed terminal-event fields SHALL classify a turn: a success or typed `auth
 #### Scenario: Classifier (step2: TestAC11Classifier, TestPart2FiveHour429)
 - **WHEN** recorded streams end in success, 401, a five-hour 429, a malformed line or a truncation
 - **THEN** `succeeded`, `auth`, `limit` with `resets_at`, `protocol_error`, partial usage
-
-### Requirement: Strict stream lines
-Every stream line SHALL be checked before dispatch (valid UTF-8, one object with a `type`, no duplicate member, this session's `session_id`, at most 1 MiB); a refused line SHALL add no result, usage or confirmation, a non-event line SHALL forbid success and another session's every terminal outcome.
-
-#### Scenario: Lexemes (step9: TestClaudeStreamStrictLexical, TestClaudeRejectsInvalidStreamLexemes)
-- **WHEN** duplicate members, invalid escapes or a foreign session arrive, on the host and in a container
-- **THEN** the same refusals and outcomes in both
-- **AND** X-46: an endless writer is bounded only by the wall budget, a full disk ending the run `lost`; a line over 1 MiB is malformed
 
 ### Requirement: Resume only a confirmed session (FR-36)
 A fresh launch SHALL get a candidate session id, and a resume SHALL use only a session id a stream event named and a record durably keeps; a resume whose session has no transcript in the run's CLI directory SHALL start a fresh session, that invocation `initial` with `session_fallback: session_missing`, and every later turn of the run SHALL count from it; the run's `session_id` SHALL come from its last invocation that has one.
@@ -102,16 +94,28 @@ Each turn SHALL run through the Runner its route's `cli` selects from one regist
 - **THEN** the same typed results; that runner's command; startup fails, a job naming it ends `protocol_error` with no process
 
 ### Requirement: Writable turns
-A turn of an `rw` run SHALL run the CLI non-interactively with `Bash`, `Edit` and `Write` pre-approved, no MCP server it was not given and web tools denied, never bypassing permissions: the container is the boundary (ADR 0026). An `ro` turn SHALL keep its arguments.
+A turn of an `rw` run SHALL run the CLI non-interactively with `Bash`, `Edit` and `Write` pre-approved and no MCP server it was not given, never bypassing permissions: the container is the boundary (ADR 0026). An `ro` turn SHALL keep its arguments.
 
 #### Scenario: Writable turn replay (step9: TestClaudeRunnerReplaysAWritableTurn)
 - **WHEN** the Claude runner plans an `rw` turn over a recorded tool-use capture, then an `ro` turn of the same job
-- **THEN** the `rw` command has `--allowedTools` with `Bash`, `Edit` and `Write`, `--strict-mcp-config`, `WebSearch` and `WebFetch` denied and no permission bypass, and classifies as success with its candidate; the `ro` command has neither flag
+- **THEN** the `rw` command has `--allowedTools` with `Bash`, `Edit` and `Write`, `--strict-mcp-config`, no denied tool and no permission bypass, and classifies as success with its candidate; the `ro` command has neither flag
 - **AND** X-59 residual: the replayed capture is `tool-use-ok` (`--allowedTools Read`); the `rw` flags meet the installed CLI first in the first real run, recorded in `docs/status.md`
 
-### Requirement: The writable prompt
-An `rw-main` run's prompt SHALL name its checkout's commit and source (the base branch, or the run whose output it continues), its protected entries, the matches mounted read-only and its contract's check argv as one compact JSON array, never calling the checkout's `.git` read-only.
+### Requirement: What the writable prompt names
+An `rw-main` run's prompt SHALL name its checkout's commit and source (the base branch, or the run whose output it continues), its protected entries as paths whose change fails the run, and its contract's check argv as one compact JSON array.
 
-#### Scenario: Prompt names the rules (step10: TestRwTurnMountsTheCheckoutWritableAndProtectedPathsReadOnly, TestRwCheckoutClonesTheJobCheckoutElseTheBasePin)
+#### Scenario: Prompt names the rules (step10: TestRwTurnMountsTheWholeCheckoutWritable, TestRwCheckoutClonesTheJobCheckoutElseTheBasePin)
 - **WHEN** an `rw-main` run is prepared from a run's output; from a base branch; with a check argument holding a space
-- **THEN** its prompt names every protected entry, every read-only match and the argv as one JSON array; the commit and that run; the commit and that branch
+- **THEN** its prompt names every protected entry and the argv as one JSON array; the commit and that run; the commit and that branch
+
+### Requirement: Only the terminal event is strict
+Every stream line SHALL be checked before dispatch (valid UTF-8, one object with a `type`, no duplicate member, this session's `session_id`, at most 1 MiB). A refused line SHALL add no result, usage, confirmation or progress and SHALL be logged as a warning and skipped, but a refused line that still reads as a `result`, or a `result` of another session, SHALL forbid success.
+
+#### Scenario: Skipped lines (step9: TestClaudeSkipsAnUnreadableStreamLineWithAWarning; step10: TestClaudeStreamParity)
+- **WHEN** a line of plain text, one the strict decoder refuses, one with no `type` or another session's event precedes a valid result, on the host and in a container; such a line is the whole stream
+- **THEN** the turn succeeds with the result's candidate, session and usage, and one warning names each skipped line's reason; `protocol_error` with no session, as for any stream without its terminal event
+
+#### Scenario: A strict terminal event (step9: TestClaudeStreamTerminalEventIsStrict)
+- **WHEN** a `result` holding a lone surrogate, or another session's `result`, precedes a valid result; such a `result` is the whole stream; refused heartbeats repeat
+- **THEN** `protocol_error` with no candidate; no terminal event, session, tokens or cost; `stalled` with no session, model or usage
+- **AND** X-46: an endless writer is bounded only by the wall budget, a full disk ending the run `lost`; a line over 1 MiB is skipped
