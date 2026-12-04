@@ -134,8 +134,9 @@ func serve(ctx context.Context) error {
 		return err
 	}
 
-	if err := os.MkdirAll(string(cfg.Server.RunRoot), 0o700); err != nil {
-		return fmt.Errorf("create run root: %w", err)
+	cfg, err = config.ResolveRoots(cfg)
+	if err != nil {
+		return err
 	}
 	db, reader, err := openStore(ctx, cfg)
 	if err != nil {
