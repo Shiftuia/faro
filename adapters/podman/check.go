@@ -13,14 +13,16 @@ import (
 	"github.com/Shiftuia/faro/worker"
 )
 
-// checkEntrypoint overrides the toolchain image's own, untrusted entrypoint with a plain idle
-// command: the check's argv reaches the container only through podman exec, and the image's own
-// ENTRYPOINT/CMD, arbitrary and never the agent's, would otherwise decide whether the container
-// even starts (run-isolation: "Faro's own init as entrypoint").
-const (
-	checkEntrypoint    = "/bin/sleep"
-	checkEntrypointArg = "infinity"
-)
+// checkEntrypoint overrides the toolchain image's own, untrusted entrypoint with tini supervising
+// an idle command as PID 1: the check's argv reaches the container only through podman exec, and
+// the image's own ENTRYPOINT/CMD, arbitrary and never the agent's, would otherwise decide whether
+// the container even starts (run-isolation: "Faro's own init as entrypoint"). Without tini as PID
+// 1, a check that starts background helpers leaves orphaned children unreaped.
+const checkEntrypoint = "/usr/bin/tini"
+
+// checkEntrypointArgs follow checkEntrypoint as the container's CMD: tini's "--" separator, then
+// the idle command it supervises.
+var checkEntrypointArgs = []string{"--", "sleep", "infinity"}
 
 var _ worker.Sandbox = (*Runtime)(nil)
 
@@ -90,7 +92,7 @@ func checkCreateArgs(name string, settings Settings, job contract.Job) []string 
 	if job.Dev != nil && job.Dev.ScratchMiB != nil {
 		args = append(args, "--tmpfs", fmt.Sprintf("/scratch:size=%dm,mode=1777", *job.Dev.ScratchMiB))
 	}
-	return append(args, job.Spec.Check.Image, checkEntrypointArg)
+	return append(append(args, job.Spec.Check.Image), checkEntrypointArgs...)
 }
 
 // execCheckCommand runs job's check argv once by podman exec, bounded by its own timeout_s
@@ -124,6 +126,11 @@ func (r *Runtime) execCheckCommand(ctx context.Context, name string, job contrac
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
 		exitCode, signal := checkExit(exitErr)
+		// podman exec itself, not the contained command, exits 126 (found but not
+		// executable) or 127 (not found): that is a launch failure, never a verdict.
+		if signal == nil && exitCode != nil && (*exitCode == 126 || *exitCode == 127) {
+			return worker.CommandResult{}, fmt.Errorf("adapters/podman: check exec: launch failed: exit %d", *exitCode)
+		}
 		return worker.CommandResult{ExitCode: exitCode, Signal: signal}, nil
 	}
 	return worker.CommandResult{}, fmt.Errorf("adapters/podman: check exec: %w", err)
