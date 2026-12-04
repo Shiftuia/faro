@@ -147,11 +147,11 @@
                 "type": "null"
               }
             ],
-            "description": "rw-main only: the output commit of the newest succeeded run of a stage the stage's input_from lists that recorded one; absent or null, the run starts at its pin."
+            "description": "rw-main only: the output commit of the newest succeeded run of a stage the stage's input_from lists that recorded one; absent or null, the run starts at its pin. A check job needs it: without one the run ends protocol_error before any container."
           }
         }
       },
-      "description": "The task's repos (execute) or the repo of the stage's repo_lease (deliver), from the registry."
+      "description": "The task's repos (execute, check) or the repo of the stage's repo_lease (deliver), from the registry."
     },
     "workspace_kind": {
       "$ref": "common.v1.json#/$defs/workspace_kind"
@@ -232,7 +232,8 @@
         "type": {
           "enum": [
             "agent",
-            "deliver"
+            "deliver",
+            "check"
           ]
         },
         "agent": {
@@ -254,9 +255,24 @@
               "type": "null"
             }
           ]
+        },
+        "check": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/check_spec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent means null."
         }
       },
       "description": "Tagged object: exactly the field named by type is non-null (semantic rule)."
+    },
+    "network": {
+      "$ref": "common.v1.json#/$defs/stage_network",
+      "description": "The stage's declared network, copied by core into execute and check jobs; absent means none. The container runtime gives none no network but an agent's model proxy socket, and open Podman's ordinary rootless network as well."
     },
     "dev": {
       "anyOf": [
@@ -267,7 +283,7 @@
           "type": "null"
         }
       ],
-      "description": "Set exactly on an rw-main agent job (semantic rule); absent or null otherwise."
+      "description": "Set exactly on an rw-main job, agent or check (semantic rule); absent or null otherwise. A check job's checkout is repos[0].checkout, its input commit; its published read_only stays empty, as the check mounts its tree writable whole."
     }
   },
   "$defs": {
@@ -364,6 +380,75 @@
         }
       },
       "description": "Core fills images and harvest; Prepare reads the rest from the repo contract at the main branch's pin, adds the checkout commit as base, and publishes it in job.json."
+    },
+    "check_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "image",
+        "env",
+        "timeout_s",
+        "output_bytes"
+      ],
+      "properties": {
+        "image": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "As agent_spec.image: the digest-pinned ref of the check's [images.<key>] row, or in the start job the reserved key repo-toolchain, which Prepare publishes resolved through dev.images from the repo contract's toolchain."
+        },
+        "env": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "value": {
+                "type": "string",
+                "maxLength": 4096
+              }
+            }
+          },
+          "maxItems": 64,
+          "description": "Empty in the start job. Published: the contract's [dev.check] env, each given to the command literally."
+        },
+        "timeout_s": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 14400
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null in the start job. Published: the contract's [dev.check] timeout_s, 1800 when absent."
+        },
+        "output_bytes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1024,
+              "maximum": 67108864
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null in the start job. Published: the contract's [dev.check] output_bytes, 16777216 when absent."
+        }
+      },
+      "description": "A check job's own part. The argv is dev.check_argv; the commit is repos[0].checkout.commit, which a check job always carries."
     },
     "harvest_spec": {
       "type": "object",

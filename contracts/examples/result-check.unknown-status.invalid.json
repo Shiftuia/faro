@@ -1,0 +1,7 @@
+{
+  "schema": "faro/result.check.v1",
+  "valid": false,
+  "why": "A check's status is passed or failed only.",
+  "base": "result-check.passed.json",
+  "patch": {"status": "skipped"}
+}

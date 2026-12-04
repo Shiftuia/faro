@@ -76,11 +76,12 @@
       "additionalProperties": false,
       "required": ["source"],
       "properties": {
-        "source": {"enum": ["agent_blocked", "retry_ladder", "deliver"]},
+        "source": {"enum": ["agent_blocked", "retry_ladder", "deliver", "check"]},
         "failure_class": {"$ref": "common.v1.json#/$defs/failure_class"},
         "failure_signature": {"$ref": "common.v1.json#/$defs/sha256"},
         "stage_run_id": {"$ref": "common.v1.json#/$defs/uuid"},
-        "delivery_rejection": {"$ref": "common.v1.json#/$defs/key", "description": "The rejection key a Deliverer declared and reported (delivery.v2 rejection); core keeps no list of them."}
+        "delivery_rejection": {"$ref": "common.v1.json#/$defs/key", "description": "The rejection key a Deliverer declared and reported (delivery.v2 rejection); core keeps no list of them."},
+        "log_tail": {"type": "string", "maxLength": 16384, "description": "source check: the failed check result's log_tail, as stored."}
       },
       "description": "Typed facts that opened the gate; the question is display only."
     },

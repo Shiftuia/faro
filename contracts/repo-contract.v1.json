@@ -69,11 +69,28 @@
               "minItems": 1,
               "maxItems": 64,
               "description": "The repo's own check as an argv, never a shell string; argv[0] resolves inside the toolchain image."
+            },
+            "timeout_s": {"type": "integer", "minimum": 1, "maximum": 14400, "description": "Wall time of the check command; past it Faro ends the command and the verdict is failed. Absent means 1800. It must stay below the run's wall budget (the task tier's): Prepare refuses one that does not, protocol_error before any container."},
+            "output_bytes": {"type": "integer", "minimum": 1024, "maximum": 67108864, "description": "Bytes of stdout and stderr together kept in the run's check.log; the rest is read and counted, never stored. Absent means 16777216."},
+            "env": {
+              "type": "array",
+              "items": {"$ref": "#/$defs/env_var"},
+              "maxItems": 64,
+              "description": "Variables the check command gets besides Faro's TMPDIR, given literally; names unique (semantic rule). The check container holds no credential, so no name is refused."
             }
           }
         }
       },
-      "description": "What [dev] holds. scratch_mib is the one integer a repo contract has, so its TOML integers are taken."
+      "description": "What [dev] holds. scratch_mib, timeout_s and output_bytes are a repo contract's integers, so its TOML integers are taken."
+    },
+    "env_var": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "value"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 128, "description": "ASCII letters, digits and underscore, not starting with a digit (semantic rule, a byte loop)."},
+        "value": {"type": "string", "maxLength": 4096, "description": "Holds no NUL (semantic rule)."}
+      }
     }
   }
 }
