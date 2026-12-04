@@ -20,4 +20,6 @@ The recorded seven-day warning has no structured body. The exact replay pins the
 
 E3 adds `writable_turn_test.go`: an `rw` job's turn replays the real `tool-use-ok` capture. The runner adds `--allowedTools` with `Bash`, `Edit` and `Write` and `--strict-mcp-config`, and an `ro` turn keeps today's argv. No rw capture exists yet; the first real run records one (`scripts/sanitize-claude-fixture.py`).
 
+`simplify-containers`: no turn passes `--disallowedTools`; a job whose `agent_spec.permissions` holds `web` (`contract.PermissionWeb`) adds `WebSearch` and `WebFetch` to `--allowedTools`. `kfix5_stream_test.go` derives its streams from the `structured-ok` capture with one line put in front. A skipped line is a `slog` record at WARN on the default logger with message `claude_stream_line_skipped`; the test replaces the default logger's handler while it runs.
+
 The pre-implementation binding returns a missing-runner error. Once the adapter package exists, the suite uses a Go overlay for its constructor binding and runs the same assertions against the production port.

@@ -26,7 +26,6 @@ func TestStep10bProductionServeResearch(t *testing.T) {
 	f := newServeFixture(t)
 	bin := buildRound2Faro(t, f.root)
 	installRound2Podman(t, f.root)
-	round2Write(t, f.path("require-bridge"), nil)
 	startRound2Broker(t, f.path("hostres.sock"))
 	manager := &fakeUserManager{}
 	manager.start = f.launchUnit(t, manager, bin)
@@ -39,10 +38,6 @@ func TestStep10bProductionServeResearch(t *testing.T) {
 		return err == nil && status == http.StatusOK
 	})
 	round2Git(t, f.path("skills"), "branch", "-f", "selected", "main")
-	// X-49: the run's payload serves its own model proxy; serve binds none.
-	if _, err := os.Lstat(f.path("model.sock")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("production serve bound a model proxy socket: %v", err)
-	}
 	spec := round2Example[map[string]any](t, "task-spec.research")
 	spec["idempotency_key"], spec["title"] = "step10b:production-round2", "Synthetic research"
 	status, raw, err := round2Request(t.Context(), client, http.MethodPost, "/v1/tasks", round2JSON(t, spec))
@@ -294,7 +289,6 @@ func TestStep10bPayloadRejectsWrongLeasePlacement(t *testing.T) {
 			}
 			cmd := exec.CommandContext(t.Context(), bin, "worker", "exec", runDir)
 			cmd.Env = []string{"PATH=" + filepath.Join(dir, "bin"),
-				daemonInstanceEnv + "=" + testInstance, deploymentIDEnv + "=" + testDeployment,
 				"HOSTRES_LEASE=" + testHostresLease, "HOSTRES_SLICE=" + tc.envSlice,
 			}
 			raw, err := cmd.CombinedOutput()

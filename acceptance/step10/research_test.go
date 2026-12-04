@@ -45,7 +45,8 @@ func TestResearchDeclaresNoWeb(t *testing.T) {
 	}
 }
 
-// AC-6. The API rejects both retired entry points without writing a task.
+// The API rejects the retired web alias, and the web option of a work type none of whose stages declares web,
+// without writing a task.
 func TestResearchIntakeRefusesWeb(t *testing.T) {
 	db, handler := researchIntake(t)
 	for _, test := range []struct{ name, workType, code string }{
@@ -123,6 +124,44 @@ func researchIntake(t *testing.T) (*sql.DB, http.Handler) {
 // researchIntakeWith is researchIntake over the example config after edit changes it.
 func researchIntakeWith(t *testing.T, edit func(*contract.Config)) (*sql.DB, http.Handler) {
 	t.Helper()
+	return researchIntakeOf(t, shipped.WorkType(t, "research"), edit)
+}
+
+// A stage may declare web like any permission within its role's ceiling: a copy of research whose execute stage
+// declares ro and web loads with both, and a task asking for web is stored.
+func TestAStageMayDeclareWeb(t *testing.T) {
+	var d map[string]any
+	must(t, json.Unmarshal(shipped.WorkType(t, "research"), &d))
+	for _, s := range d["stages"].([]any) {
+		if agent, ok := s.(map[string]any)["agent"].(map[string]any); ok {
+			agent["permissions"] = []any{"ro", "web"}
+		}
+	}
+	raw, err := json.Marshal(d)
+	must(t, err)
+	decls, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": raw}))
+	must(t, err)
+	for _, stage := range decls[0].Decl.Stages {
+		if stage.Agent != nil && !slices.Equal(stage.Agent.Permissions, []contract.Permission{contract.PermissionRo, contract.PermissionWeb}) {
+			t.Errorf("stage %q loads with %v, want ro and web", stage.ID, stage.Agent.Permissions)
+		}
+	}
+	_, handler := researchIntakeOf(t, raw, func(cfg *contract.Config) {
+		role := cfg.Roles["research"]
+		role.PermissionCeiling = append(slices.Clone(role.PermissionCeiling), contract.PermissionWeb)
+		cfg.Roles["research"] = role
+	})
+	spec := example[map[string]any](t, "task-spec.research")
+	spec["options"], spec["idempotency_key"] = map[string]bool{"web": true}, "step10:web-stage"
+	if reply := postTask(t, handler, spec); reply.Code != http.StatusCreated {
+		t.Errorf("a task asking for web on a work type with a web stage returned %d %s, want 201", reply.Code, reply.Body)
+	}
+}
+
+// researchIntakeOf is the write API over the example config, after edit changes it, with the research declaration
+// raw applied.
+func researchIntakeOf(t *testing.T, raw []byte, edit func(*contract.Config)) (*sql.DB, http.Handler) {
+	t.Helper()
 	db := migratedResearchDB(t)
 	cfg := example[contract.Config](t, "config.example")
 	edit(&cfg)
@@ -130,7 +169,7 @@ func researchIntakeWith(t *testing.T, edit func(*contract.Config)) (*sql.DB, htt
 	cfg.Clients[0].May = []contract.ConfigClientsElemMayElem{contract.ConfigClientsElemMayElemSubmit}
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	writer := engine.New(db, cfg, rev, fixtureClock, nil)
-	applyResearch(t, writer, shipped.WorkType(t, "research"))
+	applyResearch(t, writer, raw)
 	return db, api.NewWriteHandler(writer, cfg)
 }
 

@@ -7,10 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,16 +38,11 @@ case "$1" in
     printf '%s\n' "$3" > "$state/container"
     for arg do
       case "$arg" in
-        faro.run=*) printf '%s\n' "${arg#*=}" > "$state/container-run";;
-        FARO_MODEL_PROXY_SOCKET=*) printf '%s\n' "${arg#*=}" > "$state/bridge-socket";;
-        --env=FARO_MODEL_PROXY_SOCKET=*) printf '%s\n' "${arg#--env=FARO_MODEL_PROXY_SOCKET=}" > "$state/bridge-socket";;
+        *FARO_MODEL_PROXY_SOCKET*|*model.sock*|--network|--network=*)
+          echo "fake podman: a container takes the default network and no model proxy" >&2; exit 78;;
       esac
     done;;
   start)
-    if [ -f "$state/require-bridge" ]; then
-      [ -r "$state/bridge-socket" ] && [ -S "$(/bin/cat "$state/bridge-socket")" ] ||
-        { echo "fake image entrypoint has no literal model proxy socket" >&2; exit 78; }
-    fi
     : > "$state/running"
     while [ -f "$state/running" ]; do /bin/sleep 0.02; done;;
   inspect)
@@ -57,7 +50,7 @@ case "$1" in
     [ -f "$state/container" ] || exit 1
     running=false
     if [ -f "$state/running" ]; then running=true; fi
-    printf '[{"Id":"fixture-container-id","State":{"Running":%s,"Pid":4242},"Config":{"Labels":{"faro.run":"%s","faro.instance":"0193a5d0-0001-7000-8000-00000000fa23"}}}]\n' "$running" "$(/bin/cat "$state/container-run")";;
+    printf '[{"Id":"fixture-container-id","State":{"Running":%s,"Pid":4242},"Config":{"Labels":{}}}]\n' "$running";;
   container)
     [ "$2" = "exists" ] && [ -f "$state/container" ];;
   exec)
@@ -170,60 +163,27 @@ func installRound2Podman(t *testing.T, dir string) string {
 	return path
 }
 
-func round2Runtime(t *testing.T, dir string) (*podman.Runtime, string) {
+func round2Runtime(t *testing.T, dir string) *podman.Runtime {
 	t.Helper()
-	socket := filepath.Join(dir, "model.sock")
-	listener, err := net.Listen("unix", socket)
-	round2Must(t, err)
-	t.Cleanup(func() { round2Must(t, listener.Close()) })
 	return podman.New(podman.Settings{
-		Executable: installRound2Podman(t, dir), ProxySocket: socket,
-		InstanceID: testInstance, DeploymentID: testDeployment,
+		Executable: installRound2Podman(t, dir),
 		VerifyPlacement: func(_ context.Context, pid int) error {
 			if pid != 4242 {
 				return fmt.Errorf("unexpected fixture PID %d", pid)
 			}
 			return nil
 		},
-	}), socket
+	})
 }
 
 func round2Invocation(job contract.Job) worker.Invocation {
 	return worker.Invocation{Job: job, Runner: buildRunners()[job.Spec.Agent.Route.CLI], Stdin: []byte("Fixture prompt.\n")}
 }
 
-func TestStep10bPodmanProxySocketAtCreate(t *testing.T) {
-	dir := round2ShortDir(t)
-	runtime, socket := round2Runtime(t, dir)
-	job := round2Job(t, dir)
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), liveWait(t))
-		defer cancel()
-		round2Must(t, runtime.Close(ctx, job))
-	})
-	got, err := runtime.Run(t.Context(), round2Invocation(job))
-	round2Must(t, err)
-	if got.Result == nil {
-		t.Fatalf("fake container was not run to completion: %+v", got.Failure)
-	}
-	args := strings.Split(string(round2Read(t, filepath.Join(dir, "create-args"))), "\n")
-	bridge, mount := false, false
-	for i, arg := range args[:len(args)-1] {
-		bridge = bridge || (arg == "--env" && args[i+1] == "FARO_MODEL_PROXY_SOCKET="+socket)
-		mount = mount || (arg == "--volume" && args[i+1] == socket+":"+socket)
-		if arg == "--env=FARO_MODEL_PROXY_SOCKET="+socket {
-			bridge = true
-		}
-	}
-	if !bridge || !mount || slices.Contains(args, "FARO_MODEL_PROXY_SOCKET") {
-		t.Errorf("container create must pass the mounted socket as a literal FARO_MODEL_PROXY_SOCKET value, literal=%t mount=%t", bridge, mount)
-	}
-}
-
 func TestStep10bPodmanInterruptedTeardownAndRepair(t *testing.T) {
 	t.Run("failed-removal", func(t *testing.T) {
 		dir := round2ShortDir(t)
-		runtime, _ := round2Runtime(t, dir)
+		runtime := round2Runtime(t, dir)
 		job := round2Job(t, dir)
 		job.Timeouts.ExitGraceS = 1
 		round2Write(t, filepath.Join(dir, "hold-after-terminal"), nil)
@@ -241,7 +201,7 @@ func TestStep10bPodmanInterruptedTeardownAndRepair(t *testing.T) {
 	})
 	t.Run("successful-removal-suppresses-repair", func(t *testing.T) {
 		dir := round2ShortDir(t)
-		runtime, _ := round2Runtime(t, dir)
+		runtime := round2Runtime(t, dir)
 		job := round2Job(t, dir)
 		job.Timeouts.ExitGraceS = 1
 		job.Spec.Agent.Permissions = []contract.Permission{}
@@ -270,33 +230,4 @@ func TestStep10bPodmanInterruptedTeardownAndRepair(t *testing.T) {
 			t.Errorf("worker opened an invocation stream for a repair after exit grace: %v", err)
 		}
 	})
-}
-
-func TestStep10bSweepRejectsInvalidDeployment(t *testing.T) {
-	for _, deployment := range []contract.UUID{"", "not-a-deployment", "0193a5d0-0001-4000-8000-00000000fa22"} {
-		t.Run("deployment="+string(deployment), func(t *testing.T) {
-			dir := round2ShortDir(t)
-			executable := installRound2Podman(t, dir)
-			labels := map[string]string{
-				"faro.run": "0193a5d0-0001-7000-8000-00000000fa24", "faro.instance": testInstance,
-			}
-			if deployment != "" {
-				labels["faro.deployment"] = string(deployment)
-			}
-			round2Write(t, filepath.Join(dir, "inventory"), round2JSON(t, []any{map[string]any{"ID": "outside", "Labels": labels}}))
-			round2Write(t, filepath.Join(dir, "inventory-inspect"), round2JSON(t, []any{
-				map[string]any{"Id": "outside", "Config": map[string]any{"Labels": labels}},
-			}))
-			runtime := podman.New(podman.Settings{Executable: executable, DeploymentID: deployment})
-			lookedUp := false
-			err := runtime.Sweep(t.Context(), func(context.Context, contract.UUID) (bool, error) {
-				lookedUp = true
-				return false, nil
-			})
-			calls, readErr := os.ReadFile(filepath.Join(dir, "podman-calls"))
-			if err == nil || lookedUp || !errors.Is(readErr, os.ErrNotExist) {
-				t.Errorf("invalid deployment must be refused before inventory: error=%v ownership lookup=%t calls=%q", err, lookedUp, calls)
-			}
-		})
-	}
 }

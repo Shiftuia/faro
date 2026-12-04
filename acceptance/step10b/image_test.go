@@ -39,6 +39,10 @@ func TestAgentImageRecipePinsBaseAndCLI(t *testing.T) {
 				cliVersion = exactVersion(value)
 			}
 		case "RUN":
+			// The CLI reaches the model API over the container's default network: no bridge to a proxy socket.
+			if slices.Contains(strings.Fields(operands), "socat") {
+				t.Error("the agent image installs socat, a bridge to a proxy the container no longer has")
+			}
 			if strings.Contains(operands, "@anthropic-ai/claude-code") {
 				installation = strings.Contains(operands, "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}")
 				if !installation {

@@ -87,7 +87,7 @@ func TestContainerRunsTheRunnersOwnCommand(t *testing.T) {
 			t.Errorf("exec workdir %q, want the turn's workspace", option(args, "--workdir"))
 		}
 		env := values(args, "--env")
-		for _, want := range []string{"OTHER_CLI_STATE=/run/other-cli", "TMPDIR=/tmp", "HTTPS_PROXY=http://127.0.0.1:8080", otherSecretName} {
+		for _, want := range []string{"OTHER_CLI_STATE=/run/other-cli", "TMPDIR=/tmp", otherSecretName} {
 			if !slices.Contains(env, want) {
 				t.Errorf("exec env %q lacks %s", env, want)
 			}

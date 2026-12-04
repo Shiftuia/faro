@@ -89,8 +89,8 @@ func commitFiles(t *testing.T, dir string, files map[string]string, message stri
 	git(t, dir, "commit", "-qm", message)
 }
 
-// devDeclaration is the shipped dev.repo-lite reduced to its implement stage, active, declaring no network: done
-// ends checked, blocked opens a decision gate.
+// devDeclaration is the shipped dev.repo-lite reduced to its implement stage, active: done ends checked, blocked
+// opens a decision gate.
 func devDeclaration(t *testing.T) []byte {
 	t.Helper()
 	var d map[string]any
@@ -98,7 +98,6 @@ func devDeclaration(t *testing.T) []byte {
 	d["name"], d["status"] = devProbe, "active"
 	delete(d, "gaps")
 	d["stages"] = d["stages"].([]any)[:1]
-	delete(d["stages"].([]any)[0].(map[string]any), "network")
 	to := func(gate, end any) map[string]any { return map[string]any{"stage": nil, "gate": gate, "end": end} }
 	d["edges"] = []any{
 		map[string]any{"from": "implement", "on": "done", "to": to(nil, "checked")},
@@ -390,8 +389,8 @@ func TestRwTurnMountsTheWholeCheckoutWritable(t *testing.T) {
 		for src, ro := range mounts {
 			rel, err := filepath.Rel(ws, src)
 			switch {
-			case !ro && src != ws && src != cliDir && src != f.settings.proxySocket:
-				t.Errorf("writable mount %q beyond the checkout, its CLI directory and the proxy socket", src)
+			case !ro && src != ws && src != cliDir:
+				t.Errorf("writable mount %q beyond the checkout and its CLI directory", src)
 			case src != ws && err == nil && filepath.IsLocal(rel):
 				t.Errorf("mount %q beneath the checkout", rel)
 			}
@@ -402,9 +401,10 @@ func TestRwTurnMountsTheWholeCheckoutWritable(t *testing.T) {
 		if !hasOption(args, "--tmpfs", "/scratch:size=1024m,mode=1777", "/scratch:mode=1777,size=1024m") {
 			t.Errorf("tmpfs %q, want /scratch of 1024m with mode 1777", values(args, "--tmpfs"))
 		}
-		if !hasOption(args, "--pull", "never") || option(args, "--network") != "none" || !slices.Contains(args, toolchainImage) {
-			t.Errorf("container %q, want --pull=never, no network and the toolchain image", args)
+		if !hasOption(args, "--pull", "never") || !slices.Contains(args, toolchainImage) {
+			t.Errorf("container %q, want --pull=never and the toolchain image", args)
 		}
+		checkDefaultNetwork(t, args)
 
 		argv, err := json.Marshal(checkArgv)
 		must(t, err)

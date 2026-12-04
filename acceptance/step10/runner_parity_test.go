@@ -173,6 +173,13 @@ func TestClaudeStreamParity(t *testing.T) {
 				case "oversized-event":
 					replay.leadingMiB = 33
 				}
+				// A refused line that is no result is skipped, so the valid result after it decides; the
+				// non-JSON whitespace prefixes the result itself.
+				switch name {
+				case "malformed", "foreign-session", "duplicate-member", "lone-surrogate", "invalid-utf8",
+					"overlong-number", "oversized-event":
+					wantResult, wantClass = true, ""
+				}
 				host, container := replayOnAdapters(t, f, replay)
 				for _, got := range []struct {
 					path string

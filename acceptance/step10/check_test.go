@@ -27,20 +27,14 @@ import (
 )
 
 // checkDeclaration is the shipped dev.repo-lite reduced to implement and check, active: implement's done enters the
-// check, passed ends checked and failed opens a failure gate. omitNetwork drops both stages' network.
-func checkDeclaration(t *testing.T, omitNetwork bool) []byte {
+// check, passed ends checked and failed opens a failure gate.
+func checkDeclaration(t *testing.T) []byte {
 	t.Helper()
 	var d map[string]any
 	must(t, json.Unmarshal(shipped.WorkType(t, "dev.repo-lite"), &d))
 	d["name"], d["status"] = devProbe, "active"
 	delete(d, "gaps")
-	stages := d["stages"].([]any)[:2]
-	if omitNetwork {
-		for _, s := range stages {
-			delete(s.(map[string]any), "network")
-		}
-	}
-	d["stages"] = stages
+	d["stages"] = d["stages"].([]any)[:2]
 	to := func(stage, gate, end any) map[string]any {
 		return map[string]any{"stage": stage, "gate": gate, "end": end}
 	}
@@ -80,8 +74,7 @@ func checkFixture(t *testing.T, extra string) (runFixture, contract.ConfigReposE
 // checkFlow is one task of the implement-then-check declaration through the writer, the dispatcher and the
 // container worker on the fake Podman. The agent's turn adds notes/change.txt.
 type checkFlow struct {
-	repo        contract.ConfigReposElem
-	omitNetwork bool
+	repo contract.ConfigReposElem
 	// startJob, when set, edits every start job's payload before the worker handles it.
 	startJob func(job map[string]any)
 	// beforeCheck runs with the fake Podman and the check run's published job before its payload.
@@ -107,7 +100,7 @@ func runCheckFlow(t *testing.T, f runFixture, flow checkFlow) checkOutcome {
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
 	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)
-	reply := submitDeclared(t, writer, checkDeclaration(t, flow.omitNetwork), flow.repo.ID, nil)
+	reply := submitDeclared(t, writer, checkDeclaration(t), flow.repo.ID, nil)
 
 	var out checkOutcome
 	units := &quietUnit{}
@@ -209,7 +202,7 @@ func checkContainer(t *testing.T, f runFixture, run contract.UUID) (create []str
 	for _, call := range f.fake.calls(t) {
 		args := normalizeArgs(call)
 		switch {
-		case (args[0] == "create" || args[0] == "run") && hasOption(args, "--label", "faro.run="+string(run)):
+		case (args[0] == "create" || args[0] == "run") && option(args, "--name") == runName(run):
 			if create != nil {
 				t.Fatalf("two containers created for run %s", run)
 			}
@@ -481,42 +474,32 @@ func TestCheckOutputIsCappedAndItsTailSanitised(t *testing.T) {
 	})
 }
 
-func TestContainerNetworkFollowsTheDeclaredStage(t *testing.T) {
-	for _, tc := range []struct {
-		name        string
-		omitNetwork bool
-	}{{"declared open", false}, {"omitted", true}} {
-		t.Run(tc.name, func(t *testing.T) {
-			withAdapter(t, func(t *testing.T) {
-				f, repo := checkFixture(t, "")
-				out := runCheckFlow(t, f, checkFlow{repo: repo, omitNetwork: tc.omitNetwork})
-				checkVerdict(t, stageRun(t, out.detail, "check"), contract.CheckStatusPassed)
-				for _, run := range []contract.StageRunRecord{stageRun(t, out.detail, "implement"), stageRun(t, out.detail, "check")} {
-					create, _ := checkContainer(t, f, run.ID)
-					if create == nil {
-						t.Fatalf("no container for %s", run.Stage)
-					}
-					closed := option(create, "--network") == "none" || option(create, "--net") == "none"
-					if closed != tc.omitNetwork {
-						t.Errorf("%s created with --network none %v, want %v: %q", run.Stage, closed, tc.omitNetwork, create)
-					}
-					if _, socket := bindMounts(create)[f.settings.proxySocket]; socket != (run.Stage == "implement") {
-						t.Errorf("%s mounts the model socket %v, want it for the agent alone", run.Stage, socket)
+// Every container gets Podman's default rootless network, as the owner's own agents have: neither an implement
+// run's nor its check run's container chooses a network, mounts a socket or carries a proxy variable, and the
+// agent's turns name no proxy, since the CLI reaches the model API directly.
+func TestAgentAndCheckContainersUseTheDefaultNetwork(t *testing.T) {
+	withAdapter(t, func(t *testing.T) {
+		f, repo := checkFixture(t, "")
+		out := runCheckFlow(t, f, checkFlow{repo: repo})
+		checkVerdict(t, stageRun(t, out.detail, "check"), contract.CheckStatusPassed)
+		for _, run := range []contract.StageRunRecord{stageRun(t, out.detail, "implement"), stageRun(t, out.detail, "check")} {
+			create, execs := checkContainer(t, f, run.ID)
+			if create == nil || len(execs) == 0 {
+				t.Fatalf("%s: container %q, execs %d", run.Stage, create, len(execs))
+			}
+			checkDefaultNetwork(t, create)
+			for src := range bindMounts(create) {
+				if strings.HasSuffix(src, ".sock") {
+					t.Errorf("%s mounts the socket %s", run.Stage, src)
+				}
+			}
+			for _, args := range append(execs, create) {
+				for _, env := range values(args, "--env") {
+					if name, _, _ := strings.Cut(env, "="); strings.Contains(strings.ToUpper(name), "PROXY") {
+						t.Errorf("%s %s sets %q", run.Stage, args[0], env)
 					}
 				}
-				want := contract.StageNetworkOpen
-				for _, job := range []*contract.Job{out.implement, out.check} {
-					got := contract.StageNetworkNone
-					if job.Network != nil {
-						got = *job.Network
-					}
-					if tc.omitNetwork {
-						equal(t, string(job.Stage)+" job network", got, contract.StageNetworkNone)
-					} else {
-						equal(t, string(job.Stage)+" job network", got, want)
-					}
-				}
-			})
-		})
-	}
+			}
+		}
+	})
 }

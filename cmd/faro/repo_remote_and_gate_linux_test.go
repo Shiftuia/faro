@@ -421,7 +421,6 @@ func startPilotResearchWithFeed(t *testing.T, f serveFixture, head *int, stream 
 	t.Helper()
 	bin := buildRound2Faro(t, f.root)
 	installRound2Podman(t, f.root)
-	round2Write(t, f.path("require-bridge"), nil)
 	startRound2BrokerWithFeed(t, f.path("hostres.sock"), head, stream)
 	manager := &fakeUserManager{}
 	manager.start = f.launchUnit(t, manager, bin)

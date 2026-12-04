@@ -100,8 +100,7 @@ func wantEdge(t testing.TB, d worktype.Declaration, from contract.Key, on contra
 
 // The shipped dev.repo-lite loads beside research as a preview naming its one gap, with item 6's graph: an
 // agent writing a fresh checkout of the task's one repo, a check of its output, and a local branch for the human
-// merge, all on the repo's toolchain image, the agent and the check on the open network. Research stays active with
-// no gap.
+// merge, all on the repo's toolchain image. Research stays active with no gap.
 func TestDevRepoLiteShipsAsPreview(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
@@ -147,12 +146,6 @@ func TestDevRepoLiteShipsAsPreview(t *testing.T) {
 		t.Fatalf("check %+v, want a check sub-object alone taking implement's output", check)
 	}
 	equal(t, "check image", check.Check.Image, contract.Key("repo-toolchain"))
-	for _, s := range []contract.Key{"implement", "check"} {
-		if got := networkOf(t, dev, s); got != contract.StageNetworkOpen {
-			t.Errorf("%s network %s, want open", s, got)
-		}
-	}
-	equal(t, "deliver network", networkOf(t, dev, "deliver"), contract.StageNetworkNone)
 
 	deliver, _ := dev.Graph.Stage("deliver")
 	equal(t, "deliver capacity", deliver.Capacity, contract.Key("light"))
@@ -245,50 +238,4 @@ func TestCheckStageLoadsActiveOnAWritableInput(t *testing.T) {
 	if _, err := load(t, d); err == nil || !strings.Contains(err.Error(), "check") {
 		t.Fatalf("load = %v, want a refusal naming the check stage of a read-only input", err)
 	}
-}
-
-// networkOf is stage id's declared network, none when the declaration omits it.
-func networkOf(t testing.TB, d worktype.Declaration, id contract.Key) contract.StageNetwork {
-	t.Helper()
-	s, ok := d.Graph.Stage(id)
-	if !ok {
-		t.Fatalf("no stage %s", id)
-	}
-	if s.Network == nil {
-		return contract.StageNetworkNone
-	}
-	return *s.Network
-}
-
-// A stage declares the network its container gets, none when it says nothing: research, which predates the key,
-// keeps its released digest (TestShippedDeclarationsKeepTheirReleasedDigests) and stays off the network. Only a
-// stage that runs a container may ask for the open network. INV-3
-func TestStageNetworkIsDeclaredAndDefaultsToNone(t *testing.T) {
-	decls, err := worktype.Load(shipped.AllWorkTypes(t))
-	must(t, err)
-	r := named(t, decls, "research")
-	for _, id := range []contract.Key{"execute", "deliver"} {
-		equal(t, string(id)+" network", networkOf(t, r, id), contract.StageNetworkNone)
-	}
-
-	for _, tc := range []struct {
-		name, mention string
-		edit          func(d map[string]any)
-	}{
-		{"deliver on the open network", "deliver", func(d map[string]any) { stage(t, d, "deliver")["network"] = "open" }},
-		{"a network value the schema lacks", "network", func(d map[string]any) { stage(t, d, "execute")["network"] = "web" }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			d := research(t)
-			tc.edit(d)
-			if _, err := load(t, d); err == nil || !strings.Contains(err.Error(), tc.mention) {
-				t.Fatalf("load = %v, want a refusal naming %s", err, tc.mention)
-			}
-		})
-	}
-	d := research(t)
-	stage(t, d, "execute")["network"] = "open"
-	decls, err = load(t, d)
-	must(t, err)
-	equal(t, "execute network", networkOf(t, decls[0], "execute"), contract.StageNetworkOpen)
 }

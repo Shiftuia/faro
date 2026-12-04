@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
 	"os"
 	"runtime"
 	"strings"
@@ -16,21 +15,13 @@ import (
 	"github.com/Shiftuia/faro/worker"
 )
 
-const (
-	runID        contract.UUID = "0193a1b2-c3d4-7e5f-8a9b-000000000002"
-	instanceID   contract.UUID = "0193a1b2-c3d4-7e5f-8a9b-000000000040"
-	deploymentID contract.UUID = "0193a1b2-c3d4-7e5f-8a9b-000000000041"
-	image                      = "localhost/faro-fixture@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-)
+const runID contract.UUID = "0193a1b2-c3d4-7e5f-8a9b-000000000002"
+
+const image = "localhost/faro-fixture@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 type containerSettings struct {
-	executable, proxySocket  string
-	instanceID, deploymentID contract.UUID
-	verifyPlacement          func(context.Context, int) error
-	// proxyDial and proxyAllowed, when set, make the runtime serve the run's
-	// own model proxy on proxySocket (X-49).
-	proxyDial    func(context.Context, string, string) (net.Conn, error)
-	proxyAllowed []string
+	executable      string
+	verifyPlacement func(context.Context, int) error
 }
 
 func withAdapter(t *testing.T, test func(*testing.T)) {
