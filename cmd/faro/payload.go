@@ -43,8 +43,12 @@ func runPayload(runDir string) int {
 		slog.Error("worker_exec_failed", "error", err.Error())
 		return 1
 	}
+	// The same placement-verified runtime serves both ports: *podman.Runtime
+	// implements worker.Sandbox too, and a nil AgentRuntime (no container
+	// isolation on this platform) carries no Sandbox either.
+	sandbox, _ := agentRuntime.(worker.Sandbox)
 	deps := worker.Dependencies{
-		Process: worker.HostProcess{}, AgentRuntime: agentRuntime, Now: time.Now, Deliverers: deliverers,
+		Process: worker.HostProcess{}, AgentRuntime: agentRuntime, Sandbox: sandbox, Now: time.Now, Deliverers: deliverers,
 		Runners: buildRunners(), SecretScanner: buildSecretScanner(), GitTimeout: time.Duration(gitS) * time.Second,
 	}
 	payload := worker.New(deps)
