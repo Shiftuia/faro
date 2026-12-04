@@ -33,7 +33,9 @@ decisions_bytes = 5000
 # checked settings, each with its scenario. Its fix pass adds a blocked result its route refuses, Close's own
 # answers, a key in any refused path, an exact scanner verdict, the job's decision keys and the writer's end
 # deciding an out ref's removal.
-specs_total_bytes = 144800
+# S3 (simplify-paths-and-gc) re-adds run paths, read-only checkouts and GC under new headings, as OpenSpec cannot
+# drop a scenario in place: roots resolved at load, a temp dir's loud failure and a path outside its root at GC.
+specs_total_bytes = 145200
 requirement_chars = 500
 
 [[budgets.paths]]

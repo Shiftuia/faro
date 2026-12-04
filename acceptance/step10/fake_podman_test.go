@@ -307,14 +307,6 @@ func fakeAgentTurn(root string, args []string) error {
 	if err := fakeProxyProbe(root); err != nil {
 		return err
 	}
-	if _, err := os.Stat(filepath.Join(root, "mutation")); err == nil {
-		if err := fakeMutate(root); err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(root, "mutation-applied"), nil, 0600); err != nil {
-			return err
-		}
-	}
 	if err := fakeTranscript(root); err != nil {
 		return err
 	}

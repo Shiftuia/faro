@@ -8,6 +8,7 @@
 - `Dependencies.Systemd` provides `StartTransientUnit(ctx, UnitSpec) error`, `ListJobs(ctx) ([]UnitJob, error)`, `GetUnit(ctx, name) (Unit, error)`, `CancelJob(ctx, id int) error` and `StopUnit(ctx, name) error`. `UnitSpec` carries `Name`, `Launch`, `StopGrace` and `RuntimeMax` as durations. `UnitJob` carries `ID`, `Unit` and `Kind`. `Unit` carries `State` (active, inactive, failed, absent), nullable `Process` and `ExitCode`.
 - `Dependencies.Process` provides `Identity() (contract.EventPayloadStageRunStartedProcess, error)` and `Run(ctx, Invocation) (InvocationResult, error)`. `Invocation` carries the typed `Job`, `Env` and `Stdin`. `InvocationResult` supplies raw `Stdout` and `Stderr`, `ExitCode`, `TerminalEvent`, `Usage`, nullable `ModelReported` and either a typed `Result` or `Failure`. The typed result replaces the later runner's CLI decoding at this boundary.
 - `Dependencies.Instructions(ctx, job) (role, stage string, err error)` resolves pinned text. `Dependencies.Checkout(ctx, job, pins) error` checks out the supplied repo commits at the workspace path. Prepare owns run, workspace and temp paths, prompt assembly and file publication.
+- `config.ResolveRoots(cfg) (contract.Config, error)` makes `run_root`, `workspace_root` and `temp_root` and returns the config with each resolved through its links, as `faro serve` applies it at load. The temp dir's name is `t` and more, directly under the temp root.
 - `dispatch.NewRunner(handle)` returns a dispatcher with `Send(ctx, cmd, attempt) error` for commands claimed by `dispatch.Once`. A stop dispatch cancels the current start context for its run. The daemon lifetime is separate from that of a unit payload.
 
 ## Coverage
@@ -29,5 +30,5 @@ For G-2, a hostres release of a queued reservation settles it as cancelled. Faro
 
 - A capacity loss can commit while a terminal report is held outside the writer. A cancel can also commit while the stop's report is held. The writer applies the current stop facts and validates the grace result against the stage.
 - Capacity release is observed at the broker boundary. The test reads the committed quiescence event on a separate database connection. The late-entry cases exercise activation on either side of cancel before stop dispatch.
-- The suite checks terminal manifest repair, refusal of directory symlinks, foreign temp ownership under Linux inode pressure, and workspace ownership before job publication.
+- The suite checks terminal manifest repair, a run under roots configured through links, a temp dir Prepare cannot make (`spawn_error`, nothing in the run directory), and workspace ownership before job publication.
 - The daemon fixture uses an overlay to run the production `runDaemon` composition with fake host ports. It observes startup, scheduling, dispatch and release without claiming commands itself. Real D-Bus and launcher behavior remains covered by the planned real-process gates.
