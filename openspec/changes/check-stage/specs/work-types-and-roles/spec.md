@@ -96,17 +96,6 @@ A declaration SHALL be `active` (the default) naming no gap, or `preview` naming
 - **WHEN** a role bridge lists a preview; routing rows name it, its stage, or only its stage; a row names a stage it lacks
 - **THEN** config loads; the last fails naming the stage
 
-### Requirement: The dev.repo-lite preview
-`dev.repo-lite` v4 SHALL ship as a preview (gap `local-branch-delivery`) for one repo: `implement` (role `dev`, `rw` on `rw-main`, input from itself, `faro/result.dev.v1`), then `check` (input from `implement`), both on image key `repo-toolchain` with network `open`, then `deliver` (target `local-branch`, leasing the primary repo, input from `check`), ending `checked`.
-
-#### Scenario: Development graph (declaration: TestDevRepoLiteShipsAsPreview)
-- **WHEN** the shipped declarations load
-- **THEN** `implement` `done` goes to `check`, `blocked` to a decision gate; `check` `passed` to `deliver`, `failed` to a failure gate; `deliver` `delivered` ends `checked`, `rejected` opens a failure gate; capacities `agent-build`, `check`, `light`
-
-#### Scenario: Released versions stay (declaration: TestShippedDeclarationsKeepTheirReleasedDigests; daemon: TestServeAppliesTheShippedDevRepoLiteOverItsReleasedVersion)
-- **WHEN** a shipped declaration has a released name and version; a database applied the released `dev.repo-lite` v1 and `faro serve` restarts on the shipped one
-- **THEN** its bundle digest is the released one; startup succeeds and health lists the shipped version
-
 ## REMOVED Requirements
 
 ### Requirement: Declarations checked at startup (FR-11)
