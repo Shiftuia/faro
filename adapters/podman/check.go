@@ -41,14 +41,11 @@ func (r *Runtime) RunCommand(ctx context.Context, spec worker.CommandSpec) (work
 	if err := verifyImagePin(job.Spec.Check.Image); err != nil {
 		return worker.CommandResult{}, err
 	}
-	if !isUUID(string(r.settings.DeploymentID)) {
-		return worker.CommandResult{}, errors.New("adapters/podman: no deployment id configured")
-	}
 	name := runName(job.StageRunID)
 	if _, err := r.podman(ctx, "rm", "-f", "--ignore", name); err != nil {
 		return worker.CommandResult{}, fmt.Errorf("adapters/podman: remove stale container: %w", err)
 	}
-	if _, err := r.podman(ctx, checkCreateArgs(name, r.settings, job)...); err != nil {
+	if _, err := r.podman(ctx, checkCreateArgs(name, job)...); err != nil {
 		return worker.CommandResult{}, fmt.Errorf("adapters/podman: create check container: %w", err)
 	}
 	// The container's end is confirmed, never assumed (run-isolation): every exit of this
@@ -69,10 +66,10 @@ func (r *Runtime) RunCommand(ctx context.Context, spec worker.CommandSpec) (work
 
 // checkCreateArgs is the podman create command of a fresh, confined check container
 // (run-isolation: "One container per check run"): crun, no cgroup of its own, no capability, no
-// new privilege, a read-only pinned toolchain image with bounded tmpfs for /tmp and /scratch, only
-// the checkout mounted, writable whole, and Faro's own idle entrypoint. No proxy, no CLI directory
-// and no Faro variable ever reaches it (run-isolation: "Nothing to reach the model").
-func checkCreateArgs(name string, settings Settings, job contract.Job) []string {
+// new privilege, Podman's own default rootless network, a read-only pinned toolchain image with
+// bounded tmpfs for /tmp and /scratch, only the checkout mounted, writable whole, and Faro's own
+// idle entrypoint. No CLI directory and no Faro variable ever reaches it.
+func checkCreateArgs(name string, job contract.Job) []string {
 	workspace := string(job.Paths.Workspace)
 	args := []string{
 		"create", "--name", name, "--pull", "never",
@@ -80,15 +77,11 @@ func checkCreateArgs(name string, settings Settings, job contract.Job) []string 
 		"--userns", "keep-id", "--cap-drop", "all",
 		"--security-opt", "no-new-privileges",
 		"--read-only",
-		"--http-proxy=false", "--read-only-tmpfs=false",
+		"--read-only-tmpfs=false",
 		"--tmpfs", "/tmp:size=512m,mode=1777",
-		"--label", "faro.run=" + string(job.StageRunID),
-		"--label", "faro.instance=" + string(settings.InstanceID),
-		"--label", "faro.deployment=" + string(settings.DeploymentID),
 		"--entrypoint", checkEntrypoint,
 		"--volume", workspace + ":" + workspace + ":rw",
 	}
-	args = append(args, networkArgs(job.Network)...)
 	if job.Dev != nil && job.Dev.ScratchMiB != nil {
 		args = append(args, "--tmpfs", fmt.Sprintf("/scratch:size=%dm,mode=1777", *job.Dev.ScratchMiB))
 	}

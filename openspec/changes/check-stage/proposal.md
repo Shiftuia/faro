@@ -82,3 +82,5 @@ Must not:
 Done when plain `make check` is green three runs in a row. Commit in logical pieces and push.
 
 **Fix pass (2026-12-04), from the review at `/home/shiftuia/agent-workspace/runs/faro-e5/review-r1.md`.** Owner rule: 80/20, simplest correct fix, no new defences. Fix findings 1 (wire the podman `Sandbox` in the payload so a real check runs), 3 (exit 126/127 from podman exec is `spawn_error`, not a verdict), 4 (recovery validates a check result against `faro/result.check.v1` like a live run), 5 (accept `json.Number` exit codes in the gate question), 6 (startup passes check stages' schemas to `CheckStage`), 7 (publish `dev.toolchain` and `dev.protected` in the check job) and 8 (tini as PID 1). Finding 2 (teardown error after a verdict) goes to `docs/status.md` Known defects. No review follows this pass; a combined review comes later. Keep `make check` green.
+
+**Edited before archive (2026-12-04):** `simplify-containers` removed the stage network, so this change no longer adds *Stage network* or modifies *One rootless container per agent run*.

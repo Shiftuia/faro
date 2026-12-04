@@ -43,16 +43,11 @@ case "$1" in
     printf '%s\n' "$3" > "$state/container"
     for arg do
       case "$arg" in
-        faro.run=*) printf '%s\n' "${arg#*=}" > "$state/container-run";;
-        FARO_MODEL_PROXY_SOCKET=*) printf '%s\n' "${arg#*=}" > "$state/bridge-socket";;
-        --env=FARO_MODEL_PROXY_SOCKET=*) printf '%s\n' "${arg#--env=FARO_MODEL_PROXY_SOCKET=}" > "$state/bridge-socket";;
+        *FARO_MODEL_PROXY_SOCKET*|*model.sock*|--network|--network=*)
+          echo "fake podman: a container takes the default network and no model proxy" >&2; exit 78;;
       esac
     done;;
   start)
-    if [ -f "$state/require-bridge" ]; then
-      [ -r "$state/bridge-socket" ] && [ -S "$(/bin/cat "$state/bridge-socket")" ] ||
-        { echo "fake image entrypoint has no literal model proxy socket" >&2; exit 78; }
-    fi
     if [ -f "$state/hold-setup" ]; then
       : > "$state/in-setup"
       i=0
@@ -72,7 +67,7 @@ case "$1" in
     [ -f "$state/container" ] || exit 1
     running=false
     if [ -f "$state/running" ]; then running=true; fi
-    printf '[{"Id":"fixture-container-id","State":{"Running":%s,"Pid":4242},"Config":{"Labels":{"faro.run":"%s","faro.instance":"0193a5d0-0001-7000-8000-00000000fa23","faro.deployment":"0193a5d0-0001-7000-8000-00000000fa22"}}}]\n' "$running" "$(/bin/cat "$state/container-run")";;
+    printf '[{"Id":"fixture-container-id","State":{"Running":%s,"Pid":4242},"Config":{"Labels":{}}}]\n' "$running";;
   container)
     [ "$2" = "exists" ] && [ -f "$state/container" ];;
   exec)
@@ -357,7 +352,6 @@ func TestKfix7Round2TurnEndMatrix(t *testing.T) {
 			f := newServeFixture(t)
 			bin := buildRound2Faro(t, f.root)
 			installR2Podman(t, f.root)
-			round2Write(t, f.path("require-bridge"), nil)
 			if tc.phase == "setup" {
 				round2Write(t, f.path("hold-setup"), nil)
 			}
@@ -754,7 +748,6 @@ func TestKfix7Round2InstructionsRoleIsolationAndOrdering(t *testing.T) {
 
 		bin := buildRound2Faro(t, f.root)
 		installRound2Podman(t, f.root)
-		round2Write(t, f.path("require-bridge"), nil)
 		startRound2Broker(t, f.path("hostres.sock"))
 		manager := &fakeUserManager{}
 		manager.start = f.launchUnit(t, manager, bin)

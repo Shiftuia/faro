@@ -221,9 +221,6 @@ func validateStage(
 	if !validKey(s.Capacity) {
 		return errors.New("graph: stage " + string(s.ID) + " has invalid capacity key")
 	}
-	if err := validateNetwork(s); err != nil {
-		return err
-	}
 	switch s.Kind {
 	case contract.StageKindExecute:
 		if s.Agent == nil || s.Deliver != nil || s.Check != nil {
@@ -261,25 +258,6 @@ func validateStage(
 	return nil
 }
 
-// validateNetwork enforces the loader rule "network open only on an execute or check stage":
-// none or omitted takes any stage, open only one that runs in a container.
-func validateNetwork(s contract.WorkTypeStage) error {
-	if s.Network == nil {
-		return nil
-	}
-	switch *s.Network {
-	case contract.StageNetworkNone:
-		return nil
-	case contract.StageNetworkOpen:
-		if s.Kind != contract.StageKindExecute && s.Kind != contract.StageKindCheck {
-			return errors.New("graph: stage " + string(s.ID) + " declares network open outside execute or check")
-		}
-		return nil
-	default:
-		return errors.New("graph: stage " + string(s.ID) + " names unknown network " + string(*s.Network))
-	}
-}
-
 func validateAgent(
 	s contract.WorkTypeStage,
 	byID map[contract.OutputContract]Result,
@@ -295,7 +273,7 @@ func validateAgent(
 	}
 	for _, p := range a.Permissions {
 		switch p {
-		case contract.PermissionRo, contract.PermissionRw:
+		case contract.PermissionRo, contract.PermissionRw, contract.PermissionWeb:
 		default:
 			return errors.New("graph: stage " + string(s.ID) + " names unknown permission " + string(p))
 		}

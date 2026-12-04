@@ -718,7 +718,6 @@ func makeStartJobCommand(
 		Attempt:       run.Attempt,
 		Interruptible: graph.Interruptible(run.Kind),
 		FencingToken:  copyPtr(run.RepoLeaseFencingToken),
-		Network:       copyPtr(stageDef.Network),
 		Paths:         paths,
 		Repos:         repos,
 		WorkspaceKind: wsKind,

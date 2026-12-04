@@ -185,10 +185,6 @@
           "uniqueItems": true,
           "description": "Ordered stage ids: the stage's input is the newest recorded output of a listed stage, else the run's pin."
         },
-        "network": {
-          "$ref": "common.v1.json#/$defs/stage_network",
-          "description": "The network a run's container gets; omitted means none. Only an execute or check stage, which run in a container, may declare open."
-        },
         "agent": {
           "anyOf": [
             {
@@ -461,7 +457,6 @@
     "terminal_outcomes equals the set of end outcomes in the graph",
     "an agent stage's workspace slot is non-null exactly when intake.repos lists its count; an alias names a listed count; alias names are unique across declarations",
     "input_from lists existing execute or check stages, each once; a deliver or check stage lists at least one; a check stage lists only execute stages whose workspace slot one is rw-main, the stages that record an output commit",
-    "network open only on an execute or check stage",
     "repo_lease from task_primary has a null repo_id and needs intake.repos without zero; from config names a repo_id; a deliver stage has a repo_lease",
     "status active names no gaps; status preview names at least one",
     "an agent stage declaring permission rw, workspace kind rw-main or image key repo-toolchain declares all three, with rw-main in slot one and slots zero and many null",

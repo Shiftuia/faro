@@ -38,7 +38,8 @@ func testFixtures(t *testing.T) {
 		{name: "truncated", sid: "a1", class: contract.FailureClassProtocolError},
 		{name: "sigterm", sid: "a7", code: 143, class: contract.FailureClassProtocolError},
 		{name: "sigint", sid: "a8", terminal: true, class: contract.FailureClassProtocolError},
-		{name: "malformed-midstream", sid: "a1", class: contract.FailureClassProtocolError},
+		// Its truncated line is skipped; the result after it decides.
+		{name: "malformed-midstream", sid: "a1", terminal: true, body: true},
 		{name: "auth-401", sid: "a9", code: 1, terminal: true, class: contract.FailureClassAuth, status: 401},
 		{name: "v1-five-hour-429", sid: "b2", code: 1, terminal: true, class: contract.FailureClassLimit, status: 429, reset: 1794188400},
 		{name: "v1-auth-403-cloudflare", sid: "b3", code: 1, terminal: true, class: contract.FailureClassAuth, status: 403},

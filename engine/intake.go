@@ -224,8 +224,8 @@ func (w *writer) checkSpec(
 	if !decl.graph.AcceptsRepoCount(count) || !aliasAllows(alias, count) {
 		return refuse(contract.ErrorCodeRepoCount, "the work type does not take this number of repos")
 	}
-	if spec.Options != nil && spec.Options.Web != nil && *spec.Options.Web {
-		return refuse(contract.ErrorCodeOptionNotAllowed, "web is not yet built")
+	if spec.Options != nil && spec.Options.Web != nil && *spec.Options.Web && !declHasWebStage(decl.decl) {
+		return refuse(contract.ErrorCodeOptionNotAllowed, "no agent stage of this work type declares web")
 	}
 	if spec.Role != nil {
 		bridge, ok := w.e.cfg.Roles[string(*spec.Role)]
@@ -282,6 +282,17 @@ func refusePreview(name contract.Key, gaps []contract.Key) *Refusal {
 func declHasRwMainStage(decl contract.WorkType) bool {
 	for _, s := range decl.Stages {
 		if s.Agent != nil && s.Agent.Workspace.One != nil && *s.Agent.Workspace.One == contract.WorkspaceKindRwMain {
+			return true
+		}
+	}
+	return false
+}
+
+// declHasWebStage reports whether decl declares an agent stage with permission web: the only
+// stages a task's options.web means anything to.
+func declHasWebStage(decl contract.WorkType) bool {
+	for _, s := range decl.Stages {
+		if s.Agent != nil && slices.Contains(s.Agent.Permissions, contract.PermissionWeb) {
 			return true
 		}
 	}

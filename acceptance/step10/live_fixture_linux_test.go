@@ -54,7 +54,7 @@ func newLiveFixture(t *testing.T, mode string) *liveFixture {
 	for _, dir := range []string{"api", "data", "state", "runs", "workspaces", "temp", "types", "skills", "repo", "live", "account", "backup"} {
 		must(t, os.Mkdir(filepath.Join(f.root, dir), 0700))
 	}
-	proxy := f.prepare(t, mode, hostres, credential)
+	f.prepare(t, mode, hostres, credential)
 	f.client = &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var dialer net.Dialer
@@ -62,7 +62,7 @@ func newLiveFixture(t *testing.T, mode string) *liveFixture {
 		},
 		DisableKeepAlives: true,
 	}}
-	f.serve(t, proxy)
+	f.serve(t)
 	return f
 }
 
@@ -90,7 +90,7 @@ func swapCapable(t *testing.T, version string) bool {
 	return major > 0 || minor >= 8
 }
 
-func (f *liveFixture) prepare(t *testing.T, mode, hostres, credential string) string {
+func (f *liveFixture) prepare(t *testing.T, mode, hostres, credential string) {
 	t.Helper()
 	// The listener is reachable from the host. The probe may only try its own loopback.
 	loopback, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -111,9 +111,6 @@ func (f *liveFixture) prepare(t *testing.T, mode, hostres, credential string) st
 	f.prepareRepos(t, denied, mode, port)
 	f.prepareDeclaration(t)
 	f.writeConfig(t, hostres, credential)
-	// The shipped daemon binds and serves this socket. The synthetic probe
-	// needs neither model credentials nor upstream traffic.
-	return filepath.Join(f.root, "model.sock")
 }
 
 func (f *liveFixture) prepareRepos(t *testing.T, denied []string, mode, port string) {
@@ -201,7 +198,7 @@ func tomlConfig(value any) any {
 	return value
 }
 
-func (f *liveFixture) serve(t *testing.T, proxy string) {
+func (f *liveFixture) serve(t *testing.T) {
 	t.Helper()
 	binary := filepath.Join(f.root, "faro")
 	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "./cmd/faro")
@@ -211,7 +208,7 @@ func (f *liveFixture) serve(t *testing.T, proxy string) {
 		t.Fatalf("build production Faro: %v\n%s", err, out)
 	}
 	daemon := exec.Command(binary, "serve")
-	daemon.Env = append(os.Environ(), "FARO_CONFIG="+f.config, "FARO_MODEL_PROXY_SOCKET="+proxy)
+	daemon.Env = append(os.Environ(), "FARO_CONFIG="+f.config)
 	must(t, daemon.Start())
 	done := make(chan error, 1)
 	go func() { done <- daemon.Wait() }()

@@ -28,7 +28,7 @@ func forSession(raw []byte, sentinel string) []byte {
 // Faro's result checks. One repair can succeed or exhaust the repair allowance.
 // INV-8
 func testRepair(t *testing.T) {
-	for _, name := range []string{"repaired", "still-invalid", "missing-output", "auth-failure", "malformed-stream"} {
+	for _, name := range []string{"repaired", "still-invalid", "missing-output", "auth-failure"} {
 		t.Run(name, func(t *testing.T) { repairCase(t, name) })
 	}
 }
@@ -51,9 +51,6 @@ func repairCase(t *testing.T, name string) {
 	case "auth-failure":
 		first, code = forSession(fixture(t, "auth-401"), "a9"), 1
 		wantCalls, wantClass = 1, contract.FailureClassAuth
-	case "malformed-stream":
-		first = forSession(fixture(t, "malformed-midstream"), "a1")
-		wantCalls, wantClass = 1, contract.FailureClassProtocolError
 	}
 	stderr := []byte("fake stderr evidence\n")
 	f := fakeClaude(t, replay{stdout: first, stderr: stderr, code: code}, replay{stdout: second})

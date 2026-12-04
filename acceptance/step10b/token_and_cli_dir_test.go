@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -393,8 +392,6 @@ func TestRuntimeTokenAndPerRunCLIDir(t *testing.T) {
 		canaryToken     = "pilot-prep-runtime-canary-c4e190f3"
 		poisonHostToken = "pilot-prep-poison-host-token"
 		transcriptBody  = "{\"type\":\"assistant\",\"text\":\"runtime-transcript\"}\n"
-		instanceID      = contract.UUID("0193a5d0-0001-7000-8000-00000000fa41")
-		deploymentID    = contract.UUID("0193a5d0-0001-7000-8000-00000000fa42")
 	)
 
 	makeFakePodman := func(t *testing.T, stateDir string) string {
@@ -414,12 +411,7 @@ case "$1" in
   rm) /bin/rm -f "$state/running" "$state/container";;
   create)
     printf '%s\n' "$@" > "$state/create-args"
-    printf '%s\n' "$3" > "$state/container"
-    for arg do
-      case "$arg" in
-        faro.run=*) printf '%s\n' "${arg#*=}" > "$state/container-run";;
-      esac
-    done;;
+    printf '%s\n' "$3" > "$state/container";;
   start)
     : > "$state/running"
     while [ -f "$state/running" ]; do /bin/sleep 0.02; done;;
@@ -427,7 +419,10 @@ case "$1" in
     [ -f "$state/container" ] || exit 1
     running=false
     if [ -f "$state/running" ]; then running=true; fi
-    printf '[{"Id":"fake-id","State":{"Running":%s,"Pid":4242},"Config":{"Labels":{"faro.run":"%s","faro.deployment":"` + string(deploymentID) + `"}}}]\n' "$running" "$(/bin/cat "$state/container-run")";;
+    printf '[{"Id":"fake-id","State":{"Running":%s,"Pid":4242},"Config":{"Labels":{}}}]\n' "$running";;
+  container)
+    [ "$2" = exists ] || exit 125
+    [ -f "$state/container" ] || exit 1;;
   exec)
     [ -f "$state/running" ]
     printf '%s\n' "$@" > "$state/exec-args"
@@ -497,34 +492,23 @@ esac
 		return wrapper
 	}
 
-	makeRuntime := func(t *testing.T, stateDir string) (*podman.Runtime, string) {
+	makeRuntime := func(t *testing.T, stateDir string) *podman.Runtime {
 		t.Helper()
-		// Keep socket path short for sun_path even under long TMPDIR.
-		sockDir, err := os.MkdirTemp("", "faro-pp-")
-		kfix7Must(t, err)
-		t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
-		sock := filepath.Join(sockDir, "proxy.sock")
-		ln, err := net.Listen("unix", sock)
-		kfix7Must(t, err)
-		t.Cleanup(func() { _ = ln.Close() })
 		return podman.New(podman.Settings{
-			Executable:   makeFakePodman(t, stateDir),
-			ProxySocket:  sock,
-			InstanceID:   instanceID,
-			DeploymentID: deploymentID,
+			Executable: makeFakePodman(t, stateDir),
 			VerifyPlacement: func(_ context.Context, pid int) error {
 				if pid != 4242 {
 					return fmt.Errorf("unexpected pid %d", pid)
 				}
 				return nil
 			},
-		}), sock
+		})
 	}
 
 	t.Run("mounts-token-and-transcript", func(t *testing.T) {
 		t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", poisonHostToken)
 		dir := t.TempDir()
-		rt, proxySock := makeRuntime(t, dir)
+		rt := makeRuntime(t, dir)
 		job := kfix7AgentJob(t, dir)
 		tokenFile := string(job.Spec.Agent.TokenFile)
 		kfix7Write(t, tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN="+canaryToken+"\n"))
@@ -566,7 +550,6 @@ esac
 			workspace + ":" + workspace + ":ro",
 			cliDir + ":" + cliDir,
 			skillsDir + ":" + skillsDir + ":ro",
-			proxySock + ":" + proxySock,
 		}
 		for _, wantVol := range wantVols {
 			if !slices.Contains(createArgs, wantVol) {
@@ -652,7 +635,7 @@ esac
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			rt, _ := makeRuntime(t, dir)
+			rt := makeRuntime(t, dir)
 			job := kfix7AgentJob(t, dir)
 			tokenFile := string(job.Spec.Agent.TokenFile)
 			kfix7Write(t, tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN="+canaryToken+"\n"))

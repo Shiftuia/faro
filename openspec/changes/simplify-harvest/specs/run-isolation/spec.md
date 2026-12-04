@@ -43,29 +43,6 @@ The harvest SHALL scan its commit, written but not yet referenced, through a `Se
 
 ## MODIFIED Requirements
 
-### Requirement: One rootless container per agent run
-Every agent run and its repair SHALL use one fresh rootless Podman container inside the lease unit: non-root, no capabilities, a read-only image the job names (its stage's `[images.<key>]` row, pinned by digest) and never pulled (`--pull=never`), bounded tmpfs, the run's own model proxy (allowlist `api.anthropic.com`, `platform.claude.com`) and, on an `open` stage only, Podman's ordinary rootless network, web tools denied; launch SHALL fail if isolation or placement is unverified.
-
-#### Scenario: Mount allowlist (step10: TestContainerLaunchAndRepair)
-- **WHEN** a run's container starts
-- **THEN** it mounts only the checkout (per stage permission), `<run dir>/cli` read-write with `skills` read-only, and `<run dir>/model.sock`; `job.json`, `result.json`, `exit.json` and `exec.json` go only over `podman exec`
-
-#### Scenario: Isolation (step10: TestContainerRefusesUnverifiedIsolation, TestModelProxyAllowlist)
-- **WHEN** isolation cannot be verified; a turn reaches another host; Faro restarts with leftover containers
-- **THEN** launch fails; refused; only this deployment's quiet runs' containers go
-
-#### Scenario: The job's image (step10: TestContainerLaunchesTheJobsImage)
-- **WHEN** two jobs name different digest-pinned images; a job's image is not pinned by digest
-- **THEN** each container launches its own job's image; launch fails before any container command
-
-#### Scenario: Never pulled (step10: TestContainerNeverPulls)
-- **WHEN** a run's container is created
-- **THEN** its `create` or `run` passes `--pull=never`
-
-#### Scenario: The declared network (step10: TestContainerNetworkFollowsTheDeclaredStage)
-- **WHEN** `implement` and `check` both declare `open`; both omit `network`
-- **THEN** neither container is created with `--network none`, and the agent's keeps its model socket; both are
-
 ### Requirement: The harvest of a writable tree
 After an `rw-main` run's last valid turn (`done` or `blocked`, its question as its route's decision rules require) and its container's removal, the payload SHALL record the tree as at most one commit on `refs/faro/out/<run hex>`, created only, through git with Faro's clone as git dir, a scratch index and the checkout as work tree, never reading the workspace's `.git`; the run's end SHALL carry its output `{repo_id, base, commit, ref}`.
 

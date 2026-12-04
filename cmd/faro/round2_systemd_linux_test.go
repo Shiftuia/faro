@@ -263,8 +263,8 @@ func testBusTerminal(t *testing.T) {
 	}
 	env := fixtureEnvironment(p)
 	if env["HOSTRES_SLICE"] != slice || env[gitSEnv] != "17" ||
-		env["FARO_MODEL_PROXY_SOCKET"] != "" || env[daemonInstanceEnv] == "" || env[deploymentIDEnv] == "" {
-		t.Error("unit environment is missing trusted settings or did not honor the launch override")
+		env["FARO_MODEL_PROXY_SOCKET"] != "" || env["FARO_DAEMON_INSTANCE_ID"] != "" || env["FARO_DEPLOYMENT_ID"] != "" {
+		t.Error("unit environment is missing trusted settings, carries a container identity or did not honor the launch override")
 	}
 	observed, err := port.GetUnit(ctx, unit)
 	round2Must(t, err)

@@ -41,7 +41,6 @@ func TestKfix7PendingJobUsesJobSkillsCommit(t *testing.T) {
 
 		bin := buildRound2Faro(t, f.root)
 		installRound2Podman(t, f.root)
-		round2Write(t, f.path("require-bridge"), nil)
 		startRound2Broker(t, f.path("hostres.sock"))
 		manager := &fakeUserManager{}
 		manager.start = f.launchUnit(t, manager, bin)
@@ -90,7 +89,6 @@ func TestKfix7PendingJobUsesJobSkillsCommit(t *testing.T) {
 
 		bin := buildRound2Faro(t, f.root)
 		installRound2Podman(t, f.root)
-		round2Write(t, f.path("require-bridge"), nil)
 		startRound2Broker(t, f.path("hostres.sock"))
 		manager := &fakeUserManager{}
 		manager.start = f.launchUnit(t, manager, bin)
@@ -128,7 +126,6 @@ func TestKfix7StageInstructionsLookup(t *testing.T) {
 
 		bin := buildRound2Faro(t, f.root)
 		installRound2Podman(t, f.root)
-		round2Write(t, f.path("require-bridge"), nil)
 		startRound2Broker(t, f.path("hostres.sock"))
 		manager := &fakeUserManager{}
 		manager.start = f.launchUnit(t, manager, bin)
@@ -175,7 +172,6 @@ func TestKfix7StageInstructionsLookup(t *testing.T) {
 
 		bin := buildRound2Faro(t, f.root)
 		installRound2Podman(t, f.root)
-		round2Write(t, f.path("require-bridge"), nil)
 		startRound2Broker(t, f.path("hostres.sock"))
 		manager := &fakeUserManager{}
 		manager.start = f.launchUnit(t, manager, bin)
