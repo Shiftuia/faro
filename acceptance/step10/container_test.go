@@ -239,7 +239,11 @@ func checkContainerOptions(t *testing.T, f runFixture, args []string) {
 		!hasOption(args, "--security-opt", "no-new-privileges", "no-new-privileges=true") {
 		t.Errorf("missing pinned image, read-only rootfs or no-new-privileges: %q", args)
 	}
-	for _, flag := range []string{"--privileged", "--cap-add", "--device", "--volumes-from", "--entrypoint", "--env-host", "--mount-all"} {
+	// Faro names its own init (the check container does the same), so a stale image entrypoint never runs.
+	if ep := option(args, "--entrypoint"); ep != "" && ep != "/usr/bin/tini" {
+		t.Errorf("entrypoint %q, want Faro's own /usr/bin/tini in %q", ep, args)
+	}
+	for _, flag := range []string{"--privileged", "--cap-add", "--device", "--volumes-from", "--env-host", "--mount-all"} {
 		if slices.Contains(args, flag) || option(args, flag) != "" {
 			t.Errorf("unexpected isolation override %s in %q", flag, args)
 		}
