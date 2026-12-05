@@ -26,7 +26,7 @@ ARG OPENSPEC_VERSION=2.2.0
 ARG OPENSPEC_SHA512=b522cca7d3618c5f33a8d239de565c69e54e171136e6998c03b5990ec1d96cad5176ce11ea75de0a6de64b1bc13750dd8836ca3c11ee124a09ac1cc5dcf55a70
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl git make gcc libc6-dev dbus-daemon xz-utils \
+    && apt-get install -y --no-install-recommends ca-certificates curl git make gcc libc6-dev dbus-daemon xz-utils python3-jsonschema \
     && curl -fsSL -o /tmp/go.tgz https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz \
     && echo "${GO_SHA256}  /tmp/go.tgz" | sha256sum -c - \
     && tar -C /usr/local -xzf /tmp/go.tgz \
