@@ -122,3 +122,33 @@ Health SHALL list each work type of the latest `config.applied` by name with its
 #### Scenario: Preview visible, never run (daemon: TestServeListsAPreviewAndRefusesItsTasks)
 - **WHEN** the shipped research and `dev.repo-lite` are applied; a valid `dev.repo-lite` task is submitted twice with one key
 - **THEN** health is green and lists both, the UI shows the preview's gaps; both answers are `409 work_type_preview` with the four gaps, and no task exists
+
+### Requirement: Task pipeline in reads
+Every task summary (`/v1/tasks` items and `/v1/queue` tasks) and every task detail SHALL carry `pipeline`: one node per stage of the task's pinned work type in graph order (breadth-first from `entry`, each stage's edges in declaration order, each stage once), naming the stage's kind, its latest attempt's state and number (null and 0 while it has no run) and the class of its latest failed attempt (null when none failed).
+
+#### Scenario: Graph order (step12: TestTaskListCarriesPipelineInGraphOrder)
+- **WHEN** a work type lists its stages out of graph order; a graph branches, loops back and holds a stage no edge reaches
+- **THEN** each summary's and detail's nodes follow `entry` and the edges, each with its declared kind; each stage once, an unreached one after the rest in declaration order
+
+#### Scenario: Node per stage (step12: TestPipelineNodeIsLatestAttemptWithLastFailure, TestUnrunStagesAreNullAttemptZero, TestQueuedSummaryHasPipeline)
+- **WHEN** a stage failed twice and waits to retry, failed then succeeded, or never ran; a task is queued
+- **THEN** the latest attempt's state and number, with the latest failure's class kept after a success; null, 0 and null; the queue's summary equals the list's
+
+### Requirement: Summaries without a detail read
+A task summary SHALL carry `closed_at`, its outcome's `delivery_ref`, a `running_s` and `usage` equal to its detail's totals (FR-72), and an open gate's `question`, `opened_at`, `deadline` and `stage` (the stage of the run it names, null without one). A list whose usage sum cannot be written SHALL be refused `internal`, as the queue is.
+
+#### Scenario: Summary equals detail (step12: TestSummaryTotalsEqualDetailTotals, TestSummaryCarriesClosedAtAndDeliveryRef, TestOpenGateCarriesStageQuestionAndOpenedAt, TestHugeExponentCost)
+- **WHEN** tasks report exact, null, partial and no costs; end delivered or cancelled; block on a gate naming a run or none; one sum is unwritable
+- **THEN** usage and run time equal the detail's totals; closed time and delivery ref, else null; the gate's text, times and stage, else null; the list is refused `internal`
+
+### Requirement: List reads in constant queries
+`/v1/tasks` and `/v1/queue` SHALL read their task summaries in a number of store queries that grows neither with the tasks they list nor with their distinct pinned declarations: the runs, usage, gates and pinned declarations of every listed task are read together, and a task list reads no result schema. A page SHALL be built from its own rows only; the row past the limit only sets the cursor.
+
+#### Scenario: No query per task (step12: TestListReadQueryCountIsConstant, TestReadAnswersValidateAgainstApiRead)
+- **WHEN** both lists are read over a few tasks of two pins and over 40 more, each on its own revision, in every state; each answer is decoded
+- **THEN** the same number of store queries, none of them a task list's read of a result schema; every answer is valid `api-read.v1`
+- **AND** residual: the queue still loads each task that owns an active run on its own
+
+#### Scenario: Page from its own rows (step12: TestTaskPageNeverReadsBeyondItsLimit)
+- **WHEN** the task just past a page's limit has a usage sum no 32-character literal can write, or pins a declaration under a retired work-type contract
+- **THEN** the page reads with its own tasks and its cursor; the page holding the unwritable sum is refused `internal`

@@ -16,13 +16,17 @@ import (
 	"github.com/Shiftuia/faro/store"
 )
 
-// summaryRow is the stored form of one task summary.
+// summaryRow is the stored form of one task summary, its pipeline, running_s and usage excepted:
+// those come from a batched summaryTotals, attached once a page or the queue has read every row.
 type summaryRow struct {
 	id, title, workType, state, class, tier string
 	seq                                     int64
-	repo, stage, outcome                    sql.NullString
+	repo, stage, outcome, closedAt          sql.NullString
 	created, updated                        string
-	gateID, gateKind                        sql.NullString
+	// deliveryRef is the raw driver value of a coalesce(json_extract(...), ''): nil or a string,
+	// empty meaning none, since a real delivery ref is never empty.
+	deliveryRef                                                           any
+	gateID, gateKind, gateQuestion, gateOpenedAt, gateDeadline, gateStage sql.NullString
 }
 
 func (r summaryRow) summary() contract.TaskSummary {
@@ -32,11 +36,27 @@ func (r summaryRow) summary() contract.TaskSummary {
 		PrimaryRepo: optional[contract.Key](r.repo), CurrentStage: optional[contract.Key](r.stage),
 		OutcomeCode: optional[contract.OutcomeCode](r.outcome),
 		CreatedAt:   contract.Timestamp(r.created), UpdatedAt: contract.Timestamp(r.updated),
+		ClosedAt: optional[contract.Timestamp](r.closedAt), DeliveryRef: nonEmptyString(r.deliveryRef),
+		Pipeline: []contract.PipelineNode{},
 	}
 	if r.gateID.Valid {
-		out.OpenGate = &contract.TaskSummaryOpenGate{ID: contract.UUID(r.gateID.String), Kind: contract.GateKind(r.gateKind.String)}
+		out.OpenGate = &contract.TaskSummaryOpenGate{
+			ID: contract.UUID(r.gateID.String), Kind: contract.GateKind(r.gateKind.String), Question: r.gateQuestion.String,
+			OpenedAt: contract.Timestamp(r.gateOpenedAt.String), Deadline: optional[contract.Timestamp](r.gateDeadline),
+			Stage: optional[contract.Key](r.gateStage),
+		}
 	}
 	return out
+}
+
+// nonEmptyString reads a driver value of unknown nullable type back as *string, nil for anything
+// but a non-empty string.
+func nonEmptyString(v any) *string {
+	s, ok := v.(string)
+	if !ok || s == "" {
+		return nil
+	}
+	return &s
 }
 
 // TaskListQuery selects one page of the task list, newest first.
@@ -58,26 +78,40 @@ func TaskList(ctx context.Context, db *sql.DB, query TaskListQuery) (contract.Ta
 		params.BeforeSeq = sql.NullInt64{Int64: int64(*query.BeforeSeq), Valid: true}
 	}
 	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
-		rows, err := store.New(tx).ListTasks(ctx, params)
+		w := &writer{q: store.New(tx)}
+		rows, err := w.q.ListTasks(ctx, params)
+		if err != nil {
+			return err
+		}
+		if len(rows) > query.Limit {
+			rows = rows[:query.Limit]
+			last := contract.Seq(rows[len(rows)-1].Seq)
+			out.NextBeforeSeq = &last
+		}
+		refs := make([]taskRef, len(rows))
+		for i, r := range rows {
+			refs[i] = taskRef{id: r.ID, sha: r.WorkTypeSha256}
+		}
+		totals, err := w.summaryTotalsFor(ctx, refs)
 		if err != nil {
 			return err
 		}
 		for _, r := range rows {
-			out.Items = append(out.Items, summaryRow{
+			s := summaryRow{
 				id: r.ID, seq: r.Seq, title: r.Title, workType: r.WorkType, state: r.State, class: r.PriorityClass,
 				tier: r.Tier, repo: r.PrimaryRepo, stage: r.CurrentStage, outcome: r.OutcomeCode, created: r.CreatedAt,
-				updated: r.UpdatedAt, gateID: r.OpenGateID, gateKind: r.OpenGateKind,
-			}.summary())
+				updated: r.UpdatedAt, closedAt: r.ClosedAt, deliveryRef: r.DeliveryRef, gateID: r.OpenGateID,
+				gateKind: r.OpenGateKind, gateQuestion: r.OpenGateQuestion, gateOpenedAt: r.OpenGateOpenedAt,
+				gateDeadline: r.OpenGateDeadline, gateStage: r.OpenGateStage,
+			}.summary()
+			t := totals[r.ID]
+			s.Pipeline, s.RunningS, s.Usage = t.pipeline, t.runningS, t.usage
+			out.Items = append(out.Items, s)
 		}
 		return nil
 	})
 	if err != nil {
 		return contract.TaskList{}, fmt.Errorf("engine: task list: %w", err)
-	}
-	if len(out.Items) > query.Limit {
-		out.Items = out.Items[:query.Limit]
-		last := out.Items[len(out.Items)-1].Seq
-		out.NextBeforeSeq = &last
 	}
 	return out, nil
 }
@@ -132,6 +166,14 @@ func (w *writer) queuedTasks(ctx context.Context, now contract.Timestamp, waits 
 	if err != nil {
 		return nil, err
 	}
+	refs := make([]taskRef, len(rows))
+	for i, r := range rows {
+		refs[i] = taskRef{id: r.ID, sha: r.WorkTypeSha256}
+	}
+	totals, err := w.summaryTotalsFor(ctx, refs)
+	if err != nil {
+		return nil, err
+	}
 	ordered := make([]queuedRow, 0, len(rows))
 	for _, r := range rows {
 		class, err := queue.EffectivePriority(contract.PriorityClass(r.PriorityClass), contract.Timestamp(r.EnqueuedAt),
@@ -139,11 +181,16 @@ func (w *writer) queuedTasks(ctx context.Context, now contract.Timestamp, waits 
 		if err != nil {
 			return nil, err
 		}
-		ordered = append(ordered, queuedRow{class: class, enqueueSeq: r.EnqueueSeq, summary: summaryRow{
+		summary := summaryRow{
 			id: r.ID, seq: r.Seq, title: r.Title, workType: r.WorkType, state: r.State, class: r.PriorityClass,
 			tier: r.Tier, repo: r.PrimaryRepo, stage: r.CurrentStage, outcome: r.OutcomeCode, created: r.CreatedAt,
-			updated: r.UpdatedAt, gateID: r.OpenGateID, gateKind: r.OpenGateKind,
-		}.summary()})
+			updated: r.UpdatedAt, closedAt: r.ClosedAt, deliveryRef: r.DeliveryRef, gateID: r.OpenGateID,
+			gateKind: r.OpenGateKind, gateQuestion: r.OpenGateQuestion, gateOpenedAt: r.OpenGateOpenedAt,
+			gateDeadline: r.OpenGateDeadline, gateStage: r.OpenGateStage,
+		}.summary()
+		t := totals[r.ID]
+		summary.Pipeline, summary.RunningS, summary.Usage = t.pipeline, t.runningS, t.usage
+		ordered = append(ordered, queuedRow{class: class, enqueueSeq: r.EnqueueSeq, summary: summary})
 	}
 	slices.SortStableFunc(ordered, func(a, b queuedRow) int {
 		if c := strings.Compare(string(a.class), string(b.class)); c != 0 {

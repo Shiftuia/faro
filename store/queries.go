@@ -383,6 +383,27 @@ func (q *Queries) QueueRuns(ctx context.Context) ([]sqlcgen.QueueRunsRow, error)
 	return q.gen.QueueRuns(ctx)
 }
 
+// RunsForTasks returns every run of the listed tasks, for their pipeline
+// nodes and running_s totals, in one statement. taskIDs is a JSON array of
+// task ids.
+func (q *Queries) RunsForTasks(ctx context.Context, taskIDs string) ([]sqlcgen.RunsForTasksRow, error) {
+	return q.gen.RunsForTasks(ctx, taskIDs)
+}
+
+// InvocationUsageForTasks returns every invocation of the listed tasks'
+// runs, for their exact Go usage sums, in one statement. taskIDs is a JSON
+// array of task ids.
+func (q *Queries) InvocationUsageForTasks(ctx context.Context, taskIDs string) ([]sqlcgen.InvocationUsageForTasksRow, error) {
+	return q.gen.InvocationUsageForTasks(ctx, taskIDs)
+}
+
+// DeclarationsForShas returns the declaration of every listed sha256, for a
+// list read's pipeline nodes, in one statement however many pins are
+// listed. shas is a JSON array of sha256 values.
+func (q *Queries) DeclarationsForShas(ctx context.Context, shas string) ([]sqlcgen.DeclarationsForShasRow, error) {
+	return q.gen.DeclarationsForShas(ctx, shas)
+}
+
 // AccountInvocationUsage returns every invocation of an account-routed run
 // that ended in the queue's 7-day usage window.
 func (q *Queries) AccountInvocationUsage(ctx context.Context, arg AccountInvocationUsageParams) ([]sqlcgen.AccountInvocationUsageRow, error) {

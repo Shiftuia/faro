@@ -146,12 +146,14 @@ func (w *writer) taskDetail(ctx context.Context, agg aggregate, now contract.Tim
 	if err != nil {
 		return out, err
 	}
+	facts := make([]pipelineFact, 0, len(agg.state.Runs))
 	var total usageSum
 	for _, run := range agg.state.Runs {
 		rec, err := withUsage(run.Record)
 		if err != nil {
 			return out, err
 		}
+		facts = append(facts, pipelineFact{stage: rec.Stage, attempt: rec.Attempt, state: rec.State, failure: rec.FailureClass})
 		for _, inv := range rec.Invocations {
 			if err := total.add(inv.Usage); err != nil {
 				return out, err
@@ -171,6 +173,7 @@ func (w *writer) taskDetail(ctx context.Context, agg aggregate, now contract.Tim
 	if out.Totals.Usage, err = total.usage(); err != nil {
 		return out, err
 	}
+	out.Pipeline = pipelineNodes(agg.decl, facts)
 
 	if record.State == contract.TaskStateQueued {
 		record.EffectivePriorityClass, err = queue.EffectivePriority(record.Spec.PriorityClass,

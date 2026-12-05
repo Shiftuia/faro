@@ -34,6 +34,9 @@ type writer struct {
 	releasable bool
 	// sample offers the adapter's live wait of a run to a read; nil offers none.
 	sample WaitSampler
+	// declCache keeps every declaration this transaction already decoded, by sha256, so a read
+	// touching many tasks of a few work types (a list, the queue's snapshot) decodes each one once.
+	declCache map[string]declaration
 }
 
 func (e *Engine) writer(db store.DBTX) *writer { return &writer{e: e, q: store.New(db)} }
@@ -47,6 +50,7 @@ type declaration struct {
 // aggregate is a loaded task aggregate. A zero state means the task does not exist.
 type aggregate struct {
 	state      task.State
+	decl       contract.WorkType
 	graph      *graph.Graph
 	enqueuedAt string
 	// notifyOnEnd is the effective value a fresh intake computed; meaningless
@@ -69,6 +73,9 @@ func decodeStored[T any](schema string, raw []byte) (T, error) {
 }
 
 func (w *writer) declaration(ctx context.Context, sha string) (declaration, error) {
+	if d, ok := w.declCache[sha]; ok {
+		return d, nil
+	}
 	raw, err := w.q.WorkTypeBySHA(ctx, sha)
 	if err != nil {
 		return declaration{}, fmt.Errorf("engine: work type %s: %w", sha, err)
@@ -85,7 +92,52 @@ func (w *writer) declaration(ctx context.Context, sha string) (declaration, erro
 	if err != nil {
 		return declaration{}, fmt.Errorf("engine: work type %s: %w", sha, err)
 	}
-	return declaration{decl: decl, graph: g}, nil
+	d := declaration{decl: decl, graph: g}
+	if w.declCache == nil {
+		w.declCache = map[string]declaration{}
+	}
+	w.declCache[sha] = d
+	return d, nil
+}
+
+// declarationsByShas strictly decodes every distinct declaration of shas in one statement, for a
+// list read's pipeline nodes and a queue snapshot's queued-task entries: it never reads a result
+// schema or builds the execution graph, since both need only decl.Stages, decl.Edges, decl.Entry
+// and decl.Name.
+func (w *writer) declarationsByShas(ctx context.Context, shas []string) (map[string]contract.WorkType, error) {
+	out := make(map[string]contract.WorkType, len(shas))
+	if len(shas) == 0 {
+		return out, nil
+	}
+	raw, err := json.Marshal(shas)
+	if err != nil {
+		return nil, fmt.Errorf("engine: declaration shas: %w", err)
+	}
+	rows, err := w.q.DeclarationsForShas(ctx, string(raw))
+	if err != nil {
+		return nil, fmt.Errorf("engine: declarations: %w", err)
+	}
+	for _, r := range rows {
+		decl, err := decodeStored[contract.WorkType]("faro/work-type.v2", []byte(r.DeclarationJson))
+		if err != nil {
+			return nil, err
+		}
+		out[r.Sha256] = decl
+	}
+	return out, nil
+}
+
+// distinctShas lists shas once each, in first-seen order.
+func distinctShas(shas []string) []string {
+	seen := make(map[string]bool, len(shas))
+	out := make([]string, 0, len(shas))
+	for _, sha := range shas {
+		if !seen[sha] {
+			seen[sha] = true
+			out = append(out, sha)
+		}
+	}
+	return out
 }
 
 // stageResults reads the registered result schema of every execute stage decl names, re-deriving
@@ -175,6 +227,7 @@ func (w *writer) loadTask(ctx context.Context, id string) (aggregate, error) {
 			Runs:  runs,
 			Gates: gates,
 		},
+		decl:       decl.decl,
 		graph:      decl.graph,
 		enqueuedAt: row.EnqueuedAt,
 	}, nil
@@ -396,12 +449,17 @@ func (w *writer) snapshot(ctx context.Context, now contract.Timestamp) (queue.Sn
 	if err != nil {
 		return queue.Snapshot{}, fmt.Errorf("engine: queued tasks: %w", err)
 	}
+	shas := make([]string, len(queued))
+	for i, t := range queued {
+		shas[i] = t.WorkTypeSha256
+	}
+	decls, err := w.declarationsByShas(ctx, distinctShas(shas))
+	if err != nil {
+		return queue.Snapshot{}, err
+	}
 	for _, t := range queued {
-		decl, err := w.declaration(ctx, t.WorkTypeSha256)
-		if err != nil {
-			return queue.Snapshot{}, err
-		}
-		stage := decl.graph.Entry()
+		decl := decls[t.WorkTypeSha256]
+		stage := decl.Entry
 		if t.CurrentStage.Valid {
 			stage = contract.Key(t.CurrentStage.String)
 		}
@@ -410,7 +468,7 @@ func (w *writer) snapshot(ctx context.Context, now contract.Timestamp) (queue.Sn
 			EnqueueSeq:    contract.Seq(t.EnqueueSeq),
 			EnqueuedAt:    contract.Timestamp(t.EnqueuedAt),
 			PriorityClass: contract.PriorityClass(t.PriorityClass),
-			WorkType:      decl.decl.Name,
+			WorkType:      decl.Name,
 			Stage:         stage,
 			Role:          contract.Key(t.Role.String),
 			Tier:          contract.Tier(t.Tier),

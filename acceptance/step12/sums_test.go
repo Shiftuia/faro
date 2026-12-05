@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"strconv"
 	"testing"
 
 	"github.com/Shiftuia/faro/acceptance/internal/livewait"
@@ -190,18 +191,24 @@ func TestHugeExponentCost(t *testing.T) {
 			wantLiteralOrRefusal(t, readGuarded(t, h, runPath), runPath, schemaStageRun, literal, runCost)
 
 			// The queue sums every account's last 24 h and 7 d, which here hold the ordinary cost beside the
-			// literal: a sum no 32-character literal can write, so the whole queue read is refused.
+			// literal: a sum no 32-character literal can write, so the whole queue read is refused. The task
+			// list sums each listed task's usage, the mixed one's included, and is refused the same way.
 			for _, path := range []string{
 				"/v1/tasks/" + string(mixed),
 				"/v1/stage-runs/" + string(mixedRuns[0]),
 				insightPath("cost", windowFrom, windowTo),
 				"/v1/queue",
+				"/v1/tasks",
 			} {
 				wantReadError(t, readGuarded(t, h, path), path, http.StatusInternalServerError, "internal")
 			}
 
 			read(t, h, "/v1/tasks/"+string(ordinary), schemaTask)
-			read(t, h, "/v1/tasks", schemaTaskList)
+			// A page holding only the ordinary task, the oldest, reads.
+			older := scalar[int](t, f.peer, "SELECT seq FROM tasks WHERE id=?", sole)
+			page := read(t, h, "/v1/tasks?before_seq="+strconv.Itoa(older), schemaTaskList)
+			want(t, len(summaries(t, page)), 1)
+			want(t, summaries(t, page)[0]["id"], any(string(ordinary)))
 		})
 	}
 }

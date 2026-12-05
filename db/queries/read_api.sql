@@ -2,10 +2,14 @@
 -- sqlc (engine: sqlite).
 
 -- name: ListTasks :many
-SELECT t.id, t.seq, t.title, w.name AS work_type, t.state, t.priority_class, t.tier, t.primary_repo, t.current_stage,
-       t.outcome_code, t.created_at, t.updated_at, g.id AS open_gate_id, g.kind AS open_gate_kind
+SELECT t.id, t.seq, t.title, w.name AS work_type, t.work_type_sha256, t.state, t.priority_class, t.tier,
+       t.primary_repo, t.current_stage, t.outcome_code, t.created_at, t.updated_at, t.closed_at,
+       coalesce(json_extract(t.outcome_json, '$.delivery_ref'), '') AS delivery_ref,
+       g.id AS open_gate_id, g.kind AS open_gate_kind, g.question AS open_gate_question,
+       g.opened_at AS open_gate_opened_at, g.deadline AS open_gate_deadline, gr.stage AS open_gate_stage
 FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
 LEFT JOIN gates g ON g.task_id = t.id AND g.state = 'open'
+LEFT JOIN stage_runs gr ON gr.id = g.stage_run_id
 WHERE (t.state = sqlc.narg(state) OR sqlc.narg(state) IS NULL)
   AND (t.seq < sqlc.narg(before_seq) OR sqlc.narg(before_seq) IS NULL)
 ORDER BY t.seq DESC
@@ -54,12 +58,43 @@ ORDER BY s.created_seq, i.n;
 
 -- name: QueuedSummaries :many
 -- Every queued task in base order; the queue read applies aging in Go and numbers the positions.
-SELECT t.id, t.seq, t.title, w.name AS work_type, t.state, t.priority_class, t.tier, t.primary_repo, t.current_stage,
-       t.outcome_code, t.created_at, t.updated_at, t.enqueue_seq, t.enqueued_at, g.id AS open_gate_id, g.kind AS open_gate_kind
+-- A queued task is never blocked, so it carries no outcome and no open gate; the columns are kept
+-- so its summary shares one builder with ListTasks.
+SELECT t.id, t.seq, t.title, w.name AS work_type, t.work_type_sha256, t.state, t.priority_class, t.tier,
+       t.primary_repo, t.current_stage, t.outcome_code, t.created_at, t.updated_at, t.closed_at,
+       coalesce(json_extract(t.outcome_json, '$.delivery_ref'), '') AS delivery_ref,
+       t.enqueue_seq, t.enqueued_at, g.id AS open_gate_id, g.kind AS open_gate_kind, g.question AS open_gate_question,
+       g.opened_at AS open_gate_opened_at, g.deadline AS open_gate_deadline, gr.stage AS open_gate_stage
 FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
 LEFT JOIN gates g ON g.task_id = t.id AND g.state = 'open'
+LEFT JOIN stage_runs gr ON gr.id = g.stage_run_id
 WHERE t.state = 'queued'
 ORDER BY t.priority_class, t.enqueue_seq;
+
+-- name: RunsForTasks :many
+-- Every run of the listed tasks' ids (a JSON array), for their pipeline nodes and running_s
+-- totals, in one statement however many tasks are listed.
+SELECT task_id, stage, attempt, state, failure_class, running_s
+FROM stage_runs
+WHERE task_id IN (SELECT value FROM json_each(CAST(sqlc.arg(task_ids) AS TEXT)))
+ORDER BY task_id, created_seq;
+
+-- name: InvocationUsageForTasks :many
+-- Every invocation of the listed tasks' runs, raw for the exact Go sum that also builds a task
+-- detail's totals, in one statement however many tasks are listed (a JSON array of ids).
+SELECT s.task_id AS task_id, i.input_tokens, i.output_tokens, i.cache_read_tokens, i.cache_write_tokens,
+       i.reasoning_tokens, i.cost_usd, i.usage_partial
+FROM invocations i JOIN stage_runs s ON s.id = i.stage_run_id
+WHERE s.task_id IN (SELECT value FROM json_each(CAST(sqlc.arg(task_ids) AS TEXT)))
+ORDER BY s.task_id, s.created_seq, i.n;
+
+-- name: DeclarationsForShas :many
+-- Every distinct declaration the listed pins need, in one statement however
+-- many tasks or pins are listed: a list read orders stages from
+-- declaration_json alone, never a result schema or the execution graph.
+SELECT sha256, declaration_json
+FROM work_types
+WHERE sha256 IN (SELECT value FROM json_each(CAST(sqlc.arg(shas) AS TEXT)));
 
 -- name: QueueRuns :many
 -- Every active run, waiting ones included, so a task in retry backoff is visible.

@@ -3,10 +3,10 @@
 ## Next
 
 Order agreed with the owner 2026-12-05; each item is one OpenSpec change unless it says otherwise.
-1. **Deploy decoupling** (code landed 2026-12-05, v0.20.0): faro owns its images (`images/images.toml`, the Go toolchain carries its own gate tools) and every tunable default; `faro config validate` runs serve's pre-database checks; `faro-contract.toml` lets `dev.repo-lite` develop faro (`docs/deploy.md`). Host step: Ansible renders host facts only, builds per the manifest, validates before restart. Checkpoint 2026-12-12: the host runs from a host-facts-only config validated before restart.
-2. **Task-end notifications** (landed 2026-12-05, v0.21.0): opt-in `task_ended` (work type `notify_on_end`, task override; research and dev.repo-lite v6 on) and a second sink `[notify.agent]` (HMAC-signed webhook to the orchestrating agent) beside Discord, each sink with its own outbox state. Checkpoint 2026-12-12: a real task end reaches Discord and wakes the agent on the host.
-3. **Notifications on the host** (FR-68, A-10): the Notifier port is built; kill metric 2026-12-16: a real gate reaches the owner and `faro gate answer` works; record it here.
-4. **UI redesign** (owner 2026-12-05): one first-party JS file allowed (`script-src 'self'`, HQ iframe `allow-scripts`, still no forms): refresh every 10 s and on `visibilitychange`, sortable columns; one page with Now/Queue/Recent tables, each task with its stages as coloured circles (running spins), links to a run page with delivery detail (K-191). Plan and three HTML variants: research task `01a2432d-4cdd-7f4d-ab17-c2fc90e11375`; the owner picks one; built through `dev.repo-lite` on this repo (needs `faro-contract.toml` here and `make check` passing in the Go toolchain container). Same refresh for hostres-ui.
+1. **Deploy decoupling:** done 2026-12-05 (v0.20.0; host runs v0.21.0 from a host-facts-only config validated before restart): faro owns its images (`images/images.toml`) and tunable defaults; `faro config validate`; `faro-contract.toml` lets `dev.repo-lite` develop faro (`docs/deploy.md`).
+2. **Task-end notifications:** done 2026-12-05 (v0.21.0): opt-in `task_ended` (`notify_on_end`) and the HMAC-signed `[notify.agent]` sink beside Discord.
+3. **Notifications on the host:** done 2026-12-05 (#168 task end to Discord and the agent webhook; #189 decision gate answered with `faro gate answer`; #226 cancel).
+4. **UI redesign** (owner 2026-12-05) (S1 pipeline reads landed 2026-12-05, v0.22.0; S2–S5 via dev.repo-lite, then gate answers from the UI: option buttons on the run page and in HQ, actor from Access, CSRF-safe write): one first-party JS file allowed (`script-src 'self'`, HQ iframe `allow-scripts`, still no forms): refresh every 10 s and on `visibilitychange`, sortable columns; one page with Now/Queue/Recent tables, each task with its stages as coloured circles (running spins), links to a run page with delivery detail (K-191). Owner picked pipeline lanes with a counter strip (plan: research task `01a2432d-4cdd-7f4d-ab17-c2fc90e11375`); S1 `ui-pipeline-reads` (pipelines, totals, gate text in reads) code landed round 2, not yet host-verified; then S2 screen, S3 fragment+script, S4 run page, S5 CSS; built through `dev.repo-lite` on this repo (needs `faro-contract.toml` here and `make check` passing in the Go toolchain container). Same refresh for hostres-ui.
 5. **`dev.repo`** (L, design with the owner first): tests by one model (then protected), implement by another, `check`, review by another model family (`approve|changes`, at most 2 returns), deterministic merge (rebase on current main, re-check if main moved, fast-forward, push; conflict → gate). Per repo `merge = auto|gate`; the gate shows the diff summary and the review verdict and merges on the owner's yes.
 6. **Backlog, dependencies and chains** (design with the owner first, together with item 5; owner 2026-12-05):
    - Backlog in faro: tasks recorded but not admitted until approved, so the owner's and agents' work lives in faro, not in chat or Kanban. Owner's main requirement: the orchestrating agent finds its way among running, blocked, backlog and archived tasks without loading its context — compact filtered queries (state, repo, label, parent, text), short summaries by default, full detail on demand.
@@ -15,12 +15,12 @@ Order agreed with the owner 2026-12-05; each item is one OpenSpec change unless 
    - A `plan` work type: an agent turns a goal into task specs with dependencies, faro validates them and opens an approval gate, then admits them.
    - Prior art (Temporal child workflows, Argo/Dagster artifact passing, Symphony) through a research task before the design.
 7. **Code health pass** through faro itself, after item 5: `worker` size (K-130), the Known defects list, test layout.
-8. **Operator maintenance trigger** (FR-82, FR-83; code lands): `faro maintenance gc|backup` posts the trigger, waits and exits on the result; the daemon runs it and checks a backup restores. Kill metric by the checkpoint, 2026-12-10: a systemd user timer on the host runs both, each exits 0, `faro health` shows both times and a copy restores. Otherwise revert the executors and keep backups as an Ansible `sqlite3 .backup` job. The Ansible timer is the host step; record it here.
+8. **Operator maintenance trigger** (FR-82, FR-83; code lands): `faro maintenance gc|backup` posts the trigger, waits and exits on the result; the daemon runs it and checks a backup restores. Host step, kill metric by the checkpoint 2026-12-10: a systemd user timer on the host runs both, each exits 0, `faro health` shows both times and a copy restores; record it here. Otherwise revert the executors and keep backups as an Ansible `sqlite3 .backup` job.
 9. **Cleanup:** recorded captures for hostres events and the CLI stream (test half); K-98 (typed turn-end outcome, container probe `absent|present|unknown`); deletions: vendored hostres schemas and `PIN.json`, Faro's own hostres HTTP client if it fits.
 10. **Not built, later changes:** drain (`pause` level 2) before a planned restart; `superseded` and `faro task resubmit`; the `cli_untested_version` alert (K-65); GC trimming run dirs after `run_dir_retention_days` and removing `deliveries/<hex>` once its task ends (FR-83).
 11. **Acceptance READMEs** still point at retired refs (doccheck warns); the acceptance author drops them.
 
-Done 2026-12-03..05: data-only work types C1–C6 (declaration v2, preview status, typed delivery); `dev.repo-lite` E1–E6 (rw-main workspace, harvest to an out ref with gitleaks, `check` stage, local-branch delivery) and the owner-baseline simplifications (default rootless network, no model proxy, name-only container sweep, simpler harvest, paths and GC), released as v0.19.0. First real task delivered and merged: doccheck K-1 (task 63, `64b088f`). Read-only `/ui/` runs on the host through HQ.
+Done 2026-12-03..05, v0.19.0: data-only work types C1–C6 (declaration v2, preview status, typed delivery); `dev.repo-lite` E1–E6 (rw-main workspace, gitleaks-harvested out ref, `check` stage, local-branch delivery); owner-baseline simplifications (rootless network, no model proxy, name-only sweep, simpler harvest, paths, GC). First real task delivered: doccheck K-1 (task 63, `64b088f`). Read-only `/ui/` runs on the host through HQ.
 
 Phase exit met 2026-12-03: research delivered for hostres, video-studio (`352a8c6`, `a8da2a8`) and faro, the last surviving `kill -9` of `faro serve` (task `01a238d9-8ca3-7323-8f0b-2cdcae549054`, `6f1c4cd`).
 
@@ -31,17 +31,16 @@ Phase exit met 2026-12-03: research delivered for hostres, video-studio (`352a8c
 - **A-7** (high): `delivery.v1` is git/vault-shaped with rejections validated in core; the vault adapter decodes only research; startup does not check that a target accepts the source contract → port-level delivery result, startup compatibility check.
 - **A-9** (medium): the retry ladder (failure class → action) is a switch in core; config holds only numbers → ladder as config data.
 - **A-10** (medium, code lands): the notifier was wired to Discord in `notify`/engine → a Notifier port now owns it; close with item 2's run.
-- **A-11** closed C5 (2026-12-03): the vocabulary test now scans `worker` and forbids every shipped declaration's own name, alias, delivery target and leased repo id (`acceptance/boundary/worktype_vocabulary_test.go`), the conformance kits `worker/delivertest` and `worker/runnertest` exempt; fixed the two hits it found (`worker/prepare/checkout.go`'s generic nullable-member backfill, two `resultschema` comments).
+- **A-11** closed C5 (2026-12-03): a vocabulary test scans `worker` for shipped names, aliases, delivery targets and leased repo ids (`acceptance/boundary/worktype_vocabulary_test.go`, `worker/delivertest`/`worker/runnertest` exempt); fixed two hits in `worker/prepare/checkout.go` and `resultschema` comments.
 - Keep: single-writer pure core, the 3-method broker port behind a Journal, the opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL enum marker test, fail-closed lookups.
 
 ## Known defects
-- **K-202** (low, task-end notifications): a task whose only reported invocation cost is under 1e-30 renders `cost_usd` as a plain decimal over the strict decoder's 32-byte number limit (`dispatch/decimal.go`); the engine's formatter keeps such a value in exponent form.
-- **K-203** (low, task-end notifications): a host clock stepped back, then a cancel a second or more before the task's recorded creation, gives a negative `duration_s`, which `common.v1` refuses.
-- **K-204** (low): reusing a former agent chat target inherits its rate-limit history and can clear its `notification_failed` alert on a send, since both key on the row's target.
-- **K-205** (low): an upgraded legacy chat row's retry still queues with `sink` absent; the chat fallback routes it, but the row lacks the sink the command contract promises.
-- **K-199** (low, deploy decoupling): the toolchain image verifies openspec's npm tarball against its publisher's sha512, not sha256 as an earlier entry here said; npm still resolves openspec's dependencies fresh at every image build, unpinned.
-- **K-200** (low, deploy decoupling): a fresh check container's `make check` downloads Go modules into an empty cache over Podman's default network; `TestDeployerBuildsTheToolchainThatRunsFarosGate` mounts a populated cache and sets `GOPROXY=off` instead, so credential-free access to `github.com/Shiftuia/*` over the real network stays unverified.
-- **K-201** (low, deploy decoupling): a work type that adds a role still needs an automation change: roles stay the owner's policy, not defaulted.
+- **K-206** (low): `/v1/queue` loads each task owning an active run in full, one query set per such task.
+- **K-207** (medium, owner): a task pinned before work-type v2 (C4) no longer decodes; its detail and a page listing it are refused.
+- **K-208** (low): `/v1/queue` decodes each queued pin's declaration twice, once for the scheduler snapshot and once for the summary builder.
+- **K-202, K-203** (low, task-end notifications): a task whose only reported invocation cost is under 1e-30 renders `cost_usd` as a plain decimal over the strict decoder's 32-byte number limit (`dispatch/decimal.go`); the engine's formatter keeps such a value in exponent form. A host clock stepped back, then a cancel a second or more before the task's recorded creation, gives a negative `duration_s`, which `common.v1` refuses.
+- **K-204, K-205** (low): reusing a former agent chat target inherits its rate-limit history and can clear its `notification_failed` alert on a send, since both key on the row's target. An upgraded legacy chat row's retry still queues with `sink` absent; the chat fallback routes it, but the row lacks the sink the command contract promises.
+- **K-199, K-200, K-201** (low, deploy decoupling): the toolchain image verifies openspec's npm tarball against its publisher's sha512; npm still resolves openspec's dependencies fresh at every image build, unpinned. A fresh check container's `make check` downloads Go modules into an empty cache over Podman's network; `TestDeployerBuildsTheToolchainThatRunsFarosGate` mounts a populated cache and sets `GOPROXY=off` instead, so credential-free access to `github.com/Shiftuia/*` over the network stays unverified. A work type that adds a role still needs an automation change: roles stay the owner's policy, not defaulted.
 - **K-189** (low, owner baseline): a local-branch push runs the receiving clone's own git config; that clone is the owner's own and trusted.
 - **K-190** (low): a rework that records a new commit for the same task (E7) meets its own earlier `local-branch` branch as `rejected(branch_exists)`.
 - **K-191** (low): `/ui/` does not show a delivery's detail; `faro task show` does.
@@ -62,10 +61,8 @@ Phase exit met 2026-12-03: research delivered for hostres, video-studio (`352a8c
 - **K-171** (low): the rw prompt's Repositories line labels a checkout taken from a `base_branch` or an earlier output as on the main branch.
 - **K-172** (low): a daemon killed between committing a run's failed or stopped end and `deleteOutRefs` removing its out ref leaves the ref until the task closes and GC's own sweep prunes it.
 - **K-167** (low, docs): a changed config plus an occupied HTTP port commits `config.applied` before the bind fails; the `serve` comment overpromises.
-- **K-162** (low): a daemon stopped between unlinking a workspace's `.faro-owner` and its directory leaves it unmarked; GC then skips it.
-- **K-163** (low): `removals_failed` counts raw logs singly, a tree once (its first error logged); unrecorded invocations' logs stay until run dirs are trimmed.
-- **K-146** (low): serve's image probe (`podman image exists`, `adapters/podman/images.go`) has no timeout; a wedged rootless podman hangs startup.
-- **K-147** (low, dev hosts): the image check is not gated on a built systemd port like the hostres check; serving on macOS with `[images.*]` is refused.
+- **K-162, K-163** (low): a daemon stopped between unlinking a workspace's `.faro-owner` and its directory leaves it unmarked; GC then skips it. `removals_failed` counts raw logs singly, a tree once (its first error logged); unrecorded invocations' logs stay until run dirs are trimmed.
+- **K-146, K-147** (low, dev hosts): serve's image probe (`podman image exists`, `adapters/podman/images.go`) has no timeout; a wedged rootless podman hangs startup. The image check is not gated on a built systemd port like the hostres check; serving on macOS with `[images.*]` is refused.
 - **K-148** (low, before the next repo-contract version): `backfillNullableMembers` (`worker/prepare/checkout.go`) nulls every pointer member, including a future non-nullable one.
 - **K-130** (low, before item 6): `worker` is over 2,000 lines; C4 moved its workspace half to worker/prepare, which copied `worker`'s run-file helpers (atomic write, `runGit`) and exports 11 extra names; the exec half gives the helpers one owner.
 - **K-141** (low): the generated envelope validator in `core/task` emits its bounds (4000, 64, 200) as literals rather than reading `contracts/result-envelope.v1.json`. An edited bound splits worker and core, and `make contracts` drift cannot see it (INV-5).
@@ -74,8 +71,7 @@ Phase exit met 2026-12-03: research delivered for hostres, video-studio (`352a8c
 - **K-139** (low, simplification): the key rule is copied in `core/ops`, `core/queue`, `core/graph`, `core/task`, `engine`, `config` and `internal/contractgen`.
 - **K-136** (low): `/ui/` shows a null `cost_usd` as `$0.00` (`ui/format.go`).
 - **K-135** (low): a backup killed mid `VACUUM INTO` leaves `.faro-backup.tmp-<ns>` in `backup_dir` forever.
-- **K-132** (low): after a broker history regression an in-flight heartbeat is not cancelled; a halt racing `keepSession` can still send one heartbeat or save one session (`adapters/hostres/sessions.go`).
-- **K-133** (low): after a halt each watched lease's poller logs `hostres_watch_failed` every 8 s until restart; `hold`'s refusal should surface as `errHalted`.
+- **K-132, K-133** (low): after a broker history regression an in-flight heartbeat is not cancelled; a halt racing `keepSession` can still send one heartbeat or save one session (`adapters/hostres/sessions.go`). After a halt each watched lease's poller logs `hostres_watch_failed` every 8 s until restart; `hold`'s refusal should surface as `errHalted`.
 - **K-129** (low, docs): agent-turns FR-28 still names `RuntimeEnv` and says only the container adds `PWD`/`CLAUDE_CONFIG_DIR`.
 - **K-127** (low): a failed `/ui/` per-task read names no task and drops a waiting run's row.
 - **K-117** (low): a render or `Submit` error after a notification's claim leaves the row `dispatched` until restart (`dispatch/notifications.go`); health counts only `pending`.
@@ -107,11 +103,8 @@ Phase exit met 2026-12-03: research delivered for hostres, video-studio (`352a8c
 - **K-51** (minor, tests): `acceptance/step12/r1_test.go` lost the direct count of `stage_run.admitted` and the strictly-after-deadline probe.
 - **K-65** (minor): no runner CLI version is read, so `cli_version` is null and `cli_untested_version` never fires (FR-28).
 - **K-69** (medium): before opening a transcript, collection checks only `n >= 1`; two invocations sharing one `n` still authorize the read (`worker/collect.go`).
-- **K-72** (low): early socket validation can mask lock contention; a NUL in the lock path yields an untyped error.
-- **K-73** (low): with several bind callbacks, a later failure can leave an earlier listener open.
-- **K-74** (medium): a clone configured with `fetch.bundleURI` can write `refs/bundles/*` during Prepare's fetch.
-- **K-75** (medium): a `git fetch` can outlive a daemon-only kill and write its pin after the next startup sweep.
-- **K-76** (medium): two repo ids sharing one clone path collide on the run's pin ref.
+- **K-72, K-73** (low): early socket validation can mask lock contention; a NUL in the lock path yields an untyped error. With several bind callbacks, a later failure can leave an earlier listener open.
+- **K-74, K-75, K-76** (medium): a clone configured with `fetch.bundleURI` can write `refs/bundles/*` during Prepare's fetch. A `git fetch` can outlive a daemon-only kill and write its pin after the next startup sweep. Two repo ids sharing one clone path collide on the run's pin ref.
 - **K-82** (low, tests): `TestPrepareRetryUsesFreshCheckout/stale-registration` compares paths literally and fails on macOS; use a resolved `TMPDIR` such as `/private/tmp/<dir>`.
 - **K-126** (low): `engine.accountHolders` and `core/queue`'s `collectHolders` count holders twice; they can diverge.
 
@@ -119,7 +112,6 @@ Closed as won't fix: K-30 (stale), K-70, K-71, K-80, K-84 and K-85 (outside the 
 
 ## Not verified
 `make check` runs the daemon with temporary SQLite databases and Git repositories, fake D-Bus, Podman and process ports, and on Linux a private slots broker built from the pinned module. It runs without `realproc`.
-
 
 | Behaviour | What proves it | Owner |
 |---|---|---|
@@ -140,3 +132,4 @@ Closed as won't fix: K-30 (stale), K-70, K-71, K-80, K-84 and K-85 (outside the 
 | Local-branch delivery on a real clone | a real `dev.repo-lite` task on doccheck ends `checked` with its branch in `~/dev/doccheck` | dev.repo-lite |
 | A host-facts-only config renders and starts the release | the 2026-12-12 checkpoint: `faro config validate` accepts the rendered config before the host restart | Next 1 |
 | `make check` green inside the Go toolchain container | a `dev.repo-lite` task on faro itself, built through `images/toolchain-go`; `TestDeployerBuildsTheToolchainThatRunsFarosGate` (`-tags realproc`) not run this round, no podman or network reachable from the coding run | Next 1 |
+| S1 `ui-pipeline-reads`: `pipeline`, `closed_at`, `delivery_ref`, `running_s`, `usage` and `open_gate` text in `/v1/tasks` and `/v1/queue`, in constant store statements | a real `/v1/tasks` read on the host over its current tasks; the host is a read-only input to the coding run, so this is unverified here | Next 4 |

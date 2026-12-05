@@ -136,3 +136,23 @@ func SeedVocabulary(t testing.TB, db Execer) {
 		}
 	}
 }
+
+// SeedAllResultSchemas registers every shipped declaration's result schema, dev.repo-lite's included, for
+// fixtures that write domain rows of every shipped work type. Rows already there are kept.
+func SeedAllResultSchemas(t testing.TB, db Execer) {
+	t.Helper()
+	for name := range AllSchemas(t) {
+		id := "faro/" + strings.TrimSuffix(strings.TrimPrefix(name, schemasDir+"/"), ".json")
+		s := resultSchema(t, id, "config/work-types/schemas/", "declaration")
+		if _, err := db.ExecContext(t.Context(), `INSERT INTO result_schemas (id, sha256, schema_json, origin, added_seq)
+			VALUES (?, ?, ?, 'fixture', 1) ON CONFLICT DO NOTHING`, s.ID, s.SHA256, string(s.JSON)); err != nil {
+			t.Fatalf("seed result schema %s: %v", s.ID, err)
+		}
+		for _, key := range s.RoutingKeys {
+			if _, err := db.ExecContext(t.Context(), "INSERT INTO result_routing_keys (schema_id, key) VALUES (?, ?) ON CONFLICT DO NOTHING",
+				s.ID, key); err != nil {
+				t.Fatalf("seed routing key %s/%s: %v", s.ID, key, err)
+			}
+		}
+	}
+}

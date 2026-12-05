@@ -115,6 +115,39 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 	}, nil
 }
 
+// Order returns decl's stages breadth-first from its entry, following each stage's edges in
+// declaration order and visiting each stage once; a stage no edge reaches follows in declaration
+// order. It needs only the declaration, never a built Graph, so a list read can order a task's
+// pipeline without resolving result schemas.
+func Order(decl contract.WorkType) []contract.Key {
+	nexts := make(map[contract.Key][]contract.Key, len(decl.Edges))
+	for _, e := range decl.Edges {
+		if e.To.Stage != nil {
+			nexts[e.From] = append(nexts[e.From], *e.To.Stage)
+		}
+	}
+	seen := make(map[contract.Key]bool, len(decl.Stages))
+	order := make([]contract.Key, 0, len(decl.Stages))
+	queue := []contract.Key{decl.Entry}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if seen[cur] {
+			continue
+		}
+		seen[cur] = true
+		order = append(order, cur)
+		queue = append(queue, nexts[cur]...)
+	}
+	for _, s := range decl.Stages {
+		if !seen[s.ID] {
+			seen[s.ID] = true
+			order = append(order, s.ID)
+		}
+	}
+	return order
+}
+
 // Result returns stage's result schema and whether it exists: always for an execute stage,
 // never for a deliver one.
 func (g *Graph) Result(stage contract.Key) (Result, bool) {

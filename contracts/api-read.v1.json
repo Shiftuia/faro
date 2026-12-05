@@ -20,7 +20,12 @@
         "outcome_code",
         "created_at",
         "updated_at",
-        "open_gate"
+        "open_gate",
+        "pipeline",
+        "closed_at",
+        "delivery_ref",
+        "running_s",
+        "usage"
       ],
       "properties": {
         "id": {
@@ -89,7 +94,11 @@
               "additionalProperties": false,
               "required": [
                 "id",
-                "kind"
+                "kind",
+                "stage",
+                "question",
+                "opened_at",
+                "deadline"
               ],
               "properties": {
                 "id": {
@@ -97,6 +106,35 @@
                 },
                 "kind": {
                   "$ref": "common.v1.json#/$defs/gate_kind"
+                },
+                "stage": {
+                  "anyOf": [
+                    {
+                      "$ref": "common.v1.json#/$defs/stage_id"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The stage of the run the gate names; null for a gate that names no run."
+                },
+                "question": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4000
+                },
+                "opened_at": {
+                  "$ref": "common.v1.json#/$defs/timestamp"
+                },
+                "deadline": {
+                  "anyOf": [
+                    {
+                      "$ref": "common.v1.json#/$defs/timestamp"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               }
             },
@@ -104,9 +142,97 @@
               "type": "null"
             }
           ],
-          "description": "The open gate, so `faro gate answer` needs no gate list endpoint."
+          "description": "The open gate, so `faro gate answer` needs no gate list endpoint and a screen shows what it asks without a task read."
+        },
+        "pipeline": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pipeline_node"
+          },
+          "description": "Every stage of the task's pinned work type, in graph order."
+        },
+        "closed_at": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "delivery_ref": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The outcome's delivery ref@commit; null without an outcome or a delivery."
+        },
+        "running_s": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807,
+          "description": "Equal to the task detail's totals.running_s."
+        },
+        "usage": {
+          "$ref": "common.v1.json#/$defs/usage",
+          "description": "Equal to the task detail's totals.usage: the exact sum over every invocation of the task's runs."
         }
       }
+    },
+    "pipeline_node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "kind",
+        "state",
+        "attempt",
+        "last_failure_class"
+      ],
+      "properties": {
+        "stage": {
+          "$ref": "common.v1.json#/$defs/stage_id"
+        },
+        "kind": {
+          "$ref": "common.v1.json#/$defs/stage_kind"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/stage_run_state"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The latest attempt's state; null while the stage has no run."
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807,
+          "description": "The latest attempt's number; 0 while the stage has no run."
+        },
+        "last_failure_class": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/failure_class"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The failure class of the stage's latest failed attempt, whichever attempt that is; null when none failed."
+        }
+      },
+      "description": "One stage of the task's work type as its runs left it. Graph order: breadth-first from entry, each stage's edges in declaration order, each stage once."
     },
     "task": {
       "type": "object",
@@ -365,7 +491,8 @@
         "gates",
         "waits",
         "timeline",
-        "totals"
+        "totals",
+        "pipeline"
       ],
       "properties": {
         "schema": {
@@ -373,6 +500,13 @@
         },
         "task": {
           "$ref": "#/$defs/task"
+        },
+        "pipeline": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pipeline_node"
+          },
+          "description": "Every stage of the task's pinned work type, in graph order, stages without a run included; equal to the task's summary pipeline."
         },
         "stage_runs": {
           "type": "array",

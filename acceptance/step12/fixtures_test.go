@@ -100,6 +100,9 @@ type fixture struct {
 	reader *sql.DB
 	cfg    contract.Config
 	decl   worktype.Declaration
+	// path is the database file; types are the pinned declarations by name.
+	path  string
+	types map[contract.Key]worktype.Declaration
 }
 
 func digest(s string) contract.SHA256 {
@@ -117,7 +120,7 @@ func setup(t *testing.T) *fixture {
 func setupWithDeclarations(t *testing.T, cfg contract.Config, files map[string][]byte) *fixture {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "faro.db")
-	f := &fixture{db: pool(t, path), peer: pool(t, path), cfg: cfg}
+	f := &fixture{db: pool(t, path), peer: pool(t, path), cfg: cfg, path: path, types: map[contract.Key]worktype.Declaration{}}
 	f.reader = queryOnly(t, path)
 	write(t, f.db, "PRAGMA journal_mode=WAL")
 	must(t, store.MigrateUp(t.Context(), f.db))
@@ -131,6 +134,7 @@ func setupWithDeclarations(t *testing.T, cfg contract.Config, files map[string][
 	var refs []contract.WorkTypeRef
 	for _, d := range ds {
 		refs = append(refs, d.Ref)
+		f.types[d.Ref.Name] = d
 		if d.Ref.Name == "research" {
 			f.decl = d
 		}
@@ -174,7 +178,13 @@ func (f *fixture) task(t *testing.T, db sqlWriter, n int, state, stage, priority
 
 func created(t *testing.T, db sqlWriter, owner, run int, stage string, attempt int, retry *contract.Timestamp) int64 {
 	t.Helper()
-	p := contract.EventPayloadStageRunCreated{Stage: contract.Key(stage), Kind: contract.StageKind(stage), Attempt: attempt, RetryAfter: retry}
+	return createdAs(t, db, owner, run, stage, stage, attempt, retry)
+}
+
+// createdAs records a run's stage_run.created for a stage whose id is not its kind.
+func createdAs(t *testing.T, db sqlWriter, owner, run int, stage, kind string, attempt int, retry *contract.Timestamp) int64 {
+	t.Helper()
+	p := contract.EventPayloadStageRunCreated{Stage: contract.Key(stage), Kind: contract.StageKind(kind), Attempt: attempt, RetryAfter: retry}
 	if retry != nil {
 		failure := contract.FailureClassTransient
 		p.Inputs.PreviousFailure = &failure

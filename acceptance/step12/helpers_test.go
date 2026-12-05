@@ -340,11 +340,17 @@ type runSeed struct {
 	// routed gives a live run its resolved route; terminal runs always have one.
 	routed  bool
 	started string
+	// kind is the stage's kind where it differs from its id.
+	kind string
 }
 
 func (f *fixture) seedRun(t *testing.T, s runSeed) {
 	t.Helper()
-	seq := created(t, f.db, s.task, s.n, s.stage, s.attempt, s.retry)
+	kind := s.kind
+	if kind == "" {
+		kind = s.stage
+	}
+	seq := createdAs(t, f.db, s.task, s.n, s.stage, kind, s.attempt, s.retry)
 	terminal := s.ended != ""
 	var failure, signature, result, schema, routing, cause, cli, model, effort, source, account any
 	switch s.state {
@@ -353,7 +359,7 @@ func (f *fixture) seedRun(t *testing.T, s runSeed) {
 	case "stopped":
 		cause = "cancel"
 	case "succeeded":
-		if s.stage == "deliver" {
+		if kind == "deliver" {
 			result, schema, routing = encoded(t, example[map[string]any](t, "delivery.delivered")), "faro/delivery.v2", "delivered"
 		} else {
 			result, schema, routing = encoded(t, shipped.ResearchDone[map[string]any](t)), "faro/result.research.v2", "done"
@@ -377,7 +383,7 @@ func (f *fixture) seedRun(t *testing.T, s runSeed) {
 	write(t, f.db, `INSERT INTO stage_runs(id,task_id,stage,kind,attempt,created_seq,state,created_at,retry_after,started_at,ended_at,failure_class,failure_signature,
  stop_cause,result_json,result_schema,routing_key,resolved_cli,resolved_model,resolved_effort,route_source,account_id,running_s)
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		id(s.n), id(s.task), s.stage, s.stage, s.attempt, seq, s.state, epoch, retry, started, ended, failure, signature,
+		id(s.n), id(s.task), s.stage, kind, s.attempt, seq, s.state, epoch, retry, started, ended, failure, signature,
 		cause, result, schema, routing, cli, model, effort, source, account, s.runningS)
 	hash := strings.Repeat("a", 64)
 	for i, inv := range s.invs {

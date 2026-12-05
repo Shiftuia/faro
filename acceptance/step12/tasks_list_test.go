@@ -152,7 +152,9 @@ func TestTaskListFilterAndGate(t *testing.T) {
 	}
 	blocked := summaries(t, read(t, h, "/v1/tasks?state=blocked", schemaTaskList))[0]
 	want(t, blocked["id"], any(id(12)))
-	want(t, encoded(t, blocked["open_gate"]), encoded(t, object{"id": id(312), "kind": "failure"}))
+	gate := blocked["open_gate"].(object)
+	want(t, gate["id"], any(id(312)))
+	want(t, gate["kind"], any("failure"))
 	for _, s := range summaries(t, read(t, h, "/v1/tasks?state=queued", schemaTaskList)) {
 		want(t, s["open_gate"], nil)
 	}

@@ -2750,6 +2750,27 @@ const PermissionRo Permission = "ro"
 const PermissionRw Permission = "rw"
 const PermissionWeb Permission = "web"
 
+// One stage of the task's work type as its runs left it. Graph order:
+// breadth-first from entry, each stage's edges in declaration order, each stage
+// once.
+type PipelineNode struct {
+	// The latest attempt's number; 0 while the stage has no run.
+	Attempt int `json:"attempt"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind StageKind `json:"kind"`
+
+	// The failure class of the stage's latest failed attempt, whichever attempt
+	// that is; null when none failed.
+	LastFailureClass *FailureClass `json:"last_failure_class"`
+
+	// Stage corresponds to the JSON schema field "stage".
+	Stage Key `json:"stage"`
+
+	// The latest attempt's state; null while the stage has no run.
+	State *StageRunState `json:"state"`
+}
+
 type PriorityClass string
 
 const PriorityClassP1 PriorityClass = "p1"
@@ -3324,6 +3345,10 @@ type TaskDetail struct {
 	// Gates corresponds to the JSON schema field "gates".
 	Gates []GateRecord `json:"gates"`
 
+	// Every stage of the task's pinned work type, in graph order, stages without a
+	// run included; equal to the task's summary pipeline.
+	Pipeline []PipelineNode `json:"pipeline"`
+
 	// Schema corresponds to the JSON schema field "schema".
 	Schema string `json:"schema"`
 
@@ -3516,23 +3541,35 @@ const TaskStateQueued TaskState = "queued"
 const TaskStateRunning TaskState = "running"
 
 type TaskSummary struct {
+	ClosedAt *Timestamp `json:"closed_at"`
+
 	// CreatedAt corresponds to the JSON schema field "created_at".
 	CreatedAt Timestamp `json:"created_at"`
 
 	CurrentStage *Key `json:"current_stage"`
 
+	// The outcome's delivery ref@commit; null without an outcome or a delivery.
+	DeliveryRef *string `json:"delivery_ref"`
+
 	// ID corresponds to the JSON schema field "id".
 	ID UUID `json:"id"`
 
-	// The open gate, so `faro gate answer` needs no gate list endpoint.
+	// The open gate, so `faro gate answer` needs no gate list endpoint and a screen
+	// shows what it asks without a task read.
 	OpenGate *TaskSummaryOpenGate `json:"open_gate"`
 
 	OutcomeCode *OutcomeCode `json:"outcome_code"`
+
+	// Every stage of the task's pinned work type, in graph order.
+	Pipeline []PipelineNode `json:"pipeline"`
 
 	PrimaryRepo *Key `json:"primary_repo"`
 
 	// PriorityClass corresponds to the JSON schema field "priority_class".
 	PriorityClass PriorityClass `json:"priority_class"`
+
+	// Equal to the task detail's totals.running_s.
+	RunningS int `json:"running_s"`
 
 	// Seq corresponds to the JSON schema field "seq".
 	Seq Seq `json:"seq"`
@@ -3549,17 +3586,33 @@ type TaskSummary struct {
 	// UpdatedAt corresponds to the JSON schema field "updated_at".
 	UpdatedAt Timestamp `json:"updated_at"`
 
+	// Equal to the task detail's totals.usage: the exact sum over every invocation of
+	// the task's runs.
+	Usage Usage `json:"usage"`
+
 	// WorkType corresponds to the JSON schema field "work_type".
 	WorkType Key `json:"work_type"`
 }
 
-// The open gate, so `faro gate answer` needs no gate list endpoint.
+// The open gate, so `faro gate answer` needs no gate list endpoint and a screen
+// shows what it asks without a task read.
 type TaskSummaryOpenGate struct {
+	Deadline *Timestamp `json:"deadline"`
+
 	// ID corresponds to the JSON schema field "id".
 	ID UUID `json:"id"`
 
 	// Kind corresponds to the JSON schema field "kind".
 	Kind GateKind `json:"kind"`
+
+	// OpenedAt corresponds to the JSON schema field "opened_at".
+	OpenedAt Timestamp `json:"opened_at"`
+
+	// Question corresponds to the JSON schema field "question".
+	Question string `json:"question"`
+
+	// The stage of the run the gate names; null for a gate that names no run.
+	Stage *Key `json:"stage"`
 }
 
 type TerminalStageRunState string
