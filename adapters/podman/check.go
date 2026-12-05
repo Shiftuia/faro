@@ -82,10 +82,22 @@ func checkCreateArgs(name string, job contract.Job) []string {
 		"--entrypoint", checkEntrypoint,
 		"--volume", workspace + ":" + workspace + ":rw",
 	}
-	if job.Dev != nil && job.Dev.ScratchMiB != nil {
+	if checkTMPDIR(job) == "/scratch" {
 		args = append(args, "--tmpfs", fmt.Sprintf("/scratch:size=%dm,mode=1777", *job.Dev.ScratchMiB))
 	}
 	return append(append(args, job.Spec.Check.Image), checkEntrypointArgs...)
+}
+
+// checkTMPDIR is /scratch when job declares a `[dev] scratch_mib`, the same condition under
+// which checkCreateArgs mounts it as a tmpfs of that size; otherwise /tmp, the container's
+// bounded default. A declared scratch is the toolchain's own working space (run-isolation: "One
+// container per check run"): Go's build and module caches, test temp dirs and any other scratch
+// a check's argv needs all belong there instead of the much smaller /tmp.
+func checkTMPDIR(job contract.Job) string {
+	if job.Dev != nil && job.Dev.ScratchMiB != nil {
+		return "/scratch"
+	}
+	return "/tmp"
 }
 
 // execCheckCommand runs job's check argv once by podman exec, bounded by its own timeout_s
@@ -96,13 +108,7 @@ func (r *Runtime) execCheckCommand(ctx context.Context, name string, job contrac
 	spec := job.Spec.Check
 	execCtx, cancel := context.WithTimeout(ctx, time.Duration(*spec.TimeoutS)*time.Second)
 	defer cancel()
-	args := []string{"exec", "--workdir", string(job.Paths.Workspace), "--env", "TMPDIR=/tmp"}
-	for _, e := range spec.Env {
-		args = append(args, "--env", e.Name+"="+e.Value)
-	}
-	args = append(args, name)
-	args = append(args, job.Dev.CheckArgv...)
-	cmd := exec.CommandContext(execCtx, r.settings.executable(), args...)
+	cmd := exec.CommandContext(execCtx, r.settings.executable(), checkExecArgs(name, job)...)
 	cmd.Stdout, cmd.Stderr = output, output
 	err := cmd.Run()
 	if execCtx.Err() != nil && ctx.Err() == nil {
@@ -128,6 +134,19 @@ func (r *Runtime) execCheckCommand(ctx context.Context, name string, job contrac
 		return worker.CommandResult{ExitCode: exitCode, Signal: signal}, nil
 	}
 	return worker.CommandResult{}, fmt.Errorf("adapters/podman: check exec: %w", err)
+}
+
+// checkExecArgs is the podman exec command that runs job's check argv once in name
+// (run-isolation: "One container per check run"): TMPDIR by checkTMPDIR, then the contract's own
+// env, each a literal NAME=value, and the exec ends with the argv.
+func checkExecArgs(name string, job contract.Job) []string {
+	spec := job.Spec.Check
+	args := []string{"exec", "--workdir", string(job.Paths.Workspace), "--env", "TMPDIR=" + checkTMPDIR(job)}
+	for _, e := range spec.Env {
+		args = append(args, "--env", e.Name+"="+e.Value)
+	}
+	args = append(args, name)
+	return append(args, job.Dev.CheckArgv...)
 }
 
 // checkExit is the exec client's own exit, as faro/result.check.v1 holds it: a signal's name, by

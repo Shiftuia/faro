@@ -87,7 +87,7 @@ func (r *Runtime) Run(ctx context.Context, invocation worker.Invocation) (worker
 	if err != nil {
 		return worker.InvocationResult{}, err
 	}
-	return r.runTurn(ctx, c.name, invocation.Job.StageRunID, turn, secrets)
+	return r.runTurn(ctx, c.name, invocation.Job, turn, secrets)
 }
 
 // Close ends and removes job's run's container by its deterministic name,

@@ -13,27 +13,14 @@ import (
 	"github.com/Shiftuia/faro/worker"
 )
 
-// runTurn runs one CLI turn of run inside name, through podman exec, framing
+// runTurn runs one CLI turn of job inside name, through podman exec, framing
 // whatever command and environment turn plans: the container runtime names
 // no CLI of its own. A refusal precedes every container side effect (INV-3);
 // the caller verifies this before the container is ever touched.
 func (r *Runtime) runTurn(
-	ctx context.Context, name string, run contract.UUID, turn worker.Turn, secrets []worker.Secret,
+	ctx context.Context, name string, job contract.Job, turn worker.Turn, secrets []worker.Secret,
 ) (worker.InvocationResult, error) {
-	args := []string{"exec", "--interactive", "--workdir", turn.Workspace()}
-	for _, kv := range turn.Env() {
-		args = append(args, "--env", kv)
-	}
-	args = append(args, "--env", "TMPDIR=/tmp")
-	for _, s := range secrets {
-		// Bare, never "=<value>": podman reads the name from its own process
-		// environment (cmd.Env below) and passes it through, so no secret
-		// value ever appears in this argv (ADR 0029).
-		args = append(args, "--env", s.Name)
-	}
-	args = append(args, name)
-	args = append(args, turn.Command()...)
-	cmd := exec.Command(r.settings.executable(), args...)
+	cmd := exec.Command(r.settings.executable(), turnExecArgs(name, job, turn, secrets)...)
 	cmd.Env = execEnv(secrets)
 	got, err := turn.Run(ctx, cmd)
 	if got.Watchdog != "" || ctx.Err() != nil {
@@ -43,7 +30,7 @@ func (r *Runtime) runTurn(
 		// A removal failure here means that confirmation never came, and must
 		// surface rather than be swallowed: it is the one evidence that the
 		// in-container process might still be running.
-		if teardownErr := r.endContainer(name, run); teardownErr != nil {
+		if teardownErr := r.endContainer(name, job.StageRunID); teardownErr != nil {
 			if ctx.Err() != nil {
 				// Returned on its own: joining it onto err, which can be
 				// nothing more than ctx's own error, would let worker.turns
@@ -57,6 +44,25 @@ func (r *Runtime) runTurn(
 		return worker.InvocationResult{}, fmt.Errorf("adapters/podman: %w", err)
 	}
 	return got, nil
+}
+
+// turnExecArgs is the podman exec command of one CLI turn of job in name: the turn's own workdir
+// and env, then TMPDIR by agentTMPDIR (the same rule createArgs used for the container's own
+// create), each secret's bare name, the container's name and the turn's command.
+func turnExecArgs(name string, job contract.Job, turn worker.Turn, secrets []worker.Secret) []string {
+	args := []string{"exec", "--interactive", "--workdir", turn.Workspace()}
+	for _, kv := range turn.Env() {
+		args = append(args, "--env", kv)
+	}
+	args = append(args, "--env", "TMPDIR="+agentTMPDIR(job))
+	for _, s := range secrets {
+		// Bare, never "=<value>": podman reads the name from its own process
+		// environment (cmd.Env below) and passes it through, so no secret
+		// value ever appears in this argv (ADR 0029).
+		args = append(args, "--env", s.Name)
+	}
+	args = append(args, name)
+	return append(args, turn.Command()...)
 }
 
 // execEnv is the podman exec subprocess's own environment: the caller's,

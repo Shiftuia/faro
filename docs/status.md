@@ -22,6 +22,8 @@ Order agreed with the owner 2026-12-05; each item is one OpenSpec change unless 
 
 Done 2026-12-03..05, v0.19.0: data-only work types C1–C6 (declaration v2, preview status, typed delivery); `dev.repo-lite` E1–E6 (rw-main workspace, gitleaks-harvested out ref, `check` stage, local-branch delivery); owner-baseline simplifications (rootless network, no model proxy, name-only sweep, simpler harvest, paths, GC). First real task delivered: doccheck K-1 (task 63, `64b088f`). Read-only `/ui/` runs on the host through HQ.
 
+`check-scratch-tmp`: TMPDIR follows scratch_mib to /scratch, not /tmp.
+
 Phase exit met 2026-12-03: research delivered for hostres, video-studio (`352a8c6`, `a8da2a8`) and faro, the last surviving `kill -9` of `faro serve` (task `01a238d9-8ca3-7323-8f0b-2cdcae549054`, `6f1c4cd`).
 
 **Architecture debt** (review 2026-12-02 at f31cf0b; fix with the item that touches it):

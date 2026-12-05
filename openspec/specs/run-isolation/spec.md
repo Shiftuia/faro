@@ -111,11 +111,15 @@ A run's `refs/faro/out/<run hex>` SHALL be deleted from its clone once the write
 - **THEN** GC counts a failed removal and fails, never reporting a clean sweep
 
 ### Requirement: One container per check run
-A check run SHALL use one fresh rootless container under the agent run's naming and placement check, removed by name, best effort, and swept at startup, Podman's default network, its toolchain image never pulled and Faro's own init as entrypoint, with no model socket, proxy or secret, its fresh checkout writable whole, `/tmp` and `/scratch` tmpfs, and run `argv` there by one `podman exec` given only `TMPDIR` and the contract's `env`, each literally.
+A check run SHALL use one fresh rootless container under the agent run's naming and placement check, removed by name, best effort, and swept at startup, Podman's default network, its toolchain image never pulled and Faro's own init as entrypoint, with no model socket, proxy or secret, its fresh checkout writable whole, `/tmp` and `/scratch` tmpfs, and run `argv` there by one `podman exec` given only a scratch-aware `TMPDIR` and the contract's `env`, each literally.
 
 #### Scenario: Nothing to reach the model (step10: TestCheckContainerHoldsNoModelSocketOrSecret)
 - **WHEN** a check runs for a contract with an env list, its payload's own environment holding the model token and Faro's variables
 - **THEN** its container mounts no socket and no CLI directory, sets no proxy or Faro variable and mounts the checkout writable with no read-only path; the exec passes every variable as `NAME=value`, only `TMPDIR` and the contract's, and ends with the argv
+
+#### Scenario: Scratch-aware TMPDIR (podman: TestCheckArgsPointTMPDIRAtScratchWhenDeclared, TestCheckArgsKeepTMPDIRAtTmpWithoutScratch)
+- **WHEN** a check job declares `[dev] scratch_mib`, the same condition that mounts `/scratch`; one that does not
+- **THEN** its exec's `TMPDIR` is `/scratch`; `/tmp`
 
 ### Requirement: Check output and time
 A check's stdout and stderr SHALL go as one stream to `<run dir>/check.log` (`0600`) up to `output_bytes`, read and counted past it so the command never blocks, and `timeout_s` SHALL bound the command, after which Faro ends it and removes its container. The result's `log_tail` SHALL be the output's last bytes, sanitised so every invalid UTF-8 sequence and every control but tab and newline is U+FFFD, at most 16384 bytes from a character boundary.
@@ -125,11 +129,15 @@ A check's stdout and stderr SHALL go as one stream to `<run dir>/check.log` (`06
 - **THEN** `check.log` holds exactly the first `output_bytes` bytes, the stderr line among them; the result counts every byte and is `truncated`; the tail is valid UTF-8 of at most 16384 bytes ending with the last line, each refused byte or control a U+FFFD and the tab kept
 
 ### Requirement: Protected paths from the repo contract
-An `rw` run's protected paths SHALL be its main branch contract's `[dev] protected_paths` alone: an entry without `/` matches any path component, one with `/` its path from the root and all below, split on `/`, never a regex. Its container SHALL mount the checkout read-write, `.git` included, with no read-only path beneath it, and `/scratch` as tmpfs.
+An `rw` run's protected paths SHALL be its main branch contract's `[dev] protected_paths` alone: an entry without `/` matches any path component, one with `/` its path from the root and all below, split on `/`, never a regex. Its container SHALL mount the checkout read-write, `.git` included, with no read-only path beneath it, and `/scratch` as tmpfs with a scratch-aware `TMPDIR` and `GOTMPDIR`.
 
 #### Scenario: Whole checkout writable (step10: TestRwTurnMountsTheWholeCheckoutWritable)
 - **WHEN** an `rw` turn launches on a checkout holding the contract's entries, `.github/` and `faro-contract.toml`
 - **THEN** the checkout is mounted writable with no volume beneath it; the published job's protected paths are the contract's alone and it lists no read-only path; `/scratch` is a tmpfs of `scratch_mib` with mode `1777`; `--pull=never`
+
+#### Scenario: Scratch-aware TMPDIR and GOTMPDIR (podman: TestCreateArgsPointTMPDIRAndGOTMPDIRAtScratchWhenDeclared, TestCreateArgsKeepTMPDIRAndGOTMPDIRAtTmpWithoutScratch, TestTurnExecArgsPointTMPDIRAtScratchWhenDeclared, TestTurnExecArgsKeepTMPDIRAtTmpWithoutScratch)
+- **WHEN** an `rw` run's job declares `[dev] scratch_mib`; one that does not; either run's container executes a turn
+- **THEN** the container's own create sets `TMPDIR` and `GOTMPDIR` to `/scratch`; to `/tmp`; the turn's own exec carries the same value as the create it runs inside
 
 ### Requirement: The harvest refuses before it records
 Before writing any object the harvest SHALL refuse a tree changing more paths or bytes than its limits allow (`harvest_refused`, `limit`); then, over the paths the staged tree changes, a gitlink it records (`harvest_refused`, `gitlink`) or a protected path (`permission_violation`, `protected`), naming the path. A refused harvest creates no out ref; GC prunes what it wrote.
