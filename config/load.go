@@ -75,6 +75,7 @@ func LoadDataWithTypes(path string, data []byte) (contract.Config, []WorkType, e
 	if err != nil {
 		return contract.Config{}, nil, err
 	}
+	cfg = fillServerPathDefaults(cfg)
 	if err := validateSemantics(cfg); err != nil {
 		return contract.Config{}, nil, err
 	}

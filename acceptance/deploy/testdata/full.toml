@@ -1,0 +1,148 @@
+# The same host as minimal.toml, every field explicit with the values the deployer rendered before Faro owned its
+# defaults.
+config_version = 1
+broker = "hostres"
+work_types_dir = "@WORK_TYPES@"
+clients = []
+
+[server]
+data_dir = "@ROOT@/state/data"
+state_dir = "@ROOT@/state"
+run_root = "@ROOT@/state/run"
+workspace_root = "@ROOT@/state/workspace"
+temp_root = "@ROOT@/state/tmp"
+unix_socket = "@ROOT@/state/faro.sock"
+lock_file = "@ROOT@/state/faro.lock"
+
+[hostres]
+endpoint = "unix://@ROOT@/hostres.sock"
+contract = "hostres.v1"
+tenant_token_file = "@ROOT@/tenant.token"
+sessions_file = "@ROOT@/state/hostres-sessions.json"
+session_ttl_s = 300
+timeout_s = 5
+alert_after_s = 120
+
+[git]
+credential_helper = "/usr/bin/false"
+author = {name = "Faro Harvest", email = "faro@example.invalid"}
+
+[harvest]
+gitleaks = "@ROOT@/bin/gitleaks"
+max_changed_files = 400
+max_changed_bytes = 8388608
+max_file_bytes = 2097152
+min_free_mib = 2048
+
+[owner]
+actor = "owner"
+
+[limits]
+agent_slots = 1
+aging_s = 3600
+stall_s = 900
+exit_grace_s = 30
+stop_grace_s = 60
+resume_min_s = 60
+wall_budget_s = {S = 3600, M = 7200, L = 14400}
+
+[timeouts]
+git_s = 10
+git_fetch_s = 30
+http_s = 5
+systemd_s = 10
+sqlite_busy_ms = 1000
+
+[retry]
+transient_backoff_s = [60, 300]
+resume_attempts = 2
+
+[[repos]]
+id = "faro"
+path = "@ROOT@/repos/faro"
+remote = "@ROOT@/live/faro"
+main_branch = "main"
+live_path = "@ROOT@/live/faro"
+
+[[repos]]
+id = "second-brain"
+path = "@ROOT@/repos/second-brain"
+remote = "@ROOT@/live/second-brain"
+main_branch = "main"
+live_path = "@ROOT@/live/second-brain"
+
+[agent_skills]
+path = "@ROOT@/skills"
+ref = "@PIN@"
+
+[capacity.agent]
+cpu_tokens = 1
+mem_mib = 3072
+
+[capacity.light]
+cpu_tokens = 1
+mem_mib = 512
+
+[capacity.agent-build]
+cpu_tokens = 2
+mem_mib = 8192
+
+[capacity.check]
+cpu_tokens = 2
+mem_mib = 8192
+
+[images.agent]
+ref = "localhost/faro-agent@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+[images.go]
+ref = "localhost/faro-toolchain-go@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+[roles.research]
+permission_ceiling = ["ro"]
+work_types = ["research"]
+default_model = {cli = "subscription", model = "opus", effort = "high"}
+
+[roles.dev]
+permission_ceiling = ["ro", "rw"]
+work_types = ["dev.repo-lite"]
+default_model = {cli = "subscription", model = "opus", effort = "high"}
+
+[[routing.accounts]]
+id = "owner-account"
+cli = "subscription"
+token_file = "@ROOT@/secrets.env"
+max_concurrent = 1
+enabled = true
+
+[[routing.table]]
+work_type = "*"
+stage = "*"
+tier = "*"
+candidates = [{cli = "subscription", model = "sonnet", effort = "medium"}]
+
+[notify]
+target = "faro"
+discord = {webhook_url_file = "@ROOT@/discord.url"}
+per_kind_min_interval_s = 60
+
+[gates.allowed_actors]
+decision = ["owner"]
+failure = ["owner"]
+
+[gates.deadline_s]
+decision = 300
+
+[maintenance]
+gc_every_s = 600
+backup_every_s = 86400
+backup_dir = "@ROOT@/state/backups"
+backup_keep = 7
+run_dir_retention_days = 7
+workspace_retention_days = 7
+cli_log_retention_days = 30
+
+[observability]
+log_level = "info"
+engine_lag_alert_ms = 5000
+outbox_stuck_alert_s = 600
+disk_min_free_mib = 1024

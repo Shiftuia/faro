@@ -30,6 +30,7 @@ import (
 
 const (
 	reqNullMarker       = "[faro:reqnull]"
+	defaultScalarMarker = "[faro:defaultzero]"
 	payloadMarkerPrefix = "[faro:payload="
 	payloadMarkerSuffix = "]"
 )
@@ -568,10 +569,90 @@ func stageSchema(name string, orig map[string]any) map[string]any {
 		for _, field := range []string{"work_type", "stage", "tier"} {
 			tableProps[field] = map[string]any{"type": "string"}
 		}
+		// A path config.v1 defaults under server.state_dir at load (config.DefaultStatePath) has
+		// no literal JSON Schema default, since state_dir is only known at load; staging it as
+		// required here, for codegen only, keeps its Go field a plain value (empty when the config
+		// omits it) rather than a pointer, matching every other defaulted property.
+		props := doc["properties"].(map[string]any)
+		addRequired(props["server"].(map[string]any), "data_dir", "run_root", "workspace_root", "temp_root",
+			"unix_socket", "lock_file")
+		addRequired(props["hostres"].(map[string]any), "sessions_file")
+		addRequired(props["maintenance"].(map[string]any), "backup_dir")
+		// A scalar property (bool, number or string) that carries a literal JSON Schema default
+		// loads to that default when config.Load's decoder finds it absent, so an owner's explicit
+		// zero would collapse back to the default if config.applied's own encoding later omitted it
+		// the same way: mark every one of config.v1's own, so the AST pass below strips ,omitzero
+		// from its json tag; arrays and objects keep theirs (a nil slice must not marshal as null).
+		// Scoped to config.v1 alone: every other schema's Go value can still be built by plain
+		// json.Unmarshal, which fills no schema default, so its zero value must keep marshaling as
+		// absent for a later schema-aware decode to default it correctly.
+		markDefaultScalars(doc)
+		// notify's own minimum (0) lets every one of its fields sit at its Go zero value
+		// (discord and target unset, interval 0) while still meaning something explicit, so
+		// the enclosing object is indistinguishable from the table being absent; give it the
+		// same ,omitzero-free treatment as its own scalar, or config.applied would drop the
+		// table and a later decode would restore per_kind_min_interval_s's default.
+		prependDescriptionMarker(props["notify"].(map[string]any), defaultScalarMarker)
 	}
 
 	normalizeForCodegen(doc, false)
 	return doc
+}
+
+// markDefaultScalars tags, with defaultScalarMarker, every property reached through "properties"
+// (recursively, including through "$defs") whose schema carries a literal default and resolves to
+// a scalar JSON type (boolean, integer, number or string).
+func markDefaultScalars(node any) {
+	m, ok := node.(map[string]any)
+	if !ok {
+		return
+	}
+	for _, key := range []string{"properties", "$defs"} {
+		children, ok := m[key].(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, name := range slices.Sorted(maps.Keys(children)) {
+			child, ok := children[name].(map[string]any)
+			if !ok {
+				continue
+			}
+			markDefaultScalars(child)
+			if key != "properties" {
+				continue
+			}
+			if _, hasDefault := child["default"]; !hasDefault {
+				continue
+			}
+			declared, _ := child["type"].(string)
+			if declared == "" {
+				declared = inferScalarType(child)
+			}
+			switch declared {
+			case "boolean", "integer", "number", "string":
+				prependDescriptionMarker(child, defaultScalarMarker)
+			}
+		}
+	}
+}
+
+// addRequired adds names to schema's own "required", for codegen staging only: a name schema
+// already lists is left alone.
+func addRequired(schema map[string]any, names ...string) {
+	existing, _ := schema["required"].([]any)
+	have := make(map[string]bool, len(existing))
+	for _, n := range existing {
+		if s, ok := n.(string); ok {
+			have[s] = true
+		}
+	}
+	for _, name := range names {
+		if !have[name] {
+			existing = append(existing, name)
+			have[name] = true
+		}
+	}
+	schema["required"] = existing
 }
 
 func rewriteLocalRefs(node any, mapping map[string]string) {
@@ -610,6 +691,30 @@ func isStringEnum(node map[string]any) bool {
 	return true
 }
 
+// inferScalarType is the JSON Schema "type" a schema without one still implies through an
+// enum of strings or a const, or "" when neither names a scalar type.
+func inferScalarType(node map[string]any) string {
+	if isStringEnum(node) {
+		return "string"
+	}
+	c, hasConst := node["const"]
+	if !hasConst {
+		return ""
+	}
+	switch cv := c.(type) {
+	case string:
+		return "string"
+	case bool:
+		return "boolean"
+	case json.Number:
+		if strings.ContainsAny(string(cv), ".eE") {
+			return "number"
+		}
+		return "integer"
+	}
+	return ""
+}
+
 func normalizeForCodegen(node any, mapLevel bool) {
 	switch v := node.(type) {
 	case map[string]any:
@@ -637,21 +742,8 @@ func normalizeForCodegen(node any, mapLevel bool) {
 			}
 		}
 		if _, hasType := v["type"]; !hasType {
-			if isStringEnum(v) {
-				v["type"] = "string"
-			} else if c, hasConst := v["const"]; hasConst {
-				switch cv := c.(type) {
-				case string:
-					v["type"] = "string"
-				case bool:
-					v["type"] = "boolean"
-				case json.Number:
-					if strings.ContainsAny(string(cv), ".eE") {
-						v["type"] = "number"
-					} else {
-						v["type"] = "integer"
-					}
-				}
+			if inferred := inferScalarType(v); inferred != "" {
+				v["type"] = inferred
 			}
 		}
 		// Normalize properties that are required and nullable (anyOf: [T, null]) so go-jsonschema emits *T.
@@ -855,13 +947,15 @@ func postProcessGeneratedFile(srcPath, dstPath string) (map[string]string, error
 		}
 	}
 
-	// Strip any leftover [faro:reqnull] or [faro:payload=...] markers copied onto comments,
-	// dropping any CommentGroup that becomes empty so CommentGroup.Pos() never panics.
+	// Strip any leftover [faro:reqnull], [faro:defaultzero] or [faro:payload=...] markers copied
+	// onto comments (a named object type repeats its property's description as its own doc, which
+	// cleanStructFields never visits), dropping any CommentGroup that becomes empty so
+	// CommentGroup.Pos() never panics.
 	for node, groups := range cmap {
 		var keptGroups []*ast.CommentGroup
 		for _, cg := range groups {
 			_, payload := extractAndStripPayloadMarker(cg)
-			if hasAndStripReqNullMarker(cg) || payload {
+			if hasAndStripReqNullMarker(cg) || hasAndStripDefaultScalarMarker(cg) || payload {
 				rewrapComment(cg)
 			}
 			if len(cg.List) > 0 {
@@ -1748,7 +1842,7 @@ func cleanStructFields(st *ast.StructType, cmap ast.CommentMap) {
 				field.Type = &ast.Ident{NamePos: star.Pos(), Name: "HostresUsage"}
 			}
 		}
-		if hasAndStripReqNullMarker(field.Doc) {
+		if hasAndStripReqNullMarker(field.Doc) || hasAndStripDefaultScalarMarker(field.Doc) {
 			rewrapComment(field.Doc)
 			stripOmitZeroTag(field)
 			if len(field.Doc.List) == 0 {
@@ -1795,16 +1889,24 @@ func extractAndStripPayloadMarker(cg *ast.CommentGroup) (string, bool) {
 }
 
 func hasAndStripReqNullMarker(cg *ast.CommentGroup) bool {
+	return hasAndStripMarker(cg, reqNullMarker)
+}
+
+func hasAndStripDefaultScalarMarker(cg *ast.CommentGroup) bool {
+	return hasAndStripMarker(cg, defaultScalarMarker)
+}
+
+func hasAndStripMarker(cg *ast.CommentGroup, marker string) bool {
 	if cg == nil {
 		return false
 	}
 	found := false
 	var kept []*ast.Comment
 	for _, c := range cg.List {
-		if strings.Contains(c.Text, reqNullMarker) {
+		if strings.Contains(c.Text, marker) {
 			found = true
-			cleaned := strings.ReplaceAll(c.Text, reqNullMarker+" ", "")
-			cleaned = strings.ReplaceAll(cleaned, reqNullMarker, "")
+			cleaned := strings.ReplaceAll(c.Text, marker+" ", "")
+			cleaned = strings.ReplaceAll(cleaned, marker, "")
 			if strings.TrimSpace(strings.TrimPrefix(cleaned, "//")) != "" {
 				c.Text = cleaned
 				kept = append(kept, c)

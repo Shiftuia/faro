@@ -36,6 +36,7 @@ type command struct {
 func commandTable() []command {
 	return []command{
 		{name: "serve"},
+		{name: "config validate", args: "[path]"},
 		{name: "worker exec", args: "<run dir>"},
 		{name: "task create", args: "(the task spec as JSON on standard input)", local: true},
 		{name: "task submit", args: "<spec.json|->", local: true},
@@ -123,6 +124,8 @@ func main() {
 			os.Exit(2)
 		}
 		os.Exit(runPayload(rest[0]))
+	case "config validate":
+		os.Exit(runConfigValidate(rest))
 	default:
 		os.Exit(runClient(args, cmd.local))
 	}

@@ -1,0 +1,35 @@
+# Deploy decoupling
+
+Run `CGO_ENABLED=0 go test -count=1 -v ./acceptance/deploy` on Linux or macOS.
+The suite builds the real `faro` command and runs it against one host fixture: a state dir with nothing under it, the
+shipped declarations, an agent-skills repo with both shipped roles, the owner's clone of each repo, and a bin dir with
+git, a fake podman (`image exists` fails for the ref in `bin/missing`) and a fake hostres. `-short` skips the PATH
+simulation.
+
+| Criterion | Test | Evidence |
+|---|---|---|
+| AC-1 | TestMinimalConfigLoadsTheDocumentedDefaults, TestExplicitValuesOverrideDefaults | `testdata/minimal.toml` (host facts only) loads equal to `testdata/full.toml` (the former full rendering); an explicit value wins, also inside an omitted table, and its neighbours keep their defaults. |
+| AC-8 | TestEveryValidConfigReadsBackAsRecorded, TestServeRecordsAnExplicitZero | Every scalar key set to zero, `false` or `""` where the config still loads reads back unchanged from its `config.applied` JSON through `config.v1`; serve records `retry.resume_attempts = 0` and `notify.per_kind_min_interval_s = 0` as 0, as `faro events` shows. |
+| AC-2 | TestServeRunsOnAMinimalConfig | Serve on the minimal config (broker `none`) takes lock, socket, database and run roots under `server.state_dir`; `faro health` reaches it there. |
+| AC-3 | TestValidateAcceptsAConfigServeWouldStart | `faro config validate [path]` prints `ok`, exits 0 while another process holds the lock, and leaves the state dir untouched. |
+| AC-4 | TestValidateRefusesWhatServeRefuses | Malformed TOML, a mistyped `server.lock_file`, a relative `server.unix_socket`, a missing capacity row, an absent image, a live path that is no checkout and a role missing at the pin: exit 1, the message alone on stderr, nothing written; serve logs `error=` with that same message. |
+| AC-5 | TestImageManifestCoversEveryShippedImageKey, TestImageManifestDirectoriesStayUnderImages | `images/images.toml` has a buildable row for each image key a shipped declaration or faro's own repo contract resolves (`agent`, `go`); every image but `agent` starts `FROM ${AGENT_IMAGE}`. |
+| AC-6 | TestFaroDevelopsItselfOnTheGoToolchain, TestToolchainImagePinsTheGatesTools | `faro-contract.toml` reads as Prepare reads it: toolchain `go`, `make check`, protected `acceptance`, `tools`, `testdata`, `contracts`, 4096 MiB scratch. The Go image downloads exactly the artifacts in `testdata/upstream.toml` (Go at go.mod's version, sqlc and go-arch-lint at `scripts/check.sh`'s, golangci-lint, gitleaks, Node 22 and `@fission-ai/openspec`), each checked against its publisher's digest before use, and apt installs `dbus-daemon`. |
+| AC-9 | TestDeployerBuildsTheToolchainThatRunsFarosGate (`-tags realproc`, host only) | The deployer's build of every manifest row succeeds on the host; the Go image runs every gate executable at the gate's versions, and `./acceptance/harvest` and `./cmd/faro` pass inside it, confined as a check container. |
+| AC-7 | TestGateTestsNeedNoHostContainerOrServiceManager | The packages that drive containers, units or the broker pass with no podman, systemctl, systemd-run, busctl or hostres on PATH and no user bus. |
+
+## Defaults for underspecified interfaces
+
+- `faro config validate [path]` reads `path`, else `FARO_CONFIG`, else serve's default. Success: `ok\n` on stdout,
+  nothing on stderr, exit 0. Refusal: the error text serve would log as `error=` (slog quotes it), then `\n`, on
+  stderr, nothing on stdout, exit 1. It takes no lock and creates no file or directory.
+- `images/images.toml` holds only `[images.<key>]` tables with `dir` (under `images/`), `name` (the image name the
+  deployer tags) and `from_agent` (true for every image but `agent`). A `from_agent` Containerfile declares
+  `ARG AGENT_IMAGE` before its first `FROM ${AGENT_IMAGE}`.
+- The toolchain Containerfile names `ARG GO_VERSION=`, `ARG SQLC_VERSION=` and `ARG GO_ARCH_LINT_VERSION=`;
+  `scripts/check.sh` names its pins `sqlc_version=` and `go_arch_lint_version=`. Each RUN download is
+  `curl ... -o <path> <url>` and its check `echo "<digest>  <path>" | sha256sum -c -` (`sha512sum` for npm).
+  `testdata/upstream.toml` is the publishers' digests, each read from its `from` URL; a re-pin changes it and the
+  Containerfile together.
+- `-tags realproc` builds with the host's podman and network and runs the gate tests with the host's module cache
+  mounted read-only: run `go mod download` (or `make check`) on the host first.

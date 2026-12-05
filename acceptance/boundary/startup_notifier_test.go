@@ -86,6 +86,12 @@ func productionCalls(t *testing.T) map[string][]callSite {
 // serving path it takes. A second read after registration could refuse a
 // start whose config.applied is already committed, whenever the owner
 // replaces the file in between.
+//
+// Helpers may stand between the registering function and the constructor,
+// such as the pre-database checks `faro config validate` shares: following
+// the calls from the registering function, each function on the way makes
+// exactly one call that leads to the constructor, and the registering
+// function's call comes before its registration.
 func TestServeBuildsItsNotifierOnceBeforeRegistering(t *testing.T) {
 	calls := productionCalls(t)
 	constructed := calls["adapter.New"]
@@ -94,18 +100,39 @@ func TestServeBuildsItsNotifierOnceBeforeRegistering(t *testing.T) {
 		t.Fatalf("cmd/faro constructs the notifier at %v and registers the vocabulary at %v; want exactly one of each",
 			constructed, registered)
 	}
-	site, reg := constructed[0], registered[0]
-	if site.in != reg.in {
-		// One helper may stand between them, called once, from the registering function.
-		via := calls[site.in]
-		if len(via) != 1 {
-			t.Fatalf("the notifier is built in %s, called at %v; want one call, in %s before %v",
-				site.in, via, reg.in, reg.pos)
+	// builds holds the constructor and every function that reaches it.
+	builds := map[string]bool{"adapter.New": true}
+	for grown := true; grown; {
+		grown = false
+		for name := range builds {
+			for _, site := range calls[name] {
+				if !builds[site.in] {
+					builds[site.in], grown = true, true
+				}
+			}
 		}
-		site = via[0]
 	}
-	if site.in != reg.in || site.pos.Filename != reg.pos.Filename || site.pos.Offset >= reg.pos.Offset {
-		t.Errorf("the notifier is built at %v (in %s), registration happens at %v (in %s); want it built first, in the same function",
-			site.pos, site.in, reg.pos, reg.in)
+	reg := registered[0]
+	for fn, seen := reg.in, map[string]bool{}; fn != "adapter.New"; {
+		if seen[fn] {
+			t.Fatalf("the calls from %s to the notifier constructor loop through %s", reg.in, fn)
+		}
+		seen[fn] = true
+		var next []callSite
+		var callee string
+		for name := range builds {
+			for _, site := range calls[name] {
+				if site.in == fn {
+					next, callee = append(next, site), name
+				}
+			}
+		}
+		if len(next) != 1 {
+			t.Fatalf("%s makes %d calls leading to the notifier constructor, at %v; want exactly one", fn, len(next), next)
+		}
+		if fn == reg.in && (next[0].pos.Filename != reg.pos.Filename || next[0].pos.Offset >= reg.pos.Offset) {
+			t.Errorf("%s builds the notifier at %v, after registering at %v; want it built first", fn, next[0].pos, reg.pos)
+		}
+		fn = callee
 	}
 }

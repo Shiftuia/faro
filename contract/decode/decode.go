@@ -543,7 +543,9 @@ func applySchemaDefaults(sch *jsonschema.Schema, v any) {
 			if child, ok := x[k]; ok {
 				applySchemaDefaults(propSch, child)
 			} else if def, ok := effectiveDefault(propSch); ok {
-				x[k] = cloneDefaultValue(def)
+				cloned := cloneDefaultValue(def)
+				x[k] = cloned
+				applySchemaDefaults(propSch, cloned)
 			}
 		}
 		for _, sub := range sch.AllOf {

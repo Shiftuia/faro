@@ -198,9 +198,10 @@ func awaitStartOutcome(t *testing.T, p *child, path string) bool {
 }
 
 // K-62. Configs failing before semantic validation still get a typed refusal,
-// and neither SQLite nor a stale socket is touched.
+// and neither SQLite nor a stale socket is touched. An omitted lock_file is no
+// such config: it defaults under server.state_dir (deploy: TestServeRunsOnAMinimalConfig).
 func TestServeTypesEarlyConfigRefusals(t *testing.T) {
-	for _, name := range []string{"malformed_toml", "wrong_lock_type", "wrong_socket_type", "missing_lock", "relative_lock", "relative_socket"} {
+	for _, name := range []string{"malformed_toml", "wrong_lock_type", "wrong_socket_type", "relative_lock", "relative_socket"} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			server := f.cfg["server"].(document)
@@ -211,8 +212,6 @@ func TestServeTypesEarlyConfigRefusals(t *testing.T) {
 				server["lock_file"] = 1
 			case "wrong_socket_type":
 				server["unix_socket"] = 1
-			case "missing_lock":
-				delete(server, "lock_file")
 			case "relative_lock":
 				server["lock_file"] = "relative.lock"
 			case "relative_socket":

@@ -120,3 +120,21 @@ Backup and GC SHALL run only from `faro maintenance backup|gc` on an operator's 
 - **WHEN** a kind is triggered while open, then after; by a read-only client; with a bad backup dir; any maintenance ends
 - **THEN** the open one, then a new one; `forbidden`; exit 1, `unavailable`; no successor; health shows it
 - **AND** residual: a trigger has no event
+
+### Requirement: Host facts in config, defaults in Faro
+Config SHALL require only host facts: the state dir, the broker's endpoint and token, repos, agent skills, the work types dir, capacity, images, roles, accounts, clients and gate actors, with the optional git, harvest, owner and notify settings. Every other field SHALL take the default `config.v1` documents, an omitted server path, sessions file or backup dir lying under `server.state_dir`; an explicit value SHALL win, and `config.applied` SHALL record it as loaded, zero included.
+
+#### Scenario: Host facts only (deploy: TestMinimalConfigLoadsTheDocumentedDefaults, TestExplicitValuesOverrideDefaults, TestServeRunsOnAMinimalConfig)
+- **WHEN** a config holding only host facts loads; it also sets a few tunables, one inside a table it otherwise omits; serve starts on it
+- **THEN** it equals the former full rendering of the same host; each explicit value wins and its neighbours keep their defaults; lock, socket, database and run roots lie under `server.state_dir` and the CLI reaches the daemon there
+
+#### Scenario: Explicit zero recorded (deploy: TestEveryValidConfigReadsBackAsRecorded, TestServeRecordsAnExplicitZero)
+- **WHEN** a config that loads sets a defaulted key to zero, such as `retry.resume_attempts = 0`, and serve records it
+- **THEN** its `config.applied`, decoded through `config.v1` and shown by `faro events`, holds 0, not the default
+
+### Requirement: Config validation without a daemon
+`faro config validate [path]` SHALL run, through serve's own code, every check `faro serve` makes before opening its database, and print `ok` with exit 0 or serve's own refusal on stderr with exit 1. It SHALL take no lock and write nothing, with no database, broker or network.
+
+#### Scenario: Validate as serve would (deploy: TestValidateAcceptsAConfigServeWouldStart, TestValidateRefusesWhatServeRefuses)
+- **WHEN** a config serve would start is validated while another process holds the lock; then malformed TOML, a mistyped or relative server path, a missing capacity row, an absent image, a live path that is no checkout and a role missing at the pin
+- **THEN** `ok` and exit 0; each refusal exits 1 with serve's own message and an empty state dir, and serve then refuses logging that message

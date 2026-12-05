@@ -40,6 +40,14 @@ if [[ "$(sqlc version 2>&1)" != "$sqlc_version" ]]; then
 fi
 sqlc diff
 
+# Bare, so it matches both the Go-installed "v1.19.3" and the release binary's own "1.19.3" (GoReleaser's
+# .Version strips the leading v, and the CLI prints that unchanged).
+go_arch_lint_version=1.19.3
+if [[ "$(go-arch-lint version 2>&1)" != *"$go_arch_lint_version"* ]]; then
+  echo "FAIL: go-arch-lint v$go_arch_lint_version is required on PATH" >&2
+  exit 1
+fi
+
 DOCCHECK_VERSION=v1.2.0
 
 # Documentation rules (allowlist, budgets, references, ids, named tests, comment rules, invariant coverage),

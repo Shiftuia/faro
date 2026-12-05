@@ -1,0 +1,125 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+
+	"github.com/Shiftuia/faro/config"
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/dispatch"
+	"github.com/Shiftuia/faro/roles"
+	"github.com/Shiftuia/faro/worker"
+)
+
+// validated is everything serve's own pre-database checks resolve, so serve runs them once and
+// carries the result into the daemon it starts; faro config validate runs the same checks alone
+// and keeps none of it.
+type validated struct {
+	cfg          contract.Config
+	types        []config.WorkType
+	runners      map[contract.CLI]worker.Runner
+	notifier     dispatch.Notifier
+	skillsCommit contract.GitSHA
+	systemd      worker.Systemd
+	agentRuntime worker.AgentRuntime
+	executable   string
+}
+
+// validateServe runs, in order, every check faro serve makes before opening its database: load,
+// runners, deliverers, stage needs, the listener, the notifier, roles at the pin, the broker
+// choice, host ports, the hostres executable, the image probes and the own executable. It takes
+// no lock and creates no directory, database, broker connection or listener; a missing image is
+// probed only when cfg configures a broker, as serve does.
+func validateServe(ctx context.Context, path string, data []byte) (validated, error) {
+	cfg, types, err := config.LoadDataWithTypes(path, data)
+	if err != nil {
+		return validated{}, &codedError{codeSchemaInvalid, err}
+	}
+	runners := buildRunners()
+	if err := checkRunners(cfg, runners); err != nil {
+		return validated{}, &codedError{codeSchemaInvalid, err}
+	}
+	deliverers, err := buildDeliverers()
+	if err != nil {
+		return validated{}, &codedError{codeSchemaInvalid, err}
+	}
+	if err := checkStageNeeds(cfg, types, deliverers); err != nil {
+		return validated{}, &codedError{codeSchemaInvalid, err}
+	}
+	if err := checkPlaintextListen(cfg); err != nil {
+		return validated{}, err
+	}
+	// The one read of the webhook file, before anything else here writes: a webhook_url_file
+	// replaced after this check cannot split what was validated from what is dispatched through.
+	notifier, err := buildNotifier(cfg)
+	if err != nil {
+		return validated{}, err
+	}
+	set, err := roles.Load(ctx, cfg, string(cfg.AgentSkills.Ref))
+	if err != nil {
+		return validated{}, &codedError{codeSchemaInvalid, err}
+	}
+	if cfg.Broker != contract.ConfigBrokerNone && cfg.Broker != contract.ConfigBrokerHostres {
+		return validated{}, errors.New("faro: cannot serve with broker " + string(cfg.Broker) +
+			": only none and hostres are built")
+	}
+	systemdPort, agentRuntime, err := hostPorts(cfg)
+	if err != nil {
+		return validated{}, err
+	}
+	if err := checkHostresExecutable(cfg, systemdPort); err != nil {
+		return validated{}, err
+	}
+	if err := checkConfiguredImages(ctx, cfg); err != nil {
+		return validated{}, err
+	}
+	executable, err := resolveOwnExecutable()
+	if err != nil {
+		return validated{}, err
+	}
+	return validated{
+		cfg: cfg, types: types, runners: runners, notifier: notifier, skillsCommit: contract.GitSHA(set.Commit),
+		systemd: systemdPort, agentRuntime: agentRuntime, executable: executable,
+	}, nil
+}
+
+// runConfigValidate is faro config validate [path]: path, else FARO_CONFIG, else serve's default.
+// It prints ok and exits 0 when serve would start on this config, or serve's own refusal on
+// stderr and exits 1; it takes no lock and writes nothing. It runs readServerPaths before
+// validateServe, in serve's own order, so a malformed file or a bad server path refuses with
+// serve's exact message instead of one validateServe would form differently.
+func runConfigValidate(args []string) int {
+	if len(args) > 1 {
+		printHelp(os.Stderr)
+		return 2
+	}
+	path := ""
+	if len(args) == 1 {
+		path = args[0]
+	}
+	if path == "" {
+		var err error
+		path, err = configPath()
+		if err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "faro: read %s: %v\n", path, err)
+		return 1
+	}
+	if _, err := readServerPaths(path, data); err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err.Error())
+		return 1
+	}
+	if _, err := validateServe(context.Background(), path, data); err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err.Error())
+		return 1
+	}
+	_, _ = fmt.Fprintln(os.Stdout, "ok")
+	return 0
+}

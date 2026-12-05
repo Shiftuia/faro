@@ -8,6 +8,7 @@ import (
 	"syscall"
 
 	"github.com/BurntSushi/toml"
+	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
 )
 
@@ -15,29 +16,41 @@ import (
 // without, its semantic validation.
 type serverPaths struct{ lock, socket string }
 
-// readServerPaths reads only server.lock_file and server.unix_socket from bytes
-// the caller read once, so a second process with a faulty config still loses on
-// the lock and changes nothing, and a client finds the socket without loading the
-// daemon's whole configuration. Malformed TOML and a missing, mistyped or
-// relative path are schema_invalid.
-func readServerPaths(config string, data []byte) (serverPaths, error) {
+// readServerPaths reads only server.state_dir, server.lock_file and server.unix_socket from
+// bytes the caller read once, so a second process with a faulty config still loses on the lock
+// and changes nothing, and a client finds the socket without loading the daemon's whole
+// configuration. An omitted lock_file or unix_socket defaults under state_dir, as config.Load
+// also fills them (config.DefaultStatePath). Malformed TOML and a missing, mistyped or relative
+// path are schema_invalid.
+func readServerPaths(configFile string, data []byte) (serverPaths, error) {
 	var partial struct {
 		Server map[string]any `toml:"server"`
 	}
 	if _, err := toml.Decode(string(data), &partial); err != nil {
-		return serverPaths{}, &codedError{codeSchemaInvalid, fmt.Errorf("read server paths of %s: %w", config, err)}
+		return serverPaths{}, &codedError{codeSchemaInvalid, fmt.Errorf("read server paths of %s: %w", configFile, err)}
+	}
+	stateDir, ok := partial.Server["state_dir"].(string)
+	if !ok || !filepath.IsAbs(stateDir) {
+		return serverPaths{}, &codedError{codeSchemaInvalid,
+			fmt.Errorf("server.state_dir in %s is not an absolute path string", configFile)}
 	}
 	var paths serverPaths
 	for _, field := range []struct {
-		key string
-		to  *string
-	}{{"lock_file", &paths.lock}, {"unix_socket", &paths.socket}} {
-		value, ok := partial.Server[field.key].(string)
-		if !ok || !filepath.IsAbs(value) {
-			return serverPaths{}, &codedError{codeSchemaInvalid,
-				fmt.Errorf("server.%s in %s is not an absolute path string", field.key, config)}
+		key  string
+		leaf string
+		to   *string
+	}{{"lock_file", "faro.lock", &paths.lock}, {"unix_socket", "faro.sock", &paths.socket}} {
+		value, present := partial.Server[field.key]
+		if !present {
+			*field.to = string(config.DefaultStatePath(contract.AbsPath(stateDir), field.leaf))
+			continue
 		}
-		*field.to = value
+		str, ok := value.(string)
+		if !ok || !filepath.IsAbs(str) {
+			return serverPaths{}, &codedError{codeSchemaInvalid,
+				fmt.Errorf("server.%s in %s is not an absolute path string", field.key, configFile)}
+		}
+		*field.to = str
 	}
 	return paths, nil
 }

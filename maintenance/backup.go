@@ -22,11 +22,13 @@ const (
 	backupTimeLayout = "20060102150405.000000000"
 )
 
-// backup writes a VACUUM INTO copy, verifies it restores before it is kept,
-// and trims to backup_keep. A failed copy leaves nothing behind: backup_dir
-// is never created, so an unusable one fails the write itself.
+// backup creates backup_dir (0700) if missing, writes a VACUUM INTO copy, verifies it restores
+// before it is kept, and trims to backup_keep. A failed copy leaves nothing behind.
 func (m *Maintenance) backup(ctx context.Context) (contract.MaintenanceResultBackup, error) {
 	dir := string(m.cfg.BackupDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return contract.MaintenanceResultBackup{}, unavailable("backup_dir")
+	}
 	tmp := filepath.Join(dir, ".faro-backup.tmp-"+strconv.FormatInt(m.now().UnixNano(), 10))
 	copyEvents, err := store.BackupInto(ctx, m.db, tmp)
 	if errors.Is(err, store.ErrRestoreCheckFailed) {

@@ -3,7 +3,7 @@
 ## Next
 
 Order agreed with the owner 2026-12-05; each item is one OpenSpec change unless it says otherwise.
-1. **Deploy decoupling** (M): faro builds its own images (agent, toolchains) from Containerfiles in this repo; config defaults live in faro so host config holds only host facts (repos, paths, capacity, secret files); `faro config validate` lets Ansible check a rendered config with the binary instead of a copied schema. Goal: a normal release is one `faro_version` bump plus `host-apply faro`.
+1. **Deploy decoupling** (code landed 2026-12-05, v0.20.0): faro owns its images (`images/images.toml`, the Go toolchain carries its own gate tools) and every tunable default; `faro config validate` runs serve's pre-database checks; `faro-contract.toml` lets `dev.repo-lite` develop faro (`docs/deploy.md`). Host step: Ansible renders host facts only, builds per the manifest, validates before restart. Checkpoint 2026-12-12: the host runs from a host-facts-only config validated before restart.
 2. **Task-end notifications** (S, opt-in): a `task_ended` template (outcome, delivered ref, cost) for done, escalated and cancelled, enabled per work type or per task (default off; gates always notify); a second notify target, the Hermes webhook, so a gate or a task end wakes the orchestrating agent.
 3. **Notifications on the host** (FR-68, A-10): the Notifier port is built; kill metric 2026-12-16: a real gate reaches the owner and `faro gate answer` works; record it here.
 4. **UI redesign** (owner 2026-12-05): one first-party JS file allowed (`script-src 'self'`, HQ iframe `allow-scripts`, still no forms): refresh every 10 s and on `visibilitychange`, sortable columns; one page with Now/Queue/Recent tables, each task with its stages as coloured circles (running spins), links to a run page with delivery detail (K-191). Plan and three HTML variants: research task `01a2432d-4cdd-7f4d-ab17-c2fc90e11375`; the owner picks one; built through `dev.repo-lite` on this repo (needs `faro-contract.toml` here and `make check` passing in the Go toolchain container). Same refresh for hostres-ui.
@@ -35,6 +35,9 @@ Phase exit met 2026-12-03: research delivered for hostres, video-studio (`352a8c
 - Keep: single-writer pure core, the 3-method broker port behind a Journal, the opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL enum marker test, fail-closed lookups.
 
 ## Known defects
+- **K-199** (low, deploy decoupling): the toolchain image verifies openspec's npm tarball against its publisher's sha512, not sha256 as an earlier entry here said; npm still resolves openspec's dependencies fresh at every image build, unpinned.
+- **K-200** (low, deploy decoupling): a fresh check container's `make check` downloads Go modules into an empty cache over Podman's default network; `TestDeployerBuildsTheToolchainThatRunsFarosGate` mounts a populated cache and sets `GOPROXY=off` instead, so credential-free access to `github.com/Shiftuia/*` over the real network stays unverified.
+- **K-201** (low, deploy decoupling): a work type that adds a role still needs an automation change: roles stay the owner's policy, not defaulted.
 - **K-189** (low, owner baseline): a local-branch push runs the receiving clone's own git config; that clone is the owner's own and trusted.
 - **K-190** (low): a rework that records a new commit for the same task (E7) meets its own earlier `local-branch` branch as `rejected(branch_exists)`.
 - **K-191** (low): `/ui/` does not show a delivery's detail; `faro task show` does.
@@ -130,3 +133,5 @@ Closed as won't fix: K-30 (stale), K-70, K-71, K-80, K-84 and K-85 (outside the 
 | Decision-gate deadline overflow (checked addition, no test) | a decision-gate case in `acceptance/step3/review0007_test.go` | acceptance author |
 | A real check, its entrypoint override, rootless Podman on the host | a real check task on the host | dev.repo-lite |
 | Local-branch delivery on a real clone | a real `dev.repo-lite` task on doccheck ends `checked` with its branch in `~/dev/doccheck` | dev.repo-lite |
+| A host-facts-only config renders and starts the release | the 2026-12-12 checkpoint: `faro config validate` accepts the rendered config before the host restart | Next 1 |
+| `make check` green inside the Go toolchain container | a `dev.repo-lite` task on faro itself, built through `images/toolchain-go`; `TestDeployerBuildsTheToolchainThatRunsFarosGate` (`-tags realproc`) not run this round, no podman or network reachable from the coding run | Next 1 |

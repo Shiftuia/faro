@@ -42,7 +42,6 @@ type Account struct {
 	// ID corresponds to the JSON schema field "id".
 	ID Key `json:"id"`
 
-	// MaxConcurrent corresponds to the JSON schema field "max_concurrent".
 	MaxConcurrent int `json:"max_concurrent"`
 
 	// Owner-only 0600 regular file holding the account's OAuth token; the file format
@@ -570,8 +569,11 @@ type CommandRecordPayload map[string]interface{}
 // Unknown keys or type errors fail load and the process does not start. Every
 // subprocess and network call takes its timeout from here. broker selects the
 // resource broker adapter; hostres without its settings block fails load. Held in
-// memory and recorded whole by config.applied. Ф3 routing: one subscription
-// account, no quota pools.
+// memory and recorded whole by config.applied, every default applied. Ф3 routing:
+// one subscription account, no quota pools. A host fact is required; a Faro
+// tunable may be omitted and takes its default, an omitted table every default
+// inside it; an omitted server path, hostres.sessions_file and
+// maintenance.backup_dir lie under server.state_dir as their descriptions say.
 type Config struct {
 	// AgentSkills corresponds to the JSON schema field "agent_skills".
 	AgentSkills ConfigAgentSkills `json:"agent_skills"`
@@ -605,22 +607,24 @@ type Config struct {
 	Hostres *ConfigHostres `json:"hostres,omitzero"`
 
 	// `[images.<key>]`: the container image an agent stage declaring the key runs.
-	// The key follows the common key rule; every declared key needs a row.
+	// The key follows the common key rule; every declared key needs a row. Faro's
+	// images/images.toml lists the key and build directory of every image a shipped
+	// declaration can name; a deployer builds each there and writes its digest here.
 	Images ConfigImages `json:"images"`
 
 	// Limits corresponds to the JSON schema field "limits".
-	Limits ConfigLimits `json:"limits"`
+	Limits ConfigLimits `json:"limits,omitzero"`
 
 	// Faro schedules no maintenance: an operator-owned timer outside it runs GC and
 	// backups. Nothing reads `gc_every_s` or `backup_every_s`.
-	Maintenance ConfigMaintenance `json:"maintenance"`
+	Maintenance ConfigMaintenance `json:"maintenance,omitzero"`
 
-	// target and one adapter's settings are both set or both null; null turns
-	// notifications off.
+	// target and one adapter's settings are both set or both null; null, or no
+	// notify table, turns notifications off.
 	Notify ConfigNotify `json:"notify"`
 
 	// Observability corresponds to the JSON schema field "observability".
-	Observability ConfigObservability `json:"observability"`
+	Observability ConfigObservability `json:"observability,omitzero"`
 
 	// Owner corresponds to the JSON schema field "owner".
 	Owner *ConfigOwner `json:"owner,omitzero"`
@@ -629,7 +633,7 @@ type Config struct {
 	Repos []ConfigReposElem `json:"repos"`
 
 	// Retry corresponds to the JSON schema field "retry".
-	Retry ConfigRetry `json:"retry"`
+	Retry ConfigRetry `json:"retry,omitzero"`
 
 	// Roles corresponds to the JSON schema field "roles".
 	Roles ConfigRoles `json:"roles"`
@@ -641,7 +645,7 @@ type Config struct {
 	Server ConfigServer `json:"server"`
 
 	// Timeouts corresponds to the JSON schema field "timeouts".
-	Timeouts ConfigTimeouts `json:"timeouts"`
+	Timeouts ConfigTimeouts `json:"timeouts,omitzero"`
 
 	// WorkTypesDir corresponds to the JSON schema field "work_types_dir".
 	WorkTypesDir AbsPath `json:"work_types_dir"`
@@ -693,7 +697,7 @@ type ConfigGates struct {
 
 	// Deadline of a decision gate whose default may apply by itself (gates.deadline);
 	// a failure gate has none and waits for an allowed actor.
-	DeadlineS ConfigGatesDeadlineS `json:"deadline_s"`
+	DeadlineS ConfigGatesDeadlineS `json:"deadline_s,omitzero"`
 }
 
 // The human actors who may answer a gate of each kind; a gate keeps the list it
@@ -709,7 +713,6 @@ type ConfigGatesAllowedActors struct {
 // Deadline of a decision gate whose default may apply by itself (gates.deadline);
 // a failure gate has none and waits for an allowed actor.
 type ConfigGatesDeadlineS struct {
-	// Decision corresponds to the JSON schema field "decision".
 	Decision int `json:"decision"`
 }
 
@@ -733,24 +736,22 @@ type ConfigHarvest struct {
 
 	// Most bytes of changed files and link targets together; 0 or absent is the
 	// default.
-	MaxChangedBytes int `json:"max_changed_bytes,omitzero"`
+	MaxChangedBytes int `json:"max_changed_bytes"`
 
 	// Most paths a harvest records; 0 or absent is the default.
-	MaxChangedFiles int `json:"max_changed_files,omitzero"`
+	MaxChangedFiles int `json:"max_changed_files"`
 
 	// Largest changed file or link target; 0 or absent is the default.
-	MaxFileBytes int `json:"max_file_bytes,omitzero"`
+	MaxFileBytes int `json:"max_file_bytes"`
 
-	// Free space workspace_root must have before an rw-main Prepare clones; less ends
-	// the run spawn_error. 0 or absent is the default.
-	MinFreeMiB int `json:"min_free_mib,omitzero"`
+	// Free space workspace_root must have before an rw-main Prepare clones; less
+	// ends the run spawn_error. 0 or absent is the default.
+	MinFreeMiB int `json:"min_free_mib"`
 }
 
 type ConfigHostres struct {
-	// AlertAfterS corresponds to the JSON schema field "alert_after_s".
 	AlertAfterS int `json:"alert_after_s"`
 
-	// Contract corresponds to the JSON schema field "contract".
 	Contract string `json:"contract"`
 
 	// Endpoint corresponds to the JSON schema field "endpoint".
@@ -760,86 +761,71 @@ type ConfigHostres struct {
 	// manager.
 	Executable *AbsPath `json:"executable,omitzero"`
 
-	// SessionTtlS corresponds to the JSON schema field "session_ttl_s".
-	SessionTtlS int `json:"session_ttl_s,omitzero"`
+	SessionTtlS int `json:"session_ttl_s"`
 
 	// 0600, temp + rename + fsync: {current, retiring[]} sessions with secrets.
+	// Absent: <state_dir>/hostres-sessions.json.
 	SessionsFile AbsPath `json:"sessions_file"`
 
 	// TenantTokenFile corresponds to the JSON schema field "tenant_token_file".
 	TenantTokenFile AbsPath `json:"tenant_token_file"`
 
-	// TimeoutS corresponds to the JSON schema field "timeout_s".
 	TimeoutS int `json:"timeout_s"`
 }
 
 // `[images.<key>]`: the container image an agent stage declaring the key runs. The
-// key follows the common key rule; every declared key needs a row.
+// key follows the common key rule; every declared key needs a row. Faro's
+// images/images.toml lists the key and build directory of every image a shipped
+// declaration can name; a deployer builds each there and writes its digest here.
 type ConfigImages map[string]ImageRow
 
 type ConfigLimits struct {
-	// AgentSlots corresponds to the JSON schema field "agent_slots".
 	AgentSlots int `json:"agent_slots"`
 
-	// AgingS corresponds to the JSON schema field "aging_s".
 	AgingS int `json:"aging_s"`
 
-	// ExitGraceS corresponds to the JSON schema field "exit_grace_s".
 	ExitGraceS int `json:"exit_grace_s"`
 
-	// ResumeMinS corresponds to the JSON schema field "resume_min_s".
 	ResumeMinS int `json:"resume_min_s"`
 
-	// StallS corresponds to the JSON schema field "stall_s".
 	StallS int `json:"stall_s"`
 
-	// StopGraceS corresponds to the JSON schema field "stop_grace_s".
 	StopGraceS int `json:"stop_grace_s"`
 
 	// WallBudgetS corresponds to the JSON schema field "wall_budget_s".
-	WallBudgetS ConfigLimitsWallBudgetS `json:"wall_budget_s"`
+	WallBudgetS ConfigLimitsWallBudgetS `json:"wall_budget_s,omitzero"`
 }
 
 type ConfigLimitsWallBudgetS struct {
-	// L corresponds to the JSON schema field "L".
 	L int `json:"L"`
 
-	// M corresponds to the JSON schema field "M".
 	M int `json:"M"`
 
-	// S corresponds to the JSON schema field "S".
 	S int `json:"S"`
 }
 
 // Faro schedules no maintenance: an operator-owned timer outside it runs GC and
 // backups. Nothing reads `gc_every_s` or `backup_every_s`.
 type ConfigMaintenance struct {
-	// BackupDir corresponds to the JSON schema field "backup_dir".
+	// Absent: <state_dir>/backups.
 	BackupDir AbsPath `json:"backup_dir"`
 
-	// Default 86400.
 	BackupEveryS int `json:"backup_every_s"`
 
-	// BackupKeep corresponds to the JSON schema field "backup_keep".
 	BackupKeep int `json:"backup_keep"`
 
 	// Raw stdout/stderr; manifests are never deleted.
 	CLILogRetentionDays int `json:"cli_log_retention_days"`
 
-	// GCEveryS corresponds to the JSON schema field "gc_every_s".
 	GCEveryS int `json:"gc_every_s"`
 
-	// RunDirRetentionDays corresponds to the JSON schema field
-	// "run_dir_retention_days".
 	RunDirRetentionDays int `json:"run_dir_retention_days"`
 
-	// WorkspaceRetentionDays corresponds to the JSON schema field
-	// "workspace_retention_days".
 	WorkspaceRetentionDays int `json:"workspace_retention_days"`
 }
 
-// target and one adapter's settings are both set or both null; null turns
-// notifications off.
+// target and one adapter's settings are both set or both null; null, or no
+// notify table, turns notifications off.
 type ConfigNotify struct {
 
 	// Settings of the Notifier adapter that posts to a chat webhook; selects it.
@@ -861,16 +847,12 @@ type ConfigNotifyDiscord struct {
 }
 
 type ConfigObservability struct {
-	// DiskMinFreeMiB corresponds to the JSON schema field "disk_min_free_mib".
 	DiskMinFreeMiB int `json:"disk_min_free_mib"`
 
-	// EngineLagAlertMs corresponds to the JSON schema field "engine_lag_alert_ms".
 	EngineLagAlertMs int `json:"engine_lag_alert_ms"`
 
-	// LogLevel corresponds to the JSON schema field "log_level".
 	LogLevel ConfigObservabilityLogLevel `json:"log_level"`
 
-	// OutboxStuckAlertS corresponds to the JSON schema field "outbox_stuck_alert_s".
 	OutboxStuckAlertS int `json:"outbox_stuck_alert_s"`
 }
 
@@ -895,7 +877,7 @@ type ConfigReposElem struct {
 	LivePath *AbsPath `json:"live_path"`
 
 	// MainBranch corresponds to the JSON schema field "main_branch".
-	MainBranch Key `json:"main_branch"`
+	MainBranch Key `json:"main_branch,omitzero"`
 
 	// faro's own clone.
 	Path AbsPath `json:"path"`
@@ -905,11 +887,11 @@ type ConfigReposElem struct {
 }
 
 type ConfigRetry struct {
-	// stalled|lost|spawn_error|git_fetch_timeout|capacity_lost; default 2.
+	// stalled|lost|spawn_error|git_fetch_timeout|capacity_lost.
 	ResumeAttempts int `json:"resume_attempts"`
 
-	// Default [60, 300].
-	TransientBackoffS []int `json:"transient_backoff_s"`
+	// TransientBackoffS corresponds to the JSON schema field "transient_backoff_s".
+	TransientBackoffS []int `json:"transient_backoff_s,omitzero"`
 }
 
 type ConfigRoles map[string]RoleBridge
@@ -919,7 +901,7 @@ type ConfigRouting struct {
 	Accounts []Account `json:"accounts"`
 
 	// Most specific row wins; the */*/* row must exist.
-	Table []ConfigRoutingTableElem `json:"table"`
+	Table []ConfigRoutingTableElem `json:"table,omitzero"`
 }
 
 type ConfigRoutingTableElem struct {
@@ -937,27 +919,29 @@ type ConfigRoutingTableElem struct {
 }
 
 type ConfigServer struct {
-	// DataDir corresponds to the JSON schema field "data_dir".
+	// Absent: <state_dir>/data.
 	DataDir AbsPath `json:"data_dir"`
 
 	HTTPListen *ConfigServerHTTPListen `json:"http_listen"`
 
-	// Exclusive lock; a second writer fails to start.
+	// Exclusive lock; a second writer fails to start. Absent: <state_dir>/faro.lock.
 	LockFile AbsPath `json:"lock_file"`
 
-	// runs/<stage_run hex>/ (0700).
+	// runs/<stage_run hex>/ (0700). Absent: <state_dir>/run.
 	RunRoot AbsPath `json:"run_root"`
 
-	// 0700: daemon state, including the broker adapter's session file.
+	// 0700: daemon state, including the broker adapter's session file, and the parent
+	// of every omitted server path.
 	StateDir AbsPath `json:"state_dir"`
 
-	// Short on-disk path; TMPDIR=<temp_root>/t<8 hex>.
+	// Short on-disk path; TMPDIR=<temp_root>/t<8 hex>. Absent: <state_dir>/tmp.
 	TempRoot AbsPath `json:"temp_root"`
 
-	// UnixSocket corresponds to the JSON schema field "unix_socket".
+	// Absent: <state_dir>/faro.sock.
 	UnixSocket AbsPath `json:"unix_socket"`
 
-	// <32 hex of stage_run>/ per run; GC removes those of terminal runs.
+	// <32 hex of stage_run>/ per run; GC removes those of terminal runs. Absent:
+	// <state_dir>/workspace.
 	WorkspaceRoot AbsPath `json:"workspace_root"`
 }
 
@@ -970,6 +954,7 @@ type ConfigServerHTTPListen struct {
 }
 
 type ConfigTimeouts struct {
+
 	// Time limit in seconds for each remote Git operation during Prepare, including
 	// initial clone and fetch. Exceeding it fails the run with git_fetch_timeout.
 	GitFetchS int `json:"git_fetch_s"`
@@ -977,13 +962,10 @@ type ConfigTimeouts struct {
 	// Time limit in seconds for a local Git operation.
 	GitS int `json:"git_s"`
 
-	// HTTPS corresponds to the JSON schema field "http_s".
 	HTTPS int `json:"http_s"`
 
-	// SqliteBusyMs corresponds to the JSON schema field "sqlite_busy_ms".
 	SqliteBusyMs int `json:"sqlite_busy_ms"`
 
-	// SystemdS corresponds to the JSON schema field "systemd_s".
 	SystemdS int `json:"systemd_s"`
 }
 

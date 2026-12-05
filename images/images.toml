@@ -1,0 +1,13 @@
+# Faro's own image manifest: every image a shipped declaration or faro-contract.toml names, built
+# from a Containerfile under images/. The deployer builds [images.agent] first, tags it, then
+# builds every from_agent row with --build-arg AGENT_IMAGE=<agent name>@<its digest>, writing each
+# built image's digest into config.v1's [images.<key>].ref.
+
+[images.agent]
+dir = "agent"
+name = "localhost/faro-agent"
+
+[images.go]
+dir = "toolchain-go"
+name = "localhost/faro-toolchain-go"
+from_agent = true

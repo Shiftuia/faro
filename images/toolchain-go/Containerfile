@@ -1,0 +1,65 @@
+# Go toolchain image for faro's own gate (faro-contract.toml [dev]): the faro agent image (Claude
+# CLI, tini, Node) plus a pinned Go, sqlc, go-arch-lint, golangci-lint, gitleaks, make, git, dbus
+# (the cmd/faro tests' private bus) and the openspec CLI on a newer Node than the agent image's
+# Debian 13 one. Built FROM the agent image digest the deployer just built ([images.go] maps to
+# this image's own digest, written after the build). Every download is checked against the digest
+# its publisher states, recorded in acceptance/deploy/testdata/upstream.toml.
+ARG AGENT_IMAGE
+FROM ${AGENT_IMAGE}
+
+ARG GO_VERSION=1.27.4
+ARG GO_SHA256=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+ARG SQLC_VERSION=1.31.1
+ARG SQLC_SHA256=497ae4fcdfa64c5b0c311ffe4c2bd991e43991e82e5367792ed78bc2dca27354
+ARG GO_ARCH_LINT_VERSION=1.19.3
+ARG GO_ARCH_LINT_SHA256=fe51282173046a0f2d6f97a5d54505bef7e85fbb2090d411e74cbc8a31182db5
+ARG GOLANGCI_VERSION=2.15.0
+ARG GOLANGCI_SHA256=9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
+ARG GITLEAKS_VERSION=8.30.1
+ARG GITLEAKS_SHA256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+# openspec 2.2.0 needs Node >= 22.20.0; Debian 13's nodejs in the agent image is older, so this
+# image installs its own ahead of it on PATH (ENV PATH below).
+ARG NODE_VERSION=22.23.5
+ARG NODE_SHA256=cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8
+# The package doccheck requires (npm i -g @fission-ai/openspec); npm publishes a sha512, not sha256.
+ARG OPENSPEC_VERSION=2.2.0
+ARG OPENSPEC_SHA512=b522cca7d3618c5f33a8d239de565c69e54e171136e6998c03b5990ec1d96cad5176ce11ea75de0a6de64b1bc13750dd8836ca3c11ee124a09ac1cc5dcf55a70
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl git make gcc libc6-dev dbus-daemon xz-utils \
+    && curl -fsSL -o /tmp/go.tgz https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz \
+    && echo "${GO_SHA256}  /tmp/go.tgz" | sha256sum -c - \
+    && tar -C /usr/local -xzf /tmp/go.tgz \
+    && curl -fsSL -o /tmp/gl.tgz https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_VERSION}/golangci-lint-${GOLANGCI_VERSION}-linux-amd64.tar.gz \
+    && echo "${GOLANGCI_SHA256}  /tmp/gl.tgz" | sha256sum -c - \
+    && tar -C /tmp -xzf /tmp/gl.tgz \
+    && install -m 0755 /tmp/golangci-lint-${GOLANGCI_VERSION}-linux-amd64/golangci-lint /usr/local/bin/golangci-lint \
+    && curl -fsSL -o /tmp/sqlc.tgz https://github.com/sqlc-dev/sqlc/releases/download/v${SQLC_VERSION}/sqlc_${SQLC_VERSION}_linux_amd64.tar.gz \
+    && echo "${SQLC_SHA256}  /tmp/sqlc.tgz" | sha256sum -c - \
+    && tar -C /usr/local/bin -xzf /tmp/sqlc.tgz sqlc \
+    && curl -fsSL -o /tmp/gal.tgz https://github.com/fe3dback/go-arch-lint/releases/download/v${GO_ARCH_LINT_VERSION}/go-arch-lint_${GO_ARCH_LINT_VERSION}_linux_amd64.tar.gz \
+    && echo "${GO_ARCH_LINT_SHA256}  /tmp/gal.tgz" | sha256sum -c - \
+    && tar -C /usr/local/bin -xzf /tmp/gal.tgz go-arch-lint \
+    && curl -fsSL -o /tmp/gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz \
+    && echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tgz" | sha256sum -c - \
+    && tar -C /usr/local/bin -xzf /tmp/gitleaks.tgz gitleaks \
+    && curl -fsSL -o /tmp/node.txz https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz \
+    && echo "${NODE_SHA256}  /tmp/node.txz" | sha256sum -c - \
+    && tar -C /usr/local -xJf /tmp/node.txz \
+    && curl -fsSL -o /tmp/openspec.tgz https://registry.npmjs.org/@fission-ai/openspec/-/openspec-${OPENSPEC_VERSION}.tgz \
+    && echo "${OPENSPEC_SHA512}  /tmp/openspec.tgz" | sha512sum -c - \
+    && /usr/local/node-v${NODE_VERSION}-linux-x64/bin/npm install -g /tmp/openspec.tgz \
+    && rm -rf /tmp/go.tgz /tmp/gl.tgz /tmp/golangci-lint-* /tmp/sqlc.tgz /tmp/gal.tgz /tmp/gitleaks.tgz /tmp/node.txz /tmp/openspec.tgz \
+    && apt-get purge -y curl \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# Caches live on the container's /scratch tmpfs; nothing persists between runs. The pinned Node
+# goes ahead of Debian's on PATH: openspec needs >=22.20.0 and Debian 13's agent-image nodejs is
+# older.
+ENV PATH=/usr/local/go/bin:/usr/local/node-v${NODE_VERSION}-linux-x64/bin:/usr/local/bin:/usr/bin:/bin \
+    GOPATH=/scratch/go \
+    GOCACHE=/scratch/go-build \
+    GOLANGCI_LINT_CACHE=/scratch/golangci-lint \
+    GOTOOLCHAIN=local \
+    GOFLAGS=-trimpath

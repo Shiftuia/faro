@@ -1,6 +1,6 @@
 # faro: single repo with acceptance READMEs, preserved ids of the pre-OpenSpec spec and stricter Go rules.
 retired = ["docs/SPEC.md", "docs/decisions", ".agents/skills", ".claude/skills"]
-markdown_allow = ["acceptance/*/README.md"]
+markdown_allow = ["acceptance/*/README.md", "docs/deploy.md"]
 
 [budgets]
 agents_bytes = 6200
@@ -46,6 +46,10 @@ requirement_chars = 500
 [[budgets.paths]]
 glob = "acceptance/*/README.md"
 lines = 60
+
+[[budgets.paths]]
+glob = "docs/deploy.md"
+lines = 40
 
 [references]
 warn_retired_in = ["acceptance/*/README.md"]

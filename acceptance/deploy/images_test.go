@@ -1,0 +1,292 @@
+package deploy_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/BurntSushi/toml"
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/graph"
+	"github.com/Shiftuia/faro/worker/prepare"
+)
+
+// imageRow is one [images.<key>] of images/images.toml: the build directory under images/, the image name the
+// deployer tags, and whether it builds FROM the agent image.
+type imageRow struct {
+	Dir       string `toml:"dir"`
+	Name      string `toml:"name"`
+	FromAgent bool   `toml:"from_agent"`
+}
+
+func manifest(t *testing.T) map[string]imageRow {
+	t.Helper()
+	var doc struct {
+		Images map[string]imageRow `toml:"images"`
+	}
+	meta, err := toml.Decode(string(shipped.Read(t, "images/images.toml")), &doc)
+	must(t, err)
+	if extra := meta.Undecoded(); len(extra) > 0 {
+		t.Fatalf("images/images.toml holds unknown keys %v", extra)
+	}
+	return doc.Images
+}
+
+// Every image key a shipped declaration can resolve, the ones its stages name and the toolchain faro's own repo
+// contract names, has a manifest row the deployer can build: a directory with a Containerfile, the agent image
+// from its own base, every other image from the agent image passed as AGENT_IMAGE.
+func TestImageManifestCoversEveryShippedImageKey(t *testing.T) {
+	rows := manifest(t)
+	keys := []string{faroToolchain(t)}
+	for name, raw := range shipped.AllWorkTypes(t) {
+		if strings.HasPrefix(name, "schemas/") {
+			continue
+		}
+		var d contract.WorkType
+		must(t, json.Unmarshal(raw, &d))
+		for _, s := range d.Stages {
+			if s.Agent != nil {
+				keys = append(keys, string(s.Agent.Image))
+			}
+			if s.Check != nil {
+				keys = append(keys, string(s.Check.Image))
+			}
+		}
+	}
+	keys = slices.DeleteFunc(keys, func(k string) bool { return k == string(graph.ReservedToolchainImageKey) })
+	for _, key := range []string{"agent", "go"} {
+		if !slices.Contains(keys, key) {
+			t.Fatalf("shipped declarations and faro's repo contract resolve %q, not image %s", keys, key)
+		}
+	}
+	names := map[string]string{}
+	for _, key := range keys {
+		row, ok := rows[key]
+		if !ok {
+			t.Errorf("images/images.toml has no [images.%s]", key)
+			continue
+		}
+		if row.Name == "" || names[row.Name] != "" && names[row.Name] != key {
+			t.Errorf("[images.%s] name %q is empty or shared", key, row.Name)
+		}
+		names[row.Name] = key
+		containerfile := string(shipped.Read(t, filepath.Join("images", row.Dir, "Containerfile")))
+		if row.FromAgent != (key != "agent") {
+			t.Errorf("[images.%s] from_agent = %v; only the agent image has its own base", key, row.FromAgent)
+		}
+		if row.FromAgent && !buildsFromAgent(containerfile) {
+			t.Errorf("images/%s/Containerfile does not start FROM ${AGENT_IMAGE} after ARG AGENT_IMAGE", row.Dir)
+		}
+	}
+}
+
+// buildsFromAgent reports whether the first FROM of a Containerfile is the AGENT_IMAGE build argument declared
+// before it.
+func buildsFromAgent(containerfile string) bool {
+	declared := false
+	for line := range strings.Lines(containerfile) {
+		fields := strings.Fields(line)
+		switch {
+		case len(fields) == 2 && fields[0] == "ARG" && fields[1] == "AGENT_IMAGE":
+			declared = true
+		case len(fields) >= 2 && fields[0] == "FROM":
+			return declared && fields[1] == "${AGENT_IMAGE}"
+		}
+	}
+	return false
+}
+
+// faroToolchain is the [dev] toolchain key of faro's own repo contract, read as Prepare reads it.
+func faroToolchain(t *testing.T) string {
+	t.Helper()
+	dev := faroDev(t)
+	return string(dev.Toolchain)
+}
+
+// faroDev is faro's own repo contract's [dev], read from a commit of a repo holding the shipped
+// faro-contract.toml, as Prepare reads a repo's contract.
+func faroDev(t *testing.T) contract.DevSettings {
+	t.Helper()
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "--object-format=sha1")
+	put(t, filepath.Join(repo, "faro-contract.toml"), string(shipped.Read(t, "faro-contract.toml")))
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-qm", "contract")
+	commit := git(t, repo, "rev-parse", "HEAD")
+	declared, err := prepare.ReadRepoContract(t.Context(), 10*time.Second,
+		contract.JobReposElem{RepoID: "faro", ClonePath: contract.AbsPath(repo), MainBranch: "main"}, contract.GitSHA(commit))
+	if err != nil || declared == nil || declared.Dev == nil {
+		t.Fatalf("faro-contract.toml: %+v, %v; want a repo contract with [dev]", declared, err)
+	}
+	return *declared.Dev
+}
+
+// Faro develops itself on its Go toolchain: its repo contract runs `make check` there, keeps the paths an
+// implementing run must not change protected, and gives /scratch 4096 MiB.
+func TestFaroDevelopsItselfOnTheGoToolchain(t *testing.T) {
+	dev := faroDev(t)
+	if dev.Toolchain != "go" || !slices.Equal(dev.Check.Argv, []string{"make", "check"}) || dev.ScratchMiB != 4096 {
+		t.Errorf("[dev] toolchain %q, check %q, scratch %d MiB; want go, make check, 4096", dev.Toolchain, dev.Check.Argv, dev.ScratchMiB)
+	}
+	for _, path := range []string{"acceptance", "tools", "testdata", "contracts"} {
+		if !slices.Contains(dev.ProtectedPaths, contract.RelPath(path)) {
+			t.Errorf("protected paths %q lack %s", dev.ProtectedPaths, path)
+		}
+	}
+}
+
+// upstreamArtifact is one download of the toolchain image as its publisher states it (testdata/upstream.toml).
+type upstreamArtifact struct {
+	URL    string `toml:"url"`
+	SHA256 string `toml:"sha256"`
+	SHA512 string `toml:"sha512"`
+	From   string `toml:"from"`
+}
+
+// The Go toolchain image downloads exactly the artifacts faro's own gate needs, Go at go.mod's version, sqlc and
+// go-arch-lint at the versions scripts/check.sh requires, golangci-lint, gitleaks, a Node openspec runs on and the
+// openspec package doccheck requires, and checks each against the digest its publisher states before using it;
+// apt adds dbus-daemon for the private bus the cmd/faro tests start.
+func TestToolchainImagePinsTheGatesTools(t *testing.T) {
+	row, ok := manifest(t)[faroToolchain(t)]
+	if !ok {
+		t.Fatal("no manifest row for faro's toolchain")
+	}
+	image := parseContainerfile(string(shipped.Read(t, filepath.Join("images", row.Dir, "Containerfile"))))
+	gate := assignments(string(shipped.Read(t, "scripts/check.sh")), "")
+	for _, c := range []struct{ arg, want string }{
+		{"GO_VERSION", goModVersion(t)},
+		{"SQLC_VERSION", strings.TrimPrefix(gate["sqlc_version"], "v")},
+		{"GO_ARCH_LINT_VERSION", strings.TrimPrefix(gate["go_arch_lint_version"], "v")},
+	} {
+		if got := image.args[c.arg]; got != c.want {
+			t.Errorf("ARG %s = %q, want %q", c.arg, got, c.want)
+		}
+	}
+	var published struct {
+		Artifact []upstreamArtifact `toml:"artifact"`
+	}
+	_, err := toml.DecodeFile("testdata/upstream.toml", &published)
+	must(t, err)
+	byURL := map[string]upstreamArtifact{}
+	for _, a := range published.Artifact {
+		byURL[a.URL] = a
+	}
+	for path, url := range image.downloads {
+		a, known := byURL[url]
+		if !known {
+			t.Errorf("the image downloads %s to %s, which no publisher digest in testdata/upstream.toml covers", url, path)
+			continue
+		}
+		delete(byURL, url)
+		check, checked := image.checks[path]
+		want := map[string]string{"sha256sum": a.SHA256, "sha512sum": a.SHA512}[check.tool]
+		if !checked || want == "" || check.digest != want {
+			t.Errorf("%s is not checked against its publisher's digest before use: %+v, want %s", url, check, a.From)
+		}
+	}
+	for url := range byURL {
+		t.Errorf("the image does not download %s", url)
+	}
+	if !slices.Contains(image.aptPackages, "dbus-daemon") && !slices.Contains(image.aptPackages, "dbus") {
+		t.Errorf("apt installs %q, without dbus-daemon", image.aptPackages)
+	}
+}
+
+// goModVersion is the Go version go.mod requires.
+func goModVersion(t *testing.T) string {
+	t.Helper()
+	for line := range strings.Lines(string(shipped.Read(t, "go.mod"))) {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "go "); ok {
+			return v
+		}
+	}
+	t.Fatal("go.mod names no go version")
+	return ""
+}
+
+// containerfile is what a Containerfile's RUN steps fetch and verify: its ARG defaults, each `curl ... -o <path>
+// <url>` download, each `echo "<digest>  <path>" | sha256sum -c -` (or sha512sum) check, and the apt packages.
+type containerfile struct {
+	args        map[string]string
+	downloads   map[string]string
+	checks      map[string]digestCheck
+	aptPackages []string
+}
+
+type digestCheck struct{ tool, digest string }
+
+func parseContainerfile(text string) containerfile {
+	c := containerfile{args: assignments(text, "ARG "), downloads: map[string]string{}, checks: map[string]digestCheck{}}
+	expand := func(s string) string {
+		return os.Expand(strings.Trim(s, `"'`), func(k string) string { return c.args[k] })
+	}
+	for line := range strings.Lines(strings.ReplaceAll(text, "\\\n", " ")) {
+		script, ok := strings.CutPrefix(strings.TrimSpace(line), "RUN ")
+		if !ok {
+			continue
+		}
+		for step := range strings.SplitSeq(script, "&&") {
+			fields := strings.Fields(step)
+			switch {
+			case len(fields) > 0 && fields[0] == "curl":
+				out, url := "", ""
+				for i, f := range fields {
+					if f == "-o" && i+1 < len(fields) {
+						out = fields[i+1]
+					}
+					if strings.HasPrefix(f, "https://") {
+						url = f
+					}
+				}
+				c.downloads[expand(out)] = expand(url)
+			case len(fields) > 0 && fields[0] == "echo":
+				line, tool, piped := strings.Cut(strings.TrimPrefix(strings.TrimSpace(step), "echo"), "|")
+				words, sum := strings.Fields(line), strings.Fields(tool)
+				if piped && len(words) == 2 && len(sum) > 0 && (sum[0] == "sha256sum" || sum[0] == "sha512sum") {
+					c.checks[expand(words[1])] = digestCheck{tool: sum[0], digest: expand(words[0])}
+				}
+			case len(fields) > 2 && fields[0] == "apt-get" && fields[1] == "install":
+				for _, f := range fields[2:] {
+					if !strings.HasPrefix(f, "-") {
+						c.aptPackages = append(c.aptPackages, f)
+					}
+				}
+			}
+		}
+	}
+	return c
+}
+
+// assignments are the NAME=value lines of a file, each after prefix, last one winning.
+func assignments(text, prefix string) map[string]string {
+	out := map[string]string{}
+	for line := range strings.Lines(text) {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), prefix)
+		if !ok {
+			continue
+		}
+		if name, value, ok := strings.Cut(rest, "="); ok && name != "" && !strings.ContainsAny(name, " \t$") {
+			out[name] = strings.Trim(value, `"'`)
+		}
+	}
+	return out
+}
+
+// The manifest's paths stay inside images/.
+func TestImageManifestDirectoriesStayUnderImages(t *testing.T) {
+	for key, row := range manifest(t) {
+		if !filepath.IsLocal(row.Dir) {
+			t.Errorf("[images.%s] dir %q leaves images/", key, row.Dir)
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(shipped.Root(t), "images", row.Dir, "Containerfile")); err != nil {
+			t.Errorf("[images.%s]: %v", key, err)
+		}
+	}
+}

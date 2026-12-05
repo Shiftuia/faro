@@ -1,0 +1,40 @@
+# What each publisher states for the Go toolchain image's downloads (linux amd64), read on 2026-12-05 from the
+# `from` URL (`curl -fsSL <from>`; for npm, dist.integrity in hex). A re-pin replaces a row here and in the
+# Containerfile in one commit.
+
+[[artifact]]
+url = "https://go.dev/dl/go1.27.4.linux-amd64.tar.gz"
+sha256 = "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
+from = "https://dl.google.com/go/go1.27.4.linux-amd64.tar.gz.sha256"
+
+[[artifact]]
+url = "https://github.com/sqlc-dev/sqlc/releases/download/v1.31.1/sqlc_1.31.1_linux_amd64.tar.gz"
+sha256 = "497ae4fcdfa64c5b0c311ffe4c2bd991e43991e82e5367792ed78bc2dca27354"
+from = "https://api.github.com/repos/sqlc-dev/sqlc/releases/tags/v1.31.1"
+
+[[artifact]]
+url = "https://github.com/fe3dback/go-arch-lint/releases/download/v1.19.3/go-arch-lint_1.19.3_linux_amd64.tar.gz"
+sha256 = "fe51282173046a0f2d6f97a5d54505bef7e85fbb2090d411e74cbc8a31182db5"
+from = "https://github.com/fe3dback/go-arch-lint/releases/download/v1.19.3/checksums.txt"
+
+[[artifact]]
+url = "https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-linux-amd64.tar.gz"
+sha256 = "9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea"
+from = "https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-checksums.txt"
+
+[[artifact]]
+url = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"
+sha256 = "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+from = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_checksums.txt"
+
+# openspec 2.2.0 needs Node >= 22.20.0; Debian 13's nodejs in the agent image is older.
+[[artifact]]
+url = "https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-x64.tar.xz"
+sha256 = "cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8"
+from = "https://nodejs.org/dist/v22.23.5/SHASUMS256.txt"
+
+# The package doccheck requires (`npm i -g @fission-ai/openspec`); npm publishes a sha512, not a sha256.
+[[artifact]]
+url = "https://registry.npmjs.org/@fission-ai/openspec/-/openspec-2.2.0.tgz"
+sha512 = "b522cca7d3618c5f33a8d239de565c69e54e171136e6998c03b5990ec1d96cad5176ce11ea75de0a6de64b1bc13750dd8836ca3c11ee124a09ac1cc5dcf55a70"
+from = "https://registry.npmjs.org/@fission-ai/openspec/2.2.0"

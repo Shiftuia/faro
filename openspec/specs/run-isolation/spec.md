@@ -49,7 +49,7 @@ Faro SHALL delete only inside its own roots, never paths read from tool output, 
 - **THEN** only owned paths go; nothing outside is written; the transcript is a path only
 
 ### Requirement: Local images verified at startup
-On every start a daemon with a broker SHALL run `podman image exists <ref>` for each `[images.<key>]` row, named by a stage or not, before serving intake; a missing image or a failed probe SHALL stop startup naming the key and ref. Faro SHALL never pull or build an image: Ansible provides each digest, and a start job carries its stage's resolved digest-pinned ref.
+On every start a daemon with a broker SHALL run `podman image exists <ref>` for each `[images.<key>]` row, named by a stage or not, before serving intake; a missing image or a failed probe SHALL stop startup naming the key and ref. Faro SHALL never pull or build an image: a deployer builds what `images/images.toml` lists and provides each digest, and a start job carries its stage's resolved digest-pinned ref.
 
 #### Scenario: Image inventory (daemon: TestServeVerifiesEveryConfiguredImage)
 - **WHEN** every configured image exists; then a row no stage names has no image
@@ -252,3 +252,18 @@ Startup SHALL list every container Podman records, stopped ones included, and re
 - **WHEN** Podman lists containers of a failed run, of a run the database lacks, of a running and of a stopping run, a `faro-` name holding no run id and a container of another name; then the database cannot be read
 - **THEN** only the first two go, each removed by name; startup fails and removes nothing
 - **AND** X-61 residual: a second Faro data directory on the same rootless Podman would remove the other's containers; the owner runs one daemon
+
+### Requirement: Faro ships its images
+Faro SHALL ship, as a build directory under `images/` listed in `images/images.toml`, each image a shipped declaration or its own repo contract can name, every image but `agent` built from the agent image. The Go toolchain image SHALL carry every tool Faro's own `make check` runs, each download checked against its publisher's digest, and Faro's repo contract SHALL develop Faro there.
+
+#### Scenario: Image manifest (deploy: TestImageManifestCoversEveryShippedImageKey, TestImageManifestDirectoriesStayUnderImages)
+- **WHEN** the shipped declarations and Faro's repo contract are read with the manifest
+- **THEN** `agent` and `go` each have a row whose directory holds a Containerfile, and every image but `agent` starts `FROM ${AGENT_IMAGE}`
+
+#### Scenario: Faro on its toolchain (deploy: TestFaroDevelopsItselfOnTheGoToolchain, TestToolchainImagePinsTheGatesTools, TestGateTestsNeedNoHostContainerOrServiceManager)
+- **WHEN** `faro-contract.toml` is read as Prepare reads it; the Go image's downloads are compared with the gate's versions and the publishers' digests; the host-driving tests run with no host tools on PATH
+- **THEN** toolchain `go`, `make check`, `acceptance`, `tools`, `testdata` and `contracts` protected, 4096 MiB scratch; Go, sqlc and go-arch-lint match `go.mod` and `scripts/check.sh`, and every download, gitleaks, Node and `@fission-ai/openspec` included, is checked against its publisher's digest; the tests pass with no podman, service manager or hostres
+
+#### Scenario: Toolchain built on the host (deploy: TestDeployerBuildsTheToolchainThatRunsFarosGate)
+- **WHEN** on the host, under `realproc`, the deployer's build runs per the manifest and the gate tests that need gitleaks and a private bus run in the Go image, confined as a check container
+- **THEN** every row builds; the image runs each gate executable at the gate's versions, and those tests pass

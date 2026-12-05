@@ -1,0 +1,13 @@
+# Faro's own repo contract: how dev.repo-lite develops Faro on the host.
+contract = "faro.repo-contract.v1"
+repo_id = "faro"
+env = []
+
+[dev]
+toolchain = "go"
+protected_paths = ["acceptance", "tools", "testdata", "contracts"]
+scratch_mib = 4096
+
+[dev.check]
+argv = ["make", "check"]
+timeout_s = 2700

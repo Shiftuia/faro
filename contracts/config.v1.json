@@ -2,16 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/config.v1",
   "title": "faro daemon config (decoded ~/.config/faro/config.toml)",
-  "description": "Unknown keys or type errors fail load and the process does not start. Every subprocess and network call takes its timeout from here. broker selects the resource broker adapter; hostres without its settings block fails load. Held in memory and recorded whole by config.applied. Ф3 routing: one subscription account, no quota pools.",
+  "description": "Unknown keys or type errors fail load and the process does not start. Every subprocess and network call takes its timeout from here. broker selects the resource broker adapter; hostres without its settings block fails load. Held in memory and recorded whole by config.applied, every default applied. Ф3 routing: one subscription account, no quota pools. A host fact is required; a Faro tunable may be omitted and takes its default, an omitted table every default inside it; an omitted server path, hostres.sessions_file and maintenance.backup_dir lie under server.state_dir as their descriptions say.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "config_version",
     "server",
     "broker",
-    "limits",
-    "timeouts",
-    "retry",
     "repos",
     "agent_skills",
     "work_types_dir",
@@ -20,10 +17,7 @@
     "roles",
     "routing",
     "clients",
-    "notify",
-    "gates",
-    "maintenance",
-    "observability"
+    "gates"
   ],
   "properties": {
     "config_version": {
@@ -41,37 +35,33 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "data_dir",
         "state_dir",
-        "run_root",
-        "workspace_root",
-        "temp_root",
-        "unix_socket",
-        "http_listen",
-        "lock_file"
+        "http_listen"
       ],
       "properties": {
         "data_dir": {
-          "$ref": "common.v1.json#/$defs/abs_path"
+          "$ref": "common.v1.json#/$defs/abs_path",
+          "description": "Absent: <state_dir>/data."
         },
         "state_dir": {
           "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "0700: daemon state, including the broker adapter's session file."
+          "description": "0700: daemon state, including the broker adapter's session file, and the parent of every omitted server path."
         },
         "run_root": {
           "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "runs/<stage_run hex>/ (0700)."
+          "description": "runs/<stage_run hex>/ (0700). Absent: <state_dir>/run."
         },
         "workspace_root": {
           "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "<32 hex of stage_run>/ per run; GC removes those of terminal runs."
+          "description": "<32 hex of stage_run>/ per run; GC removes those of terminal runs. Absent: <state_dir>/workspace."
         },
         "temp_root": {
           "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "Short on-disk path; TMPDIR=<temp_root>/t<8 hex>."
+          "description": "Short on-disk path; TMPDIR=<temp_root>/t<8 hex>. Absent: <state_dir>/tmp."
         },
         "unix_socket": {
-          "$ref": "common.v1.json#/$defs/abs_path"
+          "$ref": "common.v1.json#/$defs/abs_path",
+          "description": "Absent: <state_dir>/faro.sock."
         },
         "http_listen": {
           "anyOf": [
@@ -102,7 +92,7 @@
         },
         "lock_file": {
           "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "Exclusive lock; a second writer fails to start."
+          "description": "Exclusive lock; a second writer fails to start. Absent: <state_dir>/faro.lock."
         }
       }
     },
@@ -179,11 +169,7 @@
       "additionalProperties": false,
       "required": [
         "endpoint",
-        "contract",
-        "tenant_token_file",
-        "sessions_file",
-        "timeout_s",
-        "alert_after_s"
+        "tenant_token_file"
       ],
       "properties": {
         "executable": {
@@ -194,14 +180,15 @@
           "$ref": "common.v1.json#/$defs/endpoint"
         },
         "contract": {
-          "const": "hostres.v1"
+          "const": "hostres.v1",
+          "default": "hostres.v1"
         },
         "tenant_token_file": {
           "$ref": "common.v1.json#/$defs/abs_path"
         },
         "sessions_file": {
           "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "0600, temp + rename + fsync: {current, retiring[]} sessions with secrets."
+          "description": "0600, temp + rename + fsync: {current, retiring[]} sessions with secrets. Absent: <state_dir>/hostres-sessions.json."
         },
         "session_ttl_s": {
           "type": "integer",
@@ -212,81 +199,80 @@
         "timeout_s": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 60
+          "maximum": 60,
+          "default": 5
         },
         "alert_after_s": {
           "type": "integer",
           "minimum": 10,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854775807,
+          "default": 120
         }
       }
     },
     "limits": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "agent_slots",
-        "aging_s",
-        "stall_s",
-        "exit_grace_s",
-        "stop_grace_s",
-        "resume_min_s",
-        "wall_budget_s"
-      ],
+      "default": {},
       "properties": {
         "agent_slots": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 64
+          "maximum": 64,
+          "default": 1
         },
         "aging_s": {
           "type": "integer",
           "minimum": 60,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854775807,
+          "default": 3600
         },
         "stall_s": {
           "type": "integer",
           "minimum": 30,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854775807,
+          "default": 900
         },
         "exit_grace_s": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854775807,
+          "default": 30
         },
         "stop_grace_s": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854775807,
+          "default": 60
         },
         "resume_min_s": {
           "type": "integer",
           "minimum": 10,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854775807,
+          "default": 60
         },
         "wall_budget_s": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "S",
-            "M",
-            "L"
-          ],
+          "default": {},
           "properties": {
             "S": {
               "type": "integer",
               "minimum": 60,
-              "maximum": 9223372036854775807
+              "maximum": 9223372036854775807,
+              "default": 3600
             },
             "M": {
               "type": "integer",
               "minimum": 60,
-              "maximum": 9223372036854775807
+              "maximum": 9223372036854775807,
+              "default": 7200
             },
             "L": {
               "type": "integer",
               "minimum": 60,
-              "maximum": 9223372036854775807
+              "maximum": 9223372036854775807,
+              "default": 14400
             }
           }
         }
@@ -295,50 +281,46 @@
     "timeouts": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "git_s",
-        "git_fetch_s",
-        "http_s",
-        "systemd_s",
-        "sqlite_busy_ms"
-      ],
+      "default": {},
       "properties": {
         "git_s": {
           "description": "Time limit in seconds for a local Git operation.",
           "type": "integer",
           "minimum": 1,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854775807,
+          "default": 10
         },
         "git_fetch_s": {
           "description": "Time limit in seconds for each remote Git operation during Prepare, including initial clone and fetch. Exceeding it fails the run with git_fetch_timeout.",
           "type": "integer",
           "minimum": 1,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854775807,
+          "default": 30
         },
         "http_s": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854775807,
+          "default": 5
         },
         "systemd_s": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854775807,
+          "default": 10
         },
         "sqlite_busy_ms": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854775807,
+          "default": 1000
         }
       }
     },
     "retry": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "transient_backoff_s",
-        "resume_attempts"
-      ],
+      "default": {},
       "properties": {
         "transient_backoff_s": {
           "type": "array",
@@ -348,13 +330,14 @@
             "maximum": 9223372036854775807
           },
           "minItems": 1,
-          "description": "Default [60, 300]."
+          "default": [60, 300]
         },
         "resume_attempts": {
           "type": "integer",
           "minimum": 0,
           "maximum": 5,
-          "description": "stalled|lost|spawn_error|git_fetch_timeout|capacity_lost; default 2."
+          "default": 2,
+          "description": "stalled|lost|spawn_error|git_fetch_timeout|capacity_lost."
         }
       }
     },
@@ -368,7 +351,6 @@
           "id",
           "path",
           "remote",
-          "main_branch",
           "live_path"
         ],
         "properties": {
@@ -385,7 +367,8 @@
             "maxLength": 512
           },
           "main_branch": {
-            "$ref": "common.v1.json#/$defs/key"
+            "$ref": "common.v1.json#/$defs/key",
+            "default": "main"
           },
           "live_path": {
             "anyOf": [
@@ -444,7 +427,7 @@
       "additionalProperties": {
         "$ref": "#/$defs/image_row"
       },
-      "description": "`[images.<key>]`: the container image an agent stage declaring the key runs. The key follows the common key rule; every declared key needs a row."
+      "description": "`[images.<key>]`: the container image an agent stage declaring the key runs. The key follows the common key rule; every declared key needs a row. Faro's images/images.toml lists the key and build directory of every image a shipped declaration can name; a deployer builds each there and writes its digest here."
     },
     "roles": {
       "type": "object",
@@ -461,8 +444,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "accounts",
-        "table"
+        "accounts"
       ],
       "properties": {
         "accounts": {
@@ -524,6 +506,14 @@
               }
             }
           },
+          "default": [
+            {
+              "work_type": "*",
+              "stage": "*",
+              "tier": "*",
+              "candidates": [{"cli": "subscription", "model": "sonnet", "effort": "medium"}]
+            }
+          ],
           "description": "Most specific row wins; the */*/* row must exist."
         }
       }
@@ -567,12 +557,12 @@
     "notify": {
       "type": "object",
       "additionalProperties": false,
+      "default": {"target": null, "discord": null},
       "required": [
         "target",
-        "discord",
-        "per_kind_min_interval_s"
+        "discord"
       ],
-      "description": "target and one adapter's settings are both set or both null; null turns notifications off.",
+      "description": "target and one adapter's settings are both set or both null; null, or no notify table, turns notifications off.",
       "properties": {
         "target": {
           "anyOf": [
@@ -612,6 +602,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9223372036854775807,
+          "default": 60,
           "description": "A notification of a template other than gate_opened waits this long after the last sent one of its template; 0 never waits."
         }
       }
@@ -620,8 +611,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "allowed_actors",
-        "deadline_s"
+        "allowed_actors"
       ],
       "properties": {
         "allowed_actors": {
@@ -654,14 +644,13 @@
         "deadline_s": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "decision"
-          ],
+          "default": {},
           "properties": {
             "decision": {
               "type": "integer",
               "minimum": 300,
-              "maximum": 9223372036854775807
+              "maximum": 9223372036854775807,
+              "default": 300
             }
           },
           "description": "Deadline of a decision gate whose default may apply by itself (gates.deadline); a failure gate has none and waits for an allowed actor."
@@ -671,49 +660,47 @@
     "maintenance": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "gc_every_s",
-        "backup_every_s",
-        "backup_dir",
-        "backup_keep",
-        "run_dir_retention_days",
-        "workspace_retention_days",
-        "cli_log_retention_days"
-      ],
+      "default": {},
       "properties": {
         "gc_every_s": {
           "type": "integer",
           "minimum": 600,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854775807,
+          "default": 600
         },
         "backup_every_s": {
           "type": "integer",
           "minimum": 3600,
           "maximum": 9223372036854775807,
-          "description": "Default 86400."
+          "default": 86400
         },
         "backup_dir": {
-          "$ref": "common.v1.json#/$defs/abs_path"
+          "$ref": "common.v1.json#/$defs/abs_path",
+          "description": "Absent: <state_dir>/backups."
         },
         "backup_keep": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854775807,
+          "default": 7
         },
         "run_dir_retention_days": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854775807,
+          "default": 7
         },
         "workspace_retention_days": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854775807,
+          "default": 7
         },
         "cli_log_retention_days": {
           "type": "integer",
           "minimum": 30,
           "maximum": 9223372036854775807,
+          "default": 30,
           "description": "Raw stdout/stderr; manifests are never deleted."
         }
       },
@@ -722,12 +709,7 @@
     "observability": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "log_level",
-        "engine_lag_alert_ms",
-        "outbox_stuck_alert_s",
-        "disk_min_free_mib"
-      ],
+      "default": {},
       "properties": {
         "log_level": {
           "enum": [
@@ -735,22 +717,26 @@
             "info",
             "warn",
             "error"
-          ]
+          ],
+          "default": "info"
         },
         "engine_lag_alert_ms": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854775807,
+          "default": 5000
         },
         "outbox_stuck_alert_s": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854775807,
+          "default": 600
         },
         "disk_min_free_mib": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854775807,
+          "default": 1024
         }
       }
     }
@@ -782,7 +768,6 @@
         "id",
         "cli",
         "token_file",
-        "max_concurrent",
         "enabled"
       ],
       "properties": {
@@ -799,7 +784,8 @@
         "max_concurrent": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 16
+          "maximum": 16,
+          "default": 1
         },
         "enabled": {
           "type": "boolean"

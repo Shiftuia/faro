@@ -1,0 +1,84 @@
+# Host facts only: what a deployer knows about its host. Every other field takes Faro's default.
+config_version = 1
+broker = "hostres"
+work_types_dir = "@WORK_TYPES@"
+clients = []
+
+[server]
+state_dir = "@ROOT@/state"
+
+[hostres]
+endpoint = "unix://@ROOT@/hostres.sock"
+tenant_token_file = "@ROOT@/tenant.token"
+
+[git]
+credential_helper = "/usr/bin/false"
+author = {name = "Faro Harvest", email = "faro@example.invalid"}
+
+[harvest]
+gitleaks = "@ROOT@/bin/gitleaks"
+
+[owner]
+actor = "owner"
+
+[[repos]]
+id = "faro"
+path = "@ROOT@/repos/faro"
+remote = "@ROOT@/live/faro"
+live_path = "@ROOT@/live/faro"
+
+[[repos]]
+id = "second-brain"
+path = "@ROOT@/repos/second-brain"
+remote = "@ROOT@/live/second-brain"
+live_path = "@ROOT@/live/second-brain"
+
+[agent_skills]
+path = "@ROOT@/skills"
+ref = "@PIN@"
+
+[capacity.agent]
+cpu_tokens = 1
+mem_mib = 3072
+
+[capacity.light]
+cpu_tokens = 1
+mem_mib = 512
+
+[capacity.agent-build]
+cpu_tokens = 2
+mem_mib = 8192
+
+[capacity.check]
+cpu_tokens = 2
+mem_mib = 8192
+
+[images.agent]
+ref = "localhost/faro-agent@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+[images.go]
+ref = "localhost/faro-toolchain-go@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+[roles.research]
+permission_ceiling = ["ro"]
+work_types = ["research"]
+default_model = {cli = "subscription", model = "opus", effort = "high"}
+
+[roles.dev]
+permission_ceiling = ["ro", "rw"]
+work_types = ["dev.repo-lite"]
+default_model = {cli = "subscription", model = "opus", effort = "high"}
+
+[[routing.accounts]]
+id = "owner-account"
+cli = "subscription"
+token_file = "@ROOT@/secrets.env"
+enabled = true
+
+[notify]
+target = "faro"
+discord = {webhook_url_file = "@ROOT@/discord.url"}
+
+[gates.allowed_actors]
+decision = ["owner"]
+failure = ["owner"]

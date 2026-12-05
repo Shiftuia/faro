@@ -128,6 +128,9 @@ func Migrate(ctx context.Context, db *sql.DB, set fs.FS, backupDir string) error
 		if backupDir == "" {
 			return errors.New("store: a pending migration on a database that holds a schema needs a backup directory")
 		}
+		if err := os.MkdirAll(backupDir, 0o700); err != nil {
+			return fmt.Errorf("store: create backup directory %s: %w", backupDir, err)
+		}
 		target := filepath.Join(backupDir, "pre-migrate-"+strconv.FormatUint(uint64(fingerprintPrefix(files, k)), 10)+".db")
 		if _, err := BackupInto(ctx, db, target); err != nil {
 			return err

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -77,33 +76,13 @@ func serve(ctx context.Context) error {
 	}
 	defer lock.release()
 
-	cfg, types, err := config.LoadDataWithTypes(path, data)
-	if err != nil {
-		return &codedError{codeSchemaInvalid, err}
-	}
-	runners := buildRunners()
-	if err := checkRunners(cfg, runners); err != nil {
-		return &codedError{codeSchemaInvalid, err}
-	}
-	deliverers, err := buildDeliverers()
-	if err != nil {
-		return &codedError{codeSchemaInvalid, err}
-	}
-	if err := checkStageNeeds(cfg, types, deliverers); err != nil {
-		return &codedError{codeSchemaInvalid, err}
-	}
-	if err := checkPlaintextListen(cfg); err != nil {
-		return err
-	}
-	// The one read of the webhook file, before registerVocabulary writes
-	// anything (matching every other check in this block): runDaemon and
-	// runAPI never rebuild it, so a webhook_url_file replaced after this start
-	// cannot split what this process validated from what it dispatches
-	// through.
-	notifier, err := buildNotifier(cfg)
+	ok, err := validateServe(ctx, path, data)
 	if err != nil {
 		return err
 	}
+	cfg, types, runners, notifier := ok.cfg, ok.types, ok.runners, ok.notifier
+	systemdPort, agentRuntime, executable := ok.systemd, ok.agentRuntime, ok.executable
+
 	// Another configuration may name another lock file and still the same data
 	// directory or socket, so those are held too before anything is changed.
 	owned, err := lockResources(cfg)
@@ -111,28 +90,6 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	defer owned.release()
-	set, err := roles.Load(ctx, cfg, string(cfg.AgentSkills.Ref))
-	if err != nil {
-		return &codedError{codeSchemaInvalid, err}
-	}
-	if cfg.Broker != contract.ConfigBrokerNone && cfg.Broker != contract.ConfigBrokerHostres {
-		return errors.New("faro: cannot serve with broker " + string(cfg.Broker) +
-			": only none and hostres are built")
-	}
-	systemdPort, agentRuntime, err := hostPorts(cfg)
-	if err != nil {
-		return err
-	}
-	if err := checkHostresExecutable(cfg, systemdPort); err != nil {
-		return err
-	}
-	if err := checkConfiguredImages(ctx, cfg); err != nil {
-		return err
-	}
-	executable, err := resolveOwnExecutable()
-	if err != nil {
-		return err
-	}
 
 	cfg, err = config.ResolveRoots(cfg)
 	if err != nil {
@@ -161,7 +118,7 @@ func serve(ctx context.Context) error {
 	if err := checkStartupIntegrity(ctx, db, cfg); err != nil {
 		return err
 	}
-	if err := registerVocabulary(ctx, db, cfg, contract.GitSHA(set.Commit), bodies); err != nil {
+	if err := registerVocabulary(ctx, db, cfg, ok.skillsCommit, bodies); err != nil {
 		return err
 	}
 	started := time.Now()
@@ -184,7 +141,7 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return runDaemon(ctx, db, cfg, contract.GitSHA(set.Commit), transport, deps, opens...)
+	return runDaemon(ctx, db, cfg, ok.skillsCommit, transport, deps, opens...)
 }
 
 // checkHostresExecutable refuses at startup through the broker adapter's own
