@@ -401,8 +401,16 @@
         "gate_opened",
         "alert",
         "broker_event",
-        "switch_expired"
+        "switch_expired",
+        "task_ended"
       ]
+    },
+    "notification_sink": {
+      "enum": [
+        "chat",
+        "agent"
+      ],
+      "description": "The kind of sink a notification goes through: chat, the chat Notifier under notify.target; agent, the signed agent sink under notify.agent."
     },
     "state_cause": {
       "enum": [
@@ -631,6 +639,133 @@
           "description": "Gate whose option ended the task, if any."
         }
       }
+    },
+    "task_end": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "work_type",
+        "outcome",
+        "failure_class",
+        "cost_usd",
+        "duration_s"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "work_type": {
+          "$ref": "#/$defs/work_type_name"
+        },
+        "outcome": {
+          "$ref": "#/$defs/outcome",
+          "description": "The task's recorded outcome: its code, delivery_ref and the gate whose option ended it."
+        },
+        "failure_class": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/failure_class"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The failure class of the task's last ended stage run when that run failed; null otherwise."
+        },
+        "cost_usd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Summed over the costs the task's invocations reported; null when none reported one."
+        },
+        "duration_s": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807,
+          "description": "Whole seconds from the task's creation to its end."
+        }
+      },
+      "description": "What a task_ended notification reports of the task that ended."
+    },
+    "notification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "notification_id",
+        "template",
+        "task_id",
+        "seq",
+        "gate_id",
+        "text",
+        "task_end"
+      ],
+      "properties": {
+        "schema": {
+          "const": "faro.notification.v1"
+        },
+        "notification_id": {
+          "$ref": "#/$defs/uuid",
+          "description": "Kept by every retry of the notification; the agent sink sends it as X-Request-ID."
+        },
+        "template": {
+          "$ref": "#/$defs/notification_template"
+        },
+        "task_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/seq"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The task's seq when the notification concerns a task."
+        },
+        "gate_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "The rendered message: its title, a newline and its body."
+        },
+        "task_end": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/task_end"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set exactly for task_ended."
+        }
+      },
+      "description": "The JSON body the agent sink posts: one notification with its rendered text."
     },
     "usage": {
       "type": "object",

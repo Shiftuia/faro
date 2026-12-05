@@ -68,6 +68,9 @@ var staticDecoders = map[string]boundedDecoder{
 
 	// common.v1 broker observation (1)
 	"faro/common.v1#/$defs/broker_observation": makeBoundedDecoder[contract.BrokerObservation]("faro/common.v1#/$defs/broker_observation"),
+
+	// common.v1 notification, the agent sink's webhook body (1)
+	"faro/common.v1#/$defs/notification": makeBoundedDecoder[contract.Notification]("faro/common.v1#/$defs/notification"),
 }
 
 func buildBoundedDecoders() map[string]boundedDecoder {

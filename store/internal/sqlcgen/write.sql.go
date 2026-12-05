@@ -537,12 +537,13 @@ func (q *Queries) InsertSwitch(ctx context.Context, arg InsertSwitchParams) erro
 const insertTask = `-- name: InsertTask :exec
 INSERT INTO tasks (id, seq, source_kind, source_id, idempotency_key, submit_sha256, spec_json, title, work_type_sha256,
                    priority_class, tier, role, primary_repo, state, current_stage, enqueued_at, enqueue_seq,
-                   created_at, updated_at, rerun_of_task_id)
+                   created_at, updated_at, rerun_of_task_id, notify_on_end)
 VALUES (?1, ?2, ?3, ?4, ?5,
         ?6, ?7, ?8, ?9,
         ?10, ?11, ?12, ?13, ?14,
         ?15, CAST(?16 AS TEXT), ?17,
-        CAST(?18 AS TEXT), CAST(?19 AS TEXT), ?20)
+        CAST(?18 AS TEXT), CAST(?19 AS TEXT), ?20,
+        ?21)
 `
 
 type InsertTaskParams struct {
@@ -566,6 +567,7 @@ type InsertTaskParams struct {
 	CreatedAt      string
 	UpdatedAt      string
 	RerunOfTaskID  sql.NullString
+	NotifyOnEnd    int64
 }
 
 func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) error {
@@ -590,6 +592,7 @@ func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) error {
 		arg.CreatedAt,
 		arg.UpdatedAt,
 		arg.RerunOfTaskID,
+		arg.NotifyOnEnd,
 	)
 	return err
 }
@@ -912,6 +915,19 @@ func (q *Queries) TaskExists(ctx context.Context, id string) (bool, error) {
 	var found bool
 	err := row.Scan(&found)
 	return found, err
+}
+
+const taskNotifyOnEnd = `-- name: TaskNotifyOnEnd :one
+SELECT notify_on_end FROM tasks WHERE id = ?1
+`
+
+// The effective notify_on_end intake recorded for a task, read fresh by
+// appendCommands: a task's own end never changes it after intake.
+func (q *Queries) TaskNotifyOnEnd(ctx context.Context, id string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, taskNotifyOnEnd, id)
+	var notify_on_end int64
+	err := row.Scan(&notify_on_end)
+	return notify_on_end, err
 }
 
 const terminalRunsEndedBefore = `-- name: TerminalRunsEndedBefore :many

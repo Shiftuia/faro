@@ -162,12 +162,14 @@ WHERE kind = 'send_notification' AND state = 'pending'
 ORDER BY seq;
 
 -- name: LastSentNotificationAt :many
--- The last done send of each template: the rate limit's basis (gate_opened is
--- exempt in Go).
-SELECT CAST(json_extract(o.payload_json, '$.template') AS TEXT) AS template, CAST(max(e.ts) AS TEXT) AS at
+-- The last done send of each sink's template: the rate limit's basis
+-- (gate_opened is exempt in Go), kept per target so one sink's pace never
+-- holds another's.
+SELECT CAST(json_extract(o.payload_json, '$.target') AS TEXT) AS target,
+       CAST(json_extract(o.payload_json, '$.template') AS TEXT) AS template, CAST(max(e.ts) AS TEXT) AS at
 FROM outbox o JOIN events e ON e.id = o.result_event_id
 WHERE o.kind = 'send_notification' AND o.state = 'done'
-GROUP BY json_extract(o.payload_json, '$.template');
+GROUP BY json_extract(o.payload_json, '$.target'), json_extract(o.payload_json, '$.template');
 
 -- name: DueMaintenance :many
 -- The pending run_maintenance rows in seq order, operator-triggered or left by

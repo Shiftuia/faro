@@ -76,25 +76,33 @@ Every switch SHALL store actor, reason and optional `expires_at`; expiry SHALL r
 - **AND** X-19 residual: after a clock rollback `core/ops` rejects an already-due expiry the queue proposes, loudly
 
 ### Requirement: Notifications (FR-68)
-Gate openings, accepted alert changes, imported broker warnings and switch expiry SHALL produce `send_notification` commands built by pure `notify.For` from the input's timestamp, id and the shared id cursor, naming `notify.target` and no adapter; operator switch writes, rejected inputs and no target SHALL produce none.
+Gate openings, accepted alert changes, imported broker warnings, switch expiry and a task's end (its state becoming `done` or `cancelled` while its recorded `notify_on_end` is true) SHALL produce `send_notification` commands built by pure `notify.For` from the input's timestamp, id and the shared id cursor, one per configured sink whose templates take it, each naming its sink's target and no adapter; operator switch writes, rejected inputs and no sink SHALL produce none.
 
 #### Scenario: Notification inputs (step4: TestFR68NotificationInputs, TestFR68AlertLifecycle)
 - **WHEN** each kind of input applies; an operator sets a switch; an input is rejected
 - **THEN** one deterministic command each; none
 
+#### Scenario: Sinks and task ends (step4: TestTaskEndNotifiesEachSinkThatTakesIt, TestSinksFollowTheConfiguredTemplates; step6: TestReplayedTaskEndNotifiesOnce)
+- **WHEN** a task becomes `done` or `cancelled`, its `notify_on_end` true or false; a gate opens with an agent sink taking only `task_ended`; the end is replayed after a restart
+- **THEN** one `task_ended` per sink about the state change, with its own notification id, or none; one row, for the chat; no further row and one send per sink
+
 ### Requirement: Notification messages
-`faro serve` SHALL send each due `send_notification`, one at a time in `seq` order, through the configured Notifier adapter as one message of at most 2,000 characters mentioning no one: a gate's task title, stage, kind, question, options, default, failure class and source and `faro gate answer <gate-id> <option>` per option; an alert's kind, subject and severity.
+`faro serve` SHALL send each sink's due `send_notification` rows one at a time in `seq` order through that sink's Notifier as one message of at most 2,000 characters mentioning no one: a gate's task title, stage, kind, question, options, default, failure class and source and `faro gate answer <gate-id> <option>` per option; an alert's kind, subject and severity; a task end's title, seq, work type, outcome, delivery ref, failure class, cost, duration and `faro task show <task-id>`.
 
 #### Scenario: Messages (step6: TestGateNotificationMessage, TestAlertNotificationMessages; daemon: TestServeSendsGateNotificationOnce)
 - **WHEN** a failure gate's notification is due, also with a 4,000-character question; an alert is raised, then cleared
 - **THEN** one message and one `command.finished` with its reference; the question cut on a character, every answer kept; each state
+
+#### Scenario: Task-end message (step6: TestTaskEndedMessageReportsTheDelivery, TestTaskEndedAtAFailureGateNamesItsClass)
+- **WHEN** a research task is delivered; a task blocked at a failure gate is cancelled by its answer
+- **THEN** its title, work type, `delivered`, the delivery ref, the summed cost, the duration and the hint; `cancelled`, the gate, the failed run's class, no delivery and no cost
 
 #### Scenario: Adapter (step6: TestNotifierAdapterPostsWithoutSecrets)
 - **WHEN** the webhook answers 2xx, 400, 503 or too late
 - **THEN** its message id; `rejected`; `unavailable`; `timeout`, never naming the webhook
 
 ### Requirement: Notification retries and rate limit
-A failed send SHALL close its command `failed` and, unless the message was refused (`rejected`), queue it again for the same task after the `retry.transient_backoff_s` step of its failure count; a third failure in a row or a refusal SHALL raise `notification_failed` for the target, the next sent message clearing it; a template other than `gate_opened` SHALL wait `notify.per_kind_min_interval_s` after its last sent message.
+A failed send SHALL close its command `failed` and, unless the message was refused (`rejected`), queue it again for the same task after the `retry.transient_backoff_s` step of its failure count; a third failure in a row or a refusal SHALL raise `notification_failed` for the target, the next sent message clearing it; a template other than `gate_opened` SHALL wait `notify.per_kind_min_interval_s` after its last message sent to the same sink, and no sink's send SHALL wait on another's.
 
 #### Scenario: Retry and alert (step6: TestNotificationFailureRetriesThenAlerts, TestRefusedNotificationIsNotRetried, TestFailedGateNotificationKeepsItsTask)
 - **WHEN** sends fail three times, then succeed; a message is refused
@@ -103,3 +111,25 @@ A failed send SHALL close its command `failed` and, unless the message was refus
 #### Scenario: Rate limit (step6: TestNotificationRateLimitPerKind, TestNotificationRateLimitWithinOnePass)
 - **WHEN** a second alert falls due inside the interval, also in the same pass as the first; a gate opens meanwhile
 - **THEN** it stays unclaimed until the interval passes; the gate is sent at once
+
+#### Scenario: Independent sinks (step6: TestHungWebhookNeverHoldsTheChat, TestRefusedWebhookAlertsOnlyItsTarget, TestRateLimitIsPerSink)
+- **WHEN** the agent webhook hangs while two alerts are due to both sinks; it refuses a message; an alert falls due for both sinks under a 600 s interval
+- **THEN** the chat sends both before the webhook answers; the chat's row is done and only the agent's target alerts; both send it in one pass
+
+### Requirement: Signed agent sink
+`[notify.agent]` SHALL add a sink that posts, through a webhook at an http(s) URL naming a host, each notification it takes as `common.v1` `notification` JSON, with `X-Webhook-Timestamp` (unix seconds), `X-Webhook-Signature-V2` (hex HMAC-SHA256 of `<timestamp>.<body>` keyed by its secret file's line) and `X-Request-ID` (the notification id); serve SHALL read the 0600, non-symlink secret file once at startup, never logging it, and refuse to start without it.
+
+#### Scenario: Signed webhook (step6: TestWebhookSinkSignsEachPost, TestWebhookSinkMapsAnswersWithoutTheSecret, TestWebhookSinkRefusesAnUnsafeSecretFile; step5: TestConfigLoadsTheAgentSink; daemon: TestServeSendsATaskEndToBothSinks, TestServeRefusesAnUnsafeWebhookSecret; boundary: TestServeBuildsItsNotifierOnceBeforeRegistering)
+- **WHEN** a notification is posted; the receiver answers 2xx, 400, 503 or too late; the secret file is group-readable, a symlink, empty or two lines; config names the chat's target, an unknown template or a URL with no host; serve runs with both sinks
+- **THEN** a signature an independent HMAC verifies and the notification id; ok, `rejected`, `unavailable`, `timeout`, never naming the secret; refused; refused; a cancelled task reaches both sinks once each, and an unsafe secret stops serve and validate
+
+### Requirement: Sink ownership and send timing
+Each `send_notification` row SHALL name its sink, `chat` or `agent`, which its retries keep; that sink, never the row's target, SHALL send it, and a row whose sink is no longer configured SHALL close `failed(rejected)`. Each sink SHALL take up rows queued while another sink's send is pending, never two sends of its own at once; a send's `command.finished`, its retry's due time and its template's interval SHALL count from the send's answer.
+
+#### Scenario: Sink ownership (step4: TestTaskEndNotifiesEachSinkThatTakesIt, TestSinksFollowTheConfiguredTemplates, TestFailedNotificationQueuesItsRetry; step6: TestQueuedRetryStaysWithItsSink, TestHungWebhookNeverHoldsANewChatNotification)
+- **WHEN** a notification is built for both sinks and fails; the restarted config drops the agent sink, renames its target or renames the chat's; an alert is raised while the webhook hangs
+- **THEN** each row and its retry name the sink; `failed(rejected)`, never the chat, the webhook, the chat; the chat sends it at once, the webhook after its first answer
+
+#### Scenario: Slow sends (step6: TestSlowFailedSendBacksOffFromItsAnswer, TestSlowSentAlertStartsItsIntervalWhenItEnds)
+- **WHEN** a send fails 90 s after it began; an alert's send takes 300 s under a 600 s interval
+- **THEN** its retry falls due 60 s after the answer; the next alert waits 600 s from the answer

@@ -2,6 +2,7 @@
 
 The engine single-transaction loop, startup requeue, dispatch and the authenticated write API.
 `notifications_test.go` sends notifications through the Notifier port on a fake clock with a recording fake (messages, retries and their alert, the per-template rate limit) and checks the webhook adapter against a local HTTP server.
+`task_end_test.go`, `sinks_test.go` and `webhook_test.go` (task-end-notifications) assume `dispatch.Sinks{Chat, Agent}` in `dispatch.NewNotifications(db, w, sinks, cfg, now)`, `notify.Message.Seq` and `.TaskEnd`, the column `tasks.notify_on_end` (0 or 1) and `webhook.New(url, secretFile, timeout, now)` in `adapters/webhook`; `sinks_test.go` drives `Serve` and moves the fake clock inside a send.
 
 **The implementing run must not edit `acceptance/`.** If a test looks wrong, report it with evidence.
 

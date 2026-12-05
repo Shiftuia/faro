@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -138,10 +139,24 @@ func validateWallBudgets(b contract.ConfigLimitsWallBudgetS) error {
 
 // validateNotify requires notify.target and its adapter to be both set or
 // both null: a target without an adapter would queue messages nothing sends,
-// and an adapter without a target would never be given one.
+// and an adapter without a target would never be given one. It also checks
+// the optional agent sink: an absolute http(s) URL, an absolute secret_file,
+// and a target distinct from the chat sink's.
 func validateNotify(n contract.ConfigNotify) error {
 	if (n.Target != nil) != (n.Discord != nil) {
 		return fmt.Errorf("config: notify.target and an adapter must both be set or both be null")
+	}
+	if n.Agent == nil {
+		return nil
+	}
+	if u, err := url.Parse(n.Agent.URL); err != nil || !u.IsAbs() || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return fmt.Errorf("config: notify.agent.url %q is not an absolute http(s) address with a host", n.Agent.URL)
+	}
+	if !validAbsPath(n.Agent.SecretFile) {
+		return fmt.Errorf("config: invalid absolute path for notify.agent.secret_file: %q", n.Agent.SecretFile)
+	}
+	if n.Target != nil && n.Agent.Target == *n.Target {
+		return fmt.Errorf("config: notify.agent.target %q must differ from notify.target", n.Agent.Target)
 	}
 	return nil
 }

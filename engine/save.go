@@ -128,6 +128,7 @@ func (w *writer) saveTaskRow(ctx context.Context, before aggregate, after task.T
 			CreatedAt:      string(rec.CreatedAt),
 			UpdatedAt:      string(rec.UpdatedAt),
 			RerunOfTaskID:  nullable(rec.RerunOfTaskID),
+			NotifyOnEnd:    flag(before.notifyOnEnd),
 		})
 		if err != nil {
 			return fmt.Errorf("engine: create task %s: %w", rec.ID, err)

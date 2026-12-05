@@ -429,19 +429,22 @@ func (q *Queries) InitBrokerCursor(ctx context.Context, arg InitBrokerCursorPara
 }
 
 const lastSentNotificationAt = `-- name: LastSentNotificationAt :many
-SELECT CAST(json_extract(o.payload_json, '$.template') AS TEXT) AS template, CAST(max(e.ts) AS TEXT) AS at
+SELECT CAST(json_extract(o.payload_json, '$.target') AS TEXT) AS target,
+       CAST(json_extract(o.payload_json, '$.template') AS TEXT) AS template, CAST(max(e.ts) AS TEXT) AS at
 FROM outbox o JOIN events e ON e.id = o.result_event_id
 WHERE o.kind = 'send_notification' AND o.state = 'done'
-GROUP BY json_extract(o.payload_json, '$.template')
+GROUP BY json_extract(o.payload_json, '$.target'), json_extract(o.payload_json, '$.template')
 `
 
 type LastSentNotificationAtRow struct {
+	Target   string
 	Template string
 	At       string
 }
 
-// The last done send of each template: the rate limit's basis (gate_opened is
-// exempt in Go).
+// The last done send of each sink's template: the rate limit's basis
+// (gate_opened is exempt in Go), kept per target so one sink's pace never
+// holds another's.
 func (q *Queries) LastSentNotificationAt(ctx context.Context) ([]LastSentNotificationAtRow, error) {
 	rows, err := q.db.QueryContext(ctx, lastSentNotificationAt)
 	if err != nil {
@@ -451,7 +454,7 @@ func (q *Queries) LastSentNotificationAt(ctx context.Context) ([]LastSentNotific
 	items := []LastSentNotificationAtRow{}
 	for rows.Next() {
 		var i LastSentNotificationAtRow
-		if err := rows.Scan(&i.Template, &i.At); err != nil {
+		if err := rows.Scan(&i.Target, &i.Template, &i.At); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -237,7 +237,11 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
-            "description": "notify.target when the command was built; the configured Notifier adapter sends it."
+            "description": "The target of the sink the command was built for, as configured when it was built: the subject of its notification_failed alert and the key of its rate limit. The sink, never the target, picks the Notifier."
+          },
+          "sink": {
+            "$ref": "common.v1.json#/$defs/notification_sink",
+            "description": "The sink the command was built for, kept by every retry: agent goes to the agent sink, or closes failed(rejected) when none is configured; chat goes to the chat sink. Absent only on rows queued before sinks, which go to the chat sink."
           },
           "template": {
             "$ref": "common.v1.json#/$defs/notification_template"

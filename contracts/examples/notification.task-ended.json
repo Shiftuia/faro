@@ -1,0 +1,25 @@
+{
+  "schema": "faro/common.v1#/$defs/notification",
+  "valid": true,
+  "instance": {
+    "schema": "faro.notification.v1",
+    "notification_id": "0193a1b2-c3d4-7e5f-8a9b-000000000601",
+    "template": "task_ended",
+    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "seq": 63,
+    "gate_id": null,
+    "text": "delivered: How does hostres reclaim a lease?\ntask 63 research\noutcome delivered\ndelivery notes/2026-11-26-how-does-hostres-reclaim-42.md@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ncost_usd 0.91\nduration_s 723\nfaro task show 0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "task_end": {
+      "title": "How does hostres reclaim a lease?",
+      "work_type": "research",
+      "outcome": {
+        "code": "delivered",
+        "delivery_ref": "notes/2026-11-26-how-does-hostres-reclaim-42.md@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "gate_id": null
+      },
+      "failure_class": null,
+      "cost_usd": 0.91,
+      "duration_s": 723
+    }
+  }
+}

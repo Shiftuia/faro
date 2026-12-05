@@ -68,10 +68,14 @@ func exerciseLimitBackoff(t *testing.T, cancelRetry bool) {
 	must(t, e.Schedule(t.Context()))
 	want(t, scalar[string](t, f.peer, "SELECT state FROM stage_runs WHERE id=?", run2), "waiting")
 
-	commands := total(t, f, "outbox")
+	// The run's own commands: the cancel's task_ended notification is no command of the run.
+	runCommands := func() int {
+		return scalar[int](t, f.peer, "SELECT count(*) FROM outbox WHERE kind <> 'send_notification'")
+	}
+	commands := runCommands()
 	if cancelRetry {
 		cancel(t, writes, task, "r1-cancel")
-		want(t, total(t, f, "outbox"), commands)
+		want(t, runCommands(), commands)
 		want(t, scalar[string](t, f.peer, "SELECT state FROM tasks WHERE id=?", task), "cancelled")
 		want(t, scalar[string](t, f.peer, "SELECT state||'/'||stop_cause FROM stage_runs WHERE id=?", run2), "stopped/cancel")
 		detail = read(t, h, "/v1/tasks/"+string(task), schemaTask)
@@ -101,7 +105,7 @@ func exerciseLimitBackoff(t *testing.T, cancelRetry bool) {
 		}
 	}
 	if cancelRetry {
-		want(t, total(t, f, "outbox"), commands)
+		want(t, runCommands(), commands)
 		want(t, starts, 0)
 		want(t, len(admissions), 0)
 		want(t, read(t, h, "/v1/tasks/"+string(task), schemaTask)["task"].(object)["state"], any("cancelled"))

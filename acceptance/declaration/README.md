@@ -31,13 +31,13 @@
 
 ## Acceptance
 
-- The shipped research v5 declares each stage's needs as data.
+- The shipped research v6 declares each stage's needs as data.
 - Each stage-need loader rule refuses its breaker, naming the stage or alias;
   a lease of the task's primary repo on an agent stage loads.
 - An agent stage's `rw`, `rw-main` and image key `repo-toolchain` load
   only together, `rw-main` in slot `one` with the other slots null (E3); a
   refusal names the stage.
-- A shipped declaration keeps the bundle digest released under its name and version (`testdata/released.json`); a changed one takes a new version.
+- A shipped declaration keeps the bundle digest released under its name and version (`testdata/released.json`); a changed one takes a new version. The shipped research and dev.repo-lite declare `notify_on_end: true` (`WorkType.NotifyOnEnd`, `notify_test.go`).
 
 The other tests of this change live beside the harness they reuse: step3
 (start jobs, `input_from`, a lease on an agent stage), step4 (the queue
@@ -55,6 +55,6 @@ alone, `AllWorkTypes` and `AllSchemas` every shipped file. The other C5
 tests are in step5 (config), daemon (health, UI, intake, image probe),
 step10 (`--pull=never`) and boundary (vocabulary).
 
-The check stage (E5): `worktype.Load` loads an active check stage whose input stages are `rw-main` execute stages and refuses any other input, naming the check stage. Its other tests are in step10 (`check_test.go`). With E6 (`local-branch-delivery`) the shipped `dev.repo-lite` is v5, active with no gap; the preview tests take `shipped.DevPreview`, a copy naming the gap `later`, and config fixtures without dev bindings take `shipped.PreviewWorkTypesDir`.
+The check stage (E5): `worktype.Load` loads an active check stage whose input stages are `rw-main` execute stages and refuses any other input, naming the check stage. Its other tests are in step10 (`check_test.go`). With E6 (`local-branch-delivery`) the shipped `dev.repo-lite` is active with no gap (v6 since `task-end-notifications`); the preview tests take `shipped.DevPreview`, a copy naming the gap `later`, and config fixtures without dev bindings take `shipped.PreviewWorkTypesDir`.
 
 Run `go test -short ./acceptance/declaration`.

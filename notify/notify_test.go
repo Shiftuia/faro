@@ -29,18 +29,19 @@ func TestForBoundaries(t *testing.T) {
 		Payload: contract.EventRecordPayload{"cause": "expired"},
 	}
 
-	if cmds := For(in, nil, "", nextID); len(cmds) != 0 || calls != 0 {
-		t.Fatalf("empty target must emit nothing and not advance ID cursor: cmds=%+v calls=%d", cmds, calls)
+	ops := Routes{Sinks: []Sink{{Target: "ops"}}}
+	if cmds := For(in, nil, Routes{}, nextID); len(cmds) != 0 || calls != 0 {
+		t.Fatalf("no sink must emit nothing and not advance ID cursor: cmds=%+v calls=%d", cmds, calls)
 	}
-	if cmds := For(in, nil, "ops", nil); len(cmds) != 0 {
+	if cmds := For(in, nil, ops, nil); len(cmds) != 0 {
 		t.Fatalf("nil nextID must emit nothing: cmds=%+v", cmds)
 	}
 	rejected := []contract.EventRecord{{Kind: contract.EventKindEventRejected}}
-	if cmds := For(in, rejected, "ops", nextID); len(cmds) != 0 || calls != 0 {
+	if cmds := For(in, rejected, ops, nextID); len(cmds) != 0 || calls != 0 {
 		t.Fatalf("rejected input must emit nothing and not advance ID cursor: cmds=%+v calls=%d", cmds, calls)
 	}
 
-	cmds := For(in, nil, "ops", nextID)
+	cmds := For(in, nil, ops, nextID)
 	if len(cmds) != 1 || calls != 2 {
 		t.Fatalf("expected 1 command using 2 IDs, got %d cmds, %d calls", len(cmds), calls)
 	}

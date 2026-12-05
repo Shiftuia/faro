@@ -252,3 +252,10 @@ An agent stage MAY declare permission `web`, within its role's ceiling like any 
 #### Scenario: Released versions stay (declaration: TestShippedDeclarationsKeepTheirReleasedDigests; daemon: TestServeAppliesTheShippedDevRepoLiteOverItsReleasedVersion)
 - **WHEN** a shipped declaration has a released name and version; a database applied the released `dev.repo-lite` v1 and `faro serve` restarts on the shipped one with its bindings and a local clone per repo
 - **THEN** its bundle digest is the released one; startup succeeds and health lists the shipped version active
+
+### Requirement: Task-end notification by declaration
+A declaration MAY set `notify_on_end` (default false) and a task spec MAY override it with a boolean; intake SHALL record the effective value on the task, which alone decides whether its end notifies. The shipped `research` and `dev.repo-lite` SHALL declare `true`.
+
+#### Scenario: Notify on end (step6: TestTaskEndNotificationFollowsTheWorkTypeAndTheTask; declaration: TestShippedTypesNotifyOnEnd, TestShippedDeclarationsKeepTheirReleasedDigests)
+- **WHEN** queued tasks are cancelled under each pair of declaration default and task override (none, true, false); the shipped declarations load
+- **THEN** a `task_ended` per sink exactly where the override, else the default, is true; both declare it at a version past their released digests

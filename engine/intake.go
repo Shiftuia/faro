@@ -66,7 +66,7 @@ func (e *Engine) CreateTask(
 			Actor:          actor,
 			IdempotencyKey: &spec.IdempotencyKey,
 		}
-		result, err := w.applyTask(ctx, ev, payload, aggregate{graph: graphed.graph})
+		result, err := w.applyTask(ctx, ev, payload, aggregate{graph: graphed.graph, notifyOnEnd: effectiveNotifyOnEnd(spec, graphed.decl)})
 		if err != nil {
 			return err
 		}
@@ -247,6 +247,16 @@ func (w *writer) checkSpec(
 		}
 	}
 	return nil
+}
+
+// effectiveNotifyOnEnd is the task spec's override when it gives one, else
+// the declaration's own default, recorded on the task at intake since
+// neither the spec nor the declaration is read again once it is queued.
+func effectiveNotifyOnEnd(spec contract.TaskSpec, decl contract.WorkType) bool {
+	if spec.NotifyOnEnd != nil {
+		return *spec.NotifyOnEnd
+	}
+	return decl.NotifyOnEnd
 }
 
 // repoCountFor maps a task's repo count to the common.v1 repo_count enum: zero, one, or many

@@ -1,8 +1,9 @@
 {
   "schema": "faro.work-type.v2",
   "name": "research",
-  "version": 5,
+  "version": 6,
   "summary": "Read-only, offline research over 0, 1 or several repos (by repo count) → vault (F-6).",
+  "notify_on_end": true,
   "intake": {
     "acceptance_min": 1,
     "repos": ["zero", "one", "many"],

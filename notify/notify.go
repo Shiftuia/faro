@@ -1,17 +1,52 @@
 // Package notify builds pure notification outbox commands from committed events.
 package notify
 
-import "github.com/Shiftuia/faro/contract"
+import (
+	"slices"
 
-// For returns the send_notification commands triggered by an accepted input event and its derived events.
-// An empty target disables notifications. Rejected inputs emit no notifications.
+	"github.com/Shiftuia/faro/contract"
+)
+
+// Sink is one notification destination and the templates it takes; a nil
+// Templates takes every template. Kind alone picks the Notifier that sends
+// a built command and every retry of it.
+type Sink struct {
+	Kind      contract.NotificationSink
+	Target    string
+	Templates []contract.NotificationTemplate
+}
+
+// Routes is what For needs beyond the input and its derived events: the
+// configured sinks, in order, and whether the input's task notifies on its
+// end.
+type Routes struct {
+	Sinks       []Sink
+	NotifyOnEnd bool
+}
+
+// Sinks lists the chat sink, when notify.target is set, then the agent sink
+// with its own template filter; with neither set, no sink.
+func Sinks(n contract.ConfigNotify) []Sink {
+	var sinks []Sink
+	if n.Target != nil {
+		sinks = append(sinks, Sink{Kind: contract.NotificationSinkChat, Target: *n.Target})
+	}
+	if n.Agent != nil {
+		sinks = append(sinks, Sink{Kind: contract.NotificationSinkAgent, Target: n.Agent.Target, Templates: n.Agent.Templates})
+	}
+	return sinks
+}
+
+// For returns the send_notification commands triggered by an accepted input
+// event and its derived events, one per sink whose templates take it. No
+// sink disables notifications. Rejected inputs emit none.
 func For(
 	in contract.EventRecord,
 	derived []contract.EventRecord,
-	target string,
+	r Routes,
 	nextID func() contract.UUID,
 ) []contract.CommandRecord {
-	if target == "" || nextID == nil {
+	if len(r.Sinks) == 0 || nextID == nil {
 		return nil
 	}
 	for _, ev := range derived {
@@ -23,12 +58,12 @@ func For(
 	var cmds []contract.CommandRecord
 	switch in.Kind {
 	case contract.EventKindAlertRaised, contract.EventKindAlertCleared:
-		cmds = append(cmds, buildCommand(in, in.ID, copyPtr(in.TaskID), contract.NotificationTemplateAlert, target, nextID))
+		cmds = append(cmds, buildCommands(in, in.ID, copyPtr(in.TaskID), contract.NotificationTemplateAlert, r.Sinks, nextID)...)
 	case contract.EventKindBrokerEventImported:
-		cmds = append(cmds, buildCommand(in, in.ID, copyPtr(in.TaskID), contract.NotificationTemplateBrokerEvent, target, nextID))
+		cmds = append(cmds, buildCommands(in, in.ID, copyPtr(in.TaskID), contract.NotificationTemplateBrokerEvent, r.Sinks, nextID)...)
 	case contract.EventKindSwitchSet:
 		if isExpiredSwitch(in.Payload) {
-			cmds = append(cmds, buildCommand(in, in.ID, nil, contract.NotificationTemplateSwitchExpired, target, nextID))
+			cmds = append(cmds, buildCommands(in, in.ID, nil, contract.NotificationTemplateSwitchExpired, r.Sinks, nextID)...)
 		}
 	case contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled, contract.EventKindGateAnswered,
 		contract.EventKindTaskClaimed, contract.EventKindStageRunAdmitted, contract.EventKindStageRunStarted,
@@ -40,13 +75,17 @@ func For(
 	for _, ev := range derived {
 		switch ev.Kind {
 		case contract.EventKindGateOpened:
-			cmds = append(cmds, buildCommand(in, ev.ID, copyPtr(ev.TaskID), contract.NotificationTemplateGateOpened, target, nextID))
+			cmds = append(cmds, buildCommands(in, ev.ID, copyPtr(ev.TaskID), contract.NotificationTemplateGateOpened, r.Sinks, nextID)...)
+		case contract.EventKindTaskStateChanged:
+			if r.NotifyOnEnd && isTaskEnd(ev.Payload) {
+				cmds = append(cmds, buildCommands(in, ev.ID, copyPtr(ev.TaskID), contract.NotificationTemplateTaskEnded, r.Sinks, nextID)...)
+			}
 		case contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled, contract.EventKindGateAnswered,
 			contract.EventKindSwitchSet, contract.EventKindTaskClaimed, contract.EventKindStageRunAdmitted,
 			contract.EventKindStageRunStarted, contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved,
 			contract.EventKindStageRunUnitQuiesced,
 			contract.EventKindCommandFinished, contract.EventKindConfigApplied, contract.EventKindAlertRaised,
-			contract.EventKindAlertCleared, contract.EventKindBrokerEventImported, contract.EventKindTaskStateChanged,
+			contract.EventKindAlertCleared, contract.EventKindBrokerEventImported,
 			contract.EventKindStageRunCreated, contract.EventKindGateClosed, contract.EventKindEventRejected:
 		}
 	}
@@ -61,12 +100,43 @@ func isExpiredSwitch(payload contract.EventRecordPayload) bool {
 	return ok && cause == string(contract.EventPayloadSwitchSetCauseExpired)
 }
 
+// isTaskEnd reports whether a task.state_changed event's payload moved the
+// task to one of its only two terminal states.
+func isTaskEnd(payload contract.EventRecordPayload) bool {
+	if payload == nil {
+		return false
+	}
+	to, ok := payload["to"].(string)
+	return ok && (to == string(contract.TaskStateDone) || to == string(contract.TaskStateCancelled))
+}
+
+// buildCommands returns one command per sink whose templates take template,
+// each with its own command and notification id drawn from the shared
+// cursor, in sink order.
+func buildCommands(
+	in contract.EventRecord,
+	aboutEventID contract.UUID,
+	taskID *contract.UUID,
+	template contract.NotificationTemplate,
+	sinks []Sink,
+	nextID func() contract.UUID,
+) []contract.CommandRecord {
+	var cmds []contract.CommandRecord
+	for _, sink := range sinks {
+		if sink.Templates != nil && !slices.Contains(sink.Templates, template) {
+			continue
+		}
+		cmds = append(cmds, buildCommand(in, aboutEventID, taskID, template, sink, nextID))
+	}
+	return cmds
+}
+
 func buildCommand(
 	in contract.EventRecord,
 	aboutEventID contract.UUID,
 	taskID *contract.UUID,
 	template contract.NotificationTemplate,
-	target string,
+	sink Sink,
 	nextID func() contract.UUID,
 ) contract.CommandRecord {
 	cmdID := nextID()
@@ -83,7 +153,8 @@ func buildCommand(
 		CausedByEvent: in.ID,
 		Payload: contract.CommandRecordPayload{
 			"notification_id": string(notifID),
-			"target":          target,
+			"target":          sink.Target,
+			"sink":            string(sink.Kind),
 			"template":        string(template),
 			"about_event_id":  string(aboutEventID),
 		},

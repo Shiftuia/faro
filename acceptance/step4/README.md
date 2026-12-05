@@ -1,6 +1,7 @@
 # Acceptance tests: Ф3 step 4 (`0004-core-queue-ops`)
 
 The pure queue evaluator `core/queue`, the ops aggregate `core/ops`, `notify` and the derived id source.
+`task_end_test.go` (task-end-notifications) assumes `notify.For(in, derived, notify.Routes{Sinks, NotifyOnEnd}, nextID)`, `notify.Sink{Kind, Target, Templates}` and `notify.Sinks(cfg.Notify)`, every payload naming its `sink`.
 
 **The implementing run must not edit `acceptance/`.** If a test looks wrong, report it with evidence.
 

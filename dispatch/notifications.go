@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
@@ -32,121 +33,299 @@ type NotifyWriter interface {
 // distinct from the worker that reports stage runs.
 var notificationsActor = contract.Actor{Kind: contract.ActorKindSystem, ID: "engine"}
 
+// Sinks is the Notifier adapters a notification may go through: the chat
+// sink and the optional agent sink.
+type Sinks struct {
+	Chat, Agent Notifier
+}
+
 // Notifications sends due send_notification commands one at a time in seq
-// order: claim through the writer, send, then submit the command.finished
-// (INV-16), so a crash after the claim but before the record sends the
-// message again (X-54 residual).
+// order, per sink, side by side across sinks so one's hung send never holds
+// another's: claim through the writer, send, then submit the
+// command.finished (INV-16), so a crash after the claim but before the
+// record sends the message again (X-54 residual).
 type Notifications struct {
-	db  *sql.DB
-	w   NotifyWriter
-	n   Notifier
-	cfg contract.Config
-	now func() time.Time
+	db    *sql.DB
+	w     NotifyWriter
+	sinks Sinks
+	cfg   contract.Config
+	now   func() time.Time
 }
 
 // NewNotifications builds Notifications over db, claiming and recording
-// through w and sending through n.
-func NewNotifications(db *sql.DB, w NotifyWriter, n Notifier, cfg contract.Config, now func() time.Time) *Notifications {
-	return &Notifications{db: db, w: w, n: n, cfg: cfg, now: now}
+// through w and sending through sinks.
+func NewNotifications(db *sql.DB, w NotifyWriter, sinks Sinks, cfg contract.Config, now func() time.Time) *Notifications {
+	return &Notifications{db: db, w: w, sinks: sinks, cfg: cfg, now: now}
 }
 
-// Once claims and sends every due send_notification row. The due rows and the
-// per-template last-sent times are both read once at the start of the pass
-// (rows are read in full before any claim, so no read holds a connection the
-// writer needs), then each row is skipped without claiming, sent, or left for
-// a retry queued elsewhere; a send within the pass updates its template's
-// last-sent time so a burst of due rows of one template still spreads out one
-// interval apart (gate_opened stays exempt).
-func (s *Notifications) Once(ctx context.Context) error {
-	now, err := store.CanonicalTS(s.now().UTC().Format(time.RFC3339Nano))
-	if err != nil {
-		return err
+// notifierFor is the Notifier a row's own sink picks, never its target: the
+// agent sink for "agent", the chat sink for "chat" or absent (a row queued
+// before sinks).
+func (s *Notifications) notifierFor(kind contract.NotificationSink) Notifier {
+	if kind == contract.NotificationSinkAgent {
+		return s.sinks.Agent
 	}
-	nowTime, err := time.Parse(time.RFC3339Nano, now)
-	if err != nil {
-		return err
+	return s.sinks.Chat
+}
+
+// sinkKindsServed are every sink Serve runs its own loop for, whether or not
+// it is configured: a row naming an unconfigured sink still needs its
+// failed(rejected) recorded.
+var sinkKindsServed = []contract.NotificationSink{contract.NotificationSinkChat, contract.NotificationSinkAgent}
+
+// queuedNotification is one due send_notification row with its decoded payload.
+type queuedNotification struct {
+	id       string
+	taskID   sql.NullString
+	attempts int64
+	payload  contract.CommandPayloadSendNotification
+}
+
+// sinkOf is the sink a queued row was built for: its own payload field, or
+// chat for a row queued before sinks existed.
+func sinkOf(payload contract.CommandPayloadSendNotification) contract.NotificationSink {
+	if payload.Sink == nil {
+		return contract.NotificationSinkChat
 	}
-	q := store.New(s.db)
-	due, err := q.DueNotifications(ctx, now)
+	return *payload.Sink
+}
+
+// canonicalNow is the wire and parsed forms of the dispatcher's own clock,
+// read fresh at the call site: a claim and the command.finished it leads to
+// each read it at the moment they happen, never a pass's start.
+func (s *Notifications) canonicalNow() (string, time.Time, error) {
+	wire, err := store.CanonicalTS(s.now().UTC().Format(time.RFC3339Nano))
 	if err != nil {
-		return fmt.Errorf("dispatch: due notifications: %w", err)
+		return "", time.Time{}, err
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, wire)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	return wire, parsed, nil
+}
+
+// due reads every due send_notification row and the per-target, per-template
+// last-sent times, both fresh: rows are read in full before any claim, so no
+// read holds a connection the writer needs.
+func (s *Notifications) due(ctx context.Context, q *store.Queries) ([]queuedNotification, map[string]map[string]time.Time, error) {
+	now, _, err := s.canonicalNow()
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := q.DueNotifications(ctx, now)
+	if err != nil {
+		return nil, nil, fmt.Errorf("dispatch: due notifications: %w", err)
 	}
 	sentAt, err := q.LastSentNotificationAt(ctx)
 	if err != nil {
-		return fmt.Errorf("dispatch: last sent notifications: %w", err)
+		return nil, nil, fmt.Errorf("dispatch: last sent notifications: %w", err)
 	}
-	lastSent := make(map[string]time.Time, len(sentAt))
+	lastSent := make(map[string]map[string]time.Time, len(sentAt))
 	for _, r := range sentAt {
 		at, err := time.Parse(time.RFC3339Nano, r.At)
 		if err != nil {
-			return fmt.Errorf("dispatch: last sent %s: %w", r.Template, err)
+			return nil, nil, fmt.Errorf("dispatch: last sent %s/%s: %w", r.Target, r.Template, err)
 		}
-		lastSent[r.Template] = at
+		if lastSent[r.Target] == nil {
+			lastSent[r.Target] = map[string]time.Time{}
+		}
+		lastSent[r.Target][r.Template] = at
 	}
-	interval := time.Duration(s.cfg.Notify.PerKindMinIntervalS) * time.Second
-	for _, row := range due {
+	queued := make([]queuedNotification, 0, len(rows))
+	for _, row := range rows {
 		decoded, err := decode.Decode("faro/command.v1#/$defs/payload/send_notification", []byte(row.PayloadJson))
 		if err != nil {
-			return fmt.Errorf("dispatch: command %s payload: %w", row.ID, err)
+			return nil, nil, fmt.Errorf("dispatch: command %s payload: %w", row.ID, err)
 		}
 		payload := *decoded.(*contract.CommandPayloadSendNotification)
-		if payload.Template != contract.NotificationTemplateGateOpened {
-			if at, ok := lastSent[string(payload.Template)]; ok && nowTime.Sub(at) < interval {
-				continue
-			}
+		queued = append(queued, queuedNotification{id: row.ID, taskID: row.TaskID, attempts: row.Attempts, payload: payload})
+	}
+	return queued, lastSent, nil
+}
+
+// Once claims and sends every due send_notification row, grouped by the sink
+// each was built for and run one sink at a time, every sink's goroutine side
+// by side with every other's, each over its own copy of lastSent so no two
+// goroutines ever hold the same map value (Serve's own per-sink read gives
+// it the same ownership). Once returns only once every sink's due rows, read
+// once at the start of this call, are handled.
+func (s *Notifications) Once(ctx context.Context) error {
+	q := store.New(s.db)
+	queued, lastSent, err := s.due(ctx, q)
+	if err != nil {
+		return err
+	}
+	byKind := map[contract.NotificationSink][]queuedNotification{}
+	var order []contract.NotificationSink
+	for _, row := range queued {
+		kind := sinkOf(row.payload)
+		if _, ok := byKind[kind]; !ok {
+			order = append(order, kind)
 		}
-		claimed, err := s.w.ClaimCommandAttempt(ctx, row.ID, row.Attempts, now)
-		if err != nil {
-			return fmt.Errorf("dispatch: claim %s: %w", row.ID, err)
-		}
-		if claimed != 1 {
-			continue
-		}
-		ok, err := s.sendClaimed(ctx, q, row.ID, row.TaskID, row.Attempts+1, now, payload)
+		byKind[kind] = append(byKind[kind], row)
+	}
+	errs := make([]error, len(order))
+	var wg sync.WaitGroup
+	for i, kind := range order {
+		wg.Add(1)
+		go func(i int, kind contract.NotificationSink, rows []queuedNotification) {
+			defer wg.Done()
+			errs[i] = s.runSink(ctx, q, kind, rows, cloneLastSent(lastSent))
+		}(i, kind, byKind[kind])
+	}
+	wg.Wait()
+	for _, err := range errs {
 		if err != nil {
 			return err
-		}
-		if ok && payload.Template != contract.NotificationTemplateGateOpened {
-			lastSent[string(payload.Template)] = nowTime
 		}
 	}
 	return nil
 }
 
-// Serve claims and sends due notifications in repeated passes, a second
-// apart, until ctx ends. A failed pass is logged, never fatal: the next pass
-// or the next daemon tries again.
+// cloneLastSent copies lastSent down to its own nested maps, so a copy given
+// to one sink's goroutine shares no map value, at any level, with another's.
+func cloneLastSent(lastSent map[string]map[string]time.Time) map[string]map[string]time.Time {
+	clone := make(map[string]map[string]time.Time, len(lastSent))
+	for target, byTemplate := range lastSent {
+		inner := make(map[string]time.Time, len(byTemplate))
+		for template, at := range byTemplate {
+			inner[template] = at
+		}
+		clone[target] = inner
+	}
+	return clone
+}
+
+// runSink claims and sends one sink's due rows in seq order, one send at a
+// time, updating its own per-template last-sent times from the clock when
+// each send answered: it never reads or writes another sink's rows or
+// times.
+func (s *Notifications) runSink(
+	ctx context.Context,
+	q *store.Queries,
+	kind contract.NotificationSink,
+	rows []queuedNotification,
+	lastSent map[string]map[string]time.Time,
+) error {
+	notifier := s.notifierFor(kind)
+	interval := time.Duration(s.cfg.Notify.PerKindMinIntervalS) * time.Second
+	for _, row := range rows {
+		if row.payload.Template != contract.NotificationTemplateGateOpened {
+			_, nowTime, err := s.canonicalNow()
+			if err != nil {
+				return err
+			}
+			if at, ok := lastSent[row.payload.Target][string(row.payload.Template)]; ok && nowTime.Sub(at) < interval {
+				continue
+			}
+		}
+		claimTS, _, err := s.canonicalNow()
+		if err != nil {
+			return err
+		}
+		claimed, err := s.w.ClaimCommandAttempt(ctx, row.id, row.attempts, claimTS)
+		if err != nil {
+			return fmt.Errorf("dispatch: claim %s: %w", row.id, err)
+		}
+		if claimed != 1 {
+			continue
+		}
+		answeredAt, ok, err := s.sendClaimed(ctx, q, notifier, row.id, row.taskID, row.attempts+1, row.payload)
+		if err != nil {
+			return err
+		}
+		if ok && row.payload.Template != contract.NotificationTemplateGateOpened {
+			if lastSent[row.payload.Target] == nil {
+				lastSent[row.payload.Target] = map[string]time.Time{}
+			}
+			lastSent[row.payload.Target][string(row.payload.Template)] = answeredAt
+		}
+	}
+	return nil
+}
+
+// Serve runs every sink's own claim-send-record loop side by side, a second
+// apart, until ctx ends: a sink takes up rows queued after its own previous
+// read while another sink's send is still pending, so a hung sink holds back
+// no other sink's new work. A failed pass is logged, never fatal: the next
+// pass or the next daemon tries again.
 func (s *Notifications) Serve(ctx context.Context) error {
+	var wg sync.WaitGroup
+	for _, kind := range sinkKindsServed {
+		wg.Add(1)
+		go func(kind contract.NotificationSink) {
+			defer wg.Done()
+			s.serveSink(ctx, kind)
+		}(kind)
+	}
+	wg.Wait()
+	return ctx.Err()
+}
+
+// serveSink repeatedly claims and sends kind's own due rows, a second apart,
+// until ctx ends, never waiting on another sink's send.
+func (s *Notifications) serveSink(ctx context.Context, kind contract.NotificationSink) {
 	ticker := time.NewTicker(serveInterval)
 	defer ticker.Stop()
 	for {
-		if err := s.Once(ctx); err != nil && ctx.Err() == nil {
-			slog.WarnContext(ctx, "notifications_pass_failed", "error", err.Error())
+		if err := s.onceForSink(ctx, kind); err != nil && ctx.Err() == nil {
+			slog.WarnContext(ctx, "notifications_pass_failed", "sink", string(kind), "error", err.Error())
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return
 		case <-ticker.C:
 		}
 	}
 }
 
+// onceForSink claims and sends kind's own due rows, read fresh at this call,
+// never another sink's.
+func (s *Notifications) onceForSink(ctx context.Context, kind contract.NotificationSink) error {
+	q := store.New(s.db)
+	queued, lastSent, err := s.due(ctx, q)
+	if err != nil {
+		return err
+	}
+	var rows []queuedNotification
+	for _, row := range queued {
+		if sinkOf(row.payload) == kind {
+			rows = append(rows, row)
+		}
+	}
+	return s.runSink(ctx, q, kind, rows, lastSent)
+}
+
 // sendClaimed renders, sends and records the result of one claimed attempt,
-// and reports whether the send succeeded.
+// stamping the command.finished with the clock when the send answered, and
+// reports that answer time and whether the send succeeded.
 func (s *Notifications) sendClaimed(
 	ctx context.Context,
 	q *store.Queries,
+	notifier Notifier,
 	id string,
 	taskID sql.NullString,
 	attempt int64,
-	now string,
 	payload contract.CommandPayloadSendNotification,
-) (bool, error) {
-	msg, err := s.render(ctx, q, payload)
-	if err != nil {
-		return false, err
+) (time.Time, bool, error) {
+	var ref string
+	var sendErr error
+	if notifier == nil {
+		// No currently configured sink claims this row's sink (it left the
+		// config since the row was queued): closed like a refusal, never retried.
+		sendErr = &notify.Failure{Code: contract.EventPayloadCommandFinishedErrorCodeRejected}
+	} else {
+		msg, err := s.render(ctx, q, payload, taskID)
+		if err != nil {
+			return time.Time{}, false, err
+		}
+		ref, sendErr = notifier.Send(ctx, msg)
 	}
-	ref, sendErr := s.n.Send(ctx, msg)
+	answerTS, answerTime, err := s.canonicalNow()
+	if err != nil {
+		return time.Time{}, false, err
+	}
 	finished := contract.EventPayloadCommandFinished{
 		CommandID: contract.UUID(id), Kind: contract.EventPayloadCommandFinishedKindSendNotification,
 	}
@@ -158,24 +337,24 @@ func (s *Notifications) sendClaimed(
 	}
 	raw, err := json.Marshal(finished)
 	if err != nil {
-		return false, fmt.Errorf("dispatch: encode command.finished: %w", err)
+		return time.Time{}, false, fmt.Errorf("dispatch: encode command.finished: %w", err)
 	}
 	var wirePayload contract.EventRecordPayload
 	if err := json.Unmarshal(raw, &wirePayload); err != nil {
-		return false, fmt.Errorf("dispatch: encode command.finished: %w", err)
+		return time.Time{}, false, fmt.Errorf("dispatch: encode command.finished: %w", err)
 	}
 	causationKind := contract.EventRecordCausationKindCommand
 	causationID := contract.UUID(id)
 	attemptInt := int(attempt)
 	ev := contract.EventRecord{
-		Schema: "faro.event.v1", Kind: contract.EventKindCommandFinished, Ts: contract.Timestamp(now),
+		Schema: "faro.event.v1", Kind: contract.EventKindCommandFinished, Ts: contract.Timestamp(answerTS),
 		Actor: notificationsActor, CausationID: &causationID, CausationKind: &causationKind,
 		CausationAttempt: &attemptInt, Payload: wirePayload, TaskID: taskIDOf(taskID),
 	}
 	if err := s.w.Submit(ctx, ev); err != nil {
-		return false, err
+		return time.Time{}, false, err
 	}
-	return sendErr == nil, nil
+	return answerTime, sendErr == nil, nil
 }
 
 // taskIDOf is the command's task_id, carried onto its command.finished so a
@@ -225,7 +404,9 @@ func label(s string) *contract.Label {
 
 // render reads the fresh facts a template's message needs and renders it
 // through notify's pure functions.
-func (s *Notifications) render(ctx context.Context, q *store.Queries, payload contract.CommandPayloadSendNotification) (notify.Message, error) {
+func (s *Notifications) render(
+	ctx context.Context, q *store.Queries, payload contract.CommandPayloadSendNotification, taskID sql.NullString,
+) (notify.Message, error) {
 	msg := notify.Message{ID: payload.NotificationID, Target: payload.Target, Kind: payload.Template}
 	switch payload.Template {
 	case contract.NotificationTemplateGateOpened:
@@ -234,7 +415,7 @@ func (s *Notifications) render(ctx context.Context, q *store.Queries, payload co
 			return notify.Message{}, err
 		}
 		msg.Title, msg.Body = notify.RenderGateOpened(gate.g)
-		msg.TaskID, msg.GateID = &gate.taskID, &gate.g.ID
+		msg.TaskID, msg.GateID, msg.Seq = &gate.taskID, &gate.g.ID, &gate.seq
 	case contract.NotificationTemplateAlert:
 		alert, err := renderAlert(ctx, q, payload.AboutEventID)
 		if err != nil {
@@ -253,6 +434,17 @@ func (s *Notifications) render(ctx context.Context, q *store.Queries, payload co
 			return notify.Message{}, err
 		}
 		msg.Title, msg.Body = notify.RenderSwitchExpired(expired)
+	case contract.NotificationTemplateTaskEnded:
+		if !taskID.Valid {
+			return notify.Message{}, fmt.Errorf("dispatch: task_ended notification without a task")
+		}
+		ended, err := renderTaskEnd(ctx, q, taskID.String)
+		if err != nil {
+			return notify.Message{}, err
+		}
+		msg.Title, msg.Body = notify.RenderTaskEnded(notify.TaskEnded{TaskID: contract.UUID(taskID.String), Seq: ended.seq, End: ended.end})
+		id, seq := contract.UUID(taskID.String), ended.seq
+		msg.TaskID, msg.Seq, msg.TaskEnd = &id, &seq, &ended.end
 	default:
 		return notify.Message{}, fmt.Errorf("dispatch: unknown notification template %q", payload.Template)
 	}
@@ -262,6 +454,7 @@ func (s *Notifications) render(ctx context.Context, q *store.Queries, payload co
 type gateMessage struct {
 	g      notify.Gate
 	taskID contract.UUID
+	seq    contract.Seq
 }
 
 func renderGate(ctx context.Context, q *store.Queries, eventID contract.UUID) (gateMessage, error) {
@@ -284,7 +477,72 @@ func renderGate(ctx context.Context, q *store.Queries, eventID contract.UUID) (g
 			DefaultOption: contract.Key(row.DefaultOption), FailureClass: gateContext.FailureClass, Source: gateContext.Source,
 		},
 		taskID: contract.UUID(row.TaskID),
+		seq:    contract.Seq(row.TaskSeq),
 	}, nil
+}
+
+// taskEndMessage is the task-end facts renderTaskEnd reads fresh.
+type taskEndMessage struct {
+	seq contract.Seq
+	end contract.TaskEnd
+}
+
+// renderTaskEnd reads the task's row, the failure class of its last ended
+// stage run when that run failed, and the summed cost its invocations
+// reported.
+func renderTaskEnd(ctx context.Context, q *store.Queries, taskID string) (taskEndMessage, error) {
+	row, err := q.NotificationTaskEnd(ctx, taskID)
+	if err != nil {
+		return taskEndMessage{}, fmt.Errorf("dispatch: notification task end of %s: %w", taskID, err)
+	}
+	var outcome contract.Outcome
+	if row.OutcomeJson.Valid {
+		if err := json.Unmarshal([]byte(row.OutcomeJson.String), &outcome); err != nil {
+			return taskEndMessage{}, fmt.Errorf("dispatch: task %s outcome: %w", taskID, err)
+		}
+	}
+	var failureClass *contract.FailureClass
+	if row.FailureClass.Valid {
+		class := contract.FailureClass(row.FailureClass.String)
+		failureClass = &class
+	}
+	duration, err := taskDuration(row.CreatedAt, row.ClosedAt)
+	if err != nil {
+		return taskEndMessage{}, fmt.Errorf("dispatch: task %s duration: %w", taskID, err)
+	}
+	costs, err := q.TaskInvocationCosts(ctx, taskID)
+	if err != nil {
+		return taskEndMessage{}, fmt.Errorf("dispatch: task %s invocation costs: %w", taskID, err)
+	}
+	cost, err := sumCostUSD(costs)
+	if err != nil {
+		return taskEndMessage{}, fmt.Errorf("dispatch: task %s summed cost: %w", taskID, err)
+	}
+	return taskEndMessage{
+		seq: contract.Seq(row.Seq),
+		end: contract.TaskEnd{
+			Title: row.Title, WorkType: contract.Key(row.WorkType), Outcome: outcome,
+			FailureClass: failureClass, CostUSD: cost, DurationS: duration,
+		},
+	}, nil
+}
+
+// taskDuration is the whole seconds from created to closed, both Faro's
+// fixed 30-char canonical timestamp.
+func taskDuration(created string, closed sql.NullString) (int, error) {
+	if !closed.Valid {
+		return 0, fmt.Errorf("a task_ended notification of a task with no closed_at")
+	}
+	const layout = "2006-01-02T15:04:05.000000000Z"
+	from, err := time.Parse(layout, created)
+	if err != nil {
+		return 0, err
+	}
+	to, err := time.Parse(layout, closed.String)
+	if err != nil {
+		return 0, err
+	}
+	return int(to.Sub(from) / time.Second), nil
 }
 
 func renderAlert(ctx context.Context, q *store.Queries, eventID contract.UUID) (notify.Alert, error) {

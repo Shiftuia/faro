@@ -254,7 +254,7 @@ func (q *Queries) GetStageRun(ctx context.Context, id string) (StageRun, error) 
 }
 
 const getTask = `-- name: GetTask :one
-SELECT t.id, t.seq, t.source_kind, t.source_id, t.idempotency_key, t.submit_sha256, t.spec_json, t.title, t.work_type_sha256, t.priority_class, t.tier, t.role, t.primary_repo, t.state, t.pending_intent, t.outcome_code, t.outcome_json, t.current_stage, t.enqueued_at, t.enqueue_seq, t.created_at, t.updated_at, t.closed_at, t.rerun_of_task_id, w.name AS work_type_name, w.version AS work_type_version
+SELECT t.id, t.seq, t.source_kind, t.source_id, t.idempotency_key, t.submit_sha256, t.spec_json, t.title, t.work_type_sha256, t.priority_class, t.tier, t.role, t.primary_repo, t.state, t.pending_intent, t.outcome_code, t.outcome_json, t.current_stage, t.enqueued_at, t.enqueue_seq, t.created_at, t.updated_at, t.closed_at, t.rerun_of_task_id, t.notify_on_end, w.name AS work_type_name, w.version AS work_type_version
 FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256 WHERE t.id = ?1
 `
 
@@ -283,6 +283,7 @@ type GetTaskRow struct {
 	UpdatedAt       string
 	ClosedAt        sql.NullString
 	RerunOfTaskID   sql.NullString
+	NotifyOnEnd     int64
 	WorkTypeName    string
 	WorkTypeVersion int64
 }
@@ -315,6 +316,7 @@ func (q *Queries) GetTask(ctx context.Context, id string) (GetTaskRow, error) {
 		&i.UpdatedAt,
 		&i.ClosedAt,
 		&i.RerunOfTaskID,
+		&i.NotifyOnEnd,
 		&i.WorkTypeName,
 		&i.WorkTypeVersion,
 	)
@@ -782,8 +784,8 @@ func (q *Queries) NotificationEvent(ctx context.Context, id string) (Notificatio
 }
 
 const notificationGate = `-- name: NotificationGate :one
-SELECT g.id, g.task_id, t.title AS task_title, g.kind, g.question, g.options_json, g.default_option, g.context_json,
-       coalesce(s.stage, '') AS stage
+SELECT g.id, g.task_id, t.title AS task_title, t.seq AS task_seq, g.kind, g.question, g.options_json, g.default_option,
+       g.context_json, coalesce(s.stage, '') AS stage
 FROM gates g
 JOIN tasks t ON t.id = g.task_id
 LEFT JOIN stage_runs s ON s.id = g.stage_run_id
@@ -794,6 +796,7 @@ type NotificationGateRow struct {
 	ID            string
 	TaskID        string
 	TaskTitle     string
+	TaskSeq       int64
 	Kind          string
 	Question      string
 	OptionsJson   string
@@ -811,12 +814,52 @@ func (q *Queries) NotificationGate(ctx context.Context, eventID string) (Notific
 		&i.ID,
 		&i.TaskID,
 		&i.TaskTitle,
+		&i.TaskSeq,
 		&i.Kind,
 		&i.Question,
 		&i.OptionsJson,
 		&i.DefaultOption,
 		&i.ContextJson,
 		&i.Stage,
+	)
+	return i, err
+}
+
+const notificationTaskEnd = `-- name: NotificationTaskEnd :one
+SELECT t.id, t.seq, t.title, w.name AS work_type, t.outcome_json, t.created_at, t.closed_at,
+       (SELECT sr.failure_class FROM stage_runs sr WHERE sr.task_id = t.id AND sr.ended_at IS NOT NULL
+        ORDER BY sr.created_seq DESC LIMIT 1) AS failure_class
+FROM tasks t
+JOIN work_types w ON w.sha256 = t.work_type_sha256
+WHERE t.id = ?1
+`
+
+type NotificationTaskEndRow struct {
+	ID           string
+	Seq          int64
+	Title        string
+	WorkType     string
+	OutcomeJson  sql.NullString
+	CreatedAt    string
+	ClosedAt     sql.NullString
+	FailureClass sql.NullString
+}
+
+// The task and outcome facts a task_ended notification renders, read fresh: a
+// replay renders the task as it stands now, not as it stood when it ended.
+// failure_class is the task's last ended stage run's, when that run failed.
+func (q *Queries) NotificationTaskEnd(ctx context.Context, taskID string) (NotificationTaskEndRow, error) {
+	row := q.db.QueryRowContext(ctx, notificationTaskEnd, taskID)
+	var i NotificationTaskEndRow
+	err := row.Scan(
+		&i.ID,
+		&i.Seq,
+		&i.Title,
+		&i.WorkType,
+		&i.OutcomeJson,
+		&i.CreatedAt,
+		&i.ClosedAt,
+		&i.FailureClass,
 	)
 	return i, err
 }
@@ -1088,6 +1131,37 @@ func (q *Queries) TaskGates(ctx context.Context, taskID string) ([]Gate, error) 
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const taskInvocationCosts = `-- name: TaskInvocationCosts :many
+SELECT i.cost_usd FROM invocations i
+JOIN stage_runs sr ON sr.id = i.stage_run_id
+WHERE sr.task_id = ?1 AND i.cost_usd IS NOT NULL
+`
+
+// Every invocation cost the task's stage runs reported, summed in Go for a
+// task_ended notification's cost_usd.
+func (q *Queries) TaskInvocationCosts(ctx context.Context, taskID string) ([]sql.NullString, error) {
+	rows, err := q.db.QueryContext(ctx, taskInvocationCosts, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []sql.NullString{}
+	for rows.Next() {
+		var cost_usd sql.NullString
+		if err := rows.Scan(&cost_usd); err != nil {
+			return nil, err
+		}
+		items = append(items, cost_usd)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

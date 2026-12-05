@@ -109,6 +109,11 @@
       "type": "boolean",
       "description": "May a decision gate apply its default (cancel) at its deadline."
     },
+    "notify_on_end": {
+      "type": "boolean",
+      "default": false,
+      "description": "Does a task of this type notify when it ends (done or cancelled); a task spec's notify_on_end overrides it."
+    },
     "stages": {
       "type": "array",
       "items": {

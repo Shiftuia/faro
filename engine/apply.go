@@ -96,16 +96,30 @@ func (w *writer) appendCommands(
 			return err
 		}
 	}
-	var target string
-	if w.e.cfg.Notify.Target != nil {
-		target = *w.e.cfg.Notify.Target
+	notifyOnEnd, err := w.taskNotifiesOnEnd(ctx, in.TaskID)
+	if err != nil {
+		return err
 	}
-	for _, c := range notify.For(in, derived, target, ids.Next) {
+	routes := notify.Routes{Sinks: notify.Sinks(w.e.cfg.Notify), NotifyOnEnd: notifyOnEnd}
+	for _, c := range notify.For(in, derived, routes, ids.Next) {
 		if err := w.insertCommand(ctx, c, c.Payload); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// taskNotifiesOnEnd reads the input's task's recorded notify_on_end, false
+// when the input names no task.
+func (w *writer) taskNotifiesOnEnd(ctx context.Context, taskID *contract.UUID) (bool, error) {
+	if taskID == nil {
+		return false, nil
+	}
+	notifies, err := w.q.TaskNotifyOnEnd(ctx, string(*taskID))
+	if err != nil {
+		return false, fmt.Errorf("engine: task %s notify_on_end: %w", *taskID, err)
+	}
+	return notifies, nil
 }
 
 func (w *writer) insertCommand(ctx context.Context, record contract.CommandRecord, payload any) error {

@@ -49,6 +49,9 @@ type aggregate struct {
 	state      task.State
 	graph      *graph.Graph
 	enqueuedAt string
+	// notifyOnEnd is the effective value a fresh intake computed; meaningless
+	// once the task exists, since InsertTask alone writes it.
+	notifyOnEnd bool
 }
 
 // decodeStored strictly decodes a stored or reported document, failing closed.

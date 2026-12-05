@@ -1,6 +1,7 @@
 # Acceptance tests: Ф3 step 5 (`0005-store-config-roles`)
 
 forward migrations, sqlc bindings, `store.ReadTx`, the timestamp codec, TOML config, startup integrity and git-pinned roles.
+`agent_sink_config_test.go` (task-end-notifications) loads `[notify.agent]` into `cfg.Notify.Agent` (`contract.ConfigNotifyAgent`).
 
 **The implementing run must not edit `acceptance/`.** If a test looks wrong, report it with evidence.
 

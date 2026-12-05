@@ -483,6 +483,16 @@ func (q *Queries) AlertByID(ctx context.Context, id string) (sqlcgen.AlertByIDRo
 	return q.gen.AlertByID(ctx, id)
 }
 
+// NotificationTaskEnd returns the task and outcome facts a task_ended notification renders.
+func (q *Queries) NotificationTaskEnd(ctx context.Context, taskID string) (sqlcgen.NotificationTaskEndRow, error) {
+	return q.gen.NotificationTaskEnd(ctx, taskID)
+}
+
+// TaskInvocationCosts returns every invocation cost the task's stage runs reported.
+func (q *Queries) TaskInvocationCosts(ctx context.Context, taskID string) ([]sql.NullString, error) {
+	return q.gen.TaskInvocationCosts(ctx, taskID)
+}
+
 // NotificationBacklog returns the pending send_notification count and the oldest one's created_at.
 func (q *Queries) NotificationBacklog(ctx context.Context) (sqlcgen.NotificationBacklogRow, error) {
 	return q.gen.NotificationBacklog(ctx)

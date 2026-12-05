@@ -7,12 +7,15 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 )
 
-const notifierAdapter = "github.com/Shiftuia/faro/adapters/discord"
+// notifierAdapters are the packages of the Notifier adapters serve builds:
+// the chat sink's and the webhook sink's.
+var notifierAdapters = []string{"github.com/Shiftuia/faro/adapters/discord", "github.com/Shiftuia/faro/adapters/webhook"}
 
 // callSite is one call in cmd/faro's production source: the function it sits
 // in and its position.
@@ -22,8 +25,8 @@ type callSite struct {
 }
 
 // productionCalls parses cmd/faro's non-test files and returns, for every
-// called name, where it is called. A call through the notifier adapter's
-// package is keyed "adapter.<Name>" whatever the file imports it as.
+// called name, where it is called. A call through a notifier adapter's
+// package is keyed "<package base>.<Name>" whatever the file imports it as.
 func productionCalls(t *testing.T) map[string][]callSite {
 	t.Helper()
 	dir := filepath.Join(repoRoot, "cmd", "faro")
@@ -42,14 +45,18 @@ func productionCalls(t *testing.T) map[string][]callSite {
 		if err != nil {
 			t.Fatal(err)
 		}
-		adapter := ""
+		// adapters maps each notifier adapter's local name in this file to its package base.
+		adapters := map[string]string{}
 		for _, imp := range file.Imports {
-			if p, _ := strconv.Unquote(imp.Path.Value); p == notifierAdapter {
-				adapter = path.Base(p)
-				if imp.Name != nil {
-					adapter = imp.Name.Name
-				}
+			p, _ := strconv.Unquote(imp.Path.Value)
+			if !slices.Contains(notifierAdapters, p) {
+				continue
 			}
+			local := path.Base(p)
+			if imp.Name != nil {
+				local = imp.Name.Name
+			}
+			adapters[local] = path.Base(p)
 		}
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
@@ -66,8 +73,8 @@ func productionCalls(t *testing.T) map[string][]callSite {
 				case *ast.Ident:
 					key = callee.Name
 				case *ast.SelectorExpr:
-					if x, ok := callee.X.(*ast.Ident); ok && adapter != "" && x.Name == adapter {
-						key = "adapter." + callee.Sel.Name
+					if x, ok := callee.X.(*ast.Ident); ok && adapters[x.Name] != "" {
+						key = adapters[x.Name] + "." + callee.Sel.Name
 					}
 				}
 				if key != "" {
@@ -80,28 +87,43 @@ func productionCalls(t *testing.T) map[string][]callSite {
 	return calls
 }
 
-// TestServeBuildsItsNotifierOnceBeforeRegistering: `faro serve` reads the
-// webhook file exactly once, through one constructor call, before it
+// TestServeBuildsItsNotifierOnceBeforeRegistering: `faro serve` reads each
+// notifier's secret file (the chat's webhook address, the webhook sink's
+// HMAC key) exactly once, through one constructor call per adapter, before it
 // registers the build's vocabulary, and hands that one notifier to whichever
 // serving path it takes. A second read after registration could refuse a
 // start whose config.applied is already committed, whenever the owner
 // replaces the file in between.
 //
-// Helpers may stand between the registering function and the constructor,
+// Helpers may stand between the registering function and a constructor,
 // such as the pre-database checks `faro config validate` shares: following
 // the calls from the registering function, each function on the way makes
 // exactly one call that leads to the constructor, and the registering
 // function's call comes before its registration.
 func TestServeBuildsItsNotifierOnceBeforeRegistering(t *testing.T) {
 	calls := productionCalls(t)
-	constructed := calls["adapter.New"]
 	registered := calls["registerVocabulary"]
-	if len(constructed) != 1 || len(registered) != 1 {
-		t.Fatalf("cmd/faro constructs the notifier at %v and registers the vocabulary at %v; want exactly one of each",
-			constructed, registered)
+	if len(registered) != 1 {
+		t.Fatalf("cmd/faro registers the vocabulary at %v; want exactly one", registered)
 	}
+	for _, adapter := range notifierAdapters {
+		constructor := path.Base(adapter) + ".New"
+		t.Run(path.Base(adapter), func(t *testing.T) {
+			if constructed := calls[constructor]; len(constructed) != 1 {
+				t.Fatalf("cmd/faro constructs the notifier at %v; want exactly one", constructed)
+			}
+			requireBuiltBeforeRegistering(t, calls, constructor, registered[0])
+		})
+	}
+}
+
+// requireBuiltBeforeRegistering follows the calls from reg's function down to
+// constructor: one call leading there per function on the way, the first
+// before reg.
+func requireBuiltBeforeRegistering(t *testing.T, calls map[string][]callSite, constructor string, reg callSite) {
+	t.Helper()
 	// builds holds the constructor and every function that reaches it.
-	builds := map[string]bool{"adapter.New": true}
+	builds := map[string]bool{constructor: true}
 	for grown := true; grown; {
 		grown = false
 		for name := range builds {
@@ -112,8 +134,7 @@ func TestServeBuildsItsNotifierOnceBeforeRegistering(t *testing.T) {
 			}
 		}
 	}
-	reg := registered[0]
-	for fn, seen := reg.in, map[string]bool{}; fn != "adapter.New"; {
+	for fn, seen := reg.in, map[string]bool{}; fn != constructor; {
 		if seen[fn] {
 			t.Fatalf("the calls from %s to the notifier constructor loop through %s", reg.in, fn)
 		}

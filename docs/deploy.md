@@ -11,8 +11,9 @@ own images.
    (and `http_listen` when set), `hostres.endpoint` and `hostres.tenant_token_file` (and
    `executable` when set), `git`, `harvest.gitleaks`, `owner`, each repo's `id`, `path`, `remote`,
    `live_path`, `agent_skills`, `work_types_dir`, `capacity`, `images`, `roles`, each account's
-   `id`, `cli`, `token_file`, `enabled`, `clients`, `notify.target`, `notify.discord` and
-   `gates.allowed_actors`. Every other tunable takes `config.v1`'s documented default.
+   `id`, `cli`, `token_file`, `enabled`, `clients`, `notify.target`, `notify.discord`,
+   `notify.agent` and `gates.allowed_actors`. Every other tunable takes `config.v1`'s documented
+   default.
 3. **Validate before restart.** Run `<faro_versioned_binary> config validate <rendered path>`.
    `ok` and exit 0 mean the config passed serve's own checks, not that serve will start: another
    daemon may still hold its lock. A nonzero exit stops the release before the restart, with the

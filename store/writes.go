@@ -270,6 +270,12 @@ func (q *Queries) TaskExists(ctx context.Context, id string) (bool, error) {
 	return q.gen.TaskExists(ctx, id)
 }
 
+// TaskNotifyOnEnd reports the effective notify_on_end intake recorded for a task.
+func (q *Queries) TaskNotifyOnEnd(ctx context.Context, id string) (bool, error) {
+	n, err := q.gen.TaskNotifyOnEnd(ctx, id)
+	return n != 0, err
+}
+
 // InsertAlert opens an alert row.
 func (q *Queries) InsertAlert(ctx context.Context, arg InsertAlertParams) error {
 	return q.gen.InsertAlert(ctx, arg)

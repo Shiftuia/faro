@@ -11,6 +11,7 @@ import (
 
 	"github.com/Shiftuia/faro/adapters/discord"
 	"github.com/Shiftuia/faro/adapters/hostres"
+	"github.com/Shiftuia/faro/adapters/webhook"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/dispatch"
@@ -47,7 +48,7 @@ func registerVocabulary(
 	return engine.New(db, cfg, skillsCommit, time.Now, nil).ApplyConfig(ctx, revision(), bodies)
 }
 
-// buildNotifier composes the configured Notifier adapter, refusing an
+// buildNotifier composes the configured chat Notifier adapter, refusing an
 // unreadable or invalid webhook file before anything starts (INV-3); nil with
 // no error when notify.target is null.
 func buildNotifier(cfg contract.Config) (dispatch.Notifier, error) {
@@ -61,16 +62,37 @@ func buildNotifier(cfg contract.Config) (dispatch.Notifier, error) {
 	return n, nil
 }
 
-// notifyServing is the serving that dispatches notifications over the
-// daemon's own writer once it exists; nil when notifier is nil, the one
-// result of the caller's single buildNotifier call, so a daemon with no
-// notify.target configured adds nothing here, same as before.
-func notifyServing(db *sql.DB, cfg contract.Config, notifier dispatch.Notifier, now func() time.Time) serving {
-	if notifier == nil {
-		return nil
+// buildAgentNotifier composes the optional agent sink's signed-webhook
+// Notifier, refusing an unsafe secret file or bad URL before anything starts
+// (INV-3); nil with no error when no agent sink is configured.
+func buildAgentNotifier(cfg contract.Config) (dispatch.Notifier, error) {
+	if cfg.Notify.Agent == nil {
+		return nil, nil
 	}
+	n, err := webhook.New(cfg.Notify.Agent.URL, string(cfg.Notify.Agent.SecretFile), time.Duration(cfg.Timeouts.HTTPS)*time.Second, time.Now)
+	if err != nil {
+		return nil, &codedError{codeSchemaInvalid, fmt.Errorf("notify.agent.secret_file: %w", err)}
+	}
+	return n, nil
+}
+
+// notifyServing is the serving that dispatches notifications over the
+// daemon's own writer once it exists, built from the caller's single
+// buildNotifier and buildAgentNotifier calls. With neither sink configured,
+// it still runs one pass before anything else is dispatched, so a pending or
+// retried row naming a sink this daemon no longer builds ends
+// failed(rejected) instead of waiting on a sink that will never come back;
+// no continuous loop runs beyond that pass.
+func notifyServing(db *sql.DB, cfg contract.Config, sinks dispatch.Sinks, now func() time.Time) serving {
 	return func(ctx context.Context, writer *engine.Engine) (loop, error) {
-		return dispatch.NewNotifications(db, writer, notifier, cfg, now).Serve, nil
+		notifications := dispatch.NewNotifications(db, writer, sinks, cfg, now)
+		if sinks.Chat == nil && sinks.Agent == nil {
+			if err := notifications.Once(ctx); err != nil {
+				return nil, err
+			}
+			return func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, nil
+		}
+		return notifications.Serve, nil
 	}
 }
 

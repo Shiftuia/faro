@@ -62,12 +62,18 @@ ON CONFLICT (sha256) DO NOTHING;
 -- name: InsertTask :exec
 INSERT INTO tasks (id, seq, source_kind, source_id, idempotency_key, submit_sha256, spec_json, title, work_type_sha256,
                    priority_class, tier, role, primary_repo, state, current_stage, enqueued_at, enqueue_seq,
-                   created_at, updated_at, rerun_of_task_id)
+                   created_at, updated_at, rerun_of_task_id, notify_on_end)
 VALUES (sqlc.arg(id), sqlc.arg(seq), sqlc.arg(source_kind), sqlc.arg(source_id), sqlc.arg(idempotency_key),
         sqlc.arg(submit_sha256), sqlc.arg(spec_json), sqlc.arg(title), sqlc.arg(work_type_sha256),
         sqlc.arg(priority_class), sqlc.arg(tier), sqlc.narg(role), sqlc.narg(primary_repo), sqlc.arg(state),
         sqlc.narg(current_stage), CAST(sqlc.arg(enqueued_at) AS TEXT), sqlc.arg(enqueue_seq),
-        CAST(sqlc.arg(created_at) AS TEXT), CAST(sqlc.arg(updated_at) AS TEXT), sqlc.narg(rerun_of_task_id));
+        CAST(sqlc.arg(created_at) AS TEXT), CAST(sqlc.arg(updated_at) AS TEXT), sqlc.narg(rerun_of_task_id),
+        sqlc.arg(notify_on_end));
+
+-- name: TaskNotifyOnEnd :one
+-- The effective notify_on_end intake recorded for a task, read fresh by
+-- appendCommands: a task's own end never changes it after intake.
+SELECT notify_on_end FROM tasks WHERE id = sqlc.arg(id);
 
 -- name: TaskExists :one
 SELECT EXISTS (SELECT 1 FROM tasks WHERE id = sqlc.arg(id)) AS found;

@@ -34,6 +34,7 @@
       "required": [],
       "properties": {"web": {"type": "boolean", "description": "Asks for web: accepted only when an agent stage of the work type declares permission web, which grants it; refused option_not_allowed otherwise."}}
     },
+    "notify_on_end": {"anyOf": [{"type": "boolean"}, {"type": "null"}], "description": "Does this task notify when it ends; absent or null, its work type's notify_on_end. Intake records the effective value on the task."},
     "rerun_of_task_id": {"$ref": "common.v1.json#/$defs/task_id", "description": "The earlier task this one runs again."}
   }
 }

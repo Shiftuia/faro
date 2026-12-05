@@ -80,7 +80,7 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	cfg, types, runners, notifier := ok.cfg, ok.types, ok.runners, ok.notifier
+	cfg, types, runners, sinks := ok.cfg, ok.types, ok.runners, ok.sinks
 	systemdPort, agentRuntime, executable := ok.systemd, ok.agentRuntime, ok.executable
 
 	// Another configuration may name another lock file and still the same data
@@ -133,10 +133,7 @@ func serve(ctx context.Context) error {
 		}
 		return func(ctx context.Context) error { return serveBound(ctx, servers) }, nil
 	}
-	opens := []serving{open}
-	if notify := notifyServing(db, cfg, notifier, deps.Now); notify != nil {
-		opens = append(opens, notify)
-	}
+	opens := []serving{open, notifyServing(db, cfg, sinks, deps.Now)}
 	transport, err := hostresTransport(cfg)
 	if err != nil {
 		return err

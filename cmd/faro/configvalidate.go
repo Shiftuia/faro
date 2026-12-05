@@ -20,7 +20,7 @@ type validated struct {
 	cfg          contract.Config
 	types        []config.WorkType
 	runners      map[contract.CLI]worker.Runner
-	notifier     dispatch.Notifier
+	sinks        dispatch.Sinks
 	skillsCommit contract.GitSHA
 	systemd      worker.Systemd
 	agentRuntime worker.AgentRuntime
@@ -51,9 +51,14 @@ func validateServe(ctx context.Context, path string, data []byte) (validated, er
 	if err := checkPlaintextListen(cfg); err != nil {
 		return validated{}, err
 	}
-	// The one read of the webhook file, before anything else here writes: a webhook_url_file
-	// replaced after this check cannot split what was validated from what is dispatched through.
-	notifier, err := buildNotifier(cfg)
+	// The one read of each sink's secret, before anything else here writes: a webhook_url_file
+	// or secret_file replaced after this check cannot split what was validated from what is
+	// dispatched through.
+	chatNotifier, err := buildNotifier(cfg)
+	if err != nil {
+		return validated{}, err
+	}
+	agentNotifier, err := buildAgentNotifier(cfg)
 	if err != nil {
 		return validated{}, err
 	}
@@ -80,8 +85,8 @@ func validateServe(ctx context.Context, path string, data []byte) (validated, er
 		return validated{}, err
 	}
 	return validated{
-		cfg: cfg, types: types, runners: runners, notifier: notifier, skillsCommit: contract.GitSHA(set.Commit),
-		systemd: systemdPort, agentRuntime: agentRuntime, executable: executable,
+		cfg: cfg, types: types, runners: runners, sinks: dispatch.Sinks{Chat: chatNotifier, Agent: agentNotifier},
+		skillsCommit: contract.GitSHA(set.Commit), systemd: systemdPort, agentRuntime: agentRuntime, executable: executable,
 	}, nil
 }
 

@@ -117,8 +117,8 @@ GROUP BY json_extract(e.payload_json, '$.result.kind');
 -- name: NotificationGate :one
 -- The gate and task facts a gate_opened notification renders, read fresh: the
 -- gate itself does not change once open, and a retry renders it again.
-SELECT g.id, g.task_id, t.title AS task_title, g.kind, g.question, g.options_json, g.default_option, g.context_json,
-       coalesce(s.stage, '') AS stage
+SELECT g.id, g.task_id, t.title AS task_title, t.seq AS task_seq, g.kind, g.question, g.options_json, g.default_option,
+       g.context_json, coalesce(s.stage, '') AS stage
 FROM gates g
 JOIN tasks t ON t.id = g.task_id
 LEFT JOIN stage_runs s ON s.id = g.stage_run_id
@@ -133,6 +133,24 @@ SELECT kind, payload_json FROM events WHERE id = sqlc.arg(id);
 -- An alert's condition, read to render a cleared notification, whose own
 -- payload carries only the alert id.
 SELECT kind, subject, severity FROM alerts WHERE id = sqlc.arg(id);
+
+-- name: NotificationTaskEnd :one
+-- The task and outcome facts a task_ended notification renders, read fresh: a
+-- replay renders the task as it stands now, not as it stood when it ended.
+-- failure_class is the task's last ended stage run's, when that run failed.
+SELECT t.id, t.seq, t.title, w.name AS work_type, t.outcome_json, t.created_at, t.closed_at,
+       (SELECT sr.failure_class FROM stage_runs sr WHERE sr.task_id = t.id AND sr.ended_at IS NOT NULL
+        ORDER BY sr.created_seq DESC LIMIT 1) AS failure_class
+FROM tasks t
+JOIN work_types w ON w.sha256 = t.work_type_sha256
+WHERE t.id = sqlc.arg(task_id);
+
+-- name: TaskInvocationCosts :many
+-- Every invocation cost the task's stage runs reported, summed in Go for a
+-- task_ended notification's cost_usd.
+SELECT i.cost_usd FROM invocations i
+JOIN stage_runs sr ON sr.id = i.stage_run_id
+WHERE sr.task_id = sqlc.arg(task_id) AND i.cost_usd IS NOT NULL;
 
 -- name: NotificationBacklog :one
 -- Open send_notification rows, due or not, and the oldest one's created_at,

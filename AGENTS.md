@@ -39,7 +39,7 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 | `engine`, `dispatch`, `api`, `cli`, `ui` | single writer; dispatch; `/v1`/`/ui` handlers; HTTP client |
 | `broker`, `adapters/hostres` | the broker port with `none` and `fake`; the hostres adapter |
 | `worker`, `worker/prepare`, `worker/delivertest`, `worker/runnertest`, `gitx` | stage runs on the host; checkout, pins and workspaces; the Deliverer suite; hardened git |
-| `adapters/claudecli`, `adapters/podman`, `adapters/systemd`, `adapters/vault`, `adapters/discord` | Runner adapters; container, service-manager, Deliverer, Notifier |
+| `adapters/claudecli`, `adapters/podman`, `adapters/systemd`, `adapters/vault`, `adapters/discord`, `adapters/webhook` | Runner adapters; container, service-manager, Deliverer, Notifier; the signed-webhook agent sink |
 | `cmd/faro` | `faro serve`, client commands, `worker exec`; composes the adapters |
 | `acceptance/<step>`, `tools`, `scripts` | acceptance suites; `archcheck`; `check.sh` |
 

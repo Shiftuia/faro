@@ -15,6 +15,13 @@ import (
 // Present the appended input and its actual derived events as contract records.
 func notifications(t *testing.T, in task.Input, derived []task.Derived, cfg contract.Config, source *ids) []contract.CommandRecord {
 	t.Helper()
+	return notifyRoutes(t, in, derived, notify.Routes{Sinks: notify.Sinks(cfg.Notify)}, source)
+}
+
+// notifyRoutes runs notify.For over the input and its derived events, as the
+// writer appends them, with the given routes.
+func notifyRoutes(t *testing.T, in task.Input, derived []task.Derived, r notify.Routes, source *ids) []contract.CommandRecord {
+	t.Helper()
 	record := func(e contract.EventRecord, p any) contract.EventRecord {
 		dec := json.NewDecoder(strings.NewReader(encoded(t, p)))
 		dec.UseNumber()
@@ -28,7 +35,7 @@ func notifications(t *testing.T, in task.Input, derived []task.Derived, cfg cont
 		d.Event.Seq = in.Event.Seq + contract.Seq(i+1) // The writer appends derived rows in order.
 		events = append(events, record(d.Event, d.Payload))
 	}
-	return notify.For(record(in.Event, in.Payload), events, target(cfg), source.Next)
+	return notify.For(record(in.Event, in.Payload), events, r, source.Next)
 }
 
 // target is the configured notification target, "" when notifications are off.
@@ -37,6 +44,14 @@ func target(cfg contract.Config) string {
 		return ""
 	}
 	return *cfg.Notify.Target
+}
+
+// routesTo is one chat sink named target, or no sink when target is "".
+func routesTo(target string) notify.Routes {
+	if target == "" {
+		return notify.Routes{}
+	}
+	return notify.Routes{Sinks: []notify.Sink{{Kind: contract.NotificationSinkChat, Target: target}}}
 }
 
 func requireNotification(t *testing.T, cmds []contract.CommandRecord, in contract.EventRecord, template contract.NotificationTemplate, about contract.UUID, target string) contract.CommandPayloadSendNotification {
@@ -57,7 +72,7 @@ func requireNotification(t *testing.T, cmds []contract.CommandRecord, in contrac
 	}
 	for member := range members {
 		switch member {
-		case "notification_id", "target", "template", "about_event_id", "failed_sends":
+		case "notification_id", "target", "sink", "template", "about_event_id", "failed_sends":
 		default:
 			t.Errorf("notification payload carries %q", member)
 		}
@@ -66,6 +81,9 @@ func requireNotification(t *testing.T, cmds []contract.CommandRecord, in contrac
 	equal(t, "notification template", n.Template, template)
 	equal(t, "event to render", n.AboutEventID, about)
 	equal(t, "notification target", n.Target, target)
+	if n.Sink == nil || *n.Sink != contract.NotificationSinkChat {
+		t.Errorf("a chat notification names sink %v", n.Sink)
+	}
 	return n
 }
 
@@ -75,7 +93,7 @@ func TestFR68NotificationInputs(t *testing.T) {
 	cfg := snapshot(t).Config
 	imported := example[contract.EventRecord](t, "event.broker-event-imported")
 	for _, target := range []string{target(cfg), ""} {
-		cmds := notify.For(imported, nil, target, (&ids{50000}).Next)
+		cmds := notify.For(imported, nil, routesTo(target), (&ids{50000}).Next)
 		if target == "" {
 			equal(t, "disabled notifications", len(cmds), 0)
 		} else {

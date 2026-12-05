@@ -9,6 +9,7 @@ sql:
     schema:
       - "db/migrations/0001_init.sql"
       - "db/migrations/0002_stage_output.sql"
+      - "db/migrations/0003_notify_on_end.sql"
     gen:
       go:
         package: "sqlcgen"

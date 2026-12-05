@@ -16,6 +16,10 @@ type Message struct {
 	Kind           contract.NotificationTemplate
 	Title, Body    string
 	TaskID, GateID *contract.UUID
+	// Seq is the concerning task's seq, set for every task notification.
+	Seq *contract.Seq
+	// TaskEnd is set exactly for a task_ended notification.
+	TaskEnd *contract.TaskEnd
 }
 
 // Failure is a Notifier adapter's answer to a send it could not complete.
@@ -107,6 +111,34 @@ type SwitchExpired struct {
 func RenderSwitchExpired(s SwitchExpired) (title, body string) {
 	title = fmt.Sprintf("switch_expired: %s", s.Kind)
 	return title, fmt.Sprintf("switch %s expired back to its default", s.Kind)
+}
+
+// TaskEnded is what RenderTaskEnded needs to report a task's end.
+type TaskEnded struct {
+	TaskID contract.UUID
+	Seq    contract.Seq
+	End    contract.TaskEnd
+}
+
+// RenderTaskEnded renders a task's end: its title, seq, work type, outcome,
+// delivery ref, failure class, cost, duration and the command that shows it.
+func RenderTaskEnded(e TaskEnded) (title, body string) {
+	title = fmt.Sprintf("%s: %s", e.End.Outcome.Code, e.End.Title)
+	var b strings.Builder
+	fmt.Fprintf(&b, "task %d %s\n", e.Seq, e.End.WorkType)
+	fmt.Fprintf(&b, "outcome %s\n", e.End.Outcome.Code)
+	if e.End.Outcome.DeliveryRef != nil {
+		fmt.Fprintf(&b, "delivery %s\n", *e.End.Outcome.DeliveryRef)
+	}
+	if e.End.FailureClass != nil {
+		fmt.Fprintf(&b, "failure %s\n", *e.End.FailureClass)
+	}
+	if e.End.CostUSD != nil {
+		fmt.Fprintf(&b, "cost_usd %s\n", *e.End.CostUSD)
+	}
+	fmt.Fprintf(&b, "duration_s %d\n", e.End.DurationS)
+	fmt.Fprintf(&b, "faro task show %s", e.TaskID)
+	return title, b.String()
 }
 
 // clip assembles before, freeText and after, cutting freeText on a rune

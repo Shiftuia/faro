@@ -62,13 +62,14 @@ func TestNoMaintenanceWithoutAnOperator(t *testing.T) {
 	}
 }
 
-// A failed send queues the same notification again at the backoff step of its
-// failure count, the last step repeating; a sent or refused one is finished.
+// A failed send queues the same notification again, for the same sink, at the
+// backoff step of its failure count, the last step repeating; a sent or
+// refused one is finished.
 func TestFailedNotificationQueuesItsRetry(t *testing.T) {
 	cfg := snapshot(t).Config
 	cfg.Retry.TransientBackoffS = []int{60, 300}
-	stored := contract.CommandPayloadSendNotification{NotificationID: id(9), Target: "faro-gates",
-		Template: "gate_opened", AboutEventID: id(8)}
+	stored := contract.CommandPayloadSendNotification{NotificationID: id(9), Target: "agent",
+		Sink: ptr(contract.NotificationSinkAgent), Template: "gate_opened", AboutEventID: id(8)}
 	failed := func(code contract.EventPayloadCommandFinishedErrorCode) contract.EventPayloadCommandFinished {
 		return contract.EventPayloadCommandFinished{CommandID: id(3), Kind: "send_notification",
 			Error: &contract.EventPayloadCommandFinishedError{Code: code, Retryable: code != "rejected"}}

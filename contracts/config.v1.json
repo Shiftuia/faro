@@ -562,7 +562,7 @@
         "target",
         "discord"
       ],
-      "description": "target and one adapter's settings are both set or both null; null, or no notify table, turns notifications off.",
+      "description": "Notification sinks: the chat sink (target and discord, both set or both null) and the optional agent sink. Every notification goes to each configured sink whose templates take it; with no sink, notifications are off.",
       "properties": {
         "target": {
           "anyOf": [
@@ -575,7 +575,7 @@
               "type": "null"
             }
           ],
-          "description": "The destination name every send_notification carries."
+          "description": "The chat sink's destination name: every send_notification for the chat sink carries it."
         },
         "discord": {
           "anyOf": [
@@ -603,7 +603,51 @@
           "minimum": 0,
           "maximum": 9223372036854775807,
           "default": 60,
-          "description": "A notification of a template other than gate_opened waits this long after the last sent one of its template; 0 never waits."
+          "description": "A notification of a template other than gate_opened waits this long after the last one of its template sent to the same sink; 0 never waits."
+        },
+        "agent": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "target",
+                "url",
+                "secret_file"
+              ],
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "description": "The agent sink's destination name, every send_notification for it carries; differs from notify.target."
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2048,
+                  "description": "The absolute http or https URL of the webhook the sink posts each notification to as JSON (common.v1 notification)."
+                },
+                "secret_file": {
+                  "$ref": "common.v1.json#/$defs/abs_path",
+                  "description": "A secret: an owner-only 0600 regular file, never a symlink, holding one line, the HMAC key that signs every post; read once at startup, never logged or recorded."
+                },
+                "templates": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "common.v1.json#/$defs/notification_template"
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "description": "The templates this sink receives; absent, every template."
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The agent sink, a signed webhook that wakes the orchestrating agent; null or absent, no agent sink."
         }
       }
     },

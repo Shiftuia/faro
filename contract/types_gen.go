@@ -494,8 +494,15 @@ type CommandPayloadSendNotification struct {
 	// One notification: kept by every retry of it.
 	NotificationID UUID `json:"notification_id"`
 
-	// notify.target when the command was built; the configured Notifier adapter sends
-	// it.
+	// The sink the command was built for, kept by every retry: agent goes to the
+	// agent sink, or closes failed(rejected) when none is configured; chat goes to
+	// the chat sink. Absent only on rows queued before sinks, which go to the chat
+	// sink.
+	Sink *NotificationSink `json:"sink,omitzero"`
+
+	// The target of the sink the command was built for, as configured when it was
+	// built: the subject of its notification_failed alert and the key of its rate
+	// limit. The sink, never the target, picks the Notifier.
 	Target string `json:"target"`
 
 	// Template corresponds to the JSON schema field "template".
@@ -619,8 +626,9 @@ type Config struct {
 	// backups. Nothing reads `gc_every_s` or `backup_every_s`.
 	Maintenance ConfigMaintenance `json:"maintenance,omitzero"`
 
-	// target and one adapter's settings are both set or both null; null, or no
-	// notify table, turns notifications off.
+	// Notification sinks: the chat sink (target and discord, both set or both null)
+	// and the optional agent sink. Every notification goes to each configured sink
+	// whose templates take it; with no sink, notifications are off.
 	Notify ConfigNotify `json:"notify"`
 
 	// Observability corresponds to the JSON schema field "observability".
@@ -824,19 +832,44 @@ type ConfigMaintenance struct {
 	WorkspaceRetentionDays int `json:"workspace_retention_days"`
 }
 
-// target and one adapter's settings are both set or both null; null, or no
-// notify table, turns notifications off.
+// Notification sinks: the chat sink (target and discord, both set or both null)
+// and the optional agent sink. Every notification goes to each configured sink
+// whose templates take it; with no sink, notifications are off.
 type ConfigNotify struct {
+	// The agent sink, a signed webhook that wakes the orchestrating agent; null or
+	// absent, no agent sink.
+	Agent *ConfigNotifyAgent `json:"agent,omitzero"`
 
 	// Settings of the Notifier adapter that posts to a chat webhook; selects it.
 	Discord *ConfigNotifyDiscord `json:"discord"`
 
 	// A notification of a template other than gate_opened waits this long after the
-	// last sent one of its template; 0 never waits.
+	// last one of its template sent to the same sink; 0 never waits.
 	PerKindMinIntervalS int `json:"per_kind_min_interval_s"`
 
-	// The destination name every send_notification carries.
+	// The chat sink's destination name: every send_notification for the chat sink
+	// carries it.
 	Target *string `json:"target"`
+}
+
+// The agent sink, a signed webhook that wakes the orchestrating agent; null or
+// absent, no agent sink.
+type ConfigNotifyAgent struct {
+	// A secret: an owner-only 0600 regular file, never a symlink, holding one line,
+	// the HMAC key that signs every post; read once at startup, never logged or
+	// recorded.
+	SecretFile AbsPath `json:"secret_file"`
+
+	// The agent sink's destination name, every send_notification for it carries;
+	// differs from notify.target.
+	Target string `json:"target"`
+
+	// The templates this sink receives; absent, every template.
+	Templates []NotificationTemplate `json:"templates,omitzero"`
+
+	// The absolute http or https URL of the webhook the sink posts each notification
+	// to as JSON (common.v1 notification).
+	URL string `json:"url"`
 }
 
 // Settings of the Notifier adapter that posts to a chat webhook; selects it.
@@ -2618,10 +2651,41 @@ type MaintenanceResultGC struct {
 	WorkspacesRemoved int `json:"workspaces_removed"`
 }
 
+// The JSON body the agent sink posts: one notification with its rendered text.
+type Notification struct {
+	GateID *UUID `json:"gate_id"`
+
+	// Kept by every retry of the notification; the agent sink sends it as
+	// X-Request-ID.
+	NotificationID UUID `json:"notification_id"`
+
+	// Schema corresponds to the JSON schema field "schema".
+	Schema string `json:"schema"`
+
+	// The task's seq when the notification concerns a task.
+	Seq *Seq `json:"seq"`
+
+	// Set exactly for task_ended.
+	TaskEnd *TaskEnd `json:"task_end"`
+
+	TaskID *UUID `json:"task_id"`
+
+	// Template corresponds to the JSON schema field "template".
+	Template NotificationTemplate `json:"template"`
+
+	// The rendered message: its title, a newline and its body.
+	Text string `json:"text"`
+}
+
 type NotificationResult struct {
 	// The adapter's id of the sent message, null when it gives none.
 	MessageRef *string `json:"message_ref"`
 }
+
+type NotificationSink string
+
+const NotificationSinkAgent NotificationSink = "agent"
+const NotificationSinkChat NotificationSink = "chat"
 
 type NotificationTemplate string
 
@@ -2629,6 +2693,7 @@ const NotificationTemplateAlert NotificationTemplate = "alert"
 const NotificationTemplateBrokerEvent NotificationTemplate = "broker_event"
 const NotificationTemplateGateOpened NotificationTemplate = "gate_opened"
 const NotificationTemplateSwitchExpired NotificationTemplate = "switch_expired"
+const NotificationTemplateTaskEnded NotificationTemplate = "task_ended"
 
 // Built by core/task from x-faro-gate-kinds. resume always targets the stage whose
 // run opened the gate.
@@ -3289,6 +3354,34 @@ type TaskDetailTotals struct {
 	WaitedS int `json:"waited_s"`
 }
 
+// What a task_ended notification reports of the task that ended.
+type TaskEnd struct {
+	// Summed over the costs the task's invocations reported; null when none reported
+	// one.
+	CostUSD TaskEndCostUSD `json:"cost_usd"`
+
+	// Whole seconds from the task's creation to its end.
+	DurationS int `json:"duration_s"`
+
+	// The failure class of the task's last ended stage run when that run failed;
+	// null otherwise.
+	FailureClass *FailureClass `json:"failure_class"`
+
+	// The task's recorded outcome: its code, delivery_ref and the gate whose option
+	// ended it.
+	Outcome Outcome `json:"outcome"`
+
+	// Title corresponds to the JSON schema field "title".
+	Title string `json:"title"`
+
+	// WorkType corresponds to the JSON schema field "work_type".
+	WorkType Key `json:"work_type"`
+}
+
+// Summed over the costs the task's invocations reported; null when none reported
+// one.
+type TaskEndCostUSD = *Decimal
+
 type TaskList struct {
 	// Items corresponds to the JSON schema field "items".
 	Items []TaskSummary `json:"items"`
@@ -3372,6 +3465,10 @@ type TaskSpec struct {
 
 	// IdempotencyKey corresponds to the JSON schema field "idempotency_key".
 	IdempotencyKey IdempotencyKey `json:"idempotency_key"`
+
+	// Does this task notify when it ends; absent or null, its work type's
+	// notify_on_end. Intake records the effective value on the task.
+	NotifyOnEnd *bool `json:"notify_on_end,omitzero"`
 
 	// Options corresponds to the JSON schema field "options".
 	Options *TaskSpecOptions `json:"options,omitzero"`
@@ -3684,6 +3781,10 @@ type WorkType struct {
 
 	// Name corresponds to the JSON schema field "name".
 	Name Key `json:"name"`
+
+	// Does a task of this type notify when it ends (done or cancelled); a task spec's
+	// notify_on_end overrides it.
+	NotifyOnEnd bool `json:"notify_on_end,omitzero"`
 
 	// Schema corresponds to the JSON schema field "schema".
 	Schema string `json:"schema"`

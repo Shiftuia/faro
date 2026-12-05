@@ -67,6 +67,8 @@ components:
     in: worktype
   adapterDiscord:
     in: adapters/discord
+  adapterWebhook:
+    in: adapters/webhook
   adapterClaudecli:
     in: adapters/claudecli
   adapterHostres:
@@ -196,6 +198,10 @@ deps:
     mayDependOn:
       - contract
       - notify
+  adapterWebhook:
+    mayDependOn:
+      - contract
+      - notify
   # adapterClaudecli is the Runner adapter of the Claude CLI (ADR 0030): the
   # only package that names it, and the only one cmdFaro wires it through.
   adapterClaudecli:
@@ -304,6 +310,7 @@ deps:
       - adapterPodman
       - adapterSystemd
       - adapterVault
+      - adapterWebhook
       - api
       - broker
       - cli

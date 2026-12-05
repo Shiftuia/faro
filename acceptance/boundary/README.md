@@ -45,7 +45,7 @@
 - AC-4. Real decision and failure gates enforce their configured actors.
 - AC-5. A rerun links its earlier task through task detail.
 - Every package vets for darwin/arm64 (`TestEveryPackageVetsForDarwin`).
-- `faro serve` constructs its notifier once, before it registers the
+- `faro serve` constructs each notifier (`discord.New`, `webhook.New`) once, before it registers the
   vocabulary, in the function that registers it or through one helper
   called only there (`TestServeBuildsItsNotifierOnceBeforeRegistering`).
 
