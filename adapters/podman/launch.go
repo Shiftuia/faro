@@ -11,14 +11,16 @@ import (
 // job (ADR 0026): crun, no cgroup of its own (it inherits the lease unit's),
 // Podman's own default rootless network, no capability, no new privilege, a
 // read-only pinned image with bounded tmpfs for /tmp, and only the run's
-// checkout, its own per-run CLI config directory read-write, and that
-// directory's `skills` subtree read-only. No account home and no token file
-// is ever mounted (ADR 0029): the OAuth token value reaches the container
-// only through podman exec. The mount source and destination are the same
-// host path: the runner's own paths, read from the job, stay valid unchanged
-// inside the container. The entrypoint is Faro's own tini supervising an idle
-// command, like checkCreateArgs: the image's own ENTRYPOINT never decides
-// whether the container starts.
+// checkout, its own per-run CLI config directory read-write, that
+// directory's `skills` subtree read-only, and, for an rw-main run, its job's
+// dev.launch mounts and variables (a configured git read credential's file
+// mounted read-only among them). No account home and no OAuth token file is
+// ever mounted (ADR 0029): the OAuth token value reaches the container only
+// through podman exec. The mount source and destination are
+// the same host path: the runner's own paths, read from the job, stay valid
+// unchanged inside the container. The entrypoint is Faro's own tini
+// supervising an idle command, like checkCreateArgs: the image's own
+// ENTRYPOINT never decides whether the container starts.
 func createArgs(name string, job contract.Job) []string {
 	workspace := string(job.Paths.Workspace)
 	cliDir := filepath.Join(string(job.Paths.RunDir), "cli")
@@ -49,8 +51,30 @@ func createArgs(name string, job contract.Job) []string {
 	if tmp == "/scratch" {
 		args = append(args, "--tmpfs", fmt.Sprintf("/scratch:size=%dm,mode=1777", *job.Dev.ScratchMiB))
 	}
+	args = appendDevLaunch(args, job.Dev)
 	if job.Spec.Agent != nil {
 		return append(append(args, job.Spec.Agent.Image), checkEntrypointArgs...)
+	}
+	return args
+}
+
+// appendDevLaunch adds job.Dev's published launch, just before the image: every mount as
+// --volume source:target:ro or :rw, then every variable as --env NAME=value, each in the job's
+// own order. A job with no dev block, or no launch published for it, adds nothing (run-isolation:
+// "A read-only git credential in dev containers").
+func appendDevLaunch(args []string, dev *contract.DevSpec) []string {
+	if dev == nil || dev.Launch == nil {
+		return args
+	}
+	for _, m := range dev.Launch.Mounts {
+		mode := "rw"
+		if m.ReadOnly {
+			mode = "ro"
+		}
+		args = append(args, "--volume", string(m.Source)+":"+string(m.Target)+":"+mode)
+	}
+	for _, e := range dev.Launch.Env {
+		args = append(args, "--env", e.Name+"="+e.Value)
 	}
 	return args
 }

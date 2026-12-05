@@ -67,8 +67,10 @@ func (r *Runtime) RunCommand(ctx context.Context, spec worker.CommandSpec) (work
 // checkCreateArgs is the podman create command of a fresh, confined check container
 // (run-isolation: "One container per check run"): crun, no cgroup of its own, no capability, no
 // new privilege, Podman's own default rootless network, a read-only pinned toolchain image with
-// bounded tmpfs for /tmp and /scratch, only the checkout mounted, writable whole, and Faro's own
-// idle entrypoint. No CLI directory and no Faro variable ever reaches it.
+// bounded tmpfs for /tmp and /scratch, the checkout mounted writable whole, its job's dev.launch
+// mounts and variables (a configured git read credential's file mounted read-only, and a declared
+// toolchain cache, among them) just before the image, and Faro's own idle entrypoint. No CLI
+// directory and no Faro variable ever reaches it.
 func checkCreateArgs(name string, job contract.Job) []string {
 	workspace := string(job.Paths.Workspace)
 	args := []string{
@@ -85,6 +87,7 @@ func checkCreateArgs(name string, job contract.Job) []string {
 	if checkTMPDIR(job) == "/scratch" {
 		args = append(args, "--tmpfs", fmt.Sprintf("/scratch:size=%dm,mode=1777", *job.Dev.ScratchMiB))
 	}
+	args = appendDevLaunch(args, job.Dev)
 	return append(append(args, job.Spec.Check.Image), checkEntrypointArgs...)
 }
 

@@ -13,6 +13,7 @@ workspace_root = "@ROOT@/state/workspace"
 temp_root = "@ROOT@/state/tmp"
 unix_socket = "@ROOT@/state/faro.sock"
 lock_file = "@ROOT@/state/faro.lock"
+cache_root = "@ROOT@/state/cache"
 
 [hostres]
 endpoint = "unix://@ROOT@/hostres.sock"
@@ -33,6 +34,10 @@ max_changed_files = 400
 max_changed_bytes = 8388608
 max_file_bytes = 2097152
 min_free_mib = 2048
+
+[dev]
+git_read_url = "https://github.com"
+private_module_prefixes = []
 
 [owner]
 actor = "owner"
@@ -150,6 +155,7 @@ backup_keep = 7
 run_dir_retention_days = 7
 workspace_retention_days = 7
 cli_log_retention_days = 30
+toolchain_cache_max_mib = 20480
 
 [observability]
 log_level = "info"

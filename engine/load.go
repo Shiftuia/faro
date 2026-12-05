@@ -440,7 +440,10 @@ func (w *writer) switches(ctx context.Context, since string) ([]ops.Switch, erro
 
 // snapshot reads the whole scheduler input at now.
 func (w *writer) snapshot(ctx context.Context, now contract.Timestamp) (queue.Snapshot, error) {
-	snap := queue.Snapshot{Now: now, Config: w.e.cfg, Runs: map[contract.UUID]queue.Run{}}
+	snap := queue.Snapshot{
+		Now: now, Config: w.e.cfg, Runs: map[contract.UUID]queue.Run{},
+		CacheTrimActive: w.e.cacheTrim.Load(),
+	}
 	var err error
 	if snap.Switches, err = w.switches(ctx, allSwitchHistory); err != nil {
 		return queue.Snapshot{}, err

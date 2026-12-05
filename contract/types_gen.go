@@ -599,6 +599,10 @@ type Config struct {
 	// ConfigVersion corresponds to the JSON schema field "config_version".
 	ConfigVersion int `json:"config_version"`
 
+	// Host facts for the containers of rw-main and check runs (dev containers). Core
+	// copies them into each such start job.
+	Dev ConfigDev `json:"dev,omitzero"`
+
 	// Gates corresponds to the JSON schema field "gates".
 	Gates ConfigGates `json:"gates"`
 
@@ -697,6 +701,30 @@ const ConfigClientsElemMayElemAnswerGates ConfigClientsElemMayElem = "answer_gat
 const ConfigClientsElemMayElemControl ConfigClientsElemMayElem = "control"
 const ConfigClientsElemMayElemRead ConfigClientsElemMayElem = "read"
 const ConfigClientsElemMayElemSubmit ConfigClientsElemMayElem = "submit"
+
+// Host facts for the containers of rw-main and check runs (dev containers). Core
+// copies them into each such start job.
+type ConfigDev struct {
+	// A regular file (no group or other permission bits, not empty) holding a token
+	// whose own scope is read-only, such as a GitHub fine-grained token with
+	// Contents: read-only. Absolute and clean, checked before the file is opened.
+	// Load reads it once to check it and keeps nothing of its content. Set: every dev
+	// container mounts it read-only and git there uses it for git_read_url alone
+	// through a credential helper that reads the mounted file. Absent: no credential,
+	// every dev container as without this table.
+	GitReadTokenFile *AbsPath `json:"git_read_token_file,omitzero"`
+
+	// The URL prefix git's credential helper is scoped to
+	// (credential.<url>.helper): https://, a host, an optional path, no user, query
+	// or fragment (semantic rule, net/url).
+	GitReadURL string `json:"git_read_url"`
+
+	// At most 15, so the comma-joined value fits a launch variable's 4096 characters.
+	// With git_read_token_file: the module paths a toolchain must fetch directly,
+	// bypassing its proxy and checksum database, given comma-joined to the env var
+	// its [images.<key>] row names as private_env.
+	PrivateModulePrefixes []string `json:"private_module_prefixes,omitzero"`
+}
 
 type ConfigGates struct {
 	// The human actors who may answer a gate of each kind; a gate keeps the list it
@@ -829,6 +857,11 @@ type ConfigMaintenance struct {
 
 	RunDirRetentionDays int `json:"run_dir_retention_days"`
 
+	// GC empties a toolchain's module cache under server.cache_root whose regular
+	// files together exceed this many MiB, only while no stage run is starting,
+	// running or stopping; the next run fills it again.
+	ToolchainCacheMaxMiB int `json:"toolchain_cache_max_mib"`
+
 	WorkspaceRetentionDays int `json:"workspace_retention_days"`
 }
 
@@ -952,6 +985,14 @@ type ConfigRoutingTableElem struct {
 }
 
 type ConfigServer struct {
+	// <image key>/ per [images.<key>] row declaring cache_env: that toolchain's
+	// module cache (0700), shared by every run on it and kept across restarts; GC
+	// trims it past maintenance.toolchain_cache_max_mib. Absolute and clean like
+	// every server path; serve makes it (0700) and resolves it through its links at
+	// start, with the run roots, so Prepare and GC name the same directory. Absent:
+	// <state_dir>/cache.
+	CacheRoot AbsPath `json:"cache_root"`
+
 	// Absent: <state_dir>/data.
 	DataDir AbsPath `json:"data_dir"`
 
@@ -1140,6 +1181,41 @@ type DeliveryStatus string
 const DeliveryStatusDelivered DeliveryStatus = "delivered"
 const DeliveryStatusRejected DeliveryStatus = "rejected"
 
+// Container additions for a dev run, built by Prepare so the container runtime
+// applies them without knowing what they are for.
+type DevLaunch struct {
+	// Set on the container itself, so every exec in it inherits them. With git_read:
+	// GIT_CONFIG_COUNT and its GIT_CONFIG_KEY_<n>/GIT_CONFIG_VALUE_<n> pairs naming
+	// credential.<url>.helper, a helper command that reads the mounted file; and the
+	// toolchain's private_env set to private_modules comma-joined when both are
+	// non-empty. With a cache: cache_env=cache_dir. Never a token value.
+	Env []DevLaunchEnvElem `json:"env"`
+
+	// In order: the token file read-only at /faro/git-read-token when git_read is
+	// set; the toolchain's cache_dir read-write at the same path when it declares one
+	// (Prepare creates it, 0700).
+	Mounts []DevLaunchMountsElem `json:"mounts"`
+}
+
+type DevLaunchEnvElem struct {
+	// Name corresponds to the JSON schema field "name".
+	Name string `json:"name"`
+
+	// Value corresponds to the JSON schema field "value".
+	Value string `json:"value"`
+}
+
+type DevLaunchMountsElem struct {
+	// ReadOnly corresponds to the JSON schema field "read_only".
+	ReadOnly bool `json:"read_only"`
+
+	// Source corresponds to the JSON schema field "source".
+	Source AbsPath `json:"source"`
+
+	// Target corresponds to the JSON schema field "target".
+	Target AbsPath `json:"target"`
+}
+
 // What [dev] holds. scratch_mib, timeout_s and output_bytes are a repo contract's
 // integers, so its TOML integers are taken.
 type DevSettings struct {
@@ -1184,9 +1260,10 @@ type DevSettingsCheck struct {
 	TimeoutS *int `json:"timeout_s,omitzero"`
 }
 
-// Core fills images, harvest and protected_outputs; Prepare reads the rest from
-// the repo contract at the main branch's pin and the protected outputs' diffs,
-// adds the checkout commit as base, and publishes it in job.json.
+// Core fills images, harvest, protected_outputs, git_read and toolchains; Prepare
+// reads the rest from the repo contract at the main branch's pin and the protected
+// outputs' diffs, adds the checkout commit as base and the launch additions, and
+// publishes it in job.json.
 type DevSpec struct {
 	// null in the start job. Published: the commit Prepare checked out, before any
 	// container starts; the harvest's base and its output's, never read from the
@@ -1197,12 +1274,22 @@ type DevSpec struct {
 	// prompt names.
 	CheckArgv []string `json:"check_argv"`
 
+	// Filled by core from config [dev] when git_read_token_file is set; absent or
+	// null: no credential. Never the token itself.
+	GitRead *GitRead `json:"git_read,omitzero"`
+
 	// Harvest corresponds to the JSON schema field "harvest".
 	Harvest HarvestSpec `json:"harvest"`
 
 	// Every config [images.<key>] row's ref by key, copied by core: Prepare resolves
 	// the repo contract's toolchain key through it, as the worker reads no config.
 	Images DevSpecImages `json:"images"`
+
+	// Absent in the start job. Published by Prepare from git_read and the resolved
+	// toolchain's facts: what the container runtime adds to the agent's or the
+	// check's container, and nothing else; both lists empty when neither is
+	// configured.
+	Launch *DevLaunch `json:"launch,omitzero"`
 
 	// Empty in the start job. Published: the main branch contract's protected_paths
 	// alone, as written, or empty when writes_protected_paths is true; the harvest
@@ -1227,9 +1314,16 @@ type DevSpec struct {
 	// container's /scratch tmpfs.
 	ScratchMiB *int `json:"scratch_mib"`
 
-	// null in the start job. The job Prepare publishes names the main branch
-	// contract's [dev] toolchain key, and agent_spec.image holds its ref.
+	// The [images.<key>] row whose image the container runs, so that row's
+	// toolchain facts apply. In the start job: a check stage's own image key, or
+	// null for repo-toolchain. Published: that key as core set it, or the main
+	// branch contract's [dev] toolchain key, whose ref agent_spec.image or
+	// check.image holds.
 	Toolchain *Key `json:"toolchain"`
+
+	// Filled by core: every config [images.<key>] row declaring cache_env or
+	// private_env, by key; absent means none.
+	Toolchains DevSpecToolchains `json:"toolchains,omitzero"`
 
 	// Filled by core from the stage's writes_protected_paths; absent means false.
 	// True: Prepare publishes protected empty, so the run may change the contract's
@@ -1240,6 +1334,10 @@ type DevSpec struct {
 // Every config [images.<key>] row's ref by key, copied by core: Prepare resolves
 // the repo contract's toolchain key through it, as the worker reads no config.
 type DevSpecImages map[string]string
+
+// Filled by core: every config [images.<key>] row declaring cache_env or
+// private_env, by key; absent means none.
+type DevSpecToolchains map[string]ToolchainFacts
 
 type Edge struct {
 	// Exhausted corresponds to the JSON schema field "exhausted".
@@ -2015,6 +2113,19 @@ type GitIdentity struct {
 	Name string `json:"name"`
 }
 
+// The read-only git credential of dev containers.
+type GitRead struct {
+	// Config's [dev] private_module_prefixes, in order.
+	PrivateModules []string `json:"private_modules"`
+
+	// Config's [dev] git_read_token_file: the host file a dev container mounts
+	// read-only at /faro/git-read-token.
+	TokenFile AbsPath `json:"token_file"`
+
+	// Config's [dev] git_read_url, the credential helper's scope.
+	URL string `json:"url"`
+}
+
 // Lowercase hex (semantic rule).
 type GitSHA string
 
@@ -2250,6 +2361,20 @@ const HealthWorkTypesElemStatusPreview HealthWorkTypesElemStatus = "preview"
 type IdempotencyKey string
 
 type ImageRow struct {
+	// The toolchain's module cache variable, such as GOMODCACHE: a dev container on
+	// this image mounts <cache_root>/<key> read-write at the same path and gets the
+	// variable set to it; the row's key must then be one path component (no /, not .
+	// or .., checked at load), so each cache is a distinct child of cache_root. The
+	// name: ASCII letters, digits and underscore, not starting with a digit (semantic
+	// rule, a byte loop). Absent: no cache.
+	CacheEnv *string `json:"cache_env,omitzero"`
+
+	// The toolchain's private module variable, such as GOPRIVATE: with [dev]
+	// git_read_token_file and a non-empty private_module_prefixes, a dev container on
+	// this image gets it set to the prefixes comma-joined. Named as cache_env is.
+	// Absent: never set.
+	PrivateEnv *string `json:"private_env,omitzero"`
+
 	// <name>@sha256:<64 lowercase hex>: pinned by digest, checked at load.
 	Ref string `json:"ref"`
 }
@@ -2677,11 +2802,16 @@ type MaintenanceResultGC struct {
 	// BytesFreed corresponds to the JSON schema field "bytes_freed".
 	BytesFreed int `json:"bytes_freed"`
 
+	// Toolchain module caches emptied for exceeding
+	// maintenance.toolchain_cache_max_mib; their files count in bytes_freed. Absent:
+	// 0.
+	CachesTrimmed *int `json:"caches_trimmed,omitzero"`
+
 	// CLILogsRemoved corresponds to the JSON schema field "cli_logs_removed".
 	CLILogsRemoved int `json:"cli_logs_removed"`
 
-	// A raw log, workspace or temp dir GC could not remove; counted, never retried
-	// within the run.
+	// A raw log, workspace, temp dir or toolchain cache GC could not remove; counted,
+	// never retried within the run.
 	RemovalsFailed *int `json:"removals_failed,omitzero"`
 
 	// RunDirsTrimmed corresponds to the JSON schema field "run_dirs_trimmed".
@@ -3742,6 +3872,20 @@ type TimelineRow struct {
 // RFC 3339 UTC (`Z`) from the injected clock; display and deadlines only, order
 // comes from seq.
 type Timestamp string
+
+// A toolchain image's own data, copied from its config row: a new toolchain adds a
+// row, never code.
+type ToolchainFacts struct {
+
+	// <cache_root>/<key> when cache_env is set; null exactly when it is null.
+	CacheDir *AbsPath `json:"cache_dir"`
+
+	// The row's cache_env, or null.
+	CacheEnv *string `json:"cache_env"`
+
+	// The row's private_env, or null.
+	PrivateEnv *string `json:"private_env"`
+}
 
 // Pointer to the CLI's native transcript under the per-run CLI directory, never a
 // copy; offsets bound what this run appended (ADR 0029).

@@ -111,7 +111,7 @@ A run's `refs/faro/out/<run hex>` SHALL be deleted from its clone once the write
 - **THEN** GC counts a failed removal and fails, never reporting a clean sweep
 
 ### Requirement: One container per check run
-A check run SHALL use one fresh rootless container under the agent run's naming and placement check, removed by name, best effort, and swept at startup, Podman's default network, its toolchain image never pulled and Faro's own init as entrypoint, with no model socket, proxy or secret, its fresh checkout writable whole, `/tmp` and `/scratch` tmpfs, and run `argv` there by one `podman exec` given only a scratch-aware `TMPDIR` and the contract's `env`, each literally.
+A check run SHALL use one fresh rootless container under the agent run's naming and placement check, removed by name, best effort, and swept at startup, Podman's default network, its toolchain image never pulled and Faro's own init as entrypoint, with no model socket, proxy or model token, its checkout writable whole, `/tmp` and `/scratch` tmpfs and its `dev.launch`, and run `argv` by one `podman exec` given only a scratch-aware `TMPDIR` and the contract's `env`, literally.
 
 #### Scenario: Nothing to reach the model (step10: TestCheckContainerHoldsNoModelSocketOrSecret)
 - **WHEN** a check runs for a contract with an env list, its payload's own environment holding the model token and Faro's variables
@@ -178,11 +178,15 @@ The harvest SHALL scan its commit, written but not yet referenced, through a `Se
 - **THEN** an error that is no refusal and no out ref; the run ends `failed(protocol_error)` with no output
 
 ### Requirement: Run paths under resolved roots
-`faro serve` SHALL make `run_root`, `workspace_root` and `temp_root` and resolve their links once at load. Paths SHALL derive from the stage-run id `<hex>` (32 hex digits): `run_root/runs/<hex>/` (`0700`), `workspace_root/<hex>/`, unit `faro-R<hex>.service`, `TMPDIR` a new `t…` dir in `temp_root` marked `.faro-owner`; Prepare SHALL never take a dir another run's marker names, and a temp dir it cannot make SHALL end the run `spawn_error`.
+`faro serve` SHALL make `run_root`, `workspace_root`, `temp_root` and `cache_root` and resolve their links once at load. Paths SHALL derive from the stage-run id `<hex>` (32 hex digits): `run_root/runs/<hex>/` (`0700`), `workspace_root/<hex>/`, unit `faro-R<hex>.service`, `TMPDIR` a new `t…` dir in `temp_root` marked `.faro-owner`; Prepare SHALL never take a dir another run's marker names, and a temp dir it cannot make SHALL end the run `spawn_error`.
 
 #### Scenario: Linked roots (step8: TestRunUnderSymlinkedRootsUsesTheResolvedPaths; daemon: TestGCRemovesThroughSymlinkedRoots)
 - **WHEN** the three roots are links
 - **THEN** a run succeeds under their targets, GC later removes it there, and the links stay
+
+#### Scenario: A linked cache root (deploy: TestResolveRootsResolvesTheCacheRoot)
+- **WHEN** the cache root lies under a link
+- **THEN** it is made `0700` at its target and recorded as that real path, which Prepare mounts and GC sweeps
 
 #### Scenario: R-7 Prepare cut short (step8: TestPrepareClaimsWorkspaceBeforeJobPublication, TestPrepareFailsWhenItCannotMakeTheTempDir)
 - **WHEN** a crash follows the workspace and its marker but precedes `job.json`; the temp root refuses a new dir
@@ -220,7 +224,7 @@ Every agent run and its repair SHALL use one fresh rootless Podman container `fa
 
 #### Scenario: Mount allowlist (step10: TestContainerLaunchAndRepair)
 - **WHEN** a run's container starts
-- **THEN** it mounts only the checkout (per stage permission) and `<run dir>/cli` read-write with `skills` read-only; `job.json`, `result.json`, `exit.json` and `exec.json` go only over `podman exec`
+- **THEN** it mounts only the checkout (per stage permission), `<run dir>/cli` read-write with `skills` read-only and, for an `rw-main` run, its job's `dev.launch`; `job.json`, `result.json`, `exit.json` and `exec.json` go only over `podman exec`
 
 #### Scenario: Unverified isolation (step10: TestContainerRefusesUnverifiedIsolation)
 - **WHEN** Podman is rootful, runs another OCI runtime or answers unreadable facts; the image is unpinned; the stale container cannot be removed; placement is outside the lease
@@ -286,3 +290,60 @@ For each protected output its job carries, an `rw-main` run's Prepare SHALL publ
 #### Scenario: Exact paths (harvest: TestHarvestRefusesAnExactProtectedPathOnly; step10: TestRwRunRefusesAChangeToAProtectedOutput)
 - **WHEN** a protected output added a nested test file and a root one; a run edits the nested file; deletes the root one; adds a same-named file in another directory and, at the root, one named like the nested file, and edits other files
 - **THEN** the published job lists exactly both paths; `permission_violation` naming that path, with no out ref and no output; the same; the run succeeds and records every change
+
+### Requirement: A read-only git credential in dev containers
+With `[dev] git_read_token_file` set, an `rw-main` or check run's Prepare SHALL publish in `dev.launch` that file mounted read-only at `/faro/git-read-token` and container variables naming a git credential helper, scoped to `git_read_url`, that reads it there, plus the toolchain's `private_env` holding the private prefixes; the container runtime SHALL add exactly `dev.launch`, and the token SHALL reach no argv, variable, record, log or tree.
+
+#### Scenario: Today's argv (step10: TestDevContainersKeepTodaysArgvWithoutCredentialOrCache)
+- **WHEN** neither a read token nor a toolchain cache is configured and an `implement` run and its check run
+- **THEN** both creates and the check's exec are exactly the argv before dev containers took host facts, and neither job carries `git_read` or `toolchains`
+
+#### Scenario: The credential (step10: TestDevContainersCarryTheReadCredentialWhenConfigured, TestNoPrivateVariableWithoutPrefixes)
+- **WHEN** a token file and two private prefixes are configured and the toolchain row names `GOPRIVATE`; the prefixes are empty
+- **THEN** both containers are today's plus the token mount, `GIT_CONFIG_COUNT` with its pairs and `GOPRIVATE` comma-joined, set on the container before its image, the check's exec unchanged; git there serves the token for `github.com` and nothing for another host; no argv, run file, stored row, log line or harvested commit holds the token; no `GOPRIVATE`
+- **AND** X-62 residual: the agent, the check and every dependency they run can read the token and every repository it reaches (owner, 2026-12-05); the token's own scope keeps it read-only, and a push stays a host-side Faro step with the host's credentials
+
+#### Scenario: On the host (step10: TestRealprocPrivateModuleDownloadsWithTheReadCredential)
+- **WHEN** under `realproc`, the launch a real Prepare publishes with the owner's token and a module cache runs `go mod download` of a private module in the real Go toolchain image, confined as a check container; then without the credential
+- **THEN** the download succeeds into the shared cache and no output holds the token; without it, it fails
+
+### Requirement: One module cache per toolchain
+An `[images.<key>]` row naming `cache_env` SHALL give every `rw-main` and check container running that row, the one its job's `dev.toolchain` names (a check stage's own image key, set by core, else the repo toolchain), `<cache_root>/<key>`, made `0700` by Prepare, mounted read-write at the same path with `cache_env` set to it through `dev.launch`; it SHALL be shared by every run on that row and kept across restarts; a row without `cache_env` gets none.
+
+#### Scenario: Shared cache (step10: TestToolchainCacheIsSharedAcrossTasksAndRestarts)
+- **WHEN** the build row names `GOMODCACHE` and a task runs `implement` and its check; a file is added to the cache; a second task runs on a new writer, worker and Podman
+- **THEN** both containers of each task mount `<cache_root>/build` read-write and set `GOMODCACHE` to it, with no credential; the second task mounts the same directory and finds the file
+- **AND** X-63 residual: concurrent runs share the cache through the toolchain's own locking (Go's module cache is safe for concurrent use), and a run that edits an extracted module there changes what later runs on that toolchain build with until GC empties it
+
+#### Scenario: A check's own image (step10: TestACheckImageGetsItsOwnRowsFacts)
+- **WHEN** a check stage names the node row, the repo toolchain being the build row, each with its own digest; both sharing one digest
+- **THEN** the check's start job names `node` as `dev.toolchain`, and its container gets the node cache and variable alone, no `GOMODCACHE` or `GOPRIVATE`; the implement container keeps the build row's
+
+### Requirement: GC bounds the module caches
+GC SHALL empty `<cache_root>/<key>` of each row naming `cache_env` whose regular files, counted without following a link, exceed `maintenance.toolchain_cache_max_mib`, and only inside the exclusive cache-trim window; anything else under the root stays.
+
+#### Scenario: Over its bound (daemon: TestGCEmptiesAToolchainCacheOverItsBound, TestMaintenanceChangesNoModeByPath)
+- **WHEN** with no run live, a read-only go cache linking to a file and a read-only directory outside is over a 1 MiB bound, a node cache is under it and a directory no row names is over it; gc runs twice
+- **THEN** only the go cache is emptied, `caches_trimmed` 1 with its bytes freed and nothing failed; both link targets keep content and mode; the second gc trims nothing; `maintenance` changes no mode or owner through a path
+
+#### Scenario: A removal that fails (daemon: TestGCCountsOnlyWhatItRemoved)
+- **WHEN** the over-bound cache directory itself is `0555` and holds a file
+- **THEN** that file stays and the directory keeps its mode; GC fails `unavailable` counting the failure, no cache trimmed and in `bytes_freed` only the bytes gone
+
+#### Scenario: A live run (daemon: TestGCLeavesCachesWhileARunIsLive)
+- **WHEN** a cache is over its bound while a stage run is running; then that run has ended
+- **THEN** gc leaves it whole, the pass logged skipped rather than failed; gc empties it
+
+### Requirement: The cache trim runs in an exclusive window
+The cache trim SHALL open its window only when no stage run is starting, running or stopping, and while it is open the scheduler SHALL admit no waiting execute or check run; both are checked through the one admission gate the engine and GC share. A stage run already active SHALL leave the sweep skipped that pass, not failed.
+
+#### Scenario: A live run skips the trim (daemon: TestGCEmptiesAToolchainCacheOverItsBound)
+- **WHEN** a dev stage run is active and a cache is over its bound
+- **THEN** gc reports the sweep skipped, not failed, and the cache is unchanged
+
+### Requirement: The cache trim changes and counts only what it removed
+Inside the window GC SHALL change a mode only of a directory it removes, only through a descriptor opened without following a link, and never the mode of a directory whose removal it could not finish; `bytes_freed` SHALL count only files it removed and `caches_trimmed` a cache only once empty.
+
+#### Scenario: Links are not followed (daemon: TestMaintenanceChangesNoModeByPath)
+- **WHEN** an over-bound cache links to a read-only file and directory outside it
+- **THEN** both link targets keep content and mode and `bytes_freed` counts only removed files

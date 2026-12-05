@@ -814,6 +814,8 @@ func buildExecuteJob(
 			Harvest:              harvest,
 			ProtectedOutputs:     buildProtectedOutputs(s.Runs, stageDef.Agent.ProtectOutputsOf),
 			WritesProtectedPaths: writesProtectedPathsPtr(stageDef.Agent.WritesProtectedPaths),
+			GitRead:              buildDevGitRead(env.Config.Dev),
+			Toolchains:           buildDevToolchains(env.Config.Images, env.Config.Server.CacheRoot),
 		}
 	} else {
 		imgRow, ok := env.Config.Images[string(stageDef.Agent.Image)]
@@ -949,6 +951,11 @@ func buildCheckJob(
 	dev := &contract.DevSpec{
 		Images: buildDevImages(env.Config.Images), CheckArgv: []string{},
 		Protected: []contract.RelPath{}, ReadOnly: []contract.RelPath{}, Harvest: harvest,
+		GitRead:    buildDevGitRead(env.Config.Dev),
+		Toolchains: buildDevToolchains(env.Config.Images, env.Config.Server.CacheRoot),
+	}
+	if stageDef.Check.Image != graph.ReservedToolchainImageKey {
+		dev.Toolchain = &stageDef.Check.Image
 	}
 	if len(repos) == 1 {
 		if src := latestOutputAmong(s.Runs, stageDef.InputFrom); src != nil {

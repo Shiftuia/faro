@@ -24,6 +24,7 @@ func fillServerPathDefaults(cfg contract.Config) contract.Config {
 	cfg.Server.TempRoot = defaultedPath(cfg.Server.TempRoot, stateDir, "tmp")
 	cfg.Server.UnixSocket = defaultedPath(cfg.Server.UnixSocket, stateDir, "faro.sock")
 	cfg.Server.LockFile = defaultedPath(cfg.Server.LockFile, stateDir, "faro.lock")
+	cfg.Server.CacheRoot = defaultedPath(cfg.Server.CacheRoot, stateDir, "cache")
 	if cfg.Hostres != nil {
 		hostres := *cfg.Hostres
 		hostres.SessionsFile = defaultedPath(hostres.SessionsFile, stateDir, "hostres-sessions.json")

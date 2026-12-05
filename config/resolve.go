@@ -8,11 +8,11 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// ResolveRoots makes run_root, workspace_root and temp_root (0700) and returns
-// cfg with each resolved through its links, once, so that every later reader
-// of the config, worker and GC alike, sees the same real paths (faro serve
-// applies this at load; a loader validating example configs never would,
-// since their roots do not exist on the machine).
+// ResolveRoots makes run_root, workspace_root, temp_root and cache_root
+// (0700) and returns cfg with each resolved through its links, once, so that
+// every later reader of the config, worker and GC alike, sees the same real
+// paths (faro serve applies this at load; a loader validating example
+// configs never would, since their roots do not exist on the machine).
 func ResolveRoots(cfg contract.Config) (contract.Config, error) {
 	roots := []struct {
 		field string
@@ -21,6 +21,7 @@ func ResolveRoots(cfg contract.Config) (contract.Config, error) {
 		{"server.run_root", &cfg.Server.RunRoot},
 		{"server.workspace_root", &cfg.Server.WorkspaceRoot},
 		{"server.temp_root", &cfg.Server.TempRoot},
+		{"server.cache_root", &cfg.Server.CacheRoot},
 	}
 	for _, root := range roots {
 		resolved, err := resolveRoot(string(*root.path))

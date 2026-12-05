@@ -93,6 +93,42 @@
         "lock_file": {
           "$ref": "common.v1.json#/$defs/abs_path",
           "description": "Exclusive lock; a second writer fails to start. Absent: <state_dir>/faro.lock."
+        },
+        "cache_root": {
+          "$ref": "common.v1.json#/$defs/abs_path",
+          "description": "<image key>/ per [images.<key>] row declaring cache_env: that toolchain's module cache (0700), shared by every run on it and kept across restarts; GC trims it past maintenance.toolchain_cache_max_mib. Absolute and clean like every server path; serve makes it (0700) and resolves it through its links at start, with the run roots, so Prepare and GC name the same directory. Absent: <state_dir>/cache."
+        }
+      }
+    },
+    "dev": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "description": "Host facts for the containers of rw-main and check runs (dev containers). Core copies them into each such start job.",
+      "properties": {
+        "git_read_token_file": {
+          "$ref": "common.v1.json#/$defs/abs_path",
+          "description": "A regular file (no group or other permission bits, not empty) holding a token whose own scope is read-only, such as a GitHub fine-grained token with Contents: read-only. Absolute and clean, checked before the file is opened. Load reads it once to check it and keeps nothing of its content. Set: every dev container mounts it read-only and git there uses it for git_read_url alone through a credential helper that reads the mounted file. Absent: no credential, every dev container as without this table."
+        },
+        "git_read_url": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 512,
+          "default": "https://github.com",
+          "description": "The URL prefix git's credential helper is scoped to (credential.<url>.helper): https://, a host, an optional path, no user, query or fragment (semantic rule, net/url)."
+        },
+        "private_module_prefixes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "A module path prefix, such as github.com/owner; no comma or ASCII whitespace (semantic rule, a byte loop)."
+          },
+          "maxItems": 15,
+          "uniqueItems": true,
+          "default": [],
+          "description": "At most 15, so the comma-joined value fits a launch variable's 4096 characters. With git_read_token_file: the module paths a toolchain must fetch directly, bypassing its proxy and checksum database, given comma-joined to the env var its [images.<key>] row names as private_env."
         }
       }
     },
@@ -746,6 +782,13 @@
           "maximum": 9223372036854775807,
           "default": 30,
           "description": "Raw stdout/stderr; manifests are never deleted."
+        },
+        "toolchain_cache_max_mib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16777216,
+          "default": 20480,
+          "description": "GC empties a toolchain's module cache under server.cache_root whose regular files together exceed this many MiB, only while no stage run is starting, running or stopping; the next run fills it again."
         }
       },
       "description": "Faro schedules no maintenance: an operator-owned timer outside it runs GC and backups. Nothing reads `gc_every_s` or `backup_every_s`."
@@ -868,6 +911,18 @@
           "minLength": 1,
           "maxLength": 512,
           "description": "<name>@sha256:<64 lowercase hex>: pinned by digest, checked at load."
+        },
+        "cache_env": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The toolchain's module cache variable, such as GOMODCACHE: a dev container on this image mounts <cache_root>/<key> read-write at the same path and gets the variable set to it; the row's key must then be one path component (no /, not . or .., checked at load), so each cache is a distinct child of cache_root. The name: ASCII letters, digits and underscore, not starting with a digit (semantic rule, a byte loop). Absent: no cache."
+        },
+        "private_env": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The toolchain's private module variable, such as GOPRIVATE: with [dev] git_read_token_file and a non-empty private_module_prefixes, a dev container on this image gets it set to the prefixes comma-joined. Named as cache_env is. Absent: never set."
         }
       }
     },

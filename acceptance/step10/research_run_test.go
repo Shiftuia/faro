@@ -78,6 +78,7 @@ func configureRunRoots(cfg *contract.Config, f runFixture) {
 	cfg.Server.RunRoot = contract.AbsPath(filepath.Join(root, "runs"))
 	cfg.Server.WorkspaceRoot = contract.AbsPath(filepath.Join(root, "workspaces"))
 	cfg.Server.TempRoot = f.job.Paths.TempRoot
+	cfg.Server.CacheRoot = contract.AbsPath(filepath.Join(root, "cache"))
 	cfg.Routing.Accounts[0].TokenFile = f.job.Spec.Agent.TokenFile
 	cfg.Broker, cfg.Hostres = contract.ConfigBrokerNone, nil
 	// The launched image is the configured row the stage names, so the container checks see the fixture's.

@@ -76,6 +76,32 @@ func (e *Engine) RequestMaintenance(
 	return doc, reused, nil
 }
 
+// BeginCacheTrim takes the writer's turn and reports whether no stage run is active, checked
+// atomically with every stage-run admission (run-isolation: "GC bounds the module caches"): once
+// true, the scheduler admits no waiting execute or check run until EndCacheTrim.
+func (e *Engine) BeginCacheTrim(ctx context.Context) (bool, error) {
+	exclusive := false
+	err := e.writeTx(ctx, func(db store.DBTX) error {
+		active, err := store.New(db).ActiveStageRunCount(ctx)
+		if err != nil {
+			return fmt.Errorf("engine: active stage runs: %w", err)
+		}
+		if active == 0 {
+			e.cacheTrim.Store(true)
+			exclusive = true
+		}
+		return nil
+	})
+	return exclusive, err
+}
+
+// EndCacheTrim ends the window BeginCacheTrim opened and wakes the scheduler, so a run it deferred
+// is reconsidered at once rather than at the next unrelated commit.
+func (e *Engine) EndCacheTrim() {
+	e.cacheTrim.Store(false)
+	signal(e.wake)
+}
+
 // MaintenanceCommandRead reads one run_maintenance command for GET
 // /v1/maintenance/{id}: its envelope and the command.finished payload that
 // closed it, if any. It reports false for an id that names no run_maintenance

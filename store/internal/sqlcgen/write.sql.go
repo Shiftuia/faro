@@ -10,6 +10,20 @@ import (
 	"database/sql"
 )
 
+const activeStageRunCount = `-- name: ActiveStageRunCount :one
+SELECT count(*) FROM stage_runs
+WHERE state IN ('starting', 'running', 'stopping')
+`
+
+// Stage runs a toolchain cache must not be trimmed under: starting, running or stopping
+// (active_stage_run_state minus waiting, which touches no container yet).
+func (q *Queries) ActiveStageRunCount(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, activeStageRunCount)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const brokerRun = `-- name: BrokerRun :one
 SELECT s.id, s.task_id, t.seq AS task_seq, s.state, s.started_at, s.broker_ref, s.broker_pending, s.broker_status, s.broker_reason,
        s.broker_version, s.broker_settled, s.broker_waited_ms, s.broker_usage,
@@ -1189,9 +1203,11 @@ func (q *Queries) UpdateTask(ctx context.Context, arg UpdateTaskParams) (int64, 
 }
 
 const workTypeBySHA = `-- name: WorkTypeBySHA :one
+
 SELECT declaration_json FROM work_types WHERE sha256 = ?1
 `
 
+// enum: common.v1.json#/$defs/active_stage_run_state
 func (q *Queries) WorkTypeBySHA(ctx context.Context, sha256 string) (string, error) {
 	row := q.db.QueryRowContext(ctx, workTypeBySHA, sha256)
 	var declaration_json string

@@ -323,7 +323,7 @@
               "type": "null"
             }
           ],
-          "description": "null in the start job. The job Prepare publishes names the main branch contract's [dev] toolchain key, and agent_spec.image holds its ref."
+          "description": "The [images.<key>] row whose image the container runs, so that row's toolchain facts apply. In the start job: a check stage's own image key, or null for repo-toolchain. Published: that key as core set it, or the main branch contract's [dev] toolchain key, whose ref agent_spec.image or check.image holds."
         },
         "protected": {
           "type": "array",
@@ -397,9 +397,176 @@
           },
           "maxItems": 65536,
           "description": "Absent in the start job. Published: every path git diff --no-renames --name-only base commit names in Faro's clone for each protected output, sorted and unique; the harvest refuses a change to any of them, comparing whole paths."
+        },
+        "git_read": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/git_read"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Filled by core from config [dev] when git_read_token_file is set; absent or null: no credential. Never the token itself."
+        },
+        "toolchains": {
+          "type": "object",
+          "propertyNames": {
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/toolchain_facts"
+          },
+          "description": "Filled by core: every config [images.<key>] row declaring cache_env or private_env, by key; absent means none."
+        },
+        "launch": {
+          "$ref": "#/$defs/dev_launch",
+          "description": "Absent in the start job. Published by Prepare from git_read and the resolved toolchain's facts: what the container runtime adds to the agent's or the check's container, and nothing else; both lists empty when neither is configured."
         }
       },
-      "description": "Core fills images, harvest and protected_outputs; Prepare reads the rest from the repo contract at the main branch's pin and the protected outputs' diffs, adds the checkout commit as base, and publishes it in job.json."
+      "description": "Core fills images, harvest, protected_outputs, git_read and toolchains; Prepare reads the rest from the repo contract at the main branch's pin and the protected outputs' diffs, adds the checkout commit as base and the launch additions, and publishes it in job.json."
+    },
+    "git_read": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "token_file",
+        "url",
+        "private_modules"
+      ],
+      "properties": {
+        "token_file": {
+          "$ref": "common.v1.json#/$defs/abs_path",
+          "description": "Config's [dev] git_read_token_file: the host file a dev container mounts read-only at /faro/git-read-token."
+        },
+        "url": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 512,
+          "description": "Config's [dev] git_read_url, the credential helper's scope."
+        },
+        "private_modules": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "maxItems": 15,
+          "description": "Config's [dev] private_module_prefixes, in order."
+        }
+      },
+      "description": "The read-only git credential of dev containers."
+    },
+    "toolchain_facts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cache_env",
+        "cache_dir",
+        "private_env"
+      ],
+      "properties": {
+        "cache_env": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The row's cache_env, or null."
+        },
+        "cache_dir": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/abs_path"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "<cache_root>/<key> when cache_env is set; null exactly when it is null."
+        },
+        "private_env": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The row's private_env, or null."
+        }
+      },
+      "description": "A toolchain image's own data, copied from its config row: a new toolchain adds a row, never code."
+    },
+    "dev_launch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mounts",
+        "env"
+      ],
+      "properties": {
+        "mounts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "source",
+              "target",
+              "read_only"
+            ],
+            "properties": {
+              "source": {
+                "$ref": "common.v1.json#/$defs/abs_path"
+              },
+              "target": {
+                "$ref": "common.v1.json#/$defs/abs_path"
+              },
+              "read_only": {
+                "type": "boolean"
+              }
+            }
+          },
+          "maxItems": 8,
+          "description": "In order: the token file read-only at /faro/git-read-token when git_read is set; the toolchain's cache_dir read-write at the same path when it declares one (Prepare creates it, 0700)."
+        },
+        "env": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "value": {
+                "type": "string",
+                "maxLength": 4096
+              }
+            }
+          },
+          "maxItems": 16,
+          "description": "Set on the container itself, so every exec in it inherits them. With git_read: GIT_CONFIG_COUNT and its GIT_CONFIG_KEY_<n>/GIT_CONFIG_VALUE_<n> pairs naming credential.<url>.helper, a helper command that reads the mounted file; and the toolchain's private_env set to private_modules comma-joined when both are non-empty. With a cache: cache_env=cache_dir. Never a token value."
+        }
+      },
+      "description": "Container additions for a dev run, built by Prepare so the container runtime applies them without knowing what they are for."
     },
     "protected_output": {
       "type": "object",

@@ -6,16 +6,44 @@ package maintenance
 import (
 	"context"
 	"database/sql"
+	"path/filepath"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/dispatch"
 	"github.com/Shiftuia/faro/gitx"
+	"github.com/Shiftuia/faro/store"
 )
 
 // canonicalUTCLayout is the 30-char canonical timestamp form every bound
 // column stores.
 const canonicalUTCLayout = "2006-01-02T15:04:05.000000000Z"
+
+// AdmissionGate is the scheduler's exclusive module-cache-trim window (run-isolation: "GC bounds
+// the module caches"): BeginCacheTrim reports whether no stage run is active, checked atomically
+// with every stage-run admission, and holds that exclusion until EndCacheTrim. *engine.Engine
+// satisfies it; cmd/faro wires the engine's own gate into Maintenance so GC's check and the
+// scheduler's admission share one atomic window. WithAdmissionGate falls back to a plain,
+// non-atomic database check for a caller that never wires one (tests, and any run without an
+// engine in scope).
+type AdmissionGate interface {
+	BeginCacheTrim(ctx context.Context) (bool, error)
+	EndCacheTrim()
+}
+
+// dbAdmissionGate is the AdmissionGate every Maintenance starts with: GC's own count of active
+// stage runs, with no atomicity against a concurrent admission.
+type dbAdmissionGate struct{ db *sql.DB }
+
+func (g dbAdmissionGate) BeginCacheTrim(ctx context.Context) (bool, error) {
+	active, err := store.New(g.db).ActiveStageRunCount(ctx)
+	if err != nil {
+		return false, unavailable("active_stage_runs")
+	}
+	return active == 0, nil
+}
+
+func (dbAdmissionGate) EndCacheTrim() {}
 
 // Maintenance runs one run_maintenance command directly against the writer's
 // own database: VACUUM INTO and the GC queries both need that connection, not
@@ -39,6 +67,14 @@ type Maintenance struct {
 	// checkouts and pin removals of the same clone: cmd/faro composes the same registry into
 	// both.
 	locks *gitx.CloneLocks
+	// gate is the toolchain-cache sweep's exclusive window; WithAdmissionGate replaces the
+	// default database-only check.
+	gate AdmissionGate
+	// toolchainCacheMaxMiB bounds each declared toolchain cache; GC empties one over it.
+	toolchainCacheMaxMiB int
+	// cacheDirs is <cache_root>/<key> of every config [images.<key>] row declaring cache_env, by
+	// key: the only directories GC's cache sweep ever looks at.
+	cacheDirs map[string]string
 }
 
 // New builds Maintenance over db and the maintenance, repo and server paths of cfg. locks is the
@@ -57,7 +93,30 @@ func New(db *sql.DB, cfg contract.Config, now func() time.Time, locks *gitx.Clon
 		tempRoot: string(cfg.Server.TempRoot), repoClones: clones,
 		pruneGuard: longestWallBudget(cfg.Limits.WallBudgetS) + 24*time.Hour, now: now,
 		gitTimeout: time.Duration(cfg.Timeouts.GitS) * time.Second, locks: locks,
+		gate:                 dbAdmissionGate{db: db},
+		toolchainCacheMaxMiB: cfg.Maintenance.ToolchainCacheMaxMiB, cacheDirs: toolchainCacheDirs(cfg.Images, cfg.Server.CacheRoot),
 	}
+}
+
+// WithAdmissionGate replaces Maintenance's default database-only check with gate, so the
+// toolchain-cache sweep's active-run check and the scheduler's own admission share one atomic
+// window (run-isolation: "GC bounds the module caches"); it returns m for chaining at
+// construction.
+func (m *Maintenance) WithAdmissionGate(gate AdmissionGate) *Maintenance {
+	m.gate = gate
+	return m
+}
+
+// toolchainCacheDirs is <cache_root>/<key> of every config [images.<key>] row declaring
+// cache_env, by key (run-isolation: "One module cache per toolchain").
+func toolchainCacheDirs(images contract.ConfigImages, cacheRoot contract.AbsPath) map[string]string {
+	dirs := make(map[string]string, len(images))
+	for key, row := range images {
+		if row.CacheEnv != nil {
+			dirs[key] = filepath.Join(string(cacheRoot), key)
+		}
+	}
+	return dirs
 }
 
 // longestWallBudget is the longest wall budget any tier config allows.

@@ -122,7 +122,7 @@ Backup and GC SHALL run only from `faro maintenance backup|gc` on an operator's 
 - **AND** residual: a trigger has no event
 
 ### Requirement: Host facts in config, defaults in Faro
-Config SHALL require only host facts: the state dir, the broker's endpoint and token, repos, agent skills, the work types dir, capacity, images, roles, accounts, clients and gate actors, with the optional git, harvest, owner and notify settings. Every other field SHALL take the default `config.v1` documents, an omitted server path, sessions file or backup dir lying under `server.state_dir`; an explicit value SHALL win, and `config.applied` SHALL record it as loaded, zero included.
+Config SHALL require only host facts: the state dir, the broker's endpoint and token, repos, agent skills, the work types dir, capacity, images, roles, accounts, clients and gate actors, with the optional git, harvest, owner, notify and dev settings. Every other field SHALL take the default `config.v1` documents, an omitted server path, sessions file or backup dir lying under `server.state_dir`; an explicit value SHALL win, and `config.applied` SHALL record it as loaded, zero included.
 
 #### Scenario: Host facts only (deploy: TestMinimalConfigLoadsTheDocumentedDefaults, TestExplicitValuesOverrideDefaults, TestServeRunsOnAMinimalConfig)
 - **WHEN** a config holding only host facts loads; it also sets a few tunables, one inside a table it otherwise omits; serve starts on it
@@ -138,3 +138,18 @@ Config SHALL require only host facts: the state dir, the broker's endpoint and t
 #### Scenario: Validate as serve would (deploy: TestValidateAcceptsAConfigServeWouldStart, TestValidateRefusesWhatServeRefuses)
 - **WHEN** a config serve would start is validated while another process holds the lock; then malformed TOML, a mistyped or relative server path, a missing capacity row, an absent image, a live path that is no checkout and a role missing at the pin
 - **THEN** `ok` and exit 0; each refusal exits 1 with serve's own message and an empty state dir, and serve then refuses logging that message
+
+### Requirement: Dev container facts checked at load
+A set `[dev] git_read_token_file` SHALL be an absolute clean path to a non-empty regular file with no group or other permission, its content never kept or shown; `git_read_url` plain `https://` with no user, query or fragment; a private prefix free of commas and whitespace; `cache_env` and `private_env` variable names, a row naming `cache_env` keyed by one path component; `server.cache_root` absolute and clean. Anything else SHALL fail load, refused naming the key and never echoing the URL.
+
+#### Scenario: An unusable token file (deploy: TestValidateRefusesAnUnusableGitReadTokenFile)
+- **WHEN** the configured token file is missing, a directory, readable by the group or empty
+- **THEN** `config.Load` fails with `config.ErrGitReadTokenFile`; validate exits 1 naming `dev.git_read_token_file` with an empty state dir; serve refuses with that message; no message holds the file's content
+
+#### Scenario: A private token file (deploy: TestValidateAcceptsAPrivateGitReadTokenFile, TestDevContainerFactsLoadAsWritten)
+- **WHEN** a `0600` token file is configured alone; then with a path scope, two prefixes, the go row's `GOMODCACHE` and `GOPRIVATE`, a cache root and a cache bound
+- **THEN** validate prints `ok`, the scope defaults to `https://github.com` with no prefix, and the loaded config never holds the token; every value reads back as written
+
+#### Scenario: Malformed facts (deploy: TestValidateRefusesMalformedDevContainerFacts, TestAnImageRowWithoutACacheKeepsItsKey)
+- **WHEN** the scope is `http://`, names a user or carries a password; a prefix holds a comma; a cache variable starts with a digit; a private variable holds a dash; a cache row is keyed `go/1.27`, `..` or `.`; the cache root or the token file is relative or unclean, the relative token file existing where faro runs
+- **THEN** validate exits 1 naming the key; neither validate nor serve shows the password; a `go/1.27` row with no `cache_env` still loads

@@ -64,6 +64,10 @@ type Snapshot struct {
 	Runs      map[contract.UUID]Run // active stage runs keyed by run ID
 	Switches  []ops.Switch
 	OpenGates []GateDeadline
+	// CacheTrimActive is GC's exclusive module-cache-trim window (run-isolation: "GC bounds the
+	// module caches"): no waiting execute or check run is admitted while it holds, so none can
+	// start writing into a cache GC is measuring or removing.
+	CacheTrimActive bool
 }
 
 // Decision is the next event proposed by Evaluate (stamped with ID and Seq by the writer).
@@ -518,6 +522,9 @@ func buildWorkItems(
 	for i := range runs {
 		ir := &runs[i]
 		if ir.run.State != contract.ActiveStageRunStateWaiting {
+			continue
+		}
+		if s.CacheTrimActive && (ir.run.Kind == contract.StageKindExecute || ir.run.Kind == contract.StageKindCheck) {
 			continue
 		}
 		item, err := buildWaitingRunItem(s.Config, now, ir, accountsByID, effectiveSlots, agentHolders, accountHolders, repoHolders, runOrder)

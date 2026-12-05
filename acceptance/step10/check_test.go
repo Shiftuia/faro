@@ -7,6 +7,7 @@ package step10_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -27,14 +28,18 @@ import (
 )
 
 // checkDeclaration is the shipped dev.repo-lite reduced to implement and check, active: implement's done enters the
-// check, passed ends checked and failed opens a failure gate.
-func checkDeclaration(t *testing.T) []byte {
+// check, passed ends checked and failed opens a failure gate. A non-empty image replaces the check stage's
+// repo-toolchain with that [images.<key>] row.
+func checkDeclaration(t *testing.T, image contract.Key) []byte {
 	t.Helper()
 	var d map[string]any
 	must(t, json.Unmarshal(shipped.WorkType(t, "dev.repo-lite"), &d))
 	d["name"], d["status"] = devProbe, "active"
 	delete(d, "gaps")
 	d["stages"] = d["stages"].([]any)[:2]
+	if image != "" {
+		d["stages"].([]any)[1].(map[string]any)["check"].(map[string]any)["image"] = string(image)
+	}
 	to := func(stage, gate, end any) map[string]any {
 		return map[string]any{"stage": stage, "gate": gate, "end": end}
 	}
@@ -81,11 +86,17 @@ type checkFlow struct {
 	beforeCheck func(t *testing.T, fake fakePodman, job contract.Job)
 	// execMayFail keeps a check payload's own error instead of failing the test.
 	execMayFail bool
+	// config, when set, edits the config after the fixture's own settings, before the writer starts.
+	config func(cfg *contract.Config)
+	// checkImage, when set, is the check stage's own image key instead of repo-toolchain.
+	checkImage contract.Key
 }
 
 type checkOutcome struct {
 	detail           contract.TaskDetail
 	implement, check *contract.Job
+	// db is the writer's database, open until the test ends.
+	db *sql.DB
 }
 
 func runCheckFlow(t *testing.T, f runFixture, flow checkFlow) checkOutcome {
@@ -97,12 +108,15 @@ func runCheckFlow(t *testing.T, f runFixture, flow checkFlow) checkOutcome {
 	configureRunRoots(&cfg, f)
 	withDev(t, &cfg, flow.repo, 4096)
 	cfg.Capacity["check"] = contract.CapacityRow{CPUTokens: 1, MemMiB: 4096}
+	if flow.config != nil {
+		flow.config(&cfg)
+	}
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
 	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)
-	reply := submitDeclared(t, writer, checkDeclaration(t), flow.repo.ID, nil)
+	reply := submitDeclared(t, writer, checkDeclaration(t, flow.checkImage), flow.repo.ID, nil)
 
-	var out checkOutcome
+	out := checkOutcome{db: db}
 	units := &quietUnit{}
 	deps := worker.Dependencies{
 		State: writer, Systemd: units, Launcher: local.(broker.Launcher), Process: forbiddenHostProcess{},

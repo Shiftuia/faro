@@ -12,7 +12,8 @@
       "temp_root": "/var/tmp/faro",
       "unix_socket": "/run/user/1000/faro/faro.sock",
       "http_listen": null,
-      "lock_file": "/home/shiftuia/.local/state/faro/faro.lock"
+      "lock_file": "/home/shiftuia/.local/state/faro/faro.lock",
+      "cache_root": "/home/shiftuia/.local/state/faro/cache"
     },
     "hostres": {
       "endpoint": "unix:///run/user/1000/hostres/hostres.sock",
@@ -69,6 +70,7 @@
     ],
     "notify": {"target": "faro-gates", "discord": {"webhook_url_file": "/home/shiftuia/.config/faro/discord-webhook"}, "per_kind_min_interval_s": 600},
     "gates": {"allowed_actors": {"decision": ["maintainer", "reviewer"], "failure": ["maintainer", "reviewer"]}, "deadline_s": {"decision": 86400}},
+    "dev": {"git_read_url": "https://github.com", "private_module_prefixes": []},
     "maintenance": {
       "gc_every_s": 3600,
       "backup_every_s": 86400,
@@ -76,7 +78,8 @@
       "backup_keep": 14,
       "run_dir_retention_days": 30,
       "workspace_retention_days": 3,
-      "cli_log_retention_days": 30
+      "cli_log_retention_days": 30,
+      "toolchain_cache_max_mib": 20480
     },
     "observability": {"log_level": "info", "engine_lag_alert_ms": 5000, "outbox_stuck_alert_s": 600, "disk_min_free_mib": 10240}
   }

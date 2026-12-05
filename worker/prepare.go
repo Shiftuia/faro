@@ -193,6 +193,9 @@ func (h *handling) prepareRwMainAgent(ctx context.Context, job contract.Job, rep
 		return nil, err
 	}
 	job.Spec.Agent.Image = image
+	if err := prepare.PublishLaunch(job.Dev); err != nil {
+		return nil, err
+	}
 	exact, err := h.w.protectedExactPaths(ctx, repo, job.Dev.ProtectedOutputs)
 	if err != nil {
 		return nil, err
@@ -233,6 +236,9 @@ func (h *handling) prepareRwMainCheck(ctx context.Context, job contract.Job, rep
 	job.Spec.Check.Env = spec.Env
 	job.Spec.Check.TimeoutS = spec.TimeoutS
 	job.Spec.Check.OutputBytes = spec.OutputBytes
+	if err := prepare.PublishLaunch(job.Dev); err != nil {
+		return nil, err
+	}
 	pins := prepare.Pins{repo.RepoID: checkoutCommit}
 	if err := h.w.deps.Checkout(ctx, job, maps.Clone(pins)); err != nil {
 		return pins, fmt.Errorf("worker: checkout: %w", err)

@@ -1,10 +1,12 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,6 +16,12 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worktype"
 )
+
+// ErrGitReadTokenFile marks dev.git_read_token_file failing its checks at load: missing, not a
+// regular file, empty, or readable by the group or others (store-and-startup: "Dev container
+// facts checked at load"). Matched by errors.Is; no message built around it ever holds the
+// file's content.
+var ErrGitReadTokenFile = errors.New("config: dev.git_read_token_file is unusable")
 
 func validAbsPath(p contract.AbsPath) bool {
 	s := string(p)
@@ -76,7 +84,120 @@ func validateSemantics(cfg contract.Config) error {
 	if err := validateNotify(cfg.Notify); err != nil {
 		return err
 	}
+	if err := validateDevFacts(cfg); err != nil {
+		return err
+	}
 	return validateWallBudgets(cfg.Limits.WallBudgetS)
+}
+
+// validateDevFacts checks [dev]'s host facts and every [images.<key>] row's cache_env and
+// private_env (store-and-startup: "Dev container facts checked at load"): a configured token
+// file is a non-empty regular file with no group or other permission bit; git_read_url is plain
+// https with no user, query or fragment; a private prefix holds no comma or whitespace; cache_env
+// and private_env are environment variable names.
+func validateDevFacts(cfg contract.Config) error {
+	if !validAbsPath(cfg.Server.CacheRoot) {
+		return fmt.Errorf("config: invalid absolute path for server.cache_root: %q", cfg.Server.CacheRoot)
+	}
+	if cfg.Dev.GitReadTokenFile != nil {
+		path := *cfg.Dev.GitReadTokenFile
+		if !validAbsPath(path) {
+			return fmt.Errorf("config: invalid absolute path for dev.git_read_token_file: %q", path)
+		}
+		if err := checkGitReadTokenFile(path); err != nil {
+			return err
+		}
+	}
+	if !validGitReadURL(cfg.Dev.GitReadURL) {
+		return fmt.Errorf("config: dev.git_read_url must be plain https with no user, query or fragment")
+	}
+	for _, p := range cfg.Dev.PrivateModulePrefixes {
+		if hasCommaOrWhitespace(p) {
+			return fmt.Errorf("config: dev.private_module_prefixes entry %q holds a comma or whitespace", p)
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(cfg.Images)) {
+		row := cfg.Images[key]
+		if row.CacheEnv != nil {
+			if !validEnvVarName(*row.CacheEnv) {
+				return fmt.Errorf("config: images.%s.cache_env %q is not a valid environment variable name", key, *row.CacheEnv)
+			}
+			if !validCacheKey(key) {
+				return fmt.Errorf("config: images.%s.cache_env names a cache but the key is not one path component", key)
+			}
+		}
+		if row.PrivateEnv != nil && !validEnvVarName(*row.PrivateEnv) {
+			return fmt.Errorf("config: images.%s.private_env %q is not a valid environment variable name", key, *row.PrivateEnv)
+		}
+	}
+	return nil
+}
+
+// validCacheKey requires an [images.<key>] row naming cache_env to hold one path component: no
+// path separator and neither "." nor "..", so its cache lies as <cache_root>/<key>, never beside,
+// above or inside another row's (ADR: "One directory per cache key").
+func validCacheKey(key string) bool {
+	return key != "." && key != ".." && !strings.ContainsRune(key, '/')
+}
+
+// checkGitReadTokenFile requires path to be a regular file, not empty, with no group or other
+// permission bit; it reads the file once to confirm it opens and keeps nothing of its content.
+func checkGitReadTokenFile(path contract.AbsPath) error {
+	info, err := os.Lstat(string(path))
+	if err != nil {
+		return fmt.Errorf("config: dev.git_read_token_file %q: %w", path, ErrGitReadTokenFile)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("config: dev.git_read_token_file %q is not a regular file: %w", path, ErrGitReadTokenFile)
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("config: dev.git_read_token_file %q is readable beyond its owner: %w", path, ErrGitReadTokenFile)
+	}
+	if info.Size() == 0 {
+		return fmt.Errorf("config: dev.git_read_token_file %q is empty: %w", path, ErrGitReadTokenFile)
+	}
+	if _, err := os.ReadFile(string(path)); err != nil {
+		return fmt.Errorf("config: dev.git_read_token_file %q: %w", path, ErrGitReadTokenFile)
+	}
+	return nil
+}
+
+// validGitReadURL enforces config.v1's dev.git_read_url: plain https with a host, no user, query
+// or fragment (net/url, no regex).
+func validGitReadURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == ""
+}
+
+// hasCommaOrWhitespace reports a comma or ASCII whitespace byte in s, which a comma-joined
+// GOPRIVATE-style value could not carry (a byte loop, INV-2).
+func hasCommaOrWhitespace(s string) bool {
+	for i := range len(s) {
+		switch s[i] {
+		case ',', ' ', '\t', '\n', '\r', '\v', '\f':
+			return true
+		}
+	}
+	return false
+}
+
+// validEnvVarName enforces config.v1's cache_env and private_env: ASCII letters, digits and
+// underscore, not starting with a digit (a byte loop, INV-2, as worker/prepare's own env name
+// rule does for a repo contract's [dev.check] env).
+func validEnvVarName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		switch {
+		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c == '_':
+		case c >= '0' && c <= '9' && i > 0:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // secondsOverflowsDuration reports a count of seconds that converting to a

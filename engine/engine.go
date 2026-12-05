@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Shiftuia/faro/broker"
@@ -51,6 +52,11 @@ type Engine struct {
 	quietMu          sync.Mutex
 	unresolvedSince  map[string]time.Time
 	warnedUnresolved map[string]bool
+	// cacheTrim marks BeginCacheTrim's exclusive window (run-isolation: "GC bounds the module
+	// caches"): EndCacheTrim clears it without taking turn, racing the snapshot read a drain
+	// holding turn makes, so it is its own atomic rather than a plain field turn alone would
+	// guard.
+	cacheTrim atomic.Bool
 }
 
 // New binds an engine to a migrated database, the applied configuration and its

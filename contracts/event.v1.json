@@ -2041,7 +2041,13 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9223372036854775807,
-                  "description": "A raw log, workspace or temp dir GC could not remove; counted, never retried within the run."
+                  "description": "A raw log, workspace, temp dir or toolchain cache GC could not remove; counted, never retried within the run."
+                },
+                "caches_trimmed": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9223372036854775807,
+                  "description": "Toolchain module caches emptied for exceeding maintenance.toolchain_cache_max_mib; their files count in bytes_freed. Absent: 0."
                 }
               }
             },

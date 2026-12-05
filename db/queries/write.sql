@@ -49,6 +49,12 @@ ORDER BY stage_runs.created_seq;
 -- run dir's raw logs may be removed.
 SELECT n FROM invocations WHERE stage_run_id = sqlc.arg(stage_run_id) ORDER BY n;
 
+-- name: ActiveStageRunCount :one
+-- Stage runs a toolchain cache must not be trimmed under: starting, running or stopping
+-- (active_stage_run_state minus waiting, which touches no container yet).
+SELECT count(*) FROM stage_runs
+WHERE state IN ('starting', 'running', 'stopping'); -- enum: common.v1.json#/$defs/active_stage_run_state
+
 -- name: WorkTypeBySHA :one
 SELECT declaration_json FROM work_types WHERE sha256 = sqlc.arg(sha256);
 

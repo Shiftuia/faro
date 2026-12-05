@@ -8,6 +8,42 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
+// buildDevGitRead copies config's [dev] git_read_token_file, git_read_url and
+// private_module_prefixes into the start job's git_read, filled only when a credential is
+// configured (run-isolation: "A read-only git credential in dev containers").
+func buildDevGitRead(dev contract.ConfigDev) *contract.GitRead {
+	if dev.GitReadTokenFile == nil {
+		return nil
+	}
+	return &contract.GitRead{
+		TokenFile:      *dev.GitReadTokenFile,
+		URL:            dev.GitReadURL,
+		PrivateModules: append([]string{}, dev.PrivateModulePrefixes...),
+	}
+}
+
+// buildDevToolchains copies every configured [images.<key>] row declaring cache_env or
+// private_env, by key, with its cache directory under cacheRoot when it declares a cache
+// (run-isolation: "One module cache per toolchain").
+func buildDevToolchains(images contract.ConfigImages, cacheRoot contract.AbsPath) contract.DevSpecToolchains {
+	var out contract.DevSpecToolchains
+	for key, row := range images {
+		if row.CacheEnv == nil && row.PrivateEnv == nil {
+			continue
+		}
+		if out == nil {
+			out = contract.DevSpecToolchains{}
+		}
+		facts := contract.ToolchainFacts{CacheEnv: row.CacheEnv, PrivateEnv: row.PrivateEnv}
+		if row.CacheEnv != nil {
+			dir := joinAbsPath(cacheRoot, key)
+			facts.CacheDir = &dir
+		}
+		out[key] = facts
+	}
+	return out
+}
+
 // countSucceededOnOutcome is the task's succeeded runs of stage whose routing_key is on, the
 // bounded-edge count a run just ending adds itself to (work-types-and-roles: "Traversals
 // counted").

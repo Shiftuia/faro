@@ -575,7 +575,7 @@ func stageSchema(name string, orig map[string]any) map[string]any {
 		// omits it) rather than a pointer, matching every other defaulted property.
 		props := doc["properties"].(map[string]any)
 		addRequired(props["server"].(map[string]any), "data_dir", "run_root", "workspace_root", "temp_root",
-			"unix_socket", "lock_file")
+			"unix_socket", "lock_file", "cache_root")
 		addRequired(props["hostres"].(map[string]any), "sessions_file")
 		addRequired(props["maintenance"].(map[string]any), "backup_dir")
 		// A scalar property (bool, number or string) that carries a literal JSON Schema default

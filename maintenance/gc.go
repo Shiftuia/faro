@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
@@ -87,6 +88,16 @@ func (m *Maintenance) gc(ctx context.Context) (*contract.MaintenanceResultGC, er
 				result.TempDirsRemoved++
 			}
 		}
+	}
+	trimmed, cacheBytesFreed, cacheFailed, err := m.gcToolchainCaches(ctx)
+	if err != nil {
+		result.RemovalsFailed = &failed
+		return &result, err
+	}
+	result.BytesFreed += cacheBytesFreed
+	failed += cacheFailed
+	if trimmed > 0 {
+		result.CachesTrimmed = &trimmed
 	}
 	outRefsFailed, err := m.gcOutRefs(ctx, wsCutoff)
 	if err != nil {
@@ -271,10 +282,23 @@ func removeTree(path string) error {
 		if err != nil {
 			return err
 		}
-		return os.Chmod(p, info.Mode().Perm()|0o200)
+		return chmodNoFollow(p, info.Mode().Perm()|0o200)
 	})
 	if err != nil {
 		return err
 	}
 	return os.RemoveAll(path)
+}
+
+// chmodNoFollow adds mode to a path through a descriptor opened without following a link, so a
+// run racing GC that swapped the entry for a link never has the link's target's mode changed
+// (run-isolation: "GC bounds the module caches"; a *os.File's own Chmod, never a call that
+// resolves the path again).
+func chmodNoFollow(path string, mode fs.FileMode) error {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	return f.Chmod(mode)
 }

@@ -489,6 +489,12 @@ func (q *Queries) RunsOfTasksClosedBefore(ctx context.Context, before string) ([
 	return q.gen.RunsOfTasksClosedBefore(ctx, ts)
 }
 
+// ActiveStageRunCount returns the count of stage runs starting, running or stopping, the toolchain
+// caches GC must not trim under.
+func (q *Queries) ActiveStageRunCount(ctx context.Context) (int64, error) {
+	return q.gen.ActiveStageRunCount(ctx)
+}
+
 // NotificationGate returns the gate and task facts a gate_opened notification renders.
 func (q *Queries) NotificationGate(ctx context.Context, eventID string) (sqlcgen.NotificationGateRow, error) {
 	return q.gen.NotificationGate(ctx, eventID)

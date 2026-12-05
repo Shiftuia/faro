@@ -40,6 +40,8 @@ decisions_bytes = 5000
 # E5 (check-stage) adds the stage network, the check stage with its verdicts and the failures that are none, its
 # repo contract settings, its container, its output and time, and a failed check's gate, each with its scenario;
 # FR-11 is re-added under a new heading without the scenario on unbuilt capabilities, as E3 did.
+# dev-git-read-credential adds the read-only git credential, the module cache per toolchain and its GC, and the
+# dev facts checked at load, each with its scenario; the check and agent container requirements name dev.launch.
 specs_total_bytes = 150800
 requirement_chars = 500
 

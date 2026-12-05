@@ -3,11 +3,16 @@ package prepare
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
 	"github.com/Shiftuia/faro/contract"
 )
+
+// gitReadTarget is where every dev container finds the mounted token file (run-isolation: "A
+// read-only git credential in dev containers").
+const gitReadTarget = "/faro/git-read-token"
 
 // ErrDevSettings marks an rw-main run whose main branch contract cannot resolve a dev run: no
 // [dev] table, or a scratch_mib leaving no room for the stage's own memory. The run ends
@@ -68,13 +73,14 @@ const (
 )
 
 // ResolveCheck fills dev's scratch_mib from declared's [dev] table and, when image names the
-// reserved toolchain key, resolves it through dev.Images too; it returns that image ref and the
-// check's published spec from [dev.check] (env, timeout_s and output_bytes, their defaults
-// applied) for the caller to copy onto job.Spec.Check, and fills dev.CheckArgv. It fails closed,
-// before any container, each refusal naming repoID and its condition: without declared.Dev,
-// ErrDevSettings; scratch_mib + 512 not below memMiB, ErrDevSettings; a reserved toolchain key
-// dev.Images lacks, ErrToolchainMissing; a duplicate or malformed env name, ErrDevSettings; a
-// timeout_s not below wallS, ErrDevSettings.
+// reserved toolchain key, resolves it through dev.Images too and sets dev.Toolchain from declared;
+// a check stage naming its own image key already has dev.Toolchain set by core, which this leaves
+// untouched. It returns that image ref and the check's published spec from [dev.check] (env,
+// timeout_s and output_bytes, their defaults applied) for the caller to copy onto job.Spec.Check,
+// and fills dev.CheckArgv. It fails closed, before any container, each refusal naming repoID and
+// its condition: without declared.Dev, ErrDevSettings; scratch_mib + 512 not below memMiB,
+// ErrDevSettings; a reserved toolchain key dev.Images lacks, ErrToolchainMissing; a duplicate or
+// malformed env name, ErrDevSettings; a timeout_s not below wallS, ErrDevSettings.
 func ResolveCheck(
 	repoID contract.Key, dev *contract.DevSpec, declared *contract.RepoContract, memMiB, wallS int, image string,
 ) (string, contract.CheckSpec, error) {
@@ -95,6 +101,8 @@ func ResolveCheck(
 				repoID, settings.Toolchain, ErrToolchainMissing)
 		}
 		ref = r
+		toolchain := settings.Toolchain
+		dev.Toolchain = &toolchain
 	}
 	timeoutS := checkDefaultTimeoutS
 	if settings.Check.TimeoutS != nil {
@@ -113,12 +121,64 @@ func ResolveCheck(
 	if err != nil {
 		return "", contract.CheckSpec{}, fmt.Errorf("worker/prepare: repo %s: %w: %w", repoID, ErrDevSettings, err)
 	}
-	scratch, toolchain := settings.ScratchMiB, settings.Toolchain
+	scratch := settings.ScratchMiB
 	dev.ScratchMiB = &scratch
-	dev.Toolchain = &toolchain
 	dev.CheckArgv = append([]string{}, settings.Check.Argv...)
 	dev.Protected = protectedPaths(dev, settings.ProtectedPaths)
 	return ref, contract.CheckSpec{Env: env, TimeoutS: &timeoutS, OutputBytes: &outputBytes}, nil
+}
+
+// PublishLaunch fills dev.Launch from dev.GitRead and the resolved toolchain's facts in
+// dev.Toolchains, keyed by dev.Toolchain: the token file read-only at gitReadTarget when a
+// credential is configured, then the toolchain's cache directory read-write at the same path when
+// it declares one, made 0700 when missing and never emptied; on the container itself, the
+// credential's GIT_CONFIG_* pairs, then the toolchain's private_env set to the credential's
+// prefixes comma-joined when both are non-empty, then its cache_env. Both lists are set, never
+// nil, so a job with neither publishes an empty launch (run-isolation: "One module cache per
+// toolchain"). Called after ResolveToolchain or ResolveCheck has set dev.Toolchain.
+func PublishLaunch(dev *contract.DevSpec) error {
+	launch := contract.DevLaunch{Mounts: []contract.DevLaunchMountsElem{}, Env: []contract.DevLaunchEnvElem{}}
+	if dev.GitRead != nil {
+		launch.Mounts = append(launch.Mounts, contract.DevLaunchMountsElem{
+			Source: dev.GitRead.TokenFile, Target: gitReadTarget, ReadOnly: true,
+		})
+		launch.Env = append(launch.Env, gitCredentialEnv(dev.GitRead.URL)...)
+	}
+	var facts contract.ToolchainFacts
+	if dev.Toolchain != nil {
+		facts = dev.Toolchains[string(*dev.Toolchain)]
+	}
+	if dev.GitRead != nil && facts.PrivateEnv != nil && len(dev.GitRead.PrivateModules) > 0 {
+		launch.Env = append(launch.Env, contract.DevLaunchEnvElem{
+			Name: *facts.PrivateEnv, Value: strings.Join(dev.GitRead.PrivateModules, ","),
+		})
+	}
+	if facts.CacheEnv != nil && facts.CacheDir != nil {
+		dir := string(*facts.CacheDir)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return fmt.Errorf("worker/prepare: toolchain cache %s: %w", dir, err)
+		}
+		launch.Mounts = append(launch.Mounts, contract.DevLaunchMountsElem{Source: *facts.CacheDir, Target: *facts.CacheDir})
+		launch.Env = append(launch.Env, contract.DevLaunchEnvElem{Name: *facts.CacheEnv, Value: dir})
+	}
+	dev.Launch = &launch
+	return nil
+}
+
+// gitCredentialEnv is the GIT_CONFIG_COUNT/KEY/VALUE triple scoping credential.<url>.helper to a
+// shell command that answers a "get" request, the only one a fetch makes, with a fixed username
+// and the mounted token file's one line as password: git's fill refuses to complete, and so never
+// reaches the password it already has, without a username too. The read builtin, not an external
+// command, reads the file, so no toolchain image's own PATH decides whether the helper works. The
+// token never appears in the value itself, which names only gitReadTarget.
+func gitCredentialEnv(url string) []contract.DevLaunchEnvElem {
+	helper := `!f() { test "$1" = get || exit 0; IFS= read -r t < ` + gitReadTarget +
+		`; printf 'username=faro-git-read\npassword=%s\n' "$t"; }; f`
+	return []contract.DevLaunchEnvElem{
+		{Name: "GIT_CONFIG_COUNT", Value: "1"},
+		{Name: "GIT_CONFIG_KEY_0", Value: "credential." + url + ".helper"},
+		{Name: "GIT_CONFIG_VALUE_0", Value: helper},
+	}
 }
 
 // checkEnv turns declared's [dev.check] env into the job's own CheckSpecEnvElem list, refusing a
