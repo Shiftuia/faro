@@ -2,130 +2,112 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="refresh" content="10">
 <title>Faro</title>
 <link rel="stylesheet" href="static/faro.css">
+<script src="static/faro.js" defer></script>
+<noscript><meta http-equiv="refresh" content="10"></noscript>
 </head>
 <body>
 <h1>Faro</h1>
-
-<section id="health">
-<h2>Health</h2>
-{{if .Health.Error}}<p class="error">{{.Health.Error}}</p>
-{{else}}
-<p class="health-line"><span class="dot dot-{{.Health.Status}}" title="{{.Health.Status}}"></span> {{.Health.Revision}}{{if .Health.Paused}} &middot; paused{{end}} &middot;
-broker {{.Health.Broker}} &middot; lag {{.Health.EngineLagMs}}ms &middot; slots {{.Health.AgentSlots}} &middot;
-as of <span title="{{.Health.AsOfTitle}}">{{.Health.AsOf}}</span></p>
-{{if .Health.OpenAlerts}}<p class="health-alerts">{{range $i, $a := .Health.OpenAlerts}}{{if $i}} &middot; {{end}}{{$a}}{{end}}</p>{{end}}
-{{if .Health.Previews}}<p class="health-previews">{{range $i, $p := .Health.Previews}}{{if $i}} &middot; {{end}}{{$p}}{{end}}</p>{{end}}
-{{end}}
-</section>
-
-<section id="running">
-<h2>Running</h2>
-{{if .Running.Error}}<p class="error">{{.Running.Error}}</p>
-{{else if not .Running.Rows}}<p>Nothing running.</p>
-{{else}}
-<table>
-<tr><th>task</th><th>stage</th><th>kind</th><th>state</th><th>since</th><th>run time</th><th>cli</th><th>model</th><th>effort</th><th>account</th><th>cost</th><th>wait</th></tr>
-{{range .Running.Rows}}<tr>
-<td><a href="tasks/{{.TaskID}}" title="{{.TaskID}}">{{.Title}}</a></td>
-<td>{{.Stage}}</td><td>{{.Kind}}</td><td>{{.State}}</td>
-<td title="{{.SinceTitle}}">{{.Since}}</td>
-<td>{{.RunningS}}s</td>
-<td>{{.CLI}}</td><td>{{.Model}}</td><td>{{.Effort}}</td><td>{{.Account}}</td>
-<td>{{.Cost}}</td>
-<td>{{if .Wait.Text}}<span title="{{.Wait.Title}}">{{.Wait.Text}}</span>{{end}}</td>
-</tr>{{end}}
-</table>
-{{end}}
-</section>
-
-<section id="waiting">
-<h2>Waiting</h2>
-{{if .Waiting.Error}}<p class="error">{{.Waiting.Error}}</p>
-{{else if and (not .Waiting.Tasks) (not .Waiting.Runs) (not .Waiting.Errors)}}<p>Nothing waiting.</p>
-{{else}}
-{{range .Waiting.Errors}}<p class="error">{{.}}</p>{{end}}
-{{if or .Waiting.Tasks .Waiting.Runs}}
-<table>
-<tr><th>task</th><th>position</th><th>class</th><th>tier</th><th>wait</th></tr>
-{{range .Waiting.Tasks}}<tr>
-<td><a href="tasks/{{.TaskID}}" title="{{.TaskID}}">{{.Title}}</a></td><td>#{{.Position}}</td><td>{{.Class}}</td><td>{{.Tier}}</td>
-<td>{{if .Wait.Text}}<span title="{{.Wait.Title}}">{{.Wait.Text}}</span>{{end}}</td>
-</tr>{{end}}
-{{range .Waiting.Runs}}<tr>
-<td><a href="tasks/{{.TaskID}}" title="{{.TaskID}}">{{.Title}}</a></td><td></td><td></td><td></td>
-<td>{{if .Wait.Text}}<span title="{{.Wait.Title}}">{{.Wait.Text}}</span>{{end}}{{if .RetryContext}} {{.RetryContext}}{{end}}</td>
-</tr>{{end}}
-</table>
-{{end}}
-{{end}}
-</section>
-
-<section id="gates">
-<h2>Gates</h2>
-{{if .Gates.Error}}<p class="error">{{.Gates.Error}}</p>
-{{else if and (not .Gates.Rows) (not .Gates.Errors)}}<p>No gates open.</p>
-{{else}}
-{{range .Gates.Errors}}<p class="error">{{.}}</p>{{end}}
-{{range .Gates.Rows}}<div class="gate">
-<a href="tasks/{{.TaskID}}" title="{{.TaskID}}">{{.Title}}</a>
-<span class="gate-kind">{{.Kind}}</span>
-<p>{{.Question}}</p>
-{{if .Deadline}}<p title="{{.DeadlineTitle}}">deadline: {{.Deadline}}</p>{{end}}
-{{range .Options}}<div class="option">{{.Text}} ({{.Label}})</div>{{end}}
-</div>{{end}}
-{{end}}
-</section>
-
-<section id="failed">
-<h2>Failed</h2>
-{{if .Failed.Error}}<p class="error">{{.Failed.Error}}</p>
-{{else if and (not .Failed.Rows) (not .Failed.Errors)}}<p>No failures.</p>
-{{else}}
-{{range .Failed.Errors}}<p class="error">{{.}}</p>{{end}}
-{{if .Failed.Rows}}
-<table>
-<tr><th>task</th><th>stage</th><th>class</th><th>when</th></tr>
-{{range .Failed.Rows}}<tr>
-<td><a href="tasks/{{.TaskID}}" title="{{.TaskID}}">{{.Title}}</a></td><td>{{.Stage}}</td><td>{{.Class}}</td>
-<td title="{{.WhenTitle}}">{{.WhenLabel}} {{.When}}</td>
-</tr>{{end}}
-</table>
-{{end}}
-{{end}}
-</section>
-
-<section id="recent">
-<h2>Recent</h2>
-{{if .Recent.Error}}<p class="error">{{.Recent.Error}}</p>
-{{else if not .Recent.Rows}}<p>No tasks yet.</p>
-{{else}}
-<table>
-<tr><th>task</th><th>state</th><th>outcome</th><th>stage</th><th>updated</th></tr>
-{{range .Recent.Rows}}<tr>
-<td><a href="tasks/{{.TaskID}}" title="{{.TaskID}}">{{.Title}}</a></td><td>{{.State}}</td><td>{{.Outcome}}</td><td>{{.Stage}}</td>
-<td title="{{.UpdatedTitle}}">{{.Updated}}</td>
-</tr>{{end}}
-</table>
-{{end}}
-</section>
-
-<section id="accounts">
-<h2>Accounts</h2>
-{{if .Accounts.Error}}<p class="error">{{.Accounts.Error}}</p>
-{{else}}
-<table>
-<tr><th>account</th><th>cli</th><th>enabled</th><th>active/max</th><th>cost 24h</th><th>cost 7d</th><th>windows</th></tr>
-{{range .Accounts.Rows}}<tr>
-<td>{{.ID}}</td><td>{{.CLI}}</td><td>{{.Enabled}}</td><td>{{.Active}}</td><td>{{.Cost24h}}</td><td>{{.Cost7d}}</td>
-<td>{{if .NoWindows}}not reported yet{{else}}{{range .Chips}}<span class="chip chip-{{.Status}}">{{.Text}}</span> {{end}}{{end}}</td>
-</tr>{{end}}
-</table>
-{{end}}
-</section>
-
+<p id="stale" hidden>The screen could not refresh. It may be out of date.</p>
+<p id="signed-out" hidden>You were signed out. Sign in again to keep watching.</p>
+{{template "live" .}}
 </body>
 </html>
 {{end}}
+
+{{define "live"}}<main id="live" data-src="live" data-refresh="on"><header id="health">{{template "health" .Health}}</header>
+<section id="counts">{{template "counts" .Counts}}</section>
+<section id="now">{{template "now" .Now}}</section>
+<section id="queue">{{template "queue" .Queue}}</section>
+<section id="recent">{{template "recent" .Recent}}</section>
+<section id="legend">{{template "steps" .Legend}}</section></main>{{end}}
+
+{{define "health"}}{{if .Error}}<p class="error">{{.Error}}</p>{{else}}<p class="health-line">
+<span class="dot dot-{{.Status}}" title="{{.Status}}"></span>
+<span class="revision">{{.Revision}}</span>
+{{if .Paused}}<span class="paused">paused</span>{{end}}
+{{if .Broker}}<span class="broker">broker {{.Broker}}</span>{{end}}
+<span class="slots">slots {{.AgentSlots}}</span>
+<span class="asof">as of <span title="{{.AsOfTitle}}">{{.AsOf}}</span></span>
+</p>
+{{if .OpenAlerts}}<p class="health-alerts">{{range $i, $a := .OpenAlerts}}{{if $i}} &middot; {{end}}{{$a}}{{end}}</p>{{end}}
+{{if .Previews}}<p class="health-previews">{{range $i, $p := .Previews}}{{if $i}} &middot; {{end}}{{$p}}{{end}}</p>{{end}}
+{{range .Accounts}}{{$acc := .}}<p class="account">
+<span class="account-id">{{.ID}}</span>
+{{if .NoWindows}}<span class="chip">{{.ID}} not reported yet</span>
+{{else}}{{range .Chips}}<span class="chip chip-{{.Status}}">{{$acc.ID}} {{.Text}}{{if .Reset}} {{.Reset}}{{end}}</span> {{end}}{{end}}
+<span class="usage">{{.Pill.ID}} {{.Pill.Cost24h}} (24h) &middot; {{.Pill.Cost7d}} (7d)</span>
+</p>{{end}}
+{{end}}{{end}}
+
+{{define "counts"}}<span id="count-running">running {{.Running}}</span>
+<span id="count-gated">waiting on you {{.Gated}}</span>
+<span id="count-queued">queued {{.Queued}}</span>
+<span id="count-failed">failed in 24h {{.Failed}}</span>
+<span id="count-spend">spend in 24h {{.Spend}}</span>
+<span id="count-slots">agent runs {{.AgentRuns}} / {{.Slots}} slots</span>
+{{end}}
+
+{{define "now"}}<h2>Now{{if .Items}} ({{len .Items}}){{end}}</h2>
+{{if .Error}}<p class="error">{{.Error}}</p>
+{{else if not .Items}}<p>Nothing running and nothing waiting on you.</p>
+{{else}}{{range .Items}}<article class="{{if .Gated}}gated{{end}}">
+<a href="tasks/{{.TaskID}}" title="{{.TaskID}}">{{.Title}}</a>
+<span class="tag">{{.WorkType}}</span>
+<span class="phrase" title="{{.PhraseTitle}}">{{.Phrase}}</span>
+{{if .Context}}<span class="context">{{.Context}}</span>{{end}}
+<span class="circles">{{template "steps" .Circles}}</span>
+{{if .Route}}<span class="route">{{.Route.Model}} &middot; {{.Route.Effort}} &middot; {{.Route.Account}}</span>{{end}}
+<span class="cost">{{.Cost}}</span>
+</article>{{end}}{{end}}{{end}}
+
+{{define "nodes"}}{{range .}}<span class="node node-{{.State}}" title="{{.Title}}"></span>{{end}}{{end}}
+
+{{define "steps"}}{{range .}}<span class="step"><span class="node node-{{.State}}" title="{{.Title}}"></span><span class="lbl">{{.Label}}</span></span>{{end}}{{end}}
+
+{{define "queue"}}<h2>Queue{{if .Rows}} ({{len .Rows}}){{end}}</h2>
+{{if .Error}}<p class="error">{{.Error}}</p>
+{{else if not .Rows}}<p>Queue is empty.</p>
+{{else}}<table id="queue-table">
+<thead><tr>
+<th data-key="pos" data-type="num" tabindex="0" aria-sort="none">pos</th>
+<th data-key="task" data-type="text" tabindex="0" aria-sort="none">task</th>
+<th data-key="class" data-type="text" tabindex="0" aria-sort="none">class</th>
+<th data-key="repo" data-type="text" tabindex="0" aria-sort="none">repo</th>
+<th data-key="waiting" data-type="text" tabindex="0" aria-sort="none">waiting</th>
+<th data-key="why" data-type="text" tabindex="0" aria-sort="none">why</th>
+</tr></thead>
+<tbody>{{range .Rows}}<tr>
+<td data-v="{{.Position}}">{{.Position}}</td>
+<td data-v=""><a href="tasks/{{.TaskID}}" title="{{.TaskID}}">{{.Title}}</a></td>
+<td data-v="">{{.Class}}</td>
+<td data-v="">{{.Repo}}</td>
+<td data-v="{{.Waiting.Value}}" title="{{.Waiting.Title}}">{{.Waiting.Text}}</td>
+<td data-v="" title="{{.Why.Title}}">{{.Why.Text}}</td>
+</tr>{{end}}</tbody>
+</table>{{end}}{{end}}
+
+{{define "recent"}}<h2>Recent{{if .Rows}} ({{len .Rows}}){{end}}</h2>
+{{if .Error}}<p class="error">{{.Error}}</p>
+{{else if not .Rows}}<p>No finished tasks yet.</p>
+{{else}}<table id="recent-table">
+<thead><tr>
+<th data-key="task" data-type="text" tabindex="0" aria-sort="none">task</th>
+<th data-key="pipeline" data-type="num" tabindex="0" aria-sort="none">pipeline</th>
+<th data-key="outcome" data-type="text" tabindex="0" aria-sort="none">outcome</th>
+<th data-key="ref" data-type="text" tabindex="0" aria-sort="none">ref</th>
+<th data-key="duration" data-type="num" tabindex="0" aria-sort="none">duration</th>
+<th data-key="cost" data-type="num" tabindex="0" aria-sort="none">cost</th>
+<th data-key="finished" data-type="text" tabindex="0" aria-sort="none">finished</th>
+</tr></thead>
+<tbody>{{range .Rows}}<tr>
+<td data-v=""><a href="tasks/{{.TaskID}}" title="{{.TaskID}}">{{.Title}}</a></td>
+<td data-v="{{.PipelineDone}}">{{template "nodes" .Circles}}</td>
+<td data-v="">{{.Outcome}}</td>
+<td data-v="{{.RefShort}}" title="{{.RefTitle}}">{{.RefShort}}</td>
+<td data-v="{{.DurationS}}">{{.DurationText}}</td>
+<td data-v="{{.CostValue}}">{{.Cost}}</td>
+<td data-v="{{.FinishedAt}}">{{.FinishedAt}}</td>
+</tr>{{end}}</tbody>
+</table>{{end}}{{end}}

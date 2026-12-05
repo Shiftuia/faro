@@ -1,0 +1,74 @@
+package ui
+
+import "github.com/Shiftuia/faro/contract"
+
+// circleStates lists every circle state once, in the order the legend shows
+// them.
+var circleStates = []string{"gate", "gatefail", "run", "retry", "done", "fail", "skip", "pending"}
+
+// stateWords is the word the legend shows for each state: both gate states
+// read as "waiting on you", since either blocks the task on the owner.
+var stateWords = map[string]string{
+	"gate": "waiting on you", "gatefail": "waiting on you",
+	"run": "running", "retry": "retry", "done": "done",
+	"fail": "failed", "skip": "skipped", "pending": "pending",
+}
+
+// legendCircles is one circle of each state, named in words, for the
+// screen's key.
+func legendCircles() []circleView {
+	out := make([]circleView, len(circleStates))
+	for i, s := range circleStates {
+		out[i] = circleView{State: s, Title: s, Label: stateWords[s]}
+	}
+	return out
+}
+
+// pipelineCircles renders a task's pipeline as one circle per node, the
+// state of the first match of: the node is the task's open gate's stage,
+// then the node's own run state, then, with no run at all, whether the task
+// has already ended.
+func pipelineCircles(pipeline []contract.PipelineNode, gate *contract.TaskSummaryOpenGate, gateKind contract.GateKind, terminal bool) []circleView {
+	out := make([]circleView, len(pipeline))
+	for i, n := range pipeline {
+		out[i] = circleOf(n, gate, gateKind, terminal)
+	}
+	return out
+}
+
+func circleOf(n contract.PipelineNode, gate *contract.TaskSummaryOpenGate, gateKind contract.GateKind, terminal bool) circleView {
+	title := string(n.Stage)
+	if n.Attempt > 1 {
+		title += " attempt " + itoa(n.Attempt)
+	}
+	return circleView{State: circleState(n, gate, gateKind, terminal), Title: title, Label: string(n.Stage)}
+}
+
+func circleState(n contract.PipelineNode, gate *contract.TaskSummaryOpenGate, gateKind contract.GateKind, terminal bool) string {
+	if gate != nil && gate.Stage != nil && *gate.Stage == n.Stage {
+		if gateKind == contract.GateKindFailure {
+			return "gatefail"
+		}
+		return "gate"
+	}
+	if n.State == nil {
+		if terminal {
+			return "skip"
+		}
+		return "pending"
+	}
+	switch *n.State {
+	case contract.StageRunStateRunning, contract.StageRunStateStarting, contract.StageRunStateStopping:
+		return "run"
+	case contract.StageRunStateWaiting:
+		return "retry"
+	case contract.StageRunStateSucceeded:
+		return "done"
+	case contract.StageRunStateFailed:
+		return "fail"
+	case contract.StageRunStateStopped:
+		return "skip" // cancelled mid run, shown the same as never run.
+	default:
+		return "skip"
+	}
+}

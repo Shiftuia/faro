@@ -104,18 +104,6 @@ One command table SHALL drive the CLI's dispatch and help, only `faro serve` sta
 - **WHEN** bare `faro` runs; startup refuses its config; the server errs
 - **THEN** help, no daemon; a typed `msg` code; the code on stderr, status 1, no token leaked; a usage error sends nothing, status 2
 
-### Requirement: Read-only UI
-The `/ui/` pages SHALL be HTML built only from strictly decoded in-process `/v1` reads under the caller's `Authorization` (ADR 0022), with no script, form or write, only relative links, `script-src 'none'` and `frame-ancestors 'self'`; a failed read SHALL show its error in its blocks, never empty rows or zero cost.
-
-#### Scenario: Pages (step12: TestUIScreenShowsEveryBlock, TestUITaskPage, TestUITaskTitlesAreLinkText, TestUIAccountWindows, TestUIPagesAreInert, TestUILinksResolveUnderAPrefix, TestUIRefusesCallersWithoutRead, TestUIBlockErrors, TestUIDetailReadErrors; daemon: TestServeUIAuth)
-- **WHEN** each state, wait, gate and window; no read bearer; prefixed links; any read fails
-- **THEN** its block, by title, first wait inline, `faro gate answer` lines; 401 or 403; all 200; errors only in their blocks
-- **AND** residual: an unknown wait kind fails its whole read (INV-3)
-
-#### Scenario: Compact screen (step12: TestUIHealthIsOneHeaderLine, TestUIAsOfIsNeverInTheFuture, TestUIMoneyIsDollarsWithCents)
-- **WHEN** the screen shows health, open alerts and costs
-- **THEN** one header line led by a status dot, "paused" only while paused, alerts as kind and subject; "as of" never in the future; `$` with two decimals
-
 ### Requirement: Previews are listed and refused
 Health SHALL list each work type of the latest `config.applied` by name with its version, status and gaps, a preview never colouring it, and the UI screen SHALL show each preview with its gaps. Intake SHALL refuse a task naming a preview or its alias with `409 work_type_preview`, one detail per gap in the declaration's order, storing nothing and consuming no key.
 
@@ -152,3 +140,46 @@ A task summary SHALL carry `closed_at`, its outcome's `delivery_ref`, a `running
 #### Scenario: Page from its own rows (step12: TestTaskPageNeverReadsBeyondItsLimit)
 - **WHEN** the task just past a page's limit has a usage sum no 32-character literal can write, or pins a declaration under a retired work-type contract
 - **THEN** the page reads with its own tasks and its cursor; the page holding the unwritable sum is refused `internal`
+
+### Requirement: Read-only UI with one script
+The `/ui/` pages SHALL be HTML built only from strictly decoded in-process `/v1` reads under the caller's `Authorization` (ADR 0022), with relative links, no form, button or write, no inline script, `on*` or `style` attribute, `static/faro.js` as their only script and a CSP allowing script and fetch from `self` only; a failed read SHALL show its error in the blocks it feeds, never empty rows or a zero cost.
+
+#### Scenario: Pages (step12: TestUITaskPage, TestUITaskTitlesAreLinkText, TestUIRefusesCallersWithoutRead, TestUIFragmentRefusesCallersWithoutRead, TestUILinksResolveUnderAPrefix, TestUIBlockErrors, TestUITaskPageReadErrors; daemon: TestServeUIAuth; ui: TestUIUnknownPathIsNotFound)
+- **WHEN** a task page; a page or fragment without a read bearer; links, fragments and the script under a stripped prefix; any read fails; the task page's own read fails; an unknown `/ui/` path; a write method
+- **THEN** its timeline, gates with `faro gate answer` lines, waits and totals, links titled by task; 401 or 403; all 200; errors only in the blocks a read feeds; its live region still names that task's fragment; 404 with no read; 405 at the daemon's mount
+- **AND** residual: an unknown wait kind fails its whole read (INV-3)
+
+#### Scenario: One script (step12: TestUIOnlyScriptIsFaroJS, TestUICSPAllowsSelfScriptAndConnectOnly; ui: TestUIServesStylesheet)
+- **WHEN** any UI answer, a 404 or 405 included; agent text holding markup; the stylesheet
+- **THEN** CSP `default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'` with `nosniff` and `no-store`; a page's one script is `static/faro.js`; the text escaped; every circle state, the chips, the usage pills and reduced motion styled
+
+#### Scenario: Header (step12: TestUIHealthIsOneHeaderLine, TestUIAsOfIsNeverInTheFuture, TestUIMoneyIsDollarsWithCents, TestUIAccountWindows; ui: TestUIMoneyHasOneNullableProducer)
+- **WHEN** the screen shows health, open alerts, account windows and costs; an account's 24 h invocations reported no cost
+- **THEN** a status dot, "paused" only while paused, the broker only when not ok, alerts as kind and subject; "as of" never in the future; one chip per window by status with "resets in" when it reports a reset, "not reported yet" without any, a usage pill per account; `$` with two decimals from one producer of a nullable decimal; that pill and the spend count "—"
+
+### Requirement: Owner screen
+The `/ui/` screen SHALL show a header, counts by state, Now (running and blocked tasks, gated first, each with its stage circles, one status phrase, route and cost), Queue (queued tasks in scheduling order, how long each waited, first wait) and Recent (closed tasks newest closed first, at most 20), each block headed and each task in one block only, from a fixed set of list reads and never a per-task read; an unknown cost SHALL read "—".
+
+#### Scenario: Blocks (step12: TestUINowShowsRunningRetryingStartingAndGated, TestUIQueueShowsPositionAndFirstWait, TestUIRecentShowsOutcomeRefDurationCost, TestUITaskShownInOneBlockOnly, TestUICountsByState)
+- **WHEN** tasks run, retry, start, wait on a gate, queue, end and are cancelled; a check or delivery runs; one task is answered by two reads
+- **THEN** each shows in its block with its phrase, first wait and every wait in the title; a lane keeps the task's total cost unless an agent run is active; Recent newest closed first with the ref split at `@`; the task only in its first block of Now, Queue, Recent; counts match, agent runs counting only execute runs that are not waiting, as the scheduler does
+- **AND** residual: Recent and the failed count see only the 20 latest-submitted done and the 20 latest-submitted cancelled tasks, so a long-open task that closes after 20 later ones, or a 21st failure in a day, is missing until a closed-order read exists
+
+#### Scenario: Constant reads (step12: TestUIScreenReadCountIsConstant, TestUINullCostIsDashNotZero)
+- **WHEN** the screen renders over 0 and over 40 tasks; a task or run's cost is null
+- **THEN** the same six reads, none of `/v1/tasks/{id}`; "—" in Now, Recent and the task page, never `$0.00`
+
+### Requirement: Stage circles
+Each pipeline node SHALL be shown as one circle whose state is the first match of: the task's open decision or failure gate on its stage, a starting, running or stopping run, a waiting run, succeeded, failed, stopped or unrun on a closed task, else pending; its title SHALL name the stage and an attempt above 1, Now SHALL label each circle with its stage, and every page with circles SHALL carry a legend naming each state in words.
+
+#### Scenario: Node states (step12: TestUINodeStatePerCondition)
+- **WHEN** nodes under each condition in Now and Recent
+- **THEN** `gate`, `gatefail`, `run`, `retry`, `done`, `fail`, `skip` or `pending`, in pipeline order, each Now circle labelled by its stage
+
+### Requirement: Live region
+Each page's live content SHALL be one `<main id="live">` element whose relative `data-src` names its fragment (`/ui/live`, `/ui/tasks/{id}/live`), which SHALL answer exactly that element from the same template and reads; `static/faro.js` SHALL refetch it every 10 s while visible and on becoming visible, keep each table's sort across refreshes and show the stale or signed-out banner while a refresh fails; without script a `<noscript>` refresh reloads the page.
+
+#### Scenario: Fragment and sort contract (step12: TestUIFragmentIsThePagesLiveRegion, TestUISortableTablesDeclareKeysAndValues)
+- **WHEN** a page and its fragment are read at one instant; Queue and Recent render
+- **THEN** equal bytes, no document around the fragment, the stale and signed-out banners hidden outside it, refresh meta only in `<noscript>`; every sortable header a key, a type and keyboard focus, every sortable cell a value to compare, Recent's pipeline by the fraction of stages done
+- **AND** residual: the script's own behaviour is verified on the host, not by a test: a sort cycles ascending, descending, server order, empty values last; a header sorts by click, Enter or Space; storage that refuses never stops a refresh; a refused or redirected refresh shows "signed out"

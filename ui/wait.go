@@ -3,10 +3,32 @@ package ui
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
 )
+
+// waitItem is a row's wait text: its first wait, relative to now, with
+// every wait's absolute text kept in the title attribute (joined by "; "),
+// so a row with several waits still answers "since when" on hover without
+// crowding the row with one span per wait.
+type waitItem struct{ Text, Title string }
+
+// screenWait renders a row's wait: its first wait's text, relative to now,
+// with every wait's absolute text in the title, so the row stays one line
+// wide whatever its count of waits.
+func screenWait(now time.Time, waits []contract.Wait) waitItem {
+	if len(waits) == 0 {
+		return waitItem{}
+	}
+	text, _ := renderWait(waits[0]).Relative(now)
+	titles := make([]string, len(waits))
+	for i, w := range waits {
+		titles[i] = renderWait(w).Absolute()
+	}
+	return waitItem{Text: text, Title: strings.Join(titles, "; ")}
+}
 
 // waitLabel is one typed wait, split into the part of its line that never
 // changes and the timestamp it names, if any.

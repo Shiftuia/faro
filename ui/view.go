@@ -1,106 +1,96 @@
 package ui
 
-// The view types every template renders. Each list block carries its own
-// Error: non-empty means the read that feeds it failed or could not be
-// decoded, and the template shows that text instead of rows, never an empty
-// table or a zero cost: a half-rendered block would otherwise read to the
-// owner as "nothing happening" instead of "unknown". TaskID fields are bare
-// task ids; the template turns each into the relative link "tasks/<id>", its
-// visible text the row's Title, so the owner tells tasks apart without
-// reading ids.
+// The view types every template renders: pure data, no markup. A list
+// block's Error is non-empty exactly when the read that feeds it failed or
+// could not be decoded; the template shows that text instead of rows, never
+// an empty table or a zero cost, so a half-rendered block never reads to
+// the owner as "nothing happening" instead of "unknown".
+
+// circleView is one pipeline node's stage circle: its state and title
+// always, a visible label where the lane shows one (Now's stage id, the
+// legend's word for the state).
+type circleView struct{ State, Title, Label string }
+
+// chip is one account window's limit chip: its window, status and, when
+// the window reports one, when it resets.
+type chip struct{ Text, Status, Reset string }
+
+// usagePillView is one account's spend pill.
+type usagePillView struct{ ID, Cost24h, Cost7d string }
+
+type accountView struct {
+	ID        string
+	NoWindows bool
+	Chips     []chip
+	Pill      usagePillView
+}
 
 type healthView struct {
-	Error       string
-	Status      string
-	Revision    string
-	AsOf        string
-	AsOfTitle   string
-	AgentSlots  string
-	Paused      bool
-	Broker      string
-	EngineLagMs int
-	OpenAlerts  []string
-	Previews    []string
+	Error      string
+	Status     string
+	Revision   string
+	AsOf       string
+	AsOfTitle  string
+	AgentSlots string
+	Paused     bool
+	Broker     string
+	OpenAlerts []string
+	Previews   []string
+	Accounts   []accountView
 }
 
-// waitItem is a row's wait text: its first wait, relative to now, with every
-// wait's absolute text kept in the title attribute (joined by "; "), so a
-// row with several waits still answers "since when" on hover without
-// crowding the row with one span per wait.
-type waitItem struct{ Text, Title string }
-
-type runningRow struct {
-	TaskID, Title               string
-	Stage, Kind, State          string
-	Since, SinceTitle           string
-	RunningS                    int
-	CLI, Model, Effort, Account string
-	Cost                        string
-	Wait                        waitItem
+// countsView is the counter strip; an empty field means its read failed, so
+// the template shows no digit rather than a false zero.
+type countsView struct {
+	Running, Gated, Queued, Failed, Spend, AgentRuns, Slots string
 }
 
-type runningView struct {
+type routeView struct{ Model, Effort, Account string }
+
+// nowItem is one Now lane: a running or blocked task.
+type nowItem struct {
+	TaskID, Title, WorkType string
+	Gated                   bool
+	Phrase                  string
+	PhraseTitle             string
+	Context                 string
+	Route                   *routeView
+	Cost                    string
+	Circles                 []circleView
+}
+
+type nowView struct {
 	Error string
-	Rows  []runningRow
+	Items []nowItem
 }
 
-type waitingTaskRow struct {
+// queueCell is one Queue row's non-position cell: its visible text, its
+// title attribute, if any, and the value it sorts by when that differs from
+// its text.
+type queueCell struct{ Text, Title, Value string }
+
+type queueRow struct {
 	TaskID, Title string
 	Position      int
-	Class, Tier   string
-	Wait          waitItem
+	Class, Repo   string
+	Waiting, Why  queueCell
 }
 
-type waitingRunRow struct {
-	TaskID, Title string
-	Wait          waitItem
-	// RetryContext is "attempt N after <class>" for a run waiting out a
-	// retry_backoff, empty otherwise.
-	RetryContext string
-}
-
-type waitingView struct {
-	Error  string
-	Errors []string
-	Tasks  []waitingTaskRow
-	Runs   []waitingRunRow
-}
-
-type gateOption struct{ Text, Label string }
-
-type gateRow struct {
-	TaskID, Title           string
-	Kind, State, Question   string
-	Deadline, DeadlineTitle string
-	Options                 []gateOption
-}
-
-// gatesView, failedView and waitingView carry Errors too: one message per
-// per-task detail read that failed, kept beside the rows the other,
-// successful reads still produced, so one bad task never blanks the block.
-type gatesView struct {
-	Error  string
-	Errors []string
-	Rows   []gateRow
-}
-
-type failedRow struct {
-	TaskID, Title   string
-	Stage, Class    string
-	WhenLabel       string
-	When, WhenTitle string
-}
-
-type failedView struct {
-	Error  string
-	Errors []string
-	Rows   []failedRow
+type queueView struct {
+	Error string
+	Rows  []queueRow
 }
 
 type recentRow struct {
-	TaskID, Title         string
-	State, Outcome, Stage string
-	Updated, UpdatedTitle string
+	TaskID, Title      string
+	Circles            []circleView
+	PipelineDone       string
+	Outcome            string
+	RefShort, RefTitle string
+	DurationS          int
+	DurationText       string
+	Cost, CostValue    string
+	FinishedAt         string
 }
 
 type recentView struct {
@@ -108,31 +98,15 @@ type recentView struct {
 	Rows  []recentRow
 }
 
-type chip struct{ Text, Status string }
-
-type accountRow struct {
-	ID, CLI         string
-	Enabled         bool
-	Active          string
-	Cost24h, Cost7d string
-	Chips           []chip
-	NoWindows       bool
-}
-
-type accountsView struct {
-	Error string
-	Rows  []accountRow
-}
-
-// screenView is the whole /ui/ page.
+// screenView is the whole screen, page and fragment alike: the data behind
+// the one live region.
 type screenView struct {
-	Health   healthView
-	Running  runningView
-	Waiting  waitingView
-	Gates    gatesView
-	Failed   failedView
-	Recent   recentView
-	Accounts accountsView
+	Health healthView
+	Counts countsView
+	Now    nowView
+	Queue  queueView
+	Recent recentView
+	Legend []circleView
 }
 
 type timelineRow struct {
@@ -146,15 +120,26 @@ type timelineRow struct {
 }
 
 type timelineView struct {
-	Error string
-	Rows  []timelineRow
+	Rows []timelineRow
+}
+
+type gateOption struct{ Text, Label string }
+
+type gateRow struct {
+	Kind, State, Question string
+	Deadline              string
+	Options               []gateOption
+}
+
+type gatesView struct {
+	Rows []gateRow
 }
 
 type taskWaitRow struct{ Text string }
 
-// taskView is the whole /ui/tasks/{id} page. Error is set only when the
-// gating read failed for a reason other than 401, 403 or 404: the page still
-// answers 200, with every block empty and this one message.
+// taskView is the whole /ui/tasks/{id} page: Error non-empty means the
+// task's own read failed, so every block shows that message and nothing
+// else.
 type taskView struct {
 	Error                                      string
 	ID, Title, State, Outcome, Stage, WorkType string

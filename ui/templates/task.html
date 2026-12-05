@@ -2,19 +2,24 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="refresh" content="10">
 <title>Faro task {{.ID}}</title>
 <link rel="stylesheet" href="../static/faro.css">
+<script src="../static/faro.js" defer></script>
+<noscript><meta http-equiv="refresh" content="10"></noscript>
 </head>
 <body>
 <p><a href="../">back to the screen</a></p>
+<p id="stale" hidden>The page could not refresh. It may be out of date.</p>
+<p id="signed-out" hidden>You were signed out. Sign in again to keep watching.</p>
+{{template "tasklive" .}}
+</body>
+</html>
+{{end}}
 
-<section id="task">
-<h2>Task {{.ID}}</h2>
-{{if .Error}}<p class="error">{{.Error}}</p>
-{{else}}
+{{define "tasklive"}}<main id="live" data-src="{{.ID}}/live" data-refresh="on">
+<section id="task">{{if .Error}}<p class="error">{{.Error}}</p>{{else}}
+<h2>{{.Title}}</h2>
 <table>
-<tr><td>title</td><td>{{.Title}}</td></tr>
 <tr><td>state</td><td>{{.State}}</td></tr>
 <tr><td>outcome</td><td>{{.Outcome}}</td></tr>
 <tr><td>stage</td><td>{{.Stage}}</td></tr>
@@ -23,58 +28,36 @@
 <tr><td>updated</td><td>{{.Updated}}</td></tr>
 <tr><td>closed</td><td>{{.Closed}}</td></tr>
 {{if .RerunOfTaskID}}<tr><td>rerun of</td><td><a href="../tasks/{{.RerunOfTaskID}}">{{.RerunOfTaskID}}</a></td></tr>{{end}}
-</table>
-{{end}}
-</section>
+</table>{{end}}</section>
 
-<section id="timeline">
-<h2>Timeline</h2>
-{{if .Error}}<p class="error">{{.Error}}</p>
-{{else}}
-<table>
+<section id="timeline">{{if .Error}}<p class="error">{{.Error}}</p>
+{{else}}<table>
 <tr><th>stage</th><th>attempt</th><th>state</th><th>created</th><th>started</th><th>ended</th><th>waited</th><th>running</th><th>outcome</th><th>cost</th></tr>
 {{range .Timeline.Rows}}<tr>
 <td>{{.Stage}}</td><td>{{.Attempt}}</td><td>{{.State}}</td>
 <td>{{.Created}}</td><td>{{.Started}}</td><td>{{.Ended}}</td>
 <td>{{.WaitedS}}s</td><td>{{.RunningS}}s</td><td>{{.Outcome}}</td><td>{{.Cost}}</td>
 </tr>{{end}}
-</table>
-{{end}}
-</section>
+</table>{{end}}</section>
 
-<section id="gates">
-<h2>Gates</h2>
-{{if .Error}}<p class="error">{{.Error}}</p>
+<section id="gates">{{if .Error}}<p class="error">{{.Error}}</p>
 {{else if not .Gates.Rows}}<p>No gates.</p>
 {{else}}{{range .Gates.Rows}}<div class="gate">
 <span class="gate-kind">{{.Kind}}</span>
 <span class="gate-state">{{.State}}</span>
 <p>{{.Question}}</p>
-{{if .Deadline}}<p>deadline: {{.Deadline}}</p>{{end}}
+{{if .Deadline}}<p title="{{.Deadline}}">deadline: {{.Deadline}}</p>{{end}}
 {{range .Options}}<div class="option">{{.Text}} ({{.Label}})</div>{{end}}
-</div>{{end}}
-{{end}}
-</section>
+</div>{{end}}{{end}}</section>
 
-<section id="waits">
-<h2>Waits</h2>
-{{if .Error}}<p class="error">{{.Error}}</p>
+<section id="waits">{{if .Error}}<p class="error">{{.Error}}</p>
 {{else if not .Waits}}<p>No waits.</p>
-{{else}}<ul>{{range .Waits}}<li>{{.Text}}</li>{{end}}</ul>{{end}}
-</section>
+{{else}}<ul>{{range .Waits}}<li>{{.Text}}</li>{{end}}</ul>{{end}}</section>
 
-<section id="totals">
-<h2>Totals</h2>
-{{if .Error}}<p class="error">{{.Error}}</p>
-{{else}}
-<table>
+<section id="totals">{{if .Error}}<p class="error">{{.Error}}</p>
+{{else}}<table>
 <tr><td>running</td><td>{{.TotalsRunningS}}s</td></tr>
 <tr><td>waited</td><td>{{.TotalsWaitedS}}s</td></tr>
 <tr><td>cost</td><td>{{.TotalsCost}}</td></tr>
-</table>
-{{end}}
-</section>
-
-</body>
-</html>
-{{end}}
+</table>{{end}}</section>
+</main>{{end}}

@@ -3,6 +3,7 @@
   --paper: #F3F5EE;
   --ink: #131C1F;
   --lime: #C6F433;
+  --teal: #0E7C86;
   --good: #146F46;
   --bad: #B7364A;
   --warn: #B07C00;
@@ -70,6 +71,19 @@ a { color: var(--ink); text-decoration: underline; }
 .chip-rejected { background: #fbe6e9; color: var(--bad); }
 .chip-unknown { background: var(--line); color: var(--wait); }
 
+/* The usage pill is a different shape and colour from a limit chip, so the
+   two never read as the same kind of thing at a glance. */
+.usage {
+  display: inline-block;
+  padding: 0.1rem 0.45rem;
+  margin: 0.05rem;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--teal) 16%, var(--card));
+  color: var(--teal);
+  font-weight: 600;
+  font-size: 11px;
+}
+
 .dot {
   display: inline-block;
   width: 0.55em;
@@ -82,3 +96,107 @@ a { color: var(--ink); text-decoration: underline; }
 .dot-green { background: var(--good); }
 .dot-yellow { background: var(--warn); }
 .dot-red { background: var(--bad); }
+
+#stale {
+  position: sticky;
+  top: 0;
+  background: var(--warn);
+  color: var(--paper);
+  padding: 0.3rem 0.6rem;
+  border-radius: 6px;
+  margin-bottom: 0.5rem;
+}
+
+#stale[hidden] { display: none; }
+
+#counts { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+#counts span { font-weight: 600; }
+
+#now { display: flex; flex-direction: column; gap: 0.5rem; }
+
+#now article {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+}
+
+#now article.gated { border-color: var(--teal); background: color-mix(in srgb, var(--teal) 10%, var(--card)); }
+
+.tag {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--wait);
+}
+
+/* One circle per pipeline node, in pipeline order; the legend holds one of
+   every state this package renders. */
+.node {
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  margin-right: 0.15rem;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+.node-gate { background: var(--teal); }
+.node-gatefail { background: var(--bad); border-style: dashed; }
+.node-run { background: var(--lime); animation: node-run-pulse 1.6s ease-in-out infinite; }
+.node-retry { background: var(--warn); }
+.node-done { background: var(--good); }
+.node-fail { background: var(--bad); }
+.node-skip { background: var(--line); opacity: 0.6; }
+.node-pending { background: transparent; }
+
+/* Now's lane: one .step per pipeline node, its stage name below the circle,
+   a connecting line to the next step so the row reads as one pipeline. */
+.step {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+  margin-right: 0.9rem;
+}
+
+.step:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 0.4em;
+  left: 100%;
+  width: 0.7rem;
+  height: 1px;
+  background: var(--line);
+}
+
+.step .node { margin-right: 0; }
+
+.lbl {
+  font-size: 10px;
+  color: var(--wait);
+  margin-top: 0.1rem;
+  white-space: nowrap;
+}
+
+#legend .step { margin-right: 1rem; }
+
+@keyframes node-run-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .node-run { animation: none; }
+}
+
+@media (max-width: 900px) {
+  #now article { flex-direction: column; align-items: flex-start; }
+  table { font-size: 11px; }
+  th, td { white-space: normal; }
+}

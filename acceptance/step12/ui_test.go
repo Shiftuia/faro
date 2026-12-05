@@ -1,7 +1,6 @@
 package step12_test
 
 import (
-	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
-	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/api"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/ui"
@@ -29,7 +26,8 @@ func page(t *testing.T, h http.Handler, path string, status int) string {
 	return htmlAnswer(t, get(t, h, path, token), path, status)
 }
 
-// htmlAnswer expects status and an HTML page that is inert (see inert).
+// htmlAnswer expects status and an inert HTML answer carrying the UI's
+// headers.
 func htmlAnswer(t *testing.T, w *httptest.ResponseRecorder, path string, status int) string {
 	t.Helper()
 	if w.Code != status {
@@ -38,59 +36,72 @@ func htmlAnswer(t *testing.T, w *httptest.ResponseRecorder, path string, status 
 	if got := w.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/html") {
 		t.Fatalf("GET %s: content type %q, want text/html", path, got)
 	}
-	inert(t, path, w)
+	secured(t, path, w)
+	inert(t, path, w.Body.String())
 	return w.Body.String()
 }
 
-// inert checks what every UI answer carries: a policy that forbids script and
-// framing by other origins, and markup with nothing that runs, posts or points
-// at the API.
-func inert(t *testing.T, path string, w *httptest.ResponseRecorder) {
+// uiPolicy is the Content-Security-Policy of every UI answer, as a set of
+// directives.
+var uiPolicy = []string{
+	"default-src 'none'", "style-src 'self'", "img-src 'self'", "script-src 'self'", "connect-src 'self'",
+	"frame-ancestors 'self'", "form-action 'none'", "base-uri 'none'",
+}
+
+// secured checks the headers every UI answer carries: exactly the policy,
+// no sniffing and no caching.
+func secured(t *testing.T, path string, w *httptest.ResponseRecorder) {
 	t.Helper()
-	policy := w.Header().Get("Content-Security-Policy")
-	for _, directive := range []string{"script-src 'none'", "frame-ancestors 'self'"} {
-		if !strings.Contains(policy, directive) {
-			t.Errorf("GET %s: Content-Security-Policy %q lacks %q", path, policy, directive)
+	var got []string
+	for _, d := range strings.Split(w.Header().Get("Content-Security-Policy"), ";") {
+		if d = strings.Join(strings.Fields(d), " "); d != "" {
+			got = append(got, d)
 		}
 	}
-	body := strings.ToLower(w.Body.String())
-	for _, banned := range []string{"<script", "<form", "<button", "<input", `method="post"`, "/v1/"} {
-		if strings.Contains(body, banned) {
-			t.Errorf("GET %s: page contains %q", path, banned)
-		}
+	slices.Sort(got)
+	expected := slices.Clone(uiPolicy)
+	slices.Sort(expected)
+	if !slices.Equal(got, expected) {
+		t.Errorf("GET %s: Content-Security-Policy directives %q, want %q", path, got, expected)
+	}
+	if got := w.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("GET %s: X-Content-Type-Options %q, want nosniff", path, got)
+	}
+	if got := w.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("GET %s: Cache-Control %q, want no-store", path, got)
 	}
 }
 
-// section is the unescaped markup of the block carrying id, from its
-// <section> to the end of it; blocks do not nest.
-func section(t *testing.T, body, id string) string {
+// inert checks what no UI markup holds: anything that posts or takes input,
+// inline script or style, a handler attribute, a script other than
+// faro.js, an API URL.
+func inert(t *testing.T, path, body string) {
 	t.Helper()
-	at := strings.Index(body, `id="`+id+`"`)
-	if at < 0 {
-		t.Fatalf("no block %q in\n%s", id, body)
-	}
-	start := strings.LastIndex(body[:at], "<section")
-	end := strings.Index(body[at:], "</section>")
-	if start < 0 || end < 0 {
-		t.Fatalf("block %q is not one <section>:\n%s", id, body)
-	}
-	return html.UnescapeString(body[start : at+end])
-}
-
-func shows(t *testing.T, block string, texts ...string) {
-	t.Helper()
-	for _, text := range texts {
-		if !strings.Contains(block, text) {
-			t.Errorf("block lacks %q:\n%s", text, block)
+	for _, k := range tokens(body) {
+		if k.closing {
+			continue
+		}
+		switch k.name {
+		case "form", "button", "input", "select", "textarea", "iframe", "object", "embed", "style":
+			t.Errorf("GET %s: markup holds <%s>", path, k.name)
+		case "script":
+			if !strings.HasSuffix(k.attrs["src"], "static/faro.js") {
+				t.Errorf("GET %s: a script loads %q, not static/faro.js", path, k.attrs["src"])
+			}
+			if rest := body[k.end:]; !strings.HasPrefix(rest, "</script>") {
+				t.Errorf("GET %s: a script element holds inline code", path)
+			}
+		}
+		for name := range k.attrs {
+			if strings.HasPrefix(name, "on") || name == "style" {
+				t.Errorf("GET %s: <%s> carries the attribute %s", path, k.name, name)
+			}
 		}
 	}
-}
-
-func hides(t *testing.T, block string, texts ...string) {
-	t.Helper()
-	for _, text := range texts {
-		if strings.Contains(block, text) {
-			t.Errorf("block shows %q:\n%s", text, block)
+	lower := strings.ToLower(body)
+	for _, banned := range []string{"/v1/", "javascript:", `method="post"`} {
+		if strings.Contains(lower, banned) {
+			t.Errorf("GET %s: markup contains %q", path, banned)
 		}
 	}
 }
@@ -139,9 +150,11 @@ func gatesFixture(t *testing.T) *fixture {
 	return f
 }
 
-// TestUIRefusesCallersWithoutRead pins AC-1: the pages need the read
-// permission the /v1 reads need, and a refused caller sees no task.
-func TestUIRefusesCallersWithoutRead(t *testing.T) {
+// refusesWithoutRead expects every path refused, with no task in the
+// answer, for a caller with no bearer, an unknown one and one that may only
+// submit.
+func refusesWithoutRead(t *testing.T, paths ...string) {
+	t.Helper()
 	f := setup(t)
 	submitter := f.cfg.Clients[0]
 	submitter.Name, submitter.TokenSHA256 = "submitter", digest("submit-only")
@@ -149,8 +162,8 @@ func TestUIRefusesCallersWithoutRead(t *testing.T) {
 	f.cfg.Clients = append(f.cfg.Clients, submitter)
 	f.task(t, f.db, 10, "queued", "", "p2", nil, f.decl.Ref)
 	h := f.screen(at(epoch))
-	shows(t, page(t, h, "/ui/", http.StatusOK), taskLink(10))
-	for _, path := range []string{"/ui/", "/ui/tasks/" + id(10)} {
+	for _, path := range paths {
+		shows(t, page(t, h, path, http.StatusOK), id(10))
 		for _, c := range []struct {
 			authorization string
 			status        int
@@ -159,64 +172,46 @@ func TestUIRefusesCallersWithoutRead(t *testing.T) {
 			{"Bearer not-a-client", http.StatusUnauthorized},
 			{"Bearer submit-only", http.StatusForbidden},
 		} {
-			body := htmlAnswer(t, getAs(t, h, path, c.authorization), path, c.status)
-			hides(t, body, id(10))
+			hides(t, htmlAnswer(t, getAs(t, h, path, c.authorization), path, c.status), id(10))
 		}
 	}
 }
 
-// TestUIPagesAreInert pins AC-2: the screen, a task page, the 404 page and
-// the stylesheet all forbid script and foreign framing, and no page holds a
-// script, a form, a POST or an API URL.
-func TestUIPagesAreInert(t *testing.T) {
-	f := gatesFixture(t)
-	h := f.screen(at(minute))
-	page(t, h, "/ui/", http.StatusOK)
-	page(t, h, "/ui/tasks/"+id(20), http.StatusOK)
-	page(t, h, "/ui/tasks/"+id(30), http.StatusOK)
-	page(t, h, "/ui/tasks/"+id(999), http.StatusNotFound)
-	w := get(t, h, "/ui/static/faro.css", token)
-	want(t, w.Code, http.StatusOK)
-	if got := w.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/css") {
-		t.Fatalf("stylesheet content type %q", got)
-	}
-	inert(t, "/ui/static/faro.css", w)
+// TestUIRefusesCallersWithoutRead pins AC-15: the pages need the read
+// permission the /v1 reads need, and a refused caller sees no task.
+func TestUIRefusesCallersWithoutRead(t *testing.T) {
+	refusesWithoutRead(t, "/ui/", "/ui/tasks/"+id(10))
 }
 
-// links are every href and src value of a page; each must be quoted.
-func links(t *testing.T, body string) []string {
-	t.Helper()
+// TestUIFragmentRefusesCallersWithoutRead pins AC-15 for the live
+// fragments: the same refusal as their pages.
+func TestUIFragmentRefusesCallersWithoutRead(t *testing.T) {
+	refusesWithoutRead(t, "/ui/live", "/ui/tasks/"+id(10)+"/live")
+}
+
+// links are every href, src and data-src value of markup.
+func links(markup string) []string {
 	var out []string
-	for _, attr := range []string{" href=", " src="} {
-		for rest := body; ; {
-			at := strings.Index(rest, attr)
-			if at < 0 {
-				break
+	for _, k := range tokens(markup) {
+		for _, attr := range []string{"href", "src", "data-src"} {
+			if v, ok := k.attrs[attr]; ok && !k.closing {
+				out = append(out, v)
 			}
-			rest = rest[at+len(attr):]
-			if rest == "" || (rest[0] != '"' && rest[0] != '\'') {
-				t.Fatalf("unquoted%s in %s", attr, body)
-			}
-			end := strings.IndexByte(rest[1:], rest[0])
-			if end < 0 {
-				t.Fatalf("unterminated%s in %s", attr, body)
-			}
-			out = append(out, html.UnescapeString(rest[1:1+end]))
-			rest = rest[end+2:]
 		}
 	}
 	return out
 }
 
-// TestUILinksResolveUnderAPrefix pins AC-3: every link is relative, the
-// screen renders the same bytes under a stripped prefix, and every link
-// followed from there answers 200.
+// TestUILinksResolveUnderAPrefix pins AC-14: every link, the script and each
+// page's fragment are relative, the screen and its fragment render the same
+// bytes under a stripped prefix, and everything they reach answers 200.
 func TestUILinksResolveUnderAPrefix(t *testing.T) {
 	f := gatesFixture(t)
 	f.task(t, f.db, 10, "queued", "", "p2", nil, f.decl.Ref)
 	h := f.screen(at(minute))
 	prefixed := http.StripPrefix("/faro", h)
 	want(t, page(t, prefixed, "/faro/ui/", http.StatusOK), page(t, h, "/ui/", http.StatusOK))
+	want(t, page(t, prefixed, "/faro/ui/live", http.StatusOK), page(t, h, "/ui/live", http.StatusOK))
 
 	seen := map[string]bool{"/faro/ui/": true}
 	queue := []string{"/faro/ui/"}
@@ -225,10 +220,13 @@ func TestUILinksResolveUnderAPrefix(t *testing.T) {
 		queue = queue[1:]
 		w := get(t, prefixed, from, token)
 		want(t, w.Code, http.StatusOK)
-		if strings.HasSuffix(from, ".css") {
+		secured(t, from, w)
+		// Assets hold no links; a fragment is its page's live region, whose
+		// links resolve against the page, already followed.
+		if strings.HasPrefix(from, "/faro/ui/static/") || strings.HasSuffix(from, "/live") {
 			continue
 		}
-		for _, link := range links(t, w.Body.String()) {
+		for _, link := range links(w.Body.String()) {
 			if strings.HasPrefix(link, "/") || strings.Contains(link, ":") {
 				t.Fatalf("%s links to %q, which is not relative", from, link)
 			}
@@ -246,179 +244,19 @@ func TestUILinksResolveUnderAPrefix(t *testing.T) {
 			}
 		}
 	}
-	for _, target := range []string{"/faro/ui/static/faro.css", "/faro/ui/tasks/" + id(10), "/faro/ui/tasks/" + id(30)} {
+	for _, target := range []string{
+		"/faro/ui/static/faro.css", "/faro/ui/static/faro.js", "/faro/ui/live",
+		"/faro/ui/tasks/" + id(10), "/faro/ui/tasks/" + id(30), "/faro/ui/tasks/" + id(30) + "/live",
+	} {
 		if !seen[target] {
-			t.Errorf("no page links to %s; reached %v", target, seen)
+			t.Errorf("nothing links to %s; reached %v", target, seen)
 		}
 	}
 }
 
-// TestUIScreenShowsEveryBlock pins AC-4: each kind of work appears in its
-// block with its fields, and every typed wait as its label.
-func TestUIScreenShowsEveryBlock(t *testing.T) {
-	t.Run("pause, backoff and a running run", func(t *testing.T) {
-		body := page(t, queueFixture(t).screen(at(epoch)), "/ui/", http.StatusOK)
-		shows(t, section(t, body, "running"), taskLink(14), "execute", "running", "subscription", "pinned-model", "high",
-			"primary-account", "0.75")
-		waiting := section(t, body, "waiting")
-		shows(t, waiting, taskLink(10), taskLink(11), taskLink(12), "paused", taskLink(13), "retry at", minute)
-		hides(t, waiting, taskLink(14))
-		// Task 13's second attempt waits out the backoff its first, transient failure set.
-		shows(t, visible(waiting), "attempt 2 after transient")
-	})
-	t.Run("contention", screenUnderContention)
-	t.Run("priority", func(t *testing.T) {
-		f := setup(t)
-		f.cfg.Limits.AgentSlots = 1
-		f.task(t, f.db, 10, "queued", "", "p2", nil, f.decl.Ref)
-		f.task(t, f.db, 11, "queued", "", "p2", nil, f.decl.Ref)
-		shows(t, section(t, page(t, f.screen(at(epoch)), "/ui/", http.StatusOK), "waiting"), taskLink(11), "#2 in queue")
-	})
-	t.Run("broker", screenWithBrokerWaits)
-	t.Run("gates, failures and recent", func(t *testing.T) {
-		f := gatesFixture(t)
-		body := page(t, f.screen(at(minute)), "/ui/", http.StatusOK)
-		decision := example[contract.GateRecord](t, "gate.decision")
-		failure := example[contract.GateRecord](t, "gate.failure")
-		gates := section(t, body, "gates")
-		shows(t, gates, taskLink(30), "decision", decision.Question, taskLink(20), "failure", failure.Question)
-		for _, o := range decision.Options {
-			shows(t, gates, "faro gate answer "+id(330)+" "+string(o.ID))
-		}
-		for _, o := range failure.Options {
-			shows(t, gates, "faro gate answer "+id(320)+" "+string(o.ID))
-		}
-		failed := section(t, body, "failed")
-		shows(t, failed, taskLink(20), "execute", "lost")
-		hides(t, failed, taskLink(30), taskLink(40), taskLink(60))
-		shows(t, section(t, body, "recent"), taskLink(60), "done", "delivered", taskLink(40), "cancelled", taskLink(30), "blocked")
-		shows(t, section(t, body, "running"), "Nothing running.")
-		shows(t, section(t, body, "waiting"), "Nothing waiting.")
-	})
-	t.Run("empty", func(t *testing.T) {
-		body := page(t, setup(t).screen(at(epoch)), "/ui/", http.StatusOK)
-		shows(t, section(t, body, "running"), "Nothing running.")
-		shows(t, section(t, body, "waiting"), "Nothing waiting.")
-		shows(t, section(t, body, "failed"), "No failures.")
-		shows(t, section(t, body, "recent"), "No tasks yet.")
-		shows(t, section(t, body, "health"), "aaaaaaaa")
-	})
-}
-
-// screenUnderContention shows the agent slot, account and repo lease waits
-// beside the runs that hold them.
-func screenUnderContention(t *testing.T) {
-	f := setup(t)
-	f.cfg.Limits.AgentSlots = 3
-	f.cfg.Routing.Accounts[0].MaxConcurrent = 2
-	f.task(t, f.db, 10, "queued", "", "p2", nil, f.decl.Ref)
-	f.waiting(t, f.db, 11, "retry", "p2")
-	for _, n := range []int{12, 13, 16} {
-		f.task(t, f.db, n, "running", "execute", "p2", nil, f.decl.Ref)
-		f.seedRun(t, runSeed{n: 100 + n, task: n, attempt: 1, stage: "execute", state: "running", routed: true, started: epoch})
-	}
-	f.waiting(t, f.db, 14, "vault", "p2")
-	f.waiting(t, f.db, 15, "vault", "p2")
-	admit := contract.EventPayloadStageRunAdmitted{
-		RepoLease: &contract.EventPayloadStageRunAdmittedRepoLease{RepoID: "second-brain"},
-	}
-	event := write(t, f.db, `INSERT INTO events(id,ts,kind,task_id,stage_run_id,actor_kind,actor_id,payload_json)
-		VALUES(?,?,'stage_run.admitted',?,?,'system','engine',?)`, id(3000), epoch, id(14), id(214), encoded(t, admit))
-	seq, err := event.LastInsertId()
-	must(t, err)
-	write(t, f.db, `UPDATE stage_runs SET state='starting', repo_lease_repo_id='second-brain',
-		repo_lease_fencing_token=? WHERE id=?`, seq, id(214))
-	body := page(t, f.screen(at(minute)), "/ui/", http.StatusOK)
-	shows(t, section(t, body, "running"), taskLink(12), taskLink(13), taskLink(14), taskLink(16), "starting")
-	waiting := section(t, body, "waiting")
-	shows(t, waiting, taskLink(10), "all slots busy (3 runs)", taskLink(11), taskLink(15), "repo held")
-
-	// The retry of task 11 waits for a slot and for its account, held by the three routed runs: the first wait
-	// is its line, both are in the title.
-	retry := rowWith(t, waiting, taskLink(11))
-	shows(t, visible(retry), "all slots busy (3 runs)")
-	hides(t, visible(retry), "account busy")
-	if !slices.ContainsFunc(titles(retry), func(s string) bool {
-		return strings.Contains(s, "all slots busy (3 runs)") && strings.Contains(s, "account busy (3 runs)")
-	}) {
-		t.Errorf("no title of the row holds both waits: %q\n%s", titles(retry), retry)
-	}
-}
-
-// visible is the text of markup with every tag, attributes included, left out.
-func visible(markup string) string {
-	var b strings.Builder
-	inTag := false
-	for _, r := range markup {
-		switch {
-		case r == '<':
-			inTag = true
-		case r == '>':
-			inTag = false
-			b.WriteByte(' ')
-		case !inTag:
-			b.WriteRune(r)
-		}
-	}
-	return strings.Join(strings.Fields(b.String()), " ")
-}
-
-// titles are the values of every title attribute in markup.
-func titles(markup string) []string {
-	var out []string
-	for rest := markup; ; {
-		at := strings.Index(rest, ` title="`)
-		if at < 0 {
-			return out
-		}
-		rest = rest[at+len(` title="`):]
-		end := strings.IndexByte(rest, '"')
-		if end < 0 {
-			return out
-		}
-		out = append(out, rest[:end])
-		rest = rest[end:]
-	}
-}
-
-// rowWith is the table row of block whose markup holds text.
-func rowWith(t *testing.T, block, text string) string {
-	t.Helper()
-	for _, row := range strings.Split(block, "<tr")[1:] {
-		row = row[:strings.Index(row+"</tr>", "</tr>")]
-		if strings.Contains(row, text) {
-			return row
-		}
-	}
-	t.Fatalf("no row holds %q in\n%s", text, block)
-	return ""
-}
-
-// screenWithBrokerWaits shows a reservation the broker keeps waiting and a
-// request it never answered.
-func screenWithBrokerWaits(t *testing.T) {
-	cfg := brokerConfig(t, example[contract.Config](t, "config.example"), "fake")
-	f := setupWithDeclarations(t, cfg, shipped.WorkTypes(t))
-	task, _, _ := waitingRun(t, f, brokertest.NewFake("waiting"), "ui-broker-waiting")
-	running := section(t, page(t, f.screen(at(minute)), "/ui/", http.StatusOK), "running")
-	shows(t, running, `href="tasks/`+string(task)+`"`, "starting", "waiting for host capacity")
-
-	lost := brokertest.NewFake("held")
-	lost.LoseFirstReply = true
-	f2 := setupWithDeclarations(t, cfg, shipped.WorkTypes(t))
-	e := f2.brokerEngine(at(epoch), lost)
-	task2 := submit(t, f2.writes(e), "ui-broker-unavailable")
-	must(t, e.Schedule(t.Context()))
-	_, cmd, _ := claimedJob(t, f2, task2)
-	_, err := e.ClaimCommandAttempt(t.Context(), string(cmd), 0, epoch)
-	must(t, err)
-	_ = e.ReconcileCapacity(t.Context())
-	shows(t, section(t, page(t, f2.screen(at(minute)), "/ui/", http.StatusOK), "running"), "no answer from host broker")
-}
-
-// TestUITaskPage pins AC-5: a task page shows that task's timeline, gate,
-// waits and totals, links back, and never a stream or transcript path; an
-// unknown or malformed id is the 404 page.
+// TestUITaskPage pins AC-17: a task page shows that task's timeline, gate,
+// waits and totals inside its live region, links back, and never a stream
+// or transcript path; an unknown or malformed id is the 404 page.
 func TestUITaskPage(t *testing.T) {
 	f := setup(t)
 	task, runs := f.costTask(t, 10, []int{40, 20}, costs("0.1"), costs("0.2"))
@@ -430,14 +268,15 @@ func TestUITaskPage(t *testing.T) {
 	body := page(t, h, "/ui/tasks/"+string(task), http.StatusOK)
 	shows(t, body, `href="../"`)
 	hides(t, body, "t.jsonl", "inv-1.", "runs/")
-	timeline := section(t, body, "timeline")
-	want(t, strings.Count(timeline, "<tr")-1, len(runs))
+	live := byID(t, body, "live")
+	timeline := byID(t, live, "timeline")
+	want(t, len(named(timeline, "tr"))-1, len(runs))
 	shows(t, timeline, "execute", "transient", "waiting", "0.1", "0.2")
-	shows(t, section(t, body, "waits"), "retry at", minute)
-	shows(t, section(t, body, "totals"), "0.3")
+	shows(t, byID(t, live, "waits"), "retry at", minute)
+	shows(t, byID(t, live, "totals"), "0.3")
 
 	failure := example[contract.GateRecord](t, "gate.failure")
-	gates := section(t, page(t, h, "/ui/tasks/"+id(20), http.StatusOK), "gates")
+	gates := byID(t, page(t, h, "/ui/tasks/"+id(20), http.StatusOK), "gates")
 	shows(t, gates, "failure", "open", failure.Question, gateTime, "faro gate answer "+id(320)+" "+string(failure.DefaultOption))
 	for _, o := range failure.Options {
 		shows(t, gates, string(o.ID), string(o.Label))
@@ -445,6 +284,7 @@ func TestUITaskPage(t *testing.T) {
 
 	for _, unknown := range []string{id(999), "not-a-task"} {
 		shows(t, page(t, h, "/ui/tasks/"+unknown, http.StatusNotFound), `href="../"`)
+		htmlAnswer(t, get(t, h, "/ui/tasks/"+unknown+"/live", token), unknown+"/live", http.StatusNotFound)
 	}
 }
 
@@ -470,6 +310,13 @@ func readOf(path string, state bool) func(*http.Request) bool {
 	return func(r *http.Request) bool { return r.URL.Path == path && r.URL.Query().Has("state") == state }
 }
 
+// listOf is the task list read filtered to one of states.
+func listOf(states ...string) func(*http.Request) bool {
+	return func(r *http.Request) bool {
+		return r.URL.Path == "/v1/tasks" && slices.Contains(states, r.URL.Query().Get("state"))
+	}
+}
+
 func refused(w http.ResponseWriter, r *http.Request, _ *httptest.ResponseRecorder) {
 	api.Refuse(w, r, contract.ErrorCodeInternal, "injected failure")
 }
@@ -488,14 +335,26 @@ func unknownWait(w http.ResponseWriter, _ *http.Request, served *httptest.Respon
 
 const unknownFormat = "Faro answered in a format this page does not know"
 
-// TestUIBlockErrors pins AC-6: a read that fails or answers what the strict
+// errorBlock expects block to show its read's error and nothing that would
+// read as "none".
+func errorBlock(t *testing.T, block string, shown ...string) {
+	t.Helper()
+	if len(withClass(block, "error")) == 0 {
+		t.Errorf("block shows no error:\n%s", block)
+	}
+	shows(t, block, shown...)
+	hides(t, block, "<table", "<article", "<tr", "$0.00", "Nothing running", "Queue is empty.", "No finished tasks yet.")
+}
+
+// TestUIBlockErrors pins AC-10: a read that fails or answers what the strict
 // decoder refuses shows its typed error in the blocks it feeds, never empty
-// rows or a zero cost, while the other blocks keep their rows; an unknown
-// wait kind is never dropped silently.
+// rows or a zero cost, while the other blocks keep their rows; Now needs all
+// three of its reads; an unknown wait kind is never dropped silently.
 // INV-3
 func TestUIBlockErrors(t *testing.T) {
 	f := queueFixture(t)
-	queueBlocks := []string{"running", "waiting", "accounts"}
+	f.closedTask(t, 60, "deliver", "succeeded", "", "done", "delivered")
+	rows := map[string]string{"now": taskLink(14), "queue": taskLink(10), "recent": taskLink(60)}
 	for _, c := range []struct {
 		name            string
 		target          func(*http.Request) bool
@@ -503,78 +362,51 @@ func TestUIBlockErrors(t *testing.T) {
 		broken, healthy []string
 		shown           []string
 	}{
-		{"queue refused", readOf("/v1/queue", false), refused, queueBlocks, []string{"recent"}, []string{"internal", "500"}},
-		{"unknown wait kind", readOf("/v1/queue", false), unknownWait, queueBlocks, []string{"recent"}, []string{unknownFormat}},
-		{"task list undecodable", readOf("/v1/tasks", false), undecodable, []string{"recent"}, []string{"running", "waiting"}, []string{unknownFormat}},
-		{"health refused", readOf("/v1/health", false), refused, []string{"health"}, []string{"running", "recent"}, []string{"health unavailable"}},
+		{"queue refused", readOf("/v1/queue", false), refused, []string{"now", "queue"}, []string{"recent"}, []string{"internal", "500"}},
+		{"unknown wait kind", readOf("/v1/queue", false), unknownWait, []string{"now", "queue"}, []string{"recent"}, []string{unknownFormat}},
+		{"running list undecodable", listOf("running"), undecodable, []string{"now"}, []string{"queue", "recent"}, []string{unknownFormat}},
+		{"blocked list refused", listOf("blocked"), refused, []string{"now"}, []string{"queue", "recent"}, []string{"internal", "500"}},
+		{"done list undecodable", listOf("done"), undecodable, []string{"recent"}, []string{"now", "queue"}, []string{unknownFormat}},
+		{"cancelled list refused", listOf("cancelled"), refused, []string{"recent"}, []string{"now", "queue"}, []string{"internal", "500"}},
+		{"health refused", readOf("/v1/health", false), refused, nil, []string{"now", "queue", "recent"}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			h := ui.New(injected{next: f.reads(at(epoch)), target: c.target, answer: c.answer})
-			body := page(t, h, "/ui/", http.StatusOK)
+			body := page(t, ui.New(injected{next: f.reads(at(epoch)), target: c.target, answer: c.answer}), "/ui/", http.StatusOK)
 			for _, name := range c.broken {
-				block := section(t, body, name)
-				shows(t, block, `class="error"`)
-				shows(t, block, c.shown...)
-				hides(t, block, "<table", "$0.00", "Nothing running.", "Nothing waiting.", "No tasks yet.")
+				errorBlock(t, byID(t, body, name), c.shown...)
 			}
 			for _, name := range c.healthy {
-				block := section(t, body, name)
-				hides(t, block, `class="error"`)
-				if !slices.ContainsFunc([]string{taskLink(10), taskLink(14)}, func(s string) bool { return strings.Contains(block, s) }) {
-					t.Errorf("block %s lost its rows:\n%s", name, block)
+				block := byID(t, body, name)
+				if errs := withClass(block, "error"); len(errs) > 0 {
+					t.Errorf("healthy block %s shows %q", name, errs)
+				}
+				shows(t, block, rows[name])
+			}
+			if c.name == "health refused" {
+				shows(t, visible(byID(t, body, "health")), "health unavailable")
+			}
+			if slices.Contains(c.broken, "queue") {
+				if count := visible(byID(t, body, "count-queued")); strings.ContainsAny(count, "0123456789") {
+					t.Errorf("the queued count reads %q while the queue read failed", count)
 				}
 			}
 		})
 	}
 }
 
-// TestUIDetailReadErrors pins AC-6 for the per-task reads: a task detail the
-// screen needs for a gate, a failure or a retry that fails or is refused
-// shows its error in the blocks it feeds, never a false "none"; a task page
-// whose own read fails shows that error in every block, with no table, row
-// or zero total.
+// TestUITaskPageReadErrors pins AC-10 for the task page: a task page whose
+// own read fails shows that error in every block, with no table, row or
+// zero total, and its live region, page and fragment alike, still names
+// that task's fragment, so the next refresh asks for the same task.
 // INV-3
-func TestUIDetailReadErrors(t *testing.T) {
-	detail := func(n int) func(*http.Request) bool { return readOf("/v1/tasks/"+id(n), false) }
-	for _, c := range []struct {
-		name    string
-		fixture func(*testing.T) *fixture
-		target  func(*http.Request) bool
-		answer  func(http.ResponseWriter, *http.Request, *httptest.ResponseRecorder)
-		broken  []string
-		healthy map[string]string
-		shown   []string
-	}{
-		{"failure gate refused", gatesFixture, detail(20), refused, []string{"gates", "failed"},
-			map[string]string{"recent": taskLink(20)}, []string{"internal", "500"}},
-		{"failure gate undecodable", gatesFixture, detail(20), undecodable, []string{"gates", "failed"},
-			map[string]string{"recent": taskLink(20)}, []string{unknownFormat}},
-		{"retry refused", queueFixture, detail(13), refused, []string{"waiting"},
-			map[string]string{"running": taskLink(14), "recent": taskLink(13)}, []string{"internal", "500"}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			h := ui.New(injected{next: c.fixture(t).reads(at(minute)), target: c.target, answer: c.answer})
-			body := page(t, h, "/ui/", http.StatusOK)
-			for _, name := range c.broken {
-				block := section(t, body, name)
-				shows(t, block, `class="error"`)
-				shows(t, block, c.shown...)
-				hides(t, block, "No gates", "No failures.", "Nothing waiting.")
-			}
-			for name, row := range c.healthy {
-				block := section(t, body, name)
-				hides(t, block, `class="error"`)
-				shows(t, block, row)
-			}
-		})
-	}
+func TestUITaskPageReadErrors(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		answer func(http.ResponseWriter, *http.Request, *httptest.ResponseRecorder)
 		shown  []string
 	}{
-		{"task page refused", refused, []string{"internal", "500"}},
-		{"task page undecodable", undecodable, []string{unknownFormat}},
+		{"refused", refused, []string{"internal", "500"}},
+		{"undecodable", undecodable, []string{unknownFormat}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := setup(t)
@@ -583,16 +415,29 @@ func TestUIDetailReadErrors(t *testing.T) {
 			body := page(t, h, "/ui/tasks/"+id(20), http.StatusOK)
 			shows(t, body, `href="../"`)
 			for _, name := range []string{"task", "timeline", "gates", "waits", "totals"} {
-				block := section(t, body, name)
+				block := byID(t, body, name)
 				shows(t, block, `class="error"`)
 				shows(t, block, c.shown...)
 				hides(t, block, "<table", "<tr", "<li", "No gates", "No waits", "0s")
+			}
+			// The script resolves a swapped-in region's data-src against the
+			// page, so the fragment's resolves against the page path too.
+			path := "/ui/tasks/" + id(20)
+			base, err := url.Parse(path)
+			must(t, err)
+			for _, served := range []string{path, path + "/live"} {
+				live := byID(t, page(t, h, served, http.StatusOK), "live")
+				ref, err := url.Parse(startOf(t, live).attrs["data-src"])
+				must(t, err)
+				if got := base.ResolveReference(ref).Path; got != path+"/live" {
+					t.Errorf("GET %s after a failed read refreshes from %q, want %s", served, got, path+"/live")
+				}
 			}
 		})
 	}
 }
 
-// TestUITaskTitlesAreLinkText pins AC-4: every task link on the screen reads
+// TestUITaskTitlesAreLinkText pins AC-14: every task link on the screen reads
 // as the task's title, so the owner tells tasks apart without their ids.
 func TestUITaskTitlesAreLinkText(t *testing.T) {
 	f := gatesFixture(t)
@@ -605,10 +450,8 @@ func TestUITaskTitlesAreLinkText(t *testing.T) {
 		write(t, f.db, "UPDATE tasks SET title=? WHERE id=?", title(n), id(n))
 	}
 	body := page(t, f.screen(at(minute)), "/ui/", http.StatusOK)
-	for block, tasks := range map[string][]int{
-		"running": {14}, "waiting": {10, 11}, "gates": {20, 30}, "failed": {20}, "recent": {10, 11, 14, 20, 30, 40, 60},
-	} {
-		markup := section(t, body, block)
+	for block, tasks := range map[string][]int{"now": {11, 14, 20, 30}, "queue": {10}, "recent": {40, 60}} {
+		markup := byID(t, body, block)
 		for _, n := range tasks {
 			texts := anchorTexts(markup, taskLink(n))
 			if len(texts) == 0 {
@@ -626,25 +469,51 @@ func TestUITaskTitlesAreLinkText(t *testing.T) {
 // anchorTexts are the visible texts of every anchor in markup carrying attr.
 func anchorTexts(markup, attr string) []string {
 	var out []string
-	for rest := markup; ; {
-		at := strings.Index(rest, attr)
-		if at < 0 {
-			return out
+	for _, a := range named(markup, "a") {
+		if strings.Contains(startTag(a), attr) {
+			out = append(out, visible(a))
 		}
-		rest = rest[at:]
-		open := strings.IndexByte(rest, '>')
-		end := strings.Index(rest, "</a>")
-		if open < 0 || end < open {
-			return out
-		}
-		out = append(out, visible(rest[open+1:end]))
-		rest = rest[end:]
 	}
+	return out
 }
 
-// TestUIAccountWindows pins AC-9: each account row shows one chip per
-// reported window, the name verbatim and its status as the chip's class, for
-// none, one, two and three windows.
+// startTag is the raw start tag of the element whose markup is el.
+func startTag(el string) string {
+	end := strings.IndexByte(el, '>')
+	if end < 0 {
+		return el
+	}
+	return el[:end+1]
+}
+
+// resetsIn is the "resets in" part a chip shows for a window that reports
+// its reset, gateTime seen from minute.
+const resetsIn = "resets in 29m"
+
+// accountChips are the header's limit chips naming account: every chip
+// whose text holds it, a "not reported yet" chip included.
+func accountChips(header, account string) []string {
+	var out []string
+	for _, c := range withClass(header, "chip") {
+		if slices.Contains(strings.FieldsFunc(visible(c), notKeyRune), account) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// notKeyRune splits text into the words a key can be: an account id or a
+// window name.
+func notKeyRune(r rune) bool {
+	isKey := r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.'
+	return !isKey
+}
+
+// TestUIAccountWindows pins AC-9: the header shows one limit chip per
+// reported window of each account, naming the account, the window and,
+// when reported, when it resets, its status as the chip's class; an account
+// without windows says so; each account has a usage pill apart from its
+// chips.
 func TestUIAccountWindows(t *testing.T) {
 	f := setup(t)
 	windows := map[string][]object{
@@ -669,32 +538,40 @@ func TestUIAccountWindows(t *testing.T) {
 		f.finished(t, 10+i, "execute", "succeeded", "", 5, epoch)
 		write(t, f.db, "UPDATE stage_runs SET account_id=?, limit_windows_json=? WHERE id=?", name, encoded(t, windows[name]), id((10+i)*10))
 	}
-	block := section(t, page(t, f.screen(at(minute)), "/ui/", http.StatusOK), "accounts")
+	header := byID(t, page(t, f.screen(at(minute)), "/ui/", http.StatusOK), "health")
 	for _, name := range order {
-		row := rowOf(t, block, name)
-		want(t, strings.Count(row, `class="chip `), len(windows[name]))
+		chips := accountChips(header, name)
+		if windows[name] == nil {
+			if len(chips) != 1 || !strings.Contains(visible(chips[0]), "not reported yet") {
+				t.Errorf("account %s: chips %q, want one reading not reported yet", name, chips)
+			}
+		} else {
+			want(t, len(chips), len(windows[name]))
+		}
 		for _, w := range windows[name] {
 			status := "unknown"
 			if w["status"] != nil {
 				status = w["status"].(string)
 			}
-			shows(t, row, w["window"].(string), `class="chip chip-`+status+`"`)
+			found := slices.ContainsFunc(chips, func(c string) bool {
+				k := startOf(t, c)
+				resets := strings.Contains(visible(c), resetsIn)
+				return k.hasClass("chip-"+status) && slices.Contains(strings.FieldsFunc(visible(c), notKeyRune), w["window"].(string)) &&
+					resets == (w["resets_at"] != nil)
+			})
+			if !found {
+				t.Errorf("account %s: no chip-%s chip names %s, %q only when it reports a reset, in %q", name, status, w["window"], resetsIn, chips)
+			}
 		}
-		if windows[name] == nil {
-			shows(t, row, "not reported yet")
+		pills := 0
+		for _, p := range withClass(header, "usage") {
+			if startOf(t, p).hasClass("chip") {
+				t.Errorf("a usage pill is styled as a limit chip: %s", p)
+			}
+			if slices.Contains(strings.FieldsFunc(visible(p), notKeyRune), name) {
+				pills++
+			}
 		}
+		want(t, pills, 1)
 	}
-}
-
-// rowOf is the table row of block that names text.
-func rowOf(t *testing.T, block, text string) string {
-	t.Helper()
-	for _, row := range strings.Split(block, "<tr")[1:] {
-		row = row[:strings.Index(row+"</tr>", "</tr>")]
-		if strings.Contains(row, ">"+text+"<") {
-			return row
-		}
-	}
-	t.Fatalf("no row names %q in\n%s", text, block)
-	return ""
 }

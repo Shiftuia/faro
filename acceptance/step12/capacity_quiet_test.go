@@ -170,8 +170,8 @@ func TestPendingRequestWarnsOnceAfterThreshold(t *testing.T) {
 	if loud := logs.atLeast(slog.LevelInfo); len(loud) > 0 {
 		t.Fatalf("a pending request was logged within its first minute:\n%s", strings.Join(loud, "\n"))
 	}
-	running := section(t, page(t, f.screen(clock.now), "/ui/", http.StatusOK), "running")
-	row := visible(rowWith(t, running, `href="tasks/`+string(task)+`"`))
+	now := byID(t, page(t, f.screen(clock.now), "/ui/", http.StatusOK), "now")
+	row := visible(laneWith(t, now, `href="tasks/`+string(task)+`"`))
 	if !strings.Contains(row, "no answer from host broker") && !strings.Contains(row, "waiting for host capacity") {
 		t.Errorf("the pending run's wait does not name the broker: %s", row)
 	}

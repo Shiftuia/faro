@@ -158,7 +158,7 @@ func routes(read, write http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /v1/", read)
 	mux.Handle("POST /v1/", write)
-	mux.Handle("GET /ui/", ui.New(read))
+	mux.Handle("/ui/", ui.New(read))
 	return mux
 }
 

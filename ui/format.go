@@ -10,27 +10,6 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// stamp renders a timestamp relative to now on the screen, with the UTC
-// value kept for the row's title attribute (empty title for an absent one).
-func stamp(now time.Time, ts contract.Timestamp) (text, title string) {
-	if ts == "" {
-		return "", ""
-	}
-	at, err := time.Parse(time.RFC3339Nano, string(ts))
-	if err != nil {
-		return string(ts), ""
-	}
-	return relative(now, at), string(ts)
-}
-
-// stampPtr is stamp for a nullable timestamp.
-func stampPtr(now time.Time, ts *contract.Timestamp) (text, title string) {
-	if ts == nil {
-		return "", ""
-	}
-	return stamp(now, *ts)
-}
-
 // asOf renders the page's own "as of": the health check's timestamp
 // relative to now, clamped to now whenever it is later. The screen reads
 // health after the queue, so a health check after the queue's own instant is
@@ -59,29 +38,39 @@ func absolutePtr(ts *contract.Timestamp) string {
 	return string(*ts)
 }
 
-// cost renders usage so far as money: empty while there is none, "$0.00" for
-// a zero sum, a "~" prefix while it is partial.
-func cost(u *contract.Usage) string {
-	if u == nil {
-		return ""
+// dash is shown for a text cell with nothing to say: a queued task with no
+// wait, a closed task with no delivery ref.
+const dash = "—"
+
+// dollarDash is "—": never a bare zero for a cost the read API did not
+// report.
+const dollarDash = dash
+
+// moneyOrDash is the one producer of money text: "—" for a nil cost, since
+// an unreported cost is never a free $0.00; otherwise a dollar sign and two
+// decimals, "~" prefixed while the sum is partial. Every rendered cost on
+// the screen, a run's, a task's or an account's, goes through it.
+func moneyOrDash(costUSD *contract.Decimal, partial bool) string {
+	if costUSD == nil {
+		return dollarDash
 	}
-	raw := "0"
-	if u.CostUSD != nil {
-		raw = string(*u.CostUSD)
+	prefix := ""
+	if partial {
+		prefix = "~"
 	}
-	text := dollars(raw)
-	if u.Partial {
-		return "~" + text
-	}
-	return text
+	return prefix + "$" + twoDecimals(string(*costUSD))
 }
 
-// dollars renders a decimal USD amount with a "$" sign and exactly two
-// decimal digits, rounded half away from zero, so the owner never reads a
-// bare number as money.
-func dollars(raw string) string {
-	return "$" + twoDecimals(raw)
+// runCost renders a run's usage so far: "—" while the run has none.
+func runCost(u *contract.Usage) string {
+	if u == nil {
+		return dollarDash
+	}
+	return moneyOrDash(u.CostUSD, u.Partial)
 }
+
+// taskCost renders a task's total usage.
+func taskCost(u contract.Usage) string { return moneyOrDash(u.CostUSD, u.Partial) }
 
 // twoDecimals is raw, an exact decimal, rendered to exactly two fractional
 // digits.
@@ -119,19 +108,60 @@ func roundHalfAway(r *big.Rat) *big.Int {
 	return q
 }
 
-// screenWait renders a row's wait: its first wait's text, relative to now,
-// with every wait's absolute text in the title, so the row stays one line
-// wide whatever its count of waits.
-func screenWait(now time.Time, waits []contract.Wait) waitItem {
-	if len(waits) == 0 {
-		return waitItem{}
+// sumDecimals adds exact decimal literals; a malformed one counts as zero,
+// which cannot happen for a server-reported sum.
+func sumDecimals(raw []string) string {
+	sum := new(big.Rat)
+	for _, s := range raw {
+		if r, ok := new(big.Rat).SetString(s); ok {
+			sum.Add(sum, r)
+		}
 	}
-	text, _ := renderWait(waits[0]).Relative(now)
-	titles := make([]string, len(waits))
-	for i, w := range waits {
-		titles[i] = renderWait(w).Absolute()
+	return sum.RatString()
+}
+
+// shortDuration renders a span of seconds the way Recent shows it: the
+// coarsest unit that keeps the number small, never negative.
+func shortDuration(seconds int) string {
+	if seconds < 0 {
+		seconds = 0
 	}
-	return waitItem{Text: text, Title: strings.Join(titles, "; ")}
+	return roughDuration(time.Duration(seconds) * time.Second)
+}
+
+// elapsedSeconds is whole seconds from one timestamp to a later one; ok is
+// false for an unparsable pair.
+func elapsedSeconds(from, to contract.Timestamp) (int, bool) {
+	a, err1 := time.Parse(time.RFC3339Nano, string(from))
+	b, err2 := time.Parse(time.RFC3339Nano, string(to))
+	if err1 != nil || err2 != nil {
+		return 0, false
+	}
+	return int(b.Sub(a) / time.Second), true
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+func shortSHA(sha contract.GitSHA) string {
+	s := string(sha)
+	if len(s) > 8 {
+		return s[:8]
+	}
+	return s
+}
+
+// splitRef splits a delivery ref "<path>@<commit>" at its last "@": the
+// path with a "refs/heads/" prefix dropped, and the commit's first 8 hex
+// digits.
+func splitRef(ref string) (path, shortCommit string) {
+	at := strings.LastIndexByte(ref, '@')
+	if at < 0 {
+		return ref, ""
+	}
+	path = strings.TrimPrefix(ref[:at], "refs/heads/")
+	commit := ref[at+1:]
+	if len(commit) > 8 {
+		commit = commit[:8]
+	}
+	return path, commit
+}

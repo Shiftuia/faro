@@ -11,9 +11,11 @@ import (
 const submitOnlyCredential = "daemon-fixture-submit-only"
 
 // TestServeUIAuth pins AC-1 and AC-2 on the composed daemon: faro serve
-// mounts the read-only pages on its loopback listener behind the read
-// permission, and every answer, refusals and the stylesheet included,
-// forbids script and foreign framing.
+// mounts the read-only pages, their live fragment and assets on its
+// loopback listener behind the read permission, and every answer, refusals
+// and assets included, allows script from its own origin only and forbids
+// foreign framing; no page loads any script but faro.js; a write method is
+// refused under the same policy and never cached.
 func TestServeUIAuth(t *testing.T) {
 	f := newFixture(t)
 	f.cfg["clients"] = append(f.cfg["clients"].([]document), client("writer", submitOnlyCredential, "submit"))
@@ -39,7 +41,10 @@ func TestServeUIAuth(t *testing.T) {
 		{"/ui/", unknownCredential, "text/html", http.StatusUnauthorized},
 		{"/ui/", submitOnlyCredential, "text/html", http.StatusForbidden},
 		{"/ui/tasks/0193a1b2-0000-7000-8000-000000000999", readCredential, "text/html", http.StatusNotFound},
+		{"/ui/live", readCredential, "text/html", http.StatusOK},
+		{"/ui/live", submitOnlyCredential, "text/html", http.StatusForbidden},
 		{"/ui/static/faro.css", readCredential, "text/css", http.StatusOK},
+		{"/ui/static/faro.js", readCredential, "text/javascript", http.StatusOK},
 	} {
 		resp, err := request(t, t.Context(), client, http.MethodGet, "http://"+address+row.path, row.credential, nil)
 		body := strings.ToLower(string(response(t, resp, err, row.status)))
@@ -47,20 +52,33 @@ func TestServeUIAuth(t *testing.T) {
 			t.Errorf("GET %s: content type %q, want %s", row.path, got, row.contentType)
 		}
 		policy := resp.Header.Get("Content-Security-Policy")
-		for _, directive := range []string{"script-src 'none'", "frame-ancestors 'self'"} {
+		for _, directive := range []string{"script-src 'self'", "connect-src 'self'", "frame-ancestors 'self'"} {
 			if !strings.Contains(policy, directive) {
 				t.Errorf("GET %s: Content-Security-Policy %q lacks %q", row.path, policy, directive)
 			}
 		}
-		if strings.Contains(body, "<script") || strings.Contains(body, "<form") {
-			t.Errorf("GET %s: the page carries a script or a form", row.path)
+		if !strings.HasPrefix(row.contentType, "text/html") {
+			continue
+		}
+		if strings.Count(body, "<script") != strings.Count(body, `<script src="`) ||
+			strings.Count(body, "<script") != strings.Count(body, `static/faro.js"`) || strings.Contains(body, "<form") {
+			t.Errorf("GET %s: the page carries a script other than faro.js, or a form", row.path)
 		}
 	}
-	resp, err := request(t, t.Context(), client, http.MethodPost, "http://"+address+"/ui/", readCredential, nil)
-	must(t, err)
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusMethodNotAllowed {
-		t.Errorf("POST /ui/: status %d, want 405", resp.StatusCode)
+	for _, path := range []string{"/ui/", "/ui/live"} {
+		resp, err := request(t, t.Context(), client, http.MethodPost, "http://"+address+path, readCredential, nil)
+		must(t, err)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusMethodNotAllowed {
+			t.Errorf("POST %s: status %d, want 405", path, resp.StatusCode)
+		}
+		if policy := resp.Header.Get("Content-Security-Policy"); !strings.Contains(policy, "default-src 'none'") ||
+			!strings.Contains(policy, "frame-ancestors 'self'") {
+			t.Errorf("POST %s: refused without the UI's Content-Security-Policy: %q", path, policy)
+		}
+		if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+			t.Errorf("POST %s: Cache-Control %q, want no-store", path, got)
+		}
 	}
 	p.terminate(t)
 }
