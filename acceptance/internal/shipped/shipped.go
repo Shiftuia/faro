@@ -71,8 +71,14 @@ func WorkType(t testing.TB, name string) []byte {
 // of previews, which no longer ship one.
 func DevPreview(t testing.TB) []byte {
 	t.Helper()
+	return Preview(t, "dev.repo-lite")
+}
+
+// Preview is the shipped declaration name turned into a preview naming the one gap "later".
+func Preview(t testing.TB, name string) []byte {
+	t.Helper()
 	var d map[string]any
-	if err := json.Unmarshal(WorkType(t, "dev.repo-lite"), &d); err != nil {
+	if err := json.Unmarshal(WorkType(t, name), &d); err != nil {
 		t.Fatal(err)
 	}
 	d["status"], d["gaps"] = "preview", []any{"later"}
@@ -83,14 +89,16 @@ func DevPreview(t testing.TB) []byte {
 	return raw
 }
 
-// PreviewWorkTypesDir is a fresh work_types_dir holding research, DevPreview as dev.repo-lite and every shipped
-// result schema: the shipped set with dev.repo-lite still a preview, for a config fixture that holds research's
-// bindings alone.
+// PreviewWorkTypesDir is a fresh work_types_dir holding research, every other shipped declaration made a preview
+// and every shipped result schema: the shipped set with the development types still previews, for a config fixture
+// that holds research's bindings alone.
 func PreviewWorkTypesDir(t testing.TB) string {
 	t.Helper()
 	files := AllSchemas(t)
 	files["research.json"] = WorkType(t, "research")
-	files["dev.repo-lite.json"] = DevPreview(t)
+	for _, name := range []string{"dev.repo-lite", "dev.repo"} {
+		files[name+".json"] = Preview(t, name)
+	}
 	dir := t.TempDir()
 	WriteWorkTypes(t, dir, files)
 	return dir

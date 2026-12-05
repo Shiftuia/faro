@@ -1,0 +1,27 @@
+{
+  "schema": "faro/gate.v1",
+  "valid": true,
+  "instance": {
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000031",
+    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000009",
+    "kind": "failure",
+    "state": "open",
+    "question": "review ended changes 3 times; its edge to implement allows 2.",
+    "options": [
+      {"id": "cancel", "label": "Cancel", "effect": "cancel"},
+      {"id": "retry", "label": "Retry", "effect": "resume"},
+      {"id": "extend_budget", "label": "Extend budget", "effect": "resume"}
+    ],
+    "default_option": "cancel",
+    "deadline": null,
+    "allowed_actors": ["maintainer", "reviewer"],
+    "opened_at": "2026-12-05T10:00:00Z",
+    "answer": null,
+    "closed_at": null,
+    "context": {
+      "source": "edge_bound",
+      "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000009"
+    }
+  }
+}

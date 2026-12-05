@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +38,13 @@ func (w *Worker) pinRepos(ctx context.Context, job contract.Job) (prepare.Pins, 
 		return nil, errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))
 	}
 	for _, repo := range job.Repos {
+		// A checkout already names a commit (an earlier run's harvested output): it already lives
+		// in the repo's clone, from the harvest that recorded it, so pinRepos fetches nothing more
+		// (work-types-and-roles: "Review input").
+		if repo.Checkout != nil {
+			pins[repo.RepoID] = repo.Checkout.Commit
+			continue
+		}
 		remote := w.deps.Repos[repo.RepoID].Remote
 		if remote == "" {
 			w.dropPins(ctx, job, pins)
@@ -119,6 +127,57 @@ func (w *Worker) pinRwMain(
 	}
 	checkoutCommit, err = fetchPin(base, "checkout")
 	return mainPin, checkoutCommit, refs, err
+}
+
+// protectedExactPaths is every path git diff --no-renames --name-only names in Faro's own clone,
+// across every protected output outputs lists, sorted and unique, for Prepare to publish as
+// dev.protected_exact (run-isolation: "Protected outputs match exactly"). A diff that fails, or a
+// path outside the checkout filepath.IsLocal refuses, is prepare.ErrDevSettings: the run ends
+// protocol_error before any container.
+func (w *Worker) protectedExactPaths(ctx context.Context, repo contract.JobReposElem, outputs []contract.ProtectedOutput) ([]contract.RelPath, error) {
+	seen := make(map[contract.RelPath]bool, len(outputs))
+	var out []contract.RelPath
+	for _, po := range outputs {
+		raw, err := runGit(ctx, w.deps.GitTimeout, string(repo.ClonePath),
+			"diff", "--no-renames", "--name-only", "-z", string(po.Base), string(po.Commit))
+		if err != nil {
+			return nil, fmt.Errorf("worker: protected output %s diff: %w: %w", po.Stage, prepare.ErrDevSettings, err)
+		}
+		for _, p := range strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00") {
+			if p == "" {
+				continue
+			}
+			if !filepath.IsLocal(p) {
+				return nil, fmt.Errorf("worker: protected output %s diff names path %q outside the checkout: %w",
+					po.Stage, p, prepare.ErrDevSettings)
+			}
+			rp := contract.RelPath(p)
+			if !seen[rp] {
+				seen[rp] = true
+				out = append(out, rp)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// reviewPatch is `git diff --no-renames <base> <commit>` in Faro's own clone, under the fetch
+// lock, for an ro-main review job's prompt (agent-turns: "What the review prompt names"); the
+// agent image has no git and a deleted file is absent from the checkout, so the prompt carries the
+// change itself. A failing diff is prepare.ErrDevSettings: the run ends protocol_error before any
+// container.
+func (w *Worker) reviewPatch(ctx context.Context, repo contract.JobReposElem, base, commit contract.GitSHA) (string, error) {
+	unlock, err := w.fetchLock(ctx, repo.ClonePath)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	raw, err := runGit(ctx, w.deps.GitTimeout, string(repo.ClonePath), "diff", "--no-renames", string(base), string(commit))
+	if err != nil {
+		return "", fmt.Errorf("worker: review diff %s to %s: %w: %w", base, commit, prepare.ErrDevSettings, err)
+	}
+	return string(raw), nil
 }
 
 // dropRwMainPins removes every ref pinRwMain made, whatever became of the run's context.

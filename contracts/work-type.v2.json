@@ -341,6 +341,21 @@
         "params": {
           "type": "object",
           "description": "Opaque to core; checked at startup by the workspace kind that owns them."
+        },
+        "protect_outputs_of": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/stage_id"
+          },
+          "maxItems": 16,
+          "uniqueItems": true,
+          "default": [],
+          "description": "rw-main only: stages whose recorded outputs the run may not change; core copies every one of them into the start job's dev.protected_outputs, oldest first, and every path their diffs name is refused by the harvest, matched exactly."
+        },
+        "writes_protected_paths": {
+          "type": "boolean",
+          "default": false,
+          "description": "rw-main only, on a stage another stage's protect_outputs_of names: the run may change the repo contract's protected_paths, which its job then carries empty; the stages protecting its outputs may not change what it wrote."
         }
       }
     },
@@ -435,8 +450,49 @@
             }
           },
           "description": "Tagged object: exactly one of stage, gate, end is non-null (semantic rule)."
+        },
+        "max_traversals": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9,
+          "description": "Bounds an edge to a stage: the task takes it while its succeeded runs of `from` that ended `on`, the run just ended included, number at most this; past it the task takes `exhausted`. Omitted: unbounded, which no cycle may rely on."
+        },
+        "exhausted": {
+          "$ref": "#/$defs/edge_exhausted"
         }
       }
+    },
+    "edge_exhausted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "gate",
+        "end"
+      ],
+      "properties": {
+        "gate": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/gate_kind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "failure only: a failure gate on the run whose outcome passed the bound, context source edge_bound."
+        },
+        "end": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/outcome_code"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "description": "Where a bounded edge leads once its bound is passed. Tagged object: exactly one of gate, end is non-null (semantic rule)."
     }
   },
   "x-faro-interruptible": {
@@ -459,7 +515,11 @@
     "an execute stage's result_schema is a schema loaded from work_types_dir/schemas",
     "a decision gate edge leaves an outcome of a result schema carrying the envelope question; a failure gate edge leaves a deliver stage's rejected or a check stage's failed",
     "gate targets use kinds listed in gate_kinds",
-    "terminal_outcomes equals the set of end outcomes in the graph",
+    "an edge declares max_traversals exactly when it declares exhausted, and only with a non-null to.stage; exactly one of exhausted.gate, exhausted.end is non-null, and exhausted.gate is failure",
+    "removing every edge that declares max_traversals leaves the stages and their to.stage edges acyclic",
+    "terminal_outcomes equals the set of end outcomes in the graph, exhausted ends included",
+    "protect_outputs_of sits only on an agent stage whose workspace slot one is rw-main and lists other such execute stages, each once",
+    "writes_protected_paths is true only on an agent stage whose workspace slot one is rw-main and that another stage's protect_outputs_of names",
     "an agent stage's workspace slot is non-null exactly when intake.repos lists its count; an alias names a listed count; alias names are unique across declarations",
     "input_from lists existing execute or check stages, each once; a deliver or check stage lists at least one; a check stage lists only execute stages whose workspace slot one is rw-main, the stages that record an output commit",
     "repo_lease from task_primary has a null repo_id and needs intake.repos without zero; from config names a repo_id; a deliver stage has a repo_lease",

@@ -98,7 +98,8 @@ func wantEdge(t testing.TB, d worktype.Declaration, from contract.Key, on contra
 
 // The shipped dev.repo-lite loads beside research as an active type naming no gap, its last one built, with item 6's
 // graph: an agent writing a fresh checkout of the task's one repo, a check of its output, and a local branch for
-// the human merge, all on the repo's toolchain image. Research stays active with no gap.
+// the human merge, all on the repo's toolchain image. A failed check goes back to implement, which takes the check's
+// result as its input, at most twice; the third failure opens a failure gate. Research stays active with no gap.
 func TestDevRepoLiteShipsActive(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
@@ -107,7 +108,7 @@ func TestDevRepoLiteShipsActive(t *testing.T) {
 	equal(t, "research gaps", len(research.Decl.Gaps), 0)
 
 	dev := named(t, decls, "dev.repo-lite")
-	equal(t, "version", dev.Ref.Version, 6)
+	equal(t, "version", dev.Ref.Version, 7)
 	equal(t, "status", dev.Decl.Status, contract.WorkTypeStatusActive)
 	equal(t, "gaps", len(dev.Decl.Gaps), 0)
 	if !slices.Equal(dev.Decl.Intake.Repos, []contract.RepoCount{contract.RepoCountOne}) {
@@ -119,8 +120,8 @@ func TestDevRepoLiteShipsActive(t *testing.T) {
 	equal(t, "implement kind", implement.Kind, contract.StageKindExecute)
 	equal(t, "implement capacity", implement.Capacity, contract.Key("agent-build"))
 	equal(t, "implement lease", implement.RepoLease, (*contract.StageRepoLease)(nil))
-	if !slices.Equal(implement.InputFrom, []contract.Key{"implement"}) || implement.Agent == nil {
-		t.Fatalf("implement %+v, want an agent stage taking its own output", implement)
+	if !slices.Equal(implement.InputFrom, []contract.Key{"check", "implement"}) || implement.Agent == nil {
+		t.Fatalf("implement %+v, want an agent stage taking the check's result and its own output", implement)
 	}
 	a := implement.Agent
 	equal(t, "role", a.Role, contract.Key("dev"))
@@ -155,7 +156,8 @@ func TestDevRepoLiteShipsActive(t *testing.T) {
 	wantEdge(t, dev, "implement", contract.StageOutcomeDone, "stage check")
 	wantEdge(t, dev, "implement", contract.StageOutcomeBlocked, "gate decision")
 	wantEdge(t, dev, "check", contract.StageOutcomePassed, "stage deliver")
-	wantEdge(t, dev, "check", contract.StageOutcomeFailed, "gate failure")
+	wantEdge(t, dev, "check", contract.StageOutcomeFailed, "stage implement")
+	wantBound(t, dev, "check", contract.StageOutcomeFailed, 2, "gate failure")
 	wantEdge(t, dev, "deliver", contract.StageOutcomeDelivered, "end checked")
 	wantEdge(t, dev, "deliver", contract.StageOutcomeRejected, "gate failure")
 }

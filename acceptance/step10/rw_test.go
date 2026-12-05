@@ -98,6 +98,7 @@ func devDeclaration(t *testing.T) []byte {
 	d["name"], d["status"] = devProbe, "active"
 	delete(d, "gaps")
 	d["stages"] = d["stages"].([]any)[:1]
+	d["stages"].([]any)[0].(map[string]any)["input_from"] = []any{"implement"}
 	to := func(gate, end any) map[string]any { return map[string]any{"stage": nil, "gate": gate, "end": end} }
 	d["edges"] = []any{
 		map[string]any{"from": "implement", "on": "done", "to": to(nil, "checked")},
@@ -110,9 +111,11 @@ func devDeclaration(t *testing.T) []byte {
 
 // devRun is one rw-main task through the writer, the dispatcher and the container worker.
 type devRun struct {
-	repo   contract.ConfigReposElem
-	base   *contract.Key
-	memMiB int
+	// declaration, when set, replaces devDeclaration: a declaration named devProbe naming result.dev.v1.
+	declaration []byte
+	repo        contract.ConfigReposElem
+	base        *contract.Key
+	memMiB      int
 	// startJob, when set, edits the start job's payload before the worker handles it.
 	startJob func(job map[string]any)
 	// edit is the agent's work on the checkout before the payload runs; nil adds notes/change.txt, so a done
@@ -153,7 +156,11 @@ func runDev(t *testing.T, f runFixture, run devRun) devOutcome {
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
 	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)
-	reply := submitDev(t, writer, run.repo.ID, run.base)
+	declaration := run.declaration
+	if declaration == nil {
+		declaration = devDeclaration(t)
+	}
+	reply := submitDeclared(t, writer, declaration, run.repo.ID, run.base)
 
 	out := devOutcome{workspaceRoot: string(cfg.Server.WorkspaceRoot)}
 	units := &quietUnit{}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -45,14 +46,18 @@ type Request struct {
 	Base                      contract.GitSHA
 	Run                       contract.UUID
 	Protected                 []contract.RelPath
-	Sensitive                 []contract.RelPath
-	Limits                    Limits
-	Author                    contract.GitIdentity
-	When                      time.Time
-	Message                   string
-	RequireChange             bool
-	Scanner                   SecretScanner
-	GitTimeout                time.Duration
+	// ProtectedExact is every protected output's diff path (run-isolation: "Protected outputs
+	// match exactly"), refused on a whole-path match alone, never Protected's component rule, so a
+	// same-named path elsewhere stays ordinary work.
+	ProtectedExact []contract.RelPath
+	Sensitive      []contract.RelPath
+	Limits         Limits
+	Author         contract.GitIdentity
+	When           time.Time
+	Message        string
+	RequireChange  bool
+	Scanner        SecretScanner
+	GitTimeout     time.Duration
 }
 
 // Output is what a harvest recorded: nil with a nil error means an unchanged tree that
@@ -138,6 +143,9 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 		return nil, refuseHarvest("gitlink", path)
 	}
 	if path, ok := firstMatch(diff, req.Protected); ok {
+		return nil, refuse(contract.FailureClassPermissionViolation, "protected", path)
+	}
+	if path, ok := firstExactMatch(diff, req.ProtectedExact); ok {
 		return nil, refuse(contract.FailureClassPermissionViolation, "protected", path)
 	}
 	message := req.Message + sensitiveTrailers(diff, req.Sensitive)
@@ -290,6 +298,17 @@ func firstGitlink(diff []diffEntry) (string, bool) {
 func firstMatch(diff []diffEntry, entries []contract.RelPath) (string, bool) {
 	for _, e := range diff {
 		if matchesAny(entries, e.components) {
+			return e.path, true
+		}
+	}
+	return "", false
+}
+
+// firstExactMatch is the first entry diff changes whose whole path, never a component, matches one
+// of exact (run-isolation: "Protected outputs match exactly").
+func firstExactMatch(diff []diffEntry, exact []contract.RelPath) (string, bool) {
+	for _, e := range diff {
+		if slices.Contains(exact, contract.RelPath(e.path)) {
 			return e.path, true
 		}
 	}

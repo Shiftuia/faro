@@ -140,6 +140,10 @@
                   },
                   "from_run": {
                     "$ref": "common.v1.json#/$defs/stage_run_id"
+                  },
+                  "diff_base": {
+                    "$ref": "common.v1.json#/$defs/git_sha",
+                    "description": "ro-main only: the base of the task's oldest recorded output, the commit the task's writable work started from; the prompt names it as the commit the checkout's change is reviewed against."
                   }
                 }
               },
@@ -147,7 +151,7 @@
                 "type": "null"
               }
             ],
-            "description": "rw-main only: the output commit of the newest succeeded run of a stage the stage's input_from lists that recorded one; absent or null, the run starts at its pin. A check job needs it: without one the run ends protocol_error before any container."
+            "description": "rw-main and ro-main: the output commit of the newest succeeded run of a stage the stage's input_from lists that recorded one; absent or null, the run starts at its pin. An ro-main checkout of it is a fresh clone mounted read-only. A check job needs it: without one the run ends protocol_error before any container."
           }
         }
       },
@@ -327,7 +331,11 @@
             "$ref": "common.v1.json#/$defs/rel_path"
           },
           "maxItems": 512,
-          "description": "Empty in the start job. Published: the main branch contract's protected_paths alone, as written; the harvest refuses a change to them."
+          "description": "Empty in the start job. Published: the main branch contract's protected_paths alone, as written, or empty when writes_protected_paths is true; the harvest refuses a change to them."
+        },
+        "writes_protected_paths": {
+          "type": "boolean",
+          "description": "Filled by core from the stage's writes_protected_paths; absent means false. True: Prepare publishes protected empty, so the run may change the contract's protected_paths."
         },
         "read_only": {
           "type": "array",
@@ -373,9 +381,50 @@
             }
           ],
           "description": "null in the start job. Published: the commit Prepare checked out, before any container starts; the harvest's base and its output's, never read from the checkout's own .git, which the agent can rewrite."
+        },
+        "protected_outputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/protected_output"
+          },
+          "maxItems": 64,
+          "description": "Filled by core: for each stage the stage's protect_outputs_of names, every recorded output of that stage's runs in the task, oldest first, so a resumed or repeated run never drops an earlier one's paths; absent means none."
+        },
+        "protected_exact": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/rel_path"
+          },
+          "maxItems": 65536,
+          "description": "Absent in the start job. Published: every path git diff --no-renames --name-only base commit names in Faro's clone for each protected output, sorted and unique; the harvest refuses a change to any of them, comparing whole paths."
         }
       },
-      "description": "Core fills images and harvest; Prepare reads the rest from the repo contract at the main branch's pin, adds the checkout commit as base, and publishes it in job.json."
+      "description": "Core fills images, harvest and protected_outputs; Prepare reads the rest from the repo contract at the main branch's pin and the protected outputs' diffs, adds the checkout commit as base, and publishes it in job.json."
+    },
+    "protected_output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "from_run",
+        "base",
+        "commit"
+      ],
+      "properties": {
+        "stage": {
+          "$ref": "common.v1.json#/$defs/stage_id"
+        },
+        "from_run": {
+          "$ref": "common.v1.json#/$defs/stage_run_id"
+        },
+        "base": {
+          "$ref": "common.v1.json#/$defs/git_sha"
+        },
+        "commit": {
+          "$ref": "common.v1.json#/$defs/git_sha"
+        }
+      },
+      "description": "One recorded stage output whose changed paths a later run may not change: the run's output base and commit, both in Faro's clone of the job's repo."
     },
     "check_spec": {
       "type": "object",

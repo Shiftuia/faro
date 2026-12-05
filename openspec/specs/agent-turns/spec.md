@@ -102,11 +102,19 @@ A turn of an `rw` run SHALL run the CLI non-interactively with `Bash`, `Edit` an
 - **AND** X-59 residual: the replayed capture is `tool-use-ok` (`--allowedTools Read`); the `rw` flags meet the installed CLI first in the first real run, recorded in `docs/status.md`
 
 ### Requirement: What the writable prompt names
-An `rw-main` run's prompt SHALL name its checkout's commit and source (the base branch, or the run whose output it continues), its protected entries as paths whose change fails the run, and its contract's check argv as one compact JSON array.
+An `rw-main` run's prompt SHALL name its checkout's commit and source (the base branch, or the run whose output it continues), its protected entries and protected output paths as paths whose change fails the run, and its contract's check argv as one compact JSON array, stating no outcome the check should reach: the stage's guidance states it.
 
 #### Scenario: Prompt names the rules (step10: TestRwTurnMountsTheWholeCheckoutWritable, TestRwCheckoutClonesTheJobCheckoutElseTheBasePin)
 - **WHEN** an `rw-main` run is prepared from a run's output; from a base branch; with a check argument holding a space
 - **THEN** its prompt names every protected entry and the argv as one JSON array; the commit and that run; the commit and that branch
+
+#### Scenario: Protected output paths named (step10: TestRwRunRefusesAChangeToAProtectedOutput)
+- **WHEN** an `rw-main` run is prepared with a protected output
+- **THEN** its prompt names each path the output changed
+
+#### Scenario: Check outcome left to the stage (step10: TestRwPromptNamesTheCheckWithoutItsOutcome)
+- **WHEN** an `rw-main` run is prepared with a check argv
+- **THEN** no prompt line naming the argv says the check should pass or fail
 
 ### Requirement: Only the terminal event is strict
 Every stream line SHALL be checked before dispatch (valid UTF-8, one object with a `type`, no duplicate member, this session's `session_id`, at most 1 MiB). A refused line SHALL add no result, usage, confirmation or progress and SHALL be logged as a warning and skipped, but a refused line that still reads as a `result`, or a `result` of another session, SHALL forbid success.
@@ -119,3 +127,10 @@ Every stream line SHALL be checked before dispatch (valid UTF-8, one object with
 - **WHEN** a `result` holding a lone surrogate, or another session's `result`, precedes a valid result; such a `result` is the whole stream; refused heartbeats repeat
 - **THEN** `protocol_error` with no candidate; no terminal event, session, tokens or cost; `stalled` with no session, model or usage
 - **AND** X-46: an endless writer is bounded only by the wall budget, a full disk ending the run `lost`; a line over 1 MiB is skipped
+
+### Requirement: What the review prompt names
+An `ro-main` run whose job carries a checkout SHALL name in its prompt the checkout's commit, the run whose output it is, and its `diff_base` as the commit the change is reviewed against, and SHALL carry the patch `git diff --no-renames <diff_base> <commit>` from Faro's clone, since the agent image has no git and a deleted file is absent from the checkout.
+
+#### Scenario: Review prompt (step10: TestReviewRunReadsTheJobCheckoutReadOnly)
+- **WHEN** an `ro-main` run is prepared with a checkout and a diff base, the change deleting one file and editing another
+- **THEN** its prompt names the commit, that run and the diff base, and holds the patch: the deleted file's removed lines and the edited file's added ones

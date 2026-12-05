@@ -129,7 +129,7 @@ A check's stdout and stderr SHALL go as one stream to `<run dir>/check.log` (`06
 - **THEN** `check.log` holds exactly the first `output_bytes` bytes, the stderr line among them; the result counts every byte and is `truncated`; the tail is valid UTF-8 of at most 16384 bytes ending with the last line, each refused byte or control a U+FFFD and the tab kept
 
 ### Requirement: Protected paths from the repo contract
-An `rw` run's protected paths SHALL be its main branch contract's `[dev] protected_paths` alone: an entry without `/` matches any path component, one with `/` its path from the root and all below, split on `/`, never a regex. Its container SHALL mount the checkout read-write, `.git` included, with no read-only path beneath it, and `/scratch` as tmpfs with a scratch-aware `TMPDIR` and `GOTMPDIR`.
+An `rw` run's protected paths SHALL be its main branch contract's `[dev] protected_paths` alone, and none when its job sets `writes_protected_paths`: an entry without `/` matches any path component, one with `/` its path from the root and all below, split on `/`, never a regex. Its container SHALL mount the checkout read-write, `.git` included, with no read-only path beneath it, and `/scratch` as tmpfs with a scratch-aware `TMPDIR` and `GOTMPDIR`.
 
 #### Scenario: Whole checkout writable (step10: TestRwTurnMountsTheWholeCheckoutWritable)
 - **WHEN** an `rw` turn launches on a checkout holding the contract's entries, `.github/` and `faro-contract.toml`
@@ -138,6 +138,10 @@ An `rw` run's protected paths SHALL be its main branch contract's `[dev] protect
 #### Scenario: Scratch-aware TMPDIR and GOTMPDIR (podman: TestCreateArgsPointTMPDIRAndGOTMPDIRAtScratchWhenDeclared, TestCreateArgsKeepTMPDIRAndGOTMPDIRAtTmpWithoutScratch, TestTurnExecArgsPointTMPDIRAtScratchWhenDeclared, TestTurnExecArgsKeepTMPDIRAtTmpWithoutScratch)
 - **WHEN** an `rw` run's job declares `[dev] scratch_mib`; one that does not; either run's container executes a turn
 - **THEN** the container's own create sets `TMPDIR` and `GOTMPDIR` to `/scratch`; to `/tmp`; the turn's own exec carries the same value as the create it runs inside
+
+#### Scenario: A test author writes them (step10: TestTestAuthorRunMayChangeTheRepoProtectedPaths)
+- **WHEN** an `rw-main` run whose job sets `writes_protected_paths` edits a file under a protected entry and adds one; a run without it makes the same change
+- **THEN** the published job lists no protected path and the run succeeds recording both files; the other fails `permission_violation`
 
 ### Requirement: The harvest refuses before it records
 Before writing any object the harvest SHALL refuse a tree changing more paths or bytes than its limits allow (`harvest_refused`, `limit`); then, over the paths the staged tree changes, a gitlink it records (`harvest_refused`, `gitlink`) or a protected path (`permission_violation`, `protected`), naming the path. A refused harvest creates no out ref; GC prunes what it wrote.
@@ -275,3 +279,10 @@ Faro SHALL ship, as a build directory under `images/` listed in `images/images.t
 #### Scenario: Toolchain built on the host (deploy: TestDeployerBuildsTheToolchainThatRunsFarosGate)
 - **WHEN** on the host, under `realproc`, the deployer's build runs per the manifest and the gate tests that need gitleaks and a private bus run in the Go image, confined as a check container
 - **THEN** every row builds; the image runs each gate executable at the gate's versions, and those tests pass
+
+### Requirement: Protected outputs match exactly
+For each protected output its job carries, an `rw-main` run's Prepare SHALL publish as `dev.protected_exact` every path `git diff --no-renames --name-only <base> <commit>` names in Faro's clone, and the harvest SHALL refuse a change to such a path, comparing the whole path and never one component, as `permission_violation` with reason `protected`; a same-named path elsewhere stays ordinary work.
+
+#### Scenario: Exact paths (harvest: TestHarvestRefusesAnExactProtectedPathOnly; step10: TestRwRunRefusesAChangeToAProtectedOutput)
+- **WHEN** a protected output added a nested test file and a root one; a run edits the nested file; deletes the root one; adds a same-named file in another directory and, at the root, one named like the nested file, and edits other files
+- **THEN** the published job lists exactly both paths; `permission_violation` naming that path, with no out ref and no output; the same; the run succeeds and records every change

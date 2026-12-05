@@ -36,7 +36,8 @@ func TestValidateRefusesWhatServeRefuses(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		breaks func(t *testing.T, f *fixture)
-		names  []string
+		// names are the words the refusal holds; "dev.repo" names whichever shipped development type is checked first.
+		names []string
 	}{
 		{"the file is no TOML", func(t *testing.T, f *fixture) {
 			put(t, f.path, "[server\n")
@@ -49,7 +50,7 @@ func TestValidateRefusesWhatServeRefuses(t *testing.T) {
 		}, []string{"server.unix_socket"}},
 		{"a stage's capacity key has no row", func(t *testing.T, f *fixture) {
 			delete(f.cfg["capacity"].(document), "check")
-		}, []string{"dev.repo-lite", "capacity", `"check"`}},
+		}, []string{"dev.repo", "capacity", `"check"`}},
 		{"a configured image is not present", func(t *testing.T, f *fixture) {
 			put(t, filepath.Join(f.bin, "missing"), goImage+"\n")
 		}, []string{"go", goImage}},
@@ -57,7 +58,7 @@ func TestValidateRefusesWhatServeRefuses(t *testing.T) {
 			plain := filepath.Join(f.root, "plain")
 			must(t, os.Mkdir(plain, 0o700))
 			f.cfg["repos"].([]map[string]any)[1]["live_path"] = plain
-		}, []string{"dev.repo-lite", "deliver", "second-brain"}},
+		}, []string{"dev.repo", "deliver", "second-brain"}},
 		{"a role is not at the agent-skills pin", func(t *testing.T, f *fixture) {
 			f.cfg["roles"].(document)["ghost"] = document{"permission_ceiling": []any{"ro"}, "work_types": []any{"research"}}
 		}, []string{"ghost"}},

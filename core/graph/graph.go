@@ -34,7 +34,15 @@ type Graph struct {
 	repos               map[contract.RepoCount]bool
 	stages              map[contract.Key]contract.WorkTypeStage
 	edges               map[edgeKey]contract.EdgeTo
+	bounds              map[edgeKey]boundEdge
 	results             map[contract.Key]Result
+}
+
+// boundEdge is a bounded edge's own max_traversals and exhausted target, apart from its regular
+// EdgeTo (work-types-and-roles: "Bounded edges").
+type boundEdge struct {
+	maxTraversals int
+	exhausted     contract.EdgeExhausted
 }
 
 // Interruptible reports work-type.v2 x-faro-interruptible (execute true, deliver false, check true).
@@ -82,12 +90,21 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 	if err := checkRepoLeases(decl.Stages, repos); err != nil {
 		return nil, err
 	}
+	if err := checkProtectOutputsOf(stages); err != nil {
+		return nil, err
+	}
+	if err := checkWritesProtectedPaths(stages); err != nil {
+		return nil, err
+	}
 	gateKinds, err := buildGateKinds(decl.GateKinds)
 	if err != nil {
 		return nil, err
 	}
-	edges, nexts, ends, err := buildEdges(decl.Edges, stages, stageResults, gateKinds)
+	edges, nexts, ends, bounds, err := buildEdges(decl.Edges, stages, stageResults, gateKinds)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkAcyclicWithoutBoundedEdges(decl.Edges, stages); err != nil {
 		return nil, err
 	}
 	if err := checkCompleteness(decl.Stages, edges, stageResults); err != nil {
@@ -111,6 +128,7 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 		repos:               repos,
 		stages:              stages,
 		edges:               edges,
+		bounds:              bounds,
 		results:             stageResults,
 	}, nil
 }
@@ -204,6 +222,16 @@ func (g *Graph) Next(from contract.Key, on contract.StageOutcome) (contract.Edge
 		return contract.EdgeTo{}, false
 	}
 	return cloneEdgeTo(to), true
+}
+
+// Bound returns edge (from, on)'s max_traversals and exhausted target, and whether it is bounded;
+// an unbounded or unknown edge reports false (work-types-and-roles: "Bounded edges").
+func (g *Graph) Bound(from contract.Key, on contract.StageOutcome) (maxTraversals int, exhausted contract.EdgeExhausted, ok bool) {
+	b, ok := g.bounds[edgeKey{from: from, on: on}]
+	if !ok {
+		return 0, contract.EdgeExhausted{}, false
+	}
+	return b.maxTraversals, cloneEdgeExhausted(b.exhausted), true
 }
 
 func buildRepoCounts(list []contract.RepoCount) (map[contract.RepoCount]bool, error) {
@@ -423,55 +451,240 @@ func buildEdges(
 	stages map[contract.Key]contract.WorkTypeStage,
 	stageResults map[contract.Key]Result,
 	gateKinds map[contract.GateKind]bool,
-) (map[edgeKey]contract.EdgeTo, map[contract.Key][]contract.Key, map[contract.OutcomeCode]bool, error) {
+) (map[edgeKey]contract.EdgeTo, map[contract.Key][]contract.Key, map[contract.OutcomeCode]bool, map[edgeKey]boundEdge, error) {
 	edges := make(map[edgeKey]contract.EdgeTo, len(list))
 	nexts := make(map[contract.Key][]contract.Key)
 	ends := make(map[contract.OutcomeCode]bool)
+	bounds := make(map[edgeKey]boundEdge)
 	for _, e := range list {
 		if !validKey(e.From) {
-			return nil, nil, nil, errors.New("graph: invalid edge source stage key " + string(e.From))
+			return nil, nil, nil, nil, errors.New("graph: invalid edge source stage key " + string(e.From))
 		}
 		if e.To.Stage != nil && !validKey(*e.To.Stage) {
-			return nil, nil, nil, errors.New("graph: invalid edge target stage key " + string(*e.To.Stage))
+			return nil, nil, nil, nil, errors.New("graph: invalid edge target stage key " + string(*e.To.Stage))
 		}
 		if countTargets(e.To) != 1 {
-			return nil, nil, nil, errors.New("graph: edge must have exactly one target")
+			return nil, nil, nil, nil, errors.New("graph: edge must have exactly one target")
 		}
 		src, ok := stages[e.From]
 		if !ok {
-			return nil, nil, nil, errors.New("graph: edge from unknown stage " + string(e.From))
+			return nil, nil, nil, nil, errors.New("graph: edge from unknown stage " + string(e.From))
 		}
 		k := edgeKey{from: e.From, on: e.On}
 		if _, dup := edges[k]; dup {
-			return nil, nil, nil, errors.New("graph: duplicate edge " + string(e.From) + "/" + string(e.On))
+			return nil, nil, nil, nil, errors.New("graph: duplicate edge " + string(e.From) + "/" + string(e.On))
 		}
 		producible, err := producibleOutcomes(src, stageResults)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		if !slices.Contains(producible, e.On) {
-			return nil, nil, nil, errors.New("graph: outcome " + string(e.On) + " not producible by " + string(e.From))
+			return nil, nil, nil, nil, errors.New("graph: outcome " + string(e.On) + " not producible by " + string(e.From))
 		}
 		if e.To.Stage != nil {
 			if _, ok := stages[*e.To.Stage]; !ok {
-				return nil, nil, nil, errors.New("graph: edge to unknown stage " + string(*e.To.Stage))
+				return nil, nil, nil, nil, errors.New("graph: edge to unknown stage " + string(*e.To.Stage))
 			}
 			nexts[e.From] = append(nexts[e.From], *e.To.Stage)
 		}
 		if e.To.Gate != nil {
 			if !gateKinds[*e.To.Gate] {
-				return nil, nil, nil, errors.New("graph: edge to unlisted gate kind " + string(*e.To.Gate))
+				return nil, nil, nil, nil, errors.New("graph: edge to unlisted gate kind " + string(*e.To.Gate))
 			}
 			if !gateEdgeHasContext(*e.To.Gate, src, stageResults, e.On) {
-				return nil, nil, nil, errors.New("graph: edge " + string(e.From) + "/" + string(e.On) + " does not provide context for gate kind " + string(*e.To.Gate))
+				return nil, nil, nil, nil, errors.New("graph: edge " + string(e.From) + "/" + string(e.On) + " does not provide context for gate kind " + string(*e.To.Gate))
 			}
 		}
 		if e.To.End != nil {
 			ends[*e.To.End] = true
 		}
+		if err := validateBoundedEdge(e, gateKinds); err != nil {
+			return nil, nil, nil, nil, err
+		}
+		if e.MaxTraversals != nil {
+			bounds[k] = boundEdge{maxTraversals: *e.MaxTraversals, exhausted: *e.Exhausted}
+		}
+		if e.Exhausted != nil && e.Exhausted.End != nil {
+			ends[*e.Exhausted.End] = true
+		}
 		edges[k] = cloneEdgeTo(e.To)
 	}
-	return edges, nexts, ends, nil
+	return edges, nexts, ends, bounds, nil
+}
+
+// validateBoundedEdge enforces work-type.v2's bounded-edge loader rule: max_traversals and
+// exhausted come together, only on an edge to a stage, and exhausted names exactly one of a
+// listed failure gate (never decision, which needs the agent's question) or an end
+// (work-types-and-roles: "Bounded edges"; "Exhausted gate").
+func validateBoundedEdge(e contract.Edge, gateKinds map[contract.GateKind]bool) error {
+	id := string(e.From) + "/" + string(e.On)
+	switch {
+	case e.MaxTraversals == nil && e.Exhausted == nil:
+		return nil
+	case e.MaxTraversals == nil || e.Exhausted == nil:
+		return errors.New("graph: edge " + id + " declares max_traversals exactly when it declares exhausted")
+	case e.To.Stage == nil:
+		return errors.New("graph: edge " + id + " bounds an edge that does not target a stage")
+	}
+	switch ex := e.Exhausted; {
+	case ex.Gate != nil && ex.End == nil:
+		if *ex.Gate != contract.GateKindFailure {
+			return errors.New("graph: edge " + id + " exhausted gate must be failure")
+		}
+		if !gateKinds[*ex.Gate] {
+			return errors.New("graph: edge " + id + " exhausted gate kind not listed in gate_kinds")
+		}
+	case ex.End != nil && ex.Gate == nil:
+	default:
+		return errors.New("graph: edge " + id + " exhausted must name exactly one of gate or end")
+	}
+	return nil
+}
+
+// checkAcyclicWithoutBoundedEdges applies Kahn's algorithm to decl's to.stage edges, a bounded
+// edge removed, and fails naming a stage still on a cycle (work-types-and-roles: "Bounded edges":
+// "Removing every bounded edge SHALL leave the graph acyclic").
+func checkAcyclicWithoutBoundedEdges(list []contract.Edge, stages map[contract.Key]contract.WorkTypeStage) error {
+	ids := stageIDsSorted(stages)
+	indegree := make(map[contract.Key]int, len(ids))
+	adj := make(map[contract.Key][]contract.Key)
+	for _, id := range ids {
+		indegree[id] = 0
+	}
+	for _, e := range list {
+		if e.To.Stage == nil || e.MaxTraversals != nil {
+			continue
+		}
+		adj[e.From] = append(adj[e.From], *e.To.Stage)
+		indegree[*e.To.Stage]++
+	}
+	queue := make([]contract.Key, 0, len(ids))
+	for _, id := range ids {
+		if indegree[id] == 0 {
+			queue = append(queue, id)
+		}
+	}
+	visited := 0
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		visited++
+		for _, next := range adj[cur] {
+			indegree[next]--
+			if indegree[next] == 0 {
+				queue = append(queue, next)
+			}
+		}
+	}
+	if visited == len(ids) {
+		return nil
+	}
+	if cyc := cycleStage(ids, adj); cyc != "" {
+		return errors.New("graph: stage " + string(cyc) + " sits on a cycle no bounded edge breaks")
+	}
+	return errors.New("graph: declaration has a cycle no bounded edge breaks")
+}
+
+// cycleStage is a stage on a cycle of adj, found by DFS back-edge detection, never a stage that
+// only leaves the cycle (work-types-and-roles: "Acyclic without bounded edges"): Kahn's own
+// leftover set mixes the two, since an edge into a leaf from a cycle member leaves the leaf with
+// positive indegree too.
+func cycleStage(ids []contract.Key, adj map[contract.Key][]contract.Key) contract.Key {
+	const (
+		white = 0
+		gray  = 1
+		black = 2
+	)
+	color := make(map[contract.Key]int, len(ids))
+	var found contract.Key
+	var visit func(id contract.Key) bool
+	visit = func(id contract.Key) bool {
+		color[id] = gray
+		for _, next := range adj[id] {
+			switch color[next] {
+			case gray:
+				found = next
+				return true
+			case white:
+				if visit(next) {
+					return true
+				}
+			}
+		}
+		color[id] = black
+		return false
+	}
+	for _, id := range ids {
+		if color[id] == white && visit(id) {
+			return found
+		}
+	}
+	return ""
+}
+
+// checkProtectOutputsOf applies work-type.v2's loader rule: protect_outputs_of sits only on an
+// agent stage whose workspace slot one is rw-main and lists other such execute stages, each once
+// (work-types-and-roles: "Protected outputs").
+func checkProtectOutputsOf(stages map[contract.Key]contract.WorkTypeStage) error {
+	for _, id := range stageIDsSorted(stages) {
+		s := stages[id]
+		if s.Agent == nil || len(s.Agent.ProtectOutputsOf) == 0 {
+			continue
+		}
+		if !isRwMainExecute(s) {
+			return errors.New("graph: stage " + string(id) + " declares protect_outputs_of without workspace rw-main")
+		}
+		for _, name := range s.Agent.ProtectOutputsOf {
+			if name == id {
+				return errors.New("graph: stage " + string(id) + " protect_outputs_of names itself")
+			}
+			target, ok := stages[name]
+			if !ok || !isRwMainExecute(target) {
+				return errors.New("graph: stage " + string(id) + " protect_outputs_of names non-rw-main stage " + string(name))
+			}
+		}
+	}
+	return nil
+}
+
+// checkWritesProtectedPaths applies work-type.v2's loader rule: writes_protected_paths sits only
+// on an rw-main execute stage whose output some other stage's protect_outputs_of names, since what
+// it wrote is then protected by that stage's output instead of by the repo contract
+// (work-types-and-roles: "Who writes protected paths").
+func checkWritesProtectedPaths(stages map[contract.Key]contract.WorkTypeStage) error {
+	protected := make(map[contract.Key]bool, len(stages))
+	for _, s := range stages {
+		if s.Agent == nil {
+			continue
+		}
+		for _, name := range s.Agent.ProtectOutputsOf {
+			protected[name] = true
+		}
+	}
+	for _, id := range stageIDsSorted(stages) {
+		s := stages[id]
+		if s.Agent == nil || !s.Agent.WritesProtectedPaths {
+			continue
+		}
+		if !isRwMainExecute(s) || !protected[id] {
+			return errors.New("graph: stage " + string(id) + " declares writes_protected_paths without a stage that protects its output")
+		}
+	}
+	return nil
+}
+
+func isRwMainExecute(s contract.WorkTypeStage) bool {
+	return s.Kind == contract.StageKindExecute && s.Agent != nil &&
+		s.Agent.Workspace.One != nil && *s.Agent.Workspace.One == contract.WorkspaceKindRwMain
+}
+
+func stageIDsSorted(stages map[contract.Key]contract.WorkTypeStage) []contract.Key {
+	ids := make([]contract.Key, 0, len(stages))
+	for id := range stages {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 func checkCompleteness(stages []contract.WorkTypeStage, edges map[edgeKey]contract.EdgeTo, stageResults map[contract.Key]Result) error {
@@ -697,6 +910,7 @@ func cloneStage(s contract.WorkTypeStage) contract.WorkTypeStage {
 	if s.Agent != nil {
 		a := *s.Agent
 		a.Permissions = slices.Clone(s.Agent.Permissions)
+		a.ProtectOutputsOf = slices.Clone(s.Agent.ProtectOutputsOf)
 		a.Workspace = contract.StageAgentWorkspace{
 			Zero: copyPtr(s.Agent.Workspace.Zero),
 			One:  copyPtr(s.Agent.Workspace.One),
@@ -755,6 +969,19 @@ func cloneEdgeTo(to contract.EdgeTo) contract.EdgeTo {
 	}
 	if to.End != nil {
 		v := *to.End
+		out.End = &v
+	}
+	return out
+}
+
+func cloneEdgeExhausted(ex contract.EdgeExhausted) contract.EdgeExhausted {
+	var out contract.EdgeExhausted
+	if ex.Gate != nil {
+		v := *ex.Gate
+		out.Gate = &v
+	}
+	if ex.End != nil {
+		v := *ex.End
 		out.End = &v
 	}
 	return out

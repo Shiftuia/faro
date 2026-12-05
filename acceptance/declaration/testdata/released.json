@@ -3,5 +3,7 @@
   {"name": "dev.repo-lite", "version": 1, "sha256": "375cff7b411ab25c3821e200b8bff04f8a41e1a307cda126e606671be7c4060a"},
   {"name": "dev.repo-lite", "version": 2, "sha256": "6ebe253f24008a18bfbe4ed487ce4938c6ccb1f3820ad8e7f1c10723ec81d05d"},
   {"name": "dev.repo-lite", "version": 3, "sha256": "aec5386bd4aa8847c9f2242efade260b02d1e17a90266cfd770013c1c29cd326"},
-  {"name": "dev.repo-lite", "version": 5, "sha256": "db0d9128cf83f3b6267c06f59b3e06340c315f323db765fe226c18a919e9752e"}
+  {"name": "dev.repo-lite", "version": 5, "sha256": "db0d9128cf83f3b6267c06f59b3e06340c315f323db765fe226c18a919e9752e"},
+  {"name": "dev.repo-lite", "version": 6, "sha256": "ff9df878cb2b911d58ffc210a108d0237478e6bca0ad8b63a89e399af478248d"},
+  {"name": "research", "version": 6, "sha256": "43c45752244563a269d2485c6d60241653f965917b17342e92bc185fc0ebbd2a"}
 ]

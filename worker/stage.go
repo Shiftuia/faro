@@ -16,8 +16,8 @@ import (
 type StageAdapter interface {
 	// Prompt assembles what the stage's CLI reads, nil for a stage without one.
 	// pins is the job's own Prepare, by repo id: a resumed or retried run gets
-	// a new Prepare and new pins.
-	Prompt(ctx context.Context, job contract.Job, instructions Instructions, pins prepare.Pins) ([]byte, error)
+	// a new Prepare and new pins. patch is an ro-main review job's diff, else "".
+	Prompt(ctx context.Context, job contract.Job, instructions Instructions, pins prepare.Pins, patch string) ([]byte, error)
 	// Kind is the kind of the job's first invocation.
 	Kind(job contract.Job) (contract.InvocationKind, error)
 }
@@ -54,7 +54,7 @@ type agentStage struct{}
 // Prompt keeps one order: the stage preamble, the role's instructions, the
 // stage's, the task with its acceptance criteria, the typed stage inputs and,
 // for a job with repos, the commit each one is pinned to.
-func (agentStage) Prompt(ctx context.Context, job contract.Job, instructions Instructions, pins prepare.Pins) ([]byte, error) {
+func (agentStage) Prompt(ctx context.Context, job contract.Job, instructions Instructions, pins prepare.Pins, patch string) ([]byte, error) {
 	agent := job.Spec.Agent
 	role, err := instructions(ctx, job)
 	if err != nil {
@@ -95,7 +95,49 @@ func (agentStage) Prompt(ctx context.Context, job contract.Job, instructions Ins
 			return nil, err
 		}
 	}
+	if job.WorkspaceKind == contract.WorkspaceKindRoMain && len(job.Repos) == 1 && job.Repos[0].Checkout != nil {
+		reviewPrompt(&b, job, patch)
+	}
 	return []byte(b.String()), nil
+}
+
+// reviewPrompt renders an ro-main job's checkout: the commit, the run whose output it is, the
+// diff_base the change is reviewed against, and, when Prepare built one, the patch between them,
+// fenced so that a backtick run inside it cannot close the fence (agent-turns: "What the review
+// prompt names").
+func reviewPrompt(b *strings.Builder, job contract.Job, patch string) {
+	co := job.Repos[0].Checkout
+	diffBase := "none"
+	if co.DiffBase != nil {
+		diffBase = string(*co.DiffBase)
+	}
+	fmt.Fprintf(b, "\n## Review\n\nYour checkout is read-only at commit `%s`, run %s's recorded output. Review its change against `%s`, the diff base.\n",
+		co.Commit, co.FromRun, diffBase)
+	if patch != "" {
+		f := patchFence(patch)
+		fmt.Fprintf(b, "\n%s diff\n%s\n%s\n", f, patch, f)
+	}
+}
+
+// patchFence is a run of backticks one longer than the longest run patch itself holds, at least
+// three, so a Markdown code fence around patch can never close early.
+func patchFence(patch string) string {
+	longest, run := 0, 0
+	for _, r := range patch {
+		if r == '`' {
+			run++
+			if run > longest {
+				longest = run
+			}
+			continue
+		}
+		run = 0
+	}
+	n := longest + 1
+	if n < 3 {
+		n = 3
+	}
+	return strings.Repeat("`", n)
 }
 
 // devPrompt renders an rw-main job's checkout, its protected paths and its check, from the
@@ -119,12 +161,18 @@ func devPrompt(b *strings.Builder, job contract.Job, pins prepare.Pins) error {
 	for _, p := range job.Dev.Protected {
 		fmt.Fprintf(b, "- `%s`\n", p)
 	}
+	if len(job.Dev.ProtectedExact) > 0 {
+		b.WriteString("\n## Protected outputs\n\nAn earlier run's output changed these paths; changing any of them also fails the run:\n\n")
+		for _, p := range job.Dev.ProtectedExact {
+			fmt.Fprintf(b, "- `%s`\n", p)
+		}
+	}
 	if len(job.Dev.CheckArgv) > 0 {
 		argv, err := json.Marshal(job.Dev.CheckArgv)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(b, "\n## Check\n\nRun the repository's own check until it passes: `%s`.\n", argv)
+		fmt.Fprintf(b, "\n## Check\n\nThe repository's own check: `%s`.\n", argv)
 	}
 	return nil
 }
@@ -143,7 +191,7 @@ func (agentStage) Kind(job contract.Job) (contract.InvocationKind, error) {
 // deliverStage delivers an earlier result; it reads no prompt.
 type deliverStage struct{}
 
-func (deliverStage) Prompt(context.Context, contract.Job, Instructions, prepare.Pins) ([]byte, error) {
+func (deliverStage) Prompt(context.Context, contract.Job, Instructions, prepare.Pins, string) ([]byte, error) {
 	return nil, nil
 }
 
@@ -154,7 +202,7 @@ func (deliverStage) Kind(contract.Job) (contract.InvocationKind, error) {
 // checkStage runs the repo contract's own check once; it reads no prompt.
 type checkStage struct{}
 
-func (checkStage) Prompt(context.Context, contract.Job, Instructions, prepare.Pins) ([]byte, error) {
+func (checkStage) Prompt(context.Context, contract.Job, Instructions, prepare.Pins, string) ([]byte, error) {
 	return nil, nil
 }
 

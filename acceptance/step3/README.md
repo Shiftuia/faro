@@ -14,5 +14,7 @@ No network and no regex; databases and repositories live in `t.TempDir()`.
 
 E3 (`rw_output_test.go`): an `rw-main` stage's start job carries `repos[0].base_branch` and every configured image in `dev.images`. Its `repos[0].checkout` is the newest listed run's recorded `output`, which core keeps on the run from `stage_run.ended`.
 
+dev-repo-min (`devrepo_test.go`) drives the shipped `dev.repo` and `dev.repo-lite` through `task.Apply` with fake results (`faro/result.dev.v1`, `faro/result.check.v1`, `faro/result.review.v1`, a `local-branch` delivery). It assumes `ContextSourceEdgeBound`, `JobReposElemCheckout.DiffBase` (an `ro-main` job's checkout: the newest listed output, its diff base the `base` of the task's oldest output) `DevSpec.ProtectedOutputs []ProtectedOutput{Stage, FromRun, Base, Commit}` (every output of each named stage, oldest first; empty `ProtectedExact` in the start job) and `DevSpec.WritesProtectedPaths *bool` (true on every `write_tests` job, unset or false on `implement`). A bounded edge counts the task's succeeded runs of its stage on its outcome, the ending run included; past the bound the failure gate `{source: edge_bound, stage_run_id}` names the stage, the outcome and the bound in its question.
+
 ## Rules
 The acceptance criteria and pinned rules (cited in the tests as AC-n, rule n or a scenario id) are in `.agents/skills/acceptance-tests/references/step3.md`; the shared harness rules are in that skill.

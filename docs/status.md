@@ -3,11 +3,11 @@
 ## Next
 
 Order agreed with the owner 2026-12-05; each item is one OpenSpec change unless it says otherwise.
-1. **Deploy decoupling:** done 2026-12-05 (v0.20.0): faro owns its images (`images/images.toml`) and defaults; `faro config validate`; host config holds host facts only (`docs/deploy.md`).
-2. **Task-end notifications:** done 2026-12-05 (v0.21.0): opt-in `task_ended` and the signed `[notify.agent]` sink.
-3. **Notifications on the host:** done 2026-12-05 (#168 task end; #189 gate answered; #226 cancel).
-4. **UI redesign** (owner 2026-12-05, plan: research task `01a2432d-4cdd-7f4d-ab17-c2fc90e11375`): S1 pipeline reads landed (v0.22.0); S2 screen without per-task reads, S3 live fragment with one first-party `faro.js` (`script-src 'self'`, refresh 10 s and on focus, sortable tables, stale banner) and S5 Variant B pipeline lanes with a counter strip code landed, not yet host-verified; then S4 run page (K-191), HQ (three routes, iframe `allow-scripts`) and gate answers from the UI (option buttons, actor from Access, CSRF-safe write). Same refresh for hostres-ui.
-5. **`dev.repo`** (L, design with the owner first): tests by one model (then protected), implement by another, `check`, review by another model family (`approve|changes`, at most 2 returns), deterministic merge (rebase on current main, re-check if main moved, fast-forward, push; conflict → gate). Per repo `merge = auto|gate`; the gate shows the diff summary and the review verdict and merges on the owner's yes.
+1. **Deploy decoupling:** done 2026-12-05 (v0.20.0; `docs/deploy.md`).
+2. **Task-end notifications:** done 2026-12-05 (v0.21.0).
+3. **Notifications on the host:** done 2026-12-05 (#168, #189, #226).
+4. **UI redesign** (owner 2026-12-05, plan: task #89): S1 pipeline reads landed (v0.22.0); S2 screen without per-task reads, S3 live fragment with one first-party `faro.js` (`script-src 'self'`, refresh 10 s and on focus, sortable tables, stale banner) and S5 Variant B pipeline lanes with a counter strip code landed, not yet host-verified; then S4 run page (K-191), HQ (three routes, iframe `allow-scripts`) and gate answers from the UI (option buttons, actor from Access, CSRF-safe write). Same refresh for hostres-ui.
+5. **`dev.repo`, minimal first** (owner 2026-12-05): bounded edges, review input, protected outputs, `dev.repo` v1 (tests, implement, check, review, local-branch); landed 2026-12-05 (v0.24.0); host step: roles, bridges, routing. Kill metric by 2026-12-19: three real tasks end `checked`, each with at most one gate and no manual git, else keep `dev.repo-lite`. Later: `integrate`, `remote-main`, per-repo `merge`, second Runner.
 6. **Backlog, dependencies and chains** (design with the owner first, together with item 5; owner 2026-12-05):
    - Backlog in faro: tasks recorded but not admitted until approved, so the owner's and agents' work lives in faro, not in chat or Kanban. Owner's main requirement: the orchestrating agent finds its way among running, blocked, backlog and archived tasks without loading its context — compact filtered queries (state, repo, label, parent, text), short summaries by default, full detail on demand.
    - `depends_on` and a typed input "the result of task X" (a research result into a design brief, a design into a dev brief, a dev branch as `base_branch`).
@@ -132,6 +132,7 @@ Closed as won't fix: K-30 (stale), K-70, K-71, K-80, K-84 and K-85 (outside the 
 | Decision-gate deadline overflow (checked addition, no test) | a decision-gate case in `acceptance/step3/review0007_test.go` | acceptance author |
 | A real check, its entrypoint override, rootless Podman on the host | a real check task on the host | dev.repo-lite |
 | Local-branch delivery on a real clone | a real `dev.repo-lite` task on doccheck ends `checked` with its branch in `~/dev/doccheck` | dev.repo-lite |
+| A real `dev.repo` task: bounded loops, protected outputs, a read-only review, local-branch | three real tasks end `checked`, at most one gate, no manual git (kill metric, 2026-12-19); needs the host role bridges | Next 5 |
 | A host-facts-only config renders and starts the release | the 2026-12-12 checkpoint: `faro config validate` accepts the rendered config before the host restart | Next 1 |
 | `make check` green inside the Go toolchain container | a `dev.repo-lite` task on faro itself, built through `images/toolchain-go`; `TestDeployerBuildsTheToolchainThatRunsFarosGate` (`-tags realproc`) not run this round, no podman or network reachable from the coding run | Next 1 |
 | S1 `ui-pipeline-reads`: `pipeline`, `closed_at`, `delivery_ref`, `running_s`, `usage` and `open_gate` text in `/v1/tasks` and `/v1/queue`, in constant store statements | a real `/v1/tasks` read on the host over its current tasks; the host is a read-only input to the coding run, so this is unverified here | Next 4 |

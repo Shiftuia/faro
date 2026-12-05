@@ -129,6 +129,7 @@ func TestServeStartsAnActiveRwMainType(t *testing.T) {
 	d["stages"] = d["stages"].([]any)[:1]
 	implement := d["stages"].([]any)[0].(map[string]any)
 	implement["agent"].(map[string]any)["role"] = "research"
+	implement["input_from"] = []any{"implement"}
 	to := func(gate, end any) document { return document{"stage": nil, "gate": gate, "end": end} }
 	d["edges"] = []any{
 		document{"from": "implement", "on": "done", "to": to(nil, "checked")},

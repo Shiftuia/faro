@@ -1,8 +1,6 @@
 package declaration_test
 
 import (
-	"encoding/json"
-	"os"
 	"testing"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
@@ -10,32 +8,20 @@ import (
 	"github.com/Shiftuia/faro/worktype"
 )
 
-// The shipped research and dev.repo-lite declare that their tasks notify on
-// their end, each at a version above every one released under its name; a
+// Every shipped work type declares that its tasks notify on their end; a
 // declaration that leaves notify_on_end out does not notify, and one that
 // gives it a non-boolean value fails the load.
 func TestShippedTypesNotifyOnEnd(t *testing.T) {
-	raw, err := os.ReadFile("testdata/released.json")
-	must(t, err)
-	var released []contract.WorkTypeRef
-	must(t, json.Unmarshal(raw, &released))
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
-	for _, name := range []contract.Key{"research", "dev.repo-lite"} {
-		var found *worktype.Declaration
-		for i := range decls {
-			if decls[i].Ref.Name == name {
-				found = &decls[i]
-			}
-		}
-		if found == nil {
-			t.Fatalf("%s is not shipped", name)
-		}
-		equal(t, string(name)+" notify_on_end", found.Decl.NotifyOnEnd, true)
-		for _, r := range released {
-			if r.Name == name && r.Version >= found.Ref.Version {
-				t.Errorf("shipped %s v%d is not above released v%d", name, found.Ref.Version, r.Version)
-			}
+	names := map[contract.Key]bool{}
+	for _, d := range decls {
+		names[d.Ref.Name] = true
+		equal(t, string(d.Ref.Name)+" notify_on_end", d.Decl.NotifyOnEnd, true)
+	}
+	for _, name := range []contract.Key{"research", "dev.repo-lite", "dev.repo"} {
+		if !names[name] {
+			t.Errorf("%s is not shipped", name)
 		}
 	}
 

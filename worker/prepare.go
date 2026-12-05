@@ -50,7 +50,7 @@ func (h *handling) prepare(ctx context.Context, job contract.Job) error {
 	if err != nil {
 		return err
 	}
-	pins, err := h.prepareWorkspace(ctx, job)
+	pins, patch, err := h.prepareWorkspace(ctx, job)
 	// The pins serve the checkout and the repo contracts, and go with this Prepare.
 	defer h.w.dropPins(ctx, job, pins)
 	if err != nil {
@@ -62,7 +62,7 @@ func (h *handling) prepare(ctx context.Context, job contract.Job) error {
 	if _, err := prepare.TempDir(job); err != nil {
 		return err
 	}
-	prompt, err := adapter.Prompt(ctx, job, h.w.deps.Instructions, pins)
+	prompt, err := adapter.Prompt(ctx, job, h.w.deps.Instructions, pins, patch)
 	if err != nil {
 		return err
 	}
@@ -96,61 +96,79 @@ func (h *handling) publishJob(ctx context.Context, runDir string, raw []byte) er
 	return writeFile(filepath.Join(runDir, jobFile), raw)
 }
 
-// prepareWorkspace claims the workspace, fills it and returns the pins it was
-// filled at, which the repo contracts are read at too. A dir workspace (a
-// deliver job) builds no checkout; it only makes sure its target's clone
+// prepareWorkspace claims the workspace, fills it and returns the pins it was filled at, which
+// the repo contracts are read at too, and for an ro-main review job, the patch its prompt carries.
+// A dir workspace (a deliver job) builds no checkout; it only makes sure its target's clone
 // exists, which its Deliverer fetches and reads at its own pin.
-func (h *handling) prepareWorkspace(ctx context.Context, job contract.Job) (prepare.Pins, error) {
+func (h *handling) prepareWorkspace(ctx context.Context, job contract.Job) (prepare.Pins, string, error) {
 	switch job.WorkspaceKind {
 	case contract.WorkspaceKindDir:
 		if err := prepare.ClaimWorkspace(job); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		for _, repo := range job.Repos {
 			remote := h.w.deps.Repos[repo.RepoID].Remote
 			if remote == "" {
-				return nil, errors.New("worker: repo " + string(repo.RepoID) + " has no declared remote")
+				return nil, "", errors.New("worker: repo " + string(repo.RepoID) + " has no declared remote")
 			}
 			if err := h.w.ensureClone(ctx, repo, remote); err != nil {
-				return nil, err
+				return nil, "", err
 			}
 		}
-		return nil, nil
+		return nil, "", nil
 	case contract.WorkspaceKindRoMain, contract.WorkspaceKindRoMainSet:
 		if err := prepare.ClaimWorkspace(job); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		pins, err := h.w.pinRepos(ctx, job)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		// The checkout gets a copy: it cannot change what the contracts are read at.
 		if err := h.w.deps.Checkout(ctx, job, maps.Clone(pins)); err != nil {
-			return pins, fmt.Errorf("worker: checkout: %w", err)
+			return pins, "", fmt.Errorf("worker: checkout: %w", err)
 		}
-		return pins, prepare.OwnsWorkspace(job)
+		patch, err := h.reviewPrepPatch(ctx, job)
+		if err != nil {
+			return pins, "", err
+		}
+		return pins, patch, prepare.OwnsWorkspace(job)
 	case contract.WorkspaceKindRwMain:
 		if len(job.Repos) != 1 || job.Dev == nil {
-			return nil, errors.New("worker: an rw-main job needs exactly one repo and a dev block")
+			return nil, "", errors.New("worker: an rw-main job needs exactly one repo and a dev block")
 		}
 		if err := prepare.ClaimWorkspace(job); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if err := prepare.CheckFreeSpace(string(job.Paths.Workspace), job.Dev.Harvest.MinFreeMiB); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		repo := job.Repos[0]
 		switch {
 		case job.Spec.Agent != nil && job.Spec.Check == nil:
-			return h.prepareRwMainAgent(ctx, job, repo)
+			pins, err := h.prepareRwMainAgent(ctx, job, repo)
+			return pins, "", err
 		case job.Spec.Check != nil && job.Spec.Agent == nil:
-			return h.prepareRwMainCheck(ctx, job, repo)
+			pins, err := h.prepareRwMainCheck(ctx, job, repo)
+			return pins, "", err
 		default:
-			return nil, errors.New("worker: an rw-main job needs an agent spec or a check spec alone")
+			return nil, "", errors.New("worker: an rw-main job needs an agent spec or a check spec alone")
 		}
 	default:
-		return nil, errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))
+		return nil, "", errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))
 	}
+}
+
+// reviewPrepPatch is the review patch of an ro-main job whose checkout names a diff_base, else "".
+func (h *handling) reviewPrepPatch(ctx context.Context, job contract.Job) (string, error) {
+	if job.WorkspaceKind != contract.WorkspaceKindRoMain || len(job.Repos) != 1 {
+		return "", nil
+	}
+	co := job.Repos[0].Checkout
+	if co == nil || co.DiffBase == nil {
+		return "", nil
+	}
+	return h.w.reviewPatch(ctx, job.Repos[0], *co.DiffBase, co.Commit)
 }
 
 // prepareRwMainAgent fetches the main branch's contract, resolves it as the agent's dev settings
@@ -170,11 +188,16 @@ func (h *handling) prepareRwMainAgent(ctx context.Context, job contract.Job, rep
 	if err != nil {
 		return nil, err
 	}
-	image, err := prepare.ResolveDev(repo.RepoID, job.Dev, declared, job.Capacity.MemMiB)
+	image, err := prepare.ResolveToolchain(repo.RepoID, job.Dev, declared, job.Capacity.MemMiB)
 	if err != nil {
 		return nil, err
 	}
 	job.Spec.Agent.Image = image
+	exact, err := h.w.protectedExactPaths(ctx, repo, job.Dev.ProtectedOutputs)
+	if err != nil {
+		return nil, err
+	}
+	job.Dev.ProtectedExact = exact
 	pins := prepare.Pins{repo.RepoID: checkoutCommit}
 	if err := h.w.deps.Checkout(ctx, job, maps.Clone(pins)); err != nil {
 		return pins, fmt.Errorf("worker: checkout: %w", err)

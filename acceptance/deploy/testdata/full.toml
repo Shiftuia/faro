@@ -104,7 +104,17 @@ default_model = {cli = "subscription", model = "opus", effort = "high"}
 
 [roles.dev]
 permission_ceiling = ["ro", "rw"]
-work_types = ["dev.repo-lite"]
+work_types = ["dev.repo-lite", "dev.repo"]
+default_model = {cli = "subscription", model = "opus", effort = "high"}
+
+[roles.test-author]
+permission_ceiling = ["ro", "rw"]
+work_types = ["dev.repo"]
+default_model = {cli = "subscription", model = "opus", effort = "high"}
+
+[roles.reviewer]
+permission_ceiling = ["ro"]
+work_types = ["dev.repo"]
 default_model = {cli = "subscription", model = "opus", effort = "high"}
 
 [[routing.accounts]]

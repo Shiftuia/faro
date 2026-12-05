@@ -1,7 +1,7 @@
 {
   "schema": "faro.work-type.v2",
   "name": "dev.repo-lite",
-  "version": 6,
+  "version": 7,
   "status": "active",
   "summary": "One change to one repo: an agent edits a fresh checkout, Faro records and checks the tree, then writes a local faro/* branch for a human merge.",
   "notify_on_end": true,
@@ -18,7 +18,7 @@
       "kind": "execute",
       "capacity": "agent-build",
       "repo_lease": null,
-      "input_from": ["implement"],
+      "input_from": ["check", "implement"],
       "agent": {
         "role": "dev",
         "role_override": false,
@@ -26,7 +26,7 @@
         "workspace": {"zero": null, "one": "rw-main", "many": null},
         "image": "repo-toolchain",
         "result_schema": "faro/result.dev.v1",
-        "guidance": "Change the checked-out tree so every acceptance criterion holds. You may stage or commit; Faro records the whole work tree when you finish, never your commits or branches. Changes to protected paths fail the run. Run the repository's check until it passes; Faro runs it again on the recorded tree and only that run counts. Finish with exactly one result.",
+        "guidance": "Change the checked-out tree so every acceptance criterion holds; after a failed check your input is its log tail. You may stage or commit; Faro records the whole work tree when you finish, never your commits or branches. Changes to protected paths fail the run. Run the repository's check until it passes; Faro runs it again on the recorded tree and only that run counts. Finish with exactly one result.",
         "params": {}
       },
       "deliver": null,
@@ -58,7 +58,8 @@
     {"from": "implement", "on": "done", "to": {"stage": "check", "gate": null, "end": null}},
     {"from": "implement", "on": "blocked", "to": {"stage": null, "gate": "decision", "end": null}},
     {"from": "check", "on": "passed", "to": {"stage": "deliver", "gate": null, "end": null}},
-    {"from": "check", "on": "failed", "to": {"stage": null, "gate": "failure", "end": null}},
+    {"from": "check", "on": "failed", "to": {"stage": "implement", "gate": null, "end": null},
+      "max_traversals": 2, "exhausted": {"gate": "failure", "end": null}},
     {"from": "deliver", "on": "delivered", "to": {"stage": null, "gate": null, "end": "checked"}},
     {"from": "deliver", "on": "rejected", "to": {"stage": null, "gate": "failure", "end": null}}
   ],

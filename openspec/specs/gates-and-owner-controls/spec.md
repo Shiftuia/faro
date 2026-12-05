@@ -6,7 +6,7 @@ Typed human stops and the owner's controls: gates, answers, deadlines, switches 
 ## Requirements
 
 ### Requirement: One open gate, opened by a typed input (INV-15)
-A task SHALL have at most one open gate, `decision` (an agent's `blocked` result) or `failure` (an exhausted ladder, the breaker, a delivery rejection or a failed check), opened only from a typed input, never inferred from prose; a failed check's gate SHALL carry context source `check` with the result's `log_tail`, and its question the tail's last line.
+A task SHALL have at most one open gate, `decision` (an agent's `blocked` result) or `failure` (an exhausted ladder, the breaker, a delivery rejection, a failed check or an exhausted bounded edge), opened only from a typed input, never inferred from prose; a failed check's gate SHALL carry context source `check` with the result's `log_tail`, and its question the tail's last line; an exhausted edge's gate context source `edge_bound`.
 
 #### Scenario: Gate kinds (step3: TestGatesFollowGateKinds, TestRule5DecisionGateFromGateKinds)
 - **WHEN** an agent reports `blocked`; a stage fails past its ladder
@@ -15,6 +15,10 @@ A task SHALL have at most one open gate, `decision` (an agent's `blocked` result
 #### Scenario: A failed check (step10: TestCheckFailureOpensAFailureGateWithTheLogTail)
 - **WHEN** a check result `failed` takes an edge to a failure gate
 - **THEN** one `failure` gate naming the check run, its context source `check` with the stored `log_tail`, its question holding the tail's last line; the task is `blocked`
+
+#### Scenario: An exhausted edge (step3: TestBoundedEdgeCountsTraversalsThenOpensItsGate, TestReviewChangesAreBoundedAndBlockedAsks)
+- **WHEN** a bounded edge's outcome comes once more than its `max_traversals` and its `exhausted` is a failure gate
+- **THEN** one `failure` gate naming that run, context source `edge_bound`, its question naming the stage, the outcome and the bound; the task is `blocked`; `retry` queues that run's stage again
 
 ### Requirement: Gate content (FR-66)
 A gate SHALL carry a question (1..4000 characters), options (ids 1..64, labels 1..200), a default, actors, context and an optional deadline, with option semantics only from the generated `x-faro-gate-kinds` table: `failure` lists the contract's options in order, `decision` the agent's (key-rule ids, never a fixed id) then the fixed ones.

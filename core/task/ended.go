@@ -352,6 +352,11 @@ func followSuccessEdge(
 	if !ok {
 		return Output{}, errors.New("task: no graph edge for " + string(ended.Stage) + "/" + string(res.RoutingKey))
 	}
+	if maxTraversals, exhausted, bounded := env.Graph.Bound(ended.Stage, res.RoutingKey); bounded {
+		if n := countSucceededOnOutcome(s.Runs, ended.Stage, res.RoutingKey); n > maxTraversals {
+			return followExhaustedEdge(s, in, inTS, ended, res.RoutingKey, maxTraversals, exhausted, res, env, ids, closeRun)
+		}
+	}
 	if to.Stage != nil {
 		stageDef, ok := env.Graph.Stage(*to.Stage)
 		if !ok {

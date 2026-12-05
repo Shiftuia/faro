@@ -474,7 +474,7 @@ func validGateAllowedActor(a contract.ActorName) bool {
 func validContextSource(s contract.ContextSource) bool {
 	switch s {
 	case contract.ContextSourceAgentBlocked, contract.ContextSourceRetryLadder, contract.ContextSourceDeliver,
-		contract.ContextSourceCheck:
+		contract.ContextSourceCheck, contract.ContextSourceEdgeBound:
 		return true
 	default:
 		return false

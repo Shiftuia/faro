@@ -18,11 +18,12 @@ var ErrDevSettings = errors.New("worker/prepare: invalid dev settings")
 // [images.<key>] row. The run ends failed(toolchain_missing), before any container.
 var ErrToolchainMissing = errors.New("worker/prepare: unconfigured toolchain key")
 
-// ResolveDev fills dev from declared, the main branch's repo contract, and returns the stage's
-// image resolved to the toolchain's own digest-pinned ref. It fails closed, before any container,
-// each refusal naming repoID and its condition: without declared.Dev, ErrDevSettings; scratch_mib
-// + 512 not below memMiB, ErrDevSettings; a toolchain key dev.Images lacks, ErrToolchainMissing.
-func ResolveDev(repoID contract.Key, dev *contract.DevSpec, declared *contract.RepoContract, memMiB int) (string, error) {
+// ResolveToolchain fills dev from declared, the main branch's repo contract, and returns the
+// stage's image resolved to the toolchain's own digest-pinned ref. It fails closed, before any
+// container, each refusal naming repoID and its condition: without declared.Dev, ErrDevSettings;
+// scratch_mib + 512 not below memMiB, ErrDevSettings; a toolchain key dev.Images lacks,
+// ErrToolchainMissing.
+func ResolveToolchain(repoID contract.Key, dev *contract.DevSpec, declared *contract.RepoContract, memMiB int) (string, error) {
 	if declared == nil || declared.Dev == nil {
 		return "", fmt.Errorf("worker/prepare: repo %s names no [dev] table: %w", repoID, ErrDevSettings)
 	}
@@ -40,8 +41,18 @@ func ResolveDev(repoID contract.Key, dev *contract.DevSpec, declared *contract.R
 	dev.ScratchMiB = &scratch
 	dev.Toolchain = &toolchain
 	dev.CheckArgv = append([]string{}, settings.Check.Argv...)
-	dev.Protected = slices.Clone(settings.ProtectedPaths)
+	dev.Protected = protectedPaths(dev, settings.ProtectedPaths)
 	return ref, nil
+}
+
+// protectedPaths is the main branch contract's protected_paths, published empty when the job's
+// own writes_protected_paths lets this run change them: what it wrote is then protected by its
+// output instead of by the contract (work-types-and-roles: "Who writes protected paths").
+func protectedPaths(dev *contract.DevSpec, declared []contract.RelPath) []contract.RelPath {
+	if dev.WritesProtectedPaths != nil && *dev.WritesProtectedPaths {
+		return []contract.RelPath{}
+	}
+	return slices.Clone(declared)
 }
 
 // checkToolchainImageKey is work-type.v2's reserved image key: worker/prepare cannot import
@@ -106,7 +117,7 @@ func ResolveCheck(
 	dev.ScratchMiB = &scratch
 	dev.Toolchain = &toolchain
 	dev.CheckArgv = append([]string{}, settings.Check.Argv...)
-	dev.Protected = slices.Clone(settings.ProtectedPaths)
+	dev.Protected = protectedPaths(dev, settings.ProtectedPaths)
 	return ref, contract.CheckSpec{Env: env, TimeoutS: &timeoutS, OutputBytes: &outputBytes}, nil
 }
 

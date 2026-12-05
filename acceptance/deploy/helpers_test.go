@@ -93,12 +93,12 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
-// skills commits the research and dev roles to a fresh agent-skills repo and returns the pin.
+// skills commits every role a shipped work type names to a fresh agent-skills repo and returns the pin.
 func (f *fixture) skills(t *testing.T) string {
 	t.Helper()
 	repo := filepath.Join(f.root, "skills")
 	git(t, repo, "init", "-q", "--object-format=sha1")
-	for _, role := range []string{"research", "dev"} {
+	for _, role := range []string{"research", "dev", "test-author", "reviewer"} {
 		dir := filepath.Join(repo, "roles", role)
 		must(t, os.MkdirAll(dir, 0o700))
 		put(t, filepath.Join(dir, "role.yaml"), "version: '1'\nid: "+role+

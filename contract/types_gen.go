@@ -1017,7 +1017,8 @@ type Context struct {
 	// source check: the failed check result's log_tail, as stored.
 	LogTail *string `json:"log_tail,omitzero"`
 
-	// Source corresponds to the JSON schema field "source".
+	// edge_bound: a bounded edge's outcome passed its max_traversals and its
+	// exhausted target is this failure gate, on the run that produced the outcome.
 	Source ContextSource `json:"source"`
 
 	// StageRunID corresponds to the JSON schema field "stage_run_id".
@@ -1029,6 +1030,7 @@ type ContextSource string
 const ContextSourceAgentBlocked ContextSource = "agent_blocked"
 const ContextSourceCheck ContextSource = "check"
 const ContextSourceDeliver ContextSource = "deliver"
+const ContextSourceEdgeBound ContextSource = "edge_bound"
 const ContextSourceRetryLadder ContextSource = "retry_ladder"
 
 // Inputs only; core computes no place. The Deliverer named by target resolves
@@ -1182,9 +1184,9 @@ type DevSettingsCheck struct {
 	TimeoutS *int `json:"timeout_s,omitzero"`
 }
 
-// Core fills images and harvest; Prepare reads the rest from the repo contract at
-// the main branch's pin, adds the checkout commit as base, and publishes it in
-// job.json.
+// Core fills images, harvest and protected_outputs; Prepare reads the rest from
+// the repo contract at the main branch's pin and the protected outputs' diffs,
+// adds the checkout commit as base, and publishes it in job.json.
 type DevSpec struct {
 	// null in the start job. Published: the commit Prepare checked out, before any
 	// container starts; the harvest's base and its output's, never read from the
@@ -1203,8 +1205,19 @@ type DevSpec struct {
 	Images DevSpecImages `json:"images"`
 
 	// Empty in the start job. Published: the main branch contract's protected_paths
-	// alone, as written; the harvest refuses a change to them.
+	// alone, as written, or empty when writes_protected_paths is true; the harvest
+	// refuses a change to them.
 	Protected []RelPath `json:"protected"`
+
+	// Absent in the start job. Published: every path git diff --no-renames
+	// --name-only base commit names in Faro's clone for each protected output, sorted
+	// and unique; the harvest refuses a change to any of them, comparing whole paths.
+	ProtectedExact []RelPath `json:"protected_exact,omitzero"`
+
+	// Filled by core: for each stage the stage's protect_outputs_of names, every
+	// recorded output of that stage's runs in the task, oldest first, so a resumed or
+	// repeated run never drops an earlier one's paths; absent means none.
+	ProtectedOutputs []ProtectedOutput `json:"protected_outputs,omitzero"`
 
 	// Always empty: the container mounts the whole checkout writable, with no
 	// read-only path beneath it.
@@ -1217,6 +1230,11 @@ type DevSpec struct {
 	// null in the start job. The job Prepare publishes names the main branch
 	// contract's [dev] toolchain key, and agent_spec.image holds its ref.
 	Toolchain *Key `json:"toolchain"`
+
+	// Filled by core from the stage's writes_protected_paths; absent means false.
+	// True: Prepare publishes protected empty, so the run may change the contract's
+	// protected_paths.
+	WritesProtectedPaths *bool `json:"writes_protected_paths,omitzero"`
 }
 
 // Every config [images.<key>] row's ref by key, copied by core: Prepare resolves
@@ -1224,14 +1242,32 @@ type DevSpec struct {
 type DevSpecImages map[string]string
 
 type Edge struct {
+	// Exhausted corresponds to the JSON schema field "exhausted".
+	Exhausted *EdgeExhausted `json:"exhausted,omitzero"`
+
 	// From corresponds to the JSON schema field "from".
 	From Key `json:"from"`
+
+	// Bounds an edge to a stage: the task takes it while its succeeded runs of `from`
+	// that ended `on`, the run just ended included, number at most this; past it the
+	// task takes `exhausted`. Omitted: unbounded, which no cycle may rely on.
+	MaxTraversals *int `json:"max_traversals,omitzero"`
 
 	// On corresponds to the JSON schema field "on".
 	On StageOutcome `json:"on"`
 
 	// Tagged object: exactly one of stage, gate, end is non-null (semantic rule).
 	To EdgeTo `json:"to"`
+}
+
+// Where a bounded edge leads once its bound is passed. Tagged object: exactly one
+// of gate, end is non-null (semantic rule).
+type EdgeExhausted struct {
+	End *OutcomeCode `json:"end"`
+
+	// failure only: a failure gate on the run whose outcome passed the bound,
+	// context source edge_bound.
+	Gate *GateKind `json:"gate"`
 }
 
 // Tagged object: exactly one of stage, gate, end is non-null (semantic rule).
@@ -2463,10 +2499,11 @@ type JobReposElem struct {
 	// stays main_branch's.
 	BaseBranch *Key `json:"base_branch,omitzero"`
 
-	// rw-main only: the output commit of the newest succeeded run of a stage the
-	// stage's input_from lists that recorded one; absent or null, the run starts at
-	// its pin. A check job needs it: without one the run ends protocol_error before
-	// any container.
+	// rw-main and ro-main: the output commit of the newest succeeded run of a stage
+	// the stage's input_from lists that recorded one; absent or null, the run starts
+	// at its pin. An ro-main checkout of it is a fresh clone mounted read-only. A
+	// check job needs it: without one the run ends protocol_error before any
+	// container.
 	Checkout *JobReposElemCheckout `json:"checkout,omitzero"`
 
 	// ClonePath corresponds to the JSON schema field "clone_path".
@@ -2484,13 +2521,19 @@ type JobReposElem struct {
 	RepoID Key `json:"repo_id"`
 }
 
-// rw-main only: the output commit of the newest succeeded run of a stage the
-// stage's input_from lists that recorded one; absent or null, the run starts at
-// its pin. A check job needs it: without one the run ends protocol_error before
-// any container.
+// rw-main and ro-main: the output commit of the newest succeeded run of a stage
+// the stage's input_from lists that recorded one; absent or null, the run starts
+// at its pin. An ro-main checkout of it is a fresh clone mounted read-only. A
+// check job needs it: without one the run ends protocol_error before any
+// container.
 type JobReposElemCheckout struct {
 	// Commit corresponds to the JSON schema field "commit".
 	Commit GitSHA `json:"commit"`
+
+	// ro-main only: the base of the task's oldest recorded output, the commit the
+	// task's writable work started from; the prompt names it as the commit the
+	// checkout's change is reviewed against.
+	DiffBase *GitSHA `json:"diff_base,omitzero"`
 
 	// FromRun corresponds to the JSON schema field "from_run".
 	FromRun UUID `json:"from_run"`
@@ -2776,6 +2819,22 @@ type PriorityClass string
 const PriorityClassP1 PriorityClass = "p1"
 const PriorityClassP2 PriorityClass = "p2"
 const PriorityClassP3 PriorityClass = "p3"
+
+// One recorded stage output whose changed paths a later run may not change: the
+// run's output base and commit, both in Faro's clone of the job's repo.
+type ProtectedOutput struct {
+	// Base corresponds to the JSON schema field "base".
+	Base GitSHA `json:"base"`
+
+	// Commit corresponds to the JSON schema field "commit".
+	Commit GitSHA `json:"commit"`
+
+	// FromRun corresponds to the JSON schema field "from_run".
+	FromRun UUID `json:"from_run"`
+
+	// Stage corresponds to the JSON schema field "stage".
+	Stage Key `json:"stage"`
+}
 
 type Question struct {
 	// Must be one of options[].id, or cancel (without listing cancel in options) when
@@ -3070,6 +3129,11 @@ type StageAgent struct {
 	// the task role's (intake).
 	Permissions []Permission `json:"permissions"`
 
+	// rw-main only: stages whose recorded outputs the run may not change; core copies
+	// every one of them into the start job's dev.protected_outputs, oldest first, and
+	// every path their diffs name is refused by the harvest, matched exactly.
+	ProtectOutputsOf []Key `json:"protect_outputs_of,omitzero"`
+
 	// A result schema loaded from work_types_dir/schemas; its status enum is the
 	// stage's outcomes.
 	ResultSchema OutputContract `json:"result_schema"`
@@ -3083,6 +3147,11 @@ type StageAgent struct {
 	// Workspace kind by the task's repo count; a slot is non-null exactly when intake
 	// accepts its count.
 	Workspace StageAgentWorkspace `json:"workspace"`
+
+	// rw-main only, on a stage another stage's protect_outputs_of names: the run may
+	// change the repo contract's protected_paths, which its job then carries empty;
+	// the stages protecting its outputs may not change what it wrote.
+	WritesProtectedPaths bool `json:"writes_protected_paths,omitzero"`
 }
 
 // Opaque to core; checked at startup by the workspace kind that owns them.

@@ -76,7 +76,7 @@
       "additionalProperties": false,
       "required": ["source"],
       "properties": {
-        "source": {"enum": ["agent_blocked", "retry_ladder", "deliver", "check"]},
+        "source": {"enum": ["agent_blocked", "retry_ladder", "deliver", "check", "edge_bound"], "description": "edge_bound: a bounded edge's outcome passed its max_traversals and its exhausted target is this failure gate, on the run that produced the outcome."},
         "failure_class": {"$ref": "common.v1.json#/$defs/failure_class"},
         "failure_signature": {"$ref": "common.v1.json#/$defs/sha256"},
         "stage_run_id": {"$ref": "common.v1.json#/$defs/uuid"},

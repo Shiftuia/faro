@@ -120,7 +120,7 @@ Every string an agent result holds SHALL be valid UTF-8 without NUL, C0, DEL or 
 - **THEN** each is refused at its path and the bound counts characters
 
 ### Requirement: Stage input from listed stages
-A stage's input SHALL be the stored result of the newest succeeded run of a stage its `input_from` lists, carried in its start job (an agent's typed inputs, a deliver job's source), and an `rw-main` job's checkout the output commit of the newest such run that recorded one; with none, the job SHALL carry no input or checkout and the run starts from its repos' pins.
+A stage's input SHALL be the stored result of the newest succeeded run of a stage its `input_from` lists, carried in its start job (an agent's typed inputs, a deliver job's source), and an `rw-main` or `ro-main` job's checkout the output commit of the newest such run that recorded one, an `ro-main` checkout also naming as `diff_base` the `base` of the task's oldest recorded output; with none, the job SHALL carry no input or checkout and the run starts from its repos' pins.
 
 #### Scenario: Newest listed result (step3: TestInputFromPicksTheNewestListedResult)
 - **WHEN** a stage lists a stage that has not succeeded; a deliver stage lists two stages that both succeeded, the second listed first
@@ -133,6 +133,10 @@ A stage's input SHALL be the stored result of the newest succeeded run of a stag
 #### Scenario: Output kept in the store (step10: TestRwOutputSurvivesTheStoreAndSeedsTheResume)
 - **WHEN** an `rw-main` run ends blocked recording an output, and its gate is answered through a new engine over the same database
 - **THEN** task detail shows the run's output and the resumed job's checkout is its commit and run
+
+#### Scenario: Review input (step3: TestReviewJobChecksOutTheImplementOutputWithItsDiffBase; step10: TestReviewRunReadsTheJobCheckoutReadOnly)
+- **WHEN** `dev.repo`'s `review` starts after `write_tests` recorded an output from the main pin and `implement` one on top of it; an `ro-main` job's checkout names a commit only an out ref holds
+- **THEN** the review job's workspace is `ro-main`, its checkout `implement`'s output commit and run, its `diff_base` the `write_tests` output's base; the workspace is a clone detached at that commit, mounted read-only
 
 ### Requirement: Preview work types
 A declaration SHALL be `active` (the default) naming no gap, or `preview` naming at least one. A preview SHALL pass every structural, graph and schema rule, skip the binding checks (role bridge and ceiling, capacity and image rows, Deliverer and params, routing coverage) while config knows its name and stages, be applied like any declaration and never run. An active declaration needing a capability Faro has not built SHALL stop startup naming the stage and the capability.
@@ -243,19 +247,67 @@ An agent stage MAY declare permission `web`, within its role's ceiling like any 
 - **THEN** the declaration loads and the task is stored; `--allowedTools` names `WebSearch` and `WebFetch` and nothing is denied; neither web tool is named
 
 ### Requirement: The dev.repo-lite work type
-`dev.repo-lite` v5 SHALL ship `active`, naming no gap, for one repo: `implement` (role `dev`, `rw` on `rw-main`, input from itself, `faro/result.dev.v1`), then `check` (input from `implement`), both on image key `repo-toolchain`, then `deliver` (target `local-branch`, leasing the primary repo, input from `check`), ending `checked` with the outcome `faro/<seq>-<tail>@<commit>`.
+`dev.repo-lite` v7 SHALL ship `active`, naming no gap, for one repo: `implement` (role `dev`, `rw` on `rw-main`, input from `check` and itself, `faro/result.dev.v1`), then `check` (input from `implement`), both on image key `repo-toolchain`, then `deliver` (target `local-branch`, leasing the primary repo, input from `check`), ending `checked` with the outcome `faro/<seq>-<tail>@<commit>`; a failed check SHALL return to `implement` at most twice.
 
 #### Scenario: Development graph (declaration: TestDevRepoLiteShipsActive)
 - **WHEN** the shipped declarations load
-- **THEN** `implement` `done` goes to `check`, `blocked` to a decision gate; `check` `passed` to `deliver`, `failed` to a failure gate; `deliver` `delivered` ends `checked`, `rejected` opens a failure gate; capacities `agent-build`, `check`, `light`
+- **THEN** `implement` `done` goes to `check`, `blocked` to a decision gate; `check` `passed` to `deliver`, `failed` to `implement` at most twice, then to a failure gate; `deliver` `delivered` ends `checked`, `rejected` opens a failure gate; capacities `agent-build`, `check`, `light`
 
 #### Scenario: Released versions stay (declaration: TestShippedDeclarationsKeepTheirReleasedDigests; daemon: TestServeAppliesTheShippedDevRepoLiteOverItsReleasedVersion)
 - **WHEN** a shipped declaration has a released name and version; a database applied the released `dev.repo-lite` v1 and `faro serve` restarts on the shipped one with its bindings and a local clone per repo
 - **THEN** its bundle digest is the released one; startup succeeds and health lists the shipped version active
 
 ### Requirement: Task-end notification by declaration
-A declaration MAY set `notify_on_end` (default false) and a task spec MAY override it with a boolean; intake SHALL record the effective value on the task, which alone decides whether its end notifies. The shipped `research` and `dev.repo-lite` SHALL declare `true`.
+A declaration MAY set `notify_on_end` (default false) and a task spec MAY override it with a boolean; intake SHALL record the effective value on the task, which alone decides whether its end notifies. Every shipped work type SHALL declare `true`.
 
 #### Scenario: Notify on end (step6: TestTaskEndNotificationFollowsTheWorkTypeAndTheTask; declaration: TestShippedTypesNotifyOnEnd, TestShippedDeclarationsKeepTheirReleasedDigests)
 - **WHEN** queued tasks are cancelled under each pair of declaration default and task override (none, true, false); the shipped declarations load
-- **THEN** a `task_ended` per sink exactly where the override, else the default, is true; both declare it at a version past their released digests
+- **THEN** a `task_ended` per sink exactly where the override, else the default, is true; each shipped type declares it
+
+### Requirement: Bounded edges
+An edge to a stage MAY declare `max_traversals` (1..9) with an `exhausted` target, a `failure` gate or an end. The task SHALL take the edge while its succeeded runs of the edge's stage that ended on the edge's outcome, the ending run included, number at most `max_traversals`, and `exhausted` past it. Removing every bounded edge SHALL leave the graph acyclic.
+
+#### Scenario: Bounded edge rules (declaration: TestBoundedEdgesLoadOnlyWhereTheyBreakEveryCycle)
+- **WHEN** a cycle has no bounded edge; one of its edges is bounded; a bound lacks `exhausted` or `exhausted` lacks a bound; a bounded edge targets a gate or an end; `exhausted` names a decision gate, a kind `gate_kinds` lacks, both a gate and an end, or neither; `max_traversals` is 0 or 10; an `exhausted` end is missing from `terminal_outcomes`
+- **THEN** the first fails naming a stage on the cycle, never one that only leaves it; the second loads; each other load fails
+
+#### Scenario: Traversals counted (step3: TestBoundedEdgeCountsTraversalsThenOpensItsGate)
+- **WHEN** `dev.repo-lite`'s check fails three times in a row, then its gate is answered `retry` and the check fails again
+- **THEN** each of the first two failures starts an `implement` run whose input is that check's result and whose checkout is the newest `implement` output; the third opens a failure gate on that check run; `retry` queues the check, whose next failure opens the gate again
+
+#### Scenario: Exhausted end (step3: TestExhaustedEdgeMayEndTheTask)
+- **WHEN** a bounded edge's `exhausted` is an end and its outcome comes once more than its bound
+- **THEN** the task ends `done` with that outcome and opens no gate
+
+### Requirement: Protected outputs
+An `rw-main` agent stage MAY declare `protect_outputs_of`, other `rw-main` execute stages, each once; its start job SHALL carry as `dev.protected_outputs` every output the named stages' runs recorded in the task, oldest first, each as stage, run, `base` and `commit`, whose changed paths the run may not change (run-isolation: "Protected outputs match exactly").
+
+#### Scenario: Declared protection (declaration: TestProtectOutputsOfNamesWritableStages)
+- **WHEN** `protect_outputs_of` names an `rw-main` execute stage; sits on an `ro-main` stage; names an unknown stage, a check stage, a read-only stage, the stage itself or one stage twice
+- **THEN** the first loads; each other load fails naming the stage
+
+#### Scenario: Outputs in the job (step3: TestImplementJobCarriesTheTestsOutput, TestImplementProtectsEveryTestsOutputAcrossAGate)
+- **WHEN** `dev.repo`'s `implement` starts after `write_tests` recorded an output; starts again after `implement` recorded its own; starts after `write_tests` recorded one output ending `blocked` and, once answered, another
+- **THEN** both jobs carry that `write_tests` output alone as protected, the first job's checkout is that output, the second's `implement`'s, and neither sets `writes_protected_paths`; the job carries both outputs, oldest first
+
+### Requirement: A test author writes protected paths
+An `rw-main` agent stage that some `protect_outputs_of` names MAY declare `writes_protected_paths`; its start job SHALL set it, so the run may change the repo contract's protected paths (run-isolation: "Protected paths from the repo contract"), and what it writes stays protected as its output.
+
+#### Scenario: Who writes protected paths (declaration: TestWritesProtectedPathsOnlyWhereItsOutputIsProtected; step3: TestDevRepoWalksTestsImplementCheckReviewDeliver, TestImplementProtectsEveryTestsOutputAcrossAGate)
+- **WHEN** the shipped `dev.repo` loads; `writes_protected_paths` sits on a stage no `protect_outputs_of` names, on a read-only stage, or stays on `write_tests` once nothing protects it; `write_tests` starts and resumes after a gate
+- **THEN** only `write_tests` declares it; each load fails naming the stage; both jobs set it
+
+### Requirement: The dev.repo work type
+`dev.repo` v1 SHALL ship `active` for one repo: `write_tests` (role `test-author`, writing the repo's protected paths) and `implement` (role `dev`, protecting `write_tests`' outputs), both `rw` on `rw-main` with `faro/result.dev.v1`; `check`; `review` (role `reviewer`, `ro` on `ro-main` over `implement`'s output, `faro/result.review.v1`); `deliver` to `local-branch` from `check`, ending `checked`. A failed check and a review's `changes` SHALL each return to `implement` at most twice.
+
+#### Scenario: Development graph (declaration: TestDevRepoShipsActive)
+- **WHEN** the shipped declarations load
+- **THEN** `dev.repo` is active with no gap: `write_tests` `done` goes to `implement`, `implement` `done` to `check`, `check` `passed` to `review` and `failed` to `implement` twice, then a failure gate; `review` `approve` to `deliver`, `changes` to `implement` twice, then a failure gate; every agent stage's `blocked` to a decision gate; `deliver` `delivered` ends `checked`, `rejected` opens a failure gate; review findings name a path, a line and a severity
+
+#### Scenario: A scripted run (step3: TestDevRepoWalksTestsImplementCheckReviewDeliver)
+- **WHEN** fake runs report tests written, code done, a passing check, review `changes`, code done again, a passing check, review `approve` and a delivery
+- **THEN** the stages run in that order, the second `implement`'s input is the review's findings, and the task ends `checked` with the delivery's ref
+
+#### Scenario: Review loops (step3: TestReviewChangesAreBoundedAndBlockedAsks)
+- **WHEN** review answers `changes` three times; review answers `blocked` with a question
+- **THEN** the third opens a failure gate on that review run with source `edge_bound`; a decision gate asks the question, and its answer runs review again

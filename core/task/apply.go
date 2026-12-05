@@ -807,11 +807,13 @@ func buildExecuteJob(
 			return nil, "", contract.JobSpec{}, nil, err
 		}
 		dev = &contract.DevSpec{
-			Images:    buildDevImages(env.Config.Images),
-			CheckArgv: []string{},
-			Protected: []contract.RelPath{},
-			ReadOnly:  []contract.RelPath{},
-			Harvest:   harvest,
+			Images:               buildDevImages(env.Config.Images),
+			CheckArgv:            []string{},
+			Protected:            []contract.RelPath{},
+			ReadOnly:             []contract.RelPath{},
+			Harvest:              harvest,
+			ProtectedOutputs:     buildProtectedOutputs(s.Runs, stageDef.Agent.ProtectOutputsOf),
+			WritesProtectedPaths: writesProtectedPathsPtr(stageDef.Agent.WritesProtectedPaths),
 		}
 	} else {
 		imgRow, ok := env.Config.Images[string(stageDef.Agent.Image)]
@@ -820,9 +822,21 @@ func buildExecuteJob(
 		}
 		imageRef = imgRow.Ref
 	}
-	if wsKind == contract.WorkspaceKindRwMain && len(repos) == 1 {
-		if src := latestOutputAmong(s.Runs, stageDef.InputFrom); src != nil {
-			repos[0].Checkout = &contract.JobReposElemCheckout{Commit: src.Output.Commit, FromRun: src.ID}
+	if len(repos) == 1 {
+		switch wsKind {
+		case contract.WorkspaceKindRwMain:
+			if src := latestOutputAmong(s.Runs, stageDef.InputFrom); src != nil {
+				repos[0].Checkout = &contract.JobReposElemCheckout{Commit: src.Output.Commit, FromRun: src.ID}
+			}
+		case contract.WorkspaceKindRoMain:
+			if src := latestOutputAmong(s.Runs, stageDef.InputFrom); src != nil {
+				repos[0].Checkout = &contract.JobReposElemCheckout{
+					Commit: src.Output.Commit, FromRun: src.ID, DiffBase: oldestOutputBase(s.Runs),
+				}
+			}
+		case contract.WorkspaceKindDir, contract.WorkspaceKindRoMainSet:
+			// Neither ever has exactly one repo (work-type.v2's checkRwPairing and the ro-main-set
+			// workspace rule), so this switch never reaches them; listed only to stay exhaustive.
 		}
 	}
 	result, ok := env.Graph.Result(stageDef.ID)

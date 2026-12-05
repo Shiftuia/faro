@@ -1,0 +1,383 @@
+package declaration_test
+
+// Bounded edges, protected outputs and the shipped dev.repo: a cycle loads only when one of its edges is bounded, a
+// bound names where the task goes once it is passed, an rw-main stage may protect another rw-main stage's output,
+// and dev.repo ships active with its tests, implement, check, review and delivery stages.
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/worktype"
+)
+
+const reviewSchemaFile = "schemas/result.review.v1.json"
+
+// shippedDoc is the shipped declaration name as a generic JSON document, a fresh copy on every call.
+func shippedDoc(t testing.TB, name string) map[string]any {
+	t.Helper()
+	var d map[string]any
+	must(t, json.Unmarshal(shipped.WorkType(t, name), &d))
+	return d
+}
+
+// loadNamed runs the work-type loader over d, filed under its own name, with every result schema it names.
+func loadNamed(t testing.TB, d map[string]any) ([]worktype.Declaration, error) {
+	t.Helper()
+	files := map[string][]byte{d["name"].(string) + ".json": encode(t, d), devSchemaFile: shipped.AllSchemas(t)[devSchemaFile]}
+	if d["name"] == "dev.repo" {
+		files[reviewSchemaFile] = shipped.AllSchemas(t)[reviewSchemaFile]
+	}
+	return worktype.Load(files)
+}
+
+// edgeOf is d's edge (from, on) as a generic JSON object.
+func edgeOf(t testing.TB, d map[string]any, from, on string) map[string]any {
+	t.Helper()
+	for _, e := range d["edges"].([]any) {
+		if m := e.(map[string]any); m["from"] == from && m["on"] == on {
+			return m
+		}
+	}
+	t.Fatalf("no edge %s/%s", from, on)
+	return nil
+}
+
+// bound bounds e at most times, then exhausted to a gate or an end (nil for null).
+func bound(e map[string]any, most any, gate, end any) {
+	e["max_traversals"] = most
+	e["exhausted"] = map[string]any{"gate": gate, "end": end}
+}
+
+func toStage(stage string) map[string]any {
+	return map[string]any{"stage": stage, "gate": nil, "end": nil}
+}
+
+// wantBound requires the loaded declaration's edge (from, on) to be bounded at most times, then go to want ("gate
+// <kind>" or "end <outcome>").
+func wantBound(t testing.TB, d worktype.Declaration, from contract.Key, on contract.StageOutcome, most int, want string) {
+	t.Helper()
+	for _, e := range d.Decl.Edges {
+		if e.From != from || e.On != on {
+			continue
+		}
+		got := "none"
+		switch {
+		case e.Exhausted == nil:
+		case e.Exhausted.Gate != nil && e.Exhausted.End == nil:
+			got = "gate " + string(*e.Exhausted.Gate)
+		case e.Exhausted.End != nil && e.Exhausted.Gate == nil:
+			got = "end " + string(*e.Exhausted.End)
+		}
+		if e.MaxTraversals == nil || *e.MaxTraversals != most || got != want {
+			t.Errorf("%s.%s is bounded %v then goes to %s, want %d then %s", from, on, e.MaxTraversals, got, most, want)
+		}
+		return
+	}
+	t.Errorf("no edge %s.%s", from, on)
+}
+
+// The graph may loop only through a bounded edge: removing every bounded edge must leave it acyclic, so a run of
+// faro always ends apart from the retry ladder. A bound sits on an edge to a stage and names where the task goes once
+// it is passed, a failure gate listed in gate_kinds or an end counted among the terminal outcomes. INV-3
+func TestBoundedEdgesLoadOnlyWhereTheyBreakEveryCycle(t *testing.T) {
+	d := shippedDoc(t, "dev.repo-lite")
+	decls, err := loadNamed(t, d)
+	must(t, err)
+	wantBound(t, decls[0], "check", contract.StageOutcomeFailed, 2, "gate failure")
+
+	for _, tc := range []struct {
+		name string
+		edit func(t *testing.T, d map[string]any)
+		// onCycle lists the stages one of which the refusal names; nil only requires a refusal.
+		onCycle []string
+		// offCycle is a stage downstream of the cycle, not on it, which the refusal must not name.
+		offCycle string
+		loads    bool
+	}{
+		{name: "a cycle without a bound", onCycle: []string{"implement", "check"}, edit: func(t *testing.T, d map[string]any) {
+			e := edgeOf(t, d, "check", "failed")
+			delete(e, "max_traversals")
+			delete(e, "exhausted")
+		}},
+		{name: "a cycle with an exit to a stage sorting first", onCycle: []string{"implement", "check"}, offCycle: "archive",
+			edit: func(t *testing.T, d map[string]any) {
+				e := edgeOf(t, d, "check", "failed")
+				delete(e, "max_traversals")
+				delete(e, "exhausted")
+				renameStage(t, d, "deliver", "archive")
+			}},
+		{name: "a second cycle left unbounded", onCycle: []string{"implement", "check", "deliver"},
+			edit: func(t *testing.T, d map[string]any) { edgeOf(t, d, "deliver", "rejected")["to"] = toStage("implement") }},
+		{name: "a bound without exhausted", edit: func(t *testing.T, d map[string]any) {
+			delete(edgeOf(t, d, "check", "failed"), "exhausted")
+		}},
+		{name: "exhausted without a bound", edit: func(t *testing.T, d map[string]any) {
+			delete(edgeOf(t, d, "check", "failed"), "max_traversals")
+		}},
+		{name: "a bound on an edge to a gate", edit: func(t *testing.T, d map[string]any) {
+			bound(edgeOf(t, d, "implement", "blocked"), 2, "failure", nil)
+		}},
+		{name: "a bound on an edge to an end", edit: func(t *testing.T, d map[string]any) {
+			bound(edgeOf(t, d, "deliver", "delivered"), 2, "failure", nil)
+		}},
+		{name: "exhausted into a decision gate", edit: func(t *testing.T, d map[string]any) {
+			bound(edgeOf(t, d, "check", "failed"), 2, "decision", nil)
+		}},
+		{name: "exhausted into a gate kind gate_kinds lacks", edit: func(t *testing.T, d map[string]any) {
+			d["gate_kinds"] = []any{"decision"}
+			edgeOf(t, d, "deliver", "rejected")["to"] = map[string]any{"stage": nil, "gate": nil, "end": "refused"}
+			d["terminal_outcomes"] = []any{"checked", "refused"}
+		}},
+		{name: "exhausted naming a gate and an end", edit: func(t *testing.T, d map[string]any) {
+			bound(edgeOf(t, d, "check", "failed"), 2, "failure", "gave_up")
+			d["terminal_outcomes"] = []any{"checked", "gave_up"}
+		}},
+		{name: "exhausted naming neither", edit: func(t *testing.T, d map[string]any) {
+			bound(edgeOf(t, d, "check", "failed"), 2, nil, nil)
+		}},
+		{name: "max_traversals 0", edit: func(t *testing.T, d map[string]any) { edgeOf(t, d, "check", "failed")["max_traversals"] = 0 }},
+		{name: "max_traversals 10", edit: func(t *testing.T, d map[string]any) { edgeOf(t, d, "check", "failed")["max_traversals"] = 10 }},
+		{name: "an exhausted end terminal_outcomes lacks", edit: func(t *testing.T, d map[string]any) {
+			bound(edgeOf(t, d, "check", "failed"), 2, nil, "gave_up")
+		}},
+		{name: "an exhausted end among terminal_outcomes", loads: true, edit: func(t *testing.T, d map[string]any) {
+			bound(edgeOf(t, d, "check", "failed"), 9, nil, "gave_up")
+			d["terminal_outcomes"] = []any{"checked", "gave_up"}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := shippedDoc(t, "dev.repo-lite")
+			tc.edit(t, d)
+			decls, err := loadNamed(t, d)
+			if tc.loads {
+				must(t, err)
+				wantBound(t, decls[0], "check", contract.StageOutcomeFailed, 9, "end gave_up")
+				return
+			}
+			if err == nil {
+				t.Fatal("the declaration loaded")
+			}
+			if tc.onCycle != nil && !slices.ContainsFunc(tc.onCycle, func(s string) bool { return strings.Contains(err.Error(), s) }) {
+				t.Fatalf("load = %v, want a refusal naming a stage of %q", err, tc.onCycle)
+			}
+			if tc.offCycle != "" && strings.Contains(err.Error(), tc.offCycle) {
+				t.Fatalf("load = %v, names %s, which only leaves the cycle", err, tc.offCycle)
+			}
+		})
+	}
+}
+
+// renameStage renames stage from to to in d: its id, every edge, input list, protect list and the entry.
+func renameStage(t testing.TB, d map[string]any, from, to string) {
+	t.Helper()
+	swap := func(list []any) {
+		for i, v := range list {
+			if v == from {
+				list[i] = to
+			}
+		}
+	}
+	stage(t, d, from)["id"] = to
+	for _, s := range d["stages"].([]any) {
+		m := s.(map[string]any)
+		swap(m["input_from"].([]any))
+		if a, ok := m["agent"].(map[string]any); ok {
+			if list, ok := a["protect_outputs_of"].([]any); ok {
+				swap(list)
+			}
+		}
+	}
+	for _, e := range d["edges"].([]any) {
+		m := e.(map[string]any)
+		if m["from"] == from {
+			m["from"] = to
+		}
+		if dest := m["to"].(map[string]any); dest["stage"] == from {
+			dest["stage"] = to
+		}
+	}
+	if d["entry"] == from {
+		d["entry"] = to
+	}
+}
+
+// An rw-main stage may protect the newest output of other rw-main execute stages, the stages that record one; a
+// read-only stage has nothing to protect and a check stage records no output. INV-3
+func TestProtectOutputsOfNamesWritableStages(t *testing.T) {
+	decls, err := loadNamed(t, shippedDoc(t, "dev.repo"))
+	must(t, err)
+	implement, ok := decls[0].Graph.Stage("implement")
+	if !ok || implement.Agent == nil || !slices.Equal(implement.Agent.ProtectOutputsOf, []contract.Key{"write_tests"}) {
+		t.Fatalf("implement %+v, want it to protect write_tests' output", implement)
+	}
+
+	protect := func(stageID string, names ...any) func(t *testing.T, d map[string]any) {
+		return func(t *testing.T, d map[string]any) {
+			a := stage(t, d, "implement")["agent"].(map[string]any)
+			delete(a, "protect_outputs_of")
+			stage(t, d, stageID)["agent"].(map[string]any)["protect_outputs_of"] = names
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(t *testing.T, d map[string]any)
+		// mention is what the refusal names; the schema refuses a repeated stage without naming the stage.
+		mention string
+	}{
+		{"on a read-only stage", protect("review", "write_tests"), "review"},
+		{"naming an unknown stage", protect("implement", "ghost"), "implement"},
+		{"naming a check stage", protect("implement", "check"), "implement"},
+		{"naming a read-only stage", protect("implement", "review"), "implement"},
+		{"naming the stage itself", protect("implement", "implement"), "implement"},
+		{"naming a stage twice", protect("implement", "write_tests", "write_tests"), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := shippedDoc(t, "dev.repo")
+			tc.edit(t, d)
+			if _, err := loadNamed(t, d); err == nil || !strings.Contains(err.Error(), tc.mention) {
+				t.Fatalf("load = %v, want a refusal naming %s", err, tc.mention)
+			}
+		})
+	}
+}
+
+// A stage may write the repo contract's protected paths only when it is an rw-main stage whose outputs another stage
+// protects: what it wrote is then protected by its output instead of by the contract. INV-3
+func TestWritesProtectedPathsOnlyWhereItsOutputIsProtected(t *testing.T) {
+	decls, err := loadNamed(t, shippedDoc(t, "dev.repo"))
+	must(t, err)
+	for id, want := range map[contract.Key]bool{"write_tests": true, "implement": false, "review": false} {
+		s, ok := decls[0].Graph.Stage(id)
+		if !ok || s.Agent == nil || s.Agent.WritesProtectedPaths != want {
+			t.Errorf("%s agent %+v, want writes_protected_paths %v", id, s.Agent, want)
+		}
+	}
+
+	writes := func(stageID string) func(t *testing.T, d map[string]any) {
+		return func(t *testing.T, d map[string]any) {
+			stage(t, d, stageID)["agent"].(map[string]any)["writes_protected_paths"] = true
+		}
+	}
+	for _, tc := range []struct {
+		name, doc, mention string
+		edit               func(t *testing.T, d map[string]any)
+	}{
+		{"on a stage nothing protects", "dev.repo", "implement", writes("implement")},
+		{"on a read-only stage", "dev.repo", "review", writes("review")},
+		{"once no stage protects it", "dev.repo", "write_tests", func(t *testing.T, d map[string]any) {
+			delete(stage(t, d, "implement")["agent"].(map[string]any), "protect_outputs_of")
+		}},
+		{"on dev.repo-lite's implement", "dev.repo-lite", "implement", writes("implement")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := shippedDoc(t, tc.doc)
+			tc.edit(t, d)
+			if _, err := loadNamed(t, d); err == nil || !strings.Contains(err.Error(), tc.mention) {
+				t.Fatalf("load = %v, want a refusal naming %s", err, tc.mention)
+			}
+		})
+	}
+}
+
+// The shipped dev.repo is active: one run writes the tests, whose output the implement run may not change; Faro
+// checks the implement output; a fresh read-only review of that output against the task's diff base approves it
+// into a local branch or returns it with findings; a failed check and a review's changes each return to implement
+// at most twice before a failure gate. INV-3
+func TestDevRepoShipsActive(t *testing.T) {
+	decls, err := worktype.Load(shipped.AllWorkTypes(t))
+	must(t, err)
+	dev := named(t, decls, "dev.repo")
+	equal(t, "version", dev.Ref.Version, 1)
+	equal(t, "status", dev.Decl.Status, contract.WorkTypeStatusActive)
+	equal(t, "gaps", len(dev.Decl.Gaps), 0)
+	equal(t, "notify_on_end", dev.Decl.NotifyOnEnd, true)
+	equal(t, "decision_auto_default", dev.Decl.DecisionAutoDefault, false)
+	if !slices.Equal(dev.Decl.Intake.Repos, []contract.RepoCount{contract.RepoCountOne}) {
+		t.Fatalf("intake repos %v, want one", dev.Decl.Intake.Repos)
+	}
+	equal(t, "entry", dev.Graph.Entry(), contract.Key("write_tests"))
+	if !slices.Equal(dev.Decl.TerminalOutcomes, []contract.OutcomeCode{"checked"}) {
+		t.Fatalf("terminal outcomes %v, want checked", dev.Decl.TerminalOutcomes)
+	}
+
+	writer := func(id contract.Key, role contract.Key, input []contract.Key, protects []contract.Key) {
+		t.Helper()
+		s, ok := dev.Graph.Stage(id)
+		if !ok || s.Kind != contract.StageKindExecute || s.Agent == nil || s.RepoLease != nil {
+			t.Fatalf("%s %+v, want an agent stage without a lease", id, s)
+		}
+		a := s.Agent
+		one := a.Workspace.One
+		if a.Role != role || a.RoleOverride || !slices.Equal(a.Permissions, []contract.Permission{contract.PermissionRw}) ||
+			one == nil || *one != contract.WorkspaceKindRwMain || a.Image != "repo-toolchain" || s.Capacity != "agent-build" ||
+			a.ResultSchema != "faro/result.dev.v1" || !slices.Equal(s.InputFrom, input) || !slices.Equal(a.ProtectOutputsOf, protects) {
+			t.Fatalf("%s %+v agent %+v, want role %s writing rw-main on the toolchain, input %v, protecting %v",
+				id, s, *a, role, input, protects)
+		}
+	}
+	writer("write_tests", "test-author", []contract.Key{"write_tests"}, nil)
+	writer("implement", "dev", []contract.Key{"write_tests", "check", "review", "implement"}, []contract.Key{"write_tests"})
+
+	check, _ := dev.Graph.Stage("check")
+	if check.Kind != contract.StageKindCheck || check.Check == nil || check.Check.Image != "repo-toolchain" ||
+		check.Capacity != "check" || !slices.Equal(check.InputFrom, []contract.Key{"implement"}) {
+		t.Fatalf("check %+v, want a check of implement's output on the toolchain", check)
+	}
+
+	review, _ := dev.Graph.Stage("review")
+	if review.Agent == nil {
+		t.Fatalf("review %+v, want an agent stage", review)
+	}
+	r := review.Agent
+	if r.Role != "reviewer" || r.RoleOverride || !slices.Equal(r.Permissions, []contract.Permission{contract.PermissionRo}) ||
+		r.Workspace.One == nil || *r.Workspace.One != contract.WorkspaceKindRoMain || r.Workspace.Zero != nil || r.Workspace.Many != nil ||
+		r.Image != "agent" || review.Capacity != "agent" || r.ResultSchema != "faro/result.review.v1" ||
+		!slices.Equal(review.InputFrom, []contract.Key{"implement"}) || len(r.ProtectOutputsOf) != 0 {
+		t.Fatalf("review %+v agent %+v, want a read-only reviewer over implement's output", review, *r)
+	}
+	result, ok := dev.Graph.Result("review")
+	keys := slices.Clone(result.RoutingKeys)
+	slices.Sort(keys)
+	if !ok || !slices.Equal(keys, []contract.StageOutcome{"approve", "blocked", "changes"}) || !result.Question {
+		t.Fatalf("review result %+v, want statuses approve, changes and blocked with the envelope question", result)
+	}
+	var schema struct {
+		Properties struct {
+			Findings struct {
+				Items struct {
+					Required []string `json:"required"`
+				} `json:"items"`
+			} `json:"findings"`
+		} `json:"properties"`
+	}
+	must(t, json.Unmarshal(shipped.AllSchemas(t)[reviewSchemaFile], &schema))
+	if req := schema.Properties.Findings.Items.Required; !slices.Contains(req, "path") || !slices.Contains(req, "line") ||
+		!slices.Contains(req, "severity") {
+		t.Fatalf("a review finding requires %q, want a path, a line and a severity", req)
+	}
+
+	deliver, _ := dev.Graph.Stage("deliver")
+	if deliver.Deliver == nil || deliver.Deliver.Target != "local-branch" || !slices.Equal(deliver.InputFrom, []contract.Key{"check"}) ||
+		deliver.RepoLease == nil || deliver.RepoLease.From != contract.StageRepoLeaseFromTaskPrimary || deliver.Capacity != "light" {
+		t.Fatalf("deliver %+v, want local-branch from the check, leasing the primary repo", deliver)
+	}
+
+	wantEdge(t, dev, "write_tests", contract.StageOutcomeDone, "stage implement")
+	wantEdge(t, dev, "write_tests", contract.StageOutcomeBlocked, "gate decision")
+	wantEdge(t, dev, "implement", contract.StageOutcomeDone, "stage check")
+	wantEdge(t, dev, "implement", contract.StageOutcomeBlocked, "gate decision")
+	wantEdge(t, dev, "check", contract.StageOutcomePassed, "stage review")
+	wantEdge(t, dev, "check", contract.StageOutcomeFailed, "stage implement")
+	wantBound(t, dev, "check", contract.StageOutcomeFailed, 2, "gate failure")
+	wantEdge(t, dev, "review", "approve", "stage deliver")
+	wantEdge(t, dev, "review", "changes", "stage implement")
+	wantBound(t, dev, "review", "changes", 2, "gate failure")
+	wantEdge(t, dev, "review", contract.StageOutcomeBlocked, "gate decision")
+	wantEdge(t, dev, "deliver", contract.StageOutcomeDelivered, "end checked")
+	wantEdge(t, dev, "deliver", contract.StageOutcomeRejected, "gate failure")
+}
