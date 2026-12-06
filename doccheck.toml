@@ -67,7 +67,8 @@ skip = ["contracts/hostres/**", "**/testdata/**"]
 sibling_qualifiers = ["hostres "]
 
 [preserved_ids]
-ref = "docs-pre-openspec"
+# The last commit before OpenSpec (tag docs-pre-openspec). A commit id, not the tag: faro and CI clone without tags.
+ref = "f31cf0ba2175a01dc9c7de314d01b4ca5484f300"
 paths = ["docs/SPEC.md"]
 prefixes = ["INV-", "FR-", "NFR-"]
 exclude = [
