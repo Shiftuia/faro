@@ -14,6 +14,9 @@ readme_lines = 30
 status_bytes = 26000
 status_lines = 150
 decisions_bytes = 5000
+# Each ADR entry is bounded, so a new one never forces trimming others; the file total only warns.
+decisions_entry_chars = 400
+decisions_bytes_severity = "warning"
 # C3 (result-schemas-from-declarations) adds the result-schema and agent-text requirements, no duplicate text,
 # and a scenario pinning that a stopping run's result is checked like any other (review round 1).
 # C4 (stage-needs-declaration-v2) adds declared stage needs: capacity and image rows, stage input, the subset
