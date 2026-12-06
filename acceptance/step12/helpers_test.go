@@ -282,6 +282,7 @@ func startedReport(t *testing.T, f *fixture, taskID, runID, commandID contract.U
 	hexRun := strings.ReplaceAll(string(runID), "-", "")
 	r.Payload["unit"] = "faro-R" + hexRun + ".service"
 	r.Payload["run_dir"] = "runs/" + hexRun
+	r.Payload["temp_dir"] = "/var/tmp/faro/t" + hexRun // stage_runs.temp_dir is unique: one per run, like run_dir
 	r.Payload["workspace_path"] = string(f.cfg.Server.WorkspaceRoot) + "/" + hexRun
 	r.Payload["session_id"] = session
 	ref := scalar[sql.NullString](t, f.peer, "SELECT broker_ref FROM stage_runs WHERE id=?", runID)
