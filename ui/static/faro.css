@@ -135,7 +135,9 @@ a { color: var(--ink); text-decoration: underline; }
 }
 
 /* One circle per pipeline node, in pipeline order; the legend holds one of
-   every state this package renders. */
+   every state this package renders. Each state owns one --node colour, far
+   from every other's, and the owner-blocking, failed and waiting states also
+   differ in shape or fill so colour is never the only cue. Teal stays chrome. */
 .node {
   display: inline-block;
   width: 0.9em;
@@ -146,14 +148,14 @@ a { color: var(--ink); text-decoration: underline; }
   vertical-align: middle;
 }
 
-.node-gate { background: var(--teal); }
-.node-gatefail { background: var(--bad); border-style: dashed; }
-.node-run { background: var(--lime); animation: node-run-pulse 1.6s ease-in-out infinite; }
-.node-retry { background: var(--warn); }
-.node-done { background: var(--good); }
-.node-fail { background: var(--bad); }
-.node-skip { background: var(--line); opacity: 0.6; }
-.node-pending { background: transparent; }
+.node-gate { --node: #6B3FD4; background: var(--node); border-color: var(--node); border-radius: 2px; transform: rotate(45deg) scale(0.85); }
+.node-gatefail { --node: #D1213F; background: var(--node); border: 2px solid var(--ink); border-radius: 2px; transform: rotate(45deg) scale(0.85); }
+.node-run { --node: #C6F433; background: var(--node); border-color: var(--ink); animation: node-run-pulse 1.6s ease-in-out infinite; }
+.node-retry { --node: #B07C00; background: transparent; border: 0.22em solid var(--node); }
+.node-done { --node: #146F46; background: var(--node); border-color: var(--node); }
+.node-fail { --node: #6E1423; background: var(--node); border-color: var(--node); border-radius: 2px; }
+.node-skip { --node: #D0D5DD; background: var(--node); border-color: #A0A8B5; }
+.node-pending { --node: #8A94A6; background: transparent; border: 1px dashed var(--node); }
 
 /* Now's lane: one .step per pipeline node, its stage name below the circle,
    a connecting line to the next step so the row reads as one pipeline. */

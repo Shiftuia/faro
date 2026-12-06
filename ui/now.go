@@ -88,7 +88,7 @@ func runPhraseInto(item *nowItem, t contract.TaskSummary, run contract.QueueStag
 	}
 	switch run.State {
 	case contract.ActiveStageRunStateRunning:
-		item.Phrase = stage + " running " + shortDuration(run.RunningS)
+		item.Phrase = stage + " running " + runningFor(run, now)
 	case contract.ActiveStageRunStateStopping:
 		item.Phrase = stage + " stopping"
 	case contract.ActiveStageRunStateWaiting:

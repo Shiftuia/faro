@@ -129,6 +129,17 @@ func shortDuration(seconds int) string {
 	return roughDuration(time.Duration(seconds) * time.Second)
 }
 
+// runningFor is how long a live run has run: now minus its since, which is
+// its start. The read's running_s is only settled when a run ends, so it is
+// the fallback for an unparsable since alone.
+func runningFor(run contract.QueueStageRunsElem, now time.Time) string {
+	at, err := time.Parse(time.RFC3339Nano, string(run.Since))
+	if err != nil {
+		return shortDuration(run.RunningS)
+	}
+	return shortDuration(int(now.Sub(at) / time.Second))
+}
+
 // elapsedSeconds is whole seconds from one timestamp to a later one; ok is
 // false for an unparsable pair.
 func elapsedSeconds(from, to contract.Timestamp) (int, bool) {

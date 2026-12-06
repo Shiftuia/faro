@@ -6,11 +6,12 @@ import "github.com/Shiftuia/faro/contract"
 // them.
 var circleStates = []string{"gate", "gatefail", "run", "retry", "done", "fail", "skip", "pending"}
 
-// stateWords is the word the legend shows for each state: both gate states
-// read as "waiting on you", since either blocks the task on the owner.
+// stateWords is the legend's label of each state, unique per state: both
+// gate states block the task on the owner, so both say "waiting on you",
+// each led by what the owner is asked for.
 var stateWords = map[string]string{
-	"gate": "waiting on you", "gatefail": "waiting on you",
-	"run": "running", "retry": "retry", "done": "done",
+	"gate": "decision needed · waiting on you", "gatefail": "failed · waiting on you",
+	"run": "running", "retry": "waiting to retry", "done": "done",
 	"fail": "failed", "skip": "skipped", "pending": "pending",
 }
 
