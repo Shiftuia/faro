@@ -288,7 +288,17 @@ func TestMigrationLoadsAndMatchesTheContract(t *testing.T) {
 			t.Errorf("no column refers to %s", ref)
 		}
 	}
-	lists := inLists(up)
+	// The enum lists are checked on the migrated schema, not on the migration texts: a later forward
+	// migration rebuilds a table to widen a list, and the superseded list in an older file must not count.
+	// Partial-index lists keep their `-- enum: local` markers only in the migration text (SQLite stores no
+	// comment after a statement), and no migration widens them, so those come from the text.
+	schema := strings.Join(queryStrings(t, db, "SELECT sql FROM sqlite_master WHERE type = 'table' AND sql IS NOT NULL ORDER BY name"), ";\n")
+	lists := inLists(schema)
+	for _, l := range inLists(up) {
+		if l.marker == "local" {
+			lists = append(lists, l)
+		}
+	}
 	if len(lists) < 20 {
 		t.Fatalf("found only %d IN lists; the scan is broken", len(lists))
 	}
@@ -317,7 +327,7 @@ func TestMigrationLoadsAndMatchesTheContract(t *testing.T) {
 		}
 	}
 	jsonCols := 0
-	for line := range strings.SplitSeq(up, "\n") {
+	for line := range strings.SplitSeq(schema, "\n") {
 		if strings.Contains(line, "_json ") && strings.Contains(line, " TEXT") {
 			jsonCols++
 			if !strings.Contains(line, "schema:") || !strings.Contains(line, "json_valid") {
