@@ -417,6 +417,9 @@ func TestCheckContainerHoldsNoModelSocketOrSecret(t *testing.T) {
 			t.Errorf("container %q, want /scratch, --pull=never, the toolchain image and Faro's own entrypoint", create)
 		}
 		allowed := map[string]bool{"TMPDIR": true, "GOFLAGS": true, "GOCACHE": true}
+		for name := range genericThreadVars(fixtureCPUTokens) {
+			allowed[name] = true
+		}
 		for _, args := range [][]string{create, exec} {
 			for _, arg := range args {
 				if strings.Contains(arg, token) || strings.Contains(arg, "CLAUDE_") || strings.Contains(arg, "ANTHROPIC_") ||
@@ -427,7 +430,7 @@ func TestCheckContainerHoldsNoModelSocketOrSecret(t *testing.T) {
 			for _, kv := range values(args, "--env") {
 				name, _, literal := strings.Cut(kv, "=")
 				if !literal || !allowed[name] {
-					t.Errorf("--env %q, want only TMPDIR and the contract's names, each given a value", kv)
+					t.Errorf("--env %q, want only TMPDIR, the thread budget and the contract's names, each given a value", kv)
 				}
 			}
 		}

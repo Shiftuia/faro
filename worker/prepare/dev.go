@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 )
 
@@ -128,16 +130,17 @@ func ResolveCheck(
 	return ref, contract.CheckSpec{Env: env, TimeoutS: &timeoutS, OutputBytes: &outputBytes}, nil
 }
 
-// PublishLaunch fills dev.Launch from dev.GitRead and the resolved toolchain's facts in
-// dev.Toolchains, keyed by dev.Toolchain: the token file read-only at gitReadTarget when a
+// PublishLaunch fills dev.Launch from the lease's cpuTokens, dev.GitRead and the resolved
+// toolchain's facts in dev.Toolchains, keyed by dev.Toolchain: on the container itself first the
+// generic thread budget the broker port owns (broker.ThreadBudget) and the toolchain's thread_env; the token file read-only at gitReadTarget when a
 // credential is configured, then the toolchain's cache directory read-write at the same path when
 // it declares one, made 0700 when missing and never emptied; on the container itself, the
 // credential's GIT_CONFIG_* pairs, then the toolchain's private_env set to the credential's
 // prefixes comma-joined when both are non-empty, then its cache_env. Both lists are set, never
-// nil, so a job with neither publishes an empty launch (run-isolation: "One module cache per
+// nil, so a job with neither publishes a launch of the thread budget alone (run-isolation: "One module cache per
 // toolchain"). Called after ResolveToolchain or ResolveCheck has set dev.Toolchain.
-func PublishLaunch(dev *contract.DevSpec) error {
-	launch := contract.DevLaunch{Mounts: []contract.DevLaunchMountsElem{}, Env: []contract.DevLaunchEnvElem{}}
+func PublishLaunch(dev *contract.DevSpec, cpuTokens int) error {
+	launch := contract.DevLaunch{Mounts: []contract.DevLaunchMountsElem{}, Env: broker.ThreadBudget(cpuTokens)}
 	if dev.GitRead != nil {
 		launch.Mounts = append(launch.Mounts, contract.DevLaunchMountsElem{
 			Source: dev.GitRead.TokenFile, Target: gitReadTarget, ReadOnly: true,
@@ -148,6 +151,7 @@ func PublishLaunch(dev *contract.DevSpec) error {
 	if dev.Toolchain != nil {
 		facts = dev.Toolchains[string(*dev.Toolchain)]
 	}
+	launch.Env = append(launch.Env, toolchainThreadEnv(facts.ThreadEnv, cpuTokens)...)
 	if dev.GitRead != nil && facts.PrivateEnv != nil && len(dev.GitRead.PrivateModules) > 0 {
 		launch.Env = append(launch.Env, contract.DevLaunchEnvElem{
 			Name: *facts.PrivateEnv, Value: strings.Join(dev.GitRead.PrivateModules, ","),
@@ -163,6 +167,17 @@ func PublishLaunch(dev *contract.DevSpec) error {
 	}
 	dev.Launch = &launch
 	return nil
+}
+
+// toolchainThreadEnv is the toolchain row's thread_env with every {threads} replaced by the
+// thread budget; strings.ReplaceAll is no pattern match (INV-2).
+func toolchainThreadEnv(declared []contract.ThreadEnvVar, cpuTokens int) []contract.DevLaunchEnvElem {
+	threads := strconv.Itoa(max(cpuTokens, 1))
+	out := make([]contract.DevLaunchEnvElem, 0, len(declared))
+	for _, e := range declared {
+		out = append(out, contract.DevLaunchEnvElem{Name: e.Name, Value: strings.ReplaceAll(e.Value, "{threads}", threads)})
+	}
+	return out
 }
 
 // gitCredentialEnv is the GIT_CONFIG_COUNT/KEY/VALUE triple scoping credential.<url>.helper to a

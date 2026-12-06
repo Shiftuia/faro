@@ -295,8 +295,8 @@ For each protected output its job carries, an `rw-main` run's Prepare SHALL publ
 With `[dev] git_read_token_file` set, an `rw-main` or check run's Prepare SHALL publish in `dev.launch` that file mounted read-only at `/faro/git-read-token` and container variables naming a git credential helper, scoped to `git_read_url`, that reads it there, plus the toolchain's `private_env` holding the private prefixes; the container runtime SHALL add exactly `dev.launch`, and the token SHALL reach no argv, variable, record, log or tree.
 
 #### Scenario: Today's argv (step10: TestDevContainersKeepTodaysArgvWithoutCredentialOrCache)
-- **WHEN** neither a read token nor a toolchain cache is configured and an `implement` run and its check run
-- **THEN** both creates and the check's exec are exactly the argv before dev containers took host facts, and neither job carries `git_read` or `toolchains`
+- **WHEN** neither a read token nor a toolchain declaring a variable is configured and an `implement` run and its check run
+- **THEN** both creates are the argv before dev containers took host facts plus the lease's thread variables alone, the check's exec is that argv unchanged, and neither job carries `git_read` or `toolchains`
 
 #### Scenario: The credential (step10: TestDevContainersCarryTheReadCredentialWhenConfigured, TestNoPrivateVariableWithoutPrefixes)
 - **WHEN** a token file and two private prefixes are configured and the toolchain row names `GOPRIVATE`; the prefixes are empty
@@ -306,6 +306,14 @@ With `[dev] git_read_token_file` set, an `rw-main` or check run's Prepare SHALL 
 #### Scenario: On the host (step10: TestRealprocPrivateModuleDownloadsWithTheReadCredential)
 - **WHEN** under `realproc`, the launch a real Prepare publishes with the owner's token and a module cache runs `go mod download` of a private module in the real Go toolchain image, confined as a check container; then without the credential
 - **THEN** the download succeeds into the shared cache and no output holds the token; without it, it fails
+
+### Requirement: A dev container's parallelism equals its lease's cpu tokens
+Every `rw-main` agent and check container SHALL get through `dev.launch` its job's `capacity.cpu_tokens` as `HOSTRES_CPU` and, as `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS` and `NUMEXPR_MAX_THREADS`, `max(cpu_tokens, 1)`, then its toolchain row's `thread_env` variables with `{threads}` replaced by that maximum. The owner sizes parallelism through the stage's capacity class (`agent`, `check`).
+
+#### Scenario: The budget (step10: TestDevContainersCarryTheLeaseThreadBudget, TestAToolchainWithoutThreadEnvGetsOnlyTheGenericThreadVariables; deploy: TestValidateRefusesAMalformedThreadEnv)
+- **WHEN** the agent class holds 4 cpu tokens and the check class 1, then the reverse, with the Go row declaring `GOMAXPROCS` and `GOFLAGS`; a check stage names a row declaring nothing; a `thread_env` repeats a name or names `HOSTRES_CPU`
+- **THEN** each container's create adds the launch before its image, with the generic variables, `GOMAXPROCS` and `GOFLAGS` of `-trimpath -p=N` for its own class's N; the other row's container gets the generic variables alone; config load refuses the bad entry naming `thread_env` and the variable
+- **AND** a `thread_env` name is a valid variable name given once, never a generic thread variable or the row's `cache_env` or `private_env`; a bigger class means fewer concurrent runs and each faster; CPU weight comes from the hostres lease slice, never a quota
 
 ### Requirement: One module cache per toolchain
 An `[images.<key>]` row naming `cache_env` SHALL give every `rw-main` and check container running that row, the one its job's `dev.toolchain` names (a check stage's own image key, set by core, else the repo toolchain), `<cache_root>/<key>`, made `0700` by Prepare, mounted read-write at the same path with `cache_env` set to it through `dev.launch`; it SHALL be shared by every run on that row and kept across restarts; a row without `cache_env` gets none.

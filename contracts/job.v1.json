@@ -418,11 +418,11 @@
           "additionalProperties": {
             "$ref": "#/$defs/toolchain_facts"
           },
-          "description": "Filled by core: every config [images.<key>] row declaring cache_env or private_env, by key; absent means none."
+          "description": "Filled by core: every config [images.<key>] row declaring cache_env, private_env or a non-empty thread_env, by key; absent means none."
         },
         "launch": {
           "$ref": "#/$defs/dev_launch",
-          "description": "Absent in the start job. Published by Prepare from git_read and the resolved toolchain's facts: what the container runtime adds to the agent's or the check's container, and nothing else; both lists empty when neither is configured."
+          "description": "Absent in the start job. Published by Prepare from git_read, the job's capacity and the resolved toolchain's facts: what the container runtime adds to the agent's or the check's container, and nothing else; mounts empty when neither a credential nor a cache is configured, env always holding the lease's thread budget."
         }
       },
       "description": "Core fills images, harvest, protected_outputs, git_read and toolchains; Prepare reads the rest from the repo contract at the main branch's pin and the protected outputs' diffs, adds the checkout commit as base and the launch additions, and publishes it in job.json."
@@ -504,6 +504,14 @@
             }
           ],
           "description": "The row's private_env, or null."
+        },
+        "thread_env": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/thread_env_var"
+          },
+          "maxItems": 8,
+          "description": "The row's thread_env, in order. Absent or empty: none; optional so a start job stored before it still decodes."
         }
       },
       "description": "A toolchain image's own data, copied from its config row: a new toolchain adds a row, never code."
@@ -562,8 +570,8 @@
               }
             }
           },
-          "maxItems": 16,
-          "description": "Set on the container itself, so every exec in it inherits them. With git_read: GIT_CONFIG_COUNT and its GIT_CONFIG_KEY_<n>/GIT_CONFIG_VALUE_<n> pairs naming credential.<url>.helper, a helper command that reads the mounted file; and the toolchain's private_env set to private_modules comma-joined when both are non-empty. With a cache: cache_env=cache_dir. Never a token value."
+          "maxItems": 32,
+          "description": "Set on the container itself, so every exec in it inherits them. Always the lease's thread budget, the generic thread variables config.v1's image_row.thread_env names: the broker grant's CPU count set to capacity.cpu_tokens and OMP_NUM_THREADS, OPENBLAS_NUM_THREADS, MKL_NUM_THREADS and NUMEXPR_MAX_THREADS to max(cpu_tokens, 1), as the grant sets them; then the toolchain's thread_env with {threads} replaced by that budget. With git_read: GIT_CONFIG_COUNT and its GIT_CONFIG_KEY_<n>/GIT_CONFIG_VALUE_<n> pairs naming credential.<url>.helper, a helper command that reads the mounted file; and the toolchain's private_env set to private_modules comma-joined when both are non-empty. With a cache: cache_env=cache_dir. Never a token value."
         }
       },
       "description": "Container additions for a dev run, built by Prepare so the container runtime applies them without knowing what they are for."

@@ -129,6 +129,35 @@ func validateDevFacts(cfg contract.Config) error {
 		if row.PrivateEnv != nil && !validEnvVarName(*row.PrivateEnv) {
 			return fmt.Errorf("config: images.%s.private_env %q is not a valid environment variable name", key, *row.PrivateEnv)
 		}
+		if err := validThreadEnv(key, row); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// genericThreadVars are the variables every dev launch sets from the lease (worker/prepare owns
+// the values), so a row's thread_env may not set them again.
+var genericThreadVars = []string{"HOSTRES_CPU", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_MAX_THREADS"}
+
+// validThreadEnv requires a row's thread_env names to be valid, each once, none a generic thread
+// variable or the row's own cache_env or private_env, and no value to hold NUL.
+func validThreadEnv(key string, row contract.ImageRow) error {
+	seen := map[string]bool{}
+	for _, e := range row.ThreadEnv {
+		switch {
+		case !validEnvVarName(e.Name):
+			return fmt.Errorf("config: images.%s.thread_env name %q is not a valid environment variable name", key, e.Name)
+		case seen[e.Name]:
+			return fmt.Errorf("config: images.%s.thread_env names %s twice", key, e.Name)
+		case slices.Contains(genericThreadVars, e.Name):
+			return fmt.Errorf("config: images.%s.thread_env %s is set by every dev container already", key, e.Name)
+		case row.CacheEnv != nil && e.Name == *row.CacheEnv, row.PrivateEnv != nil && e.Name == *row.PrivateEnv:
+			return fmt.Errorf("config: images.%s.thread_env %s is the row's cache_env or private_env", key, e.Name)
+		case strings.ContainsRune(e.Value, 0):
+			return fmt.Errorf("config: images.%s.thread_env %s value holds NUL", key, e.Name)
+		}
+		seen[e.Name] = true
 	}
 	return nil
 }

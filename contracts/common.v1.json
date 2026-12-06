@@ -85,6 +85,29 @@
       "maxLength": 128,
       "description": "Unique per actor; opaque."
     },
+    "thread_env_var": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "value"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "ASCII letters, digits and underscore, not starting with a digit (semantic rule, a byte loop). Once per row, and neither one of the generic thread variables every dev launch sets (config.v1's image_row.thread_env names them) nor the row's own cache_env or private_env (semantic rules)."
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "The variable's value with every {threads} replaced by the run's thread budget in decimal: \"{threads}\" for GOMAXPROCS, \"-trimpath -p={threads}\" for GOFLAGS. It replaces the image's own value of the variable, so it repeats whatever of that the toolchain keeps. Holds no NUL (semantic rule)."
+        }
+      },
+      "description": "One parallelism variable of a toolchain, set on its dev containers from the run's lease size (run-isolation)."
+    },
     "abs_path": {
       "type": "string",
       "minLength": 1,

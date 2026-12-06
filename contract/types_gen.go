@@ -1184,7 +1184,12 @@ const DeliveryStatusRejected DeliveryStatus = "rejected"
 // Container additions for a dev run, built by Prepare so the container runtime
 // applies them without knowing what they are for.
 type DevLaunch struct {
-	// Set on the container itself, so every exec in it inherits them. With git_read:
+	// Set on the container itself, so every exec in it inherits them. Always the
+	// lease's thread budget, the generic thread variables config.v1's
+	// image_row.thread_env names: the broker grant's CPU count set to
+	// capacity.cpu_tokens and OMP_NUM_THREADS, OPENBLAS_NUM_THREADS, MKL_NUM_THREADS
+	// and NUMEXPR_MAX_THREADS to max(cpu_tokens, 1), as the grant sets them; then the
+	// toolchain's thread_env with {threads} replaced by that budget. With git_read:
 	// GIT_CONFIG_COUNT and its GIT_CONFIG_KEY_<n>/GIT_CONFIG_VALUE_<n> pairs naming
 	// credential.<url>.helper, a helper command that reads the mounted file; and the
 	// toolchain's private_env set to private_modules comma-joined when both are
@@ -1285,10 +1290,11 @@ type DevSpec struct {
 	// the repo contract's toolchain key through it, as the worker reads no config.
 	Images DevSpecImages `json:"images"`
 
-	// Absent in the start job. Published by Prepare from git_read and the resolved
-	// toolchain's facts: what the container runtime adds to the agent's or the
-	// check's container, and nothing else; both lists empty when neither is
-	// configured.
+	// Absent in the start job. Published by Prepare from git_read, the job's capacity
+	// and the resolved toolchain's facts: what the container runtime adds to the
+	// agent's or the check's container, and nothing else; mounts empty when neither a
+	// credential nor a cache is configured, env always holding the lease's thread
+	// budget.
 	Launch *DevLaunch `json:"launch,omitzero"`
 
 	// Empty in the start job. Published: the main branch contract's protected_paths
@@ -1321,8 +1327,8 @@ type DevSpec struct {
 	// check.image holds.
 	Toolchain *Key `json:"toolchain"`
 
-	// Filled by core: every config [images.<key>] row declaring cache_env or
-	// private_env, by key; absent means none.
+	// Filled by core: every config [images.<key>] row declaring cache_env,
+	// private_env or a non-empty thread_env, by key; absent means none.
 	Toolchains DevSpecToolchains `json:"toolchains,omitzero"`
 
 	// Filled by core from the stage's writes_protected_paths; absent means false.
@@ -1335,8 +1341,8 @@ type DevSpec struct {
 // the repo contract's toolchain key through it, as the worker reads no config.
 type DevSpecImages map[string]string
 
-// Filled by core: every config [images.<key>] row declaring cache_env or
-// private_env, by key; absent means none.
+// Filled by core: every config [images.<key>] row declaring cache_env, private_env
+// or a non-empty thread_env, by key; absent means none.
 type DevSpecToolchains map[string]ToolchainFacts
 
 type Edge struct {
@@ -2377,6 +2383,16 @@ type ImageRow struct {
 
 	// <name>@sha256:<64 lowercase hex>: pinned by digest, checked at load.
 	Ref string `json:"ref"`
+
+	// The toolchain's own parallelism variables, in order: every dev container
+	// (rw-main agent and check) on this image gets each set from its lease's thread
+	// budget, max(cpu_tokens, 1) of the stage's capacity class, beside the generic
+	// thread variables every dev container gets as hostres's grant sets them:
+	// HOSTRES_CPU = cpu_tokens and OMP_NUM_THREADS, OPENBLAS_NUM_THREADS,
+	// MKL_NUM_THREADS and NUMEXPR_MAX_THREADS = max(cpu_tokens, 1). For Go:
+	// GOMAXPROCS = "{threads}" and GOFLAGS = "-trimpath -p={threads}". Absent or
+	// empty: only the generic variables.
+	ThreadEnv []ThreadEnvVar `json:"thread_env,omitzero"`
 }
 
 // Saved read queries: cost and time per work type × stage, failure rate per stage
@@ -3849,6 +3865,22 @@ type TerminalTaskState string
 const TerminalTaskStateCancelled TerminalTaskState = "cancelled"
 const TerminalTaskStateDone TerminalTaskState = "done"
 
+// One parallelism variable of a toolchain, set on its dev containers from the
+// run's lease size (run-isolation).
+type ThreadEnvVar struct {
+	// ASCII letters, digits and underscore, not starting with a digit (semantic rule,
+	// a byte loop). Once per row, and neither one of the generic thread variables
+	// every dev launch sets (config.v1's image_row.thread_env names them) nor the
+	// row's own cache_env or private_env (semantic rules).
+	Name string `json:"name"`
+
+	// The variable's value with every {threads} replaced by the run's thread budget
+	// in decimal: "{threads}" for GOMAXPROCS, "-trimpath -p={threads}" for GOFLAGS.
+	// It replaces the image's own value of the variable, so it repeats whatever of
+	// that the toolchain keeps. Holds no NUL (semantic rule).
+	Value string `json:"value"`
+}
+
 type Tier string
 
 const TierL Tier = "L"
@@ -3912,6 +3944,10 @@ type ToolchainFacts struct {
 
 	// The row's private_env, or null.
 	PrivateEnv *string `json:"private_env"`
+
+	// The row's thread_env, in order. Absent or empty: none; optional so a start job
+	// stored before it still decodes.
+	ThreadEnv []ThreadEnvVar `json:"thread_env,omitzero"`
 }
 
 // Pointer to the CLI's native transcript under the per-run CLI directory, never a

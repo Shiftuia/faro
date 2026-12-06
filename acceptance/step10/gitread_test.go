@@ -4,7 +4,8 @@ package step10_test
 // container and its check's mount the token file read-only and carry a git credential helper scoped to the
 // configured URL that reads it there, plus the toolchain's private-module variable; a toolchain row naming a cache
 // variable gets one module cache under server.cache_root, shared by every task and kept across restarts. Without
-// either, both containers' argv is exactly today's. The token itself reaches no argv, env, record, log or tree.
+// either, both containers' argv is today's plus the lease's thread budget alone. The token itself reaches no argv,
+// env, record, log or tree.
 
 import (
 	"database/sql"
@@ -157,11 +158,15 @@ func checkLaunchEnv(t *testing.T, launch contract.DevLaunch, credential bool, pr
 }
 
 // checkLaunchVars is checkLaunchEnv with the toolchain's variables given by name: launch sets exactly those, with
-// these values, beside the credential's.
+// these values, beside the credential's and the generic thread variables of the fixture classes' one cpu token.
 func checkLaunchVars(t *testing.T, launch contract.DevLaunch, credential bool, toolchain map[string]string) {
 	t.Helper()
 	vars := launchVars(t, launch)
 	want := map[string]bool{}
+	for name, value := range genericThreadVars(fixtureCPUTokens) {
+		want[name] = true
+		equal(t, name, vars[name], value)
+	}
 	if credential {
 		count, err := strconv.Atoi(vars["GIT_CONFIG_COUNT"])
 		if err != nil || count < 1 {
@@ -184,7 +189,7 @@ func checkLaunchVars(t *testing.T, launch contract.DevLaunch, credential bool, t
 	}
 	for name, value := range vars {
 		if !want[name] {
-			t.Errorf("launch sets %s=%q beyond the credential, private and cache variables", name, value)
+			t.Errorf("launch sets %s=%q beyond the credential, private, cache and thread variables", name, value)
 		}
 		if strings.Contains(value, gitReadSentinel) {
 			t.Errorf("launch variable %s holds the token", name)
@@ -292,8 +297,9 @@ func requireStoreWithout(t *testing.T, db *sql.DB, secret string) {
 	}
 }
 
-// Without a read token or a cache-declaring toolchain, both dev containers are exactly today's: no mount, variable
-// or other argument is added, the check's exec passes only TMPDIR, and the jobs carry no credential or toolchain
+// Without a read token or a toolchain declaring a variable, both dev containers are today's plus the lease's
+// thread budget alone: no mount, and on the container only HOSTRES_CPU and hostres's four thread variables set to
+// the class's one cpu token; the check's exec passes only TMPDIR, and the jobs carry no credential or toolchain
 // facts.
 func TestDevContainersKeepTodaysArgvWithoutCredentialOrCache(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
@@ -302,9 +308,11 @@ func TestDevContainersKeepTodaysArgvWithoutCredentialOrCache(t *testing.T) {
 		checkVerdict(t, stageRun(t, out.detail, "check"), contract.CheckStatusPassed)
 		implement, check := stageRun(t, out.detail, "implement"), stageRun(t, out.detail, "check")
 		create, _ := checkContainer(t, f, implement.ID)
-		requireArgv(t, "implement create", create, todayAgentCreate(runName(implement.ID), *out.implement))
+		requireArgv(t, "implement create", create,
+			withLaunch(todayAgentCreate(runName(implement.ID), *out.implement), launchOf(t, out.implement)))
 		create, execs := checkContainer(t, f, check.ID)
-		requireArgv(t, "check create", create, todayCheckCreate(runName(check.ID), *out.check))
+		requireArgv(t, "check create", create,
+			withLaunch(todayCheckCreate(runName(check.ID), *out.check), launchOf(t, out.check)))
 		if len(execs) != 1 {
 			t.Fatalf("check execs %q, want one", execs)
 		}
@@ -314,9 +322,7 @@ func TestDevContainersKeepTodaysArgvWithoutCredentialOrCache(t *testing.T) {
 				t.Errorf("%s job carries git_read %+v and toolchains %+v, want neither", job.Stage, job.Dev.GitRead,
 					job.Dev.Toolchains)
 			}
-			if l := job.Dev.Launch; l != nil && (len(l.Mounts) != 0 || len(l.Env) != 0) {
-				t.Errorf("%s job launch %+v, want nothing added", job.Stage, *l)
-			}
+			requireThreadLaunch(t, job, fixtureCPUTokens, genericThreadVars(fixtureCPUTokens))
 		}
 	})
 }

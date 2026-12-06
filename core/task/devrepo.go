@@ -2,6 +2,7 @@ package task
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"time"
 
@@ -22,19 +23,19 @@ func buildDevGitRead(dev contract.ConfigDev) *contract.GitRead {
 	}
 }
 
-// buildDevToolchains copies every configured [images.<key>] row declaring cache_env or
-// private_env, by key, with its cache directory under cacheRoot when it declares a cache
+// buildDevToolchains copies every configured [images.<key>] row declaring cache_env,
+// private_env or a thread_env, by key, with its cache directory under cacheRoot when it declares a cache
 // (run-isolation: "One module cache per toolchain").
 func buildDevToolchains(images contract.ConfigImages, cacheRoot contract.AbsPath) contract.DevSpecToolchains {
 	var out contract.DevSpecToolchains
 	for key, row := range images {
-		if row.CacheEnv == nil && row.PrivateEnv == nil {
+		if row.CacheEnv == nil && row.PrivateEnv == nil && len(row.ThreadEnv) == 0 {
 			continue
 		}
 		if out == nil {
 			out = contract.DevSpecToolchains{}
 		}
-		facts := contract.ToolchainFacts{CacheEnv: row.CacheEnv, PrivateEnv: row.PrivateEnv}
+		facts := contract.ToolchainFacts{CacheEnv: row.CacheEnv, PrivateEnv: row.PrivateEnv, ThreadEnv: slices.Clone(row.ThreadEnv)}
 		if row.CacheEnv != nil {
 			dir := joinAbsPath(cacheRoot, key)
 			facts.CacheDir = &dir
