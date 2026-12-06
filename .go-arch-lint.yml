@@ -107,6 +107,10 @@ components:
     in: ui
   resultschema:
     in: resultschema
+  uishots:
+    in: internal/uishots
+  cmdUishots:
+    in: cmd/uishots
 
 deps:
   contractDecode:
@@ -376,3 +380,15 @@ deps:
   contractgen:
     mayDependOn:
       - jcs
+  # The screenshot fixture: it seeds a database through the store and the engine's own ApplyConfig and
+  # reads the configuration the way faro serve does. Dev tooling, never imported by the daemon.
+  uishots:
+    mayDependOn:
+      - config
+      - contract
+      - dbMigrations
+      - engine
+      - store
+  cmdUishots:
+    mayDependOn:
+      - uishots

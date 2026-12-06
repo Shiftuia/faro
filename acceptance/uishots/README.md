@@ -1,0 +1,32 @@
+# UI screenshots for agents (task 924)
+
+Run `go test -count=1 ./acceptance/uishots` on Linux or macOS for the fixture; `go test -count=1 -tags realproc
+./acceptance/uishots` on Linux with `chromium` on `PATH` (the Go toolchain image) for the script itself.
+`TestDeployerBuildsTheToolchainThatRunsFarosGate` runs the realproc test inside the built image with no network.
+
+**The implementing run must not edit `acceptance/`.** If a test looks wrong, report it with evidence.
+
+| Criterion | Test | Evidence |
+|---|---|---|
+| AC-1 | TestUIShotsPhotographsEveryPageAtEveryViewport (`-tags realproc`), TestToolchainImageInstallsAHeadlessBrowser (deploy) | The executable ui-shots.sh under scripts, run from the root with `GOPROXY=off` after a warm-up build of `./cmd/faro`, exits 0 in under 60 s, prints only the nine PNG paths, each `$TMPDIR/ui-shots/<page>-<W>x<H>.png` (`screen`, `task`, `work-types`; 1280x800, 1600x900, 2560x1400) with exactly that IHDR size, not one flat colour, the three pages of a viewport pairwise different. `$TMPDIR` then holds only `ui-shots` and no process names it. The image's apt installs `chromium` and a `fonts-dejavu*` package. |
+| AC-2 | TestSeedWritesEveryRowTheShotsNeed, TestSeedIsDeterministic | `uishots.Seed` leaves a config `config.Load` accepts and `server.data_dir/faro.db` holding: a running `dev.repo` task with an active run, a blocked task with one open gate, a queued task and 20 closed tasks (titles of 100+ characters, delivery refs `inbox/<60+ byte path>@<commit>`); `/v1/queue` shows the two configured accounts, each with limit windows. `/ui/` shows every fixture task, the gated task's page offers `faro gate answer`, `/ui/work-types` lists `dev.repo`. Two seeds write the same ids, timestamps, states, titles and refs. |
+
+AGENTS.md's UI rule (AC-2) is documentation, which no test asserts.
+
+## Required API
+Package `github.com/Shiftuia/faro/internal/uishots` (a new go-arch-lint component; `tools/` is protected):
+```go
+type Fixture struct {
+	Config                 string          // absolute config.toml faro serve starts on (FARO_CONFIG)
+	Running, Gated, Queued contract.UUID   // the running dev.repo task, the blocked gated one, the queued one
+	Recent                 []contract.UUID // the 20 closed tasks Recent shows
+}
+func Seed(ctx context.Context, dir string) (Fixture, error) // dir exists, empty, short (socket paths)
+```
+
+## Defaults
+- Every path Seed writes is under `dir`. Ids and timestamps are fixed (no clock, no random id); a config value may
+  name `dir`'s paths, so event payloads are not compared.
+- The script photographs `Fixture.Running`'s task page. Its own logs go to stderr; stdout is the PNG list alone.
+- A screenshot is the viewport, not the full page: its PNG is exactly the viewport's size at device scale 1.
+- How the browser authenticates (a loopback bearer, a proxy over the owner socket) is the implementer's choice.

@@ -1,9 +1,11 @@
 # Go toolchain image for faro's own gate (faro-contract.toml [dev]): the faro agent image (Claude
 # CLI, tini, Node) plus a pinned Go, sqlc, go-arch-lint, golangci-lint, gitleaks, make, git, dbus
-# (the cmd/faro tests' private bus) and the openspec CLI on a newer Node than the agent image's
-# Debian 13 one. Built FROM the agent image digest the deployer just built ([images.go] maps to
-# this image's own digest, written after the build). Every download is checked against the digest
-# its publisher states, recorded in acceptance/deploy/testdata/upstream.toml.
+# (the cmd/faro tests' private bus), headless chromium with DejaVu fonts (scripts/ui-shots.sh
+# photographs the UI offline; the distro pins the browser, nothing is downloaded for it) and the
+# openspec CLI on a newer Node than the agent image's Debian 13 one. Built FROM the agent image
+# digest the deployer just built ([images.go] maps to this image's own digest, written after the
+# build). Every download is checked against the digest its publisher states, recorded in
+# acceptance/deploy/testdata/upstream.toml.
 ARG AGENT_IMAGE
 FROM ${AGENT_IMAGE}
 
@@ -26,7 +28,7 @@ ARG OPENSPEC_VERSION=2.2.0
 ARG OPENSPEC_SHA512=b522cca7d3618c5f33a8d239de565c69e54e171136e6998c03b5990ec1d96cad5176ce11ea75de0a6de64b1bc13750dd8836ca3c11ee124a09ac1cc5dcf55a70
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl git make gcc libc6-dev dbus-daemon xz-utils python3-jsonschema \
+    && apt-get install -y --no-install-recommends ca-certificates curl git make gcc libc6-dev dbus-daemon xz-utils python3-jsonschema chromium fonts-dejavu-core \
     && curl -fsSL -o /tmp/go.tgz https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz \
     && echo "${GO_SHA256}  /tmp/go.tgz" | sha256sum -c - \
     && tar -C /usr/local -xzf /tmp/go.tgz \

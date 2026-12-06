@@ -70,6 +70,18 @@ func TestDeployerBuildsTheToolchainThatRunsFarosGate(t *testing.T) {
 			image, "go", "test", "./acceptance/harvest", "./cmd/faro")
 		hostCommand(t, "podman", args...)
 	})
+
+	// The image's headless chromium photographs the UI with no network at all: the ui-shots suite runs inside it,
+	// confined as a check container and without a network namespace of its own.
+	t.Run("ui-shots offline", func(t *testing.T) {
+		modcache := strings.TrimSpace(hostCommand(t, "go", "env", "GOMODCACHE"))
+		args := append(checkContainer(), "--network", "none",
+			"--volume", root+":"+root+":ro", "--volume", modcache+":"+modcache+":ro", "--workdir", root,
+			"--env", "GOMODCACHE="+modcache, "--env", "GOPROXY=off", "--env", "GOFLAGS=-buildvcs=false -count=1",
+			image, "sh", "-c", "chromium --version && test -s /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf && "+
+				"go test -tags realproc -run '^TestUIShots' ./acceptance/uishots")
+		hostCommand(t, "podman", args...)
+	})
 }
 
 // checkContainer is `podman run` confined as faro's check container is (adapters/podman checkCreateArgs): the

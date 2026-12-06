@@ -3,7 +3,7 @@ retired = ["docs/SPEC.md", "docs/decisions", ".agents/skills", ".claude/skills"]
 markdown_allow = ["acceptance/*/README.md", "docs/deploy.md"]
 
 [budgets]
-agents_bytes = 6200
+agents_bytes = 6400
 agents_lines = 100
 readme_lines = 30
 # E3 adds item 6's writable-workspace line (written, code next, the host capture it needs). Its review
@@ -12,6 +12,8 @@ readme_lines = 30
 # landed line, three new known defects (K-185..K-187) and a Not verified row for a real check on the host. E5's
 # fix pass widens its landed line and adds K-188.
 status_bytes = 26000
+# Warning until B2 moves Next / Known defects / Spec gaps into faro's backlog; then status_entry_chars bounds entries.
+status_bytes_severity = "warning"
 status_lines = 150
 decisions_bytes = 5000
 # Each ADR entry is bounded, so a new one never forces trimming others; the file total only warns.

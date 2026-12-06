@@ -198,6 +198,23 @@ func TestToolchainImagePinsTheGatesTools(t *testing.T) {
 	}
 }
 
+// The Go toolchain image carries a headless browser for scripts/ui-shots.sh, so an agent sees the UI it builds:
+// Debian's own chromium and the DejaVu fonts text renders in, from apt and so pinned by the distro, never a
+// download of their own (TestToolchainImagePinsTheGatesTools covers every download).
+func TestToolchainImageInstallsAHeadlessBrowser(t *testing.T) {
+	row, ok := manifest(t)[faroToolchain(t)]
+	if !ok {
+		t.Fatal("no manifest row for faro's toolchain")
+	}
+	image := parseContainerfile(string(shipped.Read(t, filepath.Join("images", row.Dir, "Containerfile"))))
+	if !slices.Contains(image.aptPackages, "chromium") {
+		t.Errorf("apt installs %q, without chromium", image.aptPackages)
+	}
+	if !slices.ContainsFunc(image.aptPackages, func(p string) bool { return strings.HasPrefix(p, "fonts-dejavu") }) {
+		t.Errorf("apt installs %q, without the DejaVu fonts", image.aptPackages)
+	}
+}
+
 // goModVersion is the Go version go.mod requires.
 func goModVersion(t *testing.T) string {
 	t.Helper()

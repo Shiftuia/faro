@@ -9,6 +9,9 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 - `go test -short ./acceptance/...` is the quick loop. A hostres re-pin copies `contracts/hostres/` and updates `PIN.json` and `go.mod` in one commit.
 - Diagnose with `faro health`, `faro queue`, `faro task show <id>`, the run dir (`exec.json`, `exit.json`, `inv-<n>.stdout`) and `journalctl --user`.
 
+## UI
+A task touching `ui/` runs `scripts/ui-shots.sh` (not in `make check`) and reads its PNGs before finishing; review does too.
+
 ## Rules
 - No regex (INV-2). Never run other agent CLIs from a task. Never open `.env` or `_secrets`; never print tokens.
 - The implementing run never edits `acceptance/`; it reports a wrong test with evidence in `questions`. Tests and code come from different model families; no family reviews its own code.
