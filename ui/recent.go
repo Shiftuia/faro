@@ -3,6 +3,8 @@ package ui
 import (
 	"math/big"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
@@ -27,7 +29,7 @@ func buildRecent(reads screenReads, now time.Time, exclude map[string]bool) rece
 	}
 	v := recentView{}
 	for _, t := range items {
-		v.Rows = append(v.Rows, recentRowOf(t))
+		v.Rows = append(v.Rows, recentRowOf(t, now))
 	}
 	return v
 }
@@ -47,7 +49,7 @@ func closedItems(done, cancelled []contract.TaskSummary, exclude map[string]bool
 	return out
 }
 
-func recentRowOf(t contract.TaskSummary) recentRow {
+func recentRowOf(t contract.TaskSummary, now time.Time) recentRow {
 	row := recentRow{
 		TaskID: string(t.ID), Title: t.Title, RefShort: dash,
 		Circles: pipelineCircles(t.Pipeline, nil, "", true), PipelineDone: pipelineDoneFraction(t.Pipeline),
@@ -57,8 +59,11 @@ func recentRowOf(t contract.TaskSummary) recentRow {
 		row.CostValue = costValue(&t.Usage)
 	}
 	row.Outcome = outcomeOf(t)
+	// The short local time keeps the last column inside the viewport; the
+	// full stamp stays in title and data-v.
+	row.Finished = timeOf(*t.ClosedAt, now)
 	if t.DeliveryRef != nil {
-		row.RefShort, row.RefTitle = refCell(*t.DeliveryRef)
+		row.RefShort, row.RefTitle = refCell(*t.DeliveryRef, t.Seq)
 		row.RefValue = row.RefShort
 	}
 	if s, ok := elapsedSeconds(t.CreatedAt, *t.ClosedAt); ok {
@@ -83,8 +88,18 @@ func pipelineDoneFraction(pipeline []contract.PipelineNode) string {
 	return new(big.Rat).SetFrac64(int64(done), int64(len(pipeline))).FloatString(6)
 }
 
-func refCell(ref string) (short, title string) {
+// refCell is a delivery ref in its short form, named by the task's seq:
+// "faro/<seq>" for a task branch, "note #<seq>" for a note, then the
+// short commit; the full ref is the title. A ref of neither shape keeps its
+// path.
+func refCell(ref string, seq contract.Seq) (short, title string) {
 	path, commit := splitRef(ref)
+	switch {
+	case strings.HasSuffix(path, ".md"):
+		path = "note #" + strconv.Itoa(int(seq))
+	case strings.HasPrefix(path, "faro/"):
+		path = "faro/" + strconv.Itoa(int(seq))
+	}
 	if commit == "" {
 		return path, ref
 	}

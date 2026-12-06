@@ -347,19 +347,20 @@ func TestUIQueueShowsPositionAndFirstWait(t *testing.T) {
 // TestUIRecentShowsOutcomeRefDurationCost pins AC-5: Recent lists done and
 // cancelled tasks only, newest closed first and at most 20, each with its
 // outcome (a cancel after a failure naming the stage and class), its
-// delivery ref split at the last @, its duration and its cost.
+// delivery ref in short form with the full ref in a title, its duration and
+// its cost.
 func TestUIRecentShowsOutcomeRefDurationCost(t *testing.T) {
 	f := pipelineFixture(t)
-	const note = "research/2026-11-26-hostres-leases.md@a81b0e44c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6"
 	f.seedTask(t, 30, "research", "done",
 		stage{id: "execute", kind: "execute", attempt: 1, state: "succeeded", runningS: 40, invs: costs("0.25", "0.05")},
 		stage{id: "deliver", kind: "deliver", attempt: 1, state: "succeeded"})
+	note := noteRefOf(t, f, 30, "research", "2026-11-26-hostres-leases", "a81b0e44c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6")
 	f.closeAt(t, 30, "done", "delivered", note, plus(10*time.Minute))
-	branch := "refs/heads/faro/31-0000001f@" + strings.Repeat("b", 40)
 	f.seedTask(t, 31, "dev.repo-lite", "done",
 		stage{id: "implement", kind: "execute", attempt: 1, state: "succeeded"},
 		stage{id: "check", kind: "check", attempt: 1, state: "succeeded"},
 		stage{id: "deliver", kind: "deliver", attempt: 1, state: "succeeded"})
+	branch := branchRefOf(t, f, 31, strings.Repeat("b", 40))
 	f.closeAt(t, 31, "done", "checked", branch, plus(20*time.Minute))
 	f.seedTask(t, 32, "dev.repo-lite", "cancelled",
 		stage{id: "implement", kind: "execute", attempt: 1, state: "succeeded"},
@@ -379,12 +380,14 @@ func TestUIRecentShowsOutcomeRefDurationCost(t *testing.T) {
 
 	delivered := rowWith(t, recent, taskLink(30))
 	text := visible(delivered)
-	shows(t, text, "delivered", "research/2026-11-26-hostres-leases.md", "a81b0e44", "10m", "$0.30")
-	hides(t, text, "a81b0e44c1d2")
+	shows(t, text, "delivered", "note #"+strconv.Itoa(seqOf(t, f, 30)), "a81b0e44", "10m", "$0.30")
+	hides(t, text, "a81b0e44c", "research/", "hostres-leases", ".md")
 	shows(t, strings.Join(titles(delivered), "\n"), note)
-	checked := visible(rowWith(t, recent, taskLink(31)))
-	shows(t, checked, "checked", "faro/31-0000001f", "bbbbbbbb", "20m")
-	hides(t, checked, "refs/heads", strings.Repeat("b", 9))
+	checkedRow := rowWith(t, recent, taskLink(31))
+	checked := visible(checkedRow)
+	shows(t, checked, "checked", "faro/"+strconv.Itoa(seqOf(t, f, 31)), "bbbbbbbb", "20m")
+	hides(t, checked, "refs/heads", branchOf(t, f, 31), strings.Repeat("b", 9))
+	shows(t, strings.Join(titles(checkedRow), "\n"), branch)
 	shows(t, visible(rowWith(t, recent, taskLink(32))), "cancelled", "check", "transient")
 	stopped := visible(rowWith(t, recent, taskLink(33)))
 	shows(t, stopped, "cancelled")

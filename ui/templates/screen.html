@@ -32,14 +32,14 @@
 <span class="slots">slots {{.AgentSlots}}</span>
 <span class="asof">as of <span title="{{.AsOfTitle}}">{{.AsOf}}</span></span>
 </p>
-{{if .OpenAlerts}}<p class="health-alerts">{{range $i, $a := .OpenAlerts}}{{if $i}} &middot; {{end}}{{$a}}{{end}}</p>{{end}}
-{{if .Previews}}<p class="health-previews">{{range $i, $p := .Previews}}{{if $i}} &middot; {{end}}{{$p}}{{end}}</p>{{end}}
 {{range .Accounts}}{{$acc := .}}<p class="account">
 <span class="account-id">{{.ID}}</span>
 {{if .NoWindows}}<span class="chip">{{.ID}} not reported yet</span>
 {{else}}{{range .Chips}}<span class="chip chip-{{.Status}}">{{$acc.ID}} {{.Text}}{{if .Reset}} {{.Reset}}{{end}}</span> {{end}}{{end}}
 <span class="usage">{{.Pill.ID}} {{.Pill.Cost24h}} (24h) &middot; {{.Pill.Cost7d}} (7d)</span>
 </p>{{end}}
+{{if .OpenAlerts}}<p class="health-alerts">{{range $i, $a := .OpenAlerts}}{{if $i}} &middot; {{end}}{{$a}}{{end}}</p>{{end}}
+{{if .Previews}}<p class="health-previews">{{range $i, $p := .Previews}}{{if $i}} &middot; {{end}}{{$p}}{{end}}</p>{{end}}
 {{end}}{{end}}
 
 {{define "counts"}}<span id="count-running">running {{.Running}}</span>
@@ -94,9 +94,9 @@
 </tr></thead>
 <tbody>{{range .Rows}}<tr>
 <td data-v="{{.Position}}">{{.Position}}</td>
-<td><a href="tasks/{{.TaskID}}" title="{{.TaskID}}">{{.Title}}</a></td>
+<td class="title" title="{{.Title}}"><a href="tasks/{{.TaskID}}" title="{{.Title}}">{{.Title}}</a></td>
 <td>{{.Class}}</td>
-<td>{{.Repo}}</td>
+<td class="repo">{{.Repo}}</td>
 <td data-v="{{.Waiting.Value}}" title="{{.Waiting.Title}}">{{.Waiting.Text}}</td>
 <td data-v="{{.Why.Value}}" title="{{.Why.Title}}">{{.Why.Text}}</td>
 </tr>{{end}}</tbody>
@@ -116,12 +116,12 @@
 <th data-key="finished" data-type="text" tabindex="0" aria-sort="none">finished</th>
 </tr></thead>
 <tbody>{{range .Rows}}<tr>
-<td><a href="tasks/{{.TaskID}}" title="{{.TaskID}}">{{.Title}}</a></td>
+<td class="title" title="{{.Title}}"><a href="tasks/{{.TaskID}}" title="{{.Title}}">{{.Title}}</a></td>
 <td data-v="{{.PipelineDone}}">{{if .Unavailable}}{{template "unavailable" .Unavailable}}{{else}}{{template "nodes" .Circles}}{{end}}</td>
 <td>{{.Outcome}}</td>
 <td data-v="{{.RefValue}}" title="{{.RefTitle}}">{{.RefShort}}</td>
 <td data-v="{{.DurationS}}">{{.DurationText}}</td>
 <td data-v="{{.CostValue}}">{{.Cost}}</td>
-<td data-v="{{.FinishedAt}}">{{.FinishedAt}}</td>
+<td data-v="{{.FinishedAt}}" title="{{.Finished.Title}}">{{.Finished.Text}}</td>
 </tr>{{end}}</tbody>
 </table>{{end}}{{end}}

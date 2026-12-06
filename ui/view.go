@@ -94,6 +94,7 @@ type recentRow struct {
 	DurationText       string
 	Cost, CostValue    string
 	FinishedAt         string
+	Finished           timeCell
 }
 
 type recentView struct {

@@ -64,7 +64,7 @@ func buildTask(detail contract.TaskDetail) taskView {
 	if t.Outcome != nil {
 		v.Outcome = string(t.Outcome.Code)
 		if t.Outcome.DeliveryRef != nil && *t.Outcome.DeliveryRef != "" {
-			short, title := refCell(*t.Outcome.DeliveryRef)
+			short, title := refCell(*t.Outcome.DeliveryRef, t.Seq)
 			v.Delivery = timeCell{Text: short, Title: title}
 		}
 	}

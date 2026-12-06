@@ -96,7 +96,8 @@ func (f *fixture) loopTask(t *testing.T) contract.UUID {
 const commit71 = "0123456789abcdef0123456789abcdef01234567"
 
 // deliveredTask stores task 71, done: implement, a green check and a delivery
-// to the branch faro/task-71, closed at 7 min; its runs ran 100, 60 and 10 s.
+// to the task's branch faro/<seq>-<id suffix>, closed at 7 min; its runs ran
+// 100, 60 and 10 s.
 func (f *fixture) deliveredTask(t *testing.T) contract.UUID {
 	t.Helper()
 	task := f.devTask(t, 71, "done",
@@ -106,7 +107,7 @@ func (f *fixture) deliveredTask(t *testing.T) contract.UUID {
 			end: 6 * time.Minute, log: "all checks passed\n"},
 		devRun{stage: "deliver", attempt: 1, state: "succeeded", outcome: "delivered", start: 6 * time.Minute,
 			end: 6*time.Minute + 10*time.Second})
-	f.closeAt(t, 71, "done", "checked", "refs/heads/faro/task-71@"+commit71, plus(7*time.Minute))
+	f.closeAt(t, 71, "done", "checked", branchRefOf(t, f, 71, commit71), plus(7*time.Minute))
 	return task
 }
 
@@ -301,8 +302,9 @@ func wantShortTime(t *testing.T, markup, ts string, now time.Time) {
 // TestUITaskHeaderShowsDeliveryTimesAndTotals pins AC-1's header: title,
 // work type, repo, state in words, created, updated and closed as short
 // local times with the full timestamps in titles and a relative hint, the
-// total cost and running time, and the delivery: a branch with its short
-// commit, a vault note by its path, the full ref in a title.
+// total cost and running time, and the delivery in its short form: a branch
+// as faro/<seq> and a vault note as note #<seq>, each with its short commit,
+// the full ref (the note's file name) in a title.
 func TestUITaskHeaderShowsDeliveryTimesAndTotals(t *testing.T) {
 	f := pipelineFixture(t)
 	task := f.deliveredTask(t)
@@ -311,9 +313,10 @@ func TestUITaskHeaderShowsDeliveryTimesAndTotals(t *testing.T) {
 		record := detail["task"].(object)
 		header := byID(t, page(t, f.screen(at(now)), "/ui/tasks/"+string(task), http.StatusOK), "task")
 		text := visible(header)
-		shows(t, text, record["spec"].(object)["title"].(string), "dev.repo-lite", "hostres", "done", "$0.25", "2m 50s", "faro/task-71", commit71[:7])
-		hides(t, text, "refs/heads/", commit71, "T00:", ".000000000")
-		if !slices.Contains(titles(header), "refs/heads/faro/task-71@"+commit71) {
+		shows(t, text, record["spec"].(object)["title"].(string), "dev.repo-lite", "hostres", "done", "$0.25", "2m 50s",
+			"faro/"+strconv.Itoa(seqOf(t, f, 71)), commit71[:8])
+		hides(t, text, "refs/heads/", commit71[:9], branchOf(t, f, 71), "T00:", ".000000000")
+		if !slices.Contains(titles(header), branchRefOf(t, f, 71, commit71)) {
 			t.Errorf("no title holds the full delivery ref: %q", titles(header))
 		}
 		for _, field := range []string{"created_at", "updated_at", "closed_at"} {
@@ -326,9 +329,14 @@ func TestUITaskHeaderShowsDeliveryTimesAndTotals(t *testing.T) {
 		f.seedTask(t, 79, "research", "done",
 			stage{id: "execute", kind: "execute", attempt: 1, state: "succeeded"},
 			stage{id: "deliver", kind: "deliver", attempt: 1, state: "succeeded"})
-		f.closeAt(t, 79, "done", "delivered", "notes/2026-11-26-reclaim.md@"+commit71, minute)
+		note := noteRefOf(t, f, 79, "notes", "2026-11-26-reclaim", commit71)
+		f.closeAt(t, 79, "done", "delivered", note, minute)
 		header := byID(t, page(t, f.screen(at(plus(time.Hour))), "/ui/tasks/"+id(79), http.StatusOK), "task")
-		shows(t, visible(header), "notes/2026-11-26-reclaim.md", "research")
+		shows(t, visible(header), "note #"+strconv.Itoa(seqOf(t, f, 79)), commit71[:8], "research")
+		hides(t, visible(header), "notes/", "2026-11-26-reclaim", ".md", commit71[:9])
+		if !slices.ContainsFunc(titles(header), func(v string) bool { return strings.Contains(v, noteFileOf(note)) }) {
+			t.Errorf("no title holds the note's file name %s: %q", noteFileOf(note), titles(header))
+		}
 	})
 	t.Run("blocked", func(t *testing.T) {
 		f.devTask(t, 72, "running", devRun{stage: "implement", attempt: 1, state: "succeeded", outcome: "blocked", end: time.Minute})
