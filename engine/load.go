@@ -60,8 +60,19 @@ type aggregate struct {
 
 // decodeStored strictly decodes a stored or reported document, failing closed.
 func decodeStored[T any](schema string, raw []byte) (T, error) {
-	var zero T
 	v, err := decode.Decode(schema, raw)
+	return decoded[T](schema, v, err)
+}
+
+// decodeHistory decodes a document an earlier release may have stored (a pinned declaration, a task
+// spec, a start job), tolerating only members a later release removed (decode.DecodeHistory).
+func decodeHistory[T any](schema string, raw []byte) (T, error) {
+	v, err := decode.DecodeHistory(schema, raw)
+	return decoded[T](schema, v, err)
+}
+
+func decoded[T any](schema string, v any, err error) (T, error) {
+	var zero T
 	if err != nil {
 		return zero, fmt.Errorf("engine: %s: %w", schema, err)
 	}
@@ -80,7 +91,7 @@ func (w *writer) declaration(ctx context.Context, sha string) (declaration, erro
 	if err != nil {
 		return declaration{}, fmt.Errorf("engine: work type %s: %w", sha, err)
 	}
-	decl, err := decodeStored[contract.WorkType]("faro/work-type.v2", []byte(raw))
+	decl, err := decodeHistory[contract.WorkType]("faro/work-type.v2", []byte(raw))
 	if err != nil {
 		return declaration{}, err
 	}
@@ -100,7 +111,7 @@ func (w *writer) declaration(ctx context.Context, sha string) (declaration, erro
 	return d, nil
 }
 
-// declarationsByShas strictly decodes every distinct declaration of shas in one statement, for a
+// declarationsByShas decodes every distinct declaration of shas in one statement, for a
 // list read's pipeline nodes and a queue snapshot's queued-task entries: it never reads a result
 // schema or builds the execution graph, since both need only decl.Stages, decl.Edges, decl.Entry
 // and decl.Name.
@@ -118,7 +129,7 @@ func (w *writer) declarationsByShas(ctx context.Context, shas []string) (map[str
 		return nil, fmt.Errorf("engine: declarations: %w", err)
 	}
 	for _, r := range rows {
-		decl, err := decodeStored[contract.WorkType]("faro/work-type.v2", []byte(r.DeclarationJson))
+		decl, err := decodeHistory[contract.WorkType]("faro/work-type.v2", []byte(r.DeclarationJson))
 		if err != nil {
 			return nil, err
 		}
@@ -182,7 +193,7 @@ func (w *writer) loadTask(ctx context.Context, id string) (aggregate, error) {
 	if err != nil {
 		return aggregate{}, err
 	}
-	spec, err := decodeStored[contract.TaskSpec]("faro/task-spec.v1", []byte(row.SpecJson))
+	spec, err := decodeHistory[contract.TaskSpec]("faro/task-spec.v1", []byte(row.SpecJson))
 	if err != nil {
 		return aggregate{}, err
 	}

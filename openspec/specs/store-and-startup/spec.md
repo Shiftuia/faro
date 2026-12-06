@@ -153,3 +153,15 @@ A set `[dev] git_read_token_file` SHALL be an absolute clean path to a non-empty
 #### Scenario: Malformed facts (deploy: TestValidateRefusesMalformedDevContainerFacts, TestAnImageRowWithoutACacheKeepsItsKey)
 - **WHEN** the scope is `http://`, names a user or carries a password; a prefix holds a comma; a cache variable starts with a digit; a private variable holds a dash; a cache row is keyed `go/1.27`, `..` or `.`; the cache root or the token file is relative or unclean, the relative token file existing where faro runs
 - **THEN** validate exits 1 naming the key; neither validate nor serve shows the password; a `go/1.27` row with no `cache_env` still loads
+
+### Requirement: Stored history reads tolerate removed fields
+A document Faro stored in an earlier release (a pinned declaration, a task spec, a start job) SHALL be read through `decode.DecodeHistory`, which drops a member today's schema no longer declares and is otherwise as strict as the write paths; config load, intake and new commands SHALL keep the strict decoder.
+
+#### Scenario: Removed fields (engine: TestReadsOfATaskPinnedToAnOldDeclarationIgnoreRemovedFields, TestBrokerRunReadsAStartJobWithARemovedField; decode: TestHistoryDropsMembersALaterReleaseRemoved)
+- **WHEN** a task is pinned to a declaration stored with members since removed, such as a stage's `network`; its run's stored start job carries one too
+- **THEN** the task list, the queue and task show succeed with its pipeline; the run's capacity state, which manifest repair reads, loads; the same bytes through the strict decoder are refused
+
+#### Scenario: Broken history (engine: TestReadsOfATaskPinnedToABrokenDeclarationFail; decode: TestHistoryStillRefusesBrokenDocuments)
+- **WHEN** a stored declaration lacks a stage's `kind`, has a wrong type or an unknown enum value, or is not JSON; a stored start job lacks `paths`
+- **THEN** the read fails naming the violation
+- **AND** residual: a member one `anyOf` branch declares is kept even where another branch applies, so that document still fails

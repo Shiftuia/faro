@@ -15,15 +15,17 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-type boundedDecoder func(data []byte, maxBytes int) (any, error)
+// boundedDecoder decodes one message of at most maxBytes; history marks a document Faro stored
+// in the past (DecodeHistory).
+type boundedDecoder func(data []byte, maxBytes int, history bool) (any, error)
 
 func makeBoundedDecoder[T any](schemaKey string) boundedDecoder {
-	return func(data []byte, maxBytes int) (any, error) {
+	return func(data []byte, maxBytes int, history bool) (any, error) {
 		sch, ok := compiledSchemas[schemaKey]
 		if !ok {
 			return nil, boundError(fmt.Errorf("unknown schema %s", quoteErrorSegment(schemaKey)))
 		}
-		v, err := decodeWithSchema[T](sch, data, maxBytes)
+		v, err := decodeWithSchema[T](sch, data, maxBytes, history)
 		if err != nil {
 			return nil, err
 		}
@@ -95,7 +97,7 @@ func registeredKeys() []string {
 var Decoders = func() map[string]func([]byte) (any, error) {
 	out := make(map[string]func([]byte) (any, error), len(boundedDecoders))
 	for key, dec := range boundedDecoders {
-		out[key] = func(data []byte) (any, error) { return dec(data, DefaultMaxMessageBytes) }
+		out[key] = func(data []byte) (any, error) { return dec(data, DefaultMaxMessageBytes, false) }
 	}
 	return out
 }()
@@ -120,7 +122,7 @@ func Decode(schema string, data []byte) (any, error) {
 // An unknown key is an error.
 func DecodeWithLimit(schema string, data []byte, maxBytes int) (any, error) {
 	if dec, ok := boundedDecoders[schema]; ok {
-		return dec(data, clampMaxBytes(maxBytes))
+		return dec(data, clampMaxBytes(maxBytes), false)
 	}
 	return nil, boundError(fmt.Errorf("unknown schema %s", quoteErrorSegment(schema)))
 }
@@ -150,7 +152,7 @@ func DecodeReadAnswer(schema string, data []byte) (any, error) {
 	if !ok || !readAnswers[schema] {
 		return nil, boundError(fmt.Errorf("no read answer has schema %s", quoteErrorSegment(schema)))
 	}
-	return dec(data, MaxReadAnswerBytes)
+	return dec(data, MaxReadAnswerBytes, false)
 }
 
 // DecodeReader strictly validates and decodes one faro message from r using DefaultMaxMessageBytes
@@ -171,5 +173,5 @@ func DecodeReaderWithLimit(schema string, r io.Reader, maxBytes int) (any, error
 	if err != nil {
 		return nil, boundError(err)
 	}
-	return dec(data, limit)
+	return dec(data, limit, false)
 }

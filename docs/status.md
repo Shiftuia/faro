@@ -38,7 +38,7 @@ Phase exit met 2026-12-03: research delivered for hostres, video-studio and faro
 ## Known defects
 - **K-209** (low): Recent and the failed count see only the 20 latest-submitted done and cancelled tasks until a closed-order read exists; Now can show one task twice within a single refresh, and a tab's refocus refresh can race its 10 s timer refresh.
 - **K-206** (low): `/v1/queue` loads each task owning an active run in full, one query set per such task.
-- **K-207** (medium, owner): a task pinned before work-type v2 (C4) no longer decodes; its detail and a page listing it are refused.
+- **K-207** (medium, owner): a task pinned before work-type v2 (C4) no longer decodes; its detail and a page listing it are refused. Removed fields alone are tolerated (#436, not host-verified).
 - **K-208** (low): `/v1/queue` decodes each queued pin's declaration twice, once for the scheduler snapshot and once for the summary builder.
 - **K-210/K-211** (low, UI sort): Recent's Pipeline column sorts `2/3` as 2 (`ui/recent.go:81`, `ui/static/faro.js:44`); `—` placeholders (Ref, Queue's Why) sort as text above real values (`ui/static/faro.js:23`).
 - **K-202, K-203** (low, task-end notifications): a task whose only reported invocation cost is under 1e-30 renders `cost_usd` as a plain decimal over the strict decoder's 32-byte number limit (`dispatch/decimal.go`); the engine's formatter keeps such a value in exponent form. A host clock stepped back, then a cancel a second or more before the task's recorded creation, gives a negative `duration_s`, which `common.v1` refuses.

@@ -796,10 +796,13 @@ func wrapValidationError(err error) error {
 	return &boundedValidationError{msg: msg, err: ve}
 }
 
-func decodeWithSchema[T any](sch *jsonschema.Schema, data []byte, maxBytes int) (*T, error) {
+func decodeWithSchema[T any](sch *jsonschema.Schema, data []byte, maxBytes int, history bool) (*T, error) {
 	obj, err := parseStrictObject(data, maxBytes)
 	if err != nil {
 		return nil, boundError(err)
+	}
+	if history {
+		dropUndeclared([]*jsonschema.Schema{sch}, obj)
 	}
 	if err := sch.Validate(obj); err != nil {
 		return nil, wrapValidationError(err)

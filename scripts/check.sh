@@ -4,6 +4,12 @@ set -euo pipefail
 # go install puts golangci-lint and go-arch-lint here; a non-login shell on macOS does not have it in PATH.
 PATH="$(go env GOPATH)/bin:$PATH"
 
+# Tests that put a fake container runtime alone on PATH still need the real gitleaks; resolve it while PATH is whole
+# (the toolchain image keeps it in /usr/local/bin, outside its HOME's bin).
+if [[ -z "${FARO_TEST_GITLEAKS:-}" ]] && gitleaks_path="$(command -v gitleaks)"; then
+  export FARO_TEST_GITLEAKS="$gitleaks_path"
+fi
+
 # Fill the module cache first, so the gate works from a cold one. A download during generation would count as
 # generator output, and tests that run go with GOPROXY=off cannot download at all.
 go mod download
