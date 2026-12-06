@@ -21,6 +21,7 @@
 <section id="counts">{{template "counts" .Counts}}</section>
 <section id="now">{{template "now" .Now}}</section>
 <section id="queue">{{template "queue" .Queue}}</section>
+{{template "backlog" .Backlog}}
 <section id="recent">{{template "recent" .Recent}}</section>
 <section id="legend">{{template "steps" .Legend}}</section></main>{{end}}
 
@@ -45,6 +46,7 @@
 {{define "counts"}}<span id="count-running">running {{.Running}}</span>
 <span id="count-gated">waiting on you {{.Gated}}</span>
 <span id="count-queued">queued {{.Queued}}</span>
+<span id="count-backlog">backlog {{.Backlog}}</span>
 <span id="count-failed">failed in 24h {{.Failed}}</span>
 <span id="count-spend">spend in 24h {{.Spend}}</span>
 <span id="count-slots">agent runs {{.AgentRuns}} / {{.Slots}} slots</span>
@@ -101,6 +103,24 @@
 <td data-v="{{.Why.Value}}" title="{{.Why.Title}}">{{.Why.Text}}</td>
 </tr>{{end}}</tbody>
 </table>{{end}}{{end}}
+
+{{define "backlog"}}<details id="backlog"><summary>Backlog{{if .Rows}} ({{len .Rows}}{{if .More}}+{{end}}){{end}}</summary>
+{{if .Error}}<p class="error">{{.Error}}</p>
+{{else if not .Rows}}<p>The backlog is empty.</p>
+{{else}}<table id="backlog-table">
+<thead><tr>
+<th data-key="task" data-type="text" tabindex="0" aria-sort="none">task</th>
+<th data-key="class" data-type="text" tabindex="0" aria-sort="none">class</th>
+<th data-key="repo" data-type="text" tabindex="0" aria-sort="none">repo</th>
+<th data-key="age" data-type="text" tabindex="0" aria-sort="none">held</th>
+</tr></thead>
+<tbody>{{range .Rows}}<tr>
+<td><a href="tasks/{{.TaskID}}" title="{{.TaskID}}">{{.Title}}</a></td>
+<td>{{.Class}}</td>
+<td>{{.Repo}}</td>
+<td data-v="{{.Age.Value}}" title="{{.Age.Title}}">{{.Age.Text}}</td>
+</tr>{{end}}</tbody>
+</table>{{end}}</details>{{end}}
 
 {{define "recent"}}<h2>Recent{{if .Rows}} ({{len .Rows}}){{end}}</h2>
 {{if .Error}}<p class="error">{{.Error}}</p>

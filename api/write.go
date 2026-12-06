@@ -23,7 +23,7 @@ import (
 // write handles one authorized request body and returns the reply with its status.
 type write func(ctx context.Context, actor contract.Actor, id contract.UUID, body []byte) (int, any, error)
 
-// NewWriteHandler serves the four writes. A caller is the configured client whose
+// NewWriteHandler serves the writes. A caller is the configured client whose
 // token digest matches its bearer token; the actor comes from that client alone.
 // Each request is authenticated, authorized and schema-validated before the engine
 // looks up its idempotency key.
@@ -35,6 +35,10 @@ func NewWriteHandler(e *engine.Engine, cfg contract.Config) http.Handler {
 	}{
 		{"POST /v1/tasks", contract.ConfigClientsElemMayElemSubmit, createTask(e)},
 		{"POST /v1/tasks/{id}/cancel", contract.ConfigClientsElemMayElemControl, cancelTask(e)},
+		{"POST /v1/tasks/{id}/release", contract.ConfigClientsElemMayElemSubmit, releaseTask(e)},
+		{"POST /v1/tasks/{id}/labels", contract.ConfigClientsElemMayElemSubmit, labelTask(e)},
+		{"POST /v1/tasks/{id}/priority", contract.ConfigClientsElemMayElemSubmit, prioritizeTask(e)},
+		{"POST /v1/tasks/{id}/archive", contract.ConfigClientsElemMayElemSubmit, archiveTask(e)},
 		{"POST /v1/gates/{id}/answer", contract.ConfigClientsElemMayElemAnswerGates, answerGate(e)},
 		{"POST /v1/switches", contract.ConfigClientsElemMayElemControl, setSwitch(e)},
 		{"POST /v1/maintenance", contract.ConfigClientsElemMayElemControl, requestMaintenance(e)},
@@ -56,7 +60,14 @@ func NewWriteHandler(e *engine.Engine, cfg contract.Config) http.Handler {
 				fail(w, r, invalid(errors.New("the request body is unreadable or too large")))
 				return
 			}
-			status, reply, err := route.handle(r.Context(), client.Actor, contract.UUID(r.PathValue("id")), body)
+			id := contract.UUID(r.PathValue("id"))
+			if strings.HasPrefix(route.pattern, "POST /v1/tasks/{id}/") {
+				if id, err = e.ResolveTask(r.Context(), r.PathValue("id")); err != nil {
+					fail(w, r, err)
+					return
+				}
+			}
+			status, reply, err := route.handle(r.Context(), client.Actor, id, body)
 			if err != nil {
 				fail(w, r, err)
 				return
@@ -95,6 +106,50 @@ func cancelTask(e *engine.Engine) write {
 			return 0, nil, err
 		}
 		reply, err := e.CancelTask(ctx, actor, id, req)
+		return http.StatusOK, reply, err
+	}
+}
+
+func releaseTask(e *engine.Engine) write {
+	return func(ctx context.Context, actor contract.Actor, id contract.UUID, body []byte) (int, any, error) {
+		req, err := request[contract.ReleaseRequest]("faro/api-write.v1#/$defs/release_request", body)
+		if err != nil {
+			return 0, nil, err
+		}
+		reply, err := e.ReleaseTask(ctx, actor, id, req)
+		return http.StatusOK, reply, err
+	}
+}
+
+func labelTask(e *engine.Engine) write {
+	return func(ctx context.Context, actor contract.Actor, id contract.UUID, body []byte) (int, any, error) {
+		req, err := request[contract.LabelsRequest]("faro/api-write.v1#/$defs/labels_request", body)
+		if err != nil {
+			return 0, nil, err
+		}
+		reply, err := e.LabelTask(ctx, actor, id, req)
+		return http.StatusOK, reply, err
+	}
+}
+
+func prioritizeTask(e *engine.Engine) write {
+	return func(ctx context.Context, actor contract.Actor, id contract.UUID, body []byte) (int, any, error) {
+		req, err := request[contract.PriorityRequest]("faro/api-write.v1#/$defs/priority_request", body)
+		if err != nil {
+			return 0, nil, err
+		}
+		reply, err := e.PrioritizeTask(ctx, actor, id, req)
+		return http.StatusOK, reply, err
+	}
+}
+
+func archiveTask(e *engine.Engine) write {
+	return func(ctx context.Context, actor contract.Actor, id contract.UUID, body []byte) (int, any, error) {
+		req, err := request[contract.ArchiveRequest]("faro/api-write.v1#/$defs/archive_request", body)
+		if err != nil {
+			return 0, nil, err
+		}
+		reply, err := e.ArchiveTask(ctx, actor, id, req)
 		return http.StatusOK, reply, err
 	}
 }

@@ -181,7 +181,7 @@ func (w *writer) taskDetail(ctx context.Context, agg aggregate, now contract.Tim
 	}
 
 	if record.State == contract.TaskStateQueued {
-		record.EffectivePriorityClass, err = queue.EffectivePriority(record.Spec.PriorityClass,
+		record.EffectivePriorityClass, err = queue.EffectivePriority(record.EffectivePriorityClass,
 			contract.Timestamp(agg.enqueuedAt), now, w.e.cfg.Limits.AgingS)
 		if err != nil {
 			return out, err

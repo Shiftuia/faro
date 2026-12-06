@@ -258,6 +258,12 @@ type Task struct {
 	ClosedAt       sql.NullString
 	RerunOfTaskID  sql.NullString
 	NotifyOnEnd    int64
+	ArchivedAt     sql.NullString
+}
+
+type TaskLabel struct {
+	TaskID string
+	Label  string
 }
 
 type WorkType struct {

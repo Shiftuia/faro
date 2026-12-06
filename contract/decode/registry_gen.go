@@ -25,8 +25,12 @@ var generatedPayloadDecoders = map[string]boundedDecoder{
 	"faro/event.v1#/$defs/payload/stage_run_started":           makeBoundedDecoder[contract.EventPayloadStageRunStarted]("faro/event.v1#/$defs/payload/stage_run_started"),
 	"faro/event.v1#/$defs/payload/stage_run_unit_quiesced":     makeBoundedDecoder[contract.EventPayloadStageRunUnitQuiesced]("faro/event.v1#/$defs/payload/stage_run_unit_quiesced"),
 	"faro/event.v1#/$defs/payload/switch_set":                  makeBoundedDecoder[contract.EventPayloadSwitchSet]("faro/event.v1#/$defs/payload/switch_set"),
+	"faro/event.v1#/$defs/payload/task_archived":               makeBoundedDecoder[contract.EventPayloadTaskArchived]("faro/event.v1#/$defs/payload/task_archived"),
 	"faro/event.v1#/$defs/payload/task_cancelled":              makeBoundedDecoder[contract.EventPayloadTaskCancelled]("faro/event.v1#/$defs/payload/task_cancelled"),
 	"faro/event.v1#/$defs/payload/task_claimed":                makeBoundedDecoder[contract.EventPayloadTaskClaimed]("faro/event.v1#/$defs/payload/task_claimed"),
+	"faro/event.v1#/$defs/payload/task_labelled":               makeBoundedDecoder[contract.EventPayloadTaskLabelled]("faro/event.v1#/$defs/payload/task_labelled"),
+	"faro/event.v1#/$defs/payload/task_priority_set":           makeBoundedDecoder[contract.EventPayloadTaskPrioritySet]("faro/event.v1#/$defs/payload/task_priority_set"),
+	"faro/event.v1#/$defs/payload/task_released":               makeBoundedDecoder[contract.EventPayloadTaskReleased]("faro/event.v1#/$defs/payload/task_released"),
 	"faro/event.v1#/$defs/payload/task_state_changed":          makeBoundedDecoder[contract.EventPayloadTaskStateChanged]("faro/event.v1#/$defs/payload/task_state_changed"),
 	"faro/event.v1#/$defs/payload/task_submitted":              makeBoundedDecoder[contract.EventPayloadTaskSubmitted]("faro/event.v1#/$defs/payload/task_submitted"),
 }

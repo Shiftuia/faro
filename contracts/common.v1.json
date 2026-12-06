@@ -132,6 +132,12 @@
       "maxLength": 200,
       "description": "Display text; never parsed."
     },
+    "task_label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "A task label, compared whole; a project is a label (`project:faro`). The key rule applies: no ASCII whitespace or control characters (byte loop)."
+    },
     "reason_text": {
       "type": "string",
       "minLength": 1,
@@ -154,7 +160,9 @@
       ]
     },
     "task_state": {
+      "description": "backlog: recorded but not admitted; the scheduler reads only queued, and `task.released` moves a backlog task to queued.",
       "enum": [
+        "backlog",
         "queued",
         "running",
         "blocked",
@@ -439,6 +447,7 @@
     "state_cause": {
       "enum": [
         "submitted",
+        "released",
         "claimed",
         "graph_end",
         "gate_opened",

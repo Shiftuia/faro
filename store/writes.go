@@ -101,10 +101,34 @@ func (q *Queries) UpdateTask(ctx context.Context, arg UpdateTaskParams) (int64, 
 	if err := canonical(&arg.EnqueuedAt, &arg.UpdatedAt); err != nil {
 		return 0, err
 	}
-	if err := canonicalNull(&arg.ClosedAt); err != nil {
+	if err := canonicalNull(&arg.ClosedAt, &arg.ArchivedAt); err != nil {
 		return 0, err
 	}
 	return q.gen.UpdateTask(ctx, arg)
+}
+
+// InsertTaskLabel gives a task a label it may already have.
+func (q *Queries) InsertTaskLabel(ctx context.Context, taskID, label string) error {
+	return q.gen.InsertTaskLabel(ctx, sqlcgen.InsertTaskLabelParams{TaskID: taskID, Label: label})
+}
+
+// DeleteTaskLabel takes a label from a task.
+func (q *Queries) DeleteTaskLabel(ctx context.Context, taskID, label string) error {
+	return q.gen.DeleteTaskLabel(ctx, sqlcgen.DeleteTaskLabelParams{TaskID: taskID, Label: label})
+}
+
+// TaskLabels returns a task's labels in ascending order.
+func (q *Queries) TaskLabels(ctx context.Context, taskID string) ([]string, error) {
+	return q.gen.TaskLabels(ctx, taskID)
+}
+
+// NextArchivableTask returns the oldest closed, unarchived task closed at or before cutoff.
+func (q *Queries) NextArchivableTask(ctx context.Context, cutoff string) (string, error) {
+	ts, err := CanonicalTS(cutoff)
+	if err != nil {
+		return "", err
+	}
+	return q.gen.NextArchivableTask(ctx, ts)
 }
 
 // InsertStageRun creates a stage run's identity columns.

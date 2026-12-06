@@ -94,8 +94,27 @@ SET state = sqlc.arg(state),
     enqueued_at = CAST(sqlc.arg(enqueued_at) AS TEXT),
     enqueue_seq = sqlc.arg(enqueue_seq),
     updated_at = CAST(sqlc.arg(updated_at) AS TEXT),
-    closed_at = sqlc.narg(closed_at)
+    closed_at = sqlc.narg(closed_at),
+    priority_class = sqlc.arg(priority_class),
+    work_type_sha256 = sqlc.arg(work_type_sha256),
+    archived_at = CAST(sqlc.narg(archived_at) AS TEXT)
 WHERE id = sqlc.arg(id);
+
+-- name: InsertTaskLabel :exec
+INSERT INTO task_labels (task_id, label) VALUES (sqlc.arg(task_id), sqlc.arg(label)) ON CONFLICT DO NOTHING;
+
+-- name: DeleteTaskLabel :exec
+DELETE FROM task_labels WHERE task_id = sqlc.arg(task_id) AND label = sqlc.arg(label);
+
+-- name: TaskLabels :many
+SELECT label FROM task_labels WHERE task_id = sqlc.arg(task_id) ORDER BY label;
+
+-- name: NextArchivableTask :one
+-- The oldest closed task still unarchived whose close is at or before the cutoff: the 30-day rule's next input.
+SELECT id FROM tasks
+WHERE closed_at IS NOT NULL AND archived_at IS NULL AND closed_at <= CAST(sqlc.arg(cutoff) AS TEXT)
+ORDER BY closed_at, seq
+LIMIT 1;
 
 -- name: InsertStageRun :exec
 INSERT INTO stage_runs (id, task_id, stage, kind, attempt, state, created_seq, retry_after, resumed_from, role,

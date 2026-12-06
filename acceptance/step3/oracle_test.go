@@ -236,8 +236,17 @@ func (o *oracle) checkTask() {
 	if a.Record.ID != b.Record.ID || a.Record.Seq != b.Record.Seq {
 		o.errorf("task identity changed")
 	}
-	if isTerminalTask(b.Record.State) && !bytes.Equal(mustJSON(o.t, a), mustJSON(o.t, b)) {
-		o.errorf("terminal task %s changed (terminal is absorbing)", b.Record.State)
+	if isTerminalTask(b.Record.State) && !bytes.Equal(withoutHousekeeping(o.t, *a), withoutHousekeeping(o.t, *b)) {
+		o.errorf("terminal task %s changed beyond its labels and archived_at (terminal is absorbing)", b.Record.State)
+	}
+	if !slices.Equal(a.Record.Labels, b.Record.Labels) && o.in.Event.Kind != contract.EventKindTaskLabelled {
+		o.errorf("%s changed the labels; only task.labelled does", o.in.Event.Kind)
+	}
+	if (a.Record.ArchivedAt == nil) != (b.Record.ArchivedAt == nil) ||
+		(a.Record.ArchivedAt != nil && *a.Record.ArchivedAt != *b.Record.ArchivedAt) {
+		if o.in.Event.Kind != contract.EventKindTaskArchived || b.Record.ArchivedAt != nil || !isTerminalTask(a.Record.State) {
+			o.errorf("%s changed archived_at; only task.archived sets it, once, on a closed task", o.in.Event.Kind)
+		}
 	}
 	if a.Record.State != b.Record.State {
 		if len(changes) != 1 || changes[0].From == nil || *changes[0].From != b.Record.State || changes[0].To != a.Record.State {
@@ -266,6 +275,13 @@ func currentRun(s task.State) *task.Run {
 		}
 	}
 	return nil
+}
+
+// withoutHousekeeping drops the fields a closed task may still change: labels (task-lifecycle "Labels and priority
+// edits", any state) and archived_at ("Archive").
+func withoutHousekeeping(t *testing.T, tk task.Task) []byte {
+	tk.Record.Labels, tk.Record.ArchivedAt = nil, nil
+	return mustJSON(t, tk)
 }
 
 func withoutLease(t *testing.T, r task.Run) []byte {

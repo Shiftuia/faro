@@ -255,6 +255,17 @@ type AnswerRequest struct {
 	Schema string `json:"schema"`
 }
 
+// POST /v1/tasks/{id}/archive (needs submit): sets archived_at on a done or
+// cancelled task; any other state, or a task already archived, is
+// invalid_transition.
+type ArchiveRequest struct {
+	// IdempotencyKey corresponds to the JSON schema field "idempotency_key".
+	IdempotencyKey IdempotencyKey `json:"idempotency_key"`
+
+	// Schema corresponds to the JSON schema field "schema".
+	Schema string `json:"schema"`
+}
+
 type AutoDefaultOption string
 
 const AutoDefaultOptionCancel AutoDefaultOption = "cancel"
@@ -1406,12 +1417,13 @@ type EnvVar struct {
 
 // Error reply for /v1 write endpoints. Derived event.rejected reason_code maps to
 // error.code and HTTP status as: unknown_entity -> 404 unknown_task
-// (task.cancelled) or 404 not_found (gate.answered); invalid_transition -> 409
-// invalid_transition; not_allowed_actor -> 403 not_allowed_actor; gate_closed ->
-// 409 gate_closed; unknown_option -> 422 unknown_option; schema_invalid -> 422
-// schema_invalid; paused -> 409 paused. Intake refuses a preview work type with
-// 409 work_type_preview and one detail per named gap, in the declaration's order:
-// path /work_type, keyword gap, the gap as message.
+// (task.cancelled, task.released, task.labelled, task.priority_set, task.archived)
+// or 404 not_found (gate.answered); invalid_transition -> 409 invalid_transition;
+// not_allowed_actor -> 403 not_allowed_actor; gate_closed -> 409 gate_closed;
+// unknown_option -> 422 unknown_option; schema_invalid -> 422 schema_invalid;
+// paused -> 409 paused. Intake refuses a preview work type with 409
+// work_type_preview and one detail per named gap, in the declaration's order: path
+// /work_type, keyword gap, the gap as message.
 type Error struct {
 	// Code corresponds to the JSON schema field "code".
 	Code ErrorCode `json:"code"`
@@ -1485,8 +1497,12 @@ const EventKindStageRunEnded EventKind = "stage_run.ended"
 const EventKindStageRunStarted EventKind = "stage_run.started"
 const EventKindStageRunUnitQuiesced EventKind = "stage_run.unit_quiesced"
 const EventKindSwitchSet EventKind = "switch.set"
+const EventKindTaskArchived EventKind = "task.archived"
 const EventKindTaskCancelled EventKind = "task.cancelled"
 const EventKindTaskClaimed EventKind = "task.claimed"
+const EventKindTaskLabelled EventKind = "task.labelled"
+const EventKindTaskPrioritySet EventKind = "task.priority_set"
+const EventKindTaskReleased EventKind = "task.released"
 const EventKindTaskStateChanged EventKind = "task.state_changed"
 const EventKindTaskSubmitted EventKind = "task.submitted"
 
@@ -1910,8 +1926,13 @@ type EventPayloadSwitchSetCause string
 const EventPayloadSwitchSetCauseExpired EventPayloadSwitchSetCause = "expired"
 const EventPayloadSwitchSetCauseOperator EventPayloadSwitchSetCause = "operator"
 
-// queued → cancelled. running: a waiting run is stopped(cancel) at once
-// whatever its kind; a starting or interruptible running run gets
+// Sets archived_at on a done or cancelled task not yet archived; any other is
+// invalid_transition. The actor is the caller, or the system for the 30-day
+// rule if the writer records it.
+type EventPayloadTaskArchived map[string]interface{}
+
+// queued or backlog → cancelled. running: a waiting run is stopped(cancel) at
+// once whatever its kind; a starting or interruptible running run gets
 // stopping(cancel) and stop_job; a non-interruptible running run gets
 // pending_intent. The recorded cancel wins at the run's end: whatever that run
 // reports, the task is cancelled. blocked: the gate closes cancelled.
@@ -1932,6 +1953,30 @@ type EventPayloadTaskClaimed struct {
 	WaitedS int `json:"waited_s"`
 }
 
+// Adds and removes labels of a task in any state; at least one label, none in
+// both lists.
+type EventPayloadTaskLabelled struct {
+	// Add corresponds to the JSON schema field "add".
+	Add []TaskLabel `json:"add"`
+
+	// Remove corresponds to the JSON schema field "remove".
+	Remove []TaskLabel `json:"remove"`
+}
+
+// A backlog task's class; any other state is invalid_transition.
+type EventPayloadTaskPrioritySet struct {
+	// PriorityClass corresponds to the JSON schema field "priority_class".
+	PriorityClass PriorityClass `json:"priority_class"`
+}
+
+// backlog → queued; enqueue_seq becomes this event's seq. Only a backlog task
+// is released; any other state is invalid_transition.
+type EventPayloadTaskReleased struct {
+	// The declaration the release pinned: the current one of the task's work type
+	// name, checked again like an intake.
+	WorkType WorkTypeRef `json:"work_type"`
+}
+
 // The only event that changes tasks.state.
 type EventPayloadTaskStateChanged struct {
 	// Cause corresponds to the JSON schema field "cause".
@@ -1947,8 +1992,8 @@ type EventPayloadTaskStateChanged struct {
 	To TaskState `json:"to"`
 }
 
-// Creates a queued task. Its seq becomes tasks.seq and enqueue_seq; its ts
-// becomes created_at (the note date).
+// Creates a queued task, or a backlog one when spec.release is false. Its seq
+// becomes tasks.seq and enqueue_seq; its ts becomes created_at (the note date).
 type EventPayloadTaskSubmitted struct {
 	// Spec corresponds to the JSON schema field "spec".
 	Spec TaskSpec `json:"spec"`
@@ -2724,6 +2769,23 @@ type Key string
 // Display text; never parsed.
 type Label string
 
+// POST /v1/tasks/{id}/labels (needs submit), in any state. An edit naming no
+// label, or one label in both lists, is schema_invalid; adding a label the task
+// has or removing one it lacks changes nothing.
+type LabelsRequest struct {
+	// Add corresponds to the JSON schema field "add".
+	Add []TaskLabel `json:"add"`
+
+	// IdempotencyKey corresponds to the JSON schema field "idempotency_key".
+	IdempotencyKey IdempotencyKey `json:"idempotency_key"`
+
+	// Remove corresponds to the JSON schema field "remove".
+	Remove []TaskLabel `json:"remove"`
+
+	// Schema corresponds to the JSON schema field "schema".
+	Schema string `json:"schema"`
+}
+
 // The last state of one usage window a run's CLI stream reported. Shown to the
 // owner only; no decision reads it.
 type LimitWindow struct {
@@ -2975,6 +3037,19 @@ const PriorityClassP1 PriorityClass = "p1"
 const PriorityClassP2 PriorityClass = "p2"
 const PriorityClassP3 PriorityClass = "p3"
 
+// POST /v1/tasks/{id}/priority (needs submit): only a backlog task's class
+// changes; any other state is invalid_transition.
+type PriorityRequest struct {
+	// IdempotencyKey corresponds to the JSON schema field "idempotency_key".
+	IdempotencyKey IdempotencyKey `json:"idempotency_key"`
+
+	// PriorityClass corresponds to the JSON schema field "priority_class".
+	PriorityClass PriorityClass `json:"priority_class"`
+
+	// Schema corresponds to the JSON schema field "schema".
+	Schema string `json:"schema"`
+}
+
 // One recorded stage output whose changed paths a later run may not change: the
 // run's output base and commit, both in Faro's clone of the job's repo.
 type ProtectedOutput struct {
@@ -3146,6 +3221,18 @@ const RejectReasonUnknownOption RejectReason = "unknown_option"
 
 // filepath.IsLocal.
 type RelPath string
+
+// POST /v1/tasks/{id}/release (needs submit): backlog → queued. The spec is
+// checked again and the work type re-pinned against the current config, as at
+// intake; a refusal answers with intake's code and leaves the task in backlog on
+// its old pin.
+type ReleaseRequest struct {
+	// IdempotencyKey corresponds to the JSON schema field "idempotency_key".
+	IdempotencyKey IdempotencyKey `json:"idempotency_key"`
+
+	// Schema corresponds to the JSON schema field "schema".
+	Schema string `json:"schema"`
+}
 
 // Per-repo declaration, read from origin/main's copy so a task cannot loosen its
 // own rules. Ф3 uses env, temp_root and vault; dev serves rw-main runs. Unknown
@@ -3533,6 +3620,7 @@ const StateCauseClaimed StateCause = "claimed"
 const StateCauseGateOpened StateCause = "gate_opened"
 const StateCauseGateResolved StateCause = "gate_resolved"
 const StateCauseGraphEnd StateCause = "graph_end"
+const StateCauseReleased StateCause = "released"
 const StateCauseSubmitted StateCause = "submitted"
 
 type StopCause string
@@ -3641,7 +3729,15 @@ type TaskEnd struct {
 // one.
 type TaskEndCostUSD = *Decimal
 
+// A task label, compared whole; a project is a label (`project:faro`). The key
+// rule applies: no ASCII whitespace or control characters (byte loop).
+type TaskLabel string
+
 type TaskList struct {
+	// The read clock: a client's ages and time windows count to it, and the 30-day
+	// archive rule reads it.
+	ComputedAt Timestamp `json:"computed_at"`
+
 	// Items corresponds to the JSON schema field "items".
 	Items []TaskSummary `json:"items"`
 
@@ -3654,6 +3750,11 @@ type TaskList struct {
 
 // The immutable spec plus engine-owned state.
 type TaskRecord struct {
+
+	// Set on a terminal task once archived: by `task.archived`, or 30 days after
+	// closed_at. Lists hide archived tasks unless asked; archive is no state.
+	ArchivedAt *Timestamp `json:"archived_at"`
+
 	ClosedAt *Timestamp `json:"closed_at"`
 
 	// CreatedAt corresponds to the JSON schema field "created_at".
@@ -3666,6 +3767,10 @@ type TaskRecord struct {
 
 	// ID corresponds to the JSON schema field "id".
 	ID UUID `json:"id"`
+
+	// The task's current labels in ascending byte order: the spec's labels as edited
+	// since by `task.labelled`.
+	Labels []TaskLabel `json:"labels"`
 
 	Outcome *Outcome `json:"outcome"`
 
@@ -3714,7 +3819,8 @@ type TaskRepo struct {
 // aliases) live in the declaration's `intake` and `workspace` blocks and are
 // checked after schema validation. Unknown fields are rejected. `(source,
 // idempotency_key)` is unique; submit_sha256 is sha256 over the RFC 8785 canonical
-// JSON. A task is queued at intake (no drafts in Ф3).
+// JSON. A task is queued at intake unless `release` is false, which records it in
+// backlog until `task.released`.
 type TaskSpec struct {
 	// n unique and 1..k in order (semantic rule); the declaration sets the minimum.
 	Acceptance []AcceptanceItem `json:"acceptance"`
@@ -3724,6 +3830,10 @@ type TaskSpec struct {
 
 	// IdempotencyKey corresponds to the JSON schema field "idempotency_key".
 	IdempotencyKey IdempotencyKey `json:"idempotency_key"`
+
+	// The task's labels at intake; later edits are `task.labelled` inputs, and the
+	// task record carries the current set.
+	Labels []TaskLabel `json:"labels,omitzero"`
 
 	// Does this task notify when it ends; absent or null, its work type's
 	// notify_on_end. Intake records the effective value on the task.
@@ -3737,6 +3847,11 @@ type TaskSpec struct {
 
 	// Q7: 409 `paused` instead of queueing while paused.
 	RejectIfPaused bool `json:"reject_if_paused,omitzero"`
+
+	// Absent or true: queued at intake. False: recorded in backlog, not admitted
+	// until released (POST /v1/tasks/{id}/release), which re-validates the spec and
+	// re-pins the work type against the current config.
+	Release *bool `json:"release,omitzero"`
 
 	// Exactly one primary when non-empty (semantic rule).
 	Repos []TaskRepo `json:"repos"`
@@ -3768,6 +3883,7 @@ type TaskSpecOptions struct {
 
 type TaskState string
 
+const TaskStateBacklog TaskState = "backlog"
 const TaskStateBlocked TaskState = "blocked"
 const TaskStateCancelled TaskState = "cancelled"
 const TaskStateDone TaskState = "done"
@@ -3775,6 +3891,11 @@ const TaskStateQueued TaskState = "queued"
 const TaskStateRunning TaskState = "running"
 
 type TaskSummary struct {
+
+	// Set on a terminal task once archived: by `task.archived`, or 30 days after
+	// closed_at. Lists hide archived tasks unless asked; archive is no state.
+	ArchivedAt *Timestamp `json:"archived_at"`
+
 	ClosedAt *Timestamp `json:"closed_at"`
 
 	// CreatedAt corresponds to the JSON schema field "created_at".
@@ -3787,6 +3908,10 @@ type TaskSummary struct {
 
 	// ID corresponds to the JSON schema field "id".
 	ID UUID `json:"id"`
+
+	// The task's current labels in ascending byte order: the spec's labels as edited
+	// since by `task.labelled`.
+	Labels []TaskLabel `json:"labels"`
 
 	// The open gate, so `faro gate answer` needs no gate list endpoint and a screen
 	// shows what it asks without a task read.
@@ -3805,7 +3930,8 @@ type TaskSummary struct {
 
 	PrimaryRepo *Key `json:"primary_repo"`
 
-	// PriorityClass corresponds to the JSON schema field "priority_class".
+	// The task's class: intake's, or the last `task.priority_set` applied while it
+	// was in backlog.
 	PriorityClass PriorityClass `json:"priority_class"`
 
 	// Equal to the task detail's totals.running_s.

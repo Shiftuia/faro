@@ -38,7 +38,8 @@ func TestCLIHelpFromCommandTable(t *testing.T) {
 		t.Fatal("production dispatch has no enumerable commandTable")
 	}
 	for _, name := range []string{"serve", "worker exec", "task create", "task submit", "task show", "task list", "gate answer",
-		"stage-run show", "queue", "events", "insights", "health", "maintenance gc", "maintenance backup"} {
+		"stage-run show", "queue", "events", "insights", "health", "maintenance gc", "maintenance backup",
+		"task release", "task label", "task priority", "task archive", "ready", "attention"} {
 		if !slices.Contains(table, name) {
 			t.Errorf("commandTable omits %q", name)
 		}
@@ -192,7 +193,7 @@ func TestCLITaskSubmitFromFileAndStdin(t *testing.T) {
 			t.Errorf("show did not return the spec submitted via %s: %+v", input, detail.Task.Spec)
 		}
 	}
-	list := readDocument(t, "task_list", f.cliOK(t, nil, nil, "task", "list")).(*contract.TaskList)
+	list := readDocument(t, "task_list", f.cliOK(t, nil, nil, "task", "list", "--json")).(*contract.TaskList)
 	for _, id := range submitted {
 		if !slices.ContainsFunc(list.Items, func(entry contract.TaskSummary) bool { return entry.ID == id }) {
 			t.Errorf("list omitted submitted task %s", id)

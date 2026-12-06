@@ -184,7 +184,7 @@ func TestServeTCPBearer(t *testing.T) {
 		t.Errorf("authorized malformed write got %q, want schema_invalid", reply.Code)
 	}
 	env := []string{"FARO_URL=http://" + address, "FARO_TOKEN=" + readCredential}
-	readDocument(t, "task_list", f.cliOK(t, nil, env, "task", "list"))
+	readDocument(t, "task_list", f.cliOK(t, nil, env, "task", "list", "--json"))
 	p.terminate(t)
 	assertClosed(t, "tcp", address)
 }

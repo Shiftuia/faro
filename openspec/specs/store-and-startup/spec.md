@@ -64,6 +64,11 @@ Startup SHALL apply the build's pending migrations (`db/migrations/NNNN_<name>.s
 - **THEN** refused, the file and its sidecars byte-identical; the epoch refusal carries the runbook itself (stop, move the database and run roots aside, start)
 - **AND** residual: a foreign file left mid-write (a hot journal or an uncheckpointed WAL) may be recovered by the check's read, now that no private copy is taken (single-user threat model)
 
+#### Scenario: A rebuilt table (backlog: TestForwardMigrationKeepsEveryRow)
+- **WHEN** a migration rebuilds a table other tables reference, on a connection that enforces foreign keys
+- **THEN** it runs with them lifted, checks them before it commits and gives the connection back with them on; every row is kept
+
+
 ### Requirement: Reference data
 Open vocabularies (event, alert and stage kinds, failure classes, CLIs, efforts, outcome codes, result schema ids with their routing keys) SHALL be reference rows, inserted and never updated or deleted, registered in the `config.applied` transaction, before any startup recovery, from the build, the configured accounts and the loaded declarations; a value new to the database SHALL record one `config.applied` listing it, and a known result schema id with other bytes SHALL refuse startup.
 

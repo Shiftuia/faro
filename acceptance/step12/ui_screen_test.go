@@ -56,7 +56,8 @@ func (f *fixture) runningRoute(t *testing.T, n int, invs ...invSeed) {
 
 // TestUIScreenReadCountIsConstant pins AC-1: the screen and its fragment
 // make the same handful of list reads over 0 and over 40 tasks, never a
-// task's own read; a task page and its fragment read that task once.
+// task's own read; a task page and its fragment read that task once. The
+// backlog section adds one list read (at most 7).
 func TestUIScreenReadCountIsConstant(t *testing.T) {
 	count := func(f *fixture, path string) []string {
 		log := &readLog{next: f.reads(at(minute))}
@@ -70,8 +71,8 @@ func TestUIScreenReadCountIsConstant(t *testing.T) {
 	full.runningRoute(t, 18, costs("0.5")...)
 	for _, path := range []string{"/ui/", "/ui/live"} {
 		few, many := count(empty, path), count(full, path)
-		if len(few) != len(many) || len(many) > 6 {
-			t.Errorf("GET %s reads %d times over 0 tasks and %d over 40, want the same, at most 6:\n%q\n%q", path, len(few), len(many), few, many)
+		if len(few) != len(many) || len(many) > 7 {
+			t.Errorf("GET %s reads %d times over 0 tasks and %d over 40, want the same, at most 7:\n%q\n%q", path, len(few), len(many), few, many)
 		}
 		for _, r := range many {
 			if strings.HasPrefix(r, "/v1/tasks/") {

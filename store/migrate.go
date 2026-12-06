@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -148,10 +149,35 @@ func Migrate(ctx context.Context, db *sql.DB, set fs.FS, backupDir string) error
 }
 
 // applyMigration runs files[i-1] in one transaction, stamping its fingerprint
-// (and, only for i == 1, the application id).
-func applyMigration(ctx context.Context, db *sql.DB, files []migrationFile, i int) error {
+// (and, only for i == 1, the application id). Foreign keys are off while it
+// runs, on one connection, since a table another one references cannot be
+// rebuilt under them (SQLite's own procedure, whose pragma has no effect
+// inside a transaction); the transaction checks every foreign key again
+// before it commits, and the connection is given back with them on.
+func applyMigration(ctx context.Context, db *sql.DB, files []migrationFile, i int) (err error) {
 	name := files[i-1].name
-	tx, err := db.BeginTx(ctx, nil)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("store: connect for migration %s: %w", name, err)
+	}
+	defer func() { _ = conn.Close() }()
+	var enforced bool
+	if err := conn.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&enforced); err != nil {
+		return fmt.Errorf("store: read foreign key mode: %w", err)
+	}
+	if enforced {
+		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+			return fmt.Errorf("store: lift foreign keys for %s: %w", name, err)
+		}
+		defer func() {
+			if _, restoreErr := conn.ExecContext(context.WithoutCancel(ctx), "PRAGMA foreign_keys = ON"); restoreErr != nil {
+				// A connection that cannot enforce them must never serve the pool again.
+				_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+				err = errors.Join(err, fmt.Errorf("store: restore foreign keys after %s: %w", name, restoreErr))
+			}
+		}()
+	}
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: begin migration %s: %w", name, err)
 	}
@@ -163,6 +189,11 @@ func applyMigration(ctx context.Context, db *sql.DB, files []migrationFile, i in
 	}()
 	if _, err := tx.ExecContext(ctx, string(files[i-1].data)); err != nil {
 		return fmt.Errorf("store: apply migration %s: %w", name, err)
+	}
+	if enforced {
+		if err := checkForeignKeys(ctx, tx, name); err != nil {
+			return err
+		}
 	}
 	if i == 1 {
 		if _, err := tx.ExecContext(ctx, "PRAGMA application_id = "+strconv.FormatUint(uint64(applicationID), 10)); err != nil {
@@ -178,6 +209,19 @@ func applyMigration(ctx context.Context, db *sql.DB, files []migrationFile, i in
 	}
 	committed = true
 	return nil
+}
+
+// checkForeignKeys refuses a migration that left a row pointing at nothing.
+func checkForeignKeys(ctx context.Context, tx *sql.Tx, name string) error {
+	rows, err := tx.QueryContext(ctx, "PRAGMA foreign_key_check")
+	if err != nil {
+		return fmt.Errorf("store: check foreign keys after %s: %w", name, err)
+	}
+	defer func() { _ = rows.Close() }()
+	if rows.Next() {
+		return fmt.Errorf("store: migration %s left a foreign key violation", name)
+	}
+	return rows.Err()
 }
 
 // MigrateUp applies every migration this build ships to an empty database,

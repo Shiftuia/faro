@@ -136,6 +136,20 @@ func (q *Queries) ClearAlert(ctx context.Context, arg ClearAlertParams) (int64, 
 	return result.RowsAffected()
 }
 
+const deleteTaskLabel = `-- name: DeleteTaskLabel :exec
+DELETE FROM task_labels WHERE task_id = ?1 AND label = ?2
+`
+
+type DeleteTaskLabelParams struct {
+	TaskID string
+	Label  string
+}
+
+func (q *Queries) DeleteTaskLabel(ctx context.Context, arg DeleteTaskLabelParams) error {
+	_, err := q.db.ExecContext(ctx, deleteTaskLabel, arg.TaskID, arg.Label)
+	return err
+}
+
 const endedJobRuns = `-- name: EndedJobRuns :many
 SELECT s.id FROM stage_runs s JOIN outbox o ON o.stage_run_id = s.id AND o.kind = 'start_job'
 WHERE s.state IN ('succeeded', 'failed', 'stopped') -- enum: local
@@ -611,6 +625,20 @@ func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) error {
 	return err
 }
 
+const insertTaskLabel = `-- name: InsertTaskLabel :exec
+INSERT INTO task_labels (task_id, label) VALUES (?1, ?2) ON CONFLICT DO NOTHING
+`
+
+type InsertTaskLabelParams struct {
+	TaskID string
+	Label  string
+}
+
+func (q *Queries) InsertTaskLabel(ctx context.Context, arg InsertTaskLabelParams) error {
+	_, err := q.db.ExecContext(ctx, insertTaskLabel, arg.TaskID, arg.Label)
+	return err
+}
+
 const insertWorkType = `-- name: InsertWorkType :exec
 INSERT INTO work_types (sha256, name, version, declaration_json, applied_event_id)
 VALUES (?1, ?2, ?3, ?4, ?5)
@@ -657,6 +685,21 @@ SELECT id FROM events WHERE kind = 'config.applied' ORDER BY seq DESC LIMIT 1
 // no event records the trigger itself.
 func (q *Queries) LatestConfigAppliedEventID(ctx context.Context) (string, error) {
 	row := q.db.QueryRowContext(ctx, latestConfigAppliedEventID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const nextArchivableTask = `-- name: NextArchivableTask :one
+SELECT id FROM tasks
+WHERE closed_at IS NOT NULL AND archived_at IS NULL AND closed_at <= CAST(?1 AS TEXT)
+ORDER BY closed_at, seq
+LIMIT 1
+`
+
+// The oldest closed task still unarchived whose close is at or before the cutoff: the 30-day rule's next input.
+func (q *Queries) NextArchivableTask(ctx context.Context, cutoff string) (string, error) {
+	row := q.db.QueryRowContext(ctx, nextArchivableTask, cutoff)
 	var id string
 	err := row.Scan(&id)
 	return id, err
@@ -931,6 +974,33 @@ func (q *Queries) TaskExists(ctx context.Context, id string) (bool, error) {
 	return found, err
 }
 
+const taskLabels = `-- name: TaskLabels :many
+SELECT label FROM task_labels WHERE task_id = ?1 ORDER BY label
+`
+
+func (q *Queries) TaskLabels(ctx context.Context, taskID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, taskLabels, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var label string
+		if err := rows.Scan(&label); err != nil {
+			return nil, err
+		}
+		items = append(items, label)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const taskNotifyOnEnd = `-- name: TaskNotifyOnEnd :one
 SELECT notify_on_end FROM tasks WHERE id = ?1
 `
@@ -1166,21 +1236,27 @@ SET state = ?1,
     enqueued_at = CAST(?6 AS TEXT),
     enqueue_seq = ?7,
     updated_at = CAST(?8 AS TEXT),
-    closed_at = ?9
-WHERE id = ?10
+    closed_at = ?9,
+    priority_class = ?10,
+    work_type_sha256 = ?11,
+    archived_at = CAST(?12 AS TEXT)
+WHERE id = ?13
 `
 
 type UpdateTaskParams struct {
-	State         string
-	PendingIntent sql.NullString
-	OutcomeCode   sql.NullString
-	OutcomeJson   sql.NullString
-	CurrentStage  sql.NullString
-	EnqueuedAt    string
-	EnqueueSeq    int64
-	UpdatedAt     string
-	ClosedAt      sql.NullString
-	ID            string
+	State          string
+	PendingIntent  sql.NullString
+	OutcomeCode    sql.NullString
+	OutcomeJson    sql.NullString
+	CurrentStage   sql.NullString
+	EnqueuedAt     string
+	EnqueueSeq     int64
+	UpdatedAt      string
+	ClosedAt       sql.NullString
+	PriorityClass  string
+	WorkTypeSha256 string
+	ArchivedAt     sql.NullString
+	ID             string
 }
 
 func (q *Queries) UpdateTask(ctx context.Context, arg UpdateTaskParams) (int64, error) {
@@ -1194,6 +1270,9 @@ func (q *Queries) UpdateTask(ctx context.Context, arg UpdateTaskParams) (int64, 
 		arg.EnqueueSeq,
 		arg.UpdatedAt,
 		arg.ClosedAt,
+		arg.PriorityClass,
+		arg.WorkTypeSha256,
+		arg.ArchivedAt,
 		arg.ID,
 	)
 	if err != nil {

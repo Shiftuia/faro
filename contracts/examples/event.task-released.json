@@ -1,0 +1,21 @@
+{
+  "schema": "faro/event.v1",
+  "valid": true,
+  "instance": {
+    "schema": "faro.event.v1",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000420",
+    "seq": 420,
+    "ts": "2026-11-27T09:00:00Z",
+    "kind": "task.released",
+    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "stage_run_id": null,
+    "actor": {"kind": "human", "id": "reviewer"},
+    "causation_id": null,
+    "causation_kind": null,
+    "causation_attempt": null,
+    "idempotency_key": "cli:0b9e4d2a7c1f4e3b8a6d5c0f2e9b7a13",
+    "payload": {
+      "work_type": {"name": "research", "version": 2, "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}
+    }
+  }
+}

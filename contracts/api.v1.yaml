@@ -7,8 +7,8 @@ info:
     read-only HQ tasks panel; writes serve the CLI (unix socket, local user → actor) and external clients (bearer
     token → actor, config `clients`). Every write but the maintenance trigger carries an idempotency key and returns
     the input event the engine appended. Ids are UUIDv7; cursors are writer seqs. Errors are api-write.v1 `error` with
-    the status in its `x-faro-http-status` table. Transcripts and raw CLI logs are never served. There are 14
-    operations; later phases add their own (ADR-0002 §Later).
+    the status in its `x-faro-http-status` table. Transcripts and raw CLI logs are never served. There are 18
+    operations; later phases add their own (ADR-0002 §Later). A task path takes the task's id or its seq in decimal.
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 servers:
   - url: unix:///run/user/1000/faro/faro.sock
@@ -21,7 +21,7 @@ components:
     token: {type: http, scheme: bearer}
     unixPeer: {type: apiKey, in: header, name: X-Faro-Unix-Peer, description: Set by the server from SO_PEERCRED; never read from clients.}
   parameters:
-    taskId: {name: id, in: path, required: true, schema: {$ref: './common.v1.json#/$defs/task_id'}}
+    taskId: {name: id, in: path, required: true, description: The task id or its seq in decimal (the CLI's '#seq'); an unknown one is 404 unknown_task., schema: {anyOf: [{$ref: './common.v1.json#/$defs/task_id'}, {$ref: './common.v1.json#/$defs/seq'}]}}
     uuidId: {name: id, in: path, required: true, schema: {$ref: './common.v1.json#/$defs/uuid'}}
     limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 100}}
   responses:
@@ -37,10 +37,15 @@ paths:
       operationId: listTasks
       parameters:
         - {name: state, in: query, schema: {$ref: './common.v1.json#/$defs/task_state'}}
+        - {name: repo, in: query, description: The task's primary repo., schema: {$ref: './common.v1.json#/$defs/repo_id'}}
+        - {name: label, in: query, description: A label the task carries., schema: {$ref: './common.v1.json#/$defs/task_label'}}
+        - {name: work_type, in: query, description: The pinned declaration's name., schema: {$ref: './common.v1.json#/$defs/work_type_name'}}
+        - {name: text, in: query, description: 'Words (maximal runs of letters and digits, compared case-folded) that each equal a word of the title or brief; matched in Go, no LIKE. A text without a word is schema_invalid.', schema: {type: string, minLength: 1, maxLength: 200}}
+        - {name: archived, in: query, description: 'true lists archived tasks too; false, the default, hides them.', schema: {enum: ['true', 'false']}}
         - {name: before_seq, in: query, description: Keyset cursor (tasks.seq, newest first)., schema: {$ref: './common.v1.json#/$defs/seq'}}
         - $ref: '#/components/parameters/limit'
       responses:
-        '200': {description: Task summaries with their open gate, newest first., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/task_list'}}}}
+        '200': {description: 'Task summaries with their open gate, newest first, every filter applied (AND); each parameter at most once.', content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/task_list'}}}}
         default: {$ref: '#/components/responses/Error'}
     post:
       operationId: createTask
@@ -62,6 +67,42 @@ paths:
     post:
       operationId: cancelTask
       requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/cancel_request'}}}}
+      responses:
+        '200': {$ref: '#/components/responses/Accepted'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/tasks/{id}/release:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    post:
+      operationId: releaseTask
+      description: backlog → queued at the release's seq, after intake's checks against the current config re-pin the work type (needs submit).
+      requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/release_request'}}}}
+      responses:
+        '200': {$ref: '#/components/responses/Accepted'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/tasks/{id}/labels:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    post:
+      operationId: labelTask
+      description: Adds and removes labels, in any state (needs submit).
+      requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/labels_request'}}}}
+      responses:
+        '200': {$ref: '#/components/responses/Accepted'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/tasks/{id}/priority:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    post:
+      operationId: prioritizeTask
+      description: Sets a backlog task's priority class (needs submit).
+      requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/priority_request'}}}}
+      responses:
+        '200': {$ref: '#/components/responses/Accepted'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/tasks/{id}/archive:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    post:
+      operationId: archiveTask
+      description: Archives a done or cancelled task (needs submit); lists hide it unless archived=true.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/archive_request'}}}}
       responses:
         '200': {$ref: '#/components/responses/Accepted'}
         default: {$ref: '#/components/responses/Error'}

@@ -227,7 +227,8 @@ func (w *world) progress(r *rand.Rand, classes []contract.FailureClass) (task.In
 			}
 		case contract.StageRunStateSucceeded, contract.StageRunStateFailed, contract.StageRunStateStopped:
 		}
-	case contract.TaskStateDone, contract.TaskStateCancelled:
+	case contract.TaskStateBacklog, contract.TaskStateDone, contract.TaskStateCancelled:
+		// The scripts submit queued tasks only; the backlog's release is pinned in acceptance/backlog.
 	}
 	return task.Input{}, false
 }

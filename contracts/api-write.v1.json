@@ -30,6 +30,49 @@
       },
       "description": "POST /v1/tasks/{id}/cancel."
     },
+    "release_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "idempotency_key"],
+      "properties": {
+        "schema": {"const": "faro.task-release.v1"},
+        "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"}
+      },
+      "description": "POST /v1/tasks/{id}/release (needs submit): backlog → queued. The spec is checked again and the work type re-pinned against the current config, as at intake; a refusal answers with intake's code and leaves the task in backlog on its old pin."
+    },
+    "labels_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "add", "remove", "idempotency_key"],
+      "properties": {
+        "schema": {"const": "faro.task-labels.v1"},
+        "add": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/task_label"}, "uniqueItems": true, "maxItems": 32},
+        "remove": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/task_label"}, "uniqueItems": true, "maxItems": 32},
+        "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"}
+      },
+      "description": "POST /v1/tasks/{id}/labels (needs submit), in any state. An edit naming no label, or one label in both lists, is schema_invalid; adding a label the task has or removing one it lacks changes nothing."
+    },
+    "priority_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "priority_class", "idempotency_key"],
+      "properties": {
+        "schema": {"const": "faro.task-priority.v1"},
+        "priority_class": {"$ref": "common.v1.json#/$defs/priority_class"},
+        "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"}
+      },
+      "description": "POST /v1/tasks/{id}/priority (needs submit): only a backlog task's class changes; any other state is invalid_transition."
+    },
+    "archive_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "idempotency_key"],
+      "properties": {
+        "schema": {"const": "faro.task-archive.v1"},
+        "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"}
+      },
+      "description": "POST /v1/tasks/{id}/archive (needs submit): sets archived_at on a done or cancelled task; any other state, or a task already archived, is invalid_transition."
+    },
     "switch_request": {
       "type": "object",
       "additionalProperties": false,
@@ -91,7 +134,7 @@
           }
         }
       },
-      "description": "Error reply for /v1 write endpoints. Derived event.rejected reason_code maps to error.code and HTTP status as: unknown_entity -> 404 unknown_task (task.cancelled) or 404 not_found (gate.answered); invalid_transition -> 409 invalid_transition; not_allowed_actor -> 403 not_allowed_actor; gate_closed -> 409 gate_closed; unknown_option -> 422 unknown_option; schema_invalid -> 422 schema_invalid; paused -> 409 paused. Intake refuses a preview work type with 409 work_type_preview and one detail per named gap, in the declaration's order: path /work_type, keyword gap, the gap as message.",
+      "description": "Error reply for /v1 write endpoints. Derived event.rejected reason_code maps to error.code and HTTP status as: unknown_entity -> 404 unknown_task (task.cancelled, task.released, task.labelled, task.priority_set, task.archived) or 404 not_found (gate.answered); invalid_transition -> 409 invalid_transition; not_allowed_actor -> 403 not_allowed_actor; gate_closed -> 409 gate_closed; unknown_option -> 422 unknown_option; schema_invalid -> 422 schema_invalid; paused -> 409 paused. Intake refuses a preview work type with 409 work_type_preview and one detail per named gap, in the declaration's order: path /work_type, keyword gap, the gap as message.",
       "x-faro-http-status": {
         "schema_invalid": 422, "unknown_work_type": 422, "unknown_role": 422, "role_incompatible": 422, "unknown_repo": 422, "repo_count": 422,
         "option_not_allowed": 422, "work_type_preview": 409, "unknown_task": 404, "idempotency_conflict": 409, "paused": 409, "invalid_transition": 409,

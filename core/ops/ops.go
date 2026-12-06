@@ -90,6 +90,7 @@ func Apply(
 		}
 		return applyCommandFinished(next, in, inTS, p, matched, cfg, ids)
 	case contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled, contract.EventKindGateAnswered,
+		contract.EventKindTaskReleased, contract.EventKindTaskLabelled, contract.EventKindTaskPrioritySet, contract.EventKindTaskArchived,
 		contract.EventKindTaskClaimed, contract.EventKindStageRunAdmitted, contract.EventKindStageRunStarted,
 		contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved, contract.EventKindConfigApplied,
 		contract.EventKindStageRunUnitQuiesced,

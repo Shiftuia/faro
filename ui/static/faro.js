@@ -176,6 +176,12 @@
     var doc = new DOMParser().parseFromString("<body>" + html + "</body>", "text/html");
     var next = doc.getElementById("live");
     if (!next) return false;
+    // A section the reader opened stays open across the refresh.
+    var opened = live.querySelectorAll("details[id][open]");
+    for (var i = 0; i < opened.length; i++) {
+      var again = next.querySelector("details[id=\"" + opened[i].id + "\"]");
+      if (again) again.open = true;
+    }
     live.replaceWith(next);
     live = next;
     return true;

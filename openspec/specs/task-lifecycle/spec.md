@@ -6,7 +6,7 @@ The pure state machines of a task and its stage runs: transitions, cancellation,
 ## Requirements
 
 ### Requirement: Task and run states
-A task SHALL be `queued`, `running`, `blocked`, `done` or `cancelled`, a stage run `waiting`, `starting`, `running`, `stopping`, `succeeded`, `failed` or `stopped`; a `running` task SHALL have exactly one non-terminal run, the last; waits SHALL be computed, never states, with no triage state or automatic reclaim.
+A task SHALL be `backlog`, `queued`, `running`, `blocked`, `done` or `cancelled`, a stage run `waiting`, `starting`, `running`, `stopping`, `succeeded`, `failed` or `stopped`; a `running` task SHALL have exactly one non-terminal run, the last; waits SHALL be computed, never states, with no triage state or automatic reclaim.
 
 #### Scenario: Property oracle (step3: TestRandomSequences, TestDeterminism)
 - **WHEN** seeded random input sequences run through `task.Apply`
@@ -78,3 +78,37 @@ A `succeeded` report SHALL fit its stage's envelope (the stage's result schema i
 - **WHEN** invocations share an `n`, offsets are reversed, a transcript path is relative or a cost passes 32 characters
 - **THEN** each bad component is dropped, valid ones kept, the run `failed(protocol_error)` unless a cancel wins
 - **AND** X-14 residual: the step 3 oracle lets either conflicting duplicate-`n` row survive
+
+### Requirement: Backlog and release
+A spec with `release` false SHALL be recorded `backlog`, which the scheduler never reads; `task.released` SHALL queue a backlog task at the release's own seq on the work type the current config pins, a refusal leaving it in backlog on its old pin; `task.cancelled` SHALL end a backlog task at once.
+
+#### Scenario: Held and released (backlog: TestIntakeWithReleaseFalseRecordsABacklogTask, TestReleaseQueuesAtTheReleaseSeq, TestReleaseRepinsTheCurrentDeclaration)
+- **WHEN** a held spec is submitted beside a queued one; it is released after a task submitted later; the config applied a newer declaration meanwhile
+- **THEN** only the queued one is claimed; the released task queues behind the later one; it runs on the newer pin
+- **AND** a task not in backlog refuses a release with `invalid_transition`
+
+#### Scenario: Refused release and cancel (backlog: TestReleaseRefusalKeepsTheTaskInBacklog, TestCancelFromBacklogIsInstant)
+- **WHEN** the work type is gone or a preview at release; a backlog task is cancelled
+- **THEN** intake's code, nothing recorded, the task in backlog on its old pin; `cancelled` with no run and no command
+
+### Requirement: Labels and priority edits
+`task.labelled` SHALL add and remove labels of a task in any state, and `task.priority_set` SHALL change a backlog task's class only; an edit naming no label, a label in both lists or a label breaking the key rule SHALL be `schema_invalid`, a class change outside backlog `invalid_transition`.
+
+#### Scenario: Edits (backlog: TestLabelsAtIntakeAndEdited, TestLabelRefusals, TestPriorityEditableOnlyInBacklog)
+- **WHEN** labels are set at intake and edited, also after cancel; an edit is empty, overlapping or malformed; a queued task's class is set
+- **THEN** the labels in ascending order, a label already there or absent changing nothing; `schema_invalid`; `invalid_transition`
+
+### Requirement: Archive
+A done or cancelled task SHALL be archived once, by `task.archived` or by the writer's scheduling pass once 30 days have passed since its `closed_at`, which sets `archived_at`; archive is no state, and lists hide an archived task unless asked.
+
+#### Scenario: Manual and automatic (backlog: TestArchiveHidesATerminalTask, TestTerminalTasksArchiveAfterThirtyDays)
+- **WHEN** a cancelled task is archived; a task closed 31 days ago meets a scheduling pass; a task is open or closed 29 days ago
+- **THEN** `archived_at` is set and the default list hides them; the others stay listed
+- **AND** archiving a task twice, or one not closed, is `invalid_transition`
+
+### Requirement: Backlog migration
+The forward migration SHALL rebuild `tasks` to accept `backlog` and an `archived_at` column and add `task_labels`, keeping every row and released column, foreign keys and integrity.
+
+#### Scenario: Upgrade (backlog: TestForwardMigrationKeepsEveryRow)
+- **WHEN** a database made by the released migrations, with tasks in every state, is migrated with foreign keys on
+- **THEN** every released column of every table is unchanged, no task is archived or labelled, and the table takes `backlog` and refuses an unknown state

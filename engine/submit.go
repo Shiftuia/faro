@@ -179,6 +179,7 @@ func reportPayload(ev contract.EventRecord) (any, error) {
 	case contract.EventKindCommandFinished:
 		schema = "faro/event.v1#/$defs/payload/command_finished"
 	case contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled, contract.EventKindGateAnswered,
+		contract.EventKindTaskReleased, contract.EventKindTaskLabelled, contract.EventKindTaskPrioritySet, contract.EventKindTaskArchived,
 		contract.EventKindSwitchSet, contract.EventKindTaskClaimed, contract.EventKindStageRunAdmitted,
 		contract.EventKindStageRunCapacityObserved, contract.EventKindConfigApplied, contract.EventKindAlertRaised,
 		contract.EventKindAlertCleared, contract.EventKindBrokerEventImported, contract.EventKindTaskStateChanged,

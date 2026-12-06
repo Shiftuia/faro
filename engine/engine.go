@@ -277,6 +277,10 @@ func (e *Engine) drain(ctx context.Context) (time.Time, error) {
 			// Sampled under the reservation, so no committed fact can be newer.
 			now := e.timestamp()
 			w := e.writer(db)
+			if archived, err := w.archiveDue(ctx, now); err != nil || archived {
+				decided = archived
+				return err
+			}
 			snapshot, err := w.snapshot(ctx, now)
 			if err != nil {
 				return err

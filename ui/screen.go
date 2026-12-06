@@ -8,19 +8,21 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// screenReads are the six reads the screen and its fragment make, equal
+// screenReads are the seven reads the screen and its fragment make, equal
 // over 0 and over 40 tasks and never a task's own read.
 type screenReads struct {
 	queue            contract.Queue
 	health           contract.Health
 	running, blocked contract.TaskList
 	done, cancelled  contract.TaskList
+	backlog          contract.TaskList
 	queueFail        *readFailure
 	healthFail       *readFailure
 	runningFail      *readFailure
 	blockedFail      *readFailure
 	doneFail         *readFailure
 	cancelledFail    *readFailure
+	backlogFail      *readFailure
 }
 
 // screen renders /ui/, the owner's screen.
@@ -51,9 +53,9 @@ func isAuthFailure(status int) bool {
 	return status == http.StatusUnauthorized || status == http.StatusForbidden
 }
 
-// fetchScreen makes the screen's six reads. The queue read gates the page:
+// fetchScreen makes the screen's seven reads. The queue read gates the page:
 // a caller the queue read refuses is refused outright, with none of the
-// other five reads made.
+// other six reads made.
 func (s *server) fetchScreen(ctx context.Context, auth []string) (screenReads, int) {
 	var out screenReads
 	out.queue, out.queueFail = fetch[contract.Queue](ctx, s.reads, auth, "/v1/queue", schemaQueue)
@@ -65,6 +67,7 @@ func (s *server) fetchScreen(ctx context.Context, auth []string) (screenReads, i
 	out.blocked, out.blockedFail = fetch[contract.TaskList](ctx, s.reads, auth, "/v1/tasks?state=blocked&limit=100", schemaTaskList)
 	out.done, out.doneFail = fetch[contract.TaskList](ctx, s.reads, auth, "/v1/tasks?state=done&limit=20", schemaTaskList)
 	out.cancelled, out.cancelledFail = fetch[contract.TaskList](ctx, s.reads, auth, "/v1/tasks?state=cancelled&limit=20", schemaTaskList)
+	out.backlog, out.backlogFail = fetch[contract.TaskList](ctx, s.reads, auth, "/v1/tasks?state=backlog&limit=100", schemaTaskList)
 	return out, 0
 }
 
@@ -89,12 +92,13 @@ func buildScreen(reads screenReads, now time.Time) screenView {
 	queueView := buildQueue(reads, now, claimed)
 	claimed = claimRows(claimed, queueView.Rows)
 	return screenView{
-		Health: buildHealth(reads, now),
-		Counts: buildCounts(reads, now),
-		Now:    nowView,
-		Queue:  queueView,
-		Recent: buildRecent(reads, now, claimed),
-		Legend: legendCircles(),
+		Health:  buildHealth(reads, now),
+		Counts:  buildCounts(reads, now),
+		Now:     nowView,
+		Queue:   queueView,
+		Backlog: buildBacklog(reads, now),
+		Recent:  buildRecent(reads, now, claimed),
+		Legend:  legendCircles(),
 	}
 }
 

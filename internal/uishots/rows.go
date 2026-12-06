@@ -262,6 +262,7 @@ func (r *rows) recent(fx *Fixture) error {
 		if _, err := r.q.UpdateTask(r.ctx, store.UpdateTaskParams{
 			ID: string(id), State: "done", OutcomeCode: text("checked"), OutcomeJson: text(string(outcome)),
 			EnqueuedAt: stamp(100 + i), EnqueueSeq: seq, UpdatedAt: closed, ClosedAt: text(closed),
+			PriorityClass: "p2", WorkTypeSha256: string(r.ref.SHA256),
 		}); err != nil {
 			return err
 		}

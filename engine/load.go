@@ -279,6 +279,15 @@ func (w *writer) loadTaskWith(ctx context.Context, id string, tolerant bool) (ag
 		CreatedAt:              contract.Timestamp(row.CreatedAt),
 		UpdatedAt:              contract.Timestamp(row.UpdatedAt),
 		ClosedAt:               optional[contract.Timestamp](row.ClosedAt),
+		ArchivedAt:             optional[contract.Timestamp](row.ArchivedAt),
+		Labels:                 []contract.TaskLabel{},
+	}
+	labels, err := w.q.TaskLabels(ctx, id)
+	if err != nil {
+		return aggregate{}, fmt.Errorf("engine: labels of %s: %w", id, err)
+	}
+	for _, label := range labels {
+		record.Labels = append(record.Labels, contract.TaskLabel(label))
 	}
 	if row.OutcomeJson.Valid {
 		var outcome contract.Outcome

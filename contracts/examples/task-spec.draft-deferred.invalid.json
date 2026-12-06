@@ -1,7 +1,0 @@
-{
-  "schema": "faro/task-spec.v1",
-  "valid": false,
-  "why": "no drafts in Ф3 (step 06 cut)",
-  "base": "task-spec.research.json",
-  "patch": {"release": false}
-}

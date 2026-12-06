@@ -103,6 +103,12 @@ func buildCounts(reads screenReads, now time.Time) countsView {
 		sum, partial := spendAcross(reads.queue.Accounts)
 		v.Spend = moneyOrDash(sum, partial)
 	}
+	if reads.backlogFail == nil {
+		v.Backlog = itoa(len(reads.backlog.Items))
+		if reads.backlog.NextBeforeSeq != nil {
+			v.Backlog += "+"
+		}
+	}
 	if reads.healthFail == nil {
 		v.Slots = itoa(reads.health.Switches.AgentSlots)
 	}

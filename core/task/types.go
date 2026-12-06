@@ -105,6 +105,8 @@ func cloneState(s State) State {
 func cloneTask(t Task) Task {
 	rec := t.Record
 	rec.ClosedAt = copyPtr(rec.ClosedAt)
+	rec.ArchivedAt = copyPtr(rec.ArchivedAt)
+	rec.Labels = slices.Clone(rec.Labels)
 	rec.RerunOfTaskID = copyPtr(rec.RerunOfTaskID)
 	rec.CurrentStage = copyPtr(rec.CurrentStage)
 	rec.Outcome = cloneOutcome(rec.Outcome)
@@ -126,6 +128,8 @@ func cloneTaskSpec(spec contract.TaskSpec) contract.TaskSpec {
 		}
 	}
 	out.Role = copyPtr(spec.Role)
+	out.Release = copyPtr(spec.Release)
+	out.Labels = slices.Clone(spec.Labels)
 	if spec.Options != nil {
 		opts := contract.TaskSpecOptions{Web: copyPtr(spec.Options.Web)}
 		out.Options = &opts

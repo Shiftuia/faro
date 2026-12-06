@@ -39,11 +39,11 @@ func TestCLICreateUsesUnixWithRemoteURL(t *testing.T) {
 	if !intake.Created {
 		t.Fatal("CLI did not create a new task")
 	}
-	localList := readDocument(t, "task_list", local.cliOK(t, nil, nil, "task", "list")).(*contract.TaskList)
+	localList := readDocument(t, "task_list", local.cliOK(t, nil, nil, "task", "list", "--json")).(*contract.TaskList)
 	if len(localList.Items) != 1 || localList.Items[0].ID != intake.TaskID {
 		t.Errorf("task %s was absent from the configured Unix daemon", intake.TaskID)
 	}
-	remoteList := readDocument(t, "task_list", local.cliOK(t, nil, env, "task", "list")).(*contract.TaskList)
+	remoteList := readDocument(t, "task_list", local.cliOK(t, nil, env, "task", "list", "--json")).(*contract.TaskList)
 	if len(remoteList.Items) != 0 {
 		t.Errorf("remote daemon's read CLI returned %d tasks, want zero", len(remoteList.Items))
 	}

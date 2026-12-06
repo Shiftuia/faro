@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/task-spec.v1",
   "title": "Task intake request (POST /v1/tasks, `faro task create`)",
-  "description": "Shape only: per-type rules (repo counts, minimum acceptance, allowed options, aliases) live in the declaration's `intake` and `workspace` blocks and are checked after schema validation. Unknown fields are rejected. `(source, idempotency_key)` is unique; submit_sha256 is sha256 over the RFC 8785 canonical JSON. A task is queued at intake (no drafts in Ф3).",
+  "description": "Shape only: per-type rules (repo counts, minimum acceptance, allowed options, aliases) live in the declaration's `intake` and `workspace` blocks and are checked after schema validation. Unknown fields are rejected. `(source, idempotency_key)` is unique; submit_sha256 is sha256 over the RFC 8785 canonical JSON. A task is queued at intake unless `release` is false, which records it in backlog until `task.released`.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "idempotency_key", "title", "brief_md", "work_type", "acceptance", "repos", "priority_class", "tier"],
@@ -35,6 +35,14 @@
       "properties": {"web": {"type": "boolean", "description": "Asks for web: accepted only when an agent stage of the work type declares permission web, which grants it; refused option_not_allowed otherwise."}}
     },
     "notify_on_end": {"anyOf": [{"type": "boolean"}, {"type": "null"}], "description": "Does this task notify when it ends; absent or null, its work type's notify_on_end. Intake records the effective value on the task."},
-    "rerun_of_task_id": {"$ref": "common.v1.json#/$defs/task_id", "description": "The earlier task this one runs again."}
+    "rerun_of_task_id": {"$ref": "common.v1.json#/$defs/task_id", "description": "The earlier task this one runs again."},
+    "release": {"type": "boolean", "description": "Absent or true: queued at intake. False: recorded in backlog, not admitted until released (POST /v1/tasks/{id}/release), which re-validates the spec and re-pins the work type against the current config."},
+    "labels": {
+      "type": "array",
+      "items": {"$ref": "common.v1.json#/$defs/task_label"},
+      "uniqueItems": true,
+      "maxItems": 32,
+      "description": "The task's labels at intake; later edits are `task.labelled` inputs, and the task record carries the current set."
+    }
   }
 }

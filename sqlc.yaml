@@ -10,6 +10,7 @@ sql:
       - "db/migrations/0001_init.sql"
       - "db/migrations/0002_stage_output.sql"
       - "db/migrations/0003_notify_on_end.sql"
+      - "db/migrations/0004_backlog.sql"
     gen:
       go:
         package: "sqlcgen"

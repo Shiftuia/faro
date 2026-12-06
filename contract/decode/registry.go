@@ -58,13 +58,17 @@ var staticDecoders = map[string]boundedDecoder{
 	"faro/api-read.v1#/$defs/task_list":           makeBoundedDecoder[contract.TaskList]("faro/api-read.v1#/$defs/task_list"),
 	"faro/api-read.v1#/$defs/work_type_list":      makeBoundedDecoder[contract.WorkTypeList]("faro/api-read.v1#/$defs/work_type_list"),
 
-	// api-write.v1 $defs (6)
+	// api-write.v1 $defs (10)
 	"faro/api-write.v1#/$defs/accepted":            makeBoundedDecoder[contract.Accepted]("faro/api-write.v1#/$defs/accepted"),
 	"faro/api-write.v1#/$defs/cancel_request":      makeBoundedDecoder[contract.CancelRequest]("faro/api-write.v1#/$defs/cancel_request"),
 	"faro/api-write.v1#/$defs/error":               makeBoundedDecoder[contract.Error]("faro/api-write.v1#/$defs/error"),
 	"faro/api-write.v1#/$defs/intake_response":     makeBoundedDecoder[contract.IntakeResponse]("faro/api-write.v1#/$defs/intake_response"),
 	"faro/api-write.v1#/$defs/maintenance_request": makeBoundedDecoder[contract.MaintenanceRequest]("faro/api-write.v1#/$defs/maintenance_request"),
 	"faro/api-write.v1#/$defs/switch_request":      makeBoundedDecoder[contract.SwitchRequest]("faro/api-write.v1#/$defs/switch_request"),
+	"faro/api-write.v1#/$defs/release_request":     makeBoundedDecoder[contract.ReleaseRequest]("faro/api-write.v1#/$defs/release_request"),
+	"faro/api-write.v1#/$defs/labels_request":      makeBoundedDecoder[contract.LabelsRequest]("faro/api-write.v1#/$defs/labels_request"),
+	"faro/api-write.v1#/$defs/priority_request":    makeBoundedDecoder[contract.PriorityRequest]("faro/api-write.v1#/$defs/priority_request"),
+	"faro/api-write.v1#/$defs/archive_request":     makeBoundedDecoder[contract.ArchiveRequest]("faro/api-write.v1#/$defs/archive_request"),
 
 	// gate.v1 $defs (1)
 	"faro/gate.v1#/$defs/answer_request": makeBoundedDecoder[contract.AnswerRequest]("faro/gate.v1#/$defs/answer_request"),

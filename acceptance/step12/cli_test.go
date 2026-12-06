@@ -58,7 +58,8 @@ func cliFixture(t *testing.T) (*fixture, *loopback) {
 // TestCLIReadCommands pins AC-11: each read command sends exactly one GET of
 // its route with the bearer token, prints the server's JSON document on
 // stdout (equal in value to the body, every number kept exactly) and nothing
-// on stderr, and exits 0.
+// on stderr, and exits 0. `task list` prints the document with --json; its
+// default is one line per task (acceptance/backlog).
 func TestCLIReadCommands(t *testing.T) {
 	f, l := cliFixture(t)
 	h := f.reads(at(minute))
@@ -69,8 +70,8 @@ func TestCLIReadCommands(t *testing.T) {
 		args        []string
 		path, query string
 	}{
-		{[]string{"task", "list"}, "/v1/tasks", ""},
-		{[]string{"task", "list", "--state", "queued", "--limit", "2", "--before-seq", "9999"}, "/v1/tasks", "before_seq=9999&limit=2&state=queued"},
+		{[]string{"task", "list", "--json"}, "/v1/tasks", ""},
+		{[]string{"task", "list", "--json", "--state", "queued", "--limit", "2", "--before-seq", "9999"}, "/v1/tasks", "before_seq=9999&limit=2&state=queued"},
 		{[]string{"task", "show", task}, "/v1/tasks/" + task, ""},
 		{[]string{"stage-run", "show", runID}, "/v1/stage-runs/" + runID, ""},
 		{[]string{"queue"}, "/v1/queue", ""},
@@ -125,7 +126,7 @@ func queryOf(q string) string {
 func TestCLIPagesWithTheDocumentsOwnCursor(t *testing.T) {
 	f, l := cliFixture(t)
 	var got []int
-	args := []string{"task", "list", "--limit", "2"}
+	args := []string{"task", "list", "--json", "--limit", "2"}
 	for i := 0; ; i++ {
 		if i > 6 {
 			t.Fatal("paging does not end")
@@ -137,7 +138,7 @@ func TestCLIPagesWithTheDocumentsOwnCursor(t *testing.T) {
 		if page["next_before_seq"] == nil {
 			break
 		}
-		args = []string{"task", "list", "--limit", "2", "--before-seq", page["next_before_seq"].(json.Number).String()}
+		args = []string{"task", "list", "--json", "--limit", "2", "--before-seq", page["next_before_seq"].(json.Number).String()}
 	}
 	want(t, len(got), total(t, f, "tasks"))
 }

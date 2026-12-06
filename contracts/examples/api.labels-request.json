@@ -1,0 +1,10 @@
+{
+  "schema": "faro/api-write.v1#/$defs/labels_request",
+  "valid": true,
+  "instance": {
+    "schema": "faro.task-labels.v1",
+    "add": ["project:faro", "b1"],
+    "remove": ["later"],
+    "idempotency_key": "cli:5f0c3a9e2b7d4c1a8e6f0b3d9a2c7e41"
+  }
+}

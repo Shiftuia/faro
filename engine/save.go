@@ -133,7 +133,10 @@ func (w *writer) saveTaskRow(ctx context.Context, before aggregate, after task.T
 		if err != nil {
 			return fmt.Errorf("engine: create task %s: %w", rec.ID, err)
 		}
-		return nil
+		return w.saveLabels(ctx, rec.ID, nil, rec.Labels)
+	}
+	if err := w.saveLabels(ctx, rec.ID, before.state.Task.Record.Labels, rec.Labels); err != nil {
+		return err
 	}
 	if reflect.DeepEqual(*before.state.Task, after) {
 		return nil
@@ -144,18 +147,40 @@ func (w *writer) saveTaskRow(ctx context.Context, before aggregate, after task.T
 		enqueuedAt = string(in.Event.Ts)
 	}
 	n, err := w.q.UpdateTask(ctx, store.UpdateTaskParams{
-		ID:            string(rec.ID),
-		State:         string(rec.State),
-		PendingIntent: nullable(rec.PendingIntent),
-		OutcomeCode:   outcomeCode,
-		OutcomeJson:   outcomeJSON,
-		CurrentStage:  nullable(rec.CurrentStage),
-		EnqueuedAt:    enqueuedAt,
-		EnqueueSeq:    int64(after.EnqueueSeq),
-		UpdatedAt:     string(rec.UpdatedAt),
-		ClosedAt:      nullable(rec.ClosedAt),
+		ID:             string(rec.ID),
+		State:          string(rec.State),
+		PendingIntent:  nullable(rec.PendingIntent),
+		OutcomeCode:    outcomeCode,
+		OutcomeJson:    outcomeJSON,
+		CurrentStage:   nullable(rec.CurrentStage),
+		EnqueuedAt:     enqueuedAt,
+		EnqueueSeq:     int64(after.EnqueueSeq),
+		UpdatedAt:      string(rec.UpdatedAt),
+		ClosedAt:       nullable(rec.ClosedAt),
+		PriorityClass:  string(rec.EffectivePriorityClass),
+		WorkTypeSha256: string(rec.WorkType.SHA256),
+		ArchivedAt:     nullable(rec.ArchivedAt),
 	})
 	return oneRow(n, err, "task "+string(rec.ID))
+}
+
+// saveLabels writes the difference between a task's stored labels and its new ones.
+func (w *writer) saveLabels(ctx context.Context, taskID contract.UUID, before, after []contract.TaskLabel) error {
+	for _, label := range after {
+		if !slices.Contains(before, label) {
+			if err := w.q.InsertTaskLabel(ctx, string(taskID), string(label)); err != nil {
+				return fmt.Errorf("engine: label %s of %s: %w", label, taskID, err)
+			}
+		}
+	}
+	for _, label := range before {
+		if !slices.Contains(after, label) {
+			if err := w.q.DeleteTaskLabel(ctx, string(taskID), string(label)); err != nil {
+				return fmt.Errorf("engine: unlabel %s of %s: %w", label, taskID, err)
+			}
+		}
+	}
+	return nil
 }
 
 func (w *writer) insertRun(ctx context.Context, rec contract.StageRunRecord, derived []contract.EventRecord) error {

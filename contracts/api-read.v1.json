@@ -26,7 +26,9 @@
         "closed_at",
         "delivery_ref",
         "running_s",
-        "usage"
+        "usage",
+        "labels",
+        "archived_at"
       ],
       "properties": {
         "id": {
@@ -47,7 +49,8 @@
           "$ref": "common.v1.json#/$defs/task_state"
         },
         "priority_class": {
-          "$ref": "common.v1.json#/$defs/priority_class"
+          "$ref": "common.v1.json#/$defs/priority_class",
+          "description": "The task's class: intake's, or the last `task.priority_set` applied while it was in backlog."
         },
         "tier": {
           "$ref": "common.v1.json#/$defs/tier"
@@ -195,6 +198,25 @@
         "usage": {
           "$ref": "common.v1.json#/$defs/usage",
           "description": "Equal to the task detail's totals.usage: the exact sum over every invocation of the task's runs."
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/task_label"
+          },
+          "uniqueItems": true,
+          "description": "The task's current labels in ascending byte order: the spec's labels as edited since by `task.labelled`."
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set on a terminal task once archived: by `task.archived`, or 30 days after closed_at. Lists hide archived tasks unless asked; archive is no state."
         }
       }
     },
@@ -280,7 +302,9 @@
         "created_at",
         "updated_at",
         "closed_at",
-        "rerun_of_task_id"
+        "rerun_of_task_id",
+        "labels",
+        "archived_at"
       ],
       "properties": {
         "id": {
@@ -364,6 +388,25 @@
             }
           ],
           "description": "The earlier task this one runs again."
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/task_label"
+          },
+          "uniqueItems": true,
+          "description": "The task's current labels in ascending byte order: the spec's labels as edited since by `task.labelled`."
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set on a terminal task once archived: by `task.archived`, or 30 days after closed_at. Lists hide archived tasks unless asked; archive is no state."
         }
       },
       "description": "The immutable spec plus engine-owned state."
@@ -373,12 +416,17 @@
       "additionalProperties": false,
       "required": [
         "schema",
+        "computed_at",
         "items",
         "next_before_seq"
       ],
       "properties": {
         "schema": {
           "const": "faro.api.v1.task_list"
+        },
+        "computed_at": {
+          "$ref": "common.v1.json#/$defs/timestamp",
+          "description": "The read clock: a client's ages and time windows count to it, and the 30-day archive rule reads it."
         },
         "items": {
           "type": "array",

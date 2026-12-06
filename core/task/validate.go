@@ -2,6 +2,7 @@ package task
 
 import (
 	"errors"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
@@ -12,6 +13,18 @@ const (
 	outcomeDeliveryRefMaxRunes = 512
 	deliveryRefPathMaxRunes    = outcomeDeliveryRefMaxRunes - 1 - 40 // path + "@" + 40-char git_sha <= 512
 )
+
+// needsGraph is false for the backlog's inputs, which never read the stage graph, so a task whose old pin no
+// longer builds one can still be released, labelled, prioritised and archived.
+func needsGraph(kind contract.EventKind) bool {
+	return !slices.Contains(backlogInputs, kind)
+}
+
+// backlogInputs are the inputs applyBacklogInput takes.
+var backlogInputs = []contract.EventKind{
+	contract.EventKindTaskReleased, contract.EventKindTaskLabelled, contract.EventKindTaskPrioritySet,
+	contract.EventKindTaskArchived,
+}
 
 func validateState(s State, env Env) error {
 	if s.Task != nil {
@@ -51,6 +64,16 @@ func validateTaskRecord(rec contract.TaskRecord) error {
 	if !validActorKind(rec.Source.Kind) {
 		return errors.New("task: unknown task source actor kind " + string(rec.Source.Kind))
 	}
+	for _, label := range rec.Labels {
+		if !validKey(string(label)) {
+			return errors.New("task: invalid task label")
+		}
+	}
+	if rec.ArchivedAt != nil {
+		if _, err := parseUTC(*rec.ArchivedAt); err != nil {
+			return err
+		}
+	}
 	if rec.Outcome != nil && !validOutcomeCode(rec.Outcome.Code) {
 		return errors.New("task: unknown outcome code " + string(rec.Outcome.Code))
 	}
@@ -80,6 +103,11 @@ func validateTaskSpecEnums(spec contract.TaskSpec) error {
 	}
 	if !validPriorityClass(spec.PriorityClass) {
 		return errors.New("task: unknown priority_class " + string(spec.PriorityClass))
+	}
+	for _, label := range spec.Labels {
+		if !validKey(string(label)) {
+			return errors.New("task: invalid task label " + string(label))
+		}
 	}
 	for _, repo := range spec.Repos {
 		if !validRepoKind(repo.Kind) {
@@ -296,7 +324,7 @@ func isTerminalTask(s contract.TaskState) bool {
 	switch s {
 	case contract.TaskStateDone, contract.TaskStateCancelled:
 		return true
-	case contract.TaskStateQueued, contract.TaskStateRunning, contract.TaskStateBlocked:
+	case contract.TaskStateBacklog, contract.TaskStateQueued, contract.TaskStateRunning, contract.TaskStateBlocked:
 		return false
 	default:
 		return false
@@ -316,7 +344,7 @@ func isTerminalRun(s contract.StageRunState) bool {
 
 func validTaskState(s contract.TaskState) bool {
 	switch s {
-	case contract.TaskStateQueued, contract.TaskStateRunning, contract.TaskStateBlocked,
+	case contract.TaskStateBacklog, contract.TaskStateQueued, contract.TaskStateRunning, contract.TaskStateBlocked,
 		contract.TaskStateDone, contract.TaskStateCancelled:
 		return true
 	default:

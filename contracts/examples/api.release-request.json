@@ -1,0 +1,8 @@
+{
+  "schema": "faro/api-write.v1#/$defs/release_request",
+  "valid": true,
+  "instance": {
+    "schema": "faro.task-release.v1",
+    "idempotency_key": "cli:0b9e4d2a7c1f4e3b8a6d5c0f2e9b7a13"
+  }
+}

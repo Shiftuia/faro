@@ -55,8 +55,10 @@ type request struct {
 	post   bool
 	file   string
 	body   []byte
-	// lines prints the answer as one line per work type instead of the document.
-	lines bool
+	// render, when set, prints the answer through it instead of as the document.
+	render func([]byte) ([]byte, error)
+	// taskSeq, when set, is a task seq resolved to the task's id, sent as the task query parameter.
+	taskSeq string
 }
 
 // errUsage marks a command line that is refused before anything is sent.
@@ -73,6 +75,9 @@ func Run(ctx context.Context, args []string, env Env) int {
 	if len(args) > 0 && args[0] == "maintenance" {
 		return runMaintenance(ctx, args[1:], env)
 	}
+	if status, handled := runBacklog(ctx, args, env); handled {
+		return status
+	}
 	req, err := parse(args)
 	if err != nil {
 		var u errUsage
@@ -83,13 +88,21 @@ func Run(ctx context.Context, args []string, env Env) int {
 		_, _ = fmt.Fprintf(env.Stderr, "faro: %v\n", err)
 		return statusFailure
 	}
+	if req.taskSeq != "" {
+		id, err := resolveTaskSeq(ctx, req.taskSeq, env)
+		if err != nil {
+			_, _ = fmt.Fprintf(env.Stderr, "faro: task %s: %v\n", req.taskSeq, err)
+			return statusFailure
+		}
+		req.query.Set("task", id)
+	}
 	body, err := fetch(ctx, req, env)
 	if err != nil {
 		_, _ = fmt.Fprintf(env.Stderr, "faro: %v\n", err)
 		return statusFailure
 	}
-	if req.lines {
-		if body, err = workTypeLines(body); err != nil {
+	if req.render != nil {
+		if body, err = req.render(body); err != nil {
 			_, _ = fmt.Fprintf(env.Stderr, "faro: %v\n", err)
 			return statusFailure
 		}
@@ -163,7 +176,7 @@ func parse(args []string) (request, error) {
 		if len(rest) != 1 || rest[0] != "list" {
 			return request{}, usageErr("work-type takes the subcommand list")
 		}
-		return request{path: "/v1/work-types", schema: readSchema + "work_type_list", lines: true}, nil
+		return request{path: "/v1/work-types", schema: readSchema + "work_type_list", render: workTypeLines}, nil
 	case "queue":
 		if len(rest) != 0 {
 			return request{}, usageErr("queue takes no argument")
@@ -192,7 +205,7 @@ func oneArgument(args []string, command string) (string, error) {
 
 func parseTask(args []string) (request, error) {
 	if len(args) == 0 {
-		return request{}, usageErr("task takes the subcommand list, show, create or submit")
+		return request{}, usageErr("task takes the subcommand list, show, create, submit, release, label, priority or archive")
 	}
 	switch args[0] {
 	case "create":
@@ -210,29 +223,15 @@ func parseTask(args []string) (request, error) {
 		}
 		return req, nil
 	case "show":
-		id, err := oneArgument(args[1:], "task show")
+		if len(args) != 2 {
+			return request{}, usageErr("task show takes one task id or #seq")
+		}
+		id, err := taskRef(args[1])
 		return request{path: "/v1/tasks/" + url.PathEscape(id), schema: readSchema + "task_detail"}, err
 	case "list":
-		flags, err := parseFlags(args[1:], "state", "limit", "before-seq")
-		if err != nil {
-			return request{}, err
-		}
-		query := url.Values{}
-		if state, ok := flags["state"]; ok {
-			if !validTaskState(state) {
-				return request{}, usageErr("--state is not a task state")
-			}
-			query.Set("state", state)
-		}
-		if err := numberFlag(flags, query, "limit", "limit"); err != nil {
-			return request{}, err
-		}
-		if err := numberFlag(flags, query, "before-seq", "before_seq"); err != nil {
-			return request{}, err
-		}
-		return request{path: "/v1/tasks", query: query, schema: readSchema + "task_list"}, nil
+		return parseTaskList(args[1:])
 	default:
-		return request{}, usageErr("task takes the subcommand list, show, create or submit")
+		return request{}, usageErr("task takes the subcommand list, show, create, submit, release, label, priority or archive")
 	}
 }
 
@@ -280,7 +279,7 @@ func randomIdempotencyKey() (string, error) {
 
 func validTaskState(s string) bool {
 	switch contract.TaskState(s) {
-	case contract.TaskStateQueued, contract.TaskStateRunning, contract.TaskStateBlocked,
+	case contract.TaskStateBacklog, contract.TaskStateQueued, contract.TaskStateRunning, contract.TaskStateBlocked,
 		contract.TaskStateDone, contract.TaskStateCancelled:
 		return true
 	}
@@ -299,13 +298,33 @@ func parseEvents(args []string) (request, error) {
 	if err := numberFlag(flags, query, "limit", "limit"); err != nil {
 		return request{}, err
 	}
-	if id, ok := flags["task"]; ok {
-		if !isUUID(id) {
-			return request{}, usageErr("--task is not a task id")
+	req := request{path: "/v1/events", query: query, schema: readSchema + "events_page"}
+	if arg, ok := flags["task"]; ok {
+		ref, err := taskRef(arg)
+		switch {
+		case err == nil && isUUID(ref):
+			query.Set("task", ref)
+		case err == nil && allDigits(ref):
+			req.taskSeq = ref
+		default:
+			return request{}, usageErr("--task is not a task id or #seq")
 		}
-		query.Set("task", id)
 	}
-	return request{path: "/v1/events", query: query, schema: readSchema + "events_page"}, nil
+	return req, nil
+}
+
+// resolveTaskSeq names by its id the task a seq means, read from the task's own detail: the events read filters by
+// id alone. A seq no task has is the detail read's unknown_task.
+func resolveTaskSeq(ctx context.Context, seq string, env Env) (string, error) {
+	body, err := fetch(ctx, request{path: "/v1/tasks/" + url.PathEscape(seq), schema: readSchema + "task_detail"}, env)
+	if err != nil {
+		return "", err
+	}
+	var detail contract.TaskDetail
+	if err := json.Unmarshal(body, &detail); err != nil {
+		return "", fmt.Errorf("the answer is not a faro document: %w", err)
+	}
+	return string(detail.Task.ID), nil
 }
 
 func parseInsights(args []string) (request, error) {

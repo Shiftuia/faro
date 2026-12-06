@@ -73,7 +73,7 @@ func (e *Engine) CreateTask(
 		if result.rejected != nil {
 			return fmt.Errorf("engine: fresh task rejected: %s", *result.rejected)
 		}
-		reply = intakeResponse(taskID, result.seq, contract.TaskStateQueued, payload, true)
+		reply = intakeResponse(taskID, result.seq, task.InitialState(spec), payload, true)
 		return nil
 	})
 	if err != nil {
@@ -134,19 +134,11 @@ func (w *writer) currentWorkType(
 	return none, declaration{}, nil, false, nil
 }
 
-// admitIntake reads the current rules and either builds the task.submitted payload
-// or names why the request is refused.
-func (w *writer) admitIntake(
-	ctx context.Context,
-	spec contract.TaskSpec,
-	submit contract.SHA256,
-) (contract.EventPayloadTaskSubmitted, declaration, *Refusal, error) {
-	var none contract.EventPayloadTaskSubmitted
+// admitSpec checks a spec against the declarations, roles and repos of the latest config.applied: the work
+// type it names exists, is no preview, and takes the spec. It names the current declaration to pin, or why not.
+func (w *writer) admitSpec(ctx context.Context, spec contract.TaskSpec) (contract.WorkTypeRef, declaration, *Refusal, error) {
+	var none contract.WorkTypeRef
 	ref, decl, alias, found, err := w.currentWorkType(ctx, spec.WorkType)
-	if err != nil {
-		return none, declaration{}, nil, err
-	}
-	switches, err := w.switches(ctx, activeSwitchesOnly)
 	if err != nil {
 		return none, declaration{}, nil, err
 	}
@@ -159,6 +151,21 @@ func (w *writer) admitIntake(
 	if refusal := w.checkSpec(spec, ref.Name, decl, alias); refusal != nil {
 		return none, decl, refusal, nil
 	}
+	return ref, decl, nil, nil
+}
+
+// admitIntake reads the current rules and either builds the task.submitted payload
+// or names why the request is refused.
+func (w *writer) admitIntake(
+	ctx context.Context,
+	spec contract.TaskSpec,
+	submit contract.SHA256,
+) (contract.EventPayloadTaskSubmitted, declaration, *Refusal, error) {
+	var none contract.EventPayloadTaskSubmitted
+	ref, decl, refusal, err := w.admitSpec(ctx, spec)
+	if err != nil || refusal != nil {
+		return none, decl, refusal, err
+	}
 	if spec.RerunOfTaskID != nil {
 		found, err := w.q.TaskExists(ctx, string(*spec.RerunOfTaskID))
 		if err != nil {
@@ -168,14 +175,25 @@ func (w *writer) admitIntake(
 			return none, decl, refuse(contract.ErrorCodeUnknownTask, "unknown linked task "+string(*spec.RerunOfTaskID)), nil
 		}
 	}
-	if spec.RejectIfPaused {
-		for _, sw := range switches {
-			if sw.Kind == contract.SwitchKindPause && sw.Value != nil && *sw.Value == 1 {
-				return none, decl, refuse(contract.ErrorCodePaused, "faro is paused"), nil
-			}
-		}
+	if refusal, err := w.refuseIfPaused(ctx, spec); err != nil || refusal != nil {
+		return none, decl, refusal, err
 	}
 	return contract.EventPayloadTaskSubmitted{Spec: spec, WorkType: ref, SubmitSHA256: submit}, decl, nil, nil
+}
+
+// refuseIfPaused is the paused refusal of a spec that asks for it (reject_if_paused) while the pause switch is on:
+// intake and release, the two writes that queue a spec, answer it alike.
+func (w *writer) refuseIfPaused(ctx context.Context, spec contract.TaskSpec) (*Refusal, error) {
+	switches, err := w.switches(ctx, activeSwitchesOnly)
+	if err != nil || !spec.RejectIfPaused {
+		return nil, err
+	}
+	for _, sw := range switches {
+		if sw.Kind == contract.SwitchKindPause && sw.Value != nil && *sw.Value == 1 {
+			return refuse(contract.ErrorCodePaused, "faro is paused"), nil
+		}
+	}
+	return nil, nil
 }
 
 // checkSpec applies the semantic rules of task-spec.v1, the declaration's intake

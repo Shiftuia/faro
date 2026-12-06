@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
@@ -124,9 +125,16 @@ func (r reader) authorized(handle http.HandlerFunc) http.HandlerFunc {
 }
 
 func (r reader) taskDetail(w http.ResponseWriter, req *http.Request) {
-	// An id of no task, well formed or not, is simply unknown.
-	id := contract.UUID(req.PathValue("id"))
-	detail, found, err := engine.TaskDetailWith(req.Context(), r.db, r.cfg, r.timestamp(), id, r.sampler())
+	// An id of no task, well formed or not, is simply unknown; so is a seq of none.
+	id, found, err := engine.ResolveTask(req.Context(), r.db, req.PathValue("id"))
+	if err != nil {
+		fail(w, req, err)
+		return
+	}
+	var detail contract.TaskDetail
+	if found {
+		detail, found, err = engine.TaskDetailWith(req.Context(), r.db, r.cfg, r.timestamp(), id, r.sampler())
+	}
 	if err != nil {
 		fail(w, req, err)
 		return
@@ -193,7 +201,7 @@ func (r reader) workTypes(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r reader) listTasks(w http.ResponseWriter, req *http.Request) {
-	q, err := newQuery(req, "state", "before_seq", "limit")
+	q, err := newQuery(req, "state", "repo", "label", "work_type", "text", "archived", "before_seq", "limit")
 	if err != nil {
 		fail(w, req, invalid(err))
 		return
@@ -203,13 +211,9 @@ func (r reader) listTasks(w http.ResponseWriter, req *http.Request) {
 		fail(w, req, invalid(err))
 		return
 	}
-	if text, ok := q.get("state"); ok {
-		state := contract.TaskState(text)
-		if !slices.Contains(taskStates, state) {
-			fail(w, req, invalid(errors.New("state is not a task state")))
-			return
-		}
-		query.State = &state
+	if err := q.taskFilters(&query); err != nil {
+		fail(w, req, invalid(err))
+		return
 	}
 	if text, ok := q.get("before_seq"); ok {
 		n, err := positive(text)
@@ -226,6 +230,67 @@ func (r reader) listTasks(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	answer(w, req, doc)
+}
+
+// maxTextChars is the longest text filter a list takes, in characters (code points), as the schema's maxLength counts.
+const maxTextChars = 200
+
+// taskFilters reads the list's filters: each one present is a value of its type, never empty.
+func (q query) taskFilters(out *engine.TaskListQuery) error {
+	if text, ok := q.get("state"); ok {
+		state := contract.TaskState(text)
+		if !slices.Contains(taskStates, state) {
+			return errors.New("state is not a task state")
+		}
+		out.State = &state
+	}
+	if text, ok := q.get("repo"); ok {
+		if !validKeyText(text) {
+			return errors.New("repo is not a repo id")
+		}
+		repo := contract.Key(text)
+		out.Repo = &repo
+	}
+	if text, ok := q.get("work_type"); ok {
+		if !validKeyText(text) {
+			return errors.New("work_type is not a work type name")
+		}
+		name := contract.Key(text)
+		out.WorkType = &name
+	}
+	if text, ok := q.get("label"); ok {
+		if !validKeyText(text) {
+			return errors.New("label is not a task label")
+		}
+		label := contract.TaskLabel(text)
+		out.Label = &label
+	}
+	if text, ok := q.get("text"); ok {
+		out.Words = engine.TextWords(text)
+		if !utf8.ValidString(text) || utf8.RuneCountInString(text) > maxTextChars || len(out.Words) == 0 {
+			return errors.New("text must be UTF-8 holding a word and at most 200 characters")
+		}
+	}
+	if text, ok := q.get("archived"); ok {
+		if text != "true" && text != "false" {
+			return errors.New("archived must be true or false")
+		}
+		out.IncludeArchived = text == "true"
+	}
+	return nil
+}
+
+// validKeyText is the key rule: 1 to 64 characters, no ASCII whitespace or control character.
+func validKeyText(s string) bool {
+	if !utf8.ValidString(s) || utf8.RuneCountInString(s) < 1 || utf8.RuneCountInString(s) > 64 {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] <= 0x20 || s[i] == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func (r reader) events(w http.ResponseWriter, req *http.Request) {
@@ -341,7 +406,7 @@ func answer(w http.ResponseWriter, req *http.Request, doc any) {
 
 var (
 	taskStates = []contract.TaskState{
-		contract.TaskStateQueued, contract.TaskStateRunning, contract.TaskStateBlocked,
+		contract.TaskStateBacklog, contract.TaskStateQueued, contract.TaskStateRunning, contract.TaskStateBlocked,
 		contract.TaskStateDone, contract.TaskStateCancelled,
 	}
 	insightNames = []contract.InsightName{contract.InsightNameCost, contract.InsightNameTime, contract.InsightNameFailureRate}

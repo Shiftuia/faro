@@ -30,6 +30,8 @@ type (
 	InsertRefStageKindParams         = sqlcgen.InsertRefStageKindParams
 	InsertResultRoutingKeyParams     = sqlcgen.InsertResultRoutingKeyParams
 	InsertResultSchemaParams         = sqlcgen.InsertResultSchemaParams
+	ListTaskTextsParams              = sqlcgen.ListTaskTextsParams
+	ListTasksRow                     = sqlcgen.ListTasksRow
 	ListTasksParams                  = sqlcgen.ListTasksParams
 	ResultRoutingKeyRegisteredParams = sqlcgen.ResultRoutingKeyRegisteredParams
 	ResultSchemaDigestsRow           = sqlcgen.ResultSchemaDigestsRow
@@ -331,6 +333,21 @@ func (q *Queries) CommandResult(ctx context.Context, arg CommandResultParams) (b
 // ListTasks returns a keyset page of tasks, newest first.
 func (q *Queries) ListTasks(ctx context.Context, arg ListTasksParams) ([]sqlcgen.ListTasksRow, error) {
 	return q.gen.ListTasks(ctx, arg)
+}
+
+// ListTaskTexts returns the seq, title and brief of the tasks ListTasks would page for the same filters.
+func (q *Queries) ListTaskTexts(ctx context.Context, arg ListTaskTextsParams) ([]sqlcgen.ListTaskTextsRow, error) {
+	return q.gen.ListTaskTexts(ctx, arg)
+}
+
+// LabelsForTasks returns every label of the listed tasks. taskIDs is a JSON array of task ids.
+func (q *Queries) LabelsForTasks(ctx context.Context, taskIDs string) ([]sqlcgen.TaskLabel, error) {
+	return q.gen.LabelsForTasks(ctx, taskIDs)
+}
+
+// TaskIDBySeq returns the id of the task at seq, sql.ErrNoRows when none.
+func (q *Queries) TaskIDBySeq(ctx context.Context, seq int64) (string, error) {
+	return q.gen.TaskIDBySeq(ctx, seq)
 }
 
 // GetTask returns one task with its work type.

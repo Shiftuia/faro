@@ -36,6 +36,31 @@ func (w *world) submitted() task.Input {
 	return in
 }
 
+// submittedHeld is the submitted spec asking not to be released: the task starts in backlog.
+func (w *world) submittedHeld() task.Input {
+	in := w.submitted()
+	p := in.Payload.(contract.EventPayloadTaskSubmitted)
+	p.Spec.Release = ptr(false)
+	in.Payload = p
+	return in
+}
+
+func (w *world) released() task.Input {
+	return w.in(contract.EventKindTaskReleased, nil, reviewer, contract.EventPayloadTaskReleased{WorkType: loadResearch(w.t).Ref})
+}
+
+func (w *world) labelled(add, remove []contract.TaskLabel) task.Input {
+	return w.in(contract.EventKindTaskLabelled, nil, reviewer, contract.EventPayloadTaskLabelled{Add: add, Remove: remove})
+}
+
+func (w *world) prioritySet(class contract.PriorityClass) task.Input {
+	return w.in(contract.EventKindTaskPrioritySet, nil, reviewer, contract.EventPayloadTaskPrioritySet{PriorityClass: class})
+}
+
+func (w *world) archived() task.Input {
+	return w.in(contract.EventKindTaskArchived, nil, reviewer, contract.EventPayloadTaskArchived{})
+}
+
 func (w *world) cancelled() task.Input {
 	return w.in(contract.EventKindTaskCancelled, nil, reviewer, contract.EventPayloadTaskCancelled{Reason: "not needed any more"})
 }

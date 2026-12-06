@@ -291,7 +291,7 @@ func (q *Queries) GetStageRun(ctx context.Context, id string) (StageRun, error) 
 }
 
 const getTask = `-- name: GetTask :one
-SELECT t.id, t.seq, t.source_kind, t.source_id, t.idempotency_key, t.submit_sha256, t.spec_json, t.title, t.work_type_sha256, t.priority_class, t.tier, t.role, t.primary_repo, t.state, t.pending_intent, t.outcome_code, t.outcome_json, t.current_stage, t.enqueued_at, t.enqueue_seq, t.created_at, t.updated_at, t.closed_at, t.rerun_of_task_id, t.notify_on_end, w.name AS work_type_name, w.version AS work_type_version
+SELECT t.id, t.seq, t.source_kind, t.source_id, t.idempotency_key, t.submit_sha256, t.spec_json, t.title, t.work_type_sha256, t.priority_class, t.tier, t.role, t.primary_repo, t.state, t.pending_intent, t.outcome_code, t.outcome_json, t.current_stage, t.enqueued_at, t.enqueue_seq, t.created_at, t.updated_at, t.closed_at, t.rerun_of_task_id, t.notify_on_end, t.archived_at, w.name AS work_type_name, w.version AS work_type_version
 FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256 WHERE t.id = ?1
 `
 
@@ -321,6 +321,7 @@ type GetTaskRow struct {
 	ClosedAt        sql.NullString
 	RerunOfTaskID   sql.NullString
 	NotifyOnEnd     int64
+	ArchivedAt      sql.NullString
 	WorkTypeName    string
 	WorkTypeVersion int64
 }
@@ -354,6 +355,7 @@ func (q *Queries) GetTask(ctx context.Context, id string) (GetTaskRow, error) {
 		&i.ClosedAt,
 		&i.RerunOfTaskID,
 		&i.NotifyOnEnd,
+		&i.ArchivedAt,
 		&i.WorkTypeName,
 		&i.WorkTypeVersion,
 	)
@@ -671,6 +673,36 @@ func (q *Queries) InvocationUsageForTasks(ctx context.Context, taskIds string) (
 	return items, nil
 }
 
+const labelsForTasks = `-- name: LabelsForTasks :many
+SELECT task_id, label FROM task_labels
+WHERE task_id IN (SELECT value FROM json_each(CAST(?1 AS TEXT)))
+ORDER BY task_id, label
+`
+
+// Every label of the listed tasks' ids (a JSON array), ascending by byte order per task, in one statement.
+func (q *Queries) LabelsForTasks(ctx context.Context, taskIds string) ([]TaskLabel, error) {
+	rows, err := q.db.QueryContext(ctx, labelsForTasks, taskIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TaskLabel{}
+	for rows.Next() {
+		var i TaskLabel
+		if err := rows.Scan(&i.TaskID, &i.Label); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lastMaintenance = `-- name: LastMaintenance :many
 SELECT CAST(json_extract(e.payload_json, '$.result.kind') AS TEXT) AS kind, CAST(max(e.ts) AS TEXT) AS at FROM events e
 WHERE e.kind = 'command.finished' AND json_extract(e.payload_json, '$.kind') = 'run_maintenance' AND json_extract(e.payload_json, '$.ok') = 1
@@ -731,10 +763,72 @@ func (q *Queries) LastNotificationResult(ctx context.Context) (LastNotificationR
 	return i, err
 }
 
+const listTaskTexts = `-- name: ListTaskTexts :many
+SELECT t.seq, t.title, CAST(json_extract(t.spec_json, '$.brief_md') AS TEXT) AS brief
+FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
+WHERE (t.state = ?1 OR ?1 IS NULL)
+  AND (t.primary_repo = ?2 OR ?2 IS NULL)
+  AND (w.name = ?3 OR ?3 IS NULL)
+  AND (CAST(?4 AS TEXT) IS NULL OR EXISTS (SELECT 1 FROM task_labels l WHERE l.task_id = t.id AND l.label = CAST(?4 AS TEXT)))
+  AND (CAST(?5 AS INTEGER) = 1 OR t.archived_at IS NULL)
+  AND (t.seq < ?6 OR ?6 IS NULL)
+ORDER BY t.seq DESC
+LIMIT ?7
+`
+
+type ListTaskTextsParams struct {
+	State           sql.NullString
+	Repo            sql.NullString
+	WorkType        sql.NullString
+	Label           sql.NullString
+	IncludeArchived int64
+	BeforeSeq       sql.NullInt64
+	MaxRows         int64
+}
+
+type ListTaskTextsRow struct {
+	Seq   int64
+	Title string
+	Brief string
+}
+
+// The words a text filter reads, for the same tasks ListTasks would page (its filters, not the text), in the same
+// order: the Go match keeps the first page's worth and hands their seqs back to ListTasks.
+func (q *Queries) ListTaskTexts(ctx context.Context, arg ListTaskTextsParams) ([]ListTaskTextsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listTaskTexts,
+		arg.State,
+		arg.Repo,
+		arg.WorkType,
+		arg.Label,
+		arg.IncludeArchived,
+		arg.BeforeSeq,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskTextsRow{}
+	for rows.Next() {
+		var i ListTaskTextsRow
+		if err := rows.Scan(&i.Seq, &i.Title, &i.Brief); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTasks = `-- name: ListTasks :many
 
 SELECT t.id, t.seq, t.title, w.name AS work_type, t.work_type_sha256, t.state, t.priority_class, t.tier,
-       t.primary_repo, t.current_stage, t.outcome_code, t.created_at, t.updated_at, t.closed_at,
+       t.primary_repo, t.current_stage, t.outcome_code, t.created_at, t.updated_at, t.closed_at, t.archived_at,
        coalesce(json_extract(t.outcome_json, '$.delivery_ref'), '') AS delivery_ref,
        g.id AS open_gate_id, g.kind AS open_gate_kind, g.question AS open_gate_question,
        g.opened_at AS open_gate_opened_at, g.deadline AS open_gate_deadline, gr.stage AS open_gate_stage
@@ -742,15 +836,25 @@ FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
 LEFT JOIN gates g ON g.task_id = t.id AND g.state = 'open'
 LEFT JOIN stage_runs gr ON gr.id = g.stage_run_id
 WHERE (t.state = ?1 OR ?1 IS NULL)
-  AND (t.seq < ?2 OR ?2 IS NULL)
+  AND (t.primary_repo = ?2 OR ?2 IS NULL)
+  AND (w.name = ?3 OR ?3 IS NULL)
+  AND (CAST(?4 AS TEXT) IS NULL OR EXISTS (SELECT 1 FROM task_labels l WHERE l.task_id = t.id AND l.label = CAST(?4 AS TEXT)))
+  AND (CAST(?5 AS INTEGER) = 1 OR t.archived_at IS NULL)
+  AND (t.seq < ?6 OR ?6 IS NULL)
+  AND (CAST(?7 AS TEXT) IS NULL OR t.seq IN (SELECT value FROM json_each(CAST(?7 AS TEXT))))
 ORDER BY t.seq DESC
-LIMIT ?3
+LIMIT ?8
 `
 
 type ListTasksParams struct {
-	State     sql.NullString
-	BeforeSeq sql.NullInt64
-	MaxRows   int64
+	State           sql.NullString
+	Repo            sql.NullString
+	WorkType        sql.NullString
+	Label           sql.NullString
+	IncludeArchived int64
+	BeforeSeq       sql.NullInt64
+	Seqs            sql.NullString
+	MaxRows         int64
 }
 
 type ListTasksRow struct {
@@ -768,6 +872,7 @@ type ListTasksRow struct {
 	CreatedAt        string
 	UpdatedAt        string
 	ClosedAt         sql.NullString
+	ArchivedAt       sql.NullString
 	DeliveryRef      interface{}
 	OpenGateID       sql.NullString
 	OpenGateKind     sql.NullString
@@ -779,8 +884,19 @@ type ListTasksRow struct {
 
 // /v1 read API (contracts/api-read.v1.json). Read connections only. Keyset paging on writer seq; no OFFSET.
 // sqlc (engine: sqlite).
+// One keyset page, newest first. Every filter is optional and they are ANDed; archived tasks stay out unless
+// include_archived is 1. seqs, when given (a JSON array), narrows the page to the tasks a Go-side text match kept.
 func (q *Queries) ListTasks(ctx context.Context, arg ListTasksParams) ([]ListTasksRow, error) {
-	rows, err := q.db.QueryContext(ctx, listTasks, arg.State, arg.BeforeSeq, arg.MaxRows)
+	rows, err := q.db.QueryContext(ctx, listTasks,
+		arg.State,
+		arg.Repo,
+		arg.WorkType,
+		arg.Label,
+		arg.IncludeArchived,
+		arg.BeforeSeq,
+		arg.Seqs,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -803,6 +919,7 @@ func (q *Queries) ListTasks(ctx context.Context, arg ListTasksParams) ([]ListTas
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.ClosedAt,
+			&i.ArchivedAt,
 			&i.DeliveryRef,
 			&i.OpenGateID,
 			&i.OpenGateKind,
@@ -1085,7 +1202,7 @@ func (q *Queries) QueueRuns(ctx context.Context) ([]QueueRunsRow, error) {
 
 const queuedSummaries = `-- name: QueuedSummaries :many
 SELECT t.id, t.seq, t.title, w.name AS work_type, t.work_type_sha256, t.state, t.priority_class, t.tier,
-       t.primary_repo, t.current_stage, t.outcome_code, t.created_at, t.updated_at, t.closed_at,
+       t.primary_repo, t.current_stage, t.outcome_code, t.created_at, t.updated_at, t.closed_at, t.archived_at,
        coalesce(json_extract(t.outcome_json, '$.delivery_ref'), '') AS delivery_ref,
        t.enqueue_seq, t.enqueued_at, g.id AS open_gate_id, g.kind AS open_gate_kind, g.question AS open_gate_question,
        g.opened_at AS open_gate_opened_at, g.deadline AS open_gate_deadline, gr.stage AS open_gate_stage
@@ -1111,6 +1228,7 @@ type QueuedSummariesRow struct {
 	CreatedAt        string
 	UpdatedAt        string
 	ClosedAt         sql.NullString
+	ArchivedAt       sql.NullString
 	DeliveryRef      interface{}
 	EnqueueSeq       int64
 	EnqueuedAt       string
@@ -1149,6 +1267,7 @@ func (q *Queries) QueuedSummaries(ctx context.Context) ([]QueuedSummariesRow, er
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.ClosedAt,
+			&i.ArchivedAt,
 			&i.DeliveryRef,
 			&i.EnqueueSeq,
 			&i.EnqueuedAt,
@@ -1322,6 +1441,17 @@ func (q *Queries) TaskGates(ctx context.Context, taskID string) ([]Gate, error) 
 		return nil, err
 	}
 	return items, nil
+}
+
+const taskIDBySeq = `-- name: TaskIDBySeq :one
+SELECT id FROM tasks WHERE seq = ?1
+`
+
+func (q *Queries) TaskIDBySeq(ctx context.Context, seq int64) (string, error) {
+	row := q.db.QueryRowContext(ctx, taskIDBySeq, seq)
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const taskInvocationCosts = `-- name: TaskInvocationCosts :many

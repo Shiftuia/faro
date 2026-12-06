@@ -66,6 +66,7 @@ func For(
 			cmds = append(cmds, buildCommands(in, in.ID, nil, contract.NotificationTemplateSwitchExpired, r.Sinks, nextID)...)
 		}
 	case contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled, contract.EventKindGateAnswered,
+		contract.EventKindTaskReleased, contract.EventKindTaskLabelled, contract.EventKindTaskPrioritySet, contract.EventKindTaskArchived,
 		contract.EventKindTaskClaimed, contract.EventKindStageRunAdmitted, contract.EventKindStageRunStarted,
 		contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved, contract.EventKindCommandFinished,
 		contract.EventKindStageRunUnitQuiesced, contract.EventKindConfigApplied, contract.EventKindTaskStateChanged, contract.EventKindStageRunCreated,
@@ -81,6 +82,7 @@ func For(
 				cmds = append(cmds, buildCommands(in, ev.ID, copyPtr(ev.TaskID), contract.NotificationTemplateTaskEnded, r.Sinks, nextID)...)
 			}
 		case contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled, contract.EventKindGateAnswered,
+			contract.EventKindTaskReleased, contract.EventKindTaskLabelled, contract.EventKindTaskPrioritySet, contract.EventKindTaskArchived,
 			contract.EventKindSwitchSet, contract.EventKindTaskClaimed, contract.EventKindStageRunAdmitted,
 			contract.EventKindStageRunStarted, contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved,
 			contract.EventKindStageRunUnitQuiesced,

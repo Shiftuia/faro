@@ -22,6 +22,7 @@ type summaryRow struct {
 	id, title, workType, state, class, tier string
 	seq                                     int64
 	repo, stage, outcome, closedAt          sql.NullString
+	archivedAt                              sql.NullString
 	created, updated                        string
 	// deliveryRef is the raw driver value of a coalesce(json_extract(...), ''): nil or a string,
 	// empty meaning none, since a real delivery ref is never empty.
@@ -37,6 +38,7 @@ func (r summaryRow) summary() contract.TaskSummary {
 		OutcomeCode: optional[contract.OutcomeCode](r.outcome),
 		CreatedAt:   contract.Timestamp(r.created), UpdatedAt: contract.Timestamp(r.updated),
 		ClosedAt: optional[contract.Timestamp](r.closedAt), DeliveryRef: nonEmptyString(r.deliveryRef),
+		ArchivedAt: optional[contract.Timestamp](r.archivedAt), Labels: []contract.TaskLabel{},
 		Pipeline: []contract.PipelineNode{},
 	}
 	if r.gateID.Valid {
@@ -59,29 +61,33 @@ func nonEmptyString(v any) *string {
 	return &s
 }
 
-// TaskListQuery selects one page of the task list, newest first.
+// TaskListQuery selects one page of the task list, newest first. Every filter is optional and they are ANDed.
 type TaskListQuery struct {
-	State     *contract.TaskState
-	BeforeSeq *contract.Seq
-	Limit     int
-	// Now is the read clock a live run's running_s runs to.
+	State *contract.TaskState
+	// Repo is the primary repo; Label a label the task carries; WorkType the pinned declaration's name.
+	Repo     *contract.Key
+	Label    *contract.TaskLabel
+	WorkType *contract.Key
+	// Words are the words of a text filter (TextWords); every one must be a word of the title or the brief.
+	Words []string
+	// IncludeArchived lists archived tasks too.
+	IncludeArchived bool
+	BeforeSeq       *contract.Seq
+	Limit           int
+	// Now is the read clock a live run's running_s runs to, and the document's computed_at.
 	Now contract.Timestamp
 }
+
+// textBatch is how many candidates one text-filter statement reads.
+const textBatch = 500
 
 // TaskList reads one keyset page of task summaries from a single snapshot. The
 // cursor names the last task of the page and is set only while older ones remain.
 func TaskList(ctx context.Context, db *sql.DB, query TaskListQuery) (contract.TaskList, error) {
-	out := contract.TaskList{Schema: "faro.api.v1.task_list", Items: []contract.TaskSummary{}}
-	params := store.ListTasksParams{MaxRows: int64(query.Limit) + 1}
-	if query.State != nil {
-		params.State = sql.NullString{String: string(*query.State), Valid: true}
-	}
-	if query.BeforeSeq != nil {
-		params.BeforeSeq = sql.NullInt64{Int64: int64(*query.BeforeSeq), Valid: true}
-	}
+	out := contract.TaskList{Schema: "faro.api.v1.task_list", ComputedAt: query.Now, Items: []contract.TaskSummary{}}
 	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
 		w := &writer{q: store.New(tx)}
-		rows, err := w.q.ListTasks(ctx, params)
+		rows, err := w.listRows(ctx, query)
 		if err != nil {
 			return err
 		}
@@ -98,22 +104,115 @@ func TaskList(ctx context.Context, db *sql.DB, query TaskListQuery) (contract.Ta
 		if err != nil {
 			return err
 		}
+		labels, err := w.labelsFor(ctx, refs)
+		if err != nil {
+			return err
+		}
 		for _, r := range rows {
 			s := summaryRow{
 				id: r.ID, seq: r.Seq, title: r.Title, workType: r.WorkType, state: r.State, class: r.PriorityClass,
 				tier: r.Tier, repo: r.PrimaryRepo, stage: r.CurrentStage, outcome: r.OutcomeCode, created: r.CreatedAt,
-				updated: r.UpdatedAt, closedAt: r.ClosedAt, deliveryRef: r.DeliveryRef, gateID: r.OpenGateID,
+				updated: r.UpdatedAt, closedAt: r.ClosedAt, archivedAt: r.ArchivedAt, deliveryRef: r.DeliveryRef, gateID: r.OpenGateID,
 				gateKind: r.OpenGateKind, gateQuestion: r.OpenGateQuestion, gateOpenedAt: r.OpenGateOpenedAt,
 				gateDeadline: r.OpenGateDeadline, gateStage: r.OpenGateStage,
 			}.summary()
 			t := totals[r.ID]
 			s.Pipeline, s.PipelineUnavailable, s.RunningS, s.Usage = t.pipeline, t.unavailable, t.runningS, t.usage
+			s.Labels = labels[r.ID]
 			out.Items = append(out.Items, s)
 		}
 		return nil
 	})
 	if err != nil {
 		return contract.TaskList{}, fmt.Errorf("engine: task list: %w", err)
+	}
+	return out, nil
+}
+
+// listRows reads the page's rows, one more than the limit so the caller sees whether older ones remain. A text
+// filter first picks the tasks whose words match, in Go, and the page is read for those.
+func (w *writer) listRows(ctx context.Context, query TaskListQuery) ([]store.ListTasksRow, error) {
+	params := store.ListTasksParams{MaxRows: int64(query.Limit) + 1}
+	if query.State != nil {
+		params.State = sql.NullString{String: string(*query.State), Valid: true}
+	}
+	if query.Repo != nil {
+		params.Repo = sql.NullString{String: string(*query.Repo), Valid: true}
+	}
+	if query.Label != nil {
+		params.Label = sql.NullString{String: string(*query.Label), Valid: true}
+	}
+	if query.WorkType != nil {
+		params.WorkType = sql.NullString{String: string(*query.WorkType), Valid: true}
+	}
+	if query.IncludeArchived {
+		params.IncludeArchived = 1
+	}
+	if query.BeforeSeq != nil {
+		params.BeforeSeq = sql.NullInt64{Int64: int64(*query.BeforeSeq), Valid: true}
+	}
+	if len(query.Words) > 0 {
+		seqs, err := w.matchingSeqs(ctx, params, query.Words)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := json.Marshal(seqs)
+		if err != nil {
+			return nil, fmt.Errorf("engine: matched seqs: %w", err)
+		}
+		params.Seqs = sql.NullString{String: string(raw), Valid: true}
+	}
+	return w.q.ListTasks(ctx, params)
+}
+
+// matchingSeqs reads candidates newest first, in statements of textBatch, until params.MaxRows of them match.
+func (w *writer) matchingSeqs(ctx context.Context, params store.ListTasksParams, words []string) ([]int64, error) {
+	seqs := []int64{}
+	candidates := store.ListTaskTextsParams{
+		State: params.State, Repo: params.Repo, WorkType: params.WorkType, Label: params.Label,
+		IncludeArchived: params.IncludeArchived, BeforeSeq: params.BeforeSeq, MaxRows: textBatch,
+	}
+	for {
+		rows, err := w.q.ListTaskTexts(ctx, candidates)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			if containsWords(words, r.Title, r.Brief) {
+				seqs = append(seqs, r.Seq)
+				if int64(len(seqs)) == params.MaxRows {
+					return seqs, nil
+				}
+			}
+		}
+		if len(rows) < textBatch {
+			return seqs, nil
+		}
+		candidates.BeforeSeq = sql.NullInt64{Int64: rows[len(rows)-1].Seq, Valid: true}
+	}
+}
+
+// labelsFor reads the labels of the listed tasks in one statement: every task has an array, ascending.
+func (w *writer) labelsFor(ctx context.Context, tasks []taskRef) (map[string][]contract.TaskLabel, error) {
+	out := make(map[string][]contract.TaskLabel, len(tasks))
+	if len(tasks) == 0 {
+		return out, nil
+	}
+	ids := make([]string, len(tasks))
+	for i, t := range tasks {
+		ids[i] = t.id
+		out[t.id] = []contract.TaskLabel{}
+	}
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return nil, fmt.Errorf("engine: label task ids: %w", err)
+	}
+	rows, err := w.q.LabelsForTasks(ctx, string(raw))
+	if err != nil {
+		return nil, fmt.Errorf("engine: labels: %w", err)
+	}
+	for _, r := range rows {
+		out[r.TaskID] = append(out[r.TaskID], contract.TaskLabel(r.Label))
 	}
 	return out, nil
 }
@@ -176,6 +275,10 @@ func (w *writer) queuedTasks(ctx context.Context, now contract.Timestamp, waits 
 	if err != nil {
 		return nil, err
 	}
+	labels, err := w.labelsFor(ctx, refs)
+	if err != nil {
+		return nil, err
+	}
 	ordered := make([]queuedRow, 0, len(rows))
 	for _, r := range rows {
 		class, err := queue.EffectivePriority(contract.PriorityClass(r.PriorityClass), contract.Timestamp(r.EnqueuedAt),
@@ -186,12 +289,13 @@ func (w *writer) queuedTasks(ctx context.Context, now contract.Timestamp, waits 
 		summary := summaryRow{
 			id: r.ID, seq: r.Seq, title: r.Title, workType: r.WorkType, state: r.State, class: r.PriorityClass,
 			tier: r.Tier, repo: r.PrimaryRepo, stage: r.CurrentStage, outcome: r.OutcomeCode, created: r.CreatedAt,
-			updated: r.UpdatedAt, closedAt: r.ClosedAt, deliveryRef: r.DeliveryRef, gateID: r.OpenGateID,
+			updated: r.UpdatedAt, closedAt: r.ClosedAt, archivedAt: r.ArchivedAt, deliveryRef: r.DeliveryRef, gateID: r.OpenGateID,
 			gateKind: r.OpenGateKind, gateQuestion: r.OpenGateQuestion, gateOpenedAt: r.OpenGateOpenedAt,
 			gateDeadline: r.OpenGateDeadline, gateStage: r.OpenGateStage,
 		}.summary()
 		t := totals[r.ID]
 		summary.Pipeline, summary.PipelineUnavailable, summary.RunningS, summary.Usage = t.pipeline, t.unavailable, t.runningS, t.usage
+		summary.Labels = labels[r.ID]
 		ordered = append(ordered, queuedRow{class: class, enqueueSeq: r.EnqueueSeq, summary: summary})
 	}
 	slices.SortStableFunc(ordered, func(a, b queuedRow) int {

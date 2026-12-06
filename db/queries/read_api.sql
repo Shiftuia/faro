@@ -2,8 +2,10 @@
 -- sqlc (engine: sqlite).
 
 -- name: ListTasks :many
+-- One keyset page, newest first. Every filter is optional and they are ANDed; archived tasks stay out unless
+-- include_archived is 1. seqs, when given (a JSON array), narrows the page to the tasks a Go-side text match kept.
 SELECT t.id, t.seq, t.title, w.name AS work_type, t.work_type_sha256, t.state, t.priority_class, t.tier,
-       t.primary_repo, t.current_stage, t.outcome_code, t.created_at, t.updated_at, t.closed_at,
+       t.primary_repo, t.current_stage, t.outcome_code, t.created_at, t.updated_at, t.closed_at, t.archived_at,
        coalesce(json_extract(t.outcome_json, '$.delivery_ref'), '') AS delivery_ref,
        g.id AS open_gate_id, g.kind AS open_gate_kind, g.question AS open_gate_question,
        g.opened_at AS open_gate_opened_at, g.deadline AS open_gate_deadline, gr.stage AS open_gate_stage
@@ -11,9 +13,37 @@ FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
 LEFT JOIN gates g ON g.task_id = t.id AND g.state = 'open'
 LEFT JOIN stage_runs gr ON gr.id = g.stage_run_id
 WHERE (t.state = sqlc.narg(state) OR sqlc.narg(state) IS NULL)
+  AND (t.primary_repo = sqlc.narg(repo) OR sqlc.narg(repo) IS NULL)
+  AND (w.name = sqlc.narg(work_type) OR sqlc.narg(work_type) IS NULL)
+  AND (CAST(sqlc.narg(label) AS TEXT) IS NULL OR EXISTS (SELECT 1 FROM task_labels l WHERE l.task_id = t.id AND l.label = CAST(sqlc.narg(label) AS TEXT)))
+  AND (CAST(sqlc.arg(include_archived) AS INTEGER) = 1 OR t.archived_at IS NULL)
+  AND (t.seq < sqlc.narg(before_seq) OR sqlc.narg(before_seq) IS NULL)
+  AND (CAST(sqlc.narg(seqs) AS TEXT) IS NULL OR t.seq IN (SELECT value FROM json_each(CAST(sqlc.narg(seqs) AS TEXT))))
+ORDER BY t.seq DESC
+LIMIT sqlc.arg(max_rows);
+
+-- name: ListTaskTexts :many
+-- The words a text filter reads, for the same tasks ListTasks would page (its filters, not the text), in the same
+-- order: the Go match keeps the first page's worth and hands their seqs back to ListTasks.
+SELECT t.seq, t.title, CAST(json_extract(t.spec_json, '$.brief_md') AS TEXT) AS brief
+FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
+WHERE (t.state = sqlc.narg(state) OR sqlc.narg(state) IS NULL)
+  AND (t.primary_repo = sqlc.narg(repo) OR sqlc.narg(repo) IS NULL)
+  AND (w.name = sqlc.narg(work_type) OR sqlc.narg(work_type) IS NULL)
+  AND (CAST(sqlc.narg(label) AS TEXT) IS NULL OR EXISTS (SELECT 1 FROM task_labels l WHERE l.task_id = t.id AND l.label = CAST(sqlc.narg(label) AS TEXT)))
+  AND (CAST(sqlc.arg(include_archived) AS INTEGER) = 1 OR t.archived_at IS NULL)
   AND (t.seq < sqlc.narg(before_seq) OR sqlc.narg(before_seq) IS NULL)
 ORDER BY t.seq DESC
 LIMIT sqlc.arg(max_rows);
+
+-- name: LabelsForTasks :many
+-- Every label of the listed tasks' ids (a JSON array), ascending by byte order per task, in one statement.
+SELECT task_id, label FROM task_labels
+WHERE task_id IN (SELECT value FROM json_each(CAST(sqlc.arg(task_ids) AS TEXT)))
+ORDER BY task_id, label;
+
+-- name: TaskIDBySeq :one
+SELECT id FROM tasks WHERE seq = sqlc.arg(seq);
 
 -- name: GetTask :one
 SELECT t.*, w.name AS work_type_name, w.version AS work_type_version
@@ -61,7 +91,7 @@ ORDER BY s.created_seq, i.n;
 -- A queued task is never blocked, so it carries no outcome and no open gate; the columns are kept
 -- so its summary shares one builder with ListTasks.
 SELECT t.id, t.seq, t.title, w.name AS work_type, t.work_type_sha256, t.state, t.priority_class, t.tier,
-       t.primary_repo, t.current_stage, t.outcome_code, t.created_at, t.updated_at, t.closed_at,
+       t.primary_repo, t.current_stage, t.outcome_code, t.created_at, t.updated_at, t.closed_at, t.archived_at,
        coalesce(json_extract(t.outcome_json, '$.delivery_ref'), '') AS delivery_ref,
        t.enqueue_seq, t.enqueued_at, g.id AS open_gate_id, g.kind AS open_gate_kind, g.question AS open_gate_question,
        g.opened_at AS open_gate_opened_at, g.deadline AS open_gate_deadline, gr.stage AS open_gate_stage

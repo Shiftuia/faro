@@ -214,6 +214,82 @@
       "if": {
         "properties": {
           "kind": {
+            "const": "task.released"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payload/task_released"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "task.labelled"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payload/task_labelled"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "task.priority_set"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payload/task_priority_set"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "task.archived"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payload/task_archived"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
             "const": "gate.answered"
           }
         },
@@ -657,6 +733,10 @@
       "enum": [
         "task.submitted",
         "task.cancelled",
+        "task.released",
+        "task.labelled",
+        "task.priority_set",
+        "task.archived",
         "gate.answered",
         "switch.set",
         "task.claimed",
@@ -751,7 +831,7 @@
             "$ref": "common.v1.json#/$defs/sha256"
           }
         },
-        "description": "Creates a queued task. Its seq becomes tasks.seq and enqueue_seq; its ts becomes created_at (the note date)."
+        "description": "Creates a queued task, or a backlog one when spec.release is false. Its seq becomes tasks.seq and enqueue_seq; its ts becomes created_at (the note date)."
       },
       "task_cancelled": {
         "type": "object",
@@ -764,7 +844,67 @@
             "$ref": "common.v1.json#/$defs/reason_text"
           }
         },
-        "description": "queued → cancelled. running: a waiting run is stopped(cancel) at once whatever its kind; a starting or interruptible running run gets stopping(cancel) and stop_job; a non-interruptible running run gets pending_intent. The recorded cancel wins at the run's end: whatever that run reports, the task is cancelled. blocked: the gate closes cancelled."
+        "description": "queued or backlog → cancelled. running: a waiting run is stopped(cancel) at once whatever its kind; a starting or interruptible running run gets stopping(cancel) and stop_job; a non-interruptible running run gets pending_intent. The recorded cancel wins at the run's end: whatever that run reports, the task is cancelled. blocked: the gate closes cancelled."
+      },
+      "task_released": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "work_type"
+        ],
+        "properties": {
+          "work_type": {
+            "$ref": "common.v1.json#/$defs/work_type_ref",
+            "description": "The declaration the release pinned: the current one of the task's work type name, checked again like an intake."
+          }
+        },
+        "description": "backlog → queued; enqueue_seq becomes this event's seq. Only a backlog task is released; any other state is invalid_transition."
+      },
+      "task_labelled": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "add",
+          "remove"
+        ],
+        "properties": {
+          "add": {
+            "type": "array",
+            "items": {
+              "$ref": "common.v1.json#/$defs/task_label"
+            },
+            "uniqueItems": true,
+            "maxItems": 32
+          },
+          "remove": {
+            "type": "array",
+            "items": {
+              "$ref": "common.v1.json#/$defs/task_label"
+            },
+            "uniqueItems": true,
+            "maxItems": 32
+          }
+        },
+        "description": "Adds and removes labels of a task in any state; at least one label, none in both lists."
+      },
+      "task_priority_set": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "priority_class"
+        ],
+        "properties": {
+          "priority_class": {
+            "$ref": "common.v1.json#/$defs/priority_class"
+          }
+        },
+        "description": "A backlog task's class; any other state is invalid_transition."
+      },
+      "task_archived": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "description": "Sets archived_at on a done or cancelled task not yet archived; any other is invalid_transition. The actor is the caller, or the system for the 30-day rule if the writer records it."
       },
       "gate_answered": {
         "type": "object",
@@ -2119,6 +2259,10 @@
   "x-faro-origin": {
     "task.submitted": "input",
     "task.cancelled": "input",
+    "task.released": "input",
+    "task.labelled": "input",
+    "task.priority_set": "input",
+    "task.archived": "input",
     "gate.answered": "input",
     "switch.set": "input",
     "task.claimed": "input",

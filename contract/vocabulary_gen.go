@@ -43,8 +43,12 @@ var KnownEventKindValues = []EventKind{
 	EventKind("stage_run.started"),
 	EventKind("stage_run.unit_quiesced"),
 	EventKind("switch.set"),
+	EventKind("task.archived"),
 	EventKind("task.cancelled"),
 	EventKind("task.claimed"),
+	EventKind("task.labelled"),
+	EventKind("task.priority_set"),
+	EventKind("task.released"),
 	EventKind("task.state_changed"),
 	EventKind("task.submitted"),
 }

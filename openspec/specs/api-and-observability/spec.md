@@ -233,3 +233,39 @@ The Pipelines page's `<main id="live">` SHALL set `data-refresh="off"` and carry
 #### Scenario: Lines and refusals (step12: TestCLIWorkTypeListPrintsOneLinePerType, TestCLIWorkTypeListRefusals)
 - **WHEN** the types are listed; `work-type` alone, with an extra argument or an unknown subcommand runs; the answer is refused or undecodable
 - **THEN** one line per type; status 2 with nothing sent; status 1 with nothing on stdout and the failure on stderr
+
+### Requirement: Backlog writes
+`POST /v1/tasks/{id}/release`, `/labels`, `/priority` and `/archive` SHALL need `submit`, each applying its one input and answering `accepted`, a repeat of a key replayed; a task path SHALL take the task's id or its seq in decimal, an unknown task being `404 unknown_task`.
+
+#### Scenario: Writes (backlog: TestBacklogWritesNeedSubmit, TestTaskPathsTakeTheSeq)
+- **WHEN** a client that may only read posts each write; a write and a read name the task by seq; the seq is unknown
+- **THEN** `403 forbidden`, nothing recorded; the same document and task as by id; `404 unknown_task`
+
+### Requirement: Task list filters
+`GET /v1/tasks` SHALL take `state`, `repo`, `label`, `work_type`, `text` and `archived`, each at most once and ANDed, hide archived tasks unless `archived=true`, and report the read clock as `computed_at`; `text` SHALL match when every word of it (letters and digits, case-folded) is a word of the title or the brief, compared in Go.
+
+#### Scenario: Filters and paging (backlog: TestTaskListFilters, TestTaskListTextIsAWordMatch, TestFilteredListPagesLikeTheWholeList, TestTaskListRefusesBadFilters)
+- **WHEN** filters combine; a text names a part of a word or several words; a filtered list is paged; a filter is empty, repeated or malformed
+- **THEN** only matching tasks, newest first, `next_before_seq` set while more match; `422 schema_invalid`
+
+### Requirement: One-line navigation
+`faro task list` SHALL print one tab-separated line per task (seq, state, work type, repo, labels, age, title, hint) unless `--json` asks for the document, `--fields` choosing columns; `faro ready` SHALL list the whole backlog by class then seq and `faro attention` the gated tasks and those cancelled in the last `--hours`; a task argument SHALL take `#seq`.
+
+#### Scenario: Lines and views (backlog: TestCLITaskListPrintsOneLinePerTask, TestCLITaskListFiltersAreQueryParameters, TestCLITaskListFieldsAndJSON, TestCLIAcceptsSeqForAnID, TestCLIReadyListsTheBacklogInReleaseOrder, TestCLIAttentionShowsGatesAndRecentFailures)
+- **WHEN** the list, `ready` and `attention` run over filtered and paged tasks; a command takes `#seq`
+- **THEN** byte-exact lines, the filters as query parameters, the document with `--json`, the same task for a seq as for its id
+
+#### Scenario: Backlog writes and usage (backlog: TestCLIBacklogWrites, TestCLIUsageErrorsSendNothing)
+- **WHEN** `task release|archive` name several tasks and one refuses; a command line is malformed
+- **THEN** the others still go and the exit is 1 naming the code; exit 2, nothing sent
+
+#### Scenario: Token budget (backlog: TestCommonQuestionsFitTheTokenBudget)
+- **WHEN** 200 tasks exist and `attention`, `ready --repo` and `task list --text` run
+- **THEN** each prints at most 4,000 bytes
+
+### Requirement: Backlog section
+The screen and its live fragment SHALL show backlog tasks in a collapsed `details` section below Queue, one link each, and count them in the counter strip; the section SHALL write nothing.
+
+#### Scenario: Section (backlog: TestUIShowsTheBacklogCollapsedBelowQueue)
+- **WHEN** the screen is read with backlog, queued and running tasks
+- **THEN** `id="backlog"` below `id="queue"` without `open`, links for the backlog tasks only, `count-backlog` 3, no form or button

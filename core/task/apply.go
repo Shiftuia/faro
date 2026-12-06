@@ -45,6 +45,9 @@ func Apply(s State, in Input, env Env, ids IDSource) (Output, error) {
 			return Output{}, errors.New("task: payload type mismatch for task.cancelled")
 		}
 		return applyCancelled(next, in, p, env, ids)
+	case contract.EventKindTaskReleased, contract.EventKindTaskLabelled, contract.EventKindTaskPrioritySet,
+		contract.EventKindTaskArchived:
+		return applyBacklogInput(next, in, ids)
 	case contract.EventKindTaskClaimed:
 		p, ok := in.Payload.(contract.EventPayloadTaskClaimed)
 		if !ok {
@@ -92,7 +95,7 @@ func Apply(s State, in Input, env Env, ids IDSource) (Output, error) {
 }
 
 func validateApplyArgs(s State, in Input, env Env, ids IDSource) (time.Time, error) {
-	if env.Graph == nil {
+	if env.Graph == nil && needsGraph(in.Event.Kind) {
 		return time.Time{}, errors.New("task: nil graph")
 	}
 	if ids == nil {
@@ -128,6 +131,9 @@ func applySubmitted(s State, in Input, p contract.EventPayloadTaskSubmitted, ids
 		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "task already exists"), nil
 	}
 	taskID := *in.Event.TaskID
+	// A held task is recorded, not admitted: the scheduler reads only queued tasks, and task.released queues it later.
+	state, labels := InitialState(p.Spec), append([]contract.TaskLabel{}, p.Spec.Labels...)
+	slices.Sort(labels)
 	s.Task = &Task{
 		EnqueueSeq: in.Event.Seq,
 		Record: contract.TaskRecord{
@@ -138,7 +144,8 @@ func applySubmitted(s State, in Input, p contract.EventPayloadTaskSubmitted, ids
 			SubmitSHA256:           p.SubmitSHA256,
 			Source:                 in.Event.Actor,
 			RerunOfTaskID:          copyPtr(p.Spec.RerunOfTaskID),
-			State:                  contract.TaskStateQueued,
+			State:                  state,
+			Labels:                 labels,
 			EffectivePriorityClass: p.Spec.PriorityClass,
 			CreatedAt:              in.Event.Ts,
 			UpdatedAt:              in.Event.Ts,
@@ -146,7 +153,7 @@ func applySubmitted(s State, in Input, p contract.EventPayloadTaskSubmitted, ids
 	}
 	ev := makeDerived(in, ids, contract.EventKindTaskStateChanged, nil, contract.EventPayloadTaskStateChanged{
 		From:  nil,
-		To:    contract.TaskStateQueued,
+		To:    state,
 		Cause: contract.StateCauseSubmitted,
 	})
 	return Output{State: s, Derived: []Derived{ev}}, nil
@@ -195,7 +202,7 @@ func applyCancelled(s State, in Input, _ contract.EventPayloadTaskCancelled, env
 	switch s.Task.Record.State {
 	case contract.TaskStateDone, contract.TaskStateCancelled:
 		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "task is already terminal"), nil
-	case contract.TaskStateQueued:
+	case contract.TaskStateBacklog, contract.TaskStateQueued:
 		ev := cancelTask(&s, in, contract.StateCauseCancelled, nil, ids)
 		return Output{State: s, Derived: []Derived{ev}}, nil
 	case contract.TaskStateBlocked:

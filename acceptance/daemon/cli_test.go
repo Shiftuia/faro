@@ -49,7 +49,7 @@ func TestServeCLIRoundTrip(t *testing.T) {
 
 func checkCLIReads(t *testing.T, f *fixture, reply *contract.IntakeResponse, title string) {
 	t.Helper()
-	list := readDocument(t, "task_list", f.cliOK(t, nil, nil, "task", "list")).(*contract.TaskList)
+	list := readDocument(t, "task_list", f.cliOK(t, nil, nil, "task", "list", "--json")).(*contract.TaskList)
 	if len(list.Items) != 1 || list.Items[0].ID != reply.TaskID || list.Items[0].Title != title {
 		t.Fatalf("list did not return the submitted task %s", reply.TaskID)
 	}

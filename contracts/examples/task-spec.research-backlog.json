@@ -1,0 +1,30 @@
+{
+  "schema": "faro/task-spec.v1",
+  "valid": true,
+  "instance": {
+    "schema": "faro.task-spec.v1",
+    "idempotency_key": "reviewer:2026-11-27:backlog-gc",
+    "title": "What should GC trim once run dirs pass their retention?",
+    "brief_md": "Read hostres ADR-0001 §8 and the DDL; explain reclaim for faro operators.",
+    "work_type": "research",
+    "acceptance": [
+      {
+        "n": 1,
+        "text": "The note names every reclaim step with its table."
+      }
+    ],
+    "repos": [
+      {
+        "repo_id": "hostres",
+        "kind": "primary"
+      }
+    ],
+    "priority_class": "p2",
+    "tier": "S",
+    "release": false,
+    "labels": [
+      "project:faro",
+      "later"
+    ]
+  }
+}

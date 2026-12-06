@@ -42,7 +42,7 @@ type healthView struct {
 // countsView is the counter strip; an empty field means its read failed, so
 // the template shows no digit rather than a false zero.
 type countsView struct {
-	Running, Gated, Queued, Failed, Spend, AgentRuns, Slots string
+	Running, Gated, Queued, Backlog, Failed, Spend, AgentRuns, Slots string
 }
 
 // nowItem is one Now lane: a running or blocked task.
@@ -82,6 +82,18 @@ type queueView struct {
 	Rows  []queueRow
 }
 
+type backlogRow struct {
+	TaskID, Title, Class, Repo string
+	Age                        queueCell
+}
+
+type backlogView struct {
+	Error string
+	Rows  []backlogRow
+	// More is set when the read holds more backlog tasks than one page shows.
+	More bool
+}
+
 type recentRow struct {
 	TaskID, Title      string
 	Circles            []circleView
@@ -105,12 +117,13 @@ type recentView struct {
 // screenView is the whole screen, page and fragment alike: the data behind
 // the one live region.
 type screenView struct {
-	Health healthView
-	Counts countsView
-	Now    nowView
-	Queue  queueView
-	Recent recentView
-	Legend []circleView
+	Health  healthView
+	Counts  countsView
+	Now     nowView
+	Queue   queueView
+	Backlog backlogView
+	Recent  recentView
+	Legend  []circleView
 }
 
 // timeCell is one time as the task page shows it: a short local text, the
