@@ -404,6 +404,12 @@ func (q *Queries) DeclarationsForShas(ctx context.Context, shas string) ([]sqlcg
 	return q.gen.DeclarationsForShas(ctx, shas)
 }
 
+// WorkTypePinCounts returns, for every declaration some task pins, how many
+// tasks pin it and how many of those are open, in one statement.
+func (q *Queries) WorkTypePinCounts(ctx context.Context) ([]sqlcgen.WorkTypePinCountsRow, error) {
+	return q.gen.WorkTypePinCounts(ctx)
+}
+
 // AccountInvocationUsage returns every invocation of an account-routed run
 // that ended in the queue's 7-day usage window.
 func (q *Queries) AccountInvocationUsage(ctx context.Context, arg AccountInvocationUsageParams) ([]sqlcgen.AccountInvocationUsageRow, error) {

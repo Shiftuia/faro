@@ -1591,3 +1591,41 @@ func (q *Queries) TaskTotals(ctx context.Context, taskID string) ([]TaskTotalsRo
 	}
 	return items, nil
 }
+
+const workTypePinCounts = `-- name: WorkTypePinCounts :many
+SELECT work_type_sha256 AS sha256, count(*) AS total,
+       CAST(coalesce(sum(CASE WHEN state IN ('queued', 'running', 'blocked') THEN 1 ELSE 0 END), 0) AS INTEGER) AS open
+FROM tasks
+GROUP BY work_type_sha256
+`
+
+type WorkTypePinCountsRow struct {
+	Sha256 string
+	Total  int64
+	Open   int64
+}
+
+// Pinned tasks per declaration, in one statement however many there are: open
+// means queued, running or blocked.
+func (q *Queries) WorkTypePinCounts(ctx context.Context) ([]WorkTypePinCountsRow, error) {
+	rows, err := q.db.QueryContext(ctx, workTypePinCounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkTypePinCountsRow{}
+	for rows.Next() {
+		var i WorkTypePinCountsRow
+		if err := rows.Scan(&i.Sha256, &i.Total, &i.Open); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

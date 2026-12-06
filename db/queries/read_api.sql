@@ -97,6 +97,14 @@ SELECT sha256, declaration_json
 FROM work_types
 WHERE sha256 IN (SELECT value FROM json_each(CAST(sqlc.arg(shas) AS TEXT)));
 
+-- name: WorkTypePinCounts :many
+-- Pinned tasks per declaration, in one statement however many there are: open
+-- means queued, running or blocked.
+SELECT work_type_sha256 AS sha256, count(*) AS total,
+       CAST(coalesce(sum(CASE WHEN state IN ('queued', 'running', 'blocked') THEN 1 ELSE 0 END), 0) AS INTEGER) AS open
+FROM tasks
+GROUP BY work_type_sha256;
+
 -- name: QueueRuns :many
 -- Every active run, waiting ones included, so a task in retry backoff is visible.
 SELECT s.id, s.task_id, t.title, s.stage, s.kind, s.state, s.created_at, s.started_at, s.retry_after, s.running_s,

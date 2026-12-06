@@ -33,6 +33,16 @@ func resolveExecuteCandidates(cfg contract.Config, t Task) ([]contract.Candidate
 	return row.Candidates, contract.RouteSourceRoutingTable, nil
 }
 
+// FirstCandidate is the candidate routing would try first for t, the one resolveExecuteCandidates
+// lists first; it reports false when routing does not resolve t.
+func FirstCandidate(cfg contract.Config, t Task) (contract.Candidate, bool) {
+	candidates, _, err := resolveExecuteCandidates(cfg, t)
+	if err != nil || len(candidates) == 0 {
+		return contract.Candidate{}, false
+	}
+	return candidates[0], true
+}
+
 func matchRoutingRow(
 	table []contract.ConfigRoutingTableElem,
 	workType, stage contract.Key,

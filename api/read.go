@@ -55,7 +55,7 @@ type ReadDeps struct {
 	BrokerSample func(context.Context, contract.UUID) (BrokerSample, bool)
 }
 
-// NewReadHandler serves the nine read routes with default dependencies: the wall
+// NewReadHandler serves the ten read routes with default dependencies: the wall
 // clock, no live broker samples and no host facts, so /v1/health is refused.
 func NewReadHandler(db *sql.DB, cfg contract.Config) http.Handler {
 	return NewReadHandlerWith(db, cfg, ReadDeps{})
@@ -75,6 +75,7 @@ func NewReadHandlerWith(db *sql.DB, cfg contract.Config, deps ReadDeps) http.Han
 	mux.HandleFunc("GET /v1/queue", r.authorized(r.queue))
 	mux.HandleFunc("GET /v1/events", r.authorized(r.events))
 	mux.HandleFunc("GET /v1/insights/{name}", r.authorized(r.insight))
+	mux.HandleFunc("GET /v1/work-types", r.authorized(r.workTypes))
 	mux.HandleFunc("GET /v1/health", r.health)
 	return mux
 }
@@ -171,6 +172,19 @@ func (r reader) queue(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	doc, err := engine.Queue(req.Context(), r.db, r.cfg, r.timestamp(), r.sampler())
+	if err != nil {
+		fail(w, req, err)
+		return
+	}
+	answer(w, req, doc)
+}
+
+func (r reader) workTypes(w http.ResponseWriter, req *http.Request) {
+	if err := noParameters(req); err != nil {
+		fail(w, req, invalid(err))
+		return
+	}
+	doc, err := engine.WorkTypes(req.Context(), r.db, r.cfg)
 	if err != nil {
 		fail(w, req, err)
 		return

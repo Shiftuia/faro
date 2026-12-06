@@ -2,11 +2,11 @@
 
 ## Next
 
-Order agreed with the owner 2026-12-05; each item is one OpenSpec change unless it says otherwise.
+Order agreed with the owner 2026-12-05; each is one OpenSpec change unless it says otherwise.
 1. **Deploy decoupling:** done 2026-12-05 (v0.20.0; `docs/deploy.md`).
 2. **Task-end notifications:** done 2026-12-05 (v0.21.0).
 3. **Notifications on the host:** done 2026-12-05 (#168, #189, #226).
-4. **UI redesign** (owner 2026-12-05, plan: task #89): S1 pipeline reads landed (v0.22.0); S2 screen without per-task reads, S3 live fragment with one first-party `faro.js` (`script-src 'self'`, refresh 10 s and on focus, sortable tables, stale banner) and S5 Variant B pipeline lanes with a counter strip code landed, not yet host-verified; S4 task page (delivery, pipeline, gate answer lines, check log, verdicts, real run times; K-191, K-210, K-211 closed) landed, not yet host-verified; then HQ (three routes, iframe `allow-scripts`) and gate answers from the UI (option buttons, actor from Access, CSRF-safe write). Same refresh for hostres-ui.
+4. **UI redesign** (owner 2026-12-05, plan: task #89): S1 pipeline reads landed (v0.22.0); S2 screen without per-task reads, S3 live fragment with one first-party `faro.js` (`script-src 'self'`, refresh 10 s and on focus, sortable tables, stale banner), S5 Variant B pipeline lanes with a counter strip and S4 task page (K-191, K-210, K-211 closed) landed, not yet host-verified; Pipelines page (task 595: `/v1/work-types`, `/ui/work-types`, `faro work-type list`) landed, not yet host-verified; then HQ (three routes, iframe `allow-scripts`) and gate answers from the UI (option buttons, actor from Access, CSRF-safe write). Same refresh for hostres-ui.
 5. **`dev.repo`, minimal first** (owner 2026-12-05): bounded edges, review input, protected outputs, `dev.repo` v1 (tests, implement, check, review, local-branch); landed 2026-12-05 (v0.24.0); host step: roles, bridges, routing. Kill metric by 2026-12-19: three real tasks end `checked`, each with at most one gate and no manual git, else keep `dev.repo-lite`. Later: `integrate`, `remote-main`, per-repo `merge`, second Runner.
 6. **Backlog, dependencies and chains** (design with the owner first, together with item 5; owner 2026-12-05):
    - Backlog in faro: tasks recorded but not admitted until approved, so the owner's and agents' work lives in faro, not in chat or Kanban. Owner's main requirement: the orchestrating agent finds its way among running, blocked, backlog and archived tasks without loading its context — compact filtered queries (state, repo, label, parent, text), short summaries by default, full detail on demand.

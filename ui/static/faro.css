@@ -216,3 +216,11 @@ pre { margin: 0; max-height: 18rem; overflow: auto; font-size: 11px; background:
   table { font-size: 11px; }
   th, td { white-space: normal; }
 }
+
+/* Pipelines page: one column layout for every row, so similar pipelines line up. */
+#work-types-table td { vertical-align: top; }
+#work-types-table .lane { display: flex; flex-wrap: nowrap; }
+#work-types-table .loops { margin-top: 0.2rem; }
+#work-types-table .loop { font-size: 11px; color: var(--wait); margin-right: 0.6rem; }
+#work-types-table details p { margin: 0.2rem 0; white-space: normal; max-width: 24rem; }
+.stage-detail { font-size: 11px; color: var(--wait); padding: 0.1rem 0; }

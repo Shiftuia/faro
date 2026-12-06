@@ -585,18 +585,12 @@ func Health(
 // appliedWorkTypes lists every work type of the latest config.applied, by name, sorted by name: a
 // preview's status and gaps are read from its stored declaration like any other.
 func (w *writer) appliedWorkTypes(ctx context.Context) ([]contract.HealthWorkTypesElem, error) {
-	raw, err := w.q.LatestConfigApplied(ctx)
+	refs, err := w.appliedRefs(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("engine: applied config: %w", err)
+		return nil, err
 	}
-	var applied struct {
-		WorkTypes []contract.WorkTypeRef `json:"work_types"`
-	}
-	if err := json.Unmarshal([]byte(raw), &applied); err != nil {
-		return nil, fmt.Errorf("engine: applied config: %w", err)
-	}
-	out := make([]contract.HealthWorkTypesElem, 0, len(applied.WorkTypes))
-	for _, ref := range applied.WorkTypes {
+	out := make([]contract.HealthWorkTypesElem, 0, len(refs))
+	for _, ref := range refs {
 		decl, err := w.declaration(ctx, string(ref.SHA256))
 		if err != nil {
 			return nil, err
@@ -608,6 +602,21 @@ func (w *writer) appliedWorkTypes(ctx context.Context) ([]contract.HealthWorkTyp
 	}
 	slices.SortFunc(out, func(a, b contract.HealthWorkTypesElem) int { return strings.Compare(string(a.Name), string(b.Name)) })
 	return out, nil
+}
+
+// appliedRefs are the pins of the work types the latest config.applied names.
+func (w *writer) appliedRefs(ctx context.Context) ([]contract.WorkTypeRef, error) {
+	raw, err := w.q.LatestConfigApplied(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("engine: applied config: %w", err)
+	}
+	var applied struct {
+		WorkTypes []contract.WorkTypeRef `json:"work_types"`
+	}
+	if err := json.Unmarshal([]byte(raw), &applied); err != nil {
+		return nil, fmt.Errorf("engine: applied config: %w", err)
+	}
+	return applied.WorkTypes, nil
 }
 
 // effectiveSwitches is the pause and slot count the scheduler works with.

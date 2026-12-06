@@ -1,5 +1,5 @@
 // Package cli is the client of the /v1 API: one request per command, with the
-// server's document printed unchanged. Every command reads except task create,
+// server's document printed unchanged (work-type list prints one line per type). Every command reads except task create,
 // which posts the task spec from standard input. It speaks HTTP only and imports no server
 // package, so a client build never carries the engine or the store.
 package cli
@@ -55,6 +55,8 @@ type request struct {
 	post   bool
 	file   string
 	body   []byte
+	// lines prints the answer as one line per work type instead of the document.
+	lines bool
 }
 
 // errUsage marks a command line that is refused before anything is sent.
@@ -86,11 +88,42 @@ func Run(ctx context.Context, args []string, env Env) int {
 		_, _ = fmt.Fprintf(env.Stderr, "faro: %v\n", err)
 		return statusFailure
 	}
+	if req.lines {
+		if body, err = workTypeLines(body); err != nil {
+			_, _ = fmt.Fprintf(env.Stderr, "faro: %v\n", err)
+			return statusFailure
+		}
+	}
 	if _, err := env.Stdout.Write(body); err != nil {
 		_, _ = fmt.Fprintf(env.Stderr, "faro: write output: %v\n", err)
 		return statusFailure
 	}
 	return statusOK
+}
+
+// workTypeLines renders a decoded work_type_list answer as one line per type:
+// name, version, status, the stages in graph order joined by arrows, then each
+// bounded edge as a loop mark with its bound.
+func workTypeLines(body []byte) ([]byte, error) {
+	var list contract.WorkTypeList
+	if err := json.Unmarshal(body, &list); err != nil {
+		return nil, fmt.Errorf("the answer is not a faro document: %w", err)
+	}
+	var out strings.Builder
+	for _, it := range list.Items {
+		names := make([]string, len(it.Stages))
+		for i, s := range it.Stages {
+			names[i] = string(s.ID)
+		}
+		fmt.Fprintf(&out, "%s v%d %s: %s", it.Name, it.Version, it.Status, strings.Join(names, " → "))
+		for _, e := range it.Edges {
+			if e.MaxTraversals != nil && e.To.Stage != nil {
+				fmt.Fprintf(&out, " ↺ %s→%s ×%d", e.From, *e.To.Stage, *e.MaxTraversals)
+			}
+		}
+		out.WriteByte('\n')
+	}
+	return []byte(out.String()), nil
 }
 
 const (
@@ -126,6 +159,11 @@ func parse(args []string) (request, error) {
 		}
 		id, err := oneArgument(rest[1:], "stage-run show")
 		return request{path: "/v1/stage-runs/" + url.PathEscape(id), schema: "faro/stage-run.v1"}, err
+	case "work-type":
+		if len(rest) != 1 || rest[0] != "list" {
+			return request{}, usageErr("work-type takes the subcommand list")
+		}
+		return request{path: "/v1/work-types", schema: readSchema + "work_type_list", lines: true}, nil
 	case "queue":
 		if len(rest) != 0 {
 			return request{}, usageErr("queue takes no argument")

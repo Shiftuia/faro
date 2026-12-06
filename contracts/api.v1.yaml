@@ -7,7 +7,7 @@ info:
     read-only HQ tasks panel; writes serve the CLI (unix socket, local user → actor) and external clients (bearer
     token → actor, config `clients`). Every write but the maintenance trigger carries an idempotency key and returns
     the input event the engine appended. Ids are UUIDv7; cursors are writer seqs. Errors are api-write.v1 `error` with
-    the status in its `x-faro-http-status` table. Transcripts and raw CLI logs are never served. There are 13
+    the status in its `x-faro-http-status` table. Transcripts and raw CLI logs are never served. There are 14
     operations; later phases add their own (ADR-0002 §Later).
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 servers:
@@ -136,3 +136,10 @@ paths:
       security: []
       responses:
         '200': {description: Health (FR-80)., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/health'}}}}
+  /v1/work-types:
+    get:
+      operationId: listWorkTypes
+      description: The work-type declarations faro loaded at start, by name, with stages in graph order, edges, routed models and pinned task counts.
+      responses:
+        '200': {description: Loaded work types., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/work_type_list'}}}}
+        default: {$ref: '#/components/responses/Error'}

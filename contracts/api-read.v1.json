@@ -1469,6 +1469,126 @@
         }
       },
       "description": "One run_maintenance command: GET /v1/maintenance/{id}, and the answer of POST /v1/maintenance (201 when the request queued it, 200 when it is the open one of that kind an operator queued earlier)."
+    },
+    "work_type_list": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "items"],
+      "properties": {
+        "schema": {"const": "faro.api.v1.work_type_list"},
+        "items": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/work_type_entry"},
+          "description": "Every declaration the latest config.applied names, the ones faro loaded at start, sorted by name; a revision only older tasks still pin is not listed."
+        }
+      },
+      "description": "GET /v1/work-types: the loaded work-type declarations with their stages, edges and pinned task counts, read in as many store statements however many declarations and tasks there are."
+    },
+    "work_type_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "sha256", "status", "gaps", "summary", "notify_on_end", "entry", "stages", "edges", "tasks"],
+      "properties": {
+        "name": {"$ref": "common.v1.json#/$defs/work_type_name"},
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "sha256": {
+          "$ref": "common.v1.json#/$defs/sha256",
+          "description": "The declaration's pin, the sha256 a task pins it by."
+        },
+        "status": {
+          "enum": ["active", "preview"],
+          "description": "As the declaration says; a declaration that omits status is active."
+        },
+        "gaps": {
+          "type": "array",
+          "items": {"$ref": "common.v1.json#/$defs/key"},
+          "maxItems": 32,
+          "description": "A preview's named gaps in its declaration's order; empty for an active type."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "notify_on_end": {
+          "type": "boolean",
+          "description": "As the declaration says; a declaration that omits it does not notify."
+        },
+        "entry": {"$ref": "common.v1.json#/$defs/stage_id"},
+        "stages": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/work_type_entry_stage"},
+          "minItems": 1,
+          "description": "Every declared stage once, in graph order: breadth-first from entry, each stage's edges in declaration order, a stage no edge reaches last; the order of a task's pipeline."
+        },
+        "edges": {
+          "type": "array",
+          "items": {"$ref": "work-type.v2.json#/$defs/edge"},
+          "minItems": 1,
+          "description": "The declaration's edges unchanged, in its order: a bounded edge carries its max_traversals and exhausted, an unbounded one neither."
+        },
+        "tasks": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["open", "total"],
+          "properties": {
+            "open": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807,
+              "description": "Pinned tasks that are queued, running or blocked."
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807,
+              "description": "Every pinned task, ended ones included."
+            }
+          },
+          "description": "The tasks pinned to this declaration, by its sha256; a task pinning another revision of the same name is not counted."
+        }
+      },
+      "description": "One loaded work-type declaration."
+    },
+    "work_type_entry_stage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "role", "permissions", "model", "gate_kinds"],
+      "properties": {
+        "id": {"$ref": "common.v1.json#/$defs/stage_id"},
+        "kind": {"$ref": "common.v1.json#/$defs/stage_kind"},
+        "role": {
+          "anyOf": [
+            {"$ref": "common.v1.json#/$defs/role_id"},
+            {"type": "null"}
+          ],
+          "description": "An execute stage's declared role; null for a check or deliver stage."
+        },
+        "permissions": {
+          "type": "array",
+          "items": {"$ref": "common.v1.json#/$defs/permission"},
+          "uniqueItems": true,
+          "description": "An execute stage's declared permissions, in its order; empty for a check or deliver stage."
+        },
+        "model": {
+          "anyOf": [
+            {"$ref": "common.v1.json#/$defs/model_id"},
+            {"type": "null"}
+          ],
+          "description": "The first candidate's model routing would choose for a run of this execute stage at tier *, by the read's config: the role's default_model when its [roles] row has one, else the most specific routing table row whose tier is * matching the work type and stage. Null for a check or deliver stage, and when routing does not resolve: the role has no [roles] row, or no row or two equally specific rows match."
+        },
+        "gate_kinds": {
+          "type": "array",
+          "items": {"$ref": "common.v1.json#/$defs/gate_kind"},
+          "uniqueItems": true,
+          "description": "The gate kinds an edge leaving this stage can open, by its to.gate or its exhausted.gate, each once, sorted by name; empty when none."
+        }
+      },
+      "description": "One stage of a loaded declaration as a run of it would be routed."
     }
   }
 }

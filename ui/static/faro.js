@@ -191,6 +191,8 @@
   function showSignedOut() { if (signedOut) signedOut.hidden = false; }
 
   function refresh() {
+    // A page of declarations changes only at a restart, and a refresh would fold its open details.
+    if (live.getAttribute("data-refresh") === "off") return;
     var src = live.getAttribute("data-src");
     var url = new URL(src, location.href);
     fetch(url.href, { method: "GET", credentials: "same-origin", redirect: "manual" })

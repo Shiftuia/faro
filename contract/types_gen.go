@@ -4080,6 +4080,89 @@ type WorkType struct {
 	Version int `json:"version"`
 }
 
+// One loaded work-type declaration.
+type WorkTypeEntry struct {
+	// The declaration's edges unchanged, in its order: a bounded edge carries its
+	// max_traversals and exhausted, an unbounded one neither.
+	Edges []Edge `json:"edges"`
+
+	// Entry corresponds to the JSON schema field "entry".
+	Entry Key `json:"entry"`
+
+	// A preview's named gaps in its declaration's order; empty for an active type.
+	Gaps []Key `json:"gaps"`
+
+	// Name corresponds to the JSON schema field "name".
+	Name Key `json:"name"`
+
+	// As the declaration says; a declaration that omits it does not notify.
+	NotifyOnEnd bool `json:"notify_on_end"`
+
+	// The declaration's pin, the sha256 a task pins it by.
+	SHA256 SHA256 `json:"sha256"`
+
+	// Every declared stage once, in graph order: breadth-first from entry, each
+	// stage's edges in declaration order, a stage no edge reaches last; the order of
+	// a task's pipeline.
+	Stages []WorkTypeEntryStage `json:"stages"`
+
+	// As the declaration says; a declaration that omits status is active.
+	Status WorkTypeEntryStatus `json:"status"`
+
+	// Summary corresponds to the JSON schema field "summary".
+	Summary string `json:"summary"`
+
+	// The tasks pinned to this declaration, by its sha256; a task pinning another
+	// revision of the same name is not counted.
+	Tasks WorkTypeEntryTasks `json:"tasks"`
+
+	// Version corresponds to the JSON schema field "version".
+	Version int `json:"version"`
+}
+
+// One stage of a loaded declaration as a run of it would be routed.
+type WorkTypeEntryStage struct {
+	// The gate kinds an edge leaving this stage can open, by its to.gate or its
+	// exhausted.gate, each once, sorted by name; empty when none.
+	GateKinds []GateKind `json:"gate_kinds"`
+
+	// ID corresponds to the JSON schema field "id".
+	ID Key `json:"id"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind StageKind `json:"kind"`
+
+	// The first candidate's model routing would choose for a run of this execute
+	// stage at tier *, by the read's config: the role's default_model when its
+	// [roles] row has one, else the most specific routing table row whose tier is *
+	// matching the work type and stage. Null for a check or deliver stage, and when
+	// routing does not resolve: the role has no [roles] row, or no row or two
+	// equally specific rows match.
+	Model *Key `json:"model"`
+
+	// An execute stage's declared permissions, in its order; empty for a check or
+	// deliver stage.
+	Permissions []Permission `json:"permissions"`
+
+	// An execute stage's declared role; null for a check or deliver stage.
+	Role *Key `json:"role"`
+}
+
+type WorkTypeEntryStatus string
+
+const WorkTypeEntryStatusActive WorkTypeEntryStatus = "active"
+const WorkTypeEntryStatusPreview WorkTypeEntryStatus = "preview"
+
+// The tasks pinned to this declaration, by its sha256; a task pinning another
+// revision of the same name is not counted.
+type WorkTypeEntryTasks struct {
+	// Pinned tasks that are queued, running or blocked.
+	Open int `json:"open"`
+
+	// Every pinned task, ended ones included.
+	Total int `json:"total"`
+}
+
 type WorkTypeIntake struct {
 	// AcceptanceMin corresponds to the JSON schema field "acceptance_min".
 	AcceptanceMin int `json:"acceptance_min"`
@@ -4098,6 +4181,18 @@ type WorkTypeIntakeAliasesElem struct {
 
 	// Repos corresponds to the JSON schema field "repos".
 	Repos RepoCount `json:"repos"`
+}
+
+// GET /v1/work-types: the loaded work-type declarations with their stages, edges
+// and pinned task counts, read in as many store statements however many
+// declarations and tasks there are.
+type WorkTypeList struct {
+	// Every declaration the latest config.applied names, the ones faro loaded at
+	// start, sorted by name; a revision only older tasks still pin is not listed.
+	Items []WorkTypeEntry `json:"items"`
+
+	// Schema corresponds to the JSON schema field "schema".
+	Schema string `json:"schema"`
 }
 
 type WorkTypeRef struct {
