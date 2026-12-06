@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
@@ -346,7 +345,7 @@ func (r *Reading) message(message map[string]json.RawMessage) {
 
 // reportModel keeps the first model the stream names that a record can hold.
 func (r *Reading) reportModel(model string) {
-	if r.model == "" && Printable(model, 64) && !strings.Contains(model, " ") {
+	if r.model == "" && worker.Printable(model, 64) && !strings.Contains(model, " ") {
 		r.model = model
 	}
 }
@@ -500,13 +499,6 @@ func text(raw json.RawMessage) string {
 }
 
 func absent(raw json.RawMessage) bool { return len(raw) == 0 || string(raw) == "null" }
-
-// Printable reports a string of 1 to limit bytes without control characters.
-func Printable(s string, limit int) bool {
-	return s != "" && len(s) <= limit && utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool {
-		return r < ' ' || (r >= 0x7f && r <= 0x9f)
-	})
-}
 
 // lastSecond is the last instant a timestamp can name.
 var lastSecond = time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC).Unix()

@@ -144,7 +144,7 @@ func httpStatus(event map[string]json.RawMessage) *int {
 // errorCode is the most specific error type the terminal event names.
 func errorCode(event map[string]json.RawMessage) *string {
 	for _, member := range []string{"api_error_code", "api_error", "api_error_type"} {
-		if value := text(event[member]); Printable(value, 64) {
+		if value := text(event[member]); worker.Printable(value, 64) {
 			return &value
 		}
 	}

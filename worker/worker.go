@@ -236,6 +236,21 @@ type Turn interface {
 	Run(ctx context.Context, cmd *exec.Cmd) (InvocationResult, error)
 }
 
+// Mounter is implemented by a Turn whose CLI keeps its account's state in a home directory it
+// refreshes in place (ADR 0029, amended): Mounts are the absolute host directories a container
+// runtime mounts read-write at their own path, so the CLI sees the one account home the host
+// holds and nothing is copied.
+type Mounter interface {
+	Mounts() []string
+}
+
+// SessionOwner is implemented by a Runner whose CLI names its own sessions: the session a turn
+// confirms need not be the one the job assigned, so collection trusts the runner's own check of
+// the record it reads (Runner.Transcript) instead of the assigned handle.
+type SessionOwner interface {
+	NamesOwnSessions() bool
+}
+
 // AgentRuntime isolates every turn of an agent stage run inside its own
 // container (ADR 0026). When set it replaces Process for the run's turns,
 // never for a deliver job: Process still names the host process that entered

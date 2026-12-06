@@ -176,8 +176,11 @@ func (w *Worker) refreshTranscript(job contract.Job, exit *exitRecord) {
 	}
 	// exit.json is writable by the payload's side, so the pointer and the session
 	// it names are believed only when a valid invocation confirms the session the
-	// writer's job assigned.
+	// writer's job assigned; a runner whose CLI names its own sessions confirms
+	// one the job could not assign, so its own read of the record decides.
 	assigned := job.Spec.Agent.Session.SessionID
+	owner, own := runner.(SessionOwner)
+	own = own && owner.NamesOwnSessions()
 	var session string
 	for _, inv := range exit.Invocations {
 		if inv.N < 1 {
@@ -188,7 +191,7 @@ func (w *Worker) refreshTranscript(job contract.Job, exit *exitRecord) {
 			session = *inv.SessionID
 		}
 	}
-	if session == "" || session != assigned {
+	if session == "" || (session != assigned && !own) {
 		exit.Transcript = nil
 		return
 	}

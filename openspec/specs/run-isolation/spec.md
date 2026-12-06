@@ -35,14 +35,18 @@ A run's transient unit SHALL start from the grant's placement and environment wi
 - **THEN** it refuses before any container command
 
 ### Requirement: A private CLI directory per run
-Each run SHALL get `<run dir>/cli` (`0700`) as the CLI's config directory, each selected skill installed read-only from the pinned commit's `skills.yaml` into `cli/skills/<skill id>`; no account home SHALL be mounted and nothing installed into the checkout.
+Each run SHALL get `<run dir>/cli` (`0700`) as the CLI's config directory, each selected skill installed read-only from the pinned commit's `skills.yaml` into `cli/skills/<skill id>`; no account home SHALL be mounted unless the turn's runner names it as its CLI's account, in which case that one home SHALL be mounted read-write at its own path and never copied, and nothing SHALL be installed into the checkout.
 
 #### Scenario: Skills (step10b: TestPrepareCreatesCLIDirWithoutTouchingCheckout, TestKfix7InstallSkillsUsesSkillIDWithNestedTargets)
 - **WHEN** a checkout tracks a skills symlink; a skill's target nests; a symlink sits in the skills tree
 - **THEN** the checkout is untouched; the skill lands under its id; refused
 
+#### Scenario: An account home (codex: TestCodexAccountHomeIsMountedNeverCopied, TestCodexEachTurnUsesItsOwnAccountsHome)
+- **WHEN** a turn of a CLI whose account is a home runs in a container, its CLI refreshing its login; two turns use two accounts
+- **THEN** the container mounts that account's home read-write at its own path and names it in the turn's environment, the refresh lands in the account's own file, and no copy of the login exists under the run's paths; each turn sees its own account's home alone
+
 ### Requirement: Faro-owned roots and private records (NFR-14, NFR-21)
-Faro SHALL delete only inside its own roots, never paths read from tool output, and never mount or write a host CLI account home; transcripts and raw CLI logs SHALL be `0600` in `0700` directories and never served by the API, UI or notifications.
+Faro SHALL delete only inside its own roots, never paths read from tool output, and mount a host CLI account home only as the turn's runner names it and never write one itself; transcripts and raw CLI logs SHALL be `0600` in `0700` directories and never served by the API, UI or notifications.
 
 #### Scenario: Confined writes (step10b: TestKfix7ContainerTeardownAndSettlement, TestKfix7InstallSkillsConfinesWorkspace)
 - **WHEN** a container is torn down; a skill would land outside the run dir; a run is read over `/v1`

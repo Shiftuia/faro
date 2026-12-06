@@ -82,7 +82,7 @@ func TestWorkTypeVocabulary(t *testing.T) {
 	}
 	for _, dir := range []string{"core", "engine", "store", "api", "dispatch", "notify", "ui", "cli", "resultschema", "worker"} {
 		t.Run(dir, func(t *testing.T) {
-			findings, err := scanVocabulary(repoRoot, vocabularyScope{dir, ".go", terms})
+			findings, err := scanVocabulary(repoRoot, vocabularyScope{dir, ".go", terms, nil})
 			if err != nil {
 				t.Fatal(err)
 			}

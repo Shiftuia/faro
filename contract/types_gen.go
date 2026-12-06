@@ -344,6 +344,7 @@ type BrokerUsage struct {
 
 type CLI string
 
+const CLICodex CLI = "codex"
 const CLISubscription CLI = "subscription"
 
 // POST /v1/tasks/{id}/cancel.

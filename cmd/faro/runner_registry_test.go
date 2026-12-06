@@ -77,3 +77,42 @@ func TestServeAdmitsExactlyTheRegistrysRunners(t *testing.T) {
 		})
 	}
 }
+
+// Task 882 AC-1, AC-2: the payload registry holds the Codex runner under the codex cli, so
+// serve admits a codex account whose token_file is its CODEX_HOME's auth.json, checked through
+// that runner, and refuses one whose login file is not owner-only.
+func TestServeAdmitsCodexAccountsByTheirLogin(t *testing.T) {
+	built := buildRunners()
+	if built[contract.CLICodex] == nil {
+		t.Fatal("the payload registry has no runner for the codex cli")
+	}
+	if built[contract.CLICodex] == built[contract.CLISubscription] {
+		t.Fatal("the codex cli reaches the subscription runner")
+	}
+	login := func(mode os.FileMode) string {
+		home := filepath.Join(t.TempDir(), "codex-home")
+		if err := os.Mkdir(home, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		auth := filepath.Join(home, "auth.json")
+		body := `{"OPENAI_API_KEY":null,"tokens":{"id_token":"i","access_token":"serve-registry-access","refresh_token":"serve-registry-refresh","account_id":"a"},"last_refresh":"2026-12-06T00:00:00Z"}`
+		if err := os.WriteFile(auth, []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(auth, mode); err != nil {
+			t.Fatal(err)
+		}
+		return auth
+	}
+	config := func(tokenFile string) contract.Config {
+		return contract.Config{Routing: contract.ConfigRouting{Accounts: []contract.Account{
+			{ID: "codex-a", CLI: contract.CLICodex, TokenFile: contract.AbsPath(tokenFile), MaxConcurrent: 2, Enabled: true},
+		}}}
+	}
+	if err := checkRunners(config(login(0o600)), built); err != nil {
+		t.Fatalf("checkRunners refused a codex account with an owner-only login: %v", err)
+	}
+	if err := checkRunners(config(login(0o644)), built); err == nil {
+		t.Fatal("checkRunners admitted a codex account whose login is world-readable")
+	}
+}

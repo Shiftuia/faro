@@ -14,14 +14,15 @@ import (
 // checkout, its own per-run CLI config directory read-write, that
 // directory's `skills` subtree read-only, and, for an rw-main run, its job's
 // dev.launch mounts and variables (a configured git read credential's file
-// mounted read-only among them). No account home and no OAuth token file is
-// ever mounted (ADR 0029): the OAuth token value reaches the container only
-// through podman exec. The mount source and destination are
+// mounted read-only among them). No OAuth token file is ever mounted (ADR
+// 0029): the OAuth token value reaches the container only through podman
+// exec. A turn that keeps its account in a home directory names it in homes,
+// mounted read-write at its own path, the one exception (ADR 0029, amended). The mount source and destination are
 // the same host path: the runner's own paths, read from the job, stay valid
 // unchanged inside the container. The entrypoint is Faro's own tini
 // supervising an idle command, like checkCreateArgs: the image's own
 // ENTRYPOINT never decides whether the container starts.
-func createArgs(name string, job contract.Job) []string {
+func createArgs(name string, job contract.Job, homes ...string) []string {
 	workspace := string(job.Paths.Workspace)
 	cliDir := filepath.Join(string(job.Paths.RunDir), "cli")
 	skillsDir := filepath.Join(cliDir, "skills")
@@ -48,6 +49,9 @@ func createArgs(name string, job contract.Job) []string {
 		"--volume", cliDir+":"+cliDir,
 		"--volume", skillsDir+":"+skillsDir+":ro",
 	)
+	for _, home := range homes {
+		args = append(args, "--volume", home+":"+home+":rw")
+	}
 	if tmp == "/scratch" {
 		args = append(args, "--tmpfs", fmt.Sprintf("/scratch:size=%dm,mode=1777", *job.Dev.ScratchMiB))
 	}

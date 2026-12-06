@@ -40,7 +40,7 @@ When a run with `stop_cause = cancel` or `pending_intent = cancel` ends, its res
 - **THEN** the outcome is on the run, the task `cancelled`, no deliver, retry or gate
 
 ### Requirement: Contiguous attempts and route pins (INV-13)
-A stage's attempts SHALL be contiguous `1..N`, a ladder retry SHALL be created as attempt + 1 in the failure's transaction, and a `limit` or `transient` retry or any run with `resumed_from` SHALL be admitted only on its predecessor's route `(cli, model, effort, account_id)`, failing closed when that predecessor or route is missing.
+A stage's attempts SHALL be contiguous `1..N`, a ladder retry SHALL be created as attempt + 1 in the failure's transaction, and a `transient` retry or any run with `resumed_from` SHALL be admitted only on its predecessor's route `(cli, model, effort, account_id)`, failing closed when that predecessor or route is missing; a `limit` retry that left another route to try SHALL be pinned to none.
 
 #### Scenario: X-9 and X-11 attempts and pins (step3: TestAttemptSequenceGapFailsClosed, TestRule2RetryKeepsItsRoute)
 - **WHEN** a loaded aggregate has an attempt gap or duplicate; a pinned retry is admitted on another route; its predecessor row is missing or route-less
@@ -49,11 +49,15 @@ A stage's attempts SHALL be contiguous `1..N`, a ladder retry SHALL be created a
 - **AND** X-12 residual: a stale `resumed_from` to an older attempt of an intact sequence is followed
 
 ### Requirement: Retry ladder
-A failure SHALL follow its class: `limit` resumes on its route at `resets_at`; the n-th `transient` retry waits `retry.transient_backoff_s[n-1]`, beyond the list a gate; `stalled`, `lost`, `spawn_error`, `git_fetch_timeout` and `capacity_lost` resume the session `retry.resume_attempts` times, then run one fresh session (a deliver: one new attempt); exhausted, a `failure` gate; every other class SHALL gate at once.
+A failure SHALL follow its class: `limit` moves at once, fresh, to the next account or candidate not yet limited, else resumes on its route at `resets_at`; the n-th `transient` retry waits `retry.transient_backoff_s[n-1]`, beyond the list a gate; `stalled`, `lost`, `spawn_error`, `git_fetch_timeout` and `capacity_lost` resume the session `retry.resume_attempts` times, then run one fresh (a deliver: one new attempt); exhausted, a `failure` gate; every other class SHALL gate at once.
 
 #### Scenario: Ladder by class (step3: TestRetryLadder, TestRule1LimitWithoutResetIsAProtocolFailure)
-- **WHEN** each class fails repeatedly; a `limit` lacks `resets_at > ts`; a computed time leaves years 0001..9999
-- **THEN** `limit` and session resumes carry `resumed_from` = the failed run, `transient` and fresh-session retries none, then a gate; `protocol_error` with a null signature, gating at once; an error, never clamped
+- **WHEN** each class fails repeatedly; a `limit` with no route left lacks `resets_at > ts`; a computed time leaves years 0001..9999
+- **THEN** `limit` with no route left and session resumes carry `resumed_from` = the failed run, `transient` and fresh-session retries none, then a gate; `protocol_error` with a null signature, gating at once; an error, never clamped
+
+#### Scenario: A limit moves on (step12: TestCodexLimitFallsThroughAccountsThenCandidates, TestCodexAuthFailureGatesWithoutFailover)
+- **WHEN** the first account of a route is limited with no reset, the next with a reset hours away, the candidate after them has an account; a login expires
+- **THEN** each retry starts at once on the next route, fresh with a new session, a disabled account never used and no gate opened; the expired login opens the failure gate on its run, no other account is tried and none is disabled
 
 ### Requirement: Same-failure breaker (FR-39)
 The same `(stage, failure_class, signature)` twice in a row SHALL open a `failure` gate at once, except `limit` and `auth`; a streak SHALL count consecutive failed runs of one stage, and a run that opened a gate SHALL end it.

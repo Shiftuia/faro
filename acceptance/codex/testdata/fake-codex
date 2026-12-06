@@ -1,0 +1,76 @@
+#!/bin/sh
+# A scripted codex child process. Its plan holds fixture bytes and exit actions only; it
+# records how it was started, keeps a rollout per thread under $CODEX_HOME/sessions as the
+# real CLI does, and resumes only a thread whose rollout is there.
+set -eu
+root="${0%/*}"
+n=1
+while ! /bin/mkdir "$root/calls/$n" 2>/dev/null; do
+    n=$((n + 1))
+    [ "$n" -le 20 ] || exit 97
+done
+call="$root/calls/$n"
+plan="$root/plan/$n"
+printf '%s\000' "$@" >"$call/argv"
+printf '%s' "$PWD" >"$call/cwd"
+printf '%s' "${CODEX_HOME-}" >"$call/codex-home"
+printf '%s' "${TMPDIR-}" >"$call/tmpdir"
+for name in OPENAI_API_KEY CODEX_API_KEY FARO_CODEX_CANARY; do
+    if eval "[ \"\${$name+x}\" = x ]"; then printf '%s\n' "$name" >>"$call/env-present"; fi
+done
+: >>"$call/env-present"
+/bin/cat >"$call/stdin"
+thread=
+resume=
+schema=
+last=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        resume) resume=1; if [ "$#" -gt 1 ]; then case "$2" in -*) ;; *) thread="$2"; shift ;; esac; fi ;;
+        --output-schema) schema="$2"; shift ;;
+        --output-schema=*) schema="${1#--output-schema=}" ;;
+        --output-last-message|-o) last="$2"; shift ;;
+        --output-last-message=*) last="${1#--output-last-message=}" ;;
+    esac
+    shift
+done
+if [ -n "$schema" ]; then /bin/cat "$schema" >"$call/schema"; fi
+rollout() {
+    for f in "$CODEX_HOME"/sessions/*/*/*/rollout-*-"$1".jsonl; do
+        [ -f "$f" ] && { printf '%s' "$f"; return 0; }
+    done
+    return 1
+}
+if [ -n "$resume" ]; then
+    [ -n "$thread" ] && [ -n "${CODEX_HOME-}" ] || exit 95
+    rollout "$thread" >/dev/null || exit 95
+else
+    thread="$(/bin/cat "$plan.thread")"
+fi
+printf '%s' "$thread" >"$call/thread"
+if [ -f "$plan.transcript" ]; then
+    [ -n "${CODEX_HOME-}" ] || exit 96
+    umask 077
+    if ! file="$(rollout "$thread")"; then
+        /bin/mkdir -p "$CODEX_HOME/sessions/2026/12/06"
+        file="$CODEX_HOME/sessions/2026/12/06/rollout-2026-12-06T18-00-00-$thread.jsonl"
+        printf '{"timestamp":"2026-12-06T18:00:00.000Z","type":"session_meta","payload":{"id":"%s","timestamp":"2026-12-06T18:00:00.000Z","cwd":"%s","originator":"codex_exec"}}\n' "$thread" "$PWD" >"$file"
+    fi
+    /bin/cat "$plan.transcript" >>"$file"
+fi
+if [ -f "$plan.refresh" ]; then
+    # Codex refreshing its own login: it rewrites auth.json in the home it was given.
+    /bin/cat "$plan.refresh" >"$CODEX_HOME/auth.json"
+fi
+while IFS= read -r line; do
+    case "$line" in
+        *__FARO_THREAD__*) printf '%s%s%s\n' "${line%%__FARO_THREAD__*}" "$thread" "${line#*__FARO_THREAD__}" ;;
+        *) printf '%s\n' "$line" ;;
+    esac
+done <"$plan.stdout"
+if [ -n "$last" ] && [ -f "$plan.last-message" ]; then /bin/cat "$plan.last-message" >"$last"; fi
+/bin/cat "$plan.stderr" >&2
+case "$(/bin/cat "$plan.action")" in
+    stall) exec /bin/sleep 30 ;;
+esac
+exit "$(/bin/cat "$plan.exit")"

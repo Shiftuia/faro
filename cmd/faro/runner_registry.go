@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/Shiftuia/faro/adapters/claudecli"
+	"github.com/Shiftuia/faro/adapters/codexcli"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
 )
@@ -11,7 +12,10 @@ import (
 // buildRunners is the payload's one registry of Runner adapters by route cli
 // (ADR 0030), for both faro serve and faro worker exec.
 func buildRunners() map[contract.CLI]worker.Runner {
-	return map[contract.CLI]worker.Runner{contract.CLISubscription: claudecli.New()}
+	return map[contract.CLI]worker.Runner{
+		contract.CLISubscription: claudecli.New(),
+		contract.CLICodex:        codexcli.New(),
+	}
 }
 
 // checkRunners refuses at startup an account whose cli names no runner in

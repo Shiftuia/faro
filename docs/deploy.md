@@ -21,3 +21,15 @@ own images.
    refusal on stderr.
 4. **Restart.** `faro_state_dir` (0700) is the only directory Ansible creates; faro creates `data`,
    `run`, `workspace` and `tmp` under it at startup, and `backups` the first time it writes one.
+
+## Codex accounts
+
+Automation adds these once the agent image carries `CODEX_VERSION` (rebuilt as step 1). Run
+`codex login` as the faro user with `CODEX_HOME=<home>`, one 0700 home per account: Codex
+refreshes `<home>/auth.json` (0600) itself, so faro mounts the home read-write and never copies it.
+Render one `[[routing.accounts]]` row per account: `cli = "codex"`, `token_file =
+"<home>/auth.json"`; `config validate` checks each file. Route `dev.repo`'s `review` in
+`routing.table` to codex first and Claude Opus second, with no `default_model` on the reviewer
+role (it bypasses the table). A limit moves to the next account, then candidate, at once; an
+expired login opens the failure gate and disables nothing. Verify: `CODEX_HOME=<home>
+FARO_CODEX_REALPROC_MODEL=<model> go test -tags realproc ./acceptance/codex`.

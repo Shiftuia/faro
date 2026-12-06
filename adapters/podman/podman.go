@@ -83,7 +83,11 @@ func (r *Runtime) Run(ctx context.Context, invocation worker.Invocation) (worker
 	if err != nil {
 		return worker.InvocationResult{}, fmt.Errorf("adapters/podman: %w: %w", worker.ErrRefused, err)
 	}
-	c, err := r.ensure(ctx, invocation.Job)
+	homes, err := accountHomes(turn)
+	if err != nil {
+		return worker.InvocationResult{}, err
+	}
+	c, err := r.ensure(ctx, invocation.Job, homes)
 	if err != nil {
 		return worker.InvocationResult{}, err
 	}
@@ -139,7 +143,7 @@ func podmanAbsent(err error) bool {
 	return errors.As(err, &exitErr) && exitErr.ExitCode() == 1
 }
 
-func (r *Runtime) ensure(ctx context.Context, job contract.Job) (*container, error) {
+func (r *Runtime) ensure(ctx context.Context, job contract.Job, homes []string) (*container, error) {
 	r.mu.Lock()
 	ended := r.ended[job.StageRunID]
 	c, ok := r.containers[job.StageRunID]
@@ -150,7 +154,7 @@ func (r *Runtime) ensure(ctx context.Context, job contract.Job) (*container, err
 	if ok {
 		return c, nil
 	}
-	c, err := r.launch(ctx, job)
+	c, err := r.launch(ctx, job, homes)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +167,7 @@ func (r *Runtime) ensure(ctx context.Context, job contract.Job) (*container, err
 // launch verifies every launch prerequisite, force-removes a stale container
 // of the run's name, creates and starts the fresh one attached, and verifies
 // its placement before any agent command may reach it.
-func (r *Runtime) launch(ctx context.Context, job contract.Job) (*container, error) {
+func (r *Runtime) launch(ctx context.Context, job contract.Job, homes []string) (*container, error) {
 	if err := r.verifyHost(ctx); err != nil {
 		return nil, err
 	}
@@ -177,7 +181,7 @@ func (r *Runtime) launch(ctx context.Context, job contract.Job) (*container, err
 	if _, err := r.podman(ctx, "rm", "-f", "--ignore", name); err != nil {
 		return nil, fmt.Errorf("adapters/podman: remove stale container: %w", err)
 	}
-	if _, err := r.podman(ctx, createArgs(name, job)...); err != nil {
+	if _, err := r.podman(ctx, createArgs(name, job, homes...)...); err != nil {
 		return nil, fmt.Errorf("adapters/podman: create container: %w", err)
 	}
 	pid, err := r.startAttached(ctx, name)

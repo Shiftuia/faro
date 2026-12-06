@@ -134,3 +134,29 @@ An `ro-main` run whose job carries a checkout SHALL name in its prompt the check
 #### Scenario: Review prompt (step10: TestReviewRunReadsTheJobCheckoutReadOnly)
 - **WHEN** an `ro-main` run is prepared with a checkout and a diff base, the change deleting one file and editing another
 - **THEN** its prompt names the commit, that run and the diff base, and holds the patch: the deleted file's removed lines and the edited file's added ones
+
+### Requirement: A home account is checked, never handed over
+A Runner whose CLI keeps its account in a home directory SHALL take that home's `auth.json` as the account's `token_file`, check it before each turn (owner-only, a regular file, never a link, a login) and never read it into a secret, naming the home in the turn's environment instead.
+
+#### Scenario: A login (codex: TestCodexAccountLoginIsCheckedNeverHandedOver)
+- **WHEN** a login file is group-readable, a link, not a login or not named `auth.json`
+- **THEN** each is refused and no error names a token
+
+### Requirement: A turn of a second CLI
+A turn of the Codex CLI SHALL be one non-interactive invocation with the stage's wire schema as its output schema, the route's model and effort and no sandbox or approval of the CLI's own; its final agent message SHALL be the candidate, its tokens the invocation's usage and its cost null.
+
+#### Scenario: A codex turn (codex: TestCodexCLIPassesTheRunnerSuite, TestCodexTurnCommandPinsRouteAndPermission, TestCodexResumeNamesTheConfirmedThread, TestCodexFinalMessageIsTheCandidate, TestCodexUsageIsRecordedAndCostIsUnknown)
+- **WHEN** a route names the Codex CLI for a stage of each permission, a later attempt resumes, and the final message is a result, then a plain sentence
+- **THEN** the turn is the same command apart from the model and effort, resumes the thread the first confirmed, yields the result, then neither a result nor a failure; usage has cached input apart and a null cost
+
+### Requirement: A CLI that names its own session
+A CLI naming its own session SHALL have its confirmed one resumed, and collection SHALL trust a transcript of it by the runner's own read of that session's record, never by the session the job assigned.
+
+#### Scenario: A thread (codex: TestCodexTranscriptIsTheThreadsRollout, TestCodexRouteRunsAStageThroughTheWorker)
+- **WHEN** a stage runs through the worker; the rollout is swapped for a link
+- **THEN** the invocation records the CLI's thread and the transcript is that thread's rollout under the home; the swapped one is not trusted
+
+#### Scenario: Typed failures of the message (codex: TestCodexRecordedFailuresAreTyped)
+- **WHEN** recorded streams end in a usage limit, a 429, an exhausted quota, a 401 and an expired refresh
+- **THEN** the first three are `limit` (429), the others `auth`, each with its terminal event and no reset or window the protocol never stated
+- **AND** the protocol has no error code, so the one terminal failure's message is the only text ever read (ADR 0033)

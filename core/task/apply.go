@@ -541,7 +541,8 @@ func requiredRetryRoute(s State, rIdx int) (pinned bool, route *contract.Route, 
 	if hasGateForRun(s.Gates, prev.ID) {
 		return false, nil, nil
 	}
-	if *prev.FailureClass == contract.FailureClassLimit || *prev.FailureClass == contract.FailureClassTransient {
+	// A limit that left another route to try is no pin: its retry starts fresh on the next route.
+	if *prev.FailureClass == contract.FailureClassTransient {
 		if prev.Route == nil {
 			return true, nil, errors.New("task: route-pinned retry predecessor has nil route")
 		}

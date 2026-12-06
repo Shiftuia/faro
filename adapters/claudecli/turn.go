@@ -133,7 +133,7 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 		t.limits.Wall = seconds(timeouts.WallS)
 	}
 	t.transcriptPath = TranscriptPath(t.home, t.workspace, t.session)
-	t.transcriptBefore = FileSize(t.transcriptPath)
+	t.transcriptBefore = worker.FileSize(t.transcriptPath)
 	return t, nil
 }
 
@@ -185,7 +185,7 @@ func (t *turn) Run(ctx context.Context, cmd *exec.Cmd) (worker.InvocationResult,
 	if read.Confirmed() {
 		session := t.session
 		out.SessionID = &session
-		out.Transcript = TranscriptRef(t.home, t.transcriptPath, t.transcriptBefore)
+		out.Transcript = worker.TranscriptRef(t.home, t.transcriptPath, t.transcriptBefore)
 	}
 	var total string
 	out.Usage, total = read.Accounting()

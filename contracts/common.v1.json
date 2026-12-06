@@ -199,7 +199,8 @@
       "maxLength": 64,
       "x-faro-ref": "ref_clis",
       "x-faro-known": [
-        "subscription"
+        "subscription",
+        "codex"
       ],
       "description": "Open: the Runner registry's key for a CLI runner, registered from the configured accounts; the runner maps it to a binary. The key rule applies."
     },

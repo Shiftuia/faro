@@ -71,6 +71,8 @@ components:
     in: adapters/webhook
   adapterClaudecli:
     in: adapters/claudecli
+  adapterCodexcli:
+    in: adapters/codexcli
   adapterHostres:
     in: adapters/hostres
   adapterPodman:
@@ -210,6 +212,13 @@ deps:
       - contractDecode
       - contracts
       - worker
+  # adapterCodexcli is the Runner adapter of the Codex CLI (ADR 0030): the only
+  # package that names it besides the composition root.
+  adapterCodexcli:
+    mayDependOn:
+      - contract
+      - contractDecode
+      - worker
   adapterPodman:
     mayDependOn:
       - contract
@@ -304,6 +313,7 @@ deps:
   cmdFaro:
     mayDependOn:
       - adapterClaudecli
+      - adapterCodexcli
       - adapterDiscord
       - adapterGitleaks
       - adapterHostres

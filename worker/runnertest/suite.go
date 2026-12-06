@@ -59,6 +59,35 @@ type CLI interface {
 	TokenFile(t *testing.T) string
 }
 
+// Unreported is implemented by a CLI whose own protocol never says some of what the suite
+// otherwise asks of every runner. The suite then asks nothing of the runner there, and keeps
+// every other check: a CLI that implements nothing of it is held to the whole suite.
+type Unreported interface {
+	Unreported() Gaps
+}
+
+// Gaps name what a CLI's protocol or account cannot carry.
+type Gaps struct {
+	// Windows: the CLI names no usage window and warns of none, so Warn is scripted as a plain
+	// success and no limit window is asked for.
+	Windows bool
+	// Reset: a limit names no machine-readable reset time, so its failure may carry none.
+	Reset bool
+	// OwnSession: the CLI names a fresh session itself and takes none from its caller, so a fresh
+	// turn confirms a session of its own and a resume resumes the one it confirmed.
+	OwnSession bool
+	// HomeCredential: the account's credential is a home directory the CLI reads and refreshes
+	// in place, never a value handed to the process, so a valid token file yields no secret.
+	HomeCredential bool
+}
+
+func gaps(cli CLI) Gaps {
+	if u, ok := cli.(Unreported); ok {
+		return u.Unreported()
+	}
+	return Gaps{}
+}
+
 const (
 	stageRunID   = contract.UUID("0193a1b2-c3d4-7e5f-8a9b-00000000c001")
 	taskID       = contract.UUID("0193a1b2-c3d4-7e5f-8a9b-00000000c002")
@@ -96,13 +125,13 @@ func (s suite) fresh(t *testing.T) {
 	succeeded(t, got)
 	check(t, got.TerminalEvent && got.Watchdog == "" && got.SessionFallback == nil,
 		"terminal %v, watchdog %q, fallback %v", got.TerminalEvent, got.Watchdog, got.SessionFallback)
-	check(t, got.SessionID != nil && *got.SessionID == firstSession, "session %v, want the job's %s", got.SessionID, firstSession)
+	session := confirmed(t, cli, got)
 	check(t, !got.Usage.Partial && got.Usage.InputTokens+got.Usage.OutputTokens > 0, "usage %+v, want whole and nonzero", got.Usage)
 	check(t, stdout.Len() > 0 && len(got.Stdout) == 0, "stdout reached the destination %d bytes, kept %d", stdout.Len(), len(got.Stdout))
 	if got.Transcript == nil {
 		t.Fatal("a confirmed session left no transcript pointer")
 	}
-	again := r.Transcript(job, *got.Transcript, firstSession)
+	again := r.Transcript(job, *got.Transcript, session)
 	check(t, again != nil && again.Path == got.Transcript.Path, "re-read of the confirmed transcript = %+v", again)
 	check(t, r.Transcript(job, *got.Transcript, otherSession) == nil, "another session's read was trusted")
 	check(t, r.Transcript(job, *got.Transcript, "") == nil, "a read with no confirmed session was trusted")
@@ -112,14 +141,16 @@ func (s suite) resume(t *testing.T) {
 	r, cli := s.newPair(t)
 	job := agentJob(t, cli)
 	cli.Script(t, Succeed, Succeed)
-	succeeded(t, s.turn(t, invocation(job, r, nil)))
+	first := s.turn(t, invocation(job, r, nil))
+	succeeded(t, first)
+	session := confirmed(t, cli, first)
 	// A later attempt checks for the kept transcript before it resumes.
 	job.Attempt = 2
-	job.Spec.Agent.Session = contract.AgentSpecSession{Mode: contract.AgentSpecSessionModeResume, SessionID: firstSession}
+	job.Spec.Agent.Session = contract.AgentSpecSession{Mode: contract.AgentSpecSessionModeResume, SessionID: session}
 	got := s.turn(t, invocation(job, r, nil))
 	check(t, cli.Calls(t) == 2, "%d processes, want 2", cli.Calls(t))
 	succeeded(t, got)
-	check(t, got.SessionID != nil && *got.SessionID == firstSession, "resumed session %v, want %s", got.SessionID, firstSession)
+	check(t, got.SessionID != nil && *got.SessionID == session, "resumed session %v, want %s", got.SessionID, session)
 	check(t, got.SessionFallback == nil, "a kept session fell back (%v)", got.SessionFallback)
 }
 
@@ -154,8 +185,10 @@ func (s suite) typedFailures(t *testing.T) {
 			check(t, got.TerminalEvent, "a typed failure without its terminal event")
 			check(t, got.Failure.HTTPStatus != nil && *got.Failure.HTTPStatus == row.status,
 				"HTTP status %v, want %d", got.Failure.HTTPStatus, row.status)
-			if row.class == contract.FailureClassLimit {
+			if row.class == contract.FailureClassLimit && !gaps(cli).Reset {
 				check(t, got.Failure.ResetsAt != nil, "a limit without its reset")
+			}
+			if row.class == contract.FailureClassLimit && !gaps(cli).Windows {
 				check(t, hasWindow(got.LimitWindows, "five_hour", contract.LimitWindowStatusRejected),
 					"limit windows %+v, want five_hour rejected", got.LimitWindows)
 			}
@@ -165,6 +198,14 @@ func (s suite) typedFailures(t *testing.T) {
 
 func (s suite) warning(t *testing.T) {
 	r, cli := s.newPair(t)
+	if gaps(cli).Windows {
+		cli.Script(t, Succeed)
+		got := s.turn(t, invocation(agentJob(t, cli), r, nil))
+		succeeded(t, got)
+		check(t, len(got.Warnings) == 0 && len(got.LimitWindows) == 0,
+			"a CLI that names no window yielded warnings %+v and windows %+v", got.Warnings, got.LimitWindows)
+		return
+	}
 	cli.Script(t, Warn)
 	got := s.turn(t, invocation(agentJob(t, cli), r, nil))
 	succeeded(t, got)
@@ -218,8 +259,8 @@ func (s suite) credentials(t *testing.T) {
 	r, cli := s.newPair(t)
 	job := agentJob(t, cli)
 	secrets, err := r.Secrets(string(job.Spec.Agent.TokenFile))
-	if err != nil || len(secrets) == 0 {
-		t.Fatalf("Secrets of a valid token file = %d secrets, %v", len(secrets), err)
+	if err != nil || (len(secrets) == 0) != gaps(cli).HomeCredential {
+		t.Fatalf("Secrets of a valid token file = %d secrets, %v (home credential %v)", len(secrets), err, gaps(cli).HomeCredential)
 	}
 	turn, err := r.Turn(invocation(job, r, nil))
 	if err != nil {
@@ -300,6 +341,18 @@ func invocation(job contract.Job, r worker.Runner, stdout *bytes.Buffer) worker.
 		in.Stdout = stdout
 	}
 	return in
+}
+
+// confirmed is the session a fresh turn confirmed: the job's own, unless the CLI names its own.
+func confirmed(t *testing.T, cli CLI, got worker.InvocationResult) string {
+	t.Helper()
+	if got.SessionID == nil || *got.SessionID == "" {
+		t.Fatalf("a fresh turn confirmed no session")
+	}
+	if !gaps(cli).OwnSession {
+		check(t, *got.SessionID == firstSession, "session %s, want the job's %s", *got.SessionID, firstSession)
+	}
+	return *got.SessionID
 }
 
 func succeeded(t *testing.T, got worker.InvocationResult) {

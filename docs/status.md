@@ -21,6 +21,7 @@ Order agreed with the owner 2026-12-05; each is one OpenSpec change unless it sa
 11. **Acceptance READMEs** still point at retired refs (doccheck warns); the acceptance author drops them.
 12. **Private modules in dev containers** (owner 2026-12-05): read-only git credential, `GOPRIVATE`, one module cache per toolchain bounded by GC; closes K-200. Rounds 2 and 3 landed 2026-12-06 (K-194, K-212..K-215 closed): the cache trim runs in one exclusive window the scheduler's admission shares. Host step still open: token file, `[dev]`, `[images.go]` keys. Checkpoint 2026-12-12; kill 2026-12-19.
 13. **Dev containers honour their lease size** (task #789, 2026-12-06): `HOSTRES_CPU`, the thread variables and each toolchain row's `thread_env` (Go: `GOMAXPROCS`, `GOFLAGS -p`) reach agent and check containers. Host step: the deployer adds `thread_env` to `[images.go]`; unverified on the host. Gap: a repo `[dev.check] env` setting `GOFLAGS` drops `-p`.
+14. **Codex runner** (owner 2026-12-06, task #882): `adapters/codexcli`, an account per `CODEX_HOME`, limit failover to the next account then candidate, `CODEX_VERSION` 0.172.0 in the agent image; landed. Host step: `docs/deploy.md`.
 
 Done 2026-12-03..05, v0.19.0: work types C1–C6, `dev.repo-lite` E1–E6; first real task delivered (doccheck K-1, `64b088f`); read-only `/ui/` on the host via HQ; research delivered for hostres, video-studio and faro.
 
@@ -31,13 +32,14 @@ Done 2026-12-03..05, v0.19.0: work types C1–C6, `dev.repo-lite` E1–E6; first
 - **A-7** (high): `delivery.v1` is git/vault-shaped with rejections validated in core; the vault adapter decodes only research; startup does not check that a target accepts the source contract → port-level delivery result, startup compatibility check.
 - **A-9** (medium): the retry ladder (failure class → action) is a switch in core; config holds only numbers → ladder as config data.
 - **A-10** (medium, code lands): the notifier was wired to Discord in `notify`/engine → a Notifier port now owns it; close with item 2's run.
-- **A-11** closed C5 (2026-12-03): a vocabulary test scans `worker` for shipped names, aliases, delivery targets and leased repo ids (`acceptance/boundary/worktype_vocabulary_test.go`, `worker/delivertest`/`worker/runnertest` exempt); fixed two hits in `worker/prepare/checkout.go` and `resultschema` comments.
 - Keep: single-writer pure core, the 3-method broker port behind a Journal, the opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL enum marker test, fail-closed lookups.
 
 ## Known defects
 - **K-209** (low): Recent and the failed count see only the 20 latest-submitted done and cancelled tasks until a closed-order read exists; Now can show one task twice within a single refresh, and a tab's refocus refresh can race its 10 s timer refresh.
 - **K-206** (low): `/v1/queue` loads each task owning an active run in full, one query set per such task.
 - **K-216** (low): insights still take a stage's running p50/p90 from stored `running_s`, so a check reads 0 s there; use `runSeconds`
+- **K-218** (low): Codex gives no reset time in `exec --json`, so a limit on the last route gates as `protocol_error` instead of waiting.
+- **K-219** (low): Codex failures are typed from the terminal message (`adapters/codexcli/classify.go`); a rewording leaves a limit `protocol_error`. `testdata/codex` and `CODEX_VERSION` are not recordings.
 - **K-217** (low): a running task whose pin no longer decodes in full still fails the queue and task reads.
 - **K-208** (low): `/v1/queue` decodes each queued pin's declaration twice, once for the scheduler snapshot and once for the summary builder.
 - **K-202, K-203** (low, task-end notifications): a task whose only reported invocation cost is under 1e-30 renders `cost_usd` as a plain decimal over the strict decoder's 32-byte number limit (`dispatch/decimal.go`); the engine's formatter keeps such a value in exponent form. A host clock stepped back, then a cancel a second or more before the task's recorded creation, gives a negative `duration_s`, which `common.v1` refuses.
@@ -106,8 +108,6 @@ Done 2026-12-03..05, v0.19.0: work types C1–C6, `dev.repo-lite` E1–E6; first
 - **K-82** (low, tests): `TestPrepareRetryUsesFreshCheckout/stale-registration` compares paths literally and fails on macOS; use a resolved `TMPDIR` such as `/private/tmp/<dir>`.
 - **K-126** (low): `engine.accountHolders` and `core/queue`'s `collectHolders` count holders twice; they can diverge.
 
-Closed as won't fix: K-30 (stale), K-70, K-71, K-80, K-84 and K-85 (outside the single-user threat model; the copy goes with Next 5), K-77 (pin cleanup is worded best effort).
-
 ## Not verified
 `make check` runs the daemon with temporary SQLite databases and Git repositories, fake D-Bus, Podman and process ports, and on Linux a private slots broker built from the pinned module. It runs without `realproc`.
 
@@ -117,6 +117,7 @@ Closed as won't fix: K-30 (stale), K-70, K-71, K-80, K-84 and K-85 (outside the 
 | Container isolation, read-only mounts, restricted model egress, lease loss, stop and OOM on the host | `go test -tags realproc ./acceptance/step10` on the host; L-1, L-3b, L-5–L-7, R-3; a real stop and an OOM settle without swap or orphans | kill matrix |
 | Claude runner beyond the happy path: transcript offsets, cumulative cost across a resume, `transient` shapes, a rejected seven-day window, watchdog signals in a real unit | recorded captures replayed; a resumed real task | Runner port |
 | Repo checkout edges: concurrent fetches of one clone, a clone missing on first use, a fetch failing other than by its time limit, a contract that is not a regular file | acceptance cases over Prepare with temporary repositories | acceptance author |
+| A real Codex turn: flags, event shapes, limit and login messages, the rollout path, a login refresh in the mounted home | re-record `testdata/codex` and pin `CODEX_VERSION` with `go test -tags realproc ./acceptance/codex` and `CODEX_HOME` set | Next 13 |
 | Vault delivery | a real `second-brain` push; G-3, G-3b, G-3d, G-3e and G-1e pass in `TestVaultPassesTheDelivererSuite` against a bare remote; G-3f only with the memory Deliverer; G-3c and G-3g have no test | kill matrix |
 | Notifications and gate answers | the Notifier port lands (step4/step6/daemon green); must still deliver on the host | ops |
 | A real task's end reaches Discord and the agent's webhook (Next 2's checkpoint, 2026-12-12) | code lands green (step4/step5/step6/daemon/boundary/declaration); a real `research` or `dev.repo-lite` task's end on the host | ops |

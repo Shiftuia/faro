@@ -82,8 +82,14 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 	case contract.TerminalStageRunStateFailed:
 		class := p.Failure.Class
 		resetsAt := copyPtr(p.Failure.ResetsAt)
+		// A limit that leaves another account or candidate to try moves the stage on to it at
+		// once, fresh, whatever it says about its reset; none left, the reset decides.
+		failover := class == contract.FailureClassLimit && routeRemains(env.Config, s, r.Record, avoidAfter(s.Runs[:rIdx], r.Record))
+		if failover {
+			resetsAt = nil
+		}
 		// A limit failure counts as protocol_error unless resets_at > ts.
-		if class == contract.FailureClassLimit {
+		if class == contract.FailureClassLimit && !failover {
 			if resetsAt == nil {
 				class = contract.FailureClassProtocolError
 			} else {
@@ -795,8 +801,9 @@ func applyRetryLadder(
 
 	switch class {
 	case contract.FailureClassLimit:
+		// No reset is a failover: the caller only leaves it so when another route remains.
 		if resetsAt == nil {
-			return gateOut()
+			return retry(nil, nil), nil
 		}
 		return retry(copyPtr(resetsAt), ptr(cur.ID)), nil
 	case contract.FailureClassTransient:

@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/task"
 )
 
 type routeOption struct {
@@ -14,23 +15,16 @@ type routeOption struct {
 }
 
 func resolveExecuteCandidates(cfg contract.Config, t Task) ([]contract.Candidate, contract.RouteSource, error) {
-	if t.Role != "" {
-		rb, ok := cfg.Roles[string(t.Role)]
-		if !ok {
-			return nil, "", errors.New("queue: unknown role " + string(t.Role))
-		}
-		if rb.DefaultModel != nil {
-			if err := validateCandidate(*rb.DefaultModel); err != nil {
-				return nil, "", err
-			}
-			return []contract.Candidate{*rb.DefaultModel}, contract.RouteSourceRoleDefault, nil
-		}
-	}
-	row, err := matchRoutingRow(cfg.Routing.Table, t.WorkType, t.Stage, t.Tier)
+	candidates, source, err := task.RouteCandidates(cfg, t.Role, t.WorkType, t.Stage, t.Tier)
 	if err != nil {
 		return nil, "", err
 	}
-	return row.Candidates, contract.RouteSourceRoutingTable, nil
+	if source == contract.RouteSourceRoleDefault {
+		if err := validateCandidate(candidates[0]); err != nil {
+			return nil, "", err
+		}
+	}
+	return candidates, source, nil
 }
 
 // FirstCandidate is the candidate routing would try first for t, the one resolveExecuteCandidates
@@ -41,49 +35,6 @@ func FirstCandidate(cfg contract.Config, t Task) (contract.Candidate, bool) {
 		return contract.Candidate{}, false
 	}
 	return candidates[0], true
-}
-
-func matchRoutingRow(
-	table []contract.ConfigRoutingTableElem,
-	workType, stage contract.Key,
-	tier contract.Tier,
-) (contract.ConfigRoutingTableElem, error) {
-	var best contract.ConfigRoutingTableElem
-	bestCount := -1
-	tied := false
-	for _, row := range table {
-		wExact, wMatch := matchKeyField(row.WorkType, string(workType))
-		sExact, sMatch := matchKeyField(row.Stage, string(stage))
-		tExact, tMatch := matchKeyField(row.Tier, string(tier))
-		if !wMatch || !sMatch || !tMatch {
-			continue
-		}
-		count := wExact + sExact + tExact
-		if count > bestCount {
-			best = row
-			bestCount = count
-			tied = false
-		} else if count == bestCount {
-			tied = true
-		}
-	}
-	if bestCount < 0 {
-		return contract.ConfigRoutingTableElem{}, errors.New("queue: no matching routing row")
-	}
-	if tied {
-		return contract.ConfigRoutingTableElem{}, errors.New("queue: ambiguous routing table match")
-	}
-	return best, nil
-}
-
-func matchKeyField(pattern, value string) (exact int, matched bool) {
-	if pattern == "*" {
-		return 0, true
-	}
-	if pattern == value {
-		return 1, true
-	}
-	return 0, false
 }
 
 // resolveExecuteRoute determines either a currently free route or the busy account holders for a waiting execute run.
@@ -134,6 +85,9 @@ func resolveExecuteRoute(
 			if !acct.Enabled || acct.CLI != cand.CLI {
 				continue
 			}
+			if slices.Contains(r.Avoid, acct.ID) {
+				continue
+			}
 			foundEnabled = true
 			accts = append(accts, acct)
 			holders := accountHolders[acct.ID]
@@ -156,6 +110,12 @@ func resolveExecuteRoute(
 		if len(accts) > 0 {
 			options = append(options, routeOption{candidate: cand, source: source, accounts: accts})
 		}
+	}
+	if !foundEnabled && len(r.Avoid) > 0 {
+		// Nothing but avoided accounts is configured any more (config changed since the limit):
+		// asking one again is better than leaving the run waiting for a route that cannot come.
+		r.Avoid = nil
+		return resolveExecuteRoute(cfg, accountsByID, accountHolders, runOrder, r)
 	}
 	if !foundEnabled {
 		return nil, nil, nil, errors.New("queue: no enabled account for any routing candidate")

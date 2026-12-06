@@ -115,7 +115,9 @@ func scanGoVocabulary(path string, source []byte, terms []string, findings vocab
 	}
 }
 
-func scanJSONVocabulary(source []byte, terms []string, findings vocabularyFindings) error {
+// scanJSONVocabulary reports every term in the document's keys and values but a value that is
+// exactly one of keys: the Runner registry's own keys (ADR 0030), which name their CLI by design.
+func scanJSONVocabulary(source []byte, terms, keys []string, findings vocabularyFindings) error {
 	if !json.Valid(source) {
 		return errors.New("invalid JSON document")
 	}
@@ -124,6 +126,10 @@ func scanJSONVocabulary(source []byte, terms []string, findings vocabularyFindin
 	decoder.UseNumber()
 	var offset int64
 	line := 1
+	// open holds one frame per enclosing container: whether it is an object, and whether its next
+	// token is a key.
+	type frame struct{ object, wantKey bool }
+	var open []frame
 	for {
 		value, err := decoder.Token()
 		if err == io.EOF {
@@ -135,7 +141,26 @@ func scanJSONVocabulary(source []byte, terms []string, findings vocabularyFindin
 		end := decoder.InputOffset()
 		line += bytes.Count(source[offset:end], []byte{'\n'})
 		offset = end
-		if value, ok := value.(string); ok {
+		switch value {
+		case json.Delim('{'):
+			open = append(open, frame{object: true, wantKey: true})
+			continue
+		case json.Delim('['):
+			open = append(open, frame{})
+			continue
+		case json.Delim('}'), json.Delim(']'):
+			open = open[:len(open)-1]
+			if n := len(open); n > 0 && open[n-1].object {
+				open[n-1].wantKey = true
+			}
+			continue
+		}
+		isKey := false
+		if n := len(open); n > 0 && open[n-1].object {
+			isKey = open[n-1].wantKey
+			open[n-1].wantKey = !isKey
+		}
+		if value, ok := value.(string); ok && (isKey || !slices.Contains(keys, value)) {
 			findings.add(line, forbiddenTerms(value, terms))
 		}
 	}
@@ -145,6 +170,9 @@ type vocabularyScope struct {
 	dir       string
 	extension string
 	terms     []string
+	// runnerKeys are whole JSON string values the scan admits: the cli keys of the Runner
+	// registry (common.v1 $defs/cli x-faro-known), each one an adapter's own CLI name.
+	runnerKeys []string
 }
 
 func scanVocabulary(base string, scope vocabularyScope) ([]string, error) {
@@ -185,7 +213,7 @@ func scanVocabulary(base string, scope vocabularyScope) ([]string, error) {
 		case ".go":
 			err = scanGoVocabulary(path, source, terms, found)
 		case ".json":
-			err = scanJSONVocabulary(source, terms, found)
+			err = scanJSONVocabulary(source, terms, scope.runnerKeys, found)
 		default:
 			scanTextVocabulary(source, terms, found)
 		}
@@ -211,10 +239,11 @@ func scanVocabulary(base string, scope vocabularyScope) ([]string, error) {
 // notification on its way to the Notifier port.
 func TestFaroVocabulary(t *testing.T) {
 	terms := slices.Concat(brokerWords, notifierWords, actorNames)
+	keys := readEnum(t, "common.v1.json", "$defs", "cli", "x-faro-known")
 	for _, scope := range []vocabularyScope{
-		{"core", ".go", terms}, {"engine", ".go", terms}, {"store", ".go", terms},
-		{"api", ".go", terms}, {"notify", ".go", terms}, {"dispatch", ".go", terms},
-		{"db", ".sql", terms}, {"contracts", ".json", terms}, {"contracts", ".yaml", terms},
+		{"core", ".go", terms, nil}, {"engine", ".go", terms, nil}, {"store", ".go", terms, nil},
+		{"api", ".go", terms, nil}, {"notify", ".go", terms, nil}, {"dispatch", ".go", terms, nil},
+		{"db", ".sql", terms, nil}, {"contracts", ".json", terms, keys}, {"contracts", ".yaml", terms, nil},
 	} {
 		t.Run(scope.dir+scope.extension, func(t *testing.T) {
 			findings, err := scanVocabulary(repoRoot, scope)
@@ -256,12 +285,42 @@ func TestVocabularyScanFindsHiddenTerms(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			findings, err := scanVocabulary(base, vocabularyScope{tc.dir, tc.extension, brokerWords})
+			findings, err := scanVocabulary(base, vocabularyScope{tc.dir, tc.extension, brokerWords, nil})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if len(findings) != 1 || !strings.Contains(findings[0], path) || !strings.Contains(findings[0], tc.term) {
 				t.Fatalf("scan findings = %q, want one for %s containing %q", findings, tc.file, tc.term)
+			}
+		})
+	}
+}
+
+// Task 882 AC-1: the codex runner's cli key is a known value of common.v1 $defs/cli, and the scan
+// admits a runner key only as a whole JSON string value: the same name in prose, in a property name
+// or inside a longer value is still found, and an actor name that is no runner key is found anywhere.
+func TestSchemasNameARunnerOnlyByItsRegistryKey(t *testing.T) {
+	keys := readEnum(t, "common.v1.json", "$defs", "cli", "x-faro-known")
+	if !slices.Contains(keys, "codex") || !slices.Contains(keys, "subscription") {
+		t.Fatalf("common.v1 $defs/cli x-faro-known = %q, want subscription and codex", keys)
+	}
+	for _, tc := range []struct {
+		name, source string
+		want         []string
+	}{
+		{"registry-key-value", `{"x-faro-known":["subscription","codex"]}`, nil},
+		{"key-in-prose", `{"description":"runs the codex CLI"}`, []string{"codex"}},
+		{"key-as-property", `{"properties":{"codex":{"type":"string"}}}`, []string{"codex"}},
+		{"key-inside-a-value", `{"const":"codex-home"}`, []string{"codex"}},
+		{"other-actor-value", `{"const":"claude"}`, []string{"claude"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			found := vocabularyFindings{}
+			if err := scanJSONVocabulary([]byte(tc.source), actorNames, keys, found); err != nil {
+				t.Fatal(err)
+			}
+			if got := found[1]; !slices.Equal(got, tc.want) {
+				t.Fatalf("found %q, want %q", got, tc.want)
 			}
 		})
 	}

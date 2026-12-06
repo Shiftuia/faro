@@ -193,14 +193,19 @@ func TestAdapterNamesStayInTheirAdapter(t *testing.T) {
 	}
 }
 
-// cliNames name the agent CLI and its vendor. Only the CLI's Runner adapter
-// and the composition root that registers it by route cli may spell them
-// (ADR 0030): the worker, the container runtime and every other package
-// reach the CLI through the Runner port.
-var cliNames = []string{"claude", "anthropic"}
+// cliNames name the agent CLIs and the Claude vendor. Only each CLI's Runner
+// adapter and the composition root that registers it by route cli may spell
+// them (ADR 0030): the worker, the container runtime and every other package
+// reach a CLI through the Runner port.
+var cliNames = []string{"claude", "anthropic", "codex"}
 
-// cliNameOwners may name the CLI. Test-only trees are not production.
-var cliNameOwners = []string{faro + "/adapters/claudecli", faro + "/cmd/faro", faro + "/acceptance", faro + "/tools"}
+// cliNameOwners may name a CLI. Test-only trees are not production. The
+// generated contract holds the Runner registry's typed keys, whose schema
+// TestFaroVocabulary admits as whole registry values alone.
+var cliNameOwners = []string{
+	faro + "/adapters/claudecli", faro + "/adapters/codexcli", faro + "/contract", faro + "/cmd/faro",
+	faro + "/acceptance", faro + "/tools",
+}
 
 // TestCLINamesStayInTheRunnerAdapter reads every production file of the
 // module outside the Runner adapter and the composition root, whatever its
@@ -220,6 +225,10 @@ func TestCLINamesStayInTheRunnerAdapter(t *testing.T) {
 		if !scanned[want] {
 			t.Errorf("go list found no production files of %s", want)
 		}
+	}
+	// Task 882 AC-1: the Codex CLI is a Runner adapter of its own, reached only through the port.
+	if _, ok := packages[faro+"/adapters/codexcli"]; !ok {
+		t.Error(faro + "/adapters/codexcli is missing: the Codex CLI's Runner adapter lives there")
 	}
 	if _, ok := packages[faro+"/internal/claudecli"]; ok {
 		t.Error(faro + "/internal/claudecli still exists: the Claude CLI is the Runner adapter " + faro + "/adapters/claudecli")
