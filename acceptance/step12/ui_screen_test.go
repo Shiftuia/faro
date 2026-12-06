@@ -107,7 +107,7 @@ func TestUINowShowsRunningRetryingStartingAndGated(t *testing.T) {
 		write(t, f.db, "UPDATE gates SET question='Which host serves the notes?' WHERE task_id=?", id(22))
 
 		now := byID(t, page(t, f.screen(at(epoch)), "/ui/", http.StatusOK), "now")
-		want(t, len(named(now, "article")), 5)
+		want(t, len(tableOf(t, now, "now-table").rows), 5)
 		hides(t, now, taskLink(25), taskLink(26))
 		before(t, now, taskLink(22), taskLink(20))
 		before(t, now, taskLink(23), taskLink(20))
@@ -283,12 +283,10 @@ func TestUINodeStatePerCondition(t *testing.T) {
 	shows(t, visible(byID(t, body, "legend")), "pending", "running", "retry", "done", "waiting on you", "failed", "skipped")
 }
 
-// laneOrRow is the Now lane or the table row of block holding text.
+// laneOrRow is the table row of block holding text: Now, Queue and Recent
+// are all tables.
 func laneOrRow(t *testing.T, block, text string) string {
 	t.Helper()
-	if strings.Contains(startTag(block), `id="now"`) {
-		return laneWith(t, block, text)
-	}
 	return rowWith(t, block, text)
 }
 

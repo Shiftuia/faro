@@ -59,6 +59,13 @@ a { color: var(--ink); text-decoration: underline; }
 .option code { font-family: ui-monospace, monospace; user-select: all; word-break: break-all; }
 .option.recommended { border-left: 3px solid var(--teal); padding-left: 0.4rem; }
 
+.tag {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--wait);
+}
+
 .meta { margin: 0.2rem 0; }
 .hint { color: var(--wait); font-size: 11px; }
 
@@ -126,27 +133,24 @@ pre { margin: 0; max-height: 18rem; overflow: auto; font-size: 11px; background:
 #counts { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
 #counts span { font-weight: 600; }
 
-#now { display: flex; flex-direction: column; gap: 0.5rem; }
-
-#now article {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.4rem 0.5rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--card);
-}
-
-#now article.gated { border-color: var(--teal); background: color-mix(in srgb, var(--teal) 10%, var(--card)); }
-
-.tag {
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  color: var(--wait);
-}
+/* Now is a table so every column starts at one x in every row. Every column
+   but the title has a fixed width (the lane fits the longest declared
+   pipeline); the title takes the slack and ends long titles with an ellipsis,
+   and the lane clips so it can never paint over the model column. */
+#now { overflow-x: auto; }
+#now-table { table-layout: fixed; min-width: 70rem; }
+#now-table td { vertical-align: top; }
+#now-table td.title { overflow: hidden; text-overflow: ellipsis; }
+#now-table td.lane { white-space: nowrap; overflow: hidden; }
+#now-table td.num, #now-table th:last-child { text-align: right; }
+#now-table th:nth-child(2) { width: 6rem; }
+#now-table th:nth-child(3) { width: 13rem; }
+#now-table th:nth-child(4) { width: 21rem; }
+#now-table th:nth-child(5) { width: 7rem; }
+#now-table th:nth-child(6) { width: 6rem; }
+#now-table th:nth-child(7) { width: 4.5rem; }
+#now-table td.phase { white-space: normal; }
+#now-table tr.gated td { background: color-mix(in srgb, var(--teal) 10%, var(--card)); }
 
 /* One circle per pipeline node, in pipeline order; the legend holds one of
    every state this package renders. Each state owns one --node colour, far
@@ -212,9 +216,9 @@ pre { margin: 0; max-height: 18rem; overflow: auto; font-size: 11px; background:
 }
 
 @media (max-width: 900px) {
-  #now article { flex-direction: column; align-items: flex-start; }
   table { font-size: 11px; }
   th, td { white-space: normal; }
+  #now-table td.title { white-space: nowrap; }
 }
 
 /* Pipelines page: one column layout for every row, so similar pipelines line up. */

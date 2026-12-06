@@ -264,10 +264,11 @@ func rowWith(t *testing.T, markup, text string) string {
 	return itemWith(t, markup, "tr", text)
 }
 
-// laneWith is the Now lane of markup that holds text.
+// laneWith is the Now row of markup that holds text: Now is a table, one
+// row per task, like Queue and Recent.
 func laneWith(t *testing.T, markup, text string) string {
 	t.Helper()
-	return itemWith(t, markup, "article", text)
+	return itemWith(t, markup, "tr", text)
 }
 
 // nodeStates are the circle states of markup in order: the node-<state>

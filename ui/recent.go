@@ -54,7 +54,7 @@ func recentRowOf(t contract.TaskSummary) recentRow {
 		Cost: taskCost(t.Usage), FinishedAt: absolutePtr(t.ClosedAt), Unavailable: unavailableReason(t.PipelineUnavailable),
 	}
 	if t.Usage.CostUSD != nil {
-		row.CostValue = string(*t.Usage.CostUSD)
+		row.CostValue = costValue(&t.Usage)
 	}
 	row.Outcome = outcomeOf(t)
 	if t.DeliveryRef != nil {

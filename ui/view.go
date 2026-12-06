@@ -45,8 +45,6 @@ type countsView struct {
 	Running, Gated, Queued, Failed, Spend, AgentRuns, Slots string
 }
 
-type routeView struct{ Model, Effort, Account string }
-
 // nowItem is one Now lane: a running or blocked task.
 type nowItem struct {
 	TaskID, Title, WorkType string
@@ -54,8 +52,9 @@ type nowItem struct {
 	Phrase                  string
 	PhraseTitle             string
 	Context                 string
-	Route                   *routeView
-	Cost                    string
+	Model, Account          queueCell
+	Cost, CostValue         string
+	PipelineDone            string
 	Circles                 []circleView
 	// Unavailable is why the task's pipeline cannot be drawn; empty when it can.
 	Unavailable string

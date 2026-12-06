@@ -69,6 +69,15 @@ func runCost(u *contract.Usage) string {
 // taskCost renders a task's total usage.
 func taskCost(u contract.Usage) string { return moneyOrDash(u.CostUSD, u.Partial) }
 
+// costValue is a usage's cost as the plain decimal a column sorts by; empty
+// when the read reported none, so "—" sorts last.
+func costValue(u *contract.Usage) string {
+	if u == nil || u.CostUSD == nil {
+		return ""
+	}
+	return string(*u.CostUSD)
+}
+
 // twoDecimals is raw, an exact decimal, rendered to exactly two fractional
 // digits.
 func twoDecimals(raw string) string {

@@ -53,15 +53,26 @@
 {{define "now"}}<h2>Now{{if .Items}} ({{len .Items}}){{end}}</h2>
 {{if .Error}}<p class="error">{{.Error}}</p>
 {{else if not .Items}}<p>Nothing running and nothing waiting on you.</p>
-{{else}}{{range .Items}}<article class="{{if .Gated}}gated{{end}}">
-<a href="tasks/{{.TaskID}}" title="{{.TaskID}}">{{.Title}}</a>
-<span class="tag">{{.WorkType}}</span>
-<span class="phrase" title="{{.PhraseTitle}}">{{.Phrase}}</span>
-{{if .Context}}<span class="context">{{.Context}}</span>{{end}}
-<span class="circles">{{if .Unavailable}}{{template "unavailable" .Unavailable}}{{else}}{{template "steps" .Circles}}{{end}}</span>
-{{if .Route}}<span class="route">{{.Route.Model}} &middot; {{.Route.Effort}} &middot; {{.Route.Account}}</span>{{end}}
-<span class="cost">{{.Cost}}</span>
-</article>{{end}}{{end}}{{end}}
+{{else}}<table id="now-table">
+<thead><tr>
+<th data-key="task" data-type="text" tabindex="0" aria-sort="none">task</th>
+<th data-key="type" data-type="text" tabindex="0" aria-sort="none">type</th>
+<th data-key="phase" data-type="text" tabindex="0" aria-sort="none">phase</th>
+<th data-key="pipeline" data-type="num" tabindex="0" aria-sort="none">pipeline</th>
+<th data-key="model" data-type="text" tabindex="0" aria-sort="none">model</th>
+<th data-key="account" data-type="text" tabindex="0" aria-sort="none">account</th>
+<th data-key="cost" data-type="num" tabindex="0" aria-sort="none">cost</th>
+</tr></thead>
+<tbody>{{range .Items}}<tr{{if .Gated}} class="gated"{{end}}>
+<td class="title" title="{{.Title}}"><a href="tasks/{{.TaskID}}" title="{{.Title}}">{{.Title}}</a></td>
+<td>{{.WorkType}}</td>
+<td class="phase"><span class="phrase" title="{{.PhraseTitle}}">{{.Phrase}}</span>{{if .Context}} <span class="context">{{.Context}}</span>{{end}}</td>
+<td class="lane" data-v="{{.PipelineDone}}">{{if .Unavailable}}{{template "unavailable" .Unavailable}}{{else}}{{template "steps" .Circles}}{{end}}</td>
+<td data-v="{{.Model.Value}}">{{.Model.Text}}</td>
+<td data-v="{{.Account.Value}}">{{.Account.Text}}</td>
+<td class="num" data-v="{{.CostValue}}">{{.Cost}}</td>
+</tr>{{end}}</tbody>
+</table>{{end}}{{end}}
 
 {{define "unavailable"}}<span class="unavailable" title="{{.}}">pipeline unavailable</span>{{end}}
 

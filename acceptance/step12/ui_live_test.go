@@ -303,15 +303,19 @@ func sameDecimal(t *testing.T, got, expected string) {
 	}
 }
 
-// TestUISortableTablesDeclareKeysAndValues pins AC-13: Queue and Recent are
-// tables with an id whose headers name a key and a type and take keyboard
-// focus, and every sortable cell has something to sort on: a decimal or
-// empty data-v under a numeric header, a value or visible text under a text
-// one. Recent's pipeline sorts by the fraction of its stages done.
+// TestUISortableTablesDeclareKeysAndValues pins AC-13: Now, Queue and
+// Recent are tables with an id whose headers name a key and a type and take
+// keyboard focus, and every sortable cell has something to sort on: a
+// decimal or empty data-v under a numeric header, a value or visible text
+// under a text one. Recent's pipeline sorts by the fraction of its stages
+// done.
 func TestUISortableTablesDeclareKeysAndValues(t *testing.T) {
 	f := pipelineFixture(t)
 	f.seedTask(t, 10, "research", "queued")
 	f.seedTask(t, 11, "research", "queued")
+	f.runningRoute(t, 20, costs("0.5")...)
+	f.seedTask(t, 21, "research", "running", stage{id: "execute", kind: "execute", attempt: 1, state: "succeeded"})
+	f.openGate(t, 21, "decision", 210, nil)
 	f.seedTask(t, 30, "research", "done",
 		stage{id: "execute", kind: "execute", attempt: 1, state: "succeeded", invs: costs("0.25", "0.05")},
 		stage{id: "deliver", kind: "deliver", attempt: 1, state: "succeeded"})
@@ -325,6 +329,7 @@ func TestUISortableTablesDeclareKeysAndValues(t *testing.T) {
 		keys         []string
 		rows         int
 	}{
+		{"now", "now-table", nowKeys, 2},
 		{"queue", "queue-table", []string{"pos", "task", "class", "repo", "waiting", "why"}, 2},
 		{"recent", "recent-table", []string{"task", "pipeline", "outcome", "ref", "duration", "cost", "finished"}, 2},
 	} {
@@ -361,6 +366,7 @@ func TestUISortableTablesDeclareKeysAndValues(t *testing.T) {
 	sameDecimal(t, valueOf(t, body, "recent-table", taskLink(30), "pipeline"), "1")
 	sameDecimal(t, valueOf(t, body, "recent-table", taskLink(31), "pipeline"), "0")
 	sameDecimal(t, valueOf(t, body, "queue-table", taskLink(11), "pos"), "2")
+	sameDecimal(t, valueOf(t, body, "now-table", taskLink(20), "cost"), "0.5")
 	sameDecimal(t, valueOf(t, body, "recent-table", taskLink(30), "cost"), "0.3")
 	want(t, valueOf(t, body, "recent-table", taskLink(31), "cost"), "")
 	sameDecimal(t, valueOf(t, body, "recent-table", taskLink(30), "duration"), "600")
@@ -382,11 +388,13 @@ func fractionOf(t *testing.T, v string) float64 {
 
 // TestUIRecentSortsPipelineByFractionAndDashesLast pins AC-4 (K-210, K-211):
 // Recent's pipeline cell sorts by done over total as one plain decimal, so
-// 2/3 sorts between 1/2 and 1, not as 2; and a cell showing "—" in Queue or
-// Recent sorts as empty, last whichever way the column sorts.
+// 2/3 sorts between 1/2 and 1, not as 2; and a cell showing "—" in Now,
+// Queue or Recent sorts as empty, last whichever way the column sorts.
 func TestUIRecentSortsPipelineByFractionAndDashesLast(t *testing.T) {
 	f := pipelineFixture(t)
 	f.seedTask(t, 10, "research", "queued")
+	f.runningRoute(t, 20, costs(nil)...)
+	f.seedTask(t, 21, "research", "running", stage{id: "execute", kind: "execute", attempt: 1, state: "succeeded"})
 	f.seedTask(t, 30, "research", "done",
 		stage{id: "execute", kind: "execute", attempt: 1, state: "succeeded"},
 		stage{id: "deliver", kind: "deliver", attempt: 1, state: "succeeded"})
@@ -416,6 +424,8 @@ func TestUIRecentSortsPipelineByFractionAndDashesLast(t *testing.T) {
 	want(t, valueOf(t, body, "recent-table", taskLink(31), "ref"), "")
 	dashesSortEmpty(t, body, "recent-table")
 	dashesSortEmpty(t, body, "queue-table")
+	dashesSortEmpty(t, body, "now-table")
+	want(t, valueOf(t, body, "now-table", taskLink(20), "cost"), "")
 	want(t, valueOf(t, body, "queue-table", taskLink(10), "why"), "")
 }
 

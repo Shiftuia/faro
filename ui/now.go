@@ -33,7 +33,9 @@ func nowItemOf(t contract.TaskSummary, runs []contract.QueueStageRunsElem, now t
 	item := nowItem{
 		TaskID: string(t.ID), Title: t.Title, WorkType: string(t.WorkType), Gated: t.OpenGate != nil,
 		Circles: pipelineCircles(t.Pipeline, t.OpenGate, gateKindOf(t.OpenGate), terminal(t.State)),
-		Cost:    taskCost(t.Usage), Unavailable: unavailableReason(t.PipelineUnavailable),
+		Cost:    taskCost(t.Usage), CostValue: costValue(&t.Usage), PipelineDone: pipelineDoneFraction(t.Pipeline),
+		Unavailable: unavailableReason(t.PipelineUnavailable),
+		Model:       queueCell{Text: dash}, Account: queueCell{Text: dash},
 	}
 	run, ok := activeRun(runs, t.ID)
 	switch {
@@ -81,10 +83,12 @@ func gatePhraseInto(item *nowItem, t contract.TaskSummary) {
 func runPhraseInto(item *nowItem, t contract.TaskSummary, run contract.QueueStageRunsElem, now time.Time) {
 	stage := string(run.Stage)
 	if isAgentRun(run) {
-		item.Cost = runCost(run.UsageSoFar)
+		item.Cost, item.CostValue = runCost(run.UsageSoFar), costValue(run.UsageSoFar)
 	}
 	if run.Route != nil {
-		item.Route = &routeView{Model: string(run.Route.Model), Effort: string(run.Route.Effort), Account: string(run.Route.AccountID)}
+		m := string(run.Route.Model) + " · " + string(run.Route.Effort)
+		item.Model = queueCell{Text: m, Value: m}
+		item.Account = queueCell{Text: string(run.Route.AccountID), Value: string(run.Route.AccountID)}
 	}
 	switch run.State {
 	case contract.ActiveStageRunStateRunning:
