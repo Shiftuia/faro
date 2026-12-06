@@ -184,7 +184,7 @@ func (r reader) listTasks(w http.ResponseWriter, req *http.Request) {
 		fail(w, req, invalid(err))
 		return
 	}
-	query := engine.TaskListQuery{}
+	query := engine.TaskListQuery{Now: r.timestamp()}
 	if query.Limit, err = q.limit(); err != nil {
 		fail(w, req, invalid(err))
 		return

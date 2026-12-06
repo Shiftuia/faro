@@ -55,7 +55,21 @@ a { color: var(--ink); text-decoration: underline; }
 
 .gate { border-bottom: 1px solid var(--line); padding: 0.25rem 0; }
 .gate-kind, .gate-state { display: inline-block; margin-right: 0.4rem; font-weight: 600; }
-.option { font-family: ui-monospace, monospace; font-size: 12px; }
+.option { font-size: 12px; padding: 0.2rem 0; }
+.option code { font-family: ui-monospace, monospace; user-select: all; word-break: break-all; }
+.option.recommended { border-left: 3px solid var(--teal); padding-left: 0.4rem; }
+
+.meta { margin: 0.2rem 0; }
+.hint { color: var(--wait); font-size: 11px; }
+
+/* A failed check's log: a bounded box that scrolls both ways, never the page. */
+pre { margin: 0; max-height: 18rem; overflow: auto; font-size: 11px; background: var(--paper); padding: 0.4rem; border: 1px solid var(--line); border-radius: 4px; }
+.scroll { overflow-x: auto; }
+
+.verdict { font-weight: 600; }
+.verdict-green { color: var(--good); }
+.verdict-red { color: var(--bad); }
+.verdict-amber { color: var(--warn); }
 
 .chip {
   display: inline-block;

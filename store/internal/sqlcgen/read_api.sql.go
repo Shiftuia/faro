@@ -1173,19 +1173,23 @@ func (q *Queries) QueuedSummaries(ctx context.Context) ([]QueuedSummariesRow, er
 }
 
 const runsForTasks = `-- name: RunsForTasks :many
-SELECT task_id, stage, attempt, state, failure_class, running_s
+SELECT task_id, stage, attempt, state, failure_class, running_s, started_at, ended_at,
+       CAST(EXISTS (SELECT 1 FROM invocations i WHERE i.stage_run_id = stage_runs.id) AS INTEGER) AS has_invocation
 FROM stage_runs
 WHERE task_id IN (SELECT value FROM json_each(CAST(?1 AS TEXT)))
 ORDER BY task_id, created_seq
 `
 
 type RunsForTasksRow struct {
-	TaskID       string
-	Stage        string
-	Attempt      int64
-	State        string
-	FailureClass sql.NullString
-	RunningS     int64
+	TaskID        string
+	Stage         string
+	Attempt       int64
+	State         string
+	FailureClass  sql.NullString
+	RunningS      int64
+	StartedAt     sql.NullString
+	EndedAt       sql.NullString
+	HasInvocation int64
 }
 
 // Every run of the listed tasks' ids (a JSON array), for their pipeline nodes and running_s
@@ -1206,6 +1210,9 @@ func (q *Queries) RunsForTasks(ctx context.Context, taskIds string) ([]RunsForTa
 			&i.State,
 			&i.FailureClass,
 			&i.RunningS,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.HasInvocation,
 		); err != nil {
 			return nil, err
 		}

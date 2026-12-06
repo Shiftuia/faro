@@ -25,8 +25,10 @@
     if (col >= cells.length) return "";
     var cell = cells[col];
     var v = cell.getAttribute("data-v");
-    if (type === "num") return v === null ? "" : v;
-    return v !== null && v !== "" ? v : cell.textContent;
+    // A present data-v is the value, empty meaning none: it sorts last even
+    // when the cell shows a "—". Without one a text cell sorts by its text.
+    if (v !== null) return v;
+    return type === "num" ? "" : cell.textContent;
   }
 
   // compareValues puts an empty value last whichever way the column sorts,

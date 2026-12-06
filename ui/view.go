@@ -87,6 +87,7 @@ type recentRow struct {
 	PipelineDone       string
 	Outcome            string
 	RefShort, RefTitle string
+	RefValue           string
 	DurationS          int
 	DurationText       string
 	Cost, CostValue    string
@@ -109,45 +110,59 @@ type screenView struct {
 	Legend []circleView
 }
 
-type timelineRow struct {
+// timeCell is one time as the task page shows it: a short local text, the
+// full timestamp as its title and a relative hint.
+type timeCell struct{ Text, Title, Hint string }
+
+// waitLine is one wait on the task page: its fixed text and the time it
+// names, if any, as a short local time.
+type waitLine struct {
+	Prefix string
+	When   timeCell
+}
+
+type gateOption struct {
+	Label, Line string
+	Recommended bool
+}
+
+// gateView is the task's open gate: what it asks and, per option, the
+// command line that answers it.
+type gateView struct {
+	Kind, Question string
+	Deadline       timeCell
+	Options        []gateOption
+}
+
+// logView is the last failed check's log tail, at most logLines lines.
+type logView struct{ Stage, Text string }
+
+// historyRow is one stage run: one verdict, its running time and cost. A
+// value of "" sorts last.
+type historyRow struct {
 	Stage                   string
 	Attempt                 int
-	State                   string
-	Created, Started, Ended string
-	WaitedS, RunningS       int
-	Outcome                 string
-	Cost                    string
+	Verdict, VerdictClass   string
+	Detail                  string
+	Started                 timeCell
+	StartedValue            string
+	Duration, DurationValue string
+	Cost, CostValue         string
 }
-
-type timelineView struct {
-	Rows []timelineRow
-}
-
-type gateOption struct{ Text, Label string }
-
-type gateRow struct {
-	Kind, State, Question string
-	Deadline              string
-	Options               []gateOption
-}
-
-type gatesView struct {
-	Rows []gateRow
-}
-
-type taskWaitRow struct{ Text string }
 
 // taskView is the whole /ui/tasks/{id} page: Error non-empty means the
-// task's own read failed, so every block shows that message and nothing
-// else.
+// task's own read failed, so the blocks show that message and nothing else.
 type taskView struct {
-	Error                                      string
-	ID, Title, State, Outcome, Stage, WorkType string
-	RerunOfTaskID                              string
-	Created, Updated, Closed                   string
-	Timeline                                   timelineView
-	Gates                                      gatesView
-	Waits                                      []taskWaitRow
-	TotalsCost                                 string
-	TotalsRunningS, TotalsWaitedS              int
+	Error                      string
+	ID, Title, WorkType, Repos string
+	State, Outcome             string
+	RerunOfTaskID              string
+	Created, Updated, Closed   timeCell
+	Delivery                   timeCell
+	Cost, Running              string
+	Pipeline, Legend           []circleView
+	Gate                       *gateView
+	Log                        *logView
+	History                    []historyRow
+	Waits                      []waitLine
 }

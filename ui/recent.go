@@ -59,6 +59,7 @@ func recentRowOf(t contract.TaskSummary) recentRow {
 	row.Outcome = outcomeOf(t)
 	if t.DeliveryRef != nil {
 		row.RefShort, row.RefTitle = refCell(*t.DeliveryRef)
+		row.RefValue = row.RefShort
 	}
 	if s, ok := elapsedSeconds(t.CreatedAt, *t.ClosedAt); ok {
 		row.DurationS, row.DurationText = s, shortDuration(s)
@@ -78,7 +79,8 @@ func pipelineDoneFraction(pipeline []contract.PipelineNode) string {
 			done++
 		}
 	}
-	return new(big.Rat).SetFrac64(int64(done), int64(len(pipeline))).RatString()
+	// A plain decimal, which the script's parseFloat reads whole; a ratio would read as its numerator.
+	return new(big.Rat).SetFrac64(int64(done), int64(len(pipeline))).FloatString(6)
 }
 
 func refCell(ref string) (short, title string) {

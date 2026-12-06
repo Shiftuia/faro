@@ -136,11 +136,12 @@ func withUsage(rec contract.StageRunRecord) (contract.StageRunRecord, error) {
 func (w *writer) taskDetail(ctx context.Context, agg aggregate, now contract.Timestamp) (contract.TaskDetail, error) {
 	record := agg.state.Task.Record
 	out := contract.TaskDetail{
-		Schema:    "faro.api.v1.task_detail",
-		StageRuns: []contract.StageRunRecord{},
-		Gates:     append([]contract.GateRecord{}, agg.state.Gates...),
-		Waits:     []contract.Wait{},
-		Timeline:  []contract.TimelineRow{},
+		Schema:     "faro.api.v1.task_detail",
+		StageRuns:  []contract.StageRunRecord{},
+		Gates:      append([]contract.GateRecord{}, agg.state.Gates...),
+		Waits:      []contract.Wait{},
+		Timeline:   []contract.TimelineRow{},
+		ComputedAt: now,
 	}
 	waited, rows, err := w.waitFacts(ctx, record.ID)
 	if err != nil {
@@ -161,13 +162,14 @@ func (w *writer) taskDetail(ctx context.Context, agg aggregate, now contract.Tim
 		}
 		out.StageRuns = append(out.StageRuns, rec)
 		admitted := rows[rec.ID]
+		runningS := runSeconds(rec.RunningS, rec.StartedAt, rec.EndedAt, len(rec.Invocations) > 0, now)
 		out.Timeline = append(out.Timeline, contract.TimelineRow{
 			Stage: rec.Stage, StageRunID: rec.ID, Attempt: rec.Attempt, State: rec.State,
 			CreatedAt: rec.CreatedAt, StartedAt: rec.StartedAt, EndedAt: rec.EndedAt,
-			WaitedS: admitted.waitedS, Wait: admitted.wait, RunningS: rec.RunningS,
+			WaitedS: admitted.waitedS, Wait: admitted.wait, RunningS: runningS,
 			RoutingKey: rec.RoutingKey, FailureClass: rec.FailureClass, Usage: rec.Usage,
 		})
-		out.Totals.RunningS += rec.RunningS
+		out.Totals.RunningS += runningS
 	}
 	out.Totals.WaitedS = waited
 	if out.Totals.Usage, err = total.usage(); err != nil {

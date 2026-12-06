@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Faro task {{.ID}}</title>
 <link rel="stylesheet" href="../static/faro.css">
 <script src="../static/faro.js" defer></script>
@@ -19,45 +20,42 @@
 {{define "tasklive"}}<main id="live" data-src="{{.ID}}/live" data-refresh="on">
 <section id="task">{{if .Error}}<p class="error">{{.Error}}</p>{{else}}
 <h2>{{.Title}}</h2>
-<table>
-<tr><td>state</td><td>{{.State}}</td></tr>
-<tr><td>outcome</td><td>{{.Outcome}}</td></tr>
-<tr><td>stage</td><td>{{.Stage}}</td></tr>
-<tr><td>work type</td><td>{{.WorkType}}</td></tr>
-<tr><td>created</td><td>{{.Created}}</td></tr>
-<tr><td>updated</td><td>{{.Updated}}</td></tr>
-<tr><td>closed</td><td>{{.Closed}}</td></tr>
-{{if .RerunOfTaskID}}<tr><td>rerun of</td><td><a href="../tasks/{{.RerunOfTaskID}}">{{.RerunOfTaskID}}</a></td></tr>{{end}}
-</table>{{end}}</section>
-
-<section id="timeline">{{if .Error}}<p class="error">{{.Error}}</p>
-{{else}}<table>
-<tr><th>stage</th><th>attempt</th><th>state</th><th>created</th><th>started</th><th>ended</th><th>waited</th><th>running</th><th>outcome</th><th>cost</th></tr>
-{{range .Timeline.Rows}}<tr>
-<td>{{.Stage}}</td><td>{{.Attempt}}</td><td>{{.State}}</td>
-<td>{{.Created}}</td><td>{{.Started}}</td><td>{{.Ended}}</td>
-<td>{{.WaitedS}}s</td><td>{{.RunningS}}s</td><td>{{.Outcome}}</td><td>{{.Cost}}</td>
-</tr>{{end}}
-</table>{{end}}</section>
-
-<section id="gates">{{if .Error}}<p class="error">{{.Error}}</p>
-{{else if not .Gates.Rows}}<p>No gates.</p>
-{{else}}{{range .Gates.Rows}}<div class="gate">
-<span class="gate-kind">{{.Kind}}</span>
-<span class="gate-state">{{.State}}</span>
-<p>{{.Question}}</p>
-{{if .Deadline}}<p title="{{.Deadline}}">deadline: {{.Deadline}}</p>{{end}}
-{{range .Options}}<div class="option">{{.Text}} ({{.Label}})</div>{{end}}
-</div>{{end}}{{end}}</section>
-
-<section id="waits">{{if .Error}}<p class="error">{{.Error}}</p>
-{{else if not .Waits}}<p>No waits.</p>
-{{else}}<ul>{{range .Waits}}<li>{{.Text}}</li>{{end}}</ul>{{end}}</section>
-
-<section id="totals">{{if .Error}}<p class="error">{{.Error}}</p>
-{{else}}<table>
-<tr><td>running</td><td>{{.TotalsRunningS}}s</td></tr>
-<tr><td>waited</td><td>{{.TotalsWaitedS}}s</td></tr>
-<tr><td>cost</td><td>{{.TotalsCost}}</td></tr>
-</table>{{end}}</section>
+<p class="meta"><span class="tag">{{.WorkType}}</span> <span class="tag">{{.Repos}}</span>
+<strong>{{.State}}</strong>{{if .Outcome}} &middot; {{.Outcome}}{{end}}
+{{if .RerunOfTaskID}} &middot; rerun of <a href="../tasks/{{.RerunOfTaskID}}">{{.RerunOfTaskID}}</a>{{end}}</p>
+<p class="meta">created {{template "when" .Created}} &middot; updated {{template "when" .Updated}}{{if .Closed.Text}} &middot; closed {{template "when" .Closed}}{{end}}</p>
+<p class="meta">cost {{.Cost}} &middot; running {{.Running}}{{if .Delivery.Text}} &middot; delivered <span title="{{.Delivery.Title}}">{{.Delivery.Text}}</span>{{end}}</p>{{end}}</section>
+{{if not .Error}}
+<section id="pipeline">{{template "steps" .Pipeline}}</section>
+{{if .Gate}}<section id="gate">
+<h2>{{.Gate.Kind}}</h2>
+<p>{{.Gate.Question}}</p>
+{{if .Gate.Deadline.Text}}<p>deadline <span title="{{.Gate.Deadline.Title}}">{{.Gate.Deadline.Text}}</span> ({{.Gate.Deadline.Hint}})</p>{{end}}
+{{range .Gate.Options}}<div class="option{{if .Recommended}} recommended{{end}}"><span>{{.Label}}</span>{{if .Recommended}} <span class="tag">recommended</span>{{end}}<br><code>{{.Line}}</code></div>{{end}}
+</section>{{end}}
+{{if .Log}}<section id="log"><h2>Last failed check ({{.Log.Stage}})</h2><pre>{{.Log.Text}}</pre></section>{{end}}
+{{if .Waits}}<section id="waits"><ul>{{range .Waits}}<li>{{.Prefix}}{{if .When.Text}} {{template "when" .When}}{{end}}</li>{{end}}</ul></section>{{end}}
+{{end}}
+<section id="history">{{if .Error}}<p class="error">{{.Error}}</p>
+{{else}}<div class="scroll"><table id="history-table">
+<thead><tr>
+<th data-key="stage" data-type="text" tabindex="0" aria-sort="none">stage</th>
+<th data-key="attempt" data-type="num" tabindex="0" aria-sort="none">attempt</th>
+<th data-key="verdict" data-type="text" tabindex="0" aria-sort="none">verdict</th>
+<th data-key="started" data-type="text" tabindex="0" aria-sort="none">started</th>
+<th data-key="duration" data-type="num" tabindex="0" aria-sort="none">duration</th>
+<th data-key="cost" data-type="num" tabindex="0" aria-sort="none">cost</th>
+</tr></thead>
+<tbody>{{range .History}}<tr>
+<td data-v="{{.Stage}}">{{.Stage}}</td>
+<td data-v="{{.Attempt}}">{{.Attempt}}</td>
+<td data-v="{{.Verdict}}"><span class="verdict {{.VerdictClass}}">{{.Verdict}}{{if .Detail}} &middot; {{.Detail}}{{end}}</span></td>
+<td data-v="{{.StartedValue}}">{{template "when" .Started}}</td>
+<td data-v="{{.DurationValue}}">{{.Duration}}</td>
+<td data-v="{{.CostValue}}">{{.Cost}}</td>
+</tr>{{end}}</tbody>
+</table></div>{{end}}</section>
+{{if not .Error}}<section id="legend">{{template "steps" .Legend}}</section>{{end}}
 </main>{{end}}
+
+{{define "when"}}{{if .Title}}<span title="{{.Title}}">{{.Text}}</span> <span class="hint">{{.Hint}}</span>{{else}}{{.Text}}{{end}}{{end}}

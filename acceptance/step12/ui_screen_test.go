@@ -431,7 +431,7 @@ func TestUINullCostIsDashNotZero(t *testing.T) {
 		hides(t, text, "$0.00", "$0")
 	}
 	detail := page(t, f.screen(at(minute)), "/ui/tasks/"+id(22), http.StatusOK)
-	for _, block := range []string{"timeline", "totals"} {
+	for _, block := range []string{"history", "task"} {
 		text := visible(byID(t, detail, block))
 		shows(t, text, "—")
 		hides(t, text, "$0")

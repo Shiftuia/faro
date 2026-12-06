@@ -35,6 +35,8 @@ func queueRowOf(row contract.QueueTasksElem, now time.Time) queueRow {
 	out.Why = queueCell{Text: wait.Text, Title: wait.Title}
 	if out.Why.Text == "" {
 		out.Why.Text = dash
+	} else {
+		out.Why.Value = out.Why.Text
 	}
 	return out
 }

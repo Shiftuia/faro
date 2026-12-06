@@ -80,11 +80,11 @@
 </tr></thead>
 <tbody>{{range .Rows}}<tr>
 <td data-v="{{.Position}}">{{.Position}}</td>
-<td data-v=""><a href="tasks/{{.TaskID}}" title="{{.TaskID}}">{{.Title}}</a></td>
-<td data-v="">{{.Class}}</td>
-<td data-v="">{{.Repo}}</td>
+<td><a href="tasks/{{.TaskID}}" title="{{.TaskID}}">{{.Title}}</a></td>
+<td>{{.Class}}</td>
+<td>{{.Repo}}</td>
 <td data-v="{{.Waiting.Value}}" title="{{.Waiting.Title}}">{{.Waiting.Text}}</td>
-<td data-v="" title="{{.Why.Title}}">{{.Why.Text}}</td>
+<td data-v="{{.Why.Value}}" title="{{.Why.Title}}">{{.Why.Text}}</td>
 </tr>{{end}}</tbody>
 </table>{{end}}{{end}}
 
@@ -102,10 +102,10 @@
 <th data-key="finished" data-type="text" tabindex="0" aria-sort="none">finished</th>
 </tr></thead>
 <tbody>{{range .Rows}}<tr>
-<td data-v=""><a href="tasks/{{.TaskID}}" title="{{.TaskID}}">{{.Title}}</a></td>
+<td><a href="tasks/{{.TaskID}}" title="{{.TaskID}}">{{.Title}}</a></td>
 <td data-v="{{.PipelineDone}}">{{template "nodes" .Circles}}</td>
-<td data-v="">{{.Outcome}}</td>
-<td data-v="{{.RefShort}}" title="{{.RefTitle}}">{{.RefShort}}</td>
+<td>{{.Outcome}}</td>
+<td data-v="{{.RefValue}}" title="{{.RefTitle}}">{{.RefShort}}</td>
 <td data-v="{{.DurationS}}">{{.DurationText}}</td>
 <td data-v="{{.CostValue}}">{{.Cost}}</td>
 <td data-v="{{.FinishedAt}}">{{.FinishedAt}}</td>

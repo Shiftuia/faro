@@ -61,9 +61,15 @@ A read answer SHALL be at most 64 MiB (`decode.MaxReadAnswerBytes`), one constan
 ### Requirement: Timeline from events (FR-71)
 A task's stage timeline (states, run time, wait time per run) SHALL be computed from events only.
 
+A timeline row's `running_s` SHALL be the run's real time: `started_at` to the detail's `computed_at` while it is live; its stored value, the sum of its invocations, when it had an invocation or never started; otherwise, for a check or a run that failed before its agent started, `started_at` to `ended_at`. The totals and every summary SHALL sum the same rows.
+
 #### Scenario: Timeline (step12: TestTotalsRunningOnce)
 - **WHEN** a task with several runs and invocations is read
 - **THEN** each run's timeline row and the totals agree
+
+#### Scenario: Real running time (step12: TestTaskReadReportsRealRunningTime)
+- **WHEN** a check ended 161 s after it started; a run failed after 45 s with no invocation; a run is live; one never started
+- **THEN** 161 s, 45 s, the time to `computed_at`, 0; the totals and the list summary add up the same
 
 ### Requirement: Exact totals (FR-72)
 Tokens and `cost_usd` SHALL be summed exactly in Go per run, stage, task and insight (all NULL → null, NULL beside a number adds nothing, partial stays `partial: true`, `running_s` once per run), the adder bounding the exponent before expanding digits and failing `internal` past 32 characters.
@@ -146,7 +152,7 @@ The `/ui/` pages SHALL be HTML built only from strictly decoded in-process `/v1`
 
 #### Scenario: Pages (step12: TestUITaskPage, TestUITaskTitlesAreLinkText, TestUIRefusesCallersWithoutRead, TestUIFragmentRefusesCallersWithoutRead, TestUILinksResolveUnderAPrefix, TestUIBlockErrors, TestUITaskPageReadErrors; daemon: TestServeUIAuth; ui: TestUIUnknownPathIsNotFound)
 - **WHEN** a task page; a page or fragment without a read bearer; links, fragments and the script under a stripped prefix; any read fails; the task page's own read fails; an unknown `/ui/` path; a write method
-- **THEN** its timeline, gates with `faro gate answer` lines, waits and totals, links titled by task; 401 or 403; all 200; errors only in the blocks a read feeds; its live region still names that task's fragment; 404 with no read; 405 at the daemon's mount
+- **THEN** its header, pipeline, open gate with `faro gate answer` lines, last failed check log, run history and waits, links titled by task; 401 or 403; all 200; errors only in the blocks a read feeds; its live region still names that task's fragment; 404 with no read; 405 at the daemon's mount
 - **AND** residual: an unknown wait kind fails its whole read (INV-3)
 
 #### Scenario: One script (step12: TestUIOnlyScriptIsFaroJS, TestUICSPAllowsSelfScriptAndConnectOnly; ui: TestUIServesStylesheet)
@@ -169,6 +175,13 @@ The `/ui/` screen SHALL show a header, counts by state, Now (running and blocked
 - **WHEN** the screen renders over 0 and over 40 tasks; a task or run's cost is null
 - **THEN** the same six reads, none of `/v1/tasks/{id}`; "—" in Now, Recent and the task page, never `$0.00`
 
+### Requirement: Task page
+`/ui/tasks/{id}` SHALL show, from its one task read, a header with the delivery, the pipeline as the screen's circles, the open gate with a copyable `faro gate answer` line per option, the newest failed check's log tail and a sortable run history with one verdict and a real duration per run; times SHALL read as short local times with the full timestamp in a `title`.
+
+#### Scenario: Task page blocks (step12: TestUITaskHeaderShowsDeliveryTimesAndTotals, TestUITaskPipelineShowsCirclesWithAttempts, TestUITaskOpenGateShowsAnswerLines, TestUITaskShowsLastFailedCheckLogTail, TestUITaskHistoryShowsOneVerdictPerRun, TestUITaskHistoryShowsRealDurations, TestUITaskHistoryIsSortableInTheLiveRegion, TestUITaskPageReadsOnceAndFitsAPhone)
+- **WHEN** a delivered task, a looping one with a failed check, one waiting on a decision and one on a failure gate are shown; 5 and 40 runs
+- **THEN** the header holds title, work type, repos, state in words, created, updated and closed (the date when not today, a relative hint), cost, running time and the delivery; circles in graph order, a stage run more than once marked `<stage> ×<n>`, with the legend; the gate's kind, question and deadline, the default option marked recommended; the last 60 lines of the log in a bounded scrolling `<pre>`; per run the routing key, `retried`, `failed`, `cancelled`, `running` or `waiting` with a failure's class beside it; no answer line without an open gate, no `<pre>` without a failed check, exactly one `/v1/tasks/{id}` read per page or fragment, a device-width viewport
+
 ### Requirement: Stage circles
 Each pipeline node SHALL be shown as one circle whose state is the first match of: the task's open decision or failure gate on its stage, a starting, running or stopping run, a waiting run, succeeded, failed, stopped or unrun on a closed task, else pending; its title SHALL name the stage and an attempt above 1, Now SHALL label each circle with its stage, and every page with circles SHALL carry a legend naming each state in words.
 
@@ -181,5 +194,5 @@ Each page's live content SHALL be one `<main id="live">` element whose relative 
 
 #### Scenario: Fragment and sort contract (step12: TestUIFragmentIsThePagesLiveRegion, TestUISortableTablesDeclareKeysAndValues)
 - **WHEN** a page and its fragment are read at one instant; Queue and Recent render
-- **THEN** equal bytes, no document around the fragment, the stale and signed-out banners hidden outside it, refresh meta only in `<noscript>`; every sortable header a key, a type and keyboard focus, every sortable cell a value to compare, Recent's pipeline by the fraction of stages done
+- **THEN** equal bytes, no document around the fragment, the stale and signed-out banners hidden outside it, refresh meta only in `<noscript>`; every sortable header a key, a type and keyboard focus, every sortable cell a value to compare, Recent's pipeline by the fraction of stages done as a plain decimal, a "—" cell by an empty value
 - **AND** residual: the script's own behaviour is verified on the host, not by a test: a sort cycles ascending, descending, server order, empty values last; a header sorts by click, Enter or Space; storage that refuses never stops a refresh; a refused or redirected refresh shows "signed out"

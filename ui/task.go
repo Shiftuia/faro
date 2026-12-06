@@ -2,6 +2,8 @@ package ui
 
 import (
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/Shiftuia/faro/contract"
 )
@@ -45,34 +47,58 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, name string, dat
 	s.renderFragment(w, r, name, data)
 }
 
+// logLines is the most lines of a failed check's log the page shows.
+const logLines = 60
+
 func buildTask(detail contract.TaskDetail) taskView {
+	t := detail.Task
+	now := time.Now().UTC()
+	if at, err := time.Parse(time.RFC3339Nano, string(detail.ComputedAt)); err == nil {
+		now = at
+	}
 	v := taskView{
-		ID: string(detail.Task.ID), Title: detail.Task.Spec.Title, State: string(detail.Task.State),
-		Stage: keyOrEmpty(detail.Task.CurrentStage), WorkType: string(detail.Task.WorkType.Name),
+		ID: string(t.ID), Title: t.Spec.Title, WorkType: string(t.WorkType.Name), State: taskStateWords(t.State),
+		Created: timeOf(t.CreatedAt, now), Updated: timeOf(t.UpdatedAt, now), RerunOfTaskID: uuidOrEmpty(t.RerunOfTaskID),
+		Cost: taskCost(detail.Totals.Usage), Running: exactDuration(detail.Totals.RunningS), Legend: legendCircles(),
 	}
-	if detail.Task.Outcome != nil {
-		v.Outcome = string(detail.Task.Outcome.Code)
+	if t.Outcome != nil {
+		v.Outcome = string(t.Outcome.Code)
+		if t.Outcome.DeliveryRef != nil && *t.Outcome.DeliveryRef != "" {
+			short, title := refCell(*t.Outcome.DeliveryRef)
+			v.Delivery = timeCell{Text: short, Title: title}
+		}
 	}
-	v.Created = absolute(detail.Task.CreatedAt)
-	v.Updated = absolute(detail.Task.UpdatedAt)
-	v.Closed = absolutePtr(detail.Task.ClosedAt)
-	v.RerunOfTaskID = uuidOrEmpty(detail.Task.RerunOfTaskID)
-	v.Timeline = buildTimeline(detail.Timeline)
-	v.Gates = buildTaskGates(detail.Gates)
+	if t.ClosedAt != nil {
+		v.Closed = timeOf(*t.ClosedAt, now)
+	}
+	repos := make([]string, len(t.Spec.Repos))
+	for i, r := range t.Spec.Repos {
+		repos[i] = string(r.RepoID)
+	}
+	v.Repos = strings.Join(repos, ", ")
+	open := openGate(detail.Gates)
+	v.Pipeline = taskPipeline(detail, open)
+	v.Gate = buildGate(open, now)
+	v.Log = lastFailedCheck(detail.StageRuns)
+	v.History = buildHistory(detail.Timeline, now)
 	for _, wt := range detail.Waits {
-		v.Waits = append(v.Waits, taskWaitRow{Text: renderWait(wt).Absolute()})
+		label := renderWait(wt)
+		line := waitLine{Prefix: label.Prefix}
+		if label.At != "" {
+			line.When = timeOf(label.At, now)
+		}
+		v.Waits = append(v.Waits, line)
 	}
-	v.TotalsCost = taskCost(detail.Totals.Usage)
-	v.TotalsRunningS = detail.Totals.RunningS
-	v.TotalsWaitedS = detail.Totals.WaitedS
 	return v
 }
 
-func keyOrEmpty(k *contract.Key) string {
-	if k == nil {
-		return ""
+// taskStateWords is a task state as the owner reads it: a blocked task is
+// waiting on them.
+func taskStateWords(s contract.TaskState) string {
+	if s == contract.TaskStateBlocked {
+		return "waiting on you"
 	}
-	return string(*k)
+	return string(s)
 }
 
 func uuidOrEmpty(id *contract.UUID) string {
@@ -82,42 +108,130 @@ func uuidOrEmpty(id *contract.UUID) string {
 	return string(*id)
 }
 
-// buildTimeline reads only contract.TimelineRow, which carries no
-// transcript or stream path: the task page never can, whatever else a
-// run's record holds.
-func buildTimeline(rows []contract.TimelineRow) timelineView {
-	v := timelineView{}
-	for _, r := range rows {
-		row := timelineRow{
-			Stage: string(r.Stage), Attempt: r.Attempt, State: string(r.State),
-			Created: absolute(r.CreatedAt), Started: absolutePtr(r.StartedAt), Ended: absolutePtr(r.EndedAt),
-			WaitedS: r.WaitedS, RunningS: r.RunningS, Cost: runCost(r.Usage),
+func openGate(gates []contract.GateRecord) *contract.GateRecord {
+	for i := range gates {
+		if gates[i].State == contract.GateStateOpen {
+			return &gates[i]
 		}
-		switch {
-		case r.FailureClass != nil:
-			row.Outcome = string(*r.FailureClass)
-		case r.RoutingKey != nil:
-			row.Outcome = string(*r.RoutingKey)
-		}
-		v.Rows = append(v.Rows, row)
 	}
-	return v
+	return nil
 }
 
-func buildTaskGates(gates []contract.GateRecord) gatesView {
-	v := gatesView{}
-	for _, g := range gates {
-		v.Rows = append(v.Rows, taskGateRowOf(g))
+// taskPipeline is the screen's circles for the task's pipeline, a stage run
+// more than once marked with its attempt count.
+func taskPipeline(detail contract.TaskDetail, gate *contract.GateRecord) []circleView {
+	var open *contract.TaskSummaryOpenGate
+	var kind contract.GateKind
+	if gate != nil {
+		open, kind = &contract.TaskSummaryOpenGate{}, gate.Kind
+		for _, r := range detail.StageRuns {
+			if gate.StageRunID != nil && r.ID == *gate.StageRunID {
+				stage := r.Stage
+				open.Stage = &stage
+			}
+		}
 	}
-	return v
+	circles := pipelineCircles(detail.Pipeline, open, kind, terminal(detail.Task.State))
+	for i, n := range detail.Pipeline {
+		if n.Attempt > 1 {
+			circles[i].Label += " ×" + itoa(n.Attempt)
+		}
+	}
+	return circles
 }
 
-func taskGateRowOf(g contract.GateRecord) gateRow {
-	row := gateRow{Kind: string(g.Kind), State: string(g.State), Question: g.Question, Deadline: absolutePtr(g.Deadline)}
+func buildGate(g *contract.GateRecord, now time.Time) *gateView {
+	if g == nil {
+		return nil
+	}
+	v := &gateView{Kind: string(g.Kind), Question: g.Question}
+	if g.Deadline != nil {
+		v.Deadline = timeOf(*g.Deadline, now)
+	}
 	for _, o := range g.Options {
-		row.Options = append(row.Options, gateOption{
-			Text: "faro gate answer " + string(g.ID) + " " + string(o.ID), Label: string(o.Label),
+		v.Options = append(v.Options, gateOption{
+			Label: string(o.Label), Line: "faro gate answer " + string(g.ID) + " " + string(o.ID),
+			Recommended: o.ID == g.DefaultOption,
 		})
 	}
-	return row
+	return v
+}
+
+// lastFailedCheck is the newest check run that routed "failed", with the
+// tail of its log; nil when no check failed or its result carries no log.
+func lastFailedCheck(runs []contract.StageRunRecord) *logView {
+	for i := len(runs) - 1; i >= 0; i-- {
+		r := runs[i]
+		if r.Kind != contract.StageKindCheck || r.RoutingKey == nil || *r.RoutingKey != contract.StageOutcomeFailed || r.Result == nil {
+			continue
+		}
+		tail, _ := (*r.Result)["log_tail"].(string)
+		lines := strings.Split(strings.TrimRight(tail, "\n"), "\n")
+		if len(lines) > logLines {
+			lines = lines[len(lines)-logLines:]
+		}
+		return &logView{Stage: string(r.Stage) + " attempt " + itoa(r.Attempt), Text: strings.Join(lines, "\n")}
+	}
+	return nil
+}
+
+// buildHistory reads only contract.TimelineRow, which carries no transcript
+// or stream path: the task page never can, whatever else a run's record
+// holds.
+func buildHistory(rows []contract.TimelineRow, now time.Time) []historyRow {
+	latest := map[contract.Key]int{}
+	for _, r := range rows {
+		latest[r.Stage] = max(latest[r.Stage], r.Attempt)
+	}
+	out := make([]historyRow, len(rows))
+	for i, r := range rows {
+		row := historyRow{Stage: string(r.Stage), Attempt: r.Attempt, Cost: runCost(r.Usage), Started: timeCell{Text: dash},
+			Duration: dash}
+		row.Verdict, row.VerdictClass = verdictOf(r, latest[r.Stage] > r.Attempt)
+		if r.FailureClass != nil {
+			row.Detail = string(*r.FailureClass)
+		}
+		if r.Usage != nil && r.Usage.CostUSD != nil {
+			row.CostValue = string(*r.Usage.CostUSD)
+		}
+		if r.StartedAt != nil {
+			row.Started, row.StartedValue = timeOf(*r.StartedAt, now), string(*r.StartedAt)
+			row.Duration, row.DurationValue = exactDuration(r.RunningS), itoa(r.RunningS)
+		}
+		out[i] = row
+	}
+	return out
+}
+
+// verdictOf is a run's one word for the owner and its colour class: a
+// succeeded run's routing key, retried or failed for a failed run, never the
+// state machine's own words.
+func verdictOf(r contract.TimelineRow, laterAttempt bool) (word, class string) {
+	switch r.State {
+	case contract.StageRunStateSucceeded:
+		word = "done"
+		if r.RoutingKey != nil {
+			word = string(*r.RoutingKey)
+		}
+	case contract.StageRunStateFailed:
+		word = "failed"
+		if laterAttempt {
+			word = "retried"
+		}
+	case contract.StageRunStateStopped:
+		word = "cancelled"
+	case contract.StageRunStateWaiting:
+		word = "waiting"
+	case contract.StageRunStateStarting, contract.StageRunStateRunning, contract.StageRunStateStopping:
+		word = "running"
+	}
+	switch word {
+	case "passed", "done", "delivered":
+		return word, "verdict-green"
+	case "failed":
+		return word, "verdict-red"
+	case "retried", "blocked", "waiting":
+		return word, "verdict-amber"
+	}
+	return word, ""
 }

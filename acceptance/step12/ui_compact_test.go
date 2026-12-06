@@ -146,7 +146,7 @@ func TestUIMoneyIsDollarsWithCents(t *testing.T) {
 		f := setup(t)
 		task, _ := f.costTask(t, 10, []int{40, 20}, costs("0.1"), costs("0.2"))
 		body := page(t, f.screen(at(epoch)), "/ui/tasks/"+string(task), http.StatusOK)
-		shows(t, byID(t, body, "timeline"), "$0.10", "$0.20")
-		shows(t, byID(t, body, "totals"), "$0.30")
+		shows(t, byID(t, body, "history"), "$0.10", "$0.20")
+		shows(t, byID(t, body, "task"), "$0.30")
 	})
 }

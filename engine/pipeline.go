@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/graph"
@@ -16,6 +17,30 @@ type pipelineFact struct {
 	attempt int
 	state   contract.StageRunState
 	failure *contract.FailureClass
+}
+
+// runSeconds is the one rule for a run's running_s as a read reports it, shared by the task detail
+// and every summary so their totals agree: a live run (started, not ended) runs to now; a run with
+// an invocation or one that never started keeps its stored value, the invocations' sum; any other
+// ended run, a check or a deliver or one that failed before its agent started, ran from started to
+// ended. A timestamp that does not parse counts as no span.
+func runSeconds(stored int, started, ended *contract.Timestamp, hasInvocation bool, now contract.Timestamp) int {
+	if started == nil {
+		return stored
+	}
+	end := now
+	if ended != nil {
+		if hasInvocation {
+			return stored
+		}
+		end = *ended
+	}
+	from, err1 := time.Parse(time.RFC3339Nano, string(*started))
+	to, err2 := time.Parse(time.RFC3339Nano, string(end))
+	if err1 != nil || err2 != nil || to.Before(from) {
+		return 0
+	}
+	return int(to.Sub(from) / time.Second)
 }
 
 // pipelineNodes builds one node per stage of decl, in graph order: a node's attempt and state are
@@ -74,7 +99,7 @@ type taskRef struct {
 // summaryTotalsFor reads every listed task's runs and invocation usage in one statement each,
 // however many tasks are listed, decoding each distinct work type's declaration once. TaskList
 // and Queue share it, so a summary's pipeline and totals cannot differ from the task's own.
-func (w *writer) summaryTotalsFor(ctx context.Context, tasks []taskRef) (map[string]summaryTotals, error) {
+func (w *writer) summaryTotalsFor(ctx context.Context, tasks []taskRef, now contract.Timestamp) (map[string]summaryTotals, error) {
 	out := make(map[string]summaryTotals, len(tasks))
 	if len(tasks) == 0 {
 		return out, nil
@@ -105,7 +130,8 @@ func (w *writer) summaryTotalsFor(ctx context.Context, tasks []taskRef) (map[str
 			stage: contract.Key(r.Stage), attempt: int(r.Attempt), state: contract.StageRunState(r.State),
 			failure: optional[contract.FailureClass](r.FailureClass),
 		})
-		runningS[r.TaskID] += int(r.RunningS)
+		runningS[r.TaskID] += runSeconds(int(r.RunningS), optional[contract.Timestamp](r.StartedAt),
+			optional[contract.Timestamp](r.EndedAt), r.HasInvocation == 1, now)
 	}
 	invocations, err := w.q.InvocationUsageForTasks(ctx, string(idsJSON))
 	if err != nil {

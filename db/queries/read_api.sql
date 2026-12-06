@@ -74,7 +74,8 @@ ORDER BY t.priority_class, t.enqueue_seq;
 -- name: RunsForTasks :many
 -- Every run of the listed tasks' ids (a JSON array), for their pipeline nodes and running_s
 -- totals, in one statement however many tasks are listed.
-SELECT task_id, stage, attempt, state, failure_class, running_s
+SELECT task_id, stage, attempt, state, failure_class, running_s, started_at, ended_at,
+       CAST(EXISTS (SELECT 1 FROM invocations i WHERE i.stage_run_id = stage_runs.id) AS INTEGER) AS has_invocation
 FROM stage_runs
 WHERE task_id IN (SELECT value FROM json_each(CAST(sqlc.arg(task_ids) AS TEXT)))
 ORDER BY task_id, created_seq;

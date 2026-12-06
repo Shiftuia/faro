@@ -64,6 +64,8 @@ type TaskListQuery struct {
 	State     *contract.TaskState
 	BeforeSeq *contract.Seq
 	Limit     int
+	// Now is the read clock a live run's running_s runs to.
+	Now contract.Timestamp
 }
 
 // TaskList reads one keyset page of task summaries from a single snapshot. The
@@ -92,7 +94,7 @@ func TaskList(ctx context.Context, db *sql.DB, query TaskListQuery) (contract.Ta
 		for i, r := range rows {
 			refs[i] = taskRef{id: r.ID, sha: r.WorkTypeSha256}
 		}
-		totals, err := w.summaryTotalsFor(ctx, refs)
+		totals, err := w.summaryTotalsFor(ctx, refs, query.Now)
 		if err != nil {
 			return err
 		}
@@ -170,7 +172,7 @@ func (w *writer) queuedTasks(ctx context.Context, now contract.Timestamp, waits 
 	for i, r := range rows {
 		refs[i] = taskRef{id: r.ID, sha: r.WorkTypeSha256}
 	}
-	totals, err := w.summaryTotalsFor(ctx, refs)
+	totals, err := w.summaryTotalsFor(ctx, refs, now)
 	if err != nil {
 		return nil, err
 	}

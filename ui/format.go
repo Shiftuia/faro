@@ -28,9 +28,6 @@ func asOf(now time.Time, ts contract.Timestamp) (text, title string) {
 	return relative(now, at), string(ts)
 }
 
-// absolute is a timestamp as the task page shows it: the UTC value outright.
-func absolute(ts contract.Timestamp) string { return string(ts) }
-
 func absolutePtr(ts *contract.Timestamp) string {
 	if ts == nil {
 		return ""
@@ -149,6 +146,40 @@ func elapsedSeconds(from, to contract.Timestamp) (int, bool) {
 		return 0, false
 	}
 	return int(b.Sub(a) / time.Second), true
+}
+
+// timeOf is a timestamp as the task page shows it: the local hour and
+// minute, the date too when it is not on now's local day, the full value as
+// its title and how long ago it was.
+func timeOf(ts contract.Timestamp, now time.Time) timeCell {
+	at, err := time.Parse(time.RFC3339Nano, string(ts))
+	if err != nil {
+		return timeCell{Text: string(ts)}
+	}
+	local, today := at.Local(), now.Local()
+	layout := "15:04"
+	switch {
+	case local.Year() != today.Year():
+		layout = "Jan 2 2006 15:04"
+	case local.YearDay() != today.YearDay():
+		layout = "Jan 2 15:04"
+	}
+	return timeCell{Text: local.Format(layout), Title: string(ts), Hint: relative(now, at)}
+}
+
+// exactDuration is a span of seconds to the second while it is under an
+// hour, then hours and minutes: "40s", "2m 41s", "1h 5m".
+func exactDuration(seconds int) string {
+	m, s := seconds/60, seconds%60
+	switch {
+	case seconds >= 3600:
+		return fmt.Sprintf("%dh %dm", seconds/3600, seconds%3600/60)
+	case m == 0:
+		return fmt.Sprintf("%ds", s)
+	case s == 0:
+		return fmt.Sprintf("%dm", m)
+	}
+	return fmt.Sprintf("%dm %ds", m, s)
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }

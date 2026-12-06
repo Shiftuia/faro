@@ -254,9 +254,9 @@ func TestUILinksResolveUnderAPrefix(t *testing.T) {
 	}
 }
 
-// TestUITaskPage pins AC-17: a task page shows that task's timeline, gate,
-// waits and totals inside its live region, links back, and never a stream
-// or transcript path; an unknown or malformed id is the 404 page.
+// TestUITaskPage pins AC-17: a task page shows that task's header, run
+// history and open gate inside its live region, links back, and never a
+// stream or transcript path; an unknown or malformed id is the 404 page.
 func TestUITaskPage(t *testing.T) {
 	f := setup(t)
 	task, runs := f.costTask(t, 10, []int{40, 20}, costs("0.1"), costs("0.2"))
@@ -269,17 +269,19 @@ func TestUITaskPage(t *testing.T) {
 	shows(t, body, `href="../"`)
 	hides(t, body, "t.jsonl", "inv-1.", "runs/")
 	live := byID(t, body, "live")
-	timeline := byID(t, live, "timeline")
-	want(t, len(named(timeline, "tr"))-1, len(runs))
-	shows(t, timeline, "execute", "transient", "waiting", "0.1", "0.2")
-	shows(t, byID(t, live, "waits"), "retry at", minute)
-	shows(t, byID(t, live, "totals"), "0.3")
+	history := byID(t, live, "history")
+	want(t, len(named(byID(t, history, "history-table"), "tr"))-1, len(runs))
+	shows(t, visible(history), "execute", "transient", "$0.10", "$0.20")
+	shows(t, visible(byID(t, live, "task")), "$0.30")
 
 	failure := example[contract.GateRecord](t, "gate.failure")
-	gates := byID(t, page(t, h, "/ui/tasks/"+id(20), http.StatusOK), "gates")
-	shows(t, gates, "failure", "open", failure.Question, gateTime, "faro gate answer "+id(320)+" "+string(failure.DefaultOption))
+	gates := byID(t, byID(t, page(t, h, "/ui/tasks/"+id(20), http.StatusOK), "live"), "gate")
+	shows(t, visible(gates), "failure", failure.Question, "faro gate answer "+id(320)+" "+string(failure.DefaultOption))
+	if !slices.Contains(titles(gates), gateTime) {
+		t.Errorf("the deadline's full timestamp is in no title: %q", titles(gates))
+	}
 	for _, o := range failure.Options {
-		shows(t, gates, string(o.ID), string(o.Label))
+		shows(t, visible(gates), string(o.Label), "faro gate answer "+id(320)+" "+string(o.ID))
 	}
 
 	for _, unknown := range []string{id(999), "not-a-task"} {
@@ -414,12 +416,13 @@ func TestUITaskPageReadErrors(t *testing.T) {
 			h := ui.New(injected{next: f.reads(at(minute)), target: readOf("/v1/tasks/"+id(20), false), answer: c.answer})
 			body := page(t, h, "/ui/tasks/"+id(20), http.StatusOK)
 			shows(t, body, `href="../"`)
-			for _, name := range []string{"task", "timeline", "gates", "waits", "totals"} {
+			for _, name := range []string{"task", "history"} {
 				block := byID(t, body, name)
 				shows(t, block, `class="error"`)
 				shows(t, block, c.shown...)
-				hides(t, block, "<table", "<tr", "<li", "No gates", "No waits", "0s")
+				hides(t, block, "0s", "$0.00")
 			}
+			hides(t, byID(t, body, "live"), "<table", "<tr", "<pre", "faro gate answer")
 			// The script resolves a swapped-in region's data-src against the
 			// page, so the fragment's resolves against the page path too.
 			path := "/ui/tasks/" + id(20)

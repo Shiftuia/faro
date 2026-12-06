@@ -446,7 +446,8 @@
         "running_s": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 9223372036854775807
+          "maximum": 9223372036854775807,
+          "description": "Whole seconds the run ran: started_at to computed_at while it is live; its stored running_s, the sum of its agent invocations, when it had an invocation or never started; otherwise, as for an ended check or deliver run, started_at to ended_at."
         },
         "routing_key": {
           "anyOf": [
@@ -492,11 +493,16 @@
         "waits",
         "timeline",
         "totals",
-        "pipeline"
+        "pipeline",
+        "computed_at"
       ],
       "properties": {
         "schema": {
           "const": "faro.api.v1.task_detail"
+        },
+        "computed_at": {
+          "$ref": "common.v1.json#/$defs/timestamp",
+          "description": "The read clock's instant this detail was computed at: a live run's running_s runs to it, and a reader shows every relative time against it."
         },
         "task": {
           "$ref": "#/$defs/task"
@@ -544,7 +550,8 @@
             "running_s": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 9223372036854775807
+              "maximum": 9223372036854775807,
+              "description": "The sum of the timeline rows' running_s."
             },
             "waited_s": {
               "type": "integer",

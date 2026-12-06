@@ -3541,6 +3541,10 @@ type SwitchRequest struct {
 }
 
 type TaskDetail struct {
+	// The read clock's instant this detail was computed at: a live run's running_s
+	// runs to it, and a reader shows every relative time against it.
+	ComputedAt Timestamp `json:"computed_at"`
+
 	// Gates corresponds to the JSON schema field "gates".
 	Gates []GateRecord `json:"gates"`
 
@@ -3568,7 +3572,7 @@ type TaskDetail struct {
 }
 
 type TaskDetailTotals struct {
-	// RunningS corresponds to the JSON schema field "running_s".
+	// The sum of the timeline rows' running_s.
 	RunningS int `json:"running_s"`
 
 	// Usage corresponds to the JSON schema field "usage".
@@ -3846,7 +3850,10 @@ type TimelineRow struct {
 
 	RoutingKey *StageOutcome `json:"routing_key"`
 
-	// RunningS corresponds to the JSON schema field "running_s".
+	// Whole seconds the run ran: started_at to computed_at while it is live; its
+	// stored running_s, the sum of its agent invocations, when it had an invocation
+	// or never started; otherwise, as for an ended check or deliver run, started_at
+	// to ended_at.
 	RunningS int `json:"running_s"`
 
 	// Stage corresponds to the JSON schema field "stage".

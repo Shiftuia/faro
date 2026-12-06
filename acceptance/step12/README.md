@@ -10,9 +10,6 @@ go test ./acceptance/step12/
 ```
 No network and no regex. Databases live in `t.TempDir()`; handlers are served on a query-only pool, so a read that writes fails.
 
-## Criteria
-AC-1 to AC-11 and their pinned rules are in `.agents/skills/acceptance-tests/references/step12.md`.
-
 ## Required API (the tests compile against exactly these)
 Package `api`, new beside `NewReadHandler(db, cfg)` (which stays and serves all 9 routes with default deps):
 ```go
@@ -56,3 +53,8 @@ func Run(ctx context.Context, args []string, env Env) (status int)
 
 ## Pipeline in reads (`ui-pipeline-reads`)
 `pipeline_reads_test.go` and `list_queries_test.go` compile against `graph.Order(decl contract.WorkType) []contract.Key` in `core/graph` and the regenerated `api-read.v1` types; everything else goes through the read handler. Their fixture pins research and a dev.repo-lite whose stages and edges are listed in reverse, registers every shipped result schema and the `checked` outcome, and writes domain rows directly. `TestListReadQueryCountIsConstant` logs the statements the read pool's connections run, wrapping the SQLite driver; it compares 11 tasks on the two shipped pins with 51, the 40 added each pinning its own revision (same stages and edges, another version), one active run in both, and refuses any `/v1/tasks` statement naming `result_schemas`. `TestTaskPageNeverReadsBeyondItsLimit` reads `/v1/tasks?limit=1` with an older task past the limit holding an unwritable usage sum, or pinning a declaration whose `schema` is the retired `faro.work-type.v1`. `TestHugeExponentCost` now expects the task list refused when a listed task's usage sum cannot be written, like the queue.
+
+## Task page (UI S4)
+`ui_task_test.go` and the AC-4 test in `ui_live_test.go` pin the redesigned `/ui/tasks/{id}` and the main screen's sort values. `task_detail` gains a required `computed_at` (the read clock; relative times and a live run's time read against it), and a timeline row's `running_s` is the run's real time as its schema description states, live and invocation-less runs included; a summary's `running_s` stays equal to its detail's total.
+- Live-region ids: `task` (header), `pipeline` and `legend` (the screen's `node node-<state>` circles; a stage run more than once reads `<stage> ×<n>`), `gate` (the open gate only; one `.option` per option, the default one alone also `.recommended` and saying "recommended", each holding one `<code>` with exactly `faro gate answer <gate_id> <option>`), `log` (one `<pre>`, the newest failed check's `log_tail` from its run's result, at most its last 60 lines) and `history` holding `table#history-table` with keys `stage attempt verdict started duration cost`.
+- A run's verdict is one `.verdict` element whose first word is the succeeded run's routing key (a check's `passed` also `.verdict-green`, `failed` also `.verdict-red`), `retried` or `failed` for a failed run (its class shown in the row), `cancelled`, `running` or `waiting`. Durations read `45s`, `2m 41s`; a time reads the local `15:04`, with the day when it is not on `computed_at`'s local day, its full read timestamp as the `title`. Sort values: a num cell's `data-v` is a plain decimal (`0.666667`, never `2/3`); a cell showing "—" has an empty `data-v`. `faro.js` must sort an empty `data-v` last both ways without falling back to the dash text (K-211); that script behaviour is host-verified.

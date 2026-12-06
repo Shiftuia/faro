@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -211,20 +212,57 @@ func tableOf(t *testing.T, body, id string) sortable {
 }
 
 // sortsOn expects a sortable cell to give its column something to compare: a
-// decimal or empty data-v under a num header, a non-empty data-v or visible
-// text under a text header.
+// plain decimal, which the script's parseFloat reads whole, or an empty
+// data-v under a num header, a non-empty data-v or visible text under a text
+// header.
 func (s sortable) sortsOn(t *testing.T, table string, row, col int) {
 	t.Helper()
 	cell := s.rows[row][col]
 	v, ok := cell.attrs["data-v"]
 	if s.types[col] == "num" {
-		if _, number := new(big.Rat).SetString(v); !ok || (v != "" && !number) {
-			t.Errorf("%s column %s: sort value %q (present %v), want a decimal or empty", table, s.keys[col], v, ok)
+		if !ok || (v != "" && !plainDecimal(v)) {
+			t.Errorf("%s column %s: sort value %q (present %v), want a plain decimal or empty", table, s.keys[col], v, ok)
 		}
 		return
 	}
 	if v == "" && visible(s.cells[row][col]) == "" {
 		t.Errorf("%s column %s: row %d has nothing to sort on: %s", table, s.keys[col], row, s.cells[row][col])
+	}
+}
+
+// plainDecimal reports whether v is an optional minus, digits and an
+// optional fraction: a number JavaScript's parseFloat reads in full, where
+// a ratio such as "2/3" would read as 2.
+func plainDecimal(v string) bool {
+	v = strings.TrimPrefix(v, "-")
+	whole, frac, dotted := strings.Cut(v, ".")
+	digits := func(s string) bool {
+		for _, r := range s {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+		return s != ""
+	}
+	return digits(whole) && (!dotted || digits(frac))
+}
+
+// dashesSortEmpty expects every cell of the table that shows "—" to sort as
+// empty, an empty data-v, which the script puts last in both directions,
+// never as the dash itself.
+func dashesSortEmpty(t *testing.T, body, table string) {
+	t.Helper()
+	s := tableOf(t, body, table)
+	for r, cells := range s.rows {
+		for i, cell := range cells {
+			if visible(s.cells[r][i]) != "—" {
+				continue
+			}
+			if v, ok := cell.attrs["data-v"]; !ok || v != "" {
+				t.Errorf("%s row %d column %s shows %q but sorts by %q (present %v), want an empty data-v",
+					table, r, s.keys[i], visible(s.cells[r][i]), v, ok)
+			}
+		}
 	}
 }
 
@@ -328,4 +366,65 @@ func TestUISortableTablesDeclareKeysAndValues(t *testing.T) {
 	sameDecimal(t, valueOf(t, body, "recent-table", taskLink(30), "duration"), "600")
 	finished := html.UnescapeString(valueOf(t, body, "recent-table", taskLink(30), "finished"))
 	want(t, instant(finished).Equal(instant(plus(10*time.Minute))), true)
+}
+
+// fractionOf parses a plain decimal sort value as JavaScript's parseFloat
+// would.
+func fractionOf(t *testing.T, v string) float64 {
+	t.Helper()
+	if !plainDecimal(v) {
+		t.Fatalf("sort value %q is not a plain decimal", v)
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	must(t, err)
+	return f
+}
+
+// TestUIRecentSortsPipelineByFractionAndDashesLast pins AC-4 (K-210, K-211):
+// Recent's pipeline cell sorts by done over total as one plain decimal, so
+// 2/3 sorts between 1/2 and 1, not as 2; and a cell showing "—" in Queue or
+// Recent sorts as empty, last whichever way the column sorts.
+func TestUIRecentSortsPipelineByFractionAndDashesLast(t *testing.T) {
+	f := pipelineFixture(t)
+	f.seedTask(t, 10, "research", "queued")
+	f.seedTask(t, 30, "research", "done",
+		stage{id: "execute", kind: "execute", attempt: 1, state: "succeeded"},
+		stage{id: "deliver", kind: "deliver", attempt: 1, state: "succeeded"})
+	f.closeAt(t, 30, "done", "delivered", "notes/a.md@"+string(commitSHA()), plus(10*time.Minute))
+	f.seedTask(t, 31, "dev.repo-lite", "cancelled",
+		stage{id: "implement", kind: "execute", attempt: 1, state: "succeeded"},
+		stage{id: "check", kind: "check", attempt: 1, state: "succeeded"},
+		stage{id: "deliver", kind: "deliver", attempt: 1, state: "failed", failure: "transient"})
+	f.closeAt(t, 31, "cancelled", "cancelled", nil, plus(9*time.Minute))
+	f.seedTask(t, 32, "dev.repo-lite", "cancelled", stage{id: "implement", kind: "execute", attempt: 1, state: "succeeded"})
+	f.closeAt(t, 32, "cancelled", "cancelled", nil, plus(8*time.Minute))
+	f.seedTask(t, 33, "research", "cancelled", stage{id: "execute", kind: "execute", attempt: 1, state: "succeeded"})
+	f.closeAt(t, 33, "cancelled", "cancelled", nil, plus(7*time.Minute))
+	body := page(t, f.screen(at(plus(time.Hour))), "/ui/", http.StatusOK)
+
+	fractions := map[int]float64{30: 1, 31: 2.0 / 3, 32: 1.0 / 3, 33: 0.5}
+	order := []int{30, 31, 32, 33}
+	value := func(n int) float64 { return fractionOf(t, valueOf(t, body, "recent-table", taskLink(n), "pipeline")) }
+	for n, expected := range fractions {
+		if got := value(n); got < expected-1e-6 || got > expected+1e-6 {
+			t.Errorf("task %d's pipeline sorts as %v, want %v", n, got, expected)
+		}
+	}
+	slices.SortFunc(order, func(a, b int) int { return cmpFloat(value(a), value(b)) })
+	want(t, encoded(t, order), encoded(t, []int{32, 33, 31, 30}))
+
+	want(t, valueOf(t, body, "recent-table", taskLink(31), "ref"), "")
+	dashesSortEmpty(t, body, "recent-table")
+	dashesSortEmpty(t, body, "queue-table")
+	want(t, valueOf(t, body, "queue-table", taskLink(10), "why"), "")
+}
+
+func cmpFloat(a, b float64) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
 }
