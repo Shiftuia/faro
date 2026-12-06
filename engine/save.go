@@ -141,9 +141,11 @@ func (w *writer) saveTaskRow(ctx context.Context, before aggregate, after task.T
 	if reflect.DeepEqual(*before.state.Task, after) {
 		return nil
 	}
-	// A new queue position starts a new wait at this input.
+	// A new queue position starts a new wait at this input, and so does a running task a halt returns to
+	// the queue with its position kept: the time it ran is no queue wait.
 	enqueuedAt := before.enqueuedAt
-	if after.EnqueueSeq != before.state.Task.EnqueueSeq {
+	if after.EnqueueSeq != before.state.Task.EnqueueSeq ||
+		(rec.State == contract.TaskStateQueued && before.state.Task.Record.State == contract.TaskStateRunning) {
 		enqueuedAt = string(in.Event.Ts)
 	}
 	n, err := w.q.UpdateTask(ctx, store.UpdateTaskParams{
@@ -427,6 +429,7 @@ func (w *writer) saveSwitches(
 		err := w.q.InsertSwitch(ctx, store.InsertSwitchParams{
 			ID:         string(sw.ID),
 			Kind:       string(sw.Kind),
+			Subject:    sw.Subject,
 			ValueInt:   nullableInt(sw.Value),
 			Cause:      string(set.Cause),
 			ActorKind:  string(ev.Actor.Kind),

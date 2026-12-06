@@ -138,6 +138,12 @@ paths:
       responses:
         '200': {description: 'Events in seq order. A page may end before limit to fit the read answer budget, so a reader goes on from last_seq until a page is empty.', content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/events_page'}}}}
   /v1/switches:
+    get:
+      operationId: listSwitches
+      description: Every switch in effect (the active row of each kind and subject not at its default) with its actor, reason and expiry.
+      responses:
+        '200': {description: Switches in effect., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/switch_list'}}}}
+        default: {$ref: '#/components/responses/Error'}
     post:
       operationId: setSwitch
       requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/switch_request'}}}}

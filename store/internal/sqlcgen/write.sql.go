@@ -526,15 +526,16 @@ func (q *Queries) InsertStageRun(ctx context.Context, arg InsertStageRunParams) 
 
 const insertSwitch = `-- name: InsertSwitch :exec
 
-INSERT INTO switches (id, kind, value_int, cause, actor_kind, actor_id, reason, created_at, expires_at, set_event_id)
-VALUES (?1, ?2, ?3, ?4, ?5,
-        ?6, ?7, CAST(?8 AS TEXT), ?9,
-        ?10)
+INSERT INTO switches (id, kind, subject, value_int, cause, actor_kind, actor_id, reason, created_at, expires_at, set_event_id)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6,
+        ?7, ?8, CAST(?9 AS TEXT), ?10,
+        ?11)
 `
 
 type InsertSwitchParams struct {
 	ID         string
 	Kind       string
+	Subject    string
 	ValueInt   sql.NullInt64
 	Cause      string
 	ActorKind  string
@@ -550,6 +551,7 @@ func (q *Queries) InsertSwitch(ctx context.Context, arg InsertSwitchParams) erro
 	_, err := q.db.ExecContext(ctx, insertSwitch,
 		arg.ID,
 		arg.Kind,
+		arg.Subject,
 		arg.ValueInt,
 		arg.Cause,
 		arg.ActorKind,

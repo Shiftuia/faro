@@ -50,3 +50,5 @@ Run `go test -count=1 -tags realproc -run TestRealproc ./acceptance/step10` on t
 - `FARO_REALPROC_IMAGE` names the locally provisioned synthetic probe image by digest. Build the static probe from [its source](testdata/probe/main.go) with `CGO_ENABLED=0` and provision it using [the Containerfile](testdata/Containerfile) with the digest-pinned Linux runtime base, which provides `/usr/bin/tini`, a shell and `/bin/sleep`. The probe replaces the runner executable inside the image and uses synthetic inputs. Use this image only under the disposable account.
 
 The OOM case uses the light profile and verifies placement, a 768 MiB memory maximum and zero swap before arming a bounded allocation. A pre-v0.8 lease that permits swap skips this case. On v0.8.0 and later the swap cap is required. All other live checks remain required on either version.
+
+`halt_realproc_linux_test.go` (task 1142, same settings): pause 2 stops the running probe; its unit and container are gone within `limits.stop_grace_s` (60) plus 15 s, the task is queued at `execute` with one run, and pause 0 starts a fresh run.

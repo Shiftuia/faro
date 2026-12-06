@@ -226,6 +226,33 @@ func applyCancelled(s State, in Input, _ contract.EventPayloadTaskCancelled, env
 	}
 }
 
+// Halt stops the task's active run for the emergency stop (pause 2): a starting run, of any kind, or a
+// running interruptible one that has no stop recorded gets a stop_job with cause halted, through the stop
+// path a cancel uses. A starting delivery must be stopped too: its start_job may still be pending and would
+// push after the halt. in is the switch.set that turned the halt on, naming this task. A run that is waiting
+// or already stopping is left as it is, and so is a running delivery: a push is never cut off.
+func Halt(s State, in Input, env Env, ids IDSource) (Output, error) {
+	s = cloneState(s)
+	idx := findActiveRunIndex(s.Runs)
+	if s.Task == nil || idx < 0 {
+		return Output{State: s}, nil
+	}
+	cur := &s.Runs[idx]
+	stoppable := cur.Record.State == contract.StageRunStateStarting ||
+		(cur.Record.State == contract.StageRunStateRunning && graph.Interruptible(cur.Record.Kind))
+	if cur.Record.StopCause != nil || !stoppable {
+		return Output{State: s}, nil
+	}
+	cmd, err := makeStopJobCommand(in, cur.Record.ID, contract.StopCauseHalted, env.Config.Limits.StopGraceS, ids)
+	if err != nil {
+		return Output{}, err
+	}
+	cur.Record.State = contract.StageRunStateStopping
+	cur.Record.StopCause = ptr(contract.StopCauseHalted)
+	s.Task.Record.UpdatedAt = in.Event.Ts
+	return Output{State: s, Commands: []Command{cmd}}, nil
+}
+
 func cancelRunningTask(s State, in Input, env Env, ids IDSource) (Output, error) {
 	idx := findActiveRunIndex(s.Runs)
 	if idx < 0 {
@@ -1192,11 +1219,12 @@ func buildAgentInputs(s State, rIdx int, inputFrom []contract.Key) contract.Agen
 	var inputs contract.AgentSpecInputs
 	cur := s.Runs[rIdx].Record
 	if rIdx > 0 {
+		// The owner's answer outlives a halt of the run it went to; a failure does not (a halt starts fresh).
 		prev := s.Runs[rIdx-1].Record
-		if prev.Stage == cur.Stage {
+		if pIdx := beforeHalted(s.Runs, rIdx); pIdx >= 0 && s.Runs[pIdx].Record.Stage == cur.Stage {
 			for i := len(s.Gates) - 1; i >= 0; i-- {
 				g := s.Gates[i]
-				if g.State == contract.GateStateResolved && g.Answer != nil && g.StageRunID != nil && *g.StageRunID == prev.ID {
+				if g.State == contract.GateStateResolved && g.Answer != nil && g.StageRunID != nil && *g.StageRunID == s.Runs[pIdx].Record.ID {
 					inputs.GateAnswer = &contract.AgentSpecInputsGateAnswer{
 						Option: g.Answer.Option,
 						Reason: copyPtr(g.Answer.Reason),
@@ -1205,9 +1233,9 @@ func buildAgentInputs(s State, rIdx int, inputFrom []contract.Key) contract.Agen
 					break
 				}
 			}
-			if inputs.GateAnswer == nil && prev.FailureClass != nil {
-				inputs.PreviousFailure = copyPtr(prev.FailureClass)
-			}
+		}
+		if inputs.GateAnswer == nil && prev.Stage == cur.Stage && prev.FailureClass != nil {
+			inputs.PreviousFailure = copyPtr(prev.FailureClass)
 		}
 	}
 	if src := latestSucceededAmong(s.Runs, inputFrom); src != nil {
@@ -1344,12 +1372,26 @@ func cancelTask(s *State, in Input, cause contract.StateCause, gateID *contract.
 	})
 }
 
+// beforeHalted is the index of the newest run before runs[end] that no halt stopped, or -1: a halt is
+// transparent to what the next run of the stage inherits (the owner's gate answer, the previous failure).
+func beforeHalted(runs []Run, end int) int {
+	i := end - 1
+	for i >= 0 && runs[i].Record.StopCause != nil && *runs[i].Record.StopCause == contract.StopCauseHalted {
+		i--
+	}
+	return i
+}
+
 func gateResumeInputs(s State) contract.EventPayloadStageRunCreatedInputs {
 	if len(s.Gates) == 0 || len(s.Runs) == 0 {
 		return contract.EventPayloadStageRunCreatedInputs{}
 	}
 	g := s.Gates[len(s.Gates)-1]
-	lastRun := s.Runs[len(s.Runs)-1]
+	last := beforeHalted(s.Runs, len(s.Runs))
+	if last < 0 {
+		return contract.EventPayloadStageRunCreatedInputs{}
+	}
+	lastRun := s.Runs[last]
 	if g.State != contract.GateStateResolved || g.Answer == nil || g.StageRunID == nil || *g.StageRunID != lastRun.Record.ID {
 		return contract.EventPayloadStageRunCreatedInputs{}
 	}

@@ -977,7 +977,11 @@
                 "type": "null"
               }
             ],
-            "description": "pause: 1 on, 0 off; agent_slots: the override, null = config."
+            "description": "pause: 0 off, 1 no claims, 2 halt; agent_slots: the override, null = config; account_off, cli_off: 1 off, 0 back on."
+          },
+          "subject": {
+            "$ref": "common.v1.json#/$defs/key",
+            "description": "account_off: the routing.accounts id; cli_off: the runner cli. Present exactly for those kinds; absent for the global kinds (and in every switch.set stored before them)."
           },
           "reason": {
             "$ref": "common.v1.json#/$defs/reason_text"
@@ -1046,7 +1050,7 @@
             }
           }
         ],
-        "description": "Writes a new switch row and supersedes the active one of that kind; an expiry supersedes only the row it names."
+        "description": "Writes a new switch row and supersedes the active one of that kind and subject; an expiry supersedes only the row it names and restores the default of that kind and subject."
       },
       "task_claimed": {
         "type": "object",
@@ -1522,7 +1526,7 @@
             }
           }
         ],
-        "description": "The one terminal report, sent only once the unit is inactive. Accepted from starting or running, and from stopping by its stop_job alone, once the run no longer holds or awaits capacity. A reported result that does not fit the stage is recorded as what the facts at commit make of it: stopped or failed capacity_lost for a stopping run, lost when a restarted daemon reports it, else failed invalid_output. In its transaction every other open outbox row of the run closes: the reporting command `done`, the rest `cancelled` by this event; the repo lease frees. A failure ladder retry derives the next stage_run.created at once, with retry_after for limit and transient. A recorded cancel (stop_cause = cancel, or the task's pending_intent = cancel) takes precedence: the run's actual state, result or failure is stored, the task becomes cancelled, and no successor, retry or gate is derived. Broker usage is not here: it arrives by stage_run.capacity_observed."
+        "description": "The one terminal report, sent only once the unit is inactive. Accepted from starting or running, and from stopping by its stop_job alone, once the run no longer holds or awaits capacity. A reported result that does not fit the stage is recorded as what the facts at commit make of it: stopped or failed capacity_lost for a stopping run, lost when a restarted daemon reports it, else failed invalid_output. In its transaction every other open outbox row of the run closes: the reporting command `done`, the rest `cancelled` by this event; the repo lease frees. A failure ladder retry derives the next stage_run.created at once, with retry_after for limit and transient. A recorded cancel (stop_cause = cancel, or the task's pending_intent = cancel) takes precedence: the run's actual state, result or failure is stored, the task becomes cancelled, and no successor, retry or gate is derived. A recorded halt (stop_cause = halted) without a recorded cancel ends the run `stopped` whatever it reports, and the task becomes `queued` at the run's stage: no failure, no retry consumed, no gate, no successor; its next run there is a fresh one (new session, no previous_failure). Broker usage is not here: it arrives by stage_run.capacity_observed."
       },
       "stage_run_capacity_observed": {
         "type": "object",

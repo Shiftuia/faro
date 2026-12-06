@@ -247,7 +247,11 @@ func Queue(
 		if out.StageRuns, err = w.activeRuns(ctx, waits); err != nil {
 			return err
 		}
-		out.Accounts, err = w.queueAccounts(ctx, now, snapshot)
+		if out.Accounts, err = w.queueAccounts(ctx, now, snapshot); err != nil {
+			return err
+		}
+		entries, err := w.switchEntries(ctx)
+		queueSwitches(&out, entries)
 		return err
 	})
 	if err != nil {
@@ -736,9 +740,11 @@ func (w *writer) effectiveSwitches(ctx context.Context) (contract.HealthSwitches
 		}
 		switch s.Kind {
 		case contract.SwitchKindPause:
-			out.Paused = *s.Value == 1
+			out.Paused = *s.Value >= 1
 		case contract.SwitchKindAgentSlots:
 			out.AgentSlots = *s.Value
+		case contract.SwitchKindAccountOff, contract.SwitchKindCLIOff:
+			// Not part of the health report; GET /v1/switches and the queue carry them.
 		}
 	}
 	return out, nil

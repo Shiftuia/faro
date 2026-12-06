@@ -91,6 +91,10 @@ pre { margin: 0; max-height: 18rem; overflow: auto; font-size: 11px; background:
 .chip-allowed_warning { background: #fdf3dc; color: #8a4b02; }
 .chip-rejected { background: #fbe6e9; color: var(--bad); }
 .chip-unknown { background: var(--line); color: var(--wait); }
+.chip-off { background: var(--bad); color: #fff; font-weight: 600; }
+
+/* The emergency stop is loud: nothing runs and nothing starts while it shows. */
+.halted { background: var(--bad); color: #fff; font-weight: 700; padding: 0.15rem 0.6rem; border-radius: 4px; }
 
 /* The usage pill is a different shape and colour from a limit chip, so the
    two never read as the same kind of thing at a glance. */

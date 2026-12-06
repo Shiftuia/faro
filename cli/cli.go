@@ -182,6 +182,17 @@ func parse(args []string) (request, error) {
 			return request{}, usageErr("queue takes no argument")
 		}
 		return request{path: "/v1/queue", schema: readSchema + "queue"}, nil
+	case "halt":
+		return parseHalt(rest)
+	case "account":
+		return parseOffSwitch(rest, "account", contract.SwitchKindAccountOff)
+	case "cli":
+		return parseOffSwitch(rest, "cli", contract.SwitchKindCLIOff)
+	case "switch":
+		if len(rest) != 1 || rest[0] != "list" {
+			return request{}, usageErr("switch takes the subcommand list")
+		}
+		return request{path: "/v1/switches", schema: readSchema + "switch_list"}, nil
 	case "events":
 		return parseEvents(rest)
 	case "insights":
@@ -233,6 +244,66 @@ func parseTask(args []string) (request, error) {
 	default:
 		return request{}, usageErr("task takes the subcommand list, show, create, submit, release, label, priority or archive")
 	}
+}
+
+// haltOnLevel is the pause level that stops every run now.
+const haltOnLevel = 2
+
+// parseHalt is `halt on --reason TEXT` and `halt off [--reason TEXT]`: the pause switch at its halt level
+// or back at 0.
+func parseHalt(args []string) (request, error) {
+	if len(args) == 0 || (args[0] != "on" && args[0] != "off") {
+		return request{}, usageErr("halt takes on or off")
+	}
+	level := 0
+	if args[0] == "on" {
+		level = haltOnLevel
+	}
+	return switchRequest(args[1:], "halt "+args[0], contract.SwitchKindPause, "", level)
+}
+
+// parseOffSwitch is `account|cli off ID --reason TEXT` and `account|cli on ID [--reason TEXT]`.
+func parseOffSwitch(args []string, noun string, kind contract.SwitchKind) (request, error) {
+	if len(args) < 2 || (args[0] != "on" && args[0] != "off") || args[1] == "" || strings.HasPrefix(args[1], "-") {
+		return request{}, usageErr("%s takes on or off and an id", noun)
+	}
+	value := 0
+	if args[0] == "off" {
+		value = 1
+	}
+	return switchRequest(args[2:], noun+" "+args[0], kind, args[1], value)
+}
+
+// switchRequest posts one switch.set. Turning something on or off the stop needs no explanation, so only
+// the switching-off direction demands --reason; the clearing one records a default.
+func switchRequest(args []string, command string, kind contract.SwitchKind, subject string, value int) (request, error) {
+	flags, err := parseFlags(args, "reason")
+	if err != nil {
+		return request{}, err
+	}
+	reason, ok := flags["reason"]
+	switch {
+	case ok && reason == "":
+		return request{}, usageErr("%s: --reason is empty", command)
+	case !ok && value != 0:
+		return request{}, usageErr("%s needs --reason", command)
+	case !ok:
+		reason = command + " from the faro CLI"
+	}
+	key, err := randomIdempotencyKey()
+	if err != nil {
+		return request{}, err
+	}
+	body := map[string]any{"schema": "faro.switch-set.v1", "kind": kind, "value": value, "reason": reason,
+		"expires_at": nil, "idempotency_key": key}
+	if subject != "" {
+		body["subject"] = subject
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return request{}, fmt.Errorf("build switch request: %w", err)
+	}
+	return request{path: "/v1/switches", schema: schemaAccepted, post: true, body: raw}, nil
 }
 
 // parseGate builds the body of a gate answer from the command line: the

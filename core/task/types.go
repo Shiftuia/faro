@@ -32,6 +32,9 @@ type Env struct {
 	Graph             *graph.Graph
 	Config            contract.Config
 	AgentSkillsCommit contract.GitSHA
+	// OffAccounts and OffCLIs are the accounts and clis the runtime switches turn off now, the same
+	// ones the router skips: a limit's failover must not count a route it cannot use.
+	OffAccounts, OffCLIs map[string]bool
 }
 
 // IDSource provides deterministic derived UUIDv7 values outside the pure core.

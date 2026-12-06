@@ -673,7 +673,7 @@ func (q *Queries) RetainedBrokerRuns(ctx context.Context) ([]RetainedBrokerRunsR
 
 const switchRows = `-- name: SwitchRows :many
 SELECT s.id, s.kind, s.value_int, s.created_at, s.expires_at, s.superseded_at, e.seq AS set_seq FROM switches s JOIN events e ON e.id = s.set_event_id
-WHERE s.superseded_at IS NULL OR (s.kind = 'pause' AND s.value_int = 1 AND s.superseded_at > CAST(?1 AS TEXT))
+WHERE s.superseded_at IS NULL OR (s.kind = 'pause' AND s.value_int IN (1, 2) AND s.superseded_at > CAST(?1 AS TEXT))
 ORDER BY e.seq
 `
 
@@ -687,8 +687,8 @@ type SwitchRowsRow struct {
 	SetSeq       int64
 }
 
-// Active switches (expiry -> a switch.set decision naming set_seq) and the pause history since the oldest waiter
-// (paused share).
+// Active switches (expiry -> a switch.set decision naming set_seq) and the pause history (levels 1 and 2) since
+// the oldest waiter (paused share).
 func (q *Queries) SwitchRows(ctx context.Context, since string) ([]SwitchRowsRow, error) {
 	rows, err := q.db.QueryContext(ctx, switchRows, since)
 	if err != nil {
@@ -707,6 +707,39 @@ func (q *Queries) SwitchRows(ctx context.Context, since string) ([]SwitchRowsRow
 			&i.SupersededAt,
 			&i.SetSeq,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const switchSubjects = `-- name: SwitchSubjects :many
+SELECT s.id, s.subject FROM switches s WHERE s.superseded_at IS NULL AND s.subject <> ''
+`
+
+type SwitchSubjectsRow struct {
+	ID      string
+	Subject string
+}
+
+// The subject of each active account_off and cli_off row, joined to SwitchRows in Go by id.
+func (q *Queries) SwitchSubjects(ctx context.Context) ([]SwitchSubjectsRow, error) {
+	rows, err := q.db.QueryContext(ctx, switchSubjects)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SwitchSubjectsRow{}
+	for rows.Next() {
+		var i SwitchSubjectsRow
+		if err := rows.Scan(&i.ID, &i.Subject); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

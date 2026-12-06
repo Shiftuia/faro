@@ -94,14 +94,14 @@ func wholeSeconds(start, end time.Time) int {
 	return int(secs)
 }
 
-// pausedOverlapSeconds computes the whole-second overlap of [winStart, winEnd] with active pause=1 intervals.
+// pausedOverlapSeconds computes the whole-second overlap of [winStart, winEnd] with active pause intervals (level 1 or 2).
 func pausedOverlapSeconds(switches []parsedSwitch, winStart, winEnd time.Time) int {
 	if !winEnd.After(winStart) {
 		return 0
 	}
 	var intervals []timeInterval
 	for _, ps := range switches {
-		if ps.sw.Kind != contract.SwitchKindPause || ps.sw.Value == nil || *ps.sw.Value != 1 {
+		if ps.sw.Kind != contract.SwitchKindPause || ps.sw.Value == nil || *ps.sw.Value == 0 {
 			continue
 		}
 		start := ps.createdAt

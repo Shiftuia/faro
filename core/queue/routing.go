@@ -37,46 +37,58 @@ func FirstCandidate(cfg contract.Config, t Task) (contract.Candidate, bool) {
 	return candidates[0], true
 }
 
-// resolveExecuteRoute determines either a currently free route or the busy account holders for a waiting execute run.
-// It also returns the ordered route options so the virtual capacity pass can check remaining account slots.
+// routeResolution is what routing makes of a waiting execute run: a free route, or why there is none.
+type routeResolution struct {
+	chosen  *contract.Route
+	busy    []contract.UUID // holders of the full accounts the run could otherwise use
+	off     []contract.Key  // accounts it could use that a switch turned off, in candidate then config order
+	options []routeOption   // the usable candidates in order, for the virtual capacity pass
+}
+
+// resolveExecuteRoute determines either a currently free route or why there is none: the busy account
+// holders, or the switched-off accounts when no usable account is full. An off account is unavailable
+// like a disabled one, except that it is named: a switch is temporary, so the run waits rather than fails.
 func resolveExecuteRoute(
 	cfg contract.Config,
 	accountsByID map[contract.Key]contract.Account,
+	st switchState,
 	accountHolders map[contract.Key][]contract.UUID,
 	runOrder map[contract.UUID]int,
 	r Run,
-) (*contract.Route, []contract.UUID, []routeOption, error) {
+) (routeResolution, error) {
 	if r.Route != nil {
 		acct, ok := accountsByID[r.Route.AccountID]
 		if !ok || !acct.Enabled {
-			return nil, nil, nil, errors.New("queue: pinned account " + string(r.Route.AccountID) + " is missing or disabled")
+			return routeResolution{}, errors.New("queue: pinned account " + string(r.Route.AccountID) + " is missing or disabled")
 		}
 		if acct.CLI != r.Route.CLI {
-			return nil, nil, nil, errors.New("queue: pinned route cli does not match account cli")
+			return routeResolution{}, errors.New("queue: pinned route cli does not match account cli")
 		}
 		opt := routeOption{
 			candidate: contract.Candidate{CLI: r.Route.CLI, Model: r.Route.Model, Effort: r.Route.Effort},
 			source:    r.Route.Source,
 			accounts:  []contract.Account{acct},
 		}
+		if st.off(acct) {
+			return routeResolution{off: []contract.Key{acct.ID}, options: []routeOption{opt}}, nil
+		}
 		holders := accountHolders[acct.ID]
 		if len(holders) >= acct.MaxConcurrent {
-			return nil, slices.Clone(holders), []routeOption{opt}, nil
+			return routeResolution{busy: slices.Clone(holders), options: []routeOption{opt}}, nil
 		}
 		routeCopy := *r.Route
-		return &routeCopy, nil, []routeOption{opt}, nil
+		return routeResolution{chosen: &routeCopy, options: []routeOption{opt}}, nil
 	}
 	if r.RetryAfter != nil {
-		return nil, nil, nil, errors.New("queue: waiting execute backoff retry missing pinned route")
+		return routeResolution{}, errors.New("queue: waiting execute backoff retry missing pinned route")
 	}
 
 	candidates, source, err := resolveExecuteCandidates(cfg, r.Task)
 	if err != nil {
-		return nil, nil, nil, err
+		return routeResolution{}, err
 	}
-	options := make([]routeOption, 0, len(candidates))
+	res := routeResolution{options: make([]routeOption, 0, len(candidates))}
 	foundEnabled := false
-	var chosen *contract.Route
 	busySet := make(map[contract.UUID]bool)
 
 	for _, cand := range candidates {
@@ -89,11 +101,17 @@ func resolveExecuteRoute(
 				continue
 			}
 			foundEnabled = true
+			if st.off(acct) {
+				if !slices.Contains(res.off, acct.ID) {
+					res.off = append(res.off, acct.ID)
+				}
+				continue
+			}
 			accts = append(accts, acct)
 			holders := accountHolders[acct.ID]
 			if len(holders) < acct.MaxConcurrent {
-				if chosen == nil {
-					chosen = &contract.Route{
+				if res.chosen == nil {
+					res.chosen = &contract.Route{
 						CLI:       cand.CLI,
 						Model:     cand.Model,
 						Effort:    cand.Effort,
@@ -108,22 +126,22 @@ func resolveExecuteRoute(
 			}
 		}
 		if len(accts) > 0 {
-			options = append(options, routeOption{candidate: cand, source: source, accounts: accts})
+			res.options = append(res.options, routeOption{candidate: cand, source: source, accounts: accts})
 		}
 	}
 	if !foundEnabled && len(r.Avoid) > 0 {
 		// Nothing but avoided accounts is configured any more (config changed since the limit):
 		// asking one again is better than leaving the run waiting for a route that cannot come.
 		r.Avoid = nil
-		return resolveExecuteRoute(cfg, accountsByID, accountHolders, runOrder, r)
+		return resolveExecuteRoute(cfg, accountsByID, st, accountHolders, runOrder, r)
 	}
 	if !foundEnabled {
-		return nil, nil, nil, errors.New("queue: no enabled account for any routing candidate")
+		return routeResolution{}, errors.New("queue: no enabled account for any routing candidate")
 	}
-	if chosen != nil {
-		return chosen, nil, options, nil
+	if res.chosen == nil {
+		res.busy = sortedRunIDs(busySet, runOrder)
 	}
-	return nil, sortedRunIDs(busySet, runOrder), options, nil
+	return res, nil
 }
 
 func pickVirtualRoute(options []routeOption, remAcctSlots map[contract.Key]int) *contract.Route {

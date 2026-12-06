@@ -14,3 +14,5 @@ No network and no regex; databases and repositories live in `t.TempDir()`.
 
 ## Rules
 The acceptance criteria and pinned rules (cited in the tests as AC-n, rule n or a scenario id) are in `.agents/skills/acceptance-tests/references/step6.md`; the shared harness rules are in that skill.
+
+`halt_notify_test.go` belongs to task 1142; its choices are in `../step4/README.md`.

@@ -35,8 +35,8 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 		return Output{}, errors.New("task: unknown run state " + string(r.Record.State))
 	}
 	if p.State == contract.TerminalStageRunStateStopped &&
-		(r.Record.StopCause == nil || *r.Record.StopCause != contract.StopCauseCancel) {
-		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "stopped requires stop_cause cancel"), nil
+		(r.Record.StopCause == nil || (*r.Record.StopCause != contract.StopCauseCancel && *r.Record.StopCause != contract.StopCauseHalted)) {
+		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "stopped requires stop_cause cancel or halted"), nil
 	}
 
 	stageDef, ok := env.Graph.Stage(r.Record.Stage)
@@ -52,6 +52,15 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 	// Validate each metadata component independently so a bad
 	// transcript or malformed invocation row never destroys independently valid accounting or metadata.
 	keptInvs, keptTranscript, metaOK := sanitizeTerminalMetadata(p.Invocations, p.Transcript)
+	// A halt is no outcome of the run's own: whatever it reports, it ends stopped and its stage starts again.
+	// A delivery that reports anything but stopped did reach its target: its own report stands (a push
+	// is never replayed blind), and the next stage waits for the halt to clear.
+	if r.Record.StopCause != nil && *r.Record.StopCause == contract.StopCauseHalted && !recordedCancel &&
+		(r.Record.Kind != contract.StageKindDeliver || p.State == contract.TerminalStageRunStateStopped) {
+		p.Invocations, p.Transcript = keptInvs, keptTranscript
+		recordRunStopped(&r.Record, in.Event.Ts, p)
+		return requeueHalted(s, in, r.Record.Stage, closeRun, ids), nil
+	}
 	if !metaOK {
 		recordRunProtocolError(&r.Record, in.Event.Ts, p.RunningS, keptInvs, keptTranscript)
 		if recordedCancel {
@@ -84,7 +93,7 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 		resetsAt := copyPtr(p.Failure.ResetsAt)
 		// A limit that leaves another account or candidate to try moves the stage on to it at
 		// once, fresh, whatever it says about its reset; none left, the reset decides.
-		failover := class == contract.FailureClassLimit && routeRemains(env.Config, s, r.Record, avoidAfter(s.Runs[:rIdx], r.Record))
+		failover := class == contract.FailureClassLimit && routeRemains(env, s, r.Record, avoidAfter(s.Runs[:rIdx], r.Record))
 		if failover {
 			resetsAt = nil
 		}
@@ -126,6 +135,22 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 	default:
 		return Output{}, errors.New("task: unknown terminal run state " + string(p.State))
 	}
+}
+
+// requeueHalted returns the task of a halted run to the queue at that run's stage with its enqueue
+// position kept. No failure, retry or gate is recorded (INV-14).
+func requeueHalted(s State, in Input, stage contract.Key, closeRun *CloseRun, ids IDSource) Output {
+	from := s.Task.Record.State
+	s.Task.Record.State = contract.TaskStateQueued
+	s.Task.Record.CurrentStage = ptr(stage)
+	s.Task.Record.PendingIntent = nil
+	s.Task.Record.UpdatedAt = in.Event.Ts
+	// shortcut: state_cause has no halted value, so the move back is recorded as claimed (from/to say
+	// which way); widen the enum when the history view needs the distinction.
+	ev := makeDerived(in, ids, contract.EventKindTaskStateChanged, nil, contract.EventPayloadTaskStateChanged{
+		From: &from, To: contract.TaskStateQueued, Cause: contract.StateCauseClaimed,
+	})
+	return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}
 }
 
 func validateEndedPayload(p contract.EventPayloadStageRunEnded) error {

@@ -174,6 +174,12 @@ ORDER BY seq LIMIT sqlc.arg(max_rows);
 SELECT a.id, a.kind, a.subject, a.severity, e.ts AS raised_at
 FROM alerts a JOIN events e ON e.id = a.raised_event_id WHERE a.cleared_event_id IS NULL ORDER BY e.seq;
 
+-- name: ActiveSwitches :many
+-- The active row of each switch kind and subject with who set it and why, for GET /v1/switches and the queue's
+-- halt; Go drops those at their default.
+SELECT s.id, s.kind, s.subject, s.value_int, s.actor_kind, s.actor_id, s.reason, s.created_at, s.expires_at
+FROM switches s WHERE s.superseded_at IS NULL ORDER BY s.kind, s.subject;
+
 -- name: HealthCounts :one
 SELECT (SELECT count(*) FROM events e1) AS event_count, (SELECT max(e2.seq) FROM events e2) AS last_seq,
        (SELECT count(*) FROM outbox o1 WHERE o1.state = 'pending' AND (o1.not_before IS NULL OR o1.not_before <= CAST(sqlc.arg(now) AS TEXT))) AS outbox_due,
@@ -201,7 +207,7 @@ WHERE g.opened_event_id = sqlc.arg(event_id);
 -- name: NotificationEvent :one
 -- The about_event of a non-gate notification: alert.raised, alert.cleared,
 -- broker.event_imported or switch.set.
-SELECT kind, payload_json FROM events WHERE id = sqlc.arg(id);
+SELECT kind, payload_json, actor_id FROM events WHERE id = sqlc.arg(id);
 
 -- name: AlertByID :one
 -- An alert's condition, read to render a cleared notification, whose own

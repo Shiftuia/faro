@@ -20,6 +20,7 @@ type usagePillView struct{ ID, Cost24h, Cost7d string }
 
 type accountView struct {
 	ID        string
+	Off       bool // a switch turned the account off (read-only here)
 	NoWindows bool
 	Chips     []chip
 	Pill      usagePillView
@@ -33,6 +34,8 @@ type healthView struct {
 	AsOfTitle  string
 	AgentSlots string
 	Paused     bool
+	// Halted is the emergency stop's banner text, empty while pause is not 2.
+	Halted     string
 	Broker     string
 	OpenAlerts []string
 	Previews   []string

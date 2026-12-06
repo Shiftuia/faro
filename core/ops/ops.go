@@ -3,6 +3,7 @@ package ops
 
 import (
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
@@ -27,6 +28,7 @@ var (
 type Switch struct {
 	ID           contract.UUID
 	Kind         contract.SwitchKind
+	Subject      string // the account id or cli of account_off and cli_off; empty for the global kinds
 	Value        *int
 	SetSeq       contract.Seq
 	CreatedAt    contract.Timestamp
@@ -70,7 +72,7 @@ func Apply(
 		if !ok {
 			return Output{}, errors.New("ops: payload type mismatch for switch.set")
 		}
-		return applySwitchSet(next, in, inTS, p, ids)
+		return applySwitchSet(next, in, inTS, p, cfg, ids)
 	case contract.EventKindAlertRaised:
 		p, ok := in.Payload.(contract.EventPayloadAlertRaised)
 		if !ok {
@@ -102,7 +104,7 @@ func Apply(
 	}
 }
 
-func applySwitchSet(s State, in task.Input, inTS time.Time, p contract.EventPayloadSwitchSet, ids task.IDSource) (Output, error) {
+func applySwitchSet(s State, in task.Input, inTS time.Time, p contract.EventPayloadSwitchSet, cfg contract.Config, ids task.IDSource) (Output, error) {
 	if !validSwitchKind(p.Kind) {
 		return Output{}, errors.New("ops: unknown switch kind " + string(p.Kind))
 	}
@@ -110,6 +112,9 @@ func applySwitchSet(s State, in task.Input, inTS time.Time, p contract.EventPayl
 		return Output{}, errors.New("ops: unknown switch cause " + string(p.Cause))
 	}
 	expiresAt, rejectDetail := validateSwitchPayload(p)
+	if rejectDetail == "" && !knownSwitchSubject(p, cfg) {
+		rejectDetail = "unknown switch subject"
+	}
 	if rejectDetail != "" {
 		return reject(s, in, ids, contract.RejectReasonSchemaInvalid, rejectDetail), nil
 	}
@@ -119,7 +124,8 @@ func applySwitchSet(s State, in task.Input, inTS time.Time, p contract.EventPayl
 		}
 	}
 
-	activeIdx := findActiveSwitchIndex(s.Switches, p.Kind)
+	subject := subjectOf(p.Subject)
+	activeIdx := findActiveSwitchIndex(s.Switches, p.Kind, subject)
 	if p.Cause == contract.EventPayloadSwitchSetCauseExpired {
 		reason, detail, err := checkSwitchExpiry(s.Switches, activeIdx, in, inTS, p)
 		if err != nil {
@@ -143,6 +149,7 @@ func applySwitchSet(s State, in task.Input, inTS time.Time, p contract.EventPayl
 	s.Switches = append(s.Switches, Switch{
 		ID:        p.SwitchID,
 		Kind:      p.Kind,
+		Subject:   subject,
 		Value:     copyPtr(p.Value),
 		SetSeq:    in.Event.Seq,
 		CreatedAt: in.Event.Ts,
@@ -151,12 +158,31 @@ func applySwitchSet(s State, in task.Input, inTS time.Time, p contract.EventPayl
 	return Output{State: s}, nil
 }
 
+// knownSwitchSubject checks that an operator turning an account or cli off names one the config has;
+// switching back on and expiries never need the subject to exist, so a removed account can be cleared.
+func knownSwitchSubject(p contract.EventPayloadSwitchSet, cfg contract.Config) bool {
+	if p.Cause != contract.EventPayloadSwitchSetCauseOperator || p.Value == nil || *p.Value != 1 {
+		return true
+	}
+	subject := subjectOf(p.Subject)
+	switch p.Kind {
+	case contract.SwitchKindAccountOff:
+		return slices.ContainsFunc(cfg.Routing.Accounts, func(a contract.Account) bool { return string(a.ID) == subject })
+	case contract.SwitchKindCLIOff:
+		return slices.ContainsFunc(cfg.Routing.Accounts, func(a contract.Account) bool { return string(a.CLI) == subject })
+	case contract.SwitchKindPause, contract.SwitchKindAgentSlots:
+		return true
+	default:
+		return false
+	}
+}
+
 func validateSwitchPayload(p contract.EventPayloadSwitchSet) (*contract.Timestamp, string) {
 	if p.SwitchID == "" {
 		return nil, "missing switch_id"
 	}
-	if !validSwitchValue(p.Kind, p.Value) {
-		return nil, "switch value out of range"
+	if !ValidSwitch(p.Kind, subjectOf(p.Subject), p.Value) {
+		return nil, "switch value or subject out of range"
 	}
 	if !validText(string(p.Reason), true, 1, reasonMaxRunes) {
 		return nil, "invalid switch reason"
@@ -387,6 +413,7 @@ func cloneState(s State) State {
 			out.Switches[i] = Switch{
 				ID:           sw.ID,
 				Kind:         sw.Kind,
+				Subject:      sw.Subject,
 				Value:        copyPtr(sw.Value),
 				SetSeq:       sw.SetSeq,
 				CreatedAt:    sw.CreatedAt,
@@ -404,9 +431,9 @@ func cloneState(s State) State {
 	return out
 }
 
-func findActiveSwitchIndex(switches []Switch, kind contract.SwitchKind) int {
+func findActiveSwitchIndex(switches []Switch, kind contract.SwitchKind, subject string) int {
 	for i, sw := range switches {
-		if sw.Kind == kind && sw.SupersededAt == nil {
+		if sw.Kind == kind && sw.Subject == subject && sw.SupersededAt == nil {
 			return i
 		}
 	}
@@ -419,9 +446,18 @@ func isSwitchDefault(kind contract.SwitchKind, value *int) bool {
 		return value != nil && *value == 0
 	case contract.SwitchKindAgentSlots:
 		return value == nil
+	case contract.SwitchKindAccountOff, contract.SwitchKindCLIOff:
+		return value != nil && *value == 0
 	default:
 		return false
 	}
+}
+
+func subjectOf(p *contract.Key) string {
+	if p == nil {
+		return ""
+	}
+	return string(*p)
 }
 
 func ptr[T any](v T) *T { return &v }

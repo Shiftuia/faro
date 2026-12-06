@@ -221,6 +221,7 @@ type StageRun struct {
 type Switch struct {
 	ID           string
 	Kind         string
+	Subject      string
 	ValueInt     sql.NullInt64
 	Cause        string
 	ActorKind    string

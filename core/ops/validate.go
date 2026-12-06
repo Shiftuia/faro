@@ -30,13 +30,17 @@ func validateApplyArgs(s State, in task.Input, ids task.IDSource) (time.Time, er
 }
 
 func validateState(s State) error {
-	activeByKind := make(map[contract.SwitchKind]bool)
+	type switchKey struct {
+		kind    contract.SwitchKind
+		subject string
+	}
+	activeByKey := make(map[switchKey]bool)
 	for _, sw := range s.Switches {
 		if !validSwitchKind(sw.Kind) {
 			return errors.New("ops: unknown switch kind in state " + string(sw.Kind))
 		}
-		if !validSwitchValue(sw.Kind, sw.Value) {
-			return errors.New("ops: invalid switch value in state")
+		if !ValidSwitch(sw.Kind, sw.Subject, sw.Value) {
+			return errors.New("ops: invalid switch value or subject in state")
 		}
 		createdTS, err := parseUTC(sw.CreatedAt)
 		if err != nil {
@@ -56,10 +60,11 @@ func validateState(s State) error {
 				return errors.New("ops: switch superseded_at before created_at")
 			}
 		} else {
-			if activeByKind[sw.Kind] {
+			key := switchKey{sw.Kind, sw.Subject}
+			if activeByKey[key] {
 				return errors.New("ops: multiple active switches for kind " + string(sw.Kind))
 			}
-			activeByKind[sw.Kind] = true
+			activeByKey[key] = true
 		}
 	}
 	type alertKey struct {
@@ -89,12 +94,17 @@ func validateState(s State) error {
 	return nil
 }
 
-func validSwitchValue(kind contract.SwitchKind, value *int) bool {
+// ValidSwitch is the one rule of a switch row, shared with core/queue: pause takes 0 off, 1 no claims
+// or 2 halt; agent_slots an optional override; account_off and cli_off 0 or 1 and a subject; the
+// global kinds no subject.
+func ValidSwitch(kind contract.SwitchKind, subject string, value *int) bool {
 	switch kind {
 	case contract.SwitchKindPause:
-		return value != nil && (*value == 0 || *value == 1)
+		return subject == "" && value != nil && *value >= 0 && *value <= 2
 	case contract.SwitchKindAgentSlots:
-		return value == nil || (*value >= 0 && *value <= switchSlotsMax)
+		return subject == "" && (value == nil || (*value >= 0 && *value <= switchSlotsMax))
+	case contract.SwitchKindAccountOff, contract.SwitchKindCLIOff:
+		return subject != "" && value != nil && (*value == 0 || *value == 1)
 	default:
 		return false
 	}
@@ -144,7 +154,7 @@ func validCausationKind(k contract.EventRecordCausationKind) bool {
 
 func validSwitchKind(k contract.SwitchKind) bool {
 	switch k {
-	case contract.SwitchKindPause, contract.SwitchKindAgentSlots:
+	case contract.SwitchKindPause, contract.SwitchKindAgentSlots, contract.SwitchKindAccountOff, contract.SwitchKindCLIOff:
 		return true
 	default:
 		return false

@@ -1,0 +1,13 @@
+{
+  "schema": "faro/api-write.v1#/$defs/switch_request",
+  "valid": true,
+  "instance": {
+    "schema": "faro.switch-set.v1",
+    "kind": "account_off",
+    "subject": "primary-account",
+    "value": 1,
+    "reason": "account shared with a long interactive session",
+    "expires_at": null,
+    "idempotency_key": "maintainer:account-off:primary-account"
+  }
+}

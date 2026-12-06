@@ -189,7 +189,7 @@ func (w *writer) refuseIfPaused(ctx context.Context, spec contract.TaskSpec) (*R
 		return nil, err
 	}
 	for _, sw := range switches {
-		if sw.Kind == contract.SwitchKindPause && sw.Value != nil && *sw.Value == 1 {
+		if sw.Kind == contract.SwitchKindPause && sw.Value != nil && *sw.Value >= 1 {
 			return refuse(contract.ErrorCodePaused, "faro is paused"), nil
 		}
 	}

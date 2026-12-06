@@ -230,7 +230,7 @@ func classify(r runReport, ended contract.EventPayloadStageRunEnded) (contract.E
 	switch cause := r.record.StopCause; {
 	case cause != nil:
 		switch *cause {
-		case contract.StopCauseCancel:
+		case contract.StopCauseCancel, contract.StopCauseHalted:
 			out.State = contract.TerminalStageRunStateStopped
 		case contract.StopCauseCapacityLost:
 			fail(contract.FailureClassCapacityLost)

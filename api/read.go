@@ -74,6 +74,7 @@ func NewReadHandlerWith(db *sql.DB, cfg contract.Config, deps ReadDeps) http.Han
 	mux.HandleFunc("GET /v1/stage-runs/{id}", r.authorized(r.stageRun))
 	mux.HandleFunc("GET /v1/maintenance/{id}", r.authorized(r.maintenanceCommand))
 	mux.HandleFunc("GET /v1/queue", r.authorized(r.queue))
+	mux.HandleFunc("GET /v1/switches", r.authorized(r.switches))
 	mux.HandleFunc("GET /v1/events", r.authorized(r.events))
 	mux.HandleFunc("GET /v1/insights/{name}", r.authorized(r.insight))
 	mux.HandleFunc("GET /v1/work-types", r.authorized(r.workTypes))
@@ -180,6 +181,19 @@ func (r reader) queue(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	doc, err := engine.Queue(req.Context(), r.db, r.cfg, r.timestamp(), r.sampler())
+	if err != nil {
+		fail(w, req, err)
+		return
+	}
+	answer(w, req, doc)
+}
+
+func (r reader) switches(w http.ResponseWriter, req *http.Request) {
+	if err := noParameters(req); err != nil {
+		fail(w, req, invalid(err))
+		return
+	}
+	doc, err := engine.Switches(req.Context(), r.db, r.cfg, r.timestamp())
 	if err != nil {
 		fail(w, req, err)
 		return

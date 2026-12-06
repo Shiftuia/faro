@@ -283,11 +283,11 @@ func conclude(
 	if end.RunningS, err = runningSeconds(end.Invocations); err != nil {
 		proof.corrupt, end.Invocations, end.Transcript = true, []contract.Invocation{}, nil
 	}
-	var cancelled, lost bool
+	var stopped, lost bool
 	if cause := record.StopCause; cause != nil {
 		switch *cause {
-		case contract.StopCauseCancel:
-			cancelled = true
+		case contract.StopCauseCancel, contract.StopCauseHalted:
+			stopped = true
 		case contract.StopCauseCapacityLost:
 			lost = true
 		default:
@@ -312,7 +312,7 @@ func conclude(
 		fail(contract.FailureClassCapacityLost, run)
 	case proof.exit != nil && proof.exit.Failure != nil && !proof.corrupt:
 		end.State, end.Failure = contract.TerminalStageRunStateFailed, proof.exit.Failure
-	case cancelled:
+	case stopped:
 		end.State = contract.TerminalStageRunStateStopped
 	case unit.TimedOut:
 		fail(contract.FailureClassBudgetExhausted, "")

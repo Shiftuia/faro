@@ -25,6 +25,9 @@ import (
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 )
 
+// liveStopGrace is the daemon's limits.stop_grace_s: the unit stop's SIGTERM-to-kill window.
+const liveStopGrace = 60 * time.Second
+
 type liveFixture struct {
 	root, socket, config string
 	image                string
@@ -169,7 +172,7 @@ func (f *liveFixture) writeConfig(t *testing.T, hostres, credential string) {
 	must(t, os.WriteFile(tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN=step10-probe-placeholder\n"), 0600))
 	routing["accounts"].([]any)[0].(map[string]any)["token_file"] = tokenFile
 	limits := cfg["limits"].(map[string]any)
-	limits["stall_s"], limits["exit_grace_s"], limits["stop_grace_s"] = 90, 30, 60
+	limits["stall_s"], limits["exit_grace_s"], limits["stop_grace_s"] = 90, 30, int(liveStopGrace/time.Second)
 	cfg["maintenance"].(map[string]any)["backup_dir"] = join("backup")
 	delete(cfg["notify"].(map[string]any), "discord")
 	delete(cfg["notify"].(map[string]any), "target")

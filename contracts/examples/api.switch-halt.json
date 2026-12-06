@@ -1,0 +1,12 @@
+{
+  "schema": "faro/api-write.v1#/$defs/switch_request",
+  "valid": true,
+  "instance": {
+    "schema": "faro.switch-set.v1",
+    "kind": "pause",
+    "value": 2,
+    "reason": "runaway spend: stop everything now",
+    "expires_at": null,
+    "idempotency_key": "maintainer:halt:1"
+  }
+}

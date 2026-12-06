@@ -416,7 +416,7 @@ func validStageKind(k contract.StageKind) bool {
 
 func validStopCause(c contract.StopCause) bool {
 	switch c {
-	case contract.StopCauseCancel, contract.StopCauseCapacityLost:
+	case contract.StopCauseCancel, contract.StopCauseCapacityLost, contract.StopCauseHalted:
 		return true
 	default:
 		return false

@@ -224,7 +224,7 @@ func (e *Engine) AdvanceBrokerCursor(
 		if err != nil {
 			return err
 		}
-		return w.appendCommands(ctx, ev, nil, nil, ids)
+		return w.appendCommands(ctx, ev, nil, nil, ids, haltNotice{})
 	})
 	if errors.Is(err, errStaleCursor) {
 		return false, nil

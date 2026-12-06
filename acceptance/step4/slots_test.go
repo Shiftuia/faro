@@ -159,7 +159,7 @@ func TestFR23SwitchValueBounds(t *testing.T) {
 		value *int
 	}{
 		{"above maximum", "agent_slots", ptr(65)}, {"negative", "agent_slots", ptr(-1)},
-		{"non-boolean pause", "pause", ptr(2)}, {"null pause", "pause", nil},
+		{"pause above halt", "pause", ptr(3)}, {"null pause", "pause", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := switchSet(91, s.Now, tc.kind, tc.value, nil)

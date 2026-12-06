@@ -20,11 +20,18 @@ No claim or agent admission SHALL make active agent runs exceed effective `agent
 - **THEN** an `agent_slots` wait while deliveries go on; never above the limit; refused
 
 ### Requirement: No preemption
-No switch, limit or decision SHALL stop an active run; each SHALL only withhold new claims or admissions.
+No switch, limit or decision SHALL stop an active run except the halt (pause 2, INV-14); each other SHALL only withhold new claims or admissions, and an account or cli switched off never stops a run already on it.
 
 #### Scenario: Limits never stop runs (step4: TestFR76PauseStopsClaims, TestFR23AgentSlotsDrainDown)
 - **WHEN** pause or a slot cut commits while runs are active
 - **THEN** the runs continue and only new work waits
+
+### Requirement: Switched-off accounts
+The router SHALL treat an account switched off by `account_off`, or by `cli_off` on its cli, as unavailable and fall through to the next account of the candidate, then the next candidate; with none left and none full the run SHALL wait `account_off` naming the off accounts in candidate then config order, and a retry pinned to an off account SHALL wait the same instead of failing evaluation.
+
+#### Scenario: Fall through (step4: TestAccountAndCLISwitchesFallThroughTheCandidates, TestEveryAccountOffWaitsAccountOff, TestPinnedRetryOnAnOffAccountWaits; step12: TestAccountOffLeavesItsRunningRunAlone)
+- **WHEN** accounts or a cli are switched off, then on; every usable account is off; the one usable account is only full; a pinned retry's account is off
+- **THEN** the next available route; `account_off` naming them; `account_busy`; `account_off` naming the account; the running run untouched
 
 ### Requirement: Repo lease (FR-25)
 At most one run per repo SHALL hold its repo lease, taken by a run of any kind whose stage declares a `repo_lease` (the task's primary repo, or a configured one) and fenced by the admitting envelope `seq`; an admit SHALL carry that lease exactly when declared and a route exactly when the stage has an agent, and a result for a non-holder or older attempt SHALL be rejected.
@@ -38,7 +45,7 @@ At most one run per repo SHALL hold its repo lease, taken by a run of any kind w
 - **THEN** it shows `repo_lease` naming the holder until that run ends; `invalid_transition`; the run and its job carry the admitting `seq` as fencing token, and its end frees the repo
 
 ### Requirement: Typed waits (FR-26)
-Every queued task and active run SHALL expose typed waits (`paused`, `priority`, `agent_slots`, `account_busy`, `retry_backoff`, `repo_lease`, `broker_unavailable`, `broker_waiting`) from one snapshot by the same `queue.Evaluate` that schedules.
+Every queued task and active run SHALL expose typed waits (`paused`, `halted`, `priority`, `agent_slots`, `account_busy`, `account_off`, `retry_backoff`, `repo_lease`, `broker_unavailable`, `broker_waiting`) from one snapshot by the same `queue.Evaluate` that schedules.
 
 #### Scenario: One evaluator (step12: TestQueueAgreesWithTaskDetail, TestQueueContentionWaits)
 - **WHEN** queue and task detail are read for contended work

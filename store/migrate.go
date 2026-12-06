@@ -204,6 +204,13 @@ func applyMigration(ctx context.Context, db *sql.DB, files []migrationFile, i in
 	if _, err := tx.ExecContext(ctx, "PRAGMA user_version = "+strconv.FormatUint(uint64(fp), 10)); err != nil {
 		return fmt.Errorf("store: stamp schema fingerprint of %s: %w", name, err)
 	}
+	var violations int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM pragma_foreign_key_check").Scan(&violations); err != nil {
+		return fmt.Errorf("store: check foreign keys of %s: %w", name, err)
+	}
+	if violations != 0 {
+		return fmt.Errorf("store: migration %s leaves %d foreign key violations", name, violations)
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("store: commit migration %s: %w", name, err)
 	}

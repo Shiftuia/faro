@@ -230,8 +230,8 @@ SET state = sqlc.arg(state), done_at = CAST(sqlc.arg(now) AS TEXT), result_event
 WHERE id = sqlc.arg(id) AND attempts = sqlc.arg(attempts) AND state IN ('pending', 'dispatched'); -- enum: local
 
 -- name: InsertSwitch :exec
-INSERT INTO switches (id, kind, value_int, cause, actor_kind, actor_id, reason, created_at, expires_at, set_event_id)
-VALUES (sqlc.arg(id), sqlc.arg(kind), sqlc.narg(value_int), sqlc.arg(cause), sqlc.arg(actor_kind),
+INSERT INTO switches (id, kind, subject, value_int, cause, actor_kind, actor_id, reason, created_at, expires_at, set_event_id)
+VALUES (sqlc.arg(id), sqlc.arg(kind), sqlc.arg(subject), sqlc.narg(value_int), sqlc.arg(cause), sqlc.arg(actor_kind),
         sqlc.arg(actor_id), sqlc.arg(reason), CAST(sqlc.arg(created_at) AS TEXT), sqlc.narg(expires_at),
         sqlc.arg(set_event_id));
 

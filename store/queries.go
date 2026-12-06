@@ -61,6 +61,11 @@ func (q *Queries) SwitchRows(ctx context.Context, since string) ([]sqlcgen.Switc
 	return q.gen.SwitchRows(ctx, ts)
 }
 
+// SwitchSubjects returns the subject of each active account_off and cli_off switch.
+func (q *Queries) SwitchSubjects(ctx context.Context) ([]sqlcgen.SwitchSubjectsRow, error) {
+	return q.gen.SwitchSubjects(ctx)
+}
+
 // NextDeadline returns the earliest deadline strictly after now across all owners.
 func (q *Queries) NextDeadline(ctx context.Context, now string) (sql.NullString, error) {
 	ts, err := CanonicalTS(now)
@@ -447,6 +452,11 @@ func (q *Queries) EventsSince(ctx context.Context, arg EventsSinceParams) ([]sql
 // OpenAlerts returns uncleared alerts.
 func (q *Queries) OpenAlerts(ctx context.Context) ([]sqlcgen.OpenAlertsRow, error) {
 	return q.gen.OpenAlerts(ctx)
+}
+
+// ActiveSwitches returns the active row of each switch kind and subject.
+func (q *Queries) ActiveSwitches(ctx context.Context) ([]sqlcgen.ActiveSwitchesRow, error) {
+	return q.gen.ActiveSwitches(ctx)
 }
 
 // LastMaintenance returns the latest successful run of each maintenance kind.

@@ -1,0 +1,19 @@
+{
+  "schema": "faro/event.v1",
+  "valid": true,
+  "instance": {
+    "schema": "faro.event.v1",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000471",
+    "seq": 571,
+    "ts": "2026-12-06T10:00:00Z",
+    "kind": "switch.set",
+    "task_id": null,
+    "stage_run_id": null,
+    "actor": {"kind": "human", "id": "maintainer"},
+    "causation_id": null,
+    "causation_kind": null,
+    "causation_attempt": null,
+    "idempotency_key": "maintainer:cli-off:codex",
+    "payload": {"switch_id": "0193a1b2-c3d4-7e5f-8a9b-000000000042", "kind": "cli_off", "subject": "codex", "value": 1, "reason": "codex outage", "expires_at": null, "cause": "operator", "expires_set_seq": null}
+  }
+}

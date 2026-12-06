@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/ops"
@@ -90,6 +91,7 @@ func (w *writer) appendCommands(
 	derived []contract.EventRecord,
 	commands []task.Command,
 	ids task.IDSource,
+	halt haltNotice,
 ) error {
 	for _, c := range commands {
 		if err := w.insertCommand(ctx, c.Record, c.Payload); err != nil {
@@ -100,7 +102,7 @@ func (w *writer) appendCommands(
 	if err != nil {
 		return err
 	}
-	routes := notify.Routes{Sinks: notify.Sinks(w.e.cfg.Notify), NotifyOnEnd: notifyOnEnd}
+	routes := notify.Routes{Sinks: notify.Sinks(w.e.cfg.Notify), NotifyOnEnd: notifyOnEnd, HaltStarted: halt.started, HaltEnded: halt.ended}
 	for _, c := range notify.For(in, derived, routes, ids.Next) {
 		if err := w.insertCommand(ctx, c, c.Payload); err != nil {
 			return err
@@ -196,7 +198,10 @@ func (w *writer) applyTask(ctx context.Context, ev contract.EventRecord, payload
 		return outcome{}, err
 	}
 	in := task.Input{Event: ev, Payload: payload}
-	env := task.Env{Graph: agg.graph, Config: w.e.cfg, AgentSkillsCommit: w.e.agentSkillsCommit}
+	env, err := w.taskEnv(ctx, agg)
+	if err != nil {
+		return outcome{}, err
+	}
 	out, err := task.Apply(agg.state, in, env, ids)
 	if err != nil {
 		return outcome{}, err
@@ -227,7 +232,7 @@ func (w *writer) applyTask(ctx context.Context, ev contract.EventRecord, payload
 			return outcome{}, fmt.Errorf("engine: close commands of run %s: %w", run.StageRunID, err)
 		}
 	}
-	if err := w.appendCommands(ctx, ev, records, out.Commands, ids); err != nil {
+	if err := w.appendCommands(ctx, ev, records, out.Commands, ids, haltNotice{}); err != nil {
 		return outcome{}, err
 	}
 	return outcome{seq: ev.Seq}, nil
@@ -266,10 +271,97 @@ func (w *writer) applyOps(
 	if err := w.saveSwitches(ctx, state, out.State, ev, payload); err != nil {
 		return outcome{}, err
 	}
-	if err := w.appendCommands(ctx, ev, records, out.Commands, ids); err != nil {
+	set, isSwitch := payload.(contract.EventPayloadSwitchSet)
+	if isSwitch && set.Kind == contract.SwitchKindPause && set.Value != nil && *set.Value == 2 {
+		if err := w.haltRuns(ctx, ev, payload, ids); err != nil {
+			return outcome{}, err
+		}
+	}
+	// The prior state decides which way the halt moved: a halt on over a halt is no new stop.
+	wasHalted := haltActive(state.Switches)
+	pauseSet := isSwitch && set.Kind == contract.SwitchKindPause && set.Cause == contract.EventPayloadSwitchSetCauseOperator
+	isHalt := set.Value != nil && *set.Value == 2
+	halt := haltNotice{started: pauseSet && isHalt && !wasHalted, ended: pauseSet && !isHalt && wasHalted}
+	if err := w.appendCommands(ctx, ev, records, out.Commands, ids, halt); err != nil {
 		return outcome{}, err
 	}
 	return outcome{seq: ev.Seq}, nil
+}
+
+// taskEnv is the context the task aggregate applies in, with the switches in effect now.
+func (w *writer) taskEnv(ctx context.Context, agg aggregate) (task.Env, error) {
+	env := task.Env{
+		Graph: agg.graph, Config: w.e.cfg, AgentSkillsCommit: w.e.agentSkillsCommit,
+		OffAccounts: map[string]bool{}, OffCLIs: map[string]bool{},
+	}
+	rows, err := w.q.ActiveSwitches(ctx)
+	if err != nil {
+		return task.Env{}, fmt.Errorf("engine: switches: %w", err)
+	}
+	for _, r := range rows {
+		on := r.ValueInt.Valid && r.ValueInt.Int64 == 1
+		switch contract.SwitchKind(r.Kind) {
+		case contract.SwitchKindAccountOff:
+			env.OffAccounts[r.Subject] = on
+		case contract.SwitchKindCLIOff:
+			env.OffCLIs[r.Subject] = on
+		case contract.SwitchKindPause, contract.SwitchKindAgentSlots:
+		}
+	}
+	return env, nil
+}
+
+// haltNotice says whether an input started or ended a halt, for the notification.
+type haltNotice struct{ started, ended bool }
+
+// haltActive reports whether the pause switch is at 2 in state.
+func haltActive(switches []ops.Switch) bool {
+	return slices.ContainsFunc(switches, func(s ops.Switch) bool {
+		return s.Kind == contract.SwitchKindPause && s.SupersededAt == nil && s.Value != nil && *s.Value == 2
+	})
+}
+
+// haltRuns stops every active run the halt (pause 2) reaches, in the transaction that turned it on:
+// one stop_job each with cause halted, through the stop path a cancel uses (INV-14). Runs that are
+// waiting wait on; a run that starts later cannot, nothing is admitted while the halt holds.
+func (w *writer) haltRuns(ctx context.Context, ev contract.EventRecord, payload any, ids task.IDSource) error {
+	rows, err := w.q.ActiveStageRuns(ctx)
+	if err != nil {
+		return fmt.Errorf("engine: halt: %w", err)
+	}
+	for _, row := range rows {
+		if row.State != string(contract.StageRunStateStarting) && row.State != string(contract.StageRunStateRunning) {
+			continue
+		}
+		agg, err := w.loadTask(ctx, row.TaskID)
+		if err != nil {
+			return err
+		}
+		taskID := contract.UUID(row.TaskID)
+		haltEv := ev
+		haltEv.TaskID = &taskID
+		in := task.Input{Event: haltEv, Payload: payload}
+		env, err := w.taskEnv(ctx, agg)
+		if err != nil {
+			return err
+		}
+		out, err := task.Halt(agg.state, in, env, ids)
+		if err != nil {
+			return err
+		}
+		if len(out.Commands) == 0 {
+			continue
+		}
+		if err := w.saveTask(ctx, agg, out.State, in, nil); err != nil {
+			return err
+		}
+		for _, c := range out.Commands {
+			if err := w.insertCommand(ctx, c.Record, c.Payload); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // decide stamps the evaluator's proposal as an input and applies it. A proposal

@@ -17,11 +17,14 @@ type Sink struct {
 }
 
 // Routes is what For needs beyond the input and its derived events: the
-// configured sinks, in order, and whether the input's task notifies on its
-// end.
+// configured sinks, in order, whether the input's task notifies on its
+// end, and whether the input is the switch.set that started or ended a halt
+// (the event alone does not say what it replaced, so a repeated halt on is no start).
 type Routes struct {
 	Sinks       []Sink
 	NotifyOnEnd bool
+	HaltStarted bool
+	HaltEnded   bool
 }
 
 // Sinks lists the chat sink, when notify.target is set, then the agent sink
@@ -62,8 +65,11 @@ func For(
 	case contract.EventKindBrokerEventImported:
 		cmds = append(cmds, buildCommands(in, in.ID, copyPtr(in.TaskID), contract.NotificationTemplateBrokerEvent, r.Sinks, nextID)...)
 	case contract.EventKindSwitchSet:
-		if isExpiredSwitch(in.Payload) {
+		switch {
+		case isExpiredSwitch(in.Payload):
 			cmds = append(cmds, buildCommands(in, in.ID, nil, contract.NotificationTemplateSwitchExpired, r.Sinks, nextID)...)
+		case r.HaltStarted || r.HaltEnded:
+			cmds = append(cmds, buildCommands(in, in.ID, nil, contract.NotificationTemplateHalt, r.Sinks, nextID)...)
 		}
 	case contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled, contract.EventKindGateAnswered,
 		contract.EventKindTaskReleased, contract.EventKindTaskLabelled, contract.EventKindTaskPrioritySet, contract.EventKindTaskArchived,

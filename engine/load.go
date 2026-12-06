@@ -508,11 +508,20 @@ func (w *writer) switches(ctx context.Context, since string) ([]ops.Switch, erro
 	if err != nil {
 		return nil, fmt.Errorf("engine: switches: %w", err)
 	}
+	subjects, err := w.q.SwitchSubjects(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("engine: switch subjects: %w", err)
+	}
+	subjectOf := make(map[string]string, len(subjects))
+	for _, s := range subjects {
+		subjectOf[s.ID] = s.Subject
+	}
 	out := make([]ops.Switch, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, ops.Switch{
 			ID:           contract.UUID(r.ID),
 			Kind:         contract.SwitchKind(r.Kind),
+			Subject:      subjectOf[r.ID],
 			Value:        optionalInt[int](r.ValueInt),
 			SetSeq:       contract.Seq(r.SetSeq),
 			CreatedAt:    contract.Timestamp(r.CreatedAt),

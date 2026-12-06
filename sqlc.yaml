@@ -11,6 +11,7 @@ sql:
       - "db/migrations/0002_stage_output.sql"
       - "db/migrations/0003_notify_on_end.sql"
       - "db/migrations/0004_backlog.sql"
+      - "db/migrations/0005_halt_and_subject_switches.sql"
     gen:
       go:
         package: "sqlcgen"

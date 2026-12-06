@@ -33,6 +33,9 @@ func buildHealth(reads screenReads, now time.Time) healthView {
 		for _, a := range reads.queue.Accounts {
 			v.Accounts = append(v.Accounts, accountViewOf(a, now))
 		}
+		if h := reads.queue.Halt; h != nil {
+			v.Halted = "HALTED by " + h.Actor.ID + ": " + string(h.Reason)
+		}
 	}
 	return v
 }
@@ -62,7 +65,7 @@ func brokerText(b contract.HealthBroker) string {
 }
 
 func accountViewOf(a contract.QueueAccount, now time.Time) accountView {
-	v := accountView{ID: string(a.AccountID), NoWindows: len(a.Windows) == 0}
+	v := accountView{ID: string(a.AccountID), Off: a.SwitchedOff, NoWindows: len(a.Windows) == 0}
 	v.Pill = usagePillView{
 		ID: string(a.AccountID), Cost24h: moneyOrDash(a.Usage24H.CostUSD, a.Usage24H.Partial),
 		Cost7d: moneyOrDash(a.Usage7D.CostUSD, a.Usage7D.Partial),

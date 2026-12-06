@@ -28,14 +28,14 @@
 {{define "health"}}{{if .Error}}<p class="error">{{.Error}}</p>{{else}}<p class="health-line">
 <span class="dot dot-{{.Status}}" title="{{.Status}}"></span>
 <span class="revision">{{.Revision}}</span>
-{{if .Paused}}<span class="paused">paused</span>{{end}}
+{{if .Halted}}<span class="halted">{{.Halted}}</span>{{else if .Paused}}<span class="paused">paused</span>{{end}}
 {{if .Broker}}<span class="broker">broker {{.Broker}}</span>{{end}}
 <span class="slots">slots {{.AgentSlots}}</span>
 <span class="asof">as of <span title="{{.AsOfTitle}}">{{.AsOf}}</span></span>
 </p>
 {{range .Accounts}}{{$acc := .}}<p class="account">
 <span class="account-id">{{.ID}}</span>
-{{if .NoWindows}}<span class="chip">{{.ID}} not reported yet</span>
+{{if .Off}}<span class="chip chip-off">{{.ID}} off</span> {{end}}{{if .NoWindows}}<span class="chip">{{.ID}} not reported yet</span>
 {{else}}{{range .Chips}}<span class="chip chip-{{.Status}}">{{$acc.ID}} {{.Text}}{{if .Reset}} {{.Reset}}{{end}}</span> {{end}}{{end}}
 <span class="usage">{{.Pill.ID}} {{.Pill.Cost24h}} (24h) &middot; {{.Pill.Cost7d}} (7d)</span>
 </p>{{end}}

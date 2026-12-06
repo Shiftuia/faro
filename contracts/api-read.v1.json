@@ -661,7 +661,9 @@
         "computed_at",
         "tasks",
         "stage_runs",
-        "accounts"
+        "accounts",
+        "halt",
+        "clis_off"
       ],
       "properties": {
         "schema": {
@@ -793,6 +795,25 @@
             "$ref": "#/$defs/queue_account"
           },
           "description": "Every configured account, enabled or not, in config order."
+        },
+        "halt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/switch_entry"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The active pause switch while it is 2 (the emergency stop), else null."
+        },
+        "clis_off": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/cli"
+          },
+          "uniqueItems": true,
+          "description": "The subjects of the active cli_off switches set to 1, sorted."
         }
       }
     },
@@ -809,7 +830,8 @@
         "usage_7d",
         "windows",
         "windows_observed_at",
-        "windows_stage_run_id"
+        "windows_stage_run_id",
+        "switched_off"
       ],
       "properties": {
         "account_id": {
@@ -820,6 +842,10 @@
         },
         "enabled": {
           "type": "boolean"
+        },
+        "switched_off": {
+          "type": "boolean",
+          "description": "An active account_off switch names this account, or an active cli_off switch names its cli; the router does not route to it. Independent of enabled (the static config form)."
         },
         "max_concurrent": {
           "type": "integer",
@@ -1079,7 +1105,7 @@
               "type": "null"
             }
           ],
-          "description": "paused: expires_at; retry_backoff: retry_after."
+          "description": "paused, halted: expires_at; retry_backoff: retry_after."
         },
         "switch_id": {
           "anyOf": [
@@ -1090,7 +1116,7 @@
               "type": "null"
             }
           ],
-          "description": "paused."
+          "description": "paused, halted: the active pause switch."
         },
         "holders": {
           "type": "array",
@@ -1118,6 +1144,13 @@
             "null"
           ],
           "description": "broker_waiting: the adapter's live wait sample, passed through and opaque to faro."
+        },
+        "accounts": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/account_id"
+          },
+          "description": "account_off: the switched-off accounts the run could otherwise use, in routing candidate then config order; absent for every other kind."
         }
       },
       "description": "Why a queued task or a waiting/starting run does not proceed, computed from the live snapshot at read time, never stored, in precedence order. A flat record: the fields that do not apply to the kind are null or empty (semantic rule)."
@@ -1131,8 +1164,101 @@
         "retry_backoff",
         "repo_lease",
         "broker_unavailable",
-        "broker_waiting"
-      ]
+        "broker_waiting",
+        "halted",
+        "account_off"
+      ],
+      "description": "halted: pause 2 is on; nothing is claimed or admitted until it clears. account_off: every account the run's routing candidates (or its pinned route) could use is switched off by account_off or cli_off."
+    },
+    "switch_list": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "computed_at",
+        "switches"
+      ],
+      "properties": {
+        "schema": {
+          "const": "faro.api.v1.switch_list"
+        },
+        "computed_at": {
+          "$ref": "common.v1.json#/$defs/timestamp"
+        },
+        "switches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/switch_entry"
+          },
+          "description": "Every switch in effect: the active row of each kind and subject whose value is not its default (pause 0, agent_slots null, account_off and cli_off 0), ordered by kind as switch_kind lists them, then subject."
+        }
+      },
+      "description": "GET /v1/switches."
+    },
+    "switch_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "switch_id",
+        "kind",
+        "subject",
+        "value",
+        "actor",
+        "reason",
+        "created_at",
+        "expires_at"
+      ],
+      "properties": {
+        "switch_id": {
+          "$ref": "common.v1.json#/$defs/uuid"
+        },
+        "kind": {
+          "$ref": "common.v1.json#/$defs/switch_kind"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/key"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "account_off, cli_off: the account id or cli; null for the global kinds."
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "actor": {
+          "$ref": "common.v1.json#/$defs/actor"
+        },
+        "reason": {
+          "$ref": "common.v1.json#/$defs/reason_text"
+        },
+        "created_at": {
+          "$ref": "common.v1.json#/$defs/timestamp"
+        },
+        "expires_at": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "description": "One active switch row as the operator set it."
     },
     "health": {
       "type": "object",

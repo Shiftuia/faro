@@ -113,6 +113,22 @@ func RenderSwitchExpired(s SwitchExpired) (title, body string) {
 	return title, fmt.Sprintf("switch %s expired back to its default", s.Kind)
 }
 
+// Halt is what RenderHalt needs of an operator switch that turned the halt on or off.
+type Halt struct {
+	On     bool
+	Actor  string
+	Reason string
+}
+
+// RenderHalt renders the emergency stop going on or off, with who did it and why.
+func RenderHalt(h Halt) (title, body string) {
+	title = "halt: off"
+	if h.On {
+		title = "halt: on"
+	}
+	return title, clip(title, "set by "+h.Actor+"\nreason: ", h.Reason, "")
+}
+
 // TaskEnded is what RenderTaskEnded needs to report a task's end.
 type TaskEnded struct {
 	TaskID contract.UUID

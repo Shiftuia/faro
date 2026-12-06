@@ -1758,8 +1758,12 @@ type EventPayloadStageRunCreatedInputsGateAnswer struct {
 // stage_run.created at once, with retry_after for limit and transient. A
 // recorded cancel (stop_cause = cancel, or the task's pending_intent = cancel)
 // takes precedence: the run's actual state, result or failure is stored, the
-// task becomes cancelled, and no successor, retry or gate is derived. Broker
-// usage is not here: it arrives by stage_run.capacity_observed.
+// task becomes cancelled, and no successor, retry or gate is derived. A
+// recorded halt (stop_cause = halted) without a recorded cancel ends the run
+// `stopped` whatever it reports, and the task becomes `queued` at the run's
+// stage: no failure, no retry consumed, no gate, no successor; its next run
+// there is a fresh one (new session, no previous_failure). Broker usage is not
+// here: it arrives by stage_run.capacity_observed.
 type EventPayloadStageRunEnded struct {
 	Failure *EventPayloadStageRunEndedFailure `json:"failure"`
 
@@ -1893,8 +1897,9 @@ type EventPayloadStageRunStartedProcess struct {
 // run; the capacity of a stopping run is released only after it.
 type EventPayloadStageRunUnitQuiesced map[string]interface{}
 
-// Writes a new switch row and supersedes the active one of that kind; an expiry
-// supersedes only the row it names.
+// Writes a new switch row and supersedes the active one of that kind and
+// subject; an expiry supersedes only the row it names and restores the default
+// of that kind and subject.
 type EventPayloadSwitchSet struct {
 	// expired: a Schedule decision (actor system) restoring the default at
 	// expires_at; notified.
@@ -1914,10 +1919,16 @@ type EventPayloadSwitchSet struct {
 	// Reason corresponds to the JSON schema field "reason".
 	Reason ReasonText `json:"reason"`
 
+	// account_off: the routing.accounts id; cli_off: the runner cli. Present exactly
+	// for those kinds; absent for the global kinds (and in every switch.set stored
+	// before them).
+	Subject *Key `json:"subject,omitzero"`
+
 	// SwitchID corresponds to the JSON schema field "switch_id".
 	SwitchID UUID `json:"switch_id"`
 
-	// pause: 1 on, 0 off; agent_slots: the override, null = config.
+	// pause: 0 off, 1 no claims, 2 halt; agent_slots: the override, null = config;
+	// account_off, cli_off: 1 off, 0 back on.
 	Value *int `json:"value"`
 }
 
@@ -2944,6 +2955,7 @@ type NotificationTemplate string
 const NotificationTemplateAlert NotificationTemplate = "alert"
 const NotificationTemplateBrokerEvent NotificationTemplate = "broker_event"
 const NotificationTemplateGateOpened NotificationTemplate = "gate_opened"
+const NotificationTemplateHalt NotificationTemplate = "halt"
 const NotificationTemplateSwitchExpired NotificationTemplate = "switch_expired"
 const NotificationTemplateTaskEnded NotificationTemplate = "task_ended"
 
@@ -3095,8 +3107,14 @@ type Queue struct {
 	// Every configured account, enabled or not, in config order.
 	Accounts []QueueAccount `json:"accounts"`
 
+	// The subjects of the active cli_off switches set to 1, sorted.
+	ClisOff []CLI `json:"clis_off"`
+
 	// ComputedAt corresponds to the JSON schema field "computed_at".
 	ComputedAt Timestamp `json:"computed_at"`
+
+	// The active pause switch while it is 2 (the emergency stop), else null.
+	Halt *SwitchEntry `json:"halt"`
 
 	// Schema corresponds to the JSON schema field "schema".
 	Schema string `json:"schema"`
@@ -3127,6 +3145,11 @@ type QueueAccount struct {
 
 	// MaxConcurrent corresponds to the JSON schema field "max_concurrent".
 	MaxConcurrent int `json:"max_concurrent"`
+
+	// An active account_off switch names this account, or an active cli_off switch
+	// names its cli; the router does not route to it. Independent of enabled (the
+	// static config form).
+	SwitchedOff bool `json:"switched_off"`
 
 	// Summed exactly over the invocations that ended in [computed_at - 24 h,
 	// computed_at) of runs routed to this account; zero rows sum to zero.
@@ -3500,7 +3523,7 @@ type StageResultBody map[string]interface{}
 
 // One attempt of one stage: GET /v1/stage-runs/{id}, and embedded whole in the run
 // manifest. `result` is valid against `result_schema`. failure_class iff failed;
-// stop_cause = cancel iff stopped. No message text.
+// stopped iff stop_cause is cancel or halted. No message text.
 type StageRunRecord struct {
 	AgentSkillsCommit *GitSHA `json:"agent_skills_commit"`
 
@@ -3627,11 +3650,53 @@ type StopCause string
 
 const StopCauseCancel StopCause = "cancel"
 const StopCauseCapacityLost StopCause = "capacity_lost"
+const StopCauseHalted StopCause = "halted"
+
+// One active switch row as the operator set it.
+type SwitchEntry struct {
+	// Actor corresponds to the JSON schema field "actor".
+	Actor Actor `json:"actor"`
+
+	// CreatedAt corresponds to the JSON schema field "created_at".
+	CreatedAt Timestamp `json:"created_at"`
+
+	ExpiresAt *Timestamp `json:"expires_at"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind SwitchKind `json:"kind"`
+
+	// Reason corresponds to the JSON schema field "reason".
+	Reason ReasonText `json:"reason"`
+
+	// account_off, cli_off: the account id or cli; null for the global kinds.
+	Subject *Key `json:"subject"`
+
+	// SwitchID corresponds to the JSON schema field "switch_id".
+	SwitchID UUID `json:"switch_id"`
+
+	Value *int `json:"value"`
+}
 
 type SwitchKind string
 
+const SwitchKindAccountOff SwitchKind = "account_off"
 const SwitchKindAgentSlots SwitchKind = "agent_slots"
+const SwitchKindCLIOff SwitchKind = "cli_off"
 const SwitchKindPause SwitchKind = "pause"
+
+// GET /v1/switches.
+type SwitchList struct {
+	// ComputedAt corresponds to the JSON schema field "computed_at".
+	ComputedAt Timestamp `json:"computed_at"`
+
+	// Schema corresponds to the JSON schema field "schema".
+	Schema string `json:"schema"`
+
+	// Every switch in effect: the active row of each kind and subject whose value is
+	// not its default (pause 0, agent_slots null, account_off and cli_off 0), ordered
+	// by kind as switch_kind lists them, then subject.
+	Switches []SwitchEntry `json:"switches"`
+}
 
 // POST /v1/switches; clearing is setting the default.
 type SwitchRequest struct {
@@ -3649,7 +3714,13 @@ type SwitchRequest struct {
 	// Schema corresponds to the JSON schema field "schema".
 	Schema string `json:"schema"`
 
-	// pause: 1 on, 0 off; agent_slots: override, null = config.
+	// account_off: a configured routing.accounts id; cli_off: a cli some configured
+	// account names. Required for those kinds, refused for pause and agent_slots (422
+	// schema_invalid).
+	Subject *Key `json:"subject,omitzero"`
+
+	// pause: 0 off, 1 no claims, 2 halt; agent_slots: override, null = config;
+	// account_off, cli_off: 1 off, 0 back on.
 	Value *int `json:"value"`
 }
 
@@ -4160,6 +4231,10 @@ type Vocabulary struct {
 // live snapshot at read time, never stored, in precedence order. A flat record:
 // the fields that do not apply to the kind are null or empty (semantic rule).
 type Wait struct {
+	// account_off: the switched-off accounts the run could otherwise use, in routing
+	// candidate then config order; absent for every other kind.
+	Accounts []Key `json:"accounts,omitzero"`
+
 	// broker_waiting: the adapter's live wait sample, passed through and opaque to
 	// faro.
 	Broker *WaitBroker `json:"broker"`
@@ -4173,10 +4248,10 @@ type Wait struct {
 	// priority: place in (class, enqueue_seq) order.
 	Position *int `json:"position"`
 
-	// paused.
+	// paused, halted: the active pause switch.
 	SwitchID *UUID `json:"switch_id"`
 
-	// paused: expires_at; retry_backoff: retry_after.
+	// paused, halted: expires_at; retry_backoff: retry_after.
 	Until *Timestamp `json:"until"`
 }
 
@@ -4187,9 +4262,11 @@ type WaitBroker map[string]interface{}
 type WaitKind string
 
 const WaitKindAccountBusy WaitKind = "account_busy"
+const WaitKindAccountOff WaitKind = "account_off"
 const WaitKindAgentSlots WaitKind = "agent_slots"
 const WaitKindBrokerUnavailable WaitKind = "broker_unavailable"
 const WaitKindBrokerWaiting WaitKind = "broker_waiting"
+const WaitKindHalted WaitKind = "halted"
 const WaitKindPaused WaitKind = "paused"
 const WaitKindPriority WaitKind = "priority"
 const WaitKindRepoLease WaitKind = "repo_lease"

@@ -434,6 +434,12 @@ func (s *Notifications) render(
 			return notify.Message{}, err
 		}
 		msg.Title, msg.Body = notify.RenderSwitchExpired(expired)
+	case contract.NotificationTemplateHalt:
+		halt, err := renderHalt(ctx, q, payload.AboutEventID)
+		if err != nil {
+			return notify.Message{}, err
+		}
+		msg.Title, msg.Body = notify.RenderHalt(halt)
 	case contract.NotificationTemplateTaskEnded:
 		if !taskID.Valid {
 			return notify.Message{}, fmt.Errorf("dispatch: task_ended notification without a task")
@@ -597,4 +603,16 @@ func renderSwitchExpired(ctx context.Context, q *store.Queries, eventID contract
 		return notify.SwitchExpired{}, fmt.Errorf("dispatch: switch.set %s: %w", eventID, err)
 	}
 	return notify.SwitchExpired{Kind: set.Kind}, nil
+}
+
+func renderHalt(ctx context.Context, q *store.Queries, eventID contract.UUID) (notify.Halt, error) {
+	event, err := q.NotificationEvent(ctx, string(eventID))
+	if err != nil {
+		return notify.Halt{}, fmt.Errorf("dispatch: notification event %s: %w", eventID, err)
+	}
+	var set contract.EventPayloadSwitchSet
+	if err := json.Unmarshal([]byte(event.PayloadJson), &set); err != nil {
+		return notify.Halt{}, fmt.Errorf("dispatch: switch.set %s: %w", eventID, err)
+	}
+	return notify.Halt{On: set.Value != nil && *set.Value == 2, Actor: event.ActorID, Reason: string(set.Reason)}, nil
 }

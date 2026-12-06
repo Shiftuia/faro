@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "faro/stage-run.v1",
   "title": "Stage run (read model)",
-  "description": "One attempt of one stage: GET /v1/stage-runs/{id}, and embedded whole in the run manifest. `result` is valid against `result_schema`. failure_class iff failed; stop_cause = cancel iff stopped. No message text.",
+  "description": "One attempt of one stage: GET /v1/stage-runs/{id}, and embedded whole in the run manifest. `result` is valid against `result_schema`. failure_class iff failed; stopped iff stop_cause is cancel or halted. No message text.",
   "type": "object",
   "additionalProperties": false,
   "required": [

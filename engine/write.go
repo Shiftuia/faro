@@ -121,13 +121,14 @@ func (e *Engine) SetSwitch(
 		p, err := decodeStored[contract.EventPayloadSwitchSet](
 			"faro/event.v1#/$defs/payload/switch_set", []byte(prior.PayloadJson))
 		return p.Kind == req.Kind && p.Reason == req.Reason && equal(p.Value, req.Value) &&
-			equal(p.ExpiresAt, expiresAt), err
+			equal(p.Subject, req.Subject) && equal(p.ExpiresAt, expiresAt), err
 	}
 	// A switch has no target, so unknown_entity cannot come back for it.
 	return e.keyed(ctx, ev, contract.ErrorCodeNotFound, same, func(w *writer, ev contract.EventRecord) (func() (outcome, error), error) {
 		payload := contract.EventPayloadSwitchSet{
 			SwitchID:  w.e.newID(),
 			Kind:      req.Kind,
+			Subject:   req.Subject,
 			Value:     req.Value,
 			Reason:    req.Reason,
 			ExpiresAt: expiresAt,

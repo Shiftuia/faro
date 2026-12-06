@@ -41,8 +41,8 @@ type Run struct {
 	RetryAfter *contract.Timestamp
 	// Avoid names the accounts a limit just stopped this stage on: a fresh route skips them while
 	// another remains, so a limited account is not asked again.
-	Avoid []contract.Key
-	RepoID     contract.Key // requested or held repo lease the stage declares, any kind; empty when it declares none
+	Avoid  []contract.Key
+	RepoID contract.Key // requested or held repo lease the stage declares, any kind; empty when it declares none
 	// Capacity is the latest observed status of the run's reservation, nil before
 	// the first one, and RequestPending marks a request not answered yet.
 	Capacity       *contract.BrokerStatus
@@ -120,10 +120,11 @@ func Evaluate(s Snapshot) (*Decision, WaitMap, error) {
 	}
 	nowTS := formatUTC(now)
 
-	effectiveSlots, pauseSwitch := activeSwitchState(switches, s.Config.Limits.AgentSlots)
+	st := activeSwitchState(switches, s.Config.Limits.AgentSlots)
+	effectiveSlots := st.slots
 	agentHolders, accountHolders, repoHolders, runOrder := collectHolders(runs)
 
-	items, err := buildWorkItems(s, now, runs, accountsByID, effectiveSlots, pauseSwitch, agentHolders, accountHolders, repoHolders, runOrder)
+	items, err := buildWorkItems(s, now, runs, accountsByID, st, agentHolders, accountHolders, repoHolders, runOrder)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -136,8 +137,12 @@ func Evaluate(s Snapshot) (*Decision, WaitMap, error) {
 	if d := nextSwitchExpiry(switches, now, nowTS); d != nil {
 		return d, waits, nil
 	}
-	if d := nextGateDeadline(gates, now, nowTS); d != nil {
-		return d, waits, nil
+	// An open gate stays open while the halt holds: its timed default cancels the task without the owner,
+	// and fires once the halt clears.
+	if st.halt == nil {
+		if d := nextGateDeadline(gates, now, nowTS); d != nil {
+			return d, waits, nil
+		}
 	}
 	return workDecision, waits, nil
 }
@@ -257,13 +262,14 @@ func validateConfig(cfg contract.Config) (map[contract.Key]contract.Account, err
 
 func parseSwitches(in []ops.Switch) ([]parsedSwitch, error) {
 	out := make([]parsedSwitch, 0, len(in))
-	active := make(map[contract.SwitchKind]bool)
+	type switchKey struct {
+		kind    contract.SwitchKind
+		subject string
+	}
+	active := make(map[switchKey]bool)
 	for _, sw := range in {
-		if !validSwitchKind(sw.Kind) {
-			return nil, errors.New("queue: unknown switch kind " + string(sw.Kind))
-		}
-		if !validSwitchValue(sw.Kind, sw.Value) {
-			return nil, errors.New("queue: invalid switch value")
+		if !ops.ValidSwitch(sw.Kind, sw.Subject, sw.Value) {
+			return nil, errors.New("queue: invalid switch " + string(sw.Kind))
 		}
 		createdAt, err := parseUTC(sw.CreatedAt)
 		if err != nil {
@@ -288,10 +294,11 @@ func parseSwitches(in []ops.Switch) ([]parsedSwitch, error) {
 			}
 			superseded = &t
 		} else {
-			if active[sw.Kind] {
+			key := switchKey{sw.Kind, sw.Subject}
+			if active[key] {
 				return nil, errors.New("queue: multiple active switches for kind " + string(sw.Kind))
 			}
-			active[sw.Kind] = true
+			active[key] = true
 		}
 		out = append(out, parsedSwitch{sw: sw, createdAt: createdAt, expiresAt: expiresAt, superseded: superseded})
 	}
@@ -416,9 +423,18 @@ func validateTaskMeta(t Task) (time.Time, error) {
 	return parseUTC(t.EnqueuedAt)
 }
 
-func activeSwitchState(switches []parsedSwitch, configSlots int) (int, *parsedSwitch) {
-	effectiveSlots := configSlots
-	var pauseSwitch *parsedSwitch
+// switchState is what the active switches decide for one evaluation.
+type switchState struct {
+	slots int
+	// pause is the active pause level 1 row, halt the level 2 row: either holds back every claim,
+	// only the halt also holds back every admission.
+	pause, halt *parsedSwitch
+	// off holds the accounts switched off by account_off and the clis switched off by cli_off.
+	offAccounts, offCLIs map[string]bool
+}
+
+func activeSwitchState(switches []parsedSwitch, configSlots int) switchState {
+	st := switchState{slots: configSlots, offAccounts: map[string]bool{}, offCLIs: map[string]bool{}}
 	for i := range switches {
 		ps := &switches[i]
 		if ps.superseded != nil {
@@ -427,15 +443,37 @@ func activeSwitchState(switches []parsedSwitch, configSlots int) (int, *parsedSw
 		switch ps.sw.Kind {
 		case contract.SwitchKindAgentSlots:
 			if ps.sw.Value != nil {
-				effectiveSlots = *ps.sw.Value
+				st.slots = *ps.sw.Value
 			}
 		case contract.SwitchKindPause:
-			if ps.sw.Value != nil && *ps.sw.Value == 1 {
-				pauseSwitch = ps
+			switch *ps.sw.Value {
+			case 1:
+				st.pause = ps
+			case 2:
+				st.halt = ps
 			}
+		case contract.SwitchKindAccountOff:
+			st.offAccounts[ps.sw.Subject] = *ps.sw.Value == 1
+		case contract.SwitchKindCLIOff:
+			st.offCLIs[ps.sw.Subject] = *ps.sw.Value == 1
 		}
 	}
-	return effectiveSlots, pauseSwitch
+	return st
+}
+
+// off reports whether the router must not use the account.
+func (st switchState) off(a contract.Account) bool {
+	return st.offAccounts[string(a.ID)] || st.offCLIs[string(a.CLI)]
+}
+
+// holdWait is the paused or halted wait the switch's holder shows.
+func holdWait(kind contract.WaitKind, ps *parsedSwitch) contract.Wait {
+	var until *contract.Timestamp
+	if ps.expiresAt != nil {
+		ts := formatUTC(*ps.expiresAt)
+		until = &ts
+	}
+	return contract.Wait{Kind: kind, SwitchID: ptr(ps.sw.ID), Until: until, Holders: []contract.UUID{}}
 }
 
 func collectHolders(runs []indexedRun) (
@@ -472,8 +510,7 @@ func buildWorkItems(
 	now time.Time,
 	runs []indexedRun,
 	accountsByID map[contract.Key]contract.Account,
-	effectiveSlots int,
-	pauseSwitch *parsedSwitch,
+	st switchState,
 	agentHolders []contract.UUID,
 	accountHolders map[contract.Key][]contract.UUID,
 	repoHolders map[contract.Key][]contract.UUID,
@@ -494,20 +531,13 @@ func buildWorkItems(
 			return nil, err
 		}
 		var waits []contract.Wait
-		if pauseSwitch != nil {
-			var until *contract.Timestamp
-			if pauseSwitch.expiresAt != nil {
-				ts := formatUTC(*pauseSwitch.expiresAt)
-				until = &ts
-			}
-			waits = append(waits, contract.Wait{
-				Kind:     contract.WaitKindPaused,
-				SwitchID: ptr(pauseSwitch.sw.ID),
-				Until:    until,
-				Holders:  []contract.UUID{},
-			})
+		switch {
+		case st.halt != nil:
+			waits = append(waits, holdWait(contract.WaitKindHalted, st.halt))
+		case st.pause != nil:
+			waits = append(waits, holdWait(contract.WaitKindPaused, st.pause))
 		}
-		if len(agentHolders) >= effectiveSlots {
+		if len(agentHolders) >= st.slots {
 			waits = append(waits, contract.Wait{
 				Kind:    contract.WaitKindAgentSlots,
 				Holders: nonNilClone(agentHolders),
@@ -530,7 +560,7 @@ func buildWorkItems(
 		if s.CacheTrimActive && (ir.run.Kind == contract.StageKindExecute || ir.run.Kind == contract.StageKindCheck) {
 			continue
 		}
-		item, err := buildWaitingRunItem(s.Config, now, ir, accountsByID, effectiveSlots, agentHolders, accountHolders, repoHolders, runOrder)
+		item, err := buildWaitingRunItem(s.Config, now, ir, accountsByID, st, agentHolders, accountHolders, repoHolders, runOrder)
 		if err != nil {
 			return nil, err
 		}
@@ -545,7 +575,7 @@ func buildWaitingRunItem(
 	now time.Time,
 	ir *indexedRun,
 	accountsByID map[contract.Key]contract.Account,
-	effectiveSlots int,
+	st switchState,
 	agentHolders []contract.UUID,
 	accountHolders map[contract.Key][]contract.UUID,
 	repoHolders map[contract.Key][]contract.UUID,
@@ -559,24 +589,35 @@ func buildWaitingRunItem(
 		effPriority: effectivePriorityRank(ir.run.Task.PriorityClass, ir.enqueuedAt, now, cfg.Limits.AgingS),
 	}
 	var waits []contract.Wait
+	if st.halt != nil {
+		waits = append(waits, holdWait(contract.WaitKindHalted, st.halt))
+	}
 	switch ir.run.Kind {
 	case contract.StageKindExecute:
 		item.kind = workAdmitExecute
-		if len(agentHolders) >= effectiveSlots {
+		if len(agentHolders) >= st.slots {
 			waits = append(waits, contract.Wait{
 				Kind:    contract.WaitKindAgentSlots,
 				Holders: nonNilClone(agentHolders),
 			})
 		}
-		chosen, busyHolders, options, err := resolveExecuteRoute(cfg, accountsByID, accountHolders, runOrder, ir.run)
+		res, err := resolveExecuteRoute(cfg, accountsByID, st, accountHolders, runOrder, ir.run)
 		if err != nil {
 			return workItem{}, err
 		}
-		item.routeOptions = options
-		if chosen == nil {
+		item.routeOptions = res.options
+		switch {
+		case res.chosen != nil:
+		case len(res.busy) == 0 && len(res.off) > 0:
+			waits = append(waits, contract.Wait{
+				Kind:     contract.WaitKindAccountOff,
+				Accounts: res.off,
+				Holders:  []contract.UUID{},
+			})
+		default:
 			waits = append(waits, contract.Wait{
 				Kind:    contract.WaitKindAccountBusy,
-				Holders: nonNilClone(busyHolders),
+				Holders: nonNilClone(res.busy),
 			})
 		}
 	case contract.StageKindDeliver:
@@ -764,11 +805,14 @@ func nextSwitchExpiry(switches []parsedSwitch, now time.Time, nowTS contract.Tim
 			continue
 		}
 		var defaultVal *int
+		var subject *contract.Key
 		switch ps.sw.Kind {
 		case contract.SwitchKindPause:
 			defaultVal = ptr(0)
 		case contract.SwitchKindAgentSlots:
 			defaultVal = nil
+		case contract.SwitchKindAccountOff, contract.SwitchKindCLIOff:
+			defaultVal, subject = ptr(0), ptr(contract.Key(ps.sw.Subject))
 		}
 		return &Decision{
 			Event: contract.EventRecord{
@@ -779,6 +823,7 @@ func nextSwitchExpiry(switches []parsedSwitch, now time.Time, nowTS contract.Tim
 			},
 			Payload: contract.EventPayloadSwitchSet{
 				Kind:          ps.sw.Kind,
+				Subject:       subject,
 				Value:         defaultVal,
 				Reason:        "expired",
 				Cause:         contract.EventPayloadSwitchSetCauseExpired,
@@ -825,26 +870,6 @@ func isAutoApplicableGateDefault(kind contract.GateKind, defOpt contract.Key) bo
 		}
 	}
 	return false
-}
-
-func validSwitchKind(k contract.SwitchKind) bool {
-	switch k {
-	case contract.SwitchKindPause, contract.SwitchKindAgentSlots:
-		return true
-	default:
-		return false
-	}
-}
-
-func validSwitchValue(kind contract.SwitchKind, value *int) bool {
-	switch kind {
-	case contract.SwitchKindPause:
-		return value != nil && (*value == 0 || *value == 1)
-	case contract.SwitchKindAgentSlots:
-		return value == nil || (*value >= 0 && *value <= switchSlotsMax)
-	default:
-		return false
-	}
 }
 
 func validGateKind(k contract.GateKind) bool {

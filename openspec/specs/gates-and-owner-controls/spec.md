@@ -65,11 +65,32 @@ An answer SHALL name an open gate of the task and an offered option from an allo
 - **THEN** `gate_closed`, `unknown_option`, `not_allowed_actor`, each keeping its key; `queued` at the gate's stage
 
 ### Requirement: Pause levels (INV-14, FR-76)
-The `pause` switch SHALL be 0 (off) or 1, which blocks new claims only, still admitting waiting runs of running tasks; queued tasks SHALL show `paused`, and intake SHALL queue while paused unless a fresh key sets `reject_if_paused`.
+The `pause` switch SHALL be 0 (off), 1, which blocks new claims only and still admits waiting runs of running tasks, or 2 (halt); queued tasks SHALL show `paused` (`halted` at 2), and intake SHALL queue while paused unless a fresh key sets `reject_if_paused`.
 
 #### Scenario: Pause (step4: TestFR76PauseStopsClaims, TestFR23SwitchValueBounds)
-- **WHEN** pause 1 commits; a waiting run is due; a fresh intake sets `reject_if_paused`; an earlier intake replays; pause 2 is set
+- **WHEN** pause 1 commits; a waiting run is due; a fresh intake sets `reject_if_paused`; an earlier intake replays; pause 3 is set
 - **THEN** no claim, a `paused` wait; admitted; `409 paused`, nothing stored; the original `200`; refused
+
+### Requirement: Emergency stop
+While pause is 2 nothing SHALL be claimed, admitted or retried and no gate answer SHALL queue-progress beyond `queued`; in the transaction that sets it, each starting run, and each running interruptible one, SHALL get one `stop_job` with cause `halted` and `stop_grace_s`, end `stopped` with no failure, retry or gate, and its task SHALL be `queued` at that stage with its enqueue position; a running delivery is never cut off. Clearing SHALL start that stage as a fresh run.
+
+#### Scenario: Halt (step12: TestHaltStopsTheRunningRunAndRequeuesItsStage, TestHaltSurvivesRestart; step4: TestHaltWithholdsEveryClaimAndAdmission; step10: TestRealprocHaltStopsTheRunningContainerAndRequeues)
+- **WHEN** pause 2 commits with a run running; the writer restarts and schedules; pause 0 commits
+- **THEN** one stop, `stopped/halted`, the task `queued` with a `halted` wait and nothing started, however often it schedules; the stop still owed after a restart; a fresh run (new session, no `previous_failure`, the owner's gate answer kept) whose first transient failure takes the first backoff step; open gates stay open, no timed default fires; a delivery reporting other than stopped keeps its outcome
+
+### Requirement: Halt notification
+An operator `switch.set` that moves the pause switch into or out of 2 SHALL queue one `halt` notification naming its actor and reason, through the switch notification path; a halt set again while on, pause 1 and other switches SHALL queue none.
+
+#### Scenario: One message each way (step6: TestHaltOnAndOffNotifyOnce)
+- **WHEN** the halt is set and cleared; pause 1 is set and cleared
+- **THEN** two `halt` notifications naming the actor and reason; none
+
+### Requirement: Account and cli switches
+The kinds `account_off` (subject: a `routing.accounts` id) and `cli_off` (subject: a runner cli some account names) SHALL take 0 or 1 and a subject; the global kinds SHALL take none; each active row is per kind and subject, and an expiry SHALL restore only its own subject. `GET /v1/switches` SHALL list the rows not at their default, and `/v1/queue` SHALL carry the halt, the off clis and each account's `switched_off`.
+
+#### Scenario: Subjects and reads (step4: TestSwitchSubjectsAndValues, TestAccountOffExpiresForItsSubject; step12: TestSwitchWritesNameKnownSubjects, TestReadsShowTheOwnerSwitches, TestCLIOwnerSwitchShortcuts, TestUIShowsHaltAndOffAccounts)
+- **WHEN** a subject is unknown, missing or given to a global kind; the switches are listed; the CLI shortcuts run; the screen is read
+- **THEN** `422 schema_invalid` storing nothing; kind then subject order; one `POST` each, usage errors sending nothing; a `HALTED` banner and `off` account chips
 
 ### Requirement: Switch expiry (FR-84)
 Every switch SHALL store actor, reason and optional `expires_at`; expiry SHALL revert to the default through `switch.set {cause: expired, expires_set_seq}`, applied only while that row is active and due, and notify; a replacement earlier than the active switch's creation SHALL be `invalid_transition`.
@@ -80,7 +101,7 @@ Every switch SHALL store actor, reason and optional `expires_at`; expiry SHALL r
 - **AND** X-19 residual: after a clock rollback `core/ops` rejects an already-due expiry the queue proposes, loudly
 
 ### Requirement: Notifications (FR-68)
-Gate openings, accepted alert changes, imported broker warnings, switch expiry and a task's end (its state becoming `done` or `cancelled` while its recorded `notify_on_end` is true) SHALL produce `send_notification` commands built by pure `notify.For` from the input's timestamp, id and the shared id cursor, one per configured sink whose templates take it, each naming its sink's target and no adapter; operator switch writes, rejected inputs and no sink SHALL produce none.
+Gate openings, accepted alert changes, imported broker warnings, switch expiry and a task's end (its state becoming `done` or `cancelled` while its recorded `notify_on_end` is true) SHALL produce `send_notification` commands built by pure `notify.For` from the input's timestamp, id and the shared id cursor, one per configured sink whose templates take it, each naming its sink's target and no adapter; operator switch writes, rejected inputs and no sink SHALL produce none, except the halt (below).
 
 #### Scenario: Notification inputs (step4: TestFR68NotificationInputs, TestFR68AlertLifecycle)
 - **WHEN** each kind of input applies; an operator sets a switch; an input is rejected

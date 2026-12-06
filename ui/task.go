@@ -220,7 +220,11 @@ func verdictOf(r contract.TimelineRow, laterAttempt bool) (word, class string) {
 			word = "retried"
 		}
 	case contract.StageRunStateStopped:
+		// A cancel ends the task, so a stopped run with a later attempt of its stage was a halt's.
 		word = "cancelled"
+		if laterAttempt {
+			word = "halted"
+		}
 	case contract.StageRunStateWaiting:
 		word = "waiting"
 	case contract.StageRunStateStarting, contract.StageRunStateRunning, contract.StageRunStateStopping:
@@ -231,7 +235,7 @@ func verdictOf(r contract.TimelineRow, laterAttempt bool) (word, class string) {
 		return word, "verdict-green"
 	case "failed":
 		return word, "verdict-red"
-	case "retried", "blocked", "waiting":
+	case "retried", "blocked", "waiting", "halted":
 		return word, "verdict-amber"
 	}
 	return word, ""

@@ -49,6 +49,13 @@ func renderWait(w contract.Wait) waitLabel {
 			return waitLabel{Prefix: "paused"}
 		}
 		return waitLabel{Prefix: "paused until", At: at}
+	case contract.WaitKindHalted:
+		if at := timestampOrZero(w.Until); at != "" {
+			return waitLabel{Prefix: "halted until", At: at}
+		}
+		return waitLabel{Prefix: "halted"}
+	case contract.WaitKindAccountOff:
+		return waitLabel{Prefix: "account off (" + strings.Join(keys(w.Accounts), ", ") + ")"}
 	case contract.WaitKindPriority:
 		n := 0
 		if w.Position != nil {

@@ -118,6 +118,58 @@ func (q *Queries) AccountLatestWindows(ctx context.Context) ([]AccountLatestWind
 	return items, nil
 }
 
+const activeSwitches = `-- name: ActiveSwitches :many
+SELECT s.id, s.kind, s.subject, s.value_int, s.actor_kind, s.actor_id, s.reason, s.created_at, s.expires_at
+FROM switches s WHERE s.superseded_at IS NULL ORDER BY s.kind, s.subject
+`
+
+type ActiveSwitchesRow struct {
+	ID        string
+	Kind      string
+	Subject   string
+	ValueInt  sql.NullInt64
+	ActorKind string
+	ActorID   string
+	Reason    string
+	CreatedAt string
+	ExpiresAt sql.NullString
+}
+
+// The active row of each switch kind and subject with who set it and why, for GET /v1/switches and the queue's
+// halt; Go drops those at their default.
+func (q *Queries) ActiveSwitches(ctx context.Context) ([]ActiveSwitchesRow, error) {
+	rows, err := q.db.QueryContext(ctx, activeSwitches)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ActiveSwitchesRow{}
+	for rows.Next() {
+		var i ActiveSwitchesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Subject,
+			&i.ValueInt,
+			&i.ActorKind,
+			&i.ActorID,
+			&i.Reason,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const alertByID = `-- name: AlertByID :one
 SELECT kind, subject, severity FROM alerts WHERE id = ?1
 `
@@ -991,12 +1043,13 @@ func (q *Queries) NotificationBacklog(ctx context.Context) (NotificationBacklogR
 }
 
 const notificationEvent = `-- name: NotificationEvent :one
-SELECT kind, payload_json FROM events WHERE id = ?1
+SELECT kind, payload_json, actor_id FROM events WHERE id = ?1
 `
 
 type NotificationEventRow struct {
 	Kind        string
 	PayloadJson string
+	ActorID     string
 }
 
 // The about_event of a non-gate notification: alert.raised, alert.cleared,
@@ -1004,7 +1057,7 @@ type NotificationEventRow struct {
 func (q *Queries) NotificationEvent(ctx context.Context, id string) (NotificationEventRow, error) {
 	row := q.db.QueryRowContext(ctx, notificationEvent, id)
 	var i NotificationEventRow
-	err := row.Scan(&i.Kind, &i.PayloadJson)
+	err := row.Scan(&i.Kind, &i.PayloadJson, &i.ActorID)
 	return i, err
 }
 
