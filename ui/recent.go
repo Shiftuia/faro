@@ -51,7 +51,7 @@ func recentRowOf(t contract.TaskSummary) recentRow {
 	row := recentRow{
 		TaskID: string(t.ID), Title: t.Title, RefShort: dash,
 		Circles: pipelineCircles(t.Pipeline, nil, "", true), PipelineDone: pipelineDoneFraction(t.Pipeline),
-		Cost: taskCost(t.Usage), FinishedAt: absolutePtr(t.ClosedAt),
+		Cost: taskCost(t.Usage), FinishedAt: absolutePtr(t.ClosedAt), Unavailable: unavailableReason(t.PipelineUnavailable),
 	}
 	if t.Usage.CostUSD != nil {
 		row.CostValue = string(*t.Usage.CostUSD)

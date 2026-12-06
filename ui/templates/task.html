@@ -26,7 +26,7 @@
 <p class="meta">created {{template "when" .Created}} &middot; updated {{template "when" .Updated}}{{if .Closed.Text}} &middot; closed {{template "when" .Closed}}{{end}}</p>
 <p class="meta">cost {{.Cost}} &middot; running {{.Running}}{{if .Delivery.Text}} &middot; delivered <span title="{{.Delivery.Title}}">{{.Delivery.Text}}</span>{{end}}</p>{{end}}</section>
 {{if not .Error}}
-<section id="pipeline">{{template "steps" .Pipeline}}</section>
+<section id="pipeline">{{if .Unavailable}}{{template "unavailable" .Unavailable}}{{else}}{{template "steps" .Pipeline}}{{end}}</section>
 {{if .Gate}}<section id="gate">
 <h2>{{.Gate.Kind}}</h2>
 <p>{{.Gate.Question}}</p>

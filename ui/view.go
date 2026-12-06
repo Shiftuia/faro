@@ -57,6 +57,8 @@ type nowItem struct {
 	Route                   *routeView
 	Cost                    string
 	Circles                 []circleView
+	// Unavailable is why the task's pipeline cannot be drawn; empty when it can.
+	Unavailable string
 }
 
 type nowView struct {
@@ -84,6 +86,7 @@ type queueView struct {
 type recentRow struct {
 	TaskID, Title      string
 	Circles            []circleView
+	Unavailable        string
 	PipelineDone       string
 	Outcome            string
 	RefShort, RefTitle string
@@ -161,6 +164,7 @@ type taskView struct {
 	Delivery                   timeCell
 	Cost, Running              string
 	Pipeline, Legend           []circleView
+	Unavailable                string
 	Gate                       *gateView
 	Log                        *logView
 	History                    []historyRow

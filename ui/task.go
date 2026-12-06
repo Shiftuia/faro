@@ -78,6 +78,7 @@ func buildTask(detail contract.TaskDetail) taskView {
 	v.Repos = strings.Join(repos, ", ")
 	open := openGate(detail.Gates)
 	v.Pipeline = taskPipeline(detail, open)
+	v.Unavailable = unavailableReason(detail.PipelineUnavailable)
 	v.Gate = buildGate(open, now)
 	v.Log = lastFailedCheck(detail.StageRuns)
 	v.History = buildHistory(detail.Timeline, now)

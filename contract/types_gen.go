@@ -2944,6 +2944,14 @@ type PipelineNode struct {
 	State *StageRunState `json:"state"`
 }
 
+// A task whose pinned declaration cannot be read: its pipeline is unavailable, one
+// bad row never fails a page or a detail.
+type PipelineUnavailable struct {
+	// Why the declaration could not be read, naming the member that is missing or
+	// invalid; a screen shows it as the marker's title.
+	Reason string `json:"reason"`
+}
+
 type PriorityClass string
 
 const PriorityClassP1 PriorityClass = "p1"
@@ -3549,8 +3557,14 @@ type TaskDetail struct {
 	Gates []GateRecord `json:"gates"`
 
 	// Every stage of the task's pinned work type, in graph order, stages without a
-	// run included; equal to the task's summary pipeline.
+	// run included; equal to the task's summary pipeline, so empty when
+	// pipeline_unavailable is set.
 	Pipeline []PipelineNode `json:"pipeline"`
+
+	// Null when the pipeline was read; otherwise why the task's pinned declaration
+	// cannot be read, set exactly when the task's summary marker is, while the rest
+	// of the detail is served.
+	PipelineUnavailable *PipelineUnavailable `json:"pipeline_unavailable"`
 
 	// Schema corresponds to the JSON schema field "schema".
 	Schema string `json:"schema"`
@@ -3763,8 +3777,14 @@ type TaskSummary struct {
 
 	OutcomeCode *OutcomeCode `json:"outcome_code"`
 
-	// Every stage of the task's pinned work type, in graph order.
+	// Every stage of the task's pinned work type, in graph order; empty when
+	// pipeline_unavailable is set.
 	Pipeline []PipelineNode `json:"pipeline"`
+
+	// Null when the pipeline was read; otherwise why the task's pinned declaration
+	// cannot be read even through the list read's projection, while every other
+	// member of the summary is served.
+	PipelineUnavailable *PipelineUnavailable `json:"pipeline_unavailable"`
 
 	PrimaryRepo *Key `json:"primary_repo"`
 

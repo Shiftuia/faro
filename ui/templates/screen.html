@@ -58,10 +58,12 @@
 <span class="tag">{{.WorkType}}</span>
 <span class="phrase" title="{{.PhraseTitle}}">{{.Phrase}}</span>
 {{if .Context}}<span class="context">{{.Context}}</span>{{end}}
-<span class="circles">{{template "steps" .Circles}}</span>
+<span class="circles">{{if .Unavailable}}{{template "unavailable" .Unavailable}}{{else}}{{template "steps" .Circles}}{{end}}</span>
 {{if .Route}}<span class="route">{{.Route.Model}} &middot; {{.Route.Effort}} &middot; {{.Route.Account}}</span>{{end}}
 <span class="cost">{{.Cost}}</span>
 </article>{{end}}{{end}}{{end}}
+
+{{define "unavailable"}}<span class="unavailable" title="{{.}}">pipeline unavailable</span>{{end}}
 
 {{define "nodes"}}{{range .}}<span class="node node-{{.State}}" title="{{.Title}}"></span>{{end}}{{end}}
 
@@ -104,7 +106,7 @@
 </tr></thead>
 <tbody>{{range .Rows}}<tr>
 <td><a href="tasks/{{.TaskID}}" title="{{.TaskID}}">{{.Title}}</a></td>
-<td data-v="{{.PipelineDone}}">{{template "nodes" .Circles}}</td>
+<td data-v="{{.PipelineDone}}">{{if .Unavailable}}{{template "unavailable" .Unavailable}}{{else}}{{template "nodes" .Circles}}{{end}}</td>
 <td>{{.Outcome}}</td>
 <td data-v="{{.RefValue}}" title="{{.RefTitle}}">{{.RefShort}}</td>
 <td data-v="{{.DurationS}}">{{.DurationText}}</td>

@@ -98,16 +98,37 @@ func wantPipeline(t *testing.T, read string, pipeline []contract.PipelineNode) {
 	}
 }
 
+// withoutIntake drops intake, a member today's faro/work-type.v2 requires and no read of a
+// pipeline uses.
+func withoutIntake(decl, _ map[string]any) { delete(decl, "intake") }
+
 func TestReadsOfATaskPinnedToAnOldDeclarationIgnoreRemovedFields(t *testing.T) {
-	db := historyDB(t, storedDeclaration(t, withRemovedFields))
+	wantWholeReads(t, withRemovedFields)
+}
+
+func TestReadsOfATaskPinnedToAnOldDeclarationIgnoreMissingMembers(t *testing.T) {
+	t.Run("missing intake", func(t *testing.T) { wantWholeReads(t, withoutIntake) })
+	t.Run("missing intake, removed fields", func(t *testing.T) {
+		wantWholeReads(t, func(decl, stage map[string]any) {
+			withoutIntake(decl, stage)
+			withRemovedFields(decl, stage)
+		})
+	})
+}
+
+// wantWholeReads expects the list, the queue and the detail of a task pinned to the shipped research
+// declaration after edit to read its whole pipeline, unmarked.
+func wantWholeReads(t *testing.T, edit func(decl, stage map[string]any)) {
+	t.Helper()
+	db := historyDB(t, storedDeclaration(t, edit))
 	ctx := t.Context()
 
 	list, err := TaskList(ctx, db, TaskListQuery{Limit: 20})
 	if err != nil {
 		t.Fatalf("task list: %v", err)
 	}
-	if len(list.Items) != 1 {
-		t.Fatalf("task list = %+v, want the one task", list.Items)
+	if len(list.Items) != 1 || list.Items[0].PipelineUnavailable != nil {
+		t.Fatalf("task list = %+v, want the one task with its pipeline", list.Items)
 	}
 	wantPipeline(t, "task list", list.Items[0].Pipeline)
 
@@ -115,8 +136,8 @@ func TestReadsOfATaskPinnedToAnOldDeclarationIgnoreRemovedFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("queue: %v", err)
 	}
-	if len(q.Tasks) != 1 {
-		t.Fatalf("queue = %+v, want the one queued task", q.Tasks)
+	if len(q.Tasks) != 1 || q.Tasks[0].Task.PipelineUnavailable != nil {
+		t.Fatalf("queue = %+v, want the one queued task with its pipeline", q.Tasks)
 	}
 	wantPipeline(t, "queue", q.Tasks[0].Task.Pipeline)
 
@@ -124,26 +145,53 @@ func TestReadsOfATaskPinnedToAnOldDeclarationIgnoreRemovedFields(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("task detail: found=%v err=%v", found, err)
 	}
+	if detail.PipelineUnavailable != nil {
+		t.Fatalf("task detail marks its pipeline unavailable: %+v", detail.PipelineUnavailable)
+	}
 	wantPipeline(t, "task detail", detail.Pipeline)
 }
 
-func TestReadsOfATaskPinnedToABrokenDeclarationFail(t *testing.T) {
-	// The stage lost its kind: no release ever stored that, so the read refuses it.
+// wantUnavailable expects a read's pipeline marked unavailable, with a reason, and empty.
+func wantUnavailable(t *testing.T, read string, marker *contract.PipelineUnavailable, pipeline []contract.PipelineNode) {
+	t.Helper()
+	if marker == nil || marker.Reason == "" {
+		t.Fatalf("%s marker = %+v, want a reason", read, marker)
+	}
+	if len(pipeline) != 0 {
+		t.Fatalf("%s pipeline = %+v, want none beside the marker", read, pipeline)
+	}
+}
+
+func TestReadsOfATaskPinnedToABrokenDeclarationMarkItsPipelineUnavailable(t *testing.T) {
+	// The stage lost its kind: no release ever stored that, and the pipeline needs it.
 	db := historyDB(t, storedDeclaration(t, func(decl, stage map[string]any) {
 		withRemovedFields(decl, stage)
 		delete(stage, "kind")
 	}))
 	ctx := t.Context()
 
-	if _, err := TaskList(ctx, db, TaskListQuery{Limit: 20}); err == nil {
-		t.Fatal("task list over a broken declaration succeeded")
+	list, err := TaskList(ctx, db, TaskListQuery{Limit: 20})
+	if err != nil {
+		t.Fatalf("task list over a broken declaration: %v", err)
 	}
-	if _, err := Queue(ctx, db, historyConfig, historyTS, nil); err == nil {
-		t.Fatal("queue over a broken declaration succeeded")
+	if len(list.Items) != 1 {
+		t.Fatalf("task list = %+v, want the one task", list.Items)
 	}
-	if _, _, err := TaskDetail(ctx, db, historyConfig, historyTS, historyTask); err == nil {
-		t.Fatal("task detail over a broken declaration succeeded")
+	wantUnavailable(t, "task list", list.Items[0].PipelineUnavailable, list.Items[0].Pipeline)
+
+	q, err := Queue(ctx, db, historyConfig, historyTS, nil)
+	if err != nil {
+		t.Fatalf("queue over a broken declaration: %v", err)
 	}
+	for _, e := range q.Tasks {
+		wantUnavailable(t, "queue", e.Task.PipelineUnavailable, e.Task.Pipeline)
+	}
+
+	detail, found, err := TaskDetail(ctx, db, historyConfig, historyTS, historyTask)
+	if err != nil || !found {
+		t.Fatalf("task detail over a broken declaration: found=%v err=%v", found, err)
+	}
+	wantUnavailable(t, "task detail", detail.PipelineUnavailable, detail.Pipeline)
 }
 
 // A start job an earlier release stored is what a restart's manifest repair reads back.

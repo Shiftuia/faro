@@ -1,0 +1,49 @@
+{
+  "schema": "faro.work-type.v1",
+  "name": "research",
+  "version": 4,
+  "summary": "Read-only, offline research over 0, 1 or several repos (by repo count) → vault (F-6).",
+  "intake": {
+    "acceptance_min": 1,
+    "options_allowed": [],
+    "aliases": [
+      {"name": "research.repo", "repos": "one"},
+      {"name": "research.multi", "repos": "many"}
+    ]
+  },
+  "workspace": {"zero": "dir", "one": "ro-main", "many": "ro-main-set"},
+  "gate_kinds": ["decision", "failure"],
+  "decision_auto_default": false,
+  "stages": [
+    {
+      "id": "execute",
+      "kind": "execute",
+      "permissions": ["ro"],
+      "task_may_add": [],
+      "role": "research",
+      "role_override": true,
+      "resource_profile": "agent",
+      "output_contract": "faro/result.research.v2",
+      "params": {}
+    },
+    {
+      "id": "deliver",
+      "kind": "deliver",
+      "permissions": [],
+      "task_may_add": [],
+      "role": null,
+      "role_override": false,
+      "resource_profile": "light",
+      "output_contract": "faro/delivery.v1",
+      "params": {"deliver_target": "vault", "deliver_repo": "second-brain"}
+    }
+  ],
+  "entry": "execute",
+  "edges": [
+    {"from": "execute", "on": "done", "to": {"stage": "deliver", "gate": null, "end": null}},
+    {"from": "execute", "on": "blocked", "to": {"stage": null, "gate": "decision", "end": null}},
+    {"from": "deliver", "on": "delivered", "to": {"stage": null, "gate": null, "end": "delivered"}},
+    {"from": "deliver", "on": "rejected", "to": {"stage": null, "gate": "failure", "end": null}}
+  ],
+  "terminal_outcomes": ["delivered"]
+}

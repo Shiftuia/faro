@@ -29,6 +29,7 @@
           {"stage": "execute", "kind": "execute", "state": "succeeded", "attempt": 2, "last_failure_class": "limit"},
           {"stage": "deliver", "kind": "deliver", "state": null, "attempt": 0, "last_failure_class": null}
         ],
+        "pipeline_unavailable": null,
         "closed_at": null,
         "delivery_ref": null,
         "running_s": 1260,
@@ -52,6 +53,7 @@
           {"stage": "execute", "kind": "execute", "state": "succeeded", "attempt": 1, "last_failure_class": null},
           {"stage": "deliver", "kind": "deliver", "state": "succeeded", "attempt": 1, "last_failure_class": null}
         ],
+        "pipeline_unavailable": null,
         "closed_at": "2026-11-26T09:40:00Z",
         "delivery_ref": "research/2026-11-26-hostres-leases.md@a81b0e44c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6",
         "running_s": 2100,

@@ -33,7 +33,7 @@ func nowItemOf(t contract.TaskSummary, runs []contract.QueueStageRunsElem, now t
 	item := nowItem{
 		TaskID: string(t.ID), Title: t.Title, WorkType: string(t.WorkType), Gated: t.OpenGate != nil,
 		Circles: pipelineCircles(t.Pipeline, t.OpenGate, gateKindOf(t.OpenGate), terminal(t.State)),
-		Cost:    taskCost(t.Usage),
+		Cost:    taskCost(t.Usage), Unavailable: unavailableReason(t.PipelineUnavailable),
 	}
 	run, ok := activeRun(runs, t.ID)
 	switch {

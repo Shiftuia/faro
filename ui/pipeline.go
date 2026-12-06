@@ -13,6 +13,14 @@ func failedNode(pipeline []contract.PipelineNode) (node contract.PipelineNode, h
 	return contract.PipelineNode{}, false
 }
 
+// unavailableReason is the reason a pipeline marker carries, empty for a pipeline that was read.
+func unavailableReason(m *contract.PipelineUnavailable) string {
+	if m == nil {
+		return ""
+	}
+	return m.Reason
+}
+
 // pipelineNode is pipeline's node of stage.
 func pipelineNode(pipeline []contract.PipelineNode, stage contract.Key) (contract.PipelineNode, bool) {
 	for _, n := range pipeline {

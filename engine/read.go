@@ -40,7 +40,7 @@ func TaskDetailWith(
 	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
 		w := (&Engine{cfg: cfg}).writer(tx)
 		w.sample = sample
-		agg, err := w.loadTask(ctx, string(taskID))
+		agg, err := w.loadTaskForRead(ctx, string(taskID))
 		if err != nil || agg.state.Task == nil {
 			return err
 		}
@@ -175,7 +175,10 @@ func (w *writer) taskDetail(ctx context.Context, agg aggregate, now contract.Tim
 	if out.Totals.Usage, err = total.usage(); err != nil {
 		return out, err
 	}
-	out.Pipeline = pipelineNodes(agg.decl, facts)
+	out.Pipeline, out.PipelineUnavailable = []contract.PipelineNode{}, agg.unavailable
+	if agg.unavailable == nil {
+		out.Pipeline = pipelineNodes(agg.view, facts)
+	}
 
 	if record.State == contract.TaskStateQueued {
 		record.EffectivePriorityClass, err = queue.EffectivePriority(record.Spec.PriorityClass,

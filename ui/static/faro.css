@@ -224,3 +224,5 @@ pre { margin: 0; max-height: 18rem; overflow: auto; font-size: 11px; background:
 #work-types-table .loop { font-size: 11px; color: var(--wait); margin-right: 0.6rem; }
 #work-types-table details p { margin: 0.2rem 0; white-space: normal; max-width: 24rem; }
 .stage-detail { font-size: 11px; color: var(--wait); padding: 0.1rem 0; }
+
+.unavailable { color: var(--muted, #6b6b6b); font-style: italic; }

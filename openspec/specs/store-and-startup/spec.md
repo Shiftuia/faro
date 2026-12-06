@@ -154,14 +154,14 @@ A set `[dev] git_read_token_file` SHALL be an absolute clean path to a non-empty
 - **WHEN** the scope is `http://`, names a user or carries a password; a prefix holds a comma; a cache variable starts with a digit; a private variable holds a dash; a cache row is keyed `go/1.27`, `..` or `.`; the cache root or the token file is relative or unclean, the relative token file existing where faro runs
 - **THEN** validate exits 1 naming the key; neither validate nor serve shows the password; a `go/1.27` row with no `cache_env` still loads
 
-### Requirement: Stored history reads tolerate removed fields
-A document Faro stored in an earlier release (a pinned declaration, a task spec, a start job) SHALL be read through `decode.DecodeHistory`, which drops a member today's schema no longer declares and is otherwise as strict as the write paths; config load, intake and new commands SHALL keep the strict decoder.
+### Requirement: Stored history reads tolerate old documents
+A document Faro stored in an earlier release (a declaration, task spec, start job) SHALL be read through `decode.DecodeHistory`, as strict as the write paths except that it drops members today's schema no longer declares. A list, queue or summary read SHALL read a declaration only through a projection of its name, entry, stages and edges; one unreadable even so SHALL mark only its own tasks `pipeline_unavailable` and log once per sha256. Config load, intake and new commands SHALL stay strict.
 
-#### Scenario: Removed fields (engine: TestReadsOfATaskPinnedToAnOldDeclarationIgnoreRemovedFields, TestBrokerRunReadsAStartJobWithARemovedField; decode: TestHistoryDropsMembersALaterReleaseRemoved)
-- **WHEN** a task is pinned to a declaration stored with members since removed, such as a stage's `network`; its run's stored start job carries one too
-- **THEN** the task list, the queue and task show succeed with its pipeline; the run's capacity state, which manifest repair reads, loads; the same bytes through the strict decoder are refused
+#### Scenario: Old declarations (step12: TestReadsServeTasksPinnedToOldDeclarations; engine: TestReadsOfATaskPinnedToAnOldDeclarationIgnoreRemovedFields, TestReadsOfATaskPinnedToAnOldDeclarationIgnoreMissingMembers, TestBrokerRunReadsAStartJobWithARemovedField; decode: TestHistoryDropsMembersALaterReleaseRemoved)
+- **WHEN** a task is pinned to a declaration stored without `intake`, with an intake lacking `repos`, with members since removed such as a stage's `network`, or before work-type v2; its run's stored start job carries a removed member
+- **THEN** the task list, the queue, the screen and task show succeed with the whole pipeline and a null marker; the run's capacity state, which manifest repair reads, loads; the same bytes through the strict decoder are refused
 
-#### Scenario: Broken history (engine: TestReadsOfATaskPinnedToABrokenDeclarationFail; decode: TestHistoryStillRefusesBrokenDocuments)
-- **WHEN** a stored declaration lacks a stage's `kind`, has a wrong type or an unknown enum value, or is not JSON; a stored start job lacks `paths`
-- **THEN** the read fails naming the violation
+#### Scenario: Broken history (engine: TestReadsOfATaskPinnedToABrokenDeclarationMarkItsPipelineUnavailable; step12: TestUnreadableDeclarationMarksOnlyItsOwnRow, TestUnreadableDeclarationIsLoggedOncePerSha, TestWritePathsStayStrictForOldDeclarations; decode: TestHistoryStillRefusesBrokenDocuments)
+- **WHEN** a stored declaration lacks a stage's `kind`, has an unknown stage kind or `stages` that is not a list; a stored start job lacks `paths`
+- **THEN** the declaration's tasks read with `pipeline_unavailable` naming the member and an empty pipeline, in the list, the queue (which may leave a queued one out) and the task's own read, and the screen says `pipeline unavailable` with the reason in a title; every other task reads whole and one WARN names the sha256 however often it is read; the start job read fails naming the violation
 - **AND** residual: a member one `anyOf` branch declares is kept even where another branch applies, so that document still fails

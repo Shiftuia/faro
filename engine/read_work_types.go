@@ -31,7 +31,7 @@ func WorkTypes(ctx context.Context, db *sql.DB, cfg contract.Config) (contract.W
 		for i, ref := range refs {
 			shas[i] = string(ref.SHA256)
 		}
-		decls, err := w.declarationsByShas(ctx, shas)
+		decls, err := w.appliedDeclarations(ctx, shas)
 		if err != nil {
 			return err
 		}

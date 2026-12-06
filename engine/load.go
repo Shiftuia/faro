@@ -53,6 +53,11 @@ type aggregate struct {
 	decl       contract.WorkType
 	graph      *graph.Graph
 	enqueuedAt string
+	// unavailable is set only by a task read (loadTaskForRead) whose full declaration cannot be
+	// decoded: view then holds what the list reads' projection yields, or nothing when it too fails,
+	// and graph is nil.
+	view        contract.WorkType
+	unavailable *contract.PipelineUnavailable
 	// notifyOnEnd is the effective value a fresh intake computed; meaningless
 	// once the task exists, since InsertTask alone writes it.
 	notifyOnEnd bool
@@ -111,14 +116,53 @@ func (w *writer) declaration(ctx context.Context, sha string) (declaration, erro
 	return d, nil
 }
 
-// declarationsByShas decodes every distinct declaration of shas in one statement, for a
-// list read's pipeline nodes and a queue snapshot's queued-task entries: it never reads a result
+// projectedDeclaration is the read projection of one stored declaration, or the marker saying why
+// it has none.
+func (w *writer) projectedDeclaration(ctx context.Context, sha string) (contract.WorkType, *contract.PipelineUnavailable, error) {
+	decls, unreadable, err := w.declarationsByShas(ctx, []string{sha})
+	if err != nil {
+		return contract.WorkType{}, nil, err
+	}
+	return decls[sha], unreadable[sha], nil
+}
+
+// declarationsByShas projects every distinct declaration of shas in one statement (projectDeclaration),
+// for a list read's pipeline nodes and a queue snapshot's queued-task entries: it never reads a result
 // schema or builds the execution graph, since both need only decl.Stages, decl.Edges, decl.Entry
-// and decl.Name.
-func (w *writer) declarationsByShas(ctx context.Context, shas []string) (map[string]contract.WorkType, error) {
-	out := make(map[string]contract.WorkType, len(shas))
+// and decl.Name. A declaration that cannot be projected is left out of decls and named in unreadable,
+// so one bad row never fails the read.
+func (w *writer) declarationsByShas(ctx context.Context, shas []string) (decls map[string]contract.WorkType, unreadable map[string]*contract.PipelineUnavailable, err error) {
+	decls = make(map[string]contract.WorkType, len(shas))
+	unreadable = map[string]*contract.PipelineUnavailable{}
 	if len(shas) == 0 {
-		return out, nil
+		return decls, unreadable, nil
+	}
+	raw, err := json.Marshal(shas)
+	if err != nil {
+		return nil, nil, fmt.Errorf("engine: declaration shas: %w", err)
+	}
+	rows, err := w.q.DeclarationsForShas(ctx, string(raw))
+	if err != nil {
+		return nil, nil, fmt.Errorf("engine: declarations: %w", err)
+	}
+	for _, r := range rows {
+		decl, err := projectDeclaration([]byte(r.DeclarationJson))
+		if err != nil {
+			unreadable[r.Sha256] = unavailableMarker(ctx, r.Sha256, err)
+			continue
+		}
+		decls[r.Sha256] = decl
+	}
+	return decls, unreadable, nil
+}
+
+// appliedDeclarations strictly decodes the full declarations of shas in one statement. Only for
+// declarations the running config applied: today's schema wrote them, so a failure is a real
+// fault, never an old pin (those go through declarationsByShas's projection).
+func (w *writer) appliedDeclarations(ctx context.Context, shas []string) (map[string]contract.WorkType, error) {
+	decls := make(map[string]contract.WorkType, len(shas))
+	if len(shas) == 0 {
+		return decls, nil
 	}
 	raw, err := json.Marshal(shas)
 	if err != nil {
@@ -129,13 +173,13 @@ func (w *writer) declarationsByShas(ctx context.Context, shas []string) (map[str
 		return nil, fmt.Errorf("engine: declarations: %w", err)
 	}
 	for _, r := range rows {
-		decl, err := decodeHistory[contract.WorkType]("faro/work-type.v2", []byte(r.DeclarationJson))
+		decl, err := decodeStored[contract.WorkType]("faro/work-type.v2", []byte(r.DeclarationJson))
 		if err != nil {
 			return nil, err
 		}
-		out[r.Sha256] = decl
+		decls[r.Sha256] = decl
 	}
-	return out, nil
+	return decls, nil
 }
 
 // distinctShas lists shas once each, in first-seen order.
@@ -182,6 +226,16 @@ func (w *writer) stageResults(ctx context.Context, decl contract.WorkType) ([]gr
 }
 
 func (w *writer) loadTask(ctx context.Context, id string) (aggregate, error) {
+	return w.loadTaskWith(ctx, id, false)
+}
+
+// loadTaskForRead is loadTask for a detail read: a declaration an earlier release stored that no
+// longer decodes in full leaves the task loaded with its pipeline's view, or marked unavailable.
+func (w *writer) loadTaskForRead(ctx context.Context, id string) (aggregate, error) {
+	return w.loadTaskWith(ctx, id, true)
+}
+
+func (w *writer) loadTaskWith(ctx context.Context, id string, tolerant bool) (aggregate, error) {
 	row, err := w.q.GetTask(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return aggregate{}, nil
@@ -190,7 +244,16 @@ func (w *writer) loadTask(ctx context.Context, id string) (aggregate, error) {
 		return aggregate{}, fmt.Errorf("engine: task %s: %w", id, err)
 	}
 	decl, err := w.declaration(ctx, row.WorkTypeSha256)
-	if err != nil {
+	var view contract.WorkType
+	var unavailable *contract.PipelineUnavailable
+	switch {
+	case err == nil:
+		view = decl.decl
+	case tolerant:
+		if view, unavailable, err = w.projectedDeclaration(ctx, row.WorkTypeSha256); err != nil {
+			return aggregate{}, err
+		}
+	default:
 		return aggregate{}, err
 	}
 	spec, err := decodeHistory[contract.TaskSpec]("faro/task-spec.v1", []byte(row.SpecJson))
@@ -238,9 +301,11 @@ func (w *writer) loadTask(ctx context.Context, id string) (aggregate, error) {
 			Runs:  runs,
 			Gates: gates,
 		},
-		decl:       decl.decl,
-		graph:      decl.graph,
-		enqueuedAt: row.EnqueuedAt,
+		decl:        decl.decl,
+		graph:       decl.graph,
+		view:        view,
+		unavailable: unavailable,
+		enqueuedAt:  row.EnqueuedAt,
 	}, nil
 }
 
@@ -467,11 +532,16 @@ func (w *writer) snapshot(ctx context.Context, now contract.Timestamp) (queue.Sn
 	for i, t := range queued {
 		shas[i] = t.WorkTypeSha256
 	}
-	decls, err := w.declarationsByShas(ctx, distinctShas(shas))
+	decls, unreadable, err := w.declarationsByShas(ctx, distinctShas(shas))
 	if err != nil {
 		return queue.Snapshot{}, err
 	}
 	for _, t := range queued {
+		// An unreadable declaration leaves its task out of the snapshot: the scheduler cannot place
+		// it (a claim would fail loading it) and it must not stall every other task.
+		if unreadable[t.WorkTypeSha256] != nil {
+			continue
+		}
 		decl := decls[t.WorkTypeSha256]
 		stage := decl.Entry
 		if t.CurrentStage.Valid {

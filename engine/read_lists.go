@@ -107,7 +107,7 @@ func TaskList(ctx context.Context, db *sql.DB, query TaskListQuery) (contract.Ta
 				gateDeadline: r.OpenGateDeadline, gateStage: r.OpenGateStage,
 			}.summary()
 			t := totals[r.ID]
-			s.Pipeline, s.RunningS, s.Usage = t.pipeline, t.runningS, t.usage
+			s.Pipeline, s.PipelineUnavailable, s.RunningS, s.Usage = t.pipeline, t.unavailable, t.runningS, t.usage
 			out.Items = append(out.Items, s)
 		}
 		return nil
@@ -191,7 +191,7 @@ func (w *writer) queuedTasks(ctx context.Context, now contract.Timestamp, waits 
 			gateDeadline: r.OpenGateDeadline, gateStage: r.OpenGateStage,
 		}.summary()
 		t := totals[r.ID]
-		summary.Pipeline, summary.RunningS, summary.Usage = t.pipeline, t.runningS, t.usage
+		summary.Pipeline, summary.PipelineUnavailable, summary.RunningS, summary.Usage = t.pipeline, t.unavailable, t.runningS, t.usage
 		ordered = append(ordered, queuedRow{class: class, enqueueSeq: r.EnqueueSeq, summary: summary})
 	}
 	slices.SortStableFunc(ordered, func(a, b queuedRow) int {

@@ -86,8 +86,10 @@ func pipelineNodes(decl contract.WorkType, runs []pipelineFact) []contract.Pipel
 // summary that names it.
 type summaryTotals struct {
 	pipeline []contract.PipelineNode
-	runningS int
-	usage    contract.Usage
+	// unavailable marks a task whose declaration cannot be read: its pipeline is empty.
+	unavailable *contract.PipelineUnavailable
+	runningS    int
+	usage       contract.Usage
 }
 
 // taskRef names a task and the sha256 of its pinned work type.
@@ -111,7 +113,7 @@ func (w *writer) summaryTotalsFor(ctx context.Context, tasks []taskRef, now cont
 		ids[i], shas[i] = t.id, t.sha
 		shaByTask[t.id] = t.sha
 	}
-	decls, err := w.declarationsByShas(ctx, distinctShas(shas))
+	decls, unreadable, err := w.declarationsByShas(ctx, distinctShas(shas))
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +163,12 @@ func (w *writer) summaryTotalsFor(ctx context.Context, tasks []taskRef, now cont
 				return nil, err
 			}
 		}
-		out[t.id] = summaryTotals{pipeline: pipelineNodes(decls[shaByTask[t.id]], facts[t.id]), runningS: runningS[t.id], usage: usage}
+		sha := shaByTask[t.id]
+		totals := summaryTotals{pipeline: []contract.PipelineNode{}, unavailable: unreadable[sha], runningS: runningS[t.id], usage: usage}
+		if totals.unavailable == nil {
+			totals.pipeline = pipelineNodes(decls[sha], facts[t.id])
+		}
+		out[t.id] = totals
 	}
 	return out, nil
 }

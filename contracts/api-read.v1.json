@@ -22,6 +22,7 @@
         "updated_at",
         "open_gate",
         "pipeline",
+        "pipeline_unavailable",
         "closed_at",
         "delivery_ref",
         "running_s",
@@ -149,7 +150,18 @@
           "items": {
             "$ref": "#/$defs/pipeline_node"
           },
-          "description": "Every stage of the task's pinned work type, in graph order."
+          "description": "Every stage of the task's pinned work type, in graph order; empty when pipeline_unavailable is set."
+        },
+        "pipeline_unavailable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/pipeline_unavailable"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when the pipeline was read; otherwise why the task's pinned declaration cannot be read even through the list read's projection, while every other member of the summary is served."
         },
         "closed_at": {
           "anyOf": [
@@ -185,6 +197,22 @@
           "description": "Equal to the task detail's totals.usage: the exact sum over every invocation of the task's runs."
         }
       }
+    },
+    "pipeline_unavailable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "Why the declaration could not be read, naming the member that is missing or invalid; a screen shows it as the marker's title."
+        }
+      },
+      "description": "A task whose pinned declaration cannot be read: its pipeline is unavailable, one bad row never fails a page or a detail."
     },
     "pipeline_node": {
       "type": "object",
@@ -494,6 +522,7 @@
         "timeline",
         "totals",
         "pipeline",
+        "pipeline_unavailable",
         "computed_at"
       ],
       "properties": {
@@ -512,7 +541,18 @@
           "items": {
             "$ref": "#/$defs/pipeline_node"
           },
-          "description": "Every stage of the task's pinned work type, in graph order, stages without a run included; equal to the task's summary pipeline."
+          "description": "Every stage of the task's pinned work type, in graph order, stages without a run included; equal to the task's summary pipeline, so empty when pipeline_unavailable is set."
+        },
+        "pipeline_unavailable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/pipeline_unavailable"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when the pipeline was read; otherwise why the task's pinned declaration cannot be read, set exactly when the task's summary marker is, while the rest of the detail is served."
         },
         "stage_runs": {
           "type": "array",
