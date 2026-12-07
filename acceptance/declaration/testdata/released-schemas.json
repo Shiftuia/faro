@@ -1,0 +1,13 @@
+[
+  {"id": "faro/delivery.v1", "sha256": "1a32927422bdc0506d3476fc7b39336dcc8fbff45762426095914cf2cf3be417"},
+  {"id": "faro/delivery.v2", "sha256": "05c466becd33240dcadd6791e464393cca7904161f2ebde2aed59b5b5bdc0d6e"},
+  {"id": "faro/result.check.v1", "sha256": "8f0b8f18353f2b26f093fd5eedb9b92bc02f6424e421870c4ebaa883a8b8e8b5"},
+  {"id": "faro/result.dev.v1", "sha256": "dbb417700a25c18f74143e6746a84fa334ff533fc196aacbe5c81d100b608b99"},
+  {"id": "faro/result.implement.v1", "sha256": "d491366e29540ebf5bdaf12a310e5af8d4a18815127c7e230ead0e289cc575c6"},
+  {"id": "faro/result.integrate.v1", "sha256": "f14d70c52d6bbe4f44cfe9d0ffe8706c41505979e484ba887297336fc630ff9e"},
+  {"id": "faro/result.research.v1", "sha256": "f47e11164cf245a0b8f1ae1af55940b285b33bcd373ab491ef1ab6026570bde5"},
+  {"id": "faro/result.research.v2", "sha256": "b158d4a71b5bdfa0df3a95d5f90eb123880d63c7ad721ddbd981942c8689e33f"},
+  {"id": "faro/result.review.v1", "sha256": "95c59c1874e34deca15c801d5385cbc869beaa0fd4e560bf7ff5d6e6350c9667"},
+  {"id": "faro/result.tests.v1", "sha256": "9fb04a61031d4b11dd5b221e86e21c6f46b54cacaf83ced96f1f15609a6fb73b"},
+  {"id": "faro/result.tests.v2", "sha256": "feb55cfcab075423fe58ab3545827fa52829d2229cafad1c7f674e784c2bf13a"}
+]

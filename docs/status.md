@@ -21,6 +21,8 @@ Landed 2026-12-07: harvest no longer fails in a repo that ignores `.faro-owner`,
 
 Landed 2026-12-07: `dev.repo` v4, `write_tests` may end `no_tests` with reasons on an unchanged tree (task 2439); `implement` runs as after `done` and the review reads the reasons; not yet run on the host (see Not verified). Kill metric: of the next ten `dev.repo` tasks, none is refused as `harvest_refused` for an unchanged tests tree; checkpoint 2026-12-21.
 
+Landed 2026-12-07: `make check` fails when a shipped result schema's registered digest differs from `acceptance/declaration/testdata/released-schemas.json` or an id is unrecorded (task 3051; #2922 edited `result.integrate.v1` and v0.42.0 rolled back). Follow-up: tell the test author in `dev.repo`'s `write_tests` guidance (needs `dev.repo` v5) and the role notes in the agent-skills repo.
+
 **Keep** (architecture review 2026-12-02): single-writer pure core, the 3-method broker port behind a Journal, the
 opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL
 enum marker test, fail-closed lookups.

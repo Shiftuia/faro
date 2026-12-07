@@ -37,7 +37,7 @@
 - An agent stage's `rw`, `rw-main` and image key `repo-toolchain` load
   only together, `rw-main` in slot `one` with the other slots null (E3); a
   refusal names the stage.
-- A shipped declaration keeps the bundle digest released under its name and version (`testdata/released.json`); a changed one takes a new version. The shipped research and dev.repo-lite declare `notify_on_end: true` (`WorkType.NotifyOnEnd`, `notify_test.go`).
+- A shipped declaration keeps the bundle digest released under its name and version (`testdata/released.json`); a changed one takes a new version. Frozen result schemas (task 3051, `released_schemas_test.go`): every result schema faro ships, its own (`contract.KnownResultSchemas`, bytes from `contracts.Faro`) and every one a shipped declaration names, is recorded in `testdata/released-schemas.json` with the digest the database registers, and keeps it, descriptions included; a change takes a new id. The record replaces a release tag, which faro's check clone lacks. The shipped research and dev.repo-lite declare `notify_on_end: true` (`WorkType.NotifyOnEnd`, `notify_test.go`).
 
 The other tests of this change live beside the harness they reuse: step3
 (start jobs, `input_from`, a lease on an agent stage), step4 (the queue

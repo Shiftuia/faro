@@ -48,6 +48,7 @@ A task touching `ui/` runs `scripts/ui-shots.sh` (not in `make check`) and reads
 
 ## Traps
 - Any byte change to an applied migration, comments included, refuses every existing database.
+- Released schemas are frozen.
 - sqlc copies query comments into Go: keep `queue.sql` ASCII-only, qualify columns, cast where it would emit `interface{}`.
 - go-arch-lint deep scan is off for `engine`/`dispatch`/`adapterHostres`/`worker`; vocabulary test splits identifiers (`HostresRef` matches).
 - `ConfirmCapacity` and `HoldOpenBrokerRuns` callbacks run inside a writer transaction: keep them short, never call the engine.
