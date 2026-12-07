@@ -1,14 +1,11 @@
 package claudecli
 
 import (
-	"bytes"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"math"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
@@ -21,136 +18,9 @@ import (
 // not its own. It carries only a reason, never the line's own bytes, which may hold anything.
 const claudeStreamLineSkipped = "claude_stream_line_skipped"
 
-// maxLineBytes bounds the line that is held to be read as one event: what the
-// strict decoder takes, so a longer one is no event.
-const maxLineBytes = decode.DefaultMaxMessageBytes
-
-// Stream takes the CLI's standard output as it arrives: it hands the bytes on
-// as they are, then reads each complete line as one event, and tells the
-// watchdogs when the process last said something.
-type Stream struct {
-	// activity holds a token after an event that moves a deadline.
-	activity chan struct{}
-	// keep takes every byte before it is read.
-	keep io.Writer
-
-	mu sync.Mutex
-	// line is the unfinished line, dropped once it is too long. It and reading are
-	// the caller's again once the process has been waited for.
-	line    []byte
-	tooLong bool
-	reading Reading
-	// began is when the process started, heard when its last typed event arrived
-	// and terminal when its first terminal one did.
-	began    time.Time
-	heard    time.Time
-	terminal time.Time
-}
-
-var _ worker.Clock = (*Stream)(nil)
-
-// NewStream returns a reader of session's stream, keeping every byte to keep.
-func NewStream(session string, keep io.Writer) *Stream {
-	return &Stream{
-		activity: make(chan struct{}, 1),
-		keep:     keep,
-		reading: Reading{
-			session: session, limits: map[string]window{}, usage: map[string]tokens{}, windowIndex: map[string]int{},
-		},
-	}
-}
-
-// Start sets the clocks of a process that is about to start.
-func (s *Stream) Start(now time.Time) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.began, s.heard = now, now
-}
-
-func (s *Stream) Write(p []byte) (int, error) {
-	// Bytes that could not be kept are not read either.
-	if n, err := s.keep.Write(p); err != nil {
-		return n, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for rest := p; ; {
-		n := bytes.IndexByte(rest, '\n')
-		if n < 0 {
-			s.hold(rest)
-			return len(p), nil
-		}
-		s.hold(rest[:n])
-		s.take()
-		rest = rest[n+1:]
-	}
-}
-
-// Finish reads what the process left without ending its line. Nothing left
-// after a final newline is no line; whitespace is one.
-func (s *Stream) Finish() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.line) == 0 && !s.tooLong {
-		return
-	}
-	s.take()
-}
-
-// hold adds to the unfinished line. One too long to hold is dropped for memory safety: nothing of
-// it survives for take to read, so it is skipped exactly like any other line this reading cannot
-// decode.
-func (s *Stream) hold(part []byte) {
-	if s.tooLong || len(s.line)+len(part) > maxLineBytes {
-		s.tooLong, s.line = true, nil
-		return
-	}
-	s.line = append(s.line, part...)
-}
-
-// take reads the line held so far, and starts the next.
-func (s *Stream) take() {
-	typed, terminal := s.reading.line(s.line)
-	s.line, s.tooLong = s.line[:0], false
-	if !typed {
-		return
-	}
-	s.heard = time.Now()
-	if terminal && s.terminal.IsZero() {
-		s.terminal = s.heard
-	}
-	select {
-	case s.activity <- struct{}{}:
-	default:
-	}
-}
-
-// Deadline is when the next watchdog fires, and which: the wall budget, or
-// sooner the silence before the terminal event or the grace after it.
-func (s *Stream) Deadline(bounds worker.Limits) (time.Time, worker.Watchdog) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	at, cause := s.began.Add(bounds.Wall), worker.WatchdogWall
-	next, other := s.heard.Add(bounds.Stall), worker.WatchdogStall
-	if !s.terminal.IsZero() {
-		next, other = s.terminal.Add(bounds.ExitGrace), worker.WatchdogExitGrace
-	}
-	if next.Before(at) {
-		return next, other
-	}
-	return at, cause
-}
-
-// Activity is a token after every event that moves a deadline, for
-// Supervise's own wait loop.
-func (s *Stream) Activity() <-chan struct{} { return s.activity }
-
-// Reading is this stream's reading of the process's events, once it has
-// ended.
-func (s *Stream) Reading() *Reading {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return &s.reading
+// newReading returns an empty reading of session's stream.
+func newReading(session string) *Reading {
+	return &Reading{session: session, limits: map[string]window{}, usage: map[string]tokens{}, windowIndex: map[string]int{}}
 }
 
 // Reading is what the events of one process said. Only typed members count: no

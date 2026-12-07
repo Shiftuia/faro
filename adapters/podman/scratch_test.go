@@ -110,6 +110,7 @@ func (f fakeTurn) Command() []string { return []string{"claude", "--print"} }
 func (f fakeTurn) Env() []string     { return []string{"CLAUDE_CONFIG_DIR=/runs/run/cli"} }
 func (f fakeTurn) Inherit() []string { return nil }
 func (f fakeTurn) Workspace() string { return f.workspace }
+func (f fakeTurn) Mounts() []string  { return nil }
 func (f fakeTurn) Run(context.Context, *exec.Cmd) (worker.InvocationResult, error) {
 	return worker.InvocationResult{}, nil
 }

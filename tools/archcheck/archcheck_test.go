@@ -201,9 +201,11 @@ var cliNames = []string{"claude", "anthropic", "codex"}
 
 // cliNameOwners may name a CLI. Test-only trees are not production. The
 // generated contract holds the Runner registry's typed keys, whose schema
-// TestFaroVocabulary admits as whole registry values alone.
+// TestFaroVocabulary admits as whole registry values alone. The agy adapter
+// names the Claude models because agy meters them in a limit pool of its own.
 var cliNameOwners = []string{
-	faro + "/adapters/claudecli", faro + "/adapters/codexcli", faro + "/contract", faro + "/cmd/faro",
+	faro + "/adapters/claudecli", faro + "/adapters/codexcli", faro + "/adapters/agycli",
+	faro + "/contract", faro + "/cmd/faro",
 	faro + "/acceptance", faro + "/tools",
 }
 

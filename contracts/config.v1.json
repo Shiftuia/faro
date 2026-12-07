@@ -866,7 +866,7 @@
         },
         "token_file": {
           "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "Owner-only 0600 regular file holding the account's OAuth token; the file format is runner-specific (ADR 0029)."
+          "description": "Owner-only 0600 regular file holding the account's OAuth token; the file format is runner-specific (ADR 0029). A runner whose account is a home directory its CLI signs in and refreshes in place names that home, or a login file in it, and checks it itself; nothing in it is copied (ADR 0033)."
         },
         "max_concurrent": {
           "type": "integer",
@@ -976,6 +976,6 @@
   "x-faro-loader-rules": [
     "every account cli has a table candidate; candidates name a cli that has an enabled account",
     "no two table rows share (work_type, stage, tier); the */*/* row exists",
-    "every account token_file is an existing owner-only 0600 regular file (no symlink) holding one non-empty token line in the runner's format (ADR 0029)"
+    "every account token_file passes its runner's check: an existing owner-only 0600 regular file (no symlink) holding one non-empty token line in the runner's format (ADR 0029), or the account home a home-directory runner names (ADR 0033)"
   ]
 }

@@ -33,3 +33,7 @@ Render one `[[routing.accounts]]` row per account: `cli = "codex"`, `token_file 
 role (it bypasses the table). A limit moves to the next account, then candidate, at once; an
 expired login opens the failure gate and disables nothing. Verify: `CODEX_HOME=<home>
 FARO_CODEX_REALPROC_MODEL=<model> go test -tags realproc ./acceptance/codex`.
+
+## Agy accounts
+
+One dedicated 0700 home per account (`~/.agy-accounts/<name>`), signed in once with `HOME=<home> agy`; never the faro user's own HOME (mounted read-write, it exposes all of faro's state; `config validate` refuses it). `[[routing.accounts]]`: `cli = "agy"`, `token_file = "<home>"`. Only the owner's account is on; add agy to `routing.table` per work type by model pool (Gemini, or Claude and GPT).

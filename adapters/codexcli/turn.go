@@ -1,15 +1,12 @@
 package codexcli
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
-	"time"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
@@ -35,14 +32,11 @@ type turn struct {
 	stdout, stderr   io.Writer
 }
 
-var (
-	_ worker.Turn    = (*turn)(nil)
-	_ worker.Mounter = (*turn)(nil)
-)
+var _ worker.Turn = (*turn)(nil)
 
 func (t *turn) Command() []string { return append([]string{binary}, t.args...) }
 func (t *turn) Env() []string     { return t.env }
-func (t *turn) Inherit() []string { return runtimeEnv }
+func (t *turn) Inherit() []string { return worker.RuntimeEnv }
 func (t *turn) Workspace() string { return t.workspace }
 
 // Mounts names the account's home, which a container mounts read-write at its own path: the CLI
@@ -112,14 +106,7 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	// The prompt is read from stdin.
 	t.args = append(t.args, "-")
 	t.env = []string{homeEnv + "=" + t.home, "PWD=" + t.workspace}
-	seconds := func(n int) time.Duration { return time.Duration(n) * time.Second }
-	timeouts := in.Job.Timeouts
-	t.limits = worker.Limits{
-		Wall: in.Wall, Stall: seconds(timeouts.StallS), ExitGrace: seconds(timeouts.ExitGraceS), StopGrace: seconds(timeouts.StopGraceS),
-	}
-	if t.limits.Wall <= 0 {
-		t.limits.Wall = seconds(timeouts.WallS)
-	}
+	t.limits = worker.InvocationLimits(in)
 	return t, nil
 }
 
@@ -142,46 +129,23 @@ func writeSchema(dir, wire string) (string, error) {
 	return filepath.Join(dir, schemaFile), file.Close()
 }
 
-// Run sets cmd's stdin, stdout, stderr, process group and WaitDelay, supervises it under the job's
-// watchdogs, and reads its JSONL events into a typed result. cmd's path, args, env and dir are the
-// host's to set, before Run is called.
+// Run supervises cmd under the job's watchdogs through the shared CLI runner and reads its JSONL
+// events into a typed result. cmd's path, args, env and dir are the host's to set, before Run is
+// called.
 func (t *turn) Run(ctx context.Context, cmd *exec.Cmd) (worker.InvocationResult, error) {
-	var stdoutBuf, stderrBuf bytes.Buffer
-	keepOut, keepErr := t.stdout, t.stderr
-	if keepOut == nil {
-		keepOut = &stdoutBuf
-	}
-	if keepErr == nil {
-		keepErr = &stderrBuf
-	}
-	events := newStream(t.thread, keepOut)
-	cmd.Stdin = bytes.NewReader(t.stdin)
-	cmd.Stdout, cmd.Stderr = events, keepErr
-	// The CLI leads its own process group, so that what it starts ends with it.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.WaitDelay = t.limits.ExitGrace
-	fired, err := worker.Supervise(ctx, cmd, events, t.limits)
+	read := &reading{want: t.thread}
+	out, err := worker.RunCLI(ctx, cmd, worker.CLIRun{Stdin: t.stdin, Stdout: t.stdout, Stderr: t.stderr, Limits: t.limits},
+		func(keep io.Writer) worker.CLIStream { return worker.NewLineStream(keep, read.line) })
 	if err != nil {
-		// The result still names the watchdog if one fired, so a container host can end its
-		// container even though there is no result to settle.
-		return worker.InvocationResult{Watchdog: fired}, fmt.Errorf("adapters/codexcli: %w", err)
+		return out, fmt.Errorf("adapters/codexcli: %w", err)
 	}
-	events.finish()
-
-	read := events.result()
-	out := worker.InvocationResult{
-		Stdout:        stdoutBuf.Bytes(),
-		Stderr:        stderrBuf.Bytes(),
-		ExitCode:      worker.ExitCode(cmd.ProcessState),
-		TerminalEvent: len(read.terminals) > 0,
-		Usage:         read.accounting(),
-		Watchdog:      fired,
-	}
+	out.TerminalEvent = len(read.terminals) > 0
+	out.Usage = read.accounting()
 	if t.sessionFallback {
 		fallback := contract.InvocationSessionFallbackSessionMissing
 		out.SessionFallback = &fallback
 	}
-	out.Result, out.Failure = read.outcome(t.output, t.stageRunID, fired, out.ExitCode, ctx.Err() != nil)
+	out.Result, out.Failure = read.outcome(t.output, t.stageRunID, out.Watchdog, out.ExitCode, ctx.Err() != nil)
 	// The handle resumes a thread only once the CLI has shown that it runs it.
 	if read.confirmed && !read.foreign {
 		thread := read.thread

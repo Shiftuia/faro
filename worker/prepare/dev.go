@@ -31,24 +31,44 @@ var ErrToolchainMissing = errors.New("worker/prepare: unconfigured toolchain key
 // scratch_mib + 512 not below memMiB, ErrDevSettings; a toolchain key dev.Images lacks,
 // ErrToolchainMissing.
 func ResolveToolchain(repoID contract.Key, dev *contract.DevSpec, declared *contract.RepoContract, memMiB int) (string, error) {
-	if declared == nil || declared.Dev == nil {
-		return "", fmt.Errorf("worker/prepare: repo %s names no [dev] table: %w", repoID, ErrDevSettings)
+	settings, err := requireDev(declared, repoID, memMiB)
+	if err != nil {
+		return "", err
 	}
-	settings := declared.Dev
-	if settings.ScratchMiB+512 >= memMiB {
-		return "", fmt.Errorf("worker/prepare: repo %s scratch_mib %d leaves no room in %d MiB: %w",
-			repoID, settings.ScratchMiB, memMiB, ErrDevSettings)
-	}
-	ref, ok := dev.Images[string(settings.Toolchain)]
-	if !ok {
-		return "", fmt.Errorf("worker/prepare: repo %s names toolchain %q, which config declares no [images.<key>] row for: %w",
-			repoID, settings.Toolchain, ErrToolchainMissing)
+	ref, err := lookupToolchain(repoID, dev, settings)
+	if err != nil {
+		return "", err
 	}
 	scratch, toolchain := settings.ScratchMiB, settings.Toolchain
 	dev.ScratchMiB = &scratch
 	dev.Toolchain = &toolchain
 	dev.CheckArgv = append([]string{}, settings.Check.Argv...)
 	dev.Protected = protectedPaths(dev, settings.ProtectedPaths)
+	return ref, nil
+}
+
+// requireDev is declared's [dev] table, or ErrDevSettings naming repoID: without one, or with a
+// scratch_mib that leaves no room for the stage's own memory in memMiB.
+func requireDev(declared *contract.RepoContract, repoID contract.Key, memMiB int) (*contract.DevSettings, error) {
+	if declared == nil || declared.Dev == nil {
+		return nil, fmt.Errorf("worker/prepare: repo %s names no [dev] table: %w", repoID, ErrDevSettings)
+	}
+	settings := declared.Dev
+	if settings.ScratchMiB+512 >= memMiB {
+		return nil, fmt.Errorf("worker/prepare: repo %s scratch_mib %d leaves no room in %d MiB: %w",
+			repoID, settings.ScratchMiB, memMiB, ErrDevSettings)
+	}
+	return settings, nil
+}
+
+// lookupToolchain is the digest-pinned image ref of settings' toolchain key in dev.Images, or
+// ErrToolchainMissing naming repoID.
+func lookupToolchain(repoID contract.Key, dev *contract.DevSpec, settings *contract.DevSettings) (string, error) {
+	ref, ok := dev.Images[string(settings.Toolchain)]
+	if !ok {
+		return "", fmt.Errorf("worker/prepare: repo %s names toolchain %q, which config declares no [images.<key>] row for: %w",
+			repoID, settings.Toolchain, ErrToolchainMissing)
+	}
 	return ref, nil
 }
 
@@ -86,23 +106,15 @@ const (
 func ResolveCheck(
 	repoID contract.Key, dev *contract.DevSpec, declared *contract.RepoContract, memMiB, wallS int, image string,
 ) (string, contract.CheckSpec, error) {
-	if declared == nil || declared.Dev == nil {
-		return "", contract.CheckSpec{}, fmt.Errorf("worker/prepare: repo %s names no [dev] table: %w", repoID, ErrDevSettings)
-	}
-	settings := declared.Dev
-	if settings.ScratchMiB+512 >= memMiB {
-		return "", contract.CheckSpec{}, fmt.Errorf("worker/prepare: repo %s scratch_mib %d leaves no room in %d MiB: %w",
-			repoID, settings.ScratchMiB, memMiB, ErrDevSettings)
+	settings, err := requireDev(declared, repoID, memMiB)
+	if err != nil {
+		return "", contract.CheckSpec{}, err
 	}
 	ref := image
 	if image == checkToolchainImageKey {
-		r, ok := dev.Images[string(settings.Toolchain)]
-		if !ok {
-			return "", contract.CheckSpec{}, fmt.Errorf(
-				"worker/prepare: repo %s names toolchain %q, which config declares no [images.<key>] row for: %w",
-				repoID, settings.Toolchain, ErrToolchainMissing)
+		if ref, err = lookupToolchain(repoID, dev, settings); err != nil {
+			return "", contract.CheckSpec{}, err
 		}
-		ref = r
 		toolchain := settings.Toolchain
 		dev.Toolchain = &toolchain
 	}

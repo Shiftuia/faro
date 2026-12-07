@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 
+	"github.com/Shiftuia/faro/adapters/agycli"
 	"github.com/Shiftuia/faro/adapters/claudecli"
 	"github.com/Shiftuia/faro/adapters/codexcli"
 	"github.com/Shiftuia/faro/contract"
@@ -15,6 +16,7 @@ func buildRunners() map[contract.CLI]worker.Runner {
 	return map[contract.CLI]worker.Runner{
 		contract.CLISubscription: claudecli.New(),
 		contract.CLICodex:        codexcli.New(),
+		contract.CLIAgy:          agycli.New(),
 	}
 }
 

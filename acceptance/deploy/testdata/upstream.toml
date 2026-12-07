@@ -1,6 +1,6 @@
-# What each publisher states for the Go toolchain image's downloads (linux amd64), read on 2026-12-05 from the
-# `from` URL (`curl -fsSL <from>`; for npm, dist.integrity in hex). A re-pin replaces a row here and in the
-# Containerfile in one commit.
+# What each publisher states for the images' downloads (linux amd64), read on 2026-12-05 from the `from` URL
+# (`curl -fsSL <from>`; for npm, dist.integrity in hex). A row is the Go toolchain image's unless it names its
+# `image`. A re-pin replaces a row here and in the Containerfile in one commit.
 
 [[artifact]]
 url = "https://go.dev/dl/go1.27.4.linux-amd64.tar.gz"
@@ -38,3 +38,11 @@ from = "https://nodejs.org/dist/v22.23.5/SHASUMS256.txt"
 url = "https://registry.npmjs.org/@fission-ai/openspec/-/openspec-2.2.0.tgz"
 sha512 = "b522cca7d3618c5f33a8d239de565c69e54e171136e6998c03b5990ec1d96cad5176ce11ea75de0a6de64b1bc13750dd8836ca3c11ee124a09ac1cc5dcf55a70"
 from = "https://registry.npmjs.org/@fission-ai/openspec/2.2.0"
+
+# The agy CLI in the agent image: its publisher's release manifest for linux amd64 (`version`, `url`, `sha512`, the
+# manifest install.sh reads), read on 2026-12-07; 1.5.25 is the version on the host.
+[[artifact]]
+image = "agent"
+url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/linux-x64/cli_linux_x64.tar.gz"
+sha512 = "b14aeb6be86ba4111ed327e18c6b7b624bb17d34dbf9d72b9e3abb77af7caf1108a45fe6f480764f1e95adeb684bc4112642bc0ce4d5a7637a6eef74edf85e0a"
+from = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json"

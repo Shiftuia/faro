@@ -141,6 +141,9 @@ func (f *Fake) Calls(t *testing.T) int {
 	return len(entries)
 }
 
+// NamesOwnSessions is false: the fake's CLI runs the session its caller names.
+func (f *Fake) NamesOwnSessions() bool { return false }
+
 // TokenFile is a fresh, valid, owner-only token file of the fake's account.
 func (f *Fake) TokenFile(t *testing.T) string {
 	t.Helper()
@@ -275,6 +278,9 @@ func (t *fakeTurn) Command() []string { return []string{t.script, t.session, t.h
 func (t *fakeTurn) Env() []string     { return nil }
 func (t *fakeTurn) Inherit() []string { return nil }
 func (t *fakeTurn) Workspace() string { return t.workspace }
+
+// Mounts is empty: the fake's token is read by value, never kept in a home the CLI refreshes.
+func (t *fakeTurn) Mounts() []string { return nil }
 
 // Run sets cmd's stdin, stdout, stderr, process group and WaitDelay,
 // supervises it under the job's watchdogs, and reads the fake protocol into

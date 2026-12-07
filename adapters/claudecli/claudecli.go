@@ -32,17 +32,13 @@ const writableTools = "Bash,Edit,Write"
 // agent on the host (ADR 0026).
 const webTools = "WebSearch,WebFetch"
 
-// runtimeEnv names all a subscription child takes from the host: what a
-// program needs to run, and nothing that can carry a credential or choose a
-// provider. It is every turn's Inherit.
-var runtimeEnv = []string{
-	"HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "PATH", "SHELL", "TERM", "TMPDIR", "TZ", "USER",
-}
-
 // Runner is the worker.Runner of the Claude CLI.
 type Runner struct{}
 
 var _ worker.Runner = (*Runner)(nil)
+
+// NamesOwnSessions is false: the CLI runs the session id its caller assigns.
+func (*Runner) NamesOwnSessions() bool { return false }
 
 // New returns the runner.
 func New() *Runner { return &Runner{} }

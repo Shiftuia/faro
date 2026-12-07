@@ -17,7 +17,7 @@ import (
 // mounted read-only among them). No OAuth token file is ever mounted (ADR
 // 0029): the OAuth token value reaches the container only through podman
 // exec. A turn that keeps its account in a home directory names it in homes,
-// mounted read-write at its own path, the one exception (ADR 0029, amended). The mount source and destination are
+// mounted read-write at its own path, the one exception (ADR 0033). The mount source and destination are
 // the same host path: the runner's own paths, read from the job, stay valid
 // unchanged inside the container. The entrypoint is Faro's own tini
 // supervising an idle command, like checkCreateArgs: the image's own

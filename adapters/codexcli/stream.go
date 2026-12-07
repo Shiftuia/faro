@@ -1,131 +1,17 @@
 package codexcli
 
 import (
-	"bytes"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"strconv"
-	"sync"
-	"time"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
-	"github.com/Shiftuia/faro/worker"
 )
 
 // codexStreamLineSkipped is the WARN message for a stream line this reading skipped. It carries
 // only a reason, never the line's own bytes, which may hold anything.
 const codexStreamLineSkipped = "codex_stream_line_skipped"
-
-// maxLineBytes bounds the line held to be read as one event: what the strict decoder takes.
-const maxLineBytes = decode.DefaultMaxMessageBytes
-
-// stream takes the CLI's standard output as it arrives: it hands the bytes on as they are, reads
-// each complete line as one event, and tells the watchdogs when the process last said something.
-type stream struct {
-	activity chan struct{}
-	keep     io.Writer
-
-	mu      sync.Mutex
-	line    []byte
-	tooLong bool
-	reading reading
-	// began is when the process started, heard when its last typed event arrived and terminal
-	// when its first terminal one did.
-	began, heard, terminal time.Time
-}
-
-var _ worker.Clock = (*stream)(nil)
-
-func newStream(thread string, keep io.Writer) *stream {
-	return &stream{activity: make(chan struct{}, 1), keep: keep, reading: reading{want: thread}}
-}
-
-func (s *stream) Start(now time.Time) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.began, s.heard = now, now
-}
-
-func (s *stream) Write(p []byte) (int, error) {
-	// Bytes that could not be kept are not read either.
-	if n, err := s.keep.Write(p); err != nil {
-		return n, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for rest := p; ; {
-		n := bytes.IndexByte(rest, '\n')
-		if n < 0 {
-			s.hold(rest)
-			return len(p), nil
-		}
-		s.hold(rest[:n])
-		s.take()
-		rest = rest[n+1:]
-	}
-}
-
-// finish reads what the process left without ending its line.
-func (s *stream) finish() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.line) > 0 || s.tooLong {
-		s.take()
-	}
-}
-
-// hold adds to the unfinished line; one too long to hold is dropped, and skipped like any line
-// this reading cannot decode.
-func (s *stream) hold(part []byte) {
-	if s.tooLong || len(s.line)+len(part) > maxLineBytes {
-		s.tooLong, s.line = true, nil
-		return
-	}
-	s.line = append(s.line, part...)
-}
-
-func (s *stream) take() {
-	typed, terminal := s.reading.line(s.line)
-	s.line, s.tooLong = s.line[:0], false
-	if !typed {
-		return
-	}
-	s.heard = time.Now()
-	if terminal && s.terminal.IsZero() {
-		s.terminal = s.heard
-	}
-	select {
-	case s.activity <- struct{}{}:
-	default:
-	}
-}
-
-// Deadline is when the next watchdog fires, and which: the wall budget, or sooner the silence
-// before the terminal event or the grace after it.
-func (s *stream) Deadline(bounds worker.Limits) (time.Time, worker.Watchdog) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	at, cause := s.began.Add(bounds.Wall), worker.WatchdogWall
-	next, other := s.heard.Add(bounds.Stall), worker.WatchdogStall
-	if !s.terminal.IsZero() {
-		next, other = s.terminal.Add(bounds.ExitGrace), worker.WatchdogExitGrace
-	}
-	if next.Before(at) {
-		return next, other
-	}
-	return at, cause
-}
-
-func (s *stream) Activity() <-chan struct{} { return s.activity }
-
-// result is the reading once the process has ended.
-func (s *stream) result() *reading {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return &s.reading
-}
 
 // reading is what the events of one process said. Only typed members count: a message is read by
 // classify alone, and only the terminal failure's.

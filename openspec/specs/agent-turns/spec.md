@@ -136,11 +136,15 @@ An `ro-main` run whose job carries a checkout SHALL name in its prompt the check
 - **THEN** its prompt names the commit, that run and the diff base, and holds the patch: the deleted file's removed lines and the edited file's added ones
 
 ### Requirement: A home account is checked, never handed over
-A Runner whose CLI keeps its account in a home directory SHALL take that home's `auth.json` as the account's `token_file`, check it before each turn (owner-only, a regular file, never a link, a login) and never read it into a secret, naming the home in the turn's environment instead.
+A Runner whose CLI keeps its account in a home directory SHALL check the account's `token_file` before each turn by its own rule (Codex: the home's `auth.json`, owner-only, a regular file, never a link, a login; agy: the home itself, never a link, never the faro user's own HOME or a parent of it), never read it into a secret, and name the home in the turn's environment instead.
 
 #### Scenario: A login (codex: TestCodexAccountLoginIsCheckedNeverHandedOver)
 - **WHEN** a login file is group-readable, a link, not a login or not named `auth.json`
 - **THEN** each is refused and no error names a token
+
+#### Scenario: An agy home (agy: TestAgyAccountIsItsHomeCheckedNeverHandedOver; agycli: TestAccountHomeThatHoldsTheFaroUsersHomeIsRefused)
+- **WHEN** a home is missing, a file, a link or relative, or is or holds the faro user's own HOME
+- **THEN** each is refused and no error names what the home holds; a dedicated home passes
 
 ### Requirement: A turn of a second CLI
 A turn of the Codex CLI SHALL be one non-interactive invocation with the stage's wire schema as its output schema, the route's model and effort and no sandbox or approval of the CLI's own; its final agent message SHALL be the candidate, its tokens the invocation's usage and its cost null.
@@ -160,3 +164,27 @@ A CLI naming its own session SHALL have its confirmed one resumed, and collectio
 - **WHEN** recorded streams end in a usage limit, a 429, an exhausted quota, a 401 and an expired refresh
 - **THEN** the first three are `limit` (429), the others `auth`, each with its terminal event and no reset or window the protocol never stated
 - **AND** the protocol has no error code, so the one terminal failure's message is the only text ever read (ADR 0033)
+
+### Requirement: A turn of a third CLI
+A turn of the agy CLI SHALL be one print-mode invocation with `--output-format stream-json`, the stage's wire schema as `--json-schema`, the route's model and its effort (`high` by default, never `max`) and a resumed `--conversation`; its structured result SHALL be the candidate and its tokens the usage, with a null cost.
+
+#### Scenario: An agy turn (agy: TestAgyCLIPassesTheRunnerSuite, TestAgyTurnCommandPinsRouteAndPermission, TestAgyEffortIsHighByDefaultAndNeverMax, TestAgyResumeNamesTheConfirmedConversation, TestAgyStructuredOutputIsTheCandidate, TestAgyUsageIsRecordedAndCostIsUnknown)
+- **WHEN** a route names agy for a stage of each permission, a later attempt resumes, and the result is structured, then plain
+- **THEN** the turn is the same command apart from the model and effort, resumes the confirmed conversation, yields the result, then none; usage has a null cost
+
+#### Scenario: Typed failures and pools (agy: TestAgyRecordedFailuresAreTyped, TestAgyLimitNamesItsPool, TestAgyBrokenRunsAreNoSuccess; agycli: TestStatusCodeIsAWholeNumber)
+- **WHEN** recorded streams end in a rate limit, an exhausted quota, a sign-in failure, a locked keyring or a broken stream
+- **THEN** the limit ones are `limit` and name the pool of the route's model (Gemini, or Claude and GPT), the sign-in ones `auth`, a broken stream is no success; a status code counts only as a whole number
+- **AND** the stream states an error as text alone, so one list of fixed phrases is the only text read (ADR 0034)
+
+#### Scenario: Routing (deploy: TestValidateAdmitsAnAgyAccountByItsHome, TestValidateRefusesAnAgyAccountWithoutItsHome, TestNoShippedWorkTypeRoutesToAgy)
+- **WHEN** a config names an agy account with and without its home; the shipped work types are read
+- **THEN** the home is admitted, a missing one refused; none routes to agy
+
+### Requirement: The Runner port declares its capabilities
+A Runner SHALL declare whether its CLI names its own sessions, and each of its turns the account directories to mount, and every Runner SHALL run its CLI through one shared process runner and runtime environment.
+
+#### Scenario: Capabilities (agy: TestAgyCLIPassesTheRunnerSuite, TestRunnersShareOneRuntimeEnvironment, TestRunnerAdaptersRunTheirCLIThroughTheSharedRunner; step10: TestContainerRunsTheRunnersOwnCommand)
+- **WHEN** each runner meets the suite; a container runs a runner whose turn names a mount
+- **THEN** the declared capabilities hold, one environment is shared, and the container mounts what the turn names
+- **AND** agy keeps no transcript record, so a resume of a lost conversation ends `protocol_error`

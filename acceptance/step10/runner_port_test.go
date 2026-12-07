@@ -36,12 +36,15 @@ func (otherRunner) Transcript(contract.Job, contract.TranscriptRef, string) *con
 	return nil
 }
 
+func (otherRunner) NamesOwnSessions() bool { return false }
+
 type otherTurn struct{ workspace string }
 
 func (otherTurn) Command() []string   { return []string{"other-cli", "--answer-format", "faro-lines"} }
 func (otherTurn) Env() []string       { return []string{"OTHER_CLI_STATE=/run/other-cli"} }
 func (otherTurn) Inherit() []string   { return []string{"HOME", "LANG"} }
 func (t otherTurn) Workspace() string { return t.workspace }
+func (otherTurn) Mounts() []string    { return nil }
 
 func (otherTurn) Run(_ context.Context, cmd *exec.Cmd) (worker.InvocationResult, error) {
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard

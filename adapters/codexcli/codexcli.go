@@ -2,7 +2,7 @@
 // login file, plans each turn's command line and environment from an invocation, and reads the
 // `codex exec --json` event stream into a typed worker.InvocationResult, on the host or inside a
 // container alike. The account is a CODEX_HOME directory the CLI reads and refreshes in place
-// (ADR 0029, amended), so the turn names it and a container mounts it; no login value is ever
+// (ADR 0033), so the turn names it and a container mounts it; no login value is ever
 // copied or handed over. The worker holds a result against the stage's contract.
 package codexcli
 
@@ -25,20 +25,10 @@ const (
 	maxThreadBytes = 128
 )
 
-// runtimeEnv names all a child takes from the host: what a program needs to run, and nothing that
-// can carry a credential, choose an account or choose a provider (CODEX_HOME, OPENAI_API_KEY and
-// OPENAI_BASE_URL among them). It is every turn's Inherit.
-var runtimeEnv = []string{
-	"HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "PATH", "SHELL", "TERM", "TMPDIR", "TZ", "USER",
-}
-
 // Runner is the worker.Runner of the Codex CLI.
 type Runner struct{}
 
-var (
-	_ worker.Runner       = (*Runner)(nil)
-	_ worker.SessionOwner = (*Runner)(nil)
-)
+var _ worker.Runner = (*Runner)(nil)
 
 // New returns the runner.
 func New() *Runner { return &Runner{} }

@@ -9,7 +9,7 @@ import (
 	"github.com/Shiftuia/faro/worker"
 )
 
-// Secrets validates one account's login file (ADR 0029, amended): `<CODEX_HOME>/auth.json`, an
+// Secrets validates one account's login file (ADR 0033): `<CODEX_HOME>/auth.json`, an
 // existing owner-only 0600 regular file, never a symlink, holding a ChatGPT login (access and
 // refresh tokens). Codex reads and refreshes the file in place, and a refresh invalidates every
 // copy, so no secret is ever handed over: the account is its home, which a turn names and a

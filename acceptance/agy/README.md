@@ -1,0 +1,25 @@
+# agy runner and the shared CLI process runner (task 2331)
+
+Run `go test -count=1 ./acceptance/agy` and `go test -count=1 -run 'Agy' ./acceptance/deploy` on Linux. The code author
+leaves this suite intact. Every criterion below is AC-1 of the task.
+
+| Brief item | Test | Pinned behaviour |
+|---|---|---|
+| Shared runner | TestRunnerAdaptersRunTheirCLIThroughTheSharedRunner, TestRunnersShareOneRuntimeEnvironment | `adapters/claudecli`, `codexcli` and `agycli` call `worker.RunCLI` and read `worker.RuntimeEnv`; none calls `worker.Supervise`, sets `Setpgid` or declares its own `runtimeEnv`. `worker.RuntimeEnv` is the former list; Claude and Codex turns inherit exactly it. |
+| Port capabilities | `worker/runnertest` (capabilities subtest), all three suites | `Runner.NamesOwnSessions()` and `Turn.Mounts()` are on the port: Claude false and no mounts, Codex true and its CODEX_HOME, agy true and its home. New gap `Record`: no transcript, no pre-resume check. |
+| agy turn | TestAgyCLIPassesTheRunnerSuite, TestAgyTurnCommandPinsRouteAndPermission, TestAgyResumeNamesTheConfirmedConversation, TestAgyEffortIsHighByDefaultAndNeverMax | `agy -p` (prompt on stdin or as its value), `--output-format stream-json`, `--json-schema` holding the job's wire copy (string or file), the route's `--model` and `--effort`, `--dangerously-skip-permissions`; never `--sandbox`, `--continue`/`-c`, remote flags. Resume is `--conversation <id>`. Env: `HOME=<account home>`, `AGY_CLI_DISABLE_AUTO_UPDATE=true`; it inherits `worker.RuntimeEnv` less HOME. No effort: `high`; `max` is `ErrRefused` before any process. |
+| Result and usage | TestAgyStructuredOutputIsTheCandidate, TestAgyUsageIsRecordedAndCostIsUnknown | The `result` event's `structured_output` is the candidate; SUCCESS without it is neither candidate nor failure. Usage: `input_tokens`, `cache_read_tokens` apart, `output_tokens`, `thinking_tokens` as reasoning; cost null. The session is the `conversation_id` of `init` and `result`; a mismatch is a protocol error. |
+| Typed failures and pools | TestAgyRecordedFailuresAreTyped, TestAgyLimitNamesItsPool, TestAgyBrokenRunsAreNoSuccess | A `status: ERROR` result's `error` text is read by one classifier: quota and 429 are `limit` (429), a missing sign-in and a locked keyring `auth` (401). A limit adds one rejected limit window named by the route model's pool: `gemini` for `gemini*`, `claude_gpt` for `claude*` and `gpt*`, none for other models; one signature per pool. |
+| Account | TestAgyAccountIsItsHomeCheckedNeverHandedOver, TestAgyAccountHomeIsMountedNeverCopied, TestAgyEachTurnUsesItsOwnAccountsHome, TestValidateAdmitsAnAgyAccountByItsHome, TestValidateRefusesAnAgyAccountWithoutItsHome | `token_file` is the account's HOME: an existing directory, never a link or file, yielding no secret. A container mounts it read-write at its own path (ADR 0033) and nothing of it is copied. `faro config validate` accepts it and refuses a missing home naming the account's `token_file`. |
+| Routing and image | TestNoShippedWorkTypeRoutesToAgy, TestAgentImagePinsAgyByDigest (`acceptance/deploy`) | `agy` is a cli key; no shipped work type or default route names it. The agent image downloads agy at `ARG AGY_VERSION` exactly as `acceptance/deploy/testdata/upstream.toml`'s agent row states (sha512), checks it, installs `/usr/local/bin/agy`. |
+
+## Captures
+
+`testdata/agy` follows the event shapes of the publisher's headless-mode page
+(antigravity.google/docs/cli/headless, read 2026-12-07): `init`, `step_update` and `result` with `conversation_id`,
+`status`, `structured_output`, `error` and `usage`. `unknown-model` is that page's own example. The limit and sign-in
+`error` texts are not documented and no CLI ran where they were written, so the first real run re-records them on the
+host: `agy -p --output-format stream-json --json-schema '{"type":"object"}' --model <model> --effort high
+--dangerously-skip-permissions < prompt > testdata/agy/<name>.stdout.jsonl`, the conversation id then replaced by
+the fixture's. The fake (`testdata/fake-agy`) replays them, names its own conversation per process and resumes only
+one it has a mark of under its HOME; `testdata/fake-podman` runs an exec'd command with only the exec's variables.

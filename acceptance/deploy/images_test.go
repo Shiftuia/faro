@@ -140,8 +140,10 @@ func TestFaroDevelopsItselfOnTheGoToolchain(t *testing.T) {
 	}
 }
 
-// upstreamArtifact is one download of the toolchain image as its publisher states it (testdata/upstream.toml).
+// upstreamArtifact is one download of an image as its publisher states it (testdata/upstream.toml): the Go
+// toolchain image's unless Image names another manifest key.
 type upstreamArtifact struct {
+	Image  string `toml:"image"`
 	URL    string `toml:"url"`
 	SHA256 string `toml:"sha256"`
 	SHA512 string `toml:"sha512"`
@@ -168,15 +170,7 @@ func TestToolchainImagePinsTheGatesTools(t *testing.T) {
 			t.Errorf("ARG %s = %q, want %q", c.arg, got, c.want)
 		}
 	}
-	var published struct {
-		Artifact []upstreamArtifact `toml:"artifact"`
-	}
-	_, err := toml.DecodeFile("testdata/upstream.toml", &published)
-	must(t, err)
-	byURL := map[string]upstreamArtifact{}
-	for _, a := range published.Artifact {
-		byURL[a.URL] = a
-	}
+	byURL := publishedFor(t, "")
 	for path, url := range image.downloads {
 		a, known := byURL[url]
 		if !known {
@@ -195,6 +189,70 @@ func TestToolchainImagePinsTheGatesTools(t *testing.T) {
 	}
 	if !slices.Contains(image.aptPackages, "dbus-daemon") && !slices.Contains(image.aptPackages, "dbus") {
 		t.Errorf("apt installs %q, without dbus-daemon", image.aptPackages)
+	}
+}
+
+// publishedFor is the publisher rows of testdata/upstream.toml for one image, by URL; "" is the Go toolchain's.
+func publishedFor(t *testing.T, image string) map[string]upstreamArtifact {
+	t.Helper()
+	var published struct {
+		Artifact []upstreamArtifact `toml:"artifact"`
+	}
+	_, err := toml.DecodeFile("testdata/upstream.toml", &published)
+	must(t, err)
+	byURL := map[string]upstreamArtifact{}
+	for _, a := range published.Artifact {
+		if a.Image == image {
+			byURL[a.URL] = a
+		}
+	}
+	return byURL
+}
+
+// The agent image carries agy, Google's Antigravity CLI, beside Claude Code and Codex, pinned by digest as its
+// publisher's release manifest states it: the image downloads exactly the agent rows of testdata/upstream.toml, at
+// the version its AGY_VERSION argument names, checks each against its sha512 before use, and installs the binary
+// as agy on the image's PATH.
+func TestAgentImagePinsAgyByDigest(t *testing.T) {
+	row, ok := manifest(t)["agent"]
+	if !ok {
+		t.Fatal("no manifest row for the agent image")
+	}
+	recipe := string(shipped.Read(t, filepath.Join("images", row.Dir, "Containerfile")))
+	image := parseContainerfile(recipe)
+	version := image.args["AGY_VERSION"]
+	if parts := strings.Split(version, "."); len(parts) != 3 || slices.ContainsFunc(parts, func(p string) bool {
+		return p == "" || strings.ContainsFunc(p, func(r rune) bool { return r < '0' || r > '9' })
+	}) {
+		t.Fatalf("ARG AGY_VERSION = %q, want an exact x.y.z version", version)
+	}
+	byURL := publishedFor(t, "agent")
+	if len(byURL) == 0 {
+		t.Fatal("testdata/upstream.toml has no agent row")
+	}
+	for path, url := range image.downloads {
+		a, known := byURL[url]
+		if !known {
+			t.Errorf("the agent image downloads %s to %s, which no publisher digest in testdata/upstream.toml covers", url, path)
+			continue
+		}
+		delete(byURL, url)
+		if !strings.Contains(url, "/"+version+"-") {
+			t.Errorf("the agent image downloads %s, not agy %s", url, version)
+		}
+		if check, checked := image.checks[path]; !checked || check.tool != "sha512sum" || check.digest != a.SHA512 {
+			t.Errorf("%s is not checked against its publisher's sha512 before use: %+v, want %s", url, check, a.From)
+		}
+	}
+	for url := range byURL {
+		t.Errorf("the agent image does not download %s", url)
+	}
+	installed := false
+	for _, field := range strings.Fields(strings.ReplaceAll(recipe, "\\\n", " ")) {
+		installed = installed || field == "/usr/local/bin/agy" || field == "/usr/bin/agy"
+	}
+	if !installed {
+		t.Error("the agent image installs no agy into /usr/local/bin or /usr/bin")
 	}
 }
 

@@ -1,0 +1,62 @@
+#!/bin/sh
+# A scripted agy child process. Its plan holds fixture bytes and exit actions only; it records
+# how it was started, keeps a mark per conversation under its $HOME as the real CLI keeps its
+# conversations there, and resumes only a conversation it has a mark of.
+set -eu
+root="${0%/*}"
+n=1
+while ! /bin/mkdir "$root/calls/$n" 2>/dev/null; do
+    n=$((n + 1))
+    [ "$n" -le 20 ] || exit 97
+done
+call="$root/calls/$n"
+plan="$root/plan/$n"
+printf '%s\000' "$@" >"$call/argv"
+printf '%s' "$PWD" >"$call/cwd"
+printf '%s' "${HOME-}" >"$call/home"
+printf '%s' "${AGY_CLI_DISABLE_AUTO_UPDATE-}" >"$call/auto-update-off"
+printf '%s' "${TMPDIR-}" >"$call/tmpdir"
+for name in GEMINI_API_KEY GOOGLE_API_KEY GOOGLE_APPLICATION_CREDENTIALS GOOGLE_CLOUD_PROJECT FARO_AGY_CANARY; do
+    if eval "[ \"\${$name+x}\" = x ]"; then printf '%s\n' "$name" >>"$call/env-present"; fi
+done
+: >>"$call/env-present"
+/bin/cat >"$call/stdin"
+conversation=
+schema=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --conversation) conversation="$2"; shift ;;
+        --conversation=*) conversation="${1#--conversation=}" ;;
+        --json-schema) schema="$2"; shift ;;
+        --json-schema=*) schema="${1#--json-schema=}" ;;
+    esac
+    shift
+done
+if [ -n "$schema" ]; then
+    if [ -f "$schema" ]; then /bin/cat "$schema" >"$call/schema"; else printf '%s' "$schema" >"$call/schema"; fi
+fi
+marks="${HOME-/nonexistent}/.gemini/antigravity-cli/fake-conversations"
+if [ -n "$conversation" ]; then
+    [ -f "$marks/$conversation" ] || exit 95
+else
+    conversation="$(/bin/cat "$plan.conversation")"
+fi
+printf '%s' "$conversation" >"$call/conversation"
+if [ -f "$plan.keep" ]; then
+    (umask 077 && /bin/mkdir -p "$marks" && : >>"$marks/$conversation")
+fi
+if [ -f "$plan.refresh" ]; then
+    # agy refreshing its own sign-in state in the home it was given.
+    (umask 077 && /bin/mkdir -p "$HOME/.gemini" && /bin/cat "$plan.refresh" >"$HOME/.gemini/oauth_creds.json")
+fi
+while IFS= read -r line; do
+    case "$line" in
+        *__FARO_CONVERSATION__*) printf '%s%s%s\n' "${line%%__FARO_CONVERSATION__*}" "$conversation" "${line#*__FARO_CONVERSATION__}" ;;
+        *) printf '%s\n' "$line" ;;
+    esac
+done <"$plan.stdout"
+/bin/cat "$plan.stderr" >&2
+case "$(/bin/cat "$plan.action")" in
+    stall) exec /bin/sleep 30 ;;
+esac
+exit "$(/bin/cat "$plan.exit")"

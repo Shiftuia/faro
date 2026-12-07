@@ -113,7 +113,7 @@ type Secret struct {
 
 // Invocation is one CLI process to run for a job. Env holds what faro itself adds
 // to the process's environment; anything else a CLI needs is its runner's to set
-// (a token reaches only the turn, ADR 0029; an account home is a Mounter's, ADR 0033).
+// (there is no per-account home, ADR 0029).
 type Invocation struct {
 	Job   contract.Job
 	Env   map[string]string
@@ -218,6 +218,10 @@ type Runner interface {
 	// the run's invocations confirmed, empty when none did. It is nil when that
 	// record is not the session's or cannot be read any more.
 	Transcript(job contract.Job, ref contract.TranscriptRef, session string) *contract.TranscriptRef
+	// NamesOwnSessions reports a CLI that names each session itself: the session a turn confirms
+	// need not be the one the job assigned, so collection trusts the runner's own check of the
+	// record it reads (Transcript) instead of the assigned handle.
+	NamesOwnSessions() bool
 }
 
 // Turn is one CLI process a Runner has planned, framed by whatever host its
@@ -230,25 +234,15 @@ type Turn interface {
 	// Inherit names variables taken from the host, never a secret's name.
 	Inherit() []string
 	Workspace() string
+	// Mounts are the absolute host directories a container runtime mounts read-write at their
+	// own path, for a CLI that keeps its account's state in a home directory it refreshes in
+	// place (ADR 0033): the CLI sees the one account home the host holds and nothing is
+	// copied. Empty for a token handed over by value.
+	Mounts() []string
 	// Run sets cmd's stdin, stdout, stderr, process group and WaitDelay,
 	// supervises it under the job's watchdogs and returns what the process left.
 	// cmd's path, args, env and dir are the host's to set, before Run is called.
 	Run(ctx context.Context, cmd *exec.Cmd) (InvocationResult, error)
-}
-
-// Mounter is implemented by a Turn whose CLI keeps its account's state in a home directory it
-// refreshes in place (ADR 0033): Mounts are the absolute host directories a container
-// runtime mounts read-write at their own path, so the CLI sees the one account home the host
-// holds and nothing is copied.
-type Mounter interface {
-	Mounts() []string
-}
-
-// SessionOwner is implemented by a Runner whose CLI names its own sessions: the session a turn
-// confirms need not be the one the job assigned, so collection trusts the runner's own check of
-// the record it reads (Runner.Transcript) instead of the assigned handle.
-type SessionOwner interface {
-	NamesOwnSessions() bool
 }
 
 // AgentRuntime isolates every turn of an agent stage run inside its own

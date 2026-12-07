@@ -73,6 +73,8 @@ components:
     in: adapters/claudecli
   adapterCodexcli:
     in: adapters/codexcli
+  adapterAgycli:
+    in: adapters/agycli
   adapterHostres:
     in: adapters/hostres
   adapterPodman:
@@ -223,6 +225,12 @@ deps:
       - contract
       - contractDecode
       - worker
+  # adapterAgycli is the Runner adapter of the Antigravity CLI (ADR 0034).
+  adapterAgycli:
+    mayDependOn:
+      - contract
+      - contractDecode
+      - worker
   adapterPodman:
     mayDependOn:
       - contract
@@ -316,6 +324,7 @@ deps:
       - contractDecode
   cmdFaro:
     mayDependOn:
+      - adapterAgycli
       - adapterClaudecli
       - adapterCodexcli
       - adapterDiscord

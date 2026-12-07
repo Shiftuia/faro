@@ -42,7 +42,7 @@ A task touching `ui/` runs `scripts/ui-shots.sh` (not in `make check`) and reads
 | `engine`, `dispatch`, `api`, `cli`, `ui` | single writer; dispatch; `/v1`/`/ui` handlers; HTTP client |
 | `broker`, `adapters/hostres` | the broker port with `none` and `fake`; the hostres adapter |
 | `worker`, `worker/prepare`, `worker/delivertest`, `worker/runnertest`, `gitx` | stage runs on the host; checkout, pins and workspaces; the Deliverer suite; hardened git |
-| `adapters/claudecli`, `adapters/podman`, `adapters/systemd`, `adapters/vault`, `adapters/discord`, `adapters/webhook` | Runner adapters; container, service-manager, Deliverer, Notifier; the signed-webhook agent sink |
+| `adapters/claudecli`, `adapters/agycli`, `adapters/podman`, `adapters/systemd`, `adapters/vault`, `adapters/discord`, `adapters/webhook` | Runner adapters; container, service-manager, Deliverer, Notifier; the signed-webhook agent sink |
 | `cmd/faro` | `faro serve`, client commands, `worker exec`; composes the adapters |
 | `acceptance/<step>`, `tools`, `scripts` | acceptance suites; `archcheck`; `check.sh` |
 

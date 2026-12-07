@@ -110,11 +110,7 @@ func (r *Runtime) endContainer(name string, run contract.UUID) error {
 // accountHomes are the account homes turn asks to have mounted, each an absolute, clean path
 // that a volume spec can carry as it is: a refusal precedes every container side effect (INV-3).
 func accountHomes(turn worker.Turn) ([]string, error) {
-	mounter, ok := turn.(worker.Mounter)
-	if !ok {
-		return nil, nil
-	}
-	homes := mounter.Mounts()
+	homes := turn.Mounts()
 	for _, home := range homes {
 		if !filepath.IsAbs(home) || filepath.Clean(home) != home || home == "/" || strings.ContainsAny(home, ":,\x00") {
 			return nil, fmt.Errorf("adapters/podman: %w: unusable account home %q", worker.ErrRefused, home)

@@ -1,7 +1,6 @@
 package claudecli
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"fmt"
@@ -11,8 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
-	"time"
 	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
@@ -42,8 +39,12 @@ var _ worker.Turn = (*turn)(nil)
 
 func (t *turn) Command() []string { return append([]string{binary}, t.args...) }
 func (t *turn) Env() []string     { return t.env }
-func (t *turn) Inherit() []string { return runtimeEnv }
+func (t *turn) Inherit() []string { return worker.RuntimeEnv }
 func (t *turn) Workspace() string { return t.workspace }
+
+// Mounts is empty: the account's token is handed over by value, never kept in a home the CLI
+// refreshes.
+func (t *turn) Mounts() []string { return nil }
 
 // Turn plans in's CLI process, or says why it will not start one. Refused
 // before any process starts.
@@ -121,66 +122,31 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	}
 	t.args = append(t.args, selector, t.session)
 	t.env = []string{homeEnv + "=" + t.home, "PWD=" + t.workspace}
-	seconds := func(n int) time.Duration { return time.Duration(n) * time.Second }
-	timeouts := in.Job.Timeouts
-	t.limits = worker.Limits{
-		Wall:      in.Wall,
-		Stall:     seconds(timeouts.StallS),
-		ExitGrace: seconds(timeouts.ExitGraceS),
-		StopGrace: seconds(timeouts.StopGraceS),
-	}
-	if t.limits.Wall <= 0 {
-		t.limits.Wall = seconds(timeouts.WallS)
-	}
+	t.limits = worker.InvocationLimits(in)
 	t.transcriptPath = TranscriptPath(t.home, t.workspace, t.session)
 	t.transcriptBefore = worker.FileSize(t.transcriptPath)
 	return t, nil
 }
 
-// Run sets cmd's stdin, stdout, stderr, process group and WaitDelay,
-// supervises it under the job's watchdogs, and reads its stream-json
-// protocol into a typed result. cmd's path, args, env and dir are the host's
-// to set, before Run is called.
+// Run supervises cmd under the job's watchdogs through the shared CLI runner and reads the
+// stream-json protocol into a typed result. cmd's path, args, env and dir are the host's to set,
+// before Run is called.
 func (t *turn) Run(ctx context.Context, cmd *exec.Cmd) (worker.InvocationResult, error) {
-	var stdoutBuf, stderrBuf bytes.Buffer
-	keepOut, keepErr := t.stdout, t.stderr
-	if keepOut == nil {
-		keepOut = &stdoutBuf
-	}
-	if keepErr == nil {
-		keepErr = &stderrBuf
-	}
-	events := NewStream(t.session, keepOut)
-	cmd.Stdin = bytes.NewReader(t.stdin)
-	cmd.Stdout, cmd.Stderr = events, keepErr
-	// The CLI leads its own process group, so that what it starts ends with it.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	// How long the streams may stay open after the process has gone.
-	cmd.WaitDelay = t.limits.ExitGrace
-	fired, err := worker.Supervise(ctx, cmd, events, t.limits)
+	read := newReading(t.session)
+	out, err := worker.RunCLI(ctx, cmd, worker.CLIRun{Stdin: t.stdin, Stdout: t.stdout, Stderr: t.stderr, Limits: t.limits},
+		func(keep io.Writer) worker.CLIStream { return worker.NewLineStream(keep, read.line) })
 	if err != nil {
-		// The result still names the watchdog if one fired, so a container
-		// host can end its container even though there is no result to settle.
-		return worker.InvocationResult{Watchdog: fired}, fmt.Errorf("adapters/claudecli: %w", err)
+		return out, fmt.Errorf("adapters/claudecli: %w", err)
 	}
-	events.Finish()
-
-	read := events.Reading()
-	out := worker.InvocationResult{
-		Stdout:        stdoutBuf.Bytes(),
-		Stderr:        stderrBuf.Bytes(),
-		ExitCode:      worker.ExitCode(cmd.ProcessState),
-		TerminalEvent: read.HasTerminalEvent(),
-		ModelReported: read.ModelKey(),
-		Warnings:      read.Warnings(),
-		LimitWindows:  read.LimitWindows(),
-		Watchdog:      fired,
-	}
+	out.TerminalEvent = read.HasTerminalEvent()
+	out.ModelReported = read.ModelKey()
+	out.Warnings = read.Warnings()
+	out.LimitWindows = read.LimitWindows()
 	if t.sessionFallback {
 		fallback := contract.InvocationSessionFallbackSessionMissing
 		out.SessionFallback = &fallback
 	}
-	out.Result, out.Failure = read.Outcome(t.output, t.stageRunID, fired, out.ExitCode, ctx.Err() != nil)
+	out.Result, out.Failure = read.Outcome(t.output, t.stageRunID, out.Watchdog, out.ExitCode, ctx.Err() != nil)
 	// The handle resumes a session only once the CLI has shown that it runs it.
 	if read.Confirmed() {
 		session := t.session

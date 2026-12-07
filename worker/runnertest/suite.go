@@ -77,8 +77,12 @@ type Gaps struct {
 	// turn confirms a session of its own and a resume resumes the one it confirmed.
 	OwnSession bool
 	// HomeCredential: the account's credential is a home directory the CLI reads and refreshes
-	// in place, never a value handed to the process, so a valid token file yields no secret.
+	// in place, never a value handed to the process, so a valid token file yields no secret and
+	// every turn asks to have that home mounted.
 	HomeCredential bool
+	// Record: the CLI keeps its sessions where no runner can point at one, so a turn names no
+	// transcript, a re-read trusts none, and a resume cannot be checked before it starts.
+	Record bool
 }
 
 func gaps(cli CLI) Gaps {
@@ -108,6 +112,7 @@ func Run(t *testing.T, bound time.Duration, newPair func(t *testing.T) (worker.R
 	t.Run("a silent CLI is stopped as stalled", s.stall)
 	t.Run("an invocation the runner cannot serve starts no process", s.refused)
 	t.Run("the turn carries no credential and the token file is checked", s.credentials)
+	t.Run("the runner declares its capabilities on the port", s.capabilities)
 }
 
 type suite struct {
@@ -128,6 +133,12 @@ func (s suite) fresh(t *testing.T) {
 	session := confirmed(t, cli, got)
 	check(t, !got.Usage.Partial && got.Usage.InputTokens+got.Usage.OutputTokens > 0, "usage %+v, want whole and nonzero", got.Usage)
 	check(t, stdout.Len() > 0 && len(got.Stdout) == 0, "stdout reached the destination %d bytes, kept %d", stdout.Len(), len(got.Stdout))
+	if gaps(cli).Record {
+		check(t, got.Transcript == nil, "a CLI that keeps no record named transcript %+v", got.Transcript)
+		ref := contract.TranscriptRef{Path: contract.AbsPath(filepath.Join(string(job.Paths.RunDir), "inv-1.stdout"))}
+		check(t, r.Transcript(job, ref, session) == nil, "a CLI that keeps no record had a transcript trusted")
+		return
+	}
 	if got.Transcript == nil {
 		t.Fatal("a confirmed session left no transcript pointer")
 	}
@@ -156,6 +167,9 @@ func (s suite) resume(t *testing.T) {
 
 func (s suite) missingSession(t *testing.T) {
 	r, cli := s.newPair(t)
+	if gaps(cli).Record {
+		t.Skip("the CLI keeps no record a runner can check before a resume")
+	}
 	job := agentJob(t, cli)
 	job.Attempt = 2
 	job.Spec.Agent.Session = contract.AgentSpecSession{Mode: contract.AgentSpecSessionModeResume, SessionID: otherSession}
@@ -276,14 +290,49 @@ func (s suite) credentials(t *testing.T) {
 			check(t, name != secret.Name && !strings.Contains(field, secret.Value), "the turn carries %s", secret.Name)
 		}
 	}
+	// A home the CLI keeps its own login in is checked by its runner; only a token file read by
+	// value must be owner-only.
 	readable := cli.TokenFile(t)
-	if err := os.Chmod(readable, 0o640); err != nil {
-		t.Fatal(err)
+	if info, err := os.Lstat(readable); err == nil && info.Mode().IsRegular() {
+		if err := os.Chmod(readable, 0o640); err != nil {
+			t.Fatal(err)
+		}
+		_, err = r.Secrets(readable)
+		check(t, err != nil, "a group-readable token file was accepted")
 	}
-	_, err = r.Secrets(readable)
-	check(t, err != nil, "a group-readable token file was accepted")
 	_, err = r.Secrets(filepath.Join(t.TempDir(), "absent"))
 	check(t, err != nil, "a missing token file was accepted")
+}
+
+// capabilities: what a container runtime and collection read of a runner is part of the port,
+// never found by probing for an optional interface. A runner names its own sessions exactly when
+// its CLI does; a turn asks to have mounted exactly the account home its CLI keeps its login in,
+// as absolute, clean directories holding the token file, and nothing for a token read by value.
+func (s suite) capabilities(t *testing.T) {
+	r, cli := s.newPair(t)
+	job := agentJob(t, cli)
+	check(t, r.NamesOwnSessions() == gaps(cli).OwnSession,
+		"NamesOwnSessions = %v, want %v", r.NamesOwnSessions(), gaps(cli).OwnSession)
+	turn, err := r.Turn(invocation(job, r, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mounts := turn.Mounts()
+	if !gaps(cli).HomeCredential {
+		check(t, len(mounts) == 0, "a token read by value asked for mounts %q", mounts)
+		return
+	}
+	token := string(job.Spec.Agent.TokenFile)
+	holds := false
+	for _, dir := range mounts {
+		check(t, filepath.IsAbs(dir) && filepath.Clean(dir) == dir && dir != "/", "unusable mount %q", dir)
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			t.Errorf("mount %q is no directory", dir)
+		}
+		rel, err := filepath.Rel(dir, token)
+		holds = holds || (err == nil && filepath.IsLocal(rel)) || dir == token
+	}
+	check(t, holds, "mounts %q do not hold the account's token file %s", mounts, token)
 }
 
 func (s suite) turn(t *testing.T, in worker.Invocation) worker.InvocationResult {

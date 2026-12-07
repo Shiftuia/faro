@@ -208,7 +208,8 @@
       "x-faro-ref": "ref_clis",
       "x-faro-known": [
         "subscription",
-        "codex"
+        "codex",
+        "agy"
       ],
       "description": "Open: the Runner registry's key for a CLI runner, registered from the configured accounts; the runner maps it to a binary. The key rule applies."
     },
@@ -912,7 +913,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 64,
-          "description": "The CLI's own name of the window, kept verbatim: lowercase ASCII letters, digits and `_` only (byte loop); the runner drops an entry with any other name."
+          "description": "The CLI's own name of the window, kept verbatim: lowercase ASCII letters, digits and `_` only (byte loop); the runner drops an entry with any other name. A runner whose account meters each model family in its own pool names the pool a rejected limit hit instead, so that a reader tells one exhausted pool from the account's other pools."
         },
         "status": {
           "anyOf": [

@@ -45,7 +45,9 @@ type Account struct {
 	MaxConcurrent int `json:"max_concurrent"`
 
 	// Owner-only 0600 regular file holding the account's OAuth token; the file format
-	// is runner-specific (ADR 0029).
+	// is runner-specific (ADR 0029). A runner whose account is a home directory its
+	// CLI signs in and refreshes in place names that home, or a login file in it, and
+	// checks it itself; nothing in it is copied (ADR 0033).
 	TokenFile AbsPath `json:"token_file"`
 }
 
@@ -355,6 +357,7 @@ type BrokerUsage struct {
 
 type CLI string
 
+const CLIAgy CLI = "agy"
 const CLICodex CLI = "codex"
 const CLISubscription CLI = "subscription"
 
@@ -2924,6 +2927,9 @@ type LimitWindow struct {
 
 	// The CLI's own name of the window, kept verbatim: lowercase ASCII letters,
 	// digits and `_` only (byte loop); the runner drops an entry with any other name.
+	// A runner whose account meters each model family in its own pool names the pool
+	// a rejected limit hit instead, so that a reader tells one exhausted pool from
+	// the account's other pools.
 	Window string `json:"window"`
 }
 
