@@ -258,15 +258,15 @@ An agent stage MAY declare permission `web`, within its role's ceiling like any 
 - **THEN** its bundle digest is the released one; startup succeeds and health lists the shipped version active
 
 ### Requirement: The integrate stage
-`dev.repo` v3 SHALL end with an `integrate` stage after `deliver`, holding the task's repo lease, so one integrate run per repo runs at once. It SHALL squash the checked change onto the `live_path`'s main, archive the task's OpenSpec changes, check that tree, push main fast-forward only and delete the task's branch, storing `faro/result.integrate.v1`: `landed`, `skipped` (`[dev] integrate = "none"`), `conflict` or `failed`; the last two SHALL return to `implement` once, then open a gate.
+`dev.repo` v3 SHALL end with an `integrate` stage after `deliver`, holding the task's repo lease. It SHALL squash the checked change onto the declared remote's main, archive the task's OpenSpec changes, check that tree, push it fast-forward only, then fast-forward the `live_path`, delete the task's branch, storing `faro/result.integrate.v1`: `landed`, `skipped` (`[dev] integrate = "none"`), `conflict` or `failed`; the last two SHALL return to `implement` once, then open a gate.
 
 #### Scenario: Two tasks land in sequence (step10: TestTwoTasksOnOneRepoLandOnMainInSequence)
 - **WHEN** two tasks of one repo run in parallel and both pass check, review and delivery
-- **THEN** their integrate runs are never admitted together; the second squashes onto the first's commit, main only moves fast-forward and no task branch is left
+- **THEN** their integrate runs are never admitted together; the second squashes onto the first's commit, the remote's main and the `live_path`'s only move fast-forward and no task branch is left
 
 #### Scenario: Archive and a moving main (step10: TestALandingArchivesTheTasksOpenSpecChange, TestMainMovingDuringTheCheckStartsTheLandingOver)
 - **WHEN** the task adds an OpenSpec change; main moves while the check runs
-- **THEN** the change is archived before the check and neither it nor the archive folder lands; the landing starts over from a new fetch, at most three
+- **THEN** the change is archived before the check and neither it nor the archive folder lands; the landing starts over from a new fetch of the remote's main, at most three
 
 #### Scenario: Returns (step10: TestAConflictReturnsToImplementAndTheRebasedChangeLands, TestASecondConflictOpensAFailureGate, TestARedCheckAfterTheMergeReturnsToImplementWithItsOutput)
 - **WHEN** the change conflicts with main, or the merged tree's check is red
@@ -280,13 +280,17 @@ An agent stage MAY declare permission `web`, within its role's ceiling like any 
 - **WHEN** an integrate stage lacks the task's repo lease, takes a stage but a check, sets another sub-object, or a read-only stage takes its result
 - **THEN** the load fails naming the stage
 
-#### Scenario: Retry after a push (step10: TestARetryAfterALandedPushFinishesOnTheLandedCommit)
-- **WHEN** an integrate run that archived the task's OpenSpec change dies after its push, before its result and before deleting the task's branch
-- **THEN** its run ends `lost`; the retry ends `landed` on the pushed commit with no new commit and no second archive, and the branch is deleted
+#### Scenario: Retry after a push (step10: TestARetryAfterALandedPushFinishesOnTheLandedCommit, TestARetryAfterTheRemotePushMovesTheLiveCheckoutToTheLanding)
+- **WHEN** an integrate run that archived the task's OpenSpec change dies after its push to the remote, before its result and before deleting the task's branch
+- **THEN** its run ends `lost`; the retry ends `landed` on the pushed commit with no new commit and no second archive, the `live_path` follows and the branch is deleted
 
 #### Scenario: Conflict commit kept (step10: TestAConflictKeepsMainsCommitReadableWhileTheReturnedImplementRuns)
-- **WHEN** main's head conflicts with the change and exists only in the owner's clone
+- **WHEN** main's head conflicts with the change and exists only on the remote
 - **THEN** from the start to the end of the returned implement run a ref of Faro's clone holds that commit and the run's workspace reads it
+
+#### Scenario: Remote first (step10: TestALandingBuildsOnTheRemotesMainAndTheLiveCheckoutFollows, TestADirtyLiveCheckoutFailsTransientAfterTheRemoteHoldsTheLanding)
+- **WHEN** the owner pushed to the remote and the `live_path` lags; or the `live_path` has uncommitted edits
+- **THEN** the landing's parent is the remote's head and the `live_path` fast-forwards to it; with a dirty `live_path` the remote holds the landing, the run ends `failed(transient)` and the owner's edits stay
 
 ### Requirement: Task-end notification by declaration
 A declaration MAY set `notify_on_end` (default false) and a task spec MAY override it with a boolean; intake SHALL record the effective value on the task, which alone decides whether its end notifies. Every shipped work type SHALL declare `true`.

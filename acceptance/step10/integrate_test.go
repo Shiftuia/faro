@@ -2,10 +2,12 @@ package step10_test
 
 // Integrate through the writer, the dispatcher and the container worker on local Git (task 2260): once a task's
 // checked change is delivered as its branch in the repo's live_path (the owner's own clone, main checked out), the
-// integrate run fetches that clone's main, squashes the change onto it as one commit, archives the OpenSpec change the
-// task adds, runs the repo contract's check on that tree in the run's container and moves main fast-forward to the
-// commit, then deletes the task's branch. One integrate run per repo at a time, while other stages of other tasks run
-// in parallel; a main that moves during the check starts the landing over. A conflict or a red check lands nothing
+// integrate run fetches the main of the repo's declared remote, squashes the change onto it as one commit, archives
+// the OpenSpec change the task adds, runs the repo contract's check on that tree in the run's container, pushes the
+// commit to the remote's main fast-forward only and then moves the live_path's main fast-forward to it, its work tree
+// following, and deletes the task's branch (task 2922: a landing that stopped at the live_path left the remote, where
+// the owner also pushes, behind). One integrate run per repo at a time, while other stages of other tasks run in
+// parallel; a remote main that moves during the check starts the landing over. A conflict or a red check lands nothing
 // and returns the task to implement with the evidence as its input; a repo contract with [dev] integrate = "none"
 // ends the task checked as before, its branch kept.
 
@@ -87,8 +89,9 @@ func landingDeclaration(t *testing.T) []byte {
 	return raw
 }
 
-// landingRepo is a fixture repo whose origin main holds the [dev] contract (dev, then the check table), a guide, a
-// program and one OpenSpec capability, and whose live_path is the owner's clone of origin with main checked out.
+// landingRepo is a fixture repo whose declared remote is a bare repository (logging every move of its refs) whose main
+// holds the [dev] contract (dev, then the check table), a guide, a program and one OpenSpec capability, and whose
+// live_path is the owner's clone of that remote with main checked out.
 func landingRepo(t *testing.T, dev string) contract.ConfigReposElem {
 	t.Helper()
 	repo := devRepo(t, map[string]string{
@@ -98,10 +101,35 @@ func landingRepo(t *testing.T, dev string) contract.ConfigReposElem {
 		"openspec/specs/widgets/spec.md": "# widgets\n\nOld.\n",
 	}, nil)
 	root := filepath.Dir(string(repo.Path))
+	git(t, root, "clone", "-q", "--bare", "-c", "core.logAllRefUpdates=always", repo.Remote, "remote.git")
+	repo.Remote = filepath.Join(root, "remote.git")
 	git(t, root, "clone", "-q", repo.Remote, "live")
 	live := contract.AbsPath(filepath.Join(root, "live"))
 	repo.LivePath = &live
 	return repo
+}
+
+// laptopClone is a second clone of the repo's remote, the owner's other machine, made on first use.
+func laptopClone(t *testing.T, repo contract.ConfigReposElem) string {
+	t.Helper()
+	root := filepath.Dir(string(repo.Path))
+	laptop := filepath.Join(root, "laptop")
+	if _, err := os.Stat(laptop); os.IsNotExist(err) {
+		git(t, root, "clone", "-q", repo.Remote, "laptop")
+	}
+	return laptop
+}
+
+// laptopPush commits files on the remote's current main from the laptop clone and pushes it there, as the owner does
+// from another machine; the live_path does not see it. It returns the pushed commit.
+func laptopPush(t *testing.T, repo contract.ConfigReposElem, files map[string]string, message string) string {
+	t.Helper()
+	laptop := laptopClone(t, repo)
+	git(t, laptop, "fetch", "-q", "origin")
+	git(t, laptop, "reset", "-q", "--hard", "origin/main")
+	commitFiles(t, laptop, files, message)
+	git(t, laptop, "push", "-q", "origin", "HEAD:refs/heads/main")
+	return git(t, laptop, "rev-parse", "HEAD")
 }
 
 // integrating is the fixture [dev] table with no integrate key; optingOut declares integrate = "none".
@@ -356,15 +384,31 @@ func gitSucceeds(t *testing.T, dir string, args ...string) bool {
 	return cmd.Run() == nil
 }
 
-// wantOnlyFastForwards requires every value main ever held in the live_path, by its reflog, to be an ancestor of the
-// next one.
+// wantOnlyFastForwards requires every move of main both in the repo's remote and in its live_path, by their ref logs,
+// to go from a commit to one of its descendants.
 func wantOnlyFastForwards(t *testing.T, repo contract.ConfigReposElem) {
 	t.Helper()
-	live := string(*repo.LivePath)
-	heads := strings.Fields(git(t, live, "reflog", "show", "--format=%H", "refs/heads/main"))
-	for i := 0; i+1 < len(heads); i++ {
-		if !gitSucceeds(t, live, "merge-base", "--is-ancestor", heads[i+1], heads[i]) {
-			t.Errorf("main moved from %s to %s, not a fast-forward", heads[i+1], heads[i])
+	wantFastForwardsIn(t, repo.Remote)
+	wantFastForwardsIn(t, string(*repo.LivePath))
+}
+
+// wantFastForwardsIn requires every logged move of main in the repository at dir to be a fast-forward.
+func wantFastForwardsIn(t *testing.T, dir string) {
+	t.Helper()
+	logPath := git(t, dir, "rev-parse", "--path-format=absolute", "--git-path", "logs/refs/heads/main")
+	raw, err := os.ReadFile(logPath)
+	if os.IsNotExist(err) {
+		return
+	}
+	must(t, err)
+	zero := strings.Repeat("0", 40)
+	for line := range strings.Lines(string(raw)) {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] == zero {
+			continue
+		}
+		if !gitSucceeds(t, dir, "merge-base", "--is-ancestor", fields[0], fields[1]) {
+			t.Errorf("main in %s moved from %s to %s, not a fast-forward", dir, fields[0], fields[1])
 		}
 	}
 }
@@ -414,8 +458,8 @@ func note(name, summary string) agentStep {
 
 // Two tasks on one repo: their implement runs are admitted together, their integrate runs never are, and both land on
 // main in turn, each one squash commit of its own change on top of the other's, with the task's title, summary and
-// seq, by Faro's author. main only moves fast-forward, the owner's checkout follows it clean, origin stays as it
-// was, and no task branch is left.
+// seq, by Faro's author. The remote's main holds both landings, the live_path's main follows it, main only moves
+// fast-forward in both, the owner's checkout follows it clean, and no task branch is left.
 func TestTwoTasksOnOneRepoLandOnMainInSequence(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
@@ -468,10 +512,91 @@ func TestTwoTasksOnOneRepoLandOnMainInSequence(t *testing.T) {
 			equal(t, "landing author", git(t, live, "log", "-1", "--format=%an <%ae>", commit), faroAuthor.Name+" <"+faroAuthor.Email+">")
 			equal(t, "the owner's "+l.file, string(read(t, filepath.Join(live, filepath.FromSlash(l.file)))), l.summary+"\n")
 		}
+		equal(t, "the remote's main", mainHead(t, repo), c2)
 		wantOnlyFastForwards(t, repo)
 		wantOwnersCheckoutFollows(t, repo)
 		equal(t, "task branches left", taskBranches(t, repo), "")
-		equal(t, "origin main", mainHead(t, repo), m0)
+	})
+}
+
+// The owner pushed to the remote from another machine after the task started and the live_path never pulled it: the
+// landing is built on the remote's main, not the live_path's older one, lands there as one commit on that head, and
+// the live_path's main fast-forwards to it, the owner's pushed file and the task's both in its work tree.
+func TestALandingBuildsOnTheRemotesMainAndTheLiveCheckoutFollows(t *testing.T) {
+	withAdapter(t, func(t *testing.T) {
+		f, repo := landingFixture(t, integrating())
+		m0 := liveMain(t, repo)
+		live := string(*repo.LivePath)
+		var pushed string
+		out := runLandingFlow(t, f, landingFlow{repo: repo,
+			tasks: []landingTask{{title: "Add a note", steps: []agentStep{{stage: "implement", edit: addNote}}}},
+			beforeRun: func(t *testing.T, job contract.Job) {
+				if job.Kind == contract.StageKindIntegrate && pushed == "" {
+					pushed = laptopPush(t, repo, map[string]string{"laptop.txt": "pushed from the laptop\n"}, "the owner's push")
+				}
+			}})
+		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate")
+		result := integrateOutcome(t, runs[3], contract.IntegrateStatusLanded)
+		commit := wantLanded(t, result, 1)
+		equal(t, "the landing's main", string(result.Main), pushed)
+		equal(t, "the owner's push's parents", parentsOf(t, live, pushed), m0)
+		equal(t, "landed parents", parentsOf(t, live, commit), pushed)
+		equal(t, "the landing's change", git(t, live, "diff", "--name-only", pushed, commit), "notes/change.txt")
+		equal(t, "the remote's main", mainHead(t, repo), commit)
+		equal(t, "live main", liveMain(t, repo), commit)
+		equal(t, "the owner's laptop.txt", string(read(t, filepath.Join(live, "laptop.txt"))), "pushed from the laptop\n")
+		if o := out.details[0].Task.Outcome; o == nil || o.Code != "landed" {
+			t.Fatalf("outcome %+v, want landed", o)
+		}
+		wantOnlyFastForwards(t, repo)
+		wantOwnersCheckoutFollows(t, repo)
+		equal(t, "task branches left", taskBranches(t, repo), "")
+	})
+}
+
+// The owner's checkout has an uncommitted edit when the landing reaches it: the remote's main already holds the
+// landing, the live_path's main and the owner's edit stay as they were, and the integrate run fails transient for the
+// retry ladder instead of ending landed.
+func TestADirtyLiveCheckoutFailsTransientAfterTheRemoteHoldsTheLanding(t *testing.T) {
+	withAdapter(t, func(t *testing.T) {
+		f, repo := landingFixture(t, integrating())
+		m0 := liveMain(t, repo)
+		live := string(*repo.LivePath)
+		guide := filepath.Join(live, "docs", "guide.md")
+		const edit = "guide, edited by the owner\n"
+		var onRemote string
+		out := runLandingFlow(t, f, landingFlow{repo: repo,
+			tasks: []landingTask{{title: "Add a note", steps: []agentStep{{stage: "implement", edit: addNote}}}},
+			beforeRun: func(t *testing.T, job contract.Job) {
+				if job.Kind == contract.StageKindIntegrate {
+					must(t, os.WriteFile(guide, []byte(edit), 0o600))
+				}
+			},
+			afterRun: func(t *testing.T, job contract.Job) {
+				if job.Kind == contract.StageKindIntegrate && onRemote == "" {
+					onRemote = mainHead(t, repo)
+				}
+			}})
+		runs, stages := runsOf(out.details[0])
+		if len(stages) < 4 || !slices.Equal(stages[:4], []contract.Key{"implement", "check", "deliver", "integrate"}) {
+			t.Fatalf("runs at %v (%q), want implement, check, deliver and integrate first", stages, ended(runs))
+		}
+		integ := runs[3]
+		if integ.State != contract.StageRunStateFailed || optional(integ.FailureClass) != string(contract.FailureClassTransient) {
+			t.Fatalf("the integrate run over a dirty live checkout ended %s(%s), want failed(transient)", integ.State,
+				optional(integ.FailureClass))
+		}
+		if onRemote == m0 {
+			t.Fatalf("the remote's main stayed at %s: the landing must reach the remote before the live checkout", m0)
+		}
+		equal(t, "the remote landing's parents", parentsOf(t, repo.Remote, onRemote), m0)
+		equal(t, "the remote landing's change", git(t, repo.Remote, "diff", "--name-only", m0, onRemote), "notes/change.txt")
+		equal(t, "live main", liveMain(t, repo), m0)
+		equal(t, "the owner's edit", string(read(t, guide)), edit)
+		if o := out.details[0].Task.Outcome; o != nil && o.Code == "landed" {
+			t.Fatalf("outcome %+v, want the task not landed while its live checkout lags", o)
+		}
+		wantOnlyFastForwards(t, repo)
 	})
 }
 
@@ -503,6 +628,7 @@ func TestALandingArchivesTheTasksOpenSpecChange(t *testing.T) {
 			t.Fatalf("landed tree %q, want %q: the change archived, no archive folder and no check artifact", files, want)
 		}
 		equal(t, "the archived spec", git(t, live, "show", commit+":openspec/specs/widgets/spec.md"), "# widgets\n\nNew.")
+		equal(t, "the remote's main", mainHead(t, repo), commit)
 
 		archives, checks := commandsIn(t, f, integ.ID, "openspec"), commandsIn(t, f, integ.ID, checkArgv[0])
 		if archives != 1 || checks != 1 {
@@ -530,17 +656,19 @@ func TestALandingArchivesTheTasksOpenSpecChange(t *testing.T) {
 	})
 }
 
-// main moves while the merged tree's check runs: the landing starts over from a new fetch, squashing the change onto
-// the moved head, checks again and lands there; main only ever moved fast-forward.
+// The remote's main moves while the merged tree's check runs (the owner pushes from another machine): the landing
+// refetches the remote and starts over, squashing the change onto the moved head, checks again and lands there on the
+// remote and in the live_path; main only ever moved fast-forward in both.
 func TestMainMovingDuringTheCheckStartsTheLandingOver(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0 := liveMain(t, repo)
 		live := string(*repo.LivePath)
+		laptop := laptopClone(t, repo)
 		out := runLandingFlow(t, f, landingFlow{repo: repo,
 			tasks: []landingTask{{title: "Add a note", steps: []agentStep{{stage: "implement", edit: addNote}}}},
 			beforeIntegrate: func(t *testing.T, fake fakePodman, _ int, _ contract.Job) {
-				fake.put(t, "check-moves-main", live)
+				fake.put(t, "check-moves-main", laptop)
 			}})
 		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate")
 		result := integrateOutcome(t, runs[3], contract.IntegrateStatusLanded)
@@ -553,6 +681,7 @@ func TestMainMovingDuringTheCheckStartsTheLandingOver(t *testing.T) {
 		equal(t, "the racing commit's change", git(t, live, "diff", "--name-only", m0, racer), "racer.txt")
 		equal(t, "landed parents", parentsOf(t, live, commit), racer)
 		equal(t, "the landing's change", git(t, live, "diff", "--name-only", racer, commit), "notes/change.txt")
+		equal(t, "the remote's main", mainHead(t, repo), commit)
 		equal(t, "live main", liveMain(t, repo), commit)
 		if checks := commandsIn(t, f, runs[3].ID, checkArgv[0]); checks != 2 {
 			t.Errorf("the check ran %d times, want twice: once per fetch", checks)
@@ -561,6 +690,19 @@ func TestMainMovingDuringTheCheckStartsTheLandingOver(t *testing.T) {
 		wantOwnersCheckoutFollows(t, repo)
 		equal(t, "task branches left", taskBranches(t, repo), "")
 	})
+}
+
+// mainMovesBeforeTheFirstIntegrate is a beforeIntegrate hook: just before the first integrate run, after the task's
+// implement run was prepared on the remote's main, the owner pushes a commit editing the line the task edits to the
+// remote from another machine, so the landing conflicts with it; *m1 is that commit.
+func mainMovesBeforeTheFirstIntegrate(t *testing.T, repo contract.ConfigReposElem,
+	m1 *string) func(*testing.T, fakePodman, int, contract.Job) {
+	t.Helper()
+	return func(t *testing.T, _ fakePodman, n int, _ contract.Job) {
+		if n == 0 {
+			*m1 = laptopPush(t, repo, map[string]string{"src/main.go": mainsLine}, "main edits the program")
+		}
+	}
 }
 
 // wantReturnedInput requires implement run impl's published job to take integ's stored result as its input.
@@ -581,19 +723,20 @@ func wantReturnedInput(t *testing.T, out landingOutcome, impl, integ contract.St
 	equal(t, "implement's input body", string(got), string(want))
 }
 
-// main took a commit editing the line the task edits: the landing conflicts before any container, naming the path and
-// main's head, with main and the owner's checkout untouched; implement takes that result as its input, its rebased
-// change is checked and delivered again, and the second integrate lands it on the same head.
+// After implement's base was fixed, the remote's main took a commit editing the line the task edits: the landing
+// conflicts before any container, naming the path and that head, with main and the owner's checkout untouched;
+// implement takes that result as its input, its rebased change is checked and delivered again, and the second
+// integrate lands it on the same head, on the remote and in the live_path, which had not pulled that commit.
 func TestAConflictReturnsToImplementAndTheRebasedChangeLands(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		live := string(*repo.LivePath)
-		commitFiles(t, live, map[string]string{"src/main.go": mainsLine}, "main edits the program")
-		m1 := liveMain(t, repo)
+		var m1 string
 		out := runLandingFlow(t, f, landingFlow{repo: repo, tasks: []landingTask{{title: "Edit the program", steps: []agentStep{
 			{stage: "implement", edit: editFiles(map[string]string{"src/main.go": tasksLine, "notes/change.txt": "the agent's work\n"})},
 			{stage: "implement", edit: editFiles(map[string]string{"src/main.go": mainsLine})},
-		}}}})
+		}}},
+			beforeIntegrate: mainMovesBeforeTheFirstIntegrate(t, repo, &m1)})
 		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "implement", "check", "deliver", "integrate")
 		conflict := integrateOutcome(t, runs[3], contract.IntegrateStatusConflict)
 		equal(t, "conflict main", string(conflict.Main), m1)
@@ -613,6 +756,7 @@ func TestAConflictReturnsToImplementAndTheRebasedChangeLands(t *testing.T) {
 		if o := out.details[0].Task.Outcome; o == nil || o.Code != "landed" {
 			t.Fatalf("outcome %+v, want landed", o)
 		}
+		equal(t, "the remote's main", mainHead(t, repo), commit)
 		equal(t, "live main", liveMain(t, repo), commit)
 		wantOnlyFastForwards(t, repo)
 		wantOwnersCheckoutFollows(t, repo)
@@ -621,16 +765,17 @@ func TestAConflictReturnsToImplementAndTheRebasedChangeLands(t *testing.T) {
 }
 
 // A change that still conflicts after its return conflicts again, and that second conflict opens a failure gate on the
-// second integrate run; main stays where it was.
+// second integrate run; the remote's main and the live_path's stay where they were.
 func TestASecondConflictOpensAFailureGate(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
-		commitFiles(t, string(*repo.LivePath), map[string]string{"src/main.go": mainsLine}, "main edits the program")
-		m1 := liveMain(t, repo)
+		m0 := liveMain(t, repo)
+		var m1 string
 		out := runLandingFlow(t, f, landingFlow{repo: repo, tasks: []landingTask{{title: "Edit the program", steps: []agentStep{
 			{stage: "implement", edit: editFiles(map[string]string{"src/main.go": tasksLine})},
 			{stage: "implement", edit: editFiles(map[string]string{"notes/change.txt": "not a rebase\n"})},
-		}}}})
+		}}},
+			beforeIntegrate: mainMovesBeforeTheFirstIntegrate(t, repo, &m1)})
 		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "implement", "check", "deliver", "integrate")
 		integrateOutcome(t, runs[3], contract.IntegrateStatusConflict)
 		integrateOutcome(t, runs[7], contract.IntegrateStatusConflict)
@@ -639,7 +784,8 @@ func TestASecondConflictOpensAFailureGate(t *testing.T) {
 			t.Fatalf("open gate %+v, want a failure gate on the second integrate run from its edge's bound", g)
 		}
 		equal(t, "task state", out.details[0].Task.State, contract.TaskStateBlocked)
-		equal(t, "live main", liveMain(t, repo), m1)
+		equal(t, "the remote's main", mainHead(t, repo), m1)
+		equal(t, "live main", liveMain(t, repo), m0)
 		wantOnlyFastForwards(t, repo)
 	})
 }
@@ -679,6 +825,7 @@ func TestARedCheckAfterTheMergeReturnsToImplementWithItsOutput(t *testing.T) {
 		commit := wantLanded(t, integrateOutcome(t, runs[7], contract.IntegrateStatusLanded), 1)
 		equal(t, "landed parents", parentsOf(t, string(*repo.LivePath), commit), m0)
 		equal(t, "the landing's change", git(t, string(*repo.LivePath), "diff", "--name-only", m0, commit), "notes/change.txt\nnotes/fix.txt")
+		equal(t, "the remote's main", mainHead(t, repo), commit)
 		equal(t, "live main", liveMain(t, repo), commit)
 		wantOnlyFastForwards(t, repo)
 		equal(t, "task branches left", taskBranches(t, repo), "")
@@ -706,6 +853,7 @@ func TestARepoThatOptsOutKeepsItsBranchAndEndsChecked(t *testing.T) {
 		if o := d.Task.Outcome; o == nil || o.Code != "checked" {
 			t.Fatalf("outcome %+v, want checked", o)
 		}
+		equal(t, "the remote's main", mainHead(t, repo), m0)
 		equal(t, "live main", liveMain(t, repo), m0)
 		checked := checkVerdict(t, runs[1], contract.CheckStatusPassed).Commit
 		equal(t, "the task's branch", git(t, string(*repo.LivePath), "rev-parse", branchOf(d.Task)), string(checked))

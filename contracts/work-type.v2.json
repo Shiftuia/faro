@@ -422,7 +422,7 @@
           "description": "Opaque to core; the integrate kind takes none: serve startup refuses a non-empty object on an active declaration."
         }
       },
-      "description": "An integrate stage lands its input check's commit on the repo's main branch in the task's primary repo's live_path, unless the repo contract's [dev] integrate is none."
+      "description": "An integrate stage lands its input check's commit on the main branch of the task's primary repo's declared remote and then fast-forwards the live_path's main to it, unless the repo contract's [dev] integrate is none."
     },
     "edge": {
       "type": "object",

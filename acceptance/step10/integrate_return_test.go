@@ -38,9 +38,9 @@ func TestARetryAfterALandedPushFinishesOnTheLandedCommit(t *testing.T) {
 					return
 				}
 				crashed = true
-				pushed = liveMain(t, repo)
+				pushed = mainHead(t, repo)
 				if pushed == m0 {
-					t.Fatalf("the first integrate run left main at %s: it pushed nothing to crash after", m0)
+					t.Fatalf("the first integrate run left the remote's main at %s: it pushed nothing to crash after", m0)
 				}
 				branch := job.Spec.Integrate.TaskBranch
 				if branch == nil {
@@ -62,8 +62,9 @@ func TestARetryAfterALandedPushFinishesOnTheLandedCommit(t *testing.T) {
 		if retry.Commit == nil || string(*retry.Commit) != pushed {
 			t.Fatalf("the retry landed %v, want the commit the crashed run pushed, %s", optional(retry.Commit), pushed)
 		}
+		equal(t, "the remote's main", mainHead(t, repo), pushed)
 		equal(t, "live main", liveMain(t, repo), pushed)
-		equal(t, "commits on main since the task's base", git(t, live, "rev-list", "--count", m0+"..refs/heads/main"), "1")
+		equal(t, "commits on main since the task's base", git(t, repo.Remote, "rev-list", "--count", m0+"..refs/heads/main"), "1")
 		files := strings.Fields(git(t, live, "ls-tree", "-r", "--name-only", "refs/heads/main"))
 		want := []string{"docs/guide.md", "faro-contract.toml", "notes/change.txt", "openspec/specs/widgets/spec.md", "src/main.go"}
 		if !slices.Equal(files, want) {
@@ -82,16 +83,15 @@ func TestARetryAfterALandedPushFinishesOnTheLandedCommit(t *testing.T) {
 	})
 }
 
-// main took a commit editing the line the task edits, in the owner's clone only: the conflict names that commit, and
-// while the implement run that takes the conflict as its input runs, from its start to its end, a ref of Faro's clone
-// still holds it and the run's workspace reads it, though the integrate run that fetched it has ended. The rebased
-// change then lands on it.
+// After implement's base was fixed, the remote's main took a commit editing the line the task edits, pushed from
+// another machine and in no clone Faro prepares from: the conflict names that commit, and while the implement run that
+// takes the conflict as its input runs, from its start to its end, a ref of Faro's clone still holds it and the run's
+// workspace reads it, though the integrate run that fetched it has ended. The rebased change then lands on it.
 func TestAConflictKeepsMainsCommitReadableWhileTheReturnedImplementRuns(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		live, clone := string(*repo.LivePath), string(repo.Path)
-		commitFiles(t, live, map[string]string{"src/main.go": mainsLine}, "main edits the program")
-		m1 := liveMain(t, repo)
+		var m1 string
 		returned := func(job contract.Job) bool {
 			return job.Stage == "implement" && job.Spec.Agent != nil && job.Spec.Agent.Inputs.StageResult != nil &&
 				job.Spec.Agent.Inputs.StageResult.Stage == "integrate"
@@ -108,6 +108,7 @@ func TestAConflictKeepsMainsCommitReadableWhileTheReturnedImplementRuns(t *testi
 				{stage: "implement", edit: editFiles(map[string]string{"src/main.go": tasksLine, "notes/change.txt": "the agent's work\n"})},
 				{stage: "implement", edit: editFiles(map[string]string{"src/main.go": mainsLine})},
 			}}},
+			beforeIntegrate: mainMovesBeforeTheFirstIntegrate(t, repo, &m1),
 			beforeRun: func(t *testing.T, job contract.Job) {
 				if !returned(job) {
 					return
@@ -134,5 +135,59 @@ func TestAConflictKeepsMainsCommitReadableWhileTheReturnedImplementRuns(t *testi
 		if o := out.details[0].Task.Outcome; o == nil || o.Code != "landed" {
 			t.Fatalf("outcome %+v, want landed", o)
 		}
+	})
+}
+
+// An integrate run pushes its landing to the remote and dies before the live_path's main follows it: the owner's
+// checkout is still at the task's base. Its retry finds the remote's main already holding that landing, lands nothing
+// new and moves the live_path's main fast-forward to the pushed commit, the owner's checkout following clean, and the
+// task ends landed.
+func TestARetryAfterTheRemotePushMovesTheLiveCheckoutToTheLanding(t *testing.T) {
+	withAdapter(t, func(t *testing.T) {
+		f, repo := landingFixture(t, integrating())
+		m0 := liveMain(t, repo)
+		live := string(*repo.LivePath)
+		var pushed string
+		crashed := false
+		out := runLandingFlow(t, f, landingFlow{repo: repo,
+			tasks: []landingTask{{title: "Add a note", steps: []agentStep{{stage: "implement", edit: addNote}}}},
+			afterRun: func(t *testing.T, job contract.Job) {
+				if job.Kind != contract.StageKindIntegrate || crashed {
+					return
+				}
+				crashed = true
+				pushed = mainHead(t, repo)
+				if pushed == m0 {
+					t.Fatalf("the first integrate run left the remote's main at %s: it pushed nothing to crash after", m0)
+				}
+				branch := job.Spec.Integrate.TaskBranch
+				if branch == nil {
+					t.Fatal("the integrate job names no task branch")
+				}
+				// The crash: the payload vanished after its push to the remote, before the live_path's main moved, so
+				// neither its result nor its exit record exists and the delivered branch is still there.
+				for _, name := range []string{"result.json", "exit.json"} {
+					must(t, os.Remove(filepath.Join(string(job.Paths.RunDir), name)))
+				}
+				git(t, live, "reset", "-q", "--hard", m0)
+				git(t, live, "update-ref", "refs/heads/"+*branch, string(job.Repos[0].Checkout.Commit))
+			}})
+		d := out.details[0]
+		runs := wantStages(t, d, "implement", "check", "deliver", "integrate", "integrate")
+		retry := integrateOutcome(t, runs[4], contract.IntegrateStatusLanded)
+		if retry.Commit == nil || string(*retry.Commit) != pushed {
+			t.Fatalf("the retry landed %v, want the commit the crashed run pushed, %s", optional(retry.Commit), pushed)
+		}
+		equal(t, "the remote's main", mainHead(t, repo), pushed)
+		equal(t, "commits on the remote's main since the task's base",
+			git(t, repo.Remote, "rev-list", "--count", m0+"..refs/heads/main"), "1")
+		equal(t, "live main", liveMain(t, repo), pushed)
+		equal(t, "the owner's notes/change.txt", string(read(t, filepath.Join(live, "notes", "change.txt"))), "the agent's work\n")
+		if o := d.Task.Outcome; o == nil || o.Code != "landed" {
+			t.Fatalf("outcome %+v, want landed", o)
+		}
+		wantFastForwardsIn(t, repo.Remote)
+		wantOwnersCheckoutFollows(t, repo)
+		equal(t, "task branches left", taskBranches(t, repo), "")
 	})
 }

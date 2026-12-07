@@ -1249,8 +1249,9 @@ type DevSettings struct {
 
 	// What an integrate stage does with the repo's checked and delivered change, read
 	// at the main branch's pin like the rest of [dev]. main, or absent: land it on
-	// the live_path's main branch as one squash commit, checked there; none: nothing,
-	// the integrate run ends skipped and the task's branch stays for a human merge.
+	// the main branch of the repo's declared remote as one squash commit, checked
+	// there, and fast-forward the live_path's main to it; none: nothing, the
+	// integrate run ends skipped and the task's branch stays for a human merge.
 	Integrate *DevSettingsIntegrate `json:"integrate,omitzero"`
 
 	// The repo's own list, carried as is: Faro adds nothing to it. An entry without /
@@ -2612,9 +2613,10 @@ type IntegrateResult struct {
 	// on, kept in Faro's clone; null on skipped and conflict.
 	Commit *GitSHA `json:"commit"`
 
-	// The main branch head of the repo's live_path the run last fetched: landed, the
-	// commit's only parent; conflict, the head the change does not apply on; failed,
-	// the head the merged tree was built on; skipped, the main branch's pin.
+	// The main branch head of the repo's declared remote the run last fetched:
+	// landed, the commit's only parent; conflict, the head the change does not apply
+	// on; failed, the head the merged tree was built on; skipped, the main branch's
+	// pin.
 	Main GitSHA `json:"main"`
 
 	// conflict: every path the merge left conflicted, in byte order, at least one
@@ -2626,8 +2628,9 @@ type IntegrateResult struct {
 }
 
 // An integrate job's own part. The commit to land and its diff base are
-// repos[0].checkout; main is the live_path's main_branch, fetched by the run
-// itself; the author is dev.harvest.author.
+// repos[0].checkout; main is the main_branch of the repo's declared remote,
+// fetched by the run itself, which pushes the landing there and then fast-forwards
+// the live_path's main to it; the author is dev.harvest.author.
 type IntegrateSpec struct {
 	// The check the merged tree must pass, as a check job's own part: the stage's
 	// integrate.image in the start job (repo-toolchain resolved by Prepare), env,
@@ -2842,7 +2845,7 @@ type JobReposElemCheckout struct {
 	// output, the commit the task's writable work started from; the prompt names it
 	// as the commit the checkout's change is reviewed against, a rebasing check puts
 	// the change from it to commit on top of the main branch's pin, and integrate
-	// squashes that change onto the live_path's main.
+	// squashes that change onto the main of the repo's declared remote.
 	DiffBase *GitSHA `json:"diff_base,omitzero"`
 
 	// FromRun corresponds to the JSON schema field "from_run".
@@ -3625,9 +3628,9 @@ type StageDeliver struct {
 // Opaque to core; checked at startup by the Deliverer target names.
 type StageDeliverParams map[string]interface{}
 
-// An integrate stage lands its input check's commit on the repo's main branch in
-// the task's primary repo's live_path, unless the repo contract's [dev] integrate
-// is none.
+// An integrate stage lands its input check's commit on the main branch of the
+// task's primary repo's declared remote and then fast-forwards the live_path's
+// main to it, unless the repo contract's [dev] integrate is none.
 type StageIntegrate struct {
 	// As stage_check.image: the [images.<key>] row the merged tree's check runs in;
 	// repo-toolchain is the repo contract's toolchain.

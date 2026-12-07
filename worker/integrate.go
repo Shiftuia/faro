@@ -30,7 +30,8 @@ const (
 	openspecChanges = "openspec/changes"
 	openspecArchive = openspecChanges + "/archive"
 	// receivePack makes a push to the owner's checked-out main also move the owner's work tree (updateInstead), refused
-	// when that tree is not clean, so the owner never holds a main that disagrees with their files.
+	// when that tree is not clean or main is not a fast-forward, so the owner never holds a main that disagrees with
+	// their files.
 	receivePack = "git -c receive.denyCurrentBranch=updateInstead receive-pack"
 )
 
@@ -46,7 +47,8 @@ func (f *integrateFailure) Error() string {
 }
 func (f *integrateFailure) Unwrap() error { return f.cause }
 
-// execIntegrate lands the job's checked commit on the main branch of the repo's live_path and writes what it found:
+// execIntegrate lands the job's checked commit on the main branch of the repo's declared remote, then moves the
+// live_path's main to it, and writes what it found:
 // result.json a faro/result.integrate.v1 value with routing_key = status, or exit.json a typed failure. No CLI
 // process runs for this job; the archive and the check run inside Sandbox containers.
 func (w *Worker) execIntegrate(ctx context.Context, job contract.Job) error {
@@ -99,13 +101,14 @@ func (w *Worker) execIntegrate(ctx context.Context, job contract.Job) error {
 	return writeJSON(filepath.Join(runDir, exitFile), out)
 }
 
-// integration is one integrate run's landing: the checked commit squashed onto the live_path's main, archived,
-// checked and pushed fast-forward only.
+// integration is one integrate run's landing: the checked commit squashed onto the remote's main, archived, checked,
+// pushed to the remote fast-forward only and then fast-forwarded into the live_path.
 type integration struct {
 	w        *Worker
 	job      contract.Job
 	repo     contract.JobReposElem
 	clone    string
+	remote   string
 	live     string
 	mainRef  string
 	archives []contract.Key
@@ -114,7 +117,11 @@ type integration struct {
 // integrate runs the landing, starting over from a new fetch each time main moves before the push.
 func (w *Worker) integrate(ctx context.Context, job contract.Job) (contract.IntegrateResult, error) {
 	repo := job.Repos[0]
-	run := &integration{w: w, job: job, repo: repo, clone: string(repo.ClonePath), live: string(*repo.LivePath),
+	remote := w.deps.Repos[repo.RepoID].Remote
+	if remote == "" {
+		return contract.IntegrateResult{}, fmt.Errorf("worker: repo %s has no declared remote", repo.RepoID)
+	}
+	run := &integration{w: w, job: job, repo: repo, clone: string(repo.ClonePath), remote: remote, live: string(*repo.LivePath),
 		mainRef: "refs/faro/live/" + strings.ReplaceAll(string(job.StageRunID), "-", "")}
 	defer func() {
 		_, _ = runGit(context.WithoutCancel(ctx), w.deps.GitTimeout, run.clone, "update-ref", "--no-deref", "-d", run.mainRef)
@@ -144,8 +151,11 @@ func (run *integration) attempt(ctx context.Context, n int) (result contract.Int
 	w, co := run.w, run.repo.Checkout
 	result = contract.IntegrateResult{Attempts: n, Paths: []contract.RelPath{}, Archived: []contract.Key{}}
 	main := string(run.repo.MainBranch)
-	if _, err := runGit(ctx, w.deps.GitTimeout, run.clone, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
-		"--refmap=", "--", run.live, "+refs/heads/"+main+":"+run.mainRef); err != nil {
+	// The remote's main is the base, the same fetch (credential helper, time limit, clone lock) every run makes.
+	if err := w.fetch(ctx, run.repo, run.remote, "+refs/heads/"+main+":"+run.mainRef); err != nil {
+		if ctx.Err() != nil {
+			return result, false, err
+		}
 		return result, false, transient("fetch", err)
 	}
 	head, err := run.rev(ctx, run.mainRef)
@@ -227,6 +237,10 @@ func (run *integration) finishLanded(
 	}
 	if !v.passed() {
 		return result, transient("landed commit check", errors.New("main's landing of the task fails the repo check"))
+	}
+	// A run that died between the remote's push and the live_path's catch-up finishes the catch-up here.
+	if err := run.followLive(ctx, landed); err != nil {
+		return result, err
 	}
 	run.deleteBranch(ctx)
 	result.Status, result.Main, result.Commit, result.Check = contract.IntegrateStatusLanded, parent, &landed, v.merged()
@@ -316,16 +330,19 @@ func (run *integration) tree(ctx context.Context, commit contract.GitSHA) (strin
 	return strings.TrimSpace(string(raw)), err
 }
 
-// push moves the live_path's main to commit and deletes the task's branch once main holds the change. A main that
-// is no longer head refuses the push as a non-fast-forward: the landing starts over from a new fetch.
+// push moves the remote's main to commit, then the live_path's main, and deletes the task's branch once both hold
+// the change. A remote main that is no longer head refuses the push as a non-fast-forward: the landing starts over
+// from a new fetch. A live_path that cannot follow (dirty, or main with commits the remote lacks) fails transient
+// with the remote already landed; the retry finds the landing and finishes it.
 func (run *integration) push(ctx context.Context, result contract.IntegrateResult, head contract.GitSHA) (contract.IntegrateResult, bool, error) {
 	w := run.w
 	main := "refs/heads/" + string(run.repo.MainBranch)
 	commit := *result.Commit
 	if commit != head {
-		if _, err := runGit(ctx, w.deps.GitTimeout, run.clone, "push", "--porcelain", "--receive-pack="+receivePack,
-			"--", run.live, string(commit)+":"+main); err != nil {
-			now, lsErr := runGit(ctx, w.deps.GitTimeout, run.clone, "ls-remote", "--", run.live, main)
+		if _, err := runGitWithHelper(ctx, w.deps.GitFetchTimeout, run.clone, w.deps.GitCredentialHelper, "push",
+			"--porcelain", "--", run.remote, string(commit)+":"+main); err != nil {
+			now, lsErr := runGitWithHelper(ctx, w.deps.GitFetchTimeout, run.clone, w.deps.GitCredentialHelper,
+				"ls-remote", "--", run.remote, main)
 			if lsErr != nil {
 				return result, false, transient("push", errors.Join(err, lsErr))
 			}
@@ -335,9 +352,21 @@ func (run *integration) push(ctx context.Context, result contract.IntegrateResul
 			return result, false, transient("push", err)
 		}
 	}
+	if err := run.followLive(ctx, commit); err != nil {
+		return result, false, err
+	}
 	run.deleteBranch(ctx)
 	result.Status = contract.IntegrateStatusLanded
 	return result, false, nil
+}
+
+// followLive fast-forwards the live_path's main, and its work tree, to commit, which the remote's main holds.
+func (run *integration) followLive(ctx context.Context, commit contract.GitSHA) error {
+	if _, err := runGit(ctx, run.w.deps.GitTimeout, run.clone, "push", "--porcelain", "--receive-pack="+receivePack,
+		"--", run.live, string(commit)+":refs/heads/"+string(run.repo.MainBranch)); err != nil {
+		return transient("live_path", err)
+	}
+	return nil
 }
 
 // deleteBranch removes the task's branch from the live_path while it still holds the commit that was delivered: a

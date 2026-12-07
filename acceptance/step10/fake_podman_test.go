@@ -485,8 +485,8 @@ func option(argv []string, key string) string {
 }
 
 // fakeCheckSideEffects is what a check does besides its output: with check-writes it leaves that slash path in its
-// working directory, as a build artifact; with check-moves-main (a repo directory, one shot) another landing commits
-// racer.txt to that repo's checked-out main branch while the check runs.
+// working directory, as a build artifact; with check-moves-main (a clone of the repo's remote, one shot) the owner
+// commits racer.txt on the remote's current main in that clone and pushes it to the remote while the check runs.
 func fakeCheckSideEffects(root, workdir string) error {
 	if rel, err := os.ReadFile(filepath.Join(root, "check-writes")); err == nil {
 		path := filepath.Join(workdir, filepath.FromSlash(string(rel)))
@@ -509,16 +509,27 @@ func fakeCheckSideEffects(root, workdir string) error {
 		return err
 	}
 	dir := string(repo)
-	if err := os.WriteFile(filepath.Join(dir, "racer.txt"), []byte("landed while the check ran\n"), 0o644); err != nil {
-		return err
-	}
-	for _, args := range [][]string{{"add", "racer.txt"}, {"commit", "-qm", "another landing"}} {
+	gitIn := func(args ...string) error {
 		cmd := exec.Command(filepath.Join(root, "git"), append([]string{"-c", "core.hooksPath=/dev/null",
 			"-c", "user.name=Racer", "-c", "user.email=racer@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
 		cmd.Dir = dir
 		cmd.Env = []string{"PATH=" + root, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("fixture racer: git %v: %w: %s", args, err, out)
+		}
+		return nil
+	}
+	for _, args := range [][]string{{"fetch", "-q", "origin"}, {"reset", "-q", "--hard", "origin/main"}} {
+		if err := gitIn(args...); err != nil {
+			return err
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "racer.txt"), []byte("landed while the check ran\n"), 0o644); err != nil {
+		return err
+	}
+	for _, args := range [][]string{{"add", "racer.txt"}, {"commit", "-qm", "another landing"}, {"push", "-q", "origin", "HEAD:refs/heads/main"}} {
+		if err := gitIn(args...); err != nil {
+			return err
 		}
 	}
 	return nil

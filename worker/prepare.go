@@ -256,7 +256,7 @@ func (h *handling) prepareRwMainCheck(ctx context.Context, job contract.Job, rep
 
 // prepareRwMainIntegrate resolves an integrate run's check from the main branch's contract, as a check's, and
 // publishes the main branch's pin as dev.base. It checks nothing out: the merged tree does not exist until the run
-// fetches the live_path's main (execIntegrate). A repo contract with [dev] integrate = "none" publishes no check
+// fetches the remote's main (execIntegrate). A repo contract with [dev] integrate = "none" publishes no check
 // argv, which is how the run knows to end skipped.
 func (h *handling) prepareRwMainIntegrate(ctx context.Context, job contract.Job, repo contract.JobReposElem) (prepare.Pins, error) {
 	if repo.Checkout == nil || repo.Checkout.DiffBase == nil || repo.LivePath == nil {

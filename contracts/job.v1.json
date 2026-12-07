@@ -143,7 +143,7 @@
                   },
                   "diff_base": {
                     "$ref": "common.v1.json#/$defs/git_sha",
-                    "description": "ro-main, a rebasing check and integrate: the base of the task's oldest recorded output, the commit the task's writable work started from; the prompt names it as the commit the checkout's change is reviewed against, a rebasing check puts the change from it to commit on top of the main branch's pin, and integrate squashes that change onto the live_path's main."
+                    "description": "ro-main, a rebasing check and integrate: the base of the task's oldest recorded output, the commit the task's writable work started from; the prompt names it as the commit the checkout's change is reviewed against, a rebasing check puts the change from it to commit on top of the main branch's pin, and integrate squashes that change onto the main of the repo's declared remote."
                   },
                   "rebase": {
                     "type": "boolean",
@@ -700,7 +700,7 @@
           "description": "The ref of the task's newest delivered delivery.v2 result, the task's branch in the live_path (local-branch: faro/<seq>-<tail>); a landing deletes it once main holds the change. null when the task delivered none."
         }
       },
-      "description": "An integrate job's own part. The commit to land and its diff base are repos[0].checkout; main is the live_path's main_branch, fetched by the run itself; the author is dev.harvest.author."
+      "description": "An integrate job's own part. The commit to land and its diff base are repos[0].checkout; main is the main_branch of the repo's declared remote, fetched by the run itself, which pushes the landing there and then fast-forwards the live_path's main to it; the author is dev.harvest.author."
     },
     "check_spec": {
       "type": "object",

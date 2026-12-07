@@ -8,7 +8,7 @@
   "required": ["status", "main", "commit", "attempts", "paths", "archived", "check"],
   "properties": {
     "status": {"$ref": "#/$defs/integrate_status"},
-    "main": {"$ref": "common.v1.json#/$defs/git_sha", "description": "The main branch head of the repo's live_path the run last fetched: landed, the commit's only parent; conflict, the head the change does not apply on; failed, the head the merged tree was built on; skipped, the main branch's pin."},
+    "main": {"$ref": "common.v1.json#/$defs/git_sha", "description": "The main branch head of the repo's declared remote the run last fetched: landed, the commit's only parent; conflict, the head the change does not apply on; failed, the head the merged tree was built on; skipped, the main branch's pin."},
     "commit": {"anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}], "description": "landed: the commit main now names; failed: the merged commit the check failed on, kept in Faro's clone; null on skipped and conflict."},
     "attempts": {"type": "integer", "minimum": 1, "maximum": 3, "description": "Fetches of main the run made: one, plus one each time main moved between the fetch and the push, which starts the run over from a new fetch. A third move ends the run failed(transient) with main untouched."},
     "paths": {

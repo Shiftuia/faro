@@ -241,7 +241,7 @@
         "check",
         "integrate"
       ],
-      "description": "check: a non-agent stage that runs the repo contract's [dev.check] argv in one container on the commit its input stage recorded, and routes on its exit: passed or failed. integrate: a non-agent stage that lands the commit its input check passed on the repo's main branch in its live_path, as one squash commit on the main branch's current head, checked there by the same argv, moving main fast-forward only; it routes landed, skipped (the repo contract opts out), conflict or failed (faro/result.integrate.v1)."
+      "description": "check: a non-agent stage that runs the repo contract's [dev.check] argv in one container on the commit its input stage recorded, and routes on its exit: passed or failed. integrate: a non-agent stage that lands the commit its input check passed on the main branch of the repo's declared remote, as one squash commit on the main branch's current head, checked there by the same argv, moving main fast-forward only there and then in its live_path; it routes landed, skipped (the repo contract opts out), conflict or failed (faro/result.integrate.v1)."
     },
     "stage_run_state": {
       "enum": [
