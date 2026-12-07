@@ -164,48 +164,69 @@ func (r *Runtime) ensure(ctx context.Context, job contract.Job, homes []string) 
 	return c, nil
 }
 
-// launch verifies every launch prerequisite, force-removes a stale container
-// of the run's name, creates and starts the fresh one attached, and verifies
-// its placement before any agent command may reach it.
+// launch runs launchSteps and settles its failure's teardown in one place. A
+// launch that fails after its own context ended is a clean cancellation when
+// the container's removal is confirmed: it returns ctx's error, the one signal
+// worker.turns reads as an interruption (a killed podman command alone would
+// read as a spawn failure). An unconfirmed removal is returned on its own, so
+// a cancellation never stands in for a container that might still be there. A
+// launch that fails by itself keeps its own error first and joins the removal
+// failure after it.
 func (r *Runtime) launch(ctx context.Context, job contract.Job, homes []string) (*container, error) {
-	if err := r.verifyHost(ctx); err != nil {
+	c, created, err := r.launchSteps(ctx, job, homes)
+	if err == nil {
+		return c, nil
+	}
+	cancelled := ctx.Err() != nil
+	if !created && !cancelled {
 		return nil, err
+	}
+	teardownErr := r.teardown(runName(job.StageRunID))
+	switch {
+	case cancelled && teardownErr != nil:
+		return nil, fmt.Errorf("adapters/podman: remove container after cancelled launch: %w", teardownErr)
+	case cancelled:
+		return nil, fmt.Errorf("adapters/podman: launch: %w", ctx.Err())
+	}
+	return nil, errors.Join(err, teardownErr)
+}
+
+// launchSteps verifies every launch prerequisite, force-removes a stale
+// container of the run's name, creates and starts the fresh one attached, and
+// verifies its placement before any agent command may reach it. created
+// reports that podman create was attempted, so launch knows a container may
+// need removing.
+func (r *Runtime) launchSteps(ctx context.Context, job contract.Job, homes []string) (c *container, created bool, err error) {
+	if err := r.verifyHost(ctx); err != nil {
+		return nil, false, err
 	}
 	if job.Spec.Agent == nil {
-		return nil, errors.New("adapters/podman: an isolated run needs an agent spec")
+		return nil, false, errors.New("adapters/podman: an isolated run needs an agent spec")
 	}
 	if err := verifyImagePin(job.Spec.Agent.Image); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	name := runName(job.StageRunID)
 	if _, err := r.podman(ctx, "rm", "-f", "--ignore", name); err != nil {
-		return nil, fmt.Errorf("adapters/podman: remove stale container: %w", err)
+		return nil, false, fmt.Errorf("adapters/podman: remove stale container: %w", err)
 	}
 	if _, err := r.podman(ctx, createArgs(name, job, homes...)...); err != nil {
-		return nil, fmt.Errorf("adapters/podman: create container: %w", err)
+		return nil, true, fmt.Errorf("adapters/podman: create container: %w", err)
 	}
 	pid, err := r.startAttached(ctx, name)
 	if err != nil {
-		if teardownErr := r.teardown(name); teardownErr != nil {
-			// A launch that ended with its own context must still surface
-			// a teardown it could not confirm on its own: joining it onto
-			// err, which can be nothing more than ctx's own error, would
-			// let a confirmed cancellation stand in for a container that
-			// might still be running.
-			return nil, fmt.Errorf("adapters/podman: remove container after cancelled launch: %w", teardownErr)
-		}
-		return nil, err
+		return nil, true, err
 	}
 	// Placement is a prerequisite of every launch: without a verifier, or
 	// without a positive host PID to give it, the launch is refused before any
 	// agent command can reach the container (INV-3).
 	if r.settings.VerifyPlacement == nil {
-		return nil, errors.Join(errors.New("adapters/podman: no placement verifier configured"), r.teardown(name))
+		return nil, true, errors.New("adapters/podman: no placement verifier configured")
 	}
 	if err := r.settings.VerifyPlacement(ctx, pid); err != nil {
-		return nil, errors.Join(fmt.Errorf("adapters/podman: verify placement: %w", err), r.teardown(name))
+		return nil, true, fmt.Errorf("adapters/podman: verify placement: %w", err)
 	}
-	return &container{name: name}, nil
+	return &container{name: name}, true, nil
 }
 
 // teardown force-removes name with a context of its own: a failed launch's
