@@ -9,6 +9,8 @@ Landed 2026-12-06: Pipelines page and `faro work-type list` (v0.27.0); history p
 lease-sized dev containers (v0.29.0); Codex runner (v0.30.0); ui-shots (v0.31.0); backlog, agent navigation and the
 one-screen UI (v0.32.0); emergency stop and off switches, checked live on the host (v0.33.0).
 
+Landed 2026-12-07: the test return, `dev.repo` v2 (`implement` ends `test_wrong`, `write_tests` answers `done` or `test_right`, one return per task); not yet run on the host (see Not verified). Kill metric: of the next ten `dev.repo` tasks, none stops at `implement` for a wrong protected test; checkpoint 2026-12-19.
+
 **Keep** (architecture review 2026-12-02): single-writer pure core, the 3-method broker port behind a Journal, the
 opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL
 enum marker test, fail-closed lookups.
@@ -47,3 +49,4 @@ In the backlog: `faro task list --state backlog --label defect` (every former K-
 | S4 `ui-task-page`: the redesigned `/ui/tasks/{id}`, a check's real run time, Recent's sort values | a real task's page at 375 px and 1280 px: a failed check's log, a gate's answer line copying, the history sorting, a check's minutes | Next 4 |
 | Backlog and navigation (task 979): migration 0004 on the host's database, release re-pin, the 30-day auto-archive, the three one-line answers and the backlog section | a real held task released and run; `faro attention`, `faro ready --repo faro` and `faro task list --text <word>` over the real tasks within the token budget; the screen's backlog section opened across a refresh | Next 6 |
 | `scripts/ui-shots.sh` and chromium in the Go toolchain image (task 924, built without a browser on its host) | `-tags realproc ./acceptance/uishots` in the rebuilt image, with `--network none`: nine PNGs of the exact viewport sizes in under 60 s, and one looked at | next toolchain deploy |
+| The test return (task 1679): a real `dev.repo` v2 task returns a protected test, and the author's fix or `test_right` reaches check through the empty commit | a real task whose `implement` ends `test_wrong`; its `write_tests` job names the return and the rerun ends `checked`; tasks pinned to v1 still route as before | Next 5 |

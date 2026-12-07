@@ -12,6 +12,9 @@ import (
 	"github.com/Shiftuia/faro/harvest"
 )
 
+// testRight is the outcome a returned test author answers with to keep its tests (work-type edge test_return).
+const testRight contract.StageOutcome = "test_right"
+
 // deleteOutRefs removes refs/faro/out/<job.StageRunID, 32 hex> from each of job's repos' clones:
 // called once a failed or stopped end of a job with a repo commits, so a payload that recorded
 // one and then crashed, or any other failed or stopped run, leaves nothing behind (run-isolation:
@@ -91,6 +94,10 @@ func (w *Worker) harvestRequest(
 		return harvest.Request{}, err
 	}
 	h := job.Dev.Harvest
+	// The job names a test return only for the two runs a return concerns (job.v1 dev.test_return).
+	ret := job.Dev.TestReturn
+	answer := ret != nil && ret.Side == contract.TestReturnSideAnswer
+	rerun := ret != nil && ret.Side == contract.TestReturnSideRerun
 	return harvest.Request{
 		Clone: string(repo.ClonePath), Workspace: string(job.Paths.Workspace),
 		Scratch: filepath.Join(string(job.Paths.RunDir), "harvest"),
@@ -98,8 +105,10 @@ func (w *Worker) harvestRequest(
 		Protected: job.Dev.Protected, ProtectedExact: job.Dev.ProtectedExact, Sensitive: w.deps.SensitivePaths,
 		Limits: harvest.Limits{MaxChangedFiles: h.MaxChangedFiles, MaxChangedBytes: h.MaxChangedBytes, MaxFileBytes: h.MaxFileBytes},
 		Author: h.Author, When: w.deps.Now(), Message: message,
-		RequireChange: result.RoutingKey == contract.StageOutcomeDone,
-		Scanner:       w.deps.SecretScanner, GitTimeout: w.deps.GitTimeout,
+		RequireChange:    result.RoutingKey == contract.StageOutcomeDone,
+		RecordUnchanged:  rerun && result.RoutingKey == contract.StageOutcomeDone,
+		RequireUnchanged: answer && result.RoutingKey == testRight,
+		Scanner:          w.deps.SecretScanner, GitTimeout: w.deps.GitTimeout,
 	}, nil
 }
 

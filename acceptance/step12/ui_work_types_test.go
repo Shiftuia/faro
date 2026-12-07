@@ -125,7 +125,7 @@ func TestUIWorkTypesOneAlignedRowPerType(t *testing.T) {
 		open, total int
 	}{
 		{"dev.repo", []string{"write_tests", "implement", "check", "review", "deliver"},
-			[]string{"↺ check→implement ×2", "↺ review→implement ×2"}, 1, 1},
+			[]string{"↺ implement→write_tests ×1", "↺ check→implement ×2", "↺ review→implement ×2"}, 1, 1},
 		{"dev.repo-lite", []string{"implement", "check", "deliver"}, []string{"↺ check→implement ×2"}, 0, 0},
 		{"research", []string{"execute", "deliver"}, []string{}, 1, 2},
 	} {

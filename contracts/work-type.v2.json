@@ -459,6 +459,11 @@
         },
         "exhausted": {
           "$ref": "#/$defs/edge_exhausted"
+        },
+        "test_return": {
+          "type": "boolean",
+          "default": false,
+          "description": "Declares the test return: on test_wrong, an implementing stage sends the task back to the stage whose tests it may not change (its protect_outputs_of names to.stage). Taking it records a return outstanding for those tests; the test-author stage answers it with done (the tests changed) or test_right (the tree unchanged), test_right being a valid outcome only while a return is outstanding; either answer clears it and the implementing stage runs fresh. Only a declaration with such an edge gives test_wrong and test_right any meaning beyond an ordinary outcome."
         }
       }
     },
@@ -518,6 +523,7 @@
     "an edge declares max_traversals exactly when it declares exhausted, and only with a non-null to.stage; exactly one of exhausted.gate, exhausted.end is non-null, and exhausted.gate is failure",
     "removing every edge that declares max_traversals leaves the stages and their to.stage edges acyclic",
     "terminal_outcomes equals the set of end outcomes in the graph, exhausted ends included",
+    "at most one edge declares test_return: true; it leaves on test_wrong an agent stage whose protect_outputs_of names its to.stage, declares max_traversals, and its to.stage declares writes_protected_paths and an edge on test_right whose to.stage is the return's from",
     "protect_outputs_of sits only on an agent stage whose workspace slot one is rw-main and lists other such execute stages, each once",
     "writes_protected_paths is true only on an agent stage whose workspace slot one is rw-main and that another stage's protect_outputs_of names",
     "an agent stage's workspace slot is non-null exactly when intake.repos lists its count; an alias names a listed count; alias names are unique across declarations",

@@ -151,7 +151,8 @@ func TestWorkTypeReadListsEveryLoadedDeclaration(t *testing.T) {
 			// The role's default model wins over a matching table row.
 			stageOf("write_tests", "execute", "test-author", "tests-model", rw, "decision"),
 			// The tier-S row is not a tier-* route.
-			stageOf("implement", "execute", "dev", "implement-model", rw, "decision"),
+			// The test return's bound opens a failure gate.
+			stageOf("implement", "execute", "dev", "implement-model", rw, "decision", "failure"),
 			stageOf("check", "check", "", "", nil, "failure"),
 			// The first candidate of the most specific row.
 			stageOf("review", "execute", "reviewer", "review-model", ro, "decision", "failure"),
@@ -184,7 +185,8 @@ func TestWorkTypeReadListsEveryLoadedDeclaration(t *testing.T) {
 				edge["to"].(object)["stage"], integer(t, edge["max_traversals"])))
 		}
 	}
-	want(t, encoded(t, bounds), encoded(t, []string{"failed check→implement ×2", "changes review→implement ×2"}))
+	want(t, encoded(t, bounds), encoded(t, []string{"test_wrong implement→write_tests ×1", "failed check→implement ×2",
+		"changes review→implement ×2"}))
 }
 
 // TestWorkTypeReadStatusAsDeclared pins AC-1's status and notify_on_end: a

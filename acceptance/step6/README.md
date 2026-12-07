@@ -16,3 +16,5 @@ No network and no regex; databases and repositories live in `t.TempDir()`.
 The acceptance criteria and pinned rules (cited in the tests as AC-n, rule n or a scenario id) are in `.agents/skills/acceptance-tests/references/step6.md`; the shared harness rules are in that skill.
 
 `halt_notify_test.go` belongs to task 1142; its choices are in `../step4/README.md`.
+
+`test_return_test.go` (task 1679): a `dev.repo` v2 test author stopping for a capacity loss reports a result through the writer. A fitting `done` stands; an entry-run `test_right`, which answers no return, is unfit by the same history-aware rule core applies, so the writer's classification lets the capacity loss decide (`failed(capacity_lost)`, attempt 2 waiting, no gate). The fixture seeds every shipped result schema and binds the `dev.repo` roles.

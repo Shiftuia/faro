@@ -359,3 +359,18 @@ Inside the window GC SHALL change a mode only of a directory it removes, only th
 #### Scenario: Links are not followed (daemon: TestMaintenanceChangesNoModeByPath)
 - **WHEN** an over-bound cache links to a read-only file and directory outside it
 - **THEN** both link targets keep content and mode and `bytes_freed` counts only removed files
+
+### Requirement: A test return's harvest
+A start job naming a test return (`dev.test_return`) SHALL harvest differently from every other: on `answer` a `test_right` result with a changed tree SHALL fail `invalid_output` before any commit or ref exists, and on `rerun` a `done` result with an unchanged tree SHALL record an empty commit on the checkout as its output instead of `no_change`.
+
+#### Scenario: Unchanged tree after an answer (step10: TestFixedTestReachesTheCheckThroughAnUnchangedDone, TestTestRightReachesTheCheckThroughAnUnchangedDone, TestQuestionDuringAReturnStillReachesTheCheck)
+- **WHEN** the run after an answer ends `done` without changing its tree, after fixed tests, after `test_right`, and after a question during the return
+- **THEN** each output is one commit on the checkout with the checkout's tree under the run's out ref, and the check passes on that commit
+
+#### Scenario: Tests kept means unchanged (step10: TestTestRightWithAChangedTreeIsRefused)
+- **WHEN** the returned author edits a protected test and ends `test_right`
+- **THEN** `failed(invalid_output)` with no output and no out ref, behind a failure gate, and no `implement` run follows
+
+#### Scenario: No return, no empty commit (step10: TestTestsAcrossAGateGiveNoUnchangedDone)
+- **WHEN** `write_tests` records an output, asks a question and records another after the answer, and `implement` then ends `done` unchanged
+- **THEN** `harvest_refused` with reason `no_change`, as before

@@ -14,7 +14,7 @@ A task touching `ui/` runs `scripts/ui-shots.sh` (not in `make check`) and reads
 
 ## Rules
 - No regex (INV-2). Never run other agent CLIs from a task. Never open `.env` or `_secrets`; never print tokens.
-- The implementing run never edits `acceptance/`; it reports a wrong test with evidence in `questions`. Tests and code come from different model families; no family reviews its own code.
+- The implementing run never edits `acceptance/`; it reports a wrong test as `test_wrong` (test, reason, evidence) when the task's pinned result contract has that outcome, else with evidence in `questions`. Tests and code come from different model families; no family reviews its own code.
 - Read-only: the host (automation Ansible owns configuration and CLI versions), `contracts/hostres/` (re-pin only), shuffler v1 and Hermes Kanban until they retire.
 - Deterministic tests: fake clock, ids, CLI, broker and git remote; a protocol fake replays a real producer's capture, recorded by a command the brief names; wall time only bounds liveness; agent CLIs, transient units and real cgroups only under `realproc`; git-creating tests set `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1` and `core.hooksPath=/dev/null`. Name tests by behaviour, never assert documentation text, keep test code proportionate.
 - Size: at most 2000 lines per package and 80 per function; a feature brief names a kill metric and a checkpoint date.

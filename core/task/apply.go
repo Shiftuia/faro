@@ -851,6 +851,7 @@ func buildExecuteJob(
 			WritesProtectedPaths: writesProtectedPathsPtr(stageDef.Agent.WritesProtectedPaths),
 			GitRead:              buildDevGitRead(env.Config.Dev),
 			Toolchains:           buildDevToolchains(env.Config.Images, env.Config.Server.CacheRoot),
+			TestReturn:           testReturnOfJob(env.Graph, s.Runs, stageDef.ID),
 		}
 	} else {
 		imgRow, ok := env.Config.Images[string(stageDef.Agent.Image)]
@@ -904,7 +905,7 @@ func buildExecuteJob(
 				// job.v1 requires an array; a nil slice would marshal as null.
 				Acceptance: append([]contract.AcceptanceItem{}, taskRec.Spec.Acceptance...),
 			},
-			Inputs: buildAgentInputs(s, rIdx, stageDef.InputFrom),
+			Inputs: buildAgentInputs(s, rIdx, stageDef.InputFrom, returnDispute(env.Graph, s.Runs, stageDef.ID)),
 
 			DecisionAutoDefault: ptr(env.Graph.DecisionAutoDefault()),
 		},
@@ -1215,7 +1216,11 @@ func buildDevHarvest(cfg contract.Config) (contract.HarvestSpec, error) {
 	}, nil
 }
 
-func buildAgentInputs(s State, rIdx int, inputFrom []contract.Key) contract.AgentSpecInputs {
+// buildAgentInputs is the run's inputs: the owner's answer or the previous failure, and the newest result of an
+// input_from stage. dispute, when set, is the implementer result an author answering a test return must see: it is
+// the input itself, or, after the author's own question, its newest result (the question and option labels the
+// owner's answer refers to) carrying the dispute's test_wrong member alongside.
+func buildAgentInputs(s State, rIdx int, inputFrom []contract.Key, dispute *contract.StageRunRecord) contract.AgentSpecInputs {
 	var inputs contract.AgentSpecInputs
 	cur := s.Runs[rIdx].Record
 	if rIdx > 0 {
@@ -1238,10 +1243,22 @@ func buildAgentInputs(s State, rIdx int, inputFrom []contract.Key) contract.Agen
 			inputs.PreviousFailure = copyPtr(prev.FailureClass)
 		}
 	}
-	if src := latestSucceededAmong(s.Runs, inputFrom); src != nil {
+	src := latestSucceededAmong(s.Runs, inputFrom)
+	var disputed any
+	if dispute != nil {
+		if src == nil || src.ID == dispute.ID {
+			src = dispute
+		} else {
+			disputed = (*dispute.Result)["test_wrong"]
+		}
+	}
+	if src != nil {
 		inputs.StageResult = &contract.StageResult{
 			Stage: src.Stage, StageRunID: src.ID, Schema: *src.ResultSchema, RoutingKey: *src.RoutingKey,
 			Body: contract.StageResultBody(cloneMap(map[string]any(*src.Result))),
+		}
+		if disputed != nil {
+			inputs.StageResult.Body["test_wrong"] = disputed
 		}
 	}
 	return inputs

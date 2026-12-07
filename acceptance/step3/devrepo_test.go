@@ -19,6 +19,8 @@ import (
 
 const (
 	devSchema    = contract.OutputContract("faro/result.dev.v1")
+	testsSchema  = contract.OutputContract("faro/result.tests.v1")
+	implSchema   = contract.OutputContract("faro/result.implement.v1")
 	checkSchema  = contract.OutputContract("faro/result.check.v1")
 	reviewSchema = contract.OutputContract("faro/result.review.v1")
 )
@@ -312,10 +314,10 @@ func devToReview(t *testing.T, d *devWorld) (tests, impl, check, review contract
 	if first.Dev == nil || !writesProtected(first) {
 		t.Fatalf("write_tests job dev %+v, want writes_protected_paths: the test author writes the acceptance suite", first.Dev)
 	}
-	d.finish(tests, devSchema, contract.StageOutcomeDone, devBody("done"), output(tests, sha("b"), sha("1")))
+	d.finish(tests, testsSchema, contract.StageOutcomeDone, testsBody("done"), output(tests, sha("b"), sha("1")))
 	impl = d.next(tests, "implement")
 	d.admit(impl)
-	d.finish(impl, devSchema, contract.StageOutcomeDone, devBody("done"), output(impl, sha("1"), sha("2")))
+	d.finish(impl, implSchema, contract.StageOutcomeDone, implBody("done"), output(impl, sha("1"), sha("2")))
 	check = d.next(impl, "check")
 	d.admit(check)
 	d.finish(check, checkSchema, contract.StageOutcomePassed, checkBody("passed", sha("2")), nil)
@@ -353,7 +355,7 @@ func TestImplementJobCarriesTheTestsOutput(t *testing.T) {
 	d := newDevWorld(t, "dev.repo")
 	tests := d.submit()
 	d.admit(tests)
-	d.finish(tests, devSchema, contract.StageOutcomeDone, devBody("done"), output(tests, sha("b"), sha("1")))
+	d.finish(tests, testsSchema, contract.StageOutcomeDone, testsBody("done"), output(tests, sha("b"), sha("1")))
 	want := []contract.ProtectedOutput{{Stage: "write_tests", FromRun: tests, Base: sha("b"), Commit: sha("1")}}
 	protects := func(job contract.Job) {
 		t.Helper()
@@ -373,7 +375,7 @@ func TestImplementJobCarriesTheTestsOutput(t *testing.T) {
 	protects(job)
 	wantCheckout(t, job, sha("1"), tests)
 	stageResultFrom(t, job, tests, "write_tests", contract.StageOutcomeDone)
-	d.finish(impl, devSchema, contract.StageOutcomeDone, devBody("done"), output(impl, sha("1"), sha("2")))
+	d.finish(impl, implSchema, contract.StageOutcomeDone, implBody("done"), output(impl, sha("1"), sha("2")))
 	check := d.next(impl, "check")
 	d.admit(check)
 	d.finish(check, checkSchema, contract.StageOutcomeFailed, checkBody("failed", sha("2")), nil)
@@ -391,7 +393,7 @@ func TestImplementProtectsEveryTestsOutputAcrossAGate(t *testing.T) {
 	d := newDevWorld(t, "dev.repo")
 	asked := d.submit()
 	d.admit(asked)
-	d.finish(asked, devSchema, contract.StageOutcomeBlocked, devBody("blocked"), output(asked, sha("b"), sha("1")))
+	d.finish(asked, testsSchema, contract.StageOutcomeBlocked, testsBody("blocked"), output(asked, sha("b"), sha("1")))
 	g := d.openGate()
 	if g == nil || g.Kind != contract.GateKindDecision {
 		t.Fatalf("open gate %+v, want write_tests' decision gate", g)
@@ -406,7 +408,7 @@ func TestImplementProtectsEveryTestsOutputAcrossAGate(t *testing.T) {
 	if !writesProtected(job) {
 		t.Fatal("resumed write_tests job no longer writes the repo's protected paths")
 	}
-	d.finish(resumed, devSchema, contract.StageOutcomeDone, devBody("done"), output(resumed, sha("1"), sha("2")))
+	d.finish(resumed, testsSchema, contract.StageOutcomeDone, testsBody("done"), output(resumed, sha("1"), sha("2")))
 
 	impl := d.next(resumed, "implement")
 	job = d.admit(impl)
@@ -434,7 +436,7 @@ func TestDevRepoWalksTestsImplementCheckReviewDeliver(t *testing.T) {
 	stageResultFrom(t, job, review, "review", "changes")
 	sameJSON(t, "review findings as input", job.Spec.Agent.Inputs.StageResult.Body["findings"], changes["findings"])
 	wantCheckout(t, job, sha("2"), impl)
-	d.finish(second, devSchema, contract.StageOutcomeDone, devBody("done"), output(second, sha("2"), sha("3")))
+	d.finish(second, implSchema, contract.StageOutcomeDone, implBody("done"), output(second, sha("2"), sha("3")))
 	check := d.next(second, "check")
 	wantCheckout(t, d.admit(check), sha("3"), second)
 	d.finish(check, checkSchema, contract.StageOutcomePassed, checkBody("passed", sha("3")), nil)
@@ -473,7 +475,7 @@ func TestReviewChangesAreBoundedAndBlockedAsks(t *testing.T) {
 			d.finish(review, reviewSchema, "changes", reviewBody("changes", finding("a.go", round+1, "blocking", "Wrong.")), nil)
 			next := d.next(review, "implement")
 			d.admit(next)
-			d.finish(next, devSchema, contract.StageOutcomeDone, devBody("done"), output(next, sha("2"), sha(digit)))
+			d.finish(next, implSchema, contract.StageOutcomeDone, implBody("done"), output(next, sha("2"), sha(digit)))
 			impl = next
 			check := d.next(next, "check")
 			d.admit(check)

@@ -1332,6 +1332,10 @@ type DevSpec struct {
 	// container's /scratch tmpfs.
 	ScratchMiB *int `json:"scratch_mib"`
 
+	// Filled by core only for a declaration with a test_return edge, on the two jobs
+	// a return concerns; absent on every other job.
+	TestReturn *TestReturn `json:"test_return,omitzero"`
+
 	// The [images.<key>] row whose image the container runs, so that row's
 	// toolchain facts apply. In the start job: a check stage's own image key, or
 	// null for repo-toolchain. Published: that key as core set it, or the main
@@ -1371,6 +1375,16 @@ type Edge struct {
 
 	// On corresponds to the JSON schema field "on".
 	On StageOutcome `json:"on"`
+
+	// Declares the test return: on test_wrong, an implementing stage sends the task
+	// back to the stage whose tests it may not change (its protect_outputs_of names
+	// to.stage). Taking it records a return outstanding for those tests; the
+	// test-author stage answers it with done (the tests changed) or test_right (the
+	// tree unchanged), test_right being a valid outcome only while a return is
+	// outstanding; either answer clears it and the implementing stage runs fresh.
+	// Only a declaration with such an edge gives test_wrong and test_right any
+	// meaning beyond an ordinary outcome.
+	TestReturn bool `json:"test_return,omitzero"`
 
 	// Tagged object: exactly one of stage, gate, end is non-null (semantic rule).
 	To EdgeTo `json:"to"`
@@ -4062,6 +4076,25 @@ type TerminalTaskState string
 
 const TerminalTaskStateCancelled TerminalTaskState = "cancelled"
 const TerminalTaskStateDone TerminalTaskState = "done"
+
+// The test return a job takes part in (work-type edge test_return).
+type TestReturn struct {
+	// The run whose test_wrong result opened the return.
+	FromRun UUID `json:"from_run"`
+
+	// answer: a run of the return's to.stage while the return is outstanding (a
+	// decision gate in between included); a test_right result must leave the tree
+	// unchanged, the harvest refusing a change as invalid_output before any out ref,
+	// and done must change it as always. rerun: the return's from-stage run created
+	// by the answer (done or test_right); done with an unchanged tree records an
+	// empty commit on the checkout as its output instead of the no_change refusal.
+	Side TestReturnSide `json:"side"`
+}
+
+type TestReturnSide string
+
+const TestReturnSideAnswer TestReturnSide = "answer"
+const TestReturnSideRerun TestReturnSide = "rerun"
 
 // One parallelism variable of a toolchain, set on its dev containers from the
 // run's lease size (run-isolation).

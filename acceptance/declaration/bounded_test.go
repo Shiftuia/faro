@@ -15,7 +15,11 @@ import (
 	"github.com/Shiftuia/faro/worktype"
 )
 
-const reviewSchemaFile = "schemas/result.review.v1.json"
+const (
+	reviewSchemaFile    = "schemas/result.review.v1.json"
+	testsSchemaFile     = "schemas/result.tests.v1.json"
+	implementSchemaFile = "schemas/result.implement.v1.json"
+)
 
 // shippedDoc is the shipped declaration name as a generic JSON document, a fresh copy on every call.
 func shippedDoc(t testing.TB, name string) map[string]any {
@@ -28,9 +32,15 @@ func shippedDoc(t testing.TB, name string) map[string]any {
 // loadNamed runs the work-type loader over d, filed under its own name, with every result schema it names.
 func loadNamed(t testing.TB, d map[string]any) ([]worktype.Declaration, error) {
 	t.Helper()
-	files := map[string][]byte{d["name"].(string) + ".json": encode(t, d), devSchemaFile: shipped.AllSchemas(t)[devSchemaFile]}
-	if d["name"] == "dev.repo" {
-		files[reviewSchemaFile] = shipped.AllSchemas(t)[reviewSchemaFile]
+	files := map[string][]byte{d["name"].(string) + ".json": encode(t, d)}
+	all := shipped.AllSchemas(t)
+	for _, s := range d["stages"].([]any) {
+		if a, ok := s.(map[string]any)["agent"].(map[string]any); ok {
+			name := "schemas/" + strings.TrimPrefix(a["result_schema"].(string), "faro/") + ".json"
+			if raw, shippedSchema := all[name]; shippedSchema {
+				files[name] = raw
+			}
+		}
 	}
 	return worktype.Load(files)
 }
@@ -284,15 +294,16 @@ func TestWritesProtectedPathsOnlyWhereItsOutputIsProtected(t *testing.T) {
 	}
 }
 
-// The shipped dev.repo is active: one run writes the tests, whose output the implement run may not change; Faro
-// checks the implement output; a fresh read-only review of that output against the task's diff base approves it
-// into a local branch or returns it with findings; a failed check and a review's changes each return to implement
-// at most twice before a failure gate. INV-3
+// The shipped dev.repo is active: one run writes the tests, whose output the implement run may not change; the
+// implement run may return a wrong test to the test author once (test_wrong, the declared test return), whose answer,
+// fixed tests or test_right, runs implement again; Faro checks the implement output; a fresh read-only review of that
+// output against the task's diff base approves it into a local branch or returns it with findings; a failed check and
+// a review's changes each return to implement at most twice before a failure gate. INV-3
 func TestDevRepoShipsActive(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
 	dev := named(t, decls, "dev.repo")
-	equal(t, "version", dev.Ref.Version, 1)
+	equal(t, "version", dev.Ref.Version, 2)
 	equal(t, "status", dev.Decl.Status, contract.WorkTypeStatusActive)
 	equal(t, "gaps", len(dev.Decl.Gaps), 0)
 	equal(t, "notify_on_end", dev.Decl.NotifyOnEnd, true)
@@ -305,7 +316,7 @@ func TestDevRepoShipsActive(t *testing.T) {
 		t.Fatalf("terminal outcomes %v, want checked", dev.Decl.TerminalOutcomes)
 	}
 
-	writer := func(id contract.Key, role contract.Key, input []contract.Key, protects []contract.Key) {
+	writer := func(id contract.Key, role contract.Key, schema contract.OutputContract, input []contract.Key, protects []contract.Key) {
 		t.Helper()
 		s, ok := dev.Graph.Stage(id)
 		if !ok || s.Kind != contract.StageKindExecute || s.Agent == nil || s.RepoLease != nil {
@@ -315,13 +326,26 @@ func TestDevRepoShipsActive(t *testing.T) {
 		one := a.Workspace.One
 		if a.Role != role || a.RoleOverride || !slices.Equal(a.Permissions, []contract.Permission{contract.PermissionRw}) ||
 			one == nil || *one != contract.WorkspaceKindRwMain || a.Image != "repo-toolchain" || s.Capacity != "agent-build" ||
-			a.ResultSchema != "faro/result.dev.v1" || !slices.Equal(s.InputFrom, input) || !slices.Equal(a.ProtectOutputsOf, protects) {
-			t.Fatalf("%s %+v agent %+v, want role %s writing rw-main on the toolchain, input %v, protecting %v",
-				id, s, *a, role, input, protects)
+			a.ResultSchema != schema || !slices.Equal(s.InputFrom, input) || !slices.Equal(a.ProtectOutputsOf, protects) {
+			t.Fatalf("%s %+v agent %+v, want role %s writing rw-main on the toolchain with %s, input %v, protecting %v",
+				id, s, *a, role, schema, input, protects)
 		}
 	}
-	writer("write_tests", "test-author", []contract.Key{"write_tests"}, nil)
-	writer("implement", "dev", []contract.Key{"write_tests", "check", "review", "implement"}, []contract.Key{"write_tests"})
+	// The returned test author reads the implementer's test_wrong and continues from its recorded tree.
+	writer("write_tests", "test-author", "faro/result.tests.v1", []contract.Key{"write_tests", "implement"}, nil)
+	writer("implement", "dev", "faro/result.implement.v1", []contract.Key{"write_tests", "check", "review", "implement"},
+		[]contract.Key{"write_tests"})
+	for stageID, want := range map[contract.Key][]contract.StageOutcome{
+		"write_tests": {"blocked", "done", "test_right"},
+		"implement":   {"blocked", "done", "test_wrong"},
+	} {
+		result, ok := dev.Graph.Result(stageID)
+		keys := slices.Clone(result.RoutingKeys)
+		slices.Sort(keys)
+		if !ok || !slices.Equal(keys, want) || !result.Question {
+			t.Fatalf("%s result %+v, want statuses %v with the envelope question", stageID, result, want)
+		}
+	}
 
 	check, _ := dev.Graph.Stage("check")
 	if check.Kind != contract.StageKindCheck || check.Check == nil || check.Check.Image != "repo-toolchain" ||
@@ -369,8 +393,16 @@ func TestDevRepoShipsActive(t *testing.T) {
 
 	wantEdge(t, dev, "write_tests", contract.StageOutcomeDone, "stage implement")
 	wantEdge(t, dev, "write_tests", contract.StageOutcomeBlocked, "gate decision")
+	wantEdge(t, dev, "write_tests", "test_right", "stage implement")
 	wantEdge(t, dev, "implement", contract.StageOutcomeDone, "stage check")
 	wantEdge(t, dev, "implement", contract.StageOutcomeBlocked, "gate decision")
+	wantEdge(t, dev, "implement", "test_wrong", "stage write_tests")
+	wantBound(t, dev, "implement", "test_wrong", 1, "gate failure")
+	for _, e := range dev.Decl.Edges {
+		if want := e.From == "implement" && e.On == "test_wrong"; e.TestReturn != want {
+			t.Errorf("edge %s.%s test_return %v, want %v: implement's test_wrong is the one test return", e.From, e.On, e.TestReturn, want)
+		}
+	}
 	wantEdge(t, dev, "check", contract.StageOutcomePassed, "stage review")
 	wantEdge(t, dev, "check", contract.StageOutcomeFailed, "stage implement")
 	wantBound(t, dev, "check", contract.StageOutcomeFailed, 2, "gate failure")

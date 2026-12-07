@@ -420,12 +420,38 @@
           },
           "description": "Filled by core: every config [images.<key>] row declaring cache_env, private_env or a non-empty thread_env, by key; absent means none."
         },
+        "test_return": {
+          "$ref": "#/$defs/test_return",
+          "description": "Filled by core only for a declaration with a test_return edge, on the two jobs a return concerns; absent on every other job."
+        },
         "launch": {
           "$ref": "#/$defs/dev_launch",
           "description": "Absent in the start job. Published by Prepare from git_read, the job's capacity and the resolved toolchain's facts: what the container runtime adds to the agent's or the check's container, and nothing else; mounts empty when neither a credential nor a cache is configured, env always holding the lease's thread budget."
         }
       },
       "description": "Core fills images, harvest, protected_outputs, git_read and toolchains; Prepare reads the rest from the repo contract at the main branch's pin and the protected outputs' diffs, adds the checkout commit as base and the launch additions, and publishes it in job.json."
+    },
+    "test_return": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "side",
+        "from_run"
+      ],
+      "properties": {
+        "side": {
+          "enum": [
+            "answer",
+            "rerun"
+          ],
+          "description": "answer: a run of the return's to.stage while the return is outstanding (a decision gate in between included); a test_right result must leave the tree unchanged, the harvest refusing a change as invalid_output before any out ref, and done must change it as always. rerun: the return's from-stage run created by the answer (done or test_right); done with an unchanged tree records an empty commit on the checkout as its output instead of the no_change refusal."
+        },
+        "from_run": {
+          "$ref": "common.v1.json#/$defs/uuid",
+          "description": "The run whose test_wrong result opened the return."
+        }
+      },
+      "description": "The test return a job takes part in (work-type edge test_return)."
     },
     "git_read": {
       "type": "object",

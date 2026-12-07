@@ -298,11 +298,11 @@ An `rw-main` agent stage that some `protect_outputs_of` names MAY declare `write
 - **THEN** only `write_tests` declares it; each load fails naming the stage; both jobs set it
 
 ### Requirement: The dev.repo work type
-`dev.repo` v1 SHALL ship `active` for one repo: `write_tests` (role `test-author`, writing the repo's protected paths) and `implement` (role `dev`, protecting `write_tests`' outputs), both `rw` on `rw-main` with `faro/result.dev.v1`; `check`; `review` (role `reviewer`, `ro` on `ro-main` over `implement`'s output, `faro/result.review.v1`); `deliver` to `local-branch` from `check`, ending `checked`. A failed check and a review's `changes` SHALL each return to `implement` at most twice.
+`dev.repo` v2 SHALL ship `active` for one repo: `write_tests` (role `test-author`, writing the repo's protected paths) and `implement` (role `dev`, protecting `write_tests`' outputs), both `rw` on `rw-main` with `faro/result.tests.v1` and `faro/result.implement.v1`; `check`; `review` (role `reviewer`, `ro` on `ro-main` over `implement`'s output, `faro/result.review.v1`); `deliver` to `local-branch` from `check`, ending `checked`.
 
 #### Scenario: Development graph (declaration: TestDevRepoShipsActive)
 - **WHEN** the shipped declarations load
-- **THEN** `dev.repo` is active with no gap: `write_tests` `done` goes to `implement`, `implement` `done` to `check`, `check` `passed` to `review` and `failed` to `implement` twice, then a failure gate; `review` `approve` to `deliver`, `changes` to `implement` twice, then a failure gate; every agent stage's `blocked` to a decision gate; `deliver` `delivered` ends `checked`, `rejected` opens a failure gate; review findings name a path, a line and a severity
+- **THEN** `dev.repo` is active with no gap: `write_tests` `done` and `test_right` go to `implement`, `implement` `done` to `check` and `test_wrong` to `write_tests` once, then a failure gate; `check` `passed` to `review` and `failed` to `implement` twice, then a failure gate; `review` `approve` to `deliver`, `changes` to `implement` twice, then a failure gate; every agent stage's `blocked` to a decision gate; `deliver` `delivered` ends `checked`, `rejected` opens a failure gate; review findings name a path, a line and a severity
 
 #### Scenario: A scripted run (step3: TestDevRepoWalksTestsImplementCheckReviewDeliver)
 - **WHEN** fake runs report tests written, code done, a passing check, review `changes`, code done again, a passing check, review `approve` and a delivery
@@ -311,3 +311,41 @@ An `rw-main` agent stage that some `protect_outputs_of` names MAY declare `write
 #### Scenario: Review loops (step3: TestReviewChangesAreBoundedAndBlockedAsks)
 - **WHEN** review answers `changes` three times; review answers `blocked` with a question
 - **THEN** the third opens a failure gate on that review run with source `edge_bound`; a decision gate asks the question, and its answer runs review again
+
+### Requirement: The test return
+An edge MAY declare `test_return`: on `test_wrong`, a stage that protects the target's outputs sends the task to that target, which writes protected paths and answers `test_right` back; the declaration's only such edge, bounded. A return SHALL be outstanding, read from the task's runs, until the target ends `done` or `test_right`, and `test_right` SHALL be valid only while it is outstanding and the target recorded no output since. Only such a declaration gives the two outcomes meaning.
+
+#### Scenario: Loader rule (declaration: TestTestReturnEdgeLoadsOnlyBetweenAnImplementerAndItsTestAuthor; worktype: TestTestReturnNeedsEachSideToReadTheOthersOutput, TestTestReturnNeedsBothAnswersToGoStraightBackUnbounded)
+- **WHEN** `test_return` sits on a `test_right` or a `failed` edge, targets a stage the source does not protect, has no unbounded `test_right` or `done` edge straight back (a bound or an exhausted gate on either), targets a stage without `test_right`, or leaves a side's `input_from` without the other stage or, for the source, without itself; two stages name `test_wrong` and `test_right` with no such edge
+- **THEN** each of the first load fails naming `test_return`; the last loads with ordinary edges
+
+#### Scenario: The round trip (step3: TestTestWrongReturnsTheTaskToTheTestAuthor, TestFixedTestsRunImplementFreshOnThem, TestTestRightKeepsTheTestsAndRunsImplementFresh)
+- **WHEN** `implement` ends `test_wrong` after tests were written; the author then ends `done` or `test_right`
+- **THEN** no gate opens; the author's job holds the implementer's result, its recorded tree and the `answer` return; `implement` runs fresh with the author's result, every tests output protected and the `rerun` return, and a later `implement` run names none
+
+#### Scenario: Answers need a return (step3: TestTestRightWithoutAReturnIsInvalidOutput, TestQuestionDuringAReturnKeepsItOutstanding, TestTestsAcrossAGateAreNoReturn)
+- **WHEN** the entry author, or one resumed after a question with no return, ends `test_right`; the author asks a question while answering a return; two tests outputs surround a question
+- **THEN** the first two runs fail `invalid_output` behind a failure gate; the question keeps the return outstanding and its resumed job names it; no job names a return
+
+#### Scenario: Questions during a return (core/task: TestTestRightAfterAnEditLeftBehindByAQuestionIsUnfit, TestAnAuthorAfterAQuestionSeesItsQuestionAndTheDispute)
+- **WHEN** the author asks a question after editing a test and then ends `test_right`; the author resumed after a question is given its input
+- **THEN** the `test_right` is `invalid_output` behind a failure gate and no `implement` run follows; the input is the author's own question with the implementer's `test_wrong` alongside, and the owner's answer is kept
+
+#### Scenario: Typed payloads (step3: TestTestReturnPayloadsArePresentExactlyOnTheirOutcome)
+- **WHEN** `test_wrong` lacks its test, `done` names one, `test_right` lacks its reason
+- **THEN** each body is `invalid_output`
+
+#### Scenario: Opt-in (step3: TestOutcomesOfTheSameNameWithoutAReturnEdgeFollowTheirEdge, TestDevRepoV1TasksRouteAsBefore; results: TestAMemberNamedAfterAnOutcomeIsAnOrdinaryMember)
+- **WHEN** a declaration without the edge names `test_right` or `test_wrong` on an ordinary edge; a task pinned to `dev.repo` v1 ends `test_wrong`; a schema has members named after its outcomes
+- **THEN** the ordinary edge is followed from the first run whatever the payload; the v1 result is `invalid_output`; the schema validates by its own keywords
+
+#### Scenario: A stopping author (step6: TestStoppingTestAuthorsResultFitsByTheTaskHistory)
+- **WHEN** the entry author is stopped for a capacity loss and reports `test_right`, or `done`
+- **THEN** the first counts for nothing and the capacity loss retries it with no gate; the second stands
+
+### Requirement: dev.repo's loops are bounded
+A failed check and a review's `changes` SHALL each return `dev.repo` to `implement` at most twice, and `implement`'s `test_wrong` SHALL return it to `write_tests` once, each then opening a failure gate (`edge_bound`).
+
+#### Scenario: Return once (step3: TestSecondTestWrongOpensAFailureGate)
+- **WHEN** `implement` ends `test_wrong` a second time
+- **THEN** the failure gate opens on that run and `write_tests` does not run again

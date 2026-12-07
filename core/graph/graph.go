@@ -36,6 +36,15 @@ type Graph struct {
 	edges               map[edgeKey]contract.EdgeTo
 	bounds              map[edgeKey]boundEdge
 	results             map[contract.Key]Result
+	testReturn          *TestReturn
+}
+
+// TestReturn is the declaration's one test_return edge: Implementer ends On (test_wrong) and the task goes to
+// Author, whose tests Implementer may not change; Author answers on test_right back to Implementer.
+type TestReturn struct {
+	Implementer contract.Key
+	Author      contract.Key
+	On          contract.StageOutcome
 }
 
 // boundEdge is a bounded edge's own max_traversals and exhausted target, apart from its regular
@@ -107,6 +116,10 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 	if err := checkAcyclicWithoutBoundedEdges(decl.Edges, stages); err != nil {
 		return nil, err
 	}
+	testReturn, err := checkTestReturn(decl.Edges, stages)
+	if err != nil {
+		return nil, err
+	}
 	if err := checkCompleteness(decl.Stages, edges, stageResults); err != nil {
 		return nil, err
 	}
@@ -130,6 +143,7 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 		edges:               edges,
 		bounds:              bounds,
 		results:             stageResults,
+		testReturn:          testReturn,
 	}, nil
 }
 
@@ -171,6 +185,16 @@ func Order(decl contract.WorkType) []contract.Key {
 func (g *Graph) Result(stage contract.Key) (Result, bool) {
 	r, ok := g.results[stage]
 	return r, ok
+}
+
+// TestReturn is the declaration's test_return edge, nil for a declaration without one: only then do the
+// outcomes it names mean more than an ordinary edge.
+func (g *Graph) TestReturn() *TestReturn {
+	if g.testReturn == nil {
+		return nil
+	}
+	c := *g.testReturn
+	return &c
 }
 
 // Entry returns the graph's entry stage id.
@@ -646,6 +670,58 @@ func checkProtectOutputsOf(stages map[contract.Key]contract.WorkTypeStage) error
 	}
 	return nil
 }
+
+// checkTestReturn applies work-type.v2's test_return loader rule: at most one such edge; it leaves an agent stage
+// on test_wrong to a stage that stage's protect_outputs_of names, is bounded, and its target writes the protected
+// paths and answers on test_right back to the source.
+func checkTestReturn(list []contract.Edge, stages map[contract.Key]contract.WorkTypeStage) (*TestReturn, error) {
+	var found *TestReturn
+	for _, e := range list {
+		if !e.TestReturn {
+			continue
+		}
+		id := string(e.From) + "/" + string(e.On)
+		switch {
+		case found != nil:
+			return nil, errors.New("graph: more than one edge declares test_return")
+		case e.On != TestWrong:
+			return nil, errors.New("graph: test_return edge " + id + " must leave on " + string(TestWrong))
+		case e.To.Stage == nil || e.MaxTraversals == nil:
+			return nil, errors.New("graph: test_return edge " + id + " must target a stage and declare max_traversals")
+		}
+		src, to := stages[e.From], stages[*e.To.Stage]
+		if src.Agent == nil || !slices.Contains(src.Agent.ProtectOutputsOf, *e.To.Stage) {
+			return nil, errors.New("graph: test_return edge " + id + " must target a stage the source's protect_outputs_of names")
+		}
+		if to.Agent == nil || !to.Agent.WritesProtectedPaths {
+			return nil, errors.New("graph: test_return edge " + id + " must target a stage that declares writes_protected_paths")
+		}
+		// Both answers send the task straight back, unbounded: a bound spent by the author's first run would
+		// open a gate on a valid correction while core already records the dispute as answered.
+		for _, answer := range []contract.StageOutcome{contract.StageOutcomeDone, TestRight} {
+			if !slices.ContainsFunc(list, func(b contract.Edge) bool {
+				return b.From == to.ID && b.On == answer && b.To.Stage != nil && *b.To.Stage == e.From &&
+					b.MaxTraversals == nil && b.Exhausted == nil
+			}) {
+				return nil, errors.New("graph: test_return edge " + id + " needs an unbounded " + string(answer) + " edge from its target back to its source")
+			}
+		}
+		// Each side reads the other's result and checkout through input_from; without them the author answers
+		// code it never sees, or the rerun starts from a tree that drops the author's fix or its own earlier code.
+		if !slices.Contains(to.InputFrom, e.From) || !slices.Contains(to.InputFrom, to.ID) ||
+			!slices.Contains(src.InputFrom, to.ID) || !slices.Contains(src.InputFrom, src.ID) {
+			return nil, errors.New("graph: test_return edge " + id + " needs the target's input_from to name the source and itself, and the source's to name the target and itself")
+		}
+		found = &TestReturn{Implementer: e.From, Author: *e.To.Stage, On: e.On}
+	}
+	return found, nil
+}
+
+// The two outcomes only a declaration with a test_return edge gives their meaning.
+const (
+	TestWrong contract.StageOutcome = "test_wrong"
+	TestRight contract.StageOutcome = "test_right"
+)
 
 // checkWritesProtectedPaths applies work-type.v2's loader rule: writes_protected_paths sits only
 // on an rw-main execute stage whose output some other stage's protect_outputs_of names, since what

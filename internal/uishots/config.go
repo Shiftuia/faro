@@ -181,9 +181,9 @@ func writeTree(ctx context.Context, dir, shipped string) error {
 	return commitSkills(ctx, filepath.Join(dir, "skills"))
 }
 
-// copyDeclarations copies the shipped dev.repo declaration and the two result schemas it names.
+// copyDeclarations copies the shipped dev.repo declaration and the result schemas it names.
 func copyDeclarations(shipped, dest string) error {
-	for _, name := range []string{"dev.repo.json", "schemas/result.dev.v1.json", "schemas/result.review.v1.json"} {
+	for _, name := range []string{"dev.repo.json", "schemas/result.tests.v1.json", "schemas/result.implement.v1.json", "schemas/result.review.v1.json"} {
 		raw, err := os.ReadFile(filepath.Join(shipped, name))
 		if err != nil {
 			return err

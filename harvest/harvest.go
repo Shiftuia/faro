@@ -40,7 +40,9 @@ type Limits struct {
 // read as data only, at Base. Scratch does not exist yet; Harvest creates it 0700 for the scratch
 // index. Message is the commit message, used close to verbatim but for a Faro-Sensitive trailer
 // per Sensitive path the commit changes. RequireChange refuses an unchanged tree instead of
-// returning a nil Output. GitTimeout bounds each git call; zero leaves only ctx.
+// returning a nil Output. RecordUnchanged records an unchanged tree as an empty commit on Base instead
+// (it wins over RequireChange); RequireUnchanged refuses a changed tree as invalid_output before
+// anything is written. GitTimeout bounds each git call; zero leaves only ctx.
 type Request struct {
 	Clone, Workspace, Scratch string
 	Base                      contract.GitSHA
@@ -56,8 +58,11 @@ type Request struct {
 	When           time.Time
 	Message        string
 	RequireChange  bool
-	Scanner        SecretScanner
-	GitTimeout     time.Duration
+	// RecordUnchanged and RequireUnchanged serve the test return only (job.v1 dev.test_return).
+	RecordUnchanged  bool
+	RequireUnchanged bool
+	Scanner          SecretScanner
+	GitTimeout       time.Duration
 }
 
 // Output is what a harvest recorded: nil with a nil error means an unchanged tree that
@@ -129,10 +134,15 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if err != nil {
 		return nil, fmt.Errorf("harvest: base tree: %w", err)
 	}
-	if tree == contract.GitSHA(strings.TrimSpace(string(baseTreeRaw))) {
-		if req.RequireChange {
-			return nil, refuseHarvest("no_change", "")
-		}
+	unchanged := tree == contract.GitSHA(strings.TrimSpace(string(baseTreeRaw)))
+	switch {
+	case !unchanged && req.RequireUnchanged:
+		return nil, refuse(contract.FailureClassInvalidOutput, "changed", "")
+	case unchanged && req.RecordUnchanged:
+		// The empty commit falls through to the ordinary write: its diff is empty, its message is scanned.
+	case unchanged && req.RequireChange:
+		return nil, refuseHarvest("no_change", "")
+	case unchanged:
 		return nil, nil
 	}
 	diff, err := diffTree(ctx, g, req.Base, tree)
