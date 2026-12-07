@@ -58,7 +58,11 @@ type Request struct {
 	Clone, Workspace, Scratch string
 	Base                      contract.GitSHA
 	Run                       contract.UUID
-	Protected                 []contract.RelPath
+	// ProtectedBase, when set, is main's commit after an integrate conflict return: a protected path main changed
+	// since the task forked, which the tree keeps as main has it (a rebase carries it), is not the agent's to be
+	// refused for. Every other path is checked against Base as usual.
+	ProtectedBase contract.GitSHA
+	Protected     []contract.RelPath
 	// ProtectedExact is every protected output's diff path (run-isolation: "Protected outputs
 	// match exactly"), refused on a whole-path match alone, never Protected's component rule, so a
 	// same-named path elsewhere stays ordinary work.
@@ -163,10 +167,17 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if path, ok := firstGitlink(diff); ok {
 		return nil, refuseHarvest("gitlink", path)
 	}
-	if path, ok := firstMatch(diff, req.Protected); ok {
+	protectedDiff := diff
+	if req.ProtectedBase != "" && req.ProtectedBase != req.Base {
+		protectedDiff, err = withoutMainsOwnChanges(ctx, g, req, tree, diff)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if path, ok := firstMatch(protectedDiff, req.Protected); ok {
 		return nil, refuse(contract.FailureClassPermissionViolation, "protected", path)
 	}
-	if path, ok := firstExactMatch(diff, req.ProtectedExact); ok {
+	if path, ok := firstExactMatch(protectedDiff, req.ProtectedExact); ok {
 		return nil, refuse(contract.FailureClassPermissionViolation, "protected", path)
 	}
 	message := req.Message + sensitiveTrailers(diff, req.Sensitive)
@@ -336,6 +347,38 @@ func diffTree(ctx context.Context, g gitRunner, base, tree contract.GitSHA) ([]d
 		}
 		path := parts[i+1]
 		out = append(out, diffEntry{path: path, newMode: fields[1], components: strings.Split(path, "/")})
+	}
+	return out, nil
+}
+
+// withoutMainsOwnChanges drops from diff (the tree against req.Base) the paths main changed since the task forked
+// and the tree still holds as main has them. A path the tree differs from main at, or one main never touched
+// (write_tests' tests the agent deletes, a file it adds or edits), stays refusable.
+func withoutMainsOwnChanges(ctx context.Context, g gitRunner, req Request, tree contract.GitSHA, diff []diffEntry) ([]diffEntry, error) {
+	raw, err := g.run(ctx, "merge-base", string(req.Base), string(req.ProtectedBase))
+	if err != nil {
+		return nil, &StepError{Step: "merge-base", Err: err}
+	}
+	mainChanged, err := diffTree(ctx, g, contract.GitSHA(strings.TrimSpace(string(raw))), req.ProtectedBase)
+	if err != nil {
+		return nil, err
+	}
+	treeVsMain, err := diffTree(ctx, g, req.ProtectedBase, tree)
+	if err != nil {
+		return nil, err
+	}
+	exempt := make(map[string]bool, len(mainChanged))
+	for _, e := range mainChanged {
+		exempt[e.path] = true
+	}
+	for _, e := range treeVsMain {
+		delete(exempt, e.path)
+	}
+	var out []diffEntry
+	for _, e := range diff {
+		if !exempt[e.path] {
+			out = append(out, e)
+		}
 	}
 	return out, nil
 }

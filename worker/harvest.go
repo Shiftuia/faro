@@ -112,7 +112,7 @@ func (w *Worker) harvestRequest(
 	return harvest.Request{
 		Clone: string(repo.ClonePath), Workspace: string(job.Paths.Workspace),
 		Scratch: filepath.Join(string(job.Paths.RunDir), "harvest"),
-		Base:    *job.Dev.Base, Run: job.StageRunID,
+		Base:    *job.Dev.Base, Run: job.StageRunID, ProtectedBase: conflictMain(job),
 		Protected: job.Dev.Protected, ProtectedExact: job.Dev.ProtectedExact, Sensitive: w.deps.SensitivePaths,
 		Limits: harvest.Limits{MaxChangedFiles: h.MaxChangedFiles, MaxChangedBytes: h.MaxChangedBytes, MaxFileBytes: h.MaxFileBytes},
 		Author: h.Author, When: w.deps.Now(), Message: message,
@@ -137,4 +137,15 @@ func harvestMessage(job contract.Job, result *contract.EventPayloadStageRunEnded
 	route := job.Spec.Agent.Route
 	return fmt.Sprintf("%s\n\n%s\n\nFaro-Task: %s\nFaro-Run: %s\nFaro-Code: %s/%s\n",
 		title, summary, job.TaskID, job.StageRunID, route.CLI, route.Model), nil
+}
+
+// conflictMain is the main commit an integrate conflict names when it is the run's input, else empty: the run
+// rebased onto it, so its protected-path check compares against it and leaves main's own changes out.
+func conflictMain(job contract.Job) contract.GitSHA {
+	in := job.Spec.Agent.Inputs.StageResult
+	if in == nil || in.Schema != contract.OutputContractFaroResultIntegrateV1 || in.RoutingKey != contract.StageOutcomeConflict {
+		return ""
+	}
+	main, _ := in.Body["main"].(string)
+	return contract.GitSHA(main)
 }

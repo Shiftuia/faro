@@ -22,6 +22,7 @@ Landed 2026-12-07: harvest no longer fails in a repo that ignores `.faro-owner`,
 Landed 2026-12-07: `dev.repo` v4, `write_tests` may end `no_tests` with reasons on an unchanged tree (task 2439); `implement` runs as after `done` and the review reads the reasons; not yet run on the host (see Not verified). Kill metric: of the next ten `dev.repo` tasks, none is refused as `harvest_refused` for an unchanged tests tree; checkpoint 2026-12-21.
 
 Landed 2026-12-07: `make check` fails when a shipped result schema's registered digest differs from `acceptance/declaration/testdata/released-schemas.json` or an id is unrecorded (task 3051; #2922 edited `result.integrate.v1` and v0.42.0 rolled back). Follow-up: tell the test author in `dev.repo`'s `write_tests` guidance (needs `dev.repo` v5) and the role notes in the agent-skills repo.
+Landed 2026-12-07: after an integrate `conflict` return, implement's harvest leaves out a protected path main changed since the task's base when the tree keeps main's version (task 3081; live #1596 and #2806 were refused `permission_violation`); the agent's own protected edit, add or delete is still refused; not yet run on the host (see Not verified).
 
 **Keep** (architecture review 2026-12-02): single-writer pure core, the 3-method broker port behind a Journal, the
 opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL
@@ -37,6 +38,7 @@ In the backlog: `faro task list --state backlog --label defect` (every former K-
 
 | Behaviour | What proves it | Owner |
 |---|---|---|
+| Conflict-return harvest (task 3081) | a real `dev.repo` task whose integrate conflicts on a path main changed under a protected entry returns to implement, rebases and is recorded, not refused | dev.repo |
 | Restart and `kill -9` recovery with real units | G-1a–G-1d, G-1g–G-1i, G-2, G-2b–G-2e, G-2g, L-2 on the host | kill matrix |
 | Container isolation, read-only mounts, restricted model egress, lease loss, stop and OOM on the host | `go test -tags realproc ./acceptance/step10` on the host; L-1, L-3b, L-5–L-7, R-3; a real stop and an OOM settle without swap or orphans | kill matrix |
 | Claude runner beyond the happy path: transcript offsets, cumulative cost across a resume, `transient` shapes, a rejected seven-day window, watchdog signals in a real unit | recorded captures replayed; a resumed real task | Runner port |
