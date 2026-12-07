@@ -130,12 +130,14 @@ type landingTask struct {
 
 // landingFlow runs its tasks, all submitted on repo before the first dispatch, through the writer, the dispatcher
 // and the container worker with the local-branch Deliverer. A check run exits 0; integrate run n (in the order their
-// units start) runs its check exiting integrateExits[n], 0 past them, after beforeIntegrate.
+// units start) runs its check exiting integrateExits[n], 0 past them, after beforeIntegrate. beforeRun and afterRun,
+// when set, see every run's job just before and just after the worker executes it.
 type landingFlow struct {
-	repo            contract.ConfigReposElem
-	tasks           []landingTask
-	integrateExits  []string
-	beforeIntegrate func(t *testing.T, fake fakePodman, n int, job contract.Job)
+	repo                contract.ConfigReposElem
+	tasks               []landingTask
+	integrateExits      []string
+	beforeIntegrate     func(t *testing.T, fake fakePodman, n int, job contract.Job)
+	beforeRun, afterRun func(t *testing.T, job contract.Job)
 }
 
 type landingOutcome struct {
@@ -244,7 +246,13 @@ func runLandingFlow(t *testing.T, f runFixture, flow landingFlow) landingOutcome
 			}
 			integrations++
 		}
+		if flow.beforeRun != nil {
+			flow.beforeRun(t, job)
+		}
 		must(t, w.Exec(ctx, string(job.Paths.RunDir)))
+		if flow.afterRun != nil {
+			flow.afterRun(t, job)
+		}
 	}
 	handled := map[contract.UUID]bool{}
 	for range 40 {

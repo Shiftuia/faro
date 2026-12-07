@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Shiftuia/faro/contract"
@@ -23,6 +24,8 @@ const (
 	// integrateMaxAttempts bounds the fetches of main one run makes: main moving between a fetch and the push starts
 	// the landing over, and a third move leaves it to the retry ladder.
 	integrateMaxAttempts = 3
+	// integrateScan bounds the commits of main looked at for an earlier landing of the task.
+	integrateScan = 256
 	// openspecChanges is where an OpenSpec change lives in a repo; its archive folder is never landed.
 	openspecChanges = "openspec/changes"
 	openspecArchive = openspecChanges + "/archive"
@@ -150,6 +153,12 @@ func (run *integration) attempt(ctx context.Context, n int) (result contract.Int
 		return result, false, err
 	}
 	result.Main = head
+	if landed, err := run.landedBefore(ctx, head); err != nil {
+		return result, false, err
+	} else if landed != "" {
+		result, err := run.finishLanded(ctx, result, landed)
+		return result, false, err
+	}
 	// --write-tree builds the merged tree in the clone's object store; exit 1 is a conflict and lists its paths.
 	raw, mergeErr := gitx.Run(ctx, gitx.Options{Timeout: w.deps.GitTimeout}, run.clone, "merge-tree", "--write-tree",
 		"--name-only", "-z", "--no-messages", "--merge-base="+string(*co.DiffBase), string(head), string(co.Commit))
@@ -158,7 +167,10 @@ func (run *integration) attempt(ctx context.Context, n int) (result contract.Int
 	switch {
 	case errors.As(mergeErr, &exit) && exit.ExitCode() == 1:
 		result.Status, result.Paths = contract.IntegrateStatusConflict, conflictedPaths(fields[1:])
-		return result, false, nil
+		// The returned implement run reads main's head from Faro's clone; this run's live ref is deleted when it ends,
+		// so its out ref (kept until the task closes) holds the commit.
+		_, err := runGit(ctx, w.deps.GitTimeout, run.clone, "update-ref", outRefOf(run.job.StageRunID), string(head))
+		return result, false, err
 	case mergeErr != nil:
 		return result, false, mergeErr
 	}
@@ -176,6 +188,50 @@ func (run *integration) attempt(ctx context.Context, n int) (result contract.Int
 		return result, false, nil
 	}
 	return run.push(ctx, result, head)
+}
+
+// landedBefore is the commit of main's first-parent history since the task's diff base whose message is the one this
+// task's landing writes: an earlier run of this integrate stage pushed it and died before it ended. Empty when main
+// holds no such landing. shortcut: the newest integrateScan commits only, a longer history is landed again.
+func (run *integration) landedBefore(ctx context.Context, head contract.GitSHA) (contract.GitSHA, error) {
+	raw, err := runGit(ctx, run.w.deps.GitTimeout, run.clone, "log", "--first-parent", "-z", "--format=%H%n%B",
+		"--max-count="+strconv.Itoa(integrateScan), string(*run.repo.Checkout.DiffBase)+".."+string(head))
+	if err != nil {
+		return "", err
+	}
+	want := strings.TrimRight(run.job.Spec.Integrate.Message, "\n")
+	for record := range strings.SplitSeq(string(raw), "\x00") {
+		sha, message, _ := strings.Cut(strings.TrimLeft(record, "\n"), "\n")
+		if sha != "" && strings.TrimRight(message, "\n") == want {
+			return contract.GitSHA(sha), nil
+		}
+	}
+	return "", nil
+}
+
+// finishLanded ends the run on the landing main already holds: the check runs on that commit, as it would on a new
+// one, and the task's branch goes as after a push. A commit that fails its check is no landing this run may report.
+func (run *integration) finishLanded(
+	ctx context.Context, result contract.IntegrateResult, landed contract.GitSHA,
+) (contract.IntegrateResult, error) {
+	parent, err := run.rev(ctx, string(landed)+"^")
+	if err != nil {
+		return result, err
+	}
+	if err := run.w.deps.Checkout(ctx, run.job, prepare.Pins{run.repo.RepoID: landed}); err != nil {
+		return result, fmt.Errorf("worker: integrate checkout: %w", err)
+	}
+	v, err := run.command(ctx, run.job.Dev.CheckArgv)
+	if err != nil {
+		return result, err
+	}
+	if !v.passed() {
+		return result, transient("landed commit check", errors.New("main's landing of the task fails the repo check"))
+	}
+	run.deleteBranch(ctx)
+	result.Status, result.Main, result.Commit, result.Check = contract.IntegrateStatusLanded, parent, &landed, v.merged()
+	result.Archived = append(result.Archived, run.archives...)
+	return result, nil
 }
 
 // squash is the merged tree as one commit on head with the task's message, kept by the run's out ref in Faro's clone
@@ -213,6 +269,10 @@ func (run *integration) prepareTree(
 	}
 	if len(archived) > 0 {
 		if merged, err = run.recordArchive(ctx, merged, head); err != nil {
+			return "", nil, nil, err
+		}
+		// The recorded tree has no archive folder and the repo check forbids one, so the check sees the landing's files.
+		if err := os.RemoveAll(filepath.Join(string(job.Paths.Workspace), openspecArchive)); err != nil {
 			return "", nil, nil, err
 		}
 	}

@@ -280,6 +280,14 @@ An agent stage MAY declare permission `web`, within its role's ceiling like any 
 - **WHEN** an integrate stage lacks the task's repo lease, takes a stage but a check, sets another sub-object, or a read-only stage takes its result
 - **THEN** the load fails naming the stage
 
+#### Scenario: Retry after a push (step10: TestARetryAfterALandedPushFinishesOnTheLandedCommit)
+- **WHEN** an integrate run that archived the task's OpenSpec change dies after its push, before its result and before deleting the task's branch
+- **THEN** its run ends `lost`; the retry ends `landed` on the pushed commit with no new commit and no second archive, and the branch is deleted
+
+#### Scenario: Conflict commit kept (step10: TestAConflictKeepsMainsCommitReadableWhileTheReturnedImplementRuns)
+- **WHEN** main's head conflicts with the change and exists only in the owner's clone
+- **THEN** from the start to the end of the returned implement run a ref of Faro's clone holds that commit and the run's workspace reads it
+
 ### Requirement: Task-end notification by declaration
 A declaration MAY set `notify_on_end` (default false) and a task spec MAY override it with a boolean; intake SHALL record the effective value on the task, which alone decides whether its end notifies. Every shipped work type SHALL declare `true`.
 
