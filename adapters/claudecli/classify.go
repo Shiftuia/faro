@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strconv"
@@ -35,6 +37,10 @@ func (r *Reading) Outcome(
 	event, ok := r.terminalEvent()
 	if ok {
 		if r.succeeded(event) {
+			if exit != 0 {
+				// The CLI's exit status follows its own bookkeeping, not the turn; keep it visible.
+				slog.Warn("claude_exit_after_success", "exit_code", exit)
+			}
 			return candidate(output, event["structured_output"]), nil
 		}
 		if failed := apiFailure(event); failed != nil {
@@ -67,7 +73,33 @@ func (r *Reading) Outcome(
 	if ok {
 		failed.ErrorCode, failed.HTTPStatus = errorCode(event), httpStatus(event)
 	}
-	return nil, sign(failed, exit, string(failed.Class), status(failed), code(failed))
+	signed := sign(failed, exit, string(failed.Class), status(failed), code(failed))
+	// The reason is no part of the signature: it names the exit status, which the signature leaves out.
+	signed.ValidatorErrors = r.reason(event, ok, exit)
+	return nil, signed
+}
+
+// reason says which check of the stream failed, with the exit status, for a reader of the stage run.
+func (r *Reading) reason(event map[string]json.RawMessage, decided bool, exit int) []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem {
+	var check, detail string
+	switch {
+	case r.foreign:
+		check, detail = "foreign_result", "result of another session"
+	case r.malformed:
+		check, detail = "malformed_result", "result line refused by the strict decoder"
+	case !decided:
+		check, detail = "no_result", "no result event"
+	case string(event["is_error"]) != "false":
+		check, detail = "result_error", "last result is an error"
+		if got := httpStatus(event); got != nil {
+			detail += fmt.Sprintf(" %d", *got)
+		}
+	default:
+		check, detail = "result_not_success", "last result is no clean success"
+	}
+	return []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{
+		{Path: check, Keyword: fmt.Sprintf("%s, exit %d", detail, exit)},
+	}
 }
 
 // succeeded reports the one shape of success: an explicit false is_error, no API

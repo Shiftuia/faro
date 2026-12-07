@@ -24,6 +24,7 @@ Landed 2026-12-07: `dev.repo` v4, `write_tests` may end `no_tests` with reasons 
 
 Landed 2026-12-07: `make check` fails when a shipped result schema's registered digest differs from `acceptance/declaration/testdata/released-schemas.json` or an id is unrecorded (task 3051; #2922 edited `result.integrate.v1` and v0.42.0 rolled back). Follow-up: tell the test author in `dev.repo`'s `write_tests` guidance (needs `dev.repo` v5) and the role notes in the agent-skills repo.
 Landed 2026-12-07: after an integrate `conflict` return, implement's harvest leaves out a protected path main changed since the task's base when the tree keeps main's version (task 3081; live #1596 and #2806 were refused `permission_violation`); the agent's own protected edit, add or delete is still refused; not yet run on the host (see Not verified).
+Landed 2026-12-07: the Claude runner decides from the last result of its session whatever the CLI's exit status (a nonzero one after a success is a warning), and every `protocol_error` it ends names the failed check and the exit status in `validator_errors` (task 3237; live #2433 and #3157, signature `e6de9615...`); the live stream was not readable, so that a second background-turn result caused the exit 1 is unverified, and the change is not yet run on the host (see Not verified).
 
 **Keep** (architecture review 2026-12-02): single-writer pure core, the 3-method broker port behind a Journal, the
 opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL

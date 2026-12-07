@@ -229,13 +229,15 @@ func (r *Reading) ModelKey() *contract.Key {
 	return &key
 }
 
-// terminalEvent is the event that decides how the turn ended: the only one of a
-// stream in which every session named was this one.
+// terminalEvent is the event that decides how the process ended: the last result
+// of a stream in which every session named was this one. A turn that handed work to
+// the background and resumed ends in more than one; the CLI's exit status follows
+// the last.
 func (r *Reading) terminalEvent() (map[string]json.RawMessage, bool) {
-	if len(r.results) != 1 || r.foreign {
+	if len(r.results) == 0 || r.foreign {
 		return nil, false
 	}
-	return r.results[0], true
+	return r.results[len(r.results)-1], true
 }
 
 // tokens is the token usage of a turn or of one message.
@@ -319,14 +321,16 @@ func (t tokens) usage(partial bool) contract.Usage {
 // Accounting is the usage of the process, and the cumulative cost its terminal
 // event reports for the session, empty without one. The terminal event states the
 // turn's usage; without it the messages seen so far are summed and the sum is
-// marked partial. This session's one terminal event is evidence of what was spent
+// marked partial. This session's last terminal event is evidence of what was spent
 // even in a stream that decides nothing.
 func (r *Reading) Accounting() (contract.Usage, string) {
 	var total string
-	if len(r.results) == 1 {
-		event := r.results[0]
+	if len(r.results) > 0 {
+		// The cost is the session's running total, so the last result states it all.
+		event := r.results[len(r.results)-1]
 		total = string(event["total_cost_usd"])
-		if used, ok := readTokens(event["usage"]); ok {
+		// A result's usage covers one turn, so with several only the messages sum to the process.
+		if used, ok := readTokens(event["usage"]); ok && len(r.results) == 1 {
 			return used.usage(false), total
 		}
 	}
