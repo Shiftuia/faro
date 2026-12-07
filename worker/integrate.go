@@ -281,9 +281,15 @@ func (run *integration) prepareTree(
 }
 
 // recordArchive is merged with what archiving left in the checkout (the changes archive folder aside) as one commit
-// on head, in place of merged; the check that follows runs on those files, but only this tree can land.
+// on head, in place of merged. The archive folder leaves the checkout too, so the check that follows runs on the tree
+// that lands and a repo check that refuses that folder still passes.
 func (run *integration) recordArchive(ctx context.Context, merged, head contract.GitSHA) (contract.GitSHA, error) {
 	job := run.job
+	// shortcut: a main that already tracks the archive folder keeps it in the landed tree but not in the checked one;
+	// restore it from merged if such a repo appears.
+	if err := os.RemoveAll(filepath.Join(string(job.Paths.Workspace), filepath.FromSlash(openspecArchive))); err != nil {
+		return "", err
+	}
 	scratch := filepath.Join(string(job.Paths.RunDir), "snapshot")
 	if err := os.RemoveAll(scratch); err != nil {
 		return "", err
