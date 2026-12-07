@@ -150,6 +150,11 @@ func (w *writer) applyEnd(ctx context.Context, r runReport, ended contract.Event
 	switch r.record.State {
 	case contract.StageRunStateStarting, contract.StageRunStateRunning:
 		unproven = r.restarted && !r.run.Quiesced
+		// A request answered after this end commits has no run left to record it: the
+		// worker read the run before the capacity pass sent it.
+		if r.record.StartedAt == nil && r.run.Unanswered() {
+			return outcome{}, errCharged
+		}
 	case contract.StageRunStateStopping:
 		if !r.run.Quiesced {
 			return outcome{}, errNotQuiet

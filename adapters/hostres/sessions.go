@@ -230,9 +230,15 @@ func (m *Manager) keepSession(ctx context.Context) {
 		if giveUp() {
 			return
 		}
-		ttl, err := m.renew(ctx)
+		ttl, held, err := m.renew(ctx)
 		if giveUp() {
 			return
+		}
+		if err == nil && !m.reclaimed.Load() {
+			select {
+			case m.listed <- held:
+			default:
+			}
 		}
 		switch {
 		case err == nil:
@@ -257,14 +263,15 @@ func (m *Manager) keepSession(ctx context.Context) {
 }
 
 // renew heartbeats the current session, or opens one when there is none to use,
-// and returns the session's TTL in seconds.
-func (m *Manager) renew(ctx context.Context) (int, error) {
+// and returns the session's TTL in seconds and the leases a heartbeat listed.
+func (m *Manager) renew(ctx context.Context) (int, []wire.LeaseBrief, error) {
 	current, ok := m.currentSession()
 	if !ok {
-		return m.open(ctx)
+		ttl, err := m.open(ctx)
+		return ttl, nil, err
 	}
 	if _, err := m.cursor(ctx); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	reply, _, err := send[wire.HeartbeatResponse](ctx, m, request{
 		method: http.MethodPost, path: "/v1/sessions/" + string(current.ID) + "/heartbeat", secret: current.Secret,
@@ -272,16 +279,16 @@ func (m *Manager) renew(ctx context.Context) (int, error) {
 	})
 	if answered(err, wire.ErrorCodeSessionEnded) {
 		m.endSession(current.ID)
-		return 0, errSessionEnded
+		return 0, nil, errSessionEnded
 	}
 	if answered(err, wire.ErrorCodeUnknownSession) {
 		// hostres has lost a session faro holds: a broker history regression.
-		return 0, m.halt(ctx)
+		return 0, nil, m.halt(ctx)
 	}
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return reply.TTLS, nil
+	return reply.TTLS, reply.Leases, nil
 }
 
 // open opens a new session and moves the previous one to retiring.

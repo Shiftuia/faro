@@ -78,6 +78,9 @@ func (m *Manager) Release(ctx context.Context, runID contract.UUID, ref contract
 	if run.LeaseID == "" && run.RequestID == "" {
 		return nothingHeld(ref), nil
 	}
+	if run.LeaseID == "" && ended(run.State) {
+		return m.abandonRequest(ctx, run)
+	}
 	outcome, err := m.once(ctx, run, m.stopStep)
 	if err != nil {
 		return broker.Observation{}, err

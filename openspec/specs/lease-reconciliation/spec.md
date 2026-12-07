@@ -81,3 +81,15 @@ The adapter SHALL take as a history regression `410 cursor_unknown`, a lower `re
 - **WHEN** each trigger answers; the broker restarts with an open stream; after a Faro restart a restored broker answers a lower `rev`
 - **THEN** one `broker_contract` alert, nothing settled; the cursor rebinds with no alert; one alert, the run still holds its lease
 - **AND** X-25 residual: a restore keeping the cursor but not Faro's session answers 401, no trigger, so runs stall loudly
+
+### Requirement: Startup releases the leases no live run owns
+Once per Run, beside the keeper and never delaying a heartbeat, the adapter SHALL release each queued or granted lease the resuming heartbeat lists that no live run owns; a run owns the lease it recorded and the one its submit intent may have obtained, an ended run owns none, and a failed pass SHALL retry on the next heartbeat.
+
+#### Scenario: Orphans and ended runs (step8: TestStartupReleasesALeaseNoLiveRunOwns; hostres: TestStartupReleasesTheGrantOfAnEndedRunAndKeepsALiveRunsIntent)
+- **WHEN** Faro restarts while hostres holds a granted lease no run recorded, the grant of a failed run's request, and a live run's lease, running or its request unanswered
+- **THEN** the first two are released once each and the live run's stays granted
+
+#### Scenario: Slow lookups (hostres: TestHeartbeatsContinueWhileReclaimWaitsOnHostres)
+- **WHEN** a lease read during that pass takes longer than the session's TTL
+- **THEN** the session keeps its heartbeats every third of the TTL and the pass completes afterwards
+- **AND** residual: the grants of a run that ended recorded as held are released by this pass and again by its capacity pass, whose second release is refused as ended and counts as done

@@ -45,6 +45,21 @@ func (r capacityRun) returnable() bool {
 	}
 }
 
+// neverCarried reports a run that is over and never recorded a reservation: core
+// takes no first observation of it, so whatever its request obtained is only given
+// back, and the request settled once the broker holds nothing.
+func (r capacityRun) neverCarried() bool {
+	switch r.State {
+	case contract.StageRunStateSucceeded, contract.StageRunStateFailed, contract.StageRunStateStopped:
+		return !r.started && r.Capacity == nil
+	case contract.StageRunStateWaiting, contract.StageRunStateStarting, contract.StageRunStateRunning,
+		contract.StageRunStateStopping:
+		return false
+	default:
+		return false
+	}
+}
+
 // errUnitMayRun leaves a request unanswered whose run can neither carry the
 // reservation nor give it back yet.
 var errUnitMayRun = errors.New("engine: the run cannot carry the reservation, and its unit may still run")
@@ -422,6 +437,12 @@ func (e *Engine) recordCapacity(
 			e.observe()
 			carried = len(run.Ref) != 0
 			return nil
+		}
+		if run.neverCarried() && observed.Status == contract.BrokerStatusEnded && observed.Settled {
+			e.observe()
+			carried = true
+			n, err := w.q.SettleRefusedRequest(ctx, string(runID))
+			return oneRow(n, err, "abandoned request of run "+string(runID))
 		}
 		unresolved := !run.started &&
 			(run.State == contract.StageRunStateStarting || run.State == contract.StageRunStateStopping)

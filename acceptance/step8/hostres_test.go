@@ -156,7 +156,7 @@ func (s *wireServer) RoundTrip(r *http.Request) (*http.Response, error) {
 			}
 			s.sessions[sid] = time.Now().Add(15 * time.Second)
 			return s.reply(r, http.StatusOK, "heartbeat-response", object{
-				"session_id": sid, "ttl_s": 15, "state": "active", "leases": []any{},
+				"session_id": sid, "ttl_s": 15, "state": "active", "leases": s.sessionLeases(sid),
 				"expires_at": s.sessions[sid].UTC().Format(time.RFC3339Nano),
 			})
 		case "lease":
@@ -346,6 +346,20 @@ func (s *wireServer) view(l *reservation) object {
 		}
 	}
 	return v
+}
+
+// sessionLeases is a heartbeat's list of the session's non-terminal leases
+// (heartbeat-response.schema.json), oldest first.
+func (s *wireServer) sessionLeases(sid string) []any {
+	leases := []any{}
+	for _, l := range s.byLease {
+		if l.session != sid || (l.state != "queued" && l.state != "granted" && l.state != "draining") {
+			continue
+		}
+		leases = append(leases, object{"lease_id": l.lease, "seq": s.sequence(l), "state": l.state, "rev": l.version})
+	}
+	slices.SortFunc(leases, func(a, b any) int { return a.(object)["seq"].(int) - b.(object)["seq"].(int) })
+	return leases
 }
 
 func (s *wireServer) change(l *reservation, state, reason string) {

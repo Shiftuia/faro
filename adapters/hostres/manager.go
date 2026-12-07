@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Shiftuia/faro/config"
@@ -62,6 +63,9 @@ type Manager struct {
 	ready    chan struct{}
 	// rotate holds at most one pending "the current session ended" signal.
 	rotate chan struct{}
+	// listed hands the reclaimer the leases a heartbeat listed, until reclaimed.
+	listed    chan []wire.LeaseBrief
+	reclaimed atomic.Bool
 	// halted closes once a detected broker history regression stops every
 	// further exchange with hostres for the rest of this Run.
 	halted chan struct{}
@@ -120,6 +124,7 @@ func New(state State, cfg contract.Config, transport http.RoundTripper) *Manager
 		executableErr: executableErr,
 		ready:         make(chan struct{}),
 		rotate:        make(chan struct{}, 1),
+		listed:        make(chan []wire.LeaseBrief, 1),
 		halted:        make(chan struct{}),
 		changed:       make(chan struct{}),
 		dead:          map[contract.UUID]bool{},
@@ -183,6 +188,7 @@ func (m *Manager) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	wg.Go(func() { m.keepSession(ctx) })
+	wg.Go(func() { m.reclaimer(ctx) })
 	select {
 	case <-m.ready:
 	case <-ctx.Done():

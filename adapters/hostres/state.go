@@ -25,6 +25,9 @@ type State interface {
 	HostresRunRetained(ctx context.Context, leaseID contract.UUID) (Run, bool, error)
 	// OpenHostresRuns are the runs whose recorded lease is still watched.
 	OpenHostresRuns(ctx context.Context) ([]Run, error)
+	// OpenHostresIntents are the runs whose reference may still change, whether
+	// or not it names a lease yet: a submit that may have landed is theirs too.
+	OpenHostresIntents(ctx context.Context) ([]Run, error)
 
 	// InitHostresCursor creates the cursor row of a host seen for the first
 	// time, seeded at seq so that its past frames are never imported or
@@ -147,6 +150,10 @@ func (s journalState) OpenHostresRuns(ctx context.Context) ([]Run, error) {
 		return nil, err
 	}
 	return slices.DeleteFunc(runs, func(run Run) bool { return run.LeaseID == "" || !watched(run.Lease) }), nil
+}
+
+func (s journalState) OpenHostresIntents(ctx context.Context) ([]Run, error) {
+	return s.openRuns(ctx)
 }
 
 func (s journalState) SetHostresIntent(ctx context.Context, change IntentChange) (bool, error) {

@@ -31,6 +31,10 @@ type Run struct {
 	Quiesced bool
 }
 
+// Unanswered reports a request that may have reached the broker with no answer
+// recorded: the run may hold a reservation faro has no reference to.
+func (r Run) Unanswered() bool { return r.Pending && r.Capacity == nil }
+
 // Accepts reports whether the run may still request or be handed capacity.
 func (r Run) Accepts() bool {
 	live := r.State == contract.StageRunStateStarting || r.State == contract.StageRunStateRunning

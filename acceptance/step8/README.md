@@ -22,7 +22,7 @@
 | AC-5 | L-1, L-3, L-3b, L-5, L-6, L-7 and R-3 check inactivity, retry, grace, stop-command closure, launcher exits and settled usage (FR-45, FR-93, FR-101, FR-106, FR-107, FR-109). |
 | AC-6 | One worker lifecycle across the hostres manager, the independent fake and none checks port-driven acquisition, started references, prompt and run-file evidence, delivery, interruptible stop and release (FR-21, FR-40, FR-87, FR-95, FR-97, FR-98, FR-104). |
 
-Lifecycle cases use a freshly migrated WAL database, a separate read connection, and virtual time. The fake systemd service models start jobs and units. The process fake supplies CLI output at the executor boundary. The hostres transport validates pinned request and response shapes and models launcher confirmation.
+Lifecycle cases use a freshly migrated WAL database, a separate read connection, and virtual time. The fake systemd service models start jobs and units. The process fake supplies CLI output at the executor boundary. The hostres transport validates pinned request and response shapes and models launcher confirmation. Its heartbeat lists the session's non-terminal leases, which a restart reads to release a lease no live run owns.
 
 For G-2, a hostres release of a queued reservation settles it as cancelled. Faro reports the run as stopped and the task as cancelled.
 
@@ -30,5 +30,5 @@ For G-2, a hostres release of a queued reservation settles it as cancelled. Faro
 
 - A capacity loss can commit while a terminal report is held outside the writer. A cancel can also commit while the stop's report is held. The writer applies the current stop facts and validates the grace result against the stage.
 - Capacity release is observed at the broker boundary. The test reads the committed quiescence event on a separate database connection. The late-entry cases exercise activation on either side of cancel before stop dispatch.
-- The suite checks terminal manifest repair, a run under roots configured through links, a temp dir Prepare cannot make (`spawn_error`, nothing in the run directory), and workspace ownership before job publication.
+- The suite checks terminal manifest repair, a run under roots configured through links, a temp dir Prepare cannot make (`spawn_error`, nothing in the run directory), a failed Prepare releasing its hostres lease (granted, or its request unanswered), and workspace ownership before job publication.
 - The daemon fixture uses an overlay to run the production `runDaemon` composition with fake host ports. It observes startup, scheduling, dispatch and release without claiming commands itself. Real D-Bus and launcher behavior remains covered by the planned real-process gates.

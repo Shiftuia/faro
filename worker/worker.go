@@ -447,7 +447,7 @@ func (v view) over() (bool, error) {
 
 // resolved reports whether the broker has answered the run's request, if one was
 // made: its reference, or the lack of one, can be reported.
-func (v view) resolved() bool { return v.run.Capacity != nil || !v.run.Pending }
+func (v view) resolved() bool { return !v.run.Unanswered() }
 
 // released reports that the run neither holds nor awaits capacity.
 func (v view) released() (bool, error) {

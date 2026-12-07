@@ -89,14 +89,16 @@ func readEvidence(job contract.Job, wantResult bool) (evidence, error) {
 
 // collect reports the end of a run whose unit is over, together with its start
 // when that was never recorded. It reports false while the report has to wait: the
-// start of a prepared run names its reservation, so its request must be resolved.
+// start of a prepared run names its reservation, so its request must be resolved,
+// and so must that of a run that never started, or its end would leave a
+// reservation granted after the run no longer asks for it.
 func (h *handling) collect(ctx context.Context, job contract.Job, now view, unit Unit) (bool, error) {
 	prepared, err := isPrepared(job)
 	if err != nil {
 		return false, err
 	}
 	startDue := prepared && now.record.StartedAt == nil
-	if startDue && !now.resolved() {
+	if now.record.StartedAt == nil && !now.resolved() {
 		return false, nil
 	}
 	if prepared {

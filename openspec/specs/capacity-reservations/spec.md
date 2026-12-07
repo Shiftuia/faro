@@ -107,3 +107,14 @@ A broker history regression the adapter detects SHALL raise one `broker_contract
 #### Scenario: In-flight requests end (step7: TestHistoryRegressionCancelsInFlightRequests)
 - **WHEN** a submit, a release, a lookup and a lease read are in flight at the regression
 - **THEN** each is cancelled; no later request carries a session secret
+
+### Requirement: An unanswered request is resolved before its run ends
+The writer SHALL refuse the end of a run that never started while its request is unanswered, and the capacity pass SHALL give back an ended run's unanswered request by lookup, never by replay, and settle it once the broker holds nothing.
+
+#### Scenario: Failed Prepare (step8: TestPrepareFailureReleasesTheHostresLease; engine: TestEndOfAStartingRunIsRefusedWhileItsRequestIsUnanswered, TestOnlyAnEndedRunThatNeverCarriedAReservationSettlesItsRequest)
+- **WHEN** Prepare fails with `spawn_error` after the grant, or while the request's reply is lost; a request is sent after the worker read the run and before its end commits
+- **THEN** the run ends once the request resolves, its lease is released once, and no submit follows; the early end is refused and the worker looks again
+
+#### Scenario: Ended run with an unanswered request (hostres: TestReleaseOfAnEndedRunsUnansweredRequestLooksItUpAndGivesItBack)
+- **WHEN** an ended run with no recorded lease is released and hostres holds a grant for its request, or never received it
+- **THEN** the grant is released or nothing is, no lease is submitted, and the answer is ended and settled, which settles the run's request
