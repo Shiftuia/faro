@@ -3670,6 +3670,7 @@ const StateCauseClaimed StateCause = "claimed"
 const StateCauseGateOpened StateCause = "gate_opened"
 const StateCauseGateResolved StateCause = "gate_resolved"
 const StateCauseGraphEnd StateCause = "graph_end"
+const StateCauseHalted StateCause = "halted"
 const StateCauseReleased StateCause = "released"
 const StateCauseSubmitted StateCause = "submitted"
 

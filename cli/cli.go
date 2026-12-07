@@ -262,7 +262,7 @@ func parseHalt(args []string) (request, error) {
 	return switchRequest(args[1:], "halt "+args[0], contract.SwitchKindPause, "", level)
 }
 
-// parseOffSwitch is `account|cli off ID --reason TEXT` and `account|cli on ID [--reason TEXT]`.
+// parseOffSwitch is `account off ID --reason TEXT`, `cli off ID [--reason TEXT]` and `account|cli on ID [--reason TEXT]`.
 func parseOffSwitch(args []string, noun string, kind contract.SwitchKind) (request, error) {
 	if len(args) < 2 || (args[0] != "on" && args[0] != "off") || args[1] == "" || strings.HasPrefix(args[1], "-") {
 		return request{}, usageErr("%s takes on or off and an id", noun)
@@ -275,7 +275,8 @@ func parseOffSwitch(args []string, noun string, kind contract.SwitchKind) (reque
 }
 
 // switchRequest posts one switch.set. Turning something on or off the stop needs no explanation, so only
-// the switching-off direction demands --reason; the clearing one records a default.
+// the switching-off direction demands --reason, except a cli, which an owner switches off at once; the
+// rest record a default.
 func switchRequest(args []string, command string, kind contract.SwitchKind, subject string, value int) (request, error) {
 	flags, err := parseFlags(args, "reason")
 	if err != nil {
@@ -285,7 +286,7 @@ func switchRequest(args []string, command string, kind contract.SwitchKind, subj
 	switch {
 	case ok && reason == "":
 		return request{}, usageErr("%s: --reason is empty", command)
-	case !ok && value != 0:
+	case !ok && value != 0 && kind != contract.SwitchKindCLIOff:
 		return request{}, usageErr("%s needs --reason", command)
 	case !ok:
 		reason = command + " from the faro CLI"

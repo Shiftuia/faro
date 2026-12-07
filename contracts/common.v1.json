@@ -460,7 +460,8 @@
         "graph_end",
         "gate_opened",
         "gate_resolved",
-        "cancelled"
+        "cancelled",
+        "halted"
       ]
     },
     "actor": {

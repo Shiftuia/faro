@@ -145,10 +145,8 @@ func requeueHalted(s State, in Input, stage contract.Key, closeRun *CloseRun, id
 	s.Task.Record.CurrentStage = ptr(stage)
 	s.Task.Record.PendingIntent = nil
 	s.Task.Record.UpdatedAt = in.Event.Ts
-	// shortcut: state_cause has no halted value, so the move back is recorded as claimed (from/to say
-	// which way); widen the enum when the history view needs the distinction.
 	ev := makeDerived(in, ids, contract.EventKindTaskStateChanged, nil, contract.EventPayloadTaskStateChanged{
-		From: &from, To: contract.TaskStateQueued, Cause: contract.StateCauseClaimed,
+		From: &from, To: contract.TaskStateQueued, Cause: contract.StateCauseHalted,
 	})
 	return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}
 }
@@ -903,11 +901,16 @@ func sessionLossAction(kind contract.StageKind, n, resumeAttempts int) (doRetry,
 }
 
 // consecutiveFailures returns failed runs of stage ending at the newest run (most recent first),
-// stopping at any run of another stage, non-failed run, or a run that opened a gate.
+// stopping at any run of another stage, non-failed run, or a run that opened a gate. A halted run is no
+// outcome of its own (INV-14), so it neither counts nor breaks the streak.
 func consecutiveFailures(runs []Run, gates []contract.GateRecord, stage contract.Key) []contract.StageRunRecord {
 	var out []contract.StageRunRecord
 	for i := len(runs) - 1; i >= 0; i-- {
 		rec := runs[i].Record
+		if rec.Stage == stage && rec.State == contract.StageRunStateStopped &&
+			rec.StopCause != nil && *rec.StopCause == contract.StopCauseHalted {
+			continue
+		}
 		if rec.Stage != stage || rec.State != contract.StageRunStateFailed {
 			break
 		}

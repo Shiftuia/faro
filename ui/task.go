@@ -81,7 +81,7 @@ func buildTask(detail contract.TaskDetail) taskView {
 	v.Unavailable = unavailableReason(detail.PipelineUnavailable)
 	v.Gate = buildGate(open, now)
 	v.Log = lastFailedCheck(detail.StageRuns)
-	v.History = buildHistory(detail.Timeline, now)
+	v.History = buildHistory(detail.Timeline, now, t.State == contract.TaskStateCancelled)
 	for _, wt := range detail.Waits {
 		label := renderWait(wt)
 		line := waitLine{Prefix: label.Prefix}
@@ -179,7 +179,7 @@ func lastFailedCheck(runs []contract.StageRunRecord) *logView {
 // buildHistory reads only contract.TimelineRow, which carries no transcript
 // or stream path: the task page never can, whatever else a run's record
 // holds.
-func buildHistory(rows []contract.TimelineRow, now time.Time) []historyRow {
+func buildHistory(rows []contract.TimelineRow, now time.Time, taskCancelled bool) []historyRow {
 	latest := map[contract.Key]int{}
 	for _, r := range rows {
 		latest[r.Stage] = max(latest[r.Stage], r.Attempt)
@@ -188,7 +188,7 @@ func buildHistory(rows []contract.TimelineRow, now time.Time) []historyRow {
 	for i, r := range rows {
 		row := historyRow{Stage: string(r.Stage), Attempt: r.Attempt, Cost: runCost(r.Usage), Started: timeCell{Text: dash},
 			Duration: dash}
-		row.Verdict, row.VerdictClass = verdictOf(r, latest[r.Stage] > r.Attempt)
+		row.Verdict, row.VerdictClass = verdictOf(r, latest[r.Stage] > r.Attempt, taskCancelled)
 		if r.FailureClass != nil {
 			row.Detail = string(*r.FailureClass)
 		}
@@ -207,7 +207,7 @@ func buildHistory(rows []contract.TimelineRow, now time.Time) []historyRow {
 // verdictOf is a run's one word for the owner and its colour class: a
 // succeeded run's routing key, retried or failed for a failed run, never the
 // state machine's own words.
-func verdictOf(r contract.TimelineRow, laterAttempt bool) (word, class string) {
+func verdictOf(r contract.TimelineRow, laterAttempt, taskCancelled bool) (word, class string) {
 	switch r.State {
 	case contract.StageRunStateSucceeded:
 		word = "done"
@@ -220,10 +220,11 @@ func verdictOf(r contract.TimelineRow, laterAttempt bool) (word, class string) {
 			word = "retried"
 		}
 	case contract.StageRunStateStopped:
-		// A cancel ends the task, so a stopped run with a later attempt of its stage was a halt's.
-		word = "cancelled"
-		if laterAttempt {
-			word = "halted"
+		// A cancel ends the task as cancelled; any other stopped run was a halt's, whether or not its
+		// stage has started again.
+		word = "halted"
+		if taskCancelled {
+			word = "cancelled"
 		}
 	case contract.StageRunStateWaiting:
 		word = "waiting"

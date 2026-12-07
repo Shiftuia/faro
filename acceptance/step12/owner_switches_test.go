@@ -246,7 +246,7 @@ func TestCLIOwnerSwitchShortcuts(t *testing.T) {
 
 	for _, args := range [][]string{
 		{"halt"}, {"halt", "on"}, {"halt", "maybe"}, {"account", "off"}, {"account", "off", "spare"},
-		{"account", "pause", "spare"}, {"cli", "off"}, {"cli", "off", "codex"}, {"switch", "flip"},
+		{"account", "pause", "spare"}, {"cli", "off"}, {"cli", "off", "codex", "--reason", ""}, {"switch", "flip"},
 	} {
 		l.seen = nil
 		status, _, errOut := run(t, l, token, args...)
