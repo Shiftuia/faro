@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	testsSchemaFile = "schemas/result.tests.v1.json"
+	testsSchemaFile = "schemas/result.tests.v2.json"
 	implSchemaFile  = "schemas/result.implement.v1.json"
 	// fixtureTest is the protected test the scripts write and dispute.
 	fixtureTest = "tests/fixture_test.go"
@@ -160,7 +160,7 @@ func runReturnFlow(t *testing.T, f runFixture, flow returnFlow) returnOutcome {
 			if job.Stage != step.stage {
 				t.Fatalf("a %s run where the script has %s", job.Stage, step.stage)
 			}
-			result := map[string]any{"test_right": nil}
+			result := map[string]any{"test_right": nil, "no_tests": nil}
 			if job.Stage == "implement" {
 				result = map[string]any{"test_wrong": nil}
 			}

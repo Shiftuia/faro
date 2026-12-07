@@ -390,3 +390,10 @@ The harvest and an integrate snapshot SHALL succeed whatever the repo's ignore r
 #### Scenario: A harvest failure names its step (step10: TestRwHarvestFailureRecordsItsReason)
 - **WHEN** no scanner is configured, or the run's out ref already exists
 - **THEN** the run ends `failed(protocol_error)` with validator error keyword `scanner`, or `update-ref`, and the two signatures differ
+
+### Requirement: no_tests harvests an unchanged tree
+A `no_tests` result SHALL fail `invalid_output` before any commit or ref exists when its tree differs from the checkout's, and otherwise record no output.
+
+#### Scenario: The tree decides (step10: TestNoTestsOnAnUnchangedTreeRunsImplement, TestNoTestsWithAChangedTreeIsRefused)
+- **WHEN** the author ends `no_tests` on an unchanged tree; on a changed one
+- **THEN** the first succeeds with no output and no out ref and `implement` runs; the second is `failed(invalid_output)` with no out ref behind a failure gate

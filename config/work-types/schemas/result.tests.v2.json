@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/result.tests.v2",
+  "title": "Stage result: dev.repo write_tests",
+  "description": "Routing key: status (done | blocked | test_right | no_tests). done → implement; blocked → a decision gate asking the question; test_right → implement, valid only while the implementer's test_wrong return is outstanding, with the tree unchanged and test_right giving the reason; no_tests → implement, valid only with the tree unchanged and no return outstanding, no_tests giving the reasons no test is needed, which the review reads. The branch and commit are never in the body: Faro records the tree it harvests.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "title", "summary", "changes_md", "checks", "question", "test_right", "no_tests"],
+  "properties": {
+    "status": {"type": "string", "enum": ["done", "blocked", "test_right", "no_tests"]},
+    "title": {"type": "string", "x-faro-text": "line", "maxLength": 200, "description": "One line naming the change, used as the commit subject. Valid UTF-8 with no control characters (NUL, C0, DEL, C1; no tab, newline, or carriage return)."},
+    "summary": {"type": "string", "x-faro-text": "block", "description": "Two to five sentences; used in notifications and the commit body. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."},
+    "changes_md": {"type": "string", "x-faro-text": "block", "description": "The merge request text in markdown: what changed and why. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."},
+    "checks": {"type": "array", "description": "The commands the agent ran and their outcome, for display only: the check stage's own run decides.", "items": {"type": "object", "additionalProperties": false, "required": ["command", "passed", "note"], "properties": {"command": {"type": "string", "x-faro-text": "line", "description": "Valid UTF-8 with no control characters (NUL, C0, DEL, C1; no tab, newline, or carriage return)."}, "passed": {"type": "boolean"}, "note": {"type": "string", "x-faro-text": "block", "description": "Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."}}}},
+    "question": {"anyOf": [{"$ref": "faro/result-envelope.v1#/$defs/question"}, {"type": "null"}], "description": "Required when status=blocked, else null (semantic rule)."},
+    "test_right": {"anyOf": [{"type": "object", "additionalProperties": false, "required": ["reason"], "properties": {"reason": {"type": "string", "x-faro-text": "block", "minLength": 1, "maxLength": 8000, "description": "Why the test stands as written, answering the implementer's reason and evidence. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."}}}, {"type": "null"}], "description": "Non-null exactly when status=test_right (semantic rule): why the disputed test stands."},
+    "no_tests": {"anyOf": [{"type": "object", "additionalProperties": false, "required": ["reasons"], "properties": {"reasons": {"type": "array", "minItems": 1, "maxItems": 20, "description": "Why the acceptance criteria need no new or changed test, one reason per entry.", "items": {"type": "string", "x-faro-text": "block", "minLength": 1, "maxLength": 2000, "description": "Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."}}}}, {"type": "null"}], "description": "Non-null exactly when status=no_tests (semantic rule): why no test is needed; valid only with the tree unchanged."}
+  }
+}

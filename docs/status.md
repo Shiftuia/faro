@@ -18,6 +18,8 @@ Landed 2026-12-07: agy as the third runner on a shared `worker.RunCLI` (task 233
 
 Landed 2026-12-07: harvest no longer fails in a repo that ignores `.faro-owner`, and a harvest failure that is no refusal records its step as the run's validator error (task 1596); not yet run on the host (see Not verified).
 
+Landed 2026-12-07: `dev.repo` v4, `write_tests` may end `no_tests` with reasons on an unchanged tree (task 2439); `implement` runs as after `done` and the review reads the reasons; not yet run on the host (see Not verified). Kill metric: of the next ten `dev.repo` tasks, none is refused as `harvest_refused` for an unchanged tests tree; checkpoint 2026-12-21.
+
 **Keep** (architecture review 2026-12-02): single-writer pure core, the 3-method broker port behind a Journal, the
 opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL
 enum marker test, fail-closed lookups.
@@ -58,6 +60,7 @@ In the backlog: `faro task list --state backlog --label defect` (every former K-
 | `scripts/ui-shots.sh` and chromium in the Go toolchain image (task 924, built without a browser on its host) | `-tags realproc ./acceptance/uishots` in the rebuilt image, with `--network none`: nine PNGs of the exact viewport sizes in under 60 s, and one looked at | next toolchain deploy |
 | The test return (task 1679): a real `dev.repo` v2 task returns a protected test, and the author's fix or `test_right` reaches check through the empty commit | a real task whose `implement` ends `test_wrong`; its `write_tests` job names the return and the rerun ends `checked`; tasks pinned to v1 still route as before | Next 5 |
 | Hostres lease release on a failed Prepare and at startup (task 1518): accepted in the step8 lab and unit tests, not repaired on the host | a real task failing in Prepare ends with its lease `released` in hostres and its `res-work` slice unloaded; after a restart, hostres lists no granted lease of Faro's session without a running run (the live lease 01a24d09-4d78-7212-81e0-64a3935a979b is still unreleased until then) | Next 5 |
+| `no_tests` (task 2439): a real `dev.repo` v4 task whose criteria need no test | the author ends `no_tests`, `implement` runs, the review prompt shows the reasons, the task ends `checked`; `no_tests` on a changed tree opens a failure gate | Next 5 |
 | Rebase and retry (task 1522): a failed real check, a fix landing on main, `rebase_retry` | the check runs on one new commit on main's head, recorded as its output and delivered; a conflicting change ends `rebase_conflict` with no container; in `dev.repo` the review still reads implement's commit, not the rebased one | Next 5 |
 | Emergency stop follow-ups (task 1526): a halted writable run discards its partial work (proved with a fake Podman and local Git, not under `realproc`) | a `realproc` halt of a writable `dev.repo` stage: the probe image needs a writable-mode probe and a toolchain image row; then the rerun starts from the base without the partial file | Next 5 |
 | `faro task cancel` (task 1520): proved through an in-process handler, not the host socket | `faro task cancel '#42' --reason 'superseded'` on a real backlog or queued task on the host; `faro task show 42` reads the cancelled state and `faro events --task 42` shows `payload.reason` as `superseded` | Next 6 |

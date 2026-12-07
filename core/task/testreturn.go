@@ -97,9 +97,52 @@ func testReturnFits(g *graph.Graph, runs []Run, stage contract.Key, res contract
 		return payloadFits("test_wrong", res.RoutingKey == tr.On)
 	case tr.Author:
 		right := res.RoutingKey == graph.TestRight
-		return payloadFits("test_right", right) && (!right || returnAnswerable(testReturnState(g, runs)))
+		st := testReturnState(g, runs)
+		return payloadFits("test_right", right) && (!right || returnAnswerable(st)) &&
+			noTestsFits(res, st.outstanding != nil)
 	}
 	return true
+}
+
+// noTestsFits is the author's no_tests rule: the payload is an object with at least one reason exactly on the
+// outcome that names it, and the outcome records no output (the tree is unchanged) and never answers an
+// outstanding return (only done or test_right does). The schema bounds the reasons.
+func noTestsFits(res contract.EventPayloadStageRunEndedResult, outstanding bool) bool {
+	on := res.RoutingKey == graph.NoTests
+	obj, ok := res.Body["no_tests"].(map[string]any)
+	if !on {
+		return res.Body["no_tests"] == nil
+	}
+	reasons, _ := obj["reasons"].([]any)
+	return ok && !outstanding && res.Output == nil && len(reasons) > 0
+}
+
+// noTestsInput is the reasons a job of stage carries when the test author's newest succeeded run ended no_tests,
+// nil for the author's own stage and for every declaration and task without one, so the review can judge them.
+func noTestsInput(g *graph.Graph, runs []Run, stage contract.Key) *contract.NoTests {
+	tr := g.TestReturn()
+	if tr == nil || stage == tr.Author {
+		return nil
+	}
+	for i := len(runs) - 1; i >= 0; i-- {
+		rec := runs[i].Record
+		if rec.Stage != tr.Author || rec.State != contract.StageRunStateSucceeded || rec.RoutingKey == nil {
+			continue
+		}
+		if *rec.RoutingKey != graph.NoTests || rec.Result == nil {
+			return nil
+		}
+		body, _ := (*rec.Result)["no_tests"].(map[string]any)
+		list, _ := body["reasons"].([]any)
+		out := &contract.NoTests{StageRunID: rec.ID, Reasons: make([]string, 0, len(list))}
+		for _, r := range list {
+			if text, ok := r.(string); ok {
+				out.Reasons = append(out.Reasons, text)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 // returnAnswerable is whether test_right may answer the return st describes.

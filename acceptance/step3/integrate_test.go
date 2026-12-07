@@ -97,7 +97,7 @@ func stagesOf(d *devWorld) []contract.Key {
 	return stages
 }
 
-// The shipped dev.repo is version 3: integrate follows deliver, kind integrate with the check's capacity, holding the
+// The shipped dev.repo is version 4: integrate follows deliver, kind integrate with the check's capacity, holding the
 // task's repo lease, its input the check; implement takes integrate's result as input; landed ends landed, skipped
 // ends checked, and conflict and failed each go back to implement once, then open a failure gate.
 func TestShippedDevRepoIntegratesAfterItsDelivery(t *testing.T) {
@@ -105,7 +105,7 @@ func TestShippedDevRepoIntegratesAfterItsDelivery(t *testing.T) {
 	if err := json.Unmarshal(shipped.WorkType(t, "dev.repo"), &decl); err != nil {
 		t.Fatal(err)
 	}
-	equal(t, "dev.repo version", decl.Version, 3)
+	equal(t, "dev.repo version", decl.Version, 4)
 	var ids []contract.Key
 	stages := map[contract.Key]contract.WorkTypeStage{}
 	for _, s := range decl.Stages {
@@ -361,7 +361,7 @@ func TestDevRepoV2TasksEndCheckedAtTheirDelivery(t *testing.T) {
 	d := newDevWorldOf(t, "dev.repo", raw)
 	tests := d.submit()
 	d.admit(tests)
-	d.finish(tests, testsSchema, contract.StageOutcomeDone, testsBody("done"), output(tests, sha("b"), sha("1")))
+	d.finish(tests, testsV1Schema, contract.StageOutcomeDone, testsBody("done"), output(tests, sha("b"), sha("1")))
 	impl := d.next(tests, "implement")
 	d.admit(impl)
 	d.finish(impl, implSchema, contract.StageOutcomeDone, implDone(), output(impl, sha("1"), sha("2")))

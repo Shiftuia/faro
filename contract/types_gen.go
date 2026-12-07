@@ -133,6 +133,11 @@ type AgentSpecInputs struct {
 
 	GateAnswer *AgentSpecInputsGateAnswer `json:"gate_answer"`
 
+	// Filled by core only for a declaration with a test_return edge, on every job of
+	// a stage other than the test author's while the author's newest succeeded run
+	// ended no_tests; absent on every other job.
+	NoTests *NoTests `json:"no_tests,omitzero"`
+
 	PreviousFailure *FailureClass `json:"previous_failure"`
 
 	// The stage's input: the stored result of the newest succeeded run of a stage
@@ -3063,6 +3068,16 @@ type MergedCheck struct {
 
 	// Truncated corresponds to the JSON schema field "truncated".
 	Truncated bool `json:"truncated"`
+}
+
+// The test author's reasons that the task needs no new or changed test, so a later
+// stage, the review above all, can judge them.
+type NoTests struct {
+	// That run's no_tests reasons, in its order.
+	Reasons []string `json:"reasons"`
+
+	// The test author's run that ended no_tests.
+	StageRunID UUID `json:"stage_run_id"`
 }
 
 // The JSON body the agent sink posts: one notification with its rendered text.

@@ -37,7 +37,8 @@ func TestTestReturnEdgeLoadsOnlyBetweenAnImplementerAndItsTestAuthor(t *testing.
 			stage(t, d, "write_tests")["agent"].(map[string]any)["result_schema"] = "faro/result.dev.v1"
 			var edges []any
 			for _, e := range d["edges"].([]any) {
-				if m := e.(map[string]any); m["from"] != "write_tests" || m["on"] != "test_right" {
+				// result.dev.v1 produces neither test_right nor no_tests.
+				if m := e.(map[string]any); m["from"] != "write_tests" || (m["on"] != "test_right" && m["on"] != "no_tests") {
 					edges = append(edges, e)
 				}
 			}

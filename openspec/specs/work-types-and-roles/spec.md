@@ -380,3 +380,10 @@ A failed check and a review's `changes` SHALL each return `dev.repo` to `impleme
 #### Scenario: Return once (step3: TestSecondTestWrongOpensAFailureGate)
 - **WHEN** `implement` ends `test_wrong` a second time
 - **THEN** the failure gate opens on that run and `write_tests` does not run again
+
+### Requirement: The test author may need no tests
+In a declaration with a `test_return` edge the test author's result MAY end `no_tests` with a non-empty list of reasons, and that outcome SHALL go to `implement` as `done` does. Every job of a later stage SHALL carry those reasons while the author's newest succeeded run ended `no_tests`, and the `dev.repo` review SHALL judge them and block a change that needed tests.
+
+#### Scenario: no_tests runs implement (step3: TestNoTestsRunsImplementAndShowsTheReasonsToTheReview, TestTestedTasksCarryNoNoTestsInput; results: the no_tests payload tests)
+- **WHEN** the author ends `no_tests` with reasons and no output; a task whose author wrote tests
+- **THEN** `implement` runs from the main pin with nothing protected and its inputs, the review's and a later `implement`'s name the reasons; no job of the tested task does

@@ -116,3 +116,10 @@ The forward migration SHALL rebuild `tasks` to accept `backlog` and an `archived
 #### Scenario: Upgrade (backlog: TestForwardMigrationKeepsEveryRow)
 - **WHEN** a database made by the released migrations, with tasks in every state, is migrated with foreign keys on
 - **THEN** every released column of every table is unchanged, no task is archived or labelled, and the table takes `backlog` and refuses an unknown state
+
+### Requirement: no_tests is a typed payload
+The test author's `no_tests` result SHALL carry its reasons, SHALL record no output and SHALL NOT answer an outstanding return; any other outcome SHALL carry none. A result outside this rule SHALL end `failed(invalid_output)` behind a failure gate and no `implement` run follows.
+
+#### Scenario: Outside the rule (step3: TestNoTestsOutsideItsRuleIsInvalidOutput)
+- **WHEN** `no_tests` lacks its reasons, records an output or answers a return; `done` carries reasons
+- **THEN** each is `invalid_output` behind a failure gate

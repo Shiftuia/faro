@@ -40,12 +40,16 @@ func implBody(status string) map[string]any {
 	return body
 }
 
-// testsBody is a faro/result.tests.v1 body of status, carrying rightTest exactly on test_right.
+// testsBody is a faro/result.tests.v2 body of status, carrying rightTest exactly on test_right and noTestReasons
+// exactly on no_tests.
 func testsBody(status string) map[string]any {
 	body := devBody(status)
-	body["test_right"] = nil
-	if status == "test_right" {
+	body["test_right"], body["no_tests"] = nil, nil
+	switch status {
+	case "test_right":
 		body["test_right"] = rightTest()
+	case "no_tests":
+		body["no_tests"] = noTestReasons()
 	}
 	return body
 }
@@ -353,6 +357,11 @@ func TestOutcomesOfTheSameNameWithoutAReturnEdgeFollowTheirEdge(t *testing.T) {
 			}
 			decl["edges"] = append(decl["edges"].([]any), map[string]any{"from": "implement", "on": tc.key,
 				"to": map[string]any{"stage": "check", "gate": nil, "end": nil}})
+			if tc.schema == testsSchema {
+				// The tests schema's other outcome needs its edge too.
+				decl["edges"] = append(decl["edges"].([]any), map[string]any{"from": "implement", "on": "no_tests",
+					"to": map[string]any{"stage": "check", "gate": nil, "end": nil}})
+			}
 			d := newDevWorldOf(t, "dev.repo-lite", mustJSON(t, decl))
 			impl := d.submit()
 			wantTestReturn(t, "implement", d.admit(impl), "", "")

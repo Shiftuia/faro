@@ -62,11 +62,11 @@ func TestTestReturnSchemasNameTheirOutcomesAndPayloads(t *testing.T) {
 		{"result.implement.v1.json", "faro/result.implement.v1", nil, "test_wrong",
 			map[string]any{"test_wrong": map[string]any{"test": "t", "reason": "r"}}, "/test_wrong"},
 		{"result.implement.v1.json", "faro/result.implement.v1", nil, "test_right", map[string]any{"test_wrong": nil}, "/status"},
-		{"result.tests.v1.json", "faro/result.tests.v1", []contract.StageOutcome{"done", "blocked", "test_right"},
-			"test_right", map[string]any{"test_right": right}, ""},
-		{"result.tests.v1.json", "faro/result.tests.v1", nil, "done", map[string]any{"test_right": nil}, ""},
-		{"result.tests.v1.json", "faro/result.tests.v1", nil, "done", map[string]any{"test_right": "absent"}, "any"},
-		{"result.tests.v1.json", "faro/result.tests.v1", nil, "test_wrong", map[string]any{"test_right": nil}, "/status"},
+		{"result.tests.v2.json", "faro/result.tests.v2", []contract.StageOutcome{"done", "blocked", "test_right", "no_tests"},
+			"test_right", map[string]any{"test_right": right, "no_tests": nil}, ""},
+		{"result.tests.v2.json", "faro/result.tests.v2", nil, "done", map[string]any{"test_right": nil, "no_tests": nil}, ""},
+		{"result.tests.v2.json", "faro/result.tests.v2", nil, "done", map[string]any{"test_right": "absent", "no_tests": nil}, "any"},
+		{"result.tests.v2.json", "faro/result.tests.v2", nil, "test_wrong", map[string]any{"test_right": nil, "no_tests": nil}, "/status"},
 	} {
 		s := parseShipped(t, tc.file)
 		equal(t, "id", s.ID(), tc.id)

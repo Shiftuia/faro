@@ -17,7 +17,7 @@ import (
 
 const (
 	reviewSchemaFile    = "schemas/result.review.v1.json"
-	testsSchemaFile     = "schemas/result.tests.v1.json"
+	testsSchemaFile     = "schemas/result.tests.v2.json"
 	implementSchemaFile = "schemas/result.implement.v1.json"
 )
 
@@ -300,12 +300,13 @@ func TestWritesProtectedPathsOnlyWhereItsOutputIsProtected(t *testing.T) {
 // output against the task's diff base approves it into a local branch or returns it with findings; a failed check and
 // a review's changes each return to implement at most twice before a failure gate. Version 3 then integrates the
 // delivered change on main, holding the task's repo lease: landed ends landed, a repo opting out ends checked, and a
-// conflict or a red check after the merge returns to implement once, then opens a failure gate. INV-3
+// conflict or a red check after the merge returns to implement once, then opens a failure gate. Version 4 lets the test
+// author end no_tests, which runs implement as done does. INV-3
 func TestDevRepoShipsActive(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
 	dev := named(t, decls, "dev.repo")
-	equal(t, "version", dev.Ref.Version, 3)
+	equal(t, "version", dev.Ref.Version, 4)
 	equal(t, "status", dev.Decl.Status, contract.WorkTypeStatusActive)
 	equal(t, "gaps", len(dev.Decl.Gaps), 0)
 	equal(t, "notify_on_end", dev.Decl.NotifyOnEnd, true)
@@ -336,12 +337,12 @@ func TestDevRepoShipsActive(t *testing.T) {
 		}
 	}
 	// The returned test author reads the implementer's test_wrong and continues from its recorded tree.
-	writer("write_tests", "test-author", "faro/result.tests.v1", []contract.Key{"write_tests", "implement"}, nil)
+	writer("write_tests", "test-author", "faro/result.tests.v2", []contract.Key{"write_tests", "implement"}, nil)
 	// A conflict's or a red merged check's evidence reaches implement as integrate's result.
 	writer("implement", "dev", "faro/result.implement.v1", []contract.Key{"write_tests", "check", "review", "implement", "integrate"},
 		[]contract.Key{"write_tests"})
 	for stageID, want := range map[contract.Key][]contract.StageOutcome{
-		"write_tests": {"blocked", "done", "test_right"},
+		"write_tests": {"blocked", "done", "no_tests", "test_right"},
 		"implement":   {"blocked", "done", "test_wrong"},
 	} {
 		result, ok := dev.Graph.Result(stageID)
@@ -399,6 +400,7 @@ func TestDevRepoShipsActive(t *testing.T) {
 	wantEdge(t, dev, "write_tests", contract.StageOutcomeDone, "stage implement")
 	wantEdge(t, dev, "write_tests", contract.StageOutcomeBlocked, "gate decision")
 	wantEdge(t, dev, "write_tests", "test_right", "stage implement")
+	wantEdge(t, dev, "write_tests", "no_tests", "stage implement")
 	wantEdge(t, dev, "implement", contract.StageOutcomeDone, "stage check")
 	wantEdge(t, dev, "implement", contract.StageOutcomeBlocked, "gate decision")
 	wantEdge(t, dev, "implement", "test_wrong", "stage write_tests")

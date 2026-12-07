@@ -447,6 +447,30 @@
       },
       "description": "Core fills images, harvest, protected_outputs, git_read and toolchains; Prepare reads the rest from the repo contract at the main branch's pin and the protected outputs' diffs, adds the checkout commit as base and the launch additions, and publishes it in job.json."
     },
+    "no_tests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage_run_id",
+        "reasons"
+      ],
+      "properties": {
+        "stage_run_id": {
+          "$ref": "common.v1.json#/$defs/uuid",
+          "description": "The test author's run that ended no_tests."
+        },
+        "reasons": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "That run's no_tests reasons, in its order."
+        }
+      },
+      "description": "The test author's reasons that the task needs no new or changed test, so a later stage, the review above all, can judge them."
+    },
     "test_return": {
       "type": "object",
       "additionalProperties": false,
@@ -1047,6 +1071,10 @@
                 }
               ],
               "description": "The stage's input: the stored result of the newest succeeded run of a stage its input_from lists; null when none has one, and the run starts from its repos' pins."
+            },
+            "no_tests": {
+              "$ref": "#/$defs/no_tests",
+              "description": "Filled by core only for a declaration with a test_return edge, on every job of a stage other than the test author's while the author's newest succeeded run ended no_tests; absent on every other job."
             }
           }
         }

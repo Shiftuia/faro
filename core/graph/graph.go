@@ -746,10 +746,12 @@ func checkTestReturn(list []contract.Edge, stages map[contract.Key]contract.Work
 	return found, nil
 }
 
-// The two outcomes only a declaration with a test_return edge gives their meaning.
+// The outcomes only a declaration with a test_return edge gives their meaning: no_tests is the author's
+// "the criteria need no test", valid only with the tree unchanged and no return outstanding.
 const (
 	TestWrong contract.StageOutcome = "test_wrong"
 	TestRight contract.StageOutcome = "test_right"
+	NoTests   contract.StageOutcome = "no_tests"
 )
 
 // checkWritesProtectedPaths applies work-type.v2's loader rule: writes_protected_paths sits only

@@ -6,5 +6,6 @@
   {"name": "dev.repo-lite", "version": 5, "sha256": "db0d9128cf83f3b6267c06f59b3e06340c315f323db765fe226c18a919e9752e"},
   {"name": "dev.repo-lite", "version": 6, "sha256": "ff9df878cb2b911d58ffc210a108d0237478e6bca0ad8b63a89e399af478248d"},
   {"name": "research", "version": 6, "sha256": "43c45752244563a269d2485c6d60241653f965917b17342e92bc185fc0ebbd2a"},
-  {"name": "dev.repo", "version": 2, "sha256": "97a413a28e5b02bd3d45297ca782c5aa0358304e020f90472f3e895ef117bf06"}
+  {"name": "dev.repo", "version": 2, "sha256": "97a413a28e5b02bd3d45297ca782c5aa0358304e020f90472f3e895ef117bf06"},
+  {"name": "dev.repo", "version": 3, "sha256": "08d2d277cabc46737ec92f223ab0c936e0942edfb8a25747794a628739446fc8"}
 ]

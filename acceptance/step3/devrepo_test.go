@@ -6,6 +6,8 @@ package step3_test
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -18,11 +20,13 @@ import (
 )
 
 const (
-	devSchema    = contract.OutputContract("faro/result.dev.v1")
-	testsSchema  = contract.OutputContract("faro/result.tests.v1")
-	implSchema   = contract.OutputContract("faro/result.implement.v1")
-	checkSchema  = contract.OutputContract("faro/result.check.v1")
-	reviewSchema = contract.OutputContract("faro/result.review.v1")
+	devSchema   = contract.OutputContract("faro/result.dev.v1")
+	testsSchema = contract.OutputContract("faro/result.tests.v2")
+	// testsV1Schema is the test author's schema up to dev.repo v3, before no_tests.
+	testsV1Schema = contract.OutputContract("faro/result.tests.v1")
+	implSchema    = contract.OutputContract("faro/result.implement.v1")
+	checkSchema   = contract.OutputContract("faro/result.check.v1")
+	reviewSchema  = contract.OutputContract("faro/result.review.v1")
 )
 
 // devWorld is a world over a shipped development type, its task on the one repo hostres.
@@ -31,7 +35,8 @@ type devWorld struct {
 	ref contract.WorkTypeRef
 }
 
-// devTypeEnv is newEnv over the declaration raw (named name) with every shipped result schema, and the rows a
+// devTypeEnv is newEnv over the declaration raw (named name) with every shipped result schema, or the frozen copy in
+// testdata of one no shipped declaration names any more (result.tests.v1, up to dev.repo v3), and the rows a
 // development type needs: the writable config, both build capacities and the test-author and reviewer roles.
 func devTypeEnv(t *testing.T, name string, raw []byte) (task.Env, contract.WorkTypeRef) {
 	t.Helper()
@@ -49,8 +54,16 @@ func devTypeEnv(t *testing.T, name string, raw []byte) (task.Env, contract.WorkT
 	files := map[string][]byte{name + ".json": raw}
 	for _, s := range decl.Stages {
 		if s.Agent != nil {
-			key := "schemas/" + strings.TrimPrefix(s.Agent.ResultSchema, "faro/") + ".json"
-			files[key] = all[key]
+			file := strings.TrimPrefix(s.Agent.ResultSchema, "faro/") + ".json"
+			raw, ok := all["schemas/"+file]
+			if !ok {
+				frozen, err := os.ReadFile(filepath.Join("testdata", file))
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw = frozen
+			}
+			files["schemas/"+file] = raw
 		}
 	}
 	decls, err := worktype.Load(files)

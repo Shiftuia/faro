@@ -47,11 +47,11 @@ func startJobOf(t *testing.T, f *fixture, task contract.UUID, stage string) (run
 	return run, cmd, session
 }
 
-// testsResult is a faro/result.tests.v1 result of key, with an output when it is done.
+// testsResult is a faro/result.tests.v2 result of key, with an output when it is done.
 func testsResult(run contract.UUID, key string) object {
 	body := object{"status": key, "title": "Fixture tests", "summary": "Wrote the fixture tests.",
-		"changes_md": "Tests.", "checks": []object{}, "question": nil, "test_right": nil}
-	res := object{"schema": "faro/result.tests.v1", "routing_key": key, "body": body, "tree_sha": nil}
+		"changes_md": "Tests.", "checks": []object{}, "question": nil, "test_right": nil, "no_tests": nil}
+	res := object{"schema": "faro/result.tests.v2", "routing_key": key, "body": body, "tree_sha": nil}
 	if key == "test_right" {
 		body["test_right"] = object{"reason": "The test stands."}
 		return res

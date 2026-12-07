@@ -31,7 +31,7 @@ func devRepoFiles(t *testing.T, edit func(stages map[string]map[string]any)) map
 		t.Fatal(err)
 	}
 	files := map[string][]byte{"dev.repo.json": raw}
-	for _, name := range []string{"result.tests.v1", "result.implement.v1", "result.review.v1"} {
+	for _, name := range []string{"result.tests.v2", "result.implement.v1", "result.review.v1"} {
 		schema, err := os.ReadFile(filepath.Join(dir, "schemas", name+".json"))
 		if err != nil {
 			t.Fatal(err)

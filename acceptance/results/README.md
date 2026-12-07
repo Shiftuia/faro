@@ -53,3 +53,5 @@ Run `go test -short ./acceptance/results`. Before the code lands the package
 does not build, because `resultschema` is missing.
 
 test-return (task 1679, `test_return_test.go`): the shipped `result.implement.v1` and `result.tests.v1` parse with their status enums, require their nullable payload member and check its shape and text rule; a fixture schema with members named after its own outcomes validates by its keywords alone (the payload presence rule is core's, for a declaration with the test return).
+
+no-tests (task 2439, `no_tests_test.go`): `result.tests.v1` is replaced in the shipped dir by `result.tests.v2`, whose status enum adds `no_tests` and whose required nullable `no_tests` holds `reasons`, one to twenty agent text blocks of 1 to 2000 characters; `test_return_test.go` checks v2's test-return shape.

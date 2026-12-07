@@ -15,6 +15,9 @@ import (
 // testRight is the outcome a returned test author answers with to keep its tests (work-type edge test_return).
 const testRight contract.StageOutcome = "test_right"
 
+// noTests is the outcome a test author ends with when the criteria need no test; its tree must be unchanged.
+const noTests contract.StageOutcome = "no_tests"
+
 // deleteOutRefs removes refs/faro/out/<job.StageRunID, 32 hex> from each of job's repos' clones:
 // called once a failed or stopped end of a job with a repo commits, so a payload that recorded
 // one and then crashed, or any other failed or stopped run, leaves nothing behind (run-isolation:
@@ -115,7 +118,7 @@ func (w *Worker) harvestRequest(
 		Author: h.Author, When: w.deps.Now(), Message: message,
 		RequireChange:    result.RoutingKey == contract.StageOutcomeDone,
 		RecordUnchanged:  rerun && result.RoutingKey == contract.StageOutcomeDone,
-		RequireUnchanged: answer && result.RoutingKey == testRight,
+		RequireUnchanged: (answer && result.RoutingKey == testRight) || result.RoutingKey == noTests,
 		Scanner:          w.deps.SecretScanner, GitTimeout: w.deps.GitTimeout,
 	}, nil
 }

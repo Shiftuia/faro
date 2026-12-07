@@ -907,7 +907,8 @@ func buildExecuteJob(
 				// job.v1 requires an array; a nil slice would marshal as null.
 				Acceptance: append([]contract.AcceptanceItem{}, taskRec.Spec.Acceptance...),
 			},
-			Inputs: buildAgentInputs(s, rIdx, stageDef.InputFrom, returnDispute(env.Graph, s.Runs, stageDef.ID)),
+			Inputs: withNoTests(buildAgentInputs(s, rIdx, stageDef.InputFrom, returnDispute(env.Graph, s.Runs, stageDef.ID)),
+				noTestsInput(env.Graph, s.Runs, stageDef.ID)),
 
 			DecisionAutoDefault: ptr(env.Graph.DecisionAutoDefault()),
 		},
@@ -1254,6 +1255,12 @@ func buildDevHarvest(cfg contract.Config) (contract.HarvestSpec, error) {
 		MaxChangedFiles: h.MaxChangedFiles, MaxChangedBytes: h.MaxChangedBytes,
 		MaxFileBytes: h.MaxFileBytes, MinFreeMiB: h.MinFreeMiB,
 	}, nil
+}
+
+// withNoTests sets the test author's no_tests reasons on inputs.
+func withNoTests(inputs contract.AgentSpecInputs, nt *contract.NoTests) contract.AgentSpecInputs {
+	inputs.NoTests = nt
+	return inputs
 }
 
 // buildAgentInputs is the run's inputs: the owner's answer or the previous failure, and the newest result of an
