@@ -264,7 +264,7 @@ func runBacklog(ctx context.Context, args []string, env Env) (status int, handle
 		run = func() (int, error) { return runReady(ctx, args[1:], env) }
 	case len(args) > 0 && args[0] == "attention":
 		run = func() (int, error) { return runAttention(ctx, args[1:], env) }
-	case len(args) > 1 && args[0] == "task" && slices.Contains([]string{"release", "archive", "label", "priority"}, args[1]):
+	case len(args) > 1 && args[0] == "task" && slices.Contains([]string{"release", "archive", "cancel", "label", "priority"}, args[1]):
 		run = func() (int, error) { return runTaskWrites(ctx, args[1], args[2:], env) }
 	default:
 		return 0, false
@@ -323,6 +323,8 @@ func parseTaskWrite(sub string, args []string) ([]string, func(key string) map[s
 		return refs, func(key string) map[string]any {
 			return map[string]any{"schema": "faro.task-" + sub + ".v1", "idempotency_key": key}
 		}, err
+	case "cancel":
+		return parseCancel(args)
 	case "priority":
 		if len(args) != 2 || !slices.Contains([]string{"p1", "p2", "p3"}, args[1]) {
 			return nil, nil, usageErr("task priority takes a task id and p1, p2 or p3")
@@ -334,6 +336,33 @@ func parseTaskWrite(sub string, args []string) ([]string, func(key string) map[s
 	default:
 		return parseLabelEdit(args)
 	}
+}
+
+// parseCancel reads `task cancel <id|#seq>... --reason TEXT`: the tasks come first, then the one reason that
+// the server records in each task.cancelled event.
+func parseCancel(args []string) ([]string, func(string) map[string]any, error) {
+	split := slices.IndexFunc(args, func(a string) bool { return strings.HasPrefix(a, "--") })
+	if split < 0 {
+		split = len(args)
+	}
+	if split == 0 {
+		return nil, nil, usageErr("task cancel takes one or more task ids")
+	}
+	refs, err := taskRefs(args[:split])
+	if err != nil {
+		return nil, nil, err
+	}
+	flags, err := parseFlags(args[split:], "reason")
+	if err != nil {
+		return nil, nil, err
+	}
+	reason := flags["reason"]
+	if reason == "" {
+		return nil, nil, usageErr("task cancel needs a non-empty --reason")
+	}
+	return refs, func(key string) map[string]any {
+		return map[string]any{"schema": "faro.task-cancel.v1", "reason": reason, "idempotency_key": key}
+	}, nil
 }
 
 // parseLabelEdit reads `task label <id> +x -y`: the labels to add and to remove, at least one.

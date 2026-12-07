@@ -43,6 +43,7 @@ func commandTable() []command {
 		{name: "task show", args: "<id|#seq>"},
 		{name: "task list", args: "[--state S] [--repo R] [--label L] [--work-type W] [--text T] [--archived] [--fields a,b] [--json] [--limit N] [--before-seq N]"},
 		{name: "task release", args: "<id|#seq>...", local: true},
+		{name: "task cancel", args: "<id|#seq>... --reason text", local: true},
 		{name: "task label", args: "<id|#seq> +label|-label...", local: true},
 		{name: "task priority", args: "<id|#seq> p1|p2|p3", local: true},
 		{name: "task archive", args: "<id|#seq>...", local: true},

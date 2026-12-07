@@ -39,7 +39,7 @@ func TestCLIHelpFromCommandTable(t *testing.T) {
 	}
 	for _, name := range []string{"serve", "worker exec", "task create", "task submit", "task show", "task list", "gate answer",
 		"stage-run show", "queue", "events", "insights", "health", "maintenance gc", "maintenance backup",
-		"task release", "task label", "task priority", "task archive", "ready", "attention"} {
+		"task release", "task label", "task priority", "task archive", "task cancel", "ready", "attention"} {
 		if !slices.Contains(table, name) {
 			t.Errorf("commandTable omits %q", name)
 		}
@@ -198,5 +198,49 @@ func TestCLITaskSubmitFromFileAndStdin(t *testing.T) {
 		if !slices.ContainsFunc(list.Items, func(entry contract.TaskSummary) bool { return entry.ID == id }) {
 			t.Errorf("list omitted submitted task %s", id)
 		}
+	}
+}
+
+// TestCLITaskCancelIsALocalWrite pins task 1520's AC-1: `task cancel` is a
+// command table entry that, like the other task writes, always goes over the
+// configured Unix socket whatever FARO_URL names.
+func TestCLITaskCancelIsALocalWrite(t *testing.T) {
+	files, err := filepath.Glob("../../cmd/faro/*.go")
+	must(t, err)
+	fs := token.NewFileSet()
+	found := false
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		parsed, err := parser.ParseFile(fs, file, nil, 0)
+		must(t, err)
+		ast.Inspect(parsed, func(n ast.Node) bool {
+			entry, ok := n.(*ast.CompositeLit)
+			if !ok {
+				return true
+			}
+			name := pilotCommandField(entry, "name")
+			if name == nil || name.Value != strconv.Quote("task cancel") {
+				return true
+			}
+			found = true
+			for _, elt := range entry.Elts {
+				pair, ok := elt.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+				if key, isKey := pair.Key.(*ast.Ident); isKey && key.Name == "local" {
+					if value, isIdent := pair.Value.(*ast.Ident); isIdent && value.Name == "true" {
+						return false
+					}
+				}
+			}
+			t.Errorf("command table entry %q is not local: true", "task cancel")
+			return false
+		})
+	}
+	if !found {
+		t.Fatal("commandTable has no task cancel entry")
 	}
 }

@@ -216,7 +216,7 @@ func oneArgument(args []string, command string) (string, error) {
 
 func parseTask(args []string) (request, error) {
 	if len(args) == 0 {
-		return request{}, usageErr("task takes the subcommand list, show, create, submit, release, label, priority or archive")
+		return request{}, usageErr("task takes the subcommand list, show, create, submit, release, cancel, label, priority or archive")
 	}
 	switch args[0] {
 	case "create":
@@ -242,7 +242,7 @@ func parseTask(args []string) (request, error) {
 	case "list":
 		return parseTaskList(args[1:])
 	default:
-		return request{}, usageErr("task takes the subcommand list, show, create, submit, release, label, priority or archive")
+		return request{}, usageErr("task takes the subcommand list, show, create, submit, release, cancel, label, priority or archive")
 	}
 }
 

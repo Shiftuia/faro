@@ -29,6 +29,7 @@ Backlog state, release, labels, priority, archive, list filters, the one-line CL
 - `#N` or `N` stands for a task id in every task command; a `#` without digits is a usage error.
 - `faro ready [--repo --label --work-type --text]`: every backlog task (all pages) by class, then seq. `faro attention [--hours N]` (default 24, N >= 1): blocked tasks first, then tasks cancelled within N hours of `computed_at`, archived ones excluded.
 - `faro task release|archive <id...>`, `task label <id> +x -y`, `task priority <id> p1|p2|p3`: one POST per task in order; on success exit 0 with nothing on stderr; one refusal still tries the rest, then exits 1 naming its code.
+- `faro task cancel <id...> --reason TEXT` (task 1520, `cancel_cli_test.go`): one `faro.task-cancel.v1` POST per task, as release; `--reason` is required, non-empty and given once, else exit 2 before any request. A local write in the command table.
 - Kill metric (`budget_test.go`): over 200 tasks `faro attention`, `faro ready --repo hostres` and `faro task list --text zephyrine` each print at most 4,000 bytes (~1,000 tokens).
 
 ## UI

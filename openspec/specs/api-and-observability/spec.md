@@ -269,3 +269,14 @@ The screen and its live fragment SHALL show backlog tasks in a collapsed `detail
 #### Scenario: Section (backlog: TestUIShowsTheBacklogCollapsedBelowQueue)
 - **WHEN** the screen is read with backlog, queued and running tasks
 - **THEN** `id="backlog"` below `id="queue"` without `open`, links for the backlog tasks only, `count-backlog` 3, no form or button
+
+### Requirement: Task cancel command
+`faro task cancel <id|#seq>... --reason TEXT` SHALL post one `faro.task-cancel.v1` request per named task, in order, carrying the reason; a refusal SHALL NOT stop the remaining tasks and SHALL end the command with exit 1 naming its code; a missing, empty or repeated `--reason`, or no task, SHALL end with exit 2 before any request.
+
+#### Scenario: Cancel posts (backlog: TestCLITaskCancelPostsTheCancelWithItsReason, TestCLITaskCancelTakesABareSeq, TestCLITaskCancelRefusalStillCancelsTheRest)
+- **WHEN** `task cancel` names tasks by id, `#seq` or a bare seq; one of them refuses
+- **THEN** each task gets its own request with the reason, the others are still cancelled, and the exit is 1 naming the refusal's code
+
+#### Scenario: Cancel usage (backlog: TestCLITaskCancelUsageErrorsSendNothing)
+- **WHEN** the command has no task, no reason, an empty reason or two reasons
+- **THEN** exit 2 and no request is sent
