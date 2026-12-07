@@ -113,7 +113,7 @@ type Secret struct {
 
 // Invocation is one CLI process to run for a job. Env holds what faro itself adds
 // to the process's environment; anything else a CLI needs is its runner's to set
-// (there is no per-account home, ADR 0029).
+// (a token reaches only the turn, ADR 0029; an account home is a Mounter's, ADR 0033).
 type Invocation struct {
 	Job   contract.Job
 	Env   map[string]string
@@ -237,7 +237,7 @@ type Turn interface {
 }
 
 // Mounter is implemented by a Turn whose CLI keeps its account's state in a home directory it
-// refreshes in place (ADR 0029, amended): Mounts are the absolute host directories a container
+// refreshes in place (ADR 0033): Mounts are the absolute host directories a container
 // runtime mounts read-write at their own path, so the CLI sees the one account home the host
 // holds and nothing is copied.
 type Mounter interface {

@@ -44,6 +44,7 @@ Each run SHALL get `<run dir>/cli` (`0700`) as the CLI's config directory, each 
 #### Scenario: An account home (codex: TestCodexAccountHomeIsMountedNeverCopied, TestCodexEachTurnUsesItsOwnAccountsHome)
 - **WHEN** a turn of a CLI whose account is a home runs in a container, its CLI refreshing its login; two turns use two accounts
 - **THEN** the container mounts that account's home read-write at its own path and names it in the turn's environment, the refresh lands in the account's own file, and no copy of the login exists under the run's paths; each turn sees its own account's home alone
+- **AND** X-64 residual: the agent and every dependency it runs can read and rewrite the mounted account's login and settings, and a concurrent or later run on that account uses what they leave; no isolation is added (owner baseline: a single user's agents with open internet), and only the turn's runner names which account is mounted
 
 ### Requirement: Faro-owned roots and private records (NFR-14, NFR-21)
 Faro SHALL delete only inside its own roots, never paths read from tool output, and mount a host CLI account home only as the turn's runner names it and never write one itself; transcripts and raw CLI logs SHALL be `0600` in `0700` directories and never served by the API, UI or notifications.
