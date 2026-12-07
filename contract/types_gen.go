@@ -2643,6 +2643,10 @@ type IntegrateSpec struct {
 	// newlines with no trailing newline.
 	Message string `json:"message"`
 
+	// The registry's declared remote of repos[0] (ADR 0031): the run fetches its main
+	// there and pushes the landing there; the unit payload reads no config.
+	Remote string `json:"remote"`
+
 	// The ref of the task's newest delivered delivery.v2 result, the task's branch
 	// in the live_path (local-branch: faro/<seq>-<tail>); a landing deletes it once
 	// main holds the change. null when the task delivered none.

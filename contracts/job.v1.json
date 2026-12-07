@@ -673,9 +673,16 @@
       "required": [
         "check",
         "message",
-        "task_branch"
+        "task_branch",
+        "remote"
       ],
       "properties": {
+        "remote": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "The registry's declared remote of repos[0] (ADR 0031): the run fetches its main there and pushes the landing there; the unit payload reads no config."
+        },
         "check": {
           "$ref": "#/$defs/check_spec",
           "description": "The check the merged tree must pass, as a check job's own part: the stage's integrate.image in the start job (repo-toolchain resolved by Prepare), env, timeout_s and output_bytes published by Prepare from the main branch's contract."

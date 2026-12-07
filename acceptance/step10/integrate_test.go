@@ -6,7 +6,8 @@ package step10_test
 // the OpenSpec change the task adds, runs the repo contract's check on that tree in the run's container, pushes the
 // commit to the remote's main fast-forward only and then moves the live_path's main fast-forward to it, its work tree
 // following, and deletes the task's branch (task 2922: a landing that stopped at the live_path left the remote, where
-// the owner also pushes, behind). One integrate run per repo at a time, while other stages of other tasks run in
+// the owner also pushes, behind). The job names that remote: the unit payload that runs the landing reads no config
+// (task 3157). One integrate run per repo at a time, while other stages of other tasks run in
 // parallel; a remote main that moves during the check starts the landing over. A conflict or a red check lands nothing
 // and returns the task to implement with the evidence as its input; a repo contract with [dev] integrate = "none"
 // ends the task checked as before, its branch kept.
@@ -230,6 +231,12 @@ func runLandingFlow(t *testing.T, f runFixture, flow landingFlow) landingOutcome
 		Deliverers: map[contract.Key]worker.Deliverer{"local-branch": localbranch.New(localbranch.Settings{GitTimeout: time.Minute})},
 	}
 	w := containerWorker(f.settings, deps)
+	// Every run's unit executes on a worker with only what `faro worker exec` has (task 3157: the payload reads no
+	// config, so the daemon's repo registry and its ports never reach it): what a run needs comes in its job.
+	payloadDeps := deps
+	payloadDeps.State, payloadDeps.Systemd, payloadDeps.Launcher = nil, nil, nil
+	payloadDeps.Repos, payloadDeps.Clones, payloadDeps.GitCredentialHelper = nil, nil, ""
+	payload := containerWorker(f.settings, payloadDeps)
 	integrations := 0
 	units.start = func(ctx context.Context, spec worker.UnitSpec) {
 		var job contract.Job
@@ -277,7 +284,7 @@ func runLandingFlow(t *testing.T, f runFixture, flow landingFlow) landingOutcome
 		if flow.beforeRun != nil {
 			flow.beforeRun(t, job)
 		}
-		must(t, w.Exec(ctx, string(job.Paths.RunDir)))
+		must(t, payload.Exec(ctx, string(job.Paths.RunDir)))
 		if flow.afterRun != nil {
 			flow.afterRun(t, job)
 		}
@@ -536,6 +543,9 @@ func TestALandingBuildsOnTheRemotesMainAndTheLiveCheckoutFollows(t *testing.T) {
 				}
 			}})
 		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate")
+		if job := out.jobs[runs[3].ID]; job.Spec.Integrate == nil || job.Spec.Integrate.Remote != repo.Remote {
+			t.Fatalf("the integrate job's spec %+v, want it to name the repo's declared remote %s", job.Spec.Integrate, repo.Remote)
+		}
 		result := integrateOutcome(t, runs[3], contract.IntegrateStatusLanded)
 		commit := wantLanded(t, result, 1)
 		equal(t, "the landing's main", string(result.Main), pushed)

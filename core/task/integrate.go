@@ -43,11 +43,17 @@ func buildIntegrateJob(
 	if err != nil {
 		return nil, "", contract.JobSpec{}, nil, err
 	}
+	// The unit payload reads no config (ADR 0031): the remote it lands on travels in the job.
+	remote, err := repoRemote(env.Config.Repos, repos[0].RepoID)
+	if err != nil {
+		return nil, "", contract.JobSpec{}, nil, err
+	}
 	checkDef, ok := env.Graph.Stage(checkRun.Stage)
 	if !ok {
 		return fail("input check not in graph")
 	}
 	spec := contract.JobSpec{Type: contract.JobSpecTypeIntegrate, Integrate: &contract.IntegrateSpec{
+		Remote:     remote,
 		Check:      contract.CheckSpec{Image: imageRef, Env: []contract.CheckSpecEnvElem{}},
 		Message:    integrateMessage(s, checkDef.InputFrom),
 		TaskBranch: deliveredBranch(s.Runs),

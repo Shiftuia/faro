@@ -340,6 +340,7 @@ deps:
       - cli
       - config
       - contract
+      - contractDecode
       - coreTask
       - dbMigrations
       - dispatch

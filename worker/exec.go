@@ -35,7 +35,7 @@ func (w *Worker) Exec(ctx context.Context, runDir string) (err error) {
 	}
 	job, err := decodeAs[contract.Job]("faro/job.v1", raw)
 	if err != nil {
-		return fmt.Errorf("worker: job: %w", err)
+		return w.refuseJob(runDir, err)
 	}
 	if string(job.Paths.RunDir) != runDir {
 		return errors.New("worker: the job of " + runDir + " names another run directory")
@@ -453,6 +453,21 @@ func (w *Worker) enterPayload(runDir string) error {
 		err = errClosed
 	}
 	return errors.Join(err, os.Remove(entered), syncDir(runDir))
+}
+
+// refuseJob ends a run whose job breaks job.v1 as a protocol_error naming where it breaks, so the reason reaches
+// the stage run and not only the journal. The run directory is entered first: a closed one still refuses the payload.
+func (w *Worker) refuseJob(runDir string, cause error) error {
+	if err := w.enterPayload(runDir); err != nil {
+		return errors.Join(fmt.Errorf("worker: job: %w", cause), err)
+	}
+	out := exitRecord{Invocations: []contract.Invocation{}, Failure: failure(contract.FailureClassProtocolError, "job", nil)}
+	for _, v := range decode.Violations(cause) {
+		out.Failure.ValidatorErrors = append(out.Failure.ValidatorErrors,
+			contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{Path: v.Path, Keyword: v.Keyword})
+	}
+	slog.Error("worker_job_refused", "run_dir", runDir, "error", cause.Error())
+	return writeJSON(filepath.Join(runDir, exitFile), out)
 }
 
 // closeEntry shuts the run directory of a prepared run to its payload, for good.

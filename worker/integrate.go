@@ -47,6 +47,16 @@ func (f *integrateFailure) Error() string {
 }
 func (f *integrateFailure) Unwrap() error { return f.cause }
 
+// atStep names the step a plain error came from, so the run's recorded end says where it stopped; a typed failure
+// keeps its own class and detail.
+func atStep(step string, err error) error {
+	var f *integrateFailure
+	if err == nil || errors.As(err, &f) {
+		return err
+	}
+	return &integrateFailure{class: contract.FailureClassProtocolError, detail: step, cause: err}
+}
+
 // execIntegrate lands the job's checked commit on the main branch of the repo's declared remote, then moves the
 // live_path's main to it, and writes what it found:
 // result.json a faro/result.integrate.v1 value with routing_key = status, or exit.json a typed failure. No CLI
@@ -56,6 +66,8 @@ func (w *Worker) execIntegrate(ctx context.Context, job contract.Job) error {
 	out := exitRecord{Invocations: []contract.Invocation{}}
 	end := func(class contract.FailureClass, detail string) error {
 		out.Failure = failure(class, detail, nil)
+		// The step is the run's reason, as for a harvest (task 1596): the journal alone left task 3051's failure blank.
+		out.Failure.ValidatorErrors = []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{{Keyword: detail}}
 		return writeJSON(filepath.Join(runDir, exitFile), out)
 	}
 	if len(job.Repos) != 1 || job.Dev == nil || job.Dev.Base == nil || job.Repos[0].Checkout == nil ||
@@ -117,10 +129,7 @@ type integration struct {
 // integrate runs the landing, starting over from a new fetch each time main moves before the push.
 func (w *Worker) integrate(ctx context.Context, job contract.Job) (contract.IntegrateResult, error) {
 	repo := job.Repos[0]
-	remote := w.deps.Repos[repo.RepoID].Remote
-	if remote == "" {
-		return contract.IntegrateResult{}, fmt.Errorf("worker: repo %s has no declared remote", repo.RepoID)
-	}
+	remote := job.Spec.Integrate.Remote
 	run := &integration{w: w, job: job, repo: repo, clone: string(repo.ClonePath), remote: remote, live: string(*repo.LivePath),
 		mainRef: "refs/faro/live/" + strings.ReplaceAll(string(job.StageRunID), "-", "")}
 	defer func() {
@@ -128,7 +137,7 @@ func (w *Worker) integrate(ctx context.Context, job contract.Job) (contract.Inte
 	}()
 	archives, err := run.changesToArchive(ctx)
 	if err != nil {
-		return contract.IntegrateResult{}, err
+		return contract.IntegrateResult{}, atStep("archive list", err)
 	}
 	run.archives = archives
 	for attempt := 1; attempt <= integrateMaxAttempts; attempt++ {
@@ -160,14 +169,14 @@ func (run *integration) attempt(ctx context.Context, n int) (result contract.Int
 	}
 	head, err := run.rev(ctx, run.mainRef)
 	if err != nil {
-		return result, false, err
+		return result, false, atStep("main rev", err)
 	}
 	result.Main = head
 	if landed, err := run.landedBefore(ctx, head); err != nil {
-		return result, false, err
+		return result, false, atStep("landed scan", err)
 	} else if landed != "" {
 		result, err := run.finishLanded(ctx, result, landed)
-		return result, false, err
+		return result, false, atStep("landed commit", err)
 	}
 	// --write-tree builds the merged tree in the clone's object store; exit 1 is a conflict and lists its paths.
 	raw, mergeErr := gitx.Run(ctx, gitx.Options{Timeout: w.deps.GitTimeout}, run.clone, "merge-tree", "--write-tree",
@@ -180,17 +189,17 @@ func (run *integration) attempt(ctx context.Context, n int) (result contract.Int
 		// The returned implement run reads main's head from Faro's clone; this run's live ref is deleted when it ends,
 		// so its out ref (kept until the task closes) holds the commit.
 		_, err := runGit(ctx, w.deps.GitTimeout, run.clone, "update-ref", outRefOf(run.job.StageRunID), string(head))
-		return result, false, err
+		return result, false, atStep("conflict ref", err)
 	case mergeErr != nil:
-		return result, false, mergeErr
+		return result, false, atStep("merge", mergeErr)
 	}
 	merged, err := run.squash(ctx, fields[0], head)
 	if err != nil {
-		return result, false, err
+		return result, false, atStep("squash", err)
 	}
 	merged, verdict, archived, err := run.prepareTree(ctx, merged, head)
 	if err != nil {
-		return result, false, err
+		return result, false, atStep("prepare", err)
 	}
 	result.Commit, result.Check, result.Archived = &merged, verdict, archived
 	if verdict.ExitCode == nil || *verdict.ExitCode != 0 || verdict.TimedOut {

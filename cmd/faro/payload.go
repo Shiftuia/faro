@@ -33,29 +33,11 @@ func runPayload(runDir string) int {
 		slog.Error("worker_exec_failed", "error", err.Error())
 		return 1
 	}
-	deliverers, err := buildDeliverers()
+	deps, err := payloadDependencies(agentRuntime)
 	if err != nil {
 		slog.Error("worker_exec_failed", "error", err.Error())
 		return 1
 	}
-	// FARO_GIT_S bounds the harvest's own git calls too: the payload reads no config, so the
-	// unit environment is the only source for either.
-	gitS, err := envSeconds(gitSEnv)
-	if err != nil {
-		slog.Error("worker_exec_failed", "error", err.Error())
-		return 1
-	}
-	// The same placement-verified runtime serves both ports: *podman.Runtime
-	// implements worker.Sandbox too, and a nil AgentRuntime (no container
-	// isolation on this platform) carries no Sandbox either.
-	sandbox, _ := agentRuntime.(worker.Sandbox)
-	deps := worker.Dependencies{
-		Process: worker.HostProcess{}, AgentRuntime: agentRuntime, Sandbox: sandbox, Now: time.Now, Deliverers: deliverers,
-		Runners: buildRunners(), SecretScanner: buildSecretScanner(), GitTimeout: time.Duration(gitS) * time.Second,
-		SensitivePaths: sensitivePaths,
-	}
-	// An integrate run checks out the tree it merges itself, after its fetch of the live_path's main.
-	deps.Checkout = prepare.IndependentCheckout(deps.GitTimeout)
 	payload := worker.New(deps)
 	// A clean cancellation is never worth a failed exit or this log line:
 	// Exec returns nil for it, and non-nil only for a failure worth
@@ -65,6 +47,37 @@ func runPayload(runDir string) int {
 		return 1
 	}
 	return 0
+}
+
+// payloadDependencies is the payload's worker, built from the unit environment alone (ADR 0031): no config, so
+// the trusted git settings an integrate or deliver run needs come here and its remote comes in the job.
+func payloadDependencies(agentRuntime worker.AgentRuntime) (worker.Dependencies, error) {
+	deliverers, err := buildDeliverers()
+	if err != nil {
+		return worker.Dependencies{}, err
+	}
+	// FARO_GIT_S bounds the harvest's own git calls too.
+	gitS, err := envSeconds(gitSEnv)
+	if err != nil {
+		return worker.Dependencies{}, err
+	}
+	gitFetchS, err := envSeconds(gitFetchSEnv)
+	if err != nil {
+		return worker.Dependencies{}, err
+	}
+	// The same placement-verified runtime serves both ports: *podman.Runtime
+	// implements worker.Sandbox too, and a nil AgentRuntime (no container
+	// isolation on this platform) carries no Sandbox either.
+	sandbox, _ := agentRuntime.(worker.Sandbox)
+	deps := worker.Dependencies{
+		Process: worker.HostProcess{}, AgentRuntime: agentRuntime, Sandbox: sandbox, Now: time.Now, Deliverers: deliverers,
+		Runners: buildRunners(), SecretScanner: buildSecretScanner(), GitTimeout: time.Duration(gitS) * time.Second,
+		GitFetchTimeout: time.Duration(gitFetchS) * time.Second, GitCredentialHelper: os.Getenv(gitCredentialHelperEnv),
+		SensitivePaths: sensitivePaths,
+	}
+	// An integrate run checks out the tree it merges itself, after its fetch of the live_path's main.
+	deps.Checkout = prepare.IndependentCheckout(deps.GitTimeout)
+	return deps, nil
 }
 
 // sensitivePaths are Faro's own sensitive entries, then the Claude CLI's (ADR 0030): named in a
