@@ -379,3 +379,14 @@ A start job naming a test return (`dev.test_return`) SHALL harvest differently f
 #### Scenario: No return, no empty commit (step10: TestTestsAcrossAGateGiveNoUnchangedDone)
 - **WHEN** `write_tests` records an output, asks a question and records another after the answer, and `implement` then ends `done` unchanged
 - **THEN** `harvest_refused` with reason `no_change`, as before
+
+### Requirement: A harvest ignores the repo's ignore rules for its own marker
+The harvest and an integrate snapshot SHALL succeed whatever the repo's ignore rules say about Prepare's owner marker or a snapshot's excluded paths, and SHALL never record them. A harvest that fails without refusing the tree SHALL end its run `protocol_error` with one validator error `{path: "", keyword: <step>}`, `<step>` being `scanner` or the failed git subcommand, and a signature that digests the step.
+
+#### Scenario: A repo that ignores the owner marker (harvest: TestHarvestSucceedsInARepoThatIgnoresTheOwnerMarker, TestHarvestOfAnUnchangedTreeInARepoThatIgnoresTheOwnerMarker, TestSnapshotInARepoThatIgnoresWhatItLeavesOut; step10: TestRwRunInARepoIgnoringTheOwnerMarkerRecordsItsTree)
+- **WHEN** a `.gitignore`, an anchored or pattern rule or the clone's `info/exclude` ignores `.faro-owner`
+- **THEN** the harvest records the agent's files alone; an unchanged tree is still `no_change`
+
+#### Scenario: A harvest failure names its step (step10: TestRwHarvestFailureRecordsItsReason)
+- **WHEN** no scanner is configured, or the run's out ref already exists
+- **THEN** the run ends `failed(protocol_error)` with validator error keyword `scanner`, or `update-ref`, and the two signatures differ

@@ -14,6 +14,8 @@ Run `go test -count=1 ./acceptance/harvest` on Linux. Each test builds a fixture
 | AC-8 | `TestHarvestFailsLoudlyWithoutAWorkingScanner`: no scanner, a missing executable, exit 3, gitleaks' default leak code 1, a failing port, a missing run directory. |
 | AC-9 | `TestHarvestRunsNothingTheWorkspaceGitConfigNames` |
 
+Task 1596 (a repo that ignores `.faro-owner`), AC-1: `TestHarvestSucceedsInARepoThatIgnoresTheOwnerMarker` (the marker ignored by name, anchored, by a pattern, or in the clone's `info/exclude`), `TestHarvestOfAnUnchangedTreeInARepoThatIgnoresTheOwnerMarker` and `TestSnapshotInARepoThatIgnoresWhatItLeavesOut` (marker and excluded path both ignored); the worker half is step10's `rw_harvest_reason_test.go`.
+
 Every refusal is checked as a `*harvest.Refusal` of its class and reason with no output and no out ref. Only limits and an unchanged tree also leave the clone's object count (`count-objects -v`, loose plus packed) unchanged: any other refusal may leave unreferenced objects, which GC prunes.
 
 ## Assumed API
@@ -22,3 +24,5 @@ Package `harvest`: `Harvest(ctx, Request) (*Output, error)`; `Request{Clone, Wor
 dev-repo-min (`exact_test.go`) assumes `Request.ProtectedExact []contract.RelPath`, set by name so the suite compiles first: a change to such a path, compared whole (an edit, a deletion, the old side of a rename), is `permission_violation`/`protected` naming it; a namesake elsewhere is recorded.
 
 The worker, GC, config and declaration halves are in step10 (`rw_harvest_test.go`, `rw_test.go`), daemon (`gc_outrefs_test.go`, `writable_test.go`), step5 and declaration.
+
+Task 1596 assumes a harvest independent of the repo's ignore rules, and a harvest error that is no refusal ending the run `protocol_error` with one validator error `{path: "", keyword: <step>}` whose signature digests the step: `scanner` for a missing or failing scanner, else the failing git subcommand (`add`, `update-ref`, ...).

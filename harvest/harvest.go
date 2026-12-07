@@ -25,8 +25,19 @@ import (
 // names the same file.
 const OwnerFile = ".faro-owner"
 
-// ownerPathspec excludes the root OwnerFile alone, never a same-named path elsewhere in the tree.
-var ownerPathspec = ":(top,literal,exclude)" + OwnerFile
+// ownerPathspec names the root OwnerFile alone, never a same-named path elsewhere in the tree.
+const ownerPathspec = ":(top,literal)" + OwnerFile
+
+// StepError is a harvest failure that is no refusal of the tree: Step names what failed ("scanner", "scratch" or
+// the git subcommand), so a run's end records why (run-isolation: "The harvest of a writable tree").
+type StepError struct {
+	Step string
+	Err  error
+}
+
+func (e *StepError) Error() string { return "harvest: " + e.Step + ": " + e.Err.Error() }
+
+func (e *StepError) Unwrap() error { return e.Err }
 
 // Limits bounds what a harvest may record.
 type Limits struct {
@@ -110,14 +121,14 @@ func refuseHarvest(reason, path string) error {
 // req.Base; its scanner then reads the written commit, not yet referenced, and its message.
 func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if req.Scanner == nil {
-		return nil, errors.New("harvest: no secret scanner configured")
+		return nil, &StepError{Step: "scanner", Err: errors.New("no secret scanner configured")}
 	}
 	if err := os.Mkdir(req.Scratch, 0o700); err != nil {
-		return nil, fmt.Errorf("harvest: scratch: %w", err)
+		return nil, &StepError{Step: "scratch", Err: err}
 	}
 	g := gitRunner{req: req, env: []string{"GIT_INDEX_FILE=" + filepath.Join(req.Scratch, "index")}}
 	if _, err := g.run(ctx, "read-tree", string(req.Base)); err != nil {
-		return nil, fmt.Errorf("harvest: read-tree: %w", err)
+		return nil, &StepError{Step: "read-tree", Err: err}
 	}
 	changes, err := changedPaths(ctx, g)
 	if err != nil {
@@ -132,7 +143,7 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	}
 	baseTreeRaw, err := g.run(ctx, "rev-parse", string(req.Base)+"^{tree}")
 	if err != nil {
-		return nil, fmt.Errorf("harvest: base tree: %w", err)
+		return nil, &StepError{Step: "rev-parse", Err: err}
 	}
 	unchanged := tree == contract.GitSHA(strings.TrimSpace(string(baseTreeRaw)))
 	switch {
@@ -165,7 +176,7 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	}
 	leaked, err := req.Scanner.Scan(ctx, req.Clone, req.Base, commit, message)
 	if err != nil {
-		return nil, fmt.Errorf("harvest: scan: %w", err)
+		return nil, &StepError{Step: "scanner", Err: err}
 	}
 	if leaked {
 		return nil, refuse(contract.FailureClassSecretInOutput, "secret", "")
@@ -183,15 +194,15 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 // uses it to record what an archiving command changed in its checkout before the check runs.
 func Snapshot(ctx context.Context, req Request, exclude ...string) (contract.GitSHA, error) {
 	if err := os.Mkdir(req.Scratch, 0o700); err != nil {
-		return "", fmt.Errorf("harvest: scratch: %w", err)
+		return "", &StepError{Step: "scratch", Err: err}
 	}
 	g := gitRunner{req: req, env: []string{"GIT_INDEX_FILE=" + filepath.Join(req.Scratch, "index")}}
 	if _, err := g.run(ctx, "read-tree", string(req.Base)); err != nil {
-		return "", fmt.Errorf("harvest: read-tree: %w", err)
+		return "", &StepError{Step: "read-tree", Err: err}
 	}
 	pathspecs := make([]string, 0, len(exclude))
 	for _, p := range exclude {
-		pathspecs = append(pathspecs, ":(top,literal,exclude)"+p)
+		pathspecs = append(pathspecs, ":(top,literal)"+p)
 	}
 	return stage(ctx, g, pathspecs...)
 }
@@ -220,14 +231,14 @@ type change struct {
 // changedPaths reads the scratch index's own view of the workspace: every path added, modified or
 // deleted since req.Base, deduplicated, with its current on-disk size (zero for a deletion).
 func changedPaths(ctx context.Context, g gitRunner) ([]change, error) {
-	raw, err := g.run(ctx, "ls-files", "-z", "--others", "--exclude-standard", "--modified", "--deleted", "--", ".", ownerPathspec)
+	raw, err := g.run(ctx, "ls-files", "-z", "--others", "--exclude-standard", "--modified", "--deleted", "--", ".")
 	if err != nil {
-		return nil, fmt.Errorf("harvest: ls-files: %w", err)
+		return nil, &StepError{Step: "ls-files", Err: err}
 	}
 	seen := map[string]bool{}
 	var out []change
 	for _, p := range strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00") {
-		if p == "" || seen[p] {
+		if p == "" || p == OwnerFile || seen[p] {
 			continue
 		}
 		seen[p] = true
@@ -271,15 +282,32 @@ func checkLimits(changes []change, limits Limits) error {
 	return nil
 }
 
-// stage records every change the workspace holds against req.Base's tree, the owner marker aside,
-// and returns the resulting tree.
-func stage(ctx context.Context, g gitRunner, exclude ...string) (contract.GitSHA, error) {
-	if _, err := g.run(ctx, append([]string{"add", "--all", "--", ".", ownerPathspec}, exclude...)...); err != nil {
-		return "", fmt.Errorf("harvest: add: %w", err)
+// stage records every change the workspace holds against req.Base's tree, the owner marker and each
+// leave path (a literal pathspec) aside, and returns the resulting tree. A leave path is excluded from the
+// add so no object is written for it, unless the repo ignores something there: git refuses an exclude
+// pathspec naming an ignored path, and add never records ignored files anyway. Every leave path is then
+// reset to the base, which covers whatever the add did record.
+func stage(ctx context.Context, g gitRunner, leave ...string) (contract.GitSHA, error) {
+	leave = append([]string{ownerPathspec}, leave...)
+	add := []string{"add", "--all", "--", "."}
+	for _, spec := range leave {
+		ignored, err := g.run(ctx, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", spec)
+		if err != nil {
+			return "", &StepError{Step: "ls-files", Err: err}
+		}
+		if len(ignored) == 0 {
+			add = append(add, ":(exclude,top,literal)"+strings.TrimPrefix(spec, ":(top,literal)"))
+		}
+	}
+	if _, err := g.run(ctx, add...); err != nil {
+		return "", &StepError{Step: "add", Err: err}
+	}
+	if _, err := g.run(ctx, append([]string{"reset", "-q", string(g.req.Base), "--"}, leave...)...); err != nil {
+		return "", &StepError{Step: "reset", Err: err}
 	}
 	raw, err := g.run(ctx, "write-tree")
 	if err != nil {
-		return "", fmt.Errorf("harvest: write-tree: %w", err)
+		return "", &StepError{Step: "write-tree", Err: err}
 	}
 	return contract.GitSHA(strings.TrimSpace(string(raw))), nil
 }
@@ -297,7 +325,7 @@ type diffEntry struct {
 func diffTree(ctx context.Context, g gitRunner, base, tree contract.GitSHA) ([]diffEntry, error) {
 	raw, err := g.run(ctx, "diff-tree", "-r", "-z", "--raw", string(base), string(tree))
 	if err != nil {
-		return nil, fmt.Errorf("harvest: diff-tree: %w", err)
+		return nil, &StepError{Step: "diff-tree", Err: err}
 	}
 	parts := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
 	var out []diffEntry
@@ -380,7 +408,7 @@ func commitTree(ctx context.Context, g gitRunner, req Request, tree contract.Git
 	raw, err := gitx.Run(ctx, gitx.Options{Timeout: req.GitTimeout, Env: env}, req.Workspace,
 		"--git-dir="+filepath.Join(req.Clone, ".git"), "commit-tree", string(tree), "-p", string(req.Base), "-m", message)
 	if err != nil {
-		return "", fmt.Errorf("harvest: commit-tree: %w", err)
+		return "", &StepError{Step: "commit-tree", Err: err}
 	}
 	return contract.GitSHA(strings.TrimSpace(string(raw))), nil
 }
@@ -390,7 +418,7 @@ func createRef(ctx context.Context, g gitRunner, run contract.UUID, commit contr
 	ref := "refs/faro/out/" + strings.ReplaceAll(string(run), "-", "")
 	zero := strings.Repeat("0", 40)
 	if _, err := g.run(ctx, "update-ref", ref, string(commit), zero); err != nil {
-		return "", fmt.Errorf("harvest: update-ref: %w", err)
+		return "", &StepError{Step: "update-ref", Err: err}
 	}
 	return ref, nil
 }

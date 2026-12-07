@@ -67,7 +67,15 @@ func (w *Worker) finishHarvest(ctx context.Context, job contract.Job, pending *p
 		return writeJSON(filepath.Join(runDir, exitFile), pending.out)
 	default:
 		warnHarvestFailed(ctx, job, err)
-		pending.out.Failure = failure(contract.FailureClassProtocolError, "harvest", nil)
+		// The failed step is the reason on the run's end; it also keys the signature, so two different harvest
+		// failures never read as one.
+		step := "harvest"
+		var stepErr *harvest.StepError
+		if errors.As(err, &stepErr) {
+			step = stepErr.Step
+		}
+		pending.out.Failure = failure(contract.FailureClassProtocolError, "harvest:"+step, nil)
+		pending.out.Failure.ValidatorErrors = []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{{Keyword: step}}
 		return writeJSON(filepath.Join(runDir, exitFile), pending.out)
 	}
 }
