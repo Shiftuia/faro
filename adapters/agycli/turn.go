@@ -2,6 +2,7 @@ package agycli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os/exec"
@@ -59,7 +60,8 @@ func (t *turn) Mounts() []string { return []string{t.home} }
 // The CLI skips its permission prompts: inside faro's container the container is the sandbox
 // (ADR 0026), and a read-only stage is held by the container's read-only workspace mount, not by
 // the CLI. A host turn has no container, so it runs as the worker's own user, as the other
-// runners' host turns do. The prompt is read from stdin.
+// runners' host turns do. The CLI's -p takes a value and reads no plain prompt from stdin, so
+// the prompt goes in as one stream-json user message there and the flag stays empty.
 func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	agent := in.Job.Spec.Agent
 	if agent == nil {
@@ -75,17 +77,21 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	if agent.Route.Model == "" || effort == contract.EffortMax {
 		return nil, fmt.Errorf("adapters/agycli: %w: the route names no model, or effort max", worker.ErrRefused)
 	}
+	message, err := streamMessage(in.Stdin)
+	if err != nil {
+		return nil, fmt.Errorf("adapters/agycli: %w: %w", worker.ErrRefused, err)
+	}
 	t := &turn{
 		output: agent.Result.ID, stageRunID: in.Job.StageRunID, model: string(agent.Route.Model),
 		home:      string(agent.TokenFile),
 		workspace: filepath.Clean(string(in.Job.Paths.Workspace)),
-		stdin:     in.Stdin, stdout: in.Stdout, stderr: in.Stderr,
+		stdin:     message, stdout: in.Stdout, stderr: in.Stderr,
 	}
 	if !filepath.IsAbs(t.home) || filepath.Clean(t.home) != t.home || !filepath.IsAbs(t.workspace) {
 		return nil, fmt.Errorf("adapters/agycli: %w: account home %q and workspace %q must be absolute", worker.ErrRefused, t.home, t.workspace)
 	}
 	t.args = []string{
-		"-p", "--output-format", "stream-json", "--json-schema", agent.Result.Wire,
+		"--print=", "--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", agent.Result.Wire,
 		"--model", t.model, "--effort", string(effort), "--dangerously-skip-permissions",
 	}
 	switch agent.Session.Mode {
@@ -103,6 +109,22 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	t.env = []string{homeEnv + "=" + t.home, "AGY_CLI_DISABLE_AUTO_UPDATE=true", "PWD=" + t.workspace}
 	t.limits = worker.InvocationLimits(in)
 	return t, nil
+}
+
+// streamMessage wraps the prompt as the one NDJSON user message the CLI reads on stdin. The
+// encoder escapes the prompt, so any bytes in it stay data.
+func streamMessage(prompt []byte) ([]byte, error) {
+	type content struct {
+		Content string `json:"content"`
+	}
+	line, err := json.Marshal(struct {
+		Event   string  `json:"event"`
+		Message content `json:"message"`
+	}{Event: "user", Message: content{Content: string(prompt)}})
+	if err != nil {
+		return nil, fmt.Errorf("encode the prompt: %w", err)
+	}
+	return append(line, '\n'), nil
 }
 
 // validConversation reports a conversation id that can be an argument as it is: letters, digits

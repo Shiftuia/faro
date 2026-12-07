@@ -166,7 +166,7 @@ A CLI naming its own session SHALL have its confirmed one resumed, and collectio
 - **AND** the protocol has no error code, so the one terminal failure's message is the only text ever read (ADR 0033)
 
 ### Requirement: A turn of a third CLI
-A turn of the agy CLI SHALL be one print-mode invocation with `--output-format stream-json`, the stage's wire schema as `--json-schema`, the route's model and its effort (`high` by default, never `max`) and a resumed `--conversation`; its structured result SHALL be the candidate and its tokens the usage, with a null cost.
+A turn of the agy CLI SHALL be one print-mode invocation (`--print=`, stream-json in and out) whose prompt is one stream-json user message on stdin, a result with status ERROR a failure carrying its error, with the stage's wire schema as `--json-schema`, the route's model and its effort (`high` by default, never `max`) and a resumed `--conversation`; its structured result SHALL be the candidate and its tokens the usage, with a null cost.
 
 #### Scenario: An agy turn (agy: TestAgyCLIPassesTheRunnerSuite, TestAgyTurnCommandPinsRouteAndPermission, TestAgyEffortIsHighByDefaultAndNeverMax, TestAgyResumeNamesTheConfirmedConversation, TestAgyStructuredOutputIsTheCandidate, TestAgyUsageIsRecordedAndCostIsUnknown)
 - **WHEN** a route names agy for a stage of each permission, a later attempt resumes, and the result is structured, then plain

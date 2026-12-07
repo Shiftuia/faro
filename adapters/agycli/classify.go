@@ -66,6 +66,7 @@ func (r *reading) outcome(
 	}
 	if ok && event.status != statusSuccess {
 		if failed := classify(event.err); failed != nil {
+			failed.ErrorCode = reason(event.err)
 			return nil, sign(failed, exit, string(failed.Class), status(failed), pool)
 		}
 	}
@@ -84,7 +85,19 @@ func (r *reading) outcome(
 		}
 	}
 	failed := &contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassProtocolError}
+	if ok && event.status != statusSuccess {
+		failed.ErrorCode = reason(event.err)
+	}
 	return nil, sign(failed, exit, string(failed.Class))
+}
+
+// reason is a failed result's error text as the failure's error_code, whole where it fits the
+// contract's bound; a longer or unprintable text stays in the run's stdout capture.
+func reason(message string) *string {
+	if !worker.Printable(message, 64) {
+		return nil
+	}
+	return &message
 }
 
 // candidate is the result event's structured output read as the stage's result, nil when the

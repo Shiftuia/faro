@@ -1,6 +1,6 @@
 // Package agycli is the Runner adapter of the Antigravity CLI (ADR 0034): it checks its account's
 // home directory, plans each turn's command line and environment from an invocation, and reads
-// the `agy -p --output-format stream-json` event stream into a typed worker.InvocationResult, on
+// the `agy --print= --input-format stream-json --output-format stream-json` event stream into a typed worker.InvocationResult, on
 // the host or inside a container alike. The account is a HOME directory the CLI signs in and
 // refreshes in place, as the other home-account runner's account is (ADR 0033), so the turn names it and a
 // container mounts it; no sign-in value is ever copied or handed over. The worker holds a result

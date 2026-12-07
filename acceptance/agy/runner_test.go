@@ -100,8 +100,8 @@ func printMode(argv []string) (bool, string) {
 }
 
 // A turn is one agy print-mode process with the stream-json protocol, the route's model and
-// effort, the stage's wire schema as its JSON schema, the prompt on stdin or as the print
-// flag's value, in the workspace, every tool approved: the container is the sandbox, and a
+// effort, the stage's wire schema as its JSON schema, the prompt as one stream-json user
+// message on stdin, in the workspace, every tool approved: the container is the sandbox, and a
 // read-only stage is held by its read-only mount. Its environment names the account's home as
 // HOME, keeps the pinned binary from updating itself, and carries nothing of the host's that
 // could choose another account or bill an API key.
@@ -132,8 +132,7 @@ func TestAgyTurnCommandPinsRouteAndPermission(t *testing.T) {
 				t.Fatalf("turn failure %+v, result %v", got.Failure, got.Result)
 			}
 			argv := f.argv(t, 1)
-			printing, given := printMode(argv)
-			if !printing {
+			if printing, _ := printMode(argv); !printing {
 				t.Fatalf("argv %q, want agy in print mode (-p)", argv)
 			}
 			if format, ok := option(argv, "--output-format", ""); !ok || format != "stream-json" {
@@ -156,8 +155,9 @@ func TestAgyTurnCommandPinsRouteAndPermission(t *testing.T) {
 			if got := f.field(t, 1, "schema"); got != job.Spec.Agent.Result.Wire {
 				t.Errorf("JSON schema the CLI read = %q, want the job's wire copy", got)
 			}
-			if stdin := f.field(t, 1, "stdin"); stdin != prompt && given != prompt {
-				t.Errorf("prompt reached neither stdin (%q) nor the print flag (%q)", stdin, given)
+			checkArgv(t, argv, prompt)
+			if carried := promptOf(t, []byte(f.field(t, 1, "stdin"))); carried != prompt {
+				t.Errorf("stdin carries %q, want the prompt %q", carried, prompt)
 			}
 			if cwd := f.field(t, 1, "cwd"); cwd != string(job.Paths.Workspace) {
 				t.Errorf("cwd %q, want the workspace %s", cwd, job.Paths.Workspace)

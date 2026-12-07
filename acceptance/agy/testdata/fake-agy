@@ -21,6 +21,20 @@ for name in GEMINI_API_KEY GOOGLE_API_KEY GOOGLE_APPLICATION_CREDENTIALS GOOGLE_
 done
 : >>"$call/env-present"
 /bin/cat >"$call/stdin"
+# agy 1.5.25's -p/--print takes a value: a bare one followed by a flag takes that flag as its
+# prompt, and the CLI refuses the call before it starts any conversation.
+prev=
+for arg in "$@"; do
+    case "$prev" in
+        -p|--print)
+            case "$arg" in
+                -*)
+                    printf 'Error: %s took "%s" as its prompt, so the intended prompt was left as an argument and ignored. Attach the prompt to the flag (%s=...) and move %s elsewhere\n' "$prev" "$arg" "$prev" "$arg" >&2
+                    exit 2 ;;
+            esac ;;
+    esac
+    prev="$arg"
+done
 conversation=
 schema=
 while [ "$#" -gt 0 ]; do
