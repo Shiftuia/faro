@@ -3,7 +3,7 @@
 ## Next
 
 Open work lives in faro's backlog, not here (moved 2026-12-06): `faro ready --repo faro` lists what can start. One faro task per
-repo runs at a time until `integrate` lands.
+repo runs at a time until `integrate` is verified on the host (built 2026-12-07, see Not verified).
 
 Landed 2026-12-06: Pipelines page and `faro work-type list` (v0.27.0); history projection and the Now table (v0.28.0);
 lease-sized dev containers (v0.29.0); Codex runner (v0.30.0); ui-shots (v0.31.0); backlog, agent navigation and the
@@ -12,6 +12,8 @@ one-screen UI (v0.32.0); emergency stop and off switches, checked live on the ho
 Landed 2026-12-07: the test return, `dev.repo` v2 (`implement` ends `test_wrong`, `write_tests` answers `done` or `test_right`, one return per task); not yet run on the host (see Not verified). Kill metric: of the next ten `dev.repo` tasks, none stops at `implement` for a wrong protected test; checkpoint 2026-12-19.
 
 Landed 2026-12-07: rebase-and-retry on a check run's failure gate (task 1522): `rebase_retry` checks the task's change as one commit on main's current head; not yet run on the host (see Not verified).
+
+Landed 2026-12-07: the `integrate` stage, `dev.repo` v3 (task 2260): after `deliver`, faro squashes the checked change onto the `live_path`'s main, archives the task's OpenSpec change, checks the merged tree and pushes main fast-forward only, one integrate run per repo; on for every repo unless `[dev] integrate = "none"`. Kill metric: of the next ten `dev.repo` tasks, at most two need a manual merge; checkpoint 2026-12-21.
 
 **Keep** (architecture review 2026-12-02): single-writer pure core, the 3-method broker port behind a Journal, the
 opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL
@@ -56,3 +58,4 @@ In the backlog: `faro task list --state backlog --label defect` (every former K-
 | Rebase and retry (task 1522): a failed real check, a fix landing on main, `rebase_retry` | the check runs on one new commit on main's head, recorded as its output and delivered; a conflicting change ends `rebase_conflict` with no container; in `dev.repo` the review still reads implement's commit, not the rebased one | Next 5 |
 | Emergency stop follow-ups (task 1526): a halted writable run discards its partial work (proved with a fake Podman and local Git, not under `realproc`) | a `realproc` halt of a writable `dev.repo` stage: the probe image needs a writable-mode probe and a toolchain image row; then the rerun starts from the base without the partial file | Next 5 |
 | `faro task cancel` (task 1520): proved through an in-process handler, not the host socket | `faro task cancel '#42' --reason 'superseded'` on a real backlog or queued task on the host; `faro task show 42` reads the cancelled state and `faro events --task 42` shows `payload.reason` as `superseded` | Next 6 |
+| The integrate stage (task 2260): a real `dev.repo` v3 task lands on main in the owner's clone, proved with fake Podman and local Git | a real task ends `landed` with one squash commit, the owner's checkout following main clean and its `faro/*` branch gone; a dirty owner checkout makes the push fail `transient`, not land; a returned implement run's workspace holds its own earlier output, not the `live_path`'s main, so it cannot yet fetch the conflicting commit the result names | Next 5 |

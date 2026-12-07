@@ -40,8 +40,9 @@ func TestCLIWorkTypeListPrintsOneLinePerType(t *testing.T) {
 	want(t, errOut, "")
 	want(t, len(l.seen), 1)
 	want(t, l.seen[0], seen{http.MethodGet, "/v1/work-types", "", "Bearer " + token})
-	expected := typeLine(f, "dev.repo", "active", []string{"write_tests", "implement", "check", "review", "deliver"},
-		"implement→write_tests ×1", "check→implement ×2", "review→implement ×2") +
+	expected := typeLine(f, "dev.repo", "active", []string{"write_tests", "implement", "check", "review", "deliver", "integrate"},
+		"implement→write_tests ×1", "check→implement ×2", "review→implement ×2", "integrate→implement ×1",
+		"integrate→implement ×1") +
 		typeLine(f, "dev.repo-lite", "preview", []string{"implement", "check", "deliver"}, "check→implement ×2") +
 		typeLine(f, "research", "active", []string{"execute", "deliver"})
 	if out != expected {

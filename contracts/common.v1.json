@@ -237,9 +237,10 @@
       "enum": [
         "execute",
         "deliver",
-        "check"
+        "check",
+        "integrate"
       ],
-      "description": "check: a non-agent stage that runs the repo contract's [dev.check] argv in one container on the commit its input stage recorded, and routes on its exit: passed or failed."
+      "description": "check: a non-agent stage that runs the repo contract's [dev.check] argv in one container on the commit its input stage recorded, and routes on its exit: passed or failed. integrate: a non-agent stage that lands the commit its input check passed on the repo's main branch in its live_path, as one squash commit on the main branch's current head, checked there by the same argv, moving main fast-forward only; it routes landed, skipped (the repo contract opts out), conflict or failed (faro/result.integrate.v1)."
     },
     "stage_run_state": {
       "enum": [
@@ -336,7 +337,8 @@
       "x-faro-ref": "result_schemas",
       "x-faro-known": [
         "faro/delivery.v2",
-        "faro/result.check.v1"
+        "faro/result.check.v1",
+        "faro/result.integrate.v1"
       ],
       "description": "Open: a result schema id the reference data registers with its bytes; the key rule applies. Faro's own schemas are known to the build; an agent stage's comes from work_types_dir/schemas."
     },
@@ -351,9 +353,12 @@
         "delivered",
         "rejected",
         "passed",
-        "failed"
+        "failed",
+        "landed",
+        "skipped",
+        "conflict"
       ],
-      "description": "Open: a routing key the reference data registers for its result schema (the schema's status enum); the key rule applies. passed and failed are a check stage's outcomes."
+      "description": "Open: a routing key the reference data registers for its result schema (the schema's status enum); the key rule applies. passed and failed are a check stage's outcomes; landed, skipped, conflict and failed an integrate stage's."
     },
     "gate_kind": {
       "enum": [

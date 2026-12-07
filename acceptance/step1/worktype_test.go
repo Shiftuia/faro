@@ -96,7 +96,7 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 			errs = append(errs, "stage "+sid+": contract "+contract+" names no outcomes")
 		}
 		own, _ := owned[kind].(string)
-		for _, sub := range []string{"agent", "deliver", "check"} {
+		for _, sub := range []string{"agent", "deliver", "check", "integrate"} {
 			if (s[sub] != nil) != (sub == own) {
 				errs = append(errs, "stage "+sid+": kind "+kind+" owns "+own+", not "+sub)
 			}
@@ -148,21 +148,23 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 const checkOutcomes = "check: passed, failed"
 
 // stageContract is the contract a stage's outcomes come from: an execute stage's agent result schema, a deliver
-// stage's delivery.v2, a check stage's fixed pair.
+// stage's delivery.v2, a check stage's fixed pair, an integrate stage's result.integrate.v1.
 func stageContract(s map[string]any) string {
 	switch s["kind"] {
 	case "deliver":
 		return "faro/delivery.v2"
 	case "check":
 		return checkOutcomes
+	case "integrate":
+		return "faro/result.integrate.v1"
 	}
 	agent, _ := s["agent"].(map[string]any)
 	id, _ := agent["result_schema"].(string)
 	return id
 }
 
-// stageOutcomes maps each output contract the stages name to its routing keys: Faro's delivery.v2 from contracts/,
-// an execute stage's result schema from config/work-types/schemas/<id minus faro/>.json. A contract with no such
+// stageOutcomes maps each output contract the stages name to its routing keys: Faro's delivery.v2 and
+// result.integrate.v1 from contracts/, an execute stage's result schema from config/work-types/schemas/<id minus faro/>.json. A contract with no such
 // file maps to nil.
 func stageOutcomes(stages map[string]map[string]any) map[string][]string {
 	out := map[string][]string{}
@@ -177,8 +179,8 @@ func stageOutcomes(stages map[string]map[string]any) map[string][]string {
 			continue
 		}
 		path := filepath.Join(workTypesDir, "schemas", name+".json")
-		if id == "faro/delivery.v2" {
-			path = filepath.Join(contractsDir, "delivery.v2.json")
+		if id == "faro/delivery.v2" || id == "faro/result.integrate.v1" {
+			path = filepath.Join(contractsDir, name+".json")
 		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -242,6 +244,35 @@ func TestWorkTypeGraphRulesBite(t *testing.T) {
 		brk(d)
 		if len(workTypeErrors(wt, d, "research.json")) == 0 {
 			t.Errorf("the rules accept a declaration with %s", what)
+		}
+	}
+}
+
+// TestWorkTypeGraphRulesBiteIntegrate: an integrate stage's outcomes come from result.integrate.v1, so a declaration
+// that leaves one of them unrouted, or routes one it cannot produce, is refused.
+func TestWorkTypeGraphRulesBiteIntegrate(t *testing.T) {
+	wt := object(loadSchemas(t)["work-type.v2.json"])
+	stage := map[string]any{"id": "integrate", "kind": "integrate", "integrate": map[string]any{"params": map[string]any{}}}
+	edge := func(on string) any {
+		return map[string]any{"from": "integrate", "on": on, "to": map[string]any{"stage": nil, "gate": nil, "end": "done"}}
+	}
+	decl := func(ons ...string) map[string]any {
+		var edges []any
+		for _, on := range ons {
+			edges = append(edges, edge(on))
+		}
+		return map[string]any{"name": "x", "entry": "integrate", "stages": []any{stage}, "edges": edges,
+			"terminal_outcomes": []any{"done"}}
+	}
+	if errs := workTypeErrors(wt, decl("landed", "skipped", "conflict", "failed"), "x.json"); len(errs) > 0 {
+		t.Fatalf("an integrate stage routing its four outcomes fails the rules: %v", errs)
+	}
+	for what, d := range map[string]map[string]any{
+		"conflict unrouted":     decl("landed", "skipped", "failed"),
+		"an unproducible route": decl("landed", "skipped", "conflict", "failed", "passed"),
+	} {
+		if len(workTypeErrors(wt, d, "x.json")) == 0 {
+			t.Errorf("the rules accept an integrate stage with %s", what)
 		}
 	}
 }

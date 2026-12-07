@@ -53,6 +53,9 @@ func (w *Worker) Exec(ctx context.Context, runDir string) (err error) {
 	if job.Kind == contract.StageKindCheck {
 		return w.execCheck(ctx, job)
 	}
+	if job.Kind == contract.StageKindIntegrate {
+		return w.execIntegrate(ctx, job)
+	}
 	invocation, err := invocationOf(job)
 	if err != nil {
 		return err
@@ -535,10 +538,14 @@ func schemaViolations(
 				return broken
 			}
 		}
-	case job.Spec.Check != nil:
+	case job.Spec.Check != nil || job.Spec.Integrate != nil:
 		// Faro's own, built by the worker, never an agent's: decoded strictly here, the same as a
 		// deliver job's own result, so a malformed envelope never reaches recovery as a verdict.
-		if result.Schema != contract.OutputContractFaroResultCheckV1 {
+		own := contract.OutputContractFaroResultCheckV1
+		if job.Spec.Integrate != nil {
+			own = contract.OutputContractFaroResultIntegrateV1
+		}
+		if result.Schema != own {
 			return broken("", "$schema")
 		}
 		if _, err := decode.Decode(string(result.Schema), body); err != nil {

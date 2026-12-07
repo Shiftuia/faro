@@ -1,0 +1,706 @@
+package step10_test
+
+// Integrate through the writer, the dispatcher and the container worker on local Git (task 2260): once a task's
+// checked change is delivered as its branch in the repo's live_path (the owner's own clone, main checked out), the
+// integrate run fetches that clone's main, squashes the change onto it as one commit, archives the OpenSpec change the
+// task adds, runs the repo contract's check on that tree in the run's container and moves main fast-forward to the
+// commit, then deletes the task's branch. One integrate run per repo at a time, while other stages of other tasks run
+// in parallel; a main that moves during the check starts the landing over. A conflict or a red check lands nothing
+// and returns the task to implement with the evidence as its input; a repo contract with [dev] integrate = "none"
+// ends the task checked as before, its branch kept.
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/adapters/gitleaks"
+	"github.com/Shiftuia/faro/adapters/localbranch"
+	"github.com/Shiftuia/faro/broker"
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/dispatch"
+	"github.com/Shiftuia/faro/engine"
+	"github.com/Shiftuia/faro/store"
+	"github.com/Shiftuia/faro/worker"
+	"github.com/Shiftuia/faro/worktype"
+)
+
+// mainsLine and tasksLine are the two edits of src/main.go that conflict.
+const (
+	mainsLine = "package main\n\n// main's line\n"
+	tasksLine = "package main\n\n// the task's line\n"
+)
+
+// landingDeclaration is dev.repo-lite's implement (its input_from adding integrate) and check, then the shipped
+// dev.repo's deliver and integrate stages as shipped, active and named devProbe: a passed check delivers, a delivery
+// integrates, landed ends landed, skipped ends checked, conflict and failed go back to implement once, then a failure
+// gate; a failed check or a rejected delivery opens a failure gate.
+func landingDeclaration(t *testing.T) []byte {
+	t.Helper()
+	var lite, dev map[string]any
+	must(t, json.Unmarshal(shipped.WorkType(t, "dev.repo-lite"), &lite))
+	must(t, json.Unmarshal(shipped.WorkType(t, "dev.repo"), &dev))
+	find := func(d map[string]any, id string) map[string]any {
+		for _, s := range d["stages"].([]any) {
+			if m := s.(map[string]any); m["id"] == id {
+				return m
+			}
+		}
+		t.Fatalf("shipped %v has no stage %s", d["name"], id)
+		return nil
+	}
+	impl := find(lite, "implement")
+	impl["input_from"] = []any{"implement", "check", "integrate"}
+	to := func(stage, gate, end any) map[string]any {
+		return map[string]any{"stage": stage, "gate": gate, "end": end}
+	}
+	once := func(from, on string) map[string]any {
+		return map[string]any{"from": from, "on": on, "to": to("implement", nil, nil),
+			"max_traversals": 1, "exhausted": map[string]any{"gate": "failure", "end": nil}}
+	}
+	lite["name"], lite["status"] = devProbe, "active"
+	delete(lite, "gaps")
+	lite["stages"] = []any{impl, find(lite, "check"), find(dev, "deliver"), find(dev, "integrate")}
+	lite["edges"] = []any{
+		map[string]any{"from": "implement", "on": "done", "to": to("check", nil, nil)},
+		map[string]any{"from": "implement", "on": "blocked", "to": to(nil, "decision", nil)},
+		map[string]any{"from": "check", "on": "passed", "to": to("deliver", nil, nil)},
+		map[string]any{"from": "check", "on": "failed", "to": to(nil, "failure", nil)},
+		map[string]any{"from": "deliver", "on": "delivered", "to": to("integrate", nil, nil)},
+		map[string]any{"from": "deliver", "on": "rejected", "to": to(nil, "failure", nil)},
+		map[string]any{"from": "integrate", "on": "landed", "to": to(nil, nil, "landed")},
+		map[string]any{"from": "integrate", "on": "skipped", "to": to(nil, nil, "checked")},
+		once("integrate", "conflict"),
+		once("integrate", "failed"),
+	}
+	lite["terminal_outcomes"] = []any{"checked", "landed"}
+	raw, err := json.Marshal(lite)
+	must(t, err)
+	return raw
+}
+
+// landingRepo is a fixture repo whose origin main holds the [dev] contract (dev, then the check table), a guide, a
+// program and one OpenSpec capability, and whose live_path is the owner's clone of origin with main checked out.
+func landingRepo(t *testing.T, dev string) contract.ConfigReposElem {
+	t.Helper()
+	repo := devRepo(t, map[string]string{
+		"faro-contract.toml":             devContract(dev),
+		"docs/guide.md":                  "guide\n",
+		"src/main.go":                    "package main\n",
+		"openspec/specs/widgets/spec.md": "# widgets\n\nOld.\n",
+	}, nil)
+	root := filepath.Dir(string(repo.Path))
+	git(t, root, "clone", "-q", repo.Remote, "live")
+	live := contract.AbsPath(filepath.Join(root, "live"))
+	repo.LivePath = &live
+	return repo
+}
+
+// integrating is the fixture [dev] table with no integrate key; optingOut declares integrate = "none".
+func integrating() string { return devTable("build", `["docs/"]`, "1024") }
+
+func optingOut() string {
+	return strings.Replace(integrating(), "\n\n[dev.check]", "\nintegrate = \"none\"\n\n[dev.check]", 1)
+}
+
+// landingFixture is landingRepo and the run fixture whose fake Podman PATH reaches the host's git.
+func landingFixture(t *testing.T, dev string) (runFixture, contract.ConfigReposElem) {
+	t.Helper()
+	gitPath := lookGit(t)
+	repo := landingRepo(t, dev)
+	f := preparedRun(t)
+	withGit(t, f, gitPath)
+	return f, repo
+}
+
+// landingTask is one task of the flow: its title and its implement runs in order, each one's work and result members
+// over a done result's.
+type landingTask struct {
+	title string
+	steps []agentStep
+}
+
+// landingFlow runs its tasks, all submitted on repo before the first dispatch, through the writer, the dispatcher
+// and the container worker with the local-branch Deliverer. A check run exits 0; integrate run n (in the order their
+// units start) runs its check exiting integrateExits[n], 0 past them, after beforeIntegrate.
+type landingFlow struct {
+	repo            contract.ConfigReposElem
+	tasks           []landingTask
+	integrateExits  []string
+	beforeIntegrate func(t *testing.T, fake fakePodman, n int, job contract.Job)
+}
+
+type landingOutcome struct {
+	// details are the tasks' details in flow.tasks order.
+	details []contract.TaskDetail
+	// jobs are the published jobs by run.
+	jobs map[contract.UUID]contract.Job
+	// alongside holds, by integrate run, the other integrate runs admitted or running as its unit starts.
+	alongside map[contract.UUID][]contract.UUID
+	// parallel is true once an implement run's unit started while another task's implement run was admitted.
+	parallel bool
+}
+
+// activeRun is a run the writer admitted that has not ended.
+func activeRun(r contract.StageRunRecord) bool {
+	return r.State == contract.StageRunStateStarting || r.State == contract.StageRunStateRunning ||
+		r.State == contract.StageRunStateStopping
+}
+
+func runLandingFlow(t *testing.T, f runFixture, flow landingFlow) landingOutcome {
+	t.Helper()
+	requireSandbox(t)
+	ctx := withTimeout(t)
+	db := migratedResearchDB(t)
+	cfg := example[contract.Config](t, "config.example")
+	configureRunRoots(&cfg, f)
+	withDev(t, &cfg, flow.repo, 4096)
+	cfg.Capacity["check"] = contract.CapacityRow{CPUTokens: 1, MemMiB: 4096}
+	rev := contract.GitSHA(strings.Repeat("a", 40))
+	local := broker.NewNone()
+	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)
+
+	raw := landingDeclaration(t)
+	decls, err := worktype.Load(map[string][]byte{devProbe + ".json": raw, devSchemaFile: shipped.AllSchemas(t)[devSchemaFile]})
+	must(t, err)
+	must(t, writer.ApplyConfig(ctx, rev, []engine.WorkTypeBody{{Ref: decls[0].Ref, JSON: raw, Schemas: decls[0].Schemas}}))
+	var ids []contract.UUID
+	steps := map[contract.UUID][]agentStep{}
+	for _, task := range flow.tasks {
+		id := submitLanding(t, writer, flow.repo.ID, task.title)
+		ids = append(ids, id)
+		steps[id] = slices.Clone(task.steps)
+	}
+	stamp, err := store.CanonicalTS(fixtureClock().Format(time.RFC3339Nano))
+	must(t, err)
+	detail := func(id contract.UUID) contract.TaskDetail {
+		d, found, err := engine.TaskDetail(ctx, db, cfg, contract.Timestamp(stamp), id)
+		must(t, err)
+		if !found {
+			t.Fatalf("task %s is missing", id)
+		}
+		return d
+	}
+
+	out := landingOutcome{jobs: map[contract.UUID]contract.Job{}, alongside: map[contract.UUID][]contract.UUID{}}
+	units := &quietUnit{}
+	deps := worker.Dependencies{
+		State: writer, Systemd: units, Launcher: local.(broker.Launcher), Process: forbiddenHostProcess{},
+		Now: fixtureClock, Revision: rev, Executable: "/fixture/faro", Checkout: pinnedCheckout, Repos: shipped.Remotes(cfg),
+		Instructions:   func(context.Context, contract.Job) (string, error) { return "Fixture role", nil },
+		SensitivePaths: sensitive, SecretScanner: gitleaks.New(string(cfg.Harvest.Gitleaks)),
+		Deliverers: map[contract.Key]worker.Deliverer{"local-branch": localbranch.New(localbranch.Settings{GitTimeout: time.Minute})},
+	}
+	w := containerWorker(f.settings, deps)
+	integrations := 0
+	units.start = func(ctx context.Context, spec worker.UnitSpec) {
+		var job contract.Job
+		must(t, json.Unmarshal(read(t, filepath.Join(spec.Launch.Argv[len(spec.Launch.Argv)-1], "job.json")), &job))
+		out.jobs[job.StageRunID] = job
+		f.fake.put(t, "running", runName(job.StageRunID))
+		for _, id := range ids {
+			for _, r := range detail(id).StageRuns {
+				if r.ID == job.StageRunID || !activeRun(r) || r.Stage != job.Stage {
+					continue
+				}
+				switch {
+				case job.Kind == contract.StageKindIntegrate:
+					out.alongside[job.StageRunID] = append(out.alongside[job.StageRunID], r.ID)
+				case job.Stage == "implement" && id != job.TaskID:
+					out.parallel = true
+				}
+			}
+		}
+		switch job.Kind {
+		case contract.StageKindExecute:
+			queue := steps[job.TaskID]
+			if len(queue) == 0 {
+				t.Fatalf("an unscripted %s run of task %s", job.Stage, job.TaskID)
+			}
+			step := queue[0]
+			steps[job.TaskID] = queue[1:]
+			f.fake.put(t, "turn-false", string(devTurn(t, job, step.result)))
+			f.fake.put(t, "turn-true", string(devTurn(t, job, step.result)))
+			step.edit(t, string(job.Paths.Workspace))
+		case contract.StageKindDeliver:
+		case contract.StageKindCheck:
+			f.fake.put(t, "check-exit", "0")
+		case contract.StageKindIntegrate:
+			exit := "0"
+			if integrations < len(flow.integrateExits) {
+				exit = flow.integrateExits[integrations]
+			}
+			f.fake.put(t, "check-exit", exit)
+			if flow.beforeIntegrate != nil {
+				flow.beforeIntegrate(t, f.fake, integrations, job)
+			}
+			integrations++
+		}
+		must(t, w.Exec(ctx, string(job.Paths.RunDir)))
+	}
+	handled := map[contract.UUID]bool{}
+	for range 40 {
+		started := 0
+		must(t, dispatch.Once(ctx, db, stamp, 20, writer.ClaimCommandAttempt, func(cmd contract.CommandRecord, attempt int64) error {
+			if cmd.Kind != contract.CommandKindStartJob || handled[cmd.ID] {
+				return nil
+			}
+			handled[cmd.ID] = true
+			started++
+			if err := writer.ReconcileCapacity(ctx); err != nil {
+				return err
+			}
+			return w.Handle(ctx, cmd, attempt)
+		}))
+		must(t, writer.Schedule(ctx))
+		if started == 0 {
+			break
+		}
+	}
+	for _, id := range ids {
+		if len(steps[id]) != 0 {
+			t.Errorf("task %s left %d scripted implement runs unrun\nruns %q", id, len(steps[id]), ended(detail(id).StageRuns))
+		}
+		out.details = append(out.details, detail(id))
+	}
+	return out
+}
+
+// submitLanding submits a task of the applied landing declaration titled title on repo and schedules it.
+func submitLanding(t *testing.T, writer *engine.Engine, repo contract.Key, title string) contract.UUID {
+	t.Helper()
+	ctx := t.Context()
+	spec := example[contract.TaskSpec](t, "task-spec.research")
+	spec.WorkType, spec.Role, spec.Options, spec.Title = devProbe, nil, nil, title
+	spec.IdempotencyKey = contract.IdempotencyKey("landing-" + strings.ReplaceAll(title, " ", "-"))
+	spec.Repos = []contract.TaskRepo{{RepoID: repo, Kind: contract.RepoKindPrimary}}
+	reply, err := writer.CreateTask(ctx, contract.Actor{Kind: "human", ID: "reviewer"}, spec, contract.SHA256(strings.Repeat("b", 64)))
+	must(t, err)
+	must(t, writer.Schedule(ctx))
+	return reply.TaskID
+}
+
+// integrateOutcome requires run to be a succeeded integrate run storing a faro/result.integrate.v1 result routed by
+// its status, and returns that result.
+func integrateOutcome(t *testing.T, run contract.StageRunRecord, status contract.IntegrateStatus) contract.IntegrateResult {
+	t.Helper()
+	if run.Stage != "integrate" || run.State != contract.StageRunStateSucceeded || run.Result == nil {
+		t.Fatalf("%s run %s(%s) with result %v, want a succeeded integrate run with a result", run.Stage, run.State,
+			optional(run.FailureClass), run.Result)
+	}
+	if run.ResultSchema == nil || *run.ResultSchema != contract.OutputContractFaroResultIntegrateV1 {
+		t.Fatalf("result schema %v, want faro/result.integrate.v1", run.ResultSchema)
+	}
+	raw, err := json.Marshal(*run.Result)
+	must(t, err)
+	var result contract.IntegrateResult
+	must(t, json.Unmarshal(raw, &result))
+	if result.Status != status || run.RoutingKey == nil || string(*run.RoutingKey) != string(status) {
+		t.Fatalf("status %s routed %v, want %s both", result.Status, run.RoutingKey, status)
+	}
+	return result
+}
+
+// wantLanded requires a landed result whose commit is main's only child at the head it fetched, checked green, with
+// attempts fetches and the archived changes, and returns the commit.
+func wantLanded(t *testing.T, r contract.IntegrateResult, attempts int, archived ...contract.Key) string {
+	t.Helper()
+	if r.Commit == nil || r.Check == nil || r.Check.ExitCode == nil || *r.Check.ExitCode != 0 || r.Check.TimedOut {
+		t.Fatalf("landed result %+v, want its commit and a green check", r)
+	}
+	if !slices.Equal(r.Check.Argv, checkArgv) || r.Check.Image != toolchainImage {
+		t.Errorf("landed check ran %q in %s, want the contract's %q in the toolchain image", r.Check.Argv, r.Check.Image, checkArgv)
+	}
+	equal(t, "landing attempts", r.Attempts, attempts)
+	if len(r.Paths) != 0 || !slices.Equal(r.Archived, archived) {
+		t.Errorf("landed paths %q and archived %q, want none and %q", r.Paths, r.Archived, archived)
+	}
+	return string(*r.Commit)
+}
+
+// parentsOf is commit's parents as git lists them.
+func parentsOf(t *testing.T, dir, commit string) string {
+	t.Helper()
+	line := git(t, dir, "rev-list", "--parents", "-n", "1", commit)
+	return strings.TrimSpace(strings.TrimPrefix(line, commit))
+}
+
+// liveMain is the main branch of the repo's live_path.
+func liveMain(t *testing.T, repo contract.ConfigReposElem) string {
+	t.Helper()
+	return git(t, string(*repo.LivePath), "rev-parse", "refs/heads/main")
+}
+
+// gitSucceeds runs git in dir as git does and reports whether it exited 0.
+func gitSucceeds(t *testing.T, dir string, args ...string) bool {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-c", "core.hooksPath=/dev/null"}, args...)...)
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
+	return cmd.Run() == nil
+}
+
+// wantOnlyFastForwards requires every value main ever held in the live_path, by its reflog, to be an ancestor of the
+// next one.
+func wantOnlyFastForwards(t *testing.T, repo contract.ConfigReposElem) {
+	t.Helper()
+	live := string(*repo.LivePath)
+	heads := strings.Fields(git(t, live, "reflog", "show", "--format=%H", "refs/heads/main"))
+	for i := 0; i+1 < len(heads); i++ {
+		if !gitSucceeds(t, live, "merge-base", "--is-ancestor", heads[i+1], heads[i]) {
+			t.Errorf("main moved from %s to %s, not a fast-forward", heads[i+1], heads[i])
+		}
+	}
+}
+
+// wantOwnersCheckoutFollows requires the live_path's checkout still on main with a clean work tree and index.
+func wantOwnersCheckoutFollows(t *testing.T, repo contract.ConfigReposElem) {
+	t.Helper()
+	live := string(*repo.LivePath)
+	equal(t, "the owner's HEAD", git(t, live, "symbolic-ref", "HEAD"), "refs/heads/main")
+	equal(t, "the owner's status", git(t, live, "status", "--porcelain", "--untracked-files=all"), "")
+}
+
+// taskBranches are the faro/* branches in the live_path.
+func taskBranches(t *testing.T, repo contract.ConfigReposElem) string {
+	t.Helper()
+	return git(t, string(*repo.LivePath), "for-each-ref", "--format=%(refname)", "refs/heads/faro/")
+}
+
+// branchOf is the local-branch Deliverer's branch of the task.
+func branchOf(task contract.TaskRecord) string {
+	return "refs/heads/faro/" + strconv.FormatInt(int64(task.Seq), 10) + "-" + string(task.ID)[len(task.ID)-8:]
+}
+
+// commitMessage is the landing's message for the task whose implement result summarised summary.
+func commitMessage(task contract.TaskRecord, summary string) string {
+	return task.Spec.Title + "\n\n" + summary + "\n\nfaro task #" + strconv.FormatInt(int64(task.Seq), 10)
+}
+
+// commandsIn counts the execs into run's container whose argv holds word.
+func commandsIn(t *testing.T, f runFixture, run contract.UUID, word string) int {
+	t.Helper()
+	n := 0
+	for _, call := range f.fake.calls(t) {
+		args := normalizeArgs(call)
+		if args[0] == "exec" && slices.Contains(args, word) &&
+			slices.ContainsFunc(args, func(a string) bool { return matchesFakeContainer(runName(run), a) }) {
+			n++
+		}
+	}
+	return n
+}
+
+func note(name, summary string) agentStep {
+	return agentStep{stage: "implement", edit: editFiles(map[string]string{name: summary + "\n"}),
+		result: map[string]any{"summary": summary}}
+}
+
+// Two tasks on one repo: their implement runs are admitted together, their integrate runs never are, and both land on
+// main in turn, each one squash commit of its own change on top of the other's, with the task's title, summary and
+// seq, by Faro's author. main only moves fast-forward, the owner's checkout follows it clean, origin stays as it
+// was, and no task branch is left.
+func TestTwoTasksOnOneRepoLandOnMainInSequence(t *testing.T) {
+	withAdapter(t, func(t *testing.T) {
+		f, repo := landingFixture(t, integrating())
+		m0 := liveMain(t, repo)
+		out := runLandingFlow(t, f, landingFlow{repo: repo, tasks: []landingTask{
+			{title: "Add note A", steps: []agentStep{note("notes/a.txt", "Adds note A.")}},
+			{title: "Add note B", steps: []agentStep{note("notes/b.txt", "Adds note B.")}},
+		}})
+		if !out.parallel {
+			t.Error("no implement run started while the other task's was admitted: the tasks did not run in parallel")
+		}
+		type landing struct {
+			task    contract.TaskRecord
+			result  contract.IntegrateResult
+			file    string
+			summary string
+		}
+		var landings []landing
+		for i, d := range out.details {
+			runs := wantStages(t, d, "implement", "check", "deliver", "integrate")
+			if o := d.Task.Outcome; o == nil || o.Code != "landed" {
+				t.Fatalf("task %d outcome %+v, want landed", i, o)
+			}
+			integ := runs[3]
+			if others := out.alongside[integ.ID]; len(others) != 0 {
+				t.Errorf("integrate run %s started while integrate runs %v were admitted", integ.ID, others)
+			}
+			file, summary := "notes/a.txt", "Adds note A."
+			if i == 1 {
+				file, summary = "notes/b.txt", "Adds note B."
+			}
+			landings = append(landings, landing{d.Task, integrateOutcome(t, integ, contract.IntegrateStatusLanded), file, summary})
+		}
+		if landings[0].result.Main != contract.GitSHA(m0) {
+			landings[0], landings[1] = landings[1], landings[0]
+		}
+		first, second := landings[0], landings[1]
+		live := string(*repo.LivePath)
+		c1, c2 := wantLanded(t, first.result, 1), wantLanded(t, second.result, 1)
+		equal(t, "the first landing's main", string(first.result.Main), m0)
+		equal(t, "the second landing's main", string(second.result.Main), c1)
+		equal(t, "the first landing's parents", parentsOf(t, live, c1), m0)
+		equal(t, "the second landing's parents", parentsOf(t, live, c2), c1)
+		equal(t, "the first landing's change", git(t, live, "diff", "--name-only", m0, c1), first.file)
+		equal(t, "the second landing's change", git(t, live, "diff", "--name-only", c1, c2), second.file)
+		equal(t, "live main", liveMain(t, repo), c2)
+		for _, l := range landings {
+			commit := string(*l.result.Commit)
+			equal(t, "landing message", strings.TrimSpace(git(t, live, "log", "-1", "--format=%B", commit)), commitMessage(l.task, l.summary))
+			equal(t, "landing author", git(t, live, "log", "-1", "--format=%an <%ae>", commit), faroAuthor.Name+" <"+faroAuthor.Email+">")
+			equal(t, "the owner's "+l.file, string(read(t, filepath.Join(live, filepath.FromSlash(l.file)))), l.summary+"\n")
+		}
+		wantOnlyFastForwards(t, repo)
+		wantOwnersCheckoutFollows(t, repo)
+		equal(t, "task branches left", taskBranches(t, repo), "")
+		equal(t, "origin main", mainHead(t, repo), m0)
+	})
+}
+
+// The task adds an OpenSpec change: the landing archives it with `openspec archive <id> -y` in the run's container
+// before the check, so the landed commit holds the archived spec and neither the change folder nor the changes
+// archive folder; what the check writes into its tree never lands.
+func TestALandingArchivesTheTasksOpenSpecChange(t *testing.T) {
+	withAdapter(t, func(t *testing.T) {
+		f, repo := landingFixture(t, integrating())
+		m0 := liveMain(t, repo)
+		change := map[string]string{
+			"notes/change.txt":                                   "the agent's work\n",
+			"openspec/changes/demo-change/proposal.md":           "## Why\n\nWidgets change.\n",
+			"openspec/changes/demo-change/specs/widgets/spec.md": "# widgets\n\nNew.\n",
+		}
+		out := runLandingFlow(t, f, landingFlow{repo: repo,
+			tasks: []landingTask{{title: "Change widgets", steps: []agentStep{{stage: "implement", edit: editFiles(change)}}}},
+			beforeIntegrate: func(t *testing.T, fake fakePodman, _ int, _ contract.Job) {
+				fake.put(t, "check-writes", ".tmpchk/artifact.txt")
+			}})
+		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate")
+		integ := runs[3]
+		commit := wantLanded(t, integrateOutcome(t, integ, contract.IntegrateStatusLanded), 1, "demo-change")
+		live := string(*repo.LivePath)
+		equal(t, "landed parents", parentsOf(t, live, commit), m0)
+		files := strings.Fields(git(t, live, "ls-tree", "-r", "--name-only", commit))
+		want := []string{"docs/guide.md", "faro-contract.toml", "notes/change.txt", "openspec/specs/widgets/spec.md", "src/main.go"}
+		if !slices.Equal(files, want) {
+			t.Fatalf("landed tree %q, want %q: the change archived, no archive folder and no check artifact", files, want)
+		}
+		equal(t, "the archived spec", git(t, live, "show", commit+":openspec/specs/widgets/spec.md"), "# widgets\n\nNew.")
+
+		archives, checks := commandsIn(t, f, integ.ID, "openspec"), commandsIn(t, f, integ.ID, checkArgv[0])
+		if archives != 1 || checks != 1 {
+			t.Fatalf("integrate container ran openspec %d and the check %d times, want once each", archives, checks)
+		}
+		var order []string
+		for _, call := range f.fake.calls(t) {
+			args := normalizeArgs(call)
+			if args[0] != "exec" || !slices.ContainsFunc(args, func(a string) bool { return matchesFakeContainer(runName(integ.ID), a) }) {
+				continue
+			}
+			if i := slices.Index(args, "openspec"); i >= 0 {
+				if !slices.Equal(args[i:], []string{"openspec", "archive", "demo-change", "-y"}) {
+					t.Errorf("openspec argv %q, want openspec archive demo-change -y", args[i:])
+				}
+				order = append(order, "archive")
+			} else if slices.Contains(args, checkArgv[0]) {
+				order = append(order, "check")
+			}
+		}
+		if !slices.Equal(order, []string{"archive", "check"}) {
+			t.Errorf("integrate commands %v, want the archive before the check", order)
+		}
+		wantOwnersCheckoutFollows(t, repo)
+	})
+}
+
+// main moves while the merged tree's check runs: the landing starts over from a new fetch, squashing the change onto
+// the moved head, checks again and lands there; main only ever moved fast-forward.
+func TestMainMovingDuringTheCheckStartsTheLandingOver(t *testing.T) {
+	withAdapter(t, func(t *testing.T) {
+		f, repo := landingFixture(t, integrating())
+		m0 := liveMain(t, repo)
+		live := string(*repo.LivePath)
+		out := runLandingFlow(t, f, landingFlow{repo: repo,
+			tasks: []landingTask{{title: "Add a note", steps: []agentStep{{stage: "implement", edit: addNote}}}},
+			beforeIntegrate: func(t *testing.T, fake fakePodman, _ int, _ contract.Job) {
+				fake.put(t, "check-moves-main", live)
+			}})
+		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate")
+		result := integrateOutcome(t, runs[3], contract.IntegrateStatusLanded)
+		commit := wantLanded(t, result, 2)
+		racer := string(result.Main)
+		if racer == m0 {
+			t.Fatalf("landed on %s, the head fetched before main moved", m0)
+		}
+		equal(t, "the racing commit's parents", parentsOf(t, live, racer), m0)
+		equal(t, "the racing commit's change", git(t, live, "diff", "--name-only", m0, racer), "racer.txt")
+		equal(t, "landed parents", parentsOf(t, live, commit), racer)
+		equal(t, "the landing's change", git(t, live, "diff", "--name-only", racer, commit), "notes/change.txt")
+		equal(t, "live main", liveMain(t, repo), commit)
+		if checks := commandsIn(t, f, runs[3].ID, checkArgv[0]); checks != 2 {
+			t.Errorf("the check ran %d times, want twice: once per fetch", checks)
+		}
+		wantOnlyFastForwards(t, repo)
+		wantOwnersCheckoutFollows(t, repo)
+		equal(t, "task branches left", taskBranches(t, repo), "")
+	})
+}
+
+// wantReturnedInput requires implement run impl's published job to take integ's stored result as its input.
+func wantReturnedInput(t *testing.T, out landingOutcome, impl, integ contract.StageRunRecord) {
+	t.Helper()
+	job, ok := out.jobs[impl.ID]
+	if !ok || job.Spec.Agent == nil {
+		t.Fatalf("no published agent job for implement run %s", impl.ID)
+	}
+	in := job.Spec.Agent.Inputs.StageResult
+	if in == nil || in.StageRunID != integ.ID || in.Stage != "integrate" || integ.RoutingKey == nil || in.RoutingKey != *integ.RoutingKey {
+		t.Fatalf("implement input %+v, want integrate run %s's result", in, integ.ID)
+	}
+	got, err := json.Marshal(in.Body)
+	must(t, err)
+	want, err := json.Marshal(*integ.Result)
+	must(t, err)
+	equal(t, "implement's input body", string(got), string(want))
+}
+
+// main took a commit editing the line the task edits: the landing conflicts before any container, naming the path and
+// main's head, with main and the owner's checkout untouched; implement takes that result as its input, its rebased
+// change is checked and delivered again, and the second integrate lands it on the same head.
+func TestAConflictReturnsToImplementAndTheRebasedChangeLands(t *testing.T) {
+	withAdapter(t, func(t *testing.T) {
+		f, repo := landingFixture(t, integrating())
+		live := string(*repo.LivePath)
+		commitFiles(t, live, map[string]string{"src/main.go": mainsLine}, "main edits the program")
+		m1 := liveMain(t, repo)
+		out := runLandingFlow(t, f, landingFlow{repo: repo, tasks: []landingTask{{title: "Edit the program", steps: []agentStep{
+			{stage: "implement", edit: editFiles(map[string]string{"src/main.go": tasksLine, "notes/change.txt": "the agent's work\n"})},
+			{stage: "implement", edit: editFiles(map[string]string{"src/main.go": mainsLine})},
+		}}}})
+		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "implement", "check", "deliver", "integrate")
+		conflict := integrateOutcome(t, runs[3], contract.IntegrateStatusConflict)
+		equal(t, "conflict main", string(conflict.Main), m1)
+		if !slices.Equal(conflict.Paths, []contract.RelPath{"src/main.go"}) || conflict.Commit != nil || conflict.Check != nil ||
+			len(conflict.Archived) != 0 || conflict.Attempts != 1 {
+			t.Fatalf("conflict %+v, want the path src/main.go alone, no commit, no check, nothing archived, one fetch", conflict)
+		}
+		if create, execs := checkContainer(t, f, runs[3].ID); create != nil || len(execs) != 0 {
+			t.Errorf("the conflicting landing created container %q with %d commands, want none", create, len(execs))
+		}
+		wantReturnedInput(t, out, runs[4], runs[3])
+
+		commit := wantLanded(t, integrateOutcome(t, runs[7], contract.IntegrateStatusLanded), 1)
+		equal(t, "landed parents", parentsOf(t, live, commit), m1)
+		equal(t, "the landing's change", git(t, live, "diff", "--name-only", m1, commit), "notes/change.txt")
+		equal(t, "landed program", git(t, live, "show", commit+":src/main.go"), strings.TrimSpace(mainsLine))
+		if o := out.details[0].Task.Outcome; o == nil || o.Code != "landed" {
+			t.Fatalf("outcome %+v, want landed", o)
+		}
+		equal(t, "live main", liveMain(t, repo), commit)
+		wantOnlyFastForwards(t, repo)
+		wantOwnersCheckoutFollows(t, repo)
+		equal(t, "task branches left", taskBranches(t, repo), "")
+	})
+}
+
+// A change that still conflicts after its return conflicts again, and that second conflict opens a failure gate on the
+// second integrate run; main stays where it was.
+func TestASecondConflictOpensAFailureGate(t *testing.T) {
+	withAdapter(t, func(t *testing.T) {
+		f, repo := landingFixture(t, integrating())
+		commitFiles(t, string(*repo.LivePath), map[string]string{"src/main.go": mainsLine}, "main edits the program")
+		m1 := liveMain(t, repo)
+		out := runLandingFlow(t, f, landingFlow{repo: repo, tasks: []landingTask{{title: "Edit the program", steps: []agentStep{
+			{stage: "implement", edit: editFiles(map[string]string{"src/main.go": tasksLine})},
+			{stage: "implement", edit: editFiles(map[string]string{"notes/change.txt": "not a rebase\n"})},
+		}}}})
+		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "implement", "check", "deliver", "integrate")
+		integrateOutcome(t, runs[3], contract.IntegrateStatusConflict)
+		integrateOutcome(t, runs[7], contract.IntegrateStatusConflict)
+		g := openFailureGate(out.details[0])
+		if g == nil || g.StageRunID == nil || *g.StageRunID != runs[7].ID || g.Context.Source != contract.ContextSourceEdgeBound {
+			t.Fatalf("open gate %+v, want a failure gate on the second integrate run from its edge's bound", g)
+		}
+		equal(t, "task state", out.details[0].Task.State, contract.TaskStateBlocked)
+		equal(t, "live main", liveMain(t, repo), m1)
+		wantOnlyFastForwards(t, repo)
+	})
+}
+
+// The merged tree's check fails: nothing lands and the result names main's head, the merged commit (kept in Faro's
+// clone, its parent that head) and the check's output; implement takes that result as its input, and its fix lands.
+func TestARedCheckAfterTheMergeReturnsToImplementWithItsOutput(t *testing.T) {
+	withAdapter(t, func(t *testing.T) {
+		f, repo := landingFixture(t, integrating())
+		m0 := liveMain(t, repo)
+		red := "--- FAIL: TestMergedTree (0.01s)\nmerged tree broken\n"
+		out := runLandingFlow(t, f, landingFlow{repo: repo, integrateExits: []string{"3"},
+			tasks: []landingTask{{title: "Add a note", steps: []agentStep{
+				{stage: "implement", edit: addNote},
+				{stage: "implement", edit: editFiles(map[string]string{"notes/fix.txt": "the fix\n"})},
+			}}},
+			beforeIntegrate: func(t *testing.T, fake fakePodman, n int, _ contract.Job) {
+				if n == 0 {
+					fake.put(t, "check-stdout", red)
+					return
+				}
+				fake.put(t, "check-stdout", "ok\n")
+			}})
+		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "implement", "check", "deliver", "integrate")
+		failed := integrateOutcome(t, runs[3], contract.IntegrateStatusFailed)
+		equal(t, "failed main", string(failed.Main), m0)
+		if failed.Commit == nil || failed.Check == nil || failed.Check.ExitCode == nil || *failed.Check.ExitCode != 3 ||
+			failed.Check.LogTail != red || len(failed.Paths) != 0 || failed.Attempts != 1 {
+			t.Fatalf("failed result %+v, want the merged commit and the check's exit 3 with its output", failed)
+		}
+		merged := string(*failed.Commit)
+		clone := string(repo.Path)
+		equal(t, "the merged commit's parents", parentsOf(t, clone, merged), m0)
+		equal(t, "the merged commit's change", git(t, clone, "diff", "--name-only", m0, merged), "notes/change.txt")
+		wantReturnedInput(t, out, runs[4], runs[3])
+
+		commit := wantLanded(t, integrateOutcome(t, runs[7], contract.IntegrateStatusLanded), 1)
+		equal(t, "landed parents", parentsOf(t, string(*repo.LivePath), commit), m0)
+		equal(t, "the landing's change", git(t, string(*repo.LivePath), "diff", "--name-only", m0, commit), "notes/change.txt\nnotes/fix.txt")
+		equal(t, "live main", liveMain(t, repo), commit)
+		wantOnlyFastForwards(t, repo)
+		equal(t, "task branches left", taskBranches(t, repo), "")
+	})
+}
+
+// A repo contract with [dev] integrate = "none": integrate ends skipped with no container, main and the owner's
+// checkout stay as they were, the task's branch stays for a human merge and the task ends checked.
+func TestARepoThatOptsOutKeepsItsBranchAndEndsChecked(t *testing.T) {
+	withAdapter(t, func(t *testing.T) {
+		f, repo := landingFixture(t, optingOut())
+		m0 := liveMain(t, repo)
+		out := runLandingFlow(t, f, landingFlow{repo: repo,
+			tasks: []landingTask{{title: "Add a note", steps: []agentStep{{stage: "implement", edit: addNote}}}}})
+		d := out.details[0]
+		runs := wantStages(t, d, "implement", "check", "deliver", "integrate")
+		skipped := integrateOutcome(t, runs[3], contract.IntegrateStatusSkipped)
+		equal(t, "skipped main", string(skipped.Main), m0)
+		if skipped.Commit != nil || skipped.Check != nil || len(skipped.Paths) != 0 || len(skipped.Archived) != 0 {
+			t.Fatalf("skipped result %+v, want no commit, check, path or archive", skipped)
+		}
+		if create, execs := checkContainer(t, f, runs[3].ID); create != nil || len(execs) != 0 {
+			t.Errorf("the skipped landing created container %q with %d commands, want none", create, len(execs))
+		}
+		if o := d.Task.Outcome; o == nil || o.Code != "checked" {
+			t.Fatalf("outcome %+v, want checked", o)
+		}
+		equal(t, "live main", liveMain(t, repo), m0)
+		checked := checkVerdict(t, runs[1], contract.CheckStatusPassed).Commit
+		equal(t, "the task's branch", git(t, string(*repo.LivePath), "rev-parse", branchOf(d.Task)), string(checked))
+		wantOwnersCheckoutFollows(t, repo)
+	})
+}

@@ -47,22 +47,32 @@ func (w *Worker) rebaseOntoMain(
 		return "", err
 	}
 	tree, _, _ := strings.Cut(strings.TrimSpace(string(raw)), "\n")
-	who := job.Dev.Harvest.Author
-	stamp := fmt.Sprintf("@%d +0000", w.deps.Now().Unix())
 	message := fmt.Sprintf("Rebase %s onto %s\n\nFaro-Task: %s\nFaro-Run: %s\n", co.Commit, mainPin, job.TaskID, job.StageRunID)
-	out, err := gitx.Run(ctx, gitx.Options{Timeout: w.deps.GitTimeout, Env: []string{
-		"GIT_AUTHOR_NAME=" + who.Name, "GIT_AUTHOR_EMAIL=" + who.Email, "GIT_AUTHOR_DATE=" + stamp,
-		"GIT_COMMITTER_NAME=" + who.Name, "GIT_COMMITTER_EMAIL=" + who.Email, "GIT_COMMITTER_DATE=" + stamp,
-	}}, clone, "commit-tree", tree, "-p", string(mainPin), "-m", message)
+	commit, err := w.commitTree(ctx, clone, job.Dev.Harvest.Author, tree, mainPin, message)
 	if err != nil {
 		return "", err
 	}
-	commit := contract.GitSHA(strings.TrimSpace(string(out)))
 	// No old value: a Prepare that ran before and did not finish leaves its own ref, which this one replaces.
 	if _, err := runGit(ctx, w.deps.GitTimeout, clone, "update-ref", outRefOf(job.StageRunID), string(commit)); err != nil {
 		return "", err
 	}
 	return commit, nil
+}
+
+// commitTree writes tree as a commit of parent in clone, authored and committed by who at the worker's clock, message
+// verbatim.
+func (w *Worker) commitTree(
+	ctx context.Context, clone string, who contract.GitIdentity, tree string, parent contract.GitSHA, message string,
+) (contract.GitSHA, error) {
+	stamp := fmt.Sprintf("@%d +0000", w.deps.Now().Unix())
+	out, err := gitx.Run(ctx, gitx.Options{Timeout: w.deps.GitTimeout, Env: []string{
+		"GIT_AUTHOR_NAME=" + who.Name, "GIT_AUTHOR_EMAIL=" + who.Email, "GIT_AUTHOR_DATE=" + stamp,
+		"GIT_COMMITTER_NAME=" + who.Name, "GIT_COMMITTER_EMAIL=" + who.Email, "GIT_COMMITTER_DATE=" + stamp,
+	}}, clone, "commit-tree", tree, "-p", string(parent), "-m", message)
+	if err != nil {
+		return "", err
+	}
+	return contract.GitSHA(strings.TrimSpace(string(out))), nil
 }
 
 // errRebaseNoBase marks a rebasing check job without the diff base its change starts from: a job the core never builds.

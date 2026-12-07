@@ -226,6 +226,10 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 		if stageDef.Check == nil || res.Schema != contract.OutputContractFaroResultCheckV1 {
 			return false
 		}
+	case contract.StageKindIntegrate:
+		if stageDef.Integrate == nil || res.Schema != contract.OutputContractFaroResultIntegrateV1 {
+			return false
+		}
 	default:
 		return false
 	}
@@ -265,6 +269,20 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 		// The body is faro's own, built by the worker, never an agent's or a Deliverer's: no
 		// decision edge is possible, and the edge/status check above already covers it.
 		return true
+	case contract.StageKindIntegrate:
+		// Faro's own body as well; what core routes on beyond status is that a conflict names its paths
+		// and that a landing and a failure name the commit they concern.
+		switch contract.IntegrateStatus(statusStr) {
+		case contract.IntegrateStatusConflict:
+			paths, _ := res.Body["paths"].([]any)
+			return len(paths) > 0
+		case contract.IntegrateStatusLanded, contract.IntegrateStatusFailed:
+			return res.Body["commit"] != nil && res.Body["check"] != nil
+		case contract.IntegrateStatusSkipped:
+			return true
+		default:
+			return false
+		}
 	default:
 		return false
 	}
@@ -402,7 +420,7 @@ func followSuccessEdge(
 		return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}, nil
 	}
 	if to.End != nil {
-		deliveryRef, err := deliveryRefFromResult(res)
+		deliveryRef, err := deliveryRefFromResult(s, res, env)
 		if err != nil {
 			return Output{}, err
 		}
@@ -491,13 +509,23 @@ func trailingLines(text string, maxRunes int) string {
 	return strings.Join(lines[len(lines)-kept:], "\n")
 }
 
-func deliveryRefFromResult(res contract.EventPayloadStageRunEndedResult) (*string, error) {
-	if res.Schema != contract.OutputContractFaroDeliveryV2 {
-		return nil, nil
+// deliveryRefFromResult names what an ending task delivered: a delivery.v2 result's own branch at its
+// commit; for an integrate result, the branch the owner still has to merge when it was skipped (the newest
+// delivered run's) and the main branch at the landed commit when it landed.
+func deliveryRefFromResult(s State, res contract.EventPayloadStageRunEndedResult, env Env) (*string, error) {
+	ref, commit := "", ""
+	if res.Schema == contract.OutputContractFaroDeliveryV2 {
+		ref, commit = stringField(res.Body, "ref"), stringField(res.Body, "commit")
 	}
-	ref, ok1 := res.Body["ref"].(string)
-	commit, ok2 := res.Body["commit"].(string)
-	if !ok1 || !ok2 || ref == "" || commit == "" {
+	if res.Schema == contract.OutputContractFaroResultIntegrateV1 {
+		switch res.Body["status"] {
+		case "landed":
+			ref, commit = mainBranchOf(s, env), stringField(res.Body, "commit")
+		case "skipped":
+			ref, commit = deliveredRef(s.Runs)
+		}
+	}
+	if ref == "" || commit == "" {
 		return nil, nil
 	}
 	v := ref + "@" + commit
@@ -505,6 +533,24 @@ func deliveryRefFromResult(res contract.EventPayloadStageRunEndedResult) (*strin
 		return nil, errors.New("task: delivery reference exceeds outcome.delivery_ref bound")
 	}
 	return &v, nil
+}
+
+func stringField(body map[string]any, key string) string {
+	v, _ := body[key].(string)
+	return v
+}
+
+// mainBranchOf is the main branch of the task's first repo in the config; empty when it names none.
+func mainBranchOf(s State, env Env) string {
+	if len(s.Task.Record.Spec.Repos) == 0 {
+		return ""
+	}
+	for _, r := range env.Config.Repos {
+		if r.ID == s.Task.Record.Spec.Repos[0].RepoID {
+			return string(r.MainBranch)
+		}
+	}
+	return ""
 }
 
 func openGateFromResult(
@@ -545,6 +591,9 @@ func openGateFromResult(
 				StageRunID: ptr(runID),
 			}
 			return openFailureGate(s, in, inTS, runID, checkFailureQuestion(stage, res.Body, tail), ctx, env, ids, closeRun)
+		case contract.OutputContractFaroResultIntegrateV1:
+			// Integrate's failure gate comes from its exhausted edge bound, never from a gate edge.
+			return Output{}, errors.New("task: an integrate result opens no gate of its own")
 		default:
 			return Output{}, errors.New("task: gate kind failure names an unsupported result schema " + string(res.Schema))
 		}
@@ -893,7 +942,7 @@ func sessionLossAction(kind contract.StageKind, n, resumeAttempts int) (doRetry,
 			return true, false, nil
 		}
 		return false, false, nil
-	case contract.StageKindDeliver, contract.StageKindCheck:
+	case contract.StageKindDeliver, contract.StageKindCheck, contract.StageKindIntegrate:
 		return n == 1, false, nil
 	default:
 		return false, false, errors.New("task: unknown stage kind " + string(kind))

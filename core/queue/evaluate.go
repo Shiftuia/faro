@@ -395,12 +395,12 @@ func validateRunFields(r Run) error {
 		} else if r.RetryAfter != nil {
 			return errors.New("queue: waiting execute backoff retry missing pinned route")
 		}
-	case contract.StageKindDeliver:
+	case contract.StageKindDeliver, contract.StageKindIntegrate:
 		if r.Route != nil {
-			return errors.New("queue: deliver run must not carry route")
+			return errors.New("queue: " + string(r.Kind) + " run must not carry route")
 		}
 		if r.RepoID == "" {
-			return errors.New("queue: deliver run missing repo_id")
+			return errors.New("queue: " + string(r.Kind) + " run missing repo_id")
 		}
 	case contract.StageKindCheck:
 		if r.Route != nil {
@@ -557,7 +557,8 @@ func buildWorkItems(
 		if ir.run.State != contract.ActiveStageRunStateWaiting {
 			continue
 		}
-		if s.CacheTrimActive && (ir.run.Kind == contract.StageKindExecute || ir.run.Kind == contract.StageKindCheck) {
+		if s.CacheTrimActive && (ir.run.Kind == contract.StageKindExecute || ir.run.Kind == contract.StageKindCheck ||
+			ir.run.Kind == contract.StageKindIntegrate) {
 			continue
 		}
 		item, err := buildWaitingRunItem(s.Config, now, ir, accountsByID, st, agentHolders, accountHolders, repoHolders, runOrder)
@@ -620,7 +621,8 @@ func buildWaitingRunItem(
 				Holders: nonNilClone(res.busy),
 			})
 		}
-	case contract.StageKindDeliver:
+	case contract.StageKindDeliver, contract.StageKindIntegrate:
+		// Admitted by the repo lease alone: at most one such run per repo, whichever of the two kinds it is.
 		item.kind = workAdmitDeliver
 	case contract.StageKindCheck:
 		item.kind = workAdmitCheck
@@ -883,7 +885,7 @@ func validGateKind(k contract.GateKind) bool {
 
 func validStageKind(k contract.StageKind) bool {
 	switch k {
-	case contract.StageKindExecute, contract.StageKindDeliver, contract.StageKindCheck:
+	case contract.StageKindExecute, contract.StageKindDeliver, contract.StageKindCheck, contract.StageKindIntegrate:
 		return true
 	default:
 		return false

@@ -1239,6 +1239,12 @@ type DevSettings struct {
 	// Check corresponds to the JSON schema field "check".
 	Check DevSettingsCheck `json:"check"`
 
+	// What an integrate stage does with the repo's checked and delivered change, read
+	// at the main branch's pin like the rest of [dev]. main, or absent: land it on
+	// the live_path's main branch as one squash commit, checked there; none: nothing,
+	// the integrate run ends skipped and the task's branch stays for a human merge.
+	Integrate *DevSettingsIntegrate `json:"integrate,omitzero"`
+
 	// The repo's own list, carried as is: Faro adds nothing to it. An entry without /
 	// matches every path holding it as a component; an entry with / names the path
 	// from the repo root and everything below it, a trailing / allowed. Matched
@@ -1276,6 +1282,11 @@ type DevSettingsCheck struct {
 	// container.
 	TimeoutS *int `json:"timeout_s,omitzero"`
 }
+
+type DevSettingsIntegrate string
+
+const DevSettingsIntegrateMain DevSettingsIntegrate = "main"
+const DevSettingsIntegrateNone DevSettingsIntegrate = "none"
 
 // Core fills images, harvest, protected_outputs, git_read and toolchains; Prepare
 // reads the rest from the repo contract at the main branch's pin and the protected
@@ -2564,6 +2575,77 @@ type IntakeResponse struct {
 	WorkType WorkTypeRef `json:"work_type"`
 }
 
+// An integrate run's verdict, stored by the worker as the run's result; produced
+// by faro, never by an agent. Routing key: status. landed: main now names commit,
+// one squash commit whose only parent is main, checked green; skipped: the repo
+// contract's [dev] integrate is none, nothing fetched, merged, run or pushed;
+// conflict: the change from the checkout's diff_base to its commit does not apply
+// on main, nothing run or pushed; failed: the check failed on the merged tree,
+// nothing pushed. A run that could not decide (a fetch, a container or a push that
+// failed) is no result: it ends with a failure class. Core reads status; a stage
+// listing integrate in input_from takes the whole result as its input.
+type IntegrateResult struct {
+	// The OpenSpec changes the task's change adds (each a changes/<id> folder of the
+	// repo's OpenSpec directory, the archive folder excepted) that `openspec archive
+	// <id> -y` archived into commit before the check, in byte order; the commit holds
+	// neither those folders nor the archive folder. Empty on skipped and conflict.
+	Archived []Key `json:"archived"`
+
+	// Fetches of main the run made: one, plus one each time main moved between the
+	// fetch and the push, which starts the run over from a new fetch. A third move
+	// ends the run failed(transient) with main untouched.
+	Attempts int `json:"attempts"`
+
+	// landed and failed: the repo contract's check on commit; null on skipped and
+	// conflict.
+	Check *MergedCheck `json:"check"`
+
+	// landed: the commit main now names; failed: the merged commit the check failed
+	// on, kept in Faro's clone; null on skipped and conflict.
+	Commit *GitSHA `json:"commit"`
+
+	// The main branch head of the repo's live_path the run last fetched: landed, the
+	// commit's only parent; conflict, the head the change does not apply on; failed,
+	// the head the merged tree was built on; skipped, the main branch's pin.
+	Main GitSHA `json:"main"`
+
+	// conflict: every path the merge left conflicted, in byte order, at least one
+	// (semantic rule); empty otherwise.
+	Paths []RelPath `json:"paths"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status IntegrateStatus `json:"status"`
+}
+
+// An integrate job's own part. The commit to land and its diff base are
+// repos[0].checkout; main is the live_path's main_branch, fetched by the run
+// itself; the author is dev.harvest.author.
+type IntegrateSpec struct {
+	// The check the merged tree must pass, as a check job's own part: the stage's
+	// integrate.image in the start job (repo-toolchain resolved by Prepare), env,
+	// timeout_s and output_bytes published by Prepare from the main branch's
+	// contract.
+	Check CheckSpec `json:"check"`
+
+	// The squash commit's whole message, composed by core: the task title, a blank
+	// line, the summary member of the newest succeeded rw-main execute run's result
+	// (the change as delivered), a blank line and `faro task #<seq>`, joined by
+	// newlines with no trailing newline.
+	Message string `json:"message"`
+
+	// The ref of the task's newest delivered delivery.v2 result, the task's branch
+	// in the live_path (local-branch: faro/<seq>-<tail>); a landing deletes it once
+	// main holds the change. null when the task delivered none.
+	TaskBranch *string `json:"task_branch"`
+}
+
+type IntegrateStatus string
+
+const IntegrateStatusConflict IntegrateStatus = "conflict"
+const IntegrateStatusFailed IntegrateStatus = "failed"
+const IntegrateStatusLanded IntegrateStatus = "landed"
+const IntegrateStatusSkipped IntegrateStatus = "skipped"
+
 // One CLI process; the only usage record. stdout/stderr are the raw bytes.
 type Invocation struct {
 	EndedAt *Timestamp `json:"ended_at"`
@@ -2654,8 +2736,8 @@ type Job struct {
 	// Paths corresponds to the JSON schema field "paths".
 	Paths JobPaths `json:"paths"`
 
-	// The task's repos (execute, check) or the repo of the stage's repo_lease
-	// (deliver), from the registry.
+	// The task's repos (execute, check, integrate) or the repo of the stage's
+	// repo_lease (deliver), from the registry.
 	Repos []JobReposElem `json:"repos"`
 
 	// Schema corresponds to the JSON schema field "schema".
@@ -2717,7 +2799,9 @@ type JobReposElem struct {
 	// the stage's input_from lists that recorded one; absent or null, the run starts
 	// at its pin. An ro-main checkout of it is a fresh clone mounted read-only. A
 	// check job needs it: without one the run ends protocol_error before any
-	// container.
+	// container. An integrate job's is the commit of its input check's result (the
+	// newest succeeded run of a stage its input_from lists, passed), from_run that
+	// check run, with diff_base.
 	Checkout *JobReposElemCheckout `json:"checkout,omitzero"`
 
 	// ClonePath corresponds to the JSON schema field "clone_path".
@@ -2739,15 +2823,18 @@ type JobReposElem struct {
 // the stage's input_from lists that recorded one; absent or null, the run starts
 // at its pin. An ro-main checkout of it is a fresh clone mounted read-only. A
 // check job needs it: without one the run ends protocol_error before any
-// container.
+// container. An integrate job's is the commit of its input check's result (the
+// newest succeeded run of a stage its input_from lists, passed), from_run that
+// check run, with diff_base.
 type JobReposElemCheckout struct {
 	// Commit corresponds to the JSON schema field "commit".
 	Commit GitSHA `json:"commit"`
 
-	// ro-main, and a rebasing check: the base of the task's oldest recorded output,
-	// the commit the task's writable work started from; the prompt names it as the
-	// commit the checkout's change is reviewed against, and a rebasing check puts the
-	// change from it to commit on top of the main branch's pin.
+	// ro-main, a rebasing check and integrate: the base of the task's oldest recorded
+	// output, the commit the task's writable work started from; the prompt names it
+	// as the commit the checkout's change is reviewed against, a rebasing check puts
+	// the change from it to commit on top of the main branch's pin, and integrate
+	// squashes that change onto the live_path's main.
 	DiffBase *GitSHA `json:"diff_base,omitzero"`
 
 	// FromRun corresponds to the JSON schema field "from_run".
@@ -2772,6 +2859,9 @@ type JobSpec struct {
 
 	Deliver *DeliverSpec `json:"deliver"`
 
+	// Absent means null.
+	Integrate *IntegrateSpec `json:"integrate,omitzero"`
+
 	// Type corresponds to the JSON schema field "type".
 	Type JobSpecType `json:"type"`
 }
@@ -2781,6 +2871,7 @@ type JobSpecType string
 const JobSpecTypeAgent JobSpecType = "agent"
 const JobSpecTypeCheck JobSpecType = "check"
 const JobSpecTypeDeliver JobSpecType = "deliver"
+const JobSpecTypeIntegrate JobSpecType = "integrate"
 
 type JobTimeouts struct {
 	// ExitGraceS corresponds to the JSON schema field "exit_grace_s".
@@ -2940,6 +3031,34 @@ type MaintenanceResultGC struct {
 	WorkspacesRemoved int `json:"workspaces_removed"`
 }
 
+// The check's verdict on the merged tree, with the members and rules of
+// faro/result.check.v1 but its status and commit.
+type MergedCheck struct {
+	// The repo contract's [dev.check] argv as run, never a shell string.
+	Argv []string `json:"argv"`
+
+	// As faro/result.check.v1: null when a signal or the timeout ended the command.
+	ExitCode *Int64 `json:"exit_code"`
+
+	// The digest-pinned image reference the container ran.
+	Image string `json:"image"`
+
+	// As faro/result.check.v1's log_tail: the sanitised last bytes of the whole
+	// output.
+	LogTail string `json:"log_tail"`
+
+	// OutputBytes corresponds to the JSON schema field "output_bytes".
+	OutputBytes int `json:"output_bytes"`
+
+	Signal *string `json:"signal"`
+
+	// TimedOut corresponds to the JSON schema field "timed_out".
+	TimedOut bool `json:"timed_out"`
+
+	// Truncated corresponds to the JSON schema field "truncated".
+	Truncated bool `json:"truncated"`
+}
+
 // The JSON body the agent sink posts: one notification with its rendered text.
 type Notification struct {
 	GateID *UUID `json:"gate_id"`
@@ -3025,6 +3144,7 @@ type OutputContract string
 
 const OutputContractFaroDeliveryV2 OutputContract = "faro/delivery.v2"
 const OutputContractFaroResultCheckV1 OutputContract = "faro/result.check.v1"
+const OutputContractFaroResultIntegrateV1 OutputContract = "faro/result.integrate.v1"
 
 type OutputMode string
 
@@ -3484,20 +3604,41 @@ type StageDeliver struct {
 // Opaque to core; checked at startup by the Deliverer target names.
 type StageDeliverParams map[string]interface{}
 
+// An integrate stage lands its input check's commit on the repo's main branch in
+// the task's primary repo's live_path, unless the repo contract's [dev] integrate
+// is none.
+type StageIntegrate struct {
+	// As stage_check.image: the [images.<key>] row the merged tree's check runs in;
+	// repo-toolchain is the repo contract's toolchain.
+	Image Key `json:"image"`
+
+	// Opaque to core; the integrate kind takes none: serve startup refuses a
+	// non-empty object on an active declaration.
+	Params StageIntegrateParams `json:"params"`
+}
+
+// Opaque to core; the integrate kind takes none: serve startup refuses a non-empty
+// object on an active declaration.
+type StageIntegrateParams map[string]interface{}
+
 type StageKind string
 
 const StageKindCheck StageKind = "check"
 const StageKindDeliver StageKind = "deliver"
 const StageKindExecute StageKind = "execute"
+const StageKindIntegrate StageKind = "integrate"
 
 type StageOutcome string
 
 const StageOutcomeBlocked StageOutcome = "blocked"
+const StageOutcomeConflict StageOutcome = "conflict"
 const StageOutcomeDelivered StageOutcome = "delivered"
 const StageOutcomeDone StageOutcome = "done"
 const StageOutcomeFailed StageOutcome = "failed"
+const StageOutcomeLanded StageOutcome = "landed"
 const StageOutcomePassed StageOutcome = "passed"
 const StageOutcomeRejected StageOutcome = "rejected"
+const StageOutcomeSkipped StageOutcome = "skipped"
 
 // What an rw-main run recorded; a later run of a stage listing it in input_from
 // starts from commit.
@@ -4533,6 +4674,9 @@ type WorkTypeStage struct {
 	// Ordered stage ids: the stage's input is the newest recorded output of a listed
 	// stage, else the run's pin.
 	InputFrom []Key `json:"input_from"`
+
+	// The sub-object of kind integrate; omitted means null.
+	Integrate *StageIntegrate `json:"integrate,omitzero"`
 
 	// Kind corresponds to the JSON schema field "kind".
 	Kind StageKind `json:"kind"`

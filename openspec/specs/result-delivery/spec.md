@@ -119,11 +119,15 @@ The `local-branch` Deliverer SHALL take only a `faro/result.check.v1` source wit
 - **THEN** each fails `protocol_error` and the clone has no `faro/*` branch
 
 ### Requirement: Local branch replay
-Before its first push the adapter SHALL fsync `intent.json {ref, commit}` in the delivery dir. A branch already at C SHALL be `delivered {recovered: true}`, one at another commit `rejected(branch_exists)` naming the held commit in `detail`, each writing nothing; an unreachable clone SHALL fail `spawn_error` before an intent exists and `unreconciled` after. `branch_exists` SHALL be its only declared rejection.
+Before its first push the adapter SHALL fsync `intent.json {ref, commit}` in the delivery dir. A branch already at C SHALL be `delivered {recovered: true}`; one at the commit this delivery dir's own earlier delivery wrote SHALL move to C; one at another commit `rejected(branch_exists)` naming the held commit in `detail`; an unreachable clone SHALL fail `spawn_error` before an intent exists and `unreconciled` after. `branch_exists` SHALL be its only declared rejection.
 
 #### Scenario: Replay and an occupied branch (localbranch: TestReplayIsRecoveredAndABranchElsewhereIsRejected, TestLocalBranchPassesTheDelivererSuite)
 - **WHEN** one delivery runs again; another delivery dir finds the branch at C; the branch holds another commit
 - **THEN** both replays are recovered after one write; the last is `rejected(branch_exists)` with the held commit and the branch unchanged
+
+#### Scenario: Redelivery after a return (localbranch: TestARedeliveryMovesTheTasksOwnBranchAndNoOtherCommit)
+- **WHEN** a task delivers a reworked commit after its first; the branch is then moved by someone else and a third commit follows
+- **THEN** the branch moves to the reworked commit and a replay of it is recovered; the third is `rejected(branch_exists)`
 
 ### Requirement: The local branch result
 A delivered local branch SHALL carry ref `faro/<seq>-<tail>` and commit C, so the task outcome is `faro/<seq>-<tail>@<C>`, and the detail `{clone, branch, sensitive}`, `sensitive` listing in order the paths C's `Faro-Sensitive` trailers name, empty when none, so `faro task show` shows the owner what to read before the merge.

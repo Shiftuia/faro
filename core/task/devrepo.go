@@ -81,7 +81,7 @@ func followExhaustedEdge(
 		question := edgeBoundQuestion(ended.Stage, outcome, maxTraversals)
 		return openFailureGate(s, in, inTS, ended.ID, question, ctx, env, ids, closeRun)
 	case exhausted.End != nil:
-		deliveryRef, err := deliveryRefFromResult(res)
+		deliveryRef, err := deliveryRefFromResult(s, res, env)
 		if err != nil {
 			return Output{}, err
 		}

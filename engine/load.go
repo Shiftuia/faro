@@ -664,7 +664,7 @@ func queueRun(agg aggregate, row store.ActiveStageRunsRow) (queue.Run, error) {
 		if rec.State == contract.StageRunStateWaiting && run.Route == nil {
 			run.Avoid = task.LimitedAccounts(agg.state, rec.ID)
 		}
-	case contract.StageKindDeliver, contract.StageKindCheck:
+	case contract.StageKindDeliver, contract.StageKindCheck, contract.StageKindIntegrate:
 	default:
 		return queue.Run{}, errors.New("unknown stage kind " + string(rec.Kind))
 	}

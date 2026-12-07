@@ -94,6 +94,41 @@ func TestReplayIsRecoveredAndABranchElsewhereIsRejected(t *testing.T) {
 	}
 }
 
+// A task that came back from integrate delivers its reworked change again: its own branch, still at the commit its
+// earlier delivery wrote, moves to the new commit (a replay of the new one is recovered). A branch that holds
+// anything else stays rejected.
+func TestARedeliveryMovesTheTasksOwnBranchAndNoOtherCommit(t *testing.T) {
+	a, h := newHarness(t)
+	req := h.request(t, 5, h.commit("The first change\n"))
+	first := delivertest.Delivered(t, a, req, false)
+	branch := "refs/heads/" + first.Ref
+
+	again := req
+	again.Spec.Result.Body = contract.DeliverSpecResultBody{}
+	for k, v := range req.Spec.Result.Body {
+		again.Spec.Result.Body[k] = v
+	}
+	reworked := h.commit("The reworked change\n")
+	again.Spec.Result.Body["commit"] = reworked
+	moved := delivertest.Delivered(t, a, again, false)
+	if moved.Ref != first.Ref || string(moved.Commit) != reworked {
+		t.Fatalf("redelivery %s@%s, want %s@%s", moved.Ref, moved.Commit, first.Ref, reworked)
+	}
+	if now := h.git(h.live, "rev-parse", branch); now != reworked {
+		t.Fatalf("%s at %s, want the reworked commit %s", branch, now, reworked)
+	}
+	delivertest.Delivered(t, a, again, true)
+
+	h.git(h.live, "update-ref", branch, h.git(h.live, "rev-parse", "main"))
+	third := again
+	third.Spec.Result.Body = contract.DeliverSpecResultBody{}
+	for k, v := range again.Spec.Result.Body {
+		third.Spec.Result.Body[k] = v
+	}
+	third.Spec.Result.Body["commit"] = h.commit("A third change\n")
+	delivertest.Rejected(t, a, third, "branch_exists")
+}
+
 // Only a passed check carries a commit worth a branch, and only a repo with a local clone has somewhere to put it:
 // anything else is a bug upstream, failed protocol_error with no branch written.
 func TestOnlyAPassedCheckIsDelivered(t *testing.T) {

@@ -298,12 +298,14 @@ func TestWritesProtectedPathsOnlyWhereItsOutputIsProtected(t *testing.T) {
 // implement run may return a wrong test to the test author once (test_wrong, the declared test return), whose answer,
 // fixed tests or test_right, runs implement again; Faro checks the implement output; a fresh read-only review of that
 // output against the task's diff base approves it into a local branch or returns it with findings; a failed check and
-// a review's changes each return to implement at most twice before a failure gate. INV-3
+// a review's changes each return to implement at most twice before a failure gate. Version 3 then integrates the
+// delivered change on main, holding the task's repo lease: landed ends landed, a repo opting out ends checked, and a
+// conflict or a red check after the merge returns to implement once, then opens a failure gate. INV-3
 func TestDevRepoShipsActive(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
 	dev := named(t, decls, "dev.repo")
-	equal(t, "version", dev.Ref.Version, 2)
+	equal(t, "version", dev.Ref.Version, 3)
 	equal(t, "status", dev.Decl.Status, contract.WorkTypeStatusActive)
 	equal(t, "gaps", len(dev.Decl.Gaps), 0)
 	equal(t, "notify_on_end", dev.Decl.NotifyOnEnd, true)
@@ -312,8 +314,10 @@ func TestDevRepoShipsActive(t *testing.T) {
 		t.Fatalf("intake repos %v, want one", dev.Decl.Intake.Repos)
 	}
 	equal(t, "entry", dev.Graph.Entry(), contract.Key("write_tests"))
-	if !slices.Equal(dev.Decl.TerminalOutcomes, []contract.OutcomeCode{"checked"}) {
-		t.Fatalf("terminal outcomes %v, want checked", dev.Decl.TerminalOutcomes)
+	outcomes := slices.Clone(dev.Decl.TerminalOutcomes)
+	slices.Sort(outcomes)
+	if !slices.Equal(outcomes, []contract.OutcomeCode{"checked", "landed"}) {
+		t.Fatalf("terminal outcomes %v, want checked and landed", dev.Decl.TerminalOutcomes)
 	}
 
 	writer := func(id contract.Key, role contract.Key, schema contract.OutputContract, input []contract.Key, protects []contract.Key) {
@@ -333,7 +337,8 @@ func TestDevRepoShipsActive(t *testing.T) {
 	}
 	// The returned test author reads the implementer's test_wrong and continues from its recorded tree.
 	writer("write_tests", "test-author", "faro/result.tests.v1", []contract.Key{"write_tests", "implement"}, nil)
-	writer("implement", "dev", "faro/result.implement.v1", []contract.Key{"write_tests", "check", "review", "implement"},
+	// A conflict's or a red merged check's evidence reaches implement as integrate's result.
+	writer("implement", "dev", "faro/result.implement.v1", []contract.Key{"write_tests", "check", "review", "implement", "integrate"},
 		[]contract.Key{"write_tests"})
 	for stageID, want := range map[contract.Key][]contract.StageOutcome{
 		"write_tests": {"blocked", "done", "test_right"},
@@ -410,6 +415,19 @@ func TestDevRepoShipsActive(t *testing.T) {
 	wantEdge(t, dev, "review", "changes", "stage implement")
 	wantBound(t, dev, "review", "changes", 2, "gate failure")
 	wantEdge(t, dev, "review", contract.StageOutcomeBlocked, "gate decision")
-	wantEdge(t, dev, "deliver", contract.StageOutcomeDelivered, "end checked")
+	integrate, _ := dev.Graph.Stage("integrate")
+	if integrate.Kind != contract.StageKindIntegrate || integrate.Integrate == nil || integrate.Integrate.Image != "repo-toolchain" ||
+		len(integrate.Integrate.Params) != 0 || integrate.Capacity != "check" || !slices.Equal(integrate.InputFrom, []contract.Key{"check"}) ||
+		integrate.RepoLease == nil || integrate.RepoLease.From != contract.StageRepoLeaseFromTaskPrimary || integrate.RepoLease.RepoID != nil {
+		t.Fatalf("integrate %+v, want a landing of the check's commit on the toolchain, leasing the primary repo", integrate)
+	}
+
+	wantEdge(t, dev, "deliver", contract.StageOutcomeDelivered, "stage integrate")
 	wantEdge(t, dev, "deliver", contract.StageOutcomeRejected, "gate failure")
+	wantEdge(t, dev, "integrate", contract.StageOutcomeLanded, "end landed")
+	wantEdge(t, dev, "integrate", contract.StageOutcomeSkipped, "end checked")
+	wantEdge(t, dev, "integrate", contract.StageOutcomeConflict, "stage implement")
+	wantBound(t, dev, "integrate", contract.StageOutcomeConflict, 1, "gate failure")
+	wantEdge(t, dev, "integrate", contract.StageOutcomeFailed, "stage implement")
+	wantBound(t, dev, "integrate", contract.StageOutcomeFailed, 1, "gate failure")
 }

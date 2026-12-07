@@ -177,6 +177,25 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	return &Output{Commit: commit, Tree: tree, Ref: ref}, nil
 }
 
+// Snapshot is the tree req.Workspace holds over req.Base, as Harvest would stage it, with every path under an
+// exclude (a path from the work tree root) and the owner marker left out; it writes that tree's objects into
+// req.Clone and nothing else, no commit and no ref. req.Scratch must not exist yet, as for Harvest. An integrate run
+// uses it to record what an archiving command changed in its checkout before the check runs.
+func Snapshot(ctx context.Context, req Request, exclude ...string) (contract.GitSHA, error) {
+	if err := os.Mkdir(req.Scratch, 0o700); err != nil {
+		return "", fmt.Errorf("harvest: scratch: %w", err)
+	}
+	g := gitRunner{req: req, env: []string{"GIT_INDEX_FILE=" + filepath.Join(req.Scratch, "index")}}
+	if _, err := g.run(ctx, "read-tree", string(req.Base)); err != nil {
+		return "", fmt.Errorf("harvest: read-tree: %w", err)
+	}
+	pathspecs := make([]string, 0, len(exclude))
+	for _, p := range exclude {
+		pathspecs = append(pathspecs, ":(top,literal,exclude)"+p)
+	}
+	return stage(ctx, g, pathspecs...)
+}
+
 // gitRunner runs git of req over its scratch index, with none of the workspace's own
 // configuration (ADR 0031, run-isolation: "Faro's clone is the git dir").
 type gitRunner struct {
@@ -254,8 +273,8 @@ func checkLimits(changes []change, limits Limits) error {
 
 // stage records every change the workspace holds against req.Base's tree, the owner marker aside,
 // and returns the resulting tree.
-func stage(ctx context.Context, g gitRunner) (contract.GitSHA, error) {
-	if _, err := g.run(ctx, "add", "--all", "--", ".", ownerPathspec); err != nil {
+func stage(ctx context.Context, g gitRunner, exclude ...string) (contract.GitSHA, error) {
+	if _, err := g.run(ctx, append([]string{"add", "--all", "--", ".", ownerPathspec}, exclude...)...); err != nil {
 		return "", fmt.Errorf("harvest: add: %w", err)
 	}
 	raw, err := g.run(ctx, "write-tree")

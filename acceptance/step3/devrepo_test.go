@@ -98,11 +98,11 @@ func (d *devWorld) submit() contract.UUID {
 	return d.last()
 }
 
-// admit admits run, a deliver run holding the task's repo, and returns its start job.
+// admit admits run, a deliver or integrate run holding the task's repo, and returns its start job.
 func (d *devWorld) admit(run contract.UUID) contract.Job {
 	d.t.Helper()
 	d.advance(time.Second)
-	if d.run(run).Kind == contract.StageKindDeliver {
+	if k := d.run(run).Kind; k == contract.StageKindDeliver || k == contract.StageKindIntegrate {
 		return startJob(d.t, d.accept(d.admittedHolding(run, "hostres")))
 	}
 	return startJob(d.t, d.accept(d.admitted(run, false)))
@@ -423,7 +423,8 @@ func TestImplementProtectsEveryTestsOutputAcrossAGate(t *testing.T) {
 }
 
 // A scripted dev.repo task: tests, code, a passing check, a review asking for changes, code again on top of the
-// first, a passing check, an approving review and a delivery from the newest check, ending checked.
+// first, a passing check, an approving review, a delivery from the newest check and a landing of that check's commit,
+// ending landed.
 func TestDevRepoWalksTestsImplementCheckReviewDeliver(t *testing.T) {
 	d := newDevWorld(t, "dev.repo")
 	_, impl, _, review := devToReview(t, d)
@@ -450,16 +451,18 @@ func TestDevRepoWalksTestsImplementCheckReviewDeliver(t *testing.T) {
 		t.Fatalf("deliver job %+v, want the newest check %s as its source", dj.Spec.Deliver, check)
 	}
 	d.finish(deliver, contract.OutputContractFaroDeliveryV2, contract.StageOutcomeDelivered, localBranchBody(sha("3")), nil)
+	d.mustTask(contract.TaskStateRunning)
+	integ := d.next(deliver, "integrate")
+	wantCheckout(t, d.admit(integ), sha("3"), check)
+	d.finish(integ, integrateSchema, contract.StageOutcomeLanded, integrateBody("landed", sha("e"), sha("f")), nil)
 	d.mustTask(contract.TaskStateDone)
-	outcomeIs(t, d.world, "checked")
-	if ref := d.task().Outcome.DeliveryRef; ref == nil || *ref != "faro/7-fixture-change@"+string(sha("3")) {
-		t.Fatalf("delivery ref %v, want the local branch at the second implement's commit", ref)
-	}
+	outcomeIs(t, d.world, "landed")
 	var stages []contract.Key
 	for _, r := range d.state.Runs {
 		stages = append(stages, r.Record.Stage)
 	}
-	if want := []contract.Key{"write_tests", "implement", "check", "review", "implement", "check", "review", "deliver"}; !slices.Equal(stages, want) {
+	if want := []contract.Key{"write_tests", "implement", "check", "review", "implement", "check", "review", "deliver",
+		"integrate"}; !slices.Equal(stages, want) {
 		t.Fatalf("runs %v, want %v", stages, want)
 	}
 }

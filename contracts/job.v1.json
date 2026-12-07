@@ -143,7 +143,7 @@
                   },
                   "diff_base": {
                     "$ref": "common.v1.json#/$defs/git_sha",
-                    "description": "ro-main, and a rebasing check: the base of the task's oldest recorded output, the commit the task's writable work started from; the prompt names it as the commit the checkout's change is reviewed against, and a rebasing check puts the change from it to commit on top of the main branch's pin."
+                    "description": "ro-main, a rebasing check and integrate: the base of the task's oldest recorded output, the commit the task's writable work started from; the prompt names it as the commit the checkout's change is reviewed against, a rebasing check puts the change from it to commit on top of the main branch's pin, and integrate squashes that change onto the live_path's main."
                   },
                   "rebase": {
                     "type": "boolean",
@@ -155,11 +155,11 @@
                 "type": "null"
               }
             ],
-            "description": "rw-main and ro-main: the output commit of the newest succeeded run of a stage the stage's input_from lists that recorded one; absent or null, the run starts at its pin. An ro-main checkout of it is a fresh clone mounted read-only. A check job needs it: without one the run ends protocol_error before any container."
+            "description": "rw-main and ro-main: the output commit of the newest succeeded run of a stage the stage's input_from lists that recorded one; absent or null, the run starts at its pin. An ro-main checkout of it is a fresh clone mounted read-only. A check job needs it: without one the run ends protocol_error before any container. An integrate job's is the commit of its input check's result (the newest succeeded run of a stage its input_from lists, passed), from_run that check run, with diff_base."
           }
         }
       },
-      "description": "The task's repos (execute, check) or the repo of the stage's repo_lease (deliver), from the registry."
+      "description": "The task's repos (execute, check, integrate) or the repo of the stage's repo_lease (deliver), from the registry."
     },
     "workspace_kind": {
       "$ref": "common.v1.json#/$defs/workspace_kind"
@@ -241,7 +241,8 @@
           "enum": [
             "agent",
             "deliver",
-            "check"
+            "check",
+            "integrate"
           ]
         },
         "agent": {
@@ -268,6 +269,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/check_spec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent means null."
+        },
+        "integrate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/integrate_spec"
             },
             {
               "type": "null"
@@ -630,6 +642,41 @@
         }
       },
       "description": "One recorded stage output whose changed paths a later run may not change: the run's output base and commit, both in Faro's clone of the job's repo."
+    },
+    "integrate_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "check",
+        "message",
+        "task_branch"
+      ],
+      "properties": {
+        "check": {
+          "$ref": "#/$defs/check_spec",
+          "description": "The check the merged tree must pass, as a check job's own part: the stage's integrate.image in the start job (repo-toolchain resolved by Prepare), env, timeout_s and output_bytes published by Prepare from the main branch's contract."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192,
+          "description": "The squash commit's whole message, composed by core: the task title, a blank line, the summary member of the newest succeeded rw-main execute run's result (the change as delivered), a blank line and `faro task #<seq>`, joined by newlines with no trailing newline."
+        },
+        "task_branch": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 471
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The ref of the task's newest delivered delivery.v2 result, the task's branch in the live_path (local-branch: faro/<seq>-<tail>); a landing deletes it once main holds the change. null when the task delivered none."
+        }
+      },
+      "description": "An integrate job's own part. The commit to land and its diff base are repos[0].checkout; main is the live_path's main_branch, fetched by the run itself; the author is dev.harvest.author."
     },
     "check_spec": {
       "type": "object",

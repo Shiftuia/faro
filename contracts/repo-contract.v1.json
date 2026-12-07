@@ -58,6 +58,7 @@
           "description": "The repo's own list, carried as is: Faro adds nothing to it. An entry without / matches every path holding it as a component; an entry with / names the path from the repo root and everything below it, a trailing / allowed. Matched component by component after splitting on /. Every component is non-empty and neither . nor .. (semantic rule): any other spelling, a leading ./ or a doubled /, fails the contract."
         },
         "scratch_mib": {"type": "integer", "minimum": 64, "maximum": 65536, "description": "Size of an rw run's /scratch tmpfs, charged to the run's memory: scratch_mib + 512 must stay below the stage capacity's mem_mib."},
+        "integrate": {"enum": ["main", "none"], "description": "What an integrate stage does with the repo's checked and delivered change, read at the main branch's pin like the rest of [dev]. main, or absent: land it on the live_path's main branch as one squash commit, checked there; none: nothing, the integrate run ends skipped and the task's branch stays for a human merge."},
         "check": {
           "type": "object",
           "additionalProperties": false,

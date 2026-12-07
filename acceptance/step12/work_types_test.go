@@ -157,6 +157,8 @@ func TestWorkTypeReadListsEveryLoadedDeclaration(t *testing.T) {
 			// The first candidate of the most specific row.
 			stageOf("review", "execute", "reviewer", "review-model", ro, "decision", "failure"),
 			stageOf("deliver", "deliver", "", "", nil, "failure"),
+			// A second conflict or red check after the merge opens a failure gate.
+			stageOf("integrate", "integrate", "", "", nil, "failure"),
 		}},
 		{"dev.repo-lite", []object{
 			// Two equally specific rows match: routing does not resolve.
@@ -185,8 +187,9 @@ func TestWorkTypeReadListsEveryLoadedDeclaration(t *testing.T) {
 				edge["to"].(object)["stage"], integer(t, edge["max_traversals"])))
 		}
 	}
-	want(t, encoded(t, bounds), encoded(t, []string{"test_wrong implement→write_tests ×1", "failed check→implement ×2",
-		"changes review→implement ×2"}))
+	slices.Sort(bounds)
+	want(t, encoded(t, bounds), encoded(t, []string{"changes review→implement ×2", "conflict integrate→implement ×1",
+		"failed check→implement ×2", "failed integrate→implement ×1", "test_wrong implement→write_tests ×1"}))
 }
 
 // TestWorkTypeReadStatusAsDeclared pins AC-1's status and notify_on_end: a

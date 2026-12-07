@@ -3,6 +3,7 @@ package graph
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"unicode/utf8"
 
@@ -54,14 +55,15 @@ type boundEdge struct {
 	exhausted     contract.EdgeExhausted
 }
 
-// Interruptible reports work-type.v2 x-faro-interruptible (execute true, deliver false, check true).
+// Interruptible reports work-type.v2 x-faro-interruptible (execute true, deliver false, check true,
+// integrate false).
 func Interruptible(kind contract.StageKind) bool {
 	switch kind {
 	case contract.StageKindExecute:
 		return true
 	case contract.StageKindCheck:
 		return true
-	case contract.StageKindDeliver:
+	case contract.StageKindDeliver, contract.StageKindIntegrate:
 		return false
 	default:
 		return false
@@ -308,14 +310,14 @@ func validateStage(
 	}
 	switch s.Kind {
 	case contract.StageKindExecute:
-		if s.Agent == nil || s.Deliver != nil || s.Check != nil {
+		if s.Agent == nil || s.Deliver != nil || s.Check != nil || s.Integrate != nil {
 			return errors.New("graph: execute stage " + string(s.ID) + " must set agent alone")
 		}
 		if err := validateAgent(s, byID, stageResults, repos); err != nil {
 			return err
 		}
 	case contract.StageKindDeliver:
-		if s.Deliver == nil || s.Agent != nil || s.Check != nil {
+		if s.Deliver == nil || s.Agent != nil || s.Check != nil || s.Integrate != nil {
 			return errors.New("graph: deliver stage " + string(s.ID) + " must set deliver alone")
 		}
 		if !validKey(s.Deliver.Target) {
@@ -328,7 +330,7 @@ func validateStage(
 			return errors.New("graph: deliver stage " + string(s.ID) + " lists no input_from")
 		}
 	case contract.StageKindCheck:
-		if s.Check == nil || s.Agent != nil || s.Deliver != nil {
+		if s.Check == nil || s.Agent != nil || s.Deliver != nil || s.Integrate != nil {
 			return errors.New("graph: check stage " + string(s.ID) + " must set check alone")
 		}
 		if !validKey(s.Check.Image) {
@@ -336,6 +338,23 @@ func validateStage(
 		}
 		if len(s.InputFrom) == 0 {
 			return errors.New("graph: check stage " + string(s.ID) + " lists no input_from")
+		}
+	case contract.StageKindIntegrate:
+		if s.Integrate == nil || s.Agent != nil || s.Deliver != nil || s.Check != nil {
+			return errors.New("graph: integrate stage " + string(s.ID) + " must set integrate alone")
+		}
+		if !validKey(s.Integrate.Image) {
+			return errors.New("graph: integrate stage " + string(s.ID) + " has invalid image key")
+		}
+		if len(s.InputFrom) == 0 {
+			return errors.New("graph: integrate stage " + string(s.ID) + " lists no input_from")
+		}
+		// The repo lease's admission rule is what serialises integrate runs per repo.
+		if s.RepoLease == nil || s.RepoLease.From != contract.StageRepoLeaseFromTaskPrimary {
+			return errors.New("graph: integrate stage " + string(s.ID) + " needs a task_primary repo_lease")
+		}
+		if len(repos) != 1 || !repos[contract.RepoCountOne] {
+			return errors.New("graph: integrate stage " + string(s.ID) + " needs intake.repos to be exactly one")
 		}
 	default:
 		return errors.New("graph: unknown stage kind " + string(s.Kind))
@@ -422,6 +441,16 @@ func checkInputFrom(list []contract.WorkTypeStage, stages map[contract.Key]contr
 				if target.Kind != contract.StageKindExecute || target.Agent == nil ||
 					target.Agent.Workspace.One == nil || *target.Agent.Workspace.One != contract.WorkspaceKindRwMain {
 					return errors.New("graph: check stage " + string(s.ID) + " input_from names non-rw-main stage " + string(from))
+				}
+			case s.Kind == contract.StageKindIntegrate:
+				// An integrate stage lands what a check passed.
+				if target.Kind != contract.StageKindCheck {
+					return errors.New("graph: integrate stage " + string(s.ID) + " input_from names non-check stage " + string(from))
+				}
+			case target.Kind == contract.StageKindIntegrate:
+				// Only a writable stage can act on a failed landing.
+				if !isRwMainExecute(s) {
+					return errors.New("graph: stage " + string(s.ID) + " input_from names integrate stage " + string(from) + " but is not an rw-main execute stage")
 				}
 			case target.Kind != contract.StageKindExecute && target.Kind != contract.StageKindCheck:
 				return errors.New("graph: stage " + string(s.ID) + " input_from names non-execute stage " + string(from))
@@ -880,6 +909,9 @@ func producibleOutcomes(s contract.WorkTypeStage, stageResults map[contract.Key]
 		return []contract.StageOutcome{contract.StageOutcomeDelivered, contract.StageOutcomeRejected}, nil
 	case contract.StageKindCheck:
 		return []contract.StageOutcome{contract.StageOutcomePassed, contract.StageOutcomeFailed}, nil
+	case contract.StageKindIntegrate:
+		return []contract.StageOutcome{contract.StageOutcomeLanded, contract.StageOutcomeSkipped, contract.StageOutcomeConflict,
+			contract.StageOutcomeFailed}, nil
 	default:
 		return nil, errors.New("graph: unknown stage kind " + string(s.Kind))
 	}
@@ -928,7 +960,7 @@ func validGateKind(k contract.GateKind) bool {
 
 // gateEdgeHasContext requires a decision gate edge to leave an execute stage whose result schema
 // carries the envelope's question, and a failure gate edge to leave a deliver stage's rejected or
-// a check stage's failed.
+// a check stage's failed. An integrate stage's failure opens a gate only through an exhausted bound.
 func gateEdgeHasContext(kind contract.GateKind, s contract.WorkTypeStage, stageResults map[contract.Key]Result, on contract.StageOutcome) bool {
 	switch kind {
 	case contract.GateKindDecision:
@@ -943,7 +975,7 @@ func gateEdgeHasContext(kind contract.GateKind, s contract.WorkTypeStage, stageR
 			return on == contract.StageOutcomeRejected
 		case contract.StageKindCheck:
 			return on == contract.StageOutcomeFailed
-		case contract.StageKindExecute:
+		case contract.StageKindExecute, contract.StageKindIntegrate:
 			return false
 		default:
 			return false
@@ -999,6 +1031,11 @@ func cloneStage(s contract.WorkTypeStage) contract.WorkTypeStage {
 		d := *s.Deliver
 		d.Params = cloneDeliverParams(s.Deliver.Params)
 		out.Deliver = &d
+	}
+	if s.Integrate != nil {
+		i := *s.Integrate
+		i.Params = maps.Clone(s.Integrate.Params)
+		out.Integrate = &i
 	}
 	return out
 }

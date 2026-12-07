@@ -124,8 +124,9 @@ func TestUIWorkTypesOneAlignedRowPerType(t *testing.T) {
 		loops       []string
 		open, total int
 	}{
-		{"dev.repo", []string{"write_tests", "implement", "check", "review", "deliver"},
-			[]string{"↺ implement→write_tests ×1", "↺ check→implement ×2", "↺ review→implement ×2"}, 1, 1},
+		{"dev.repo", []string{"write_tests", "implement", "check", "review", "deliver", "integrate"},
+			[]string{"↺ implement→write_tests ×1", "↺ check→implement ×2", "↺ review→implement ×2",
+				"↺ integrate→implement ×1", "↺ integrate→implement ×1"}, 1, 1},
 		{"dev.repo-lite", []string{"implement", "check", "deliver"}, []string{"↺ check→implement ×2"}, 0, 0},
 		{"research", []string{"execute", "deliver"}, []string{}, 1, 2},
 	} {
@@ -191,7 +192,8 @@ func TestUIWorkTypesExpandPerStageDetails(t *testing.T) {
 			{"check", "check", "failure"},
 			{"review", "execute", "reviewer", "ro", "review-model", "decision", "failure"},
 			{"deliver", "deliver", "failure"},
-		}, []bool{false, false, true, false, true}},
+			{"integrate", "integrate", "failure"},
+		}, []bool{false, false, true, false, true, true}},
 		{"dev.repo-lite", [][]string{
 			{"implement", "execute", "dev", "rw", "decision"},
 			{"check", "check", "failure"},

@@ -59,7 +59,7 @@ func projectDeclaration(raw []byte) (contract.WorkType, error) {
 	out := contract.WorkType{Name: p.Name, Entry: p.Entry}
 	for i, s := range p.Stages {
 		switch s.Kind {
-		case contract.StageKindExecute, contract.StageKindDeliver, contract.StageKindCheck:
+		case contract.StageKindExecute, contract.StageKindDeliver, contract.StageKindCheck, contract.StageKindIntegrate:
 		case "":
 			return contract.WorkType{}, fmt.Errorf("/stages/%d/kind: required", i)
 		default:

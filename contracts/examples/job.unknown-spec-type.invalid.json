@@ -1,7 +1,7 @@
 {
   "schema": "faro/job.v1",
   "valid": false,
-  "why": "integrate is designed in Ф4",
+  "why": "spec.type names no kind of job",
   "instance": {
     "schema": "faro.job.v1",
     "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
@@ -21,7 +21,7 @@
     "capacity": {"key": "agent", "cpu_tokens": 1, "mem_mib": 3072},
     "timeouts": {"wall_s": 3600, "stall_s": 900, "exit_grace_s": 30, "stop_grace_s": 60, "resume_min_s": 60},
     "spec": {
-      "type": "integrate",
+      "type": "merge",
       "deliver": null,
       "agent": {
         "route": {"cli": "subscription", "model": "primary-model", "effort": "high", "account_id": "primary-account", "source": "routing_table"},

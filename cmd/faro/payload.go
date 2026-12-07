@@ -16,6 +16,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/harvest"
 	"github.com/Shiftuia/faro/worker"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 // runPayload is `faro worker exec`, the payload of a stage run's unit: it needs
@@ -53,6 +54,8 @@ func runPayload(runDir string) int {
 		Runners: buildRunners(), SecretScanner: buildSecretScanner(), GitTimeout: time.Duration(gitS) * time.Second,
 		SensitivePaths: sensitivePaths,
 	}
+	// An integrate run checks out the tree it merges itself, after its fetch of the live_path's main.
+	deps.Checkout = prepare.IndependentCheckout(deps.GitTimeout)
 	payload := worker.New(deps)
 	// A clean cancellation is never worth a failed exit or this log line:
 	// Exec returns nil for it, and non-nil only for a failure worth

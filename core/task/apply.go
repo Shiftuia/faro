@@ -444,7 +444,7 @@ func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadSta
 		return Output{}, errors.New("task: stage " + string(r.Record.Stage) + " not in graph")
 	}
 	switch r.Record.Kind {
-	case contract.StageKindExecute, contract.StageKindDeliver, contract.StageKindCheck:
+	case contract.StageKindExecute, contract.StageKindDeliver, contract.StageKindCheck, contract.StageKindIntegrate:
 	default:
 		return Output{}, errors.New("task: unknown stage kind " + string(r.Record.Kind))
 	}
@@ -737,6 +737,8 @@ func makeStartJobCommand(
 		repos, wsKind, spec, err = buildDeliverJob(s, stageDef, repoLease, taskRec, env)
 	case contract.StageKindCheck:
 		repos, wsKind, spec, dev, err = buildCheckJob(s, rIdx, stageDef, env)
+	case contract.StageKindIntegrate:
+		repos, wsKind, spec, dev, err = buildIntegrateJob(s, stageDef, env)
 	default:
 		err = errors.New("task: unknown stage kind " + string(run.Kind))
 	}
@@ -972,26 +974,9 @@ func buildCheckJob(
 	if err != nil {
 		return nil, "", contract.JobSpec{}, nil, err
 	}
-	imageRef := string(stageDef.Check.Image)
-	if stageDef.Check.Image != graph.ReservedToolchainImageKey {
-		imgRow, ok := env.Config.Images[string(stageDef.Check.Image)]
-		if !ok {
-			return nil, "", contract.JobSpec{}, nil, errors.New("task: unknown image key " + string(stageDef.Check.Image))
-		}
-		imageRef = imgRow.Ref
-	}
-	harvest, err := buildDevHarvest(env.Config)
+	imageRef, dev, err := buildCheckToolchain(stageDef.Check.Image, env)
 	if err != nil {
 		return nil, "", contract.JobSpec{}, nil, err
-	}
-	dev := &contract.DevSpec{
-		Images: buildDevImages(env.Config.Images), CheckArgv: []string{},
-		Protected: []contract.RelPath{}, ReadOnly: []contract.RelPath{}, Harvest: harvest,
-		GitRead:    buildDevGitRead(env.Config.Dev),
-		Toolchains: buildDevToolchains(env.Config.Images, env.Config.Server.CacheRoot),
-	}
-	if stageDef.Check.Image != graph.ReservedToolchainImageKey {
-		dev.Toolchain = &stageDef.Check.Image
 	}
 	if len(repos) == 1 {
 		if src := latestOutputAmong(s.Runs, stageDef.InputFrom); src != nil {
@@ -1004,6 +989,33 @@ func buildCheckJob(
 	}
 	spec := contract.JobSpec{Type: contract.JobSpecTypeCheck, Check: &contract.CheckSpec{Image: imageRef, Env: []contract.CheckSpecEnvElem{}}}
 	return repos, contract.WorkspaceKindRwMain, spec, dev, nil
+}
+
+// buildCheckToolchain is the image reference and dev block a check run and an integrate run share: the reserved
+// toolchain key, or the stage's own declared image, with dev filled the way an rw-main agent job's is.
+func buildCheckToolchain(image contract.Key, env Env) (string, *contract.DevSpec, error) {
+	imageRef := string(image)
+	if image != graph.ReservedToolchainImageKey {
+		imgRow, ok := env.Config.Images[string(image)]
+		if !ok {
+			return "", nil, errors.New("task: unknown image key " + string(image))
+		}
+		imageRef = imgRow.Ref
+	}
+	harvest, err := buildDevHarvest(env.Config)
+	if err != nil {
+		return "", nil, err
+	}
+	dev := &contract.DevSpec{
+		Images: buildDevImages(env.Config.Images), CheckArgv: []string{},
+		Protected: []contract.RelPath{}, ReadOnly: []contract.RelPath{}, Harvest: harvest,
+		GitRead:    buildDevGitRead(env.Config.Dev),
+		Toolchains: buildDevToolchains(env.Config.Images, env.Config.Server.CacheRoot),
+	}
+	if image != graph.ReservedToolchainImageKey {
+		dev.Toolchain = &image
+	}
+	return imageRef, dev, nil
 }
 
 // rebasingCheck reports whether the run at rIdx descends, through ladder retries that opened no gate, from a

@@ -407,7 +407,7 @@ func validRunState(s contract.StageRunState) bool {
 
 func validStageKind(k contract.StageKind) bool {
 	switch k {
-	case contract.StageKindExecute, contract.StageKindDeliver, contract.StageKindCheck:
+	case contract.StageKindExecute, contract.StageKindDeliver, contract.StageKindCheck, contract.StageKindIntegrate:
 		return true
 	default:
 		return false

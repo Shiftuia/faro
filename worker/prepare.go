@@ -145,14 +145,17 @@ func (h *handling) prepareWorkspace(ctx context.Context, job contract.Job) (prep
 		}
 		repo := job.Repos[0]
 		switch {
-		case job.Spec.Agent != nil && job.Spec.Check == nil:
+		case job.Spec.Agent != nil && job.Spec.Check == nil && job.Spec.Integrate == nil:
 			pins, err := h.prepareRwMainAgent(ctx, job, repo)
 			return pins, "", err
-		case job.Spec.Check != nil && job.Spec.Agent == nil:
+		case job.Spec.Check != nil && job.Spec.Agent == nil && job.Spec.Integrate == nil:
 			pins, err := h.prepareRwMainCheck(ctx, job, repo)
 			return pins, "", err
+		case job.Spec.Integrate != nil && job.Spec.Agent == nil && job.Spec.Check == nil:
+			pins, err := h.prepareRwMainIntegrate(ctx, job, repo)
+			return pins, "", err
 		default:
-			return nil, "", errors.New("worker: an rw-main job needs an agent spec or a check spec alone")
+			return nil, "", errors.New("worker: an rw-main job needs an agent, a check or an integrate spec alone")
 		}
 	default:
 		return nil, "", errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))
@@ -247,6 +250,41 @@ func (h *handling) prepareRwMainCheck(ctx context.Context, job contract.Job, rep
 	pins := prepare.Pins{repo.RepoID: checkoutCommit}
 	if err := h.w.deps.Checkout(ctx, job, maps.Clone(pins)); err != nil {
 		return pins, fmt.Errorf("worker: checkout: %w", err)
+	}
+	return pins, prepare.OwnsWorkspace(job)
+}
+
+// prepareRwMainIntegrate resolves an integrate run's check from the main branch's contract, as a check's, and
+// publishes the main branch's pin as dev.base. It checks nothing out: the merged tree does not exist until the run
+// fetches the live_path's main (execIntegrate). A repo contract with [dev] integrate = "none" publishes no check
+// argv, which is how the run knows to end skipped.
+func (h *handling) prepareRwMainIntegrate(ctx context.Context, job contract.Job, repo contract.JobReposElem) (prepare.Pins, error) {
+	if repo.Checkout == nil || repo.Checkout.DiffBase == nil || repo.LivePath == nil {
+		return nil, fmt.Errorf("worker: integrate of repo %s names no checked commit, diff base or live_path: %w",
+			repo.RepoID, prepare.ErrDevSettings)
+	}
+	mainPin, _, refs, err := h.w.pinRwMain(ctx, job, repo)
+	if err != nil {
+		return nil, err
+	}
+	defer h.w.dropRwMainPins(ctx, repo, refs)
+	job.Dev.Base = &mainPin
+	declared, err := prepare.ReadRepoContract(ctx, h.w.deps.GitTimeout, repo, mainPin)
+	if err != nil {
+		return nil, err
+	}
+	pins := prepare.Pins{repo.RepoID: mainPin}
+	if declared != nil && declared.Dev != nil && declared.Dev.Integrate != nil && *declared.Dev.Integrate == contract.DevSettingsIntegrateNone {
+		return pins, prepare.OwnsWorkspace(job)
+	}
+	check := &job.Spec.Integrate.Check
+	image, spec, err := prepare.ResolveCheck(repo.RepoID, job.Dev, declared, job.Capacity.MemMiB, job.Timeouts.WallS, check.Image)
+	if err != nil {
+		return nil, err
+	}
+	check.Image, check.Env, check.TimeoutS, check.OutputBytes = image, spec.Env, spec.TimeoutS, spec.OutputBytes
+	if err := prepare.PublishLaunch(job.Dev, job.Capacity.CPUTokens); err != nil {
+		return nil, err
 	}
 	return pins, prepare.OwnsWorkspace(job)
 }

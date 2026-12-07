@@ -36,18 +36,19 @@ const (
 )
 
 var rootTypeNames = map[string]string{
-	"command.v1.json":       "CommandRecord",
-	"config.v1.json":        "Config",
-	"delivery.v2.json":      "DeliveryResult",
-	"event.v1.json":         "EventRecord",
-	"gate.v1.json":          "GateRecord",
-	"job.v1.json":           "Job",
-	"repo-contract.v1.json": "RepoContract",
-	"result.check.v1.json":  "CheckResult",
-	"run-manifest.v1.json":  "RunManifest",
-	"stage-run.v1.json":     "StageRunRecord",
-	"task-spec.v1.json":     "TaskSpec",
-	"work-type.v2.json":     "WorkType",
+	"command.v1.json":          "CommandRecord",
+	"config.v1.json":           "Config",
+	"delivery.v2.json":         "DeliveryResult",
+	"event.v1.json":            "EventRecord",
+	"gate.v1.json":             "GateRecord",
+	"job.v1.json":              "Job",
+	"repo-contract.v1.json":    "RepoContract",
+	"result.check.v1.json":     "CheckResult",
+	"result.integrate.v1.json": "IntegrateResult",
+	"run-manifest.v1.json":     "RunManifest",
+	"stage-run.v1.json":        "StageRunRecord",
+	"task-spec.v1.json":        "TaskSpec",
+	"work-type.v2.json":        "WorkType",
 }
 
 var capitalizations = []string{

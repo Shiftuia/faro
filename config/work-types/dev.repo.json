@@ -1,9 +1,9 @@
 {
   "schema": "faro.work-type.v2",
   "name": "dev.repo",
-  "version": 2,
+  "version": 3,
   "status": "active",
-  "summary": "One change to one repo: one run writes the tests, which stay protected, another implements and may return a wrong test once, Faro checks the tree, a fresh review approves or returns it, then Faro writes a local faro/* branch for a human merge.",
+  "summary": "One change to one repo: one run writes the tests, which stay protected, another implements and may return a wrong test once, Faro checks the tree, a fresh review approves or returns it, then Faro lands it on main as one checked squash commit (a repo may opt out).",
   "notify_on_end": true,
   "intake": {
     "acceptance_min": 1,
@@ -38,7 +38,7 @@
       "kind": "execute",
       "capacity": "agent-build",
       "repo_lease": null,
-      "input_from": ["write_tests", "check", "review", "implement"],
+      "input_from": ["write_tests", "check", "review", "implement", "integrate"],
       "agent": {
         "role": "dev",
         "role_override": false,
@@ -46,7 +46,7 @@
         "workspace": {"zero": null, "one": "rw-main", "many": null},
         "image": "repo-toolchain",
         "result_schema": "faro/result.implement.v1",
-        "guidance": "Change the checked-out tree so every acceptance criterion holds and the tests already written pass. Your input is the newest of: the tests' result, a failed check's log tail, or a review's findings; address it. The tests' paths are protected: a change to one fails the run. If a test is wrong (it contradicts the brief or no correct code can pass it), end test_wrong with test_wrong naming the test, the reason and the evidence: the test author fixes the test or answers test_right with its reason, and a fresh implement run takes over from your recorded tree; one return per task, a second opens a failure gate. End blocked with a question only when the brief itself must change. When your input answers a return and your tree already passes the corrected tests, end done without changing it. Faro records the whole work tree when you finish, never your commits or branches. Run the repository's check until it passes; Faro runs it again on the recorded tree and only that run counts. Finish with exactly one result.",
+        "guidance": "Change the checked-out tree so every acceptance criterion holds and the tests already written pass. Your input is the newest of: the tests' result, a failed check's log tail, a review's findings, or an integrate result (conflict: the paths that no longer merge and main's commit, so rebase your change onto it; failed: the check's output on the merged tree); address it. The tests' paths are protected: a change to one fails the run. If a test is wrong (it contradicts the brief or no correct code can pass it), end test_wrong with test_wrong naming the test, the reason and the evidence: the test author fixes the test or answers test_right with its reason, and a fresh implement run takes over from your recorded tree; one return per task, a second opens a failure gate. End blocked with a question only when the brief itself must change. When your input answers a return and your tree already passes the corrected tests, end done without changing it. Faro records the whole work tree when you finish, never your commits or branches. Run the repository's check until it passes; Faro runs it again on the recorded tree and only that run counts. Finish with exactly one result.",
         "params": {},
         "protect_outputs_of": ["write_tests"]
       },
@@ -91,6 +91,17 @@
       "agent": null,
       "deliver": {"target": "local-branch", "params": {}},
       "check": null
+    },
+    {
+      "id": "integrate",
+      "kind": "integrate",
+      "capacity": "check",
+      "repo_lease": {"from": "task_primary", "repo_id": null},
+      "input_from": ["check"],
+      "agent": null,
+      "deliver": null,
+      "check": null,
+      "integrate": {"image": "repo-toolchain", "params": {}}
     }
   ],
   "entry": "write_tests",
@@ -109,8 +120,14 @@
     {"from": "review", "on": "changes", "to": {"stage": "implement", "gate": null, "end": null},
       "max_traversals": 2, "exhausted": {"gate": "failure", "end": null}},
     {"from": "review", "on": "blocked", "to": {"stage": null, "gate": "decision", "end": null}},
-    {"from": "deliver", "on": "delivered", "to": {"stage": null, "gate": null, "end": "checked"}},
-    {"from": "deliver", "on": "rejected", "to": {"stage": null, "gate": "failure", "end": null}}
+    {"from": "deliver", "on": "delivered", "to": {"stage": "integrate", "gate": null, "end": null}},
+    {"from": "deliver", "on": "rejected", "to": {"stage": null, "gate": "failure", "end": null}},
+    {"from": "integrate", "on": "landed", "to": {"stage": null, "gate": null, "end": "landed"}},
+    {"from": "integrate", "on": "skipped", "to": {"stage": null, "gate": null, "end": "checked"}},
+    {"from": "integrate", "on": "conflict", "to": {"stage": "implement", "gate": null, "end": null},
+      "max_traversals": 1, "exhausted": {"gate": "failure", "end": null}},
+    {"from": "integrate", "on": "failed", "to": {"stage": "implement", "gate": null, "end": null},
+      "max_traversals": 1, "exhausted": {"gate": "failure", "end": null}}
   ],
-  "terminal_outcomes": ["checked"]
+  "terminal_outcomes": ["checked", "landed"]
 }

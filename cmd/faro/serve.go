@@ -205,6 +205,9 @@ func checkStageNeeds(cfg contract.Config, types []config.WorkType, deliverers ma
 			if s.Check != nil && len(s.Check.Params) > 0 {
 				return fmt.Errorf("faro: work type %q stage %q: check takes no params", t.Ref.Name, s.ID)
 			}
+			if s.Integrate != nil && len(s.Integrate.Params) > 0 {
+				return fmt.Errorf("faro: work type %q stage %q: integrate takes no params", t.Ref.Name, s.ID)
+			}
 			if s.Deliver == nil {
 				continue
 			}

@@ -167,6 +167,9 @@ func fakePodmanCall(root string, args []string) error {
 	case "run", "create", "start":
 		return startFakeContainer(root, verb, args)
 	case "exec":
+		if slices.Contains(args, "openspec") {
+			return fakeOpenSpecArchive(root, args)
+		}
 		if slices.Contains(args, checkArgv[0]) {
 			return fakeCheckCommand(root, args)
 		}
@@ -370,6 +373,9 @@ func fakeCheckCommand(root string, args []string) error {
 	}) {
 		return fmt.Errorf("check command did not target the live fixture container")
 	}
+	if err := fakeCheckSideEffects(root, option(args, "--workdir")); err != nil {
+		return err
+	}
 	for _, stream := range []struct {
 		file string
 		out  *os.File
@@ -476,4 +482,92 @@ func option(argv []string, key string) string {
 		}
 	}
 	return ""
+}
+
+// fakeCheckSideEffects is what a check does besides its output: with check-writes it leaves that slash path in its
+// working directory, as a build artifact; with check-moves-main (a repo directory, one shot) another landing commits
+// racer.txt to that repo's checked-out main branch while the check runs.
+func fakeCheckSideEffects(root, workdir string) error {
+	if rel, err := os.ReadFile(filepath.Join(root, "check-writes")); err == nil {
+		path := filepath.Join(workdir, filepath.FromSlash(string(rel)))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, []byte("check artifact\n"), 0o644); err != nil {
+			return err
+		}
+	}
+	hook := filepath.Join(root, "check-moves-main")
+	repo, err := os.ReadFile(hook)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(hook); err != nil {
+		return err
+	}
+	dir := string(repo)
+	if err := os.WriteFile(filepath.Join(dir, "racer.txt"), []byte("landed while the check ran\n"), 0o644); err != nil {
+		return err
+	}
+	for _, args := range [][]string{{"add", "racer.txt"}, {"commit", "-qm", "another landing"}} {
+		cmd := exec.Command(filepath.Join(root, "git"), append([]string{"-c", "core.hooksPath=/dev/null",
+			"-c", "user.name=Racer", "-c", "user.email=racer@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Dir = dir
+		cmd.Env = []string{"PATH=" + root, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("fixture racer: git %v: %w: %s", args, err, out)
+		}
+	}
+	return nil
+}
+
+// fakeOpenSpecArchive stands in for `openspec archive <id> -y` inside the live container, in its working directory:
+// each capability's delta in change <id> becomes that capability's spec, and the change folder moves into the changes
+// archive folder as 2026-12-07-<id>, as the real command leaves it. Any other openspec argv, or a change that does not
+// exist, exits 1.
+func fakeOpenSpecArchive(root string, args []string) error {
+	name, err := os.ReadFile(filepath.Join(root, "running"))
+	if err != nil || len(name) == 0 || !slices.ContainsFunc(args, func(arg string) bool {
+		return matchesFakeContainer(string(name), arg)
+	}) {
+		return fmt.Errorf("openspec did not target the live fixture container")
+	}
+	at := slices.Index(args, "openspec")
+	tail := args[at:]
+	if len(tail) != 4 || tail[1] != "archive" || tail[3] != "-y" {
+		_, _ = fmt.Fprintf(os.Stderr, "fixture openspec: unexpected argv %q\n", tail)
+		os.Exit(1)
+	}
+	workdir := option(args, "--workdir")
+	change := filepath.Join(workdir, "openspec", "changes", tail[2])
+	if info, err := os.Stat(change); err != nil || !info.IsDir() {
+		_, _ = fmt.Fprintf(os.Stderr, "fixture openspec: no change %q\n", tail[2])
+		os.Exit(1)
+	}
+	deltas, err := os.ReadDir(filepath.Join(change, "specs"))
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for _, d := range deltas {
+		body, err := os.ReadFile(filepath.Join(change, "specs", d.Name(), "spec.md"))
+		if err != nil {
+			return err
+		}
+		spec := filepath.Join(workdir, "openspec", "specs", d.Name(), "spec.md")
+		if err := os.MkdirAll(filepath.Dir(spec), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(spec, body, 0o644); err != nil {
+			return err
+		}
+	}
+	archive := filepath.Join(workdir, "openspec", "changes", "archive")
+	if err := os.MkdirAll(archive, 0o755); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(os.Stdout, "Change '%s' archived as '2026-12-07-%s'.\n", tail[2], tail[2])
+	return errors.Join(err, os.Rename(change, filepath.Join(archive, "2026-12-07-"+tail[2])))
 }

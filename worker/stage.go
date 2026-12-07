@@ -43,6 +43,11 @@ func adapterFor(job contract.Job) (StageAdapter, error) {
 			return nil, errors.New("worker: a check job needs a check spec alone")
 		}
 		return checkStage{}, nil
+	case contract.StageKindIntegrate:
+		if job.Spec.Integrate == nil || job.Spec.Agent != nil || job.Spec.Deliver != nil || job.Spec.Check != nil {
+			return nil, errors.New("worker: an integrate job needs an integrate spec alone")
+		}
+		return integrateStage{}, nil
 	default:
 		return nil, errors.New("worker: unknown stage kind " + string(job.Kind))
 	}
@@ -207,5 +212,16 @@ func (checkStage) Prompt(context.Context, contract.Job, Instructions, prepare.Pi
 }
 
 func (checkStage) Kind(contract.Job) (contract.InvocationKind, error) {
+	return contract.InvocationKindInitial, nil
+}
+
+// integrateStage lands a checked change on the main branch; it reads no prompt.
+type integrateStage struct{}
+
+func (integrateStage) Prompt(context.Context, contract.Job, Instructions, prepare.Pins, string) ([]byte, error) {
+	return nil, nil
+}
+
+func (integrateStage) Kind(contract.Job) (contract.InvocationKind, error) {
 	return contract.InvocationKindInitial, nil
 }

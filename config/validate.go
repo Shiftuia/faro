@@ -551,6 +551,11 @@ func validateStageCapacityAndImage(cfg contract.Config, d worktype.Declaration, 
 			return fmt.Errorf("config: work type %q stage %q names unconfigured image key %q", d.Ref.Name, s.ID, s.Check.Image)
 		}
 	}
+	if s.Integrate != nil && s.Integrate.Image != worktype.ReservedToolchainImageKey {
+		if _, ok := cfg.Images[string(s.Integrate.Image)]; !ok {
+			return fmt.Errorf("config: work type %q stage %q names unconfigured image key %q", d.Ref.Name, s.ID, s.Integrate.Image)
+		}
+	}
 	if s.Agent == nil {
 		return nil
 	}

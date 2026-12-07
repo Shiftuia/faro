@@ -79,6 +79,9 @@ func (a *Adapter) Rejections() []contract.Key {
 type intent struct {
 	Ref    string `json:"ref"`
 	Commit string `json:"commit"`
+	// Previous is the commit this delivery superseded (a task returned for rework delivers again), so a retry that
+	// finds the branch still there still knows it is the task's own.
+	Previous string `json:"previous,omitempty"`
 }
 
 // Deliver pushes the checked commit onto the task's own branch in the repo's live_path,
@@ -122,20 +125,26 @@ func (a *Adapter) Deliver(ctx context.Context, req worker.DeliverRequest) (worke
 	if held == commit {
 		return a.deliveredOutcome(ctx, clone, live, branch, commit, true)
 	}
-	if held != "" {
+	// A branch holding the commit this task's own earlier delivery put there is superseded, not occupied: the task
+	// came back from integrate and delivers its reworked change; anything else there is another's.
+	previous, own, ierr := ownEarlierDelivery(dir, branch, held)
+	if ierr != nil {
+		return worker.DeliverOutcome{}, ierr
+	}
+	if held != "" && !own {
 		return worker.DeliverOutcome{Rejected: &worker.Rejected{
 			Reason: RejectionBranchExists, Detail: contract.DeliveryResultDetail{"held": held},
 		}}, nil
 	}
 
-	if err := writeIntent(dir, intent{Ref: branch, Commit: commit}); err != nil {
+	if err := writeIntent(dir, intent{Ref: branch, Commit: commit, Previous: previous}); err != nil {
 		return worker.DeliverOutcome{}, err
 	}
 	if a.beforePush != nil {
 		a.beforePush(commit)
 	}
 	_, perr = gitx.Run(ctx, gitx.Options{Timeout: a.settings.GitTimeout}, clone,
-		"push", "--porcelain", "--force-with-lease="+ref+":", "--", live, commit+":"+ref)
+		"push", "--porcelain", "--force-with-lease="+ref+":"+held, "--", live, commit+":"+ref)
 	if perr != nil {
 		if ctx.Err() != nil {
 			return worker.DeliverOutcome{}, ctx.Err()
@@ -219,6 +228,27 @@ func decodeCheck(spec contract.DeliverSpec) (*contract.CheckResult, error) {
 		return nil, errUnsupportedSchema
 	}
 	return result, nil
+}
+
+// ownEarlierDelivery reports whether the branch's held commit is what this delivery dir's own intent recorded, as its
+// commit or the one it superseded, and the commit a new intent supersedes: held, or none when the branch is absent.
+func ownEarlierDelivery(dir, branch, held string) (previous string, own bool, err error) {
+	if held == "" {
+		return "", false, nil
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "intent.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	var prior intent
+	if err := json.Unmarshal(raw, &prior); err != nil {
+		return "", false, nil
+	}
+	own = prior.Ref == branch && (prior.Commit == held || prior.Previous == held)
+	return held, own, nil
 }
 
 func intentExists(dir string) (bool, error) {

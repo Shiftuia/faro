@@ -257,6 +257,29 @@ An agent stage MAY declare permission `web`, within its role's ceiling like any 
 - **WHEN** a shipped declaration has a released name and version; a database applied the released `dev.repo-lite` v1 and `faro serve` restarts on the shipped one with its bindings and a local clone per repo
 - **THEN** its bundle digest is the released one; startup succeeds and health lists the shipped version active
 
+### Requirement: The integrate stage
+`dev.repo` v3 SHALL end with an `integrate` stage after `deliver`, holding the task's repo lease, so one integrate run per repo runs at once. It SHALL squash the checked change onto the `live_path`'s main, archive the task's OpenSpec changes, check that tree, push main fast-forward only and delete the task's branch, storing `faro/result.integrate.v1`: `landed`, `skipped` (`[dev] integrate = "none"`), `conflict` or `failed`; the last two SHALL return to `implement` once, then open a gate.
+
+#### Scenario: Two tasks land in sequence (step10: TestTwoTasksOnOneRepoLandOnMainInSequence)
+- **WHEN** two tasks of one repo run in parallel and both pass check, review and delivery
+- **THEN** their integrate runs are never admitted together; the second squashes onto the first's commit, main only moves fast-forward and no task branch is left
+
+#### Scenario: Archive and a moving main (step10: TestALandingArchivesTheTasksOpenSpecChange, TestMainMovingDuringTheCheckStartsTheLandingOver)
+- **WHEN** the task adds an OpenSpec change; main moves while the check runs
+- **THEN** the change is archived before the check and neither it nor the archive folder lands; the landing starts over from a new fetch, at most three
+
+#### Scenario: Returns (step10: TestAConflictReturnsToImplementAndTheRebasedChangeLands, TestASecondConflictOpensAFailureGate, TestARedCheckAfterTheMergeReturnsToImplementWithItsOutput)
+- **WHEN** the change conflicts with main, or the merged tree's check is red
+- **THEN** no container runs for a conflict, nothing lands, `implement` takes the result as its input and its rework lands; a second conflict opens a failure gate
+
+#### Scenario: Opting out (step10: TestARepoThatOptsOutKeepsItsBranchAndEndsChecked; step3: TestDevRepoV2TasksEndCheckedAtTheirDelivery)
+- **WHEN** the repo contract says `integrate = "none"`; a task is pinned to `dev.repo` v2
+- **THEN** the first ends `checked` with no container and its branch kept; the second ends `checked` at its delivery
+
+#### Scenario: Integrate rules (declaration: TestIntegrateStageLoaderRules)
+- **WHEN** an integrate stage lacks the task's repo lease, takes a stage but a check, sets another sub-object, or a read-only stage takes its result
+- **THEN** the load fails naming the stage
+
 ### Requirement: Task-end notification by declaration
 A declaration MAY set `notify_on_end` (default false) and a task spec MAY override it with a boolean; intake SHALL record the effective value on the task, which alone decides whether its end notifies. Every shipped work type SHALL declare `true`.
 
