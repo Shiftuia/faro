@@ -2613,10 +2613,9 @@ type IntegrateResult struct {
 	// on, kept in Faro's clone; null on skipped and conflict.
 	Commit *GitSHA `json:"commit"`
 
-	// The main branch head of the repo's declared remote the run last fetched:
-	// landed, the commit's only parent; conflict, the head the change does not apply
-	// on; failed, the head the merged tree was built on; skipped, the main branch's
-	// pin.
+	// The main branch head of the repo's live_path the run last fetched: landed, the
+	// commit's only parent; conflict, the head the change does not apply on; failed,
+	// the head the merged tree was built on; skipped, the main branch's pin.
 	Main GitSHA `json:"main"`
 
 	// conflict: every path the merge left conflicted, in byte order, at least one
