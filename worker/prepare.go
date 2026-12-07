@@ -222,6 +222,11 @@ func (h *handling) prepareRwMainCheck(ctx context.Context, job contract.Job, rep
 		return nil, err
 	}
 	defer h.w.dropRwMainPins(ctx, repo, refs)
+	if rebasing(repo) {
+		if checkoutCommit, err = h.w.rebaseOntoMain(ctx, job, repo, mainPin); err != nil {
+			return nil, err
+		}
+	}
 	job.Dev.Base = &checkoutCommit
 	declared, err := prepare.ReadRepoContract(ctx, h.w.deps.GitTimeout, repo, mainPin)
 	if err != nil {

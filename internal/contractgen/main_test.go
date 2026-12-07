@@ -166,7 +166,7 @@ func TestCollectAndGenerateGateKindsTable(t *testing.T) {
 	if len(specs) != 2 {
 		t.Fatalf("got %d gate kind specs, want 2 (decision, failure)", len(specs))
 	}
-	// Failure options follow contract order (cancel, retry, extend_budget).
+	// Failure options follow contract order (cancel, retry, extend_budget, rebase_retry).
 	var failIDs []string
 	for _, sp := range specs {
 		if sp.Kind == "failure" {
@@ -175,8 +175,8 @@ func TestCollectAndGenerateGateKindsTable(t *testing.T) {
 			}
 		}
 	}
-	if strings.Join(failIDs, ",") != "cancel,retry,extend_budget" {
-		t.Fatalf("failure fixed options order = %v, want [cancel retry extend_budget]", failIDs)
+	if strings.Join(failIDs, ",") != "cancel,retry,extend_budget,rebase_retry" {
+		t.Fatalf("failure fixed options order = %v, want [cancel retry extend_budget rebase_retry]", failIDs)
 	}
 
 	dst := filepath.Join(t.TempDir(), "gate_kinds_gen.go")

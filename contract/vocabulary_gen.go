@@ -65,6 +65,7 @@ var KnownFailureClassValues = []FailureClass{
 	FailureClass("lost"),
 	FailureClass("permission_violation"),
 	FailureClass("protocol_error"),
+	FailureClass("rebase_conflict"),
 	FailureClass("secret_in_output"),
 	FailureClass("spawn_error"),
 	FailureClass("stalled"),

@@ -87,6 +87,7 @@ func (h *handling) start(ctx context.Context) error {
 		h.badContract = errors.Is(err, prepare.ErrRepoContract) || errors.Is(err, prepare.ErrDevSettings)
 		h.fetchTimedOut = errors.Is(err, errFetchTimeout)
 		h.toolchainMissing = errors.Is(err, prepare.ErrToolchainMissing)
+		h.rebaseConflict = errors.Is(err, errRebaseConflict)
 		// No unit exists, so following the run ends it: as protocol_error for a
 		// repo contract that cannot be applied or an unresolvable dev block, as
 		// toolchain_missing for an rw-main run whose toolchain key config lacks, as

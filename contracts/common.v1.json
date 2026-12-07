@@ -288,9 +288,10 @@
         "unreconciled",
         "toolchain_missing",
         "harvest_refused",
-        "secret_in_output"
+        "secret_in_output",
+        "rebase_conflict"
       ],
-      "description": "Open: a key the reference data registers. unreconciled: a side effect may have happened and its probe cannot decide; always a failure gate. toolchain_missing: the repo contract's [dev] toolchain names no config [images.<key>] row (an rw-main or check run). harvest_refused: an rw-main run's tree breaks a harvest rule (limit, no_change, gitlink, git_dir, link, mode). secret_in_output: the secret scanner found a secret in a changed file, link target, path or the commit message. The key rule applies."
+      "description": "Open: a key the reference data registers. unreconciled: a side effect may have happened and its probe cannot decide; always a failure gate. toolchain_missing: the repo contract's [dev] toolchain names no config [images.<key>] row (an rw-main or check run). harvest_refused: an rw-main run's tree breaks a harvest rule (limit, no_change, gitlink, git_dir, link, mode). secret_in_output: the secret scanner found a secret in a changed file, link target, path or the commit message. rebase_conflict: a rebasing check's change from its checkout's diff_base to its commit does not apply on the main branch's pin; before any container, always a failure gate. The key rule applies."
     },
     "stop_cause": {
       "enum": [
@@ -370,8 +371,10 @@
     "gate_effect": {
       "enum": [
         "resume",
-        "cancel"
-      ]
+        "cancel",
+        "rebase_resume"
+      ],
+      "description": "rebase_resume: resume, the stage's next run checking the task's change put on top of the main branch's current head (job.v1 repos[].checkout.rebase)."
     },
     "auto_default_option": {
       "enum": [

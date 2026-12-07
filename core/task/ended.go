@@ -692,8 +692,16 @@ func openFailureGate(
 	if !ok {
 		return Output{}, errors.New("task: missing failure gate spec")
 	}
+	// A rebase offers itself only on a check run's gate: the other stages have no recorded tree to rebase.
+	onCheck := false
+	if idx := findRunIndex(s.Runs, runID); idx >= 0 {
+		onCheck = s.Runs[idx].Record.Kind == contract.StageKindCheck
+	}
 	opts := make([]contract.Option, 0, len(spec.FixedOptions))
 	for _, fo := range spec.FixedOptions {
+		if fo.Effect == contract.GateEffectRebaseResume && !onCheck {
+			continue
+		}
 		opts = append(opts, contract.Option{
 			ID:     fo.ID,
 			Label:  fo.Label,
@@ -860,7 +868,8 @@ func applyRetryLadder(
 		return retry(nil, nil), nil
 	case contract.FailureClassAuth, contract.FailureClassBudgetExhausted, contract.FailureClassInvalidOutput,
 		contract.FailureClassProtocolError, contract.FailureClassPermissionViolation, contract.FailureClassUnreconciled,
-		contract.FailureClassToolchainMissing, contract.FailureClassHarvestRefused, contract.FailureClassSecretInOutput:
+		contract.FailureClassToolchainMissing, contract.FailureClassHarvestRefused, contract.FailureClassSecretInOutput,
+		contract.FailureClassRebaseConflict:
 		return gateOut()
 	default:
 		return Output{}, errors.New("task: unknown failure class " + string(class))
@@ -949,7 +958,7 @@ func isSessionLoss(c contract.FailureClass) bool {
 	case contract.FailureClassLimit, contract.FailureClassAuth, contract.FailureClassTransient,
 		contract.FailureClassBudgetExhausted, contract.FailureClassInvalidOutput, contract.FailureClassProtocolError,
 		contract.FailureClassPermissionViolation, contract.FailureClassUnreconciled, contract.FailureClassToolchainMissing,
-		contract.FailureClassHarvestRefused, contract.FailureClassSecretInOutput:
+		contract.FailureClassHarvestRefused, contract.FailureClassSecretInOutput, contract.FailureClassRebaseConflict:
 		return false
 	default:
 		return false

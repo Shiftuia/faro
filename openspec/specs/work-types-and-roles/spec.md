@@ -172,7 +172,7 @@ Config load SHALL refuse an active declaration with an `rw` stage, naming the st
 - **THEN** each of the first two fails naming the stage and `harvest` or `author`, the next ones naming `gitleaks` or `author`; the last loads with limits 400 paths, 8 MiB, 2 MiB and a 2048 MiB floor, and `faro serve` starts green
 
 ### Requirement: The check stage
-A `check` stage SHALL take no agent, route or slot and run its repo contract's `[dev.check]` `argv` once on a fresh clone of the output commit its `input_from`, only `rw-main` execute stages, recorded, storing `faro/result.check.v1`: `passed` exactly when the command exits 0 within `timeout_s`, else `failed`, a verdict its edges route. A check that never ran SHALL end with a failure class and no result: `toolchain_missing`, `spawn_error` or `protocol_error`.
+A `check` stage SHALL take no agent, route or slot and run its repo contract's `[dev.check]` `argv` once on a fresh clone of the output commit its `input_from`, only `rw-main` execute stages, recorded, storing `faro/result.check.v1`: `passed` exactly when the command exits 0 within `timeout_s`, else `failed`, a verdict its edges route. A check that never ran SHALL end with a failure class and no result: `toolchain_missing`, `spawn_error`, `protocol_error` or `rebase_conflict`.
 
 #### Scenario: A passing check (step10: TestCheckRunOnTheImplementOutputRoutesPassed)
 - **WHEN** an `implement` run records an output and the check command exits 0

@@ -39,6 +39,7 @@ func GateKindTable(kind GateKind) (GateKindSpec, bool) {
 				{ID: Key("cancel"), Label: Label("Cancel"), Effect: GateEffectCancel, NeedsExtendBudgetS: false},
 				{ID: Key("retry"), Label: Label("Retry"), Effect: GateEffectResume, NeedsExtendBudgetS: false},
 				{ID: Key("extend_budget"), Label: Label("Extend budget"), Effect: GateEffectResume, NeedsExtendBudgetS: true},
+				{ID: Key("rebase_retry"), Label: Label("Rebase on main and retry"), Effect: GateEffectRebaseResume, NeedsExtendBudgetS: false},
 			},
 		}, true
 	default:

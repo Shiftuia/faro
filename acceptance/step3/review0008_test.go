@@ -503,13 +503,11 @@ func TestR45UnknownResumedFromFailsClosed(t *testing.T) {
 }
 
 // TestR46FailureOptionsFollowTheContract — R4-6: a failure gate lists exactly the contract's fixed options, in
-// contract order, with the contract's labels and effects (nothing invented); its default is the contract's.
+// contract order, with the contract's labels and effects (nothing invented); its default is the contract's. A gate
+// on a run that is not a check stage's leaves out the rebase_resume options (rebase_retry_test.go).
 func TestR46FailureOptionsFollowTheContract(t *testing.T) {
 	spec := gateKinds(t)["failure"]
-	var want []contract.Option
-	for _, o := range spec.options {
-		want = append(want, contract.Option{ID: contract.Key(o.id), Label: contract.Label(o.label), Effect: contract.GateEffect(o.effect)})
-	}
+	want := failureOptions(t, false)
 	for name, end := range map[string]func(w *world) result{
 		"ladder": func(w *world) result {
 			r := w.toRunning()

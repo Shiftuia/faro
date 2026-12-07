@@ -2101,6 +2101,7 @@ const FailureClassLimit FailureClass = "limit"
 const FailureClassLost FailureClass = "lost"
 const FailureClassPermissionViolation FailureClass = "permission_violation"
 const FailureClassProtocolError FailureClass = "protocol_error"
+const FailureClassRebaseConflict FailureClass = "rebase_conflict"
 const FailureClassSecretInOutput FailureClass = "secret_in_output"
 const FailureClassSpawnError FailureClass = "spawn_error"
 const FailureClassStalled FailureClass = "stalled"
@@ -2123,6 +2124,7 @@ type FileRef struct {
 type GateEffect string
 
 const GateEffectCancel GateEffect = "cancel"
+const GateEffectRebaseResume GateEffect = "rebase_resume"
 const GateEffectResume GateEffect = "resume"
 
 type GateKind string
@@ -2742,13 +2744,23 @@ type JobReposElemCheckout struct {
 	// Commit corresponds to the JSON schema field "commit".
 	Commit GitSHA `json:"commit"`
 
-	// ro-main only: the base of the task's oldest recorded output, the commit the
-	// task's writable work started from; the prompt names it as the commit the
-	// checkout's change is reviewed against.
+	// ro-main, and a rebasing check: the base of the task's oldest recorded output,
+	// the commit the task's writable work started from; the prompt names it as the
+	// commit the checkout's change is reviewed against, and a rebasing check puts the
+	// change from it to commit on top of the main branch's pin.
 	DiffBase *GitSHA `json:"diff_base,omitzero"`
 
 	// FromRun corresponds to the JSON schema field "from_run".
 	FromRun UUID `json:"from_run"`
+
+	// Check only, and only true: the run a failure gate's rebase_resume answer
+	// created. Prepare puts the change from diff_base to commit on top of the main
+	// branch's pin as one new commit whose parent is that pin, held by the run's own
+	// out ref, and checks it: the run records it as its output (base the pin) and its
+	// result's commit. A change that does not apply ends rebase_conflict before any
+	// container. The input commit and its run's output and out ref stay unchanged.
+	// Absent on every other job.
+	Rebase *bool `json:"rebase,omitzero"`
 }
 
 // Tagged object: exactly the field named by type is non-null (semantic rule).
@@ -2990,6 +3002,7 @@ type OptionsFailure string
 
 const OptionsFailureCancel OptionsFailure = "cancel"
 const OptionsFailureExtendBudget OptionsFailure = "extend_budget"
+const OptionsFailureRebaseRetry OptionsFailure = "rebase_retry"
 const OptionsFailureRetry OptionsFailure = "retry"
 
 type Outcome struct {

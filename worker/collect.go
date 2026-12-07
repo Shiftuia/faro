@@ -36,6 +36,8 @@ type evidence struct {
 	// toolchainMissing reports an rw-main Prepare whose [dev] toolchain key config
 	// has no row for.
 	toolchainMissing bool
+	// rebaseConflict reports a rebasing check whose change does not apply on main.
+	rebaseConflict bool
 }
 
 // readEvidence reads a run directory. Without wantResult it does not touch the
@@ -153,6 +155,7 @@ func (h *handling) read(
 	proof.corrupt = proof.corrupt || h.badContract
 	proof.fetchTimedOut = h.fetchTimedOut
 	proof.toolchainMissing = h.toolchainMissing
+	proof.rebaseConflict = h.rebaseConflict
 	h.w.refreshTranscript(job, proof.exit)
 	end, refused, err = conclude(proof, record, unit, restarted)
 	if err == nil && !reportable(end) {
@@ -324,6 +327,8 @@ func conclude(
 		fail(contract.FailureClassGitFetchTimeout, "")
 	case proof.toolchainMissing:
 		fail(contract.FailureClassToolchainMissing, "")
+	case proof.rebaseConflict:
+		fail(contract.FailureClassRebaseConflict, "")
 	case proof.corrupt || proof.misfit:
 		fail(contract.FailureClassProtocolError, "")
 	case proof.entered && (proof.exit == nil || proof.exit.Interrupted):

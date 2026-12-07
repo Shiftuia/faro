@@ -488,7 +488,7 @@ func validGateKind(k contract.GateKind) bool {
 
 func validGateEffect(e contract.GateEffect) bool {
 	switch e {
-	case contract.GateEffectResume, contract.GateEffectCancel:
+	case contract.GateEffectResume, contract.GateEffectCancel, contract.GateEffectRebaseResume:
 		return true
 	default:
 		return false

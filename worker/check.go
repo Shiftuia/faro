@@ -68,12 +68,22 @@ func (w *Worker) execCheck(ctx context.Context, job contract.Job) error {
 		return writeJSON(filepath.Join(runDir, exitFile), out)
 	}
 	result := checkresult.Result(job, got.ExitCode, got.Signal, got.TimedOut, capped.Len(), capped.Truncated(), capped.Tail())
+	if rebasing(job.Repos[0]) && job.Dev.Base != nil {
+		// The commit checked is the rebased one Prepare recorded, not the input commit the job names.
+		result.Commit = *job.Dev.Base
+	}
 	body, err := checkresult.Body(result)
 	if err != nil {
 		return err
 	}
 	stored := contract.EventPayloadStageRunEndedResult{
 		Schema: contract.OutputContractFaroResultCheckV1, RoutingKey: contract.StageOutcome(result.Status), Body: body,
+	}
+	if rebasing(job.Repos[0]) {
+		if stored.Output, err = w.rebasedOutput(ctx, job); err != nil {
+			out.Failure = failure(contract.FailureClassProtocolError, "rebase", nil)
+			return writeJSON(filepath.Join(runDir, exitFile), out)
+		}
 	}
 	if err := writeJSON(filepath.Join(runDir, resultFile), stored); err != nil {
 		return err

@@ -143,7 +143,11 @@
                   },
                   "diff_base": {
                     "$ref": "common.v1.json#/$defs/git_sha",
-                    "description": "ro-main only: the base of the task's oldest recorded output, the commit the task's writable work started from; the prompt names it as the commit the checkout's change is reviewed against."
+                    "description": "ro-main, and a rebasing check: the base of the task's oldest recorded output, the commit the task's writable work started from; the prompt names it as the commit the checkout's change is reviewed against, and a rebasing check puts the change from it to commit on top of the main branch's pin."
+                  },
+                  "rebase": {
+                    "type": "boolean",
+                    "description": "Check only, and only true: the run a failure gate's rebase_resume answer created. Prepare puts the change from diff_base to commit on top of the main branch's pin as one new commit whose parent is that pin, held by the run's own out ref, and checks it: the run records it as its output (base the pin) and its result's commit. A change that does not apply ends rebase_conflict before any container. The input commit and its run's output and out ref stay unchanged. Absent on every other job."
                   }
                 }
               },

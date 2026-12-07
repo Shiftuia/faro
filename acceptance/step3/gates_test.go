@@ -69,7 +69,8 @@ func optionMap(opts []contract.Option) map[string]string {
 }
 
 // TestGatesFollowGateKinds: the options, default, actors and deadline of every opened gate come from gate.v1
-// x-faro-gate-kinds and config, and every gate kind of the contract is covered.
+// x-faro-gate-kinds and config, and every gate kind of the contract is covered. A failure gate on a run that is not a
+// check stage's offers every failure option but the rebase_resume ones (rebase_retry_test.go covers a check's).
 // INV-15
 func TestGatesFollowGateKinds(t *testing.T) {
 	kinds := gateKindsFromSchema(t)
@@ -79,6 +80,11 @@ func TestGatesFollowGateKinds(t *testing.T) {
 		}
 	}
 	failure := kinds["failure"]
+	for id, effect := range failure.options {
+		if effect == string(contract.GateEffectRebaseResume) {
+			delete(failure.options, id)
+		}
+	}
 
 	t.Run("failure gate from the ladder", func(t *testing.T) {
 		w := newWorld(t)

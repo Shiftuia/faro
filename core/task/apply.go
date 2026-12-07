@@ -369,7 +369,7 @@ func applyGateAnswered(s State, in Input, inTS time.Time, p contract.EventPayloa
 	})
 
 	switch opt.Effect {
-	case contract.GateEffectResume:
+	case contract.GateEffectResume, contract.GateEffectRebaseResume:
 		stage := gateResumeStage(s, *g, env)
 		from := s.Task.Record.State
 		s.Task.EnqueueSeq = in.Event.Seq
@@ -736,7 +736,7 @@ func makeStartJobCommand(
 	case contract.StageKindDeliver:
 		repos, wsKind, spec, err = buildDeliverJob(s, stageDef, repoLease, taskRec, env)
 	case contract.StageKindCheck:
-		repos, wsKind, spec, dev, err = buildCheckJob(s, stageDef, env)
+		repos, wsKind, spec, dev, err = buildCheckJob(s, rIdx, stageDef, env)
 	default:
 		err = errors.New("task: unknown stage kind " + string(run.Kind))
 	}
@@ -962,7 +962,7 @@ func buildDeliverJob(
 // input_from run's output as its checkout, and dev filled the same way an rw-main agent job's is,
 // by the reserved toolchain key or the stage's own declared image.
 func buildCheckJob(
-	s State, stageDef contract.WorkTypeStage, env Env,
+	s State, rIdx int, stageDef contract.WorkTypeStage, env Env,
 ) ([]contract.JobReposElem, contract.WorkspaceKind, contract.JobSpec, *contract.DevSpec, error) {
 	taskRec := s.Task.Record
 	if stageDef.Check == nil {
@@ -996,10 +996,38 @@ func buildCheckJob(
 	if len(repos) == 1 {
 		if src := latestOutputAmong(s.Runs, stageDef.InputFrom); src != nil {
 			repos[0].Checkout = &contract.JobReposElemCheckout{Commit: src.Output.Commit, FromRun: src.ID}
+			if rebasingCheck(s, rIdx) {
+				repos[0].Checkout.Rebase = ptr(true)
+				repos[0].Checkout.DiffBase = oldestOutputBase(s.Runs)
+			}
 		}
 	}
 	spec := contract.JobSpec{Type: contract.JobSpecTypeCheck, Check: &contract.CheckSpec{Image: imageRef, Env: []contract.CheckSpecEnvElem{}}}
 	return repos, contract.WorkspaceKindRwMain, spec, dev, nil
+}
+
+// rebasingCheck reports whether the run at rIdx descends, through ladder retries that opened no gate, from a
+// failure gate answered with a rebase_resume option: a retry of a rebasing check keeps rebasing.
+func rebasingCheck(s State, rIdx int) bool {
+	stage := s.Runs[rIdx].Record.Stage
+	for j := rIdx; ; {
+		p := beforeHalted(s.Runs, j)
+		if p < 0 || s.Runs[p].Record.Stage != stage {
+			return false
+		}
+		for _, g := range s.Gates {
+			if g.State != contract.GateStateResolved || g.Answer == nil || g.StageRunID == nil || *g.StageRunID != s.Runs[p].Record.ID {
+				continue
+			}
+			for _, o := range g.Options {
+				if o.ID == g.Answer.Option {
+					return o.Effect == contract.GateEffectRebaseResume
+				}
+			}
+			return false
+		}
+		j = p
+	}
 }
 
 func hex32(id contract.UUID) string {

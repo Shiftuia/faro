@@ -396,10 +396,12 @@ type handling struct {
 	mustStop bool
 	// badContract marks a start whose Prepare met a repo contract it cannot apply,
 	// fetchTimedOut one whose fetch outlived its time limit, and toolchainMissing
-	// an rw-main start whose [dev] toolchain key config has no row for.
+	// an rw-main start whose [dev] toolchain key config has no row for, and rebaseConflict
+	// a rebasing check whose change does not apply on the main branch.
 	badContract      bool
 	fetchTimedOut    bool
 	toolchainMissing bool
+	rebaseConflict   bool
 }
 
 // restarted reports a later attempt of a start, which only a restarted daemon

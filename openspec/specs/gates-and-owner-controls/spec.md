@@ -21,7 +21,7 @@ A task SHALL have at most one open gate, `decision` (an agent's `blocked` result
 - **THEN** one `failure` gate naming that run, context source `edge_bound`, its question naming the stage, the outcome and the bound; the task is `blocked`; `retry` queues that run's stage again
 
 ### Requirement: Gate content (FR-66)
-A gate SHALL carry a question (1..4000 characters), options (ids 1..64, labels 1..200), a default, actors, context and an optional deadline, with option semantics only from the generated `x-faro-gate-kinds` table: `failure` lists the contract's options in order, `decision` the agent's (key-rule ids, never a fixed id) then the fixed ones.
+A gate SHALL carry a question (1..4000 characters), options (ids 1..64, labels 1..200), a default, actors, context and an optional deadline, with option semantics only from the generated `x-faro-gate-kinds` table: `failure` lists the contract's options in order (`rebase_retry` only on a check run's gate), `decision` the agent's (key-rule ids, never a fixed id) then the fixed ones.
 
 #### Scenario: Options from the table (step3: TestR42AgentOptionIDsAreKeys, TestR43AgentOptionCannotTakeAFixedID)
 - **WHEN** gates are built; an agent option id has whitespace or equals a fixed id; a core file holds an option literal
@@ -63,6 +63,24 @@ An answer SHALL name an open gate of the task and an offered option from an allo
 #### Scenario: Answers (step3: TestGateAnswers, TestGateResumeReentersQueueInWriterOrder)
 - **WHEN** an answer names a closed gate, an unknown option or comes from another actor; a valid `resume` arrives
 - **THEN** `gate_closed`, `unknown_option`, `not_allowed_actor`, each keeping its key; `queued` at the gate's stage
+
+### Requirement: Rebase and retry
+A failure gate whose run is a check stage's SHALL also offer `rebase_retry` (effect `rebase_resume`), and no other gate SHALL; its answer SHALL queue that stage like `retry`, the new run's `repos[0].checkout` naming the same commit and run with `rebase` and, as `diff_base`, the base of the task's oldest recorded output. `retry` SHALL still check the recorded tree.
+
+#### Scenario: Offered on a check's gate (step3: TestRebaseRetryIsOfferedOnlyOnACheckRunsFailureGate, TestRebaseRetryQueuesTheCheckOnARebasingCheckout)
+- **WHEN** a check's edge is exhausted or it cannot start; a research or implement run's gate opens; a check's gate is answered `rebase_retry`, later `retry`
+- **THEN** every contract option in order; no `rebase_retry`, and answering it is `unknown_option` with the gate open; a check with `rebase` and the task's diff base; the recorded tree again
+
+### Requirement: The rebased check
+A rebasing check's Prepare SHALL put the change from `diff_base` to its commit on the main branch's pin as one commit whose parent is the pin, held by the run's out ref, and check it, recording it as the run's output and the result's `commit`; a change that does not apply SHALL end `rebase_conflict` before any container, opening a failure gate at once. The input commit, its output and out ref SHALL stay unchanged.
+
+#### Scenario: Rebased on main (step3: TestRebasedCheckIsWhatTheTaskDelivers, TestImplementAfterARebasedCheckContinuesFromTheRebasedCommit; step10: TestRebaseRetryChecksTheRecordedChangeOnCurrentMain)
+- **WHEN** a check fails, main gets the fix, `retry` fails again and `rebase_retry` passes; a rebased check fails
+- **THEN** one commit on main's head holding the fix and the change, the check's output under its out ref, the implement output unchanged, the delivery at that commit; implement continues from it
+
+#### Scenario: Conflict (step3: TestRebaseConflictOpensAFailureGateAtOnce; step10: TestRebaseConflictFailsTheCheckBeforeAnyContainer)
+- **WHEN** the task's change and main's edit the same lines
+- **THEN** `failed(rebase_conflict)` with no container, result, output or out ref, and a failure gate at once offering `rebase_retry`; main and the implement output unchanged
 
 ### Requirement: Pause levels (INV-14, FR-76)
 The `pause` switch SHALL be 0 (off), 1, which blocks new claims only and still admits waiting runs of running tasks, or 2 (halt); queued tasks SHALL show `paused` (`halted` at 2), and intake SHALL queue while paused unless a fresh key sets `reject_if_paused`.

@@ -31,7 +31,7 @@ func checkGateGenerator(t *testing.T) {
 	}{
 		{"valid control", "", "", ""},
 		{"unsupported requires", "event", `"extend_budget_s": {`, `"future_answer_field": {"type":"boolean"}, "extend_budget_s": {`},
-		{"gate option order disagrees with enum", "gate", `["cancel", "retry", "extend_budget"]`, `["retry", "cancel", "extend_budget"]`},
+		{"gate option order disagrees with enum", "gate", `["cancel", "retry", "extend_budget", "rebase_retry"]`, `["retry", "cancel", "extend_budget", "rebase_retry"]`},
 	} {
 		t.Run(probe.name, func(t *testing.T) {
 			dir := t.TempDir()
