@@ -230,14 +230,43 @@ func (r *Reading) ModelKey() *contract.Key {
 }
 
 // terminalEvent is the event that decides how the process ended: the last result
-// of a stream in which every session named was this one. A turn that handed work to
-// the background and resumed ends in more than one; the CLI's exit status follows
-// the last.
+// of a stream in which every session named was this one, trailing empty results
+// aside. A turn that handed work to the background and resumed ends in more than
+// one. The CLI may then emit empty results after the real one (task 4331), which
+// decide nothing and are logged; a stream of empty results only is decided by its
+// last, which carries no output.
 func (r *Reading) terminalEvent() (map[string]json.RawMessage, bool) {
 	if len(r.results) == 0 || r.foreign {
 		return nil, false
 	}
-	return r.results[len(r.results)-1], true
+	decided := r.decidingResult()
+	if decided < 0 {
+		return r.results[len(r.results)-1], true
+	}
+	for range len(r.results) - 1 - decided {
+		slog.Warn(claudeStreamLineSkipped, "reason", "empty_trailing_result")
+	}
+	return r.results[decided], true
+}
+
+// decidingResult is the index of the last result that is not an empty one, -1
+// when every result is empty.
+func (r *Reading) decidingResult() int {
+	decided := len(r.results) - 1
+	for decided >= 0 && emptyResult(r.results[decided]) {
+		decided--
+	}
+	return decided
+}
+
+// emptyResult reports a clean success that did no turn, states no text and carries
+// no structured output: the CLI's bookkeeping after the turn's real result. An
+// error result with the same bare fields is a failure and decides the turn.
+func emptyResult(event map[string]json.RawMessage) bool {
+	reason := event["terminal_reason"]
+	clean := string(event["is_error"]) == "false" && absent(event["api_error_status"]) &&
+		(absent(reason) || text(reason) == "completed")
+	return clean && string(event["num_turns"]) == "0" && text(event["result"]) == "" && absent(event["structured_output"])
 }
 
 // tokens is the token usage of a turn or of one message.
@@ -326,9 +355,14 @@ func (t tokens) usage(partial bool) contract.Usage {
 func (r *Reading) Accounting() (contract.Usage, string) {
 	var total string
 	if len(r.results) > 0 {
-		// The cost is the session's running total, so the last result states it all.
+		// The cost is the session's running total, so the last result with output states it all;
+		// an empty trailing one may omit or zero it.
+		costed := r.decidingResult()
+		if costed < 0 {
+			costed = len(r.results) - 1
+		}
+		total = string(r.results[costed]["total_cost_usd"])
 		event := r.results[len(r.results)-1]
-		total = string(event["total_cost_usd"])
 		// A result's usage covers one turn, so with several only the messages sum to the process.
 		if used, ok := readTokens(event["usage"]); ok && len(r.results) == 1 {
 			return used.usage(false), total

@@ -30,7 +30,7 @@ The CLI SHALL get the job's derived wire copy through its native schema flag (`-
 - **THEN** no result is reported and the stop decides; a cancel keeps the turn's `invalid_output`
 
 ### Requirement: Typed terminal fields classify (FR-30)
-Only typed terminal-event fields SHALL classify a turn: a success or typed `auth` or `limit` stands whatever ended the process; else a stall is `stalled`, the wall budget `budget_exhausted`, anything else `protocol_error`; without a terminal event, stream usage SHALL be summed with `partial: true`. The session's last result SHALL be the terminal event; every `protocol_error` SHALL record the failed check and the exit status in `validator_errors`.
+Only typed terminal-event fields SHALL classify a turn: a success or typed `auth` or `limit` stands whatever ended the process; else a stall is `stalled`, the wall budget `budget_exhausted`, anything else `protocol_error`; without a terminal event, stream usage SHALL be summed with `partial: true`. The session's last non-empty result SHALL be the terminal event; every `protocol_error` SHALL record the failed check and the exit status in `validator_errors`.
 
 #### Scenario: Classifier (step2: TestAC11Classifier, TestPart2FiveHour429)
 - **WHEN** recorded streams end in success, 401, a five-hour 429, a malformed line or a truncation
@@ -39,6 +39,10 @@ Only typed terminal-event fields SHALL classify a turn: a success or typed `auth
 #### Scenario: Last result decides, protocol errors say why (step9: TestClaudeLastSuccessfulResultDecidesWhateverTheExitStatus, TestClaudeExitOneAfterASuccessfulResultIsHarvestedDone, TestClaudeProtocolErrorRecordsWhichCheckFailed, TestClaudeProtocolErrorReasonReachesTheStageRun)
 - **WHEN** a stream's last result is a success with structured output after an earlier success, and the CLI exits 1
 - **THEN** the run succeeds from the last result's output, the exit status only a warning, and each `protocol_error` names its failed check and exit status in `validator_errors`
+
+#### Scenario: Empty trailing results decide nothing (step9: TestClaudeEmptyResultsAfterTheRealOneAreIgnored, TestClaudeTrailingEmptyResultsAreHarvestedDone, TestClaudeOnlyEmptyResultsStayAFailureWithAReason, TestClaudeEmptyResultsAfterAFailureChangeNothing)
+- **WHEN** empty results (no turns, no text, no structured output) follow the last result that carries output, and the CLI exits 1
+- **THEN** the run succeeds from that output with no repair, one warning names each ignored result, and a stream of empty results only, or empty results after a typed failure, decides as before
 
 ### Requirement: Resume only a confirmed session (FR-36)
 A fresh launch SHALL get a candidate session id, and a resume SHALL use only a session id a stream event named and a record durably keeps; a resume whose session has no transcript in the run's CLI directory SHALL start a fresh session, that invocation `initial` with `session_fallback: session_missing`, and every later turn of the run SHALL count from it; the run's `session_id` SHALL come from its last invocation that has one.

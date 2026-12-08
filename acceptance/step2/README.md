@@ -36,6 +36,7 @@ Same flags and sanitizer; `SessionStart` hook events and the `commands` list of 
 | `v1-org-disabled-403.stdout.jsonl` | from-v1-log: `assistant.error: oauth_org_not_allowed`, 403 |
 | `v1-seven-day-warning-ok.stdout.jsonl` | from-v1-log: `rate_limit_event` `allowed_warning`/`seven_day`, then a success (result text removed) |
 | `result-after-background-exit-1.stdout.jsonl` | derived (task 3237): `structured-ok`, then a task notification and a second turn of the session calling `StructuredOutput` again, ending in a second success `result` (`result_index: 1`); replayed with exit 1 and empty stderr, as live #3157 ended. The live stream was not readable where this was written: the continuation's shape is unverified |
+| `result-then-empty-results-exit-1.stdout.jsonl` | derived (task 4331): `result-after-background-exit-1` with `num_turns` 27 and 3, then two results of the session with `subtype: success`, `num_turns: 0`, an empty `result` and no `structured_output`, as live #4174 ended (exit 1). The empty results' other members are not from the live stream |
 
 v1 excerpts keep `init` and the final events only. Rules for step 9: success is `is_error: false` with `structured_output`, never the `subtype` or exit status alone; a limit's reset comes from `resetsAt`, never the text.
 

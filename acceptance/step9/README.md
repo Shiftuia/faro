@@ -24,4 +24,6 @@ E3 adds `writable_turn_test.go`: an `rw` job's turn replays the real `tool-use-o
 
 Task 3237 adds `exit_after_result_test.go`: the last `result` of the session decides. A success with structured output stands whatever the exit status. A nonzero status is a WARN record with an attribute whose key names the exit. Every `protocol_error` names in its `validator_errors` which check failed and the exit status. The stream is the derived `result-after-background-exit-1` capture.
 
+Task 4331 adds `empty_results_test.go` with the derived `result-then-empty-results-exit-1` capture: a result with `num_turns: 0`, an empty `result` and no or a null `structured_output` decides nothing, so the last result carrying output stands whatever the exit status, and ignoring empty results logs one WARN record or more beyond those of the stream without them. With only empty results there is no candidate; the run ends `invalid_output` after its repair or `protocol_error` with its reason. Empty results after a typed failure or an error result leave that outcome as it was.
+
 The pre-implementation binding returns a missing-runner error. Once the adapter package exists, the suite uses a Go overlay for its constructor binding and runs the same assertions against the production port.
