@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -177,7 +178,50 @@ func PublishLaunch(dev *contract.DevSpec, cpuTokens int) error {
 		launch.Mounts = append(launch.Mounts, contract.DevLaunchMountsElem{Source: *facts.CacheDir, Target: *facts.CacheDir})
 		launch.Env = append(launch.Env, contract.DevLaunchEnvElem{Name: *facts.CacheEnv, Value: dir})
 	}
+	if err := publishRowMounts(&launch, facts); err != nil {
+		return err
+	}
 	dev.Launch = &launch
+	return nil
+}
+
+// publishRowMounts adds the toolchain row's host mounts, read-only after the cache, each env set
+// to its target, and its /dev/shm size. A source that is no directory now, though config loaded
+// with it, ends the run failed(toolchain_missing) before any container: Faro never creates it.
+func publishRowMounts(launch *contract.DevLaunch, facts contract.ToolchainFacts) error {
+	for _, m := range facts.Mounts {
+		if info, err := os.Stat(string(m.Source)); err != nil || !info.IsDir() {
+			return fmt.Errorf("worker/prepare: mount source %s is not a directory on this host: %w", m.Source, ErrToolchainMissing)
+		}
+		launch.Mounts = append(launch.Mounts, contract.DevLaunchMountsElem{Source: m.Source, Target: m.Target, ReadOnly: true})
+		if m.Env != nil {
+			launch.Env = append(launch.Env, contract.DevLaunchEnvElem{Name: *m.Env, Value: string(m.Target)})
+		}
+	}
+	launch.ShmMiB = facts.ShmMiB
+	return nil
+}
+
+// MakeScratch gives a run whose toolchain keeps /scratch on disk its own empty directory under
+// the run's temp dir (outside the workspace, so never harvested), 0700, and publishes it as
+// dev.launch.scratch_dir. A directory left by an earlier Prepare is emptied first.
+func MakeScratch(job contract.Job, temp string) error {
+	if job.Dev == nil || job.Dev.Launch == nil || job.Dev.Toolchain == nil {
+		return nil
+	}
+	place := job.Dev.Toolchains[string(*job.Dev.Toolchain)].Scratch
+	if place == nil || *place != contract.ScratchPlaceDisk {
+		return nil
+	}
+	dir := filepath.Join(temp, "scratch")
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("worker/prepare: scratch %s: %w", dir, err)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return fmt.Errorf("worker/prepare: scratch %s: %w", dir, err)
+	}
+	abs := contract.AbsPath(dir)
+	job.Dev.Launch.ScratchDir = &abs
 	return nil
 }
 

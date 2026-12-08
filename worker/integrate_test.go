@@ -137,3 +137,23 @@ func TestAnIntegrateThatArchivesAChangeChecksTheTreeThatLands(t *testing.T) {
 		t.Fatalf("landed %q and checked %q, want both %q", landed, checked, want)
 	}
 }
+
+func TestAnIntegrateContainerStartsOnAnEmptyDiskScratch(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "scratch")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeTree(t, dir, map[string]string{"home/leftover": "x"})
+	abs := contract.AbsPath(dir)
+	job := contract.Job{Dev: &contract.DevSpec{Launch: &contract.DevLaunch{ScratchDir: &abs}}}
+	if err := freshScratch(job); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("scratch entries %v, err %v; want an empty directory", entries, err)
+	}
+	if err := freshScratch(contract.Job{}); err != nil {
+		t.Fatalf("a job without a disk scratch: %v", err)
+	}
+}

@@ -24,18 +24,22 @@ func buildDevGitRead(dev contract.ConfigDev) *contract.GitRead {
 }
 
 // buildDevToolchains copies every configured [images.<key>] row declaring cache_env,
-// private_env or a thread_env, by key, with its cache directory under cacheRoot when it declares a cache
-// (run-isolation: "One module cache per toolchain").
+// private_env, a thread_env, mounts, shm_mib or scratch, by key, with its cache directory under
+// cacheRoot when it declares a cache (run-isolation: "One module cache per toolchain").
 func buildDevToolchains(images contract.ConfigImages, cacheRoot contract.AbsPath) contract.DevSpecToolchains {
 	var out contract.DevSpecToolchains
 	for key, row := range images {
-		if row.CacheEnv == nil && row.PrivateEnv == nil && len(row.ThreadEnv) == 0 {
+		if row.CacheEnv == nil && row.PrivateEnv == nil && len(row.ThreadEnv) == 0 &&
+			len(row.Mounts) == 0 && row.ShmMiB == nil && row.Scratch == nil {
 			continue
 		}
 		if out == nil {
 			out = contract.DevSpecToolchains{}
 		}
-		facts := contract.ToolchainFacts{CacheEnv: row.CacheEnv, PrivateEnv: row.PrivateEnv, ThreadEnv: slices.Clone(row.ThreadEnv)}
+		facts := contract.ToolchainFacts{
+			CacheEnv: row.CacheEnv, PrivateEnv: row.PrivateEnv, ThreadEnv: slices.Clone(row.ThreadEnv),
+			Mounts: slices.Clone(row.Mounts), ShmMiB: row.ShmMiB, Scratch: row.Scratch,
+		}
 		if row.CacheEnv != nil {
 			dir := joinAbsPath(cacheRoot, key)
 			facts.CacheDir = &dir

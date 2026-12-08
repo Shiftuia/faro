@@ -85,7 +85,7 @@ func checkCreateArgs(name string, job contract.Job) []string {
 		"--volume", workspace + ":" + workspace + ":rw",
 	}
 	if checkTMPDIR(job) == "/scratch" {
-		args = append(args, "--tmpfs", fmt.Sprintf("/scratch:size=%dm,mode=1777", *job.Dev.ScratchMiB))
+		args = appendScratch(args, job.Dev)
 	}
 	args = appendDevLaunch(args, job.Dev)
 	return append(append(args, job.Spec.Check.Image), checkEntrypointArgs...)

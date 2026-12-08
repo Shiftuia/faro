@@ -286,13 +286,20 @@ func goModVersion(t *testing.T) string {
 }
 
 // containerfile is what a Containerfile's RUN steps fetch and verify: its ARG defaults, each `curl ... -o <path>
-// <url>` download, each `echo "<digest>  <path>" | sha256sum -c -` (or sha512sum) check, and the apt packages.
+// <url>` download (the URL may be an argument), each `echo "<digest>  <path>" | sha256sum -c -` (or sha512sum)
+// check, each `git fetch ... <https url> <commit>` with every commit a `test "$(git rev-parse HEAD)" = "<commit>"`
+// step verifies, and the apt packages.
 type containerfile struct {
 	args        map[string]string
 	downloads   map[string]string
 	checks      map[string]digestCheck
+	gitFetches  []gitFetch
+	verified    []string
 	aptPackages []string
 }
+
+// gitFetch is one `git fetch` of a RUN step: the repository URL and the revision it names.
+type gitFetch struct{ url, revision string }
 
 type digestCheck struct{ tool, digest string }
 
@@ -315,11 +322,20 @@ func parseContainerfile(text string) containerfile {
 					if f == "-o" && i+1 < len(fields) {
 						out = fields[i+1]
 					}
-					if strings.HasPrefix(f, "https://") {
+					if strings.HasPrefix(expand(f), "https://") {
 						url = f
 					}
 				}
 				c.downloads[expand(out)] = expand(url)
+			case len(fields) > 2 && fields[0] == "git" && fields[1] == "fetch":
+				for i, f := range fields {
+					if strings.HasPrefix(expand(f), "https://") && i+1 < len(fields) {
+						c.gitFetches = append(c.gitFetches, gitFetch{url: expand(f), revision: expand(fields[i+1])})
+					}
+				}
+			case len(fields) == 6 && fields[0] == "test" && strings.Join(fields[1:4], " ") == `"$(git rev-parse HEAD)"` &&
+				fields[4] == "=":
+				c.verified = append(c.verified, expand(fields[5]))
 			case len(fields) > 0 && fields[0] == "echo":
 				line, tool, piped := strings.Cut(strings.TrimPrefix(strings.TrimSpace(step), "echo"), "|")
 				words, sum := strings.Fields(line), strings.Fields(tool)

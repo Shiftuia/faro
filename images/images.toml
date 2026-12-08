@@ -11,3 +11,8 @@ name = "localhost/faro-agent"
 dir = "toolchain-go"
 name = "localhost/faro-toolchain-go"
 from_agent = true
+
+[images.video]
+dir = "toolchain-video"
+name = "localhost/faro-toolchain-video"
+from_agent = true

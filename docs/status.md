@@ -30,6 +30,8 @@ Landed 2026-12-08: the Claude runner ignores trailing empty results (no turns, n
 
 Landed 2026-12-08: found items become backlog tasks, `dev.repo` v5 and `dev.repo-lite` v8 (task 3791): the results of write_tests, implement and review carry `found`, and when the run is accepted the writer files each item and each non-blocking review finding as an unreleased p3 task labelled `found-by-<seq>` in the same transaction; agents never write a work list into this file; not yet run on the host (see Not verified). Kill metric: of the next ten `dev.repo` tasks, none leaves a work list in a repo's status file; checkpoint 2026-12-21.
 
+Landed 2026-12-08: the video toolchain image and per-image read-only host mounts (task 4160; onboards video-studio's check): an `[images.<key>]` row's `mounts`, `shm_mib` and `scratch = "disk"` reach every dev container on it; `images/toolchain-video` builds from the agent image. Kill metric: video-studio's check passes on the host in under 45 min on three tasks in a row; checkpoint 2026-12-22. Deploy role (automation Ansible) still owes the `[images.video]` row, the `[capacity.check]` class (4 cpu, 8192 MiB), the models dir and the doccheck module cache; not yet run on the host (see Not verified).
+
 **Keep** (architecture review 2026-12-02): single-writer pure core, the 3-method broker port behind a Journal, the
 opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL
 enum marker test, fail-closed lookups.
@@ -61,6 +63,7 @@ In the backlog: `faro task list --state backlog --label defect` (every former K-
 | Decision-gate deadline overflow (checked addition, no test) | a decision-gate case in `acceptance/step3/review0007_test.go` | acceptance author |
 | A real check, its entrypoint override, rootless Podman on the host | a real check task on the host | dev.repo-lite |
 | Local-branch delivery on a real clone | a real `dev.repo-lite` task on doccheck ends `checked` with its branch in `~/dev/doccheck` | dev.repo-lite |
+| The video toolchain and its host mounts (task 4160) | `go test -tags realproc -run TestDeployerBuildsTheVideoToolchain ./acceptance/deploy` on a host with network (the key from Debian's `postgresql-common` is unconfirmed offline), then a real video-studio check | dev.repo |
 | A real `dev.repo` task: bounded loops, protected outputs, a read-only review, local-branch | three real tasks end `checked`, at most one gate, no manual git (kill metric, 2026-12-19); needs the host role bridges | Next 5 |
 | A host-facts-only config renders and starts the release | the 2026-12-12 checkpoint: `faro config validate` accepts the rendered config before the host restart | Next 1 |
 | `make check` green inside the Go toolchain container, private modules included | a `dev.repo-lite` task on faro itself; `-tags realproc`: `TestDeployerBuildsTheToolchainThatRunsFarosGate`, `TestRealprocPrivateModuleDownloadsWithTheReadCredential` (the owner's token file) | Next 1, 12 |

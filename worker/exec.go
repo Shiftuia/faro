@@ -47,6 +47,7 @@ func (w *Worker) Exec(ctx context.Context, runDir string) (err error) {
 	if err := w.enterPayload(runDir); err != nil {
 		return err
 	}
+	defer removeScratch(ctx, job)
 	if job.Kind == contract.StageKindDeliver {
 		return w.execDeliver(ctx, job)
 	}
@@ -100,6 +101,18 @@ func (w *Worker) Exec(ctx context.Context, runDir string) (err error) {
 	}
 	pending, err = w.turns(ctx, runner, invocation, contract.Invocation{N: 1, Kind: kind})
 	return err
+}
+
+// removeScratch deletes the run's on-disk /scratch once its containers are gone (Exec's own
+// defers close them first). A failure only leaks space the run's temp directory collection
+// reclaims, so it is logged, never a run failure.
+func removeScratch(ctx context.Context, job contract.Job) {
+	if job.Dev == nil || job.Dev.Launch == nil || job.Dev.Launch.ScratchDir == nil {
+		return
+	}
+	if err := os.RemoveAll(string(*job.Dev.Launch.ScratchDir)); err != nil {
+		slog.WarnContext(ctx, "worker_scratch_remove_failed", "stage_run_id", string(job.StageRunID), "error", err.Error())
+	}
 }
 
 // pendingHarvest is an rw-main job's done or blocked result, held by turns until its container

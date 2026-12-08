@@ -470,6 +470,19 @@ func (v commandVerdict) merged() *contract.MergedCheck {
 		OutputBytes: v.writer.Len(), Signal: v.result.Signal, TimedOut: v.result.TimedOut, Truncated: v.writer.Truncated()}
 }
 
+// freshScratch empties a disk-backed /scratch so each integrate container starts as a check run's does, not on the
+// files an earlier container (an archive, a failed attempt) left.
+func freshScratch(job contract.Job) error {
+	if job.Dev == nil || job.Dev.Launch == nil || job.Dev.Launch.ScratchDir == nil {
+		return nil
+	}
+	dir := string(*job.Dev.Launch.ScratchDir)
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	return os.Mkdir(dir, 0o700)
+}
+
 // command runs argv once in a fresh container of the integrate job's toolchain over the run's workspace, as a check
 // run does: the Sandbox sees the job as a check job whose argv is this command.
 func (run *integration) command(ctx context.Context, argv []string) (commandVerdict, error) {
@@ -485,6 +498,9 @@ func (run *integration) command(ctx context.Context, argv []string) (commandVerd
 	dev.CheckArgv = argv
 	view := job
 	view.Spec.Check, view.Dev = &check, &dev
+	if err := freshScratch(job); err != nil {
+		return commandVerdict{}, &integrateFailure{class: contract.FailureClassSpawnError, detail: "scratch", cause: err}
+	}
 	got, err := run.w.deps.Sandbox.RunCommand(ctx, CommandSpec{Job: view, Output: capped})
 	if err != nil {
 		if ctx.Err() != nil {

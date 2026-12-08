@@ -931,6 +931,24 @@
           },
           "maxItems": 8,
           "description": "The toolchain's own parallelism variables, in order: every dev container (rw-main agent and check) on this image gets each set from its lease's thread budget, max(cpu_tokens, 1) of the stage's capacity class, beside the generic thread variables every dev container gets as hostres's grant sets them: HOSTRES_CPU = cpu_tokens and OMP_NUM_THREADS, OPENBLAS_NUM_THREADS, MKL_NUM_THREADS and NUMEXPR_MAX_THREADS = max(cpu_tokens, 1). For Go: GOMAXPROCS = \"{threads}\" and GOFLAGS = \"-trimpath -p={threads}\". Absent or empty: only the generic variables."
+        },
+        "mounts": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/host_mount"
+          },
+          "maxItems": 8,
+          "description": "Host directories every dev container (rw-main agent and check) on this image mounts read-only, in order, each at its fixed target with its env set to that target: what a repo's check reads but the image must not carry (models, venvs, sibling checkouts). A row cannot make one writable. A missing source refuses the config at load and fails a run before its container (toolchain_missing). Absent or empty: none."
+        },
+        "shm_mib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096,
+          "description": "A writable /dev/shm tmpfs of this size (mode 1777) on every dev container on this image, charged to its memory: Python's multiprocessing makes its semaphores there, and --read-only-tmpfs=false leaves the runtime's own read-only. Absent: no /dev/shm tmpfs."
+        },
+        "scratch": {
+          "$ref": "common.v1.json#/$defs/scratch_place",
+          "description": "Where /scratch of a dev container on this image lives. tmpfs, or absent: the repo contract's scratch_mib tmpfs. disk: a fresh empty per-run directory on the host (0700, outside the workspace, never harvested) mounted read-write at /scratch instead, not charged to the run's memory and removed when the run ends."
         }
       }
     },

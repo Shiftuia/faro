@@ -108,6 +108,38 @@
       },
       "description": "One parallelism variable of a toolchain, set on its dev containers from the run's lease size (run-isolation)."
     },
+    "scratch_place": {
+      "enum": [
+        "tmpfs",
+        "disk"
+      ],
+      "description": "Where a dev container's /scratch lives: a tmpfs charged to its memory, or a per-run directory on the host's disk."
+    },
+    "host_mount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "target"
+      ],
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/abs_path",
+          "description": "The host directory, from Faro's config alone (never a repo contract): an existing directory, followed through its links, checked at load and again before each dev container on the image is created. Holds no : or , (podman's --volume syntax), a semantic rule."
+        },
+        "target": {
+          "$ref": "#/$defs/abs_path",
+          "description": "Where every dev container on the image sees it, read-only, fixed by the row. Not /, distinct from every other target of the row and neither equal to, inside nor above a path Faro mounts itself (/scratch, /tmp, /faro, /dev, /proc, /sys) or the server's state_dir; holds no : or , (semantic rules)."
+        },
+        "env": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "A variable every dev container on the image gets set to target. Named as thread_env names are: once per row, and neither a generic thread variable, the row's cache_env, private_env nor a thread_env name (semantic rules). Absent: no variable, the target alone (a checkout read at its host path)."
+        }
+      },
+      "description": "One read-only host directory a toolchain image's dev containers (rw-main agent and check) mount: model files, venvs and sibling checkouts a repo's check reads but no image carries."
+    },
     "abs_path": {
       "type": "string",
       "minLength": 1,
@@ -293,7 +325,7 @@
         "secret_in_output",
         "rebase_conflict"
       ],
-      "description": "Open: a key the reference data registers. unreconciled: a side effect may have happened and its probe cannot decide; always a failure gate. toolchain_missing: the repo contract's [dev] toolchain names no config [images.<key>] row (an rw-main or check run). harvest_refused: an rw-main run's tree breaks a harvest rule (limit, no_change, gitlink, git_dir, link, mode). secret_in_output: the secret scanner found a secret in a changed file, link target, path or the commit message. rebase_conflict: a rebasing check's change from its checkout's diff_base to its commit does not apply on the main branch's pin; before any container, always a failure gate. The key rule applies."
+      "description": "Open: a key the reference data registers. unreconciled: a side effect may have happened and its probe cannot decide; always a failure gate. toolchain_missing: the repo contract's [dev] toolchain names no config [images.<key>] row (an rw-main or check run), or a mount source of the resolved row is no directory on the host when the run prepares. harvest_refused: an rw-main run's tree breaks a harvest rule (limit, no_change, gitlink, git_dir, link, mode). secret_in_output: the secret scanner found a secret in a changed file, link target, path or the commit message. rebase_conflict: a rebasing check's change from its checkout's diff_base to its commit does not apply on the main branch's pin; before any container, always a failure gate. The key rule applies."
     },
     "stop_cause": {
       "enum": [

@@ -328,6 +328,13 @@ Every `rw-main` agent and check container SHALL get through `dev.launch` its job
 - **THEN** each container's create adds the launch before its image, with the generic variables, `GOMAXPROCS` and `GOFLAGS` of `-trimpath -p=N` for its own class's N; the other row's container gets the generic variables alone; config load refuses the bad entry naming `thread_env` and the variable
 - **AND** a `thread_env` name is a valid variable name given once, never a generic thread variable or the row's `cache_env` or `private_env`; a bigger class means fewer concurrent runs and each faster; CPU weight comes from the hostres lease slice, never a quota
 
+### Requirement: Host mounts, /dev/shm and disk scratch per image row
+An `[images.<key>]` row's `mounts` SHALL be mounted read-only into every `rw-main` agent and check container on it, each at its target with its `env` set to that target; `shm_mib` SHALL add a writable `/dev/shm` tmpfs of that size; `scratch = "disk"` SHALL mount a fresh per-run host directory at `/scratch` instead of the tmpfs, removed when the run ends. A source that is no directory refuses config load and ends the run `failed(toolchain_missing)` before its container.
+
+#### Scenario: Mounts and scratch (step10: TestDevContainersOnAnImageWithMountsGetThemReadOnly, TestShmAndDiskScratchFollowTheImageRow, TestAMissingMountSourceFailsTheRunBeforeItsContainer; deploy: TestValidateRefusesAMalformedImageMount)
+- **WHEN** the video row mounts a models directory at `/opt/video-models` with `ENGINE_MODELS_DIR` and a checkout at its own path, sets `shm_mib = 64` and `scratch = "disk"`; a source is removed; a target lies in `/tmp` or a mount is writable
+- **THEN** each container's create adds the read-only mounts, the variable, `--tmpfs /dev/shm:size=64m,mode=1777` and an empty `0700` scratch directory outside the workspace at `/scratch`; the removed source fails the run before podman, and config load refuses the bad row naming `mounts`
+
 ### Requirement: One module cache per toolchain
 An `[images.<key>]` row naming `cache_env` SHALL give every `rw-main` and check container running that row, the one its job's `dev.toolchain` names (a check stage's own image key, set by core, else the repo toolchain), `<cache_root>/<key>`, made `0700` by Prepare, mounted read-write at the same path with `cache_env` set to it through `dev.launch`; it SHALL be shared by every run on that row and kept across restarts; a row without `cache_env` gets none.
 

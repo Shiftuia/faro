@@ -53,7 +53,7 @@ func createArgs(name string, job contract.Job, homes ...string) []string {
 		args = append(args, "--volume", home+":"+home+":rw")
 	}
 	if tmp == "/scratch" {
-		args = append(args, "--tmpfs", fmt.Sprintf("/scratch:size=%dm,mode=1777", *job.Dev.ScratchMiB))
+		args = appendScratch(args, job.Dev)
 	}
 	args = appendDevLaunch(args, job.Dev)
 	if job.Spec.Agent != nil {
@@ -62,13 +62,26 @@ func createArgs(name string, job contract.Job, homes ...string) []string {
 	return args
 }
 
-// appendDevLaunch adds job.Dev's published launch, just before the image: every mount as
+// appendScratch adds the container's /scratch: the run's own host directory when its toolchain
+// keeps scratch on disk (dev.launch.scratch_dir), else a tmpfs of the contract's scratch_mib.
+func appendScratch(args []string, dev *contract.DevSpec) []string {
+	if dev.Launch != nil && dev.Launch.ScratchDir != nil {
+		return append(args, "--volume", string(*dev.Launch.ScratchDir)+":/scratch:rw")
+	}
+	return append(args, "--tmpfs", fmt.Sprintf("/scratch:size=%dm,mode=1777", *dev.ScratchMiB))
+}
+
+// appendDevLaunch adds job.Dev's published launch, just before the image: the /dev/shm tmpfs when
+// the toolchain sizes one (podman's own is read-only under --read-only-tmpfs=false), every mount as
 // --volume source:target:ro or :rw, then every variable as --env NAME=value, each in the job's
 // own order. A job with no dev block, or no launch published for it, adds nothing (run-isolation:
 // "A read-only git credential in dev containers").
 func appendDevLaunch(args []string, dev *contract.DevSpec) []string {
 	if dev == nil || dev.Launch == nil {
 		return args
+	}
+	if dev.Launch.ShmMiB != nil {
+		args = append(args, "--tmpfs", fmt.Sprintf("/dev/shm:size=%dm,mode=1777", *dev.Launch.ShmMiB))
 	}
 	for _, m := range dev.Launch.Mounts {
 		mode := "rw"

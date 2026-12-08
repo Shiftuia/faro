@@ -59,7 +59,11 @@ func (h *handling) prepare(ctx context.Context, job contract.Job) error {
 	if err := prepare.ChooseTempRoot(ctx, job, pins, h.w.deps.GitTimeout); err != nil {
 		return err
 	}
-	if _, err := prepare.TempDir(job); err != nil {
+	temp, err := prepare.TempDir(job)
+	if err != nil {
+		return err
+	}
+	if err := prepare.MakeScratch(job, temp); err != nil {
 		return err
 	}
 	prompt, err := adapter.Prompt(ctx, job, h.w.deps.Instructions, pins, patch)

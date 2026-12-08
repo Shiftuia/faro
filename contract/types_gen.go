@@ -1213,13 +1213,25 @@ type DevLaunch struct {
 	// GIT_CONFIG_COUNT and its GIT_CONFIG_KEY_<n>/GIT_CONFIG_VALUE_<n> pairs naming
 	// credential.<url>.helper, a helper command that reads the mounted file; and the
 	// toolchain's private_env set to private_modules comma-joined when both are
-	// non-empty. With a cache: cache_env=cache_dir. Never a token value.
+	// non-empty. With a cache: cache_env=cache_dir. Then each toolchain mount
+	// declaring env: env=target, in the mounts' order. Never a token value.
 	Env []DevLaunchEnvElem `json:"env"`
 
 	// In order: the token file read-only at /faro/git-read-token when git_read is
 	// set; the toolchain's cache_dir read-write at the same path when it declares one
-	// (Prepare creates it, 0700).
+	// (Prepare creates it, 0700); then each of the toolchain's mounts read-only at
+	// its target, after Prepare finds its source an existing directory.
 	Mounts []DevLaunchMountsElem `json:"mounts"`
+
+	// With the toolchain's scratch = disk: the run's own scratch directory, which
+	// Prepare makes empty (0700) outside the workspace and the worker removes when
+	// the run ends; the container mounts it read-write at /scratch in place of the
+	// scratch_mib tmpfs. Absent: the tmpfs.
+	ScratchDir *AbsPath `json:"scratch_dir,omitzero"`
+
+	// The toolchain's shm_mib: the container gets a writable /dev/shm tmpfs of this
+	// size, mode 1777. Absent: none.
+	ShmMiB *int `json:"shm_mib,omitzero"`
 }
 
 type DevLaunchEnvElem struct {
@@ -1364,7 +1376,8 @@ type DevSpec struct {
 	Toolchain *Key `json:"toolchain"`
 
 	// Filled by core: every config [images.<key>] row declaring cache_env,
-	// private_env or a non-empty thread_env, by key; absent means none.
+	// private_env, a non-empty thread_env or mounts, shm_mib or scratch, by key;
+	// absent means none.
 	Toolchains DevSpecToolchains `json:"toolchains,omitzero"`
 
 	// Filled by core from the stage's writes_protected_paths; absent means false.
@@ -1377,8 +1390,9 @@ type DevSpec struct {
 // the repo contract's toolchain key through it, as the worker reads no config.
 type DevSpecImages map[string]string
 
-// Filled by core: every config [images.<key>] row declaring cache_env, private_env
-// or a non-empty thread_env, by key; absent means none.
+// Filled by core: every config [images.<key>] row declaring cache_env,
+// private_env, a non-empty thread_env or mounts, shm_mib or scratch, by key;
+// absent means none.
 type DevSpecToolchains map[string]ToolchainFacts
 
 type Edge struct {
@@ -2456,6 +2470,29 @@ type HealthWorkTypesElemStatus string
 const HealthWorkTypesElemStatusActive HealthWorkTypesElemStatus = "active"
 const HealthWorkTypesElemStatusPreview HealthWorkTypesElemStatus = "preview"
 
+// One read-only host directory a toolchain image's dev containers (rw-main agent
+// and check) mount: model files, venvs and sibling checkouts a repo's check reads
+// but no image carries.
+type HostMount struct {
+	// A variable every dev container on the image gets set to target. Named as
+	// thread_env names are: once per row, and neither a generic thread variable, the
+	// row's cache_env, private_env nor a thread_env name (semantic rules). Absent: no
+	// variable, the target alone (a checkout read at its host path).
+	Env *string `json:"env,omitzero"`
+
+	// The host directory, from Faro's config alone (never a repo contract): an
+	// existing directory, followed through its links, checked at load and again
+	// before each dev container on the image is created. Holds no : or , (podman's
+	// --volume syntax), a semantic rule.
+	Source AbsPath `json:"source"`
+
+	// Where every dev container on the image sees it, read-only, fixed by the row.
+	// Not /, distinct from every other target of the row and neither equal to, inside
+	// nor above a path Faro mounts itself (/scratch, /tmp, /faro, /dev, /proc, /sys)
+	// or the server's state_dir; holds no : or , (semantic rules).
+	Target AbsPath `json:"target"`
+}
+
 // Unique per actor; opaque.
 type IdempotencyKey string
 
@@ -2468,6 +2505,14 @@ type ImageRow struct {
 	// rule, a byte loop). Absent: no cache.
 	CacheEnv *string `json:"cache_env,omitzero"`
 
+	// Host directories every dev container (rw-main agent and check) on this image
+	// mounts read-only, in order, each at its fixed target with its env set to that
+	// target: what a repo's check reads but the image must not carry (models, venvs,
+	// sibling checkouts). A row cannot make one writable. A missing source refuses
+	// the config at load and fails a run before its container (toolchain_missing).
+	// Absent or empty: none.
+	Mounts []HostMount `json:"mounts,omitzero"`
+
 	// The toolchain's private module variable, such as GOPRIVATE: with [dev]
 	// git_read_token_file and a non-empty private_module_prefixes, a dev container on
 	// this image gets it set to the prefixes comma-joined. Named as cache_env is.
@@ -2476,6 +2521,19 @@ type ImageRow struct {
 
 	// <name>@sha256:<64 lowercase hex>: pinned by digest, checked at load.
 	Ref string `json:"ref"`
+
+	// Where /scratch of a dev container on this image lives. tmpfs, or absent: the
+	// repo contract's scratch_mib tmpfs. disk: a fresh empty per-run directory on the
+	// host (0700, outside the workspace, never harvested) mounted read-write at
+	// /scratch instead, not charged to the run's memory and removed when the run
+	// ends.
+	Scratch *ScratchPlace `json:"scratch,omitzero"`
+
+	// A writable /dev/shm tmpfs of this size (mode 1777) on every dev container on
+	// this image, charged to its memory: Python's multiprocessing makes its
+	// semaphores there, and --read-only-tmpfs=false leaves the runtime's own
+	// read-only. Absent: no /dev/shm tmpfs.
+	ShmMiB *int `json:"shm_mib,omitzero"`
 
 	// The toolchain's own parallelism variables, in order: every dev container
 	// (rw-main agent and check) on this image gets each set from its lease's thread
@@ -3548,6 +3606,11 @@ type RunManifest struct {
 // Lowercase hex (semantic rule).
 type SHA256 string
 
+type ScratchPlace string
+
+const ScratchPlaceDisk ScratchPlace = "disk"
+const ScratchPlaceTmpfs ScratchPlace = "tmpfs"
+
 // Assigned by the single writer, strictly increasing. Orders events, FIFO ties,
 // cursors and fencing tokens.
 type Seq int
@@ -4355,8 +4418,17 @@ type ToolchainFacts struct {
 	// The row's cache_env, or null.
 	CacheEnv *string `json:"cache_env"`
 
+	// The row's mounts, in order. Absent or empty: none.
+	Mounts []HostMount `json:"mounts,omitzero"`
+
 	// The row's private_env, or null.
 	PrivateEnv *string `json:"private_env"`
+
+	// The row's scratch. Absent: tmpfs.
+	Scratch *ScratchPlace `json:"scratch,omitzero"`
+
+	// The row's shm_mib. Absent: none.
+	ShmMiB *int `json:"shm_mib,omitzero"`
 
 	// The row's thread_env, in order. Absent or empty: none; optional so a start job
 	// stored before it still decodes.

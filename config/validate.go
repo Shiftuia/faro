@@ -132,6 +132,9 @@ func validateDevFacts(cfg contract.Config) error {
 		if err := validThreadEnv(key, row); err != nil {
 			return err
 		}
+		if err := validateMounts(key, row, cfg.Server.StateDir); err != nil {
+			return err
+		}
 	}
 	return nil
 }

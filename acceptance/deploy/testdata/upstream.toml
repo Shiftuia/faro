@@ -46,3 +46,52 @@ image = "agent"
 url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/linux-x64/cli_linux_x64.tar.gz"
 sha512 = "b14aeb6be86ba4111ed327e18c6b7b624bb17d34dbf9d72b9e3abb77af7caf1108a45fe6f480764f1e95adeb684bc4112642bc0ce4d5a7637a6eef74edf85e0a"
 from = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json"
+
+# The video toolchain image (images/toolchain-video, video-studio's check), pinned 2026-12-08 from the draft
+# video-studio main 981dc005 measured green. Where the publisher states no digest, `from` names the record the pin
+# was read from: video-studio's engine/runtime/models.lock.json, the engine's one owner of these pins.
+[[artifact]]
+image = "video"
+url = "https://nodejs.org/dist/v26.8.2/node-v26.8.2-linux-x64.tar.xz"
+sha256 = "40e1d3225c1c9ae9a2671c98ecb9857e4d5555026394f348645676798840d5c5"
+from = "https://nodejs.org/dist/v26.8.2/SHASUMS256.txt"
+
+[[artifact]]
+image = "video"
+url = "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-x86_64-unknown-linux-gnu.tar.gz"
+sha256 = "f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f"
+from = "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-x86_64-unknown-linux-gnu.tar.gz.sha256"
+
+[[artifact]]
+image = "video"
+url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-08-31-13-27/ffmpeg-n9.0.1-11-ge47273f4d9-linux64-gpl-9.0.tar.xz"
+sha256 = "182c1b509720e939bb47bfb47dc29cc0c298640401128e3dce8627d10707eb5a"
+from = "video-studio@981dc005:engine/runtime/models.lock.json"
+
+# HyperFrames' chrome-headless-shell; Chrome for Testing states no digest.
+[[artifact]]
+image = "video"
+url = "https://storage.googleapis.com/chrome-for-testing-public/152.0.7977.30/linux64/chrome-headless-shell-linux64.zip"
+sha256 = "1b150320178ecabe39726bcf3198ebb896ba2b7a07d870db1710914c42d55221"
+from = "video-studio@981dc005:engine/runtime/models.lock.json"
+
+# Playwright 1.63.0's chromium_headless_shell-1243 (studio/ui/package-lock.json). Google states only an MD5
+# (x-goog-hash md5=9a8eb6135b1cda56de8f547776291e35); the sha256 was measured over the file of that MD5 when pinned.
+[[artifact]]
+image = "video"
+url = "https://storage.googleapis.com/chrome-for-testing-public/153.0.8010.12/linux64/chrome-headless-shell-linux64.zip"
+sha256 = "a9da028861a0cf789ff25c2fed45f5f1aaf969ed9247835b6a7821a4f7af9d1d"
+from = "https://storage.googleapis.com/chrome-for-testing-public/153.0.8010.12/linux64/chrome-headless-shell-linux64.zip (x-goog-hash md5)"
+
+# Go and openspec for video-studio's doc checker, at faro's own pins (the Go image's rows above).
+[[artifact]]
+image = "video"
+url = "https://go.dev/dl/go1.27.4.linux-amd64.tar.gz"
+sha256 = "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
+from = "https://dl.google.com/go/go1.27.4.linux-amd64.tar.gz.sha256"
+
+[[artifact]]
+image = "video"
+url = "https://registry.npmjs.org/@fission-ai/openspec/-/openspec-2.2.0.tgz"
+sha512 = "b522cca7d3618c5f33a8d239de565c69e54e171136e6998c03b5990ec1d96cad5176ce11ea75de0a6de64b1bc13750dd8836ca3c11ee124a09ac1cc5dcf55a70"
+from = "https://registry.npmjs.org/@fission-ai/openspec/2.2.0"
