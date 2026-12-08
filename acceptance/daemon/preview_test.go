@@ -13,7 +13,7 @@ import (
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 )
 
-const devSchemaFile = "schemas/result.dev.v1.json"
+const devSchemaFile = "schemas/result.dev.v2.json"
 
 var devGaps = []string{"later"}
 

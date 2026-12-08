@@ -64,7 +64,7 @@ func (f *fixture) devTask(t *testing.T, n int, state string, runs ...devRun) con
 			write(t, f.db, "UPDATE stage_runs SET result_json=?, result_schema='faro/result.check.v1', routing_key=? WHERE id=?",
 				encoded(t, result), r.outcome, run)
 		case r.stage == "implement" && r.state == "succeeded" && r.outcome == "blocked":
-			write(t, f.db, "UPDATE stage_runs SET result_schema='faro/result.dev.v1', routing_key='blocked' WHERE id=?", run)
+			write(t, f.db, "UPDATE stage_runs SET result_schema='faro/result.dev.v2', routing_key='blocked' WHERE id=?", run)
 		}
 	}
 	return contract.UUID(id(n))

@@ -20,13 +20,19 @@ import (
 )
 
 const (
-	devSchema   = contract.OutputContract("faro/result.dev.v1")
-	testsSchema = contract.OutputContract("faro/result.tests.v2")
-	// testsV1Schema is the test author's schema up to dev.repo v3, before no_tests.
-	testsV1Schema = contract.OutputContract("faro/result.tests.v1")
-	implSchema    = contract.OutputContract("faro/result.implement.v1")
-	checkSchema   = contract.OutputContract("faro/result.check.v1")
-	reviewSchema  = contract.OutputContract("faro/result.review.v1")
+	devSchema   = contract.OutputContract("faro/result.dev.v2")
+	testsSchema = contract.OutputContract("faro/result.tests.v3")
+	implSchema  = contract.OutputContract("faro/result.implement.v2")
+	checkSchema = contract.OutputContract("faro/result.check.v1")
+	// reviewSchema and the three above carry found items since dev.repo v5 and dev.repo-lite v8.
+	reviewSchema = contract.OutputContract("faro/result.review.v2")
+	// The schemas of earlier bundles, frozen in testdata: devV1Schema is dev.repo v1's and dev.repo-lite's up to v7,
+	// testsV1Schema the test author's up to dev.repo v3 (before no_tests), and implV1Schema
+	// and reviewV1Schema implement's and review's up to v4.
+	devV1Schema    = contract.OutputContract("faro/result.dev.v1")
+	testsV1Schema  = contract.OutputContract("faro/result.tests.v1")
+	implV1Schema   = contract.OutputContract("faro/result.implement.v1")
+	reviewV1Schema = contract.OutputContract("faro/result.review.v1")
 )
 
 // devWorld is a world over a shipped development type, its task on the one repo hostres.
@@ -36,7 +42,7 @@ type devWorld struct {
 }
 
 // devTypeEnv is newEnv over the declaration raw (named name) with every shipped result schema, or the frozen copy in
-// testdata of one no shipped declaration names any more (result.tests.v1, up to dev.repo v3), and the rows a
+// testdata of one no shipped declaration names any more (every schema of an earlier bundle), and the rows a
 // development type needs: the writable config, both build capacities and the test-author and reviewer roles.
 func devTypeEnv(t *testing.T, name string, raw []byte) (task.Env, contract.WorkTypeRef) {
 	t.Helper()
@@ -158,7 +164,7 @@ func output(run contract.UUID, base, commit contract.GitSHA) *contract.StageOutp
 
 func devBody(status string) map[string]any {
 	body := map[string]any{"status": status, "title": "Fixture change", "summary": "Changed the fixture.",
-		"changes_md": "One change.", "checks": []any{}, "question": nil}
+		"changes_md": "One change.", "checks": []any{}, "question": nil, "found": []any{}}
 	if status == "blocked" {
 		body["question"] = question()
 	}
@@ -191,7 +197,8 @@ func reviewBody(status string, findings ...map[string]any) map[string]any {
 	for _, f := range findings {
 		list = append(list, f)
 	}
-	body := map[string]any{"status": status, "summary": "Reviewed against every criterion.", "findings": list, "question": nil}
+	body := map[string]any{"status": status, "summary": "Reviewed against every criterion.", "findings": list, "question": nil,
+		"found": []any{}}
 	if status == "blocked" {
 		body["question"] = question()
 	}
@@ -529,4 +536,10 @@ func TestReviewChangesAreBoundedAndBlockedAsks(t *testing.T) {
 		}
 		wantCheckout(t, job, sha("2"), impl)
 	})
+}
+
+// unfound is body as a schema before found items had it: the same members without found.
+func unfound(body map[string]any) map[string]any {
+	delete(body, "found")
+	return body
 }

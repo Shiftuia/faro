@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/result.dev.v1",
+  "title": "Stage result: dev.repo-lite implement",
+  "description": "Routing key: status (done | blocked). done → check. The branch and commit are never in the body: Faro records the tree it harvests.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "title", "summary", "changes_md", "checks", "question"],
+  "properties": {
+    "status": {"type": "string", "enum": ["done", "blocked"]},
+    "title": {"type": "string", "x-faro-text": "line", "maxLength": 200, "description": "One line naming the change, used as the commit subject. Valid UTF-8 with no control characters (NUL, C0, DEL, C1; no tab, newline, or carriage return)."},
+    "summary": {"type": "string", "x-faro-text": "block", "description": "Two to five sentences; used in notifications and the commit body. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."},
+    "changes_md": {"type": "string", "x-faro-text": "block", "description": "The merge request text in markdown: what changed and why. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."},
+    "checks": {
+      "type": "array",
+      "description": "The commands the agent ran and their outcome, for display only: the check stage's own run decides.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command", "passed", "note"],
+        "properties": {
+          "command": {"type": "string", "x-faro-text": "line", "description": "Valid UTF-8 with no control characters (NUL, C0, DEL, C1; no tab, newline, or carriage return)."},
+          "passed": {"type": "boolean"},
+          "note": {"type": "string", "x-faro-text": "block", "description": "Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."}
+        }
+      }
+    },
+    "question": {
+      "anyOf": [{"$ref": "faro/result-envelope.v1#/$defs/question"}, {"type": "null"}],
+      "description": "Required when status=blocked, else null (semantic rule)."
+    }
+  }
+}

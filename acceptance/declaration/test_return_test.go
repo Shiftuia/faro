@@ -34,10 +34,10 @@ func TestTestReturnEdgeLoadsOnlyBetweenAnImplementerAndItsTestAuthor(t *testing.
 			edgeOf(t, d, "write_tests", "test_right")["to"] = toStage("check")
 		}},
 		{"to a test author without test_right", func(t *testing.T, d map[string]any) {
-			stage(t, d, "write_tests")["agent"].(map[string]any)["result_schema"] = "faro/result.dev.v1"
+			stage(t, d, "write_tests")["agent"].(map[string]any)["result_schema"] = "faro/result.dev.v2"
 			var edges []any
 			for _, e := range d["edges"].([]any) {
-				// result.dev.v1 produces neither test_right nor no_tests.
+				// result.dev.v2 produces neither test_right nor no_tests.
 				if m := e.(map[string]any); m["from"] != "write_tests" || (m["on"] != "test_right" && m["on"] != "no_tests") {
 					edges = append(edges, e)
 				}
@@ -56,7 +56,7 @@ func TestTestReturnEdgeLoadsOnlyBetweenAnImplementerAndItsTestAuthor(t *testing.
 
 	t.Run("outcomes of the same name without the edge", func(t *testing.T) {
 		d := shippedDoc(t, "dev.repo-lite")
-		stage(t, d, "implement")["agent"].(map[string]any)["result_schema"] = "faro/result.implement.v1"
+		stage(t, d, "implement")["agent"].(map[string]any)["result_schema"] = "faro/result.implement.v2"
 		d["edges"] = append(d["edges"].([]any), map[string]any{"from": "implement", "on": "test_wrong", "to": toStage("check")})
 		decls, err := loadNamed(t, d)
 		must(t, err)

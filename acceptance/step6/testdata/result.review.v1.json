@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/result.review.v1",
+  "title": "Stage result: dev.repo review",
+  "description": "Routing key: status (approve | changes | blocked). approve → deliver; changes → implement, which takes these findings as its input; blocked → a decision gate asking the question. The reviewer edits nothing: its checkout is read-only.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "summary", "findings", "question"],
+  "properties": {
+    "status": {"type": "string", "enum": ["approve", "changes", "blocked"]},
+    "summary": {"type": "string", "x-faro-text": "block", "maxLength": 4000, "description": "The verdict in two to five sentences: what was reviewed against which acceptance criteria. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."},
+    "findings": {
+      "type": "array",
+      "maxItems": 100,
+      "description": "Most severe first; empty on approve unless only non-blocking findings remain.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "line", "severity", "message"],
+        "properties": {
+          "path": {"type": "string", "x-faro-text": "line", "minLength": 1, "maxLength": 4096, "description": "The repository-relative path the finding is about. Valid UTF-8 with no control characters (NUL, C0, DEL, C1; no tab, newline, or carriage return)."},
+          "line": {"type": "integer", "description": "The 1-based line in path at the reviewed commit."},
+          "severity": {"type": "string", "enum": ["blocking", "non_blocking"], "description": "blocking: merging the change as it is would be wrong."},
+          "message": {"type": "string", "x-faro-text": "block", "minLength": 1, "maxLength": 4000, "description": "What is wrong, the reachable actor or input that meets it, and what would fix it. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."}
+        }
+      }
+    },
+    "question": {
+      "anyOf": [{"$ref": "faro/result-envelope.v1#/$defs/question"}, {"type": "null"}],
+      "description": "Required when status=blocked, else null (semantic rule)."
+    }
+  }
+}

@@ -14,7 +14,7 @@ import (
 	"github.com/Shiftuia/faro/worktype"
 )
 
-const devSchemaFile = "schemas/result.dev.v1.json"
+const devSchemaFile = "schemas/result.dev.v2.json"
 
 // devPreview is the shipped dev.repo-lite made a preview naming the gap "later", a fresh copy on every call.
 func devPreview(t testing.TB) map[string]any {
@@ -108,7 +108,7 @@ func TestDevRepoLiteShipsActive(t *testing.T) {
 	equal(t, "research gaps", len(research.Decl.Gaps), 0)
 
 	dev := named(t, decls, "dev.repo-lite")
-	equal(t, "version", dev.Ref.Version, 7)
+	equal(t, "version", dev.Ref.Version, 8)
 	equal(t, "status", dev.Decl.Status, contract.WorkTypeStatusActive)
 	equal(t, "gaps", len(dev.Decl.Gaps), 0)
 	if !slices.Equal(dev.Decl.Intake.Repos, []contract.RepoCount{contract.RepoCountOne}) {
@@ -133,7 +133,7 @@ func TestDevRepoLiteShipsActive(t *testing.T) {
 		t.Fatalf("workspace %+v, want rw-main for one repo alone", a.Workspace)
 	}
 	equal(t, "implement image", a.Image, contract.Key("repo-toolchain"))
-	equal(t, "result schema", a.ResultSchema, contract.OutputContract("faro/result.dev.v1"))
+	equal(t, "result schema", a.ResultSchema, contract.OutputContract("faro/result.dev.v2"))
 
 	check, _ := dev.Graph.Stage("check")
 	equal(t, "check kind", check.Kind, contract.StageKindCheck)

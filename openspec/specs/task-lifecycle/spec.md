@@ -123,3 +123,11 @@ The test author's `no_tests` result SHALL carry its reasons, SHALL record no out
 #### Scenario: Outside the rule (step3: TestNoTestsOutsideItsRuleIsInvalidOutput)
 - **WHEN** `no_tests` lacks its reasons, records an output or answers a return; `done` carries reasons
 - **THEN** each is `invalid_output` behind a failure gate
+
+### Requirement: Found items become backlog tasks
+When a run ends accepted and its result body carries `found`, the writer SHALL file in the same transaction one unreleased `p3` backlog task, labelled `found-by-<parent seq>`, for each distinct item and each distinct non-blocking finding, never twice for one item; a failed, refused or stale run SHALL file nothing.
+
+#### Scenario: Items, findings and retries (step6: TestAnAcceptedImplementFilesEachFoundItemAsABacklogTask, TestARetriedStageFilesNoItemTwice, TestAFailedStageFilesNothing, TestNonBlockingReviewFindingsBecomeBacklogTasks, TestTasksPinnedToDevRepoV4RouteAsBeforeAndFileNothing)
+- **WHEN** an implement result reports two items; the same end is reported again; a later run reports them again; a result is unfit; a review reports non-blocking findings; a `dev.repo` v4 task ends a review
+- **THEN** two tasks are filed once each, on the parent's pinned work type, with the kind as a second label, the parent in the brief and a `task.submitted` caused by the run's end; a failed run and a v4 task file none
+- **AND** an item naming an unconfigured repo is filed in the parent's primary repo with the named repo in its brief

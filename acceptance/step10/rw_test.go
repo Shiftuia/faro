@@ -33,7 +33,7 @@ import (
 const (
 	toolchainImage = "localhost/faro-toolchain@sha256:7777777777777777777777777777777777777777777777777777777777777777"
 	devProbe       = "dev.rw-probe"
-	devSchemaFile  = "schemas/result.dev.v1.json"
+	devSchemaFile  = "schemas/result.dev.v2.json"
 )
 
 // sensitive is Faro's sensitive entries and then the Claude CLI's, as the payload's composition hands them to the
@@ -111,7 +111,7 @@ func devDeclaration(t *testing.T) []byte {
 
 // devRun is one rw-main task through the writer, the dispatcher and the container worker.
 type devRun struct {
-	// declaration, when set, replaces devDeclaration: a declaration named devProbe naming result.dev.v1.
+	// declaration, when set, replaces devDeclaration: a declaration named devProbe naming result.dev.v2.
 	declaration []byte
 	repo        contract.ConfigReposElem
 	base        *contract.Key
@@ -270,7 +270,7 @@ func devTurn(t *testing.T, job contract.Job, result map[string]any) []byte {
 	var terminal map[string]json.RawMessage
 	must(t, json.Unmarshal([]byte(lines[len(lines)-1]), &terminal))
 	fields := map[string]any{"status": "done", "title": "Fixture change",
-		"summary": "Changed the fixture.", "changes_md": "One change.", "checks": []any{}, "question": nil}
+		"summary": "Changed the fixture.", "changes_md": "One change.", "checks": []any{}, "question": nil, "found": []any{}}
 	maps.Copy(fields, result)
 	body, err := json.Marshal(fields)
 	must(t, err)

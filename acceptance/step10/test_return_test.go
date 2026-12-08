@@ -28,8 +28,8 @@ import (
 )
 
 const (
-	testsSchemaFile = "schemas/result.tests.v2.json"
-	implSchemaFile  = "schemas/result.implement.v1.json"
+	testsSchemaFile = "schemas/result.tests.v3.json"
+	implSchemaFile  = "schemas/result.implement.v2.json"
 	// fixtureTest is the protected test the scripts write and dispute.
 	fixtureTest = "tests/fixture_test.go"
 )

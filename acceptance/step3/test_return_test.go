@@ -30,7 +30,7 @@ func rightTest() map[string]any {
 	return map[string]any{"reason": "AC-1 names the refusal; the code must return the error."}
 }
 
-// implBody is a faro/result.implement.v1 body of status, carrying wrongTest exactly on test_wrong.
+// implBody is a faro/result.implement.v2 body of status, carrying wrongTest exactly on test_wrong.
 func implBody(status string) map[string]any {
 	body := devBody(status)
 	body["test_wrong"] = nil
@@ -40,7 +40,7 @@ func implBody(status string) map[string]any {
 	return body
 }
 
-// testsBody is a faro/result.tests.v2 body of status, carrying rightTest exactly on test_right and noTestReasons
+// testsBody is a faro/result.tests.v3 body of status, carrying rightTest exactly on test_right and noTestReasons
 // exactly on no_tests.
 func testsBody(status string) map[string]any {
 	body := devBody(status)
@@ -385,19 +385,19 @@ func TestDevRepoV1TasksRouteAsBefore(t *testing.T) {
 		d := newDevWorldOf(t, "dev.repo", raw)
 		tests := d.submit()
 		wantTestReturn(t, "v1 write_tests", d.admit(tests), "", "")
-		d.finish(tests, devSchema, contract.StageOutcomeDone, devBody("done"), output(tests, sha("b"), sha("1")))
+		d.finish(tests, devV1Schema, contract.StageOutcomeDone, unfound(devBody("done")), output(tests, sha("b"), sha("1")))
 		impl := d.next(tests, "implement")
 		wantTestReturn(t, "v1 implement", d.admit(impl), "", "")
 		return d, impl
 	}
 	t.Run("done reaches the check", func(t *testing.T) {
 		d, impl := walk(t)
-		d.finish(impl, devSchema, contract.StageOutcomeDone, devBody("done"), output(impl, sha("1"), sha("2")))
+		d.finish(impl, devV1Schema, contract.StageOutcomeDone, unfound(devBody("done")), output(impl, sha("1"), sha("2")))
 		wantCheckout(t, d.admit(d.next(impl, "check")), sha("2"), impl)
 	})
 	t.Run("test_wrong is unfit", func(t *testing.T) {
 		d, impl := walk(t)
-		d.finish(impl, devSchema, "test_wrong", implBody("test_wrong"), output(impl, sha("1"), sha("2")))
+		d.finish(impl, devV1Schema, "test_wrong", unfound(implBody("test_wrong")), output(impl, sha("1"), sha("2")))
 		wantInvalidOutput(t, d, impl)
 	})
 }

@@ -179,7 +179,7 @@ func (w *writer) applyEnd(ctx context.Context, r runReport, ended contract.Event
 	if unproven && chosen.State != contract.TerminalStageRunStateSucceeded {
 		return outcome{}, errNotQuiet
 	}
-	return w.applyTask(ctx, r.ev, chosen, r.agg)
+	return w.applyEndFiling(ctx, r, chosen)
 }
 
 // givenUp checks that nothing of a stopping run's reservation is still charged or

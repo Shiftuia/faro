@@ -16,9 +16,7 @@ import (
 )
 
 const (
-	reviewSchemaFile    = "schemas/result.review.v1.json"
-	testsSchemaFile     = "schemas/result.tests.v2.json"
-	implementSchemaFile = "schemas/result.implement.v1.json"
+	reviewSchemaFile = "schemas/result.review.v2.json"
 )
 
 // shippedDoc is the shipped declaration name as a generic JSON document, a fresh copy on every call.
@@ -301,12 +299,13 @@ func TestWritesProtectedPathsOnlyWhereItsOutputIsProtected(t *testing.T) {
 // a review's changes each return to implement at most twice before a failure gate. Version 3 then integrates the
 // delivered change on main, holding the task's repo lease: landed ends landed, a repo opting out ends checked, and a
 // conflict or a red check after the merge returns to implement once, then opens a failure gate. Version 4 lets the test
-// author end no_tests, which runs implement as done does. INV-3
+// author end no_tests, which runs implement as done does. Version 5 moves the three agent stages to the schemas that
+// carry found items. INV-3
 func TestDevRepoShipsActive(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
 	dev := named(t, decls, "dev.repo")
-	equal(t, "version", dev.Ref.Version, 4)
+	equal(t, "version", dev.Ref.Version, 5)
 	equal(t, "status", dev.Decl.Status, contract.WorkTypeStatusActive)
 	equal(t, "gaps", len(dev.Decl.Gaps), 0)
 	equal(t, "notify_on_end", dev.Decl.NotifyOnEnd, true)
@@ -337,9 +336,9 @@ func TestDevRepoShipsActive(t *testing.T) {
 		}
 	}
 	// The returned test author reads the implementer's test_wrong and continues from its recorded tree.
-	writer("write_tests", "test-author", "faro/result.tests.v2", []contract.Key{"write_tests", "implement"}, nil)
+	writer("write_tests", "test-author", "faro/result.tests.v3", []contract.Key{"write_tests", "implement"}, nil)
 	// A conflict's or a red merged check's evidence reaches implement as integrate's result.
-	writer("implement", "dev", "faro/result.implement.v1", []contract.Key{"write_tests", "check", "review", "implement", "integrate"},
+	writer("implement", "dev", "faro/result.implement.v2", []contract.Key{"write_tests", "check", "review", "implement", "integrate"},
 		[]contract.Key{"write_tests"})
 	for stageID, want := range map[contract.Key][]contract.StageOutcome{
 		"write_tests": {"blocked", "done", "no_tests", "test_right"},
@@ -366,7 +365,7 @@ func TestDevRepoShipsActive(t *testing.T) {
 	r := review.Agent
 	if r.Role != "reviewer" || r.RoleOverride || !slices.Equal(r.Permissions, []contract.Permission{contract.PermissionRo}) ||
 		r.Workspace.One == nil || *r.Workspace.One != contract.WorkspaceKindRoMain || r.Workspace.Zero != nil || r.Workspace.Many != nil ||
-		r.Image != "agent" || review.Capacity != "agent" || r.ResultSchema != "faro/result.review.v1" ||
+		r.Image != "agent" || review.Capacity != "agent" || r.ResultSchema != "faro/result.review.v2" ||
 		!slices.Equal(review.InputFrom, []contract.Key{"implement"}) || len(r.ProtectOutputsOf) != 0 {
 		t.Fatalf("review %+v agent %+v, want a read-only reviewer over implement's output", review, *r)
 	}

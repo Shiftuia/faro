@@ -84,12 +84,12 @@ func TestRwOutputSurvivesTheStoreAndSeedsTheResume(t *testing.T) {
 	output := contract.StageOutput{RepoID: repo.ID, Base: contract.GitSHA(strings.Repeat("1", 40)),
 		Commit: contract.GitSHA(strings.Repeat("2", 40)), Ref: "refs/faro/out/" + hexRun}
 	body := map[string]any{"status": "blocked", "title": "Fixture change", "summary": "Needs a choice.",
-		"changes_md": "One change.", "checks": []any{}, "question": map[string]any{"text": "Which way?",
+		"changes_md": "One change.", "checks": []any{}, "found": []any{}, "question": map[string]any{"text": "Which way?",
 			"default_option": "theirs", "options": []any{map[string]any{"id": "ours", "label": "Ours"},
 				map[string]any{"id": "theirs", "label": "Theirs"}}}}
 	must(t, writer.Submit(ctx, report(task, cmds[0], first, contract.EventKindStageRunEnded, map[string]any{
 		"state": "succeeded", "failure": nil, "running_s": 60, "invocations": []any{}, "transcript": nil,
-		"result": map[string]any{"schema": "faro/result.dev.v1", "body": body, "routing_key": "blocked",
+		"result": map[string]any{"schema": "faro/result.dev.v2", "body": body, "routing_key": "blocked",
 			"tree_sha": nil, "output": output},
 	})))
 

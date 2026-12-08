@@ -97,7 +97,7 @@ func stagesOf(d *devWorld) []contract.Key {
 	return stages
 }
 
-// The shipped dev.repo is version 4: integrate follows deliver, kind integrate with the check's capacity, holding the
+// The shipped dev.repo is version 5: integrate follows deliver, kind integrate with the check's capacity, holding the
 // task's repo lease, its input the check; implement takes integrate's result as input; landed ends landed, skipped
 // ends checked, and conflict and failed each go back to implement once, then open a failure gate.
 func TestShippedDevRepoIntegratesAfterItsDelivery(t *testing.T) {
@@ -105,7 +105,7 @@ func TestShippedDevRepoIntegratesAfterItsDelivery(t *testing.T) {
 	if err := json.Unmarshal(shipped.WorkType(t, "dev.repo"), &decl); err != nil {
 		t.Fatal(err)
 	}
-	equal(t, "dev.repo version", decl.Version, 4)
+	equal(t, "dev.repo version", decl.Version, 5)
 	var ids []contract.Key
 	stages := map[contract.Key]contract.WorkTypeStage{}
 	for _, s := range decl.Stages {
@@ -361,16 +361,16 @@ func TestDevRepoV2TasksEndCheckedAtTheirDelivery(t *testing.T) {
 	d := newDevWorldOf(t, "dev.repo", raw)
 	tests := d.submit()
 	d.admit(tests)
-	d.finish(tests, testsV1Schema, contract.StageOutcomeDone, testsBody("done"), output(tests, sha("b"), sha("1")))
+	d.finish(tests, testsV1Schema, contract.StageOutcomeDone, unfound(testsBody("done")), output(tests, sha("b"), sha("1")))
 	impl := d.next(tests, "implement")
 	d.admit(impl)
-	d.finish(impl, implSchema, contract.StageOutcomeDone, implDone(), output(impl, sha("1"), sha("2")))
+	d.finish(impl, implV1Schema, contract.StageOutcomeDone, unfound(implDone()), output(impl, sha("1"), sha("2")))
 	check := d.next(impl, "check")
 	d.admit(check)
 	d.finish(check, checkSchema, contract.StageOutcomePassed, checkBody("passed", sha("2")), nil)
 	review := d.next(check, "review")
 	d.admit(review)
-	d.finish(review, reviewSchema, "approve", reviewBody("approve"), nil)
+	d.finish(review, reviewV1Schema, "approve", unfound(reviewBody("approve")), nil)
 	deliver := d.next(review, "deliver")
 	d.admit(deliver)
 	d.finish(deliver, contract.OutputContractFaroDeliveryV2, contract.StageOutcomeDelivered, localBranchBody(sha("2")), nil)

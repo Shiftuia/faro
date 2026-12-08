@@ -105,7 +105,7 @@ func frozenSchemaViolations(t testing.TB, released map[contract.OutputContract]c
 func TestShippedResultSchemasKeepTheirReleasedBytes(t *testing.T) {
 	schemas := shippedResultSchemas(t)
 	// Both sources are covered: faro's own schemas and the declarations'.
-	for _, id := range []contract.OutputContract{"faro/result.integrate.v1", "faro/result.tests.v2"} {
+	for _, id := range []contract.OutputContract{"faro/result.integrate.v1", "faro/result.tests.v3"} {
 		if _, ok := schemas[id]; !ok {
 			t.Fatalf("shipped result schemas miss %s", id)
 		}

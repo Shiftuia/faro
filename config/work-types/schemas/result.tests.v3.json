@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/result.tests.v3",
+  "title": "Stage result: dev.repo write_tests",
+  "description": "Routing key: status (done | blocked | test_right | no_tests). done → implement; blocked → a decision gate asking the question; test_right → implement, valid only while the implementer's test_wrong return is outstanding, with the tree unchanged and test_right giving the reason; no_tests → implement, valid only with the tree unchanged and no return outstanding, no_tests giving the reasons no test is needed, which the review reads. found lists work outside the task, which Faro files as backlog tasks once the run is accepted. The branch and commit are never in the body: Faro records the tree it harvests.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "title", "summary", "changes_md", "checks", "question", "test_right", "no_tests", "found"],
+  "properties": {
+    "status": {"type": "string", "enum": ["done", "blocked", "test_right", "no_tests"]},
+    "title": {"type": "string", "x-faro-text": "line", "maxLength": 200, "description": "One line naming the change, used as the commit subject. Valid UTF-8 with no control characters (NUL, C0, DEL, C1; no tab, newline, or carriage return)."},
+    "summary": {"type": "string", "x-faro-text": "block", "description": "Two to five sentences; used in notifications and the commit body. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."},
+    "changes_md": {"type": "string", "x-faro-text": "block", "description": "The merge request text in markdown: what changed and why. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."},
+    "checks": {"type": "array", "description": "The commands the agent ran and their outcome, for display only: the check stage's own run decides.", "items": {"type": "object", "additionalProperties": false, "required": ["command", "passed", "note"], "properties": {"command": {"type": "string", "x-faro-text": "line", "description": "Valid UTF-8 with no control characters (NUL, C0, DEL, C1; no tab, newline, or carriage return)."}, "passed": {"type": "boolean"}, "note": {"type": "string", "x-faro-text": "block", "description": "Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."}}}},
+    "question": {"anyOf": [{"$ref": "faro/result-envelope.v1#/$defs/question"}, {"type": "null"}], "description": "Required when status=blocked, else null (semantic rule)."},
+    "test_right": {"anyOf": [{"type": "object", "additionalProperties": false, "required": ["reason"], "properties": {"reason": {"type": "string", "x-faro-text": "block", "minLength": 1, "maxLength": 8000, "description": "Why the test stands as written, answering the implementer's reason and evidence. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."}}}, {"type": "null"}], "description": "Non-null exactly when status=test_right (semantic rule): why the disputed test stands."},
+    "no_tests": {"anyOf": [{"type": "object", "additionalProperties": false, "required": ["reasons"], "properties": {"reasons": {"type": "array", "minItems": 1, "maxItems": 20, "description": "Why the acceptance criteria need no new or changed test, one reason per entry.", "items": {"type": "string", "x-faro-text": "block", "minLength": 1, "maxLength": 2000, "description": "Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."}}}}, {"type": "null"}], "description": "Non-null exactly when status=no_tests (semantic rule): why no test is needed; valid only with the tree unchanged."},
+    "found": {
+      "type": "array",
+      "maxItems": 20,
+      "description": "Work this run found outside its own task: a defect, debt or a spec gap the brief does not ask for. Faro files each item as a backlog task (unreleased, priority p3, labelled found-by-<task seq> and its kind, naming this task in its brief) when this run is accepted, never twice for one item; a failed run files nothing. Empty when there is none. Report found work here, never as a work list in the repository's docs/status.md.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "brief", "tier", "kind", "repo"],
+        "properties": {
+          "title": {"type": "string", "x-faro-text": "line", "minLength": 1, "maxLength": 200, "description": "The backlog task's title. Valid UTF-8 with no control characters (NUL, C0, DEL, C1; no tab, newline, or carriage return)."},
+          "brief": {"type": "string", "x-faro-text": "block", "minLength": 1, "maxLength": 8000, "description": "The backlog task's brief: where it is (path:line), the actor or input that reaches it, and the fix. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."},
+          "tier": {"type": "string", "enum": ["S", "M", "L"], "description": "The backlog task's tier: S, M or L by size."},
+          "kind": {"type": "string", "enum": ["defect", "debt", "spec-gap"], "description": "defect: the code does something wrong; debt: it works but makes later work cost more; spec-gap: the specification leaves a behaviour undecided. The backlog task also carries it as a label."},
+          "repo": {"type": "string", "x-faro-text": "key", "description": "The configured repo id the item is in, the backlog task's primary repo: Faro's key rule, 1 to 64 characters without whitespace."}
+        }
+      }
+    }
+  }
+}

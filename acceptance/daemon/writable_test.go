@@ -80,8 +80,10 @@ func TestServeAppliesTheShippedDevRepoLiteOverItsReleasedVersion(t *testing.T) {
 	types := filepath.Join(f.dir, "types")
 	released, err := os.ReadFile("testdata/released/dev.repo-lite.v1.json")
 	must(t, err)
+	releasedSchema, err := os.ReadFile("testdata/released/result.dev.v1.json")
+	must(t, err)
 	shipped.WriteWorkTypes(t, types, map[string][]byte{
-		"dev.repo-lite.json": released, devSchemaFile: shipped.AllSchemas(t)[devSchemaFile],
+		"dev.repo-lite.json": released, "schemas/result.dev.v1.json": releasedSchema,
 	})
 	p := start(t, faroBinary, f)
 	p.awaitUnix(t, f.socket)
@@ -94,7 +96,10 @@ func TestServeAppliesTheShippedDevRepoLiteOverItsReleasedVersion(t *testing.T) {
 		Version int `json:"version"`
 	}
 	must(t, json.Unmarshal(shipped.WorkType(t, "dev.repo-lite"), &current))
+	// The shipped declaration names its own result schema; the released one's stays registered in the database.
 	put(t, filepath.Join(types, "dev.repo-lite.json"), shipped.WorkType(t, "dev.repo-lite"))
+	must(t, os.Remove(filepath.Join(types, "schemas", "result.dev.v1.json")))
+	put(t, filepath.Join(types, filepath.FromSlash(devSchemaFile)), shipped.AllSchemas(t)[devSchemaFile])
 	f.bindDevRepoLite(t)
 	notes := f.cfg["repos"].([]any)[1].(document)
 	live := notes["live_path"]

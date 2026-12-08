@@ -1,6 +1,6 @@
 package results_test
 
-// The test author's no_tests outcome is data in the shipped faro/result.tests.v2, dev.repo v4's test author schema: its payload member is required and
+// The test author's no_tests outcome is data in the shipped faro/result.tests.v3, dev.repo v5's test author schema: its payload member is required and
 // nullable, and on no_tests holds one or more reasons, each a block of agent text. Whether it is non-null exactly on
 // no_tests is core's rule, as for test_right.
 
@@ -12,15 +12,15 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// noTestsBody is a faro/result.tests.v2 body of status whose no_tests member is noTests ("absent" removes it).
+// noTestsBody is a faro/result.tests.v3 body of status whose no_tests member is noTests ("absent" removes it).
 func noTestsBody(t *testing.T, status string, noTests any) []byte {
 	t.Helper()
 	return returnBody(t, status, map[string]any{"test_right": nil, "no_tests": noTests})
 }
 
 func TestNoTestsIsATestAuthorOutcomeWithItsReasons(t *testing.T) {
-	s := parseShipped(t, "result.tests.v2.json")
-	equal(t, "id", s.ID(), "faro/result.tests.v2")
+	s := parseShipped(t, "result.tests.v3.json")
+	equal(t, "id", s.ID(), "faro/result.tests.v3")
 	if keys, want := s.RoutingKeys(), []contract.StageOutcome{"done", "blocked", "test_right", "no_tests"}; !slices.Equal(keys, want) {
 		t.Fatalf("routing keys %v, want %v", keys, want)
 	}

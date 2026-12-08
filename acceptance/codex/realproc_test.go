@@ -18,7 +18,7 @@ import (
 	"github.com/Shiftuia/faro/worker"
 )
 
-// AC-3: one real codex turn on a logged-in account returns a valid result.review.v1. It runs only
+// AC-3: one real codex turn on a logged-in account returns a valid result.review.v2. It runs only
 // with the realproc tag and CODEX_HOME naming a home that holds a ChatGPT login (its auth.json is
 // the account's token_file), with `codex` on PATH and FARO_CODEX_REALPROC_MODEL naming the model.
 // The turn reads an empty workspace and spends one small request.
@@ -30,8 +30,8 @@ func TestRealCodexTurnReturnsAReviewResult(t *testing.T) {
 	if _, err := exec.LookPath("codex"); err != nil {
 		t.Skip("no codex on PATH")
 	}
-	const file = "result.review.v1.json"
-	schema, err := resultschema.Parse(file, shipped.Schemas(t)["schemas/"+file])
+	const file = "result.review.v2.json"
+	schema, err := resultschema.Parse(file, shipped.AllSchemas(t)["schemas/"+file])
 	must(t, err)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	must(t, err)
@@ -47,7 +47,7 @@ func TestRealCodexTurnReturnsAReviewResult(t *testing.T) {
 	in := worker.Invocation{
 		Job: job, Runner: codexcli.New(),
 		Stdin: []byte("The workspace is empty: there is no change to review. Reply with status approve, a one-sentence summary, " +
-			"no findings and a null question, as the output schema requires.\n"),
+			"no findings, a null question and no found items, as the output schema requires.\n"),
 		Env: map[string]string{"TMPDIR": string(job.Paths.TempRoot)},
 	}
 	got, err := worker.HostProcess{}.Run(livewait.Context(t), in)
@@ -58,7 +58,7 @@ func TestRealCodexTurnReturnsAReviewResult(t *testing.T) {
 	body, err := json.Marshal(got.Result.Body)
 	must(t, err)
 	if broken := schema.Validate(body, false); len(broken) > 0 {
-		t.Fatalf("result %s breaks result.review.v1: %+v", body, broken)
+		t.Fatalf("result %s breaks result.review.v2: %+v", body, broken)
 	}
 	if got.SessionID == nil || got.Usage.OutputTokens == 0 || got.Usage.CostUSD != nil || got.Transcript == nil {
 		t.Errorf("session %v, usage %+v, transcript %+v: want a thread, tokens, a null cost and its rollout",
