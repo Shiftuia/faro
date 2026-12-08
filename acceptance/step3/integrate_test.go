@@ -19,16 +19,18 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-const integrateSchema = contract.OutputContractFaroResultIntegrateV1
+const integrateSchema = contract.OutputContractFaroResultIntegrateV2
 
 // implSummary is the summary of the walk's implement results: the integrate job's commit message carries it, never
 // the tests' or the review's.
 const implSummary = "Implemented the landing in one squash."
 
-// mergedCheck is the check verdict of an integrate result, exiting exit with tail as its log.
-func mergedCheck(exit int, tail string) map[string]any {
+// mergedCheck is the check verdict of an integrate result, exiting exit with tail as its log and failLines as the go
+// test FAIL lines of its whole output.
+func mergedCheck(exit int, tail string, failLines ...any) map[string]any {
 	return map[string]any{"image": "localhost/faro-toolchain@sha256:" + strings.Repeat("7", 64), "argv": []any{"make", "check"},
-		"exit_code": exit, "signal": nil, "timed_out": false, "output_bytes": len(tail), "truncated": false, "log_tail": tail}
+		"exit_code": exit, "signal": nil, "timed_out": false, "output_bytes": len(tail), "truncated": false, "log_tail": tail,
+		"fail_lines": append([]any{}, failLines...)}
 }
 
 // conflictPaths and redTail are the typed evidence of a conflict and of a red check after the merge.
@@ -36,7 +38,7 @@ var conflictPaths = []any{"core/task/apply.go", "db/migrations/0006_integrate.sq
 
 const redTail = "--- FAIL: TestMergedTree (0.01s)\n    merged_test.go:12: migration 0006 is taken twice\nFAIL\n"
 
-// integrateBody is a faro/result.integrate.v1 body of status on main; commit is the landed or merged commit.
+// integrateBody is a faro/result.integrate.v2 body of status on main; commit is the landed or merged commit.
 func integrateBody(status string, main contract.GitSHA, commit contract.GitSHA) map[string]any {
 	body := map[string]any{"status": status, "main": string(main), "commit": nil, "attempts": 1,
 		"paths": []any{}, "archived": []any{}, "check": nil}
@@ -44,7 +46,7 @@ func integrateBody(status string, main contract.GitSHA, commit contract.GitSHA) 
 	case "landed":
 		body["commit"], body["check"] = string(commit), mergedCheck(0, "ok  \tfixture\t0.010s\n")
 	case "failed":
-		body["commit"], body["check"] = string(commit), mergedCheck(3, redTail)
+		body["commit"], body["check"] = string(commit), mergedCheck(3, redTail, "--- FAIL: TestMergedTree (0.01s)", "FAIL")
 	case "conflict":
 		body["paths"] = conflictPaths
 	}
@@ -97,15 +99,16 @@ func stagesOf(d *devWorld) []contract.Key {
 	return stages
 }
 
-// The shipped dev.repo is version 5: integrate follows deliver, kind integrate with the check's capacity, holding the
+// The shipped dev.repo is version 6: integrate follows deliver, kind integrate with the check's capacity, holding the
 // task's repo lease, its input the check; implement takes integrate's result as input; landed ends landed, skipped
-// ends checked, and conflict and failed each go back to implement once, then open a failure gate.
+// ends checked, and conflict and failed each go back to implement once, then open a failure gate; implement's rerun
+// goes to integrate again, unbounded itself since the integrate return it answers is bounded.
 func TestShippedDevRepoIntegratesAfterItsDelivery(t *testing.T) {
 	var decl contract.WorkType
 	if err := json.Unmarshal(shipped.WorkType(t, "dev.repo"), &decl); err != nil {
 		t.Fatal(err)
 	}
-	equal(t, "dev.repo version", decl.Version, 5)
+	equal(t, "dev.repo version", decl.Version, 6)
 	var ids []contract.Key
 	stages := map[contract.Key]contract.WorkTypeStage{}
 	for _, s := range decl.Stages {
@@ -155,6 +158,7 @@ func TestShippedDevRepoIntegratesAfterItsDelivery(t *testing.T) {
 		{"integrate", "skipped"}:  {end: "checked"},
 		{"integrate", "conflict"}: {stage: "implement", bound: 1, exhaustedGate: "failure"},
 		{"integrate", "failed"}:   {stage: "implement", bound: 1, exhaustedGate: "failure"},
+		{"implement", "rerun"}:    {stage: "integrate"},
 	} {
 		if got, ok := edges[on]; !ok || got != want {
 			t.Errorf("edge %s on %s = %+v (declared %v), want %+v", on[0], on[1], got, ok, want)
@@ -323,7 +327,7 @@ func TestARedCheckAfterTheMergeReturnsToImplementOnceThenOpensAGate(t *testing.T
 	edgeBoundGate(t, d.world, second, "integrate", "failed", "1")
 }
 
-// An integrate run whose result is not a fitting faro/result.integrate.v1 is unfit: failed(invalid_output), no result
+// An integrate run whose result is not a fitting faro/result.integrate.v2 is unfit: failed(invalid_output), no result
 // kept, a failure gate and nothing landed.
 func TestAnUnfitIntegrateResultFailsInvalidOutput(t *testing.T) {
 	for _, tc := range []struct {

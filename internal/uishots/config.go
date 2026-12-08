@@ -183,7 +183,7 @@ func writeTree(ctx context.Context, dir, shipped string) error {
 
 // copyDeclarations copies the shipped dev.repo declaration and the result schemas it names.
 func copyDeclarations(shipped, dest string) error {
-	for _, name := range []string{"dev.repo.json", "schemas/result.tests.v3.json", "schemas/result.implement.v2.json", "schemas/result.review.v2.json"} {
+	for _, name := range []string{"dev.repo.json", "schemas/result.tests.v3.json", "schemas/result.implement.v3.json", "schemas/result.review.v2.json"} {
 		raw, err := os.ReadFile(filepath.Join(shipped, name))
 		if err != nil {
 			return err

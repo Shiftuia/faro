@@ -149,10 +149,12 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 	}, nil
 }
 
-// Order returns decl's stages breadth-first from its entry, following each stage's edges in
-// declaration order and visiting each stage once; a stage no edge reaches follows in declaration
-// order. It needs only the declaration, never a built Graph, so a list read can order a task's
-// pipeline without resolving result schemas.
+// Order returns decl's stages in pipeline order: breadth-first from its entry, following each stage's
+// edges in declaration order and visiting each stage once, then a stage some deeper stage reaches by a
+// forward edge follows that stage, so a shortcut edge (implement.rerun to integrate) never puts a stage
+// before the ones its normal path runs first; a stage no edge reaches follows in declaration order. It
+// needs only the declaration, never a built Graph, so a list read can order a task's pipeline without
+// resolving result schemas.
 func Order(decl contract.WorkType) []contract.Key {
 	nexts := make(map[contract.Key][]contract.Key, len(decl.Edges))
 	for _, e := range decl.Edges {
@@ -161,18 +163,41 @@ func Order(decl contract.WorkType) []contract.Key {
 		}
 	}
 	seen := make(map[contract.Key]bool, len(decl.Stages))
+	level := make(map[contract.Key]int, len(decl.Stages))
 	order := make([]contract.Key, 0, len(decl.Stages))
-	queue := []contract.Key{decl.Entry}
+	type visit struct {
+		stage contract.Key
+		depth int
+	}
+	queue := []visit{{decl.Entry, 0}}
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
-		if seen[cur] {
+		if seen[cur.stage] {
 			continue
 		}
-		seen[cur] = true
-		order = append(order, cur)
-		queue = append(queue, nexts[cur]...)
+		seen[cur.stage] = true
+		level[cur.stage] = cur.depth
+		order = append(order, cur.stage)
+		for _, n := range nexts[cur.stage] {
+			queue = append(queue, visit{n, cur.depth + 1})
+		}
 	}
+	forward := forwardEdges(decl.Entry, nexts)
+	// Edges leading back are left out, so the rounds end; a stage count bounds them anyway.
+	for round := 0; round < len(decl.Stages); round++ {
+		moved := false
+		for _, e := range forward {
+			if level[e.from] > level[e.to] {
+				level[e.to] = level[e.from] + 1
+				moved = true
+			}
+		}
+		if !moved {
+			break
+		}
+	}
+	slices.SortStableFunc(order, func(a, b contract.Key) int { return level[a] - level[b] })
 	for _, s := range decl.Stages {
 		if !seen[s.ID] {
 			seen[s.ID] = true
@@ -180,6 +205,32 @@ func Order(decl contract.WorkType) []contract.Key {
 		}
 	}
 	return order
+}
+
+type stageEdge struct{ from, to contract.Key }
+
+// forwardEdges are the edges of nexts a depth-first walk from entry meets without returning to a stage still
+// on its path: the loops back to an earlier stage are the edges it leaves out.
+func forwardEdges(entry contract.Key, nexts map[contract.Key][]contract.Key) []stageEdge {
+	var out []stageEdge
+	done := map[contract.Key]bool{}
+	onPath := map[contract.Key]bool{}
+	var walk func(contract.Key)
+	walk = func(from contract.Key) {
+		done[from], onPath[from] = true, true
+		for _, to := range nexts[from] {
+			if onPath[to] {
+				continue
+			}
+			out = append(out, stageEdge{from, to})
+			if !done[to] {
+				walk(to)
+			}
+		}
+		onPath[from] = false
+	}
+	walk(entry)
+	return out
 }
 
 // Result returns stage's result schema and whether it exists: always for an execute stage,
@@ -753,6 +804,10 @@ const (
 	TestRight contract.StageOutcome = "test_right"
 	NoTests   contract.StageOutcome = "no_tests"
 )
+
+// Rerun is an implementer's "not my change, integrate again": an outcome valid only with the tree
+// unchanged, answering a failed integrate result.
+const Rerun contract.StageOutcome = "rerun"
 
 // checkWritesProtectedPaths applies work-type.v2's loader rule: writes_protected_paths sits only
 // on an rw-main execute stage whose output some other stage's protect_outputs_of names, since what

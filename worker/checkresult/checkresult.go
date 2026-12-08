@@ -4,6 +4,7 @@
 package checkresult
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"strings"
@@ -16,6 +17,15 @@ import (
 // TailBytes bounds log_tail (run-isolation: "Check output and time").
 const TailBytes = 16384
 
+const (
+	// MaxFailLines and MaxFailLineChars bound faro/result.integrate.v2's merged_check.fail_lines.
+	MaxFailLines     = 200
+	MaxFailLineChars = 1024
+	// lineKeepBytes is what a line keeps while it is read: four bytes for each of the characters a fail line keeps.
+	// shortcut: a line of more than 4096 bytes is judged on its first 4096, when a real one needs more.
+	lineKeepBytes = 4 * MaxFailLineChars
+)
+
 // Writer caps what it writes to dst at limit bytes, reading and counting every byte past it so the
 // command it drains from never blocks, and keeps the whole stream's last TailBytes bytes for Tail.
 // Safe for concurrent writes, since a command's combined stdout and stderr each copy into it on
@@ -27,6 +37,9 @@ type Writer struct {
 	written int
 	total   int
 	ring    []byte
+	// line is the unfinished line of the stream, kept to lineKeepBytes, and fails the finished FAIL lines.
+	line  []byte
+	fails []string
 }
 
 // NewWriter returns a Writer over dst, capped at limit bytes.
@@ -39,6 +52,7 @@ func (w *Writer) Write(p []byte) (int, error) {
 	defer w.mu.Unlock()
 	w.total += len(p)
 	w.appendRing(p)
+	w.scanLines(p)
 	var err error
 	if w.written < w.limit {
 		take := w.limit - w.written
@@ -62,6 +76,58 @@ func (w *Writer) appendRing(p []byte) {
 	if len(w.ring) > TailBytes {
 		w.ring = append([]byte{}, w.ring[len(w.ring)-TailBytes:]...)
 	}
+}
+
+// scanLines reads every byte of the stream, past the cap included, for the lines a failing go test prints: they come
+// before a long tail of other output, which log_tail alone would not show.
+func (w *Writer) scanLines(p []byte) {
+	for len(p) > 0 {
+		i := bytes.IndexByte(p, '\n')
+		if i < 0 {
+			w.line = append(w.line, p[:min(len(p), lineKeepBytes-len(w.line))]...)
+			return
+		}
+		w.line = append(w.line, p[:min(i, lineKeepBytes-len(w.line))]...)
+		w.finishLine()
+		p = p[i+1:]
+	}
+}
+
+func (w *Writer) finishLine() {
+	line := bytes.TrimSuffix(w.line, []byte{'\r'})
+	if len(w.fails) < MaxFailLines && isFailLine(line) {
+		w.fails = append(w.fails, cutChars(sanitise(line), MaxFailLineChars))
+	}
+	w.line = w.line[:0]
+}
+
+// isFailLine is whether line, past its leading spaces and tabs, starts with --- FAIL or FAIL.
+func isFailLine(line []byte) bool {
+	rest := bytes.TrimLeft(line, " \t")
+	return bytes.HasPrefix(rest, []byte("--- FAIL")) || bytes.HasPrefix(rest, []byte("FAIL"))
+}
+
+// cutChars is s cut to its first n characters.
+func cutChars(s string, n int) string {
+	for i := range s {
+		if n == 0 {
+			return s[:i]
+		}
+		n--
+	}
+	return s
+}
+
+// FailLines are the stream's FAIL lines in order, the first MaxFailLines: a final line with no line ending counts.
+// Never nil.
+func (w *Writer) FailLines() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := append([]string{}, w.fails...)
+	if last := bytes.TrimSuffix(w.line, []byte{'\r'}); len(out) < MaxFailLines && isFailLine(last) {
+		out = append(out, cutChars(sanitise(last), MaxFailLineChars))
+	}
+	return out
 }
 
 // Len is every byte written to the stream, counted past the cap.

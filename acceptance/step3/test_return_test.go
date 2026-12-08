@@ -30,12 +30,16 @@ func rightTest() map[string]any {
 	return map[string]any{"reason": "AC-1 names the refusal; the code must return the error."}
 }
 
-// implBody is a faro/result.implement.v2 body of status, carrying wrongTest exactly on test_wrong.
+// implBody is a faro/result.implement.v3 body of status, carrying wrongTest exactly on test_wrong and rerunEvidence
+// exactly on rerun.
 func implBody(status string) map[string]any {
 	body := devBody(status)
-	body["test_wrong"] = nil
-	if status == "test_wrong" {
+	body["test_wrong"], body["rerun"] = nil, nil
+	switch status {
+	case "test_wrong":
 		body["test_wrong"] = wrongTest()
+	case "rerun":
+		body["rerun"] = rerunEvidence()
 	}
 	return body
 }
@@ -357,11 +361,13 @@ func TestOutcomesOfTheSameNameWithoutAReturnEdgeFollowTheirEdge(t *testing.T) {
 			}
 			decl["edges"] = append(decl["edges"].([]any), map[string]any{"from": "implement", "on": tc.key,
 				"to": map[string]any{"stage": "check", "gate": nil, "end": nil}})
-			if tc.schema == testsSchema {
-				// The tests schema's other outcome needs its edge too.
-				decl["edges"] = append(decl["edges"].([]any), map[string]any{"from": "implement", "on": "no_tests",
-					"to": map[string]any{"stage": "check", "gate": nil, "end": nil}})
+			// Each schema's other new outcome needs its edge too.
+			other := "no_tests"
+			if tc.schema == implSchema {
+				other = "rerun"
 			}
+			decl["edges"] = append(decl["edges"].([]any), map[string]any{"from": "implement", "on": other,
+				"to": map[string]any{"stage": "check", "gate": nil, "end": nil}})
 			d := newDevWorldOf(t, "dev.repo-lite", mustJSON(t, decl))
 			impl := d.submit()
 			wantTestReturn(t, "implement", d.admit(impl), "", "")

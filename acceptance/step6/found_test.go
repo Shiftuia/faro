@@ -173,10 +173,10 @@ func testsDone(items ...object) func(contract.UUID) object {
 	}
 }
 
-// implementDone is a faro/result.implement.v2 done result recording commit and reporting items.
+// implementDone is a faro/result.implement.v3 done result recording commit and reporting items.
 func implementDone(commit string, items ...object) func(contract.UUID) object {
 	return func(run contract.UUID) object {
-		return devResult("faro/result.implement.v2", "done", object{"test_wrong": nil, "found": list(items...)},
+		return devResult("faro/result.implement.v3", "done", object{"test_wrong": nil, "rerun": nil, "found": list(items...)},
 			outputOf(run, commitOf("tests"), commit))
 	}
 }

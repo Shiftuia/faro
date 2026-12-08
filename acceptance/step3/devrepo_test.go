@@ -22,9 +22,10 @@ import (
 const (
 	devSchema   = contract.OutputContract("faro/result.dev.v2")
 	testsSchema = contract.OutputContract("faro/result.tests.v3")
-	implSchema  = contract.OutputContract("faro/result.implement.v2")
+	implSchema  = contract.OutputContract("faro/result.implement.v3")
 	checkSchema = contract.OutputContract("faro/result.check.v1")
-	// reviewSchema and the three above carry found items since dev.repo v5 and dev.repo-lite v8.
+	// reviewSchema and the three above carry found items since dev.repo v5 and dev.repo-lite v8; implSchema adds
+	// rerun since dev.repo v6 (dev.repo v5's result.implement.v2 is frozen in testdata).
 	reviewSchema = contract.OutputContract("faro/result.review.v2")
 	// The schemas of earlier bundles, frozen in testdata: devV1Schema is dev.repo v1's and dev.repo-lite's up to v7,
 	// testsV1Schema the test author's up to dev.repo v3 (before no_tests), and implV1Schema

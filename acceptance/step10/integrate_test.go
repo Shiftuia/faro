@@ -158,11 +158,12 @@ type landingTask struct {
 }
 
 // landingFlow runs its tasks, all submitted on repo before the first dispatch, through the writer, the dispatcher
-// and the container worker with the local-branch Deliverer. A check run exits 0; integrate run n (in the order their
+// and the container worker with the local-branch Deliverer, on declaration (landingDeclaration when nil). A check run exits 0; integrate run n (in the order their
 // units start) runs its check exiting integrateExits[n], 0 past them, after beforeIntegrate. beforeRun and afterRun,
 // when set, see every run's job just before and just after the worker executes it.
 type landingFlow struct {
 	repo                contract.ConfigReposElem
+	declaration         []byte
 	tasks               []landingTask
 	integrateExits      []string
 	beforeIntegrate     func(t *testing.T, fake fakePodman, n int, job contract.Job)
@@ -199,8 +200,11 @@ func runLandingFlow(t *testing.T, f runFixture, flow landingFlow) landingOutcome
 	local := broker.NewNone()
 	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)
 
-	raw := landingDeclaration(t)
-	decls, err := worktype.Load(map[string][]byte{devProbe + ".json": raw, devSchemaFile: shipped.AllSchemas(t)[devSchemaFile]})
+	raw := flow.declaration
+	if raw == nil {
+		raw = landingDeclaration(t)
+	}
+	decls, err := worktype.Load(declaredSchemas(t, raw))
 	must(t, err)
 	must(t, writer.ApplyConfig(ctx, rev, []engine.WorkTypeBody{{Ref: decls[0].Ref, JSON: raw, Schemas: decls[0].Schemas}}))
 	var ids []contract.UUID
@@ -317,6 +321,29 @@ func runLandingFlow(t *testing.T, f runFixture, flow landingFlow) landingOutcome
 	return out
 }
 
+// declaredSchemas is raw, a declaration named devProbe, keyed as the loader takes it with the shipped result schemas
+// its agent stages name.
+func declaredSchemas(t *testing.T, raw []byte) map[string][]byte {
+	t.Helper()
+	var decl struct {
+		Stages []struct {
+			Agent *struct {
+				ResultSchema string `json:"result_schema"`
+			} `json:"agent"`
+		} `json:"stages"`
+	}
+	must(t, json.Unmarshal(raw, &decl))
+	all := shipped.AllSchemas(t)
+	files := map[string][]byte{devProbe + ".json": raw}
+	for _, s := range decl.Stages {
+		if s.Agent != nil {
+			file := "schemas/" + strings.TrimPrefix(s.Agent.ResultSchema, "faro/") + ".json"
+			files[file] = all[file]
+		}
+	}
+	return files
+}
+
 // submitLanding submits a task of the applied landing declaration titled title on repo and schedules it.
 func submitLanding(t *testing.T, writer *engine.Engine, repo contract.Key, title string) contract.UUID {
 	t.Helper()
@@ -331,7 +358,7 @@ func submitLanding(t *testing.T, writer *engine.Engine, repo contract.Key, title
 	return reply.TaskID
 }
 
-// integrateOutcome requires run to be a succeeded integrate run storing a faro/result.integrate.v1 result routed by
+// integrateOutcome requires run to be a succeeded integrate run storing a faro/result.integrate.v2 result routed by
 // its status, and returns that result.
 func integrateOutcome(t *testing.T, run contract.StageRunRecord, status contract.IntegrateStatus) contract.IntegrateResult {
 	t.Helper()
@@ -339,8 +366,8 @@ func integrateOutcome(t *testing.T, run contract.StageRunRecord, status contract
 		t.Fatalf("%s run %s(%s) with result %v, want a succeeded integrate run with a result", run.Stage, run.State,
 			optional(run.FailureClass), run.Result)
 	}
-	if run.ResultSchema == nil || *run.ResultSchema != contract.OutputContractFaroResultIntegrateV1 {
-		t.Fatalf("result schema %v, want faro/result.integrate.v1", run.ResultSchema)
+	if run.ResultSchema == nil || *run.ResultSchema != contract.OutputContractFaroResultIntegrateV2 {
+		t.Fatalf("result schema %v, want faro/result.integrate.v2", run.ResultSchema)
 	}
 	raw, err := json.Marshal(*run.Result)
 	must(t, err)
@@ -352,8 +379,8 @@ func integrateOutcome(t *testing.T, run contract.StageRunRecord, status contract
 	return result
 }
 
-// wantLanded requires a landed result whose commit is main's only child at the head it fetched, checked green, with
-// attempts fetches and the archived changes, and returns the commit.
+// wantLanded requires a landed result whose commit is main's only child at the head it fetched, checked green with no
+// FAIL line, with attempts fetches and the archived changes, and returns the commit.
 func wantLanded(t *testing.T, r contract.IntegrateResult, attempts int, archived ...contract.Key) string {
 	t.Helper()
 	if r.Commit == nil || r.Check == nil || r.Check.ExitCode == nil || *r.Check.ExitCode != 0 || r.Check.TimedOut {
@@ -361,6 +388,9 @@ func wantLanded(t *testing.T, r contract.IntegrateResult, attempts int, archived
 	}
 	if !slices.Equal(r.Check.Argv, checkArgv) || r.Check.Image != toolchainImage {
 		t.Errorf("landed check ran %q in %s, want the contract's %q in the toolchain image", r.Check.Argv, r.Check.Image, checkArgv)
+	}
+	if r.Check.FailLines == nil || len(r.Check.FailLines) != 0 {
+		t.Errorf("landed check fail lines %q, want an empty list", r.Check.FailLines)
 	}
 	equal(t, "landing attempts", r.Attempts, attempts)
 	if len(r.Paths) != 0 || !slices.Equal(r.Archived, archived) {
@@ -823,8 +853,10 @@ func TestARedCheckAfterTheMergeReturnsToImplementWithItsOutput(t *testing.T) {
 		failed := integrateOutcome(t, runs[3], contract.IntegrateStatusFailed)
 		equal(t, "failed main", string(failed.Main), m0)
 		if failed.Commit == nil || failed.Check == nil || failed.Check.ExitCode == nil || *failed.Check.ExitCode != 3 ||
-			failed.Check.LogTail != red || len(failed.Paths) != 0 || failed.Attempts != 1 {
-			t.Fatalf("failed result %+v, want the merged commit and the check's exit 3 with its output", failed)
+			failed.Check.LogTail != red || len(failed.Paths) != 0 || failed.Attempts != 1 ||
+			!slices.Equal(failed.Check.FailLines, []string{"--- FAIL: TestMergedTree (0.01s)"}) {
+			t.Fatalf("failed result %+v check %+v, want the merged commit and the check's exit 3 with its output and FAIL line",
+				failed, failed.Check)
 		}
 		merged := string(*failed.Commit)
 		clone := string(repo.Path)

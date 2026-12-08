@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "faro/result.integrate.v1",
+  "$id": "faro/result.integrate.v2",
   "title": "Stage result: integrate",
-  "description": "An integrate run's verdict, stored by the worker as the run's result; produced by faro, never by an agent. Routing key: status. landed: main now names commit, one squash commit whose only parent is main, checked green; skipped: the repo contract's [dev] integrate is none, nothing fetched, merged, run or pushed; conflict: the change from the checkout's diff_base to its commit does not apply on main, nothing run or pushed; failed: the check failed on the merged tree, nothing pushed. A run that could not decide (a fetch, a container or a push that failed) is no result: it ends with a failure class. Core reads status; a stage listing integrate in input_from takes the whole result as its input.",
+  "description": "An integrate run's verdict, stored by the worker as the run's result; produced by faro, never by an agent. Routing key: status. landed: main now names commit, one squash commit whose only parent is main, checked green; skipped: the repo contract's [dev] integrate is none, nothing fetched, merged, run or pushed; conflict: the change from the checkout's diff_base to its commit does not apply on main, nothing run or pushed; failed: the check failed on the merged tree, nothing pushed; its go test FAIL lines are kept from the whole output, not only the tail. A run that could not decide (a fetch, a container or a push that failed) is no result: it ends with a failure class. Core reads status; a stage listing integrate in input_from takes the whole result as its input.",
   "type": "object",
   "additionalProperties": false,
   "required": ["status", "main", "commit", "attempts", "paths", "archived", "check"],
@@ -35,7 +35,7 @@
     "merged_check": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["image", "argv", "exit_code", "signal", "timed_out", "output_bytes", "truncated", "log_tail"],
+      "required": ["image", "argv", "exit_code", "signal", "timed_out", "output_bytes", "truncated", "log_tail", "fail_lines"],
       "properties": {
         "image": {"type": "string", "minLength": 1, "maxLength": 512, "description": "The digest-pinned image reference the container ran."},
         "argv": {
@@ -50,9 +50,15 @@
         "timed_out": {"type": "boolean"},
         "output_bytes": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
         "truncated": {"type": "boolean"},
-        "log_tail": {"type": "string", "maxLength": 16384, "description": "As faro/result.check.v1's log_tail: the sanitised last bytes of the whole output."}
+        "log_tail": {"type": "string", "maxLength": 16384, "description": "As faro/result.check.v1's log_tail: the sanitised last bytes of the whole output."},
+        "fail_lines": {
+          "type": "array",
+          "items": {"type": "string", "maxLength": 1024},
+          "maxItems": 200,
+          "description": "The go test FAIL lines of the whole output, every byte the command wrote counted, past the cap and before the tail included: each line that, without its leading spaces and tabs, starts with --- FAIL or FAIL, in output order, without its line ending (a newline and a carriage return before it), sanitised as log_tail and cut to its first 1024 characters; the first 200 such lines. Empty when there is none."
+        }
       },
-      "description": "The check's verdict on the merged tree, with the members and rules of faro/result.check.v1 but its status and commit."
+      "description": "The check's verdict on the merged tree, with the members and rules of faro/result.check.v1 but its status and commit, and the failing test lines beyond its tail."
     }
   }
 }

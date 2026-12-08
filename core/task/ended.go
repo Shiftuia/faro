@@ -227,7 +227,7 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 			return false
 		}
 	case contract.StageKindIntegrate:
-		if stageDef.Integrate == nil || res.Schema != contract.OutputContractFaroResultIntegrateV1 {
+		if stageDef.Integrate == nil || res.Schema != contract.OutputContractFaroResultIntegrateV2 {
 			return false
 		}
 	default:
@@ -243,7 +243,7 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 	}
 	switch stageDef.Kind {
 	case contract.StageKindExecute:
-		return testReturnFits(env.Graph, runs, stageDef.ID, res) &&
+		return testReturnFits(env.Graph, runs, stageDef.ID, res) && rerunFits(runs, stageDef.ID, res) &&
 			validEnvelopeQuestion(res.Body, to.Gate, env.Graph.DecisionAutoDefault())
 	case contract.StageKindDeliver:
 		targetStr, ok := res.Body["target"].(string)
@@ -517,7 +517,7 @@ func deliveryRefFromResult(s State, res contract.EventPayloadStageRunEndedResult
 	if res.Schema == contract.OutputContractFaroDeliveryV2 {
 		ref, commit = stringField(res.Body, "ref"), stringField(res.Body, "commit")
 	}
-	if res.Schema == contract.OutputContractFaroResultIntegrateV1 {
+	if res.Schema == contract.OutputContractFaroResultIntegrateV2 {
 		switch res.Body["status"] {
 		case "landed":
 			ref, commit = mainBranchOf(s, env), stringField(res.Body, "commit")
@@ -591,7 +591,7 @@ func openGateFromResult(
 				StageRunID: ptr(runID),
 			}
 			return openFailureGate(s, in, inTS, runID, checkFailureQuestion(stage, res.Body, tail), ctx, env, ids, closeRun)
-		case contract.OutputContractFaroResultIntegrateV1:
+		case contract.OutputContractFaroResultIntegrateV2:
 			// Integrate's failure gate comes from its exhausted edge bound, never from a gate edge.
 			return Output{}, errors.New("task: an integrate result opens no gate of its own")
 		default:

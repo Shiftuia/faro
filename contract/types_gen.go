@@ -2648,7 +2648,8 @@ type IntakeResponse struct {
 // contract's [dev] integrate is none, nothing fetched, merged, run or pushed;
 // conflict: the change from the checkout's diff_base to its commit does not apply
 // on main, nothing run or pushed; failed: the check failed on the merged tree,
-// nothing pushed. A run that could not decide (a fetch, a container or a push that
+// nothing pushed; its go test FAIL lines are kept from the whole output, not only
+// the tail. A run that could not decide (a fetch, a container or a push that
 // failed) is no result: it ends with a failure class. Core reads status; a stage
 // listing integrate in input_from takes the whole result as its input.
 type IntegrateResult struct {
@@ -3107,13 +3108,22 @@ type MaintenanceResultGC struct {
 }
 
 // The check's verdict on the merged tree, with the members and rules of
-// faro/result.check.v1 but its status and commit.
+// faro/result.check.v1 but its status and commit, and the failing test lines
+// beyond its tail.
 type MergedCheck struct {
 	// The repo contract's [dev.check] argv as run, never a shell string.
 	Argv []string `json:"argv"`
 
 	// As faro/result.check.v1: null when a signal or the timeout ended the command.
 	ExitCode *Int64 `json:"exit_code"`
+
+	// The go test FAIL lines of the whole output, every byte the command wrote
+	// counted, past the cap and before the tail included: each line that, without its
+	// leading spaces and tabs, starts with --- FAIL or FAIL, in output order, without
+	// its line ending (a newline and a carriage return before it), sanitised as
+	// log_tail and cut to its first 1024 characters; the first 200 such lines. Empty
+	// when there is none.
+	FailLines []string `json:"fail_lines"`
 
 	// The digest-pinned image reference the container ran.
 	Image string `json:"image"`
@@ -3229,7 +3239,7 @@ type OutputContract string
 
 const OutputContractFaroDeliveryV2 OutputContract = "faro/delivery.v2"
 const OutputContractFaroResultCheckV1 OutputContract = "faro/result.check.v1"
-const OutputContractFaroResultIntegrateV1 OutputContract = "faro/result.integrate.v1"
+const OutputContractFaroResultIntegrateV2 OutputContract = "faro/result.integrate.v2"
 
 type OutputMode string
 

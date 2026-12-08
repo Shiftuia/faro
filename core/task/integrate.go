@@ -2,10 +2,12 @@ package task
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/graph"
 )
 
 // integrateMessageMaxRunes is job.v1's bound on an integrate job's commit message.
@@ -67,7 +69,11 @@ func buildIntegrateJob(
 func integrateMessage(s State, changeStages []contract.Key) string {
 	trailer := "faro task #" + strconv.FormatInt(int64(s.Task.Record.Seq), 10)
 	msg := s.Task.Record.Spec.Title + "\n\n"
-	if src := latestSucceededAmong(s.Runs, changeStages); src != nil {
+	// A rerun run changed nothing and its summary describes the rerun, not the change.
+	changeRuns := slices.DeleteFunc(slices.Clone(s.Runs), func(r Run) bool {
+		return r.Record.RoutingKey != nil && *r.Record.RoutingKey == graph.Rerun
+	})
+	if src := latestSucceededAmong(changeRuns, changeStages); src != nil {
 		if summary, _ := (*src.Result)["summary"].(string); summary != "" {
 			room := integrateMessageMaxRunes - utf8.RuneCountInString(msg) - utf8.RuneCountInString(trailer) - 2
 			msg += string([]rune(summary)[:min(room, utf8.RuneCountInString(summary))]) + "\n\n"

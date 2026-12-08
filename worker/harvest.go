@@ -18,6 +18,10 @@ const testRight contract.StageOutcome = "test_right"
 // noTests is the outcome a test author ends with when the criteria need no test; its tree must be unchanged.
 const noTests contract.StageOutcome = "no_tests"
 
+// rerun is the outcome an implementer ends with when an integrate run's red check is not its change's;
+// its tree must be unchanged.
+const rerun contract.StageOutcome = "rerun"
+
 // deleteOutRefs removes refs/faro/out/<job.StageRunID, 32 hex> from each of job's repos' clones:
 // called once a failed or stopped end of a job with a repo commits, so a payload that recorded
 // one and then crashed, or any other failed or stopped run, leaves nothing behind (run-isolation:
@@ -108,7 +112,7 @@ func (w *Worker) harvestRequest(
 	// The job names a test return only for the two runs a return concerns (job.v1 dev.test_return).
 	ret := job.Dev.TestReturn
 	answer := ret != nil && ret.Side == contract.TestReturnSideAnswer
-	rerun := ret != nil && ret.Side == contract.TestReturnSideRerun
+	testRerun := ret != nil && ret.Side == contract.TestReturnSideRerun
 	return harvest.Request{
 		Clone: string(repo.ClonePath), Workspace: string(job.Paths.Workspace),
 		Scratch: filepath.Join(string(job.Paths.RunDir), "harvest"),
@@ -116,10 +120,11 @@ func (w *Worker) harvestRequest(
 		Protected: job.Dev.Protected, ProtectedExact: job.Dev.ProtectedExact, Sensitive: w.deps.SensitivePaths,
 		Limits: harvest.Limits{MaxChangedFiles: h.MaxChangedFiles, MaxChangedBytes: h.MaxChangedBytes, MaxFileBytes: h.MaxFileBytes},
 		Author: h.Author, When: w.deps.Now(), Message: message,
-		RequireChange:    result.RoutingKey == contract.StageOutcomeDone,
-		RecordUnchanged:  rerun && result.RoutingKey == contract.StageOutcomeDone,
-		RequireUnchanged: (answer && result.RoutingKey == testRight) || result.RoutingKey == noTests,
-		Scanner:          w.deps.SecretScanner, GitTimeout: w.deps.GitTimeout,
+		RequireChange:   result.RoutingKey == contract.StageOutcomeDone,
+		RecordUnchanged: testRerun && result.RoutingKey == contract.StageOutcomeDone,
+		RequireUnchanged: (answer && result.RoutingKey == testRight) ||
+			result.RoutingKey == noTests || result.RoutingKey == rerun,
+		Scanner: w.deps.SecretScanner, GitTimeout: w.deps.GitTimeout,
 	}, nil
 }
 
@@ -143,7 +148,7 @@ func harvestMessage(job contract.Job, result *contract.EventPayloadStageRunEnded
 // rebased onto it, so its protected-path check compares against it and leaves main's own changes out.
 func conflictMain(job contract.Job) contract.GitSHA {
 	in := job.Spec.Agent.Inputs.StageResult
-	if in == nil || in.Schema != contract.OutputContractFaroResultIntegrateV1 || in.RoutingKey != contract.StageOutcomeConflict {
+	if in == nil || in.Schema != contract.OutputContractFaroResultIntegrateV2 || in.RoutingKey != contract.StageOutcomeConflict {
 		return ""
 	}
 	main, _ := in.Body["main"].(string)

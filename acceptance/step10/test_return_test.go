@@ -29,14 +29,14 @@ import (
 
 const (
 	testsSchemaFile = "schemas/result.tests.v3.json"
-	implSchemaFile  = "schemas/result.implement.v2.json"
+	implSchemaFile  = "schemas/result.implement.v3.json"
 	// fixtureTest is the protected test the scripts write and dispute.
 	fixtureTest = "tests/fixture_test.go"
 )
 
 // returnDeclaration is the shipped dev.repo cut to write_tests, implement and check, active and named devProbe: its
-// writers' edges, the test return included, as shipped; a passed check ends checked, a failed one opens a failure
-// gate.
+// writers' edges, the test return included, as shipped, but implement's rerun, which goes to the check (no script
+// ends rerun); a passed check ends checked, a failed one opens a failure gate.
 func returnDeclaration(t *testing.T) []byte {
 	t.Helper()
 	var d map[string]any
@@ -54,7 +54,11 @@ func returnDeclaration(t *testing.T) []byte {
 		map[string]any{"from": "check", "on": "failed", "to": to("failure", nil)},
 	}
 	for _, e := range d["edges"].([]any) {
-		if from := e.(map[string]any)["from"]; from == "write_tests" || from == "implement" {
+		m := e.(map[string]any)
+		if m["from"] == "implement" && m["on"] == "rerun" {
+			m["to"] = map[string]any{"stage": "check", "gate": nil, "end": nil}
+		}
+		if from := m["from"]; from == "write_tests" || from == "implement" {
 			edges = append(edges, e)
 		}
 	}
@@ -162,7 +166,7 @@ func runReturnFlow(t *testing.T, f runFixture, flow returnFlow) returnOutcome {
 			}
 			result := map[string]any{"test_right": nil, "no_tests": nil}
 			if job.Stage == "implement" {
-				result = map[string]any{"test_wrong": nil}
+				result = map[string]any{"test_wrong": nil, "rerun": nil}
 			}
 			for k, v := range step.result {
 				result[k] = v

@@ -59,7 +59,7 @@ func atStep(step string, err error) error {
 
 // execIntegrate lands the job's checked commit on the main branch of the repo's declared remote, then moves the
 // live_path's main to it, and writes what it found:
-// result.json a faro/result.integrate.v1 value with routing_key = status, or exit.json a typed failure. No CLI
+// result.json a faro/result.integrate.v2 value with routing_key = status, or exit.json a typed failure. No CLI
 // process runs for this job; the archive and the check run inside Sandbox containers.
 func (w *Worker) execIntegrate(ctx context.Context, job contract.Job) error {
 	runDir := string(job.Paths.RunDir)
@@ -104,7 +104,7 @@ func (w *Worker) execIntegrate(ctx context.Context, job contract.Job) error {
 		return err
 	}
 	stored := contract.EventPayloadStageRunEndedResult{
-		Schema: contract.OutputContractFaroResultIntegrateV1, RoutingKey: contract.StageOutcome(result.Status),
+		Schema: contract.OutputContractFaroResultIntegrateV2, RoutingKey: contract.StageOutcome(result.Status),
 		Body: contract.EventPayloadStageRunEndedResultBody(body),
 	}
 	if err := writeJSON(filepath.Join(runDir, resultFile), stored); err != nil {
@@ -467,6 +467,7 @@ func (v commandVerdict) merged() *contract.MergedCheck {
 		code = &c
 	}
 	return &contract.MergedCheck{Argv: slices.Clone(v.argv), ExitCode: code, Image: v.image, LogTail: v.writer.Tail(),
+		FailLines:   v.writer.FailLines(),
 		OutputBytes: v.writer.Len(), Signal: v.result.Signal, TimedOut: v.result.TimedOut, Truncated: v.writer.Truncated()}
 }
 

@@ -44,7 +44,7 @@ var rootTypeNames = map[string]string{
 	"job.v1.json":              "Job",
 	"repo-contract.v1.json":    "RepoContract",
 	"result.check.v1.json":     "CheckResult",
-	"result.integrate.v1.json": "IntegrateResult",
+	"result.integrate.v2.json": "IntegrateResult",
 	"run-manifest.v1.json":     "RunManifest",
 	"stage-run.v1.json":        "StageRunRecord",
 	"task-spec.v1.json":        "TaskSpec",

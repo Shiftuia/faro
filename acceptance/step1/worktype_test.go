@@ -148,7 +148,7 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 const checkOutcomes = "check: passed, failed"
 
 // stageContract is the contract a stage's outcomes come from: an execute stage's agent result schema, a deliver
-// stage's delivery.v2, a check stage's fixed pair, an integrate stage's result.integrate.v1.
+// stage's delivery.v2, a check stage's fixed pair, an integrate stage's result.integrate.v2.
 func stageContract(s map[string]any) string {
 	switch s["kind"] {
 	case "deliver":
@@ -156,7 +156,7 @@ func stageContract(s map[string]any) string {
 	case "check":
 		return checkOutcomes
 	case "integrate":
-		return "faro/result.integrate.v1"
+		return "faro/result.integrate.v2"
 	}
 	agent, _ := s["agent"].(map[string]any)
 	id, _ := agent["result_schema"].(string)
@@ -164,7 +164,7 @@ func stageContract(s map[string]any) string {
 }
 
 // stageOutcomes maps each output contract the stages name to its routing keys: Faro's delivery.v2 and
-// result.integrate.v1 from contracts/, an execute stage's result schema from config/work-types/schemas/<id minus faro/>.json. A contract with no such
+// result.integrate.v2 from contracts/, an execute stage's result schema from config/work-types/schemas/<id minus faro/>.json. A contract with no such
 // file maps to nil.
 func stageOutcomes(stages map[string]map[string]any) map[string][]string {
 	out := map[string][]string{}
@@ -179,7 +179,7 @@ func stageOutcomes(stages map[string]map[string]any) map[string][]string {
 			continue
 		}
 		path := filepath.Join(workTypesDir, "schemas", name+".json")
-		if id == "faro/delivery.v2" || id == "faro/result.integrate.v1" {
+		if id == "faro/delivery.v2" || id == "faro/result.integrate.v2" {
 			path = filepath.Join(contractsDir, name+".json")
 		}
 		raw, err := os.ReadFile(path)
@@ -248,7 +248,7 @@ func TestWorkTypeGraphRulesBite(t *testing.T) {
 	}
 }
 
-// TestWorkTypeGraphRulesBiteIntegrate: an integrate stage's outcomes come from result.integrate.v1, so a declaration
+// TestWorkTypeGraphRulesBiteIntegrate: an integrate stage's outcomes come from result.integrate.v2, so a declaration
 // that leaves one of them unrouted, or routes one it cannot produce, is refused.
 func TestWorkTypeGraphRulesBiteIntegrate(t *testing.T) {
 	wt := object(loadSchemas(t)["work-type.v2.json"])

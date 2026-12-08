@@ -56,8 +56,9 @@ func TestTestReturnEdgeLoadsOnlyBetweenAnImplementerAndItsTestAuthor(t *testing.
 
 	t.Run("outcomes of the same name without the edge", func(t *testing.T) {
 		d := shippedDoc(t, "dev.repo-lite")
-		stage(t, d, "implement")["agent"].(map[string]any)["result_schema"] = "faro/result.implement.v2"
-		d["edges"] = append(d["edges"].([]any), map[string]any{"from": "implement", "on": "test_wrong", "to": toStage("check")})
+		stage(t, d, "implement")["agent"].(map[string]any)["result_schema"] = "faro/result.implement.v3"
+		d["edges"] = append(d["edges"].([]any), map[string]any{"from": "implement", "on": "test_wrong", "to": toStage("check")},
+			map[string]any{"from": "implement", "on": "rerun", "to": toStage("check")})
 		decls, err := loadNamed(t, d)
 		must(t, err)
 		for _, e := range decls[0].Decl.Edges {
