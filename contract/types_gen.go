@@ -2158,6 +2158,7 @@ type FileRef struct {
 type GateEffect string
 
 const GateEffectCancel GateEffect = "cancel"
+const GateEffectEdgeResume GateEffect = "edge_resume"
 const GateEffectRebaseResume GateEffect = "rebase_resume"
 const GateEffectResume GateEffect = "resume"
 
@@ -3216,6 +3217,7 @@ type OptionsFailure string
 
 const OptionsFailureCancel OptionsFailure = "cancel"
 const OptionsFailureExtendBudget OptionsFailure = "extend_budget"
+const OptionsFailureOneMoreTraversal OptionsFailure = "one_more_traversal"
 const OptionsFailureRebaseRetry OptionsFailure = "rebase_retry"
 const OptionsFailureRetry OptionsFailure = "retry"
 

@@ -74,7 +74,7 @@ func TestTestRightAfterAnEditLeftBehindByAQuestionIsUnfit(t *testing.T) {
 	}{"question without an edit": {"", true}, "question after an edit": {"c", false}} {
 		t.Run(name, func(t *testing.T) {
 			runs := append(append([]Run{}, opened...), returnRun("3", "write_tests", contract.StageOutcomeBlocked, tc.edit))
-			if got := testReturnFits(g, runs, "write_tests", testsAnswer(graph.TestRight)); got != tc.fits {
+			if got := testReturnFits(g, nil, runs, "write_tests", testsAnswer(graph.TestRight)); got != tc.fits {
 				t.Fatalf("test_right fits = %v, want %v", got, tc.fits)
 			}
 		})
@@ -93,7 +93,7 @@ func TestAnAuthorAfterAQuestionSeesItsQuestionAndTheDispute(t *testing.T) {
 	}
 	s := State{Runs: []Run{returnRun("1", "write_tests", contract.StageOutcomeDone, "a"), wrong, asked, resumed}, Gates: []contract.GateRecord{gate}}
 
-	in := buildAgentInputs(s, 3, []contract.Key{"write_tests", "implement"}, returnDispute(g, s.Runs, "write_tests"))
+	in := buildAgentInputs(s, 3, []contract.Key{"write_tests", "implement"}, returnDispute(g, s.Gates, s.Runs, "write_tests"))
 	if in.GateAnswer == nil || in.GateAnswer.Option != "b" || in.GateAnswer.Reason != nil {
 		t.Fatalf("gate answer = %+v, want the opaque option b without a reason", in.GateAnswer)
 	}
@@ -103,7 +103,65 @@ func TestAnAuthorAfterAQuestionSeesItsQuestionAndTheDispute(t *testing.T) {
 	if _, ok := (*asked.Record.Result)["test_wrong"]; ok {
 		t.Fatal("the stored question result was mutated")
 	}
-	if returnDispute(g, s.Runs, "implement") != nil {
+	if returnDispute(g, s.Gates, s.Runs, "implement") != nil {
 		t.Fatal("the implementer's run is shown a dispute")
+	}
+}
+
+func TestOneMoreTraversalOfAnExhaustedTestWrongEdgeOpensAReturn(t *testing.T) {
+	g := devRepoGraph(t)
+	first := returnRun("2", "implement", graph.TestWrong, "b")
+	second := returnRun("4", "implement", graph.TestWrong, "d")
+	runs := []Run{
+		returnRun("1", "write_tests", contract.StageOutcomeDone, "a"), first,
+		returnRun("3", "write_tests", contract.StageOutcomeDone, "c"), second,
+	}
+	gate := func(option contract.Key, effect contract.GateEffect) []contract.GateRecord {
+		return []contract.GateRecord{{
+			State: contract.GateStateResolved, StageRunID: ptr(second.Record.ID),
+			Options: []contract.Option{{ID: option, Effect: effect}}, Answer: &contract.Answer{Option: option},
+		}}
+	}
+	granted := gate("one_more_traversal", contract.GateEffectEdgeResume)
+	declined := gate("retry", contract.GateEffectResume)
+
+	if tr := testReturnOfJob(g, declined, runs, "write_tests"); tr != nil {
+		t.Fatalf("a gate answered without one more traversal opened a return: %+v", tr)
+	}
+	tr := testReturnOfJob(g, granted, runs, "write_tests")
+	if tr == nil || tr.Side != contract.TestReturnSideAnswer || tr.FromRun != second.Record.ID {
+		t.Fatalf("author job's return = %+v, want the answer side on the second test_wrong", tr)
+	}
+	if !testReturnFits(g, granted, runs, "write_tests", testsAnswer(graph.TestRight)) {
+		t.Fatal("test_right does not answer the granted return")
+	}
+	if returnDispute(g, granted, runs, "write_tests") == nil {
+		t.Fatal("the author's job lacks the dispute")
+	}
+
+	answered := append(append([]Run{}, runs...), returnRun("5", "write_tests", contract.StageOutcomeDone, "e"))
+	tr = testReturnOfJob(g, granted, answered, "implement")
+	if tr == nil || tr.Side != contract.TestReturnSideRerun || tr.FromRun != second.Record.ID {
+		t.Fatalf("implementer job's return = %+v, want the rerun side", tr)
+	}
+}
+
+func TestAnAnswerToAnEdgeGateIsNotTheNextRunsInput(t *testing.T) {
+	asked := returnRun("1", "review", contract.StageOutcomeBlocked, "")
+	gate := contract.GateRecord{
+		State: contract.GateStateResolved, StageRunID: ptr(asked.Record.ID),
+		Options: []contract.Option{{ID: "one_more_traversal", Effect: contract.GateEffectEdgeResume}},
+		Answer:  &contract.Answer{Option: "one_more_traversal"},
+	}
+	s := State{Runs: []Run{asked}, Gates: []contract.GateRecord{gate}}
+	if in := gateResumeInputs(s, "review"); in.GateAnswer != nil {
+		t.Fatalf("created event inputs = %+v, want no gate answer", in)
+	}
+	s.Gates[0].Options[0].Effect = contract.GateEffectResume
+	if in := gateResumeInputs(s, "review"); in.GateAnswer == nil {
+		t.Fatal("a resume answer is not inherited by the same stage")
+	}
+	if in := gateResumeInputs(s, "implement"); in.GateAnswer != nil {
+		t.Fatalf("another stage inherited %+v", in)
 	}
 }

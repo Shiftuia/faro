@@ -14,12 +14,13 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// failureOptions is the contract's failure options in contract order, those of effect rebase_resume only onCheck.
+// failureOptions is the contract's failure options in contract order for a gate no exhausted edge opened, those of
+// effect rebase_resume only onCheck and none of effect edge_resume (one_more_traversal_test.go has edgeBoundOptions).
 func failureOptions(t *testing.T, onCheck bool) []contract.Option {
 	t.Helper()
 	var out []contract.Option
 	for _, o := range gateKinds(t)["failure"].options {
-		if o.effect == string(contract.GateEffectRebaseResume) && !onCheck {
+		if o.effect == string(contract.GateEffectRebaseResume) && !onCheck || o.effect == string(contract.GateEffectEdgeResume) {
 			continue
 		}
 		out = append(out, contract.Option{ID: contract.Key(o.id), Label: contract.Label(o.label), Effect: contract.GateEffect(o.effect)})
@@ -123,8 +124,8 @@ func TestRebaseRetryIsOfferedOnlyOnACheckRunsFailureGate(t *testing.T) {
 		r := d.finish(third, checkSchema, contract.StageOutcomeFailed, checkBody("failed", out.Commit), nil)
 		g := edgeBoundGate(t, d.world, third)
 		opened := derivedOf[contract.EventPayloadGateOpened](r.out)
-		if len(opened) != 1 || !jsonEqual(t, opened[0].Options, failureOptions(t, true)) || !jsonEqual(t, g.Options, failureOptions(t, true)) {
-			t.Fatalf("check gate options %s, want the contract's %s", mustJSON(t, g.Options), mustJSON(t, failureOptions(t, true)))
+		if len(opened) != 1 || !jsonEqual(t, opened[0].Options, edgeBoundOptions(t, true)) || !jsonEqual(t, g.Options, edgeBoundOptions(t, true)) {
+			t.Fatalf("check gate options %s, want the contract's %s", mustJSON(t, g.Options), mustJSON(t, edgeBoundOptions(t, true)))
 		}
 		equal(t, "default", string(g.DefaultOption), gateKinds(t)["failure"].deflt)
 	})

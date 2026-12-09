@@ -410,9 +410,10 @@
       "enum": [
         "resume",
         "cancel",
-        "rebase_resume"
+        "rebase_resume",
+        "edge_resume"
       ],
-      "description": "rebase_resume: resume, the stage's next run checking the task's change put on top of the main branch's current head (job.v1 repos[].checkout.rebase)."
+      "description": "rebase_resume: resume, the stage's next run checking the task's change put on top of the main branch's current head (job.v1 repos[].checkout.rebase). edge_resume: an edge_bound gate's one more traversal of the bounded edge that opened it, the task queued at that edge's target stage instead of the gate run's."
     },
     "auto_default_option": {
       "enum": [

@@ -49,7 +49,7 @@ func commandTable() []command {
 		{name: "task archive", args: "<id|#seq>...", local: true},
 		{name: "ready", args: "[--repo R] [--label L] [--work-type W] [--text T] [--fields a,b]"},
 		{name: "attention", args: "[--hours N]"},
-		{name: "gate answer", args: "<gate-id> <option> [--reason text]", local: true},
+		{name: "gate answer", args: "<gate-id> <option> [--extend-budget-s seconds] [--reason text]", local: true},
 		{name: "stage-run show", args: "<id>"},
 		{name: "queue"},
 		{name: "halt on", args: "--reason text", local: true},

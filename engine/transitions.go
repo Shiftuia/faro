@@ -217,7 +217,7 @@ func classify(r runReport, ended contract.EventPayloadStageRunEnded) (contract.E
 	if ended.State != contract.TerminalStageRunStateSucceeded || ended.Result == nil {
 		return ended, nil
 	}
-	fits, err := task.ResultFits(r.agg.graph, r.agg.state.Runs, r.record.Stage, *ended.Result)
+	fits, err := task.ResultFits(r.agg.graph, r.agg.state.Gates, r.agg.state.Runs, r.record.Stage, *ended.Result)
 	if err != nil || fits {
 		return ended, err
 	}

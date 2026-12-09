@@ -320,7 +320,7 @@ func parseGate(args []string) (request, error) {
 		return request{}, usageErr("gate answer takes a gate id and an option")
 	}
 	id, option := args[0], args[1]
-	flags, err := parseFlags(args[2:], "reason")
+	flags, err := parseFlags(args[2:], "reason", "extend-budget-s")
 	if err != nil {
 		return request{}, err
 	}
@@ -328,15 +328,42 @@ func parseGate(args []string) (request, error) {
 	if err != nil {
 		return request{}, err
 	}
-	answer := map[string]string{"schema": schemaGate, "option": option, "idempotency_key": key}
+	answer := map[string]any{"schema": schemaGate, "option": option, "idempotency_key": key}
 	if reason, ok := flags["reason"]; ok {
 		answer["reason"] = reason
+	}
+	seconds, hasSeconds := flags["extend-budget-s"]
+	// The gate kind table owns which option takes seconds; the server judges the range.
+	switch needs := optionNeedsExtendBudgetS(option); {
+	case needs && !hasSeconds:
+		return request{}, usageErr("%s needs --extend-budget-s <seconds>", option)
+	case !needs && hasSeconds:
+		return request{}, usageErr("--extend-budget-s applies only to an option that extends the budget, not %s", option)
+	case hasSeconds:
+		n, perr := strconv.ParseUint(seconds, 10, 63)
+		if perr != nil {
+			return request{}, usageErr("--extend-budget-s is a non-negative integer")
+		}
+		answer["extend_budget_s"] = n
 	}
 	body, err := json.Marshal(answer)
 	if err != nil {
 		return request{}, fmt.Errorf("build gate answer: %w", err)
 	}
 	return request{path: "/v1/gates/" + url.PathEscape(id) + "/answer", schema: schemaAccepted, post: true, body: body}, nil
+}
+
+func optionNeedsExtendBudgetS(option string) bool {
+	spec, ok := contract.GateKindTable(contract.GateKindFailure)
+	if !ok {
+		return false
+	}
+	for _, fo := range spec.FixedOptions {
+		if string(fo.ID) == option {
+			return fo.NeedsExtendBudgetS
+		}
+	}
+	return false
 }
 
 // randomIdempotencyKey is an opaque per-invocation key: repeating one CLI

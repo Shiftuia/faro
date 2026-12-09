@@ -21,8 +21,8 @@ type returnState struct {
 }
 
 // testReturnState walks runs in order. A test_wrong past the edge's bound opens its failure gate and creates
-// no author run, so it opens no return.
-func testReturnState(g *graph.Graph, runs []Run) returnState {
+// no author run, so it opens no return, unless the owner answered that gate with one more traversal.
+func testReturnState(g *graph.Graph, gates []contract.GateRecord, runs []Run) returnState {
 	var st returnState
 	tr := g.TestReturn()
 	if tr == nil {
@@ -42,7 +42,7 @@ func testReturnState(g *graph.Graph, runs []Run) returnState {
 		case rec.Stage == tr.Implementer:
 			st = returnState{}
 			if key == tr.On {
-				if taken++; taken <= bound {
+				if taken++; taken <= bound || edgeResumed(gates, rec.ID) {
 					st.outstanding = ptr(rec.ID)
 				}
 			}
@@ -57,14 +57,27 @@ func testReturnState(g *graph.Graph, runs []Run) returnState {
 	return st
 }
 
+// edgeResumed is whether the owner answered the gate that run opened with one more traversal of its edge.
+func edgeResumed(gates []contract.GateRecord, run contract.UUID) bool {
+	for _, g := range gates {
+		if g.State != contract.GateStateResolved || g.Answer == nil || g.StageRunID == nil || *g.StageRunID != run {
+			continue
+		}
+		if o, ok := findGateOption(g.Options, g.Answer.Option); ok && o.Effect == contract.GateEffectEdgeResume {
+			return true
+		}
+	}
+	return false
+}
+
 // testReturnOfJob is the return a job for a run of stage takes part in: the author's run while a return is
 // outstanding answers it, and the implementer's run after the answer is its rerun.
-func testReturnOfJob(g *graph.Graph, runs []Run, stage contract.Key) *contract.TestReturn {
+func testReturnOfJob(g *graph.Graph, gates []contract.GateRecord, runs []Run, stage contract.Key) *contract.TestReturn {
 	tr := g.TestReturn()
 	if tr == nil {
 		return nil
 	}
-	st := testReturnState(g, runs)
+	st := testReturnState(g, gates, runs)
 	switch {
 	case stage == tr.Author && st.outstanding != nil:
 		return &contract.TestReturn{Side: contract.TestReturnSideAnswer, FromRun: *st.outstanding}
@@ -78,7 +91,7 @@ func testReturnOfJob(g *graph.Graph, runs []Run, stage contract.Key) *contract.T
 // and declaration without one: the payload member is an object exactly on the outcome that names it, and
 // test_right answers only an outstanding return whose tests the author has not edited, since the harvest's own
 // unchanged check starts from the newest checkout, not from the tree the return disputed.
-func testReturnFits(g *graph.Graph, runs []Run, stage contract.Key, res contract.EventPayloadStageRunEndedResult) bool {
+func testReturnFits(g *graph.Graph, gates []contract.GateRecord, runs []Run, stage contract.Key, res contract.EventPayloadStageRunEndedResult) bool {
 	tr := g.TestReturn()
 	if tr == nil {
 		return true
@@ -97,7 +110,7 @@ func testReturnFits(g *graph.Graph, runs []Run, stage contract.Key, res contract
 		return payloadFits("test_wrong", res.RoutingKey == tr.On)
 	case tr.Author:
 		right := res.RoutingKey == graph.TestRight
-		st := testReturnState(g, runs)
+		st := testReturnState(g, gates, runs)
 		return payloadFits("test_right", right) && (!right || returnAnswerable(st)) &&
 			noTestsFits(res, st.outstanding != nil)
 	}
@@ -150,12 +163,12 @@ func returnAnswerable(st returnState) bool { return st.outstanding != nil && !st
 
 // returnDispute is the run whose test_wrong result an author run of stage answers, nil when stage's run
 // answers none: its prompt carries that result however many questions came between.
-func returnDispute(g *graph.Graph, runs []Run, stage contract.Key) *contract.StageRunRecord {
+func returnDispute(g *graph.Graph, gates []contract.GateRecord, runs []Run, stage contract.Key) *contract.StageRunRecord {
 	tr := g.TestReturn()
 	if tr == nil || stage != tr.Author {
 		return nil
 	}
-	id := testReturnState(g, runs).outstanding
+	id := testReturnState(g, gates, runs).outstanding
 	if id == nil {
 		return nil
 	}

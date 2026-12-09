@@ -178,7 +178,7 @@ func applyClaimed(s State, in Input, p contract.EventPayloadTaskClaimed, env Env
 		return Output{}, errors.New("task: stage " + string(p.Stage) + " not in graph")
 	}
 
-	inputs := gateResumeInputs(s)
+	inputs := gateResumeInputs(s, p.Stage)
 	from := s.Task.Record.State
 	s.Task.Record.State = contract.TaskStateRunning
 	s.Task.Record.CurrentStage = ptr(p.Stage)
@@ -369,8 +369,11 @@ func applyGateAnswered(s State, in Input, inTS time.Time, p contract.EventPayloa
 	})
 
 	switch opt.Effect {
-	case contract.GateEffectResume, contract.GateEffectRebaseResume:
+	case contract.GateEffectResume, contract.GateEffectRebaseResume, contract.GateEffectEdgeResume:
 		stage := gateResumeStage(s, *g, env)
+		if opt.Effect == contract.GateEffectEdgeResume {
+			stage = edgeResumeStage(s, *g, stage, env)
+		}
 		from := s.Task.Record.State
 		s.Task.EnqueueSeq = in.Event.Seq
 		s.Task.Record.State = contract.TaskStateQueued
@@ -853,7 +856,7 @@ func buildExecuteJob(
 			WritesProtectedPaths: writesProtectedPathsPtr(stageDef.Agent.WritesProtectedPaths),
 			GitRead:              buildDevGitRead(env.Config.Dev),
 			Toolchains:           buildDevToolchains(env.Config.Images, env.Config.Server.CacheRoot),
-			TestReturn:           testReturnOfJob(env.Graph, s.Runs, stageDef.ID),
+			TestReturn:           testReturnOfJob(env.Graph, s.Gates, s.Runs, stageDef.ID),
 		}
 	} else {
 		imgRow, ok := env.Config.Images[string(stageDef.Agent.Image)]
@@ -907,7 +910,7 @@ func buildExecuteJob(
 				// job.v1 requires an array; a nil slice would marshal as null.
 				Acceptance: append([]contract.AcceptanceItem{}, taskRec.Spec.Acceptance...),
 			},
-			Inputs: withNoTests(buildAgentInputs(s, rIdx, stageDef.InputFrom, returnDispute(env.Graph, s.Runs, stageDef.ID)),
+			Inputs: withNoTests(buildAgentInputs(s, rIdx, stageDef.InputFrom, returnDispute(env.Graph, s.Gates, s.Runs, stageDef.ID)),
 				noTestsInput(env.Graph, s.Runs, stageDef.ID)),
 
 			DecisionAutoDefault: ptr(env.Graph.DecisionAutoDefault()),
@@ -1276,7 +1279,7 @@ func buildAgentInputs(s State, rIdx int, inputFrom []contract.Key, dispute *cont
 		if pIdx := beforeHalted(s.Runs, rIdx); pIdx >= 0 && s.Runs[pIdx].Record.Stage == cur.Stage {
 			for i := len(s.Gates) - 1; i >= 0; i-- {
 				g := s.Gates[i]
-				if g.State == contract.GateStateResolved && g.Answer != nil && g.StageRunID != nil && *g.StageRunID == s.Runs[pIdx].Record.ID {
+				if inheritsAnswer(g, s.Runs[pIdx].Record.ID) {
 					inputs.GateAnswer = &contract.AgentSpecInputsGateAnswer{
 						Option: g.Answer.Option,
 						Reason: copyPtr(g.Answer.Reason),
@@ -1446,7 +1449,9 @@ func beforeHalted(runs []Run, end int) int {
 	return i
 }
 
-func gateResumeInputs(s State) contract.EventPayloadStageRunCreatedInputs {
+// gateResumeInputs is the owner's answer the run of stage inherits. An answer to a gate of another stage's run
+// is not its input, and one more traversal of an edge hands the target a fresh start (buildAgentInputs agrees).
+func gateResumeInputs(s State, stage contract.Key) contract.EventPayloadStageRunCreatedInputs {
 	if len(s.Gates) == 0 || len(s.Runs) == 0 {
 		return contract.EventPayloadStageRunCreatedInputs{}
 	}
@@ -1456,7 +1461,7 @@ func gateResumeInputs(s State) contract.EventPayloadStageRunCreatedInputs {
 		return contract.EventPayloadStageRunCreatedInputs{}
 	}
 	lastRun := s.Runs[last]
-	if g.State != contract.GateStateResolved || g.Answer == nil || g.StageRunID == nil || *g.StageRunID != lastRun.Record.ID {
+	if lastRun.Record.Stage != stage || !inheritsAnswer(g, lastRun.Record.ID) {
 		return contract.EventPayloadStageRunCreatedInputs{}
 	}
 	return contract.EventPayloadStageRunCreatedInputs{
@@ -1466,6 +1471,16 @@ func gateResumeInputs(s State) contract.EventPayloadStageRunCreatedInputs {
 		},
 		ExtendBudgetS: copyPtr(g.Answer.ExtendBudgetS),
 	}
+}
+
+// inheritsAnswer is whether g was answered for run and the answer is one the next run of the same stage reads:
+// not one more traversal of an edge, which queues the edge's target.
+func inheritsAnswer(g contract.GateRecord, run contract.UUID) bool {
+	if g.State != contract.GateStateResolved || g.Answer == nil || g.StageRunID == nil || *g.StageRunID != run {
+		return false
+	}
+	o, ok := findGateOption(g.Options, g.Answer.Option)
+	return !ok || o.Effect != contract.GateEffectEdgeResume
 }
 
 func gateResumeStage(s State, g contract.GateRecord, env Env) contract.Key {
@@ -1478,6 +1493,23 @@ func gateResumeStage(s State, g contract.GateRecord, env Env) contract.Key {
 		return *s.Task.Record.CurrentStage
 	}
 	return env.Graph.Entry()
+}
+
+// edgeResumeStage is the target of the bounded edge that opened g: the gate run's own stage on its
+// routing key leads there, so one more traversal queues it instead of rerunning the gate run's stage.
+func edgeResumeStage(s State, g contract.GateRecord, fallback contract.Key, env Env) contract.Key {
+	if g.StageRunID == nil {
+		return fallback
+	}
+	idx := findRunIndex(s.Runs, *g.StageRunID)
+	if idx < 0 || s.Runs[idx].Record.RoutingKey == nil {
+		return fallback
+	}
+	rec := s.Runs[idx].Record
+	if to, ok := env.Graph.Next(rec.Stage, *rec.RoutingKey); ok && to.Stage != nil {
+		return *to.Stage
+	}
+	return fallback
 }
 
 func actorAllowedForGate(actor contract.Actor, g *contract.GateRecord, opt contract.Key, inTS time.Time) (bool, error) {

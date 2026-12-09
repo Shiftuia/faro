@@ -72,7 +72,7 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 
 	switch p.State {
 	case contract.TerminalStageRunStateSucceeded:
-		if !validateSucceededResult(stageDef, *p.Result, s.Runs, env) {
+		if !validateSucceededResult(stageDef, *p.Result, s.Gates, s.Runs, env) {
 			// A report that does not fit its stage or gate.v1 takes the invalid_output path.
 			recordRunInvalidOutput(&r.Record, in.Event.Ts, p)
 			if recordedCancel {
@@ -199,12 +199,12 @@ func validateEndedPayload(p contract.EventPayloadStageRunEnded) error {
 //
 // It reads the task's runs because a test return's answer is valid only while a return is outstanding:
 // the writer and applyEnded must decide with the same history.
-func ResultFits(g *graph.Graph, runs []Run, stage contract.Key, res contract.EventPayloadStageRunEndedResult) (bool, error) {
+func ResultFits(g *graph.Graph, gates []contract.GateRecord, runs []Run, stage contract.Key, res contract.EventPayloadStageRunEndedResult) (bool, error) {
 	stageDef, ok := g.Stage(stage)
 	if !ok {
 		return false, errors.New("task: stage " + string(stage) + " not in graph")
 	}
-	return validateSucceededResult(stageDef, res, runs, Env{Graph: g}), nil
+	return validateSucceededResult(stageDef, res, gates, runs, Env{Graph: g}), nil
 }
 
 // validateSucceededResult is the envelope check (X-3): the stage's schema id, an edge for the
@@ -212,7 +212,7 @@ func ResultFits(g *graph.Graph, runs []Run, stage contract.Key, res contract.Eve
 // question. It reads nothing else of an agent's body; a fresh deliver result is always
 // delivery.v2 and is checked in full, as before (a stored delivery.v1 result stays valid history
 // under validateStageRunRecord, X-57).
-func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.EventPayloadStageRunEndedResult, runs []Run, env Env) bool {
+func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.EventPayloadStageRunEndedResult, gates []contract.GateRecord, runs []Run, env Env) bool {
 	switch stageDef.Kind {
 	case contract.StageKindExecute:
 		if stageDef.Agent == nil || res.Schema != stageDef.Agent.ResultSchema {
@@ -243,7 +243,7 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 	}
 	switch stageDef.Kind {
 	case contract.StageKindExecute:
-		return testReturnFits(env.Graph, runs, stageDef.ID, res) && rerunFits(runs, stageDef.ID, res) &&
+		return testReturnFits(env.Graph, gates, runs, stageDef.ID, res) && rerunFits(runs, stageDef.ID, res) &&
 			validEnvelopeQuestion(res.Body, to.Gate, env.Graph.DecisionAutoDefault())
 	case contract.StageKindDeliver:
 		targetStr, ok := res.Body["target"].(string)
@@ -747,6 +747,10 @@ func openFailureGate(
 	opts := make([]contract.Option, 0, len(spec.FixedOptions))
 	for _, fo := range spec.FixedOptions {
 		if fo.Effect == contract.GateEffectRebaseResume && !onCheck {
+			continue
+		}
+		// One more traversal exists only where an exhausted edge opened the gate.
+		if fo.Effect == contract.GateEffectEdgeResume && ctx.Source != contract.ContextSourceEdgeBound {
 			continue
 		}
 		opts = append(opts, contract.Option{

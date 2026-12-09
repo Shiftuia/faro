@@ -11,7 +11,8 @@
     "options": [
       {"id": "cancel", "label": "Cancel", "effect": "cancel"},
       {"id": "retry", "label": "Retry", "effect": "resume"},
-      {"id": "extend_budget", "label": "Extend budget", "effect": "resume"}
+      {"id": "extend_budget", "label": "Extend budget", "effect": "resume"},
+      {"id": "one_more_traversal", "label": "Allow one more traversal", "effect": "edge_resume"}
     ],
     "default_option": "cancel",
     "deadline": null,

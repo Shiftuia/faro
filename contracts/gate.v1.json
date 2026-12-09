@@ -85,7 +85,7 @@
       },
       "description": "Typed facts that opened the gate; the question is display only."
     },
-    "options_failure": {"enum": ["cancel", "retry", "extend_budget", "rebase_retry"]}
+    "options_failure": {"enum": ["cancel", "retry", "extend_budget", "rebase_retry", "one_more_traversal"]}
   },
   "x-faro-gate-kinds": {
     "decision": {
@@ -107,7 +107,8 @@
         "cancel": {"effect": "cancel", "label": "Cancel"},
         "retry": {"effect": "resume", "label": "Retry"},
         "extend_budget": {"effect": "resume", "label": "Extend budget", "requires": ["extend_budget_s"]},
-        "rebase_retry": {"effect": "rebase_resume", "label": "Rebase on main and retry", "note": "offered only on a gate whose run is a check stage's: the check runs again on the task's change put on top of the main branch's current head, never on the recorded tree"}
+        "rebase_retry": {"effect": "rebase_resume", "label": "Rebase on main and retry", "note": "offered only on a gate whose run is a check stage's: the check runs again on the task's change put on top of the main branch's current head, never on the recorded tree"},
+        "one_more_traversal": {"effect": "edge_resume", "label": "Allow one more traversal", "note": "offered only on a gate whose context source is edge_bound: the task takes the exhausted edge once more, queued at its target stage, and the edge's next outcome past the bound opens its gate again"}
       }
     }
   }

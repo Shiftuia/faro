@@ -18,7 +18,11 @@ A task SHALL have at most one open gate, `decision` (an agent's `blocked` result
 
 #### Scenario: An exhausted edge (step3: TestBoundedEdgeCountsTraversalsThenOpensItsGate, TestReviewChangesAreBoundedAndBlockedAsks)
 - **WHEN** a bounded edge's outcome comes once more than its `max_traversals` and its `exhausted` is a failure gate
-- **THEN** one `failure` gate naming that run, context source `edge_bound`, its question naming the stage, the outcome and the bound; the task is `blocked`; `retry` queues that run's stage again
+- **THEN** one `failure` gate naming that run, context source `edge_bound`, its question naming the stage, the outcome and the bound; the task is `blocked`; `retry` queues that run's stage again; `one_more_traversal` (effect `edge_resume`, on this gate only) queues the edge's target stage, so one more traversal runs and the next outcome past the bound opens the gate again
+
+#### Scenario: One more traversal (step3: TestOneMoreTraversalQueuesTheExhaustedEdgesTarget, TestOneMoreTraversalOnAnExhaustedCheckEdge, TestOneMoreTraversalIsOfferedOnlyOnAnEdgeBoundGate, TestOneMoreTraversalTakesNoBudget; step12: TestCLIGateAnswerSendsExtendBudgetSeconds, TestCLIGateAnswerExplainsAMissingOrStrayBudget)
+- **WHEN** an `edge_bound` gate is answered `one_more_traversal`; another gate is; it is paired with `extend_budget_s`; the CLI answers `extend_budget` without `--extend-budget-s`
+- **THEN** the task queues at the bounded edge's target; `unknown_option`, the gate open; `schema_invalid`; a usage error naming the flag, nothing sent
 
 ### Requirement: Gate content (FR-66)
 A gate SHALL carry a question (1..4000 characters), options (ids 1..64, labels 1..200), a default, actors, context and an optional deadline, with option semantics only from the generated `x-faro-gate-kinds` table: `failure` lists the contract's options in order (`rebase_retry` only on a check run's gate), `decision` the agent's (key-rule ids, never a fixed id) then the fixed ones.
