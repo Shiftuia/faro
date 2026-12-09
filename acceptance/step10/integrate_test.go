@@ -160,10 +160,12 @@ type landingTask struct {
 // landingFlow runs its tasks, all submitted on repo before the first dispatch, through the writer, the dispatcher
 // and the container worker with the local-branch Deliverer, on declaration (landingDeclaration when nil). A check run exits 0; integrate run n (in the order their
 // units start) runs its check exiting integrateExits[n], 0 past them, after beforeIntegrate. beforeRun and afterRun,
-// when set, see every run's job just before and just after the worker executes it.
+// when set, see every run's job just before and just after the worker executes it. testAuthor configures the role
+// a declaration's write_tests stage names, as the dev role.
 type landingFlow struct {
 	repo                contract.ConfigReposElem
 	declaration         []byte
+	testAuthor          bool
 	tasks               []landingTask
 	integrateExits      []string
 	beforeIntegrate     func(t *testing.T, fake fakePodman, n int, job contract.Job)
@@ -196,6 +198,9 @@ func runLandingFlow(t *testing.T, f runFixture, flow landingFlow) landingOutcome
 	configureRunRoots(&cfg, f)
 	withDev(t, &cfg, flow.repo, 4096)
 	cfg.Capacity["check"] = contract.CapacityRow{CPUTokens: 1, MemMiB: 4096}
+	if flow.testAuthor {
+		cfg.Roles["test-author"] = cfg.Roles["dev"]
+	}
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
 	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)

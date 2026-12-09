@@ -153,7 +153,7 @@ An `rw` run's protected paths SHALL be its main branch contract's `[dev] protect
 - **THEN** the published job lists no protected path and the run succeeds recording both files; the other fails `permission_violation`
 
 ### Requirement: The harvest refuses before it records
-Before writing any object the harvest SHALL refuse a tree changing more paths or bytes than its limits allow (`harvest_refused`, `limit`); then, over the paths the staged tree changes, a gitlink it records (`harvest_refused`, `gitlink`) or a protected path (`permission_violation`, `protected`), naming the path. After an integrate `conflict` return, a protected path counts only if the tree differs from main where main changed it. A refused harvest creates no out ref; GC prunes what it wrote.
+Before writing any object the harvest SHALL refuse a tree changing more paths or bytes than its limits allow (`harvest_refused`, `limit`); then, over the paths the staged tree changes, a gitlink it records (`harvest_refused`, `gitlink`) or a protected path (`permission_violation`, `protected`), naming the path. After an integrate `conflict` return, a protected path counts only if the tree differs from its merge with main. A refused harvest creates no out ref; GC prunes what it wrote.
 
 #### Scenario: Limits (harvest: TestHarvestLimitsStopBeforeAnyObjectIsWritten)
 - **WHEN** a tree changes more paths than `max_changed_files`, holds one file over `max_file_bytes`, or changes more than `max_changed_bytes` together
@@ -167,8 +167,8 @@ Before writing any object the harvest SHALL refuse a tree changing more paths or
 - **WHEN** a run changes a file under a protected prefix, edits a component match nested deep or renames the parent of a protected path; edits a namesake of the anchored entry `docs/` below the root
 - **THEN** `permission_violation` with reason `protected` naming the protected path, no out ref and no output; the namesake's edit is recorded
 
-#### Scenario: Protected paths after a conflict return (step10: TestAReturnedRebaseOverMainsProtectedEditLands, TestAReturnedImplementsOwnProtectedChangeIsStillRefused)
-- **WHEN** an integrate conflict returns to implement, main's commit changed a protected path and the run's tree is the rebase onto it; or the run also changes a protected path itself
+#### Scenario: Protected paths after a conflict return (step10: TestAReturnedRebaseOverMainsProtectedEditLands, TestAReturnedImplementsOwnProtectedChangeIsStillRefused, TestAReturnedRebaseOverMainsAndTheTestAuthorsProtectedEditsLands, TestAReturnedImplementsOwnHunkInAFileMainAndTheTestAuthorChangedIsRefused)
+- **WHEN** an integrate conflict returns to implement, main's commit changed a protected path (the test author may have changed it too) and the run's tree is the task's earlier commits rebased onto it; or the run also changes a protected path itself, a hunk the rebase does not yield included
 - **THEN** the first run succeeds and its change lands; the second fails `permission_violation` with reason `protected`; earlier protected task work kept in the tree (write_tests' tests) is not refused
 
 #### Scenario: A resolved conflict return lands (step10: TestAConflictReturnThatResolvesADocsLineLandsOnTheNextIntegrate, TestAResolvedConflictReturnLandsOnANewerMainThatLeavesItsLinesAlone, TestAResolvedConflictReturnConflictsOnlyWithANewerMainThatEditsItsLines, TestASecondConflictOpensAFailureGate)
