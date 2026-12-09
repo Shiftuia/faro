@@ -119,21 +119,26 @@ func TestPrepareRefusesSymbolicPin(t *testing.T) {
 	})
 }
 
-// K-53. Local fetch settings must leave the clone's refs and FETCH_HEAD alone.
+// K-53. Local fetch settings must leave the clone's branches, its own tags and FETCH_HEAD alone;
+// the fetch adds the origin's new tags and prunes none.
 func TestPrepareFetchPreservesCloneRefsWithPruningEnabled(t *testing.T) {
 	repo, stale := initPrepareRepo(t, repoTempRoot)
 	clone := string(repo.Path)
 	fresh := advancePrepareOrigin(t, repo.Remote)
 	gitPrepare(t, clone, "tag", "local-only", stale)
 	gitPrepare(t, clone, "tag", "shared", stale)
-	gitPrepare(t, repo.Remote, "tag", "shared", fresh)
+	gitPrepare(t, repo.Remote, "tag", "shared", stale)
 	gitPrepare(t, repo.Remote, "tag", "upstream-only", fresh)
 	gitPrepare(t, clone, "config", "fetch.prune", "true")
 	gitPrepare(t, clone, "config", "fetch.pruneTags", "true")
 	snapshot := func() string {
 		return gitPrepare(t, clone, "for-each-ref", "--format=%(refname) %(objectname) %(symref)",
-			"refs/heads", "refs/remotes", "refs/tags")
+			"refs/heads", "refs/remotes")
 	}
+	tags := func() string {
+		return gitPrepare(t, clone, "for-each-ref", "--format=%(refname) %(objectname)", "refs/tags")
+	}
+	wantTags := "refs/tags/local-only " + stale + "\nrefs/tags/shared " + stale + "\nrefs/tags/upstream-only " + fresh
 	refs := snapshot()
 	fetchHead := filepath.Join(clone, ".git", "FETCH_HEAD")
 	before := stale + "\t\tbranch 'main' from " + repo.Remote + "\n"
@@ -151,6 +156,9 @@ func TestPrepareFetchPreservesCloneRefsWithPruningEnabled(t *testing.T) {
 		if got := snapshot(); got != refs {
 			t.Errorf("fetch changed clone refs with pruning configured\nbefore:\n%s\nafter:\n%s", refs, got)
 		}
+		if got := tags(); got != wantTags {
+			t.Errorf("clone tags after the fetch with pruning configured\ngot:\n%s\nwant:\n%s", got, wantTags)
+		}
 		if got := string(read(t, fetchHead)); got != before {
 			t.Errorf("fetch overwrote FETCH_HEAD: got %q, want %q", got, before)
 		}
@@ -159,8 +167,36 @@ func TestPrepareFetchPreservesCloneRefsWithPruningEnabled(t *testing.T) {
 		checkPrivateFetch(t, trace, clone, string(job.StageRunID), "--no-prune", "--no-prune-tags", "--no-write-fetch-head")
 		requireRepoLaunch(b, job)
 		checkRepoWorktree(t, string(job.Paths.Workspace), repo, fresh)
+		want(t, gitPrepare(t, string(job.Paths.Workspace), "rev-parse", "refs/tags/upstream-only"), fresh)
 		b.finish(job)
 		b.terminal(job, "succeeded", "")
+	})
+}
+
+// A tag the origin moved is never forced over the clone's: the read-only Prepare fails before any unit.
+func TestPrepareRefusesATagTheOriginMoved(t *testing.T) {
+	repo, stale := initPrepareRepo(t, repoTempRoot)
+	clone := string(repo.Path)
+	fresh := advancePrepareOrigin(t, repo.Remote)
+	gitPrepare(t, clone, "tag", "moved-upstream", stale)
+	gitPrepare(t, repo.Remote, "tag", "moved-upstream", fresh)
+	synctest.Test(t, func(t *testing.T) {
+		b := newLab(t, "none")
+		defer b.close()
+		b.cfg.Repos[0] = repo
+		b.bootWithRepoCheckout()
+		job := b.start(b.intakeWithRepos("moved-tag", "research.repo", primaryRepo()), "execute")
+		b.until("moved tag refusal or launch", func() bool {
+			return b.state(job) == "failed" || b.units.callCounts().starts != 0
+		})
+		if got := gitPrepare(t, clone, "rev-parse", "refs/tags/moved-upstream"); got != stale {
+			t.Errorf("fetch moved the clone's tag moved-upstream from %s to %s", stale, got)
+		}
+		if b.units.callCounts().starts != 0 {
+			t.Fatal("Prepare launched although the origin moved a tag the clone holds")
+		}
+		b.terminal(job, "failed", "spawn_error")
+		b.noPayload(job)
 	})
 }
 

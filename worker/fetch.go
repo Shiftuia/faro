@@ -274,10 +274,12 @@ func (w *Worker) fetch(ctx context.Context, repo contract.JobReposElem, remote, 
 		limited, cancel = context.WithTimeout(ctx, w.deps.GitFetchTimeout)
 		defer cancel()
 	}
-	// An empty refmap keeps the clone's own fetch mappings from moving other refs.
+	// An empty refmap keeps the clone's own fetch mappings from moving other refs. Tags come in
+	// without a force, so a tag the origin moved is refused and named in git's error rather than
+	// overwritten (a tag made after the clone must reach it); no --quiet, which hides that name.
 	_, err = runGitWithHelper(limited, 0, string(repo.ClonePath), w.deps.GitCredentialHelper,
-		"fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-prune", "--no-prune-tags",
-		"--no-write-fetch-head", "--refmap=", "--", remote, refspec)
+		"fetch", "--no-recurse-submodules", "--no-prune", "--no-prune-tags",
+		"--no-write-fetch-head", "--refmap=", "--", remote, refspec, "refs/tags/*:refs/tags/*")
 	if err != nil && ctx.Err() == nil && errors.Is(limited.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("%w: repo %s: %w", errFetchTimeout, repo.RepoID, err)
 	}
