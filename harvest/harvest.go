@@ -85,6 +85,8 @@ type Request struct {
 type Output struct {
 	Commit, Tree contract.GitSHA
 	Ref          string
+	// Base is the commit the output is recorded on: req.Base, or req.ProtectedBase when the tree carries main's changes.
+	Base contract.GitSHA
 }
 
 // SecretScanner scans a harvest's commit, written but not yet referenced, and its message, before
@@ -167,11 +169,17 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if path, ok := firstGitlink(diff); ok {
 		return nil, refuseHarvest("gitlink", path)
 	}
-	protectedDiff := diff
+	protectedDiff, recorded, parent := diff, diff, req.Base
 	if req.ProtectedBase != "" && req.ProtectedBase != req.Base {
-		protectedDiff, err = withoutMainsOwnChanges(ctx, g, req, tree, diff)
+		var carried bool
+		var vsMain []diffEntry
+		protectedDiff, vsMain, carried, err = withoutMainsOwnChanges(ctx, g, req, tree, diff)
 		if err != nil {
 			return nil, err
+		}
+		if carried {
+			// The commit's parent is main's, so what it changes, and the trailers say, is the tree against main.
+			parent, recorded = req.ProtectedBase, vsMain
 		}
 	}
 	if path, ok := firstMatch(protectedDiff, req.Protected); ok {
@@ -180,12 +188,12 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if path, ok := firstExactMatch(protectedDiff, req.ProtectedExact); ok {
 		return nil, refuse(contract.FailureClassPermissionViolation, "protected", path)
 	}
-	message := req.Message + sensitiveTrailers(diff, req.Sensitive)
-	commit, err := commitTree(ctx, g, req, tree, message)
+	message := req.Message + sensitiveTrailers(recorded, req.Sensitive)
+	commit, err := commitTree(ctx, g, req, parent, tree, message)
 	if err != nil {
 		return nil, err
 	}
-	leaked, err := req.Scanner.Scan(ctx, req.Clone, req.Base, commit, message)
+	leaked, err := req.Scanner.Scan(ctx, req.Clone, parent, commit, message)
 	if err != nil {
 		return nil, &StepError{Step: "scanner", Err: err}
 	}
@@ -196,7 +204,7 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Output{Commit: commit, Tree: tree, Ref: ref}, nil
+	return &Output{Commit: commit, Tree: tree, Ref: ref, Base: parent}, nil
 }
 
 // Snapshot is the tree req.Workspace holds over req.Base, as Harvest would stage it, with every path under an
@@ -353,19 +361,25 @@ func diffTree(ctx context.Context, g gitRunner, base, tree contract.GitSHA) ([]d
 
 // withoutMainsOwnChanges drops from diff (the tree against req.Base) the paths main changed since the task forked
 // and the tree still holds as main has them. A path the tree differs from main at, or one main never touched
-// (write_tests' tests the agent deletes, a file it adds or edits), stays refusable.
-func withoutMainsOwnChanges(ctx context.Context, g gitRunner, req Request, tree contract.GitSHA, diff []diffEntry) ([]diffEntry, error) {
+// (write_tests' tests the agent deletes, a file it adds or edits), stays refusable. carried reports that the run
+// changed every path main changed, so its tree took main in (a rebase or a merge, its conflicts resolved): the output
+// is then recorded on main's commit, which the next integrate merges from; treeVsMain is what that commit changes. A
+// tree that left a path main changed as the task had it did not take main in, and stays recorded on Base so that
+// landing conflicts instead of undoing main. A path both sides changed identically needs no touch by the run.
+func withoutMainsOwnChanges(
+	ctx context.Context, g gitRunner, req Request, tree contract.GitSHA, diff []diffEntry,
+) (out, treeVsMain []diffEntry, carried bool, err error) {
 	raw, err := g.run(ctx, "merge-base", string(req.Base), string(req.ProtectedBase))
 	if err != nil {
-		return nil, &StepError{Step: "merge-base", Err: err}
+		return nil, nil, false, &StepError{Step: "merge-base", Err: err}
 	}
 	mainChanged, err := diffTree(ctx, g, contract.GitSHA(strings.TrimSpace(string(raw))), req.ProtectedBase)
 	if err != nil {
-		return nil, err
+		return nil, nil, false, err
 	}
-	treeVsMain, err := diffTree(ctx, g, req.ProtectedBase, tree)
+	treeVsMain, err = diffTree(ctx, g, req.ProtectedBase, tree)
 	if err != nil {
-		return nil, err
+		return nil, nil, false, err
 	}
 	exempt := make(map[string]bool, len(mainChanged))
 	for _, e := range mainChanged {
@@ -374,13 +388,18 @@ func withoutMainsOwnChanges(ctx context.Context, g gitRunner, req Request, tree 
 	for _, e := range treeVsMain {
 		delete(exempt, e.path)
 	}
-	var out []diffEntry
+	touched := make(map[string]bool, len(diff))
 	for _, e := range diff {
+		touched[e.path] = true
 		if !exempt[e.path] {
 			out = append(out, e)
 		}
 	}
-	return out, nil
+	carried = len(mainChanged) > 0
+	for _, e := range mainChanged {
+		carried = carried && (exempt[e.path] || touched[e.path])
+	}
+	return out, treeVsMain, carried, nil
 }
 
 // firstGitlink is the first entry diff recorded at mode 160000 (a nested repository, a filled
@@ -439,9 +458,9 @@ func sensitiveTrailers(diff []diffEntry, sensitive []contract.RelPath) string {
 	return b.String()
 }
 
-// commitTree writes tree as a commit of req.Base, with req.Author and req.When as both author and
+// commitTree writes tree as a commit of parent, with req.Author and req.When as both author and
 // committer and message verbatim.
-func commitTree(ctx context.Context, g gitRunner, req Request, tree contract.GitSHA, message string) (contract.GitSHA, error) {
+func commitTree(ctx context.Context, g gitRunner, req Request, parent, tree contract.GitSHA, message string) (contract.GitSHA, error) {
 	env := append([]string{}, g.env...)
 	stamp := fmt.Sprintf("@%d +0000", req.When.Unix())
 	env = append(env,
@@ -449,7 +468,7 @@ func commitTree(ctx context.Context, g gitRunner, req Request, tree contract.Git
 		"GIT_COMMITTER_NAME="+req.Author.Name, "GIT_COMMITTER_EMAIL="+req.Author.Email, "GIT_COMMITTER_DATE="+stamp,
 	)
 	raw, err := gitx.Run(ctx, gitx.Options{Timeout: req.GitTimeout, Env: env}, req.Workspace,
-		"--git-dir="+filepath.Join(req.Clone, ".git"), "commit-tree", string(tree), "-p", string(req.Base), "-m", message)
+		"--git-dir="+filepath.Join(req.Clone, ".git"), "commit-tree", string(tree), "-p", string(parent), "-m", message)
 	if err != nil {
 		return "", &StepError{Step: "commit-tree", Err: err}
 	}

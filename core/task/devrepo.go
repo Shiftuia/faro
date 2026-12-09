@@ -111,16 +111,43 @@ func edgeBoundQuestion(stage contract.Key, outcome contract.StageOutcome, maxTra
 	return string(stage) + " took its " + string(outcome) + " edge more than max_traversals " + strconv.Itoa(maxTraversals) + " times"
 }
 
-// oldestOutputBase is the base of the task's oldest recorded output, the commit its writable work
-// started from, for an ro-main checkout's diff_base (work-types-and-roles: "Review input").
+// oldestOutputBase is the commit the task's change is measured from, for a diff_base (work-types-and-roles: "Review
+// input"): the base of its oldest recorded output, the commit its writable work started from. An output recorded on
+// the main commit an integrate conflict named took main's changes in (the harvest records it so only then), so from
+// then on the change is measured from that commit: against the old base a resolution that differs from main's text
+// conflicts again on the same main commit.
 func oldestOutputBase(runs []Run) *contract.GitSHA {
+	var first, conflictMain, rebased *contract.GitSHA
 	for _, r := range runs {
-		if r.Record.Output != nil {
-			base := r.Record.Output.Base
-			return &base
+		rec := r.Record
+		if isIntegrateConflict(rec) {
+			// rebased stays: a later conflict only names a newer main a later output may advance it to.
+			conflictMain = nil
+			if main := stringField(*rec.Result, "main"); main != "" {
+				conflictMain = ptr(contract.GitSHA(main))
+			}
+			continue
+		}
+		if rec.Output == nil {
+			continue
+		}
+		if first == nil {
+			first = ptr(rec.Output.Base)
+		}
+		if conflictMain != nil && rec.Output.Base == *conflictMain {
+			rebased = conflictMain
 		}
 	}
-	return nil
+	if rebased != nil {
+		return rebased
+	}
+	return first
+}
+
+// isIntegrateConflict is a succeeded integrate run that ended conflict with its result recorded.
+func isIntegrateConflict(rec contract.StageRunRecord) bool {
+	return rec.State == contract.StageRunStateSucceeded && rec.ResultSchema != nil && rec.RoutingKey != nil && rec.Result != nil &&
+		*rec.ResultSchema == contract.OutputContractFaroResultIntegrateV2 && *rec.RoutingKey == contract.StageOutcomeConflict
 }
 
 // buildProtectedOutputs is, per stage protectOutputsOf names, every recorded output of that

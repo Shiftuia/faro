@@ -171,6 +171,10 @@ Before writing any object the harvest SHALL refuse a tree changing more paths or
 - **WHEN** an integrate conflict returns to implement, main's commit changed a protected path and the run's tree is the rebase onto it; or the run also changes a protected path itself
 - **THEN** the first run succeeds and its change lands; the second fails `permission_violation` with reason `protected`; earlier protected task work kept in the tree (write_tests' tests) is not refused
 
+#### Scenario: A resolved conflict return lands (step10: TestAConflictReturnThatResolvesADocsLineLandsOnTheNextIntegrate, TestAResolvedConflictReturnLandsOnANewerMainThatLeavesItsLinesAlone, TestAResolvedConflictReturnConflictsOnlyWithANewerMainThatEditsItsLines, TestASecondConflictOpensAFailureGate)
+- **WHEN** an integrate conflict returns to implement and the run's tree changes every path main changed since the task's base, resolving the conflicted lines its own way
+- **THEN** its output is recorded on main's commit the conflict named and the next integrate merges from that commit: it lands on that commit or a newer main that leaves the lines alone, and conflicts only on a newer main that edits them; a tree that left such a path as the task had it stays recorded on its checkout commit and conflicts again
+
 ### Requirement: Sensitive paths named at merge
 A harvest commit SHALL end with one `Faro-Sensitive: <path>` trailer per path it changes that matches a sensitive entry, matched as a protected entry is: Faro's `.github/`, `.gitattributes`, `.gitmodules`, `.envrc`, `.vscode/`, `.devcontainer/`, then its CLI's own (Claude: `.claude/`, `.mcp.json`). A sensitive change never refuses the harvest.
 

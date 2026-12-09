@@ -60,7 +60,7 @@ func (w *Worker) finishHarvest(ctx context.Context, job contract.Job, pending *p
 	switch {
 	case err == nil:
 		if out != nil {
-			pending.result.Output = &contract.StageOutput{RepoID: job.Repos[0].RepoID, Base: req.Base, Commit: out.Commit, Ref: out.Ref}
+			pending.result.Output = &contract.StageOutput{RepoID: job.Repos[0].RepoID, Base: out.Base, Commit: out.Commit, Ref: out.Ref}
 		}
 		if err := writeJSON(filepath.Join(runDir, resultFile), pending.result); err != nil {
 			return err
