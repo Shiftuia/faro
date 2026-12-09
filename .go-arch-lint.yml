@@ -322,6 +322,7 @@ deps:
     mayDependOn:
       - contract
       - contractDecode
+      - notify
   cmdFaro:
     mayDependOn:
       - adapterAgycli

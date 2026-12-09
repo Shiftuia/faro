@@ -425,3 +425,42 @@ func TestNotifierAdapterPostsWithoutSecrets(t *testing.T) {
 		t.Error("a missing webhook file was accepted")
 	}
 }
+
+// Task 5559 AC-1. A gate message's answer line for an option whose gate kind table entry needs extend_budget_s (a
+// failure gate's extend_budget) ends in `--extend-budget-s <seconds>`, so the copied command is one the CLI accepts;
+// every other option's line is the bare command.
+func TestGateNotificationExtendBudgetLineNamesSeconds(t *testing.T) {
+	f := setup(t)
+	f.failureGate(t, 10)
+	f.queueGateNotification(t, 10)
+	s := f.notifier(t)
+	s.pass(t, 0)
+	want(t, len(s.out.sent), 1)
+	lines := strings.Split(s.out.sent[0].Body, "\n")
+
+	g := example[contract.GateRecord](t, "gate.failure")
+	spec, ok := contract.GateKindTable(g.Kind)
+	if !ok {
+		t.Fatalf("no gate kind table entry for %s", g.Kind)
+	}
+	extends := false
+	for _, o := range g.Options {
+		line := string(o.Label) + ": faro gate answer " + id(310) + " " + string(o.ID)
+		for _, fo := range spec.FixedOptions {
+			if fo.ID == o.ID && fo.NeedsExtendBudgetS {
+				line += " --extend-budget-s <seconds>"
+				extends = true
+			}
+		}
+		found := false
+		for _, l := range lines {
+			found = found || l == line
+		}
+		if !found {
+			t.Errorf("gate message has no line %q:\n%s", line, s.out.sent[0].Body)
+		}
+	}
+	if !extends {
+		t.Fatal("the failure gate example offers no option that needs extend_budget_s")
+	}
+}

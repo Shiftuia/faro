@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/notify"
 )
 
 // task renders /ui/tasks/{id}, one task's detail. An unknown or malformed
@@ -151,7 +152,7 @@ func buildGate(g *contract.GateRecord, now time.Time) *gateView {
 	}
 	for _, o := range g.Options {
 		v.Options = append(v.Options, gateOption{
-			Label: string(o.Label), Line: "faro gate answer " + string(g.ID) + " " + string(o.ID),
+			Label: string(o.Label), Line: notify.AnswerCommand(g.Kind, string(g.ID), o.ID),
 			Recommended: o.ID == g.DefaultOption,
 		})
 	}
