@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -21,6 +23,47 @@ func (e *Engine) CreateTask(
 	actor contract.Actor,
 	spec contract.TaskSpec,
 	submit contract.SHA256,
+) (contract.IntakeResponse, error) {
+	return e.createTask(ctx, actor, spec, submit, nil)
+}
+
+// InputsRoot is the directory a created task's input files live under, one directory per task named by its id
+// without dashes; intake stages its streamed files beside them, so placing a task's files is a rename.
+func InputsRoot(runRoot string) string { return filepath.Join(runRoot, "inputs") }
+
+// TaskInputsDir is where the input files of task live.
+func TaskInputsDir(runRoot string, task contract.UUID) string {
+	return filepath.Join(InputsRoot(runRoot), strings.ReplaceAll(string(task), "-", ""))
+}
+
+// CreateTaskWithInputs is CreateTask for a spec whose input files intake already streamed into staged and checked
+// against the manifest. A created task takes the directory as its input dir, in the transaction that records it, so
+// no task exists without its files; a repeat or a refusal leaves staged to the caller to remove.
+func (e *Engine) CreateTaskWithInputs(
+	ctx context.Context,
+	actor contract.Actor,
+	spec contract.TaskSpec,
+	submit contract.SHA256,
+	staged string,
+) (contract.IntakeResponse, error) {
+	var placed string
+	reply, err := e.createTask(ctx, actor, spec, submit, func(id contract.UUID) error {
+		placed = TaskInputsDir(string(e.cfg.Server.RunRoot), id)
+		return os.Rename(staged, placed)
+	})
+	if err != nil && placed != "" {
+		// The rename happened but the transaction did not commit: nothing names these files.
+		_ = os.RemoveAll(placed)
+	}
+	return reply, err
+}
+
+func (e *Engine) createTask(
+	ctx context.Context,
+	actor contract.Actor,
+	spec contract.TaskSpec,
+	submit contract.SHA256,
+	place func(contract.UUID) error,
 ) (contract.IntakeResponse, error) {
 	var reply contract.IntakeResponse
 	err := e.commit(ctx, func(w *writer) error {
@@ -72,6 +115,11 @@ func (e *Engine) CreateTask(
 		}
 		if result.rejected != nil {
 			return fmt.Errorf("engine: fresh task rejected: %s", *result.rejected)
+		}
+		if place != nil {
+			if err := place(taskID); err != nil {
+				return fmt.Errorf("engine: place input files of task %s: %w", taskID, err)
+			}
 		}
 		reply = intakeResponse(taskID, result.seq, task.InitialState(spec), payload, true)
 		return nil
@@ -241,6 +289,9 @@ func (w *writer) checkSpec(
 	count := repoCountFor(len(spec.Repos))
 	if !decl.graph.AcceptsRepoCount(count) || !aliasAllows(alias, count) {
 		return refuse(contract.ErrorCodeRepoCount, "the work type does not take this number of repos")
+	}
+	if refusal := refuseClientResult(spec, decl.decl); refusal != nil {
+		return refusal
 	}
 	if spec.Options != nil && spec.Options.Web != nil && *spec.Options.Web && !declHasWebStage(decl.decl) {
 		return refuse(contract.ErrorCodeOptionNotAllowed, "no agent stage of this work type declares web")

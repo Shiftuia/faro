@@ -38,6 +38,7 @@ type Graph struct {
 	bounds              map[edgeKey]boundEdge
 	results             map[contract.Key]Result
 	testReturn          *TestReturn
+	endsOnFailure       []contract.FailureClass
 }
 
 // TestReturn is the declaration's one test_return edge: Implementer ends On (test_wrong) and the task goes to
@@ -128,7 +129,7 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 	if err := checkReachable(decl.Entry, stages, nexts); err != nil {
 		return nil, err
 	}
-	if err := checkTerminalOutcomes(decl.TerminalOutcomes, ends); err != nil {
+	if err := checkTerminalOutcomes(decl.TerminalOutcomes, decl.EndsOnFailure, ends); err != nil {
 		return nil, err
 	}
 	if err := checkAliases(decl.Intake.Aliases, repos); err != nil {
@@ -146,6 +147,7 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 		bounds:              bounds,
 		results:             stageResults,
 		testReturn:          testReturn,
+		endsOnFailure:       slices.Clone(decl.EndsOnFailure),
 	}, nil
 }
 
@@ -882,7 +884,24 @@ func checkReachable(entry contract.Key, stages map[contract.Key]contract.WorkTyp
 	return nil
 }
 
-func checkTerminalOutcomes(declared []contract.OutcomeCode, ends map[contract.OutcomeCode]bool) error {
+// EndsOnFailure reports whether the declaration ends the task done(failed) on a failure of class, instead of
+// following the retry ladder.
+func (g *Graph) EndsOnFailure(class contract.FailureClass) bool {
+	return slices.Contains(g.endsOnFailure, class)
+}
+
+// FailedOutcome is the outcome a task ends with when a failure class its declaration lists in ends_on_failure
+// ends it.
+const FailedOutcome contract.OutcomeCode = "failed"
+
+func checkTerminalOutcomes(declared []contract.OutcomeCode, endsOnFailure []contract.FailureClass, reached map[contract.OutcomeCode]bool) error {
+	if slices.Contains(endsOnFailure, contract.FailureClassLimit) {
+		return errors.New("graph: ends_on_failure lists limit, a wait")
+	}
+	ends := maps.Clone(reached)
+	if len(endsOnFailure) > 0 {
+		ends[FailedOutcome] = true
+	}
 	if len(declared) == 0 {
 		return errors.New("graph: empty terminal_outcomes")
 	}
@@ -897,11 +916,11 @@ func checkTerminalOutcomes(declared []contract.OutcomeCode, ends map[contract.Ou
 		declSet[o] = true
 	}
 	if len(declSet) != len(ends) {
-		return errors.New("graph: terminal_outcomes differ from reachable end outcomes")
+		return errors.New("graph: terminal_outcomes differ from reachable end outcomes (ends_on_failure adds failed)")
 	}
 	for o := range ends {
 		if !declSet[o] {
-			return errors.New("graph: terminal_outcomes missing end outcome " + string(o))
+			return errors.New("graph: terminal_outcomes missing end outcome " + string(o) + " (ends_on_failure adds failed)")
 		}
 	}
 	return nil

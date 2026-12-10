@@ -44,6 +44,9 @@ func (w *Worker) Exec(ctx context.Context, runDir string) (err error) {
 	if err != nil {
 		return err
 	}
+	if job, err = withClientWire(job); err != nil {
+		return w.refuseJob(runDir, err)
+	}
 	if err := w.enterPayload(runDir); err != nil {
 		return err
 	}
@@ -553,13 +556,18 @@ func schemaViolations(
 		if result.Schema != agent.Result.ID {
 			return broken("", "$schema")
 		}
-		sch, err := resultschema.Parse(schemaFileName(agent.Result.ID), []byte(agent.Result.Schema))
+		sch, err := agentSchema(agent)
 		if err != nil {
 			return broken("", "format")
 		}
 		policy := agent.DecisionAutoDefault
 		if broken := sch.Validate(body, policy != nil && *policy); len(broken) > 0 {
 			return broken
+		}
+		if agent.Result.OutputSchema != nil {
+			if missing := outputPresence(result.Body); missing != nil {
+				return missing
+			}
 		}
 		if agent.Result.DecisionKeys != nil {
 			if broken := decisionQuestionViolations(result, agent.Result.DecisionKeys); len(broken) > 0 {
@@ -606,6 +614,42 @@ func schemaViolations(
 		return broken("/status", "const")
 	}
 	return nil
+}
+
+// agentSchema is the schema an agent job's result is checked against: the registered envelope and, for a
+// client-result task, the task's own schema in place of the envelope's empty output object.
+func agentSchema(agent *contract.AgentSpec) (*resultschema.Schema, error) {
+	file := schemaFileName(agent.Result.ID)
+	if agent.Result.OutputSchema == nil {
+		return resultschema.Parse(file, []byte(agent.Result.Schema))
+	}
+	return resultschema.ParseWithOutput(file, []byte(agent.Result.Schema), []byte(*agent.Result.OutputSchema))
+}
+
+// withClientWire hands a client-result job's CLI the schema its output is checked against: core's wire holds the
+// envelope's empty output object, which would force the agent to answer with nothing.
+func withClientWire(job contract.Job) (contract.Job, error) {
+	agent := job.Spec.Agent
+	if agent == nil || agent.Result.OutputSchema == nil {
+		return job, nil
+	}
+	sch, err := agentSchema(agent)
+	if err != nil {
+		return job, err
+	}
+	own := *agent
+	own.Result.Wire = string(sch.Wire())
+	job.Spec.Agent = &own
+	return job, nil
+}
+
+// outputPresence requires the envelope's output exactly when it says done: the envelope's schema lets it be
+// null for a declined result, which a done one must not be.
+func outputPresence(body contract.EventPayloadStageRunEndedResultBody) []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem {
+	if (body["status"] == "done") == (body["output"] != nil) {
+		return nil
+	}
+	return []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{{Path: "/output", Keyword: "required"}}
 }
 
 // decisionQuestionViolations requires the envelope question present exactly when result's own

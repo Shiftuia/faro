@@ -136,6 +136,44 @@ func (q *Queries) ClearAlert(ctx context.Context, arg ClearAlertParams) (int64, 
 	return result.RowsAffected()
 }
 
+const clientResultOutcomes = `-- name: ClientResultOutcomes :many
+SELECT CAST(tasks.outcome_code AS TEXT) AS outcome_code FROM tasks
+WHERE tasks.source_kind = ?1 AND tasks.source_id = ?2 AND tasks.state = 'done'
+  AND json_type(tasks.spec_json, '$.result_schema') = 'object'
+ORDER BY tasks.closed_at DESC, tasks.seq DESC LIMIT CAST(?3 AS INTEGER)
+`
+
+type ClientResultOutcomesParams struct {
+	SourceKind string
+	SourceID   string
+	MaxRows    int64
+}
+
+// The outcome codes of one source's newest ended client-result tasks (a result_schema in the spec), newest
+// first: the failure streak the client_failures alert reads. A cancelled task is no done end and never shows.
+func (q *Queries) ClientResultOutcomes(ctx context.Context, arg ClientResultOutcomesParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, clientResultOutcomes, arg.SourceKind, arg.SourceID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var outcome_code string
+		if err := rows.Scan(&outcome_code); err != nil {
+			return nil, err
+		}
+		items = append(items, outcome_code)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteTaskLabel = `-- name: DeleteTaskLabel :exec
 DELETE FROM task_labels WHERE task_id = ?1 AND label = ?2
 `
@@ -1014,6 +1052,37 @@ func (q *Queries) TaskNotifyOnEnd(ctx context.Context, id string) (int64, error)
 	var notify_on_end int64
 	err := row.Scan(&notify_on_end)
 	return notify_on_end, err
+}
+
+const tasksClosedBefore = `-- name: TasksClosedBefore :many
+SELECT tasks.id FROM tasks
+WHERE tasks.closed_at IS NOT NULL AND tasks.closed_at < CAST(?1 AS TEXT)
+ORDER BY tasks.seq
+`
+
+// Tasks that closed before the given time, for GC's input sweep: a task's own closed_at decides, as for its out
+// refs. A task without input files has no directory, which the sweep skips.
+func (q *Queries) TasksClosedBefore(ctx context.Context, before string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, tasksClosedBefore, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const terminalRunsEndedBefore = `-- name: TerminalRunsEndedBefore :many

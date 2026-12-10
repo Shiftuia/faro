@@ -95,6 +95,11 @@
             }
           },
           "description": "Intake names with a fixed repo count (research.repo, research.multi → research)."
+        },
+        "client_result": {
+          "type": "boolean",
+          "default": false,
+          "description": "Does a task of this type carry its client's result_schema (required) and input files (optional): its execute stage's envelope output is checked against the task's schema, and the task's files are copied read-only into the workspace's inputs/. False: intake refuses both with option_not_allowed."
         }
       }
     },
@@ -113,6 +118,15 @@
       "type": "boolean",
       "default": false,
       "description": "Does a task of this type notify when it ends (done or cancelled); a task spec's notify_on_end overrides it."
+    },
+    "ends_on_failure": {
+      "type": "array",
+      "items": {
+        "$ref": "common.v1.json#/$defs/failure_class"
+      },
+      "uniqueItems": true,
+      "default": [],
+      "description": "Failure classes that end the task done(failed) in the failure's transaction, with no retry, gate or notification, unless a recorded cancel wins; every other class follows the retry ladder. Needs failed among terminal_outcomes; limit, a wait, is refused."
     },
     "stages": {
       "type": "array",
@@ -554,7 +568,8 @@
     "gate targets use kinds listed in gate_kinds",
     "an edge declares max_traversals exactly when it declares exhausted, and only with a non-null to.stage; exactly one of exhausted.gate, exhausted.end is non-null, and exhausted.gate is failure",
     "removing every edge that declares max_traversals leaves the stages and their to.stage edges acyclic",
-    "terminal_outcomes equals the set of end outcomes in the graph, exhausted ends included",
+    "terminal_outcomes equals the set of end outcomes in the graph, exhausted ends included, plus failed exactly when ends_on_failure is non-empty",
+    "ends_on_failure never lists limit",
     "at most one edge declares test_return: true; it leaves on test_wrong an agent stage whose protect_outputs_of names its to.stage, declares max_traversals, and its to.stage declares writes_protected_paths and an edge on test_right whose to.stage is the return's from",
     "protect_outputs_of sits only on an agent stage whose workspace slot one is rw-main and lists other such execute stages, each once",
     "writes_protected_paths is true only on an agent stage whose workspace slot one is rw-main and that another stage's protect_outputs_of names",

@@ -131,3 +131,25 @@ When a run ends accepted and its result body carries `found`, the writer SHALL f
 - **WHEN** an implement result reports two items; the same end is reported again; a later run reports them again; a result is unfit; a review reports non-blocking findings; a `dev.repo` v4 task ends a review
 - **THEN** two tasks are filed once each, on the parent's pinned work type, with the kind as a second label, the parent in the brief and a `task.submitted` caused by the run's end; a failed run and a v4 task file none
 - **AND** an item naming an unconfigured repo is filed in the parent's primary repo with the named repo in its brief
+
+### Requirement: A declared failure ends the task
+A failure whose class the pinned declaration lists in `ends_on_failure` SHALL end the task `done(failed)` in the failure's transaction, with no retry and no gate, unless a recorded cancel wins; every other class SHALL follow the retry ladder, and a limit with no route left SHALL leave the task `running` with a waiting run.
+
+#### Scenario: Client failures end, owner failures gate (agentrun: TestOutputBreakingTheClientSchemaEndsTheTaskFailed, TestAgentRunAuthFailureStillOpensTheFailureGate)
+- **WHEN** an `agent.run` run ends `invalid_output`; another ends `auth`
+- **THEN** the task is `done(failed)` with no gate and no `send_notification`; the failure gate opens and notifies as for any type
+
+#### Scenario: A limit is a wait (agentrun: TestAgentRunLimitWithNoRouteLeftIsAWait, TestAgentRunWithoutCapacityIsAWait)
+- **WHEN** every route of an `agent.run` run is limited with a reset ahead; the broker holds a run's capacity request back
+- **THEN** the task stays `running` with no gate, its result read shows `running`, not final, with a `retry_backoff` wait until `resets_at`; with a `broker_waiting` wait
+
+#### Scenario: Cancel (agentrun: TestCancelEndsAQueuedOrRunningAgentRun)
+- **WHEN** a queued `agent.run` task and a running one are cancelled by the client that submitted them
+- **THEN** both end `cancelled`, the running one after its `stop_job` and quiesced unit, and their result reads are final with no output
+
+### Requirement: A client's failure streak alerts
+When one source's last `limits.client_failure_alert_after` ended tasks of client-result declarations all ended `done(failed)`, the writer SHALL raise one `client_failures` alert whose subject is the source's actor id; that source's next `done` end of another outcome SHALL clear it, and a cancelled task SHALL neither count nor reset.
+
+#### Scenario: Streak (agentrun: TestAClientsFailureStreakRaisesOneAlert)
+- **WHEN** with the threshold 3, one client's tasks end failed, failed, cancelled, failed, failed; another client's task fails meanwhile; then the first client's next task succeeds
+- **THEN** one open alert for the first client from its third failure on, with one alert notification, none for the other; the success clears it

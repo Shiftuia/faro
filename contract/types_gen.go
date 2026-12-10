@@ -164,6 +164,12 @@ type AgentSpecResult struct {
 	// ID corresponds to the JSON schema field "id".
 	ID OutputContract `json:"id"`
 
+	// A client-result task's result_schema in RFC 8785 form, copied by core from the
+	// task: the worker checks the envelope's output member against it with the agent
+	// text rule, as part of the one validation, and the wire it hands the CLI carries
+	// it at output. Absent for every other task.
+	OutputSchema *string `json:"output_schema,omitzero"`
+
 	// The result schema's registered bytes (result_schemas.schema_json). The worker
 	// validates the body against it, its agent-text rules and the envelope, once.
 	Schema string `json:"schema"`
@@ -205,6 +211,13 @@ type AgentSpecTask struct {
 	// BriefMD corresponds to the JSON schema field "brief_md".
 	BriefMD string `json:"brief_md"`
 
+	// The task's input files, copied by core from its spec: the worker copies each
+	// from <run_root>/inputs/<task hex>/<name>, checking its sha256, read-only into
+	// the workspace's inputs/, and the prompt names each after the brief; a missing
+	// or changed file fails the run spawn_error before any container. Absent when the
+	// task has none.
+	Inputs []TaskInput `json:"inputs,omitzero"`
+
 	// Seq corresponds to the JSON schema field "seq".
 	Seq Seq `json:"seq"`
 
@@ -218,6 +231,7 @@ const AlertKindBrokerContract AlertKind = "broker_contract"
 const AlertKindBrokerSessionLost AlertKind = "broker_session_lost"
 const AlertKindBrokerUnreachable AlertKind = "broker_unreachable"
 const AlertKindCLIUntestedVersion AlertKind = "cli_untested_version"
+const AlertKindClientFailures AlertKind = "client_failures"
 const AlertKindDiskLow AlertKind = "disk_low"
 const AlertKindEngineLag AlertKind = "engine_lag"
 const AlertKindLivenessQueryFailed AlertKind = "liveness_query_failed"
@@ -839,6 +853,12 @@ type ConfigLimits struct {
 	AgentSlots int `json:"agent_slots"`
 
 	AgingS int `json:"aging_s"`
+
+	// A source whose last this many ended client-result tasks all ended
+	// done(failed) raises one client_failures alert, its subject the source's actor
+	// id; that source's next done end of another outcome clears it. Cancelled tasks
+	// neither count nor reset.
+	ClientFailureAlertAfter int `json:"client_failure_alert_after"`
 
 	ExitGraceS int `json:"exit_grace_s"`
 
@@ -1471,7 +1491,11 @@ type EnvVar struct {
 // unknown_option -> 422 unknown_option; schema_invalid -> 422 schema_invalid;
 // paused -> 409 paused. Intake refuses a preview work type with 409
 // work_type_preview and one detail per named gap, in the declaration's order: path
-// /work_type, keyword gap, the gap as message.
+// /work_type, keyword gap, the gap as message. Intake refuses a client-result
+// task's missing or unfit result_schema with 422 result_schema_invalid, each
+// detail's path under /result_schema; an input part that disagrees with its
+// manifest entry, or a missing or extra part, is 422 schema_invalid with a detail
+// at /inputs/<i>.
 type Error struct {
 	// Code corresponds to the JSON schema field "code".
 	Code ErrorCode `json:"code"`
@@ -1498,6 +1522,7 @@ const ErrorCodeNotFound ErrorCode = "not_found"
 const ErrorCodeOptionNotAllowed ErrorCode = "option_not_allowed"
 const ErrorCodePaused ErrorCode = "paused"
 const ErrorCodeRepoCount ErrorCode = "repo_count"
+const ErrorCodeResultSchemaInvalid ErrorCode = "result_schema_invalid"
 const ErrorCodeRoleIncompatible ErrorCode = "role_incompatible"
 const ErrorCodeSchemaInvalid ErrorCode = "schema_invalid"
 const ErrorCodeUnauthenticated ErrorCode = "unauthenticated"
@@ -2546,6 +2571,10 @@ type ImageRow struct {
 	// empty: only the generic variables.
 	ThreadEnv []ThreadEnvVar `json:"thread_env,omitzero"`
 }
+
+// An input file's name, its path under the workspace's inputs/: ASCII letters,
+// digits, '.', '-' and '_' only, not starting with '.' (byte loop, semantic rule).
+type InputName string
 
 // Saved read queries: cost and time per work type × stage, failure rate per stage
 // kind × class.
@@ -4071,6 +4100,20 @@ type TaskEnd struct {
 // one.
 type TaskEndCostUSD = *Decimal
 
+// One input file of a client-result task, as its spec names it: the bytes travel
+// as a multipart part at intake and are stored on disk under
+// <run_root>/inputs/<task hex>/<name>, never in the database.
+type TaskInput struct {
+	// Name corresponds to the JSON schema field "name".
+	Name InputName `json:"name"`
+
+	// Of the file's bytes.
+	SHA256 SHA256 `json:"sha256"`
+
+	// The file's exact length; at most 20 MiB.
+	SizeBytes int `json:"size_bytes"`
+}
+
 // A task label, compared whole; a project is a label (`project:faro`). The key
 // rule applies: no ASCII whitespace or control characters (byte loop).
 type TaskLabel string
@@ -4157,6 +4200,91 @@ type TaskRepo struct {
 	RepoID Key `json:"repo_id"`
 }
 
+// GET /v1/tasks/{id}/result (needs read): what a client polls for one task, read
+// in a number of store statements independent of the task's runs.
+type TaskResult struct {
+	// ComputedAt corresponds to the JSON schema field "computed_at".
+	ComputedAt Timestamp `json:"computed_at"`
+
+	// Non-null exactly when status is failed.
+	Failure *TaskResultFailure `json:"failure"`
+
+	// True exactly for done and cancelled: the task never changes again, so a client
+	// stops polling.
+	Final bool `json:"final"`
+
+	// The open gate while status is blocked; null otherwise.
+	GateID *UUID `json:"gate_id"`
+
+	Outcome *Outcome `json:"outcome"`
+
+	// The agent's output, valid against the task's result_schema: non-null exactly
+	// when status is succeeded.
+	Output TaskResultOutput `json:"output"`
+
+	// Schema corresponds to the JSON schema field "schema".
+	Schema string `json:"schema"`
+
+	// Seq corresponds to the JSON schema field "seq".
+	Seq Seq `json:"seq"`
+
+	// State corresponds to the JSON schema field "state".
+	State TaskState `json:"state"`
+
+	// Derived from state and outcome: backlog and queued are queued; running is
+	// running, also while its run waits on a limit, capacity or a switch (see waits);
+	// blocked waits on an owner's gate; done with outcome succeeded is succeeded;
+	// done with any other outcome (failed, declined) is failed; cancelled is
+	// cancelled.
+	Status TaskResultStatus `json:"status"`
+
+	// The envelope's summary of the run whose result ended the task (succeeded or
+	// declined); null otherwise.
+	Summary *string `json:"summary"`
+
+	// TaskID corresponds to the JSON schema field "task_id".
+	TaskID UUID `json:"task_id"`
+
+	// Why a queued task or its running run does not proceed right now, as
+	// task_detail's waits; empty when final.
+	Waits []Wait `json:"waits"`
+}
+
+// Non-null exactly when status is failed.
+type TaskResultFailure struct {
+	// The failed run's class (invalid_output for an output its schema refused);
+	// null when the agent declined.
+	Class *FailureClass `json:"class"`
+
+	// Display text: the agent's declined reason, or what the failed run broke.
+	Message string `json:"message"`
+
+	// invalid_output: where the result broke its schema, in the validator's order;
+	// empty otherwise.
+	Violations []TaskResultFailureViolationsElem `json:"violations"`
+}
+
+type TaskResultFailureViolationsElem struct {
+	// Keyword corresponds to the JSON schema field "keyword".
+	Keyword string `json:"keyword"`
+
+	// JSON pointer into the agent's envelope; under /output for the client schema.
+	Path string `json:"path"`
+}
+
+// The agent's output, valid against the task's result_schema: non-null exactly
+// when status is succeeded.
+type TaskResultOutput map[string]interface{}
+
+type TaskResultStatus string
+
+const TaskResultStatusBlocked TaskResultStatus = "blocked"
+const TaskResultStatusCancelled TaskResultStatus = "cancelled"
+const TaskResultStatusFailed TaskResultStatus = "failed"
+const TaskResultStatusQueued TaskResultStatus = "queued"
+const TaskResultStatusRunning TaskResultStatus = "running"
+const TaskResultStatusSucceeded TaskResultStatus = "succeeded"
+
 // Shape only: per-type rules (repo counts, minimum acceptance, allowed options,
 // aliases) live in the declaration's `intake` and `workspace` blocks and are
 // checked after schema validation. Unknown fields are rejected. `(source,
@@ -4172,6 +4300,15 @@ type TaskSpec struct {
 
 	// IdempotencyKey corresponds to the JSON schema field "idempotency_key".
 	IdempotencyKey IdempotencyKey `json:"idempotency_key"`
+
+	// Input files, only for a work type whose intake takes a client result
+	// (option_not_allowed elsewhere). Names unique, sizes together at most 26214400
+	// bytes (25 MiB) (semantic rules, schema_invalid). With entries, the request is
+	// multipart/form-data: the part named spec holds this document, then one part
+	// named input per entry, in order, its filename the entry's name and its bytes
+	// the entry's size and sha256. The hash covers the manifest, so the files'
+	// digests.
+	Inputs []TaskInput `json:"inputs,omitzero"`
 
 	// The task's labels at intake; later edits are `task.labelled` inputs, and the
 	// task record carries the current set.
@@ -4201,6 +4338,14 @@ type TaskSpec struct {
 	// The earlier task this one runs again.
 	RerunOfTaskID *UUID `json:"rerun_of_task_id,omitzero"`
 
+	// The JSON Schema the agent's output must satisfy: required by, and only allowed
+	// for, a work type whose intake takes a client result. An object node of faro's
+	// agent keyword profile (every object closed with additionalProperties false; no
+	// pattern, format, oneOf or bare $ref), at most 65536 bytes in RFC 8785 form;
+	// anything else is result_schema_invalid. It lives on the task, never among
+	// faro's registered result schemas.
+	ResultSchema TaskSpecResultSchema `json:"result_schema,omitzero"`
+
 	// Role for the execute stage; must list this work type.
 	Role *Key `json:"role,omitzero"`
 
@@ -4222,6 +4367,14 @@ type TaskSpecOptions struct {
 	// permission web, which grants it; refused option_not_allowed otherwise.
 	Web *bool `json:"web,omitzero"`
 }
+
+// The JSON Schema the agent's output must satisfy: required by, and only allowed
+// for, a work type whose intake takes a client result. An object node of faro's
+// agent keyword profile (every object closed with additionalProperties false; no
+// pattern, format, oneOf or bare $ref), at most 65536 bytes in RFC 8785 form;
+// anything else is result_schema_invalid. It lives on the task, never among faro's
+// registered result schemas.
+type TaskSpecResultSchema map[string]interface{}
 
 type TaskState string
 
@@ -4598,6 +4751,12 @@ type WorkType struct {
 	// Edges corresponds to the JSON schema field "edges".
 	Edges []Edge `json:"edges"`
 
+	// Failure classes that end the task done(failed) in the failure's transaction,
+	// with no retry, gate or notification, unless a recorded cancel wins; every other
+	// class follows the retry ladder. Needs failed among terminal_outcomes; limit, a
+	// wait, is refused.
+	EndsOnFailure []FailureClass `json:"ends_on_failure,omitzero"`
+
 	// Entry corresponds to the JSON schema field "entry".
 	Entry Key `json:"entry"`
 
@@ -4729,6 +4888,12 @@ type WorkTypeIntake struct {
 	// Intake names with a fixed repo count (research.repo, research.multi →
 	// research).
 	Aliases []WorkTypeIntakeAliasesElem `json:"aliases"`
+
+	// Does a task of this type carry its client's result_schema (required) and input
+	// files (optional): its execute stage's envelope output is checked against the
+	// task's schema, and the task's files are copied read-only into the workspace's
+	// inputs/. False: intake refuses both with option_not_allowed.
+	ClientResult bool `json:"client_result,omitzero"`
 
 	// The repo counts intake accepts: zero, one, many (two or more).
 	Repos []RepoCount `json:"repos"`

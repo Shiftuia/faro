@@ -72,7 +72,7 @@ func (h *handling) startedReport(
 	return h.event(contract.EventKindStageRunStarted, payload)
 }
 
-// confirmedSession is the session handle of an agent run that its runner has
+// confirmedSession is the session handle of an agent-stage run that its runner has
 // confirmed, as the payload recorded it. The job's handle is only a launch hint:
 // without a record that can be read the run has none.
 func confirmedSession(job contract.Job) *string {

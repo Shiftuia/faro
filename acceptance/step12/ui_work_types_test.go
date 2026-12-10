@@ -116,7 +116,7 @@ func TestUIWorkTypesOneAlignedRowPerType(t *testing.T) {
 	for _, r := range rows {
 		names = append(names, startOf(t, r["name"]).attrs["data-v"])
 	}
-	want(t, encoded(t, names), encoded(t, []string{"copy-01", "dev.repo", "dev.repo-lite", "research"}))
+	want(t, encoded(t, names), encoded(t, []string{"agent.run", "copy-01", "dev.repo", "dev.repo-lite", "research"}))
 
 	for _, c := range []struct {
 		name        string
@@ -129,6 +129,7 @@ func TestUIWorkTypesOneAlignedRowPerType(t *testing.T) {
 				"↺ integrate→implement ×1", "↺ integrate→implement ×1"}, 1, 1},
 		{"dev.repo-lite", []string{"implement", "check", "deliver"}, []string{"↺ check→implement ×2"}, 0, 0},
 		{"research", []string{"execute", "deliver"}, []string{}, 1, 2},
+		{"agent.run", []string{"execute"}, []string{}, 0, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			row := rowNamed(t, rows, c.name)
@@ -278,7 +279,7 @@ func TestUIWorkTypesReadsOnceAndFitsAPhone(t *testing.T) {
 		log := &readLog{next: f.reads(at(minute))}
 		body := page(t, ui.New(log), workTypesPage, http.StatusOK)
 		want(t, encoded(t, log.take()), encoded(t, []string{"/v1/work-types"}))
-		want(t, len(workTypeRows(t, body)), 3+copies)
+		want(t, len(workTypeRows(t, body)), 4+copies)
 
 		viewport := false
 		for _, k := range tokens(body) {

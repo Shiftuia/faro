@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/result.agent-run.v1",
+  "title": "Stage result: agent.run execute",
+  "description": "Routing key: status (done | declined). done ends the task succeeded with output, which must satisfy the task's own result_schema; declined ends it declined with the reason. Faro checks output against the task's schema, which replaces this file's empty output object per job.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "summary", "output", "declined"],
+  "properties": {
+    "status": {"type": "string", "enum": ["done", "declined"]},
+    "summary": {"type": "string", "x-faro-text": "block", "maxLength": 4000, "description": "One to three sentences on what the turn produced or why it declined. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."},
+    "output": {
+      "anyOf": [
+        {"type": "object", "additionalProperties": false, "properties": {}, "description": "The task's result_schema, set per job."},
+        {"type": "null"}
+      ],
+      "description": "Required when status=done: the object the task's result_schema describes. Null when declined (semantic rule)."
+    },
+    "declined": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reason"],
+          "properties": {
+            "reason": {"type": "string", "x-faro-text": "block", "minLength": 1, "maxLength": 4000, "description": "Why the task cannot be done as asked, for the client. Valid UTF-8 with no control characters (NUL, C0, DEL, C1) except tab (\\t), newline (\\n), and carriage return (\\r)."}
+          }
+        },
+        {"type": "null"}
+      ],
+      "description": "Required when status=declined, else null (semantic rule)."
+    }
+  }
+}

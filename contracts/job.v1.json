@@ -966,6 +966,12 @@
               "uniqueItems": true,
               "maxItems": 64,
               "description": "The stage's routing keys whose edge opens a decision gate, from its pinned declaration: the worker requires the envelope's question on exactly these, as core does, before a result is held or harvested. Absent for jobs built before it; the worker then leaves the edge check to core."
+            },
+            "output_schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 65536,
+              "description": "A client-result task's result_schema in RFC 8785 form, copied by core from the task: the worker checks the envelope's output member against it with the agent text rule, as part of the one validation, and the wire it hands the CLI carries it at output. Absent for every other task."
             }
           },
           "description": "The stage's result schema, named by its declaration's agent.result_schema."
@@ -1031,6 +1037,14 @@
               "items": {
                 "$ref": "common.v1.json#/$defs/acceptance_item"
               }
+            },
+            "inputs": {
+              "type": "array",
+              "items": {
+                "$ref": "common.v1.json#/$defs/task_input"
+              },
+              "maxItems": 100,
+              "description": "The task's input files, copied by core from its spec: the worker copies each from <run_root>/inputs/<task hex>/<name>, checking its sha256, read-only into the workspace's inputs/, and the prompt names each after the brief; a missing or changed file fails the run spawn_error before any container. Absent when the task has none."
             }
           }
         },

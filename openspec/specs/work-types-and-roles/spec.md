@@ -297,11 +297,15 @@ An agent stage MAY declare permission `web`, within its role's ceiling like any 
 - **THEN** the landing's parent is the remote's head and the `live_path` fast-forwards to it; with a dirty `live_path` the remote holds the landing, the run ends `failed(transient)` and the owner's edits stay
 
 ### Requirement: Task-end notification by declaration
-A declaration MAY set `notify_on_end` (default false) and a task spec MAY override it with a boolean; intake SHALL record the effective value on the task, which alone decides whether its end notifies. Every shipped work type SHALL declare `true`.
+A declaration MAY set `notify_on_end` (default false) and a task spec MAY override it with a boolean; intake SHALL record the effective value on the task, which alone decides whether its end notifies. Every shipped work type but `agent.run` SHALL declare `true`.
 
 #### Scenario: Notify on end (step6: TestTaskEndNotificationFollowsTheWorkTypeAndTheTask; declaration: TestShippedTypesNotifyOnEnd, TestShippedDeclarationsKeepTheirReleasedDigests)
 - **WHEN** queued tasks are cancelled under each pair of declaration default and task override (none, true, false); the shipped declarations load
-- **THEN** a `task_ended` per sink exactly where the override, else the default, is true; each shipped type declares it
+- **THEN** a `task_ended` per sink exactly where the override, else the default, is true; each shipped type but `agent.run` declares it
+
+#### Scenario: Machine traffic is quiet (agentrun: TestAgentRunSucceedsWithTheValidatedOutput, TestOutputBreakingTheClientSchemaEndsTheTaskFailed)
+- **WHEN** an `agent.run` task ends `done(succeeded)` or `done(failed)`
+- **THEN** no `send_notification` is queued
 
 ### Requirement: Bounded edges
 An edge to a stage MAY declare `max_traversals` (1..9) with an `exhausted` target, a `failure` gate or an end. The task SHALL take the edge while its succeeded runs of the edge's stage that ended on the edge's outcome, the ending run included, number at most `max_traversals`, and `exhausted` past it. Removing every bounded edge SHALL leave the graph acyclic.
@@ -395,3 +399,32 @@ In a declaration with a `test_return` edge the test author's result MAY end `no_
 #### Scenario: no_tests runs implement (step3: TestNoTestsRunsImplementAndShowsTheReasonsToTheReview, TestTestedTasksCarryNoNoTestsInput; results: the no_tests payload tests)
 - **WHEN** the author ends `no_tests` with reasons and no output; a task whose author wrote tests
 - **THEN** `implement` runs from the main pin with nothing protected and its inputs, the review's and a later `implement`'s name the reasons; no job of the tested task does
+
+### Requirement: The agent.run work type
+`agent.run` v1 (zero repos, `notify_on_end` false, `intake.client_result` true, `ends_on_failure` `invalid_output`, gate kinds `failure` alone) SHALL run one `execute` stage (capacity `agent`, image `agent`, `ro`, workspace `dir`, role `agent-run`, role override allowed) on `faro/result.agent-run.v1`, `done` ending `succeeded` and `declined` ending `declined`, with terminal outcomes `succeeded`, `declined` and `failed`.
+
+#### Scenario: Declaration (declaration: TestAgentRunDeclaresOneExecuteStageWithoutDelivery)
+- **WHEN** the shipped declaration loads
+- **THEN** it holds the stage, edges, outcomes and intake above, its stage declares no `web`, and its envelope's `output` and `declined` are nullable members
+
+#### Scenario: Loader rules (declaration: TestEndsOnFailureNeedsAFailedEndAndNoWait)
+- **WHEN** a declaration lists `ends_on_failure` without the terminal outcome `failed`, or lists `limit`
+- **THEN** the load fails naming `ends_on_failure`
+
+### Requirement: A client result schema at intake
+A task spec MAY carry `inputs` and `result_schema` only for a declaration with `intake.client_result`, else `option_not_allowed`; such a declaration SHALL require `result_schema`, an object node of the agent keyword profile at most 64 KiB canonical, else `result_schema_invalid`; both SHALL be hashed into `submit_sha256` and kept on the task.
+
+#### Scenario: Intake refusals (agentrun: TestAgentRunIntakeRefusesAMissingOrUnfitResultSchema, TestOtherWorkTypesRefuseInputsAndResultSchema)
+- **WHEN** an `agent.run` spec lacks `result_schema`, or carries one with `pattern`, `oneOf`, an open object, a root that is no object or over 64 KiB; a `research` spec carries either member
+- **THEN** `422 result_schema_invalid` with a detail at `/result_schema`; `422 option_not_allowed`; nothing is recorded and the key stays free
+
+#### Scenario: Idempotent resubmit (agentrun: TestAgentRunResubmitWithTheSameKeyIsIdempotent)
+- **WHEN** a spec with files is resubmitted with the same key and bytes; with the same key and another `result_schema` or another file's bytes
+- **THEN** `200`, the first task's id and no second copy of its files; `409 idempotency_conflict`
+
+### Requirement: The client schema checks the output
+A run of a client-result task SHALL carry the task's schema in its job, validate the envelope's `output` against it with the agent text rule, and end `failed(invalid_output)` naming each violation's pointer when `output` breaks it or is missing on `done`.
+
+#### Scenario: Output checked (step10: TestAgentRunOutputIsCheckedAgainstTheClientSchema; agentrun: TestAgentRunJobCarriesTheClientSchemaAndInputs)
+- **WHEN** the agent ends `done` with an output the schema accepts; with one missing a required member; the start job is read
+- **THEN** a succeeded run whose result holds the output; `failed(invalid_output)` with a violation under `/output`; the job holds the schema and the manifest

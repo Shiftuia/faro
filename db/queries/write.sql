@@ -43,6 +43,13 @@ JOIN tasks ON tasks.id = stage_runs.task_id
 WHERE tasks.closed_at IS NOT NULL AND tasks.closed_at < CAST(sqlc.arg(before) AS TEXT)
 ORDER BY stage_runs.created_seq;
 
+-- name: TasksClosedBefore :many
+-- Tasks that closed before the given time, for GC's input sweep: a task's own closed_at decides, as for its out
+-- refs. A task without input files has no directory, which the sweep skips.
+SELECT tasks.id FROM tasks
+WHERE tasks.closed_at IS NOT NULL AND tasks.closed_at < CAST(sqlc.arg(before) AS TEXT)
+ORDER BY tasks.seq;
+
 -- name: StageRunInvocationNumbers :many
 -- The invocations GC itself recorded for one run: each n names its own raw
 -- CLI log pair, inv-<n>.std{out,err}, the only source GC trusts for what a
@@ -80,6 +87,14 @@ VALUES (sqlc.arg(id), sqlc.arg(seq), sqlc.arg(source_kind), sqlc.arg(source_id),
 -- The effective notify_on_end intake recorded for a task, read fresh by
 -- appendCommands: a task's own end never changes it after intake.
 SELECT notify_on_end FROM tasks WHERE id = sqlc.arg(id);
+
+-- name: ClientResultOutcomes :many
+-- The outcome codes of one source's newest ended client-result tasks (a result_schema in the spec), newest
+-- first: the failure streak the client_failures alert reads. A cancelled task is no done end and never shows.
+SELECT CAST(tasks.outcome_code AS TEXT) AS outcome_code FROM tasks
+WHERE tasks.source_kind = sqlc.arg(source_kind) AND tasks.source_id = sqlc.arg(source_id) AND tasks.state = 'done'
+  AND json_type(tasks.spec_json, '$.result_schema') = 'object'
+ORDER BY tasks.closed_at DESC, tasks.seq DESC LIMIT CAST(sqlc.arg(max_rows) AS INTEGER);
 
 -- name: TaskExists :one
 SELECT EXISTS (SELECT 1 FROM tasks WHERE id = sqlc.arg(id)) AS found;

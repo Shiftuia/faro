@@ -170,6 +170,23 @@
       "maxLength": 64,
       "description": "A task label, compared whole; a project is a label (`project:faro`). The key rule applies: no ASCII whitespace or control characters (byte loop)."
     },
+    "input_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "An input file's name, its path under the workspace's inputs/: ASCII letters, digits, '.', '-' and '_' only, not starting with '.' (byte loop, semantic rule)."
+    },
+    "task_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "size_bytes", "sha256"],
+      "properties": {
+        "name": {"$ref": "#/$defs/input_name"},
+        "size_bytes": {"type": "integer", "minimum": 0, "maximum": 20971520, "description": "The file's exact length; at most 20 MiB."},
+        "sha256": {"$ref": "#/$defs/sha256", "description": "Of the file's bytes."}
+      },
+      "description": "One input file of a client-result task, as its spec names it: the bytes travel as a multipart part at intake and are stored on disk under <run_root>/inputs/<task hex>/<name>, never in the database."
+    },
     "reason_text": {
       "type": "string",
       "minLength": 1,
@@ -449,9 +466,10 @@
         "cli_untested_version",
         "engine_lag",
         "outbox_stuck",
-        "disk_low"
+        "disk_low",
+        "client_failures"
       ],
-      "description": "Stateful conditions: each is raised and cleared by the health checker, except that the broker adapter raises the broker alerts; a detected broker history regression raises broker_contract with the host id as subject. Open: a key the reference data registers from the build. One-shot broker warnings are not alerts (broker.event_imported)."
+      "description": "Stateful conditions: each is raised and cleared by the health checker, except that the broker adapter raises the broker alerts; a detected broker history regression raises broker_contract with the host id as subject; the writer raises client_failures, subject the source's actor id, when one source's last limits.client_failure_alert_after ended client-result tasks all ended failed, and clears it at that source's next other done end. Open: a key the reference data registers from the build. One-shot broker warnings are not alerts (broker.event_imported)."
     },
     "invocation_kind": {
       "enum": [

@@ -35,6 +35,9 @@ type Env struct {
 	// OffAccounts and OffCLIs are the accounts and clis the runtime switches turn off now, the same
 	// ones the router skips: a limit's failover must not count a route it cannot use.
 	OffAccounts, OffCLIs map[string]bool
+	// ClientOutputSchema is the applied task's result_schema in RFC 8785 form, set by the writer because core
+	// imports no encoding/json (INV-1); nil for a task without one.
+	ClientOutputSchema *string
 }
 
 // IDSource provides deterministic derived UUIDv7 values outside the pure core.

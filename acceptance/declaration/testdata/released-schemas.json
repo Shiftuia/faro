@@ -15,5 +15,6 @@
   {"id": "faro/result.review.v2", "sha256": "c145853a04e5e35fcc8adce8fb5a972c6b8ea462172b452ec3591c73d991fe85"},
   {"id": "faro/result.tests.v3", "sha256": "0d38f55a940f1068c5159f1bfbd4d65da004f91c80a1ce4513b50f521b978b7f"},
   {"id": "faro/result.implement.v3", "sha256": "80b2611d09edde3026de3508374077976e821e1c0c450c25356a1b29bb0596a4"},
-  {"id": "faro/result.integrate.v2", "sha256": "b52ba865abb9876e2a9281bba31abddb8d9e677670692c710a6e5dece52eb49f"}
+  {"id": "faro/result.integrate.v2", "sha256": "b52ba865abb9876e2a9281bba31abddb8d9e677670692c710a6e5dece52eb49f"},
+  {"id": "faro/result.agent-run.v1", "sha256": "76c85ef394f172a880a42cb7af3a4ccfaa658e27dcbe4c2772fce793c4db9d32"}
 ]

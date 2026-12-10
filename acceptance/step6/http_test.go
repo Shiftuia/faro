@@ -277,6 +277,10 @@ func TestEndpointPermissionMatrix(t *testing.T) {
 		c.Name = contract.Key(strings.ReplaceAll(string(perm), "_", "-"))
 		c.TokenSHA256 = digest(string(perm))
 		c.May = []contract.ConfigClientsElemMayElem{perm}
+		if perm == "submit" {
+			// submit cancels the caller's own task alone, so this client is not task 10's source.
+			c.Actor.ID = "submit-client"
+		}
 		f.cfg.Clients = append(f.cfg.Clients, c)
 	}
 	h := f.handler(f.engine(epoch, nil))

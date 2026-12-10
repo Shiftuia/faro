@@ -7,8 +7,17 @@ info:
     read-only HQ tasks panel; writes serve the CLI (unix socket, local user → actor) and external clients (bearer
     token → actor, config `clients`). Every write but the maintenance trigger carries an idempotency key and returns
     the input event the engine appended. Ids are UUIDv7; cursors are writer seqs. Errors are api-write.v1 `error` with
-    the status in its `x-faro-http-status` table. Transcripts and raw CLI logs are never served. There are 18
+    the status in its `x-faro-http-status` table. Transcripts and raw CLI logs are never served. There are 20
     operations; later phases add their own (ADR-0002 §Later). A task path takes the task's id or its seq in decimal.
+
+    A client service runs one agent turn as a task of a work type whose intake takes a client result (`agent.run`):
+    it authenticates with its own bearer token (a config `clients` entry with `submit` and `read`); creates the task
+    with a `role`, a `brief_md`, a `result_schema` and optional input files (createTask, multipart when it sends
+    files); polls getTaskResult until `final` is true; and reads `output` when `status` is `succeeded`. It may cancel
+    its own task (cancelTask). A run that waits for an account limit or capacity stays `running` with its `waits`,
+    never `failed`; `failed` means the output broke the schema (`invalid_output`, resubmit under a new key) or the
+    agent declined. A failure the owner must act on (auth, an exhausted retry ladder) blocks the task on a gate
+    (`blocked`) until the owner answers.
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 servers:
   - url: unix:///run/user/1000/faro/faro.sock
@@ -49,8 +58,23 @@ paths:
         default: {$ref: '#/components/responses/Error'}
     post:
       operationId: createTask
-      description: Same validation for CLI and HTTP (FR-1, FR-2), then the declaration's intake rules (F-21). 409 idempotency_conflict for a reused key with another payload; 409 paused when reject_if_paused and paused.
-      requestBody: {required: true, content: {application/json: {schema: {$ref: './task-spec.v1.json'}}}}
+      description: |
+        Same validation for CLI and HTTP (FR-1, FR-2), then the declaration's intake rules (F-21). 409 idempotency_conflict for a reused key with another payload; 409 paused when reject_if_paused and paused.
+        A spec with input files is sent as multipart/form-data: first the part named `spec` (Content-Type application/json, the task-spec.v1 document), then one part named `input` per entry of the spec's `inputs`, in the same order, whose filename is the entry's name and whose bytes have the entry's size_bytes and sha256. Faro streams each part to disk while hashing it and stores a created task's files under <run_root>/inputs/<task hex>/, never in its database; a part that disagrees with its entry, or a missing or extra part, is 422 schema_invalid at /inputs/<i>, and no file is kept. Without files the body may be application/json or the multipart `spec` part alone. submit_sha256 is the sha256 of the spec's RFC 8785 form, so a resubmit with the same key, spec and file digests answers 200 with the first task.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: './task-spec.v1.json'}}
+          multipart/form-data:
+            schema:
+              type: object
+              required: [spec]
+              properties:
+                spec: {$ref: './task-spec.v1.json'}
+                input: {type: array, maxItems: 100, items: {type: string, contentMediaType: application/octet-stream}, description: 'One part per inputs entry, in order; filename = the entry name.'}
+            encoding:
+              spec: {contentType: application/json}
+              input: {contentType: application/octet-stream}
       responses:
         '201': {description: Created., content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/intake_response'}}}}
         '200': {description: Idempotent repeat., content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/intake_response'}}}}
@@ -62,10 +86,19 @@ paths:
       responses:
         '200': {description: Task, stage timeline with run and wait time, stage runs with usage and capacity, gates, live waits, totals., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/task_detail'}}}}
         default: {$ref: '#/components/responses/Error'}
+  /v1/tasks/{id}/result:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    get:
+      operationId: getTaskResult
+      description: 'What a client polls for one task (needs read): status, final, the validated output on succeeded, the failure class, message and violations on failed, the open gate on blocked and the live waits. status queued and running are not final; a limit or capacity wait is running with its waits; blocked waits on the owner; succeeded, failed and cancelled are final.'
+      responses:
+        '200': {description: The task's result., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/task_result'}}}}
+        default: {$ref: '#/components/responses/Error'}
   /v1/tasks/{id}/cancel:
     parameters: [{$ref: '#/components/parameters/taskId'}]
     post:
       operationId: cancelTask
+      description: Ends a task (needs control, or submit for a task the caller submitted; another client's task is 403 forbidden). A queued task ends at once; a running one after its run stops; a done or cancelled one is 409 invalid_transition.
       requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/cancel_request'}}}}
       responses:
         '200': {$ref: '#/components/responses/Accepted'}

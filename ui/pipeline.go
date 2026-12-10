@@ -46,9 +46,9 @@ func terminal(state contract.TaskState) bool {
 	return state == contract.TaskStateDone || state == contract.TaskStateCancelled
 }
 
-// isAgentRun is the one rule for "agent run", the scheduler's own: an
+// holdsAgentSlot is the one rule for a run that takes an agent slot, the scheduler's own: an
 // execute run that is not waiting. Only such a run holds an agent_slots
 // capacity and replaces the lane's cost with its own spend so far.
-func isAgentRun(r contract.QueueStageRunsElem) bool {
+func holdsAgentSlot(r contract.QueueStageRunsElem) bool {
 	return r.Kind == contract.StageKindExecute && r.State != contract.ActiveStageRunStateWaiting
 }

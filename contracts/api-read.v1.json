@@ -1684,6 +1684,58 @@
       },
       "description": "One run_maintenance command: GET /v1/maintenance/{id}, and the answer of POST /v1/maintenance (201 when the request queued it, 200 when it is the open one of that kind an operator queued earlier)."
     },
+    "task_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "task_id", "seq", "state", "status", "final", "outcome", "summary", "output", "failure", "gate_id", "waits", "computed_at"],
+      "properties": {
+        "schema": {"const": "faro.api.v1.task_result"},
+        "task_id": {"$ref": "common.v1.json#/$defs/task_id"},
+        "seq": {"$ref": "common.v1.json#/$defs/seq"},
+        "state": {"$ref": "common.v1.json#/$defs/task_state"},
+        "status": {
+          "enum": ["queued", "running", "blocked", "succeeded", "failed", "cancelled"],
+          "description": "Derived from state and outcome: backlog and queued are queued; running is running, also while its run waits on a limit, capacity or a switch (see waits); blocked waits on an owner's gate; done with outcome succeeded is succeeded; done with any other outcome (failed, declined) is failed; cancelled is cancelled."
+        },
+        "final": {"type": "boolean", "description": "True exactly for done and cancelled: the task never changes again, so a client stops polling."},
+        "outcome": {"anyOf": [{"$ref": "common.v1.json#/$defs/outcome"}, {"type": "null"}]},
+        "summary": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 65536}, {"type": "null"}], "description": "The envelope's summary of the run whose result ended the task (succeeded or declined); null otherwise."},
+        "output": {"anyOf": [{"type": "object"}, {"type": "null"}], "description": "The agent's output, valid against the task's result_schema: non-null exactly when status is succeeded."},
+        "failure": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["class", "message", "violations"],
+              "properties": {
+                "class": {"anyOf": [{"$ref": "common.v1.json#/$defs/failure_class"}, {"type": "null"}], "description": "The failed run's class (invalid_output for an output its schema refused); null when the agent declined."},
+                "message": {"type": "string", "minLength": 1, "maxLength": 4000, "description": "Display text: the agent's declined reason, or what the failed run broke."},
+                "violations": {
+                  "type": "array",
+                  "maxItems": 64,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["path", "keyword"],
+                    "properties": {
+                      "path": {"type": "string", "minLength": 0, "maxLength": 512, "description": "JSON pointer into the agent's envelope; under /output for the client schema."},
+                      "keyword": {"type": "string", "minLength": 1, "maxLength": 64}
+                    }
+                  },
+                  "description": "invalid_output: where the result broke its schema, in the validator's order; empty otherwise."
+                }
+              }
+            },
+            {"type": "null"}
+          ],
+          "description": "Non-null exactly when status is failed."
+        },
+        "gate_id": {"anyOf": [{"$ref": "common.v1.json#/$defs/uuid"}, {"type": "null"}], "description": "The open gate while status is blocked; null otherwise."},
+        "waits": {"type": "array", "items": {"$ref": "#/$defs/wait"}, "description": "Why a queued task or its running run does not proceed right now, as task_detail's waits; empty when final."},
+        "computed_at": {"$ref": "common.v1.json#/$defs/timestamp"}
+      },
+      "description": "GET /v1/tasks/{id}/result (needs read): what a client polls for one task, read in a number of store statements independent of the task's runs."
+    },
     "work_type_list": {
       "type": "object",
       "additionalProperties": false,

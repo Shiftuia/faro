@@ -82,7 +82,7 @@ func gatePhraseInto(item *nowItem, t contract.TaskSummary) {
 // starting, stopping, a retry waiting out its backoff, or any other wait.
 func runPhraseInto(item *nowItem, t contract.TaskSummary, run contract.QueueStageRunsElem, now time.Time) {
 	stage := string(run.Stage)
-	if isAgentRun(run) {
+	if holdsAgentSlot(run) {
 		item.Cost, item.CostValue = runCost(run.UsageSoFar), costValue(run.UsageSoFar)
 	}
 	if run.Route != nil {

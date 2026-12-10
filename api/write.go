@@ -31,17 +31,19 @@ func NewWriteHandler(e *engine.Engine, cfg contract.Config) http.Handler {
 	routes := []struct {
 		pattern string
 		may     contract.ConfigClientsElemMayElem
-		handle  write
+		// own lets a client holding submit alone use the route on a task it submitted itself.
+		own    bool
+		handle write
 	}{
-		{"POST /v1/tasks", contract.ConfigClientsElemMayElemSubmit, createTask(e)},
-		{"POST /v1/tasks/{id}/cancel", contract.ConfigClientsElemMayElemControl, cancelTask(e)},
-		{"POST /v1/tasks/{id}/release", contract.ConfigClientsElemMayElemSubmit, releaseTask(e)},
-		{"POST /v1/tasks/{id}/labels", contract.ConfigClientsElemMayElemSubmit, labelTask(e)},
-		{"POST /v1/tasks/{id}/priority", contract.ConfigClientsElemMayElemSubmit, prioritizeTask(e)},
-		{"POST /v1/tasks/{id}/archive", contract.ConfigClientsElemMayElemSubmit, archiveTask(e)},
-		{"POST /v1/gates/{id}/answer", contract.ConfigClientsElemMayElemAnswerGates, answerGate(e)},
-		{"POST /v1/switches", contract.ConfigClientsElemMayElemControl, setSwitch(e)},
-		{"POST /v1/maintenance", contract.ConfigClientsElemMayElemControl, requestMaintenance(e)},
+		{"POST /v1/tasks", contract.ConfigClientsElemMayElemSubmit, false, createTask(e)},
+		{"POST /v1/tasks/{id}/cancel", contract.ConfigClientsElemMayElemControl, true, cancelTask(e)},
+		{"POST /v1/tasks/{id}/release", contract.ConfigClientsElemMayElemSubmit, false, releaseTask(e)},
+		{"POST /v1/tasks/{id}/labels", contract.ConfigClientsElemMayElemSubmit, false, labelTask(e)},
+		{"POST /v1/tasks/{id}/priority", contract.ConfigClientsElemMayElemSubmit, false, prioritizeTask(e)},
+		{"POST /v1/tasks/{id}/archive", contract.ConfigClientsElemMayElemSubmit, false, archiveTask(e)},
+		{"POST /v1/gates/{id}/answer", contract.ConfigClientsElemMayElemAnswerGates, false, answerGate(e)},
+		{"POST /v1/switches", contract.ConfigClientsElemMayElemControl, false, setSwitch(e)},
+		{"POST /v1/maintenance", contract.ConfigClientsElemMayElemControl, false, requestMaintenance(e)},
 	}
 	mux := http.NewServeMux()
 	for _, route := range routes {
@@ -51,8 +53,18 @@ func NewWriteHandler(e *engine.Engine, cfg contract.Config) http.Handler {
 				fail(w, r, &engine.Refusal{Code: contract.ErrorCodeUnauthenticated, Detail: "a known bearer token is required"})
 				return
 			}
-			if !slices.Contains(client.May, route.may) {
+			allowed := slices.Contains(client.May, route.may)
+			if !allowed && (!route.own || !slices.Contains(client.May, contract.ConfigClientsElemMayElemSubmit)) {
 				fail(w, r, &engine.Refusal{Code: contract.ErrorCodeForbidden, Detail: "the client lacks " + string(route.may)})
+				return
+			}
+			if route.pattern == createPattern && isMultipart(r) {
+				status, reply, err := createTaskWithInputs(e, cfg.Server.RunRoot)(w, r, client.Actor)
+				if err != nil {
+					fail(w, r, err)
+					return
+				}
+				respond(w, r, status, reply)
 				return
 			}
 			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, decode.DefaultMaxMessageBytes))
@@ -66,6 +78,12 @@ func NewWriteHandler(e *engine.Engine, cfg contract.Config) http.Handler {
 					fail(w, r, err)
 					return
 				}
+				if !allowed {
+					if source, err := e.TaskSource(r.Context(), id); err != nil || source != client.Actor {
+						fail(w, r, &engine.Refusal{Code: contract.ErrorCodeForbidden, Detail: "the client lacks " + string(route.may) + " and did not submit this task"})
+						return
+					}
+				}
 			}
 			status, reply, err := route.handle(r.Context(), client.Actor, id, body)
 			if err != nil {
@@ -78,25 +96,41 @@ func NewWriteHandler(e *engine.Engine, cfg contract.Config) http.Handler {
 	return mux
 }
 
+const createPattern = "POST /v1/tasks"
+
 func createTask(e *engine.Engine) write {
 	return func(ctx context.Context, actor contract.Actor, _ contract.UUID, body []byte) (int, any, error) {
-		spec, err := request[contract.TaskSpec]("faro/task-spec.v1", body)
+		spec, submit, err := specOf(body)
 		if err != nil {
 			return 0, nil, err
 		}
-		// The hash covers what the caller sent, before alias expansion or defaults.
-		canonical, err := worktype.CanonicalJSON(body)
-		if err != nil {
-			return 0, nil, invalid(err)
+		if len(spec.Inputs) > 0 {
+			return 0, nil, invalidAt("/inputs", "a spec with input files is sent as multipart/form-data")
 		}
-		sum := sha256.Sum256(canonical)
-		reply, err := e.CreateTask(ctx, actor, spec, contract.SHA256(hex.EncodeToString(sum[:])))
-		status := http.StatusOK
-		if reply.Created {
-			status = http.StatusCreated
-		}
-		return status, reply, err
+		reply, err := e.CreateTask(ctx, actor, spec, submit)
+		return intakeStatus(reply), reply, err
 	}
+}
+
+// specOf decodes a task spec and hashes what the caller sent, before alias expansion or defaults.
+func specOf(body []byte) (contract.TaskSpec, contract.SHA256, error) {
+	spec, err := request[contract.TaskSpec]("faro/task-spec.v1", body)
+	if err != nil {
+		return spec, "", err
+	}
+	canonical, err := worktype.CanonicalJSON(body)
+	if err != nil {
+		return spec, "", invalid(err)
+	}
+	sum := sha256.Sum256(canonical)
+	return spec, contract.SHA256(hex.EncodeToString(sum[:])), nil
+}
+
+func intakeStatus(reply contract.IntakeResponse) int {
+	if reply.Created {
+		return http.StatusCreated
+	}
+	return http.StatusOK
 }
 
 func cancelTask(e *engine.Engine) write {
@@ -222,8 +256,19 @@ func request[T any](schema string, body []byte) (T, error) {
 	return *typed, nil
 }
 
+// invalid is the schema_invalid refusal of err, naming each place the message breaks its schema.
 func invalid(err error) *engine.Refusal {
-	return &engine.Refusal{Code: contract.ErrorCodeSchemaInvalid, Detail: err.Error()}
+	r := &engine.Refusal{Code: contract.ErrorCodeSchemaInvalid, Detail: err.Error()}
+	for _, v := range decode.Violations(err) {
+		r.Details = append(r.Details, contract.ErrorDetailsElem{Path: v.Path, Keyword: v.Keyword, Message: v.Keyword})
+	}
+	return r
+}
+
+// invalidAt is the schema_invalid refusal of one place in the request.
+func invalidAt(path, detail string) *engine.Refusal {
+	return &engine.Refusal{Code: contract.ErrorCodeSchemaInvalid, Detail: detail,
+		Details: []contract.ErrorDetailsElem{{Path: path, Keyword: "format", Message: detail}}}
 }
 
 func fail(w http.ResponseWriter, r *http.Request, err error) {
@@ -247,7 +292,7 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 // status is api-write.v1 error's x-faro-http-status table.
 func status(code contract.ErrorCode) int {
 	switch code {
-	case contract.ErrorCodeSchemaInvalid, contract.ErrorCodeUnknownWorkType, contract.ErrorCodeUnknownRole,
+	case contract.ErrorCodeSchemaInvalid, contract.ErrorCodeResultSchemaInvalid, contract.ErrorCodeUnknownWorkType, contract.ErrorCodeUnknownRole,
 		contract.ErrorCodeRoleIncompatible, contract.ErrorCodeUnknownRepo, contract.ErrorCodeRepoCount,
 		contract.ErrorCodeOptionNotAllowed, contract.ErrorCodeUnknownOption:
 		return http.StatusUnprocessableEntity

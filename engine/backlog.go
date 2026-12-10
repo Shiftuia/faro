@@ -217,3 +217,16 @@ func (w *writer) archiveDue(ctx context.Context, now contract.Timestamp) (bool, 
 	}
 	return true, nil
 }
+
+// TaskSource is the actor that submitted a task, for a write a caller may make on its own task alone; an id no
+// task has is the unknown_task refusal.
+func (e *Engine) TaskSource(ctx context.Context, id contract.UUID) (contract.Actor, error) {
+	row, err := store.New(e.db).GetTask(ctx, string(id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return contract.Actor{}, refuse(contract.ErrorCodeUnknownTask, "unknown task")
+	}
+	if err != nil {
+		return contract.Actor{}, fmt.Errorf("engine: task %s: %w", id, err)
+	}
+	return contract.Actor{Kind: contract.ActorKind(row.SourceKind), ID: row.SourceID}, nil
+}

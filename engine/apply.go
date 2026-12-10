@@ -11,6 +11,7 @@ import (
 	"github.com/Shiftuia/faro/core/ops"
 	"github.com/Shiftuia/faro/core/task"
 	"github.com/Shiftuia/faro/notify"
+	"github.com/Shiftuia/faro/resultschema"
 	"github.com/Shiftuia/faro/store"
 )
 
@@ -216,6 +217,9 @@ func (w *writer) applyTask(ctx context.Context, ev contract.EventRecord, payload
 	if err := w.saveTask(ctx, agg, out.State, in, records); err != nil {
 		return outcome{}, err
 	}
+	if err := w.watchClientFailures(ctx, agg, out.State); err != nil {
+		return outcome{}, err
+	}
 	if run := out.CloseRun; run != nil {
 		w.releasable = true
 		var reporting string
@@ -293,6 +297,13 @@ func (w *writer) taskEnv(ctx context.Context, agg aggregate) (task.Env, error) {
 	env := task.Env{
 		Graph: agg.graph, Config: w.e.cfg, AgentSkillsCommit: w.e.agentSkillsCommit,
 		OffAccounts: map[string]bool{}, OffCLIs: map[string]bool{},
+	}
+	if rec := agg.state.Task; rec != nil && rec.Record.Spec.ResultSchema != nil {
+		canonical, err := resultschema.CanonicalClientSchema(rec.Record.Spec.ResultSchema)
+		if err != nil {
+			return task.Env{}, fmt.Errorf("engine: result schema of task %s: %w", rec.Record.ID, err)
+		}
+		env.ClientOutputSchema = &canonical
 	}
 	rows, err := w.q.ActiveSwitches(ctx)
 	if err != nil {

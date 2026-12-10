@@ -44,6 +44,12 @@ const schemasDir = "schemas"
 // these; AllSchemas are every shipped one.
 func Schemas(t testing.TB) map[string][]byte {
 	t.Helper()
+	return SchemasOf(t, "research")
+}
+
+// SchemasOf are the shipped result schemas the shipped declaration name names, keyed as Schemas are.
+func SchemasOf(t testing.TB, name string) map[string][]byte {
+	t.Helper()
 	var decl struct {
 		Stages []struct {
 			Agent *struct {
@@ -51,8 +57,8 @@ func Schemas(t testing.TB) map[string][]byte {
 			} `json:"agent"`
 		} `json:"stages"`
 	}
-	if err := json.Unmarshal(WorkType(t, "research"), &decl); err != nil {
-		t.Fatalf("research declaration: %v", err)
+	if err := json.Unmarshal(WorkType(t, name), &decl); err != nil {
+		t.Fatalf("%s declaration: %v", name, err)
 	}
 	all := AllSchemas(t)
 	files := make(map[string][]byte)
@@ -63,7 +69,7 @@ func Schemas(t testing.TB) map[string][]byte {
 		key := path.Join(schemasDir, strings.TrimPrefix(s.Agent.ResultSchema, "faro/")+".json")
 		raw, ok := all[key]
 		if !ok {
-			t.Fatalf("research names %s, which is not shipped", s.Agent.ResultSchema)
+			t.Fatalf("%s names %s, which is not shipped", name, s.Agent.ResultSchema)
 		}
 		files[key] = raw
 	}

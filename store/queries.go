@@ -522,6 +522,15 @@ func (q *Queries) RunsOfTasksClosedBefore(ctx context.Context, before string) ([
 	return q.gen.RunsOfTasksClosedBefore(ctx, ts)
 }
 
+// TasksClosedBefore returns the tasks that closed before the given time, for GC's input sweep.
+func (q *Queries) TasksClosedBefore(ctx context.Context, before string) ([]string, error) {
+	ts, err := CanonicalTS(before)
+	if err != nil {
+		return nil, err
+	}
+	return q.gen.TasksClosedBefore(ctx, ts)
+}
+
 // ActiveStageRunCount returns the count of stage runs starting, running or stopping, the toolchain
 // caches GC must not trim under.
 func (q *Queries) ActiveStageRunCount(ctx context.Context) (int64, error) {

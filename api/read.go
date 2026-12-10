@@ -56,7 +56,7 @@ type ReadDeps struct {
 	BrokerSample func(context.Context, contract.UUID) (BrokerSample, bool)
 }
 
-// NewReadHandler serves the ten read routes with default dependencies: the wall
+// NewReadHandler serves the eleven read routes with default dependencies: the wall
 // clock, no live broker samples and no host facts, so /v1/health is refused.
 func NewReadHandler(db *sql.DB, cfg contract.Config) http.Handler {
 	return NewReadHandlerWith(db, cfg, ReadDeps{})
@@ -71,6 +71,7 @@ func NewReadHandlerWith(db *sql.DB, cfg contract.Config, deps ReadDeps) http.Han
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/tasks", r.authorized(r.listTasks))
 	mux.HandleFunc("GET /v1/tasks/{id}", r.authorized(r.taskDetail))
+	mux.HandleFunc("GET /v1/tasks/{id}/result", r.authorized(r.taskResult))
 	mux.HandleFunc("GET /v1/stage-runs/{id}", r.authorized(r.stageRun))
 	mux.HandleFunc("GET /v1/maintenance/{id}", r.authorized(r.maintenanceCommand))
 	mux.HandleFunc("GET /v1/queue", r.authorized(r.queue))
@@ -145,6 +146,27 @@ func (r reader) taskDetail(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	answer(w, req, detail)
+}
+
+func (r reader) taskResult(w http.ResponseWriter, req *http.Request) {
+	id, found, err := engine.ResolveTask(req.Context(), r.db, req.PathValue("id"))
+	if err != nil {
+		fail(w, req, err)
+		return
+	}
+	var result contract.TaskResult
+	if found {
+		result, found, err = engine.TaskResultWith(req.Context(), r.db, r.cfg, r.timestamp(), id, r.sampler())
+	}
+	if err != nil {
+		fail(w, req, err)
+		return
+	}
+	if !found {
+		fail(w, req, &engine.Refusal{Code: contract.ErrorCodeUnknownTask, Detail: "unknown task"})
+		return
+	}
+	answer(w, req, result)
 }
 
 func (r reader) stageRun(w http.ResponseWriter, req *http.Request) {

@@ -11,6 +11,7 @@ import (
 type (
 	ActiveStageRunsRow         = sqlcgen.ActiveStageRunsRow
 	ClearAlertParams           = sqlcgen.ClearAlertParams
+	ClientResultOutcomesParams = sqlcgen.ClientResultOutcomesParams
 	BrokerRunRow               = sqlcgen.BrokerRunRow
 	InsertAlertParams          = sqlcgen.InsertAlertParams
 	SetBrokerPendingParams     = sqlcgen.SetBrokerPendingParams
@@ -292,6 +293,11 @@ func (q *Queries) RebindBrokerInstance(ctx context.Context, arg RebindBrokerInst
 // TaskExists reports whether a task has been created.
 func (q *Queries) TaskExists(ctx context.Context, id string) (bool, error) {
 	return q.gen.TaskExists(ctx, id)
+}
+
+// ClientResultOutcomes lists a source's newest ended client-result tasks' outcome codes, newest first.
+func (q *Queries) ClientResultOutcomes(ctx context.Context, arg ClientResultOutcomesParams) ([]string, error) {
+	return q.gen.ClientResultOutcomes(ctx, arg)
 }
 
 // TaskNotifyOnEnd reports the effective notify_on_end intake recorded for a task.

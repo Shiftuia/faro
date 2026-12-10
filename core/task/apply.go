@@ -895,6 +895,7 @@ func buildExecuteJob(
 			Result: contract.AgentSpecResult{
 				ID: result.ID, SHA256: result.SHA256, Schema: result.Schema, Wire: result.Wire,
 				DecisionKeys: decisionKeysOf(env, stageDef.ID, result.RoutingKeys),
+				OutputSchema: copyPtr(env.ClientOutputSchema),
 			},
 			OutputMode:        contract.OutputModeNative,
 			Permissions:       slices.Clone(stageDef.Agent.Permissions),
@@ -909,6 +910,7 @@ func buildExecuteJob(
 				BriefMD: taskRec.Spec.BriefMD,
 				// job.v1 requires an array; a nil slice would marshal as null.
 				Acceptance: append([]contract.AcceptanceItem{}, taskRec.Spec.Acceptance...),
+				Inputs:     slices.Clone(taskRec.Spec.Inputs),
 			},
 			Inputs: withNoTests(buildAgentInputs(s, rIdx, stageDef.InputFrom, returnDispute(env.Graph, s.Gates, s.Runs, stageDef.ID)),
 				noTestsInput(env.Graph, s.Runs, stageDef.ID)),

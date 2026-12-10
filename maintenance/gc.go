@@ -99,6 +99,13 @@ func (m *Maintenance) gc(ctx context.Context) (*contract.MaintenanceResultGC, er
 	if trimmed > 0 {
 		result.CachesTrimmed = &trimmed
 	}
+	inputsFreed, inputsFailed, err := m.gcInputs(ctx, wsCutoff)
+	if err != nil {
+		result.RemovalsFailed = &failed
+		return &result, err
+	}
+	result.BytesFreed += inputsFreed
+	failed += inputsFailed
 	outRefsFailed, err := m.gcOutRefs(ctx, wsCutoff)
 	if err != nil {
 		result.RemovalsFailed = &failed
@@ -110,6 +117,49 @@ func (m *Maintenance) gc(ctx context.Context) (*contract.MaintenanceResultGC, er
 		return &result, unavailable("removal_failed")
 	}
 	return &result, nil
+}
+
+// gcInputs removes the input files of every task that closed before cutoff: <run_root>/inputs/<task hex>, read-only
+// files in a directory only intake's owner may enter. A directory no task names is never touched.
+func (m *Maintenance) gcInputs(ctx context.Context, cutoff time.Time) (freed, failed int, err error) {
+	tasks, err := store.New(m.db).TasksClosedBefore(ctx, cutoff.Format(canonicalUTCLayout))
+	if err != nil {
+		return 0, 0, unavailable("closed_task_inputs")
+	}
+	root := filepath.Join(m.runRoot, "inputs")
+	for _, id := range tasks {
+		dir := filepath.Join(root, strings.ReplaceAll(id, "-", ""))
+		info, err := os.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err == nil && info.IsDir() {
+			size := treeBytes(dir)
+			if err = removeTree(dir); err == nil {
+				freed += size
+			}
+		}
+		if err != nil {
+			failed++
+			slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", dir, "error", err.Error())
+		}
+	}
+	return freed, failed, nil
+}
+
+// treeBytes is the size of the regular files under dir, 0 for what it cannot read: it only reports what GC freed.
+func treeBytes(dir string) int {
+	total := 0
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if info, err := d.Info(); err == nil && info.Mode().IsRegular() {
+			total += int(info.Size())
+		}
+		return nil
+	})
+	return total
 }
 
 // gcOutRefs deletes refs/faro/out/<hex> of every run whose task closed before cutoff, in each

@@ -98,7 +98,7 @@ func (f *fixture) skills(t *testing.T) string {
 	t.Helper()
 	repo := filepath.Join(f.root, "skills")
 	git(t, repo, "init", "-q", "--object-format=sha1")
-	for _, role := range []string{"research", "dev", "test-author", "reviewer"} {
+	for _, role := range []string{"research", "dev", "test-author", "reviewer", "agent-run"} {
 		dir := filepath.Join(repo, "roles", role)
 		must(t, os.MkdirAll(dir, 0o700))
 		put(t, filepath.Join(dir, "role.yaml"), "version: '1'\nid: "+role+

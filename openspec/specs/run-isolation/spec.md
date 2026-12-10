@@ -412,3 +412,17 @@ A `no_tests` result SHALL fail `invalid_output` before any commit or ref exists 
 #### Scenario: The tree decides (step10: TestNoTestsOnAnUnchangedTreeRunsImplement, TestNoTestsWithAChangedTreeIsRefused)
 - **WHEN** the author ends `no_tests` on an unchanged tree; on a changed one
 - **THEN** the first succeeds with no output and no out ref and `implement` runs; the second is `failed(invalid_output)` with no out ref behind a failure gate
+
+### Requirement: Task input files in the turn
+A run of a task with input files SHALL find each, its bytes checked against the manifest's `sha256`, read-only at `inputs/<name>` in its workspace, its prompt naming every one after the brief; no host directory SHALL be mounted for them, and a file missing or changed in the task's input dir SHALL end the run `failed(spawn_error)` before any container.
+
+#### Scenario: Inputs reach the turn (step10: TestAgentRunInputsAreFilesTheTurnReads)
+- **WHEN** a task carries a binary file and a text file; then one file of its input dir is changed
+- **THEN** the run's workspace holds both, read-only, with their bytes, the prompt names both after the brief and no container mount is an input dir; the second run fails `spawn_error` with no container
+
+### Requirement: GC removes a closed task's input files
+GC SHALL remove a task's input dir under `<run_root>/inputs/` once the task closed over `workspace_retention_days` ago, read-only files included, and keep the dir of an open task or one closed more recently.
+
+#### Scenario: Input GC (daemon: TestGCRemovesAClosedTasksInputFiles)
+- **WHEN** gc runs over input dirs of a task closed 10 days ago, one closed a day ago and an open task, with a 3-day retention
+- **THEN** only the first is gone

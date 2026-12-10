@@ -110,6 +110,9 @@ func (h *handling) prepareWorkspace(ctx context.Context, job contract.Job) (prep
 		if err := prepare.ClaimWorkspace(job); err != nil {
 			return nil, "", err
 		}
+		if err := copyTaskInputs(job); err != nil {
+			return nil, "", err
+		}
 		for _, repo := range job.Repos {
 			remote := h.w.deps.Repos[repo.RepoID].Remote
 			if remote == "" {

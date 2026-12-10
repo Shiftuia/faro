@@ -287,6 +287,13 @@
           "maximum": 9223372036854775807,
           "default": 60
         },
+        "client_failure_alert_after": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 5,
+          "description": "A source whose last this many ended client-result tasks all ended done(failed) raises one client_failures alert, its subject the source's actor id; that source's next done end of another outcome clears it. Cancelled tasks neither count nor reset."
+        },
         "wall_budget_s": {
           "type": "object",
           "additionalProperties": false,

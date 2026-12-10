@@ -121,13 +121,13 @@ func buildCounts(reads screenReads, now time.Time) countsView {
 	return v
 }
 
-// activeRunCount is "agent runs" the way the scheduler counts them against
+// activeRunCount is the runs that take an agent slot, the way the scheduler counts them against
 // agent_slots: execute runs that are not waiting; a check or delivery run
 // holds no slot.
 func activeRunCount(runs []contract.QueueStageRunsElem) int {
 	n := 0
 	for _, r := range runs {
-		if isAgentRun(r) {
+		if holdsAgentSlot(r) {
 			n++
 		}
 	}

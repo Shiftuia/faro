@@ -78,7 +78,15 @@ func (agentStage) Prompt(ctx context.Context, job contract.Job, instructions Ins
 		job.Stage, agent.WorkType.Name, agent.WorkType.Version, job.Attempt, strings.Join(permissions, ", "))
 	fmt.Fprintf(&b, "Finish with exactly one result that satisfies the output contract %s.\n\n", agent.Result.ID)
 	fmt.Fprintf(&b, "%s\n\n%s\n\n", role, agent.Guidance)
-	fmt.Fprintf(&b, "# Task %d: %s\n\n%s\n\n## Acceptance criteria\n\n", agent.Task.Seq, agent.Task.Title, agent.Task.BriefMD)
+	fmt.Fprintf(&b, "# Task %d: %s\n\n%s\n\n", agent.Task.Seq, agent.Task.Title, agent.Task.BriefMD)
+	if len(agent.Task.Inputs) > 0 {
+		b.WriteString("## Input files\n\nThe task's files are read-only under `inputs/` in your workspace:\n\n")
+		for _, in := range agent.Task.Inputs {
+			fmt.Fprintf(&b, "- `inputs/%s` (%d bytes)\n", in.Name, in.SizeBytes)
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("## Acceptance criteria\n\n")
 	for _, item := range agent.Task.Acceptance {
 		fmt.Fprintf(&b, "AC-%d: %s\n", item.N, item.Text)
 	}

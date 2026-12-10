@@ -49,7 +49,7 @@ var staticDecoders = map[string]boundedDecoder{
 	"faro/task-spec.v1":        makeBoundedDecoder[contract.TaskSpec]("faro/task-spec.v1"),
 	"faro/work-type.v2":        makeBoundedDecoder[contract.WorkType]("faro/work-type.v2"),
 
-	// api-read.v1 $defs (9)
+	// api-read.v1 $defs (10)
 	"faro/api-read.v1#/$defs/events_page":         makeBoundedDecoder[contract.EventsPage]("faro/api-read.v1#/$defs/events_page"),
 	"faro/api-read.v1#/$defs/health":              makeBoundedDecoder[contract.Health]("faro/api-read.v1#/$defs/health"),
 	"faro/api-read.v1#/$defs/insight":             makeBoundedDecoder[contract.Insight]("faro/api-read.v1#/$defs/insight"),
@@ -58,6 +58,7 @@ var staticDecoders = map[string]boundedDecoder{
 	"faro/api-read.v1#/$defs/switch_list":         makeBoundedDecoder[contract.SwitchList]("faro/api-read.v1#/$defs/switch_list"),
 	"faro/api-read.v1#/$defs/task_detail":         makeBoundedDecoder[contract.TaskDetail]("faro/api-read.v1#/$defs/task_detail"),
 	"faro/api-read.v1#/$defs/task_list":           makeBoundedDecoder[contract.TaskList]("faro/api-read.v1#/$defs/task_list"),
+	"faro/api-read.v1#/$defs/task_result":         makeBoundedDecoder[contract.TaskResult]("faro/api-read.v1#/$defs/task_result"),
 	"faro/api-read.v1#/$defs/work_type_list":      makeBoundedDecoder[contract.WorkTypeList]("faro/api-read.v1#/$defs/work_type_list"),
 
 	// api-write.v1 $defs (10)
@@ -149,6 +150,7 @@ var readAnswers = map[string]bool{
 	"faro/api-read.v1#/$defs/switch_list":         true,
 	"faro/api-read.v1#/$defs/task_detail":         true,
 	"faro/api-read.v1#/$defs/task_list":           true,
+	"faro/api-read.v1#/$defs/task_result":         true,
 	"faro/api-read.v1#/$defs/work_type_list":      true,
 	"faro/stage-run.v1":                           true,
 }

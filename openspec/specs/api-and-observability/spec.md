@@ -32,11 +32,15 @@ Domain rejections SHALL map to the codes and statuses the `api-write.v1` `error`
 - **THEN** its status and code, the key consumed; a body failing its schema is `422` before the engine, no key used
 
 ### Requirement: Callers and permissions
-A same-UID Unix peer without `Authorization` SHALL act as the configured owner with every permission; a header SHALL be exactly one valid bearer, another UID SHALL get 403, each write SHALL need its permission (intake `submit`, answers `answer_gates`, cancel and switches `control`), the socket SHALL be `0600` in a private directory, and loopback TCP SHALL take bearer clients alone.
+A same-UID Unix peer without `Authorization` SHALL act as the configured owner with every permission; a header SHALL be exactly one valid bearer, another UID SHALL get 403, each write SHALL need its permission (intake `submit`, answers `answer_gates`, switches `control`, cancel `control` or `submit` for the caller's own task), the socket SHALL be `0600` in a private directory, and loopback TCP SHALL take bearer clients alone.
 
 #### Scenario: Listeners (daemon: TestServeRejectsForeignUnixPeer, TestServeRejectsEmptyAndRepeatedAuthorization)
 - **WHEN** another UID, a forged or repeated header, a bearer without the permission, or a wildcard TCP bind arrives
 - **THEN** 403; refused; 403; startup refuses
+
+#### Scenario: A client cancels its own task (agentrun: TestCancelEndsAQueuedOrRunningAgentRun)
+- **WHEN** a client with `submit` alone cancels its own task, then another client's
+- **THEN** `200`; `403 forbidden`, the other task unchanged
 
 ### Requirement: Reads and paging (FR-74)
 The versioned `/v1` API SHALL serve seven read routes (tasks, a task, a stage run, the queue with every configured account, events `since=`, insights, health), each answer schema-valid and keyset-paged on writer `seq`; a malformed, unknown or repeated query parameter or bad bound SHALL be `422 schema_invalid`, an unknown id `404`.
@@ -280,3 +284,29 @@ The screen and its live fragment SHALL show backlog tasks in a collapsed `detail
 #### Scenario: Cancel usage (backlog: TestCLITaskCancelUsageErrorsSendNothing)
 - **WHEN** the command has no task, no reason, an empty reason or two reasons
 - **THEN** exit 2 and no request is sent
+
+### Requirement: Task result read
+`GET /v1/tasks/{id}/result` SHALL return `faro.api.v1.task_result` under the read permission: the task state, a status derived from it and its outcome, `final` exactly for `done` and `cancelled`, the validated `output` exactly on `succeeded`, the failure class and message on `failed`, and the live waits, in a number of store statements independent of the task's runs.
+
+#### Scenario: Every state (agentrun: TestTheResultReadDerivesStatusFromStateAndOutcome, TestAgentRunDeclinedIsFinal)
+- **WHEN** an `agent.run` task is read held in backlog, queued, running, blocked on a gate, succeeded, failed, declined and cancelled; a caller lacks the read permission; the id is unknown
+- **THEN** a body valid against `api-read.v1` with status `queued`, `queued`, `running`, `blocked`, `succeeded`, `failed`, `failed`, `cancelled` and `final` on the last four; `403 forbidden`; `404 unknown_task`
+
+#### Scenario: The contract alone (step1: TestOpenAPIRefsResolve, TestOpenAPIDocumentsTheClientFlow)
+- **WHEN** `api.v1.yaml` is walked
+- **THEN** it holds `getTaskResult` among 20 operations, `createTask` takes `application/json` and `multipart/form-data` with the `spec` and `input` parts, and every `$ref` resolves
+
+### Requirement: Input files at intake
+`POST /v1/tasks` SHALL take `multipart/form-data`: the `spec` part, then one `input` part per manifest entry in its order, named as the entry. Intake SHALL stream each part to disk while hashing it, refuse a part that disagrees with its entry or a missing or extra part with `schema_invalid` at `/inputs/<i>`, keep no file on a refusal or repeat, and store a created task's files under `<run_root>/inputs/<task hex>/`, never in the database.
+
+#### Scenario: Stored (agentrun: TestAgentRunIntakeStoresInputFilesOnDisk)
+- **WHEN** a spec with a binary file and a text file is submitted
+- **THEN** `201`; both files hold their bytes under the task's input dir, read-only; no table holds their content
+
+#### Scenario: Bounds and mismatches (agentrun: TestAgentRunIntakeBoundsInputs, TestAgentRunIntakeRefusesPartsThatDisagreeWithTheManifest)
+- **WHEN** a manifest holds 101 entries, a 20 MiB + 1 entry, 25 MiB + 1 together, a repeated or ill-formed name; a part's bytes, size or name differ from its entry, a part is missing or extra
+- **THEN** `422 schema_invalid` with a detail under `/inputs`; no task, event or file is kept and the key stays free
+
+#### Scenario: Streamed (agentrun: TestAgentRunIntakeStreamsInputs)
+- **WHEN** 24 MiB of files are submitted from a reader that is never held whole
+- **THEN** `201`, the files are stored, and intake allocated less than the bytes it received

@@ -125,6 +125,14 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 			errs = append(errs, "unreachable stage "+sid)
 		}
 	}
+	// An ends_on_failure class ends the task done(failed) with no edge, so failed is then a reachable end; limit is
+	// a wait and never ends a task.
+	if failures, _ := stringList(d["ends_on_failure"]); len(failures) > 0 {
+		ends["failed"] = true
+		if slices.Contains(failures, "limit") {
+			errs = append(errs, "ends_on_failure lists limit")
+		}
+	}
 	terminal, _ := stringList(d["terminal_outcomes"])
 	if !slices.Equal(slices.Sorted(slices.Values(terminal)), slices.Sorted(maps.Keys(ends))) {
 		errs = append(errs, "terminal_outcomes differ from the reachable ends")
@@ -201,7 +209,8 @@ func stageOutcomes(stages map[string]map[string]any) map[string][]string {
 
 // TestWorkTypeGraphRules: every declaration's stage graph is sound (one target per edge, every producible outcome
 // routed, each stage holding exactly its kind's sub-object, workspace slots matching intake.repos, every stage
-// reachable, terminal outcomes = reachable ends, aliases naming counts intake takes, file name = name), and alias names
+// reachable, terminal outcomes = reachable ends plus failed exactly when ends_on_failure lists a class, which is never
+// limit, aliases naming counts intake takes, file name = name), and alias names
 // are unique across declarations.
 func TestWorkTypeGraphRules(t *testing.T) {
 	wt := object(loadSchemas(t)["work-type.v2.json"])
@@ -238,6 +247,9 @@ func TestWorkTypeGraphRulesBite(t *testing.T) {
 		"edge dropped":      func(d map[string]any) { d["edges"] = d["edges"].([]any)[1:] },
 		"file name":         func(d map[string]any) { d["name"] = "other" },
 		"terminal outcomes": func(d map[string]any) { d["terminal_outcomes"] = []any{"x"} },
+		"ends_on_failure without the failed end": func(d map[string]any) {
+			d["ends_on_failure"] = []any{"invalid_output"}
+		},
 	}
 	for what, brk := range breakers {
 		d := object(deepCopy(good))

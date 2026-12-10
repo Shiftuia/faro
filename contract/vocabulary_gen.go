@@ -8,6 +8,7 @@ var KnownAlertKindValues = []AlertKind{
 	AlertKind("broker_session_lost"),
 	AlertKind("broker_unreachable"),
 	AlertKind("cli_untested_version"),
+	AlertKind("client_failures"),
 	AlertKind("disk_low"),
 	AlertKind("engine_lag"),
 	AlertKind("liveness_query_failed"),

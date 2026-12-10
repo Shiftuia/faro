@@ -94,10 +94,11 @@ func Preview(t testing.TB, name string) []byte {
 // that holds research's bindings alone.
 func PreviewWorkTypesDir(t testing.TB) string {
 	t.Helper()
-	files := AllSchemas(t)
-	files["research.json"] = WorkType(t, "research")
-	for _, name := range []string{"dev.repo-lite", "dev.repo"} {
-		files[name+".json"] = Preview(t, name)
+	files := AllWorkTypes(t)
+	for file := range files {
+		if name, ok := strings.CutSuffix(file, ".json"); ok && !strings.Contains(file, "/") && name != "research" {
+			files[file] = Preview(t, name)
+		}
 	}
 	dir := t.TempDir()
 	WriteWorkTypes(t, dir, files)

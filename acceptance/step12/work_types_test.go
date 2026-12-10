@@ -37,6 +37,7 @@ func routedConfig(t *testing.T, cfg contract.Config) contract.Config {
 	}
 	doc["roles"] = object{
 		"research":    role("ro", nil, "research"),
+		"agent-run":   role("ro", nil, "agent.run"),
 		"test-author": role("rw", candidate("tests-model"), "dev.repo"),
 		"dev":         role("rw", nil, "dev.repo", "dev.repo-lite"),
 		"reviewer":    role("ro", nil, "dev.repo"),
@@ -126,7 +127,7 @@ func TestWorkTypeReadListsEveryLoadedDeclaration(t *testing.T) {
 	doc := read(t, f.reads(at(minute)), "/v1/work-types", schemaWorkTypes)
 	want(t, doc["schema"], any("faro.api.v1.work_type_list"))
 	items, order := workTypeItems(t, doc)
-	want(t, encoded(t, order), encoded(t, []string{"dev.repo", "dev.repo-lite", "research"}))
+	want(t, encoded(t, order), encoded(t, []string{"agent.run", "dev.repo", "dev.repo-lite", "research"}))
 
 	for _, name := range order {
 		d := f.types[contract.Key(name)]
@@ -136,7 +137,7 @@ func TestWorkTypeReadListsEveryLoadedDeclaration(t *testing.T) {
 		want(t, it["status"], any("active"))
 		want(t, encoded(t, it["gaps"]), "[]")
 		want(t, it["summary"], any(d.Decl.Summary))
-		want(t, it["notify_on_end"], any(true))
+		want(t, it["notify_on_end"], any(d.Decl.NotifyOnEnd))
 		want(t, it["entry"], any(string(d.Decl.Entry)))
 		// The declaration's edges unchanged and in its order, bounds included.
 		want(t, canon(t, []byte(encoded(t, it["edges"]))), canon(t, []byte(encoded(t, d.Decl.Edges))))
@@ -147,6 +148,10 @@ func TestWorkTypeReadListsEveryLoadedDeclaration(t *testing.T) {
 		name   string
 		stages []object
 	}{
+		{"agent.run", []object{
+			// Its edges end the task and open no gate.
+			stageOf("execute", "execute", "agent-run", "primary-model", ro),
+		}},
 		{"dev.repo", []object{
 			// The role's default model wins over a matching table row.
 			stageOf("write_tests", "execute", "test-author", "tests-model", rw, "decision"),
@@ -241,9 +246,10 @@ func TestWorkTypeReadCountsPinnedTasks(t *testing.T) {
 
 	doc := read(t, f.reads(at(minute)), "/v1/work-types", schemaWorkTypes)
 	items, order := workTypeItems(t, doc)
-	want(t, encoded(t, order), encoded(t, []string{"dev.repo", "dev.repo-lite", "research"}))
+	want(t, encoded(t, order), encoded(t, []string{"agent.run", "dev.repo", "dev.repo-lite", "research"}))
 	want(t, items["research"]["sha256"], any(string(f.types["research"].Ref.SHA256)))
-	for name, counts := range map[string][2]int{"research": {3, 5}, "dev.repo-lite": {1, 2}, "dev.repo": {0, 0}} {
+	for name, counts := range map[string][2]int{"research": {3, 5}, "dev.repo-lite": {1, 2}, "dev.repo": {0, 0},
+		"agent.run": {0, 0}} {
 		tasks := items[name]["tasks"].(object)
 		if got := [2]int{integer(t, tasks["open"]), integer(t, tasks["total"])}; got != counts {
 			t.Errorf("%s pinned tasks open/total %v, want %v", name, got, counts)
@@ -252,8 +258,8 @@ func TestWorkTypeReadCountsPinnedTasks(t *testing.T) {
 }
 
 // TestWorkTypeReadQueryCountIsConstant pins AC-1's read discipline: the read
-// runs as many store statements over three declarations and one task as over
-// 23 declarations with 92 tasks, half pinning older revisions.
+// runs as many store statements over the four shipped declarations and one task
+// as over 24 declarations with 96 tasks, half pinning older revisions.
 func TestWorkTypeReadQueryCountIsConstant(t *testing.T) {
 	statementsOf := func(f *fixture, items int) int {
 		t.Helper()
@@ -281,7 +287,7 @@ func TestWorkTypeReadQueryCountIsConstant(t *testing.T) {
 			n += 2
 		}
 	}
-	want(t, statementsOf(large, 23), statementsOf(small, 3))
+	want(t, statementsOf(large, 24), statementsOf(small, 4))
 }
 
 // TestWorkTypeReadNeedsTheReadPermission pins AC-1's surface: the read is

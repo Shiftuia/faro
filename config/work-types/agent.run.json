@@ -1,0 +1,42 @@
+{
+  "schema": "faro.work-type.v2",
+  "name": "agent.run",
+  "version": 1,
+  "summary": "One agent turn for a client service: a brief, a role and input files in; an output the task's own result_schema checks, read over the API.",
+  "notify_on_end": false,
+  "ends_on_failure": ["invalid_output"],
+  "intake": {
+    "acceptance_min": 0,
+    "repos": ["zero"],
+    "aliases": [],
+    "client_result": true
+  },
+  "gate_kinds": ["failure"],
+  "decision_auto_default": false,
+  "stages": [
+    {
+      "id": "execute",
+      "kind": "execute",
+      "capacity": "agent",
+      "repo_lease": null,
+      "input_from": [],
+      "agent": {
+        "role": "agent-run",
+        "role_override": true,
+        "permissions": ["ro"],
+        "workspace": {"zero": "dir", "one": null, "many": null},
+        "image": "agent",
+        "result_schema": "faro/result.agent-run.v1",
+        "guidance": "Do what the brief asks, reading the files under inputs/ that the prompt names, offline and within the permissions this run was granted. Finish with exactly one result: status done with output, the object the task's result schema describes, and declined null; or status declined with the reason you cannot, and output null.",
+        "params": {}
+      },
+      "deliver": null
+    }
+  ],
+  "entry": "execute",
+  "edges": [
+    {"from": "execute", "on": "done", "to": {"stage": null, "gate": null, "end": "succeeded"}},
+    {"from": "execute", "on": "declined", "to": {"stage": null, "gate": null, "end": "declined"}}
+  ],
+  "terminal_outcomes": ["succeeded", "declined", "failed"]
+}

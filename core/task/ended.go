@@ -424,28 +424,30 @@ func followSuccessEdge(
 		if err != nil {
 			return Output{}, err
 		}
-		from := s.Task.Record.State
-		outcome := &contract.Outcome{
-			Code:        *to.End,
-			DeliveryRef: deliveryRef,
-		}
-		s.Task.Record.State = contract.TaskStateDone
-		s.Task.Record.PendingIntent = nil
-		s.Task.Record.Outcome = outcome
-		s.Task.Record.ClosedAt = ptr(in.Event.Ts)
-		s.Task.Record.UpdatedAt = in.Event.Ts
-		ev := makeDerived(in, ids, contract.EventKindTaskStateChanged, nil, contract.EventPayloadTaskStateChanged{
-			From:    &from,
-			To:      contract.TaskStateDone,
-			Cause:   contract.StateCauseGraphEnd,
-			Outcome: cloneOutcome(outcome),
-		})
+		ev := endTask(&s, in, *to.End, deliveryRef, ids)
 		return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}, nil
 	}
 	if to.Gate != nil {
 		return openGateFromResult(s, in, inTS, ended.ID, ended.Stage, *to.Gate, res, env, ids, closeRun)
 	}
 	return Output{}, errors.New("task: edge has no target")
+}
+
+// endTask closes the task done with outcome code, the one state change a graph end and a declared failure end share.
+func endTask(s *State, in Input, code contract.OutcomeCode, deliveryRef *string, ids IDSource) Derived {
+	from := s.Task.Record.State
+	outcome := &contract.Outcome{Code: code, DeliveryRef: deliveryRef}
+	s.Task.Record.State = contract.TaskStateDone
+	s.Task.Record.PendingIntent = nil
+	s.Task.Record.Outcome = outcome
+	s.Task.Record.ClosedAt = ptr(in.Event.Ts)
+	s.Task.Record.UpdatedAt = in.Event.Ts
+	return makeDerived(in, ids, contract.EventKindTaskStateChanged, nil, contract.EventPayloadTaskStateChanged{
+		From:    &from,
+		To:      contract.TaskStateDone,
+		Cause:   contract.StateCauseGraphEnd,
+		Outcome: cloneOutcome(outcome),
+	})
 }
 
 // questionMaxRunes is gate.v1's question bound (gates-and-owner-controls: "A failed check").
@@ -862,6 +864,10 @@ func applyRetryLadder(
 	closeRun *CloseRun,
 ) (Output, error) {
 	cur := s.Runs[rIdx].Record
+	if env.Graph.EndsOnFailure(class) {
+		ev := endTask(&s, in, graph.FailedOutcome, nil, ids)
+		return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}, nil
+	}
 	streak := consecutiveFailures(s.Runs[:rIdx+1], s.Gates, cur.Stage)
 	gateOut := func() (Output, error) {
 		ctx := contract.Context{
