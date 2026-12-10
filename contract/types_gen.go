@@ -1320,6 +1320,19 @@ type DevLaunchMountsElem struct {
 	Target AbsPath `json:"target"`
 }
 
+// An rw-main job's rebase after an integrate conflict: where the task's change
+// goes and where it is measured from.
+type DevRebase struct {
+	// The checkout's diff base, the root of its output's chain of bases through the
+	// task's outputs: the change from it to the checkout commit is what goes onto
+	// onto.
+	From GitSHA `json:"from"`
+
+	// The main commit the integrate conflict names: the start commit's parent and the
+	// run's published base.
+	Onto GitSHA `json:"onto"`
+}
+
 // What [dev] holds. scratch_mib, timeout_s and output_bytes are a repo contract's
 // integers, so its TOML integers are taken.
 type DevSettings struct {
@@ -1383,14 +1396,16 @@ type DevSettingsIntegrate string
 const DevSettingsIntegrateMain DevSettingsIntegrate = "main"
 const DevSettingsIntegrateNone DevSettingsIntegrate = "none"
 
-// Core fills images, harvest, protected_outputs, git_read and toolchains; Prepare
-// reads the rest from the repo contract at the main branch's pin and the protected
-// outputs' diffs, adds the checkout commit as base and the launch additions, and
-// publishes it in job.json.
+// Core fills images, harvest, protected_outputs, git_read, toolchains and rebase;
+// Prepare reads the rest from the repo contract at the main branch's pin and the
+// protected outputs' diffs, adds the checkout commit (or the rebase's onto) as
+// base, the rebased start commit as start, and the launch additions, and publishes
+// it in job.json.
 type DevSpec struct {
-	// null in the start job. Published: the commit Prepare checked out, before any
-	// container starts; the harvest's base and its output's, never read from the
-	// checkout's own .git, which the agent can rewrite.
+
+	// null in the start job. Published: the commit Prepare checked out, or with a
+	// rebase its onto; the parent of the harvest's commit and its output's base,
+	// never read from the checkout's own .git, which the agent can rewrite.
 	Base *GitSHA `json:"base"`
 
 	// Empty in the start job. Published: the contract's [dev.check] argv, which the
@@ -1434,9 +1449,22 @@ type DevSpec struct {
 	// read-only path beneath it.
 	ReadOnly []RelPath `json:"read_only"`
 
+	// Filled by core on an rw-main agent job whose input is an integrate conflict,
+	// and on no other job; absent means none. Prepare puts the change from its from
+	// to the checkout commit on its onto by a three-way merge, conflicted ordinary
+	// files holding conflict markers, as one start commit whose parent is onto; a
+	// conflicted protected path ends rebase_conflict before any container.
+	Rebase *DevRebase `json:"rebase,omitzero"`
+
 	// null in the start job. Published: the contract's scratch_mib, the size of the
 	// container's /scratch tmpfs.
 	ScratchMiB *int `json:"scratch_mib"`
+
+	// Absent in the start job, and published only with a rebase: the start commit the
+	// run's workspace holds, held by refs/faro/start/<run, 32 hex> in Faro's clone.
+	// The harvest checks protected paths and gitlinks against its tree (against
+	// base's without one).
+	Start *GitSHA `json:"start,omitzero"`
 
 	// Absent in the start job. Published: the main branch contract's [dev] test_paths
 	// as written, or absent when it declares none; the harvest returns an edit of a
@@ -3003,11 +3031,12 @@ type JobReposElemCheckout struct {
 	// Commit corresponds to the JSON schema field "commit".
 	Commit GitSHA `json:"commit"`
 
-	// ro-main, a rebasing check and integrate: the base of the task's oldest recorded
-	// output, the commit the task's writable work started from; the prompt names it
-	// as the commit the checkout's change is reviewed against, a rebasing check puts
-	// the change from it to commit on top of the main branch's pin, and integrate
-	// squashes that change onto the main of the repo's declared remote.
+	// ro-main, a rebasing check and integrate: the root of the checkout output's
+	// chain of bases, following each output's base while it is another recorded
+	// output's commit of the task; the prompt names it as the commit the checkout's
+	// change is reviewed against, a rebasing check puts the change from it to commit
+	// on top of the main branch's pin, and integrate squashes that change onto the
+	// main of the repo's declared remote.
 	DiffBase *GitSHA `json:"diff_base,omitzero"`
 
 	// FromRun corresponds to the JSON schema field "from_run".

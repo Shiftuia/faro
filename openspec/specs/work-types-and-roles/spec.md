@@ -120,7 +120,7 @@ Every string an agent result holds SHALL be valid UTF-8 without NUL, C0, DEL or 
 - **THEN** each is refused at its path and the bound counts characters
 
 ### Requirement: Stage input from listed stages
-A stage's input SHALL be the stored result of the newest succeeded run of a stage its `input_from` lists, carried in its start job (an agent's typed inputs, a deliver job's source), and an `rw-main` or `ro-main` job's checkout the output commit of the newest such run that recorded one, an `ro-main` checkout also naming as `diff_base` the `base` of the task's oldest recorded output; with none, the job SHALL carry no input or checkout and the run starts from its repos' pins.
+A stage's input SHALL be the stored result of the newest succeeded run of a stage its `input_from` lists, carried in its start job (an agent's typed inputs, a deliver job's source), and an `rw-main` or `ro-main` job's checkout the output commit of the newest such run that recorded one, an `ro-main` checkout also naming as `diff_base` the root of that output's chain of bases through the task's outputs; with none, the job SHALL carry no input or checkout and the run starts from its repos' pins.
 
 #### Scenario: Newest listed result (step3: TestInputFromPicksTheNewestListedResult)
 - **WHEN** a stage lists a stage that has not succeeded; a deliver stage lists two stages that both succeeded, the second listed first
@@ -137,6 +137,10 @@ A stage's input SHALL be the stored result of the newest succeeded run of a stag
 #### Scenario: Review input (step3: TestReviewJobChecksOutTheImplementOutputWithItsDiffBase; step10: TestReviewRunReadsTheJobCheckoutReadOnly)
 - **WHEN** `dev.repo`'s `review` starts after `write_tests` recorded an output from the main pin and `implement` one on top of it; an `ro-main` job's checkout names a commit only an out ref holds
 - **THEN** the review job's workspace is `ro-main`, its checkout `implement`'s output commit and run, its `diff_base` the `write_tests` output's base; the workspace is a clone detached at that commit, mounted read-only
+
+#### Scenario: Diff base after a rebase (step3: TestDiffBaseIsTheRootOfTheNewestOutputsChain)
+- **WHEN** an output was recorded on a conflict's main, or a rebased check's output on main's pin, and later outputs build on it
+- **THEN** every later `diff_base` is that main commit, with no scan for integrate results
 
 ### Requirement: Preview work types
 A declaration SHALL be `active` (the default) naming no gap, or `preview` naming at least one. A preview SHALL pass every structural, graph and schema rule, skip the binding checks (role bridge and ceiling, capacity and image rows, Deliverer and params, routing coverage) while config knows its name and stages, be applied like any declaration and never run. An active declaration needing a capability Faro has not built SHALL stop startup naming the stage and the capability.

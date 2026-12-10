@@ -887,13 +887,22 @@ func buildExecuteJob(
 		case contract.WorkspaceKindRoMain:
 			if src := latestOutputAmong(s.Runs, stageDef.InputFrom); src != nil {
 				repos[0].Checkout = &contract.JobReposElemCheckout{
-					Commit: src.Output.Commit, FromRun: src.ID, DiffBase: oldestOutputBase(s.Runs),
+					Commit: src.Output.Commit, FromRun: src.ID, DiffBase: diffBaseOf(s.Runs, src.Output.Commit),
 				}
 			}
 		case contract.WorkspaceKindDir, contract.WorkspaceKindRoMainSet:
 			// Neither ever has exactly one repo (work-type.v2's checkRwPairing and the ro-main-set
 			// workspace rule), so this switch never reaches them; listed only to stay exhaustive.
 		}
+	}
+	inputs := withNoTests(buildAgentInputs(s, rIdx, stageDef.InputFrom, returnDispute(env.Graph, s.Gates, s.Runs, stageDef.ID)),
+		noTestsInput(env.Graph, s.Runs, stageDef.ID))
+	if dev != nil && wsKind == contract.WorkspaceKindRwMain && len(repos) == 1 {
+		var from *contract.GitSHA
+		if repos[0].Checkout != nil {
+			from = diffBaseOf(s.Runs, repos[0].Checkout.Commit)
+		}
+		dev.Rebase = rebaseOf(inputs, repos[0].Checkout, from)
 	}
 	result, ok := env.Graph.Result(stageDef.ID)
 	if !ok {
@@ -925,8 +934,7 @@ func buildExecuteJob(
 				Acceptance: append([]contract.AcceptanceItem{}, taskRec.Spec.Acceptance...),
 				Inputs:     slices.Clone(taskRec.Spec.Inputs),
 			},
-			Inputs: withNoTests(buildAgentInputs(s, rIdx, stageDef.InputFrom, returnDispute(env.Graph, s.Gates, s.Runs, stageDef.ID)),
-				noTestsInput(env.Graph, s.Runs, stageDef.ID)),
+			Inputs:   inputs,
 			Outcomes: resolveOutcomes(env.Graph, stageDef, s.Runs),
 
 			DecisionAutoDefault: ptr(env.Graph.DecisionAutoDefault()),
@@ -1003,7 +1011,7 @@ func buildCheckJob(
 			repos[0].Checkout = &contract.JobReposElemCheckout{Commit: src.Output.Commit, FromRun: src.ID}
 			if rebasingCheck(s, rIdx) {
 				repos[0].Checkout.Rebase = ptr(true)
-				repos[0].Checkout.DiffBase = oldestOutputBase(s.Runs)
+				repos[0].Checkout.DiffBase = diffBaseOf(s.Runs, src.Output.Commit)
 			}
 		}
 	}

@@ -12,7 +12,7 @@ import (
 const integrateMessageMaxRunes = 8192
 
 // buildIntegrateJob builds the repos, workspace kind, integrate spec and dev block of an integrate stage run: the
-// commit its input check passed on, diffed from the task's oldest base, and the squash message and task branch the
+// commit its input check passed on, diffed from the root of the newest output's chain of bases, and the squash message and task branch the
 // landing needs. The run holds the task's repo lease, so a repo has at most one integrate run at a time.
 func buildIntegrateJob(
 	s State, stageDef contract.WorkTypeStage, env Env,
@@ -37,7 +37,7 @@ func buildIntegrateJob(
 		return fail("input check recorded no commit")
 	}
 	repos[0].Checkout = &contract.JobReposElemCheckout{
-		Commit: contract.GitSHA(commit), FromRun: checkRun.ID, DiffBase: oldestOutputBase(s.Runs),
+		Commit: contract.GitSHA(commit), FromRun: checkRun.ID, DiffBase: diffBaseOf(s.Runs, contract.GitSHA(commit)),
 	}
 	imageRef, dev, err := buildCheckToolchain(stageDef.Integrate.Image, env)
 	if err != nil {

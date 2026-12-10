@@ -111,43 +111,53 @@ func edgeBoundQuestion(stage contract.Key, outcome contract.StageOutcome, maxTra
 	return string(stage) + " took its " + string(outcome) + " edge more than max_traversals " + strconv.Itoa(maxTraversals) + " times"
 }
 
-// oldestOutputBase is the commit the task's change is measured from, for a diff_base (work-types-and-roles: "Review
-// input"): the base of its oldest recorded output, the commit its writable work started from. An output recorded on
-// the main commit an integrate conflict named took main's changes in (the harvest records it so only then), so from
-// then on the change is measured from that commit: against the old base a resolution that differs from main's text
-// conflicts again on the same main commit.
-func oldestOutputBase(runs []Run) *contract.GitSHA {
-	var first, conflictMain, rebased *contract.GitSHA
-	for _, r := range runs {
-		rec := r.Record
-		if isIntegrateConflict(rec) {
-			// rebased stays: a later conflict only names a newer main a later output may advance it to.
-			conflictMain = nil
-			if main := stringField(*rec.Result, "main"); main != "" {
-				conflictMain = ptr(contract.GitSHA(main))
+// diffBaseOf is the commit the task's change is measured from, for a diff_base (work-types-and-roles: "Review
+// input"): the root of the chain of bases of the newest output recorded at commit, following each output's base while
+// it is another recorded output's commit of the task. An output recorded on an integrate conflict's main, or a
+// rebased check's on main's pin, therefore roots every later diff there, and no result of any stage is read. Starting
+// at the commit the job checks out, not at the newest output, keeps an older checkout (review's implement output
+// after a rebased check) measured from its own root. Nil when no output holds commit.
+func diffBaseOf(runs []Run, commit contract.GitSHA) *contract.GitSHA {
+	step := -1
+	for i := len(runs) - 1; i >= 0 && step < 0; i-- {
+		if out := runs[i].Record.Output; out != nil && out.Commit == commit {
+			step = i
+		}
+	}
+	if step < 0 {
+		return nil
+	}
+	base := runs[step].Record.Output.Base
+	// Commits are unique to their output, so every step goes to an older run and the loop ends within len(runs).
+	for step > 0 {
+		next := -1
+		for i := 0; i < step; i++ {
+			if out := runs[i].Record.Output; out != nil && out.Commit == base {
+				next = i
 			}
-			continue
 		}
-		if rec.Output == nil {
-			continue
+		if next < 0 {
+			break
 		}
-		if first == nil {
-			first = ptr(rec.Output.Base)
-		}
-		if conflictMain != nil && rec.Output.Base == *conflictMain {
-			rebased = conflictMain
-		}
+		base, step = runs[next].Record.Output.Base, next
 	}
-	if rebased != nil {
-		return rebased
-	}
-	return first
+	return &base
 }
 
-// isIntegrateConflict is a succeeded integrate run that ended conflict with its result recorded.
-func isIntegrateConflict(rec contract.StageRunRecord) bool {
-	return rec.State == contract.StageRunStateSucceeded && rec.ResultSchema != nil && rec.RoutingKey != nil && rec.Result != nil &&
-		*rec.ResultSchema == contract.OutputContractFaroResultIntegrateV2 && *rec.RoutingKey == contract.StageOutcomeConflict
+// rebaseOf is the dev.rebase of an rw-main job whose input is an integrate conflict: the change from the checkout's
+// diff base (from) to its commit goes onto the main commit the conflict names. Nil for any other input, and without a
+// checkout there is no change to move.
+func rebaseOf(inputs contract.AgentSpecInputs, checkout *contract.JobReposElemCheckout, from *contract.GitSHA) *contract.DevRebase {
+	in := inputs.StageResult
+	if in == nil || checkout == nil || from == nil ||
+		in.Schema != contract.OutputContractFaroResultIntegrateV2 || in.RoutingKey != contract.StageOutcomeConflict {
+		return nil
+	}
+	main, _ := in.Body["main"].(string)
+	if main == "" {
+		return nil
+	}
+	return &contract.DevRebase{Onto: contract.GitSHA(main), From: *from}
 }
 
 // buildProtectedOutputs is, per stage protectOutputsOf names, every recorded output of that

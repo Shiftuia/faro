@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -57,11 +56,12 @@ type Request struct {
 	Clone, Workspace, Scratch string
 	Base                      contract.GitSHA
 	Run                       contract.UUID
-	// ProtectedBase, when set, is main's commit after an integrate conflict return: a protected path main changed
-	// since the task forked, which the tree keeps as main has it (a rebase carries it), is not the agent's to be
-	// refused for, nor one the test author also changed that the tree holds as the rebase merges them. Every other path is checked against Base as usual.
-	ProtectedBase contract.GitSHA
-	Protected     []contract.RelPath
+	// Start is the commit the workspace was started at when it is not Base: Prepare's rebase of the task's change onto
+	// Base (explicit-rebase-base). Protected paths, protected outputs and gitlinks are checked over what the tree
+	// changes against its tree, and a dropped protected edit is reset to its version, so what the start already holds
+	// is never the run's edit. Empty means Base.
+	Start     contract.GitSHA
+	Protected []contract.RelPath
 	// ProtectedExact is every protected output's diff path (run-isolation: "Protected outputs
 	// match exactly"), refused on a whole-path match alone, never Protected's component rule, so a
 	// same-named path elsewhere stays ordinary work.
@@ -74,8 +74,7 @@ type Request struct {
 	TreePolicy     contract.TreePolicy
 	// DropProtected leaves each ProtectedExact path the tree changes that TestPaths names (every one when TestPaths is
 	// empty) out of the recorded tree and reports it as Output.Dropped instead of refusing it (run-isolation: "A
-	// protected test edit returns by declared rule"). It is ignored with a ProtectedBase, whose tree carries main's
-	// own changes.
+	// protected test edit returns by declared rule").
 	DropProtected bool
 	// TestPaths is the repo contract's test_paths, matched as Protected is.
 	TestPaths  []contract.RelPath
@@ -88,7 +87,7 @@ type Request struct {
 type Output struct {
 	Commit, Tree contract.GitSHA
 	Ref          string
-	// Base is the commit the output is recorded on: req.Base, or req.ProtectedBase when the tree carries main's changes.
+	// Base is the commit the output is recorded on: req.Base, whatever Start the run began at.
 	Base contract.GitSHA
 	// Dropped is what Request.DropProtected left out of the tree, else nil. An output with Dropped set is
 	// recorded even when nothing else changed: its commit is then empty.
@@ -99,7 +98,7 @@ type Output struct {
 }
 
 // Dropped is the protected edits a harvest left out of its tree: their paths in git's order and the diff of them
-// against Request.Base, as git prints it.
+// against the run's start (Request.Start, else Base), as git prints it.
 type Dropped struct {
 	Paths []string
 	Diff  string
@@ -165,9 +164,14 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if err != nil {
 		return nil, err
 	}
+	// What protection and gitlinks are measured against: the start's tree, which already holds what Prepare put there.
+	from := req.Base
+	if req.Start != "" {
+		from = req.Start
+	}
 	var dropped *Dropped
-	if req.DropProtected && (req.ProtectedBase == "" || req.ProtectedBase == req.Base) {
-		if tree, dropped, err = withoutProtectedExact(ctx, g, req, tree); err != nil {
+	if req.DropProtected {
+		if tree, dropped, err = withoutProtectedExact(ctx, g, req, from, tree); err != nil {
 			return nil, err
 		}
 	}
@@ -186,38 +190,31 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	case unchanged:
 		return nil, nil
 	}
-	diff, err := diffTree(ctx, g, req.Base, tree)
+	recorded, err := diffTree(ctx, g, req.Base, tree)
 	if err != nil {
 		return nil, err
 	}
-	if path, ok := firstGitlink(diff); ok {
-		return nil, refuseHarvest("gitlink", path)
-	}
-	protectedDiff, recorded, parent := diff, diff, req.Base
-	if req.ProtectedBase != "" && req.ProtectedBase != req.Base {
-		var carried bool
-		var vsMain []diffEntry
-		protectedDiff, vsMain, carried, err = withoutMainsOwnChanges(ctx, g, req, tree, diff)
-		if err != nil {
+	checked := recorded
+	if from != req.Base {
+		if checked, err = diffTree(ctx, g, from, tree); err != nil {
 			return nil, err
 		}
-		if carried {
-			// The commit's parent is main's, so what it changes, and the trailers say, is the tree against main.
-			parent, recorded = req.ProtectedBase, vsMain
-		}
 	}
-	if path, ok := firstMatch(protectedDiff, req.Protected); ok {
+	if path, ok := firstGitlink(checked); ok {
+		return nil, refuseHarvest("gitlink", path)
+	}
+	if path, ok := firstMatch(checked, req.Protected); ok {
 		return nil, refuse(contract.FailureClassPermissionViolation, "protected", path)
 	}
-	if path, ok := firstExactMatch(protectedDiff, req.ProtectedExact); ok {
+	if path, ok := firstExactMatch(checked, req.ProtectedExact); ok {
 		return nil, refuse(contract.FailureClassPermissionViolation, "protected", path)
 	}
 	message := req.Message + sensitiveTrailers(recorded, req.Sensitive)
-	commit, err := commitTree(ctx, g, req, parent, tree, message)
+	commit, err := commitTree(ctx, g, req, req.Base, tree, message)
 	if err != nil {
 		return nil, err
 	}
-	findings, err := req.Scanner.Scan(ctx, req.Clone, parent, commit, message)
+	findings, err := req.Scanner.Scan(ctx, req.Clone, req.Base, commit, message)
 	if err != nil {
 		return nil, &StepError{Step: "scanner", Err: err}
 	}
@@ -228,14 +225,16 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Output{Commit: commit, Tree: tree, Ref: ref, Base: parent, Dropped: dropped, Changed: changedOf(recorded)}, nil
+	return &Output{Commit: commit, Tree: tree, Ref: ref, Base: req.Base, Dropped: dropped, Changed: changedOf(recorded)}, nil
 }
 
-// withoutProtectedExact resets in the scratch index every path tree changes against req.Base that req.ProtectedExact
-// names and req.TestPaths calls a test (a contract or gate script is none and stays the refusal's), and returns the
-// tree that results with the diff it left out; tree itself when there is none.
-func withoutProtectedExact(ctx context.Context, g gitRunner, req Request, tree contract.GitSHA) (contract.GitSHA, *Dropped, error) {
-	diff, err := diffTree(ctx, g, req.Base, tree)
+// withoutProtectedExact resets in the scratch index every path tree changes against from (the run's start) that
+// req.ProtectedExact names and req.TestPaths calls a test (a contract or gate script is none and stays the refusal's),
+// and returns the tree that results with the diff it left out; tree itself when there is none.
+func withoutProtectedExact(
+	ctx context.Context, g gitRunner, req Request, from, tree contract.GitSHA,
+) (contract.GitSHA, *Dropped, error) {
+	diff, err := diffTree(ctx, g, from, tree)
 	if err != nil {
 		return "", nil, err
 	}
@@ -251,11 +250,11 @@ func withoutProtectedExact(ctx context.Context, g gitRunner, req Request, tree c
 		return tree, nil, nil
 	}
 	patch, err := g.run(ctx, append([]string{"diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color",
-		string(req.Base), string(tree), "--"}, specs...)...)
+		string(from), string(tree), "--"}, specs...)...)
 	if err != nil {
 		return "", nil, &StepError{Step: "diff", Err: err}
 	}
-	if _, err := g.run(ctx, append([]string{"reset", "-q", string(req.Base), "--"}, specs...)...); err != nil {
+	if _, err := g.run(ctx, append([]string{"reset", "-q", string(from), "--"}, specs...)...); err != nil {
 		return "", nil, &StepError{Step: "reset", Err: err}
 	}
 	raw, err := g.run(ctx, "write-tree")
@@ -415,88 +414,6 @@ func diffTree(ctx context.Context, g gitRunner, base, tree contract.GitSHA) ([]d
 		out = append(out, diffEntry{path: path, newMode: fields[1], components: strings.Split(path, "/")})
 	}
 	return out, nil
-}
-
-// withoutMainsOwnChanges drops from diff (the tree against req.Base) the paths main changed since the task forked
-// and the tree still holds as the 3-way merge of the task's base and main has them (what a rebase yields). A path the
-// tree differs from that merge at, one the merge conflicts at, or one main never touched (write_tests' tests the agent
-// deletes, a file it adds or edits), stays refusable. carried reports that the run
-// changed every path main changed, so its tree took main in (a rebase or a merge, its conflicts resolved): the output
-// is then recorded on main's commit, which the next integrate merges from; treeVsMain is what that commit changes. A
-// tree that left a path main changed as the task had it did not take main in, and stays recorded on Base so that
-// landing conflicts instead of undoing main. A path both sides changed identically needs no touch by the run.
-func withoutMainsOwnChanges(
-	ctx context.Context, g gitRunner, req Request, tree contract.GitSHA, diff []diffEntry,
-) (out, treeVsMain []diffEntry, carried bool, err error) {
-	raw, err := g.run(ctx, "merge-base", string(req.Base), string(req.ProtectedBase))
-	if err != nil {
-		return nil, nil, false, &StepError{Step: "merge-base", Err: err}
-	}
-	forkPoint := contract.GitSHA(strings.TrimSpace(string(raw)))
-	mainChanged, err := diffTree(ctx, g, forkPoint, req.ProtectedBase)
-	if err != nil {
-		return nil, nil, false, err
-	}
-	treeVsMain, err = diffTree(ctx, g, req.ProtectedBase, tree)
-	if err != nil {
-		return nil, nil, false, err
-	}
-	// What rebasing the task's own earlier commits (the test author's among them) onto main yields is what the run may
-	// hold without having edited a path. A path that rebase conflicts at has no such content, so any resolution of it
-	// is the run's own edit: taking main's side would silently drop the test author's work.
-	merged, conflicted, err := mergedWithMain(ctx, g, req, forkPoint)
-	if err != nil {
-		return nil, nil, false, err
-	}
-	vsMerged, err := diffTree(ctx, g, merged, tree)
-	if err != nil {
-		return nil, nil, false, err
-	}
-	exempt := make(map[string]bool, len(mainChanged))
-	for _, e := range mainChanged {
-		exempt[e.path] = true
-	}
-	for _, e := range vsMerged {
-		delete(exempt, e.path)
-	}
-	for path := range conflicted {
-		delete(exempt, path)
-	}
-	touched := make(map[string]bool, len(diff))
-	for _, e := range diff {
-		touched[e.path] = true
-		if !exempt[e.path] {
-			out = append(out, e)
-		}
-	}
-	carried = len(mainChanged) > 0
-	for _, e := range mainChanged {
-		carried = carried && (exempt[e.path] || touched[e.path])
-	}
-	return out, treeVsMain, carried, nil
-}
-
-// mergedWithMain is the tree of the 3-way merge of req.Base and req.ProtectedBase over forkPoint, which a rebase of the
-// task's earlier commits onto main would produce, and the paths it conflicts at (git exit 1; those hold markers in it).
-func mergedWithMain(
-	ctx context.Context, g gitRunner, req Request, forkPoint contract.GitSHA,
-) (contract.GitSHA, map[string]bool, error) {
-	raw, err := g.run(ctx, "merge-tree", "--write-tree", "--name-only", "-z", "--no-messages",
-		"--merge-base="+string(forkPoint), string(req.ProtectedBase), string(req.Base))
-	if err != nil {
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-			return "", nil, &StepError{Step: "merge-tree", Err: err}
-		}
-	}
-	fields := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
-	conflicted := map[string]bool{}
-	for _, p := range fields[1:] {
-		if p != "" {
-			conflicted[p] = true
-		}
-	}
-	return contract.GitSHA(fields[0]), conflicted, nil
 }
 
 // changedOf is the paths of diff.

@@ -13,6 +13,13 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
+// noLeak is a scanner that finds nothing.
+type noLeak struct{}
+
+func (noLeak) Scan(context.Context, string, contract.GitSHA, contract.GitSHA, string) ([]contract.SecretFinding, error) {
+	return nil, nil
+}
+
 // A ProtectedExact path under a Protected entry (a test the test author wrote into acceptance/) is dropped from the
 // tree and reported; a Protected path that is no ProtectedExact path keeps its refusal.
 func TestDropProtectedDropsATestUnderAProtectedEntryAndStillRefusesAContract(t *testing.T) {

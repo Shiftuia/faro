@@ -106,7 +106,7 @@ func (m *Maintenance) gc(ctx context.Context) (*contract.MaintenanceResultGC, er
 	}
 	result.BytesFreed += inputsFreed
 	failed += inputsFailed
-	outRefsFailed, err := m.gcOutRefs(ctx, wsCutoff)
+	outRefsFailed, err := m.gcRunRefs(ctx, wsCutoff)
 	if err != nil {
 		result.RemovalsFailed = &failed
 		return &result, err
@@ -198,14 +198,14 @@ func treeBytes(dir string) int {
 	return total
 }
 
-// gcOutRefs deletes refs/faro/out/<hex> of every run whose task closed before cutoff, in each
+// gcRunRefs deletes refs/faro/out/<hex> and refs/faro/start/<hex> of every run whose task closed before cutoff, in each
 // configured clone already present, then runs git gc --prune=<m.pruneGuard ago> there: a clone not
 // yet made (no .git) is skipped, as it can hold no out ref to delete or object to prune; any other
 // Stat failure (not ENOENT) counts one failed removal instead, since it confirms nothing about
 // the clone. Every failure is logged and counted; nothing here stops the sweep of
 // the rest. Each clone's own turn, shared with the worker's fetches, checkouts and pin removals,
 // is held for both the deletions and the prune, and every git call bounded by m.gitTimeout.
-func (m *Maintenance) gcOutRefs(ctx context.Context, cutoff time.Time) (int, error) {
+func (m *Maintenance) gcRunRefs(ctx context.Context, cutoff time.Time) (int, error) {
 	rows, err := store.New(m.db).RunsOfTasksClosedBefore(ctx, cutoff.Format(canonicalUTCLayout))
 	if err != nil {
 		return 0, unavailable("closed_task_runs")
@@ -228,10 +228,11 @@ func (m *Maintenance) gcOutRefs(ctx context.Context, cutoff time.Time) (int, err
 			continue
 		}
 		for _, run := range rows {
-			ref := "refs/faro/out/" + strings.ReplaceAll(run, "-", "")
-			if _, err := gitx.Run(ctx, opts, clone, "update-ref", "-d", ref); err != nil {
-				failed++
-				slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", clone, "error", err.Error())
+			for _, prefix := range []string{"refs/faro/out/", "refs/faro/start/"} {
+				if _, err := gitx.Run(ctx, opts, clone, "update-ref", "-d", prefix+strings.ReplaceAll(run, "-", "")); err != nil {
+					failed++
+					slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", clone, "error", err.Error())
+				}
 			}
 		}
 		if _, err := gitx.Run(ctx, opts, clone, "gc", "--prune="+pruneBefore); err != nil {

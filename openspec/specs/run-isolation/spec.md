@@ -153,7 +153,7 @@ An `rw` run's protected paths SHALL be its main branch contract's `[dev] protect
 - **THEN** the published job lists no protected path and the run succeeds recording both files; the other fails `permission_violation`
 
 ### Requirement: The harvest refuses before it records
-Before writing any object the harvest SHALL refuse a tree changing more paths or bytes than its limits allow (`harvest_refused`, `limit`); then, over the paths the staged tree changes, a gitlink it records (`harvest_refused`, `gitlink`) or a protected path (`permission_violation`, `protected`), naming the path. After an integrate `conflict` return, a protected path counts only if the tree differs from its merge with main. A refused harvest creates no out ref; GC prunes what it wrote.
+Before writing any object the harvest SHALL refuse a tree changing more paths or bytes than its limits allow (`harvest_refused`, `limit`); then, over the paths the staged tree changes against the run's start (`dev.start`, else its base), a gitlink it records (`harvest_refused`, `gitlink`) or a protected path (`permission_violation`, `protected`), naming the path. Its commit's parent SHALL be `dev.base`. A refused harvest creates no out ref; GC prunes what it wrote.
 
 #### Scenario: Limits (harvest: TestHarvestLimitsStopBeforeAnyObjectIsWritten)
 - **WHEN** a tree changes more paths than `max_changed_files`, holds one file over `max_file_bytes`, or changes more than `max_changed_bytes` together
@@ -168,12 +168,16 @@ Before writing any object the harvest SHALL refuse a tree changing more paths or
 - **THEN** `permission_violation` with reason `protected` naming the protected path, no out ref and no output; the namesake's edit is recorded
 
 #### Scenario: Protected paths after a conflict return (step10: TestAReturnedRebaseOverMainsProtectedEditLands, TestAReturnedImplementsOwnProtectedChangeIsStillRefused, TestAReturnedRebaseOverMainsAndTheTestAuthorsProtectedEditsLands, TestAReturnedImplementsOwnHunkInAFileMainAndTheTestAuthorChangedIsRefused)
-- **WHEN** an integrate conflict returns to implement, main's commit changed a protected path (the test author may have changed it too) and the run's tree is the task's earlier commits rebased onto it; or the run also changes a protected path itself, a hunk the rebase does not yield included
-- **THEN** the first run succeeds and its change lands; the second fails `permission_violation` with reason `protected`; earlier protected task work kept in the tree (write_tests' tests) is not refused
+- **WHEN** an integrate conflict returns to implement, main's commit changed a protected path (the test author may have changed it too, on other lines) and the run leaves the start commit's protected files alone; or the run also changes a protected path itself
+- **THEN** the first run succeeds and its change lands; the second fails `permission_violation` with reason `protected`, or ends the declared test return for a protected test; earlier protected task work kept in the tree (write_tests' tests) is not refused
 
 #### Scenario: A resolved conflict return lands (step10: TestAConflictReturnThatResolvesADocsLineLandsOnTheNextIntegrate, TestAResolvedConflictReturnLandsOnANewerMainThatLeavesItsLinesAlone, TestAResolvedConflictReturnConflictsOnlyWithANewerMainThatEditsItsLines, TestASecondConflictOpensAFailureGate)
-- **WHEN** an integrate conflict returns to implement and the run's tree changes every path main changed since the task's base, resolving the conflicted lines its own way
-- **THEN** its output is recorded on main's commit the conflict named and the next integrate merges from that commit: it lands on that commit or a newer main that leaves the lines alone, and conflicts only on a newer main that edits them; a tree that left such a path as the task had it stays recorded on its checkout commit and conflicts again
+- **WHEN** an integrate conflict returns to implement and the run resolves the marked lines its own way
+- **THEN** its output is recorded on main's commit the conflict named and the next integrate merges from that commit: it lands on that commit or a newer main that leaves the lines alone, and conflicts only on a newer main that edits them
+
+#### Scenario: A protected test edit after a conflict return (step10: TestAProtectedTestEditAfterAConflictReturnIsTheTestReturn)
+- **WHEN** the run after a conflict return resolves its markers and also corrects a protected test
+- **THEN** it ends `test_wrong` with the diff as evidence and its resolution as its output on main's commit, not `permission_violation`
 
 ### Requirement: Sensitive paths named at merge
 A harvest commit SHALL end with one `Faro-Sensitive: <path>` trailer per path it changes that matches a sensitive entry, matched as a protected entry is: Faro's `.github/`, `.gitattributes`, `.gitmodules`, `.envrc`, `.vscode/`, `.devcontainer/`, then its CLI's own (Claude: `.claude/`, `.mcp.json`). A sensitive change never refuses the harvest.
@@ -435,3 +439,18 @@ GC SHALL remove a task's input dir under `<run_root>/inputs/` once the task clos
 #### Scenario: Input GC (daemon: TestGCRemovesAClosedTasksInputFiles)
 - **WHEN** gc runs over input dirs of a task closed 10 days ago, one closed a day ago and an open task, with a 3-day retention
 - **THEN** only the first is gone
+
+### Requirement: A conflict return starts rebased
+An `rw-main` job whose input is an integrate `conflict` SHALL carry `dev.rebase` `{onto, from}`. Prepare SHALL put the change from `from` to its checkout commit on `onto` by a three-way merge, ordinary conflicted files holding conflict markers, as one start commit on `refs/faro/start/<run hex>`, publishing `dev.base` as `onto` and `dev.start`; a conflicted protected path SHALL end `rebase_conflict` before any container, opening a failure gate at once.
+
+#### Scenario: Started on main (step10: TestAConflictReturnStartsOnMainWithTheChangeApplied, TestAConflictReturnMarksOnlyTheConflictedLines)
+- **WHEN** an integrate conflict returns to implement on a change that edits one line main also edits and another main leaves alone
+- **THEN** the run's workspace is at the start commit, whose parent is the conflict's main, holding the untouched edit as the change made it and conflict markers on the shared line; the published job names that main as `dev.base` and the start commit as `dev.start`
+
+#### Scenario: A protected conflict (step10: TestAConflictInAProtectedPathFailsBeforeAnyContainer)
+- **WHEN** main and the task's test author edited the same lines of a protected test
+- **THEN** `failed(rebase_conflict)` with no container, output or ref, and a failure gate at once; main and the task's outputs unchanged
+
+#### Scenario: Start refs go with their run (step10: TestStartRefsGoWithTheirRun)
+- **WHEN** a rebased run ends, succeeded or failed, and its task closes
+- **THEN** GC removes its start ref as it does its out ref

@@ -14,6 +14,7 @@ package step10_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -181,6 +182,10 @@ type landingOutcome struct {
 	alongside map[contract.UUID][]contract.UUID
 	// parallel is true once an implement run's unit started while another task's implement run was admitted.
 	parallel bool
+	// writer, db and cfg are the flow's own, for what a test does after it (an owner's cancel, a GC sweep).
+	writer *engine.Engine
+	db     *sql.DB
+	cfg    contract.Config
 }
 
 // activeRun is a run the writer admitted that has not ended.
@@ -230,7 +235,8 @@ func runLandingFlow(t *testing.T, f runFixture, flow landingFlow) landingOutcome
 		return d
 	}
 
-	out := landingOutcome{jobs: map[contract.UUID]contract.Job{}, alongside: map[contract.UUID][]contract.UUID{}}
+	out := landingOutcome{jobs: map[contract.UUID]contract.Job{}, alongside: map[contract.UUID][]contract.UUID{},
+		writer: writer, db: db, cfg: cfg}
 	units := &quietUnit{}
 	deps := worker.Dependencies{
 		State: writer, Systemd: units, Launcher: local.(broker.Launcher), Process: forbiddenHostProcess{},
@@ -809,27 +815,33 @@ func TestAConflictReturnsToImplementAndTheRebasedChangeLands(t *testing.T) {
 	})
 }
 
-// A change that still conflicts after its return conflicts again, and that second conflict opens a failure gate on the
-// second integrate run; the remote's main and the live_path's stay where they were.
+// A change that conflicts again after its return (the returned run keeps its own line on the start Prepare rebased onto
+// main, and main edits that line once more) conflicts a second time, naming the newer main, and that second conflict
+// opens a failure gate on the second integrate run; the remote's main and the live_path's stay where they were.
 func TestASecondConflictOpensAFailureGate(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0 := liveMain(t, repo)
-		var m1 string
+		var m1, m2 string
 		out := runLandingFlow(t, f, landingFlow{repo: repo, tasks: []landingTask{{title: "Edit the program", steps: []agentStep{
 			{stage: "implement", edit: editFiles(map[string]string{"src/main.go": tasksLine})},
-			{stage: "implement", edit: editFiles(map[string]string{"notes/change.txt": "not a rebase\n"})},
+			{stage: "implement", edit: editFiles(map[string]string{"src/main.go": tasksLine, "notes/change.txt": "its own line kept\n"})},
 		}}},
-			beforeIntegrate: mainMovesBeforeTheFirstIntegrate(t, repo, &m1)})
+			beforeIntegrate: func(t *testing.T, fake fakePodman, n int, job contract.Job) {
+				mainMovesBeforeTheFirstIntegrate(t, repo, &m1)(t, fake, n, job)
+				if n == 1 {
+					m2 = laptopPush(t, repo, map[string]string{"src/main.go": "package main\n\n// main's line, again\n"}, "main edits it again")
+				}
+			}})
 		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "implement", "check", "deliver", "integrate")
-		integrateOutcome(t, runs[3], contract.IntegrateStatusConflict)
-		integrateOutcome(t, runs[7], contract.IntegrateStatusConflict)
+		equal(t, "the first conflict's main", string(integrateOutcome(t, runs[3], contract.IntegrateStatusConflict).Main), m1)
+		equal(t, "the second conflict's main", string(integrateOutcome(t, runs[7], contract.IntegrateStatusConflict).Main), m2)
 		g := openFailureGate(out.details[0])
 		if g == nil || g.StageRunID == nil || *g.StageRunID != runs[7].ID || g.Context.Source != contract.ContextSourceEdgeBound {
 			t.Fatalf("open gate %+v, want a failure gate on the second integrate run from its edge's bound", g)
 		}
 		equal(t, "task state", out.details[0].Task.State, contract.TaskStateBlocked)
-		equal(t, "the remote's main", mainHead(t, repo), m1)
+		equal(t, "the remote's main", mainHead(t, repo), m2)
 		equal(t, "live main", liveMain(t, repo), m0)
 		wantOnlyFastForwards(t, repo)
 	})

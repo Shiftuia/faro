@@ -1,0 +1,132 @@
+package harvest_test
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Shiftuia/faro/acceptance/internal/livewait"
+	"github.com/Shiftuia/faro/adapters/gitleaks"
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/harvest"
+)
+
+// explicit-rebase-base: a rebased run's workspace starts at Prepare's start commit, the task's change put on main's
+// commit (the fixture's base) with conflict markers where the two edited the same lines. The harvest checks protected
+// paths, protected outputs and gitlinks against the start's tree (Request.Start) and records its commit on Base: what
+// the start already holds, a protected guide the test author and main both changed among it, is never the run's edit.
+
+// The start commit's own content over the fixture's base: the guide merged from main's and the test author's edits
+// (under a protected prefix), the test author's test, the task's note and the program with conflict markers.
+const (
+	startsGuide   = "guide, as main and the test author left it\n"
+	startsTest    = "package tests // as the test author wrote it\n"
+	startsProgram = "package main\n<<<<<<< main\n// main's line\n=======\n// the task's line\n>>>>>>> task\n"
+	resolved      = "package main\n// main's line\n// the task's line\n"
+	authoredTest  = "tests/a_test.go"
+)
+
+// startedFixture is newFixture whose clone holds a start commit on its base and whose workspace is detached at it.
+func startedFixture(t *testing.T) (fixture, contract.GitSHA) {
+	t.Helper()
+	f := newFixture(t, nil)
+	writeFiles(t, f.clone, map[string]string{
+		"docs/guide.md": startsGuide, authoredTest: startsTest, "notes/change.txt": "the task's note\n", "src/main.go": startsProgram,
+	})
+	git(t, f.clone, "add", "-A")
+	git(t, f.clone, "commit", "-qm", "start")
+	start := contract.GitSHA(git(t, f.clone, "rev-parse", "HEAD"))
+	git(t, f.ws, "fetch", "-q", "origin", string(start))
+	git(t, f.ws, "checkout", "-q", "--detach", string(start))
+	return f, start
+}
+
+// startedRequest is f's request from start, the test author's test a protected output a rule returns.
+func startedRequest(t *testing.T, f fixture, start contract.GitSHA, policy contract.TreePolicy) harvest.Request {
+	t.Helper()
+	req := f.request(t)
+	req.Start, req.TreePolicy = start, policy
+	req.ProtectedExact, req.DropProtected = []contract.RelPath{authoredTest}, true
+	return req
+}
+
+// recordedOnTheBase requires out to be one commit whose only parent is f's base under the run's out ref.
+func recordedOnTheBase(t *testing.T, f fixture, out *harvest.Output, err error) map[string]treeEntry {
+	t.Helper()
+	if err != nil || out == nil {
+		t.Fatalf("harvest = %+v, %v; want the tree recorded", out, err)
+	}
+	equal(t, "the output's base", out.Base, f.base)
+	equal(t, "the commit's parents", strings.TrimSpace(strings.TrimPrefix(
+		git(t, f.clone, "rev-list", "--parents", "-n", "1", string(out.Commit)), string(out.Commit))), string(f.base))
+	equal(t, "out ref", ref(t, f.clone, outRef), string(out.Commit))
+	return treeOf(t, f.clone, string(out.Commit))
+}
+
+// A run that resolves the markers and leaves the start's protected files alone is recorded on the base, the guide and
+// the test as the start holds them, though both differ from the base; the scan reads the range from the base.
+func TestHarvestChecksProtectedPathsAgainstTheStart(t *testing.T) {
+	f, start := startedFixture(t)
+	writeFiles(t, f.ws, map[string]string{"src/main.go": resolved})
+	req := startedRequest(t, f, start, contract.TreePolicyChanged)
+	rec := &recorder{inner: gitleaks.New(gitleaksPath(t)), clone: f.clone, t: t}
+	req.Scanner = rec
+	out, err := harvest.Harvest(livewait.Context(t), req)
+	tree := recordedOnTheBase(t, f, out, err)
+	if out.Dropped != nil {
+		t.Errorf("dropped %+v, want nothing: the run left the protected test as the start holds it", *out.Dropped)
+	}
+	equal(t, "the resolved program", tree["src/main.go"].data+"\n", resolved)
+	equal(t, "the guide", tree["docs/guide.md"].data+"\n", startsGuide)
+	equal(t, "the test", tree[authoredTest].data+"\n", startsTest)
+	if len(rec.calls) != 1 || rec.calls[0].base != f.base || rec.calls[0].commit != out.Commit {
+		t.Errorf("scans %+v, want one of the range %s..%s", rec.calls, f.base, out.Commit)
+	}
+}
+
+// A run that changes nothing past its start still holds the rebased change: under any its tree is recorded on the
+// base, so a question asked with the markers untouched keeps the conflict's main for the run that resumes it.
+func TestHarvestRecordsAnUntouchedStartOnTheBase(t *testing.T) {
+	f, start := startedFixture(t)
+	out, err := harvest.Harvest(livewait.Context(t), startedRequest(t, f, start, contract.TreePolicyAny))
+	tree := recordedOnTheBase(t, f, out, err)
+	equal(t, "the recorded tree", git(t, f.clone, "rev-parse", string(out.Commit)+"^{tree}"),
+		git(t, f.clone, "rev-parse", string(start)+"^{tree}"))
+	equal(t, "the program", tree["src/main.go"].data+"\n", startsProgram)
+}
+
+// Against the start, a run's own edit of a protected path is still refused, the guide main and the test author left
+// as well as a new file under the same prefix, and its edit of the protected test is left out and returned, its diff against
+// the start's test, with the resolution kept on the base.
+func TestHarvestRefusesOrReturnsEditsPastTheStart(t *testing.T) {
+	for _, tc := range []struct{ name, path, content string }{
+		{"the guide the start holds", "docs/guide.md", "guide, rewritten by the run\n"},
+		{"a new protected file", "docs/agent.md", "the run's own doc\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, start := startedFixture(t)
+			writeFiles(t, f.ws, map[string]string{"src/main.go": resolved, tc.path: tc.content})
+			out, err := harvest.Harvest(livewait.Context(t), startedRequest(t, f, start, contract.TreePolicyChanged))
+			r := refused(t, f, out, err, contract.FailureClassPermissionViolation, "protected")
+			equal(t, "refused path", r.Path, tc.path)
+		})
+	}
+	t.Run("the protected test", func(t *testing.T) {
+		f, start := startedFixture(t)
+		corrected := "package tests // corrected by the run\n"
+		writeFiles(t, f.ws, map[string]string{"src/main.go": resolved, authoredTest: corrected})
+		out, err := harvest.Harvest(livewait.Context(t), startedRequest(t, f, start, contract.TreePolicyChanged))
+		tree := recordedOnTheBase(t, f, out, err)
+		if out.Dropped == nil || len(out.Dropped.Paths) != 1 || out.Dropped.Paths[0] != authoredTest {
+			t.Fatalf("dropped %+v, want the protected test alone", out.Dropped)
+		}
+		for _, line := range []string{"-" + strings.TrimSuffix(startsTest, "\n"), "+" + strings.TrimSuffix(corrected, "\n")} {
+			if !strings.Contains(out.Dropped.Diff, line) {
+				t.Errorf("dropped diff %q lacks %q: it must run from the start's test", out.Dropped.Diff, line)
+			}
+		}
+		equal(t, "the recorded test", tree[authoredTest].data+"\n", startsTest)
+		equal(t, "the recorded program", tree["src/main.go"].data+"\n", resolved)
+		equal(t, "the workspace's test", string(read(t, filepath.Join(f.ws, authoredTest))), corrected)
+	})
+}

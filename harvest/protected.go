@@ -33,3 +33,9 @@ func MatchesAnyProtected(protected []contract.RelPath, components []string) bool
 	}
 	return false
 }
+
+// Protects reports whether path, a checkout path, is one the harvest would refuse an edit of: under an entry of
+// protected at any depth by the component rule, or equal to a protected output's path in exact.
+func Protects(protected, exact []contract.RelPath, path string) bool {
+	return matchesAny(protected, strings.Split(path, "/")) || slices.Contains(exact, contract.RelPath(path))
+}

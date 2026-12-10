@@ -143,7 +143,7 @@ func (w *Worker) harvestRequest(
 	return harvest.Request{
 		Clone: string(repo.ClonePath), Workspace: string(job.Paths.Workspace),
 		Scratch: filepath.Join(string(job.Paths.RunDir), "harvest"),
-		Base:    *job.Dev.Base, Run: job.StageRunID, ProtectedBase: conflictMain(job),
+		Base:    *job.Dev.Base, Run: job.StageRunID, Start: startOf(job),
 		Protected: job.Dev.Protected, ProtectedExact: job.Dev.ProtectedExact, Sensitive: w.deps.SensitivePaths,
 		Limits: harvest.Limits{MaxChangedFiles: h.MaxChangedFiles, MaxChangedBytes: h.MaxChangedBytes, MaxFileBytes: h.MaxFileBytes},
 		Author: h.Author, When: w.deps.Now(), Message: message,
@@ -170,13 +170,10 @@ func harvestMessage(job contract.Job, result *contract.EventPayloadStageRunEnded
 		title, summary, job.TaskID, job.StageRunID, route.CLI, route.Model), nil
 }
 
-// conflictMain is the main commit an integrate conflict names when it is the run's input, else empty: the run
-// rebased onto it, so its protected-path check compares against it and leaves main's own changes out.
-func conflictMain(job contract.Job) contract.GitSHA {
-	in := job.Spec.Agent.Inputs.StageResult
-	if in == nil || in.Schema != contract.OutputContractFaroResultIntegrateV2 || in.RoutingKey != contract.StageOutcomeConflict {
+// startOf is the start commit Prepare published for a rebased run, else empty: the harvest checks against its tree.
+func startOf(job contract.Job) contract.GitSHA {
+	if job.Dev.Start == nil {
 		return ""
 	}
-	main, _ := in.Body["main"].(string)
-	return contract.GitSHA(main)
+	return *job.Dev.Start
 }

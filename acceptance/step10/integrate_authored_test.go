@@ -90,7 +90,19 @@ func authoredDeclaration(t *testing.T) []byte {
 // holds the multi-section guide under the contract's protected path.
 func authoredFixture(t *testing.T) (runFixture, contract.ConfigReposElem) {
 	t.Helper()
-	f, repo := landingFixture(t, integrating())
+	return authoredFixtureOf(t, integrating())
+}
+
+// testsUnderTests is the fixture [dev] table that also declares test_paths ["tests"]: the guide the test author
+// changes is then no test, so an implementer's edit of it is refused rather than returned.
+func testsUnderTests() string {
+	return strings.Replace(integrating(), "\nscratch_mib", "\ntest_paths = [\"tests\"]\nscratch_mib", 1)
+}
+
+// authoredFixtureOf is authoredFixture over the [dev] table dev.
+func authoredFixtureOf(t *testing.T, dev string) (runFixture, contract.ConfigReposElem) {
+	t.Helper()
+	f, repo := landingFixture(t, dev)
 	laptopPush(t, repo, map[string]string{"docs/guide.md": guideWith(nil)}, "the guide in sections")
 	git(t, string(*repo.LivePath), "pull", "-q", "--ff-only", "origin", "main")
 	return f, repo
@@ -182,11 +194,12 @@ func TestAReturnedRebaseOverMainsAndTheTestAuthorsProtectedEditsLands(t *testing
 }
 
 // The same return, but the rebased guide also carries a hunk of the implementer's own, in a section neither main nor
-// the test author changed: the harvest refuses the run as permission_violation with no output or out ref, nothing is
-// delivered or landed again, and the remote's and the live_path's main stay where they were.
+// the test author changed: the repo contract's test_paths name tests/ alone, so the guide is no test to return and the
+// harvest refuses the run as permission_violation with no output or out ref, nothing is delivered or landed again,
+// and the remote's and the live_path's main stay where they were.
 func TestAReturnedImplementsOwnHunkInAFileMainAndTheTestAuthorChangedIsRefused(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
-		f, repo := authoredFixture(t)
+		f, repo := authoredFixtureOf(t, testsUnderTests())
 		m0 := liveMain(t, repo)
 		var m1 string
 		own := map[string]string{"docs/guide.md": guideWith(map[int]string{

@@ -9,6 +9,7 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/gitx"
+	"github.com/Shiftuia/faro/harvest"
 )
 
 // errRebaseConflict marks a rebasing check whose change does not apply on the main branch's pin: the run
@@ -25,6 +26,28 @@ func outRefOf(run contract.UUID) string {
 	return "refs/faro/out/" + strings.ReplaceAll(string(run), "-", "")
 }
 
+// mergeChange is the tree of the three-way merge that puts the change from from to commit on onto, written into the
+// clone's object store with no index or ref touched, and the paths it conflicts at: those hold conflict markers in
+// the tree (git exit 1). Only a failure of git itself is an error.
+func (w *Worker) mergeChange(ctx context.Context, clone string, onto, from, commit contract.GitSHA) (string, []string, error) {
+	raw, err := gitx.Run(ctx, gitx.Options{Timeout: w.deps.GitTimeout}, clone,
+		"merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", "--merge-base="+string(from), string(onto), string(commit))
+	if err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			return "", nil, err
+		}
+	}
+	fields := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
+	var conflicted []string
+	for _, p := range fields[1:] {
+		if p != "" {
+			conflicted = append(conflicted, p)
+		}
+	}
+	return fields[0], conflicted, nil
+}
+
 // rebaseOntoMain puts the change from the checkout's diff_base to its commit on mainPin as one commit whose
 // parent is mainPin, held by the run's out ref, and returns it. The input commit, its run's output and out ref
 // stay as they are. A change that does not apply is errRebaseConflict and leaves no ref.
@@ -35,25 +58,51 @@ func (w *Worker) rebaseOntoMain(
 	if co.DiffBase == nil {
 		return "", fmt.Errorf("worker: rebasing check of repo %s names no diff base: %w", repo.RepoID, errRebaseNoBase)
 	}
-	clone := string(repo.ClonePath)
-	// --write-tree puts the merged tree in the clone's object store without touching any index or ref; exit 1 is a conflict.
-	raw, err := gitx.Run(ctx, gitx.Options{Timeout: w.deps.GitTimeout}, clone,
-		"merge-tree", "--write-tree", "--no-messages", "--merge-base="+string(*co.DiffBase), string(mainPin), string(co.Commit))
+	tree, conflicted, err := w.mergeChange(ctx, string(repo.ClonePath), mainPin, *co.DiffBase, co.Commit)
 	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() == 1 {
-			return "", errRebaseConflict
+		return "", err
+	}
+	if len(conflicted) > 0 {
+		return "", errRebaseConflict
+	}
+	return w.holdRebase(ctx, job, repo, tree, mainPin, outRefOf(job.StageRunID))
+}
+
+// startRefOf is the run's start ref, which holds a rebased run's start commit (run-isolation: "A conflict return
+// starts rebased").
+func startRefOf(run contract.UUID) string {
+	return "refs/faro/start/" + strings.ReplaceAll(string(run), "-", "")
+}
+
+// rebaseStart puts the change from rb.From to the checkout's commit on rb.Onto as one start commit whose parent is
+// rb.Onto, held by the run's start ref, and returns it. Conflicted ordinary files hold their markers in it for the run
+// to resolve; a conflicted path the run may not edit (dev.protected, dev.protected_exact) is errRebaseConflict and
+// leaves no ref, since the run could neither resolve it nor have the owner's edit of it recorded.
+func (w *Worker) rebaseStart(ctx context.Context, job contract.Job, repo contract.JobReposElem) (contract.GitSHA, error) {
+	rb := job.Dev.Rebase
+	tree, conflicted, err := w.mergeChange(ctx, string(repo.ClonePath), rb.Onto, rb.From, repo.Checkout.Commit)
+	if err != nil {
+		return "", err
+	}
+	for _, path := range conflicted {
+		if harvest.Protects(job.Dev.Protected, job.Dev.ProtectedExact, path) {
+			return "", fmt.Errorf("worker: protected path %s conflicts on %s: %w", path, rb.Onto, errRebaseConflict)
 		}
-		return "", err
 	}
-	tree, _, _ := strings.Cut(strings.TrimSpace(string(raw)), "\n")
-	message := fmt.Sprintf("Rebase %s onto %s\n\nFaro-Task: %s\nFaro-Run: %s\n", co.Commit, mainPin, job.TaskID, job.StageRunID)
-	commit, err := w.commitTree(ctx, clone, job.Dev.Harvest.Author, tree, mainPin, message)
+	return w.holdRebase(ctx, job, repo, tree, rb.Onto, startRefOf(job.StageRunID))
+}
+
+// holdRebase commits tree on parent as the run's rebase of its checkout and points ref at it. No old value: a Prepare
+// that ran before and did not finish leaves its own ref, which this one replaces.
+func (w *Worker) holdRebase(
+	ctx context.Context, job contract.Job, repo contract.JobReposElem, tree string, parent contract.GitSHA, ref string,
+) (contract.GitSHA, error) {
+	message := fmt.Sprintf("Rebase %s onto %s\n\nFaro-Task: %s\nFaro-Run: %s\n", repo.Checkout.Commit, parent, job.TaskID, job.StageRunID)
+	commit, err := w.commitTree(ctx, string(repo.ClonePath), job.Dev.Harvest.Author, tree, parent, message)
 	if err != nil {
 		return "", err
 	}
-	// No old value: a Prepare that ran before and did not finish leaves its own ref, which this one replaces.
-	if _, err := runGit(ctx, w.deps.GitTimeout, clone, "update-ref", outRefOf(job.StageRunID), string(commit)); err != nil {
+	if _, err := runGit(ctx, w.deps.GitTimeout, string(repo.ClonePath), "update-ref", ref, string(commit)); err != nil {
 		return "", err
 	}
 	return commit, nil

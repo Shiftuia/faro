@@ -143,7 +143,7 @@
                   },
                   "diff_base": {
                     "$ref": "common.v1.json#/$defs/git_sha",
-                    "description": "ro-main, a rebasing check and integrate: the base of the task's oldest recorded output, the commit the task's writable work started from; the prompt names it as the commit the checkout's change is reviewed against, a rebasing check puts the change from it to commit on top of the main branch's pin, and integrate squashes that change onto the main of the repo's declared remote."
+                    "description": "ro-main, a rebasing check and integrate: the root of the checkout output's chain of bases, following each output's base while it is another recorded output's commit of the task; the prompt names it as the commit the checkout's change is reviewed against, a rebasing check puts the change from it to commit on top of the main branch's pin, and integrate squashes that change onto the main of the repo's declared remote."
                   },
                   "rebase": {
                     "type": "boolean",
@@ -396,7 +396,15 @@
               "type": "null"
             }
           ],
-          "description": "null in the start job. Published: the commit Prepare checked out, before any container starts; the harvest's base and its output's, never read from the checkout's own .git, which the agent can rewrite."
+          "description": "null in the start job. Published: the commit Prepare checked out, or with a rebase its onto; the parent of the harvest's commit and its output's base, never read from the checkout's own .git, which the agent can rewrite."
+        },
+        "rebase": {
+          "$ref": "#/$defs/dev_rebase",
+          "description": "Filled by core on an rw-main agent job whose input is an integrate conflict, and on no other job; absent means none. Prepare puts the change from its from to the checkout commit on its onto by a three-way merge, conflicted ordinary files holding conflict markers, as one start commit whose parent is onto; a conflicted protected path ends rebase_conflict before any container."
+        },
+        "start": {
+          "$ref": "common.v1.json#/$defs/git_sha",
+          "description": "Absent in the start job, and published only with a rebase: the start commit the run's workspace holds, held by refs/faro/start/<run, 32 hex> in Faro's clone. The harvest checks protected paths and gitlinks against its tree (against base's without one)."
         },
         "protected_outputs": {
           "type": "array",
@@ -453,7 +461,26 @@
           "description": "Absent in the start job. Published by Prepare from git_read, the job's capacity and the resolved toolchain's facts: what the container runtime adds to the agent's or the check's container, and nothing else; mounts empty when neither a credential nor a cache is configured, env always holding the lease's thread budget."
         }
       },
-      "description": "Core fills images, harvest, protected_outputs, git_read and toolchains; Prepare reads the rest from the repo contract at the main branch's pin and the protected outputs' diffs, adds the checkout commit as base and the launch additions, and publishes it in job.json."
+      "description": "Core fills images, harvest, protected_outputs, git_read, toolchains and rebase; Prepare reads the rest from the repo contract at the main branch's pin and the protected outputs' diffs, adds the checkout commit (or the rebase's onto) as base, the rebased start commit as start, and the launch additions, and publishes it in job.json."
+    },
+    "dev_rebase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "onto",
+        "from"
+      ],
+      "properties": {
+        "onto": {
+          "$ref": "common.v1.json#/$defs/git_sha",
+          "description": "The main commit the integrate conflict names: the start commit's parent and the run's published base."
+        },
+        "from": {
+          "$ref": "common.v1.json#/$defs/git_sha",
+          "description": "The checkout's diff base, the root of its output's chain of bases through the task's outputs: the change from it to the checkout commit is what goes onto onto."
+        }
+      },
+      "description": "An rw-main job's rebase after an integrate conflict: where the task's change goes and where it is measured from."
     },
     "no_tests": {
       "type": "object",

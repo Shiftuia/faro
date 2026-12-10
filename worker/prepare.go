@@ -193,7 +193,6 @@ func (h *handling) prepareRwMainAgent(ctx context.Context, job contract.Job, rep
 		return nil, err
 	}
 	defer h.w.dropRwMainPins(ctx, repo, refs)
-	job.Dev.Base = &checkoutCommit
 	declared, err := prepare.ReadRepoContract(ctx, h.w.deps.GitTimeout, repo, mainPin)
 	if err != nil {
 		return nil, err
@@ -211,6 +210,16 @@ func (h *handling) prepareRwMainAgent(ctx context.Context, job contract.Job, rep
 		return nil, err
 	}
 	job.Dev.ProtectedExact = exact
+	job.Dev.Base = &checkoutCommit
+	if job.Dev.Rebase != nil {
+		// After the protected sets: a conflict in a path the run may not edit stops here, before any container.
+		start, err := h.w.rebaseStart(ctx, job, repo)
+		if err != nil {
+			return nil, err
+		}
+		onto := job.Dev.Rebase.Onto
+		job.Dev.Base, job.Dev.Start, checkoutCommit = &onto, &start, start
+	}
 	pins := prepare.Pins{repo.RepoID: checkoutCommit}
 	if err := h.w.deps.Checkout(ctx, job, maps.Clone(pins)); err != nil {
 		return pins, fmt.Errorf("worker: checkout: %w", err)
