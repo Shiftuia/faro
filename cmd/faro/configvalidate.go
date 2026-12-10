@@ -28,7 +28,7 @@ type validated struct {
 }
 
 // validateServe runs, in order, every check faro serve makes before opening its database: load,
-// runners, deliverers, stage needs, the listener, the notifier, roles at the pin, the broker
+// runners, deliverers, stage needs, the listener, the notifier, roles and their skills at the pin, the broker
 // choice, host ports, the hostres executable, the image probes and the own executable. It takes
 // no lock and creates no directory, database, broker connection or listener; a missing image is
 // probed only when cfg configures a broker, as serve does.
@@ -64,6 +64,9 @@ func validateServe(ctx context.Context, path string, data []byte) (validated, er
 	}
 	set, err := roles.Load(ctx, cfg, string(cfg.AgentSkills.Ref))
 	if err != nil {
+		return validated{}, &codedError{codeSchemaInvalid, err}
+	}
+	if err := set.CheckSkills(ctx, cfg); err != nil {
 		return validated{}, &codedError{codeSchemaInvalid, err}
 	}
 	if cfg.Broker != contract.ConfigBrokerNone && cfg.Broker != contract.ConfigBrokerHostres {

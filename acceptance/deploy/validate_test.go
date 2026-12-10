@@ -62,6 +62,15 @@ func TestValidateRefusesWhatServeRefuses(t *testing.T) {
 		{"a role is not at the agent-skills pin", func(t *testing.T, f *fixture) {
 			f.cfg["roles"].(document)["ghost"] = document{"permission_ceiling": []any{"ro"}, "work_types": []any{"research"}}
 		}, []string{"ghost"}},
+		{"a role selects a bundled: skill", func(t *testing.T, f *fixture) {
+			f.selectSkills(t, "agent-run", "humanizer")
+		}, []string{"agent-run", "humanizer"}},
+		{"a role selects a bundled: skill after a usable one", func(t *testing.T, f *fixture) {
+			f.selectSkills(t, "reviewer", "codebase-inspection", "humanizer")
+		}, []string{"reviewer", "humanizer"}},
+		{"a role selects a skill the registry lacks", func(t *testing.T, f *fixture) {
+			f.selectSkills(t, "research", "ghost-skill")
+		}, []string{"research", "ghost-skill"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
