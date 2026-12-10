@@ -403,6 +403,11 @@ In a declaration with a `test_return` edge the test author's result MAY end `no_
 ### Requirement: The agent.run work type
 `agent.run` v1 (zero repos, `notify_on_end` false, `intake.client_result` true, `ends_on_failure` `invalid_output`, gate kinds `failure` alone) SHALL run one `execute` stage (capacity `agent`, image `agent`, `ro`, workspace `dir`, role `agent-run`, role override allowed) on `faro/result.agent-run.v1`, `done` ending `succeeded` and `declined` ending `declined`, with terminal outcomes `succeeded`, `declined` and `failed`.
 
+#### Scenario: Declined presence (step10: TestAgentRunDeclinedIsPresentExactlyWhenDeclined)
+A result's `declined` is present exactly when its `status` is `declined`, as its `output` exactly when `done`.
+- **WHEN** a turn returns declined without a reason, done with one, or declined with an output
+- **THEN** the run fails `invalid_output` at `/declined` or `/output`, and declined with its reason ends the task `declined`
+
 #### Scenario: Declaration (declaration: TestAgentRunDeclaresOneExecuteStageWithoutDelivery)
 - **WHEN** the shipped declaration loads
 - **THEN** it holds the stage, edges, outcomes and intake above, its stage declares no `web`, and its envelope's `output` and `declined` are nullable members

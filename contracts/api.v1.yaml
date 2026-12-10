@@ -90,7 +90,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/taskId'}]
     get:
       operationId: getTaskResult
-      description: 'What a client polls for one task (needs read): status, final, the validated output on succeeded, the failure class, message and violations on failed, the open gate on blocked and the live waits. status queued and running are not final; a limit or capacity wait is running with its waits; blocked waits on the owner; succeeded, failed and cancelled are final.'
+      description: 'What a client polls for one task (needs read): status, final, the validated output on succeeded, the failure class, message and violations on failed, the open gate on blocked and the live waits. status queued and running are not final; a limit or capacity wait is running with its waits; blocked waits on the owner; succeeded, failed and cancelled are final. A task whose work type takes no client result (intake.client_result) is 409 no_client_result.'
       responses:
         '200': {description: The task's result., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/task_result'}}}}
         default: {$ref: '#/components/responses/Error'}

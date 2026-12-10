@@ -67,3 +67,26 @@ func TestTheResultReadDerivesStatusFromStateAndOutcome(t *testing.T) {
 	refused(t, f.result("", task, http.StatusUnauthorized), "unauthenticated", "")
 	refused(t, f.result(clientAToken, "0193a1b2-0000-7000-8000-00000000ffff", http.StatusNotFound), "unknown_task", "")
 }
+
+// The result read answers only for a work type whose intake takes a client result: a research task, open or ended,
+// by id or by seq, is a typed 409 no_client_result and never a status derived from an outcome it does not have,
+// while an agent.run task beside it still answers.
+func TestTheResultReadRefusesATaskWithoutAClientResult(t *testing.T) {
+	f := newFixture(t)
+	s := example[object](t, "task-spec.research")
+	s["idempotency_key"], s["repos"] = "research-result", []any{}
+	research := f.created(ownerToken, s)
+	seq := scalar[string](t, f.peer, "SELECT CAST(seq AS TEXT) FROM tasks WHERE id=?", research)
+	for _, token := range []string{ownerToken, clientAToken} {
+		refused(t, f.result(token, string(research), http.StatusConflict), "no_client_result", "")
+		refused(t, f.result(token, seq, http.StatusConflict), "no_client_result", "")
+	}
+
+	f.cancel(ownerToken, research, "cancel-research-result", http.StatusOK)
+	want(t, "research task", f.state(research), "cancelled/cancelled")
+	refused(t, f.result(clientAToken, string(research), http.StatusConflict), "no_client_result", "")
+
+	client := f.created(clientAToken, spec("beside-research"))
+	want(t, "agent.run status", f.result(clientAToken, string(client), http.StatusOK)["status"], any("queued"))
+	refused(t, f.result(writerToken, string(research), http.StatusForbidden), "forbidden", "")
+}

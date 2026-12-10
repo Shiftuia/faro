@@ -1504,7 +1504,8 @@ type EnvVar struct {
 // task's missing or unfit result_schema with 422 result_schema_invalid, each
 // detail's path under /result_schema; an input part that disagrees with its
 // manifest entry, or a missing or extra part, is 422 schema_invalid with a detail
-// at /inputs/<i>.
+// at /inputs/<i>. GET /v1/tasks/{id}/result refuses a task whose work type takes
+// no client result (intake.client_result) with 409 no_client_result.
 type Error struct {
 	// Code corresponds to the JSON schema field "code".
 	Code ErrorCode `json:"code"`
@@ -1526,6 +1527,7 @@ const ErrorCodeGateClosed ErrorCode = "gate_closed"
 const ErrorCodeIdempotencyConflict ErrorCode = "idempotency_conflict"
 const ErrorCodeInternal ErrorCode = "internal"
 const ErrorCodeInvalidTransition ErrorCode = "invalid_transition"
+const ErrorCodeNoClientResult ErrorCode = "no_client_result"
 const ErrorCodeNotAllowedActor ErrorCode = "not_allowed_actor"
 const ErrorCodeNotFound ErrorCode = "not_found"
 const ErrorCodeOptionNotAllowed ErrorCode = "option_not_allowed"

@@ -121,6 +121,12 @@ Startup SHALL refuse, naming every conflict: another schema; a non-terminal task
 ### Requirement: Maintenance from the operator's timer (FR-82)
 Backup and GC SHALL run only from `faro maintenance backup|gc` on an operator's timer, waiting for its kind's one open command, exiting 1 on error; a backup SHALL pass a restore check (integrity, event count) and keep `backup_keep` copies; Faro SHALL queue no `run_maintenance`.
 
+GC SHALL also remove every `<run_root>/inputs/.staging-*` directory last changed over an hour ago, left by an intake that died before its deferred removal, and keep a younger one.
+
+#### Scenario: Stale input staging (daemon: TestGCSweepsStagingDirsOlderThanTheSafetyWindow)
+- **WHEN** GC runs with staging directories 2 h, 25 h, 10 min and 50 min old
+- **THEN** the first two are removed and the others stay
+
 #### Scenario: Trigger (step4: TestNoMaintenanceWithoutAnOperator; step12: TestHealthMaintenanceTimes, TestTriggerReusesTheOpenCommand, TestTriggerNeedsControl; daemon: TestBackupFromTheCLI, TestFailedBackupFailsTheCLI)
 - **WHEN** a kind is triggered while open, then after; by a read-only client; with a bad backup dir; any maintenance ends
 - **THEN** the open one, then a new one; `forbidden`; exit 1, `unavailable`; no successor; health shows it

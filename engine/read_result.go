@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -16,7 +17,8 @@ const maxFailureMessageRunes = 4000
 
 // TaskResultWith reads what a client polls for one task: its state, a status derived from it and its outcome, the
 // validated output on success and the failure otherwise, and the live waits, from one snapshot evaluated at now.
-// It reports false for a task that does not exist. The statements it runs do not grow with the task's runs.
+// It reports false for a task that does not exist and refuses (no_client_result) one whose work type has no client
+// result, whose outcome and last run mean nothing to a client. The statements it runs do not grow with the task's runs.
 func TaskResultWith(
 	ctx context.Context,
 	db *sql.DB,
@@ -35,6 +37,9 @@ func TaskResultWith(
 			return err
 		}
 		found = true
+		if !agg.view.Intake.ClientResult {
+			return refuse(contract.ErrorCodeNoClientResult, "the task's work type has no client result")
+		}
 		detail, err := w.taskDetail(ctx, agg, now)
 		if err != nil {
 			return err
@@ -42,6 +47,10 @@ func TaskResultWith(
 		out, err = w.taskResult(ctx, detail)
 		return err
 	})
+	var refusal *Refusal
+	if errors.As(err, &refusal) {
+		return contract.TaskResult{}, true, refusal
+	}
 	if err != nil {
 		return contract.TaskResult{}, false, fmt.Errorf("engine: result of task %s: %w", taskID, err)
 	}
@@ -70,6 +79,9 @@ func (w *writer) taskResult(ctx context.Context, detail contract.TaskDetail) (co
 	last := detail.StageRuns[len(detail.StageRuns)-1]
 	switch out.Status {
 	case contract.TaskResultStatusSucceeded:
+		if last.Result == nil {
+			return out, nil
+		}
 		out.Output, _ = (*last.Result)["output"].(map[string]any)
 		out.Summary = textOf(*last.Result, "summary")
 	case contract.TaskResultStatusFailed:

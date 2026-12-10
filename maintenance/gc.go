@@ -144,7 +144,43 @@ func (m *Maintenance) gcInputs(ctx context.Context, cutoff time.Time) (freed, fa
 			slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", dir, "error", err.Error())
 		}
 	}
-	return freed, failed, nil
+	stagingFreed, stagingFailed := m.gcStaging(ctx, root)
+	return freed + stagingFreed, failed + stagingFailed, nil
+}
+
+// stagingWindow is how long an intake may keep writing into <run_root>/inputs/.staging-*: a staging dir whose last
+// change is older was left by a serve that died before its deferred removal.
+const stagingWindow = time.Hour
+
+// gcStaging removes the staging dirs under root last changed more than stagingWindow ago. A missing root is none.
+func (m *Maintenance) gcStaging(ctx context.Context, root string) (freed, failed int) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			failed++
+			slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", root, "error", err.Error())
+		}
+		return 0, failed
+	}
+	before := m.now().Add(-stagingWindow)
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), ".staging-") {
+			continue
+		}
+		dir := filepath.Join(root, e.Name())
+		info, err := e.Info()
+		if err == nil && info.ModTime().Before(before) {
+			size := treeBytes(dir)
+			if err = removeTree(dir); err == nil {
+				freed += size
+			}
+		}
+		if err != nil {
+			failed++
+			slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", dir, "error", err.Error())
+		}
+	}
+	return freed, failed
 }
 
 // treeBytes is the size of the regular files under dir, 0 for what it cannot read: it only reports what GC freed.

@@ -643,13 +643,18 @@ func withClientWire(job contract.Job) (contract.Job, error) {
 	return job, nil
 }
 
-// outputPresence requires the envelope's output exactly when it says done: the envelope's schema lets it be
-// null for a declined result, which a done one must not be.
+// outputPresence requires the envelope's output exactly when it says done and its declined reason exactly when it
+// says declined: the envelope's schema lets both be null, which a done result's output and a declined result's
+// reason must not be.
 func outputPresence(body contract.EventPayloadStageRunEndedResultBody) []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem {
-	if (body["status"] == "done") == (body["output"] != nil) {
-		return nil
+	var out []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem
+	if (body["status"] == "done") != (body["output"] != nil) {
+		out = append(out, contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{Path: "/output", Keyword: "required"})
 	}
-	return []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{{Path: "/output", Keyword: "required"}}
+	if (body["status"] == "declined") != (body["declined"] != nil) {
+		out = append(out, contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{Path: "/declined", Keyword: "required"})
+	}
+	return out
 }
 
 // decisionQuestionViolations requires the envelope question present exactly when result's own

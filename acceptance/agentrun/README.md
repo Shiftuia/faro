@@ -34,3 +34,13 @@ threshold to 3; the other fixtures set 5, the default, since a config decoded fr
 
 The deploy fixtures (`acceptance/deploy/testdata`) bind `[roles.agent-run]` to `agent.run`, as the host config must
 before a build shipping it starts.
+
+## Task 6786
+
+- `TestTheResultReadRefusesATaskWithoutAClientResult`: `GET /v1/tasks/{id}/result` of a research task, queued or
+  cancelled, by id or seq, is `409 no_client_result` (a new `api-write.v1` `error_code`); an `agent.run` task still
+  answers.
+- step10 `TestAgentRunDeclinedIsPresentExactlyWhenDeclined`: the worker refuses a declined result without `declined`,
+  or a done one with it, as `invalid_output` at `/declined`.
+- daemon `TestGCSweepsStagingDirsOlderThanTheSafetyWindow`: GC on a fixed clock removes `<run_root>/inputs/.staging-*`
+  dirs last changed more than an hour ago and keeps younger ones and task input dirs.

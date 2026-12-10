@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/maintenance"
 )
 
 // seedClosableTask records a research task under its own idempotency key and returns it.
@@ -73,6 +74,57 @@ func TestGCRemovesAClosedTasksInputFiles(t *testing.T) {
 	for dir, kept := range dirs {
 		if got := exists(t, dir); got != kept {
 			t.Errorf("%s exists=%v after gc, want %v", dir, got, kept)
+		}
+	}
+	if !exists(t, filepath.Join(f.dir, "runs", "inputs")) {
+		t.Error("gc removed the inputs root")
+	}
+}
+
+// seedStaging writes an intake staging dir under the inputs root as a killed serve leaves it: a read-only file in
+// a .staging- dir, both last changed age before now.
+func seedStaging(t *testing.T, f *fixture, name string, now time.Time, age time.Duration) string {
+	t.Helper()
+	dir := filepath.Join(f.dir, "runs", "inputs", name)
+	must(t, os.MkdirAll(dir, 0o700))
+	file := filepath.Join(dir, "frame.png")
+	put(t, file, []byte("\x89PNG half a frame"))
+	must(t, os.Chmod(file, 0o400))
+	at := now.Add(-age)
+	must(t, os.Chtimes(file, at, at))
+	must(t, os.Chtimes(dir, at, at))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	return dir
+}
+
+// TestGCSweepsStagingDirsOlderThanTheSafetyWindow: a staging dir intake left behind (a killed serve never runs its
+// deferred removal) goes at GC once it is more than an hour old, read-only file included, while a younger one, which
+// an intake may still be writing, stays, and so does a task's input dir. The sweep runs on a fixed clock.
+func TestGCSweepsStagingDirsOlderThanTheSafetyWindow(t *testing.T) {
+	f := newFixture(t)
+	db, cfg := f.seedDB(t)
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	open := seedClosableTask(t, f, db, cfg, "staging-open")
+	dirs := map[string]bool{
+		seedStaging(t, f, ".staging-1111", now, 2*time.Hour):        false,
+		seedStaging(t, f, ".staging-2222", now, 25*time.Hour):       false,
+		seedStaging(t, f, ".staging-3333", now, 10*time.Minute):     true,
+		seedStaging(t, f, ".staging-4444", now, 50*time.Minute):     true,
+		seedInputs(t, f, strings.ReplaceAll(string(open), "-", "")): true,
+	}
+
+	result, err := maintenance.New(db, cfg, func() time.Time { return now }, nil).Run(t.Context(),
+		contract.CommandPayloadRunMaintenance{Kind: contract.MaintenanceKindGC, Trigger: contract.CommandPayloadRunMaintenanceTriggerOperator})
+	must(t, err)
+	if result.GC == nil {
+		t.Fatal("gc returned no gc result")
+	}
+	if failed := result.GC.RemovalsFailed; failed != nil && *failed != 0 {
+		t.Errorf("gc counts %d failed removals, want none", *failed)
+	}
+	for dir, kept := range dirs {
+		if got := exists(t, dir); got != kept {
+			t.Errorf("%s exists=%v after gc, want %v", filepath.Base(dir), got, kept)
 		}
 	}
 	if !exists(t, filepath.Join(f.dir, "runs", "inputs")) {

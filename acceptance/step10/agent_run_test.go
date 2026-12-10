@@ -51,8 +51,12 @@ type inputFile struct {
 // agentRun is one agent.run task through the worker.
 type agentRun struct {
 	files []inputFile
-	// output is the done result's output; nil sends null.
+	// output is the result's output; nil sends null.
 	output map[string]any
+	// status is the envelope's status, done when empty.
+	status string
+	// declined is the envelope's declined member; nil sends null.
+	declined map[string]any
 	// afterIntake runs once intake stored the files, before the run is dispatched.
 	afterIntake func(t *testing.T, cfg contract.Config, task contract.UUID)
 }
@@ -116,18 +120,26 @@ func postAgentRun(t *testing.T, handler http.Handler, files []inputFile) contrac
 	return reply.TaskID
 }
 
-// agentRunTurn is the recorded structured-ok terminal event carrying a done agent.run envelope with output.
-func agentRunTurn(t *testing.T, job contract.Job, output map[string]any) []byte {
+// agentRunTurn is the recorded structured-ok terminal event carrying run's agent.run envelope: its status (done
+// unless set), output and declined.
+func agentRunTurn(t *testing.T, job contract.Job, run agentRun) []byte {
 	t.Helper()
 	raw := read(t, "../../testdata/claude/structured-ok.stdout.jsonl")
 	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
 	var terminal map[string]json.RawMessage
 	must(t, json.Unmarshal([]byte(lines[len(lines)-1]), &terminal))
-	var out any
-	if output != nil {
-		out = maps.Clone(output)
+	var out, declined any
+	if run.output != nil {
+		out = maps.Clone(run.output)
 	}
-	body, err := json.Marshal(map[string]any{"status": "done", "summary": "Titled the frame.", "output": out, "declined": nil})
+	if run.declined != nil {
+		declined = maps.Clone(run.declined)
+	}
+	status := run.status
+	if status == "" {
+		status = "done"
+	}
+	body, err := json.Marshal(map[string]any{"status": status, "summary": "Titled the frame.", "output": out, "declined": declined})
 	must(t, err)
 	terminal["structured_output"] = body
 	line, err := json.Marshal(terminal)
@@ -185,7 +197,7 @@ func runAgentRun(t *testing.T, f runFixture, run agentRun) agentRunOutcome {
 		var job contract.Job
 		must(t, json.Unmarshal(read(t, filepath.Join(dir, "job.json")), &job))
 		out.published = &job
-		turn := string(agentRunTurn(t, job, run.output))
+		turn := string(agentRunTurn(t, job, run))
 		f.fake.put(t, "turn-false", turn)
 		f.fake.put(t, "turn-true", turn)
 		f.fake.put(t, "running", runName(job.StageRunID))
@@ -342,6 +354,67 @@ func TestAgentRunOutputIsCheckedAgainstTheClientSchema(t *testing.T) {
 				}
 				if !found {
 					t.Errorf("violations %s name nothing under %s", raw, c.path)
+				}
+			})
+		}
+	})
+}
+
+// validatorErrors is the validator_errors the run's stage_run.ended recorded.
+func validatorErrors(t *testing.T, out agentRunOutcome, run contract.UUID) []struct{ Path, Keyword string } {
+	t.Helper()
+	var raw string
+	must(t, out.db.QueryRowContext(t.Context(), `SELECT json_extract(payload_json,'$.failure.validator_errors')
+		FROM events WHERE kind='stage_run.ended' AND stage_run_id=?`, run).Scan(&raw))
+	var violations []struct{ Path, Keyword string }
+	must(t, json.Unmarshal([]byte(raw), &violations))
+	return violations
+}
+
+// result.agent-run.v1 holds declined exactly when status is declined, as it holds output exactly when status is
+// done: the worker refuses either broken as invalid_output naming the member, so a declined result always carries
+// its reason and a done one none.
+func TestAgentRunDeclinedIsPresentExactlyWhenDeclined(t *testing.T) {
+	withAdapter(t, func(t *testing.T) {
+		t.Run("declined with its reason", func(t *testing.T) {
+			out := runAgentRun(t, preparedRun(t), agentRun{status: "declined",
+				declined: map[string]any{"reason": "The brief names no frame to title."}})
+			r := onlyRun(t, out.detail)
+			if r.State != contract.StageRunStateSucceeded {
+				t.Fatalf("run %v, want succeeded", ended(out.detail.StageRuns))
+			}
+			task := out.detail.Task
+			if task.State != contract.TaskStateDone || task.Outcome == nil || task.Outcome.Code != "declined" {
+				t.Fatalf("task %s outcome %+v, want done(declined)", task.State, task.Outcome)
+			}
+		})
+		breaking := map[string]struct {
+			run  agentRun
+			path string
+		}{
+			"declined without declined": {agentRun{status: "declined"}, "/declined"},
+			"done with declined": {agentRun{output: validAgentRunOutput(),
+				declined: map[string]any{"reason": "Not really."}}, "/declined"},
+			"declined with output": {agentRun{status: "declined", output: validAgentRunOutput(),
+				declined: map[string]any{"reason": "No frame."}}, "/output"},
+		}
+		for name, c := range breaking {
+			t.Run(name, func(t *testing.T) {
+				out := runAgentRun(t, preparedRun(t), c.run)
+				r := onlyRun(t, out.detail)
+				if r.State != contract.StageRunStateFailed || r.FailureClass == nil || *r.FailureClass != contract.FailureClassInvalidOutput {
+					t.Fatalf("run %v, want failed(invalid_output)", ended(out.detail.StageRuns))
+				}
+				violations := validatorErrors(t, out, r.ID)
+				found := false
+				for _, v := range violations {
+					found = found || v.Path == c.path
+				}
+				if !found {
+					t.Errorf("violations %v name no %s", violations, c.path)
+				}
+				if task := out.detail.Task; task.Outcome == nil || task.Outcome.Code != "failed" {
+					t.Errorf("task %s outcome %+v, want done(failed)", task.State, task.Outcome)
 				}
 			})
 		}

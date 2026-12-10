@@ -286,11 +286,15 @@ The screen and its live fragment SHALL show backlog tasks in a collapsed `detail
 - **THEN** exit 2 and no request is sent
 
 ### Requirement: Task result read
-`GET /v1/tasks/{id}/result` SHALL return `faro.api.v1.task_result` under the read permission: the task state, a status derived from it and its outcome, `final` exactly for `done` and `cancelled`, the validated `output` exactly on `succeeded`, the failure class and message on `failed`, and the live waits, in a number of store statements independent of the task's runs.
+`GET /v1/tasks/{id}/result` SHALL return `faro.api.v1.task_result` under the read permission: the task state, a status derived from it and its outcome, `final` exactly for `done` and `cancelled`, the validated `output` exactly on `succeeded`, the failure class and message on `failed`, and the live waits, in a number of store statements independent of the task's runs. Only a task with `intake.client_result` SHALL be answered; any other gets `409 no_client_result`.
 
 #### Scenario: Every state (agentrun: TestTheResultReadDerivesStatusFromStateAndOutcome, TestAgentRunDeclinedIsFinal)
 - **WHEN** an `agent.run` task is read held in backlog, queued, running, blocked on a gate, succeeded, failed, declined and cancelled; a caller lacks the read permission; the id is unknown
 - **THEN** a body valid against `api-read.v1` with status `queued`, `queued`, `running`, `blocked`, `succeeded`, `failed`, `failed`, `cancelled` and `final` on the last four; `403 forbidden`; `404 unknown_task`
+
+#### Scenario: A task without a client result (agentrun: TestTheResultReadRefusesATaskWithoutAClientResult)
+- **WHEN** the result of a research task is read by id or by seq
+- **THEN** `409 no_client_result`, while an `agent.run` task still answers
 
 #### Scenario: The contract alone (step1: TestOpenAPIRefsResolve, TestOpenAPIDocumentsTheClientFlow)
 - **WHEN** `api.v1.yaml` is walked
