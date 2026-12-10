@@ -74,6 +74,10 @@ type Request struct {
 	When           time.Time
 	Message        string
 	RequireChange  bool
+	// DropProtectedExact leaves each ProtectedExact path the tree changes out of the
+	// recorded tree and reports it as Output.Dropped instead of refusing it (run-isolation: "A test return's
+	// harvest"). It is ignored with a ProtectedBase, whose tree carries main's own changes.
+	DropProtectedExact bool
 	// RecordUnchanged and RequireUnchanged serve the test return only (job.v1 dev.test_return).
 	RecordUnchanged  bool
 	RequireUnchanged bool
@@ -88,6 +92,16 @@ type Output struct {
 	Ref          string
 	// Base is the commit the output is recorded on: req.Base, or req.ProtectedBase when the tree carries main's changes.
 	Base contract.GitSHA
+	// Dropped is what Request.DropProtectedExact left out of the tree, else nil. An output with Dropped set is
+	// recorded even when nothing else changed: its commit is then empty.
+	Dropped *Dropped
+}
+
+// Dropped is the protected edits a harvest left out of its tree: their paths in git's order and the diff of them
+// against Request.Base, as git prints it.
+type Dropped struct {
+	Paths []string
+	Diff  string
 }
 
 // SecretScanner scans a harvest's commit, written but not yet referenced, and its message, before
@@ -150,6 +164,12 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if err != nil {
 		return nil, err
 	}
+	var dropped *Dropped
+	if req.DropProtectedExact && (req.ProtectedBase == "" || req.ProtectedBase == req.Base) {
+		if tree, dropped, err = withoutProtectedExact(ctx, g, req, tree); err != nil {
+			return nil, err
+		}
+	}
 	baseTreeRaw, err := g.run(ctx, "rev-parse", string(req.Base)+"^{tree}")
 	if err != nil {
 		return nil, &StepError{Step: "rev-parse", Err: err}
@@ -158,7 +178,7 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	switch {
 	case !unchanged && req.RequireUnchanged:
 		return nil, refuse(contract.FailureClassInvalidOutput, "changed", "")
-	case unchanged && req.RecordUnchanged:
+	case unchanged && (req.RecordUnchanged || dropped != nil):
 		// The empty commit falls through to the ordinary write: its diff is empty, its message is scanned.
 	case unchanged && req.RequireChange:
 		return nil, refuseHarvest("no_change", "")
@@ -207,7 +227,40 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Output{Commit: commit, Tree: tree, Ref: ref, Base: parent}, nil
+	return &Output{Commit: commit, Tree: tree, Ref: ref, Base: parent, Dropped: dropped}, nil
+}
+
+// withoutProtectedExact resets in the scratch index every path tree changes against req.Base that req.ProtectedExact
+// names (a contract or gate script is no ProtectedExact path and stays the refusal's), and returns the tree that
+// results with the diff it left out; tree itself when there is none.
+func withoutProtectedExact(ctx context.Context, g gitRunner, req Request, tree contract.GitSHA) (contract.GitSHA, *Dropped, error) {
+	diff, err := diffTree(ctx, g, req.Base, tree)
+	if err != nil {
+		return "", nil, err
+	}
+	var paths, specs []string
+	for _, e := range diff {
+		if slices.Contains(req.ProtectedExact, contract.RelPath(e.path)) {
+			paths = append(paths, e.path)
+			specs = append(specs, ":(top,literal)"+e.path)
+		}
+	}
+	if len(paths) == 0 {
+		return tree, nil, nil
+	}
+	patch, err := g.run(ctx, append([]string{"diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color",
+		string(req.Base), string(tree), "--"}, specs...)...)
+	if err != nil {
+		return "", nil, &StepError{Step: "diff", Err: err}
+	}
+	if _, err := g.run(ctx, append([]string{"reset", "-q", string(req.Base), "--"}, specs...)...); err != nil {
+		return "", nil, &StepError{Step: "reset", Err: err}
+	}
+	raw, err := g.run(ctx, "write-tree")
+	if err != nil {
+		return "", nil, &StepError{Step: "write-tree", Err: err}
+	}
+	return contract.GitSHA(strings.TrimSpace(string(raw))), &Dropped{Paths: paths, Diff: string(patch)}, nil
 }
 
 // Snapshot is the tree req.Workspace holds over req.Base, as Harvest would stage it, with every path under an

@@ -15,6 +15,9 @@ import (
 // testRight is the outcome a returned test author answers with to keep its tests (work-type edge test_return).
 const testRight contract.StageOutcome = "test_right"
 
+// testWrong is the outcome an implementer ends with when a protected test is wrong (work-type edge test_return).
+const testWrong contract.StageOutcome = "test_wrong"
+
 // noTests is the outcome a test author ends with when the criteria need no test; its tree must be unchanged.
 const noTests contract.StageOutcome = "no_tests"
 
@@ -58,6 +61,8 @@ func (w *Worker) finishHarvest(ctx context.Context, job contract.Job, pending *p
 	out, err := harvest.Harvest(ctx, req)
 	var refusal *harvest.Refusal
 	switch {
+	case err == nil && out != nil && out.Dropped != nil:
+		return w.finishDropped(ctx, job, pending, out)
 	case err == nil:
 		if out != nil {
 			pending.result.Output = &contract.StageOutput{RepoID: job.Repos[0].RepoID, Base: out.Base, Commit: out.Commit, Ref: out.Ref}
@@ -83,6 +88,26 @@ func (w *Worker) finishHarvest(ctx context.Context, job contract.Job, pending *p
 		pending.out.Failure.ValidatorErrors = []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{{Keyword: step}}
 		return writeJSON(filepath.Join(runDir, exitFile), pending.out)
 	}
+}
+
+// finishDropped writes the run whose harvest left protected test edits out of its tree: the result becomes the
+// implementer's test_wrong return carrying their diff (task 6162), or, when no such result fits the job's schema, the
+// refusal those edits were before, with the recorded output's ref removed.
+func (w *Worker) finishDropped(ctx context.Context, job contract.Job, pending *pendingHarvest, out *harvest.Output) error {
+	runDir := string(job.Paths.RunDir)
+	converted, ok := testWrongOf(job, pending.result, out.Dropped)
+	if !ok {
+		w.deleteOutRefs(ctx, job)
+		refusal := &harvest.Refusal{Class: contract.FailureClassPermissionViolation, Reason: "protected", Path: out.Dropped.Paths[0]}
+		pending.out.Failure = failure(refusal.Class, refusal.Reason, nil)
+		pending.out.Failure.ValidatorErrors = refusalErrors(refusal)
+		return writeJSON(filepath.Join(runDir, exitFile), pending.out)
+	}
+	converted.Output = &contract.StageOutput{RepoID: job.Repos[0].RepoID, Base: out.Base, Commit: out.Commit, Ref: out.Ref}
+	if err := writeJSON(filepath.Join(runDir, resultFile), converted); err != nil {
+		return err
+	}
+	return writeJSON(filepath.Join(runDir, exitFile), pending.out)
 }
 
 // refusalErrors is a refusal's validator errors: one per secret finding, naming file, line and rule and never the
@@ -133,8 +158,10 @@ func (w *Worker) harvestRequest(
 		Protected: job.Dev.Protected, ProtectedExact: job.Dev.ProtectedExact, Sensitive: w.deps.SensitivePaths,
 		Limits: harvest.Limits{MaxChangedFiles: h.MaxChangedFiles, MaxChangedBytes: h.MaxChangedBytes, MaxFileBytes: h.MaxFileBytes},
 		Author: h.Author, When: w.deps.Now(), Message: message,
-		RequireChange:   result.RoutingKey == contract.StageOutcomeDone,
-		RecordUnchanged: testRerun && result.RoutingKey == contract.StageOutcomeDone,
+		RequireChange: result.RoutingKey == contract.StageOutcomeDone,
+		// An implementer's edit of a protected test is a test_wrong return, never its landed change (finishDropped).
+		DropProtectedExact: result.RoutingKey == contract.StageOutcomeDone || result.RoutingKey == testWrong,
+		RecordUnchanged:    testRerun && result.RoutingKey == contract.StageOutcomeDone,
 		RequireUnchanged: (answer && result.RoutingKey == testRight) ||
 			result.RoutingKey == noTests || result.RoutingKey == rerun,
 		Scanner: w.deps.SecretScanner, GitTimeout: w.deps.GitTimeout,

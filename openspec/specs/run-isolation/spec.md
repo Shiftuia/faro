@@ -382,11 +382,19 @@ Inside the window GC SHALL change a mode only of a directory it removes, only th
 - **THEN** both link targets keep content and mode and `bytes_freed` counts only removed files
 
 ### Requirement: A test return's harvest
-A start job naming a test return (`dev.test_return`) SHALL harvest differently from every other: on `answer` a `test_right` result with a changed tree SHALL fail `invalid_output` before any commit or ref exists, and on `rerun` a `done` result with an unchanged tree SHALL record an empty commit on the checkout as its output instead of `no_change`.
+A start job naming a test return (`dev.test_return`) SHALL harvest differently from every other: on `answer` a `test_right` result with a changed tree SHALL fail `invalid_output` before any commit or ref exists, and on `rerun` a `done` result with an unchanged tree SHALL record an empty commit on the checkout as its output instead of `no_change`. An implement run editing a protected test SHALL end `test_wrong`, the edit left out of its commit, its diff the evidence.
 
 #### Scenario: Unchanged tree after an answer (step10: TestFixedTestReachesTheCheckThroughAnUnchangedDone, TestTestRightReachesTheCheckThroughAnUnchangedDone, TestQuestionDuringAReturnStillReachesTheCheck)
 - **WHEN** the run after an answer ends `done` without changing its tree, after fixed tests, after `test_right`, and after a question during the return
 - **THEN** each output is one commit on the checkout with the checkout's tree under the run's out ref, and the check passes on that commit
+
+#### Scenario: A protected test edit is a return (step10: TestImplementersProtectedTestEditReturnsToTheTestAuthorWithItsDiff, TestAnImplementerThatOnlyEditsAProtectedTestReturnsIt, TestATestWrongWithItsOwnFixOfTheTestKeepsItsReturn, TestALongProtectedDiffStillFitsTheReturnsEvidence, TestAnImplementersProtectedContractEditIsStillRefused)
+- **WHEN** an implementer ends `done` with its code and a corrected protected test, or with the test alone, and again with a protected contract edit beside it
+- **THEN** the first two succeed on `test_wrong` with no gate, the output holding the code alone, and the returned author's job carries the diff and the implementer's reason; the contract edit fails `permission_violation` naming it, with no output
+
+#### Scenario: The converted return's content (step10: TestALongProtectedDiffStillFitsTheReturnsEvidence)
+- **WHEN** a protected test edit (a path the test author changed in this task, even under a repo-contract protected path) is converted
+- **THEN** the reason of each disputed path is the run's summary, the evidence is the protected diff cut to the result schema's bound, an own `test_wrong` keeps its tests with the diff added, an edit with no unchanged remainder records an empty commit, and a result whose schema cannot carry a `test_wrong`, like a contract edit, fails `permission_violation`
 
 #### Scenario: Tests kept means unchanged (step10: TestTestRightWithAChangedTreeIsRefused)
 - **WHEN** the returned author edits a protected test and ends `test_right`
