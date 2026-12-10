@@ -159,17 +159,7 @@ func runDaemon(
 		return err
 	}
 	deps.State = writer
-	deps.GitTimeout = time.Duration(cfg.Timeouts.GitS) * time.Second
-	deps.GitFetchTimeout = time.Duration(cfg.Timeouts.GitFetchS) * time.Second
-	deps.Clones = nil
-	deps.Repos = make(map[contract.Key]prepare.RepoRemote, len(cfg.Repos))
-	for _, repo := range cfg.Repos {
-		deps.Clones = append(deps.Clones, repo.Path)
-		deps.Repos[repo.ID] = prepare.RepoRemote{ClonePath: repo.Path, Remote: repo.Remote}
-	}
-	if cfg.Git != nil {
-		deps.GitCredentialHelper = cfg.Git.CredentialHelper
-	}
+	withRepoGit(cfg, &deps)
 	if deps.Checkout == nil {
 		// Every run's workspace is read-only inside its own container, mounted
 		// from a host path a linked worktree would still register against its
@@ -181,6 +171,7 @@ func runDaemon(
 	if err := jobs.Startup(ctx); err != nil {
 		return err
 	}
+	writer.SetIntakeGuard(repoContractGuard(cfg.Repos, jobs))
 	for _, bind := range open {
 		listeners, err := bind(ctx, writer)
 		if err != nil {
@@ -193,6 +184,39 @@ func runDaemon(
 		return runner.Serve(ctx, db, writer.ClaimCommandAttempt, deps.Now)
 	})
 	return together(ctx, loops)
+}
+
+// withRepoGit fills the worker's git settings and configured repos from cfg.
+func withRepoGit(cfg contract.Config, deps *worker.Dependencies) {
+	deps.GitTimeout = time.Duration(cfg.Timeouts.GitS) * time.Second
+	deps.GitFetchTimeout = time.Duration(cfg.Timeouts.GitFetchS) * time.Second
+	deps.Clones = nil
+	deps.Repos = make(map[contract.Key]prepare.RepoRemote, len(cfg.Repos))
+	for _, repo := range cfg.Repos {
+		deps.Clones = append(deps.Clones, repo.Path)
+		deps.Repos[repo.ID] = prepare.RepoRemote{ClonePath: repo.Path, Remote: repo.Remote}
+	}
+	if cfg.Git != nil {
+		deps.GitCredentialHelper = cfg.Git.CredentialHelper
+	}
+}
+
+// repoContractGuard is intake's read of each task repo's contract at its main branch: an unusable one, a check
+// timeout among its faults, refuses the task naming the repo before any agent work (task 7548).
+func repoContractGuard(repos []contract.ConfigReposElem, jobs *worker.Worker) engine.IntakeGuard {
+	return func(ctx context.Context, ids []contract.Key) string {
+		for _, id := range ids {
+			for _, repo := range repos {
+				if repo.ID != id {
+					continue
+				}
+				if why := jobs.RepoContractRefusal(ctx, repo); why != "" {
+					return why
+				}
+			}
+		}
+		return ""
+	}
 }
 
 // runAPI is the daemon while the worker's service manager is the unbuilt stub: the
@@ -208,6 +232,10 @@ func runAPI(
 	open []serving,
 ) error {
 	writer := engine.New(db, cfg, skillsCommit, now, nil)
+	// No run is dispatched here, but intake still reads each task repo's contract, through a worker used for its git alone.
+	guardDeps := worker.Dependencies{Now: now}
+	withRepoGit(cfg, &guardDeps)
+	writer.SetIntakeGuard(repoContractGuard(cfg.Repos, worker.New(guardDeps)))
 	// The caller already checked startup integrity and registered the build's
 	// reference rows over a writer of its own; see runDaemon.
 	if err := writer.Startup(ctx); err != nil {

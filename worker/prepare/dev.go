@@ -103,9 +103,9 @@ const (
 // and fills dev.CheckArgv. It fails closed, before any container, each refusal naming repoID and
 // its condition: without declared.Dev, ErrDevSettings; scratch_mib + 512 not below memMiB,
 // ErrDevSettings; a reserved toolchain key dev.Images lacks, ErrToolchainMissing; a duplicate or
-// malformed env name, ErrDevSettings; a timeout_s not below wallS, ErrDevSettings.
+// malformed env name, ErrDevSettings.
 func ResolveCheck(
-	repoID contract.Key, dev *contract.DevSpec, declared *contract.RepoContract, memMiB, wallS int, image string,
+	repoID contract.Key, dev *contract.DevSpec, declared *contract.RepoContract, memMiB int, image string,
 ) (string, contract.CheckSpec, error) {
 	settings, err := requireDev(declared, repoID, memMiB)
 	if err != nil {
@@ -122,11 +122,6 @@ func ResolveCheck(
 	timeoutS := checkDefaultTimeoutS
 	if settings.Check.TimeoutS != nil {
 		timeoutS = *settings.Check.TimeoutS
-	}
-	if timeoutS >= wallS {
-		return "", contract.CheckSpec{}, fmt.Errorf(
-			"worker/prepare: repo %s check timeout_s %d is not below the run's wall budget %d: %w",
-			repoID, timeoutS, wallS, ErrDevSettings)
 	}
 	outputBytes := checkDefaultOutputBytes
 	if settings.Check.OutputBytes != nil {

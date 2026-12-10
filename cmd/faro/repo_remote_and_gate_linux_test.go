@@ -36,8 +36,9 @@ func TestGitCredentialHelperOnlyForRemoteAccess(t *testing.T) {
 	task := pilotSubmit(t, client)
 	f.checkCheckout(t, pilotSucceededWorkspace(t, f, client, task))
 
-	if got := readOptional(f.path("credential-called")); got != "get\n" {
-		t.Errorf("explicit helper calls = %q, want one credential get", got)
+	// Intake reads the repo's contract at its main branch (one fetch), then the run pins it (a second): remote access only.
+	if got := readOptional(f.path("credential-called")); got != "get\nget\n" {
+		t.Errorf("explicit helper calls = %q, want one credential get at intake and one at the run's pin", got)
 	}
 	if _, err := os.Stat(f.path("helper-on-local-operation")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("Git helper leaked into a local operation: %s", readOptional(f.path("helper-on-local-operation")))

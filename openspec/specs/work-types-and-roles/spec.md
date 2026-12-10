@@ -187,15 +187,23 @@ A `check` stage SHALL take no agent, route or slot and run its repo contract's `
 - **THEN** the run succeeds with `failed`, `timed_out` true and no exit code, the container is removed, and a failure gate opens
 
 #### Scenario: A check that never ran (step10: TestCheckThatCannotStartIsAFailureNotAVerdict)
-- **WHEN** the job's images lack the contract's toolchain; the container cannot start; the job carries no checkout commit; `timeout_s` is not below the run's wall budget
-- **THEN** `failed(toolchain_missing)`; `failed(spawn_error)`; `failed(protocol_error)` twice; none stores a result, and only the second creates a check container
+- **WHEN** the job's images lack the contract's toolchain; the container cannot start; the job carries no checkout commit
+- **THEN** `failed(toolchain_missing)`; `failed(spawn_error)`; `failed(protocol_error)`; none stores a result, and only the second creates a check container
 
 #### Scenario: Check inputs (declaration: TestCheckStageLoadsActiveOnAWritableInput)
 - **WHEN** an active declaration's check stage takes the output of an `rw-main` execute stage; of a read-only one
 - **THEN** it loads; the load fails naming the check stage
 
 ### Requirement: Check settings from the repo contract
-A check run SHALL read its toolchain and `[dev.check]` from `faro-contract.toml` at its pin of the main branch: `argv`, `timeout_s` (1..14400, default 1800), `output_bytes` (1024..64 MiB, default 16 MiB) and `env` (unique names of ASCII letters, digits and underscore, values given literally). A `timeout_s` not below the run's wall budget SHALL end the run `protocol_error` before any container.
+A check run SHALL read its toolchain and `[dev.check]` from `faro-contract.toml` at its pin of the main branch: `argv`, `timeout_s` (1..14400, default 1800), `output_bytes` (1024..64 MiB, default 16 MiB) and `env` (unique names of ASCII letters, digits and underscore, values given literally). A check run's wall budget, like integrate's, SHALL be the repo's, never the task tier's, and intake SHALL refuse a repo contract that cannot be applied.
+
+#### Scenario: A check as long as the S budget (step10: TestAnSTasksCheckRunsForTheRepoCheckTimeoutWhateverTheTierBudget)
+- **WHEN** an S task's repo declares `timeout_s` 3600 under an S budget of 3600
+- **THEN** the check passes and the task ends `checked`; a check run's wall budget, and that of integrate's check of the merged tree, is the largest `timeout_s` plus a fixed margin whatever the tier, which bounds only agent turns
+
+#### Scenario: A nonsense check timeout (daemon: TestServeRefusesATaskWhoseRepoCheckTimeoutIsNonsense)
+- **WHEN** a spec's repo declares `timeout_s` 0 or 1000000 at its main branch
+- **THEN** intake refuses it `schema_invalid` naming the repo and `timeout_s` and stores no task; a contract unreadable for want of the network refuses nothing
 
 #### Scenario: Published settings (step10: TestCheckRunOnTheImplementOutputRoutesPassed)
 - **WHEN** the main branch's contract names the argv and an env list and omits `timeout_s` and `output_bytes`

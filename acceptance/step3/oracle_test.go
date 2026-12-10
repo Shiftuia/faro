@@ -562,7 +562,7 @@ func (o *oracle) checkCommands() {
 				!sameSeq(j.FencingToken, run.RepoLeaseFencingToken) {
 				o.errorf("start_job job identity (schema, run, task, stage, kind, attempt, interruptible, fencing_token) does not match the run")
 			}
-			o.checkJobTimeouts(j.Timeouts)
+			o.checkJobTimeouts(j.Kind, j.Timeouts)
 		case contract.CommandKindRunMaintenance, contract.CommandKindSendNotification:
 			o.errorf("core/task emitted %s", r.Kind)
 		}
@@ -584,16 +584,21 @@ func (o *oracle) checkCommands() {
 	}
 }
 
-// checkJobTimeouts is README rule 1 for the part of the job step 3 builds: job.v1 timeouts are the config limits (the
-// wall budget by the task's tier), each within the schema's 1..2^63-1.
-func (o *oracle) checkJobTimeouts(got contract.JobTimeouts) {
+// checkJobTimeouts is README rule 1 for the part of the job step 3 builds: job.v1 timeouts are the config limits,
+// each within the schema's 1..2^63-1. The wall budget is the task tier's for a run that takes agent turns; a run that
+// executes the repo's check (check, integrate) holds for what that check costs, the repo's and not the tier's (task
+// 7548), so here it is only schema-bounded and the step-10 suite pins it against a repo's check timeout.
+func (o *oracle) checkJobTimeouts(kind contract.StageKind, got contract.JobTimeouts) {
 	o.t.Helper()
 	l := o.env.Config.Limits
 	wall := map[contract.Tier]int{contract.TierS: l.WallBudgetS.S, contract.TierM: l.WallBudgetS.M, contract.TierL: l.WallBudgetS.L}
 	want := contract.JobTimeouts{WallS: wall[o.out.State.Task.Record.Spec.Tier], StallS: l.StallS, ExitGraceS: l.ExitGraceS,
 		StopGraceS: l.StopGraceS, ResumeMinS: l.ResumeMinS}
+	if kind == contract.StageKindCheck || kind == contract.StageKindIntegrate {
+		want.WallS = got.WallS
+	}
 	if got != want || got.WallS < 1 || got.StallS < 1 || got.ExitGraceS < 1 || got.StopGraceS < 1 || got.ResumeMinS < 1 {
-		o.errorf("start_job timeouts %+v; want %+v from config.limits, each >= 1 (job.v1)", got, want)
+		o.errorf("%s start_job timeouts %+v; want %+v from config.limits, each >= 1 (job.v1)", kind, got, want)
 	}
 }
 

@@ -374,6 +374,18 @@ func backfillNullableMembers(table map[string]any) {
 	}
 }
 
+// checkTimeoutFault names a [dev.check] timeout_s outside 1..contract.MaxCheckTimeoutS. The schema refuses it too,
+// but behind [dev]'s anyOf its error names no member, so the owner could not tell which number to fix.
+func checkTimeoutFault(table map[string]any) string {
+	dev, _ := table["dev"].(map[string]any)
+	check, _ := dev["check"].(map[string]any)
+	n, ok := check["timeout_s"].(int64)
+	if !ok || (n >= 1 && n <= contract.MaxCheckTimeoutS) {
+		return ""
+	}
+	return fmt.Sprintf("[dev.check] timeout_s %d is outside 1..%d", n, contract.MaxCheckTimeoutS)
+}
+
 // ReadRepoContract reads a repo's declaration at commit, never from a working
 // tree, so that a task cannot loosen its own rules. A repo without one
 // declares nothing and returns nil. A Deliverer adapter reads its own
@@ -415,6 +427,9 @@ func ReadRepoContract(
 	}
 	if !plainTOML(table) {
 		return nil, invalid("holds a value that is not a string, an array or a table")
+	}
+	if why := checkTimeoutFault(table); why != "" {
+		return nil, invalid(why)
 	}
 	// TOML has no null: an omitted nullable member of the contract is one.
 	backfillNullableMembers(table)

@@ -712,7 +712,7 @@ func makeStartJobCommand(
 ) (Command, error) {
 	taskRec := s.Task.Record
 	run := s.Runs[rIdx].Record
-	timeouts, err := startJobTimeouts(env, taskRec.Spec.Tier)
+	timeouts, err := startJobTimeouts(env, taskRec.Spec.Tier, run.Kind)
 	if err != nil {
 		return Command{}, err
 	}
@@ -781,12 +781,25 @@ func makeStartJobCommand(
 	}, nil
 }
 
-// startJobTimeouts resolves the job's timeouts from the tier's wall budget and the
-// configured limits, refusing any that could not bound a real wait.
-func startJobTimeouts(env Env, tier contract.Tier) (contract.JobTimeouts, error) {
+// checkWallMarginS is what a check run's wall budget adds to the longest [dev.check] timeout_s a repo
+// contract may declare (contract.MaxCheckTimeoutS, its one owner) for the run's own start and teardown.
+const (
+	checkWallMarginS = 600
+	checkWallBudgetS = contract.MaxCheckTimeoutS + checkWallMarginS
+)
+
+// startJobTimeouts resolves the job's timeouts from the configured limits, refusing any that could
+// not bound a real wait. A run that executes the repo's check (check, integrate) holds for what the
+// repo contract's check costs, which is the repo's to declare and never the task's size: its wall
+// budget is the contract's largest timeout plus a margin whatever the tier, so no repo's check can
+// outlast it. The tier bounds only the agent's turns (task 7548).
+func startJobTimeouts(env Env, tier contract.Tier, kind contract.StageKind) (contract.JobTimeouts, error) {
 	wallS, err := wallBudgetForTier(env.Config.Limits.WallBudgetS, tier)
 	if err != nil {
 		return contract.JobTimeouts{}, err
+	}
+	if kind == contract.StageKindCheck || kind == contract.StageKindIntegrate {
+		wallS = checkWallBudgetS
 	}
 	timeouts := contract.JobTimeouts{
 		WallS:      wallS,

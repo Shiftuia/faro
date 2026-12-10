@@ -90,11 +90,15 @@ type checkFlow struct {
 	config func(cfg *contract.Config)
 	// checkImage, when set, is the check stage's own image key instead of repo-toolchain.
 	checkImage contract.Key
+	// tier, when set, is the task's tier instead of the example spec's S.
+	tier contract.Tier
 }
 
 type checkOutcome struct {
 	detail           contract.TaskDetail
 	implement, check *contract.Job
+	// checkUnit is the unit the worker submitted for the check run.
+	checkUnit *worker.UnitSpec
 	// db is the writer's database, open until the test ends.
 	db *sql.DB
 }
@@ -114,7 +118,7 @@ func runCheckFlow(t *testing.T, f runFixture, flow checkFlow) checkOutcome {
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
 	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)
-	reply := submitDeclared(t, writer, checkDeclaration(t, flow.checkImage), flow.repo.ID, nil)
+	reply := submitDeclaredTier(t, writer, checkDeclaration(t, flow.checkImage), flow.repo.ID, nil, flow.tier)
 
 	out := checkOutcome{db: db}
 	units := &quietUnit{}
@@ -137,7 +141,7 @@ func runCheckFlow(t *testing.T, f runFixture, flow checkFlow) checkOutcome {
 			must(t, w.Exec(ctx, string(job.Paths.RunDir)))
 			return
 		}
-		out.check = &job
+		out.check, out.checkUnit = &job, &spec
 		if flow.beforeCheck != nil {
 			flow.beforeCheck(t, f.fake, job)
 		}
@@ -349,10 +353,10 @@ func TestCheckThatCannotStartIsAFailureNotAVerdict(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		name, extra string
-		flow        checkFlow
-		class       contract.FailureClass
-		created     bool
+		name    string
+		flow    checkFlow
+		class   contract.FailureClass
+		created bool
 	}{
 		{name: "toolchain missing", class: contract.FailureClassToolchainMissing,
 			flow: checkFlow{startJob: onCheckJob(func(job map[string]any) {
@@ -366,12 +370,10 @@ func TestCheckThatCannotStartIsAFailureNotAVerdict(t *testing.T) {
 			flow: checkFlow{startJob: onCheckJob(func(job map[string]any) {
 				job["repos"].([]any)[0].(map[string]any)["checkout"] = nil
 			})}},
-		// 14400 s is the largest timeout_s and no shorter than any wall budget the fixture's tiers allow.
-		{name: "timeout not below the wall budget", extra: "timeout_s = 14400\n", class: contract.FailureClassProtocolError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			withAdapter(t, func(t *testing.T) {
-				f, repo := checkFixture(t, tc.extra)
+				f, repo := checkFixture(t, "")
 				flow := tc.flow
 				flow.repo, flow.execMayFail = repo, true
 				out := runCheckFlow(t, f, flow)

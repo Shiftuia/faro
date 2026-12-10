@@ -58,6 +58,14 @@ func (e *Engine) CreateTaskWithInputs(
 	return reply, err
 }
 
+// IntakeGuard names, for the repos of a spec, why they cannot take work, or "" when they can. It may
+// read git and the network, so it runs outside the writer's transaction.
+type IntakeGuard func(ctx context.Context, repos []contract.Key) string
+
+// SetIntakeGuard makes intake refuse a spec whose repos the guard rejects. The composition root sets it before
+// serving; a task whose idempotency key was already used still gets its original answer.
+func (e *Engine) SetIntakeGuard(g IntakeGuard) { e.intakeGuard = g }
+
 func (e *Engine) createTask(
 	ctx context.Context,
 	actor contract.Actor,
@@ -66,6 +74,16 @@ func (e *Engine) createTask(
 	place func(contract.UUID) error,
 ) (contract.IntakeResponse, error) {
 	var reply contract.IntakeResponse
+	var guarded *Refusal
+	if e.intakeGuard != nil && len(spec.Repos) > 0 {
+		repos := make([]contract.Key, 0, len(spec.Repos))
+		for _, r := range spec.Repos {
+			repos = append(repos, r.RepoID)
+		}
+		if why := e.intakeGuard(ctx, repos); why != "" {
+			guarded = refuse(contract.ErrorCodeSchemaInvalid, why)
+		}
+	}
 	err := e.commit(ctx, func(w *writer) error {
 		prior, found, err := w.prior(ctx, actor, spec.IdempotencyKey)
 		if err != nil {
@@ -97,6 +115,9 @@ func (e *Engine) createTask(
 			return err
 		}
 		e.observe()
+		if refusal == nil {
+			refusal = guarded
+		}
 		if refusal != nil {
 			return refusal
 		}

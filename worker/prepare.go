@@ -243,7 +243,7 @@ func (h *handling) prepareRwMainCheck(ctx context.Context, job contract.Job, rep
 		return nil, err
 	}
 	image, spec, err := prepare.ResolveCheck(
-		repo.RepoID, job.Dev, declared, job.Capacity.MemMiB, job.Timeouts.WallS, job.Spec.Check.Image)
+		repo.RepoID, job.Dev, declared, job.Capacity.MemMiB, job.Spec.Check.Image)
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +285,7 @@ func (h *handling) prepareRwMainIntegrate(ctx context.Context, job contract.Job,
 		return pins, prepare.OwnsWorkspace(job)
 	}
 	check := &job.Spec.Integrate.Check
-	image, spec, err := prepare.ResolveCheck(repo.RepoID, job.Dev, declared, job.Capacity.MemMiB, job.Timeouts.WallS, check.Image)
+	image, spec, err := prepare.ResolveCheck(repo.RepoID, job.Dev, declared, job.Capacity.MemMiB, check.Image)
 	if err != nil {
 		return nil, err
 	}

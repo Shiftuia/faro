@@ -36,6 +36,8 @@ type Engine struct {
 	agentSkillsCommit contract.GitSHA
 	now               func() time.Time
 	afterRead         func()
+	// intakeGuard, when set, names why a task's repos cannot take work; see SetIntakeGuard.
+	intakeGuard IntakeGuard
 	// broker serves ReconcileCapacity; nil when the configured broker needs an
 	// adapter and none was wired.
 	broker broker.Broker

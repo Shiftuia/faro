@@ -57,4 +57,4 @@ Each Go test comment names its matching criterion.
   remove (optional in the schema, so older results stay valid).
 - `writable_test.go` (E3, E6): a restart over the released `dev.repo-lite` v1 (`testdata/released/`) registers
   the shipped active version beside it once every repo has a `live_path` clone (refused naming the repo without
-  one), and an active `rw-main` type with empty params passes every startup check.
+  one), and an active `rw-main` type with empty params passes every startup check. `intake_contract_test.go` (task 7548): each repo's remote main holds a `faro-contract.toml` whose `[dev.check] timeout_s` is 0, 1000000 or 3600, faro's clone and the live path cloning it; an S dev.repo-lite task on the first two is refused with a 4xx naming the repo and `timeout_s`, storing no task, and on the third is created.

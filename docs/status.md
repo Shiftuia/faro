@@ -37,6 +37,8 @@ Landed 2026-12-10: `dev.repo` v7, `faro/result.implement.v4` (task 5844; live ta
 
 Landed 2026-12-10: an implement run that edits a protected test (a path the test author changed in this task, even under a repo-contract protected path) is no `permission_violation`: the harvest leaves the edit out of its commit and the run ends `test_wrong`, the protected diff its evidence (task 6162; live video-studio #5832 twice and hostres); a contract or gate-script edit is still refused; not yet run on the host (see Not verified). Kill metric: of the next ten `dev.repo` tasks, none stops at a gate for an implementer's protected test edit; checkpoint 2026-12-24.
 
+Landed 2026-12-10: a check run's and integrate's wall budget is the repo contract's largest check timeout (14400 s) plus 600 s whatever the tier, so an S task in a repo whose `timeout_s` reaches the S budget passes check (task 7548; live video-studio #4355 failed every check `protocol_error`); intake reads each task repo's contract at its main and refuses an unusable one (a `timeout_s` outside 1..14400) naming the repo; not yet run on the host (see Not verified). Shortcut: the wall is the schema maximum, not the repo's own timeout, so a check holds its lease cap longer than it runs.
+
 Landed 2026-12-08: `dev.repo` v6, an `implement` run answering a red check on the merged tree may end `rerun` with its evidence on an unchanged tree and integrate runs again once; `faro/result.integrate.v2` keeps the go test FAIL lines of the whole output (task 4555; live hostres #3505 was refused `harvest_refused` for a flaky step4 under host load); not yet run on the host (see Not verified). Kill metric: of the next ten red merged checks, none stops at a gate for a failure that is not the change's; checkpoint 2026-12-22.
 
 Landed 2026-12-08: found items become backlog tasks, `dev.repo` v5 and `dev.repo-lite` v8 (task 3791): the results of write_tests, implement and review carry `found`, and when the run is accepted the writer files each item and each non-blocking review finding as an unreleased p3 task labelled `found-by-<seq>` in the same transaction; agents never write a work list into this file; not yet run on the host (see Not verified). Kill metric: of the next ten `dev.repo` tasks, none leaves a work list in a repo's status file; checkpoint 2026-12-21.
@@ -57,6 +59,7 @@ In the backlog: `faro task list --state backlog --label defect` (every former K-
 
 | Behaviour | What proves it | Owner |
 |---|---|---|
+| A check's wall budget from the repo (task 7548) | a real S task in a repo whose `[dev.check] timeout_s` is at least the S budget passes check and lands; a repo contract with a nonsense `timeout_s` is refused at intake naming the repo | dev |
 | Conflict-return harvest (task 3081) | a real `dev.repo` task whose integrate conflicts on a path main changed under a protected entry returns to implement, rebases and is recorded, not refused | dev.repo |
 | Restart and `kill -9` recovery with real units | G-1a–G-1d, G-1g–G-1i, G-2, G-2b–G-2e, G-2g, L-2 on the host | kill matrix |
 | Container isolation, read-only mounts, restricted model egress, lease loss, stop and OOM on the host | `go test -tags realproc ./acceptance/step10` on the host; L-1, L-3b, L-5–L-7, R-3; a real stop and an OOM settle without swap or orphans | kill matrix |
