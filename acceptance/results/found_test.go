@@ -4,7 +4,7 @@ package results_test
 // a list of at most 20 items, each {title, brief, tier, kind, repo} with title one line of 1 to 200 characters,
 // brief a block of 1 to 8000, tier S, M or L, kind defect, debt or spec-gap and repo a key. The predecessors stay
 // frozen for the tasks pinned to them; the status enums do not change. result.implement.v3 (task 4555) keeps found
-// and adds the outcome rerun.
+// and adds the outcome rerun; its successor result.implement.v4 (task 5844) keeps both.
 
 import (
 	"encoding/json"
@@ -25,7 +25,7 @@ var foundSchemas = []struct {
 	{"result.tests.v3.json", "faro/result.tests.v3", []contract.StageOutcome{"done", "blocked", "test_right", "no_tests"},
 		map[string]any{"status": "done", "title": "Fixture tests", "summary": "Wrote the tests.", "changes_md": "Tests.",
 			"checks": []any{}, "question": nil, "test_right": nil, "no_tests": nil}},
-	{"result.implement.v3.json", "faro/result.implement.v3", []contract.StageOutcome{"done", "blocked", "test_wrong", "rerun"},
+	{"result.implement.v4.json", "faro/result.implement.v4", []contract.StageOutcome{"done", "blocked", "test_wrong", "rerun"},
 		map[string]any{"status": "done", "title": "Fixture change", "summary": "Changed the fixture.", "changes_md": "One change.",
 			"checks": []any{}, "question": nil, "test_wrong": nil, "rerun": nil}},
 	{"result.review.v2.json", "faro/result.review.v2", []contract.StageOutcome{"approve", "changes", "blocked"},

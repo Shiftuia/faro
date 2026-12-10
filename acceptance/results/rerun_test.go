@@ -1,8 +1,8 @@
 package results_test
 
-// implement's rerun outcome (task 4555) is data in the shipped faro/result.implement.v3, dev.repo v6's implement
-// schema: result.implement.v2 with the outcome rerun and the required nullable member rerun, on rerun an object of
-// three agent text blocks: what failed on the merged tree (1 to 4000 characters), what the run re-ran on the unchanged
+// implement's rerun outcome (task 4555) is data in faro/result.implement.v3, kept in the shipped
+// faro/result.implement.v4 (dev.repo v7's implement schema, task 5844): result.implement.v2 with the outcome rerun and
+// the required nullable member rerun, on rerun an object of three agent text blocks: what failed on the merged tree (1 to 4000 characters), what the run re-ran on the unchanged
 // tree (1 to 4000) and the results (1 to 16000). Whether it is non-null exactly on rerun, and when rerun may be
 // answered, is core's rule.
 
@@ -15,8 +15,8 @@ import (
 )
 
 func TestRerunIsAnImplementOutcomeWithItsEvidence(t *testing.T) {
-	s := parseShipped(t, "result.implement.v3.json")
-	equal(t, "id", s.ID(), "faro/result.implement.v3")
+	s := parseShipped(t, "result.implement.v4.json")
+	equal(t, "id", s.ID(), "faro/result.implement.v4")
 	if keys, want := s.RoutingKeys(), []contract.StageOutcome{"done", "blocked", "test_wrong", "rerun"}; !slices.Equal(keys, want) {
 		t.Fatalf("routing keys %v, want %v", keys, want)
 	}

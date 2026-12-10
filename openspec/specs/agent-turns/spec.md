@@ -14,7 +14,7 @@ Agents SHALL run only through official CLIs on subscription credentials from the
 - **AND** from the host environment the CLI child gets only `RuntimeEnv` names (the container adds `PWD`, `CLAUDE_CONFIG_DIR` and `TMPDIR`); `RuntimeEnv` admits no name that can carry a credential
 
 ### Requirement: Native structured output and one repair (FR-29)
-The CLI SHALL get the job's derived wire copy through its native schema flag (`--json-schema`, `stream-json`); the worker alone SHALL validate the candidate, once, against the job's result schema, its agent text rule and the envelope, and a refusal SHALL get one repair turn resuming the confirmed session with typed errors, a second refusal ending `invalid_output`.
+The CLI SHALL get the job's derived wire copy through its native schema flag (`--json-schema`, `stream-json`); the worker alone SHALL validate the candidate, once, against the job's result schema, its agent text rule and the envelope, and a refusal SHALL get one repair turn resuming the confirmed session with typed errors, each naming the bound (a `maxLength`, `minLength`, `maxItems` or `minItems` value) its schema sets at the path, a second refusal ending `invalid_output`.
 
 #### Scenario: Repair (step10: TestContainerLaunchAndRepair; step9: TestClaudeRunner)
 - **WHEN** a candidate is missing or breaks the schema; the repair succeeds; it fails again
@@ -23,7 +23,7 @@ The CLI SHALL get the job's derived wire copy through its native schema flag (`-
 
 #### Scenario: The job's schema decides (step3: TestStartJobCarriesTheStageResultSchema; step9: TestWorkerValidatesAgainstTheJobSchema)
 - **WHEN** an agent stage is admitted; a job names a non-research result schema; its candidate breaks that schema's text rule, then fits; a second job's candidates break it twice
-- **THEN** its start job carries the declared schema's id, digest, bytes and wire; the CLI gets that job's wire; one repair naming the path, then `result.json`; `invalid_output` with the violations
+- **THEN** its start job carries the declared schema's id, digest, bytes and wire; the CLI gets that job's wire; one repair naming the path and, for a length or size keyword, its bound, then `result.json`; `invalid_output` with the violations
 
 #### Scenario: A stopping run's result is checked once (step8: TestGraceResultIsCheckedOnce, TestCollectedResultMustFitStageBeforeStopPrecedence; results: TestASchemaHasOneBodyCheck)
 - **WHEN** the last turn of a run with `closed.json`, or a `result.json` found at collection, breaks the text rule or the envelope's question rules

@@ -99,7 +99,7 @@ func stagesOf(d *devWorld) []contract.Key {
 	return stages
 }
 
-// The shipped dev.repo is version 6: integrate follows deliver, kind integrate with the check's capacity, holding the
+// The shipped dev.repo is version 7 (version 6 plus a test_wrong listing every wrong test): integrate follows deliver, kind integrate with the check's capacity, holding the
 // task's repo lease, its input the check; implement takes integrate's result as input; landed ends landed, skipped
 // ends checked, and conflict and failed each go back to implement once, then open a failure gate; implement's rerun
 // goes to integrate again, unbounded itself since the integrate return it answers is bounded.
@@ -108,7 +108,7 @@ func TestShippedDevRepoIntegratesAfterItsDelivery(t *testing.T) {
 	if err := json.Unmarshal(shipped.WorkType(t, "dev.repo"), &decl); err != nil {
 		t.Fatal(err)
 	}
-	equal(t, "dev.repo version", decl.Version, 6)
+	equal(t, "dev.repo version", decl.Version, 7)
 	var ids []contract.Key
 	stages := map[contract.Key]contract.WorkTypeStage{}
 	for _, s := range decl.Stages {

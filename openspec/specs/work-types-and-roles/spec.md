@@ -364,7 +364,7 @@ An edge MAY declare `test_return`: on `test_wrong`, a stage that protects the ta
 
 #### Scenario: The round trip (step3: TestTestWrongReturnsTheTaskToTheTestAuthor, TestFixedTestsRunImplementFreshOnThem, TestTestRightKeepsTheTestsAndRunsImplementFresh)
 - **WHEN** `implement` ends `test_wrong` after tests were written; the author then ends `done` or `test_right`
-- **THEN** no gate opens; the author's job holds the implementer's result, its recorded tree and the `answer` return; `implement` runs fresh with the author's result, every tests output protected and the `rerun` return, and a later `implement` run names none
+- **THEN** no gate opens (a `test_wrong` listing 20 tests included: the one return carries them all); the author's job holds the implementer's result, its recorded tree and the `answer` return; `implement` runs fresh with the author's result, every tests output protected and the `rerun` return, and a later `implement` run names none
 
 #### Scenario: Answers need a return (step3: TestTestRightWithoutAReturnIsInvalidOutput, TestQuestionDuringAReturnKeepsItOutstanding, TestTestsAcrossAGateAreNoReturn)
 - **WHEN** the entry author, or one resumed after a question with no return, ends `test_right`; the author asks a question while answering a return; two tests outputs surround a question
@@ -375,7 +375,7 @@ An edge MAY declare `test_return`: on `test_wrong`, a stage that protects the ta
 - **THEN** the `test_right` is `invalid_output` behind a failure gate and no `implement` run follows; the input is the author's own question with the implementer's `test_wrong` alongside, and the owner's answer is kept
 
 #### Scenario: Typed payloads (step3: TestTestReturnPayloadsArePresentExactlyOnTheirOutcome)
-- **WHEN** `test_wrong` lacks its test, `done` names one, `test_right` lacks its reason
+- **WHEN** `test_wrong` lacks its tests (`dev.repo` v7: 1 to 50 entries of `test` and `reason`, with one `evidence`; v6 and earlier one `test`, `reason`, `evidence`), `done` names one, `test_right` lacks its reason
 - **THEN** each body is `invalid_output`
 
 #### Scenario: Opt-in (step3: TestOutcomesOfTheSameNameWithoutAReturnEdgeFollowTheirEdge, TestDevRepoV1TasksRouteAsBefore; results: TestAMemberNamedAfterAnOutcomeIsAnOrdinaryMember)

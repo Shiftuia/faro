@@ -3,6 +3,7 @@ package worker
 import (
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
@@ -35,11 +36,11 @@ func repairOf(
 	broken []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem,
 	left time.Duration,
 ) (Invocation, error) {
-	list, err := encode(broken)
+	agent := *rejected.Job.Spec.Agent
+	list, err := encode(withBounds(&agent, broken))
 	if err != nil {
 		return Invocation{}, err
 	}
-	agent := *rejected.Job.Spec.Agent
 	agent.Session = contract.AgentSpecSession{
 		Mode:                 contract.AgentSpecSessionModeResume,
 		SessionID:            session,
@@ -50,6 +51,42 @@ func repairOf(
 	next.Wall = left
 	next.Stdin = fmt.Appendf(nil, repairPrompt, agent.Result.ID, list)
 	return next, nil
+}
+
+// violationRecord is one validator error as the repair prompt shows it: the bound
+// that the schema sets at the path is there, so an agent that overflowed it can fit
+// it instead of repeating the same output.
+type violationRecord struct {
+	Keyword string `json:"keyword"`
+	Path    string `json:"path"`
+	Bound   *int   `json:"bound,omitempty"`
+}
+
+// withBounds pairs each violation of a length or size keyword with the value that the
+// schema sets for it at that path, read from the schema the result was checked against
+// (the client's output schema and the envelope question included). A violation whose
+// schema node cannot be found (a rule the schema does not enforce, or a schema that
+// does not parse) keeps no bound.
+func withBounds(
+	agent *contract.AgentSpec,
+	broken []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem,
+) []violationRecord {
+	sch, _ := agentSchema(agent)
+	out := make([]violationRecord, 0, len(broken))
+	for _, v := range broken {
+		rec := violationRecord{Keyword: v.Keyword, Path: v.Path}
+		keyword := v.Keyword[strings.LastIndexByte(v.Keyword, '/')+1:]
+		switch keyword {
+		case "maxLength", "minLength", "maxItems", "minItems":
+			if sch != nil {
+				if bound, ok := sch.Bound(v.Path, keyword); ok {
+					rec.Bound = &bound
+				}
+			}
+		}
+		out = append(out, rec)
+	}
+	return out
 }
 
 // baselineAfter is the cumulative cost that the turn after one of session starts
@@ -84,7 +121,8 @@ Finish with exactly one corrected result that does. Do not repeat work you have
 finished.
 
 Each validator error names a JSON Pointer into your result, empty for the result
-as a whole, and the schema keyword or rule it breaks there. "required" on the
+as a whole, and the schema keyword or rule it breaks there. A "bound" is the
+limit the schema sets there (a length or an item count): fit it. "required" on the
 empty path can mean that there was no structured result at all. The rules the
 schema does not enforce are in its field descriptions.
 

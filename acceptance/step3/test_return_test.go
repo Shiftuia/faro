@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,11 +19,26 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// wrongTest is the implementer's typed claim against one protected test.
+// wrongTest is the implementer's typed claim against one protected test, in faro/result.implement.v4's shape: the
+// list of wrong tests, each with its reason, and one evidence block.
 func wrongTest() map[string]any {
-	return map[string]any{"test": "acceptance/step3/fixture_test.go TestFixture",
-		"reason":   "The test wants an error the brief never asks for.",
-		"evidence": "AC-1 says the call succeeds; the test asserts it fails:\n\tfixture_test.go:12: want an error"}
+	return wrongTests(1)
+}
+
+// wrongTests is the implementer's typed claim against n protected tests (fixture_test.go TestFixture, then
+// TestFixture2 and on), each with its own reason, under one evidence block.
+func wrongTests(n int) map[string]any {
+	tests := make([]any, 0, n)
+	for i := 1; i <= n; i++ {
+		name := "acceptance/step3/fixture_test.go TestFixture"
+		if i > 1 {
+			name += strconv.Itoa(i)
+		}
+		tests = append(tests, map[string]any{"test": name,
+			"reason": "The test wants an error the brief never asks for (case " + strconv.Itoa(i) + ")."})
+	}
+	return map[string]any{"tests": tests,
+		"evidence": "AC-1 says the call succeeds; the tests assert it fails:\n\tfixture_test.go:12: want an error"}
 }
 
 // rightTest is the test author's typed answer that the disputed test stands.
@@ -124,6 +140,33 @@ func TestTestWrongReturnsTheTaskToTheTestAuthor(t *testing.T) {
 	if !writesProtected(job) {
 		t.Fatal("returned write_tests job does not write the repo's protected paths")
 	}
+	wantTestReturn(t, "returned write_tests", job, contract.TestReturnSideAnswer, impl)
+}
+
+// The live defect of task 5623: an implementer that holds many tests wrong returns them all at once. Its test_wrong
+// listing 20 tests, each with its reason, is accepted: the task goes to the test author with no gate, and the
+// author's job carries the whole list and the evidence, so one answer covers every disputed test.
+func TestManyWrongTestsReturnToTheTestAuthorInOneReturn(t *testing.T) {
+	d := newDevWorld(t, "dev.repo")
+	tests := d.submit()
+	d.admit(tests)
+	d.finish(tests, testsSchema, contract.StageOutcomeDone, testsBody("done"), output(tests, sha("b"), sha("1")))
+	impl := d.next(tests, "implement")
+	d.admit(impl)
+	body := implBody("test_wrong")
+	body["test_wrong"] = wrongTests(20)
+	r := d.finish(impl, implSchema, "test_wrong", body, output(impl, sha("1"), sha("2")))
+	if rec := d.run(impl); rec.State != contract.StageRunStateSucceeded || rec.RoutingKey == nil || *rec.RoutingKey != "test_wrong" {
+		t.Fatalf("implement %s(%v) key %v, want succeeded on test_wrong\n%s", rec.State, rec.FailureClass, rec.RoutingKey,
+			describe(r.in, r.out))
+	}
+	if g := d.openGate(); g != nil {
+		t.Fatalf("a test_wrong listing 20 tests opened gate %+v, want the test author to answer", *g)
+	}
+	returned := d.next(impl, "write_tests")
+	job := d.admit(returned)
+	stageResultFrom(t, job, impl, "implement", "test_wrong")
+	sameJSON(t, "every disputed test as input", job.Spec.Agent.Inputs.StageResult.Body["test_wrong"], wrongTests(20))
 	wantTestReturn(t, "returned write_tests", job, contract.TestReturnSideAnswer, impl)
 }
 

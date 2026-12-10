@@ -1,12 +1,14 @@
 package results_test
 
 // The test return's two result schemas are data like any other: the implementer's names test_wrong among its
-// outcomes with the disputed test, the test author's test_right with its reason, each member required and nullable,
+// outcomes with the disputed tests, the test author's test_right with its reason, each member required and nullable,
 // checked by the one body check. Nothing about either reaches the validation of an unrelated schema.
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
@@ -42,7 +44,7 @@ func returnBody(t *testing.T, status string, extra map[string]any) []byte {
 // The schemas are shape alone: whether a payload must be non-null on its outcome is core's rule for a declaration
 // with the test return, so a null payload fits here on any status.
 func TestTestReturnSchemasNameTheirOutcomesAndPayloads(t *testing.T) {
-	wrong := map[string]any{"test": "tests/fixture_test.go TestFixture", "reason": "AC-1 says 1.",
+	wrong := map[string]any{"tests": []any{map[string]any{"test": "tests/fixture_test.go TestFixture", "reason": "AC-1 says 1."}},
 		"evidence": "fixture_test.go:1: want 2\n\tgot 1"}
 	right := map[string]any{"reason": "AC-1 says 2.\nThe test stands."}
 	for _, tc := range []struct {
@@ -53,15 +55,17 @@ func TestTestReturnSchemasNameTheirOutcomesAndPayloads(t *testing.T) {
 		extra  map[string]any
 		path   string // "" when the body fits, "any" for some violation
 	}{
-		{"result.implement.v3.json", "faro/result.implement.v3", []contract.StageOutcome{"done", "blocked", "test_wrong", "rerun"},
+		{"result.implement.v4.json", "faro/result.implement.v4", []contract.StageOutcome{"done", "blocked", "test_wrong", "rerun"},
 			"test_wrong", map[string]any{"test_wrong": wrong, "rerun": nil}, ""},
-		{"result.implement.v3.json", "faro/result.implement.v3", nil, "done", map[string]any{"test_wrong": nil, "rerun": nil}, ""},
-		{"result.implement.v3.json", "faro/result.implement.v3", nil, "done", map[string]any{"test_wrong": "absent", "rerun": nil}, "any"},
-		{"result.implement.v3.json", "faro/result.implement.v3", nil, "test_wrong",
-			map[string]any{"test_wrong": map[string]any{"test": "a\nb", "reason": "r", "evidence": "e"}, "rerun": nil}, "/test_wrong/test"},
-		{"result.implement.v3.json", "faro/result.implement.v3", nil, "test_wrong",
-			map[string]any{"test_wrong": map[string]any{"test": "t", "reason": "r"}, "rerun": nil}, "/test_wrong"},
-		{"result.implement.v3.json", "faro/result.implement.v3", nil, "test_right", map[string]any{"test_wrong": nil, "rerun": nil}, "/status"},
+		{"result.implement.v4.json", "faro/result.implement.v4", nil, "done", map[string]any{"test_wrong": nil, "rerun": nil}, ""},
+		{"result.implement.v4.json", "faro/result.implement.v4", nil, "done", map[string]any{"test_wrong": "absent", "rerun": nil}, "any"},
+		{"result.implement.v4.json", "faro/result.implement.v4", nil, "test_wrong",
+			map[string]any{"test_wrong": map[string]any{"tests": []any{map[string]any{"test": "a\nb", "reason": "r"}}, "evidence": "e"},
+				"rerun": nil}, "/test_wrong/tests/0/test"},
+		{"result.implement.v4.json", "faro/result.implement.v4", nil, "test_wrong",
+			map[string]any{"test_wrong": map[string]any{"tests": []any{map[string]any{"test": "t", "reason": "r"}}}, "rerun": nil},
+			"/test_wrong"},
+		{"result.implement.v4.json", "faro/result.implement.v4", nil, "test_right", map[string]any{"test_wrong": nil, "rerun": nil}, "/status"},
 		{"result.tests.v3.json", "faro/result.tests.v3", []contract.StageOutcome{"done", "blocked", "test_right", "no_tests"},
 			"test_right", map[string]any{"test_right": right, "no_tests": nil}, ""},
 		{"result.tests.v3.json", "faro/result.tests.v3", nil, "done", map[string]any{"test_right": nil, "no_tests": nil}, ""},
@@ -90,6 +94,72 @@ func TestTestReturnSchemasNameTheirOutcomesAndPayloads(t *testing.T) {
 				t.Errorf("%s %s %v: violations %+v, want one at %s", tc.file, tc.status, tc.extra, errs, tc.path)
 			}
 		}
+	}
+}
+
+// wrongList is a faro/result.implement.v4 test_wrong of n tests, the members of edit replacing the first test's own
+// ("absent" removes one).
+func wrongList(n int, edit map[string]any) map[string]any {
+	tests := make([]any, 0, n)
+	for i := range n {
+		tests = append(tests, map[string]any{"test": fmt.Sprintf("acceptance/fixture/fixture_test.go TestFixture%02d", i+1),
+			"reason": fmt.Sprintf("Test %d contradicts AC-1: the brief asks for success.", i+1)})
+	}
+	if n > 0 {
+		first := tests[0].(map[string]any)
+		for k, v := range edit {
+			if v == "absent" {
+				delete(first, k)
+				continue
+			}
+			first[k] = v
+		}
+	}
+	return map[string]any{"tests": tests, "evidence": "fixture_test.go:12: want an error\n\tgot nil\nAC-1: the call succeeds."}
+}
+
+// The live defect of task 5623: the implementer found dozens of contradicting tests, and result.implement.v3's
+// test_wrong held one test of at most 500 characters, so every result naming them all broke the schema.
+// faro/result.implement.v4's test_wrong lists the tests, 1 to 50, each {test, reason} with test one line of 1 to 500
+// characters and reason a block of 1 to 4000, under one evidence block of 1 to 32000.
+func TestTestWrongListsEveryWrongTestWithItsReason(t *testing.T) {
+	s := parseShipped(t, "result.implement.v4.json")
+	equal(t, "id", s.ID(), "faro/result.implement.v4")
+	for _, tc := range []struct {
+		name  string
+		wrong any
+		path  string // "" when the body fits, else the path of a violation
+	}{
+		{"twenty tests", wrongList(20, nil), ""},
+		{"one test", wrongList(1, nil), ""},
+		{"fifty tests", wrongList(50, nil), ""},
+		{"fifty-one tests", wrongList(51, nil), "/test_wrong/tests"},
+		{"no test", wrongList(0, nil), "/test_wrong/tests"},
+		{"a test over 500 characters", wrongList(20, map[string]any{"test": strings.Repeat("t", 501)}), "/test_wrong/tests/0/test"},
+		{"a test of 500 characters", wrongList(20, map[string]any{"test": strings.Repeat("t", 500)}), ""},
+		{"an empty test name", wrongList(2, map[string]any{"test": ""}), "/test_wrong/tests/0/test"},
+		{"a test without its reason", wrongList(2, map[string]any{"reason": "absent"}), "/test_wrong/tests/0"},
+		{"a reason over 4000 characters", wrongList(2, map[string]any{"reason": strings.Repeat("r", 4001)}), "/test_wrong/tests/0/reason"},
+		{"a member of the test's own", wrongList(2, map[string]any{"evidence": "per test"}), "/test_wrong/tests/0"},
+		{"evidence over 32000 characters", map[string]any{"tests": wrongList(1, nil)["tests"], "evidence": strings.Repeat("e", 32001)},
+			"/test_wrong/evidence"},
+		{"no evidence", map[string]any{"tests": wrongList(3, nil)["tests"]}, "/test_wrong"},
+		{"v3's single test", map[string]any{"test": "a_test.go TestA", "reason": "r", "evidence": "e"}, "/test_wrong"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			errs := s.Validate(returnBody(t, "test_wrong", map[string]any{"test_wrong": tc.wrong, "rerun": nil}), false)
+			if tc.path == "" {
+				if len(errs) != 0 {
+					t.Fatalf("violations %+v, want none", errs)
+				}
+				return
+			}
+			if !slices.ContainsFunc(errs, func(e contract.EventPayloadStageRunEndedFailureValidatorErrorsElem) bool {
+				return string(e.Path) == tc.path
+			}) {
+				t.Fatalf("violations %+v, want one at %s", errs, tc.path)
+			}
+		})
 	}
 }
 

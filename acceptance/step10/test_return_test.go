@@ -9,6 +9,7 @@ package step10_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,7 +30,7 @@ import (
 
 const (
 	testsSchemaFile = "schemas/result.tests.v3.json"
-	implSchemaFile  = "schemas/result.implement.v3.json"
+	implSchemaFile  = "schemas/result.implement.v4.json"
 	// fixtureTest is the protected test the scripts write and dispute.
 	fixtureTest = "tests/fixture_test.go"
 )
@@ -104,9 +105,22 @@ func asked() map[string]any {
 			map[string]any{"id": "theirs", "label": "Theirs"}}}}
 }
 
+// testWrong is an implementer's test_wrong disputing the fixture test alone.
 func testWrong() map[string]any {
-	return map[string]any{"status": "test_wrong", "test_wrong": map[string]any{"test": fixtureTest + " TestFixture",
-		"reason": "The test wants 2; AC-1 says 1.", "evidence": "fixture_test.go:1: want 2"}}
+	return testsWrong(1)
+}
+
+// testsWrong is an implementer's test_wrong disputing n tests of the fixture file, each with its reason, under one
+// evidence block: each name is long, as a subtest path of a real suite is, so that the list together runs far past the
+// 500 characters one test name may take.
+func testsWrong(n int) map[string]any {
+	tests := make([]any, 0, n)
+	for i := 1; i <= n; i++ {
+		name := fmt.Sprintf("%s TestFixture/case_%02d_%s", fixtureTest, i, strings.Repeat("contradicts_ac_1_", 5))
+		tests = append(tests, map[string]any{"test": name, "reason": fmt.Sprintf("Case %d wants 2; AC-1 says 1.", i)})
+	}
+	return map[string]any{"status": "test_wrong", "test_wrong": map[string]any{"tests": tests,
+		"evidence": "fixture_test.go:1: want 2"}}
 }
 
 func testRight() map[string]any {
@@ -357,6 +371,41 @@ func TestFixedTestReachesTheCheckThroughAnUnchangedDone(t *testing.T) {
 		}
 		commit := wantEmptyCommit(t, repo, rerun, returned.Output.Commit)
 		wantChecked(t, out, runs[4], rerun.ID, commit)
+	})
+}
+
+// The live defect of task 5623: an implementer that holds 20 tests wrong names them all in one test_wrong, together far
+// longer than one test name may be. The worker accepts that result, the run succeeds on test_wrong with no failure
+// gate, and the returned author's published job carries the whole list and the evidence; its fix reaches the check.
+func TestTwentyWrongTestsReachTheTestAuthorInOneReturn(t *testing.T) {
+	withAdapter(t, func(t *testing.T) {
+		f, repo := checkFixture(t, "")
+		wrong := testsWrong(20)
+		out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{
+			{"write_tests", editFiles(map[string]string{fixtureTest: "want 2\n"}), nil},
+			{"implement", editFiles(map[string]string{"src/code.go": "package main // 5\n"}), wrong},
+			{"write_tests", editFiles(map[string]string{fixtureTest: "want 1\n"}), nil},
+			{"implement", unchanged, nil},
+		}})
+		runs := wantStages(t, out.detail, "write_tests", "implement", "write_tests", "implement", "check")
+		impl, returned := runs[1], runs[2]
+		if impl.State != contract.StageRunStateSucceeded || impl.RoutingKey == nil || *impl.RoutingKey != "test_wrong" {
+			t.Fatalf("implement %s(%s) on %v, want succeeded on test_wrong", impl.State, optional(impl.FailureClass), impl.RoutingKey)
+		}
+		for _, g := range out.detail.Gates {
+			t.Errorf("gate %s (%s) opened, want none: the list fits its schema", g.ID, g.Kind)
+		}
+		wantReturn(t, out, returned.ID, contract.TestReturnSideAnswer, impl.ID)
+		in := out.jobs[returned.ID].Spec.Agent.Inputs.StageResult
+		if in == nil || in.StageRunID != impl.ID || in.RoutingKey != "test_wrong" {
+			t.Fatalf("returned author's input %+v, want implement run %s's test_wrong", in, impl.ID)
+		}
+		got, err := json.Marshal(in.Body["test_wrong"])
+		must(t, err)
+		want, err := json.Marshal(wrong["test_wrong"])
+		must(t, err)
+		equal(t, "every disputed test in the author's input", string(got), string(want))
+		wantChecked(t, out, runs[4], runs[3].ID, wantEmptyCommit(t, repo, runs[3], returned.Output.Commit))
 	})
 }
 
