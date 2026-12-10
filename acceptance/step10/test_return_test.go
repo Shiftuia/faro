@@ -3,13 +3,14 @@ package step10_test
 // The test return through the writer, the dispatcher, the container worker and its harvest on local Git: an
 // implementer's test_wrong sends the task back to the test author on the implementer's recorded tree; the author's
 // fixed tests or test_right run implement fresh, whose unchanged done is recorded as an empty commit on its checkout
-// so the check takes the corrected tree. test_right must leave the tree unchanged, and only a return, never a gate
-// between two tests outputs, lets an implementer end done unchanged.
+// so the check takes the corrected tree. test_right must leave the tree unchanged. An implementer's done right after
+// the tests, with or without a return, is an empty commit when unchanged (declared-stage-outcomes, task 5979).
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -54,6 +55,12 @@ func returnDeclaration(t *testing.T) []byte {
 		map[string]any{"from": "check", "on": "passed", "to": to(nil, "checked")},
 		map[string]any{"from": "check", "on": "failed", "to": to("failure", nil)},
 	}
+	// Without integrate, rerun's precondition names no stage of the declaration.
+	if rules, ok := d["stages"].([]any)[1].(map[string]any)["agent"].(map[string]any)["outcomes"].(map[string]any); ok {
+		if rerun, ok := rules["rerun"].(map[string]any); ok {
+			delete(rerun, "only_after")
+		}
+	}
 	for _, e := range d["edges"].([]any) {
 		m := e.(map[string]any)
 		if m["from"] == "implement" && m["on"] == "rerun" {
@@ -82,6 +89,10 @@ type agentStep struct {
 type returnFlow struct {
 	repo  contract.ConfigReposElem
 	steps []agentStep
+	// declaration, when set, replaces returnDeclaration (named devProbe); schemas, when set, are the result schemas
+	// it names by schemas/<file>, instead of the shipped tests and implement schemas.
+	declaration []byte
+	schemas     map[string][]byte
 }
 
 type returnOutcome struct {
@@ -141,10 +152,17 @@ func runReturnFlow(t *testing.T, f runFixture, flow returnFlow) returnOutcome {
 	local := broker.NewNone()
 	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)
 
-	raw := returnDeclaration(t)
-	all := shipped.AllSchemas(t)
-	decls, err := worktype.Load(map[string][]byte{devProbe + ".json": raw, testsSchemaFile: all[testsSchemaFile],
-		implSchemaFile: all[implSchemaFile]})
+	raw := flow.declaration
+	if raw == nil {
+		raw = returnDeclaration(t)
+	}
+	files := map[string][]byte{devProbe + ".json": raw}
+	if flow.schemas == nil {
+		all := shipped.AllSchemas(t)
+		flow.schemas = map[string][]byte{testsSchemaFile: all[testsSchemaFile], implSchemaFile: all[implSchemaFile]}
+	}
+	maps.Copy(files, flow.schemas)
+	decls, err := worktype.Load(files)
 	must(t, err)
 	must(t, writer.ApplyConfig(ctx, rev, []engine.WorkTypeBody{{Ref: decls[0].Ref, JSON: raw, Schemas: decls[0].Schemas}}))
 	spec := example[contract.TaskSpec](t, "task-spec.research")
@@ -178,10 +196,7 @@ func runReturnFlow(t *testing.T, f runFixture, flow returnFlow) returnOutcome {
 			if job.Stage != step.stage {
 				t.Fatalf("a %s run where the script has %s", job.Stage, step.stage)
 			}
-			result := map[string]any{"test_right": nil, "no_tests": nil}
-			if job.Stage == "implement" {
-				result = map[string]any{"test_wrong": nil, "rerun": nil}
-			}
+			result := nullMembers(t, job)
 			for k, v := range step.result {
 				result[k] = v
 			}
@@ -243,6 +258,23 @@ func runReturnFlow(t *testing.T, f runFixture, flow returnFlow) returnOutcome {
 		t.Errorf("%d scripted steps never ran, the first at %s\nruns %q", len(steps), steps[0].stage, ended(detail().StageRuns))
 	}
 	out.detail = detail()
+	return out
+}
+
+// nullMembers is a result's members beyond devTurn's own, each null: every top-level property of the job's result
+// schema that names an outcome-bound payload (test_right, no_tests, test_wrong, rerun).
+func nullMembers(t *testing.T, job contract.Job) map[string]any {
+	t.Helper()
+	var schema struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	must(t, json.Unmarshal([]byte(job.Spec.Agent.Result.Schema), &schema))
+	out := map[string]any{}
+	for _, member := range []string{"test_right", "no_tests", "test_wrong", "rerun"} {
+		if _, ok := schema.Properties[member]; ok {
+			out[member] = nil
+		}
+	}
 	return out
 }
 
@@ -488,34 +520,38 @@ func TestQuestionDuringAReturnStillReachesTheCheck(t *testing.T) {
 	})
 }
 
-// Two tests outputs around a question are no return: the implement run after them ends done unchanged and its
-// harvest refuses it as before, harvest_refused(no_change), recording nothing.
-func TestTestsAcrossAGateGiveNoUnchangedDone(t *testing.T) {
-	withAdapter(t, func(t *testing.T) {
-		f, repo := checkFixture(t, "")
-		asking := asked()
-		out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{
-			{"write_tests", editFiles(map[string]string{fixtureTest: "want 2\n"}), asking},
-			{"write_tests", editFiles(map[string]string{"tests/second_test.go": "want 3\n"}), nil},
-			{"implement", unchanged, nil},
-		}})
-		runs, stages := runsOf(out.detail)
-		if len(runs) < 3 || !slices.Equal(stages[:3], []contract.Key{"write_tests", "write_tests", "implement"}) {
-			t.Fatalf("runs at %v, want write_tests, write_tests, implement first", stages)
+// A tests-only task (task 5979): the implementer finds the tests already pass and ends done without changing the
+// tree, right after the tests or after tests written across a question. Its done is an empty commit on the newest
+// tests output, never harvest_refused(no_change), the check passes on that commit and no job names a return.
+func TestATestsOnlyTaskReachesTheCheckThroughAnUnchangedDone(t *testing.T) {
+	for _, gate := range []bool{false, true} {
+		name := "right after the tests"
+		if gate {
+			name = "after tests across a question"
 		}
-		impl := runs[2]
-		wantReturn(t, out, runs[1].ID, "", "")
-		wantReturn(t, out, impl.ID, "", "")
-		if impl.State != contract.StageRunStateFailed || optional(impl.FailureClass) != string(contract.FailureClassHarvestRefused) ||
-			impl.Output != nil {
-			t.Fatalf("implement %s(%s) with output %v, want failed(harvest_refused) with none", impl.State,
-				optional(impl.FailureClass), impl.Output)
-		}
-		if got := refIn(t, repo.Path, outRefOf(impl.ID)); got != "" {
-			t.Errorf("the refused harvest left its out ref at %s", got)
-		}
-		if slices.Contains(stages, "check") {
-			t.Fatalf("runs at %v, want no check", stages)
-		}
-	})
+		t.Run(name, func(t *testing.T) {
+			withAdapter(t, func(t *testing.T) {
+				f, repo := checkFixture(t, "")
+				steps := []agentStep{{"write_tests", editFiles(map[string]string{fixtureTest: "want 1\n"}), nil}}
+				if gate {
+					steps = []agentStep{{"write_tests", editFiles(map[string]string{fixtureTest: "want 1\n"}), asked()},
+						{"write_tests", editFiles(map[string]string{"tests/second_test.go": "want 3\n"}), nil}}
+				}
+				steps = append(steps, agentStep{"implement", unchanged, nil})
+				out := runReturnFlow(t, f, returnFlow{repo: repo, steps: steps})
+				want := []contract.Key{"write_tests", "implement", "check"}
+				if gate {
+					want = append([]contract.Key{"write_tests"}, want...)
+				}
+				runs := wantStages(t, out.detail, want...)
+				tests, impl := runs[len(runs)-3], runs[len(runs)-2]
+				if tests.Output == nil {
+					t.Fatal("the tests recorded no output")
+				}
+				wantReturn(t, out, impl.ID, "", "")
+				commit := wantEmptyCommit(t, repo, impl, tests.Output.Commit)
+				wantChecked(t, out, runs[len(runs)-1], impl.ID, commit)
+			})
+		})
+	}
 }

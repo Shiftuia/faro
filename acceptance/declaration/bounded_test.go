@@ -302,12 +302,13 @@ func TestWritesProtectedPathsOnlyWhereItsOutputIsProtected(t *testing.T) {
 // author end no_tests, which runs implement as done does. Version 5 moves the three agent stages to the schemas that
 // carry found items. Version 6 lets implement answer a red check on the merged tree with rerun, an unbounded edge back
 // to integrate (task 4555). Version 7 moves implement to the schema whose test_wrong lists every wrong test, each with
-// its reason, so one return carries them all (task 5844). INV-3
+// its reason, so one return carries them all (task 5844). Version 8 declares each agent stage's outcome rules
+// (declared-stage-outcomes). INV-3
 func TestDevRepoShipsActive(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
 	dev := named(t, decls, "dev.repo")
-	equal(t, "version", dev.Ref.Version, 7)
+	equal(t, "version", dev.Ref.Version, 8)
 	equal(t, "status", dev.Decl.Status, contract.WorkTypeStatusActive)
 	equal(t, "gaps", len(dev.Decl.Gaps), 0)
 	equal(t, "notify_on_end", dev.Decl.NotifyOnEnd, true)

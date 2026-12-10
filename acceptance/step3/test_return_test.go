@@ -299,8 +299,9 @@ func TestQuestionDuringAReturnKeepsItOutstanding(t *testing.T) {
 	}
 }
 
-// Two tests outputs around a question are no return: the implement run after them is an ordinary one, whose
-// unchanged done the harvest still refuses, and neither write_tests job names a return.
+// Two tests outputs around a question are no return: the implement run after them is an ordinary first one (whose
+// unchanged done is an empty commit, as on any run right after the tests: outcome_rules_test.go), and neither
+// write_tests job names a return.
 func TestTestsAcrossAGateAreNoReturn(t *testing.T) {
 	d := newDevWorld(t, "dev.repo")
 	asked := d.submit()

@@ -523,6 +523,37 @@ func validateStageNeeds(cfg contract.Config, decls []worktype.Declaration) error
 	return nil
 }
 
+// validateOutcomeRules requires every execute stage of a declaration config loads as active to declare a rule for
+// each outcome of its result schema, and each rule of an rw-main stage its tree policy, so no run of it is judged by a
+// default. The loader leaves this to config: a declaration stored before outcome rules existed still loads for history.
+func validateOutcomeRules(decls []worktype.Declaration) error {
+	for _, d := range decls {
+		if d.Decl.Status == contract.WorkTypeStatusPreview {
+			continue
+		}
+		for _, s := range d.Decl.Stages {
+			if s.Agent == nil {
+				continue
+			}
+			if len(s.Agent.Outcomes) == 0 {
+				return fmt.Errorf("config: work type %q execute stage %q declares no outcomes", d.Ref.Name, s.ID)
+			}
+			res, _ := d.Graph.Result(s.ID)
+			rwMain := s.Agent.Workspace.One != nil && *s.Agent.Workspace.One == contract.WorkspaceKindRwMain
+			for _, outcome := range res.RoutingKeys {
+				rule, ok := s.Agent.Outcomes[string(outcome)]
+				switch {
+				case !ok:
+					return fmt.Errorf("config: work type %q execute stage %q declares no rule for outcome %q", d.Ref.Name, s.ID, outcome)
+				case rwMain && rule.TreePolicy == nil:
+					return fmt.Errorf("config: work type %q execute stage %q outcome %q declares no tree_policy", d.Ref.Name, s.ID, outcome)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // validateCapacityAndImageRows checks every `[capacity.*]` and `[images.*]` row, named by a stage or
 // not: a key breaking the key rule, or an image reference not pinned by digest, fails the load before
 // any declaration is consulted.

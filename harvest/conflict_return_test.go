@@ -105,7 +105,7 @@ func TestHarvestAfterConflictReturnExemptsOnlyMainsOwnProtectedChanges(t *testin
 				Protected: []contract.RelPath{"docs/"}, ProtectedExact: []contract.RelPath{"tests/t_test.go"},
 				Limits: Limits{MaxChangedFiles: 10, MaxChangedBytes: 1 << 20, MaxFileBytes: 1 << 20},
 				Author: contract.GitIdentity{Name: "t", Email: "t@example.invalid"}, When: time.Unix(1, 0).UTC(),
-				Message: "m\n", RequireChange: true, Scanner: noLeak{}, GitTimeout: 30 * time.Second,
+				Message: "m\n", TreePolicy: contract.TreePolicyChanged, Scanner: noLeak{}, GitTimeout: 30 * time.Second,
 			})
 			var refusal *Refusal
 			switch {
@@ -176,7 +176,7 @@ func TestHarvestResolvedConflictReturnRecordsOnMainWithTrailersAgainstMain(t *te
 		Sensitive: []contract.RelPath{".claude", ".github"},
 		Limits:    Limits{MaxChangedFiles: 10, MaxChangedBytes: 1 << 20, MaxFileBytes: 1 << 20},
 		Author:    contract.GitIdentity{Name: "t", Email: "t@example.invalid"}, When: time.Unix(1, 0).UTC(),
-		Message: "m\n", RequireChange: true, Scanner: noLeak{}, GitTimeout: 30 * time.Second,
+		Message: "m\n", TreePolicy: contract.TreePolicyChanged, Scanner: noLeak{}, GitTimeout: 30 * time.Second,
 	})
 	if err != nil {
 		t.Fatalf("harvest = %v", err)
@@ -261,7 +261,7 @@ func TestHarvestAfterConflictReturnRefusesAProtectedFileTheRebaseConflictsAt(t *
 				Protected: []contract.RelPath{"docs/"},
 				Limits:    Limits{MaxChangedFiles: 10, MaxChangedBytes: 1 << 20, MaxFileBytes: 1 << 20},
 				Author:    contract.GitIdentity{Name: "t", Email: "t@example.invalid"}, When: time.Unix(1, 0).UTC(),
-				Message: "m\n", RequireChange: true, Scanner: noLeak{}, GitTimeout: 30 * time.Second,
+				Message: "m\n", TreePolicy: contract.TreePolicyChanged, Scanner: noLeak{}, GitTimeout: 30 * time.Second,
 			})
 			var refusal *Refusal
 			switch {

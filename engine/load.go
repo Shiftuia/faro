@@ -219,7 +219,7 @@ func (w *writer) stageResults(ctx context.Context, decl contract.WorkType) ([]gr
 		}
 		results = append(results, graph.Result{
 			ID: s.ID(), SHA256: s.SHA256(), Schema: string(s.JSON()), Wire: string(s.Wire()),
-			RoutingKeys: s.RoutingKeys(), Question: s.HasQuestion(),
+			RoutingKeys: s.RoutingKeys(), Members: s.Members(), Question: s.HasQuestion(),
 		})
 	}
 	return results, nil

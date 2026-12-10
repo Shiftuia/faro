@@ -14,6 +14,7 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
+	"github.com/Shiftuia/faro/core/outcomerule"
 	"github.com/Shiftuia/faro/resultschema"
 	"github.com/Shiftuia/faro/worker/prepare"
 )
@@ -564,10 +565,8 @@ func schemaViolations(
 		if broken := sch.Validate(body, policy != nil && *policy); len(broken) > 0 {
 			return broken
 		}
-		if agent.Result.OutputSchema != nil {
-			if missing := outputPresence(result.Body); missing != nil {
-				return missing
-			}
+		if broken := outcomerule.Violations(agent.Outcomes, result.RoutingKey, result.Body); len(broken) > 0 {
+			return broken
 		}
 		if agent.Result.DecisionKeys != nil {
 			if broken := decisionQuestionViolations(result, agent.Result.DecisionKeys); len(broken) > 0 {
@@ -641,20 +640,6 @@ func withClientWire(job contract.Job) (contract.Job, error) {
 	own.Result.Wire = string(sch.Wire())
 	job.Spec.Agent = &own
 	return job, nil
-}
-
-// outputPresence requires the envelope's output exactly when it says done and its declined reason exactly when it
-// says declined: the envelope's schema lets both be null, which a done result's output and a declined result's
-// reason must not be.
-func outputPresence(body contract.EventPayloadStageRunEndedResultBody) []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem {
-	var out []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem
-	if (body["status"] == "done") != (body["output"] != nil) {
-		out = append(out, contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{Path: "/output", Keyword: "required"})
-	}
-	if (body["status"] == "declined") != (body["declined"] != nil) {
-		out = append(out, contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{Path: "/declined", Keyword: "required"})
-	}
-	return out
 }
 
 // decisionQuestionViolations requires the envelope question present exactly when result's own

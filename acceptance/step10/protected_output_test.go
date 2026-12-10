@@ -122,6 +122,14 @@ func reviewDeclaration(t *testing.T) []byte {
 	a := d["stages"].([]any)[0].(map[string]any)["agent"].(map[string]any)
 	a["permissions"], a["image"] = []any{"ro"}, "agent"
 	a["workspace"] = map[string]any{"zero": nil, "one": "ro-main", "many": nil}
+	// A tree policy is an rw-main rule; the read-only stage keeps its outcomes' member rules only.
+	if rules, ok := a["outcomes"].(map[string]any); ok {
+		for _, r := range rules {
+			for _, k := range []string{"tree_policy", "tree_policy_after", "protected_edit"} {
+				delete(r.(map[string]any), k)
+			}
+		}
+	}
 	raw, err := json.Marshal(d)
 	must(t, err)
 	return raw

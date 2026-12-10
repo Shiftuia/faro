@@ -395,6 +395,15 @@
       ],
       "description": "ro: read-only workspace; rw: the run's own fresh rw-main checkout, writable inside its container; web: the CLI's own web tools, pre-approved for each turn."
     },
+    "tree_policy": {
+      "enum": [
+        "changed",
+        "unchanged",
+        "any",
+        "empty_commit"
+      ],
+      "description": "What an rw-main run's harvest does with its tree for one outcome. changed: records a changed tree and refuses an unchanged one (harvest_refused, no_change); unchanged: records nothing and refuses a changed tree as invalid_output before any commit or ref exists; any: records a changed tree and nothing for an unchanged one; empty_commit: records a changed tree, and an unchanged one as an empty commit on the checkout."
+    },
     "workspace_kind": {
       "enum": [
         "ro-main",

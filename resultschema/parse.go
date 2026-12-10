@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -32,6 +33,7 @@ type Schema struct {
 	doc         map[string]any
 	wire        []byte
 	routingKeys []contract.StageOutcome
+	members     []string
 	hasQuestion bool
 	compiled    *compiledSchema
 }
@@ -47,6 +49,9 @@ func (s *Schema) JSON() []byte { return append([]byte(nil), s.raw...) }
 
 // RoutingKeys is the schema's root status enum, in declared order.
 func (s *Schema) RoutingKeys() []contract.StageOutcome { return slices.Clone(s.routingKeys) }
+
+// Members is the schema's top-level properties, sorted: what an outcome rule may name.
+func (s *Schema) Members() []string { return slices.Clone(s.members) }
 
 // Wire is the schema's agent-facing copy, derived at Parse: the envelope question (when the schema
 // carries one) inlined under local $defs, every keyword outside the wire profile stripped.
@@ -114,6 +119,7 @@ func Parse(file string, raw []byte) (*Schema, error) {
 		doc:         walkDoc,
 		wire:        wire,
 		routingKeys: routingKeys,
+		members:     slices.Sorted(maps.Keys(props)),
 		hasQuestion: hasQuestion,
 		compiled:    compiled,
 	}, nil

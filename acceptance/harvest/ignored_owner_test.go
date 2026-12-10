@@ -82,7 +82,7 @@ func TestHarvestOfAnUnchangedTreeInARepoThatIgnoresTheOwnerMarker(t *testing.T) 
 	t.Run("blocked", func(t *testing.T) {
 		f := newIgnoringFixture(t, tc.gitignore, tc.exclude)
 		req := f.request(t)
-		req.RequireChange = false
+		req.TreePolicy = contract.TreePolicyAny
 		out, err := harvest.Harvest(livewait.Context(t), req)
 		if err != nil || out != nil {
 			t.Fatalf("harvest = %+v, %v; want nothing for an unchanged blocked tree", out, err)

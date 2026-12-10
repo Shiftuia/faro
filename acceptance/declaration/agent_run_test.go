@@ -1,7 +1,7 @@
 package declaration_test
 
-// agent-run-work-type: the shipped agent.run v1 is one read-only execute stage whose envelope carries the client's
-// output, ends on its result alone and ends the task on a client failure (ends_on_failure). The loader keeps an
+// agent-run-work-type: the shipped agent.run v2 (v1 with its outcome rules) is one read-only execute stage whose
+// envelope carries the client's output, ends on its result alone and ends the task on a client failure (ends_on_failure). The loader keeps an
 // ends_on_failure end reachable (failed among terminal_outcomes) and never ends a task on a limit, which is a wait.
 
 import (
@@ -45,7 +45,7 @@ func TestAgentRunDeclaresOneExecuteStageWithoutDelivery(t *testing.T) {
 		t.Fatal("agent.run is not shipped")
 	}
 	w := d.Decl
-	equal(t, "version", w.Version, 1)
+	equal(t, "version", w.Version, 2)
 	equal(t, "notify_on_end", w.NotifyOnEnd, false)
 	equal(t, "decision_auto_default", w.DecisionAutoDefault, false)
 	equal(t, "intake.client_result", w.Intake.ClientResult, true)

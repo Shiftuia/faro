@@ -39,6 +39,15 @@ var mapObjects = map[string][]string{
 	"examples/event.config-applied.json": {"/payload/config/roles", "/payload/config/capacity", "/payload/config/images"},
 }
 
+// keyedByData reports whether the object at ptr is keyed by data rather than member names: the mapObjects rows,
+// and a work-type stage's agent.outcomes, keyed by the outcome names its result schema defines. The rule objects
+// under it keep their member names.
+func keyedByData(doc, ptr string) bool {
+	return slices.Contains(mapObjects[doc], ptr) ||
+		strings.HasPrefix(doc, "config/work-types/") && strings.HasPrefix(ptr, "/stages/") &&
+			strings.HasSuffix(ptr, "/agent/outcomes") && strings.Count(ptr, "/") == 4
+}
+
 func under(ptr, prefix string) bool {
 	return prefix != "" && (ptr == prefix || strings.HasPrefix(ptr, prefix+"/"))
 }
@@ -121,7 +130,7 @@ func TestMemberNamesAreCaseSensitive(t *testing.T) {
 			var ptrs []string
 			objectPointers(d.instance, "", &ptrs)
 			for _, ptr := range ptrs {
-				if openValue(d.id, ptr) || slices.Contains(mapObjects[d.id], ptr) {
+				if openValue(d.id, ptr) || keyedByData(d.id, ptr) {
 					continue
 				}
 				obj, _ := getPointer(d.instance, ptr)

@@ -35,6 +35,13 @@ func rerunDeclaration(t *testing.T) []byte {
 	}
 	impl["input_from"] = []any{"implement", "check", "integrate"}
 	delete(impl["agent"].(map[string]any), "protect_outputs_of")
+	// Without a test author, no rule may name write_tests or return a protected edit to it.
+	if rules, ok := impl["agent"].(map[string]any)["outcomes"].(map[string]any); ok {
+		for _, r := range rules {
+			delete(r.(map[string]any), "tree_policy_after")
+			delete(r.(map[string]any), "protected_edit")
+		}
+	}
 	d["stages"].([]any)[0] = impl
 	edges := d["edges"].([]any)
 	for _, e := range dev["edges"].([]any) {

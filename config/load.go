@@ -89,6 +89,9 @@ func LoadDataWithTypes(path string, data []byte) (contract.Config, []WorkType, e
 	if err := validateStageNeeds(cfg, decls); err != nil {
 		return contract.Config{}, nil, err
 	}
+	if err := validateOutcomeRules(decls); err != nil {
+		return contract.Config{}, nil, err
+	}
 	cfg, err = validateAndDefaultHarvest(cfg, decls)
 	if err != nil {
 		return contract.Config{}, nil, err

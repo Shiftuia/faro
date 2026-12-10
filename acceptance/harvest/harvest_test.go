@@ -153,7 +153,7 @@ func TestHarvestOfAnUnchangedTree(t *testing.T) {
 	t.Run("blocked", func(t *testing.T) {
 		f := newFixture(t, nil)
 		req := f.request(t)
-		req.RequireChange = false
+		req.TreePolicy = contract.TreePolicyAny
 		out, err := harvest.Harvest(livewait.Context(t), req)
 		if err != nil || out != nil {
 			t.Fatalf("blocked over an unchanged tree = %+v, %v; want no output and no error", out, err)

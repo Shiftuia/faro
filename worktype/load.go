@@ -164,7 +164,7 @@ func resultsFor(decl contract.WorkType, schemas map[string]*resultschema.Schema)
 	for _, s := range list {
 		results = append(results, graph.Result{
 			ID: s.ID(), SHA256: s.SHA256(), Schema: string(s.JSON()), Wire: string(s.Wire()),
-			RoutingKeys: s.RoutingKeys(), Question: s.HasQuestion(),
+			RoutingKeys: s.RoutingKeys(), Members: s.Members(), Question: s.HasQuestion(),
 		})
 	}
 	return list, results, nil

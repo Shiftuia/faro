@@ -78,6 +78,32 @@ const ActorKindSystem ActorKind = "system"
 // without dot, slash, backslash or NUL. Compared whole.
 type ActorName string
 
+// One outcome's rule as core resolved it for one run.
+type AgentOutcome struct {
+	// Whether the rule's only_after and not_after hold for this run, decided by core
+	// from the task's runs before it: a result on an outcome not allowed fails
+	// invalid_output.
+	Allowed bool `json:"allowed"`
+
+	// Members another outcome of the stage requires, which this outcome leaves null
+	// or absent; a non-null one fails invalid_output with keyword forbidden.
+	ForbiddenMembers []string `json:"forbidden_members"`
+
+	// null: a change to a protected test is refused permission_violation. Else the
+	// outcome the run ends on instead (the test_return edge's): the edits stay out
+	// of its commit and their diff is that outcome's member's evidence, cut to the
+	// result schema's bounds.
+	ProtectedEdit *StageOutcome `json:"protected_edit"`
+
+	// Members the result must hold non-null on this outcome; a null or missing one
+	// fails invalid_output with keyword required.
+	RequiredMembers []string `json:"required_members"`
+
+	// rw-main: the one policy the harvest applies, tree_policy_after already
+	// chosen; null for every other workspace kind.
+	TreePolicy *TreePolicy `json:"tree_policy"`
+}
+
 type AgentSpec struct {
 	// From config.applied; the prompt is assembled at this commit.
 	AgentSkillsCommit GitSHA `json:"agent_skills_commit"`
@@ -98,6 +124,12 @@ type AgentSpec struct {
 
 	// Inputs corresponds to the JSON schema field "inputs".
 	Inputs AgentSpecInputs `json:"inputs"`
+
+	// Filled by core from the stage's pinned outcome rules (work-type outcomes),
+	// resolved for this run: one entry per outcome of the result schema. The worker
+	// judges the result by them alone, before any harvest write, and never reads a
+	// declaration.
+	Outcomes AgentSpecOutcomes `json:"outcomes,omitzero"`
 
 	// OutputMode corresponds to the JSON schema field "output_mode".
 	OutputMode OutputMode `json:"output_mode"`
@@ -157,6 +189,12 @@ type AgentSpecInputsGateAnswer struct {
 
 	Reason *ReasonText `json:"reason"`
 }
+
+// Filled by core from the stage's pinned outcome rules (work-type outcomes),
+// resolved for this run: one entry per outcome of the result schema. The worker
+// judges the result by them alone, before any harvest write, and never reads a
+// declaration.
+type AgentSpecOutcomes map[string]AgentOutcome
 
 // The stage's result schema, named by its declaration's agent.result_schema.
 type AgentSpecResult struct {
@@ -1307,6 +1345,13 @@ type DevSettings struct {
 	// 512 must stay below the stage capacity's mem_mib.
 	ScratchMiB int `json:"scratch_mib"`
 
+	// Which paths a test author's stage writes are tests, matched as protected_paths
+	// entries are: an implementer's edit of such a path its test author wrote is
+	// returned to the author with its diff, and its edit of any other path the author
+	// wrote (a contract, a gate script) is refused. Absent: every path the test
+	// author wrote counts as a test.
+	TestPaths []RelPath `json:"test_paths,omitzero"`
+
 	// A config [images.<key>] key: the image this repo's rw-main runs launch. The
 	// repo names a key, never an image reference; Faro's config maps it to a digest.
 	Toolchain Key `json:"toolchain"`
@@ -1392,6 +1437,12 @@ type DevSpec struct {
 	// null in the start job. Published: the contract's scratch_mib, the size of the
 	// container's /scratch tmpfs.
 	ScratchMiB *int `json:"scratch_mib"`
+
+	// Absent in the start job. Published: the main branch contract's [dev] test_paths
+	// as written, or absent when it declares none; the harvest returns an edit of a
+	// protected output path only when it matches one of them (or always when absent),
+	// and refuses an edit of any other protected output path.
+	TestPaths []RelPath `json:"test_paths,omitzero"`
 
 	// Filled by core only for a declaration with a test_return edge, on the two jobs
 	// a return concerns; absent on every other job.
@@ -3285,6 +3336,62 @@ type OutcomeCode string
 const OutcomeCodeCancelled OutcomeCode = "cancelled"
 const OutcomeCodeDelivered OutcomeCode = "delivered"
 
+type OutcomePolicyAfter struct {
+	// An outcome stage can produce.
+	Outcome StageOutcome `json:"outcome"`
+
+	// Stage corresponds to the JSON schema field "stage".
+	Stage Key `json:"stage"`
+
+	// TreePolicy corresponds to the JSON schema field "tree_policy".
+	TreePolicy TreePolicy `json:"tree_policy"`
+}
+
+type OutcomePrecondition struct {
+	// An outcome stage can produce.
+	Outcome StageOutcome `json:"outcome"`
+
+	// Stage corresponds to the JSON schema field "stage".
+	Stage Key `json:"stage"`
+}
+
+// The rule of one execute stage outcome (work-type outcomes).
+type OutcomeRule struct {
+	// The outcome is refused when the newest succeeded run before this one, read as
+	// for only_after, is a run of stage that ended outcome.
+	NotAfter *OutcomePrecondition `json:"not_after,omitzero"`
+
+	// The outcome is allowed only when the newest succeeded run before this one, the
+	// stage's own blocked runs that recorded no output aside, is a run of stage that
+	// ended outcome.
+	OnlyAfter *OutcomePrecondition `json:"only_after,omitzero"`
+
+	// What a change to a protected test (a path a stage this one protects wrote,
+	// which the repo contract's test_paths name when it declares them) does with this
+	// outcome. refuse: permission_violation; return: only on the test_return edge's
+	// source stage, the edit stays out of the run's commit and the run ends on the
+	// edge's outcome with the edit's diff as evidence.
+	ProtectedEdit OutcomeRuleProtectedEdit `json:"protected_edit,omitzero"`
+
+	// Result members this outcome needs non-null; each one is null or absent on every
+	// other outcome of the stage.
+	RequiredMembers []ResultMember `json:"required_members,omitzero"`
+
+	// Required on a stage whose workspace slot one is rw-main, absent on every other:
+	// what the harvest does with the run's tree.
+	TreePolicy *TreePolicy `json:"tree_policy,omitzero"`
+
+	// rw-main only: tree_policy replaced when the newest succeeded run before this
+	// one (the stage's own blocked runs that recorded no output aside) is a run of
+	// stage that ended outcome; the first entry that matches applies.
+	TreePolicyAfter []OutcomePolicyAfter `json:"tree_policy_after,omitzero"`
+}
+
+type OutcomeRuleProtectedEdit string
+
+const OutcomeRuleProtectedEditRefuse OutcomeRuleProtectedEdit = "refuse"
+const OutcomeRuleProtectedEditReturn OutcomeRuleProtectedEdit = "return"
+
 type OutputContract string
 
 const OutputContractFaroDeliveryV2 OutputContract = "faro/delivery.v2"
@@ -3606,6 +3713,9 @@ type RepoKind string
 const RepoKindExtra RepoKind = "extra"
 const RepoKindPrimary RepoKind = "primary"
 
+// A top-level property of the stage's result schema other than status.
+type ResultMember string
+
 // `[roles.<id>]`: facts agent-skills role.yaml lacks. A role without an entry
 // cannot be used.
 type RoleBridge struct {
@@ -3701,6 +3811,14 @@ type StageAgent struct {
 	// runs. Never a digest here.
 	Image Key `json:"image"`
 
+	// One rule per outcome of the stage's result schema, every outcome declared: what
+	// the outcome means for the run's tree, its result's members and the task history
+	// it may follow. Core resolves the rules into the start job's agent.outcomes; the
+	// worker and core judge a result by them alone. Required on an execute stage of a
+	// declaration config loads as active; a stored declaration without it loads for
+	// history only.
+	Outcomes StageAgentOutcomes `json:"outcomes,omitzero"`
+
 	// Opaque to core; checked at startup by the workspace kind that owns them.
 	Params StageAgentParams `json:"params"`
 
@@ -3732,6 +3850,14 @@ type StageAgent struct {
 	// the stages protecting its outputs may not change what it wrote.
 	WritesProtectedPaths bool `json:"writes_protected_paths,omitzero"`
 }
+
+// One rule per outcome of the stage's result schema, every outcome declared: what
+// the outcome means for the run's tree, its result's members and the task history
+// it may follow. Core resolves the rules into the start job's agent.outcomes; the
+// worker and core judge a result by them alone. Required on an execute stage of a
+// declaration config loads as active; a stored declaration without it loads for
+// history only.
+type StageAgentOutcomes map[string]OutcomeRule
 
 // Opaque to core; checked at startup by the workspace kind that owns them.
 type StageAgentParams map[string]interface{}
@@ -4654,6 +4780,13 @@ type TranscriptRef struct {
 	// SHA256 corresponds to the JSON schema field "sha256".
 	SHA256 SHA256 `json:"sha256"`
 }
+
+type TreePolicy string
+
+const TreePolicyAny TreePolicy = "any"
+const TreePolicyChanged TreePolicy = "changed"
+const TreePolicyEmptyCommit TreePolicy = "empty_commit"
+const TreePolicyUnchanged TreePolicy = "unchanged"
 
 // UUIDv7 identity, canonical lowercase. Generated by the engine (IDSource) outside
 // the pure core; identity only, nothing orders by it.

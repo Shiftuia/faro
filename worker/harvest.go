@@ -12,19 +12,6 @@ import (
 	"github.com/Shiftuia/faro/harvest"
 )
 
-// testRight is the outcome a returned test author answers with to keep its tests (work-type edge test_return).
-const testRight contract.StageOutcome = "test_right"
-
-// testWrong is the outcome an implementer ends with when a protected test is wrong (work-type edge test_return).
-const testWrong contract.StageOutcome = "test_wrong"
-
-// noTests is the outcome a test author ends with when the criteria need no test; its tree must be unchanged.
-const noTests contract.StageOutcome = "no_tests"
-
-// rerun is the outcome an implementer ends with when an integrate run's red check is not its change's;
-// its tree must be unchanged.
-const rerun contract.StageOutcome = "rerun"
-
 // deleteOutRefs removes refs/faro/out/<job.StageRunID, 32 hex> from each of job's repos' clones:
 // called once a failed or stopped end of a job with a repo commits, so a payload that recorded
 // one and then crashed, or any other failed or stopped run, leaves nothing behind (run-isolation:
@@ -91,11 +78,11 @@ func (w *Worker) finishHarvest(ctx context.Context, job contract.Job, pending *p
 }
 
 // finishDropped writes the run whose harvest left protected test edits out of its tree: the result becomes the
-// implementer's test_wrong return carrying their diff (task 6162), or, when no such result fits the job's schema, the
-// refusal those edits were before, with the recorded output's ref removed.
+// return its rule names, carrying their diff (task 6162), or, when no such result fits the job's schema, the refusal
+// those edits were before, with the recorded output's ref removed.
 func (w *Worker) finishDropped(ctx context.Context, job contract.Job, pending *pendingHarvest, out *harvest.Output) error {
 	runDir := string(job.Paths.RunDir)
-	converted, ok := testWrongOf(job, pending.result, out.Dropped)
+	converted, ok := protectedReturnOf(job, pending.result, out)
 	if !ok {
 		w.deleteOutRefs(ctx, job)
 		refusal := &harvest.Refusal{Class: contract.FailureClassPermissionViolation, Reason: "protected", Path: out.Dropped.Paths[0]}
@@ -131,7 +118,7 @@ func warnHarvestFailed(ctx context.Context, job contract.Job, err error) {
 	slog.WarnContext(ctx, "worker_harvest_failed", "stage_run_id", string(job.StageRunID), "error", err.Error())
 }
 
-// harvestRequest builds the harvest.Request of an rw-main job's done or blocked result: Base is
+// harvestRequest builds the harvest.Request of an rw-main job's result: Base is
 // job.Dev.Base, Prepare's own record of the checkout commit (run-isolation: "The base is Faro's
 // record, not the workspace's"), never read from the workspace's own HEAD, which an agent's commit
 // or moved HEAD there would change.
@@ -147,10 +134,12 @@ func (w *Worker) harvestRequest(
 		return harvest.Request{}, err
 	}
 	h := job.Dev.Harvest
-	// The job names a test return only for the two runs a return concerns (job.v1 dev.test_return).
-	ret := job.Dev.TestReturn
-	answer := ret != nil && ret.Side == contract.TestReturnSideAnswer
-	testRerun := ret != nil && ret.Side == contract.TestReturnSideRerun
+	// The job's rule for the result's outcome decides what the harvest does with the tree and with a protected test
+	// edit; the worker names no outcome.
+	rule, ok := job.Spec.Agent.Outcomes[string(result.RoutingKey)]
+	if !ok || rule.TreePolicy == nil {
+		return harvest.Request{}, errors.New("worker: harvest: job carries no tree policy for outcome " + string(result.RoutingKey))
+	}
 	return harvest.Request{
 		Clone: string(repo.ClonePath), Workspace: string(job.Paths.Workspace),
 		Scratch: filepath.Join(string(job.Paths.RunDir), "harvest"),
@@ -158,12 +147,9 @@ func (w *Worker) harvestRequest(
 		Protected: job.Dev.Protected, ProtectedExact: job.Dev.ProtectedExact, Sensitive: w.deps.SensitivePaths,
 		Limits: harvest.Limits{MaxChangedFiles: h.MaxChangedFiles, MaxChangedBytes: h.MaxChangedBytes, MaxFileBytes: h.MaxFileBytes},
 		Author: h.Author, When: w.deps.Now(), Message: message,
-		RequireChange: result.RoutingKey == contract.StageOutcomeDone,
-		// An implementer's edit of a protected test is a test_wrong return, never its landed change (finishDropped).
-		DropProtectedExact: result.RoutingKey == contract.StageOutcomeDone || result.RoutingKey == testWrong,
-		RecordUnchanged:    testRerun && result.RoutingKey == contract.StageOutcomeDone,
-		RequireUnchanged: (answer && result.RoutingKey == testRight) ||
-			result.RoutingKey == noTests || result.RoutingKey == rerun,
+		TreePolicy: *rule.TreePolicy,
+		// A protected test edit a rule returns is never the run's landed change (finishDropped).
+		DropProtected: rule.ProtectedEdit != nil, TestPaths: job.Dev.TestPaths,
 		Scanner: w.deps.SecretScanner, GitTimeout: w.deps.GitTimeout,
 	}, nil
 }

@@ -440,6 +440,14 @@
           "$ref": "#/$defs/test_return",
           "description": "Filled by core only for a declaration with a test_return edge, on the two jobs a return concerns; absent on every other job."
         },
+        "test_paths": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/rel_path"
+          },
+          "maxItems": 256,
+          "description": "Absent in the start job. Published: the main branch contract's [dev] test_paths as written, or absent when it declares none; the harvest returns an edit of a protected output path only when it matches one of them (or always when absent), and refuses an edit of any other protected output path."
+        },
         "launch": {
           "$ref": "#/$defs/dev_launch",
           "description": "Absent in the start job. Published by Prepare from git_read, the job's capacity and the resolved toolchain's facts: what the container runtime adds to the agent's or the check's container, and nothing else; mounts empty when neither a credential nor a cache is configured, env always holding the lease's thread budget."
@@ -470,6 +478,68 @@
         }
       },
       "description": "The test author's reasons that the task needs no new or changed test, so a later stage, the review above all, can judge them."
+    },
+    "agent_outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "allowed",
+        "tree_policy",
+        "required_members",
+        "forbidden_members",
+        "protected_edit"
+      ],
+      "properties": {
+        "allowed": {
+          "type": "boolean",
+          "description": "Whether the rule's only_after and not_after hold for this run, decided by core from the task's runs before it: a result on an outcome not allowed fails invalid_output."
+        },
+        "tree_policy": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/tree_policy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "rw-main: the one policy the harvest applies, tree_policy_after already chosen; null for every other workspace kind."
+        },
+        "required_members": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "maxItems": 16,
+          "uniqueItems": true,
+          "description": "Members the result must hold non-null on this outcome; a null or missing one fails invalid_output with keyword required."
+        },
+        "forbidden_members": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "maxItems": 64,
+          "uniqueItems": true,
+          "description": "Members another outcome of the stage requires, which this outcome leaves null or absent; a non-null one fails invalid_output with keyword forbidden."
+        },
+        "protected_edit": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/stage_outcome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null: a change to a protected test is refused permission_violation. Else the outcome the run ends on instead (the test_return edge's): the edits stay out of its commit and their diff is that outcome's member's evidence, cut to the result schema's bounds."
+        }
+      },
+      "description": "One outcome's rule as core resolved it for one run."
     },
     "test_return": {
       "type": "object",
@@ -975,6 +1045,17 @@
             }
           },
           "description": "The stage's result schema, named by its declaration's agent.result_schema."
+        },
+        "outcomes": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "common.v1.json#/$defs/stage_outcome"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/agent_outcome"
+          },
+          "maxProperties": 64,
+          "description": "Filled by core from the stage's pinned outcome rules (work-type outcomes), resolved for this run: one entry per outcome of the result schema. The worker judges the result by them alone, before any harvest write, and never reads a declaration."
         },
         "output_mode": {
           "$ref": "common.v1.json#/$defs/output_mode"

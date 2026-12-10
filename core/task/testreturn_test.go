@@ -35,6 +35,11 @@ func devRepoGraph(t *testing.T) *graph.Graph {
 				r.RoutingKeys = append(r.RoutingKeys, e.On)
 			}
 		}
+		for _, rule := range s.Agent.Outcomes {
+			for _, m := range rule.RequiredMembers {
+				r.Members = append(r.Members, string(m))
+			}
+		}
 		results = append(results, r)
 	}
 	g, err := graph.New(decl, results)
@@ -62,11 +67,17 @@ func testsAnswer(key contract.StageOutcome) contract.EventPayloadStageRunEndedRe
 	return contract.EventPayloadStageRunEndedResult{Schema: "faro/result.tests.v1", RoutingKey: key, Body: body}
 }
 
+// answerFits is whether res, a result of stage, keeps the rules its outcome has after runs.
+func answerFits(g *graph.Graph, runs []Run, stage contract.Key, res contract.EventPayloadStageRunEndedResult) bool {
+	def, _ := g.Stage(stage)
+	return outcomeFits(g, def, runs, res)
+}
+
 func TestTestRightAfterAnEditLeftBehindByAQuestionIsUnfit(t *testing.T) {
 	g := devRepoGraph(t)
 	opened := []Run{
 		returnRun("1", "write_tests", contract.StageOutcomeDone, "a"),
-		returnRun("2", "implement", graph.TestWrong, "b"),
+		returnRun("2", "implement", "test_wrong", "b"),
 	}
 	for name, tc := range map[string]struct {
 		edit string
@@ -74,7 +85,7 @@ func TestTestRightAfterAnEditLeftBehindByAQuestionIsUnfit(t *testing.T) {
 	}{"question without an edit": {"", true}, "question after an edit": {"c", false}} {
 		t.Run(name, func(t *testing.T) {
 			runs := append(append([]Run{}, opened...), returnRun("3", "write_tests", contract.StageOutcomeBlocked, tc.edit))
-			if got := testReturnFits(g, nil, runs, "write_tests", testsAnswer(graph.TestRight)); got != tc.fits {
+			if got := answerFits(g, runs, "write_tests", testsAnswer("test_right")); got != tc.fits {
 				t.Fatalf("test_right fits = %v, want %v", got, tc.fits)
 			}
 		})
@@ -83,7 +94,7 @@ func TestTestRightAfterAnEditLeftBehindByAQuestionIsUnfit(t *testing.T) {
 
 func TestAnAuthorAfterAQuestionSeesItsQuestionAndTheDispute(t *testing.T) {
 	g := devRepoGraph(t)
-	wrong := returnRun("2", "implement", graph.TestWrong, "b")
+	wrong := returnRun("2", "implement", "test_wrong", "b")
 	(*wrong.Record.Result)["test_wrong"] = map[string]any{"test": "T", "reason": "R", "evidence": "E"}
 	asked := returnRun("3", "write_tests", contract.StageOutcomeBlocked, "")
 	(*asked.Record.Result)["question"] = map[string]any{"options": []any{map[string]any{"id": "b", "label": "keep the old name"}}}
@@ -110,8 +121,8 @@ func TestAnAuthorAfterAQuestionSeesItsQuestionAndTheDispute(t *testing.T) {
 
 func TestOneMoreTraversalOfAnExhaustedTestWrongEdgeOpensAReturn(t *testing.T) {
 	g := devRepoGraph(t)
-	first := returnRun("2", "implement", graph.TestWrong, "b")
-	second := returnRun("4", "implement", graph.TestWrong, "d")
+	first := returnRun("2", "implement", "test_wrong", "b")
+	second := returnRun("4", "implement", "test_wrong", "d")
 	runs := []Run{
 		returnRun("1", "write_tests", contract.StageOutcomeDone, "a"), first,
 		returnRun("3", "write_tests", contract.StageOutcomeDone, "c"), second,
@@ -132,7 +143,7 @@ func TestOneMoreTraversalOfAnExhaustedTestWrongEdgeOpensAReturn(t *testing.T) {
 	if tr == nil || tr.Side != contract.TestReturnSideAnswer || tr.FromRun != second.Record.ID {
 		t.Fatalf("author job's return = %+v, want the answer side on the second test_wrong", tr)
 	}
-	if !testReturnFits(g, granted, runs, "write_tests", testsAnswer(graph.TestRight)) {
+	if !answerFits(g, runs, "write_tests", testsAnswer("test_right")) {
 		t.Fatal("test_right does not answer the granted return")
 	}
 	if returnDispute(g, granted, runs, "write_tests") == nil {

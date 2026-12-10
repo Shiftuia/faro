@@ -122,7 +122,7 @@ func (f serveFixture) checkCollectedResearch(t *testing.T, run contract.StageRun
 	charterAt := strings.Index(text, testCharterText)
 	roleAt := strings.Index(text, testRoleText)
 	taskAt := strings.Index(text, "# Task ")
-	if stageAt != 0 || charterAt <= stageAt || roleAt <= charterAt || taskAt < roleAt+len(testRoleText) || !strings.Contains(text, "Work type research, version 6") ||
+	if stageAt != 0 || charterAt <= stageAt || roleAt <= charterAt || taskAt < roleAt+len(testRoleText) || !strings.Contains(text, "Work type research, version 7") ||
 		!strings.Contains(text[taskAt:], "Synthetic research") || !strings.Contains(text, "AC-1:") || strings.Contains(text, "Instructions from newer HEAD") {
 		t.Errorf("container received a prompt without ordered pinned role, research stage, and task evidence: %q", text)
 	} else if strings.TrimSpace(text[roleAt+len(testRoleText):taskAt]) == "" {

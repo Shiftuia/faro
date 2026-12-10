@@ -927,6 +927,7 @@ func buildExecuteJob(
 			},
 			Inputs: withNoTests(buildAgentInputs(s, rIdx, stageDef.InputFrom, returnDispute(env.Graph, s.Gates, s.Runs, stageDef.ID)),
 				noTestsInput(env.Graph, s.Runs, stageDef.ID)),
+			Outcomes: resolveOutcomes(env.Graph, stageDef, s.Runs),
 
 			DecisionAutoDefault: ptr(env.Graph.DecisionAutoDefault()),
 		},

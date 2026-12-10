@@ -46,6 +46,14 @@ const harvestSettings = "\n[git]\ncredential_helper = \"/usr/bin/false\"\nauthor
 // checkout as role dev.
 func rwSurveyDir(t *testing.T) string {
 	t.Helper()
+	// An rw-main stage's rules declare its tree policies (declared-stage-outcomes).
+	return rwSurveyDirWith(t, map[string]any{"done": map[string]any{"tree_policy": "changed"},
+		"blocked": map[string]any{"tree_policy": "any"}})
+}
+
+// rwSurveyDirWith is rwSurveyDir with survey's stage declaring outcomes as its rules.
+func rwSurveyDirWith(t *testing.T, outcomes map[string]any) string {
+	t.Helper()
 	var d map[string]any
 	if err := json.Unmarshal(shipped.WorkType(t, "research"), &d); err != nil {
 		t.Fatal(err)
@@ -55,6 +63,7 @@ func rwSurveyDir(t *testing.T) string {
 	a := d["stages"].([]any)[0].(map[string]any)["agent"].(map[string]any)
 	a["role"], a["image"], a["permissions"] = "dev", "repo-toolchain", []any{"rw"}
 	a["workspace"] = map[string]any{"zero": nil, "one": "rw-main", "many": nil}
+	a["outcomes"] = outcomes
 	raw, err := json.Marshal(d)
 	if err != nil {
 		t.Fatal(err)

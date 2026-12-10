@@ -1,7 +1,7 @@
 {
   "schema": "faro.work-type.v2",
   "name": "research",
-  "version": 6,
+  "version": 7,
   "summary": "Read-only, offline research over 0, 1 or several repos (by repo count) → vault (F-6).",
   "notify_on_end": true,
   "intake": {
@@ -29,6 +29,7 @@
         "image": "agent",
         "result_schema": "faro/result.research.v2",
         "guidance": "Investigate the task's acceptance criteria offline and finish with exactly one result that satisfies the execute stage's output contract, within the permissions this run was granted.",
+        "outcomes": {"done": {}, "blocked": {}},
         "params": {}
       },
       "deliver": null

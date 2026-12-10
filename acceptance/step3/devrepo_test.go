@@ -44,9 +44,10 @@ type devWorld struct {
 }
 
 // devTypeEnv is newEnv over the declaration raw (named name) with every shipped result schema, or the frozen copy in
-// testdata of one no shipped declaration names any more (every schema of an earlier bundle), and the rows a
-// development type needs: the writable config, both build capacities and the test-author and reviewer roles.
-func devTypeEnv(t *testing.T, name string, raw []byte) (task.Env, contract.WorkTypeRef) {
+// testdata of one no shipped declaration names any more (every schema of an earlier bundle), or one of extra (by
+// schemas/<file>), and the rows a development type needs: the writable config, both build capacities and the
+// test-author and reviewer roles.
+func devTypeEnv(t *testing.T, name string, raw []byte, extra map[string][]byte) (task.Env, contract.WorkTypeRef) {
 	t.Helper()
 	var decl struct {
 		Stages []struct {
@@ -64,6 +65,9 @@ func devTypeEnv(t *testing.T, name string, raw []byte) (task.Env, contract.WorkT
 		if s.Agent != nil {
 			file := strings.TrimPrefix(s.Agent.ResultSchema, "faro/") + ".json"
 			raw, ok := all["schemas/"+file]
+			if own, isExtra := extra["schemas/"+file]; isExtra {
+				raw, ok = own, true
+			}
 			if !ok {
 				frozen, err := os.ReadFile(filepath.Join("testdata", file))
 				if err != nil {
@@ -101,7 +105,14 @@ func newDevWorld(t *testing.T, name string) *devWorld {
 
 func newDevWorldOf(t *testing.T, name string, raw []byte) *devWorld {
 	t.Helper()
-	env, ref := devTypeEnv(t, name, raw)
+	return newDevWorldWith(t, name, raw, nil)
+}
+
+// newDevWorldWith drives a task of the declaration raw, named name, whose stages may name the result schemas of
+// extra (by schemas/<file>) beside the shipped ones.
+func newDevWorldWith(t *testing.T, name string, raw []byte, extra map[string][]byte) *devWorld {
+	t.Helper()
+	env, ref := devTypeEnv(t, name, raw, extra)
 	return &devWorld{world: newWorldEnv(t, env), ref: ref}
 }
 

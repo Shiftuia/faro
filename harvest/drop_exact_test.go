@@ -15,7 +15,7 @@ import (
 
 // A ProtectedExact path under a Protected entry (a test the test author wrote into acceptance/) is dropped from the
 // tree and reported; a Protected path that is no ProtectedExact path keeps its refusal.
-func TestDropProtectedExactDropsATestUnderAProtectedEntryAndStillRefusesAContract(t *testing.T) {
+func TestDropProtectedDropsATestUnderAProtectedEntryAndStillRefusesAContract(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	root := t.TempDir()
@@ -71,10 +71,10 @@ func TestDropProtectedExactDropsATestUnderAProtectedEntryAndStillRefusesAContrac
 				Clone: clone, Workspace: ws, Scratch: filepath.Join(root, "scratch"+string(rune('a'+i))),
 				Base: base, Run: contract.UUID("0193a1b2-c3d4-7e5f-8a9b-00000000000" + string(rune('1'+i))),
 				Protected: []contract.RelPath{"acceptance", "contracts"}, ProtectedExact: []contract.RelPath{"acceptance/s/t_test.go"},
-				DropProtectedExact: true,
-				Limits:             Limits{MaxChangedFiles: 10, MaxChangedBytes: 1 << 20, MaxFileBytes: 1 << 20},
-				Author:             contract.GitIdentity{Name: "t", Email: "t@example.invalid"}, When: time.Unix(1, 0).UTC(),
-				Message: "m\n", RequireChange: true, Scanner: noLeak{}, GitTimeout: 30 * time.Second,
+				DropProtected: true,
+				Limits:        Limits{MaxChangedFiles: 10, MaxChangedBytes: 1 << 20, MaxFileBytes: 1 << 20},
+				Author:        contract.GitIdentity{Name: "t", Email: "t@example.invalid"}, When: time.Unix(1, 0).UTC(),
+				Message: "m\n", TreePolicy: contract.TreePolicyChanged, Scanner: noLeak{}, GitTimeout: 30 * time.Second,
 			})
 			if c.refused != "" {
 				var refusal *Refusal

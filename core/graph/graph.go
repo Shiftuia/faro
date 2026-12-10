@@ -25,7 +25,9 @@ type Result struct {
 	Schema      string
 	Wire        string
 	RoutingKeys []contract.StageOutcome
-	Question    bool
+	// Members are the schema's top-level properties, which an outcome rule may name.
+	Members  []string
+	Question bool
 }
 
 // Graph is a validated, immutable stage graph for one work-type declaration.
@@ -41,12 +43,14 @@ type Graph struct {
 	endsOnFailure       []contract.FailureClass
 }
 
-// TestReturn is the declaration's one test_return edge: Implementer ends On (test_wrong) and the task goes to
-// Author, whose tests Implementer may not change; Author answers on test_right back to Implementer.
+// TestReturn is the declaration's one test_return edge: Implementer ends On and the task goes to Author, whose
+// tests Implementer may not change; Author answers back to Implementer on done or on an outcome whose only_after
+// names this return (Answers).
 type TestReturn struct {
 	Implementer contract.Key
 	Author      contract.Key
 	On          contract.StageOutcome
+	Answers     []contract.StageOutcome
 }
 
 // boundEdge is a bounded edge's own max_traversals and exhausted target, apart from its regular
@@ -136,6 +140,9 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 		return nil, err
 	}
 	if err := checkStatusAndCapabilities(decl); err != nil {
+		return nil, err
+	}
+	if err := checkOutcomeRules(stages, stageResults, testReturn); err != nil {
 		return nil, err
 	}
 	return &Graph{
@@ -754,8 +761,8 @@ func checkProtectOutputsOf(stages map[contract.Key]contract.WorkTypeStage) error
 }
 
 // checkTestReturn applies work-type.v2's test_return loader rule: at most one such edge; it leaves an agent stage
-// on test_wrong to a stage that stage's protect_outputs_of names, is bounded, and its target writes the protected
-// paths and answers on test_right back to the source.
+// to a stage that stage's protect_outputs_of names, is bounded, and its target writes the protected paths and
+// answers on done and on each outcome its rules make an answer back to the source.
 func checkTestReturn(list []contract.Edge, stages map[contract.Key]contract.WorkTypeStage) (*TestReturn, error) {
 	var found *TestReturn
 	for _, e := range list {
@@ -766,8 +773,6 @@ func checkTestReturn(list []contract.Edge, stages map[contract.Key]contract.Work
 		switch {
 		case found != nil:
 			return nil, errors.New("graph: more than one edge declares test_return")
-		case e.On != TestWrong:
-			return nil, errors.New("graph: test_return edge " + id + " must leave on " + string(TestWrong))
 		case e.To.Stage == nil || e.MaxTraversals == nil:
 			return nil, errors.New("graph: test_return edge " + id + " must target a stage and declare max_traversals")
 		}
@@ -780,7 +785,8 @@ func checkTestReturn(list []contract.Edge, stages map[contract.Key]contract.Work
 		}
 		// Both answers send the task straight back, unbounded: a bound spent by the author's first run would
 		// open a gate on a valid correction while core already records the dispute as answered.
-		for _, answer := range []contract.StageOutcome{contract.StageOutcomeDone, TestRight} {
+		answers := append([]contract.StageOutcome{contract.StageOutcomeDone}, answersOf(to, e.From, e.On)...)
+		for _, answer := range answers {
 			if !slices.ContainsFunc(list, func(b contract.Edge) bool {
 				return b.From == to.ID && b.On == answer && b.To.Stage != nil && *b.To.Stage == e.From &&
 					b.MaxTraversals == nil && b.Exhausted == nil
@@ -794,22 +800,23 @@ func checkTestReturn(list []contract.Edge, stages map[contract.Key]contract.Work
 			!slices.Contains(src.InputFrom, to.ID) || !slices.Contains(src.InputFrom, src.ID) {
 			return nil, errors.New("graph: test_return edge " + id + " needs the target's input_from to name the source and itself, and the source's to name the target and itself")
 		}
-		found = &TestReturn{Implementer: e.From, Author: *e.To.Stage, On: e.On}
+		found = &TestReturn{Implementer: e.From, Author: *e.To.Stage, On: e.On, Answers: answers}
 	}
 	return found, nil
 }
 
-// The outcomes only a declaration with a test_return edge gives their meaning: no_tests is the author's
-// "the criteria need no test", valid only with the tree unchanged and no return outstanding.
-const (
-	TestWrong contract.StageOutcome = "test_wrong"
-	TestRight contract.StageOutcome = "test_right"
-	NoTests   contract.StageOutcome = "no_tests"
-)
-
-// Rerun is an implementer's "not my change, integrate again": an outcome valid only with the tree
-// unchanged, answering a failed integrate result.
-const Rerun contract.StageOutcome = "rerun"
+// answersOf is the outcomes of stage whose rule makes them an answer to the return that stage from ended on: those
+// allowed only right after it.
+func answersOf(s contract.WorkTypeStage, from contract.Key, on contract.StageOutcome) []contract.StageOutcome {
+	var out []contract.StageOutcome
+	for outcome, rule := range s.Agent.Outcomes {
+		if p := rule.OnlyAfter; p != nil && p.Stage == from && p.Outcome == on {
+			out = append(out, contract.StageOutcome(outcome))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
 
 // checkWritesProtectedPaths applies work-type.v2's loader rule: writes_protected_paths sits only
 // on an rw-main execute stage whose output some other stage's protect_outputs_of names, since what
@@ -1101,6 +1108,7 @@ func cloneStage(s contract.WorkTypeStage) contract.WorkTypeStage {
 			Many: copyPtr(s.Agent.Workspace.Many),
 		}
 		a.Params = cloneParams(s.Agent.Params)
+		a.Outcomes = cloneOutcomes(s.Agent.Outcomes)
 		out.Agent = &a
 	}
 	if s.Deliver != nil {
@@ -1112,6 +1120,20 @@ func cloneStage(s contract.WorkTypeStage) contract.WorkTypeStage {
 		i := *s.Integrate
 		i.Params = maps.Clone(s.Integrate.Params)
 		out.Integrate = &i
+	}
+	return out
+}
+
+func cloneOutcomes(rules contract.StageAgentOutcomes) contract.StageAgentOutcomes {
+	if rules == nil {
+		return nil
+	}
+	out := make(contract.StageAgentOutcomes, len(rules))
+	for name, r := range rules {
+		r.NotAfter, r.OnlyAfter, r.TreePolicy = copyPtr(r.NotAfter), copyPtr(r.OnlyAfter), copyPtr(r.TreePolicy)
+		r.RequiredMembers = slices.Clone(r.RequiredMembers)
+		r.TreePolicyAfter = slices.Clone(r.TreePolicyAfter)
+		out[name] = r
 	}
 	return out
 }

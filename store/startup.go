@@ -109,6 +109,9 @@ func checkActiveTasks(ctx context.Context, tx *sql.Tx, idx startupIndex) ([]stri
 				conflicts = append(conflicts, fmt.Sprintf("task %s %s", taskID, msg))
 			}
 		}
+		for _, msg := range outcomeRuleConflicts(declJSON, workType) {
+			conflicts = append(conflicts, fmt.Sprintf("task %s %s", taskID, msg))
+		}
 		// A queued task has no run yet: its claim takes the role from the pinned declaration.
 		if state == string(contract.TaskStateQueued) {
 			for _, msg := range idx.pinnedRoleConflicts(declJSON, role.String, workType) {
@@ -167,6 +170,24 @@ func (idx startupIndex) pinnedRoleConflicts(declJSON, taskRole, workType string)
 		}
 		if msg := idx.roleConflict(role, workType); msg != "" {
 			conflicts = append(conflicts, fmt.Sprintf("pinned stage %s %s", stage.ID, msg))
+		}
+	}
+	return conflicts
+}
+
+// outcomeRuleConflicts is each execute stage of a live task's pinned declaration that declares no outcome rules: a
+// declaration stored before they existed would judge its runs by none, so the task is drained first (ADR 0028). A
+// declaration that does not decode in full is left to the role check.
+func outcomeRuleConflicts(declJSON, workType string) []string {
+	var decl contract.WorkType
+	if err := json.Unmarshal([]byte(declJSON), &decl); err != nil {
+		return nil
+	}
+	var conflicts []string
+	for _, stage := range decl.Stages {
+		if stage.Kind == contract.StageKindExecute && stage.Agent != nil && len(stage.Agent.Outcomes) == 0 {
+			conflicts = append(conflicts, fmt.Sprintf(
+				"is pinned to work type %s, whose execute stage %s declares no outcome rules: drain it first", workType, stage.ID))
 		}
 	}
 	return conflicts

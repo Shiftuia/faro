@@ -243,7 +243,7 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 	}
 	switch stageDef.Kind {
 	case contract.StageKindExecute:
-		return testReturnFits(env.Graph, gates, runs, stageDef.ID, res) && rerunFits(runs, stageDef.ID, res) &&
+		return outcomeFits(env.Graph, stageDef, runs, res) &&
 			validEnvelopeQuestion(res.Body, to.Gate, env.Graph.DecisionAutoDefault())
 	case contract.StageKindDeliver:
 		targetStr, ok := res.Body["target"].(string)

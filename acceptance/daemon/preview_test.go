@@ -61,7 +61,7 @@ func TestServeListsAPreviewAndRefusesItsTasks(t *testing.T) {
 	for _, w := range health.WorkTypes {
 		listed = append(listed, row{w.Name, w.Status, w.Version, w.Gaps})
 	}
-	want := []row{{"dev.repo-lite", "preview", decl.Version, devGaps}, {"research", "active", 6, []string{}}}
+	want := []row{{"dev.repo-lite", "preview", decl.Version, devGaps}, {"research", "active", 7, []string{}}}
 	if !reflect.DeepEqual(listed, want) {
 		t.Errorf("health work types %+v, want %+v", listed, want)
 	}

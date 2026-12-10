@@ -1,7 +1,7 @@
 {
   "schema": "faro.work-type.v2",
   "name": "dev.repo-lite",
-  "version": 8,
+  "version": 9,
   "status": "active",
   "summary": "One change to one repo: an agent edits a fresh checkout, Faro records and checks the tree, then writes a local faro/* branch for a human merge.",
   "notify_on_end": true,
@@ -27,6 +27,7 @@
         "image": "repo-toolchain",
         "result_schema": "faro/result.dev.v2",
         "guidance": "Change the checked-out tree so every acceptance criterion holds; after a failed check your input is its log tail. You may stage or commit; Faro records the whole work tree when you finish, never your commits or branches. Changes to protected paths fail the run. Run the repository's check until it passes; Faro runs it again on the recorded tree and only that run counts. Report work you find outside this task (a defect, debt or a spec gap) in found, one item each with its title, brief (path:line, who or what reaches it, the fix), tier, kind and repo: Faro files each as a backlog task once your run is accepted. Never write a work list into docs/status.md or any other file. Finish with exactly one result.",
+        "outcomes": {"done": {"tree_policy": "changed"}, "blocked": {"tree_policy": "any"}},
         "params": {}
       },
       "deliver": null,

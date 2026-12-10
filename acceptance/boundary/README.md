@@ -54,3 +54,5 @@ architecture and vocabulary fail on existing dependencies and terms. Step 1
 and Step 4 also fail on the old contracts, pin and actor names. H2 and Steps
 3 and 5 need the new contracts and query bindings. Steps 6 and 7 need the
 broker, read handler and adapter. Kfix needs the hostres v0.7.0 exports.
+
+`outcome_vocabulary_test.go`: no string literal of `core/graph`, the worker or `harvest` equals a shipped execute outcome but `done` and `blocked`.

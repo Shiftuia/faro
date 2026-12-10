@@ -89,6 +89,8 @@ components:
     in: gitx
   harvest:
     in: harvest
+  coreOutcomerule:
+    in: core/outcomerule
   adapterGitleaks:
     in: adapters/gitleaks
   dbMigrations:
@@ -134,10 +136,14 @@ deps:
   coreGraph:
     mayDependOn:
       - contract
+  coreOutcomerule:
+    mayDependOn:
+      - contract
   coreTask:
     mayDependOn:
       - contract
       - coreGraph
+      - coreOutcomerule
   coreOps:
     mayDependOn:
       - contract
@@ -277,6 +283,7 @@ deps:
       - contractDecode
       - gitx
       - harvest
+      - coreOutcomerule
       - resultschema
       - workerPrepare
       - workerCheckresult

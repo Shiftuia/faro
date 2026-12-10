@@ -2,12 +2,10 @@ package task
 
 import (
 	"errors"
-	"slices"
 	"strconv"
 	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/faro/core/graph"
 )
 
 // integrateMessageMaxRunes is job.v1's bound on an integrate job's commit message.
@@ -63,17 +61,14 @@ func buildIntegrateJob(
 	return repos, contract.WorkspaceKindRwMain, spec, dev, nil
 }
 
-// integrateMessage is the squash commit's message: the task title, the summary of the newest succeeded run of the
-// stages the check reads (the change as delivered) and the task's seq. A summary too long for the job is cut on a
-// rune boundary: the message is a record, not an input to any decision.
+// integrateMessage is the squash commit's message: the task title, the summary of the newest run of the
+// stages the check reads that recorded an output (the change as delivered) and the task's seq. A summary too long
+// for the job is cut on a rune boundary: the message is a record, not an input to any decision.
 func integrateMessage(s State, changeStages []contract.Key) string {
 	trailer := "faro task #" + strconv.FormatInt(int64(s.Task.Record.Seq), 10)
 	msg := s.Task.Record.Spec.Title + "\n\n"
-	// A rerun run changed nothing and its summary describes the rerun, not the change.
-	changeRuns := slices.DeleteFunc(slices.Clone(s.Runs), func(r Run) bool {
-		return r.Record.RoutingKey != nil && *r.Record.RoutingKey == graph.Rerun
-	})
-	if src := latestSucceededAmong(changeRuns, changeStages); src != nil {
+	// A run that recorded no output (a rerun, a question) changed nothing: its summary is not the change's.
+	if src := latestOutputAmong(s.Runs, changeStages); src != nil {
 		if summary, _ := (*src.Result)["summary"].(string); summary != "" {
 			room := integrateMessageMaxRunes - utf8.RuneCountInString(msg) - utf8.RuneCountInString(trailer) - 2
 			msg += string([]rune(summary)[:min(room, utf8.RuneCountInString(summary))]) + "\n\n"

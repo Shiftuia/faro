@@ -51,10 +51,8 @@ type Limits struct {
 // harvest writes (its git dir is <Clone>/.git); Workspace is the run's own independent checkout,
 // read as data only, at Base. Scratch does not exist yet; Harvest creates it 0700 for the scratch
 // index. Message is the commit message, used close to verbatim but for a Faro-Sensitive trailer
-// per Sensitive path the commit changes. RequireChange refuses an unchanged tree instead of
-// returning a nil Output. RecordUnchanged records an unchanged tree as an empty commit on Base instead
-// (it wins over RequireChange); RequireUnchanged refuses a changed tree as invalid_output before
-// anything is written. GitTimeout bounds each git call; zero leaves only ctx.
+// per Sensitive path the commit changes. TreePolicy is what the run's outcome says to do with the tree
+// (contract.TreePolicy). GitTimeout bounds each git call; zero leaves only ctx.
 type Request struct {
 	Clone, Workspace, Scratch string
 	Base                      contract.GitSHA
@@ -73,28 +71,31 @@ type Request struct {
 	Author         contract.GitIdentity
 	When           time.Time
 	Message        string
-	RequireChange  bool
-	// DropProtectedExact leaves each ProtectedExact path the tree changes out of the
-	// recorded tree and reports it as Output.Dropped instead of refusing it (run-isolation: "A test return's
-	// harvest"). It is ignored with a ProtectedBase, whose tree carries main's own changes.
-	DropProtectedExact bool
-	// RecordUnchanged and RequireUnchanged serve the test return only (job.v1 dev.test_return).
-	RecordUnchanged  bool
-	RequireUnchanged bool
-	Scanner          SecretScanner
-	GitTimeout       time.Duration
+	TreePolicy     contract.TreePolicy
+	// DropProtected leaves each ProtectedExact path the tree changes that TestPaths names (every one when TestPaths is
+	// empty) out of the recorded tree and reports it as Output.Dropped instead of refusing it (run-isolation: "A
+	// protected test edit returns by declared rule"). It is ignored with a ProtectedBase, whose tree carries main's
+	// own changes.
+	DropProtected bool
+	// TestPaths is the repo contract's test_paths, matched as Protected is.
+	TestPaths  []contract.RelPath
+	Scanner    SecretScanner
+	GitTimeout time.Duration
 }
 
 // Output is what a harvest recorded: nil with a nil error means an unchanged tree that
-// Request.RequireChange let stand (a blocked result).
+// Request.TreePolicy let stand.
 type Output struct {
 	Commit, Tree contract.GitSHA
 	Ref          string
 	// Base is the commit the output is recorded on: req.Base, or req.ProtectedBase when the tree carries main's changes.
 	Base contract.GitSHA
-	// Dropped is what Request.DropProtectedExact left out of the tree, else nil. An output with Dropped set is
+	// Dropped is what Request.DropProtected left out of the tree, else nil. An output with Dropped set is
 	// recorded even when nothing else changed: its commit is then empty.
 	Dropped *Dropped
+	// Changed is the paths the recorded commit changes against Base, in git's order: the code a return that dropped
+	// protected edits keeps.
+	Changed []string
 }
 
 // Dropped is the protected edits a harvest left out of its tree: their paths in git's order and the diff of them
@@ -138,7 +139,7 @@ func refuseHarvest(reason, path string) error {
 
 // Harvest turns req's workspace tree into one commit on refs/faro/out/<req.Run, 32 hex> of
 // req.Clone, created only: an existing out ref is never moved. It returns a nil Output with a nil
-// error for an unchanged tree when !req.RequireChange; every other refusal is a *Refusal. Before
+// error for an unchanged tree its policy lets stand; every other refusal is a *Refusal. Before
 // writing any object it refuses a tree changing more paths or bytes than req.Limits allow; once
 // staged, it refuses a gitlink or a protected path the staged tree records, over the diff against
 // req.Base; its scanner then reads the written commit, not yet referenced, and its message.
@@ -165,7 +166,7 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 		return nil, err
 	}
 	var dropped *Dropped
-	if req.DropProtectedExact && (req.ProtectedBase == "" || req.ProtectedBase == req.Base) {
+	if req.DropProtected && (req.ProtectedBase == "" || req.ProtectedBase == req.Base) {
 		if tree, dropped, err = withoutProtectedExact(ctx, g, req, tree); err != nil {
 			return nil, err
 		}
@@ -176,11 +177,11 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	}
 	unchanged := tree == contract.GitSHA(strings.TrimSpace(string(baseTreeRaw)))
 	switch {
-	case !unchanged && req.RequireUnchanged:
+	case !unchanged && req.TreePolicy == contract.TreePolicyUnchanged:
 		return nil, refuse(contract.FailureClassInvalidOutput, "changed", "")
-	case unchanged && (req.RecordUnchanged || dropped != nil):
+	case unchanged && (req.TreePolicy == contract.TreePolicyEmptyCommit || dropped != nil):
 		// The empty commit falls through to the ordinary write: its diff is empty, its message is scanned.
-	case unchanged && req.RequireChange:
+	case unchanged && req.TreePolicy == contract.TreePolicyChanged:
 		return nil, refuseHarvest("no_change", "")
 	case unchanged:
 		return nil, nil
@@ -227,12 +228,12 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Output{Commit: commit, Tree: tree, Ref: ref, Base: parent, Dropped: dropped}, nil
+	return &Output{Commit: commit, Tree: tree, Ref: ref, Base: parent, Dropped: dropped, Changed: changedOf(recorded)}, nil
 }
 
 // withoutProtectedExact resets in the scratch index every path tree changes against req.Base that req.ProtectedExact
-// names (a contract or gate script is no ProtectedExact path and stays the refusal's), and returns the tree that
-// results with the diff it left out; tree itself when there is none.
+// names and req.TestPaths calls a test (a contract or gate script is none and stays the refusal's), and returns the
+// tree that results with the diff it left out; tree itself when there is none.
 func withoutProtectedExact(ctx context.Context, g gitRunner, req Request, tree contract.GitSHA) (contract.GitSHA, *Dropped, error) {
 	diff, err := diffTree(ctx, g, req.Base, tree)
 	if err != nil {
@@ -240,7 +241,8 @@ func withoutProtectedExact(ctx context.Context, g gitRunner, req Request, tree c
 	}
 	var paths, specs []string
 	for _, e := range diff {
-		if slices.Contains(req.ProtectedExact, contract.RelPath(e.path)) {
+		if slices.Contains(req.ProtectedExact, contract.RelPath(e.path)) &&
+			(len(req.TestPaths) == 0 || matchesAny(req.TestPaths, e.components)) {
 			paths = append(paths, e.path)
 			specs = append(specs, ":(top,literal)"+e.path)
 		}
@@ -495,6 +497,15 @@ func mergedWithMain(
 		}
 	}
 	return contract.GitSHA(fields[0]), conflicted, nil
+}
+
+// changedOf is the paths of diff.
+func changedOf(diff []diffEntry) []string {
+	out := make([]string, len(diff))
+	for i, e := range diff {
+		out[i] = e.path
+	}
+	return out
 }
 
 // firstGitlink is the first entry diff recorded at mode 160000 (a nested repository, a filled

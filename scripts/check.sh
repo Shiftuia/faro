@@ -74,7 +74,9 @@ done <<< "$lint_list"
 golangci-lint run "${lint_dirs[@]}"
 golangci-lint run --config .golangci.sqlcgen.yml ./store/internal/sqlcgen
 go-arch-lint check
-CGO_ENABLED=0 go test ./...
+# Go's default 10m per-package timeout kills the slow acceptance packages (step10, deploy) on a loaded host; 30m fits
+# inside the check budget (faro-contract.toml dev.check timeout_s).
+CGO_ENABLED=0 go test -timeout 30m ./...
 # Drift past the hostres pin is a skip, not a failure; print its DRIFT line so it is not silent (K-8).
 if ! drift_out="$(CGO_ENABLED=0 go test -count=1 -v -run '^TestHostresCheckoutDrift$' ./acceptance/step1/)"; then
   printf '%s\n' "$drift_out" >&2
