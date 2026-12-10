@@ -183,11 +183,12 @@ A harvest commit SHALL end with one `Faro-Sensitive: <path>` trailer per path it
 - **THEN** the run succeeds; its commit holds every change and its message ends with one `Faro-Sensitive` trailer for each sensitive path, in git's path order, and none for the source file
 
 ### Requirement: The commit is scanned before its ref
-The harvest SHALL scan its commit, written but not yet referenced, through a `SecretScanner` port whose adapter runs the configured `gitleaks`, inline allow comments ignored: `gitleaks git` over base..commit in Faro's clone and `gitleaks stdin` over the message, which `gitleaks git` never reads. Exit 0 of both is clean; the adapter's leak code is `secret_in_output`; a missing scanner or any other answer SHALL fail the harvest, `protocol_error`.
+The harvest SHALL scan its commit, written but not yet referenced, through a `SecretScanner` port whose adapter runs the configured `gitleaks`, inline allow comments ignored: `gitleaks git` over base..commit in Faro's clone and `gitleaks stdin` over the message, which `gitleaks git` never reads. Exit 0 of both is clean; the leak code with a finding in the redacted report is `secret_in_output`; a leak code with none, a missing scanner or any other answer SHALL fail the harvest, `protocol_error`.
 
 #### Scenario: Secrets (harvest: TestHarvestRefusesASecretInContentOrMessage; step10: TestRwRunLeakingAKeyRecordsNothing)
 - **WHEN** a private key block is in a changed file; in the commit message
-- **THEN** `secret_in_output` with reason `secret`, never repeating the key; no out ref and no output
+- **THEN** `secret_in_output` with reason `secret`; no out ref and no output
+- **AND** each finding is named by file (empty for the message), start line and rule in the refusal, the end's validator errors, the failure gate's context and question and the retried run's inputs, never by the match or the secret
 - **AND** X-60 residual: a transformed or split secret, one no gitleaks rule matches, the bytes a checkout's own `.gitattributes` converts on record and a range git cannot read, which gitleaks reports clean, pass the scan; the owner's pre-push gitleaks hook is the second layer
 
 #### Scenario: No working scanner (harvest: TestHarvestFailsLoudlyWithoutAWorkingScanner; step10: TestRwRunWithoutAScannerRecordsNothing)

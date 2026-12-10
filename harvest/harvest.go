@@ -91,20 +91,22 @@ type Output struct {
 }
 
 // SecretScanner scans a harvest's commit, written but not yet referenced, and its message, before
-// anything points at it.
+// anything points at it. A non-empty list is a leak: where each secret is and by which rule, never the
+// secret or its match (run-isolation: "The harvest of a writable tree").
 type SecretScanner interface {
-	Scan(ctx context.Context, repo string, base, commit contract.GitSHA, message string) (leaked bool, err error)
+	Scan(ctx context.Context, repo string, base, commit contract.GitSHA, message string) ([]contract.SecretFinding, error)
 }
 
 // Refusal is the error of every harvest a check stopped. Reason is "no_change", "limit" or
 // "gitlink" (class harvest_refused), "protected" (permission_violation) or "secret"
 // (secret_in_output). Path, empty for "no_change" and a tree-wide "limit", names the offending
-// path; a secret refusal never names one, since the path it would name is the agent's own choice
-// and could itself hold the secret.
+// path; a secret refusal leaves it empty and carries Findings instead, which name a file and line
+// but never the match, so the owner can tell a false positive from a leak.
 type Refusal struct {
-	Class  contract.FailureClass
-	Reason string
-	Path   string
+	Class    contract.FailureClass
+	Reason   string
+	Path     string
+	Findings []contract.SecretFinding
 }
 
 func (r *Refusal) Error() string {
@@ -194,12 +196,12 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if err != nil {
 		return nil, err
 	}
-	leaked, err := req.Scanner.Scan(ctx, req.Clone, parent, commit, message)
+	findings, err := req.Scanner.Scan(ctx, req.Clone, parent, commit, message)
 	if err != nil {
 		return nil, &StepError{Step: "scanner", Err: err}
 	}
-	if leaked {
-		return nil, refuse(contract.FailureClassSecretInOutput, "secret", "")
+	if len(findings) > 0 {
+		return nil, &Refusal{Class: contract.FailureClassSecretInOutput, Reason: "secret", Findings: findings}
 	}
 	ref, err := createRef(ctx, g, req.Run, commit)
 	if err != nil {

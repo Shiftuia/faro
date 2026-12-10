@@ -16,8 +16,8 @@ import (
 
 type noLeak struct{}
 
-func (noLeak) Scan(context.Context, string, contract.GitSHA, contract.GitSHA, string) (bool, error) {
-	return false, nil
+func (noLeak) Scan(context.Context, string, contract.GitSHA, contract.GitSHA, string) ([]contract.SecretFinding, error) {
+	return nil, nil
 }
 
 // An integrate conflict return harvests a tree over the run's base (write_tests' output) while main has moved on:

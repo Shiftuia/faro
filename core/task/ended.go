@@ -851,6 +851,50 @@ func appendGate(
 	return Output{State: s, Derived: []Derived{gateEv, taskEv}, CloseRun: closeRun}, nil
 }
 
+// maxSecretFindings is gate.v1's secret_findings bound.
+const maxSecretFindings = 50
+
+// secretFindings is the first maxSecretFindings findings the validator errors of a secret_in_output end carry, in
+// its order: an error without start_line and rule_id (a verdict from before findings) is no finding.
+func secretFindings(in Input, class contract.FailureClass) []contract.SecretFinding {
+	p, ok := in.Payload.(contract.EventPayloadStageRunEnded)
+	if !ok || class != contract.FailureClassSecretInOutput || p.Failure == nil {
+		return nil
+	}
+	var out []contract.SecretFinding
+	for _, e := range p.Failure.ValidatorErrors {
+		if e.StartLine == nil || e.RuleID == nil || len(out) == maxSecretFindings {
+			continue
+		}
+		out = append(out, contract.SecretFinding{File: e.Path, StartLine: *e.StartLine, RuleID: *e.RuleID})
+	}
+	return out
+}
+
+// secretQuestion is head then one line per finding (file:line and rule, "commit message" for the empty file) while
+// the question's bound holds, then how many it left out.
+func secretQuestion(head string, findings []contract.SecretFinding) string {
+	// reserve fits the "... and N more" line, whatever N.
+	const reserve = 32
+	var b strings.Builder
+	b.WriteString(head)
+	used := utf8.RuneCountInString(head)
+	for i, f := range findings {
+		file := f.File
+		if file == "" {
+			file = "commit message"
+		}
+		line := "\n" + file + ":" + strconv.Itoa(f.StartLine) + " (" + f.RuleID + ")"
+		used += utf8.RuneCountInString(line)
+		if i > 0 && used+reserve > questionMaxRunes {
+			b.WriteString("\n... and " + strconv.Itoa(len(findings)-i) + " more")
+			break
+		}
+		b.WriteString(line)
+	}
+	return b.String()
+}
+
 func applyRetryLadder(
 	s State,
 	in Input,
@@ -876,7 +920,12 @@ func applyRetryLadder(
 			FailureSignature: copyPtr(sig),
 			StageRunID:       ptr(cur.ID),
 		}
-		return openFailureGate(s, in, inTS, cur.ID, string(cur.Stage)+" failed with "+string(class), ctx, env, ids, closeRun)
+		question := string(cur.Stage) + " failed with " + string(class)
+		if findings := secretFindings(in, class); len(findings) > 0 {
+			ctx.SecretFindings = findings
+			question = secretQuestion(question, findings)
+		}
+		return openFailureGate(s, in, inTS, cur.ID, question, ctx, env, ids, closeRun)
 	}
 	if breakerTripped(streak, class, sig) {
 		return gateOut()

@@ -7,6 +7,7 @@ package step10_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"log/slog"
 	"maps"
@@ -141,6 +142,8 @@ type devOutcome struct {
 	workspaceRoot string
 	// execErr is the payload's error when devRun.execMayFail.
 	execErr error
+	// db is the writer's database, open until the test ends.
+	db *sql.DB
 }
 
 func runDev(t *testing.T, f runFixture, run devRun) devOutcome {
@@ -162,7 +165,7 @@ func runDev(t *testing.T, f runFixture, run devRun) devOutcome {
 	}
 	reply := submitDeclared(t, writer, declaration, run.repo.ID, run.base)
 
-	out := devOutcome{workspaceRoot: string(cfg.Server.WorkspaceRoot)}
+	out := devOutcome{workspaceRoot: string(cfg.Server.WorkspaceRoot), db: db}
 	units := &quietUnit{}
 	deps := worker.Dependencies{
 		State: writer, Systemd: units, Launcher: local.(broker.Launcher), Process: forbiddenHostProcess{},

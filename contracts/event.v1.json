@@ -1426,9 +1426,22 @@
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 64
+                        },
+                        "start_line": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991,
+                          "description": "secret_in_output: with rule_id, one secret_finding per error, keyword secret and path its file; absent on every other error."
+                        },
+                        "rule_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128,
+                          "description": "secret_in_output: the finding's rule, as secret_finding's rule_id."
                         }
                       }
-                    }
+                    },
+                    "description": "secret_in_output: one error per secret_finding the scan reported, ordered by file, start_line, rule_id."
                   }
                 }
               },

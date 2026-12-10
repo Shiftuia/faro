@@ -81,7 +81,8 @@
         "failure_signature": {"$ref": "common.v1.json#/$defs/sha256"},
         "stage_run_id": {"$ref": "common.v1.json#/$defs/uuid"},
         "delivery_rejection": {"$ref": "common.v1.json#/$defs/key", "description": "The rejection key a Deliverer declared and reported (delivery.v2 rejection); core keeps no list of them."},
-        "log_tail": {"type": "string", "maxLength": 16384, "description": "source check: the failed check result's log_tail, as stored."}
+        "log_tail": {"type": "string", "maxLength": 16384, "description": "source check: the failed check result's log_tail, as stored."},
+        "secret_findings": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/secret_finding"}, "minItems": 1, "maxItems": 50, "description": "source retry_ladder, class secret_in_output: the first 50 findings of the failed run's end, in its order; absent when it names none."}
       },
       "description": "Typed facts that opened the gate; the question is display only."
     },

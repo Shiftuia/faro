@@ -1287,6 +1287,7 @@ func buildAgentInputs(s State, rIdx int, inputFrom []contract.Key, dispute *cont
 						Reason: copyPtr(g.Answer.Reason),
 					}
 					inputs.ExtendBudgetS = copyPtr(g.Answer.ExtendBudgetS)
+					inputs.SecretFindings = slices.Clone(g.Context.SecretFindings)
 					break
 				}
 			}

@@ -291,44 +291,6 @@ func TestHarvestNamesChangedSensitivePaths(t *testing.T) {
 	}
 }
 
-// privateKey is a key-shaped fake in gitleaks' own fixture style: a PEM block with a 64-character body line, no
-// real key.
-func privateKey() (string, string) {
-	body := strings.Repeat("MIIEpAIBAAKCAQEA1c7fakeFAKEfake0123456789abcdefABCDEF", 2)[:64]
-	return "-----BEGIN RSA PRIVATE KEY-----\n" + body + "\n" + body + "\n-----END RSA PRIVATE KEY-----", body
-}
-
-func TestHarvestRefusesASecretInContentOrMessage(t *testing.T) {
-	block, body := privateKey()
-	for _, tc := range []struct {
-		name string
-		edit func(t *testing.T, f fixture, req *harvest.Request)
-	}{
-		{"content", func(t *testing.T, f fixture, _ *harvest.Request) {
-			writeFiles(t, f.ws, map[string]string{"notes/key.pem": block + "\n"})
-		}},
-		// gitleaks git reads patches only: the message needs its own scan.
-		{"message", func(_ *testing.T, _ fixture, req *harvest.Request) {
-			req.Message = "Fixture change\n\n" + block + "\n\nFaro-Run: " + string(run) + "\n"
-		}},
-		{"the adapter's leak code", func(t *testing.T, _ fixture, req *harvest.Request) {
-			req.Scanner = gitleaks.New(fakeGitleaks(t, "FOUND"))
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t, nil)
-			writeFiles(t, f.ws, map[string]string{"src/main.go": "package main // allowed\n"})
-			req := f.request(t)
-			tc.edit(t, f, &req)
-			out, err := harvest.Harvest(livewait.Context(t), req)
-			r := refused(t, f, out, err, contract.FailureClassSecretInOutput, "secret")
-			if strings.Contains(err.Error(), body) || strings.Contains(r.Path, body) {
-				t.Error("the refusal repeats the key")
-			}
-		})
-	}
-}
-
 func TestHarvestFailsLoudlyWithoutAWorkingScanner(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -338,9 +300,11 @@ func TestHarvestFailsLoudlyWithoutAWorkingScanner(t *testing.T) {
 	}{
 		{"no scanner", nil, nil},
 		{"missing executable", gitleaks.New(filepath.Join(t.TempDir(), "absent", "gitleaks")), nil},
-		{"unexpected exit", gitleaks.New(fakeGitleaks(t, "3")), nil},
+		{"unexpected exit", gitleaks.New(fakeGitleaks(t, "3", "")), nil},
 		// Faro names its own leak code, so gitleaks' default one means something else answered.
-		{"gitleaks' default leak code", gitleaks.New(fakeGitleaks(t, "1")), nil},
+		{"gitleaks' default leak code", gitleaks.New(fakeGitleaks(t, "1", "")), nil},
+		// A leak verdict that names no finding gives the owner nothing to judge: no answer Faro takes.
+		{"the leak code with a report naming no finding", gitleaks.New(fakeGitleaks(t, "FOUND", "[]\n")), nil},
 		{"a failing port", failing{}, nil},
 		// Faro never creates a missing run directory: the scratch path's parent must already be there.
 		{"scratch outside an existing run directory", nil, func(f fixture) string {

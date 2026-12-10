@@ -69,7 +69,7 @@ In the backlog: `faro task list --state backlog --label defect` (every former K-
 | Read API and CLI over many real runs | the 7 reads and the CLI on a populated database; R-1 | ops |
 | Integrated kill matrix | every scenario rerun on the host | kill matrix |
 | Exit gate and the read-only UI (built 2026-12-03, not host-verified) | three real research tasks through delivery, one with a daemon restart, shown in the UI | after Next 5 |
-| The harvest's secret scan (X-60) | a real `rw` task harvested and scanned on the host; transformed, split or unmatched secrets pass by design | dev.repo-lite |
+| The harvest's secret scan (X-60) and its findings (task 6424) | a real `rw` task harvested and scanned on the host; one whose output trips a rule ends with file, line and rule on its gate; transformed, split or unmatched secrets pass by design | dev.repo-lite |
 | Decision-gate deadline overflow (checked addition, no test) | a decision-gate case in `acceptance/step3/review0007_test.go` | acceptance author |
 | A real check, its entrypoint override, rootless Podman on the host | a real check task on the host | dev.repo-lite |
 | Local-branch delivery on a real clone | a real `dev.repo-lite` task on doccheck ends `checked` with its branch in `~/dev/doccheck` | dev.repo-lite |

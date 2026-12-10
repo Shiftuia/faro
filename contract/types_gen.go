@@ -140,6 +140,11 @@ type AgentSpecInputs struct {
 
 	PreviousFailure *FailureClass `json:"previous_failure"`
 
+	// The secret_findings of the failure gate whose answer this run inherits
+	// (gate_answer), so the agent can remove a secret or reshape a false positive;
+	// absent on every other job.
+	SecretFindings []SecretFinding `json:"secret_findings,omitzero"`
+
 	// The stage's input: the stored result of the newest succeeded run of a stage
 	// its input_from lists; null when none has one, and the run starts from its
 	// repos' pins.
@@ -1098,6 +1103,10 @@ type Context struct {
 	// source check: the failed check result's log_tail, as stored.
 	LogTail *string `json:"log_tail,omitzero"`
 
+	// source retry_ladder, class secret_in_output: the first 50 findings of the
+	// failed run's end, in its order; absent when it names none.
+	SecretFindings []SecretFinding `json:"secret_findings,omitzero"`
+
 	// edge_bound: a bounded edge's outcome passed its max_traversals and its
 	// exhausted target is this failure gate, on the run that produced the outcome.
 	Source ContextSource `json:"source"`
@@ -1878,7 +1887,8 @@ type EventPayloadStageRunEndedFailure struct {
 	// Hash of typed details only.
 	Signature SHA256 `json:"signature"`
 
-	// ValidatorErrors corresponds to the JSON schema field "validator_errors".
+	// secret_in_output: one error per secret_finding the scan reported, ordered by
+	// file, start_line, rule_id.
 	ValidatorErrors []EventPayloadStageRunEndedFailureValidatorErrorsElem `json:"validator_errors"`
 }
 
@@ -1888,6 +1898,13 @@ type EventPayloadStageRunEndedFailureValidatorErrorsElem struct {
 
 	// Path corresponds to the JSON schema field "path".
 	Path string `json:"path"`
+
+	// secret_in_output: the finding's rule, as secret_finding's rule_id.
+	RuleID *string `json:"rule_id,omitzero"`
+
+	// secret_in_output: with rule_id, one secret_finding per error, keyword secret
+	// and path its file; absent on every other error.
+	StartLine *int `json:"start_line,omitzero"`
 }
 
 type EventPayloadStageRunEndedResult struct {
@@ -3651,6 +3668,23 @@ type ScratchPlace string
 
 const ScratchPlaceDisk ScratchPlace = "disk"
 const ScratchPlaceTmpfs ScratchPlace = "tmpfs"
+
+// Where the harvest's secret scanner found a secret, and by which rule: never the
+// match or the secret, which the scanner runs redacted to keep out of every
+// report.
+type SecretFinding struct {
+	// The changed file's path in the commit as the scanner reports it, cut to its
+	// first 512 bytes on a character boundary; empty for the commit message (the
+	// result's title and summary).
+	File string `json:"file"`
+
+	// The scanner rule that matched (gitleaks RuleID, generic-api-key say).
+	RuleID string `json:"rule_id"`
+
+	// The 1-based line of the file, or of the commit message, where the finding
+	// starts.
+	StartLine int `json:"start_line"`
+}
 
 // Assigned by the single writer, strictly increasing. Orders events, FIFO ties,
 // cursors and fencing tokens.

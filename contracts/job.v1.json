@@ -1124,6 +1124,15 @@
             "no_tests": {
               "$ref": "#/$defs/no_tests",
               "description": "Filled by core only for a declaration with a test_return edge, on every job of a stage other than the test author's while the author's newest succeeded run ended no_tests; absent on every other job."
+            },
+            "secret_findings": {
+              "type": "array",
+              "items": {
+                "$ref": "common.v1.json#/$defs/secret_finding"
+              },
+              "minItems": 1,
+              "maxItems": 50,
+              "description": "The secret_findings of the failure gate whose answer this run inherits (gate_answer), so the agent can remove a secret or reshape a false positive; absent on every other job."
             }
           }
         }

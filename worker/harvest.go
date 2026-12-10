@@ -68,9 +68,7 @@ func (w *Worker) finishHarvest(ctx context.Context, job contract.Job, pending *p
 		return writeJSON(filepath.Join(runDir, exitFile), pending.out)
 	case errors.As(err, &refusal):
 		pending.out.Failure = failure(refusal.Class, refusal.Reason, nil)
-		pending.out.Failure.ValidatorErrors = []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{
-			{Path: refusal.Path, Keyword: refusal.Reason},
-		}
+		pending.out.Failure.ValidatorErrors = refusalErrors(refusal)
 		return writeJSON(filepath.Join(runDir, exitFile), pending.out)
 	default:
 		warnHarvestFailed(ctx, job, err)
@@ -85,6 +83,21 @@ func (w *Worker) finishHarvest(ctx context.Context, job contract.Job, pending *p
 		pending.out.Failure.ValidatorErrors = []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{{Keyword: step}}
 		return writeJSON(filepath.Join(runDir, exitFile), pending.out)
 	}
+}
+
+// refusalErrors is a refusal's validator errors: one per secret finding, naming file, line and rule and never the
+// match, else the one error naming the refusal's path.
+func refusalErrors(refusal *harvest.Refusal) []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem {
+	if len(refusal.Findings) == 0 {
+		return []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{{Path: refusal.Path, Keyword: refusal.Reason}}
+	}
+	errs := make([]contract.EventPayloadStageRunEndedFailureValidatorErrorsElem, len(refusal.Findings))
+	for i, f := range refusal.Findings {
+		errs[i] = contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{
+			Path: f.File, Keyword: refusal.Reason, StartLine: &f.StartLine, RuleID: &f.RuleID,
+		}
+	}
+	return errs
 }
 
 // warnHarvestFailed logs an rw-main harvest's own failure: no refusal of the tree, but an error

@@ -187,6 +187,36 @@
       },
       "description": "One input file of a client-result task, as its spec names it: the bytes travel as a multipart part at intake and are stored on disk under <run_root>/inputs/<task hex>/<name>, never in the database."
     },
+    "secret_finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "start_line",
+        "rule_id"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 512,
+          "description": "The changed file's path in the commit as the scanner reports it, cut to its first 512 bytes on a character boundary; empty for the commit message (the result's title and summary)."
+        },
+        "start_line": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "The 1-based line of the file, or of the commit message, where the finding starts."
+        },
+        "rule_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The scanner rule that matched (gitleaks RuleID, generic-api-key say)."
+        }
+      },
+      "description": "Where the harvest's secret scanner found a secret, and by which rule: never the match or the secret, which the scanner runs redacted to keep out of every report."
+    },
     "reason_text": {
       "type": "string",
       "minLength": 1,

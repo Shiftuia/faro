@@ -211,7 +211,7 @@ type recorder struct {
 	calls []scanned
 }
 
-func (r *recorder) Scan(ctx context.Context, repo string, base, commit contract.GitSHA, msg string) (bool, error) {
+func (r *recorder) Scan(ctx context.Context, repo string, base, commit contract.GitSHA, msg string) ([]contract.SecretFinding, error) {
 	r.calls = append(r.calls, scanned{repo: repo, base: base, commit: commit, message: msg, refAtScan: ref(r.t, r.clone, outRef)})
 	return r.inner.Scan(ctx, repo, base, commit, msg)
 }
@@ -219,18 +219,27 @@ func (r *recorder) Scan(ctx context.Context, repo string, base, commit contract.
 // failing is a SecretScanner whose every scan fails.
 type failing struct{}
 
-func (failing) Scan(context.Context, string, contract.GitSHA, contract.GitSHA, string) (bool, error) {
-	return false, errors.New("scanner unavailable")
+func (failing) Scan(context.Context, string, contract.GitSHA, contract.GitSHA, string) ([]contract.SecretFinding, error) {
+	return nil, errors.New("scanner unavailable")
 }
 
 // fakeGitleaks is an executable standing in for gitleaks that exits with code, the token FOUND standing for the
-// code given after --exit-code.
-func fakeGitleaks(t *testing.T, code string) string {
+// code given after --exit-code. Its `git` scan writes report, when not empty, to the path given after --report-path
+// (or -r), standard output for "-"; its `stdin` scan reads its input, reports no finding and exits 0.
+func fakeGitleaks(t *testing.T, code, report string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "gitleaks")
-	script := "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n\tcase \"$1\" in\n\t--exit-code) found=$2 ;;\n" +
-		"\t--exit-code=*) found=${1#--exit-code=} ;;\n\tesac\n\tshift\ndone\n" +
-		"cat >/dev/null\nexit " + strings.ReplaceAll(code, "FOUND", "$found") + "\n"
+	dir := t.TempDir()
+	reportFile := filepath.Join(dir, "report.json")
+	must(t, os.WriteFile(reportFile, []byte(report), 0o600))
+	path := filepath.Join(dir, "gitleaks")
+	script := "#!/bin/sh\nsub=$1\nwhile [ $# -gt 0 ]; do\n\tcase \"$1\" in\n\t--exit-code) found=$2 ;;\n" +
+		"\t--exit-code=*) found=${1#--exit-code=} ;;\n\t--report-path|-r) out=$2 ;;\n" +
+		"\t--report-path=*) out=${1#--report-path=} ;;\n\tesac\n\tshift\ndone\n" +
+		"cat >/dev/null\n" +
+		"if [ \"$sub\" != git ]; then\n\tif [ \"$out\" = - ]; then echo '[]'; elif [ -n \"$out\" ]; then echo '[]' >\"$out\"; fi\n\texit 0\nfi\n" +
+		"if [ -s " + reportFile + " ]; then\n\tif [ \"$out\" = - ]; then cat " + reportFile + "; elif [ -n \"$out\" ]; then cat " +
+		reportFile + " >\"$out\"; fi\nfi\n" +
+		"exit " + strings.ReplaceAll(code, "FOUND", "$found") + "\n"
 	must(t, os.WriteFile(path, []byte(script), 0o755))
 	return path
 }
