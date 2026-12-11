@@ -29,8 +29,8 @@ func v9Flow(t *testing.T, repo contract.ConfigReposElem, steps []agentStep) retu
 		} `json:"stages"`
 	}
 	must(t, json.Unmarshal(raw, &d))
-	if d.Version != 9 {
-		t.Fatalf("the shipped dev.repo is v%d, want v9", d.Version)
+	if d.Version != 10 {
+		t.Fatalf("the shipped dev.repo is v%d, want v10 (v9's rules, a conflict bounded twice)", d.Version)
 	}
 	schemas := map[string][]byte{}
 	for _, s := range d.Stages[:2] {

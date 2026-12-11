@@ -403,14 +403,14 @@ An edge MAY declare `test_return`: an implementing stage's outcome sends the tas
 - **THEN** the first counts for nothing and the capacity loss retries it with no gate; the second stands
 
 ### Requirement: dev.repo's loops are bounded
-A failed check and a review's `changes` SHALL each return `dev.repo` to `implement` at most twice; `test_wrong`, a conflict, a red merged check and `recheck` once. Past its bound a v9 edge SHALL end the task `done` with the outcome naming it and open no gate; a v8 task keeps its failure gate (`edge_bound`).
+A failed check and a review's `changes` SHALL each return `dev.repo` to `implement` at most twice; `test_wrong`, a red merged check and `recheck` once; from v10 an integrate conflict twice (v9 once). Past its bound a v9 edge SHALL end the task `done` with the outcome naming it and open no gate; a v8 task keeps its failure gate (`edge_bound`).
 
 #### Scenario: Return once (step3: TestSecondTestWrongOpensAFailureGate; TestDevRepoV8TaskKeepsV8Rules)
 - **WHEN** a `dev.repo` v8 `implement` ends `test_wrong` a second time; a v8 review answers `changes` three times
 - **THEN** the failure gate opens on that run and `write_tests` does not run again
 
-#### Scenario: Bounds end the task (step3: TestDevRepoV9ExhaustedReviewBoundEndsReviewExhausted, TestDevRepoV9ExhaustedBoundsEndTheTask)
-- **WHEN** a v9 review answers `changes` three times; checks fail three times; `implement` ends `test_wrong` twice; integrate conflicts twice; the check on the merged tree fails twice
+#### Scenario: Bounds end the task (step3: TestDevRepoV9ExhaustedReviewBoundEndsReviewExhausted, TestDevRepoV9ExhaustedBoundsEndTheTask, TestDevRepoV9PinnedTaskEndsOnItsSecondConflict)
+- **WHEN** a v9 review answers `changes` three times; checks fail three times; `implement` ends `test_wrong` twice; integrate conflicts three times (a v9-pinned task: twice); the check on the merged tree fails twice
 - **THEN** each ends the task `done` as `review_exhausted`, `check_exhausted`, `test_return_exhausted`, `conflict_exhausted` or `integrate_failed`, with no gate and no run; its `delivery_ref` is the `ref@commit` of the newest recorded output, `refs/faro/out/<implement run>@<commit>`, so a resubmit continues from that tree until retention
 
 ### Requirement: The test author may need no tests

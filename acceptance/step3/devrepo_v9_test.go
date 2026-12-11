@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 )
 
@@ -39,12 +40,13 @@ func v9Body(status string) map[string]any {
 	return body
 }
 
-// newDevWorldV9 drives a task of the shipped dev.repo, which must be v9.
+// newDevWorldV9 drives a task of the shipped dev.repo, which must be v10: v9's rules with an integrate conflict
+// bounded twice (task 9767).
 func newDevWorldV9(t *testing.T) *devWorld {
 	t.Helper()
 	d := newDevWorld(t, "dev.repo")
-	if d.ref.Version != 9 {
-		t.Fatalf("the shipped dev.repo is v%d, want v9", d.ref.Version)
+	if d.ref.Version != 10 {
+		t.Fatalf("the shipped dev.repo is v%d, want v10", d.ref.Version)
 	}
 	return d
 }
@@ -186,8 +188,9 @@ func TestDevRepoV9ExhaustedReviewBoundEndsReviewExhausted(t *testing.T) {
 }
 
 // The other bounds end the task too, each with its own outcome and the newest implement output named: a third failed
-// check (check_exhausted), a second test_wrong (test_return_exhausted), a second integrate conflict
-// (conflict_exhausted) and a second red check on the merged tree (integrate_failed).
+// check (check_exhausted), a second test_wrong (test_return_exhausted), a third integrate conflict
+// (conflict_exhausted: since v10 a conflict returns to implement twice, its rework rebased on the conflict's main) and
+// a second red check on the merged tree (integrate_failed).
 func TestDevRepoV9ExhaustedBoundsEndTheTask(t *testing.T) {
 	t.Run("check_exhausted", func(t *testing.T) {
 		d := newDevWorldV9(t)
@@ -220,24 +223,53 @@ func TestDevRepoV9ExhaustedBoundsEndTheTask(t *testing.T) {
 	for _, tc := range []struct {
 		code    contract.OutcomeCode
 		outcome contract.StageOutcome
+		returns int
 	}{
-		{"conflict_exhausted", contract.StageOutcomeConflict},
-		{"integrate_failed", contract.StageOutcomeFailed},
+		{"conflict_exhausted", contract.StageOutcomeConflict, 2},
+		{"integrate_failed", contract.StageOutcomeFailed, 1},
 	} {
 		t.Run(string(tc.code), func(t *testing.T) {
 			d := newDevWorldV9(t)
 			_, integ := v9ToIntegrate(t, d)
-			d.admit(integ)
-			d.finish(integ, integrateSchema, tc.outcome, integrateBody(string(tc.outcome), sha("e"), sha("c")), nil)
-			impl := d.next(integ, "implement")
-			check := v9Implement(t, d, impl, sha("e"), sha("5"))
-			d.admit(check)
-			d.finish(check, checkSchema, contract.StageOutcomePassed, checkBody("passed", sha("5")), nil)
-			again := v9ApproveAndDeliver(t, d, d.next(check, "review"), sha("5"))
-			d.admit(again)
-			r := d.finish(again, integrateSchema, tc.outcome, integrateBody(string(tc.outcome), sha("f"), sha("d")), nil)
-			wantExhaustedEnd(t, d, r, tc.code, impl, sha("5"))
+			r, impl, commit := integrateUntilExhausted(t, d, integ, tc.outcome, tc.returns)
+			wantExhaustedEnd(t, d, r, tc.code, impl, commit)
 		})
+	}
+}
+
+// A task pinned to dev.repo v9 as released keeps its conflict bound of 1 after v10 ships: its second conflict ends it
+// conflict_exhausted, the rework's output named.
+func TestDevRepoV9PinnedTaskEndsOnItsSecondConflict(t *testing.T) {
+	d := newDevWorldOf(t, "dev.repo", shipped.Released(t, "dev.repo", 9))
+	if d.ref.Version != 9 {
+		t.Fatalf("the released declaration is dev.repo v%d, want v9", d.ref.Version)
+	}
+	_, integ := v9ToIntegrate(t, d)
+	r, impl, commit := integrateUntilExhausted(t, d, integ, contract.StageOutcomeConflict, 1)
+	wantExhaustedEnd(t, d, r, "conflict_exhausted", impl, commit)
+}
+
+// integrateUntilExhausted ends integrate run integ with outcome returns+1 times. Each of the first returns ends goes
+// back to implement, whose rework (on the main the outcome named) passes its check, is approved and delivered to the
+// next integrate run; the last end is returned with the newest implement run and its commit.
+func integrateUntilExhausted(t *testing.T, d *devWorld, integ contract.UUID, outcome contract.StageOutcome,
+	returns int) (r result, impl contract.UUID, commit contract.GitSHA) {
+	t.Helper()
+	mains, merged, reworks := []string{"e", "f", "a"}, []string{"c", "d", "9"}, []string{"5", "6"}
+	for i := 0; ; i++ {
+		d.admit(integ)
+		r = d.finish(integ, integrateSchema, outcome, integrateBody(string(outcome), sha(mains[i]), sha(merged[i])), nil)
+		if i == returns {
+			return r, impl, commit
+		}
+		if g := d.openGate(); g != nil {
+			t.Fatalf("integrate's %s number %d opened gate %+v, want a return to implement (bound %d)", outcome, i+1, *g, returns)
+		}
+		impl, commit = d.next(integ, "implement"), sha(reworks[i])
+		check := v9Implement(t, d, impl, sha(mains[i]), commit)
+		d.admit(check)
+		d.finish(check, checkSchema, contract.StageOutcomePassed, checkBody("passed", commit), nil)
+		integ = v9ApproveAndDeliver(t, d, d.next(check, "review"), commit)
 	}
 }
 

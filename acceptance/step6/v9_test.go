@@ -61,8 +61,8 @@ func newV9Flow(t *testing.T) *devFlow {
 	t.Helper()
 	d := newDevFlow(t, shipped.AllWorkTypes(t), "dev.repo")
 	if v := scalar[int](t, d.f.peer, `SELECT w.version FROM tasks t JOIN work_types w ON w.sha256=t.work_type_sha256
-		WHERE t.id=?`, d.task); v != 9 {
-		t.Fatalf("the task pins dev.repo v%d, want the shipped v9", v)
+		WHERE t.id=?`, d.task); v != 10 {
+		t.Fatalf("the task pins dev.repo v%d, want the shipped v10 (v9's rules, a conflict bounded twice)", v)
 	}
 	for _, code := range []string{"checked", "landed", "failed", "review_exhausted", "check_exhausted", "test_return_exhausted",
 		"conflict_exhausted", "integrate_failed"} {

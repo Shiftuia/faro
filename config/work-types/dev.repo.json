@@ -1,7 +1,7 @@
 {
   "schema": "faro.work-type.v2",
   "name": "dev.repo",
-  "version": 9,
+  "version": 10,
   "status": "active",
   "summary": "One change to one repo: tests written, then implemented (the implementer may change the tests, or return a wrong one once), Faro checks the tree, a review reads what the change did to the tests, then Faro lands it as one checked squash commit. A spent bound ends the task with a named outcome.",
   "ends_on_failure": ["budget_exhausted"],
@@ -145,7 +145,7 @@
     {"from": "integrate", "on": "landed", "to": {"stage": null, "gate": null, "end": "landed"}},
     {"from": "integrate", "on": "skipped", "to": {"stage": null, "gate": null, "end": "checked"}},
     {"from": "integrate", "on": "conflict", "to": {"stage": "implement", "gate": null, "end": null},
-      "max_traversals": 1, "exhausted": {"gate": null, "end": "conflict_exhausted"}},
+      "max_traversals": 2, "exhausted": {"gate": null, "end": "conflict_exhausted"}},
     {"from": "integrate", "on": "failed", "to": {"stage": "implement", "gate": null, "end": null},
       "max_traversals": 1, "exhausted": {"gate": null, "end": "integrate_failed"}}
   ],

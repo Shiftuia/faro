@@ -327,12 +327,13 @@ func TestWritesProtectedPathsOnlyWhereItsOutputIsProtected(t *testing.T) {
 // change the tests, its test_wrong stays the optional test return, and it moves to the schema with recheck, an edge
 // back to the check bounded once; every bound ends the task with its own outcome instead of a failure gate
 // (test_return_exhausted, check_exhausted, review_exhausted, conflict_exhausted, integrate_failed), and
-// budget_exhausted ends it failed. INV-3
+// budget_exhausted ends it failed. Version 10 (task 9767), once a conflict's rework is rebased on the conflict's main,
+// lets an integrate conflict return to implement twice before it ends conflict_exhausted. INV-3
 func TestDevRepoShipsActive(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
 	dev := named(t, decls, "dev.repo")
-	equal(t, "version", dev.Ref.Version, 9)
+	equal(t, "version", dev.Ref.Version, 10)
 	equal(t, "status", dev.Decl.Status, contract.WorkTypeStatusActive)
 	equal(t, "gaps", len(dev.Decl.Gaps), 0)
 	equal(t, "notify_on_end", dev.Decl.NotifyOnEnd, true)
@@ -460,7 +461,7 @@ func TestDevRepoShipsActive(t *testing.T) {
 	wantEdge(t, dev, "integrate", contract.StageOutcomeLanded, "end landed")
 	wantEdge(t, dev, "integrate", contract.StageOutcomeSkipped, "end checked")
 	wantEdge(t, dev, "integrate", contract.StageOutcomeConflict, "stage implement")
-	wantBound(t, dev, "integrate", contract.StageOutcomeConflict, 1, "end conflict_exhausted")
+	wantBound(t, dev, "integrate", contract.StageOutcomeConflict, 2, "end conflict_exhausted")
 	wantEdge(t, dev, "integrate", contract.StageOutcomeFailed, "stage implement")
 	wantBound(t, dev, "integrate", contract.StageOutcomeFailed, 1, "end integrate_failed")
 	wantEdge(t, dev, "implement", "rerun", "stage integrate")
