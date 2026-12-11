@@ -49,7 +49,7 @@ func TestK6OtherClassesKeepSignature(t *testing.T) {
 	}{
 		{contract.FailureClassProtocolError, true},
 		{contract.FailureClassAuth, true},
-		{contract.FailureClassInvalidOutput, true},
+		{contract.FailureClassInvalidOutput, false},
 		{contract.FailureClassTransient, false},
 	}
 	for _, c := range cases {

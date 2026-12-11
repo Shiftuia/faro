@@ -132,7 +132,8 @@ func objectCount(t *testing.T, clone contract.AbsPath) int {
 	return total
 }
 
-// A done run that leaves the tree as Prepare checked it out has nothing to record, Prepare's own marker included.
+// A done run that leaves the tree as Prepare checked it out has nothing to record, Prepare's own marker included; the
+// ladder retries the refusal once (task 8796).
 func TestRwRunOfAnUnchangedTreeIsRefused(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		repo := devFixtureRepo(t)
@@ -140,14 +141,7 @@ func TestRwRunOfAnUnchangedTreeIsRefused(t *testing.T) {
 		f := preparedRun(t)
 		withGit(t, f, gitPath)
 		out := runDev(t, f, devRun{repo: repo, memMiB: 4096, edit: func(*testing.T, string) {}})
-		runs := out.detail.StageRuns
-		if len(runs) != 1 || runs[0].State != contract.StageRunStateFailed ||
-			optional(runs[0].FailureClass) != string(contract.FailureClassHarvestRefused) {
-			t.Fatalf("runs %q, want one failed(harvest_refused)", ended(runs))
-		}
-		if runs[0].Output != nil {
-			t.Errorf("an unchanged tree recorded output %+v", *runs[0].Output)
-		}
+		wantRefusedThenRetried(t, out.detail, contract.FailureClassHarvestRefused)
 		if got := refIn(t, repo.Path, outRefOf(out.published.StageRunID)); got != "" {
 			t.Errorf("an unchanged tree left its out ref at %s", got)
 		}
@@ -333,11 +327,7 @@ func TestRwOutRefGoesWithAFailedEnd(t *testing.T) {
 				git(t, string(repo.Path), "update-ref", outRefOf(job.StageRunID), git(t, string(repo.Path), "rev-parse", "HEAD"))
 			},
 		})
-		runs := out.detail.StageRuns
-		if len(runs) != 1 || runs[0].State != contract.StageRunStateFailed ||
-			optional(runs[0].FailureClass) != string(contract.FailureClassPermissionViolation) {
-			t.Fatalf("runs %q, want one failed(permission_violation)", ended(runs))
-		}
+		wantRefusedThenRetried(t, out.detail, contract.FailureClassPermissionViolation)
 		if got := refIn(t, repo.Path, outRefOf(out.published.StageRunID)); got != "" {
 			t.Errorf("the failed run's out ref is still at %s", got)
 		}

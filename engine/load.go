@@ -339,6 +339,7 @@ func (w *writer) loadRuns(ctx context.Context, taskID string) ([]task.Run, error
 			RetryAfter:            optional[contract.Timestamp](r.RetryAfter),
 			FailureClass:          optional[contract.FailureClass](r.FailureClass),
 			FailureSignature:      optional[contract.SHA256](r.FailureSignature),
+			FailureDetail:         optional[string](r.FailureDetail),
 			StopCause:             optional[contract.StopCause](r.StopCause),
 			Role:                  optional[contract.Key](r.Role),
 			PromptSHA256:          optional[contract.SHA256](r.PromptSha256),

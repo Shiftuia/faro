@@ -213,6 +213,8 @@ func checkResearchLengthKeywords(t *testing.T) {
 }
 
 func checkDecisionOptionRelationships(t *testing.T) {
+	// An unfit question is invalid_output, which the ladder retries once (task 8796): no gate, the stage's next run.
+	const retried = contract.GateKind("")
 	for _, p := range []struct {
 		name string
 		edit func(map[string]any)
@@ -221,9 +223,9 @@ func checkDecisionOptionRelationships(t *testing.T) {
 		{"valid", func(map[string]any) {}, contract.GateKindDecision},
 		{"duplicate ID with a different label", func(q map[string]any) {
 			q["options"] = append(q["options"].([]any), map[string]any{"id": "go", "label": "Different"})
-		}, contract.GateKindFailure},
-		{"default missing from the options", func(q map[string]any) { q["default_option"] = "use-backup" }, contract.GateKindFailure},
-		{"reserved cancel without auto default", func(q map[string]any) { q["default_option"] = "cancel" }, contract.GateKindFailure},
+		}, retried},
+		{"default missing from the options", func(q map[string]any) { q["default_option"] = "use-backup" }, retried},
+		{"reserved cancel without auto default", func(q map[string]any) { q["default_option"] = "cancel" }, retried},
 	} {
 		t.Run(p.name, func(t *testing.T) {
 			f := newTaskFixture(t)
@@ -235,13 +237,17 @@ func checkDecisionOptionRelationships(t *testing.T) {
 			report.Result.RoutingKey = contract.StageOutcomeBlocked
 			p.edit(report.Result.Body["question"].(map[string]any))
 			out := f.ended(f.state.Runs[0].Record.ID, report)
+			if p.want == retried {
+				equal(t, "classification", out.State.Runs[0].Record.FailureClass, ptr(contract.FailureClassInvalidOutput))
+				if len(out.State.Gates) != 0 || len(out.State.Runs) != 2 || out.State.Runs[1].Record.Attempt != 2 {
+					t.Fatalf("expected the stage's retry and no gate, got gates %v and %d runs", out.State.Gates, len(out.State.Runs))
+				}
+				return
+			}
 			if len(out.State.Gates) != 1 {
 				t.Fatalf("expected one gate, got %v", out.State.Gates)
 			}
 			equal(t, "gate kind", out.State.Gates[0].Kind, p.want)
-			if p.want == contract.GateKindFailure {
-				equal(t, "classification", out.State.Runs[0].Record.FailureClass, ptr(contract.FailureClassInvalidOutput))
-			}
 		})
 	}
 }

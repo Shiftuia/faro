@@ -223,7 +223,8 @@ func TestALongProtectedDiffStillFitsTheReturnsEvidence(t *testing.T) {
 }
 
 // A protected path that is no test stays the implementer's violation: a contract edit, alone or beside an edit of the
-// protected test, fails permission_violation naming the contract, records nothing and never reaches the test author.
+// protected test, fails permission_violation naming the contract, records nothing and never reaches the test author;
+// the ladder's one retry (task 8796) reads the contract's path in its job, and the same edit again opens the gate.
 func TestAnImplementersProtectedContractEditIsStillRefused(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -239,8 +240,9 @@ func TestAnImplementersProtectedContractEditIsStillRefused(t *testing.T) {
 				out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{
 					{"write_tests", editFiles(map[string]string{fixtureTest: "want 2\n"}), nil},
 					{"implement", editFiles(tc.files), doneWithReason()},
+					{"implement", editFiles(tc.files), doneWithReason()},
 				}})
-				runs := wantStages(t, out.detail, "write_tests", "implement")
+				runs := wantStages(t, out.detail, "write_tests", "implement", "implement")
 				impl := runs[1]
 				if impl.State != contract.StageRunStateFailed ||
 					optional(impl.FailureClass) != string(contract.FailureClassPermissionViolation) || impl.Output != nil {
@@ -258,9 +260,8 @@ func TestAnImplementersProtectedContractEditIsStillRefused(t *testing.T) {
 				if got := refIn(t, repo.Path, outRefOf(impl.ID)); got != "" {
 					t.Errorf("the refused harvest left its out ref at %s", got)
 				}
-				if len(out.detail.Gates) != 1 || out.detail.Gates[0].Kind != contract.GateKindFailure {
-					t.Fatalf("gates %+v, want the refusal's failure gate", out.detail.Gates)
-				}
+				wantRetriedRefusal(t, out, repo, runs[1], runs[2], contract.FailureClassPermissionViolation,
+					protectedContract, "protected")
 			})
 		})
 	}

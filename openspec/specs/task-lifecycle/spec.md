@@ -49,11 +49,11 @@ A stage's attempts SHALL be contiguous `1..N`, a ladder retry SHALL be created a
 - **AND** X-12 residual: a stale `resumed_from` to an older attempt of an intact sequence is followed
 
 ### Requirement: Retry ladder
-A failure SHALL follow its class: `limit` moves at once, fresh, to the next account or candidate not yet limited, else resumes on its route at `resets_at`; the n-th `transient` retry waits `retry.transient_backoff_s[n-1]`, beyond the list a gate; `stalled`, `lost`, `spawn_error`, `git_fetch_timeout` and `capacity_lost` resume the session `retry.resume_attempts` times, then run one fresh (a deliver: one new attempt); exhausted, a `failure` gate; every other class SHALL gate at once.
+A failure SHALL follow its class: `limit` moves at once, fresh, to the next account or candidate not yet limited, else resumes on its route at `resets_at`; the n-th `transient` retry waits `retry.transient_backoff_s[n-1]`, then a gate; `stalled`, `lost`, `spawn_error`, `git_fetch_timeout` and `capacity_lost` resume the session `retry.resume_attempts` times, then run one fresh (one deliver attempt), then a `failure` gate; an agent-correctable class retries once; others SHALL gate at once.
 
 #### Scenario: Ladder by class (step3: TestRetryLadder, TestRule1LimitWithoutResetIsAProtocolFailure)
 - **WHEN** each class fails repeatedly; a `limit` with no route left lacks `resets_at > ts`; a computed time leaves years 0001..9999
-- **THEN** `limit` with no route left and session resumes carry `resumed_from` = the failed run, `transient` and fresh-session retries none, then a gate; `protocol_error` with a null signature, gating at once; an error, never clamped
+- **THEN** `limit` with no route left and session resumes carry `resumed_from` = the failed run, `transient` and fresh-session retries none, then a gate; `protocol_error` with a null signature, gating at once; `invalid_output`, `permission_violation` and `harvest_refused` retried once fresh, the second gating whatever its signature; an error, never clamped
 
 #### Scenario: A limit moves on (step12: TestCodexLimitFallsThroughAccountsThenCandidates, TestCodexAuthFailureGatesWithoutFailover)
 - **WHEN** the first account of a route is limited with no reset, the next with a reset hours away, the candidate after them has an account; a login expires
@@ -68,7 +68,7 @@ The same `(stage, failure_class, signature)` twice in a row SHALL open a `failur
 - **AND** a capacity loss or vanished payload signs its own run; a repeated launcher exit signs its code
 
 ### Requirement: An unfit envelope ends invalid_output
-A `succeeded` report SHALL fit its stage's envelope (the schema id, an edge for its routing key, a body `status` equal to the key, a valid envelope question exactly on a decision edge), core reading nothing else of an agent's body but the two members a `test_return` edge names; an unfit one SHALL end the run `failed(invalid_output)` with a `failure` gate unless a recorded cancel wins, never rejected, as the worker sends one terminal report.
+A `succeeded` report SHALL fit its stage's envelope (the schema id, an edge for its routing key, a body `status` equal to the key, a valid envelope question exactly on a decision edge), core reading nothing else of an agent's body but the two members a `test_return` edge names; an unfit one SHALL end the run `failed(invalid_output)`, which the retry ladder retries once, unless a recorded cancel wins, never rejected, as the worker sends one terminal report.
 
 #### Scenario: X-3 unfit envelopes (step3: TestRule1ResultMatchesStageContractAndRoutingKey, TestCoreReadsOnlyTheEnvelope)
 - **WHEN** a result names another schema, a key without an edge or another `status`; a decision edge's question is missing or breaks its bounds; a non-decision edge carries one; a fitting envelope wraps fields its schema forbids
@@ -161,3 +161,15 @@ When one source's last `limits.client_failure_alert_after` ended tasks of client
 #### Scenario: Streak (agentrun: TestAClientsFailureStreakRaisesOneAlert)
 - **WHEN** with the threshold 3, one client's tasks end failed, failed, cancelled, failed, failed; another client's task fails meanwhile; then the first client's next task succeeds
 - **THEN** one open alert for the first client from its third failure on, with one alert notification, none for the other; the success clears it
+
+### Requirement: An agent-correctable failure retries once with its detail
+`invalid_output`, `permission_violation` and `harvest_refused` are agent-correctable: one fresh retry, whose job SHALL carry `previous_failure_detail`, what the end named (each validator error's path and keyword, a refused path, the refusal's reason, core's reason for an unfit envelope) within 1000 characters, kept on the run as `failure_detail` and shown as written in the prompt; a second end of the class at the stage SHALL gate, and a retry after any other class carries none.
+
+#### Scenario: The detail reaches the retry (step3: TestInvalidOutputIsRetriedOnceWithItsValidatorErrors, TestPermissionViolationOnAContractIsRetriedOnceNamingThePath, TestHarvestRefusalIsRetriedOnceWithItsReason, TestFailureDetailIsCutTo1000Characters, TestARetryAfterAnotherClassCarriesNoDetail, TestCoreJudgedInvalidOutputIsRetriedOnceThenGates; step6: TestInvalidOutputRetryJobCarriesTheStoredDetail)
+- **WHEN** a run fails `invalid_output` with validator errors or by core's own judgement, `permission_violation` on `contracts/job.v1.json`, `harvest_refused` for `limit`, `gitlink` and `no_change`, or with 200 long errors; a detailed retry then fails `transient`; a new engine builds the retry's job from the store
+- **THEN** the retry's job names each path and keyword (core's judgement: a non-empty reason), the contract's path, the reason and gitlink path; within 1000 characters starting with the first error; the run keeps the same `failure_detail`; the `transient` retry carries none; the stored detail reaches the rebuilt job
+- **AND** the same signature again, or the class again, opens the `failure` gate
+
+#### Scenario: Through the worker (step9: TestPromptShowsThePreviousFailureDetailAsWritten; step10: TestAnImplementersProtectedContractEditIsStillRefused, TestNoTestsWithAChangedTreeIsRefused, TestADoneWithNoChangeAfterARedMergedCheckIsStillRefused)
+- **WHEN** a job carries a detail with quotes and a line break; a real harvest refuses a contract edit, a changed `no_tests` or an unchanged `done`, and the retry does the same
+- **THEN** the prompt shows the detail unescaped after the stage inputs; the retry's job and prompt name the path, `changed` or `no_change`, and the retry's refusal opens the one gate

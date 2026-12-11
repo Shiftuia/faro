@@ -92,7 +92,8 @@ func wantTestReturn(t *testing.T, what string, job contract.Job, side contract.T
 	}
 }
 
-// wantInvalidOutput requires run failed(invalid_output) behind an open failure gate, with no run created after it.
+// wantInvalidOutput requires run failed(invalid_output), keeping no output or result, and the ladder's one retry of
+// its stage (task 8796): the newest run is the stage's next attempt, waiting, and no gate is open.
 func wantInvalidOutput(t *testing.T, d *devWorld, run contract.UUID) {
 	t.Helper()
 	rec := d.run(run)
@@ -103,11 +104,13 @@ func wantInvalidOutput(t *testing.T, d *devWorld, run contract.UUID) {
 	if rec.Output != nil || rec.Result != nil {
 		t.Fatalf("invalid run %s kept output %+v and result %v", run, rec.Output, rec.Result)
 	}
-	if last := d.last(); last != run {
-		t.Fatalf("after the invalid run the newest run is %s at %s, want none created", last, d.run(last).Stage)
+	if g := d.openGate(); g != nil {
+		t.Fatalf("the first invalid_output opened gate %+v, want the ladder's retry\nhistory:\n%s", *g, strings.Join(d.log, "\n"))
 	}
-	if g := d.openGate(); g == nil || g.Kind != contract.GateKindFailure {
-		t.Fatalf("open gate %+v, want the failure gate of an unfit result", g)
+	next := d.run(d.last())
+	if next.ID == run || next.Stage != rec.Stage || next.Attempt != rec.Attempt+1 || next.State != contract.StageRunStateWaiting {
+		t.Fatalf("after the invalid run the newest run is %s#%d (%s), want %s#%d waiting\nhistory:\n%s",
+			next.Stage, next.Attempt, next.State, rec.Stage, rec.Attempt+1, strings.Join(d.log, "\n"))
 	}
 }
 

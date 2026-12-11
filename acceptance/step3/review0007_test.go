@@ -94,14 +94,15 @@ func mustInvalidOutputPath(t *testing.T, w *world, r result, run contract.UUID) 
 	if r.out.CloseRun == nil || r.out.CloseRun.StageRunID != run {
 		t.Fatalf("the failed run's commands are not closed (CloseRun %+v)", r.out.CloseRun)
 	}
-	opened := derivedOf[contract.EventPayloadGateOpened](r.out)
-	if len(opened) != 1 || opened[0].Kind != contract.GateKindFailure || opened[0].Context.Source != contract.ContextSourceRetryLadder ||
-		opened[0].Context.FailureClass == nil || *opened[0].Context.FailureClass != contract.FailureClassInvalidOutput ||
-		opened[0].Context.StageRunID == nil || *opened[0].Context.StageRunID != run ||
-		len(derivedOf[contract.EventPayloadStageRunCreated](r.out)) != 0 {
-		t.Fatalf("want one failure gate {retry_ladder, invalid_output, the run} and no successor, got %s", describe(r.in, r.out))
+	// The ladder retries an invalid_output once (task 8796): the end creates the stage's next attempt and opens no gate.
+	created := derivedOf[contract.EventPayloadStageRunCreated](r.out)
+	if len(created) != 1 || len(derivedOf[contract.EventPayloadGateOpened](r.out)) != 0 ||
+		created[0].Stage != rec.Stage || created[0].Attempt != rec.Attempt+1 ||
+		created[0].Inputs.PreviousFailure == nil || *created[0].Inputs.PreviousFailure != contract.FailureClassInvalidOutput {
+		t.Fatalf("want one retry of %s (attempt %d, previous_failure invalid_output) and no gate, got %s",
+			rec.Stage, rec.Attempt+1, describe(r.in, r.out))
 	}
-	w.mustTask(contract.TaskStateBlocked)
+	w.mustTask(contract.TaskStateRunning)
 }
 
 // ---------------------------------------------------------------- rule 1: everything core emits satisfies its contract
@@ -268,7 +269,7 @@ func TestRule1GateAnswerPairsOptionAndValue(t *testing.T) {
 		for _, ext := range []*int{nil, ptr(1800)} {
 			w := newWorld(t)
 			run := w.toRunning()
-			w.accept(w.endedFail(run, contract.FailureClassInvalidOutput, w.sig(), nil))
+			w.accept(w.endedFail(run, contract.FailureClassProtocolError, w.sig(), nil))
 			g := w.openGate()
 			w.advance(time.Minute)
 			in := w.answeredExt(g.ID, option, reviewer, ext)

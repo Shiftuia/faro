@@ -169,7 +169,7 @@ func TestGateAnswers(t *testing.T) {
 	failureWorld := func(t *testing.T) (*world, contract.UUID, contract.GateRecord) {
 		w := newWorld(t)
 		r := w.toRunning()
-		w.accept(w.endedFail(r, contract.FailureClassInvalidOutput, w.sig(), nil))
+		w.accept(w.endedFail(r, contract.FailureClassProtocolError, w.sig(), nil))
 		w.advance(time.Minute)
 		return w, r, *w.openGate()
 	}

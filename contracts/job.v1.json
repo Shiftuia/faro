@@ -1266,6 +1266,12 @@
               "maxItems": 50,
               "description": "Filled by core on a read-only (ro-main) job: one entry per succeeded run of a stage the job's stage lists in input_from whose recorded output carries test_weakening, oldest first, the newest 50; absent when none does. The review reads it as the list of test weakenings the implement summary must give a reason for."
             },
+            "previous_failure_detail": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000,
+              "description": "Filled by core with previous_failure on a run the retry ladder created after an invalid_output, permission_violation or harvest_refused end of the same stage: what that end named (each validator error's path and keyword, a refused path, the refusal's reason), cut to 1000 characters, for the agent to correct; the prompt shows it as text. Absent on every other job."
+            },
             "secret_findings": {
               "type": "array",
               "items": {

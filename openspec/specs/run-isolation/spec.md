@@ -437,7 +437,7 @@ An `rw-main` run's harvest SHALL apply the `tree_policy` its job resolved for th
 
 #### Scenario: Each policy (harvest: TestHarvestTreePolicies; step10: TestNoTestsOnAnUnchangedTreeRunsImplement, TestNoTestsWithAChangedTreeIsRefused, TestARerunOnAChangedTreeIsRefused, TestRwRunOfAnUnchangedTreeIsRefused)
 - **WHEN** a harvest runs once per policy on an unchanged and on a changed tree; the author ends `no_tests` unchanged and changed; `implement` ends `rerun` changed; `done` unchanged on a first run
-- **THEN** `changed` refuses the unchanged tree with the clone's object count unchanged; `unchanged` refuses the changed tree with no ref; `any` records only the changed tree; `empty_commit` records both, the unchanged one as a commit whose tree is the checkout's; `no_tests` unchanged succeeds with no output and `implement` runs; the changed `no_tests` and `rerun` fail `invalid_output` behind a failure gate; `done` is `no_change`
+- **THEN** `changed` refuses the unchanged tree with the clone's object count unchanged; `unchanged` refuses the changed tree with no ref; `any` records only the changed tree; `empty_commit` records both, the unchanged one as a commit whose tree is the checkout's; `no_tests` unchanged succeeds with no output and `implement` runs; the changed `no_tests` and `rerun` fail `invalid_output`, the ladder's one retry refused alike opening the failure gate; `done` is `no_change`
 
 #### Scenario: Outcomes no shipped declaration has (step10: TestTheWorkerAppliesTheJobsRulesWithoutTheDeclaration)
 - **WHEN** a declaration's `implement` may end `adopt` (`empty_commit`) or `keep` (`unchanged`), and ends `adopt` unchanged, or `keep` on a changed tree

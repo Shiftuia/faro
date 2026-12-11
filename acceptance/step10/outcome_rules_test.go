@@ -32,21 +32,6 @@ func runFailure(t *testing.T, out returnOutcome, run contract.StageRunRecord) *c
 	return exit.Failure
 }
 
-// wantFailed requires run failed with class and no output or out ref, behind a failure gate.
-func wantFailed(t *testing.T, out returnOutcome, repo contract.ConfigReposElem, run contract.StageRunRecord, class contract.FailureClass) {
-	t.Helper()
-	if run.State != contract.StageRunStateFailed || optional(run.FailureClass) != string(class) || run.Output != nil {
-		t.Fatalf("%s %s(%s) with output %v, want failed(%s) with none", run.Stage, run.State, optional(run.FailureClass),
-			run.Output, class)
-	}
-	if got := refIn(t, repo.Path, outRefOf(run.ID)); got != "" {
-		t.Errorf("the failed run left its out ref at %s", got)
-	}
-	if len(out.detail.Gates) != 1 || out.detail.Gates[0].Kind != contract.GateKindFailure {
-		t.Fatalf("gates %+v, want one failure gate", out.detail.Gates)
-	}
-}
-
 // implementSchemaWith is dev.repo v8's implement schema under id after edit changes its JSON, as schemas/<file>.
 func implementSchemaWith(t *testing.T, id string, edit func(schema map[string]any)) map[string][]byte {
 	t.Helper()
@@ -82,7 +67,8 @@ func testWrongMember(schema map[string]any) map[string]any {
 
 // A member a rule requires is refused null, and one another outcome of the stage requires is refused set: the test
 // author's no_tests without its reasons, and its done carrying a test_right, each end failed(invalid_output) before
-// any harvest write, the run's validator errors naming the member's pointer with keyword required or forbidden.
+// any harvest write, the run's validator errors naming the member's pointer with keyword required or forbidden, which
+// the ladder's one retry (task 8796) reads in its job.
 func TestRequiredAndForbiddenMembersAreCheckedByTheirOutcome(t *testing.T) {
 	for _, tc := range []struct {
 		name, pointer, keyword string
@@ -97,10 +83,17 @@ func TestRequiredAndForbiddenMembersAreCheckedByTheirOutcome(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			withAdapter(t, func(t *testing.T) {
 				f, repo := checkFixture(t, "")
-				out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{tc.step}})
-				run := wantStages(t, out.detail, "write_tests")[0]
-				wantFailed(t, out, repo, run, contract.FailureClassInvalidOutput)
-				failure := runFailure(t, out, run)
+				out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{tc.step, tc.step}})
+				runs := wantStages(t, out.detail, "write_tests", "write_tests")
+				if r := runs[0]; r.State != contract.StageRunStateFailed ||
+					optional(r.FailureClass) != string(contract.FailureClassInvalidOutput) || r.Output != nil {
+					t.Fatalf("write_tests %s(%s) with output %v, want failed(invalid_output) with none", r.State,
+						optional(r.FailureClass), r.Output)
+				}
+				equal(t, "the refused run's out ref", refIn(t, repo.Path, outRefOf(runs[0].ID)), "")
+				// The retry's own end is not pinned: its repair resumes a session this fake keeps no transcript of.
+				wantRetryNamed(t, out.jobs, runs[0], runs[1], contract.FailureClassInvalidOutput, tc.pointer, tc.keyword)
+				failure := runFailure(t, out, runs[0])
 				if !slices.ContainsFunc(failure.ValidatorErrors, func(e contract.EventPayloadStageRunEndedFailureValidatorErrorsElem) bool {
 					return e.Path == tc.pointer && e.Keyword == tc.keyword
 				}) {
@@ -152,10 +145,12 @@ func TestTheWorkerAppliesTheJobsRulesWithoutTheDeclaration(t *testing.T) {
 	t.Run("keep changed", func(t *testing.T) {
 		withAdapter(t, func(t *testing.T) {
 			f, repo := checkFixture(t, "")
-			out := runReturnFlow(t, f, returnFlow{repo: repo, declaration: raw, schemas: schemas, steps: []agentStep{tests,
-				{"implement", editFiles(map[string]string{"src/code.go": "package main // kept\n"}), map[string]any{"status": "keep"}}}})
-			runs := wantStages(t, out.detail, "write_tests", "implement")
-			wantFailed(t, out, repo, runs[1], contract.FailureClassInvalidOutput)
+			keep := agentStep{"implement", editFiles(map[string]string{"src/code.go": "package main // kept\n"}),
+				map[string]any{"status": "keep"}}
+			out := runReturnFlow(t, f, returnFlow{repo: repo, declaration: raw, schemas: schemas,
+				steps: []agentStep{tests, keep, keep}})
+			runs := wantStages(t, out.detail, "write_tests", "implement", "implement")
+			wantRetriedRefusal(t, out, repo, runs[1], runs[2], contract.FailureClassInvalidOutput, "changed")
 		})
 	})
 }
@@ -266,9 +261,11 @@ func TestTheConvertedReturnTakesItsBoundsFromTheJobsSchema(t *testing.T) {
 					{"write_tests", editFiles(map[string]string{fixtureTest: "want 2\n"}), nil},
 					{"implement", editFiles(map[string]string{"src/code.go": "package main // 14\n", fixtureTest: "want 1\n"}),
 						doneWithReason()},
+					{"implement", editFiles(map[string]string{"src/code.go": "package main // 14\n", fixtureTest: "want 1\n"}),
+						doneWithReason()},
 				}})
-			runs := wantStages(t, out.detail, "write_tests", "implement")
-			wantFailed(t, out, repo, runs[1], contract.FailureClassPermissionViolation)
+			runs := wantStages(t, out.detail, "write_tests", "implement", "implement")
+			wantRetriedRefusal(t, out, repo, runs[1], runs[2], contract.FailureClassPermissionViolation, fixtureTest, "protected")
 			failure := runFailure(t, out, runs[1])
 			if len(failure.ValidatorErrors) != 1 || failure.ValidatorErrors[0].Path != fixtureTest ||
 				failure.ValidatorErrors[0].Keyword != "protected" {
@@ -296,7 +293,8 @@ func testPathsFixture(t *testing.T) (runFixture, contract.ConfigReposElem) {
 
 // The repo contract's test_paths name which of the test author's paths are tests (task 6731): an implementer's edit
 // of the test under tests/ is still a return, but its edit of api/schema.json, a contract the test author wrote beside
-// it, fails permission_violation naming it, records nothing and never reaches the test author.
+// it, fails permission_violation naming it, records nothing and never reaches the test author; the ladder's one retry
+// (task 8796) reads the path in its job.
 func TestAnImplementersEditOfATestAuthorsContractIsRefused(t *testing.T) {
 	const authored = "api/schema.json"
 	tests := agentStep{"write_tests", editFiles(map[string]string{fixtureTest: "want 2\n", authored: "{\"version\": 1}\n"}), nil}
@@ -317,12 +315,11 @@ func TestAnImplementersEditOfATestAuthorsContractIsRefused(t *testing.T) {
 	t.Run("the contract is refused", func(t *testing.T) {
 		withAdapter(t, func(t *testing.T) {
 			f, repo := testPathsFixture(t)
-			out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{tests,
-				{"implement", editFiles(map[string]string{"src/code.go": "package main // 16\n", fixtureTest: "want 1\n",
-					authored: "{\"version\": 2}\n"}), doneWithReason()},
-			}})
-			runs := wantStages(t, out.detail, "write_tests", "implement")
-			wantFailed(t, out, repo, runs[1], contract.FailureClassPermissionViolation)
+			edit := agentStep{"implement", editFiles(map[string]string{"src/code.go": "package main // 16\n", fixtureTest: "want 1\n",
+				authored: "{\"version\": 2}\n"}), doneWithReason()}
+			out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{tests, edit, edit}})
+			runs := wantStages(t, out.detail, "write_tests", "implement", "implement")
+			wantRetriedRefusal(t, out, repo, runs[1], runs[2], contract.FailureClassPermissionViolation, authored, "protected")
 			failure := runFailure(t, out, runs[1])
 			if len(failure.ValidatorErrors) != 1 || failure.ValidatorErrors[0].Path != authored ||
 				failure.ValidatorErrors[0].Keyword != "protected" {

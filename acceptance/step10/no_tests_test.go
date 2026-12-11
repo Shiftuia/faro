@@ -77,14 +77,14 @@ func TestNoTestsOnAnUnchangedTreeRunsImplement(t *testing.T) {
 }
 
 // no_tests on a changed tree is refused before anything is recorded: the run fails invalid_output with no output and
-// no out ref, a failure gate opens on it, and implement never runs.
+// no out ref, the ladder retries it once naming the refusal (task 8796), the retry refused the same way opens a
+// failure gate, and implement never runs.
 func TestNoTestsWithAChangedTreeIsRefused(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "")
-		out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{
-			{"write_tests", editFiles(map[string]string{fixtureTest: "want 2\n"}), noTests()},
-		}})
-		runs := wantStages(t, out.detail, "write_tests")
+		refusedStep := agentStep{"write_tests", editFiles(map[string]string{fixtureTest: "want 2\n"}), noTests()}
+		out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{refusedStep, refusedStep}})
+		runs := wantStages(t, out.detail, "write_tests", "write_tests")
 		refused := runs[0]
 		if refused.State != contract.StageRunStateFailed || optional(refused.FailureClass) != string(contract.FailureClassInvalidOutput) ||
 			refused.Output != nil {
@@ -94,8 +94,6 @@ func TestNoTestsWithAChangedTreeIsRefused(t *testing.T) {
 		if got := refIn(t, repo.Path, outRefOf(refused.ID)); got != "" {
 			t.Errorf("the refused harvest left its out ref at %s", got)
 		}
-		if len(out.detail.Gates) != 1 || out.detail.Gates[0].Kind != contract.GateKindFailure {
-			t.Fatalf("gates %+v, want the refusal's failure gate", out.detail.Gates)
-		}
+		wantRetriedRefusal(t, out, repo, runs[0], runs[1], contract.FailureClassInvalidOutput, "changed")
 	})
 }

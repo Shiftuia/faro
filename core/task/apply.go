@@ -1322,6 +1322,7 @@ func buildAgentInputs(s State, rIdx int, inputFrom []contract.Key, reviewed, dis
 		}
 		if inputs.GateAnswer == nil && prev.Stage == cur.Stage && prev.FailureClass != nil {
 			inputs.PreviousFailure = copyPtr(prev.FailureClass)
+			inputs.PreviousFailureDetail = copyPtr(prev.FailureDetail)
 		}
 	}
 	src := latestSucceededAmong(s.Runs, inputFrom)

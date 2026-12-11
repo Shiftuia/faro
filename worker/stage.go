@@ -91,6 +91,10 @@ func (agentStage) Prompt(ctx context.Context, job contract.Job, instructions Ins
 		fmt.Fprintf(&b, "AC-%d: %s\n", item.N, item.Text)
 	}
 	fmt.Fprintf(&b, "\n## Stage inputs\n\n```json\n%s\n```\n", inputs)
+	// The JSON above escapes the detail's quotes and line breaks; the agent reads it here as written.
+	if detail := agent.Inputs.PreviousFailureDetail; detail != nil {
+		fmt.Fprintf(&b, "\n## Previous failure detail\n\nThe previous run of this stage ended naming:\n\n%s\n", *detail)
+	}
 	if len(job.Repos) > 0 {
 		b.WriteString("\n## Repositories\n\n")
 		for _, repo := range job.Repos {

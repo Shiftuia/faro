@@ -217,6 +217,7 @@ func (w *writer) updateRun(ctx context.Context, rec contract.StageRunRecord, in 
 		State:                 string(rec.State),
 		FailureClass:          nullable(rec.FailureClass),
 		FailureSignature:      nullable(rec.FailureSignature),
+		FailureDetail:         nullable(rec.FailureDetail),
 		StopCause:             nullable(rec.StopCause),
 		RepoLeaseFencingToken: nullableInt(rec.RepoLeaseFencingToken),
 		PromptSha256:          nullable(rec.PromptSHA256),

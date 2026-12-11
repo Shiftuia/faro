@@ -85,6 +85,19 @@
         }
       ]
     },
+    "failure_detail": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "What an invalid_output, permission_violation or harvest_refused end named for the agent (its validator errors' paths and keywords, a refused path, the refusal's reason), within 1000 characters; the ladder's retry of the stage carries it as previous_failure_detail. Absent or null for every other run, so stored records still decode."
+    },
     "stop_cause": {
       "anyOf": [
         {

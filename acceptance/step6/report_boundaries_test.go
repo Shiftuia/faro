@@ -143,8 +143,10 @@ func TestSubmitValidatesOriginalResultText(t *testing.T) {
 				want(t, scalar[string](t, f.peer, "SELECT state||'/'||coalesce(failure_class,'-') FROM stage_runs WHERE id=?", run), "failed/invalid_output")
 				want(t, scalar[int](t, f.peer, `SELECT count(*) FROM stage_runs WHERE id=? AND result_json IS NULL
 					AND result_schema IS NULL AND routing_key IS NULL`, run), 1)
-				want(t, scalar[int](t, f.peer, `SELECT count(*) FROM gates WHERE task_id=? AND stage_run_id=?
-					AND state='open' AND kind='failure' AND json_extract(context_json,'$.failure_class')='invalid_output'`, task, run), 1)
+				// The ladder retries an invalid_output once (task 8796): no gate, the stage's next attempt waits.
+				want(t, scalar[int](t, f.peer, "SELECT count(*) FROM gates WHERE task_id=?", task), 0)
+				want(t, scalar[int](t, f.peer, `SELECT count(*) FROM stage_runs WHERE task_id=? AND stage='execute'
+					AND attempt=2 AND state='waiting'`, task), 1)
 				want(t, scalar[int](t, f.peer, "SELECT count(*) FROM stage_runs WHERE task_id=? AND stage='deliver'", task), 0)
 			} else {
 				want(t, scalar[string](t, f.peer, "SELECT json_extract(result_json,'$.document_md') FROM stage_runs WHERE id=? AND state='succeeded'", run), tc.document)

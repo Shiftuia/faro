@@ -313,8 +313,8 @@ func collectGarbage(t *testing.T, out landingOutcome) {
 }
 
 // A rebased run's start ref lives while its run does and goes at GC once its task closed, as its out ref does: after a
-// returned run that succeeded and landed, and after one refused for its own protected edit whose task the owner
-// cancelled.
+// returned run that succeeded and landed, and after one refused for its own protected edit, and its one retry (task
+// 8796) refused the same way, whose task the owner cancelled.
 func TestStartRefsGoWithTheirRun(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -331,10 +331,14 @@ func TestStartRefsGoWithTheirRun(t *testing.T) {
 				for name, content := range tc.own {
 					resolution[name] = content
 				}
-				out := runLandingFlow(t, f, landingFlow{repo: repo, tasks: []landingTask{{title: "Edit the program", steps: []agentStep{
+				steps := []agentStep{
 					{stage: "implement", edit: editFiles(map[string]string{"src/main.go": tasksLine, "notes/change.txt": "the agent's work\n"})},
 					{stage: "implement", edit: editFiles(resolution)},
-				}}},
+				}
+				if tc.own != nil {
+					steps = append(steps, steps[1])
+				}
+				out := runLandingFlow(t, f, landingFlow{repo: repo, tasks: []landingTask{{title: "Edit the program", steps: steps}},
 					beforeIntegrate: mainMovesBeforeTheFirstIntegrate(t, repo, &m1),
 					beforeRun: func(t *testing.T, job contract.Job) {
 						if returnedFrom(job) {
@@ -351,6 +355,10 @@ func TestStartRefsGoWithTheirRun(t *testing.T) {
 				task := out.details[0].Task
 				if tc.own != nil {
 					equal(t, "the returned run's end", optional(runs[4].FailureClass), string(contract.FailureClassPermissionViolation))
+					if len(runs) != 6 || !returnedFrom(out.jobs[runs[5].ID]) {
+						t.Fatalf("runs %q, want the returned run's one retry sixth", ended(runs))
+					}
+					equal(t, "the retry's end", optional(runs[5].FailureClass), string(contract.FailureClassPermissionViolation))
 					_, err := out.writer.CancelTask(t.Context(), contract.Actor{Kind: "human", ID: "reviewer"}, task.ID,
 						contract.CancelRequest{Schema: "faro.task-cancel.v1", IdempotencyKey: "cancel-refused-return", Reason: "owner gives up"})
 					must(t, err)

@@ -384,11 +384,11 @@ An edge MAY declare `test_return`: an implementing stage's outcome sends the tas
 
 #### Scenario: Answers need a return (step3: TestTestRightWithoutAReturnIsInvalidOutput, TestQuestionDuringAReturnKeepsItOutstanding, TestTestsAcrossAGateAreNoReturn)
 - **WHEN** the entry author, or one resumed after a question with no return, ends `test_right`; the author asks a question while answering a return; two tests outputs surround a question
-- **THEN** the first two runs fail `invalid_output` behind a failure gate, as `test_right`'s `only_after` decides; the question keeps the return outstanding and its resumed job names it; no job names a return
+- **THEN** the first two runs fail `invalid_output`, each retried once by the ladder, as `test_right`'s `only_after` decides; the question keeps the return outstanding and its resumed job names it; no job names a return
 
 #### Scenario: Questions during a return (core/task: TestTestRightAfterAnEditLeftBehindByAQuestionIsUnfit, TestAnAuthorAfterAQuestionSeesItsQuestionAndTheDispute)
 - **WHEN** the author asks a question after editing a test and then ends `test_right`; the author resumed after a question is given its input
-- **THEN** the `test_right` is `invalid_output` behind a failure gate and no `implement` run follows, a question that recorded an output breaking `only_after`; the input is the author's own question with the implementer's `test_wrong` alongside, and the owner's answer is kept
+- **THEN** the `test_right` is `invalid_output`, retried once by the ladder, and no `implement` run follows, a question that recorded an output breaking `only_after`; the input is the author's own question with the implementer's `test_wrong` alongside, and the owner's answer is kept
 
 #### Scenario: Typed payloads (step3: TestTestReturnPayloadsArePresentExactlyOnTheirOutcome)
 - **WHEN** `test_wrong` lacks its tests (`dev.repo` v7 and later: 1 to 50 entries of `test` and `reason`, with one `evidence`), `done` names one, `test_right` lacks its reason
@@ -499,11 +499,11 @@ Core SHALL carry each rule of an execute run's stage in its start job: `allowed`
 
 #### Scenario: Preconditions (step3: TestRerunOutsideARedMergedCheckIsInvalidOutput, TestARerunAfterAQuestionThatRecordedAnOutputIsInvalidOutput, TestNoTestsOutsideItsRuleIsInvalidOutput, TestTestRightWithoutAReturnIsInvalidOutput)
 - **WHEN** `rerun` follows anything but a red merged check, or a question of implement's own that recorded an output; `no_tests` answers an outstanding return; `test_right` answers none
-- **THEN** the job says not allowed and the result is `failed(invalid_output)` behind a failure gate; a question without an output keeps `rerun` allowed and integrate runs again
+- **THEN** the job says not allowed and the result is `failed(invalid_output)`, retried once by the ladder; a question without an output keeps `rerun` allowed and integrate runs again
 
 #### Scenario: Members (step10: TestRequiredAndForbiddenMembersAreCheckedByTheirOutcome)
 - **WHEN** the test author ends `no_tests` with its reasons null; ends `done` carrying a `test_right`
-- **THEN** each is `failed(invalid_output)` before any harvest write, its validator errors naming `/no_tests` with keyword `required`, `/test_right` with keyword `forbidden`
+- **THEN** each is `failed(invalid_output)` before any harvest write, its validator errors naming `/no_tests` with keyword `required`, `/test_right` with keyword `forbidden`, which the retry's job names
 
 #### Scenario: Names are data (step3: TestRenamedOutcomesFollowTheirDeclaredRules)
 - **WHEN** a declaration's test author keeps its tests with `tests_stand` instead of `test_right`, its rules renamed with it, and ends it on the entry run, then after a `test_wrong`

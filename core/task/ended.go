@@ -74,7 +74,7 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 	case contract.TerminalStageRunStateSucceeded:
 		if !validateSucceededResult(stageDef, *p.Result, s.Gates, s.Runs, env) {
 			// A report that does not fit its stage or gate.v1 takes the invalid_output path.
-			recordRunInvalidOutput(&r.Record, in.Event.Ts, p)
+			recordRunInvalidOutput(&r.Record, in.Event.Ts, p, unfitReason(r.Record.Stage, *p.Result))
 			if recordedCancel {
 				ev := cancelTask(&s, in, contract.StateCauseCancelled, nil, ids)
 				return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}, nil
@@ -340,13 +340,20 @@ func recordRunFailed(
 	rec.State = contract.StageRunStateFailed
 	rec.FailureClass = ptr(class)
 	rec.FailureSignature = copyPtr(sig)
+	rec.FailureDetail = nil
+	if agentCorrectable(class) && p.Failure != nil {
+		rec.FailureDetail = failureDetail(p.Failure.ValidatorErrors)
+	}
 }
 
-func recordRunInvalidOutput(rec *contract.StageRunRecord, ts contract.Timestamp, p contract.EventPayloadStageRunEnded) {
+// recordRunInvalidOutput records an unfit result as the run's end; reason is core's own account of why it did not fit,
+// as the worker named no validator error.
+func recordRunInvalidOutput(rec *contract.StageRunRecord, ts contract.Timestamp, p contract.EventPayloadStageRunEnded, reason string) {
 	recordRunCommon(rec, ts, p)
 	rec.State = contract.StageRunStateFailed
 	rec.FailureClass = ptr(contract.FailureClassInvalidOutput)
 	rec.FailureSignature = nil
+	rec.FailureDetail = cutDetail(reason)
 	rec.ResultSchema = nil
 	rec.Result = nil
 	rec.RoutingKey = nil
@@ -973,14 +980,61 @@ func applyRetryLadder(
 			return retry(nil, ptr(cur.ID)), nil
 		}
 		return retry(nil, nil), nil
-	case contract.FailureClassAuth, contract.FailureClassBudgetExhausted, contract.FailureClassInvalidOutput,
-		contract.FailureClassProtocolError, contract.FailureClassPermissionViolation, contract.FailureClassUnreconciled,
-		contract.FailureClassToolchainMissing, contract.FailureClassHarvestRefused, contract.FailureClassSecretInOutput,
+	case contract.FailureClassInvalidOutput, contract.FailureClassPermissionViolation, contract.FailureClassHarvestRefused:
+		// The agent can correct what the end named: one retry carries it, a second end of the class asks the owner.
+		if countLeadingClass(streak, class) > 1 {
+			return gateOut()
+		}
+		return retry(nil, nil), nil
+	case contract.FailureClassAuth, contract.FailureClassBudgetExhausted, contract.FailureClassProtocolError,
+		contract.FailureClassUnreconciled, contract.FailureClassToolchainMissing, contract.FailureClassSecretInOutput,
 		contract.FailureClassRebaseConflict:
 		return gateOut()
 	default:
 		return Output{}, errors.New("task: unknown failure class " + string(class))
 	}
+}
+
+// maxFailureDetail is the longest previous_failure_detail, in characters (job.v1).
+const maxFailureDetail = 1000
+
+// agentCorrectable reports the classes whose end names what the agent can fix: the ladder retries them once and the
+// retry's job carries the end's detail.
+func agentCorrectable(class contract.FailureClass) bool {
+	return class == contract.FailureClassInvalidOutput || class == contract.FailureClassPermissionViolation ||
+		class == contract.FailureClassHarvestRefused
+}
+
+// failureDetail is what an end named, one line per validator error (its path and keyword), cut to the bound; nil when
+// it named nothing.
+func failureDetail(errs []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem) *string {
+	lines := make([]string, len(errs))
+	for i, e := range errs {
+		lines[i] = e.Keyword
+		if e.Path != "" {
+			lines[i] = e.Path + ": " + e.Keyword
+		}
+	}
+	return cutDetail(strings.Join(lines, "\n"))
+}
+
+// cutDetail keeps the first maxFailureDetail characters of text, nil when none remain.
+func cutDetail(text string) *string {
+	if r := []rune(text); len(r) > maxFailureDetail {
+		text = string(r[:maxFailureDetail])
+	}
+	if text == "" {
+		return nil
+	}
+	return &text
+}
+
+// unfitReason is core's own account of a result its stage cannot follow: the facts it judged by, no part of the
+// agent's body.
+func unfitReason(stage contract.Key, res contract.EventPayloadStageRunEndedResult) string {
+	return "the result of stage " + string(stage) + " does not fit it: schema " + string(res.Schema) + ", routing key " +
+		string(res.RoutingKey) + ". It needs the stage's result schema, a routing key with an edge, a body status equal to it, " +
+		"a question exactly on a decision edge, and the members its outcome's rules require and forbid."
 }
 
 func breakerTripped(streak []contract.StageRunRecord, class contract.FailureClass, sig *contract.SHA256) bool {

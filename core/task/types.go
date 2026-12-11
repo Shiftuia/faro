@@ -179,6 +179,7 @@ func cloneRun(r Run) Run {
 	rec.EndedAt = copyPtr(rec.EndedAt)
 	rec.FailureClass = copyPtr(rec.FailureClass)
 	rec.FailureSignature = copyPtr(rec.FailureSignature)
+	rec.FailureDetail = copyPtr(rec.FailureDetail)
 	rec.BrokerRef = cloneRef(rec.BrokerRef)
 	rec.Invocations = cloneInvocations(rec.Invocations)
 	rec.Capacity = cloneObservation(rec.Capacity)

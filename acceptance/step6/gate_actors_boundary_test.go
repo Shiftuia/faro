@@ -3,6 +3,7 @@ package step6_test
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,7 +27,7 @@ func withGateActors(t *testing.T, cfg contract.Config, decision, failure []strin
 func TestGateActorsFromConfig(t *testing.T) {
 	const decider, responder = "Case Review", "on-call-β"
 	for _, tc := range []struct{ kind, outcome, allowed, denied string }{
-		{"decision", "blocked", decider, responder}, {"failure", "invalid-output", responder, decider},
+		{"decision", "blocked", decider, responder}, {"failure", "protocol-error", responder, decider},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			cfg := brokerConfig(t, example[contract.Config](t, "config.example"), "none")
@@ -54,8 +55,11 @@ func TestGateActorsFromConfig(t *testing.T) {
 
 			now = instant(minute)
 			end := endedReport(t, task, run, cmd, session, tc.outcome)
-			if tc.outcome == "invalid-output" {
-				end.Payload["result"].(object)["body"].(object)["status"] = "unknown-status"
+			if tc.outcome == "protocol-error" {
+				// protocol_error gates at once; an invalid_output is retried once first (task 8796).
+				end.Payload["state"], end.Payload["result"] = "failed", nil
+				end.Payload["failure"] = object{"class": "protocol_error", "signature": strings.Repeat("c", 64),
+					"error_code": nil, "http_status": nil, "resets_at": nil, "exit_code": 1, "validator_errors": []any{}}
 			}
 			must(t, e.Submit(t.Context(), end))
 			gate := scalar[string](t, f.peer, "SELECT id FROM gates WHERE task_id=? AND kind=? AND state='open'", task, tc.kind)

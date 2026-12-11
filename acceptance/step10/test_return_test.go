@@ -483,14 +483,16 @@ func TestTestRightReachesTheCheckThroughAnUnchangedDone(t *testing.T) {
 }
 
 // test_right on a changed tree is refused before anything is recorded: the author edited the protected test it says
-// stands, so the run fails invalid_output with no output and no out ref, and implement never sees that edit.
+// stands, so the run fails invalid_output with no output and no out ref, and implement never sees that edit; the
+// ladder's one retry (task 8796) refused the same way opens the failure gate.
 func TestTestRightWithAChangedTreeIsRefused(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "")
+		answer := agentStep{"write_tests", editFiles(map[string]string{fixtureTest: "want 1\n"}), testRight()}
 		out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{
 			{"write_tests", editFiles(map[string]string{fixtureTest: "want 2\n"}), nil},
 			{"implement", editFiles(map[string]string{"src/code.go": "package main // 3\n"}), testWrong()},
-			{"write_tests", editFiles(map[string]string{fixtureTest: "want 1\n"}), testRight()},
+			answer, answer,
 		}})
 		runs, stages := runsOf(out.detail)
 		if len(runs) < 3 || !slices.Equal(stages[:3], []contract.Key{"write_tests", "implement", "write_tests"}) {
@@ -508,9 +510,10 @@ func TestTestRightWithAChangedTreeIsRefused(t *testing.T) {
 		if slices.Contains(stages[3:], "implement") {
 			t.Fatalf("runs at %v, want no implement run after the refused answer", stages)
 		}
-		if len(out.detail.Gates) != 1 || out.detail.Gates[0].Kind != contract.GateKindFailure {
-			t.Fatalf("gates %+v, want the refusal's failure gate", out.detail.Gates)
+		if len(runs) != 4 {
+			t.Fatalf("runs at %v, want the refused answer and its one retry", stages)
 		}
+		wantRetriedRefusal(t, out, repo, runs[2], runs[3], contract.FailureClassInvalidOutput, "changed")
 	})
 }
 

@@ -172,17 +172,18 @@ func TestARerunAfterARedMergedCheckLandsTheCheckedChange(t *testing.T) {
 }
 
 // Without the outcome nothing changes: an implement run that answers a red merged check with done and no change is
-// refused harvest_refused(no_change), recording nothing, and the task stops at a failure gate with main untouched.
+// refused harvest_refused(no_change), recording nothing, its one retry (task 8796) reads the reason in its job, and
+// the retry refused the same way stops the task at a failure gate with main untouched.
 func TestADoneWithNoChangeAfterARedMergedCheckIsStillRefused(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0 := liveMain(t, repo)
 		unchangedDone := agentStep{stage: "implement", edit: unchanged, result: map[string]any{"test_wrong": nil, "rerun": nil}}
 		out := runLandingFlow(t, f, landingFlow{repo: repo, declaration: rerunDeclaration(t), integrateExits: []string{"3"},
-			tasks:           []landingTask{{title: "Add a note", steps: []agentStep{changing(), unchangedDone}}},
+			tasks:           []landingTask{{title: "Add a note", steps: []agentStep{changing(), unchangedDone, unchangedDone}}},
 			beforeIntegrate: redThenGreen})
 		d := out.details[0]
-		runs := wantStages(t, d, "implement", "check", "deliver", "integrate", "implement")
+		runs := wantStages(t, d, "implement", "check", "deliver", "integrate", "implement", "implement")
 		refused := runs[4]
 		if refused.State != contract.StageRunStateFailed || optional(refused.FailureClass) != string(contract.FailureClassHarvestRefused) ||
 			refused.Output != nil {
@@ -192,26 +193,24 @@ func TestADoneWithNoChangeAfterARedMergedCheckIsStillRefused(t *testing.T) {
 		if got := refIn(t, repo.Path, outRefOf(refused.ID)); got != "" {
 			t.Errorf("the refused harvest left its out ref at %s", got)
 		}
-		if g := openFailureGate(d); g == nil || g.StageRunID == nil || *g.StageRunID != refused.ID {
-			t.Fatalf("open gate %+v, want a failure gate on the refused implement run", g)
-		}
+		wantRetried(t, out.jobs, d, repo, runs[4], runs[5], contract.FailureClassHarvestRefused, "no_change")
 		equal(t, "the remote's main", mainHead(t, repo), m0)
 		equal(t, "live main", liveMain(t, repo), m0)
 	})
 }
 
-// rerun asks for no change: on a changed tree the harvest refuses it as invalid_output, recording nothing, a failure
-// gate opens on it and integrate never runs again.
+// rerun asks for no change: on a changed tree the harvest refuses it as invalid_output, recording nothing; its one
+// retry (task 8796) refused the same way opens a failure gate and integrate never runs again.
 func TestARerunOnAChangedTreeIsRefused(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0 := liveMain(t, repo)
 		edit := editFiles(map[string]string{"notes/fix.txt": "a fix after all\n"})
 		out := runLandingFlow(t, f, landingFlow{repo: repo, declaration: rerunDeclaration(t), integrateExits: []string{"3"},
-			tasks:           []landingTask{{title: "Add a note", steps: []agentStep{changing(), rerunning(edit)}}},
+			tasks:           []landingTask{{title: "Add a note", steps: []agentStep{changing(), rerunning(edit), rerunning(edit)}}},
 			beforeIntegrate: redThenGreen})
 		d := out.details[0]
-		runs := wantStages(t, d, "implement", "check", "deliver", "integrate", "implement")
+		runs := wantStages(t, d, "implement", "check", "deliver", "integrate", "implement", "implement")
 		refused := runs[4]
 		if refused.State != contract.StageRunStateFailed || optional(refused.FailureClass) != string(contract.FailureClassInvalidOutput) ||
 			refused.Output != nil {
@@ -221,9 +220,7 @@ func TestARerunOnAChangedTreeIsRefused(t *testing.T) {
 		if got := refIn(t, repo.Path, outRefOf(refused.ID)); got != "" {
 			t.Errorf("the refused harvest left its out ref at %s", got)
 		}
-		if g := openFailureGate(d); g == nil || g.StageRunID == nil || *g.StageRunID != refused.ID {
-			t.Fatalf("open gate %+v, want a failure gate on the refused rerun", g)
-		}
+		wantRetried(t, out.jobs, d, repo, runs[4], runs[5], contract.FailureClassInvalidOutput, "changed")
 		equal(t, "the remote's main", mainHead(t, repo), m0)
 	})
 }

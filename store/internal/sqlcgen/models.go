@@ -216,6 +216,7 @@ type StageRun struct {
 	TreeSha               sql.NullString
 	LimitWindowsJson      sql.NullString
 	OutputJson            sql.NullString
+	FailureDetail         sql.NullString
 }
 
 type Switch struct {

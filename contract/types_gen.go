@@ -172,6 +172,13 @@ type AgentSpecInputs struct {
 
 	PreviousFailure *FailureClass `json:"previous_failure"`
 
+	// Filled by core with previous_failure on a run the retry ladder created after an
+	// invalid_output, permission_violation or harvest_refused end of the same stage:
+	// what that end named (each validator error's path and keyword, a refused path,
+	// the refusal's reason), cut to 1000 characters, for the agent to correct; the
+	// prompt shows it as text. Absent on every other job.
+	PreviousFailureDetail *string `json:"previous_failure_detail,omitzero"`
+
 	// The secret_findings of the failure gate whose answer this run inherits
 	// (gate_answer), so the agent can remove a secret or reshape a false positive;
 	// absent on every other job.
@@ -4062,6 +4069,13 @@ type StageRunRecord struct {
 	EndedAt *Timestamp `json:"ended_at"`
 
 	FailureClass *FailureClass `json:"failure_class"`
+
+	// What an invalid_output, permission_violation or harvest_refused end named for
+	// the agent (its validator errors' paths and keywords, a refused path, the
+	// refusal's reason), within 1000 characters; the ladder's retry of the stage
+	// carries it as previous_failure_detail. Absent or null for every other run, so
+	// stored records still decode.
+	FailureDetail *string `json:"failure_detail,omitzero"`
 
 	// The worker's failure signature. null when the run did not fail, when a limit
 	// failure was reclassified as protocol_error, when a reported success became

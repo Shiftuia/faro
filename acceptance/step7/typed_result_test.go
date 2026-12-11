@@ -50,5 +50,7 @@ func TestTypedResultInvalidUTF8KeepsUsage(t *testing.T) {
 	equal(t, value[int](t, f.peer, `SELECT count(*) FROM invocations i JOIN events e ON e.id=i.event_id JOIN outbox c ON c.result_event_id=e.id
  WHERE i.stage_run_id=? AND e.stage_run_id=i.stage_run_id AND e.task_id=? AND e.kind='stage_run.ended'
  AND c.id=? AND c.state='done' AND i.n=1 AND i.input_tokens=12000 AND i.output_tokens=3400 AND i.cost_usd='0.91'`, run, *cmd.TaskID, cmd.ID), 1)
-	equal(t, value[int](t, f.peer, "SELECT count(*) FROM gates WHERE stage_run_id=? AND state='open' AND kind='failure'", run), 1)
+	// The ladder retries an invalid_output once (task 8796): no gate, the stage's next attempt waits.
+	equal(t, value[int](t, f.peer, "SELECT count(*) FROM gates WHERE task_id=?", *cmd.TaskID), 0)
+	equal(t, value[int](t, f.peer, "SELECT count(*) FROM stage_runs WHERE task_id=? AND attempt=2 AND state='waiting'", *cmd.TaskID), 1)
 }

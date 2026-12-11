@@ -3,7 +3,8 @@ package step3_test
 // The retry ladder: every failure class is classified; a retry is the next
 // stage_run.created in the failure's transaction; limit and transient wait with retry_after; the session-loss group
 // resumes, then starts fresh, then gates; the breaker gates the same (stage, class, signature) twice in a row except
-// limit and auth; the rest gate at once.
+// limit and auth; invalid_output, permission_violation and harvest_refused retry once, then gate (task 8796); the
+// rest gate at once.
 
 import (
 	"testing"
@@ -126,9 +127,9 @@ func TestRetryLadder(t *testing.T) {
 		contract.FailureClassSpawnError: "resume", contract.FailureClassCapacityLost: "resume",
 		contract.FailureClassGitFetchTimeout: "resume",
 		contract.FailureClassAuth:            "gate", contract.FailureClassBudgetExhausted: "gate",
-		contract.FailureClassInvalidOutput: "gate", contract.FailureClassProtocolError: "gate",
-		contract.FailureClassPermissionViolation: "gate", contract.FailureClassUnreconciled: "gate",
-		contract.FailureClassToolchainMissing: "gate", contract.FailureClassHarvestRefused: "gate",
+		contract.FailureClassInvalidOutput: "once", contract.FailureClassProtocolError: "gate",
+		contract.FailureClassPermissionViolation: "once", contract.FailureClassUnreconciled: "gate",
+		contract.FailureClassToolchainMissing: "gate", contract.FailureClassHarvestRefused: "once",
 		contract.FailureClassSecretInOutput: "gate", contract.FailureClassRebaseConflict: "gate",
 	}
 	for _, c := range schemaEnum(t, "common.v1.json", "$defs", "failure_class") {
@@ -222,16 +223,27 @@ func TestRetryLadder(t *testing.T) {
 		mustFailureGate(t, w, res, next, contract.FailureClassLost, sig)
 	})
 	for class, g := range group {
-		if g != "gate" {
-			continue
+		switch g {
+		case "gate":
+			t.Run(string(class)+" gates at once", func(t *testing.T) {
+				w := newWorld(t)
+				r := w.toRunning()
+				sig := w.sig()
+				res := w.accept(w.endedFail(r, class, sig, nil))
+				mustFailureGate(t, w, res, r, class, sig)
+			})
+		case "once":
+			t.Run(string(class)+" retries once, then gates", func(t *testing.T) {
+				w := newWorld(t)
+				r := w.toRunning()
+				res := w.accept(w.endedFail(r, class, w.sig(), nil))
+				next := mustRetry(t, w, res, r, class, retryWant{attempt: 2, anyResume: true})
+				w.rerun(next)
+				sig := w.sig()
+				res = w.accept(w.endedFail(next, class, sig, nil))
+				mustFailureGate(t, w, res, next, class, sig)
+			})
 		}
-		t.Run(string(class)+" gates at once", func(t *testing.T) {
-			w := newWorld(t)
-			r := w.toRunning()
-			sig := w.sig()
-			res := w.accept(w.endedFail(r, class, sig, nil))
-			mustFailureGate(t, w, res, r, class, sig)
-		})
 	}
 	t.Run("deliver unreconciled gates at once (G-1e)", func(t *testing.T) {
 		w := newWorld(t)

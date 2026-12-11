@@ -145,6 +145,7 @@ UPDATE stage_runs
 SET state = sqlc.arg(state),
     failure_class = sqlc.narg(failure_class),
     failure_signature = sqlc.narg(failure_signature),
+    failure_detail = sqlc.narg(failure_detail),
     stop_cause = sqlc.narg(stop_cause),
     resolved_cli = sqlc.narg(resolved_cli),
     resolved_model = sqlc.narg(resolved_model),

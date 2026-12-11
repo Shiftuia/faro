@@ -50,7 +50,8 @@ func protectingJob(base, commit string) func(job map[string]any) {
 
 // Prepare publishes every path the protected output changed, and the harvest refuses a change to one of them as
 // permission_violation, whether an edit or a deletion; a same-named file elsewhere, or a root file named like a
-// nested protected one, is ordinary work. The prompt names the protected paths.
+// nested protected one, is ordinary work. The prompt names the protected paths; the ladder retries a refusal once
+// (task 8796).
 func TestRwRunRefusesAChangeToAProtectedOutput(t *testing.T) {
 	tests := map[string]string{"pkg/foo_test.go": "package pkg\n", "bar_test.go": "package main\n"}
 	wantExact := []contract.RelPath{"bar_test.go", "pkg/foo_test.go"}
@@ -99,13 +100,7 @@ func TestRwRunRefusesAChangeToAProtectedOutput(t *testing.T) {
 						"foo_test.go\nsrc/main.go\nsub/bar_test.go")
 					return
 				}
-				if len(runs) != 1 || runs[0].State != contract.StageRunStateFailed ||
-					optional(runs[0].FailureClass) != string(contract.FailureClassPermissionViolation) || runs[0].Output != nil {
-					t.Fatalf("runs %q, want one failed(permission_violation) with no output", ended(runs))
-				}
-				if len(out.detail.Gates) != 1 || out.detail.Gates[0].Kind != contract.GateKindFailure {
-					t.Fatalf("gates %+v, want one failure gate", out.detail.Gates)
-				}
+				wantRefusedThenRetried(t, out.detail, contract.FailureClassPermissionViolation)
 				if got := refIn(t, repo.Path, outRefOf(job.StageRunID)); got != "" {
 					t.Errorf("a refused harvest left its out ref at %s", got)
 				}
@@ -202,9 +197,8 @@ func TestTestAuthorRunMayChangeTheRepoProtectedPaths(t *testing.T) {
 				}
 				runs := out.detail.StageRuns
 				if !writes {
-					if len(runs) != 1 || optional(runs[0].FailureClass) != string(contract.FailureClassPermissionViolation) {
-						t.Fatalf("runs %q, want one failed(permission_violation): docs/ is protected", ended(runs))
-					}
+					// The repo contract protects the guide's directory.
+					wantRefusedThenRetried(t, out.detail, contract.FailureClassPermissionViolation)
 					return
 				}
 				if len(job.Dev.Protected) != 0 {

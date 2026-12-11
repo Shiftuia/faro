@@ -195,8 +195,9 @@ func TestAReturnedRebaseOverMainsAndTheTestAuthorsProtectedEditsLands(t *testing
 
 // The same return, but the rebased guide also carries a hunk of the implementer's own, in a section neither main nor
 // the test author changed: the repo contract's test_paths name tests/ alone, so the guide is no test to return and the
-// harvest refuses the run as permission_violation with no output or out ref, nothing is delivered or landed again,
-// and the remote's and the live_path's main stay where they were.
+// harvest refuses the run as permission_violation with no output or out ref, its one retry (task 8796) refused the
+// same way opens the gate, nothing is delivered or landed again, and the remote's and the live_path's main stay where
+// they were.
 func TestAReturnedImplementsOwnHunkInAFileMainAndTheTestAuthorChangedIsRefused(t *testing.T) {
 	withAdapter(t, func(t *testing.T) {
 		f, repo := authoredFixtureOf(t, testsUnderTests())
@@ -205,10 +206,13 @@ func TestAReturnedImplementsOwnHunkInAFileMainAndTheTestAuthorChangedIsRefused(t
 		own := map[string]string{"docs/guide.md": guideWith(map[int]string{
 			contractsAt: authorsLine, usageAt: implementersLine, statusAt: mainsStatusLine,
 		})}
+		steps := authoredSteps(own)
+		steps = append(steps, steps[len(steps)-1])
 		out := runLandingFlow(t, f, landingFlow{repo: repo, declaration: authoredDeclaration(t), testAuthor: true,
-			tasks:           []landingTask{{title: "Edit the program", steps: authoredSteps(own)}},
+			tasks:           []landingTask{{title: "Edit the program", steps: steps}},
 			beforeIntegrate: mainMovesWithAStatusHunk(t, repo, &m1)})
-		runs := wantStages(t, out.details[0], "write_tests", "implement", "check", "deliver", "integrate", "implement")
+		runs := wantStages(t, out.details[0], "write_tests", "implement", "check", "deliver", "integrate", "implement",
+			"implement")
 		integrateOutcome(t, runs[4], contract.IntegrateStatusConflict)
 		wantReturnedInput(t, out, runs[5], runs[4])
 		refused := runs[5]
@@ -218,6 +222,8 @@ func TestAReturnedImplementsOwnHunkInAFileMainAndTheTestAuthorChangedIsRefused(t
 				refused.State, optional(refused.FailureClass), refused.Output)
 		}
 		equal(t, "the refused run's out ref", refIn(t, repo.Path, outRefOf(refused.ID)), "")
+		wantRetried(t, out.jobs, out.details[0], repo, runs[5], runs[6], contract.FailureClassPermissionViolation,
+			"docs/guide.md", "protected")
 		if o := out.details[0].Task.Outcome; o != nil && o.Code == "landed" {
 			t.Fatalf("outcome %+v, want the task not landed", o)
 		}
