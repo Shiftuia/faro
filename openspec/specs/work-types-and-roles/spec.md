@@ -441,6 +441,10 @@ A read-only job SHALL carry in `inputs.test_weakening` the `test_weakening` item
 - **WHEN** a failed check is answered `recheck` and passes on its rerun, the task landing; a second recheck; `recheck` after the tests, a review, a red merged check, with an output or without its member
 - **THEN** the check reruns on the same commit with no gate and the landing files one `flaky: <test>` task; the second ends `check_exhausted`; each other is `invalid_output` and no check runs
 
+#### Scenario: Failing-test evidence needs no full run (step3: TestDevRepoV11RerunWithFailingTestEvidenceAndNoFullRunIsAccepted, TestDevRepoV11RecheckWithFailingTestEvidenceAndNoFullRunIsAccepted, TestDevRepoV10PinnedTaskKeepsResultImplementV5; results: failing_test_evidence_test.go)
+- **WHEN** `dev.repo` v11's `implement` ends `rerun` or `recheck` with only the failing tests, their FAIL or timeout lines and why the failure is not the change's, and no full run
+- **THEN** it is accepted with no gate, as `faro/result.implement.v6` (v5's shape, new descriptions) says: Faro's check and integrate stages re-run the full suite themselves; a task pinned to v10 keeps v5
+
 ### Requirement: The agent.run work type
 `agent.run` v1 (zero repos, `notify_on_end` false, `intake.client_result` true, `ends_on_failure` `invalid_output`, gate kinds `failure` alone) SHALL run one `execute` stage (capacity `agent`, image `agent`, `ro`, workspace `dir`, role `agent-run`, role override allowed) on `faro/result.agent-run.v1`, `done` ending `succeeded` and `declined` ending `declined`, with terminal outcomes `succeeded`, `declined` and `failed`.
 

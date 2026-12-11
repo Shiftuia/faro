@@ -21,16 +21,16 @@ const (
 	flakyEvidence = "--- FAIL: TestLeaseReclaim (229.01s) under host load; go test -count=5 ./acceptance/step4/ passes 5 of 5."
 )
 
-// implementV9 is a faro/result.implement.v5 result of key: done recording commit, or recheck naming flaky with no
-// output.
+// implementV9 is a faro/result.implement.v6 result (the shipped v11's) of key: done recording commit, or recheck
+// naming flaky with no output.
 func implementV9(key, commit string) func(contract.UUID) object {
 	return func(run contract.UUID) object {
 		members := object{"test_wrong": nil, "rerun": nil, "recheck": nil, "found": list()}
 		if key == "recheck" {
 			members["recheck"] = object{"tests": []string{flaky}, "evidence": flakyEvidence}
-			return devResult("faro/result.implement.v5", key, members, nil)
+			return devResult("faro/result.implement.v6", key, members, nil)
 		}
-		return devResult("faro/result.implement.v5", key, members, outputOf(run, commitOf("tests"), commit))
+		return devResult("faro/result.implement.v6", key, members, outputOf(run, commitOf("tests"), commit))
 	}
 }
 
@@ -55,14 +55,14 @@ func landed(commit string) func(contract.UUID) object {
 	}
 }
 
-// newV9Flow is a devFlow on the shipped dev.repo, which must be v9, with its terminal outcomes registered as a
+// newV9Flow is a devFlow on the shipped dev.repo, which must be v11 (v9's rules), with its terminal outcomes registered as a
 // database that applied it holds them.
 func newV9Flow(t *testing.T) *devFlow {
 	t.Helper()
 	d := newDevFlow(t, shipped.AllWorkTypes(t), "dev.repo")
 	if v := scalar[int](t, d.f.peer, `SELECT w.version FROM tasks t JOIN work_types w ON w.sha256=t.work_type_sha256
-		WHERE t.id=?`, d.task); v != 10 {
-		t.Fatalf("the task pins dev.repo v%d, want the shipped v10 (v9's rules, a conflict bounded twice)", v)
+		WHERE t.id=?`, d.task); v != 11 {
+		t.Fatalf("the task pins dev.repo v%d, want the shipped v11 (v9's rules, a conflict bounded twice, implement on result.implement.v6)", v)
 	}
 	for _, code := range []string{"checked", "landed", "failed", "review_exhausted", "check_exhausted", "test_return_exhausted",
 		"conflict_exhausted", "integrate_failed"} {

@@ -32,3 +32,25 @@ func TestShippedDeclarationsKeepTheirReleasedDigests(t *testing.T) {
 		}
 	}
 }
+
+// A declaration frozen under acceptance/internal/shipped/released for the tasks pinned to it, loaded with the result
+// schemas it names, has the digest testdata/released.json records for it: the bundle the host database applied.
+// dev.repo v10 (task 9767) is recorded; v11 (task 9877) changes its implement text.
+func TestAFrozenDeclarationKeepsItsReleasedDigest(t *testing.T) {
+	raw, err := os.ReadFile("testdata/released.json")
+	must(t, err)
+	var released []contract.WorkTypeRef
+	must(t, json.Unmarshal(raw, &released))
+	const name, version = "dev.repo", 10
+	decls, err := worktype.Load(shipped.AllWorkTypesReleased(t, name, version))
+	must(t, err)
+	got := named(t, decls, name)
+	equal(t, "version", got.Ref.Version, version)
+	for _, r := range released {
+		if r.Name == name && r.Version == version {
+			equal(t, "dev.repo v10 digest", got.Ref.SHA256, r.SHA256)
+			return
+		}
+	}
+	t.Fatalf("testdata/released.json does not record %s v%d", name, version)
+}

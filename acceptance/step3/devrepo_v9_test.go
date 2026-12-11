@@ -17,8 +17,16 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// implV5Schema is dev.repo v9's implement schema: result.implement.v4 with the outcome recheck and its member.
-const implV5Schema = contract.OutputContract("faro/result.implement.v5")
+// implSchemaOf is the implement schema d's declaration names: faro/result.implement.v5 (result.implement.v4 with the
+// outcome recheck and its member) for v9 and v10, its successor faro/result.implement.v6 for v11.
+func implSchemaOf(d *devWorld) contract.OutputContract {
+	d.t.Helper()
+	s, ok := d.env.Graph.Stage("implement")
+	if !ok || s.Agent == nil {
+		d.t.Fatalf("%s v%d has no implement agent stage", d.ref.Name, d.ref.Version)
+	}
+	return s.Agent.ResultSchema
+}
 
 // flakyTest is the test a recheck holds flaky.
 const flakyTest = "./acceptance/step4 TestLeaseReclaim"
@@ -29,7 +37,7 @@ func recheckEvidence() map[string]any {
 		"evidence": "--- FAIL: TestLeaseReclaim (229.01s) under host load; go test -count=5 ./acceptance/step4/ passes 5 of 5."}
 }
 
-// v9Body is a faro/result.implement.v5 body of status: implBody's members and recheck, recheckEvidence exactly on
+// v9Body is a faro/result.implement.v5 or v6 body of status: implBody's members and recheck, recheckEvidence exactly on
 // recheck.
 func v9Body(status string) map[string]any {
 	body := implBody(status)
@@ -40,13 +48,16 @@ func v9Body(status string) map[string]any {
 	return body
 }
 
-// newDevWorldV9 drives a task of the shipped dev.repo, which must be v10: v9's rules with an integrate conflict
-// bounded twice (task 9767).
+// newDevWorldV9 drives a task of the shipped dev.repo, which must be v11: v9's rules with an integrate conflict
+// bounded twice (v10, task 9767) and implement on faro/result.implement.v6 (task 9877).
 func newDevWorldV9(t *testing.T) *devWorld {
 	t.Helper()
 	d := newDevWorld(t, "dev.repo")
-	if d.ref.Version != 10 {
-		t.Fatalf("the shipped dev.repo is v%d, want v10", d.ref.Version)
+	if d.ref.Version != 11 {
+		t.Fatalf("the shipped dev.repo is v%d, want v11", d.ref.Version)
+	}
+	if got := implSchemaOf(d); got != implV6Schema {
+		t.Fatalf("the shipped dev.repo's implement writes %s, want %s", got, implV6Schema)
 	}
 	return d
 }
@@ -65,7 +76,7 @@ func v9Tests(t *testing.T, d *devWorld) (tests, impl contract.UUID) {
 func v9Implement(t *testing.T, d *devWorld, impl contract.UUID, base, commit contract.GitSHA) contract.UUID {
 	t.Helper()
 	d.admit(impl)
-	d.finish(impl, implV5Schema, contract.StageOutcomeDone, v9Body("done"), output(impl, base, commit))
+	d.finish(impl, implSchemaOf(d), contract.StageOutcomeDone, v9Body("done"), output(impl, base, commit))
 	return d.next(impl, "check")
 }
 
@@ -153,7 +164,7 @@ func TestDevRepoV9ImplementerMayChangeTheTests(t *testing.T) {
 	}
 	impl := d.next(tests, "implement")
 	unprotected("first implement", d.admit(impl))
-	d.finish(impl, implV5Schema, contract.StageOutcomeDone, v9Body("done"), output(impl, sha("1"), sha("2")))
+	d.finish(impl, implSchemaOf(d), contract.StageOutcomeDone, v9Body("done"), output(impl, sha("1"), sha("2")))
 	check := d.next(impl, "check")
 	d.admit(check)
 	d.finish(check, checkSchema, contract.StageOutcomeFailed, checkBody("failed", sha("2")), nil)
@@ -178,7 +189,7 @@ func TestDevRepoV9ExhaustedReviewBoundEndsReviewExhausted(t *testing.T) {
 		stageResultFrom(t, d.admit(impl), review, "review", "changes")
 		base := commit
 		commit = sha(digit)
-		d.finish(impl, implV5Schema, contract.StageOutcomeDone, v9Body("done"), output(impl, base, commit))
+		d.finish(impl, implSchemaOf(d), contract.StageOutcomeDone, v9Body("done"), output(impl, base, commit))
 		check := d.next(impl, "check")
 		d.admit(check)
 		d.finish(check, checkSchema, contract.StageOutcomePassed, checkBody("passed", commit), nil)
@@ -211,13 +222,13 @@ func TestDevRepoV9ExhaustedBoundsEndTheTask(t *testing.T) {
 		d := newDevWorldV9(t)
 		_, impl := v9Tests(t, d)
 		d.admit(impl)
-		d.finish(impl, implV5Schema, "test_wrong", v9Body("test_wrong"), output(impl, sha("1"), sha("2")))
+		d.finish(impl, implSchemaOf(d), "test_wrong", v9Body("test_wrong"), output(impl, sha("1"), sha("2")))
 		returned := d.next(impl, "write_tests")
 		d.admit(returned)
 		d.finish(returned, testsSchema, contract.StageOutcomeDone, testsBody("done"), output(returned, sha("2"), sha("3")))
 		again := d.next(returned, "implement")
 		d.admit(again)
-		r := d.finish(again, implV5Schema, "test_wrong", v9Body("test_wrong"), output(again, sha("3"), sha("4")))
+		r := d.finish(again, implSchemaOf(d), "test_wrong", v9Body("test_wrong"), output(again, sha("3"), sha("4")))
 		wantExhaustedEnd(t, d, r, "test_return_exhausted", again, sha("4"))
 	})
 	for _, tc := range []struct {
@@ -283,7 +294,7 @@ func TestDevRepoV9RecheckRunsTheCheckAgainOnTheSameTree(t *testing.T) {
 	if rule := d.admitRule(impl, "recheck"); rule.Allowed {
 		t.Fatalf("the first implement job allows recheck (%+v), want it only after a failed check", rule)
 	}
-	d.finish(impl, implV5Schema, contract.StageOutcomeDone, v9Body("done"), output(impl, sha("1"), sha("2")))
+	d.finish(impl, implSchemaOf(d), contract.StageOutcomeDone, v9Body("done"), output(impl, sha("1"), sha("2")))
 	check := d.next(impl, "check")
 	d.admit(check)
 	d.finish(check, checkSchema, contract.StageOutcomeFailed, checkBody("failed", sha("2")), nil)
@@ -294,7 +305,7 @@ func TestDevRepoV9RecheckRunsTheCheckAgainOnTheSameTree(t *testing.T) {
 		len(rule.RequiredMembers) != 1 || rule.RequiredMembers[0] != "recheck" {
 		t.Fatalf("implement job rule for recheck after a failed check %+v, want allowed on an unchanged tree requiring recheck", rule)
 	}
-	d.finish(flaky, implV5Schema, "recheck", v9Body("recheck"), nil)
+	d.finish(flaky, implSchemaOf(d), "recheck", v9Body("recheck"), nil)
 	if g := d.openGate(); g != nil {
 		t.Fatalf("recheck opened gate %+v, want the check to run again", *g)
 	}
@@ -307,7 +318,7 @@ func TestDevRepoV9RecheckRunsTheCheckAgainOnTheSameTree(t *testing.T) {
 
 	second := d.next(again, "implement")
 	d.admit(second)
-	r := d.finish(second, implV5Schema, "recheck", v9Body("recheck"), nil)
+	r := d.finish(second, implSchemaOf(d), "recheck", v9Body("recheck"), nil)
 	wantExhaustedEnd(t, d, r, "check_exhausted", impl, sha("2"))
 }
 
@@ -367,7 +378,7 @@ func TestDevRepoV9RecheckOutsideAFailedCheckIsInvalidOutput(t *testing.T) {
 			if tc.out {
 				out = output(run, sha("2"), sha("9"))
 			}
-			d.finish(run, implV5Schema, "recheck", tc.body, out)
+			d.finish(run, implSchemaOf(d), "recheck", tc.body, out)
 			wantInvalidOutput(t, d, run)
 		})
 	}
@@ -390,7 +401,7 @@ func TestDevRepoV9ReviewReadsTheTestWeakeningOfTheChange(t *testing.T) {
 		d.admit(impl)
 		out := output(impl, sha("1"), sha("2"))
 		out.TestWeakening = deletedTest()
-		d.finish(impl, implV5Schema, contract.StageOutcomeDone, v9Body("done"), out)
+		d.finish(impl, implSchemaOf(d), contract.StageOutcomeDone, v9Body("done"), out)
 		check := d.next(impl, "check")
 		d.admit(check)
 		d.finish(check, checkSchema, contract.StageOutcomePassed, checkBody("passed", sha("2")), nil)
@@ -402,7 +413,7 @@ func TestDevRepoV9ReviewReadsTheTestWeakeningOfTheChange(t *testing.T) {
 			finding("pkg/a_test.go", 1, "blocking", "TestTwo is deleted with no reason in the summary.")), nil)
 		fixed := d.next(review, "implement")
 		stageResultFrom(t, d.admit(fixed), review, "review", "changes")
-		d.finish(fixed, implV5Schema, contract.StageOutcomeDone, v9Body("done"), output(fixed, sha("2"), sha("3")))
+		d.finish(fixed, implSchemaOf(d), contract.StageOutcomeDone, v9Body("done"), output(fixed, sha("2"), sha("3")))
 		check = d.next(fixed, "check")
 		d.admit(check)
 		d.finish(check, checkSchema, contract.StageOutcomePassed, checkBody("passed", sha("3")), nil)

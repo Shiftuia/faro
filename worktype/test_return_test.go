@@ -22,16 +22,20 @@ func devRepoFiles(t *testing.T, edit func(stages map[string]map[string]any)) map
 		t.Fatal(err)
 	}
 	stages := map[string]map[string]any{}
+	var names []string
 	for _, s := range doc["stages"].([]any) {
 		m := s.(map[string]any)
 		stages[m["id"].(string)] = m
+		if a, ok := m["agent"].(map[string]any); ok {
+			names = append(names, strings.TrimPrefix(a["result_schema"].(string), "faro/"))
+		}
 	}
 	edit(stages)
 	if raw, err = json.Marshal(doc); err != nil {
 		t.Fatal(err)
 	}
 	files := map[string][]byte{"dev.repo.json": raw}
-	for _, name := range []string{"result.tests.v3", "result.implement.v5", "result.review.v2"} {
+	for _, name := range names {
 		schema, err := os.ReadFile(filepath.Join(dir, "schemas", name+".json"))
 		if err != nil {
 			t.Fatal(err)
