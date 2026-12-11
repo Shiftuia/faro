@@ -22,6 +22,9 @@ type sweepState struct {
 
 func (s sweepState) EndedRuns(context.Context) ([]contract.UUID, error) { return nil, nil }
 
+// OpenGateOn answers that a gate is open on every run, so no run here ever has its workspace removed.
+func (sweepState) OpenGateOn(context.Context, contract.UUID) (bool, error) { return true, nil }
+
 func (s sweepState) StageRun(_ context.Context, id contract.UUID) (contract.StageRunRecord, error) {
 	if s.err != nil {
 		return contract.StageRunRecord{}, s.err
@@ -214,6 +217,9 @@ type recoveringState struct {
 }
 
 func (*recoveringState) EndedRuns(context.Context) ([]contract.UUID, error) { return nil, nil }
+
+// OpenGateOn answers that a gate is open on every run, so no run here ever has its workspace removed.
+func (*recoveringState) OpenGateOn(context.Context, contract.UUID) (bool, error) { return true, nil }
 
 func (s *recoveringState) BrokerRun(context.Context, contract.UUID) (broker.Run, error) {
 	return s.run, nil

@@ -107,6 +107,8 @@ components:
     in: internal/contractgen
   jcs:
     in: jcs
+  ownedfs:
+    in: ownedfs
   ui:
     in: ui
   resultschema:
@@ -204,6 +206,7 @@ deps:
       - contract
       - dispatch
       - gitx
+      - ownedfs
       - store
     canUse:
       - sqlite
@@ -283,6 +286,7 @@ deps:
       - contractDecode
       - gitx
       - harvest
+      - ownedfs
       - coreOutcomerule
       - resultschema
       - workerPrepare

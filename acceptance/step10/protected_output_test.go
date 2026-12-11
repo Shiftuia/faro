@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/worker"
 )
 
 // earlierRun is the run whose output a job continues from or protects: a stand-in for write_tests or implement.
@@ -82,7 +83,11 @@ func TestRwRunRefusesAChangeToAProtectedOutput(t *testing.T) {
 				base, commit := earlierOutput(t, repo, tests)
 				f := preparedRun(t)
 				withGit(t, f, gitPath)
-				out := runDev(t, f, devRun{repo: repo, memMiB: 4096, startJob: protectingJob(base, commit), edit: tc.edit})
+				// The workspace goes once the run's end commits, so it is read right after the payload.
+				out := runDev(t, f, devRun{repo: repo, memMiB: 4096, startJob: protectingJob(base, commit), edit: tc.edit,
+					afterExec: func(t *testing.T, job contract.Job, _ worker.Dependencies) {
+						checkIndependentCheckout(t, string(job.Paths.Workspace), commit)
+					}})
 				job := out.published
 				if job == nil || job.Dev == nil {
 					t.Fatal("no published rw-main job with its dev block")
@@ -91,7 +96,6 @@ func TestRwRunRefusesAChangeToAProtectedOutput(t *testing.T) {
 					t.Fatalf("published protected paths %q, want %q, the protected output's diff", job.Dev.ProtectedExact, wantExact)
 				}
 				promptNames(t, *job, wantExact...)
-				checkIndependentCheckout(t, string(job.Paths.Workspace), commit)
 				runs := out.detail.StageRuns
 				if tc.refused == "" {
 					succeededOnce(t, out.detail)

@@ -3251,6 +3251,10 @@ type MaintenanceResultGC struct {
 	// never retried within the run.
 	RemovalsFailed *int `json:"removals_failed,omitzero"`
 
+	// Configured clones whose git gc did not finish within timeouts.git_s: a warning,
+	// never a failed removal. Absent: 0.
+	RepoGCTimeouts *int `json:"repo_gc_timeouts,omitzero"`
+
 	// RunDirsTrimmed corresponds to the JSON schema field "run_dirs_trimmed".
 	RunDirsTrimmed int `json:"run_dirs_trimmed"`
 

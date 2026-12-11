@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/ownedfs"
 	"github.com/Shiftuia/faro/store"
 )
 
@@ -37,7 +38,7 @@ func (m *Maintenance) backup(ctx context.Context) (contract.MaintenanceResultBac
 	if err != nil {
 		return contract.MaintenanceResultBackup{}, unavailable("backup_dir")
 	}
-	if err := chmodNoFollow(tmp, 0o600); err != nil {
+	if err := ownedfs.ChmodNoFollow(tmp, 0o600); err != nil {
 		_ = os.Remove(tmp)
 		return contract.MaintenanceResultBackup{}, unavailable("backup_dir")
 	}

@@ -625,6 +625,9 @@ func (s *kfix7WorkerState) apply(report contract.EventRecord) {
 }
 
 func (s *kfix7WorkerState) EndedRuns(context.Context) ([]contract.UUID, error) { return nil, nil }
+
+// OpenGateOn answers that a gate is open on every run, so no run here ever has its workspace removed.
+func (s *kfix7WorkerState) OpenGateOn(context.Context, contract.UUID) (bool, error) { return true, nil }
 func (s *kfix7WorkerState) RaiseAlert(context.Context, contract.AlertKind, string) error {
 	return nil
 }

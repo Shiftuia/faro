@@ -310,6 +310,18 @@ func (q *Queries) GetCommand(ctx context.Context, id string) (GetCommandRow, err
 	return i, err
 }
 
+const hasOpenGateOnRun = `-- name: HasOpenGateOnRun :one
+SELECT EXISTS (SELECT 1 FROM gates WHERE stage_run_id = ?1 AND state = 'open') AS has_open
+`
+
+// Whether the run's task holds an open gate on this run: the owner may still inspect its workspace.
+func (q *Queries) HasOpenGateOnRun(ctx context.Context, stageRunID sql.NullString) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasOpenGateOnRun, stageRunID)
+	var has_open bool
+	err := row.Scan(&has_open)
+	return has_open, err
+}
+
 const insertAlert = `-- name: InsertAlert :exec
 INSERT INTO alerts (id, kind, subject, severity, raised_event_id)
 VALUES (?1, ?2, ?3, ?4, ?5)

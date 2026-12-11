@@ -248,6 +248,11 @@ func (h *handling) reportEnd(
 	if now.record.State == contract.StageRunStateFailed || now.record.State == contract.StageRunStateStopped {
 		h.w.deleteOutRefs(ctx, job)
 	}
+	// Nothing reads the workspace once the end is committed. A run that cannot be released is
+	// left to ReleaseWorkspaces and GC, never failed for it.
+	if _, err := h.w.releaseWorkspace(ctx, job, now.record); err != nil {
+		h.warn(ctx, "worker_workspace_release_failed", err)
+	}
 	return true, h.w.writeManifest(ctx, job)
 }
 

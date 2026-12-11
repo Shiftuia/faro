@@ -474,3 +474,25 @@ A protected test edit SHALL become a return when the outcome's rule says `return
 #### Scenario: Tests kept means unchanged (step10: TestTestRightWithAChangedTreeIsRefused)
 - **WHEN** the returned author edits a protected test and ends `test_right`
 - **THEN** `failed(invalid_output)` with no output and no out ref, behind a failure gate, and no `implement` run follows
+
+### Requirement: A harvested run's workspace goes with its end
+Once the writer commits an `rw-main` run's end, whatever its harvest decided, the worker SHALL remove the run's workspace and temp dir, each only when lexically under its root with a `.faro-owner` naming the run, unless the run's task holds an open gate on that run; those SHALL go once the gate is answered or the task ends. The run dir and out ref SHALL stay; GC past `workspace_retention_days` still sweeps what is left.
+
+#### Scenario: At its end (step10: TestHarvestedRunsWorkspaceGoesOnceItsEndCommits)
+- **WHEN** an implement run records its output and a check stage follows
+- **THEN** its workspace and temp dir are gone when its end commits, before the check starts; the check passes on its output, and its run dir and out ref stay
+
+#### Scenario: Under an open gate (step10: TestGatedRunKeepsItsWorkspaceUntilTheGateIsAnswered, TestGatedRunsWorkspaceGoesWhenItsTaskEnds)
+- **WHEN** a refused harvest is retried by the ladder, the retry's refusal opens a failure gate on it, and the owner answers `retry` or `cancel`
+- **THEN** the first run's dirs go at its end; the gated run keeps both until the answer, then they go; a later run's go at its end
+
+#### Scenario: Another run's marker (step10: TestHarvestedRunLeavesAWorkspaceItNoLongerOwns)
+- **WHEN** a run's workspace `.faro-owner` names another run when its end commits
+- **THEN** that workspace stays and the run's temp dir goes
+
+### Requirement: GC reports what it freed
+GC's `bytes_freed` SHALL count the regular files of every raw log, workspace and temp dir it removes. A configured clone whose `git gc` does not finish within `timeouts.git_s` SHALL be logged by path and counted in `repo_gc_timeouts`: a warning, never a failed removal, so GC still finishes ok.
+
+#### Scenario: A clone's git gc times out (daemon: TestGCWarnsWhenACloneGitGCTimesOut)
+- **WHEN** the clone's `git gc` outlives `timeouts.git_s` while an expired run's logs, workspace and temp dir and its closed task's out ref are due
+- **THEN** all of them go and GC finishes ok with no failed removal, `repo_gc_timeouts` 1 and `bytes_freed` exactly the bytes of the files removed

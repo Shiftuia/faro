@@ -344,3 +344,7 @@ ON CONFLICT (account_id, pool, window_name) DO UPDATE SET
   status = excluded.status, used_pct = excluded.used_pct, resets_at = excluded.resets_at,
   observed_at = excluded.observed_at, stage_run_id = excluded.stage_run_id
 WHERE excluded.observed_at >= quota_windows.observed_at;
+
+-- name: HasOpenGateOnRun :one
+-- Whether the run's task holds an open gate on this run: the owner may still inspect its workspace.
+SELECT EXISTS (SELECT 1 FROM gates WHERE stage_run_id = sqlc.arg(stage_run_id) AND state = 'open') AS has_open; -- enum: local

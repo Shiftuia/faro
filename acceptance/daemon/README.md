@@ -54,7 +54,7 @@ Each Go test comment names its matching criterion.
   are outside this suite.
 - A GC that fails a removal finishes `ok: false`, `unavailable`, and still carries
   its `maintenance_result`; `gc.removals_failed` counts the paths it could not
-  remove (optional in the schema, so older results stay valid).
+  remove (optional in the schema, so older results stay valid). `gc_git_timeout_test.go` (task 10610) puts a `git` on the daemon's `PATH` whose `gc` sleeps until killed, with `timeouts.git_s` 2: GC finishes ok with no failed removal, `gc.repo_gc_timeouts` 1 (`contract.MaintenanceResultGC.RepoGCTimeouts`), the clone named in the log, the out ref deleted, and `bytes_freed` exactly the regular files of the logs, workspace and temp dir it removed.
 - `writable_test.go` (E3, E6): a restart over the released `dev.repo-lite` v1 (`testdata/released/`) registers
   the shipped active version beside it once every repo has a `live_path` clone (refused naming the repo without
   one), and an active `rw-main` type with empty params passes every startup check. `intake_contract_test.go` (task 7548): each repo's remote main holds a `faro-contract.toml` whose `[dev.check] timeout_s` is 0, 1000000 or 3600, faro's clone and the live path cloning it; an S dev.repo-lite task on the first two is refused with a 4xx naming the repo and `timeout_s`, storing no task, and on the third is created. `outcome_rules_test.go`: a queued task pinned to a stored research version without outcome rules stops serve, naming the task, the type and the stage.

@@ -2205,6 +2205,12 @@
                   "minimum": 0,
                   "maximum": 9223372036854775807,
                   "description": "Toolchain module caches emptied for exceeding maintenance.toolchain_cache_max_mib; their files count in bytes_freed. Absent: 0."
+                },
+                "repo_gc_timeouts": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9223372036854775807,
+                  "description": "Configured clones whose git gc did not finish within timeouts.git_s: a warning, never a failed removal. Absent: 0."
                 }
               }
             },

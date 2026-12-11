@@ -262,6 +262,11 @@ func (q *Queries) EndedJobRuns(ctx context.Context) ([]string, error) {
 	return q.gen.EndedJobRuns(ctx)
 }
 
+// HasOpenGateOnRun reports an open gate on the run.
+func (q *Queries) HasOpenGateOnRun(ctx context.Context, run string) (bool, error) {
+	return q.gen.HasOpenGateOnRun(ctx, sql.NullString{String: run, Valid: true})
+}
+
 // ObservedBrokerRefs returns a run's capacity observations that were not
 // rejected, oldest first.
 func (q *Queries) ObservedBrokerRefs(

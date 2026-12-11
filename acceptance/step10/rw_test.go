@@ -449,7 +449,13 @@ func TestRwRunReadsDevFromTheMainBranch(t *testing.T) {
 		f := preparedRun(t)
 		withGit(t, f, gitPath)
 		base := contract.Key("feature")
-		out := runDev(t, f, devRun{repo: repo, base: &base, memMiB: 4096})
+		// The workspace goes once the run's end commits, so the checkout is read right after the payload.
+		out := runDev(t, f, devRun{repo: repo, base: &base, memMiB: 4096,
+			afterExec: func(t *testing.T, job contract.Job, _ worker.Dependencies) {
+				if got := string(read(t, filepath.Join(string(job.Paths.Workspace), "feature.txt"))); got != "only on the base branch\n" {
+					t.Errorf("checkout feature.txt = %q, want the base branch's", got)
+				}
+			}})
 		succeededOnce(t, out.detail)
 		job := out.published
 		if job == nil || job.Dev == nil || job.Dev.Toolchain == nil || *job.Dev.Toolchain != "build" {
@@ -463,9 +469,6 @@ func TestRwRunReadsDevFromTheMainBranch(t *testing.T) {
 		}
 		if args := created(t, f); !slices.Contains(args, toolchainImage) {
 			t.Errorf("container %q, want the main branch's toolchain image", args)
-		}
-		if got := string(read(t, filepath.Join(string(job.Paths.Workspace), "feature.txt"))); got != "only on the base branch\n" {
-			t.Errorf("checkout feature.txt = %q, want the base branch's", got)
 		}
 	})
 }
@@ -528,12 +531,14 @@ func TestRwCheckoutClonesTheJobCheckoutElseTheBasePin(t *testing.T) {
 			git(t, clone, "branch", "-q", "-D", "earlier-run")
 			f := preparedRun(t)
 			withGit(t, f, gitPath)
+			// The workspace goes once the run's end commits, so it is read right after the payload.
 			out := runDev(t, f, devRun{repo: repo, memMiB: 4096, startJob: func(job map[string]any) {
 				repos := job["repos"].([]any)
 				repos[0].(map[string]any)["checkout"] = map[string]any{"commit": commit, "from_run": "0193a1b2-c3d4-7e5f-8a9b-0000000000e3"}
+			}, afterExec: func(t *testing.T, job contract.Job, _ worker.Dependencies) {
+				checkIndependentCheckout(t, string(job.Paths.Workspace), commit)
 			}})
 			succeededOnce(t, out.detail)
-			checkIndependentCheckout(t, string(out.published.Paths.Workspace), commit)
 			promptNames(t, *out.published, contract.RelPath(commit), "0193a1b2-c3d4-7e5f-8a9b-0000000000e3")
 		})
 		t.Run("base pin", func(t *testing.T) {
@@ -543,9 +548,11 @@ func TestRwCheckoutClonesTheJobCheckoutElseTheBasePin(t *testing.T) {
 			f := preparedRun(t)
 			withGit(t, f, gitPath)
 			base := contract.Key("feature")
-			out := runDev(t, f, devRun{repo: repo, base: &base, memMiB: 4096})
+			out := runDev(t, f, devRun{repo: repo, base: &base, memMiB: 4096,
+				afterExec: func(t *testing.T, job contract.Job, _ worker.Dependencies) {
+					checkIndependentCheckout(t, string(job.Paths.Workspace), pin)
+				}})
 			succeededOnce(t, out.detail)
-			checkIndependentCheckout(t, string(out.published.Paths.Workspace), pin)
 			promptNames(t, *out.published, contract.RelPath(pin), "feature")
 		})
 	})

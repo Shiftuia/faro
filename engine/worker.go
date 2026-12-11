@@ -24,3 +24,17 @@ func (e *Engine) EndedRuns(ctx context.Context) ([]contract.UUID, error) {
 	}
 	return out, nil
 }
+
+// OpenGateOn reports an open gate on the run: its owner may still inspect the run's workspace.
+func (e *Engine) OpenGateOn(ctx context.Context, run contract.UUID) (bool, error) {
+	var open bool
+	err := store.ReadTx(ctx, e.db, func(tx *sql.Tx) error {
+		var err error
+		open, err = store.New(tx).HasOpenGateOnRun(ctx, string(run))
+		return err
+	})
+	if err != nil {
+		return false, fmt.Errorf("engine: open gate on run: %w", err)
+	}
+	return open, nil
+}

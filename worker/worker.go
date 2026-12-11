@@ -43,6 +43,8 @@ type State interface {
 	SubmitCompletion(ctx context.Context, started, ended contract.EventRecord) error
 	// EndedRuns are the runs that are over and had a start_job.
 	EndedRuns(ctx context.Context) ([]contract.UUID, error)
+	// OpenGateOn reports an open gate on the run, whose workspace its owner may still inspect.
+	OpenGateOn(ctx context.Context, run contract.UUID) (bool, error)
 	RaiseAlert(ctx context.Context, kind contract.AlertKind, subject string) error
 	ClearAlert(ctx context.Context, kind contract.AlertKind, subject string) error
 }
@@ -330,6 +332,8 @@ type Worker struct {
 
 	mu     sync.Mutex
 	fences map[contract.UUID]*fence
+	// settled are the ended runs ReleaseWorkspaces has settled, so a later pass reads none of them again.
+	settled map[contract.UUID]bool
 }
 
 // New returns a worker over its ports. A nil deps.CloneLocks, a caller that shares no registry
@@ -339,7 +343,7 @@ func New(deps Dependencies) *Worker {
 	if deps.CloneLocks == nil {
 		deps.CloneLocks = gitx.NewCloneLocks()
 	}
-	return &Worker{deps: deps, fences: map[contract.UUID]*fence{}}
+	return &Worker{deps: deps, fences: map[contract.UUID]*fence{}, settled: map[contract.UUID]bool{}}
 }
 
 // Handle carries one claimed attempt of a start_job or stop_job until its run is

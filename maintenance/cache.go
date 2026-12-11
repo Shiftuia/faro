@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/Shiftuia/faro/ownedfs"
 )
 
 // gcToolchainCaches empties every declared toolchain cache (an [images.<key>] row naming
@@ -103,7 +105,7 @@ func emptyToolchainCache(ctx context.Context, dir string) (failed int) {
 	}
 	for _, e := range entries {
 		path := filepath.Join(dir, e.Name())
-		if err := removeTree(path); err != nil {
+		if err := ownedfs.RemoveTree(path); err != nil {
 			failed++
 			slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", path, "error", err.Error())
 		}

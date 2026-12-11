@@ -10,24 +10,21 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/gitx"
+	"github.com/Shiftuia/faro/ownedfs"
 	"github.com/Shiftuia/faro/store"
 )
-
-// ownerFile names the run a workspace or temp directory belongs to (worker's
-// own marker, read here only).
-const ownerFile = ".faro-owner"
 
 // gc removes the raw CLI logs of runs ended before cli_log_retention_days,
 // and the workspace and temp dir of runs ended before
 // workspace_retention_days whose .faro-owner still names them.
 // run_dirs_trimmed stays 0: trimming a run dir itself is later work. A path
 // GC cannot remove stops nothing else: it is counted and logged by name, and
-// the command then fails unavailable with the result it still built. A
+// the command then fails unavailable with the result it still built. A clone's git gc ended by
+// its timeout is no removal failure: it is a warning counted in repo_gc_timeouts. A
 // failure reading the candidate rows themselves, before this loop ever
 // starts, has no partial removals to report and returns no result at all.
 func (m *Maintenance) gc(ctx context.Context) (*contract.MaintenanceResultGC, error) {
@@ -71,21 +68,23 @@ func (m *Maintenance) gc(ctx context.Context) (*contract.MaintenanceResultGC, er
 			continue
 		}
 		if row.WorkspacePath.Valid {
-			removed, err := removeOwnedDir(row.WorkspacePath.String, m.workspaceRoot, row.ID)
+			removed, freed, err := ownedfs.RemoveOwned(row.WorkspacePath.String, m.workspaceRoot, row.ID)
 			if err != nil {
 				failed++
 				slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", row.WorkspacePath.String, "error", err.Error())
 			} else if removed {
 				result.WorkspacesRemoved++
+				result.BytesFreed += freed
 			}
 		}
 		if row.TempDir.Valid {
-			removed, err := removeOwnedDir(row.TempDir.String, m.tempRoot, row.ID)
+			removed, freed, err := ownedfs.RemoveOwned(row.TempDir.String, m.tempRoot, row.ID)
 			if err != nil {
 				failed++
 				slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", row.TempDir.String, "error", err.Error())
 			} else if removed {
 				result.TempDirsRemoved++
+				result.BytesFreed += freed
 			}
 		}
 	}
@@ -106,12 +105,15 @@ func (m *Maintenance) gc(ctx context.Context) (*contract.MaintenanceResultGC, er
 	}
 	result.BytesFreed += inputsFreed
 	failed += inputsFailed
-	outRefsFailed, err := m.gcRunRefs(ctx, wsCutoff)
+	outRefsFailed, gcTimeouts, err := m.gcRunRefs(ctx, wsCutoff)
 	if err != nil {
 		result.RemovalsFailed = &failed
 		return &result, err
 	}
 	failed += outRefsFailed
+	if gcTimeouts > 0 {
+		result.RepoGCTimeouts = &gcTimeouts
+	}
 	result.RemovalsFailed = &failed
 	if failed > 0 {
 		return &result, unavailable("removal_failed")
@@ -134,8 +136,8 @@ func (m *Maintenance) gcInputs(ctx context.Context, cutoff time.Time) (freed, fa
 			continue
 		}
 		if err == nil && info.IsDir() {
-			size := treeBytes(dir)
-			if err = removeTree(dir); err == nil {
+			size := ownedfs.TreeBytes(dir)
+			if err = ownedfs.RemoveTree(dir); err == nil {
 				freed += size
 			}
 		}
@@ -170,8 +172,8 @@ func (m *Maintenance) gcStaging(ctx context.Context, root string) (freed, failed
 		dir := filepath.Join(root, e.Name())
 		info, err := e.Info()
 		if err == nil && info.ModTime().Before(before) {
-			size := treeBytes(dir)
-			if err = removeTree(dir); err == nil {
+			size := ownedfs.TreeBytes(dir)
+			if err = ownedfs.RemoveTree(dir); err == nil {
 				freed += size
 			}
 		}
@@ -183,21 +185,6 @@ func (m *Maintenance) gcStaging(ctx context.Context, root string) (freed, failed
 	return freed, failed
 }
 
-// treeBytes is the size of the regular files under dir, 0 for what it cannot read: it only reports what GC freed.
-func treeBytes(dir string) int {
-	total := 0
-	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if info, err := d.Info(); err == nil && info.Mode().IsRegular() {
-			total += int(info.Size())
-		}
-		return nil
-	})
-	return total
-}
-
 // gcRunRefs deletes refs/faro/out/<hex> and refs/faro/start/<hex> of every run whose task closed before cutoff, in each
 // configured clone already present, then runs git gc --prune=<m.pruneGuard ago> there: a clone not
 // yet made (no .git) is skipped, as it can hold no out ref to delete or object to prune; any other
@@ -205,12 +192,11 @@ func treeBytes(dir string) int {
 // the clone. Every failure is logged and counted; nothing here stops the sweep of
 // the rest. Each clone's own turn, shared with the worker's fetches, checkouts and pin removals,
 // is held for both the deletions and the prune, and every git call bounded by m.gitTimeout.
-func (m *Maintenance) gcRunRefs(ctx context.Context, cutoff time.Time) (int, error) {
+func (m *Maintenance) gcRunRefs(ctx context.Context, cutoff time.Time) (failed, gcTimeouts int, err error) {
 	rows, err := store.New(m.db).RunsOfTasksClosedBefore(ctx, cutoff.Format(canonicalUTCLayout))
 	if err != nil {
-		return 0, unavailable("closed_task_runs")
+		return 0, 0, unavailable("closed_task_runs")
 	}
-	failed := 0
 	pruneBefore := m.now().UTC().Add(-m.pruneGuard).Format(time.RFC3339)
 	opts := gitx.Options{Timeout: m.gitTimeout}
 	for _, clone := range m.repoClones {
@@ -235,13 +221,39 @@ func (m *Maintenance) gcRunRefs(ctx context.Context, cutoff time.Time) (int, err
 				}
 			}
 		}
-		if _, err := gitx.Run(ctx, opts, clone, "gc", "--prune="+pruneBefore); err != nil {
+		switch err := m.gitGC(ctx, clone, pruneBefore); {
+		case errors.Is(err, errGitGCTimeout):
+			// A big clone may need more than timeouts.git_s: nothing was left half done, so GC
+			// only says so (the next sweep tries again).
+			gcTimeouts++
+			slog.WarnContext(ctx, "maintenance_gc_repo_gc_timeout", "path", clone, "timeout_s", int(m.gitTimeout.Seconds()))
+		case err != nil:
 			failed++
 			slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", clone, "error", err.Error())
 		}
 		unlock()
 	}
-	return failed, nil
+	return failed, gcTimeouts, nil
+}
+
+// errGitGCTimeout marks a git gc ended by m.gitTimeout while GC's own context was still live.
+var errGitGCTimeout = errors.New("maintenance: git gc timed out")
+
+// gitGC runs git gc --prune=pruneBefore in clone under its own limit, so that a timeout is told
+// from any other failure: git is ended by that limit, and the error it returns then says only that
+// a signal ended it.
+func (m *Maintenance) gitGC(ctx context.Context, clone, pruneBefore string) error {
+	limited := ctx
+	if m.gitTimeout > 0 {
+		var cancel context.CancelFunc
+		limited, cancel = context.WithTimeout(ctx, m.gitTimeout)
+		defer cancel()
+	}
+	_, err := gitx.Run(limited, gitx.Options{}, clone, "gc", "--prune="+pruneBefore)
+	if err != nil && ctx.Err() == nil && errors.Is(limited.Err(), context.DeadlineExceeded) {
+		return errGitGCTimeout
+	}
+	return err
 }
 
 // recordedLogNames returns the raw CLI log filenames of runID's recorded
@@ -291,101 +303,4 @@ func removeRawLogs(ctx context.Context, dir string, names []string) (count, byte
 		bytesFreed += int(info.Size())
 	}
 	return count, bytesFreed, failed
-}
-
-// underRoot reports path, cleaned, lying lexically under root, cleaned:
-// never root itself and never reached through a "..", so a moved root or a
-// hand-edited record is left alone rather than treated as GC's own.
-func underRoot(root, path string) bool {
-	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(path))
-	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-// readOwner returns the run dir's .faro-owner names, empty when it holds
-// none or that entry is not a plain file: a marker GC cannot read as a
-// regular file is the same as no marker, and the directory it might have
-// named is left alone.
-func readOwner(dir string) (string, error) {
-	path := filepath.Join(dir, ownerFile)
-	info, err := os.Lstat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() {
-		return "", nil
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(data)), nil
-}
-
-// removeOwnedDir removes path when it lies under root and is a real
-// directory whose .faro-owner holds exactly runID, and reports whether it
-// did. A path outside root, not a directory, or owned by another run (or
-// unclaimed) is left alone, counted neither removed nor failed.
-func removeOwnedDir(path, root, runID string) (bool, error) {
-	if !underRoot(root, path) {
-		return false, nil
-	}
-	info, err := os.Lstat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if !info.IsDir() {
-		return false, nil
-	}
-	owner, err := readOwner(path)
-	if err != nil {
-		return false, err
-	}
-	if owner != runID {
-		return false, nil
-	}
-	if err := removeTree(path); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-// removeTree removes everything under path (such as a Go module cache: 0555
-// directories, 0444 files) and then path itself, adding the owner's write
-// bit to every directory it holds before any entry is removed, without
-// following a link anywhere in the tree: WalkDir never descends into one,
-// and the removal that follows never resolves one either.
-func removeTree(path string) error {
-	err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || !d.IsDir() {
-			return err
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		return chmodNoFollow(p, info.Mode().Perm()|0o200)
-	})
-	if err != nil {
-		return err
-	}
-	return os.RemoveAll(path)
-}
-
-// chmodNoFollow adds mode to a path through a descriptor opened without following a link, so a
-// run racing GC that swapped the entry for a link never has the link's target's mode changed
-// (run-isolation: "GC bounds the module caches"; a *os.File's own Chmod, never a call that
-// resolves the path again).
-func chmodNoFollow(path string, mode fs.FileMode) error {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	return f.Chmod(mode)
 }

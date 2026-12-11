@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -179,11 +180,35 @@ func runDaemon(
 		}
 		loops = append(loops, listeners)
 	}
+	loops = append(loops, releaseLoop(jobs))
 	runner := dispatch.NewRunner(jobs.Handle)
 	loops = append(loops, func(ctx context.Context) error {
 		return runner.Serve(ctx, db, writer.ClaimCommandAttempt, deps.Now)
 	})
 	return together(ctx, loops)
+}
+
+// releaseEvery is how often the worker looks for workspaces whose gate was answered or whose task
+// ended: an end releases its own run's, so only a gated run waits for this.
+const releaseEvery = time.Minute
+
+// releaseLoop runs ReleaseWorkspaces at start and then every releaseEvery until ctx ends. A failed
+// pass is logged by the worker per run, never ends the daemon: GC is the safety net.
+func releaseLoop(jobs *worker.Worker) loop {
+	return func(ctx context.Context) error {
+		tick := time.NewTicker(releaseEvery)
+		defer tick.Stop()
+		for {
+			if err := jobs.ReleaseWorkspaces(ctx); err != nil && ctx.Err() == nil {
+				slog.WarnContext(ctx, "faro_workspace_release_failed", "error", err.Error())
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-tick.C:
+			}
+		}
+	}
 }
 
 // withRepoGit fills the worker's git settings and configured repos from cfg.
