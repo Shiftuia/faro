@@ -217,6 +217,59 @@
       },
       "description": "Where the harvest's secret scanner found a secret, and by which rule: never the match or the secret, which the scanner runs redacted to keep out of every report."
     },
+    "test_weakening": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "kind",
+        "name",
+        "detail"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/rel_path",
+          "description": "The changed file, a test file or a test configuration file, as the commit names it."
+        },
+        "kind": {
+          "enum": [
+            "deleted_file",
+            "deleted_test",
+            "added_skip",
+            "fewer_assertions",
+            "test_config"
+          ],
+          "description": "deleted_file: a test file the change deletes; deleted_test: a test function or case it deletes from a file it keeps; added_skip: a skip it adds (Go t.Skip, pytest.mark.skip or xfail, a JavaScript .skip or .only); fewer_assertions: a test file whose assertion count drops; test_config: an edit of how tests run (go test flags in a Makefile or script, pytest.ini, conftest.py, a vitest, jest or playwright config)."
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The test the item is about, as its file names it (TestLeaseReclaim, test_reclaim); null for an item about the whole file."
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What changed, for the reader: the assertion counts before and after, the changed test command."
+        }
+      },
+      "description": "One way a change may weaken the tests, computed by Faro from the run's diff by parsing the files (never a regular expression): information for the review, never a gate."
+    },
     "reason_text": {
       "type": "string",
       "minLength": 1,
@@ -736,6 +789,15 @@
           "minLength": 1,
           "maxLength": 255,
           "description": "The clone's ref holding commit."
+        },
+        "test_weakening": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/test_weakening"
+          },
+          "minItems": 1,
+          "maxItems": 200,
+          "description": "What the run's own change (from the commit it started at to commit) does that may weaken the tests, in path order, at most 200; absent when it does nothing of the kind."
         }
       },
       "description": "What an rw-main run recorded; a later run of a stage listing it in input_from starts from commit."
@@ -763,7 +825,7 @@
               "type": "null"
             }
           ],
-          "description": "The delivery's ref@commit (delivery.v2)."
+          "description": "The delivery's ref@commit (delivery.v2); on an end an exhausted edge took, the ref@commit of the task's newest recorded output (its refs/faro/out ref, kept until workspace retention), so a resubmitted task can continue from it."
         },
         "gate_id": {
           "anyOf": [

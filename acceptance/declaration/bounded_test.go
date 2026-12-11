@@ -27,7 +27,17 @@ func shippedDoc(t testing.TB, name string) map[string]any {
 	return d
 }
 
-// loadNamed runs the work-type loader over d, filed under its own name, with every result schema it names.
+// releasedDoc is the declaration name as version released it (shipped.Released), as a generic JSON object: the base
+// of a loader rule a newer shipped version no longer exercises (dev.repo v8's protect_outputs_of).
+func releasedDoc(t testing.TB, name string, version int) map[string]any {
+	t.Helper()
+	var d map[string]any
+	must(t, json.Unmarshal(shipped.Released(t, name, version), &d))
+	return d
+}
+
+// loadNamed runs the work-type loader over d, filed under its own name, with every result schema it names that is
+// shipped or kept for a released declaration.
 func loadNamed(t testing.TB, d map[string]any) ([]worktype.Declaration, error) {
 	t.Helper()
 	files := map[string][]byte{d["name"].(string) + ".json": encode(t, d)}
@@ -36,6 +46,8 @@ func loadNamed(t testing.TB, d map[string]any) ([]worktype.Declaration, error) {
 		if a, ok := s.(map[string]any)["agent"].(map[string]any); ok {
 			name := "schemas/" + strings.TrimPrefix(a["result_schema"].(string), "faro/") + ".json"
 			if raw, shippedSchema := all[name]; shippedSchema {
+				files[name] = raw
+			} else if raw, kept := shipped.LookupResultSchema(t, name); kept {
 				files[name] = raw
 			}
 		}
@@ -215,9 +227,10 @@ func renameStage(t testing.TB, d map[string]any, from, to string) {
 }
 
 // An rw-main stage may protect the newest output of other rw-main execute stages, the stages that record one; a
-// read-only stage has nothing to protect and a check stage records no output. INV-3
+// read-only stage has nothing to protect and a check stage records no output. dev.repo v8, as released, is the base:
+// v9 protects nothing. INV-3
 func TestProtectOutputsOfNamesWritableStages(t *testing.T) {
-	decls, err := loadNamed(t, shippedDoc(t, "dev.repo"))
+	decls, err := loadNamed(t, releasedDoc(t, "dev.repo", 8))
 	must(t, err)
 	implement, ok := decls[0].Graph.Stage("implement")
 	if !ok || implement.Agent == nil || !slices.Equal(implement.Agent.ProtectOutputsOf, []contract.Key{"write_tests"}) {
@@ -245,7 +258,7 @@ func TestProtectOutputsOfNamesWritableStages(t *testing.T) {
 		{"naming a stage twice", protect("implement", "write_tests", "write_tests"), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := shippedDoc(t, "dev.repo")
+			d := releasedDoc(t, "dev.repo", 8)
 			tc.edit(t, d)
 			if _, err := loadNamed(t, d); err == nil || !strings.Contains(err.Error(), tc.mention) {
 				t.Fatalf("load = %v, want a refusal naming %s", err, tc.mention)
@@ -255,7 +268,9 @@ func TestProtectOutputsOfNamesWritableStages(t *testing.T) {
 }
 
 // A stage may write the repo contract's protected paths only when it is an rw-main stage whose outputs another stage
-// protects: what it wrote is then protected by its output instead of by the contract. INV-3
+// protects (dev.repo v8: what it wrote is then protected by its output instead of by the contract) or the target of
+// the declaration's test return (dev.repo v9's test author, whose output nothing protects: it writes the oracle
+// machinery, tools and contracts, which the implementer still may not change). INV-3
 func TestWritesProtectedPathsOnlyWhereItsOutputIsProtected(t *testing.T) {
 	decls, err := loadNamed(t, shippedDoc(t, "dev.repo"))
 	must(t, err)
@@ -277,8 +292,9 @@ func TestWritesProtectedPathsOnlyWhereItsOutputIsProtected(t *testing.T) {
 	}{
 		{"on a stage nothing protects", "dev.repo", "implement", writes("implement")},
 		{"on a read-only stage", "dev.repo", "review", writes("review")},
-		{"once no stage protects it", "dev.repo", "write_tests", func(t *testing.T, d map[string]any) {
+		{"once nothing protects it and no test return targets it", "dev.repo", "write_tests", func(t *testing.T, d map[string]any) {
 			delete(stage(t, d, "implement")["agent"].(map[string]any), "protect_outputs_of")
+			delete(edgeOf(t, d, "implement", "test_wrong"), "test_return")
 		}},
 		{"on dev.repo-lite's implement", "dev.repo-lite", "implement", writes("implement")},
 	} {
@@ -290,6 +306,10 @@ func TestWritesProtectedPathsOnlyWhereItsOutputIsProtected(t *testing.T) {
 			}
 		})
 	}
+	t.Run("dev.repo v8, whose implementer protects the tests", func(t *testing.T) {
+		_, err := loadNamed(t, releasedDoc(t, "dev.repo", 8))
+		must(t, err)
+	})
 }
 
 // The shipped dev.repo is active: one run writes the tests, whose output the implement run may not change; the
@@ -303,12 +323,16 @@ func TestWritesProtectedPathsOnlyWhereItsOutputIsProtected(t *testing.T) {
 // carry found items. Version 6 lets implement answer a red check on the merged tree with rerun, an unbounded edge back
 // to integrate (task 4555). Version 7 moves implement to the schema whose test_wrong lists every wrong test, each with
 // its reason, so one return carries them all (task 5844). Version 8 declares each agent stage's outcome rules
-// (declared-stage-outcomes). INV-3
+// (declared-stage-outcomes). Version 9 (task 8794) drops the tests' protection: implement protects nothing and may
+// change the tests, its test_wrong stays the optional test return, and it moves to the schema with recheck, an edge
+// back to the check bounded once; every bound ends the task with its own outcome instead of a failure gate
+// (test_return_exhausted, check_exhausted, review_exhausted, conflict_exhausted, integrate_failed), and
+// budget_exhausted ends it failed. INV-3
 func TestDevRepoShipsActive(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
 	dev := named(t, decls, "dev.repo")
-	equal(t, "version", dev.Ref.Version, 8)
+	equal(t, "version", dev.Ref.Version, 9)
 	equal(t, "status", dev.Decl.Status, contract.WorkTypeStatusActive)
 	equal(t, "gaps", len(dev.Decl.Gaps), 0)
 	equal(t, "notify_on_end", dev.Decl.NotifyOnEnd, true)
@@ -319,8 +343,13 @@ func TestDevRepoShipsActive(t *testing.T) {
 	equal(t, "entry", dev.Graph.Entry(), contract.Key("write_tests"))
 	outcomes := slices.Clone(dev.Decl.TerminalOutcomes)
 	slices.Sort(outcomes)
-	if !slices.Equal(outcomes, []contract.OutcomeCode{"checked", "landed"}) {
-		t.Fatalf("terminal outcomes %v, want checked and landed", dev.Decl.TerminalOutcomes)
+	wantOutcomes := []contract.OutcomeCode{"check_exhausted", "checked", "conflict_exhausted", "failed", "integrate_failed",
+		"landed", "review_exhausted", "test_return_exhausted"}
+	if !slices.Equal(outcomes, wantOutcomes) {
+		t.Fatalf("terminal outcomes %v, want %v", dev.Decl.TerminalOutcomes, wantOutcomes)
+	}
+	if !slices.Equal(dev.Decl.EndsOnFailure, []contract.FailureClass{contract.FailureClassBudgetExhausted}) {
+		t.Fatalf("ends_on_failure %v, want budget_exhausted alone", dev.Decl.EndsOnFailure)
 	}
 
 	writer := func(id contract.Key, role contract.Key, schema contract.OutputContract, input []contract.Key, protects []contract.Key) {
@@ -341,11 +370,11 @@ func TestDevRepoShipsActive(t *testing.T) {
 	// The returned test author reads the implementer's test_wrong and continues from its recorded tree.
 	writer("write_tests", "test-author", "faro/result.tests.v3", []contract.Key{"write_tests", "implement"}, nil)
 	// A conflict's or a red merged check's evidence reaches implement as integrate's result.
-	writer("implement", "dev", "faro/result.implement.v4", []contract.Key{"write_tests", "check", "review", "implement", "integrate"},
-		[]contract.Key{"write_tests"})
+	writer("implement", "dev", "faro/result.implement.v5", []contract.Key{"write_tests", "check", "review", "implement", "integrate"},
+		nil)
 	for stageID, want := range map[contract.Key][]contract.StageOutcome{
 		"write_tests": {"blocked", "done", "no_tests", "test_right"},
-		"implement":   {"blocked", "done", "rerun", "test_wrong"},
+		"implement":   {"blocked", "done", "recheck", "rerun", "test_wrong"},
 	} {
 		result, ok := dev.Graph.Result(stageID)
 		keys := slices.Clone(result.RoutingKeys)
@@ -406,7 +435,7 @@ func TestDevRepoShipsActive(t *testing.T) {
 	wantEdge(t, dev, "implement", contract.StageOutcomeDone, "stage check")
 	wantEdge(t, dev, "implement", contract.StageOutcomeBlocked, "gate decision")
 	wantEdge(t, dev, "implement", "test_wrong", "stage write_tests")
-	wantBound(t, dev, "implement", "test_wrong", 1, "gate failure")
+	wantBound(t, dev, "implement", "test_wrong", 1, "end test_return_exhausted")
 	for _, e := range dev.Decl.Edges {
 		if want := e.From == "implement" && e.On == "test_wrong"; e.TestReturn != want {
 			t.Errorf("edge %s.%s test_return %v, want %v: implement's test_wrong is the one test return", e.From, e.On, e.TestReturn, want)
@@ -414,10 +443,10 @@ func TestDevRepoShipsActive(t *testing.T) {
 	}
 	wantEdge(t, dev, "check", contract.StageOutcomePassed, "stage review")
 	wantEdge(t, dev, "check", contract.StageOutcomeFailed, "stage implement")
-	wantBound(t, dev, "check", contract.StageOutcomeFailed, 2, "gate failure")
+	wantBound(t, dev, "check", contract.StageOutcomeFailed, 2, "end check_exhausted")
 	wantEdge(t, dev, "review", "approve", "stage deliver")
 	wantEdge(t, dev, "review", "changes", "stage implement")
-	wantBound(t, dev, "review", "changes", 2, "gate failure")
+	wantBound(t, dev, "review", "changes", 2, "end review_exhausted")
 	wantEdge(t, dev, "review", contract.StageOutcomeBlocked, "gate decision")
 	integrate, _ := dev.Graph.Stage("integrate")
 	if integrate.Kind != contract.StageKindIntegrate || integrate.Integrate == nil || integrate.Integrate.Image != "repo-toolchain" ||
@@ -431,11 +460,13 @@ func TestDevRepoShipsActive(t *testing.T) {
 	wantEdge(t, dev, "integrate", contract.StageOutcomeLanded, "end landed")
 	wantEdge(t, dev, "integrate", contract.StageOutcomeSkipped, "end checked")
 	wantEdge(t, dev, "integrate", contract.StageOutcomeConflict, "stage implement")
-	wantBound(t, dev, "integrate", contract.StageOutcomeConflict, 1, "gate failure")
+	wantBound(t, dev, "integrate", contract.StageOutcomeConflict, 1, "end conflict_exhausted")
 	wantEdge(t, dev, "integrate", contract.StageOutcomeFailed, "stage implement")
-	wantBound(t, dev, "integrate", contract.StageOutcomeFailed, 1, "gate failure")
+	wantBound(t, dev, "integrate", contract.StageOutcomeFailed, 1, "end integrate_failed")
 	wantEdge(t, dev, "implement", "rerun", "stage integrate")
 	if _, _, bounded := dev.Graph.Bound("implement", "rerun"); bounded {
 		t.Error("implement's rerun edge is bounded, want it bounded only by integrate's failed edge it answers")
 	}
+	wantEdge(t, dev, "implement", "recheck", "stage check")
+	wantBound(t, dev, "implement", "recheck", 1, "end check_exhausted")
 }

@@ -5,6 +5,7 @@ package step3_test
 
 import (
 	"maps"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -119,7 +120,7 @@ func TestRwCheckoutStartsFromTheNewestListedOutput(t *testing.T) {
 	w.accept(w.started(r1, w.newLeaseRef(r1)))
 	w.advance(time.Minute)
 	w.accept(w.endedBlocked(r1, output))
-	if got := w.run(r1).Output; got == nil || *got != *output {
+	if got := w.run(r1).Output; got == nil || !reflect.DeepEqual(*got, *output) {
 		t.Fatalf("run output %v, want the recorded %v", got, *output)
 	}
 

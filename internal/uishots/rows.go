@@ -247,7 +247,7 @@ func (r *rows) recent(fx *Fixture) error {
 		}
 		ended := startedRun(run, account, 100+i)
 		ended.State, ended.EndedAt, ended.RunningS = "succeeded", text(stamp(110+i)), 600
-		ended.ResultSchema, ended.RoutingKey = text("faro/result.implement.v4"), text("done")
+		ended.ResultSchema, ended.RoutingKey = text("faro/result.implement.v5"), text("done")
 		ended.ResultJson = text(`{"status":"done","title":"fixture","summary":"fixture","changes_md":"fixture","checks":[],"question":null,"test_wrong":null,"found":[]}`)
 		ended.LimitWindowsJson = text(windows)
 		if _, err := r.q.UpdateStageRun(r.ctx, ended); err != nil {

@@ -44,13 +44,15 @@ func shippedRules() map[string]map[string]map[string]any {
 					"not_after": after("implement", "test_wrong")},
 			},
 			"implement": {
-				"done": map[string]any{"tree_policy": "changed", "protected_edit": "return",
+				"done": map[string]any{"tree_policy": "changed",
 					"tree_policy_after": []any{after("write_tests", "done", "empty_commit"),
 						after("write_tests", "test_right", "empty_commit")}},
 				"blocked":    map[string]any{"tree_policy": "any"},
-				"test_wrong": map[string]any{"tree_policy": "any", "required_members": []any{"test_wrong"}, "protected_edit": "return"},
+				"test_wrong": map[string]any{"tree_policy": "any", "required_members": []any{"test_wrong"}},
 				"rerun": map[string]any{"tree_policy": "unchanged", "required_members": []any{"rerun"},
 					"only_after": after("integrate", "failed")},
+				"recheck": map[string]any{"tree_policy": "unchanged", "required_members": []any{"recheck"},
+					"only_after": after("check", "failed")},
 			},
 			"review": {"approve": empty, "changes": empty, "blocked": empty},
 		},
@@ -103,9 +105,10 @@ func normalRule(rule contract.OutcomeRule) contract.OutcomeRule {
 
 // Every shipped declaration's execute stages declare today's outcome behaviour as rules, one for every outcome of the
 // stage's result schema: the test author's test_right and no_tests keep the tree and need their member, test_right
-// only answering a test_wrong and no_tests never; the implementer's done changes the tree but for an empty commit
-// right after the test author's done or test_right, a protected test edit returning to the author, and rerun keeps
-// the tree only after a red merged check; agent.run's done needs its output and its declined its reason.
+// only answering a test_wrong and no_tests never; dev.repo v9's implementer's done changes the tree but for an empty
+// commit right after the test author's done or test_right, no test edit returns to the author (the implementer may
+// change the tests), rerun keeps the tree only after a red merged check and recheck only after a failed check;
+// agent.run's done needs its output and its declined its reason.
 func TestShippedDeclarationsDeclareTodaysOutcomeRules(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
@@ -191,8 +194,8 @@ func TestOutcomeRulesNameOnlyDeclaredMembersAndOutcomes(t *testing.T) {
 		decls, err := loadNamed(t, withRules(t, shippedDoc(t, "dev.repo")))
 		must(t, err)
 		impl, _ := decls[0].Graph.Stage("implement")
-		if impl.Agent == nil || len(impl.Agent.Outcomes) != 4 {
-			t.Fatalf("implement %+v, want its four rules kept", impl.Agent)
+		if impl.Agent == nil || len(impl.Agent.Outcomes) != 5 {
+			t.Fatalf("implement %+v, want its five rules kept", impl.Agent)
 		}
 	})
 }

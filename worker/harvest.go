@@ -52,7 +52,7 @@ func (w *Worker) finishHarvest(ctx context.Context, job contract.Job, pending *p
 		return w.finishDropped(ctx, job, pending, out)
 	case err == nil:
 		if out != nil {
-			pending.result.Output = &contract.StageOutput{RepoID: job.Repos[0].RepoID, Base: out.Base, Commit: out.Commit, Ref: out.Ref}
+			pending.result.Output = &contract.StageOutput{RepoID: job.Repos[0].RepoID, Base: out.Base, Commit: out.Commit, Ref: out.Ref, TestWeakening: out.TestWeakening}
 		}
 		if err := writeJSON(filepath.Join(runDir, resultFile), pending.result); err != nil {
 			return err
@@ -90,7 +90,7 @@ func (w *Worker) finishDropped(ctx context.Context, job contract.Job, pending *p
 		pending.out.Failure.ValidatorErrors = refusalErrors(refusal)
 		return writeJSON(filepath.Join(runDir, exitFile), pending.out)
 	}
-	converted.Output = &contract.StageOutput{RepoID: job.Repos[0].RepoID, Base: out.Base, Commit: out.Commit, Ref: out.Ref}
+	converted.Output = &contract.StageOutput{RepoID: job.Repos[0].RepoID, Base: out.Base, Commit: out.Commit, Ref: out.Ref, TestWeakening: out.TestWeakening}
 	if err := writeJSON(filepath.Join(runDir, resultFile), converted); err != nil {
 		return err
 	}

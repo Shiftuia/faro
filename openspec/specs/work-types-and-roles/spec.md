@@ -346,10 +346,10 @@ An `rw-main` agent stage MAY declare `protect_outputs_of`, other `rw-main` execu
 - **THEN** both jobs carry that `write_tests` output alone as protected, the first job's checkout is that output, the second's `implement`'s, and neither sets `writes_protected_paths`; the job carries both outputs, oldest first
 
 ### Requirement: A test author writes protected paths
-An `rw-main` agent stage that some `protect_outputs_of` names MAY declare `writes_protected_paths`; its start job SHALL set it, so the run may change the repo contract's protected paths (run-isolation: "Protected paths from the repo contract"), and what it writes stays protected as its output.
+An `rw-main` agent stage that some `protect_outputs_of` names, or that the `test_return` edge targets, MAY declare `writes_protected_paths`; its start job SHALL set it, so the run may change the repo contract's protected paths (run-isolation: "Protected paths from the repo contract"). Where a stage protects its output, what it writes stays protected as that output; `dev.repo` v9 protects none.
 
 #### Scenario: Who writes protected paths (declaration: TestWritesProtectedPathsOnlyWhereItsOutputIsProtected; step3: TestDevRepoWalksTestsImplementCheckReviewDeliver, TestImplementProtectsEveryTestsOutputAcrossAGate)
-- **WHEN** the shipped `dev.repo` loads; `writes_protected_paths` sits on a stage no `protect_outputs_of` names, on a read-only stage, or stays on `write_tests` once nothing protects it; `write_tests` starts and resumes after a gate
+- **WHEN** the shipped `dev.repo` loads; `writes_protected_paths` sits on a stage nothing protects and no test return targets, on a read-only stage, or stays on `write_tests` once nothing protects it and no test return targets it; `write_tests` starts and resumes after a gate
 - **THEN** only `write_tests` declares it; each load fails naming the stage; both jobs set it
 
 ### Requirement: The dev.repo work type
@@ -368,10 +368,14 @@ An `rw-main` agent stage that some `protect_outputs_of` names MAY declare `write
 - **THEN** the third opens a failure gate on that review run with source `edge_bound`; a decision gate asks the question, and its answer runs review again
 
 ### Requirement: The test return
-An edge MAY declare `test_return`: on `test_wrong`, a stage that protects the target's outputs sends the task to that target, which writes protected paths and answers `test_right` back; the declaration's only such edge, bounded. A return SHALL be outstanding, read from the task's runs, until the target ends `done` or `test_right`, and `test_right` SHALL be valid only while it is outstanding and the target recorded no output since. Only such a declaration gives the two outcomes meaning.
+An edge MAY declare `test_return`: an implementing stage's outcome sends the task to another stage, which writes protected paths and answers back with an outcome whose `only_after` names that return; the declaration's only such edge, bounded. A return SHALL be outstanding, read from the task's runs, until the target ends an outcome routed straight back; which result each side may end with SHALL come from its stage's declared rules.
+
+#### Scenario: An optional return (step3: TestDevRepoV9ImplementerMayChangeTheTests)
+- **WHEN** a `dev.repo` v9 `implement` starts
+- **THEN** `test_wrong` is allowed though no stage protects the test author's output: an implementer may fix a test itself
 
 #### Scenario: Loader rule (declaration: TestTestReturnEdgeLoadsOnlyBetweenAnImplementerAndItsTestAuthor; worktype: TestTestReturnNeedsEachSideToReadTheOthersOutput, TestTestReturnNeedsBothAnswersToGoStraightBackUnbounded)
-- **WHEN** `test_return` sits on a `test_right` or a `failed` edge, targets a stage the source does not protect, has no unbounded `test_right` or `done` edge straight back (a bound or an exhausted gate on either), targets a stage without `test_right`, or leaves a side's `input_from` without the other stage or, for the source, without itself; two stages name `test_wrong` and `test_right` with no such edge
+- **WHEN** `test_return` sits on a `test_right` or a `failed` edge, targets the source itself or a stage that does not write protected paths, has no unbounded `test_right` or `done` edge straight back (a bound or an exhausted gate on either), targets a stage without `test_right`, or leaves a side's `input_from` without the other stage or, for the source, without itself; two stages name `test_wrong` and `test_right` with no such edge
 - **THEN** each of the first load fails naming `test_return`; the last loads with ordinary edges
 
 #### Scenario: The round trip (step3: TestTestWrongReturnsTheTaskToTheTestAuthor, TestFixedTestsRunImplementFreshOnThem, TestTestRightKeepsTheTestsAndRunsImplementFresh)
@@ -380,18 +384,18 @@ An edge MAY declare `test_return`: on `test_wrong`, a stage that protects the ta
 
 #### Scenario: Answers need a return (step3: TestTestRightWithoutAReturnIsInvalidOutput, TestQuestionDuringAReturnKeepsItOutstanding, TestTestsAcrossAGateAreNoReturn)
 - **WHEN** the entry author, or one resumed after a question with no return, ends `test_right`; the author asks a question while answering a return; two tests outputs surround a question
-- **THEN** the first two runs fail `invalid_output` behind a failure gate; the question keeps the return outstanding and its resumed job names it; no job names a return
+- **THEN** the first two runs fail `invalid_output` behind a failure gate, as `test_right`'s `only_after` decides; the question keeps the return outstanding and its resumed job names it; no job names a return
 
 #### Scenario: Questions during a return (core/task: TestTestRightAfterAnEditLeftBehindByAQuestionIsUnfit, TestAnAuthorAfterAQuestionSeesItsQuestionAndTheDispute)
 - **WHEN** the author asks a question after editing a test and then ends `test_right`; the author resumed after a question is given its input
-- **THEN** the `test_right` is `invalid_output` behind a failure gate and no `implement` run follows; the input is the author's own question with the implementer's `test_wrong` alongside, and the owner's answer is kept
+- **THEN** the `test_right` is `invalid_output` behind a failure gate and no `implement` run follows, a question that recorded an output breaking `only_after`; the input is the author's own question with the implementer's `test_wrong` alongside, and the owner's answer is kept
 
 #### Scenario: Typed payloads (step3: TestTestReturnPayloadsArePresentExactlyOnTheirOutcome)
-- **WHEN** `test_wrong` lacks its tests (`dev.repo` v7: 1 to 50 entries of `test` and `reason`, with one `evidence`; v6 and earlier one `test`, `reason`, `evidence`), `done` names one, `test_right` lacks its reason
+- **WHEN** `test_wrong` lacks its tests (`dev.repo` v7 and later: 1 to 50 entries of `test` and `reason`, with one `evidence`), `done` names one, `test_right` lacks its reason
 - **THEN** each body is `invalid_output`
 
 #### Scenario: Opt-in (step3: TestOutcomesOfTheSameNameWithoutAReturnEdgeFollowTheirEdge, TestDevRepoV1TasksRouteAsBefore; results: TestAMemberNamedAfterAnOutcomeIsAnOrdinaryMember)
-- **WHEN** a declaration without the edge names `test_right` or `test_wrong` on an ordinary edge; a task pinned to `dev.repo` v1 ends `test_wrong`; a schema has members named after its outcomes
+- **WHEN** a declaration without the edge and without rules for them ends `test_right` or `test_wrong` on an ordinary edge; a task pinned to `dev.repo` v1 ends `test_wrong`; a schema has members named after its outcomes
 - **THEN** the ordinary edge is followed from the first run whatever the payload; the v1 result is `invalid_output`; the schema validates by its own keywords
 
 #### Scenario: A stopping author (step6: TestStoppingTestAuthorsResultFitsByTheTaskHistory)
@@ -399,18 +403,43 @@ An edge MAY declare `test_return`: on `test_wrong`, a stage that protects the ta
 - **THEN** the first counts for nothing and the capacity loss retries it with no gate; the second stands
 
 ### Requirement: dev.repo's loops are bounded
-A failed check and a review's `changes` SHALL each return `dev.repo` to `implement` at most twice, and `implement`'s `test_wrong` SHALL return it to `write_tests` once, each then opening a failure gate (`edge_bound`).
+A failed check and a review's `changes` SHALL each return `dev.repo` to `implement` at most twice; `test_wrong`, a conflict, a red merged check and `recheck` once. Past its bound a v9 edge SHALL end the task `done` with the outcome naming it and open no gate; a v8 task keeps its failure gate (`edge_bound`).
 
-#### Scenario: Return once (step3: TestSecondTestWrongOpensAFailureGate)
-- **WHEN** `implement` ends `test_wrong` a second time
+#### Scenario: Return once (step3: TestSecondTestWrongOpensAFailureGate; TestDevRepoV8TaskKeepsV8Rules)
+- **WHEN** a `dev.repo` v8 `implement` ends `test_wrong` a second time; a v8 review answers `changes` three times
 - **THEN** the failure gate opens on that run and `write_tests` does not run again
 
+#### Scenario: Bounds end the task (step3: TestDevRepoV9ExhaustedReviewBoundEndsReviewExhausted, TestDevRepoV9ExhaustedBoundsEndTheTask)
+- **WHEN** a v9 review answers `changes` three times; checks fail three times; `implement` ends `test_wrong` twice; integrate conflicts twice; the check on the merged tree fails twice
+- **THEN** each ends the task `done` as `review_exhausted`, `check_exhausted`, `test_return_exhausted`, `conflict_exhausted` or `integrate_failed`, with no gate and no run; its `delivery_ref` is the `ref@commit` of the newest recorded output, `refs/faro/out/<implement run>@<commit>`, so a resubmit continues from that tree until retention
+
 ### Requirement: The test author may need no tests
-In a declaration with a `test_return` edge the test author's result MAY end `no_tests` with a non-empty list of reasons, and that outcome SHALL go to `implement` as `done` does. Every job of a later stage SHALL carry those reasons while the author's newest succeeded run ended `no_tests`, and the `dev.repo` review SHALL judge them and block a change that needed tests.
+A test author's stage MAY declare a `no_tests` outcome whose rule requires its reasons, an unchanged tree and no outstanding return (`not_after` the return), routed to `implement` as `done` is. Every job of a later stage SHALL carry those reasons while the author's newest succeeded run ended `no_tests`, and the `dev.repo` review SHALL judge them and block a change that needed tests.
 
 #### Scenario: no_tests runs implement (step3: TestNoTestsRunsImplementAndShowsTheReasonsToTheReview, TestTestedTasksCarryNoNoTestsInput; results: the no_tests payload tests)
 - **WHEN** the author ends `no_tests` with reasons and no output; a task whose author wrote tests
 - **THEN** `implement` runs from the main pin with nothing protected and its inputs, the review's and a later `implement`'s name the reasons; no job of the tested task does
+
+### Requirement: The implementer may change the tests
+`dev.repo` v9 SHALL declare no `protect_outputs_of` and no `protected_edit` on `implement`, so no implement job protects the test author's output and the harvest records an implementer's test edit as ordinary work; the repo contract's protected paths stay out of reach. `test_wrong` and its edge remain an optional return to the test author.
+
+#### Scenario: Unprotected tests (step3: TestDevRepoV9ImplementerMayChangeTheTests; step10: TestAV9ImplementersEditOfTheTestsLandsWithoutAGate)
+- **WHEN** a v9 `implement` starts after the tests, after a failed check and after a review's `changes`; the implementer deletes a test the author wrote
+- **THEN** no job lists a protected output, an exact protected path or a protected-edit rule, and `test_wrong` stays allowed; the edit lands with no gate
+
+### Requirement: The review reads the test weakening
+A read-only job SHALL carry in `inputs.test_weakening` the `test_weakening` items (run-isolation: "The harvest names test weakening") of every succeeded run of a stage it reads, oldest first. The `dev.repo` v9 review SHALL block an item the implement summary gives no written reason for, which returns the task to `implement` on `changes`. It is information, never a gate.
+
+#### Scenario: A deleted test reaches the review (step3: TestDevRepoV9ReviewReadsTheTestWeakeningOfTheChange)
+- **WHEN** an output records a deleted test, the review answers `changes`, a fixed output records none and a later review runs; another change weakens nothing
+- **THEN** the first review job names the run and its items, `changes` goes back to `implement`, the later review reads the earlier items too, and the other job carries none
+
+### Requirement: A recheck reruns the check
+`dev.repo` v9's `implement` SHALL end `recheck` only right after a failed check, on an unchanged tree, with a `recheck` member of 1 to 20 flaky tests and the evidence; its edge SHALL run `check` again on the same commit, bounded once. A task that lands after a recheck SHALL file, in the landing's transaction, one backlog task `flaky: <test>` per distinct test, a `defect` at tier S in the parent's repo whose brief is the evidence.
+
+#### Scenario: A flaky check (step3: TestDevRepoV9RecheckRunsTheCheckAgainOnTheSameTree, TestDevRepoV9RecheckOutsideAFailedCheckIsInvalidOutput; step6: TestATaskThatLandsAfterARecheckFilesItsFlakyTest)
+- **WHEN** a failed check is answered `recheck` and passes on its rerun, the task landing; a second recheck; `recheck` after the tests, a review, a red merged check, with an output or without its member
+- **THEN** the check reruns on the same commit with no gate and the landing files one `flaky: <test>` task; the second ends `check_exhausted`; each other is `invalid_output` and no check runs
 
 ### Requirement: The agent.run work type
 `agent.run` v1 (zero repos, `notify_on_end` false, `intake.client_result` true, `ends_on_failure` `invalid_output`, gate kinds `failure` alone) SHALL run one `execute` stage (capacity `agent`, image `agent`, `ro`, workspace `dir`, role `agent-run`, role override allowed) on `faro/result.agent-run.v1`, `done` ending `succeeded` and `declined` ending `declined`, with terminal outcomes `succeeded`, `declined` and `failed`.
@@ -445,3 +474,52 @@ A run of a client-result task SHALL carry the task's schema in its job, validate
 #### Scenario: Output checked (step10: TestAgentRunOutputIsCheckedAgainstTheClientSchema; agentrun: TestAgentRunJobCarriesTheClientSchemaAndInputs)
 - **WHEN** the agent ends `done` with an output the schema accepts; with one missing a required member; the start job is read
 - **THEN** a succeeded run whose result holds the output; `failed(invalid_output)` with a violation under `/output`; the job holds the schema and the manifest
+
+### Requirement: Declared outcome rules
+An execute stage MAY declare `agent.outcomes`, one rule per outcome, as `work-type.v2` defines them. The loader SHALL check them last and refuse a rule naming an outcome or member (or `status`) its schema lacks, a precondition naming an outcome its stage cannot produce, a tree policy off `rw-main` or `protected_edit = "return"` off the `test_return` source. Config load SHALL need a rule per outcome of every active execute stage, with a `tree_policy` on `rw-main`.
+
+#### Scenario: Loader rules (declaration: TestOutcomeRulesNameOnlyDeclaredMembersAndOutcomes, TestTreePolicyOnlyOnRwMainStages, TestProtectedReturnOnlyOnTheTestReturnSource)
+- **WHEN** a rule names an outcome its schema lacks, a member it lacks or `status`; `only_after`, `not_after` or `tree_policy_after` names a stage the declaration lacks or an outcome its stage cannot produce; a read-only stage's rule sets `tree_policy` or `tree_policy_after`; `protected_edit = "return"` sits on the test author, the review or an implementer without a `test_return` edge
+- **THEN** each load fails naming the stage and what it got wrong; today's rules load
+
+#### Scenario: Config needs every rule (step5: TestConfigRefusesAnActiveDeclarationWithoutOutcomeRules)
+- **WHEN** an active declaration's execute stage declares no outcomes, no rule for one outcome, or an `rw-main` rule without `tree_policy`
+- **THEN** config load fails naming the stage and what it lacks; with every rule declared it loads
+
+#### Scenario: A stored declaration without rules (declaration: TestStoredDeclarationsWithoutOutcomeRulesStillLoad; daemon: TestServeRefusesALiveTaskPinnedToAStageWithoutOutcomeRules)
+- **WHEN** a released declaration stored without `outcomes` loads; `faro serve` starts with a queued task pinned to one
+- **THEN** it loads for history; startup is refused naming the task, the work type and the stage, appending nothing and leaving no socket
+
+### Requirement: Core resolves outcome rules into the start job
+Core SHALL carry each rule of an execute run's stage in its start job: `allowed` from `only_after` and `not_after` read on the newest succeeded run before it, the stage's own `blocked` runs without output aside; one `tree_policy`, `tree_policy_after` applied; required members, and as forbidden every member another outcome requires; and the outcome a protected edit returns as. Worker and core SHALL refuse a result breaking them `invalid_output`.
+
+#### Scenario: Resolved rules (step3: TestStartJobCarriesTheResolvedOutcomeRules)
+- **WHEN** jobs are built for the first author, the first `implement`, a returned author, `implement` after its `test_right`, after `no_tests`, after a review's `changes`, after a red merged check, and the review
+- **THEN** `no_tests` is allowed and `test_right` not before a return, the reverse during it; `done` is `empty_commit` right after `done` or `test_right` of the author and `changed` otherwise; `rerun` is allowed only after the red check; the review's rules have no tree policy
+
+#### Scenario: Preconditions (step3: TestRerunOutsideARedMergedCheckIsInvalidOutput, TestARerunAfterAQuestionThatRecordedAnOutputIsInvalidOutput, TestNoTestsOutsideItsRuleIsInvalidOutput, TestTestRightWithoutAReturnIsInvalidOutput)
+- **WHEN** `rerun` follows anything but a red merged check, or a question of implement's own that recorded an output; `no_tests` answers an outstanding return; `test_right` answers none
+- **THEN** the job says not allowed and the result is `failed(invalid_output)` behind a failure gate; a question without an output keeps `rerun` allowed and integrate runs again
+
+#### Scenario: Members (step10: TestRequiredAndForbiddenMembersAreCheckedByTheirOutcome)
+- **WHEN** the test author ends `no_tests` with its reasons null; ends `done` carrying a `test_right`
+- **THEN** each is `failed(invalid_output)` before any harvest write, its validator errors naming `/no_tests` with keyword `required`, `/test_right` with keyword `forbidden`
+
+#### Scenario: Names are data (step3: TestRenamedOutcomesFollowTheirDeclaredRules)
+- **WHEN** a declaration's test author keeps its tests with `tests_stand` instead of `test_right`, its rules renamed with it, and ends it on the entry run, then after a `test_wrong`
+- **THEN** the first is `invalid_output`; the second answers the return, `implement` runs on the rerun side with `done` `empty_commit`
+
+### Requirement: The shipped declarations declare their outcome rules
+`dev.repo` v9, `dev.repo-lite` v9, `research` v7 and `agent.run` v2 SHALL ship today's outcome behaviour as declared rules, and each released version SHALL keep its digest.
+
+#### Scenario: Shipped rules (declaration: TestShippedDeclarationsDeclareTodaysOutcomeRules, TestShippedDeclarationsKeepTheirReleasedDigests)
+- **WHEN** the shipped declarations load
+- **THEN** `write_tests`: `done` changed, `blocked` any, `test_right` unchanged requiring `test_right` only after `implement` `test_wrong`, `no_tests` unchanged requiring `no_tests` not after it; `implement`: `done` changed but `empty_commit` after `write_tests` `done` or `test_right`, `blocked` any, `test_wrong` any requiring `test_wrong`, `rerun` unchanged requiring `rerun` only after `integrate` `failed`, `recheck` unchanged requiring `recheck` only after `check` `failed`; none returns protected edits; `dev.repo-lite`: `done` changed, `blocked` any; `agent.run`: `done` requiring `output`, `declined` requiring `declined`; the rest empty
+- **AND** each released version keeps its digest
+
+### Requirement: The landing takes the change's summary
+The integrate message's summary SHALL be that of the newest run of the change's stage that recorded an output, never a run that recorded none (a `rerun`, a question).
+
+#### Scenario: After a question and a rerun (step3: TestALandingAfterAQuestionAndARerunKeepsTheChangesSummary, TestARerunAfterARedMergedCheckRunsIntegrateAgain)
+- **WHEN** after a red merged check `implement` asks a question with no output, then ends `rerun`
+- **THEN** the second integrate's message carries the change's own summary, neither the question's nor the rerun's

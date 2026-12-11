@@ -47,12 +47,12 @@ func wantFailed(t *testing.T, out returnOutcome, repo contract.ConfigReposElem, 
 	}
 }
 
-// implementSchemaWith is the shipped implement schema under id after edit changes its JSON, as schemas/<file>.
+// implementSchemaWith is dev.repo v8's implement schema under id after edit changes its JSON, as schemas/<file>.
 func implementSchemaWith(t *testing.T, id string, edit func(schema map[string]any)) map[string][]byte {
 	t.Helper()
 	all := shipped.AllSchemas(t)
 	var schema map[string]any
-	must(t, json.Unmarshal(all[implSchemaFile], &schema))
+	must(t, json.Unmarshal(shipped.ResultSchemaFile(t, implSchemaFile), &schema))
 	schema["$id"] = id
 	edit(schema)
 	raw, err := json.Marshal(schema)

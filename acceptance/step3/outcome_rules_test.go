@@ -88,14 +88,14 @@ func implRules(done contract.TreePolicy, rerun bool) map[string]rule {
 // review's changes or a red merged check, after which alone rerun is allowed; the review's rules have no tree policy.
 func TestStartJobCarriesTheResolvedOutcomeRules(t *testing.T) {
 	t.Run("the tests and the first implement run", func(t *testing.T) {
-		d := newDevWorld(t, "dev.repo")
+		d := newDevWorldV8(t)
 		tests := d.submit()
 		wantRules(t, "first write_tests", d.admit(tests), testsRules(false))
 		d.finish(tests, testsSchema, contract.StageOutcomeDone, testsBody("done"), output(tests, sha("b"), sha("1")))
 		wantRules(t, "first implement", d.admit(d.next(tests, "implement")), implRules(contract.TreePolicyEmptyCommit, false))
 	})
 	t.Run("a return and its answer", func(t *testing.T) {
-		d := newDevWorld(t, "dev.repo")
+		d := newDevWorldV8(t)
 		_, _, returned := toReturn(t, d)
 		wantRules(t, "returned write_tests", d.admit(returned), testsRules(true))
 		d.finish(returned, testsSchema, "test_right", testsBody("test_right"), nil)
@@ -103,14 +103,14 @@ func TestStartJobCarriesTheResolvedOutcomeRules(t *testing.T) {
 			implRules(contract.TreePolicyEmptyCommit, false))
 	})
 	t.Run("after no_tests", func(t *testing.T) {
-		d := newDevWorld(t, "dev.repo")
+		d := newDevWorldV8(t)
 		tests := d.submit()
 		d.admit(tests)
 		d.finish(tests, testsSchema, "no_tests", testsBody("no_tests"), nil)
 		wantRules(t, "implement after no_tests", d.admit(d.next(tests, "implement")), implRules(contract.TreePolicyChanged, false))
 	})
 	t.Run("a review's changes", func(t *testing.T) {
-		d := newDevWorld(t, "dev.repo")
+		d := newDevWorldV8(t)
 		_, _, _, review := devToReview(t, d)
 		reviewJob := d.admit(review)
 		wantRules(t, "review", reviewJob, map[string]rule{"approve": {allowed: true}, "changes": {allowed: true},
@@ -119,7 +119,7 @@ func TestStartJobCarriesTheResolvedOutcomeRules(t *testing.T) {
 		wantRules(t, "implement after changes", d.admit(d.next(review, "implement")), implRules(contract.TreePolicyChanged, false))
 	})
 	t.Run("a red merged check", func(t *testing.T) {
-		d := newDevWorld(t, "dev.repo")
+		d := newDevWorldV8(t)
 		_, _, _, integ := toIntegrate(t, d)
 		d.admit(integ)
 		d.finish(integ, integrateSchema, contract.StageOutcomeFailed, integrateBody("failed", sha("e"), sha("c")), nil)
@@ -139,7 +139,7 @@ func TestARerunAfterAQuestionThatRecordedAnOutputIsInvalidOutput(t *testing.T) {
 			name = "a question that recorded an output"
 		}
 		t.Run(name, func(t *testing.T) {
-			d := newDevWorld(t, "dev.repo")
+			d := newDevWorldV8(t)
 			_, _, _, _, again := toRedMergedCheck(t, d)
 			var out *contract.StageOutput
 			if recorded {
@@ -166,7 +166,7 @@ func TestARerunAfterAQuestionThatRecordedAnOutputIsInvalidOutput(t *testing.T) {
 // The landing after a rerun takes the change's own summary: not the rerun's, and not that of a question implement
 // asked between the red merged check and the rerun, which recorded no output (task 5168).
 func TestALandingAfterAQuestionAndARerunKeepsTheChangesSummary(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	_, _, _, _, again := toRedMergedCheck(t, d)
 	asking := implBody("blocked")
 	asking["summary"] = "I need to know whether the flaky step may be re-run."
@@ -214,7 +214,7 @@ func renamedDevRepo(t *testing.T) ([]byte, map[string][]byte) {
 	}
 
 	var d map[string]any
-	if err := json.Unmarshal(shipped.WorkType(t, "dev.repo"), &d); err != nil {
+	if err := json.Unmarshal(shipped.Released(t, "dev.repo", 8), &d); err != nil {
 		t.Fatal(err)
 	}
 	prec := func(stage, outcome string) map[string]any { return map[string]any{"stage": stage, "outcome": outcome} }

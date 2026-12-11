@@ -38,7 +38,7 @@ func wantNoTests(t *testing.T, what string, job contract.Job, run contract.UUID)
 // the reasons reach the implement job, the review job with its usual checkout and diff base, and the implement job a
 // review's changes create.
 func TestNoTestsRunsImplementAndShowsTheReasonsToTheReview(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	tests := d.submit()
 	wantNoTests(t, "write_tests", d.admit(tests), "")
 	r := d.finish(tests, testsSchema, "no_tests", testsBody("no_tests"), nil)
@@ -92,7 +92,7 @@ func TestNoTestsRunsImplementAndShowsTheReasonsToTheReview(t *testing.T) {
 
 // A task whose test author wrote tests gives no job a no_tests input.
 func TestTestedTasksCarryNoNoTestsInput(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	tests := d.submit()
 	d.admit(tests)
 	d.finish(tests, testsSchema, contract.StageOutcomeDone, testsBody("done"), output(tests, sha("b"), sha("1")))
@@ -123,7 +123,7 @@ func TestNoTestsOutsideItsRuleIsInvalidOutput(t *testing.T) {
 		{"no_tests answering a return", "no_tests", func(map[string]any) {}, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := newDevWorld(t, "dev.repo")
+			d := newDevWorldV8(t)
 			var run contract.UUID
 			base := sha("b")
 			if tc.returned {

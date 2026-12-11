@@ -878,6 +878,7 @@ func buildExecuteJob(
 		}
 		imageRef = imgRow.Ref
 	}
+	var reviewed *contract.StageRunRecord
 	if len(repos) == 1 {
 		switch wsKind {
 		case contract.WorkspaceKindRwMain:
@@ -889,14 +890,18 @@ func buildExecuteJob(
 				repos[0].Checkout = &contract.JobReposElemCheckout{
 					Commit: src.Output.Commit, FromRun: src.ID, DiffBase: diffBaseOf(s.Runs, src.Output.Commit),
 				}
+				reviewed = src
 			}
 		case contract.WorkspaceKindDir, contract.WorkspaceKindRoMainSet:
 			// Neither ever has exactly one repo (work-type.v2's checkRwPairing and the ro-main-set
 			// workspace rule), so this switch never reaches them; listed only to stay exhaustive.
 		}
 	}
-	inputs := withNoTests(buildAgentInputs(s, rIdx, stageDef.InputFrom, returnDispute(env.Graph, s.Gates, s.Runs, stageDef.ID)),
+	inputs := withNoTests(buildAgentInputs(s, rIdx, stageDef.InputFrom, reviewed, returnDispute(env.Graph, s.Gates, s.Runs, stageDef.ID)),
 		noTestsInput(env.Graph, s.Runs, stageDef.ID))
+	if wsKind == contract.WorkspaceKindRoMain {
+		inputs.TestWeakening = testWeakeningInput(s.Runs, stageDef.InputFrom)
+	}
 	if dev != nil && wsKind == contract.WorkspaceKindRwMain && len(repos) == 1 {
 		var from *contract.GitSHA
 		if repos[0].Checkout != nil {
@@ -1293,8 +1298,9 @@ func withNoTests(inputs contract.AgentSpecInputs, nt *contract.NoTests) contract
 // buildAgentInputs is the run's inputs: the owner's answer or the previous failure, and the newest result of an
 // input_from stage. dispute, when set, is the implementer result an author answering a test return must see: it is
 // the input itself, or, after the author's own question, its newest result (the question and option labels the
-// owner's answer refers to) carrying the dispute's test_wrong member alongside.
-func buildAgentInputs(s State, rIdx int, inputFrom []contract.Key, dispute *contract.StageRunRecord) contract.AgentSpecInputs {
+// owner's answer refers to) carrying the dispute's test_wrong member alongside. reviewed, when set, is the run whose
+// output the job checks out: its result is the input, whatever output-less run of the stage came after it.
+func buildAgentInputs(s State, rIdx int, inputFrom []contract.Key, reviewed, dispute *contract.StageRunRecord) contract.AgentSpecInputs {
 	var inputs contract.AgentSpecInputs
 	cur := s.Runs[rIdx].Record
 	if rIdx > 0 {
@@ -1319,6 +1325,11 @@ func buildAgentInputs(s State, rIdx int, inputFrom []contract.Key, dispute *cont
 		}
 	}
 	src := latestSucceededAmong(s.Runs, inputFrom)
+	if reviewed != nil && reviewed.ResultSchema != nil && reviewed.RoutingKey != nil && reviewed.Result != nil {
+		// A later output-less run of the same stage (a recheck) must not replace the result of the run whose
+		// tree this stage reads: that run's summary is what explains the tree.
+		src = reviewed
+	}
 	var disputed any
 	if dispute != nil {
 		if src == nil || src.ID == dispute.ID {
@@ -1328,15 +1339,20 @@ func buildAgentInputs(s State, rIdx int, inputFrom []contract.Key, dispute *cont
 		}
 	}
 	if src != nil {
-		inputs.StageResult = &contract.StageResult{
-			Stage: src.Stage, StageRunID: src.ID, Schema: *src.ResultSchema, RoutingKey: *src.RoutingKey,
-			Body: contract.StageResultBody(cloneMap(map[string]any(*src.Result))),
-		}
+		inputs.StageResult = stageResultOf(src)
 		if disputed != nil {
 			inputs.StageResult.Body["test_wrong"] = disputed
 		}
 	}
 	return inputs
+}
+
+// stageResultOf is the stage_result input a run's stored result becomes.
+func stageResultOf(src *contract.StageRunRecord) *contract.StageResult {
+	return &contract.StageResult{
+		Stage: src.Stage, StageRunID: src.ID, Schema: *src.ResultSchema, RoutingKey: *src.RoutingKey,
+		Body: contract.StageResultBody(cloneMap(map[string]any(*src.Result))),
+	}
 }
 
 // buildDeliverSpec builds the generic deliver job spec: the stored result of the newest succeeded

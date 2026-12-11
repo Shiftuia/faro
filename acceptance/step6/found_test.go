@@ -55,11 +55,14 @@ func foundConfig(t *testing.T) contract.Config {
 }
 
 // newDevFlow applies files (declarations and result schemas, keyed as the loader takes them) and submits a task of
-// workType through the write API.
+// workType through the write API. Tests of a found item's filing run on dev.repo v8 as released, whose filing v9
+// keeps.
 func newDevFlow(t *testing.T, files map[string][]byte, workType string) *devFlow {
 	t.Helper()
 	f := setupWithDeclarations(t, foundConfig(t), files)
 	shipped.SeedAllResultSchemas(t, f.db)
+	// A released declaration's schema no shipped one names any more (result.implement.v4) is registered as well.
+	seedFrozenSchemas(t, f, files)
 	d := &devFlow{t: t, f: f, now: instant(epoch)}
 	d.e = f.brokerEngine(func() time.Time { return d.now }, brokertest.NewFake("held"))
 	spec := intake(t, "found-parent")
@@ -317,7 +320,7 @@ const (
 // run's end, each with its own repo, tier and kind, the found-by label and the parent named; the parent goes on to
 // its check as before, and the filed tasks wait in backlog.
 func TestAnAcceptedImplementFilesEachFoundItemAsABacklogTask(t *testing.T) {
-	d := newDevFlow(t, shipped.AllWorkTypes(t), "dev.repo")
+	d := newDevFlow(t, shipped.AllWorkTypesReleased(t, "dev.repo", 8), "dev.repo")
 	d.finish("write_tests", testsDone())
 	if got := d.filed(); len(got) != 0 {
 		t.Fatalf("write_tests reporting no item filed %+v", got)
@@ -349,7 +352,7 @@ func TestAnAcceptedImplementFilesEachFoundItemAsABacklogTask(t *testing.T) {
 
 // A test author's accepted result files its items as well.
 func TestAnAcceptedTestAuthorFilesItsFoundItems(t *testing.T) {
-	d := newDevFlow(t, shipped.AllWorkTypes(t), "dev.repo")
+	d := newDevFlow(t, shipped.AllWorkTypesReleased(t, "dev.repo", 8), "dev.repo")
 	run, end := d.finish("write_tests", testsDone(item(leakTitle, leakBrief, "L", "debt", "hostres")))
 	want(t, d.runState(run), "succeeded/-")
 	filed := d.filed()
@@ -362,7 +365,7 @@ func TestAnAcceptedTestAuthorFilesItsFoundItems(t *testing.T) {
 // A retried stage never files an item twice: the same end reported again changes nothing, and a later implement
 // run of the same task reporting the same items files only the one that is new.
 func TestARetriedStageFilesNoItemTwice(t *testing.T) {
-	d := newDevFlow(t, shipped.AllWorkTypes(t), "dev.repo")
+	d := newDevFlow(t, shipped.AllWorkTypesReleased(t, "dev.repo", 8), "dev.repo")
 	d.finish("write_tests", testsDone())
 	leak := item(leakTitle, leakBrief, "S", "defect", "hostres")
 	gap := item(gapTitle, gapBrief, "M", "spec-gap", "second-brain")
@@ -397,7 +400,7 @@ func TestARetriedStageFilesNoItemTwice(t *testing.T) {
 
 // An item repeated within one result is one task.
 func TestAnItemReportedTwiceInOneResultIsFiledOnce(t *testing.T) {
-	d := newDevFlow(t, shipped.AllWorkTypes(t), "dev.repo")
+	d := newDevFlow(t, shipped.AllWorkTypesReleased(t, "dev.repo", 8), "dev.repo")
 	d.finish("write_tests", testsDone())
 	leak := item(leakTitle, leakBrief, "S", "defect", "hostres")
 	_, end := d.finish("implement", implementDone(commitOf("impl"), leak, leak))
@@ -413,7 +416,7 @@ func TestAnItemReportedTwiceInOneResultIsFiledOnce(t *testing.T) {
 func TestAFailedStageFilesNothing(t *testing.T) {
 	leak := item(leakTitle, leakBrief, "S", "defect", "hostres")
 	t.Run("implement done with a question", func(t *testing.T) {
-		d := newDevFlow(t, shipped.AllWorkTypes(t), "dev.repo")
+		d := newDevFlow(t, shipped.AllWorkTypesReleased(t, "dev.repo", 8), "dev.repo")
 		d.finish("write_tests", testsDone())
 		run, _ := d.finish("implement", func(run contract.UUID) object {
 			res := implementDone(commitOf("impl"), leak)(run)
@@ -427,7 +430,7 @@ func TestAFailedStageFilesNothing(t *testing.T) {
 		}
 	})
 	t.Run("test_right answering no return", func(t *testing.T) {
-		d := newDevFlow(t, shipped.AllWorkTypes(t), "dev.repo")
+		d := newDevFlow(t, shipped.AllWorkTypesReleased(t, "dev.repo", 8), "dev.repo")
 		run, _ := d.finish("write_tests", func(contract.UUID) object {
 			return devResult("faro/result.tests.v3", "test_right", object{"test_right": object{"reason": "It stands."},
 				"no_tests": nil, "found": list(leak)}, nil)
@@ -451,7 +454,7 @@ func (d *devFlow) reviewWalk(commit string) {
 // repo with the finding's path, line and message in its brief, once however often a review repeats it. A blocking
 // finding is implement's input, never a backlog task; the review's own found items are filed beside them.
 func TestNonBlockingReviewFindingsBecomeBacklogTasks(t *testing.T) {
-	d := newDevFlow(t, shipped.AllWorkTypes(t), "dev.repo")
+	d := newDevFlow(t, shipped.AllWorkTypesReleased(t, "dev.repo", 8), "dev.repo")
 	d.reviewWalk(commitOf("impl-1"))
 
 	const (

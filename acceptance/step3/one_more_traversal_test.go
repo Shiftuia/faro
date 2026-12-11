@@ -101,7 +101,7 @@ func (d *devWorld) traverseOnce(target contract.Key) contract.UUID {
 // failure of its own. One more traversal is one: the next review that ends changes opens the gate again, on that run,
 // offering the option again.
 func TestOneMoreTraversalQueuesTheExhaustedEdgesTarget(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	impl, commit, review := reviewChangesThrice(t, d)
 	if g := d.openGate(); !jsonEqual(t, g.Options, edgeBoundOptions(t, false)) || string(g.DefaultOption) != gateKinds(t)["failure"].deflt {
 		t.Fatalf("review edge gate options %s default %s, want the contract's %s without rebase_retry, default %s",
@@ -207,7 +207,7 @@ func TestOneMoreTraversalIsOfferedOnlyOnAnEdgeBoundGate(t *testing.T) {
 		refused(t, d.world, *g)
 	})
 	t.Run("a review's decision", func(t *testing.T) {
-		d := newDevWorld(t, "dev.repo")
+		d := newDevWorldV8(t)
 		_, _, _, review := devToReview(t, d)
 		d.admit(review)
 		d.finish(review, reviewSchema, contract.StageOutcomeBlocked, reviewBody("blocked"), nil)
@@ -222,7 +222,7 @@ func TestOneMoreTraversalIsOfferedOnlyOnAnEdgeBoundGate(t *testing.T) {
 // one_more_traversal carries no extend_budget_s: an answer pairing them is schema_invalid with the gate still open, and
 // extend_budget on the same gate still needs its seconds and reruns the gate's own stage, not the edge's target.
 func TestOneMoreTraversalTakesNoBudget(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	_, _, review := reviewChangesThrice(t, d)
 	g := d.openGate()
 	d.advance(time.Minute)

@@ -326,7 +326,7 @@ func recordRunSucceeded(rec *contract.StageRunRecord, ts contract.Timestamp, p c
 	rec.Result = &body
 	rec.RoutingKey = ptr(p.Result.RoutingKey)
 	rec.TreeSHA = copyPtr(p.Result.TreeSHA)
-	rec.Output = copyPtr(p.Result.Output)
+	rec.Output = cloneOutput(p.Result.Output)
 }
 
 func recordRunFailed(
@@ -405,7 +405,7 @@ func followSuccessEdge(
 	}
 	if maxTraversals, exhausted, bounded := env.Graph.Bound(ended.Stage, res.RoutingKey); bounded {
 		if n := countSucceededOnOutcome(s.Runs, ended.Stage, res.RoutingKey); n > maxTraversals {
-			return followExhaustedEdge(s, in, inTS, ended, res.RoutingKey, maxTraversals, exhausted, res, env, ids, closeRun)
+			return followExhaustedEdge(s, in, inTS, ended, res.RoutingKey, maxTraversals, exhausted, env, ids, closeRun)
 		}
 	}
 	if to.Stage != nil {
@@ -908,7 +908,8 @@ func applyRetryLadder(
 	closeRun *CloseRun,
 ) (Output, error) {
 	cur := s.Runs[rIdx].Record
-	if env.Graph.EndsOnFailure(class) {
+	// A task spec that lists the class in gate_on_failure keeps the owner's say, as a declaration without the end does.
+	if env.Graph.EndsOnFailure(class) && !slices.Contains(s.Task.Record.Spec.GateOnFailure, class) {
 		ev := endTask(&s, in, graph.FailedOutcome, nil, ids)
 		return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}, nil
 	}

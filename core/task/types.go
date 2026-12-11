@@ -136,12 +136,29 @@ func cloneTaskSpec(spec contract.TaskSpec) contract.TaskSpec {
 	out.Role = copyPtr(spec.Role)
 	out.Release = copyPtr(spec.Release)
 	out.Labels = slices.Clone(spec.Labels)
+	out.GateOnFailure = slices.Clone(spec.GateOnFailure)
 	if spec.Options != nil {
 		opts := contract.TaskSpecOptions{Web: copyPtr(spec.Options.Web)}
 		out.Options = &opts
 	}
 	out.RerunOfTaskID = copyPtr(spec.RerunOfTaskID)
 	return out
+}
+
+// cloneOutput is o with its own test_weakening items, each with its own name and detail.
+func cloneOutput(o *contract.StageOutput) *contract.StageOutput {
+	if o == nil {
+		return nil
+	}
+	out := *o
+	if o.TestWeakening != nil {
+		out.TestWeakening = make([]contract.TestWeakening, len(o.TestWeakening))
+		for i, w := range o.TestWeakening {
+			w.Name, w.Detail = copyPtr(w.Name), copyPtr(w.Detail)
+			out.TestWeakening[i] = w
+		}
+	}
+	return &out
 }
 
 func cloneOutcome(o *contract.Outcome) *contract.Outcome {
@@ -165,7 +182,7 @@ func cloneRun(r Run) Run {
 	rec.BrokerRef = cloneRef(rec.BrokerRef)
 	rec.Invocations = cloneInvocations(rec.Invocations)
 	rec.Capacity = cloneObservation(rec.Capacity)
-	rec.Output = copyPtr(rec.Output)
+	rec.Output = cloneOutput(rec.Output)
 	rec.PromptSHA256 = copyPtr(rec.PromptSHA256)
 	rec.RepoLeaseFencingToken = copyPtr(rec.RepoLeaseFencingToken)
 	if rec.Result != nil {

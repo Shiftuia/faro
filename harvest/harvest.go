@@ -95,6 +95,9 @@ type Output struct {
 	// Changed is the paths the recorded commit changes against Base, in git's order: the code a return that dropped
 	// protected edits keeps.
 	Changed []string
+	// TestWeakening is what the run's own change (from its start) may do to the tests, in path order, nil when it
+	// weakens none (task 8794): information for the review, never a refusal.
+	TestWeakening []contract.TestWeakening
 }
 
 // Dropped is the protected edits a harvest left out of its tree: their paths in git's order and the diff of them
@@ -209,6 +212,10 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if path, ok := firstExactMatch(checked, req.ProtectedExact); ok {
 		return nil, refuse(contract.FailureClassPermissionViolation, "protected", path)
 	}
+	weakening, err := testWeakening(ctx, g, from, tree, checked)
+	if err != nil {
+		return nil, err
+	}
 	message := req.Message + sensitiveTrailers(recorded, req.Sensitive)
 	commit, err := commitTree(ctx, g, req, req.Base, tree, message)
 	if err != nil {
@@ -225,7 +232,7 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Output{Commit: commit, Tree: tree, Ref: ref, Base: req.Base, Dropped: dropped, Changed: changedOf(recorded)}, nil
+	return &Output{Commit: commit, Tree: tree, Ref: ref, Base: req.Base, Dropped: dropped, Changed: changedOf(recorded), TestWeakening: weakening}, nil
 }
 
 // withoutProtectedExact resets in the scratch index every path tree changes against from (the run's start) that
@@ -392,6 +399,7 @@ func stage(ctx context.Context, g gitRunner, leave ...string) (contract.GitSHA, 
 type diffEntry struct {
 	path       string
 	newMode    string
+	status     string
 	components []string
 }
 
@@ -411,7 +419,7 @@ func diffTree(ctx context.Context, g gitRunner, base, tree contract.GitSHA) ([]d
 			continue
 		}
 		path := parts[i+1]
-		out = append(out, diffEntry{path: path, newMode: fields[1], components: strings.Split(path, "/")})
+		out = append(out, diffEntry{path: path, newMode: fields[1], status: fields[4], components: strings.Split(path, "/")})
 	}
 	return out, nil
 }

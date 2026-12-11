@@ -7,6 +7,7 @@ package step3_test
 // that does not apply ends rebase_conflict, which opens a failure gate at once.
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -170,7 +171,7 @@ func TestRebaseRetryIsOfferedOnlyOnACheckRunsFailureGate(t *testing.T) {
 // the newest implement output and its run, rebase true and the base of the task's oldest output as diff base. Neither
 // the first check nor a later plain retry rebases: retry still checks the recorded tree.
 func TestRebaseRetryQueuesTheCheckOnARebasingCheckout(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	tests := d.submit()
 	first := d.admit(tests)
 	if first.Repos[0].Checkout != nil {
@@ -206,7 +207,7 @@ func TestRebasedCheckIsWhatTheTaskDelivers(t *testing.T) {
 	d.admit(rebased)
 	onMain := output(rebased, sha("8"), sha("9"))
 	d.finish(rebased, checkSchema, contract.StageOutcomePassed, checkBody("passed", onMain.Commit), onMain)
-	if got := d.run(rebased).Output; got == nil || *got != *onMain {
+	if got := d.run(rebased).Output; got == nil || !reflect.DeepEqual(*got, *onMain) {
 		t.Fatalf("rebased check output %+v, want %+v", got, *onMain)
 	}
 

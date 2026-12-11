@@ -18,7 +18,8 @@ import (
 
 func parseShipped(t *testing.T, file string) *resultschema.Schema {
 	t.Helper()
-	s, err := resultschema.Parse(file, shipped.AllSchemas(t)["schemas/"+file])
+	// A schema only a released declaration still names (result.implement.v4, dev.repo v8's) is kept beside it.
+	s, err := resultschema.Parse(file, shipped.ResultSchemaFile(t, "schemas/"+file))
 	must(t, err)
 	return s
 }

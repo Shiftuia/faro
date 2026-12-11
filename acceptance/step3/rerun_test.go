@@ -50,7 +50,7 @@ func toRedMergedCheck(t *testing.T, d *devWorld) (tests, impl, check, integ, aga
 // commit the check passed with the task's diff base, the delivered branch and the change's own summary in its message;
 // its landing ends the task landed after eight runs.
 func TestARerunAfterARedMergedCheckRunsIntegrateAgain(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	_, _, check, _, again := toRedMergedCheck(t, d)
 	r := d.finish(again, implSchema, "rerun", implRerun(), nil)
 	if g := d.openGate(); g != nil {
@@ -96,7 +96,7 @@ func TestARerunAfterARedMergedCheckRunsIntegrateAgain(t *testing.T) {
 // The merged tree's check failing again after the rerun opens the failure gate of integrate's failed edge on the
 // second integrate run: one rerun per task, and nothing else runs.
 func TestASecondRedMergedCheckAfterARerunOpensTheGate(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	_, _, _, _, again := toRedMergedCheck(t, d)
 	d.finish(again, implSchema, "rerun", implRerun(), nil)
 	second := d.next(again, "integrate")
@@ -173,7 +173,7 @@ func TestRerunOutsideARedMergedCheckIsInvalidOutput(t *testing.T) {
 			func(b map[string]any) { b["rerun"] = rerunEvidence() }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := newDevWorld(t, "dev.repo")
+			d := newDevWorldV8(t)
 			run := tc.to(t, d)
 			body := implBody(string(tc.key))
 			tc.edit(body)
@@ -190,7 +190,7 @@ func TestRerunOutsideARedMergedCheckIsInvalidOutput(t *testing.T) {
 // A rerun after its own question still answers the red merged check: a decision gate between the integrate return
 // and the rerun changes nothing, and integrate runs again.
 func TestARerunAfterAQuestionStillAnswersTheRedMergedCheck(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	_, _, check, _, again := toRedMergedCheck(t, d)
 	d.finish(again, implSchema, contract.StageOutcomeBlocked, implBody("blocked"), nil)
 	asked := d.answerAndResume("implement")

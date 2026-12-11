@@ -19,14 +19,14 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// rerunDeclaration is landingDeclaration with the shipped dev.repo's implement stage (its result schema has rerun)
+// rerunDeclaration is landingDeclaration with dev.repo v8's implement stage (its result schema has rerun)
 // and edge implement.rerun as shipped, active and named devProbe; test_wrong, which no script ends with, goes to the
 // check as an ordinary edge since the declaration has no test author.
 func rerunDeclaration(t *testing.T) []byte {
 	t.Helper()
 	var d, dev map[string]any
 	must(t, json.Unmarshal(landingDeclaration(t), &d))
-	must(t, json.Unmarshal(shipped.WorkType(t, "dev.repo"), &dev))
+	must(t, json.Unmarshal(shipped.Released(t, "dev.repo", 8), &dev))
 	var impl map[string]any
 	for _, s := range dev["stages"].([]any) {
 		if m := s.(map[string]any); m["id"] == "implement" {

@@ -18,7 +18,7 @@ func TestFoundSpecsFallBackToThePrimaryRepoForAnUnconfiguredOne(t *testing.T) {
 	res := contract.EventPayloadStageRunEndedResult{Body: contract.EventPayloadStageRunEndedResultBody{
 		"found": []any{map[string]any{"title": "T", "brief": "b.go:1: x", "tier": "S", "kind": "defect", "repo": "nowhere"}},
 	}}
-	specs := FoundSpecs(foundParent(), res, func(k contract.Key) bool { return k == "faro" })
+	specs := FoundSpecs(foundParent(), "run-1", res, func(k contract.Key) bool { return k == "faro" })
 	if len(specs) != 1 || specs[0].Spec.Repos[0].RepoID != "faro" || !strings.Contains(specs[0].Spec.BriefMD, "nowhere") {
 		t.Fatalf("specs %+v, want one in the primary repo naming the unconfigured one", specs)
 	}
@@ -30,7 +30,7 @@ func TestFoundSpecsReadAFindingsLineWhateverTheNumberType(t *testing.T) {
 			"found":    []any{},
 			"findings": []any{map[string]any{"path": "a.go", "line": line, "severity": "non_blocking", "message": "Rename it.\nMore."}},
 		}}
-		specs := FoundSpecs(foundParent(), res, func(contract.Key) bool { return true })
+		specs := FoundSpecs(foundParent(), "run-1", res, func(contract.Key) bool { return true })
 		if len(specs) != 1 || !strings.Contains(specs[0].Spec.BriefMD, "a.go:40: Rename it.") || strings.ContainsAny(specs[0].Spec.Title, "\n") {
 			t.Fatalf("line %T: specs %+v", line, specs)
 		}
@@ -41,7 +41,7 @@ func TestFoundSpecsAreNoneWithoutAFoundMember(t *testing.T) {
 	res := contract.EventPayloadStageRunEndedResult{Body: contract.EventPayloadStageRunEndedResultBody{
 		"findings": []any{map[string]any{"path": "a.go", "line": 1, "severity": "non_blocking", "message": "x"}},
 	}}
-	if got := FoundSpecs(foundParent(), res, func(contract.Key) bool { return true }); len(got) != 0 {
+	if got := FoundSpecs(foundParent(), "run-1", res, func(contract.Key) bool { return true }); len(got) != 0 {
 		t.Fatalf("a result of a schema released before found items asked for %+v", got)
 	}
 }

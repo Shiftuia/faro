@@ -116,11 +116,11 @@ func outcomeLiterals(t *testing.T, dir string, names []string) []string {
 }
 
 // An execute stage's outcomes mean what its declared rules say: the graph, the worker and the harvest never spell an
-// outcome name but done and blocked (test_wrong, test_right, no_tests, rerun, approve, changes, declined), so a new
-// outcome, or one renamed, needs a declaration and no Go change there.
+// outcome name but done and blocked (test_wrong, test_right, no_tests, rerun, recheck, approve, changes, declined), so
+// a new outcome, or one renamed, needs a declaration and no Go change there.
 func TestExecuteOutcomeNamesStayData(t *testing.T) {
 	names := executeOutcomeNames(t)
-	for _, want := range []string{"test_wrong", "test_right", "no_tests", "rerun", "declined"} {
+	for _, want := range []string{"test_wrong", "test_right", "no_tests", "rerun", "recheck", "declined"} {
 		if !slices.Contains(names, want) {
 			t.Fatalf("outcome names %q lack %q: the shipped declarations were not read", names, want)
 		}

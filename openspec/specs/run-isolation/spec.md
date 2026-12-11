@@ -385,28 +385,12 @@ Inside the window GC SHALL change a mode only of a directory it removes, only th
 - **WHEN** an over-bound cache links to a read-only file and directory outside it
 - **THEN** both link targets keep content and mode and `bytes_freed` counts only removed files
 
-### Requirement: A test return's harvest
-A start job naming a test return (`dev.test_return`) SHALL harvest differently from every other: on `answer` a `test_right` result with a changed tree SHALL fail `invalid_output` before any commit or ref exists, and on `rerun` a `done` result with an unchanged tree SHALL record an empty commit on the checkout as its output instead of `no_change`. An implement run editing a protected test SHALL end `test_wrong`, the edit left out of its commit, its diff the evidence.
+### Requirement: The harvest names test weakening
+The harvest SHALL record with an output `test_weakening`, at most 200 items in path order, from the diff between the run's start and its tree, and SHALL record the tree as without it: the note is information, never a refusal. It SHALL parse Go with its own parser and scan other languages by lines, never by a regular expression.
 
-#### Scenario: Unchanged tree after an answer (step10: TestFixedTestReachesTheCheckThroughAnUnchangedDone, TestTestRightReachesTheCheckThroughAnUnchangedDone, TestQuestionDuringAReturnStillReachesTheCheck)
-- **WHEN** the run after an answer ends `done` without changing its tree, after fixed tests, after `test_right`, and after a question during the return
-- **THEN** each output is one commit on the checkout with the checkout's tree under the run's out ref, and the check passes on that commit
-
-#### Scenario: A protected test edit is a return (step10: TestImplementersProtectedTestEditReturnsToTheTestAuthorWithItsDiff, TestAnImplementerThatOnlyEditsAProtectedTestReturnsIt, TestATestWrongWithItsOwnFixOfTheTestKeepsItsReturn, TestALongProtectedDiffStillFitsTheReturnsEvidence, TestAnImplementersProtectedContractEditIsStillRefused)
-- **WHEN** an implementer ends `done` with its code and a corrected protected test, or with the test alone, and again with a protected contract edit beside it
-- **THEN** the first two succeed on `test_wrong` with no gate, the output holding the code alone, and the returned author's job carries the diff and the implementer's reason; the contract edit fails `permission_violation` naming it, with no output
-
-#### Scenario: The converted return's content (step10: TestALongProtectedDiffStillFitsTheReturnsEvidence)
-- **WHEN** a protected test edit (a path the test author changed in this task, even under a repo-contract protected path) is converted
-- **THEN** the reason of each disputed path is the run's summary, the evidence is the protected diff cut to the result schema's bound, an own `test_wrong` keeps its tests with the diff added, an edit with no unchanged remainder records an empty commit, and a result whose schema cannot carry a `test_wrong`, like a contract edit, fails `permission_violation`
-
-#### Scenario: Tests kept means unchanged (step10: TestTestRightWithAChangedTreeIsRefused)
-- **WHEN** the returned author edits a protected test and ends `test_right`
-- **THEN** `failed(invalid_output)` with no output and no out ref, behind a failure gate, and no `implement` run follows
-
-#### Scenario: No return, no empty commit (step10: TestTestsAcrossAGateGiveNoUnchangedDone)
-- **WHEN** `write_tests` records an output, asks a question and records another after the answer, and `implement` then ends `done` unchanged
-- **THEN** `harvest_refused` with reason `no_change`, as before
+#### Scenario: What the change did to the tests (harvest: TestHarvestNamesWhatTheChangeDoesToTheTests, TestHarvestOfAChangeThatKeepsTheTestsNamesNoWeakening)
+- **WHEN** a change deletes a test file and a Go test, adds a Go, pytest and vitest skip, cuts a test file's assertions from three to one and edits a Makefile's `go test` flags, beside a code edit and a new test; another only edits code and adds a test
+- **THEN** the output lists exactly the first group's items in path order, naming the Go tests, and the second records none
 
 ### Requirement: A harvest ignores the repo's ignore rules for its own marker
 The harvest and an integrate snapshot SHALL succeed whatever the repo's ignore rules say about Prepare's owner marker or a snapshot's excluded paths, and SHALL never record them. A harvest that fails without refusing the tree SHALL end its run `protocol_error` with one validator error `{path: "", keyword: <step>}`, `<step>` being `scanner` or the failed git subcommand, and a signature that digests the step.
@@ -418,13 +402,6 @@ The harvest and an integrate snapshot SHALL succeed whatever the repo's ignore r
 #### Scenario: A harvest failure names its step (step10: TestRwHarvestFailureRecordsItsReason)
 - **WHEN** no scanner is configured, or the run's out ref already exists
 - **THEN** the run ends `failed(protocol_error)` with validator error keyword `scanner`, or `update-ref`, and the two signatures differ
-
-### Requirement: no_tests harvests an unchanged tree
-A `no_tests` result SHALL fail `invalid_output` before any commit or ref exists when its tree differs from the checkout's, and otherwise record no output.
-
-#### Scenario: The tree decides (step10: TestNoTestsOnAnUnchangedTreeRunsImplement, TestNoTestsWithAChangedTreeIsRefused)
-- **WHEN** the author ends `no_tests` on an unchanged tree; on a changed one
-- **THEN** the first succeeds with no output and no out ref and `implement` runs; the second is `failed(invalid_output)` with no out ref behind a failure gate
 
 ### Requirement: Task input files in the turn
 A run of a task with input files SHALL find each, its bytes checked against the manifest's `sha256`, read-only at `inputs/<name>` in its workspace, its prompt naming every one after the brief; no host directory SHALL be mounted for them, and a file missing or changed in the task's input dir SHALL end the run `failed(spawn_error)` before any container.
@@ -454,3 +431,45 @@ An `rw-main` job whose input is an integrate `conflict` SHALL carry `dev.rebase`
 #### Scenario: Start refs go with their run (step10: TestStartRefsGoWithTheirRun)
 - **WHEN** a rebased run ends, succeeded or failed, and its task closes
 - **THEN** GC removes its start ref as it does its out ref
+
+### Requirement: The harvest applies the outcome's tree policy
+An `rw-main` run's harvest SHALL apply the `tree_policy` its job resolved for the result's outcome: `changed` refuses an unchanged tree (`harvest_refused`, `no_change`) with nothing written; `unchanged` refuses a changed one `invalid_output` before any commit or ref and records nothing otherwise; `any` records only a changed tree; `empty_commit` records an unchanged tree as an empty commit on the checkout.
+
+#### Scenario: Each policy (harvest: TestHarvestTreePolicies; step10: TestNoTestsOnAnUnchangedTreeRunsImplement, TestNoTestsWithAChangedTreeIsRefused, TestARerunOnAChangedTreeIsRefused, TestRwRunOfAnUnchangedTreeIsRefused)
+- **WHEN** a harvest runs once per policy on an unchanged and on a changed tree; the author ends `no_tests` unchanged and changed; `implement` ends `rerun` changed; `done` unchanged on a first run
+- **THEN** `changed` refuses the unchanged tree with the clone's object count unchanged; `unchanged` refuses the changed tree with no ref; `any` records only the changed tree; `empty_commit` records both, the unchanged one as a commit whose tree is the checkout's; `no_tests` unchanged succeeds with no output and `implement` runs; the changed `no_tests` and `rerun` fail `invalid_output` behind a failure gate; `done` is `no_change`
+
+#### Scenario: Outcomes no shipped declaration has (step10: TestTheWorkerAppliesTheJobsRulesWithoutTheDeclaration)
+- **WHEN** a declaration's `implement` may end `adopt` (`empty_commit`) or `keep` (`unchanged`), and ends `adopt` unchanged, or `keep` on a changed tree
+- **THEN** `adopt` records an empty commit on the tests that the check passes on; `keep` fails `invalid_output` with no output
+
+#### Scenario: A tests-only task (step10: TestATestsOnlyTaskReachesTheCheckThroughAnUnchangedDone)
+- **WHEN** `implement` ends `done` unchanged right after the tests, or after tests written across a question
+- **THEN** its output is an empty commit on the newest tests output, the check passes on it and no job names a return
+
+### Requirement: A protected test edit returns by declared rule
+A protected test edit SHALL become a return when the outcome's rule says `return`: the harvest leaves the edit out of its commit, the run ends on the return's outcome and its evidence is the diff cut to the job's result schema bounds; its other changes are the run's output, never reviewed or landed. Under `[dev] test_paths` only an edit of a test author's path inside them returns; any other is refused.
+
+#### Scenario: Unchanged tree after an answer (step10: TestFixedTestReachesTheCheckThroughAnUnchangedDone, TestTestRightReachesTheCheckThroughAnUnchangedDone, TestQuestionDuringAReturnStillReachesTheCheck)
+- **WHEN** the run after an answer ends `done` without changing its tree, after fixed tests, after `test_right`, and after a question during the return
+- **THEN** each output is one commit on the checkout with the checkout's tree under the run's out ref, and the check passes on that commit
+
+#### Scenario: A protected test edit is a return (step10: TestImplementersProtectedTestEditReturnsToTheTestAuthorWithItsDiff, TestAnImplementerThatOnlyEditsAProtectedTestReturnsIt, TestATestWrongWithItsOwnFixOfTheTestKeepsItsReturn, TestALongProtectedDiffStillFitsTheReturnsEvidence, TestAnImplementersProtectedContractEditIsStillRefused)
+- **WHEN** an implementer ends `done` with its code and a corrected protected test, or with the test alone, and again with a protected contract edit beside it
+- **THEN** the first two succeed on `test_wrong` with no gate, the output holding the code alone, and the returned author's job carries the diff and the implementer's reason; the contract edit fails `permission_violation` naming it, with no output
+
+#### Scenario: Code and a test edit together (step10: TestDoneWithCodeAndATestEditReturnsAndTheRerunStartsFromTheCode)
+- **WHEN** an implementer ends `done` with its code and a protected test edit, and the author answers `test_right`
+- **THEN** no check, review or integrate run follows that run; the evidence says it ended `done` and names the code it kept; the next `implement` checks out that run's output and its unchanged `done` is an empty commit the check passes
+
+#### Scenario: Bounds from the job's schema (step10: TestTheConvertedReturnTakesItsBoundsFromTheJobsSchema, TestALongProtectedDiffStillFitsTheReturnsEvidence)
+- **WHEN** the job's implement schema allows two tests of 40 characters, reasons of 60 and evidence of 300, and three long protected tests are edited; the schema's `test_wrong` holds one test, reason and evidence
+- **THEN** the return fits those bounds and the run succeeds on `test_wrong`; the single-test schema carries no return and the edit fails `permission_violation` naming the test
+
+#### Scenario: Declared test paths (harvest: TestHarvestReturnsOnlyDeclaredTestPaths; step10: TestAnImplementersEditOfATestAuthorsContractIsRefused)
+- **WHEN** the repo contract declares `test_paths = ["tests"]` and the implementer edits the test author's test under it, or the contract the test author wrote beside it
+- **THEN** the test edit returns; the contract edit fails `permission_violation` naming it, records nothing and never reaches the author; without `test_paths` both return
+
+#### Scenario: Tests kept means unchanged (step10: TestTestRightWithAChangedTreeIsRefused)
+- **WHEN** the returned author edits a protected test and ends `test_right`
+- **THEN** `failed(invalid_output)` with no output and no out ref, behind a failure gate, and no `implement` run follows

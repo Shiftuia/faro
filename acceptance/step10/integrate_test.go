@@ -43,15 +43,15 @@ const (
 	tasksLine = "package main\n\n// the task's line\n"
 )
 
-// landingDeclaration is dev.repo-lite's implement (its input_from adding integrate) and check, then the shipped
-// dev.repo's deliver and integrate stages as shipped, active and named devProbe: a passed check delivers, a delivery
-// integrates, landed ends landed, skipped ends checked, conflict and failed go back to implement once, then a failure
-// gate; a failed check or a rejected delivery opens a failure gate.
+// landingDeclaration is dev.repo-lite's implement (its input_from adding integrate) and check, then dev.repo's deliver
+// and integrate stages as released in v8 (v9 keeps them), active and named devProbe: a passed check delivers, a
+// delivery integrates, landed ends landed, skipped ends checked, conflict and failed go back to implement once, then a
+// failure gate; a failed check or a rejected delivery opens a failure gate.
 func landingDeclaration(t *testing.T) []byte {
 	t.Helper()
 	var lite, dev map[string]any
 	must(t, json.Unmarshal(shipped.WorkType(t, "dev.repo-lite"), &lite))
-	must(t, json.Unmarshal(shipped.WorkType(t, "dev.repo"), &dev))
+	must(t, json.Unmarshal(shipped.Released(t, "dev.repo", 8), &dev))
 	find := func(d map[string]any, id string) map[string]any {
 		for _, s := range d["stages"].([]any) {
 			if m := s.(map[string]any); m["id"] == id {
@@ -349,7 +349,11 @@ func declaredSchemas(t *testing.T, raw []byte) map[string][]byte {
 	for _, s := range decl.Stages {
 		if s.Agent != nil {
 			file := "schemas/" + strings.TrimPrefix(s.Agent.ResultSchema, "faro/") + ".json"
-			files[file] = all[file]
+			if raw, ok := all[file]; ok {
+				files[file] = raw
+			} else {
+				files[file] = shipped.ResultSchemaFile(t, file)
+			}
 		}
 	}
 	return files

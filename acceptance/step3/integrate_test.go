@@ -105,7 +105,7 @@ func stagesOf(d *devWorld) []contract.Key {
 // goes to integrate again, unbounded itself since the integrate return it answers is bounded.
 func TestShippedDevRepoIntegratesAfterItsDelivery(t *testing.T) {
 	var decl contract.WorkType
-	if err := json.Unmarshal(shipped.WorkType(t, "dev.repo"), &decl); err != nil {
+	if err := json.Unmarshal(shipped.Released(t, "dev.repo", 8), &decl); err != nil {
 		t.Fatal(err)
 	}
 	equal(t, "dev.repo version", decl.Version, 8)
@@ -170,7 +170,7 @@ func TestShippedDevRepoIntegratesAfterItsDelivery(t *testing.T) {
 		t.Fatalf("terminal outcomes %v, want checked and landed", decl.TerminalOutcomes)
 	}
 	// The declaration loads with every shipped result schema it names.
-	newDevWorld(t, "dev.repo")
+	newDevWorldV8(t)
 }
 
 func optional[T ~string](v *T) string {
@@ -184,7 +184,7 @@ func optional[T ~string](v *T) string {
 // newest check passed, diffed from the task's oldest base, with the check's own part, Faro's author, a message of the
 // task title, implement's summary and the task's seq, and the delivered branch to delete.
 func TestIntegrateJobLandsTheCheckedCommitHoldingTheRepoLease(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	_, _, check, integ := toIntegrate(t, d)
 	rec := d.run(integ)
 	equal(t, "integrate run kind", rec.Kind, contract.StageKindIntegrate)
@@ -221,7 +221,7 @@ func TestIntegrateJobLandsTheCheckedCommitHoldingTheRepoLease(t *testing.T) {
 
 // A landing ends the task landed after six runs, one of each stage.
 func TestALandingEndsTheTaskLanded(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	_, _, _, integ := toIntegrate(t, d)
 	d.admit(integ)
 	d.finish(integ, integrateSchema, contract.StageOutcomeLanded, integrateBody("landed", sha("e"), sha("f")), nil)
@@ -237,7 +237,7 @@ func TestALandingEndsTheTaskLanded(t *testing.T) {
 
 // A repo contract with integrate = "none" makes integrate end skipped, and the task ends checked as before.
 func TestARepoThatOptsOutEndsTheTaskChecked(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	_, _, _, integ := toIntegrate(t, d)
 	d.admit(integ)
 	d.finish(integ, integrateSchema, contract.StageOutcomeSkipped, integrateBody("skipped", sha("e"), ""), nil)
@@ -270,7 +270,7 @@ func returnsToImplement(t *testing.T, d *devWorld, tests, integ, impl contract.U
 // own output; the change, rebased and checked again, conflicts a second time and that opens a failure gate on the
 // second integrate run.
 func TestAConflictReturnsToImplementOnceThenOpensAGate(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	tests, impl, _, integ := toIntegrate(t, d)
 	d.admit(integ)
 	body := integrateBody("conflict", sha("e"), "")
@@ -303,7 +303,7 @@ func TestAConflictReturnsToImplementOnceThenOpensAGate(t *testing.T) {
 // A red check on the merged tree goes back to implement with the check's output and the merged commit as its input;
 // the second red check after a merge opens a failure gate.
 func TestARedCheckAfterTheMergeReturnsToImplementOnceThenOpensAGate(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	tests, impl, _, integ := toIntegrate(t, d)
 	d.admit(integ)
 	body := integrateBody("failed", sha("e"), sha("c"))
@@ -346,7 +346,7 @@ func TestAnUnfitIntegrateResultFailsInvalidOutput(t *testing.T) {
 			integrateBody("skipped", sha("e"), "")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := newDevWorld(t, "dev.repo")
+			d := newDevWorldV8(t)
 			_, _, _, integ := toIntegrate(t, d)
 			d.admit(integ)
 			d.finish(integ, tc.schema, tc.key, tc.body, nil)

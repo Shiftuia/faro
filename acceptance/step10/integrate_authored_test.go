@@ -47,12 +47,12 @@ const (
 	authoredTest     = "tests/guide_test.go"
 )
 
-// authoredDeclaration is the shipped dev.repo without its review stage, active and named devProbe: write_tests,
+// authoredDeclaration is dev.repo v8 as released without its review stage, active and named devProbe: write_tests,
 // implement (its protect_outputs_of write_tests as shipped), check, deliver and integrate, a passed check delivering.
 func authoredDeclaration(t *testing.T) []byte {
 	t.Helper()
 	var d map[string]any
-	must(t, json.Unmarshal(shipped.WorkType(t, "dev.repo"), &d))
+	must(t, json.Unmarshal(shipped.Released(t, "dev.repo", 8), &d))
 	d["name"], d["status"] = devProbe, "active"
 	delete(d, "gaps")
 	var stages []any

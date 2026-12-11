@@ -36,6 +36,13 @@
     },
     "notify_on_end": {"anyOf": [{"type": "boolean"}, {"type": "null"}], "description": "Does this task notify when it ends; absent or null, its work type's notify_on_end. Intake records the effective value on the task."},
     "rerun_of_task_id": {"$ref": "common.v1.json#/$defs/task_id", "description": "The earlier task this one runs again."},
+    "gate_on_failure": {
+      "type": "array",
+      "items": {"$ref": "common.v1.json#/$defs/failure_class"},
+      "uniqueItems": true,
+      "maxItems": 32,
+      "description": "Failure classes on which this task opens the failure gate even though its work type's ends_on_failure lists them, so the owner may answer it (extend_budget on budget_exhausted, say) instead of losing the task; absent or empty, the declaration decides alone. A class the declaration does not end on follows the retry ladder either way."
+    },
     "release": {"type": "boolean", "description": "Absent or true: queued at intake. False: recorded in backlog, not admitted until released (POST /v1/tasks/{id}/release), which re-validates the spec and re-pins the work type against the current config."},
     "labels": {
       "type": "array",

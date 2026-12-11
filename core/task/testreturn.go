@@ -10,6 +10,9 @@ import (
 // noTestsOutcome is the test author's outcome whose reasons the inputs.no_tests member of later jobs carries.
 const noTestsOutcome contract.StageOutcome = "no_tests"
 
+// recheckOutcome is the implementer's outcome whose recheck member names the flaky tests a landing files.
+const recheckOutcome contract.StageOutcome = "recheck"
+
 // returnState is where a task stands in its declaration's test return, read from the runs alone so that a
 // decision gate between the author's run and its answer, and a halt, change nothing: a return is task state
 // that history already holds, never a trailer or a harvest guess.

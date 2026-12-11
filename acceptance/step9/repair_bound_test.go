@@ -17,15 +17,12 @@ import (
 	"github.com/Shiftuia/faro/resultschema"
 )
 
-// implementV4Result points job at the shipped faro/result.implement.v4, as a start job of dev.repo's implement
-// stage carries it.
+// implementV4Result points job at faro/result.implement.v4, as a start job of dev.repo v8's implement stage carries
+// it.
 func implementV4Result(t *testing.T, job *contract.Job) {
 	t.Helper()
 	const file = "result.implement.v4.json"
-	raw, ok := shipped.AllSchemas(t)["schemas/"+file]
-	if !ok {
-		t.Fatalf("%s is not shipped", file)
-	}
+	raw := shipped.ResultSchemaFile(t, "schemas/"+file)
 	s, err := resultschema.Parse(file, raw)
 	must(t, err)
 	job.Spec.Agent.Result = contract.AgentSpecResult{ID: s.ID(), SHA256: s.SHA256(), Schema: string(raw), Wire: string(s.Wire())}

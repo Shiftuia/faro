@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -226,7 +227,7 @@ func TestRebaseRetryChecksTheRecordedChangeOnCurrentMain(t *testing.T) {
 		}
 		equal(t, "the rebased commit's diff from main", git(t, clone, "diff", "--name-only", fixed, string(commit)), "notes/change.txt")
 		want := contract.StageOutput{RepoID: repo.ID, Base: contract.GitSHA(fixed), Commit: commit, Ref: outRefOf(rebased.ID)}
-		if rebased.Output == nil || *rebased.Output != want {
+		if rebased.Output == nil || !reflect.DeepEqual(*rebased.Output, want) {
 			t.Fatalf("rebased check output %+v, want %+v", rebased.Output, want)
 		}
 		equal(t, "the rebased check's out ref", refIn(t, repo.Path, outRefOf(rebased.ID)), string(commit))

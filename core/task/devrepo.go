@@ -74,7 +74,6 @@ func followExhaustedEdge(
 	outcome contract.StageOutcome,
 	maxTraversals int,
 	exhausted contract.EdgeExhausted,
-	res contract.EventPayloadStageRunEndedResult,
 	env Env,
 	ids IDSource,
 	closeRun *CloseRun,
@@ -85,20 +84,7 @@ func followExhaustedEdge(
 		question := edgeBoundQuestion(ended.Stage, outcome, maxTraversals)
 		return openFailureGate(s, in, inTS, ended.ID, question, ctx, env, ids, closeRun)
 	case exhausted.End != nil:
-		deliveryRef, err := deliveryRefFromResult(s, res, env)
-		if err != nil {
-			return Output{}, err
-		}
-		from := s.Task.Record.State
-		taskOutcome := &contract.Outcome{Code: *exhausted.End, DeliveryRef: deliveryRef}
-		s.Task.Record.State = contract.TaskStateDone
-		s.Task.Record.PendingIntent = nil
-		s.Task.Record.Outcome = taskOutcome
-		s.Task.Record.ClosedAt = ptr(in.Event.Ts)
-		s.Task.Record.UpdatedAt = in.Event.Ts
-		ev := makeDerived(in, ids, contract.EventKindTaskStateChanged, nil, contract.EventPayloadTaskStateChanged{
-			From: &from, To: contract.TaskStateDone, Cause: contract.StateCauseGraphEnd, Outcome: cloneOutcome(taskOutcome),
-		})
+		ev := endTask(&s, in, *exhausted.End, newestOutputRef(s.Runs), ids)
 		return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}, nil
 	default:
 		return Output{}, errors.New("task: edge exhausted target names neither gate nor end")
@@ -190,4 +176,40 @@ func writesProtectedPathsPtr(v bool) *bool {
 		return nil
 	}
 	return &v
+}
+
+// maxTestWeakeningRuns is job.v1 inputs.test_weakening's bound on runs listed.
+const maxTestWeakeningRuns = 50
+
+// testWeakeningInput is, for a read-only job, one entry per succeeded run of a stage in inputFrom whose recorded output
+// names test weakenings, oldest first and the newest maxTestWeakeningRuns: what the review must find a written reason
+// for (work-types-and-roles: "Test weakening for the review"). Nil when no output names any.
+func testWeakeningInput(runs []Run, inputFrom []contract.Key) []contract.RunTestWeakening {
+	var out []contract.RunTestWeakening
+	for _, r := range runs {
+		rec := r.Record
+		if rec.State != contract.StageRunStateSucceeded || rec.Output == nil || len(rec.Output.TestWeakening) == 0 ||
+			!slices.Contains(inputFrom, rec.Stage) {
+			continue
+		}
+		out = append(out, contract.RunTestWeakening{StageRunID: rec.ID, Items: slices.Clone(rec.Output.TestWeakening)})
+	}
+	if len(out) > maxTestWeakeningRuns {
+		out = out[len(out)-maxTestWeakeningRuns:]
+	}
+	return out
+}
+
+// newestOutputRef is the ref@commit of the newest output any run of the task recorded, "" never: nil without one. An
+// end an exhausted edge takes names it, so a resubmitted task continues from the last tree (work-types-and-roles:
+// "Bounded edges"); the out ref stays until workspace retention.
+func newestOutputRef(runs []Run) *string {
+	for i := len(runs) - 1; i >= 0; i-- {
+		rec := runs[i].Record
+		if rec.State == contract.StageRunStateSucceeded && rec.Output != nil {
+			v := rec.Output.Ref + "@" + string(rec.Output.Commit)
+			return &v
+		}
+	}
+	return nil
 }

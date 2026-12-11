@@ -20,10 +20,10 @@ type FoundSpec struct {
 // one per distinct non-blocking review finding, each a spec of the parent's work type left unreleased at p3.
 // A result without a found member (a schema released before found items) asks for none. The key of a spec is
 // derived from the parent and the item alone, so a retried run or a later run of the task that reports the item
-// again names the same key and the writer files it once. An item whose text breaks the task spec's own rules is
-// left out: the result schema bounds it, so only a schema that drifted could produce one, and it must not roll
-// back the run's end.
-func FoundSpecs(parent contract.TaskRecord, res contract.EventPayloadStageRunEndedResult, repoKnown func(contract.Key) bool) []FoundSpec {
+// again names the same key and the writer files it once. An item's title or brief past the cap of the field faro
+// copies it into is clipped, never refused (a brief keeps a marker naming the run whose stored result holds all of
+// it); an item whose text still breaks the task spec's own rules is left out, and must not roll back the run's end.
+func FoundSpecs(parent contract.TaskRecord, run contract.UUID, res contract.EventPayloadStageRunEndedResult, repoKnown func(contract.Key) bool) []FoundSpec {
 	items, ok := res.Body["found"].([]any)
 	if !ok {
 		return nil
@@ -33,6 +33,7 @@ func FoundSpecs(parent contract.TaskRecord, res contract.EventPayloadStageRunEnd
 	seen := map[string]bool{}
 	add := func(identity, title, brief, repo string, tier contract.Tier, kind string) {
 		repoID := contract.Key(repo)
+		title, brief = clipRunes(title, titleMaxRunes), clipBrief(brief, run)
 		if repo != "" && !repoKnown(repoID) {
 			// An item the owner can still read is better than one lost: it lands in the parent's repo, naming the repo it meant.
 			brief += "\n\nThe finder named repo " + repo + ", which is not configured."
@@ -65,6 +66,65 @@ func FoundSpecs(parent contract.TaskRecord, res contract.EventPayloadStageRunEnd
 		where := path + ":" + lineOf(m["line"])
 		// The line drifts as implement edits the file; the path and the words name the finding.
 		add("finding\x00"+path+"\x00"+message, oneLine(path+": "+message, 200), where+": "+message, "", contract.TierS, "debt")
+	}
+	return specs
+}
+
+// titleMaxRunes and foundBriefMaxRunes are the caps of a filed task's title (task-spec.v1) and of the part of a found
+// brief faro copies whole.
+const (
+	titleMaxRunes      = 200
+	foundBriefMaxRunes = 4000
+)
+
+// clipBrief is brief whole up to foundBriefMaxRunes, else its first foundBriefMaxRunes runes and a marker naming run,
+// whose stored result keeps all of it.
+func clipBrief(brief string, run contract.UUID) string {
+	if utf8.RuneCountInString(brief) <= foundBriefMaxRunes {
+		return brief
+	}
+	return clipRunes(brief, foundBriefMaxRunes) + "\n\n[Cut at " + strconv.Itoa(foundBriefMaxRunes) +
+		" characters by faro; the whole text is in the stored result of stage run " + string(run) + ".]"
+}
+
+// clipRunes is s cut to n runes.
+func clipRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n])
+}
+
+// FlakySpecs are the backlog tasks a landing asks faro to file for the flaky tests the task's recheck runs named: one
+// per distinct test, "flaky: <test>", a defect at tier S in the parent's repo whose brief is the recheck's evidence.
+// Only an integrate result that landed asks for any, so a task that never lands files none (work-types-and-roles:
+// "Recheck").
+func FlakySpecs(parent contract.TaskRecord, runs []Run, res contract.EventPayloadStageRunEndedResult) []FoundSpec {
+	if res.Schema != contract.OutputContractFaroResultIntegrateV2 || res.RoutingKey != contract.StageOutcomeLanded {
+		return nil
+	}
+	var specs []FoundSpec
+	seen := map[string]bool{}
+	for _, r := range runs {
+		rec := r.Record
+		if rec.State != contract.StageRunStateSucceeded || rec.RoutingKey == nil || *rec.RoutingKey != recheckOutcome || rec.Result == nil {
+			continue
+		}
+		body, _ := (*rec.Result)[string(recheckOutcome)].(map[string]any)
+		tests, _ := body["tests"].([]any)
+		evidence := str(body, "evidence")
+		for _, raw := range tests {
+			test, _ := raw.(string)
+			if test == "" || seen[test] {
+				continue
+			}
+			seen[test] = true
+			brief := "Flaky test: " + test + "\n\nA failed check passed on a rerun of the same tree.\n\nEvidence:\n" + clipBrief(evidence, rec.ID)
+			spec := foundSpec(parent, clipRunes("flaky: "+oneLine(test, titleMaxRunes), titleMaxRunes), brief, primaryRepo(parent.Spec), contract.TierS, "defect")
+			if validateTaskSpecEnums(spec) == nil {
+				specs = append(specs, FoundSpec{Spec: spec, Identity: "flaky\x00" + test})
+			}
+		}
 	}
 	return specs
 }

@@ -5,7 +5,7 @@ env = []
 
 [dev]
 toolchain = "go"
-protected_paths = ["acceptance", "tools", "testdata", "contracts"]
+protected_paths = ["tools", "contracts"]
 scratch_mib = 4096
 
 [dev.check]

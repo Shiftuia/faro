@@ -71,7 +71,7 @@ func conflictOnE(t *testing.T, d *devWorld) (tests, impl, again contract.UUID, j
 // neither does the implement run a red merged check returns to.
 func TestAnImplementJobAfterAConflictCarriesItsRebase(t *testing.T) {
 	t.Run("a conflict", func(t *testing.T) {
-		d := newDevWorld(t, "dev.repo")
+		d := newDevWorldV8(t)
 		tests := d.submit()
 		wantNoRebase(t, d.admit(tests), "write_tests")
 		d.finish(tests, testsSchema, contract.StageOutcomeDone, testsBody("done"), output(tests, sha("b"), sha("1")))
@@ -88,7 +88,7 @@ func TestAnImplementJobAfterAConflictCarriesItsRebase(t *testing.T) {
 		wantRebase(t, job, sha("e"), sha("b"))
 	})
 	t.Run("a red merged check", func(t *testing.T) {
-		d := newDevWorld(t, "dev.repo")
+		d := newDevWorldV8(t)
 		_, impl, _, integ := toIntegrate(t, d)
 		d.admit(integ)
 		d.finish(integ, integrateSchema, contract.StageOutcomeFailed, integrateBody("failed", sha("e"), sha("c")), nil)
@@ -105,7 +105,7 @@ func TestAnImplementJobAfterAConflictCarriesItsRebase(t *testing.T) {
 // and an output whose base no output of the task holds roots there with no integrate result in the history at all.
 func TestDiffBaseIsTheRootOfTheNewestOutputsChain(t *testing.T) {
 	t.Run("an output on a conflict's main", func(t *testing.T) {
-		d := newDevWorld(t, "dev.repo")
+		d := newDevWorldV8(t)
 		_, _, again, _ := conflictOnE(t, d)
 		d.finish(again, implSchema, contract.StageOutcomeDone, implDone(), output(again, sha("e"), sha("3")))
 		check := d.next(again, "check")
@@ -125,7 +125,7 @@ func TestDiffBaseIsTheRootOfTheNewestOutputsChain(t *testing.T) {
 		wantDiffBase(t, d.admit(integ), "the second integrate", sha("e"))
 	})
 	t.Run("a returned run that asked a question", func(t *testing.T) {
-		d := newDevWorld(t, "dev.repo")
+		d := newDevWorldV8(t)
 		_, _, asked, _ := conflictOnE(t, d)
 		d.finish(asked, implSchema, contract.StageOutcomeBlocked, implBody("blocked"), output(asked, sha("e"), sha("3")))
 		g := d.openGate()
@@ -147,7 +147,7 @@ func TestDiffBaseIsTheRootOfTheNewestOutputsChain(t *testing.T) {
 	})
 	t.Run("a rebased check's output", rebasedCheckRootsTheLanding)
 	t.Run("no integrate result", func(t *testing.T) {
-		d := newDevWorld(t, "dev.repo")
+		d := newDevWorldV8(t)
 		tests := d.submit()
 		d.admit(tests)
 		d.finish(tests, testsSchema, contract.StageOutcomeDone, testsBody("done"), output(tests, sha("b"), sha("1")))
@@ -164,7 +164,7 @@ func TestDiffBaseIsTheRootOfTheNewestOutputsChain(t *testing.T) {
 // rebasedCheckRootsTheLanding: a check rebased by rebase_retry records its output on main's pin 8; the integrate that
 // lands it measures from 8, not from the tests' base b.
 func rebasedCheckRootsTheLanding(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	tests := d.submit()
 	d.admit(tests)
 	d.finish(tests, testsSchema, contract.StageOutcomeDone, testsBody("done"), output(tests, sha("b"), sha("1")))

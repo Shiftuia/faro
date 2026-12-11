@@ -46,7 +46,9 @@ func TestTestReturnEdgeLoadsOnlyBetweenAnImplementerAndItsTestAuthor(t *testing.
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := shippedDoc(t, "dev.repo")
+			// v8, as released, is otherwise valid with the return moved: v9's test author writes protected paths only
+			// as the return's target.
+			d := releasedDoc(t, "dev.repo", 8)
 			tc.edit(t, d)
 			if _, err := loadNamed(t, d); err == nil || !strings.Contains(err.Error(), "test_return") {
 				t.Fatalf("load = %v, want a refusal naming test_return", err)

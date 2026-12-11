@@ -131,7 +131,7 @@ func toReturn(t *testing.T, d *devWorld) (tests, impl, returned contract.UUID) {
 // The returned test author gets the implementer's test_wrong as its input, continues from the implementer's recorded
 // tree, may write the protected paths, and its job names the return it answers.
 func TestTestWrongReturnsTheTaskToTheTestAuthor(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	_, impl, returned := toReturn(t, d)
 	job := d.admit(returned)
 	stageResultFrom(t, job, impl, "implement", "test_wrong")
@@ -147,7 +147,7 @@ func TestTestWrongReturnsTheTaskToTheTestAuthor(t *testing.T) {
 // listing 20 tests, each with its reason, is accepted: the task goes to the test author with no gate, and the
 // author's job carries the whole list and the evidence, so one answer covers every disputed test.
 func TestManyWrongTestsReturnToTheTestAuthorInOneReturn(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	tests := d.submit()
 	d.admit(tests)
 	d.finish(tests, testsSchema, contract.StageOutcomeDone, testsBody("done"), output(tests, sha("b"), sha("1")))
@@ -174,7 +174,7 @@ func TestManyWrongTestsReturnToTheTestAuthorInOneReturn(t *testing.T) {
 // protected, its input the author's done, and its job lets an unchanged tree end done. Only that run does: once the
 // answered rerun has passed on to check, a later implement run is ordinary again.
 func TestFixedTestsRunImplementFreshOnThem(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	tests, impl, returned := toReturn(t, d)
 	d.admit(returned)
 	d.finish(returned, testsSchema, contract.StageOutcomeDone, testsBody("done"), output(returned, sha("2"), sha("3")))
@@ -210,7 +210,7 @@ func TestFixedTestsRunImplementFreshOnThem(t *testing.T) {
 // test_right answers the return with the tests kept: implement runs fresh on its own recorded tree with the author's
 // reason as input, the first tests output alone protected.
 func TestTestRightKeepsTheTestsAndRunsImplementFresh(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	tests, impl, returned := toReturn(t, d)
 	d.admit(returned)
 	r := d.finish(returned, testsSchema, "test_right", testsBody("test_right"), nil)
@@ -239,14 +239,14 @@ func TestTestRightKeepsTheTestsAndRunsImplementFresh(t *testing.T) {
 // (Once answered, a return leaves no write_tests run to answer: past the bound the gate's retry runs implement.)
 func TestTestRightWithoutAReturnIsInvalidOutput(t *testing.T) {
 	t.Run("the first write_tests run", func(t *testing.T) {
-		d := newDevWorld(t, "dev.repo")
+		d := newDevWorldV8(t)
 		tests := d.submit()
 		d.admit(tests)
 		d.finish(tests, testsSchema, "test_right", testsBody("test_right"), nil)
 		wantInvalidOutput(t, d, tests)
 	})
 	t.Run("after a question with no return", func(t *testing.T) {
-		d := newDevWorld(t, "dev.repo")
+		d := newDevWorldV8(t)
 		asked := d.submit()
 		d.admit(asked)
 		d.finish(asked, testsSchema, contract.StageOutcomeBlocked, testsBody("blocked"), output(asked, sha("b"), sha("1")))
@@ -278,7 +278,7 @@ func (d *devWorld) answerAndResume(stage contract.Key) contract.UUID {
 func TestQuestionDuringAReturnKeepsItOutstanding(t *testing.T) {
 	for _, answer := range []contract.StageOutcome{contract.StageOutcomeDone, "test_right"} {
 		t.Run(string(answer), func(t *testing.T) {
-			d := newDevWorld(t, "dev.repo")
+			d := newDevWorldV8(t)
 			_, impl, returned := toReturn(t, d)
 			d.admit(returned)
 			d.finish(returned, testsSchema, contract.StageOutcomeBlocked, testsBody("blocked"), nil)
@@ -303,7 +303,7 @@ func TestQuestionDuringAReturnKeepsItOutstanding(t *testing.T) {
 // unchanged done is an empty commit, as on any run right after the tests: outcome_rules_test.go), and neither
 // write_tests job names a return.
 func TestTestsAcrossAGateAreNoReturn(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	asked := d.submit()
 	d.admit(asked)
 	d.finish(asked, testsSchema, contract.StageOutcomeBlocked, testsBody("blocked"), output(asked, sha("b"), sha("1")))
@@ -317,7 +317,7 @@ func TestTestsAcrossAGateAreNoReturn(t *testing.T) {
 // A task returns a test once: the rerun's own test_wrong takes the bounded edge's failure gate on that run, and the
 // test author does not run again; the gate's retry runs implement.
 func TestSecondTestWrongOpensAFailureGate(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	_, _, returned := toReturn(t, d)
 	d.admit(returned)
 	d.finish(returned, testsSchema, contract.StageOutcomeDone, testsBody("done"), output(returned, sha("2"), sha("3")))
@@ -349,7 +349,7 @@ func TestTestReturnPayloadsArePresentExactlyOnTheirOutcome(t *testing.T) {
 		{"done with a test_right reason", "write_tests", contract.StageOutcomeDone, func(b map[string]any) { b["test_right"] = rightTest() }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := newDevWorld(t, "dev.repo")
+			d := newDevWorldV8(t)
 			var run contract.UUID
 			var schema contract.OutputContract
 			var body map[string]any

@@ -77,6 +77,12 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 		if end, ok := strOrNil(to["end"]); ok {
 			ends[end] = true
 		}
+		// A bounded edge past its bound may end the task instead of opening a gate (dev.repo v9's every bound).
+		if exhausted, ok := em["exhausted"].(map[string]any); ok {
+			if end, ok := strOrNil(exhausted["end"]); ok {
+				ends[end] = true
+			}
+		}
 		if !slices.Contains(outcomes[stageContract(src)], on) {
 			errs = append(errs, "edge "+from+"/"+on+": outcome not producible")
 		}

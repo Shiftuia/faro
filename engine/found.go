@@ -13,12 +13,13 @@ import (
 )
 
 // applyEndFiling applies a run's end and, when that end is an accepted success, files the backlog tasks its result
-// asks for (found items and non-blocking review findings) in the same transaction, so a run that was refused, failed
+// asks for (found items, non-blocking review findings and, on a landing, the flaky tests a recheck named) in the same transaction, so a run that was refused, failed
 // or rejected files nothing and a retried report files nothing twice.
 func (w *writer) applyEndFiling(ctx context.Context, r runReport, ended contract.EventPayloadStageRunEnded) (outcome, error) {
 	var specs []task.FoundSpec
 	if ended.State == contract.TerminalStageRunStateSucceeded && ended.Result != nil {
-		specs = task.FoundSpecs(r.agg.state.Task.Record, *ended.Result, w.repoConfigured)
+		specs = task.FoundSpecs(r.agg.state.Task.Record, r.record.ID, *ended.Result, w.repoConfigured)
+		specs = append(specs, task.FlakySpecs(r.agg.state.Task.Record, r.agg.state.Runs, *ended.Result)...)
 	}
 	out, err := w.applyTask(ctx, r.ev, ended, r.agg)
 	if err != nil || out.rejected != nil || len(specs) == 0 {

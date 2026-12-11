@@ -181,6 +181,13 @@ type AgentSpecInputs struct {
 	// its input_from lists; null when none has one, and the run starts from its
 	// repos' pins.
 	StageResult *StageResult `json:"stage_result"`
+
+	// Filled by core on a read-only (ro-main) job: one entry per succeeded run of a
+	// stage the job's stage lists in input_from whose recorded output carries
+	// test_weakening, oldest first, the newest 50; absent when none does. The review
+	// reads it as the list of test weakenings the implement summary must give a
+	// reason for.
+	TestWeakening []RunTestWeakening `json:"test_weakening,omitzero"`
 }
 
 type AgentSpecInputsGateAnswer struct {
@@ -3353,7 +3360,9 @@ type Outcome struct {
 	// Code corresponds to the JSON schema field "code".
 	Code OutcomeCode `json:"code"`
 
-	// The delivery's ref@commit (delivery.v2).
+	// The delivery's ref@commit (delivery.v2); on an end an exhausted edge took,
+	// the ref@commit of the task's newest recorded output (its refs/faro/out ref,
+	// kept until workspace retention), so a resubmitted task can continue from it.
 	DeliveryRef *string `json:"delivery_ref"`
 
 	// Gate whose option ended the task, if any.
@@ -3802,6 +3811,16 @@ type RunManifest struct {
 	WrittenAt Timestamp `json:"written_at"`
 }
 
+// What one run's change does that may weaken the tests (common.v1
+// stage_output.test_weakening).
+type RunTestWeakening struct {
+	// That output's test_weakening, in its order.
+	Items []TestWeakening `json:"items"`
+
+	// The run whose recorded output carries the items.
+	StageRunID UUID `json:"stage_run_id"`
+}
+
 // Lowercase hex (semantic rule).
 type SHA256 string
 
@@ -3976,6 +3995,11 @@ type StageOutput struct {
 
 	// RepoID corresponds to the JSON schema field "repo_id".
 	RepoID Key `json:"repo_id"`
+
+	// What the run's own change (from the commit it started at to commit) does that
+	// may weaken the tests, in path order, at most 200; absent when it does nothing
+	// of the kind.
+	TestWeakening []TestWeakening `json:"test_weakening,omitzero"`
 }
 
 type StageRepoLease struct {
@@ -4489,6 +4513,13 @@ type TaskSpec struct {
 	// Prose for the agent only. No faro decision reads it.
 	BriefMD string `json:"brief_md"`
 
+	// Failure classes on which this task opens the failure gate even though its work
+	// type's ends_on_failure lists them, so the owner may answer it (extend_budget on
+	// budget_exhausted, say) instead of losing the task; absent or empty, the
+	// declaration decides alone. A class the declaration does not end on follows the
+	// retry ladder either way.
+	GateOnFailure []FailureClass `json:"gate_on_failure,omitzero"`
+
 	// IdempotencyKey corresponds to the JSON schema field "idempotency_key".
 	IdempotencyKey IdempotencyKey `json:"idempotency_key"`
 
@@ -4696,6 +4727,39 @@ type TestReturnSide string
 
 const TestReturnSideAnswer TestReturnSide = "answer"
 const TestReturnSideRerun TestReturnSide = "rerun"
+
+// One way a change may weaken the tests, computed by Faro from the run's diff by
+// parsing the files (never a regular expression): information for the review,
+// never a gate.
+type TestWeakening struct {
+	// What changed, for the reader: the assertion counts before and after, the
+	// changed test command.
+	Detail *string `json:"detail"`
+
+	// deleted_file: a test file the change deletes; deleted_test: a test function or
+	// case it deletes from a file it keeps; added_skip: a skip it adds (Go t.Skip,
+	// pytest.mark.skip or xfail, a JavaScript .skip or .only); fewer_assertions: a
+	// test file whose assertion count drops; test_config: an edit of how tests run
+	// (go test flags in a Makefile or script, pytest.ini, conftest.py, a vitest, jest
+	// or playwright config).
+	Kind TestWeakeningKind `json:"kind"`
+
+	// The test the item is about, as its file names it (TestLeaseReclaim,
+	// test_reclaim); null for an item about the whole file.
+	Name *string `json:"name"`
+
+	// The changed file, a test file or a test configuration file, as the commit names
+	// it.
+	Path RelPath `json:"path"`
+}
+
+type TestWeakeningKind string
+
+const TestWeakeningKindAddedSkip TestWeakeningKind = "added_skip"
+const TestWeakeningKindDeletedFile TestWeakeningKind = "deleted_file"
+const TestWeakeningKindDeletedTest TestWeakeningKind = "deleted_test"
+const TestWeakeningKindFewerAssertions TestWeakeningKind = "fewer_assertions"
+const TestWeakeningKindTestConfig TestWeakeningKind = "test_config"
 
 // One parallelism variable of a toolchain, set on its dev containers from the
 // run's lease size (run-isolation).

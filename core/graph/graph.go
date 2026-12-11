@@ -109,7 +109,7 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 	if err := checkProtectOutputsOf(stages); err != nil {
 		return nil, err
 	}
-	if err := checkWritesProtectedPaths(stages); err != nil {
+	if err := checkWritesProtectedPaths(stages, decl.Edges); err != nil {
 		return nil, err
 	}
 	gateKinds, err := buildGateKinds(decl.GateKinds)
@@ -761,8 +761,9 @@ func checkProtectOutputsOf(stages map[contract.Key]contract.WorkTypeStage) error
 }
 
 // checkTestReturn applies work-type.v2's test_return loader rule: at most one such edge; it leaves an agent stage
-// to a stage that stage's protect_outputs_of names, is bounded, and its target writes the protected paths and
-// answers on done and on each outcome its rules make an answer back to the source.
+// to another stage, is bounded, and its target writes the protected paths and answers on done and on each outcome its
+// rules make an answer back to the source. The source need not protect the target's output: a return may be
+// optional.
 func checkTestReturn(list []contract.Edge, stages map[contract.Key]contract.WorkTypeStage) (*TestReturn, error) {
 	var found *TestReturn
 	for _, e := range list {
@@ -777,8 +778,8 @@ func checkTestReturn(list []contract.Edge, stages map[contract.Key]contract.Work
 			return nil, errors.New("graph: test_return edge " + id + " must target a stage and declare max_traversals")
 		}
 		src, to := stages[e.From], stages[*e.To.Stage]
-		if src.Agent == nil || !slices.Contains(src.Agent.ProtectOutputsOf, *e.To.Stage) {
-			return nil, errors.New("graph: test_return edge " + id + " must target a stage the source's protect_outputs_of names")
+		if src.Agent == nil || *e.To.Stage == e.From {
+			return nil, errors.New("graph: test_return edge " + id + " must leave an agent stage for another stage")
 		}
 		if to.Agent == nil || !to.Agent.WritesProtectedPaths {
 			return nil, errors.New("graph: test_return edge " + id + " must target a stage that declares writes_protected_paths")
@@ -820,10 +821,16 @@ func answersOf(s contract.WorkTypeStage, from contract.Key, on contract.StageOut
 
 // checkWritesProtectedPaths applies work-type.v2's loader rule: writes_protected_paths sits only
 // on an rw-main execute stage whose output some other stage's protect_outputs_of names, since what
-// it wrote is then protected by that stage's output instead of by the repo contract
-// (work-types-and-roles: "Who writes protected paths").
-func checkWritesProtectedPaths(stages map[contract.Key]contract.WorkTypeStage) error {
+// it wrote is then protected by that stage's output instead of by the repo contract, or
+// that the test_return edge targets, the author of the oracle machinery (work-types-and-roles:
+// "Who writes protected paths").
+func checkWritesProtectedPaths(stages map[contract.Key]contract.WorkTypeStage, edges []contract.Edge) error {
 	protected := make(map[contract.Key]bool, len(stages))
+	for _, e := range edges {
+		if e.TestReturn && e.To.Stage != nil {
+			protected[*e.To.Stage] = true
+		}
+	}
 	for _, s := range stages {
 		if s.Agent == nil {
 			continue
@@ -838,7 +845,7 @@ func checkWritesProtectedPaths(stages map[contract.Key]contract.WorkTypeStage) e
 			continue
 		}
 		if !isRwMainExecute(s) || !protected[id] {
-			return errors.New("graph: stage " + string(id) + " declares writes_protected_paths without a stage that protects its output")
+			return errors.New("graph: stage " + string(id) + " declares writes_protected_paths without a stage that protects its output or a test return to it")
 		}
 	}
 	return nil

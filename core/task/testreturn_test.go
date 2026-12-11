@@ -104,7 +104,7 @@ func TestAnAuthorAfterAQuestionSeesItsQuestionAndTheDispute(t *testing.T) {
 	}
 	s := State{Runs: []Run{returnRun("1", "write_tests", contract.StageOutcomeDone, "a"), wrong, asked, resumed}, Gates: []contract.GateRecord{gate}}
 
-	in := buildAgentInputs(s, 3, []contract.Key{"write_tests", "implement"}, returnDispute(g, s.Gates, s.Runs, "write_tests"))
+	in := buildAgentInputs(s, 3, []contract.Key{"write_tests", "implement"}, nil, returnDispute(g, s.Gates, s.Runs, "write_tests"))
 	if in.GateAnswer == nil || in.GateAnswer.Option != "b" || in.GateAnswer.Reason != nil {
 		t.Fatalf("gate answer = %+v, want the opaque option b without a reason", in.GateAnswer)
 	}

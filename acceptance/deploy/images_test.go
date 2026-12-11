@@ -126,17 +126,16 @@ func faroDev(t *testing.T) contract.DevSettings {
 	return *declared.Dev
 }
 
-// Faro develops itself on its Go toolchain: its repo contract runs `make check` there, keeps the paths an
-// implementing run must not change protected, and gives /scratch 4096 MiB.
+// Faro develops itself on its Go toolchain: its repo contract runs `make check` there, protects exactly the oracle
+// machinery an implementing run must not change (tools and contracts; since dev.repo v9 the implementer may change
+// the tests, acceptance and testdata), and gives /scratch 4096 MiB.
 func TestFaroDevelopsItselfOnTheGoToolchain(t *testing.T) {
 	dev := faroDev(t)
 	if dev.Toolchain != "go" || !slices.Equal(dev.Check.Argv, []string{"make", "check"}) || dev.ScratchMiB != 4096 {
 		t.Errorf("[dev] toolchain %q, check %q, scratch %d MiB; want go, make check, 4096", dev.Toolchain, dev.Check.Argv, dev.ScratchMiB)
 	}
-	for _, path := range []string{"acceptance", "tools", "testdata", "contracts"} {
-		if !slices.Contains(dev.ProtectedPaths, contract.RelPath(path)) {
-			t.Errorf("protected paths %q lack %s", dev.ProtectedPaths, path)
-		}
+	if want := []contract.RelPath{"tools", "contracts"}; !slices.Equal(dev.ProtectedPaths, want) {
+		t.Errorf("protected paths %q, want %q", dev.ProtectedPaths, want)
 	}
 }
 

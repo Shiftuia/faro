@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -65,6 +66,86 @@ func WorkTypesDir(t testing.TB) string {
 func WorkType(t testing.TB, name string) []byte {
 	t.Helper()
 	return Read(t, "config/work-types/"+name+".json")
+}
+
+// Released is the declaration name as version released it, frozen under acceptance/internal/shipped/released: what
+// a task pinned to that version keeps running on after a newer version ships (dev.repo v8, whose implementer may not
+// change the tests, beside v9, whose implementer may).
+func Released(t testing.TB, name string, version int) []byte {
+	t.Helper()
+	return Read(t, releasedDir+"/"+name+".v"+strconv.Itoa(version)+".json")
+}
+
+// releasedDir holds the released declarations and, under schemas/, the result schemas they name that no shipped
+// declaration names any more (the loader refuses a schema no declaration names, so those leave config/work-types).
+const releasedDir = "acceptance/internal/shipped/released"
+
+// ResultSchemaFile is the result schema file ("schemas/<file>", as the loader keys it): the shipped one, else the
+// copy a released declaration keeps; it fails the test when neither exists.
+func ResultSchemaFile(t testing.TB, file string) []byte {
+	t.Helper()
+	raw, ok := LookupResultSchema(t, file)
+	if !ok {
+		t.Fatalf("result schema %s is neither shipped nor kept for a released declaration", file)
+	}
+	return raw
+}
+
+// LookupResultSchema is ResultSchemaFile reporting false instead when neither exists.
+func LookupResultSchema(t testing.TB, file string) ([]byte, bool) {
+	t.Helper()
+	for _, path := range []string{filepath.Join(WorkTypesDir(t), filepath.FromSlash(file)),
+		filepath.Join(Root(t), filepath.FromSlash(releasedDir), filepath.FromSlash(file))} {
+		raw, err := os.ReadFile(path)
+		if err == nil {
+			return raw, true
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	return nil, false
+}
+
+// AllWorkTypesReleased are AllWorkTypes with name's declaration replaced by Released(name, version), for a fixture
+// that pins behaviour a newer shipped version changed: the result schemas are those the declarations then name, each
+// shipped or, when no shipped declaration names it any more, the released copy.
+func AllWorkTypesReleased(t testing.TB, name string, version int) map[string][]byte {
+	t.Helper()
+	files := AllWorkTypes(t)
+	files[name+".json"] = Released(t, name, version)
+	named := map[string]bool{}
+	for file, raw := range files {
+		if strings.Contains(file, "/") {
+			continue
+		}
+		var decl struct {
+			Stages []struct {
+				Agent *struct {
+					ResultSchema string `json:"result_schema"`
+				} `json:"agent"`
+			} `json:"stages"`
+		}
+		if err := json.Unmarshal(raw, &decl); err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		for _, s := range decl.Stages {
+			if s.Agent != nil {
+				named["schemas/"+strings.TrimPrefix(s.Agent.ResultSchema, "faro/")+".json"] = true
+			}
+		}
+	}
+	for file := range files {
+		if strings.HasPrefix(file, "schemas/") && !named[file] {
+			delete(files, file)
+		}
+	}
+	for file := range named {
+		if _, ok := files[file]; !ok {
+			files[file] = ResultSchemaFile(t, file)
+		}
+	}
+	return files
 }
 
 // DevPreview is the shipped dev.repo-lite turned into a preview naming the one gap "later": a preview for the tests

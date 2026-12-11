@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -89,7 +90,7 @@ func TestRwRunRecordsItsTreeAsOneCommit(t *testing.T) {
 		base := git(t, repo.Remote, "rev-parse", "refs/heads/main")
 		ref := outRefOf(job.StageRunID)
 		want := contract.StageOutput{RepoID: repo.ID, Base: contract.GitSHA(base), Commit: run.Output.Commit, Ref: ref}
-		if *run.Output != want {
+		if !reflect.DeepEqual(*run.Output, want) {
 			t.Fatalf("output %+v, want %+v", *run.Output, want)
 		}
 		commit := string(run.Output.Commit)

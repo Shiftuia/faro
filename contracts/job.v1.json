@@ -506,6 +506,30 @@
       },
       "description": "The test author's reasons that the task needs no new or changed test, so a later stage, the review above all, can judge them."
     },
+    "run_test_weakening": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage_run_id",
+        "items"
+      ],
+      "properties": {
+        "stage_run_id": {
+          "$ref": "common.v1.json#/$defs/uuid",
+          "description": "The run whose recorded output carries the items."
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/test_weakening"
+          },
+          "minItems": 1,
+          "maxItems": 200,
+          "description": "That output's test_weakening, in its order."
+        }
+      },
+      "description": "What one run's change does that may weaken the tests (common.v1 stage_output.test_weakening)."
+    },
     "agent_outcome": {
       "type": "object",
       "additionalProperties": false,
@@ -1232,6 +1256,15 @@
             "no_tests": {
               "$ref": "#/$defs/no_tests",
               "description": "Filled by core only for a declaration with a test_return edge, on every job of a stage other than the test author's while the author's newest succeeded run ended no_tests; absent on every other job."
+            },
+            "test_weakening": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/run_test_weakening"
+              },
+              "minItems": 1,
+              "maxItems": 50,
+              "description": "Filled by core on a read-only (ro-main) job: one entry per succeeded run of a stage the job's stage lists in input_from whose recorded output carries test_weakening, oldest first, the newest 50; absent when none does. The review reads it as the list of test weakenings the implement summary must give a reason for."
             },
             "secret_findings": {
               "type": "array",

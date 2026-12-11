@@ -36,13 +36,21 @@ const (
 	fixtureTest = "tests/fixture_test.go"
 )
 
-// returnDeclaration is the shipped dev.repo cut to write_tests, implement and check, active and named devProbe: its
-// writers' edges, the test return included, as shipped, but implement's rerun, which goes to the check (no script
-// ends rerun); a passed check ends checked, a failed one opens a failure gate.
+// returnDeclaration is dev.repo v8 as released (whose implementer may not change the tests; v9 lets it) cut by
+// cutDeclaration.
 func returnDeclaration(t *testing.T) []byte {
 	t.Helper()
+	return cutDeclaration(t, shipped.Released(t, "dev.repo", 8))
+}
+
+// cutDeclaration is the dev.repo declaration raw cut to write_tests, implement and check, active and named devProbe:
+// its writers' edges, the test return included, as declared, but implement's rerun, which goes to the check (no
+// script ends rerun); a passed check ends checked, a failed one opens a failure gate; its terminal outcomes are the
+// ends its edges and their exhausted targets reach, and failed when it ends on a failure class.
+func cutDeclaration(t *testing.T, raw []byte) []byte {
+	t.Helper()
 	var d map[string]any
-	must(t, json.Unmarshal(shipped.WorkType(t, "dev.repo"), &d))
+	must(t, json.Unmarshal(raw, &d))
 	d["name"], d["status"] = devProbe, "active"
 	delete(d, "gaps")
 	d["stages"] = d["stages"].([]any)[:3]
@@ -70,10 +78,20 @@ func returnDeclaration(t *testing.T) []byte {
 			edges = append(edges, e)
 		}
 	}
-	d["edges"], d["terminal_outcomes"] = edges, []any{"checked"}
-	raw, err := json.Marshal(d)
+	terminal := []any{"checked"}
+	for _, e := range edges {
+		if exhausted, ok := e.(map[string]any)["exhausted"].(map[string]any); ok && exhausted["end"] != nil &&
+			!slices.Contains(terminal, exhausted["end"]) {
+			terminal = append(terminal, exhausted["end"])
+		}
+	}
+	if classes, _ := d["ends_on_failure"].([]any); len(classes) > 0 {
+		terminal = append(terminal, "failed")
+	}
+	d["edges"], d["terminal_outcomes"] = edges, terminal
+	out, err := json.Marshal(d)
 	must(t, err)
-	return raw
+	return out
 }
 
 // agentStep is one scripted agent run: the stage it must be, its work on the checkout and its result's members
@@ -159,7 +177,7 @@ func runReturnFlow(t *testing.T, f runFixture, flow returnFlow) returnOutcome {
 	files := map[string][]byte{devProbe + ".json": raw}
 	if flow.schemas == nil {
 		all := shipped.AllSchemas(t)
-		flow.schemas = map[string][]byte{testsSchemaFile: all[testsSchemaFile], implSchemaFile: all[implSchemaFile]}
+		flow.schemas = map[string][]byte{testsSchemaFile: all[testsSchemaFile], implSchemaFile: shipped.ResultSchemaFile(t, implSchemaFile)}
 	}
 	maps.Copy(files, flow.schemas)
 	decls, err := worktype.Load(files)
@@ -270,7 +288,7 @@ func nullMembers(t *testing.T, job contract.Job) map[string]any {
 	}
 	must(t, json.Unmarshal([]byte(job.Spec.Agent.Result.Schema), &schema))
 	out := map[string]any{}
-	for _, member := range []string{"test_right", "no_tests", "test_wrong", "rerun"} {
+	for _, member := range []string{"test_right", "no_tests", "test_wrong", "rerun", "recheck"} {
 		if _, ok := schema.Properties[member]; ok {
 			out[member] = nil
 		}

@@ -50,7 +50,7 @@ func secretGate(t *testing.T, d *devWorld, run contract.UUID) contract.GateRecor
 }
 
 func TestSecretFindingsReachTheGateAndTheRetriedRun(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	tests := d.submit()
 	d.admit(tests)
 	file := "studio/tests/fixtures/faro-v0.44.0/SOURCE.json"
@@ -102,7 +102,7 @@ func TestSecretFindingsReachTheGateAndTheRetriedRun(t *testing.T) {
 // A failure with no finding in its validator errors (a scanner verdict from before findings) opens the same gate
 // with none, and its retried run carries none.
 func TestSecretGateWithoutFindingsNamesNone(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	tests := d.submit()
 	d.admit(tests)
 	d.fail(tests, func(run contract.UUID) task.Input {
@@ -123,7 +123,7 @@ func TestSecretGateWithoutFindingsNamesNone(t *testing.T) {
 // A tree full of findings keeps the gate and the job bounded: the first 50 in the end's order, and a question
 // within its 4000 characters that still names the first.
 func TestSecretFindingsAreBoundedOnTheGateAndTheJob(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	tests := d.submit()
 	d.admit(tests)
 	dir := strings.Repeat("deeply/nested/fixture/", 20)

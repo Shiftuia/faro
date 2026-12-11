@@ -55,13 +55,14 @@ func routedConfig(t *testing.T, cfg contract.Config) contract.Config {
 	return out
 }
 
-// workTypesFixture loads every shipped declaration, dev.repo-lite with its
+// workTypesFixture loads every shipped declaration but dev.repo, which is v8
+// as released (the pipeline these tests render), dev.repo-lite with its
 // stages and edges listed in reverse, plus copies copy-01, copy-02, … of the
 // shipped dev.repo-lite, after mutate changes the files; config is
 // routedConfig.
 func workTypesFixture(t *testing.T, copies int, mutate func(files map[string][]byte)) *fixture {
 	t.Helper()
-	files := shipped.AllWorkTypes(t)
+	files := shipped.AllWorkTypesReleased(t, "dev.repo", 8)
 	for i := 1; i <= copies; i++ {
 		var c object
 		must(t, json.Unmarshal(files["dev.repo-lite.json"], &c))

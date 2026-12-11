@@ -6,6 +6,7 @@ package step3_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,7 +45,8 @@ type devWorld struct {
 }
 
 // devTypeEnv is newEnv over the declaration raw (named name) with every shipped result schema, or the frozen copy in
-// testdata of one no shipped declaration names any more (every schema of an earlier bundle), or one of extra (by
+// testdata of one no shipped declaration names any more (every schema of an earlier bundle) or the released copy
+// shipped keeps of it, or one of extra (by
 // schemas/<file>), and the rows a development type needs: the writable config, both build capacities and the
 // test-author and reviewer roles.
 func devTypeEnv(t *testing.T, name string, raw []byte, extra map[string][]byte) (task.Env, contract.WorkTypeRef) {
@@ -70,10 +72,15 @@ func devTypeEnv(t *testing.T, name string, raw []byte, extra map[string][]byte) 
 			}
 			if !ok {
 				frozen, err := os.ReadFile(filepath.Join("testdata", file))
-				if err != nil {
+				switch {
+				case err == nil:
+					raw = frozen
+				case errors.Is(err, os.ErrNotExist):
+					// A schema only a released declaration still names (dev.repo v8's result.implement.v4).
+					raw = shipped.ResultSchemaFile(t, "schemas/"+file)
+				default:
 					t.Fatal(err)
 				}
-				raw = frozen
 			}
 			files["schemas/"+file] = raw
 		}
@@ -101,6 +108,13 @@ func devTypeEnv(t *testing.T, name string, raw []byte, extra map[string][]byte) 
 func newDevWorld(t *testing.T, name string) *devWorld {
 	t.Helper()
 	return newDevWorldOf(t, name, shipped.WorkType(t, name))
+}
+
+// newDevWorldV8 drives a task pinned to dev.repo v8 as released, the version whose implementer may not change the
+// tests' output and whose exhausted bounds open failure gates: a task pinned to it keeps those rules after v9 ships.
+func newDevWorldV8(t *testing.T) *devWorld {
+	t.Helper()
+	return newDevWorldOf(t, "dev.repo", shipped.Released(t, "dev.repo", 8))
 }
 
 func newDevWorldOf(t *testing.T, name string, raw []byte) *devWorld {
@@ -360,7 +374,7 @@ func devToReview(t *testing.T, d *devWorld) (tests, impl, check, review contract
 // The review reads implement's output read-only and is told the task's diff base, the commit write_tests started
 // from, so it sees the tests and the code together against main.
 func TestReviewJobChecksOutTheImplementOutputWithItsDiffBase(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	_, impl, _, review := devToReview(t, d)
 	job := d.admit(review)
 	equal(t, "review workspace", job.WorkspaceKind, contract.WorkspaceKindRoMain)
@@ -385,7 +399,7 @@ func writesProtected(job contract.Job) bool {
 // Every implement job carries write_tests' output as protected, whatever its own checkout continues from, and never
 // writes the repo contract's protected paths itself.
 func TestImplementJobCarriesTheTestsOutput(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	tests := d.submit()
 	d.admit(tests)
 	d.finish(tests, testsSchema, contract.StageOutcomeDone, testsBody("done"), output(tests, sha("b"), sha("1")))
@@ -423,7 +437,7 @@ func TestImplementJobCarriesTheTestsOutput(t *testing.T) {
 // A test author that asks a question after writing test A, then writes test B once answered, leaves two outputs whose
 // own diffs are A and B alone; the implement job carries both, oldest first, so A stays protected across the gate.
 func TestImplementProtectsEveryTestsOutputAcrossAGate(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	asked := d.submit()
 	d.admit(asked)
 	d.finish(asked, testsSchema, contract.StageOutcomeBlocked, testsBody("blocked"), output(asked, sha("b"), sha("1")))
@@ -459,7 +473,7 @@ func TestImplementProtectsEveryTestsOutputAcrossAGate(t *testing.T) {
 // first, a passing check, an approving review, a delivery from the newest check and a landing of that check's commit,
 // ending landed.
 func TestDevRepoWalksTestsImplementCheckReviewDeliver(t *testing.T) {
-	d := newDevWorld(t, "dev.repo")
+	d := newDevWorldV8(t)
 	_, impl, _, review := devToReview(t, d)
 	d.admit(review)
 	changes := reviewBody("changes", finding("core/task/apply.go", 42, "blocking", "The bound is never read."))
@@ -504,7 +518,7 @@ func TestDevRepoWalksTestsImplementCheckReviewDeliver(t *testing.T) {
 // runs a fresh review of the same output. A blocked review asks its question, and the answer runs the review again.
 func TestReviewChangesAreBoundedAndBlockedAsks(t *testing.T) {
 	t.Run("changes three times", func(t *testing.T) {
-		d := newDevWorld(t, "dev.repo")
+		d := newDevWorldV8(t)
 		_, impl, _, review := devToReview(t, d)
 		for round, digit := range []string{"3", "4"} {
 			d.admit(review)
@@ -528,7 +542,7 @@ func TestReviewChangesAreBoundedAndBlockedAsks(t *testing.T) {
 		equal(t, "retried review session", job.Spec.Agent.Session.Mode, contract.AgentSpecSessionModeNew)
 	})
 	t.Run("blocked asks", func(t *testing.T) {
-		d := newDevWorld(t, "dev.repo")
+		d := newDevWorldV8(t)
 		_, impl, _, review := devToReview(t, d)
 		d.admit(review)
 		d.finish(review, reviewSchema, contract.StageOutcomeBlocked, reviewBody("blocked"), nil)

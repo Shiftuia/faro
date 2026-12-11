@@ -43,3 +43,5 @@ simulation.
   PGDG key is no download: Debian's `postgresql-common` ships it (`/usr/share/postgresql-common/pgdg/`).
 - `-tags realproc` builds with the host's podman and network and runs the gate tests with the host's module cache
   mounted read-only: run `go mod download` (or `make check`) on the host first.
+
+`images_test.go`'s `TestFaroDevelopsItselfOnTheGoToolchain` pins faro's own protected paths to exactly `tools` and `contracts` since dev.repo v9 (task 8794): the implementer may change the tests.

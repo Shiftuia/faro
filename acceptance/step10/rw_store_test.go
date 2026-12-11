@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -98,7 +99,7 @@ func TestRwOutputSurvivesTheStoreAndSeedsTheResume(t *testing.T) {
 	if !found || len(detail.StageRuns) != 1 || len(detail.Gates) != 1 {
 		t.Fatalf("task detail %+v, want one run and its decision gate", detail)
 	}
-	if got := detail.StageRuns[0].Output; got == nil || *got != output {
+	if got := detail.StageRuns[0].Output; got == nil || !reflect.DeepEqual(*got, output) {
 		t.Fatalf("stored run output %v, want %v", got, output)
 	}
 

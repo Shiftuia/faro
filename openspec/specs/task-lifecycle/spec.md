@@ -125,19 +125,27 @@ The test author's `no_tests` result SHALL carry its reasons, SHALL record no out
 - **THEN** each is `invalid_output` behind a failure gate
 
 ### Requirement: Found items become backlog tasks
-When a run ends accepted and its result body carries `found`, the writer SHALL file in the same transaction one unreleased `p3` backlog task, labelled `found-by-<parent seq>`, for each distinct item and each distinct non-blocking finding, never twice for one item; a failed, refused or stale run SHALL file nothing.
+When a run ends accepted and its result body carries `found`, the writer SHALL file in the same transaction one unreleased `p3` backlog task, labelled `found-by-<parent seq>`, for each distinct item and each distinct non-blocking finding, never twice for one item; a failed, refused or stale run SHALL file nothing. A title past 200 characters and a brief past 4000 SHALL be filed clipped, never refused, the brief with a marker naming the run whose stored result keeps all of it.
 
 #### Scenario: Items, findings and retries (step6: TestAnAcceptedImplementFilesEachFoundItemAsABacklogTask, TestARetriedStageFilesNoItemTwice, TestAFailedStageFilesNothing, TestNonBlockingReviewFindingsBecomeBacklogTasks, TestTasksPinnedToDevRepoV4RouteAsBeforeAndFileNothing)
 - **WHEN** an implement result reports two items; the same end is reported again; a later run reports them again; a result is unfit; a review reports non-blocking findings; a `dev.repo` v4 task ends a review
 - **THEN** two tasks are filed once each, on the parent's pinned work type, with the kind as a second label, the parent in the brief and a `task.submitted` caused by the run's end; a failed run and a v4 task file none
 - **AND** an item naming an unconfigured repo is filed in the parent's primary repo with the named repo in its brief
 
+#### Scenario: Over-long text is clipped (step6: TestAnOverLongFoundBriefIsClippedNotDropped)
+- **WHEN** an item's brief runs past 4000 characters; another is exactly 4000
+- **THEN** the first is filed cut at 4000 with a marker naming its run, the run's stored result whole; the second is filed whole
+
 ### Requirement: A declared failure ends the task
-A failure whose class the pinned declaration lists in `ends_on_failure` SHALL end the task `done(failed)` in the failure's transaction, with no retry and no gate, unless a recorded cancel wins; every other class SHALL follow the retry ladder, and a limit with no route left SHALL leave the task `running` with a waiting run.
+A failure whose class the pinned declaration lists in `ends_on_failure` SHALL end the task `done(failed)` in the failure's transaction, with no retry and no gate, unless a recorded cancel wins; a task spec's `gate_on_failure` listing the class SHALL open the failure gate instead (`dev.repo` v9 ends on `budget_exhausted`); every other class SHALL follow the retry ladder, and a limit with no route left SHALL leave the task `running` with a waiting run.
 
 #### Scenario: Client failures end, owner failures gate (agentrun: TestOutputBreakingTheClientSchemaEndsTheTaskFailed, TestAgentRunAuthFailureStillOpensTheFailureGate)
 - **WHEN** an `agent.run` run ends `invalid_output`; another ends `auth`
 - **THEN** the task is `done(failed)` with no gate and no `send_notification`; the failure gate opens and notifies as for any type
+
+#### Scenario: A spec keeps the gate (step3: TestDevRepoV9BudgetExhaustedEndsTheTaskUnlessItsSpecAsksForTheGate)
+- **WHEN** a `dev.repo` v9 `implement` run exhausts its budget, and again in a task whose spec lists `budget_exhausted` in `gate_on_failure`
+- **THEN** the first task is `done(failed)` with no gate and no retry; the second opens the failure gate on the run
 
 #### Scenario: A limit is a wait (agentrun: TestAgentRunLimitWithNoRouteLeftIsAWait, TestAgentRunWithoutCapacityIsAWait)
 - **WHEN** every route of an `agent.run` run is limited with a reset ahead; the broker holds a run's capacity request back
