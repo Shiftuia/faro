@@ -5,11 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/Shiftuia/faro/config"
+	"github.com/Shiftuia/faro/contract"
 )
 
 // sentinelToken stands for the owner's read-only token: no output, message or loaded config may ever hold it.
@@ -108,7 +110,7 @@ func TestValidateAcceptsAPrivateGitReadTokenFile(t *testing.T) {
 func TestValidateRefusesMalformedDevContainerFacts(t *testing.T) {
 	cacheRow := func(key string) func(t *testing.T, f *fixture) {
 		return func(_ *testing.T, f *fixture) {
-			table(f.cfg, "images")[key] = document{"ref": goImage, "cache_env": "GOMODCACHE"}
+			table(f.cfg, "images")[key] = document{"ref": goImage, "caches": goCaches()}
 		}
 	}
 	password := "https://x-access-token:" + sentinelToken + "@github.com"
@@ -130,15 +132,15 @@ func TestValidateRefusesMalformedDevContainerFacts(t *testing.T) {
 		{"a comma in a prefix", []string{"dev.private_module_prefixes"}, "", func(_ *testing.T, f *fixture) {
 			table(f.cfg, "dev")["private_module_prefixes"] = []any{"github.com/a,github.com/b"}
 		}},
-		{"a cache variable starting with a digit", []string{"cache_env"}, "", func(_ *testing.T, f *fixture) {
-			table(table(f.cfg, "images"), "go")["cache_env"] = "1GOMODCACHE"
+		{"a cache variable starting with a digit", []string{"caches", "1GOMODCACHE"}, "", func(_ *testing.T, f *fixture) {
+			table(table(f.cfg, "images"), "go")["caches"] = []any{document{"env": "1GOMODCACHE", "dir": "gomod"}}
 		}},
 		{"a private variable holding a dash", []string{"private_env"}, "", func(_ *testing.T, f *fixture) {
 			table(table(f.cfg, "images"), "go")["private_env"] = "GO-PRIVATE"
 		}},
-		{"a cache row keyed by a nested path", []string{"images", "go/1.27", "cache_env"}, "", cacheRow("go/1.27")},
-		{"a cache row keyed by the parent", []string{"images", "cache_env"}, "", cacheRow("..")},
-		{"a cache row keyed by the root itself", []string{"images", "cache_env"}, "", cacheRow(".")},
+		{"a cache row keyed by a nested path", []string{"images", "go/1.27", "caches"}, "", cacheRow("go/1.27")},
+		{"a cache row keyed by the parent", []string{"images", "caches"}, "", cacheRow("..")},
+		{"a cache row keyed by the root itself", []string{"images", "caches"}, "", cacheRow(".")},
 		{"a relative cache root", []string{"server.cache_root"}, "", func(_ *testing.T, f *fixture) {
 			table(f.cfg, "server")["cache_root"] = "cache"
 		}},
@@ -179,7 +181,7 @@ func TestValidateRefusesMalformedDevContainerFacts(t *testing.T) {
 	}
 }
 
-// A row with no cache_env keeps today's key rule: a nested key such as go/1.27 names no directory and still loads.
+// A row with no caches keeps today's key rule: a nested key such as go/1.27 names no directory and still loads.
 func TestAnImageRowWithoutACacheKeepsItsKey(t *testing.T) {
 	f := newFixture(t)
 	table(f.cfg, "images")["go/1.27"] = document{"ref": goImage}
@@ -211,7 +213,7 @@ func TestResolveRootsResolvesTheCacheRoot(t *testing.T) {
 }
 
 // Well-formed values of every new fact load and read back as written: a token file, a path scope, two private
-// prefixes in order, the go row's two variables, an explicit cache root and cache bound.
+// prefixes in order, the go row's module cache and private variable, an explicit cache root and cache bound.
 func TestDevContainerFactsLoadAsWritten(t *testing.T) {
 	f := newFixture(t)
 	path := filepath.Join(f.root, "github-read.token")
@@ -220,7 +222,7 @@ func TestDevContainerFactsLoadAsWritten(t *testing.T) {
 	dev["git_read_token_file"], dev["git_read_url"] = path, "https://github.com/Shiftuia"
 	dev["private_module_prefixes"] = []any{"github.com/Shiftuia", "example.com/owner"}
 	row := table(table(f.cfg, "images"), "go")
-	row["cache_env"], row["private_env"] = "GOMODCACHE", "GOPRIVATE"
+	row["caches"], row["private_env"] = goCaches(), "GOPRIVATE"
 	cacheRoot := filepath.Join(f.root, "cache")
 	table(f.cfg, "server")["cache_root"] = cacheRoot
 	table(f.cfg, "maintenance")["toolchain_cache_max_mib"] = int64(4096)
@@ -230,8 +232,9 @@ func TestDevContainerFactsLoadAsWritten(t *testing.T) {
 		t.Errorf("dev %+v, want the scope and both prefixes as written", cfg.Dev)
 	}
 	got := cfg.Images["go"]
-	if got.CacheEnv == nil || *got.CacheEnv != "GOMODCACHE" || got.PrivateEnv == nil || *got.PrivateEnv != "GOPRIVATE" {
-		t.Errorf("images.go %+v, want cache_env GOMODCACHE and private_env GOPRIVATE", got)
+	if !slices.Equal(got.Caches, []contract.ToolchainCache{{Env: "GOMODCACHE", Dir: "gomod"}}) ||
+		got.PrivateEnv == nil || *got.PrivateEnv != "GOPRIVATE" {
+		t.Errorf("images.go %+v, want caches GOMODCACHE in gomod and private_env GOPRIVATE", got)
 	}
 	if string(cfg.Server.CacheRoot) != cacheRoot || cfg.Maintenance.ToolchainCacheMaxMiB != 4096 {
 		t.Errorf("cache_root %q and toolchain_cache_max_mib %d, want %q and 4096", cfg.Server.CacheRoot,

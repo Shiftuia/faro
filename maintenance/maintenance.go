@@ -72,8 +72,8 @@ type Maintenance struct {
 	gate AdmissionGate
 	// toolchainCacheMaxMiB bounds each declared toolchain cache; GC empties one over it.
 	toolchainCacheMaxMiB int
-	// cacheDirs is <cache_root>/<key> of every config [images.<key>] row declaring cache_env, by
-	// key: the only directories GC's cache sweep ever looks at.
+	// cacheDirs is <cache_root>/<key> of every config [images.<key>] row declaring caches, by
+	// key (one directory holds all the row's caches): the only directories GC's cache sweep ever looks at.
 	cacheDirs map[string]string
 }
 
@@ -108,11 +108,11 @@ func (m *Maintenance) WithAdmissionGate(gate AdmissionGate) *Maintenance {
 }
 
 // toolchainCacheDirs is <cache_root>/<key> of every config [images.<key>] row declaring
-// cache_env, by key (run-isolation: "One module cache per toolchain").
+// caches, by key (run-isolation: "One module cache per toolchain").
 func toolchainCacheDirs(images contract.ConfigImages, cacheRoot contract.AbsPath) map[string]string {
 	dirs := make(map[string]string, len(images))
 	for key, row := range images {
-		if row.CacheEnv != nil {
+		if len(row.Caches) > 0 {
 			dirs[key] = filepath.Join(string(cacheRoot), key)
 		}
 	}

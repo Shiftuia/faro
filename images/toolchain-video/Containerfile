@@ -79,8 +79,9 @@ RUN apt-get update \
     && tar -C /opt/ffmpeg --strip-components=1 -xJf /tmp/ffmpeg.txz --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' '*/LICENSE.txt' \
     && curl -fsSL -o /tmp/hf-chrome.zip https://storage.googleapis.com/chrome-for-testing-public/${HF_CHROME_VERSION}/linux64/chrome-headless-shell-linux64.zip \
     && echo "${HF_CHROME_SHA256}  /tmp/hf-chrome.zip" | sha256sum -c - \
-    && mkdir -p /opt/video-home/.cache/hyperframes/chrome/chrome-headless-shell/linux-${HF_CHROME_VERSION} \
-    && unzip -q /tmp/hf-chrome.zip -d /opt/video-home/.cache/hyperframes/chrome/chrome-headless-shell/linux-${HF_CHROME_VERSION} \
+    && mkdir -p /opt/hyperframes-chrome/linux-${HF_CHROME_VERSION} \
+    && unzip -q /tmp/hf-chrome.zip -d /opt/hyperframes-chrome/linux-${HF_CHROME_VERSION} \
+    && test -x /opt/hyperframes-chrome/linux-${HF_CHROME_VERSION}/chrome-headless-shell-linux64/chrome-headless-shell \
     && curl -fsSL -o /tmp/pw-chrome.zip https://storage.googleapis.com/chrome-for-testing-public/${PW_CHROME_VERSION}/linux64/chrome-headless-shell-linux64.zip \
     && echo "${PW_CHROME_MD5}  /tmp/pw-chrome.zip" | md5sum -c - \
     && echo "${PW_CHROME_SHA256}  /tmp/pw-chrome.zip" | sha256sum -c - \
@@ -106,7 +107,8 @@ RUN mkdir -p /opt/video-home/.hermes/tools/ffmpeg-9.0.1-linux-x64 \
     && ln -s /opt/ffmpeg/bin /opt/video-home/.hermes/tools/ffmpeg-9.0.1-linux-x64/bin
 
 # HOME is on the check's /scratch; the image is read-only. with-video-home seeds it with links to the image's pinned
-# tools that the engine looks up under ~ (the HyperFrames Chrome, the pinned FFmpeg), then runs its argv.
+# tools that the engine looks up under ~ (the pinned FFmpeg), then runs its argv. Both browsers are baked in at fixed
+# paths named by ENV below, never found or downloaded under HOME.
 COPY --chmod=0755 with-video-home /usr/local/bin/with-video-home
 
 # The pinned Node first on PATH: with ENGINE_EXECUTION=container engine/scripts/lib/node-pin.sh checks the `node` PATH
@@ -116,6 +118,8 @@ ENV PATH=/opt/video-node/v${NODE_VERSION}/bin:/usr/local/go/bin:/opt/openspec/bi
     HOME=/scratch/home \
     NODE_PIN_ROOT=/opt/video-node \
     HS_FFMPEG_PIN_DIR=/opt/ffmpeg/bin \
+    PRODUCER_HEADLESS_SHELL_PATH=/opt/hyperframes-chrome/linux-${HF_CHROME_VERSION}/chrome-headless-shell-linux64/chrome-headless-shell \
+    HYPERFRAMES_BROWSER_PATH=/opt/hyperframes-chrome/linux-${HF_CHROME_VERSION}/chrome-headless-shell-linux64/chrome-headless-shell \
     PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
     UV_PYTHON_DOWNLOADS=never \

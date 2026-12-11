@@ -14,7 +14,7 @@ import (
 )
 
 // gcToolchainCaches empties every declared toolchain cache (an [images.<key>] row naming
-// cache_env) whose regular files, counted without following a link, exceed
+// caches) whose regular files, counted without following a link, exceed
 // maintenance.toolchain_cache_max_mib, inside the one exclusive window m.gate bounds: no stage run
 // is active when the window opens, and the scheduler admits no waiting execute or check run for as
 // long as it stays open (run-isolation: "GC bounds the module caches"). A run already active holds

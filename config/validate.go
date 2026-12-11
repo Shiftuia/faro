@@ -90,11 +90,11 @@ func validateSemantics(cfg contract.Config) error {
 	return validateWallBudgets(cfg.Limits.WallBudgetS)
 }
 
-// validateDevFacts checks [dev]'s host facts and every [images.<key>] row's cache_env and
+// validateDevFacts checks [dev]'s host facts and every [images.<key>] row's caches and
 // private_env (store-and-startup: "Dev container facts checked at load"): a configured token
 // file is a non-empty regular file with no group or other permission bit; git_read_url is plain
-// https with no user, query or fragment; a private prefix holds no comma or whitespace; cache_env
-// and private_env are environment variable names.
+// https with no user, query or fragment; a private prefix holds no comma or whitespace; each caches
+// env and private_env are environment variable names.
 func validateDevFacts(cfg contract.Config) error {
 	if !validAbsPath(cfg.Server.CacheRoot) {
 		return fmt.Errorf("config: invalid absolute path for server.cache_root: %q", cfg.Server.CacheRoot)
@@ -118,13 +118,8 @@ func validateDevFacts(cfg contract.Config) error {
 	}
 	for _, key := range slices.Sorted(maps.Keys(cfg.Images)) {
 		row := cfg.Images[key]
-		if row.CacheEnv != nil {
-			if !validEnvVarName(*row.CacheEnv) {
-				return fmt.Errorf("config: images.%s.cache_env %q is not a valid environment variable name", key, *row.CacheEnv)
-			}
-			if !validCacheKey(key) {
-				return fmt.Errorf("config: images.%s.cache_env names a cache but the key is not one path component", key)
-			}
+		if err := validCaches(key, row); err != nil {
+			return err
 		}
 		if row.PrivateEnv != nil && !validEnvVarName(*row.PrivateEnv) {
 			return fmt.Errorf("config: images.%s.private_env %q is not a valid environment variable name", key, *row.PrivateEnv)
@@ -144,7 +139,7 @@ func validateDevFacts(cfg contract.Config) error {
 var genericThreadVars = []string{"HOSTRES_CPU", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_MAX_THREADS"}
 
 // validThreadEnv requires a row's thread_env names to be valid, each once, none a generic thread
-// variable or the row's own cache_env or private_env, and no value to hold NUL.
+// variable or the row's own caches env or private_env, and no value to hold NUL.
 func validThreadEnv(key string, row contract.ImageRow) error {
 	seen := map[string]bool{}
 	for _, e := range row.ThreadEnv {
@@ -155,8 +150,9 @@ func validThreadEnv(key string, row contract.ImageRow) error {
 			return fmt.Errorf("config: images.%s.thread_env names %s twice", key, e.Name)
 		case slices.Contains(genericThreadVars, e.Name):
 			return fmt.Errorf("config: images.%s.thread_env %s is set by every dev container already", key, e.Name)
-		case row.CacheEnv != nil && e.Name == *row.CacheEnv, row.PrivateEnv != nil && e.Name == *row.PrivateEnv:
-			return fmt.Errorf("config: images.%s.thread_env %s is the row's cache_env or private_env", key, e.Name)
+		case row.PrivateEnv != nil && e.Name == *row.PrivateEnv,
+			slices.ContainsFunc(row.Caches, func(c contract.ToolchainCache) bool { return c.Env == e.Name }):
+			return fmt.Errorf("config: images.%s.thread_env %s is the row's caches env or private_env", key, e.Name)
 		case strings.ContainsRune(e.Value, 0):
 			return fmt.Errorf("config: images.%s.thread_env %s value holds NUL", key, e.Name)
 		}
@@ -165,7 +161,38 @@ func validThreadEnv(key string, row contract.ImageRow) error {
 	return nil
 }
 
-// validCacheKey requires an [images.<key>] row naming cache_env to hold one path component: no
+// validCaches requires a row's caches to name valid variables, each env and each dir once, no env
+// one the lease or the row sets otherwise, each dir one path component free of podman's --volume
+// separators, and a row with caches to be keyed by one path component. A mount's env is checked
+// from the mount side (validMountEnv).
+func validCaches(key string, row contract.ImageRow) error {
+	if len(row.Caches) > 0 && !validCacheKey(key) {
+		return fmt.Errorf("config: images.%s.caches names caches but the key is not one path component", key)
+	}
+	envs, dirs := map[string]bool{}, map[string]bool{}
+	for _, c := range row.Caches {
+		switch {
+		case !validEnvVarName(c.Env):
+			return fmt.Errorf("config: images.%s.caches env %q is not a valid environment variable name", key, c.Env)
+		case envs[c.Env]:
+			return fmt.Errorf("config: images.%s.caches names env %s twice", key, c.Env)
+		case slices.Contains(genericThreadVars, c.Env):
+			return fmt.Errorf("config: images.%s.caches env %s is set by every dev container already", key, c.Env)
+		case row.PrivateEnv != nil && c.Env == *row.PrivateEnv:
+			return fmt.Errorf("config: images.%s.caches env %s is the row's private_env", key, c.Env)
+		case slices.ContainsFunc(row.ThreadEnv, func(e contract.ThreadEnvVar) bool { return e.Name == c.Env }):
+			return fmt.Errorf("config: images.%s.caches env %s is set by the row's thread_env", key, c.Env)
+		case !validCacheKey(c.Dir) || strings.ContainsAny(c.Dir, ":,"):
+			return fmt.Errorf("config: images.%s.caches dir %q is not one path component free of ':' and ','", key, c.Dir)
+		case dirs[c.Dir]:
+			return fmt.Errorf("config: images.%s.caches names dir %s twice", key, c.Dir)
+		}
+		envs[c.Env], dirs[c.Dir] = true, true
+	}
+	return nil
+}
+
+// validCacheKey requires a cache's row key and dir to hold one path component: no
 // path separator and neither "." nor "..", so its cache lies as <cache_root>/<key>, never beside,
 // above or inside another row's (ADR: "One directory per cache key").
 func validCacheKey(key string) bool {
@@ -213,7 +240,7 @@ func hasCommaOrWhitespace(s string) bool {
 	return false
 }
 
-// validEnvVarName enforces config.v1's cache_env and private_env: ASCII letters, digits and
+// validEnvVarName enforces config.v1's caches env and private_env: ASCII letters, digits and
 // underscore, not starting with a digit (a byte loop, INV-2, as worker/prepare's own env name
 // rule does for a repo contract's [dev.check] env).
 func validEnvVarName(s string) bool {

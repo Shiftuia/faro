@@ -96,7 +96,7 @@
         },
         "cache_root": {
           "$ref": "common.v1.json#/$defs/abs_path",
-          "description": "<image key>/ per [images.<key>] row declaring cache_env: that toolchain's module cache (0700), shared by every run on it and kept across restarts; GC trims it past maintenance.toolchain_cache_max_mib. Absolute and clean like every server path; serve makes it (0700) and resolves it through its links at start, with the run roots, so Prepare and GC name the same directory. Absent: <state_dir>/cache."
+          "description": "<image key>/ per [images.<key>] row declaring caches: that toolchain's package caches, one <dir>/ each under it (0700), shared by every run on it and kept across restarts; GC trims it past maintenance.toolchain_cache_max_mib. Absolute and clean like every server path; serve makes it (0700) and resolves it through its links at start, with the run roots, so Prepare and GC name the same directory. Absent: <state_dir>/cache."
         }
       }
     },
@@ -919,17 +919,19 @@
           "maxLength": 512,
           "description": "<name>@sha256:<64 lowercase hex>: pinned by digest, checked at load."
         },
-        "cache_env": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "description": "The toolchain's module cache variable, such as GOMODCACHE: a dev container on this image mounts <cache_root>/<key> read-write at the same path and gets the variable set to it; the row's key must then be one path component (no /, not . or .., checked at load), so each cache is a distinct child of cache_root. The name: ASCII letters, digits and underscore, not starting with a digit (semantic rule, a byte loop). Absent: no cache."
+        "caches": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/toolchain_cache"
+          },
+          "maxItems": 8,
+          "description": "The toolchain's persistent package caches, in order, such as GOMODCACHE, UV_CACHE_DIR or npm_config_cache: every dev container (rw-main agent and check) on this image mounts each <cache_root>/<key>/<dir> read-write at the same path and gets its env set to that path; the row's key must then be one path component (no /, not . or .., checked at load), so each row's caches are distinct children of cache_root. Each env and each dir once per row (semantic rules). The retired single cache_env is refused at load naming caches, never read as one. Absent or empty: no cache."
         },
         "private_env": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "description": "The toolchain's private module variable, such as GOPRIVATE: with [dev] git_read_token_file and a non-empty private_module_prefixes, a dev container on this image gets it set to the prefixes comma-joined. Named as cache_env is. Absent: never set."
+          "description": "The toolchain's private module variable, such as GOPRIVATE: with [dev] git_read_token_file and a non-empty private_module_prefixes, a dev container on this image gets it set to the prefixes comma-joined. ASCII letters, digits and underscore, not starting with a digit (semantic rule, a byte loop); never a caches env (semantic rule). Absent: never set."
         },
         "thread_env": {
           "type": "array",

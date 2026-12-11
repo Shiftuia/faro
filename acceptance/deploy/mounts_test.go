@@ -118,10 +118,10 @@ func TestValidateRefusesAMalformedImageMount(t *testing.T) {
 			names("mounts", "ENGINE_MODELS_DIR")},
 		{"an env the lease sets", func(row document, _, _, _ string) { mount(row, 0)["env"] = "OMP_NUM_THREADS" },
 			names("mounts", "OMP_NUM_THREADS")},
-		{"an env that is the row's cache_env", func(row document, _, _, _ string) {
-			row["cache_env"] = "GOMODCACHE"
-			mount(row, 0)["env"] = "GOMODCACHE"
-		}, names("mounts", "GOMODCACHE")},
+		{"an env that is a cache's env", func(row document, _, _, _ string) {
+			row["caches"] = []any{document{"env": "UV_CACHE_DIR", "dir": "uv"}}
+			mount(row, 0)["env"] = "UV_CACHE_DIR"
+		}, names("UV_CACHE_DIR")},
 		{"an env that is a thread_env name", func(row document, _, _, _ string) {
 			row["thread_env"] = []any{document{"name": "UV_CONCURRENT_BUILDS", "value": "{threads}"}}
 			mount(row, 0)["env"] = "UV_CONCURRENT_BUILDS"

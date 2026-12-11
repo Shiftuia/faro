@@ -52,7 +52,7 @@ func validateMounts(key string, row contract.ImageRow, stateDir contract.AbsPath
 }
 
 // validMountEnv requires name to be a variable name used once among the row's mounts and set by
-// no other part of the row: not a generic thread variable, cache_env, private_env or thread_env.
+// no other part of the row: not a generic thread variable, a caches env, private_env or thread_env.
 func validMountEnv(at, name string, row contract.ImageRow, used map[string]bool) error {
 	switch {
 	case !validEnvVarName(name):
@@ -61,9 +61,10 @@ func validMountEnv(at, name string, row contract.ImageRow, used map[string]bool)
 		return fmt.Errorf("%s env %s is named by another mount of the row", at, name)
 	case slices.Contains(genericThreadVars, name):
 		return fmt.Errorf("%s env %s is set by every dev container already", at, name)
-	case row.CacheEnv != nil && name == *row.CacheEnv, row.PrivateEnv != nil && name == *row.PrivateEnv,
+	case row.PrivateEnv != nil && name == *row.PrivateEnv,
+		slices.ContainsFunc(row.Caches, func(c contract.ToolchainCache) bool { return c.Env == name }),
 		slices.ContainsFunc(row.ThreadEnv, func(e contract.ThreadEnvVar) bool { return e.Name == name }):
-		return fmt.Errorf("%s env %s is set by the row's cache_env, private_env or thread_env", at, name)
+		return fmt.Errorf("%s env %s is set by the row's caches, private_env or thread_env", at, name)
 	}
 	return nil
 }

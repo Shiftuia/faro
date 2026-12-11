@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -62,6 +64,9 @@ func LoadDataWithTypes(path string, data []byte) (contract.Config, []WorkType, e
 	if err != nil {
 		return contract.Config{}, nil, fmt.Errorf("config: %s: %w", path, err)
 	}
+	if err := refuseRetiredCacheEnv(norm); err != nil {
+		return contract.Config{}, nil, fmt.Errorf("config: %s: %w", path, err)
+	}
 	injectOmittedNulls(norm)
 	jsonBytes, err := json.Marshal(norm)
 	if err != nil {
@@ -101,6 +106,21 @@ func LoadDataWithTypes(path string, data []byte) (contract.Config, []WorkType, e
 		types = append(types, WorkType{Ref: d.Ref, JSON: files[string(d.Decl.Name)+".json"], Decl: d.Decl, Schemas: d.Schemas})
 	}
 	return cfg, types, nil
+}
+
+// refuseRetiredCacheEnv fails a config whose [images.<key>] row still writes the single cache_env
+// that caches replaced, naming both: the schema alone would only say "additionalProperties", and
+// reading it as one cache would hide that an old rendering lost its other caches.
+func refuseRetiredCacheEnv(norm map[string]any) error {
+	images, _ := norm["images"].(map[string]any)
+	for _, key := range slices.Sorted(maps.Keys(images)) {
+		if row, _ := images[key].(map[string]any); row != nil {
+			if _, ok := row["cache_env"]; ok {
+				return fmt.Errorf("images.%s.cache_env is retired: declare caches, a list of {env, dir}, instead", key)
+			}
+		}
+	}
+	return nil
 }
 
 func unwrapConfig(v any) (contract.Config, error) {

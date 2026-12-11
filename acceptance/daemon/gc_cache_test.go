@@ -17,7 +17,7 @@ import (
 	"github.com/Shiftuia/faro/maintenance"
 )
 
-// GC of toolchain module caches: each [images.<key>] row naming a cache_env owns <cache_root>/<key>; GC empties one
+// GC of toolchain package caches: each [images.<key>] row declaring caches owns <cache_root>/<key>; GC empties one
 // whose regular files exceed maintenance.toolchain_cache_max_mib, without following a link, and only while no
 // stage run is starting, running or stopping.
 
@@ -26,7 +26,7 @@ const (
 	nodeRow = "localhost/faro-toolchain-node@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 )
 
-// cacheFixture configures cache_root under f.dir, a go row caching GOMODCACHE, a node row caching
+// cacheFixture configures cache_root under f.dir, a go row caching GOMODCACHE and GOCACHE, a node row caching
 // NPM_CONFIG_CACHE and a 1 MiB bound, and returns the cache root.
 func cacheFixture(t *testing.T, f *fixture) string {
 	t.Helper()
@@ -34,8 +34,10 @@ func cacheFixture(t *testing.T, f *fixture) string {
 	root := filepath.Join(f.dir, "cache")
 	f.cfg["server"].(document)["cache_root"] = root
 	images := f.cfg["images"].(document)
-	images["go"] = document{"ref": goRow, "cache_env": "GOMODCACHE"}
-	images["node"] = document{"ref": nodeRow, "cache_env": "NPM_CONFIG_CACHE"}
+	images["go"] = document{"ref": goRow, "caches": []any{
+		document{"env": "GOMODCACHE", "dir": "gomod"}, document{"env": "GOCACHE", "dir": "gobuild"},
+	}}
+	images["node"] = document{"ref": nodeRow, "caches": []any{document{"env": "NPM_CONFIG_CACHE", "dir": "npm"}}}
 	f.cfg["maintenance"].(document)["toolchain_cache_max_mib"] = int64(1)
 	f.writeConfig(t)
 	return root
@@ -130,23 +132,25 @@ func cachesTrimmed(gc contract.MaintenanceResultGC) int {
 	return *gc.CachesTrimmed
 }
 
-// TestGCEmptiesAToolchainCacheOverItsBound: with no run live, `faro maintenance gc` empties the go cache (2.5 MiB,
-// read-only, linking to a file and a read-only directory outside) and counts it with its bytes; the node cache
-// under the bound, a directory no row names and both link targets, the directory's mode included, stay; a second
-// gc trims nothing.
+// TestGCEmptiesAToolchainCacheOverItsBound: with no run live, `faro maintenance gc` empties the go cache, whose two
+// caches (gomod and gobuild, 0.75 MiB each, read-only, linking to a file and a read-only directory outside) are
+// each under the 1 MiB bound but together over it, and counts it once with its bytes; the node cache under the
+// bound, a directory no row names and both link targets, the directory's mode included, stay; a second gc trims
+// nothing.
 func TestGCEmptiesAToolchainCacheOverItsBound(t *testing.T) {
 	f := newFixture(t)
 	root := cacheFixture(t, f)
 	outside := newOutsideTree(t, f)
-	moduleCache(t, filepath.Join(root, "go"), 5<<19, outside)
+	moduleCache(t, filepath.Join(root, "go", "gomod"), 3<<18, outside)
+	moduleCache(t, filepath.Join(root, "go", "gobuild"), 3<<18, outside)
 	moduleCache(t, filepath.Join(root, "node"), 1<<19, outside)
 	moduleCache(t, filepath.Join(root, "python"), 5<<19, outside)
 
 	p := start(t, faroBinary, f)
 	p.awaitUnix(t, f.socket)
 	ok, gc := gcOutcome(t, f)
-	if !ok || cachesTrimmed(gc) != 1 || gc.BytesFreed < 5<<19 || removalsFailed(gc) != 0 {
-		t.Errorf("gc ok=%v result %+v (caches_trimmed %d), want the go cache trimmed with its 2.5 MiB freed and nothing failed",
+	if !ok || cachesTrimmed(gc) != 1 || gc.BytesFreed < 3<<19 || removalsFailed(gc) != 0 {
+		t.Errorf("gc ok=%v result %+v (caches_trimmed %d), want the go cache trimmed with its 1.5 MiB freed and nothing failed",
 			ok, gc, cachesTrimmed(gc))
 	}
 	if n := regularFiles(t, filepath.Join(root, "go")); n != 0 {

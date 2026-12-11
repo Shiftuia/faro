@@ -142,10 +142,10 @@ func ResolveCheck(
 // PublishLaunch fills dev.Launch from the lease's cpuTokens, dev.GitRead and the resolved
 // toolchain's facts in dev.Toolchains, keyed by dev.Toolchain: on the container itself first the
 // generic thread budget the broker port owns (broker.ThreadBudget) and the toolchain's thread_env; the token file read-only at gitReadTarget when a
-// credential is configured, then the toolchain's cache directory read-write at the same path when
-// it declares one, made 0700 when missing and never emptied; on the container itself, the
+// credential is configured, then each of the toolchain's cache directories read-write at the same path,
+// made 0700 when missing and never emptied; on the container itself, the
 // credential's GIT_CONFIG_* pairs, then the toolchain's private_env set to the credential's
-// prefixes comma-joined when both are non-empty, then its cache_env. Both lists are set, never
+// prefixes comma-joined when both are non-empty, then each cache's env. Both lists are set, never
 // nil, so a job with neither publishes a launch of the thread budget alone (run-isolation: "One module cache per
 // toolchain"). Called after ResolveToolchain or ResolveCheck has set dev.Toolchain.
 func PublishLaunch(dev *contract.DevSpec, cpuTokens int) error {
@@ -166,13 +166,12 @@ func PublishLaunch(dev *contract.DevSpec, cpuTokens int) error {
 			Name: *facts.PrivateEnv, Value: strings.Join(dev.GitRead.PrivateModules, ","),
 		})
 	}
-	if facts.CacheEnv != nil && facts.CacheDir != nil {
-		dir := string(*facts.CacheDir)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return fmt.Errorf("worker/prepare: toolchain cache %s: %w", dir, err)
+	for _, c := range facts.Caches {
+		if err := os.MkdirAll(string(c.Dir), 0o700); err != nil {
+			return fmt.Errorf("worker/prepare: toolchain cache %s: %w", c.Dir, err)
 		}
-		launch.Mounts = append(launch.Mounts, contract.DevLaunchMountsElem{Source: *facts.CacheDir, Target: *facts.CacheDir})
-		launch.Env = append(launch.Env, contract.DevLaunchEnvElem{Name: *facts.CacheEnv, Value: dir})
+		launch.Mounts = append(launch.Mounts, contract.DevLaunchMountsElem{Source: c.Dir, Target: c.Dir})
+		launch.Env = append(launch.Env, contract.DevLaunchEnvElem{Name: c.Env, Value: string(c.Dir)})
 	}
 	if err := publishRowMounts(&launch, facts); err != nil {
 		return err

@@ -113,7 +113,7 @@ func TestDevContainersCarryTheLeaseThreadBudget(t *testing.T) {
 					tokens int
 				}{{out.implement, c.agent}, {out.check, c.check}} {
 					facts, ok := run.job.Dev.Toolchains["build"]
-					if !ok || !slices.Equal(facts.ThreadEnv, goThreadEnv) || facts.CacheEnv != nil || facts.PrivateEnv != nil {
+					if !ok || !slices.Equal(facts.ThreadEnv, goThreadEnv) || len(facts.Caches) != 0 || facts.PrivateEnv != nil {
 						t.Errorf("%s job toolchains %+v, want build with the declared thread_env alone", run.job.Stage,
 							run.job.Dev.Toolchains)
 					}

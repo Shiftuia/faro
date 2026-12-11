@@ -104,7 +104,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "description": "ASCII letters, digits and underscore, not starting with a digit (semantic rule, a byte loop). Once per row, and neither one of the generic thread variables every dev launch sets (config.v1's image_row.thread_env names them) nor the row's own cache_env or private_env (semantic rules)."
+          "description": "ASCII letters, digits and underscore, not starting with a digit (semantic rule, a byte loop). Once per row, and neither one of the generic thread variables every dev launch sets (config.v1's image_row.thread_env names them) nor the row's own private_env or a caches env (semantic rules)."
         },
         "value": {
           "type": "string",
@@ -114,6 +114,29 @@
         }
       },
       "description": "One parallelism variable of a toolchain, set on its dev containers from the run's lease size (run-isolation)."
+    },
+    "toolchain_cache": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "env",
+        "dir"
+      ],
+      "properties": {
+        "env": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The variable every dev container on the image gets set to the cache's path, such as GOMODCACHE or UV_CACHE_DIR. Named as thread_env names are: once per row, and neither a generic thread variable, the row's private_env, a thread_env name nor a mount's env (semantic rules)."
+        },
+        "dir": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "The cache's directory under <cache_root>/<key>/: one path component (no /, not . or ..), holding no : or , (podman's --volume syntax), once per row (semantic rules)."
+        }
+      },
+      "description": "One persistent package cache of a toolchain image: <cache_root>/<key>/<dir>, made 0700 by Prepare, shared by every run on the image, kept across restarts and trimmed by GC with the rest of <cache_root>/<key>."
     },
     "scratch_place": {
       "enum": [
@@ -142,7 +165,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "description": "A variable every dev container on the image gets set to target. Named as thread_env names are: once per row, and neither a generic thread variable, the row's cache_env, private_env nor a thread_env name (semantic rules). Absent: no variable, the target alone (a checkout read at its host path)."
+          "description": "A variable every dev container on the image gets set to target. Named as thread_env names are: once per row, and neither a generic thread variable, the row's private_env, a caches env nor a thread_env name (semantic rules). Absent: no variable, the target alone (a checkout read at its host path)."
         }
       },
       "description": "One read-only host directory a toolchain image's dev containers (rw-main agent and check) mount: model files, venvs and sibling checkouts a repo's check reads but no image carries."

@@ -23,13 +23,13 @@ func buildDevGitRead(dev contract.ConfigDev) *contract.GitRead {
 	}
 }
 
-// buildDevToolchains copies every configured [images.<key>] row declaring cache_env,
-// private_env, a thread_env, mounts, shm_mib or scratch, by key, with its cache directory under
-// cacheRoot when it declares a cache (run-isolation: "One module cache per toolchain").
+// buildDevToolchains copies every configured [images.<key>] row declaring caches,
+// private_env, a thread_env, mounts, shm_mib or scratch, by key, with each cache directory under
+// cacheRoot/<key> (run-isolation: "One module cache per toolchain").
 func buildDevToolchains(images contract.ConfigImages, cacheRoot contract.AbsPath) contract.DevSpecToolchains {
 	var out contract.DevSpecToolchains
 	for key, row := range images {
-		if row.CacheEnv == nil && row.PrivateEnv == nil && len(row.ThreadEnv) == 0 &&
+		if len(row.Caches) == 0 && row.PrivateEnv == nil && len(row.ThreadEnv) == 0 &&
 			len(row.Mounts) == 0 && row.ShmMiB == nil && row.Scratch == nil {
 			continue
 		}
@@ -37,12 +37,11 @@ func buildDevToolchains(images contract.ConfigImages, cacheRoot contract.AbsPath
 			out = contract.DevSpecToolchains{}
 		}
 		facts := contract.ToolchainFacts{
-			CacheEnv: row.CacheEnv, PrivateEnv: row.PrivateEnv, ThreadEnv: slices.Clone(row.ThreadEnv),
+			PrivateEnv: row.PrivateEnv, ThreadEnv: slices.Clone(row.ThreadEnv),
 			Mounts: slices.Clone(row.Mounts), ShmMiB: row.ShmMiB, Scratch: row.Scratch,
 		}
-		if row.CacheEnv != nil {
-			dir := joinAbsPath(cacheRoot, key)
-			facts.CacheDir = &dir
+		for _, c := range row.Caches {
+			facts.Caches = append(facts.Caches, contract.ToolchainFactsCachesElem{Env: c.Env, Dir: joinAbsPath(joinAbsPath(cacheRoot, key), c.Dir)})
 		}
 		out[key] = facts
 	}

@@ -68,7 +68,6 @@ Startup SHALL apply the build's pending migrations (`db/migrations/NNNN_<name>.s
 - **WHEN** a migration rebuilds a table other tables reference, on a connection that enforces foreign keys
 - **THEN** it runs with them lifted, checks them before it commits and gives the connection back with them on; every row is kept
 
-
 ### Requirement: Reference data
 Open vocabularies (event, alert and stage kinds, failure classes, CLIs, efforts, outcome codes, result schema ids with their routing keys) SHALL be reference rows, inserted and never updated or deleted, registered in the `config.applied` transaction, before any startup recovery, from the build, the configured accounts and the loaded declarations; a value new to the database SHALL record one `config.applied` listing it, and a known result schema id with other bytes SHALL refuse startup.
 
@@ -151,19 +150,19 @@ Config SHALL require only host facts: the state dir, the broker's endpoint and t
 - **THEN** `ok` and exit 0; each refusal exits 1 with serve's own message and an empty state dir, and serve then refuses logging that message
 
 ### Requirement: Dev container facts checked at load
-A set `[dev] git_read_token_file` SHALL be an absolute clean path to a non-empty regular file with no group or other permission, its content never kept or shown; `git_read_url` plain `https://` with no user, query or fragment; a private prefix free of commas and whitespace; `cache_env` and `private_env` variable names, a row naming `cache_env` keyed by one path component; `server.cache_root` absolute and clean. Anything else SHALL fail load, refused naming the key and never echoing the URL.
+A set `[dev] git_read_token_file` SHALL be an absolute clean path to a non-empty regular file with no group or other permission, its content never kept or shown; `git_read_url` plain `https://` with no user, query or fragment; a private prefix free of commas and whitespace; `private_env` and each `caches` env variable names, a row with `caches` keyed by one path component; `server.cache_root` absolute and clean. Anything else SHALL fail load, refused naming the key and never echoing the URL.
 
 #### Scenario: An unusable token file (deploy: TestValidateRefusesAnUnusableGitReadTokenFile)
 - **WHEN** the configured token file is missing, a directory, readable by the group or empty
 - **THEN** `config.Load` fails with `config.ErrGitReadTokenFile`; validate exits 1 naming `dev.git_read_token_file` with an empty state dir; serve refuses with that message; no message holds the file's content
 
 #### Scenario: A private token file (deploy: TestValidateAcceptsAPrivateGitReadTokenFile, TestDevContainerFactsLoadAsWritten)
-- **WHEN** a `0600` token file is configured alone; then with a path scope, two prefixes, the go row's `GOMODCACHE` and `GOPRIVATE`, a cache root and a cache bound
+- **WHEN** a `0600` token file is configured alone; then with a path scope, two prefixes, the go row's `GOMODCACHE` cache in `gomod` and `GOPRIVATE`, a cache root and a cache bound
 - **THEN** validate prints `ok`, the scope defaults to `https://github.com` with no prefix, and the loaded config never holds the token; every value reads back as written
 
 #### Scenario: Malformed facts (deploy: TestValidateRefusesMalformedDevContainerFacts, TestAnImageRowWithoutACacheKeepsItsKey)
-- **WHEN** the scope is `http://`, names a user or carries a password; a prefix holds a comma; a cache variable starts with a digit; a private variable holds a dash; a cache row is keyed `go/1.27`, `..` or `.`; the cache root or the token file is relative or unclean, the relative token file existing where faro runs
-- **THEN** validate exits 1 naming the key; neither validate nor serve shows the password; a `go/1.27` row with no `cache_env` still loads
+- **WHEN** the scope is `http://`, names a user or carries a password; a prefix holds a comma; a cache env starts with a digit; a private variable holds a dash; a row with `caches` is keyed `go/1.27`, `..` or `.`; the cache root or the token file is relative or unclean, the relative token file existing where faro runs
+- **THEN** validate exits 1 naming the key; neither validate nor serve shows the password; a `go/1.27` row with no `caches` still loads
 
 ### Requirement: Stored history reads tolerate old documents
 A document Faro stored in an earlier release (a declaration, task spec, start job) SHALL be read through `decode.DecodeHistory`, as strict as the write paths except that it drops members today's schema no longer declares. A list, queue or summary read SHALL read a declaration only through a projection of its name, entry, stages and edges; one unreadable even so SHALL mark only its own tasks `pipeline_unavailable` and log once per sha256. Config load, intake and new commands SHALL stay strict.
@@ -176,3 +175,14 @@ A document Faro stored in an earlier release (a declaration, task spec, start jo
 - **WHEN** a stored declaration lacks a stage's `kind`, has an unknown stage kind or `stages` that is not a list; a stored start job lacks `paths`
 - **THEN** the declaration's tasks read with `pipeline_unavailable` naming the member and an empty pipeline, in the list, the queue (which may leave a queued one out) and the task's own read, and the screen says `pipeline unavailable` with the reason in a title; every other task reads whole and one WARN names the sha256 however often it is read; the start job read fails naming the violation
 - **AND** residual: a member one `anyOf` branch declares is kept even where another branch applies, so that document still fails
+
+### Requirement: Image caches checked at load
+Each entry of an `[images.<key>]` row's `caches` SHALL name a variable once per row that is no generic thread variable, the row's `private_env`, a `thread_env` name or a mount's `env`, and a `dir` once per row that is one path component holding no `:` or `,`. The retired `cache_env` SHALL fail load naming `cache_env` and `caches`, never read as a cache.
+
+#### Scenario: Caches as written (deploy: TestImageCachesLoadAsWritten)
+- **WHEN** the video row declares `UV_CACHE_DIR` in `uv` and `npm_config_cache` in `npm`
+- **THEN** validate prints `ok` and both load in order; the go row, declaring none, has none
+
+#### Scenario: Malformed caches (deploy: TestValidateRefusesAMalformedImageCache, TestValidateRefusesTheRetiredCacheEnv)
+- **WHEN** an env is no name, given twice, `OMP_NUM_THREADS` or the row's `private_env`; a dir is given twice, nested, `..`, `.` or holds `:` or `,`; a row writes `cache_env`, alone or beside `caches`
+- **THEN** validate exits 1 naming the value with an empty state dir; the `cache_env` refusal names `cache_env` and `caches`, and serve refuses with it

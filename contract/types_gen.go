@@ -1083,12 +1083,12 @@ type ConfigRoutingTableElem struct {
 }
 
 type ConfigServer struct {
-	// <image key>/ per [images.<key>] row declaring cache_env: that toolchain's
-	// module cache (0700), shared by every run on it and kept across restarts; GC
-	// trims it past maintenance.toolchain_cache_max_mib. Absolute and clean like
-	// every server path; serve makes it (0700) and resolves it through its links at
-	// start, with the run roots, so Prepare and GC name the same directory. Absent:
-	// <state_dir>/cache.
+	// <image key>/ per [images.<key>] row declaring caches: that toolchain's package
+	// caches, one <dir>/ each under it (0700), shared by every run on it and kept
+	// across restarts; GC trims it past maintenance.toolchain_cache_max_mib. Absolute
+	// and clean like every server path; serve makes it (0700) and resolves it through
+	// its links at start, with the run roots, so Prepare and GC name the same
+	// directory. Absent: <state_dir>/cache.
 	CacheRoot AbsPath `json:"cache_root"`
 
 	// Absent: <state_dir>/data.
@@ -1295,14 +1295,16 @@ type DevLaunch struct {
 	// GIT_CONFIG_COUNT and its GIT_CONFIG_KEY_<n>/GIT_CONFIG_VALUE_<n> pairs naming
 	// credential.<url>.helper, a helper command that reads the mounted file; and the
 	// toolchain's private_env set to private_modules comma-joined when both are
-	// non-empty. With a cache: cache_env=cache_dir. Then each toolchain mount
-	// declaring env: env=target, in the mounts' order. Never a token value.
+	// non-empty. Then each toolchain cache: env=dir, in the caches' order. Then each
+	// toolchain mount declaring env: env=target, in the mounts' order. Never a token
+	// value.
 	Env []DevLaunchEnvElem `json:"env"`
 
 	// In order: the token file read-only at /faro/git-read-token when git_read is
-	// set; the toolchain's cache_dir read-write at the same path when it declares one
-	// (Prepare creates it, 0700); then each of the toolchain's mounts read-only at
-	// its target, after Prepare finds its source an existing directory.
+	// set; each of the toolchain's caches read-write at its dir, the same path, in
+	// order (Prepare creates each, 0700, never emptying one); then each of the
+	// toolchain's mounts read-only at its target, after Prepare finds its source an
+	// existing directory.
 	Mounts []DevLaunchMountsElem `json:"mounts"`
 
 	// With the toolchain's scratch = disk: the run's own scratch directory, which
@@ -1498,9 +1500,9 @@ type DevSpec struct {
 	// check.image holds.
 	Toolchain *Key `json:"toolchain"`
 
-	// Filled by core: every config [images.<key>] row declaring cache_env,
-	// private_env, a non-empty thread_env or mounts, shm_mib or scratch, by key;
-	// absent means none.
+	// Filled by core: every config [images.<key>] row declaring caches, private_env,
+	// a non-empty thread_env or mounts, shm_mib or scratch, by key; absent means
+	// none.
 	Toolchains DevSpecToolchains `json:"toolchains,omitzero"`
 
 	// Filled by core from the stage's writes_protected_paths; absent means false.
@@ -1513,9 +1515,8 @@ type DevSpec struct {
 // the repo contract's toolchain key through it, as the worker reads no config.
 type DevSpecImages map[string]string
 
-// Filled by core: every config [images.<key>] row declaring cache_env,
-// private_env, a non-empty thread_env or mounts, shm_mib or scratch, by key;
-// absent means none.
+// Filled by core: every config [images.<key>] row declaring caches, private_env, a
+// non-empty thread_env or mounts, shm_mib or scratch, by key; absent means none.
 type DevSpecToolchains map[string]ToolchainFacts
 
 type Edge struct {
@@ -2615,8 +2616,8 @@ const HealthWorkTypesElemStatusPreview HealthWorkTypesElemStatus = "preview"
 type HostMount struct {
 	// A variable every dev container on the image gets set to target. Named as
 	// thread_env names are: once per row, and neither a generic thread variable, the
-	// row's cache_env, private_env nor a thread_env name (semantic rules). Absent: no
-	// variable, the target alone (a checkout read at its host path).
+	// row's private_env, a caches env nor a thread_env name (semantic rules). Absent:
+	// no variable, the target alone (a checkout read at its host path).
 	Env *string `json:"env,omitzero"`
 
 	// The host directory, from Faro's config alone (never a repo contract): an
@@ -2636,13 +2637,15 @@ type HostMount struct {
 type IdempotencyKey string
 
 type ImageRow struct {
-	// The toolchain's module cache variable, such as GOMODCACHE: a dev container on
-	// this image mounts <cache_root>/<key> read-write at the same path and gets the
-	// variable set to it; the row's key must then be one path component (no /, not .
-	// or .., checked at load), so each cache is a distinct child of cache_root. The
-	// name: ASCII letters, digits and underscore, not starting with a digit (semantic
-	// rule, a byte loop). Absent: no cache.
-	CacheEnv *string `json:"cache_env,omitzero"`
+	// The toolchain's persistent package caches, in order, such as GOMODCACHE,
+	// UV_CACHE_DIR or npm_config_cache: every dev container (rw-main agent and check)
+	// on this image mounts each <cache_root>/<key>/<dir> read-write at the same path
+	// and gets its env set to that path; the row's key must then be one path
+	// component (no /, not . or .., checked at load), so each row's caches are
+	// distinct children of cache_root. Each env and each dir once per row (semantic
+	// rules). The retired single cache_env is refused at load naming caches, never
+	// read as one. Absent or empty: no cache.
+	Caches []ToolchainCache `json:"caches,omitzero"`
 
 	// Host directories every dev container (rw-main agent and check) on this image
 	// mounts read-only, in order, each at its fixed target with its env set to that
@@ -2654,8 +2657,9 @@ type ImageRow struct {
 
 	// The toolchain's private module variable, such as GOPRIVATE: with [dev]
 	// git_read_token_file and a non-empty private_module_prefixes, a dev container on
-	// this image gets it set to the prefixes comma-joined. Named as cache_env is.
-	// Absent: never set.
+	// this image gets it set to the prefixes comma-joined. ASCII letters, digits and
+	// underscore, not starting with a digit (semantic rule, a byte loop); never a
+	// caches env (semantic rule). Absent: never set.
 	PrivateEnv *string `json:"private_env,omitzero"`
 
 	// <name>@sha256:<64 lowercase hex>: pinned by digest, checked at load.
@@ -4898,7 +4902,7 @@ type ThreadEnvVar struct {
 	// ASCII letters, digits and underscore, not starting with a digit (semantic rule,
 	// a byte loop). Once per row, and neither one of the generic thread variables
 	// every dev launch sets (config.v1's image_row.thread_env names them) nor the
-	// row's own cache_env or private_env (semantic rules).
+	// row's own private_env or a caches env (semantic rules).
 	Name string `json:"name"`
 
 	// The variable's value with every {threads} replaced by the run's thread budget
@@ -4959,15 +4963,29 @@ type TimelineRow struct {
 // comes from seq.
 type Timestamp string
 
+// One persistent package cache of a toolchain image: <cache_root>/<key>/<dir>,
+// made 0700 by Prepare, shared by every run on the image, kept across restarts and
+// trimmed by GC with the rest of <cache_root>/<key>.
+type ToolchainCache struct {
+	// The cache's directory under <cache_root>/<key>/: one path component (no /, not
+	// . or ..), holding no : or , (podman's --volume syntax), once per row (semantic
+	// rules).
+	Dir string `json:"dir"`
+
+	// The variable every dev container on the image gets set to the cache's path,
+	// such as GOMODCACHE or UV_CACHE_DIR. Named as thread_env names are: once per
+	// row, and neither a generic thread variable, the row's private_env, a thread_env
+	// name nor a mount's env (semantic rules).
+	Env string `json:"env"`
+}
+
 // A toolchain image's own data, copied from its config row: a new toolchain adds a
 // row, never code.
 type ToolchainFacts struct {
-
-	// <cache_root>/<key> when cache_env is set; null exactly when it is null.
-	CacheDir *AbsPath `json:"cache_dir"`
-
-	// The row's cache_env, or null.
-	CacheEnv *string `json:"cache_env"`
+	// The row's caches, in order, each with its directory resolved under cache_root.
+	// Absent or empty: none; a start job stored with the retired cache_env and
+	// cache_dir reads back without them.
+	Caches []ToolchainFactsCachesElem `json:"caches,omitzero"`
 
 	// The row's mounts, in order. Absent or empty: none.
 	Mounts []HostMount `json:"mounts,omitzero"`
@@ -4984,6 +5002,15 @@ type ToolchainFacts struct {
 	// The row's thread_env, in order. Absent or empty: none; optional so a start job
 	// stored before it still decodes.
 	ThreadEnv []ThreadEnvVar `json:"thread_env,omitzero"`
+}
+
+type ToolchainFactsCachesElem struct {
+	// <cache_root>/<key>/<dir>: the host directory, mounted read-write at this same
+	// path.
+	Dir AbsPath `json:"dir"`
+
+	// The cache's env as the row names it.
+	Env string `json:"env"`
 }
 
 // Pointer to the CLI's native transcript under the per-run CLI directory, never a

@@ -292,7 +292,7 @@ Startup SHALL list every container Podman records, stopped ones included, and re
 - **AND** X-61 residual: a second Faro data directory on the same rootless Podman would remove the other's containers; the owner runs one daemon
 
 ### Requirement: Faro ships its images
-Faro SHALL ship, as a build directory under `images/` listed in `images/images.toml`, each image a shipped declaration or its own repo contract can name, every image but `agent` built from the agent image. The Go toolchain image SHALL carry every tool Faro's own `make check` runs, each download checked against its publisher's digest, and Faro's repo contract SHALL develop Faro there.
+Faro SHALL ship, as a build directory under `images/` listed in `images/images.toml`, each image a shipped declaration or its own repo contract can name, every image but `agent` built from the agent image. The Go toolchain image SHALL carry every tool Faro's own `make check` runs, each download checked against its publisher's digest, and Faro's repo contract SHALL develop Faro there. The video image SHALL carry its checks' browsers at pinned versions on fixed paths its ENV names, outside HOME.
 
 #### Scenario: Image manifest (deploy: TestImageManifestCoversEveryShippedImageKey, TestImageManifestDirectoriesStayUnderImages)
 - **WHEN** the shipped declarations and Faro's repo contract are read with the manifest
@@ -306,6 +306,11 @@ Faro SHALL ship, as a build directory under `images/` listed in `images/images.t
 #### Scenario: Toolchain built on the host (deploy: TestDeployerBuildsTheToolchainThatRunsFarosGate)
 - **WHEN** on the host, under `realproc`, the deployer's build runs per the manifest and the gate tests that need gitleaks and a private bus run in the Go image, confined as a check container
 - **THEN** every row builds; the image runs each gate executable at the gate's versions, and those tests pass
+
+#### Scenario: Browsers baked into the video image (deploy: TestVideoImageBakesItsBrowsersAtFixedPaths, TestDeployerBuildsTheVideoToolchain)
+- **WHEN** the video Containerfile is read; under `realproc` the built image runs as a check container offline, before anything makes HOME
+- **THEN** the HyperFrames chrome-headless-shell is unpacked at a path holding `HF_CHROME_VERSION`, outside HOME, `/scratch`, `/tmp` and `/opt/video-home`, and an ENV variable names it; Playwright's is `$PLAYWRIGHT_BROWSERS_PATH/chromium_headless_shell-<PW_CHROME_REVISION>` with `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`; on the host both are present and executable
+- **AND** each archive is checked against its recorded digest at build, and a version the image lacks fails at first use rather than downloading into HOME
 
 ### Requirement: Protected outputs match exactly
 For each protected output its job carries, an `rw-main` run's Prepare SHALL publish as `dev.protected_exact` every path `git diff --no-renames --name-only <base> <commit>` names in Faro's clone, and the harvest SHALL refuse a change to such a path, comparing the whole path and never one component, as `permission_violation` with reason `protected`; a same-named path elsewhere stays ordinary work.
@@ -336,7 +341,7 @@ Every `rw-main` agent and check container SHALL get through `dev.launch` its job
 #### Scenario: The budget (step10: TestDevContainersCarryTheLeaseThreadBudget, TestAToolchainWithoutThreadEnvGetsOnlyTheGenericThreadVariables; deploy: TestValidateRefusesAMalformedThreadEnv)
 - **WHEN** the agent class holds 4 cpu tokens and the check class 1, then the reverse, with the Go row declaring `GOMAXPROCS` and `GOFLAGS`; a check stage names a row declaring nothing; a `thread_env` repeats a name or names `HOSTRES_CPU`
 - **THEN** each container's create adds the launch before its image, with the generic variables, `GOMAXPROCS` and `GOFLAGS` of `-trimpath -p=N` for its own class's N; the other row's container gets the generic variables alone; config load refuses the bad entry naming `thread_env` and the variable
-- **AND** a `thread_env` name is a valid variable name given once, never a generic thread variable or the row's `cache_env` or `private_env`; a bigger class means fewer concurrent runs and each faster; CPU weight comes from the hostres lease slice, never a quota
+- **AND** a `thread_env` name is a valid variable name given once, never a generic thread variable, the row's `private_env` or one of its `caches` envs; a bigger class means fewer concurrent runs and each faster; CPU weight comes from the hostres lease slice, never a quota
 
 ### Requirement: Host mounts, /dev/shm and disk scratch per image row
 An `[images.<key>]` row's `mounts` SHALL be mounted read-only into every `rw-main` agent and check container on it, each at its target with its `env` set to that target; `shm_mib` SHALL add a writable `/dev/shm` tmpfs of that size; `scratch = "disk"` SHALL mount a fresh per-run host directory at `/scratch` instead of the tmpfs, removed when the run ends. A source that is no directory refuses config load and ends the run `failed(toolchain_missing)` before its container.
@@ -346,22 +351,26 @@ An `[images.<key>]` row's `mounts` SHALL be mounted read-only into every `rw-mai
 - **THEN** each container's create adds the read-only mounts, the variable, `--tmpfs /dev/shm:size=64m,mode=1777` and an empty `0700` scratch directory outside the workspace at `/scratch`; the removed source fails the run before podman, and config load refuses the bad row naming `mounts`
 
 ### Requirement: One module cache per toolchain
-An `[images.<key>]` row naming `cache_env` SHALL give every `rw-main` and check container running that row, the one its job's `dev.toolchain` names (a check stage's own image key, set by core, else the repo toolchain), `<cache_root>/<key>`, made `0700` by Prepare, mounted read-write at the same path with `cache_env` set to it through `dev.launch`; it SHALL be shared by every run on that row and kept across restarts; a row without `cache_env` gets none.
+An `[images.<key>]` row's `caches` SHALL give every `rw-main` and check container running that row, the one its job's `dev.toolchain` names (a check stage's own image key, set by core, else the repo toolchain), each `<cache_root>/<key>/<dir>`, made `0700` by Prepare, mounted read-write at the same path in order with its `env` set to it through `dev.launch`; each SHALL be shared by every run on that row and kept across restarts; a row without `caches` gets none.
 
 #### Scenario: Shared cache (step10: TestToolchainCacheIsSharedAcrossTasksAndRestarts)
-- **WHEN** the build row names `GOMODCACHE` and a task runs `implement` and its check; a file is added to the cache; a second task runs on a new writer, worker and Podman
-- **THEN** both containers of each task mount `<cache_root>/build` read-write and set `GOMODCACHE` to it, with no credential; the second task mounts the same directory and finds the file
+- **WHEN** the build row caches `GOMODCACHE` in `gomod` and a task runs `implement` and its check; a file is added to the cache; a second task runs on a new writer, worker and Podman
+- **THEN** both containers of each task mount `<cache_root>/build/gomod` read-write and set `GOMODCACHE` to it, with no credential; the second task mounts the same directory and finds the file
 - **AND** X-63 residual: concurrent runs share the cache through the toolchain's own locking (Go's module cache is safe for concurrent use), and a run that edits an extracted module there changes what later runs on that toolchain build with until GC empties it
+
+#### Scenario: Several caches (step10: TestEveryCacheOfAToolchainIsMountedReadWrite)
+- **WHEN** the build row caches `GOMODCACHE` in `gomod` and `GOCACHE` in `gobuild`, with a read token configured
+- **THEN** both start jobs carry both caches resolved under `<cache_root>/build`; each container mounts the token, then both caches read-write in that order, sets each env to its directory, and both directories are `0700`
 
 #### Scenario: A check's own image (step10: TestACheckImageGetsItsOwnRowsFacts)
 - **WHEN** a check stage names the node row, the repo toolchain being the build row, each with its own digest; both sharing one digest
 - **THEN** the check's start job names `node` as `dev.toolchain`, and its container gets the node cache and variable alone, no `GOMODCACHE` or `GOPRIVATE`; the implement container keeps the build row's
 
 ### Requirement: GC bounds the module caches
-GC SHALL empty `<cache_root>/<key>` of each row naming `cache_env` whose regular files, counted without following a link, exceed `maintenance.toolchain_cache_max_mib`, and only inside the exclusive cache-trim window; anything else under the root stays.
+GC SHALL empty `<cache_root>/<key>` of each row with `caches` whose regular files, every cache of the row counted together and counted without following a link, exceed `maintenance.toolchain_cache_max_mib`, and only inside the exclusive cache-trim window; anything else under the root stays.
 
 #### Scenario: Over its bound (daemon: TestGCEmptiesAToolchainCacheOverItsBound, TestMaintenanceChangesNoModeByPath)
-- **WHEN** with no run live, a read-only go cache linking to a file and a read-only directory outside is over a 1 MiB bound, a node cache is under it and a directory no row names is over it; gc runs twice
+- **WHEN** with no run live, the go row's two read-only caches, each under a 1 MiB bound and together over it, link to a file and a read-only directory outside, a node cache is under it and a directory no row names is over it; gc runs twice
 - **THEN** only the go cache is emptied, `caches_trimmed` 1 with its bytes freed and nothing failed; both link targets keep content and mode; the second gc trims nothing; `maintenance` changes no mode or owner through a path
 
 #### Scenario: A removal that fails (daemon: TestGCCountsOnlyWhatItRemoved)

@@ -2,8 +2,8 @@ package step10_test
 
 // Dev containers and the owner's private modules: with [dev] git_read_token_file configured, an implement run's
 // container and its check's mount the token file read-only and carry a git credential helper scoped to the
-// configured URL that reads it there, plus the toolchain's private-module variable; a toolchain row naming a cache
-// variable gets one module cache under server.cache_root, shared by every task and kept across restarts. Without
+// configured URL that reads it there, plus the toolchain's private-module variable; a toolchain row declaring a
+// cache gets its directory under server.cache_root/<key>, shared by every task and kept across restarts. Without
 // either, both containers' argv is today's plus the lease's thread budget alone. The token itself reaches no argv,
 // env, record, log or tree.
 
@@ -31,7 +31,7 @@ const gitReadTarget = "/faro/git-read-token"
 const helperKey = "credential.https://github.com.helper"
 
 // devFacts is a config edit: [dev] git_read_token_file when tokenFile is set, with prefixes; the build row's
-// cache_env GOMODCACHE when cache and private_env GOPRIVATE when private; server.cache_root when cacheRoot is set.
+// caches GOMODCACHE in gomod when cache and private_env GOPRIVATE when private; server.cache_root when cacheRoot is set.
 type devFacts struct {
 	tokenFile, cacheRoot string
 	prefixes             []string
@@ -46,7 +46,7 @@ func (d devFacts) config(cfg *contract.Config) {
 	cfg.Dev.PrivateModulePrefixes = d.prefixes
 	row := cfg.Images["build"]
 	if d.cache {
-		row.CacheEnv = new("GOMODCACHE")
+		row.Caches = []contract.ToolchainCache{{Env: "GOMODCACHE", Dir: "gomod"}}
 	}
 	if d.private {
 		row.PrivateEnv = new("GOPRIVATE")
@@ -350,7 +350,7 @@ func TestDevContainersCarryTheReadCredentialWhenConfigured(t *testing.T) {
 				t.Errorf("%s job git_read %+v, want the token file, https://github.com and %q", job.Stage, read, prefixes)
 			}
 			facts, ok := job.Dev.Toolchains["build"]
-			if !ok || facts.CacheEnv != nil || facts.CacheDir != nil || facts.PrivateEnv == nil || *facts.PrivateEnv != "GOPRIVATE" {
+			if !ok || len(facts.Caches) != 0 || facts.PrivateEnv == nil || *facts.PrivateEnv != "GOPRIVATE" {
 				t.Errorf("%s job toolchains %+v, want build with private_env GOPRIVATE alone", job.Stage, job.Dev.Toolchains)
 			}
 			launch := launchOf(t, job)
@@ -396,14 +396,14 @@ func TestNoPrivateVariableWithoutPrefixes(t *testing.T) {
 	})
 }
 
-// A toolchain row naming GOMODCACHE gets one cache directory, <cache_root>/build (0700): both dev containers mount
-// it read-write at the same path with GOMODCACHE set to it, and no credential. A second task on a new writer,
+// A toolchain row caching GOMODCACHE in gomod gets one cache directory, <cache_root>/build/gomod (0700): both dev
+// containers mount it read-write at the same path with GOMODCACHE set to it, and no credential. A second task on a new writer,
 // worker and fake Podman (a restart) mounts the same directory, and what the first left there is still there.
 func TestToolchainCacheIsSharedAcrossTasksAndRestarts(t *testing.T) {
 	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		cacheRoot := shortDir(t)
-		dir := filepath.Join(cacheRoot, "build")
+		dir := filepath.Join(cacheRoot, "build", "gomod")
 		marker := filepath.Join(dir, "cache", "download", "example.com", "m", "@v", "v1.0.0.info")
 		facts := devFacts{cacheRoot: cacheRoot, cache: true}
 		for round := 1; round <= 2; round++ {
@@ -412,8 +412,8 @@ func TestToolchainCacheIsSharedAcrossTasksAndRestarts(t *testing.T) {
 			checkVerdict(t, stageRun(t, out.detail, "check"), contract.CheckStatusPassed)
 			for _, job := range []*contract.Job{out.implement, out.check} {
 				got, ok := job.Dev.Toolchains["build"]
-				if !ok || got.CacheEnv == nil || *got.CacheEnv != "GOMODCACHE" || got.CacheDir == nil ||
-					string(*got.CacheDir) != dir || got.PrivateEnv != nil || job.Dev.GitRead != nil {
+				wantCaches := []contract.ToolchainFactsCachesElem{{Env: "GOMODCACHE", Dir: contract.AbsPath(dir)}}
+				if !ok || !slices.Equal(got.Caches, wantCaches) || got.PrivateEnv != nil || job.Dev.GitRead != nil {
 					t.Errorf("round %d %s job toolchains %+v, git_read %+v; want build's cache %s alone", round, job.Stage,
 						job.Dev.Toolchains, job.Dev.GitRead, dir)
 				}
@@ -451,7 +451,7 @@ const nodeImage = "localhost/faro-toolchain-node@sha256:eeeeeeeeeeeeeeeeeeeeeeee
 
 // A check stage naming its own image row gets that row's toolchain facts, not the repo toolchain's: core puts the
 // row's key in the check's start job as dev.toolchain and Prepare publishes it unchanged, so the check container
-// mounts <cache_root>/node with NPM_CONFIG_CACHE and gets neither GOMODCACHE nor GOPRIVATE, while the implement
+// mounts <cache_root>/node/npm with NPM_CONFIG_CACHE and gets neither GOMODCACHE nor GOPRIVATE, while the implement
 // container keeps the build row's. The key decides even when both rows share one digest.
 func TestACheckImageGetsItsOwnRowsFacts(t *testing.T) {
 	t.Parallel()
@@ -467,7 +467,8 @@ func TestACheckImageGetsItsOwnRowsFacts(t *testing.T) {
 				out := runCheckFlow(t, f, checkFlow{repo: repo, checkImage: "node",
 					config: func(cfg *contract.Config) {
 						facts.config(cfg)
-						cfg.Images["node"] = contract.ImageRow{Ref: c.nodeRef, CacheEnv: new("NPM_CONFIG_CACHE")}
+						cfg.Images["node"] = contract.ImageRow{Ref: c.nodeRef,
+							Caches: []contract.ToolchainCache{{Env: "NPM_CONFIG_CACHE", Dir: "npm"}}}
 					},
 					startJob: func(job map[string]any) {
 						if job["kind"] == string(contract.StageKindCheck) {
@@ -482,17 +483,17 @@ func TestACheckImageGetsItsOwnRowsFacts(t *testing.T) {
 				tokenMount := contract.DevLaunchMountsElem{Source: contract.AbsPath(token), Target: gitReadTarget, ReadOnly: true}
 				for _, run := range []struct {
 					job          *contract.Job
-					key          string
+					key, dir     string
 					toolchainEnv map[string]string
 				}{
-					{out.implement, "build", map[string]string{
-						"GOPRIVATE": "github.com/Shiftuia", "GOMODCACHE": filepath.Join(cacheRoot, "build")}},
-					{out.check, "node", map[string]string{"NPM_CONFIG_CACHE": filepath.Join(cacheRoot, "node")}},
+					{out.implement, "build", "gomod", map[string]string{
+						"GOPRIVATE": "github.com/Shiftuia", "GOMODCACHE": filepath.Join(cacheRoot, "build", "gomod")}},
+					{out.check, "node", "npm", map[string]string{"NPM_CONFIG_CACHE": filepath.Join(cacheRoot, "node", "npm")}},
 				} {
 					if got := run.job.Dev.Toolchain; got == nil || string(*got) != run.key {
 						t.Errorf("%s job publishes dev.toolchain %q, want %s", run.job.Stage, optional(got), run.key)
 					}
-					cache := contract.AbsPath(filepath.Join(cacheRoot, run.key))
+					cache := contract.AbsPath(filepath.Join(cacheRoot, run.key, run.dir))
 					launch := launchOf(t, run.job)
 					if want := []contract.DevLaunchMountsElem{tokenMount, {Source: cache, Target: cache}}; !slices.Equal(launch.Mounts, want) {
 						t.Errorf("%s launch mounts %+v, want the token and the %s cache", run.job.Stage, launch.Mounts, run.key)

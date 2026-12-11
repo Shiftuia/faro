@@ -1,6 +1,6 @@
 #!/bin/sh
 # with-video-home <argv...>: make HOME (on the check's /scratch) and link the image's home files into it, then run argv.
-# The image is read-only, and the engine looks some pinned tools up under ~ (HyperFrames' Chrome, the pinned FFmpeg).
+# The image is read-only, and the engine looks some pinned tools up under ~ (the pinned FFmpeg; the browsers are named by the image's ENV).
 set -eu
 mkdir -p "$HOME"
 # -f: a second call on the same HOME replaces the links instead of failing on them.

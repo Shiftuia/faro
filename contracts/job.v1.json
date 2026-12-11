@@ -442,7 +442,7 @@
           "additionalProperties": {
             "$ref": "#/$defs/toolchain_facts"
           },
-          "description": "Filled by core: every config [images.<key>] row declaring cache_env, private_env, a non-empty thread_env or mounts, shm_mib or scratch, by key; absent means none."
+          "description": "Filled by core: every config [images.<key>] row declaring caches, private_env, a non-empty thread_env or mounts, shm_mib or scratch, by key; absent means none."
         },
         "test_return": {
           "$ref": "#/$defs/test_return",
@@ -650,34 +650,33 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "cache_env",
-        "cache_dir",
         "private_env"
       ],
       "properties": {
-        "cache_env": {
-          "anyOf": [
-            {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            {
-              "type": "null"
+        "caches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "env",
+              "dir"
+            ],
+            "properties": {
+              "env": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "The cache's env as the row names it."
+              },
+              "dir": {
+                "$ref": "common.v1.json#/$defs/abs_path",
+                "description": "<cache_root>/<key>/<dir>: the host directory, mounted read-write at this same path."
+              }
             }
-          ],
-          "description": "The row's cache_env, or null."
-        },
-        "cache_dir": {
-          "anyOf": [
-            {
-              "$ref": "common.v1.json#/$defs/abs_path"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "<cache_root>/<key> when cache_env is set; null exactly when it is null."
+          },
+          "maxItems": 8,
+          "description": "The row's caches, in order, each with its directory resolved under cache_root. Absent or empty: none; a start job stored with the retired cache_env and cache_dir reads back without them."
         },
         "private_env": {
           "anyOf": [
@@ -751,8 +750,8 @@
               }
             }
           },
-          "maxItems": 16,
-          "description": "In order: the token file read-only at /faro/git-read-token when git_read is set; the toolchain's cache_dir read-write at the same path when it declares one (Prepare creates it, 0700); then each of the toolchain's mounts read-only at its target, after Prepare finds its source an existing directory."
+          "maxItems": 24,
+          "description": "In order: the token file read-only at /faro/git-read-token when git_read is set; each of the toolchain's caches read-write at its dir, the same path, in order (Prepare creates each, 0700, never emptying one); then each of the toolchain's mounts read-only at its target, after Prepare finds its source an existing directory."
         },
         "shm_mib": {
           "type": "integer",
@@ -785,8 +784,8 @@
               }
             }
           },
-          "maxItems": 32,
-          "description": "Set on the container itself, so every exec in it inherits them. Always the lease's thread budget, the generic thread variables config.v1's image_row.thread_env names: the broker grant's CPU count set to capacity.cpu_tokens and OMP_NUM_THREADS, OPENBLAS_NUM_THREADS, MKL_NUM_THREADS and NUMEXPR_MAX_THREADS to max(cpu_tokens, 1), as the grant sets them; then the toolchain's thread_env with {threads} replaced by that budget. With git_read: GIT_CONFIG_COUNT and its GIT_CONFIG_KEY_<n>/GIT_CONFIG_VALUE_<n> pairs naming credential.<url>.helper, a helper command that reads the mounted file; and the toolchain's private_env set to private_modules comma-joined when both are non-empty. With a cache: cache_env=cache_dir. Then each toolchain mount declaring env: env=target, in the mounts' order. Never a token value."
+          "maxItems": 48,
+          "description": "Set on the container itself, so every exec in it inherits them. Always the lease's thread budget, the generic thread variables config.v1's image_row.thread_env names: the broker grant's CPU count set to capacity.cpu_tokens and OMP_NUM_THREADS, OPENBLAS_NUM_THREADS, MKL_NUM_THREADS and NUMEXPR_MAX_THREADS to max(cpu_tokens, 1), as the grant sets them; then the toolchain's thread_env with {threads} replaced by that budget. With git_read: GIT_CONFIG_COUNT and its GIT_CONFIG_KEY_<n>/GIT_CONFIG_VALUE_<n> pairs naming credential.<url>.helper, a helper command that reads the mounted file; and the toolchain's private_env set to private_modules comma-joined when both are non-empty. Then each toolchain cache: env=dir, in the caches' order. Then each toolchain mount declaring env: env=target, in the mounts' order. Never a token value."
         }
       },
       "description": "Container additions for a dev run, built by Prepare so the container runtime applies them without knowing what they are for."
