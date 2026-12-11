@@ -74,6 +74,13 @@
       "format": "date-time",
       "description": "RFC 3339 UTC (`Z`) from the injected clock; display and deadlines only, order comes from seq."
     },
+    "quota_name": {
+      "type": "string",
+      "format": "quota-name",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "A usage pool or window name: lowercase ASCII letters, digits and `_` only (byte loop), so it holds no free text, email address or the dashed, mixed-case form of a credential."
+    },
     "ac_number": {
       "type": "integer",
       "minimum": 1,
@@ -559,9 +566,10 @@
         "engine_lag",
         "outbox_stuck",
         "disk_low",
-        "client_failures"
+        "client_failures",
+        "account_signed_out"
       ],
-      "description": "Stateful conditions: each is raised and cleared by the health checker, except that the broker adapter raises the broker alerts; a detected broker history regression raises broker_contract with the host id as subject; the writer raises client_failures, subject the source's actor id, when one source's last limits.client_failure_alert_after ended client-result tasks all ended failed, and clears it at that source's next other done end. Open: a key the reference data registers from the build. One-shot broker warnings are not alerts (broker.event_imported)."
+      "description": "Stateful conditions: each is raised and cleared by the health checker, except that the broker adapter raises the broker alerts; a detected broker history regression raises broker_contract with the host id as subject; the writer raises client_failures, subject the source's actor id, when one source's last limits.client_failure_alert_after ended client-result tasks all ended failed, and clears it at that source's next other done end. The writer raises account_signed_out, subject the account id, in the stage_run.ended transaction of a run on that account ending failed auth; while it is open the account is signed out and leaves routing, and only the owner's POST /v1/quota/{account}/signed-in clears it. Open: a key the reference data registers from the build. One-shot broker warnings are not alerts (broker.event_imported)."
     },
     "invocation_kind": {
       "enum": [
@@ -1063,9 +1071,30 @@
       "properties": {
         "window": {
           "type": "string",
+          "format": "quota-name",
           "minLength": 1,
           "maxLength": 64,
-          "description": "The CLI's own name of the window, kept verbatim: lowercase ASCII letters, digits and `_` only (byte loop); the runner drops an entry with any other name. A runner whose account meters each model family in its own pool names the pool a rejected limit hit instead, so that a reader tells one exhausted pool from the account's other pools."
+          "description": "The CLI's own name of the window, kept verbatim; the runner drops an entry whose name is no quota_name (format quota-name). `limit` is the window a limit failure names when its run reported no rejected window, or a runner reports for a pool without windows."
+        },
+        "pool": {
+          "type": "string",
+          "format": "quota-name",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The meter the window belongs to: a runner whose account meters each model family on its own names the family's pool; absent is the account's one pool, `default`."
+        },
+        "used_pct": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The share of the window used, in percent rounded to one decimal, as the CLI reported it (it may pass 100); null or absent when it reported none: unknown, never 0."
         },
         "status": {
           "anyOf": [
@@ -1089,7 +1118,7 @@
           ]
         }
       },
-      "description": "The last state of one usage window a run's CLI stream reported. Shown to the owner only; no decision reads it."
+      "description": "The last state of one usage window a run's CLI stream reported. The writer folds it into the account's quota in the run's stage_run.ended transaction; no routing decision reads it."
     },
     "transcript_ref": {
       "type": "object",

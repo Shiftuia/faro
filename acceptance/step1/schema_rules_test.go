@@ -190,7 +190,9 @@ func TestNoRegexKeyword(t *testing.T) {
 // knownFormats are the formats the decoders assert, each checked by structure without regex.
 // faro-endpoint is faro's own: `unix:///abs/path` or `http://host:port` (common.v1 $defs/endpoint; review 0005 R1-4,
 // review 0006 R2-1: declared in the schema on disk, never patched in at runtime).
-var knownFormats = map[string]bool{"date-time": true, "uuid": true, "uuidv7": true, "hostname": true, "uri": true, "faro-endpoint": true, "actor-name": true}
+// quota-name is a usage pool or window name: 1 to 64 lowercase ASCII letters, digits and `_` (common.v1 $defs/quota_name),
+// so no quota field holds free text or an email address.
+var knownFormats = map[string]bool{"date-time": true, "quota-name": true, "uuid": true, "uuidv7": true, "hostname": true, "uri": true, "faro-endpoint": true, "actor-name": true}
 
 // TestSchemaFormatsAreKnown: every `format` in faro's and the vendored schemas is a known structural format.
 func TestSchemaFormatsAreKnown(t *testing.T) {

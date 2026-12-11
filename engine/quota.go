@@ -1,0 +1,249 @@
+package engine
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/store"
+)
+
+const (
+	// defaultPool is the pool of a window whose observation names none.
+	defaultPool = "default"
+	// limitWindow is the window a limit failure names when its run reported no rejected window.
+	limitWindow = "limit"
+	// freshForS is how long after its observation a window's state counts as fresh.
+	freshForS = 3600
+)
+
+// observeQuota folds an accepted end into the run's account: every window its CLI reported becomes an observation
+// at the run's end, and a login that expired signs the account out. Faro never polls a CLI, so this is the only
+// way a window is ever learned.
+func (w *writer) observeQuota(ctx context.Context, r runReport, ended contract.EventPayloadStageRunEnded) error {
+	route := r.record.Route
+	if route == nil {
+		return nil
+	}
+	observedAt, err := store.CanonicalTS(string(r.ev.Ts))
+	if err != nil {
+		return err
+	}
+	for _, win := range reportedWindows(ended) {
+		if err := w.observeWindow(ctx, route.AccountID, win, observedAt, r.record.ID); err != nil {
+			return err
+		}
+	}
+	if ended.State == contract.TerminalStageRunStateFailed && ended.Failure != nil && ended.Failure.Class == contract.FailureClassAuth {
+		return w.raiseAlert(ctx, contract.AlertKindAccountSignedOut, string(route.AccountID))
+	}
+	return nil
+}
+
+// reportedWindows is what an end tells about its account's windows: the ones its CLI reported, and for a limit
+// failure that reported no rejected window the rejected window `limit` with the failure's reset.
+func reportedWindows(ended contract.EventPayloadStageRunEnded) []contract.LimitWindow {
+	out := slices.Clone(ended.LimitWindows)
+	if ended.State != contract.TerminalStageRunStateFailed || ended.Failure == nil || ended.Failure.Class != contract.FailureClassLimit {
+		return out
+	}
+	rejected := slices.ContainsFunc(out, func(win contract.LimitWindow) bool {
+		return win.Status != nil && *win.Status == contract.LimitWindowStatusRejected
+	})
+	if rejected {
+		return out
+	}
+	status := contract.LimitWindowStatusRejected
+	return append(out, contract.LimitWindow{Window: limitWindow, Status: &status, ResetsAt: ended.Failure.ResetsAt})
+}
+
+func (w *writer) observeWindow(
+	ctx context.Context, account contract.Key, win contract.LimitWindow, observedAt string, run contract.UUID,
+) error {
+	pool := defaultPool
+	if win.Pool != nil {
+		pool = *win.Pool
+	}
+	var used sql.NullFloat64
+	if win.UsedPct != nil {
+		v, err := strconv.ParseFloat(string(*win.UsedPct), 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			return fmt.Errorf("engine: used_pct %q of window %s: unreadable", *win.UsedPct, win.Window)
+		}
+		used = sql.NullFloat64{Float64: v, Valid: true}
+	}
+	var resets sql.NullString
+	if win.ResetsAt != nil {
+		ts, err := store.CanonicalTS(string(*win.ResetsAt))
+		if err != nil {
+			return err
+		}
+		resets = sql.NullString{String: ts, Valid: true}
+	}
+	var status sql.NullString
+	if win.Status != nil {
+		status = sql.NullString{String: string(*win.Status), Valid: true}
+	}
+	if err := w.q.InsertQuotaObservation(ctx, store.InsertQuotaObservationParams{
+		AccountID: string(account), Pool: pool, WindowName: win.Window, Status: status, UsedPct: used,
+		ResetsAt: resets, ObservedAt: observedAt, StageRunID: string(run),
+	}); err != nil {
+		return fmt.Errorf("engine: quota observation: %w", err)
+	}
+	if err := w.q.UpsertQuotaWindow(ctx, store.UpsertQuotaWindowParams{
+		AccountID: string(account), Pool: pool, WindowName: win.Window, Status: status, UsedPct: used,
+		ResetsAt: resets, ObservedAt: observedAt, StageRunID: string(run),
+	}); err != nil {
+		return fmt.Errorf("engine: quota window: %w", err)
+	}
+	return nil
+}
+
+// signedOutAccounts maps each account whose account_signed_out alert is open to when it was raised.
+func (w *writer) signedOutAccounts(ctx context.Context) (map[contract.Key]contract.Timestamp, error) {
+	rows, err := w.q.OpenAlerts(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("engine: open alerts: %w", err)
+	}
+	out := map[contract.Key]contract.Timestamp{}
+	for _, a := range rows {
+		if a.Kind == string(contract.AlertKindAccountSignedOut) {
+			out[contract.Key(a.Subject)] = contract.Timestamp(a.RaisedAt)
+		}
+	}
+	return out, nil
+}
+
+// Quota reads every configured account's pools and windows as of now.
+func Quota(ctx context.Context, db *sql.DB, cfg contract.Config, now contract.Timestamp) (contract.Quota, error) {
+	at, err := time.Parse(time.RFC3339Nano, string(now))
+	if err != nil {
+		return contract.Quota{}, fmt.Errorf("engine: quota time: %w", err)
+	}
+	out := contract.Quota{Schema: "faro.api.v1.quota", ComputedAt: now, Accounts: []contract.QuotaAccount{}}
+	err = store.ReadTx(ctx, db, func(tx *sql.Tx) error {
+		w := (&Engine{cfg: cfg}).writer(tx)
+		signedOut, err := w.signedOutAccounts(ctx)
+		if err != nil {
+			return err
+		}
+		rows, err := w.q.QuotaWindows(ctx)
+		if err != nil {
+			return fmt.Errorf("engine: quota windows: %w", err)
+		}
+		for _, a := range cfg.Routing.Accounts {
+			acc := contract.QuotaAccount{AccountID: a.ID, CLI: a.CLI, State: contract.QuotaAccountStateOk, Pools: []contract.QuotaPool{}}
+			if since, ok := signedOut[a.ID]; ok {
+				acc.State, acc.SignedOutSince = contract.QuotaAccountStateSignedOut, &since
+			}
+			for _, row := range rows {
+				if row.AccountID != string(a.ID) {
+					continue
+				}
+				win, err := quotaWindow(row.WindowName, row.Status, row.UsedPct, row.ResetsAt, row.ObservedAt, row.StageRunID, at)
+				if err != nil {
+					return err
+				}
+				if n := len(acc.Pools); n == 0 || string(acc.Pools[n-1].Pool) != row.Pool {
+					acc.Pools = append(acc.Pools, contract.QuotaPool{Pool: contract.QuotaName(row.Pool), Windows: []contract.QuotaWindow{}})
+				}
+				pool := &acc.Pools[len(acc.Pools)-1]
+				pool.Windows = append(pool.Windows, win)
+				if blocks(win, at) && (pool.BlockedUntil == nil || later(*win.ResetsAt, *pool.BlockedUntil)) {
+					pool.BlockedUntil = win.ResetsAt
+				}
+			}
+			out.Accounts = append(out.Accounts, acc)
+		}
+		return nil
+	})
+	if err != nil {
+		return contract.Quota{}, fmt.Errorf("engine: quota: %w", err)
+	}
+	return out, nil
+}
+
+func quotaWindow(
+	name string, status sql.NullString, used sql.NullFloat64, resets sql.NullString, observed, run string, now time.Time,
+) (contract.QuotaWindow, error) {
+	seen, err := time.Parse(time.RFC3339Nano, observed)
+	if err != nil {
+		return contract.QuotaWindow{}, fmt.Errorf("engine: quota window %s: %w", name, err)
+	}
+	win := contract.QuotaWindow{
+		Window: contract.QuotaName(name), Status: optional[contract.LimitWindowStatus](status),
+		ResetsAt: optional[contract.Timestamp](resets), ObservedAt: contract.Timestamp(observed), StageRunID: contract.UUID(run),
+		AgeS: int(max(now.Sub(seen)/time.Second, 0)),
+	}
+	if used.Valid {
+		pct := contract.Decimal(strconv.FormatFloat(used.Float64, 'f', -1, 64))
+		win.UsedPct = &pct
+	}
+	switch {
+	case win.Status == nil || resetPassed(win.ResetsAt, now):
+		win.Freshness = contract.QuotaWindowFreshnessUnknown
+	case win.AgeS <= freshForS:
+		win.Freshness = contract.QuotaWindowFreshnessFresh
+	default:
+		win.Freshness = contract.QuotaWindowFreshnessStale
+	}
+	return win, nil
+}
+
+// resetPassed reports a reset at or before now: the window has started over since it was observed.
+func resetPassed(resets *contract.Timestamp, now time.Time) bool {
+	if resets == nil {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339Nano, string(*resets))
+	return err == nil && !at.After(now)
+}
+
+// blocks reports a rejected window that has not reset yet.
+func blocks(win contract.QuotaWindow, now time.Time) bool {
+	return win.Status != nil && *win.Status == contract.LimitWindowStatusRejected && win.ResetsAt != nil && !resetPassed(win.ResetsAt, now)
+}
+
+// later compares two canonical timestamps, which sort as text.
+func later(a, b contract.Timestamp) bool { return a > b }
+
+// SignIn clears an account's account_signed_out alert on the owner's word, so the router uses the account again. A
+// refusal records nothing: no alert.cleared event stands for an alert that stays open.
+func (e *Engine) SignIn(
+	ctx context.Context, actor contract.Actor, account contract.Key, req contract.SignedInRequest,
+) (contract.Accepted, error) {
+	ev := contract.EventRecord{Kind: contract.EventKindAlertCleared, Actor: actor, IdempotencyKey: &req.IdempotencyKey}
+	// The writer's transaction holds the pool's only connection, so the alerts this account ever had are read first.
+	ids, err := store.New(e.db).AlertIDsBySubject(ctx, string(contract.AlertKindAccountSignedOut), string(account))
+	if err != nil {
+		return contract.Accepted{}, fmt.Errorf("engine: alerts of account %s: %w", account, err)
+	}
+	same := func(prior store.EventByIdempotencyKeyRow) (bool, error) {
+		p, err := decodeStored[contract.EventPayloadAlertCleared]("faro/event.v1#/$defs/payload/alert_cleared", []byte(prior.PayloadJson))
+		return slices.Contains(ids, string(p.AlertID)), err
+	}
+	return e.keyed(ctx, ev, contract.ErrorCodeNotFound, same, func(w *writer, ev contract.EventRecord) (func() (outcome, error), error) {
+		if !slices.ContainsFunc(w.e.cfg.Routing.Accounts, func(a contract.Account) bool { return a.ID == account }) {
+			return nil, refuse(contract.ErrorCodeNotFound, "no such account")
+		}
+		state, open, err := w.alerts(ctx, contract.AlertKindAccountSignedOut, string(account))
+		if err != nil {
+			return nil, err
+		}
+		if open == "" {
+			return nil, refuse(contract.ErrorCodeInvalidTransition, "the account is not signed out")
+		}
+		payload := contract.EventPayloadAlertCleared{AlertID: open}
+		return func() (outcome, error) {
+			return w.applyOps(ctx, ev, payload, state, nil, func() error {
+				n, err := w.q.ClearAlert(ctx, store.ClearAlertParams{ID: string(open), ClearedEventID: nullable(&ev.ID)})
+				return oneRow(n, err, "alert "+string(open))
+			})
+		}, nil
+	})
+}

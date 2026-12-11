@@ -543,6 +543,15 @@ func (w *writer) snapshot(ctx context.Context, now contract.Timestamp) (queue.Sn
 	if snap.Switches, err = w.switches(ctx, allSwitchHistory); err != nil {
 		return queue.Snapshot{}, err
 	}
+	signedOut, err := w.signedOutAccounts(ctx)
+	if err != nil {
+		return queue.Snapshot{}, err
+	}
+	for _, a := range w.e.cfg.Routing.Accounts {
+		if _, out := signedOut[a.ID]; out {
+			snap.SignedOut = append(snap.SignedOut, a.ID)
+		}
+	}
 	queued, err := w.q.QueuedTasks(ctx)
 	if err != nil {
 		return queue.Snapshot{}, fmt.Errorf("engine: queued tasks: %w", err)

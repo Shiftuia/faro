@@ -56,6 +56,8 @@ func renderWait(w contract.Wait) waitLabel {
 		return waitLabel{Prefix: "halted"}
 	case contract.WaitKindAccountOff:
 		return waitLabel{Prefix: "account off (" + strings.Join(keys(w.Accounts), ", ") + ")"}
+	case contract.WaitKindAccountSignedOut:
+		return waitLabel{Prefix: "account signed out (" + strings.Join(keys(w.Accounts), ", ") + ")"}
 	case contract.WaitKindPriority:
 		n := 0
 		if w.Position != nil {

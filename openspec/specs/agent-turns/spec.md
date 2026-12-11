@@ -196,3 +196,10 @@ A Runner SHALL declare whether its CLI names its own sessions, and each of its t
 - **WHEN** each runner meets the suite; a container runs a runner whose turn names a mount
 - **THEN** the declared capabilities hold, one environment is shared, and the container mounts what the turn names
 - **AND** agy keeps no transcript record, so a resume of a lost conversation ends `protocol_error`
+
+### Requirement: Window share and pool
+A reported window SHALL carry the share used as `used_pct`, 100 × the CLI's `utilization` for it (the event's own, else its `unifiedWindows` entry's) rounded to one decimal, null when the CLI gave none, and SHALL name its pool only when the account meters pools apart: an agy limit SHALL be the rejected window `limit` of the route's model family's pool.
+
+#### Scenario: Share and pool (step9: TestRunReportsTheShareOfEachWindowUsed; agy: TestAgyLimitNamesItsPool)
+- **WHEN** Claude windows report a utilization of their own, only a unified one, or none; agy limits hit each pool
+- **THEN** 84, 102.5 and null with no pool; the `limit` window of the gemini or claude_gpt pool, rejected, with no share

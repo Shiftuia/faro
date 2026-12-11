@@ -314,3 +314,31 @@ The screen and its live fragment SHALL show backlog tasks in a collapsed `detail
 #### Scenario: Streamed (agentrun: TestAgentRunIntakeStreamsInputs)
 - **WHEN** 24 MiB of files are submitted from a reader that is never held whole
 - **THEN** `201`, the files are stored, and intake allocated less than the bytes it received
+
+### Requirement: Quota read
+`GET /v1/quota` (read) SHALL list every configured account in config order with its cli, its state (`signed_out` while its `account_signed_out` alert is open, since that alert's raise) and its pools by name, each with its windows by name, a window being its newest observation; any query parameter SHALL be `422 schema_invalid`.
+
+#### Scenario: Quota by pool (step12: TestQuotaFoldsEndedRunWindowsByPool, TestQuotaReadRefusesQueryParameters, TestReadAuthAndSchemas)
+- **WHEN** a run reports windows of two pools; the quota is read with a query parameter; without a read bearer
+- **THEN** config order, an account never observed without pools, each window under its pool with its share, reset, end and run; `422`; 401 or 403
+
+### Requirement: Quota freshness
+Each quota window SHALL carry `age_s` from its observation to the read clock and `freshness`: `unknown` for a null status or a reset at or before the read clock, else `fresh` up to 3600 s, else `stale`; each pool SHALL carry `blocked_until`, the latest reset after the read clock among its rejected windows, else null.
+
+#### Scenario: Age and reset (step12: TestQuotaAgeFreshnessAndBlockedUntil)
+- **WHEN** the quota is read before the end, before and after a window's reset, at 3600 s and 3601 s, and at the last reset
+- **THEN** age 0 then the elapsed seconds; `fresh`, `stale` and `unknown` by age and reset; `blocked_until` the later reset until it passes, then null
+
+### Requirement: Quota fields hold no free text
+No field of a quota document (a reported window, the quota read, the signed-in write, the alert it clears) SHALL hold free text, a credential or an email: every object SHALL close its members and every string SHALL be an enum, a const, a timestamp, an id, a config key or a quota name of 1 to 64 lowercase ASCII letters, digits and `_`, checked by the decoder.
+
+#### Scenario: Closed quota fields (step1: TestQuotaFieldsHoldNoFreeText, TestQuotaNamesRefuseTextEmailsAndCredentials, TestSchemaFormatsAreKnown)
+- **WHEN** the quota schemas are walked; a pool or window name in a run's end or the quota read is an email, a token, spaced, dashed, upper-case, empty or 65 bytes
+- **THEN** no open string or object; each refused, a lowercase name of up to 64 bytes accepted
+
+### Requirement: Quota in the header
+The screen's header SHALL draw each account's chips from `/v1/quota`: one per pool and window naming the account, the pool unless it is `default`, and the window, its status (`unknown` when null) as its class and "resets in" when it reports a reset; a signed-out account SHALL carry one more chip reading "signed out", and an account never observed one reading "not reported yet".
+
+#### Scenario: Quota chips (step12: TestUIQuotaChipsByPoolAndSignedOut, TestUIAccountWindows, TestUIAccountChipsShowAnyWindows)
+- **WHEN** one account reported windows of two pools, one is signed out, one was never observed
+- **THEN** a chip per pool and window with the pool named only when not `default`; the `signed out` chip beside its window chips; "not reported yet"

@@ -45,7 +45,7 @@ At most one run per repo SHALL hold its repo lease, taken by a run of any kind w
 - **THEN** it shows `repo_lease` naming the holder until that run ends; `invalid_transition`; the run and its job carry the admitting `seq` as fencing token, and its end frees the repo
 
 ### Requirement: Typed waits (FR-26)
-Every queued task and active run SHALL expose typed waits (`paused`, `halted`, `priority`, `agent_slots`, `account_busy`, `account_off`, `retry_backoff`, `repo_lease`, `broker_unavailable`, `broker_waiting`) from one snapshot by the same `queue.Evaluate` that schedules.
+Every queued task and active run SHALL expose typed waits (`paused`, `halted`, `priority`, `agent_slots`, `account_busy`, `account_off`, `account_signed_out`, `retry_backoff`, `repo_lease`, `broker_unavailable`, `broker_waiting`) from one snapshot by the same `queue.Evaluate` that schedules.
 
 #### Scenario: One evaluator (step12: TestQueueAgreesWithTaskDetail, TestQueueContentionWaits)
 - **WHEN** queue and task detail are read for contended work
@@ -94,3 +94,10 @@ Deadlines SHALL live on `gates.deadline`, `switches.expires_at`, `stage_runs.ret
 #### Scenario: R-10 elapsed retry behind a busy account (step4: TestR10ElapsedRetryBehindBusyAccount; step6: TestElapsedRetrySleepsUntilGate)
 - **WHEN** a retry's `retry_after` passed behind a busy account and a gate deadline lies later; an input commits while idle
 - **THEN** no decision at the retry deadline, the engine sleeps until the gate and closes it while the retry keeps `retry_after`; it wakes at the same virtual instant
+
+### Requirement: Signed-out accounts
+The router SHALL treat a signed-out account (its `account_signed_out` alert open) as unavailable, like a switched-off one, and fall through to the next account of the candidate, then the next candidate; with none left and none full the run SHALL wait `account_signed_out` naming the signed-out accounts in candidate then config order, and SHALL be admitted once the owner signs one in.
+
+#### Scenario: Around a signed-out account (step12: TestAuthFailureSignsTheAccountOut, TestSignedOutAccountWaitsUntilSignedIn)
+- **WHEN** the first codex account is signed out, then the second; the only account is signed out; it is signed in
+- **THEN** new work routes to the second codex account, then the subscription account, and to the first again once signed in; it waits `account_signed_out` naming the account, never `account_off`; it is admitted

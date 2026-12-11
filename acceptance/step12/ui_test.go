@@ -516,7 +516,8 @@ func notKeyRune(r rune) bool {
 // reported window of each account, naming the account, the window and,
 // when reported, when it resets, its status as the chip's class; an account
 // without windows says so; each account has a usage pill apart from its
-// chips.
+// chips. Since task 1536 the chips are the account's quota (/v1/quota), so
+// the fixture stores each run's windows there as the writer folds them.
 func TestUIAccountWindows(t *testing.T) {
 	f := setup(t)
 	windows := map[string][]object{
@@ -540,6 +541,7 @@ func TestUIAccountWindows(t *testing.T) {
 		}
 		f.finished(t, 10+i, "execute", "succeeded", "", 5, epoch)
 		write(t, f.db, "UPDATE stage_runs SET account_id=?, limit_windows_json=? WHERE id=?", name, encoded(t, windows[name]), id((10+i)*10))
+		seedQuota(t, f, name, (10+i)*10, windows[name])
 	}
 	header := byID(t, page(t, f.screen(at(minute)), "/ui/", http.StatusOK), "health")
 	for _, name := range order {

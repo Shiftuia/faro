@@ -105,6 +105,29 @@ type Outbox struct {
 	CancelledByEvent sql.NullString
 }
 
+type QuotaObservation struct {
+	ID         int64
+	AccountID  string
+	Pool       string
+	WindowName string
+	Status     sql.NullString
+	UsedPct    sql.NullFloat64
+	ResetsAt   sql.NullString
+	ObservedAt string
+	StageRunID string
+}
+
+type QuotaWindow struct {
+	AccountID  string
+	Pool       string
+	WindowName string
+	Status     sql.NullString
+	UsedPct    sql.NullFloat64
+	ResetsAt   sql.NullString
+	ObservedAt string
+	StageRunID string
+}
+
 type RefAlertKind struct {
 	Value    string
 	Origin   string

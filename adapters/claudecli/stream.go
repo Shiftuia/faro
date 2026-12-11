@@ -122,7 +122,10 @@ func (r *Reading) rateLimit(info map[string]json.RawMessage) {
 	state := window{status: text(info["status"]), reset: unixSeconds(info["resetsAt"])}
 	r.limits[name] = state
 	if validLimitWindowName(name) {
-		entry := contract.LimitWindow{Window: name, Status: limitWindowStatus(state.status), ResetsAt: limitWindowReset(state.reset)}
+		entry := contract.LimitWindow{
+			Window: name, Status: limitWindowStatus(state.status), ResetsAt: limitWindowReset(state.reset),
+			UsedPct: usedPct(info["utilization"], object(info["unifiedWindows"])[name]),
+		}
 		if i, ok := r.windowIndex[name]; ok {
 			r.windows[i] = entry
 		} else {
@@ -158,6 +161,27 @@ func validLimitWindowName(name string) bool {
 	}
 	return true
 }
+
+// usedPct is the share of a window used in percent, rounded to one decimal: 100 times the event's own utilization,
+// else its unifiedWindows entry's. nil when the CLI gave neither or a value no share can be (negative, over 1000%).
+func usedPct(own json.RawMessage, unified json.RawMessage) *contract.Decimal {
+	raw := own
+	if absent(raw) {
+		raw = object(unified)["utilization"]
+	}
+	if absent(raw) {
+		return nil
+	}
+	var share float64
+	if json.Unmarshal(raw, &share) != nil || share < 0 || share > maxUtilization {
+		return nil
+	}
+	pct := contract.Decimal(strconv.FormatFloat(math.Round(share*1000)/10, 'f', -1, 64))
+	return &pct
+}
+
+// maxUtilization is the largest share the contract's used_pct holds (1000 %), as a fraction.
+const maxUtilization = 10
 
 // limitWindowStatus reads a rate_limit_event status, nil for any value this
 // build does not know.

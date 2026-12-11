@@ -189,6 +189,39 @@ func (q *Queries) AlertByID(ctx context.Context, id string) (AlertByIDRow, error
 	return i, err
 }
 
+const alertIDsBySubject = `-- name: AlertIDsBySubject :many
+SELECT a.id AS id FROM alerts a WHERE a.kind = ?1 AND a.subject = ?2
+`
+
+type AlertIDsBySubjectParams struct {
+	Kind    string
+	Subject string
+}
+
+// Every alert of one condition, open or cleared: a repeated write is the same request when its alert is among them.
+func (q *Queries) AlertIDsBySubject(ctx context.Context, arg AlertIDsBySubjectParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, alertIDsBySubject, arg.Kind, arg.Subject)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const declarationsForShas = `-- name: DeclarationsForShas :many
 SELECT sha256, declaration_json
 FROM work_types
@@ -1331,6 +1364,45 @@ func (q *Queries) QueuedSummaries(ctx context.Context) ([]QueuedSummariesRow, er
 			&i.OpenGateOpenedAt,
 			&i.OpenGateDeadline,
 			&i.OpenGateStage,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const quotaWindows = `-- name: QuotaWindows :many
+SELECT q.account_id AS account_id, q.pool AS pool, q.window_name AS window_name, q.status AS status, q.used_pct AS used_pct,
+       q.resets_at AS resets_at, q.observed_at AS observed_at, q.stage_run_id AS stage_run_id
+FROM quota_windows q ORDER BY q.account_id, q.pool, q.window_name
+`
+
+// The current state of every observed window, grouped by account and pool in name order.
+func (q *Queries) QuotaWindows(ctx context.Context) ([]QuotaWindow, error) {
+	rows, err := q.db.QueryContext(ctx, quotaWindows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []QuotaWindow{}
+	for rows.Next() {
+		var i QuotaWindow
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.Pool,
+			&i.WindowName,
+			&i.Status,
+			&i.UsedPct,
+			&i.ResetsAt,
+			&i.ObservedAt,
+			&i.StageRunID,
 		); err != nil {
 			return nil, err
 		}

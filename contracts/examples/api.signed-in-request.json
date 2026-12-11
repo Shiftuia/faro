@@ -1,0 +1,8 @@
+{
+  "schema": "faro/api-write.v1#/$defs/signed_in_request",
+  "valid": true,
+  "instance": {
+    "schema": "faro.account-signed-in.v1",
+    "idempotency_key": "maintainer:signed-in:primary-account"
+  }
+}

@@ -4,6 +4,7 @@ package contract
 
 // KnownAlertKindValues is every AlertKind this build knows (ref_alert_kinds): the reference data engine.ApplyConfig registers.
 var KnownAlertKindValues = []AlertKind{
+	AlertKind("account_signed_out"),
 	AlertKind("broker_contract"),
 	AlertKind("broker_session_lost"),
 	AlertKind("broker_unreachable"),

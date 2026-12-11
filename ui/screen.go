@@ -8,16 +8,18 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// screenReads are the seven reads the screen and its fragment make, equal
+// screenReads are the eight reads the screen and its fragment make, equal
 // over 0 and over 40 tasks and never a task's own read.
 type screenReads struct {
 	queue            contract.Queue
+	quota            contract.Quota
 	health           contract.Health
 	running, blocked contract.TaskList
 	done, cancelled  contract.TaskList
 	backlog          contract.TaskList
 	queueFail        *readFailure
 	healthFail       *readFailure
+	quotaFail        *readFailure
 	runningFail      *readFailure
 	blockedFail      *readFailure
 	doneFail         *readFailure
@@ -53,15 +55,16 @@ func isAuthFailure(status int) bool {
 	return status == http.StatusUnauthorized || status == http.StatusForbidden
 }
 
-// fetchScreen makes the screen's seven reads. The queue read gates the page:
+// fetchScreen makes the screen's eight reads. The queue read gates the page:
 // a caller the queue read refuses is refused outright, with none of the
-// other six reads made.
+// other seven reads made.
 func (s *server) fetchScreen(ctx context.Context, auth []string) (screenReads, int) {
 	var out screenReads
 	out.queue, out.queueFail = fetch[contract.Queue](ctx, s.reads, auth, "/v1/queue", schemaQueue)
 	if out.queueFail != nil && isAuthFailure(out.queueFail.status) {
 		return out, out.queueFail.status
 	}
+	out.quota, out.quotaFail = fetch[contract.Quota](ctx, s.reads, auth, "/v1/quota", schemaQuota)
 	out.health, out.healthFail = fetch[contract.Health](ctx, s.reads, auth, "/v1/health", schemaHealth)
 	out.running, out.runningFail = fetch[contract.TaskList](ctx, s.reads, auth, "/v1/tasks?state=running&limit=100", schemaTaskList)
 	out.blocked, out.blockedFail = fetch[contract.TaskList](ctx, s.reads, auth, "/v1/tasks?state=blocked&limit=100", schemaTaskList)

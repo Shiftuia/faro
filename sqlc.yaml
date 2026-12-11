@@ -13,6 +13,7 @@ sql:
       - "db/migrations/0004_backlog.sql"
       - "db/migrations/0005_halt_and_subject_switches.sql"
       - "db/migrations/0006_failure_detail.sql"
+      - "db/migrations/0007_quota.sql"
     gen:
       go:
         package: "sqlcgen"

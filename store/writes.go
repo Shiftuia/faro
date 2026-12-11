@@ -9,31 +9,33 @@ import (
 
 // Parameter and row types of the writer queries.
 type (
-	ActiveStageRunsRow         = sqlcgen.ActiveStageRunsRow
-	ClearAlertParams           = sqlcgen.ClearAlertParams
-	ClientResultOutcomesParams = sqlcgen.ClientResultOutcomesParams
-	BrokerRunRow               = sqlcgen.BrokerRunRow
-	InsertAlertParams          = sqlcgen.InsertAlertParams
-	SetBrokerPendingParams     = sqlcgen.SetBrokerPendingParams
-	ObservedBrokerRefsRow      = sqlcgen.ObservedBrokerRefsRow
-	SwapBrokerRefParams        = sqlcgen.SwapBrokerRefParams
-	RebindBrokerInstanceParams = sqlcgen.RebindBrokerInstanceParams
-	EventByIdempotencyKeyRow   = sqlcgen.EventByIdempotencyKeyRow
-	FinishCommandParams        = sqlcgen.FinishCommandParams
-	GetCommandRow              = sqlcgen.GetCommandRow
-	InsertCommandParams        = sqlcgen.InsertCommandParams
-	InsertEventParams          = sqlcgen.InsertEventParams
-	InsertGateParams           = sqlcgen.InsertGateParams
-	InsertInvocationParams     = sqlcgen.InsertInvocationParams
-	InsertStageRunParams       = sqlcgen.InsertStageRunParams
-	InsertSwitchParams         = sqlcgen.InsertSwitchParams
-	InsertTaskParams           = sqlcgen.InsertTaskParams
-	InsertWorkTypeParams       = sqlcgen.InsertWorkTypeParams
-	SetStageRunProcessParams   = sqlcgen.SetStageRunProcessParams
-	SupersedeSwitchParams      = sqlcgen.SupersedeSwitchParams
-	UpdateGateParams           = sqlcgen.UpdateGateParams
-	UpdateStageRunParams       = sqlcgen.UpdateStageRunParams
-	UpdateTaskParams           = sqlcgen.UpdateTaskParams
+	ActiveStageRunsRow           = sqlcgen.ActiveStageRunsRow
+	ClearAlertParams             = sqlcgen.ClearAlertParams
+	ClientResultOutcomesParams   = sqlcgen.ClientResultOutcomesParams
+	BrokerRunRow                 = sqlcgen.BrokerRunRow
+	InsertAlertParams            = sqlcgen.InsertAlertParams
+	InsertQuotaObservationParams = sqlcgen.InsertQuotaObservationParams
+	UpsertQuotaWindowParams      = sqlcgen.UpsertQuotaWindowParams
+	SetBrokerPendingParams       = sqlcgen.SetBrokerPendingParams
+	ObservedBrokerRefsRow        = sqlcgen.ObservedBrokerRefsRow
+	SwapBrokerRefParams          = sqlcgen.SwapBrokerRefParams
+	RebindBrokerInstanceParams   = sqlcgen.RebindBrokerInstanceParams
+	EventByIdempotencyKeyRow     = sqlcgen.EventByIdempotencyKeyRow
+	FinishCommandParams          = sqlcgen.FinishCommandParams
+	GetCommandRow                = sqlcgen.GetCommandRow
+	InsertCommandParams          = sqlcgen.InsertCommandParams
+	InsertEventParams            = sqlcgen.InsertEventParams
+	InsertGateParams             = sqlcgen.InsertGateParams
+	InsertInvocationParams       = sqlcgen.InsertInvocationParams
+	InsertStageRunParams         = sqlcgen.InsertStageRunParams
+	InsertSwitchParams           = sqlcgen.InsertSwitchParams
+	InsertTaskParams             = sqlcgen.InsertTaskParams
+	InsertWorkTypeParams         = sqlcgen.InsertWorkTypeParams
+	SetStageRunProcessParams     = sqlcgen.SetStageRunProcessParams
+	SupersedeSwitchParams        = sqlcgen.SupersedeSwitchParams
+	UpdateGateParams             = sqlcgen.UpdateGateParams
+	UpdateStageRunParams         = sqlcgen.UpdateStageRunParams
+	UpdateTaskParams             = sqlcgen.UpdateTaskParams
 )
 
 // canonical rewrites every timestamp in place through CanonicalTS.
@@ -314,4 +316,14 @@ func (q *Queries) InsertAlert(ctx context.Context, arg InsertAlertParams) error 
 // ClearAlert closes an open alert row.
 func (q *Queries) ClearAlert(ctx context.Context, arg ClearAlertParams) (int64, error) {
 	return q.gen.ClearAlert(ctx, arg)
+}
+
+// InsertQuotaObservation stores one reported window in the history.
+func (q *Queries) InsertQuotaObservation(ctx context.Context, arg InsertQuotaObservationParams) error {
+	return q.gen.InsertQuotaObservation(ctx, arg)
+}
+
+// UpsertQuotaWindow makes an observation the window's state unless a newer one is.
+func (q *Queries) UpsertQuotaWindow(ctx context.Context, arg UpsertQuotaWindowParams) error {
+	return q.gen.UpsertQuotaWindow(ctx, arg)
 }

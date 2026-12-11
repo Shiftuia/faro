@@ -3,6 +3,7 @@ package step9_test
 import (
 	"bytes"
 	"encoding/json"
+	"math/big"
 	"testing"
 	"time"
 
@@ -111,5 +112,69 @@ func TestRunWithoutLimitEventsReportsNoWindows(t *testing.T) {
 		_, state, _ := runWorker(t, f, cmd, job, &unitFake{})
 		checkOutcome(t, job, state.end, "")
 		eq(t, "reported windows", len(state.end.LimitWindows), 0)
+	})
+}
+
+// usageLine is the recorded seven-day warning event of v1-seven-day-warning-ok as one window's event: its own
+// `utilization` set to top (nil drops it) and its unifiedWindows entry's to unified (nil drops the entry), in the a1
+// session of the recorded fixtures.
+func usageLine(t *testing.T, window string, top, unified any) []byte {
+	t.Helper()
+	var event map[string]any
+	must(t, json.Unmarshal(rateLimitLine(t, window, "allowed", 1794448800), &event))
+	info := event["rate_limit_info"].(map[string]any)
+	delete(info, "utilization")
+	if top != nil {
+		info["utilization"] = top
+	}
+	windows := map[string]any{}
+	if unified != nil {
+		windows[window] = map[string]any{"utilization": unified, "resetsAt": 1794448800}
+	}
+	info["unifiedWindows"] = windows
+	return encode(t, event)
+}
+
+// TestRunReportsTheShareOfEachWindowUsed pins task 1536's passive observation: a window's used_pct is the share the
+// CLI reported for it in percent, rounded to one decimal: the event's own utilization, else its unifiedWindows
+// entry's; null when it reported neither (unknown, never 0). Each window is the default pool (no pool named).
+// INV-3
+func TestRunReportsTheShareOfEachWindowUsed(t *testing.T) {
+	requireLinuxRunner(t)
+	withProductionRunner(t, func(t *testing.T) {
+		stream := research(t, forSession(beforeResult(t, fixture(t, "structured-ok"),
+			usageLine(t, "seven_day", 0.84, 0.5),
+			usageLine(t, "five_hour", nil, 1.0249),
+			usageLine(t, "seven_day_opus", nil, nil)), "a1"))
+		f := fakeClaude(t, replay{stdout: stream})
+		cmd, job := jobFixture(t, f, 1)
+		_, state, _ := runWorker(t, f, cmd, job, &unitFake{})
+		checkOutcome(t, job, state.end, "")
+
+		got := state.end.LimitWindows
+		eq(t, "reported windows", len(got), 3)
+		for i, w := range []struct {
+			window string
+			used   string
+		}{{"seven_day", "84"}, {"five_hour", "102.5"}, {"seven_day_opus", ""}} {
+			eq(t, "window name", got[i].Window, w.window)
+			if got[i].Pool != nil {
+				t.Errorf("%s names pool %q; a Claude window is the default pool", w.window, *got[i].Pool)
+			}
+			if w.used == "" {
+				if got[i].UsedPct != nil {
+					t.Errorf("%s used_pct = %s, want null", w.window, *got[i].UsedPct)
+				}
+				continue
+			}
+			if got[i].UsedPct == nil {
+				t.Fatalf("%s used_pct is null, want %s", w.window, w.used)
+			}
+			g, gok := new(big.Rat).SetString(string(*got[i].UsedPct))
+			e, _ := new(big.Rat).SetString(w.used)
+			if !gok || g.Cmp(e) != 0 {
+				t.Errorf("%s used_pct = %s, want %s", w.window, *got[i].UsedPct, w.used)
+			}
+		}
 	})
 }

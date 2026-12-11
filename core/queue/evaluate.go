@@ -71,6 +71,9 @@ type Snapshot struct {
 	// module caches"): no waiting execute or check run is admitted while it holds, so none can
 	// start writing into a cache GC is measuring or removing.
 	CacheTrimActive bool
+	// SignedOut are the accounts whose login expired (an open account_signed_out alert): the router skips them
+	// as it skips an account switched off, until the owner signs them in.
+	SignedOut []contract.Key
 }
 
 // Decision is the next event proposed by Evaluate (stamped with ID and Seq by the writer).
@@ -120,7 +123,7 @@ func Evaluate(s Snapshot) (*Decision, WaitMap, error) {
 	}
 	nowTS := formatUTC(now)
 
-	st := activeSwitchState(switches, s.Config.Limits.AgentSlots)
+	st := activeSwitchState(switches, s.Config.Limits.AgentSlots, s.SignedOut)
 	effectiveSlots := st.slots
 	agentHolders, accountHolders, repoHolders, runOrder := collectHolders(runs)
 
@@ -431,10 +434,15 @@ type switchState struct {
 	pause, halt *parsedSwitch
 	// off holds the accounts switched off by account_off and the clis switched off by cli_off.
 	offAccounts, offCLIs map[string]bool
+	// signedOut holds the accounts that are signed out.
+	signedOut map[contract.Key]bool
 }
 
-func activeSwitchState(switches []parsedSwitch, configSlots int) switchState {
-	st := switchState{slots: configSlots, offAccounts: map[string]bool{}, offCLIs: map[string]bool{}}
+func activeSwitchState(switches []parsedSwitch, configSlots int, signedOut []contract.Key) switchState {
+	st := switchState{slots: configSlots, offAccounts: map[string]bool{}, offCLIs: map[string]bool{}, signedOut: map[contract.Key]bool{}}
+	for _, id := range signedOut {
+		st.signedOut[id] = true
+	}
 	for i := range switches {
 		ps := &switches[i]
 		if ps.superseded != nil {
@@ -609,12 +617,13 @@ func buildWaitingRunItem(
 		item.routeOptions = res.options
 		switch {
 		case res.chosen != nil:
-		case len(res.busy) == 0 && len(res.off) > 0:
-			waits = append(waits, contract.Wait{
-				Kind:     contract.WaitKindAccountOff,
-				Accounts: res.off,
-				Holders:  []contract.UUID{},
-			})
+		case len(res.busy) == 0 && len(res.off)+len(res.signedOut) > 0:
+			if len(res.off) > 0 {
+				waits = append(waits, contract.Wait{Kind: contract.WaitKindAccountOff, Accounts: res.off, Holders: []contract.UUID{}})
+			}
+			if len(res.signedOut) > 0 {
+				waits = append(waits, contract.Wait{Kind: contract.WaitKindAccountSignedOut, Accounts: res.signedOut, Holders: []contract.UUID{}})
+			}
 		default:
 			waits = append(waits, contract.Wait{
 				Kind:    contract.WaitKindAccountBusy,

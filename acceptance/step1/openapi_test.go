@@ -154,17 +154,18 @@ func operationsOf(root *yaml.Node) []string {
 	return ops
 }
 
-// phase3Operations are the 20 /v1 API operations: phase 3's 13, the work-type read, the switch list, the
-// backlog's four task writes (release, labels, priority, archive) and a client's task result read.
+// phase3Operations are the 22 /v1 API operations: phase 3's 13, the work-type read, the switch list, the
+// backlog's four task writes (release, labels, priority, archive), a client's task result read, the quota read and
+// the owner's signed-in write.
 var phase3Operations = []string{
-	"GET /v1/events", "GET /v1/health", "GET /v1/insights/{name}", "GET /v1/maintenance/{id}", "GET /v1/queue",
+	"GET /v1/events", "GET /v1/health", "GET /v1/insights/{name}", "GET /v1/maintenance/{id}", "GET /v1/queue", "GET /v1/quota",
 	"GET /v1/stage-runs/{id}", "GET /v1/switches", "GET /v1/tasks", "GET /v1/tasks/{id}", "GET /v1/tasks/{id}/result", "GET /v1/work-types", "POST /v1/gates/{id}/answer",
-	"POST /v1/maintenance", "POST /v1/switches", "POST /v1/tasks", "POST /v1/tasks/{id}/archive", "POST /v1/tasks/{id}/cancel",
+	"POST /v1/maintenance", "POST /v1/quota/{account}/signed-in", "POST /v1/switches", "POST /v1/tasks", "POST /v1/tasks/{id}/archive", "POST /v1/tasks/{id}/cancel",
 	"POST /v1/tasks/{id}/labels", "POST /v1/tasks/{id}/priority", "POST /v1/tasks/{id}/release",
 }
 
 // TestOpenAPIRefsResolve: contracts/api.v1.yaml parses as YAML; every external $ref resolves to a node of a faro
-// schema; there are request and response bodies; and the paths hold exactly the 20 operations.
+// schema; there are request and response bodies; and the paths hold exactly the 22 operations.
 func TestOpenAPIRefsResolve(t *testing.T) {
 	schemas := loadSchemas(t)
 	root := mustParseOpenAPI(t)

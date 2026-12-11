@@ -1,0 +1,13 @@
+{
+  "schema": "faro/event.v1",
+  "valid": false,
+  "why": "a window or pool name is a quota-name: no email address or free text reaches the quota",
+  "base": "event.stage-run-ended-failed-limit.json",
+  "patch": {
+    "payload": {
+      "limit_windows": [
+        {"pool": "owner@example.com", "window": "five_hour", "status": "allowed", "resets_at": null}
+      ]
+    }
+  }
+}

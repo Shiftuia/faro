@@ -12,7 +12,7 @@ import (
 	"github.com/Shiftuia/faro/core/task"
 )
 
-// applyEndFiling applies a run's end and, when that end is an accepted success, files the backlog tasks its result
+// applyEndFiling applies a run's end, folds what it reports about its account's quota and, when that end is an accepted success, files the backlog tasks its result
 // asks for (found items, non-blocking review findings and, on a landing, the flaky tests a recheck named) in the same transaction, so a run that was refused, failed
 // or rejected files nothing and a retried report files nothing twice.
 func (w *writer) applyEndFiling(ctx context.Context, r runReport, ended contract.EventPayloadStageRunEnded) (outcome, error) {
@@ -22,8 +22,14 @@ func (w *writer) applyEndFiling(ctx context.Context, r runReport, ended contract
 		specs = append(specs, task.FlakySpecs(r.agg.state.Task.Record, r.agg.state.Runs, *ended.Result)...)
 	}
 	out, err := w.applyTask(ctx, r.ev, ended, r.agg)
-	if err != nil || out.rejected != nil || len(specs) == 0 {
+	if err != nil || out.rejected != nil {
 		return out, err
+	}
+	if err := w.observeQuota(ctx, r, ended); err != nil {
+		return outcome{}, err
+	}
+	if len(specs) == 0 {
+		return out, nil
 	}
 	// A success whose result does not fit its stage, or whose metadata is refused, ends the run failed.
 	after, err := w.loadTask(ctx, string(r.agg.state.Task.Record.ID))

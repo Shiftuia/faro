@@ -43,6 +43,7 @@ func NewWriteHandler(e *engine.Engine, cfg contract.Config) http.Handler {
 		{"POST /v1/tasks/{id}/archive", contract.ConfigClientsElemMayElemSubmit, false, archiveTask(e)},
 		{"POST /v1/gates/{id}/answer", contract.ConfigClientsElemMayElemAnswerGates, false, answerGate(e)},
 		{"POST /v1/switches", contract.ConfigClientsElemMayElemControl, false, setSwitch(e)},
+		{"POST /v1/quota/{account}/signed-in", contract.ConfigClientsElemMayElemControl, false, signIn(e)},
 		{"POST /v1/maintenance", contract.ConfigClientsElemMayElemControl, false, requestMaintenance(e)},
 	}
 	mux := http.NewServeMux()
@@ -73,6 +74,9 @@ func NewWriteHandler(e *engine.Engine, cfg contract.Config) http.Handler {
 				return
 			}
 			id := contract.UUID(r.PathValue("id"))
+			if id == "" {
+				id = contract.UUID(r.PathValue("account")) // the one route that names an account, not a task
+			}
 			if strings.HasPrefix(route.pattern, "POST /v1/tasks/{id}/") {
 				if id, err = e.ResolveTask(r.Context(), r.PathValue("id")); err != nil {
 					fail(w, r, err)
@@ -206,6 +210,18 @@ func setSwitch(e *engine.Engine) write {
 			return 0, nil, err
 		}
 		reply, err := e.SetSwitch(ctx, actor, req)
+		return http.StatusOK, reply, err
+	}
+}
+
+// signIn takes the account to sign in as its target.
+func signIn(e *engine.Engine) write {
+	return func(ctx context.Context, actor contract.Actor, account contract.UUID, body []byte) (int, any, error) {
+		req, err := request[contract.SignedInRequest]("faro/api-write.v1#/$defs/signed_in_request", body)
+		if err != nil {
+			return 0, nil, err
+		}
+		reply, err := e.SignIn(ctx, actor, contract.Key(account), req)
 		return http.StatusOK, reply, err
 	}
 }

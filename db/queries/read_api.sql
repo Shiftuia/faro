@@ -293,3 +293,13 @@ GROUP BY w.name, claim_stage, run_stage ORDER BY w.name, claim_stage, run_stage;
 SELECT s.kind AS stage_kind, s.failure_class, count(*) AS runs, CAST(coalesce(sum(s.state = 'failed'), 0) AS INTEGER) AS failed
 FROM stage_runs s WHERE s.ended_at BETWEEN CAST(sqlc.arg(from_ts) AS TEXT) AND CAST(sqlc.arg(to_ts) AS TEXT)
 GROUP BY s.kind, s.failure_class ORDER BY s.kind, s.failure_class;
+
+-- name: QuotaWindows :many
+-- The current state of every observed window, grouped by account and pool in name order.
+SELECT q.account_id AS account_id, q.pool AS pool, q.window_name AS window_name, q.status AS status, q.used_pct AS used_pct,
+       q.resets_at AS resets_at, q.observed_at AS observed_at, q.stage_run_id AS stage_run_id
+FROM quota_windows q ORDER BY q.account_id, q.pool, q.window_name;
+
+-- name: AlertIDsBySubject :many
+-- Every alert of one condition, open or cleared: a repeated write is the same request when its alert is among them.
+SELECT a.id AS id FROM alerts a WHERE a.kind = sqlc.arg(kind) AND a.subject = sqlc.arg(subject);

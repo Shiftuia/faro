@@ -356,6 +356,7 @@ func TestFormatAndBoundViolationsRejected(t *testing.T) {
 var notFaroIdentities = map[string][]string{
 	"examples/command.start-job.json":                  {"/payload/job/spec/agent/session/session_id"},
 	"examples/event.stage-run-ended-failed-limit.json": {"/payload/invocations/0/session_id"},
+	"examples/event.stage-run-ended-pools.json":        {"/payload/invocations/0/session_id"},
 	"examples/event.stage-run-ended-succeeded.json":    {"/payload/invocations/0/session_id"},
 	"examples/event.stage-run-started-by-stop.json":    {"/payload/session_id"},
 	"examples/event.stage-run-started.json":            {"/payload/process/boot_id", "/payload/session_id"},

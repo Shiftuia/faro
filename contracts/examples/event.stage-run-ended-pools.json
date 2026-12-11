@@ -1,0 +1,16 @@
+{
+  "schema": "faro/event.v1",
+  "valid": true,
+  "why": "a window names its pool and the share used; an entry without them is the default pool, use unknown",
+  "base": "event.stage-run-ended-failed-limit.json",
+  "patch": {
+    "payload": {
+      "limit_windows": [
+        {"window": "five_hour", "status": "rejected", "resets_at": "2026-11-26T15:00:00Z", "used_pct": 102.4},
+        {"window": "seven_day", "status": "allowed", "resets_at": "2026-11-30T00:00:00Z", "used_pct": 41.5},
+        {"pool": "gemini", "window": "limit", "status": "rejected", "resets_at": null, "used_pct": null},
+        {"window": "seven_day_opus", "status": null, "resets_at": null}
+      ]
+    }
+  }
+}

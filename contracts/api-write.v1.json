@@ -88,6 +88,16 @@
       },
       "description": "POST /v1/switches; clearing is setting the default."
     },
+    "signed_in_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "idempotency_key"],
+      "properties": {
+        "schema": {"const": "faro.account-signed-in.v1"},
+        "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"}
+      },
+      "description": "POST /v1/quota/{account}/signed-in (needs control): the owner signed the account in again. The engine appends alert.cleared for the account's open account_signed_out alert, by the caller's actor, and the account rejoins routing. An account that is not configured is 404 not_found; one that is not signed out is 409 invalid_transition."
+    },
     "maintenance_request": {
       "type": "object",
       "additionalProperties": false,

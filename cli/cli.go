@@ -184,7 +184,15 @@ func parse(args []string) (request, error) {
 		return request{path: "/v1/queue", schema: readSchema + "queue"}, nil
 	case "halt":
 		return parseHalt(rest)
+	case "quota":
+		if len(rest) != 0 {
+			return request{}, usageErr("quota takes no argument")
+		}
+		return request{path: "/v1/quota", schema: readSchema + "quota"}, nil
 	case "account":
+		if len(rest) > 0 && rest[0] == "signed-in" {
+			return parseSignedIn(rest[1:])
+		}
 		return parseOffSwitch(rest, "account", contract.SwitchKindAccountOff)
 	case "cli":
 		return parseOffSwitch(rest, "cli", contract.SwitchKindCLIOff)
@@ -272,6 +280,23 @@ func parseOffSwitch(args []string, noun string, kind contract.SwitchKind) (reque
 		value = 1
 	}
 	return switchRequest(args[2:], noun+" "+args[0], kind, args[1], value)
+}
+
+// parseSignedIn is `account signed-in ID`: the owner's word that the account's login works again.
+func parseSignedIn(args []string) (request, error) {
+	id, err := oneArgument(args, "account signed-in")
+	if err != nil {
+		return request{}, err
+	}
+	key, err := randomIdempotencyKey()
+	if err != nil {
+		return request{}, err
+	}
+	raw, err := json.Marshal(map[string]any{"schema": "faro.account-signed-in.v1", "idempotency_key": key})
+	if err != nil {
+		return request{}, fmt.Errorf("build signed-in request: %w", err)
+	}
+	return request{path: "/v1/quota/" + url.PathEscape(id) + "/signed-in", schema: schemaAccepted, post: true, body: raw}, nil
 }
 
 // switchRequest posts one switch.set. Turning something on or off the stop needs no explanation, so only

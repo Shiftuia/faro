@@ -230,6 +230,15 @@ func (r *rows) insertGate(gate, task, run contract.UUID, options []contract.Opti
 const windows = `[{"window":"five_hour","status":"allowed","resets_at":"2026-12-01T14:00:00Z"},` +
 	`{"window":"seven_day","status":"allowed_warning","resets_at":"2026-12-05T09:00:00Z"}]`
 
+// quota is the same two windows as each account's current quota, with the share of each used.
+var quota = []struct {
+	name, status, resets string
+	used                 float64
+}{
+	{"five_hour", "allowed", "2026-12-01T14:00:00.000000000Z", 37.5},
+	{"seven_day", "allowed_warning", "2026-12-05T09:00:00.000000000Z", 81},
+}
+
 // recent closes recentTasks tasks, each with a title and a delivery ref long enough to stress a table cell and one
 // succeeded run on one of the two accounts, each of which reports its limit windows.
 func (r *rows) recent(fx *Fixture) error {
@@ -252,6 +261,15 @@ func (r *rows) recent(fx *Fixture) error {
 		ended.LimitWindowsJson = text(windows)
 		if _, err := r.q.UpdateStageRun(r.ctx, ended); err != nil {
 			return err
+		}
+		for _, w := range quota {
+			if err := r.q.UpsertQuotaWindow(r.ctx, store.UpsertQuotaWindowParams{
+				AccountID: account, Pool: "default", WindowName: w.name, Status: text(w.status),
+				UsedPct: sql.NullFloat64{Float64: w.used, Valid: true}, ResetsAt: text(w.resets),
+				ObservedAt: stamp(110 + i), StageRunID: string(run),
+			}); err != nil {
+				return err
+			}
 		}
 		ref := fmt.Sprintf("inbox/%s@%040x", filepath.Join("projects", "faro", "reviews", "2026-12-01-long-directory-name-for-layout-checks", fmt.Sprintf("note-%02d.md", i)), i+1)
 		outcome, err := json.Marshal(contract.Outcome{Code: "checked", DeliveryRef: &ref})

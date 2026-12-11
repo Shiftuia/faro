@@ -31,7 +31,7 @@ func buildHealth(reads screenReads, now time.Time) healthView {
 	}
 	if reads.queueFail == nil {
 		for _, a := range reads.queue.Accounts {
-			v.Accounts = append(v.Accounts, accountViewOf(a, now))
+			v.Accounts = append(v.Accounts, accountViewOf(a, reads, now))
 		}
 		if h := reads.queue.Halt; h != nil {
 			v.Halted = "HALTED by " + h.Actor.ID + ": " + string(h.Reason)
@@ -64,24 +64,42 @@ func brokerText(b contract.HealthBroker) string {
 	return strings.Join(parts, ", ")
 }
 
-func accountViewOf(a contract.QueueAccount, now time.Time) accountView {
-	v := accountView{ID: string(a.AccountID), Off: a.SwitchedOff, NoWindows: len(a.Windows) == 0}
+// accountViewOf is the account's header: the switch and spend from the queue read, its chips from the quota read.
+func accountViewOf(a contract.QueueAccount, reads screenReads, now time.Time) accountView {
+	v := accountView{ID: string(a.AccountID), Off: a.SwitchedOff}
 	v.Pill = usagePillView{
 		ID: string(a.AccountID), Cost24h: moneyOrDash(a.Usage24H.CostUSD, a.Usage24H.Partial),
 		Cost7d: moneyOrDash(a.Usage7D.CostUSD, a.Usage7D.Partial),
 	}
-	for _, win := range a.Windows {
-		v.Chips = append(v.Chips, chipOf(win, now))
+	if reads.quotaFail != nil {
+		v.Chips = []chip{{Text: "quota unknown", Status: "unknown"}}
+		return v
+	}
+	for _, q := range reads.quota.Accounts {
+		if q.AccountID != a.AccountID {
+			continue
+		}
+		v.SignedOut = q.State == contract.QuotaAccountStateSignedOut
+		v.NoWindows = len(q.Pools) == 0
+		for _, pool := range q.Pools {
+			for _, win := range pool.Windows {
+				v.Chips = append(v.Chips, chipOf(pool.Pool, win, now))
+			}
+		}
 	}
 	return v
 }
 
-func chipOf(w contract.LimitWindow, now time.Time) chip {
+// chipOf names the pool only when it is not the account's one default pool.
+func chipOf(pool contract.QuotaName, w contract.QuotaWindow, now time.Time) chip {
 	status := "unknown"
 	if w.Status != nil {
 		status = string(*w.Status)
 	}
-	c := chip{Text: w.Window, Status: status}
+	c := chip{Text: string(w.Window), Status: status}
+	if pool != "default" {
+		c.Text = string(pool) + " " + c.Text
+	}
 	if w.ResetsAt != nil {
 		if at, err := time.Parse(time.RFC3339Nano, string(*w.ResetsAt)); err == nil {
 			c.Reset = "resets " + relative(now, at)

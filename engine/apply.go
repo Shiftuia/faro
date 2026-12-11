@@ -296,7 +296,7 @@ func (w *writer) applyOps(
 func (w *writer) taskEnv(ctx context.Context, agg aggregate) (task.Env, error) {
 	env := task.Env{
 		Graph: agg.graph, Config: w.e.cfg, AgentSkillsCommit: w.e.agentSkillsCommit,
-		OffAccounts: map[string]bool{}, OffCLIs: map[string]bool{},
+		OffAccounts: map[string]bool{}, OffCLIs: map[string]bool{}, SignedOut: map[string]bool{},
 	}
 	if rec := agg.state.Task; rec != nil && rec.Record.Spec.ResultSchema != nil {
 		canonical, err := resultschema.CanonicalClientSchema(rec.Record.Spec.ResultSchema)
@@ -318,6 +318,13 @@ func (w *writer) taskEnv(ctx context.Context, agg aggregate) (task.Env, error) {
 			env.OffCLIs[r.Subject] = on
 		case contract.SwitchKindPause, contract.SwitchKindAgentSlots:
 		}
+	}
+	signedOut, err := w.signedOutAccounts(ctx)
+	if err != nil {
+		return task.Env{}, err
+	}
+	for id := range signedOut {
+		env.SignedOut[string(id)] = true
 	}
 	return env, nil
 }

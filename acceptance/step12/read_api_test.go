@@ -18,6 +18,7 @@ func readPaths(task, run contract.UUID) []struct{ path, schema string } {
 		{"/v1/tasks/" + string(task), schemaTask},
 		{"/v1/stage-runs/" + string(run), schemaStageRun},
 		{"/v1/queue", schemaQueue},
+		{"/v1/quota", schemaQuota},
 		{"/v1/events", schemaEvents},
 		{"/v1/insights/cost?from=2026-11-26T00:00:00Z&to=2026-11-27T00:00:00Z", schemaInsight},
 		{"/v1/insights/time?from=2026-11-26T00:00:00Z&to=2026-11-27T00:00:00Z", schemaInsight},

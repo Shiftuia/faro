@@ -173,3 +173,17 @@ When one source's last `limits.client_failure_alert_after` ended tasks of client
 #### Scenario: Through the worker (step9: TestPromptShowsThePreviousFailureDetailAsWritten; step10: TestAnImplementersProtectedContractEditIsStillRefused, TestNoTestsWithAChangedTreeIsRefused, TestADoneWithNoChangeAfterARedMergedCheckIsStillRefused)
 - **WHEN** a job carries a detail with quotes and a line break; a real harvest refuses a contract edit, a changed `no_tests` or an unchanged `done`, and the retry does the same
 - **THEN** the prompt shows the detail unescaped after the stage inputs; the retry's job and prompt name the path, `changed` or `no_change`, and the retry's refusal opens the one gate
+
+### Requirement: Quota observations
+In a run's `stage_run.ended` transaction the writer SHALL store each reported window of the run's account as an observation at the run's `ended_at` (pool `default` unless named) and make it the window's state only when newer than the stored one; a `limit` failure whose run reported no rejected window SHALL be a rejected observation of window `limit` with the failure's reset. Faro SHALL never poll a CLI for quota.
+
+#### Scenario: Observations (step12: TestQuotaFoldsEndedRunWindowsByPool, TestLimitFailureIsARejectedQuotaObservation, TestQuotaKeepsTheNewestObservation)
+- **WHEN** a run reports windows with a rejected one; limits end with and without a reset and no windows; an older end arrives after a newer one
+- **THEN** one observation each and no `limit` window; a rejected `limit` window with that reset or none; the newer state kept, both in the history, a window only the older one reported current
+
+### Requirement: Signed out on auth
+A run on an account that ends failed `auth` SHALL raise that account's one `account_signed_out` alert (subject: the account id) in its end's transaction, notified as any alert, and SHALL still open its failure gate with no other account tried; a later `auth` end on a signed-out account SHALL raise nothing more.
+
+#### Scenario: An expired login (step12: TestAuthFailureSignsTheAccountOut, TestCodexAuthFailureGatesWithoutFailover)
+- **WHEN** a codex login expires, then another account's
+- **THEN** the gate opens on that run and no other run starts for the task; one alert and one alert notification per account; `/v1/quota` shows each `signed_out` since its end

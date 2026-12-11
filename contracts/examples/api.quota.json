@@ -1,0 +1,49 @@
+{
+  "schema": "faro/api-read.v1#/$defs/quota",
+  "valid": true,
+  "instance": {
+    "schema": "faro.api.v1.quota",
+    "computed_at": "2026-11-26T10:20:00Z",
+    "accounts": [
+      {
+        "account_id": "primary-account",
+        "cli": "subscription",
+        "state": "ok",
+        "signed_out_since": null,
+        "pools": [
+          {
+            "pool": "default",
+            "blocked_until": "2026-11-26T15:00:00Z",
+            "windows": [
+              {"window": "five_hour", "status": "rejected", "used_pct": 102.4, "resets_at": "2026-11-26T15:00:00Z", "observed_at": "2026-11-26T10:10:00Z", "age_s": 600, "freshness": "fresh", "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002"},
+              {"window": "seven_day", "status": "allowed", "used_pct": 41.5, "resets_at": "2026-11-30T00:00:00Z", "observed_at": "2026-11-26T08:10:00Z", "age_s": 7800, "freshness": "stale", "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000003"},
+              {"window": "seven_day_opus", "status": null, "used_pct": null, "resets_at": null, "observed_at": "2026-11-26T10:10:00Z", "age_s": 600, "freshness": "unknown", "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002"}
+            ]
+          }
+        ]
+      },
+      {
+        "account_id": "agy-main",
+        "cli": "agy",
+        "state": "signed_out",
+        "signed_out_since": "2026-11-26T09:00:00Z",
+        "pools": [
+          {
+            "pool": "gemini",
+            "blocked_until": null,
+            "windows": [
+              {"window": "limit", "status": "rejected", "used_pct": null, "resets_at": null, "observed_at": "2026-11-26T08:00:00Z", "age_s": 8400, "freshness": "stale", "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000004"}
+            ]
+          }
+        ]
+      },
+      {
+        "account_id": "spare",
+        "cli": "subscription",
+        "state": "ok",
+        "signed_out_since": null,
+        "pools": []
+      }
+    ]
+  }
+}

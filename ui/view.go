@@ -11,7 +11,7 @@ package ui
 // legend's word for the state).
 type circleView struct{ State, Title, Label string }
 
-// chip is one account window's limit chip: its window, status and, when
+// chip is one account window's limit chip: its pool and window, status and, when
 // the window reports one, when it resets.
 type chip struct{ Text, Status, Reset string }
 
@@ -21,6 +21,7 @@ type usagePillView struct{ ID, Cost24h, Cost7d string }
 type accountView struct {
 	ID        string
 	Off       bool // a switch turned the account off (read-only here)
+	SignedOut bool // its login expired: the router skips it until the owner signs it in
 	NoWindows bool
 	Chips     []chip
 	Pill      usagePillView

@@ -444,6 +444,16 @@ func (q *Queries) AccountLatestWindows(ctx context.Context) ([]sqlcgen.AccountLa
 	return q.gen.AccountLatestWindows(ctx)
 }
 
+// AlertIDsBySubject returns the ids of every alert, open or cleared, of one kind and subject.
+func (q *Queries) AlertIDsBySubject(ctx context.Context, kind, subject string) ([]string, error) {
+	return q.gen.AlertIDsBySubject(ctx, sqlcgen.AlertIDsBySubjectParams{Kind: kind, Subject: subject})
+}
+
+// QuotaWindows returns the current state of every observed quota window.
+func (q *Queries) QuotaWindows(ctx context.Context) ([]sqlcgen.QuotaWindow, error) {
+	return q.gen.QuotaWindows(ctx)
+}
+
 // EventsSince returns a keyset page of events after a sequence.
 func (q *Queries) EventsSince(ctx context.Context, arg EventsSinceParams) ([]sqlcgen.Event, error) {
 	return q.gen.EventsSince(ctx, arg)

@@ -392,6 +392,14 @@ func (w *Worker) turns(
 	}
 }
 
+// poolName is the pool a window names, empty for the account's default one.
+func poolName(w contract.LimitWindow) string {
+	if w.Pool == nil {
+		return ""
+	}
+	return *w.Pool
+}
+
 // add takes one finished CLI process into the record.
 func (r *exitRecord) add(record contract.Invocation, got InvocationResult) {
 	r.Invocations = append(r.Invocations, record)
@@ -405,7 +413,7 @@ func (r *exitRecord) add(record contract.Invocation, got InvocationResult) {
 	}
 	for _, reported := range got.LimitWindows {
 		if i := slices.IndexFunc(r.LimitWindows, func(old contract.LimitWindow) bool {
-			return old.Window == reported.Window
+			return old.Window == reported.Window && poolName(old) == poolName(reported)
 		}); i >= 0 {
 			r.LimitWindows[i] = reported
 		} else {

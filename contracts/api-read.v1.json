@@ -1150,7 +1150,7 @@
           "items": {
             "$ref": "common.v1.json#/$defs/account_id"
           },
-          "description": "account_off: the switched-off accounts the run could otherwise use, in routing candidate then config order; absent for every other kind."
+          "description": "account_off: the switched-off accounts the run could otherwise use; account_signed_out: the signed-out ones; each in routing candidate then config order; absent for every other kind."
         }
       },
       "description": "Why a queued task or a waiting/starting run does not proceed, computed from the live snapshot at read time, never stored, in precedence order. A flat record: the fields that do not apply to the kind are null or empty (semantic rule)."
@@ -1166,9 +1166,187 @@
         "broker_unavailable",
         "broker_waiting",
         "halted",
-        "account_off"
+        "account_off",
+        "account_signed_out"
       ],
-      "description": "halted: pause 2 is on; nothing is claimed or admitted until it clears. account_off: every account the run's routing candidates (or its pinned route) could use is switched off by account_off or cli_off."
+      "description": "halted: pause 2 is on; nothing is claimed or admitted until it clears. account_off: every account the run's routing candidates (or its pinned route) could use is switched off by account_off or cli_off. account_signed_out: as account_off, where at least one of those accounts is signed out (an open account_signed_out alert); a wait of each kind then names its own accounts."
+    },
+    "quota": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "computed_at",
+        "accounts"
+      ],
+      "properties": {
+        "schema": {
+          "const": "faro.api.v1.quota"
+        },
+        "computed_at": {
+          "$ref": "common.v1.json#/$defs/timestamp",
+          "description": "The read clock: every age_s, freshness and blocked_until counts to it."
+        },
+        "accounts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/quota_account"
+          },
+          "description": "Every configured account, enabled or not, in config order."
+        }
+      },
+      "description": "GET /v1/quota (read): each account's sign-in state and the windows its runs' CLIs reported, by pool. Faro never polls a CLI: an observation is what an ended run reported. It takes no query parameter."
+    },
+    "quota_account": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "account_id",
+        "cli",
+        "state",
+        "signed_out_since",
+        "pools"
+      ],
+      "properties": {
+        "account_id": {
+          "$ref": "common.v1.json#/$defs/account_id"
+        },
+        "cli": {
+          "$ref": "common.v1.json#/$defs/cli"
+        },
+        "state": {
+          "enum": [
+            "ok",
+            "signed_out"
+          ],
+          "description": "signed_out while the account's account_signed_out alert is open: the router does not route to it."
+        },
+        "signed_out_since": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the open account_signed_out alert was raised; null while state is ok."
+        },
+        "pools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/quota_pool"
+          },
+          "description": "The pools any observation of this account named, by name; empty for an account never observed."
+        }
+      }
+    },
+    "quota_pool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pool",
+        "blocked_until",
+        "windows"
+      ],
+      "properties": {
+        "pool": {
+          "$ref": "common.v1.json#/$defs/quota_name"
+        },
+        "blocked_until": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The latest resets_at among the pool's windows whose current status is rejected and whose resets_at is after computed_at; null when there is none."
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/quota_window"
+          },
+          "description": "Each window's current state, by name."
+        }
+      }
+    },
+    "quota_window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "window",
+        "status",
+        "used_pct",
+        "resets_at",
+        "observed_at",
+        "age_s",
+        "freshness",
+        "stage_run_id"
+      ],
+      "properties": {
+        "window": {
+          "$ref": "common.v1.json#/$defs/quota_name"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/limit_window_status"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "used_pct": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null: unknown, never 0."
+        },
+        "resets_at": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observed_at": {
+          "$ref": "common.v1.json#/$defs/timestamp",
+          "description": "The ended_at of the run that reported this state: the newest observation of the window, whatever order the runs ended in."
+        },
+        "age_s": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807,
+          "description": "Whole seconds from observed_at to computed_at; 0 when observed_at is later."
+        },
+        "freshness": {
+          "enum": [
+            "fresh",
+            "stale",
+            "unknown"
+          ],
+          "description": "unknown when status is null or resets_at is at or before computed_at (the window has reset since); else fresh while age_s <= 3600, stale after."
+        },
+        "stage_run_id": {
+          "$ref": "common.v1.json#/$defs/stage_run_id",
+          "description": "The run that reported it."
+        }
+      },
+      "description": "The current state of one window: its newest observation."
     },
     "switch_list": {
       "type": "object",

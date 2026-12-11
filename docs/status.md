@@ -53,6 +53,8 @@ Landed 2026-12-11: `invalid_output`, `permission_violation` and `harvest_refused
 
 Landed 2026-12-11: the nested `go test` of the host-driving packages under a reduced PATH is gone from `acceptance/deploy` (task 9994): it caused four of the five flaky red checks of 2026-12-05..11; the check stage's container, which has no podman, service manager, hostres or user bus, runs `make check` on every task and is the proof.
 
+Landed 2026-12-11: quota Q1 (task 1536): faro keeps each account's pools and windows from what its ended runs' CLIs reported (`GET /v1/quota`, `faro quota`, the header chips), and a run that ends failed `auth` signs its account out (alert `account_signed_out`, Discord, out of routing until `faro account signed-in <id>`). Probes, quota-aware routing and limit failover are later tasks; not yet run on the host (see Not verified). Kill metric: of the next ten `auth` failures, none is followed by a run routed to the signed-out account before the owner signs it in, and every account that ran in the last hour shows a `fresh` window in `/v1/quota`; checkpoint 2026-12-28.
+
 Landed 2026-12-08: `dev.repo` v6, an `implement` run answering a red check on the merged tree may end `rerun` with its evidence on an unchanged tree and integrate runs again once; `faro/result.integrate.v2` keeps the go test FAIL lines of the whole output (task 4555; live hostres #3505 was refused `harvest_refused` for a flaky step4 under host load); not yet run on the host (see Not verified). Kill metric: of the next ten red merged checks, none stops at a gate for a failure that is not the change's; checkpoint 2026-12-22.
 
 Landed 2026-12-08: found items become backlog tasks, `dev.repo` v5 and `dev.repo-lite` v8 (task 3791): the results of write_tests, implement and review carry `found`, and when the run is accepted the writer files each item and each non-blocking review finding as an unreleased p3 task labelled `found-by-<seq>` in the same transaction; agents never write a work list into this file; not yet run on the host (see Not verified). Kill metric: of the next ten `dev.repo` tasks, none leaves a work list in a repo's status file; checkpoint 2026-12-21.
@@ -73,6 +75,7 @@ In the backlog: `faro task list --state backlog --label defect` (every former K-
 
 | Behaviour | What proves it | Owner |
 |---|---|---|
+| Quota and signed-out accounts (task 1536) | a real `auth` failure on the host raises one `account_signed_out` Discord alert and the next task routes elsewhere; `faro quota` shows a `fresh` window for an account that ran in the last hour | dev |
 | The retry with detail (task 8796) | a real implement ended `invalid_output` is retried once and its prompt shows the detail | dev.repo |
 | A check's wall budget from the repo (task 7548) | a real S task in a repo whose `[dev.check] timeout_s` is at least the S budget passes check and lands; a repo contract with a nonsense `timeout_s` is refused at intake naming the repo | dev |
 | Conflict-return harvest (task 3081) | a real `dev.repo` task whose integrate conflicts on a path main changed under a protected entry returns to implement, rebases and is recorded, not refused | dev.repo |

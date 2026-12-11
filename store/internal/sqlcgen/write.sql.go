@@ -523,6 +523,38 @@ func (q *Queries) InsertInvocation(ctx context.Context, arg InsertInvocationPara
 	return err
 }
 
+const insertQuotaObservation = `-- name: InsertQuotaObservation :exec
+INSERT INTO quota_observations (account_id, pool, window_name, status, used_pct, resets_at, observed_at, stage_run_id)
+VALUES (?1, ?2, ?3, ?4, ?5,
+        ?6, ?7, ?8)
+`
+
+type InsertQuotaObservationParams struct {
+	AccountID  string
+	Pool       string
+	WindowName string
+	Status     sql.NullString
+	UsedPct    sql.NullFloat64
+	ResetsAt   sql.NullString
+	ObservedAt string
+	StageRunID string
+}
+
+// One window of an ended run's account as its CLI reported it, observed at the run's end.
+func (q *Queries) InsertQuotaObservation(ctx context.Context, arg InsertQuotaObservationParams) error {
+	_, err := q.db.ExecContext(ctx, insertQuotaObservation,
+		arg.AccountID,
+		arg.Pool,
+		arg.WindowName,
+		arg.Status,
+		arg.UsedPct,
+		arg.ResetsAt,
+		arg.ObservedAt,
+		arg.StageRunID,
+	)
+	return err
+}
+
 const insertStageRun = `-- name: InsertStageRun :exec
 INSERT INTO stage_runs (id, task_id, stage, kind, attempt, state, created_seq, retry_after, resumed_from, role,
                         created_at)
@@ -1353,6 +1385,43 @@ func (q *Queries) UpdateTask(ctx context.Context, arg UpdateTaskParams) (int64, 
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const upsertQuotaWindow = `-- name: UpsertQuotaWindow :exec
+INSERT INTO quota_windows (account_id, pool, window_name, status, used_pct, resets_at, observed_at, stage_run_id)
+VALUES (?1, ?2, ?3, ?4, ?5,
+        ?6, ?7, ?8)
+ON CONFLICT (account_id, pool, window_name) DO UPDATE SET
+  status = excluded.status, used_pct = excluded.used_pct, resets_at = excluded.resets_at,
+  observed_at = excluded.observed_at, stage_run_id = excluded.stage_run_id
+WHERE excluded.observed_at >= quota_windows.observed_at
+`
+
+type UpsertQuotaWindowParams struct {
+	AccountID  string
+	Pool       string
+	WindowName string
+	Status     sql.NullString
+	UsedPct    sql.NullFloat64
+	ResetsAt   sql.NullString
+	ObservedAt string
+	StageRunID string
+}
+
+// The window's current state is its newest observation: an older one (a run that ended earlier but is imported
+// later) leaves it alone.
+func (q *Queries) UpsertQuotaWindow(ctx context.Context, arg UpsertQuotaWindowParams) error {
+	_, err := q.db.ExecContext(ctx, upsertQuotaWindow,
+		arg.AccountID,
+		arg.Pool,
+		arg.WindowName,
+		arg.Status,
+		arg.UsedPct,
+		arg.ResetsAt,
+		arg.ObservedAt,
+		arg.StageRunID,
+	)
+	return err
 }
 
 const workTypeBySHA = `-- name: WorkTypeBySHA :one

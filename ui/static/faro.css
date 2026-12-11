@@ -92,6 +92,7 @@ pre { margin: 0; max-height: 18rem; overflow: auto; font-size: 11px; background:
 .chip-rejected { background: #fbe6e9; color: var(--bad); }
 .chip-unknown { background: var(--line); color: var(--wait); }
 .chip-off { background: var(--bad); color: #fff; font-weight: 600; }
+.chip-signed-out { background: var(--bad); color: #fff; font-weight: 600; }
 
 /* The emergency stop is loud: nothing runs and nothing starts while it shows. */
 .halted { background: var(--bad); color: #fff; font-weight: 700; padding: 0.15rem 0.6rem; border-radius: 4px; }

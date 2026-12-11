@@ -1,0 +1,7 @@
+{
+  "schema": "faro/api-read.v1#/$defs/quota",
+  "valid": false,
+  "why": "a quota answer holds no free text: an account carries no note",
+  "base": "api.quota.json",
+  "patch": {"note": "signed in as owner@example.com"}
+}

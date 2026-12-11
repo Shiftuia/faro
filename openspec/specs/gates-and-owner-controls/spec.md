@@ -180,3 +180,10 @@ Each `send_notification` row SHALL name its sink, `chat` or `agent`, which its r
 #### Scenario: Slow sends (step6: TestSlowFailedSendBacksOffFromItsAnswer, TestSlowSentAlertStartsItsIntervalWhenItEnds)
 - **WHEN** a send fails 90 s after it began; an alert's send takes 300 s under a 600 s interval
 - **THEN** its retry falls due 60 s after the answer; the next alert waits 600 s from the answer
+
+### Requirement: Signing an account in
+`POST /v1/quota/{account}/signed-in` (control; `faro account signed-in <id>`) SHALL append `alert.cleared` for the account's open `account_signed_out` alert by the caller's actor under the request's idempotency key, so the account rejoins routing; an unconfigured account SHALL be `404 not_found`, one not signed out `409 invalid_transition`, a body with any other member `422 schema_invalid`, and nothing refused SHALL clear an alert.
+
+#### Scenario: Signed in (step12: TestSignedInWriteRefusals, TestCLIQuotaAndSignedIn)
+- **WHEN** the write comes without a token or control, for an unknown account, one signed in, without a key or with free text; then twice under one key, once for another account and under a new key; the CLI signs in, reads the quota and is misused
+- **THEN** 401, 403, 404, 409, 422, no alert cleared; one `alert.cleared`, replayed, `idempotency_conflict`, `invalid_transition`; one POST, `faro quota` prints the read, usage errors send nothing

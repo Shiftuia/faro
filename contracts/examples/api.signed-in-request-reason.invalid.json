@@ -1,0 +1,7 @@
+{
+  "schema": "faro/api-write.v1#/$defs/signed_in_request",
+  "valid": false,
+  "why": "a quota write holds no free text",
+  "base": "api.signed-in-request.json",
+  "patch": {"reason": "logged in as owner@example.com"}
+}

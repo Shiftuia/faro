@@ -284,6 +284,7 @@ type AgentSpecTask struct {
 
 type AlertKind string
 
+const AlertKindAccountSignedOut AlertKind = "account_signed_out"
 const AlertKindBrokerContract AlertKind = "broker_contract"
 const AlertKindBrokerSessionLost AlertKind = "broker_session_lost"
 const AlertKindBrokerUnreachable AlertKind = "broker_unreachable"
@@ -3130,19 +3131,29 @@ type LabelsRequest struct {
 	Schema string `json:"schema"`
 }
 
-// The last state of one usage window a run's CLI stream reported. Shown to the
-// owner only; no decision reads it.
+// The last state of one usage window a run's CLI stream reported. The writer folds
+// it into the account's quota in the run's stage_run.ended transaction; no routing
+// decision reads it.
 type LimitWindow struct {
+	// The meter the window belongs to: a runner whose account meters each model
+	// family on its own names the family's pool; absent is the account's one pool,
+	// `default`.
+	Pool *string `json:"pool,omitzero"`
+
 	ResetsAt *Timestamp `json:"resets_at"`
 
 	// null when the CLI reported a status this build does not know.
 	Status *LimitWindowStatus `json:"status"`
 
-	// The CLI's own name of the window, kept verbatim: lowercase ASCII letters,
-	// digits and `_` only (byte loop); the runner drops an entry with any other name.
-	// A runner whose account meters each model family in its own pool names the pool
-	// a rejected limit hit instead, so that a reader tells one exhausted pool from
-	// the account's other pools.
+	// The share of the window used, in percent rounded to one decimal, as the CLI
+	// reported it (it may pass 100); null or absent when it reported none: unknown,
+	// never 0.
+	UsedPct *Decimal `json:"used_pct,omitzero"`
+
+	// The CLI's own name of the window, kept verbatim; the runner drops an entry
+	// whose name is no quota_name (format quota-name). `limit` is the window a limit
+	// failure names when its run reported no rejected window, or a runner reports for
+	// a pool without windows.
 	Window string `json:"window"`
 }
 
@@ -3659,6 +3670,95 @@ type QueueTasksElem struct {
 	Waits []Wait `json:"waits"`
 }
 
+// GET /v1/quota (read): each account's sign-in state and the windows its runs'
+// CLIs reported, by pool. Faro never polls a CLI: an observation is what an ended
+// run reported. It takes no query parameter.
+type Quota struct {
+	// Every configured account, enabled or not, in config order.
+	Accounts []QuotaAccount `json:"accounts"`
+
+	// The read clock: every age_s, freshness and blocked_until counts to it.
+	ComputedAt Timestamp `json:"computed_at"`
+
+	// Schema corresponds to the JSON schema field "schema".
+	Schema string `json:"schema"`
+}
+
+type QuotaAccount struct {
+	// AccountID corresponds to the JSON schema field "account_id".
+	AccountID Key `json:"account_id"`
+
+	// CLI corresponds to the JSON schema field "cli".
+	CLI CLI `json:"cli"`
+
+	// The pools any observation of this account named, by name; empty for an account
+	// never observed.
+	Pools []QuotaPool `json:"pools"`
+
+	// When the open account_signed_out alert was raised; null while state is ok.
+	SignedOutSince *Timestamp `json:"signed_out_since"`
+
+	// signed_out while the account's account_signed_out alert is open: the router
+	// does not route to it.
+	State QuotaAccountState `json:"state"`
+}
+
+type QuotaAccountState string
+
+const QuotaAccountStateOk QuotaAccountState = "ok"
+const QuotaAccountStateSignedOut QuotaAccountState = "signed_out"
+
+// A usage pool or window name: lowercase ASCII letters, digits and `_` only (byte
+// loop), so it holds no free text, email address or the dashed, mixed-case form of
+// a credential.
+type QuotaName string
+
+type QuotaPool struct {
+
+	// The latest resets_at among the pool's windows whose current status is
+	// rejected and whose resets_at is after computed_at; null when there is none.
+	BlockedUntil *Timestamp `json:"blocked_until"`
+
+	// Pool corresponds to the JSON schema field "pool".
+	Pool QuotaName `json:"pool"`
+
+	// Each window's current state, by name.
+	Windows []QuotaWindow `json:"windows"`
+}
+
+// The current state of one window: its newest observation.
+type QuotaWindow struct {
+	// Whole seconds from observed_at to computed_at; 0 when observed_at is later.
+	AgeS int `json:"age_s"`
+
+	// unknown when status is null or resets_at is at or before computed_at (the
+	// window has reset since); else fresh while age_s <= 3600, stale after.
+	Freshness QuotaWindowFreshness `json:"freshness"`
+
+	// The ended_at of the run that reported this state: the newest observation of the
+	// window, whatever order the runs ended in.
+	ObservedAt Timestamp `json:"observed_at"`
+
+	ResetsAt *Timestamp `json:"resets_at"`
+
+	// The run that reported it.
+	StageRunID UUID `json:"stage_run_id"`
+
+	Status *LimitWindowStatus `json:"status"`
+
+	// null: unknown, never 0.
+	UsedPct *Decimal `json:"used_pct"`
+
+	// Window corresponds to the JSON schema field "window".
+	Window QuotaName `json:"window"`
+}
+
+type QuotaWindowFreshness string
+
+const QuotaWindowFreshnessFresh QuotaWindowFreshness = "fresh"
+const QuotaWindowFreshnessStale QuotaWindowFreshness = "stale"
+const QuotaWindowFreshnessUnknown QuotaWindowFreshness = "unknown"
+
 // Human reason; display and audit only.
 type ReasonText string
 
@@ -3856,6 +3956,19 @@ type SecretFinding struct {
 // Assigned by the single writer, strictly increasing. Orders events, FIFO ties,
 // cursors and fencing tokens.
 type Seq int
+
+// POST /v1/quota/{account}/signed-in (needs control): the owner signed the account
+// in again. The engine appends alert.cleared for the account's open
+// account_signed_out alert, by the caller's actor, and the account rejoins
+// routing. An account that is not configured is 404 not_found; one that is not
+// signed out is 409 invalid_transition.
+type SignedInRequest struct {
+	// IdempotencyKey corresponds to the JSON schema field "idempotency_key".
+	IdempotencyKey IdempotencyKey `json:"idempotency_key"`
+
+	// Schema corresponds to the JSON schema field "schema".
+	Schema string `json:"schema"`
+}
 
 type StageAgent struct {
 	// The stage's own prompt text, after the role's instructions; carried in the
@@ -4959,8 +5072,9 @@ type Vocabulary struct {
 // live snapshot at read time, never stored, in precedence order. A flat record:
 // the fields that do not apply to the kind are null or empty (semantic rule).
 type Wait struct {
-	// account_off: the switched-off accounts the run could otherwise use, in routing
-	// candidate then config order; absent for every other kind.
+	// account_off: the switched-off accounts the run could otherwise use;
+	// account_signed_out: the signed-out ones; each in routing candidate then config
+	// order; absent for every other kind.
 	Accounts []Key `json:"accounts,omitzero"`
 
 	// broker_waiting: the adapter's live wait sample, passed through and opaque to
@@ -4991,6 +5105,7 @@ type WaitKind string
 
 const WaitKindAccountBusy WaitKind = "account_busy"
 const WaitKindAccountOff WaitKind = "account_off"
+const WaitKindAccountSignedOut WaitKind = "account_signed_out"
 const WaitKindAgentSlots WaitKind = "agent_slots"
 const WaitKindBrokerUnavailable WaitKind = "broker_unavailable"
 const WaitKindBrokerWaiting WaitKind = "broker_waiting"

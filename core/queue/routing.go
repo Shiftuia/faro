@@ -39,15 +39,17 @@ func FirstCandidate(cfg contract.Config, t Task) (contract.Candidate, bool) {
 
 // routeResolution is what routing makes of a waiting execute run: a free route, or why there is none.
 type routeResolution struct {
-	chosen  *contract.Route
-	busy    []contract.UUID // holders of the full accounts the run could otherwise use
-	off     []contract.Key  // accounts it could use that a switch turned off, in candidate then config order
-	options []routeOption   // the usable candidates in order, for the virtual capacity pass
+	chosen *contract.Route
+	busy   []contract.UUID // holders of the full accounts the run could otherwise use
+	off    []contract.Key  // accounts it could use that a switch turned off, in candidate then config order
+	// signedOut are the accounts it could use whose login expired, in the same order.
+	signedOut []contract.Key
+	options   []routeOption // the usable candidates in order, for the virtual capacity pass
 }
 
 // resolveExecuteRoute determines either a currently free route or why there is none: the busy account
-// holders, or the switched-off accounts when no usable account is full. An off account is unavailable
-// like a disabled one, except that it is named: a switch is temporary, so the run waits rather than fails.
+// holders, or the switched-off and signed-out accounts when no usable account is full. Either is unavailable
+// like a disabled account, except that it is named: both are temporary, so the run waits rather than fails.
 func resolveExecuteRoute(
 	cfg contract.Config,
 	accountsByID map[contract.Key]contract.Account,
@@ -71,6 +73,9 @@ func resolveExecuteRoute(
 		}
 		if st.off(acct) {
 			return routeResolution{off: []contract.Key{acct.ID}, options: []routeOption{opt}}, nil
+		}
+		if st.signedOut[acct.ID] {
+			return routeResolution{signedOut: []contract.Key{acct.ID}, options: []routeOption{opt}}, nil
 		}
 		holders := accountHolders[acct.ID]
 		if len(holders) >= acct.MaxConcurrent {
@@ -104,6 +109,12 @@ func resolveExecuteRoute(
 			if st.off(acct) {
 				if !slices.Contains(res.off, acct.ID) {
 					res.off = append(res.off, acct.ID)
+				}
+				continue
+			}
+			if st.signedOut[acct.ID] {
+				if !slices.Contains(res.signedOut, acct.ID) {
+					res.signedOut = append(res.signedOut, acct.ID)
 				}
 				continue
 			}

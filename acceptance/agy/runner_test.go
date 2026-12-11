@@ -300,9 +300,10 @@ func TestAgyRecordedFailuresAreTyped(t *testing.T) {
 }
 
 // An agy account has two limit pools: Gemini models, and Claude and GPT models, chosen by the
-// route's model. A limit names the pool it hit as a rejected limit window, so a reader of the
-// run tells an exhausted Gemini pool from an exhausted Claude and GPT pool on the same account;
-// a model of neither family names no pool rather than a guessed one. One pool's limit is one
+// route's model. A limit is a rejected `limit` window of the pool it hit (task 1536: the window's
+// pool member), so a reader of the run and the account's quota tell an exhausted Gemini pool from
+// an exhausted Claude and GPT pool on the same account; a model of neither family names no pool
+// rather than a guessed one. One pool's limit is one
 // failure whichever of its models hit it, and another pool's a different one, so the
 // same-failure breaker never mistakes one pool for the other.
 func TestAgyLimitNamesItsPool(t *testing.T) {
@@ -332,8 +333,11 @@ func TestAgyLimitNamesItsPool(t *testing.T) {
 				t.Fatalf("limit windows %+v, want exactly the %s pool", got.LimitWindows, tc.pool)
 			}
 			w := got.LimitWindows[0]
-			if w.Window != tc.pool || w.Status == nil || *w.Status != contract.LimitWindowStatusRejected {
-				t.Errorf("window %+v, want %s rejected", w, tc.pool)
+			if w.Pool == nil || *w.Pool != tc.pool || w.Window != "limit" || w.Status == nil || *w.Status != contract.LimitWindowStatusRejected {
+				t.Errorf("window %+v, want the %s pool's limit window rejected", w, tc.pool)
+			}
+			if w.UsedPct != nil {
+				t.Errorf("used_pct %s, but agy reports no share used", *w.UsedPct)
 			}
 			if w.ResetsAt != nil {
 				if _, err := time.Parse(time.RFC3339Nano, string(*w.ResetsAt)); err != nil {

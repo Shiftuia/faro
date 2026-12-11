@@ -155,7 +155,8 @@ func (t *turn) Run(ctx context.Context, cmd *exec.Cmd) (worker.InvocationResult,
 	out.Result, out.Failure = read.outcome(t.output, t.stageRunID, pool, out.Watchdog, out.ExitCode, ctx.Err() != nil)
 	if out.Failure != nil && out.Failure.Class == contract.FailureClassLimit && pool != "" {
 		rejected := contract.LimitWindowStatusRejected
-		out.LimitWindows = []contract.LimitWindow{{Window: pool, Status: &rejected}}
+		// The pool is the meter; agy names no window inside it, and the failure's reset is the pool's.
+		out.LimitWindows = []contract.LimitWindow{{Pool: &pool, Window: "limit", Status: &rejected, ResetsAt: out.Failure.ResetsAt}}
 	}
 	// The handle resumes a conversation only once the CLI has shown that it runs it.
 	if read.confirmed && !read.foreign {

@@ -107,7 +107,7 @@ func LimitedAccounts(s State, run contract.UUID) []contract.Key {
 }
 
 // routeRemains reports whether a route other than the avoided accounts' is still configured for
-// the task's stage: a candidate with an enabled account of its cli that is not avoided or switched off.
+// the task's stage: a candidate with an enabled account of its cli that is not avoided, switched off or signed out.
 // Capacity is not asked: a busy account is a wait, not an absence.
 func routeRemains(env Env, s State, rec contract.StageRunRecord, avoid []contract.Key) bool {
 	cfg := env.Config
@@ -126,7 +126,7 @@ func routeRemains(env Env, s State, rec contract.StageRunRecord, avoid []contrac
 	for _, cand := range candidates {
 		for _, acct := range cfg.Routing.Accounts {
 			if acct.Enabled && acct.CLI == cand.CLI && !slices.Contains(avoid, acct.ID) &&
-				!env.OffAccounts[string(acct.ID)] && !env.OffCLIs[string(acct.CLI)] {
+				!env.OffAccounts[string(acct.ID)] && !env.SignedOut[string(acct.ID)] && !env.OffCLIs[string(acct.CLI)] {
 				return true
 			}
 		}

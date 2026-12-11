@@ -7,7 +7,7 @@ info:
     read-only HQ tasks panel; writes serve the CLI (unix socket, local user → actor) and external clients (bearer
     token → actor, config `clients`). Every write but the maintenance trigger carries an idempotency key and returns
     the input event the engine appended. Ids are UUIDv7; cursors are writer seqs. Errors are api-write.v1 `error` with
-    the status in its `x-faro-http-status` table. Transcripts and raw CLI logs are never served. There are 20
+    the status in its `x-faro-http-status` table. Transcripts and raw CLI logs are never served. There are 22
     operations; later phases add their own (ADR-0002 §Later). A task path takes the task's id or its seq in decimal.
 
     A client service runs one agent turn as a task of a work type whose intake takes a client result (`agent.run`):
@@ -32,6 +32,7 @@ components:
   parameters:
     taskId: {name: id, in: path, required: true, description: The task id or its seq in decimal (the CLI's '#seq'); an unknown one is 404 unknown_task., schema: {anyOf: [{$ref: './common.v1.json#/$defs/task_id'}, {$ref: './common.v1.json#/$defs/seq'}]}}
     uuidId: {name: id, in: path, required: true, schema: {$ref: './common.v1.json#/$defs/uuid'}}
+    accountId: {name: account, in: path, required: true, description: A configured routing.accounts id; any other is 404 not_found., schema: {$ref: './common.v1.json#/$defs/account_id'}}
     limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 100}}
   responses:
     Error:
@@ -152,6 +153,22 @@ paths:
       operationId: getQueue
       responses:
         '200': {description: Queued tasks and every active stage run with live wait reasons and usage so far., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/queue'}}}}
+  /v1/quota:
+    get:
+      operationId: getQuota
+      description: Each configured account's sign-in state and, by pool, the current state of every window its ended runs reported, with its age and freshness; any query parameter is 422 schema_invalid.
+      responses:
+        '200': {description: Quota., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/quota'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/quota/{account}/signed-in:
+    parameters: [{$ref: '#/components/parameters/accountId'}]
+    post:
+      operationId: markAccountSignedIn
+      description: The owner signed a signed-out account in again (needs control); it clears the account's account_signed_out alert and the account rejoins routing.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/signed_in_request'}}}}
+      responses:
+        '200': {$ref: '#/components/responses/Accepted'}
+        default: {$ref: '#/components/responses/Error'}
   /v1/gates/{id}/answer:
     parameters: [{$ref: '#/components/parameters/uuidId'}]
     post:

@@ -357,20 +357,21 @@ func oneWrappingLine(t *testing.T, rules []cssRule, id, markup string, items []i
 }
 
 // reportedWindows are the windows two accounts last reported: one with only
-// a weekly window, one with five windows none of which is five_hour.
+// a weekly window, one with five windows none of which is five_hour, each
+// listed in name order, the order /v1/quota serves them.
 var reportedWindows = map[string][]object{
 	"acct-weekly": {{"window": "seven_day", "status": "allowed", "resets_at": gateTime}},
 	"acct-many": {
 		{"window": "codex_primary", "status": "allowed", "resets_at": gateTime},
 		{"window": "codex_secondary", "status": "allowed_warning", "resets_at": nil},
-		{"window": "seven_day_sonnet", "status": "rejected", "resets_at": gateTime},
 		{"window": "daily", "status": nil, "resets_at": nil},
+		{"window": "seven_day_sonnet", "status": "rejected", "resets_at": gateTime},
 		{"window": "w2", "status": "allowed", "resets_at": gateTime},
 	},
 }
 
 // windowsFixture configures the accounts of reportedWindows, each with a run
-// that reported its windows.
+// that reported its windows, stored as its quota.
 func windowsFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := setup(t)
@@ -382,12 +383,14 @@ func windowsFixture(t *testing.T) *fixture {
 		f.cfg.Routing.Accounts = append(f.cfg.Routing.Accounts, account)
 		f.finished(t, 10+i, "execute", "succeeded", "", 5, epoch)
 		write(t, f.db, "UPDATE stage_runs SET account_id=?, limit_windows_json=? WHERE id=?", name, encoded(t, reportedWindows[name]), id((10+i)*10))
+		seedQuota(t, f, name, (10+i)*10, reportedWindows[name])
 	}
 	return f
 }
 
 // TestUIAccountChipsShowAnyWindows pins AC-2: an account's chips are exactly
-// the windows it reported, in order, whatever their names and however many:
+// the windows it reported, in /v1/quota's order (by name; reportedWindows
+// lists them so), whatever their names and however many:
 // one with only seven_day and one with five other windows, no five_hour
 // chip or empty slot for a window kind it never reported.
 func TestUIAccountChipsShowAnyWindows(t *testing.T) {
