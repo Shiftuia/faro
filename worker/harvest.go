@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/gitx"
 	"github.com/Shiftuia/faro/harvest"
 )
 
@@ -70,6 +71,11 @@ func (w *Worker) finishHarvest(ctx context.Context, job contract.Job, pending *p
 		var stepErr *harvest.StepError
 		if errors.As(err, &stepErr) {
 			step = stepErr.Step
+		}
+		if errors.Is(err, gitx.ErrKilled) && ctx.Err() == nil {
+			// The host's trouble, not the agent's output: the ladder runs the stage again, signed by this run.
+			pending.out.Failure = failure(contract.FailureClassTransient, string(job.StageRunID), nil)
+			return writeJSON(filepath.Join(runDir, exitFile), pending.out)
 		}
 		pending.out.Failure = failure(contract.FailureClassProtocolError, "harvest:"+step, nil)
 		pending.out.Failure.ValidatorErrors = []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{{Keyword: step}}

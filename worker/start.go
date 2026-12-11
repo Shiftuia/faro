@@ -11,6 +11,7 @@ import (
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
+	"github.com/Shiftuia/faro/gitx"
 	"github.com/Shiftuia/faro/worker/prepare"
 )
 
@@ -84,7 +85,9 @@ func (h *handling) start(ctx context.Context) error {
 			return nil
 		}
 		h.warn(ctx, "worker_prepare_failed", err)
-		h.badContract = errors.Is(err, prepare.ErrRepoContract) || errors.Is(err, prepare.ErrDevSettings)
+		h.gitKilled = errors.Is(err, gitx.ErrKilled)
+		// A killed git says nothing of the contract it was reading.
+		h.badContract = !h.gitKilled && (errors.Is(err, prepare.ErrRepoContract) || errors.Is(err, prepare.ErrDevSettings))
 		h.fetchTimedOut = errors.Is(err, errFetchTimeout)
 		h.toolchainMissing = errors.Is(err, prepare.ErrToolchainMissing)
 		h.rebaseConflict = errors.Is(err, errRebaseConflict)

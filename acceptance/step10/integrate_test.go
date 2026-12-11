@@ -32,7 +32,6 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/dispatch"
 	"github.com/Shiftuia/faro/engine"
-	"github.com/Shiftuia/faro/store"
 	"github.com/Shiftuia/faro/worker"
 	"github.com/Shiftuia/faro/worktype"
 )
@@ -171,6 +170,9 @@ type landingFlow struct {
 	integrateExits      []string
 	beforeIntegrate     func(t *testing.T, fake fakePodman, n int, job contract.Job)
 	beforeRun, afterRun func(t *testing.T, job contract.Job)
+	// waitOutBackoff moves the flow's clock past the earliest waiting retry whenever a round starts nothing, so the
+	// ladder's backoff retries run; without it the clock stays at fixtureClock.
+	waitOutBackoff bool
 }
 
 type landingOutcome struct {
@@ -208,7 +210,8 @@ func runLandingFlow(t *testing.T, f runFixture, flow landingFlow) landingOutcome
 	}
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
-	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)
+	clock := newFlowClock()
+	writer := engine.NewWithBroker(db, cfg, rev, clock.Now, nil, local)
 
 	raw := flow.declaration
 	if raw == nil {
@@ -224,10 +227,8 @@ func runLandingFlow(t *testing.T, f runFixture, flow landingFlow) landingOutcome
 		ids = append(ids, id)
 		steps[id] = slices.Clone(task.steps)
 	}
-	stamp, err := store.CanonicalTS(fixtureClock().Format(time.RFC3339Nano))
-	must(t, err)
 	detail := func(id contract.UUID) contract.TaskDetail {
-		d, found, err := engine.TaskDetail(ctx, db, cfg, contract.Timestamp(stamp), id)
+		d, found, err := engine.TaskDetail(ctx, db, cfg, contract.Timestamp(clock.stamp(t)), id)
 		must(t, err)
 		if !found {
 			t.Fatalf("task %s is missing", id)
@@ -240,7 +241,7 @@ func runLandingFlow(t *testing.T, f runFixture, flow landingFlow) landingOutcome
 	units := &quietUnit{}
 	deps := worker.Dependencies{
 		State: writer, Systemd: units, Launcher: local.(broker.Launcher), Process: forbiddenHostProcess{},
-		Now: fixtureClock, Revision: rev, Executable: "/fixture/faro", Checkout: pinnedCheckout, Repos: shipped.Remotes(cfg),
+		Now: clock.Now, Revision: rev, Executable: "/fixture/faro", Checkout: pinnedCheckout, Repos: shipped.Remotes(cfg),
 		Instructions:   func(context.Context, contract.Job) (string, error) { return "Fixture role", nil },
 		SensitivePaths: sensitive, SecretScanner: gitleaks.New(string(cfg.Harvest.Gitleaks)),
 		Deliverers: map[contract.Key]worker.Deliverer{"local-branch": localbranch.New(localbranch.Settings{GitTimeout: time.Minute})},
@@ -307,7 +308,7 @@ func runLandingFlow(t *testing.T, f runFixture, flow landingFlow) landingOutcome
 	handled := map[contract.UUID]bool{}
 	for range 40 {
 		started := 0
-		must(t, dispatch.Once(ctx, db, stamp, 20, writer.ClaimCommandAttempt, func(cmd contract.CommandRecord, attempt int64) error {
+		must(t, dispatch.Once(ctx, db, clock.stamp(t), 20, writer.ClaimCommandAttempt, func(cmd contract.CommandRecord, attempt int64) error {
 			if cmd.Kind != contract.CommandKindStartJob || handled[cmd.ID] {
 				return nil
 			}
@@ -320,7 +321,10 @@ func runLandingFlow(t *testing.T, f runFixture, flow landingFlow) landingOutcome
 		}))
 		must(t, writer.Schedule(ctx))
 		if started == 0 {
-			break
+			if !flow.waitOutBackoff || !clock.waitOutRetry(t, db) {
+				break
+			}
+			must(t, writer.Schedule(ctx))
 		}
 	}
 	for _, id := range ids {

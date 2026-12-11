@@ -64,22 +64,22 @@ func atStep(step string, err error) error {
 func (w *Worker) execIntegrate(ctx context.Context, job contract.Job) error {
 	runDir := string(job.Paths.RunDir)
 	out := exitRecord{Invocations: []contract.Invocation{}}
-	end := func(class contract.FailureClass, detail string) error {
+	end := func(class contract.FailureClass, detail, keyword string) error {
 		out.Failure = failure(class, detail, nil)
 		// The step is the run's reason, as for a harvest (task 1596): the journal alone left task 3051's failure blank.
-		out.Failure.ValidatorErrors = []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{{Keyword: detail}}
+		out.Failure.ValidatorErrors = []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{{Keyword: keyword}}
 		return writeJSON(filepath.Join(runDir, exitFile), out)
 	}
 	if len(job.Repos) != 1 || job.Dev == nil || job.Dev.Base == nil || job.Repos[0].Checkout == nil ||
 		job.Repos[0].Checkout.DiffBase == nil || job.Repos[0].LivePath == nil {
-		return end(contract.FailureClassProtocolError, "integrate")
+		return end(contract.FailureClassProtocolError, "integrate", "integrate")
 	}
 	result := contract.IntegrateResult{Status: contract.IntegrateStatusSkipped, Main: *job.Dev.Base, Attempts: 1,
 		Paths: []contract.RelPath{}, Archived: []contract.Key{}}
 	// Prepare publishes no check for a repo contract that opts out of integrating.
 	if len(job.Dev.CheckArgv) > 0 {
 		if w.deps.Sandbox == nil || w.deps.Checkout == nil {
-			return end(contract.FailureClassSpawnError, "sandbox")
+			return end(contract.FailureClassSpawnError, "sandbox", "sandbox")
 		}
 		var err error
 		if result, err = w.integrate(ctx, job); err != nil {
@@ -90,9 +90,13 @@ func (w *Worker) execIntegrate(ctx context.Context, job contract.Job) error {
 			slog.WarnContext(ctx, "worker_integrate_failed", "stage_run_id", string(job.StageRunID), "error", err.Error())
 			var f *integrateFailure
 			if errors.As(err, &f) {
-				return end(f.class, f.detail)
+				if errors.Is(err, gitx.ErrKilled) {
+					// Signed by its own run so that a ladder is not cut short by the same-failure breaker.
+					return end(contract.FailureClassTransient, string(job.StageRunID), f.detail)
+				}
+				return end(f.class, f.detail, f.detail)
 			}
-			return end(contract.FailureClassProtocolError, "integrate")
+			return end(contract.FailureClassProtocolError, "integrate", "integrate")
 		}
 	}
 	raw, err := json.Marshal(result)

@@ -57,9 +57,15 @@ func runWithGitOnlyPath(m *testing.M) int {
 		return 1
 	}
 	defer func() { _ = os.RemoveAll(bin) }()
-	// Without a host git, every test that needs one fails on its own lookGit.
+	// Without a host git, every test that needs one fails on its own lookGit. The host's git is reached through
+	// faultingGit, which runs it unchanged unless a test planted a git fault.
 	if git, err := exec.LookPath("git"); err == nil {
-		if err := os.Symlink(git, filepath.Join(bin, "git")); err != nil {
+		rm, err := exec.LookPath("rm")
+		if err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if err := os.WriteFile(filepath.Join(bin, "git"), []byte(faultingGit(git, rm)), 0o700); err != nil {
 			_, _ = fmt.Fprintln(os.Stderr, err)
 			return 1
 		}

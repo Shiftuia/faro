@@ -394,7 +394,7 @@ The harvest SHALL record with an output `test_weakening`, at most 200 items in p
 - **THEN** the output lists exactly the first group's items in path order, naming the Go tests, and the second records none
 
 ### Requirement: A harvest ignores the repo's ignore rules for its own marker
-The harvest and an integrate snapshot SHALL succeed whatever the repo's ignore rules say about Prepare's owner marker or a snapshot's excluded paths, and SHALL never record them. A harvest that fails without refusing the tree SHALL end its run `protocol_error` with one validator error `{path: "", keyword: <step>}`, `<step>` being `scanner` or the failed git subcommand, and a signature that digests the step.
+The harvest and an integrate snapshot SHALL succeed whatever the repo's ignore rules say about Prepare's owner marker or a snapshot's excluded paths, and SHALL never record them. A harvest that fails without refusing the tree, but for a killed git step, SHALL end its run `protocol_error` with one validator error `{path: "", keyword: <step>}`, `<step>` being `scanner` or the failed git subcommand, and a signature that digests the step.
 
 #### Scenario: A repo that ignores the owner marker (harvest: TestHarvestSucceedsInARepoThatIgnoresTheOwnerMarker, TestHarvestOfAnUnchangedTreeInARepoThatIgnoresTheOwnerMarker, TestSnapshotInARepoThatIgnoresWhatItLeavesOut; step10: TestRwRunInARepoIgnoringTheOwnerMarkerRecordsItsTree)
 - **WHEN** a `.gitignore`, an anchored or pattern rule or the clone's `info/exclude` ignores `.faro-owner`
@@ -496,3 +496,18 @@ GC's `bytes_freed` SHALL count the regular files of every raw log, workspace and
 #### Scenario: A clone's git gc times out (daemon: TestGCWarnsWhenACloneGitGCTimesOut)
 - **WHEN** the clone's `git gc` outlives `timeouts.git_s` while an expired run's logs, workspace and temp dir and its closed task's out ref are due
 - **THEN** all of them go and GC finishes ok with no failed removal, `repo_gc_timeouts` 1 and `bytes_freed` exactly the bytes of the files removed
+
+### Requirement: A killed Faro git step is transient
+A git step Faro runs for a run, Prepare's checkout or fetch, the harvest's or an integrate fetch, that is killed by a signal or outlives its time limit (but a Prepare fetch or clone over `git_fetch_s`, which stays `git_fetch_timeout`) SHALL end the run `failed(transient)` with a signature of its own run, so the ladder retries the stage at each `retry.transient_backoff_s` step and gates only after the last; a git step that exits with a status SHALL keep its class.
+
+#### Scenario: Killed until the ladder ends (step10: TestAKilledCheckoutRetriesOnTheBackoffLadderThenGates, TestAKilledIntegrateFetchRetriesOnTheBackoffLadderThenGates)
+- **WHEN** with a ladder of 60 and 300 s, Prepare's checkout clone, or integrate's fetch of main, is killed on every attempt
+- **THEN** each attempt fails `transient` (no container for the checkout, main unmoved), the retries are fresh and due 60 s, then 300 s, after the previous end, and only the third failure opens a failure gate with class `transient`
+
+#### Scenario: Killed once (step10: TestAKilledHarvestStepRetriesAndTheRetryRecordsItsTree)
+- **WHEN** the harvest's `ls-files` is killed after the agent's `done`
+- **THEN** the run fails `transient` with no output or out ref; its retry 60 s later records the tree and the task ends `checked` with no gate
+
+#### Scenario: A git step that exits (step10: TestAHarvestGitStepThatExitsWithAStatusGatesAtOnce)
+- **WHEN** the harvest's `ls-files` exits 128
+- **THEN** `failed(protocol_error)`, a failure gate at once and no retry

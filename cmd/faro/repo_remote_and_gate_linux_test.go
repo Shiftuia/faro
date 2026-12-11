@@ -145,7 +145,8 @@ func TestGitCreatesMissingClone(t *testing.T) {
 }
 
 // AC-2 gives first provisioning the same remote budget and failure
-// classification as a fetch, with the local Git budget distinct in each case.
+// classification as a fetch, with the local Git budget distinct in each case; a
+// local step that outlives it is the host's trouble, a transient run (task 11067).
 func TestGitCloneUsesFetchDeadline(t *testing.T) {
 	// Each budget that must hold is 5x the blocked operation, and each blocked
 	// operation that must be cut is 5x its budget, so host load cannot swap
@@ -193,8 +194,8 @@ func TestGitCloneUsesFetchDeadline(t *testing.T) {
 			t.Fatalf("Prepare did not attempt the blocked local pin lookup: %v", err)
 		}
 		if run.State != contract.StageRunStateFailed || run.FailureClass == nil ||
-			*run.FailureClass != contract.FailureClassSpawnError {
-			t.Errorf("the local pin lookup must time out as spawn_error under git_s: %s\n%s",
+			*run.FailureClass != contract.FailureClassTransient {
+			t.Errorf("the local pin lookup must time out as transient under git_s: %s\n%s",
 				run.State, readOptional(f.path("faro.log")))
 		}
 	})

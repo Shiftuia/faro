@@ -2,11 +2,13 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/gitx"
 	"github.com/Shiftuia/faro/worker/checkresult"
 )
 
@@ -81,6 +83,14 @@ func (w *Worker) execCheck(ctx context.Context, job contract.Job) error {
 	}
 	if rebasing(job.Repos[0]) {
 		if stored.Output, err = w.rebasedOutput(ctx, job); err != nil {
+			if ctx.Err() != nil {
+				out.Interrupted = true
+				return writeJSON(filepath.Join(runDir, exitFile), out)
+			}
+			if errors.Is(err, gitx.ErrKilled) {
+				out.Failure = failure(contract.FailureClassTransient, string(job.StageRunID), nil)
+				return writeJSON(filepath.Join(runDir, exitFile), out)
+			}
 			out.Failure = failure(contract.FailureClassProtocolError, "rebase", nil)
 			return writeJSON(filepath.Join(runDir, exitFile), out)
 		}

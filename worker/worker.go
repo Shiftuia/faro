@@ -400,6 +400,8 @@ type handling struct {
 	fetchTimedOut    bool
 	toolchainMissing bool
 	rebaseConflict   bool
+	// gitKilled marks a Prepare whose git was killed or timed out: the host's trouble, not the run's.
+	gitKilled bool
 }
 
 // restarted reports a later attempt of a start, which only a restarted daemon

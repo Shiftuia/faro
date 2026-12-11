@@ -38,6 +38,8 @@ type evidence struct {
 	toolchainMissing bool
 	// rebaseConflict reports a rebasing check whose change does not apply on main.
 	rebaseConflict bool
+	// gitKilled reports a Prepare whose git was killed or timed out.
+	gitKilled bool
 }
 
 // readEvidence reads a run directory. Without wantResult it does not touch the
@@ -156,6 +158,7 @@ func (h *handling) read(
 	proof.fetchTimedOut = h.fetchTimedOut
 	proof.toolchainMissing = h.toolchainMissing
 	proof.rebaseConflict = h.rebaseConflict
+	proof.gitKilled = h.gitKilled
 	h.w.refreshTranscript(job, proof.exit)
 	end, refused, err = conclude(proof, record, unit, restarted)
 	if err == nil && !reportable(end) {
@@ -329,6 +332,9 @@ func conclude(
 		// One signature, as a spawn that fails the same way twice: the breaker stops
 		// a remote that stays silent.
 		fail(contract.FailureClassGitFetchTimeout, "")
+	case proof.gitKilled:
+		// Signed by its own run: the same host load on two attempts must not trip the same-failure breaker.
+		fail(contract.FailureClassTransient, run)
 	case proof.toolchainMissing:
 		fail(contract.FailureClassToolchainMissing, "")
 	case proof.rebaseConflict:

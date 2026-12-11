@@ -8,6 +8,7 @@ package gitx
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -27,6 +28,11 @@ type Options struct {
 	Helper  string
 	Env     []string
 }
+
+// ErrKilled marks a git that a signal ended or that outlived its time limit: no
+// verdict of git's own, so a caller may treat it as the host's trouble and run again.
+// A git that exited with a status never carries it.
+var ErrKilled = errors.New("gitx: git was killed or timed out")
 
 // Run runs git in dir and returns its stdout, populated whether or not git
 // succeeds: a rejected push's --porcelain report matters on failure too.
@@ -62,7 +68,25 @@ func Run(ctx context.Context, opts Options, dir string, args ...string) ([]byte,
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
+		if killed(ctx, err) {
+			err = fmt.Errorf("%w: %w", ErrKilled, err)
+		}
 		return stdout.Bytes(), fmt.Errorf("gitx: git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.Bytes(), nil
+}
+
+// killed reports an end by a signal or by the call's own time limit; the caller's cancel is neither.
+func killed(ctx context.Context, err error) bool {
+	// Run's cancel ends git by SIGTERM, which would otherwise read as a signal.
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return false
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			return true
+		}
+	}
+	return errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, exec.ErrWaitDelay)
 }
