@@ -3,8 +3,7 @@
 Run `CGO_ENABLED=0 go test -count=1 -v ./acceptance/deploy` on Linux or macOS.
 The suite builds the real `faro` command and runs it against one host fixture: a state dir with nothing under it, the
 shipped declarations, an agent-skills repo with both shipped roles, the owner's clone of each repo, and a bin dir with
-git, a fake podman (`image exists` fails for the ref in `bin/missing`) and a fake hostres. `-short` skips the PATH
-simulation.
+git, a fake podman (`image exists` fails for the ref in `bin/missing`) and a fake hostres.
 
 | Criterion | Test | Evidence |
 |---|---|---|
@@ -23,7 +22,6 @@ simulation.
 | agy accounts (task 2331) | TestValidateAdmitsAnAgyAccountByItsHome, TestValidateRefusesAnAgyAccountWithoutItsHome, TestNoShippedWorkTypeRoutesToAgy | An agy account's `token_file` is its home directory: validate accepts it with a routing row naming agy and refuses a missing home or a file, naming `routing.accounts[1].token_file`. No shipped work type, default route or role default names agy. |
 | Host mounts per image (task 4160) | TestImageMountsLoadAsWritten, TestValidateRefusesAMalformedImageMount, TestValidateRefusesAMountSourceRemovedSinceTheLastLoad | An `[images.<key>]` row's `mounts` (`source`, `target`, optional `env`), `shm_mib` and `scratch` (`tmpfs`, `disk`) load as written. Validate refuses, naming `mounts` (or the key) and the value: a source that is relative, unclean, missing, a file or holds `:`; a target that is relative, unclean, `/`, given twice, inside or over `/scratch`, `/tmp`, `/faro`, `/dev` or the state dir; a `read_only` key; an `env` that is no name, given twice, a generic thread variable, the row's `cache_env` or a `thread_env` name. A source removed after one load fails the next. |
 | Video toolchain (task 4160) | TestImageManifestBuildsTheVideoToolchain, TestVideoToolchainImagePinsItsDownloads, TestDeployerBuildsTheVideoToolchain (`-tags realproc`, host only) | `[images.video]` builds the toolchain-video directory under images (`localhost/faro-toolchain-video`) FROM the agent image, every stage on it or an earlier stage, its directory the Containerfile and exactly what it copies. It downloads exactly the `image = "video"` rows of `testdata/upstream.toml`, each digest-checked before use; each `git fetch` names a full commit checked by `test "$(git rev-parse HEAD)" = ...`; it sets no `ENGINE_MODELS_DIR`; its PATH holds `/opt/video-node/v<NODE_VERSION>/bin`. On the host the built image runs its pinned tools offline in a check container with the models mount read-only. |
-| AC-7 | TestGateTestsNeedNoHostContainerOrServiceManager | The packages that drive containers, units or the broker pass with no podman, systemctl, systemd-run, busctl or hostres on PATH and no user bus. |
 
 ## Defaults for underspecified interfaces
 

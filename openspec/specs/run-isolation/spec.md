@@ -298,9 +298,10 @@ Faro SHALL ship, as a build directory under `images/` listed in `images/images.t
 - **WHEN** the shipped declarations and Faro's repo contract are read with the manifest
 - **THEN** `agent` and `go` each have a row whose directory holds a Containerfile, and every image but `agent` starts `FROM ${AGENT_IMAGE}`
 
-#### Scenario: Faro on its toolchain (deploy: TestFaroDevelopsItselfOnTheGoToolchain, TestToolchainImagePinsTheGatesTools, TestGateTestsNeedNoHostContainerOrServiceManager)
-- **WHEN** `faro-contract.toml` is read as Prepare reads it; the Go image's downloads are compared with the gate's versions and the publishers' digests; the host-driving tests run with no host tools on PATH
-- **THEN** toolchain `go`, `make check`, `acceptance`, `tools`, `testdata` and `contracts` protected, 4096 MiB scratch; Go, sqlc and go-arch-lint match `go.mod` and `scripts/check.sh`, and every download, gitleaks, Node and `@fission-ai/openspec` included, is checked against its publisher's digest; the tests pass with no podman, service manager or hostres
+#### Scenario: Faro on its toolchain (deploy: TestFaroDevelopsItselfOnTheGoToolchain, TestToolchainImagePinsTheGatesTools)
+- **WHEN** `faro-contract.toml` is read as Prepare reads it; the Go image's downloads are compared with the gate's versions and the publishers' digests
+- **THEN** toolchain `go`, `make check`, `acceptance`, `tools`, `testdata` and `contracts` protected, 4096 MiB scratch; Go, sqlc and go-arch-lint match `go.mod` and `scripts/check.sh`, and every download, gitleaks, Node and `@fission-ai/openspec` included, is checked against its publisher's digest
+- **AND** the check stage's container, which has no podman, systemctl, systemd-run, busctl, hostres or user bus, runs `make check` on every task, so a test that needs one fails there
 
 #### Scenario: Toolchain built on the host (deploy: TestDeployerBuildsTheToolchainThatRunsFarosGate)
 - **WHEN** on the host, under `realproc`, the deployer's build runs per the manifest and the gate tests that need gitleaks and a private bus run in the Go image, confined as a check container
