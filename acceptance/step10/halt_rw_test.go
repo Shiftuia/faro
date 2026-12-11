@@ -166,6 +166,7 @@ func runHaltedDev(t *testing.T, f runFixture, repo contract.ConfigReposElem) hal
 // no output and no out ref, the task waits queued at implement while the halt holds, and the fresh run after it
 // clears checks out the same base without the partial file; the task's output is the fresh run's work alone.
 func TestHaltDiscardsAWritableStagesPartialWork(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		requireSandbox(t)
 		repo := devFixtureRepo(t)

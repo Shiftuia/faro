@@ -120,6 +120,7 @@ func redThenGreen(t *testing.T, fake fakePodman, n int, _ contract.Job) {
 // review or delivery between, and lands it with the change's own summary; the failed result kept every FAIL line of
 // the output though none was in its tail.
 func TestARerunAfterARedMergedCheckLandsTheCheckedChange(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0 := liveMain(t, repo)
@@ -175,6 +176,7 @@ func TestARerunAfterARedMergedCheckLandsTheCheckedChange(t *testing.T) {
 // refused harvest_refused(no_change), recording nothing, its one retry (task 8796) reads the reason in its job, and
 // the retry refused the same way stops the task at a failure gate with main untouched.
 func TestADoneWithNoChangeAfterARedMergedCheckIsStillRefused(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0 := liveMain(t, repo)
@@ -202,6 +204,7 @@ func TestADoneWithNoChangeAfterARedMergedCheckIsStillRefused(t *testing.T) {
 // rerun asks for no change: on a changed tree the harvest refuses it as invalid_output, recording nothing; its one
 // retry (task 8796) refused the same way opens a failure gate and integrate never runs again.
 func TestARerunOnAChangedTreeIsRefused(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0 := liveMain(t, repo)
@@ -228,6 +231,7 @@ func TestARerunOnAChangedTreeIsRefused(t *testing.T) {
 // The merged tree's check failing again after the rerun opens the failure gate of integrate's failed edge on the
 // second integrate run; the remote's main and the live_path's stay where they were and the task's branch is kept.
 func TestASecondRedMergedCheckAfterARerunOpensAFailureGate(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0 := liveMain(t, repo)

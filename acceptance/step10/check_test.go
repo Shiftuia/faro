@@ -233,6 +233,7 @@ func checkContainer(t *testing.T, f runFixture, run contract.UUID) (create []str
 }
 
 func TestCheckRunOnTheImplementOutputRoutesPassed(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, `env = [{name = "GOFLAGS", value = "-count=1 -trimpath"}, {name = "EMPTY", value = ""}]`+"\n")
 		stdout := "ok  \tfixture/pkg\t0.012s\n"
@@ -291,6 +292,7 @@ func TestCheckRunOnTheImplementOutputRoutesPassed(t *testing.T) {
 }
 
 func TestCheckFailureOpensAFailureGateWithTheLogTail(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "")
 		stdout := "go vet ./...\nFAIL\tfixture/pkg\t0.020s\nlast failing line\n"
@@ -325,6 +327,7 @@ func TestCheckFailureOpensAFailureGateWithTheLogTail(t *testing.T) {
 }
 
 func TestCheckTimeoutIsAFailedVerdict(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "timeout_s = 1\n")
 		f.fake.put(t, "check-stdout", "=== RUN   TestForever\n")
@@ -345,6 +348,7 @@ func TestCheckTimeoutIsAFailedVerdict(t *testing.T) {
 }
 
 func TestCheckThatCannotStartIsAFailureNotAVerdict(t *testing.T) {
+	t.Parallel()
 	onCheckJob := func(edit func(job map[string]any)) func(map[string]any) {
 		return func(job map[string]any) {
 			if job["kind"] == "check" {
@@ -372,6 +376,7 @@ func TestCheckThatCannotStartIsAFailureNotAVerdict(t *testing.T) {
 			})}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			withAdapter(t, func(t *testing.T) {
 				f, repo := checkFixture(t, "")
 				flow := tc.flow
@@ -393,11 +398,11 @@ func TestCheckThatCannotStartIsAFailureNotAVerdict(t *testing.T) {
 }
 
 func TestCheckContainerHoldsNoModelSocketOrSecret(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		const token = "check-fixture-token-value"
-		t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", token)
-		t.Setenv("FARO_FIXTURE_SECRET", token)
 		f, repo := checkFixture(t, `env = [{name = "GOFLAGS", value = "-count=1 -trimpath"}, {name = "GOCACHE", value = "/scratch/go-build"}]`+"\n")
+		f.settings.environ = environWith(map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": token, "FARO_FIXTURE_SECRET": token})
 		out := runCheckFlow(t, f, checkFlow{repo: repo})
 		run := stageRun(t, out.detail, "check")
 		checkVerdict(t, run, contract.CheckStatusPassed)
@@ -449,6 +454,7 @@ func TestCheckContainerHoldsNoModelSocketOrSecret(t *testing.T) {
 }
 
 func TestCheckOutputIsCappedAndItsTailSanitised(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "output_bytes = 4096\n")
 		stderr := "stderr-first-line\n"
@@ -497,6 +503,7 @@ func TestCheckOutputIsCappedAndItsTailSanitised(t *testing.T) {
 // run's nor its check run's container chooses a network, mounts a socket or carries a proxy variable, and the
 // agent's turns name no proxy, since the CLI reaches the model API directly.
 func TestAgentAndCheckContainersUseTheDefaultNetwork(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "")
 		out := runCheckFlow(t, f, checkFlow{repo: repo})

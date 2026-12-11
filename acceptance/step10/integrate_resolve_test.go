@@ -64,6 +64,7 @@ func wantDocsConflict(t *testing.T, integ contract.StageRunRecord, main string) 
 // commit, the returned implement run resolves it keeping both entries, and the second integrate lands that resolution
 // as one commit on the same main commit, on the remote and in the live_path, instead of conflicting on it again.
 func TestAConflictReturnThatResolvesADocsLineLandsOnTheNextIntegrate(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, docsUnprotected())
 		live := string(*repo.LivePath)
@@ -100,6 +101,7 @@ func TestAConflictReturnThatResolvesADocsLineLandsOnTheNextIntegrate(t *testing.
 // elsewhere: the second integrate lands the resolution on m2, the newer head it fetched, holding both main's edit and
 // the resolved guide, not on the m1 the return named.
 func TestAResolvedConflictReturnLandsOnANewerMainThatLeavesItsLinesAlone(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, docsUnprotected())
 		live := string(*repo.LivePath)
@@ -129,6 +131,7 @@ func TestAResolvedConflictReturnLandsOnANewerMainThatLeavesItsLinesAlone(t *test
 // second integrate conflicts naming m2, the newer commit, not m1 the return named, and, the return's bound spent,
 // opens a failure gate with nothing landed.
 func TestAResolvedConflictReturnConflictsOnlyWithANewerMainThatEditsItsLines(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, docsUnprotected())
 		m0 := liveMain(t, repo)

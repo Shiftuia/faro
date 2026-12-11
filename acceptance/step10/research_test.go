@@ -27,6 +27,7 @@ const fixtureCredential = "step10-acceptance-fixture"
 // Intake and every stage of the shipped research declaration are offline: no alias implies web, and every agent
 // stage is granted read-only access alone.
 func TestResearchDeclaresNoWeb(t *testing.T) {
+	t.Parallel()
 	decls, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": shipped.WorkType(t, "research")}))
 	must(t, err)
 	research := decls[0].Decl
@@ -48,23 +49,23 @@ func TestResearchDeclaresNoWeb(t *testing.T) {
 // The API rejects the retired web alias, and the web option of a work type none of whose stages declares web,
 // without writing a task.
 func TestResearchIntakeRefusesWeb(t *testing.T) {
+	t.Parallel()
 	db, handler := researchIntake(t)
 	for _, test := range []struct{ name, workType, code string }{
 		{"alias", "research.web", "unknown_work_type"},
 		{"option", "research", "option_not_allowed"},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			spec := example[map[string]any](t, "task-spec.research")
-			spec["work_type"], spec["repos"] = test.workType, []any{}
-			spec["idempotency_key"] = "step10:" + test.name
-			if test.name == "option" {
-				spec["options"] = map[string]bool{"web": true}
-			}
-			reply := postTask(t, handler, spec)
-			if reply.Code != http.StatusUnprocessableEntity || !strings.Contains(reply.Body.String(), `"code":"`+test.code+`"`) {
-				t.Errorf("web intake returned %d %s, expected 422 %s", reply.Code, reply.Body, test.code)
-			}
-		})
+		// In the test itself, not a parallel subtest: the count below must follow every refused intake.
+		spec := example[map[string]any](t, "task-spec.research")
+		spec["work_type"], spec["repos"] = test.workType, []any{}
+		spec["idempotency_key"] = "step10:" + test.name
+		if test.name == "option" {
+			spec["options"] = map[string]bool{"web": true}
+		}
+		reply := postTask(t, handler, spec)
+		if reply.Code != http.StatusUnprocessableEntity || !strings.Contains(reply.Body.String(), `"code":"`+test.code+`"`) {
+			t.Errorf("%s: web intake returned %d %s, expected 422 %s", test.name, reply.Code, reply.Body, test.code)
+		}
 	}
 	var tasks int
 	must(t, db.QueryRowContext(t.Context(), "SELECT count(*) FROM tasks").Scan(&tasks))
@@ -80,6 +81,7 @@ func TestResearchIntakeRefusesWeb(t *testing.T) {
 // A task role replacing an overridable stage's role must hold every permission the stage declares in its ceiling:
 // the permission is never narrowed to what the role allows. Intake refuses it and stores nothing.
 func TestRoleOverrideOutsideCeilingIsRefusedAtIntake(t *testing.T) {
+	t.Parallel()
 	db, handler := researchIntakeWith(t, func(cfg *contract.Config) {
 		cfg.Roles["writer"] = contract.RoleBridge{
 			PermissionCeiling: []contract.Permission{contract.PermissionRw},
@@ -130,6 +132,7 @@ func researchIntakeWith(t *testing.T, edit func(*contract.Config)) (*sql.DB, htt
 // A stage may declare web like any permission within its role's ceiling: a copy of research whose execute stage
 // declares ro and web loads with both, and a task asking for web is stored.
 func TestAStageMayDeclareWeb(t *testing.T) {
+	t.Parallel()
 	var d map[string]any
 	must(t, json.Unmarshal(shipped.WorkType(t, "research"), &d))
 	for _, s := range d["stages"].([]any) {

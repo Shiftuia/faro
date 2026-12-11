@@ -66,8 +66,10 @@ var rowCases = []struct {
 // mounts as declared, its launch mounts them read-only after nothing else, and each create is today's plus exactly
 // that launch, the check's exec unchanged. A run on a row without mounts gets none.
 func TestDevContainersOnAnImageWithMountsGetThemReadOnly(t *testing.T) {
+	t.Parallel()
 	for _, c := range rowCases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			withAdapter(t, func(t *testing.T) {
 				models, sibling, mounts := videoMounts(t)
 				f, repo := checkFixture(t, "")
@@ -163,8 +165,10 @@ func TestAMissingMountSourceFailsTheRunBeforeItsContainer(t *testing.T) {
 // empty 0700 directory outside its workspace when the container starts, gone once the run has ended. The check's
 // exec still sets TMPDIR=/scratch.
 func TestShmAndDiskScratchFollowTheImageRow(t *testing.T) {
+	t.Parallel()
 	for _, c := range rowCases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			withAdapter(t, func(t *testing.T) {
 				f, repo := checkFixture(t, "")
 				out := runCheckFlow(t, f, checkFlow{repo: repo, checkImage: c.checkImage,

@@ -27,6 +27,7 @@ func tagOffMain(t *testing.T, origin string) string {
 }
 
 func TestRwCheckoutSeesATagPushedToTheOriginAfterTheMirrorWasCloned(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		gitPath := lookGit(t)
 		repo := devRepo(t, map[string]string{"faro-contract.toml": devContract(devTable("build", "[]", "1024"))}, nil)

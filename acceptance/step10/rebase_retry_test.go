@@ -184,6 +184,7 @@ func wantRecordedOutput(t *testing.T, repo contract.ConfigReposElem, run contrac
 // change, which passes. That commit is the check's output, held by its out ref, and the result's commit; the
 // implement output it came from keeps its commit and out ref.
 func TestRebaseRetryChecksTheRecordedChangeOnCurrentMain(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "")
 		var fixed string
@@ -242,6 +243,7 @@ func TestRebaseRetryChecksTheRecordedChangeOnCurrentMain(t *testing.T) {
 // no out ref, and opens a failure gate on its run at once offering rebase_retry again; main and the recorded output
 // stay as they were.
 func TestRebaseConflictFailsTheCheckBeforeAnyContainer(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "")
 		var moved string

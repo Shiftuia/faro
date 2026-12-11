@@ -10,6 +10,7 @@ import (
 // succeeds only once Podman's own "container exists" answers absent (exit 1). It inspects nothing. A removal that
 // fails, a container still present after it, or an answer that is neither present nor absent fails the close.
 func TestCloseRemovesTheContainerByNameAndConfirmsItGone(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		for _, tc := range []struct {
 			name    string
@@ -27,6 +28,7 @@ func TestCloseRemovesTheContainerByNameAndConfirmsItGone(t *testing.T) {
 			{"whose existence Podman cannot answer", false, "exists-fails", false},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				f := preparedRun(t)
 				name := runName(f.job.StageRunID)
 				if tc.present {

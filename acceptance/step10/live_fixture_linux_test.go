@@ -25,6 +25,9 @@ import (
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 )
 
+// The live gate drives the host's own systemctl, Podman and go, and checks that no agent CLI is on its PATH.
+func init() { keepHostPATH = true }
+
 // liveStopGrace is the daemon's limits.stop_grace_s: the unit stop's SIGTERM-to-kill window.
 const liveStopGrace = 60 * time.Second
 

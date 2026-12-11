@@ -151,6 +151,7 @@ func mainMovesWithAStatusHunk(t *testing.T, repo contract.ConfigReposElem, m1 *s
 // hunk merged in, so its harvest records the change instead of refusing it, and the task lands on that main as one
 // commit adding the test author's hunk, the test and the note, main's hunk kept.
 func TestAReturnedRebaseOverMainsAndTheTestAuthorsProtectedEditsLands(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := authoredFixture(t)
 		live := string(*repo.LivePath)
@@ -199,6 +200,7 @@ func TestAReturnedRebaseOverMainsAndTheTestAuthorsProtectedEditsLands(t *testing
 // same way opens the gate, nothing is delivered or landed again, and the remote's and the live_path's main stay where
 // they were.
 func TestAReturnedImplementsOwnHunkInAFileMainAndTheTestAuthorChangedIsRefused(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := authoredFixtureOf(t, testsUnderTests())
 		m0 := liveMain(t, repo)

@@ -54,6 +54,7 @@ func report(task contract.UUID, cmd contract.UUID, job contract.Job, kind contra
 // A run's recorded output is kept in the database, not only in the writer's memory: task detail read from the store
 // shows it, and an engine that never saw the run builds the resumed job's checkout from it.
 func TestRwOutputSurvivesTheStoreAndSeedsTheResume(t *testing.T) {
+	t.Parallel()
 	ctx := withTimeout(t)
 	db := migratedResearchDB(t)
 	root := t.TempDir()

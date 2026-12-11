@@ -245,8 +245,10 @@ func onlyRun(t *testing.T, detail contract.TaskDetail) contract.StageRunRecord {
 }
 
 func TestAgentRunInputsAreFilesTheTurnReads(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		t.Run("present", func(t *testing.T) {
+			t.Parallel()
 			f := preparedRun(t)
 			files := agentRunFiles()
 			out := runAgentRun(t, f, agentRun{files: files, output: validAgentRunOutput()})
@@ -284,6 +286,7 @@ func TestAgentRunInputsAreFilesTheTurnReads(t *testing.T) {
 			}
 		})
 		t.Run("changed after intake", func(t *testing.T) {
+			t.Parallel()
 			f := preparedRun(t)
 			files := agentRunFiles()
 			out := runAgentRun(t, f, agentRun{files: files, output: validAgentRunOutput(),
@@ -309,8 +312,10 @@ func TestAgentRunInputsAreFilesTheTurnReads(t *testing.T) {
 }
 
 func TestAgentRunOutputIsCheckedAgainstTheClientSchema(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		t.Run("fits", func(t *testing.T) {
+			t.Parallel()
 			out := runAgentRun(t, preparedRun(t), agentRun{output: validAgentRunOutput()})
 			r := onlyRun(t, out.detail)
 			if r.State != contract.StageRunStateSucceeded || r.Result == nil {
@@ -338,6 +343,7 @@ func TestAgentRunOutputIsCheckedAgainstTheClientSchema(t *testing.T) {
 		}
 		for name, c := range breaking {
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 				out := runAgentRun(t, preparedRun(t), agentRun{output: c.output})
 				r := onlyRun(t, out.detail)
 				if r.State != contract.StageRunStateFailed || r.FailureClass == nil || *r.FailureClass != contract.FailureClassInvalidOutput {
@@ -375,8 +381,10 @@ func validatorErrors(t *testing.T, out agentRunOutcome, run contract.UUID) []str
 // done: the worker refuses either broken as invalid_output naming the member, so a declined result always carries
 // its reason and a done one none.
 func TestAgentRunDeclinedIsPresentExactlyWhenDeclined(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		t.Run("declined with its reason", func(t *testing.T) {
+			t.Parallel()
 			out := runAgentRun(t, preparedRun(t), agentRun{status: "declined",
 				declined: map[string]any{"reason": "The brief names no frame to title."}})
 			r := onlyRun(t, out.detail)
@@ -400,6 +408,7 @@ func TestAgentRunDeclinedIsPresentExactlyWhenDeclined(t *testing.T) {
 		}
 		for name, c := range breaking {
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 				out := runAgentRun(t, preparedRun(t), c.run)
 				r := onlyRun(t, out.detail)
 				if r.State != contract.StageRunStateFailed || r.FailureClass == nil || *r.FailureClass != contract.FailureClassInvalidOutput {

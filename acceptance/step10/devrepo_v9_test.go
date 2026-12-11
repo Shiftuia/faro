@@ -53,6 +53,7 @@ const keptTests = "package tests\n\nimport \"testing\"\n\n" +
 // paths as its output, the check runs on that commit and the task ends checked, with no gate and no return to the
 // test author; the implement job protected nothing, and its output names the deleted test.
 func TestAV9ImplementersEditOfTheTestsLandsWithoutAGate(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "")
 		out := runReturnFlow(t, f, v9Flow(t, repo, []agentStep{

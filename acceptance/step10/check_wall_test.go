@@ -26,6 +26,7 @@ func wantCheckWallCovers(t *testing.T, what string, job contract.Job, unit *work
 }
 
 func TestAnSTasksCheckRunsForTheRepoCheckTimeoutWhateverTheTierBudget(t *testing.T) {
+	t.Parallel()
 	example := contract.ConfigLimitsWallBudgetS{S: 3600, M: 7200, L: 14400}
 	for _, tc := range []struct {
 		name, extra string
@@ -39,6 +40,7 @@ func TestAnSTasksCheckRunsForTheRepoCheckTimeoutWhateverTheTierBudget(t *testing
 			budgets: contract.ConfigLimitsWallBudgetS{S: 600, M: 900, L: 1200}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			withAdapter(t, func(t *testing.T) {
 				f, repo := checkFixture(t, tc.extra)
 				out := runCheckFlow(t, f, checkFlow{repo: repo, tier: contract.TierS,
@@ -58,6 +60,7 @@ func TestAnSTasksCheckRunsForTheRepoCheckTimeoutWhateverTheTierBudget(t *testing
 }
 
 func TestACheckGetsTheSameWallBudgetInEveryTier(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		walls := map[contract.Tier]int{}
 		for _, tier := range []contract.Tier{contract.TierS, contract.TierL} {
@@ -79,6 +82,7 @@ func TestACheckGetsTheSameWallBudgetInEveryTier(t *testing.T) {
 // Integrate runs the repo's check on the merged tree, so its wall budget is the repo's too: an S task whose repo
 // checks for the S budget's 3600 s checks, delivers and lands.
 func TestAnSTaskLandsThroughARepoCheckAsLongAsTheSBudget(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating()+"timeout_s = 3600\n")
 		out := runLandingFlow(t, f, landingFlow{repo: repo, tasks: []landingTask{

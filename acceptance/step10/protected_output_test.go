@@ -53,6 +53,7 @@ func protectingJob(base, commit string) func(job map[string]any) {
 // nested protected one, is ordinary work. The prompt names the protected paths; the ladder retries a refusal once
 // (task 8796).
 func TestRwRunRefusesAChangeToAProtectedOutput(t *testing.T) {
+	t.Parallel()
 	tests := map[string]string{"pkg/foo_test.go": "package pkg\n", "bar_test.go": "package main\n"}
 	wantExact := []contract.RelPath{"bar_test.go", "pkg/foo_test.go"}
 	for _, tc := range []struct {
@@ -74,6 +75,7 @@ func TestRwRunRefusesAChangeToAProtectedOutput(t *testing.T) {
 		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			withAdapter(t, func(t *testing.T) {
 				gitPath := lookGit(t)
 				repo := devFixtureRepo(t)
@@ -135,6 +137,7 @@ func reviewDeclaration(t *testing.T) []byte {
 // agent image has no git, and a deleted file is not in the checkout, so the prompt carries the change itself: the
 // patch from the diff base to the commit, a deleted file's removed lines included.
 func TestReviewRunReadsTheJobCheckoutReadOnly(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		gitPath := lookGit(t)
 		repo := devFixtureRepo(t)
@@ -171,12 +174,14 @@ func TestReviewRunReadsTheJobCheckoutReadOnly(t *testing.T) {
 // published protected list is empty, so its change to such a path is recorded; the same change from an ordinary
 // rw-main run is refused. What it wrote is then protected from the implement run by its output, not by the contract.
 func TestTestAuthorRunMayChangeTheRepoProtectedPaths(t *testing.T) {
+	t.Parallel()
 	for _, writes := range []bool{true, false} {
 		name := "ordinary run"
 		if writes {
 			name = "writes protected paths"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			withAdapter(t, func(t *testing.T) {
 				gitPath := lookGit(t)
 				repo := devFixtureRepo(t)
@@ -219,6 +224,7 @@ func TestTestAuthorRunMayChangeTheRepoProtectedPaths(t *testing.T) {
 // guidance: a test author expects the check to fail, an implementer to pass. No line naming the check argv states an
 // outcome.
 func TestRwPromptNamesTheCheckWithoutItsOutcome(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		gitPath := lookGit(t)
 		repo := devFixtureRepo(t)

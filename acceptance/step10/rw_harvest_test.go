@@ -7,7 +7,6 @@ package step10_test
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -20,14 +19,14 @@ import (
 
 var faroAuthor = contract.GitIdentity{Name: "Faro Harvest", Email: "faro@example.invalid"}
 
-// gitleaksPath is the host's scanner: FARO_TEST_GITLEAKS, else gitleaks on PATH, else ~/bin/gitleaks. A scan is
-// never skipped, so without one the test fails.
+// gitleaksPath is the host's scanner: FARO_TEST_GITLEAKS, else gitleaks on the PATH go test started with, else
+// ~/bin/gitleaks. A scan is never skipped, so without one the test fails.
 func gitleaksPath(t *testing.T) string {
 	t.Helper()
 	if path := os.Getenv("FARO_TEST_GITLEAKS"); path != "" {
 		return path
 	}
-	if path, err := exec.LookPath("gitleaks"); err == nil {
+	if path, err := lookHost("gitleaks"); err == nil {
 		return path
 	}
 	if home, err := os.UserHomeDir(); err == nil {
@@ -74,6 +73,7 @@ func devFixtureRepo(t *testing.T) contract.ConfigReposElem {
 }
 
 func TestRwRunRecordsItsTreeAsOneCommit(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		repo := devFixtureRepo(t)
 		gitPath := lookGit(t)
@@ -135,6 +135,7 @@ func objectCount(t *testing.T, clone contract.AbsPath) int {
 // A done run that leaves the tree as Prepare checked it out has nothing to record, Prepare's own marker included; the
 // ladder retries the refusal once (task 8796).
 func TestRwRunOfAnUnchangedTreeIsRefused(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		repo := devFixtureRepo(t)
 		gitPath := lookGit(t)
@@ -151,6 +152,7 @@ func TestRwRunOfAnUnchangedTreeIsRefused(t *testing.T) {
 // The agent owns the workspace's .git: a commit it made there, or a HEAD it moved to another commit Faro's clone
 // holds, never changes the base. The harvest starts from the commit Prepare checked out.
 func TestRwHarvestStartsFromTheCheckoutCommit(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		edit func(t *testing.T, ws, feature string)
@@ -166,6 +168,7 @@ func TestRwHarvestStartsFromTheCheckoutCommit(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			withAdapter(t, func(t *testing.T) {
 				repo := devRepo(t, map[string]string{
 					"faro-contract.toml": devContract(devTable("build", `["docs/"]`, "1024")),
@@ -197,6 +200,7 @@ func TestRwHarvestStartsFromTheCheckoutCommit(t *testing.T) {
 // harvested, and the run never succeeds. Once the payload has given up, Podman answers again (the timeout is over),
 // so collection, which never settles a run before its container's close is confirmed, can end it.
 func TestRwRunIsNotHarvestedUntilItsContainerIsGone(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		repo := devFixtureRepo(t)
 		gitPath := lookGit(t)
@@ -239,6 +243,7 @@ func TestRwRunIsNotHarvestedUntilItsContainerIsGone(t *testing.T) {
 }
 
 func TestRwRunWithoutAScannerRecordsNothing(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		repo := devFixtureRepo(t)
 		gitPath := lookGit(t)
@@ -261,6 +266,7 @@ func TestRwRunWithoutAScannerRecordsNothing(t *testing.T) {
 // A sensitive change is the agent's work like any other: the run succeeds, and its commit names the path for the
 // owner who merges it.
 func TestRwRunNamesItsChangedSensitivePaths(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		repo := devFixtureRepo(t)
 		gitPath := lookGit(t)
@@ -286,6 +292,7 @@ func TestRwRunNamesItsChangedSensitivePaths(t *testing.T) {
 
 // A key in the agent's work is never recorded: the run fails and leaves no out ref.
 func TestRwRunLeakingAKeyRecordsNothing(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		repo := devFixtureRepo(t)
 		gitPath := lookGit(t)
@@ -314,6 +321,7 @@ func TestRwRunLeakingAKeyRecordsNothing(t *testing.T) {
 // harvest refuses, after a ref a lost payload would have left) has no output: its ref goes once the failed end is
 // committed.
 func TestRwOutRefGoesWithAFailedEnd(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		repo := devFixtureRepo(t)
 		gitPath := lookGit(t)
@@ -337,6 +345,7 @@ func TestRwOutRefGoesWithAFailedEnd(t *testing.T) {
 // The stage's blocked edge opens a decision gate, which needs the agent's question: a blocked result without one
 // fails the stage's decision rules, so its tree is never harvested and nothing it changed reaches the clone.
 func TestRwBlockedResultWithoutAQuestionIsNeverHarvested(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		repo := devFixtureRepo(t)
 		gitPath := lookGit(t)
@@ -371,6 +380,7 @@ func TestRwBlockedResultWithoutAQuestionIsNeverHarvested(t *testing.T) {
 // writer records the end failed (here it sees the result's status disagree with its route, as it would if the
 // worker's checks drifted from its own): that run has no output, and its out ref goes once the end is committed.
 func TestRwOutRefGoesWhenTheWriterRecordsTheRunFailed(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		repo := devFixtureRepo(t)
 		gitPath := lookGit(t)
@@ -428,6 +438,7 @@ func outRefs(t *testing.T, clone contract.AbsPath) string {
 // A worker that starts up while a run it did not see end is still live sweeps no out ref: the run's payload already
 // recorded it, and the run then ends succeeded with that output.
 func TestRwOutRefOfALiveRunSurvivesARestart(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		repo := devFixtureRepo(t)
 		gitPath := lookGit(t)

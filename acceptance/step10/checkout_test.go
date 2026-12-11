@@ -13,6 +13,7 @@ import (
 
 // AC-5. The checkout is pinned, has separate object storage and leaves clone administration alone.
 func TestIndependentPinnedCheckout(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		root := t.TempDir()
 		clone := filepath.Join(root, "clone")
@@ -87,6 +88,7 @@ func git(t *testing.T, dir string, args ...string) string {
 // Round 2 AC-5. An independent checkout must dissociate from an upstream
 // object store even when the Faro clone itself borrows all its objects.
 func TestIndependentCheckoutDissociatesAlternates(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		root := t.TempDir()
 		upstream, clone := filepath.Join(root, "upstream"), filepath.Join(root, "clone")

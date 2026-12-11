@@ -70,6 +70,7 @@ func testWrongMember(schema map[string]any) map[string]any {
 // any harvest write, the run's validator errors naming the member's pointer with keyword required or forbidden, which
 // the ladder's one retry (task 8796) reads in its job.
 func TestRequiredAndForbiddenMembersAreCheckedByTheirOutcome(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, pointer, keyword string
 		step                   agentStep
@@ -81,6 +82,7 @@ func TestRequiredAndForbiddenMembersAreCheckedByTheirOutcome(t *testing.T) {
 				map[string]any{"test_right": map[string]any{"reason": "AC-1 says 2."}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			withAdapter(t, func(t *testing.T) {
 				f, repo := checkFixture(t, "")
 				out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{tc.step, tc.step}})
@@ -109,6 +111,7 @@ func TestRequiredAndForbiddenMembersAreCheckedByTheirOutcome(t *testing.T) {
 // an unchanged adopt records an empty commit on the tests that the check passes on, and a keep that changed the tree
 // fails invalid_output with nothing recorded.
 func TestTheWorkerAppliesTheJobsRulesWithoutTheDeclaration(t *testing.T) {
+	t.Parallel()
 	const id = "faro/result.implement-probe.v1"
 	schemas := implementSchemaWith(t, id, func(schema map[string]any) {
 		status := schema["properties"].(map[string]any)["status"].(map[string]any)
@@ -130,6 +133,7 @@ func TestTheWorkerAppliesTheJobsRulesWithoutTheDeclaration(t *testing.T) {
 	tests := agentStep{"write_tests", editFiles(map[string]string{fixtureTest: "want 1\n"}), nil}
 
 	t.Run("adopt unchanged", func(t *testing.T) {
+		t.Parallel()
 		withAdapter(t, func(t *testing.T) {
 			f, repo := checkFixture(t, "")
 			out := runReturnFlow(t, f, returnFlow{repo: repo, declaration: raw, schemas: schemas, steps: []agentStep{tests,
@@ -143,6 +147,7 @@ func TestTheWorkerAppliesTheJobsRulesWithoutTheDeclaration(t *testing.T) {
 		})
 	})
 	t.Run("keep changed", func(t *testing.T) {
+		t.Parallel()
 		withAdapter(t, func(t *testing.T) {
 			f, repo := checkFixture(t, "")
 			keep := agentStep{"implement", editFiles(map[string]string{"src/code.go": "package main // kept\n"}),
@@ -161,6 +166,7 @@ func TestTheWorkerAppliesTheJobsRulesWithoutTheDeclaration(t *testing.T) {
 // from the implementer's own output, the code there beside the test as the author wrote it, and its unchanged done is
 // an empty commit on that output, which the check passes.
 func TestDoneWithCodeAndATestEditReturnsAndTheRerunStartsFromTheCode(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "")
 		out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{
@@ -196,6 +202,7 @@ func TestDoneWithCodeAndATestEditReturnsAndTheRerunStartsFromTheCode(t *testing.
 // evidence (implement before dev.repo v7) carries no converted return: the edit is refused permission_violation
 // naming the test, with nothing recorded.
 func TestTheConvertedReturnTakesItsBoundsFromTheJobsSchema(t *testing.T) {
+	t.Parallel()
 	const dir = "tests/a_directory_name_long_enough_to_be_clipped/"
 	written := map[string]string{dir + "one_test.go": "want 2\n", dir + "two_test.go": "want 2\n", dir + "three_test.go": "want 2\n"}
 	edited := map[string]string{"src/code.go": "package main // 13\n"}
@@ -204,6 +211,7 @@ func TestTheConvertedReturnTakesItsBoundsFromTheJobsSchema(t *testing.T) {
 	}
 
 	t.Run("narrow bounds", func(t *testing.T) {
+		t.Parallel()
 		const id = "faro/result.implement-narrow.v1"
 		schemas := implementSchemaWith(t, id, func(schema map[string]any) {
 			member := testWrongMember(schema)
@@ -246,6 +254,7 @@ func TestTheConvertedReturnTakesItsBoundsFromTheJobsSchema(t *testing.T) {
 	})
 
 	t.Run("one test per return", func(t *testing.T) {
+		t.Parallel()
 		const id = "faro/result.implement-single.v1"
 		schemas := implementSchemaWith(t, id, func(schema map[string]any) {
 			member := testWrongMember(schema)
@@ -296,10 +305,12 @@ func testPathsFixture(t *testing.T) (runFixture, contract.ConfigReposElem) {
 // it, fails permission_violation naming it, records nothing and never reaches the test author; the ladder's one retry
 // (task 8796) reads the path in its job.
 func TestAnImplementersEditOfATestAuthorsContractIsRefused(t *testing.T) {
+	t.Parallel()
 	const authored = "api/schema.json"
 	tests := agentStep{"write_tests", editFiles(map[string]string{fixtureTest: "want 2\n", authored: "{\"version\": 1}\n"}), nil}
 
 	t.Run("the test is returned", func(t *testing.T) {
+		t.Parallel()
 		withAdapter(t, func(t *testing.T) {
 			f, repo := testPathsFixture(t)
 			out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{tests,
@@ -313,6 +324,7 @@ func TestAnImplementersEditOfATestAuthorsContractIsRefused(t *testing.T) {
 		})
 	})
 	t.Run("the contract is refused", func(t *testing.T) {
+		t.Parallel()
 		withAdapter(t, func(t *testing.T) {
 			f, repo := testPathsFixture(t)
 			edit := agentStep{"implement", editFiles(map[string]string{"src/code.go": "package main // 16\n", fixtureTest: "want 1\n",

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -22,7 +21,7 @@ func (r *Runtime) runTurn(
 	ctx context.Context, name string, job contract.Job, turn worker.Turn, secrets []worker.Secret,
 ) (worker.InvocationResult, error) {
 	cmd := exec.Command(r.settings.executable(), turnExecArgs(name, job, turn, secrets)...)
-	cmd.Env = execEnv(secrets)
+	cmd.Env = execEnv(r.settings.environ(), secrets)
 	got, err := turn.Run(ctx, cmd)
 	if got.Watchdog != "" || ctx.Err() != nil {
 		// The local exec client is reaped either way; what it started inside the
@@ -66,17 +65,16 @@ func turnExecArgs(name string, job contract.Job, turn worker.Turn, secrets []wor
 	return append(args, turn.Command()...)
 }
 
-// execEnv is the podman exec subprocess's own environment: the caller's,
-// with any ambient value of a secret's name replaced by the value this turn
+// execEnv is the podman exec subprocess's own environment: ambient, the
+// settings' environment, with any ambient value of a secret's name replaced by the value this turn
 // validated from the account's token file, so podman's bare --env
 // passthrough forwards the right value into the container regardless of
 // what a poisoned host variable carried (ADR 0029).
-func execEnv(secrets []worker.Secret) []string {
+func execEnv(ambient []string, secrets []worker.Secret) []string {
 	named := make(map[string]bool, len(secrets))
 	for _, s := range secrets {
 		named[s.Name] = true
 	}
-	ambient := os.Environ()
 	out := make([]string, 0, len(ambient)+len(secrets))
 	for _, kv := range ambient {
 		if name, _, ok := strings.Cut(kv, "="); ok && named[name] {

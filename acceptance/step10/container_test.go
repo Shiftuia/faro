@@ -91,6 +91,7 @@ func (f runFixture) execute(t *testing.T) error {
 
 // AC-1 and AC-2. Two turns share a single fresh, confined container.
 func TestContainerLaunchAndRepair(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f := preparedRun(t)
 		var placementCalls atomic.Int32
@@ -121,6 +122,7 @@ func TestContainerLaunchAndRepair(t *testing.T) {
 
 // AC-1. Each retry's container belongs to the new stage-run identity.
 func TestContainerRetryStartsFresh(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		retry := contract.UUID("0193a1b2-c3d4-7e5f-8a9b-000000000022")
 		f := preparedRunFor(t, retry, 2)
@@ -338,9 +340,11 @@ func bindOptions(value string) (string, bool) {
 // AC-3. Unverifiable launch prerequisites never reach an agent turn.
 // INV-3
 func TestContainerRefusesUnverifiedIsolation(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		for _, condition := range []string{"rootful", "wrong-runtime", "invalid-info", "unpinned-image", "wrong-cgroup", "stale-remove-fails"} {
 			t.Run(condition, func(t *testing.T) {
+				t.Parallel()
 				f := preparedRun(t)
 				breakIsolation(t, &f, condition)
 				if err := f.execute(t); err == nil || strings.Contains(err.Error(), "agent reached host process") {
@@ -391,9 +395,11 @@ func assertNoResult(t *testing.T, f runFixture) {
 // accept the PID blindly. A failed attached start must surface its cause.
 // INV-3
 func TestContainerRequiresVerifiedPlacement(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		for _, name := range []string{"missing-verifier", "zero-pid", "attached-start-failed"} {
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 				f := preparedRun(t)
 				var verifiedZero atomic.Bool
 				f.fake.put(t, "running", runName(f.job.StageRunID))
@@ -448,12 +454,13 @@ func sawPodmanVerb(calls [][]string, verbs ...string) bool {
 // No research turn denies a tool, a repair included, and no host proxy variable reaches a turn by an explicit
 // --env. Podman receives no implicit tmpfs: the bounded /tmp is the container's whole writable temp space.
 func TestResearchTurnsKeepTheContainerDefaults(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f := preparedRun(t)
 		const proxyCanary = "http://host-proxy.example.invalid:3128"
-		t.Setenv("HTTP_PROXY", proxyCanary)
-		t.Setenv("HTTPS_PROXY", proxyCanary)
-		t.Setenv("no_proxy", "host-only.example.invalid")
+		f.settings.environ = environWith(map[string]string{
+			"HTTP_PROXY": proxyCanary, "HTTPS_PROXY": proxyCanary, "no_proxy": "host-only.example.invalid",
+		})
 		runPreparedResearch(t, f, nil, nil, func(ctx context.Context, w *worker.Worker, job contract.Job) {
 			f.job = job
 			f.fake.put(t, "turn-false", string(agentTurn(t, job, false)))
@@ -535,6 +542,7 @@ func checkDefaultNetwork(t *testing.T, args []string) {
 // The container image is the job's: two runs whose jobs name different digest-pinned images each create their
 // container from their own, and a job naming an image by tag is refused before any container command.
 func TestContainerLaunchesTheJobsImage(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		other := "localhost/faro-other@sha256:" + strings.Repeat("f", 64)
 		for n, want := range []string{image, other} {

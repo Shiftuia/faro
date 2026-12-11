@@ -112,6 +112,7 @@ func (r *Runtime) execCheckCommand(ctx context.Context, name string, job contrac
 	execCtx, cancel := context.WithTimeout(ctx, time.Duration(*spec.TimeoutS)*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(execCtx, r.settings.executable(), checkExecArgs(name, job)...)
+	cmd.Env = r.settings.environ()
 	cmd.Stdout, cmd.Stderr = output, output
 	err := cmd.Run()
 	if execCtx.Err() != nil && ctx.Err() == nil {

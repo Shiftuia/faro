@@ -5,6 +5,7 @@ import "testing"
 // Faro never pulls an image: Ansible provides each digest on the host, so every container a run creates passes
 // --pull=never and a missing image fails the launch instead of reaching a registry.
 func TestContainerNeverPulls(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f := preparedRun(t)
 		_ = f.execute(t)

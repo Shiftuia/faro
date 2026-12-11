@@ -7,6 +7,7 @@ package step10_test
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 
 	"github.com/Shiftuia/faro/contract"
@@ -16,6 +17,7 @@ import (
 // A repo whose .gitignore lists Prepare's owner marker harvests as any other: the run succeeds and its commit
 // holds the agent's work alone.
 func TestRwRunInARepoIgnoringTheOwnerMarkerRecordsItsTree(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		repo := devRepo(t, map[string]string{
 			"faro-contract.toml": devContract(devTable("build", `["docs/"]`, "1024")),
@@ -40,6 +42,7 @@ func TestRwRunInARepoIgnoringTheOwnerMarkerRecordsItsTree(t *testing.T) {
 // whose keyword names the harvest step that failed, and a signature of that reason, so two different failures
 // never read as the same one.
 func TestRwHarvestFailureRecordsItsReason(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		run  func(repo contract.ConfigReposElem) devRun
@@ -58,9 +61,12 @@ func TestRwHarvestFailureRecordsItsReason(t *testing.T) {
 			}
 		}},
 	}
+	// The cases run in parallel: each records its signature under mu.
+	var mu sync.Mutex
 	signatures := map[contract.SHA256]string{}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			withAdapter(t, func(t *testing.T) {
 				repo := devFixtureRepo(t)
 				gitPath := lookGit(t)
@@ -83,10 +89,13 @@ func TestRwHarvestFailureRecordsItsReason(t *testing.T) {
 				if len(failure.ValidatorErrors) != 1 || failure.ValidatorErrors[0] != want[0] {
 					t.Errorf("the run's end reported validator errors %+v, want %+v", failure.ValidatorErrors, want)
 				}
-				if other, seen := signatures[failure.Signature]; seen {
+				mu.Lock()
+				other, seen := signatures[failure.Signature]
+				signatures[failure.Signature] = tc.name
+				mu.Unlock()
+				if seen {
 					t.Errorf("failure signature %s is also %q's", failure.Signature, other)
 				}
-				signatures[failure.Signature] = tc.name
 			})
 		})
 	}

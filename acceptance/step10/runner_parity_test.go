@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -76,7 +77,7 @@ func replayOnAdapters(t *testing.T, f runFixture, replay streamReplay) (worker.I
 	f.fake.put(t, "exit-code", strconv.Itoa(replay.code))
 	f.fake.put(t, "hold-turn", replay.hold.String())
 
-	// The host adapter resolves only this local shell fixture on its PATH.
+	// The host adapter runs this local shell fixture, the turn's binary resolved in the fake's dir (onPath).
 	// Give both processes the same file so their stream bytes are identical.
 	host := "#!/bin/sh\n/bin/cat >/dev/null\n/bin/cat " + stream +
 		"\n/bin/cat " + filepath.Join(f.fake.root, "stderr") + " >&2\n"
@@ -87,8 +88,9 @@ func replayOnAdapters(t *testing.T, f runFixture, replay streamReplay) (worker.I
 	must(t, os.WriteFile(filepath.Join(f.fake.root, "claude"), []byte(host), 0700))
 	in := invocationFor(f.job)
 	hostOut, containerOut := sha256.New(), sha256.New()
-	in.Stdout = hostOut
-	hostResult, err := worker.HostProcess{}.Run(withTimeout(t), in)
+	hostIn := in
+	hostIn.Stdout, hostIn.Runner = hostOut, onPath{Runner: in.Runner, dir: f.fake.root}
+	hostResult, err := worker.HostProcess{}.Run(withTimeout(t), hostIn)
 	must(t, err)
 	in.Stdout = containerOut
 	containerResult := runContainerTurn(t, f, in)
@@ -101,6 +103,34 @@ func replayOnAdapters(t *testing.T, f runFixture, replay streamReplay) (worker.I
 	return hostResult, containerResult
 }
 
+// onPath is a runner whose turns name their binary in dir, as a PATH holding dir alone would resolve it, so the
+// host process reaches the fixture without the PATH parallel tests share.
+type onPath struct {
+	worker.Runner
+	dir string
+}
+
+func (r onPath) Turn(in worker.Invocation) (worker.Turn, error) {
+	turn, err := r.Runner.Turn(in)
+	if err != nil {
+		return nil, err
+	}
+	return resolvedTurn{Turn: turn, dir: r.dir}, nil
+}
+
+type resolvedTurn struct {
+	worker.Turn
+	dir string
+}
+
+func (t resolvedTurn) Command() []string {
+	command := slices.Clone(t.Turn.Command())
+	if len(command) > 0 {
+		command[0] = filepath.Join(t.dir, command[0])
+	}
+	return command
+}
+
 func streamFor(t *testing.T, name, sid, session string) []byte {
 	t.Helper()
 	raw := read(t, "../../testdata/claude/"+name+".stdout.jsonl")
@@ -110,11 +140,13 @@ func streamFor(t *testing.T, name, sid, session string) []byte {
 // Round 2 AC-2. Identical bytes have identical typed outcomes on both adapters.
 // INV-3
 func TestClaudeStreamParity(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		for _, name := range []string{"valid", "malformed", "foreign-session", "duplicate-member",
 			"non-json-whitespace", "lone-surrogate", "invalid-utf8", "overlong-number", "oversized-event",
 			"typed-limit", "bare-429", "rejection-without-reset", "warning", "partial-usage"} {
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 				f := preparedRun(t)
 				session := f.job.Spec.Agent.Session.SessionID
 				valid := agentTurn(t, f.job, true)
@@ -247,9 +279,11 @@ func checkReplayEvidence(t *testing.T, host, container worker.InvocationResult) 
 // Round 2 AC-2. A running turn is supervised as events arrive, including
 // preserving a complete result when the process does not exit on its own.
 func TestClaudeWatchdogParity(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		for _, want := range []worker.Watchdog{worker.WatchdogStall, worker.WatchdogExitGrace, worker.WatchdogWall} {
 			t.Run(string(want), func(t *testing.T) {
+				t.Parallel()
 				f := preparedRun(t)
 				job := &f.job
 				job.Timeouts.WallS, job.Timeouts.StallS, job.Timeouts.ExitGraceS = 5, 1, 1

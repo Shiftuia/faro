@@ -36,6 +36,7 @@ func (s sweepState) StageRun(_ context.Context, id contract.UUID) (contract.Stag
 // hold live, and leaves a live run's, a faro- name holding no run id and every other container. Nothing is
 // inspected: the name is the run. A run it cannot read fails startup before any removal (INV-3).
 func TestStartupSweepRemovesOnlyStaleRunContainers(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f := preparedRun(t)
 		failed := contract.UUID("0193a1b2-c3d4-7e5f-8a9b-000000000003")
@@ -150,6 +151,7 @@ func requireRemovalByName(t *testing.T, calls [][]string, target listing) {
 // still run, follows that active unit without stopping it, and removes the
 // container before a quiescence report permits the capacity to be released.
 func TestRestartSweepsContainerAfterUnitQuiescence(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f := preparedRun(t)
 		orphan := containerListing(runID)

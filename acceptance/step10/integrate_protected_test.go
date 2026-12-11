@@ -46,6 +46,7 @@ func rebasedOntoMain(extra map[string]string) func(t *testing.T, ws string) {
 // base in the guide only by main's edit, so its harvest records the change instead of refusing it, and the
 // rebased change lands on main as one commit holding only the task's own work, main's guide kept.
 func TestAReturnedRebaseOverMainsProtectedEditLands(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		live := string(*repo.LivePath)
@@ -93,6 +94,7 @@ func TestAReturnedRebaseOverMainsProtectedEditLands(t *testing.T) {
 // run as permission_violation with no output or out ref, its one retry (task 8796) refused the same way opens the
 // gate, nothing is delivered or landed again, and the remote's and the live_path's main stay where they were.
 func TestAReturnedImplementsOwnProtectedChangeIsStillRefused(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		own  map[string]string
@@ -101,6 +103,7 @@ func TestAReturnedImplementsOwnProtectedChangeIsStillRefused(t *testing.T) {
 		{"a path main left alone", map[string]string{"docs/agent.md": "the agent's own doc\n"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			withAdapter(t, func(t *testing.T) {
 				f, repo := landingFixture(t, integrating())
 				m0 := liveMain(t, repo)

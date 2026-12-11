@@ -2,7 +2,6 @@ package step10_test
 
 import (
 	"errors"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -13,15 +12,19 @@ import (
 // image; the image comes from the job, so no environment setting can be missing.
 // INV-3
 func TestPayloadAgentIsolationSettings(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(shortDir(t), "faro")
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "./cmd/faro")
+	build := hostCommand(t, t.Context(), "go", "build", "-o", binary, "./cmd/faro")
 	build.Dir = "../.."
-	build.Env = append(os.Environ(), "GOPROXY=off", "CGO_ENABLED=0", "GOWORK=off")
+	build.Env = append(build.Env, "GOPROXY=off", "CGO_ENABLED=0", "GOWORK=off")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build shipped payload: %v\n%s", err, out)
 	}
 	for _, name := range []string{"missing-placement"} {
-		t.Run(name, func(t *testing.T) { checkPayloadRefusal(t, binary, name) })
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			checkPayloadRefusal(t, binary, name)
+		})
 	}
 }
 
@@ -45,9 +48,10 @@ func checkPayloadRefusal(t *testing.T, binary, name string) {
 // Step 10b AC-3. Keep the outer test buildable on the red commit. Once the
 // production seam exists the child probes it directly with a fake procfs.
 func TestProductionLeasePlacementVerifier(t *testing.T) {
-	cmd := exec.CommandContext(withTimeout(t), "go", "test", "-count=1", "-tags", "step10b_placement",
+	t.Parallel()
+	cmd := hostCommand(t, withTimeout(t), "go", "test", "-count=1", "-tags", "step10b_placement",
 		"-run", "TestLeasePlacementCases", ".")
-	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOWORK=off")
+	cmd.Env = append(cmd.Env, "GOPROXY=off", "GOWORK=off")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("production lease placement cases: %v\n%s", err, out)

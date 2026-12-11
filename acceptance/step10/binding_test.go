@@ -12,7 +12,7 @@ import (
 )
 
 func configuredContainerRuntime(s containerSettings) *podman.Runtime {
-	return podman.New(podman.Settings{Executable: s.executable, VerifyPlacement: s.verifyPlacement})
+	return podman.New(podman.Settings{Executable: s.executable, VerifyPlacement: s.verifyPlacement, Environ: s.environ})
 }
 
 func containerWorker(s containerSettings, deps worker.Dependencies) *worker.Worker {

@@ -396,6 +396,7 @@ func wantChecked(t *testing.T, out returnOutcome, check contract.StageRunRecord,
 // implement run, whose code already passes it, ends done without a change; its output is an empty commit on the
 // fixed tests, which the check takes. Both returned jobs name the return.
 func TestFixedTestReachesTheCheckThroughAnUnchangedDone(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "")
 		out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{
@@ -428,6 +429,7 @@ func TestFixedTestReachesTheCheckThroughAnUnchangedDone(t *testing.T) {
 // longer than one test name may be. The worker accepts that result, the run succeeds on test_wrong with no failure
 // gate, and the returned author's published job carries the whole list and the evidence; its fix reaches the check.
 func TestTwentyWrongTestsReachTheTestAuthorInOneReturn(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "")
 		wrong := testsWrong(20)
@@ -462,6 +464,7 @@ func TestTwentyWrongTestsReachTheTestAuthorInOneReturn(t *testing.T) {
 // test_right keeps the tests: the author changes nothing and records no output; the fresh implement run continues
 // from its own recorded tree and, ending done unchanged, gives the check an empty commit on it.
 func TestTestRightReachesTheCheckThroughAnUnchangedDone(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "")
 		out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{
@@ -486,6 +489,7 @@ func TestTestRightReachesTheCheckThroughAnUnchangedDone(t *testing.T) {
 // stands, so the run fails invalid_output with no output and no out ref, and implement never sees that edit; the
 // ladder's one retry (task 8796) refused the same way opens the failure gate.
 func TestTestRightWithAChangedTreeIsRefused(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "")
 		answer := agentStep{"write_tests", editFiles(map[string]string{fixtureTest: "want 1\n"}), testRight()}
@@ -520,6 +524,7 @@ func TestTestRightWithAChangedTreeIsRefused(t *testing.T) {
 // A question asked while answering a return keeps it outstanding across the gate: the resumed author's fix still
 // lets the fresh implement run end done unchanged and reach the check.
 func TestQuestionDuringAReturnStillReachesTheCheck(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "")
 		out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{
@@ -545,12 +550,14 @@ func TestQuestionDuringAReturnStillReachesTheCheck(t *testing.T) {
 // tree, right after the tests or after tests written across a question. Its done is an empty commit on the newest
 // tests output, never harvest_refused(no_change), the check passes on that commit and no job names a return.
 func TestATestsOnlyTaskReachesTheCheckThroughAnUnchangedDone(t *testing.T) {
+	t.Parallel()
 	for _, gate := range []bool{false, true} {
 		name := "right after the tests"
 		if gate {
 			name = "after tests across a question"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			withAdapter(t, func(t *testing.T) {
 				f, repo := checkFixture(t, "")
 				steps := []agentStep{{"write_tests", editFiles(map[string]string{fixtureTest: "want 1\n"}), nil}}

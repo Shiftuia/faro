@@ -65,10 +65,11 @@ func (refusingRunner) Turn(worker.Invocation) (worker.Turn, error) {
 // invocation's runner plans: it names no CLI of its own and adds only the
 // container's temp dir.
 func TestContainerRunsTheRunnersOwnCommand(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f := preparedRun(t)
 		f.fake.put(t, "turn-false", "")
-		t.Setenv("HOME", "/unmounted-host-home")
+		f.settings.environ = environWith(map[string]string{"HOME": "/unmounted-host-home"})
 		in := invocationFor(f.job)
 		in.Runner = otherRunner{}
 		runContainerTurn(t, f, in)
@@ -111,9 +112,11 @@ func TestContainerRunsTheRunnersOwnCommand(t *testing.T) {
 // invocation that names no runner.
 // INV-3
 func TestContainerRefusedInvocationStartsNothing(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		for name, runner := range map[string]worker.Runner{"refusing-runner": refusingRunner{}, "no-runner": nil} {
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 				f := preparedRun(t)
 				in := invocationFor(f.job)
 				in.Runner = runner

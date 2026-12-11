@@ -20,9 +20,13 @@ import (
 // Step 10b AC-3. Each turn records the assigned session's byte range, and
 // collection rereads it through the isolated runner with confinement intact.
 func TestContainerTranscriptAtCollection(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		for _, mode := range []string{"append-after-exit", "symlink-after-exit"} {
-			t.Run(mode, func(t *testing.T) { checkContainerTranscript(t, mode) })
+			t.Run(mode, func(t *testing.T) {
+				t.Parallel()
+				checkContainerTranscript(t, mode)
+			})
 		}
 	})
 }
@@ -81,9 +85,13 @@ func checkTranscriptRef(t *testing.T, got *contract.TranscriptRef, path, body st
 // Step 10b AC-5. Killing the local exec client leaves independently modelled
 // in-container work alive. The run must end that work before returning.
 func TestContainerInterruptedTurnStopsInside(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		for _, mode := range []string{"stop", string(worker.WatchdogStall), string(worker.WatchdogWall), string(worker.WatchdogExitGrace)} {
-			t.Run(mode, func(t *testing.T) { checkInterruptedContainerTurn(t, mode) })
+			t.Run(mode, func(t *testing.T) {
+				t.Parallel()
+				checkInterruptedContainerTurn(t, mode)
+			})
 		}
 	})
 }
@@ -150,6 +158,7 @@ func cancelWhenTurnStarts(ctx context.Context, cancel context.CancelFunc, marker
 // Step 10b AC-5. Exit grace fired while a malformed result was still eligible
 // for repair. Closing the container must prevent a second turn.
 func TestContainerExitGraceDoesNotResume(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f := preparedRun(t)
 		f.fake.put(t, "detach-turn", "")
@@ -187,6 +196,7 @@ func TestContainerExitGraceDoesNotResume(t *testing.T) {
 // Step 10b AC-2. Variable values chosen by the daemon's host stay out of the
 // image's environment. The account and temp settings still reach it, and no proxy does.
 func TestContainerTurnEnvironmentIsExplicit(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f := preparedRun(t)
 		host := map[string]string{
@@ -194,10 +204,8 @@ func TestContainerTurnEnvironmentIsExplicit(t *testing.T) {
 			"LOGNAME": "host-login", "LANG": "host-locale", "TMPDIR": "/unmounted-host-temp",
 			"ANTHROPIC_API_KEY": "synthetic-canary", "HTTPS_PROXY": "http://unexpected.invalid:4567",
 		}
-		for key, value := range host {
-			t.Setenv(key, value)
-		}
-		host["PATH"] = f.fake.root
+		f.settings.environ = environWith(host)
+		host["PATH"] = os.Getenv("PATH")
 		got := runContainerTurn(t, f, invocationFor(f.job))
 		if got.Result == nil {
 			t.Fatalf("fixture turn did not produce a result: %+v", got.Failure)

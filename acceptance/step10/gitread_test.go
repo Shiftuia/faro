@@ -302,6 +302,7 @@ func requireStoreWithout(t *testing.T, db *sql.DB, secret string) {
 // the class's one cpu token; the check's exec passes only TMPDIR, and the jobs carry no credential or toolchain
 // facts.
 func TestDevContainersKeepTodaysArgvWithoutCredentialOrCache(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "")
 		out := runCheckFlow(t, f, checkFlow{repo: repo})
@@ -383,6 +384,7 @@ func TestDevContainersCarryTheReadCredentialWhenConfigured(t *testing.T) {
 // A read token with no private prefix, on a toolchain that names a private variable, sets no GOPRIVATE: the
 // credential alone is added.
 func TestNoPrivateVariableWithoutPrefixes(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		token := tokenFile(t)
 		f, repo := checkFixture(t, "")
@@ -398,6 +400,7 @@ func TestNoPrivateVariableWithoutPrefixes(t *testing.T) {
 // it read-write at the same path with GOMODCACHE set to it, and no credential. A second task on a new writer,
 // worker and fake Podman (a restart) mounts the same directory, and what the first left there is still there.
 func TestToolchainCacheIsSharedAcrossTasksAndRestarts(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		cacheRoot := shortDir(t)
 		dir := filepath.Join(cacheRoot, "build")
@@ -451,8 +454,10 @@ const nodeImage = "localhost/faro-toolchain-node@sha256:eeeeeeeeeeeeeeeeeeeeeeee
 // mounts <cache_root>/node with NPM_CONFIG_CACHE and gets neither GOMODCACHE nor GOPRIVATE, while the implement
 // container keeps the build row's. The key decides even when both rows share one digest.
 func TestACheckImageGetsItsOwnRowsFacts(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, nodeRef string }{{"own digest", nodeImage}, {"shared digest", toolchainImage}} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			withAdapter(t, func(t *testing.T) {
 				token, cacheRoot := tokenFile(t), shortDir(t)
 				facts := devFacts{tokenFile: token, cacheRoot: cacheRoot, prefixes: []string{"github.com/Shiftuia"},

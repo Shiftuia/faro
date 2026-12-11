@@ -97,11 +97,13 @@ func requireGoflagsKeepTrimpath(t *testing.T, what string, create []string, thre
 // "-trimpath -p=N", and nothing else. Each create is today's with exactly that launch on the container, before its
 // image, so every exec inherits it, and the check's exec stays today's.
 func TestDevContainersCarryTheLeaseThreadBudget(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name         string
 		agent, check int
 	}{{"agent 4 check 1", 4, 1}, {"agent 1 check 4", 1, 4}} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			withAdapter(t, func(t *testing.T) {
 				f, repo := checkFixture(t, "")
 				out := runCheckFlow(t, f, checkFlow{repo: repo, config: leaseSize(c.agent, c.check, goThreadEnv)})
@@ -143,6 +145,7 @@ func TestDevContainersCarryTheLeaseThreadBudget(t *testing.T) {
 // while the check container gets the generic variables for its own class alone, with no GOMAXPROCS or GOFLAGS in
 // its create or its exec.
 func TestAToolchainWithoutThreadEnvGetsOnlyTheGenericThreadVariables(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "")
 		out := runCheckFlow(t, f, checkFlow{repo: repo, checkImage: "node",

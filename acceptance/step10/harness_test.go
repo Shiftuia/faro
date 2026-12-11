@@ -4,8 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,6 +27,91 @@ const image = "localhost/faro-fixture@sha256:0123456789abcdef0123456789abcdef012
 type containerSettings struct {
 	executable      string
 	verifyPlacement func(context.Context, int) error
+	// environ is the environment Podman runs with, standing in for the daemon's own: nil leaves the adapter's
+	// default, a test's host variables go here rather than into the process environment it shares.
+	environ []string
+}
+
+// keepHostPATH leaves PATH as go test started it, for the realproc build alone.
+var keepHostPATH bool
+
+// hostPATH is the PATH go test started with. Only a host tool a test names itself (go, gitleaks) is looked up on
+// it, and only with an explicit environment.
+var hostPATH string
+
+// TestMain fixes the process environment once, before any test, so tests share it and run in parallel: PATH holds
+// the host's git alone, so a fake a test fails to inject cannot resolve a host agent CLI or Podman. The fake Podman
+// process (fakeDirEnv) re-enters this binary and needs none of it; the realproc build keeps the host's PATH.
+func TestMain(m *testing.M) {
+	hostPATH = os.Getenv("PATH")
+	if os.Getenv(fakeDirEnv) != "" || keepHostPATH {
+		os.Exit(m.Run())
+	}
+	os.Exit(runWithGitOnlyPath(m))
+}
+
+func runWithGitOnlyPath(m *testing.M) int {
+	bin, err := os.MkdirTemp("", "faro-t10-bin-")
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer func() { _ = os.RemoveAll(bin) }()
+	// Without a host git, every test that needs one fails on its own lookGit.
+	if git, err := exec.LookPath("git"); err == nil {
+		if err := os.Symlink(git, filepath.Join(bin, "git")); err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
+	if err := os.Setenv("PATH", bin); err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return m.Run()
+}
+
+// lookHost resolves name on hostPATH, as exec.LookPath would on the PATH go test started with.
+func lookHost(name string) (string, error) {
+	for _, dir := range filepath.SplitList(hostPATH) {
+		if dir == "" {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+			return path, nil
+		}
+	}
+	return "", fmt.Errorf("%s: %w", name, exec.ErrNotFound)
+}
+
+func inSet(set map[string]string, name string) bool {
+	_, ok := set[name]
+	return ok
+}
+
+// hostCommand is name from hostPATH with the process environment but hostPATH, for a host tool the suite runs.
+func hostCommand(t *testing.T, ctx context.Context, name string, args ...string) *exec.Cmd {
+	t.Helper()
+	path, err := lookHost(name)
+	must(t, err)
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Env = append(os.Environ(), "PATH="+hostPATH)
+	return cmd
+}
+
+// environWith is the process environment with each of set in place of any variable of its name.
+func environWith(set map[string]string) []string {
+	out := make([]string, 0, len(set))
+	for _, kv := range os.Environ() {
+		if name, _, _ := strings.Cut(kv, "="); !inSet(set, name) {
+			out = append(out, kv)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(set)) {
+		out = append(out, name+"="+set[name])
+	}
+	return out
 }
 
 func withAdapter(t *testing.T, test func(*testing.T)) {

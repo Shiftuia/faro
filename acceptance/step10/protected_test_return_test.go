@@ -101,6 +101,7 @@ func wantConvertedReturn(t *testing.T, out returnOutcome, run contract.StageRunR
 // carries the test, the diff and the implementer's reason, and its checkout holds the implementer's code beside the
 // test as the author wrote it. The author's fix then reaches the check through the fresh implement run.
 func TestImplementersProtectedTestEditReturnsToTheTestAuthorWithItsDiff(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "")
 		out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{
@@ -141,6 +142,7 @@ func TestImplementersProtectedTestEditReturnsToTheTestAuthorWithItsDiff(t *testi
 // A run whose only change is the protected test is a return too, never harvest_refused(no_change) for the tree left
 // once the test edit is dropped: the author sees the diff and the test as it wrote it.
 func TestAnImplementerThatOnlyEditsAProtectedTestReturnsIt(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "")
 		out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{
@@ -164,6 +166,7 @@ func TestAnImplementerThatOnlyEditsAProtectedTestReturnsIt(t *testing.T) {
 // An implementer that ends test_wrong itself but leaves its fix of the test in the tree keeps its own return: its
 // listed tests and evidence reach the author with the protected diff added, and the fix is not recorded.
 func TestATestWrongWithItsOwnFixOfTheTestKeepsItsReturn(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "")
 		own := testWrong()
@@ -194,6 +197,7 @@ func TestATestWrongWithItsOwnFixOfTheTestKeepsItsReturn(t *testing.T) {
 // A protected diff longer than test_wrong's evidence may be still returns: the evidence the author's job carries
 // fits the implement result's 32000 characters and names the test.
 func TestALongProtectedDiffStillFitsTheReturnsEvidence(t *testing.T) {
+	t.Parallel()
 	var before, after strings.Builder
 	for i := range 3000 {
 		fmt.Fprintf(&before, "case %04d want 2\n", i)
@@ -226,6 +230,7 @@ func TestALongProtectedDiffStillFitsTheReturnsEvidence(t *testing.T) {
 // protected test, fails permission_violation naming the contract, records nothing and never reaches the test author;
 // the ladder's one retry (task 8796) reads the contract's path in its job, and the same edit again opens the gate.
 func TestAnImplementersProtectedContractEditIsStillRefused(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		files map[string]string
@@ -235,6 +240,7 @@ func TestAnImplementersProtectedContractEditIsStillRefused(t *testing.T) {
 			protectedContract: "{\"version\": 2}\n", fixtureTest: "want 1\n"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			withAdapter(t, func(t *testing.T) {
 				f, repo := contractFixture(t)
 				out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{

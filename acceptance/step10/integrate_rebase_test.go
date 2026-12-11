@@ -70,6 +70,7 @@ func wantStartedOnMain(t *testing.T, repo contract.ConfigReposElem, job contract
 // and the start ref holding it while the run runs. The run takes main's line; its output is recorded on main's commit
 // and the next integrate lands the note alone there. No earlier job rebases.
 func TestAConflictReturnStartsOnMainWithTheChangeApplied(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0, live, clone := liveMain(t, repo), string(*repo.LivePath), string(repo.Path)
@@ -132,6 +133,7 @@ func lines(second, eighth string) string {
 // made it and conflict markers around the shared line alone, every other line as main has it. The run resolves the
 // shared line and the next integrate lands its resolution with the task's other line on main's commit.
 func TestAConflictReturnMarksOnlyTheConflictedLines(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		laptopPush(t, repo, map[string]string{linesFile: lines("two", "eight")}, "nine lines")
@@ -202,6 +204,7 @@ var implemented = map[string]any{"test_wrong": nil, "rerun": nil}
 // rebase_conflict before any container, with no output, out ref or start ref, and a failure gate on it at once; main,
 // the live_path and the task's earlier outputs stay as they were.
 func TestAConflictInAProtectedPathFailsBeforeAnyContainer(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := testedFixture(t)
 		m0 := liveMain(t, repo)
@@ -253,6 +256,7 @@ func TestAConflictInAProtectedPathFailsBeforeAnyContainer(t *testing.T) {
 // resolution recorded on main's commit with the test as its author wrote it. The author answers test_right, implement's
 // unchanged done is an empty commit on that output, and the task lands on main's commit with the note and the test.
 func TestAProtectedTestEditAfterAConflictReturnIsTheTestReturn(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		live, clone := string(*repo.LivePath), string(repo.Path)
@@ -316,6 +320,7 @@ func collectGarbage(t *testing.T, out landingOutcome) {
 // returned run that succeeded and landed, and after one refused for its own protected edit, and its one retry (task
 // 8796) refused the same way, whose task the owner cancelled.
 func TestStartRefsGoWithTheirRun(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		own  map[string]string
@@ -324,6 +329,7 @@ func TestStartRefsGoWithTheirRun(t *testing.T) {
 		{"failed", map[string]string{"docs/agent.md": "the agent's own doc\n"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			withAdapter(t, func(t *testing.T) {
 				f, repo := landingFixture(t, integrating())
 				var m1, held string

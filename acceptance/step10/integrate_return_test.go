@@ -20,6 +20,7 @@ import (
 // commit: no second commit on main, no second `openspec archive`, the landed tree as the first run left it, the task's
 // branch deleted and the task landed.
 func TestARetryAfterALandedPushFinishesOnTheLandedCommit(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0 := liveMain(t, repo)
@@ -88,6 +89,7 @@ func TestARetryAfterALandedPushFinishesOnTheLandedCommit(t *testing.T) {
 // takes the conflict as its input runs, from its start to its end, a ref of Faro's clone still holds it and the run's
 // workspace reads it, though the integrate run that fetched it has ended. The rebased change then lands on it.
 func TestAConflictKeepsMainsCommitReadableWhileTheReturnedImplementRuns(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		live, clone := string(*repo.LivePath), string(repo.Path)
@@ -143,6 +145,7 @@ func TestAConflictKeepsMainsCommitReadableWhileTheReturnedImplementRuns(t *testi
 // new and moves the live_path's main fast-forward to the pushed commit, the owner's checkout following clean, and the
 // task ends landed.
 func TestARetryAfterTheRemotePushMovesTheLiveCheckoutToTheLanding(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0 := liveMain(t, repo)

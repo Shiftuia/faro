@@ -513,6 +513,7 @@ func note(name, summary string) agentStep {
 // seq, by Faro's author. The remote's main holds both landings, the live_path's main follows it, main only moves
 // fast-forward in both, the owner's checkout follows it clean, and no task branch is left.
 func TestTwoTasksOnOneRepoLandOnMainInSequence(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0 := liveMain(t, repo)
@@ -575,6 +576,7 @@ func TestTwoTasksOnOneRepoLandOnMainInSequence(t *testing.T) {
 // landing is built on the remote's main, not the live_path's older one, lands there as one commit on that head, and
 // the live_path's main fast-forwards to it, the owner's pushed file and the task's both in its work tree.
 func TestALandingBuildsOnTheRemotesMainAndTheLiveCheckoutFollows(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0 := liveMain(t, repo)
@@ -613,6 +615,7 @@ func TestALandingBuildsOnTheRemotesMainAndTheLiveCheckoutFollows(t *testing.T) {
 // landing, the live_path's main and the owner's edit stay as they were, and the integrate run fails transient for the
 // retry ladder instead of ending landed.
 func TestADirtyLiveCheckoutFailsTransientAfterTheRemoteHoldsTheLanding(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0 := liveMain(t, repo)
@@ -659,6 +662,7 @@ func TestADirtyLiveCheckoutFailsTransientAfterTheRemoteHoldsTheLanding(t *testin
 // before the check, so the landed commit holds the archived spec and neither the change folder nor the changes
 // archive folder; what the check writes into its tree never lands.
 func TestALandingArchivesTheTasksOpenSpecChange(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0 := liveMain(t, repo)
@@ -715,6 +719,7 @@ func TestALandingArchivesTheTasksOpenSpecChange(t *testing.T) {
 // refetches the remote and starts over, squashing the change onto the moved head, checks again and lands there on the
 // remote and in the live_path; main only ever moved fast-forward in both.
 func TestMainMovingDuringTheCheckStartsTheLandingOver(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0 := liveMain(t, repo)
@@ -783,6 +788,7 @@ func wantReturnedInput(t *testing.T, out landingOutcome, impl, integ contract.St
 // implement takes that result as its input, its rebased change is checked and delivered again, and the second
 // integrate lands it on the same head, on the remote and in the live_path, which had not pulled that commit.
 func TestAConflictReturnsToImplementAndTheRebasedChangeLands(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		live := string(*repo.LivePath)
@@ -823,6 +829,7 @@ func TestAConflictReturnsToImplementAndTheRebasedChangeLands(t *testing.T) {
 // main, and main edits that line once more) conflicts a second time, naming the newer main, and that second conflict
 // opens a failure gate on the second integrate run; the remote's main and the live_path's stay where they were.
 func TestASecondConflictOpensAFailureGate(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0 := liveMain(t, repo)
@@ -854,6 +861,7 @@ func TestASecondConflictOpensAFailureGate(t *testing.T) {
 // The merged tree's check fails: nothing lands and the result names main's head, the merged commit (kept in Faro's
 // clone, its parent that head) and the check's output; implement takes that result as its input, and its fix lands.
 func TestARedCheckAfterTheMergeReturnsToImplementWithItsOutput(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0 := liveMain(t, repo)
@@ -898,6 +906,7 @@ func TestARedCheckAfterTheMergeReturnsToImplementWithItsOutput(t *testing.T) {
 // A repo contract with [dev] integrate = "none": integrate ends skipped with no container, main and the owner's
 // checkout stay as they were, the task's branch stays for a human merge and the task ends checked.
 func TestARepoThatOptsOutKeepsItsBranchAndEndsChecked(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, optingOut())
 		m0 := liveMain(t, repo)

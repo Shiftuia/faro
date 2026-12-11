@@ -371,6 +371,7 @@ func failedBeforeAnyContainer(t *testing.T, f runFixture, out devOutcome, class 
 }
 
 func TestRwTurnMountsTheWholeCheckoutWritable(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		gitPath := lookGit(t)
 		repo := devRepo(t, map[string]string{
@@ -434,6 +435,7 @@ func TestRwTurnMountsTheWholeCheckoutWritable(t *testing.T) {
 }
 
 func TestRwRunReadsDevFromTheMainBranch(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		gitPath := lookGit(t)
 		repo := devRepo(t, map[string]string{
@@ -509,10 +511,12 @@ func TestRwScratchMustStayBelowTheCapacity(t *testing.T) {
 }
 
 func TestRwCheckoutClonesTheJobCheckoutElseTheBasePin(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		gitPath := lookGit(t)
 		contractFile := devContract(devTable("build", "[]", "1024"))
 		t.Run("checkout commit", func(t *testing.T) {
+			t.Parallel()
 			repo := devRepo(t, map[string]string{"faro-contract.toml": contractFile, "src/main.go": "package main\n"}, nil)
 			clone := string(repo.Path)
 			// An earlier run's output lives only in Faro's clone, under its out ref.
@@ -533,6 +537,7 @@ func TestRwCheckoutClonesTheJobCheckoutElseTheBasePin(t *testing.T) {
 			promptNames(t, *out.published, contract.RelPath(commit), "0193a1b2-c3d4-7e5f-8a9b-0000000000e3")
 		})
 		t.Run("base pin", func(t *testing.T) {
+			t.Parallel()
 			repo := devRepo(t, map[string]string{"faro-contract.toml": contractFile}, map[string]string{"feature.txt": "base\n"})
 			pin := git(t, repo.Remote, "rev-parse", "refs/heads/feature")
 			f := preparedRun(t)

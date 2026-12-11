@@ -45,9 +45,8 @@ func newFakePodman(t *testing.T) fakePodman {
 	wrapper := "#!/bin/sh\n" + fakeDirEnv + "=" + quote(root) +
 		" exec " + quote(binary) + " -test.run=TestStep10PodmanFixture -- \"$@\"\n"
 	must(t, os.WriteFile(executable, []byte(wrapper), 0700))
-
-	// A missing or misconfigured fake cannot resolve a real host agent or runtime.
-	t.Setenv("PATH", root)
+	// The adapter reaches this fake by its path (containerSettings.executable) and never by PATH, which TestMain
+	// leaves holding the host's git alone, so tests sharing the process can run in parallel.
 	f := fakePodman{root: root, executable: executable}
 	f.put(t, "inventory", "[]")
 	f.put(t, "info", `{"host":{"security":{"rootless":true},"ociRuntime":{"name":"crun"},"cgroupVersion":"v2"}}`)
@@ -78,7 +77,25 @@ func (f fakePodman) calls(t *testing.T) [][]string {
 	return out
 }
 
+// environs is every podman call with the environment it ran with, in call order.
+func (f fakePodman) environs(t *testing.T) []environCall {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(f.root, "environs"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	must(t, err)
+	var out []environCall
+	for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
+		var call environCall
+		must(t, json.Unmarshal([]byte(line), &call))
+		out = append(out, call)
+	}
+	return out
+}
+
 func TestStep10PodmanFixture(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux container command fixture")
 	}
@@ -117,17 +134,31 @@ func TestStep10PodmanFixture(t *testing.T) {
 	os.Exit(0)
 }
 
-func fakePodmanCall(root string, args []string) error {
-	log, err := os.OpenFile(filepath.Join(root, "calls"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+// environCall is one podman call with the environment it ran with, the fake's own variable left out.
+type environCall struct {
+	Args []string `json:"args"`
+	Env  []string `json:"env"`
+}
+
+func appendJSONLine(path string, value any) error {
+	log, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
-	encodeErr := json.NewEncoder(log).Encode(args)
+	encodeErr := json.NewEncoder(log).Encode(value)
 	if err := log.Close(); err != nil {
 		return err
 	}
-	if encodeErr != nil {
-		return encodeErr
+	return encodeErr
+}
+
+func fakePodmanCall(root string, args []string) error {
+	if err := appendJSONLine(filepath.Join(root, "calls"), args); err != nil {
+		return err
+	}
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, fakeDirEnv+"=") })
+	if err := appendJSONLine(filepath.Join(root, "environs"), environCall{Args: args, Env: env}); err != nil {
+		return err
 	}
 	if len(args) == 0 {
 		return fmt.Errorf("fixture called without a command")

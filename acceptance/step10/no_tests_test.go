@@ -28,6 +28,7 @@ func noTests() map[string]any {
 // no_tests on an unchanged tree is a success with no output: implement starts from the main pin with nothing
 // protected and the reasons in its typed inputs and prompt, its change reaches the check, and the task ends checked.
 func TestNoTestsOnAnUnchangedTreeRunsImplement(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "")
 		out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{
@@ -80,6 +81,7 @@ func TestNoTestsOnAnUnchangedTreeRunsImplement(t *testing.T) {
 // no out ref, the ladder retries it once naming the refusal (task 8796), the retry refused the same way opens a
 // failure gate, and implement never runs.
 func TestNoTestsWithAChangedTreeIsRefused(t *testing.T) {
+	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := checkFixture(t, "")
 		refusedStep := agentStep{"write_tests", editFiles(map[string]string{fixtureTest: "want 2\n"}), noTests()}

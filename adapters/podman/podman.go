@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -31,6 +32,18 @@ type Settings struct {
 	// VerifyPlacement checks that the container's host PID sits under the run's
 	// granted lease. A nil VerifyPlacement refuses the launch.
 	VerifyPlacement func(ctx context.Context, pid int) error
+	// Environ is the environment of every podman process, as NAME=value
+	// entries; nil means the daemon's own. It is how a caller, a parallel
+	// test above all, hands podman its variables without the process-wide
+	// environment.
+	Environ []string
+}
+
+func (s Settings) environ() []string {
+	if s.Environ != nil {
+		return s.Environ
+	}
+	return os.Environ()
 }
 
 func (s Settings) executable() string {
@@ -359,6 +372,7 @@ func runName(run contract.UUID) string {
 // podman runs one podman command and returns its stdout.
 func (r *Runtime) podman(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, r.settings.executable(), args...)
+	cmd.Env = r.settings.environ()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
