@@ -105,7 +105,11 @@ func TestDaemonCompositionCollectsResultOnStartup(t *testing.T) {
 				b.finish(delivery)
 				b.terminal(delivery, "succeeded", "")
 				b.settled(delivery, "released")
-				want(t, b.server.releaseCount(), 2)
+				// The engine may repeat an idempotent release, so the end state
+				// is pinned, not the number of release calls.
+				want(t, b.server.leaseEnd(j), "released")
+				want(t, b.server.leaseEnd(delivery), "released")
+				want(t, b.server.heldLeases(), 0)
 				want(t, b.units.callCounts().starts, 2)
 				want(t, b.process.count(), 1)
 				want(t, b.deliverer.memory.Writes(), 1)
@@ -277,6 +281,29 @@ func TestDaemonCompositionRestartsAfterSIGTERM(t *testing.T) {
 		want(t, b.server.releaseCount(), 0)
 		want(t, b.units.callCounts().maxLive, 1)
 	})
+}
+
+// leaseEnd is the state hostres holds for the lease j was granted.
+func (s *wireServer) leaseEnd(j contract.Job) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l := s.leaseFor(j); l != nil {
+		return l.state
+	}
+	return ""
+}
+
+// heldLeases counts the leases hostres still holds for any session.
+func (s *wireServer) heldLeases() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	held := 0
+	for _, l := range s.byLease {
+		if l.state == "queued" || l.state == "granted" || l.state == "draining" {
+			held++
+		}
+	}
+	return held
 }
 
 func daemonLab(t *testing.T) (*lab, *restartSystemd, func(), contract.UUID) {
