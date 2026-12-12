@@ -15,7 +15,7 @@ func TestAgentPromptFailsWhenItsRoleInstructionsDo(t *testing.T) {
 	job := contract.Job{Spec: contract.JobSpec{Agent: &contract.AgentSpec{Role: "research"}}}
 	prompt, err := agentStage{}.Prompt(t.Context(), job, func(context.Context, contract.Job) (string, error) {
 		return "", refused
-	}, nil, "")
+	}, nil, nil)
 	if !errors.Is(err, refused) || prompt != nil {
 		t.Errorf("Prompt = (%q, %v), want no prompt and the instructions' own error", prompt, err)
 	}

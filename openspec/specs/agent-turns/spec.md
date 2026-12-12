@@ -137,16 +137,16 @@ Every stream line SHALL be checked before dispatch (valid UTF-8, one object with
 - **AND** X-46: an endless writer is bounded only by the wall budget, a full disk ending the run `lost`; a line over 1 MiB is skipped
 
 ### Requirement: What the review prompt names
-An `ro-main` run whose job carries a checkout SHALL name in its prompt the checkout's commit, the run whose output it is, and its `diff_base` as the commit the change is reviewed against, and SHALL carry the patch `git diff --no-renames <diff_base> <commit>` from Faro's clone, since the agent image has no git and a deleted file is absent from the checkout. A patch over 800000 bytes SHALL be budgeted below the reviewer CLI's input limit.
+An `ro-main` run whose job carries a checkout SHALL name in its prompt the checkout's commit, the run whose output it is, and its `diff_base` as the commit the change is reviewed against, and SHALL carry the patch `git diff --no-renames <diff_base> <commit>` from Faro's clone, since the agent image has no git and a deleted file is absent from the checkout. The prompt SHALL stay within 950000 bytes, below the reviewer CLI's input limit, the patch taking what the rest leaves.
 
 #### Scenario: Review prompt (step10: TestReviewRunReadsTheJobCheckoutReadOnly)
 - **WHEN** an `ro-main` run is prepared with a checkout and a diff base, the change deleting one file and editing another
 - **THEN** its prompt names the commit, that run and the diff base, and holds the patch: the deleted file's removed lines and the edited file's added ones
 
-#### Scenario: A huge deletion (step10: TestAHugeDeletionReviewPromptStaysBelowTheReviewerInputLimit; worker: TestBudgetPatchSummarisesDeletionsAndNamesWhatDoesNotFit)
+#### Scenario: A huge deletion (step10: TestAHugeDeletionReviewPromptStaysBelowTheReviewerInputLimit; worker: TestBudgetSummarisesDeletionsAndNamesWhatDoesNotFit)
 - **WHEN** the change deletes many files and adds a file larger than the reviewer's limit
 - **THEN** the prompt stays below the limit, names every deleted file without its removed lines, names the oversized file with its line count as omitted, and keeps the source and test hunks whole
-- **AND** files that only lose lines are listed by path with line counts, the others keep whole hunks smallest first, and one that no longer fits is listed as omitted for size
+- **AND** hunks that only remove lines are listed by path with line counts, a file's other hunks stay, source and tests before other files and the smaller first, and a file that no longer fits is listed as omitted for size
 
 ### Requirement: A home account is checked, never handed over
 A Runner whose CLI keeps its account in a home directory SHALL check the account's `token_file` before each turn by its own rule (Codex: the home's `auth.json`, owner-only, a regular file, never a link, a login; agy: the home itself, never a link, never the faro user's own HOME or a parent of it), never read it into a secret, and name the home in the turn's environment instead.

@@ -1,121 +1,248 @@
 package worker
 
 import (
+	"context"
 	"fmt"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
-// reviewPatchBudget is the most characters the review patch takes, bytes counted so a character is
-// never undercounted. The reviewer CLI refuses a turn whose whole input exceeds 1048576 characters
-// (input_too_large, which the same input would meet again), and the prompt around the patch, the
-// instructions and the summary below, takes the rest.
-const reviewPatchBudget = 800_000
+// reviewInputBudget is the most bytes a review prompt takes, bytes counted so a character is never
+// undercounted. The reviewer CLI refuses a turn whose whole input exceeds 1048576 characters
+// (input_too_large, which the same input would meet again); the rest is headroom for what the CLI
+// adds around the prompt.
+const reviewInputBudget = 950_000
 
-// summaryBudget bounds the paths a budgeted patch lists, so a change of very many files stays below
-// reviewPatchBudget too.
-const summaryBudget = 100_000
+// noticeReserve is what a budgeted patch may add beyond the bodies and list lines it counts: the
+// "... and N more files" lines and the separators.
+const noticeReserve = 1_000
 
-// fileDiff is one file's part of a patch.
-type fileDiff struct {
-	path           string
-	added, deleted int
+// reviewDiff is the change a review prompt carries: `git diff --no-renames <diff_base> <commit>`
+// and the path of each of its per-file sections, in order.
+type reviewDiff struct {
+	text  string
+	paths []string
+}
+
+// hunk is one `@@` part of a file's patch with the lines it adds and removes.
+type hunk struct {
 	text           string
+	added, deleted int
 }
 
-// budgetPatch is patch itself when it fits reviewPatchBudget, else what does: the files that only
-// lose lines are listed by path with their line counts, the others keep their whole hunks, the
-// smallest first, and a file that no longer fits is listed as omitted for size (agent-turns: "What
-// the review prompt names"). files is patch split per file, in patch's order.
-func budgetPatch(patch string, files []fileDiff) string {
-	if len(patch) <= reviewPatchBudget {
-		return patch
-	}
-	var deletions, rest []fileDiff
-	for _, f := range files {
-		if f.added == 0 && f.deleted > 0 {
-			deletions = append(deletions, f)
-		} else {
-			rest = append(rest, f)
-		}
-	}
-	bySize := slices.Clone(rest)
-	slices.SortStableFunc(bySize, func(a, b fileDiff) int { return len(a.text) - len(b.text) })
-	room := reviewPatchBudget - summaryBudget
-	kept := make(map[string]bool, len(bySize))
-	var omitted []fileDiff
-	for _, f := range bySize {
-		if len(f.text) > room {
-			omitted = append(omitted, f)
-			continue
-		}
-		room -= len(f.text)
-		kept[f.path] = true
-	}
-	var b strings.Builder
-	for _, f := range rest {
-		if kept[f.path] {
-			b.WriteString(f.text)
-		}
-	}
-	listFiles(&b, "Files that only lose lines are listed by path, not carried, as their removed lines are the old file:", deletions)
-	listFiles(&b, "Files omitted for size, as the whole patch exceeds the reviewer's input limit; read them from the checkout:", omitted)
-	return b.String()
+// fileDiff is one per-file section of a patch: its header and hunks.
+type fileDiff struct {
+	path   string
+	header string
+	hunks  []hunk
 }
 
-// listFiles appends a heading and one line per file, stopping at summaryBudget with the count left.
-func listFiles(b *strings.Builder, heading string, files []fileDiff) {
-	if len(files) == 0 {
-		return
+// readReviewDiff reads the patch and the path of each of its sections from clone. The raw listing
+// names a type change (a file that becomes a symlink) once, and git writes it as two sections, a
+// deletion and an addition, so a path may own two.
+func readReviewDiff(ctx context.Context, timeout time.Duration, clone string, base, commit contract.GitSHA) (*reviewDiff, error) {
+	text, err := runGit(ctx, timeout, clone, "diff", "--no-renames", string(base), string(commit))
+	if err != nil {
+		return nil, err
 	}
-	if b.Len() > 0 && !strings.HasSuffix(b.String(), "\n") {
-		b.WriteByte('\n')
+	raw, err := runGit(ctx, timeout, clone, "diff", "--no-renames", "--raw", "-z", string(base), string(commit))
+	if err != nil {
+		return nil, err
 	}
-	fmt.Fprintf(b, "\n%s\n", heading)
-	used := 0
-	for i, f := range files {
-		line := f.path + "  +" + strconv.Itoa(f.added) + " -" + strconv.Itoa(f.deleted) + "\n"
-		if used+len(line) > summaryBudget/2 {
-			fmt.Fprintf(b, "... and %d more files\n", len(files)-i)
-			return
+	d := &reviewDiff{text: string(text)}
+	fields := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		status := strings.Fields(fields[i])
+		if len(status) == 0 {
+			return nil, fmt.Errorf("unreadable raw diff entry %q", fields[i])
 		}
-		used += len(line)
-		b.WriteString(line)
+		d.paths = append(d.paths, fields[i+1])
+		if strings.HasPrefix(status[len(status)-1], "T") {
+			d.paths = append(d.paths, fields[i+1])
+		}
 	}
+	return d, nil
 }
 
-// splitPatch cuts patch into one part per file at each `diff --git` header, which no hunk line can
-// start (a hunk line begins with a space, + or -), and counts the lines each hunk adds and deletes.
-// Paths come from names, git's own list for the same diff in the same order.
-func splitPatch(patch string, names []string) ([]fileDiff, error) {
-	var parts []string
-	for rest := patch; rest != ""; {
+// within is the patch itself when it fits room bytes, else what does (agent-turns: "What the
+// review prompt names").
+func (d *reviewDiff) within(room int) (string, error) {
+	if len(d.text) <= room {
+		return d.text, nil
+	}
+	files, err := d.files()
+	if err != nil {
+		return "", fmt.Errorf("worker: review diff: %w: %w", prepare.ErrDevSettings, err)
+	}
+	return budgetFiles(files, room), nil
+}
+
+// files cuts the patch into its per-file sections at each `diff --git` header, which no hunk line
+// can start (a hunk line begins with a space, + or -), and each section into hunks at each `@@`
+// line, counting the lines a hunk adds and removes.
+func (d *reviewDiff) files() ([]fileDiff, error) {
+	var sections []string
+	for rest := d.text; rest != ""; {
 		next := strings.Index(rest[1:], "\ndiff --git ")
 		if next < 0 {
-			parts, rest = append(parts, rest), ""
+			sections, rest = append(sections, rest), ""
 			break
 		}
-		parts, rest = append(parts, rest[:next+2]), rest[next+2:]
+		sections, rest = append(sections, rest[:next+2]), rest[next+2:]
 	}
-	if len(parts) != len(names) {
-		return nil, fmt.Errorf("the patch has %d files, git names %d", len(parts), len(names))
+	if len(sections) != len(d.paths) {
+		return nil, fmt.Errorf("the patch has %d sections, git names %d", len(sections), len(d.paths))
 	}
-	files := make([]fileDiff, len(parts))
-	for i, text := range parts {
-		files[i] = fileDiff{path: names[i], text: text}
-		inHunk := false
-		for line := range strings.SplitSeq(text, "\n") {
-			switch {
-			case strings.HasPrefix(line, "@@"):
-				inHunk = true
-			case !inHunk:
-			case strings.HasPrefix(line, "+"):
-				files[i].added++
-			case strings.HasPrefix(line, "-"):
-				files[i].deleted++
+	files := make([]fileDiff, len(sections))
+	for i, text := range sections {
+		files[i] = fileDiff{path: d.paths[i], header: text}
+		start := strings.Index(text, "\n@@")
+		if start < 0 {
+			continue
+		}
+		files[i].header = text[:start+1]
+		for rest := text[start+1:]; rest != ""; {
+			end := strings.Index(rest, "\n@@")
+			part := rest
+			if end >= 0 {
+				part = rest[:end+1]
 			}
+			rest = rest[len(part):]
+			h := hunk{text: part}
+			for line := range strings.SplitSeq(part, "\n") {
+				switch {
+				case strings.HasPrefix(line, "+"):
+					h.added++
+				case strings.HasPrefix(line, "-"):
+					h.deleted++
+				}
+			}
+			files[i].hunks = append(files[i].hunks, h)
 		}
 	}
 	return files, nil
+}
+
+// candidate is the part of a file's patch that stays when the hunks that only remove lines are
+// summarised: its header and its other hunks.
+type candidate struct {
+	index   int
+	text    string
+	omitted string
+	rank    int
+}
+
+// sourceExtensions are the extensions of files a reviewer reads as code or tests; any other file
+// (data, generated assets, lockfiles) ranks after them.
+var sourceExtensions = map[string]bool{
+	".go": true, ".py": true, ".js": true, ".jsx": true, ".ts": true, ".tsx": true, ".rs": true, ".java": true,
+	".kt": true, ".c": true, ".h": true, ".cc": true, ".cpp": true, ".hpp": true, ".cs": true, ".rb": true,
+	".php": true, ".sh": true, ".sql": true, ".proto": true, ".swift": true, ".lua": true, ".mod": true,
+}
+
+func sourceRank(p string) int {
+	if sourceExtensions[path.Ext(p)] || path.Base(p) == "Makefile" || path.Base(p) == "Dockerfile" {
+		return 0
+	}
+	return 1
+}
+
+// budgetFiles is the patch within room bytes. Hunks that only remove lines are listed by path with
+// their line counts, as the removed lines are the old file. The rest competes for what remains,
+// source and tests first, the smaller first among equals; a file that no longer fits is listed as
+// omitted for size. Every list line is counted against room, so the result never exceeds it.
+func budgetFiles(files []fileDiff, room int) string {
+	avail := room - noticeReserve
+	if avail <= 0 {
+		return ""
+	}
+	var removals []string
+	var cands []candidate
+	for i, f := range files {
+		var b strings.Builder
+		b.WriteString(f.header)
+		goneLines, keptAdded, keptDeleted, kept := 0, 0, 0, 0
+		for _, h := range f.hunks {
+			if h.added == 0 && h.deleted > 0 {
+				goneLines += h.deleted
+				continue
+			}
+			b.WriteString(h.text)
+			keptAdded, keptDeleted, kept = keptAdded+h.added, keptDeleted+h.deleted, kept+1
+		}
+		if goneLines > 0 {
+			removals = append(removals, f.path+"  +0 -"+strconv.Itoa(goneLines)+"\n")
+		}
+		if kept > 0 || len(f.hunks) == 0 {
+			cands = append(cands, candidate{index: i, text: b.String(), rank: sourceRank(f.path),
+				omitted: f.path + "  +" + strconv.Itoa(keptAdded) + " -" + strconv.Itoa(keptDeleted) + "\n"})
+		}
+	}
+	removed, used := listLines("Removed lines are not carried for these, as they are the old file; a file's other hunks are in the patch or listed omitted:", removals, avail/2)
+	left := avail - used
+
+	order := slices.Clone(cands)
+	slices.SortStableFunc(order, func(a, b candidate) int {
+		if a.rank != b.rank {
+			return a.rank - b.rank
+		}
+		return len(a.text) - len(b.text)
+	})
+	// The omission line of every file not yet decided stays reserved, so a kept body never leaves
+	// the omitted list without room.
+	tail := 0
+	for _, c := range cands {
+		tail += len(c.omitted)
+	}
+	keep := make(map[int]bool, len(order))
+	bodies, omittedCost := 0, 0
+	for _, c := range order {
+		tail -= len(c.omitted)
+		if bodies+len(c.text)+omittedCost+tail <= left {
+			keep[c.index] = true
+			bodies += len(c.text)
+		} else {
+			omittedCost += len(c.omitted)
+		}
+	}
+	var out strings.Builder
+	var omitted []string
+	for _, c := range cands {
+		if keep[c.index] {
+			out.WriteString(c.text)
+		} else {
+			omitted = append(omitted, c.omitted)
+		}
+	}
+	if out.Len() > 0 && !strings.HasSuffix(out.String(), "\n") {
+		out.WriteByte('\n')
+	}
+	out.WriteString(removed)
+	list, _ := listLines("Files omitted for size, as the whole patch exceeds the reviewer's input limit; read them from the checkout:", omitted, left-bodies)
+	out.WriteString(list)
+	return out.String()
+}
+
+// listLines is a heading and the lines that fit limit bytes with the heading, and the bytes it
+// took; a line that does not fit ends the list with the count left, which noticeReserve covers.
+func listLines(heading string, lines []string, limit int) (string, int) {
+	if len(lines) == 0 {
+		return "", 0
+	}
+	var b strings.Builder
+	b.WriteString("\n" + heading + "\n")
+	for i, l := range lines {
+		if b.Len()+len(l) > limit {
+			fmt.Fprintf(&b, "... and %d more files\n", len(lines)-i)
+			break
+		}
+		b.WriteString(l)
+	}
+	return b.String(), b.Len()
 }

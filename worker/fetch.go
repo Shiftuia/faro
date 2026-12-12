@@ -165,30 +165,19 @@ func (w *Worker) protectedExactPaths(ctx context.Context, repo contract.JobRepos
 // reviewPatch is `git diff --no-renames <base> <commit>` in Faro's own clone, under the fetch
 // lock, for an ro-main review job's prompt (agent-turns: "What the review prompt names"); the
 // agent image has no git and a deleted file is absent from the checkout, so the prompt carries the
-// change itself, budgeted below the reviewer's input limit (budgetPatch). A failing diff is prepare.ErrDevSettings: the run ends protocol_error before any
-// container.
-func (w *Worker) reviewPatch(ctx context.Context, repo contract.JobReposElem, base, commit contract.GitSHA) (string, error) {
+// change itself. It is budgeted when the prompt is built, once the rest of the prompt is known. A
+// failing diff is prepare.ErrDevSettings: the run ends protocol_error before any container.
+func (w *Worker) reviewPatch(ctx context.Context, repo contract.JobReposElem, base, commit contract.GitSHA) (*reviewDiff, error) {
 	unlock, err := w.fetchLock(ctx, repo.ClonePath)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer unlock()
-	raw, err := runGit(ctx, w.deps.GitTimeout, string(repo.ClonePath), "diff", "--no-renames", string(base), string(commit))
+	d, err := readReviewDiff(ctx, w.deps.GitTimeout, string(repo.ClonePath), base, commit)
 	if err != nil {
-		return "", fmt.Errorf("worker: review diff %s to %s: %w: %w", base, commit, prepare.ErrDevSettings, err)
+		return nil, fmt.Errorf("worker: review diff %s to %s: %w: %w", base, commit, prepare.ErrDevSettings, err)
 	}
-	if len(raw) <= reviewPatchBudget {
-		return string(raw), nil
-	}
-	names, err := runGit(ctx, w.deps.GitTimeout, string(repo.ClonePath), "diff", "--no-renames", "--name-only", "-z", string(base), string(commit))
-	if err != nil {
-		return "", fmt.Errorf("worker: review diff %s to %s: %w: %w", base, commit, prepare.ErrDevSettings, err)
-	}
-	files, err := splitPatch(string(raw), strings.Split(strings.TrimSuffix(string(names), "\x00"), "\x00"))
-	if err != nil {
-		return "", fmt.Errorf("worker: review diff %s to %s: %w: %w", base, commit, prepare.ErrDevSettings, err)
-	}
-	return budgetPatch(string(raw), files), nil
+	return d, nil
 }
 
 // dropRwMainPins removes every ref pinRwMain made, whatever became of the run's context.

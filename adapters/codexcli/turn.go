@@ -145,9 +145,10 @@ func (h *head) Write(p []byte) (int, error) {
 // called.
 func (t *turn) Run(ctx context.Context, cmd *exec.Cmd) (worker.InvocationResult, error) {
 	read := &reading{want: t.thread}
-	// Standard error is teed: a refused turn/start says why there alone.
+	// A refused turn/start says why on standard error alone. A caller's writer is teed; without one
+	// RunCLI keeps the stream in its result, which then serves both the caller and the reading.
 	var seen head
-	stderr := io.Writer(&seen)
+	var stderr io.Writer
 	if t.stderr != nil {
 		stderr = io.MultiWriter(t.stderr, &seen)
 	}
@@ -158,6 +159,9 @@ func (t *turn) Run(ctx context.Context, cmd *exec.Cmd) (worker.InvocationResult,
 	}
 	out.TerminalEvent = len(read.terminals) > 0
 	read.stderr = string(seen.b)
+	if stderr == nil {
+		read.stderr = string(out.Stderr[:min(len(out.Stderr), headLimit)])
+	}
 	out.Usage = read.accounting()
 	if t.sessionFallback {
 		fallback := contract.InvocationSessionFallbackSessionMissing

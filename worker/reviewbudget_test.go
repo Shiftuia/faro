@@ -1,11 +1,20 @@
 package worker
 
 import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
-func fileHunk(path, sign string, lines int) string {
+// section is a per-file patch with one hunk of lines signed "+" or "-".
+func section(path, sign string, lines int) string {
 	var b strings.Builder
 	b.WriteString("diff --git a/" + path + " b/" + path + "\n--- a/" + path + "\n+++ b/" + path + "\n@@ -1 +1 @@\n")
 	for range lines {
@@ -14,50 +23,203 @@ func fileHunk(path, sign string, lines int) string {
 	return b.String()
 }
 
-func TestBudgetPatchSummarisesDeletionsAndNamesWhatDoesNotFit(t *testing.T) {
-	t.Parallel()
-	var patch strings.Builder
-	var names []string
-	for _, f := range []struct {
-		path, sign string
-		lines      int
-	}{{"gone/a.txt", "-", 12000}, {"gone/b.txt", "-", 12000}, {"src/main.go", "+", 3}, {"data/big.csv", "+", 40000}} {
-		patch.WriteString(fileHunk(f.path, f.sign, f.lines))
-		names = append(names, f.path)
+// diffOf is the reviewDiff of sections, one path each.
+func diffOf(t *testing.T, parts map[string]string, order ...string) *reviewDiff {
+	t.Helper()
+	d := &reviewDiff{}
+	for _, p := range order {
+		d.text += parts[p]
+		d.paths = append(d.paths, p)
 	}
-	files, err := splitPatch(patch.String(), names)
+	return d
+}
+
+func TestBudgetSummarisesDeletionsAndNamesWhatDoesNotFit(t *testing.T) {
+	t.Parallel()
+	parts := map[string]string{
+		"gone/a.txt": section("gone/a.txt", "-", 12000), "gone/b.txt": section("gone/b.txt", "-", 12000),
+		"src/main.go": section("src/main.go", "+", 3), "data/big.csv": section("data/big.csv", "+", 40000),
+	}
+	d := diffOf(t, parts, "gone/a.txt", "gone/b.txt", "src/main.go", "data/big.csv")
+	got, err := d.within(800_000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := budgetPatch(patch.String(), files)
-	if len(got) > reviewPatchBudget {
-		t.Fatalf("budgeted patch is %d bytes, over the budget %d", len(got), reviewPatchBudget)
+	if len(got) > 800_000 {
+		t.Fatalf("budgeted patch is %d bytes, over the room", len(got))
 	}
 	for _, want := range []string{"+++ b/src/main.go\n", "gone/a.txt  +0 -12000\n", "gone/b.txt  +0 -12000\n", "data/big.csv  +40000 -0\n", "omitted for size"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("budgeted patch lacks %q", want)
 		}
 	}
-	if strings.Contains(got, "row of the file") && strings.Count(got, "row of the file") != 3 {
+	if strings.Count(got, "row of the file") != 3 {
 		t.Error("budgeted patch carries lines of a summarised or omitted file")
 	}
 }
 
-func TestBudgetPatchKeepsASmallPatchWhole(t *testing.T) {
+func TestBudgetKeepsASmallPatchWhole(t *testing.T) {
 	t.Parallel()
-	patch := fileHunk("gone/a.txt", "-", 5)
-	files, err := splitPatch(patch, []string{"gone/a.txt"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := budgetPatch(patch, files); got != patch {
-		t.Errorf("a patch within the budget changed: %q", got)
+	d := diffOf(t, map[string]string{"gone/a.txt": section("gone/a.txt", "-", 5)}, "gone/a.txt")
+	if got, err := d.within(1 << 20); err != nil || got != d.text {
+		t.Errorf("a patch within the room became (%q, %v)", got, err)
 	}
 }
 
-func TestSplitPatchRefusesNamesThatDoNotMatchTheFiles(t *testing.T) {
+// A file that loses a large section in one hunk and gains a fix in another keeps the fix and has the removal summarised.
+func TestBudgetKeepsTheFixOfAFileWhoseOtherHunkOnlyRemoves(t *testing.T) {
 	t.Parallel()
-	if _, err := splitPatch(fileHunk("a", "+", 1), []string{"a", "b"}); err == nil {
-		t.Error("a name list of another length was accepted")
+	mixed := "diff --git a/src/run.go b/src/run.go\n--- a/src/run.go\n+++ b/src/run.go\n@@ -1,2 +1,2 @@\n context\n-old call()\n+new call()\n"
+	mixed += "@@ -100,9000 +100,0 @@\n" + strings.Repeat("-retired line of the section\n", 9000)
+	d := diffOf(t, map[string]string{"src/run.go": mixed, "gone/a.txt": section("gone/a.txt", "-", 20000)}, "src/run.go", "gone/a.txt")
+	got, err := d.within(400_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"\n+new call()\n", "\n-old call()\n", "src/run.go  +0 -9000\n", "gone/a.txt  +0 -20000\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("budgeted patch lacks %q", want)
+		}
+	}
+	if strings.Contains(got, "retired line") {
+		t.Error("budgeted patch carries the removed hunk of the mixed file")
+	}
+}
+
+// Small assets that fit alone never take the room of a source file that fits alone.
+func TestBudgetRanksSourceAndTestsBeforeAssets(t *testing.T) {
+	t.Parallel()
+	parts := map[string]string{
+		"assets/a.csv": section("assets/a.csv", "+", 60), "assets/b.csv": section("assets/b.csv", "+", 60),
+		"src/x_test.go": section("src/x_test.go", "+", 100),
+	}
+	d := diffOf(t, parts, "assets/a.csv", "assets/b.csv", "src/x_test.go")
+	room := noticeReserve + len(parts["src/x_test.go"]) + len(parts["assets/a.csv"]) + 500
+	got, err := d.within(room)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, parts["src/x_test.go"]) {
+		t.Error("the test file was omitted for assets that are smaller")
+	}
+	if !strings.Contains(got, "assets/b.csv  +60 -0\n") && !strings.Contains(got, "assets/a.csv  +60 -0\n") {
+		t.Error("no asset is listed omitted")
+	}
+}
+
+// Every deleted path is named when the room allows, however long the list.
+func TestBudgetNamesEveryDeletedPathWhenTheRoomAllows(t *testing.T) {
+	t.Parallel()
+	parts := map[string]string{"keep.go": section("keep.go", "+", 1)}
+	order := []string{}
+	for i := range 380 {
+		p := fmt.Sprintf("legacy/%s/f%03d.txt", strings.Repeat("d", 120), i)
+		parts[p] = section(p, "-", 3000)
+		order = append(order, p)
+	}
+	d := diffOf(t, parts, append(order, "keep.go")...)
+	got, err := d.within(900_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range order {
+		if !strings.Contains(got, p+"  +0 -3000\n") {
+			t.Fatalf("path %s is not listed", p)
+		}
+	}
+}
+
+// A path no room is left for is counted, and the patch never exceeds the room it was given.
+func TestBudgetNeverExceedsAScarceRoom(t *testing.T) {
+	t.Parallel()
+	parts := map[string]string{}
+	var order []string
+	for i := range 400 {
+		p := fmt.Sprintf("legacy/f%03d.txt", i)
+		parts[p] = section(p, "-", 50)
+		order = append(order, p)
+	}
+	d := diffOf(t, parts, order...)
+	got, err := d.within(noticeReserve + 3000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) > noticeReserve+3000 || !strings.Contains(got, "more files") {
+		t.Errorf("patch of %d bytes in a room of %d, want it within and the rest counted", len(got), noticeReserve+3000)
+	}
+}
+
+func TestPatchWithAMismatchedPathListIsRefused(t *testing.T) {
+	t.Parallel()
+	d := &reviewDiff{text: section("a", "+", 100000), paths: []string{"a", "b"}}
+	if _, err := d.within(1000); err == nil {
+		t.Error("a path list of another length was accepted")
+	}
+}
+
+// A file that becomes a symlink is one raw entry and two patch sections; with a large removal beside it the change
+// is still budgeted, and git's own sections and paths agree.
+func TestATypeChangeIsTwoSectionsOfOnePath(t *testing.T) {
+	clone, git := testClone(t)
+	writeTree(t, clone, map[string]string{"src/link.go": "package main\n", "gone/big.txt": strings.Repeat("old row of the section\n", 5000)})
+	git("add", "-A")
+	git("commit", "-q", "-m", "base")
+	base := contract.GitSHA(git("rev-parse", "HEAD"))
+	git("rm", "-q", "gone/big.txt")
+	if err := os.Remove(filepath.Join(clone, "src", "link.go")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("target.go", filepath.Join(clone, "src", "link.go")); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "-A")
+	git("commit", "-q", "-m", "change")
+	commit := contract.GitSHA(git("rev-parse", "HEAD"))
+
+	d, err := readReviewDiff(t.Context(), time.Minute, clone, base, commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.within(1000 + noticeReserve)
+	if err != nil {
+		t.Fatalf("a type change with a large removal beside it: %v", err)
+	}
+	if !strings.Contains(got, "gone/big.txt  +0 -5000\n") {
+		t.Errorf("the removal is not summarised in %q", got)
+	}
+}
+
+// The patch takes what the rest of the prompt leaves: a brief and stage inputs of a size the contract allows
+// shrink it, and the whole prompt stays within the budget.
+func TestReviewPromptStaysWithinTheBudgetWhateverTheRest(t *testing.T) {
+	t.Parallel()
+	parts := map[string]string{"src/main.go": section("src/main.go", "+", 3), "data/big.csv": section("data/big.csv", "+", 30000)}
+	order := []string{"src/main.go", "data/big.csv"}
+	for i := range 40 {
+		p := fmt.Sprintf("legacy/f%02d.txt", i)
+		parts[p] = section(p, "-", 2000)
+		order = append(order, p)
+	}
+	diff := diffOf(t, parts, order...)
+	base := contract.GitSHA(strings.Repeat("b", 40))
+	for _, briefBytes := range []int{1000, 300_000, 900_000} {
+		job := contract.Job{
+			WorkspaceKind: contract.WorkspaceKindRoMain,
+			Repos: []contract.JobReposElem{{RepoID: "r", Checkout: &contract.JobReposElemCheckout{
+				Commit: contract.GitSHA(strings.Repeat("c", 40)), DiffBase: &base}}},
+			Spec: contract.JobSpec{Agent: &contract.AgentSpec{Role: "review",
+				Task: contract.AgentSpecTask{BriefMD: strings.Repeat("b", briefBytes)}}},
+		}
+		prompt, err := agentStage{}.Prompt(t.Context(), job, func(context.Context, contract.Job) (string, error) { return "role", nil },
+			prepare.Pins{"r": base}, diff)
+		if err != nil {
+			t.Fatalf("brief of %d bytes: %v", briefBytes, err)
+		}
+		if len(prompt) > reviewInputBudget {
+			t.Errorf("brief of %d bytes: prompt of %d bytes, over the budget %d", briefBytes, len(prompt), reviewInputBudget)
+		}
+		if briefBytes == 1000 && !strings.Contains(string(prompt), "+++ b/src/main.go\n") {
+			t.Error("the source hunk was lost with room to spare")
+		}
 	}
 }

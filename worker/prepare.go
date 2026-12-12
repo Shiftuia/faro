@@ -104,79 +104,79 @@ func (h *handling) publishJob(ctx context.Context, runDir string, raw []byte) er
 // the repo contracts are read at too, and for an ro-main review job, the patch its prompt carries.
 // A dir workspace (a deliver job) builds no checkout; it only makes sure its target's clone
 // exists, which its Deliverer fetches and reads at its own pin.
-func (h *handling) prepareWorkspace(ctx context.Context, job contract.Job) (prepare.Pins, string, error) {
+func (h *handling) prepareWorkspace(ctx context.Context, job contract.Job) (prepare.Pins, *reviewDiff, error) {
 	switch job.WorkspaceKind {
 	case contract.WorkspaceKindDir:
 		if err := prepare.ClaimWorkspace(job); err != nil {
-			return nil, "", err
+			return nil, nil, err
 		}
 		if err := copyTaskInputs(job); err != nil {
-			return nil, "", err
+			return nil, nil, err
 		}
 		for _, repo := range job.Repos {
 			remote := h.w.deps.Repos[repo.RepoID].Remote
 			if remote == "" {
-				return nil, "", errors.New("worker: repo " + string(repo.RepoID) + " has no declared remote")
+				return nil, nil, errors.New("worker: repo " + string(repo.RepoID) + " has no declared remote")
 			}
 			if err := h.w.ensureClone(ctx, repo, remote); err != nil {
-				return nil, "", err
+				return nil, nil, err
 			}
 		}
-		return nil, "", nil
+		return nil, nil, nil
 	case contract.WorkspaceKindRoMain, contract.WorkspaceKindRoMainSet:
 		if err := prepare.ClaimWorkspace(job); err != nil {
-			return nil, "", err
+			return nil, nil, err
 		}
 		pins, err := h.w.pinRepos(ctx, job)
 		if err != nil {
-			return nil, "", err
+			return nil, nil, err
 		}
 		// The checkout gets a copy: it cannot change what the contracts are read at.
 		if err := h.w.deps.Checkout(ctx, job, maps.Clone(pins)); err != nil {
-			return pins, "", fmt.Errorf("worker: checkout: %w", err)
+			return pins, nil, fmt.Errorf("worker: checkout: %w", err)
 		}
 		patch, err := h.reviewPrepPatch(ctx, job)
 		if err != nil {
-			return pins, "", err
+			return pins, nil, err
 		}
 		return pins, patch, prepare.OwnsWorkspace(job)
 	case contract.WorkspaceKindRwMain:
 		if len(job.Repos) != 1 || job.Dev == nil {
-			return nil, "", errors.New("worker: an rw-main job needs exactly one repo and a dev block")
+			return nil, nil, errors.New("worker: an rw-main job needs exactly one repo and a dev block")
 		}
 		if err := prepare.ClaimWorkspace(job); err != nil {
-			return nil, "", err
+			return nil, nil, err
 		}
 		if err := prepare.CheckFreeSpace(string(job.Paths.Workspace), job.Dev.Harvest.MinFreeMiB); err != nil {
-			return nil, "", err
+			return nil, nil, err
 		}
 		repo := job.Repos[0]
 		switch {
 		case job.Spec.Agent != nil && job.Spec.Check == nil && job.Spec.Integrate == nil:
 			pins, err := h.prepareRwMainAgent(ctx, job, repo)
-			return pins, "", err
+			return pins, nil, err
 		case job.Spec.Check != nil && job.Spec.Agent == nil && job.Spec.Integrate == nil:
 			pins, err := h.prepareRwMainCheck(ctx, job, repo)
-			return pins, "", err
+			return pins, nil, err
 		case job.Spec.Integrate != nil && job.Spec.Agent == nil && job.Spec.Check == nil:
 			pins, err := h.prepareRwMainIntegrate(ctx, job, repo)
-			return pins, "", err
+			return pins, nil, err
 		default:
-			return nil, "", errors.New("worker: an rw-main job needs an agent, a check or an integrate spec alone")
+			return nil, nil, errors.New("worker: an rw-main job needs an agent, a check or an integrate spec alone")
 		}
 	default:
-		return nil, "", errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))
+		return nil, nil, errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))
 	}
 }
 
-// reviewPrepPatch is the review patch of an ro-main job whose checkout names a diff_base, else "".
-func (h *handling) reviewPrepPatch(ctx context.Context, job contract.Job) (string, error) {
+// reviewPrepPatch is the review diff of an ro-main job whose checkout names a diff_base, else nil.
+func (h *handling) reviewPrepPatch(ctx context.Context, job contract.Job) (*reviewDiff, error) {
 	if job.WorkspaceKind != contract.WorkspaceKindRoMain || len(job.Repos) != 1 {
-		return "", nil
+		return nil, nil
 	}
 	co := job.Repos[0].Checkout
 	if co == nil || co.DiffBase == nil {
-		return "", nil
+		return nil, nil
 	}
 	return h.w.reviewPatch(ctx, job.Repos[0], *co.DiffBase, co.Commit)
 }
