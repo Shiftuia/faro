@@ -2,6 +2,8 @@ package roles
 
 import (
 	"testing"
+
+	"github.com/Shiftuia/faro/contract"
 )
 
 func TestRolesManifestAndPaths(t *testing.T) {
@@ -24,5 +26,18 @@ func TestRolesManifestAndPaths(t *testing.T) {
 	trailingDoc := []byte("version: \"1\"\nid: dev\nstatus: active\ninstructions:\n  - instructions.md\n---\nextra: true\n")
 	if _, err := decodeManifest(trailingDoc, "dev"); err == nil {
 		t.Fatal("accepted trailing YAML document")
+	}
+}
+
+func TestCloneBridgeCopiesTheRoleImage(t *testing.T) {
+	image := contract.Key("video")
+	src := contract.RoleBridge{Image: &image}
+	got := cloneBridge(src)
+	if got.Image == nil || *got.Image != "video" {
+		t.Fatalf("clone image = %v, want video", got.Image)
+	}
+	*got.Image = "agent"
+	if image != "video" {
+		t.Fatal("clone shares the image pointer with its source")
 	}
 }

@@ -527,3 +527,10 @@ The integrate message's summary SHALL be that of the newest run of the change's 
 #### Scenario: After a question and a rerun (step3: TestALandingAfterAQuestionAndARerunKeepsTheChangesSummary, TestARerunAfterARedMergedCheckRunsIntegrateAgain)
 - **WHEN** after a red merged check `implement` asks a question with no output, then ends `rerun`
 - **THEN** the second integrate's message carries the change's own summary, neither the question's nor the rerun's
+
+### Requirement: A role may declare its toolchain image
+A `[roles.<id>]` bridge MAY declare `image`, the key of a configured `[images.<key>]` row (never `repo-toolchain`), checked at load; an `agent.run` execute run in that role, whose stage does not declare `repo-toolchain`, SHALL start on that row's ref instead of the stage's declared image, with the stage's permissions, workspace and network unchanged.
+
+#### Scenario: A role's image (agentrun: TestAgentRunInARoleWithAnImageLaunchesOnThatImage; step5: TestConfigRejectsARoleImageNamingNoImageRow)
+- **WHEN** a role declares `image = "video"` and an `agent.run` task names it; a role declares an image with no row, or `repo-toolchain`
+- **THEN** the start job's agent image is the video row's ref, read-only with no repo; roles without `image` stay on `agent`, and the same role on another work type keeps that type's image; the load fails naming the role

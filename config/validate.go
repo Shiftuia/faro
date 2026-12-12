@@ -476,6 +476,14 @@ func validateRolesAndRouting(cfg contract.Config, decls []worktype.Declaration) 
 			return fmt.Errorf("config: invalid role id %q", roleID)
 		}
 		bridge := cfg.Roles[roleID]
+		if bridge.Image != nil {
+			if *bridge.Image == worktype.ReservedToolchainImageKey {
+				return fmt.Errorf("config: role %q image %q is reserved for the repo's own toolchain", roleID, *bridge.Image)
+			}
+			if _, ok := cfg.Images[string(*bridge.Image)]; !ok {
+				return fmt.Errorf("config: role %q image %q has no [images.%s] row", roleID, *bridge.Image, *bridge.Image)
+			}
+		}
 		for _, wt := range bridge.WorkTypes {
 			if !validKey(string(wt)) {
 				return fmt.Errorf("config: role %q has invalid work type %q", roleID, wt)

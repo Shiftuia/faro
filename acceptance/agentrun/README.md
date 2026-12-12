@@ -44,3 +44,12 @@ before a build shipping it starts.
   or a done one with it, as `invalid_output` at `/declined`.
 - daemon `TestGCSweepsStagingDirsOlderThanTheSafetyWindow`: GC on a fixed clock removes `<run_root>/inputs/.staging-*`
   dirs last changed more than an hour ago and keeps younger ones and task input dirs.
+
+## Task 14382
+
+- `config.v1` `role_bridge.image` (optional key): an execute run in the role starts the named `[images.<key>]` row's
+  ref in place of its stage's declared image; isolation stays the stage's. Absent: the declared image.
+- `TestAgentRunInARoleWithAnImageLaunchesOnThatImage`: a `designer` role with `image = "video"` gets the video
+  row's ref as `agent_spec.image`, still `ro`, workspace `dir`, no `dev` block; `agent-run` and `critic` keep `agent`.
+- step5 `TestConfigRejectsARoleImageNamingNoImageRow`: load decodes the image and refuses one naming no configured
+  row, `repo-toolchain` included.

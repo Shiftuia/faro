@@ -364,5 +364,9 @@ func cloneBridge(b contract.RoleBridge) contract.RoleBridge {
 		dm := *b.DefaultModel
 		out.DefaultModel = &dm
 	}
+	if b.Image != nil {
+		img := *b.Image
+		out.Image = &img
+	}
 	return out
 }

@@ -325,3 +325,31 @@ func TestConfiguredGateActorNameBounds(t *testing.T) {
 		})
 	}
 }
+
+// AC-1: a role may declare the toolchain image its runs use; config load decodes it and refuses one that names no
+// configured [images.<key>] row, the reserved repo-toolchain key included, while a role without one is unchanged.
+func TestConfigRejectsARoleImageNamingNoImageRow(t *testing.T) {
+	base := toml(t, t.TempDir())
+	const bridge = `permission_ceiling = ["ro"]`
+	role := func(src, image string) string { return replace(t, src, bridge, bridge+"\nimage = \""+image+"\"") }
+	const videoRow = "[images.video]\nref = \"localhost/faro-toolchain-video@sha256:" +
+		"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"\n\n[roles.research]"
+
+	cfg, err := load(t, base)
+	check(t, err)
+	if cfg.Roles["research"].Image != nil {
+		t.Errorf("a role without image decoded image %q", *cfg.Roles["research"].Image)
+	}
+	cfg, err = load(t, role(replace(t, base, "[roles.research]", videoRow), "video"))
+	check(t, err)
+	if got := cfg.Roles["research"].Image; got == nil || *got != "video" {
+		t.Errorf("role image = %v, want video", got)
+	}
+	for _, image := range []string{"video", "repo-toolchain"} {
+		t.Run(image, func(t *testing.T) {
+			if _, err := load(t, role(base, image)); err == nil {
+				t.Fatalf("config accepted a role image %q with no [images.%s] row", image, image)
+			}
+		})
+	}
+}

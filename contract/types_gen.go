@@ -3874,6 +3874,14 @@ type ResultMember string
 type RoleBridge struct {
 	DefaultModel *Candidate `json:"default_model"`
 
+	// The [images.<key>] row an execute run in this role starts in place of its
+	// stage's declared image, so a role brings its own tools (a designer's headless
+	// browser for an agent.run self-preview); the stage's isolation (permissions,
+	// workspace, network) is unchanged, and a stage declaring repo-toolchain keeps
+	// its repo contract's image. A configured row, never repo-toolchain (checked at
+	// load). Absent: the stage's declared image.
+	Image *Key `json:"image,omitzero"`
+
 	// PermissionCeiling corresponds to the JSON schema field "permission_ceiling".
 	PermissionCeiling []Permission `json:"permission_ceiling"`
 

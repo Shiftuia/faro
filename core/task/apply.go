@@ -848,7 +848,8 @@ func buildExecuteJob(
 	if run.Route == nil || run.Role == nil {
 		return nil, "", contract.JobSpec{}, nil, errors.New("task: execute run missing route or role")
 	}
-	if _, ok := env.Config.Roles[string(*run.Role)]; !ok {
+	bridge, ok := env.Config.Roles[string(*run.Role)]
+	if !ok {
 		return nil, "", contract.JobSpec{}, nil, errors.New("task: role " + string(*run.Role) + " not in config")
 	}
 	tokenFile := lookupAccountTokenFile(env.Config.Routing.Accounts, run.Route.AccountID)
@@ -875,9 +876,15 @@ func buildExecuteJob(
 			TestReturn:           testReturnOfJob(env.Graph, s.Gates, s.Runs, stageDef.ID),
 		}
 	} else {
-		imgRow, ok := env.Config.Images[string(stageDef.Agent.Image)]
+		// A role's own image replaces the stage's declared one for the one work type that allows it, so a role
+		// shared with another type keeps that type's image; isolation stays the stage's (config validates the key).
+		imageKey := stageDef.Agent.Image
+		if bridge.Image != nil && taskRec.WorkType.Name == contract.RoleImageWorkType {
+			imageKey = *bridge.Image
+		}
+		imgRow, ok := env.Config.Images[string(imageKey)]
 		if !ok {
-			return nil, "", contract.JobSpec{}, nil, errors.New("task: unknown image key " + string(stageDef.Agent.Image))
+			return nil, "", contract.JobSpec{}, nil, errors.New("task: unknown image key " + string(imageKey))
 		}
 		imageRef = imgRow.Ref
 	}

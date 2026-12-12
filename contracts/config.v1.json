@@ -995,6 +995,10 @@
           },
           "minItems": 1,
           "uniqueItems": true
+        },
+        "image": {
+          "$ref": "common.v1.json#/$defs/key",
+          "description": "The [images.<key>] row an execute run in this role starts in place of its stage's declared image, so a role brings its own tools (a designer's headless browser for an agent.run self-preview); the stage's isolation (permissions, workspace, network) is unchanged, and a stage declaring repo-toolchain keeps its repo contract's image. A configured row, never repo-toolchain (checked at load). Absent: the stage's declared image."
         }
       },
       "description": "`[roles.<id>]`: facts agent-skills role.yaml lacks. A role without an entry cannot be used."
