@@ -8,7 +8,7 @@ Where a stage run executes: its job and run files, pinned checkout, unit in its 
 ### Requirement: A serialisable job (FR-87)
 A stage run SHALL be a `job.v1` document carrying every worker input, and the worker SHALL read no config and no database while executing it.
 
-#### Scenario: Complete job (kfix: TestStartJobNilAcceptanceIsEmptyArray, TestStartJobAcceptanceCopiedWithoutAliasing)
+#### Scenario: Complete job (core/task: TestStartJobCarriesAnEmptyAcceptanceArrayForATaskWithNone, TestStartJobAcceptanceDoesNotAliasTheTaskSpec)
 - **WHEN** a start job is built for a spec with no acceptance list; with one
 - **THEN** it decodes as `faro/job.v1` with `[]`; a copy sharing nothing with the spec
 
@@ -37,7 +37,7 @@ A run's transient unit SHALL start from the grant's placement and environment wi
 ### Requirement: A private CLI directory per run
 Each run SHALL get `<run dir>/cli` (`0700`) as the CLI's config directory, each selected skill installed read-only from the pinned commit's `skills.yaml` into `cli/skills/<skill id>`; no account home SHALL be mounted unless the turn's runner names it as its CLI's account, in which case that one home SHALL be mounted read-write at its own path and never copied, and nothing SHALL be installed into the checkout.
 
-#### Scenario: Skills (step10b: TestPrepareCreatesCLIDirWithoutTouchingCheckout, TestKfix7InstallSkillsUsesSkillIDWithNestedTargets)
+#### Scenario: Skills (step10b: TestPrepareCreatesCLIDirWithoutTouchingCheckout; roles: TestInstallSkillsUsesSkillIDUnderNestedTargets, TestInstallSkillsRefusesSymlinksAndCollisionsUnderTheCLIDir)
 - **WHEN** a checkout tracks a skills symlink; a skill's target nests; a symlink sits in the skills tree
 - **THEN** the checkout is untouched; the skill lands under its id; refused
 
@@ -53,7 +53,7 @@ Each run SHALL get `<run dir>/cli` (`0700`) as the CLI's config directory, each 
 ### Requirement: Faro-owned roots and private records (NFR-14, NFR-21)
 Faro SHALL delete only inside its own roots, never paths read from tool output, and mount a host CLI account home only as the turn's runner names it and never write one itself; transcripts and raw CLI logs SHALL be `0600` in `0700` directories and never served by the API, UI or notifications.
 
-#### Scenario: Confined writes (step10b: TestKfix7ContainerTeardownAndSettlement, TestKfix7InstallSkillsConfinesWorkspace)
+#### Scenario: Confined writes (worker: TestExecReportsATeardownOrCloseItCouldNotConfirm, TestCollectionWaitsForAConfirmedContainerClose; roles: TestInstallSkillsRefusesASymlinkedCLIDirWhateverItsTrailingSlashes)
 - **WHEN** a container is torn down; a skill would land outside the run dir; a run is read over `/v1`
 - **THEN** only owned paths go; nothing outside is written; the transcript is a path only
 

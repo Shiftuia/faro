@@ -15,7 +15,7 @@ How a deliver stage puts the latest succeeded result at its target through the D
 ### Requirement: Preflight mutates nothing remote
 Before any push the vault adapter SHALL read and validate `origin/main:faro-contract.toml` (invalid → `failed(protocol_error)`), validate the candidate `ref` (at most 471 characters so `path@sha` fits 512) and the agent text (invalid → `failed(invalid_output)`), and validate the front matter (invalid → `rejected(front_matter_invalid)`).
 
-#### Scenario: X-4 front matter and bounds (vault: TestNoteNameAndFrontMatter; step3: TestDeliveryOutcomeReferenceUsesCharacterBound)
+#### Scenario: X-4 front matter and bounds (vault: TestNoteNameAndFrontMatter; core/task: TestDeliveryOutcomeReferenceIsBoundInCharacters)
 - **WHEN** the vault contract adds a required key or drops an allowed status; a path nears the bound in multibyte characters
 - **THEN** `rejected(front_matter_invalid)` naming the field, nothing written; lengths count characters
 
@@ -82,7 +82,7 @@ Of a `delivery.v2` result core SHALL read only the target (its stage's), `status
 - **WHEN** a delivery is rejected for a key no Faro code names, with any detail; for a reason with a space, none or over 64 bytes; naming another target
 - **THEN** one `failure` gate whose context and question name the key, the task `blocked`; each of the others ends `invalid_output`
 
-#### Scenario: Outcome reference (step3: TestDeliveryOutcomeReferenceUsesCharacterBound)
+#### Scenario: Outcome reference (core/task: TestDeliveryOutcomeReferenceIsBoundInCharacters, TestAnUnfitResultTakesTheInvalidOutputPath)
 - **WHEN** a delivered `ref` has 471 characters; 472; a `ref` or `commit` is null
 - **THEN** the outcome is the 512-character `ref@commit`; each of the others ends `invalid_output` with no outcome
 

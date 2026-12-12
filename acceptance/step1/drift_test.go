@@ -115,3 +115,43 @@ func TestHostresCheckoutDrift(t *testing.T) {
 			dir, strings.TrimSpace(string(head))[:12], hostresPin[:12], d)
 	}
 }
+
+// TestCheckScriptPrintsHostresDrift: scripts/check.sh runs TestHostresCheckoutDrift with -v after `go test ./...`,
+// prints its DRIFT line, and neither fails nor skips silently on drift. Plain string scan; make check is never
+// executed here.
+func TestCheckScriptPrintsHostresDrift(t *testing.T) {
+	lines := codeLines(string(readRepoFile(t, "scripts/check.sh")))
+	all := slices.IndexFunc(lines, func(l string) bool {
+		return strings.Contains(l, "go test") && slices.Contains(strings.Fields(l), "./...")
+	})
+	if all < 0 {
+		t.Fatal("scripts/check.sh has no `go test ./...` line")
+	}
+	run := -1
+	for i := all + 1; i < len(lines) && run < 0; i++ {
+		if strings.Contains(lines[i], "go test") && strings.Contains(lines[i], "TestHostresCheckoutDrift") {
+			run = i
+		}
+	}
+	if run < 0 {
+		t.Fatal("scripts/check.sh does not run TestHostresCheckoutDrift after `go test ./...`")
+	}
+	line := lines[run]
+	if !slices.Contains(strings.Fields(line), "-v") || !strings.Contains(line, "-run") || strings.Contains(line, "||") {
+		t.Errorf("the drift run needs -v and -run and must not swallow a real failure: %s", line)
+	}
+	printed := slices.IndexFunc(lines[run:], func(l string) bool { return strings.Contains(l, "DRIFT") })
+	if printed < 0 {
+		t.Fatal("scripts/check.sh never prints the DRIFT line after running the drift test")
+	}
+	// Under errexit a grep that finds no DRIFT line exits 1 and would fail make check on a clean checkout.
+	l := lines[run+printed]
+	if strings.Contains(l, "grep") && !strings.Contains(l, "|| true") && !strings.Contains(l, "|| :") && !strings.HasPrefix(l, "if ") {
+		t.Errorf("the DRIFT grep can fail the script when there is no drift: %s", l)
+	}
+	for _, l := range lines[run:] {
+		if strings.Contains(l, "DRIFT") && (strings.Contains(l, "exit 1") || strings.Contains(l, "FAIL")) {
+			t.Errorf("drift must not fail make check: %s", l)
+		}
+	}
+}

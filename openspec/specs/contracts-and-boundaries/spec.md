@@ -22,7 +22,7 @@ Inbound bytes SHALL decode as exactly one JSON object with no unknown member at 
 ### Requirement: Fail closed (INV-3, NFR-4)
 An unknown enum value (nested included), config key, CLI shape or corrupt loaded state SHALL stop that decision with an error and never take a default, a pure aggregate returning exactly `(Output{}, err)`; an open vocabulary value (`x-faro-ref`) SHALL decode as a key and be refused where it enters when no reference row holds it.
 
-#### Scenario: Unknown values (step1: TestUnknownEnumValuesRejected; step3: TestRule4NestedEnumsFailClosed)
+#### Scenario: Unknown values (step1: TestUnknownEnumValuesRejected; core/task: TestAnUnknownEnumValueAnywhereInTheStoredStateFailsClosed)
 - **WHEN** an unknown enum hides anywhere in an input or loaded state
 - **THEN** an error and no output
 
@@ -79,14 +79,14 @@ Faro SHALL own the Broker, Runner, Deliverer, Notifier and ExecutionHost ports i
 ### Requirement: No decision from free text (NFR-1)
 No decision SHALL read a prose field, and tool output SHALL be parsed only from machine formats (JSON, `--porcelain`, `-z`, JUnit XML).
 
-#### Scenario: Structure, not prose (step3: TestR41GeneratorReadsStructureNotProse; step2: TestAC3ResultEqualsStructuredOutput)
+#### Scenario: Structure, not prose (contractgen: TestGateKindsTableReadsStructuredMembersNotNotes; step2: TestAC3ResultEqualsStructuredOutput)
 - **WHEN** the gate table's notes change; a CLI result is read
 - **THEN** generation is unchanged; only the structured output decides
 
 ### Requirement: Timeouts from config (NFR-15)
 Every subprocess and network call SHALL have an explicit timeout from config, the service-manager handshake included.
 
-#### Scenario: Bounded calls (step10b: TestKfix7ConfigRejectsSystemdTimeoutOverflow; step5: TestConfigRejectsGitFetchTimeoutOverflow)
+#### Scenario: Bounded calls (config: TestValidateSemanticsRefusesSystemdTimeoutOverflow; step5: TestConfigRejectsGitFetchTimeoutOverflow)
 - **WHEN** a systemd or fetch timeout overflows a duration
 - **THEN** config load fails
 

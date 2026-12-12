@@ -47,7 +47,7 @@ Only typed terminal-event fields SHALL classify a turn: a success or typed `auth
 ### Requirement: Resume only a confirmed session (FR-36)
 A fresh launch SHALL get a candidate session id, and a resume SHALL use only a session id a stream event named and a record durably keeps; a resume whose session has no transcript in the run's CLI directory SHALL start a fresh session, that invocation `initial` with `session_fallback: session_missing`, and every later turn of the run SHALL count from it; the run's `session_id` SHALL come from its last invocation that has one.
 
-#### Scenario: X-43 confirmed session (step9: TestClaudeRoundTwo; step2: TestAC2ResumeKeepsSession)
+#### Scenario: X-43 confirmed session (step9: TestClaudeTurnsThroughTheWriter; step2: TestAC2ResumeKeepsSession)
 - **WHEN** a retry follows a turn that confirmed its session; one whose CLI never confirmed it
 - **THEN** it resumes that session; it starts a new one
 - **AND** X-47 residual: a payload killed before its first `exit.json` leaves no confirmed handle, so that turn's usage is lost
@@ -68,7 +68,7 @@ The CLI's spawner SHALL stop it after `stall_s` without a typed event (`stalled`
 ### Requirement: Raw streams and transcript pointer (FR-95, FR-96)
 Each invocation's stdout and stderr SHALL be written byte for byte to `inv-<n>.std{out,err}` (`0600`) as they arrive; each run SHALL record a `transcript_ref` to the native transcript under `<run dir>/cli`, never a copy, re-read at collection and `null` when gone, shrunk, linked or another session's.
 
-#### Scenario: Capture and provenance (step2: TestAC9Killed; step9: TestTranscriptCollectionChecksProvenance)
+#### Scenario: Capture and provenance (step2: TestAC9Killed; worker: TestTurnStreamsReachTheRunFilesAsTheyArrive, TestCollectionReadsOnlyTheTranscriptOfTheAssignedConfirmedSession; claudecli: TestOnlyTheConfirmedSessionsOwnTranscriptIsRead, TestTheTranscriptIsHashedAtCollectionKeepingTheTurnsOffsets)
 - **WHEN** a payload is killed mid-stream; the transcript is linked or names another session
 - **THEN** both prefixes stay on disk; the pointer is `null`
 - **AND** residual: two invocations sharing one `n` still authorize the transcript read
@@ -76,7 +76,7 @@ Each invocation's stdout and stderr SHALL be written byte for byte to `inv-<n>.s
 ### Requirement: Usage and cost per invocation (FR-98)
 Usage SHALL be stored per invocation with the CLI's reported model, `cost_usd` being the change of the CLI's cumulative total from the greatest total committed for the session (zero for a new one), with `reported_total_cost_usd`; a lower report SHALL be evidence with a null change, and signed zero `0`.
 
-#### Scenario: X-44 and X-10 cost baseline (step9: TestCostBaselineNeverRegresses; kfix: TestNegativeZeroCostRecordedAsZero)
+#### Scenario: X-44 and X-10 cost baseline (claudecli: TestATurnChargesOnlyWhatItAddsToTheKnownTotal; worker: TestARepairStartsFromTheHighestTotalKnown; core/task: TestTerminalMetadataStoresNegativeZeroCostAsZero)
 - **WHEN** a resume reports a lower total; a turn's commit is lost; a cost is `-0`
 - **THEN** the baseline never falls; the next recorded change carries the lost spend (none without a later turn); `"0"`
 
@@ -127,11 +127,11 @@ An `rw-main` run's prompt SHALL name its checkout's commit and source (the base 
 ### Requirement: Only the terminal event is strict
 Every stream line SHALL be checked before dispatch (valid UTF-8, one object with a `type`, no duplicate member, this session's `session_id`, at most 1 MiB). A refused line SHALL add no result, usage, confirmation or progress and SHALL be logged as a warning and skipped, but a refused line that still reads as a `result`, or a `result` of another session, SHALL forbid success.
 
-#### Scenario: Skipped lines (step9: TestClaudeSkipsAnUnreadableStreamLineWithAWarning; step10: TestClaudeStreamParity)
+#### Scenario: Skipped lines (claudecli: TestAnUnreadableOrForeignLineIsSkippedWithAWarning; step10: TestClaudeStreamParity)
 - **WHEN** a line of plain text, one the strict decoder refuses, one with no `type` or another session's event precedes a valid result, on the host and in a container; such a line is the whole stream
 - **THEN** the turn succeeds with the result's candidate, session and usage, and one warning names each skipped line's reason; `protocol_error` with no session, as for any stream without its terminal event
 
-#### Scenario: A strict terminal event (step9: TestClaudeStreamTerminalEventIsStrict)
+#### Scenario: A strict terminal event (claudecli: TestARefusedOrForeignResultForbidsSuccess, TestRefusedAndForeignLinesNeverMoveTheStallDeadline)
 - **WHEN** a `result` holding a lone surrogate, or another session's `result`, precedes a valid result; such a `result` is the whole stream; refused heartbeats repeat
 - **THEN** `protocol_error` with no candidate; no terminal event, session, tokens or cost; `stalled` with no session, model or usage
 - **AND** X-46: an endless writer is bounded only by the wall budget, a full disk ending the run `lost`; a line over 1 MiB is skipped

@@ -42,7 +42,7 @@ When a run with `stop_cause = cancel` or `pending_intent = cancel` ends, its res
 ### Requirement: Contiguous attempts and route pins (INV-13)
 A stage's attempts SHALL be contiguous `1..N`, a ladder retry SHALL be created as attempt + 1 in the failure's transaction, and a `transient` retry or any run with `resumed_from` SHALL be admitted only on its predecessor's route `(cli, model, effort, account_id)`, failing closed when that predecessor or route is missing; a `limit` retry that left another route to try SHALL be pinned to none.
 
-#### Scenario: X-9 and X-11 attempts and pins (step3: TestAttemptSequenceGapFailsClosed, TestRule2RetryKeepsItsRoute)
+#### Scenario: X-9 and X-11 attempts and pins (core/task: TestAnAttemptSequenceGapFailsClosed, TestBackoffRetryKeepsItsPredecessorsRoute, TestRetryOfARoutelessPredecessorFailsClosed, TestAPinnedRetryIsAdmittedOnlyOnItsPredecessorsRoute)
 - **WHEN** a loaded aggregate has an attempt gap or duplicate; a pinned retry is admitted on another route; its predecessor row is missing or route-less
 - **THEN** `Apply` fails closed; `invalid_transition`; an aggregate error
 - **AND** fresh session-loss retries and runs after a gate resume are not pinned
@@ -51,7 +51,7 @@ A stage's attempts SHALL be contiguous `1..N`, a ladder retry SHALL be created a
 ### Requirement: Retry ladder
 A failure SHALL follow its class: `limit` moves at once, fresh, to the next account or candidate not yet limited, else resumes on its route at `resets_at`; the n-th `transient` retry waits `retry.transient_backoff_s[n-1]`, then a gate; `stalled`, `lost`, `spawn_error`, `git_fetch_timeout` and `capacity_lost` resume the session `retry.resume_attempts` times, then run one fresh (one deliver attempt), then a `failure` gate; an agent-correctable class retries once; others SHALL gate at once.
 
-#### Scenario: Ladder by class (step3: TestRetryLadder, TestRule1LimitWithoutResetIsAProtocolFailure)
+#### Scenario: Ladder by class (step3: TestRetryLadder; core/task: TestALimitRetriesOnlyOnAResetAfterItsEnd)
 - **WHEN** each class fails repeatedly; a `limit` with no route left lacks `resets_at > ts`; a computed time leaves years 0001..9999
 - **THEN** `limit` with no route left and session resumes carry `resumed_from` = the failed run, `transient` and fresh-session retries none, then a gate; `protocol_error` with a null signature, gating at once; `invalid_output`, `permission_violation` and `harvest_refused` retried once fresh, the second gating whatever its signature; an error, never clamped
 
@@ -70,7 +70,7 @@ The same `(stage, failure_class, signature)` twice in a row SHALL open a `failur
 ### Requirement: An unfit envelope ends invalid_output
 A `succeeded` report SHALL fit its stage's envelope (the schema id, an edge for its routing key, a body `status` equal to the key, a valid envelope question exactly on a decision edge), core reading nothing else of an agent's body but the two members a `test_return` edge names; an unfit one SHALL end the run `failed(invalid_output)`, which the retry ladder retries once, unless a recorded cancel wins, never rejected, as the worker sends one terminal report.
 
-#### Scenario: X-3 unfit envelopes (step3: TestRule1ResultMatchesStageContractAndRoutingKey, TestCoreReadsOnlyTheEnvelope)
+#### Scenario: X-3 unfit envelopes (core/task: TestAResultOffItsStagesSchemaOrRoutingKeyIsUnfit; step3: TestCoreReadsOnlyTheEnvelope)
 - **WHEN** a result names another schema, a key without an edge or another `status`; a decision edge's question is missing or breaks its bounds; a non-decision edge carries one; a fitting envelope wraps fields its schema forbids
 - **THEN** `invalid_output`, independent usage kept; the fitting envelope is accepted; a malformed stored body fails closed on reload
 
@@ -78,7 +78,7 @@ A `succeeded` report SHALL fit its stage's envelope (the schema id, an edge for 
 - **WHEN** the implementer or author named by a `test_return` edge ends with `test_wrong` or `test_right` absent or present on the wrong outcome; any other stage, or a declaration without the edge, wraps a member of those names
 - **THEN** the first is `invalid_output`; the others are accepted by their envelope alone
 
-#### Scenario: X-5 terminal metadata (step3: TestTerminalMetadataIsPersistable; kfix: TestOverLongCostIsProtocolError)
+#### Scenario: X-5 terminal metadata (core/task: TestTerminalMetadataIsPersistable, TestARelativeTranscriptPathIsAProtocolError, TestTerminalMetadataDropsANegativeOrOverLongCostRow)
 - **WHEN** invocations share an `n`, offsets are reversed, a transcript path is relative or a cost passes 32 characters
 - **THEN** each bad component is dropped, valid ones kept, the run `failed(protocol_error)` unless a cancel wins
 - **AND** X-14 residual: the step 3 oracle lets either conflicting duplicate-`n` row survive

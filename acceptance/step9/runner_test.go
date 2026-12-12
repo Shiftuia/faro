@@ -35,11 +35,6 @@ func TestClaudeRunner(t *testing.T) {
 	})
 }
 
-func TestClaudeRoundTwo(t *testing.T) {
-	requireLinuxRunner(t)
-	withProductionRunner(t, testRoundTwo)
-}
-
 func requireLinuxRunner(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS != "linux" {

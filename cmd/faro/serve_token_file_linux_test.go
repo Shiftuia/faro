@@ -45,22 +45,22 @@ func TestProductionServeSymlinkRepoAndToken(t *testing.T) {
 	// Make the fixture task repository mirror hostres and faro:
 	// tracked `.agents/skills/...` plus a committed symlink `.claude/skills -> ../.agents/skills`.
 	repoDir := f.path("repo")
-	round2Write(t, filepath.Join(repoDir, ".agents", "skills", "repo-local", "SKILL.md"),
+	writeFixtureFile(t, filepath.Join(repoDir, ".agents", "skills", "repo-local", "SKILL.md"),
 		[]byte("---\nname: repo-local\ndescription: Repo-owned skill\n---\nRepo-owned skill body.\n"))
-	round2Must(t, os.MkdirAll(filepath.Join(repoDir, ".claude"), 0o700))
-	round2Must(t, os.Symlink("../.agents/skills", filepath.Join(repoDir, ".claude", "skills")))
-	round2Git(t, repoDir, "add", ".")
-	round2Git(t, repoDir, "commit", "-qm", "track .claude/skills symlink like hostres and faro")
-	f.repoCommit = round2Git(t, repoDir, "rev-parse", "HEAD")
-	round2Git(t, repoDir, "push", "-q", "origin", "main")
+	fixtureMust(t, os.MkdirAll(filepath.Join(repoDir, ".claude"), 0o700))
+	fixtureMust(t, os.Symlink("../.agents/skills", filepath.Join(repoDir, ".claude", "skills")))
+	serveGit(t, repoDir, "add", ".")
+	serveGit(t, repoDir, "commit", "-qm", "track .claude/skills symlink like hostres and faro")
+	f.repoCommit = serveGit(t, repoDir, "rev-parse", "HEAD")
+	serveGit(t, repoDir, "push", "-q", "origin", "main")
 
 	tokenFile := f.path("state/account.token")
-	round2Write(t, tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN="+canaryToken+"\n"))
-	round2Write(t, f.path("write-transcript"), []byte(transcriptBody))
+	writeFixtureFile(t, tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN="+canaryToken+"\n"))
+	writeFixtureFile(t, f.path("write-transcript"), []byte(transcriptBody))
 
-	bin := buildRound2Faro(t, f.root)
-	installRound2Podman(t, f.root)
-	startRound2Broker(t, f.path("hostres.sock"))
+	bin := faroExecutable(t, f.root)
+	installFakePodman(t, f.root)
+	startFakeBroker(t, f.path("hostres.sock"))
 
 	var (
 		unitEnvMu sync.Mutex
@@ -81,10 +81,10 @@ func TestProductionServeSymlinkRepoAndToken(t *testing.T) {
 	cmd.Env = append(f.environment(), "CLAUDE_CODE_OAUTH_TOKEN="+poisonHostToken)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	logFile, err := os.Create(f.path("faro.log"))
-	round2Must(t, err)
+	fixtureMust(t, err)
 	cmd.Stderr, cmd.Stdout = logFile, logFile
-	round2Must(t, cmd.Start())
-	round2Must(t, logFile.Close())
+	fixtureMust(t, cmd.Start())
+	fixtureMust(t, logFile.Close())
 	done := make(chan struct{})
 	go func() {
 		_ = cmd.Wait()
@@ -100,28 +100,28 @@ func TestProductionServeSymlinkRepoAndToken(t *testing.T) {
 		}
 	})
 
-	client := round2Client(t, f.path("api/faro.sock"))
+	client := unixClient(t, f.path("api/faro.sock"))
 	eventually(t, "shipped serve listeners", func() bool {
-		status, _, err := round2Request(t.Context(), client, http.MethodGet, "/v1/health", nil)
+		status, _, err := apiRequest(t.Context(), client, http.MethodGet, "/v1/health", nil)
 		return err == nil && status == http.StatusOK
 	})
 
-	spec := round2Example[map[string]any](t, "task-spec.research")
+	spec := contractExample[map[string]any](t, "task-spec.research")
 	spec["idempotency_key"], spec["title"] = "pilot-prep:symlink-repo-and-token", "Pilot prep research"
-	status, raw, err := round2Request(t.Context(), client, http.MethodPost, "/v1/tasks", round2JSON(t, spec))
-	round2Must(t, err)
+	status, raw, err := apiRequest(t.Context(), client, http.MethodPost, "/v1/tasks", fixtureJSON(t, spec))
+	fixtureMust(t, err)
 	if status != http.StatusCreated {
 		t.Fatalf("task intake: HTTP %d %s", status, raw)
 	}
 	var reply struct {
 		TaskID contract.UUID `json:"task_id"`
 	}
-	round2Must(t, json.Unmarshal(raw, &reply))
+	fixtureMust(t, json.Unmarshal(raw, &reply))
 
 	run := waitForFirstExecuteRun(t, client, reply.TaskID)
 	if run.State != contract.StageRunStateSucceeded {
 		t.Fatalf("research run on symlinked .claude/skills repo failed: state=%s failure=%v\ndaemon: %s\npayload: %s",
-			run.State, run.FailureClass, round2Read(t, f.path("faro.log")), readOptional(f.path("payload.log")))
+			run.State, run.FailureClass, readFixtureFile(t, f.path("faro.log")), readOptional(f.path("payload.log")))
 	}
 
 	hexID := strings.ReplaceAll(string(run.ID), "-", "")
@@ -137,7 +137,7 @@ func TestProductionServeSymlinkRepoAndToken(t *testing.T) {
 		t.Errorf("workspace .claude/skills symlink was altered: target=%q err=%v", linkTarget, err)
 	}
 	repoSkillEntries, err := os.ReadDir(filepath.Join(workspace, ".agents", "skills"))
-	round2Must(t, err)
+	fixtureMust(t, err)
 	if len(repoSkillEntries) != 1 || repoSkillEntries[0].Name() != "repo-local" {
 		names := make([]string, 0, len(repoSkillEntries))
 		for _, e := range repoSkillEntries {
@@ -145,7 +145,7 @@ func TestProductionServeSymlinkRepoAndToken(t *testing.T) {
 		}
 		t.Errorf("Prepare wrote into checkout .agents/skills: entries=%v, want [repo-local]", names)
 	}
-	gitStatus := round2Git(t, workspace, "status", "--porcelain", "--untracked-files=all")
+	gitStatus := serveGit(t, workspace, "status", "--porcelain", "--untracked-files=all")
 	for line := range strings.SplitSeq(strings.TrimSpace(gitStatus), "\n") {
 		if line == "" || line == "?? .faro-owner" {
 			continue
@@ -162,15 +162,15 @@ func TestProductionServeSymlinkRepoAndToken(t *testing.T) {
 		t.Errorf("per-run CLI dir %s mode = %v, want real 0700 directory", cliDir, cliInfo.Mode())
 	}
 	for _, s := range testResearchSkills {
-		got := string(round2Read(t, filepath.Join(skillsDir, s.id, "SKILL.md")))
+		got := string(readFixtureFile(t, filepath.Join(skillsDir, s.id, "SKILL.md")))
 		if got != fixtureSkillBody(s.id, "pinned") {
 			t.Errorf("skill %s body mismatch: %q", s.id, got)
 		}
 	}
-	if got := string(round2Read(t, filepath.Join(skillsDir, "codebase-inspection", "references", "details.md"))); got != "Pinned nested reference (pinned).\n" {
+	if got := string(readFixtureFile(t, filepath.Join(skillsDir, "codebase-inspection", "references", "details.md"))); got != "Pinned nested reference (pinned).\n" {
 		t.Errorf("nested codebase-inspection reference mismatch: %q", got)
 	}
-	if got := string(round2Read(t, filepath.Join(skillsDir, "codebase-inspection", "scripts", "helper.sh"))); got != "#!/bin/sh\necho pinned\n" {
+	if got := string(readFixtureFile(t, filepath.Join(skillsDir, "codebase-inspection", "scripts", "helper.sh"))); got != "#!/bin/sh\necho pinned\n" {
 		t.Errorf("nested codebase-inspection script mismatch: %q", got)
 	}
 	for _, forbidden := range []string{"self-hosted", "software-development", "airtable", "host-configuration-ownership", "github", "dima-second-brain", "hyperframes"} {
@@ -179,29 +179,29 @@ func TestProductionServeSymlinkRepoAndToken(t *testing.T) {
 		}
 	}
 	var manifest contract.RunManifest
-	round2Must(t, json.Unmarshal(round2Read(t, filepath.Join(runDir, "manifest.json")), &manifest))
+	fixtureMust(t, json.Unmarshal(readFixtureFile(t, filepath.Join(runDir, "manifest.json")), &manifest))
 	if manifest.CLIHome == nil || string(*manifest.CLIHome) != cliDir {
 		t.Errorf("manifest cli_home = %v, want %q", manifest.CLIHome, cliDir)
 	}
 
 	// 3. Podman create args: workspace ro, <run dir>/cli rw, <run dir>/cli/skills ro; no model socket, no account-home,
 	//    no token_file, no <run dir>, no CLAUDE_CODE_OAUTH_TOKEN in create.
-	createArgs := strings.Split(strings.TrimSpace(string(round2Read(t, f.path("create-args")))), "\n")
+	createArgs := strings.Split(strings.TrimSpace(string(readFixtureFile(t, f.path("create-args")))), "\n")
 	checkPilotPrepCreateArgs(t, createArgs, workspace, cliDir, skillsDir, tokenFile, f.path("account"), runDir, canaryToken)
 
 	// 4. Podman exec args and in-container env: CLAUDE_CONFIG_DIR=<run dir>/cli, bare --env CLAUDE_CODE_OAUTH_TOKEN,
 	//    container received token from token_file (not poisoned host env).
-	execArgs := strings.Split(strings.TrimSpace(string(round2Read(t, f.path("exec-args")))), "\n")
+	execArgs := strings.Split(strings.TrimSpace(string(readFixtureFile(t, f.path("exec-args")))), "\n")
 	if !hasPilotEnv(execArgs, "CLAUDE_CONFIG_DIR="+cliDir) {
 		t.Errorf("podman exec missing CLAUDE_CONFIG_DIR=%s in %q", cliDir, execArgs)
 	}
 	if !hasPilotEnv(execArgs, "CLAUDE_CODE_OAUTH_TOKEN") {
 		t.Errorf("podman exec missing bare --env CLAUDE_CODE_OAUTH_TOKEN passthrough in %q", execArgs)
 	}
-	if got := string(round2Read(t, f.path("model-cli-dir"))); got != cliDir {
+	if got := string(readFixtureFile(t, f.path("model-cli-dir"))); got != cliDir {
 		t.Errorf("container CLAUDE_CONFIG_DIR = %q, want %q", got, cliDir)
 	}
-	if got := string(round2Read(t, f.path("model-oauth-token"))); got != canaryToken {
+	if got := string(readFixtureFile(t, f.path("model-oauth-token"))); got != canaryToken {
 		t.Errorf("container CLAUDE_CODE_OAUTH_TOKEN = %q, want token from token_file (not poisoned host env)", got)
 	}
 
@@ -321,8 +321,8 @@ func checkNoSecretLeak(
 			t.Errorf("OAuth token value leaked into %s", where)
 		}
 	}
-	assertAbsent("podman argv log", round2Read(t, f.path("podman-argv")))
-	assertAbsent("daemon log", round2Read(t, f.path("faro.log")))
+	assertAbsent("podman argv log", readFixtureFile(t, f.path("podman-argv")))
+	assertAbsent("daemon log", readFixtureFile(t, f.path("faro.log")))
 	assertAbsent("payload log", []byte(readOptional(f.path("payload.log"))))
 
 	for i, env := range unitEnvs {
@@ -333,12 +333,12 @@ func checkNoSecretLeak(
 		}
 	}
 
-	round2Must(t, filepath.WalkDir(runDir, func(path string, d fs.DirEntry, err error) error {
+	fixtureMust(t, filepath.WalkDir(runDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {
 			return err
 		}
 		rel, _ := filepath.Rel(runDir, path)
-		assertAbsent("run dir file "+rel, round2Read(t, path))
+		assertAbsent("run dir file "+rel, readFixtureFile(t, path))
 		return nil
 	}))
 
@@ -347,8 +347,8 @@ func checkNoSecretLeak(
 		"/v1/stage-runs/" + string(runID),
 		"/v1/events",
 	} {
-		status, body, err := round2Request(t.Context(), client, http.MethodGet, endpoint, nil)
-		round2Must(t, err)
+		status, body, err := apiRequest(t.Context(), client, http.MethodGet, endpoint, nil)
+		fixtureMust(t, err)
 		if status != http.StatusOK {
 			t.Errorf("GET %s returned HTTP %d", endpoint, status)
 		}
@@ -356,7 +356,7 @@ func checkNoSecretLeak(
 	}
 
 	db, err := store.OpenReader(t.Context(), f.path("data/faro.db"))
-	round2Must(t, err)
+	fixtureMust(t, err)
 	defer func() { _ = db.Close() }()
 	for _, query := range []struct{ name, sql string }{
 		{"events", "SELECT payload_json FROM events"},
@@ -364,14 +364,14 @@ func checkNoSecretLeak(
 		{"stage_runs", "SELECT COALESCE(result_json,'') || ' ' || COALESCE(transcript_path,'') FROM stage_runs"},
 	} {
 		rows, err := db.QueryContext(t.Context(), query.sql)
-		round2Must(t, err)
+		fixtureMust(t, err)
 		for rows.Next() {
 			var cell string
-			round2Must(t, rows.Scan(&cell))
+			fixtureMust(t, rows.Scan(&cell))
 			assertAbsent("sqlite "+query.name, []byte(cell))
 		}
-		round2Must(t, rows.Err())
-		round2Must(t, rows.Close())
+		fixtureMust(t, rows.Err())
+		fixtureMust(t, rows.Close())
 	}
 }
 
@@ -389,34 +389,34 @@ func TestServeRefusesBadTokenFile(t *testing.T) {
 		{
 			name: "missing",
 			setup: func(t *testing.T, _ serveFixture, tokenFile string) {
-				round2Must(t, os.Remove(tokenFile))
+				fixtureMust(t, os.Remove(tokenFile))
 			},
 		},
 		{
 			name: "mode-0644",
 			setup: func(t *testing.T, _ serveFixture, tokenFile string) {
-				round2Must(t, os.Chmod(tokenFile, 0o644))
+				fixtureMust(t, os.Chmod(tokenFile, 0o644))
 			},
 		},
 		{
 			name: "symlink",
 			setup: func(t *testing.T, f serveFixture, tokenFile string) {
 				target := f.path("state/real.token")
-				round2Write(t, target, []byte("CLAUDE_CODE_OAUTH_TOKEN="+leakCanary+"\n"))
-				round2Must(t, os.Remove(tokenFile))
-				round2Must(t, os.Symlink(target, tokenFile))
+				writeFixtureFile(t, target, []byte("CLAUDE_CODE_OAUTH_TOKEN="+leakCanary+"\n"))
+				fixtureMust(t, os.Remove(tokenFile))
+				fixtureMust(t, os.Symlink(target, tokenFile))
 			},
 		},
 		{
 			name: "empty",
 			setup: func(t *testing.T, _ serveFixture, tokenFile string) {
-				round2Write(t, tokenFile, nil)
+				writeFixtureFile(t, tokenFile, nil)
 			},
 		},
 		{
 			name: "two-lines",
 			setup: func(t *testing.T, _ serveFixture, tokenFile string) {
-				round2Write(t, tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN="+leakCanary+"\nCLAUDE_CODE_OAUTH_TOKEN=second\n"))
+				writeFixtureFile(t, tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN="+leakCanary+"\nCLAUDE_CODE_OAUTH_TOKEN=second\n"))
 			},
 		},
 		{
@@ -433,8 +433,8 @@ func TestServeRefusesBadTokenFile(t *testing.T) {
 		},
 	}
 
-	dir := round2ShortDir(t)
-	bin := buildRound2Faro(t, dir)
+	dir := shortTempDir(t)
+	bin := faroExecutable(t, dir)
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -30,7 +30,7 @@ func TestGitCredentialHelperOnlyForRemoteAccess(t *testing.T) {
 		pilotRepoConfig(cfg)["remote"] = remote
 		cfg["git"] = map[string]any{"credential_helper": f.path("bin/git-credential-fixture") + " fixture"}
 	})
-	round2Git(t, f.path("repo"), "remote", "set-url", "origin", remote)
+	serveGit(t, f.path("repo"), "remote", "set-url", "origin", remote)
 	installPilotPrivateGit(t, f, remote)
 	client, _ := startPilotResearch(t, f, nil)
 	task := pilotSubmit(t, client)
@@ -46,11 +46,11 @@ func TestGitCredentialHelperOnlyForRemoteAccess(t *testing.T) {
 
 	t.Run("relative-helper-rejected", func(t *testing.T) {
 		bad := newServeFixture(t)
-		installRound2Podman(t, bad.root)
+		installFakePodman(t, bad.root)
 		bad.changePilotConfig(t, func(cfg map[string]any) {
 			cfg["git"] = map[string]any{"credential_helper": "gh auth git-credential"}
 		})
-		bin := buildRound2Faro(t, bad.root)
+		bin := faroExecutable(t, bad.root)
 		ctx := liveContext(t)
 		cmd := exec.CommandContext(ctx, bin, "serve")
 		cmd.Env = bad.environment()
@@ -71,8 +71,8 @@ func TestGitCredentialHelperOnlyForRemoteAccess(t *testing.T) {
 func installPilotPrivateGit(t *testing.T, f serveFixture, remote string) {
 	t.Helper()
 	git, err := os.Readlink(f.path("bin/git"))
-	round2Must(t, err)
-	round2Must(t, os.Remove(f.path("bin/git")))
+	fixtureMust(t, err)
+	fixtureMust(t, os.Remove(f.path("bin/git")))
 	pilotExecutable(t, f.path("bin/git-credential-fixture"), `#!/bin/sh
 [ "$1" = fixture ] && [ "$2" = get ] || exit 1
 while IFS= read -r field && [ -n "$field" ]; do :; done
@@ -120,14 +120,14 @@ exec "$real" -c "url.file://$root/remote.insteadOf=$remote" "$@"
 func TestGitFetchUsesConfiguredRemote(t *testing.T) {
 	f := newServeFixture(t)
 	repo := f.path("repo")
-	round2Write(t, f.path("repo/fixture.txt"), []byte("Unrelated origin evidence.\n"))
-	round2Git(t, repo, "commit", "-qam", "diverge origin")
-	round2Git(t, repo, "clone", "--bare", "--no-hardlinks", ".", f.path("unrelated"))
-	round2Git(t, repo, "remote", "set-url", "origin", f.path("unrelated"))
+	writeFixtureFile(t, f.path("repo/fixture.txt"), []byte("Unrelated origin evidence.\n"))
+	serveGit(t, repo, "commit", "-qam", "diverge origin")
+	serveGit(t, repo, "clone", "--bare", "--no-hardlinks", ".", f.path("unrelated"))
+	serveGit(t, repo, "remote", "set-url", "origin", f.path("unrelated"))
 
 	client, _ := startPilotResearch(t, f, nil)
 	f.checkCheckout(t, pilotSucceededWorkspace(t, f, client, pilotSubmit(t, client)))
-	if got := round2Git(t, repo, "remote", "get-url", "origin"); got != f.path("unrelated") {
+	if got := serveGit(t, repo, "remote", "get-url", "origin"); got != f.path("unrelated") {
 		t.Errorf("Faro changed the clone's origin: %q", got)
 	}
 }
@@ -135,7 +135,7 @@ func TestGitFetchUsesConfiguredRemote(t *testing.T) {
 // AC-2 exercises a configured path with no clone at daemon startup.
 func TestGitCreatesMissingClone(t *testing.T) {
 	f := newServeFixture(t)
-	round2Must(t, os.Rename(f.path("repo"), f.path("prior-clone")))
+	fixtureMust(t, os.Rename(f.path("repo"), f.path("prior-clone")))
 	client, _ := startPilotResearch(t, f, nil)
 	workspace := pilotSucceededWorkspace(t, f, client, pilotSubmit(t, client))
 	f.checkCheckout(t, workspace)
@@ -205,19 +205,19 @@ func pilotSlowGit(t *testing.T, verb string, gitSeconds, fetchSeconds, blockSeco
 	t.Helper()
 	f := newServeFixture(t)
 	if verb == "clone" {
-		round2Must(t, os.Rename(f.path("repo"), f.path("prior-clone")))
+		fixtureMust(t, os.Rename(f.path("repo"), f.path("prior-clone")))
 	}
 	f.changePilotConfig(t, func(cfg map[string]any) {
 		timeouts := cfg["timeouts"].(map[string]any)
 		timeouts["git_s"], timeouts["git_fetch_s"] = gitSeconds, fetchSeconds
 	})
 	git, err := os.Readlink(f.path("bin/git"))
-	round2Must(t, err)
-	round2Must(t, os.Remove(f.path("bin/git")))
+	fixtureMust(t, err)
+	fixtureMust(t, os.Remove(f.path("bin/git")))
 	sleep, err := exec.LookPath("sleep")
-	round2Must(t, err)
+	fixtureMust(t, err)
 	mkdir, err := exec.LookPath("mkdir")
-	round2Must(t, err)
+	fixtureMust(t, err)
 	pilotExecutable(t, f.path("bin/git"), fmt.Sprintf(`#!/bin/sh
 root=${0%%/bin/git}
 for arg do
@@ -286,7 +286,7 @@ func pilotCheckExecStart(t *testing.T, configured bool) {
 	})
 	pilotSubmit(t, client)
 	got := received(t, seen, "a production ExecStart", func() string { return readOptional(f.path("faro.log")) })
-	round2Must(t, got.err)
+	fixtureMust(t, got.err)
 	if !filepath.IsAbs(got.argv[0]) {
 		t.Fatalf("%s: status=203/EXEC; production ExecStart=%q", got.name, got.argv)
 	}
@@ -298,14 +298,14 @@ func pilotCheckExecStart(t *testing.T, configured bool) {
 
 // AC-3 checks startup refusal before Faro opens its database or API listener.
 func TestServeRejectsUnusableHostresExecutable(t *testing.T) {
-	bin := buildRound2Faro(t, round2ShortDir(t))
+	bin := faroExecutable(t, shortTempDir(t))
 	for _, tc := range []string{"missing-on-PATH", "relative-override", "missing-override", "nonexecutable-override", "directory-override"} {
 		t.Run(tc, func(t *testing.T) {
 			f := newServeFixture(t)
-			installRound2Podman(t, f.root)
+			installFakePodman(t, f.root)
 			switch tc {
 			case "missing-on-PATH":
-				round2Must(t, os.Remove(f.path("bin/hostres")))
+				fixtureMust(t, os.Remove(f.path("bin/hostres")))
 			case "relative-override":
 				f.changePilotConfig(t, func(cfg map[string]any) {
 					cfg["hostres"].(map[string]any)["executable"] = "bin/hostres"
@@ -314,9 +314,9 @@ func TestServeRejectsUnusableHostresExecutable(t *testing.T) {
 				override := f.path("explicit/hostres")
 				switch tc {
 				case "nonexecutable-override":
-					round2Write(t, override, []byte("#!/bin/sh\nexit 0\n"))
+					writeFixtureFile(t, override, []byte("#!/bin/sh\nexit 0\n"))
 				case "directory-override":
-					round2Must(t, os.MkdirAll(override, 0700))
+					fixtureMust(t, os.MkdirAll(override, 0700))
 				}
 				f.changePilotConfig(t, func(cfg map[string]any) {
 					cfg["hostres"].(map[string]any)["executable"] = override
@@ -396,11 +396,11 @@ func (f serveFixture) changePilotConfig(t *testing.T, change func(map[string]any
 	t.Helper()
 	cfg := map[string]any{}
 	_, err := toml.DecodeFile(f.configPath, &cfg)
-	round2Must(t, err)
+	fixtureMust(t, err)
 	change(cfg)
 	var out bytes.Buffer
-	round2Must(t, toml.NewEncoder(&out).Encode(cfg))
-	round2Write(t, f.configPath, out.Bytes())
+	fixtureMust(t, toml.NewEncoder(&out).Encode(cfg))
+	writeFixtureFile(t, f.configPath, out.Bytes())
 }
 
 func pilotRepoConfig(cfg map[string]any) map[string]any {
@@ -409,8 +409,8 @@ func pilotRepoConfig(cfg map[string]any) map[string]any {
 
 func pilotExecutable(t *testing.T, path, script string) {
 	t.Helper()
-	round2Write(t, path, []byte(script))
-	round2Must(t, os.Chmod(path, 0700))
+	writeFixtureFile(t, path, []byte(script))
+	fixtureMust(t, os.Chmod(path, 0700))
 }
 
 func startPilotResearch(t *testing.T, f serveFixture, setup func(*fakeUserManager, string)) (*http.Client, string) {
@@ -421,9 +421,9 @@ func startPilotResearch(t *testing.T, f serveFixture, setup func(*fakeUserManage
 
 func startPilotResearchWithFeed(t *testing.T, f serveFixture, head *int, stream http.HandlerFunc, setup func(*fakeUserManager, string)) (*http.Client, string, func()) {
 	t.Helper()
-	bin := buildRound2Faro(t, f.root)
-	installRound2Podman(t, f.root)
-	startRound2BrokerWithFeed(t, f.path("hostres.sock"), head, stream)
+	bin := faroExecutable(t, f.root)
+	installFakePodman(t, f.root)
+	startFakeBrokerWithFeed(t, f.path("hostres.sock"), head, stream)
 	manager := &fakeUserManager{}
 	manager.start = f.launchUnit(t, manager, bin)
 	if setup != nil {
@@ -431,9 +431,9 @@ func startPilotResearchWithFeed(t *testing.T, f serveFixture, head *int, stream 
 	}
 	startFixtureBus(t, f.path("bus"), manager)
 	stop := f.start(t, bin)
-	client := round2Client(t, f.path("api/faro.sock"))
+	client := unixClient(t, f.path("api/faro.sock"))
 	eventually(t, "pilot serve (log at "+f.path("faro.log")+")", func() bool {
-		status, _, err := round2Request(t.Context(), client, http.MethodGet, "/v1/health", nil)
+		status, _, err := apiRequest(t.Context(), client, http.MethodGet, "/v1/health", nil)
 		return err == nil && status == http.StatusOK
 	})
 	return client, bin, stop
@@ -441,10 +441,10 @@ func startPilotResearchWithFeed(t *testing.T, f serveFixture, head *int, stream 
 
 func pilotSubmit(t *testing.T, client *http.Client) contract.UUID {
 	t.Helper()
-	spec := round2Example[map[string]any](t, "task-spec.research")
+	spec := contractExample[map[string]any](t, "task-spec.research")
 	spec["idempotency_key"] = "pilot:research"
 	var reply contract.IntakeResponse
-	round2Must(t, json.Unmarshal(pilotHTTP(t, client, http.MethodPost, "/v1/tasks", spec, http.StatusCreated), &reply))
+	fixtureMust(t, json.Unmarshal(pilotHTTP(t, client, http.MethodPost, "/v1/tasks", spec, http.StatusCreated), &reply))
 	if reply.TaskID == "" {
 		t.Fatal("task submission returned no task id")
 	}
@@ -455,18 +455,18 @@ func pilotHTTP(t *testing.T, client *http.Client, method, endpoint string, body 
 	t.Helper()
 	var input io.Reader
 	if body != nil {
-		input = bytes.NewReader(round2JSON(t, body))
+		input = bytes.NewReader(fixtureJSON(t, body))
 	}
 	req, err := http.NewRequestWithContext(t.Context(), method, "http://faro"+endpoint, input)
-	round2Must(t, err)
+	fixtureMust(t, err)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	res, err := client.Do(req)
-	round2Must(t, err)
+	fixtureMust(t, err)
 	defer func() { _ = res.Body.Close() }()
 	raw, err := io.ReadAll(res.Body)
-	round2Must(t, err)
+	fixtureMust(t, err)
 	if res.StatusCode != want {
 		t.Fatalf("%s %s: HTTP %d, want %d: %s", method, endpoint, res.StatusCode, want, raw)
 	}
@@ -476,7 +476,7 @@ func pilotHTTP(t *testing.T, client *http.Client, method, endpoint string, body 
 func pilotRead[T any](t *testing.T, client *http.Client, endpoint string) T {
 	t.Helper()
 	var result T
-	round2Must(t, json.Unmarshal(pilotHTTP(t, client, http.MethodGet, endpoint, nil, http.StatusOK), &result))
+	fixtureMust(t, json.Unmarshal(pilotHTTP(t, client, http.MethodGet, endpoint, nil, http.StatusOK), &result))
 	return result
 }
 

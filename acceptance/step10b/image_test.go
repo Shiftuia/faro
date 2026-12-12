@@ -9,6 +9,14 @@ import (
 	"testing"
 )
 
+// The verified release: the Docker Registry manifest for debian:13-slim returned
+// this digest, and the integrity-checked npm artifact for Claude Code 2.1.332
+// Linux x64 contains both flags Faro passes. Moving either needs a new check.
+const (
+	verifiedBase    = "docker.io/library/debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
+	verifiedVersion = "2.1.332"
+)
+
 // AC-1. Inspect the production recipe without building an image or running
 // the pinned CLI. Every external base must carry a digest.
 func TestAgentImageRecipePinsBaseAndCLI(t *testing.T) {
@@ -32,11 +40,17 @@ func TestAgentImageRecipePinsBaseAndCLI(t *testing.T) {
 			} else if fields[0] != "scratch" {
 				bases++
 				verifyImageDigest(t, fields[0])
+				if fields[0] != verifiedBase {
+					t.Errorf("agent image base %q is not the verified debian:13-slim index digest", fields[0])
+				}
 			}
 		case "ARG":
 			key, value, _ := strings.Cut(strings.TrimSpace(operands), "=")
 			if key == "CLAUDE_CODE_VERSION" {
 				cliVersion = exactVersion(value)
+				if value != verifiedVersion {
+					t.Errorf("agent image installs Claude Code %q, not the verified release %s", value, verifiedVersion)
+				}
 			}
 		case "RUN":
 			// The CLI reaches the model API over the container's default network: no bridge to a proxy socket.

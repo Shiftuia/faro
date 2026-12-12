@@ -19,16 +19,16 @@ func TestLeaseEventResolvesRunWhoseStoredJobNoLongerDecodes(t *testing.T) {
 	task := seedPendingResearchJob(t, f, f.pin, nil)
 	ctx := t.Context()
 	db, err := store.OpenWriter(ctx, f.path("data/faro.db"))
-	round2Must(t, err)
-	t.Cleanup(func() { round2Must(t, db.Close()) })
+	fixtureMust(t, err)
+	t.Cleanup(func() { fixtureMust(t, db.Close()) })
 
 	lease := contract.UUID("0193a5d0-0001-7000-8000-0000000000aa")
 	var run contract.UUID
 	var command string
-	round2Must(t, db.QueryRowContext(ctx, `SELECT stage_run_id, id FROM outbox WHERE task_id = ? AND kind = 'start_job'`,
+	fixtureMust(t, db.QueryRowContext(ctx, `SELECT stage_run_id, id FROM outbox WHERE task_id = ? AND kind = 'start_job'`,
 		task).Scan(&run, &command))
-	ref := round2JSON(t, map[string]any{"lease_id": lease, "session_id": testHostresSession, "request_id": command})
-	round2Must(t, store.WriteTx(ctx, db, func(tx store.DBTX) error {
+	ref := fixtureJSON(t, map[string]any{"lease_id": lease, "session_id": testHostresSession, "request_id": command})
+	fixtureMust(t, store.WriteTx(ctx, db, func(tx store.DBTX) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE stage_runs SET broker_ref = ?, broker_status = 'ended',
 			broker_reason = 'released', broker_version = 1, broker_settled = 1 WHERE id = ?`,
 			string(ref), run); err != nil {
@@ -45,7 +45,7 @@ func TestLeaseEventResolvesRunWhoseStoredJobNoLongerDecodes(t *testing.T) {
 		t.Fatal("the stored start_job with account_home still decodes, so this run proves nothing")
 	}
 	got, found, err := hostres.StateFor(writer).HostresRunRetained(ctx, lease)
-	round2Must(t, err)
+	fixtureMust(t, err)
 	if !found || got.StageRunID != run || got.LeaseID != lease || got.SessionID != testHostresSession || got.RequestID != command {
 		t.Errorf("lease %s resolved to (found=%t run=%s lease=%s session=%s request=%s), want run %s",
 			lease, found, got.StageRunID, got.LeaseID, got.SessionID, got.RequestID, run)

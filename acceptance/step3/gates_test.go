@@ -18,7 +18,7 @@ type gateKindSpec struct {
 	options map[string]string
 }
 
-// gateKindsFromSchema reads the structured table through gateKinds (review0008_test.go; amendment 3g, R4-1).
+// gateKindsFromSchema reads the structured table through gateKinds (gate_kinds_schema_test.go).
 func gateKindsFromSchema(t *testing.T) map[string]gateKindSpec {
 	t.Helper()
 	out := map[string]gateKindSpec{}

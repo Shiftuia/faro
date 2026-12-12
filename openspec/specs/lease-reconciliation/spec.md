@@ -15,7 +15,7 @@ The adapter SHALL speak the hostres contract of the version `go.mod` requires, a
 ### Requirement: Reference and status mapping
 `broker_ref` SHALL be `{request_id, session_id, request, lease_id, seq, slice, view}`, the stored request replayed unchanged; a request SHALL take `cpu_tokens` and `mem_mib` from the start job's capacity, class `work`, GPU `none`; only the adapter SHALL map `queued` → `waiting`, `granted` → `held`, draining or terminal → `lost` with its reason (`client_release` → `ended(released)`).
 
-#### Scenario: Reference fields (step3: TestCapacityReferenceIncludesEveryOpaqueField; step7: TestWatcherKeepsTerminalAccountingInAdapterReference)
+#### Scenario: Reference fields (core/task: TestBrokerReferenceComparesEveryField; step7: TestWatcherKeepsTerminalAccountingInAdapterReference)
 - **WHEN** a lease is followed to its end
 - **THEN** every field and the terminal accounting stay in the opaque reference
 
@@ -40,7 +40,7 @@ The adapter SHALL commit its submit intent in `broker_ref` before the first subm
 ### Requirement: Outages and refusals
 A transport error, timeout, `5xx` or undecodable error SHALL keep the state and raise `broker_unreachable` after `alert_after_s`; a definitive `4xx` SHALL keep the intent and raise `broker_contract`; a refused submit SHALL be `ErrRefused`, a refused lookup `ErrUnavailable`, and a tombstone SHALL count only with its listed status.
 
-#### Scenario: Refusals (step7: TestSubmitOutcomes, TestSubmitTombstoneRequiresStatus410)
+#### Scenario: Refusals (step7: TestSubmitOutcomes; adapters/hostres: TestSubmitTombstoneRequiresDecodedStatus410)
 - **WHEN** each outcome class answers a submit, lookup or release
 - **THEN** the mapped effect; malformed or mismatched bodies settle nothing and are retried
 - **AND** X-29 residual: a refused same-session replay ends `spawn_error` though a first send may stay charged until the session ends
@@ -70,7 +70,7 @@ Only the watcher SHALL long-poll a recorded lease, and an event SHALL only trigg
 ### Requirement: Broker acceptance before host runs
 Host runs against a broker SHALL start only after it passes its acceptance gates at the pinned version; Faro relies on hostres FR-6, hostres FR-10, hostres FR-15 to hostres FR-27, hostres FR-35, hostres FR-36, hostres FR-39, hostres FR-60 to hostres FR-67, hostres FR-76 and hostres FR-85 to hostres FR-91.
 
-#### Scenario: P-1 prerequisite (step1: TestHostresCheckoutDrift; kfix: TestCheckScriptPrintsHostresDrift)
+#### Scenario: P-1 prerequisite (step1: TestHostresCheckoutDrift, TestCheckScriptPrintsHostresDrift)
 - **WHEN** a local hostres checkout differs from the pin
 - **THEN** `make check` prints the drift line, neither failing nor skipping silently
 

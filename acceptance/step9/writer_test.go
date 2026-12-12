@@ -7,10 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -161,41 +159,6 @@ type sessionProcess struct {
 	handle string
 }
 
-type observedProcess struct {
-	worker.Process
-	inspect func(worker.Invocation)
-}
-
-func (p observedProcess) Run(ctx context.Context, in worker.Invocation) (worker.InvocationResult, error) {
-	p.inspect(in)
-	return p.Process.Run(ctx, in)
-}
-
-// AC-7. The portable process invocation supplies the selected account home;
-// the adapter supplies its CLI-specific environment at launch.
-func testWorkerEnvironmentPort(t *testing.T) {
-	raw := withSession(research(t, fixture(t, "structured-ok")), "a1", "__FARO_SESSION__")
-	f := fakeClaude(t, replay{stdout: raw, bindSession: true})
-	b := newWriterLab(t, f, false)
-	cmd, job := b.claim(1, 1)
-	process := observedProcess{bind().process, func(in worker.Invocation) {
-		eq(t, "token file at the process port", in.Job.Spec.Agent.TokenFile, contract.AbsPath(f.tokenFile))
-		for name := range in.Env {
-			if strings.HasPrefix(name, "CLAUDE_") {
-				t.Errorf("worker set adapter-owned environment key %s", name)
-			}
-		}
-	}}
-	units := &unitFake{}
-	must(t, b.worker(b.engine, units, process).Handle(f.testContext(t), cmd, 1))
-	must(t, units.err)
-	f.count(t, 1)
-	record := b.run(job)
-	eq(t, "stage outcome", record.State, contract.StageRunStateSucceeded)
-	eq(t, "adapter's child config directory", string(f.call(t, 1, "home")), filepath.Join(string(job.Paths.RunDir), "cli"))
-	eq(t, "allowed child temp directory", string(f.call(t, 1, "tmpdir")), string(*record.TempDir))
-}
-
 func (p sessionProcess) Run(ctx context.Context, in worker.Invocation) (worker.InvocationResult, error) {
 	jobAgent := *in.Job.Spec.Agent
 	jobAgent.Session.SessionID = p.handle
@@ -257,15 +220,6 @@ func testConfirmedSession(t *testing.T) {
 		must(t, b.engine.ReconcileCapacity(t.Context()))
 		_, retry := b.claim(2, 1)
 		eq(t, "retry starts a fresh session", retry.Spec.Agent.Session.Mode, contract.AgentSpecSessionModeNew)
-	})
-	t.Run("process-without-session-evidence", func(t *testing.T) {
-		f := fakeClaude(t, replay{code: 1, stderr: []byte("exited before emitting an event\n")})
-		in := invocation(t, f)
-		got, err := bind().run(f.testContext(t), in)
-		must(t, err)
-		f.count(t, 1)
-		eq(t, "empty event stream has a protocol failure", got.Failure != nil && got.Failure.Class == contract.FailureClassProtocolError, true)
-		assertSession(t, "runner with no session evidence", got.session, "")
 	})
 }
 
@@ -382,8 +336,8 @@ func (b *writerLab) checkChargeRows(want int) {
 }
 
 // AC-3. The pinned declaration decides whether the exact same cancel default
-// is accepted by the executable payload or sent through one repair.
-func testStageValidationPolicy(t *testing.T, faro string) {
+// is accepted by the payload or sent through one repair.
+func testStageValidationPolicy(t *testing.T) {
 	for _, autoDefault := range []bool{true, false} {
 		t.Run(fmt.Sprintf("auto-default-%t", autoDefault), func(t *testing.T) {
 			blocked := withSession(blockedResult(t, fixture(t, "structured-ok")), "a1", "__FARO_SESSION__")
@@ -391,14 +345,7 @@ func testStageValidationPolicy(t *testing.T, faro string) {
 			f := fakeClaude(t, replay{stdout: blocked, bindSession: true}, replay{stdout: done, bindSession: true})
 			b := newWriterLab(t, f, autoDefault)
 			cmd, job := b.claim(1, 1)
-			units := &unitFake{payload: func(ctx context.Context, runDir string) error {
-				payload := exec.CommandContext(ctx, faro, "worker", "exec", runDir)
-				output, err := payload.CombinedOutput()
-				if err != nil {
-					return fmt.Errorf("fixture payload: %w\n%s", err, output)
-				}
-				return nil
-			}}
+			units := &unitFake{}
 			must(t, b.worker(b.engine, units, bind().process).Handle(f.testContext(t), cmd, 1))
 			must(t, units.err)
 			record := b.run(job)

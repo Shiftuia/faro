@@ -8,7 +8,7 @@ Typed human stops and the owner's controls: gates, answers, deadlines, switches 
 ### Requirement: One open gate, opened by a typed input (INV-15)
 A task SHALL have at most one open gate, `decision` (an agent's `blocked` result) or `failure` (an exhausted ladder, the breaker, a delivery rejection, a failed check or an exhausted bounded edge), opened only from a typed input, never inferred from prose; a failed check's gate SHALL carry context source `check` with the result's `log_tail`, and its question the tail's last line; an exhausted edge's gate context source `edge_bound`.
 
-#### Scenario: Gate kinds (step3: TestGatesFollowGateKinds, TestRule5DecisionGateFromGateKinds)
+#### Scenario: Gate kinds (step3: TestGatesFollowGateKinds)
 - **WHEN** an agent reports `blocked`; a stage fails past its ladder
 - **THEN** one `decision` gate with the agent's question and options; one `failure` gate with its context and run id; the task is `blocked`
 
@@ -27,11 +27,11 @@ A task SHALL have at most one open gate, `decision` (an agent's `blocked` result
 ### Requirement: Gate content (FR-66)
 A gate SHALL carry a question (1..4000 characters), options (ids 1..64, labels 1..200), a default, actors, context and an optional deadline, with option semantics only from the generated `x-faro-gate-kinds` table: `failure` lists the contract's options in order (`rebase_retry` only on a check run's gate), `decision` the agent's (key-rule ids, never a fixed id) then the fixed ones.
 
-#### Scenario: Options from the table (step3: TestR42AgentOptionIDsAreKeys, TestR43AgentOptionCannotTakeAFixedID)
+#### Scenario: Options from the table (core/task: TestEnvelopeQuestionValueRules, TestDecisionQuestionOptionIDsAreUniqueKeys, TestResearchReservedIDsFollowRegeneratedPolicy)
 - **WHEN** gates are built; an agent option id has whitespace or equals a fixed id; a core file holds an option literal
 - **THEN** options, labels and effects equal the table; `invalid_output`; the source check fails
 
-#### Scenario: extend_budget (step3: TestExtendBudgetReachesTheResumedRun, TestRule1GateAnswerPairsOptionAndValue)
+#### Scenario: extend_budget (step3: TestExtendBudgetReachesTheResumedRun, TestOneMoreTraversalTakesNoBudget)
 - **WHEN** a `failure` gate is answered `extend_budget` with `extend_budget_s` 60..86400; another option carries the value
 - **THEN** the resumed run gets the extension; `schema_invalid`, the gate stays open
 
@@ -45,7 +45,7 @@ A gate's actors SHALL come from config `gates.allowed_actors.{decision,failure}`
 ### Requirement: Decision default policy
 Under the shipped `agent_default: true` policy a `decision` gate's default SHALL be one of the agent's options, and only a declaration with `decision_auto_default: true` (`research`: `false`) MAY set a `cancel` default outside them; a timed default SHALL only stop.
 
-#### Scenario: X-8 policy (step3: TestAgentDefaultMustNameAnAgentOption, TestShippedDecisionPolicyCanTimeOut)
+#### Scenario: X-8 policy (core/task: TestEnvelopeQuestionValueRules, TestAnUnfitResultTakesTheInvalidOutputPath, TestAStoppingDecisionDefaultAppliesByTimeoutAtTheDeadline)
 - **WHEN** an agent default names no own option; the table gives a timed default a `resume` effect or `requires`
 - **THEN** `invalid_output`; `make contracts` fails and core never auto-resumes
 - **AND** X-13 residual: with the unshipped `agent_default: false` the wire copy misdescribes `default_option`
@@ -64,7 +64,7 @@ Only a `decision` gate SHALL have a deadline, and only for an applicable stoppin
 ### Requirement: Gate answers
 An answer SHALL name an open gate of the task and an offered option from an allowed actor; `resume` SHALL queue the task at the gate's run stage with the answer's `seq` as `enqueue_seq`, and `cancel` SHALL cancel it, closing the gate `resolved`.
 
-#### Scenario: Answers (step3: TestGateAnswers, TestGateResumeReentersQueueInWriterOrder)
+#### Scenario: Answers (step3: TestGateAnswers; core/task: TestGateResumeReentersTheQueueAtTheAnswersSeq)
 - **WHEN** an answer names a closed gate, an unknown option or comes from another actor; a valid `resume` arrives
 - **THEN** `gate_closed`, `unknown_option`, `not_allowed_actor`, each keeping its key; `queued` at the gate's stage
 

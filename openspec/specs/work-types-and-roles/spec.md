@@ -8,7 +8,7 @@ What a work type, a role and a repo contract define, how each is validated and p
 ### Requirement: A task pins its declaration (FR-12)
 A task SHALL pin its work type's name, version and bundle hash at intake, unaffected by later declaration or schema changes: the SHA-256 of the RFC 8785 canonical JSON of `{"declaration": D, "result_schemas": {id: sha256}}`, each id a result schema its stages name and each sha256 that schema's canonical digest.
 
-#### Scenario: Pinned declaration (step3: TestRule5ContentHashIsJCS; step6: TestQueuedPinnedExecuteRole)
+#### Scenario: Pinned declaration (declaration: TestAFrozenDeclarationKeepsItsReleasedDigest; step6: TestQueuedPinnedExecuteRole)
 - **WHEN** a declaration reloads with reordered keys; it changes after intake
 - **THEN** the same hash; the queued task keeps its pinned version and execute role
 
@@ -216,7 +216,7 @@ A check run SHALL read its toolchain and `[dev.check]` from `faro-contract.toml`
 ### Requirement: Declarations validated at startup (FR-11)
 Every declaration in `work_types_dir` SHALL validate against `work-type.v2` and its `x-faro-loader-rules` (reachable stages, a kind's own sub-object only, outcomes from the result schema, an edge per outcome, aliases unique, file name = name, keys under the `common.v1` key rule, a gate edge only from an outcome carrying its kind's context, no `escalate` edge, an agent stage's `rw`, `rw-main` and `repo-toolchain` all together for one repo), and an invalid one SHALL stop startup.
 
-#### Scenario: X-1 loader rules (step3: TestLoaderRejects, TestRule5GateEdgeNeedsItsContext)
+#### Scenario: X-1 loader rules (step3: TestLoaderRejects; core/graph: TestGateEdgeRequiresMatchingOutcomeContext)
 - **WHEN** a declaration breaks one rule; an integer passes 2^53-1
 - **THEN** the load fails naming the first error in `(instance path, keyword)` order, and startup stops
 

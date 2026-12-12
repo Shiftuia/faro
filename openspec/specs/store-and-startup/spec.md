@@ -36,7 +36,7 @@ Timestamps SHALL be UTC from the injected clock, stored and compared only as `20
 ### Requirement: Exact numbers (INV-8)
 Every schema `number` SHALL be an exact `contract.Decimal`, and `invocations.cost_usd` SHALL be nullable `TEXT` of 1..32 characters, never negative, summed only in Go.
 
-#### Scenario: Cost storage (h2: TestH2_AC_2_ExactCostUSDStorage; step1: TestNumbersRoundTripExactly)
+#### Scenario: Cost storage (h2: TestH2_AC_2_ExactCostUSDStorage; decode: TestSchemaValidNumbersRoundTripExactly)
 - **WHEN** `2^53+1`, `1e400` or a 32-character cost is stored and read back
 - **THEN** the exact literal; SQLite sums no cost
 - **AND** X-17: DDL checks cannot see NUL or `NaN` in text; only the Go codecs write those columns
@@ -59,7 +59,7 @@ Startup SHALL apply the build's pending migrations (`db/migrations/NNNN_<name>.s
 - **WHEN** an empty file starts; a test-only migration is pending; the next start; a migration fails after its first statement; no backup directory is given
 - **THEN** every migration and the mark, no copy; one copy of the old database, then the migration; nothing; the previous schema and fingerprint, and the next start resumes there; refused, untouched
 
-#### Scenario: Refusals (epoch2: TestUnknownFingerprintIsRefusedUntouched, TestPreEpochDatabaseIsRefusedNamingTheRunbook; daemon: TestServePreservesIncompatibleSQLiteFile, TestEmptySQLiteRequiresValidMigrationState, TestServeChecksStoreBeforeRequeue)
+#### Scenario: Refusals (epoch2: TestUnknownFingerprintIsRefusedUntouched, TestPreEpochDatabaseIsRefusedNamingTheRunbook; daemon: TestServePreservesIncompatibleSQLiteFile, TestServeChecksStoreBeforeRequeue; store: TestAnEmptyFileWithAnyMigrationStateIsRefusedUntouched)
 - **WHEN** an applied migration was edited; a newer build migrated the file; an epoch-1, foreign or unstamped file opens
 - **THEN** refused, the file and its sidecars byte-identical; the epoch refusal carries the runbook itself (stop, move the database and run roots aside, start)
 - **AND** residual: a foreign file left mid-write (a hot journal or an uncheckpointed WAL) may be recovered by the check's read, now that no private copy is taken (single-user threat model)

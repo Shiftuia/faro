@@ -143,7 +143,7 @@ func (h *hostresFake) RoundTrip(r *http.Request) (*http.Response, error) {
 	return nil, io.ErrUnexpectedEOF
 }
 
-func newTestManager(t *testing.T, state State, server *hostresFake) *Manager {
+func newTestManager(t *testing.T, state State, server http.RoundTripper) *Manager {
 	t.Helper()
 	cfg := contract.Config{Hostres: &contract.ConfigHostres{
 		TimeoutS: 30, SessionsFile: contract.AbsPath(filepath.Join(t.TempDir(), "sessions.json")),

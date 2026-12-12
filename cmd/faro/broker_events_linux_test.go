@@ -52,7 +52,7 @@ func TestBrokerStartsAtHeadAndFiltersEvents(t *testing.T) {
 	first := make(chan int, 1)
 	resumed := make(chan int, 1)
 	releaseFrames := make(chan struct{})
-	startRound2BrokerWithFeed(t, f.path("hostres.sock"), ptr(pilotBrokerHead), func(w http.ResponseWriter, r *http.Request) {
+	startFakeBrokerWithFeed(t, f.path("hostres.sock"), ptr(pilotBrokerHead), func(w http.ResponseWriter, r *http.Request) {
 		since, _ := strconv.Atoi(r.URL.Query().Get("since"))
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -93,8 +93,8 @@ func TestBrokerStartsAtHeadAndFiltersEvents(t *testing.T) {
 		}
 	})
 
-	bin := buildRound2Faro(t, f.root)
-	installRound2Podman(t, f.root)
+	bin := faroExecutable(t, f.root)
+	installFakePodman(t, f.root)
 	startedUnit := make(chan struct{}, 1)
 	allowUnit := make(chan struct{})
 	defer close(allowUnit)
@@ -110,9 +110,9 @@ func TestBrokerStartsAtHeadAndFiltersEvents(t *testing.T) {
 	}
 	startFixtureBus(t, f.path("bus"), manager)
 	f.start(t, bin)
-	client := round2Client(t, f.path("api/faro.sock"))
+	client := unixClient(t, f.path("api/faro.sock"))
 	eventually(t, "pilot broker composition", func() bool {
-		status, _, err := round2Request(t.Context(), client, http.MethodGet, "/v1/health", nil)
+		status, _, err := apiRequest(t.Context(), client, http.MethodGet, "/v1/health", nil)
 		return err == nil && status == http.StatusOK
 	})
 	faroLog := func() string { return readOptional(f.path("faro.log")) }
@@ -121,8 +121,8 @@ func TestBrokerStartsAtHeadAndFiltersEvents(t *testing.T) {
 	}
 
 	db, err := store.OpenReader(t.Context(), f.path("data/faro.db"))
-	round2Must(t, err)
-	t.Cleanup(func() { round2Must(t, db.Close()) })
+	fixtureMust(t, err)
+	t.Cleanup(func() { fixtureMust(t, db.Close()) })
 	eventually(t, "persisted head cursor", func() bool {
 		var cursor int
 		return db.QueryRowContext(t.Context(), "SELECT seq FROM broker_cursor WHERE host_id='fixture-host'").Scan(&cursor) == nil && cursor == pilotBrokerHead
@@ -196,8 +196,8 @@ func TestBrokerReconnectImportsSettledLease(t *testing.T) {
 	pilotSucceededWorkspace(t, f, client, task)
 
 	db, err := store.OpenReader(t.Context(), f.path("data/faro.db"))
-	round2Must(t, err)
-	t.Cleanup(func() { round2Must(t, db.Close()) })
+	fixtureMust(t, err)
+	t.Cleanup(func() { fixtureMust(t, db.Close()) })
 	eventually(t, "committed settlement of Faro's lease", func() bool {
 		var settled bool
 		err := db.QueryRowContext(t.Context(), `SELECT broker_settled FROM stage_runs
@@ -215,7 +215,7 @@ func TestBrokerReconnectImportsSettledLease(t *testing.T) {
 func (f serveFixture) enablePilotBrokerNotifications(t *testing.T) {
 	t.Helper()
 	// Nothing listens at the webhook: the commands are what this test reads.
-	round2Must(t, os.WriteFile(f.path("unused-webhook"), []byte("http://127.0.0.1:9/unused\n"), 0600))
+	fixtureMust(t, os.WriteFile(f.path("unused-webhook"), []byte("http://127.0.0.1:9/unused\n"), 0600))
 	f.changePilotConfig(t, func(cfg map[string]any) {
 		notify := cfg["notify"].(map[string]any)
 		notify["target"] = "fixture"
@@ -253,21 +253,21 @@ func pilotCheckBrokerImports(t *testing.T, db *sql.DB, want []int) {
 func pilotBrokerSequences(t *testing.T, db *sql.DB, query string) []int {
 	t.Helper()
 	rows, err := db.QueryContext(t.Context(), query)
-	round2Must(t, err)
-	defer func() { round2Must(t, rows.Close()) }()
+	fixtureMust(t, err)
+	defer func() { fixtureMust(t, rows.Close()) }()
 	var got []int
 	for rows.Next() {
 		var seq int
-		round2Must(t, rows.Scan(&seq))
+		fixtureMust(t, rows.Scan(&seq))
 		got = append(got, seq)
 	}
-	round2Must(t, rows.Err())
+	fixtureMust(t, rows.Err())
 	return got
 }
 
 func pilotWriteEvent(t *testing.T, w http.ResponseWriter, event pilotBrokerEvent) bool {
 	t.Helper()
-	raw := round2JSON(t, event)
+	raw := fixtureJSON(t, event)
 	_, err := fmt.Fprintf(w, "id: %d\ndata: %s\n\n", event["seq"], raw)
 	return err == nil
 }

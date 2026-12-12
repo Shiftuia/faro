@@ -36,7 +36,7 @@ The router SHALL treat an account switched off by `account_off`, or by `cli_off`
 ### Requirement: Repo lease (FR-25)
 At most one run per repo SHALL hold its repo lease, taken by a run of any kind whose stage declares a `repo_lease` (the task's primary repo, or a configured one) and fenced by the admitting envelope `seq`; an admit SHALL carry that lease exactly when declared and a route exactly when the stage has an agent, and a result for a non-holder or older attempt SHALL be rejected.
 
-#### Scenario: One holder (step4: TestFR25RepoLease; step3: TestRule2DeliverTakesItsRepoLease)
+#### Scenario: One holder (step4: TestFR25RepoLease; core/task: TestAdmissionChecksTheStagesRouteAndRepoLease)
 - **WHEN** two deliveries target one repo; a deliver admit carries a route or another repo
 - **THEN** the second shows `repo_lease` until the first ends; `invalid_transition`
 
