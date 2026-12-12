@@ -238,7 +238,7 @@ func TestReviewPromptStaysWithinTheBudgetWhateverTheRest(t *testing.T) {
 	diff := diffOf(t, parts, order...)
 	base := contract.GitSHA(strings.Repeat("b", 40))
 	for _, tc := range []struct{ brief, body, role int }{
-		{1000, 0, 4}, {65536, 0, 4}, {1000, 1_200_000, 4}, {65536, 1_200_000, 4}, {1000, 0, 948_000},
+		{1000, 0, 4}, {65536, 0, 4}, {1000, 1_200_000, 4}, {65536, 1_200_000, 4}, {1000, 0, 947_700},
 	} {
 		job := contract.Job{
 			WorkspaceKind: contract.WorkspaceKindRoMain,
@@ -278,5 +278,27 @@ func TestReviewPromptStaysWithinTheBudgetWhateverTheRest(t *testing.T) {
 		prepare.Pins{"r": base}, diff)
 	if !errors.Is(err, prepare.ErrDevSettings) {
 		t.Errorf("a prompt over the budget before the patch was %v, want ErrDevSettings", err)
+	}
+}
+
+// A later round still applies the test_weakening and symptom-patch rules to the delta: the narrowed question must
+// not call such an item an unrelated edge case (task 14505).
+func TestALaterRoundPromptKeepsTheWeakeningAndSymptomPatchRulesOnTheDelta(t *testing.T) {
+	t.Parallel()
+	base := contract.GitSHA(strings.Repeat("b", 40))
+	job := contract.Job{Repos: []contract.JobReposElem{{RepoID: "r", Checkout: &contract.JobReposElemCheckout{
+		Commit: contract.GitSHA(strings.Repeat("c", 40)), DiffBase: &base, DeltaBase: &base}}}}
+	diff := diffOf(t, map[string]string{"a.go": section("a.go", "+", 2)}, "a.go")
+	diff.delta = diff
+	var b strings.Builder
+	if err := reviewPrompt(&b, job, diff); err != nil {
+		t.Fatal(err)
+	}
+	ok := false
+	for _, p := range strings.Split(strings.ToLower(b.String()), "\n\n") {
+		ok = ok || (strings.Contains(p, "test_weakening") && strings.Contains(p, "symptom-patch") && strings.Contains(p, "delta") && strings.Contains(p, "blocking"))
+	}
+	if !ok {
+		t.Error("no paragraph of the later-round prompt keeps the test_weakening and symptom-patch rules on the delta")
 	}
 }

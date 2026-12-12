@@ -179,6 +179,15 @@ type AgentSpecInputs struct {
 	// prompt shows it as text. Absent on every other job.
 	PreviousFailureDetail *string `json:"previous_failure_detail,omitzero"`
 
+	// Filled by core on a read-only (ro-main) job whose stage has an earlier
+	// succeeded run with a stored result: the newest such run's result, its findings
+	// included, copied verbatim; repos[0].checkout.delta_base is the commit it read.
+	// The prompt then narrows the round's question to whether that run's blocking
+	// findings are fixed and whether the delta breaks an acceptance criterion or the
+	// shipped behaviour; a new edge case elsewhere is non_blocking. Absent on a
+	// stage's first round and on every other job.
+	PreviousReview *StageResult `json:"previous_review,omitzero"`
+
 	// The secret_findings of the failure gate whose answer this run inherits
 	// (gate_answer), so the agent can remove a secret or reshape a false positive;
 	// absent on every other job.
@@ -3049,6 +3058,14 @@ type JobReposElem struct {
 type JobReposElemCheckout struct {
 	// Commit corresponds to the JSON schema field "commit".
 	Commit GitSHA `json:"commit"`
+
+	// ro-main only, a later round: the checkout commit of the newest earlier
+	// succeeded run of the same stage, the run inputs.previous_review carries, so the
+	// commit that round read. The prompt carries the delta `git diff --no-renames
+	// <delta_base> <commit>` as what the round judges, before the patch from
+	// diff_base, which it labels context only. Absent on a stage's first round and on
+	// every other job.
+	DeltaBase *GitSHA `json:"delta_base,omitzero"`
 
 	// ro-main, a rebasing check and integrate: the root of the checkout output's
 	// chain of bases, following each output's base while it is another recorded

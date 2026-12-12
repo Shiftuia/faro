@@ -434,6 +434,15 @@ A read-only job SHALL carry in `inputs.test_weakening` the `test_weakening` item
 - **WHEN** an output records a deleted test, the review answers `changes`, a fixed output records none and a later review runs; another change weakens nothing
 - **THEN** the first review job names the run and its items, `changes` goes back to `implement`, the later review reads the earlier items too, and the other job carries none
 
+
+### Requirement: A later review round judges the delta
+A read-only job whose stage has an earlier succeeded run on another output SHALL carry that run's result as `inputs.previous_review` and the commit it read as `repos[0].checkout.delta_base`. Its prompt SHALL put the delta before the whole patch, labelled context only, and ask whether the earlier blocking findings are fixed and the delta breaks a criterion; test_weakening and symptom-patch rules apply. Every review prompt SHALL call an input beyond realistic shipped sizes `non_blocking`.
+
+#### Scenario: A second round (step3: TestALaterReviewRoundReadsThePreviousFindingsAndTheDeltaSinceTheCommitItRead; step10: TestALaterReviewRoundPromptPutsTheDeltaAndThePreviousFindingsBeforeTheContext; core/task: TestEarlierRoundIsTheReviewOfAnOlderOutputOnTheSameDiffBase, TestEarlierRoundIsNoneWhenTheReviewRerunsOnTheSameOutput; worker: TestALaterRoundPromptKeepsTheWeakeningAndSymptomPatchRulesOnTheDelta)
+- **WHEN** a review answers `changes`, a fix follows a failed check and a second review runs
+- **THEN** its job carries the first review's result and, as `delta_base`, the commit the first read, not a later output no round read; its prompt holds the delta before the whole patch and the narrowed question, and a first round's prompt holds neither
+- **AND** `diff_base` stays the task's base, and a first round, another stage's job, a review rerun on the output the earlier one read (a decision gate's answer), or a change rebased onto a newer main by an integrate conflict carries neither field
+
 ### Requirement: A recheck reruns the check
 `dev.repo` v9's `implement` SHALL end `recheck` only right after a failed check, on an unchanged tree, with a `recheck` member of 1 to 20 flaky tests and the evidence; its edge SHALL run `check` again on the same commit, bounded once. A task that lands after a recheck SHALL file, in the landing's transaction, one backlog task `flaky: <test>` per distinct test, a `defect` at tier S in the parent's repo whose brief is the evidence.
 

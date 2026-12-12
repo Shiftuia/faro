@@ -151,12 +151,14 @@ func clipBytes(b []byte, limit int) ([]byte, int) {
 }
 
 // reviewPrompt renders an ro-main job's checkout: the commit, the run whose output it is, the
-// diff_base the change is reviewed against, and, when Prepare read one, the patch between them,
-// budgeted to what is left of reviewInputBudget after the prompt so far and the fence, and fenced
-// so that a backtick run inside it cannot close the fence (agent-turns: "What the review prompt
-// names"). The fence of the whole patch is never shorter than the budgeted one's: every path of
-// the budgeted patch is in the whole. A prompt whose other parts leave no room for the patch names
-// it omitted, and one still over the budget is refused: the reviewer CLI would refuse it on every try.
+// diff_base the change is reviewed against, the severity rubric and, when Prepare read one, the
+// patch between them, budgeted to what is left of reviewInputBudget after the prompt so far and the
+// fence, and fenced so that a backtick run inside it cannot close the fence (agent-turns: "What the
+// review prompt names"). A later round (a checkout with a delta_base) names its narrowed question
+// and carries the delta first, the whole patch after it labelled context only. The fence of the
+// whole patch is never shorter than the budgeted one's: every path of the budgeted patch is in the
+// whole. A prompt whose other parts leave no room for the patch names it omitted, and one still
+// over the budget is refused: the reviewer CLI would refuse it on every try.
 func reviewPrompt(b *strings.Builder, job contract.Job, diff *reviewDiff) error {
 	co := job.Repos[0].Checkout
 	diffBase := "none"
@@ -165,23 +167,50 @@ func reviewPrompt(b *strings.Builder, job contract.Job, diff *reviewDiff) error 
 	}
 	fmt.Fprintf(b, "\n## Review\n\nYour checkout is read-only at commit `%s`, run %s's recorded output. Review its change against `%s`, the diff base.\n",
 		co.Commit, co.FromRun, diffBase)
-	if diff != nil && diff.text != "" {
-		const frame = len("\n diff\n\n\n")
-		room := reviewInputBudget - b.Len() - 2*len(patchFence(diff.text)) - frame
-		if room <= noticeReserve {
-			b.WriteString("\nThe patch is omitted for size: the rest of this prompt leaves no room for it; read the change from the checkout.\n")
-		} else {
-			patch, err := diff.within(room)
-			if err != nil {
+	b.WriteString("\nA finding is `blocking` only when merging the change as it is would be wrong with what ships: an input beyond realistic shipped sizes or configurations (say a note of 200,000 bytes, or a limit no configuration reaches) or a chain of unlikely events is `non_blocking`.\n")
+	delta := co.DeltaBase != nil && diff != nil && diff.delta != nil
+	if delta {
+		fmt.Fprintf(b, "\nThis is a later round. Judge only whether the earlier round's blocking findings (stage input `previous_review`) are fixed, and whether the delta since commit `%s`, the one that round read, breaks an acceptance criterion or the shipped behaviour. A hypothetical edge case anywhere else, the delta's own code included, is `non_blocking` or goes in `found`. The stage inputs' test_weakening and the symptom-patch rule still apply to the delta: an unreasoned weakening, a weakened test the criteria need, or a symptom patch in it is blocking.\n", *co.DeltaBase)
+		if err := writePatch(b, diff.delta, "\nThe delta, `git diff --no-renames <delta base> <commit>`, is what this round judges:\n", noticeReserve); err != nil {
+			return err
+		}
+		if diff.text != "" {
+			// What the delta leaves must still hold the heading and the omission notice of the whole patch.
+			if err := writePatch(b, diff, "\nThe whole change from the diff base follows as context only; it is not what this round judges:\n", 0); err != nil {
 				return err
 			}
-			f := patchFence(patch)
-			fmt.Fprintf(b, "\n%s diff\n%s\n%s\n", f, patch, f)
+		}
+	} else if diff != nil && diff.text != "" {
+		if err := writePatch(b, diff, "", 0); err != nil {
+			return err
 		}
 	}
 	if b.Len() > reviewInputBudget {
 		return fmt.Errorf("worker: review prompt is %d bytes, over the %d-byte budget: %w", b.Len(), reviewInputBudget, prepare.ErrDevSettings)
 	}
+	return nil
+}
+
+// writePatch writes intro, then d fenced, budgeted to what is left of reviewInputBudget less spare, or says it
+// is omitted when that leaves no room. An empty d is named empty.
+func writePatch(b *strings.Builder, d *reviewDiff, intro string, spare int) error {
+	b.WriteString(intro)
+	if d.text == "" {
+		b.WriteString("\nIt is empty.\n")
+		return nil
+	}
+	const frame = len("\n diff\n\n\n")
+	room := reviewInputBudget - b.Len() - 2*len(patchFence(d.text)) - frame - spare
+	if room <= noticeReserve {
+		b.WriteString("\nThe patch is omitted for size: the rest of this prompt leaves no room for it; read the change from the checkout.\n")
+		return nil
+	}
+	patch, err := d.within(room)
+	if err != nil {
+		return err
+	}
+	f := patchFence(patch)
+	fmt.Fprintf(b, "\n%s diff\n%s\n%s\n", f, patch, f)
 	return nil
 }
 

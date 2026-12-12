@@ -48,3 +48,43 @@ func TestDiffBaseOfFollowsBasesThroughLaterOutputs(t *testing.T) {
 		t.Fatalf("diff base %v, want implement's own root, not main", got)
 	}
 }
+
+func stageRun(stage contract.Key, base, commit string) Run {
+	r := outRun(base, commit)
+	r.Record.Stage = stage
+	r.Record.State = contract.StageRunStateSucceeded
+	return r
+}
+
+// A review's result with its routing key makes it a round an earlier-round lookup can find.
+func reviewRun() Run {
+	r := Run{Record: contract.StageRunRecord{Stage: "review", State: contract.StageRunStateSucceeded,
+		Result: &contract.StageRunRecordResult{}, ResultSchema: new(contract.OutputContract), RoutingKey: new(contract.StageOutcome)}}
+	return r
+}
+
+func TestEarlierRoundIsTheReviewOfAnOlderOutputOnTheSameDiffBase(t *testing.T) {
+	def := contract.WorkTypeStage{ID: "review", InputFrom: []contract.Key{"implement"}}
+	root := shaOf("0")
+	runs := []Run{stageRun("implement", "0", "a"), reviewRun(), stageRun("implement", "0", "b")}
+	rec, delta := earlierRound(runs, def, new(shaOf("b")), &root)
+	if rec == nil || delta == nil || *delta != shaOf("a") {
+		t.Fatalf("earlier round %v, delta base %v, want the review of commit a", rec, delta)
+	}
+	// An integrate conflict rebased the change onto a newer main: another diff base, so the round reviews it whole.
+	runs = []Run{stageRun("implement", "0", "a"), reviewRun(), stageRun("implement", "m", "r")}
+	main := shaOf("m")
+	if rec, delta := earlierRound(runs, def, new(shaOf("r")), &main); rec != nil || delta != nil {
+		t.Fatalf("a rebased round carries %v and %v, want neither", rec, delta)
+	}
+}
+
+// A review rerun after a decision gate's answer reads the same output, so nothing new came after the earlier review.
+func TestEarlierRoundIsNoneWhenTheReviewRerunsOnTheSameOutput(t *testing.T) {
+	def := contract.WorkTypeStage{ID: "review", InputFrom: []contract.Key{"implement"}}
+	root := shaOf("0")
+	runs := []Run{stageRun("implement", "0", "a"), reviewRun()}
+	if rec, delta := earlierRound(runs, def, new(shaOf("a")), &root); rec != nil || delta != nil {
+		t.Fatalf("a rerun on the same output carries %v and %v, want neither", rec, delta)
+	}
+}

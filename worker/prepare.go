@@ -169,7 +169,8 @@ func (h *handling) prepareWorkspace(ctx context.Context, job contract.Job) (prep
 	}
 }
 
-// reviewPrepPatch is the review diff of an ro-main job whose checkout names a diff_base, else nil.
+// reviewPrepPatch is the review diff of an ro-main job whose checkout names a diff_base, else nil, with the delta of a
+// later round (a delta_base).
 func (h *handling) reviewPrepPatch(ctx context.Context, job contract.Job) (*reviewDiff, error) {
 	if job.WorkspaceKind != contract.WorkspaceKindRoMain || len(job.Repos) != 1 {
 		return nil, nil
@@ -178,7 +179,12 @@ func (h *handling) reviewPrepPatch(ctx context.Context, job contract.Job) (*revi
 	if co == nil || co.DiffBase == nil {
 		return nil, nil
 	}
-	return h.w.reviewPatch(ctx, job.Repos[0], *co.DiffBase, co.Commit)
+	d, err := h.w.reviewPatch(ctx, job.Repos[0], *co.DiffBase, co.Commit)
+	if err != nil || co.DeltaBase == nil {
+		return d, err
+	}
+	d.delta, err = h.w.reviewPatch(ctx, job.Repos[0], *co.DeltaBase, co.Commit)
+	return d, err
 }
 
 // prepareRwMainAgent fetches the main branch's contract, resolves it as the agent's dev settings

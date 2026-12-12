@@ -129,6 +129,36 @@ func diffBaseOf(runs []Run, commit contract.GitSHA) *contract.GitSHA {
 	return &base
 }
 
+// earlierRound is the newest succeeded run of stageDef among runs (the runs before the current one) that stored a
+// result, and the commit it read: the checkout the same selection gave it, the newest input_from output before it. A
+// later review round judges the delta from that commit and that run's findings (task 14505). Nil, nil for a stage's
+// first round, when current (the commit this run checks out) is the commit that run read (a rerun after a decision
+// gate's answer, nothing new to judge), and when that run's change was measured from another diff base than diffBase:
+// an integrate conflict rebased the change onto a newer main, so a delta would carry main's own commits and the round
+// reviews it whole.
+func earlierRound(runs []Run, stageDef contract.WorkTypeStage, current, diffBase *contract.GitSHA) (*contract.StageRunRecord, *contract.GitSHA) {
+	for i := len(runs) - 1; i >= 0; i-- {
+		rec := &runs[i].Record
+		if rec.Stage != stageDef.ID || rec.State != contract.StageRunStateSucceeded || rec.Result == nil ||
+			rec.ResultSchema == nil || rec.RoutingKey == nil {
+			continue
+		}
+		read := latestOutputAmong(runs[:i], stageDef.InputFrom)
+		if read == nil {
+			return nil, nil
+		}
+		// A rerun on the same output (a decision gate's answer) is no later round: nothing new came after it.
+		if current != nil && read.Output.Commit == *current {
+			return nil, nil
+		}
+		if before := diffBaseOf(runs, read.Output.Commit); before == nil || diffBase == nil || *before != *diffBase {
+			return nil, nil
+		}
+		return rec, &read.Output.Commit
+	}
+	return nil, nil
+}
+
 // rebaseOf is the dev.rebase of an rw-main job whose input is an integrate conflict: the change from the checkout's
 // diff base (from) to its commit goes onto the main commit the conflict names. Nil for any other input, and without a
 // checkout there is no change to move.

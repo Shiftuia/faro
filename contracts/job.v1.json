@@ -145,6 +145,10 @@
                     "$ref": "common.v1.json#/$defs/git_sha",
                     "description": "ro-main, a rebasing check and integrate: the root of the checkout output's chain of bases, following each output's base while it is another recorded output's commit of the task; the prompt names it as the commit the checkout's change is reviewed against, a rebasing check puts the change from it to commit on top of the main branch's pin, and integrate squashes that change onto the main of the repo's declared remote."
                   },
+                  "delta_base": {
+                    "$ref": "common.v1.json#/$defs/git_sha",
+                    "description": "ro-main only, a later round: the checkout commit of the newest earlier succeeded run of the same stage, the run inputs.previous_review carries, so the commit that round read. The prompt carries the delta `git diff --no-renames <delta_base> <commit>` as what the round judges, before the patch from diff_base, which it labels context only. Absent on a stage's first round and on every other job."
+                  },
                   "rebase": {
                     "type": "boolean",
                     "description": "Check only, and only true: the run a failure gate's rebase_resume answer created. Prepare puts the change from diff_base to commit on top of the main branch's pin as one new commit whose parent is that pin, held by the run's own out ref, and checks it: the run records it as its output (base the pin) and its result's commit. A change that does not apply ends rebase_conflict before any container. The input commit and its run's output and out ref stay unchanged. Absent on every other job."
@@ -1264,6 +1268,10 @@
               "minItems": 1,
               "maxItems": 50,
               "description": "Filled by core on a read-only (ro-main) job: one entry per succeeded run of a stage the job's stage lists in input_from whose recorded output carries test_weakening, oldest first, the newest 50; absent when none does. The review reads it as the list of test weakenings the implement summary must give a reason for."
+            },
+            "previous_review": {
+              "$ref": "#/$defs/stage_result",
+              "description": "Filled by core on a read-only (ro-main) job whose stage has an earlier succeeded run with a stored result: the newest such run's result, its findings included, copied verbatim; repos[0].checkout.delta_base is the commit it read. The prompt then narrows the round's question to whether that run's blocking findings are fixed and whether the delta breaks an acceptance criterion or the shipped behaviour; a new edge case elsewhere is non_blocking. Absent on a stage's first round and on every other job."
             },
             "previous_failure_detail": {
               "type": "string",

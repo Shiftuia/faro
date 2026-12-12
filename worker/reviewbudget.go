@@ -29,6 +29,8 @@ const noticeReserve = 1_000
 type reviewDiff struct {
 	text  string
 	paths []string
+	// delta is `git diff --no-renames <delta_base> <commit>` of a later review round, nil in a first one.
+	delta *reviewDiff
 }
 
 // hunk is one `@@` part of a file's patch with the lines it adds and removes.

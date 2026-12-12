@@ -888,7 +888,8 @@ func buildExecuteJob(
 		}
 		imageRef = imgRow.Ref
 	}
-	var reviewed *contract.StageRunRecord
+	var reviewed, previous *contract.StageRunRecord
+	var deltaBase *contract.GitSHA
 	if len(repos) == 1 {
 		switch wsKind {
 		case contract.WorkspaceKindRwMain:
@@ -901,6 +902,8 @@ func buildExecuteJob(
 					Commit: src.Output.Commit, FromRun: src.ID, DiffBase: diffBaseOf(s.Runs, src.Output.Commit),
 				}
 				reviewed = src
+				previous, deltaBase = earlierRound(s.Runs[:rIdx], stageDef, &src.Output.Commit, repos[0].Checkout.DiffBase)
+				repos[0].Checkout.DeltaBase = deltaBase
 			}
 		case contract.WorkspaceKindDir, contract.WorkspaceKindRoMainSet:
 			// Neither ever has exactly one repo (work-type.v2's checkRwPairing and the ro-main-set
@@ -911,6 +914,9 @@ func buildExecuteJob(
 		noTestsInput(env.Graph, s.Runs, stageDef.ID))
 	if wsKind == contract.WorkspaceKindRoMain {
 		inputs.TestWeakening = testWeakeningInput(s.Runs, stageDef.InputFrom)
+		if previous != nil {
+			inputs.PreviousReview = stageResultOf(previous)
+		}
 	}
 	if dev != nil && wsKind == contract.WorkspaceKindRwMain && len(repos) == 1 {
 		var from *contract.GitSHA
