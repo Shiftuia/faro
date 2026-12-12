@@ -628,7 +628,7 @@ func isAutoApplicableDefault(kind contract.GateKind, opts []contract.Option, def
 // when the decision gate's table says agent_default, else the gate's own fixed table) and default
 // option.
 func parseEnvelopeQuestion(body contract.EventPayloadStageRunEndedResultBody, allowFixedAutoDefault bool) (string, []contract.Option, contract.Key, bool) {
-	spec, ok := contract.GateKindTable(contract.GateKindDecision)
+	spec, ok := gateKindTable(contract.GateKindDecision)
 	if !ok {
 		return "", nil, "", false
 	}
@@ -744,7 +744,7 @@ func openFailureGate(
 	ids IDSource,
 	closeRun *CloseRun,
 ) (Output, error) {
-	spec, ok := contract.GateKindTable(contract.GateKindFailure)
+	spec, ok := gateKindTable(contract.GateKindFailure)
 	if !ok {
 		return Output{}, errors.New("task: missing failure gate spec")
 	}

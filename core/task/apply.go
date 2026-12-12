@@ -25,6 +25,9 @@ var (
 )
 
 // Apply applies one task-aggregate input event purely and deterministically.
+// gateKindTable is the generated gate policy; a test swaps in a regenerated row to prove core follows it.
+var gateKindTable = contract.GateKindTable
+
 func Apply(s State, in Input, env Env, ids IDSource) (Output, error) {
 	inTS, err := validateApplyArgs(s, in, env, ids)
 	if err != nil {
@@ -395,7 +398,7 @@ func applyGateAnswered(s State, in Input, inTS time.Time, p contract.EventPayloa
 }
 
 func gateOptionNeedsExtendBudget(kind contract.GateKind, optionID contract.Key) (bool, error) {
-	spec, ok := contract.GateKindTable(kind)
+	spec, ok := gateKindTable(kind)
 	if !ok {
 		return false, errors.New("task: unknown gate kind " + string(kind))
 	}

@@ -53,6 +53,9 @@ func hostPorts(cfg contract.Config) (worker.Systemd, worker.AgentRuntime, error)
 	return systemd.New(env, timeout), runtime, nil
 }
 
+// procRoot is a string variable so a test build can point the shipped binary at a fixture procfs with -ldflags -X.
+var procRoot = "/proc"
+
 // agentContainerRuntime builds the unit payload's own per-run container
 // isolation (ADR 0026): the trusted settings it was given
 // explicitly, and this process's own verified lease-unit cgroup, read from
@@ -66,7 +69,7 @@ func agentContainerRuntime(runDir string) (worker.AgentRuntime, error) {
 	// none of them alone, and no environment claim, ever stands for it.
 	stageRunID, jobErr := readJobStageRunID(runDir)
 	slice, leaseErr := readGrantedSlice(runDir)
-	proc := os.DirFS("/proc")
+	proc := os.DirFS(procRoot)
 	unitCgroup, cgroupErr := podman.CurrentCgroup(proc)
 	switch {
 	case jobErr != nil:

@@ -332,6 +332,9 @@ func openStore(ctx context.Context, cfg contract.Config) (writer, reader *sql.DB
 // listeners binds the optional TCP address first and then the configured Unix
 // socket, so a TCP failure leaves a stale socket as it was. A failure leaves
 // nothing bound.
+// listenTCP is the TCP bind; a test replaces it to observe the address the daemon asks for.
+var listenTCP = net.Listen
+
 func listeners(cfg contract.Config, handler http.Handler) ([]bound, error) {
 	var servers []bound
 	if listen := cfg.Server.HTTPListen; listen != nil {
@@ -340,7 +343,7 @@ func listeners(cfg contract.Config, handler http.Handler) ([]bound, error) {
 			host = "127.0.0.1"
 		}
 		address := net.JoinHostPort(host, strconv.Itoa(listen.Port))
-		remote, err := net.Listen("tcp", address)
+		remote, err := listenTCP("tcp", address)
 		if err != nil {
 			return nil, fmt.Errorf("listen on %s: %w", address, err)
 		}
