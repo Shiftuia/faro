@@ -17,3 +17,11 @@ func TestHelpShowsEachCommandWithItsArguments(t *testing.T) {
 		}
 	}
 }
+
+// The file-or-stdin form of task submit is the one synopsis an owner cannot guess, so it is pinned literally rather than
+// derived from the table the rendering reads.
+func TestHelpShowsTaskSubmitFileOrStdinSyntax(t *testing.T) {
+	if !strings.Contains(helpText(), "faro task submit <spec.json|->") {
+		t.Errorf("help lacks the task submit synopsis:\n%s", helpText())
+	}
+}
